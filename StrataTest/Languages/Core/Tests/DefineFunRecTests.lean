@@ -82,7 +82,7 @@ procedure test_sum_counterexample (a : nat, b : nat) spec {
   ensures nat.toInt(b) == 0;
 }
 {
-  assert [b_is_zero]: nat.toInt(b) == 0;
+  check [b_is_zero]: nat.toInt(b) == 0;
 };
 
 #end
@@ -259,13 +259,13 @@ rec function sumLens (@[cases] xss : LL) : int
 procedure P(xss : LL)
 spec { requires xss == LCons(Nil(), LNil()); }
 {
-  assert [onlyOuter]: sumLens(xss) == 0;
+  check [onlyOuter]: sumLens(xss) == 0;
 };
 
 procedure Both(xs : IntList, xss : LL)
 spec { requires listLen(xs) == 0; requires xss == LCons(Nil(), LNil()); }
 {
-  assert [both]: sumLens(xss) == listLen(xs);
+  check [both]: sumLens(xss) == listLen(xs);
 };
 #end
 
@@ -336,7 +336,7 @@ function isOdd (@[cases] n : MyNat) : bool
 procedure Q(n : MyNat)
 spec { requires n == Succ(Succ(Zero())); }
 {
-  assert [twoEven]: isEven(n);
+  check [twoEven]: isEven(n);
 };
 #end
 

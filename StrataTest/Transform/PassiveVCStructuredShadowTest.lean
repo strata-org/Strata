@@ -26,7 +26,7 @@ open Imperative
 /-- The body: `init x : int := 0; assert x == 0`. -/
 def body : Statements :=
   [Statement.init "x" (.forAll [] .int) (.det (.intConst Core.coreLoc 0)) .empty,
-   Statement.assert "a" (.eq Core.coreLoc (.read Core.coreLoc "x" (some .int))
+   Statement.check "a" (.eq Core.coreLoc (.read Core.coreLoc "x" (some .int))
      (.intConst Core.coreLoc 0)) .empty]
 
 /-- `procedure P(x : int)` with the structured body `body`. -/
@@ -45,7 +45,7 @@ info: {
     var $__vcW_4 : bool := x@2 == 0 ==> x@2 == 0;
     assume [||]: $__vcF_2;
     assume [||]: $__vcR_1;
-    assert [a]: $__vcW_4;
+    check [a]: $__vcW_4;
   }
   else {}
 }
@@ -66,7 +66,7 @@ info: {
   if * {
     assume [||]: $__vcF_2;
     assume [||]: $__vcR_1;
-    assert [a]: x@2 == 0;
+    check [a]: x@2 == 0;
   }
   else {}
 }
@@ -83,7 +83,7 @@ example : ¬ Block.NoShadow [] (verifyStmts shadowP body) := by
   simp [verifyStmts, ProcBodyVerify.paramInits, ProcBodyVerify.oldInits, shadowP, body,
     Procedure.Header.getInoutParams, getInoutParams, Procedure.Header.getOutputOnlyParams,
     Procedure.contractWrapped, Check.assumes, Check.asserts, ListMap.toList, ListMap.keys,
-    Block.NoShadow, Stmt.NoShadow, Stmt.scopeDefs, Statement.init, Statement.assert,
+    Block.NoShadow, Stmt.NoShadow, Stmt.scopeDefs, Statement.init, Statement.check,
     Command.definedVars, CmdExt.definedVars, Cmd.definedVars]
 
 end Core.PassiveVC.StructuredShadowTest

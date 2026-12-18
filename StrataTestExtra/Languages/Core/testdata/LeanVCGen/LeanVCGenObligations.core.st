@@ -8,5 +8,5 @@ spec {
   y := int.safeDiv(10, x);
   y := int.safeDiv(y, int.sub(x, x));
   cover [reached]: (int.ge(y, 0));
-  assert [after]: (int.ge(x, 1));
+  check [after]: (int.ge(x, 1));
 };

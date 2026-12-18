@@ -596,7 +596,7 @@ runs. -/
   | .cmd c =>
     -- A stop ends the run here, rather than continuing on values a frontend invented.
     match c with
-    | .assert _ e md => match stopSummary? e md with
+    | .assert _ e md | .check _ e md => match stopSummary? e md with
       | some s => .ext fun _ _ => throwThe StopReason (.stop s)
       | none => .base c
     | _ =>
@@ -643,7 +643,7 @@ precondition a `Default` one. -/
       | some s =>
         let entry := freshLabel "$stop" (body.blocks.map (·.1))
         let marker : Cortex.LBlock :=
-          { cmds := [.cmd (.assert "$stop" HasBool.ff ((.empty : MD).withPropertySummary s))],
+          { cmds := [.cmd (.check "$stop" HasBool.ff ((.empty : MD).withPropertySummary s))],
             transfer := .jump body.entry }
         { entry, blocks := (entry, marker) :: body.blocks }
     { header := { name := p.name, inputs := p.inputs.map Prod.fst,
@@ -811,7 +811,8 @@ def invariantsAsAsserts (b : Body) : Body :=
     cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
       let checks : List IRCmd := b.invariants.flatMap fun inv =>
         if inv.header == l then
-          inv.invariants.zipIdx.map fun ((name, e), i) => .cmd (.assert name e (inv.mds.getD i .empty))
+          inv.invariants.zipIdx.map fun ((name, e), i) =>
+            .cmd (.check name e (inv.mds.getD i .empty))
         else []
       (l, { blk with cmds := checks ++ blk.cmds }) }
     invariants := [] }
@@ -1010,7 +1011,7 @@ partial def stampExpr (prog : UnorderedProgram) (tys : Core.Expression.Ident →
 
 /-- The stop at `md`, labelled `label`, of an annotation with a read that cannot be hoisted. -/
 def stampUnsupportedCheck (label : String) (md : MD) : IRCmd :=
-  .cmd (.assert label HasBool.ff (md.withPropertySummary
+  .cmd (.check label HasBool.ff (md.withPropertySummary
     "unsupported: a heap read that depends on a bound variable"))
 
 /-- The commands that run the annotation `mk e` at `md`: its hoisted reads, then the annotation
@@ -1135,11 +1136,12 @@ partial def stampCheck (prog : UnorderedProgram) (tys : Core.Expression.Ident �
       emitBlock (bl, { cmds := (bcmds.push (assign k inc)).toList, transfer := .jump head })
       return (cont, #[])
 
-/-- The block `l` being built, with its commands so far, after the command `c`: an `assert` or an
-`assume` by `stampCheck`, a `cover` by `stampAnnotation`. -/
+/-- The block `l` being built, with its commands so far, after the command `c`: an `assert`, a
+`check` or an `assume` by `stampCheck`, a `cover` by `stampAnnotation`. -/
 def stampCmd (prog : UnorderedProgram) (tys : Core.Expression.Ident → Option LMonoTy) :
     Label × Array IRCmd → IRCmd → StampM (Label × Array IRCmd)
   | seg, .cmd (.assert l e md) => stampCheck prog tys l md (fun e => .cmd (.assert l e md)) seg e
+  | seg, .cmd (.check l e md) => stampCheck prog tys l md (fun e => .cmd (.check l e md)) seg e
   | seg, .cmd (.assume l e md) => stampCheck prog tys l md (fun e => .cmd (.assume l e md)) seg e
   | (b, cs), .cmd (.cover l e md) => do
     return (b, cs ++ (← stampAnnotation prog tys l e md fun e => .cmd (.cover l e md)).toArray)
@@ -1226,7 +1228,7 @@ def postsInBody (globals : List Core.Expression.Ident) (p : Procedure) : Procedu
       let md := if post.md.getPropertySummary.isSome then post.md
         else post.md.withPropertySummary "postcondition"
       let e := postAtReturn ins olds post.cond
-      if post.free then .cmd (.assume label e md) else .cmd (.assert label e md)
+      if post.free then .cmd (.assume label e md) else .cmd (.check label e md)
     if checks.isEmpty then p else
     { p with
       ensures := p.ensures.filter (!hasStamp ·.cond)
@@ -1372,8 +1374,10 @@ def checkOutcome (a : EventArg) : CheckOutcome :=
 /-- The assertions of `trace` in order, each with its summary and outcome. -/
 def classify (trace : Trace) : List (MD × String × CheckOutcome) :=
   trace.filterMap fun
-    | .assert a => some ((a.metadata : MD), ((a.metadata : MD).getPropertySummary).getD "assertion", checkOutcome a)
-    | _ => none
+    | .assert a | .check a =>
+      some ((a.metadata : MD), ((a.metadata : MD).getPropertySummary).getD "assertion",
+        checkOutcome a)
+    | .assume _ | .cover _ => none
 
 def unevaluated (trace : Trace) : Nat := (classify trace).countP (·.2.2 matches .unevaluated)
 
@@ -1396,10 +1400,11 @@ def stopAtUndecidedAssumption {α : Type} (result : Except StopReason α) (trace
     | _ => none
   match trace.zipIdx.findSome? fun
       | (.assume a, i) => (undecided a).map fun why => (i, (a.metadata : MD), why)
-      | _ => none with
+      | (.assert _, _) | (.check _, _) | (.cover _, _) => none with
   | some (i, md, why) =>
     let before := trace.take i
-    let mds := md :: before.reverse.map fun | .assert a | .assume a | .cover a => (a.metadata : MD)
+    let mds := md :: before.reverse.map fun
+      | .assert a | .check a | .assume a | .cover a => (a.metadata : MD)
     let at_ := (mds.find? fun md => (Imperative.getFileRange md).isSome).getD md
     (.error (.at at_ (.implementationDefined why)), before)
   | none => (result, trace)

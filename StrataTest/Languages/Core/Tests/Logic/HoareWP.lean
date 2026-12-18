@@ -412,7 +412,7 @@ spec {
   } else {
     t := 2;
   }
-  assert [positive]: int.gt(t, 0);
+  check [positive]: int.gt(t, 0);
   r := t;
 };
 

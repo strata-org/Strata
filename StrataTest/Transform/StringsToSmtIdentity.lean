@@ -80,13 +80,13 @@ spec {
 }
 {
   var z : string := str.concat(x, y);
-  assert [lenSum]: str.len(z) == int.add(3, str.len(y));
-  assert [re]: str.in.re(x, re.*(re.range("a", "z"))) ==> str.prefixof("", x);
-  assert [code]: int.lt(str.to_code(str.at(x, 0)), 196608);
-  assert [idx]: str.indexof(z, y, 0) == int.neg(1) ==> !str.contains(z, y);
-  assert [ax]: int.le(0, f(z));
-  assert [lt]: str.lt("a", "b") && str.le(x, x);
-  assert [wrong]: x == y;
+  check [lenSum]: str.len(z) == int.add(3, str.len(y));
+  check [re]: str.in.re(x, re.*(re.range("a", "z"))) ==> str.prefixof("", x);
+  check [code]: int.lt(str.to_code(str.at(x, 0)), 196608);
+  check [idx]: str.indexof(z, y, 0) == int.neg(1) ==> !str.contains(z, y);
+  check [ax]: int.le(0, f(z));
+  check [lt]: str.lt("a", "b") && str.le(x, x);
+  check [wrong]: x == y;
 };
 #end
 
@@ -96,8 +96,8 @@ program Core;
 procedure Maps(m : Map int string, k : int)
 {
   var n : Map int string := m[k := "v"];
-  assert [sel]: n[k] == "v";
-  assert [other]: n[int.add(k, 1)] == m[int.add(k, 1)];
+  check [sel]: n[k] == "v";
+  check [other]: n[int.add(k, 1)] == m[int.add(k, 1)];
 };
 #end
 
@@ -107,8 +107,8 @@ program Core;
 datatype Opt () { None(), Some(val: string) };
 procedure D(o : Opt)
 {
-  assert [tester]: Opt..isSome(o) ==> !Opt..isNone(o);
-  assert [someVal]: Opt..val(Some("a")) == "a";
+  check [tester]: Opt..isSome(o) ==> !Opt..isNone(o);
+  check [someVal]: Opt..val(Some("a")) == "a";
 };
 #end
 
@@ -135,11 +135,11 @@ spec {
   {
     i := int.add(i, 1);
   }
-  assert [done]: i == n;
+  check [done]: i == n;
   call Inc(i, out r);
-  assert [called]: int.lt(n, r);
+  check [called]: int.lt(n, r);
   if (int.lt(n, 5)) {
-    assert [small]: int.lt(i, 5);
+    check [small]: int.lt(i, 5);
   } else {
     cover [big]: int.le(5, i);
   }
@@ -152,10 +152,10 @@ program Core;
 function double(x : int) : int { int.add(x, x) }
 procedure V(r : real, q : Sequence int)
 {
-  assert [dbl]: double(3) == 6;
-  assert [bv]: bv{8}(0) == bv{8}(0);
-  assert [seq]: int.le(0, Sequence.length(q));
-  assert [quant]: forall i : int :: exists j : int :: int.lt(i, j);
+  check [dbl]: double(3) == 6;
+  check [bv]: bv{8}(0) == bv{8}(0);
+  check [seq]: int.le(0, Sequence.length(q));
+  check [quant]: forall i : int :: exists j : int :: int.lt(i, j);
 };
 #end
 

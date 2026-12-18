@@ -1175,7 +1175,7 @@ spec {
   } {
   var xs : (MyList int);
   xs := Cons(7, Nil);
-  assert [set_r_calls_head_0]: MyList..isCons(xs);
+  check [set_r_calls_head_0]: MyList..isCons(xs);
   r := |$__mono#head#int|(xs);
 };
 -/

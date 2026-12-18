@@ -55,8 +55,8 @@ info: procedure exprForm()
 {
   var x: int := 5;
   var y: int := x := x + 2;
-  assert x == 7;
-  assert y == 7
+  check x == 7;
+  check y == 7
 };
 -/
 #guard_msgs in
@@ -68,8 +68,8 @@ procedure exprForm()
 {
   var x: int := 5;
   var y: int := (x += 2);
-  assert x == 7;
-  assert y == 7
+  check x == 7;
+  check y == 7
 };
 #end
 
@@ -82,8 +82,8 @@ info: procedure nestedRhs()
   var x: int := 1;
   var y: int := 10;
   x := x + (y := y + 1);
-  assert y == 11;
-  assert x == 12
+  check y == 11;
+  check x == 12
 };
 -/
 #guard_msgs in
@@ -96,8 +96,8 @@ procedure nestedRhs()
   var x: int := 1;
   var y: int := 10;
   x += (y += 1);
-  assert y == 11;
-  assert x == 12
+  check y == 11;
+  check x == 12
 };
 #end
 

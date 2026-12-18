@@ -140,11 +140,11 @@ def prepare (p : Procedure) (c : SourceCheck) : Option (DetCFG × CFGTarget) := 
 /-! ## Claims and their validity -/
 
 /-- An event fails the check `target` of the kind `isCover` (`Calls.assertFailureHalt`): for an
-    assertion, an assertion event with the target's id whose condition is false; for a cover, a
-    cover event with the target's id whose condition is true. -/
+    assertion, an assertion or check-only assertion event with the target's id whose condition is
+    false; for a cover, a cover event with the target's id whose condition is true. -/
 def failureOfKind (isCover : Bool) (target : AssertId Expression) (fuel : Nat) :
     IEvent Expression → Bool
-  | ev@(.assert _) => !isCover && Calls.assertFailureHalt target fuel ev
+  | ev@(.assert _) | ev@(.check _) => !isCover && Calls.assertFailureHalt target fuel ev
   | ev@(.cover _) => isCover && Calls.assertFailureHalt target fuel ev
   | .assume _ => false
 
@@ -155,7 +155,8 @@ def failureOfKind (isCover : Bool) (target : AssertId Expression) (fuel : Nat) :
 def kindInterrupt (isCover : Bool) (target : AssertId Expression) (fuel : Nat) :
     IEvent Expression → Option StopReason
   | ev@(.assume _) => Calls.enforceInterrupt target fuel ev
-  | ev => if failureOfKind isCover target fuel ev then some (.interrupted "target failure reached")
+  | ev@(.assert _) | ev@(.check _) | ev@(.cover _) =>
+    if failureOfKind isCover target fuel ev then some (.interrupted "target failure reached")
     else none
 
 /-- The strict replay of `c` through `runCoreInterpCFG π` at fuel `fuel`, stopping at a false
@@ -342,7 +343,7 @@ in turn. A decision whose run or check runs out of work gives no claim. -/
     budget left. -/
 def failureOfKindW (isCover : Bool) (target : AssertId Expression) (fuel : Nat) :
     IEvent Expression → Nat → Option (Bool × Nat)
-  | ev@(.assert _), w =>
+  | ev@(.assert _), w | ev@(.check _), w =>
     if isCover then some (false, w) else Calls.assertFailureHaltW target fuel ev w
   | ev@(.cover _), w =>
     if isCover then Calls.assertFailureHaltW target fuel ev w else some (false, w)
@@ -352,8 +353,9 @@ def failureOfKindW (isCover : Bool) (target : AssertId Expression) (fuel : Nat) 
 def kindInterruptW (isCover : Bool) (target : AssertId Expression) (fuel : Nat) :
     WorkHook Expression
   | ev@(.assume _), w => Calls.enforceInterruptW target fuel ev w
-  | ev, w => (failureOfKindW isCover target fuel ev w).map fun (b, w') =>
-    (if b then some (.interrupted "target failure reached") else none, w')
+  | ev@(.assert _), w | ev@(.check _), w | ev@(.cover _), w =>
+    (failureOfKindW isCover target fuel ev w).map fun (b, w') =>
+      (if b then some (.interrupted "target failure reached") else none, w')
 
 /-- `genuineFeasibleCFGB` within the work budget: the replay (`cfgReplayRun`) metered with
     `liftWorkBudget` steps, then its trace checked from the steps left: the failure scan, then

@@ -198,11 +198,11 @@ omit [HasFvar P] [HasBoolOps P] [HasOps P] [HasInt P] [HasIntOps P]
 omit [HasFvars P] in
 /-- The trailing skip assertion inserted by the block translation is
 semantically true, hence stutter-eligible. -/
-private theorem skip_assert_event_true [LawfulHasVal P]
+private theorem skip_check_event_true [LawfulHasVal P]
     {ρ : Env P}
     (hwfv : WellFormedSemanticEvalVal (P := P) ρ.factory) :
     Event.isTrueAssumeOrAssert
-      (Event.assert (EventArg.mk ρ.factory ρ.store "$__skip" HasBool.tt .empty)) :=
+      (Event.check (EventArg.mk ρ.factory ρ.store "$__skip" HasBool.tt .empty)) :=
   hwfv.eval_tt ρ.store
 
 omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [HasSubstFvar P] in
@@ -318,9 +318,9 @@ private theorem detToKleene_config_step [LawfulHasVal P]
         simp only [BlockToKleeneStmt.eq_1, Option.some.injEq] at ht
         subst targetStmt
         exact ⟨.terminal _,
-          [Event.assert (EventArg.mk ρ.factory ρ.store "$__skip" HasBool.tt .empty)],
-          .step _ _ _ _ _ (StepKleeneE.step_cmd EvalCmdE.eval_assert) (.refl _),
-          .terminal, .stutter_right trivial (skip_assert_event_true hwfv) .nil⟩
+          [Event.check (EventArg.mk ρ.factory ρ.store "$__skip" HasBool.tt .empty)],
+          .step _ _ _ _ _ (StepKleeneE.step_cmd EvalCmdE.eval_check) (.refl _),
+          .terminal, .stutter_right trivial (skip_check_event_true hwfv) .nil⟩
       | step_stmts_cons =>
         obtain ⟨headTarget, restTarget, hhead, hrest, rfl⟩ :=
           block_transform_some _ _ _ ht

@@ -279,6 +279,35 @@ theorem assert_eval (params : InitEnvWFParams)
   assert (factory := factory) π params label e md Pre
     (fun ρ₀ hpre _ => Or.inl ⟨hfac ρ₀ hpre, hvalid ρ₀ hpre⟩)
 
+/-- Check: an assertion no assumption follows.  The store is unchanged, and the checked
+    condition must hold in every world at every environment the precondition admits. -/
+theorem check (params : InitEnvWFParams)
+    (label : String) (e : Expression.Expr) (md : Imperative.MetaData Expression)
+    (Pre : Imperative.Env Expression → Prop)
+    (hvalid : ∀ (ρ₀ : Imperative.Env Expression), Pre ρ₀ →
+      ∀ world, (DenoteBasedInterp factory).holds world
+        { factory := ρ₀.factory, store := ρ₀.store, label := label, expr := e,
+          metadata := md }) :
+    Triple π params Pre [Statement.check label e md] Pre (factory := factory) := by
+  refine cmd (factory := factory) π params _ Pre Pre (fun ρ₀ σ' emitted hpre _ hstep => ?_)
+  cases hstep with
+  | cmd_sem hbase =>
+    cases hbase with
+    | eval_check =>
+        exact ⟨⟨fun _ world _ => hvalid ρ₀ hpre world, True.intro⟩, fun _ => hpre⟩
+
+/-- Check, where the precondition fixes the runtime factory to be over `factory`: the checked
+    condition then holds exactly when it evaluates to `true`. -/
+theorem check_eval (params : InitEnvWFParams)
+    (label : String) (e : Expression.Expr) (md : Imperative.MetaData Expression)
+    (Pre : Imperative.Env Expression → Prop)
+    (hfac : ∀ (ρ₀ : Imperative.Env Expression), Pre ρ₀ → ρ₀.factory.factory = factory)
+    (hvalid : ∀ (ρ₀ : Imperative.Env Expression), Pre ρ₀ →
+      Expression.eval ρ₀.factory ρ₀.store e = some (HasBool.ttVal ρ₀.factory)) :
+    Triple π params Pre [Statement.check label e md] Pre (factory := factory) :=
+  check (factory := factory) π params label e md Pre
+    (fun ρ₀ hpre _ => Or.inl ⟨hfac ρ₀ hpre, hvalid ρ₀ hpre⟩)
+
 /-! ## Structural rules -/
 
 /-- Sequencing: glue two triples along the concatenation of their statement lists.

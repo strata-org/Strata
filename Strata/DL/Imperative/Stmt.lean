@@ -1080,9 +1080,7 @@ mutual
   | .cmd (.init _ _ .nondet _) => true
   | .cmd (.set _ (.det _) _) => true
   | .cmd (.set _ .nondet _) => true
-  | .cmd (.assert _ _ _) => true
-  | .cmd (.assume _ _ _) => true
-  | .cmd (.cover _ _ _) => true
+  | .cmd (.event _ _ _ _) => true
   | .block _ bss _ => Block.transportShape bss
   | .ite (.det _) tss ess _ => Block.transportShape tss && Block.transportShape ess
   | .ite .nondet tss ess _ => Block.transportShape tss && Block.transportShape ess
@@ -1406,7 +1404,7 @@ The RHS-only form is load-bearing: `nondetElim` reads its own fresh guard
 mutual
 
 /-- "names is fresh in every command RHS of `s`": every `z ∈ names` is absent
-from each `init`/`set` rhs and each `assert`/`assume`/`cover` condition at any
+from each `init`/`set` rhs and each `assert`/`check`/`assume`/`cover` condition at any
 depth in `s`, with `.ite`/`.loop` recursing into branches/body only (the
 guard/invariant/measure read positions are NOT checked). -/
 @[expose] def Stmt.namesFreshInRhsExprs {P : PureExpr} [HasFvars P]
@@ -1414,9 +1412,7 @@ guard/invariant/measure read positions are NOT checked). -/
   match s with
   | .cmd (.init _ _ rhs _) => List.Disj names (ExprOrNondet.getVars rhs)
   | .cmd (.set _ rhs _) => List.Disj names (ExprOrNondet.getVars rhs)
-  | .cmd (.assert _ e _) => List.Disj names (HasFvars.getFvars e)
-  | .cmd (.assume _ e _) => List.Disj names (HasFvars.getFvars e)
-  | .cmd (.cover _ e _) => List.Disj names (HasFvars.getFvars e)
+  | .cmd (.event _ _ e _) => List.Disj names (HasFvars.getFvars e)
   | .block _ bss _ => Block.namesFreshInRhsExprs names bss
   | .ite _ tss ess _ =>
     Block.namesFreshInRhsExprs names tss ∧ Block.namesFreshInRhsExprs names ess
@@ -1479,10 +1475,11 @@ defined before it, with no re-initialization (`Block.readsDefined`).
 The order conditions restrict no statement kind; `Core.Statements.hasObligationForm`, which
 restricts *which* statements occur, says nothing about their order or about scoping. -/
 
-/-- A check: an `assert` or a `cover`. -/
+/-- A check: an `assert`, a `check` or a `cover`. -/
 @[expose] def Stmt.isCheck {P : PureExpr} : Stmt P (CmdExt P) → Bool
-  | .cmd (.cmd (.assert _ _ _)) | .cmd (.cmd (.cover _ _ _)) => true
-  | _ => false
+  | .cmd (.cmd (.assert _ _ _)) | .cmd (.cmd (.check _ _ _)) | .cmd (.cmd (.cover _ _ _)) => true
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+  | .block .. | .ite .. | .loop .. | .exit .. => false
 
 /-- The metadata of a statement: that of its command, or the metadata the statement carries. -/
 @[expose] def Stmt.getMetaData {P : PureExpr} : Stmt P (CmdExt P) → MetaData P
@@ -1496,7 +1493,8 @@ mutual
   | .cmd (.cmd (.set loc (.det e) _)) => P.locUses loc ++ HasFvars.getFvars e
   | .cmd (.cmd (.init x _ .nondet _)) => [x]
   | .cmd (.cmd (.set loc .nondet _)) => P.locUses loc
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     HasFvars.getFvars e
   | .cmd (.call _ _ args _) =>
     (CallArg.getInArgs args).flatMap HasFvars.getFvars ++ CallArg.getLhs args
@@ -1523,8 +1521,8 @@ end
       rest.isEmpty && Block.nondetIteLast thenSs && Block.nondetIteLast elseSs
   | _ :: rest => Block.nondetIteLast rest
 
-/-- Every `.assert` is followed in its list only by `assert`s and `cover`s, checked in the
-    branches of every `.ite` too (not inside blocks or loops). It allows every statement kind
+/-- Every `.assert` is followed in its list only by `assert`s, `check`s and `cover`s, checked in
+    the branches of every `.ite` too (not inside blocks or loops). It allows every statement kind
     before an `assert` and constrains only what may follow one. -/
 @[expose] def Block.onlyChecksAfterAssert {P : PureExpr} : Block P (CmdExt P) → Bool
   | [] => true
@@ -1534,20 +1532,21 @@ end
         Block.onlyChecksAfterAssert rest
   | _ :: rest => Block.onlyChecksAfterAssert rest
 
-/-- Is the list in tree form: only `init`, `set`, `assume`, `assert`, `cover` and `ite *`, every
-    `ite *` the last statement of its list? This is the shape of the guarded programs the WP phase
-    produces, and the form `Core.Statements.treeForm` checks. -/
+/-- Is the list in tree form: only `init`, `set`, `assume`, `assert`, `check`, `cover` and `ite *`,
+    every `ite *` the last statement of its list? This is the shape of the guarded programs the WP
+    phase produces, and the form `Core.Statements.treeForm` checks. -/
 @[expose] def Block.treeForm {P : PureExpr} : Block P (CmdExt P) → Bool
   | [] => true
   | .cmd (.cmd (.init _ _ _ _)) :: rest | .cmd (.cmd (.set _ _ _)) :: rest
   | .cmd (.cmd (.assume _ _ _)) :: rest | .cmd (.cmd (.assert _ _ _)) :: rest
   | .cmd (.cmd (.cover _ _ _)) :: rest => Block.treeForm rest
   | .ite .nondet t e _ :: rest => rest.isEmpty && Block.treeForm t && Block.treeForm e
+  | .cmd (.cmd (.check _ _ _)) :: rest => Block.treeForm rest
   | _ :: _ => false
   termination_by ss => sizeOf ss
 
-/-- Is the list passive: only `init`, `assume`, `assert`, `cover` and `ite *`, no assignment? This
-    is the shape of the obligation programs the SSA phase produces, and the form
+/-- Is the list passive: only `init`, `assume`, `assert`, `check`, `cover` and `ite *`, no
+    assignment? This is the shape of the obligation programs the SSA phase produces, and the form
     `Core.Statements.hasObligationForm` checks. -/
 @[expose] def Block.passiveForm {P : PureExpr} : Block P (CmdExt P) → Bool
   | [] => true
@@ -1556,6 +1555,7 @@ end
     Block.passiveForm rest
   | .ite .nondet t e _ :: rest =>
     Block.passiveForm t && Block.passiveForm e && Block.passiveForm rest
+  | .cmd (.cmd (.check _ _ _)) :: rest => Block.passiveForm rest
   | _ :: _ => false
   termination_by ss => sizeOf ss
 
@@ -1580,6 +1580,9 @@ end
   | (.cmd (.cmd (.assert _ e _))) :: rest =>
       (HasFvars.getFvars e).all (fun x => defined.contains x) &&
         Block.readsDefined defined rest
+  | (.cmd (.cmd (.check _ e _))) :: rest =>
+      (HasFvars.getFvars e).all (fun x => defined.contains x) &&
+        Block.readsDefined defined rest
   | (.cmd (.cmd (.cover _ e _))) :: rest =>
       (HasFvars.getFvars e).all (fun x => defined.contains x) &&
         Block.readsDefined defined rest
@@ -1587,13 +1590,14 @@ end
       Block.readsDefined defined thenSs && Block.readsDefined defined elseSs
   | _ :: rest => Block.readsDefined defined rest
 
-/-- Every `.assert` is the last statement of its list, checked in the branches of every `.ite`
-    too (not inside blocks or loops). It is stricter than `Block.onlyChecksAfterAssert`, which
-    lets `assert`s and `cover`s follow an `assert`: here nothing follows one, so with
-    `Block.nondetIteLast` every path holds at most one `assert`. -/
+/-- Every `.assert` and every `.check` is the last statement of its list, checked in the
+    branches of every `.ite` too (not inside blocks or loops). It is stricter than
+    `Block.onlyChecksAfterAssert`, which lets `assert`s and `cover`s follow an `assert`: here
+    nothing follows one, so with `Block.nondetIteLast` every path holds at most one assertion. -/
 @[expose] def Block.onlyAssertLast {P : PureExpr} : Block P (CmdExt P) → Bool
   | [] => true
   | (.cmd (.cmd (.assert _ _ _))) :: rest => rest.isEmpty
+  | (.cmd (.cmd (.check _ _ _))) :: rest => rest.isEmpty
   | (.ite _ thenSs elseSs _) :: rest =>
       Block.onlyAssertLast thenSs && Block.onlyAssertLast elseSs && Block.onlyAssertLast rest
   | _ :: rest => Block.onlyAssertLast rest
@@ -1644,7 +1648,8 @@ mutual
   | .cmd (.cmd (.init _ _ .nondet _)) => []
   | .cmd (.cmd (.set loc (.det e) _)) => P.locUses loc ++ exprFV e
   | .cmd (.cmd (.set loc .nondet _)) => P.locUses loc
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     exprFV e
   | .cmd (.call _ _ _ _) => []
   | .block _ ss _ => Block.freeVars ss
@@ -1688,13 +1693,14 @@ mutual
 @[expose] def Block.hasCheck : Block P (CmdExt P) → Bool
   | [] => false
   | s :: rest => Stmt.hasCheck s || Block.hasCheck rest
-/-- Does the statement contain an `assert` or a `cover`, at any depth? -/
+/-- Does the statement contain an `assert`, a `check` or a `cover`, at any depth? -/
 @[expose] def Stmt.hasCheck : Stmt P (CmdExt P) → Bool
-  | .cmd (.cmd (.assert _ _ _)) | .cmd (.cmd (.cover _ _ _)) => true
+  | .cmd (.cmd (.assert _ _ _)) | .cmd (.cmd (.check _ _ _)) | .cmd (.cmd (.cover _ _ _)) => true
   | .block _ ss _ => Block.hasCheck ss
   | .ite _ tss ess _ => Block.hasCheck tss || Block.hasCheck ess
   | .loop _ _ _ body _ => Block.hasCheck body
-  | _ => false
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+  | .exit .. => false
 end
 
 mutual
@@ -1776,7 +1782,8 @@ mutual
   | .cmd (.cmd (.init _ _ .nondet _)) => (b, acc)
   | .cmd (.cmd (.set loc (.det e) _)) => (b, ScopeCount.emitFree b (P.locUses loc ++ exprFV e) acc)
   | .cmd (.cmd (.set loc .nondet _)) => (b, ScopeCount.emitFree b (P.locUses loc) acc)
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     (b, ScopeCount.emitFree b (exprFV e) acc)
   | .cmd (.call _ _ _ _) => (b, acc)
   | .block _ ss _ => Block.freeVarsWalk b acc ss
@@ -1828,7 +1835,8 @@ mutual
   | .cmd (.cmd (.init x _ .nondet _)) => x ∉ S ∧ x ∈ Lc
   | .cmd (.cmd (.set loc (.det e) _)) => (∀ x ∈ P.locUses loc, x ∈ S) ∧ ∀ y ∈ exprFV e, y ∈ S
   | .cmd (.cmd (.set loc .nondet _)) => ∀ x ∈ P.locUses loc, x ∈ S
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     ∀ y ∈ exprFV e, y ∈ S
   | .ite (.det c) tss ess _ =>
     (∀ y ∈ exprFV c, y ∈ S) ∧ Block.WellScoped Lc S tss ∧ Block.WellScoped Lc S ess
@@ -1851,7 +1859,8 @@ mutual
   | .cmd (.cmd (.init x _ .nondet _)) => !S.contains x && Lc.contains x
   | .cmd (.cmd (.set loc (.det e) _)) => (P.locUses loc).all S.contains && (exprFV e).all S.contains
   | .cmd (.cmd (.set loc .nondet _)) => (P.locUses loc).all S.contains
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     (exprFV e).all S.contains
   | .ite (.det c) tss ess _ =>
     (exprFV c).all S.contains && Block.wellScopedB Lc S tss && Block.wellScopedB Lc S ess
@@ -1890,7 +1899,8 @@ mutual
   | .cmd (.cmd (.set loc (.det e) _)) =>
     if (P.locUses loc).all b.contains && (exprFV e).all b.contains then some b else none
   | .cmd (.cmd (.set loc .nondet _)) => if (P.locUses loc).all b.contains then some b else none
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     if (exprFV e).all b.contains then some b else none
   | .ite (.det c) tss ess _ =>
     if (exprFV c).all b.contains then

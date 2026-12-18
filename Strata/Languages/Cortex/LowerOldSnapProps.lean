@@ -197,10 +197,10 @@ theorem evRel_check {G : Core.CoreIdent → Prop} {f : Fac} {σ σ' : Store} (h�
     (he : ∀ y ∈ Imperative.HasFvars.getFvars (P := Core.Expression) e, ¬ G y)
     (l : String) (md : MetaData Core.Expression)
     (mk : EventArg Core.Expression → Event Core.Expression)
-    (hmk : mk = Event.assert ∨ mk = Event.assume ∨ mk = Event.cover) :
+    (hmk : mk = Event.assert ∨ mk = Event.check ∨ mk = Event.assume ∨ mk = Event.cover) :
     EvRel [mk { factory := f, store := σ, label := l, expr := e, metadata := md }]
       [mk { factory := f, store := σ', label := l, expr := e, metadata := md }] := by
-  rcases hmk with rfl | rfl | rfl <;> exact .cons ⟨rfl, rfl, rfl, eval_off hσ he⟩ .nil
+  rcases hmk with rfl | rfl | rfl | rfl <;> exact .cons ⟨rfl, rfl, rfl, eval_off hσ he⟩ .nil
 
 /-- **A base command runs in a store that agrees off `G`**, for a command whose expressions read
 and whose writes name only names off `G`: to a store that agrees off `G`, with events whose
@@ -266,14 +266,18 @@ theorem baseCmd_off {G : Core.CoreIdent → Prop} {Γ Γ' : UnorderedProgram}
     cases h
     exact ⟨σ', _, .eval_assert, evRel_check hσ (hexp e (by simp [IRCmd.exprs])) _ _ _ (.inl rfl),
       .inl ⟨rfl, rfl⟩⟩
+  | check l e md =>
+    cases h
+    exact ⟨σ', _, .eval_check, evRel_check hσ (hexp e (by simp [IRCmd.exprs])) _ _ _
+      (.inr (.inl rfl)), .inl ⟨rfl, rfl⟩⟩
   | assume l e md =>
     cases h
     exact ⟨σ', _, .eval_assume, evRel_check hσ (hexp e (by simp [IRCmd.exprs])) _ _ _
-      (.inr (.inl rfl)), .inl ⟨rfl, rfl⟩⟩
+      (.inr (.inr (.inl rfl))), .inl ⟨rfl, rfl⟩⟩
   | cover l e md =>
     cases h
     exact ⟨σ', _, .eval_cover, evRel_check hσ (hexp e (by simp [IRCmd.exprs])) _ _ _
-      (.inr (.inr rfl)), .inl ⟨rfl, rfl⟩⟩
+      (.inr (.inr (.inr rfl))), .inl ⟨rfl, rfl⟩⟩
 
 /-! ## Calls in stores that agree off a set of names -/
 

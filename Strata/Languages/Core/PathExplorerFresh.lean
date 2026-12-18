@@ -514,7 +514,7 @@ private theorem fr_record {R : Nat → Prop} (k : OblKind)
 /-- An event's argument. -/
 private def evArg {c : ExploreCfg} :
     @IEvent Expression (symLang c) → REventArg Expression (Lambda.Factory CoreLParams)
-  | .assume a | .assert a | .cover a => a
+  | .assume a | .assert a | .check a | .cover a => a
 
 /-- `emit` keeps `Pre` when the event's argument is `ArgOK`. -/
 private theorem fr_emit {Pre : Nat → Prop} (name : String)
@@ -525,6 +525,8 @@ private theorem fr_emit {Pre : Nat → Prop} (name : String)
   | assume arg =>
     exact fr_bind (fr_evalCond arg harg) fun v => fr_assumeCond _ v _
   | assert arg =>
+    exact fr_bind (fr_evalCond arg harg) fun v => fr_record _ arg v
+  | check arg =>
     exact fr_bind (fr_evalCond arg harg) fun v => fr_record _ arg v
   | cover arg =>
     exact fr_bind (fr_evalCond arg harg) fun v => fr_record _ arg v
@@ -569,7 +571,7 @@ def guardNoSym (pre : String) : ExprOrNondet Expression → Bool
 def cmdNoSym (pre : String) : Command → Bool
   | .cmd (.init x _ e _) => !isSymName pre x && guardNoSym pre e
   | .cmd (.set _ e _) => guardNoSym pre e
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => exprNoSym pre e
+  | .cmd (.event _ _ e _) => exprNoSym pre e
   | .call _ _ _ _ => true
 
 /-- The environment's store is `StoreBelow pre n` and its factory is well formed. -/
@@ -685,15 +687,16 @@ private theorem fr_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
             split
             · exact fr_pure _ fun n hn => hupd n name v hn.2 (hn.2.1 name old hold).1 hn.1
             · exact fr_throw _
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       simp only [cmdNoSym] at hb
       dsimp only
       refine fr_bind (Q₁ := fun _ n => EnvBelow c n env)
         (fr_forM _ _ fun ev hev => fr_emit _ ev fun n hn => ?_) fun _ =>
           fr_pure _ fun n hn => ⟨hn.1, hn⟩
       simp only [Cmd.rEmittedEvents, List.mem_cons, List.not_mem_nil, or_false] at hev
-      subst hev
-      exact ⟨hn.1, hb, hn.2⟩
+      first
+        | (rcases hev with rfl | rfl <;> exact ⟨hn.1, hb, hn.2⟩)
+        | (subst hev; exact ⟨hn.1, hb, hn.2⟩)
   have hmono2 : ∀ σ' : @IStore Expression (symLang c), MonoN (fun n =>
       StoreBelow c.pre n (@IStore.get Expression (symLang c) _ σ') ∧ EnvBelow c n env) :=
     fun _ _ _ h hn => ⟨hn.1.mono h, hn.2.mono h⟩
@@ -1602,7 +1605,7 @@ private theorem cmdNoSym_of {pre : String} {c : Command}
       simp only [cmdNoSym, hx, Bool.not_false, Bool.true_and]
       exact guardNoSym_of hr
     | set x e md => exact guardNoSym_of hr
-    | assert l e md | assume l e md | cover l e md => exact exprNoSym_of hr
+    | assert l e md | check l e md | assume l e md | cover l e md => exact exprNoSym_of hr
 
 mutual
 /-- A statement none of whose read or declared variables, nested ones included, is a symbol

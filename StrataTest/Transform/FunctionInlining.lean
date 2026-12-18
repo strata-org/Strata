@@ -380,7 +380,7 @@ surviving un-inlined, locking in that the `.cfg` branch is a genuine no-op for
 the program-level entry point. -/
 
 private def cfgCallPgm : Core.Program :=
-  let cmd : Core.Command := .cmd (.assert "a" myConst.opExpr default)
+  let cmd : Core.Command := .cmd (.check "a" myConst.opExpr default)
   let blk : Imperative.BasicBlock String Core.Command Core.Expression :=
     { cmds := [cmd], transfer := .finish default }
   let cfg : Core.DetCFG := { entry := "b0", blocks := [("b0", blk)] }
@@ -398,7 +398,7 @@ private def cfgCallPgm : Core.Program :=
        | [(lbl, blk)] =>
          lbl == "b0" &&
          (match blk.cmds with
-          | [.cmd (.assert _ e _)] => e == myConst.opExpr  -- un-inlined: .cfg branch is a no-op
+          | [.cmd (.check _ e _)] => e == myConst.opExpr  -- un-inlined: .cfg branch is a no-op
           | _ => false)
        | _ => false)
     | _ => false
@@ -418,7 +418,7 @@ inline function bump(x : int, y : int) : int
 
 procedure P(a : int, b : int)
 {
-  assert [a1]: int.ge(bump(a, b), 0);
+  check [a1]: int.ge(bump(a, b), 0);
 };
 #end
 
@@ -432,7 +432,8 @@ private def assertsOf (p : Core.Program) : Std.Format :=
         | .cfg _ _ | .abstract => []
       | _ => []).flatMap fun s =>
         match s with
-        | .cmd (.cmd (.assert l e _)) => [Std.Format.text s!"{l}: " ++ Std.format e]
+        | .cmd (.cmd (.assert l e _)) | .cmd (.cmd (.check l e _)) =>
+          [Std.Format.text s!"{l}: " ++ Std.format e]
         | _ => [])
     Std.Format.line
 

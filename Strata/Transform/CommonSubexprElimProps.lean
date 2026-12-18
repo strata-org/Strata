@@ -2273,6 +2273,7 @@ theorem stmt_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (s : Stat
     Stmt.mapExpr f (Command.mapExpr f) s = Stmt.mapExpr g (Command.mapExpr g) s := by
   match s with
   | .cmd (.cmd (.assert _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.check _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.assume _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.cover _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.init _ _ e _)) =>
@@ -2334,6 +2335,7 @@ theorem stmt_mapExpr_comp (f g : Expression.Expr → Expression.Expr) (s : State
       Stmt.mapExpr (f ∘ g) (Command.mapExpr (f ∘ g)) s := by
   match s with
   | .cmd (.cmd (.assert _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.check _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.assume _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.cover _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.init _ _ e _)) => cases e <;> simp [Stmt.mapExpr, Command.mapExpr]
@@ -2415,6 +2417,11 @@ theorem command_mapExprM_spec (c : Command) (s : σ) (hs : I s) :
     | assert l e md =>
       obtain ⟨h1, h2⟩ := hf e s hs
       simp only [Command.mapExprM, bind, pure, stateT_bind_apply, stateT_pure_apply, Command.mapExpr]
+      exact ⟨h1, by rw [h2]⟩
+    | check l e md =>
+      obtain ⟨h1, h2⟩ := hf e s hs
+      simp only [Command.mapExprM, bind, pure, stateT_bind_apply, stateT_pure_apply,
+        Command.mapExpr]
       exact ⟨h1, by rw [h2]⟩
     | assume l e md =>
       obtain ⟨h1, h2⟩ := hf e s hs

@@ -61,8 +61,8 @@ spec {
   y := 0;
   if (int.gt(x, 1)) { if (int.gt(x, 5)) { y := 3; } else { y := 1; } } else { y := 2; }
   if (int.gt(x, 2)) { y := int.add(y, 1); }
-  assert [ok]: int.le(y, 4);
-  assert [bad]: int.le(y, 3);
+  check [ok]: int.le(y, 4);
+  check [bad]: int.le(y, 3);
 };
 #end
 
@@ -82,9 +82,9 @@ spec {
   exit_block: {
     if (int.lt(x, 0)) { exit exit_block; }
     y := x;
-    assert [pos]: int.ge(y, 0);
+    check [pos]: int.ge(y, 0);
   }
-  assert [bad]: int.gt(y, 0);
+  check [bad]: int.gt(y, 0);
 };
 #end
 

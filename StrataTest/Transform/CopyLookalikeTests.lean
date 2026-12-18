@@ -79,8 +79,8 @@ program Core;
 function id<a>(x : a) : a { x }
 procedure P()
 {
-  assert [binderTrue]: forall |$__mono#id#int| : int :: id(|$__mono#id#int|) == |$__mono#id#int|;
-  assert [binderFalse]: forall |$__mono#id#int| : int ::
+  check [binderTrue]: forall |$__mono#id#int| : int :: id(|$__mono#id#int|) == |$__mono#id#int|;
+  check [binderFalse]: forall |$__mono#id#int| : int ::
     id(|$__mono#id#int|) == int.add(|$__mono#id#int|, 1);
 };
 #end
@@ -136,7 +136,7 @@ private def labelClashPgm :=
 program Core;
 function id<a>(x : a) : a { x }
 procedure |$__monoP|() {
-  assert [|$__mono________________________#id#int|]: id(1) == 1;
+  check [|$__mono________________________#id#int|]: id(1) == 1;
 };
 #end
 

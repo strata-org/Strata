@@ -123,7 +123,7 @@ cfg entry {
     goto loop;
   }
   loop: {
-    assert [inv]: (y == 0);
+    check [inv]: (y == 0);
     branch (int.lt(y, n)) goto body else goto done;
   }
   body: {

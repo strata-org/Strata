@@ -419,10 +419,10 @@ procedure TestMutualConcrete() spec {
   ensures true;
 }
 {
-  assert [even4]: isEven(4) == true;
-  assert [odd3]: isOdd(3) == true;
-  assert [even3]: isEven(3) == false;
-  assert [odd4]: isOdd(4) == false;
+  check [even4]: isEven(4) == true;
+  check [odd3]: isOdd(3) == true;
+  check [even3]: isEven(3) == false;
+  check [odd4]: isOdd(4) == false;
 };
 #end
 
@@ -513,7 +513,7 @@ procedure TestFibUF(n : int) spec {
   ensures true;
 }
 {
-  assert [fibDef]: fib(n) == int.add(fib(int.sub(n, 1)), fib(int.sub(n, 2)));
+  check [fibDef]: fib(n) == int.add(fib(int.sub(n, 1)), fib(int.sub(n, 2)));
 };
 #end
 
@@ -585,9 +585,9 @@ procedure TestFactConcrete() spec {
   ensures true;
 }
 {
-  assert [fact0]: factorial(0) == 1;
-  assert [fact3]: factorial(3) == 6;
-  assert [fact5]: factorial(5) == 120;
+  check [fact0]: factorial(0) == 1;
+  check [fact3]: factorial(3) == 6;
+  check [fact5]: factorial(5) == 120;
 };
 #end
 
@@ -661,7 +661,7 @@ procedure TestSumFirstCons(h : int, t : IntList, n : int) spec {
   ensures true;
 }
 {
-  assert [consUnfold]: sumFirst(Cons(h, t), 1) == int.add(h, sumFirst(t, 0));
+  check [consUnfold]: sumFirst(Cons(h, t), 1) == int.add(h, sumFirst(t, 0));
 };
 #end
 
@@ -752,8 +752,8 @@ procedure TestQuantArg() spec {
   ensures true;
 }
 {
-  assert [rec_q]: idb(forall x : int :: x == x, 2);
-  assert [rec_true]: idb(true, 2);
+  check [rec_q]: idb(forall x : int :: x == x, 2);
+  check [rec_true]: idb(true, 2);
 };
 #end
 
@@ -803,8 +803,8 @@ procedure TestQuantInConstrArg() spec {
   ensures true;
 }
 {
-  assert [box_quant]: boxid(MkBox(forall x : int :: x == x), 2);
-  assert [box_true]: boxid(MkBox(true), 2);
+  check [box_quant]: boxid(MkBox(forall x : int :: x == x), 2);
+  check [box_true]: boxid(MkBox(true), 2);
 };
 #end
 

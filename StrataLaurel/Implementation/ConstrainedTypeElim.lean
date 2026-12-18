@@ -108,7 +108,8 @@ def constraintCallFor (cx : CteCtx) (ty : HighType)
 
 def conditionsForExpr (cx : CteCtx) (ty : HighType) (ref : StmtExprMd)
     (src : FileRange) : List Condition :=
-  (constraintCallForExpr cx ty ref src (only := some false)).toList.map (fun c => { condition := c }) ++
+  (constraintCallForExpr cx ty ref src (only := some false)).toList.map
+    (fun c => { condition := c }) ++
   (constraintCallForExpr cx ty ref src (only := some true)).toList.map
     (fun c => { condition := c, mode := .Assume })
 
@@ -266,10 +267,11 @@ def elimNode (cx : CteCtx) (model : SemanticModel)
       fun c => ⟨.Assume c, source⟩
     return [node] ++ check
   | .Assign targets _value =>
+    -- Check-only asserts: Laurel's source semantics has no assert here.
     let asserts: List StmtExprMd := targets.filterMap (fun target =>
       let ref : StmtExprMd := VariableMd.toReadbackExpr target
       (constraintCallForExpr cx (computeExprType model ref).val ref (src := source) (only := some false)).map
-        (⟨.Assert · none, source⟩))
+        (⟨.Assert · none true, source⟩))
     let suffix := match targets with
       | [single] => if resultUsed then [VariableMd.toReadbackExpr single] else []
       | _ => []
@@ -304,7 +306,7 @@ def elimNode (cx : CteCtx) (model : SemanticModel)
       match constraintCallForExpr cx (computeExprType model node).val node (src := source) (only := some true) with
       | some c =>
         let summary := "the value read from a field that another generic instantiation shares has its declared type"
-        return [⟨.Assert c (some summary), source⟩, node]
+        return [⟨.Assert c (some summary) true, source⟩, node]
       | none => return [node]
     else
     if !cx.assumes then return [node] else
@@ -337,7 +339,8 @@ private def addExitChecks (cx : CteCtx) (outputs : List Parameter)
     (body : StmtExprMd) : StmtExprMd :=
   let checks (at? : Option FileRange) : List StmtExprMd := outputs.filterMap fun p =>
     let src := at?.getD p.type.source
-    (constraintCallFor cx p.type.val p.name (src := src) (only := some false)).map (⟨.Assert · none, src⟩)
+    (constraintCallFor cx p.type.val p.name (src := src) (only := some false)).map
+      (⟨.Assert · none true, src⟩)
   let assignsOutput (s : StmtExprMd) : Bool := match s.val with
     | .Assign [⟨.Local n, _⟩] _ =>
       outputs.any fun p => p.name.text == n.text && p.name.uniqueId == n.uniqueId
@@ -412,7 +415,8 @@ private def mkWitnessProc (cx : CteCtx) (ct : ConstrainedType) : Procedure :=
     (constraintCallFor cx ct.base.val witnessId (src := src) (only := some true)).toList.map
       (⟨.Assume ·, src⟩)
   let assert : StmtExprMd :=
-    ⟨.Assert (constraintCallFor cx (.UserDefined ct.name) witnessId (src := src)).get! none, src⟩
+    ⟨.Assert (constraintCallFor cx (.UserDefined ct.name) witnessId (src := src)).get! none true,
+      src⟩
   { name := { mkId s!"$witness_{ct.name.text}" with source := ct.name.source }
     inputs := []
     outputs := []

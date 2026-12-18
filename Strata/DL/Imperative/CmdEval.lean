@@ -63,11 +63,14 @@ def Cmd.eval [BEq P.Ident] [EC : EvalContext P S] (σ : S) (c : Cmd P) : Cmd P �
               let c' := .set loc .nondet (md.pushElem (.var x) (.expr expr))
               (c', σ)
 
-    | .assert label e md =>
+    | .assert label e md | .check label e md =>
       let (e, σ) := EC.preprocess σ c e
       let e := EC.eval σ e
       let assumptions := EC.getPathConditions σ
-      let c' := .assert label e md
+      -- The residual command keeps the kind of `c`: an assertion or a check-only assertion.
+      let c' : Cmd P := match c with
+        | .check .. => .check label e md
+        | .assert .. | .assume .. | .cover .. | .init .. | .set .. => .assert label e md
       let propType := convertMetaDataPropertyType md
       match EC.denoteBool e with
       | some true => -- Proved via evaluation.
@@ -173,7 +176,7 @@ def Cmd.run {P S} [BEq P.Ident] [EC : EvalContext P S] (σ : S) (c : Cmd P) : S 
               let (expr, σ) := EC.genFreeVar σ x xty
               EC.update σ x xty expr
 
-    | .assert label e md =>
+    | .assert label e md | .check label e md =>
       let (e, σ) := EC.preprocess σ c e
       let e := EC.eval σ e
       match EC.denoteBool e with

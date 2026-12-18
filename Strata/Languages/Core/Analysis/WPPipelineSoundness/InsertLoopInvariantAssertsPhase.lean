@@ -228,8 +228,8 @@ private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNonde
   cases g <;> cases m <;>
     simp [Core.mapStmtsTys_eq_map, Stmt.invChecked, entryAsserts, entryAssumes,
       exitAssumes, loopBody, midAssumes, maintainAsserts, measurePre, measurePost,
-      map_mapIdx, mapIdx_map, mapStmtTys_cmd, mapStmtTys_loop, mapCmdTys_assert, mapCmdTys_assume,
-      mapCmdTys_init, HasPassiveCmds.assert, HasPassiveCmds.assume, HasInit.init,
+      map_mapIdx, mapIdx_map, mapStmtTys_cmd, mapStmtTys_loop, mapCmdTys_check, mapCmdTys_assume,
+      mapCmdTys_init, HasPassiveCmds.check, HasPassiveCmds.assume, HasInit.init,
       Core.mapExprTys_subst_not, Core.mapExprTys_subst_lt, Core.mapExprTys_subst_mkTypedFvar_int,
       ExprOrNondet.map, hint, hzero]
 
@@ -694,12 +694,12 @@ private theorem tyL_append {Γ : VarTyping Expression} :
   | s :: a, b => by
     rw [List.cons_append, tyL_cons, tyL_cons, tyL_append]
     exact ⟨fun ⟨h₁, h₂, h₃⟩ => ⟨⟨h₁, h₂⟩, h₃⟩, fun ⟨⟨h₁, h₂⟩, h₃⟩ => ⟨h₁, h₂, h₃⟩⟩
-/-- Every statement of `l` is an assertion or an assumption of a Boolean condition. -/
+/-- Every statement of `l` is a check or an assumption of a Boolean condition. -/
 private def BoolChecks (l : Statements) : Prop :=
   ∀ s ∈ l, ∃ lbl e md, Expression.Typed e HasBool.boolTy ∧
-    (s = .cmd (.cmd (.assert lbl e md)) ∨ s = .cmd (.cmd (.assume lbl e md)))
+    (s = .cmd (.cmd (.check lbl e md)) ∨ s = .cmd (.cmd (.assume lbl e md)))
 
-/-- Assertions and assumptions of Boolean conditions have the typing facts under every typing and
+/-- Checks and assumptions of Boolean conditions have the typing facts under every typing and
     leave it as it is. -/
 private theorem tyL_passive {Γ : VarTyping Expression} :
     ∀ {l : Statements}, BoolChecks l → TyL Γ l ∧ extL Γ l = Γ
@@ -709,12 +709,12 @@ private theorem tyL_passive {Γ : VarTyping Expression} :
     · have ⟨h₁, h₂⟩ := tyL_passive (Γ := Γ) (l := l) fun s hs => h s (List.mem_cons_of_mem _ hs)
       exact ⟨tyL_cons.2 ⟨⟨trivial, he, trivial⟩, h₁⟩, h₂⟩
 
-/-- An indexed list of assertions or of assumptions of the invariants of a loop is a list of
+/-- An indexed list of checks or of assumptions of the invariants of a loop is a list of
     Boolean checks when the invariants are Boolean. -/
 private theorem boolChecks_mapIdx (inv : List (String × Expression.Expr))
     (hinv : ∀ lp ∈ inv, Expression.Typed lp.2 HasBool.boolTy)
     (f : Nat → String × Expression.Expr → Statement)
-    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.assert lbl x.2 md)) ∨
+    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.check lbl x.2 md)) ∨
       f i x = .cmd (.cmd (.assume lbl x.2 md))) :
     BoolChecks (inv.mapIdx f) := fun s hs => by
   obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.1 hs
@@ -758,8 +758,8 @@ private theorem tyL_cmd {Γ Γ' : VarTyping Expression} (hΓ : AgreeOffL mp Γ �
     | .cmd (.set _ .nondet _), _, _ => trivial
     | .cmd (.init _ _ (.det _) _), hr, _ => exact hr
     | .cmd (.init _ _ .nondet _), _, _ => trivial
-    | .cmd (.assert ..), _, _ | .cmd (.assume ..), _, _ | .cmd (.cover ..), _, _
-    | .call .., _, _ => trivial
+    | .cmd (.assert ..), _, _ | .cmd (.check ..), _, _ | .cmd (.assume ..), _, _
+    | .cmd (.cover ..), _, _ | .call .., _, _ => trivial
   · rcases c with ((_ | ⟨x, rhs, md⟩ | _) | _)
     case cmd.set => exact ⟨hn.1, fun y hy hN => (hn.2 y hy hN).imp fun _ ⟨hT, hg⟩ =>
       ⟨(hmod y hy).trans hT, hg⟩⟩
@@ -933,15 +933,15 @@ theorem wellTyped_contractWrapped {q : Core.Procedure} {ss ss' : Statements}
 
 /-! ## Expressions of the checked bodies -/
 
-/-- The expressions of an indexed list of assertions or of assumptions of the invariants of a
+/-- The expressions of an indexed list of checks or of assumptions of the invariants of a
     loop are the invariants. -/
 private theorem blockExprs_mapIdx (inv : List (String × Expression.Expr))
     (f : Nat → String × Expression.Expr → Statement)
-    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.assert lbl x.2 md)) ∨
+    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.check lbl x.2 md)) ∨
       f i x = .cmd (.cmd (.assume lbl x.2 md))) :
     ∀ e ∈ Core.Statements.collectExprs (inv.mapIdx f), e ∈ inv.map (·.2) := by
   suffices h : ∀ (l : Statements), (∀ s ∈ l, ∃ lbl e md, e ∈ inv.map (·.2) ∧
-      (s = .cmd (.cmd (.assert lbl e md)) ∨ s = .cmd (.cmd (.assume lbl e md)))) →
+      (s = .cmd (.cmd (.check lbl e md)) ∨ s = .cmd (.cmd (.assume lbl e md)))) →
       ∀ e ∈ Core.Statements.collectExprs l, e ∈ inv.map (·.2) by
     refine h _ fun s hs => ?_
     obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.1 hs
@@ -990,7 +990,7 @@ private theorem stmtRel_exprs {P : Expression.Expr → Prop}
     have hi : ∀ e ∈ inv.map (·.2), P e := fun e h' => h e (.inl (.inr h'))
     have hbd := blockRel_exprs hnot hlb hdec hb (fun e h' => h e (.inr h'))
     have hinv : ∀ (f : Nat → String × Expression.Expr → Statement),
-        (∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.assert lbl x.2 md)) ∨
+        (∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.check lbl x.2 md)) ∨
           f i x = .cmd (.cmd (.assume lbl x.2 md))) →
         ∀ e ∈ Core.Statements.collectExprs (inv.mapIdx f), P e :=
       fun f hf e he => hi e (blockExprs_mapIdx inv f hf e he)
@@ -1007,7 +1007,7 @@ private theorem stmtRel_exprs {P : Expression.Expr → Prop}
       · cases m with
         | none => simp [measurePre, collect_exprs] at he
         | some me =>
-          simp only [measurePre, HasInit.init, HasPassiveCmds.assert, collect_exprs,
+          simp only [measurePre, HasInit.init, HasPassiveCmds.check, collect_exprs,
             ExprOrNondet.toList, List.append_nil, List.mem_append, List.mem_singleton] at he
           exact he.elim (fun h => h ▸ hm _ (List.mem_singleton_self _)) fun h => h ▸ hlb n
       · exact hbd e he
@@ -1015,7 +1015,7 @@ private theorem stmtRel_exprs {P : Expression.Expr → Prop}
       · cases m with
         | none => simp [measurePost, collect_exprs] at he
         | some me =>
-          simp only [measurePost, HasPassiveCmds.assert, collect_exprs, List.append_nil,
+          simp only [measurePost, HasPassiveCmds.check, collect_exprs, List.append_nil,
               List.mem_singleton] at he
           exact he ▸ hdec n me (hm me (List.mem_singleton_self _))
     · exact hinv _ (fun _ _ => ⟨_, _, .inr rfl⟩) e he
@@ -1175,7 +1175,7 @@ private theorem allDeclTys_of_forall {P : LTy → Prop} :
 /-- Assertions and assumptions of invariants declare no type. -/
 private theorem mapIdx_declTys {P : LTy → Prop} (inv : List (String × Expression.Expr))
     (f : Nat → String × Expression.Expr → Statement)
-    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.assert lbl x.2 md)) ∨
+    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.check lbl x.2 md)) ∨
       f i x = .cmd (.cmd (.assume lbl x.2 md))) : Statements.AllDeclTys P (inv.mapIdx f) :=
   allDeclTys_of_forall _ fun s hs => by
     obtain ⟨i, -, rfl⟩ := List.mem_mapIdx.1 hs

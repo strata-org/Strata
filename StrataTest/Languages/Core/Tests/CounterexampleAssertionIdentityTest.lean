@@ -36,14 +36,14 @@ private def sequentialSpurious :=
 program Core;
 procedure p(x : int)
 {
-  assert [L]: x != 0;
+  check [L]: x != 0;
   var i : int := 0;
   while (int.lt(i, 10))
     invariant int.le(0, i)
   {
     i := int.add(i, 1);
   }
-  if (i != 10) { assert [L]: x != 0; }
+  if (i != 10) { check [L]: x != 0; }
 };
 #end
 
@@ -133,7 +133,7 @@ private def spuriousCross :=
 program Core;
 procedure p1()
 {
-  assert [L]: false;
+  check [L]: false;
 };
 procedure p2()
 {
@@ -143,7 +143,7 @@ procedure p2()
   {
     i := int.add(i, 1);
   }
-  if (i != 10) { assert [L]: false; }
+  if (i != 10) { check [L]: false; }
 };
 #end
 
@@ -210,11 +210,11 @@ program Core;
 procedure p1(x : int)
 spec { requires [pre]: x != 7; }
 {
-  assert [L]: x != 7;
+  check [L]: x != 7;
 };
 procedure p2(x : int)
 {
-  assert [L]: x != 7;
+  check [L]: x != 7;
 };
 #end
 
@@ -267,7 +267,7 @@ procedure P()
   while (int.lt(i, 3))
   {
     i := int.add(i, 1);
-    assert [foo_calls_bar_0]: i != 0;
+    check [foo_calls_bar_0]: i != 0;
   }
 };
 #end
@@ -316,7 +316,7 @@ procedure P(n : int)
     invariant int.le(i, 1)
   {
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_7_x]: i != 0;
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_7_x]: i != 0;
   }
 };
 #end
@@ -371,7 +371,7 @@ spec { requires [pre]: int.gt(a, 0); }
 procedure P(x : int) {
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [$__callElimAssert_pre_2]: i == 1;
+  check [$__callElimAssert_pre_2]: i == 1;
   var r : int := 0;
   call F(x, out r);
 };
@@ -387,7 +387,7 @@ spec { requires [pre]: int.gt(a, 0); }
 procedure P(x : int) {
   var i : int := 0;
   while (int.lt(i, 1)) invariant int.le(i, 1) { i := int.add(i, 1); }
-  assert [$__callElimAssert_pre_2]: i == 1;
+  check [$__callElimAssert_pre_2]: i == 1;
   var r : int := 0;
   call F(x, out r);
 };
@@ -478,7 +478,7 @@ procedure P() {
     invariant int.ge(x, 0)
     invariant int.lt(x, 0) || int.lt(i, 1)
   {
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_u]: int.lt(i, 2);
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_u]: int.lt(i, 2);
     if (int.lt(i, 0)) { x := int.neg(1); }
     i := int.add(i, 1);
   }
@@ -534,7 +534,7 @@ private def lemmaLabel :=
 #strata
 program Core;
 lemma [L]: int.gt(1, 2);
-procedure P() { var i : int := 0; while (int.lt(i, 3)) { i := int.add(i, 1); } assert [L]: i == 3; };
+procedure P() { var i : int := 0; while (int.lt(i, 3)) { i := int.add(i, 1); } check [L]: i == 3; };
 #end
 
 /--

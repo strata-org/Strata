@@ -153,6 +153,7 @@ theorem liftP_stmt_residual_no_inits {P : PureExpr} (s : Stmt P (Cmd P)) (h : St
   | .cmd (.init _ _ _ _) => exact absurd h (by simp [Stmt.noInitsAnywhere])
   | .cmd (.set _ _ _) => simp [Stmt.liftInitsInLoopBody]
   | .cmd (.assert _ _ _) => simp [Stmt.liftInitsInLoopBody]
+  | .cmd (.check _ _ _) => simp [Stmt.liftInitsInLoopBody]
   | .cmd (.assume _ _ _) => simp [Stmt.liftInitsInLoopBody]
   | .cmd (.cover _ _ _) => simp [Stmt.liftInitsInLoopBody]
   | .block lbl bss md =>
@@ -216,6 +217,7 @@ theorem Block.typedInitVars_eq_nil_of_noInitsAnywhere {P : PureExpr} [HasFvars P
         | init _ _ _ _ => simp [Stmt.noInitsAnywhere] at hs
         | set _ _ _ => rfl
         | assert _ _ _ => rfl
+        | check _ _ _ => rfl
         | assume _ _ _ => rfl
         | cover _ _ _ => rfl
     | block lbl bss md =>
@@ -1586,6 +1588,13 @@ private theorem Stmt.lift_res_defUseWellFormed {P : PureExpr}
             intro y hy
             simp [Stmt.initVars, Stmt.definedVars, HasVarsImp.definedVars,
               Cmd.definedVars] at hy⟩ hdu
+  | .cmd (.check l e md) =>
+      simpa [Stmt.liftInitsInLoopBody, Block.defUseWellFormed] using
+        Stmt.defUseWellFormed_of_definedRel (.cmd (.check l e md)) source target declared
+          ⟨hrel.1, by
+            intro y hy
+            simp [Stmt.initVars, Stmt.definedVars, HasVarsImp.definedVars,
+              Cmd.definedVars] at hy⟩ hdu
   | .cmd (.assume l e md) =>
       simpa [Stmt.liftInitsInLoopBody, Block.defUseWellFormed] using
         Stmt.defUseWellFormed_of_definedRel (.cmd (.assume l e md)) source target declared
@@ -2039,7 +2048,7 @@ private theorem prelude_fvarTypes (cs : List (Cmd P)) (hcs : ∀ c ∈ cs, Cmd.g
       simp [HasTypedVarsImp.typedReadVars, hc] at hm, ?_⟩
     cases c with
     | init y ty e md => exact ih' _ h
-    | set | assert | assume | cover => exact ih' _ h
+    | set | assert | check | assume | cover => exact ih' _ h
 
 /-- The typed definitions of a statement are among its init names. -/
 private theorem typedDefinedVars_mem_initVars (s : Stmt P (Cmd P)) :
@@ -2051,8 +2060,8 @@ private theorem typedDefinedVars_mem_initVars (s : Stmt P (Cmd P)) :
       List.mem_singleton] at hp
     subst hp
     simp [Stmt.initVars, Stmt.definedVars, HasVarsImp.definedVars, Cmd.definedVars]
-  | .cmd (.set ..) | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) | .block ..
-  | .ite .. | .loop .. | .exit .. =>
+  | .cmd (.set ..) | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..)
+  | .block .. | .ite .. | .loop .. | .exit .. =>
     simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars, Cmd.typedDefinedVars] at hp
 
 mutual
@@ -2071,7 +2080,8 @@ private theorem Stmt.lift_fvarTypes (s : Stmt P (Cmd P)) (Γa Γ : VarTyping P)
     simp only [Stmt.liftInitsInLoopBody, List.singleton_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated] at h ⊢
     exact ⟨extend_le_of_typed hle _ hty, fun ys hys => ⟨VarTyping.annotates_mono hle h, hys⟩⟩
-  | .cmd (.set ..) | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) =>
+  | .cmd (.set ..) | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..)
+  | .cmd (.cover ..) =>
     simp only [Stmt.liftInitsInLoopBody, List.singleton_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated] at h ⊢
     exact ⟨hle, fun ys hys => ⟨VarTyping.annotates_mono hle h, hys⟩⟩

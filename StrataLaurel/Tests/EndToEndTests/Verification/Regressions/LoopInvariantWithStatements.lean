@@ -22,7 +22,7 @@ procedure loopInvariantWithStatements()
   {
     i := i + 1
   };
-  assert i == 3
+  check i == 3
 };
 #end
 
@@ -40,7 +40,7 @@ procedure loopInvariantWithStatementsFalse()
   {
     i := i + 1
   };
-  assert i == 3
+  check i == 3
 };
 #end
 
@@ -61,6 +61,6 @@ procedure loopInvariantExitsOuter()
       i := i + 1
     }
   } done;
-  assert i == 3
+  check i == 3
 };
 #end

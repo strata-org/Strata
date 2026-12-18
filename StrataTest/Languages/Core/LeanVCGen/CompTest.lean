@@ -45,7 +45,7 @@ spec {
 }
 {
   y := int.add(x, 1);
-  assert [a]: int.gt(y, 0);
+  check [a]: int.gt(y, 0);
 };
 #end
 
@@ -93,7 +93,7 @@ spec {
     x := int.add(x, 1);
     y := int.add(y, 1);
   }
-  assert [eq]: x == y;
+  check [eq]: x == y;
 };
 #end
 
@@ -112,9 +112,9 @@ spec {
 }
 {
   y := int.add(x, 1);
-  assert [ok]: int.gt(y, 0);
-  assert [nope]: int.gt(y, 1);
-  assert [neg]: int.lt(x, 0);
+  check [ok]: int.gt(y, 0);
+  check [nope]: int.gt(y, 1);
+  check [neg]: int.lt(x, 0);
 };
 #end
 
@@ -127,7 +127,7 @@ def assumedPgm : StrataDDM.Program :=
 program Core;
 procedure A1(x : int, out y : int) {
   assume (int.gt(x, 0));
-  assert [xpos]: (int.gt(x, 0));
+  check [xpos]: (int.gt(x, 0));
   y := x;
 };
 #end
@@ -148,7 +148,7 @@ spec {
   var k : int;
   i := 0;
   while (int.lt(i, n)) invariant int.ge(i, 0) { i := int.add(i, 1); }
-  assert [after]: int.ge(i, 0);
+  check [after]: int.ge(i, 0);
 };
 #end
 

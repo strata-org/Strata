@@ -22,10 +22,10 @@ procedure innerExitValue(a: int) returns (r: int)
 procedure testInnerExitValue()
   opaque
 {
-  assert innerExitValue(1) == 11;
-  assert innerExitValue(-1) == 12;
-  assert innerExitValue(1) == 12
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check innerExitValue(1) == 11;
+  check innerExitValue(-1) == 12;
+  check innerExitValue(1) == 12
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -44,9 +44,9 @@ procedure innerExitInContract(a: int) returns (r: int)
 procedure testInnerExitInContract()
   opaque
 {
-  assert innerExitInContract(1) == 1;
-  assert innerExitInContract(-1) == -1
-//       ^^^^^^^^^^^^^^^^^^^^^^^ error: precondition does not hold
+  check innerExitInContract(1) == 1;
+  check innerExitInContract(-1) == -1
+//      ^^^^^^^^^^^^^^^^^^^^^^^ error: precondition does not hold
 };
 #end
 

@@ -113,7 +113,7 @@ cfg entry {
     goto loop;
   }
   loop: {
-    assert [inv]: int.le(y, n);
+    check [inv]: int.le(y, n);
     branch (int.lt(y, n)) goto body else goto done;
   }
   body: {

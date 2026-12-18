@@ -227,7 +227,7 @@ private theorem cmdCollect_mapCmdTys (c : Command) :
         Cmd.initTypes, Statement.cmdTyArgs, Statement.cmdExprs, Cmd.readExprs,
         ExprOrNondet.toList, List.flatMap_cons, List.flatMap_nil, List.append_nil,
         List.nil_append, List.map_nil, hfe]
-    | assert _ _ _ | assume _ _ _ | cover _ _ _ =>
+    | assert _ _ _ | check _ _ _ | assume _ _ _ | cover _ _ _ =>
       simp only [mapCmdTys, mapCmdWith, cmdCollect, CmdExt.initTypes, Cmd.initTypes,
         Statement.cmdTyArgs, Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons,
         List.flatMap_nil, List.append_nil, List.nil_append, hfe]
@@ -1912,7 +1912,7 @@ theorem cmdExprs_litTyNames_skolemizeCmd (nm : Option String) (σ : RigidNames)
       cases e <;> simp only [skolemizeCmd, mapCmdWith, Statement.cmdExprs, Cmd.readExprs,
         ExprOrNondet.map, ExprOrNondet.toList, List.flatMap_cons, List.flatMap_nil,
         exprLitTyNames_skolemizeBody]
-    | assert l b md | assume l b md | cover l b md =>
+    | assert l b md | check l b md | assume l b md | cover l b md =>
       simp only [skolemizeCmd, mapCmdWith, Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons,
         List.flatMap_nil, exprLitTyNames_skolemizeBody]
   | call pname tyArgs args md =>

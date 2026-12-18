@@ -84,7 +84,7 @@ info: program Core;
 
 procedure test (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0]: !(a == 0);
   var z : int := int.safeDiv(10, a);
 };
 -/
@@ -314,7 +314,7 @@ info: program Core;
 
 procedure test (x : int, y : int)
 {
-  assert [ite_cond_calls_Int.SafeDiv_0]: !(y == 0);
+  check [ite_cond_calls_Int.SafeDiv_0]: !(y == 0);
   if (int.gt(int.safeDiv(x, y), 0)) {
     var z : int := 1;
   } else {
@@ -344,13 +344,13 @@ info: program Core;
 
 procedure test (inout g : int, y : int)
 {
-  assert [loop_guard_calls_Int.SafeDiv_0]: !(g == 0);
-  assert [loop_guard_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
+  check [loop_guard_calls_Int.SafeDiv_0]: !(g == 0);
+  check [loop_guard_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
   while (int.gt(int.safeDiv(y, int.safeDiv(y, g)), 0))
   {
     g := int.sub(g, 1);
-    assert [loop_guard_end_calls_Int.SafeDiv_0]: !(g == 0);
-    assert [loop_guard_end_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
+    check [loop_guard_end_calls_Int.SafeDiv_0]: !(g == 0);
+    check [loop_guard_end_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
   }
 };
 -/
@@ -388,15 +388,15 @@ spec {
   requires [test_requires_0]: int.gt(n, 0);
   } {
   var i : int := 0;
-  assert [loop_invariant_div_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
-  assert [loop_invariant_div_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+  check [loop_invariant_div_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+  check [loop_invariant_div_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
   while (int.lt(i, n))
   invariant int.le(i, n)
   invariant [div]: int.safeDiv(1, int.sub(n, i)) == int.safeDiv(1, int.sub(n, i))
   {
     i := int.add(i, 1);
-    assert [loop_invariant_div_end_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
-    assert [loop_invariant_div_end_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+    check [loop_invariant_div_end_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+    check [loop_invariant_div_end_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
   }
 };
 -/
@@ -435,19 +435,19 @@ spec {
   requires [test_requires_0]: int.gt(d, 0);
   } {
   var i : int := 0;
-  assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
-  assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
-  assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
-  assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+  check [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+  check [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+  check [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+  check [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
   while (int.lt(i, n))
   invariant int.safeDiv(i, d) == int.safeDiv(i, d)
   invariant [end]: int.safeDiv(n, d) == int.safeDiv(n, d)
   {
     i := int.add(i, 1);
-    assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
-    assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
-    assert [loop_invariant_end_end_calls_Int.SafeDiv_0]: !(d == 0);
-    assert [loop_invariant_end_end_calls_Int.SafeDiv_1]: !(d == 0);
+    check [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+    check [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+    check [loop_invariant_end_end_calls_Int.SafeDiv_0]: !(d == 0);
+    check [loop_invariant_end_end_calls_Int.SafeDiv_1]: !(d == 0);
   }
 };
 -/
@@ -499,8 +499,8 @@ spec {
   } {
   var i : int := 0;
   lout: {
-    assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
-    assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+    check [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+    check [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
     while (int.lt(i, n))
     invariant int.safeDiv(i, d) == int.safeDiv(i, d)
     {
@@ -514,17 +514,17 @@ spec {
         }
       }
       var j : int := 0;
-      assert [loop_invariant_calls_Int.SafeDiv_0_1]: !(d == 0);
-      assert [loop_invariant_calls_Int.SafeDiv_1_1]: !(d == 0);
+      check [loop_invariant_calls_Int.SafeDiv_0_1]: !(d == 0);
+      check [loop_invariant_calls_Int.SafeDiv_1_1]: !(d == 0);
       while (int.lt(j, i))
       invariant int.safeDiv(j, d) == int.safeDiv(j, d)
       {
         j := int.add(j, 1);
-        assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
-        assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+        check [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+        check [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
       }
-      assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
-      assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+      check [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+      check [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
     }
   }
 };
@@ -557,7 +557,7 @@ private def assertOutOfBoundsObligations
   assert! stmts.length == expectedCount
   for s in stmts do
     let md : MetaData Core.Expression := match s with
-      | Statement.assert _ _ md => md | _ => #[]
+      | Statement.check _ _ md => md | _ => #[]
     assert! md.getPropertyType == some MetaData.outOfBoundsAccess
 
 -- Sequence.select / update / take / drop each emit one out-of-bounds obligation.
@@ -587,7 +587,7 @@ the bound variable name, or swapping the lower/upper bound inside
 private def printFirstObligation (expr : Core.Expression.Expr) : IO Unit := do
   let stmts := collectPrecondAsserts Core.Factory {} expr "test" #[]
   match stmts.head? with
-  | some (Statement.assert _ e _) => IO.println s!"{Std.format e}"
+  | some (Statement.check _ e _) => IO.println s!"{Std.format e}"
   | _ => IO.println "<unexpected>"
 
 /-- info: int.le(0, i) && int.lt(i, Sequence.length(s)) -/
@@ -730,7 +730,7 @@ info: program Core;
 
 procedure P0 ()
 {
-  assert [init_calls_Int.SafeModT_0]: !(2 == 0);
+  check [init_calls_Int.SafeModT_0]: !(2 == 0);
   var bB : int := int.safeModT(0, 2);
 };
 -/
@@ -758,7 +758,7 @@ private def gFunc : Core.Function :=
 
 /-- `assert g(true, x)` with `x : tv`. -/
 private def callG (tv : String) : Core.Statement :=
-  Core.Statement.assert "callG"
+  Core.Statement.check "callG"
     (LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"g", ()⟩ none)
       [.boolConst Core.coreLoc true, .read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar tv))]) .empty
 
@@ -810,8 +810,8 @@ function g<a, b> (x : a, y : b) : bool;
 type $__opaque_P_a_0;
 procedure P (s : Sequence (Sequence $__opaque_P_a_0), x : $__opaque_P_a_0)
 {
-  assert [assert_callG_calls_g_0]: x == x;
-  assert [callG]: g(true, x);
+  check [assert_callG_calls_g_0]: x == x;
+  check [callG]: g(true, x);
 };
 -/
 #guard_msgs in
@@ -828,7 +828,7 @@ function g<a, b> (x : a, y : b) : bool;
 type $__opaque_P_a_0;
 procedure P (s : Sequence (Sequence $__opaque_P_a_0), x : $__opaque_P_a_0)
 {
-  assert [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
+  check [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
   var t : Sequence $__opaque_P_a_0 := Sequence.select(s, 0);
 };
 -/
@@ -847,9 +847,9 @@ function g<a, b> (x : a, y : b) : bool;
 type $__opaque_P_c_0;
 procedure P (s : Sequence (Sequence $__opaque_P_c_0), x : $__opaque_P_c_0)
 {
-  assert [assert_callG_calls_g_0]: x == x;
-  assert [callG]: g(true, x);
-  assert [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
+  check [assert_callG_calls_g_0]: x == x;
+  check [callG]: g(true, x);
+  check [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
   var t : Sequence $__opaque_P_c_0 := Sequence.select(s, 0);
 };
 -/
@@ -887,7 +887,7 @@ private def forallHPgm (tv : String) : Core.Program :=
                         outputs := [] }
             spec := { preconditions := [], postconditions := [] }
             body := .structured
-              [Core.Statement.assert "forallH" (LExpr.all Core.coreLoc "y" (some .int) callH)
+              [Core.Statement.check "forallH" (LExpr.all Core.coreLoc "y" (some .int) callH)
                 .empty] false }
       .empty] }
 
@@ -905,8 +905,8 @@ function h<a, b> (x : a, y : b) : bool;
 type $__opaque_P_b_0;
 procedure P (x : $__opaque_P_b_0)
 {
-  assert [assert_forallH_calls_h_0]: forall y : int :: k(y);
-  assert [forallH]: forall y : int :: h(x, y);
+  check [assert_forallH_calls_h_0]: forall y : int :: k(y);
+  check [forallH]: forall y : int :: h(x, y);
 };
 -/
 #guard_msgs in
@@ -926,8 +926,8 @@ function h<a, b> (x : a, y : b) : bool;
 type $__opaque_P_$__precond_1_0;
 procedure P (x : $__opaque_P_$__precond_1_0)
 {
-  assert [assert_forallH_calls_h_0]: forall y : int :: k(y);
-  assert [forallH]: forall y : int :: h(x, y);
+  check [assert_forallH_calls_h_0]: forall y : int :: k(y);
+  check [forallH]: forall y : int :: h(x, y);
 };
 -/
 #guard_msgs in
@@ -962,7 +962,7 @@ private def phantomPrecondPgm : Core.Program :=
                         inputs := [(⟨"x", ()⟩, .ftvar tv)]
                         outputs := [] }
             spec := { preconditions := [], postconditions := [] }
-            body := .structured [Core.Statement.assert "callPh" callPh .empty] false }
+            body := .structured [Core.Statement.check "callPh" callPh .empty] false }
       .empty] }
 
 -- The phase warns and names `ph`'s undetermined `b` `$__precond_1_1`, apart from `P`'s type
@@ -975,8 +975,8 @@ function k<c> (z : c) : bool;
 function ph<a, b> (x : a) : bool;
 procedure P<$__precond_1> (x : $__precond_1)
 {
-  assert [assert_callPh_calls_ph_0]: forall y : $__precond_1_1 :: k(y);
-  assert [callPh]: ph(x);
+  check [assert_callPh_calls_ph_0]: forall y : $__precond_1_1 :: k(y);
+  check [callPh]: ph(x);
 };
 -/
 #guard_msgs in
@@ -1049,7 +1049,7 @@ function k<c> (z : c) : bool;
 function f<a> (x : int) : a;
 procedure P<a> ()
 {
-  assert [init_calls_f_0]: forall y : a :: k(y);
+  check [init_calls_f_0]: forall y : a :: k(y);
   var t : a := f(0);
 };
 -/
@@ -1068,7 +1068,7 @@ function k<c> (z : c) : bool;
 function f<a> (x : int) : a;
 procedure P<c> ()
 {
-  assert [init_calls_f_0]: forall y : c :: k(y);
+  check [init_calls_f_0]: forall y : c :: k(y);
   var t : c := f(0);
 };
 -/
@@ -1435,9 +1435,9 @@ spec {
   requires [b_ok]: int.gt(int.safeDiv(10, b), 0);
   } cfg entry {
   entry: {
-    assert [set_r_calls_Int.SafeDiv_0]: !(a == 0);
+    check [set_r_calls_Int.SafeDiv_0]: !(a == 0);
     r := int.safeDiv(10, a);
-    assert [branch_cond_calls_Int.SafeDiv_0]: !(b == 0);
+    check [branch_cond_calls_Int.SafeDiv_0]: !(b == 0);
     branch (int.gt(int.safeDiv(r, b), 0)) goto pos else goto done;
   }
   pos: {
@@ -1504,7 +1504,7 @@ procedure Identity<T> (x : T, out y : T)
 };
 procedure Caller (a : int, out m : int)
 {
-  assert [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
+  check [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
   call Identity(int.safeDiv(10, a), out m);
 };
 -/
@@ -1521,7 +1521,7 @@ procedure Identity<T> (x : T, out y : T)
 procedure Caller (a : int, out m : int)
 cfg entry {
   entry: {
-    assert [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
+    check [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
     call Identity(int.safeDiv(10, a), out m);
     return;
   }
@@ -1545,7 +1545,7 @@ function f(x : int) : int
 { int.safeDiv(10, x) }
 
 procedure P(y : int) {
-  assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+  check [f_body_calls_Int.SafeDiv_0]: y == 2;
 };
 
 #end
@@ -1562,7 +1562,7 @@ function f (x : int) : int {
 }
 procedure P (y : int)
 {
-  assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+  check [f_body_calls_Int.SafeDiv_0]: y == 2;
 };
 -/
 #guard_msgs in
@@ -1581,7 +1581,7 @@ function f(x : int) : int
 
 procedure P(y : int) {
   if (int.gt(y, 0)) {
-    assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+    check [f_body_calls_Int.SafeDiv_0]: y == 2;
   }
 };
 
@@ -1600,7 +1600,7 @@ function f (x : int) : int {
 procedure P (y : int)
 {
   if (int.gt(y, 0)) {
-    assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+    check [f_body_calls_Int.SafeDiv_0]: y == 2;
   }
 };
 -/
@@ -1823,12 +1823,12 @@ info: program Core;
 
 procedure A (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0]: !(a == 0);
   var z : int := int.safeDiv(1, a);
 };
 procedure B (b : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(b == 0);
+  check [init_calls_Int.SafeDiv_0]: !(b == 0);
   var w : int := int.safeDiv(1, b);
 };
 -/
@@ -1844,7 +1844,7 @@ def taggedCheckPgm :=
 program Core;
 
 procedure P(y : int) {
-  @[wellFormednessCheck] assert [mine]: y == 2;
+  @[wellFormednessCheck] check [mine]: y == 2;
 };
 
 #end
@@ -1857,7 +1857,7 @@ info: program Core;
 
 procedure P (y : int)
 {
-  assert [mine]: y == 2;
+  check [mine]: y == 2;
 };
 -/
 #guard_msgs in
@@ -1924,7 +1924,7 @@ program Core;
 
 procedure P(a : int) {
   var z : int := int.safeDiv(1, a);
-  assert [init_calls_Int.SafeDiv_0]: a == a;
+  check [init_calls_Int.SafeDiv_0]: a == a;
 };
 
 #end
@@ -1934,9 +1934,9 @@ info: program Core;
 
 procedure P (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
   var z : int := int.safeDiv(1, a);
-  assert [init_calls_Int.SafeDiv_0]: a == a;
+  check [init_calls_Int.SafeDiv_0]: a == a;
 };
 -/
 #guard_msgs in
@@ -1968,7 +1968,7 @@ info: program Core;
 
 procedure P (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
   var z : int := int.safeDiv(1, a);
   var i : int := 0;
   while (int.lt(i, a))
@@ -1993,7 +1993,7 @@ program Core;
 procedure P(a : int)
 cfg entry {
   entry: { var z : int := int.safeDiv(1, a);
-    assert [init_calls_Int.SafeDiv_0]: a == a; return; }
+    check [init_calls_Int.SafeDiv_0]: a == a; return; }
 };
 
 #end
@@ -2004,9 +2004,9 @@ info: program Core;
 procedure P (a : int)
 cfg entry {
   entry: {
-    assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+    check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
     var z : int := int.safeDiv(1, a);
-    assert [init_calls_Int.SafeDiv_0]: a == a;
+    check [init_calls_Int.SafeDiv_0]: a == a;
     return;
   }
 };
@@ -2028,7 +2028,7 @@ program Core;
 
 procedure P(a : int) {
   var z : int := int.safeDiv(1, a);
-  assert [mine]: a == a;
+  check [mine]: a == a;
 };
 
 #end
@@ -2045,7 +2045,7 @@ private def translateInherited (t : StrataDDM.Program) : Core.Program :=
     | .cmd (.cmd (.init x ty e md)) =>
       .cmd (.cmd (.init x ty e (md.pushElem suffixedField (.switch true))))
     | .cmd (.cmd (.assert l e md)) =>
-      .cmd (.cmd (.assert l e (md.pushElem base (.switch true))))
+      .cmd (.cmd (.check l e (md.pushElem base (.switch true))))
     | s => s
   { decls := (translate t).decls.map fun
       | .proc proc md => match proc.body with
@@ -2079,7 +2079,7 @@ procedure Q(x : int) {
 procedure P(a : int)
 cfg entry {
   entry: { call Q(int.safeDiv(1, a));
-    assert [mine]: a == a;
+    check [mine]: a == a;
     branch (int.gt(int.safeDiv(2, a), 0)) goto done else goto done; }
   done: { return; }
 };
@@ -2192,8 +2192,8 @@ info: program Core;
 
 procedure P (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(a == 0);
-  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
   var z : int := int.safeDiv(1, a);
 };
 -/
@@ -2219,7 +2219,7 @@ function g(x : int) : int
 procedure P(y : int)
 cfg entry {
   entry: { cover [f_body_calls_Int.SafeDiv_0]: y == 2;
-    assert [g_body_calls_Int.SafeDiv_0]: y == y; return; }
+    check [g_body_calls_Int.SafeDiv_0]: y == y; return; }
 };
 
 #end
@@ -2241,7 +2241,7 @@ procedure P (y : int)
 cfg entry {
   entry: {
     cover [f_body_calls_Int.SafeDiv_0]: y == 2;
-    assert [g_body_calls_Int.SafeDiv_0]: y == y;
+    check [g_body_calls_Int.SafeDiv_0]: y == y;
     return;
   }
 };
@@ -2280,7 +2280,7 @@ const g : Sequence int;
 procedure S(out r : int)
 {
   r := Sequence.select(g, 0);
-  assert [a]: Sequence.length(Sequence.take(g, 1)) == 1;
+  check [a]: Sequence.length(Sequence.take(g, 1)) == 1;
   if (Sequence.select(g, 1) == 0) { r := int.safeDiv(r, 2); } else { }
   while (int.lt(r, Sequence.select(g, 2)))
     invariant (Sequence.select(g, 3) == 3)
@@ -2353,7 +2353,7 @@ private def selOn (tv : String) : Core.Expression.Expr :=
     type parameters `a` and `b`: does the fact hold? -/
 private def assertedFor (a b : String) : Bool :=
   let asserts := (Core.Expression.builtinPrecondObligations [a, b] (selOn a)).map fun o =>
-    Core.Statement.assert "pre" o .empty
+    Core.Statement.check "pre" o .empty
   Core.Statements.builtinPrecondsAsserted [a, b] {}
     (asserts ++ [Core.Statement.set ⟨"r", ()⟩ (selOn b) .empty])
 
@@ -2466,13 +2466,13 @@ datatype List {
 };
 procedure pop$$wf (xs : List, h : int, xs_old : List)
 {
-  assert [pop_pre_long_calls_List..tail_0]: List..isCons(xs_old) ==> List..isCons(xs_old);
+  check [pop_pre_long_calls_List..tail_0]: List..isCons(xs_old) ==> List..isCons(xs_old);
   assume [long]: List..isCons(xs_old) && List..isCons(List..tail(xs_old));
-  assert [pop_post_popped_calls_List..tail_0]: List..isCons(xs_old);
+  check [pop_post_popped_calls_List..tail_0]: List..isCons(xs_old);
   assume [popped]: xs == List..tail(xs_old);
-  assert [pop_post_h_is_head_calls_List..head_0]: List..isCons(xs_old);
+  check [pop_post_h_is_head_calls_List..head_0]: List..isCons(xs_old);
   assume [h_is_head]: h == List..head(xs_old);
-  assert [pop_post_next_pos_calls_List..head_0]: List..isCons(xs);
+  check [pop_post_next_pos_calls_List..head_0]: List..isCons(xs);
 };
 procedure pop (inout xs : List, out h : int)
 spec {
@@ -2485,7 +2485,7 @@ spec {
 };
 procedure main$$wf (ys : List, r : int, ys_old : List)
 {
-  assert [main_pre_ys_long_calls_List..tail_0]: List..isCons(ys_old) ==> List..isCons(ys_old);
+  check [main_pre_ys_long_calls_List..tail_0]: List..isCons(ys_old) ==> List..isCons(ys_old);
 };
 procedure main (inout ys : List, out r : int)
 spec {
@@ -2804,7 +2804,7 @@ program Core;
 procedure q$$wf<a> (s : Sequence a, i : int, r : a)
 {
   assume [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
-  assert [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  check [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
 };
 procedure q<a> (s : Sequence a, i : int, out r : a)
 spec {
@@ -2826,7 +2826,7 @@ type $__opaque_q$$wf_a_0;
 procedure q$$wf (s : Sequence $__opaque_q$$wf_a_0, i : int, r : $__opaque_q$$wf_a_0)
 {
   assume [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
-  assert [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  check [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
 };
 type $__opaque_q_a_1;
 procedure q (s : Sequence $__opaque_q_a_1, i : int, out r : $__opaque_q_a_1)
@@ -2887,7 +2887,7 @@ spec {
 
 procedure main(x : int)
 {
-  assert [pop_post_popped_calls_List..tail_0]: x == x;
+  check [pop_post_popped_calls_List..tail_0]: x == x;
 };
 
 #end
@@ -2904,7 +2904,7 @@ datatype List {
 procedure pop$$wf (xs : List, h : int, xs_old : List)
 {
   assume [long]: List..isCons(xs_old);
-  assert [pop_post_popped_calls_List..tail_0_1]: List..isCons(xs_old);
+  check [pop_post_popped_calls_List..tail_0_1]: List..isCons(xs_old);
 };
 procedure pop (inout xs : List, out h : int)
 spec {
@@ -2915,7 +2915,7 @@ spec {
 };
 procedure main (x : int)
 {
-  assert [pop_post_popped_calls_List..tail_0]: x == x;
+  check [pop_post_popped_calls_List..tail_0]: x == x;
 };
 -/
 #guard_msgs in
@@ -3180,7 +3180,7 @@ spec {
   requires [r]: int.gt(int.safeDiv(1, y), 0);
 }
 {
-  assert [h]: int.gt(int.safeDiv(2, y), 0);
+  check [h]: int.gt(int.safeDiv(2, y), 0);
 };
 
 procedure main(z : int)
@@ -3204,14 +3204,14 @@ info: program Core;
 
 procedure helper$$wf (y : int)
 {
-  assert [helper_pre_r_calls_Int.SafeDiv_0]: !(y == 0);
+  check [helper_pre_r_calls_Int.SafeDiv_0]: !(y == 0);
 };
 procedure helper (y : int)
 spec {
   requires [r]: int.gt(int.safeDiv(1, y), 0);
   } {
-  assert [assert_h_calls_Int.SafeDiv_0]: !(y == 0);
-  assert [h]: int.gt(int.safeDiv(2, y), 0);
+  check [assert_h_calls_Int.SafeDiv_0]: !(y == 0);
+  check [h]: int.gt(int.safeDiv(2, y), 0);
 };
 procedure main (z : int)
 {
@@ -3248,7 +3248,7 @@ procedure helper(y : int)
 
 procedure main(z : int)
 {
-  assert [m]: z == z;
+  check [m]: z == z;
 };
 
 #end
@@ -3317,12 +3317,12 @@ spec {
 procedure helper(y : int)
 {
   call leaf(y);
-  assert [h]: int.safeDiv(2, y) == int.safeDiv(2, y);
+  check [h]: int.safeDiv(2, y) == int.safeDiv(2, y);
 };
 
 procedure main(z : int)
 {
-  assert [m]: z == z;
+  check [m]: z == z;
 };
 
 #end

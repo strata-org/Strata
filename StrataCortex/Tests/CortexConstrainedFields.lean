@@ -28,7 +28,7 @@ procedure writeInRange() entry
 {
     var c: Cell := new Cell;
     c#v := 5;
-    assert c#v == 5
+    check c#v == 5
 };
 
 procedure readIntoConstrainedLocal() entry
@@ -47,7 +47,7 @@ procedure globalIntoField() entry
 {
     var c: Cell := new Cell;
     c#v := g;
-    assert c#v == 1
+    check c#v == 1
 };
 
 procedure fieldIntoGlobal() entry
@@ -57,7 +57,7 @@ procedure fieldIntoGlobal() entry
     var c: Cell := new Cell;
     c#v := 7;
     g := c#v;
-    assert g == 7
+    check g == 7
 };
 
 procedure globalOutOfRange()
@@ -124,9 +124,9 @@ procedure main() entry
   opaque
   modifies *
 {
-    try { thrower() } catch err { assert g == 5 };
-    try { thrower() } catch err { assert g == 6 }
-//                                ^^^^^^^^^^^^^ error: assertion does not hold
+    try { thrower() } catch err { check g == 5 };
+    try { thrower() } catch err { check g == 6 }
+//                                ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -145,9 +145,9 @@ procedure main() entry
 {
     var a: A := new A;
     var r: int := a#get();
-    assert r == 3;
-    assert r == 4
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check r == 3;
+    check r == 4
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -166,8 +166,8 @@ procedure main() entry
   modifies *
 {
     var c: Cell := new Cell;
-    assert c#v == 1;
-    assert c#w == 0
+    check c#v == 1;
+    check c#w == 0
 };
 #end
 
@@ -341,6 +341,6 @@ procedure otherField() entry
 {
     var h: Holder := new Holder;
     h#i := 7;
-    assert h#i == 7
+    check h#i == 7
 };
 #end

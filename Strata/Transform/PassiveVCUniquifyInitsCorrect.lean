@@ -142,6 +142,7 @@ inductive StmtRelI (F : String → Prop) :
   | set {R st x e md} : StmtRelI F R st (.set x e md) (.set (R.ident x) (R.expr e) md) R st
   | havoc {R st x md} : StmtRelI F R st (.havoc x md) (.havoc (R.ident x) md) R st
   | assert {R st l e md} : StmtRelI F R st (.assert l e md) (.assert l (R.expr e) md) R st
+  | check {R st l e md} : StmtRelI F R st (.check l e md) (.check l (R.expr e) md) R st
   | assume {R st l e md} : StmtRelI F R st (.assume l e md) (.assume l (R.expr e) md) R st
   | cover {R st l e md} : StmtRelI F R st (.cover l e md) (.cover l (R.expr e) md) R st
   | exit {R st l md} : StmtRelI F R st (.exit l md) (.exit l md) R st
@@ -238,6 +239,11 @@ theorem uniquifyInits_listRelI (F : String → Prop) (R : Renames) (ss : Stateme
     exact (uniquifyInits_listRelI F R rest _ (noLoops_tail hnl) (noCalls_tail hnc)
       (fun y hy => hF y (by simp [Block.initVars, Block.definedVars, hy]))).elim
       fun R' h => ⟨R', .cons .assert h⟩
+  | .cmd (.cmd (.check l e md)) :: rest =>
+    rw [uniquifyInits]
+    exact (uniquifyInits_listRelI F R rest _ (noLoops_tail hnl) (noCalls_tail hnc)
+      (fun y hy => hF y (by simp [Block.initVars, Block.definedVars, hy]))).elim
+      fun R' h => ⟨R', .cons .check h⟩
   | .cmd (.cmd (.assume l e md)) :: rest =>
     rw [uniquifyInits]
     exact (uniquifyInits_listRelI F R rest _ (noLoops_tail hnl) (noCalls_tail hnc)
@@ -347,7 +353,7 @@ private theorem StmtRelI.inits {F : String → Prop} {R R' : Renames} {st st' : 
       exact ⟨Std.HashSet.mem_insert.2 (.inl (by simp)), fun h => by
         rw [Std.HashSet.mem_iff_contains, hc] at h; cases h⟩
     · simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars]
-  | set | havoc | assert | assume | cover | exit =>
+  | set | havoc | assert | check | assume | cover | exit =>
     exact ⟨hwf, fun _ h => h, fun _ h => h, by
       simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars],
       by simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars]⟩
@@ -407,7 +413,7 @@ private theorem StmtRelI.exitsCovered {F : String → Prop} {R R' : Renames} {st
     {s s' : Statement} (h : StmtRelI F R st s s' R' st') {labels : List String}
     (hc : Stmt.exitsCoveredByBlocks labels s) : Stmt.exitsCoveredByBlocks labels s' := by
   cases h with
-  | initRen | initKeep | set | havoc | assert | assume | cover | exit => exact hc
+  | initRen | initKeep | set | havoc | assert | check | assume | cover | exit => exact hc
   | block hb => exact ListRelI.exitsCovered hb hc
   | ite ht hf => exact ⟨ListRelI.exitsCovered ht hc.1, ListRelI.exitsCovered hf hc.2⟩
 
@@ -695,6 +701,14 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
         refine ⟨_, _, _, rfl, .cmd_sem .eval_assume, .cons ⟨hfac.symm, rfl, rfl, ?_⟩ .nil, hleaf⟩
         exact (hevalS _ fun y hy => hnames y (by simp [Stmt.getVars, HasVarsImp.readVars,
           CmdExt.readVars, Cmd.getVars, hy])).symm
+  | check =>
+    cases hev with
+    | cmd_sem h =>
+      cases h with
+      | eval_check =>
+        refine ⟨_, _, _, rfl, .cmd_sem .eval_check, .cons ⟨hfac.symm, rfl, rfl, ?_⟩ .nil, hleaf⟩
+        exact (hevalS _ fun y hy => hnames y (by simp [Stmt.getVars, HasVarsImp.readVars,
+          CmdExt.readVars, Cmd.getVars, hy])).symm
   | cover =>
     cases hev with
     | cmd_sem h =>
@@ -923,7 +937,7 @@ private theorem StmtRelI.mono {F : String → Prop} {R R' : Renames} {st st' : U
   cases h with
   | initRen | initKeep => exact ⟨fun _ h => Std.HashSet.mem_insert.2 (.inr h),
       fun _ h => Std.HashSet.mem_insert.2 (.inr h)⟩
-  | set | havoc | assert | assume | cover | exit => exact ⟨fun _ h => h, fun _ h => h⟩
+  | set | havoc | assert | check | assume | cover | exit => exact ⟨fun _ h => h, fun _ h => h⟩
   | block hb => exact ListRelI.mono hb
   | ite ht hf =>
     exact ⟨fun n h => (ListRelI.mono hf).1 n ((ListRelI.mono ht).1 n h),
@@ -1141,30 +1155,30 @@ private theorem rel₂_mem_right {α β : Type _} {Rel : α → β → Prop} :
 theorem claimK_of_evRelI {k : Bool} {a : AssertId Expression} {e : Expression.Expr}
     {tr tr' : List (Imperative.Event Expression)} (h : Imperative.WP.ClaimK k a e tr)
     (hr : List.Rel₂ EvRelI tr tr') : ∃ e', Imperative.WP.ClaimK k a e' tr' := by
-  obtain ⟨evs, arg, rfl, hassm, hfail, -⟩ := h
+  obtain ⟨evs, ev, rfl, hassm, hfail, hk⟩ := h
   obtain ⟨evs', last, rfl, hevs, hlast⟩ := rel₂_append_inv hr
-  cases hlast with
-  | cons hev hnil =>
-    cases hnil
-    rename_i ev'
-    refine ⟨ev'.condition.expr, evs', ev'.condition, ?_, fun c hc => ?_, ?_, rfl⟩
-    · cases k <;> cases ev' <;> simp_all [EvRelI, Event.Matches, Event.condition]
-    · obtain ⟨x, hx, hrx⟩ := rel₂_mem_right hevs _ hc
-      cases x with
-      | assume c0 =>
-        obtain ⟨hf, -, -, he⟩ := hrx
-        have h0 : Expression.eval c0.factory c0.store c0.expr =
-            some (HasBool.ttVal c0.factory) := hassm c0 hx
-        show Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)
-        rw [← he, ← hf]; exact h0
-      | assert _ | cover _ => exact hrx.elim
-    · cases k <;> cases ev' <;> simp only [EvRelI, Event.Matches, Bool.false_eq_true,
-        ite_false, ite_true] at hev hfail ⊢
-      all_goals first
-        | exact hev.elim
-        | (obtain ⟨hf, hl, hm, he⟩ := hev
-           obtain ⟨hl', hm', hx, hv⟩ := hfail
-           exact ⟨hl.symm.trans hl', hm.symm.trans hm', rfl, hf ▸ (he.symm.trans hv)⟩)
+  obtain ⟨ev', rfl, hev⟩ : ∃ ev', last = [ev'] ∧ EvRelI ev ev' := by
+    cases hlast with
+    | cons hev hnil => cases hnil; exact ⟨_, rfl, hev⟩
+  refine ⟨ev'.condition.expr, evs', ev', rfl, fun c hc => ?_, ?_, ?_⟩
+  · obtain ⟨x, hx, hrx⟩ := rel₂_mem_right hevs _ hc
+    cases x with
+    | assume c0 =>
+      obtain ⟨hf, -, -, he⟩ := hrx
+      have h0 : Expression.eval c0.factory c0.store c0.expr =
+          some (HasBool.ttVal c0.factory) := hassm c0 hx
+      show Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)
+      rw [← he, ← hf]; exact h0
+    | assert _ | check _ | cover _ => exact hrx.elim
+  · cases ev <;> cases ev' <;> simp only [EvRelI, Event.Matches, BigStep.FailsAt,
+      Event.condition] at hev hfail ⊢
+    all_goals first
+      | exact hev.elim
+      | exact hfail.elim
+      | (obtain ⟨hf, hl, hm, he⟩ := hev
+         obtain ⟨hl', hm', hx, hv⟩ := hfail
+         exact ⟨hl.symm.trans hl', hm.symm.trans hm', trivial, hf ▸ (he.symm.trans hv)⟩)
+  · cases ev <;> cases ev' <;> simp_all [EvRelI, Event.Matches, Event.isAssertion]
 
 /-- The candidate names of the names `ss` declares. -/
 @[expose] def UFresh (ss : Statements) (n : String) : Prop :=
@@ -1261,6 +1275,70 @@ private theorem fvCons {R : Renames} {out src a a₀ b b₀ : List Expression.Id
   · obtain ⟨y, hy, rfl⟩ := h₁ x h; exact ⟨y, List.mem_append_left _ hy, rfl⟩
   · obtain ⟨y, hy, rfl⟩ := h₂ x h; exact ⟨y, List.mem_append_right _ hy, rfl⟩
 
+/-- A free variable of the image of a statement followed by a list is the renaming of one of
+    theirs, given that of the statement and that of the list from the renamings the statement
+    leaves in effect. -/
+private theorem fvCons_step {F : String → Prop} {R R₁ : Renames} {st st₁ : UState}
+    {s s' : Statement} {ss ss' : Statements} (hs : StmtRelI F R st s s' R₁ st₁)
+    (hrest : KeysDeclared R₁ st₁ → FVFrom R₁ (Block.freeVars ss') (Block.freeVars ss))
+    (hsfv : FVFrom R (Stmt.freeVars s') (Stmt.freeVars s)) (hk : KeysDeclared R st) :
+    FVFrom R (Block.freeVars (s' :: ss')) (Block.freeVars (s :: ss)) := by
+  have hm := StmtRelI.mono hs
+  cases hs with
+  | @initRen _ _ x ty e md k nx h1 h2 h3 =>
+    have hk' : KeysDeclared (R.insert x.name (⟨freshInitName x.name k, x.metadata⟩,
+        ty.toMonoType?)) (st.1.insert (freshInitName x.name k),
+          st.2.1.insert (freshInitName x.name k), nx) := fun n p hp => by
+      rw [Std.HashMap.getElem?_insert] at hp
+      split at hp
+      · rename_i h; simp only [beq_iff_eq] at h; subst h
+        exact Std.HashSet.mem_insert.2 (.inr (Std.HashSet.mem_iff_contains.2 h1))
+      · exact Std.HashSet.mem_insert.2 (.inr (hk n p hp))
+    have ih := hrest hk'
+    intro z hz
+    simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq] at hz
+    rcases hz with hz | ⟨hz, hne⟩
+    · cases e with
+      | det e0 =>
+        obtain ⟨y, hy, rfl⟩ := exprFV_renames R e0 z hz
+        exact ⟨y, by simp [Block.freeVars, hy], rfl⟩
+      | nondet => simp [ExprOrNondet.map] at hz
+    · obtain ⟨y, hy, rfl⟩ := ih z hz
+      rw [Renames.ident_insert] at hne ⊢
+      by_cases hyx : y.name = x.name
+      · simp [hyx] at hne
+      · simp only [hyx, ite_false]
+        refine ⟨y, ?_, rfl⟩
+        simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq]
+        exact .inr ⟨hy, fun h => hyx (h ▸ rfl)⟩
+  | @initKeep _ _ x ty e md h1 =>
+    have hkd : KeysDeclared R (st.1.insert x.name, st.2.1.insert x.name, st.2.2) :=
+      fun n p hp => Std.HashSet.mem_insert.2 (.inr (hk n p hp))
+    have hxd : x.name ∉ st.1 := fun h => by
+      rw [Std.HashSet.mem_iff_contains, h1] at h; cases h
+    have hRx : R.ident x = x := Renames.ident_of_none (by
+      cases h : R[x.name]? with
+      | none => rfl
+      | some p => exact absurd (hk _ _ h) hxd)
+    have ih := hrest hkd
+    intro z hz
+    simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq] at hz
+    rcases hz with hz | ⟨hz, hne⟩
+    · cases e with
+      | det e0 =>
+        obtain ⟨y, hy, rfl⟩ := exprFV_renames R e0 z hz
+        exact ⟨y, by simp [Block.freeVars, hy], rfl⟩
+      | nondet => simp [ExprOrNondet.map] at hz
+    · obtain ⟨y, hy, rfl⟩ := ih z hz
+      refine ⟨y, ?_, rfl⟩
+      simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq]
+      exact .inr ⟨hy, fun h => hne (h ▸ hRx)⟩
+  | set | havoc | assert | check | assume | cover | exit =>
+    exact fvCons hsfv (hrest hk) (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
+  | block | ite =>
+    exact fvCons hsfv (hrest fun n p hp => hm.1 _ (hk n p hp)) (by simp only [Block.freeVars])
+      (by simp only [Block.freeVars])
+
 mutual
 /-- A free variable of a statement's image is the renaming of one of the statement's. -/
 private theorem StmtRelI.freeVars {F : String → Prop} {R R' : Renames} {st st' : UState}
@@ -1286,7 +1364,7 @@ private theorem StmtRelI.freeVars {F : String → Prop} {R R' : Renames} {st st'
     · obtain ⟨y, hy, rfl⟩ := exprFV_renames R _ x hx
       exact ⟨y, .inr hy, rfl⟩
   | havoc => exact fun x hx => ⟨_, List.mem_singleton_self _, List.eq_of_mem_singleton hx⟩
-  | assert | assume | cover => exact exprFV_renames R _
+  | assert | check | assume | cover => exact exprFV_renames R _
   | exit => exact fun _ hx => by simp [Stmt.freeVars] at hx
   | block hb => exact ListRelI.freeVars hb hk
   | ite ht hf =>
@@ -1311,80 +1389,8 @@ private theorem ListRelI.freeVars {F : String → Prop} {R R' : Renames} {st st'
     FVFrom R (Block.freeVars ss') (Block.freeVars ss) := by
   match h with
   | .nil => exact fun _ hx => by simp [Block.freeVars] at hx
-  | .cons (@StmtRelI.initRen _ _ _ x ty e md k nx h1 h2 h3) hr =>
-      have hk' : KeysDeclared (R.insert x.name (⟨freshInitName x.name k, x.metadata⟩,
-          ty.toMonoType?)) (st.1.insert (freshInitName x.name k),
-            st.2.1.insert (freshInitName x.name k), nx) := fun n p hp => by
-        rw [Std.HashMap.getElem?_insert] at hp
-        split at hp
-        · rename_i h; simp only [beq_iff_eq] at h; subst h
-          exact Std.HashSet.mem_insert.2 (.inr (Std.HashSet.mem_iff_contains.2 h1))
-        · exact Std.HashSet.mem_insert.2 (.inr (hk n p hp))
-      have ih := ListRelI.freeVars hr hk'
-      intro z hz
-      simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq] at hz
-      rcases hz with hz | ⟨hz, hne⟩
-      · cases e with
-        | det e0 =>
-          obtain ⟨y, hy, rfl⟩ := exprFV_renames R e0 z hz
-          exact ⟨y, by simp [Block.freeVars, hy], rfl⟩
-        | nondet => simp [ExprOrNondet.map] at hz
-      · obtain ⟨y, hy, rfl⟩ := ih z hz
-        rw [Renames.ident_insert] at hne ⊢
-        by_cases hyx : y.name = x.name
-        · simp [hyx] at hne
-        · simp only [hyx, ite_false]
-          refine ⟨y, ?_, rfl⟩
-          simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq]
-          exact .inr ⟨hy, fun h => hyx (h ▸ rfl)⟩
-  | .cons (@StmtRelI.initKeep _ _ _ x ty e md h1) hr =>
-      have hkd : KeysDeclared R (st.1.insert x.name, st.2.1.insert x.name, st.2.2) :=
-        fun n p hp => Std.HashSet.mem_insert.2 (.inr (hk n p hp))
-      have hxd : x.name ∉ st.1 := fun h => by
-        rw [Std.HashSet.mem_iff_contains, h1] at h; cases h
-      have hRx : R.ident x = x := Renames.ident_of_none (by
-        cases h : R[x.name]? with
-        | none => rfl
-        | some p => exact absurd (hk _ _ h) hxd)
-      have ih := ListRelI.freeVars hr hkd
-      intro z hz
-      simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq] at hz
-      rcases hz with hz | ⟨hz, hne⟩
-      · cases e with
-        | det e0 =>
-          obtain ⟨y, hy, rfl⟩ := exprFV_renames R e0 z hz
-          exact ⟨y, by simp [Block.freeVars, hy], rfl⟩
-        | nondet => simp [ExprOrNondet.map] at hz
-      · obtain ⟨y, hy, rfl⟩ := ih z hz
-        refine ⟨y, ?_, rfl⟩
-        simp only [Block.freeVars, List.mem_append, List.mem_filter, bne_iff_ne, ne_eq]
-        exact .inr ⟨hy, fun h => hne (h ▸ hRx)⟩
-  | .cons (hs@StmtRelI.set) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@StmtRelI.havoc) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@StmtRelI.assert) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@StmtRelI.assume) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@StmtRelI.cover) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@StmtRelI.exit) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@(StmtRelI.block _)) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr
-      fun n p hp => (StmtRelI.mono hs).1 _ (hk n p hp))
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@(StmtRelI.ite _ _)) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr
-      fun n p hp => (StmtRelI.mono hs).1 _ (hk n p hp))
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
+  | .cons hs hr =>
+    exact fvCons_step hs (fun hk' => ListRelI.freeVars hr hk') (StmtRelI.freeVars hs hk) hk
 end
 
 /-- **The free variables of the output of `uniquifyInits` are free variables of the list**, for

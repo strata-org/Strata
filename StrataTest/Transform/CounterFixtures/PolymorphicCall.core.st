@@ -7,7 +7,7 @@ spec { ensures [copied]: y == x; }
 procedure structured(h : Heap, r : Ref) {
   var s : Ref;
   call copy(r, out s);
-  assert [structuredCopy]: s == r;
+  check [structuredCopy]: s == r;
 };
 
 procedure graph(h : Heap, r : Ref)
@@ -15,7 +15,7 @@ cfg entry {
   entry: {
     var s : Ref;
     call copy(r, out s);
-    assert [graphCopy]: s == r;
+    check [graphCopy]: s == r;
     return;
   }
 };

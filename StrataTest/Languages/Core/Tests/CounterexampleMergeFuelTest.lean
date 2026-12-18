@@ -74,7 +74,7 @@ spec { requires [nK]: n == 3; }
     invariant int.le(i, n)
   {
     havoc x;
-    if (int.le(2, i)) { assert [bad]: x != 7; }
+    if (int.le(2, i)) { check [bad]: x != 7; }
     i := int.add(i, 1);
   }
 };
@@ -101,7 +101,7 @@ spec { requires [nK]: n == 3; }
     invariant int.le(i, n)
   {
     call bump(i, out x);
-    if (int.le(2, i)) { assert [bad]: x != 3; }
+    if (int.le(2, i)) { check [bad]: x != 3; }
     i := int.add(i, 1);
   }
 };
@@ -122,7 +122,7 @@ spec { requires [nK]: n == 3; }
     i := int.add(i, 1);
   }
   while (int.lt(j, n)) invariant int.le(0, j) invariant int.le(j, n) {
-    assert [bad]: j != 2;
+    check [bad]: j != 2;
     j := int.add(j, 1);
   }
 };

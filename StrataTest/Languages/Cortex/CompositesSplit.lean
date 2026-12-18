@@ -36,7 +36,7 @@ meta def fingerprint (p : UnorderedProgram) (includeTypes := false) : String :=
   let showInit : Cmd CortexExpression → String
     | .init x ty e _ => s!"{x.name} : {repr ty} := {showRhs e}"
     | .set x e _ => s!"{x.identOf.name} := {showRhs e}"
-    | .assert _ e _ | .assume _ e _ | .cover _ e _ => toString (repr e)
+    | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ => toString (repr e)
   "\n".intercalate <|
     p.constrained.map showConstrained ++
     [toString (repr p.datatypes), toString (repr p.opaqueTypes),

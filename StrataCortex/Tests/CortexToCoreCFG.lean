@@ -231,7 +231,7 @@ spec {
     call inc(3, out $c2);
     $heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!($c1) := (($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value := $Box$int($c2)]], $Heap..nextReference!($heap));
     $c3 := $Box..$val$int!((($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value]);
-    assert [assert_4]: $c3 == 4;
+    check [assert_4]: $c3 == 4;
     goto $return;
   }
   $return: {
@@ -256,7 +256,7 @@ procedure callAndHeap()
 {
     var a: Node := new Node;
     a#value := inc(3);
-    assert a#value == 4
+    check a#value == 4
 };
 #end
 
@@ -320,7 +320,7 @@ spec {
   }
   $try_end$16: {
     f := int.add(f, 10);
-    assert [assert_22]: if caught == 1 then f == 11 else false;
+    check [assert_22]: if caught == 1 then f == 11 else false;
     goto $return;
   }
   $return: {
@@ -347,7 +347,7 @@ procedure handlers()
     };
     var f: int := 0;
     try { f := 1 } finally { f := f + 10 };
-    assert caught == 1 && f == 11
+    check caught == 1 && f == 11
 };
 #end
 
@@ -740,7 +740,7 @@ spec {
     goto $start;
   }
   $uncaught$exn0: {
-    assert [uncaught_exception]: false;
+    check [uncaught_exception]: false;
     assume [uncaught_exception]: false;
     return;
   }
@@ -890,15 +890,15 @@ cfg $cteEntry {
     goto $try_end$14;
   }
   $catch_dispatch$11: {
-    assert [assert_18]: false;
+    check [assert_18]: false;
     goto $try_end$14;
   }
   $try_end$14: {
     goto $loop_head$7;
   }
   $loop_exit$9: {
-    assert [assert_22]: y == 3;
-    assert [assert_23]: y == 4;
+    check [assert_22]: y == 3;
+    check [assert_23]: y == 4;
     goto $return;
   }
   $return: {
@@ -925,10 +925,10 @@ procedure main() entry
 {
     var y: int := 1;
     while (y < 3) {
-      try { y := inc(y) } catch err { assert false }
+      try { y := inc(y) } catch err { check false }
     };
-    assert y == 3;
-    assert y == 4
+    check y == 3;
+    check y == 4
 };
 #end
 
@@ -954,13 +954,13 @@ cfg $cteEntry {
   }
   $start: {
     x := 1;
-    assert [constraint_X_0]: int.gt(x, 0);
+    check [constraint_X_0]: int.gt(x, 0);
     y := 2;
-    assert [constraint_Y_1]: int.gt(y, 1);
+    check [constraint_Y_1]: int.gt(y, 1);
     x := 1;
     call q(inout x, out y);
-    assert [constraint_X_2]: int.gt(x, 0);
-    assert [constraint_Y_3]: int.gt(y, 1);
+    check [constraint_X_2]: int.gt(x, 0);
+    check [constraint_Y_3]: int.gt(y, 1);
     goto $return;
   }
   $return: {

@@ -247,6 +247,7 @@ structure SameEval (F F' : P.Factory) : Prop where
 /-- The event `e` with its condition captured under the factory `F'`. -/
 @[expose] def _root_.Imperative.Event.withFactory (F' : P.Factory) : Event P → Event P
   | .assert c => .assert { c with factory := F' }
+  | .check c => .check { c with factory := F' }
   | .assume c => .assume { c with factory := F' }
   | .cover c => .cover { c with factory := F' }
 
@@ -283,6 +284,7 @@ theorem evalE_sameEval (h : SameEval F F') {σ σ' : SemanticStore P} {c : CmdEx
       exact .eval_set_nondet hu ⟨pv, ty, hx, (h.valueOfTy _ _).2 hp, (h.valueOfTy _ _).2 hn⟩
         (hvar hv)
     | eval_assert => exact .eval_assert
+    | eval_check => exact .eval_check
     | eval_assume => exact .eval_assume
     | eval_cover => exact .eval_cover
 

@@ -253,6 +253,7 @@ theorem Trace.StuttersEnv.assumptionsHold_transfer
       ih world (fun c hc => hsrc c (List.mem_cons_of_mem _ hc))
     cases te with
     | assert tc => rw [Trace.assumptionsHold_cons_assert]; exact htail
+    | check tc => rw [Trace.assumptionsHold_cons_check]; exact htail
     | cover tc => rw [Trace.assumptionsHold_cons_cover]; exact htail
     | assume tc =>
       rw [Trace.assumptionsHold_cons_assume]
@@ -261,8 +262,7 @@ theorem Trace.StuttersEnv.assumptionsHold_transfer
       | assume sc =>
         simp only [Event.ExtendsEnv, Event.Matches] at hevent
         exact (hstable world sc tc hevent).mp (hsrc sc (by simp))
-      | assert sc => simp [Event.ExtendsEnv, Event.Matches] at hevent
-      | cover sc => simp [Event.ExtendsEnv, Event.Matches] at hevent
+      | assert sc | check sc | cover sc => simp [Event.ExtendsEnv, Event.Matches] at hevent
   | @stutter_left s t se hadmissible he hrest ih =>
     intro world hsrc
     exact ih world (fun c hc => hsrc c (List.mem_cons_of_mem _ hc))
@@ -271,6 +271,7 @@ theorem Trace.StuttersEnv.assumptionsHold_transfer
     have htail : Trace.AssumptionsHold P I world t := ih world hsrc
     cases te with
     | assert tc => rw [Trace.assumptionsHold_cons_assert]; exact htail
+    | check tc => rw [Trace.assumptionsHold_cons_check]; exact htail
     | cover tc => simp [Event.isTrueAssumeOrAssert] at he
     | assume tc =>
       rw [Trace.assumptionsHold_cons_assume]
@@ -317,11 +318,18 @@ private theorem Trace.StuttersEnv.assertionsValidFrom_reflect
         obtain ⟨hv1, hv2⟩ := hvalid
         refine ⟨fun _ world hhold => ?_, ih accS accT hacc hv2⟩
         exact (hstable world sc tc hevent).mpr (hv1 trivial world (hacc world hhold))
-      | assume tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
-      | cover tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
+      | check tc | assume tc | cover tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
+    | check sc =>
+      cases te with
+      | check tc =>
+        simp only [Event.ExtendsEnv, Event.Matches] at hevent
+        obtain ⟨hv1, hv2⟩ := hvalid
+        refine ⟨fun _ world hhold => ?_, ih accS accT hacc hv2⟩
+        exact (hstable world sc tc hevent).mpr (hv1 trivial world (hacc world hhold))
+      | assert tc | assume tc | cover tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
     | assume sc =>
       cases te with
-      | assert tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
+      | assert tc | check tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
       | assume tc =>
         simp only [Event.ExtendsEnv, Event.Matches] at hevent
         refine ih (accS ++ [Event.assume sc]) (accT ++ [Event.assume tc]) ?_ hvalid
@@ -331,13 +339,12 @@ private theorem Trace.StuttersEnv.assertionsValidFrom_reflect
       | cover tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
     | cover sc =>
       cases te with
-      | assert tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
-      | assume tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
+      | assert tc | check tc | assume tc => simp [Event.ExtendsEnv, Event.Matches] at hevent
       | cover tc => exact ih accS accT hacc hvalid
   | @stutter_left s t se hadmissible he hrest ih =>
     intro accS accT hacc hvalid
     cases se with
-    | assert sc =>
+    | assert sc | check sc =>
       simp only [Event.isTrueAssumeOrAssert] at he
       exact ⟨fun _ world _ => htrue sc hadmissible he world, ih accS accT hacc hvalid⟩
     | assume sc =>
@@ -350,7 +357,7 @@ private theorem Trace.StuttersEnv.assertionsValidFrom_reflect
   | @stutter_right s t te hadmissible he hrest ih =>
     intro accS accT hacc hvalid
     cases te with
-    | assert tc =>
+    | assert tc | check tc =>
       obtain ⟨_, hv2⟩ := hvalid
       exact ih accS accT hacc hv2
     | assume tc =>
@@ -421,7 +428,7 @@ theorem Cmd.emittedEvents_extendsEnv {P : PureExpr} [HasBool P]
       (Cmd.emittedEvents P command factory targetStore) := by
   cases command with
   | init | set => exact .nil
-  | assert | assume | cover =>
+  | assert | check | assume | cover =>
       exact .cons ⟨rfl, hstore, rfl, rfl, rfl⟩ .nil
 
 /-- Consecutive lockstep correspondences compose, unioning the accepted
@@ -571,6 +578,10 @@ theorem evalCmdE_replay_extends {P : PureExpr} [HasFvar P] [HasFvars P]
       rename_i label e md
       exact ⟨σt, .eval_assert, hext,
         TraceExtendsEnv.Cmd.emittedEvents_extendsEnv Extra (.assert label e md) f hext⟩
+  | eval_check =>
+      rename_i label e md
+      exact ⟨σt, .eval_check, hext,
+        TraceExtendsEnv.Cmd.emittedEvents_extendsEnv Extra (.check label e md) f hext⟩
   | eval_assume =>
       rename_i label e md
       exact ⟨σt, .eval_assume, hext,
@@ -796,7 +807,7 @@ variable {P : PureExpr}
 
 /-- Every event is its own counterpart. -/
 theorem Event.WeakensAssume.refl (I : ConditionInterp P) : ∀ e : Event P, Event.WeakensAssume I e e
-  | .assert _ | .cover _ => ⟨rfl, rfl, fun _ => .rfl⟩
+  | .assert _ | .check _ | .cover _ => ⟨rfl, rfl, fun _ => .rfl⟩
   | .assume _ => ⟨rfl, rfl, fun _ => id⟩
 
 /-- Counterparts compose. -/
@@ -840,8 +851,9 @@ theorem Trace.WeakensAssumes.assumptionsHold_transfer {I : ConditionInterp P} {s
   | nil => exact hs
   | @cons e e' _ _ he _ ih =>
     cases e <;> cases e' <;> simp only [Event.WeakensAssume] at he <;>
-      simp only [Trace.assumptionsHold_cons_assert, Trace.assumptionsHold_cons_assume,
-        Trace.assumptionsHold_cons_cover] at hs ⊢
+      simp only [Trace.assumptionsHold_cons_assert, Trace.assumptionsHold_cons_check,
+        Trace.assumptionsHold_cons_assume, Trace.assumptionsHold_cons_cover] at hs ⊢
+    · exact ih hs
     · exact ih hs
     · exact ⟨he.2.2 w hs.1, ih hs.2⟩
     · exact ih hs
@@ -860,6 +872,7 @@ private theorem Trace.WeakensAssumes.assertionsValidFrom_reflect {I : ConditionI
   | @cons e e' _ _ he _ ih =>
     intro acc acc' hacc hv
     cases e <;> cases e' <;> simp only [Event.WeakensAssume] at he
+    · exact ⟨fun _ w hw => (he.2.2 w).2 (hv.1 trivial w (hacc w hw)), ih hacc hv.2⟩
     · exact ⟨fun _ w hw => (he.2.2 w).2 (hv.1 trivial w (hacc w hw)), ih hacc hv.2⟩
     · refine ih (fun w hw => ?_) hv
       rw [Trace.AssumptionsHold_append_assume] at hw ⊢
@@ -894,6 +907,10 @@ theorem Trace.WeakensAssumes.assertionsValidFromP {I : ConditionInterp P}
   | @cons e e' t t' he _ ih =>
     intro A A' hA hv
     cases e <;> cases e' <;> simp only [Event.WeakensAssume] at he
+    · obtain ⟨hl, hm, hh⟩ := he
+      simp only [Trace.AssertionsValidFromP] at hv ⊢
+      exact ⟨fun hk w hw => (hh w).mpr (hv.1 ((hkeep _ _ hl hm).mp hk) w (hA w hw)),
+        ih hA hv.2⟩
     · obtain ⟨hl, hm, hh⟩ := he
       simp only [Trace.AssertionsValidFromP] at hv ⊢
       exact ⟨fun hk w hw => (hh w).mpr (hv.1 ((hkeep _ _ hl hm).mp hk) w (hA w hw)),
@@ -986,7 +1003,7 @@ private theorem Trace.InsertsTrueAssumes.assertionsValidFromP {I : ConditionInte
   | @keep e _ _ _ ih =>
     intro A A' hA hv
     cases e with
-    | assert c => exact ⟨fun hk w hw => hv.1 hk w (hA w hw), ih hA hv.2⟩
+    | assert c | check c => exact ⟨fun hk w hw => hv.1 hk w (hA w hw), ih hA hv.2⟩
     | assume c =>
       refine ih (fun w hw => ?_) hv
       rw [Trace.AssumptionsHold_append_assume] at hw ⊢
@@ -1076,6 +1093,7 @@ theorem Trace.InsertsAsserts.mono_allowed {allowed' : P.Factory → Prop}
     cases e <;> cases e' <;> simp only [Event.SameValue] at he ⊢ <;>
       first | exact he.elim | exact ⟨he.1, he.2.1, hmono _ he.2.2.1, he.2.2.2⟩
   | assert _ ih => exact .assert ih
+  | check _ ih => exact .check ih
 
 /-- **Reflecting validity across inserted assertions.**  For an interpretation `I` under which
     conditions with the same value hold alike under allowed factories
@@ -1097,13 +1115,19 @@ theorem Trace.InsertsAsserts.reflect {I : ConditionInterp P}
   | nil => exact fun _ _ => ⟨trivial, fun _ _ _ => by simp [Trace.AssumptionsHold]⟩
   | @keep e e' t t' he _ ih =>
     intro A A' himp hv
-    rcases e with a | a | a <;> rcases e' with b | b | b <;>
+    rcases e with a | a | a | a <;> rcases e' with b | b | b | b <;>
       simp only [Event.SameValue] at he <;> try exact he.elim
     · obtain ⟨hl, hm, hs⟩ := he
       obtain ⟨ih₁, ih₂⟩ := ih himp hv.2
       refine ⟨⟨fun hk w hw => (hstable w a b hs).2 (hv.1 (hkeep a b hl hm hk) w (himp w hw)),
         ih₁⟩, fun w hA ht => ?_⟩
       simp only [Trace.assumptionsHold_cons_assert] at ht ⊢
+      exact ih₂ w hA ht
+    · obtain ⟨hl, hm, hs⟩ := he
+      obtain ⟨ih₁, ih₂⟩ := ih himp hv.2
+      refine ⟨⟨fun hk w hw => (hstable w a b hs).2 (hv.1 (hkeep a b hl hm hk) w (himp w hw)),
+        ih₁⟩, fun w hA ht => ?_⟩
+      simp only [Trace.assumptionsHold_cons_check] at ht ⊢
       exact ih₂ w hA ht
     · obtain ⟨-, -, hs⟩ := he
       obtain ⟨ih₁, ih₂⟩ := ih (A := A ++ [.assume a]) (A' := A' ++ [.assume b])
@@ -1123,6 +1147,11 @@ theorem Trace.InsertsAsserts.reflect {I : ConditionInterp P}
     obtain ⟨ih₁, ih₂⟩ := ih himp hv.2
     exact ⟨ih₁, fun w hA ht => by
       simp only [Trace.assumptionsHold_cons_assert]; exact ih₂ w hA ht⟩
+  | check _ ih =>
+    intro A A' himp hv
+    obtain ⟨ih₁, ih₂⟩ := ih himp hv.2
+    exact ⟨ih₁, fun w hA ht => by
+      simp only [Trace.assumptionsHold_cons_check]; exact ih₂ w hA ht⟩
 
 /-- Under an interpretation for which conditions with the same value hold alike under allowed
     factories, the validity of the assertions of the target satisfying `keep` implies that of
@@ -1142,6 +1171,7 @@ private theorem assertionsValidFromP_false {I : ConditionInterp P} :
   | _, [] => trivial
   | _, .assume _ :: rest => assertionsValidFromP_false _ rest
   | _, .assert _ :: rest => ⟨False.elim, assertionsValidFromP_false _ rest⟩
+  | _, .check _ :: rest => ⟨False.elim, assertionsValidFromP_false _ rest⟩
   | _, .cover _ :: rest => assertionsValidFromP_false _ rest
 
 /-- Under an interpretation for which conditions with the same value hold alike under allowed
@@ -1184,16 +1214,16 @@ theorem Trace.InsertsCheckedAssumes.reflect {I : ConditionInterp P}
     {keep : EventArg P → Prop} {before t t' : Trace P}
     (h : Trace.InsertsCheckedAssumes allowed Checks before t t') :
     ∀ {A A' : Trace P},
-    (∀ c, Event.assert c ∈ before → Checks c → ∀ w, Trace.AssumptionsHold P I w A' →
+    (∀ c, Event.check c ∈ before → Checks c → ∀ w, Trace.AssumptionsHold P I w A' →
       I.holds w c) →
     (∀ w, Trace.AssumptionsHold P I w A → Trace.AssumptionsHold P I w A') →
     Trace.AssertionsValidFromP P I (fun c => Checks c ∨ keep c) A' t' →
     Trace.AssertionsValidFromP P I keep A t ∧
       ∀ w, Trace.AssumptionsHold P I w A → Trace.AssumptionsHold P I w t →
         Trace.AssumptionsHold P I w t' := by
-  -- Membership in the events after an appended non-assertion.
-  have hnotAssert : ∀ {b : Trace P} {e : Event P} {c : EventArg P}, (∀ a, e ≠ .assert a) →
-      Event.assert c ∈ b ++ [e] → Event.assert c ∈ b := fun hne hc => by
+  -- Membership in the events after an appended event that is not a check-only assertion.
+  have hnotCheck : ∀ {b : Trace P} {e : Event P} {c : EventArg P}, (∀ a, e ≠ .check a) →
+      Event.check c ∈ b ++ [e] → Event.check c ∈ b := fun hne hc => by
     rcases List.mem_append.1 hc with hc | hc
     · exact hc
     · exact absurd (List.mem_singleton.1 hc).symm (hne _)
@@ -1201,17 +1231,22 @@ theorem Trace.InsertsCheckedAssumes.reflect {I : ConditionInterp P}
   | nil => exact fun _ _ _ => ⟨trivial, fun _ _ _ => by simp [Trace.AssumptionsHold]⟩
   | @keep before e t t' _ ih =>
     intro A A' hC himp hv
-    rcases e with a | a | a
+    rcases e with a | a | a | a
+    · obtain ⟨ih₁, ih₂⟩ := ih (A := A) (A' := A')
+        (fun c hc hCk w hw => hC c (hnotCheck (by simp) hc) hCk w hw) himp hv.2
+      refine ⟨⟨fun hk w hw => hv.1 (.inr hk) w (himp w hw), ih₁⟩, fun w hA ht => ?_⟩
+      simp only [Trace.assumptionsHold_cons_assert] at ht ⊢
+      exact ih₂ w hA ht
     · obtain ⟨ih₁, ih₂⟩ := ih (A := A) (A' := A') (fun c hc hCk w hw => by
           rcases List.mem_append.1 hc with hc | hc
           · exact hC c hc hCk w hw
           · cases List.mem_singleton.1 hc
             exact hv.1 (.inl hCk) w hw) himp hv.2
       refine ⟨⟨fun hk w hw => hv.1 (.inr hk) w (himp w hw), ih₁⟩, fun w hA ht => ?_⟩
-      simp only [Trace.assumptionsHold_cons_assert] at ht ⊢
+      simp only [Trace.assumptionsHold_cons_check] at ht ⊢
       exact ih₂ w hA ht
     · obtain ⟨ih₁, ih₂⟩ := ih (A := A ++ [.assume a]) (A' := A' ++ [.assume a])
-        (fun c hc hCk w hw => hC c (hnotAssert (by simp) hc) hCk w
+        (fun c hc hCk w hw => hC c (hnotCheck (by simp) hc) hCk w
           ((Trace.AssumptionsHold_append_assume I w A' a).1 hw).1)
         (fun w hw => by
           rw [Trace.AssumptionsHold_append_assume] at hw ⊢
@@ -1220,7 +1255,7 @@ theorem Trace.InsertsCheckedAssumes.reflect {I : ConditionInterp P}
       simp only [Trace.assumptionsHold_cons_assume] at ht ⊢
       exact ⟨ht.1, ih₂ w ((Trace.AssumptionsHold_append_assume I w A a).2 ⟨hA, ht.1⟩) ht.2⟩
     · obtain ⟨ih₁, ih₂⟩ := ih (A := A) (A' := A')
-        (fun c hc hCk w hw => hC c (hnotAssert (by simp) hc) hCk w hw) himp hv
+        (fun c hc hCk w hw => hC c (hnotCheck (by simp) hc) hCk w hw) himp hv
       refine ⟨ih₁, fun w hA ht => ?_⟩
       simp only [Trace.assumptionsHold_cons_cover] at ht ⊢
       exact ih₂ w hA ht
@@ -1228,7 +1263,7 @@ theorem Trace.InsertsCheckedAssumes.reflect {I : ConditionInterp P}
     intro A A' hC himp hv
     have ha : ∀ w, I.holds w a := htrue a hf he
     obtain ⟨ih₁, ih₂⟩ := ih (A := A) (A' := A' ++ [.assume a])
-      (fun c hc hCk w hw => hC c (hnotAssert (by simp) hc) hCk w
+      (fun c hc hCk w hw => hC c (hnotCheck (by simp) hc) hCk w
         ((Trace.AssumptionsHold_append_assume I w A' a).1 hw).1)
       (fun w hw => (Trace.AssumptionsHold_append_assume I w A' a).2 ⟨himp w hw, ha w⟩) hv
     exact ⟨ih₁, fun w hA ht => by
@@ -1238,7 +1273,7 @@ theorem Trace.InsertsCheckedAssumes.reflect {I : ConditionInterp P}
     have ha : ∀ w, Trace.AssumptionsHold P I w A → I.holds w a :=
       fun w hw => (hstable w c a hs).1 (hC c hc hCk w (himp w hw))
     obtain ⟨ih₁, ih₂⟩ := ih (A := A) (A' := A' ++ [.assume a])
-      (fun c' hc' hCk' w hw => hC c' (hnotAssert (by simp) hc') hCk' w
+      (fun c' hc' hCk' w hw => hC c' (hnotCheck (by simp) hc') hCk' w
         ((Trace.AssumptionsHold_append_assume I w A' a).1 hw).1)
       (fun w hw => (Trace.AssumptionsHold_append_assume I w A' a).2 ⟨himp w hw, ha w hw⟩) hv
     exact ⟨ih₁, fun w hA ht => by
@@ -1365,12 +1400,18 @@ theorem Trace.PreservesLastEvent.reflectsLastAssertion {I : ConditionInterp P}
       Trace.AssumptionsHold P I w t') :
     Trace.ReflectsLastAssertion I
       (Trace.HasExtraEvents (Trace.PreservesLastEvent R) Extra) := by
-  intro pre c target ⟨target₁, extra, htgt, hlast, _⟩
-  rcases hlast with ⟨h, -⟩ | ⟨pre₁, pre', e, he, rfl, h⟩
-  · simp at h
-  · obtain ⟨rfl, he'⟩ := List.append_inj' he rfl
-    obtain rfl := List.singleton_inj.1 he'
-    exact ⟨pre', extra, by simp [htgt], fun _ hw => hR h hw⟩
+  intro pre c target hsrc
+  rcases hsrc with ⟨target₁, extra, htgt, hlast, _⟩ | ⟨target₁, extra, htgt, hlast, _⟩
+  · rcases hlast with ⟨h, -⟩ | ⟨pre₁, pre', e, he, rfl, h⟩
+    · simp at h
+    · obtain ⟨rfl, he'⟩ := List.append_inj' he rfl
+      obtain rfl := List.singleton_inj.1 he'
+      exact ⟨pre', extra, .inl (by simp [htgt]), fun _ hw => hR h hw⟩
+  · rcases hlast with ⟨h, -⟩ | ⟨pre₁, pre', e, he, rfl, h⟩
+    · simp at h
+    · obtain ⟨rfl, he'⟩ := List.append_inj' he rfl
+      obtain rfl := List.singleton_inj.1 he'
+      exact ⟨pre', extra, .inr (by simp [htgt]), fun _ hw => hR h hw⟩
 
 end DropsAndInserts
 

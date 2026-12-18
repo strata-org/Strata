@@ -20,15 +20,15 @@ procedure testArithmetic()
 {
     var a: int := 10;
     var b: int := 3;
-    assert (a + b) == 13;
+    check (a + b) == 13;
     var x: int := a - b;
-    assert x == 7;
+    check x == 7;
     var y: int := x * 2;
-    assert y == 14;
+    check y == 14;
     var z: int := y / 2;
-    assert z == 7;
+    check z == 7;
     var r: int := 17 % 5;
-    assert r == 2
+    check r == 2
 };
 
 procedure testUnary()
@@ -37,15 +37,15 @@ procedure testUnary()
 {
     var x: int := 5;
     var y: int := -x;
-    assert y == 0 - 5
+    check y == 0 - 5
 };
 
 procedure testEuclideanDivMod()
   entry
   opaque
 {
-    assert (0 - 7) / 3 == 0 - 3;
-    assert (0 - 7) % 3 == 2
+    check (0 - 7) / 3 == 0 - 3;
+    check (0 - 7) % 3 == 2
 };
 
 procedure testArithmeticNegative()
@@ -54,8 +54,8 @@ procedure testArithmeticNegative()
 {
     var x: int := 10;
     var y: int := 4;
-    assert (x + y) == 99
-//  ^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+    check (x + y) == 99
+//  ^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testUnaryNegative()
@@ -64,8 +64,8 @@ procedure testUnaryNegative()
 {
     var x: int := 10;
     var n: int := -x;
-    assert n == 10
-//  ^^^^^^^^^^^^^^ error: assertion does not hold
+    check n == 10
+//  ^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -78,16 +78,16 @@ procedure testInequality()
   entry
   opaque
 {
-  assert (true != false) == true;
-  assert ("hello" != "world") == true
+  check (true != false) == true;
+  check ("hello" != "world") == true
 };
 
 procedure testInequalityNegative()
   entry
   opaque
 {
-  assert (true != true) == true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (true != true) == true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -103,12 +103,12 @@ procedure testLogical()
     var t: bool := true;
     var f: bool := false;
     var a: bool := t && f;
-    assert a == false;
+    check a == false;
     var b: bool := t || f;
-    assert b == true;
+    check b == true;
     var c: bool := !f;
-    assert c == true;
-    assert (t == t) == true
+    check c == true;
+    check (t == t) == true
 };
 #end
 
@@ -123,8 +123,8 @@ procedure testImplies()
 {
     var t: bool := true;
     var f: bool := false;
-    assert t ==> t;
-    assert f ==> t
+    check t ==> t;
+    check f ==> t
 };
 #end
 
@@ -137,9 +137,9 @@ procedure testTruncatingDiv()
   entry
   opaque
 {
-    assert 7 /t 3 == 2;
-    assert 7 %t 3 == 1;
-    assert (0 - 7) /t 3 == 0 - 2;
-    assert (0 - 7) %t 3 == 0 - 1
+    check 7 /t 3 == 2;
+    check 7 %t 3 == 1;
+    check (0 - 7) /t 3 == 0 - 2;
+    check (0 - 7) %t 3 == 0 - 1
 };
 #end

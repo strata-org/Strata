@@ -80,7 +80,7 @@ procedure test() {
     y := 2;
     x := y;
   }
-  assert [use_x]: x == 2;
+  check [use_x]: x == 2;
 };
 
 #end
@@ -100,7 +100,7 @@ procedure test ()
     y := 2;
     x := y;
   }
-  assert [use_x]: x == 2;
+  check [use_x]: x == 2;
 };
 -/
 #guard_msgs in
@@ -121,7 +121,7 @@ procedure test()
   var x : int := 1;
   function safeDiv(y : int) : int
     { int.div(y, x) }
-  assert int.gt(int.div(5, x), 0);
+  check int.gt(int.div(5, x), 0);
   var z : int := safeDiv(5);
 };
 
@@ -137,7 +137,7 @@ procedure test ()
 {
   var x : int := 1;
   var safeDiv : int -> int := fun y : int => int.div(y, x);
-  assert [assert_0]: int.gt(int.div(5, x), 0);
+  check [assert_0]: int.gt(int.div(5, x), 0);
   var z : int := safeDiv(5);
 };
 -/

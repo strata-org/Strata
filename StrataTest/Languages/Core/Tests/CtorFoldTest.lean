@@ -89,13 +89,13 @@ erased: the whole assertion becomes the literal the chain denotes. -/
 
 #guard cf [initO "y" (some' (int 2)),
     assert' "a" (ite (test "isSome" (ov "y")) (test "isNone" (ov "y")) Core.true)]
-  == lines ["{", "  assert [a]: false;", "}"]
+  == lines ["{", "  check [a]: false;", "}"]
 
 /-! The other order: `isNone(Some 2)` is `false`, so the chain takes its second arm, which is
     `isSome(Some 2)`, that is `true`. -/
 #guard cf [initO "y" (some' (int 2)),
     assert' "a" (ite (test "isNone" (ov "y")) Core.false (test "isSome" (ov "y")))]
-  == lines ["{", "  assert [a]: true;", "}"]
+  == lines ["{", "  check [a]: true;", "}"]
 
 /-! The selector of the arm the chain selects is kept, folded or not: here `Opt..val!` has no
 fold, and what the phase achieves is that the `init` of `y` and the arm the chain does not take

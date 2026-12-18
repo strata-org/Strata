@@ -8,8 +8,8 @@ spec {
   var i : int;
   sum := 0;
   i := 0;
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(i, n);
-  assert [insertLoopInvAssert_entry_invariant_loop_0_1]: int.div(int.mul(i, int.sub(i, 1)), 2) == sum;
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(i, n);
+  check [insertLoopInvAssert_entry_invariant_loop_0_1]: int.div(int.mul(i, int.sub(i, 1)), 2) == sum;
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_0]: int.le(i, n);
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_1]: int.div(int.mul(i, int.sub(i, 1)), 2) == sum;
   if (int.lt(i, n)) {
@@ -22,12 +22,12 @@ spec {
       assume [$__insertLoopInvAssume_invariant_loop_0_0]: int.le(i, n);
       assume [$__insertLoopInvAssume_invariant_loop_0_1]: int.div(int.mul(i, int.sub(i, 1)), 2) == sum;
       var $__loop_measure_loop_0 : int := int.sub(n, i);
-      assert [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
+      check [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
       sum := int.add(sum, i);
       i := int.add(i, 1);
-      assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(i, n);
-      assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1]: int.div(int.mul(i, int.sub(i, 1)), 2) == sum;
-      assert [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
+      check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(i, n);
+      check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1]: int.div(int.mul(i, int.sub(i, 1)), 2) == sum;
+      check [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
     }
     $__loopElim_havoc_loop_1: {
       havoc sum;
@@ -38,7 +38,7 @@ spec {
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_0]: int.le(i, n);
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_1]: int.div(int.mul(i, int.sub(i, 1)), 2) == sum;
   assume [$__insertLoopInvAssume_exit_not_guard_loop_0]: !(int.lt(i, n));
-  assert [sum_assert]: int.div(int.mul(n, int.sub(n, 1)), 2) == sum;
-  assert [neg_cond]: i == n;
+  check [sum_assert]: int.div(int.mul(n, int.sub(n, 1)), 2) == sum;
+  check [neg_cond]: i == n;
   r := sum;
 };

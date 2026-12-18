@@ -30,7 +30,7 @@ written `p` below, to completion in one command step:
   formal `g` is also bound under `HasOldIdent.mkOld g` to its entry value (its
   *old snapshot*), so that postconditions can refer to it.
 - *Precondition events* (`Calls.preconditionEvents`), evaluated in the entry frame, clause
-  by clause: a non-free precondition is emitted as an assertion event with its *site
+  by clause: a non-free precondition is emitted as a check event (`Event.check`) with its *site
   metadata*: the clause's metadata with the call statement's provenance as primary provenance
   (`Calls.checksAtCall`), so that the checks of two calls at different source positions are
   different assertions; then every precondition, free ones included, is emitted as an
@@ -42,14 +42,14 @@ written `p` below, to completion in one command step:
   postcondition as an assumption event with its site metadata, as `EvalCmdExtContractE` does
   (`EvalCmdExtE.call_abstract_sem`).
 - *Postcondition events* (`Calls.postconditionEvents`), evaluated in the callee's final
-  frame, clause by clause: a non-free postcondition is emitted as an assertion event with its
+  frame, clause by clause: a non-free postcondition is emitted as a check event with its
   own metadata, then every postcondition, free ones included, as an assumption event with its
   site metadata, so that the caller's later assertions hold under it.
 - *Exit* (`Calls.CallExit`): read the output formals in the final frame and write
   them back to the caller's `out`/`inout` variables.
 The call's trace is the precondition events, then the body events, then the
 postcondition events; for an opaque callee it is the precondition events, then the
-postcondition assumption events.  A requires clause thus acts at every call as an assertion
+postcondition assumption events.  A requires clause thus acts at every call as a check
 followed by an assumption, and an ensures clause of a callee whose body runs does too, as call
 elimination and the procedure's own verification together check and use them; call elimination
 also assumes a free requires at the call, with no assertion.
@@ -134,14 +134,14 @@ variable [DecidableEq P.Ident] [HasOldIdent P]
     InitStates σA (outputOnlyParams (P := P) p.header) outOnlyVals σIO ∧
     σAO = withOldSnapshots (inoutParams (P := P) p.header) σIO
 
-/-- Capture the non-free specification clauses `checks` as assertion events at the
+/-- Capture the non-free specification clauses `checks` as check events at the
     semantic snapshot `(fac, σ)`.  Free clauses are not call-site obligations. -/
 @[expose] def defaultAssertEvents
     (fac : P.Factory) (σ : SemanticStore P) (checks : ListMap String (Check P)) : Trace P :=
   checks.toList.filterMap fun (label, check) =>
     if check.attr = .Default then
-      some (.assert { factory := fac, store := σ, label := label, expr := check.expr,
-                      metadata := check.md })
+      some (.check { factory := fac, store := σ, label := label, expr := check.expr,
+                     metadata := check.md })
     else
       none
 
@@ -164,24 +164,24 @@ variable [DecidableEq P.Ident] [HasOldIdent P]
     .assume { factory := fac, store := σ, label := label, expr := check.expr,
               metadata := check.md }
 
-/-- Each clause of `checks` at the semantic snapshot `(fac, σ)`, in order: a non-free clause as an
-    assertion with metadata `assertMd check.md`, then every clause, free ones included, as an
+/-- Each clause of `checks` at the semantic snapshot `(fac, σ)`, in order: a non-free clause as a
+    check with metadata `assertMd check.md`, then every clause, free ones included, as an
     assumption with metadata `assumeMd check.md`.  A clause that is checked is thus relied on
-    by the events after it, as by the clauses after it. -/
+    by the events after it, as by the clauses after it, through its assumption. -/
 @[expose] def assertThenAssumeEvents (fac : P.Factory) (σ : SemanticStore P)
     (assertMd assumeMd : MetaData P → MetaData P) (checks : ListMap String (Check P)) :
     Trace P :=
   checks.toList.flatMap fun (label, check) =>
     (if check.attr = .Default then
-      [.assert { factory := fac, store := σ, label := label, expr := check.expr,
-                 metadata := assertMd check.md }]
+      [.check { factory := fac, store := σ, label := label, expr := check.expr,
+                metadata := assertMd check.md }]
     else []) ++
     [.assume { factory := fac, store := σ, label := label, expr := check.expr,
                metadata := assumeMd check.md }]
 
 /-- The events of the preconditions `pre` of a call whose statement has metadata `callMd`, at
     the callee's entry snapshot `(fac, σ)`
-    (`assertThenAssumeEvents`): each non-free precondition as an assertion with its site
+    (`assertThenAssumeEvents`): each non-free precondition as a check with its site
     metadata at the call (the call site as primary provenance, the clause as secondary, as
     `checksAtCall callMd` gives it), the caller's obligation, then as an assumption with the
     clause's own metadata, which the callee's body, or the contract of an opaque callee, relies
@@ -193,7 +193,7 @@ variable [DecidableEq P.Ident] [HasOldIdent P]
 
 /-- The events of the postconditions `post` of a call whose statement has metadata `callMd` and
     whose callee's body runs, at the callee's final snapshot `(fac, σ)`
-    (`assertThenAssumeEvents`): each non-free postcondition as an assertion with the clause's own
+    (`assertThenAssumeEvents`): each non-free postcondition as a check with the clause's own
     metadata, the callee's obligation, then as an assumption with its site metadata at the call,
     which the code after the call relies on.  A free postcondition is only assumed. -/
 @[expose] def postconditionEvents (fac : P.Factory) (σ : SemanticStore P) (callMd : MetaData P)

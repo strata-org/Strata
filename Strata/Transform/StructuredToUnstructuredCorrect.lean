@@ -433,7 +433,7 @@ private theorem invMapM_genStep {P : PureExpr} [HasPassiveCmds P (Cmd P)]
           let assertLabel ←
             if srcLabel.isEmpty then StringGenState.gen invariantPrefix
             else pure srcLabel
-          pure (HasPassiveCmds.assert (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
+          pure (HasPassiveCmds.check (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
        : LabelGen.StringGenM (List (Cmd P))) gen_b = (invCmds, gen_i)) :
     StringGenState.GenStep gen_b gen_i := by
   apply mapM_genStep _ _ is gen_b gen_i invCmds h_inv_def
@@ -591,7 +591,7 @@ private theorem stmtsToBlocks_genStep
             let assertLabel ←
               if srcLabel.isEmpty then StringGenState.gen invariantPrefix
               else pure srcLabel
-            pure (HasPassiveCmds.assert (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
+            pure (HasPassiveCmds.check (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
          : LabelGen.StringGenM (List (Cmd P))) gen_b = r_inv at h_gen
       obtain ⟨invCmds, gen_i⟩ := r_inv
       have h_step_body := stmtsToBlocks_genStep lentry bss _ [] gen_le gen_b bl bbs h_body_eq
@@ -652,7 +652,7 @@ private theorem stmtsToBlocks_genStep
             let assertLabel ←
               if srcLabel.isEmpty then StringGenState.gen invariantPrefix
               else pure srcLabel
-            pure (HasPassiveCmds.assert (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
+            pure (HasPassiveCmds.check (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
          : LabelGen.StringGenM (List (Cmd P))) gen_b = r_inv at h_gen
       obtain ⟨invCmds, gen_i⟩ := r_inv
       have h_step_body := stmtsToBlocks_genStep ldec bss _ [] gen_ldec gen_b bl bbs h_body_eq
@@ -1723,7 +1723,7 @@ private theorem stmtsToBlocks_invariant_loop_arm
           let assertLabel ←
             if srcLabel.isEmpty then StringGenState.gen invariantPrefix
             else pure srcLabel
-          pure (HasPassiveCmds.assert (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
+          pure (HasPassiveCmds.check (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
        : LabelGen.StringGenM (List (Cmd P))) gen_b = r_inv at h_gen
     obtain ⟨invCmds, gen_i⟩ := r_inv
     simp only at h_gen
@@ -1975,7 +1975,7 @@ private theorem stmtsToBlocks_invariant_loop_arm
           let assertLabel ←
             if srcLabel.isEmpty then StringGenState.gen invariantPrefix
             else pure srcLabel
-          pure (HasPassiveCmds.assert (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
+          pure (HasPassiveCmds.check (P := P) (CmdT := Cmd P) assertLabel i synthesizedMd)))
        : LabelGen.StringGenM (List (Cmd P))) gen_b = r_inv at h_gen
     obtain ⟨invCmds, gen_i⟩ := r_inv
     simp only at h_gen
@@ -2001,10 +2001,10 @@ private theorem stmtsToBlocks_invariant_loop_arm
         HasPassiveCmds.assume s!"assume_{mLabel}"
           (HasIntOps.eq mOldExpr mExpr) synthesizedMd
       let lbCmd : Cmd P :=
-        HasPassiveCmds.assert s!"measure_lb_{mLabel}"
+        HasPassiveCmds.check s!"measure_lb_{mLabel}"
           (HasBoolOps.not (HasIntOps.lt mOldExpr HasInt.zero)) synthesizedMd
       let decCmd : Cmd P :=
-        HasPassiveCmds.assert s!"measure_decrease_{mLabel}"
+        HasPassiveCmds.check s!"measure_decrease_{mLabel}"
           (HasIntOps.lt mExpr mOldExpr) synthesizedMd
       let measureCmds : List (Cmd P) := [initCmd, assumeCmd, lbCmd]
       let decBlock : String × BasicBlock String (Cmd P) P :=
@@ -2155,10 +2155,10 @@ private theorem stmtsToBlocks_invariant_loop_arm
         HasPassiveCmds.assume s!"assume_{mLabel}"
           (HasIntOps.eq mOldExpr mExpr) synthesizedMd
       let lbCmd : Cmd P :=
-        HasPassiveCmds.assert s!"measure_lb_{mLabel}"
+        HasPassiveCmds.check s!"measure_lb_{mLabel}"
           (HasBoolOps.not (HasIntOps.lt mOldExpr HasInt.zero)) synthesizedMd
       let decCmd : Cmd P :=
-        HasPassiveCmds.assert s!"measure_decrease_{mLabel}"
+        HasPassiveCmds.check s!"measure_decrease_{mLabel}"
           (HasIntOps.lt mExpr mOldExpr) synthesizedMd
       let measureCmds : List (Cmd P) := [initCmd, assumeCmd, lbCmd]
       let decBlock : String × BasicBlock String (Cmd P) P :=

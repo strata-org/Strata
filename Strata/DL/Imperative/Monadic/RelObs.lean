@@ -208,6 +208,11 @@ inductive RelObs (π : String → Option (Procedure P (CmdExt P) Hdr)) (mode : C
       StepAnyE (mode.cmdRel π) c (pre ++ Event.assert a :: post) c' → ChecksPass chk pre →
       chk (.assert a) = false →
       RelObs π mode chk c₀ (.failed (tr ++ pre ++ [Event.assert a]))
+  | failedCheck {tr pre post : Trace P} {c c' : AnyConfig P (CmdExt P)} {a : EventArg P} :
+      ReflTransTrace (StepAnyE (mode.cmdRel π)) c₀ tr c → ChecksPass chk tr →
+      StepAnyE (mode.cmdRel π) c (pre ++ Event.check a :: post) c' → ChecksPass chk pre →
+      chk (.check a) = false →
+      RelObs π mode chk c₀ (.failed (tr ++ pre ++ [Event.check a]))
   | blocked {tr pre post : Trace P} {c c' : AnyConfig P (CmdExt P)} {a : EventArg P} :
       ReflTransTrace (StepAnyE (mode.cmdRel π)) c₀ tr c → ChecksPass chk tr →
       StepAnyE (mode.cmdRel π) c (pre ++ Event.assume a :: post) c' → ChecksPass chk pre →

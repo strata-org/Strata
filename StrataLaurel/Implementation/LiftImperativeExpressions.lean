@@ -231,7 +231,7 @@ private def checksAgain (stmts : List StmtExprMd) : Option (List StmtExprMd) :=
   (·.2) <$> stmts.foldlM (init := (({} : Std.HashMap Nat StmtExprMd), ([] : List StmtExprMd)))
     fun (σ, out) s => match s.val with
       | .Assign [⟨.Declare p, _⟩] v => p.name.uniqueId.map fun uid => (σ.insert uid (subst σ v), out)
-      | .Assert c summary => some (σ, out ++ [⟨.Assert (subst σ c) summary, s.source⟩])
+      | .Assert c summary k => some (σ, out ++ [⟨.Assert (subst σ c) summary k, s.source⟩])
       | _ => none
 
 /-- The expression `e`, which evaluates nothing but expressions, declarations with a value and
@@ -490,9 +490,9 @@ def transformExpr (expr : StmtExprMd) (discard : Bool := false) : LiftM StmtExpr
       prependList argPrepends
       pure default
 
-  | .Assert cond summary =>
+  | .Assert cond summary checkOnly =>
       let (argPrepends, newCond) ← inFreshScope (transformExpr cond)
-      prepend ⟨ .Assert newCond summary, source⟩
+      prepend ⟨ .Assert newCond summary checkOnly, source⟩
       prependList argPrepends
       pure default
 
@@ -622,13 +622,13 @@ def transformStmt (stmt : StmtExprMd) : LiftM (List StmtExprMd) := withStatement
   match stmt with
   | AstNode.mk val source =>
   match val with
-  | .Assert cond summary =>
+  | .Assert cond summary checkOnly =>
       -- Do not transform assert conditions with assignments — they must be rejected.
       -- But nondeterministic holes need to be lifted.
       -- if containsNondetHole cond.condition && !containsAssignmentOrImperativeCall (← get).model cond.condition then
         let seqCond ← transformExpr cond
         let prepends ← takePrepends
-        return prepends ++ [⟨.Assert seqCond summary, source⟩]
+        return prepends ++ [⟨.Assert seqCond summary checkOnly, source⟩]
       -- else
       --   return [stmt]
 

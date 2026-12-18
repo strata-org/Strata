@@ -179,6 +179,10 @@ private theorem checkFails_frame {c : Cmd Expression} (hc : CmdPT nm tys c) (h :
     show Expression.eval F σ' e = _
     rw [eval_frame hσ hσ' hag (e := e) (τ := .bool) hc]
     exact h
+  | check l e md =>
+    show Expression.eval F σ' e = _
+    rw [eval_frame hσ hσ' hag (e := e) (τ := .bool) hc]
+    exact h
   | cover l e md =>
     show Expression.eval F σ' e = _
     rw [eval_frame hσ hσ' hag (e := e) (τ := .bool) hc]
@@ -314,7 +318,7 @@ private theorem ptb_wpToTarget (idx : Nat) :
       fun c' hc' => h c' (List.mem_cons_of_mem _ hc')
     cases c with
     | assume l e md => exact ptb_imp (ptb_of_pt (h _ List.mem_cons_self)) (ih cur)
-    | assert l e md =>
+    | assert l e md | check l e md =>
       simp only [wpToTarget]
       split
       · exact ptb_of_pt (h _ List.mem_cons_self)
@@ -601,7 +605,7 @@ private theorem wpCmdStep_typed (pq : Passified Expression) (tgt : String)
   | c :: cs, st, ⟨D, h1, h2, h3⟩ => by
     refine wpCmdStep_typed pq tgt hc cs _ ?_
     cases c with
-    | assert l ψ md =>
+    | assert l ψ md | check l ψ md =>
       obtain ⟨k1, k2, k3⟩ := wpAncStep_typed pq tgt st.2.2.2 hc (D0 := D0 ++ D)
         (List.filter (ancestorsOf pq.preds tgt).contains pq.order.reverse) (st.1, ∅, #[])
         ⟨by simpa using h1, by simpa using h2, fun _ _ h => by simp at h⟩
@@ -721,7 +725,8 @@ theorem defObligations_typed {method : VcMethod} {p : PCFG Expression}
       · refine ⟨fun d hd => (by rw [he] at hd; cases hd), ?_⟩
         have hq' : ∀ cmd ∈ qb.cmds, CmdPT naming c.tys cmd := fun cmd h =>
           hcmds l cmd (by simp only [cmdsOf, hq, Option.map_some, Option.getD_some]; exact h)
-        rcases hm with hm | hm
+        rcases hm with hm | hm | hm
+        · exact ptb_of_pt (hq' _ hm)
         · exact ptb_of_pt (hq' _ hm)
         · exact ptb_of_pt (hq' _ hm)
       · obtain ⟨hb, hds⟩ := hg key _ _ hk

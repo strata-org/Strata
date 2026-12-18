@@ -42,7 +42,7 @@ private def callStmt : Statement :=
 
 /-- Target assert `y == rhs`. -/
 private def assertTgt (rhs : Int) : Statement :=
-  .cmd (.cmd (.assert "tgt" (.eq default yVar (int rhs)) md))
+  .cmd (.cmd (.check "tgt" (.eq default yVar (int rhs)) md))
 
 /-- The target assertion id matching `assertTgt rhs` (label and metadata). -/
 private def tgtId (_rhs : Int) : Imperative.AssertId Expression :=

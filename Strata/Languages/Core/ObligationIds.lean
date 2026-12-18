@@ -24,29 +24,32 @@ open Imperative
 
 public section
 
-/-- Does `i` identify the same `assert`/`cover` as `a`: the same label and metadata? -/
+/-- Does `i` identify the same `assert`/`check`/`cover` as `a`: the same label and metadata? -/
 @[expose] def sameId (a i : AssertId Expression) : Bool :=
   i.label == a.label && decide (i.md = a.md)
 
 mutual
-/-- The `assert`/`cover` ids of a statement list, in order. -/
+/-- The `assert`/`check`/`cover` ids of a statement list, in order. -/
 @[expose] def stmtsObls : Statements → List (AssertId Expression)
   | [] => []
   | s :: rest => stmtObls s ++ stmtsObls rest
-/-- The `assert`/`cover` ids of a statement, in order. -/
+/-- The `assert`/`check`/`cover` ids of a statement, in order. -/
 @[expose] def stmtObls : Statement → List (AssertId Expression)
-  | .cmd (.cmd (.assert l _ md)) | .cmd (.cmd (.cover l _ md)) => [{ label := l, md := md }]
+  | .cmd (.cmd (.assert l _ md)) | .cmd (.cmd (.check l _ md)) | .cmd (.cmd (.cover l _ md)) =>
+    [{ label := l, md := md }]
   | .block _ ss _ => stmtsObls ss
   | .ite _ tss ess _ => stmtsObls tss ++ stmtsObls ess
   | .loop _ _ _ body _ => stmtsObls body
-  | _ => []
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+  | .exit .. => []
 end
 
-/-- The `assert`/`cover` ids of the blocks of `g`, in block order. -/
+/-- The `assert`/`check`/`cover` ids of the blocks of `g`, in block order. -/
 @[expose] def cfgObls (g : DetCFG) : List (AssertId Expression) :=
   g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun
-    | .cmd (.assert l _ md) | .cmd (.cover l _ md) => some { label := l, md := md }
-    | _ => none
+    | .cmd (.assert l _ md) | .cmd (.check l _ md) | .cmd (.cover l _ md) =>
+      some { label := l, md := md }
+    | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => none
 
 /-- **The id of `ids` that `a` stands for, up to `key`**: the one id of `ids` whose image under
     `key` is that of `a` (`sameId`), and `none` when no id or more than one has it. -/

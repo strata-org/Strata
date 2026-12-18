@@ -45,7 +45,7 @@ procedure caller(c: C)
   var x: int := 0;
   var y: int := 0;
   assign x, y := f(c);
-  assert c#v == 5
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#v == 5
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end

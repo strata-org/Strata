@@ -75,7 +75,7 @@ private theorem OracleStepE.toParam {R : ChoiceRecord P} {E : OracleCmdRel P}
     `F` and its store denotes under `F`, as every event the interpreter emits from a denoting
     configuration does. -/
 @[expose] def EvGood (F : P.Factory) : IEvent P → Prop
-  | .assert a | .assume a | .cover a =>
+  | .assert a | .check a | .assume a | .cover a =>
     a.factory = InterpLang.rfactory F ∧ RStore.Denoting F a.store
 
 /-- `emit` succeeds on every well-formed runtime event whose image under `F` satisfies `Q`. -/
@@ -175,6 +175,7 @@ private theorem oracleCmdEngE_followsG {F : P.Factory} {R : ChoiceRecord P} {Q :
   all_goals
     obtain ⟨s, h1⟩ := (by first
       | exact hemit (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
+      | exact hemit (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
       | exact hemit (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
       | exact hemit (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _)))
     exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, stepBaseCmdStore, Cmd.rEmittedEvents],
@@ -946,12 +947,12 @@ private theorem gBridge_stepCmd (π : String → Option (Procedure P (CmdExt P) 
 
 /-- The semantic counterpart of `assertFailureHalt`: the event belongs to the target obligation
     (`label` and `md`) and its recorded condition evaluates, under the reference evaluator, to the
-    Boolean value witnessing the obligation: `ffVal` (a failing assertion) for an `.assert`,
-    `ttVal` (a reached cover) for a `.cover`; and the engine evaluates the condition to the
-    corresponding literal up to metadata (`InterpLang.eqModuloMeta`), `HasBool.ff` respectively
+    Boolean value witnessing the obligation: `ffVal` (a failing assertion) for an `.assert` or a
+    `.check`, `ttVal` (a reached cover) for a `.cover`; and the engine evaluates the condition to
+    the corresponding literal up to metadata (`InterpLang.eqModuloMeta`), `HasBool.ff` respectively
     `HasBool.tt` (`EngEval`). -/
 @[expose] def assertFailureE (target : AssertId P) : Event P → Prop
-  | .assert a => target.label = a.label ∧ target.md = a.metadata ∧
+  | .assert a | .check a => target.label = a.label ∧ target.md = a.metadata ∧
       P.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory) ∧
       EngEval P a.factory a.store a.expr (fun _ r => InterpLang.eqModuloMeta r HasBool.ff)
   | .cover a => target.label = a.label ∧ target.md = a.metadata ∧
@@ -966,14 +967,15 @@ omit [HasFvar P] [HasFvars P] [HasOldIdent P] in
 private theorem assertFailureHalt_of_E (hMono : BoundedEvalMono P) {target : AssertId P}
     {F : P.Factory} {rev : IEvent P} (hg : EvGood F rev) (h : assertFailureE target (rev.abs F)) :
     ∃ n, ∀ fuel, n ≤ fuel → assertFailureHalt target fuel rev = true := by
-  rcases rev with a | a | a <;> obtain ⟨hf, hden⟩ := hg
-  · obtain ⟨hl, hm, he, hok⟩ := h
-    obtain ⟨n, r, hb, -⟩ := hok.1 a.store _ (storeDenotes_absStore hden) he
-    have hr : InterpLang.eqModuloMeta r HasBool.ff :=
-      hok.2 a.store n r (storeDenotes_absStore hden) hb
-    dsimp only [REventArg.abs] at hb
-    exact ⟨n, fun fuel hn => by
-      simp [assertFailureHalt, REventArg.abs, hl, hm, hf, hMono _ _ _ _ _ _ hn hb, hr]⟩
+  rcases rev with a | a | a | a <;> obtain ⟨hf, hden⟩ := hg
+  iterate 2
+    · obtain ⟨hl, hm, he, hok⟩ := h
+      obtain ⟨n, r, hb, -⟩ := hok.1 a.store _ (storeDenotes_absStore hden) he
+      have hr : InterpLang.eqModuloMeta r HasBool.ff :=
+        hok.2 a.store n r (storeDenotes_absStore hden) hb
+      dsimp only [REventArg.abs] at hb
+      exact ⟨n, fun fuel hn => by
+        simp [assertFailureHalt, REventArg.abs, hl, hm, hf, hMono _ _ _ _ _ _ hn hb, hr]⟩
   · exact h.elim
   · obtain ⟨hl, hm, he, hok⟩ := h
     obtain ⟨n, r, hb, -⟩ := hok.1 a.store _ (storeDenotes_absStore hden) he

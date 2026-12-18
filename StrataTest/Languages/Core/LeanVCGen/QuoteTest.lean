@@ -39,7 +39,7 @@ def countBody : List Statement := [setS "i" (bin intAddOp (fv "i") (iC 1))]
 /-- `while (i < n) { i := i + 1 }; assert [done] i == n`. -/
 def countUp : List Statement :=
   [.loop (.det (bin intLtOp (fv "i") (fv "n"))) none [] countBody #[],
-   Statement.assert "done" (.eq default (fv "i") (fv "n")) #[]]
+   Statement.check "done" (.eq default (fv "i") (fv "n")) #[]]
 
 /-- The guard of `twin`: `x < 10`. -/
 def twinGuard : ExprOrNondet Expression := .det (bin intLtOp (fv "x") (iC 10))

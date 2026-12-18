@@ -121,6 +121,10 @@ private theorem wpCmd_supported {S : List Expression.Ident} {K : Pred} (c : Comm
       simp only [wpCmd] at h ⊢
       have hc := eval_tt_congr e hf (fun y hy => hs y (by simp [Stmt.idents, hy]))
       exact ⟨hc.mp h.1, hK _ _ hf hS h.2⟩
+    | check l e md =>
+      simp only [wpCmd] at h ⊢
+      have hc := eval_tt_congr e hf (fun y hy => hs y (by simp [Stmt.idents, hy]))
+      exact ⟨hc.mp h.1, hK _ _ hf hS h.2⟩
     | cover => exact absurd h (by simp [wpCmd])
 
 mutual
@@ -195,9 +199,9 @@ section Sound
 
 variable (π : String → Option Procedure) {F : Lambda.Factory CoreLParams}
 
-/-- An assignment, declaration, `havoc`, `assume` or `assert` meets the Hoare triple from its
-    weakest precondition to the condition owed after it, at the environments whose runtime
-    factory is over `F`. -/
+/-- An assignment, declaration, `havoc`, `assume`, `assert` or `check` meets the Hoare triple
+    from its weakest precondition to the condition owed after it, at the environments whose
+    runtime factory is over `F`. -/
 private theorem wpCmd_sound (params : InitEnvWFParams) (c : Command) (K : Pred)
     (hok : cmdOk c = Bool.true) :
     Triple π params (At F (wpCmd c K)) [.cmd c] (At F K) (factory := F) := by
@@ -227,6 +231,11 @@ private theorem wpCmd_sound (params : InitEnvWFParams) (c : Command) (K : Pred)
     | assert l e md =>
       exact Hoare.consequence π params
         (Hoare.assert_eval π params l e md (At F (wpCmd (.cmd (.assert l e md)) K))
+          (fun ρ₀ hpre => hpre.1) (fun ρ₀ hpre => hpre.2.1))
+        (fun _ h => h) (fun ρ h => ⟨h.1, h.2.2⟩)
+    | check l e md =>
+      exact Hoare.consequence π params
+        (Hoare.check_eval π params l e md (At F (wpCmd (.cmd (.check l e md)) K))
           (fun ρ₀ hpre => hpre.1) (fun ρ₀ hpre => hpre.2.1))
         (fun _ h => h) (fun ρ h => ⟨h.1, h.2.2⟩)
     | cover => simp [cmdOk] at hok

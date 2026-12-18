@@ -98,7 +98,7 @@ spec {
 }
 {
   assume IntList..isNil(ys);
-  assert [sym]: k(j, ys);
+  check [sym]: k(j, ys);
 };
 #end
 
@@ -147,8 +147,8 @@ rec function g (key : int, @[cases] xs : IntList) : bool
 procedure P(j : int, ys : IntList)
 {
   assume IntList..isNil(ys);
-  assert [badsym]: g(3, ys);
-  assert [badsym2]: forall i : int :: g(i, ys);
+  check [badsym]: g(3, ys);
+  check [badsym2]: forall i : int :: g(i, ys);
 };
 #end
 

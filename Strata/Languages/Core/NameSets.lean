@@ -63,7 +63,7 @@ private def Statements.mapChecksM {M : Type → Type} [Monad M] (g : Command →
   termination_by structural ss
 end
 
-/-- Replace the label and the metadata of each `assert`, `assume` and `cover` of
+/-- Replace the label and the metadata of each `assert`, `check`, `assume` and `cover` of
     a procedure body by what `f` returns for them, and the metadata of each loop
     by what `fLoop` returns for the loop's invariant labels and metadata (which
     its invariants' checks inherit, `MetaData.invariantMd`), at every depth of a
@@ -76,9 +76,7 @@ def Procedure.Body.mapCheckLabelsM {M : Type → Type} [Monad M]
     (fLoop : List String → Imperative.MetaData Expression → M (Imperative.MetaData Expression) :=
       fun _ md => pure md) : M Procedure.Body := do
   let g : Command → M Command := fun
-    | .cmd (.assert l e md) => do let (l, md) ← f l md; return .cmd (.assert l e md)
-    | .cmd (.assume l e md) => do let (l, md) ← f l md; return .cmd (.assume l e md)
-    | .cmd (.cover l e md) => do let (l, md) ← f l md; return .cmd (.cover l e md)
+    | .cmd (.event k l e md) => do let (l, md) ← f l md; return .cmd (.event k l e md)
     | c => pure c
   match body with
   | .structured ss o => return .structured (← Statements.mapChecksM g fLoop ss) o
@@ -328,7 +326,7 @@ def signature (acc : Acc) (sig : List (CoreIdent × LMonoTy)) : Acc :=
 def command (acc : Acc) : Command → Acc
   | .cmd (.init x t e _) => exprOrNondet (ty (add acc x.name) t) e
   | .cmd (.set x e _) => exprOrNondet (add acc x.name) e
-  | .cmd (.assert l b _) | .cmd (.assume l b _) | .cmd (.cover l b _) => expr (add acc l) b
+  | .cmd (.event _ l b _) => expr (add acc l) b
   | .call p tyArgs args _ =>
     let acc := (tyArgs.getD []).foldl ty (add acc p)
     args.foldl (init := acc) fun acc a => match a with

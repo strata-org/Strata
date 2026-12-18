@@ -179,7 +179,7 @@ def Cmd.toGotoInstructions {P} [G: ToGoto P] [BEq P.Ident]
              instructions := trans.instructions.push assign_inst,
              nextLoc := trans.nextLoc + 1,
              T := T }
-  | .assert name b md =>
+  | .assert name b md | .check name b md =>
     let expr ← withSourcePos md trans.sourceText (G.toGotoExpr b)
     let comment := md.getPropertySummary.getD name
     let srcLoc := metadataToSourceLoc md functionName trans.sourceText (comment := comment)

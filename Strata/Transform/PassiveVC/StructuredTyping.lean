@@ -501,7 +501,7 @@ private theorem stmtRelI_typed {F : String → Prop} {Γ Γs : VarTyping Express
       simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz
       subst hz
       exact ⟨T, h1 _ T hT, hg⟩⟩
-  | assert | assume | cover =>
+  | assert | check | assume | cover =>
     cases hs with
     | cmd hann =>
     obtain rfl := cmdAnn_eq hann fun _ _ _ _ h => by simp at h
@@ -1380,7 +1380,7 @@ theorem structured_cfgWellTypedN {p : Procedure} {body : Statements} {o : Bool}
     obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hc
     have hq' := List.mem_filter.1 hq
     simp only [decide_eq_true_eq] at hq'
-    have hmem : (.cmd (.assert q.1 q.2.expr q.2.md) : Command) ∈
+    have hmem : (.cmd (.check q.1 q.2.expr q.2.md) : Command) ∈
         Check.asserts p.spec.postconditions :=
       List.mem_map.2 ⟨q, hq'.1, by simp only [hq'.2]; rfl⟩
     obtain ⟨-, hk, ha, -⟩ := hE _ (List.mem_map.2 ⟨_, hmem, (hAsh _ hmem).1⟩)

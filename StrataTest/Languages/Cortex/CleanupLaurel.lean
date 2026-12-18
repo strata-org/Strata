@@ -31,7 +31,7 @@ cfg $heap$entry {
     goto $start;
   }
   $start: {
-    assert [pre_0]: !(y == 0);
+    check [pre_0]: !(y == 0);
     goto $return;
   }
   $return: {
@@ -50,7 +50,7 @@ cfg $heap$entry {
     goto $start;
   }
   $start: {
-    assert [pre_3]: !(y == 0);
+    check [pre_3]: !(y == 0);
     goto $return;
   }
   $return: {
@@ -72,7 +72,7 @@ cfg $heap$entry {
     branch (!(y == 0)) goto $then$6 else goto $else$7;
   }
   $then$6: {
-    assert [pre_9]: !(y == 0);
+    check [pre_9]: !(y == 0);
     goto $endif$8;
   }
   $else$7: {

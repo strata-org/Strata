@@ -862,7 +862,7 @@ private theorem typeCheckCmd_initStored {C : LContext CoreLParams} {E E' : TEnv 
       obtain ⟨rfl, rfl⟩ := hres hpre rfl
       obtain ⟨rfl, rfl⟩ := CmdType.postprocess_inv C _ _ _ _ hpost
       exact ⟨_, _, _, Subst.absorbs_refl _ (SubstInfo.isWF _), rfl⟩
-    | setDet | setNondet | assert | assume | cover =>
+    | setDet | setNondet | assert | check | assume | cover =>
       exact fun _ _ _ _ hc => by cases hc
   | call => exact fun _ _ _ _ hc => by cases hc
 

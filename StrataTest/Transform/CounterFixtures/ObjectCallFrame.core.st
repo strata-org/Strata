@@ -16,6 +16,6 @@ spec { requires [pAllocated]: Heap.allocated(h,p); requires [qAllocated]: Heap.a
   var saved : int;
   saved := Heap.read(h,q,pos);
   call setOne(inout h,p);
-  assert [preserved]: Heap.read(h,q,pos) == saved;
-  assert [deliberatelyFalse]: Heap.read(h,q,pos) != saved;
+  check [preserved]: Heap.read(h,q,pos) == saved;
+  check [deliberatelyFalse]: Heap.read(h,q,pos) != saved;
 };

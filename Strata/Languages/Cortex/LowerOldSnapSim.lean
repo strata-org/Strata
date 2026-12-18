@@ -559,6 +559,7 @@ theorem cmd_class (hok : SnapOK Γ p b) {lb : Label × LBlock} (hlb : lb ∈ b.c
       simp only [cmdOK, checkCond?] at h
       exact .inl ⟨by simp [K, snapCmds], List.all_eq_true.1 h⟩
     | assert l e md => exact .inr ⟨by simp [ck, checkedCmd, checkedBaseCmd], .inr (.inl ⟨e, rfl⟩)⟩
+    | check l e md => exact .inr ⟨by simp [ck, checkedCmd, checkedBaseCmd], .inr (.inl ⟨e, rfl⟩)⟩
     | assume l e md => exact .inr ⟨by simp [ck, checkedCmd, checkedBaseCmd], .inr (.inl ⟨e, rfl⟩)⟩
     | cover l e md => exact .inr ⟨by simp [ck, checkedCmd, checkedBaseCmd], .inr (.inl ⟨e, rfl⟩)⟩
   | _ =>
@@ -988,6 +989,7 @@ theorem evalCmdE_event (k : EventKind) (l : String) (E : Core.Expression.Expr)
       (Cmd.emittedEvents (P := Core.Expression) (.event k l E md) f σ) := by
   cases k
   · exact .eval_assert
+  · exact .eval_check
   · exact .eval_assume
   · exact .eval_cover
 

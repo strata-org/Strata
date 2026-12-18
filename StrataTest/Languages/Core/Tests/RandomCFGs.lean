@@ -65,7 +65,7 @@ def shape (n : Nat) : GenM (Array (List Nat)) := do
 /-! ## Commands -/
 
 /-- For `weighted`, which needs a default: an assertion of `true`. -/
-local instance : Inhabited Command := ⟨.cmd (.assert "" (.boolConst loc true) #[])⟩
+local instance : Inhabited Command := ⟨.cmd (.check "" (.boolConst loc true) #[])⟩
 
 /-- A command in scope `s`, the scope after it, and the name and type it declares, if it is an
     `init`. `declared` gives the type of each name declared so far in the procedure, and
@@ -92,7 +92,7 @@ def command (s : Scope) (declared : List (String × LMonoTy × Bool)) :
       return (cmd (.set ⟨x, ()⟩ (.det (← expr s ty 2)) #[]), s, none)),
     (if locals.isEmpty then 0 else 1, do
       return (cmd (.set ⟨(← pick locals).1, ()⟩ .nondet #[]), s, none)),
-    (3, do return (cmd (.assert (← freshLabel "assert") (← expr s .bool 2) #[]), s, none)),
+    (3, do return (cmd (.check (← freshLabel "assert") (← expr s .bool 2) #[]), s, none)),
     (1, do
       let e ← if (← below 5) == 0 then pure (.boolConst loc false) else expr s .bool 2
       return (cmd (.assume (← freshLabel "assume") e #[]), s, none))]

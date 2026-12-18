@@ -114,7 +114,7 @@ program Core;
 const s : Sequence int;
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
 };
 axiom [len]: Sequence.length(s) == 1;
 axiom [e0]: Sequence.select!(s, 0) == 1;
@@ -150,7 +150,7 @@ axiom [len]: Sequence.length(s) == 1;
 axiom [e0]: Sequence.select!(s, 0) == 1;
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
 };
 #end
 
@@ -159,6 +159,7 @@ private partial def goalLines : List Core.Statement → List String
   | [] => []
   | s :: rest =>
     let here := match s with
+      | .cmd (.cmd (.check l e _))
       | .cmd (.cmd (.assert l e _)) | .cmd (.cmd (.cover l e _)) => [s!"{l}: {Std.format e}"]
       | .block _ ss _ => goalLines ss
       | .ite _ tss ess _ => goalLines tss ++ goalLines ess
@@ -202,7 +203,7 @@ axiom [len]: Sequence.length(s) == 1;
 axiom [e0]: Sequence.select!(s, 0) == Red();
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Color..isRed(Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Color..isRed(Sequence.select!(s, i));
 };
 #end
 
@@ -224,7 +225,7 @@ const s : Sequence int;
 axiom [len]: Sequence.length(s) == 1;
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
 };
 axiom [e0]: Sequence.select!(s, 0) == 1;
 #end
@@ -253,7 +254,7 @@ const s : Sequence int;
 procedure P()
 {
   assume [len]: Sequence.length(s) == 1;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
 };
 axiom [e0]: Sequence.select!(s, 0) == 1;
 #end
@@ -292,7 +293,7 @@ program Core;
 axiom [bad]: Sequence.length(Sequence.empty<int>()) == 3;
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(Sequence.empty<int>()))) ==> int.lt(i, 0);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(Sequence.empty<int>()))) ==> int.lt(i, 0);
 };
 #end
 
@@ -379,7 +380,7 @@ axiom [len]: Sequence.length(s) == 1;
 axiom [e0]: Sequence.select(s, 0) == 1;
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> Sequence.select!(s, i) == 1;
 };
 #end
 
@@ -408,7 +409,7 @@ axiom [len]: Sequence.length(s) == 1;
 axiom [e5]: Sequence.select(s, 5) == 1;
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.le(i, 5)) ==> (i == 5 ==> Sequence.select!(s, i) == 1);
+  check [a]: forall i : int :: (int.le(0, i) && int.le(i, 5)) ==> (i == 5 ==> Sequence.select!(s, i) == 1);
 };
 #end
 

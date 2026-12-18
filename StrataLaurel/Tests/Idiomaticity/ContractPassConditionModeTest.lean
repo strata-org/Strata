@@ -106,8 +106,8 @@ procedure callee(a: bool, b: bool, c: bool)
   {
     r := a
   };
-  assert callee$post0($inputCopy0, $inputCopy1, $inputCopy2, r) summary "postcondition";
-  assert callee$post2($inputCopy0, $inputCopy1, $inputCopy2, r) summary "postcondition"
+  check callee$post0($inputCopy0, $inputCopy1, $inputCopy2, r) summary "postcondition";
+  check callee$post2($inputCopy0, $inputCopy1, $inputCopy2, r) summary "postcondition"
 };
 procedure caller()
   returns (r: bool)
@@ -116,8 +116,8 @@ procedure caller()
   var $inputCopy3: bool := true;
   var $inputCopy4: bool := true;
   var $inputCopy5: bool := true;
-  assert callee$pre0($inputCopy3, $inputCopy4, $inputCopy5) summary "precondition";
-  assert callee$pre2($inputCopy3, $inputCopy4, $inputCopy5) summary "precondition";
+  check callee$pre0($inputCopy3, $inputCopy4, $inputCopy5) summary "precondition";
+  check callee$pre2($inputCopy3, $inputCopy4, $inputCopy5) summary "precondition";
   r := callee($inputCopy3, $inputCopy4, $inputCopy5);
   assume callee$post0($inputCopy3, $inputCopy4, $inputCopy5, r);
   assume callee$post1($inputCopy3, $inputCopy4, $inputCopy5, r)

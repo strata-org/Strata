@@ -38,17 +38,17 @@ program Core;
 
 procedure A()
 {
-  assert [a]: false;
+  check [a]: false;
 };
 
 procedure B()
 {
-  assert [b]: false;
+  check [b]: false;
 };
 
 procedure C()
 {
-  assert [c]: false;
+  check [c]: false;
 };
 #end
 
@@ -184,8 +184,8 @@ private def coverThenAsserts :=
 #strata
 program Core;
 procedure K(x : int) { cover [k]: x == 5; };
-procedure B(y : int) { assert [b]: y == 5; };
-procedure C(z : int) { assert [c]: z == 5; };
+procedure B(y : int) { check [b]: y == 5; };
+procedure C(z : int) { check [c]: z == 5; };
 #end
 
 /--
@@ -209,14 +209,14 @@ private def unreachableCoverThenAssert :=
 #strata
 program Core;
 procedure K(x : int) { assume false; @[reachCheck] cover [k]: true; };
-procedure B(y : int) { assert [b]: y == 5; };
+procedure B(y : int) { check [b]: y == 5; };
 #end
 
 private def solverUnreachableCoverThenAssert :=
 #strata
 program Core;
 procedure K(x : int) { assume int.gt(x, 0); assume int.lt(x, 0); @[reachCheck] cover [k]: x == 5; };
-procedure B(y : int) { assert [b]: y == 5; };
+procedure B(y : int) { check [b]: y == 5; };
 #end
 
 /-- Each result's label and outcome, as `Core.verify` reports it under `--stop-on-first-error`. -/

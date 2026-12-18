@@ -182,7 +182,8 @@ def refinementCheckers (ctx : TypeLattice) (childViews : List HighTypeMd) (model
       let assume := conjoinConditions src (parentPres.map
         (fun c => { c with condition := rename c.condition }))
       let assertStmts : List StmtExprMd :=
-        (childPres.map (·.condition)).map (fun a => ⟨ .Assert a (some (preMsg a)), anchorFor a ⟩)
+        (childPres.map (·.condition)).map
+          (fun a => ⟨ .Assert a (some (preMsg a)) true, anchorFor a ⟩)
       [{ name := refinementProcName childTypeName child.name (q "refines$pre")
          typeArgs := allTypeArgs
          inputs := child.inputs

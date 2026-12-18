@@ -22,7 +22,7 @@ procedure Test()
   assume (int.ge(x, 0));
 
   cover [unsatisfiable_cover]: int.lt(x, 0);
-  assert [failing_assert]: int.lt(x, 0);
+  check [failing_assert]: int.lt(x, 0);
 };
 #end
 
@@ -48,7 +48,7 @@ procedure Test()
   assume (int.ge(x, 0));
 
   cover [satisfiable_cover]: int.ge(x, 0);
-  assert [passing_assert]: int.ge(x, 0);
+  check [passing_assert]: int.ge(x, 0);
 };
 #end
 
@@ -73,7 +73,7 @@ procedure Test()
   var x : int;
 
   cover [satisfiable_cover]: int.gt(x, 0);
-  assert [unprovable_assert]: int.gt(x, 0);
+  check [unprovable_assert]: int.gt(x, 0);
 };
 #end
 

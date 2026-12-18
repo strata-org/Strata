@@ -81,6 +81,7 @@ private theorem cmd_univ {C : LContext CoreLParams} {ts ts' : TypeScopes} {c : C
   | set_det x _ _ _ _ h1 h2 h3 => exact .set_det _ _ _ _ _ _ h1 (hu h2) h3
   | set_nondet x _ _ _ h1 h2 => exact .set_nondet _ _ _ _ _ h1 h2
   | assert _ _ _ _ h1 h2 => exact .assert _ _ _ _ _ (hu h1) h2
+  | check _ _ _ _ h1 h2 => exact .check _ _ _ _ _ (hu h1) h2
   | assume _ _ _ _ h1 h2 => exact .assume _ _ _ _ _ (hu h1) h2
   | cover _ _ _ _ h1 h2 => exact .cover _ _ _ _ _ (hu h1) h2
 
@@ -98,7 +99,7 @@ private theorem find_of_not_defined {P : Program} {C : LContext CoreLParams} {ts
         rw [hE.find? x, HMaps.find?_insert_ne _ _ _ _ fun h => hx (by
           simp [h, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars])]
       | set_det _ _ _ _ _ _ _ hE | set_nondet _ _ _ _ _ hE | assert _ _ _ _ _ hE
-      | assume _ _ _ _ _ hE | cover _ _ _ _ _ hE => exact hE.find? x
+      | check _ _ _ _ _ hE | assume _ _ _ _ _ hE | cover _ _ _ _ _ hE => exact hE.find? x
     | call _ _ _ _ _ _ _ _ _ _ _ _ _ _ hE => exact hE.find? x
   | block _ _ _ _ _ _ _ _ _ hE | ite_det _ _ _ _ _ _ _ _ _ _ _ _ hE
   | ite_nondet _ _ _ _ _ _ _ _ _ _ hE | loop _ _ _ _ _ _ _ _ _ _ _ _ _ hE
@@ -285,7 +286,8 @@ private theorem stmt_carried_isSome {F : Lambda.Factory CoreLParams} : ∀ (s : 
     subst hx
     first | exact h | exact Option.isSome_iff_exists.2 (h.imp fun _ hy => hy.1)
   | .cmd (.cmd (.init ..)), _, _, _, x, hx, _ | .cmd (.cmd (.assert ..)), _, _, _, x, hx, _
-  | .cmd (.cmd (.assume ..)), _, _, _, x, hx, _ | .cmd (.cmd (.cover ..)), _, _, _, x, hx, _ => by
+  | .cmd (.cmd (.check ..)), _, _, _, x, hx, _ | .cmd (.cmd (.assume ..)), _, _, _, x, hx, _
+  | .cmd (.cmd (.cover ..)), _, _, _, x, hx, _ => by
     simp [Stmt.modifiedVars, HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars] at hx
   | .cmd (.call ..), _, _, hn, _, _, _ => (exists_baseCmd_of_noCalls hn).elim fun _ h => nomatch h
   | .block _ ss _, _, h, hn, x, hx, hd =>

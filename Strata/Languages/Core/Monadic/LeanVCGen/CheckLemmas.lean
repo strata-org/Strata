@@ -18,7 +18,8 @@ Lambda factory `F`, accepts every other assertion, and reads assumptions and cov
 does. This file states how that reading treats each event:
 
 - a selected assertion captured under a runtime factory over `F` is accepted when its condition
-  evaluates to `true` (`chkKeep_kept`, and the equation `chkKeep_event_assert`);
+  evaluates to `true` (`chkKeep_kept`, and the equation `chkKeep_event_assert`), and so is a
+  selected check-only assertion (`chkKeep_event_check`);
 - an assertion not selected is accepted (`chkKeep_unkept`);
 - assumptions and covers are read as `chkOf` reads them (`chkKeep_assume`, `chkKeep_cover`).
 
@@ -27,12 +28,14 @@ annotation the Lean verification modes give a structured loop, and the reference
 Booleans, which the generated conditions of `init` and `set` commands mention.
 
 It restates the check readings with the factory hypothesis first (`chkKeep_event_assert_of`,
-`chkKeep_assert_of`, `chkOf_event_assume_of`), the form in which the closers instantiate them, and
+`chkKeep_assert_of`, `chkKeep_event_check_of`, `chkKeep_check_of`, `chkOf_event_assume_of`), the
+form in which the closers instantiate them, and
 holds the equations of Core's procedure headers, call arguments and runtime values that the
 closers rewrite with (`inputParams_eq`, `outputParams_eq`, `mkFvar_eq`, `ref_isVal_int`, ...).
 
 Key definitions: `invOf`. Key theorems: `chkKeep_kept`, `chkKeep_unkept`, `chkKeep_assume`,
-`chkKeep_event_assert`, `chkKeep_event_assert_of`.
+`chkKeep_event_assert`, `chkKeep_event_assert_of`, `chkKeep_event_check`,
+`chkKeep_event_check_of`.
 -/
 
 namespace Core.Monadic.LeanVCGen
@@ -82,6 +85,21 @@ theorem chkKeep_event_assert {F : Lambda.Factory CoreLParams}
     {l : String} {e : Expression.Expr} {md : MetaData Expression} {f : Expression.Factory}
     {σ : Expression.Ident → Option Expression.Val} (hF : f.factory = F) :
     chkKeep (Core.Logic.DenoteBasedInterp F) keep w (Ref.event .assert l e md f σ) =
+      decide (keep ⟨f, σ, l, e, md⟩ →
+        LExpr.denoteEval f σ e = some (SemValue.ofBool f.model.tcInterp Bool.true)) := by
+  show decide _ = decide _
+  refine decide_eq_decide.mpr (imp_congr_right fun _ => ?_)
+  exact ⟨fun h => h.elim (·.2) fun h' => absurd hF h'.1, fun h => .inl ⟨hF, h⟩⟩
+
+open Classical in
+/-- The reading of the assertions selected by `keep` accepts a check-only assertion command's
+    event, captured under a runtime factory over `F`, exactly when the event is not selected or
+    its condition evaluates to `true`. -/
+theorem chkKeep_event_check {F : Lambda.Factory CoreLParams}
+    {keep : EventArg Expression → Prop} {w : (Core.Logic.DenoteBasedInterp F).World}
+    {l : String} {e : Expression.Expr} {md : MetaData Expression} {f : Expression.Factory}
+    {σ : Expression.Ident → Option Expression.Val} (hF : f.factory = F) :
+    chkKeep (Core.Logic.DenoteBasedInterp F) keep w (Ref.event .check l e md f σ) =
       decide (keep ⟨f, σ, l, e, md⟩ →
         LExpr.denoteEval f σ e = some (SemValue.ofBool f.model.tcInterp Bool.true)) := by
   show decide _ = decide _
@@ -165,6 +183,32 @@ theorem chkKeep_assert_of {F : Lambda.Factory Core.CoreLParams} {f : Expression.
       decide (keep ⟨f, σ, l, e, md⟩ →
         Lambda.LExpr.denoteEval f σ e = some (Lambda.SemValue.ofBool f.model.tcInterp Bool.true)) :=
   chkKeep_event_assert hF
+
+open Classical in
+/-- The reading of the assertions selected by `keep` accepts a check-only assertion command's
+    event, captured under a runtime factory `f` over `F`, exactly when the event is not selected
+    or its condition evaluates to `true`. -/
+theorem chkKeep_event_check_of {F : Lambda.Factory Core.CoreLParams} {f : Expression.Factory}
+    (hF : f.factory = F) {keep : EventArg Expression → Prop}
+    {w : (Core.Logic.DenoteBasedInterp F).World} {l : String} {e : Expression.Expr}
+    {md : MetaData Expression} {σ : Expression.Ident → Option Expression.Val} :
+    chkKeep (Core.Logic.DenoteBasedInterp F) keep w (Ref.event .check l e md f σ) =
+      decide (keep ⟨f, σ, l, e, md⟩ →
+        Lambda.LExpr.denoteEval f σ e = some (Lambda.SemValue.ofBool f.model.tcInterp Bool.true)) :=
+  chkKeep_event_check hF
+
+open Classical in
+/-- The reading of the assertions selected by `keep` accepts a check-only assertion event
+    written as a structure, captured under a runtime factory `f` over `F`, exactly when the event
+    is not selected or its condition evaluates to `true`. -/
+theorem chkKeep_check_of {F : Lambda.Factory Core.CoreLParams} {f : Expression.Factory}
+    (hF : f.factory = F) {keep : EventArg Expression → Prop}
+    {w : (Core.Logic.DenoteBasedInterp F).World} {σ : Expression.Ident → Option Expression.Val}
+    {l : String} {e : Expression.Expr} {md : MetaData Expression} :
+    chkKeep (Core.Logic.DenoteBasedInterp F) keep w (.check ⟨f, σ, l, e, md⟩) =
+      decide (keep ⟨f, σ, l, e, md⟩ →
+        Lambda.LExpr.denoteEval f σ e = some (Lambda.SemValue.ofBool f.model.tcInterp Bool.true)) :=
+  chkKeep_event_check hF
 
 open Classical in
 /-- The `.deductive` reading accepts an assumption command's event, captured under a runtime

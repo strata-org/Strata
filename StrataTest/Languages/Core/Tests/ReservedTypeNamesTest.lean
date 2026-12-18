@@ -111,7 +111,7 @@ def declaredOpaqueName :=
 program Core;
 type $__opaque_P_a_0;
 procedure P<a> (x : a, y : $__opaque_P_a_0) {
-  assert [refl]: (x == x);
+  check [refl]: (x == x);
 };
 #end
 
@@ -147,7 +147,7 @@ def reservedTypeParam :=
 program Core;
 function id<$__ty0> (x : $__ty0) : $__ty0 { x }
 procedure P () {
-  assert [id_one]: (id(1) == 1);
+  check [id_one]: (id(1) == 1);
 };
 #end
 
@@ -203,7 +203,7 @@ def reservedProcLemmaTypeParam :=
 #strata
 program Core;
 procedure P<$__ty0> (x : $__ty0) {
-  assert [refl]: (x == x);
+  check [refl]: (x == x);
 };
 lemma [l_refl] <$__ty0> (x : $__ty0): x == x;
 #end
@@ -275,7 +275,7 @@ program Core;
 datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
 lemma [nil_refl]: Nil() == Nil();
 procedure P<a> (x : a) {
-  assert [refl]: (x == x);
+  check [refl]: (x == x);
 };
 #end
 
@@ -318,7 +318,7 @@ procedure P<a> (x : a) {
   inner: {
     type $__opaque_P_a_0;
     var y : $__opaque_P_a_0;
-    assert [refl]: (x == x);
+    check [refl]: (x == x);
   }
 };
 #end
@@ -343,7 +343,7 @@ procedure P<a> (x : a, b : bool) {
   if (b) {
     type $__opaque_P_a_0;
     var y : $__opaque_P_a_0;
-    assert [refl]: (x == x);
+    check [refl]: (x == x);
   }
 };
 #end
@@ -373,7 +373,7 @@ lemma [nil_refl]: Nil() == Nil();
 procedure Q () {
   type $__free_nil_refl_0;
   var z : $__free_nil_refl_0;
-  assert [z_refl]: (z == z);
+  check [z_refl]: (z == z);
 };
 #end
 
@@ -420,7 +420,7 @@ def declaredRigidProc :=
 program Core;
 type $__rigid_P_a := int;
 procedure P<a> (x : a) {
-  assert [z]: (x == 0);
+  check [z]: (x == 0);
 };
 #end
 
@@ -608,7 +608,7 @@ type constructor that is not registered in the known types.
 #eval firstLineOf <| coreVerdict
   { decls := [.proc { rigidP with
       body := .structured
-        [Core.Statement.assert "a" (rigidLitProp "P") .empty] false }
+        [Core.Statement.check "a" (rigidLitProp "P") .empty] false }
     .empty] }
 
 -- A literal over an undeclared rigid-looking sort is rejected in a lemma.
@@ -638,7 +638,7 @@ registered in the known types.
   { decls := [rigidDeclared "P",
     .proc { rigidP with
       body := .structured
-        [Core.Statement.assert "a" (rigidLitProp "P") .empty] false }
+        [Core.Statement.check "a" (rigidLitProp "P") .empty] false }
     .empty] }
 
 -- The same holds for a literal in a lemma.
@@ -676,7 +676,7 @@ refined to '$__rigid_P_a'
 #eval firstLineOf <| coreVerdict
   { decls := [rigidDeclared "P",
     .proc { rigidPMap with
-      body := .structured [Core.Statement.assert "a"
+      body := .structured [Core.Statement.check "a"
         (.eq Core.coreLoc (.read Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P")) .empty] false }
     .empty] }
 

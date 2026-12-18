@@ -35,21 +35,22 @@ def insertLoopInvAssertPrefix : String := "insertLoopInvAssert_"
 /-! ## Inserting loop invariant / measure assertions
 
 This pass materializes the verification conditions that a loop's invariant
-`I` and optional measure `D` impose, as explicit `assert`/`assume` statements
-around and inside the loop, without removing the loop.
+`I` and optional measure `D` impose, as explicit check-only assertions (`check`,
+which later checks do not assume) and `assume` statements around and inside the
+loop, without removing the loop.
 
 ### Resulting shape
 
 For `loop (G) decreases D invariant I { S }` this pass produces:
 
 ```
-assert(I); assume(I);           -- before the loop (VC1 + zero-iteration assume)
+check(I); assume(I);            -- before the loop (VC1 + zero-iteration assume)
 loop (G) {                      -- invariants/measure stripped: now a "bare" loop
   assume(I);                    -- invariant at the arbitrary mid-loop state
-  init(m_old := D); assert(!(m_old<0));   -- measure snapshot + VC3
+  init(m_old := D); check(!(m_old<0));    -- measure snapshot + VC3
   S;                            -- original body
-  assert(I);                    -- VC2
-  assert(D < m_old);            -- VC4
+  check(I);                     -- VC2
+  check(D < m_old);             -- VC4
 }
 assume(I /\ !G);                -- after the loop (exit invariant and negated guard)
 ```
@@ -67,9 +68,9 @@ the exit `assume(!G)`, is already omitted for a nondeterministic guard.
 The invariant `I` is checked at entry and after an arbitrary iteration, and
 assumed at the arbitrary mid-loop state and at loop exit:
 
-- **VC1** (`entry_invariant`): `assert(I)` before the loop — `I` holds before
+- **VC1** (`entry_invariant`): `check(I)` before the loop — `I` holds before
   the first iteration.
-- **VC2** (`arbitrary_iter_maintain_invariant`): `assert(I)` at the bottom of
+- **VC2** (`arbitrary_iter_maintain_invariant`): `check(I)` at the bottom of
   the body — `I` is preserved by one arbitrary iteration.
 
 Two assumptions accompany them: `assume(I)` before the loop (so `I` is
@@ -85,8 +86,8 @@ which leaves `m_old` the single value an unconstrained `init` pinned by an
 `assume(m_old == D)` would leave it, and draws no nondeterministic value. Two
 termination VCs are added inside the body:
 
-- **VC3** (`measure_lb`): `assert(!(m_old < 0))` — the measure is non-negative.
-- **VC4** (`measure_decrease`): `assert(D < m_old)` — the measure strictly
+- **VC3** (`measure_lb`): `check(!(m_old < 0))` — the measure is non-negative.
+- **VC4** (`measure_decrease`): `check(D < m_old)` — the measure strictly
   decreases across the body.
 
 Neither mentions the guard, so a measure says as much about a `while *` loop as
@@ -180,11 +181,11 @@ def measureVars (mp : String) [HasIdent P] (n : String) : Option P.Expr → List
   | some _ => [measureIdent mp n]
   | none => []
 
-/-- The assertions of the invariants `inv` of loop `n` before the loop. -/
+/-- The check-only assertions (`check`) of the invariants `inv` of loop `n` before the loop. -/
 def entryAsserts [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : List (Stmt P C) :=
   inv.mapIdx fun i (lbl, e) =>
-    Stmt.cmd (HasPassiveCmds.assert (entryAssertLabel n i lbl) e
+    Stmt.cmd (HasPassiveCmds.check (entryAssertLabel n i lbl) e
       ((md.invariantMd i).markGenerated generatedMark))
 
 /-- The metadata of an assumption of the invariant at index `i` with source label `lbl` of loop
@@ -212,11 +213,12 @@ def midAssumes [BEq P.Ident] [HasIdent P] [HasPassiveCmds P C] (n : String)
   inv.mapIdx fun i (lbl, e) =>
     Stmt.cmd (HasPassiveCmds.assume (midAssumeLabel n i lbl) e (assumeMd n i lbl md true))
 
-/-- The assertions of the invariants `inv` of loop `n` at the end of an iteration. -/
+/-- The check-only assertions (`check`) of the invariants `inv` of loop `n` at the end of an
+    iteration. -/
 def maintainAsserts [HasPassiveCmds P C] (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : List (Stmt P C) :=
   inv.mapIdx fun i (lbl, e) =>
-    Stmt.cmd (HasPassiveCmds.assert (maintainAssertLabel n i lbl) e
+    Stmt.cmd (HasPassiveCmds.check (maintainAssertLabel n i lbl) e
       ((md.invariantMd i).markGenerated generatedMark))
 
 /-- The assumptions of the invariants `inv` and, for a deterministic guard, of the negation of
@@ -232,7 +234,7 @@ def exitAssumes [BEq P.Ident] [HasIdent P] [HasPassiveCmds P C] [HasBoolOps P] (
   | .nondet => []
 
 /-- At the start of an iteration of loop `n` with measure `m`: the snapshot of the measure and
-    the assertion that it is not negative. -/
+    the check-only assertion that it is not negative. -/
 def measurePre (mp : String) [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
     [HasIntOps P] [HasInit P C] [HasPassiveCmds P C] (n : String) (measure : Option P.Expr)
     (md : MetaData P) : List (Stmt P C) :=
@@ -240,19 +242,19 @@ def measurePre (mp : String) [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P
   | none => []
   | some m =>
     [Stmt.cmd (HasInit.init (measureIdent mp n) HasInt.intTy (.det m) md),
-     Stmt.cmd (HasPassiveCmds.assert s!"{Core.loopInvMeasureLbPrefix}{n}"
+     Stmt.cmd (HasPassiveCmds.check s!"{Core.loopInvMeasureLbPrefix}{n}"
       (HasBoolOps.not (HasIntOps.lt (HasFvar.mkTypedFvar (measureIdent mp n) HasInt.intTy)
         HasInt.zero)) (md.markGenerated generatedMark))]
 
-/-- At the end of an iteration of loop `n` with measure `m`: the assertion that the measure
-    decreased. -/
+/-- At the end of an iteration of loop `n` with measure `m`: the check-only assertion that the
+    measure decreased. -/
 def measurePost (mp : String) [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
     [HasIntOps P] [HasPassiveCmds P C] (n : String) (measure : Option P.Expr)
     (md : MetaData P) : List (Stmt P C) :=
   match measure with
   | none => []
   | some m =>
-    [Stmt.cmd (HasPassiveCmds.assert s!"{Core.loopInvMeasureDecPrefix}{n}"
+    [Stmt.cmd (HasPassiveCmds.check s!"{Core.loopInvMeasureDecPrefix}{n}"
       (HasIntOps.lt m (HasFvar.mkTypedFvar (measureIdent mp n) HasInt.intTy))
       (md.markGenerated generatedMark))]
 
@@ -288,10 +290,10 @@ open Imperative
 public section
 
 /-- Materialize a single loop's invariant/measure VCs as explicit
-    `assert`/`assume` statements around and inside the loop, and clear the
+    `check`/`assume` statements around and inside the loop, and clear the
     loop's `invariants`/`measure` metadata.
 
-    Returns `some` (a list: entry asserts/assumes, the bare loop, exit assumes;
+    Returns `some` (a list: entry checks/assumes, the bare loop, exit assumes;
     `Stmt.invChecked`) for a loop that still carries invariants or a measure, and
     `none` otherwise.
     A `decreases` measure works for a nondeterministic guard as well as a

@@ -78,8 +78,8 @@ holds its value), beyond the remaining
   statement and a run of the one-element list holding it emit the same traces.
 - Runs of command lists (`Imperative.CmdsRun` at `EvalCommandE`): `cmdsRun_stmts` (a run of the
   statements the commands start), `cmdsRun_preserves_none`, `cmdsRun_wellFormed`, and runs of
-  assumptions, each possibly preceded by an assertion of the same expression
-  (`cmdsRun_assumes`, `cmdsRun_assertAssumes`).
+  assumptions, each possibly preceded by a check-only assertion of the same expression
+  (`cmdsRun_assumes`, `cmdsRun_checkAssumes`).
 - Stores conforming to a monotype typing (`StoreConforms`): a conforming store holds only
   values (`StoreConforms.wellFormed`) and evaluates an expression whose annotations agree with
   the typing to a value of its type (`StoreConforms.valueOfTy_of_eval`).
@@ -820,6 +820,25 @@ theorem EvalCommandE.assert_unique
     {emitted₁ emitted₂ : Trace Expression}
     (h₁ : EvalCommandE π fac σ (.cmd (.assert label e md)) σ₁ emitted₁)
     (h₂ : EvalCommandE π fac σ (.cmd (.assert label e md)) σ₂ emitted₂) :
+    σ₁ = σ₂ ∧ emitted₁ = emitted₂ := by
+  cases h₁ with
+  | cmd_sem cmd₁ =>
+    cases cmd₁
+    cases h₂ with
+    | cmd_sem cmd₂ =>
+      cases cmd₂
+      exact ⟨rfl, rfl⟩
+
+/-- A fixed check-only assertion command has a unique output store and single-event
+trace. -/
+theorem EvalCommandE.check_unique
+    {π : String → Option Procedure}
+
+    {fac : Expression.Factory} {σ σ₁ σ₂ : CoreStore}
+    {label : String} {e : Expression.Expr} {md : MetaData Expression}
+    {emitted₁ emitted₂ : Trace Expression}
+    (h₁ : EvalCommandE π fac σ (.cmd (.check label e md)) σ₁ emitted₁)
+    (h₂ : EvalCommandE π fac σ (.cmd (.check label e md)) σ₂ emitted₂) :
     σ₁ = σ₂ ∧ emitted₁ = emitted₂ := by
   cases h₁ with
   | cmd_sem cmd₁ =>
@@ -1969,7 +1988,7 @@ theorem evalCommandE_keeps_of_not_modified
         rw [hoth y (fun hxy => h_not_mod (by
           subst hxy; simp [HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars]))]
         exact h_some
-    | eval_assert | eval_assume | eval_cover => exact h_some
+    | eval_assert | eval_check | eval_assume | eval_cover => exact h_some
   | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
     unfold Calls.CallExit at hexit
     obtain ⟨_, _, _, hupd, -⟩ := hexit
@@ -2098,9 +2117,9 @@ theorem core_stmt_run_storeHasTyping_extendE
   · have hnil : Stmt.typedDefinedVars s = [] := by
       match s with
       | .cmd (.cmd (.init x ty e md)) => exact absurd ⟨x, ty, e, md, rfl⟩ hinit
-      | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..))
-      | .cmd (.cmd (.cover ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop ..
-      | .exit .. => rfl
+      | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.check ..))
+      | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.call ..) | .block ..
+      | .ite .. | .loop .. | .exit .. => rfl
     rw [hnil, VarTyping.extend_nil]
     intro y ty hy
     exact core_stmt_preserves_typedAtE π h_run (hσ y ty hy)
@@ -2252,7 +2271,7 @@ private theorem Command.mapExpr_id (c : Command) : Command.mapExpr id c = c := b
   cases c with
   | cmd c =>
     cases c with
-    | assert _ _ _ | assume _ _ _ | cover _ _ _ => simp [Command.mapExpr]
+    | assert _ _ _ | check _ _ _ | assume _ _ _ | cover _ _ _ => simp [Command.mapExpr]
     | init n ty e md => cases e <;> simp [Command.mapExpr]
     | set n e md => cases e <;> simp [Command.mapExpr]
   | call pname tyArgs args md =>
@@ -2340,7 +2359,7 @@ theorem evalCommandE_frame {π : String → Option Procedure} {f : Expression.Fa
       obtain ⟨_, _, hoth⟩ := hu
       exact hoth _ fun he => hm (he ▸ by simp [Command.modifiedVars, CmdExt.modifiedVars,
         Cmd.modifiedVars])
-    | eval_assert | eval_assume | eval_cover => rfl
+    | eval_assert | eval_check | eval_assume | eval_cover => rfl
   | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
     obtain ⟨_, _, _, hupd, -⟩ := hexit
     exact updateStates_get_of_not_mem hupd
@@ -2402,29 +2421,31 @@ theorem cmdsRun_assumes (π : String → Option Procedure) (fac : Expression.Fac
     exact ⟨_ :: evs, Imperative.CmdsRun.step (EvalCmdExtE.cmd_sem .eval_assume) hrun,
       .cons ⟨l, rfl⟩ hrel⟩
 
-/-- A run of assumptions, each preceded by an assertion of the same expression when `chk` holds of
-    its member, keeps the store and emits those assertions and assumptions at it. -/
-theorem cmdsRun_assertAssumes (π : String → Option Procedure) (fac : Expression.Factory)
+/-- A run of assumptions, each preceded by a check-only assertion (`check`) of the same
+    expression when `chk` holds of its member, keeps the store and emits those checks and those
+    assumptions at it. -/
+theorem cmdsRun_checkAssumes (π : String → Option Procedure) (fac : Expression.Factory)
     (τ : CoreStore) {α : Type _} (chk : α → Prop) [DecidablePred chk] (f : α → Expression.Expr)
     (g : α → Imperative.MetaData Expression) :
     ∀ {L : List α} {css : List (List Command)},
       List.Rel₂ (fun a cs => ∃ l l' m,
-        cs = (if chk a then [.cmd (.assert l (f a) (g a))] else []) ++
+        cs = (if chk a then [.cmd (.check l (f a) (g a))] else []) ++
           [.cmd (.assume l' (f a) m)]) L css →
       ∃ evss : List (Trace Expression),
         Imperative.CmdsRun (EvalCommandE π) fac τ css.flatten evss.flatten τ [] ∧
         List.Rel₂ (fun a (evs : Trace Expression) => ∃ l l' m,
-          evs = (if chk a then [.assert ⟨fac, τ, l, f a, g a⟩] else []) ++
+          evs = (if chk a then [.check ⟨fac, τ, l, f a, g a⟩] else []) ++
             [.assume ⟨fac, τ, l', f a, m⟩]) L evss
   | [], [], .nil => ⟨[], .stop τ [], .nil⟩
   | a :: L, _ :: css, .cons ⟨l, l', m, rfl⟩ hrest => by
-    obtain ⟨evss, hrun, hrel⟩ := cmdsRun_assertAssumes π fac τ chk f g hrest
-    refine ⟨((if chk a then [.assert ⟨fac, τ, l, f a, g a⟩] else []) ++
+    obtain ⟨evss, hrun, hrel⟩ := cmdsRun_checkAssumes π fac τ chk f g hrest
+    refine ⟨((if chk a then [.check ⟨fac, τ, l, f a, g a⟩] else []) ++
       [.assume ⟨fac, τ, l', f a, m⟩]) :: evss, ?_, .cons ⟨l, l', m, rfl⟩ hrel⟩
     by_cases hc : chk a
     · rw [ite_eq_left hc, ite_eq_left hc]
-      show Imperative.CmdsRun _ fac τ (_ :: _ :: css.flatten) ([_] ++ ([_] ++ evss.flatten)) τ []
-      exact Imperative.CmdsRun.step (EvalCmdExtE.cmd_sem .eval_assert)
+      show Imperative.CmdsRun _ fac τ (_ :: _ :: css.flatten) ([_] ++ ([_] ++ evss.flatten))
+        τ []
+      exact Imperative.CmdsRun.step (EvalCmdExtE.cmd_sem .eval_check)
         (Imperative.CmdsRun.step (EvalCmdExtE.cmd_sem .eval_assume) hrun)
     · rw [ite_eq_right hc, ite_eq_right hc]
       show Imperative.CmdsRun _ fac τ (_ :: css.flatten) ([_] ++ evss.flatten) τ []

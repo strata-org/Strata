@@ -441,8 +441,8 @@ where
     | .Snapshot h =>
         return [⟨ .Assign [mkVarMd (.Local h) source] (mkMd (.Var (.Local heapVar)) source), source ⟩]
     | .Fresh v => return [⟨ .Fresh (← recurseOne v), source ⟩]
-    | .Assert condExpr summary =>
-        return [⟨ .Assert (← recurseOne condExpr) summary, source ⟩]
+    | .Assert condExpr summary checkOnly =>
+        return [⟨ .Assert (← recurseOne condExpr) summary checkOnly, source ⟩]
     | .Assume c => return [⟨ .Assume (← recurseOne c), source ⟩]
     | .ProveBy v p => return [⟨ .ProveBy (← recurseOne v) (← recurseOne p), source ⟩]
     | .ContractOf ty f => return [⟨ .ContractOf ty (← recurseOne f), source ⟩]

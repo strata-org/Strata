@@ -15,9 +15,10 @@ such that every cycle of blocks reachable from the entry passes one:
 - the cut points of a CFG `g` are the targets of the back edges of a depth-first search from the
   entry (`cutDFS`, `cutPoints`);
 - the invariant of a cut point is read from its block (`blockAt`): the conjunction of the
-  conditions of the maximal prefix of `assert` commands that starts the block (`headAsserts`), at
-  an environment whose runtime factory is over the factory `F` (`cfgInvOf`). Those assertions are
-  also commands of the block, so they are checked on every entry into the cut point. The driver
+  conditions of the maximal prefix of `assert` and `check` commands that starts the block
+  (`headAsserts`), at an environment whose runtime factory is over the factory `F` (`cfgInvOf`).
+  Those assertions are also commands of the block, so they are checked on every entry into the
+  cut point. The driver
   certifies a program in which the loop invariants a CFG body carries as block annotations,
   `@[loopInvariant = (e)]`, are such assertions (`withCfgInvariantAsserts`).
 
@@ -93,17 +94,17 @@ open Imperative Imperative.Monadic
 
 public section
 
-/-- The conditions of the maximal prefix of `assert` commands of `cs`. -/
+/-- The conditions of the maximal prefix of `assert` and `check` commands of `cs`. -/
 @[expose] def headAsserts : List Command → List Expression.Expr
   | [] => []
   | c :: cs => match c with
-    | .cmd (.assert _ e _) => e :: headAsserts cs
-    | _ => []
+    | .cmd (.assert _ e _) | .cmd (.check _ e _) => e :: headAsserts cs
+    | .cmd (.assume ..) | .cmd (.cover ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => []
 
 /-- The invariant of the cut point `t` of the CFG `g`, read from its block: the runtime factory
-    of the environment is over `F`, and every condition of the maximal prefix of `assert`
-    commands that starts the block evaluates to `true` (`True` when there is none). It does not
-    depend on the pending events. -/
+    of the environment is over `F`, and every condition of the maximal prefix of `assert` and
+    `check` commands that starts the block evaluates to `true` (`True` when there is none). It
+    does not depend on the pending events. -/
 @[expose] def cfgInvOf (F : Lambda.Factory CoreLParams) (g : Core.DetCFG)
     (t : String) (ρ : REnv Expression Ref) (_ : List (Event Expression)) : Prop :=
   ρ.factory.factory = F ∧

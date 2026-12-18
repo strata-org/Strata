@@ -52,7 +52,7 @@ procedure siblings(x: Node, y: Other)
 {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 #end
 
@@ -68,7 +68,7 @@ procedure ownFields(x: Node, y: Other)
 {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 #end
 
@@ -96,8 +96,8 @@ procedure oneObjectTwoTypes(x: Node, y: Other)
   var a: Base := x;
   var b: Base := y;
   assume a == b;
-  assert (a is Other) == (b is Other)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (a is Other) == (b is Other)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure siblingsDiffer(x: Node, y: Other)
@@ -105,8 +105,8 @@ procedure siblingsDiffer(x: Node, y: Other)
 {
   var a: Base := x;
   var b: Base := y;
-  assert a != b
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a != b
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -122,8 +122,8 @@ procedure sameDeclaredType(x: Node, y: Node)
   opaque
 {
   assume x == y;
-  assert (x is Leaf) == (y is Leaf)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (x is Leaf) == (y is Leaf)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -154,7 +154,7 @@ procedure newThenCall()
   var y: Other := makeOther();
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 #end
 
@@ -177,8 +177,8 @@ procedure sameClass(x: Node, y: Node)
 {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#v == 1
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure commonSubclass(x: Node, y: Other)
@@ -187,8 +187,8 @@ procedure commonSubclass(x: Node, y: Other)
 {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#v == 1
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -226,8 +226,8 @@ procedure sameBox<A, B>(x: Box<A>, y: Box<B>)
   x#n := 1;
   var a: Top := x;
   var b: Top := y;
-  assert a != b
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a != b
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -242,8 +242,8 @@ procedure twoTypeVariables<A, B>(x: Box<A>, y: Box<B>)
 {
   x#n := 1;
   y#n := 2;
-  assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#n == 1
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -260,8 +260,8 @@ procedure sameBox<A, B>(x: Box<A>, y: Box<B>)
   x#n := 1;
   var a: Top := x;
   var b: Top := y;
-  assert a != b
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a != b
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure caller()
@@ -293,6 +293,6 @@ procedure twoInstantiations(x: Box<Item>, y: Box<int>)
 {
   x#n := 1;
   y#n := 2;
-  assert x#n == 1
+  check x#n == 1
 };
 #end

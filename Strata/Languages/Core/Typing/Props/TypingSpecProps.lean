@@ -648,6 +648,7 @@ private theorem CmdWellTyped.scopeExtends {C : LContext CoreLParams} {ts ts' : T
   | set_det => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
   | set_nondet => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
   | assert => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
+  | check => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
   | assume => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
   | cover => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
 
@@ -845,6 +846,7 @@ theorem CmdWellTyped.initTypes_mono {C : LContext CoreLParams} {ts ts' : TypeSco
   | set_det => simp only [Cmd.initTypes, List.not_mem_nil] at hty
   | set_nondet => simp only [Cmd.initTypes, List.not_mem_nil] at hty
   | assert => simp only [Cmd.initTypes, List.not_mem_nil] at hty
+  | check => simp only [Cmd.initTypes, List.not_mem_nil] at hty
   | assume => simp only [Cmd.initTypes, List.not_mem_nil] at hty
   | cover => simp only [Cmd.initTypes, List.not_mem_nil] at hty
 
@@ -1382,7 +1384,7 @@ theorem CmdExtsWellTyped.cmdsInitTy_none {C : LContext CoreLParams} {P : Program
           rw [hnone] at hx
           cases hx
         · exact ih hx1
-      | set_det | set_nondet | assert | assume | cover => exact ih hx1
+      | set_det | set_nondet | assert | check | assume | cover => exact ih hx1
     | call => exact ih hx1
 
 /-- A well-typed command list ends in scopes that give each variable the type of its declaration
@@ -1421,7 +1423,7 @@ theorem CmdExtsWellTyped.find?_eq {C : LContext CoreLParams} {P : Program}
           simp
         · rw [HMaps.find?_insert_ne ts x y _ (Ne.symm hyx)]
           simp only [hyx, ↓reduceIte]
-      | set_det | set_nondet | assert | assume | cover =>
+      | set_det | set_nondet | assert | check | assume | cover =>
         rename_i hEqv
         simp only [cmdsInitTy]
         rw [hEqv.find? x]
@@ -1618,6 +1620,13 @@ theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : 
       · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
       · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hEqv.find? y]
     | assert l e md _ he hEqv =>
+      refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
+      · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
+          CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, List.append_nil] at hy
+        exact he.getFvars_inScope y hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
+      · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, hEqv.find? y]
+    | check l e md _ he hEqv =>
       refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
       · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
           CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, List.append_nil] at hy
@@ -2062,9 +2071,11 @@ private theorem CmdWellTyped.entry_wf {C : LContext CoreLParams} {ts ts' : TypeS
       CmdExt.definedVars, CmdExt.getOps, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
       Cmd.getOps, ExprOrNondet.map, ExprOrNondet.getVars, List.all_nil, List.all_cons, hD x,
       hfind, Option.isSome_some, Bool.and_true, Expression.locVars_eq, List.nil_append]
-  | assert l e md _ he heq | assume l e md _ he heq | cover l e md _ he heq =>
+  | assert l e md _ he heq | check l e md _ he heq | assume l e md _ he heq
+  | cover l e md _ he heq =>
     first
       | rw [mapStmtTys_cmd, mapCmdTys_assert]
+      | rw [mapStmtTys_cmd, mapCmdTys_check]
       | rw [mapStmtTys_cmd, mapCmdTys_assume]
       | rw [mapStmtTys_cmd, mapCmdTys_cover]
     obtain ⟨h4, h5⟩ := hsame heq
@@ -2513,7 +2524,8 @@ theorem StatementWellTyped.scopesMono {P : Program} {C : LContext CoreLParams}
         · rw [Strata.Util.HMaps.find?_insert_ne _ _ _ _ hyx] at hy
           exact hm y ty hy
       | set_det _ _ _ _ _ _ _ heq | set_nondet _ _ _ _ _ heq | assert _ _ _ _ _ heq
-      | assume _ _ _ _ _ heq | cover _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
+      | check _ _ _ _ _ heq | assume _ _ _ _ _ heq | cover _ _ _ _ _ heq =>
+        exact ScopesMono.of_equiv heq hm
     | call _ _ _ _ _ _ _ _ _ _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
   | block _ _ _ _ _ _ _ _ _ heq | ite_det _ _ _ _ _ _ _ _ _ _ _ _ heq
   | ite_nondet _ _ _ _ _ _ _ _ _ _ heq | loop _ _ _ _ _ _ _ _ _ _ _ _ _ heq
@@ -2866,7 +2878,8 @@ private theorem CmdExtWellTyped.find?_of_not_defined {C : LContext CoreLParams} 
         Expression.locVars_eq, List.mem_singleton] at hm
       subst hm
       exact ⟨mty, hy⟩
-    | assert _ _ _ _ _ hEqv | assume _ _ _ _ _ hEqv | cover _ _ _ _ _ hEqv =>
+    | assert _ _ _ _ _ hEqv | check _ _ _ _ _ hEqv | assume _ _ _ _ _ hEqv
+    | cover _ _ _ _ _ hEqv =>
       exact ⟨hEqv.find? x, by simp [HasVarsImp.modifiedVars, CmdExt.modifiedVars,
         Cmd.modifiedVars]⟩
   | call pname _ callArgs proc _ σ _ hfind hwf _ _ hlhsTy _ _ hEqv =>
@@ -2988,6 +3001,9 @@ private theorem CmdExtWellTyped.addFresh {C : LContext CoreLParams} {P : Program
         (Strata.Util.HMaps.Equiv.refl _)), hadd.of_equiv hEqv⟩
     | assert l e md _ he hEqv =>
       exact ⟨_, .cmd _ _ _ (.assert _ l e md _ (he.of_scopeExtends hext)
+        (Strata.Util.HMaps.Equiv.refl _)), hadd.of_equiv hEqv⟩
+    | check l e md _ he hEqv =>
+      exact ⟨_, .cmd _ _ _ (.check _ l e md _ (he.of_scopeExtends hext)
         (Strata.Util.HMaps.Equiv.refl _)), hadd.of_equiv hEqv⟩
     | assume l e md _ he hEqv =>
       exact ⟨_, .cmd _ _ _ (.assume _ l e md _ (he.of_scopeExtends hext)

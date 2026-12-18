@@ -46,7 +46,7 @@ refused: procedure 'positive' has no implementation, so its output 'r' is undete
 #guard_msgs in
 #eval run "
 procedure positive(x: int) returns (r: int) requires x > 0 opaque ensures r > 0;
-procedure main() opaque { assert 1 == 2; var r: int := positive(0) };"
+procedure main() opaque { check 1 == 2; var r: int := positive(0) };"
 
 /-- info: failures: #[]
 refused: procedure 'positive' has no implementation, so its output 'r' is undetermined [in helper]
@@ -63,7 +63,7 @@ refused: procedure 'positive' has no implementation, so its output 'r' is undete
 #guard_msgs in
 #eval run "
 procedure positive() returns (r: int) opaque ensures r > 0;
-procedure main() opaque { try { var r: int := positive() } finally { assert false } };"
+procedure main() opaque { try { var r: int := positive() } finally { check false } };"
 
 /-- info: failures: #[]
 refused: procedure 'positive' has no implementation, so its output 'r' is undetermined
@@ -75,7 +75,7 @@ procedure positive() returns (r: int) opaque ensures r > 0;
 procedure main() opaque {
   try { var x: Err := new Err; throw x }
   catch e { var r: int := positive() }
-  finally { assert false }
+  finally { check false }
 };"
 
 /-- info: failures: #[]
@@ -88,7 +88,7 @@ procedure flag() returns (b: bool) opaque;
 procedure main() opaque {
   try { var x: Err := new Err; throw x }
   catch e when flag() { }
-  finally { assert false }
+  finally { check false }
 };"
 
 /-- info: failures: #[]
@@ -98,35 +98,35 @@ refused: procedure 'positive' has no implementation, so its output 'r' is undete
 #eval run "
 procedure positive() returns (r: int) opaque ensures r > 0;
 var g: int := positive()
-procedure main() opaque { assert false };"
+procedure main() opaque { check false };"
 
 /-- info: failures: #[]
 refused: cannot enumerate the values of a quantifier over int
 -/
 #guard_msgs in
 #eval run "
-procedure main() opaque { assume forall(i: int) => i == i; assert false };"
+procedure main() opaque { assume forall(i: int) => i == i; check false };"
 
 /-- info: failures: #[]
 refused: cannot enumerate the values of a quantifier over int
 -/
 #guard_msgs in
 #eval run "
-procedure main() opaque { assert forall(i: int) => i == i; assert false };"
+procedure main() opaque { check forall(i: int) => i == i; check false };"
 
 /-- info: failures: #[]
 infeasible
 -/
 #guard_msgs in
 #eval run "
-procedure main() opaque { assume false; assert false };"
+procedure main() opaque { assume false; check false };"
 
 /-- info: failures: #[assertion does not hold]
 completed
 -/
 #guard_msgs in
 #eval run "
-procedure main() opaque { assume true; assert false };"
+procedure main() opaque { assume true; check false };"
 
 /-- info: failures: #[]
 infeasible
@@ -137,7 +137,7 @@ composite Err {}
 procedure main() opaque {
   try { var x: Err := new Err; throw x }
   catch e when { assume false; true } { }
-  finally { assert false }
+  finally { check false }
 };"
 
 /-- info: failures: #[exception #0 escapes 'main', which does not declare `throws`]
@@ -155,4 +155,4 @@ infeasible
 #eval run "
 composite Err {}
 procedure f() opaque { var x: Err := new Err; throw x };
-procedure main() opaque { var h: bool := false; try { f() } catch e { h := true }; assert h };"
+procedure main() opaque { var h: bool := false; try { f() } catch e { h := true }; check h };"

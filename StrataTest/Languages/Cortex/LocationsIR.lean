@@ -116,7 +116,7 @@ def fieldOfThree : LocExpr :=
 
 /-- A program whose body asserts `forall (Account x) -> x.balance >= 0`. -/
 def forallProgram : UnorderedProgram :=
-  { mkProg "main" [] [] "E" [("E", blk [.cmd (.assert "inv" allNonNegative .empty)] fin)] with
+  { mkProg "main" [] [] "E" [("E", blk [.cmd (.check "inv" allNonNegative .empty)] fin)] with
     composites := [accountDecl] }
 
 /-- Whether `HeapExplicit` accepts `forallProgram` and its lowering reads the heap in the
@@ -126,7 +126,7 @@ def forallLowered : Bool :=
     match HeapExplicit.pass.run (.unordered forallProgram) with
     | .ok (.unordered p) => p.procedures.any fun pr => pr.body.any fun b =>
         b.cfg.blocks.any fun (_, blk) => blk.cmds.any fun
-          | .cmd (.assert _ e _) => (LocExpr.hfvs e).contains heapIdent
+          | .cmd (.assert _ e _) | .cmd (.check _ e _) => (LocExpr.hfvs e).contains heapIdent
           | _ => false
     | _ => false
 
@@ -138,7 +138,7 @@ def forallGuarded : Bool :=
   match HeapExplicit.pass.run (.unordered forallProgram) with
   | .ok (.unordered p) => p.procedures.any fun pr => pr.body.any fun b =>
       b.cfg.blocks.any fun (_, blk) => blk.cmds.any fun
-        | .cmd (.assert _ e _) =>
+        | .cmd (.assert _ e _) | .cmd (.check _ e _) =>
           (Lambda.LExpr.getOps (T := Core.CoreLParams.mono) e).any (·.name == "Heap.allocated")
         | _ => false
   | _ => false
@@ -188,7 +188,7 @@ def viaReceiver : UnorderedProgram :=
 /-- `assert mkObj 0 == mkObj 0`: the same operator in an assertion. -/
 def viaAssert : UnorderedProgram :=
   { mkProg "main" [] [] "E"
-      [("E", blk [.cmd (.assert "a" (.eq Core.coreLoc (mkCall "mkObj" [intLit 0])
+      [("E", blk [.cmd (.check "a" (.eq Core.coreLoc (mkCall "mkObj" [intLit 0])
         (mkCall "mkObj" [intLit 0])) .empty)] fin)] with
     composites := [boxDecl], functions := [mkObjFn] }
 
@@ -203,7 +203,7 @@ def tagReceiver : UnorderedProgram :=
 /-- `Box$TypeTag` in an assertion. -/
 def tagAssert : UnorderedProgram :=
   { mkProg "main" [] [] "E"
-      [("E", blk [.cmd (.assert "a" (.eq Core.coreLoc (.op Core.coreLoc ⟨"Box$TypeTag", ()⟩ none)
+      [("E", blk [.cmd (.check "a" (.eq Core.coreLoc (.op Core.coreLoc ⟨"Box$TypeTag", ()⟩ none)
         (.op Core.coreLoc ⟨"Box$TypeTag", ()⟩ none)) .empty)] fin)] with
     composites := [boxDecl] }
 
@@ -234,7 +234,7 @@ def someAccountProgram (alloc : Bool) : UnorderedProgram :=
   let new : List IRCmd := [.cmd (.init (idn "a") (mono (.tcons "Account" [])) .nondet .empty),
     .new (idn "a") "Account" [] .empty]
   { mkProg "main" [] [] "E"
-      [("E", blk ((if alloc then new else []) ++ [.cmd (.assert "some" someAccount .empty)]) fin)]
+      [("E", blk ((if alloc then new else []) ++ [.cmd (.check "some" someAccount .empty)]) fin)]
     with composites := [accountDecl] }
 
 /-- The passes of the route `r` from `LowerCompositesRef.heapApiPass` on. -/

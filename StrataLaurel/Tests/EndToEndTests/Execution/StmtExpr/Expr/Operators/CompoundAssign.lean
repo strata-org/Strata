@@ -39,15 +39,15 @@ procedure intOperators()
 {
   var x: int := 10;
   x += 5;
-  assert x == 15;
+  check x == 15;
   x -= 3;
-  assert x == 12;
+  check x == 12;
   x *= 2;
-  assert x == 24;
+  check x == 24;
   x /= 4;
-  assert x == 6;
+  check x == 6;
   x %= 4;
-  assert x == 2
+  check x == 2
 };
 
 procedure exprYieldsNewValue()
@@ -56,8 +56,8 @@ procedure exprYieldsNewValue()
   var x: int := 5;
   // Compound assignment in expression position yields the NEW value.
   var y: int := (x += 2);
-  assert x == 7;
-  assert y == 7
+  check x == 7;
+  check y == 7
 };
 
 procedure exprYieldsNewValueNonPlus()
@@ -66,12 +66,12 @@ procedure exprYieldsNewValueNonPlus()
   // The yielded value is the new value for every operator, not just `+=`.
   var x: int := 10;
   var y: int := (x -= 3);
-  assert x == 7;
-  assert y == 7;
+  check x == 7;
+  check y == 7;
   var s: string := "a";
   var t: string := (s ^= "b");
-  assert s == "ab";
-  assert t == "ab"
+  check s == "ab";
+  check t == "ab"
 };
 
 procedure intDivMod()
@@ -80,10 +80,10 @@ procedure intDivMod()
   // Integer `/=` truncates and `%=` is the matching remainder (not exact division).
   var x: int := 7;
   x /= 2;
-  assert x == 3;
+  check x == 3;
   var w: int := 7;
   w %= 3;
-  assert w == 1
+  check w == 1
 };
 
 procedure nestedRhs()
@@ -93,8 +93,8 @@ procedure nestedRhs()
   var y: int := 10;
   // RHS itself contains a compound assignment; lowered bottom-up.
   x += (y += 1);
-  assert y == 11;
-  assert x == 12
+  check y == 11;
+  check x == 12
 };
 
 procedure realOperators()
@@ -102,13 +102,13 @@ procedure realOperators()
 {
   var r: real := 1.5;
   r += 2.5;
-  assert r == 4.0;
+  check r == 4.0;
   r -= 1.0;
-  assert r == 3.0;
+  check r == 3.0;
   r *= 2.0;
-  assert r == 6.0;
+  check r == 6.0;
   r /= 2.0;
-  assert r == 3.0
+  check r == 3.0
 };
 
 procedure stringConcat()
@@ -116,7 +116,7 @@ procedure stringConcat()
 {
   var s: string := "foo";
   s ^= "bar";
-  assert s == "foobar"
+  check s == "foobar"
 };
 
 procedure constrainedInt()
@@ -124,7 +124,7 @@ procedure constrainedInt()
 {
   var n: nat := 3;
   n += 2;
-  assert n == 5
+  check n == 5
 };
 
 procedure rightAssocChain()
@@ -136,8 +136,8 @@ procedure rightAssocChain()
   var c: int := 3;
   a += b += c;
   // b += c : b becomes 5, yields 5; a += 5 : a becomes 6.
-  assert b == 5;
-  assert a == 6
+  check b == 5;
+  check a == 6
 };
 
 procedure runAll() entry opaque {
@@ -185,11 +185,11 @@ procedure fieldStatement()
   var c: Counter := new Counter;
   c#n := 10;
   c#n += 5;
-  assert c#n == 15;
+  check c#n == 15;
   c#n -= 3;
-  assert c#n == 12;
+  check c#n == 12;
   c#n *= 2;
-  assert c#n == 24
+  check c#n == 24
 };
 
 procedure fieldInExpression()
@@ -199,8 +199,8 @@ procedure fieldInExpression()
   c#n := 5;
   // Yields the NEW field value (7); c#n is updated to 7.
   var y: int := (c#n += 2);
-  assert c#n == 7;
-  assert y == 7
+  check c#n == 7;
+  check y == 7
 };
 
 // Compound assign through a chained field target (`o#inner#count += e`).
@@ -212,7 +212,7 @@ procedure chainedFieldStatement()
   o#inner := i;
   o#inner#count := 10;
   o#inner#count += 5;
-  assert o#inner#count == 15
+  check o#inner#count == 15
 };
 
 procedure chainedFieldInExpression()
@@ -223,8 +223,8 @@ procedure chainedFieldInExpression()
   o#inner := i;
   o#inner#count := 5;
   var y: int := (o#inner#count += 2);
-  assert o#inner#count == 7;
-  assert y == 7
+  check o#inner#count == 7;
+  check y == 7
 };
 
 // Non-`+=`/`int` operators on field targets: real `/=`, string `^=`, and an
@@ -237,7 +237,7 @@ procedure realFieldDiv()
   var b: RBox := new RBox;
   b#r := 6.0;
   b#r /= 2.0;
-  assert b#r == 3.0
+  check b#r == 3.0
 };
 
 procedure stringFieldConcat()
@@ -246,7 +246,7 @@ procedure stringFieldConcat()
   var b: SBox := new SBox;
   b#s := "foo";
   b#s ^= "bar";
-  assert b#s == "foobar"
+  check b#s == "foobar"
 };
 
 procedure intFieldDiv()
@@ -255,7 +255,7 @@ procedure intFieldDiv()
   var c: Counter := new Counter;
   c#n := 7;
   c#n /= 2;
-  assert c#n == 3
+  check c#n == 3
 };
 
 procedure runAll() entry opaque modifies * {
@@ -312,8 +312,8 @@ procedure receiverReassignedInRhs()
   b#f := 100;
   var o: Box := a;
   o#f += { o := b; 1 };
-  assert a#f == 1;
-  assert b#f == 100
+  check a#f == 1;
+  check b#f == 100
 };
 
 procedure receiverEvaluatedOnce()
@@ -325,11 +325,11 @@ procedure receiverEvaluatedOnce()
   o#f := 0;
   var k: int := 0;
   { k := k + 1; o }#f += 1;
-  assert k == 1;
+  check k == 1;
   var old: int := { k := k + 1; o }#f++;
-  assert k == 2;
-  assert old == 1;
-  assert o#f == 2
+  check k == 2;
+  check old == 1;
+  check o#f == 2
 };
 #end
 
@@ -348,8 +348,8 @@ procedure compoundOnViolatedReceiver(c: CB)
 {
   c#v := 0 - 5;
   c#v += 1;
-  assert c#v == 0 - 4;
+  check c#v == 0 - 4;
   c#v++;
-  assert c#v == 0 - 3
+  check c#v == 0 - 3
 };
 #end

@@ -181,7 +181,7 @@ private def tgtParts : Core.Expression.Expr × String × String × MetaData Core
   | [_, .proc q _] =>
     match q.body with
     | .structured [.cmd (.cmd (.init _ _ _ m0)), .cmd (.cmd (.init _ _ (.det eR) m1)),
-        .cmd (.cmd (.assert lA _ m2)), .cmd (.cmd (.assume _ _ _)), .cmd (.cmd (.set _ _ m3)),
+        .cmd (.cmd (.check lA _ m2)), .cmd (.cmd (.assume _ _ _)), .cmd (.cmd (.set _ _ m3)),
         .cmd (.cmd (.assume lB _ m4))] _ => (eR, lA, lB, m0, m1, m2, m3, m4)
     | _ => default
   | _ => default
@@ -201,7 +201,7 @@ private def tgtPre : String × MetaData Core.Expression :=
 private def tgt : Core.Statements :=
   [Core.Statement.init tA intLTy (.det (v xI)) tgtParts.2.2.2.1,
    Core.Statement.init tR intLTy (.det tgtParts.1) tgtParts.2.2.2.2.1,
-   Core.Statement.assert tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1,
+   Core.Statement.check tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1,
    Core.Statement.assume tgtPre.1 (ge0 tA) tgtPre.2,
    Core.Statement.havoc rI tgtParts.2.2.2.2.2.2.1,
    Core.Statement.assume tgtParts.2.2.1 (gtE (v rI) (v tA)) tgtParts.2.2.2.2.2.2.2]
@@ -347,10 +347,10 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     | init _ _ hother =>
       exact ⟨hp, ⟨k, (hother tA (by decide)).trans ha, hk⟩, j, (hother rI (by decide)).trans hr⟩
   refine Core.Logic.Hoare.seq π' params (Mid := Mid)
-    (ss₁ := [Core.Statement.assert tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1]) ?_ ?_
+    (ss₁ := [Core.Statement.check tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1]) ?_ ?_
     (by covered)
   · -- `assert int.ge(tA, 0)`.
-    refine Core.Logic.Hoare.assert_eval π' params _ _ _ _ (fun _ h => h.1) ?_
+    refine Core.Logic.Hoare.check_eval π' params _ _ _ _ (fun _ h => h.1) ?_
     intro ρ₀ ⟨hp, ⟨k, ha, hk⟩, _⟩
     rw [ge0_eval hp ha, decide_eq_true hk]
     rfl
@@ -795,7 +795,7 @@ private def tgtParts : Core.Expression.Expr × String × String × MetaData Core
   | [_, _, .proc q _] =>
     match q.body with
     | .structured [.cmd (.cmd (.init _ _ _ m0)), .cmd (.cmd (.init _ _ (.det eR) m1)),
-        .cmd (.cmd (.assert lA _ m2)), .cmd (.cmd (.assume _ _ _)), .cmd (.cmd (.set _ _ m3)),
+        .cmd (.cmd (.check lA _ m2)), .cmd (.cmd (.assume _ _ _)), .cmd (.cmd (.set _ _ m3)),
         .cmd (.cmd (.assume lB _ m4))] _ => (eR, lA, lB, m0, m1, m2, m3, m4)
     | _ => default
   | _ => default
@@ -813,7 +813,7 @@ private def tgtPre : String × MetaData Core.Expression :=
 private def tgt : Core.Statements :=
   [Core.Statement.init tA intLTy (.det (v xI)) tgtParts.2.2.2.1,
    Core.Statement.init tR intLTy (.det tgtParts.1) tgtParts.2.2.2.2.1,
-   Core.Statement.assert tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1,
+   Core.Statement.check tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1,
    Core.Statement.assume tgtPre.1 (ge0 tA) tgtPre.2,
    Core.Statement.havoc rI tgtParts.2.2.2.2.2.2.1,
    Core.Statement.assume tgtParts.2.2.1 (gtE (v rI) (v tA)) tgtParts.2.2.2.2.2.2.2]
@@ -902,10 +902,10 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     | init _ _ hother =>
       exact ⟨hp, ⟨k, (hother tA (by decide)).trans ha, hk⟩, j, (hother rI (by decide)).trans hr⟩
   refine Core.Logic.Hoare.seq π' params (Mid := Mid)
-    (ss₁ := [Core.Statement.assert tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1]) ?_ ?_
+    (ss₁ := [Core.Statement.check tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1]) ?_ ?_
     (by covered)
   · -- `assert int.ge(tA, 0)`.
-    refine Core.Logic.Hoare.assert_eval π' params _ _ _ _ (fun _ h => h.1) ?_
+    refine Core.Logic.Hoare.check_eval π' params _ _ _ _ (fun _ h => h.1) ?_
     intro ρ₀ ⟨hp, ⟨k, ha, hk⟩, _⟩
     rw [ge0_eval_of_core_lookups fv_core hp ha, decide_eq_true hk]
     rfl
@@ -1244,7 +1244,7 @@ private def tgtParts : Core.Expression.Expr × String × String × MetaData Core
   | [_, _, .proc q _] =>
     match q.body with
     | .structured [.cmd (.cmd (.init _ _ _ m0)), .cmd (.cmd (.init _ _ (.det eR) m1)),
-        .cmd (.cmd (.assert lA _ m2)), .cmd (.cmd (.assume _ _ _)), .cmd (.cmd (.set _ _ m3)),
+        .cmd (.cmd (.check lA _ m2)), .cmd (.cmd (.assume _ _ _)), .cmd (.cmd (.set _ _ m3)),
         .cmd (.cmd (.assume lB _ m4))] _ => (eR, lA, lB, m0, m1, m2, m3, m4)
     | _ => default
   | _ => default
@@ -1262,7 +1262,7 @@ private def tgtPre : String × MetaData Core.Expression :=
 private def tgt : Core.Statements :=
   [Core.Statement.init tA intLTy (.det (v xI)) tgtParts.2.2.2.1,
    Core.Statement.init tR intLTy (.det tgtParts.1) tgtParts.2.2.2.2.1,
-   Core.Statement.assert tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1,
+   Core.Statement.check tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1,
    Core.Statement.assume tgtPre.1 (ge0 tA) tgtPre.2,
    Core.Statement.havoc rI tgtParts.2.2.2.2.2.2.1,
    Core.Statement.assume tgtParts.2.2.1 (gtE (v rI) (v tA)) tgtParts.2.2.2.2.2.2.2]
@@ -1351,10 +1351,10 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     | init _ _ hother =>
       exact ⟨hp, ⟨k, (hother tA (by decide)).trans ha, hk⟩, j, (hother rI (by decide)).trans hr⟩
   refine Core.Logic.Hoare.seq π' params (Mid := Mid)
-    (ss₁ := [Core.Statement.assert tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1]) ?_ ?_
+    (ss₁ := [Core.Statement.check tgtParts.2.1 (ge0 tA) tgtParts.2.2.2.2.2.1]) ?_ ?_
     (by covered)
   · -- `assert int.ge(tA, 0)`.
-    refine Core.Logic.Hoare.assert_eval π' params _ _ _ _ (fun _ h => h.1) ?_
+    refine Core.Logic.Hoare.check_eval π' params _ _ _ _ (fun _ h => h.1) ?_
     intro ρ₀ ⟨hp, ⟨k, ha, hk⟩, _⟩
     rw [ge0_eval_of_core_lookups fv_core hp ha, decide_eq_true hk]
     rfl

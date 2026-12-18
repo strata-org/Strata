@@ -50,8 +50,8 @@ private theorem stmt_ann_of :
     rw [Stmt.allSubstmts_cmd]; obtain ⟨T, -, he⟩ := hr x (by simp); exact exprAnn_of_exprTyped he
   | .cmd (.cmd (.init _ _ .nondet _)), _, _, _ | .cmd (.cmd (.set _ .nondet _)), _, _, _
   | .cmd (.call _ _ _ _), _, _, _ => by rw [Stmt.allSubstmts_cmd]; rfl
-  | .cmd (.cmd (.assert l e md)), _, _, hc | .cmd (.cmd (.assume l e md)), _, _, hc
-  | .cmd (.cmd (.cover l e md)), _, _, hc => by
+  | .cmd (.cmd (.assert l e md)), _, _, hc | .cmd (.cmd (.check l e md)), _, _, hc
+  | .cmd (.cmd (.assume l e md)), _, _, hc | .cmd (.cmd (.cover l e md)), _, _, hc => by
     rw [Stmt.allSubstmts_cmd]; exact exprAnn_of_exprTyped hc
   | .block _ ss _, _, hr, hc => by
     rw [Stmt.allSubstmts_block, Bool.and_eq_true]
@@ -132,7 +132,8 @@ private theorem stmt_ground_of {N : CoreIdent → Prop} {f : Statement → Bool}
     obtain ⟨τ, hτ, hg⟩ := hn.2 (hn.1 trivial)
     exact groundTy_iff_groundMono.1 ⟨_, hτ, hg⟩
   | .cmd (.cmd (.set _ _ _)), _, _, _, _ | .cmd (.cmd (.assert _ _ _)), _, _, _, _
-  | .cmd (.cmd (.assume _ _ _)), _, _, _, _ | .cmd (.cmd (.cover _ _ _)), _, _, _, _ => trivial
+  | .cmd (.cmd (.check _ _ _)), _, _, _, _ | .cmd (.cmd (.assume _ _ _)), _, _, _, _
+  | .cmd (.cmd (.cover _ _ _)), _, _, _, _ => trivial
   | .cmd (.call _ _ _ _), _, _, _, hnc => by
     rw [Stmt.allSubstmts_cmd, hf] at hnc; cases hnc
   | .block _ ss _, _, hr, hn, hnc => by

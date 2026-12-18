@@ -40,9 +40,9 @@ program Core;
 function app (f : int -> int, x : int) : int { f(x) }
 rec function g (x : int) : int decreases x { int.add(app(g, x), 1) };
 procedure n() {
-  assert [c]: g(0) == int.add(g(0), 1);
-  assert [d]: int.gt(g(0), g(0));
-  assert [b]: false;
+  check [c]: g(0) == int.add(g(0), 1);
+  check [d]: int.gt(g(0), g(0));
+  check [b]: false;
 };
 #end
 
@@ -395,7 +395,7 @@ rec function g (x : int) : int decreases x
 { if int.le(x, 0) then 0 else app(g, int.sub(x, 1)) };
 rec function h (x : int) : int decreases x
 { if int.le(x, 0) then 0 else app1(h, int.sub(x, 1)) };
-procedure p() { assert [g0]: g(0) == 0; };
+procedure p() { check [g0]: g(0) == 0; };
 #end
 
 /--
@@ -596,7 +596,7 @@ function app (f : int -> int, x : int) : int { f(x) }
 function inc (x : int) : int { int.add(x, 1) }
 rec function g (x : int) : int decreases x
 { if int.le(x, 0) then app(inc, x) else int.add(g(int.sub(x, 1)), 1) };
-procedure n() { assert [b]: g(0) == 1; };
+procedure n() { check [b]: g(0) == 1; };
 #end
 
 /--

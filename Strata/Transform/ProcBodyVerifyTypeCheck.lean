@@ -117,7 +117,7 @@ private theorem stmt_closed {P : Program} {C : LContext CoreLParams} {ts ts' : T
         rename_i hx _
         simp only [Stmt.freeVars, Expression.locUses_eq, List.mem_singleton] at hy
         exact hy ▸ by simp [hx]
-      | assert | assume | cover =>
+      | assert | check | assume | cover =>
         rename_i hwt _
         exact fv_declared hwt hy
       | init_nondet => simp [Stmt.freeVars] at hy
@@ -201,11 +201,11 @@ private theorem freeVars_inits {L X : Statements}
           exact hne
         · exact hn x' ty' e' md' h
 
-/-- A list of `assume`s and `assert`s whose conditions read only variables satisfying `D`,
+/-- A list of `assume`s and `check`s whose conditions read only variables satisfying `D`,
     followed by `X`, reads only such variables when `X` does. -/
 private theorem freeVars_checks {cs : List Command} {X : Statements}
     {D : Expression.Ident → Prop}
-    (hc : ∀ c ∈ cs, ∃ l e md, (c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md)) ∧
+    (hc : ∀ c ∈ cs, ∃ l e md, (c = .cmd (.assume l e md) ∨ c = .cmd (.check l e md)) ∧
       ∀ x ∈ exprFV (P := Expression) e, D x)
     (hX : ∀ x ∈ Block.freeVars X, D x) :
     ∀ x ∈ Block.freeVars ((cs.map Stmt.cmd : Statements) ++ X), D x := by
@@ -256,7 +256,7 @@ theorem verifyStmts_closed_of_procWellTyped {P : Program} {C0 : LContext CoreLPa
       obtain ⟨⟨x, t⟩, -, rfl⟩ := List.mem_map.1 hs
       exact ⟨_, _, _, _, rfl⟩
   have hpost : ∀ c ∈ Check.asserts (C := Command) p.spec.postconditions, ∃ l e md,
-      (c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md)) ∧
+      (c = .cmd (.assume l e md) ∨ c = .cmd (.check l e md)) ∧
       ∀ x ∈ exprFV (P := Expression) e, (ts'.find? x).isSome := by
     intro c hc
     obtain ⟨⟨l, ⟨e, attr, md'⟩⟩, hm, rfl⟩ := List.mem_map.1 hc
@@ -272,7 +272,7 @@ theorem verifyStmts_closed_of_procWellTyped {P : Program} {C0 : LContext CoreLPa
         (fv_declared (hproc.postconditionsTyped _ (hcl _ l _ hm)) hx)
       simp [StatementsWellTyped.scopeExtends hss x T hT]
   have hpre : ∀ c ∈ Check.assumes (C := Command) p.spec.preconditions, ∃ l e md,
-      (c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md)) ∧
+      (c = .cmd (.assume l e md) ∨ c = .cmd (.check l e md)) ∧
       ∀ x ∈ exprFV (P := Expression) e,
         ((procBodyScopes ts p).find? x).isSome := by
     intro c hc

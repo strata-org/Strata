@@ -65,7 +65,7 @@ procedure p() opaque {
   assign q4, var m := f();
   var q5 := <?>;
   assign q5, var n := f();
-  assert m == 1
+  check m == 1
 };
 #end
 
@@ -94,6 +94,6 @@ procedure p2() opaque {
   var z: int; var w: int;
   assign x, y, z, w := triple();
 //                     ^^^^^^^^ error: expected '(int, int, int, int)', got '(int, int, int)'
-  assert 1 == 1
+  check 1 == 1
 };
 #end

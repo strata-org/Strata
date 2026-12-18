@@ -20,13 +20,13 @@ open LExpr.SyntaxMono LTy.Syntax Core.Syntax
 private def testProgram1 : Cmds Expression :=
   [.init "x" t[int] (.det eb[#0]) .empty,
    .set "x" (.det eb[#10]) .empty,
-   .assert "x_value_eq" eb[x == #10] .empty]
+   .check "x_value_eq" eb[x == #10] .empty]
 
 /--
 info: Commands:
 init (x : int) := 0
 x := 10
-assert [x_value_eq] true
+check [x_value_eq] true
 
 State:
 Error:
@@ -60,12 +60,12 @@ true
 
 private def testProgram2 : Cmds Expression :=
   [.init "x" t[int] (.det eb[(y : int)]) .empty,
-   .assert "x_eq_12" eb[x == #12] .empty]
+   .check "x_eq_12" eb[x == #12] .empty]
 
 /--
 info: Commands:
 init (x : int) := y@1
-assert [x_eq_12] y@1 == 12
+check [x_eq_12] y@1 == 12
 
 State:
 Error:

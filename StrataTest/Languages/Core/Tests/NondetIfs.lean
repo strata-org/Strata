@@ -27,10 +27,10 @@ program Core;
 procedure P()
 {
   if * {
-    assert [a]: true;
+    check [a]: true;
   }
   if * {
-    assert [b]: true;
+    check [b]: true;
   }
 };
 
@@ -59,7 +59,7 @@ program Core;
 procedure Q()
 {
   while * {
-    assert [c]: true;
+    check [c]: true;
   }
 };
 
@@ -84,7 +84,7 @@ procedure R()
 {
   if * {
     if * {
-      assert [inner]: true;
+      check [inner]: true;
     }
   }
 };

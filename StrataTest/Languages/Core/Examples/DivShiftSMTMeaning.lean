@@ -67,12 +67,12 @@ program Core;
 
 procedure P(x : bv W8, a : int)
 {
-  assert [udiv_zero]: bv8.uDiv(x, bv{8}(0)) == bv{8}(255);
-  assert [shl_width]: bv8.shl(x, bv{8}(8)) == bv{8}(0);
-  assert [divT_zero_even]: int.divT(a, 0) == int.divT(int.neg(a), 0);
-  assert [modT_zero]: int.modT(a, 0) == a;
+  check [udiv_zero]: bv8.uDiv(x, bv{8}(0)) == bv{8}(255);
+  check [shl_width]: bv8.shl(x, bv{8}(8)) == bv{8}(0);
+  check [divT_zero_even]: int.divT(a, 0) == int.divT(int.neg(a), 0);
+  check [modT_zero]: int.modT(a, 0) == a;
   assume [a_seven]: a == 7;
-  assert [divT_zero_open]: int.divT(a, 0) == 0;
+  check [divT_zero_open]: int.divT(a, 0) == 0;
 };
 #end
 

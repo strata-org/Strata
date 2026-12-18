@@ -26,10 +26,10 @@ private def divZeroValidPgm : Program :=
 program Core;
 
 procedure P(x : int) {
-  assert [same_div]: int.div(x, 0) == int.div(x, 0);
-  assert [modT_zero]: int.modT(x, 0) == x;
-  assert [divT_sign]: int.divT(5, 0) == int.divT(int.neg(5), 0);
-  assert [div_nonzero]: int.div(6, 2) == 3;
+  check [same_div]: int.div(x, 0) == int.div(x, 0);
+  check [modT_zero]: int.modT(x, 0) == x;
+  check [divT_sign]: int.divT(5, 0) == int.divT(int.neg(5), 0);
+  check [div_nonzero]: int.div(6, 2) == 3;
 };
 #end
 
@@ -39,7 +39,7 @@ private def divZeroProbePgm : Program :=
 program Core;
 
 procedure P() {
-  assert [div_zero_probe]: int.div(5, 0) == 0;
+  check [div_zero_probe]: int.div(5, 0) == 0;
 };
 #end
 

@@ -309,8 +309,12 @@ private theorem simpCmd_wf (hB : WFSetup base fs) {ctx : Ctx} (hfix : ctx.Fixed 
     rw [simpCmd_set_nondet]
     exact ⟨hdu, by simp [Cmd.getTypedVars, ExprOrNondet.getTypedVars, VarTyping.annotates],
       fun _ _ hr => hV.out (mem_invalidateVar hr).1⟩
-  | .assert l e md | .assume l e md | .cover l e md =>
-    first | rw [simpCmd_assert] | rw [simpCmd_assume] | rw [simpCmd_cover]
+  | .assert l e md | .check l e md | .assume l e md | .cover l e md =>
+    first
+    | rw [simpCmd_assert]
+    | rw [simpCmd_check]
+    | rw [simpCmd_assume]
+    | rw [simpCmd_cover]
     simp only [Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars, Cmd.getOps,
       Cmd.getTypedVars] at hdu ⊢
     simp only [Stmt.exprsOKIn] at hok

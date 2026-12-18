@@ -94,7 +94,7 @@ procedure Foo() opaque { };
 #strata
 program Laurel;
 procedure test() opaque {
-  assert forall(x: int) => forall(x: int) => x > 0
+  check forall(x: int) => forall(x: int) => x > 0
 };
 #end
 

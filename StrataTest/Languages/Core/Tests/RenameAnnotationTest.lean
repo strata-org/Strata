@@ -99,8 +99,8 @@ open Imperative (Cmd ExprOrNondet)
 -- fvars, keeping the label and annotations.
 #guard Cmd.substIdentMany (P := Core.Expression)
          [(⟨"x", ()⟩, ⟨"x'", ()⟩), (⟨"y", ()⟩, ⟨"y'", ()⟩)]
-         (.assert "l" (.eq Core.valueLoc xI yI) #[])
-       == (Cmd.assert "l"
+         (.check "l" (.eq Core.valueLoc xI yI) #[])
+       == (Cmd.check "l"
              (.eq Core.valueLoc (.read Core.valueLoc ⟨"x'", ()⟩ (some .int)) (.read Core.valueLoc ⟨"y'", ()⟩ (some .int))) #[]
             : Cmd Core.Expression)
 

@@ -82,7 +82,8 @@ def interpretInouts : IO Unit := do
   | .ok r =>
     for e in r.trace do
       match e with
-      | .assert a => if Cortex.Interp.evalsTo a false then IO.println s!"fails: {a.label}"
+      | .assert a | .check a =>
+        if Cortex.Interp.evalsTo a false then IO.println s!"fails: {a.label}"
       | _ => pure ()
 
 end

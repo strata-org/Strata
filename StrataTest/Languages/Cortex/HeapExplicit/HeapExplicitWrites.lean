@@ -27,6 +27,7 @@ meta def describe : IRCmd → String
   | .cmd (.init x _ (.det _) _) => s!"init {x.name}"
   | .cmd (.set x _ _) => s!"set {x.identOf.name}"
   | .cmd (.assert l _ _) => s!"assert {l}"
+  | .cmd (.check l _ _) => s!"check {l}"
   | .cmd (.assume l _ _) => s!"assume {l}"
   | _ => "other"
 
@@ -69,7 +70,7 @@ meta def selfBased : ConstrainedDecl :=
 #guard lowered
     { composites := [cls (.tcons "N" [])], constrained := [selfBased],
       procedures := [proc oneWrite] } ==
-  [[], ["assert constraint_N", "set $heap"]]
+  [[], ["check constraint_N", "set $heap"]]
 
 /-- The block `l` of one write, which jumps back to itself or ends. -/
 meta def loop : List (String × LBlock) :=

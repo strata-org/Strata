@@ -115,7 +115,7 @@ private theorem processCmd_defsOK (nm : Naming) (tys : TyMap Expression)
       · exact ⟨x, c, rfl, Nat.le_refl _, hfv e, Nat.le_refl _⟩
       · exact Nat.le_succ c
     | nondet => exact Nat.le_succ c
-  | assert | assume | cover => exact Nat.le_refl c
+  | assert | check | assume | cover => exact Nat.le_refl c
 
 /-- **A block's definitions are fresh**: the fold of `pcStep` from a counter `c > 0` and a map
     well formed below it extends fresh definitions from `lo` to `c` to fresh definitions from

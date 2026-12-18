@@ -295,7 +295,7 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
     have hmem := (ssaList_frame rest h').2.2.1.elim fun l' hl =>
       hl ▸ List.mem_append_right l' (.head _)
     obtain ⟨σ1, evs, hE, hc | ⟨tr', hR', hf, hc⟩⟩ := reach_cmd_claim hR hC
-    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE
+    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE
       all_goals
         have hA' : ∀ x ∈ HasFvars.getFvars e, SAgree F s.ρ σL σS x :=
           fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, mem_exprFV, hx])
@@ -310,7 +310,7 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
           exact ⟨hl, hmd, hob.trans h1, hv⟩
         · rw [hob, WPLang.boolLit?_eval hb] at hv
           grind [hF.val.eval_tt, hF.val.eval_ff, HasBool.ttVal_ne_ffVal]
-    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE <;>
+    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE <;>
         exact (ih hav hn (fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, hx]))
             hCL hCS hD hR' hc).mono
           ⟨[], rfl⟩ fun hb => reach_after_stmt (.cmd (by constructor)) (fun _ h => by simp at h) hb
@@ -441,7 +441,7 @@ private theorem ssaList_sim (hF : SSALaws F oe) (A : AvoidSet P) (D : List P.Ide
           .cons hw h2⟩
   case check =>
     intro mk b l e md rest s out' s' hmk h' ih σL σS hav hn hA hCL hCS hD
-    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
     all_goals
       have hI := ih hav hn (fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, hx]))
           hCL hCS hD

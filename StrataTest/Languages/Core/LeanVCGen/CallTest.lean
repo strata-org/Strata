@@ -78,9 +78,9 @@ spec {
 }
 {
   call Double(x, out output);
-  assert [twice]: output == int.mul(x, 2);
+  check [twice]: output == int.mul(x, 2);
   call Double(output, out output);
-  assert [quad]: output == int.mul(x, 4);
+  check [quad]: output == int.mul(x, 4);
 };
 #end
 
@@ -103,7 +103,7 @@ spec {
     r := 0;
   } else {
     call Pong(int.sub(n, 1), out r);
-    assert [ping_rz]: r == 0;
+    check [ping_rz]: r == 0;
   }
 }
 
@@ -149,7 +149,7 @@ spec {
 }
 {
   call CountUp(5, out r);
-  assert [got]: r == 5;
+  check [got]: r == 5;
 };
 #end
 
@@ -172,7 +172,7 @@ spec {
     r := 0;
   } else {
     call Pong(int.sub(n, 1), out r);
-    assert [ping_rz]: r == 0;
+    check [ping_rz]: r == 0;
   }
 }
 
@@ -193,7 +193,7 @@ procedure L1(n : int, out r : int) {
   r := 0;
   while (int.lt(i, n)) invariant int.ge(i, 0) {
     call Ping(i, out r);
-    assert [ok_r0]: (r == 0);
+    check [ok_r0]: (r == 0);
     i := int.add(i, 1);
   }
 };
@@ -219,7 +219,7 @@ spec {
     r := 0;
   } else {
     call Pong(int.sub(n, 1), out r);
-    assert [ping_rz]: r == 0;
+    check [ping_rz]: r == 0;
   }
 }
 
@@ -248,8 +248,8 @@ procedure L4(n : int, out r : int) {
     call Ping(j, out r);
     j := int.add(j, 1);
   }
-  assert [after_ok]: (r == 0);
-  assert [after_bad]: (r == 1);
+  check [after_ok]: (r == 0);
+  check [after_bad]: (r == 1);
 };
 #end
 
@@ -272,7 +272,7 @@ spec {
     r := 0;
   } else {
     call Pong(int.sub(n, 1), out r);
-    assert [ping_rz]: r == 0;
+    check [ping_rz]: r == 0;
   }
 }
 
@@ -298,12 +298,12 @@ cfg entry {
     goto loop;
   }
   loop: {
-    assert [pcl_inv]: int.ge(r, 0);
+    check [pcl_inv]: int.ge(r, 0);
     branch (int.lt(r, n)) goto body else goto done;
   }
   body: {
     call Ping(r, out k);
-    assert [pcl_zero]: k == 0;
+    check [pcl_zero]: k == 0;
     r := int.add(r, 1);
     goto loop;
   }
@@ -338,8 +338,8 @@ spec {
 }
 {
   call Lp(3, out z);
-  assert [zpos]: int.ge(z, 0);
-  assert [zbad]: int.ge(z, 5);
+  check [zpos]: int.ge(z, 0);
+  check [zbad]: int.ge(z, 5);
 };
 #end
 
@@ -358,7 +358,7 @@ spec {
 }
 {
   y := x;
-  assert [ycopy]: y == x;
+  check [ycopy]: y == x;
 };
 
 procedure Bad(u : int, out z : int)

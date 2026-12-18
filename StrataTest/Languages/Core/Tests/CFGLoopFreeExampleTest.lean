@@ -139,7 +139,7 @@ pass. -/
 /-- The verdict of each result of the mutated example, by label. -/
 private def verifyMutated (mode : Core.VCGenMode) : IO Unit := do
   let text ← IO.FS.readFile examplePath
-  let text := text.replace "assert [else_m_gt_x]: (int.gt(m, x))" "assert [else_m_gt_x]: (int.lt(m, x))"
+  let text := text.replace "check [else_m_gt_x]: (int.gt(m, x))" "check [else_m_gt_x]: (int.lt(m, x))"
   let text := text.replace "ensures [max_ge_x]: (int.ge(m, x))" "ensures [max_ge_x]: (int.gt(m, x))"
   -- `Clamp` broken on one of its three paths into `done`: above `hi`, `r` is one more.
   let text := text.replace "  above: {\n    r := hi;" "  above: {\n    r := int.add(hi, 1);"

@@ -47,7 +47,7 @@ procedure primitiveAlias()
   opaque
 {
   var x: MyInt := 5;
-  assert x == 5
+  check x == 5
 };
 
 procedure chainedAlias()
@@ -55,7 +55,7 @@ procedure chainedAlias()
   opaque
 {
   var y: B := 7;
-  assert y == 7
+  check y == 7
 };
 #end
 
@@ -71,8 +71,8 @@ procedure primitiveAliasFalse()
   opaque
 {
   var x: MyInt := 5;
-  assert x == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -91,7 +91,7 @@ procedure mapAlias()
   opaque
 {
   var m: IM := mapConst(false);
-  assert select(m, 9) == false
+  check select(m, 9) == false
 };
 #end
 
@@ -113,7 +113,7 @@ procedure compositeAliasField()
 {
   var p: P := new Pt;
   p#x := 3;
-  assert p#x == 3
+  check p#x == 3
 };
 #end
 
@@ -131,8 +131,8 @@ procedure compositeAliasFieldFalse()
 {
   var p: P := new Pt;
   p#x := 3;
-  assert p#x == 4
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check p#x == 4
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -155,7 +155,7 @@ procedure genericAliasSubstitutes()
   opaque
 {
   var m: MyPair<int, bool> := mapConst(false);
-  assert select(m, 9) == false
+  check select(m, 9) == false
 };
 
 procedure genericAliasPreservesOrder()
@@ -163,7 +163,7 @@ procedure genericAliasPreservesOrder()
   opaque
 {
   var s: Swapped<int, bool> := mapConst(5);
-  assert select(s, true) == 5
+  check select(s, true) == 5
 };
 #end
 
@@ -179,8 +179,8 @@ procedure genericAliasSubstitutesFalse()
   opaque
 {
   var m: MyPair<int, bool> := mapConst(false);
-  assert select(m, 9) == true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check select(m, 9) == true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -195,8 +195,8 @@ procedure genericAliasSubstitutesFalse()
   opaque
 {
   var m: MyPair<int, bool> := mapConst(false);
-  assert select(m, 9) == true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check select(m, 9) == true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -220,7 +220,7 @@ procedure genericAliasOfGenericComposite()
 {
   var b: Foo<int> := new Box<int>;
   b#val := 7;
-  assert b#val == 7
+  check b#val == 7
 };
 #end
 
@@ -238,8 +238,8 @@ procedure genericAliasOfGenericCompositeFalse()
 {
   var b: Foo<int> := new Box<int>;
   b#val := 7;
-  assert b#val == 8
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b#val == 8
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -261,7 +261,7 @@ procedure genericAliasOfGenericDatatype()
   opaque
 {
   var o: Foo<int> := Som(5);
-  assert Bx..v(o) == 5
+  check Bx..v(o) == 5
 };
 #end
 
@@ -291,7 +291,7 @@ procedure aliasAtParameter()
   var x: Box<int> := new Box<int>;
   x#val := 9;
   var g: int := take(x);
-  assert g == 9
+  check g == 9
 };
 
 procedure chainedGenericAlias()
@@ -301,7 +301,7 @@ procedure chainedGenericAlias()
 {
   var b: Chain<int> := new Box<int>;
   b#val := 5;
-  assert b#val == 5
+  check b#val == 5
 };
 #end
 
@@ -330,14 +330,14 @@ procedure aliasInNew()
 {
   var b: Box<A> := new Box<A>;
   b#val := 1;
-  assert b#val == 1
+  check b#val == 1
 };
 
 procedure aliasAsThrowsType()
   entry
   opaque
 {
-  try { thrower() } catch c { assert c == 7 }
+  try { thrower() } catch c { check c == 7 }
 };
 
 procedure aliasInParent()
@@ -347,7 +347,7 @@ procedure aliasInParent()
 {
   var b: IntBox := new IntBox;
   b#val := 1;
-  assert b#val == 1
+  check b#val == 1
 };
 #end
 
@@ -380,9 +380,9 @@ procedure newThroughAlias()
   modifies *
 {
   var a: C := new A;
-  assert a is C;
+  check a is C;
   a#f := 4;
-  assert a#f == 4
+  check a#f == 4
 };
 
 procedure newThroughAliasFalse()
@@ -392,7 +392,7 @@ procedure newThroughAliasFalse()
 {
   var a: C := new A;
   a#f := 4;
-  assert a#f == 5
+  check a#f == 5
 };
 #end
 

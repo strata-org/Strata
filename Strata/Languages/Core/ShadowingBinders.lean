@@ -52,6 +52,7 @@ def renameCmd (ren : List (String × String)) : Cmd Expression → Cmd Expressio
   | .init x ty e md => .init (renameIdent ren x) ty (e.map (renameExpr ren)) md
   | .set x e md => .set (renameIdent ren x) (e.map (renameExpr ren)) md
   | .assert l e md => .assert l (renameExpr ren e) md
+  | .check l e md => .check l (renameExpr ren e) md
   | .assume l e md => .assume l (renameExpr ren e) md
   | .cover l e md => .cover l (renameExpr ren e) md
 

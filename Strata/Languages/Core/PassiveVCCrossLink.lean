@@ -43,10 +43,11 @@ open Core.CFGSourceReplay (CFGSeed CFGTarget)
 
 @[expose] public section
 
-/-- Does the command check the obligation `a` (an `assert` or `cover` with its id)? -/
+/-- Does the command check the obligation `a` (an `assert`, `check` or `cover` with its id)? -/
 def cmdChecks (a : AssertId Expression) : Command → Bool
-  | .cmd (.assert l _ md) | .cmd (.cover l _ md) => ObligationIds.sameId a { label := l, md }
-  | _ => false
+  | .cmd (.assert l _ md) | .cmd (.check l _ md) | .cmd (.cover l _ md) =>
+    ObligationIds.sameId a { label := l, md }
+  | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => false
 
 /-- **The holder of a check.** The procedure with a CFG body, among those `byLabel` gives for
     the check's label (`CFGSymExecLink.cfgProcsByLabel`), whose bracketed CFG has the check `a`

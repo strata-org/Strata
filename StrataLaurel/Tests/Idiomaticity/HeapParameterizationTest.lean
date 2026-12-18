@@ -94,7 +94,7 @@ procedure $witness_Node()
   opaque
 {
   var $witness: Composite := MkComposite(0, Node_TypeTag());
-  assert Node$constraint($witness)
+  check Node$constraint($witness)
 };
 procedure downcast$Node(p: Composite)
   returns (r: Composite)

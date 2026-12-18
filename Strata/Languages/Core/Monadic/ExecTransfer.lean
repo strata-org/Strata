@@ -532,12 +532,16 @@ private theorem checkEvent_sim {e : ExecEvent} {e' : Imperative.Event Expression
     · exact ⟨xr e', _, CanReach.of_eq (by rw [M.modify_bind_apply, hgr, hfb hbe hxe]; rfl), hx _⟩
   unfold Imperative.Monadic.checkEvent
   change Sim (_ >>= fun _ => match e.kind with
-    | .assert => M.check (chk e) e | .assume => M.assume (chk e) e | .cover => pure ⟨⟩) _ _
+    | .assert => M.check (chk e) e | .check => M.check (chk e) e
+    | .assume => M.assume (chk e) e | .cover => pure ⟨⟩) _ _
   rw [hk]
   have hagr : ∀ tr, RejectAgrees (.failed e) (.failed e') (tr ++ [e']) :=
     fun tr => ⟨hk, hl, hm, List.getLast?_concat⟩
   cases Ref.kind e' with
   | assert =>
+    exact hstep M.check M.check .failed .failed _ _ (fun b _ _ => by cases b <;> rfl)
+      (fun b _ _ => by cases b <;> rfl) hc (fun _ => hf) hagr
+  | check =>
     exact hstep M.check M.check .failed .failed _ _ (fun b _ _ => by cases b <;> rfl)
       (fun b _ _ => by cases b <;> rfl) hc (fun _ => hf) hagr
   | assume =>
@@ -809,7 +813,9 @@ private theorem baseStep_sim (scope : String) (c : Cmd Expression)
         hσ.some hp) (Local.ofOption _) fun p p' hp => ?_
       exact Sim.bind (pick_sim (Q := InterpLang.Denotes (P := Expression) f) _ fun w hw =>
         havocPick_agree hp hw) (Local.pick _ _ _) fun w w' hw => Sim.pure ⟨hσ.update hw x, .nil⟩
-  | assert l e md => exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
+  | assert l e md =>
+    exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
+  | check l e md => exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
   | assume l e md => exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
   | cover l e md => exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
 

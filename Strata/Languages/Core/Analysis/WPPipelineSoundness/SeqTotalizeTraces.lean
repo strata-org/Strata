@@ -79,24 +79,33 @@ private theorem assertionsValid_denote {F : Lambda.Factory CoreLParams}
     Trace.AssertionsValid Expression BigStep.evalInterp t := by
   rw [Trace.AssertionsValid_iff_occurrences] at hv ⊢
   intro pre c post hp _ hpre
-  have hpo : ∀ ev ∈ pre, ev.condition.factory.factory = F := fun ev hev =>
-    ht ev (hp ▸ List.mem_append_left _ hev)
+  obtain ⟨ev, hevc, hpre', hev⟩ : ∃ ev : Event Expression, ev.condition = c ∧
+      (∀ e ∈ pre, e ∈ t) ∧ ev ∈ t := by
+    rcases hp with hp | hp <;> subst hp
+    · exact ⟨.assert c, rfl, fun e he => List.mem_append_left _ he,
+        List.mem_append_right _ List.mem_cons_self⟩
+    · exact ⟨.check c, rfl, fun e he => List.mem_append_left _ he,
+        List.mem_append_right _ List.mem_cons_self⟩
+  have hpo : ∀ ev ∈ pre, ev.condition.factory.factory = F := fun ev hev => ht ev (hpre' ev hev)
   exact (Logic.evalInterp_holds_iff_denoteBasedInterp ⟨fun _ => True⟩ c
-    (ht (.assert c) (hp ▸ List.mem_append_right _ List.mem_cons_self))).2
+    (hevc ▸ ht ev hev)).2
     (hv pre c post hp _ ((assumptionsHold_denote_iff hpo _).2 hpre))
 
 /-- **The trace relation reflects the validity of the last assertion of a prefix.** -/
 theorem totTrace_lastAssertReflected (F G : Lambda.Factory CoreLParams) :
     LastAssertReflected (TotTrace F G) (Logic.DenoteBasedInterp F)
       (Logic.DenoteBasedInterp G) := by
-  rintro t t' ⟨hW, hs, ht⟩ hv t₀ c rfl w hw
-  have hs₀ : ∀ ev ∈ t₀, ev.condition.factory.factory = F := fun ev hev =>
-    hs ev (List.mem_append_left _ hev)
+  rintro t t' ⟨hW, hs, ht⟩ hv t₀ c hlast w hw
   have hval := (Trace.AssertionsValid_iff_occurrences _).1
-    (hW.assertionsValid_reflect (assertionsValid_denote ht hv)) t₀ c [] rfl ()
-    ((assumptionsHold_denote_iff hs₀ w).1 hw)
-  exact (Logic.evalInterp_holds_iff_denoteBasedInterp w c
-    (hs (.assert c) (List.mem_append_right _ List.mem_cons_self))).1 hval
+    (hW.assertionsValid_reflect (assertionsValid_denote ht hv))
+  have hs₀ : ∀ ev ∈ t₀, ev.condition.factory.factory = F := fun ev hev => hs ev
+    (by rcases hlast with rfl | rfl <;> exact List.mem_append_left _ hev)
+  have hw' := (assumptionsHold_denote_iff hs₀ w).1 hw
+  rcases hlast with rfl | rfl
+  · exact (Logic.evalInterp_holds_iff_denoteBasedInterp w c
+      (hs (.assert c) (by simp))).1 (hval t₀ c [] (Or.inl rfl) () hw')
+  · exact (Logic.evalInterp_holds_iff_denoteBasedInterp w c
+      (hs (.check c) (by simp))).1 (hval t₀ c [] (Or.inr rfl) () hw')
 
 /-- **The trace relation keeps reachability.** -/
 theorem totTrace_reachable {F G : Lambda.Factory CoreLParams} {t t' : Trace Expression}
@@ -124,8 +133,9 @@ private theorem weakens_tot {M : Lambda.ModeledFactory CoreLParams} {G : Lambda.
           some (HasBool.ttVal (M.reframeAt h))
       rw [eval_reframeAt, hagr _ _ ha, hc]
       rfl
-    rcases e with c | c | c <;> rcases e' with c' | c' | c' <;>
+    rcases e with c | c | c | c <;> rcases e' with c' | c' | c' | c' <;>
       simp only [EvTot] at he <;> obtain ⟨rfl, ha⟩ := he
+    · exact ⟨rfl, rfl, fun w => hiff c hM ha⟩
     · exact ⟨rfl, rfl, fun w => hiff c hM ha⟩
     · exact ⟨rfl, rfl, fun w => (hiff c hM ha).1⟩
     · exact ⟨rfl, rfl, fun w => hiff c hM ha⟩

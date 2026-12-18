@@ -13,6 +13,6 @@ spec {
   var saved : int;
   saved := Heap.read(h,q,pos);
   h := Heap.write(h,p,pos,7);
-  assert [preserved]: Heap.read(h,q,pos) == saved;
-  assert [deliberatelyFalse]: Heap.read(h,p,pos) == 8;
+  check [preserved]: Heap.read(h,q,pos) == saved;
+  check [deliberatelyFalse]: Heap.read(h,p,pos) == 8;
 };

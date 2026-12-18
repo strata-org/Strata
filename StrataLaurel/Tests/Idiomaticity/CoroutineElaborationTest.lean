@@ -64,7 +64,7 @@ info: composite counterState { var $pc: int var i: int var x: intprocedure resum
   modifies self
 while(true) if self#$pc == 1
   then {
-    assert self#i >= 0;
+    check self#i >= 0;
     if self#i < 3
       then self#$pc := 5
       else self#$pc := 0
@@ -72,7 +72,7 @@ while(true) if self#$pc == 1
   else if self#$pc == 3
     then {
       self#i := self#i + 1;
-      assert self#i >= 0;
+      check self#i >= 0;
       self#$pc := 1
     }
     else if self#$pc == 5

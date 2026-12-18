@@ -10,6 +10,7 @@ public import Strata.DL.Imperative.Logic.HoareTemplate
 public import Strata.DL.Imperative.Logic.TraceRelations
 import Strata.DL.Imperative.Logic.TraceRelationsProps
 import Strata.DL.Imperative.Logic.TerminationProps
+import Strata.Transform.SpecificationProps
 
 /-! # Bridges between the Hoare logic and the soundness specification
 
@@ -253,15 +254,13 @@ theorem overapproximatesTraces2UptoWhen_triple_of_reflectsLastAssertion
   intro ρ₀ cfg trace hpre hinit htrace
   rw [Trace.AssertionsValid_iff_occurrences]
   intro tr c post htr w hw
-  subst htr
   obtain ⟨ρ₀', hRin, hpre'⟩ := hin ρ₀ hpre hinit
   have hr := hsem st s' ht hsource_pre ρ₀ ρ₀' hRin hinit
-  obtain ⟨cfg₁, h₁⟩ := hprefix ρ₀ cfg tr (.assert c) post htrace
-  obtain ⟨cfg', trace', h', hrel⟩ := hr.1 cfg₁ _ h₁
-  obtain ⟨tr', post', rfl, hassm⟩ := hR tr c trace' hrel
+  obtain ⟨cfg', trace', tr', post', h', htr', hassm⟩ :=
+    reflectsLastAssertion_occurrence hR hr.1 (hprefix ρ₀) htrace htr
   have hv := (htriple ρ₀' hpre' hr.2.2.2).1 cfg' _ h'
   rw [Trace.AssertionsValid_iff_occurrences] at hv
-  exact hv tr' c post' rfl w (hassm w hw)
+  exact hv tr' c post' htr' w (hassm w hw)
 
 /-- **General trace-overapproximation transport for `TripleWith`.**  Transports
     an event-trace Hoare triple from the target `L₂` back to the source `L₁`

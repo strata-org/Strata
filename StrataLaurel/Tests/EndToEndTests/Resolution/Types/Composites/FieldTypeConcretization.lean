@@ -130,7 +130,7 @@ procedure ownFieldCorrectType(g: GHolder<Pair<int, bool>>)
   var p: Pair<int, bool> := new Pair<int, bool>;
   g#h := p;
   var q: Pair<int, bool> := g#h;
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -148,6 +148,6 @@ procedure inheritedFieldCorrectType(g: GHolder<Pair<int, bool>>)
 {
   var p: Pair<int, bool> := new Pair<int, bool>;
   g#h := p;
-  assert 1 == 1
+  check 1 == 1
 };
 #end

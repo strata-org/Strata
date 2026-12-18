@@ -21,7 +21,7 @@ spec {
   requires x == 1;
 }
 {
-  assert x == 1;
+  check x == 1;
 };
 #end
 
@@ -41,7 +41,7 @@ procedure Test (x : int)
 spec {
   requires [Test_requires_0]: x == 1;
   } {
-  assert [assert_0]: x == 1;
+  check [assert_0]: x == 1;
 };
 -/
 #guard_msgs in

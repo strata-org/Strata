@@ -45,7 +45,7 @@ function pick<a>(b : bool, x : a, y : a) : a { if b then x else y }
 procedure P(n : int)
 {
   assume [h]: pick(true, n, 0) == n;
-  assert [g]: pick(true, n, 0) == n;
+  check [g]: pick(true, n, 0) == n;
 };
 #end
 
@@ -94,7 +94,7 @@ private def pOutProc : Core.Procedure := (πo "P").get!
 /-- The condition and the metadata of the two statements of a body shaped like `P`'s. -/
 private def shapeOf : Core.Procedure.Body →
     Core.Expression.Expr × MetaData Core.Expression × MetaData Core.Expression
-  | .structured [.cmd (.cmd (.assume _ e m₀)), .cmd (.cmd (.assert _ _ m₁))] _ => (e, m₀, m₁)
+  | .structured [.cmd (.cmd (.assume _ e m₀)), .cmd (.cmd (.check _ _ m₁))] _ => (e, m₀, m₁)
   | _ => default
 
 /-- The condition the output's `P` assumes, with the copy of `pick`. -/
@@ -103,7 +103,7 @@ private def pOutCond : Core.Expression.Expr := (shapeOf pOutProc.body).1
 /-- The output's `P` assumes `pOutCond`, then asserts it. -/
 private theorem pOut_body : pOutProc.body = .structured
     [Core.Statement.assume "h" pOutCond (shapeOf pOutProc.body).2.1,
-      Core.Statement.assert "g" pOutCond (shapeOf pOutProc.body).2.2] false := by
+      Core.Statement.check "g" pOutCond (shapeOf pOutProc.body).2.2] false := by
   native_decide
 
 /-- The output's `P` calls the copy of `pick`. -/
@@ -129,7 +129,7 @@ private theorem pOut_contract (base : Lambda.Factory Core.CoreLParams) :
   refine Core.Logic.Hoare.seq πo _ (Mid := Mid)
     (Core.Logic.Hoare.assume πo _ _ _ _ _ _ fun ρ hpin ⟨w, hw⟩ =>
       ⟨hpin, (Core.Logic.denoteBasedInterp_holds_iff_of_factory hpin w).1 hw⟩)
-    (Core.Logic.Hoare.assert_eval πo _ _ _ _ _ (fun _ h => h.1) (fun _ h => h.2)) (by covered)
+    (Core.Logic.Hoare.check_eval πo _ _ _ _ _ (fun _ h => h.1) (fun _ h => h.2)) (by covered)
 
 /-! ## Back to the procedure with the polymorphic function -/
 
@@ -173,7 +173,7 @@ procedure Q(n : int)
 cfg entry {
   entry: {
     assume [h]: pick(true, n, 0) == n;
-    assert [g]: pick(true, n, 0) == n;
+    check [g]: pick(true, n, 0) == n;
     return;
   }
 };
@@ -207,7 +207,7 @@ private def blkShape (b : Imperative.BasicBlock String Core.Command Core.Express
     Core.Expression.Expr × Core.Expression.Expr × MetaData Core.Expression ×
       MetaData Core.Expression × MetaData Core.Expression :=
   match b.cmds, b.transfer with
-  | [.cmd (.assume _ e m₀), .cmd (.assert _ e' m₁)], .finish md => (e, e', m₀, m₁, md)
+  | [.cmd (.assume _ e m₀), .cmd (.check _ e' m₁)], .finish md => (e, e', m₀, m₁, md)
   | _, _ => default
 
 /-- The output's `Q` has a CFG body. -/
@@ -222,7 +222,7 @@ example : (blkShape qBlk).1.getOps.map (·.name) = ["$__mono#pick#int"] := by na
 /-- The block of the output's `Q` assumes a condition, then asserts it. -/
 private theorem qBlk_cmds : qBlk.cmds =
     [.cmd (.assume "h" (blkShape qBlk).1 (blkShape qBlk).2.2.1),
-      .cmd (.assert "g" (blkShape qBlk).2.1 (blkShape qBlk).2.2.2.1)] := by native_decide
+      .cmd (.check "g" (blkShape qBlk).2.1 (blkShape qBlk).2.2.2.1)] := by native_decide
 
 /-- The block of the output's `Q` finishes. -/
 private theorem qBlk_transfer : qBlk.transfer = .finish (blkShape qBlk).2.2.2.2 := by
@@ -261,7 +261,7 @@ private theorem qOut_contract (base : Lambda.Factory Core.CoreLParams) :
     (Core.Logic.Hoare.CmdTriple.assume_eval _ _ _ _ (fun _ h => h)
       fun _ h he => ⟨h, he⟩) ?_
   refine Imperative.Logic.Hoare.BlockTriple.cons
-    (Core.Logic.Hoare.CmdTriple.assert _ _ _ _ (fun _ h => h.1) fun ρ h => ?_) ?_
+    (Core.Logic.Hoare.CmdTriple.check _ _ _ _ (fun _ h => h.1) fun ρ h => ?_) ?_
   · rw [← Core.Expression.eval_eraseLocs, qBlk_conds,
       Core.Expression.eval_eraseLocs]
     exact h.2

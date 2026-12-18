@@ -37,12 +37,12 @@ procedure MapLits()
   m1 := m0[1 := 10][2 := 20];
   m2 := m0[2 := 20][1 := 10];
   m3 := m1[1 := 0][2 := 0];
-  assert [sel_1]: m1[1] == 10;
-  assert [sel_2]: m1[2] == 20;
-  assert [sel_dflt]: m1[3] == 0;
-  assert [overwrite]: m1[1 := 30][1] == 30;
-  assert [reset_to_dflt]: m3 == m0;
-  assert [sym_key]: m1[k] == m2[k];
+  check [sel_1]: m1[1] == 10;
+  check [sel_2]: m1[2] == 20;
+  check [sel_dflt]: m1[3] == 0;
+  check [overwrite]: m1[1 := 30][1] == 30;
+  check [reset_to_dflt]: m3 == m0;
+  check [sym_key]: m1[k] == m2[k];
 };
 #end
 
@@ -93,15 +93,15 @@ procedure SeqLits()
   var t : Sequence int;
   s := Sequence.build(Sequence.build(Sequence.build(Sequence.empty<int>(), 10), 20), 30);
   t := Sequence.append(s, Sequence.build(Sequence.empty<int>(), 40));
-  assert [len]: Sequence.length(t) == 4;
-  assert [sel]: Sequence.select(t, 3) == 40;
-  assert [upd]: Sequence.select(Sequence.update(t, 0, 5), 0) == 5;
-  assert [contains]: Sequence.contains(t, 20);
-  assert [not_contains]: !Sequence.contains(t, 25);
-  assert [take]: Sequence.take(t, 2) == Sequence.drop(Sequence.take(s, 2), 0);
-  assert [drop]: Sequence.length(Sequence.drop(t, 1)) == 3;
-  assert [seq_ne]: !(s == t);
-  assert [take_oob]: int.ge(Sequence.length(Sequence.take!(Sequence.empty<int>(), 1)), 0);
+  check [len]: Sequence.length(t) == 4;
+  check [sel]: Sequence.select(t, 3) == 40;
+  check [upd]: Sequence.select(Sequence.update(t, 0, 5), 0) == 5;
+  check [contains]: Sequence.contains(t, 20);
+  check [not_contains]: !Sequence.contains(t, 25);
+  check [take]: Sequence.take(t, 2) == Sequence.drop(Sequence.take(s, 2), 0);
+  check [drop]: Sequence.length(Sequence.drop(t, 1)) == 3;
+  check [seq_ne]: !(s == t);
+  check [take_oob]: int.ge(Sequence.length(Sequence.take!(Sequence.empty<int>(), 1)), 0);
 };
 #end
 
@@ -195,7 +195,7 @@ procedure NestedLits()
 {
   var m : Map int (Sequence int);
   m := mapConst<int>(Sequence.empty<int>())[1 := Sequence.build(Sequence.empty<int>(), 7)];
-  assert [nested_sym_key]: k == 1 ==> Sequence.length(m[k]) == 1;
+  check [nested_sym_key]: k == 1 ==> Sequence.length(m[k]) == 1;
 };
 #end
 

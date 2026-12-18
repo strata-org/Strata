@@ -35,7 +35,7 @@ procedure P(x : int, c : bool) {
   l: {
     if (c) { y := f(x); exit l; } else { y := 2; }
   }
-  assert [a]: int.gt(x, y);
+  check [a]: int.gt(x, y);
 };
 #end
 
@@ -48,7 +48,7 @@ procedure P(x : int, c : bool) {
   l: {
     if (c) { y := f(x); exit l; } else { y := int.sub(x, 1); }
   }
-  assert [a]: int.gt(x, y);
+  check [a]: int.gt(x, y);
 };
 #end
 

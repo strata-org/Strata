@@ -558,6 +558,7 @@ def simpCmd (ctx : Ctx) (c : Imperative.Cmd Expression) : Imperative.Cmd Express
     (.set x (.det e) md, ctx.record x e)
   | .set x .nondet md => (.set x .nondet md, ctx.invalidateVar x)
   | .assert l b md => (.assert l (simplifyExpr ctx b) md, ctx)
+  | .check l b md => (.check l (simplifyExpr ctx b) md, ctx)
   -- An assumption that simplifies to `true` stays: symbolic evaluation adds no path
   -- condition for it, and keeping it keeps the program's events one for one.
   | .assume l b md => (.assume l (simplifyExpr ctx b) md, ctx)

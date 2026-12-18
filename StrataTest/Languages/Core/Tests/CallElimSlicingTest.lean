@@ -75,7 +75,7 @@ private def piOf (p : Procedure) : String → Option Procedure :=
 /-- `call callee(a; out y)`. -/
 private def callS : Statement :=
   .cmd (CmdExt.call "callee" none [.inArg (v "a"), .outArg (id "y")] md)
-private def tgtY : Statement := .cmd (.cmd (.assert "tgtY" (.eq default (v "y") (int 0)) md))
+private def tgtY : Statement := .cmd (.cmd (.check "tgtY" (.eq default (v "y") (int 0)) md))
 private def tgtIdY : AssertId Expression := { label := "tgtY", md := md }
 private def preId : AssertId Expression := { label := "pre", md := #[] }
 
@@ -266,7 +266,7 @@ private def incoming (a y : Int) : BackLinkOutcome Expression Command :=
           (incoming 3 3)) == ([], some ("stmts 2", some (int 0), replayFuelGuess, []))
 -- Downstream output ≠ real output, target `y == 3` (fails downstream at `y = 5`, holds
 -- upstream at the real `y = 3`): the gap stays open, the claim is inner, not `Fail`.
-private def tgtY3 : Statement := .cmd (.cmd (.assert "tgtY3" (.eq default (v "y") (int 3)) md))
+private def tgtY3 : Statement := .cmd (.cmd (.check "tgtY3" (.eq default (v "y") (int 3)) md))
 private def tgtIdY3 : AssertId Expression := { label := "tgtY3", md := md }
 private def incoming3 (a y : Int) : BackLinkOutcome Expression Command :=
   ⟨[{ cfg := .stmts (expansion ++ [tgtY3]) (env a 0), oracle := [int y] }],
@@ -302,7 +302,7 @@ procedure caller()
 {
   var y : int;
   call pick(out y);
-  assert [notSeven]: y != 7;
+  check [notSeven]: y != 7;
 };
 #end
 
@@ -341,7 +341,7 @@ procedure callerTwo()
   var x : int;
   var y : int;
   call two(out x, out y);
-  assert [sameOut]: x == y;
+  check [sameOut]: x == y;
 };
 #end
 

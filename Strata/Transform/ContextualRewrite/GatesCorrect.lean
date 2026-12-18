@@ -51,7 +51,7 @@ structure CmdSame (c c' : Command) : Prop where
 private theorem CmdGoalReplaced.cmdSame {c c' : Command} (h : CmdGoalReplaced c c') : CmdSame c c' := by
   cases h with
   | same => exact ⟨fun _ => rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h, rfl, rfl⟩
-  | assert =>
+  | assert | check =>
     have h1 : HasFvars.getFvars (P := Expression) (.true valueLoc) = [] := by
       simp [HasFvars.getFvars, Lambda.LExpr.true, Lambda.LExpr.boolConst]
     have h2 : HasOps.getOps (P := Expression) (.true valueLoc) = [] := by

@@ -355,7 +355,7 @@ private theorem ssaList_fvarTypesWellAnnotatedU
         by simp only [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
           CmdExt.typedDefinedVars, Cmd.typedDefinedVars]; exact hr⟩
   · intro mk b l e md rest s out s' hmk _ ih Γ Γs Dd U hN hΓ hDd hUA hUm hid hWs hc hA
-    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
     all_goals
       have hr := ih hN hΓ hDd hUA
         (fun u hu => not_mem_modOrDef_tail (hUm u hu))
@@ -536,7 +536,8 @@ theorem Block.readsDefined_definedVars_not_mem (ss : Block P (CmdExt P)) :
       · exact absurd hr.1 (by simp [hnD])
       · exact ih hr.2 (by simpa [Block.treeForm] using hT) (by simpa [Block.passiveForm] using hP)
           n hn (.tail _ hnD)
-  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih =>
+  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+    | case7 l e md rest ih =>
     intro D hr hT hP n hn
     simp only [Block.readsDefined, Bool.and_eq_true] at hr
     exact ih hr.2 (by simpa [Block.treeForm] using hT) (by simpa [Block.passiveForm] using hP) n
@@ -551,7 +552,7 @@ theorem Block.readsDefined_definedVars_not_mem (ss : Block P (CmdExt P)) :
     simp only [Block.definedVars, Stmt.definedVars, Bool.false_eq_true, ite_false,
       List.append_nil, List.mem_append] at hn
     exact hn.elim (ihT hr.1 hT1 hP.1.1 n) (ihE hr.2 hT2 hP.1.2 n)
-  case case7 =>
+  case case8 =>
     intro D hr hT hP
     simp_all [Block.passiveForm]
 

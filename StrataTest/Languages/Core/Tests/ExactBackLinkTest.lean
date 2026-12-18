@@ -67,7 +67,7 @@ private def piUp : String → Option Procedure :=
 private def callStmt : Statement :=
   .cmd (CmdExt.call "Copy" none [.inArg (int 5), .outArg (id "y")] md)
 private def assertTgt : Statement :=
-  .cmd (.cmd (.assert "tgt" (.eq default yVar (int 6)) md))
+  .cmd (.cmd (.check "tgt" (.eq default yVar (int 6)) md))
 private def tgt : AssertId Expression := { label := "tgt", md := md }
 
 private def unit : List Statement := [callStmt, assertTgt]
@@ -134,7 +134,7 @@ up as a claim about the source. -/
 
 /-- The base-command unit `assert tgt (y == 6)`. -/
 private def baseUnit : List (Stmt Expression (Cmd Expression)) :=
-  [.cmd (.assert "tgt" (.eq default yVar (int 6)) md)]
+  [.cmd (.check "tgt" (.eq default yVar (int 6)) md)]
 /-- A lone top-level claim at the base representation, in the store `y = 0`. -/
 private def outTopBase : BackLinkOutcome Expression (Cmd Expression) :=
   ⟨[], .confirmed { cfg := .stmts baseUnit (env 0), oracle := [] } replayFuelGuess⟩
@@ -191,7 +191,7 @@ Upstream unit: `ite * { assert tgt2 (x == 1) } {}` with `x = 2`.  Downstream:
 oracle `[tt]` takes the then-branch on both sides. -/
 
 private def xVar : Expression.Expr := .read default (id "x") (some .int)
-private def assertTgt2 : Statement := .cmd (.cmd (.assert "tgt2" (.eq default xVar (int 1)) md))
+private def assertTgt2 : Statement := .cmd (.cmd (.check "tgt2" (.eq default xVar (int 1)) md))
 private def tgt2 : AssertId Expression := { label := "tgt2", md := md }
 private def ndUnit : List Statement := [.ite .nondet [assertTgt2] [] md]
 private def ndUnit' : List Statement := Block.nondetElim ndUnit
@@ -297,7 +297,7 @@ private def loopUnit : List Statement :=
       [("inv", .eq default iVar iVar)]
       [.cmd (.cmd (.set (id "i")
         (.det (.app default (.app default Core.intAddOp iVar) (int 1))) md))] md,
-    .cmd (.cmd (.assert "tgt3" (.eq default iVar (int 5)) md)) ]
+    .cmd (.cmd (.check "tgt3" (.eq default iVar (int 5)) md)) ]
 private def tgt3 : AssertId Expression := { label := "tgt3", md := md }
 
 private def loopUnit' : List Statement :=
@@ -327,7 +327,7 @@ private def liOut : BackLinkOutcome Expression Command := ⟨[], .confirmed liTo
 
 -- A chain with a gap, the claim inside the unit (just before the final assert).
 private def liInner : CexA Expression Command :=
-  { cfg := .stmts [.cmd (.cmd (.assert "tgt3" (.eq default iVar (int 5)) md))]
+  { cfg := .stmts [.cmd (.cmd (.check "tgt3" (.eq default iVar (int 5)) md))]
       { envEmpty with store := .ofStore fun n => if n == id "i" then some (int 2) else none },
     oracle := [] }
 private def liGaps : BackLinkOutcome Expression Command :=
@@ -351,7 +351,7 @@ private def incI : Statement :=
   .cmd (.cmd (.set (id "i") (.det (.app default (.app default Core.intAddOp iVar) (int 1))) md))
 private def mUnit : List Statement :=
   [ .cmd (.cmd (.init (id "i") intTy (.det (int 0)) md)),
-    .loop (.det lt3) (some measI) [] [incI, .cmd (.cmd (.assert "tgtM" lt3 md))] md ]
+    .loop (.det lt3) (some measI) [] [incI, .cmd (.cmd (.check "tgtM" lt3 md))] md ]
 private def tgtM : AssertId Expression := { label := "tgtM", md := md }
 
 private def mUnit' : List Statement :=
@@ -417,7 +417,7 @@ private def ndUnitM : List Statement :=
   [ .cmd (.cmd (.init (id "i") intTy (.det (int 0)) md)),
     .loop (.det lt3) (some measI) []
       [.cmd (.cmd (.init (id "z") intTy .nondet md)), incI,
-          .cmd (.cmd (.assert "tgtM" lt3 md))] md ]
+          .cmd (.cmd (.check "tgtM" lt3 md))] md ]
 private def ndUnitM' : List Statement :=
   match Core.Transform.run (procOf ndUnitM) insertLoopInvariantAsserts with
   | .ok (_, p) => bodyOf p
@@ -460,7 +460,7 @@ private def zVar : Expression.Expr := .read default (id "z") (some .int)
 private def peUnit : List Statement :=
   [ .cmd (.cmd (.init (id "z") intTy
       (.det (.app default (.app default Core.intSafeDivOp (int 7)) (int 1))) md)),
-    .cmd (.cmd (.assert "tgt4" (.eq default zVar (int 3)) md)) ]
+    .cmd (.cmd (.check "tgt4" (.eq default zVar (int 3)) md)) ]
 private def tgt4 : AssertId Expression := { label := "tgt4", md := md }
 
 private def peUnit' : List Statement :=
@@ -476,7 +476,7 @@ private def peUnit' : List Statement :=
 contains `_calls_`. -/
 
 #guard (peUnit'.filter fun
-    | .cmd (.cmd (.assert l _ _)) => precondElimExt l
+    | .cmd (.cmd (.assert l _ _)) | .cmd (.cmd (.check l _ _)) => precondElimExt l
     | _ => false).length == 1
 #guard !precondElimExt "no_calls_made"
 #guard !precondElimExt "tgt_calls_f_"

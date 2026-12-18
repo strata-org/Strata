@@ -230,23 +230,28 @@ end ExactCert
 
 /-! ## `insertLoopInvariantAsserts`: from an inserted assertion to its loop VC -/
 
-/-- The label of an `assert` command. -/
+/-- The label of an `assert` or `check` command. -/
 @[expose] def assertLabel? : Statement → Option String
-  | .cmd (.cmd (.assert l _ _)) => some l
-  | _ => none
+  | .cmd (.cmd (.assert l _ _)) | .cmd (.cmd (.check l _ _)) => some l
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- The label of an `assert` or `assume` command. -/
+/-- The label of an `assert`, `check` or `assume` command. -/
 @[expose] def checkLabel? : Statement → Option String
-  | .cmd (.cmd (.assert l _ _)) | .cmd (.cmd (.assume l _ _)) => some l
-  | _ => none
+  | .cmd (.cmd (.assert l _ _)) | .cmd (.cmd (.check l _ _)) | .cmd (.cmd (.assume l _ _)) =>
+    some l
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+  | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- The id (label and metadata) of an `assert` command. -/
+/-- The id (label and metadata) of an `assert` or `check` command. -/
 @[expose] def assertId? : Statement → Option (AssertId Expression)
-  | .cmd (.cmd (.assert l _ md)) => some { label := l, md := md }
-  | _ => none
+  | .cmd (.cmd (.assert l _ md)) | .cmd (.cmd (.check l _ md)) => some { label := l, md := md }
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- Is `s` a check the phase inserted: an `assert` or `assume` with a label the phase reserves,
-    which, for an `assert`, is not an obligation of the phase's input (`isInput`, by id)? -/
+/-- Is `s` a check the phase inserted: an `assert`, `check` or `assume` with a label the phase
+    reserves, which, for an `assert` or `check`, is not an obligation of the phase's input
+    (`isInput`, by id)? -/
 @[expose] def insertedCheck (isInput : AssertId Expression → Bool) (s : Statement) : Bool :=
   (checkLabel? s).any loopInvExt && !(assertId? s).any isInput
 
@@ -321,13 +326,14 @@ guard and measure are re-checked, the loop).  The well-formedness checks of cont
 functions, and the termination checks of `termCheck`, are lemmas, not assertions of a
 procedure, so no target rewrite maps to them. -/
 
-/-- The expression of an `assert` command. -/
+/-- The expression of an `assert` or `check` command. -/
 @[expose] def assertExpr? : Statement → Option Expression.Expr
-  | .cmd (.cmd (.assert _ e _)) => some e
-  | _ => none
+  | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _)) => some e
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- Is `s` a check `precondElim` inserted: an `assert` with a label of the shape the phase
-    gives, that is not an obligation of the phase's input (`isInput`, by id)? -/
+/-- Is `s` a check `precondElim` inserted: an `assert` or `check` with a label of the shape the
+    phase gives, that is not an obligation of the phase's input (`isInput`, by id)? -/
 @[expose] def insertedPrecondCheck (isInput : AssertId Expression → Bool) (s : Statement) :
     Bool :=
   (assertLabel? s).any precondElimExt && !(assertId? s).any isInput

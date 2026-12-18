@@ -23,7 +23,7 @@ spec { requires [live]: Heap.allocated(h, o); }
   var v : int;
   call update(inout h, o, 7);
   call load(h, o, out v);
-  assert [seven]: v == 7;
+  check [seven]: v == 7;
 };
 
 procedure readDead(h : Heap) {

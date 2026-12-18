@@ -27,31 +27,31 @@ procedure fieldWriteInvalid(b: Box) opaque modifies b {
   b#opt := Some(-1);
 //^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   var v: Option<nat> := b#opt;
-  assert false
+  check false
 };
 
 procedure fieldWriteValid(b: Box) opaque modifies b {
   b#opt := Some(1);
   var v: Option<nat> := b#opt;
-  assert Option..isSome(v) ==> Option..value(v) >= 0
+  check Option..isSome(v) ==> Option..value(v) >= 0
 };
 
 procedure fieldReadRecoversConstraint(b: Box) opaque {
   var v: Option<nat> := b#opt;
-  assert Option..isSome(v) ==> Option..value(v) >= 0
+  check Option..isSome(v) ==> Option..value(v) >= 0
 };
 
 procedure localWriteInvalid() opaque {
   var o: Option<nat> := Some(-1);
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure localWriteValid() opaque {
   var o: Option<nat> := Some(1);
   o := Nothing();
-  assert Option..isNothing(o)
+  check Option..isNothing(o)
 };
 
 procedure takesOption(o: Option<nat>) opaque
@@ -85,10 +85,10 @@ program Laurel;
 constrained nat = x: int where x >= 0 witness 0
 datatype A<T> { MkA(t: T, b: B<T>), NilA() }
 datatype B<T> { MkB(a: A<T>) }
-procedure f(a: A<int>) opaque { assert true };
+procedure f(a: A<int>) opaque { check true };
 procedure g(a: A<int>) opaque {
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -104,12 +104,12 @@ procedure ownFieldNotEnforced(h: Holder) opaque {
   var e: Entry<bool> := Holder..e!(h);
   takesEntry(Holder..e!(h));
   var big: Entry<nat> := MkEntry(2147483649, 1);
-  assert true
+  check true
 };
 procedure typeArgFieldEnforced() opaque {
   var e: Entry<nat> := MkEntry(0, -1);
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-  assert true
+  check true
 };
 #end
 
@@ -120,10 +120,10 @@ constrained nat = x: int where x >= 0 witness 0
 datatype Option<T> { Nothing(), Some(value: T) }
 procedure holePlain() opaque {
   var n: nat := <??>;
-  assert n >= 0
+  check n >= 0
 };
 procedure holeApplied() opaque {
   var o: Option<nat> := <??>;
-  assert Option..isSome(o) ==> Option..value(o) >= 0
+  check Option..isSome(o) ==> Option..value(o) >= 0
 };
 #end

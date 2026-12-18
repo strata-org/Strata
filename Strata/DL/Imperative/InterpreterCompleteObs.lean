@@ -215,8 +215,11 @@ theorem evalCmdEngE_complete_replay {R : ChoiceRecord P} (cfg : ReplayCfg P)
           fun _ _ rest u t => ?_⟩
       | refine ⟨0, [], σ, [.cover ⟨InterpLang.rfactory f, σ.get, _, _, _⟩], rfl, hd, rfl,
           fun _ _ rest u t => ?_⟩
+      | refine ⟨0, [], σ, [.check ⟨InterpLang.rfactory f, σ.get, _, _, _⟩], rfl, hd, rfl,
+          fun _ _ rest u t => ?_⟩
     simp only [stepBaseCmdStore_assert, stepBaseCmdStore_assume, stepBaseCmdStore_cover,
-      Cmd.rEmittedEvents, List.forM_eq_forM, List.forM_cons, List.forM_nil, bind_assoc, pure_bind,
+      stepBaseCmdStore_check, Cmd.rEmittedEvents, List.forM_eq_forM, List.forM_cons,
+      List.forM_nil, bind_assoc, pure_bind,
       List.nil_append, replayRun_bind, replayRun_emit _ _ _ hcfg, List.reverse_nil,
       List.reverse_cons, List.cons_append]
     rfl

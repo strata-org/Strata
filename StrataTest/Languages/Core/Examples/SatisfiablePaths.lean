@@ -39,12 +39,12 @@ procedure CheckRequest ()
 {
   assume [count_small]: int.le(count, 10);
   // `Request..flagged(unflaggedRequest)` evaluates to `false` whatever `count` is.
-  assert [flag_set]: Request..flagged(unflaggedRequest);
+  check [flag_set]: Request..flagged(unflaggedRequest);
   if (int.lt(count, 0)) {
     // The axiom rules this branch out, so `deductive` passes the assertion vacuously.
-    assert [dead_flag_set]: Request..flagged(unflaggedRequest);
+    check [dead_flag_set]: Request..flagged(unflaggedRequest);
   }
-  assert [count_nonneg]: int.ge(count, 0);
+  check [count_nonneg]: int.ge(count, 0);
 };
 #end
 
@@ -114,7 +114,7 @@ procedure DeadPaths ()
   }
   if (int.gt(count, 5)) {
     assume [never]: false;
-    assert [dead_after_assume_false]: false;
+    check [dead_after_assume_false]: false;
   }
 };
 #end
@@ -178,7 +178,7 @@ function x () : int;
 procedure SolverDecided ()
 {
   assume [pos]: int.gt(x, 0);
-  assert [solver_false]: int.lt(x, 0);
+  check [solver_false]: int.lt(x, 0);
   cover [cover_false]: int.lt(x, 0);
 };
 #end
@@ -207,7 +207,7 @@ program Core;
 procedure DefinitionsOnly ()
 {
   var y : int := 1;
-  assert [defs_only]: false;
+  check [defs_only]: false;
 };
 #end
 

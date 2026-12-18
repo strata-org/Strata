@@ -9,5 +9,5 @@ axiom [ticketTag] (x : real) { Ref.tag(ticket(x)) }: Ref.tag(ticket(x)) == T;
 // The source admits every ticket and reaches false. Countably many slots cannot admit them all.
 // Restricting Ref quantifiers would still admit this witness. It binds only real and never uses h.
 procedure probe(inout h : Heap) {
-  assert [reachable]: false;
+  check [reachable]: false;
 };

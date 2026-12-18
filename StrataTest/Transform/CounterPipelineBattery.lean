@@ -273,8 +273,8 @@ heap source: Ref.null collides with the hosted heap API
 -/
 #guard_msgs (whitespace := lax) in
 #eval do
-  for client in ["procedure Heap.new(x : int) { assert [t]: true; };",
-                 "const |Ref.null| : int;\nprocedure P(x : int) { assert [t]: true; };"] do
+  for client in ["procedure Heap.new(x : int) { check [t]: true; };",
+                 "const |Ref.null| : int;\nprocedure P(x : int) { check [t]: true; };"] do
     let p ← textClient "singleReserved" client
     match Core.Heap.Concrete.elaborate p with
     | .error msg => IO.println (((msg.message.splitOn "\n").headD "").trimAscii.toString)
@@ -290,7 +290,7 @@ heap source: Ref.null collides with the hosted heap API
         with --heap-api on." do
     throw (IO.userError s!"expected a hosted hint, got: {hinted.message}")
   -- End to end: a flag-off verification failure over undeclared vocabulary carries it.
-  let p ← textClient "hintClient" "procedure uses(h : Heap) { assert [t]: true; };"
+  let p ← textClient "hintClient" "procedure uses(h : Heap) { check [t]: true; };"
   let .error msg ← (Strata.Core.verifyProgram p Core.VerifyOptions.quiet).toBaseIO
     | throw (IO.userError "expected a flag-off failure for the undeclared Heap")
   unless msg.contains "Heap is hosted heap vocabulary: declare it, or verify with --heap-api on." do
@@ -326,7 +326,7 @@ heap source: Ref.null collides with the hosted heap API
     let file := dir / "ophint.core.st"
     let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
     IO.FS.writeFile file
-      "program Core;\nprocedure usesOp(o : int) { assert [t]: Heap.allocated(o, o); };\n"
+      "program Core;\nprocedure usesOp(o : int) { check [t]: Heap.allocated(o, o); };\n"
     let (pgm, ctx) ← Strata.Cli.readStrataProgram fm file.toString
     let .error e := Strata.typeCheck ctx pgm Core.VerifyOptions.quiet
       | throw (IO.userError "expected a flag-off type error for Heap.allocated at int arguments")
@@ -348,7 +348,7 @@ heap source: Ref.null collides with the hosted heap API
 #eval show IO Unit from do
   let writeControl ← textClient "writeControl" "const pos : Field int;
     procedure direct(inout h : Heap, p : Ref) {
-      h := Heap.write(h,p,pos,7); assert [wrongValue]: Heap.read(h,p,pos) == 8;
+      h := Heap.write(h,p,pos,7); check [wrongValue]: Heap.read(h,p,pos) == 8;
     };"
   for useArrays in [false, true] do
     let options := { Core.VerifyOptions.quiet with useArrayTheory := useArrays }
@@ -396,8 +396,8 @@ heap source: Ref.null collides with the hosted heap API
 #eval show IO Unit from do
   let p ← textClient "stop-after-first" "
     const f : Field int;
-    procedure first(h : Heap, r : Ref) { assert [one]: Heap.read(h,r,f) == 2; };
-    procedure second(h : Heap, r : Ref) { assert [two]: Heap.read(h,r,f) == 2; };"
+    procedure first(h : Heap, r : Ref) { check [one]: Heap.read(h,r,f) == 2; };
+    procedure second(h : Heap, r : Ref) { check [two]: Heap.read(h,r,f) == 2; };"
   let results ← StrataTest.CounterFixtures.verifyLayout p none
     { Core.VerifyOptions.quiet with stopOnFirstError := true }
   let skipped := results.filter (·.isNotChecked)
@@ -415,9 +415,9 @@ heap source: Ref.null collides with the hosted heap API
   let expr := " && ".intercalate assignments
   let p ← textClient "clientNames" ("\n".intercalate declarations ++
     "\nprocedure P(h : Heap, x : int) {\n" ++
-    s!"  assume [chosen]: {expr}; assert [preserved]: {expr};\n" ++
+    s!"  assume [chosen]: {expr}; check [preserved]: {expr};\n" ++
     "};\nprocedure Control(x : int) {\n" ++
-    s!"  assume [chosen]: {expr}; assert [reachable]: |cost$usd|(x) == 1;" ++ "\n};")
+    s!"  assume [chosen]: {expr}; check [reachable]: |cost$usd|(x) == 1;" ++ "\n};")
   for layout in StrataTest.CounterFixtures.layouts do
     let site := StrataTest.CounterFixtures.layoutName layout
     let results ← StrataTest.CounterFixtures.verifyLayout p layout
@@ -431,7 +431,7 @@ heap source: Ref.null collides with the hosted heap API
 -- A real datatype reserves its eliminator even when the heap API spellings are implicit.
 #eval show IO Unit from do
   let p ← textClient "reservedRefEliminator" "function |Ref$Elim|(x : int) : int;
-    procedure Use(h : Heap) { assert true; };"
+    procedure Use(h : Heap) { check true; };"
   match Core.Heap.Concrete.elaborate p with
   | .error msg =>
     unless msg.message.contains "heap source: duplicate name Ref$Elim" do
@@ -443,7 +443,7 @@ heap source: Ref.null collides with the hosted heap API
   for name in ["Locs..bits!", "Locs$Elim"] do
     let p ← textClient "layoutConflict"
       (s!"function |{name}|(x : int) : int;\n" ++
-       "procedure client(h : Heap) { assert [reachable]: false; };")
+       "procedure client(h : Heap) { check [reachable]: false; };")
     match Core.Heap.Concrete.elaborate p with
     | .error msg =>
       unless msg.message.contains s!"heap source: duplicate name {name}" do
@@ -456,7 +456,7 @@ heap source: Ref.null collides with the hosted heap API
 #eval show IO Unit from do
   let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
   let text := "program Core;\n\nfunction My$Thing() : int;\nfunction two..dots(x : int) : int;\n\
-    procedure P(x : int, out y : int)\n{\n  y := x;\n  assert [same]: y == x;\n};\n"
+    procedure P(x : int, out y : int)\n{\n  y := x;\n  check [same]: y == x;\n};\n"
   match ← StrataDDM.readStrataText fm "nonheap" text.toUTF8 with
   | .program pgm =>
     match Strata.strataProgramToCore pgm with
@@ -524,8 +524,8 @@ procedure P(x : int, out y : int)
 spec { ensures [yIs]: y == inc(x); }
 {
   y := inc(x);
-  assert [yAbove]: int.lt(x, y);
-  assert [yWrong]: y == x;
+  check [yAbove]: int.lt(x, y);
+  check [yWrong]: y == x;
 };
 #end
 
@@ -554,10 +554,10 @@ program Core;
 type Heap;
 type Ref;
 function |Heap.allocated|(h : Heap, o : Ref) : bool;
-procedure Unused(h : Heap, r : Ref) { assert [selfEq]: h == h; };
-procedure Used(h : Heap, r : Ref) { assert [claimed]: Heap.allocated(h, r); };
+procedure Unused(h : Heap, r : Ref) { check [selfEq]: h == h; };
+procedure Used(h : Heap, r : Ref) { check [claimed]: Heap.allocated(h, r); };
 procedure Heap.new(h : Heap) {};
-procedure OwnNew(h : Heap) { call Heap.new(h); assert [ownNew]: h == h; };
+procedure OwnNew(h : Heap) { call Heap.new(h); check [ownNew]: h == h; };
 #end
 
 /--
@@ -589,8 +589,8 @@ const t0 : Tag;
 function |Ref.tag|(r : Ref) : Tag;
 function read(h : Heap, r : Ref) : int;
 procedure P(h : Heap) {
-  assert [selfEq]: read(h, Null) == read(h, Null);
-  assert [reachable]: Ref.tag(Null) != t0;
+  check [selfEq]: read(h, Null) == read(h, Null);
+  check [reachable]: Ref.tag(Null) != t0;
 };
 #end
 
@@ -656,7 +656,7 @@ A program that never mentions the heap vocabulary passes through every heap
 phase unchanged, even under `--heap-api`, and verifies in the default order. -/
 
 private def blockOnly : IO Core.Program := textClient "blockOnly"
-  "procedure P(x : int, out y : int) { y := x; assert [t]: y == x; };"
+  "procedure P(x : int, out y : int) { y := x; check [t]: y == x; };"
 
 /--
 info: the optional heap phase is a no-op: true
@@ -679,7 +679,7 @@ by the file reader, including both ends of a declaration. -/
 
 #eval show IO Unit from do
   for header in ["program Core;\n\n// before the procedure\n", "/* π */ program Core; /* λ */ "] do
-    let body := "procedure Own(inout h : Heap) { assert [ok]: true; };"
+    let body := "procedure Own(inout h : Heap) { check [ok]: true; };"
     let text := header ++ body ++ "\n"
     IO.FS.withTempDir fun dir => do
       let file := dir / "ranges.core.st"
@@ -697,7 +697,7 @@ by the file reader, including both ends of a declaration. -/
     let file := dir / "ordinary.core.st"
     let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
     for text in ["/* π */ program Core; type Heap; const own : Heap;\r\n\
-        procedure P() { assert [same]: own == own; };"] do
+        procedure P() { check [same]: own == own; };"] do
       IO.FS.writeFile file text
       let .program expected ← StrataDDM.readStrataText fm file text.toUTF8
         | throw (IO.userError "expected an ordinary Core program")
@@ -714,7 +714,7 @@ by the file reader, including both ends of a declaration. -/
   IO.FS.withTempDir fun dir => do
     let file := dir / "extended-core.st"
     let text := "program Core;\nfunction live(h : Heap, o : Ref) : bool { Heap.allocated(h,o) }\n\
-      procedure P(h : Heap, o : Ref) { assert live(h,o); };"
+      procedure P(h : Heap, o : Ref) { check live(h,o); };"
     IO.FS.writeFile file text
     let stock ← StrataDDM.mkDialectFileMap #[Strata.Core]
     let (expected, _) ← Strata.Cli.readStrataProgram stock file.toString
@@ -786,20 +786,20 @@ private def readBack (name text : String) : IO Unit :=
 #guard_msgs (whitespace := lax) in
 #eval readBack "forgot.core.st"
   "program Core;\n\nfunction f(r : Ref) : int;\nprocedure P(x : int, out y : int)\n{\n\
-  \x20 y := x;\n  assert [same]: y == x;\n};\n"
+  \x20 y := x;\n  check [same]: y == x;\n};\n"
 
 /-- info: forgot2.core.st: accepted, 2 client declaration(s) -/
 #guard_msgs (whitespace := lax) in
 #eval readBack "forgot2.core.st"
   "program Core;\n\nfunction g(t : Tag, k : FieldId) : bool;\n\
   procedure P2(x : int, out y : int)\n{\n\
-  \x20 y := x;\n  assert [same2]: y == x;\n};\n"
+  \x20 y := x;\n  check [same2]: y == x;\n};\n"
 
 /-- info: own.core.st: accepted, 2 client declaration(s) -/
 #guard_msgs (whitespace := lax) in
 #eval readBack "own.core.st"
   "program Core;\n\nconst Acc.f : Field int;\nprocedure Own(o : Ref, inout h : Heap)\n{\n\
-  \x20 h := Heap.write(h, o, Acc.f, 1);\n  assert [own]: Heap.read(h, o, Acc.f) == 1;\n};\n"
+  \x20 h := Heap.write(h, o, Acc.f, 1);\n  check [own]: Heap.read(h, o, Acc.f) == 1;\n};\n"
 
 /-! ## Colliding spellings stay loud without the flag
 
@@ -814,7 +814,7 @@ program's own declarations. -/
     let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
     for (name, text) in [
         ("arity.core.st", "program Core;\ntype Heap;\nfunction |Heap.read|(h : Heap) : int;\n\
-          procedure P(h : Heap) { assert [t]: Heap.read(h) == 0; };\n"),
+          procedure P(h : Heap) { check [t]: Heap.read(h) == 0; };\n"),
         ("binder.core.st", "program Core;\nprocedure P() { var Ref.null : int := 0; };\n")] do
       let file := dir / name
       IO.FS.writeFile file text
@@ -828,9 +828,9 @@ program's own declarations. -/
     let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
     for (name, text) in [
         ("nullint.core.st", "program Core;\nconst |Ref.null| : int;\n\
-          procedure P() { assert [t]: Ref.null == 0; };\n"),
+          procedure P() { check [t]: Ref.null == 0; };\n"),
         ("tagint.core.st", "program Core;\nfunction |Ref.tag|(x : int) : int;\n\
-          procedure P(x : int) { assert [t]: Ref.tag(x) == x; };\n")] do
+          procedure P(x : int) { check [t]: Ref.tag(x) == x; };\n")] do
       let file := dir / name
       IO.FS.writeFile file text
       let (pgm, ctx) ← Strata.Cli.readStrataProgram fm file.toString
@@ -844,7 +844,7 @@ program's own declarations. -/
     let file := dir / "capture.core.st"
     let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
     IO.FS.writeFile file
-      "program Core;\nprocedure P() { var |Ref.null| : int := 0; assert [t]: Ref.null == 0; };\n"
+      "program Core;\nprocedure P() { var |Ref.null| : int := 0; check [t]: Ref.null == 0; };\n"
     match ← (Strata.Cli.readStrataProgram fm file.toString).toBaseIO with
     | .error _ => pure () -- refusing the quoted binder outright is loud too
     | .ok (pgm, ctx) =>
@@ -859,9 +859,9 @@ program's own declarations. -/
     let fm ← StrataDDM.DialectFileMap.new Strata.Cli.baseDialects
     for (name, text) in [
         ("nullbinder.core.st",
-          "program Core;\nprocedure P() { var Null : int := 0; assert [t]: Null == 0; };\n"),
+          "program Core;\nprocedure P() { var Null : int := 0; check [t]: Null == 0; };\n"),
         ("nullctor.core.st", "program Core;\ndatatype Json () { Null(), Num(n : int) };\n\
-          procedure P() { assert [t]: Json..isNull(Null()); };\n")] do
+          procedure P() { check [t]: Json..isNull(Null()); };\n")] do
       let file := dir / name
       IO.FS.writeFile file text
       let (pgm, ctx) ← Strata.Cli.readStrataProgram fm file.toString
@@ -877,8 +877,8 @@ program's own declarations. -/
   let body := "datatype Choice () { Red(), Blue() };\n\
     function known(o : Ref) : bool { o != Ref.null }\n\
     procedure P(inout h : Heap, t : Tag, out r : Ref) {\n\
-    call Heap.new(inout h, t, out r); assert [a]: known(r) && Heap.allocated(h, r);\n\
-    assert [choice]: Choice..isRed(Red()); };"
+    call Heap.new(inout h, t, out r); check [a]: known(r) && Heap.allocated(h, r);\n\
+    check [choice]: Choice..isRed(Red()); };"
   let expected ← textClient "explicit" body
   IO.FS.withTempDir fun dir => do
     let file := dir / "public.core.st"
@@ -945,10 +945,10 @@ The parser locates the program header even when a preceding comment contains its
 `program X;` or a line comment follows the header, for heap and ordinary clients. -/
 private def ownBody : String :=
   "const Acc.f : Field int;\nprocedure Own(o : Ref, inout h : Heap)\n{\n\
-  \x20 h := Heap.write(h, o, Acc.f, 1);\n  assert [own]: Heap.read(h, o, Acc.f) == 1;\n};\n"
+  \x20 h := Heap.write(h, o, Acc.f, 1);\n  check [own]: Heap.read(h, o, Acc.f) == 1;\n};\n"
 
 private def plainBody : String :=
-  "procedure P(x : int, out y : int)\n{\n  y := x;\n  assert [same]: y == x;\n};\n"
+  "procedure P(x : int, out y : int)\n{\n  y := x;\n  check [same]: y == x;\n};\n"
 
 /-- info: blockcomment.core.st: accepted, 2 client declaration(s) -/
 #guard_msgs (whitespace := lax) in
@@ -987,7 +987,7 @@ lines, and a declaration starting on the header's line, for heap and ordinary cl
 #guard_msgs (whitespace := lax) in
 #eval readBack "hdrSameLineDecl.core.st"
   ("program Core; const Acc.f : Field int;\nprocedure Own(o : Ref, inout h : Heap)\n{\n\
-   \x20 h := Heap.write(h, o, Acc.f, 1);\n  assert [own]: Heap.read(h, o, Acc.f) == 1;\n};\n")
+   \x20 h := Heap.write(h, o, Acc.f, 1);\n  check [own]: Heap.read(h, o, Acc.f) == 1;\n};\n")
 
 /-- info: hdrOpenBlockNonHeap.core.st: accepted, 1 client declaration(s) -/
 #guard_msgs (whitespace := lax) in
@@ -1033,7 +1033,7 @@ Procedure 'Own': variable 'z' is modified but is not an output parameter or a lo
    "const Acc.f : Field int;\nprocedure Own(o : Ref, inout h : Heap)\n{\n\
    \x20 z := int.add(1, 2);\n\
    \x20 h := Heap.write(h, o, Acc.f, 1);\n\
-   \x20 assert [own]: Heap.read(h, o, Acc.f) == 1;\n};\n")
+   \x20 check [own]: Heap.read(h, o, Acc.f) == 1;\n};\n")
 
 /--
 info: oldcompound.core.st: Core DDM translation errors: |
@@ -1061,7 +1061,7 @@ Procedure 'Own': variable 'z' is modified but is not an output parameter or a lo
    "const Acc.f : Field int;\nprocedure Own(o : Ref, inout h : Heap)\n{\n\
    \x20 z := int.add(1, 2);\n\
    \x20 h := Heap.write(h, o, Acc.f, 1);\n\
-   \x20 assert [own]: Heap.read(h, o, Acc.f) == 1;\n};\n")
+   \x20 check [own]: Heap.read(h, o, Acc.f) == 1;\n};\n")
 
 /-! ## Reporting results on the concrete source
 
@@ -1096,7 +1096,7 @@ program Core;
 procedure Q(x : int, out y : int)
 {
   y := x;
-  assert [same]: y == x;
+  check [same]: y == x;
 };
 #end
 
@@ -1131,10 +1131,10 @@ marked sarif messages: 0 of 1
     axiom [g_inj]: forall r1 : Ref, r2 : Ref :: live[r1] && live[r2] && g(r1) == g(r2) ==> r1 == r2;
     procedure probe(inout h : Heap, p : Ref, q : Ref) {
       assume live[p] && live[q];
-      assume g(p) == g(q); assert [injective]: p == q;
+      assume g(p) == g(q); check [injective]: p == q;
     };"
   let copy ← textClient "heapCopy" "procedure probe(inout h : Heap) {
-    var h0 : Heap := h; assert [same]: h == h0;
+    var h0 : Heap := h; check [same]: h == h0;
   };"
   for layout in StrataTest.CounterFixtures.layouts do
     let split := layout.isSome
@@ -1168,10 +1168,10 @@ marked sarif messages: 0 of 1
   -- elaboration never sees it: the refusal below is the split's own gate at
   -- direct phase entry, not an admission error.
   let base ← textClient "direct-layout-gate.core.st"
-    "procedure fine(inout h : Heap) { assert [t]: true; };"
+    "procedure fine(inout h : Heap) { check [t]: true; };"
   let elaborated ← IO.ofExcept ((Concrete.elaborate base).mapError (·.message))
   let extra ← textClient "direct-layout-gate-extra.core.st"
-    "procedure compare(inout h : Heap) { assert [identity]: h == h; };"
+    "procedure compare(inout h : Heap) { check [identity]: h == h; };"
   let some proc := extra.decls.find? (·.name.name == "compare")
     | throw (IO.userError "missing the injected procedure")
   let withBad := { elaborated with decls := elaborated.decls ++ [proc] }
@@ -1197,8 +1197,8 @@ marked sarif messages: 0 of 1
      axiom [neverAllocSentinel] (h : Heap, r : Ref) { Heap.allocated(h,r) }:\n\
        Dead(h,r) == (r != sentinel || !Heap.allocated(h,r));\n\
      procedure Probe(inout h : Heap) spec { requires [ghost]: sentinel != Ref.null; } {\n\
-       assert [bodyAndAxiom]: Dead(h,sentinel) && n == 6;\n\
-       assert [ghostIsNull]: sentinel == Ref.null;\n\
+       check [bodyAndAxiom]: Dead(h,sentinel) && n == 6;\n\
+       check [ghostIsNull]: sentinel == Ref.null;\n\
      };"
   let attach (ax : Expr) : Program := { p with decls := p.decls.map fun d => match d with
     | .func f md => if f.name.name == "Dead" then .func { f with axioms := [ax] } md else d
@@ -1241,8 +1241,8 @@ marked sarif messages: 0 of 1
     "const flag : bool;\n\
      function always(h : Heap) : bool { true }\n\
      axiom [liftFlag] (h : Heap): always(h) == flag;\n\
-     procedure check(inout h : Heap) { assert [withHeap]: flag; };\n\
-     procedure scalar() { assert [withoutHeap]: flag; };"
+     procedure |check|(inout h : Heap) { check [withHeap]: flag; };\n\
+     procedure scalar() { check [withoutHeap]: flag; };"
   for layout in StrataTest.CounterFixtures.layouts do
     let site := StrataTest.CounterFixtures.layoutName layout
     let results ← StrataTest.CounterFixtures.verifyLayout p layout opts

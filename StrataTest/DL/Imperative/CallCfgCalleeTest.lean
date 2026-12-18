@@ -84,7 +84,7 @@ private def calleeCFG : DetCFG Expression Command :=
     blocks := [("entry",
       { cmds := [.cmd (.init tId HasBool.boolTy .nondet .empty),
                  .cmd (.set yId .nondet .empty),
-                 .cmd (.assert "body" HasBool.tt .empty)]
+                 .cmd (.check "body" HasBool.tt .empty)]
         transfer := .finish .empty })] }
 
 /-- The callee: output `y : bool`, no specification clauses, body `calleeCFG`. -/
@@ -101,10 +101,10 @@ private def calleeEnv : String → Option Procedure :=
 /-- The call command `call callee(out x)`. -/
 private def callCmd : Command := .call "callee" none [.outArg xId] .empty
 
-/-- The `body` assertion event, captured at the store `σ2` and factory `fac`. -/
+/-- The `body` check event, captured at the store `σ2` and factory `fac`. -/
 private def bodyEvent (fac : Expression.Factory) : Event Expression :=
-  .assert { factory := fac, store := (σ2 fac), label := "body", expr := HasBool.tt,
-            metadata := .empty }
+  .check { factory := fac, store := (σ2 fac), label := "body", expr := HasBool.tt,
+           metadata := .empty }
 
 /-- The callee body runs from `frame` to `finish` at `σ2`, emitting `bodyEvent`. -/
 private theorem calleeCFG_run (fac : Expression.Factory) :
@@ -121,7 +121,7 @@ private theorem calleeCFG_run (fac : Expression.Factory) :
     (updateState_bind (v := (ttV fac)) hy)
     ⟨(ffV fac), HasBool.boolTy, hy, (HasBool.boolIsValOfTy fac).2,
       (HasBool.boolIsValOfTy fac).1⟩ hwf))) <|
-  .step _ [bodyEvent fac] _ _ _ (.step_cmd (.cmd_sem .eval_assert)) <|
+  .step _ [bodyEvent fac] _ _ _ (.step_cmd (.cmd_sem .eval_check)) <|
   .step _ [] _ [] _ .finish (.refl _)
 
 /-- `callCmd` takes `σ0` to `x ↦ true`, emitting the callee's `bodyEvent`. -/
@@ -200,7 +200,7 @@ cfg entry {
   entry: {
     var t : bool;
     havoc y;
-    assert [body]: true;
+    check [body]: true;
     return;
   }
 };
@@ -224,6 +224,7 @@ private def eraseCmdMd (c : Command) : Command :=
   | .cmd (.init x ty e _) => .cmd (.init x ty e .empty)
   | .cmd (.set x e _) => .cmd (.set x e .empty)
   | .cmd (.assert l b _) => .cmd (.assert l b .empty)
+  | .cmd (.check l b _) => .cmd (.check l b .empty)
   | .cmd (.assume l b _) => .cmd (.assume l b .empty)
   | .cmd (.cover l b _) => .cmd (.cover l b .empty)
   | .call f tyArgs args _ => .call f tyArgs args .empty

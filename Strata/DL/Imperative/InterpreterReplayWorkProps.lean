@@ -361,6 +361,7 @@ theorem PathFeasibleBW_eq_failingAssumeW {fuel : Nat} :
       · exact PathFeasibleBW_eq_failingAssumeW evs _
       · rfl
   | .assert _ :: evs, w => PathFeasibleBW_eq_failingAssumeW evs w
+  | .check _ :: evs, w => PathFeasibleBW_eq_failingAssumeW evs w
   | .cover _ :: evs, w => PathFeasibleBW_eq_failingAssumeW evs w
 
 omit [DecidableEq P.Expr] [DecidableEq P.Ident] in

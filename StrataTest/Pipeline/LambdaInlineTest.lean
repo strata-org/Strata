@@ -30,7 +30,7 @@ procedure R (a : int, b : int)
 {
   assume int.ge(a, 0);
   assume int.ge(b, 0);
-  assert [r]: int.ge(g(int.add(a, b)), 2);
+  check [r]: int.ge(g(int.add(a, b)), 2);
 };
 #end
 
@@ -59,7 +59,7 @@ inline function rep (s : string, n : int) : bool {
 }
 procedure Q (a : string, b : string)
 {
-  assert [q]: rep(str.concat(a, b), 2);
+  check [q]: rep(str.concat(a, b), 2);
 };
 #end
 

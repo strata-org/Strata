@@ -379,7 +379,7 @@ private theorem EvalCmdE.frame {F : Expression.Factory} {σs σs' : SemanticStor
   | eval_set_nondet hu _ _ =>
     obtain ⟨-, -, hfr⟩ := hu
     exact hfr x fun h => hx (by simp [cmdWrites, Cmd.modifiedVars, h])
-  | eval_assert | eval_assume | eval_cover => rfl
+  | eval_assert | eval_check | eval_assume | eval_cover => rfl
 
 /-- A command writes its variables in the store it produces. -/
 theorem EvalCmdE.written {F : Expression.Factory} {σs σs' : SemanticStore Expression}
@@ -407,7 +407,7 @@ theorem EvalCmdE.written {F : Expression.Factory} {σs σs' : SemanticStore Expr
     simp only [cmdWrites, Cmd.definedVars, Cmd.modifiedVars, List.nil_append,
       Expression.locVars_eq, List.mem_singleton] at hx
     rw [hx, hs]; rfl
-  | eval_assert | eval_assume | eval_cover => simp [cmdWrites, Cmd.definedVars,
+  | eval_assert | eval_check | eval_assume | eval_cover => simp [cmdWrites, Cmd.definedVars,
       Cmd.modifiedVars] at hx
 
 /-- The point `q` follows `p` on a run: every variable's incarnation does not decrease, and a
@@ -468,7 +468,8 @@ theorem processCmd_writes (nm : Naming) (tys : TyMap Expression) (inline : Expre
     refine ⟨by simp [processCmd, h1, cmdWrites, Cmd.definedVars, Cmd.modifiedVars], fun y => ?_⟩
     simp only [processCmd, h2, hset]
     simp [cmdWrites, Cmd.definedVars, Cmd.modifiedVars]
-  | assert | assume | cover => simp [processCmd, cmdWrites, Cmd.definedVars, Cmd.modifiedVars]
+  | assert | check | assume | cover =>
+    simp [processCmd, cmdWrites, Cmd.definedVars, Cmd.modifiedVars]
 
 /-- One command is one step of `PtLe`, from a map well formed below the counter. -/
 private theorem processCmd_ptLe {F : Expression.Factory} (nm : Naming) (tys : TyMap Expression)
@@ -881,7 +882,7 @@ theorem processCmd_defs (nm : Naming) (tys : TyMap Expression) (inline : Express
         exact ⟨x, by simp [cmdWrites, Cmd.modifiedVars], rfl, .inr ⟨x, e, md, rfl, hi⟩⟩
       · simp at hd
     | nondet => simp [processCmd, processWrite] at hd
-  | assert | assume | cover => simp [processCmd] at hd
+  | assert | check | assume | cover => simp [processCmd] at hd
 
 /-- **The definitions of a block are fresh**: every definition the fold of `pcStep` adds from
     the counter `c` names an incarnation numbered from `c` up to the final counter. -/

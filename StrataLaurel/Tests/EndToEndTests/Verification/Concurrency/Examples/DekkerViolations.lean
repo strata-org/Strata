@@ -70,7 +70,7 @@ coroutine dekkerReliesBad(s: Shared, me: int)
   modifies *
 {
   yield;
-  assert (me == 0) ==> !s#flag1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (me == 0) ==> !s#flag1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

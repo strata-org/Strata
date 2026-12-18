@@ -198,7 +198,7 @@ def body₂ : List Statement :=
       (.det (.app default (.op default ⟨"inc", ()⟩ (some (.arrow .int .int)))
         (.read default ⟨"m", ()⟩ (some .int))))
       .empty,
-   Statement.assert "lt"
+   Statement.check "lt"
       (.app default
         (.app default (.op default ⟨"Int.Lt", ()⟩ (some (.arrow .int (.arrow .int .bool))))
         (.read default ⟨"m", ()⟩ (some .int)))
@@ -272,7 +272,7 @@ def proc₂ : Procedure := default
 
 -- `body₂` is rewritten: the call `inc(m)` is expanded to its body.
 /--
-info: [var a : int := int.add(m, 1);, assert [lt]: int.lt(m, a);]
+info: [var a : int := int.add(m, 1);, check [lt]: int.lt(m, a);]
 -/
 #guard_msgs in
 #eval (sweptBody (Ctx.ofFactory F₂ []) proc₂ body₂).map Std.format
@@ -281,7 +281,7 @@ info: [var a : int := int.add(m, 1);, assert [lt]: int.lt(m, a);]
 -- is the same. This is checked by running the compiled code, not proved: the kernel cannot
 -- run Simplify's folding on the body.
 /--
-info: [var a : int := int.add(m, 1);, assert [lt]: int.lt(m, a);]
+info: [var a : int := int.add(m, 1);, check [lt]: int.lt(m, a);]
 -/
 #guard_msgs in
 #eval (checkedBody (Ctx.ofFactory F₂ []) proc₂ body₂).map Std.format
@@ -320,7 +320,7 @@ def body₃ : List Statement :=
 
 -- The call is expanded and the local `n` is left alone.
 /--
-info: [var n : bool;, var a : int := int.add(m, 1);, assert [lt]: int.lt(m, a);]
+info: [var n : bool;, var a : int := int.add(m, 1);, check [lt]: int.lt(m, a);]
 -/
 #guard_msgs in
 #eval (checkedBody (Ctx.ofFactory F₂ []) proc₂ body₃).map Std.format

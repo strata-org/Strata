@@ -181,6 +181,11 @@ inductive ImperativeCmdRun (C : LContext CoreLParams) (Env : TEnv Unit) :
       (hinfer : CmdType.inferType C Env (.assert l e md) e = .ok (e', ety, Env1))
       (hbool : CmdType.isBoolType ety = true) :
       ImperativeCmdRun C Env (.assert l e md) (.assert l e' md) Env1
+  | check {l : String} {e e' : Expression.Expr} {ety : LTy} {md : MetaData Expression}
+      {Env1 : TEnv Unit}
+      (hinfer : CmdType.inferType C Env (.check l e md) e = .ok (e', ety, Env1))
+      (hbool : CmdType.isBoolType ety = true) :
+      ImperativeCmdRun C Env (.check l e md) (.check l e' md) Env1
   | assume {l : String} {e e' : Expression.Expr} {ety : LTy} {md : MetaData Expression}
       {Env1 : TEnv Unit}
       (hinfer : CmdType.inferType C Env (.assume l e md) e = .ok (e', ety, Env1))
@@ -290,6 +295,7 @@ private theorem imperativeCmd_ok_inv {C : LContext CoreLParams} {Env Env' : TEnv
     simp only [Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
   · exact .assert hinfer hbool
+  · exact .check hinfer hbool
   · exact .assume hinfer hbool
   · exact .cover hinfer hbool
 
@@ -530,7 +536,7 @@ theorem CmdRun.rel {C : LContext CoreLParams} {Env Env' : TEnv Unit} {P : Progra
       exact hupdate ⟨_, _, _, _, rfl⟩
     | setDet hlookup hinf hunif => exact htrans (hinfer hinf) (hunifyTypes hunif)
     | setNondet => exact hgen (SourceExpr.GenOnly.refl Env)
-    | assert hinf | assume hinf | cover hinf => exact hinfer hinf
+    | assert hinf | check hinf | assume hinf | cover hinf => exact hinfer hinf
   | call hproc hlhsSome hwf hlhs hsig hres hunif =>
     have hg1 := Identifier.instantiateAndSubsts_genOnly _ C Env _ _ hlhs
     have hg2 := LMonoTySignature.instantiate_genOnly C _ _ _ _ _ hsig

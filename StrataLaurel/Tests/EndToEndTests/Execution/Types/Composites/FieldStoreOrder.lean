@@ -57,7 +57,7 @@ procedure storeTakesTheReceiverBeforeTheValueReplacesIt()
   b0#b := true;
   c#b := true;
   a#r#b := { a#r := c; false };
-  assert !b0#b && c#b
+  check !b0#b && c#b
 };
 procedure storeAsValueTakesTheReceiverFirst()
   entry
@@ -68,7 +68,7 @@ procedure storeAsValueTakesTheReceiverFirst()
   var y: Box := new Box;
   y#g := 0;
   var v: int := x#g := { x := y; 5 };
-  assert v == 5 && y#g == 0
+  check v == 5 && y#g == 0
 };
 procedure storeTakesTheReceiverBeforeAnEarlierTargetReassignsIt()
   entry
@@ -81,7 +81,7 @@ procedure storeTakesTheReceiverBeforeAnEarlierTargetReassignsIt()
   a#g := 0;
   y#g := 0;
   assign x, x#g := boxAndFive(y);
-  assert a#g == 5 && y#g == 0
+  check a#g == 5 && y#g == 0
 };
 procedure updateTakesTheReceiverBeforeTheValueReplacesIt()
   entry
@@ -95,7 +95,7 @@ procedure updateTakesTheReceiverBeforeTheValueReplacesIt()
   c#g := 20;
   a#r := b0;
   a#r#g += setR(a, c);
-  assert b0#g == 11 && c#g == 20
+  check b0#g == 11 && c#g == 20
 };
 #end
 
@@ -124,6 +124,6 @@ procedure storeTakesTheGlobalBeforeACallReplacesIt()
   a#g := 0;
   c#g := 0;
   gb#g := { setGb(c); 5 };
-  assert a#g == 5 && c#g == 0
+  check a#g == 5 && c#g == 0
 };
 #end

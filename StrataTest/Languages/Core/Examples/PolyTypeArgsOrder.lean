@@ -33,8 +33,8 @@ function h<a, b>(x : b, y : a) : a {
 function k<a, b>(x : b, y : a) : a;
 procedure P()
 {
-  assert [h_body]: (h(1, true) == true);
-  assert [k_decl]: (k(1, true) == true);
+  check [h_body]: (h(1, true) == true);
+  check [k_decl]: (k(1, true) == true);
 };
 #end
 
@@ -47,8 +47,8 @@ function h<a, b>(x : a, y : b) : b {
 function k<a, b>(x : a, y : b) : b;
 procedure P()
 {
-  assert [h_body]: (h(1, true) == true);
-  assert [k_decl]: (k(1, true) == true);
+  check [h_body]: (h(1, true) == true);
+  check [k_decl]: (k(1, true) == true);
 };
 #end
 

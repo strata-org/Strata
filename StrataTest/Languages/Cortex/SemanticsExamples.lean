@@ -473,7 +473,7 @@ example {Γ s x arr idx ety md a i t w σ'}
       some (HasBool.ffVal (P := Core.Expression) s.env.factory)) :
     ∃ e, EvalIRCmd Γ s (.readElem x arr idx ety md)
       ⟨{ s.env with store := σ' }, s.heap, s.exn, s.times⟩
-        [.assert e] ∧
+        [.check e] ∧
       e.label = "index-out-of-range" ∧
       Core.Expression.eval e.factory e.store e.expr =
         some (HasBool.ffVal (P := Core.Expression) s.env.factory) :=

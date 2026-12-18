@@ -23,7 +23,7 @@ spec {
   free ensures [g_lt_10]: int.lt(g, 10);
 }
 {
-  assert [g_gt_10_internal]: int.gt(g, 10);
+  check [g_gt_10_internal]: int.gt(g, 10);
   g := int.add(g, 1);
 };
 
@@ -31,7 +31,7 @@ procedure ProcCaller (inout g : int, out x : int) {
   call Proc(inout g);
   // Not proved: the call assumes `g_eq_15` at entry, but `g` is modified, and only the free
   // postcondition `g_lt_10` constrains it after the call.
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 

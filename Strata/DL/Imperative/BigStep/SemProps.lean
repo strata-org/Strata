@@ -266,15 +266,16 @@ theorem evalInterp_holds_iff {w : (evalInterp (P := P)).World} {a : EventArg P} 
     evalInterp.holds w a ↔ EvalsTo a.factory a.store a.expr (HasBool.ttVal a.factory) := .rfl
 
 omit [HasFvar P] in
-/-- An assertion (a cover) in the store `σS` with the label and metadata of a failing
-    occurrence of the target `t` with the condition `e` in the store `σL`, and a condition `e'`
-    evaluating to the values of `e`, is a failing occurrence of `t` with the condition `e'`. -/
+/-- An assertion (a check-only assertion, a cover) in the store `σS` with the label and
+    metadata of a failing occurrence of the target `t` with the condition `e` in the store `σL`,
+    and a condition `e'` evaluating to the values of `e`, is a failing occurrence of `t` with the
+    condition `e'`. -/
 theorem failsAt_transfer {σS σL : SemanticStore P} {l : String} {md : MetaData P}
-    {E : EventArg P → Event P} (hE : E = .assert ∨ E = .cover)
+    {E : EventArg P → Event P} (hE : E = .assert ∨ E = .check ∨ E = .cover)
     {t : AssertId P} {e e' : P.Expr} (h : ∀ v, EvalsTo F σS e' v ↔ EvalsTo F σL e v)
     (hf : FailsAt t e (E { factory := F, store := σL, label := l, expr := e, metadata := md })) :
     FailsAt t e' (E { factory := F, store := σS, label := l, expr := e', metadata := md }) := by
-  rcases hE with rfl | rfl <;> exact ⟨hf.1, hf.2.1, rfl, (h _).2 hf.2.2.2⟩
+  rcases hE with rfl | rfl | rfl <;> exact ⟨hf.1, hf.2.1, rfl, (h _).2 hf.2.2.2⟩
 
 end Claims
 
@@ -544,7 +545,7 @@ private theorem evalE_runStore {c : CmdExt P} {σ σ' : SemanticStore P} {evs : 
   | cmd c =>
     change EvalCmdE P F σ c σ' evs at h
     cases h with
-    | eval_assert | eval_assume | eval_cover => exact .refl _ _ _
+    | eval_assert | eval_check | eval_assume | eval_cover => exact .refl _ _ _
     | eval_init _ hinit hty _ | eval_init_unconstrained hinit hty _ =>
       obtain ⟨h0, h1, hfr⟩ := hinit
       exact (init_runStore h0 h1 hfr hty).mono (by simp)
@@ -847,14 +848,16 @@ theorem assume {a a' : P.Expr}
       (.assume { factory := F, store := σS, label := l, expr := a', metadata := md }) :=
   ⟨rfl, rfl, fun _ => h⟩
 
-/-- An assertion (a cover) in the store `σS` whose condition evaluates to the values of the
-    one's in the store `σL` is its counterpart under evaluation to `true`. -/
-theorem check {E : EventArg P → Event P} (hE : E = .assert ∨ E = .cover) {e e' : P.Expr}
+/-- An assertion (a check-only assertion, a cover) in the store `σS` whose condition evaluates
+    to the values of the one's in the store `σL` is its counterpart under evaluation to
+    `true`. -/
+theorem check {E : EventArg P → Event P} (hE : E = .assert ∨ E = .check ∨ E = .cover)
+    {e e' : P.Expr}
     (h : ∀ v, EvalsTo F σS e' v ↔ EvalsTo F σL e v) :
     Event.WeakensAssume BigStep.evalInterp
       (E { factory := F, store := σL, label := l, expr := e, metadata := md })
       (E { factory := F, store := σS, label := l, expr := e', metadata := md }) := by
-  rcases hE with rfl | rfl <;> exact ⟨rfl, rfl, fun _ => (h _).symm⟩
+  rcases hE with rfl | rfl | rfl <;> exact ⟨rfl, rfl, fun _ => (h _).symm⟩
 
 end Event.WeakensAssume
 

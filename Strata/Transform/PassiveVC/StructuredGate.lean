@@ -383,6 +383,7 @@ private theorem StmtRelI.getOps {F : String → Prop} {R R' : Renames} {st st' :
   | set => exact renames_expr_ops _ _
   | havoc => exact fun _ h => h
   | assert => exact renames_expr_ops _ _
+  | check => exact renames_expr_ops _ _
   | assume => exact renames_expr_ops _ _
   | cover => exact renames_expr_ops _ _
   | exit => exact fun _ h => h
@@ -605,6 +606,11 @@ private theorem processCmd_ops (nm : Naming) (tys : TyMap Expression)
     simp only [processCmd, List.mem_singleton] at hc'
     subst hc'
     exact OpsE.rename hc nm tys m
+  | check l e md =>
+    refine ⟨fun c' hc' => ?_, by simp [processCmd]⟩
+    simp only [processCmd, List.mem_singleton] at hc'
+    subst hc'
+    exact OpsE.rename hc nm tys m
   | assume l e md =>
     refine ⟨fun c' hc' => ?_, by simp [processCmd]⟩
     simp only [processCmd, List.mem_singleton] at hc'
@@ -802,6 +808,7 @@ theorem passifyWith_ops {p : PCFG Expression} {inline : Expression.Ty → Bool}
     have h0 := hI.1 _ c0 hc0
     cases c0 with
     | assert l e md => exact (show OpsE D e from h0).substInlined hsm
+    | check l e md => exact (show OpsE D e from h0).substInlined hsm
     | assume l e md => exact (show OpsE D e from h0).substInlined hsm
     | cover l e md => exact (show OpsE D e from h0).substInlined hsm
     | init => exact h0
@@ -893,7 +900,7 @@ private theorem opsE_wpToTarget (idx : Nat) :
       fun c' hc' => h c' (List.mem_cons_of_mem _ hc')
     cases c with
     | assume l e md => exact OpsE.imp hC (h _ List.mem_cons_self) (ih cur)
-    | assert l e md =>
+    | assert l e md | check l e md =>
       simp only [wpToTarget]
       split
       · exact h _ List.mem_cons_self
@@ -1038,7 +1045,7 @@ private theorem wpCmdStep_ops (hC : ConnOps D) (pq : Passified Expression) (nami
   | c :: cs, st, h => by
     refine wpCmdStep_ops hC pq naming tgt hc cs _ ?_
     cases c with
-    | assert l ψ md =>
+    | assert l ψ md | check l ψ md =>
       obtain ⟨k1, k2⟩ := wpAncStep_ops hC pq naming tgt st.2.2.2 hc
         (List.filter (ancestorsOf pq.preds tgt).contains pq.order.reverse) (st.1, ∅, #[])
         ⟨by simp, fun _ _ h => by simp at h⟩
@@ -1111,8 +1118,9 @@ theorem defObligations_ops (hC : ConnOps D) {method : VcMethod} {p : PCFG Expres
   · obtain ⟨⟨key, ls, hk⟩ | ⟨-, hp'⟩, -⟩ := hobs o ho
     · exact (s4 key _ hk).2
     · exact hp' ▸ opsE_ff
-  · obtain ⟨-, ⟨-, hg' | ⟨l, qb, hq', lb, md, hm | hm⟩⟩ | ⟨key, hk⟩⟩ := hobs o ho
+  · obtain ⟨-, ⟨-, hg' | ⟨l, qb, hq', lb, md, hm | hm | hm⟩⟩ | ⟨key, hk⟩⟩ := hobs o ho
     · exact hg' ▸ opsE_tt
+    · exact hq l qb hq' _ hm
     · exact hq l qb hq' _ hm
     · exact hq l qb hq' _ hm
     · exact (hg key _ _ hk).1

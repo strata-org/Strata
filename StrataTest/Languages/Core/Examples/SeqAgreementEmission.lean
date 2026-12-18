@@ -79,7 +79,7 @@ axiom [e0]: Sequence.select!(s, 0) == 1;
 
 procedure P()
 {
-  assert [a]: int.gt(Sequence.select!(s, 0), 0);
+  check [a]: int.gt(Sequence.select!(s, 0), 0);
 };
 #end
 
@@ -99,7 +99,7 @@ axiom [e0]: Sequence.select!(s, 0) == 1;
 
 procedure P()
 {
-  assert [a]: int.gt(Sequence.select(s, 0), 0);
+  check [a]: int.gt(Sequence.select(s, 0), 0);
 };
 #end
 
@@ -121,7 +121,7 @@ axiom [len]: Sequence.length(s) == 3;
 
 procedure P()
 {
-  assert [a]: Sequence.select(Sequence.take(Sequence.update(s, 0, 5), 2), 0) == 5;
+  check [a]: Sequence.select(Sequence.take(Sequence.update(s, 0, 5), 2), 0) == 5;
 };
 #end
 

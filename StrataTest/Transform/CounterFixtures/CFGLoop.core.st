@@ -78,7 +78,7 @@ spec {
 cfg entry {
   entry: {
     h := Heap.write(h, o, Counter.count, 1);
-    assert [initZero]: Heap.read(h, o, Counter.count) == 0;
+    check [initZero]: Heap.read(h, o, Counter.count) == 0;
     var i : int := 0;
     goto head;
   }
@@ -129,5 +129,5 @@ cfg entry {
     h := Heap.write(h, r, Counter.count, 0);
     goto done;
   }
-  done: { assert [countZero]: Heap.read(h, r, Counter.count) == 0; return; }
+  done: { check [countZero]: Heap.read(h, r, Counter.count) == 0; return; }
 };

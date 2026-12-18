@@ -162,13 +162,17 @@ theorem triple_wrap_of_overapprox {π π' : String → Option Procedure} {params
   refine ⟨fun cfg trace hrun => ?_, fun ρ' trace hrun hr => ?_⟩
   · rw [Trace.AssertionsValid_iff_occurrences]
     intro t₀ c post htr w hw
-    subst htr
+    obtain ⟨ev, hev, rfl⟩ : ∃ ev, (ev = .assert c ∨ ev = .check c) ∧ trace = t₀ ++ ev :: post := by
+      rcases htr with h | h
+      · exact ⟨_, Or.inl rfl, h⟩
+      · exact ⟨_, Or.inr rfl, h⟩
     obtain ⟨_, hs⟩ := singleton_prefixE (Core.Logic.star_evalE hrun (callFree_wrap hnc))
     obtain ⟨_, hb⟩ := stmt_block_prefixE hs
     obtain ⟨_, hp⟩ := star_prefix hb rfl
     obtain ⟨_, t', ht', hR⟩ := hpf _ _ (Core.Logic.star_core π hp)
     obtain ⟨_, hw'⟩ := wrap_prefixE (l := "") (md := #[]) (Core.Logic.star_evalE ht' hnc')
-    exact hlast _ _ hR (hval' _ _ (Core.Logic.star_core π' hw')) t₀ c rfl w hw
+    exact hlast _ _ hR (hval' _ _ (Core.Logic.star_core π' hw')) t₀ c
+      (by rcases hev with rfl | rfl <;> simp) w hw
   · have hE := hrun.imp (Core.Logic.star_evalE · (callFree_wrap hnc))
       (Exists.imp fun _ h => Core.Logic.star_evalE h (callFree_wrap hnc))
     obtain ⟨ρi, hi, rfl⟩ := stmt_block_reaches_doneE (singletonRun_to_stmtRunE _ hE)

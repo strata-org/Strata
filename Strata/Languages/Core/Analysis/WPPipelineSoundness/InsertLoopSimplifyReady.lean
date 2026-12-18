@@ -224,7 +224,7 @@ private theorem exprsOKIn_passive {F : Lambda.Factory CoreLParams} {Γ : VarTypi
   | [], _ => ⟨trivial, rfl⟩
   | s :: l, h => by
     have ih := exprsOKIn_passive hR (l := l) fun s hs => h s (List.mem_cons_of_mem _ hs)
-    obtain ⟨lb, e, md, he, rfl | rfl⟩ := h s List.mem_cons_self
+    obtain ⟨lb, e, md, he, rfl | rfl | rfl⟩ := h s List.mem_cons_self
     all_goals exact ⟨⟨hR e he, ih.1⟩, ih.2⟩
 
 
@@ -235,7 +235,7 @@ private theorem cmd_exprsOK {F : Lambda.Factory CoreLParams} {Γ Γ' : VarTyping
     (h : Simplify.Stmt.exprsOKIn F Γ (.cmd c)) : Simplify.Stmt.exprsOKIn F Γ' (.cmd c) := by
   match c, h, hav with
   | .cmd (.init _ _ (.det e) _), h, hav | .cmd (.assert _ e _), h, hav
-  | .cmd (.assume _ e _), h, hav | .cmd (.cover _ e _), h, hav =>
+  | .cmd (.check _ e _), h, hav | .cmd (.assume _ e _), h, hav | .cmd (.cover _ e _), h, hav =>
     exact exprOK_congr (fun x hx => hΓ x (hav x (by
       simp [HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, ExprOrNondet.getVars, hx]))) h
   | .cmd (.init _ _ .nondet _), h, _ => exact h

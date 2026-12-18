@@ -107,24 +107,21 @@ include iBo in
 theorem claimK_prepend {e : P.Expr} (h1 : Trace.AssumptionsHold P evalInterp () tr1)
     (h2 : ClaimK b t e tr2) : ClaimK b t e (tr1 ++ tr2) :=
   match h2 with
-  | ⟨evs, a, htr, hf, ht, he⟩ =>
-    ⟨tr1 ++ evs, a, by simp [htr], Trace.AssumptionsHold.append h1 hf, ht, he⟩
+  | ⟨evs, ev, htr, hf, ht, hk⟩ =>
+    ⟨tr1 ++ evs, ev, by simp [htr], Trace.AssumptionsHold.append h1 hf, ht, hk⟩
 
 include iBo in
 /-- A trace claiming a failure at an event of some kind with the condition `e` claims the failure
     with the condition `e`. -/
 theorem ClaimK.claim {e : P.Expr} (h : ClaimK b t e tr) : Claim t e tr :=
-  match h with | ⟨evs, _, htr, hf, ht, _⟩ => ⟨evs, _, htr, hf, ht⟩
+  match h with | ⟨evs, ev, htr, hf, ht, _⟩ => ⟨evs, ev, htr, hf, ht⟩
 
 include iBo in
 /-- A trace claiming a failure with the condition `e` claims it at an event of some kind. -/
 theorem _root_.Imperative.BigStep.Claim.kind {e : P.Expr} (h : Claim t e tr) :
     ∃ b, ClaimK b t e tr := by
   obtain ⟨evs, ev, rfl, hf, ht⟩ := h
-  cases ev with
-  | assert a => exact ⟨false, evs, a, rfl, hf, ht, ht.2.2.1⟩
-  | cover a => exact ⟨true, evs, a, rfl, hf, ht, ht.2.2.1⟩
-  | assume => exact ht.elim
+  exact ⟨!ev.isAssertion, evs, ev, rfl, hf, ht, by simp⟩
 
 /-! ## Statement lists
 

@@ -184,6 +184,10 @@ private theorem mapCmdTys_deskolemizeTy_skolemizeCmd (nm : Option String) (σ : 
       simp only [allCmdTys] at hallowed
       simp only [skolemizeCmd, mapCmdTys, mapCmdWith,
         mapExprTys_deskolemizeTy_skolemizeBody nm hnd b hallowed]
+    | check l b md =>
+      simp only [allCmdTys] at hallowed
+      simp only [skolemizeCmd, mapCmdTys, mapCmdWith,
+        mapExprTys_deskolemizeTy_skolemizeBody nm hnd b hallowed]
     | assume l b md =>
       simp only [allCmdTys] at hallowed
       simp only [skolemizeCmd, mapCmdTys, mapCmdWith,
@@ -447,7 +451,7 @@ private theorem allCmdTys_skolemizeCmd_of_skolemizeTy (nm : Option String) (σ :
     | set x e md =>
       simp only [skolemizeCmd, mapCmdWith, allCmdTys] at hallowed ⊢
       exact allExprOrNondetTys_skolemizeBody_of_skolemizeTy nm σ Q hsk hfix e hallowed
-    | assert l b md | assume l b md | cover l b md =>
+    | assert l b md | check l b md | assume l b md | cover l b md =>
       simp only [skolemizeCmd, mapCmdWith, allCmdTys] at hallowed ⊢
       exact allExprTys_skolemizeBody_of_skolemizeTy nm σ Q hsk hfix b hallowed
   | call pname tyArgs args md =>

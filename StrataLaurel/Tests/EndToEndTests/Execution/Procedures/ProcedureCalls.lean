@@ -16,7 +16,7 @@ procedure fooReassign(): int
 {
   var x: int := 0;
   x := x + 1;
-  assert x == 1;
+  check x == 1;
   x := x + 1;
   x
 };
@@ -50,7 +50,7 @@ procedure aFunctionCaller()
   opaque
 {
   var x: int := aFunction(3);
-  assert x == 3
+  check x == 3
 };
 #end
 
@@ -85,12 +85,12 @@ procedure boolCallsOK()
   var t: bool := true;
   var f: bool := false;
 
-  assert idBool(t) == true;
-  assert myAnd(t, t) == true;
-  assert myAnd(t, f) == false;
-  assert check3(t, t, f) == true;
-  assert myNand(t, t) == false;
-  assert myNand(t, f) == true
+  check idBool(t) == true;
+  check myAnd(t, t) == true;
+  check myAnd(t, f) == false;
+  check check3(t, t, f) == true;
+  check myNand(t, t) == false;
+  check myNand(t, f) == true
 };
 #end
 
@@ -112,7 +112,7 @@ procedure main()
 {
   var y: int := 4;
   y := inc(y);
-  assert y == 5
+  check y == 5
 };
 #end
 
@@ -141,7 +141,7 @@ procedure main()
   opaque
 {
   var a: int := f(1);
-  assert a == 2
+  check a == 2
 };
 #end
 
@@ -161,7 +161,7 @@ composite Box {
 procedure unassigned() returns (r: int)
   opaque
 {
-  assert true
+  check true
 };
 
 procedure main()
@@ -170,12 +170,12 @@ procedure main()
   modifies *
 {
   var x: int := unassigned();
-  assert x + 0 == x;
+  check x + 0 == x;
   var b: Box := new Box;
   var f: int := b#v;
-  assert f == b#v;
+  check f == b#v;
   var d: int;
-  assert d == d
+  check d == d
 };
 #end
 
@@ -198,9 +198,9 @@ procedure unassignedConstrained()
   modifies *
 {
   var q: pos;
-  assert q > 0;
+  check q > 0;
   var b: PosBox := new PosBox;
-  assert b#v > 0
+  check b#v > 0
 };
 #end
 
@@ -217,9 +217,9 @@ procedure unassignedNegative()
   opaque
 {
   var i: negInt;
-  assert i < 0;
+  check i < 0;
   var r: negReal;
-  assert r < 0.0
+  check r < 0.0
 };
 #end
 
@@ -236,7 +236,7 @@ procedure unassignedComputedWitness()
   opaque
 {
   var i: two;
-  assert i > 1
+  check i > 1
 };
 #end
 
@@ -255,7 +255,7 @@ procedure main()
   opaque
 {
   var y: int := 1;
-  assert y == 1
+  check y == 1
 };
 #end
 
@@ -279,7 +279,7 @@ procedure main()
   opaque
 {
   var y: int := 1;
-  assert y == 1
+  check y == 1
 };
 #end
 
@@ -299,7 +299,7 @@ procedure main()
   opaque
 {
   var y: int := 1;
-  assert y == 1
+  check y == 1
 };
 #end
 
@@ -338,7 +338,7 @@ procedure main()
   opaque
 {
   var y: int := 1;
-  assert y == 1
+  check y == 1
 };
 #end
 
@@ -357,7 +357,7 @@ procedure main()
   opaque
 {
   var y: int := 1;
-  assert y == 1
+  check y == 1
 };
 #end
 
@@ -397,7 +397,7 @@ throw), and the verifier rejects each. -/
 #strata
 program Laurel;
 procedure positive() returns (r: int) opaque ensures r > 0;
-procedure main() entry opaque { assert positive() == 0 };
+procedure main() entry opaque { check positive() == 0 };
 #end
 
 /-- error: procedure 'bump' has no implementation, so its output 'x' is undetermined
@@ -410,7 +410,7 @@ procedure bump(x: int) returns (x: int) opaque ensures x == old(x) + 1;
 procedure main() entry opaque {
   var y: int := 7;
   y := bump(y);
-  assert y == 7
+  check y == 7
 };
 #end
 
@@ -426,7 +426,7 @@ procedure main() entry opaque modifies * {
   var b: Box := new Box;
   b#v := 1;
   clear(b);
-  assert b#v == 1
+  check b#v == 1
 };
 #end
 
@@ -441,7 +441,7 @@ procedure clobber() opaque writes g;
 procedure main() entry opaque {
   var before: int := g;
   clobber();
-  assert g == before
+  check g == before
 };
 #end
 
@@ -456,7 +456,7 @@ procedure mayThrow() throws (e: E) opaque;
 procedure main() entry opaque {
   var out: int := 0;
   try { mayThrow(); out := 1 } catch c { out := 99 };
-  assert out == 1
+  check out == 1
 };
 #end
 

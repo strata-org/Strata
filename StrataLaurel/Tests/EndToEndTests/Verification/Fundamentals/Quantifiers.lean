@@ -15,13 +15,13 @@ program Laurel;
 procedure testForall()
   opaque
 {
-    assert forall(x: int) => x + 0 == x
+    check forall(x: int) => x + 0 == x
 };
 
 procedure testExists()
   opaque
 {
-    assert exists(x: int) => x == 42
+    check exists(x: int) => x == 42
 };
 
 procedure testQuantifierInContract(n: int)
@@ -36,14 +36,14 @@ procedure Q(): int;
 procedure triggers()
   opaque
 {
-  assert forall(i: int) { P(i) } => P(i) == i + 1;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-  assert forall(i: int) => true;
+  check forall(i: int) { P(i) } => P(i) == i + 1;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(i: int) => true;
 
   assume forall(i: int) { P(i) } => P(i) == i + 1 && Q() == 0;
-  assert Q() == 0;
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
-  assert P(1) == 2
+  check Q() == 0;
+//^^^^^^^^^^^^^^ error: assertion could not be proved
+  check P(1) == 2
 };
 #end
 
@@ -80,7 +80,7 @@ program Laurel;
 procedure proofProcedureBasic()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     assume x * x >= 0;
     x * x >= 0
   }
@@ -104,8 +104,8 @@ program Laurel;
 procedure proofProcedureGoalNotAssumed()
   opaque
 {
-  assert forall(x: int) => { assume x > 10; x > 100 }
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(x: int) => { assume x > 10; x > 100 }
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -118,10 +118,10 @@ program Laurel;
 procedure proofProcedureNoAntecedentLeak()
   opaque
 {
-  assert forall(x: int) => { assume x > 10; x > 5 };
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-  assert forall(y: int) => y > 5
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(x: int) => { assume x > 10; x > 5 };
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(y: int) => y > 5
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -134,12 +134,12 @@ program Laurel;
 procedure proofProcedureSealSoundness()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     assume false;
     x * x >= 0
   };
-  assert 1 == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check 1 == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -151,8 +151,8 @@ program Laurel;
 procedure proofProcedureWithAssert()
   opaque
 {
-  assert forall(x: int) => {
-    assert x * x >= 0;
+  check forall(x: int) => {
+    check x * x >= 0;
     x * x >= 0
   }
 };
@@ -170,8 +170,8 @@ program Laurel;
 procedure proofStepNowChecked()
   opaque
 {
-  assert forall(x: int) => { assert x > 10; x * x >= 0 }
-//                           ^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(x: int) => { check x > 10; x * x >= 0 }
+//                          ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -194,7 +194,7 @@ program Laurel;
 procedure existsProofProcedure()
   opaque
 {
-  assert exists(x: int) => { assume x == 999999; x > 100 }
+  check exists(x: int) => { assume x == 999999; x > 100 }
 };
 #end
 
@@ -207,8 +207,8 @@ program Laurel;
 procedure existsProofProcedureGoalNotAssumed()
   opaque
 {
-  assert exists(x: int) => { assume x > 10; x * x < 0 }
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exists(x: int) => { assume x > 10; x * x < 0 }
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -220,8 +220,8 @@ program Laurel;
 procedure existsProofStepFails()
   opaque
 {
-  assert exists(x: int) => { assert 1 == 2; x == x }
-//                           ^^^^^^^^^^^^^ error: assertion does not hold
+  check exists(x: int) => { check 1 == 2; x == x }
+//                          ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -233,9 +233,9 @@ program Laurel;
 procedure existsProofProcedureSealSoundness()
   opaque
 {
-  assert exists(x: int) => { assume x == 5; x == 5 };
-  assert 1 == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check exists(x: int) => { assume x == 5; x == 5 };
+  check 1 == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -255,7 +255,7 @@ program Laurel;
 procedure nestedProofProcedure()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     assume forall(y: int) => { assume x + y >= x; x + y >= x };
     x * x >= 0
   }
@@ -270,9 +270,9 @@ program Laurel;
 procedure nestedProofProcedureInnerStepFails()
   opaque
 {
-  assert forall(x: int) => {
-    assert forall(y: int) => { assert y > 10; y == y };
-//                             ^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(x: int) => {
+    check forall(y: int) => { check y > 10; y == y };
+//                            ^^^^^^^^^^^^ error: assertion does not hold
     x * x >= 0
   }
 };
@@ -286,8 +286,8 @@ program Laurel;
 procedure siblingProofProcedures()
   opaque
 {
-  assert forall(x: int) => { assume x >= 0; x * x >= 0 };
-  assert forall(z: int) => { assume z >= 0; z * z >= 0 }
+  check forall(x: int) => { assume x >= 0; x * x >= 0 };
+  check forall(z: int) => { assume z >= 0; z * z >= 0 }
 };
 #end
 
@@ -311,7 +311,7 @@ program Laurel;
 procedure directNestForallForall()
   opaque
 {
-  assert forall(x: int) => forall(y: int) => { assert x * x >= 0; y * y >= 0 }
+  check forall(x: int) => forall(y: int) => { check x * x >= 0; y * y >= 0 }
 };
 #end
 
@@ -323,7 +323,7 @@ program Laurel;
 procedure directNestExistsExists()
   opaque
 {
-  assert exists(x: int) => exists(y: int) => { assume y > 0; y > -1 }
+  check exists(x: int) => exists(y: int) => { assume y > 0; y > -1 }
 };
 #end
 
@@ -335,7 +335,7 @@ program Laurel;
 procedure directNestForallExists()
   opaque
 {
-  assert forall(x: int) => exists(y: int) => { assert x * x >= 0; y * y >= 0 }
+  check forall(x: int) => exists(y: int) => { check x * x >= 0; y * y >= 0 }
 };
 #end
 
@@ -346,7 +346,7 @@ program Laurel;
 procedure directNestExistsForall()
   opaque
 {
-  assert exists(x: int) => forall(y: int) => { assume y * y >= 0; y * y >= 0 }
+  check exists(x: int) => forall(y: int) => { assume y * y >= 0; y * y >= 0 }
 };
 #end
 
@@ -359,8 +359,8 @@ program Laurel;
 procedure directNestInnerStepFails()
   opaque
 {
-  assert forall(x: int) => forall(y: int) => { assert 1 == 2; y * y >= 0 }
-//                                             ^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(x: int) => forall(y: int) => { check 1 == 2; y * y >= 0 }
+//                                            ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -380,8 +380,8 @@ procedure binderShadowsLocal()
   opaque
 {
   var x: int := 10;
-  assert forall(x: int) => { assume x * x >= 0; x * x >= 0 };
-  assert x == 10
+  check forall(x: int) => { assume x * x >= 0; x * x >= 0 };
+  check x == 10
 };
 #end
 
@@ -395,7 +395,7 @@ program Laurel;
 procedure nestedBindersSameName()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     assume forall(x: int) => { assume x * x >= 0; x * x >= 0 };
     x * x >= 0
   }
@@ -412,9 +412,9 @@ procedure binderShadowsLocalStepFails()
   opaque
 {
   var x: int := 10;
-  assert forall(x: int) => { assert x > 10; x * x >= 0 };
-//                           ^^^^^^^^^^^^^ error: assertion does not hold
-  assert x == 10
+  check forall(x: int) => { check x > 10; x * x >= 0 };
+//                          ^^^^^^^^^^^^ error: assertion does not hold
+  check x == 10
 };
 #end
 
@@ -436,8 +436,8 @@ procedure G(x: int): int;
 procedure proofStepNotMentioningBoundVar()
   opaque
 {
-  assert forall(x: int) { G(x) } => { assert 1 == 1; G(x) >= 0 }
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(x: int) { G(x) } => { check 1 == 1; G(x) >= 0 }
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -451,7 +451,7 @@ procedure proofProcedureWithTrigger()
   opaque
 {
   assume forall(i: int) { F(i) } => F(i) == i * i;
-  assert forall(x: int) { F(x) } => {
+  check forall(x: int) { F(x) } => {
     assume F(x) == x * x;
     F(x) >= 0
   }
@@ -491,15 +491,15 @@ program Laurel;
 procedure binderLocalNoProof()
   opaque
 {
-  assert forall(x: int) => { var t: int := x * x; t >= 0 }
+  check forall(x: int) => { var t: int := x * x; t >= 0 }
 };
 
 procedure binderLocalInProofBody()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     var t: int := x * x;
-    assert t >= 0;
+    check t >= 0;
     t >= 0
   }
 };
@@ -519,7 +519,7 @@ program Laurel;
 procedure existsBinderLocal()
   opaque
 {
-  assert exists(x: int) => { var t: int := x * x; t == 4 }
+  check exists(x: int) => { var t: int := x * x; t == 4 }
 };
 #end
 
@@ -532,7 +532,7 @@ program Laurel;
 procedure nestedBinderLocals()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     var t: int := x * x;
     forall(y: int) => { var u: int := y * y; t + u >= 0 }
   }
@@ -549,8 +549,8 @@ procedure binderShadowsOuterLocal()
   opaque
 {
   var t: int := 5;
-  assert forall(t: int) => { var u: int := t * t; u >= 0 };
-  assert t == 5
+  check forall(t: int) => { var u: int := t * t; u >= 0 };
+  check t == 5
 };
 #end
 
@@ -571,7 +571,7 @@ procedure binderLocalInTrigger()
   opaque
 {
   assume forall(i: int) { { var t: int := i; F(t) } } => F(i) >= 0;
-  assert F(3) >= 0
+  check F(3) >= 0
 };
 #end
 
@@ -588,7 +588,7 @@ program Laurel;
 procedure divisionInQuantifierBody()
   opaque
 {
-  assert forall(x: int) => x > 0 ==> (x / x) == 1
+  check forall(x: int) => x > 0 ==> (x / x) == 1
 };
 #end
 
@@ -618,7 +618,7 @@ procedure divisionInQuantifierTrigger()
   opaque
 {
   assume forall(x: int) { G(10 / x) } => x != 0 ==> G(10 / x) >= 0;
-  assert true
+  check true
 };
 #end
 

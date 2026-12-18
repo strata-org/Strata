@@ -1061,6 +1061,11 @@ private theorem cmd_emitted_neTraceRel {P : PureExpr} [HasFvar P] [HasFvars P]
         ⟨⟨hfactory, hext, rfl, rfl, rfl⟩,
           (fun x hx => hfv x (by simpa [Cmd.getVars] using hx)),
           hsourceWF, htargetWF, hcongr⟩ .nil
+  | check label expr metadata =>
+      exact .cons
+        ⟨⟨hfactory, hext, rfl, rfl, rfl⟩,
+          (fun x hx => hfv x (by simpa [Cmd.getVars] using hx)),
+          hsourceWF, htargetWF, hcongr⟩ .nil
   | assume label expr metadata =>
       exact .cons
         ⟨⟨hfactory, hext, rfl, rfl, rfl⟩,
@@ -1098,6 +1103,7 @@ private theorem evalCmdE_eq_of_not_written {P : PureExpr} [HasFvar P] [HasBool P
     | update _ _ h_other =>
       exact h_other y (by intro heq; subst heq; exact hm (by simp [Cmd.modifiedVars]))
   | eval_assert => rfl
+  | eval_check => rfl
   | eval_assume => rfl
   | eval_cover => rfl
 
@@ -1120,6 +1126,7 @@ private theorem evalCmdE_defined_none {P : PureExpr} [HasFvar P] [HasBool P]
   | eval_set => simp [Cmd.definedVars] at hx
   | eval_set_nondet => simp [Cmd.definedVars] at hx
   | eval_assert => simp [Cmd.definedVars] at hx
+  | eval_check => simp [Cmd.definedVars] at hx
   | eval_assume => simp [Cmd.definedVars] at hx
   | eval_cover => simp [Cmd.definedVars] at hx
 

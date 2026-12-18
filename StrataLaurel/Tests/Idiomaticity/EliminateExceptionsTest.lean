@@ -178,7 +178,7 @@ procedure loadUser(id: int)
             }
           }
       }$tryfin_0;
-      assert !($thrown & $throwSite_0 == 2) summary "call does not throw an uncaught 'NotFoundException'";
+      check !($thrown & $throwSite_0 == 2) summary "call does not throw an uncaught 'NotFoundException'";
       assume !$thrown;
       if $thrown
         then {
@@ -245,7 +245,7 @@ procedure closeAndReturn()
       };
       $thrown := $fin_thrown_1;
       $returning := $fin_returning_1;
-      assert !$thrown summary "no exception escapes this `try` uncaught";
+      check !$thrown summary "no exception escapes this `try` uncaught";
       assume !$thrown;
       if $thrown
         then {
@@ -448,7 +448,7 @@ procedure nested()
       };
       $thrown := $fin_thrown_3;
       $returning := $fin_returning_3;
-      assert !$thrown summary "no exception escapes this `try` uncaught";
+      check !$thrown summary "no exception escapes this `try` uncaught";
       assume !$thrown;
       if $thrown
         then {
@@ -551,7 +551,7 @@ procedure parseDocument(input: int)
       $thrown := $fin_thrown_3;
       $returning := $fin_returning_3;
       $exc_0 := $fin_exc_3;
-      assert !($thrown & $throwSite_0 == 2) summary "call does not throw an uncaught 'ParseError'";
+      check !($thrown & $throwSite_0 == 2) summary "call does not throw an uncaught 'ParseError'";
       assume !$thrown;
       if $thrown
         then {
@@ -631,7 +631,7 @@ procedure releaseAndBreak()
         $thrown := $fin_thrown_1;
         $returning := $fin_returning_1;
         $exiting_out := $fin_exiting_out_1;
-        assert !$thrown summary "no exception escapes this `try` uncaught";
+        check !$thrown summary "no exception escapes this `try` uncaught";
         assume !$thrown;
         if $thrown
           then {
@@ -748,7 +748,7 @@ procedure propagateNarrow(pick: bool)
       throw o
     }
   } catch e when e is OtherError {
-    assert true
+    check true
   }
 };
 #end
@@ -795,7 +795,7 @@ procedure propagateNarrow(pick: bool): (Result<bool, ParseError>)
           then {
             $thrown := false;
             {
-              assert true
+              check true
             }
           }
       }$tryfin_0;
@@ -840,7 +840,7 @@ procedure catchBindingFullyShadowed()
   try {
     throw (new Err)
   } catch e when e is Err {
-    assert (forall(e: int) => e >= e)
+    check (forall(e: int) => e >= e)
   }
 };
 #end
@@ -871,7 +871,7 @@ procedure catchBindingFullyShadowed(): (Result<bool, Err>)
           then {
             $thrown := false;
             {
-              assert forall(e: int) => e >= e
+              check forall(e: int) => e >= e
             }
           }
       }$tryfin_0;

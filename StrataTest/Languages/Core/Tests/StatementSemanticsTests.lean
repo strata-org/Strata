@@ -57,9 +57,9 @@ private def intV (fac : Expression.Factory) (n : Int) : Expression.Val :=
 private def calleeY : Expression.Ident := ⟨"y", ()⟩
 private def callerResult : Expression.Ident := ⟨"result", ()⟩
 
-private def assertEvent (fac : Expression.Factory) (σ : CoreStore)
+private def checkEvent (fac : Expression.Factory) (σ : CoreStore)
     (label : String) (expr : Expression.Expr) : Event Expression :=
-  .assert { factory := fac, store := σ, label, expr, metadata := .empty }
+  .check { factory := fac, store := σ, label, expr, metadata := .empty }
 
 private def assumeEvent (fac : Expression.Factory) (σ : CoreStore)
     (label : String) (expr : Expression.Expr) : Event Expression :=
@@ -113,7 +113,7 @@ private def oneInputContractProc (y : Expression.Ident) (ty : Lambda.LMonoTy)
 private def oneInputContractBodyProc (y : Expression.Ident) (ty : Lambda.LMonoTy)
     (pre post bodyCheck : Expression.Expr) : Procedure :=
   { oneInputContractProc y ty pre post with
-    body := .structured [Statement.assert "body" bodyCheck .empty] false }
+    body := .structured [Statement.check "body" bodyCheck .empty] false }
 
 private def passingBodyProc : Procedure :=
   oneInputContractBodyProc calleeY .int HasBool.tt HasBool.tt HasBool.tt
@@ -333,30 +333,30 @@ private theorem oldYIs7_eval (fac : Expression.Factory) (σ : CoreStore)
   exact Lambda.LExpr.denoteEval_eq_true (T := CoreLParams)
     (Lambda.LExpr.denoteEval_fvar hold rfl) Lambda.LExpr.denoteEval_intConst
 
-/-- A one-assert body `{ assert [label]: e }`
+/-- A one-check body `{ check [label]: e }`
     leaves its store and factory unchanged and emits exactly the single captured
-    assert event, for any condition `e` (event semantics never evaluates it, so no
+    check event, for any condition `e` (event semantics never evaluates it, so no
     truth-value or well-formedness premise is needed). -/
 private theorem assertBodyExecE
     (π : String → Option Procedure)
 
     (fac : Expression.Factory) (σ : CoreStore)
     (label : String) (e : Expression.Expr) :
-    CoreBodyExecE π (.structured [Statement.assert label e .empty] false) ⟨σ, fac⟩ σ
-      [assertEvent fac σ label e] := by
+    CoreBodyExecE π (.structured [Statement.check label e .empty] false) ⟨σ, fac⟩ σ
+      [checkEvent fac σ label e] := by
   let ρ : Env Expression := ⟨σ, fac⟩
   have hcmdE : EvalCommandE π fac σ
-      (CmdExt.cmd (Cmd.assert label e .empty)) σ [assertEvent fac σ label e] :=
-    EvalCommandE.cmd_sem EvalCmdE.eval_assert
+      (CmdExt.cmd (Cmd.check label e .empty)) σ [checkEvent fac σ label e] :=
+    EvalCommandE.cmd_sem EvalCmdE.eval_check
   have hstar : CoreStepStarE π
-      (.stmt (Stmt.block "" [Statement.assert label e .empty] #[]) ρ)
-      [assertEvent fac σ label e]
+      (.stmt (Stmt.block "" [Statement.check label e .empty] #[]) ρ)
+      [checkEvent fac σ label e]
       (.terminal ⟨projectStore σ σ, fac⟩) := by
     refine ReflTransTrace.step _ [] _ _ _
       (StepStmtE.step_block) ?_
     refine ReflTransTrace.step _ [] _ _ _
       (StepStmtE.step_block_body (StepStmtE.step_stmts_cons)) ?_
-    refine ReflTransTrace.step _ [assertEvent fac σ label e] _ _ _
+    refine ReflTransTrace.step _ [checkEvent fac σ label e] _ _ _
       (StepStmtE.step_block_body (StepStmtE.step_seq_inner (StepStmtE.step_cmd hcmdE))) ?_
     refine ReflTransTrace.step _ [] _ _ _
       (StepStmtE.step_block_body (StepStmtE.step_seq_done)) ?_
@@ -366,7 +366,7 @@ private theorem assertBodyExecE
       (StepStmtE.step_block_done) ?_
     exact ReflTransTrace.refl _
   have h := CoreBodyExecE.structured (opq := false) (π := π)
-    (ss := [Statement.assert label e .empty]) (ρ := ⟨σ, fac⟩)
+    (ss := [Statement.check label e .empty]) (ρ := ⟨σ, fac⟩)
     (ρ' := ⟨projectStore σ σ, fac⟩) hstar
   simpa [projectStore_self] using h
 
@@ -378,12 +378,12 @@ private theorem assertBodyExecEUnique
     {fac : Expression.Factory} {σ end₁ end₂ : CoreStore}
     {label : String} {e : Expression.Expr}
     {emitted₁ emitted₂ : Trace Expression}
-    (h₁ : CoreBodyExecE π (.structured [Statement.assert label e .empty] false)
+    (h₁ : CoreBodyExecE π (.structured [Statement.check label e .empty] false)
       ⟨σ, fac⟩ end₁ emitted₁)
-    (h₂ : CoreBodyExecE π (.structured [Statement.assert label e .empty] false)
+    (h₂ : CoreBodyExecE π (.structured [Statement.check label e .empty] false)
       ⟨σ, fac⟩ end₂ emitted₂) :
     end₁ = end₂ ∧ emitted₁ = emitted₂ :=
-  h₁.singleton_cmd_unique EvalCommandE.assert_unique h₂
+  h₁.singleton_cmd_unique EvalCommandE.check_unique h₂
 
 /-- `R` produces the expected observation at `expected`, and every derivation of
 `R` produces that same output store and observation. -/
@@ -514,7 +514,7 @@ example
       (EvalCommandE (calleeEnv oneInoutOldProc) fac (calleeFrame (intV fac 7))
         (.call "callee" none [.inoutArg calleeY] .empty))
       (calleeFrame (intV fac 7))
-      [assertEvent fac (inoutFrame (intV fac 7)) "old" oldYIs7,
+      [checkEvent fac (inoutFrame (intV fac 7)) "old" oldYIs7,
        assumeEvent fac (inoutFrame (intV fac 7)) "old" oldYIs7] ∧
     EvalCommandContractE (calleeEnv oneInoutOldProc) fac
       (calleeFrame (intV fac 7))
@@ -574,7 +574,7 @@ example
     simpa [MetaData.empty, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, assumeEvent, oneInoutOldProc] using
+      checkEvent, assumeEvent, oneInoutOldProc] using
       EvalCommandE.call_sem (md := .empty) (calleeEnv_callee _) rfl hentry
         (emptyBodyExecE _ _ _) hexit
   · simpa [MetaData.empty, Calls.preconditionEvents,
@@ -711,15 +711,15 @@ example
     UniqueResult
       (EvalCommandE (calleeEnv passingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
-       assertEvent fac (calleeFrame (intV fac 0)) "body" HasBool.tt,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
+       checkEvent fac (calleeFrame (intV fac 0)) "body" HasBool.tt,
+       checkEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
     UniqueResult
       (EvalCommandContractE (calleeEnv passingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] := by
 
@@ -734,7 +734,7 @@ example
     simpa [MetaData.empty, passingBodyProc, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents,
       Calls.checksAtCall, MetaData.setCallSiteFileRange_empty,
-      ListMap.toList, assertEvent, assumeEvent,
+      ListMap.toList, checkEvent, assumeEvent,
       oneInputContractBodyProc, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
@@ -745,7 +745,7 @@ example
       Calls.postconditionEvents, Calls.assertThenAssumeEvents,
       Calls.checksAtCall, MetaData.setCallSiteFileRange_empty,
       ListMap.toList, assumeEvents, Calls.assumeEvents,
-      assertEvent, assumeEvent, oneInputContractBodyProc, oneInputContractProc] using
+      checkEvent, assumeEvent, oneInputContractBodyProc, oneInputContractProc] using
       EvalCommandContractE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty)
         (calleeEnv_callee _)
         ⟨_, _, evalExpressions_intVal fac σ 0, .read_none, hframe⟩
@@ -778,15 +778,15 @@ example
       (EvalCommandE
         (calleeEnv (oneInputContractProc calleeY .int HasBool.tt HasBool.ff))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff,
+       checkEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff] ∧
     UniqueResult
       (EvalCommandContractE
         (calleeEnv (oneInputContractProc calleeY .int HasBool.tt HasBool.ff))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.ff] := by
 
@@ -797,7 +797,7 @@ example
     simpa [MetaData.empty, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, assumeEvent, oneInputContractProc] using
+      checkEvent, assumeEvent, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
         ⟨_, _, evalExpressions_intVal fac σ 0, .read_none, hframe⟩
@@ -807,7 +807,7 @@ example
     simpa [MetaData.empty, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assumeEvents, Calls.assumeEvents, assertEvent, assumeEvent,
+      assumeEvents, Calls.assumeEvents, checkEvent, assumeEvent,
       oneInputContractProc] using
       EvalCommandContractE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty)
         (calleeEnv_callee _)
@@ -842,15 +842,15 @@ example
     UniqueResult
       (EvalCommandE (calleeEnv failingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
-       assertEvent fac (calleeFrame (intV fac 0)) "body" HasBool.ff,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
+       checkEvent fac (calleeFrame (intV fac 0)) "body" HasBool.ff,
+       checkEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
     UniqueResult
       (EvalCommandContractE (calleeEnv failingBodyProc) fac σ
         (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] := by
 
@@ -865,7 +865,7 @@ example
     simpa [MetaData.empty, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, assumeEvent, failingBodyProc,
+      checkEvent, assumeEvent, failingBodyProc,
       oneInputContractBodyProc, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
@@ -875,7 +875,7 @@ example
     simpa [MetaData.empty, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assumeEvents, Calls.assumeEvents, assertEvent, assumeEvent,
+      assumeEvents, Calls.assumeEvents, checkEvent, assumeEvent,
       failingBodyProc, oneInputContractBodyProc, oneInputContractProc] using
       EvalCommandContractE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty)
         (calleeEnv_callee _)
@@ -908,15 +908,15 @@ example
       (EvalCommandE
         (calleeEnv (oneInputContractProc calleeY .int HasBool.ff HasBool.tt))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
-       assertEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
+       checkEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] ∧
     UniqueResult
       (EvalCommandContractE
         (calleeEnv (oneInputContractProc calleeY .int HasBool.ff HasBool.tt))
         fac σ (.call "callee" none [.inArg (intVal 0)] .empty)) σ
-      [assertEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
+      [checkEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
        assumeEvent fac (calleeFrame (intV fac 0)) "pre" HasBool.ff,
        assumeEvent fac (calleeFrame (intV fac 0)) "post" HasBool.tt] := by
 
@@ -927,7 +927,7 @@ example
     simpa [MetaData.empty, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assertEvent, assumeEvent, oneInputContractProc] using
+      checkEvent, assumeEvent, oneInputContractProc] using
       EvalCommandE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty) (calleeEnv_callee _)
           rfl
         ⟨_, _, evalExpressions_intVal fac σ 0, .read_none, hframe⟩
@@ -937,7 +937,7 @@ example
     simpa [MetaData.empty, Calls.preconditionEvents,
       Calls.postconditionEvents, Calls.assertThenAssumeEvents, Calls.checksAtCall,
       MetaData.setCallSiteFileRange_empty, ListMap.toList,
-      assumeEvents, Calls.assumeEvents, assertEvent, assumeEvent,
+      assumeEvents, Calls.assumeEvents, checkEvent, assumeEvent,
       oneInputContractProc] using
       EvalCommandContractE.call_sem (callArgs := [.inArg (intVal 0)]) (md := .empty)
         (calleeEnv_callee _)
@@ -1097,7 +1097,7 @@ private theorem intV_not_bool (fac : Expression.Factory) (n : Int) (b : Bool)
 example (fac : Expression.Factory) :
     ¬ ∃ Γ, StoreHasTyping fac (updatedState emptyStore callerResult (intV fac 0)) Γ ∧
       Block.fvarTypesWellAnnotated Γ
-        [Statement.assert "p" (.read Core.coreLoc callerResult (some .bool)) #[]] := by
+        [Statement.check "p" (.read Core.coreLoc callerResult (some .bool)) #[]] := by
   rintro ⟨Γ, hσ, hw, -⟩
   have hx : Γ callerResult = some (.forAll [] .bool) :=
     hw _ _ List.mem_cons_self

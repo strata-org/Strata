@@ -146,7 +146,7 @@ theorem evalCmdE_sortsKept {f : Fac} {σ σ' : Store} {c : Cmd Core.Expression}
   | eval_init _ hi _ _ | eval_init_unconstrained hi _ _ => exact initState_sortsKept hi
   | eval_set _ hu hv _ | eval_set_nondet hu hv _ =>
     exact updateState_sortsKept hu fun _ hw => sort_eq_of_valueOfStoredTy hv hw
-  | eval_assert | eval_assume | eval_cover => exact SortsKept.refl _
+  | eval_assert | eval_check | eval_assume | eval_cover => exact SortsKept.refl _
 
 /-- Reading values from a store reads at each name the value it binds. -/
 private theorem readValues_zip {f : Fac} {σ : Store} {xs : List Core.Expression.Ident}
@@ -411,7 +411,7 @@ private theorem evalCmdE_unbound {f : Fac} {σ σ' : Store} {c : Cmd Core.Expres
   | eval_init _ hi hv _ | eval_init_unconstrained hi hv _ =>
     exact initState_unbound hi hv hy fun hxy => hc _ _ _ (by rw [hxy])
   | eval_set _ hu _ _ | eval_set_nondet hu _ _ => exact updateState_unbound hu hy
-  | eval_assert | eval_assume | eval_cover => exact hy
+  | eval_assert | eval_check | eval_assume | eval_cover => exact hy
 
 /-- A command keeps `$heap` unbound unless it initializes it at a type whose erasure is a
 monotype. -/

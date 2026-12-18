@@ -25,16 +25,16 @@ spec {
   y := int.add(int.mul(y, y), y);
   y := int.add(int.mul(y, y), y);
   done: {
-    if (x == 0) { assume [a0]: int.ge(int.add(y, 0), 0); r := y; assert [b0]: r == y; exit done; }
-    if (x == 1) { assume [a1]: int.ge(int.add(y, 1), 0); r := y; assert [b1]: r == y; exit done; }
-    if (x == 2) { assume [a2]: int.ge(int.add(y, 2), 0); r := y; assert [b2]: r == y; exit done; }
-    if (x == 3) { assume [a3]: int.ge(int.add(y, 3), 0); r := y; assert [b3]: r == y; exit done; }
-    if (x == 4) { assume [a4]: int.ge(int.add(y, 4), 0); r := y; assert [b4]: r == y; exit done; }
-    if (x == 5) { assume [a5]: int.ge(int.add(y, 5), 0); r := y; assert [b5]: r == y; exit done; }
-    if (x == 6) { assume [a6]: int.ge(int.add(y, 6), 0); r := y; assert [b6]: r == y; exit done; }
-    if (x == 7) { assume [a7]: int.ge(int.add(y, 7), 0); r := y; assert [b7]: r == y; exit done; }
-    if (x == 8) { assume [a8]: int.ge(int.add(y, 8), 0); r := y; assert [b8]: r == y; exit done; }
-    if (x == 9) { assume [a9]: int.ge(int.add(y, 9), 0); r := y; assert [b9]: r == y; exit done; }
+    if (x == 0) { assume [a0]: int.ge(int.add(y, 0), 0); r := y; check [b0]: r == y; exit done; }
+    if (x == 1) { assume [a1]: int.ge(int.add(y, 1), 0); r := y; check [b1]: r == y; exit done; }
+    if (x == 2) { assume [a2]: int.ge(int.add(y, 2), 0); r := y; check [b2]: r == y; exit done; }
+    if (x == 3) { assume [a3]: int.ge(int.add(y, 3), 0); r := y; check [b3]: r == y; exit done; }
+    if (x == 4) { assume [a4]: int.ge(int.add(y, 4), 0); r := y; check [b4]: r == y; exit done; }
+    if (x == 5) { assume [a5]: int.ge(int.add(y, 5), 0); r := y; check [b5]: r == y; exit done; }
+    if (x == 6) { assume [a6]: int.ge(int.add(y, 6), 0); r := y; check [b6]: r == y; exit done; }
+    if (x == 7) { assume [a7]: int.ge(int.add(y, 7), 0); r := y; check [b7]: r == y; exit done; }
+    if (x == 8) { assume [a8]: int.ge(int.add(y, 8), 0); r := y; check [b8]: r == y; exit done; }
+    if (x == 9) { assume [a9]: int.ge(int.add(y, 9), 0); r := y; check [b9]: r == y; exit done; }
     r := y;
   }
 };

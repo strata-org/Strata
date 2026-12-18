@@ -37,7 +37,7 @@ procedure Test()
   var x : int;
   assume (int.ge(x, 0));
   cover [satisfied]: int.gt(x, 0);
-  assert [proven]: int.ge(x, 0);
+  check [proven]: int.ge(x, 0);
 };
 #end
 
@@ -54,8 +54,8 @@ procedure Test()
   var x : int;
   cover [k]: x == 5;
   assume (int.gt(x, 0));
-  assert [b]: int.gt(x, 0);
-  assert [c]: int.ge(x, 0);
+  check [b]: int.gt(x, 0);
+  check [c]: int.ge(x, 0);
 };
 #end
 
@@ -72,7 +72,7 @@ procedure Test()
   var x : int;
   assume (int.ge(x, 0));
   cover [unsatisfied]: int.lt(x, 0);
-  assert [proven]: int.ge(x, 0);
+  check [proven]: int.ge(x, 0);
 };
 #end
 
@@ -88,7 +88,7 @@ procedure Test()
 {
   var x : int;
   cover [satisfied]: int.gt(x, 0);
-  assert [refutable]: int.gt(x, 0);
+  check [refutable]: int.gt(x, 0);
 };
 #end
 

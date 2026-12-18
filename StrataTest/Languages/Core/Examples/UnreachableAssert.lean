@@ -22,11 +22,11 @@ procedure R()
   assume [z_false]: (z == false);
   if (z == false) {
     y := x;
-    assert [x_eq_y_internal]: (x == y);
+    check [x_eq_y_internal]: (x == y);
   } else {
-    assert [unreachable]: (false);
+    check [unreachable]: (false);
   }
-  assert [x_eq_y]: (x == y);
+  check [x_eq_y]: (x == y);
 };
 #end
 

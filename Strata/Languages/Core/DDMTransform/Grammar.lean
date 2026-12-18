@@ -907,6 +907,14 @@ category Else;
 category Label;
 
 op label (l : Ident) : Label => "[" l "]: ";
+// `check` is a keyword (the check-only assertion), so a label named `check` is its own rule.
+op labelCheckWord : Label => "[" "check" "]: ";
+
+// The name of a block, a CFG block, or a goto or exit target. A name that is the keyword
+// `check` is its own rule, as for `Label`.
+category LabelName;
+op labelNameIdent (l : Ident) : LabelName => l;
+op labelNameCheck : LabelName => "check";
 
 @[scope(dl)]
 op varStatement (annots : Option MetadataAnn, dl : DeclList) : Statement => annots:0 "var " dl ";";
@@ -917,6 +925,9 @@ op assume (annots : Option MetadataAnn, label : Option Label, c : bool) : Statem
   annots:0 "assume " label c ";";
 op assert (annots : Option MetadataAnn, label : Option Label, c : bool) : Statement =>
   annots:0 "assert " label c ";";
+// A check-only assertion (`Cmd.check`): checked, but not assumed by later checks.
+op checkStmt (annots : Option MetadataAnn, label : Option Label, c : bool) : Statement =>
+  annots:0 "check " label c ";";
 op cover (annots : Option MetadataAnn, label : Option Label, c : bool) : Statement =>
   annots:0 "cover " label c ";";
 category ExprOrNondet;
@@ -953,8 +964,10 @@ op call_statement (annots : Option MetadataAnn, f : Ident, args : CommaSepBy Cal
 
 @[scope(c)]
 op block (c : NewlineSepBy Statement) : Block => "{\n  " indent(2, c) "\n}";
-op block_statement (annots : Option MetadataAnn, label : Ident, b : Block) : Statement => annots:0 label ": " b:0;
-op exit_statement (annots : Option MetadataAnn, label : Ident) : Statement => annots:0 "exit " label ";";
+op block_statement (annots : Option MetadataAnn, label : LabelName, b : Block) : Statement =>
+  annots:0 label ": " b:0;
+op exit_statement (annots : Option MetadataAnn, label : LabelName) : Statement =>
+  annots:0 "exit " label ";";
 
 // ═══════════════════════════════════════════════════════════════════
 // DECLARATIONS & PROGRAMS
@@ -1210,18 +1223,18 @@ op command_datatypes (annots : Option MetadataAnn, @[nonempty] datatypes : Newli
 category Transfer;
 
 // Unconditional goto: exactly one target.
-op transfer_goto (label : Ident) : Transfer =>
+op transfer_goto (label : LabelName) : Transfer =>
   "goto " label ";";
 
 // Nondeterministic goto: exactly two targets chosen nondeterministically.
-op transfer_nondet_goto (label1 : Ident, label2 : Ident) : Transfer =>
+op transfer_nondet_goto (label1 : LabelName, label2 : LabelName) : Transfer =>
   "goto " label1 ", " label2 ";";
 
 // Conditional goto (deterministic: condition selects between two targets)
 // NOTE: We use "branch" instead of "if" to avoid ambiguity with the
 // structured if-statement syntax. The DDM parser registers tokens globally,
 // so "if (" in Transfer would conflict with "if (" in Statement.
-op transfer_cond_goto (c : Expr, lt : Ident, lf : Ident) : Transfer =>
+op transfer_cond_goto (c : Expr, lt : LabelName, lf : LabelName) : Transfer =>
   "branch (" c ") goto " lt " else " "goto " lf ";";
 
 // Return/finish (terminate execution)
@@ -1244,7 +1257,7 @@ op cfg_cmds (@[nonempty] cmds : NewlineSepBy Statement) : CFGCmds => cmds "\n";
 // start of the block (e.g. a loop invariant on a loop-header block).
 category CFGBlock;
 @[scope(cmds)]
-op cfg_block (annots : Option MetadataAnn, label : Ident, cmds : CFGCmds,
+op cfg_block (annots : Option MetadataAnn, label : LabelName, cmds : CFGCmds,
               @[scope(cmds)] tr : Transfer) : CFGBlock =>
   annots:0 label ":" " {" indent(2, "\n" cmds tr) "\n}";
 
@@ -1265,7 +1278,7 @@ op cfg_blocks_cons (b : CFGBlock, @[scope(b)] rest : CFGBlocks) : CFGBlocks =>
 
 // CFG body: entry label + blocks
 category CFGBody;
-op cfg_body (entry : Ident, blocks : CFGBlocks) : CFGBody =>
+op cfg_body (entry : LabelName, blocks : CFGBlocks) : CFGBody =>
   "cfg " entry " {\n  " indent(2, blocks:0) "\n}";
 
 // Procedure with CFG body

@@ -937,6 +937,7 @@ private theorem collectFromCommand_cmd (c : Imperative.Cmd Expression) :
   | set x e md =>
     cases e <;> simp [collectFromCommand, Command.mapExprM, Imperative.ExprOrNondet.toList] <;> rfl
   | assert l e md => simp [collectFromCommand, Command.mapExprM] <;> rfl
+  | check l e md => simp [collectFromCommand, Command.mapExprM] <;> rfl
   | assume l e md => simp [collectFromCommand, Command.mapExprM] <;> rfl
   | cover l e md => simp [collectFromCommand, Command.mapExprM] <;> rfl
 
@@ -5342,6 +5343,9 @@ private theorem StatementWellTyped.exprsTyped {P : Program} {C : LContext CoreLP
       | set_nondet => simp [Imperative.ExprOrNondet.toList] at he
       | assert _ _ _ _ hexpr _ =>
         simp only [Statement.collectExprs_assert, List.mem_singleton] at he
+        subst he; exact ⟨_, _, hexpr⟩
+      | check _ _ _ _ hexpr _ =>
+        simp only [Statement.collectExprs_check, List.mem_singleton] at he
         subst he; exact ⟨_, _, hexpr⟩
       | assume _ _ _ _ hexpr _ =>
         simp only [Statement.collectExprs_assume, List.mem_singleton] at he

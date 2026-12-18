@@ -64,8 +64,8 @@ opaque {
 procedure Use(u : int, out z : int)
 {
   call Inc(u, out z);
-  assert [zgt]: int.gt(z, u);
-  assert [zeq]: z == int.add(u, 1);
+  check [zgt]: int.gt(z, u);
+  check [zeq]: z == int.add(u, 1);
 };
 #end
 
@@ -106,7 +106,7 @@ spec {
 }
 {
   call Abs(u, out z);
-  assert [znn]: int.ge(z, 0);
+  check [znn]: int.ge(z, 0);
 };
 #end
 
@@ -146,15 +146,15 @@ spec {
 procedure UseInt(u : int, out z : int)
 {
   call Id(u, out z);
-  assert [zu]: z == u;
-  assert [zbad]: z == int.add(u, 1);
+  check [zu]: z == u;
+  check [zbad]: z == int.add(u, 1);
 };
 
 procedure UseBool(b : bool, out c : bool)
 {
   call Id(b, out c);
-  assert [cb]: c == b;
-  assert [cbad]: c == !b;
+  check [cb]: c == b;
+  check [cbad]: c == !b;
 };
 #end
 
@@ -207,10 +207,10 @@ spec {
 procedure UseRep(u : int, b : bool, out z : int, out c : bool)
 {
   call Rep(3, u, out z);
-  assert [zr]: z == u;
-  assert [zrbad]: z == int.add(u, 1);
+  check [zr]: z == u;
+  check [zrbad]: z == int.add(u, 1);
   call Rep(2, b, out c);
-  assert [cr]: c == b;
+  check [cr]: c == b;
 };
 #end
 
@@ -266,8 +266,8 @@ spec {
 procedure UseFill(u : int, out z : int)
 {
   call Fill(4, u, out z);
-  assert [fz]: z == u;
-  assert [fzbad]: z == int.add(u, 2);
+  check [fz]: z == u;
+  check [fzbad]: z == int.add(u, 2);
 };
 #end
 

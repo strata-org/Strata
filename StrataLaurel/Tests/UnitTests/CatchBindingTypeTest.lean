@@ -249,7 +249,7 @@ userError: the exception types thrown in this `try` block (int, Err) have no com
     the case. -/
 private def nothingThrown := r"
 procedure demo() returns (r: int) opaque {
-  try { assert true } catch c { r := 1 };
+  try { check true } catch c { r := 1 };
   r := 0
 };
 "

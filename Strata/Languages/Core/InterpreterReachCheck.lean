@@ -582,6 +582,7 @@ theorem eq_ofConst_of_isLitMonoTy {v : SemValue} {op : OpInterp v.tc}
   | .cmd (.init _ ty e _) => isLitTy ty = true ∧ ∀ e', e = .det e' → P e'
   | .cmd (.set _ e _) => ∀ e', e = .det e' → P e'
   | .cmd (.assert _ e _) => P e
+  | .cmd (.check _ e _) => P e
   | .cmd (.cover _ e _) => P e
   | .cmd (.assume _ _ _) => True
   | .call _ _ args _ => ∀ e ∈ Calls.getInputExprs args, P e
@@ -638,6 +639,7 @@ end
   | .cmd (.init _ ty e _) => isLitTy ty && (match e with | .det e => fe e | .nondet => true)
   | .cmd (.set _ e _) => match e with | .det e => fe e | .nondet => true
   | .cmd (.assert _ e _) => fe e
+  | .cmd (.check _ e _) => fe e
   | .cmd (.cover _ e _) => fe e
   | .cmd (.assume _ _ _) => true
   | .call _ _ args _ => (Calls.getInputExprs args).all fe
@@ -786,7 +788,7 @@ theorem procInFragment_iff (fe : Expression.Expr → Bool) (p : Procedure) :
 /-- An event whose condition the fragment covers: an assertion or a cover at the factory `F`, at a
     store of literals, whose condition is in the fragment. -/
 @[expose] def EventInFragment (F : Expression.Factory) : Event Expression → Prop
-  | .assert a => a.factory = F ∧ LitStore F a.store ∧ InFragment F.factory a.expr
+  | .assert a | .check a => a.factory = F ∧ LitStore F a.store ∧ InFragment F.factory a.expr
   | .cover a => a.factory = F ∧ LitStore F a.store ∧ InFragment F.factory a.expr
   | .assume _ => True
 
@@ -954,6 +956,7 @@ private theorem evalCmdE_inFragment {F : Expression.Factory} (hF : FragmentFacto
     exact ⟨hσ.set (litVal_of_computable hσ (hcomp _ (hc _ rfl)) (hc _ rfl).2 he) u, nofun⟩
   | eval_set_nondet u hty _ => exact ⟨hσ.set (litVal_of_valueOfStoredTy hσ hty) u, nofun⟩
   | eval_assert => exact ⟨hσ, by simpa [EventInFragment] using ⟨hσ, hc⟩⟩
+  | eval_check => exact ⟨hσ, by simpa [EventInFragment] using ⟨hσ, hc⟩⟩
   | eval_assume => exact ⟨hσ, by simp [EventInFragment]⟩
   | eval_cover => exact ⟨hσ, by simpa [EventInFragment] using ⟨hσ, hc⟩⟩
 
@@ -1323,7 +1326,7 @@ theorem programInFragment_iff (F : Lambda.Factory CoreLParams) (procs : List Pro
     assertion of the target whose condition evaluates to `ffVal`, or a cover of the target whose
     condition evaluates to `ttVal`. -/
 @[expose] def RefFailure (target : AssertId Expression) : Event Expression → Prop
-  | .assert a => target.label = a.label ∧ target.md = a.metadata ∧
+  | .assert a | .check a => target.label = a.label ∧ target.md = a.metadata ∧
       Expression.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory)
   | .cover a => target.label = a.label ∧ target.md = a.metadata ∧
       Expression.eval a.factory a.store a.expr = some (HasBool.ttVal a.factory)
@@ -1336,6 +1339,9 @@ private theorem computableFailure_of_ref {F : Expression.Factory} (hF : Fragment
     ∀ {ev : Event Expression}, EventInFragment F ev → RefFailure target ev →
       ComputableFailure target ev
   | .assert _, ⟨hf, hl, he⟩, ⟨h1, h2, h3⟩ =>
+    ⟨h1, h2, h3, hf ▸ computableEval_of_inFragment hF he fun x _ v hx =>
+      (hl x v hx).imp fun _ h => ⟨h.1, h.2.2⟩⟩
+  | .check _, ⟨hf, hl, he⟩, ⟨h1, h2, h3⟩ =>
     ⟨h1, h2, h3, hf ▸ computableEval_of_inFragment hF he fun x _ v hx =>
       (hl x v hx).imp fun _ h => ⟨h.1, h.2.2⟩⟩
   | .cover _, ⟨hf, hl, he⟩, ⟨h1, h2, h3⟩ =>

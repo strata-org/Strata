@@ -170,7 +170,7 @@ theorem updateState_update {σ : Store} {x : Core.Expression.Ident} (v : SemValu
 /-- The event `e'` is the event `e` up to its condition: the same kind, label, metadata and
 factory, and a condition with the same value in its store. -/
 @[expose] def SameCond : Event Core.Expression → Event Core.Expression → Prop
-  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .assume a, .assume b | .cover a, .cover b =>
     b.label = a.label ∧ b.metadata = a.metadata ∧ b.factory = a.factory ∧
       Core.Expression.eval b.factory b.store b.expr = Core.Expression.eval a.factory a.store a.expr
   | _, _ => False
@@ -209,7 +209,7 @@ no time binder. -/
   (∀ e ∈ c.exprs, labelsClean e = true ∧
     ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsStampName x = false) ∧
   match c with
-  | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => True
+  | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) => True
   | c => c.exprs.all (·.timePure) = true
 
 /-- An expression of a command of the input that is no check: its free variables have no prefix of
@@ -310,6 +310,10 @@ private theorem baseCmd_sim {Γ Γ' : UnorderedProgram} (he : eraseExpr Γ' = er
   | assert l e md =>
     cases h
     refine ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, rfl, ?_⟩ List.Rel₂.nil, .inl ⟨rfl, rfl⟩⟩
+    exact hev e (by simp [IRCmd.exprs]) (hfvs_not_label_of_noOld hrh)
+  | check l e md =>
+    cases h
+    refine ⟨σ', _, .eval_check, .cons ⟨rfl, rfl, rfl, ?_⟩ List.Rel₂.nil, .inl ⟨rfl, rfl⟩⟩
     exact hev e (by simp [IRCmd.exprs]) (hfvs_not_label_of_noOld hrh)
   | assume l e md =>
     cases h
@@ -915,7 +919,7 @@ theorem readsHeap_rename {Γ Γ' : UnorderedProgram} (he : eraseExpr Γ' = erase
   cases c with
   | init => rfl
   | set l _ _ => cases l <;> rfl
-  | assert _ e _ | assume _ e _ | cover _ e _ =>
+  | assert _ e _ | check _ e _ | assume _ e _ | cover _ e _ =>
     simp only [renameBaseCmd, eraseCmd, Cmd.readsHeap, he]
     have h := hsn e (by simp [IRCmd.exprs])
     exact anyHeap_rename Γ hS hh h.1 h.2
@@ -956,7 +960,7 @@ theorem cmdHasRead_rename (xs : List String) (rd : ReadsOf) (c : Cmd CortexExpre
   cases c with
   | init _ _ e _ | set _ e _ =>
     cases e <;> simp [renameBaseCmd, cmdHasRead, rhsHasRead, mapExprOrNondet, hasRead_renameExpr]
-  | assert | assume | cover => simp [renameBaseCmd, cmdHasRead, hasRead_renameExpr]
+  | assert | check | assume | cover => simp [renameBaseCmd, cmdHasRead, hasRead_renameExpr]
 
 /-- Renaming keeps a base command from writing a location that is not a variable. -/
 theorem NoLocWrite.rename {xs : List String} {c : Cmd CortexExpression} (h : NoLocWrite c) :
@@ -1282,6 +1286,10 @@ private theorem cmdGoal_check {prog prog' : Program} (hc : SimCtx prog prog') {s
   | assert l e md =>
     cases h
     refine ⟨_, _, .check hr' .eval_assert, ?_, hst⟩
+    exact .cons ⟨rfl, rfl, hst.factory, hev e (.head _)⟩ .nil
+  | check l e md =>
+    cases h
+    refine ⟨_, _, .check hr' .eval_check, ?_, hst⟩
     exact .cons ⟨rfl, rfl, hst.factory, hev e (.head _)⟩ .nil
   | assume l e md =>
     cases h

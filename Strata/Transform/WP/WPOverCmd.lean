@@ -173,17 +173,28 @@ private theorem claim_noObl {c : Cmd P} {tr : List (Event P)} {t : AssertId P} {
   cases (h : EvalCmdE P F σ c σ1 _) <;>
     simp_all [Stmt.isCheck, List.singleton_eq_append_iff, FailsAt]
 
+omit iDE iBE iLB iHF iSF iHI iLI iHa iHFs iWL iLV iOp iLF in
+/-- A claim on the events of one command emitting a single event is a failure at that event. -/
+private theorem claimK_one {k : Bool} {t : AssertId P} {e : P.Expr} {ev' : Event P}
+    (h : ClaimK k t e [ev']) : FailsAt t e ev' ∧ ev'.isAssertion = !k := by
+  obtain ⟨evs, ev, htr, -, hf⟩ := h
+  rcases evs with _ | ⟨x, evs⟩
+  · obtain ⟨rfl, -⟩ := List.cons.inj htr
+    exact hf
+  · simp at htr
+
 include iFs in
 omit iLV in
 include iIL in
-/-- The walk of an `assume` after which an obligation follows, or of an obligation (`assert` or
-    `cover`), has the simulation property. -/
+/-- The walk of an `assume` after which an obligation follows, or of an obligation (`assert`,
+    `check` or `cover`), has the simulation property. -/
 private theorem spec_check (hF : WellFormedSemanticEvalBase F) (Lc : List P.Ident) (κ : RE P)
     (d : Nat) (f : Bool) (l : String) (e : P.Expr) (md : MetaData P) (c : Cmd P)
-    (hc : c = .assume l e md ∧ f = true ∨ c = .assert l e md ∨ c = .cover l e md) :
+    (hc : c = .assume l e md ∧ f = true ∨ c = .assert l e md ∨ c = .check l e md ∨
+      c = .cover l e md) :
     StmtSpec F tE Lc κ d f (.cmd (.cmd c)) := by
   intro st r st' hwf hrun T Y _ items hres S hwfS Γ hΓ hwt _ Ex _ k _ _ _ _ _ _
-  rcases hc with ⟨rfl, rfl⟩ | rfl | rfl
+  rcases hc with ⟨rfl, rfl⟩ | rfl | rfl | rfl
   all_goals
     unfold wpStmt at hrun
     try simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrun
@@ -203,14 +214,13 @@ private theorem spec_check (hF : WellFormedSemanticEvalBase F) (Lc : List P.Iden
     refine ⟨fun σ σL t cnd b tr hOn (.cmd hE) hct => ?_, fun _ σ σL X evs o hOn hR hfe => ?_,
       fun _ σs σL K hO hK => ?_⟩
   case inl.refl.refl.refine_1 => exact absurd hct.claim (claim_noObl rfl hE)
-  case inr.inl.refl.refl.refine_1 | inr.inr.refl.refl.refine_1 =>
+  case inr.inl.refl.refl.refine_1 | inr.inr.inl.refl.refl.refine_1
+    | inr.inr.inr.refl.refl.refine_1 =>
     simp only [resolveItem, List.mapM_cons, Except.bind_is_ok, Except.pure_is_ok] at hi
     obtain ⟨_, ⟨_, ⟨e', he', rfl⟩, _, ⟨⟩, rfl⟩, rfl⟩ := hi
     cases hE
-    obtain ⟨evs, ev0, htr, -, hf⟩ := hct
-    cases b <;> simp only [Bool.false_eq_true, ↓reduceIte] at htr hf <;>
-      obtain ⟨rfl, ⟨⟩⟩ := List.append_inj' (htr.symm.trans (List.nil_append _).symm) rfl
-    obtain ⟨⟨rfl, rfl, -, hff⟩, rfl⟩ := hf
+    cases b <;> obtain ⟨⟨rfl, rfl, rfl, hff⟩, hk⟩ := claimK_one hct <;>
+      (try simp [Event.isAssertion] at hk)
     have hev := ev_ren_onInv hF hOn hOn.canonL (fun _ _ => rfl) hren hrd hwfS
       (fv_contFV fun _ => id) he'
     obtain ⟨wsub, hsub, -, rfl⟩ := resolveE_user_eq he'
@@ -1027,7 +1037,8 @@ theorem stmtSpec_cmd {F : P.Factory} (hF : WellFormedSemanticEvalBase F) (Lc : L
         nomatch h
   | .cmd (.assume l a md), true => spec_check hF Lc κ d _ l a md _ (.inl ⟨rfl, rfl⟩)
   | .cmd (.assert l e md), f => spec_check hF Lc κ d f l e md _ (.inr (.inl rfl))
-  | .cmd (.cover l e md), f => spec_check hF Lc κ d f l e md _ (.inr (.inr rfl))
+  | .cmd (.check l e md), f => spec_check hF Lc κ d f l e md _ (.inr (.inr (.inl rfl)))
+  | .cmd (.cover l e md), f => spec_check hF Lc κ d f l e md _ (.inr (.inr (.inr rfl)))
   | .cmd (.init ..), false | .cmd (.set ..), false | .cmd (.assume ..), false =>
     fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
       ⟨fun _ _ _ _ _ _ _ (.cmd hE) hct => absurd hct.claim (claim_noObl rfl hE), nofun, nofun⟩

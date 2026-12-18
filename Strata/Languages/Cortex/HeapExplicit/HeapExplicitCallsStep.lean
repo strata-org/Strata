@@ -90,7 +90,8 @@ theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IR
       beq_iff_eq, not_or] at hr
     refine ⟨rfl, rfl, _, EvalIRCmd.base (by
       simp only [eraseCmd, hee]
-      first | exact .eval_assert | exact .eval_assume) (fun _ _ h hne => absurd h hne)
+      first | exact .eval_assert | exact .eval_check | exact .eval_assume)
+      (fun _ _ h hne => absurd h hne)
       (fun _ _ _ h => nomatch h) (by simpa [eraseCmd, hee] using hr')
       (.inr (heapIdent_ne_none hh)), ?_⟩
     exact .keep ⟨rfl, rfl, trivial, hf, rfl, hev₀ fun x hx => (hr x hx).1⟩ .nil
@@ -103,7 +104,7 @@ theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IR
     obtain ⟨evs', h', ht⟩ := StampsOff.check hT hoff hhp hb hr fun l' e' md' hc x ty hx => by
       have he₁ : e' = eraseExpr (Program.unordered Γ).ctx e := by
         simp only [eraseCmd] at hc
-        rcases hc with h | h | h <;> cases h <;> rfl
+        rcases hc with h | h | h | h <;> cases h <;> rfl
       subst he₁
       rw [ctx_eraseExpr] at hx
       exact ChkCmd.stamp he hu x ty hx
@@ -475,7 +476,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       fun y hy => hoff.assigned y (by simpa [assignedNames, Location.assigned] using hy),
       fun _ e' he' => hoff.timePure id e' (by simpa [IRCmd.exprs, Location.exprs] using he'),
           fun h => (h trivial).elim, hoff.sfOK,
-          fun _ _ _ h => (by rcases h with h | h | h <;> cases h),
+          fun _ _ _ h => (by rcases h with h | h | h | h <;> cases h),
           fun y hy => hoff.oldAssigned y (by simpa [assignedNames, Location.assigned] using hy),
           fun h => (h trivial).elim, fun h => (h trivial).elim, fun h => h.elim⟩,
       hchk _ fun c hc => ?_,
@@ -498,7 +499,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       refine ⟨⟨fun e' he' => ?_, fun h => (h trivial).elim,
         fun y hy => hoff.assigned y (by simpa [assignedNames, Location.assigned] using hy),
         fun _ e' he' => ?_, fun h => (h trivial).elim, hoff.sfOK,
-        fun _ _ _ h => (by rcases h with h | h | h <;> cases h),
+        fun _ _ _ h => (by rcases h with h | h | h | h <;> cases h),
         fun y hy => hoff.oldAssigned y (by simpa [assignedNames, Location.assigned] using hy),
         fun h => (h trivial).elim, fun h => (h trivial).elim, fun h => h.elim⟩,
         hchk _ (checkVar_chk hp hx), .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩,

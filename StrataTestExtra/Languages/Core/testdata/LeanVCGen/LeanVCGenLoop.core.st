@@ -13,5 +13,5 @@ spec {
     x := int.add(x, 1);
     y := int.add(y, 1);
   }
-  assert [eq]: (x == y);
+  check [eq]: (x == y);
 };

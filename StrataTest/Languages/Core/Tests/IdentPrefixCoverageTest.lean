@@ -49,7 +49,7 @@ lemma [L1] <a>: (forall $__u : a :: forall $__v : a :: $__u == $__u);
 lemma [L2] ($__q : int, $__w : bool): int.ge(int.mul($__q, $__q), 0);
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := x; } else { r := int.sub(1, x); }
-  assert [pos]: int.gt(r, 0);
+  check [pos]: int.gt(r, 0);
 };"
 
 /-- A program whose only lambda is in a recursive function block, so lambda lifting declares
@@ -62,7 +62,7 @@ rec function foo(@[cases] n : MyNat) : int
   if MyNat..isZero(n) then 0 else gi(fun x : int => int.add(x, foo(MyNat..pred(n))))
 };
 procedure Test() {
-  assert [t]: foo(Zero()) == foo(Zero());
+  check [t]: foo(Zero()) == foo(Zero());
 };"
 
 /-- The programs checked: the shipped examples, lemmas with `$__` binders, a lambda in a

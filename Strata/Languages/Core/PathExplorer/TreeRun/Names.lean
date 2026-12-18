@@ -104,7 +104,8 @@ private theorem VarsIn.mono {pre : String} {n m : NameSet} {e : Expression.Expr}
 @[expose] public def cmdOKA (pre : String) (F : Lambda.Factory CoreLParams) : Command → Bool
   | .cmd (.init x ty e _) => !isSymName pre x && guardOKA pre F e && tyGroundScheme ty
   | .cmd (.set _ e _) => guardOKA pre F e
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => exprOKA pre F e
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) =>
+    exprOKA pre F e
   | .call _ _ _ _ => true
 
 /-- A statement's own form is `cmdOKA` or `guardOKA`. -/
@@ -459,7 +460,7 @@ private theorem fk_emit {Pre : NameSet → Prop} (name : String)
       (fun _ => Pre) := by
   cases ev with
   | assume arg => exact (fk_evalCond arg harg).bind fun v => fk_assumeCond _ v _
-  | assert arg => exact (fk_evalCond arg harg).bind fun v => fk_record _ arg v
+  | assert arg | check arg => exact (fk_evalCond arg harg).bind fun v => fk_record _ arg v
   | cover arg => exact (fk_evalCond arg harg).bind fun v => fk_record _ arg v
 
 /-- The literal `false` has no free variable. -/
@@ -747,7 +748,7 @@ private theorem fk_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
             · exact ForkM.Triple.pure _ fun n hn =>
                 hupd _ name v hn.2 (hn.2.1 name old hold).1 hn.1.1 (hsym v hn.1.2)
             · exact ForkM.Triple.throw _
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       simp only [cmdOKA] at hb
       dsimp only
       refine ForkM.Triple.bind
@@ -755,8 +756,7 @@ private theorem fk_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
           fk_emit (B := B) (Pre := fun n => EnvIn c F n env) _ ev fun n hn => ?_) fun _ =>
           ForkM.Triple.pure _ fun n hn => ⟨hn.1, hn.2.2.2.2, hn⟩
       simp only [Cmd.rEmittedEvents, List.mem_cons, List.not_mem_nil, or_false] at hev
-      subst hev
-      exact ⟨hn.1, hn.2.2.2.1 ▸ hb, hn.sound, hn.2.2.1⟩
+      rcases hev with rfl | rfl <;> exact ⟨hn.1, hn.2.2.2.1 ▸ hb, hn.sound, hn.2.2.1⟩
   have hmono2 : ∀ σ' : @IStore Expression (symLang c), MonoK (fun n =>
       StoreIn c.pre n (@IStore.get Expression (symLang c) _ σ') ∧
         StoreValsGround F (@IStore.get Expression (symLang c) _ σ') ∧ EnvIn c F n env) :=
@@ -857,7 +857,8 @@ private theorem PathIn.stepInput {scfg : ExploreCfg} {C : Type} {sh : ProcBodySh
 @[expose] public def cmdAnn : Command → Bool
   | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => exprAnn e
   | .cmd (.init _ _ .nondet _) | .cmd (.set _ .nondet _) => true
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => exprAnn e
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) =>
+    exprAnn e
   | .call _ _ _ _ => true
 
 /-- `e` has ground annotations and annotates its operators at instances of `F`'s functions. -/
@@ -870,7 +871,8 @@ private theorem PathIn.stepInput {scfg : ExploreCfg} {C : Type} {sh : ProcBodySh
   | .cmd (.init _ ty .nondet _) => tyGroundScheme ty
   | .cmd (.set _ (.det e) _) => exprGT F e
   | .cmd (.set _ .nondet _) => true
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => exprGT F e
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) =>
+    exprGT F e
   | .call _ _ _ _ => true
 
 end Core.SymExec

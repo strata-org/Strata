@@ -73,7 +73,7 @@ def cmdExprs : IRCmd → List Expr
   | .cmd (.set l (.det e) _) => l.exprs ++ [e]
   | .cmd (.init _ _ .nondet _) => []
   | .cmd (.set l .nondet _) => l.exprs
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .cmd (.event _ _ e _) => [e]
   | .cast _ _ e _ _ => [e]
   | .new _ _ is _ => is.map Prod.snd
   | .instanceOf _ o _ _ => [o]

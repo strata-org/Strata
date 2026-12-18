@@ -15,7 +15,7 @@ open Strata
 program Laurel;
 procedure transparentBody(): int
 {
-  assert true;
+  check true;
   return 3
 };
 
@@ -25,7 +25,7 @@ procedure tranparentCaller(): int {
 
 procedure transparentCallerCaller() opaque {
   var x: int := tranparentCaller();
-  assert x == 3
+  check x == 3
 };
 
 procedure letExpressionsInTransparent() returns (r: int) {
@@ -37,7 +37,7 @@ procedure letExpressionsInTransparent() returns (r: int) {
 
 procedure callLetExpressionsInTransparent() opaque {
   var x: int := letExpressionsInTransparent();
-  assert x == 2
+  check x == 2
 };
 
 procedure returnAtEnd(x: int) returns (r: int) {
@@ -73,13 +73,13 @@ procedure guardInFunction(x: int) returns (r: int)
 procedure testFunctions()
   opaque
 {
-  assert returnAtEnd(1) == 1;
-  assert returnAtEnd(1) == 2;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check returnAtEnd(1) == 1;
+  check returnAtEnd(1) == 2;
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert guardInFunction(1) == 1;
-  assert guardInFunction(1) == 2
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check guardInFunction(1) == 1;
+  check guardInFunction(1) == 2
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure guards(a: int) returns (r: int)
@@ -94,9 +94,9 @@ procedure guards(a: int) returns (r: int)
       return d + 6
   };
   var e: int := b + 1;
-  assert e <= 3;
-  assert e < 3;
-//^^^^^^^^^^^^ error: assertion does not hold
+  check e <= 3;
+  check e < 3;
+//^^^^^^^^^^^ error: assertion does not hold
   return e
 };
 
@@ -108,9 +108,9 @@ procedure dag(a: int) returns (r: int)
   if a > 0 then {
     b := 1
   };
-  assert if a > 0 then { b == 1 } else { true };
-  assert if a > 0 then { b == 2 } else { true };
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check if a > 0 then { b == 1 } else { true };
+  check if a > 0 then { b == 2 } else { true };
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
   return b
 };
 
@@ -122,7 +122,7 @@ procedure valuelessEarlyReturn(b: bool)
   if b then {
     return
   };
-  assert true
+  check true
 };
 
 // Destructive updates to a local in a transparent body: the functional rewrite
@@ -346,93 +346,93 @@ procedure nestedIfWithUpdate(a: int, b: int) returns (r: int)
 procedure testEarlyExits()
   opaque
 {
-  assert deadCodeAfterIfElse(5) == 1;
-  assert deadCodeAfterIfElse(0 - 5) == 2;
-  assert deadCodeAfterIfElse(5) == 3;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check deadCodeAfterIfElse(5) == 1;
+  check deadCodeAfterIfElse(0 - 5) == 2;
+  check deadCodeAfterIfElse(5) == 3;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert guardEarly(5) == 1;
-  assert guardEarly(0 - 5) == 3;
-  assert guardEarly(0 - 5) == 1;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check guardEarly(5) == 1;
+  check guardEarly(0 - 5) == 3;
+  check guardEarly(0 - 5) == 1;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert twoGuards(20) == 1;
-  assert twoGuards(7) == 2;
-  assert twoGuards(1) == 3;
-  assert twoGuards(7) == 3;
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check twoGuards(20) == 1;
+  check twoGuards(7) == 2;
+  check twoGuards(1) == 3;
+  check twoGuards(7) == 3;
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
   // Every guard's continuation must reach the right fall-through value. The
   // first guard whose condition holds wins: x=5 passes `x > 4` and returns 5,
   // x=2 passes `x > 1` and returns 8, and x=0 falls through every guard.
-  assert eightGuards(100) == 1;
-  assert eightGuards(5) == 5;
-  assert eightGuards(2) == 8;
-  assert eightGuards(0) == 9;
-  assert eightGuards(5) == 4;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check eightGuards(100) == 1;
+  check eightGuards(5) == 5;
+  check eightGuards(2) == 8;
+  check eightGuards(0) == 9;
+  check eightGuards(5) == 4;
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert guardWithLocalUpdate(3) == 4;
-  assert guardWithLocalUpdate(0 - 3) == 0 - 4;
-  assert guardWithLocalUpdate(3) == 2
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check guardWithLocalUpdate(3) == 4;
+  check guardWithLocalUpdate(0 - 3) == 0 - 4;
+  check guardWithLocalUpdate(3) == 2
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testExitToLabel()
   opaque
 {
   // Exiting must skip `y := 2`; falling through must run it.
-  assert exitSkipsRest(1) == 1;
-  assert exitSkipsRest(0 - 1) == 2;
-  assert exitSkipsRest(1) == 2;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exitSkipsRest(1) == 1;
+  check exitSkipsRest(0 - 1) == 2;
+  check exitSkipsRest(1) == 2;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
   // Exiting to `outer` must skip `y := y + 100`; falling out of `inner` must run it.
-  assert exitToOuterLabel(1) == 10;
-  assert exitToOuterLabel(0 - 1) == 120;
-  assert exitToOuterLabel(1) == 110;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-  assert exitToOuterLabel(0 - 1) == 20
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exitToOuterLabel(1) == 10;
+  check exitToOuterLabel(0 - 1) == 120;
+  check exitToOuterLabel(1) == 110;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exitToOuterLabel(0 - 1) == 20
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testNestedIfs()
   opaque
 {
-  assert nestedIfAllExit(20) == 1;
-  assert nestedIfAllExit(5) == 2;
-  assert nestedIfAllExit(0 - 5) == 3;
-  assert nestedIfAllExit(5) == 1;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check nestedIfAllExit(20) == 1;
+  check nestedIfAllExit(5) == 2;
+  check nestedIfAllExit(0 - 5) == 3;
+  check nestedIfAllExit(5) == 1;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert nestedGuards(1, 1) == 1;
-  assert nestedGuards(1, 0 - 1) == 2;
-  assert nestedGuards(0 - 1, 1) == 3;
-  assert nestedGuards(1, 0 - 1) == 3;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check nestedGuards(1, 1) == 1;
+  check nestedGuards(1, 0 - 1) == 2;
+  check nestedGuards(0 - 1, 1) == 3;
+  check nestedGuards(1, 0 - 1) == 3;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert nestedIfWithUpdate(1, 1) == 111;
-  assert nestedIfWithUpdate(1, 0 - 1) == 11;
-  assert nestedIfWithUpdate(0 - 1, 1) == 0 - 1;
-  assert nestedIfWithUpdate(1, 1) == 11
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check nestedIfWithUpdate(1, 1) == 111;
+  check nestedIfWithUpdate(1, 0 - 1) == 11;
+  check nestedIfWithUpdate(0 - 1, 1) == 0 - 1;
+  check nestedIfWithUpdate(1, 1) == 11
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testUninitializedLocal()
   opaque
 {
-  assert uninitThenAssign(3) == 4;
-  assert uninitThenAssign(3) == 5;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check uninitThenAssign(3) == 4;
+  check uninitThenAssign(3) == 5;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert assignedInBothBranches(true) == 1;
-  assert assignedInBothBranches(false) == 2;
-  assert assignedInBothBranches(false) == 1;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check assignedInBothBranches(true) == 1;
+  check assignedInBothBranches(false) == 2;
+  check assignedInBothBranches(false) == 1;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert blockBinds() == 1;
-  assert blockBinds() == 2
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check blockBinds() == 1;
+  check blockBinds() == 2
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testShadowsInput()
@@ -440,25 +440,25 @@ procedure testShadowsInput()
 {
   // The result comes from the local's initializer, so it is 101 whatever the
   // input is. If the input were read instead, these would differ.
-  assert shadowsInput(0 - 1) == 101;
-  assert shadowsInput(7) == 101;
-  assert shadowsInput(7) == 8
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check shadowsInput(0 - 1) == 101;
+  check shadowsInput(7) == 101;
+  check shadowsInput(7) == 8
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testDestructiveUpdates()
   opaque
 {
-  assert updateLocalOnce(3) == 4;
-  assert updateLocalOnce(3) == 5;
+  check updateLocalOnce(3) == 4;
+  check updateLocalOnce(3) == 5;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+
+  check updateLocalTwice(3) == 8;
+  check updateLocalTwice(3) == 7;
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
-  assert updateLocalTwice(3) == 8;
-  assert updateLocalTwice(3) == 7;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-
-  assert updateReadsItself(3) == 9;
-  assert updateTwoLocals(3) == 19
+  check updateReadsItself(3) == 9;
+  check updateTwoLocals(3) == 19
 };
 #end
 
@@ -493,7 +493,7 @@ procedure blockValueNoExit(a: int) returns (r: int)
 procedure testBlockValueNoExit()
   opaque
 {
-  assert blockValueNoExit(1) == 2
+  check blockValueNoExit(1) == 2
 };
 #end
 
@@ -524,12 +524,12 @@ procedure testBlockValueOuterLocal()
   entry
   opaque
 {
-  assert blockValueOuterLocal(1) == 4;
-  assert blockValueOuterLocal(1) == 3;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-  assert declaredAndAssignedBlockValue(1) == 6;
-  assert declaredAndAssignedBlockValue(1) == 3
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check blockValueOuterLocal(1) == 4;
+  check blockValueOuterLocal(1) == 3;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check declaredAndAssignedBlockValue(1) == 6;
+  check declaredAndAssignedBlockValue(1) == 3
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -547,7 +547,7 @@ procedure updateInputParameter(a: int) returns (r: int)
 procedure testUpdateInputParameter()
   opaque
 {
-  assert updateInputParameter(1) == 2
+  check updateInputParameter(1) == 2
 };
 #end
 
@@ -568,9 +568,9 @@ procedure readBeforeAssign() returns (r: int)
 procedure testReadBeforeAssign()
   opaque
 {
-  assert readBeforeAssign() == readBeforeAssign();
-  assert readBeforeAssign() == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check readBeforeAssign() == readBeforeAssign();
+  check readBeforeAssign() == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -591,9 +591,9 @@ procedure readInOwnAssign() returns (r: int)
 procedure testReadInOwnAssign()
   opaque
 {
-  assert readInOwnAssign() == readInOwnAssign();
-  assert readInOwnAssign() == 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check readInOwnAssign() == readInOwnAssign();
+  check readInOwnAssign() == 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -615,9 +615,9 @@ procedure onlyOneBranchAssigns(b: bool) returns (r: int)
 procedure testOnlyOneBranchAssigns()
   opaque
 {
-  assert onlyOneBranchAssigns(true) == 1;
-  assert onlyOneBranchAssigns(false) == 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check onlyOneBranchAssigns(true) == 1;
+  check onlyOneBranchAssigns(false) == 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -641,9 +641,9 @@ procedure exitSkipsTheAssignment(x: int, c: bool) returns (r: int)
 procedure testExitSkipsTheAssignment()
   opaque
 {
-  assert exitSkipsTheAssignment(77, false) == 2;
-  assert exitSkipsTheAssignment(77, true) == 77
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exitSkipsTheAssignment(77, false) == 2;
+  check exitSkipsTheAssignment(77, true) == 77
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -668,10 +668,10 @@ procedure exitSkipsAssignmentInBranch(d: bool, e: bool, x: int) returns (r: int)
 procedure testExitSkipsAssignmentInBranch()
   opaque
 {
-  assert exitSkipsAssignmentInBranch(false, false, 77) == 2;
-  assert exitSkipsAssignmentInBranch(true, false, 77) == 1;
-  assert exitSkipsAssignmentInBranch(true, true, 77) == 77
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exitSkipsAssignmentInBranch(false, false, 77) == 2;
+  check exitSkipsAssignmentInBranch(true, false, 77) == 1;
+  check exitSkipsAssignmentInBranch(true, true, 77) == 77
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -709,11 +709,11 @@ procedure innerDeclShadowsOuterBlock() returns (r: int)
 procedure testInnerDeclShadowsOuter()
   opaque
 {
-  assert innerDeclShadowsOuter(true) == 0;
-  assert innerDeclShadowsOuter(false) == 0;
-  assert innerDeclShadowsOuterBlock() == 0;
-  assert innerDeclShadowsOuter(true) == 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check innerDeclShadowsOuter(true) == 0;
+  check innerDeclShadowsOuter(false) == 0;
+  check innerDeclShadowsOuterBlock() == 0;
+  check innerDeclShadowsOuter(true) == 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -734,7 +734,7 @@ procedure innerDeclShadowsOuterWithProofStep() returns (r: int)
   {
     var x: int := 1
   };
-  assert 1 == 1;
+  check 1 == 1;
   return x
 };
 #end
@@ -752,7 +752,7 @@ procedure innerDeclShadowsOuterWithProofStep() returns (r: int)
 program Laurel;
 procedure proofStepOnlyBody() returns (r: int)
 {
-  assert true
+  check true
 };
 
 procedure proofStepOnlyBodyAssume() returns (r: int)
@@ -762,7 +762,7 @@ procedure proofStepOnlyBodyAssume() returns (r: int)
 
 procedure proofStepOnlyBodyString() returns (r: string)
 {
-  assert true
+  check true
 };
 #end
 
@@ -803,10 +803,10 @@ procedure updateInBranchFlowsOut(b: bool) returns (r: int)
 procedure testUpdateInBranchFlowsOut()
   opaque
 {
-  assert updateInBranchFlowsOut(true) == 1;
-  assert updateInBranchFlowsOut(false) == 0;
-  assert updateInBranchFlowsOut(true) == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check updateInBranchFlowsOut(true) == 1;
+  check updateInBranchFlowsOut(false) == 0;
+  check updateInBranchFlowsOut(true) == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -830,9 +830,9 @@ procedure shadowingWithHole(a: int) returns (r: int)
 procedure testShadowingWithHole()
   opaque
 {
-  assert shadowingWithHole(1) == shadowingWithHole(1);
-  assert shadowingWithHole(1) == shadowingWithHole(2)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check shadowingWithHole(1) == shadowingWithHole(1);
+  check shadowingWithHole(1) == shadowingWithHole(2)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -853,9 +853,9 @@ procedure callsPolyHole() opaque
 {
   var a: int := polyHole(3);
   var b: int := polyHole(3);
-  assert a == b;
-  assert a == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == b;
+  check a == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -872,7 +872,7 @@ procedure polyId<T>(x: T) returns (r: T)
 procedure testPolyId()
   opaque
 {
-  assert polyId(1) == polyId(1)
+  check polyId(1) == polyId(1)
 };
 #end
 
@@ -897,10 +897,10 @@ procedure fallThroughUnassigned(c: bool) returns (r: int)
 procedure testFallThroughUnassigned()
   opaque
 {
-  assert fallThroughUnassigned(true) == 1;
-  assert fallThroughUnassigned(false) == fallThroughUnassigned(false);
-  assert fallThroughUnassigned(false) == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check fallThroughUnassigned(true) == 1;
+  check fallThroughUnassigned(false) == fallThroughUnassigned(false);
+  check fallThroughUnassigned(false) == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -920,6 +920,6 @@ procedure assignNoExit() returns (r: int)
 procedure testAssignNoExit()
   opaque
 {
-  assert assignNoExit() == 7
+  check assignNoExit() == 7
 };
 #end

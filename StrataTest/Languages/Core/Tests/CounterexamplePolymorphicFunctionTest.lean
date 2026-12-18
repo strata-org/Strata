@@ -35,8 +35,8 @@ def genericCallPgm : Program :=
 #strata
 program Core;
 function idf<T>(x : T) : T { x }
-procedure mono(x : int) { assert [monoBad]: int.lt(x, 0); };
-procedure poly(x : int) { assert [polyBad]: int.lt(idf(x), 0); };
+procedure mono(x : int) { check [monoBad]: int.lt(x, 0); };
+procedure poly(x : int) { check [polyBad]: int.lt(idf(x), 0); };
 #end
 
 /--
@@ -105,7 +105,7 @@ procedure loopPoly(x : int) {
     i := int.add(i, 1);
   }
   if (i != 10) {
-    assert [loopPolyBad]: int.lt(idf(x), 0);
+    check [loopPolyBad]: int.lt(idf(x), 0);
   }
 };
 procedure callPolyInt() {
@@ -152,7 +152,7 @@ def synonymLocalPgm : Program :=
 #strata
 program Core;
 type T := int;
-procedure syn(x : int) { var v : T := x; assert [synBad]: int.lt(v, 0); };
+procedure syn(x : int) { var v : T := x; check [synBad]: int.lt(v, 0); };
 #end
 
 /--
@@ -196,7 +196,7 @@ def boxInstancePgm : Program :=
 #strata
 program Core;
 datatype Box (a : Type) { MkBox(v : a) };
-procedure P(x : int) { var b : Box int := MkBox(x); assert [t]: x != 7; };
+procedure P(x : int) { var b : Box int := MkBox(x); check [t]: x != 7; };
 #end
 
 /--

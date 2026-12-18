@@ -315,17 +315,19 @@ inductive InitStates {P : PureExpr} :
     HasVal.valueOfTy f v ty
 
 /-- The event trace emitted by a base command at its input snapshot. Assertions,
-assumptions, and covers emit their captured condition; all other commands are
-silent. -/
+check-only assertions, assumptions, and covers emit their captured condition; all other
+commands are silent. -/
 @[expose] def Cmd.emittedEvents :
     Cmd P → P.Factory → SemanticStore P → Trace P
   | .assert label expr metadata, f, σ =>
       [.assert { factory := f, store := σ, label, expr, metadata }]
+  | .check label expr metadata, f, σ =>
+      [.check { factory := f, store := σ, label, expr, metadata }]
   | .assume label expr metadata, f, σ =>
       [.assume { factory := f, store := σ, label, expr, metadata }]
   | .cover label expr metadata, f, σ =>
       [.cover { factory := f, store := σ, label, expr, metadata }]
-  | _, _, _ => []
+  | .init .., _, _ | .set .., _, _ => []
 
 /-- Event-producing semantics of the base commands over an abstract state `S`.
 
@@ -382,6 +384,11 @@ inductive EvalCmdStateE [HasFvar P] [HasBool P] {S : Type _} (store : S → Sema
   | eval_assert :
     EvalCmdStateE store eval Init Update f σ (.assert label e md) σ
       [.assert { factory := f, store := store σ, label := label, expr := e, metadata := md }]
+
+  /-- Preserve the state and emit the captured check-only assertion condition. -/
+  | eval_check :
+    EvalCmdStateE store eval Init Update f σ (.check label e md) σ
+      [.check { factory := f, store := store σ, label := label, expr := e, metadata := md }]
 
   /-- Preserve the state and emit the captured assumption condition. -/
   | eval_assume :
@@ -513,6 +520,14 @@ abbrev EvalCmdE.eval_assert {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factor
     EvalCmdE P f σ (.assert label e md) σ
       [.assert { factory := f, store := σ, label := label, expr := e, metadata := md }] :=
   EvalCmdStateE.eval_assert
+
+/-- Preserve the store and emit the captured check-only assertion condition. -/
+@[match_pattern]
+abbrev EvalCmdE.eval_check {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
+    {σ : SemanticStore P} {label : String} {e : P.Expr} {md : MetaData P} :
+    EvalCmdE P f σ (.check label e md) σ
+      [.check { factory := f, store := σ, label := label, expr := e, metadata := md }] :=
+  EvalCmdStateE.eval_check
 
 /-- Preserve the store and emit the captured assumption condition. -/
 @[match_pattern]

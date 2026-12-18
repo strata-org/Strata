@@ -31,26 +31,26 @@ program Laurel;
 procedure divLoop() opaque {
   var x: int := 1;
   while (10 / x > 2) invariant x >= 1 { x := x + 1 };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure modLoop() opaque {
   var x: int := 1;
   while (x % 10 < 9) invariant x >= 1 { x := x + 1 };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure divTLoop() opaque {
   var x: int := 1;
   while (10 /t x > 2) invariant x >= 1 { x := x + 1 };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure modTLoop() opaque {
   var x: int := 1;
   while (x %t 10 < 9) invariant x >= 1 { x := x + 1 };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure selectLoop(s: Sequence<int>)
   requires 0 < seqLength(s) && seqSelect(s, 0) > 0
@@ -58,8 +58,8 @@ procedure selectLoop(s: Sequence<int>)
 {
   var t: Sequence<int> := s;
   while (seqSelect(t, 0) > 0) invariant 0 < seqLength(t) { t := seqUpdate(t, 0, 0) };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure divisorReachesZero() opaque {
   var x: int := 3;
@@ -70,35 +70,35 @@ procedure divisorReachesZero() opaque {
 procedure guardedDivisorReachesZero() opaque {
   var x: int := 3;
   while (x != 0 && 10 / x > 2) invariant x >= 0 { x := x - 1 };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure blockInCondition() opaque {
   var x: int := 1;
   while ({ x + 1; 10 / x > 2 }) invariant x >= 1 { x := x + 1 };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure exitInCondition() opaque {
   var x: int := 0;
   {
     while ({ if (x > 5) then { exit L }; true }) invariant 0 <= x { x := x + 1 }
   } L;
-  assert x > 5
+  check x > 5
 };
 procedure exitInLabelledCondition() opaque {
   var x: int := 0;
   {
     while ({ { if (x > 5) then { exit L }; true } B }) invariant 0 <= x { x := x + 1 }
   } L;
-  assert x > 5
+  check x > 5
 };
 procedure exitInConditionReached() opaque {
   var x: int := 0;
   {
     while ({ if (x > 5) then { exit L }; true }) invariant 0 <= x { x := x + 1 }
   } L;
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 #end

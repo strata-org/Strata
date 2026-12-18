@@ -33,21 +33,21 @@ procedure inheritedFields(a: Extender)
   a#yValue := 2;
   a#zValue := 3;
 
-  assert a#xValue == 1;
-  assert a#yValue == 2;
-  assert a#zValue == 3
+  check a#xValue == 1;
+  check a#yValue == 2;
+  check a#zValue == 3
 };
 
 procedure typeCheckingAndCasting()
   opaque
 {
   var a: Base := new Base;
-  assert a is Base;
-  assert !(a is Extender);
+  check a is Base;
+  check !(a is Extender);
   var b: Extender := new Extender;
-  assert b is Base;
-  assert b is Base2;
-  assert b is Extender;
+  check b is Base;
+  check b is Base2;
+  check b is Extender;
 
   var c: Base := b;
   var d: Extender := c as Extender;
@@ -78,14 +78,14 @@ procedure diamondInheritance()
   b#bValue := 3;
   // tValue can not be used
 
-  assert b#lValue == 1;
-  assert b#rValue == 2;
-  assert b#bValue == 3;
+  check b#lValue == 1;
+  check b#rValue == 2;
+  check b#bValue == 3;
 
-  assert b is Left;
-  assert b is Right;
-  assert b is Top;
-  assert b is Bottom
+  check b is Left;
+  check b is Right;
+  check b is Top;
+  check b is Bottom
 };
 
 // A `Left` may be a `Bottom`, so testing it against, and casting it to, `Right` is allowed.
@@ -93,11 +93,11 @@ procedure crossCast()
   opaque
 {
   var l: Left := new Bottom;
-  assert l is Right;
+  check l is Right;
   var r: Right := l as Right;
-  assert r is Bottom;
+  check r is Bottom;
   var m: Left := new Left;
-  assert !(m is Right);
+  check !(m is Right);
   var s: Right := m as Right
 //                ^^^^^^^^^^ error: precondition does not hold
 };
@@ -140,8 +140,8 @@ procedure rootIsUsable()
   // The front-end root carries `message` and is usable directly.
   var b: Exception := new Exception;
   b#message := "root";
-  assert b#message == "root";
-  assert b is Exception
+  check b#message == "root";
+  check b is Exception
 };
 
 procedure userExceptionIsRooted()
@@ -151,12 +151,12 @@ procedure userExceptionIsRooted()
   // `message` is inherited from `Exception` two levels up the chain.
   e#message := "boom";
   e#code := 42;
-  assert e#message == "boom";
-  assert e#code == 42;
+  check e#message == "boom";
+  check e#code == 42;
   // A user exception is a subtype of its parent tier and of the root.
-  assert e is MyError;
-  assert e is AppException;
-  assert e is Exception
+  check e is MyError;
+  check e is AppException;
+  check e is Exception
 };
 
 procedure fatalTierEscapesCatchAll()
@@ -167,8 +167,8 @@ procedure fatalTierEscapesCatchAll()
   // predicated on `AppException` would not catch it. The escape falls out of
   // the subtype check, needing nothing beyond how the front-end wires `extends`.
   var f: Exception := new FatalError;
-  assert f is Exception;
-  assert !(f is AppException)
+  check f is Exception;
+  check !(f is AppException)
 };
 
 procedure runAll() entry
@@ -217,7 +217,7 @@ procedure genericChildConcreteParent()
   var b: BoxC<int> := new BoxC<int>;
   b#tag := 1;
   b#val := 7;
-  assert b#tag == 1 && b#val == 7
+  check b#tag == 1 && b#val == 7
 };
 #end
 
@@ -234,8 +234,8 @@ procedure genericChildConcreteParentFalse()
 {
   var b: BoxC<int> := new BoxC<int>;
   b#tag := 1;
-  assert b#tag == 2
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b#tag == 2
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -255,7 +255,7 @@ procedure genericChildGenericParent()
   var b: BoxG<int> := new BoxG<int>;
   b#tag := 1;
   b#val := 7;
-  assert b#tag == 1 && b#val == 7
+  check b#tag == 1 && b#val == 7
 };
 
 // Two instantiations get two distinct parent clones, so the inherited field is typed per
@@ -269,7 +269,7 @@ procedure genericChildGenericParentTwoInstantiations()
   bi#tag := 9;
   var bb: BoxG<bool> := new BoxG<bool>;
   bb#tag := true;
-  assert bi#tag == 9 && bb#tag == true
+  check bi#tag == 9 && bb#tag == true
 };
 
 // Same-instantiation upcast: reading the inherited field through the parent-typed variable.
@@ -281,7 +281,7 @@ procedure upcastSameInstantiation()
   var b: BoxG<int> := new BoxG<int>;
   b#tag := 5;
   var p: BaseG<int> := b;
-  assert p#tag == 5
+  check p#tag == 5
 };
 #end
 
@@ -298,8 +298,8 @@ procedure genericChildGenericParentFalse()
 {
   var b: BoxG<int> := new BoxG<int>;
   b#tag := 1;
-  assert b#tag == 2
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b#tag == 2
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -317,8 +317,8 @@ procedure upcastSameInstantiationFalse()
   var b: BoxG<int> := new BoxG<int>;
   b#tag := 1;
   var base: BaseG<int> := b;
-  assert base#tag == 2
-//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check base#tag == 2
+//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -345,7 +345,7 @@ procedure upcastThroughRemap()
   x#fst := true;
   x#snd := 9;
   var p: PairR<bool, int> := x;
-  assert p#fst == true && p#snd == 9
+  check p#fst == true && p#snd == 9
 };
 #end
 
@@ -364,8 +364,8 @@ procedure upcastThroughRemapFalse()
   var x: P2<int, bool> := new P2<int, bool>;
   x#snd := 9;
   var p: PairR<bool, int> := x;
-  assert p#snd == 8
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check p#snd == 8
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -388,7 +388,7 @@ procedure upcastThroughConcretization()
   var x: BoxK<bool> := new BoxK<bool>;
   x#b := 7;
   var p: BaseK<int> := x;
-  assert p#b == 7
+  check p#b == 7
 };
 #end
 
@@ -406,8 +406,8 @@ procedure upcastThroughConcretizationFalse()
   var x: BoxK<bool> := new BoxK<bool>;
   x#b := 7;
   var p: BaseK<int> := x;
-  assert p#b == 6
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check p#b == 6
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -468,7 +468,7 @@ procedure concreteChildInheritedFieldDirect()
 {
   var ib: IntBox := new IntBox;
   ib#val := 5;
-  assert ib#val == 5
+  check ib#val == 5
 };
 
 // Upcast to the monomorph parent and read through it.
@@ -481,7 +481,7 @@ procedure concreteChildUpcastToMonomorph()
   ib#val := 5;
   var b: BoxI<int> := ib;
   var got: int := b#val;
-  assert got == 5
+  check got == 5
 };
 
 // Three levels, with the monomorph at the top of the chain.
@@ -493,7 +493,7 @@ procedure concreteChildUpcastTransitive()
   var s: Super := new Super;
   s#val := 9;
   var b: BoxI<int> := s;
-  assert b#val == 9
+  check b#val == 9
 };
 #end
 
@@ -514,8 +514,8 @@ procedure concreteChildUpcastFalse()
   ib#val := 5;
   var b: BoxI<int> := ib;
   var got: int := b#val;
-  assert got == 6
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 6
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -534,11 +534,11 @@ procedure crossCastWithMonomorph()
   modifies *
 {
   var b: BoxI<int> := new TaggedBox;
-  assert b is Tag;
+  check b is Tag;
   var t: Tag := b as Tag;
   var u: Tag := new TaggedBox;
   var c: BoxI<int> := u as BoxI<int>;
   var v: Tag := new Tag;
-  assert !(v is BoxI<int>)
+  check !(v is BoxI<int>)
 };
 #end

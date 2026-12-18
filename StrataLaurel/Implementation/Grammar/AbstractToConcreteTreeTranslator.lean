@@ -268,10 +268,11 @@ where
       laurelOp "call" #[laurelOp "identifier" #[ident "has_next"], commaSep #[stmtExprToArg target]]
     | .Goto label .blockEnd => laurelOp "exit" #[ident label]
     | .Goto label .blockStart => laurelOp "goto" #[ident label]
-    | .Assert cond summary =>
+    -- A check-only assertion prints as `check`.
+    | .Assert cond summary checkOnly =>
       let errOpt := optionArg (summary.map fun msg =>
         laurelOp "errorSummary" #[.strlit sr msg])
-      laurelOp "assert" #[stmtExprToArg cond, errOpt]
+      laurelOp (if checkOnly then "check" else "assert") #[stmtExprToArg cond, errOpt]
     | .Assume cond => laurelOp "assume" #[stmtExprToArg cond]
     | .Throw value => laurelOp "throw" #[stmtExprToArg value]
     | .Try body catches finally? =>
@@ -588,14 +589,49 @@ def programToStrata (prog : Laurel.LaurelProgram) : StrataDDM.Program :=
   let procOps := (prog.staticFunctions ++ prog.staticProcedures).map procedureCommandOp |>.toArray
   StrataDDM.Program.create Laurel_map "Laurel" (fieldOps ++ heapFieldOps ++ typeOps ++ procOps)
 
+/-! ### Identifiers named `check`
+
+`check` is a Laurel keyword (the `check` statement), so an identifier named `check` is written
+`|check|`. DDM pipe-delimits keyword-named identifiers only under `quoteKeywords`, which also
+delimits every name that some token could swallow, such as each name starting with `t` (after
+` /t `): that would change how most programs print. So the printer delimits `check` alone: before
+formatting, an identifier `check` is renamed to `checkMark`, a name DDM must delimit (it starts
+with a control character); after formatting, the text `checkMark` becomes `check`, which leaves
+`|check|`. -/
+
+/-- The name an identifier `check` is printed under before `unmarkCheck`. -/
+private def checkMark : String := "\x01check"
+
+/-- The concrete syntax tree `a` with each identifier `check` renamed to `checkMark`. -/
+private partial def markCheck : Arg → Arg
+  | .op o => .op { o with args := o.args.map markCheck }
+  | .ident ann s => .ident ann (if s == "check" then checkMark else s)
+  | .option ann a => .option ann (a.map markCheck)
+  | .seq ann sep as => .seq ann sep (as.map markCheck)
+  | a => a
+
+/-- The operation `o` with each identifier `check` renamed to `checkMark`. -/
+private def markCheckOp (o : StrataDDM.Operation) : StrataDDM.Operation :=
+  { o with args := o.args.map markCheck }
+
+/-- The formatted text `f` with `checkMark` written `check`. -/
+private def unmarkCheck : Std.Format → Std.Format
+  | .text s => .text (s.replace checkMark "check")
+  | .append a b => .append (unmarkCheck a) (unmarkCheck b)
+  | .nest n f => .nest n (unmarkCheck f)
+  | .group f b => .group (unmarkCheck f) b
+  | .tag n f => .tag n (unmarkCheck f)
+  | f@.nil | f@.line | f@(.align _) => f
+
 /-- Format a Laurel program by converting to DDM concrete syntax and using the grammar-based formatter.
-    This avoids duplicating the grammar in a separate formatter. -/
+    This avoids duplicating the grammar in a separate formatter. An identifier named `check`
+    prints as `|check|`, so the text parses back to the same names. -/
 def formatProgram (prog : Laurel.LaurelProgram) : Std.Format :=
   let sp := programToStrata prog
   let c := sp.formatContext {}
   let s := sp.formatState
-  let fmts := sp.commands.map fun cmd => (StrataDDM.mformat cmd c s).format
-  Std.Format.joinSep fmts.toList "\n\n"
+  let fmts := sp.commands.map fun cmd => (StrataDDM.mformat (markCheckOp cmd) c s).format
+  unmarkCheck (Std.Format.joinSep fmts.toList "\n\n")
 
 open Std (Format format)
 open Std.Format
@@ -606,11 +642,13 @@ private def laurelFmtCtx : FormatContext :=
 private def laurelFmtState : FormatState where
   openDialects := ({} : Std.HashSet String).insert "Laurel"
 
+/-- The text of a fragment; an identifier named `check` prints as `|check|`. -/
 private def formatArg (a : Arg) : Format :=
-  (StrataDDM.mformat a laurelFmtCtx laurelFmtState).format
+  unmarkCheck (StrataDDM.mformat (markCheck a) laurelFmtCtx laurelFmtState).format
 
+/-- The text of an operation; an identifier named `check` prints as `|check|`. -/
 private def formatOp (o : StrataDDM.Operation) : Format :=
-  (StrataDDM.mformat o laurelFmtCtx laurelFmtState).format
+  unmarkCheck (StrataDDM.mformat (markCheckOp o) laurelFmtCtx laurelFmtState).format
 
 def formatHighType (t : HighTypeMd) : Format := formatArg (highTypeToArg t)
 def formatHighTypeVal (t : HighType) : Format := formatArg (highTypeValToArg t)

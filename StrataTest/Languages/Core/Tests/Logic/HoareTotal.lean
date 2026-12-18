@@ -376,7 +376,7 @@ theorem havoc_assume_pos_total :
     divergent run passes an assumption that fails. -/
 private abbrev gapBody : Core.Statements :=
   [Core.Statement.assume "a1" (opE Core.intGtOp rId 0) md,
-   Core.Statement.assert "a2" falseE md,
+   Core.Statement.check "a2" falseE md,
    Core.Statement.assume "a3" (opE Core.intLtOp rId 0) md,
    .loop (.det (.boolConst Core.valueLoc true)) none [] [] md]
 
@@ -397,7 +397,7 @@ theorem reachable_failing_assert_not_total (ρ : Env Core.Expression) (hp : Pinn
       (.step _ _ _ _ _ (.step_seq_inner (.step_cmd (.cmd_sem .eval_assume)))
         (.step _ _ _ _ _ .step_seq_done
           (.step _ _ _ _ _ .step_stmts_cons
-            (.step _ _ _ _ _ (.step_seq_inner (.step_cmd (.cmd_sem .eval_assert)))
+            (.step _ _ _ _ _ (.step_seq_inner (.step_cmd (.cmd_sem .eval_check)))
               (.step _ _ _ _ _ .step_seq_done (.refl _))))))
   have hassert := hterm.assertionsHoldIn hrun
   simp only [List.nil_append, List.append_nil, List.cons_append, Trace.AssertionsHoldIn]

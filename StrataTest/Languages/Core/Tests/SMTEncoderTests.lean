@@ -707,7 +707,7 @@ private def redexTestPgm : Program :=
           body := .structured [
             Statement.assume "arg_precondition" constLambdaRedex #[],
             Statement.init ⟨"v", ()⟩ (.forAll [] (.tcons "bool" [])) (.det constLambdaRedex) #[],
-            Statement.assert "goal" constLambdaRedex #[]] false } #[]] }
+            Statement.check "goal" constLambdaRedex #[]] false } #[]] }
 
 -- The `betaReduce` phase contracts the redex in all four positions: the
 -- assumption, the variable definition's RHS, the goal, and both distinctness
@@ -728,7 +728,7 @@ assert goal: true
     | .structured [
         Statement.assume _ a _,
         Statement.init _ _ (.det rhs) _,
-        Statement.assert _ g _] false => do
+        Statement.check _ g _] false => do
       IO.println s!"assume: {f!"{a}".pretty}"
       IO.println s!"init rhs: {f!"{rhs}".pretty}"
       IO.println s!"assert goal: {f!"{g}".pretty}"
@@ -924,7 +924,7 @@ procedure Test(x: string)
 spec { ensures true; }
 {
   assume x == "{\"key\":\"val\"}";
-  assert x == "{\"key\":\"val\"}";
+  check x == "{\"key\":\"val\"}";
 };
 #end
 
@@ -951,8 +951,8 @@ program Core;
 
 procedure P()
 {
-  assert [three_thirds]: real.add(real.add(frac{1, 3}, frac{1, 3}), frac{1, 3}) == 1.0;
-  assert [neg_neq_pos]: real.neg(frac{2, 3}) == frac{2, 3};
+  check [three_thirds]: real.add(real.add(frac{1, 3}, frac{1, 3}), frac{1, 3}) == 1.0;
+  check [neg_neq_pos]: real.neg(frac{2, 3}) == frac{2, 3};
 };
 #end
 

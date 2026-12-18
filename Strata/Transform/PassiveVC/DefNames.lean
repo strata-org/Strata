@@ -277,6 +277,8 @@ private theorem processCmd_inc (tys : TyMap Expression) (inline : Expression.Ty 
   | set x rhs md => exact hw x rhs md
   | assert l e md =>
     simpa [processCmd, CmdInc, Cmd.getVars] using fun y hy => incE_rename (nm := nm) tys m e y hy
+  | check l e md =>
+    simpa [processCmd, CmdInc, Cmd.getVars] using fun y hy => incE_rename (nm := nm) tys m e y hy
   | assume l e md =>
     simpa [processCmd, CmdInc, Cmd.getVars] using fun y hy => incE_rename (nm := nm) tys m e y hy
   | cover l e md =>
@@ -455,6 +457,7 @@ private theorem passifyWith_inc {p : PCFG Expression} {inline : Expression.Ty �
     have h0 := hI.1 _ c0 hc0
     cases c0 with
     | assert l e md => exact (show IncE nm e from h0).subst hsm
+    | check l e md => exact (show IncE nm e from h0).subst hsm
     | assume l e md => exact (show IncE nm e from h0).subst hsm
     | cover l e md => exact (show IncE nm e from h0).subst hsm
     | init => exact h0
@@ -529,7 +532,7 @@ private theorem goodE_wpToTarget {S : List Expression.Ident} (idx : Nat) :
     have hc := h c List.mem_cons_self
     cases c with
     | assume l e md => exact (GoodE.of_inc (show IncE nm e from hc)).imp (ih cur)
-    | assert l e md =>
+    | assert l e md | check l e md =>
       simp only [wpToTarget]
       split
       · exact GoodE.of_inc (show IncE nm e from hc)
@@ -549,6 +552,7 @@ private theorem goodE_wpAssumes {S : List Expression.Ident} {β : Expression.Exp
     cases c with
     | assume l e md => exact (GoodE.of_inc (show IncE nm e from hc)).imp ih
     | assert => exact ih
+    | check => exact ih
     | cover => exact ih
     | init => exact ih
     | set => exact ih
@@ -618,7 +622,7 @@ private theorem spCmdStep_ok (label : String) {s : SPInner} (hs : SPInOk nm s) {
       exact ⟨(h1.mono hsub).mono hsub2, (h2.mono hsub).mono hsub2⟩
     · exact hsub2 _ (by simp)
     · simp
-  | assert l e md =>
+  | assert l e md | check l e md =>
     simp only [SPInOk, spCmdStep]
     refine ⟨hO, hN, fun key v hv => ?_, hp, hf⟩
     rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert] at hv
@@ -764,7 +768,7 @@ private theorem wpCmdStep_ok (tgt : String) (k0 : Nat)
     (h : WInv nm k0 (st.1, st.2.1)) (c : Cmd Expression) :
     WInv nm k0 ((wpCmdStep pq nm tgt st c).1, (wpCmdStep pq nm tgt st c).2.1) := by
   cases c with
-  | assert l e md =>
+  | assert l e md | check l e md =>
     obtain ⟨hk, hv, hd⟩ := h
     have hr := foldl_wpAncStep_ok pq hc tgt st.2.2.2 st.1
       (List.filter (ancestorsOf pq.preds tgt).contains pq.order.reverse) (st.1, ∅, #[])
@@ -930,8 +934,9 @@ theorem defObligations_names {method : VcMethod} {p : PCFG Expression}
     · rcases hfp with ⟨key, ls, hk⟩ | ⟨-, hp⟩
       · exact (hat key _ hk).2
       · exact hp ▸ goodE_ff
-    · rcases hgl with hgl | ⟨l, qb, hq, lb, md, hm | hm⟩
+    · rcases hgl with hgl | ⟨l, qb, hq, lb, md, hm | hm | hm⟩
       · exact hgl ▸ goodE_tt
+      · exact GoodE.of_inc (hP l qb hq _ hm)
       · exact GoodE.of_inc (hP l qb hq _ hm)
       · exact GoodE.of_inc (hP l qb hq _ hm)
   -- the goal names

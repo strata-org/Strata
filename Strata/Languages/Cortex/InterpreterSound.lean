@@ -460,9 +460,10 @@ inductive ExtE (prog : UnorderedProgram) : CortexExpression.Factory →
   | releaseNone {f σ γ md} :
       σ (snapIndexVar entryLabel) = none →
       ExtE prog f σ γ (.snapshot releaseLabel md) (.done σ γ) []
-  /-- A base command other than an assertion steps as `EvalCmdE` relates it, and keeps the heap. -/
+  /-- A base command other than an assertion (an `assert` or a `check`) steps as `EvalCmdE`
+      relates it, and keeps the heap. -/
   | base {f σ γ c σ' evs} :
-      (∀ l e md, c ≠ .assert l e md) →
+      (∀ l e md, c ≠ .assert l e md ∧ c ≠ .check l e md) →
       EvalCmdE CortexExpression f σ c σ' evs →
       ExtE prog f σ γ (.cmd c) (.done σ' γ) evs
 
@@ -473,18 +474,19 @@ inductive ExtE (prog : UnorderedProgram) : CortexExpression.Factory →
   | .set (.field _ _) (.det _) _ => true
   | c => atVarRead c
 
-/-- What each Cortex command is, with the case split of `view prog`: an assertion is a base
-    command unless it stops the run (`stopSummary?`); a call of an unknown callee, or one that does
-    not fail at once (`callsWithoutBody`) whose arguments match the callee's formals (`callArgs`),
-    is a call with the identity instantiation; every other command is an extension command. -/
+/-- What each Cortex command is, with the case split of `view prog`: an assertion (an `assert`
+    or a `check`) is a base command unless it stops the run (`stopSummary?`); a call of an
+    unknown callee, or one that does not fail at once (`callsWithoutBody`) whose arguments
+    match the callee's formals (`callArgs`), is a call with the identity instantiation; every
+    other command is an extension command. -/
 @[expose] def kind (prog : UnorderedProgram) : IRCmd → CmdKind CortexExpression IRCmd Hdr
   | .cmd (.set (.var _) (.det (.read _ (.field _ _) _)) _) | .cmd (.set (.field _ _) (.det _) _) => .ext
   | .cmd c =>
     match c with
-    | .assert _ e md => match stopSummary? e md with
+    | .assert _ e md | .check _ e md => match stopSummary? e md with
       | some _ => .ext
       | none => .base c
-    | _ => .ext
+    | .assume .. | .cover .. | .init .. | .set .. => .ext
   | .call lhs n args md =>
     match prog.findProcedure? n with
     | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++
@@ -521,14 +523,17 @@ theorem heapAccess_cases {c : Cmd CortexExpression} (h : heapAccess c = true) :
         | (simp [heapAccess, atVarRead] at h)
   all_goals simp [heapAccess, atVarRead] at h
 
-/-- A command is a field access, an assertion, or neither. -/
+/-- A command is a field access, an `assert`, a `check`, or none of these. -/
 theorem cmd_cases (c : Cmd CortexExpression) :
-    heapAccess c = true ∨ (∃ l e md, c = .assert l e md) ∨
-      (heapAccess c = false ∧ ∀ l e md, c ≠ .assert l e md) := by
+    heapAccess c = true ∨ (∃ l e md, c = .assert l e md) ∨ (∃ l e md, c = .check l e md) ∨
+      (heapAccess c = false ∧ ∀ l e md, c ≠ .assert l e md ∧ c ≠ .check l e md) := by
   cases hh : heapAccess c
   · by_cases ha : ∃ l e md, c = .assert l e md
     · exact .inr (.inl ha)
-    · exact .inr (.inr ⟨rfl, fun l e md h => ha ⟨l, e, md, h⟩⟩)
+    · by_cases hk : ∃ l e md, c = .check l e md
+      · exact .inr (.inr (.inl hk))
+      · exact .inr (.inr (.inr ⟨rfl, fun l e md =>
+          ⟨fun h => ha ⟨l, e, md, h⟩, fun h => hk ⟨l, e, md, h⟩⟩⟩))
   · exact .inl rfl
 
 /-- `view prog` runs a field access as an extension command. -/
@@ -550,10 +555,19 @@ theorem view_cmd_assert (prog : UnorderedProgram) (l : String) (e : CortexExpres
       | none => .base (.assert l e md) := by
   cases hs : stopSummary? e md <;> simp [view, viewWith, hs]
 
+/-- `view prog` on a check: an extension command when it stops the run, else a base command. -/
+theorem view_cmd_check (prog : UnorderedProgram) (l : String) (e : CortexExpression.Expr)
+    (md : MetaData CortexExpression) :
+    view (m := HostM) prog (.cmd (.check l e md)) =
+      match stopSummary? e md with
+      | some s => .ext fun _ _ => throwThe StopReason (.stop s)
+      | none => .base (.check l e md) := by
+  cases hs : stopSummary? e md <;> simp [view, viewWith, hs]
+
 /-- `view prog` runs every other base command as an extension command: the step of the base
 command, under `stopAtUnspecified`. -/
 theorem view_cmd_other (prog : UnorderedProgram) {c : Cmd CortexExpression}
-    (hh : heapAccess c = false) (hc : ∀ l e md, c ≠ .assert l e md) :
+    (hh : heapAccess c = false) (hc : ∀ l e md, c ≠ .assert l e md ∧ c ≠ .check l e md) :
     view (m := HostM) prog (.cmd c) = .ext (fun fuel env => do
       pure (.done (← stopAtUnspecified fuel env.factory env.store.get c.readExprs
         (stepBaseCmdStore (P := CortexExpression) (m := HostM) fuel env.factory env.store c)))) := by
@@ -567,7 +581,8 @@ theorem view_cmd_other (prog : UnorderedProgram) {c : Cmd CortexExpression}
         | (simp [heapAccess] at hh; done)
         | (simp only [heapAccess, atVarRead] at hh
            simp only [view, viewWith, atVarRead, hh, Bool.false_eq_true, ite_false])
-  case assert => exact absurd rfl (hc _ _ _)
+  case assert => exact absurd rfl (hc _ _ _).1
+  case check => exact absurd rfl (hc _ _ _).2
   all_goals rfl
 
 /-- `kind prog` takes a field access for an extension command. -/
@@ -585,23 +600,33 @@ theorem kind_cmd_assert (prog : UnorderedProgram) (l : String) (e : CortexExpres
       | none => .base (.assert l e md) := by
   simp [kind]
 
+/-- `kind prog` on a check: an extension command when it stops the run, else a base command. -/
+theorem kind_cmd_check (prog : UnorderedProgram) (l : String) (e : CortexExpression.Expr)
+    (md : MetaData CortexExpression) :
+    kind prog (.cmd (.check l e md)) =
+      match stopSummary? e md with
+      | some _ => .ext
+      | none => .base (.check l e md) := by
+  simp [kind]
+
 /-- `kind prog` takes every other base command for an extension command. -/
 theorem kind_cmd_other (prog : UnorderedProgram) {c : Cmd CortexExpression}
-    (hh : heapAccess c = false) (hc : ∀ l e md, c ≠ .assert l e md) :
+    (hh : heapAccess c = false) (hc : ∀ l e md, c ≠ .assert l e md ∧ c ≠ .check l e md) :
     kind prog (.cmd c) = .ext := by
   rcases c with _ | ⟨loc, rhs, md⟩ | _ | _ | _
   case set =>
     rcases loc with x | ⟨o, r⟩ | ⟨a, i⟩ <;> rcases rhs with e | _ <;>
       (try rcases e with _ | _ | _ | ⟨_, l, _⟩ | _ | _ | _ | _ | _) <;>
       (try rcases l with _ | _ | _) <;> first | simp [kind] | (simp [heapAccess] at hh)
-  case assert => exact absurd rfl (hc _ _ _)
+  case assert => exact absurd rfl (hc _ _ _).1
+  case check => exact absurd rfl (hc _ _ _).2
   all_goals simp [kind]
 
-/-- A base command other than an assertion steps under `sem prog` exactly as `EvalCmdE` relates
-    it, and keeps the heap. -/
+/-- A base command other than an assertion (an `assert` or a `check`) steps under `sem prog`
+    exactly as `EvalCmdE` relates it, and keeps the heap. -/
 theorem evalCmdViewE_cmd_iff (prog : UnorderedProgram)
     (π : String → Option IProcedure) {c : Cmd CortexExpression}
-    (hc : ∀ l e md, c ≠ .assert l e md) (hh : heapAccess c = false)
+    (hc : ∀ l e md, c ≠ .assert l e md ∧ c ≠ .check l e md) (hh : heapAccess c = false)
     {f : CortexExpression.Factory}
     {σ σ' : SemanticStore CortexExpression} {hs hs' : RGlob}
     {evs : Imperative.Trace CortexExpression} :
@@ -650,11 +675,13 @@ private theorem kind_of_view {prog : UnorderedProgram} (c : IRCmd) :
     (∀ run, view (m := HostM) prog c = .ext run → kind prog c = .ext) := by
   cases c
   case cmd c =>
-    rcases cmd_cases c with hh | ⟨l, e, md, rfl⟩ | ⟨hh, hna⟩
+    rcases cmd_cases c with hh | ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨hh, hna⟩
     · obtain ⟨run, hv⟩ := view_cmd_heap prog hh
       exact ⟨fun b h => by simp [hv] at h, fun _ _ _ _ h => by simp [hv] at h,
         fun _ _ => kind_cmd_heap prog hh⟩
     · rw [view_cmd_assert, kind_cmd_assert]
+      cases hs : stopSummary? e md <;> simp
+    · rw [view_cmd_check, kind_cmd_check]
       cases hs : stopSummary? e md <;> simp
     · have hv := view_cmd_other prog hh hna
       exact ⟨fun b h => by simp [hv] at h, fun _ _ _ _ h => by simp [hv] at h,
@@ -1486,11 +1513,11 @@ private theorem extRun_ok {c : IRCmd} {r : ExtStep CortexExpression IRCmd Hdr}
   obtain ⟨rfl, rfl⟩ := h2
   exact ⟨σ', rfl, hostRun_stopAtUnspecified_ok h1⟩
 
-/-- A successful run of a base command other than an assertion, which `view prog` runs as an
-    extension command, is a run of the base step that `stopAtUnspecified` wraps: `EvalCmdE` relates
-    it, and it keeps the heap, so `ExtE.base` does. -/
+/-- A successful run of a base command other than an assertion (an `assert` or a `check`), which
+    `view prog` runs as an extension command, is a run of the base step that `stopAtUnspecified`
+    wraps: `EvalCmdE` relates it, and it keeps the heap, so `ExtE.base` does. -/
 private theorem base_ok (hc : ExtCtx F env) (hfac : FactoryWF (P := CortexExpression) F)
-    {c : Cmd CortexExpression} (hna : ∀ l e md, c ≠ .assert l e md)
+    {c : Cmd CortexExpression} (hna : ∀ l e md, c ≠ .assert l e md ∧ c ≠ .check l e md)
     {r : ExtStep CortexExpression IRCmd Hdr} {γ : RGlob} (hγ : (globHost prog).Denotes F st γ)
     (h : hostRun (do pure (.done (← stopAtUnspecified fuel env.factory env.store.get c.readExprs
       (stepBaseCmdStore (P := CortexExpression) (m := HostM) fuel env.factory env.store c)))) o st =
@@ -1523,10 +1550,15 @@ theorem viewSound (prog : UnorderedProgram) :
     refine ⟨(kind_of_view c).1 b h, ?_⟩
     cases c
     case cmd b' =>
-      rcases cmd_cases b' with hh | ⟨l, e, md', rfl⟩ | ⟨hh, hna⟩
+      rcases cmd_cases b' with hh | ⟨l, e, md', rfl⟩ | ⟨l, e, md', rfl⟩ | ⟨hh, hna⟩
       · obtain ⟨run, hv⟩ := view_cmd_heap prog hh
         rw [hv] at h; cases h
       · rw [view_cmd_assert] at h
+        cases hs : stopSummary? e md' <;> simp only [hs, Calls.CmdView.base.injEq,
+          reduceCtorEq] at h
+        subst h
+        rfl
+      · rw [view_cmd_check] at h
         cases hs : stopSummary? e md' <;> simp only [hs, Calls.CmdView.base.injEq,
           reduceCtorEq] at h
         subst h
@@ -1545,7 +1577,7 @@ theorem viewSound (prog : UnorderedProgram) :
     have hc : ExtCtx F env := ⟨hEval, hden, hrf, henv⟩
     cases c
     case cmd c =>
-      rcases cmd_cases c with hh | ⟨l, e, md', rfl⟩ | ⟨hh, hna⟩
+      rcases cmd_cases c with hh | ⟨l, e, md', rfl⟩ | ⟨l, e, md', rfl⟩ | ⟨hh, hna⟩
       · rcases heapAccess_cases hh with ⟨x, mm, o', r', ty, md', rfl⟩ | ⟨o', r', v, md', rfl⟩ |
           ⟨x, mm, y, ty, md', rfl, hx⟩
         · simp only [view, viewWith, Calls.CmdView.ext.injEq] at hvc
@@ -1563,6 +1595,11 @@ theorem viewSound (prog : UnorderedProgram) :
           obtain ⟨rfl, rfl⟩ := h2
           exact ext_of_ok hG hS (extCmd_readVarAt_ok hc hH hS hx h1)
       · rw [view_cmd_assert] at hvc
+        cases hs : stopSummary? e md' <;> simp only [hs, Calls.CmdView.ext.injEq,
+          reduceCtorEq] at hvc
+        subst hvc
+        exact absurd hr hostRun_throwCortex_ne
+      · rw [view_cmd_check] at hvc
         cases hs : stopSummary? e md' <;> simp only [hs, Calls.CmdView.ext.injEq,
           reduceCtorEq] at hvc
         subst hvc
@@ -1906,10 +1943,12 @@ private theorem entryCfg_allCmds (prog : UnorderedProgram) (body : Body)
       intro x _
       cases x
       case assert _ e md _ => cases hs : stopSummary? e md <;> simp [Calls.CmdOk, sem, kind, hs]
+      case check _ e md _ => cases hs : stopSummary? e md <;> simp [Calls.CmdOk, sem, kind, hs]
       case set loc e md _ =>
         have hk : kind prog (.cmd (.set loc e md)) = .ext := by
-          rcases cmd_cases (.set loc e md) with hh | ⟨l, e', md', h⟩ | ⟨hh, hna⟩
+          rcases cmd_cases (.set loc e md) with hh | ⟨l, e', md', h⟩ | ⟨l, e', md', h⟩ | ⟨hh, hna⟩
           · exact kind_cmd_heap prog hh
+          · cases h
           · cases h
           · exact kind_cmd_other prog hh hna
         simp [Calls.CmdOk, sem, hk]

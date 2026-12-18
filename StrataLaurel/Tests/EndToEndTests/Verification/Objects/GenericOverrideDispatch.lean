@@ -57,9 +57,9 @@ procedure main() entry opaque modifies * {
   var d: Dog := new Dog;
   var c: Cat := new Cat;
   var r: Cell<Animal> := b#m(d, c);
-  assert r#v == d;
-  assert r#v != d
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check r#v == d;
+  check r#v != d
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -95,9 +95,9 @@ composite Sub extends Base {
 procedure main() entry opaque modifies * {
   var b: Base := new Sub;
   assign var s: int, var r: bool := b#m(5);
-  assert s == 5;
-  assert s == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check s == 5;
+  check s == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -135,9 +135,9 @@ composite Sub extends Base {
 procedure u() opaque {
   var b: Base := new Sub;
   var r: int := b#m(3);
-  assert r == 3;
-  assert r == 4
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 3;
+  check r == 4
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -168,9 +168,9 @@ composite Sub<T> extends Box<T> {
 procedure main() entry opaque modifies * {
   var b: Box<int> := new Sub<int>;
   var r: int := b#get(5);
-  assert r == 5;
-  assert r == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 5;
+  check r == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -207,9 +207,9 @@ composite Sub<T> extends Box<T>, Tag {
 procedure main() entry opaque modifies * {
   var b: Box<bool> := new Sub<bool>;
   var r: int := b#m(3);
-  assert r == 1;
-  assert r != 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 1;
+  check r != 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -246,9 +246,9 @@ composite C<T> extends B<T> {
 procedure main() entry opaque modifies * {
   var a: A<int> := new C<int>;
   var r: int := a#get(5);
-  assert r == 5;
-  assert r == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 5;
+  check r == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -286,9 +286,9 @@ composite Sub<T> extends Mid<T>, Box<int> {
 procedure main() entry opaque modifies * {
   var b: Box<int> := new Sub<int>;
   var r: int := b#get(5);
-  assert r == 5;
-  assert r == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 5;
+  check r == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 

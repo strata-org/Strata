@@ -129,7 +129,7 @@ theorem mem_cfgExprs_wrapProcCFG {q : Procedure} {g : Core.DetCFG} {e : Expressi
     · simp only [procPosts, Check.asserts, List.map_map, List.mem_map] at hc
       obtain ⟨⟨l, chk⟩, hm, rfl⟩ := hc
       cases hattr : chk.attr <;>
-        simp only [Statement.cmdExprs, HasPassiveCmds.assume, HasPassiveCmds.assert,
+        simp only [Statement.cmdExprs, HasPassiveCmds.assume, HasPassiveCmds.check,
           Function.comp_apply, hattr, Cmd.readExprs, List.mem_cons, List.not_mem_nil,
           or_false] at he <;> subst he
       · exact .inl rfl
@@ -192,7 +192,7 @@ private theorem typeOldSnapshot_of_wt {C : LContext CoreLParams} {P : Program}
         | some _ => rfl
       | const | op | bvar | abs | quant | app | ite | eq => rfl
     | init_nondet _ _ _ _ _ _ hxty _ _ => subst hxty; rfl
-    | set_det | set_nondet | assert | assume | cover => rfl
+    | set_det | set_nondet | assert | check | assume | cover => rfl
 
 /-- The commands of a list the type checker types have no snapshot read to type. -/
 private theorem typeOldSnapshot_of_cmdsWt {C : LContext CoreLParams} {P : Program}
@@ -286,7 +286,7 @@ private theorem cmdGT_of {F : Lambda.Factory CoreLParams} (c : Command)
       cases e with
       | det e => exact he e (by simp [Statement.cmdExprs, Cmd.readExprs, ExprOrNondet.toList])
       | nondet => rfl
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       exact he e (by simp [Statement.cmdExprs, Cmd.readExprs])
   | call => rfl
 

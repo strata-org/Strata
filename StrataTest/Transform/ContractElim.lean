@@ -65,12 +65,12 @@ procedure $__impl_P (inout x : int, out y : int)
   $__impl_body_P: {
     y := x;
   }
-  assert [P_ensures_1]: y == old x;
+  check [P_ensures_1]: y == old x;
   assume [P_ensures_1]: y == old x;
 };
 procedure P (inout x : int, out y : int)
 {
-  assert [P_requires_0]: int.gt(x, 0);
+  check [P_requires_0]: int.gt(x, 0);
   assume [P_requires_0]: int.gt(x, 0);
   call $__impl_P(inout x, out y);
   assume [P_ensures_1]: y == old x;
@@ -152,12 +152,12 @@ procedure $__impl_P (inout x : int, out y : int)
     y := x;
     exit $__impl_body_P;
   }
-  assert [P_ensures_1]: y == old x;
+  check [P_ensures_1]: y == old x;
   assume [P_ensures_1]: y == old x;
 };
 procedure P (inout x : int, out y : int)
 {
-  assert [P_requires_0]: int.gt(x, 0);
+  check [P_requires_0]: int.gt(x, 0);
   assume [P_requires_0]: int.gt(x, 0);
   call $__impl_P(inout x, out y);
   assume [P_ensures_1]: y == old x;
@@ -196,7 +196,7 @@ procedure $__impl_f (out y : bool, inout j : bool, k : bool, x : bool)
 procedure f (out y : bool, inout j : bool, k : bool, x : bool)
 {
   assume [f_requires_0]: x == k;
-  assert [f_requires_1]: x == j;
+  check [f_requires_1]: x == j;
   assume [f_requires_1]: x == j;
   call $__impl_f(out y, inout j, k, x);
   assume [f_ensures_2]: y == x;
@@ -215,8 +215,8 @@ procedure h (inout j : bool, k : bool)
 
 /-! ## Free clauses of a procedure with a body
 
-The implementation assumes every precondition and asserts only the non-free postconditions; the
-procedure asserts only the non-free preconditions and assumes every postcondition. -/
+The implementation assumes every precondition and checks only the non-free postconditions; the
+procedure checks only the non-free preconditions and assumes every postcondition. -/
 
 def freeBodyPgm :=
 #strata
@@ -241,7 +241,7 @@ procedure $__impl_F (x : int, out y : int)
   $__impl_body_F: {
     y := x;
   }
-  assert [F_ensures_1]: y == x;
+  check [F_ensures_1]: y == x;
   assume [F_ensures_1]: y == x;
   assume [F_ensures_2]: int.ge(y, x);
 };
@@ -288,12 +288,12 @@ rec procedure $__impl_R (n : int, out r : int)
       call R(int.sub(n, 1), out r);
     }
   }
-  assert [R_ensures_1]: int.ge(r, 0);
+  check [R_ensures_1]: int.ge(r, 0);
   assume [R_ensures_1]: int.ge(r, 0);
 }
 procedure R (n : int, out r : int)
 {
-  assert [R_requires_0]: int.ge(n, 0);
+  check [R_requires_0]: int.ge(n, 0);
   assume [R_requires_0]: int.ge(n, 0);
   call $__impl_R(n, out r);
   assume [R_ensures_1]: int.ge(r, 0);
@@ -439,7 +439,7 @@ procedure $__impl___g (out r : int)
   $__impl___body_g: {
     call $__impl_g(out r);
   }
-  assert [g_ensures_0]: int.ge(r, 0);
+  check [g_ensures_0]: int.ge(r, 0);
   assume [g_ensures_0]: int.ge(r, 0);
 };
 procedure g (out r : int)
@@ -546,7 +546,7 @@ spec {
 };
 procedure Caller(out r : int) {
   call Inc(3, out r);
-  assert [r_pos]: int.gt(r, 0);
+  check [r_pos]: int.gt(r, 0);
 };
 #end
 

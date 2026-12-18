@@ -63,17 +63,17 @@ variable {P : PureExpr} {CmdT : Type} {chk : Event P → Bool}
     whose checks pass, followed by a step whose first rejected check is that assertion. -/
 private theorem failed_parts_rel {α : Type _} {r : α → Trace P → α → Prop} {c c' : α}
     {T : Trace P} (h : ReflTransTrace r c T c') (hfra : FirstRejectIsAssert chk T) :
-    ∃ tr c₂ pre a post c₃, ReflTransTrace r c tr c₂ ∧ ChecksPass chk tr ∧
-      r c₂ (pre ++ Event.assert a :: post) c₃ ∧ ChecksPass chk pre ∧
-      chk (.assert a) = false := by
+    ∃ tr c₂ pre e post c₃, ReflTransTrace r c tr c₂ ∧ ChecksPass chk tr ∧
+      r c₂ (pre ++ e :: post) c₃ ∧ ChecksPass chk pre ∧ e.isAssertion = true ∧
+      chk e = false := by
   induction h with
   | refl => obtain ⟨_ | _, _, _, h, -⟩ := hfra <;> cases h
   | step x evs y rest z hs _ ih =>
-    rcases FirstRejectIsAssert.append hfra with ⟨pre, a, post, rfl, hp, ha⟩ | ⟨hpe, hfr⟩
-    · exact ⟨[], x, pre, a, post, y, .refl _, nofun, hs, hp, ha⟩
-    · obtain ⟨tr, c₂, pre, a, post, c₃, hr, hp, hst, hpre, ha⟩ := ih hfr
-      exact ⟨evs ++ tr, c₂, pre, a, post, c₃, .step _ _ _ _ _ hs hr, ChecksPass.append.2 ⟨hpe, hp⟩,
-        hst, hpre, ha⟩
+    rcases FirstRejectIsAssert.append hfra with ⟨pre, e, post, rfl, hp, hae, ha⟩ | ⟨hpe, hfr⟩
+    · exact ⟨[], x, pre, e, post, y, .refl _, nofun, hs, hp, hae, ha⟩
+    · obtain ⟨tr, c₂, pre, e, post, c₃, hr, hp, hst, hpre, hae, ha⟩ := ih hfr
+      exact ⟨evs ++ tr, c₂, pre, e, post, c₃, .step _ _ _ _ _ hs hr, ChecksPass.append.2 ⟨hpe, hp⟩,
+        hst, hpre, hae, ha⟩
 
 /-- A run observed as failing ended with a rejected check. -/
 private theorem ofRun_failed {r : Option (Except (Exit PEmpty (Event Expression))
@@ -219,19 +219,24 @@ theorem procedureAssertsValidOnTraces_iff (I : ConditionInterp.{1, w} Expression
       cases hs with
       | @failed tr pre post _ _ a hrun hp hst hpre ha =>
         obtain ⟨cfg, -, hr⟩ := starAnyE_stmt (ReflTransTrace.trans _ hrun (rtt_single hst))
-        exact hvalid _ _ hr ⟨tr ++ pre, a, post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩, ha⟩
+        exact hvalid _ _ hr ⟨tr ++ pre, .assert a, post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩,
+          rfl, ha⟩
+      | @failedCheck tr pre post _ _ a hrun hp hst hpre ha =>
+        obtain ⟨cfg, -, hr⟩ := starAnyE_stmt (ReflTransTrace.trans _ hrun (rtt_single hst))
+        exact hvalid _ _ hr ⟨tr ++ pre, .check a, post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩,
+          rfl, ha⟩
     · have hcr := commit_res (chkOf I w)
         (Core.Specification.postconditionAsserts proc r.env.toEnv) s'
       rw [hc] at hcr
-      obtain ⟨pre, post, a, heq, hpre, ha, -⟩ := hcr
+      obtain ⟨pre, post, ev, heq, hpre, hasn, ha, -⟩ := hcr
       have hcon : ∀ T ρ', ChecksPass (chkOf I w) T →
           (Core.Logic.EventLang.coreBlock p.findProcByString?).TerminatesAt
             [Stmt.block "" ss #[]] ρ₀ T ρ' → r.env.toEnv = ρ' → False := fun T ρ' hp ht hρ => by
         have hv := (assertionsValid_iff_noRejectedAssert I _).1
           (h.contract proc ss opq hf hb ρ₀ ρ' T hent ht) w
         subst hρ
-        exact hv ⟨T ++ pre, a, post, by rw [heq, List.append_assoc],
-          ChecksPass.append.2 ⟨hp, hpre⟩, ha⟩
+        exact hv ⟨T ++ pre, ev, post, by rw [heq, List.append_assoc],
+          ChecksPass.append.2 ⟨hp, hpre⟩, hasn, ha⟩
       rw [hd] at hs
       cases r with
       | normal ρm =>
@@ -258,12 +263,18 @@ theorem procedureAssertsValidOnTraces_iff (I : ConditionInterp.{1, w} Expression
         ReflTransTrace (StepStmtE Expression (EvalCmdExtE p.findProcByString?))
           (.stmt (Stmt.block "" ss #[]) ρ₀) T cfg → ∀ w, ¬ FirstRejectIsAssert (chkOf I w) T := by
       intro ρ₀ hent cfg T hr w hfra
-      obtain ⟨tr, c₂, pre, a, post, c₃, hrun, hp, hst, hpre, ha⟩ := failed_parts_rel hr hfra
-      obtain ⟨ω, hω⟩ := denote_complete p.findProcByString? .body (chkOf I w) name
-        (.stmt (.stmt (Stmt.block "" ss #[]) ρ₀)) _ hent.1.var
-        (.failed (stmtRun_lift hrun) hp (.stmt hst) hpre ha)
-      obtain ⟨c, s, hd⟩ := ofRun_failed hω
-      exact verify_fail_of_body hf hb hd (h proc hf w ρ₀ ω hent)
+      obtain ⟨tr, c₂, pre, e, post, c₃, hrun, hp, hst, hpre, hae, ha⟩ := failed_parts_rel hr hfra
+      cases e <;> simp only [Event.isAssertion, Bool.false_eq_true] at hae
+      · obtain ⟨ω, hω⟩ := denote_complete p.findProcByString? .body (chkOf I w) name
+          (.stmt (.stmt (Stmt.block "" ss #[]) ρ₀)) _ hent.1.var
+          (.failed (stmtRun_lift hrun) hp (.stmt hst) hpre ha)
+        obtain ⟨c, s, hd⟩ := ofRun_failed hω
+        exact verify_fail_of_body hf hb hd (h proc hf w ρ₀ ω hent)
+      · obtain ⟨ω, hω⟩ := denote_complete p.findProcByString? .body (chkOf I w) name
+          (.stmt (.stmt (Stmt.block "" ss #[]) ρ₀)) _ hent.1.var
+          (.failedCheck (stmtRun_lift hrun) hp (.stmt hst) hpre ha)
+        obtain ⟨c, s, hd⟩ := ofRun_failed hω
+        exact verify_fail_of_body hf hb hd (h proc hf w ρ₀ ω hent)
     refine ⟨⟨proc, hf⟩, fun a => ⟨proc, ss, opq, hf, hb, fun ρ₀ cfg T hent hr =>
       Trace.AssertionValid.of_assertionsValid I a
         ((assertionsValid_iff_noRejectedAssert I T).2 (key ρ₀ hent cfg T hr))⟩, ?_⟩
@@ -271,17 +282,23 @@ theorem procedureAssertsValidOnTraces_iff (I : ConditionInterp.{1, w} Expression
     obtain rfl : proc = proc' := Option.some.inj (hf.symm.trans hf')
     obtain rfl : ss = ss' := (Body.structured.inj (hb.symm.trans hb')).1
     refine (assertionsValid_iff_noRejectedAssert I _).2 fun w hfra => ?_
-    rcases FirstRejectIsAssert.append hfra with hT | ⟨hp, pre, a, post, heq, hpre, ha⟩
+    rcases FirstRejectIsAssert.append hfra with hT | ⟨hp, pre, a, post, heq, hpre, hae, ha⟩
     · rcases hterm with hr | ⟨l, hr⟩
       · exact key ρ₀ hent _ T ((stmts_single_terminalE _).1 hr) w hT
       · exact key ρ₀ hent _ T ((stmts_single_exitingE _).1 hr) w hT
-    · have hpost : ∀ (r : Outcome Expression Ref) (s : MState Expression Ref)
+    · have hcf : ∀ s : MState Expression Ref, ∃ c s'',
+          commit Ref (chkOf I w) (pre ++ a :: post) s = some (.error (.failed c), s'') := by
+        intro s
+        cases a <;> simp only [Event.isAssertion, Bool.false_eq_true] at hae
+        · exact ⟨_, _, commit_failed _ hpre ha s⟩
+        · exact ⟨_, _, commit_failedCheck _ hpre ha s⟩
+      have hpost : ∀ (r : Outcome Expression Ref) (s : MState Expression Ref)
           (ω : Oracle Expression Ref),
           denote Ref p.findProcByString? .body (chkOf I w) name
             (MAnyConfig.ofConfig (.stmt (.stmt (Stmt.block "" ss #[]) ρ₀))) (MState.init ω) =
-            some (.ok r, s) → r.env.toEnv = ρ' → False := fun r s ω hd hρ =>
-        verify_fail_of_post hf hb hd (by rw [hρ, heq]; exact commit_failed _ hpre ha s)
-          (h proc hf w ρ₀ ω hent)
+            some (.ok r, s) → r.env.toEnv = ρ' → False := fun r s ω hd hρ => by
+        obtain ⟨c, s'', hcs⟩ := hcf s
+        exact verify_fail_of_post hf hb hd (by rw [hρ, heq]; exact hcs) (h proc hf w ρ₀ ω hent)
       rcases hterm with hr | ⟨l, hr⟩
       · obtain ⟨ω, hω⟩ := denote_complete p.findProcByString? .body (chkOf I w) name
           (.stmt (.stmt (Stmt.block "" ss #[]) ρ₀)) _ hent.1.var
@@ -427,15 +444,24 @@ theorem verdictCorrect_valid_iff (I : ConditionInterp.{1, w} Expression)
     | @failed tr pre post _ _ a' hrun hp hst hpre ha =>
       obtain ⟨n, hn⟩ := (raises_iff input e _).2 ⟨_, ReflTransTrace.trans _ hrun (rtt_single hst)⟩
       exact (assertionValid_iff_noRejectedAssert I a _).1 (h e he n _ hn) wd
-        ⟨tr ++ pre, a', post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩, ha⟩
+        ⟨tr ++ pre, .assert a', post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩, rfl, ha⟩
+    | @failedCheck tr pre post _ _ a' hrun hp hst hpre ha =>
+      obtain ⟨n, hn⟩ := (raises_iff input e _).2 ⟨_, ReflTransTrace.trans _ hrun (rtt_single hst)⟩
+      exact (assertionValid_iff_noRejectedAssert I a _).1 (h e he n _ hn) wd
+        ⟨tr ++ pre, .check a', post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩, rfl, ha⟩
   · intro hm e he n trace hr
     refine (assertionValid_iff_noRejectedAssert I a trace).2 fun wd hfra => ?_
     obtain ⟨c, hc⟩ := (raises_iff input e trace).1 ⟨n, hr⟩
-    obtain ⟨tr, c₂, pre, a', post, c₃, hrun, hp, hst, hpre, ha⟩ := failed_parts_rel hc hfra
-    obtain ⟨ω, hω⟩ := denote_complete input.prog.findProcByString? .body _ e.procName _ _
-      (hwf e he) (.failed hrun hp hst hpre ha)
-    obtain ⟨c', s, hd⟩ := ofRun_failed hω
-    exact not_wp_noFail_iff.2 ⟨c', s, hd⟩ (hm e he wd ω)
+    obtain ⟨tr, c₂, pre, a', post, c₃, hrun, hp, hst, hpre, hae, ha⟩ := failed_parts_rel hc hfra
+    cases a' <;> simp only [Event.isAssertion, Bool.false_eq_true] at hae
+    · obtain ⟨ω, hω⟩ := denote_complete input.prog.findProcByString? .body _ e.procName _ _
+        (hwf e he) (.failed hrun hp hst hpre ha)
+      obtain ⟨c', s, hd⟩ := ofRun_failed hω
+      exact not_wp_noFail_iff.2 ⟨c', s, hd⟩ (hm e he wd ω)
+    · obtain ⟨ω, hω⟩ := denote_complete input.prog.findProcByString? .body _ e.procName _ _
+        (hwf e he) (.failedCheck hrun hp hst hpre ha)
+      obtain ⟨c', s, hd⟩ := ofRun_failed hω
+      exact not_wp_noFail_iff.2 ⟨c', s, hd⟩ (hm e he wd ω)
 
 end Verdict
 

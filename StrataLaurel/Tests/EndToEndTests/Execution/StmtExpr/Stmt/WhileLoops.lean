@@ -21,7 +21,7 @@ procedure countDown()
     {
         i := i - 1
     };
-    assert i == 0
+    check i == 0
 };
 
 procedure countUp()
@@ -36,7 +36,7 @@ procedure countUp()
     {
         i := i + 1
     };
-    assert i == n
+    check i == n
 };
 #end
 
@@ -117,7 +117,7 @@ procedure invariantIsCheckedBeforeTheConditionAssigns()
 //              ^^^^^^ error: loop invariant 0 on entry does not hold
     {
     };
-    assert x == 5
+    check x == 5
 };
 #end
 
@@ -188,7 +188,7 @@ procedure longBracedLoop()
   while (i < 600000) {
     i := i + 1
   };
-  assert i == 600000
+  check i == 600000
 };
 #end
 
@@ -204,7 +204,7 @@ procedure longLabelledLoop()
     i := i + 1;
     if (i == 0) then { exit next }
   } next;
-  assert i == 600000
+  check i == 600000
 };
 #end
 

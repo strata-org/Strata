@@ -99,7 +99,7 @@ private def runtimeVsProved (links : List RuntimeBackLink) : Bool :=
   (.assert tgt) baseOutcome) == some [Core.false, Core.true]
 
 /-- The unit `assert [t]: false`. -/
-private def assertUnit : List Statement := [.cmd (.cmd (.assert "t" Core.false .empty))]
+private def assertUnit : List Statement := [.cmd (.cmd (.check "t" Core.false .empty))]
 /-- The counterexample at the start of `assertUnit` in the empty store. -/
 private def startCex : CexA Expression Command := {
   cfg := .stmts assertUnit env
@@ -221,7 +221,7 @@ private def linkName : RuntimeBackLink → String
 private def endToEndProgram : Program := { decls := [.proc {
   header := { name := ⟨"P", ()⟩, typeArgs := [], inputs := [], outputs := [] }
   spec := { preconditions := [], postconditions := [] }
-  body := .structured [.cmd (.cmd (.assert "end-to-end" Core.false #[]))] false } #[]] }
+  body := .structured [.cmd (.cmd (.check "end-to-end" Core.false #[]))] false } #[]] }
 
 /-- Run the default pipeline on `endToEndProgram`: the output program, the final factory,
     and the recorded links. -/
@@ -238,7 +238,7 @@ private def runEndToEnd : IO (Program × @Lambda.Factory CoreLParams × List Run
 /-- The counterexample at the statement `assert [end-to-end]: false` in the empty store with
     factory `F`. -/
 private def endToEndCex (F : @Lambda.Factory CoreLParams) : CexA Expression Command := {
-  cfg := .stmt (.cmd (.cmd (.assert "end-to-end" Core.false #[]))) {
+  cfg := .stmt (.cmd (.cmd (.check "end-to-end" Core.false #[]))) {
     store := .ofStore fun _ => none, factory := F }
   oracle := [] }
 

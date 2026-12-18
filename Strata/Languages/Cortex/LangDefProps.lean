@@ -539,16 +539,18 @@ and emits an event of the same value. -/
 theorem evalCmdE_check_congr {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expression}
     {evs : Trace Core.Expression} (h : EvalCmdE Core.Expression f σ c σ₁ evs)
     (hr : c.readsHeap = true)
-    (he : ∀ l e md, (c = .assert l e md ∨ c = .assume l e md ∨ c = .cover l e md) →
-      Core.Expression.eval f σ' e = Core.Expression.eval f σ e) :
+    (he : ∀ l e md, (c = .assert l e md ∨ c = .check l e md ∨ c = .assume l e md ∨
+      c = .cover l e md) → Core.Expression.eval f σ' e = Core.Expression.eval f σ e) :
     σ₁ = σ ∧ ∃ evs', EvalCmdE Core.Expression f σ' c σ' evs' ∧
       List.Rel₂ (Event.SameValue (fun _ => True)) evs evs' := by
   cases c <;> simp only [Cmd.readsHeap, Bool.false_eq_true] at hr <;> cases h
   · exact ⟨rfl, _, .eval_assert, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inl rfl)⟩ .nil⟩
-  · exact ⟨rfl, _, .eval_assume, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inr (.inl rfl))⟩
+  · exact ⟨rfl, _, .eval_check, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inr (.inl rfl))⟩
       .nil⟩
-  · exact ⟨rfl, _, .eval_cover, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inr (.inr rfl))⟩
-      .nil⟩
+  · exact ⟨rfl, _, .eval_assume, .cons ⟨rfl, rfl, trivial, rfl, rfl,
+      he _ _ _ (.inr (.inr (.inl rfl)))⟩ .nil⟩
+  · exact ⟨rfl, _, .eval_cover, .cons ⟨rfl, rfl, trivial, rfl, rfl,
+      he _ _ _ (.inr (.inr (.inr rfl)))⟩ .nil⟩
 
 /-- A base command keeps the recorded states. -/
 theorem EvalIRCmd.times_cmd {Γ : UnorderedProgram} {s s₁ : CState} {c : Cmd CortexExpression}

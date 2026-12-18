@@ -38,6 +38,6 @@ procedure ordinaryLoopUnaffected() entry opaque {
   {
     i := i - 1
   };
-  assert i == 0
+  check i == 0
 };
 #end

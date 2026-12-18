@@ -127,13 +127,13 @@ instance : ToFormat (Cmds PureExpr × TEnv) where
 private def testProgram1 : Cmds Arith.PureExpr :=
   [.init "x" .Num (.det (.Num 0)) .empty,
    .set "x" (.det (.Plus (.Var "x" .none) (.Num 100))) .empty,
-   .assert "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
+   .check "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
 
 /--
 info: ok: Commands:
 init (x : Num) := 0
 x := x + 100
-assert [x_value_eq] x = 100
+check [x_value_eq] x = 100
 
 TEnv:
 (x, Num)

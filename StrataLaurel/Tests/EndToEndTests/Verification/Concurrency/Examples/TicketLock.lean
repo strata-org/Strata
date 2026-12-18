@@ -70,10 +70,10 @@ coroutine ticketClient(s: TLState, myTicket: int)
     yield
   };
   // The lock is mine.
-  assert s#nowServing == myTicket;
+  check s#nowServing == myTicket;
   // Critical section (one yield to mark the boundary).
   yield;
-  assert s#nowServing == myTicket;
+  check s#nowServing == myTicket;
   // Release: advance nowServing by exactly 1.
   s#nowServing := myTicket + 1
 };

@@ -184,7 +184,7 @@ private theorem TrLe.assumptions {s t : List (Imperative.Event Expression)} (h :
         obtain ⟨hf, -, -, he⟩ := hab
         show Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)
         exact hf ▸ he _ (hs c0 List.mem_cons_self)
-      | assert _ | cover _ => exact hab.elim
+      | assert _ | check _ | cover _ => exact hab.elim
     · exact ih (fun c h => hs c (List.mem_cons_of_mem _ h)) c hc
   | skip _ ih => exact ih fun c h => hs c (List.mem_cons_of_mem _ h)
 
@@ -195,10 +195,10 @@ private theorem TrLe.assumptions {s t : List (Imperative.Event Expression)} (h :
 private theorem claimK_of_trLe {k : Bool} {a : AssertId Expression} {e : Expression.Expr}
     {s t : List (Imperative.Event Expression)} (h : Imperative.WP.ClaimK k a e s)
     (hr : TrLe s t) : ∃ e', Imperative.WP.ClaimK k a e' t := by
-  obtain ⟨evs, arg, rfl, hassm, hfail, he⟩ := h
-  obtain ⟨evs', x', rfl, h1, h2⟩ := hr.split_last rfl (by cases k <;> simp)
-  have hc : Imperative.WP.ClaimK k a e (evs' ++ [if k then .cover arg else .assert arg]) :=
-    ⟨evs', arg, rfl, h1.assumptions hassm, hfail, he⟩
+  obtain ⟨evs, ev, rfl, hassm, hfail, he⟩ := h
+  obtain ⟨evs', x', rfl, h1, h2⟩ := hr.split_last rfl (fun c hc => by subst hc; exact hfail)
+  have hc : Imperative.WP.ClaimK k a e (evs' ++ [ev]) :=
+    ⟨evs', ev, rfl, h1.assumptions hassm, hfail, he⟩
   exact claimK_of_evLe hc ((List.Rel₂.refl evLe_refl evs').append (.cons h2 .nil))
 
 /-- The assumptions before the last part of a trace ending in a claimed failure hold when that
@@ -227,7 +227,7 @@ private theorem falseAssumed_absurd {F : Lambda.Factory CoreLParams}
       hs c0 hx
     have hfc' : c0.factory = fac := hfc
     exact eval_false_ne fac σ m (hfc' ▸ he _ hv)
-  | assert _ | cover _ => exact hxe.elim
+  | assert _ | check _ | cover _ => exact hxe.elim
 
 /-! ## Runs of the bracketed CFG -/
 
@@ -313,9 +313,9 @@ private theorem passive_head {π : String → Option Procedure} {c : Command}
     exact .inr ⟨t₂, _, rfl, hr⟩
   · exact .inr ⟨[], _, (hone (.inr ⟨lbl, hs⟩)).2, .refl _⟩
 
-/-- A run of the `assert`s and `assume true`s that `Check.asserts` makes of the postconditions
+/-- A run of the checks and `assume true`s that `Check.asserts` makes of the postconditions
     `L` in the environment `ρs` is matched up to the `assume`s (`TrLe`) by a run, in `ρt`, of a
-    block whose residual commands start with the `assert`s of the checked postconditions, when
+    block whose residual commands start with the checks of the checked postconditions, when
     every value a checked postcondition has in `ρs` it has in `ρt`. -/
 private theorem post_run {π : String → Option Procedure} (G : DetCFG) (l : String)
     (tr : Imperative.TransferCmd String Expression) (rest : List Command)
@@ -327,7 +327,7 @@ private theorem post_run {π : String → Option Procedure} (G : DetCFG) (l : St
       ∀ cfg t, StepStmtStarE Expression (EvalCommandE π)
           (.stmts ((Check.asserts (C := Command) L).map Stmt.cmd) ρs) t cfg →
         ∃ c' t', ReflTransTrace (coreCFGStep π) (.inBlock G l ((L.filter (·.2.attr = .Default)).map
-          (fun q => .cmd (.assert q.1 q.2.expr q.2.md)) ++ rest) tr ρt) t' c' ∧ TrLe t t'
+          (fun q => .cmd (.check q.1 q.2.expr q.2.md)) ++ rest) tr ρt) t' c' ∧ TrLe t t'
   | [], _, cfg, t, h => by
     obtain ⟨rfl, -⟩ := stmts_nil_runE _ h
     exact ⟨_, [], .refl _, .nil⟩
@@ -351,7 +351,7 @@ private theorem post_run {π : String → Option Procedure} (G : DetCFG) (l : St
         rfl | ⟨t₂, cfg', rfl, hr⟩
       · exact ⟨_, [], .refl _, .nil⟩
       · obtain ⟨c', t', hc', ht'⟩ := ih cfg' t₂ hr
-        refine ⟨c', _, .step _ _ _ _ _ (.step_cmd (.cmd_sem EvalCmdE.eval_assert)) hc',
+        refine ⟨c', _, .step _ _ _ _ _ (.step_cmd (.cmd_sem EvalCmdE.eval_check)) hc',
           .cons ⟨hf.symm, rfl, rfl, hag _ List.mem_cons_self hat⟩ ht'⟩
 
 /-- A branch of a block fetched in a CFG with distinct labels is a successor of that block in
@@ -527,7 +527,7 @@ theorem structured_lift {π : String → Option Procedure} {p : Procedure} {body
           Expression.eval ρ₂.factory ρ₂.store q.2.expr = some v →
           Expression.eval ρ''.factory ρ''.store q.2.expr = some v := by
         intro q hq hd v hv
-        have hmc : CmdExt.cmd (Cmd.assert q.1 q.2.expr q.2.md) ∈ ensuresCmds p.spec := by
+        have hmc : CmdExt.cmd (Cmd.check q.1 q.2.expr q.2.md) ∈ ensuresCmds p.spec := by
           rw [ensuresCmds_eq]
           exact List.mem_map.2 ⟨q, List.mem_filter.2 ⟨hq, by simpa using hd⟩, rfl⟩
         have hwf3 : WellFormedStore ρ''.store ρ₂.factory := hfac''.symm ▸ hwf''
@@ -541,11 +541,11 @@ theorem structured_lift {π : String → Option Procedure} {p : Procedure} {body
       rw [hpost] at hQ
       obtain ⟨c', tQ', hc', hq⟩ := post_run (π := π) G l (.finish md) [] hfac'' _ hagQ _ _ hQ
       rw [List.append_nil] at hc'
-      obtain ⟨e', he'⟩ := claimK_of_trLe hclaim
-        ((TrLe.of_rel₂ (List.Rel₂.refl evLe_refl tP)).append ((TrLe.of_rel₂ hr).append hq))
       have hfin : ReflTransTrace (coreCFGStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
           { ρ₀ with store := fun _ => none }) (tP ++ (t' ++ tQ')) c' := by
         simpa using (hrun'.trans _ htl).trans _ hc'
+      obtain ⟨e', he'⟩ := claimK_of_trLe hclaim
+        ((TrLe.of_rel₂ (List.Rel₂.refl evLe_refl tP)).append ((TrLe.of_rel₂ hr).append hq))
       exact ⟨c', _, e', hfin, he'⟩
   · rw [hsplit] at hrun
     have ⟨_, _, hcov, _⟩ := hpre
@@ -573,7 +573,7 @@ theorem structured_lift {π : String → Option Procedure} {p : Procedure} {body
       · exact ⟨ρ'', _, (hrun'.trans _ htl).trans _ (ReflTransTrace.single .finish)⟩
       · rw [ensuresCmds_eq] at htl
         exact ⟨ρ'', _, (hrun'.trans _ htl).trans _
-          ((run_asserts (π := π) G l _ ρ'' _).trans _ (ReflTransTrace.single .finish))⟩
+          ((run_checks (π := π) G l _ ρ'' _).trans _ (ReflTransTrace.single .finish))⟩
     · exact (stmts_exitsCoveredByBlocks_noEscapeE (EvalCommandE π) _ hcovR _ _ _ hx).elim
 
 end

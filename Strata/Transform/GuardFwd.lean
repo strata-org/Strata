@@ -262,6 +262,7 @@ mutual
   | .cmd (.cmd (.assume l e md)) =>
     (.cmd (.cmd (.assume l (rwRoot st.trailLen st.scope cx.cnt e) md)), st)
   | .cmd (.cmd (.assert l e md)) => (.cmd (.cmd (.assert l (rwExact st.scope e) md)), st)
+  | .cmd (.cmd (.check l e md)) => (.cmd (.cmd (.check l (rwExact st.scope e) md)), st)
   | .cmd (.cmd (.cover l e md)) => (.cmd (.cmd (.cover l (rwExact st.scope e) md)), st)
   | .ite c tss ess md =>
     let m := st.trailLen
@@ -292,8 +293,7 @@ mutual
 /-- Count the free-variable occurrences of the expressions of a statement. -/
 @[expose] def countS (cnt : Std.HashMap P.Ident Nat) : PStmt P → Std.HashMap P.Ident Nat
   | .cmd (.cmd (.init _ _ e _)) | .cmd (.cmd (.set _ e _)) => countG cnt e
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _))
-  | .cmd (.cmd (.cover _ e _)) => countE cnt e
+  | .cmd (.cmd (.event _ _ e _)) => countE cnt e
   | .cmd (.call _ _ args _) => args.foldl (fun m a => match a with
       | .inArg e => countE m e
       | _ => m) cnt

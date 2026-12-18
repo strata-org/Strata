@@ -23,10 +23,11 @@ private def nodeAt (offset : Nat) (e : StmtExpr) : StmtExprMd :=
   ⟨e, { file := .file "Test.lr", range := { start := ⟨offset⟩, stop := ⟨offset + 1⟩ } }⟩
 
 private def assertAt (offset : Nat) : StmtExprMd :=
-  nodeAt offset (.Assert (nodeAt offset (.LiteralBool true)) none)
+  nodeAt offset (.Assert (nodeAt offset (.LiteralBool true)) none true)
 
 private partial def labels : Core.Statement → List String
-  | Core.Statement.assert l _ _ | Core.Statement.assume l _ _ => [l]
+  | Core.Statement.assert l _ _ | Core.Statement.check l _ _ | Core.Statement.assume l _ _ =>
+    [l]
   | Imperative.Stmt.block _ ss _ => ss.flatMap labels
   | _ => []
 

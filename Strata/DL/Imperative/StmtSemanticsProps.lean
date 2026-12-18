@@ -1835,7 +1835,7 @@ theorem stmt_run_terminal_store_isSome_eqE
 
 /-- Every free variable captured by an event has a slot in its snapshot. -/
 @[expose] def Event.readsDefined {P : PureExpr} [HasFvars P] : Event P → Prop
-  | .assert arg | .assume arg | .cover arg =>
+  | .assert arg | .check arg | .assume arg | .cover arg =>
       ∀ ident ∈ HasFvars.getFvars arg.expr, (arg.store ident).isSome = true
 
 /-- Every event in a trace captures only defined free variables. -/
@@ -1858,7 +1858,8 @@ theorem Cmd.emittedEvents_readsDefined {P : PureExpr}
   rw [List.all_eq_true] at hreads
   cases command with
   | init | set => simp [Cmd.emittedEvents, Trace.readsDefined]
-  | assert label expr metadata | assume label expr metadata | cover label expr metadata =>
+  | assert label expr metadata | check label expr metadata | assume label expr metadata
+  | cover label expr metadata =>
       intro event hevent
       simp only [Cmd.emittedEvents, List.mem_singleton] at hevent
       subst event
@@ -1918,7 +1919,8 @@ theorem Cmd.emittedEvents_semanticWF {P : PureExpr}
     Trace.semanticWF (Cmd.emittedEvents P command factory store) := by
   cases command with
   | init | set => simp [Cmd.emittedEvents, Trace.semanticWF]
-  | assert label expr metadata | assume label expr metadata | cover label expr metadata =>
+  | assert label expr metadata | check label expr metadata | assume label expr metadata
+  | cover label expr metadata =>
       intro event hevent
       simp only [Cmd.emittedEvents, List.mem_singleton] at hevent
       subst event

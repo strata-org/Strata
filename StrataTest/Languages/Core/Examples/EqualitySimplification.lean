@@ -71,8 +71,8 @@ procedure P(n : int, s : string)
 {
   assume n == 3;
   assume s == "ab";
-  assert [intFolds]: int.gt(int.add(n, 1), 3);
-  assert [stringFolds]: str.len(str.concat(s, "c")) == 3;
+  check [intFolds]: int.gt(int.add(n, 1), 3);
+  check [stringFolds]: str.len(str.concat(s, "c")) == 3;
 };
 #end
 
@@ -84,7 +84,8 @@ private def literalBodyExprs : Option (List Core.Expression.Expr) := do
   let q ← p.decls.findSome? fun | .proc q _ => some q | _ => none
   let .structured ss _ := q.body | none
   ss.mapM fun
-    | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) => some e
+    | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _)) =>
+      some e
     | _ => none
 
 open Core.EqualitySimplification.GoalsDefinedTest in
@@ -116,8 +117,8 @@ datatype Option () { None(), Some(val: int) };
 procedure P(x : Option, y : int)
 {
   assume x == Some(y);
-  assert [tester]: Option..isSome(x) && !Option..isNone(x);
-  assert [selector]: Option..val(x) == y;
+  check [tester]: Option..isSome(x) && !Option..isNone(x);
+  check [selector]: Option..val(x) == y;
 };
 #end
 
@@ -140,7 +141,7 @@ function f(n : int) : int;
 procedure P(y : int)
 {
   assume f(y) == 5;
-  assert [application]: int.gt(f(y), 3);
+  check [application]: int.gt(f(y), 3);
 };
 #end
 
@@ -159,7 +160,7 @@ program Core;
 procedure P(b : bool, c : bool)
 {
   assume b && !c;
-  assert [booleans]: (b || c) && !(b && c);
+  check [booleans]: (b || c) && !(b && c);
 };
 #end
 
@@ -205,8 +206,8 @@ function f(n : int) : int;
 procedure P(y : int)
 {
   assume f(y) == 5;
-  assert [symbolic]: int.gt(int.add(f(y), y), y);
-  assert [refuted]: f(y) == 4;
+  check [symbolic]: int.gt(int.add(f(y), y), y);
+  check [refuted]: f(y) == 4;
 };
 #end
 
@@ -250,22 +251,22 @@ procedure Conflicts(x : int)
 {
   assume x == 1;
   assume x == 2;
-  assert [twoValues]: 1 == x;
+  check [twoValues]: 1 == x;
   assume f(1) == 1;
   assume f(1) == 2;
-  assert [twoTermValues]: 1 == f(1);
+  check [twoTermValues]: 1 == f(1);
 };
 procedure Scopes(c : bool)
 {
   var n : int;
   if (c) {
     assume n == 3;
-    assert [inBranch]: int.gt(n, 2);
+    check [inBranch]: int.gt(n, 2);
   }
-  assert [afterBranch]: int.gt(n, 2);
+  check [afterBranch]: int.gt(n, 2);
   assume n == 3;
   havoc n;
-  assert [afterHavoc]: n == 3;
+  check [afterHavoc]: n == 3;
 };
 #end
 
@@ -295,7 +296,7 @@ function g(n : int) : int;
 procedure P(t : int)
 {
   assume g(t) == 3;
-  assert [foldFirst]: int.gt(g(Option..val(Some(t))), 2);
+  check [foldFirst]: int.gt(g(Option..val(Some(t))), 2);
 };
 #end
 
@@ -323,7 +324,7 @@ inline function box() : Box { MkBox(5) }
 axiom [gBox]: g(0) == Box..w(box());
 procedure P()
 {
-  assert [fromFoldedAxiom]: int.gt(g(0), 4);
+  check [fromFoldedAxiom]: int.gt(g(0), 4);
 };
 #end
 
@@ -347,7 +348,7 @@ function f(n : int) : int;
 axiom [fZero]: f(0) == 5;
 procedure P()
 {
-  assert [fromAxiom]: int.gt(f(0), 3);
+  check [fromAxiom]: int.gt(f(0), 3);
 };
 #end
 
@@ -391,7 +392,7 @@ const x20 : int;
 axiom [many]: x0 == 0 && (x1 == 1 && (x2 == 2 && (x3 == 3 && (x4 == 4 && (x5 == 5 && (x6 == 6 && (x7 == 7 && (x8 == 8 && (x9 == 9 && (x10 == 10 && (x11 == 11 && (x12 == 12 && (x13 == 13 && (x14 == 14 && (x15 == 15 && (x16 == 16 && (x17 == 17 && (x18 == 18 && (x19 == 19 && (x20 == 20))))))))))))))))))));
 procedure P()
 {
-  assert [lastConjunct]: x20 == 20;
+  check [lastConjunct]: x20 == 20;
 };
 #end
 
@@ -418,26 +419,26 @@ datatype Option () { None(), Some(val: int) };
 procedure Expand()
 {
   var y : Option := Some(3);
-  assert [expanded]: Option..val(y) == 3;
+  check [expanded]: Option..val(y) == 3;
 };
 procedure Orient(x : Option)
 {
   var y : Option := Some(3);
   assume x == y;
-  assert [oriented]: Option..isSome(x);
+  check [oriented]: Option..isSome(x);
 };
 procedure Written()
 {
   var n : int;
   var y : int := n;
   n := 5;
-  assert [defDropped]: y == 5;
+  check [defDropped]: y == 5;
 };
 procedure BoolDef(x : int)
 {
   var b : bool := x == 1;
   assume b;
-  assert [boolDef]: 1 == x;
+  check [boolDef]: 1 == x;
 };
 #end
 
@@ -475,7 +476,7 @@ procedure P(l : L, c : bool)
 {
   if (c) {
     var l : L := Cons(1, l);
-    assert [shadowed]: L..isCons(L..tl(l));
+    check [shadowed]: L..isCons(L..tl(l));
   }
 };
 #end
@@ -503,7 +504,7 @@ function g(n : int) : int;
 procedure P(a : int, b : int)
 {
   assume f(a) == g(b);
-  assert [sameEquality]: f(a) == g(b);
+  check [sameEquality]: f(a) == g(b);
 };
 #end
 
@@ -546,8 +547,8 @@ procedure Chain(x : Option, z : Option)
   var d16 : Option := d15;
   assume x == d15;
   assume z == d16;
-  assert [withinDepth]: Option..isSome(x);
-  assert [beyondDepth]: Option..isSome(z);
+  check [withinDepth]: Option..isSome(x);
+  check [beyondDepth]: Option..isSome(z);
 };
 #end
 
@@ -577,13 +578,13 @@ private def shadowProg : Core.Program := { decls := [
   .proc { header := { name := "P", typeArgs := [], inputs := [("g", .int)], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured
-            [Core.Statement.assert "paramNotGlobal"
+            [Core.Statement.check "paramNotGlobal"
               (.eq Core.coreLoc gInt (.intConst Core.coreLoc 1)) .empty] false }
     .empty] }
 
 /--
 info: {
-  assert [paramNotGlobal]: g == 1;
+  check [paramNotGlobal]: g == 1;
 }
 -/
 #guard_msgs in
@@ -605,7 +606,7 @@ const g : int;
 axiom [gOne]: g == 1;
 procedure P(g : int)
 {
-  assert [paramNotGlobal]: g == 1;
+  check [paramNotGlobal]: g == 1;
 };
 #end
 
@@ -627,7 +628,7 @@ program Core;
 const c : int;
 procedure P()
 {
-  assert [cIsOne]: c == 1;
+  check [cIsOne]: c == 1;
 };
 axiom [cOne]: c == 1;
 #end
@@ -655,14 +656,14 @@ procedure P(x : int)
 {
   assume x == 1;
   assume !(x == 1);
-  assert [vacuous]: 1 == x;
+  check [vacuous]: 1 == x;
 };
 procedure Q(x : int, y : int)
 {
   assume x == 1;
   assume y == 2;
   assume x == y;
-  assert [vacuousBySubstitution]: x == 2;
+  check [vacuousBySubstitution]: x == 2;
 };
 #end
 
@@ -685,7 +686,7 @@ program Core;
 procedure P()
 {
   assume forall x : int :: int.lt(x, x);
-  assert [unseenContradiction]: str.in.re("b", re.*(str.to.re("a")));
+  check [unseenContradiction]: str.in.re("b", re.*(str.to.re("a")));
 };
 #end
 
@@ -713,7 +714,7 @@ procedure P(x : int, a : bv W32)
 {
   assume int.gt(x, 5);
   assume x == 1;
-  assert [undetected]: !(bv32.and(a, bv{32}(0)) == bv{32}(0));
+  check [undetected]: !(bv32.and(a, bv{32}(0)) == bv{32}(0));
 };
 #end
 
@@ -746,7 +747,7 @@ procedure U()
 {
   assume forall y : int :: g(y);
   assume exists y : int :: !g(y);
-  assert [undetectedQuant]: exists y : int :: int.lt(1, 0) && g(y);
+  check [undetectedQuant]: exists y : int :: int.lt(1, 0) && g(y);
 };
 #end
 
@@ -1020,7 +1021,7 @@ axiom [xNotOne]: !(x == 1);
 lemma [vacuousLemma]: x == 1;
 procedure P()
 {
-  assert [vacuousAssert]: x == 1;
+  check [vacuousAssert]: x == 1;
 };
 #end
 
@@ -1033,7 +1034,7 @@ axiom [xNotOne]: !(x == 1);
 lemma [vacuousLemma]: x == 1;
 procedure P ()
 {
-  assert [vacuousAssert]: x == 1;
+  check [vacuousAssert]: x == 1;
 };
 -/
 #guard_msgs in
@@ -1052,7 +1053,7 @@ axiom [fZero]: f(0) == 5;
 lemma [quantLemma]: forall n : int :: int.gt(f(n), f(0)) ==> int.gt(f(n), 4);
 procedure P()
 {
-  assert [quantAssert]:
+  check [quantAssert]:
     forall n : int :: int.gt(f(n), f(0)) ==> int.gt(f(n), 4);
 };
 #end
@@ -1065,7 +1066,7 @@ axiom [fZero]: f(0) == 5;
 lemma [quantLemma] (n : int): int.gt(f(n), 5) ==> int.gt(f(n), 4);
 procedure P ()
 {
-  assert [quantAssert]: forall n : int :: int.gt(f(n), 5) ==> int.gt(f(n), 4);
+  check [quantAssert]: forall n : int :: int.gt(f(n), 5) ==> int.gt(f(n), 4);
 };
 -/
 #guard_msgs in
@@ -1084,8 +1085,8 @@ procedure P(b : bool, c : bool)
 {
   assume c == true;
   assume b == (forall n : int :: n == n);
-  assert [cValue]: c;
-  assert [bQuant]: b;
+  check [cValue]: c;
+  check [bQuant]: b;
 };
 #end
 
@@ -1096,8 +1097,8 @@ procedure P (b : bool, c : bool)
 {
   assume [assume_0]: c == true;
   assume [assume_1]: b == (forall n : int :: n == n);
-  assert [cValue]: true;
-  assert [bQuant]: b;
+  check [cValue]: true;
+  check [bQuant]: b;
 };
 -/
 #guard_msgs in
@@ -1266,15 +1267,15 @@ lemma [inCondition]:
 lemma [inEquality]: (forall x : int :: int.lt(0, 1) || g(x)) == g(0);
 procedure P()
 {
-  assert [vacuous]: exists x : int :: c == 1;
+  check [vacuous]: exists x : int :: c == 1;
   cover [vacuousCover]: forall x : int :: int.lt(1, 0) && g(x);
   assume exists x : int :: int.lt(1, 0) && g(x);
-  assert [afterDead]: exists x : int :: c == 1;
+  check [afterDead]: exists x : int :: c == 1;
 };
 procedure D()
 {
   var b : bool := exists x : int :: int.lt(1, 0) && g(x);
-  assert [fromDef]: b;
+  check [fromDef]: b;
 };
 #end
 
@@ -1288,15 +1289,15 @@ lemma [inCondition]: g(2);
 lemma [inEquality]: true == g(0);
 procedure P ()
 {
-  assert [vacuous]: true;
+  check [vacuous]: true;
   cover [vacuousCover]: false;
   assume [assume_0]: exists x : int :: int.lt(1, 0) && g(x);
-  assert [afterDead]: exists x : int :: c == 1;
+  check [afterDead]: exists x : int :: c == 1;
 };
 procedure D ()
 {
   var b : bool := exists x : int :: int.lt(1, 0) && g(x);
-  assert [fromDef]: false;
+  check [fromDef]: false;
 };
 -/
 #guard_msgs in
@@ -1385,27 +1386,27 @@ private def absorbPgm :=
 program Core;
 procedure P(a : bv W32, b : bv W32)
 {
-  assert [maskZero]: bv32.and(a, bv{32}(0)) == bv{32}(0);
-  assert [zeroFirst]: bv32.and(bv{32}(0), a) == bv{32}(0);
-  assert [allOnes]: bv32.and(a, bv{32}(4294967295)) == a;
-  assert [allOnesFirst]: bv32.and(bv{32}(4294967295), a) == a;
-  assert [nested]: bv32.and(bv32.and(a, bv{32}(0)), b) == bv{32}(0);
-  assert [exposed]: bv32.and(a,
+  check [maskZero]: bv32.and(a, bv{32}(0)) == bv{32}(0);
+  check [zeroFirst]: bv32.and(bv{32}(0), a) == bv{32}(0);
+  check [allOnes]: bv32.and(a, bv{32}(4294967295)) == a;
+  check [allOnesFirst]: bv32.and(bv{32}(4294967295), a) == a;
+  check [nested]: bv32.and(bv32.and(a, bv{32}(0)), b) == bv{32}(0);
+  check [exposed]: bv32.and(a,
     if bv32.and(b, bv{32}(0)) == bv{32}(0) then bv{32}(0) else bv{32}(1))
     == bv{32}(0);
-  assert [orZero]: bv32.or(a, bv{32}(0)) == bv{32}(0);
-  assert [xorAllOnes]: bv32.xor(a, bv{32}(4294967295)) == a;
+  check [orZero]: bv32.or(a, bv{32}(0)) == bv{32}(0);
+  check [xorAllOnes]: bv32.xor(a, bv{32}(4294967295)) == a;
 };
 procedure Q(a1 : bv W1, a8 : bv W8, a16 : bv W16, a64 : bv W64,
     z : bv W128)
 {
-  assert [width1]: bv1.and(a1, bv{1}(1)) == a1;
-  assert [width8]: bv8.and(a8, bv{8}(255)) == a8;
-  assert [width16]: bv16.and(a16, bv{16}(65535)) == a16;
-  assert [width64]: bv64.and(a64, bv{64}(18446744073709551615)) == a64;
-  assert [width128]: bv128.and(z,
+  check [width1]: bv1.and(a1, bv{1}(1)) == a1;
+  check [width8]: bv8.and(a8, bv{8}(255)) == a8;
+  check [width16]: bv16.and(a16, bv{16}(65535)) == a16;
+  check [width64]: bv64.and(a64, bv{64}(18446744073709551615)) == a64;
+  check [width128]: bv128.and(z,
     bv{128}(340282366920938463463374607431768211455)) == z;
-  assert [notAllOnes]: bv16.and(a16, bv{16}(255)) == a16;
+  check [notAllOnes]: bv16.and(a16, bv{16}(255)) == a16;
 };
 #end
 
@@ -1414,23 +1415,23 @@ info: program Core;
 
 procedure P (a : |bv| W32, b : |bv| W32)
 {
-  assert [maskZero]: true;
-  assert [zeroFirst]: true;
-  assert [allOnes]: true;
-  assert [allOnesFirst]: true;
-  assert [nested]: true;
-  assert [exposed]: true;
-  assert [orZero]: bv32.or(a, bv{32}(0)) == bv{32}(0);
-  assert [xorAllOnes]: bv32.xor(a, bv{32}(4294967295)) == a;
+  check [maskZero]: true;
+  check [zeroFirst]: true;
+  check [allOnes]: true;
+  check [allOnesFirst]: true;
+  check [nested]: true;
+  check [exposed]: true;
+  check [orZero]: bv32.or(a, bv{32}(0)) == bv{32}(0);
+  check [xorAllOnes]: bv32.xor(a, bv{32}(4294967295)) == a;
 };
 procedure Q (a1 : |bv| W1, a8 : |bv| W8, a16 : |bv| W16, a64 : |bv| W64, z : |bv| W128)
 {
-  assert [width1]: true;
-  assert [width8]: true;
-  assert [width16]: true;
-  assert [width64]: true;
-  assert [width128]: true;
-  assert [notAllOnes]: bv16.and(a16, bv{16}(255)) == a16;
+  check [width1]: true;
+  check [width8]: true;
+  check [width16]: true;
+  check [width64]: true;
+  check [width128]: true;
+  check [notAllOnes]: bv16.and(a16, bv{16}(255)) == a16;
 };
 -/
 #guard_msgs in
@@ -1445,7 +1446,7 @@ program Core;
 datatype CIDR () { CIDR_Cons(network: bv W32, mask: bv W32) };
 procedure P(a : bv W32)
 {
-  assert [outsideAll]:
+  check [outsideAll]:
     !(bv32.and(a, CIDR..mask(CIDR_Cons(bv{32}(0), bv{32}(0))))
       == bv32.and(CIDR..network(CIDR_Cons(bv{32}(0), bv{32}(0))),
                   CIDR..mask(CIDR_Cons(bv{32}(0), bv{32}(0)))));
@@ -1460,7 +1461,7 @@ datatype CIDR {
 };
 procedure P (a : |bv| W32)
 {
-  assert [outsideAll]: false;
+  check [outsideAll]: false;
 };
 -/
 #guard_msgs in
@@ -1477,19 +1478,19 @@ function g (x : bv W32) : bool;
 lemma [inLemma]: bv32.and(c, bv{32}(0)) == bv{32}(0);
 procedure P(a : bv W32)
 {
-  assert [inCondition]:
+  check [inCondition]:
     if bv32.and(a, bv{32}(0)) == bv{32}(0) then true else g(a);
-  assert [underExists]:
+  check [underExists]:
     exists x : bv W32 :: bv32.and(x, bv{32}(0)) == bv{32}(0);
-  assert [boundAllOnes]:
+  check [boundAllOnes]:
     forall x : bv W32 :: bv32.and(x, bv{32}(4294967295)) == x;
-  assert [inTrigger]: forall x : bv W32 :: { bv32.and(x, bv{32}(0)) }
+  check [inTrigger]: forall x : bv W32 :: { bv32.and(x, bv{32}(0)) }
     g(bv32.and(x, bv{32}(0))) ==> g(x);
   cover [inCover]: !(bv32.and(a, bv{32}(0)) == bv{32}(0));
   var m : bv W32 := bv32.and(a, bv{32}(0));
-  assert [viaDefinition]: m == bv{32}(0);
+  check [viaDefinition]: m == bv{32}(0);
   assume !(bv32.and(a, bv{32}(0)) == bv{32}(0));
-  assert [afterDead]: bv32.and(a, bv{32}(0)) == bv{32}(0);
+  check [afterDead]: bv32.and(a, bv{32}(0)) == bv{32}(0);
 };
 #end
 
@@ -1501,16 +1502,16 @@ function g (x : |bv| W32) : bool;
 lemma [inLemma]: true;
 procedure P (a : |bv| W32)
 {
-  assert [inCondition]: true;
-  assert [underExists]: true;
-  assert [boundAllOnes]: true;
-  assert [inTrigger]: forall x : (|bv| W32) ::  { bv32.and(x, bv{32}(0)) }
+  check [inCondition]: true;
+  check [underExists]: true;
+  check [boundAllOnes]: true;
+  check [inTrigger]: forall x : (|bv| W32) ::  { bv32.and(x, bv{32}(0)) }
     g(bv{32}(0)) ==> g(x);
   cover [inCover]: false;
   var m : |bv| W32 := bv32.and(a, bv{32}(0));
-  assert [viaDefinition]: true;
+  check [viaDefinition]: true;
   assume [assume_0]: !(bv32.and(a, bv{32}(0)) == bv{32}(0));
-  assert [afterDead]: bv32.and(a, bv{32}(0)) == bv{32}(0);
+  check [afterDead]: bv32.and(a, bv{32}(0)) == bv{32}(0);
 };
 -/
 #guard_msgs in
@@ -1656,7 +1657,7 @@ datatype Option () { None(), Some(val: int) };
 lemma [inLemma]: str.in.re("ab", re.+(str.to.re("ab")));
 procedure P(p : bool)
 {
-  assert [rate]: str.in.re("rate(30 days)",
+  check [rate]: str.in.re("rate(30 days)",
     re.concat(str.to.re("rate("),
       re.concat(
         re.concat(
@@ -1664,35 +1665,35 @@ procedure P(p : bool)
             re.concat(re.range("1", "9"), re.range("0", "9"))),
           re.union(str.to.re(" day"), str.to.re(" days"))),
         str.to.re(")"))));
-  assert [noMatch]: !str.in.re("ab", re.loop(str.to.re("a"), 1, 3));
-  assert [reversedRange]: !str.in.re("m", re.range("z", "a"));
-  assert [multiCharRange]: !str.in.re("b", re.range("ab", "z"));
-  assert [emptyRangeBound]: !str.in.re("a", re.range("", "z"));
-  assert [loopReversed]: !str.in.re("aa", re.loop(str.to.re("a"), 2, 1));
-  assert [loopReversedEmpty]: !str.in.re("", re.loop(str.to.re(""), 2, 1));
-  assert [loopNullableBody]:
+  check [noMatch]: !str.in.re("ab", re.loop(str.to.re("a"), 1, 3));
+  check [reversedRange]: !str.in.re("m", re.range("z", "a"));
+  check [multiCharRange]: !str.in.re("b", re.range("ab", "z"));
+  check [emptyRangeBound]: !str.in.re("a", re.range("", "z"));
+  check [loopReversed]: !str.in.re("aa", re.loop(str.to.re("a"), 2, 1));
+  check [loopReversedEmpty]: !str.in.re("", re.loop(str.to.re(""), 2, 1));
+  check [loopNullableBody]:
     str.in.re("", re.loop(re.*(str.to.re("a")), 2, 3));
-  assert [loopZero]: str.in.re("", re.loop(str.to.re("a"), 0, 0));
-  assert [compInter]: !str.in.re("x",
+  check [loopZero]: str.in.re("", re.loop(str.to.re("a"), 0, 0));
+  check [compInter]: !str.in.re("x",
     re.inter(re.*(re.allchar()), re.comp(str.to.re("x"))));
-  assert [allcharNonAscii]: str.in.re("é", re.allchar());
-  assert [emptyString]: str.in.re("", re.*(str.to.re("a")));
-  assert [plus]: str.in.re("abab", re.+(str.to.re("ab")));
-  assert [reNone]: !str.in.re("", re.none());
-  assert [reAll]: str.in.re("abc", re.all());
-  assert [decidedFalse]: str.in.re("b", re.*(str.to.re("a")));
-  assert [underQuant]:
+  check [allcharNonAscii]: str.in.re("é", re.allchar());
+  check [emptyString]: str.in.re("", re.*(str.to.re("a")));
+  check [plus]: str.in.re("abab", re.+(str.to.re("ab")));
+  check [reNone]: !str.in.re("", re.none());
+  check [reAll]: str.in.re("abc", re.all());
+  check [decidedFalse]: str.in.re("b", re.*(str.to.re("a")));
+  check [underQuant]:
     forall x : int :: str.in.re("a", re.all()) || int.gt(x, 0);
-  assert [boundString]: forall x : string :: str.in.re(x, re.all());
-  assert [inCondition]: if str.in.re("a", re.all()) then p else !p;
-  assert [inEquality]: str.in.re("a", re.all()) == p;
-  assert [inLambda]: (fun y : int => str.in.re("a", re.all())) ==
+  check [boundString]: forall x : string :: str.in.re(x, re.all());
+  check [inCondition]: if str.in.re("a", re.all()) then p else !p;
+  check [inEquality]: str.in.re("a", re.all()) == p;
+  check [inLambda]: (fun y : int => str.in.re("a", re.all())) ==
     (fun y : int => p);
-  assert [selector]: Option..isSome(Some(1));
+  check [selector]: Option..isSome(Some(1));
   cover [covered]: str.in.re("a", re.*(str.to.re("a")));
   cover [notCovered]: str.in.re("b", re.*(str.to.re("a")));
   assume str.in.re("b", re.*(str.to.re("a")));
-  assert [afterDead]: str.in.re("a", re.*(str.to.re("a")));
+  check [afterDead]: str.in.re("a", re.*(str.to.re("a")));
 };
 #end
 
@@ -1706,32 +1707,32 @@ datatype Option {
 lemma [inLemma]: true;
 procedure P (p : bool)
 {
-  assert [rate]: true;
-  assert [noMatch]: true;
-  assert [reversedRange]: true;
-  assert [multiCharRange]: true;
-  assert [emptyRangeBound]: true;
-  assert [loopReversed]: true;
-  assert [loopReversedEmpty]: true;
-  assert [loopNullableBody]: true;
-  assert [loopZero]: true;
-  assert [compInter]: true;
-  assert [allcharNonAscii]: true;
-  assert [emptyString]: true;
-  assert [plus]: true;
-  assert [reNone]: true;
-  assert [reAll]: true;
-  assert [decidedFalse]: false;
-  assert [underQuant]: true;
-  assert [boundString]: forall x : smtString :: str.in.re(x, re.all());
-  assert [inCondition]: p;
-  assert [inEquality]: true == p;
-  assert [inLambda]: (fun y : int => true) == (fun y : int => p);
-  assert [selector]: true;
+  check [rate]: true;
+  check [noMatch]: true;
+  check [reversedRange]: true;
+  check [multiCharRange]: true;
+  check [emptyRangeBound]: true;
+  check [loopReversed]: true;
+  check [loopReversedEmpty]: true;
+  check [loopNullableBody]: true;
+  check [loopZero]: true;
+  check [compInter]: true;
+  check [allcharNonAscii]: true;
+  check [emptyString]: true;
+  check [plus]: true;
+  check [reNone]: true;
+  check [reAll]: true;
+  check [decidedFalse]: false;
+  check [underQuant]: true;
+  check [boundString]: forall x : smtString :: str.in.re(x, re.all());
+  check [inCondition]: p;
+  check [inEquality]: true == p;
+  check [inLambda]: (fun y : int => true) == (fun y : int => p);
+  check [selector]: true;
   cover [covered]: true;
   cover [notCovered]: false;
   assume [assume_0]: str.in.re("b", re.*(str.to.re("a")));
-  assert [afterDead]: str.in.re("a", re.*(str.to.re("a")));
+  check [afterDead]: str.in.re("a", re.*(str.to.re("a")));
 };
 -/
 #guard_msgs in
@@ -1753,22 +1754,22 @@ function bodyRe () : regex { re.*(str.to.re("a")) }
 inline function inlineRe () : regex { re.*(str.to.re("a")) }
 procedure P(t : string, n : int)
 {
-  assert [bodiless]: str.in.re("a", bodilessRe());
-  assert [withBody]: str.in.re("a", bodyRe());
-  assert [inlineBody]: str.in.re("a", inlineRe());
-  assert [fromAxiom]: str.in.re(name, re.concat(str.to.re("rate("),
+  check [bodiless]: str.in.re("a", bodilessRe());
+  check [withBody]: str.in.re("a", bodyRe());
+  check [inlineBody]: str.in.re("a", inlineRe());
+  check [fromAxiom]: str.in.re(name, re.concat(str.to.re("rate("),
     re.concat(re.+(re.range("0", "9")), str.to.re(" days)"))));
   var s : string := "rate(2 hours)";
-  assert [fromDefinition]: !str.in.re(s, re.concat(str.to.re("rate("),
+  check [fromDefinition]: !str.in.re(s, re.concat(str.to.re("rate("),
     re.concat(re.+(re.range("0", "9")), str.to.re(" days)"))));
   var r : regex := re.*(str.to.re("a"));
-  assert [regexVariable]: str.in.re("a", r);
-  assert [variable]: str.in.re(t, re.*(str.to.re("a")));
-  assert [boundIsVariable]: str.in.re("a", re.loop(str.to.re("a"), n, 2));
+  check [regexVariable]: str.in.re("a", r);
+  check [variable]: str.in.re(t, re.*(str.to.re("a")));
+  check [boundIsVariable]: str.in.re("a", re.loop(str.to.re("a"), n, 2));
   var b : bool := str.in.re("a", re.*(str.to.re("a")));
-  assert [definedTest]: b;
+  check [definedTest]: b;
   var y : int := int.add(1, 2);
-  assert [definedSum]: y == 3;
+  check [definedSum]: y == 3;
 };
 #end
 
@@ -1786,20 +1787,20 @@ inline function inlineRe () : regex {
 }
 procedure P (t : smtString, n : int)
 {
-  assert [bodiless]: str.in.re("a", bodilessRe);
-  assert [withBody]: str.in.re("a", bodyRe);
-  assert [inlineBody]: true;
-  assert [fromAxiom]: true;
+  check [bodiless]: str.in.re("a", bodilessRe);
+  check [withBody]: str.in.re("a", bodyRe);
+  check [inlineBody]: true;
+  check [fromAxiom]: true;
   var s : smtString := "rate(2 hours)";
-  assert [fromDefinition]: true;
+  check [fromDefinition]: true;
   var r : regex := re.*(str.to.re("a"));
-  assert [regexVariable]: str.in.re("a", r);
-  assert [variable]: str.in.re(t, re.*(str.to.re("a")));
-  assert [boundIsVariable]: str.in.re("a", re.loop(str.to.re("a"), n, 2));
+  check [regexVariable]: str.in.re("a", r);
+  check [variable]: str.in.re(t, re.*(str.to.re("a")));
+  check [boundIsVariable]: str.in.re("a", re.loop(str.to.re("a"), n, 2));
   var b : bool := str.in.re("a", re.*(str.to.re("a")));
-  assert [definedTest]: true;
+  check [definedTest]: true;
   var y : int := int.add(1, 2);
-  assert [definedSum]: true;
+  check [definedSum]: true;
 };
 -/
 #guard_msgs in
@@ -1814,7 +1815,7 @@ private def encoderRejectedPgm :=
 program Core;
 procedure E(n : int)
 {
-  assert [rejectedLoop]: str.in.re("a", re.all()) ||
+  check [rejectedLoop]: str.in.re("a", re.all()) ||
     str.in.re("a", re.loop(str.to.re("a"), n, 2));
 };
 #end
@@ -1852,9 +1853,9 @@ procedure L()
   var b5000 : string := str.concat(b500, str.concat(b500, str.concat(b500,
     str.concat(b500, str.concat(b500, str.concat(b500, str.concat(b500,
     str.concat(b500, str.concat(b500, b500)))))))));
-  assert [longMatch]: str.in.re(a5000,
+  check [longMatch]: str.in.re(a5000,
     re.concat(re.all(), re.concat(str.to.re("a"), re.all())));
-  assert [longNoMatch]: !str.in.re(b5000,
+  check [longNoMatch]: !str.in.re(b5000,
     re.concat(re.all(), re.concat(str.to.re("a"), re.all())));
 };
 #end
@@ -2067,27 +2068,27 @@ procedure Holds(p : bool, q : bool, r : bool, s : bool)
 {
   var y : bool := p || q;
   assume [qHolds]: q;
-  assert [orTrue]: p || q;
-  assert [nested]: (p || q) || r;
-  assert [impliesTrue]: p ==> q;
-  assert [andTrue]: p && q;
-  assert [andTrueLeft]: q && p;
-  assert [impliesTrueLeft]: q ==> p;
-  assert [impliesFalseLeft]: !q ==> p;
-  assert [orFalseLeft]: !q || p;
-  assert [impliesFalse]: p ==> !q;
-  assert [repeated]: p || (if r || q then true else s);
-  assert [throughEquality]: p || ((r || q) == true);
-  assert [underForall]: forall n : int :: f(n) || q;
-  assert [withTrigger]: forall n : int :: { f(n) } f(n) || q;
-  assert [viaDefinition]: y;
+  check [orTrue]: p || q;
+  check [nested]: (p || q) || r;
+  check [impliesTrue]: p ==> q;
+  check [andTrue]: p && q;
+  check [andTrueLeft]: q && p;
+  check [impliesTrueLeft]: q ==> p;
+  check [impliesFalseLeft]: !q ==> p;
+  check [orFalseLeft]: !q || p;
+  check [impliesFalse]: p ==> !q;
+  check [repeated]: p || (if r || q then true else s);
+  check [throughEquality]: p || ((r || q) == true);
+  check [underForall]: forall n : int :: f(n) || q;
+  check [withTrigger]: forall n : int :: { f(n) } f(n) || q;
+  check [viaDefinition]: y;
 };
 procedure Fails(p : bool, q : bool, r : bool)
 {
   assume [qFails]: !q;
-  assert [andFalse]: p && q;
-  assert [orFalse]: p || q;
-  assert [unrelated]: p || r;
+  check [andFalse]: p && q;
+  check [orFalse]: p || q;
+  check [unrelated]: p || r;
 };
 #end
 
@@ -2099,27 +2100,27 @@ procedure Holds (p : bool, q : bool, r : bool, s : bool)
 {
   var y : bool := p || q;
   assume [qHolds]: q;
-  assert [orTrue]: true;
-  assert [nested]: true;
-  assert [impliesTrue]: true;
-  assert [andTrue]: p;
-  assert [andTrueLeft]: p;
-  assert [impliesTrueLeft]: p;
-  assert [impliesFalseLeft]: true;
-  assert [orFalseLeft]: p;
-  assert [impliesFalse]: p ==> false;
-  assert [repeated]: true;
-  assert [throughEquality]: true;
-  assert [underForall]: true;
-  assert [withTrigger]: true;
-  assert [viaDefinition]: true;
+  check [orTrue]: true;
+  check [nested]: true;
+  check [impliesTrue]: true;
+  check [andTrue]: p;
+  check [andTrueLeft]: p;
+  check [impliesTrueLeft]: p;
+  check [impliesFalseLeft]: true;
+  check [orFalseLeft]: p;
+  check [impliesFalse]: p ==> false;
+  check [repeated]: true;
+  check [throughEquality]: true;
+  check [underForall]: true;
+  check [withTrigger]: true;
+  check [viaDefinition]: true;
 };
 procedure Fails (p : bool, q : bool, r : bool)
 {
   assume [qFails]: !q;
-  assert [andFalse]: false;
-  assert [orFalse]: p;
-  assert [unrelated]: p || r;
+  check [andFalse]: false;
+  check [orFalse]: p;
+  check [unrelated]: p || r;
 };
 -/
 #guard_msgs in
@@ -2177,13 +2178,13 @@ private def connectivesDeadPgm :=
 program Core;
 procedure NoFacts(p : bool)
 {
-  assert [noFacts]: p || true;
+  check [noFacts]: p || true;
 };
 procedure Dead(p : bool, q : bool)
 {
   assume q;
   assume p && !q;
-  assert [afterDead]: p || q;
+  check [afterDead]: p || q;
 };
 #end
 
@@ -2192,13 +2193,13 @@ info: program Core;
 
 procedure NoFacts (p : bool)
 {
-  assert [noFacts]: true;
+  check [noFacts]: true;
 };
 procedure Dead (p : bool, q : bool)
 {
   assume [assume_0]: q;
   assume [assume_1]: p && !q;
-  assert [afterDead]: p || q;
+  check [afterDead]: p || q;
 };
 -/
 #guard_msgs in
@@ -2247,7 +2248,7 @@ private def connectivesRoundsPgm :=
 program Core;
 procedure Rounds(p : bool, s : bool)
 {
-  assert [roundsRunOut]:
+  check [roundsRunOut]:
     p || (if p || (if p || (if p || (if p || (if p || (if p || (if p ||
       (if p || true then true else s) then true else s) then true else s)
       then true else s) then true else s) then true else s)
@@ -2260,7 +2261,7 @@ info: program Core;
 
 procedure Rounds (p : bool, s : bool)
 {
-  assert [roundsRunOut]: p || (if true then true else s);
+  check [roundsRunOut]: p || (if true then true else s);
 };
 -/
 #guard_msgs in
@@ -2273,7 +2274,7 @@ procedure L(x : int, p : bool)
 {
   assume int.gt(x, 5);
   assume x == 1;
-  assert [limit]: p && int.gt(x, 4);
+  check [limit]: p && int.gt(x, 4);
 };
 #end
 
@@ -2304,7 +2305,7 @@ procedure G(x : int, p : bool, q : bool)
 {
   if (int.gt(x, 5) && int.lt(x, 3)) {
     assume !q;
-    assert [guardLimit]: p && q;
+    check [guardLimit]: p && q;
   }
 };
 #end
@@ -2410,17 +2411,17 @@ program Core;
 datatype Option () { None(), Some(val: int) };
 procedure NoFacts()
 {
-  assert [noFacts]: Option..isSome(Some(1));
+  check [noFacts]: Option..isSome(Some(1));
 };
 procedure Dead(x : int)
 {
   assume int.lt(1, 0);
-  assert [afterDead]: Option..isSome(Some(x));
+  check [afterDead]: Option..isSome(Some(x));
 };
 procedure FoldedDef()
 {
   var y : bool := Option..isSome(Some(1));
-  assert [foldedDef]: y;
+  check [foldedDef]: y;
 };
 #end
 
@@ -2433,17 +2434,17 @@ datatype Option {
 };
 procedure NoFacts ()
 {
-  assert [noFacts]: true;
+  check [noFacts]: true;
 };
 procedure Dead (x : int)
 {
   assume [assume_0]: int.lt(1, 0);
-  assert [afterDead]: Option..isSome(Some(x));
+  check [afterDead]: Option..isSome(Some(x));
 };
 procedure FoldedDef ()
 {
   var y : bool := Option..isSome(Some(1));
-  assert [foldedDef]: true;
+  check [foldedDef]: true;
 };
 -/
 #guard_msgs in
@@ -2638,17 +2639,17 @@ function hint (a : int) : bool;
 procedure P(x : int)
 {
   assume hint(x);
-  assert [nonValue]: exists a : int :: { hint(a) } a == x;
+  check [nonValue]: exists a : int :: { hint(a) } a == x;
   assume hint(3);
-  assert [assumed]: exists a : int :: { hint(a) } int.gt(a, 2);
+  check [assumed]: exists a : int :: { hint(a) } int.gt(a, 2);
   cover [covered]: exists a : int :: { hint(a) } a == 3;
   if (x == 0) {
     assume hint(4);
-    assert [inBranch]: exists a : int :: { hint(a) } a == 4;
+    check [inBranch]: exists a : int :: { hint(a) } a == 4;
   }
-  assert [afterBranch]: exists a : int :: { hint(a) } a == 4;
+  check [afterBranch]: exists a : int :: { hint(a) } a == 4;
   assume int.lt(1, 0);
-  assert [dead]: exists a : int :: { hint(a) } a == 3;
+  check [dead]: exists a : int :: { hint(a) } a == 3;
 };
 #end
 
@@ -2659,19 +2660,19 @@ function hint (a : int) : bool;
 procedure P (x : int)
 {
   assume [assume_0]: hint(x);
-  assert [nonValue]: exists a : int ::  { hint(a) }
+  check [nonValue]: exists a : int ::  { hint(a) }
     a == x;
   assume [assume_1]: hint(3);
-  assert [assumed]: true;
+  check [assumed]: true;
   cover [covered]: true;
   if (x == 0) {
     assume [assume_2]: hint(4);
-    assert [inBranch]: true;
+    check [inBranch]: true;
   }
-  assert [afterBranch]: exists a : int ::  { hint(a) }
+  check [afterBranch]: exists a : int ::  { hint(a) }
     a == 4;
   assume [assume_3]: int.lt(1, 0);
-  assert [dead]: exists a : int ::  { hint(a) }
+  check [dead]: exists a : int ::  { hint(a) }
     a == 3;
 };
 -/
@@ -2701,7 +2702,7 @@ procedure Undetected(x : int)
   assume hint(0);
   assume int.gt(x, 5);
   assume x == 1;
-  assert [undetected]: !(exists a : int :: { hint(a) } a == 0);
+  check [undetected]: !(exists a : int :: { hint(a) } a == 0);
 };
 #end
 
@@ -2734,14 +2735,14 @@ procedure Flow()
   assume hint(3);
   var y : bool := exists a : int :: { hint(a) } a == 3;
   z := 1;
-  assert [afterWrite]: exists a : int :: { hint(a) } a == 3;
-  assert [fromDef]: y;
+  check [afterWrite]: exists a : int :: { hint(a) } a == 3;
+  check [fromDef]: y;
 };
 procedure DeadByExists()
 {
   assume hint(1);
   assume !(exists a : int :: { hint(a) } a == 1);
-  assert [deadByExists]: exists a : int :: { hint(a) } a == 1;
+  check [deadByExists]: exists a : int :: { hint(a) } a == 1;
 };
 #end
 
@@ -2756,15 +2757,15 @@ procedure Flow ()
   var y : bool := exists a : int ::  { hint(a) }
     a == 3;
   z := 1;
-  assert [afterWrite]: true;
-  assert [fromDef]: true;
+  check [afterWrite]: true;
+  check [fromDef]: true;
 };
 procedure DeadByExists ()
 {
   assume [assume_1]: hint(1);
   assume [assume_2]: !(exists a : int ::  { hint(a) }
     a == 1);
-  assert [deadByExists]: exists a : int ::  { hint(a) }
+  check [deadByExists]: exists a : int ::  { hint(a) }
     a == 1;
 };
 -/
@@ -2978,7 +2979,7 @@ end
 
 /-- The goals of a command. -/
 private def cmdGoals : Imperative.Cmd Core.Expression → List Core.Expression.Expr
-  | .assert _ e _ | .cover _ e _ => [e]
+  | .assert _ e _ | .check _ e _ | .cover _ e _ => [e]
   | _ => []
 
 private def stmtGoals : Core.Statement → List Core.Expression.Expr := stmtExprs cmdGoals
@@ -3091,7 +3092,7 @@ folding factory knows. -/
 
 /-- The expressions the premises constrain in a command. -/
 private def cmdExprs : Imperative.Cmd Core.Expression → List Core.Expression.Expr
-  | .assert _ e _ | .cover _ e _ | .assume _ e _ | .init _ _ (.det e) _ => [e]
+  | .assert _ e _ | .check _ e _ | .cover _ e _ | .assume _ e _ | .init _ _ (.det e) _ => [e]
   | _ => []
 
 private def stmtCmdExprs : Core.Statement → List Core.Expression.Expr := stmtExprs cmdExprs
@@ -3393,9 +3394,9 @@ procedure P(c : bool)
   while (c)
   {
     x := int.add(x, 1);
-    assert [stale]: x == 1;
-    assert [kept]: y == 2;
-    assert [staleBefore]: z == 3;
+    check [stale]: x == 1;
+    check [kept]: y == 2;
+    check [staleBefore]: z == 3;
     if (c) { z := int.add(z, 1); }
   }
 };
@@ -3412,9 +3413,9 @@ procedure P (c : bool)
   while (c)
   {
     x := int.add(x, 1);
-    assert [stale]: x == 1;
-    assert [kept]: true;
-    assert [staleBefore]: z == 3;
+    check [stale]: x == 1;
+    check [kept]: true;
+    check [staleBefore]: z == 3;
     if (c) {
       z := int.add(z, 1);
     }

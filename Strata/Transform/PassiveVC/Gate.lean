@@ -525,7 +525,7 @@ private theorem good_def {A : List Expression.Ident} {Γ : VarTyping Expression}
 /-- `Good` of an assumption or check reading only defined names. -/
 private theorem good_cmd {A : List Expression.Ident} {Γ : VarTyping Expression}
     (hG : GInv vars Γ A) {c : Cmd Expression} {e : Expression.Expr}
-    (hc : ∃ l md, c = .assume l e md ∨ c = .assert l e md ∨ c = .cover l e md)
+    (hc : ∃ l md, c = .assume l e md ∨ c = .check l e md ∨ c = .cover l e md)
     (hfv : ∀ y ∈ HasFvars.getFvars (P := Expression) e, y ∈ A) (hann : Ann (vars := vars) e) :
     Good vars F A Γ [.cmd (.cmd c)] := by
   have hann' := annotates_of hG hann hfv

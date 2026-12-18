@@ -43,12 +43,12 @@ spec {
 {
   y := 0;
   if (int.gt(x, 0)) { y := 1; }
-  assert [aAnd]: (y != 2) && int.ge(y, 0);
-  assert [aOr]: (y == 0) || (y == 1);
-  assert [aNot]: !(y == 2);
-  assert [aImp]: int.gt(x, 0) ==> (y == 1);
-  assert [aBeq]: (y == 1) == int.gt(x, 0);
-  assert [aIte]: (if int.gt(x, 0) then y == 1 else y == 0);
+  check [aAnd]: (y != 2) && int.ge(y, 0);
+  check [aOr]: (y == 0) || (y == 1);
+  check [aNot]: !(y == 2);
+  check [aImp]: int.gt(x, 0) ==> (y == 1);
+  check [aBeq]: (y == 1) == int.gt(x, 0);
+  check [aIte]: (if int.gt(x, 0) then y == 1 else y == 0);
 };
 procedure mBool(x : int, out b : bool)
 spec {
@@ -62,12 +62,12 @@ spec {
 {
   b := false;
   if (int.gt(x, 0)) { b := true; }
-  assert [bAnd]: !(b && int.le(x, 0));
-  assert [bOr]: b || int.le(x, 0);
-  assert [bNot]: !(!b) || int.le(x, 0);
-  assert [bImp]: int.gt(x, 0) ==> b;
-  assert [bBeq]: b == int.gt(x, 0);
-  assert [bIte]: (if b then int.gt(x, 0) else int.le(x, 0));
+  check [bAnd]: !(b && int.le(x, 0));
+  check [bOr]: b || int.le(x, 0);
+  check [bNot]: !(!b) || int.le(x, 0);
+  check [bImp]: int.gt(x, 0) ==> b;
+  check [bBeq]: b == int.gt(x, 0);
+  check [bIte]: (if b then int.gt(x, 0) else int.le(x, 0));
 };
 #end
 

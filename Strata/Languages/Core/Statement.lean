@@ -53,6 +53,9 @@ abbrev Statement.havoc (name : Expression.Ident) (md : MetaData Expression) :=
 abbrev Statement.assert (label : String) (b : Expression.Expr) (md : MetaData Expression) :=
   @Stmt.cmd Expression Command (CmdExt.cmd (Cmd.assert label b md))
 @[match_pattern]
+abbrev Statement.check (label : String) (b : Expression.Expr) (md : MetaData Expression) :=
+  @Stmt.cmd Expression Command (CmdExt.cmd (Cmd.check label b md))
+@[match_pattern]
 abbrev Statement.assume (label : String) (b : Expression.Expr) (md : MetaData Expression) :=
   @Stmt.cmd Expression Command (CmdExt.cmd (Cmd.assume label b md))
 @[match_pattern]
@@ -76,6 +79,7 @@ def Command.eraseTypes (c : Command) : Command :=
     | .init name ty e md => .cmd $ .init name ty (e.map Lambda.LExpr.eraseTypes) md
     | .set name e md => .cmd $ .set name (e.map Lambda.LExpr.eraseTypes) md
     | .assert label b md => .cmd $ .assert label b.eraseTypes md
+    | .check label b md => .cmd $ .check label b.eraseTypes md
     | .assume label b md => .cmd $ .assume label b.eraseTypes md
     | .cover label b md => .cmd $ .cover label b.eraseTypes md
   | .call pname _ args md =>
@@ -111,14 +115,15 @@ end
 mutual
 /--
 Collect the `AssertId Expression` of every reachable assertion in `s`:
-`.assert` commands (their label and metadata) and each entry of a `.loop`'s
+`.assert` and `.check` commands (their label and metadata) and each entry of a `.loop`'s
 invariant list (its label and `MetaData.invariantMd`, the metadata that loop
 invariant elimination gives the asserts it generates for that invariant).
 -/
 def Statement.collectAssertIds (s : Statement) : List (Imperative.AssertId Expression) :=
   match s with
-  | .cmd (.cmd (.assert label _ md)) => [⟨label, md⟩]
-  | .cmd _ => []
+  | .cmd (.cmd (.assert label _ md)) | .cmd (.cmd (.check label _ md)) => [⟨label, md⟩]
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) => []
   | .block _ inner_ss _ => Statements.collectAssertIds inner_ss
   | .ite _ then_ss else_ss _ =>
     Statements.collectAssertIds then_ss ++ Statements.collectAssertIds else_ss
@@ -190,6 +195,8 @@ def Statement.substFvar (s : Core.Statement)
   | .havoc _ _ => s
   | .assert lbl b metadata =>
     .assert lbl (Lambda.LExpr.substFvar b fr to) metadata
+  | .check lbl b metadata =>
+    .check lbl (Lambda.LExpr.substFvar b fr to) metadata
   | .assume lbl b metadata =>
     .assume lbl (Lambda.LExpr.substFvar b fr to) metadata
   | .cover lbl b metadata =>
@@ -241,7 +248,7 @@ def Statement.renameLhs (s : Core.Statement)
   | .loop m g i b md =>
     .loop m g i (Block.renameLhs b fr to) md
   | .havoc l md => .havoc (if l.name == fr then to else l) md
-  | .assert _ _ _ | .assume _ _ _ | .cover _ _ _ | .exit _ _ => s
+  | .assert _ _ _ | .check _ _ _ | .assume _ _ _ | .cover _ _ _ | .exit _ _ => s
 end
 
 ---------------------------------------------------------------------
@@ -249,6 +256,7 @@ end
 /-- Apply a function to all user-facing expressions in a Core command. -/
 def Command.mapExpr (f : Expression.Expr → Expression.Expr) : Command → Command
   | .cmd (.assert l e md) => .cmd (.assert l (f e) md)
+  | .cmd (.check l e md) => .cmd (.check l (f e) md)
   | .cmd (.assume l e md) => .cmd (.assume l (f e) md)
   | .cmd (.cover l e md) => .cmd (.cover l (f e) md)
   | .cmd (.init n ty (.det e) md) => .cmd (.init n ty (.det (f e)) md)
@@ -285,6 +293,7 @@ def Statements.mapExprs (f : Expression.Expr → Expression.Expr)
 def Command.mapExprM {M : Type → Type} [Monad M] (f : Expression.Expr → M Expression.Expr) :
     Command → M Command
   | .cmd (.assert l e md) => do return .cmd (.assert l (← f e) md)
+  | .cmd (.check l e md) => do return .cmd (.check l (← f e) md)
   | .cmd (.assume l e md) => do return .cmd (.assume l (← f e) md)
   | .cmd (.cover l e md) => do return .cmd (.cover l (← f e) md)
   | .cmd (.init n ty (.det e) md) => do return .cmd (.init n ty (.det (← f e)) md)
@@ -317,6 +326,7 @@ def mapCmdWith (fe : Expression.Expr → Expression.Expr) (ft : LMonoTy → LMon
     | .init x ty e md => .cmd (.init x (mapLTyTys ft ty) (e.map fe) md)
     | .set x e md => .cmd (.set x (e.map fe) md)
     | .assert l b md => .cmd (.assert l (fe b) md)
+    | .check l b md => .cmd (.check l (fe b) md)
     | .assume l b md => .cmd (.assume l (fe b) md)
     | .cover l b md => .cmd (.cover l (fe b) md)
   | .call pname tyArgs args md =>
@@ -355,6 +365,7 @@ def allCmdTys (p : LMonoTy → Bool) (c : Command) : Bool :=
     | .init _ ty e _ => allLTyTys p ty && allExprOrNondetTys p e
     | .set _ e _ => allExprOrNondetTys p e
     | .assert _ b _ => allExprTys p b
+    | .check _ b _ => allExprTys p b
     | .assume _ b _ => allExprTys p b
     | .cover _ b _ => allExprTys p b
   | .call _ tyArgs args _ =>
@@ -507,6 +518,7 @@ def Statement.collectExprsInto (acc : Array Expression.Expr) (s : Statement) :
     Array Expression.Expr :=
   match s with
   | .cmd (.cmd (.assert _ e _)) => acc.push e
+  | .cmd (.cmd (.check _ e _)) => acc.push e
   | .cmd (.cmd (.assume _ e _)) => acc.push e
   | .cmd (.cmd (.cover _ e _)) => acc.push e
   | .cmd (.cmd (.init _ _ e _)) => pushExprOrNondet acc e
@@ -592,30 +604,31 @@ def Statements.commands (ss : Statements) : List Command :=
 @[expose] def Statements.noInits (ss : Statements) : Bool :=
   Imperative.Block.allSubstmts Statement.isNotInit ss
 
-/-- Is this statement an `assume`, `assert`, `cover`, `init`, or `ite *`?
+/-- Is this statement an `assume`, `assert`, `check`, `cover`, `init`, or `ite *`?
     These are the statements obligation extraction accepts. -/
 @[expose] def Statement.isObligationForm (s : Statement) : Bool :=
   match s with
-  | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..))
+  | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.check ..)) | .cmd (.cmd (.assume ..))
   | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..)) => true
   | .ite .nondet _ _ _ => true
   | _ => false
 
-/-- Does `ss` contain only `assume`, `assert`, `cover` and `init`, nested under
+/-- Does `ss` contain only `assume`, `assert`, `check`, `cover` and `init`, nested under
     `ite *` to any depth? -/
 @[expose] def Statements.hasObligationForm (ss : Statements) : Bool :=
   Imperative.Block.allSubstmts Statement.isObligationForm ss
 
-/-- Is this statement an `init`, `set`, `assume`, `assert`, `cover`, or `ite *`?
+/-- Is this statement an `init`, `set`, `assume`, `assert`, `check`, `cover`, or `ite *`?
     These are the statements of a guarded program (the output of the WP phase). -/
 @[expose] def Statement.isTreeForm (s : Statement) : Bool :=
   match s with
-  | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..))
+  | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.check ..)) | .cmd (.cmd (.assume ..))
+  | .cmd (.cmd (.cover ..))
   | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) => true
   | .ite .nondet _ _ _ => true
   | _ => false
 
-/-- Is `ss` in tree form: only `init`, `set`, `assume`, `assert` and `cover`, nested under
+/-- Is `ss` in tree form: only `init`, `set`, `assume`, `assert`, `check` and `cover`, nested under
     `ite *` to any depth, every `ite *` the last statement of its list? -/
 @[expose] def Statements.treeForm (ss : Statements) : Bool :=
   Imperative.Block.allSubstmts Statement.isTreeForm ss && Imperative.Block.nondetIteLast ss

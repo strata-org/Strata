@@ -49,16 +49,16 @@ cfg entry {
   entry: {
     var a : int; var b : int;
     call Twice(int.sub(0, 3), out a); call Abs(int.sub(0, 4), out b);
-    assert [a_is_3]: a == 3;
-    assert [b_is_4]: b == 4;
-    assert [a_is_4]: a == 4;
+    check [a_is_3]: a == 3;
+    check [b_is_4]: b == 4;
+    check [a_is_4]: a == 4;
     return; }
 };
 procedure InLoop()
 cfg entry {
   entry: { var i : int; var t : int; i := 0; goto head; }
   head: { branch (int.lt(i, 3)) goto body else goto done; }
-  body: { call Abs(i, out t); assert [nonneg]: int.ge(t, 0); i := int.add(i, 1); goto head; }
+  body: { call Abs(i, out t); check [nonneg]: int.ge(t, 0); i := int.add(i, 1); goto head; }
   done: { return; }
 };
 procedure Ret(x : int, out r : int)
@@ -68,28 +68,28 @@ cfg entry {
 };
 procedure CallRet()
 cfg entry {
-  entry: { var a : int; call Ret(5, out a); assert [ret5]: a == 5; return; }
+  entry: { var a : int; call Ret(5, out a); check [ret5]: a == 5; return; }
 };
 procedure Leaf(x : int, out y : int)
 spec {
   ensures [lp]: int.gt(y, x);
 } opaque cfg entry {
-  entry: { y := int.add(x, 1); assert [leaf_internal]: int.ge(x, 100); return; }
+  entry: { y := int.add(x, 1); check [leaf_internal]: int.ge(x, 100); return; }
 };
 procedure UseLeaf(n : int)
 cfg entry {
   entry: {
     var r : int;
     call Leaf(n, out r);
-    assert [r_gt]: int.gt(r, n);
-    assert [r_exact]: r == int.add(n, 1);
+    check [r_gt]: int.gt(r, n);
+    check [r_exact]: r == int.add(n, 1);
     return; }
 };
 procedure LeafInLoop()
 cfg entry {
   entry: { var i : int; var t : int; i := 0; goto head; }
   head: { branch (int.lt(i, 3)) goto body else goto done; }
-  body: { call Leaf(i, out t); assert [leaf_gt]: int.gt(t, i); i := int.add(i, 1); goto head; }
+  body: { call Leaf(i, out t); check [leaf_gt]: int.gt(t, i); i := int.add(i, 1); goto head; }
   done: { return; }
 };
 #end

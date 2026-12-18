@@ -34,7 +34,7 @@ program Core;
 procedure P() {
   var x : int;
   havoc x;
-  assert [must_be_42]: (x == 42);
+  check [must_be_42]: (x == 42);
 };
 #end
 
@@ -74,7 +74,7 @@ program Core;
 procedure P() {
   var b : bool;
   havoc b;
-  assert [must_be_true]: b;
+  check [must_be_true]: b;
 };
 #end
 
@@ -100,7 +100,7 @@ datatype List (a : Type) { Nil(), Cons(head: a, tail: List a) };
 procedure P() {
   var xs : List int;
   havoc xs;
-  assert [must_be_cons]: List..isCons(xs);
+  check [must_be_cons]: List..isCons(xs);
 };
 #end
 
@@ -126,7 +126,7 @@ datatype List (a : Type) { Nil(), Cons(head: a, tail: List a) };
 procedure P() {
   var xs : List int;
   havoc xs;
-  assert [must_be_cons]: List..isNil(xs);
+  check [must_be_cons]: List..isNil(xs);
 };
 #end
 
@@ -152,7 +152,7 @@ datatype Either (a : Type, b : Type) { Left(l: a), Right(r: b) };
 procedure P() {
   var e : Either int bool;
   havoc e;
-  assert [must_be_left]: Either..isLeft(e);
+  check [must_be_left]: Either..isLeft(e);
 };
 #end
 

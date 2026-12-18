@@ -211,7 +211,7 @@ def funcToCST {M} [Inhabited M]
 def propositionToCST {M} [Inhabited M] (name : String) (e : Core.CoreExpr)
     (md : Imperative.MetaData Core.Expression) :
     ToCSTM M (Ann (Option (MetadataAnn M)) M × Ann (Option (Label M)) M × CoreDDM.Expr M) := do
-  let labelAnn : Ann (Option (Label M)) M := ⟨default, some (.label default ⟨default, name⟩)⟩
+  let labelAnn : Ann (Option (Label M)) M := ⟨default, some (cstLabel name)⟩
   let exprCST ← lexprToExpr e 0
   let annotsAnn ← metadataToAnn md (← get).annFilter
   pure (annotsAnn, labelAnn, exprCST)
@@ -286,7 +286,7 @@ def lemmaToCST {M} [Inhabited M] (l : Core.Lemma)
 /-- Convert a distinct declaration to CST -/
 def distinctToCST {M} [Inhabited M] (name : Core.CoreIdent) (es : List (Core.CoreExpr))
     (md : Imperative.MetaData Core.Expression) : ToCSTM M (Command M) := do
-  let labelAnn : Ann (Option (Label M)) M := ⟨default, some (.label default ⟨default, name.toPretty⟩)⟩
+  let labelAnn : Ann (Option (Label M)) M := ⟨default, some (cstLabel name.toPretty)⟩
   let exprsCST ← es.mapM (fun a => lexprToExpr a 0)
   let exprsAnn : Ann (Array (CoreDDM.Expr M)) M := ⟨default, exprsCST.toArray⟩
   let annotsAnn ← metadataToAnn md (← get).annFilter

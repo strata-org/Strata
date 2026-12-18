@@ -176,7 +176,7 @@ procedure callerUnrelatedPreserved()
   var d: Container := new Container;
   var x: int := d#value;
   var b: bool := bodyModifier(c);
-  assert x == d#value
+  check x == d#value
 };
 
 procedure callerModifiedNotPreserved()
@@ -185,8 +185,8 @@ procedure callerModifiedNotPreserved()
   var c: Container := new Container;
   var x: int := c#value;
   var b: bool := bodyModifier(c);
-  assert x == c#value
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x == c#value
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callerExactValuePreserved()
@@ -196,7 +196,7 @@ procedure callerExactValuePreserved()
   var d: Container := new Container;
   d#value := 5;
   var b: bool := bodyModifier(c);
-  assert d#value == 5
+  check d#value == 5
 };
 
 procedure callerOfAllocatingBody()
@@ -206,7 +206,7 @@ procedure callerOfAllocatingBody()
   var d: Container := new Container;
   var x: int := d#value;
   var b: bool := allocatingBody(c);
-  assert x == d#value
+  check x == d#value
 };
 
 procedure callerMultiUnrelated()
@@ -217,7 +217,7 @@ procedure callerMultiUnrelated()
   var e: Container := new Container;
   var x: int := e#value;
   bodyModifierTwo(c, d);
-  assert x == e#value
+  check x == e#value
 };
 #end
 
@@ -267,7 +267,7 @@ procedure callerOfBodiless()
   var d: Container := new Container;
   var x: int := d#value;
   bodilessModifier(c);
-  assert x == d#value
+  check x == d#value
 };
 #end
 
@@ -295,8 +295,8 @@ procedure callerCannotPinFreshField()
 {
   var c: Container := new Container;
   stashFresh(c);
-  assert c#child#value == 42
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#child#value == 42
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -331,8 +331,8 @@ procedure callerOfBumpFresh(c: Container)
   modifies c
 {
   var t: Container := bumpFresh(c);
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure makeFresh(c: Container) returns (t: Container)
@@ -352,8 +352,8 @@ procedure callerOfMakeFresh(c: Container)
   modifies c
 {
   var t: Container := makeFresh(c);
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure makeFreshIndirectly(c: Container) returns (t: Container)
@@ -372,8 +372,8 @@ procedure callerOfMakeFreshIndirectly(c: Container)
   modifies c
 {
   var t: Container := makeFreshIndirectly(c);
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure makeFreshBodiless(c: Container) returns (t: Container)
@@ -388,8 +388,8 @@ procedure callerOfMakeFreshBodiless(c: Container)
   modifies c
 {
   var t: Container := makeFreshBodiless(c);
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure bump(c: Container)
@@ -409,8 +409,8 @@ procedure callerOfBump(c: Container)
 {
   bump(c);
   var t: Container := new Container;
-  assert t#value == 0
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check t#value == 0
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -451,8 +451,8 @@ procedure callerOfPick(p: Picker, c: Container)
   modifies c
 {
   var t: Container := p#pick(c);
-  assert t#value == 0
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check t#value == 0
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -487,8 +487,8 @@ procedure callerOfBumpViaGetter(c: Container)
   modifies c
 {
   var t: Container := bumpViaGetter(c);
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure bumpViaDatatype(c: Container) returns (t: Container)
@@ -507,7 +507,7 @@ procedure callerOfBumpViaDatatype(c: Container)
   modifies c
 {
   var t: Container := bumpViaDatatype(c);
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 #end

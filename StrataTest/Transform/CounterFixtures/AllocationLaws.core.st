@@ -14,5 +14,5 @@ spec {
 
 procedure allocateControl(inout h : Heap, t : Tag, out r : Ref) {
   call Heap.new(inout h,t,out r);
-  assert [possible]: false;
+  check [possible]: false;
 };

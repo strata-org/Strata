@@ -373,6 +373,9 @@ private theorem CmdWellTyped.renameFvars {ren : List (String × String)} {N : St
   | assert l e md _ hexpr heq =>
     exact ⟨ts₂, .cmd _ _ _ (.assert _ l _ md _ (hex (by simp [Cmd.readExprs]) hexpr)
       (Strata.Util.HMaps.Equiv.refl _)), hts.equiv_left heq⟩
+  | check l e md _ hexpr heq =>
+    exact ⟨ts₂, .cmd _ _ _ (.check _ l _ md _ (hex (by simp [Cmd.readExprs]) hexpr)
+      (Strata.Util.HMaps.Equiv.refl _)), hts.equiv_left heq⟩
   | assume l e md _ hexpr heq =>
     exact ⟨ts₂, .cmd _ _ _ (.assume _ l _ md _ (hex (by simp [Cmd.readExprs]) hexpr)
       (Strata.Util.HMaps.Equiv.refl _)), hts.equiv_left heq⟩

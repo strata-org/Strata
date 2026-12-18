@@ -122,6 +122,7 @@ def renameBaseCmd (xs : List String) : Cmd CortexExpression → Cmd CortexExpres
   | .init x ty e md => .init (renameVar xs x) ty (mapExprOrNondet (renameExpr xs) e) md
   | .set x e md => .set (renameLoc xs x) (mapExprOrNondet (renameExpr xs) e) md
   | .assert l b md => .assert l (renameExpr xs b) md
+  | .check l b md => .check l (renameExpr xs b) md
   | .assume l b md => .assume l (renameExpr xs b) md
   | .cover l b md => .cover l (renameExpr xs b) md
 

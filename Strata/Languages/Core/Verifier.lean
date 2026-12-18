@@ -1073,7 +1073,7 @@ def evalProgramDecls (options : VerifyOptions) (program : Program)
   return (decls, distincts, deferred, stats)
 
 /-- The statements checking a deferred obligation `ob`: an `assume` per assumption, oldest
-    first, then its `assert` or `cover`. -/
+    first, then its check (`check`) or `cover`. -/
 private def deferredBlock (ob : Imperative.ProofObligation Expression) : List Statement :=
   let assumes := ob.assumptions.reverse.flatten.filterMap fun
     | .assumption label e md =>
@@ -1271,7 +1271,7 @@ def wpSSAProgram (options : VerifyOptions) (program : Program)
 
 /-- The statements for one symbolic-execution obligation: `axAssumes` (an `assume` per axiom in
     scope, oldest first), the path condition and the definitions, oldest first
-    (`SymExec.newEntries`), then the `assert` or `cover`. -/
+    (`SymExec.newEntries`), then the `check` or `cover` (`SymExec.checkStmt`). -/
 @[expose] def symExecBlock (axAssumes : List Statement) (o : SymExec.Obl) : List Statement :=
   axAssumes ++ SymExec.newEntries o.pc 0 o.defs 0 ++ [SymExec.checkStmt o]
 
@@ -1324,7 +1324,8 @@ def symExecMaxPaths : Nat := 10000
 @[expose] def isOnlyCheck (md : MetaData Expression) : Bool :=
   (md.findElem onlyCheckField).isSome
 
-/-- The checks (`assert`s and `cover`s) of `program`, by label and metadata, in program order:
+/-- The checks (`assert`s, `check`s and `cover`s) of `program`, by label and metadata, in program
+    order:
     each procedure body's checks, at every depth of a structured body and in every block of a
     CFG body, and the asserts its non-free postconditions become (an abstract procedure has
     neither: its postconditions are not checked). -/
@@ -1351,7 +1352,8 @@ def programCoverIds (program : Program) : List (Imperative.AssertId Expression) 
       | .structured ss _ => (Statement.Statements.collectCovers ss).map fun (l, md) => ⟨l, md⟩
       | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun
           | .cmd (.cover label _ md) => some ⟨label, md⟩
-          | _ => none
+          | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.init ..)
+          | .cmd (.set ..) | .call .. => none
       | .abstract => []
     | _ => []
 
@@ -3994,8 +3996,7 @@ abbrev VarSource := Expression.Expr ⊕ List CoreIdent
 
 /-- The sources of a command's variables (`CmdExt.readVars`). -/
 def cmdVarSources : Command → List VarSource
-  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) | .cmd (.assert _ e _)
-  | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [.inl e]
+  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) | .cmd (.event _ _ e _) => [.inl e]
   | .cmd (.init _ _ .nondet _) | .cmd (.set _ .nondet _) => []
   | c => [.inr (Imperative.CmdExt.readVars (P := Expression) c)]
 
@@ -4035,16 +4036,16 @@ private def PathSourcesIndex.add (m : PathSourcesIndex) (i : AssertId Expression
 
 mutual
 /-- `m` with the occurrences of a statement, `pre` being the sources of the statements before
-    it on its path: an `assert`/`cover` with its own sources, the occurrences of the statement
-    lists of a block or a conditional, and every id of any other statement with the statement's
-    sources; the guard of a conditional is not on the paths through it. -/
+    it on its path: an `assert`/`check`/`cover` with its own sources, the occurrences of the
+    statement lists of a block or a conditional, and every id of any other statement with the
+    statement's sources; the guard of a conditional is not on the paths through it. -/
 private def stmtPathIndex (pre : List (Thunk (List VarSource))) (m : PathSourcesIndex) :
     Statement → PathSourcesIndex
   | .cmd c =>
     match c with
-    | .cmd (.assert l _ md) | .cmd (.cover l _ md) =>
+    | .cmd (.assert l _ md) | .cmd (.check l _ md) | .cmd (.cover l _ md) =>
       m.add { label := l, md := md } pre (cmdVarSources c)
-    | _ => m
+    | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => m
   | .block _ ss _ => blockPathIndex pre m ss
   | .ite _ tss ess _ => blockPathIndex pre (blockPathIndex pre m tss) ess
   | s => (ObligationIds.stmtObls s).foldl (fun m i => m.add i pre (stmtVarSources s)) m
@@ -4182,22 +4183,24 @@ def symbolicEvalSeedWith (offsets : Thunk SymEvalOffsets)
   | none => o
 
 mutual
-/-- The `assert` and `cover` commands of a statement list, in order. -/
+/-- The `assert`, `check` and `cover` commands of a statement list, in order. -/
 def stmtsCheckCmds : Statements → List (Imperative.Cmd Expression)
   | [] => []
   | s :: rest => stmtCheckCmds s ++ stmtsCheckCmds rest
-/-- The `assert` and `cover` commands of a statement, in order. -/
+/-- The `assert`, `check` and `cover` commands of a statement, in order. -/
 def stmtCheckCmds : Statement → List (Imperative.Cmd Expression)
   | .cmd (.cmd (.assert l e md)) => [.assert l e md]
+  | .cmd (.cmd (.check l e md)) => [.check l e md]
   | .cmd (.cmd (.cover l e md)) => [.cover l e md]
   | .block _ ss _ => stmtsCheckCmds ss
   | .ite _ tss ess _ => stmtsCheckCmds tss ++ stmtsCheckCmds ess
   | .loop _ _ _ body _ => stmtsCheckCmds body
-  | _ => []
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+  | .exit .. => []
 end
 
-/-- The `assert` and `cover` commands of the structured procedure bodies of `p`, grouped by
-    label, each group in program order. -/
+/-- The `assert`, `check` and `cover` commands of the structured procedure bodies of `p`, grouped
+    by label, each group in program order. -/
 def checkCmdsByLabel (p : Program) : Std.HashMap String (Array (Imperative.Cmd Expression)) :=
   p.decls.foldl (init := {}) fun m d =>
     match d with
@@ -4205,8 +4208,8 @@ def checkCmdsByLabel (p : Program) : Std.HashMap String (Array (Imperative.Cmd E
       match q.body with
       | .structured ss _ => (stmtsCheckCmds ss).foldl (init := m) fun m c =>
         match c with
-        | .assert l _ _ | .cover l _ _ => m.insert l ((m.getD l #[]).push c)
-        | _ => m
+        | .assert l _ _ | .check l _ _ | .cover l _ _ => m.insert l ((m.getD l #[]).push c)
+        | .assume .. | .init .. | .set .. => m
       | .cfg _ _ | .abstract => m
     | _ => m
 
@@ -4230,8 +4233,9 @@ def symbolicEvalLemmaCheck? (lemmas : Thunk (Std.HashSet String))
         (holders.get.getD a.label #[]).any fun (_, _, i) => ObligationIds.sameId a i then none
     else
       ((checks.get.getD a.label #[]).find? fun c => match c with
-        | .assert l _ md | .cover l _ md => ObligationIds.sameId a { label := l, md := md }
-        | _ => false).map fun c =>
+        | .assert l _ md | .check l _ md | .cover l _ md =>
+          ObligationIds.sameId a { label := l, md := md }
+        | .assume .. | .init .. | .set .. => false).map fun c =>
         { decl := a.label, kind := .lemma, unit := [.cmd (.cmd c)], check := a }
   | _ => none
 
@@ -4452,8 +4456,9 @@ def symExecLemmaCheck?
       none
     else
     let same := (checks.get.getD a.label #[]).filter fun c => match c with
-      | .assert l _ md | .cover l _ md => ObligationIds.sameId a { label := l, md := md }
-      | _ => false
+      | .assert l _ md | .check l _ md | .cover l _ md =>
+        ObligationIds.sameId a { label := l, md := md }
+      | .assume .. | .init .. | .set .. => false
     match same.toList with
     | [c] => some { decl := a.label, kind := .lemma, unit := [.cmd (.cmd c)], check := a }
     | _ => none
@@ -4654,20 +4659,21 @@ abbrev segmentInnerCexLink : PipelinePhase → PipelinePhase := headOnlyCexLink
       .linked (segmentTopBuild (unchangedIn changed) fns phase.phase.name)
         (upstreamTarget := fun t _ => t) }
 
-/-- The expression of the `assert`/`cover` labelled `label` in the unit of the procedure `n` of
-    `p`, the first one in the unit; none when the unit has none. -/
+/-- The expression of the `assert`/`check`/`cover` labelled `label` in the unit of the procedure
+    `n` of `p`, the first one in the unit; none when the unit has none. -/
 private def unitCheckExpr? (p : Program) (n label : String) : Option Expression.Expr :=
   (p.unitBodyOf n).findSome? fun s => match s with
-    | .cmd (.cmd (.assert l e _)) | .cmd (.cmd (.cover l e _)) =>
+    | .cmd (.cmd (.assert l e _)) | .cmd (.cmd (.check l e _)) | .cmd (.cmd (.cover l e _)) =>
       if l == label then some e else none
-    | _ => none
+    | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+    | .block .. | .ite .. | .loop .. | .exit .. => none
 
 /-- The declaration check of the lemma whose obligation is the assertion `a` of a
     phase's output `output`, when the phase's input `input` declares a lemma named `a.label`, no
     procedure of `input` holds an assertion or cover with the id of `a`, and the unit of the
-    lemma's procedure in `output` asserts (or covers) an expression `e` under that label; none
+    lemma's procedure in `output` checks (or covers) an expression `e` under that label; none
     otherwise.  Its unit is the lemma's obligation unit as `WP.lemmaUnit` states it: the one
-    statement asserting `e` (covering it, for a lemma whose metadata marks a cover) with the
+    statement checking `e` (`check`; covering it, for a lemma whose metadata marks a cover) with the
     metadata of `a`; its check is `a`; its kind is `DeclCheckKind.lemma`. -/
 private def wpLemmaCheck? (input output : Program) (a : AssertId Expression) :
     Option DeclCheckId :=
@@ -4680,7 +4686,7 @@ private def wpLemmaCheck? (input output : Program) (a : AssertId Expression) :
         (unitCheckExpr? output l.name a.label).map fun e =>
           let cmd := if Imperative.convertMetaDataPropertyType md == .cover
             then Imperative.Cmd.cover a.label e a.md
-            else Imperative.Cmd.assert a.label e a.md
+            else Imperative.Cmd.check a.label e a.md
           { decl := l.name, kind := .lemma, unit := [.cmd (.cmd cmd)], check := a }
       else none
     | _ => none
@@ -8766,6 +8772,7 @@ def Command.markedOff : Command → Command
   | .cmd (.init n ty e md) => .cmd (.init n ty e (md.push contractGuardOff))
   | .cmd (.set n e md) => .cmd (.set n e (md.push contractGuardOff))
   | .cmd (.assert l e md) => .cmd (.assert l e (md.push contractGuardOff))
+  | .cmd (.check l e md) => .cmd (.check l e (md.push contractGuardOff))
   | .cmd (.assume l e md) => .cmd (.assume l e (md.push contractGuardOff))
   | .cmd (.cover l e md) => .cmd (.cover l e (md.push contractGuardOff))
   | .call n tys args md => .call n tys args
@@ -8813,11 +8820,12 @@ def MetaData.tagged (tag : Bool) (k : Nat) (md : Imperative.MetaData Expression)
   if tag then Imperative.MetaData.pushElem md stmtTagField (.msg (toString k)) else md
 
 /-- The command `c` with its metadata cleared of the reserved elements and, when `tag` holds
-    and `c` is not an `assert` or a `cover`, tagged `k` (`MetaData.tagged`). -/
+    and `c` is not an `assert`, a `check` or a `cover`, tagged `k` (`MetaData.tagged`). -/
 def Command.tagged (tag : Bool) (k : Nat) : Command → Command
   | .cmd (.init n ty e md) => .cmd (.init n ty e (MetaData.tagged tag k md))
   | .cmd (.set n e md) => .cmd (.set n e (MetaData.tagged tag k md))
   | .cmd (.assert l e md) => .cmd (.assert l e (MetaData.tagged false k md))
+  | .cmd (.check l e md) => .cmd (.check l e (MetaData.tagged false k md))
   | .cmd (.assume l e md) => .cmd (.assume l e (MetaData.tagged tag k md))
   | .cmd (.cover l e md) => .cmd (.cover l e (MetaData.tagged false k md))
   | .call n tys args md => .call n tys args (MetaData.tagged tag k md)
@@ -8872,6 +8880,7 @@ def Command.eraseMetaData : Command → Command
   | .cmd (.init n ty e _) => .cmd (.init n ty e .empty)
   | .cmd (.set n e _) => .cmd (.set n e .empty)
   | .cmd (.assert l e _) => .cmd (.assert l e .empty)
+  | .cmd (.check l e _) => .cmd (.check l e .empty)
   | .cmd (.assume l e _) => .cmd (.assume l e .empty)
   | .cmd (.cover l e _) => .cmd (.cover l e .empty)
   | .call n tys args _ => .call n tys args .empty

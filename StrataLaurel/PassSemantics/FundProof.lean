@@ -2333,10 +2333,10 @@ theorem fstep_stmt {n : Nat} (ih : FundAt cfg E Rw K Gl n) (ihs : ∀ k ≤ n, F
       simp only [ValKids, LV] at hvk
       have hchk : ∀ ph : String, FS (Sm E Gl G) Eq
           (forIn is.zipIdx PUnit.unit fun r _ => do
-            evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+            evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)) true, r.1.source⟩
             pure (ForInStep.yield PUnit.unit))
           (forIn is'.zipIdx PUnit.unit fun r _ => do
-            evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+            evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 ph)) true, r.1.source⟩
             pure (ForInStep.yield PUnit.unit)) := fun ph =>
         fs_forIn (((his.and hvk.2).withMem).zipIdx_from 0)
           (fun ⟨a, i⟩ ⟨a', i'⟩ ha _ => by
@@ -2351,24 +2351,26 @@ theorem fstep_stmt {n : Nat} (ih : FundAt cfg E Rw K Gl n) (ihs : ∀ k ≤ n, F
       have hciM : FS (Sm E Gl G) Eq
           (do
             forIn is.zipIdx PUnit.unit fun r _ => do
-              evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")), r.1.source⟩
+              evalStmt cfg n
+                ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")) true, r.1.source⟩
               pure (ForInStep.yield PUnit.unit)
             pure PUnit.unit)
           (do
             forIn is'.zipIdx PUnit.unit fun r _ => do
-              evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")), r.1.source⟩
+              evalStmt cfg M
+                ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")) true, r.1.source⟩
               pure (ForInStep.yield PUnit.unit)
             pure PUnit.unit) :=
         fs_bind (hchk "maintained") (fun _ _ _ => fs_pure rfl)
       have hciE : FS (Sm E Gl G) Eq
           (do
             forIn is.zipIdx PUnit.unit fun r _ => do
-              evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")), r.1.source⟩
+              evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")) true, r.1.source⟩
               pure (ForInStep.yield PUnit.unit)
             pure PUnit.unit)
           (do
             forIn is'.zipIdx PUnit.unit fun r _ => do
-              evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")), r.1.source⟩
+              evalStmt cfg M ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")) true, r.1.source⟩
               pure (ForInStep.yield PUnit.unit)
             pure PUnit.unit) :=
         fs_bind (hchk "on entry") (fun _ _ _ => fs_pure rfl)
@@ -2813,7 +2815,7 @@ theorem fstep_expr {n : Nat} (ih : FundAt cfg E Rw K Gl n) (ihs : ∀ k ≤ n, F
         subst hxy
         exact fs_bind (exprMdE hp ih hb hvk.2 (by ovk) hM) (fun x' y' hxy' => by
           subst hxy'; exact fs_pure rfl))
-    | @assert c c' m m' _ _ hc =>
+    | @assert c c' m m' _ _ _ hc =>
       refine FS.vr ?_
       simp only [evalExpr]
       exact fs_bind (ih.stmt _ _ (.inl ⟨.assert hc, (fun _ _ h => by cases h), by exact hvk⟩) (hov.resrc _) M hM)

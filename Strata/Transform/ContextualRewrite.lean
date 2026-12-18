@@ -211,10 +211,12 @@ def defineVar (env : Env Theories) (fs : Facts) (x : CoreIdent) (ty : Expression
   if e.hasBVar || (HasFvars.getFvars (P := Expression) e).contains x then pure fs
   else assumeFact env fs (.eq valueLoc (.read valueLoc x ty.toMonoType?) e)
 
-/-- The command `c` with its goal rewritten if it is an `assert`, and the facts after it. -/
+/-- The command `c` with its goal rewritten if it is an `assert` or a `check`, and the facts after
+    it. -/
 def stepCmd (env : Env Theories) (fs : Facts) (c : Command) : WalkM (Command × Facts) :=
   match c with
   | .cmd (.assert l e md) => do return (.cmd (.assert l (← replaceGoal env fs e) md), fs)
+  | .cmd (.check l e md) => do return (.cmd (.check l (← replaceGoal env fs e) md), fs)
   | .cmd (.cover ..) => pure (c, fs)
   | .cmd (.assume _ e _) => do return (c, ← assumeFact env fs e)
   | .cmd (.init x ty (.det e) _) => do return (c, ← defineVar env fs x ty e)

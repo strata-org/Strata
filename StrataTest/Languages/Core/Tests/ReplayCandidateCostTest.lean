@@ -36,7 +36,7 @@ private def program (k : Int) : List Statement :=
    .loop (.det (.app default (.app default intLtOp (v "a")) (v "n"))) none []
      [.cmd (.cmd (.set ⟨"a", ()⟩
        (.det (.app default (.app default intAddOp (v "a")) (int 1))) md))] md,
-   .cmd (.cmd (.assert "end" (.eq default (v "a") (int (-1))) md))]
+   .cmd (.cmd (.check "end" (.eq default (v "a") (int (-1))) md))]
 
 private def target : AssertId Expression := { label := "end", md := md }
 

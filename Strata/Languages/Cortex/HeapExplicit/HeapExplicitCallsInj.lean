@@ -94,7 +94,7 @@ theorem fieldConst_inj {L : Type} {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' �
 @[expose] def readElemCmds (Γ : UnorderedProgram) (x : Core.Expression.Ident) (a i : Expr)
     (m : LMonoTy) (md : MD) : List IRCmd :=
   [.cmd (.assume (elemLabel m) trueT md),
-    .cmd (.assert "index-out-of-range" (inBoundsT a i) md)] ++
+    .cmd (.check "index-out-of-range" (inBoundsT a i) md)] ++
   (if hasSafeT (eraseMono Γ m) then [.cmd (.assume "allocated" (safeT (eraseMono Γ m)
     (mkFvar heapVar) (elemAtT (eraseMono Γ m) (mkFvar heapVar) a i)) md)] else []) ++
   [.cast x (mangle m) (elemAtT (eraseMono Γ m) (mkFvar heapVar) a i) .assume md]
@@ -103,7 +103,7 @@ theorem fieldConst_inj {L : Type} {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' �
 @[expose] def writeElemCmds (Γ : UnorderedProgram) (a i v : Expr) (m : LMonoTy) (md : MD) :
     List IRCmd :=
   [.cmd (.assume (elemLabel m) trueT md),
-    .cmd (.assert "index-out-of-range" (inBoundsT a i) md)] ++
+    .cmd (.check "index-out-of-range" (inBoundsT a i) md)] ++
   (checkOf Γ true (mangle m) v md).map .cmd ++
   [setTo heapVar (elemPutT (eraseMono Γ m) (mkFvar heapVar) a i v) md]
 
@@ -114,7 +114,7 @@ theorem fieldConst_inj {L : Type} {r r' : FieldRef} {t t' : LMonoTy} (hr : '.' �
 /-- The lowering of an array allocation (`lowerCmd_newArray`). -/
 @[expose] def newArrayCmds (x : Core.Expression.Ident) (m : LMonoTy) (n : Expr) (md : MD) :
     List IRCmd :=
-  [setTo lenVar n md, .cmd (.assert "negative-array-length" nonNegT md),
+  [setTo lenVar n md, .cmd (.check "negative-array-length" nonNegT md),
     .call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md,
     .cmd (.assume "length" (.eq Core.coreLoc (lengthT (mkFvar x.name)) (mkFvar lenVar)) md),
     .cmd (.assume "Heap.closed" (closedT (mkFvar heapVar)) md)]
@@ -227,9 +227,9 @@ theorem setTo_off {Γ : UnorderedProgram} {x : String} {e : Expr} {md : MD}
     (hx : pfx.isPrefixOf x) (h : CmdOff Γ (setTo x e md)) : False :=
   h.assigned x (by simp [setTo, assignedNames, Location.assigned, ident]) hx
 
-/-- An assertion of a constraint is none, or one assertion. -/
+/-- A check of a constraint is none, or one check-only assertion (`check`). -/
 theorem checkOf_cases (Γ : UnorderedProgram) (t : String) (e : Expr) (md : MD) :
-    checkOf Γ true t e md = [] ∨ ∃ l p md', checkOf Γ true t e md = [.assert l p md'] := by
+    checkOf Γ true t e md = [] ∨ ∃ l p md', checkOf Γ true t e md = [.check l p md'] := by
   simp only [checkOf]
   split
   · exact .inl rfl
@@ -241,10 +241,10 @@ private theorem elemLabel_ne (m : LMonoTy) : elemLabel m ≠ "allocated" := by
   have h := congrArg (fun s : String => s.toList.take 4) h
   simp [elemLabel, String.toList_append] at h
 
-/-- A command that is no assertion heads the lowering of an allocation only as its call. -/
+/-- A command that is no check heads the lowering of an allocation only as its call. -/
 private theorem newCmds_head {Γ : UnorderedProgram} {k : TypeName}
     {inits : List (FieldRef × Expr)} {md : MD} {c y : IRCmd} {t tl : List IRCmd}
-    (hc : ∀ l e m, c ≠ .cmd (.assert l e m))
+    (hc : ∀ l e m, c ≠ .cmd (.check l e m))
     (h : c :: t = (newChecks Γ k inits md).map .cmd ++ y :: tl) : c = y := by
   cases hn : newChecks Γ k inits md with
   | nil => rw [hn] at h; exact (List.cons.inj h).1

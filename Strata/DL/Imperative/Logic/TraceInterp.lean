@@ -74,7 +74,7 @@ under an unrelated factory need not have meaning in that interpretation. -/
 
 /-- An event is semantically neutral when its condition holds in every world. -/
 @[expose] def Event.neutral (I : ConditionInterp P) : Event P → Prop
-  | .assert condition | .assume condition | .cover condition =>
+  | .assert condition | .check condition | .assume condition | .cover condition =>
       ∀ world, I.holds world condition
 
 namespace Trace
@@ -91,6 +91,7 @@ namespace Trace
   | [] => True
   | Event.assume condition :: rest => I.holds world condition → AssertionsHoldIn I world rest
   | Event.assert condition :: rest => I.holds world condition ∧ AssertionsHoldIn I world rest
+  | Event.check condition :: rest => I.holds world condition ∧ AssertionsHoldIn I world rest
   | Event.cover _ :: rest => AssertionsHoldIn I world rest
 
 /-- Given a trace, the program state after execution of the trace is reachable
@@ -108,6 +109,10 @@ trace. -/
   | assumptions, Event.assume condition :: rest =>
       AssertionsValidFromP I keep (assumptions ++ [Event.assume condition]) rest
   | assumptions, Event.assert condition :: rest =>
+      (keep condition →
+        ∀ world, AssumptionsHold P I world assumptions → I.holds world condition) ∧
+      AssertionsValidFromP I keep assumptions rest
+  | assumptions, Event.check condition :: rest =>
       (keep condition →
         ∀ world, AssumptionsHold P I world assumptions → I.holds world condition) ∧
       AssertionsValidFromP I keep assumptions rest
@@ -137,7 +142,8 @@ condition. -/
   | assumptions, Event.assume condition :: rest =>
       AssertionSatisfiableFrom I aid
         (assumptions ++ [Event.assume condition]) rest
-  | assumptions, Event.assert condition :: rest =>
+  | assumptions, Event.assert condition :: rest
+  | assumptions, Event.check condition :: rest =>
       ((condition.label = aid.label ∧ condition.metadata = aid.md ∧
         ∃ world, AssumptionsHold P I world assumptions ∧
           I.holds world condition) ∨
@@ -165,7 +171,7 @@ condition. -/
       ((condition.label = cid.label ∧ condition.metadata = cid.md ∧
         ∃ world, AssumptionsHold P I world assumptions ∧ I.holds world condition) ∨
         CoverSatisfiableFrom I cid assumptions rest)
-  | assumptions, Event.assert _ :: rest =>
+  | assumptions, Event.assert _ :: rest | assumptions, Event.check _ :: rest =>
       CoverSatisfiableFrom I cid assumptions rest
 
 /-- A cover identifier is satisfiable in a trace when at least one matching

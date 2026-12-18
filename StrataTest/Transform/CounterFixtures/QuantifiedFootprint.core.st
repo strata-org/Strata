@@ -6,5 +6,5 @@ const balance : FieldId;
 procedure missing(h : Heap, o : Ref) {
   assume [noSuchSet]: forall M : Locs :: exists k : FieldId ::
     Locs.mem(M,o,k) != (k != balance);
-  assert [reachable]: false;
+  check [reachable]: false;
 };

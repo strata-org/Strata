@@ -830,6 +830,8 @@ private theorem event_rel {Γ Γ' : UnorderedProgram} {k : EventKind} {l : Strin
   cases k
   · obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
     exact ⟨rfl, _, .eval_assert, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
+  · obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv h
+    exact ⟨rfl, _, .eval_check, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
   · obtain ⟨rfl, rfl⟩ := EvalCmdE.assume_inv h
     exact ⟨rfl, _, .eval_assume, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
   · obtain ⟨rfl, rfl⟩ := EvalCmdE.cover_inv h
@@ -911,6 +913,7 @@ private theorem baseCmd_frame {Γ : UnorderedProgram} {f : Fac} {σ σ' : Store}
         simpa only [assignedNames, Location.assigned, List.map_cons, List.map_nil] using hy))
     | _ => exact congrFun (EvalCmdE.assume_inv h).1 y
   | assert => exact congrFun (EvalCmdE.assert_inv h).1 y
+  | check => exact congrFun (EvalCmdE.check_inv h).1 y
   | assume => exact congrFun (EvalCmdE.assume_inv h).1 y
   | cover => exact congrFun (EvalCmdE.cover_inv h).1 y
 
@@ -1199,7 +1202,7 @@ private theorem ensuresEvents_ins {Γ : UnorderedProgram} (hH : InsHyps Γ) {p :
   rw [show (lowerOldInputs p).ensures.filter (!·.free) = (p.ensures.filter (!·.free)).map
       fun post => { post with cond := oldInputsRen (soleInputs p) post.cond } by
     simp only [lowerOldInputs, renameProc, List.filter_map]; rfl]
-  exact postEventsAt_rel (mk := Event.assert) hH.noState ps
+  exact postEventsAt_rel (mk := Event.check) hH.noState ps
     (fun _ _ h₁ h₂ h₃ h₄ => ⟨h₁, h₂, h₃, h₄⟩)
     (postStore_old (hH.params p hp) (hH.globals p hp) (hH.ok p hp) _
       fun y hy => ⟨(hinv y hy).2.1, (hinv y hy).2.2⟩) _

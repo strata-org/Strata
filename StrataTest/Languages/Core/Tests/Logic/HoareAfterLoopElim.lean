@@ -374,7 +374,7 @@ private def ttE : Core.Expression.Expr := Lambda.LExpr.boolConst Core.valueLoc t
 
 /-- The loop body: assert `false`, then leave the block `L`. -/
 private def loopBody : Core.Statements :=
-  [Core.Statement.assert "A" ffE md0, Stmt.exit "L" md0]
+  [Core.Statement.check "A" ffE md0, Stmt.exit "L" md0]
 
 /-- The loop `while (true) { assert [A]: false; exit L; }`. -/
 private def loopStmt : Core.Statement := Stmt.loop (.det ttE) none [] loopBody md0
@@ -439,7 +439,7 @@ private theorem emptyEnv_blockWF (model : Lambda.Interp Core.Factory) :
     `assert`, emitting it. -/
 private theorem src_prefix (model : Lambda.Interp Core.Factory) :
     StepStmtStarE Core.Expression (Core.EvalCommandE π) (.stmts src (emptyEnv model))
-      [Event.assert ⟨(emptyEnv model).factory, (emptyEnv model).store, "A", ffE, md0⟩]
+      [Event.check ⟨(emptyEnv model).factory, (emptyEnv model).store, "A", ffE, md0⟩]
       (.seq (.block (some "L") (emptyEnv model).store
         (.seq (.seq (.block .none (emptyEnv model).store
           (.seq (.terminal (emptyEnv model)) [Stmt.exit "L" md0])) [loopStmt]) [])) []) := by
@@ -455,7 +455,7 @@ private theorem src_prefix (model : Lambda.Interp Core.Factory) :
     (.step_seq_inner (.step_block_body .step_stmts_cons))))) ?_
   exact .step _ _ _ [] _ (.step_seq_inner (.step_block_body (.step_seq_inner (.step_seq_inner
     (.step_block_body (.step_seq_inner
-      (.step_cmd (Core.EvalCommandE.cmd_sem Imperative.EvalCmdE.eval_assert))))))) :
+      (.step_cmd (Core.EvalCommandE.cmd_sem Imperative.EvalCmdE.eval_check))))))) :
       StepStmtE Core.Expression (Core.EvalCommandE π) _ _ _) (.refl _)
 
 /-- **The source meets no triple** from the entries over `Core.Factory` that its gate admits,

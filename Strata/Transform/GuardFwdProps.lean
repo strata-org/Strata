@@ -119,7 +119,8 @@ private theorem walkS_frame (cx : Ctx P) : ∀ (st : GSt P) (s : PStmt P), GFram
   | st, .cmd (.cmd (.init x ty (.det e) md)) => GFrame.push _ _ _
   | st, .cmd (.cmd (.init x ty .nondet md)) => GFrame.push _ _ _
   | st, .cmd (.cmd (.set _ _ _)) | st, .cmd (.cmd (.assume _ _ _))
-  | st, .cmd (.cmd (.assert _ _ _)) | st, .cmd (.cmd (.cover _ _ _)) | st, .cmd (.call _ _ _ _)
+  | st, .cmd (.cmd (.assert _ _ _)) | st, .cmd (.cmd (.check _ _ _))
+  | st, .cmd (.cmd (.cover _ _ _)) | st, .cmd (.call _ _ _ _)
   | st, .loop _ _ _ _ _ | st, .exit _ _ => GFrame.refl st
   | st, .ite c tss ess md => by
     obtain ⟨t1, k1, s1⟩ := (walk_frame cx st tss).undo
@@ -425,7 +426,7 @@ theorem walk_gate [LawfulBEq P.Ident] [LawfulHasFvars P] (hS : GuardFwdSynLaws P
       (scopeOK_push hs (Bool.eq_false_iff.2 hd.1.2) (val := none) (fun _ h => by cases h)
         fun z hz => by simp [hz])
     exact ⟨⟨hd.1, h1⟩, hf.1, h2⟩
-  case case3 _ e _ _ ih | case4 _ e _ _ ih | case5 _ e _ _ ih =>
+  case case3 _ e _ _ ih | case4 _ e _ _ ih | case5 _ e _ _ ih | case7 _ e _ _ ih =>
     obtain ⟨⟨hfv, hops⟩, hrest⟩ := hd
     obtain ⟨h1, h2⟩ := ih hp st _ _ hrest hf.2 (hs.mono (fun z hz => by simp [hz]) fun _ _ => rfl)
     have hw := (rw_ok hS hs st.trailLen false false cx.cnt ∅ ∅ e (fun _ _ h => by simp at h)
@@ -445,7 +446,7 @@ theorem walk_gate [LawfulBEq P.Ident] [LawfulHasFvars P] (hS : GuardFwdSynLaws P
     obtain ⟨hr1, hr2⟩ := ihr hpr _ _ _ hdr hfr
       ((hc s2).mono (fun z hz => by simp [hz]) fun _ _ => rfl)
     exact ⟨⟨⟨⟨trivial, ht1⟩, he1⟩, hr1⟩, ⟨nofun, ht2, he2⟩, hr2⟩
-  case case7 => simp_all
+  case case8 => simp_all
 
 end Gate
 

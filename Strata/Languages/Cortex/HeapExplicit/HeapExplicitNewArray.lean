@@ -17,7 +17,7 @@ import all Strata.Languages.Cortex.HeapExplicit.HeapExplicitCallsProc
 
 /-! # The lowered allocation of an array simulates the input's
 
-The lowering of `x := new t[n]` writes the length to `$heap$len`, asserts it non-negative,
+The lowering of `x := new t[n]` writes the length to `$heap$len`, checks it non-negative,
 calls `Heap.new` on `$heap` with the tag of the arrays of `t` (`arrayTagT`), and assumes that
 the length of `x` is `$heap$len` and that `$heap` is closed. The call takes `Heap.new`'s
 contract, whose postconditions are the conjuncts of `NewArr` that state the allocation, the tag
@@ -57,7 +57,8 @@ theorem check_runs (Γ : UnorderedProgram) {s : CState} {b : Cmd CortexExpressio
     (hev : EvalCmdE Core.Expression s.env.factory s.env.store (eraseCmd Γ b) s.env.store evs)
     (hn : NoLocWrite b)
     (hno : (eraseCmd Γ b).readsHeap = true → ∀ l e md, (eraseCmd Γ b = .assert l e md ∨
-      eraseCmd Γ b = .assume l e md ∨ eraseCmd Γ b = .cover l e md) →
+      eraseCmd Γ b = .check l e md ∨ eraseCmd Γ b = .assume l e md ∨
+      eraseCmd Γ b = .cover l e md) →
       ∀ x ty, (x, ty) ∈ LExpr.freeVars e → ∀ z, x ≠ oldIdent z) :
     ∃ evs', EvalIRCmd Γ s (.cmd b) s evs' ∧ List.Rel₂ (Event.SameValue
       (fun _ => True)) evs evs' := by
@@ -391,7 +392,7 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       | _ => rfl) hE1
     (bind_safe (safeRef_of_isOfTy hnti (by decide) (by decide) (by decide)))
     (heapIdent_ne_none hs.heap) (heapIdent_ne_none hσ₁h)
-  -- `assert [negative-array-length] 0 <= $heap$len`
+  -- `check [negative-array-length] 0 <= $heap$len`
   have hnN : ∀ y ty, (y, ty) ∈ LExpr.freeVars (eraseExpr (Program.unordered Γ').ctx nonNegT) →
       ∀ z, y ≠ oldIdent z := by
     rw [hee, ctx_eraseExpr]
@@ -404,16 +405,17 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     subst hy; exact ne_oldIdent_of_oldOf rfl
   obtain ⟨evA, hA, rA⟩ := check_runs (Program.unordered Γ').ctx
     (s := ⟨⟨σ₁, s.env.factory⟩, hp, s.exn, T⟩)
-    (b := .assert "negative-array-length" nonNegT md) hσ₁h
-    (by simp only [eraseCmd]; exact .eval_assert) (fun _ _ _ h => nomatch h)
-    fun _ _ _ _ h => by rcases h with h | h | h <;> simp only [eraseCmd] at h <;> cases h; exact hnN
+    (b := .check "negative-array-length" nonNegT md) hσ₁h
+    (by simp only [eraseCmd]; exact .eval_check) (fun _ _ _ h => nomatch h)
+    fun _ _ _ _ h => by
+      rcases h with h | h | h | h <;> simp only [eraseCmd] at h <;> cases h; exact hnN
   obtain ⟨eA, rfl, hA1⟩ := rel₂_singleton rA
   have hsv : Event.SameValue (fun _ => True)
-      (.assert
+      (.check
         { factory := s.env.factory, store := bindStore [(lenVar, nv)],
           label := "negative-array-length",
           expr := eraseExpr (Program.unordered Γ).ctx nonNegT, metadata := MetaData.toCore md })
-      (.assert
+      (.check
         { factory := s.env.factory, store := σ₁, label := "negative-array-length",
           expr := eraseExpr (Program.unordered Γ').ctx nonNegT,
           metadata := MetaData.toCore md }) := by
@@ -538,25 +540,27 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (s := ⟨⟨σ₄, s.env.factory⟩, h', s.exn, T⟩)
     (b := .assume "length" LE md) hσ₄h (by simp only [eraseCmd]; exact .eval_assume)
     (fun _ _ _ h => nomatch h)
-    fun _ _ _ _ h => by rcases h with h | h | h <;> simp only [eraseCmd] at h <;> cases h; exact hnL
+    fun _ _ _ _ h => by
+      rcases h with h | h | h | h <;> simp only [eraseCmd] at h <;> cases h; exact hnL
   obtain ⟨eL, rfl, hL1⟩ := rel₂_singleton rL
   obtain ⟨evC, hC, rC⟩ := check_runs (Program.unordered Γ').ctx
     (s := ⟨⟨σ₄, s.env.factory⟩, h', s.exn, T⟩)
     (b := .assume "Heap.closed" CE md) hσ₄h
     (by simp only [eraseCmd]; exact .eval_assume) (fun _ _ _ h => nomatch h)
-    fun _ _ _ _ h => by rcases h with h | h | h <;> simp only [eraseCmd] at h <;> cases h; exact hnC
+    fun _ _ _ _ h => by
+      rcases h with h | h | h | h <;> simp only [eraseCmd] at h <;> cases h; exact hnC
   obtain ⟨eC, rfl, hC1⟩ := rel₂_singleton rC
   have hpre : callPreChecks (Program.unordered Γ').ctx heapNewName
       [mkFvar heapVar, arrayTagT m] md = [] := by
     simp [callPreChecks, procConstrained_heapNew hrun]
   have r₄' := RunsNormally.cons (EvalIRCmd.call hcall) rfl r₄
-  have hlist : [setTo lenVar n md, IRCmd.cmd (.assert "negative-array-length" nonNegT md),
+  have hlist : [setTo lenVar n md, IRCmd.cmd (.check "negative-array-length" nonNegT md),
       IRCmd.call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md,
       IRCmd.cmd (.assume "length" LE md),
       IRCmd.cmd (.assume "Heap.closed" CE md)].flatMap
         (checkedCmd (Program.unordered Γ').ctx vars') =
       checkedCmd (Program.unordered Γ').ctx vars' (setTo lenVar n md) ++
-        (IRCmd.cmd (.assert "negative-array-length" nonNegT md) ::
+        (IRCmd.cmd (.check "negative-array-length" nonNegT md) ::
           ((IRCmd.call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md ::
             (callPostChecks (Program.unordered Γ').ctx vars' [ident heapVar, x] heapNewName
               md).map .cmd) ++

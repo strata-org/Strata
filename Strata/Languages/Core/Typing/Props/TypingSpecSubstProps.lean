@@ -321,6 +321,8 @@ theorem CmdWellTyped.subst {C : LContext CoreLParams} {ts ts' : TypeScopes}
     rw [TypeScopes.find?_substTys, hfind]; rfl
   | assert l e md _ he heq =>
     exact .assert _ l _ md _ (he.applyTypeSubst_bool S hS) (TypeScopes.substTys_equiv S heq)
+  | check l e md _ he heq =>
+    exact .check _ l _ md _ (he.applyTypeSubst_bool S hS) (TypeScopes.substTys_equiv S heq)
   | assume l e md _ he heq =>
     exact .assume _ l _ md _ (he.applyTypeSubst_bool S hS) (TypeScopes.substTys_equiv S heq)
   | cover l e md _ he heq =>

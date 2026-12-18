@@ -29,7 +29,7 @@ open Imperative Imperative.Monadic Strata.Logic Core.Specification Core.Specific
 def tProc : Procedure where
   header := { name := ⟨"t", ()⟩, typeArgs := [], inputs := [], outputs := [] }
   spec := { preconditions := [], postconditions := [] }
-  body := .structured [Statement.assert "x" (.boolConst default true) #[]] false
+  body := .structured [Statement.check "x" (.boolConst default true) #[]] false
 
 /-- The program whose only declaration is `t`. -/
 def pT : Program := { decls := [.proc tProc .empty] }

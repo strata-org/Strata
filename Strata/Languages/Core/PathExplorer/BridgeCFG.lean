@@ -54,13 +54,13 @@ public section
 
 /-! ## The postcondition checks -/
 
-/-- The commands `ps` run the `assert`s `es` in order, with `assume true`s between them, as the
+/-- The commands `ps` run the checks `es` in order, with `assume true`s between them, as the
     explorer's postcondition commands (`procPosts`) run those of `PassiveVC.ensuresCmds`. Once
     `es` is done, the rest of `ps` is unconstrained. -/
 private inductive PostsRel : List Command → List Command → Prop
   | nil {ps} : PostsRel [] ps
   | keep {l e md es ps} : PostsRel es ps →
-      PostsRel (.cmd (.assert l e md) :: es) (.cmd (.assert l e md) :: ps)
+      PostsRel (.cmd (.check l e md) :: es) (.cmd (.check l e md) :: ps)
   | skip {l md es ps} : PostsRel es ps → PostsRel es (.cmd (.assume l HasBool.tt md) :: ps)
 
 /-- The explorer's postcondition commands run the checked ones of `verifyCFG`, with an
@@ -83,12 +83,12 @@ private theorem posts_rel (q : Procedure) :
         Function.comp_apply]
       exact .keep ih
 
-/-- A command list matching `c :: es` runs some `assume true`s, then `c`, an `assert`, then a
+/-- A command list matching `c :: es` runs some `assume true`s, then `c`, a check, then a
     list matching `es`. -/
 private theorem PostsRel.split {c : Command} {es ps : List Command} (h : PostsRel (c :: es) ps) :
     ∃ pre ps', ps = pre ++ c :: ps' ∧ PostsRel es ps' ∧
       (∀ x ∈ pre, ∃ l md, x = .cmd (.assume l HasBool.tt md)) ∧
-      ∃ l e md, c = .cmd (.assert l e md) := by
+      ∃ l e md, c = .cmd (.check l e md) := by
   generalize hc : c :: es = es0 at h
   induction h with
   | nil => cases hc
@@ -314,12 +314,12 @@ private theorem sim_step (hnd : (g.blocks.map Prod.fst).Nodup) (hPR : PostsRel e
         simpa using ReflTransTrace.trans (coreCFGStep π) (.single (.step_cmd hc)) hr
     · obtain ⟨pre, ps', rfl, hr, hpre, l, e, md', rfl⟩ := hps.split
       obtain ⟨A, hA, hAt⟩ := run_trues (π := π) (wrapCFG g pres posts) (wrapExit g) (.finish #[])
-        (.cmd (.assert l e md') :: ps') ⟨m, f⟩ pre hpre
+        (.cmd (.check l e md') :: ps') ⟨m, f⟩ pre hpre
       cases hc with
       | cmd_sem hc =>
         cases hc
         exact ⟨_, _, ReflTransTrace.trans _ hA (ReflTransTrace.single (.step_cmd
-          (.cmd_sem EvalCmdE.eval_assert))), .inr ⟨[], A, _, rfl, rfl, insTrue_trues A hAt⟩, rfl,
+          (.cmd_sem EvalCmdE.eval_check))), .inr ⟨[], A, _, rfl, rfl, insTrue_trues A hAt⟩, rfl,
           .inr (.inr (.inl ⟨ps', md, rfl, hr, rfl⟩))⟩
     · cases hcs
   | @goto_true G t p lt lf md f m hb | @goto_false G t p lt lf md f m hb =>

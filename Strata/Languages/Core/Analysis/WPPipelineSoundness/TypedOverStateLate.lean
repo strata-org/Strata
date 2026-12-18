@@ -86,6 +86,8 @@ private theorem StmtGoalsReplaced.wellTyped {P : Program} {C : LContext CoreLPar
   | _, _, .cmd .same, _, _, _, ht => ht
   | _, _, .cmd .assert, _, _, _, .cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _ _ hE)) =>
     .cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _ (exprWellTyped_true ..) hE))
+  | _, _, .cmd .check, _, _, _, .cmd _ _ _ _ _ (.cmd _ _ _ (.check _ _ _ _ _ _ hE)) =>
+    .cmd _ _ _ _ _ (.cmd _ _ _ (.check _ _ _ _ _ (exprWellTyped_true ..) hE))
   | _, _, .block h, _, _, _, .block _ _ _ _ _ _ _ _ hl hb hE =>
     .block _ _ _ _ _ _ _ _ hl (StmtsGoalsReplaced.wellTyped h hb) hE
   | _, _, .ite h1 h2, _, _, _, .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he hE =>
@@ -117,7 +119,7 @@ private theorem StmtGoalsReplaced.vars : ∀ {s s' : Statement}, StmtGoalsReplac
       ∀ v ∈ stmtCollect annotTyVars LMonoTy.freeVars s',
         v ∈ stmtCollect annotTyVars LMonoTy.freeVars s
   | _, _, .cmd .same => ⟨rfl, fun _ => rfl, fun _ h => h⟩
-  | _, _, .cmd .assert => ⟨rfl, fun _ => rfl, by
+  | _, _, .cmd .assert | _, _, .cmd .check => ⟨rfl, fun _ => rfl, by
       simp [stmtCollect_cmd, cmdCollect, Statement.cmdExprs, Imperative.Cmd.readExprs,
         Imperative.CmdExt.initTypes, Imperative.Cmd.initTypes, Statement.cmdTyArgs, annotTyVars,
         LExpr.true, LExpr.boolConst]⟩

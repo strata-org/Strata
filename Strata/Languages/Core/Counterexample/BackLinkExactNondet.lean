@@ -443,6 +443,7 @@ private theorem exprAvoidsB_spec {e : Expression.Expr} (h : exprAvoidsB gb e = t
   | .set x (.det e) _ => !decide (ndFresh gb x) && exprAvoidsB gb e
   | .set x .nondet _ => !decide (ndFresh gb x)
   | .assert _ e _ => exprAvoidsB gb e
+  | .check _ e _ => exprAvoidsB gb e
   | .assume _ e _ => exprAvoidsB gb e
   | .cover _ e _ => exprAvoidsB gb e
 

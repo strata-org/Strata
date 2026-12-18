@@ -18,9 +18,9 @@ procedure testDecimalLiterals()
 {
     var a: real := 1.5;
     var b: real := 2.5;
-    assert a == 1.5;
-    assert b == 2.5;
-    assert a != b
+    check a == 1.5;
+    check b == 2.5;
+    check a != b
 };
 
 procedure testDecimalArithmetic()
@@ -29,13 +29,13 @@ procedure testDecimalArithmetic()
     var a: real := 1.5;
     var b: real := 2.5;
     var sum: real := a + b;
-    assert sum == 4.0;
+    check sum == 4.0;
     var diff: real := b - a;
-    assert diff == 1.0;
+    check diff == 1.0;
     var prod: real := a * b;
-    assert prod == 3.75;
+    check prod == 3.75;
     var quot: real := b / a;
-    assert quot == 5.0 / 3.0
+    check quot == 5.0 / 3.0
 };
 
 procedure testDecimalNeg()
@@ -43,7 +43,7 @@ procedure testDecimalNeg()
 {
     var a: real := 1.5;
     var neg: real := -a;
-    assert neg == 0.0 - 1.5
+    check neg == 0.0 - 1.5
 };
 
 procedure testDecimalComparisons()
@@ -51,12 +51,12 @@ procedure testDecimalComparisons()
 {
     var a: real := 1.5;
     var b: real := 2.5;
-    assert a < b;
-    assert a <= b;
-    assert b > a;
-    assert b >= a;
-    assert a <= a;
-    assert a >= a
+    check a < b;
+    check a <= b;
+    check b > a;
+    check b >= a;
+    check a <= a;
+    check a >= a
 };
 
 procedure testDecimalAssertFails()
@@ -64,8 +64,8 @@ procedure testDecimalAssertFails()
 {
     var a: real := 1.5;
     var b: real := 2.5;
-    assert a == b
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check a == b
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure runAll() entry

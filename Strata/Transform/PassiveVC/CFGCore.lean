@@ -220,6 +220,7 @@ private theorem checkFails_congr {cmd : Cmd Expression}
     exact hag
   cases cmd with
   | assert l e md => exact evB_congr hC hσ hσ' hag' List.mem_cons_self (fun _ hy => hy) h
+  | check l e md => exact evB_congr hC hσ hσ' hag' List.mem_cons_self (fun _ hy => hy) h
   | cover l e md => exact evB_congr hC hσ hσ' hag' List.mem_cons_self (fun _ hy => hy) h
   | _ => exact h.elim
 
@@ -337,7 +338,7 @@ theorem cfg_prefix_obligation {π : String → Option Procedure}
       o.label = a.label ∧ o.md = a.md ++ ext ∧ GoodStore ρ₀.factory vc σ' ∧
       EvB ρ₀.factory σ' o.facts true ∧ EvB ρ₀.factory σ' o.pre true ∧
       EvB ρ₀.factory σ' o.goal o.isCover := by
-  obtain ⟨evs, a', htr, hAH, hFA, -⟩ := hk
+  obtain ⟨evs, ev, htr, hAH, hFA, hkind⟩ := hk
   have hne : trace ≠ [] := by simp [htr]
   have hent := entry_mem_of_run hrun hne
   let c := PCtx.ofSplit pcfg isFunctionTy beqIM true (Naming.avoiding names)
@@ -359,21 +360,21 @@ theorem cfg_prefix_obligation {π : String → Option Procedure}
   obtain ⟨em0, x, rfl⟩ := (List.eq_nil_or_concat em).resolve_left hem
   rw [List.nil_append] at ht
   rw [htr, List.concat_eq_append, ht] at ht1
-  have ht1' : evs ++ [if k then .cover a' else .assert a'] = (t1' ++ (t2 ++ em0)) ++ [x] := by
+  have ht1' : evs ++ [ev] = (t1' ++ (t2 ++ em0)) ++ [x] := by
     rw [ht1]
     simp only [List.append_assoc]
   obtain ⟨hevs, hx⟩ := List.append_inj' ht1' rfl
   cases List.singleton_inj.1 hx
   have hsplit : b.cmds = (pre ++ [c']) ++ post' := by simp [hcm]
   have hr2 : PRun ρ₀.factory c.nm c.tys c.inline (c.entryAt l).2.2.1 (c.entryAt l).1 σ1
-      (pre ++ [c']) σ' ((t2 ++ em0) ++ [if k then .cover a' else .assert a']) pts2' := by
+      (pre ++ [c']) σ' ((t2 ++ em0) ++ [ev]) pts2' := by
     simpa only [List.append_assoc, List.concat_eq_append] using hr'
   have ha : Trace.AssumptionsHold Expression BigStep.evalInterp () (trq ++ (t2 ++ em0)) :=
     hA.assumptionsHold (hevs ▸ hAH)
-  have hf : EventFails (if k then .cover a' else .assert a') := by
-    cases k
-    · exact hFA.2.2.2
-    · exact hFA.2.2.2
+  have hf : EventFails ev := by
+    cases ev with
+    | assume => exact hFA.elim
+    | _ => exact hFA.2.2.2
   have hO := passifyWith_orderFacts hpq hcl' hent'
   obtain ⟨hone, hnot, hrd⟩ := ddr_transport hconv hnd hcl hent hddr rfl hO
   obtain ⟨T, -, -, h3, -⟩ := split_outerInv hpn
@@ -412,17 +413,16 @@ theorem cfg_prefix_obligation {π : String → Option Procedure}
     hx _ hblk _ hfeas' cs₁ c'' cs₂ hpb
     (assumesHold_congr hW.exprCongr hσ hσ'' (fun cm hm => hag1 cm (by simp [hpb, hm])) hAH1)
     (checkFails_congr hW.exprCongr hσ hσ'' (hag1 c'' (by simp [hpb])) hCF)
-  cases k
-  · obtain ⟨e', rfl⟩ := himg
+  cases ev with
+  | assume => exact hFA.elim
+  | _ =>
+    obtain ⟨e', rfl⟩ := himg
     obtain ⟨hl, hm, -⟩ := hFA
-    obtain ⟨ext, hext⟩ := withVarsAt_ext (Naming.avoiding names) ma a'.metadata
-    exact ⟨j, o, ext, σ'', hj, hob.2.2, hob.1.trans hl, hob.2.1.trans (hext.trans (hm ▸ rfl)),
-      hgood, hof, hop, hog⟩
-  · obtain ⟨e', rfl⟩ := himg
-    obtain ⟨hl, hm, -⟩ := hFA
-    obtain ⟨ext, hext⟩ := withVarsAt_ext (Naming.avoiding names) ma a'.metadata
-    exact ⟨j, o, ext, σ'', hj, hob.2.2, hob.1.trans hl, hob.2.1.trans (hext.trans (hm ▸ rfl)),
-      hgood, hof, hop, hog⟩
+    obtain ⟨ext, hext⟩ := withVarsAt_ext (Naming.avoiding names) ma _
+    cases k <;> simp only [Event.isAssertion, Bool.not_false, Bool.not_true,
+      Bool.false_eq_true, Bool.true_eq_false] at hkind
+    all_goals exact ⟨j, o, ext, σ'', hj, hob.2.2, hob.1.trans hl,
+      hob.2.1.trans (hext.trans (hm ▸ rfl)), hgood, hof, hop, hog⟩
 
 end prefixClaim
 end
@@ -523,24 +523,24 @@ private theorem defsClosed_of_get :
         · exact .inl (List.mem_append_right _ (List.mem_singleton_self _))
         · exact .inr h
 
-/-- Two failure claims on one trace are on its last event: the same kind, label, metadata and
+/-- Two failure claims on one trace are on the same event: the same kind, label, metadata and
     condition. -/
 theorem claimK_unique {k k' : Bool} {a a' : AssertId Expression} {e e' : Expression.Expr}
     {t : List (Imperative.Event Expression)} (h : WP.ClaimK k a e t) (h' : WP.ClaimK k' a' e' t) :
     k' = k ∧ a' = a ∧ e' = e := by
-  obtain ⟨evs, b, rfl, -, hF, -⟩ := h
-  obtain ⟨evs', b', heq, -, hF', -⟩ := h'
+  obtain ⟨evs, b, rfl, -, hF, hk⟩ := h
+  obtain ⟨evs', b', heq, -, hF', hk'⟩ := h'
   obtain ⟨-, he⟩ := List.append_inj' heq rfl
-  cases k <;> cases k' <;> simp only [Bool.false_eq_true, ↓reduceIte, List.cons.injEq,
-    reduceCtorEq, Event.assert.injEq, Event.cover.injEq, and_true, FailsAt] at he hF hF' ⊢
-  all_goals
-    subst he
+  obtain rfl := List.singleton_inj.1 he
+  cases b with
+  | assume => exact hF.elim
+  | _ =>
     obtain ⟨l1, m1, e1, -⟩ := hF
     obtain ⟨l2, m2, e2, -⟩ := hF'
     cases a
     cases a'
     simp only [AssertId.mk.injEq] at *
-    grind
+    cases k <;> cases k' <;> simp_all [Event.isAssertion]
 
 /-- **The typing facts the CFG path needs**, for the conversion `pcfg` of `verifyCFG p cfg` and
     its definitional obligations `vc` under `Naming.avoiding names`:

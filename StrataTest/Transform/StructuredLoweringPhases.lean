@@ -142,7 +142,7 @@ theorem: an `exit` with no enclosing block of that label, duplicate sibling
 block labels, a block label shaped like a generated one, and an initialized
 name under a reserved prefix. -/
 
-private def assertTrue : Statement := Statement.assert "a" guardExpr {}
+private def assertTrue : Statement := Statement.check "a" guardExpr {}
 
 /-- info: error: structuredToUnstructured: procedure '_' contains an exit with no enclosing block of that label. -/
 #guard_msgs in

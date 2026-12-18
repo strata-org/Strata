@@ -126,7 +126,7 @@ private theorem engineChecksAgreeAt_of_storeFree (R : ChoiceRecord P) {c : Confi
     (h : c.storeFree = true) : EngineChecksAgreeAt (P := P) R c := fun _ _ _ _ hfoc hev => by
   have hsf := hfoc.storeFree_cmd h
   cases hev <;> intro _ <;> first
-    | exact .eval_assert | exact .eval_assume | exact .eval_cover
+    | exact .eval_assert | exact .eval_check | exact .eval_assume | exact .eval_cover
     | (exact absurd hsf (by simp [CmdStoreFree]))
 
 omit [DecidableEq P.Expr] [HasBoolOps P] in

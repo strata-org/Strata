@@ -64,7 +64,7 @@ procedure useBox()
 {
   var bi: Box<int> := new Box<int>;
   bi#val := 7;
-  assert bi#val == 7
+  check bi#val == 7
 };
 #end
 
@@ -82,7 +82,7 @@ procedure useField()
 {
   var b: Field := new Field;
   b#val := 7;
-  assert b#val == 7
+  check b#val == 7
 };
 #end
 
@@ -103,7 +103,7 @@ procedure useBoth()
 {
   var f: Field := new Field;
   var t: TypeTag := new TypeTag;
-  assert f#val == t#val
+  check f#val == t#val
 };
 #end
 
@@ -119,7 +119,7 @@ procedure useComposite()
 {
   var c: Composite := new Composite;
   c#val := 7;
-  assert c#val == 7
+  check c#val == 7
 };
 #end
 
@@ -135,6 +135,6 @@ procedure useHeap()
 {
   var h: Heap := new Heap;
   h#val := 7;
-  assert h#val == 7
+  check h#val == 7
 };
 #end

@@ -9,7 +9,7 @@ procedure main()
     } else {
         result := 20
     };
-    assert result == 10;
+    check result == 10;
 
     var y: int := 7;
     var status: int := 0;
@@ -23,7 +23,7 @@ procedure main()
     } else {
         status := 3
     };
-    assert status == 1;
+    check status == 1;
 
     var a: int := 10;
     var b: int := 0;
@@ -33,5 +33,5 @@ procedure main()
     } else {
         b := 2
     };
-    assert b == 1
+    check b == 1
 };

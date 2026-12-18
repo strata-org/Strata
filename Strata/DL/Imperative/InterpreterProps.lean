@@ -148,6 +148,15 @@ theorem runInterp.go_succ_stmt (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
             (InterpEffects.emit (P := P))
           pure store) := (rfl)
 
+/-- `stepBaseCmdStore` on a `check` emits its events and leaves the store unchanged. -/
+@[simp] theorem stepBaseCmdStore_check (fuel : Nat) (factory : InterpLang.RFactory P)
+    (store : IStore P) (label : String) (e : P.Expr) (md) :
+    stepBaseCmdStore (m := m) fuel factory store (.check label e md)
+      = (do
+          (Cmd.rEmittedEvents (P := P) (.check label e md) factory store.get).forM
+            (InterpEffects.emit (P := P))
+          pure store) := (rfl)
+
 /-- `stepBaseCmdStore` on a `cover` emits its events and leaves the store unchanged. -/
 @[simp] theorem stepBaseCmdStore_cover (fuel : Nat) (factory : InterpLang.RFactory P)
     (store : IStore P) (label : String) (e : P.Expr) (md) :

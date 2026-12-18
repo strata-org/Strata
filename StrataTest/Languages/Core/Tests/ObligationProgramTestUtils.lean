@@ -28,7 +28,7 @@ def add (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Co
 /-- `init x : int := e`. -/
 def initInt (x : String) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] .int) (.det e) md))
-def assert' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.assert l e md))
+def assert' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.check l e md))
 def ndIte (t e : Statements) : Statement := .ite .nondet t e md
 def set' (x : String) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.set (id' x) (.det e) md))

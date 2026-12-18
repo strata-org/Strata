@@ -49,7 +49,7 @@ program Core;
 
 procedure P(inout r : int) {
   var $__loop_measure_loop_0 : int := 7;
-  assert [insertLoopInvAssert_measure_lb_loop_0]: true;
+  check [insertLoopInvAssert_measure_lb_loop_0]: true;
   while (int.gt(r, 0)) decreases r {
     r := int.sub(r, 1);
   }
@@ -63,8 +63,8 @@ program Core;
 procedure P(inout r : int) {
   var $__loop_measure_loop_0 : int := 7;
   var $__loop_measure__loop_1 : int := 7;
-  assert [insertLoopInvAssert_measure_lb_loop_0]: true;
-  assert [insertLoopInvAssert_measure_lb_loop_1]: true;
+  check [insertLoopInvAssert_measure_lb_loop_0]: true;
+  check [insertLoopInvAssert_measure_lb_loop_1]: true;
   while (int.gt(r, 0)) decreases r {
     r := int.sub(r, 1);
   }
@@ -76,7 +76,7 @@ private def invOnly :=
 program Core;
 
 procedure P(inout r : int) {
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: true;
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: true;
   while (int.gt(r, 0)) invariant int.ge(r, 0) {
     r := int.sub(r, 1);
   }
@@ -90,7 +90,7 @@ program Core;
 procedure C()
 cfg entry {
   entry: {
-    assert [insertLoopInvAssert_measure_lb_loop_0]: true;
+    check [insertLoopInvAssert_measure_lb_loop_0]: true;
     return;
   }
 };
@@ -240,6 +240,7 @@ private def assertLabelsOfP (q : Core.Program) : List String :=
   let rec go : List Statement → List String
     | [] => []
     | .cmd (.cmd (.assert l _ _)) :: r => l :: go r
+    | .cmd (.cmd (.check l _ _)) :: r => l :: go r
     | .block _ ss _ :: r => go ss ++ go r
     | .loop _ _ _ ss _ :: r => go ss ++ go r
     | .ite _ t e _ :: r => go t ++ go e ++ go r
@@ -385,7 +386,7 @@ program Core;
 
 procedure Q(out y : int) cfg entry {
   entry: {
-    assert [insertLoopInvAssert_entry_invariant_loop_0_0]: true;
+    check [insertLoopInvAssert_entry_invariant_loop_0_0]: true;
     y := 1;
     return;
   }

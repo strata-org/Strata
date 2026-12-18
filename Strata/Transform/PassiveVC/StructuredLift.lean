@@ -98,8 +98,8 @@ private theorem names_of_freeVars (sc : Expression.Ident → Prop) :
         rcases hx with h | h <;>
           simp_all [exprFV, Strata.Util.OrderedSet.mem_eraseDups, Expression.locVars_eq]
       | nondet => simp_all [ExprOrNondet.getVars]
-    | .cmd (.cmd (.assert l e md)), _, _, hf, _ | .cmd (.cmd (.assume l e md)), _, _, hf, _
-    | .cmd (.cmd (.cover l e md)), _, _, hf, _ =>
+    | .cmd (.cmd (.assert l e md)), _, _, hf, _ | .cmd (.cmd (.check l e md)), _, _, hf, _
+    | .cmd (.cmd (.assume l e md)), _, _, hf, _ | .cmd (.cmd (.cover l e md)), _, _, hf, _ =>
       have hf' : ∀ x ∈ exprFV (P := Expression) e ++ Block.freeVars rest, sc x :=
         fun x hx => hf x (by simpa [Block.freeVars, Stmt.freeVars] using hx)
       refine ⟨fun x hx => hf' x (List.mem_append_right _ hx), fun x hx => hf' x ?_⟩
@@ -258,7 +258,7 @@ private theorem cmdStep_mask {J σ σ₁ : CoreStore} {f : Expression.Factory} {
         obtain ⟨p, ty, hp, h1, h2⟩ := hty
         exact ⟨[], .cmd_sem (.eval_set_nondet (updateState_mask hupd hx)
           ⟨p, ty, hst hx hp, h1, h2⟩ hvar), .nil⟩
-  | assert l e md | assume l e md | cover l e md =>
+  | assert l e md | check l e md | assume l e md | cover l e md =>
     have he : Expression.eval f σ e = Expression.eval f (maskStore J σ) e :=
       (eval_mask _ _ fun y hy => hJ y (by simp [Stmt.getVars, HasVarsImp.readVars,
         CmdExt.readVars, Cmd.getVars, hy])).symm
@@ -266,6 +266,7 @@ private theorem cmdStep_mask {J σ σ₁ : CoreStore} {f : Expression.Factory} {
     | cmd_sem h =>
       cases h <;> first
         | exact ⟨_, .cmd_sem .eval_assert, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
+        | exact ⟨_, .cmd_sem .eval_check, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
         | exact ⟨_, .cmd_sem .eval_assume, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
         | exact ⟨_, .cmd_sem .eval_cover, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
 

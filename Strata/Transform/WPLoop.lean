@@ -58,8 +58,7 @@ mutual
   | s :: rest => stmtSize s + blockSize rest
 /-- The number of statements and expression nodes of a statement, nested ones included. -/
 @[expose] def stmtSize : Statement → Nat
-  | .cmd (.cmd (.init _ _ (.det e) _)) | .cmd (.cmd (.assume _ e _))
-  | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) => 1 + exprSize e
+  | .cmd (.cmd (.init _ _ (.det e) _)) | .cmd (.cmd (.event _ _ e _)) => 1 + exprSize e
   | .ite _ tss ess _ => 1 + blockSize tss + blockSize ess
   | .block _ ss _ => 1 + blockSize ss
   | _ => 1
@@ -288,6 +287,7 @@ mutual
   | .cmd (.cmd (.init x ty .nondet md)) => (.cmd (.cmd (.init x ty .nondet md)), st.push x none)
   | .cmd (.cmd (.assume l e md)) => (.cmd (.cmd (.assume l (loopNormF fac st.scope e).1 md)), st)
   | .cmd (.cmd (.assert l e md)) => (.cmd (.cmd (.assert l (loopNormF fac st.scope e).1 md)), st)
+  | .cmd (.cmd (.check l e md)) => (.cmd (.cmd (.check l (loopNormF fac st.scope e).1 md)), st)
   | .cmd (.cmd (.cover l e md)) => (.cmd (.cmd (.cover l (loopNormF fac st.scope e).1 md)), st)
   | .ite c tss ess md =>
     let m := st.trailLen

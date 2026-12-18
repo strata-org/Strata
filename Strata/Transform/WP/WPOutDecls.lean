@@ -842,6 +842,7 @@ theorem wpStmt_declW : ∀ (s : PStmt P) (κ : RE P) (d : Nat) (f : Bool) {st st
         (by simp [stmtsInits])
   | .cmd (.cmd (.assume ..)), _, _, f, _, _, _, h, _, _
   | .cmd (.cmd (.assert ..)), _, _, f, _, _, _, h, _, _
+  | .cmd (.cmd (.check ..)), _, _, f, _, _, _, h, _, _
   | .cmd (.cmd (.cover ..)), _, _, f, _, _, _, h, _, _
   | .cmd (.call ..), _, _, f, _, _, _, h, _, _
   | .loop .., _, _, f, _, _, _, h, _, _ | .ite .nondet .., _, _, f, _, _, _, h, _, _ => by

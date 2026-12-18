@@ -142,7 +142,7 @@ private def piEnv : String → Option Procedure :=
 private def callStmt : Statement := .cmd (CmdExt.call "Seven" none [.outArg (id "y")] md)
 
 private def assertTgt (rhs : Int) : Statement :=
-  .cmd (.cmd (.assert "tgt" (.eq default yVar (int rhs)) md))
+  .cmd (.cmd (.check "tgt" (.eq default yVar (int rhs)) md))
 
 private def tgtId : Imperative.AssertId Expression := { label := "tgt", md := md }
 

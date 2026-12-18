@@ -74,7 +74,7 @@ axiom [o_def]: Other..isO(o);
 
 procedure P()
 {
-  assert [uses_bucket]: Bucket..isB(b);
+  check [uses_bucket]: Bucket..isB(b);
 };
 #end
 
@@ -111,7 +111,7 @@ procedure P()
 {
   var d : Declared;
   havoc d;
-  assert [goal]: c;
+  check [goal]: c;
 };
 #end
 
@@ -133,7 +133,7 @@ axiom [o_def]: Other..isO(o);
 procedure P()
 {
   var n : bool := forall x : Defined :: Defined..isD(x);
-  assert [goal]: n || c;
+  check [goal]: n || c;
 };
 #end
 
@@ -160,7 +160,7 @@ axiom [o_def]: Other..isO(o);
 
 procedure P()
 {
-  assert [uses_p]: p(1);
+  check [uses_p]: p(1);
 };
 #end
 
@@ -188,7 +188,7 @@ axiom [o_def]: Other..isO(o);
 
 procedure P()
 {
-  assert [uses_g]: g(m) == m;
+  check [uses_g]: g(m) == m;
 };
 #end
 
@@ -216,7 +216,7 @@ axiom [o_def]: Other..isO(o) && Even..isZero(e);
 
 procedure P()
 {
-  assert [uses_tree]: RoseTree..isNode(t);
+  check [uses_tree]: RoseTree..isNode(t);
 };
 #end
 
@@ -255,7 +255,7 @@ axiom [o_def]: Other..isO(o) && Wrap..isW(w);
 
 procedure P()
 {
-  assert [uses_inner]: Inner..isI(i);
+  check [uses_inner]: Inner..isI(i);
 };
 #end
 
@@ -289,7 +289,7 @@ axiom [o_def]: Other..isO(o);
 
 procedure P()
 {
-  assert [uses_holder]: Holder..isMkH(h);
+  check [uses_holder]: Holder..isMkH(h);
 };
 #end
 
@@ -315,7 +315,7 @@ axiom [o_def]: Other..isO(o);
 
 procedure P()
 {
-  assert [uses_box]: Box..isMkBox(bx);
+  check [uses_box]: Box..isMkBox(bx);
 };
 #end
 
@@ -377,8 +377,8 @@ axiom [o_def]: Other..isO(o);
 
 procedure P()
 {
-  assert [uses_bucket]: Bucket..isB(b);
-  assert [uses_g]: g(m) == m;
+  check [uses_bucket]: Bucket..isB(b);
+  check [uses_g]: g(m) == m;
 };
 #end
 

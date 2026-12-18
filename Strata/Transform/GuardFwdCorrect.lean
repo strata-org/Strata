@@ -319,7 +319,7 @@ theorem rwExact_sem (hL : GuardFwdLaws F) (hC : WellFormedStore σ F) (hI : Scop
     factory, store, label and metadata; an assertion's or a cover's condition evaluates to the
     input's value, an assumption's condition to `true` whenever the input's does. -/
 @[expose] def GFEvRel : Event P → Event P → Prop
-  | .assert a, .assert b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .cover a, .cover b =>
     b.factory = a.factory ∧ b.store = a.store ∧ b.label = a.label ∧ b.metadata = a.metadata ∧
       P.eval a.factory a.store b.expr = P.eval a.factory a.store a.expr
   | .assume a, .assume b =>
@@ -332,7 +332,7 @@ omit [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [HasSubstFvar P] [WPLang P] 
   [LawfulBEq P.Ident] [Hashable P.Ident] [LawfulHasVal P] [GuardOps P] in
 /-- An event corresponds to itself. -/
 theorem GFEvRel.refl : ∀ e : Event P, GFEvRel e e
-  | .assert _ | .cover _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
+  | .assert _ | .check _ | .cover _ => ⟨rfl, rfl, rfl, rfl, rfl⟩
   | .assume _ => ⟨rfl, rfl, rfl, rfl, id⟩
 
 omit [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [HasSubstFvar P] [WPLang P] [BEq P.Ident]
@@ -340,12 +340,15 @@ omit [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [HasSubstFvar P] [WPLang P] 
 /-- Corresponding events are counterparts under evaluation to `true`. -/
 private theorem GFEvRel.weakensAssume : ∀ {e e' : Event P}, GFEvRel e e' →
     Event.WeakensAssume evalInterp e e'
-  | .assert a, .assert b, ⟨hF, hσ, hl, hm, he⟩ | .cover a, .cover b, ⟨hF, hσ, hl, hm, he⟩ =>
+  | .assert a, .assert b, ⟨hF, hσ, hl, hm, he⟩ | .check a, .check b, ⟨hF, hσ, hl, hm, he⟩
+  | .cover a, .cover b, ⟨hF, hσ, hl, hm, he⟩ =>
     ⟨hl.symm, hm.symm, fun _ => by simp only [evalInterp, hF, hσ, he]⟩
   | .assume a, .assume b, ⟨hF, hσ, hl, hm, he⟩ =>
     ⟨hl.symm, hm.symm, fun _ h => by simp only [evalInterp, hF, hσ] at h ⊢; exact he h⟩
-  | .assert _, .assume _, h | .assert _, .cover _, h | .assume _, .assert _, h
-  | .assume _, .cover _, h | .cover _, .assert _, h | .cover _, .assume _, h => h.elim
+  | .assert _, .assume _, h | .assert _, .check _, h | .assert _, .cover _, h
+  | .assume _, .assert _, h | .assume _, .check _, h | .assume _, .cover _, h
+  | .check _, .assert _, h | .check _, .assume _, h | .check _, .cover _, h
+  | .cover _, .assert _, h | .cover _, .assume _, h | .cover _, .check _, h => h.elim
 
 omit [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [HasSubstFvar P] [WPLang P] [BEq P.Ident]
   [LawfulBEq P.Ident] [Hashable P.Ident] [LawfulHasVal P] [GuardOps P] in
@@ -407,6 +410,8 @@ private theorem passive_runS : ∀ {s : PStmt P} {σ : SemanticStore P} {evs : L
     ⟨_, rfl, fun _ _ => congrFun (EvalCmdE.assume_inv h).1 _⟩
   | _, _, _, _, .cmd (c := .cmd (.assert _ _ _)) h, _ =>
     ⟨_, rfl, fun _ _ => congrFun (EvalCmdE.assert_inv h).1 _⟩
+  | _, _, _, _, .cmd (c := .cmd (.check _ _ _)) h, _ => by
+    cases h; exact ⟨_, rfl, fun _ _ => rfl⟩
   | _, _, _, _, .cmd (c := .cmd (.cover _ _ _)) h, _ =>
     ⟨_, rfl, fun _ _ => congrFun (EvalCmdE.cover_inv h).1 _⟩
   | _, _, _, _, .cmd (c := .call _ _ _ _) h, _ => h.elim
@@ -530,6 +535,10 @@ private theorem gf_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
   | _, _, _, _, .cmd (c := .cmd (.assert l e md)) h, st, _, _, hC, hI => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
     exact ⟨_, .cmd .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, rwExact_sem hL hC hI e⟩ .nil,
+      fun σ' ho => by cases ho; exact ⟨hC, hI⟩⟩
+  | _, _, _, _, .cmd (c := .cmd (.check l e md)) h, st, _, _, hC, hI => by
+    cases h
+    exact ⟨_, .cmd .eval_check, .cons ⟨rfl, rfl, rfl, rfl, rwExact_sem hL hC hI e⟩ .nil,
       fun σ' ho => by cases ho; exact ⟨hC, hI⟩⟩
   | _, _, _, _, .cmd (c := .cmd (.cover l e md)) h, st, _, _, hC, hI => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.cover_inv h

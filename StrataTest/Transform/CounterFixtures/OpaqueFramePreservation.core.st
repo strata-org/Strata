@@ -36,5 +36,5 @@ spec {
   call update(anchor, out t, inout h);
   // Unknown-SAFE (per-field, 160 calls in HeapSolverPortfolio). Growth keeps p live, and
   // every frame protects p.v. The one-call control proves this assertion.
-  assert [preserved]: Heap.read(h, p, v) == saved;
+  check [preserved]: Heap.read(h, p, v) == saved;
 };

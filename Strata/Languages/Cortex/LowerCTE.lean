@@ -35,7 +35,7 @@ def checkOf (ctx : Ctx) (assert : Bool) (t : String) (e : Expr) (md : MD) : List
   match pred ctx.cs t e (checkedOnly := assert) with
   | none => []
   | some p =>
-    if assert then [.cmd (.assert s!"constraint_{t}" p (constraintMd ctx.cs t md))]
+    if assert then [.cmd (.check s!"constraint_{t}" p (constraintMd ctx.cs t md))]
     else [.cmd (.assume s!"constraint_{t}" p md)]
 
 def checkVar (ctx : Ctx) (assert : Bool) (x : String) (md : MD) : List IRCmd :=
@@ -73,8 +73,8 @@ def readAssumes (ctx : Ctx) (c : IRCmd) : List IRCmd :=
       | e => [e]
     | c => Liveness.cmdExprs c
   let md := match c with
-    | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.assert _ _ md) | .cmd (.assume _ _ md)
-    | .cmd (.cover _ _ md) | .cast _ _ _ _ md => some md
+    | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.event _ _ _ md)
+    | .cast _ _ _ _ md => some md
     | _ => none
   match md with
   | none => []
@@ -98,6 +98,7 @@ def callChecks (ctx : Ctx) (c : IRCmd) (lhs : List Core.Expression.Ident) (p : P
   let thrown := "$callThrown"
   let guard : IRCmd → IRCmd := fun
     | .cmd (.assert l e md) => .cmd (.assert l (mkOr (mkFvar thrown) e) md)
+    | .cmd (.check l e md) => .cmd (.check l (mkOr (mkFvar thrown) e) md)
     | .cmd (.assume l e md) => .cmd (.assume l (mkOr (mkFvar thrown) e) md)
     | c => c
   let post := if lhs.any (·.name == thrown) then post.map guard else post
@@ -256,6 +257,8 @@ def varTypes (cs : List ConstrainedDecl) (p : Procedure) : Std.HashMap String St
 def numberLabels (blocks : List (Label × LBlock)) : List (Label × LBlock) :=
   let step := fun (n : Nat) (c : IRCmd) => match c with
     | .cmd (.assert l e md) => if l.startsWith "constraint_" then (n + 1, .cmd (.assert s!"{l}_{n}" e md)) else (n, c)
+    | .cmd (.check l e md) =>
+      if l.startsWith "constraint_" then (n + 1, .cmd (.check s!"{l}_{n}" e md)) else (n, c)
     | .cmd (.assume l e md) => if l.startsWith "constraint_" then (n + 1, .cmd (.assume s!"{l}_{n}" e md)) else (n, c)
     | c => (n, c)
   -- Accumulated in reverse, so that numbering a body is linear in its size.
@@ -278,6 +281,7 @@ def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeAr
     let thrown := p.outputs.any (·.1.name == "$thrown")
     let guardThrown : IRCmd → IRCmd := fun
       | .cmd (.assert l e md) => .cmd (.assert l (mkOr (mkFvar "$thrown") e) md)
+      | .cmd (.check l e md) => .cmd (.check l (mkOr (mkFvar "$thrown") e) md)
       | c => c
     -- Located at the return where it has a location, else at the procedure.
     let outChecks (md : MD) : List IRCmd := p.outputs.flatMap fun (x, _) =>

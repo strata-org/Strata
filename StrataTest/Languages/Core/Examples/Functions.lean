@@ -26,8 +26,8 @@ function barTest3(y : int) : int { barTest1(y) }
 function barTest4(y : int) : int { barTest3(y) }
 
 procedure fooProc(a : int) {
-  assert [barEq]: (barTest1(a) == barTest2(a));
-  assert [fooEq]: (fooConst == fooTest);
+  check [barEq]: (barTest1(a) == barTest2(a));
+  check [fooEq]: (fooConst == fooTest);
 };
 
 #end
@@ -82,7 +82,7 @@ program Core;
 function add(x : int, y : int) : int { int.add(x, y) }
 
 procedure testMultiArg(a : int, b : int) {
-  assert [addComm]: (add(a, b) == add(b, a));
+  check [addComm]: (add(a, b) == add(b, a));
 };
 
 #end
@@ -115,7 +115,7 @@ program Core;
 function allPositive(x : int) : bool { forall y : int :: int.gt(y, 0) ==> int.gt(int.add(y, x), 0) }
 
 procedure testQuantBody(n : int) {
-  assert [quantOk]: (int.gt(n, 0) ==> allPositive(n));
+  check [quantOk]: (int.gt(n, 0) ==> allPositive(n));
 };
 
 #end
@@ -150,7 +150,7 @@ private def polyUninterpPgm : Program :=
 program Core;
 function mirror<T>(x : T) : T;
 procedure testMirror(a : int) {
-  assert [mirrorRefl]: mirror(a) == mirror(a);
+  check [mirrorRefl]: mirror(a) == mirror(a);
 };
 #end
 
@@ -170,7 +170,7 @@ private def polyProcUninterpPgm : Program :=
 program Core;
 function mirror<T>(x : T) : T;
 procedure testMirrorPoly<T>(a : T) {
-  assert [mirrorPolyRefl]: mirror(a) == mirror(a);
+  check [mirrorPolyRefl]: mirror(a) == mirror(a);
 };
 #end
 

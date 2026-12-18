@@ -106,13 +106,13 @@ composite Child extends Parent {procedure m(self: Child, a: int)
 procedure u()
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 procedure Child$m$Parent$refines$pre(self: Child, a: int)
   requires a >= 0
   opaque
 {
-  assert a >= 0 summary "override precondition 'a >= 0' no stronger than 'Parent.m'"
+  check a >= 0 summary "override precondition 'a >= 0' no stronger than 'Parent.m'"
 };
 procedure Child$m$Parent$childspec(self: Child, a: int)
   returns (r: int)
@@ -137,7 +137,7 @@ composite Parent {
 composite Child extends Parent {
   procedure m(self: Child, a: int) returns (r: int) requires a >= 0 opaque ensures r == a { r := a };
 }
-procedure u() opaque { assert 1 == 1 };
+procedure u() opaque { check 1 == 1 };
 #end
 
 /-! ## Override with post only: no pre-checker
@@ -164,7 +164,7 @@ composite Child extends Parent {procedure m(self: Child)
 procedure u()
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 procedure Child$m$Parent$childspec(self: Child)
   returns (r: int)
@@ -188,7 +188,7 @@ composite Parent {
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 5 { r := 5 };
 }
-procedure u() opaque { assert 1 == 1 };
+procedure u() opaque { check 1 == 1 };
 #end
 
 /-! ## No override: no checkers
@@ -208,7 +208,7 @@ composite Child extends Parent { }
 procedure u()
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 -/
 #guard_msgs in
@@ -219,7 +219,7 @@ composite Parent {
   procedure m(self: Parent) returns (r: int) opaque ensures r >= 0 { r := 0 };
 }
 composite Child extends Parent { }
-procedure u() opaque { assert 1 == 1 };
+procedure u() opaque { check 1 == 1 };
 #end
 
 /-! ## Override with pre only: no post-checker
@@ -245,13 +245,13 @@ composite Child extends Parent {procedure m(self: Child, a: int)
 procedure u()
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 procedure Child$m$Parent$refines$pre(self: Child, a: int)
   requires true
   opaque
 {
-  assert a >= 0 summary "override precondition 'a >= 0' no stronger than 'Parent.m'"
+  check a >= 0 summary "override precondition 'a >= 0' no stronger than 'Parent.m'"
 };
 -/
 #guard_msgs in
@@ -264,7 +264,7 @@ composite Parent {
 composite Child extends Parent {
   procedure m(self: Child, a: int) returns (r: int) requires a >= 0 opaque { r := a };
 }
-procedure u() opaque { assert 1 == 1 };
+procedure u() opaque { check 1 == 1 };
 #end
 
 /-! ## Multi-clause ancestor: each inherited clause carries its own summary
@@ -292,7 +292,7 @@ composite Child extends Parent {procedure m(self: Child)
 procedure u()
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 procedure Child$m$Parent$childspec(self: Child)
   returns (r: int)
@@ -317,7 +317,7 @@ composite Parent {
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 50 { r := 50 };
 }
-procedure u() opaque { assert 1 == 1 };
+procedure u() opaque { check 1 == 1 };
 #end
 
 /-! ## Anchor fallback: an override with no position of its own
@@ -340,7 +340,7 @@ composite Parent {
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 5 { r := 5 };
 }
-procedure u() opaque { assert 1 == 1 };
+procedure u() opaque { check 1 == 1 };
 #end
 
 end Laurel

@@ -196,16 +196,16 @@ private abbrev decExpr : Core.Expression.Expr :=
 private def tgtBody : Core.Statements :=
   [.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_invariant_loop_0_0" parts.inv iterAmd)] ++
   ([.cmd (HasInit.init mId HasInt.intTy (.det parts.measure) parts.md1)] ++
-  ([.cmd (HasPassiveCmds.assert "insertLoopInvAssert_measure_lb_loop_0" lbExpr mamd)] ++
+  ([.cmd (HasPassiveCmds.check "insertLoopInvAssert_measure_lb_loop_0" lbExpr mamd)] ++
   ([countSet] ++
-  ([.cmd (HasPassiveCmds.assert
+  ([.cmd (HasPassiveCmds.check
       "insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0" parts.inv iamd)] ++
-  [.cmd (HasPassiveCmds.assert "insertLoopInvAssert_measure_decrease_loop_0" decExpr
+  [.cmd (HasPassiveCmds.check "insertLoopInvAssert_measure_decrease_loop_0" decExpr
       mamd)]))))
 
 /-- The statements after `y := 0` of the checked body. -/
 private def tgtLoop : Core.Statements :=
-  [.cmd (HasPassiveCmds.assert "insertLoopInvAssert_entry_invariant_loop_0_0" parts.inv iamd)] ++
+  [.cmd (HasPassiveCmds.check "insertLoopInvAssert_entry_invariant_loop_0_0" parts.inv iamd)] ++
   ([.cmd (HasPassiveCmds.assume "$__insertLoopInvAssume_entry_invariant_loop_0_0" parts.inv
       entryAmd)] ++
   ([.loop (.det parts.guard) none [] tgtBody parts.md1] ++
@@ -373,12 +373,12 @@ private theorem assert_rule (l : String) (e : Core.Expression.Expr)
     (hpin : ∀ ρ, Pre ρ → Pinned ρ)
     (hv : ∀ ρ, Pre ρ → Core.Expression.eval ρ.factory ρ.store e =
       some (HasBool.ttVal ρ.factory)) :
-    Core.Logic.Hoare.Triple π testParams Pre [.cmd (HasPassiveCmds.assert l e md)] Pre := by
+    Core.Logic.Hoare.Triple π testParams Pre [.cmd (HasPassiveCmds.check l e md)] Pre := by
   refine Core.Logic.Hoare.cmd π testParams _ Pre Pre (fun ρ₀ σ' emitted hρ _ hstep => ?_)
   cases hstep with
   | cmd_sem hbase =>
     cases hbase with
-    | eval_assert =>
+    | eval_check =>
       exact ⟨⟨fun _ _ _ => .inl ⟨hpin ρ₀ hρ, hv ρ₀ hρ⟩, trivial⟩, fun _ => hρ⟩
 
 /-! ## The triple of the checked body -/

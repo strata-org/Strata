@@ -200,7 +200,7 @@ theorem calledProcedureNames_renameCmd (rigid : List TyIdentifier) (m : ScopeMap
     | init _ xty _ _ =>
       obtain ⟨vars, ty⟩ := xty
       cases vars <;> rfl
-    | set | assert | assume | cover => rfl
+    | set | assert | check | assume | cover => rfl
 
 /-- Renaming the annotations of an expression keeps its literals. -/
 theorem getConsts_renameExpr (m : ScopeMap) (e : Expression.Expr) :
@@ -256,7 +256,7 @@ theorem litTyNames_renameCmd (rigid : List TyIdentifier) (m : ScopeMap)
     | set _ e _ =>
       simp only [renameCmd, Statement.cmdExprs, Cmd.readExprs]
       exact hopt _ e
-    | assert _ e _ | assume _ e _ | cover _ e _ =>
+    | assert _ e _ | check _ e _ | assume _ e _ | cover _ e _ =>
       simp only [renameCmd, Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons,
         List.flatMap_nil, exprLitTyNames_renameExpr]
   | call _ _ args _ =>
@@ -279,7 +279,7 @@ theorem Command.modifiedVars_renameCmd (rigid : List TyIdentifier)
     | init _ xty _ _ =>
       obtain ⟨vars, ty⟩ := xty
       cases vars <;> rfl
-    | set | assert | assume | cover => rfl
+    | set | assert | check | assume | cover => rfl
   | call _ _ args _ =>
     simp only [renameCmd, Command.modifiedVars]
     exact getLhs_renameCallArgs m args
@@ -294,7 +294,7 @@ theorem Command.definedVars_renameCmd (rigid : List TyIdentifier)
     | init _ xty _ _ =>
       obtain ⟨vars, ty⟩ := xty
       cases vars <;> rfl
-    | set | assert | assume | cover => rfl
+    | set | assert | check | assume | cover => rfl
   | call => rfl
 
 /-! ### Environments that a scope map tracks -/
@@ -720,7 +720,7 @@ theorem TypeSpec.CmdExtHasType.of_rename {C : LContext CoreLParams} {P : Program
         | .cmd _ _ _ _ _ (.set_nondet _ _ _ mty _ _ hfind heqv) =>
           exact ⟨rfl, fun Δ htr => ⟨Δ, htr, .cmd _ _ _ _ _
             (.set_nondet _ _ _ mty _ _ hfind heqv)⟩⟩
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       simp only [renameCmd] at h hin ⊢
       match h with
       | .cmd _ _ _ _ _ hc =>
@@ -735,6 +735,7 @@ theorem TypeSpec.CmdExtHasType.of_rename {C : LContext CoreLParams} {P : Program
           have hann' := writtenAnnotsOk_of_renameExpr _ e hann
           first
             | exact ⟨Δ, htr, .cmd _ _ _ _ _ (.assert _ _ _ _ _ _ hexpr' hann' hscope heqv)⟩
+            | exact ⟨Δ, htr, .cmd _ _ _ _ _ (.check _ _ _ _ _ _ hexpr' hann' hscope heqv)⟩
             | exact ⟨Δ, htr, .cmd _ _ _ _ _ (.assume _ _ _ _ _ _ hexpr' hann' hscope heqv)⟩
             | exact ⟨Δ, htr, .cmd _ _ _ _ _ (.cover _ _ _ _ _ _ hexpr' hann' hscope heqv)⟩
 
@@ -796,7 +797,7 @@ theorem renameCmd_varsAvoid {ps : List TyIdentifier} (rigid : List TyIdentifier)
         subst hx'
         exact annotsAvoid_renameExpr hsc.names (hc e0 rfl)
       | nondet => cases hx'
-    | assert | assume | cover => exact ⟨annotsAvoid_renameExpr hsc.names hc, hsc⟩
+    | assert | check | assume | cover => exact ⟨annotsAvoid_renameExpr hsc.names hc, hsc⟩
   | call _ _ args _ =>
     refine ⟨?_, hsc⟩
     intro e he

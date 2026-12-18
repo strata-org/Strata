@@ -51,9 +51,9 @@ program Core;
 procedure Test()
 {
   var x : int;
-  @[reachCheck] assert [a1]: int.gt(x, 0);
-  @[reachCheck, propertyType = "divisionByZero"] assert [a2]: int.gt(x, 0);
-  assert [a3]: int.gt(x, 0);
+  @[reachCheck] check [a1]: int.gt(x, 0);
+  @[reachCheck, propertyType = "divisionByZero"] check [a2]: int.gt(x, 0);
+  check [a3]: int.gt(x, 0);
 };
 #end
 
@@ -67,9 +67,9 @@ info: program Core;
 procedure Test ()
 {
   var x : int;
-  assert [a1]: int.gt(x, 0);
-  assert [a2]: int.gt(x, 0);
-  assert [a3]: int.gt(x, 0);
+  check [a1]: int.gt(x, 0);
+  check [a2]: int.gt(x, 0);
+  check [a3]: int.gt(x, 0);
 };
 -/
 #guard_msgs in
@@ -85,9 +85,9 @@ info: program Core;
 procedure Test ()
 {
   var x : int;
-  @[reachCheck] assert [a1]: int.gt(x, 0);
-  @[reachCheck] assert [a2]: int.gt(x, 0);
-  assert [a3]: int.gt(x, 0);
+  @[reachCheck] check [a1]: int.gt(x, 0);
+  @[reachCheck] check [a2]: int.gt(x, 0);
+  check [a3]: int.gt(x, 0);
 };
 -/
 #guard_msgs in
@@ -103,9 +103,9 @@ info: program Core;
 procedure Test ()
 {
   var x : int;
-  @[reachCheck, propertySummary = "a1"] assert [a1]: int.gt(x, 0);
-  @[reachCheck, propertyType = "divisionByZero", propertySummary = "a2"] assert [a2]: int.gt(x, 0);
-  @[propertySummary = "a3"] assert [a3]: int.gt(x, 0);
+  @[reachCheck, propertySummary = "a1"] check [a1]: int.gt(x, 0);
+  @[reachCheck, propertyType = "divisionByZero", propertySummary = "a2"] check [a2]: int.gt(x, 0);
+  @[propertySummary = "a3"] check [a3]: int.gt(x, 0);
 };
 -/
 #guard_msgs in
@@ -136,9 +136,9 @@ program Core;
 procedure Test()
 {
   var x : int;
-  @[reachCheck] assert [a1]: int.gt(x, 0);
+  @[reachCheck] check [a1]: int.gt(x, 0);
   @[fullCheck] cover [c1]: int.gt(x, 0);
-  @[customFlag, myTool = "info"] assert [a2]: int.gt(x, 0);
+  @[customFlag, myTool = "info"] check [a2]: int.gt(x, 0);
   assume [s1]: int.gt(x, 0);
 };
 #end
@@ -149,9 +149,9 @@ info: program Core;
 procedure Test ()
 {
   var x : int;
-  @[reachCheck, propertySummary = "a1"] assert [a1]: int.gt(x, 0);
+  @[reachCheck, propertySummary = "a1"] check [a1]: int.gt(x, 0);
   @[fullCheck] cover [c1]: int.gt(x, 0);
-  @[customFlag, myTool = "info", propertySummary = "a2"] assert [a2]: int.gt(x, 0);
+  @[customFlag, myTool = "info", propertySummary = "a2"] check [a2]: int.gt(x, 0);
   assume [s1]: int.gt(x, 0);
 };
 -/
@@ -170,9 +170,9 @@ program Core;
 procedure Test()
 {
   var x : int;
-  @[provenance = "myfile.st:100-200"] assert [a1]: int.gt(x, 0);
-  @[provenance = "<synthesized:smt-encode>"] assert [a2]: int.gt(x, 0);
-  @[provenance = "foo.st:10-20", relatedFileRange = "bar.st:30-40"] assert [a3]: int.gt(x, 0);
+  @[provenance = "myfile.st:100-200"] check [a1]: int.gt(x, 0);
+  @[provenance = "<synthesized:smt-encode>"] check [a2]: int.gt(x, 0);
+  @[provenance = "foo.st:10-20", relatedFileRange = "bar.st:30-40"] check [a3]: int.gt(x, 0);
 };
 #end
 
@@ -298,7 +298,7 @@ program Core;
 procedure Test()
 {
   var x : int;
-  @[python.source_line = "42", boogie.severity = "warning"] assert [a1]: int.gt(x, 0);
+  @[python.source_line = "42", boogie.severity = "warning"] check [a1]: int.gt(x, 0);
 };
 #end
 
@@ -308,7 +308,7 @@ info: program Core;
 procedure Test ()
 {
   var x : int;
-  @[python.source_line = "42", boogie.severity = "warning", propertySummary = "a1"] assert [a1]: int.gt(x, 0);
+  @[python.source_line = "42", boogie.severity = "warning", propertySummary = "a1"] check [a1]: int.gt(x, 0);
 };
 -/
 #guard_msgs in
@@ -324,7 +324,7 @@ program Core;
 procedure Test()
 {
   var x : int;
-  @[] assert [a1]: int.gt(x, 0);
+  @[] check [a1]: int.gt(x, 0);
 };
 #end
 
@@ -334,7 +334,7 @@ info: program Core;
 procedure Test ()
 {
   var x : int;
-  @[propertySummary = "a1"] assert [a1]: int.gt(x, 0);
+  @[propertySummary = "a1"] check [a1]: int.gt(x, 0);
 };
 -/
 #guard_msgs in
@@ -356,19 +356,19 @@ private def testEmitOnlyStmt : Core.Statement :=
     { fld := .var yVar, value := .switch true },
     { fld := .label "offFlag", value := .switch false }
   ]
-  Core.Statement.assert "a1" (.intConst testLoc 0) md
+  Core.Statement.check "a1" (.intConst testLoc 0) md
 
 -- With `.all`, every value kind is visible: the expression `42`, the var key
 -- `$y`, and the false flag rendered as the string `"false"`.
 /--
-info: @[exprMeta = ((42)), $y, offFlag = "false"] assert [a1]: 0;
+info: @[exprMeta = ((42)), $y, offFlag = "false"] check [a1]: 0;
 -/
 #guard_msgs in
 #eval formatStmtWithFilter testEmitOnlyStmt .all
 
 -- With `.none` (default), none of these are emitted.
 /--
-info: assert [a1]: 0;
+info: check [a1]: 0;
 -/
 #guard_msgs in
 #eval formatStmtWithFilter testEmitOnlyStmt .none

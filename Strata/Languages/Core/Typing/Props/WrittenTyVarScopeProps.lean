@@ -561,7 +561,7 @@ theorem renameCmd_avoid_mono (rigid : List TyIdentifier) (m : ScopeMap) (st : Sc
       cases vars with
       | nil => exact bindVars_avoid_mono rigid _ m st
       | cons _ _ => exact fun _ hx => hx
-    | set | assert | assume | cover => exact fun _ hx => hx
+    | set | assert | check | assume | cover => exact fun _ hx => hx
   | call => exact fun _ hx => hx
 
 /-- Renaming a command keeps checker names out of `ps`, and `ps` among the names to avoid, when
@@ -578,7 +578,7 @@ theorem renameCmd_scopeAvoids {ps : List TyIdentifier} (rigid : List TyIdentifie
       cases vars with
       | nil => exact bindVars_scopeAvoids rigid _ m st (fun v _ hvr hvp => hvr (hps v hvp)) hsc
       | cons _ _ => exact hsc
-    | set | assert | assume | cover => exact hsc
+    | set | assert | check | assume | cover => exact hsc
   | call => exact hsc
 
 /-- Renaming a command keeps the scope admissible, and every type variable of a declared type is
@@ -611,7 +611,7 @@ theorem renameCmd_scopeAdmissible (rigid : List TyIdentifier) (m : ScopeMap) (st
         refine ⟨hinv, ?_⟩
         intro x' ty' e' md' hc
         cases hc
-    | set | assert | assume | cover =>
+    | set | assert | check | assume | cover =>
       exact ⟨hinv, fun _ _ _ _ hc => by cases hc⟩
   | call => exact ⟨hinv, fun _ _ _ _ hc => by cases hc⟩
 

@@ -45,11 +45,11 @@ spec {
   c := Red();
 
   // Test that c is Red
-  assert [isRed]: Color..isRed(c);
+  check [isRed]: Color..isRed(c);
 
   // Test that c is not Green or Blue
-  assert [notGreen]: !Color..isGreen(c);
-  assert [notBlue]: !Color..isBlue(c);
+  check [notGreen]: !Color..isGreen(c);
+  check [notBlue]: !Color..isBlue(c);
 };
 #end
 
@@ -105,10 +105,10 @@ spec {
   assume Color..isGreen(c);
 
   // Assert c is not Red (should follow from assumption)
-  assert [notRed]: !Color..isRed(c);
+  check [notRed]: !Color..isRed(c);
 
   // Assert c is not Blue (should follow from assumption)
-  assert [notBlue]: !Color..isBlue(c);
+  check [notBlue]: !Color..isBlue(c);
 };
 #end
 
@@ -157,7 +157,7 @@ spec {
   havoc c;
 
   // At least one tester must be true (exhaustiveness)
-  assert [exhaustive]: Color..isRed(c) || Color..isGreen(c) || Color..isBlue(c);
+  check [exhaustive]: Color..isRed(c) || Color..isGreen(c) || Color..isBlue(c);
 };
 #end
 

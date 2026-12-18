@@ -50,14 +50,14 @@ procedure callInBody(x: int)
   opaque
 {
   knowsPositive(x);
-  assert x > 0
+  check x > 0
 };
 
 procedure withoutTheCall(x: int)
   opaque
 {
-  assert x > 0
-//^^^^^^^^^^^^ error: assertion does not hold
+  check x > 0
+//^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -78,8 +78,8 @@ procedure callInBlockExpression(x: int)
   opaque
 {
   var y: int := { knowsPositive(x); 3 };
-  assert y == 3;
-  assert x > 0
+  check y == 3;
+  check x > 0
 };
 #end
 
@@ -99,7 +99,7 @@ procedure knowsPositive(x: int)
 procedure transparentWithVoidCall(x: int): int
 {
   knowsPositive(x);
-  assert x > 0;
+  check x > 0;
   return 3
 };
 
@@ -107,15 +107,15 @@ procedure transparentWithVoidCall(x: int): int
 // that the shape lowers, since the value 3 holds whether or not the hint contributes.
 procedure transparentWithoutTheCall(x: int): int
 {
-  assert x > 0;
-//^^^^^^^^^^^^ error: assertion does not hold
+  check x > 0;
+//^^^^^^^^^^^ error: assertion does not hold
   return 3
 };
 
 procedure useTransparent(x: int)
   opaque
 {
-  assert transparentWithVoidCall(x) == 3
+  check transparentWithVoidCall(x) == 3
 };
 #end
 
@@ -144,7 +144,7 @@ procedure discardsTheResult(x: int): int
 procedure useDiscardsTheResult(x: int)
   opaque
 {
-  assert discardsTheResult(x) == 3
+  check discardsTheResult(x) == 3
 };
 #end
 
@@ -244,7 +244,7 @@ procedure unguardedCallInBlockExpression(x: int)
 {
   var y: int := { needsPositive(x); 3 };
 //                ^^^^^^^^^^^^^^^^ error: precondition does not hold
-  assert y == 3
+  check y == 3
 };
 
 procedure guardedCallInBlockExpression(x: int)
@@ -252,7 +252,7 @@ procedure guardedCallInBlockExpression(x: int)
 {
   assume x > 0;
   var y: int := { needsPositive(x); 3 };
-  assert y == 3
+  check y == 3
 };
 #end
 
@@ -277,7 +277,7 @@ procedure knowsPositive(x: int)
 
 procedure callInEnsures(x: int) returns (r: int)
   opaque
-  ensures { knowsPositive(x); assert x > 0; r == 0 }
+  ensures { knowsPositive(x); check x > 0; r == 0 }
 {
   r := 0
 };
@@ -286,8 +286,8 @@ procedure callInEnsures(x: int) returns (r: int)
 // not pass by `x > 0` holding for some unrelated reason.
 procedure ensuresWithoutTheHint(x: int) returns (r: int)
   opaque
-  ensures { assert x > 0; r == 0 }
-//          ^^^^^^^^^^^^ error: assertion does not hold
+  ensures { check x > 0; r == 0 }
+//          ^^^^^^^^^^^ error: assertion does not hold
 {
   r := 0
 };
@@ -298,7 +298,7 @@ procedure callerSeesOnlyTheCondition(x: int)
   opaque
 {
   var r: int := callInEnsures(x);
-  assert r == 0
+  check r == 0
 };
 #end
 

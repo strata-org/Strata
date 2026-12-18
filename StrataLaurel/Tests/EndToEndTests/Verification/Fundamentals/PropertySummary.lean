@@ -17,8 +17,8 @@ procedure divide(x: int, y: int) returns (result: int)
 // Call elimination reports precondition errors at the call site.
   opaque
 {
-  assert y == 0 summary "divisor is zero";
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: divisor is zero does not hold
+  check y == 0 summary "divisor is zero";
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: divisor is zero does not hold
   return x
 };
 

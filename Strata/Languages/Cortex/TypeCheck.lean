@@ -536,6 +536,7 @@ def checkBaseCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
       return .set x (.det (← annotateIn F prog C tys e (x.toIdent?.bind fun v => tys[v.name]?))) md
   | .set x .nondet md => return .set x .nondet md
   | .assert l e md => do return .assert l (← annotateIn F prog C tys e (some boolTy)) md
+  | .check l e md => do return .check l (← annotateIn F prog C tys e (some boolTy)) md
   | .assume l e md => do return .assume l (← annotateIn F prog C tys e (some boolTy)) md
   | .cover l e md => do return .cover l (← annotateIn F prog C tys e (some boolTy)) md
 
@@ -896,7 +897,9 @@ def checkRefusal? (prog : UnorderedProgram) (ent : List String) (st : TimeFacts)
 def cmdKindName : IRCmd → String
   | .cmd (.init x ..) => s!"the initialization of {x.name}"
   | .cmd (.set ..) => "an assignment"
-  | .cmd (.assert l ..) => s!"assert {l}"
+  -- A frontend's `assert` reaches Cortex as a `check` (`Wire.Cmd.toCortex`), so a check is named
+  -- as the source writes it.
+  | .cmd (.assert l ..) | .cmd (.check l ..) => s!"assert {l}"
   | .cmd (.assume l ..) => s!"assume {l}"
   | .cmd (.cover l ..) => s!"cover {l}"
   | .cast x .. => s!"the cast to {x.name}"
@@ -907,7 +910,8 @@ def cmdKindName : IRCmd → String
 
 /-- The check `e` of a command, if the command is a check. -/
 def checkOf? : IRCmd → Option Expr
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => some e
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) =>
+    some e
   | _ => none
 
 /-- The refusal of a body of the procedure `p` of `prog`: a read in a check or a loop invariant
@@ -1171,6 +1175,7 @@ def fillBaseCmd : Cmd CortexExpression → Cmd CortexExpression → Cmd CortexEx
     .set (.field (fillAnnots o o') f) (.det (fillAnnots e e')) md
   | .set x (.det e) md, .set _ (.det e') _ => .set x (.det (fillAnnots e e')) md
   | .assert l e md, .assert _ e' _ => .assert l (fillAnnots e e') md
+  | .check l e md, .check _ e' _ => .check l (fillAnnots e e') md
   | .assume l e md, .assume _ e' _ => .assume l (fillAnnots e e') md
   | .cover l e md, .cover _ e' _ => .cover l (fillAnnots e e') md
   | c, _ => c

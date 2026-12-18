@@ -266,6 +266,7 @@ private theorem evalCmdE_frame [HasFvar P] [HasBool P] {f : P.Factory} {σ σ' :
     cases hupd with
     | update _ _ h_other => exact h_other y fun heq => hm (by simp [Cmd.modifiedVars, heq])
   | eval_assert => rfl
+  | eval_check => rfl
   | eval_assume => rfl
   | eval_cover => rfl
 

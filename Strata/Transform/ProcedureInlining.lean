@@ -41,6 +41,7 @@ def Statement.labelsOfBlocksAndAssertAssumes (s : Core.Statement) : List String 
   | .loop _ _ _ body _ => Block.labelsOfBlocksAndAssertAssumes body
   | .assume lbl _ _ => [lbl]
   | .assert lbl _ _ => [lbl]
+  | .check lbl _ _ => [lbl]
   | .cover lbl _ _ => [lbl]
   | .exit _ _ => []
   -- No other labeled commands.
@@ -67,6 +68,7 @@ def Statement.replaceLabelsOfBlocksAndAssertAssumes
     .loop g measure inv (Block.replaceLabelsOfBlocksAndAssertAssumes body map) m
   | .assume lbl e m => .assume (app lbl) e m
   | .assert lbl e m => .assert (app lbl) e m
+  | .check lbl e m => .check (app lbl) e m
   | .cover lbl e m => .cover (app lbl) e m
   | .cmd _ => s
 end
@@ -211,6 +213,8 @@ def Statement.setCallSiteMetadata (s : Statement) (callMd : Imperative.MetaData 
   match s with
   | .cmd (.cmd (.assert lbl e md)) =>
     .assert lbl e ((md.setCallSiteFileRange callMd).markGenerated generatedMark)
+  | .cmd (.cmd (.check lbl e md)) =>
+    .check lbl e ((md.setCallSiteFileRange callMd).markGenerated generatedMark)
   | .cmd (.cmd (.assume lbl e md)) =>
     .assume lbl e (md.setCallSiteFileRange callMd)
   | .cmd (.cmd (.cover lbl e md)) =>

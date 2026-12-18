@@ -163,6 +163,7 @@ theorem baseStep_complete (scope : String) {c : Cmd P} {ρ : REnv P (Runtime.ofP
     exact ⟨_, CanReach.bind (Local.ofOption _) hr
       (CanReach.bind (Local.pick _ _ _) hpk (CanReach.of_eq rfl)), rfl⟩
   | eval_assert => exact ⟨s, CanReach.of_eq rfl, rfl⟩
+  | eval_check => exact ⟨s, CanReach.of_eq rfl, rfl⟩
   | eval_assume => exact ⟨s, CanReach.of_eq rfl, rfl⟩
   | eval_cover => exact ⟨s, CanReach.of_eq rfl, rfl⟩
 

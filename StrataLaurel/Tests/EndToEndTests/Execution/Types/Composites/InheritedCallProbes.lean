@@ -25,7 +25,7 @@ procedure go(c: ChildP)
   opaque
 {
   var x: int := c#m();
-  assert x == 4
+  check x == 4
 };
 
 procedure runAll() entry
@@ -57,7 +57,7 @@ procedure go(d: D2)
 {
   var x: int := d#m();
 //              ^^^^^ error: call to 'm' is ambiguous: 'D2' inherits it from the unrelated types L2, R2
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -83,7 +83,7 @@ procedure go(d: D3)
   opaque
 {
   var x: int := d#m();
-  assert x == 3
+  check x == 3
 };
 
 procedure runAll() entry
@@ -114,7 +114,7 @@ procedure go(c: C4)
   opaque
 {
   var x: int := c#m();
-  assert x == 2
+  check x == 2
 };
 
 procedure runAll() entry
@@ -162,7 +162,7 @@ procedure go(r: Rp)
   opaque
 {
   var x: int := r#m();
-  assert x == 3
+  check x == 3
 };
 
 procedure runAll() entry
@@ -191,7 +191,7 @@ procedure go(s: GSub<int>)
   opaque
 {
   var x: int := s#get();
-  assert x == 0
+  check x == 0
 };
 
 procedure runAll() entry
@@ -217,8 +217,8 @@ procedure go(s: GSub2<int>)
   opaque
 {
   var x: int := s#get();
-  assert x == 5
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 5
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure runAll() entry
@@ -252,7 +252,7 @@ procedure go()
   var s: RSub<bool, int> := new RSub<bool, int>;
   s#first := 9;
   var g: int := s#getFirst();
-  assert g == 9
+  check g == 9
 };
 #end
 
@@ -277,7 +277,7 @@ procedure go()
 {
   var s: Sub3 := new Sub3;
   var x: int := s#get();
-  assert x == 0
+  check x == 0
 };
 #end
 
@@ -299,6 +299,6 @@ procedure go()
 {
   var b: IntBox4 := new IntBox4;
   var x: int := b#get();
-  assert x == 0
+  check x == 0
 };
 #end

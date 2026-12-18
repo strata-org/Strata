@@ -369,10 +369,11 @@ def assumeFact (fs : Facts) (fuel : Nat) (e : Expression.Expr) : Facts :=
   { addAssumption F fs defDepth e with dead }
 
 /-- The facts after the command `c`, and `c` with its goal rewritten if it is an
-    `assert` or a `cover`. -/
+    `assert`, a `check` or a `cover`. -/
 def stepCmd (fs : Facts) (fuel : Nat) :
     Imperative.Cmd Expression → Imperative.Cmd Expression × Facts
   | .assert l e md => (.assert l (rewriteGoal F fs fuel e) md, fs)
+  | .check l e md => (.check l (rewriteGoal F fs fuel e) md, fs)
   | .cover l e md => (.cover l (rewriteGoal F fs fuel e) md, fs)
   | c@(.assume _ e _) => (c, assumeFact F fs fuel e)
   | c@(.init x _ (.det v) _) =>

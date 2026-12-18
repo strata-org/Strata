@@ -34,7 +34,7 @@ procedure emptyHeap()
   opaque
   modifies *
 {
-  assert forall(o: C) => o#f == 3
+  check forall(o: C) => o#f == 3
 };
 
 procedure oneObject()
@@ -44,14 +44,14 @@ procedure oneObject()
 {
   var c: C := new C;
   c#f := 3;
-  assert forall(o: C) => o#f == 3
+  check forall(o: C) => o#f == 3
 };
 
 procedure allocatedAtCall(c: C)
   requires forall(o: C) => o#f > 0
   opaque
 {
-  assert c#f > 0
+  check c#f > 0
 };
 #end
 
@@ -66,8 +66,8 @@ procedure existsInEmptyHeap()
   opaque
   modifies *
 {
-  assert exists(o: C) => true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exists(o: C) => true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure preStateOnly()
@@ -76,8 +76,8 @@ procedure preStateOnly()
   modifies *
 {
   var c: C := new C;
-  assert c#f > 0
-//^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#f > 0
+//^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure subclassCounts()
@@ -87,8 +87,8 @@ procedure subclassCounts()
 {
   var e: E := new E;
   e#f := 4;
-  assert forall(o: C) => o#f == 3
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(o: C) => o#f == 3
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -113,7 +113,7 @@ procedure otherClass()
 {
   var d: D := new D;
   d#h := 4;
-  assert forall(o: C) => o#f == 3
+  check forall(o: C) => o#f == 3
 };
 
 procedure existsOverOtherClass()
@@ -122,8 +122,8 @@ procedure existsOverOtherClass()
   modifies *
 {
   var d: D := new D;
-  assert exists(o: C) => true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check exists(o: C) => true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure existsWithWitness()
@@ -133,7 +133,7 @@ procedure existsWithWitness()
 {
   var c: C := new C;
   c#f := 3;
-  assert exists(o: C) => o#f == 3
+  check exists(o: C) => o#f == 3
 };
 
 procedure existsOverSubclass()
@@ -144,7 +144,7 @@ procedure existsOverSubclass()
   var d: D := new D;
   var e: E := new E;
   e#f := 5;
-  assert exists(o: C) => o#f == 5
+  check exists(o: C) => o#f == 5
 };
 #end
 
@@ -164,7 +164,7 @@ procedure newInAnyHeap()
   modifies *
 {
   var c: C := new C;
-  assert exists(o: C) => o == c
+  check exists(o: C) => o == c
 };
 #end
 
@@ -187,7 +187,7 @@ procedure siblings(x: Node, y: Other)
 {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 
 procedure mkOther() returns (o: Other) opaque modifies *;
@@ -200,7 +200,7 @@ procedure siblingReturned(x: Node)
   var y: Other := mkOther();
   n#v := 1;
   y#v := 2;
-  assert n#v == 1
+  check n#v == 1
 };
 #end
 
@@ -219,8 +219,8 @@ composite Node { var next: Node var f: int }
 procedure readNext(x: Node)
   opaque
 {
-  assert exists(o: Node) => o == x#next
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exists(o: Node) => o == x#next
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure readNextField(x: Node)
@@ -228,8 +228,8 @@ procedure readNextField(x: Node)
   opaque
 {
   var c: Node := x#next;
-  assert c#f > 0
-//^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#f > 0
+//^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure writtenNext(x: Node, y: Node)
@@ -237,7 +237,7 @@ procedure writtenNext(x: Node, y: Node)
   modifies x
 {
   x#next := y;
-  assert exists(o: Node) => o == x#next
+  check exists(o: Node) => o == x#next
 };
 #end
 
@@ -251,8 +251,8 @@ program Laurel;
 procedure overArrays()
   opaque
 {
-  assert forall(a: Array<int>) => true
-//                 ^^^^^^^^^^ not-yet-implemented: the quantifier over 'a' ranges over the allocated arrays, which the translation to Core cannot express: it has no type test of arrays
+  check forall(a: Array<int>) => true
+//                ^^^^^^^^^^ not-yet-implemented: the quantifier over 'a' ranges over the allocated arrays, which the translation to Core cannot express: it has no type test of arrays
 };
 #end
 
@@ -273,7 +273,7 @@ procedure afterNew()
   modifies *
 {
   var c: C := new C;
-  assert anyC()
+  check anyC()
 };
 
 procedure emptyHeap()
@@ -281,8 +281,8 @@ procedure emptyHeap()
   opaque
   modifies *
 {
-  assert anyC()
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check anyC()
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -359,8 +359,8 @@ procedure otherClassOnly()
   modifies *
 {
   var d: D := new D;
-  assert exists(o: Box<int>) => true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check exists(o: Box<int>) => true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure otherInstantiationOnly()
@@ -369,8 +369,8 @@ procedure otherInstantiationOnly()
   modifies *
 {
   var b: Box<int> := new Box<int>;
-  assert exists(o: Box<bool>) => true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check exists(o: Box<bool>) => true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure instantiationIsNoC()
@@ -379,7 +379,7 @@ procedure instantiationIsNoC()
   modifies *
 {
   var b: Box<int> := new Box<int>;
-  assert forall(o: C) => o#f == 0
+  check forall(o: C) => o#f == 0
 };
 
 procedure noInstantiationAllocated()
@@ -388,7 +388,7 @@ procedure noInstantiationAllocated()
   modifies *
 {
   var d: D := new D;
-  assert forall(o: Box<int>) => o#n == 0
+  check forall(o: Box<int>) => o#n == 0
 };
 
 procedure allocatedInstantiation()
@@ -398,22 +398,22 @@ procedure allocatedInstantiation()
 {
   var b: Box<int> := new Box<int>;
   b#n := 1;
-  assert exists(o: Box<int>) => o == b;
-  assert forall(o: Box<int>) => o#n == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check exists(o: Box<int>) => o == b;
+  check forall(o: Box<int>) => o#n == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure inputAtInstantiation(x: Box<int>)
   opaque
 {
-  assert exists(o: Box<int>) => o == x
+  check exists(o: Box<int>) => o == x
 };
 
 procedure inputInRange(x: Box<int>)
   requires forall(o: Box<int>) => o#n > 0
   opaque
 {
-  assert x#n > 0
+  check x#n > 0
 };
 
 procedure mk() returns (r: Box<int>)
@@ -429,7 +429,7 @@ procedure outputAtInstantiation()
   modifies *
 {
   var r: Box<int> := mk();
-  assert exists(o: Box<int>) => o == r
+  check exists(o: Box<int>) => o == r
 };
 
 procedure outputInRange()
@@ -439,7 +439,7 @@ procedure outputInRange()
 {
   var r: Box<int> := mk();
   assume forall(o: Box<int>) => o#n == 7;
-  assert r#n == 7
+  check r#n == 7
 };
 #end
 
@@ -456,8 +456,8 @@ procedure bothInstantiations()
   modifies *
 {
   var d: D := new D;
-  assert exists(o: Box<bool>) => o == d;
-  assert exists(o: Box<int>) => o == d
+  check exists(o: Box<bool>) => o == d;
+  check exists(o: Box<int>) => o == d
 };
 #end
 
@@ -475,8 +475,8 @@ procedure witnessMayBeInt<A>(m: TotalMap int A)
 {
   var x: Box<A> := new Box<A>;
   x#n := 1;
-  assert forall(o: Box<int>) => o#n == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check forall(o: Box<int>) => o#n == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -492,8 +492,8 @@ procedure witnessOtherClassOnly<A>(m: TotalMap int A)
   modifies *
 {
   var d: D := new D;
-  assert exists(o: Box<A>) => true
-//                 ^^^^^^ not-yet-implemented: the quantifier over 'o' ranges over the objects of a generic type at the type parameters of an uncalled generic procedure, which may be those of any instantiation
+  check exists(o: Box<A>) => true
+//                ^^^^^^ not-yet-implemented: the quantifier over 'o' ranges over the objects of a generic type at the type parameters of an uncalled generic procedure, which may be those of any instantiation
 };
 #end
 
@@ -511,7 +511,7 @@ procedure witnessTypeParameter<A>(m: TotalMap int A)
   modifies *
 {
   var d: D := new D;
-  assert exists(a: A) => true
+  check exists(a: A) => true
 };
 #end
 
@@ -558,7 +558,7 @@ procedure emptyHeap()
   opaque
   modifies *
 {
-  assert forall(o: C) => o#f == 3
+  check forall(o: C) => o#f == 3
 };
 #end
 
@@ -576,7 +576,7 @@ procedure existsInEmptyHeap()
   opaque
   modifies *
 {
-  assert exists(o: C) => true
+  check exists(o: C) => true
 };
 #end
 
@@ -596,7 +596,7 @@ procedure oneObject()
 {
   var c: C := new C;
   c#f := 3;
-  assert forall(o: C) => o#f == 3
+  check forall(o: C) => o#f == 3
 };
 #end
 
@@ -615,7 +615,7 @@ procedure preStateOnly()
   modifies *
 {
   var c: C := new C;
-  assert c#f > 0
+  check c#f > 0
 };
 #end
 
@@ -636,6 +636,6 @@ procedure otherClass()
 {
   var d: D := new D;
   d#h := 4;
-  assert forall(o: C) => o#f == 3
+  check forall(o: C) => o#f == 3
 };
 #end

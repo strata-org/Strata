@@ -62,6 +62,7 @@ open Core.Specification.Analysis.WPPipeline (NamesAvoid cmdNamesAvoid guardNames
 /-- The event `ev` with the names `N` selects dropped from the store of its condition. -/
 @[expose] def dropEvent (N : Expression.Ident → Bool) : Event Expression → Event Expression
   | .assert a => .assert (dropArg N a)
+  | .check a => .check (dropArg N a)
   | .assume a => .assume (dropArg N a)
   | .cover a => .cover (dropArg N a)
 
@@ -167,7 +168,7 @@ theorem evalE_dropStore {N : Expression.Ident → Bool} {F : Expression.Factory}
       obtain ⟨w, ty, hw, h₁, h₂⟩ := hty
       exact ⟨.eval_set_nondet (updateState_dropStore hx hu)
         ⟨w, ty, by simp [dropStore, hx, hw], h₁, h₂⟩ hwf, by simp⟩
-    | eval_assert | eval_assume | eval_cover =>
+    | eval_assert | eval_check | eval_assume | eval_cover =>
       refine ⟨by constructor, ?_⟩
       simpa [EventAvoids, NamesAvoid, Event.condition, Cmd.getVars] using hr
 

@@ -224,6 +224,7 @@ instance : HasBoolOps CortexExpression where
   | .init x ty e md => .init x ty (ExprOrNondet.ofCore e) (MetaData.ofCore md)
   | .set x e md => .set (.var x) (ExprOrNondet.ofCore e) (MetaData.ofCore md)
   | .assert l b md => .assert l (LocExpr.ofCore b) (MetaData.ofCore md)
+  | .check l b md => .check l (LocExpr.ofCore b) (MetaData.ofCore md)
   | .assume l b md => .assume l (LocExpr.ofCore b) (MetaData.ofCore md)
   | .cover l b md => .cover l (LocExpr.ofCore b) (MetaData.ofCore md)
 
@@ -234,6 +235,7 @@ instance : HasBoolOps CortexExpression where
   | .set (.var x) e md => do pure (.set x (← ExprOrNondet.toCore e) (MetaData.toCore md))
   | .set _ _ _ => .error "a field or element write reached the translation to Core"
   | .assert l b md => do pure (.assert l (← LocExpr.toCore b) (MetaData.toCore md))
+  | .check l b md => do pure (.check l (← LocExpr.toCore b) (MetaData.toCore md))
   | .assume l b md => do pure (.assume l (← LocExpr.toCore b) (MetaData.toCore md))
   | .cover l b md => do pure (.cover l (← LocExpr.toCore b) (MetaData.toCore md))
 

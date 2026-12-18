@@ -136,8 +136,8 @@ meta def opsLemmas : Array Name :=
 
 /-- The check readings of `CheckLemmas`, each taking `f.factory = F` first. -/
 meta def factoryLemmas : Array Name :=
-  #[``chkKeep_event_assert_of, ``chkKeep_assert_of, ``chkOf_event_assume_of,
-    ``chkKeep_event_assume_of]
+  #[``chkKeep_event_assert_of, ``chkKeep_assert_of, ``chkKeep_event_check_of,
+    ``chkKeep_check_of, ``chkOf_event_assume_of, ``chkKeep_event_assume_of]
 
 /-- Whether the local declaration is a hypothesis the simp set uses. -/
 meta def isSimpHyp (d : LocalDecl) : MetaM Bool := do

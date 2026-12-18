@@ -188,6 +188,9 @@ theorem Local.checkEvent (chk : R.Event → Bool) (e : R.Event) : Local (checkEv
   · unfold M.check; split
     · exact Local.pure _
     · exact Local.throw _
+  · unfold M.check; split
+    · exact Local.pure _
+    · exact Local.throw _
   · unfold M.assume; split
     · exact Local.pure _
     · exact Local.throw _

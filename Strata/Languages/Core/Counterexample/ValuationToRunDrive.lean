@@ -37,6 +37,7 @@ records the obligation's target event, and the `(b)→(a)` producer is valid.
 
 Key definitions:
 - `targetEvent`: the event the target statement of an obligation emits, by kind.
+- `IsTargetEvent`: `targetEvent`, or the event of a `check` target statement.
 - `EventsAreThePathResolved`: the replay at fuel `f + fb` records an event that fires
   `assertFailureHalt` for the target.
 
@@ -208,6 +209,15 @@ def targetEvent (obligation : ProofObligation Expression)
   else
     REvent.assert ⟨factory, σ, obligation.label, obligation.obligation, md⟩
 
+/-- The events the target statement of an obligation may emit: `targetEvent`, or, for an
+    assert-family obligation read from a `check` statement, `Event.check`. -/
+def IsTargetEvent (obligation : ProofObligation Expression)
+    (factory : @Lambda.Factory CoreLParams) (σ : RStore Expression)
+    (md : Imperative.MetaData Expression) (ev : IEvent Expression) : Prop :=
+  ev = targetEvent obligation factory σ md ∨
+    (obligation.property ≠ Imperative.PropertyType.cover ∧
+      ev = REvent.check ⟨factory, σ, obligation.label, obligation.obligation, md⟩)
+
 /-- An assert-family obligation's property (from `convertMetaDataPropertyType`) is never
     `.cover`: the converter returns only `.divisionByZero`/`.arithmeticOverflow`/
     `.outOfBoundsAccess`/`.assert`. -/
@@ -220,10 +230,11 @@ private theorem convertMetaDataPropertyType_ne_cover (md : Imperative.MetaData E
     produces the pair `(obligation, link)` (it is in the result `arr` but not in the
     accumulator `acc`), running `.stmts ss env'` at the bound `Ftop ≥ fb` and any fuel
     `F ≥ Block.stepBudget ss`, from a run store that agrees with `threaded`
-    (`StoreAgreesThreaded`) and an oracle built from the remaining events, records the target
-    event followed (in `traceRev`) by a prefix `pre`; `pre` is path-feasible whenever the
-    threaded assumptions hold and the initial trace is feasible; and the run store `σRun` at
-    the target agrees with `threaded`, is defined at the goal's free vars, and is well-formed. -/
+    (`StoreAgreesThreaded`) and an oracle built from the remaining events, records a target
+    event (`IsTargetEvent`) followed (in `traceRev`) by a prefix `pre`; `pre` is path-feasible
+    whenever the threaded assumptions hold and the initial trace is feasible; and the run store
+    `σRun` at the target agrees with `threaded`, is defined at the goal's free vars, and is
+    well-formed. -/
 private theorem drive_walk
     (factory : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression)
@@ -261,8 +272,9 @@ private theorem drive_walk
           ∨ x ∈ allVarNames pc.consume) →
       Block.stepBudget ss ≤ F →
       (cfg.interruptOn = fun _ => none) →
-      ∃ (σRun : RStore Expression) (pre : List (IEvent Expression)),
-        (targetEvent obligation factory σRun obligation.metadata :: pre)
+      ∃ (σRun : RStore Expression) (pre : List (IEvent Expression)) (ev : IEvent Expression),
+        IsTargetEvent obligation factory σRun obligation.metadata ev
+        ∧ (ev :: pre)
           <:+ (rrun (runInterp.go (replayStepCmd (fun _ => none) d) Ftop F (.stmts ss env'))
               cfg st).2.traceRev
         ∧ (AssumesHoldThreaded factory obligation threaded fb →
@@ -287,6 +299,7 @@ private theorem drive_walk
       hbranch hassert hpc hdom hbudget hcfg
   all_goals try simp only [ObligationExtraction.extractGoLinked_nil,
     ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
+    ObligationExtraction.extractGoLinked_check,
     ObligationExtraction.extractGoLinked_assume, ObligationExtraction.extractGoLinked_init]
     at hext
   all_goals try simp only [Block.stepBudget, WellScopedObl, Block.nondetIteLast,
@@ -295,30 +308,57 @@ private theorem drive_walk
   case case1 =>
     cases hext
     exact absurd hmem hnotin
-  case case2 | case3 =>
+  case case2 =>
     rename_i obl lnk ih
-    rw [run_stmts_passive_head (hstep := by
-      first
-        | exact step_assert_run (hcfg := hcfg) ..
-        | exact step_cover_run (hcfg := hcfg) ..)]
+    rw [run_stmts_passive_head (hstep := step_assert_run (hcfg := hcfg) ..)]
     by_cases hEq : (obligation, link) = (obl, lnk)
     · rw [(Prod.mk.inj hEq).1]
+      refine ⟨_, _, _, .inl rfl, ?_, fun _ => id, hagree, fun x h => hscoped.1 x (hfv h), hwf⟩
       simp +zetaDelta only [targetEvent, convertMetaDataPropertyType_ne_cover, ↓reduceIte]
-      exact ⟨_, _, runInterp.go_traceRev_suffix _ _ _ _ {st with traceRev := _ :: st.traceRev},
-        fun _ => id, hagree, fun x h => hscoped.1 x (hfv h), hwf⟩
-    · obtain ⟨σRun, pre, hsuf, hfeas, hrest⟩ :=
+      exact runInterp.go_traceRev_suffix _ _ _ _ {st with traceRev := _ :: st.traceRev}
+    · obtain ⟨σRun, pre, ev, hev, hsuf, hfeas, hrest⟩ :=
         ih _ _ _ {st with traceRev := _ :: st.traceRev} F _ hext hmem (by simp [hnotin, hEq])
           hevents horacle hagree hwf hscoped.2 rfl hbranch
-          (by simp only [Block.onlyAssertLast, hassert]) hpc hdom (by omega) hcfg
-      exact ⟨σRun, pre, hsuf,
+          (by simp [hassert, Block.onlyAssertLast]) hpc hdom (by omega) hcfg
+      exact ⟨σRun, pre, ev, hev, hsuf,
+        fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨fun _ => nofun, hF⟩), hrest⟩
+  case case3 =>
+    rename_i obl lnk ih
+    rw [run_stmts_passive_head (hstep := step_cover_run (hcfg := hcfg) ..)]
+    by_cases hEq : (obligation, link) = (obl, lnk)
+    · rw [(Prod.mk.inj hEq).1]
+      refine ⟨_, _, _, .inl rfl, ?_, fun _ => id, hagree, fun x h => hscoped.1 x (hfv h), hwf⟩
+      simp +zetaDelta only [targetEvent, ↓reduceIte]
+      exact runInterp.go_traceRev_suffix _ _ _ _ {st with traceRev := _ :: st.traceRev}
+    · obtain ⟨σRun, pre, ev, hev, hsuf, hfeas, hrest⟩ :=
+        ih _ _ _ {st with traceRev := _ :: st.traceRev} F _ hext hmem (by simp [hnotin, hEq])
+          hevents horacle hagree hwf hscoped.2 rfl hbranch
+          hassert hpc hdom (by omega) hcfg
+      exact ⟨σRun, pre, ev, hev, hsuf,
+        fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨fun _ => nofun, hF⟩), hrest⟩
+  case case8 =>
+    rename_i obl lnk ih
+    rw [run_stmts_passive_head (hstep := step_check_run (hcfg := hcfg) ..)]
+    by_cases hEq : (obligation, link) = (obl, lnk)
+    · rw [(Prod.mk.inj hEq).1]
+      refine ⟨_, _, _, .inr ⟨?_, rfl⟩,
+        runInterp.go_traceRev_suffix _ _ _ _ {st with traceRev := _ :: st.traceRev},
+        fun _ => id, hagree, fun x h => hscoped.1 x (hfv h), hwf⟩
+      simp +zetaDelta only [convertMetaDataPropertyType_ne_cover, ne_eq, not_false_eq_true]
+    · obtain ⟨σRun, pre, ev, hev, hsuf, hfeas, hrest⟩ :=
+        ih _ _ _ {st with traceRev := _ :: st.traceRev} F _ hext hmem (by simp [hnotin, hEq])
+          hevents horacle hagree hwf hscoped.2 rfl hbranch
+          (by simp [hassert, Block.onlyAssertLast]) hpc hdom (by omega) hcfg
+      exact ⟨σRun, pre, ev, hev, hsuf,
         fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨fun _ => nofun, hF⟩), hrest⟩
   case case4 pc events rest acc label e md ih =>
     rw [run_stmts_passive_head (hstep := step_assume_run (hcfg := hcfg) ..)]
-    obtain ⟨σRun, pre, hsuf, hfeas, hrest⟩ :=
+    obtain ⟨σRun, pre, ev, hev, hsuf, hfeas, hrest⟩ :=
       ih _ _ _ {st with traceRev := _ :: st.traceRev} F _ hext hmem hnotin hevents horacle hagree
         hwf hscoped.2 rfl hbranch hassert (prepend_scopes_length_le_one _ _ hpc)
         (fun x hx => (hdom x hx).imp_right fun h => (hprepend _ _ _).2 (.inr h)) (by omega) hcfg
-    refine ⟨σRun, pre, hsuf, fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨?_, hF⟩), hrest⟩
+    refine ⟨σRun, pre, ev, hev, hsuf, fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨?_, hF⟩),
+      hrest⟩
     rintro _ ⟨⟩
     obtain ⟨v, hv, htt⟩ := hA label e md (extractGoLinked_pc_entries_subset _ _ _ _ _ _ _ _ _ hext
       hmem hnotin _ (by rw [consume_flatten_prepend_single _ _ hpc]; simp))
@@ -405,9 +445,10 @@ private theorem drive_walk
     `valuationToEnv` reconstructs from it, under the extraction provenance, the program shape,
     model-adequacy and scoping premises, and the threaded declarative store `threaded` of the
     level-`(b)` check, the replay at run/halt fuel `f + fb` has a trace suffix
-    `targetEvent … :: pre` in which `pre` is `PathFeasible (f + fb)` whenever the level-`(b)`
-    check's assumptions hold (`assumptionsHold' … = .isTrue`), at a well-formed run store
-    `σRun` agreeing with `threaded` on the goal's free vars. -/
+    `ev :: pre`, for a target event `ev` (`IsTargetEvent`), in which `pre` is
+    `PathFeasible (f + fb)` whenever the level-`(b)` check's assumptions hold
+    (`assumptionsHold' … = .isTrue`), at a well-formed run store `σRun` agreeing with `threaded`
+    on the goal's free vars. -/
 private theorem driveRecordsResolved_holds_strong
     (factory : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression)
@@ -431,8 +472,9 @@ private theorem driveRecordsResolved_holds_strong
         (Imperative.extendWithVarDecls' (P := Expression)
             (.runtime (evalBounded fb)) factory · ·)
             store = some threaded →
-      ∃ (σRun : RStore Expression) (pre : List (IEvent Expression)),
-        (targetEvent obligation factory σRun obligation.metadata :: pre)
+      ∃ (σRun : RStore Expression) (pre : List (IEvent Expression)) (ev : IEvent Expression),
+        IsTargetEvent obligation factory σRun obligation.metadata ev
+        ∧ (ev :: pre)
           <:+ (runReplayRun
                 (runCoreInterp (m := ReplayM Expression) (fun _ => none) (f + fb)
                   (.stmts link.entryStatements env))
@@ -453,7 +495,7 @@ private theorem driveRecordsResolved_holds_strong
     obtain ⟨extras, hextras⟩ := extractLinked_assumes_are_path_folded _ _ _ _ hok hmem
     exact hextras ▸ foldl_addEntry_length_le_one extras pc0.consume
       (by simpa [RevPathConditions.consume] using hroot.1)
-  obtain ⟨σRun, pre, hsuf, hfeas, hagreeRun, hdefRun, hwfRun⟩ :=
+  obtain ⟨σRun, pre, ev, hev, hsuf, hfeas, hagreeRun, hdefRun, hwfRun⟩ :=
     drive_walk _ _ _ _ _ _
       (by rcases hassm : obligation.assumptions with _ | ⟨_, _ | _⟩ <;> simp_all!)
       hWF hnodup hdisj hmb (f + fb) (Nat.le_add_left fb f) _ [] _ #[] _ env
@@ -463,7 +505,7 @@ private theorem driveRecordsResolved_holds_strong
       hwfEnv hscoped hfac hshapeBr hshapeAs hroot.1
       (fun x hx => .inl (valuationToEnv_inputs_only _ _ _ _ _ _ _ henv x hx)) (by omega)
       rfl
-  refine ⟨σRun, pre, by rwa [runCoreInterp_eq],
+  refine ⟨σRun, pre, ev, hev, by rwa [runCoreInterp_eq],
     fun hassm => hfeas (assumesHold_of_assumptionsHold _ _ _ _ hassm) (pathFeasible_nil _), hwfRun,
     storeAgreesThreaded_pointwise _ _ _ hagreeRun (fun x hx => ?_) hdefRun⟩
   simp only [HasFvars.getFvars, Core.getVars_core_eq, List.mem_map, Prod.exists,
@@ -511,9 +553,9 @@ def EventsAreThePathResolved
 
 /-- **The drive's target event is a failing target occurrence.**  At a run store `σRun`
     agreeing with the level-`(b)` check's threaded declarative store on the goal's free
-    variables, the target event `targetEvent obligation factory σRun obligation.metadata` fires
-    `assertFailureHalt` at any fuel `f ≥ fb`: its goal evaluates `ff` (assert kind) or `tt`
-    (cover kind). -/
+    variables, every target event `ev` (`IsTargetEvent obligation factory σRun
+    obligation.metadata`) fires `assertFailureHalt` at any fuel `f ≥ fb`: its goal evaluates
+    `ff` (assert and check kinds) or `tt` (cover kind). -/
 private theorem assertFailureHalt_targetEvent
     (factory : @Lambda.Factory CoreLParams)
     (hWF : Lambda.FactoryWF factory)
@@ -528,9 +570,15 @@ private theorem assertFailureHalt_targetEvent
             (.runtime (evalBounded fb)) factory · ·)
             store = some threaded)
     (hwfRun : RWellFormedStore σRun factory)
-    (hagree : ∀ x ∈ HasFvars.getFvars obligation.obligation, σRun x = threaded x) :
-    assertFailureHalt { label := obligation.label, md := obligation.metadata } f
-      (targetEvent obligation factory σRun obligation.metadata) = true := by
+    (hagree : ∀ x ∈ HasFvars.getFvars obligation.obligation, σRun x = threaded x)
+    (ev : IEvent Expression) (hev : IsTargetEvent obligation factory σRun obligation.metadata ev) :
+    assertFailureHalt { label := obligation.label, md := obligation.metadata } f ev = true := by
+  rcases hev with rfl | ⟨hcov, rfl⟩
+  rotate_left
+  · simp only [hcov, ↓reduceIte] at hcexb
+    obtain ⟨v, hv, hm⟩ :=
+      bounded_cex_goal_false_on_agreeing_store _ hWF _ _ _ _ hle hcexb _ _ hthread hwfRun hagree
+    simp +decide [assertFailureHalt, Calls.assertFailureHalt, InterpLang.boundedEval, hv, hm]
   by_cases hcov : obligation.property = .cover <;>
     simp only [hcov, targetEvent, ↓reduceIte] at hcexb ⊢
   · obtain ⟨v, hv, hm⟩ :=
@@ -555,10 +603,10 @@ theorem eventsAreThePathResolved_holds
     | obtain ⟨threaded, hthread, -⟩ := genuine_decompose_gen_cover _ _ _ _ hsplit
     | obtain ⟨threaded, hthread, -⟩ := genuine_decompose_gen _ _ _ _ hsplit
   all_goals
-    obtain ⟨σRun, _, hsuf, -, hwfRun, hagree⟩ := driveRecordsResolved_holds_strong
+    obtain ⟨σRun, _, ev, hev, hsuf, -, hwfRun, hagree⟩ := driveRecordsResolved_holds_strong
       _ _ _ _ _ _ _ _ _ _ _ hroot hok hmem henv hprog hmb hscoped hWF hthread
     exact ⟨_, mem_of_mem_suffix (.head _) hsuf, assertFailureHalt_targetEvent _ hWF _ _ _ _
-      (Nat.le_add_left _ _) hcexb _ _ hthread hwfRun hagree⟩
+      (Nat.le_add_left _ _) hcexb _ _ hthread hwfRun hagree ev hev⟩
 
 /-- **Path feasibility of the production run.**  Under the hypotheses of
     `EventsAreThePathResolved`, the fuel-matched **production** replay (`interruptOn :=
@@ -601,11 +649,11 @@ private theorem eventsAreThePathResolved_feasible
     | obtain ⟨threaded, hthread, -, hassm⟩ := genuine_decompose_gen_cover _ _ _ _ hsplit
     | obtain ⟨threaded, hthread, -, hassm⟩ := genuine_decompose_gen _ _ _ _ hsplit
   all_goals
-    obtain ⟨σRun, pre, hsuf, hfeas, hwfRun, hagree⟩ := driveRecordsResolved_holds_strong
+    obtain ⟨σRun, pre, ev, hev, hsuf, hfeas, hwfRun, hagree⟩ := driveRecordsResolved_holds_strong
       _ _ _ _ _ _ _ _ _ _ _ hpc0 hok hmem henv hprog hmb hws hWF hthread
     exact pathFeasible_enforce_of_spec_suffix _ _ _ _ _ _ _ pre
       (assertFailureHalt_targetEvent _ hWF _ _ _ _ (Nat.le_add_left _ _) hcexb _ _
-        hthread hwfRun hagree) (hfeas hassm) hsuf
+        hthread hwfRun hagree ev hev) (hfeas hassm) hsuf
 
 /-- **The `(b)→(a)` CexValuation producer is valid on one counterexample.**  For a
     `CexValuation` satisfying `CexValuationValid`, the outcome of

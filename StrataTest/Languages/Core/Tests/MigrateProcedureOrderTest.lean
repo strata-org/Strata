@@ -139,7 +139,7 @@ def defect2AxiomPgm : StrataDDM.Program :=
 #strata
 program Core;
 const c : int;
-procedure p(out y : int) { call q(out y); assert [pY]: y == 1; };
+procedure p(out y : int) { call q(out y); check [pY]: y == 1; };
 axiom [B]: c == 1;
 procedure q(out r : int) spec { ensures [qR]: r == 1; } {
   r := c;
@@ -161,7 +161,7 @@ spec {
 procedure p (out y : int)
 {
   call q(out y);
-  assert [pY]: y == 1;
+  check [pY]: y == 1;
 };
 
 qR ✅ pass
@@ -231,7 +231,7 @@ def directPgm : StrataDDM.Program :=
 #strata
 program Core;
 const c : int;
-procedure p(out y : int) { call q(out y); assert [direct]: c == 1; };
+procedure p(out y : int) { call q(out y); check [direct]: c == 1; };
 axiom [B]: c == 1;
 procedure q(out r : int) { r := 0; };
 #end
@@ -250,7 +250,7 @@ procedure q (out r : int)
 procedure p (out y : int)
 {
   call q(out y);
-  assert [direct]: c == 1;
+  check [direct]: c == 1;
 };
 
 direct ✅ pass
@@ -265,7 +265,7 @@ def directUnmovedPgm : StrataDDM.Program :=
 program Core;
 const c : int;
 procedure q(out r : int) { r := 0; };
-procedure p(out y : int) { call q(out y); assert [direct]: c == 1; };
+procedure p(out y : int) { call q(out y); check [direct]: c == 1; };
 axiom [B]: c == 1;
 #end
 
@@ -282,9 +282,9 @@ def betweenPgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure p() { call r(); };
-procedure q() { assert [qa]: true; };
+procedure q() { check [qa]: true; };
 function k() : int { 0 }
-procedure r() { assert [ra]: true; };
+procedure r() { check [ra]: true; };
 procedure s() { call q(); };
 #end
 
@@ -298,7 +298,7 @@ function k () : int {
 }
 procedure r ()
 {
-  assert [ra]: true;
+  check [ra]: true;
 };
 procedure p ()
 {
@@ -306,7 +306,7 @@ procedure p ()
 };
 procedure q ()
 {
-  assert [qa]: true;
+  check [qa]: true;
 };
 procedure s ()
 {
@@ -412,23 +412,23 @@ def verifyQuiet (src : String) (heapApi : Bool) : IO Unit := do
 -- Under `.quiet` the warning is still written, with the moved procedure's source position, and
 -- it is a diagnostic of the pipeline context.
 /--
-info: warning: migrate(1, (0-48)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(1, (0-47)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 pf ✅ pass
 diagnostic: warning Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 -/
 #guard_msgs in
 #eval verifyQuiet (heapApi := false)
-  "procedure p() { call q(); assert [pf]: false; };\naxiom [bad]: false;\nprocedure q() {};\n"
+  "procedure p() { call q(); check [pf]: false; };\naxiom [bad]: false;\nprocedure q() {};\n"
 
 -- The same for a heap source, which is migrated before its elaboration.
 /--
-info: warning: migrate(1, (0-81)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(1, (0-80)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 pf ✅ pass
 diagnostic: warning Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 -/
 #guard_msgs in
 #eval verifyQuiet (heapApi := true)
-  "procedure p(inout h : Heap, r : Ref) { call q(inout h, r); assert [pf]: false; };\n\
+  "procedure p(inout h : Heap, r : Ref) { call q(inout h, r); check [pf]: false; };\n\
     axiom [bad]: false;\nprocedure q(inout h : Heap, r : Ref) {};\nconst counter : Field int;\n"
 
 end Strata.MigrateProcedureOrderTest

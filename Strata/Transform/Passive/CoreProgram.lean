@@ -50,9 +50,9 @@ public section
   (idents ++ globals).filter freshForm
 
 /-- The obligation unit of a lemma: an obligation procedure named after the lemma whose body
-    asserts (or, for a cover, covers) the obligation `ob` that symbolic evaluation states for
-    the lemma (`Program.eval`: the lemma's expression over fresh free variables, labelled with
-    the lemma's name). -/
+    checks (with a check-only assertion, `check`; for a cover, covers) the obligation `ob` that
+    symbolic evaluation states for the lemma (`Program.eval`: the lemma's expression over fresh
+    free variables, labelled with the lemma's name). -/
 @[expose] def lemmaUnit (name : String) (ob : Imperative.ProofObligation Expression) : Decl :=
   Decl.obligationProc ⟨name, ()⟩ [Imperative.Stmt.cmd (CmdExt.cmd ob.toCheckCmd)]
 

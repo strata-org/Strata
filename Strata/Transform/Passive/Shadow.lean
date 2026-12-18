@@ -74,6 +74,7 @@ mutual
   | .cmd (.cmd (.set _ _ _)), σ, K => K (.normal σ)
   | .cmd (.cmd (.assume _ _ _)), σ, K => K (.normal σ)
   | .cmd (.cmd (.assert _ _ _)), σ, K => K (.normal σ)
+  | .cmd (.cmd (.check _ _ _)), σ, K => K (.normal σ)
   | .cmd (.cmd (.cover _ _ _)), σ, K => K (.normal σ)
   | .ite (.det _) tss ess _, σ, K =>
     (if isLocal tss then K ((Outcome.normal σ).proj σ) else ShL F tss σ (fun o => K (o.proj σ))) ∧
@@ -292,8 +293,7 @@ theorem claimK_split {k : Bool} {v : P.Expr} (hb : b ≠ []) (h : ClaimK k t v (
     Trace.AssumptionsHold P evalInterp () a ∧ ClaimK k t v b := by
   obtain ⟨evs, e, he, hA, hf⟩ := h
   obtain ⟨b, e', rfl⟩ := (List.eq_nil_or_concat b).resolve_left hb
-  obtain ⟨rfl, ⟨⟩⟩ := List.append_inj'
-    (by simpa using he : a ++ b ++ [e'] = evs ++ [if k then .cover e else .assert e]) rfl
+  obtain ⟨rfl, ⟨⟩⟩ := List.append_inj' (by simpa using he : a ++ b ++ [e'] = evs ++ [e]) rfl
   exact ⟨fun c hc => hA c (by simp [hc]), b, e, by simp, fun c hc => hA c (by simp [hc]), hf⟩
 
 /-! ## Inversions

@@ -68,7 +68,7 @@ rec function len (@[cases] xs : IntList) : int
 { if IntList..isNil(xs) then 0 else int.add(1, len(IntList..tl(xs))) };
 procedure P(x : int, xs : IntList) {
   @[fullCheck] cover [c]: int.gt(len(Cons(x, xs)), 6);
-  assert [a]: int.gt(x, 0);
+  check [a]: int.gt(x, 0);
 };
 #end
 
@@ -189,7 +189,7 @@ program Core;
 procedure P() {
   var x : int := 1;
   cover [c]: x == 1;
-  assert [a]: x == 2;
+  check [a]: x == 2;
 };
 #end
 
@@ -239,8 +239,8 @@ function six () : int { 6 }
 distinct [bad]: [s3(), six()];
 procedure P(x : int) {
   cover [k]: true;
-  assert [a]: int.gt(x, 0);
-  assert [b]: int.ge(x, x);
+  check [a]: int.gt(x, 0);
+  check [b]: int.ge(x, x);
 };
 #end
 
@@ -441,7 +441,7 @@ program Core;
 procedure P(x : int) {
   @[contractGuardOff] assume [h]: int.gt(x, 0);
   @[provenance = "$__contractGuardOff:0-0"] x := int.add(x, 1);
-  @[contractGuardOff] assert [a]: int.gt(x, 1);
+  @[contractGuardOff] check [a]: int.gt(x, 1);
 };
 #end
 

@@ -36,7 +36,7 @@ open Core.CexTestUtils
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def intTy : Lambda.LTy := .forAll [] .int
 private def assertFalse (label : String) : Statement :=
-  .cmd (.cmd (.assert label Core.false md))
+  .cmd (.cmd (.check label Core.false md))
 private def coverTrue (label : String) : Statement :=
   .cmd (.cmd (.cover label Core.true md))
 
@@ -201,6 +201,7 @@ private def noFuelCexValuation : Core.CexValuation := { valuation := fun _ => no
 -- is attributed to the target (not the earlier assertion).
 private def focusedLabel : IConfig Expression Command → Option String
   | .stmt (.cmd (.cmd (.assert label _ _))) _ => some label
+  | .stmt (.cmd (.cmd (.check label _ _))) _ => some label
   | .seq inner _ | .block _ _ inner => focusedLabel inner
   | _ => none
 private def twoAssertStatements : Statements :=
@@ -223,7 +224,7 @@ private def targetUnit : PassiveUnit := { inputs := [], statements := twoAssertS
   | .error _ => false
 
 private def passingTargetStatements : Statements :=
-  [.cmd (.cmd (.assert "pass" Core.true md)), assertFalse "later"]
+  [.cmd (.cmd (.check "pass" Core.true md)), assertFalse "later"]
 private def passingTargetLink : ExtractBackLink := {
   procName := ""
   entryStatements := passingTargetStatements

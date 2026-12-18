@@ -49,11 +49,11 @@ procedure multiInstantiation()
   opaque
 {
   var a: int := idp(5);
-  assert a == 5;
+  check a == 5;
   var b: bool := idp(true);
-  assert b == true;
+  check b == true;
   var s: string := idp("hi");
-  assert s == "hi"
+  check s == "hi"
 };
 #end
 
@@ -71,8 +71,8 @@ procedure falseOnPolyResult()
   opaque
 {
   var a: int := idp(5);
-  assert a == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -92,11 +92,11 @@ procedure computedPolySlot()
   opaque
 {
   var i: int := pick(true, 7, 9);
-  assert i == 7;
+  check i == 7;
   var j: int := pick(false, 7, 9);
-  assert j == 9;
+  check j == 9;
   var t: bool := pick(true, false, true);
-  assert t == false
+  check t == false
 };
 #end
 
@@ -117,9 +117,9 @@ procedure nestedPoly()
   opaque
 {
   var a: int := wrap(3);
-  assert a == 3;
+  check a == 3;
   var b: bool := wrap(false);
-  assert b == false
+  check b == false
 };
 #end
 
@@ -139,9 +139,9 @@ procedure twoTypeParams()
   opaque
 {
   var a: int := firstOf(1, true);
-  assert a == 1;
+  check a == 1;
   var b: bool := firstOf(false, 9);
-  assert b == false
+  check b == false
 };
 #end
 
@@ -160,8 +160,8 @@ procedure twoTypeParamsWrong()
   opaque
 {
   var a: int := firstOf(1, true);
-  assert a == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -203,11 +203,11 @@ procedure nestedPolyInGenericCaller()
   opaque
 {
   var a: int := wrap(5);
-  assert a == 5;
+  check a == 5;
   var b: bool := wrap(true);
-  assert b;
-  assert a == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check b;
+  check a == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -243,9 +243,9 @@ procedure mixedBindingsInGenericCaller()
   opaque
 {
   var a: int := w(1);
-  assert a == 1;
-  assert a == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 1;
+  check a == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -312,14 +312,14 @@ procedure datatypeArgumentsAtTwoTypes()
   var l: bool := keep(f(Option..value!(p)));
   var m: int := f(Option..value!(f(o)));
   var n: bool := f(Option..value!(f(p)));
-  assert c == 5;
-  assert d;
-  assert k == 5;
-  assert l;
-  assert m == 5;
-  assert n;
-  assert c == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check c == 5;
+  check d;
+  check k == 5;
+  check l;
+  check m == 5;
+  check n;
+  check c == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -391,7 +391,7 @@ procedure referenceTypeArg()
   var c: Cir := new Cir;
   c#r := 7;
   var d: Cir := idc(c);
-  assert d#r == 7
+  check d#r == 7
 };
 #end
 
@@ -413,8 +413,8 @@ procedure referenceTypeArgFalse()
   var c: Cir := new Cir;
   c#r := 7;
   var d: Cir := idc(c);
-  assert d#r == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check d#r == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -439,7 +439,7 @@ procedure crossSlotCoupling()
 {
   var gi: int := idp(7);
   var gb: bool := idp(true);
-  assert gi == 7 && gb == true
+  check gi == 7 && gb == true
 };
 #end
 
@@ -455,8 +455,8 @@ procedure crossSlotWrongInt()
 {
   var gi: int := idp(7);
   var gb: bool := idp(true);
-  assert gi == 8 && gb == true
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check gi == 8 && gb == true
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -472,8 +472,8 @@ procedure crossSlotWrongBool()
 {
   var gi: int := idp(7);
   var gb: bool := idp(true);
-  assert gi == 7 && gb == false
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check gi == 7 && gb == false
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -493,17 +493,17 @@ procedure realBug()
   entry
   opaque
 {
-  assert 1 == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check 1 == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure poison()
   opaque
 {
   var a: int := idp(5);
-  assert a == 5;
+  check a == 5;
   var b: bool := idp(true);
-  assert b == true
+  check b == true
 };
 #end
 
@@ -522,10 +522,10 @@ procedure falseAmongManyInstantiations()
   var a: int := idp(5);
   var b: bool := idp(true);
   var c: int := idp(9);
-  assert a == 5;
-  assert b == true;
-  assert c == 99
-//^^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 5;
+  check b == true;
+  check c == 99
+//^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -552,7 +552,7 @@ procedure freshenedPreconditionGates()
 {
   var g: int := pos(-3, 9);
 //              ^^^^^^^^^^ error: precondition does not hold
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -573,7 +573,7 @@ the annotation would have nothing to fire on. -/
 #strata
 program Laurel;
 procedure idp<T>(x: T) returns (r: T) opaque ensures r == x { r := x };
-procedure uncalledTrueContract() entry opaque { assert 1 == 1 };
+procedure uncalledTrueContract() entry opaque { check 1 == 1 };
 #end
 
 -- Verification-only: the annotated `postcondition does not hold` is `bad`'s own body VC, and
@@ -587,7 +587,7 @@ procedure bad<T>(x: T, z: T) returns (r: T)
   ensures r == z
 //        ^^^^^^ error: postcondition does not hold
 { r := x };
-procedure uncalledFalseContract() opaque { assert 1 == 1 };
+procedure uncalledFalseContract() opaque { check 1 == 1 };
 #end
 
 -- Calls inside a GENERIC caller at instantiations in the caller's own `U`, with no annotation to
@@ -607,16 +607,16 @@ procedure pick<T>(a: T, o: Option<T>) returns (r: Option<T>) opaque ensures r ==
 procedure w<U>(x: U, p: Pair<U, int>, q: Pair<U, bool>) opaque {
   var m := pick(p, Nothing());
   var n := pick(q, Nothing());
-  assert m == Nothing() && n == Nothing();
+  check m == Nothing() && n == Nothing();
   pick(idp(p), Nothing());
   pick(idp(q), Nothing());
   bump(p);
   bump(q);
   var k := f(f(MkPair(x, 5)));
   var l := f(f(MkPair(x, true)));
-  assert Pair..snd(k) == 5 && Pair..snd(l);
-  assert Pair..snd(k) == 6
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check Pair..snd(k) == 5 && Pair..snd(l);
+  check Pair..snd(k) == 6
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsAtTheCallersTypeVariable()
@@ -639,9 +639,9 @@ procedure w<U, V>(u: U, v: V) opaque {
   var m := mapSet(mapEmpty(), 3, f(u));
   var t := Node(Leaf(), u);
   var s := Node(Leaf(), v);
-  assert mapGet(m, 3) == u && Tree..v!(t) == u && Tree..v!(s) == v;
-  assert Tree..v!(t) != u
-//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check mapGet(m, 3) == u && Tree..v!(t) == u && Tree..v!(s) == v;
+  check Tree..v!(t) != u
+//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure calleeTypeVariableInASlot()

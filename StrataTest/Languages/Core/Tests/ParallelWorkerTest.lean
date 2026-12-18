@@ -35,14 +35,14 @@ private def sameLabelProgram : Program :=
 #strata
 program Core;
 function f (x : int) : int;
-procedure P0() { assume [h]: f(0) == 0; assert [same]: 0 == f(0); };
-procedure P1() { assume [h]: f(1) == 1; assert [same]: f(1) == 0; };
-procedure P2() { assume [h]: f(2) == 2; assert [same]: 2 == f(2); };
-procedure P3() { assume [h]: f(3) == 3; assert [same]: f(3) == 0; };
-procedure P4() { assume [h]: f(4) == 4; assert [same]: 4 == f(4); };
-procedure P5() { assume [h]: f(5) == 5; assert [same]: f(5) == 0; };
-procedure P6() { assume [h]: f(6) == 6; assert [same]: 6 == f(6); };
-procedure P7() { assume [h]: f(7) == 7; assert [same]: f(7) == 0; };
+procedure P0() { assume [h]: f(0) == 0; check [same]: 0 == f(0); };
+procedure P1() { assume [h]: f(1) == 1; check [same]: f(1) == 0; };
+procedure P2() { assume [h]: f(2) == 2; check [same]: 2 == f(2); };
+procedure P3() { assume [h]: f(3) == 3; check [same]: f(3) == 0; };
+procedure P4() { assume [h]: f(4) == 4; check [same]: 4 == f(4); };
+procedure P5() { assume [h]: f(5) == 5; check [same]: f(5) == 0; };
+procedure P6() { assume [h]: f(6) == 6; check [same]: 6 == f(6); };
+procedure P7() { assume [h]: f(7) == 7; check [same]: f(7) == 0; };
 #end
 
 private def parallelOptions (dir : System.FilePath) : Core.VerifyOptions :=
@@ -114,10 +114,10 @@ private def sameLabelPasses : Program :=
 #strata
 program Core;
 function g (x : int) : int;
-procedure Q0() { assume [h]: g(0) == 0; assert [same]: g(0) == 0; };
-procedure Q1() { assume [h]: g(1) == 1; assert [same]: g(1) == 1; };
-procedure Q2() { assume [h]: g(2) == 2; assert [same]: g(2) == 2; };
-procedure Q3() { assume [h]: g(3) == 3; assert [same]: g(3) == 3; };
+procedure Q0() { assume [h]: g(0) == 0; check [same]: g(0) == 0; };
+procedure Q1() { assume [h]: g(1) == 1; check [same]: g(1) == 1; };
+procedure Q2() { assume [h]: g(2) == 2; check [same]: g(2) == 2; };
+procedure Q3() { assume [h]: g(3) == 3; check [same]: g(3) == 3; };
 #end
 
 /-- Four obligations labeled `same` that fail. -/
@@ -125,10 +125,10 @@ private def sameLabelFails : Program :=
 #strata
 program Core;
 function g (x : int) : int;
-procedure Q0() { assume [h]: g(0) == 0; assert [same]: g(0) == 1; };
-procedure Q1() { assume [h]: g(1) == 1; assert [same]: g(1) == 2; };
-procedure Q2() { assume [h]: g(2) == 2; assert [same]: g(2) == 3; };
-procedure Q3() { assume [h]: g(3) == 3; assert [same]: g(3) == 4; };
+procedure Q0() { assume [h]: g(0) == 0; check [same]: g(0) == 1; };
+procedure Q1() { assume [h]: g(1) == 1; check [same]: g(1) == 2; };
+procedure Q2() { assume [h]: g(2) == 2; check [same]: g(2) == 3; };
+procedure Q3() { assume [h]: g(3) == 3; check [same]: g(3) == 4; };
 #end
 
 /-- info: passing run: 32 of 32 passed; failing run: 32 of 32 failed; leftover hidden files: 0 -/

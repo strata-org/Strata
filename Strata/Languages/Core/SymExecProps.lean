@@ -708,6 +708,7 @@ private theorem extendsPcOneConsistent_emit (c : ExploreCfg) (name : String)
   cases ev with
   | assume arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hAss _ cnd _
   | assert arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hRec _ arg cnd
+  | check arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hRec _ arg cnd
   | cover arg => exact extendsPcOneConsistent_bind (hEval arg) fun cnd => hRec _ arg cnd
 
 /-- Running computations that only extend the path condition and have at most one consistent

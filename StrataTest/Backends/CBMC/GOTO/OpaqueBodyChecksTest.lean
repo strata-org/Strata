@@ -22,7 +22,7 @@ private def genericOpaquePgm : String :=
 
 procedure k<a> (x : a)
 opaque {
-  assert [kbody]: false;
+  check [kbody]: false;
 };
 procedure main ()
 {
@@ -60,7 +60,7 @@ function isEmp<a> (s : Sequence a) : bool {
 }
 procedure main ()
 {
-  assert [e]: isEmp(Sequence.empty<int>());
+  check [e]: isEmp(Sequence.empty<int>());
 };
 "
 
@@ -78,7 +78,7 @@ const c : int;
 
 procedure g ()
 opaque {
-  assert [gbody]: false;
+  check [gbody]: false;
 };
 procedure main ()
 spec {
@@ -189,7 +189,7 @@ private def plainDunderMainPgm : String :=
 procedure __main__ ()
 {
   var x : int := 1;
-  assert [xone]: x == 1;
+  check [xone]: x == 1;
 };
 "
 
@@ -223,7 +223,7 @@ procedure main ()
 {
   var x : int;
   call g(out x);
-  assert [mainassert]: x == 1;
+  check [mainassert]: x == 1;
 };
 "
 

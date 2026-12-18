@@ -126,14 +126,31 @@ def translateIdent (Identifier : Type) [Coe String Identifier] [Inhabited Identi
   pure name
 
 /-- Translate an optional `Core.label` argument, returning the user-supplied
-    label name if one was written, or `none` otherwise. -/
+    label name if one was written, or `none` otherwise. The label `[check]`, whose name is a
+    keyword, is `Core.labelCheckWord` and names `check`. -/
 def translateOptionLabel? (arg : Arg) : TransM (Option String) := do
   translateOption (fun maybe_arg => do
                     match maybe_arg with
                     | none => return none
+                    | some (.op lop) =>
+                      if lop.name == q`Core.labelCheckWord then return some "check"
+                      let args ← checkOpArg (.op lop) q`Core.label 1
+                      return some (← translateIdent String args[0]!)
                     | some lop => let args ← checkOpArg lop q`Core.label 1
                                   return some (← translateIdent String args[0]!))
                   arg
+
+/-- Translate a `Core.LabelName` argument (a block, goto or exit label) to the label's name.
+    The name `check`, a keyword, is `Core.labelNameCheck`. -/
+def translateLabelName (arg : Arg) : TransM String := do
+  let .op op := arg
+    | TransM.error s!"Expected a label name: {repr arg}"
+  match op.name with
+  | q`Core.labelNameCheck => return "check"
+  | q`Core.labelNameIdent =>
+    let args ← checkOpArg (.op op) q`Core.labelNameIdent 1
+    translateIdent String args[0]!
+  | _ => TransM.error s!"translateLabelName: unexpected op {repr op.name}"
 
 def translateOptionLabel (default : String) (arg : Arg) : TransM String := do
   return (← translateOptionLabel? arg).getD default
@@ -2083,6 +2100,10 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
   | q`Core.assert, #[annotsArg, la, ca] =>
     translateLabeledCheck p bindings op "assert" .assert_def annotsArg la ca .assert
       (promoteLabelToSummary := true)
+  | q`Core.checkStmt, #[annotsArg, la, ca] =>
+    -- A check-only assertion is labeled and summarized as an assertion is.
+    translateLabeledCheck p bindings op "assert" .assert_def annotsArg la ca .check
+      (promoteLabelToSummary := true)
   | q`Core.cover, #[annotsArg, la, ca] =>
     translateLabeledCheck p bindings op "cover" .cover_def annotsArg la ca .cover
   | q`Core.assume, #[annotsArg, la, ca] =>
@@ -2124,12 +2145,12 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
     let md ← getMetaDataWithAnn op annotsArg
     return ([.call f none callArgs md], bindings)
   | q`Core.block_statement, #[annotsArg, la, ba] =>
-    let l ← translateIdent String la
+    let l ← translateLabelName la
     let (ss, innerBindings) ← translateBlock p bindings ba
     let md ← getMetaDataWithAnn op annotsArg
     return ([.block l ss md], { bindings with gen := innerBindings.gen })
   | q`Core.exit_statement, #[annotsArg, la] =>
-    let l ← translateIdent String la
+    let l ← translateLabelName la
     let md ← getMetaDataWithAnn op annotsArg
     return ([.exit l md], bindings)
   | q`Core.funcDecl_statement, #[annotsArg, namea, typeArgsa, bindingsa, returna, precondsa, bodya, _inlinea] =>
@@ -2510,16 +2531,16 @@ partial def translateTransfer (p : Program) (bindings : TransBindings) (arg : Ar
   let md ← getOpMetaData op
   match op.name with
   | q`Core.transfer_goto =>
-    let label ← translateIdent String op.args[0]!
+    let label ← translateLabelName op.args[0]!
     return .condGoto (Lambda.LExpr.boolConst translateLoc Bool.true) label label md
   | q`Core.transfer_nondet_goto =>
-    let label1 ← translateIdent String op.args[0]!
-    let label2 ← translateIdent String op.args[1]!
+    let label1 ← translateLabelName op.args[0]!
+    let label2 ← translateLabelName op.args[1]!
     return .nondetGoto label1 label2 md
   | q`Core.transfer_cond_goto =>
     let cond ← translateExpr p bindings op.args[0]!
-    let lt ← translateIdent String op.args[1]!
-    let lf ← translateIdent String op.args[2]!
+    let lt ← translateLabelName op.args[1]!
+    let lf ← translateLabelName op.args[2]!
     return .condGoto cond lt lf md
   | q`Core.transfer_return =>
     return .finish md
@@ -2538,7 +2559,7 @@ partial def translateCFGBlock (p : Program) (bindings : TransBindings) (arg : Ar
   let .op op := arg
     | TransM.error s!"translateCFGBlock expected op {repr arg}"
   let blockMd ← translateOptMetadataAnn op.args[0]! (some (translateExpr p bindings))
-  let label ← translateIdent String op.args[1]!
+  let label ← translateLabelName op.args[1]!
   -- `cfg_cmds_nil` has no commands; `cfg_cmds` holds a non-empty sequence.
   let stmts : Array Arg ← match op.args[2]! with
     | .op cmdsOp =>
@@ -2585,7 +2606,7 @@ partial def translateCFGBody (p : Program) (bindings : TransBindings) (arg : Arg
   TransM (Imperative.CFG String (Imperative.BasicBlock String Core.Command Core.Expression) × TransBindings) := do
   let .op op := arg
     | TransM.error s!"translateCFGBody expected op {repr arg}"
-  let entry ← translateIdent String op.args[0]!
+  let entry ← translateLabelName op.args[0]!
   let (blocks, bindings) ← translateCFGBlocks p bindings op.args[1]!
   return ({ entry := entry, blocks := blocks }, bindings)
 

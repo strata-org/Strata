@@ -34,8 +34,8 @@ axiom [given]: a[0];
 procedure P () {
   assume [h1]: (m == a);
   assume [h2]: (Two..a(t) == 1);
-  assert [lookup]: a[0];
-  assert [g]: (Two..c(t) == true || Two..c(t) == false);
+  check [lookup]: a[0];
+  check [g]: (Two..c(t) == true || Two..c(t) == false);
 };
 #end
 
@@ -62,8 +62,8 @@ procedure P ()
 {
   assume [h1]: m == a;
   assume [h2]: Two..a(t) == 1;
-  assert [lookup]: a[0];
-  assert [g]: Two..c(t) == true || Two..c(t) == false;
+  check [lookup]: a[0];
+  check [g]: Two..c(t) == true || Two..c(t) == false;
 };
 -/
 #guard_msgs in

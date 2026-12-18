@@ -579,6 +579,7 @@ theorem StmtTot.exprsOKIn {F G : Lambda.Factory CoreLParams}
     ∀ {s s' : Statement}, StmtTot s s' → ∀ {Γ : VarTyping Expression},
       Simplify.Stmt.exprsOKIn F Γ s → Simplify.Stmt.exprsOKIn G Γ s'
   | _, _, .cmd (.assert _), _, h => exprOK_tot hop h
+  | _, _, .cmd (.check _), _, h => exprOK_tot hop h
   | _, _, .cmd (.assume _), _, h => exprOK_tot hop h
   | _, _, .cmd (.cover _), _, h => exprOK_tot hop h
   | _, _, .cmd (.initDet _), _, h => exprOK_tot hop h
@@ -868,6 +869,7 @@ private theorem cmdExtWellTyped_tot {P : Program} {C : LContext CoreLParams}
     TypeSpec.CmdExtWellTyped (twinCtx C) P ts c' ts' := by
   cases ht <;> cases h <;> rename_i hc <;> cases hc <;> refine .cmd _ _ _ ?_
   · exact .assert _ _ _ _ _ (exprWellTyped_tot hC ‹_›) ‹_›
+  · exact .check _ _ _ _ _ (exprWellTyped_tot hC ‹_›) ‹_›
   · exact .assume _ _ _ _ _ (exprWellTyped_tot hC ‹_›) ‹_›
   · exact .cover _ _ _ _ _ (exprWellTyped_tot hC ‹_›) ‹_›
   · rename_i h1 h2 h3 h4 h5 h6

@@ -21,7 +21,7 @@ reference rule `Calls.EvalCmdExtE.call_sem`: `callEntryStore` is its `InitCallFr
 argument evaluation and `out` read its other `CallEntry` premises, the trailing
 `readVarList`/`bindPositional` pair its `CallExit`, and the callee's pre- and postconditions
 are **emitted** around the body run (never adjudicated), clause by clause: a non-`free` one as
-an assertion event, then every one as an assumption event (`rPreconditionEvents`,
+a check event, then every one as an assumption event (`rPreconditionEvents`,
 `rPostconditionEvents`).
 A call whose callee runs as its contract in the stepper's `CallMode` (an opaque callee under
 `CallMode.contract`, an abstract one under either mode) follows
@@ -143,7 +143,7 @@ omit [ProcedureTypeInstantiation P Hdr] in
 
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The runtime counterpart of `assertThenAssumeEvents`: each clause of `checks` at the runtime
-    snapshot `(rf, σ)`, a non-free one as a runtime assert event with metadata
+    snapshot `(rf, σ)`, a non-free one as a runtime check event with metadata
     `assertMd check.md`, then every one as a runtime assume event with metadata
     `assumeMd check.md`. -/
 @[expose] def rAssertThenAssumeEvents {RF : Type} (rf : RF) (σ : RStore P)
@@ -151,8 +151,8 @@ omit [ProcedureTypeInstantiation P Hdr] in
     List (REvent P RF) :=
   checks.toList.flatMap fun (label, check) =>
     (if check.attr = .Default then
-      [.assert { factory := rf, store := σ, label := label, expr := check.expr,
-                 metadata := assertMd check.md }]
+      [.check { factory := rf, store := σ, label := label, expr := check.expr,
+                metadata := assertMd check.md }]
     else []) ++
     [.assume { factory := rf, store := σ, label := label, expr := check.expr,
                metadata := assumeMd check.md }]
@@ -402,10 +402,10 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
 /-- The halting predicate: fire on the event matching the target obligation id
     (`label` and `md`) whose recorded condition evaluates, under the bounded
     evaluator, to the literal that witnesses the obligation, up to metadata
-    (`InterpLang.eqModuloMeta`): `ff` (a failing assertion) for an `.assert`, `tt` (a reached
-    cover) for a `.cover`. -/
+    (`InterpLang.eqModuloMeta`): `ff` (a failing assertion) for an `.assert` or a `.check`, `tt`
+    (a reached cover) for a `.cover`. -/
 @[expose] def assertFailureHalt (target : AssertId P) (fuel : Nat) : IEvent P → Bool
-  | .assert arg =>
+  | .assert arg | .check arg =>
       target.label == arg.label && decide (target.md = arg.metadata) &&
       (match InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr with
        | some v => InterpLang.eqModuloMeta v (HasBool.ff (P := P))
@@ -415,7 +415,7 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
       (match InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr with
        | some v => InterpLang.eqModuloMeta v (HasBool.tt (P := P))
        | none => false)
-  | _ => false
+  | .assume _ => false
 
 /-- Does `e` evaluate under the bounded evaluator at fuel `fuel`, with factory `factory` and
     store `store`, to the false literal, up to metadata (`InterpLang.eqModuloMeta`)? It is the
@@ -426,19 +426,19 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
   | some v => InterpLang.eqModuloMeta v (HasBool.ff (P := P))
   | none => false
 
-/-- Target-id match of an event (an `.assert`/`.cover` with the target's label and
+/-- Target-id match of an event (an `.assert`/`.check`/`.cover` with the target's label and
     metadata), with no evaluation of the condition. -/
 @[expose] def targetReached (target : AssertId P) : IEvent P → Bool
-  | .assert arg | .cover arg =>
+  | .assert arg | .check arg | .cover arg =>
       target.label == arg.label && decide (target.md = arg.metadata)
-  | _ => false
+  | .assume _ => false
 
 /-- Target-id match of a semantic event, with no evaluation of the condition: the semantic
     counterpart of `targetReached`. -/
 @[expose] def targetReachedE (target : AssertId P) : Event P → Bool
-  | .assert arg | .cover arg =>
+  | .assert arg | .check arg | .cover arg =>
       target.label == arg.label && decide (target.md = arg.metadata)
-  | _ => false
+  | .assume _ => false
 
 /-! ## Replay verdicts over the call-aware stepper -/
 
@@ -461,7 +461,8 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
         | some false => some (.assumptionFalseUnderReplay arg.label)
         | none => some .expressionWasNotBoolean
       | none => some .expressionDidNotEvaluate
-    | _ => if assertFailureHalt target fuel ev then some (.interrupted "target failure reached")
+    | .assert _ | .check _ | .cover _ =>
+      if assertFailureHalt target fuel ev then some (.interrupted "target failure reached")
       else none
 
 /-- Path-feasibility of a replay trace: every `.assume` event evaluates under the bounded
@@ -485,7 +486,7 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     | .assume arg =>
       assumeHolds? (InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr) ==
         some true
-    | _ => true
+    | .assert _ | .check _ | .cover _ => true
 
 variable [HasOldIdent P] [HasFvar P]
   {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]

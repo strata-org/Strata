@@ -1085,12 +1085,13 @@ def mdUnconstrained (md : MetaData Expression) : Bool :=
     | .var _ => false
 
 /-- Whether a check of the translated procedure `q` carries the flag `stringsToSmt.unconstrained`:
-    one of its contract's clauses, or an `assert` or `cover` of its body. -/
+    one of its contract's clauses, or an `assert`, `check` or `cover` of its body. -/
 def flagsUnconstrained (q : Procedure) : Bool :=
   (q.spec.preconditions ++ q.spec.postconditions).any (mdUnconstrained ·.2.md) ||
     match q.body with
     | .structured ss _ => !Imperative.Block.allCmds (fun (c : Command) => match c with
-        | .cmd (.assert _ _ md) | .cmd (.cover _ _ md) => !mdUnconstrained md
+        | .cmd (.assert _ _ md) | .cmd (.check _ _ md) | .cmd (.cover _ _ md) =>
+          !mdUnconstrained md
         | _ => true) ss
     | _ => true
 
@@ -1135,8 +1136,8 @@ def PathUnc.reach (u : Unc) (p : PathUnc) (e : Expr) : Bool :=
 
 /-- The path after the command `c`: an `assume` whose expression reaches such a value sets
     `seen`, and an `init` or an assignment taints its variable when its expression reaches one or
-    its type holds a non-SMT string other than a string type. An `assert` does not count:
-    obligation extraction does not assume the assertions it passes. -/
+    its type holds a non-SMT string other than a string type. An `assert` or a `check` does not
+    count: obligation extraction does not assume the assertions it passes. -/
 def PathUnc.step (u : Unc) (env : Env) (p : PathUnc) : Command → PathUnc
   | .cmd (.init n ty e _) =>
     let t := ty.toMonoTypeUnsafe
@@ -1152,7 +1153,7 @@ def PathUnc.step (u : Unc) (env : Env) (p : PathUnc) : Command → PathUnc
       { p with tainted := p.tainted.insert n.name }
     else p
   | .cmd (.assume _ e _) => if p.reach u e then { p with seen := true } else p
-  | .cmd (.assert ..) | .cmd (.cover ..) => p
+  | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.cover ..) => p
   | .call _ _ args _ =>
     if args.any (fun | .inArg e => p.reach u e | _ => false) then { p with seen := true } else p
 
@@ -1179,6 +1180,7 @@ def trCmdExact (P : String) (u : Unc) (path : PathUnc) (env : Env) (c : Command)
       | none => pure []
     return ([.cmd (.set n .nondet md)] ++ extra, env)
   | .cmd (.assert l e md) => return ([.cmd (.assert l (← trExpr P e) (flagMd (flagOf e) md))], env)
+  | .cmd (.check l e md) => return ([.cmd (.check l (← trExpr P e) (flagMd (flagOf e) md))], env)
   | .cmd (.assume l e md) => return ([.cmd (.assume l (← trExpr P e) md)], env)
   | .cmd (.cover l e md) => return ([.cmd (.cover l (← trExpr P e) (flagMd (flagOf e) md))], env)
   | .call p tys args md =>
@@ -1192,22 +1194,24 @@ def trCmdExact (P : String) (u : Unc) (path : PathUnc) (env : Env) (c : Command)
 /-- The expressions of a command. -/
 def cmdExprs : Command → List Expr
   | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) =>
+    [e]
   | .call _ _ args _ => CallArg.getInputExprs args
   | _ => []
 
 /-- A command, translated (`trCmdExact`), or kept as it is when one of its expressions or types
     has no translation or it applies a function kept as it is (`Unc.readsKept`): its strings of
-    other carriers stay, so the SMT encoder refuses each obligation holding it, an `assert` or a
-    `cover` kept, or one after an `assume` or a definition kept, and every other obligation of
-    the procedure gets its verdict. A check kept carries the flag that its counterexamples are
-    validated. -/
+    other carriers stay, so the SMT encoder refuses each obligation holding it, an `assert`, a
+    `check` or a `cover` kept, or one after an `assume` or a definition kept, and every other
+    obligation of the procedure gets its verdict. A check kept carries the flag that
+    its counterexamples are validated. -/
 def trCmd (P : String) (u : Unc) (path : PathUnc) (env : Env) (c : Command) :
     TrM (List Command × Env) := do
   let kept : List Command × Env :=
     match c with
     | .cmd (.init n ty _ _) => ([c], (n.name, ty.toMonoTypeUnsafe) :: env)
     | .cmd (.assert l e md) => ([.cmd (.assert l e (flagMd true md))], env)
+    | .cmd (.check l e md) => ([.cmd (.check l e (flagMd true md))], env)
     | .cmd (.cover l e md) => ([.cmd (.cover l e (flagMd true md))], env)
     | _ => ([c], env)
   if (cmdExprs c).any u.readsKept then return kept

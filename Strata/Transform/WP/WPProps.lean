@@ -278,7 +278,7 @@ private theorem resolveObls_arms {T : Std.HashMap P.Ident P.Ty} {Y : Std.HashMap
       cs.mapM (fun (isCover, l, e, md) => do
         let e ← resolveE T Y e
         pure (if isCover then (.cmd (.cmd (.cover l e md)) : PStmt P)
-          else .cmd (.cmd (.assert l e md)))) = .ok cs' →
+          else .cmd (.cmd (.check l e md)))) = .ok cs' →
       Block.hasCheck cs' = !cs.isEmpty ∧ Block.armsHaveChecks cs' = true
   | [], _, rfl => by simp [Block.hasCheck, Block.armsHaveChecks]
   | (b, l, e, md) :: cs, cs', h => by

@@ -285,7 +285,7 @@ info: ok: #[LOCATION 0]
 
 private def assertAssumeCmds : List (Imperative.Stmt LExprTP (Imperative.Cmd LExprTP)) :=
   [.cmd (.assume "pre" (.const { underlying := (), type := mty[bool] } (.boolConst true)) {}),
-   .cmd (.assert "post" (.const { underlying := (), type := mty[bool] } (.boolConst true)) {})]
+   .cmd (.check "post" (.const { underlying := (), type := mty[bool] } (.boolConst true)) {})]
 
 /--
 info: ok: #[LOCATION 0, ASSUME, ASSERT, GOTO 5 [((not(true : bool)) : bool)], GOTO 5, LOCATION 5]

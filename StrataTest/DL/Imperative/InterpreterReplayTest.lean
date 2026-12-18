@@ -77,6 +77,7 @@ private def emptyStore : RStore Mini := fun _ => none
 
 /-- Fire on any assert whose condition evaluates to the false literal. -/
 private def haltOnFalseAssert : REvent Mini Unit → Bool
+  | .check arg
   | .assert arg => Mini.eval arg.factory arg.store arg.expr == some (HasBool.ff (P := Mini))
   | _ => false
 
@@ -96,8 +97,8 @@ private def run (cfg : IConfig Mini (Cmd Mini)) (oracle : List Expr := []) (fuel
   runReplay (runInterp (baseStepCmd (m := ReplayM Mini)) fuel cfg) rcfg
     haltOnFalseAssert oracle
 
-private def failStmt : Stmt Mini (Cmd Mini) := .cmd (.assert "failure" (.bool false) #[])
-private def passStmt : Stmt Mini (Cmd Mini) := .cmd (.assert "pass" (.bool true) #[])
+private def failStmt : Stmt Mini (Cmd Mini) := .cmd (.check "failure" (.bool false) #[])
+private def passStmt : Stmt Mini (Cmd Mini) := .cmd (.check "pass" (.bool true) #[])
 private def branchStmt : Stmt Mini (Cmd Mini) := .ite .nondet [failStmt] [passStmt] #[]
 private def loopStmt : Stmt Mini (Cmd Mini) := .loop .nondet none [] [failStmt] #[]
 private def initThenFail (rhs : ExprOrNondet Mini) : IConfig Mini (Cmd Mini) :=
@@ -198,6 +199,7 @@ private def env : IEnv Tri := .ofStore (fun _ => none) ()
 
 /-- Fire on any assert of the `ff` literal. -/
 private def haltOnFalseAssert : REvent Tri Unit → Bool
+  | .check arg
   | .assert arg => arg.expr == .ff
   | _ => false
 
@@ -206,7 +208,7 @@ private def run (stmt : Stmt Tri (Cmd Tri)) (oracle : List Expr) :
   runReplay (runInterp (baseStepCmd (m := ReplayM Tri)) 100 (.stmt stmt env)) {}
     haltOnFalseAssert oracle
 
-private def failStmt : Stmt Tri (Cmd Tri) := .cmd (.assert "failure" .ff #[])
+private def failStmt : Stmt Tri (Cmd Tri) := .cmd (.check "failure" .ff #[])
 private def branchStmt : Stmt Tri (Cmd Tri) := .ite .nondet [failStmt] [failStmt] #[]
 private def loopStmt : Stmt Tri (Cmd Tri) := .loop .nondet none [] [failStmt] #[]
 

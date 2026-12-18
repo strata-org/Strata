@@ -27,9 +27,9 @@ procedure callerOfOpaqueFunction()
   opaque
 {
   var x: int := opaqueFunction(3);
-  assert x > 0;
+  check x > 0;
 // The caller only sees the postcondition (r > 0), not the body, so this fails.
-  assert x == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

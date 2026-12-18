@@ -88,11 +88,12 @@ mutual
 
 end
 
-/-- The command `c'` is `c`, or `c` with the expression `e` of its `assert` or `cover`
+/-- The command `c'` is `c`, or `c` with the expression `e` of its `assert`, `check` or `cover`
     replaced by an `e'` with `R e e'`. -/
 inductive CmdRel (R : P.Expr → P.Expr → Prop) : Cmd P → Cmd P → Prop where
   | same : CmdRel R c c
   | assert : R e e' → CmdRel R (.assert l e md) (.assert l e' md)
+  | check : R e e' → CmdRel R (.check l e md) (.check l e' md)
   | cover : R e e' → CmdRel R (.cover l e md) (.cover l e' md)
 
 /-- Two observations agree except for their expressions; the second has the value of the
@@ -102,11 +103,12 @@ inductive CmdRel (R : P.Expr → P.Expr → Prop) : Cmd P → Cmd P → Prop whe
     a.metadata = a'.metadata ∧ ∀ v, P.eval a.factory a.store a.expr = some v →
       P.eval a.factory a.store a'.expr = some v
 
-/-- Two events correspond: equal assumptions, or assertions (covers) that agree except for
-    expressions, the second keeping the value of the first. -/
+/-- Two events correspond: equal assumptions, or assertions (check-only assertions, covers)
+    that agree except for expressions, the second keeping the value of the first. -/
 @[expose] def EvRel : Event P → Event P → Prop
   | .assume a, .assume a' => a = a'
   | .assert a, .assert a' => ArgRel a a'
+  | .check a, .check a' => ArgRel a a'
   | .cover a, .cover a' => ArgRel a a'
   | _, _ => False
 
@@ -123,16 +125,19 @@ abbrev AssumeOk (evs : List (Event P)) : Prop := Trace.AssumptionsHold P evalInt
 @[expose] def UpToFailedAssume (R : Event P → Event P → Prop) (t₁ t₂ : List (Event P)) : Prop :=
   ∀ n, AssumeOk (t₁.take n) → List.Rel₂ R (t₁.take n) (t₂.take n)
 
-/-- Every occurrence of the assertion `aid` in the trace `t` that is reached with the
-    assumptions before it holding has a goal with a value. -/
+/-- Every occurrence of the assertion `aid` (an `assert` or a `check` event) in the trace `t`
+    that is reached with the assumptions before it holding has a goal with a value. -/
 @[expose] def AssertHasValues (aid : AssertId P) (t : List (Event P)) : Prop :=
-  ∀ pre a post, t = pre ++ .assert a :: post → a.label = aid.label → a.metadata = aid.md →
+  ∀ pre a post, (t = pre ++ .assert a :: post ∨ t = pre ++ .check a :: post) →
+    a.label = aid.label → a.metadata = aid.md →
     AssumeOk pre → ∃ v, P.eval a.factory a.store a.expr = some v
 
-/-- The trace `t` shows the assertion `aid` failing: an occurrence of it, reached with the
-    assumptions before it holding, has a goal that evaluates to `false`. -/
+/-- The trace `t` shows the assertion `aid` failing: an occurrence of it (an `assert` or a
+    `check` event), reached with the assumptions before it holding, has a goal that evaluates to
+    `false`. -/
 @[expose] def AssertFails (aid : AssertId P) (t : List (Event P)) : Prop :=
-  ∃ pre a post, t = pre ++ .assert a :: post ∧ a.label = aid.label ∧ a.metadata = aid.md ∧
+  ∃ pre a post, (t = pre ++ .assert a :: post ∨ t = pre ++ .check a :: post) ∧
+    a.label = aid.label ∧ a.metadata = aid.md ∧
     AssumeOk pre ∧ P.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory)
 
 /-- `UpToFailedAssume R t₁ t₂`, where every assertion of `t₁` reached with the assumptions

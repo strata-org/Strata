@@ -41,8 +41,8 @@ rec function f (w : int, v : int, @[cases] xs : IntList) : int
 };
 procedure P(x : int)
 {
-  assert [wrongP]: forall a : int, b : int, h : int :: f(a, b, Cons(h, Nil())) == int.add(h, a);
-  assert [rightP]: forall a : int, b : int, h : int :: f(a, b, Cons(h, Nil())) == int.add(h, b);
+  check [wrongP]: forall a : int, b : int, h : int :: f(a, b, Cons(h, Nil())) == int.add(h, a);
+  check [rightP]: forall a : int, b : int, h : int :: f(a, b, Cons(h, Nil())) == int.add(h, b);
 };
 #end
 
@@ -88,7 +88,7 @@ rec function f (w : int, @[cases] xs : IntList) : int
 };
 procedure P(x : int)
 {
-  assert [k]: forall w : int, h : int :: f(w, Cons(h, Nil())) == int.add(h, w);
+  check [k]: forall w : int, h : int :: f(w, Cons(h, Nil())) == int.add(h, w);
 };
 #end
 
@@ -130,7 +130,7 @@ rec function f (w : int, @[cases] xs : IntList) : int
 };
 procedure P(x : int)
 {
-  assert [k]: forall w : int, h : int :: f(w, Cons(h, Nil())) == int.add(int.add(h, w), 0);
+  check [k]: forall w : int, h : int :: f(w, Cons(h, Nil())) == int.add(int.add(h, w), 0);
 };
 #end
 

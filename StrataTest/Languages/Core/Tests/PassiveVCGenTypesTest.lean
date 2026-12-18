@@ -57,7 +57,7 @@ cfg entry {
     loopInvariant = (int.gt(i, 0) || int.gt(n, 0))]
   loop: { branch (int.lt(i, n)) goto body else goto done; }
   body: { m := m[i := i]; i := int.add(i, 1); goto loop; }
-  done: { assert [i_ge_1]: (int.ge(i, 1)); return; }
+  done: { check [i_ge_1]: (int.ge(i, 1)); return; }
 };
 
 procedure Lists(x : int, out l : List)

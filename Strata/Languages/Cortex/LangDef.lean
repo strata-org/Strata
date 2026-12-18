@@ -45,8 +45,8 @@ of a location that is not a variable, except in an expression of a base command 
 variable, whose reads name the heap implicitly. -/
 @[expose] def _root_.Cortex.IRCmd.usedVars (c : IRCmd) : List Core.Expression.Ident :=
   match c with
-  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.assume ..)
-  | .cmd (.cover ..) => c.exprs.flatMap LocExpr.fvs
+  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.check ..)
+  | .cmd (.assume ..) | .cmd (.cover ..) => c.exprs.flatMap LocExpr.fvs
   | _ => c.exprs.flatMap LocExpr.hfvs
 
 /-- The variables a body reads or updates. -/

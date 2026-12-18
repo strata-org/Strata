@@ -276,7 +276,7 @@ direction of each adjustment and what the gate leaves alone. -/
 /-- A counterexample at the failing statement `assert t : false`, with an empty store
     and an empty oracle. -/
 private def cexTrivial : Imperative.CexA Expression Command :=
-  { cfg := Imperative.IConfig.stmt (.cmd (.cmd (.assert "t" Core.false #[])))
+  { cfg := Imperative.IConfig.stmt (.cmd (.cmd (.check "t" Core.false #[])))
       (.ofStore (fun _ => none) Core.Factory)
     oracle := [] }
 

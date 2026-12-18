@@ -38,7 +38,7 @@ procedure P()
   var y : int;
   var l : IntList := Cons(y, Nil());
   y := 5;
-  assert [a]: IntList..hd(l) == 5;
+  check [a]: IntList..hd(l) == 5;
 };
 #end
 
@@ -71,7 +71,7 @@ procedure P(b : bool)
   }
   var z : int;
   assume [h]: z == 5;
-  assert [a]: !b ==> x == 5;
+  check [a]: !b ==> x == 5;
 };
 #end
 
@@ -96,7 +96,7 @@ procedure P(b : bool)
   }
   var z : int;
   assume [h]: z == 5;
-  assert [a]: !b ==> x == 5;
+  check [a]: !b ==> x == 5;
 };
 #end
 
@@ -120,7 +120,7 @@ procedure P(inout y : int)
   y := 7;
   var y@1 : int;
   assume [h]: y@1 == 5;
-  assert [a]: IntList..hd(l) == 5;
+  check [a]: IntList..hd(l) == 5;
 };
 #end
 
@@ -169,7 +169,7 @@ function |c@1|() : int;
 axiom [ax]: |c@1|() == 5;
 procedure P(c : int)
 {
-  assert [a]: c == 5;
+  check [a]: c == 5;
 };
 #end
 
@@ -191,7 +191,7 @@ axiom [ax]: c() == 5;
 procedure P()
 {
   var c : int;
-  assert [a]: c == 5;
+  check [a]: c == 5;
 };
 #end
 
@@ -220,7 +220,7 @@ procedure P(b : bool)
     assume [h2]: z;
     x := 1;
   }
-  assert [a]: int.lt(0, x);
+  check [a]: int.lt(0, x);
 };
 #end
 
@@ -280,7 +280,7 @@ procedure P(x0 : int)
   x := int.add(x, x);
   x := int.add(x, x);
   x := int.add(x, x);
-  assert [a]: x0 == x0;
+  check [a]: x0 == x0;
 };
 #end
 
@@ -304,7 +304,7 @@ spec {
 }
 {
   var y : int := old(x);
-  assert [a]: int.gt(y, 0);
+  check [a]: int.gt(y, 0);
 };
 #end
 
@@ -327,7 +327,7 @@ spec {
 }
 {
   if (int.gt(old(x), 0)) { x := 1; } else { x := 2; }
-  assert [a]: x == 1;
+  check [a]: x == 1;
 };
 #end
 
@@ -348,7 +348,7 @@ program Core;
 procedure P(inout x : int, b : bool)
 {
   if (b) { x := 1; } else { x := 2; }
-  assert [a]: b ==> x == 1;
+  check [a]: b ==> x == 1;
 };
 #end
 
@@ -374,7 +374,7 @@ spec {
   l: {
     if (b) { x := 1; exit l; } else { x := 2; }
   }
-  assert [a]: int.gt(old(x), 0);
+  check [a]: int.gt(old(x), 0);
 };
 #end
 
@@ -409,7 +409,7 @@ spec {
 {
   var |old x@0| : int;
   var l : IntList := Cons(|old x@0|, Nil());
-  assert [a]: IntList..hd(l) == 1;
+  check [a]: IntList..hd(l) == 1;
 };
 #end
 
@@ -434,7 +434,7 @@ program Core;
 procedure P(inout x : int)
 {
   var |old x| : int := 10;
-  assert [c]: old x == 11;
+  check [c]: old x == 11;
 };
 #end
 
@@ -534,7 +534,7 @@ private def localNamedLikeFunctionAst : Core.Program :=
               spec := { preconditions := [], postconditions := [] },
               body := .structured [
                 .cmd (.cmd (.init "c" (.forAll [] .int) .nondet .empty)),
-                .cmd (.cmd (.assert "a" (.eq Core.coreLoc (.read Core.coreLoc "c" (some .int))
+                .cmd (.cmd (.check "a" (.eq Core.coreLoc (.read Core.coreLoc "c" (some .int))
                                          (.intConst Core.coreLoc 5))
                   .empty))] false } .empty] }
 
@@ -559,7 +559,7 @@ datatype IntList {
 procedure P ()
 {
   assume [r]: x@1 == 1;
-  assert [a]: |old x@1| == 1;
+  check [a]: |old x@1| == 1;
 };
 -/
 #guard_msgs in
@@ -600,7 +600,7 @@ private def addChainProgram (n : Nat) : String :=
 \{
   assume [h]: {addChain "x" n} == {n};
   x := 1;
-  assert [a]: {addChain "x" n} == {n};
+  check [a]: {addChain "x" n} == {n};
 };"
 
 /-- `l` equals a list of length `n` ending in `x`: after `x := x + 1` the same list ends in a
@@ -611,7 +611,7 @@ procedure P(inout x : int, l : IntList)
 \{
   assume [h]: l == {consSpine "x" n};
   x := int.add(x, 1);
-  assert [a]: l == {consSpine "x" n};
+  check [a]: l == {consSpine "x" n};
 };"
 
 /-- `x == 0` nested `n` deep in a conjunction: the assumption makes the initial `x` 0, and
@@ -621,7 +621,7 @@ private def andChainProgram (n : Nat) : String :=
 \{
   assume [h]: {andChain n};
   x := 1;
-  assert [a]: {andChain n};
+  check [a]: {andChain n};
 };"
 
 /-- `y` is declared as `x + n` with `x` nested `n` deep, and nothing is assigned after:
@@ -630,7 +630,7 @@ private def deepCopyProgram (n : Nat) : String :=
   s!"procedure P(x : int)
 \{
   var y : int := {addChain "x" n};
-  assert [a]: y == {addChain "x" n};
+  check [a]: y == {addChain "x" n};
 };"
 
 /--

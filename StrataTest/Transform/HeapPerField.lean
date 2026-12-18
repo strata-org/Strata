@@ -57,9 +57,9 @@ spec { requires [live]: Heap.allocated(h,p); }
   var b : int := Heap.read(h, p, Data.other);
   var r : Ref;
   call initialize(out r, inout h);
-  assert [liveValue]: Heap.read(h, p, Data.value) == n;
-  assert [liveOther]: Heap.read(h, p, Data.other) == b;
-  assert [freshValue]: Heap.read(h, r, Data.value) == 7;
+  check [liveValue]: Heap.read(h, p, Data.value) == n;
+  check [liveOther]: Heap.read(h, p, Data.other) == b;
+  check [freshValue]: Heap.read(h, r, Data.value) == 7;
 };
 procedure branches(inout h : Heap, left : bool)
 {
@@ -67,7 +67,7 @@ procedure branches(inout h : Heap, left : bool)
   var q : Ref;
   if (left) { call Heap.new(inout h, T, out r); } else { call Heap.new(inout h, T, out r); }
   call Heap.new(inout h, T, out q);
-  assert [separate]: r != q;
+  check [separate]: r != q;
 };
 procedure declaredEffect(inout h : Heap) spec {
   ensures [broad]: Heap.onlyModifies(old h, h, Locs.unallocated(old h));
@@ -153,7 +153,7 @@ private def abstractCallee : String := "
   {
     var before : int := Heap.read(h, p, Obj.count);
     call Lib.touch(o, inout h);
-    assert [kept]: Heap.read(h, p, Obj.count) == before;
+    check [kept]: Heap.read(h, p, Obj.count) == before;
   };"
 
 #eval show IO Unit from do
@@ -212,12 +212,12 @@ type Rest;
 function Rest.declared(x : Rest) : bool { false }
 procedure client(inout h : Heap, p : Ref, x : Rest) {
   h := Heap.write(h,p,amount,7);
-  assert [fieldValue]: Heap.read(h,p,amount) == 7;
-  assert [clientValue]: Region..vals!(MkRegion(true));
-  assert [clientPredicate]: !Rest.declared(x);
+  check [fieldValue]: Heap.read(h,p,amount) == 7;
+  check [clientValue]: Region..vals!(MkRegion(true));
+  check [clientPredicate]: !Rest.declared(x);
 };
 procedure control(x : Rest) {
-  assert [clientFails]: Rest.declared(x);
+  check [clientFails]: Rest.declared(x);
 };
 "
 
@@ -239,7 +239,7 @@ private def guardedFootprint : String := "
 function chooseRef(enabled : bool) : Ref requires enabled; { Ref.null }
 function accepts(mask : Locs) : bool { true }
 procedure guarded(h : Heap, enabled : bool) {
-  assert [guardedCall]: if enabled then accepts(Locs.object(chooseRef(enabled))) else true;
+  check [guardedCall]: if enabled then accepts(Locs.object(chooseRef(enabled))) else true;
 };
 "
 
@@ -249,7 +249,7 @@ procedure guarded(h : Heap, enabled : bool) {
   let (_, q) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel elaborated)
   let some proc := (HeapInfo.ofDecls q.decls).proc? "guarded"
     | throw (IO.userError "missing guarded")
-  let [.cmd (.assert _ (.ite _ _ branch _) _)] := Core.stmtsCmds proc.body.statements
+  let [.cmd (.check _ (.ite _ _ branch _) _)] := Core.stmtsCmds proc.body.statements
     | throw (IO.userError "the per-field layout hoisted the guarded footprint")
   let (.op _ fn _, [mask]) := Lambda.getLFuncCall branch
     | throw (IO.userError "missing guarded call")
@@ -272,7 +272,7 @@ procedure guarded(h : Heap, enabled : bool) {
     function score<a>(h : Heap, x : a) : int { tag(x) }
     function addr(h : Heap) : Ref { Ref.null }
     procedure probe(h : Heap) {
-      assert [frame]: Heap.onlyModifies(
+      check [frame]: Heap.onlyModifies(
         Heap.write(h, addr(h), f, score(h, (have x:bool = pick(h) in x))),
         Heap.write(h, addr(h), f, score(h, (have x:int = pick(h) in x))),
         Locs.none());
@@ -285,7 +285,7 @@ procedure guarded(h : Heap, enabled : bool) {
   let (true, split) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel reduced)
     | throw (IO.userError "expected the per-field phase to run")
   let some proc := split.findProcByString? "probe" | throw (IO.userError "missing probe")
-  let [.cmd (.assert _ (.eq _ left right) _)] := Core.stmtsCmds proc.body.statements
+  let [.cmd (.check _ (.eq _ left right) _)] := Core.stmtsCmds proc.body.statements
     | throw (IO.userError "the frame between distinct type instances was dropped")
   let pickTypes (e : Core.Expression.Expr) : List Lambda.LMonoTy :=
     Lambda.LExpr.Traversal.visitDFS .preorder (fun n => match n with
@@ -298,7 +298,7 @@ procedure guarded(h : Heap, enabled : bool) {
 -- A ground recursive declaration permits a split on the same heap client.
 #eval show IO Unit from do
   let useHeap := "const f : Field int;
-procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h,r,f) == 0; };"
+procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h,r,f) == 0; };"
   let cases := [
     ("rec function force<a>(n : int) : a -> bool decreases n { fun x : a => if int.gt(n, 0) then (force(int.sub(n, 1)))(x) else true };", false),
     ("rec function force(n : int) : bool decreases n { if int.gt(n, 0) then force(int.sub(n, 1)) else true };", true)]
@@ -322,7 +322,7 @@ procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h,r,f) == 0; };"
     function anyValue<a>() : a;
     function observe<a>(x : a) : bool;
     lemma [Index]: true;
-    procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h, r, f) == 0; };"
+    procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h, r, f) == 0; };"
   let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
   let checked ← IO.ofExcept
     ((Concrete.typeCheckProgram mono Lambda.FactoryG.default).mapError (·.message))
@@ -350,7 +350,7 @@ procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h,r,f) == 0; };"
   let client ← textClient "callAnnotation" "
     const f : Field int;
     function addr(h : Heap) : Ref { Ref.null }
-    procedure probe(h : Heap) { assert [A]: Heap.read(h, addr(h), f) == 0; };"
+    procedure probe(h : Heap) { check [A]: Heap.read(h, addr(h), f) == 0; };"
   let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
   let checked ← IO.ofExcept
     ((Concrete.typeCheckProgram mono Lambda.FactoryG.default).mapError (·.message))
@@ -385,7 +385,7 @@ procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h,r,f) == 0; };"
         exists m : Map Ref bool :: forall r : Ref ::
           mapConst<Ref>(true)[r] ==> (m[r] == (u[r][key] == v[r][key]))
     }
-    procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h, r, f) == 0; };"
+    procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h, r, f) == 0; };"
   let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
   let check (p : Core.Program) := (Concrete.typeCheckProgram p Lambda.FactoryG.default).mapError (·.message)
   let checked ← IO.ofExcept (check mono)
@@ -411,7 +411,7 @@ procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h,r,f) == 0; };"
   let client ← textClient "polymorphicAxiom" "
     const f : Field int;
     function enumerate<t>(x : t) : bool;
-    procedure probe(h : Heap, r : Ref) { assert [A]: Heap.read(h, r, f) == 0; };"
+    procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h, r, f) == 0; };"
   let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
   let withAxiom : Core.Program := { mono with decls := mono.decls.map fun
     | .func fn md => if fn.name.name == "enumerate" then

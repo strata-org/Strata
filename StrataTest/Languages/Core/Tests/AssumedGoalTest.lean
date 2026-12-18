@@ -27,9 +27,9 @@ procedure P(x : int, out y : int)
 {
   assume [pos]: (int.gt(x, 0));
   y := int.add(x, 1);
-  assert [assumedInput]: (int.gt(x, 0));
+  check [assumedInput]: (int.gt(x, 0));
   assume [big]: (int.gt(y, 1));
-  assert [assumedAssigned]: (int.gt(y, 1));
+  check [assumedAssigned]: (int.gt(y, 1));
 };
 #end
 

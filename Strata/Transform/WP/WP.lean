@@ -470,6 +470,12 @@ mutual
     let r := match κ with | .top => none | κ => some κ
     return { out := .one (.obls r [(false, l, we, md)]), sk := [.obl l],
              R := Std.HashSet.ofList rd, hasObl := true }
+  | .cmd (.cmd (.check l e md)) => do
+    let (we, rd) ← wRen e
+    liveAdd (rd ++ RE.vars κ)
+    let r := match κ with | .top => none | κ => some κ
+    return { out := .one (.obls r [(false, l, we, md)]), sk := [.obl l],
+             R := Std.HashSet.ofList rd, hasObl := true }
   | .cmd (.cmd (.cover l e md)) => do
     let (we, rd) ← wRen e
     liveAdd (rd ++ RE.vars κ)
@@ -744,10 +750,11 @@ mutual
   | .set x e => do pure (.plain (.cmd (.cmd (.set (P.ofIdent x) (← resolveOE tys tyOf e) .empty))))
   | .assume l e md => do pure (.plain (.cmd (.cmd (.assume l (← resolveE tys tyOf e) md))))
   | .obls r cs => do
+    -- An obligation is resolved to a check-only assertion (`check`).
     let cs ← cs.mapM fun (isCover, l, e, md) => do
       let e ← resolveE tys tyOf e
       pure (if isCover then (.cmd (.cmd (.cover l e md)) : PStmt P)
-        else .cmd (.cmd (.assert l e md)))
+        else .cmd (.cmd (.check l e md)))
     pure (.obls r cs)
   | .branch t e => do
     pure (.branch (← resolveItems tys tyOf t) (← resolveItems tys tyOf e))

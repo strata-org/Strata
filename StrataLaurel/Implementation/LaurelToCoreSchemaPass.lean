@@ -1126,13 +1126,15 @@ def translateStmt (stmt : StmtExprMd)
     : TranslateM (List Core.Statement) := do
   let md := astNodeToCoreMd stmt
   match _h : stmt.val with
-  | .Assert cond summary =>
+  | .Assert cond summary checkOnly =>
       -- Assert/assume bodies must be pure expressions (no assignments, loops, or procedure calls)
       let coreExpr ← translateExpr cond [] (isPureContext := true)
       let md' := match summary with
         | some msg => md.pushElem Imperative.MetaData.propertySummary (.msg msg)
         | none => md
       let label ← freshStmtLabel "assert" (getNameFromMd md)
+      -- A check-only assert lowers to a Core check, which later checks do not assume.
+      if checkOnly then return [Core.Statement.check label coreExpr md']
       return [Core.Statement.assert label coreExpr md']
   | .Assume cond =>
       let coreExpr ← translateExpr cond [] (isPureContext := true)
@@ -1407,9 +1409,9 @@ after it; `exit L` jumps to the block after `L`, and `goto L` to the block start
 it, whether or not `L` encloses the jump. A block that a backward `goto` restarts is a
 loop, and the block starting it is the loop header, which carries its invariants
 (`@[loopInvariant]`): Core cuts the loop there. A measure is checked by an iteration, which
-records its value and asserts it non-negative, and by every jump back, which asserts it
-smaller than the recorded value. An iteration of the loop that `while` lowers to is the arm
-of the last `if` of a block that `EliminateWhileLoops` made (the statements before it, which
+records its value and checks it non-negative, and by every jump back, which checks it
+smaller than the recorded value (check-only assertions, `check`). An iteration of the loop
+that `while` lowers to is the arm of the last `if` of a block that `EliminateWhileLoops` made (the statements before it, which
 evaluate a condition that effects lifted, run on every visit), so the exiting visit, where the
 guard fails, checks nothing; the header of any other loop checks the measure on every visit.
 
@@ -1568,8 +1570,8 @@ private partial def cfgEmit (frames : List CfgFrame) (stmt : StmtExprMd) : CfgM 
         let lb : Core.Expression.Expr :=
           Imperative.HasBoolOps.not (Imperative.HasIntOps.lt snapExpr (.const laurelLoc (.intConst 0)))
         pure ([(Imperative.CmdExt.cmd (.set snap (.det de) dmd) : Core.Command),
-               .cmd (.assert s!"{Core.loopInvMeasureLbPrefix}{n}" lb dmd)],
-              [(Imperative.CmdExt.cmd (.assert s!"{Core.loopInvMeasureDecPrefix}{n}"
+               .cmd (.check s!"{Core.loopInvMeasureLbPrefix}{n}" lb dmd)],
+              [(Imperative.CmdExt.cmd (.check s!"{Core.loopInvMeasureDecPrefix}{n}"
                 (Imperative.HasIntOps.lt de snapExpr) dmd) : Core.Command)])
       | none => pure ([], [])
     modify fun st => { st with blockOf := st.blockOf.insert start (l, stmt.source) }
@@ -1642,10 +1644,10 @@ private def reachedFrom (succ : Std.HashMap String (List String)) (fuel : Nat) (
   go fuel start {}
 
 /-- The blocks of `blocks` that `entry` reaches. A block carrying loop invariants that no
-    longer lies on a cycle, because the jumps back to it are unreachable, asserts them on
-    entry instead: it is not a loop header. The unreachable blocks are dropped: Core's CFG type
-    checker checks such a block without the locals of any other block, so it rejects every
-    local of another block that the block uses. -/
+    longer lies on a cycle, because the jumps back to it are unreachable, checks them on
+    entry instead (check-only assertions, `check`): it is not a loop header. The unreachable
+    blocks are dropped: Core's CFG type checker checks such a block without the locals of any
+    other block, so it rejects every local of another block that the block uses. -/
 private def reachableBlocks (entry : String) (blocks : List (String × CfgBlock)) : List (String × CfgBlock) :=
   let fuel := blocks.length * 3 + 1
   let seen := reachedFrom (cfgSuccessors blocks) fuel [entry]
@@ -1656,7 +1658,7 @@ private def reachableBlocks (entry : String) (blocks : List (String × CfgBlock)
     let invs := b.md.loopInvariantValues
     if invs.isEmpty || headers.contains l then (l, b) else
     let asserts : List Core.Command := (invs.zipIdx).filterMap fun (v, i) => match v with
-      | .expr e => some (.cmd (.assert s!"assert_invariant_{l}_{i}" e (b.md.invariantMd i)))
+      | .expr e => some (.cmd (.check s!"assert_invariant_{l}_{i}" e (b.md.invariantMd i)))
       | _ => none
     (l, { b with cmds := asserts ++ b.cmds, md := .empty })
 

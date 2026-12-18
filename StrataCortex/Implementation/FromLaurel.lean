@@ -661,7 +661,7 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
           let md' := match c.summary with
             | some msg => md.pushElem Imperative.MetaData.propertySummary (.msg msg)
             | none => md.pushElem Imperative.MetaData.propertySummary (.msg "precondition")
-          emit (.cmd (.assert s!"pre_{(← get).fresh}" cond md'))
+          emit (.cmd (.check s!"pre_{(← get).fresh}" cond md'))
           modify fun s => { s with fresh := s.fresh + 1 }
           conds := conds.push cond
         let node : StmtExprMd := { e with val := .Call none callee args' tyArgs }
@@ -747,7 +747,7 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
     | some n =>
       let b ← freshTemp ⟨.TBool, src⟩ src
       emit (.instanceOf ⟨b.text, ()⟩ (← pureExpr t') (mono (tcon n)) md)
-      emit (.cmd (.assert "cast" (mkFvar b.text) md))
+      emit (.cmd (.check "cast" (mkFvar b.text) md))
     | none => unsupported src "a cast to a non-composite type"
     return t'
   | .Block ss _ _ _ =>
@@ -1022,12 +1022,14 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
         pure md
     emit (.throw v' md)
     deadEnd
-  | .Assert c summary =>
+  | .Assert c summary checkOnly =>
     let c' ← condExpr c
     let md' := match summary with
       | some msg => md.pushElem Imperative.MetaData.propertySummary (.msg msg)
       | none => md
-    emit (.cmd (.assert s!"assert_{(← get).fresh}" c' md'))
+    -- A check-only assert lowers to a check.
+    let label := s!"assert_{(← get).fresh}"
+    emit (.cmd (if checkOnly then .check label c' md' else .assert label c' md'))
     modify fun s => { s with fresh := s.fresh + 1 }
   | .Assume c =>
     let c' ← condExpr c

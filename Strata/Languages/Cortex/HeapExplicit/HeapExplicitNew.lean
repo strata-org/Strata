@@ -711,18 +711,18 @@ theorem heapClosed_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites
   rw [← hf, ← hfm]
   exact ⟨hcl.1, fun t ht => hcl.2 t (he t ht)⟩
 
-/-- The checks after a call of `Heap.new` are assertions. -/
+/-- The checks after a call of `Heap.new` are check-only assertions (`check`). -/
 private theorem callPostChecks_heapNew {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (vars : List (String × String)) (lhs : List Core.Expression.Ident) (md : MD) (hl : lhs.length =
         2) :
     ∀ c ∈ callPostChecks (Program.unordered Γ').ctx vars lhs heapNewName md,
-      ∃ l e m, c = .assert l e m := by
+      ∃ l e m, c = .check l e m := by
   have hpost : ∀ c ∈ ((procConstrained (Program.unordered Γ').ctx heapNewName).2.zip lhs).flatMap
       (fun (tx : Option String × Core.Expression.Ident) => (match tx.1 with
         | some t => checkOf (Program.unordered Γ').ctx false t (mkFvar tx.2.name) md
         | none => []) ++
         if vars.lookup tx.2.name == tx.1 then [] else
-          checkVar (Program.unordered Γ').ctx vars true tx.2 md), ∃ l e m, c = .assert l e m := by
+          checkVar (Program.unordered Γ').ctx vars true tx.2 md), ∃ l e m, c = .check l e m := by
     rw [procConstrained_heapNew hrun]
     match lhs, hl with
     | [a, b], _ =>

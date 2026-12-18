@@ -24,7 +24,7 @@ def cmdExprs : IRCmd → List Expr
   | .cmd (.init _ _ e _) => eOrN e
   | .cmd (.set l e _) => l.exprs ++ eOrN e
   | .cast _ _ e _ _ => [e]
-  | .cmd (.assert _ b _) | .cmd (.assume _ b _) | .cmd (.cover _ b _) => [b]
+  | .cmd (.event _ _ b _) => [b]
   | .instanceOf _ o _ _ => [o]
   | .newArray _ _ len _ => [len]
   | .readElem _ a i _ _ => [a, i]

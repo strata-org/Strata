@@ -319,9 +319,9 @@ theorem Rest.checks {Γ Γ' : UnorderedProgram} {vars vars' : List (String × St
   | [], _ => h
   | c :: cs, hc => .check (hc c (.head _)) (Rest.checks h cs fun c' h' => hc c' (.tail _ h'))
 
-/-- Assertions keep their form under the checks of `checkedCmd`. -/
+/-- Check-only assertions keep their form under the checks of `checkedCmd`. -/
 private theorem asserts_checked {Γ : UnorderedProgram} {vars : List (String × String)} :
-    ∀ {l : List (Cmd CortexExpression)}, (∀ c ∈ l, ∃ lab e m, c = .assert lab e m) →
+    ∀ {l : List (Cmd CortexExpression)}, (∀ c ∈ l, ∃ lab e m, c = .check lab e m) →
       (l.map IRCmd.cmd).flatMap (checkedCmd Γ vars) = l.map IRCmd.cmd
   | [], _ => rfl
   | c :: l, h => by

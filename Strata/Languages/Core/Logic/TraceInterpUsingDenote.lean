@@ -63,7 +63,7 @@ identical conditions. -/
     differ. -/
 @[expose] def Event.SameEval (F : Lambda.Factory Core.CoreLParams) :
     Imperative.Event Core.Expression → Imperative.Event Core.Expression → Prop
-  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .assume a, .assume b | .cover a, .cover b =>
     a.factory.factory = F ∧ b.factory = a.factory ∧
       Core.Expression.eval b.factory b.store b.expr =
         Core.Expression.eval a.factory a.store a.expr

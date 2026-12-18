@@ -106,12 +106,12 @@ info: procedure assertInBlockExpr()
   opaque
 {
   var x: int := 0;
-  assert x == 0;
+  check x == 0;
   x := 1;
   var y: int := {
     x
   };
-  assert y == 1
+  check y == 1
 };
 -/
 #guard_msgs in
@@ -121,8 +121,8 @@ program Laurel;
 procedure assertInBlockExpr()
 opaque {
   var x: int := 0;
-  var y: int := { assert x == 0; x := 1; x };
-  assert y == 1
+  var y: int := { check x == 0; x := 1; x };
+  check y == 1
 };
 #end
 
@@ -138,7 +138,7 @@ info: procedure impure(): int
 procedure test()
 {
   var $cndtn_0: int := impure();
-  assert $cndtn_0 == 1
+  check $cndtn_0 == 1
 };
 -/
 #guard_msgs in
@@ -151,7 +151,7 @@ procedure impure(): int {
   x
 };
 procedure test() {
-  assert impure() == 1
+  check impure() == 1
 };
 #end
 
@@ -167,9 +167,9 @@ info: procedure idp<T>(x: T)
 procedure test(k: int)
 {
   var $cndtn_0: bool := idp(true);
-  assert $cndtn_0 || true;
+  check $cndtn_0 || true;
   var $cndtn_1: int := idp(k);
-  assert $cndtn_1 == k || true
+  check $cndtn_1 == k || true
 };
 -/
 #guard_msgs in
@@ -178,8 +178,8 @@ procedure test(k: int)
 program Laurel;
 procedure idp<T>(x: T) returns (r: T) opaque { r := x };
 procedure test(k: int) {
-  assert idp(true) || true;
-  assert idp(k) == k || true
+  check idp(true) || true;
+  check idp(k) == k || true
 };
 #end
 
@@ -192,7 +192,7 @@ info: procedure mk<T>()
 procedure test()
 {
   var $cndtn_0: int := mk();
-  assert $cndtn_0 == 1 || true
+  check $cndtn_0 == 1 || true
 };
 -/
 #guard_msgs in
@@ -201,7 +201,7 @@ procedure test()
 program Laurel;
 procedure mk<T>() returns (r: T) opaque;
 procedure test() {
-  assert mk() == 1 || true
+  check mk() == 1 || true
 };
 #end
 
@@ -212,7 +212,7 @@ info: procedure test()
 {
   var x: int := 0;
   x := 2;
-  assert x == 2
+  check x == 2
 };
 -/
 #guard_msgs in
@@ -221,7 +221,7 @@ info: procedure test()
 program Laurel;
 procedure test() {
   var x: int := 0;
-  assert (x := 2) == 2
+  check (x := 2) == 2
 };
 #end
 
@@ -268,7 +268,7 @@ info: procedure multi_out(x: int)
 procedure test()
 {
   var $cndtn_0: BUG_MultiValuedExpr := multi_out(5);
-  assert $cndtn_0 == 6
+  check $cndtn_0 == 6
 };
 -/
 #guard_msgs in
@@ -280,7 +280,7 @@ procedure multi_out(x: int) returns (r: int, extra: int) {
   extra := x + 2
 };
 procedure test() {
-  assert multi_out(5) == 6
+  check multi_out(5) == 6
 };
 #end
 
@@ -613,7 +613,7 @@ info: procedure test()
 {
   var x: int;
   assume x * x >= 0;
-  assert {
+  check {
     x * x >= 0
   }
 };
@@ -623,7 +623,7 @@ info: procedure test()
 #strata
 program Laurel;
 procedure test() {
-  assert { var x: int; assume x * x >= 0; x * x >= 0 }
+  check { var x: int; assume x * x >= 0; x * x >= 0 }
 };
 #end
 
@@ -637,7 +637,7 @@ procedure test() {
 info: procedure readsX()
 {
   var x: int := 5;
-  assert x == 5
+  check x == 5
 };
 procedure hasXInBlock()
 {
@@ -645,7 +645,7 @@ procedure hasXInBlock()
     var x: int;
     x
   };
-  assert y == 0
+  check y == 0
 };
 -/
 #guard_msgs in
@@ -654,11 +654,11 @@ procedure hasXInBlock()
 program Laurel;
 procedure readsX() {
   var x: int := 5;
-  assert x == 5
+  check x == 5
 };
 procedure hasXInBlock() {
   var y: int := { var x: int; x };
-  assert y == 0
+  check y == 0
 };
 #end
 
@@ -682,7 +682,7 @@ info: Var (.Declare x) has no uniqueId
 #strata
 program Laurel;
 procedure test() {
-  assert { var x: int; assume x * x >= 0; x * x >= 0 }
+  check { var x: int; assume x * x >= 0; x * x >= 0 }
 };
 #end
 
@@ -697,7 +697,7 @@ info: procedures unchanged: true
 #strata
 program Laurel;
 procedure test() {
-  assert { var x: int; assume x * x >= 0; x * x >= 0 }
+  check { var x: int; assume x * x >= 0; x * x >= 0 }
 };
 #end
 
@@ -713,7 +713,7 @@ procedure test() {
 info: procedure binderLocalNoProof()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     var t: int := x * x;
     t >= 0
   }
@@ -724,7 +724,7 @@ info: procedure binderLocalNoProof()
 #strata
 program Laurel;
 procedure binderLocalNoProof() opaque {
-  assert forall(x: int) => { var t: int := x * x; t >= 0 }
+  check forall(x: int) => { var t: int := x * x; t >= 0 }
 };
 #end
 
@@ -1018,7 +1018,7 @@ info: procedure assertCondAssigns()
   var $w_0: int := w;
   var $x_0: int := x;
   x := 5;
-  assert x > 0;
+  check x > 0;
   w := 6;
   assume w > 0;
   y := $w_0 + $x_0 + {
@@ -1036,7 +1036,7 @@ procedure assertCondAssigns() returns (y: int)
 {
   var x: int := 1;
   var w: int := 1;
-  y := w + x + { assert (x := 5) > 0; assume (w := 6) > 0; 3 };
+  y := w + x + { check (x := 5) > 0; assume (w := 6) > 0; 3 };
   return y
 };
 #end

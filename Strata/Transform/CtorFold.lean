@@ -134,6 +134,7 @@ mutual
   | .cmd (.cmd (.init _ _ (.det e) _)) => goodOcc fac cand e
   | .cmd (.cmd (.assume _ e _)) => goodOcc fac cand e
   | .cmd (.cmd (.assert _ e _)) => goodOcc fac cand e
+  | .cmd (.cmd (.check _ e _)) => goodOcc fac cand e
   | .cmd (.cmd (.cover _ e _)) => goodOcc fac cand e
   | .ite c tss ess _ =>
     (goodG fac cand c).union ((goodB fac cand tss).union (goodB fac cand ess))

@@ -24,7 +24,7 @@ private def formalPgm :=
 program Core;
 function c() : int { 1 }
 function h(|f.0| : int) : int { c() }
-procedure P() { assert [a]: h(7) == 7; };
+procedure P() { check [a]: h(7) == 7; };
 #end
 
 /--
@@ -60,7 +60,7 @@ private def binderPgm :=
 #strata
 program Core;
 function c() : int { 1 }
-procedure P() { assert [b]: forall |f.0| : int :: c() == f.0; };
+procedure P() { check [b]: forall |f.0| : int :: c() == f.0; };
 #end
 
 /--
@@ -101,7 +101,7 @@ function h(|f.1| : Map int int, y : int) : int { g(y) }
 procedure P(M : Map int int)
 {
   assume [allS]: forall k : int :: M[k] == 7;
-  assert [a]: h(M, 0) == 7;
+  check [a]: h(M, 0) == 7;
 };
 #end
 
@@ -130,7 +130,7 @@ Result: ❓ unknown
 private def trueBinderPgm :=
 #strata
 program Core;
-procedure P() { assert [a]: forall |true| : bool :: |true| == true; };
+procedure P() { check [a]: forall |true| : bool :: |true| == true; };
 #end
 
 /--
@@ -166,7 +166,7 @@ private def falseFormalPgm :=
 #strata
 program Core;
 function h(|false| : bool) : bool { false }
-procedure P() { assert [a]: h(true); };
+procedure P() { check [a]: h(true); };
 #end
 
 /--
@@ -196,7 +196,7 @@ program Core;
 procedure P(M : Map int int)
 {
   assume [h]: M[0] == 1;
-  assert [a]: forall |select| : int :: M[0] == |select|;
+  check [a]: forall |select| : int :: M[0] == |select|;
 };
 #end
 

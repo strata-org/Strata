@@ -76,7 +76,7 @@ info: procedure $hole_0(): int
 procedure test()
   opaque
 {
-  assert $hole_0() > 0
+  check $hole_0() > 0
 };
 -/
 #guard_msgs in
@@ -85,7 +85,7 @@ procedure test()
 program Laurel;
 procedure test()
   opaque
-{ assert <?> > 0 };
+{ check <?> > 0 };
 #end
 
 -- Hole directly as assert condition → bool.
@@ -95,7 +95,7 @@ info: procedure $hole_0(): bool
 procedure test()
   opaque
 {
-  assert $hole_0()
+  check $hole_0()
 };
 -/
 #guard_msgs in
@@ -104,7 +104,7 @@ procedure test()
 program Laurel;
 procedure test()
   opaque
-{ assert <?> };
+{ check <?> };
 #end
 
 -- Hole directly as assume condition → bool.
@@ -135,7 +135,7 @@ procedure test()
 {
   if $hole_0()
     then {
-      assert true
+      check true
     }
 };
 -/
@@ -145,7 +145,7 @@ procedure test()
 program Laurel;
 procedure test()
   opaque
-{ if <?> then { assert true } };
+{ if <?> then { check true } };
 #end
 
 -- Hole in then-branch of if-then-else inside typed local variable → int.
@@ -221,7 +221,7 @@ info: procedure $hole_0(): bool
 procedure test()
   opaque
 {
-  assert true && $hole_0()
+  check true && $hole_0()
 };
 -/
 #guard_msgs in
@@ -230,7 +230,7 @@ procedure test()
 program Laurel;
 procedure test()
   opaque
-{ assert true && <?> };
+{ check true && <?> };
 #end
 
 -- Hole in Neg inside typed local variable → int.
@@ -302,7 +302,7 @@ procedure test()
   opaque
 {
   var x: int := 2 * $hole_0();
-  assert $hole_1()
+  check $hole_1()
 };
 -/
 #guard_msgs in
@@ -311,7 +311,7 @@ procedure test()
 program Laurel;
 procedure test()
   opaque
-{ var x: int := 2 * <?>; assert <?> };
+{ var x: int := 2 * <?>; check <?> };
 #end
 
 /-! ## Combinations: holes in nested contexts -/
@@ -325,7 +325,7 @@ procedure test()
 {
   if 1 + $hole_0() > 0
     then {
-      assert true
+      check true
     }
 };
 -/
@@ -335,7 +335,7 @@ procedure test()
 program Laurel;
 procedure test()
   opaque
-{ if 1 + <?> > 0 then { assert true } };
+{ if 1 + <?> > 0 then { check true } };
 #end
 
 -- Hole in Implies inside while invariant → bool.
@@ -389,7 +389,7 @@ info: procedure $hole_0(n: int): int
 procedure test(n: int)
   opaque
 {
-  assert n > $hole_0(n)
+  check n > $hole_0(n)
 };
 -/
 #guard_msgs in
@@ -398,7 +398,7 @@ procedure test(n: int)
 program Laurel;
 procedure test(n: int)
   opaque
-{ assert n > <?> };
+{ check n > <?> };
 #end
 
 /-! ## Holes in functions -/
@@ -427,7 +427,7 @@ procedure test(x: int): int
 info: procedure test()
   opaque
 {
-  assert <??>
+  check <??>
 };
 -/
 #guard_msgs in
@@ -436,7 +436,7 @@ info: procedure test()
 program Laurel;
 procedure test()
   opaque
-{ assert <??> };
+{ check <??> };
 #end
 
 -- Mixed: det hole eliminated, nondet hole preserved.
@@ -447,7 +447,7 @@ procedure test()
   opaque
 {
   var x: int := $hole_0();
-  assert <??>
+  check <??>
 };
 -/
 #guard_msgs in
@@ -456,7 +456,7 @@ procedure test()
 program Laurel;
 procedure test()
   opaque
-{ var x: int := <?>; assert <??> };
+{ var x: int := <?>; check <??> };
 #end
 
 -- Nondet hole in function → should be rejected (not tested here since
@@ -511,7 +511,7 @@ procedure $hole_0(): IntList
   opaque;
 procedure test()
 {
-  assert IntList..isCons($hole_0())
+  check IntList..isCons($hole_0())
 };
 -/
 #guard_msgs in
@@ -519,7 +519,7 @@ procedure test()
 #strata
 program Laurel;
 datatype IntList { Nil(), Cons(head: int, tail: IntList) }
-procedure test() { assert IntList..isCons(<?>) };
+procedure test() { check IntList..isCons(<?>) };
 #end
 
 /-! ## Holes in a generic body -/

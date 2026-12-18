@@ -33,7 +33,7 @@ spec {
   free requires [xpos]: (int.gt(x, 0));
 }
 {
-  assert [cpos]: (int.gt(x, 0));
+  check [cpos]: (int.gt(x, 0));
   y := x;
 };
 procedure A(out r : int)

@@ -426,7 +426,8 @@ def Cmd.toCortex : Cmd → Except String IRCmd
     let md := match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md
-    return .cmd (.assert l (← c.toCond) md)
+    -- A frontend's assert is a check-only assertion (`check`): later checks do not assume it.
+    return .cmd (.check l (← c.toCond) md)
   | .assume l c src => return .cmd (.assume l (← c.toCond) (mdOf src))
   | .new x ty src => pure (.new (ident x) ty [] (mdOf src))
   | .readField x o owner f src =>

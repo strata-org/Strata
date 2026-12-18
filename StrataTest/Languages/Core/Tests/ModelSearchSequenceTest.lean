@@ -71,7 +71,7 @@ program Core;
 procedure P(x : int, y : int)
 {
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), x), y);
-  assert [second_not_5]: !(Sequence.select(s, 1) == 5);
+  check [second_not_5]: !(Sequence.select(s, 1) == 5);
 };
 #end
 
@@ -96,7 +96,7 @@ procedure P(xs : Sequence int)
 spec { requires [nonEmpty]: int.le(1, Sequence.length(xs)); }
 {
   if (Sequence.contains(xs, 3)) {
-    assert [first_is_3]: Sequence.select(xs, 0) == 3;
+    check [first_is_3]: Sequence.select(xs, 0) == 3;
   }
 };
 #end
@@ -123,7 +123,7 @@ procedure P(xs : Sequence Value)
 spec { requires [one]: Sequence.length(xs) == 1; }
 {
   var x : Value := Sequence.select(xs, 0);
-  assert [not_five]: !(Value..isvint(x) && Value..vint.v!(x) == 5);
+  check [not_five]: !(Value..isvint(x) && Value..vint.v!(x) == 5);
 };
 #end
 
@@ -166,7 +166,7 @@ procedure Caller(xs : Sequence int, v : int)
 {
   var ys : Sequence int;
   call Append(xs, v, out ys);
-  assert [last_not_v]: !(Sequence.select(ys, Sequence.length(xs)) == v);
+  check [last_not_v]: !(Sequence.select(ys, Sequence.length(xs)) == v);
 };
 #end
 
@@ -190,7 +190,7 @@ program Core;
 procedure P(heap : Map int (Sequence int))
 spec { requires [one]: Sequence.length(heap[0]) == 1; }
 {
-  assert [not_five]: !(Sequence.select(heap[0], 0) == 5);
+  check [not_five]: !(Sequence.select(heap[0], 0) == 5);
 };
 #end
 
@@ -295,9 +295,9 @@ program Core;
 procedure P(xs : Sequence int, v : int)
 {
   var ys : Sequence int := Sequence.build(xs, v);
-  assert [len]: Sequence.length(ys) == int.add(Sequence.length(xs), 1);
-  assert [last]: Sequence.select(ys, Sequence.length(xs)) == v;
-  assert [contains]: Sequence.contains(ys, v);
+  check [len]: Sequence.length(ys) == int.add(Sequence.length(xs), 1);
+  check [last]: Sequence.select(ys, Sequence.length(xs)) == v;
+  check [contains]: Sequence.contains(ys, v);
 };
 #end
 
@@ -323,7 +323,7 @@ program Core;
 procedure P(xs : Sequence int)
 spec { requires [two]: Sequence.length(xs) == 2; }
 {
-  assert [whole]: Sequence.take(xs, Sequence.length(xs)) == xs;
+  check [whole]: Sequence.take(xs, Sequence.length(xs)) == xs;
 };
 #end
 
@@ -348,7 +348,7 @@ program Core;
 procedure P(xs : Sequence int)
 spec { requires [two]: Sequence.length(xs) == 2; }
 {
-  assert [differ]: !(Sequence.take(xs, 1) ==
+  check [differ]: !(Sequence.take(xs, 1) ==
     Sequence.build(Sequence.empty<int>(), Sequence.select(xs, 0)));
 };
 #end
@@ -377,7 +377,7 @@ datatype Box { MkBox(contents : Sequence int) };
 axiom [nonNeg]: forall b : Box :: int.le(0, Sequence.length(Box..contents(b)));
 procedure P(x : int)
 {
-  assert [wrong]: Sequence.length(Sequence.build(Sequence.empty<int>(), x)) == 2;
+  check [wrong]: Sequence.length(Sequence.build(Sequence.empty<int>(), x)) == 2;
 };
 #end
 
@@ -409,7 +409,7 @@ spec { requires [one]: Sequence.length(xs) == 1; }
   if (b) {
     c := false;
   }
-  assert [M]: !c || Sequence.select(xs, 0) == 3;
+  check [M]: !c || Sequence.select(xs, 0) == 3;
 };
 #end
 
@@ -455,7 +455,7 @@ private def failThenCover :=
 program Core;
 procedure P(x : int, y : int) {
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), x), y);
-  assert [second_not_5]: !(Sequence.select(s, 1) == 5);
+  check [second_not_5]: !(Sequence.select(s, 1) == 5);
   cover [reach]: Sequence.select(s, 0) == 4;
 };
 #end
@@ -507,7 +507,7 @@ axiom [g0]: g(0) == 1;
 procedure P(x : int, y : int)
 {
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), x), y);
-  assert [second_not_5]: !(Sequence.select(s, 1) == 5);
+  check [second_not_5]: !(Sequence.select(s, 1) == 5);
 };
 #end
 
@@ -537,12 +537,12 @@ axiom [g0]: g(0) == 1;
 procedure P(x : int, y : int)
 {
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), x), y);
-  assert [a]: !(Sequence.select(s, 1) == 5);
+  check [a]: !(Sequence.select(s, 1) == 5);
 };
 procedure R(x : int, y : int)
 {
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), x), y);
-  assert [a]: !(Sequence.select(s, 0) == 7);
+  check [a]: !(Sequence.select(s, 0) == 7);
 };
 #end
 
@@ -583,7 +583,7 @@ procedure P(x : int, y : int)
   var s : Sequence int := Sequence.build(Sequence.empty<int>(), y);
   var t : int := 0;
   if (int.lt(x, 0)) { t := 1; } else { t := 2; }
-  assert [a]: !(Sequence.select(s, 0) == 5 && t == 1);
+  check [a]: !(Sequence.select(s, 0) == 5 && t == 1);
 };
 #end
 
@@ -615,7 +615,7 @@ procedure P(x : int, y : int)
 {
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), x), y);
   cover [reach]: Sequence.select(s, 0) == 4;
-  assert [later]: !(x == 7 && y == 7);
+  check [later]: !(x == 7 && y == 7);
 };
 #end
 
@@ -700,7 +700,7 @@ program Core;
 procedure P(xs : Sequence int, ys : Sequence int)
 spec { requires [one]: Sequence.length(ys) == 1; }
 {
-  assert [b]: !(Sequence.select(ys, 0) == 5) || Sequence.contains(xs, 4);
+  check [b]: !(Sequence.select(ys, 0) == 5) || Sequence.contains(xs, 4);
 };
 #end
 
@@ -727,8 +727,8 @@ program Core;
 procedure P(xs : Sequence int, ys : Sequence int, zs : Sequence int)
 spec { requires [same]: xs == ys; requires [differ]: !(ys == zs); }
 {
-  assert [eqEmpty]: xs == Sequence.empty<int>();
-  assert [eqZs]: xs == zs;
+  check [eqEmpty]: xs == Sequence.empty<int>();
+  check [eqZs]: xs == zs;
 };
 #end
 
@@ -802,8 +802,8 @@ program Core;
 function f(x : int) : int;
 axiom [hard]: forall x : int :: int.lt(f(int.add(x, 1)), f(x)) && int.gt(f(x), int.mul(x, x));
 procedure P (x : int) {
-  assert [usesF]: int.gt(f(0), 0);
-  assert [other]: x == 3;
+  check [usesF]: int.gt(f(0), 0);
+  check [other]: x == 3;
 };
 #end
 
@@ -854,8 +854,8 @@ spec { requires [r]: int.le(0, i) && int.lt(i, 30); }
     , int.add(x, 15)), int.add(x, 16)), int.add(x, 17)), int.add(x, 18)), int.add(x, 19))
     , int.add(x, 20)), int.add(x, 21)), int.add(x, 22)), int.add(x, 23)), int.add(x, 24))
     , int.add(x, 25)), int.add(x, 26)), int.add(x, 27)), int.add(x, 28)), int.add(x, 29));
-  assert [atI]: !(Sequence.select(s, i) == x);
-  assert [has]: !Sequence.contains(s, int.add(x, 3));
+  check [atI]: !(Sequence.select(s, i) == x);
+  check [has]: !Sequence.contains(s, int.add(x, 3));
 };
 #end
 
@@ -919,7 +919,7 @@ program Core;
 procedure P(s : Sequence int, i : int)
 spec { requires [len]: Sequence.length(s) == 3; }
 {
-  assert [deep]: !(
+  check [deep]: !(
       Sequence.select(s, Sequence.select(s, Sequence.select(s, Sequence.select(s, 
       Sequence.select(s, Sequence.select(s, Sequence.select(s, Sequence.select(s, 
       i
@@ -959,7 +959,7 @@ spec {
   requires [grows]: Sequence.length(grow(xs)) == 13;
 }
 {
-  assert [notFive]: !(Sequence.select(xs, 0) == 5);
+  check [notFive]: !(Sequence.select(xs, 0) == 5);
 };
 #end
 

@@ -267,7 +267,7 @@ theorem KindSet.mem_ofList {l : List NodeKind} {k : NodeKind} :
   | .OldGuarantee value => [value]
   | .OldRelies value => [value]
   | .Fresh value => [value]
-  | .Assert condition _ => [condition]
+  | .Assert condition _ _ => [condition]
   | .Assume condition => [condition]
   | .Throw value => [value]
   | .Try body catches finally? =>

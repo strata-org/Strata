@@ -782,6 +782,7 @@ def checkDeclTyVarsBound (procName : CoreIdent) (md : MetaData Expression)
 def cmdExprsWhat (c : Command) : MetaData Expression × String :=
   match c with
   | .cmd (.assert l _ md) => (md, s!"assertion '{l}'")
+  | .cmd (.check l _ md) => (md, s!"assertion '{l}'")
   | .cmd (.assume l _ md) => (md, s!"assumption '{l}'")
   | .cmd (.cover l _ md) => (md, s!"cover '{l}'")
   | .cmd (.init x _ _ md) =>

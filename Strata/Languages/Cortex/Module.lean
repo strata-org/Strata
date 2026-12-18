@@ -405,6 +405,7 @@ def mapBaseCmd (g : Expr → Expr) (t : LTy → LTy) : Cmd CortexExpression → 
   | .init x ty e md => .init x (t ty) (mapExprOrNondet g e) md
   | .set x e md => .set (mapLocExprs g x) (mapExprOrNondet g e) md
   | .assert l b md => .assert l (g b) md
+  | .check l b md => .check l (g b) md
   | .assume l b md => .assume l (g b) md
   | .cover l b md => .cover l (g b) md
 
@@ -661,7 +662,7 @@ def cmdExprs : IRCmd → List Expr
   | .cmd (.set l (.det e) _) => l.exprs ++ [e]
   | .cmd (.init _ _ .nondet _) => []
   | .cmd (.set l .nondet _) => l.exprs
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .cmd (.event _ _ e _) => [e]
   | .cast _ _ e _ _ | .instanceOf _ e _ _ | .newArray _ _ e _
   | .arrayLength _ e _ | .throw e _ => [e]
   | .readElem _ a b _ _ | .instanceOfComponent _ a b _ => [a, b]
@@ -677,7 +678,7 @@ def ofCmd (c : IRCmd) : List String :=
     | .writeElem _ _ _ ty _ => ofTy ty
     | .cast _ t _ _ _ | .new _ t _ _ | .virtualCall _ t _ _ _ => [t]
     | .writeField _ r _ _ => [r.owner]
-    | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _)
+    | .cmd (.set _ _ _) | .cmd (.event _ _ _ _)
     | .arrayLength _ _ _ | .instanceOfComponent _ _ _ _ | .call _ _ _ _ | .throw _ _ => []
     | .snapshot _ _ => []
 

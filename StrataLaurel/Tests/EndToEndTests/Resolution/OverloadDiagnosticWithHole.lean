@@ -63,7 +63,7 @@ procedure holeBesideWrongOperand() opaque {
 program Laurel;
 procedure holeBesideCompatibleOperand() opaque {
   var y: int := 1 + <?>;
-  assert y == y
+  check y == y
 };
 #end
 
@@ -74,7 +74,7 @@ procedure holeBesideCompatibleOperand() opaque {
 program Laurel;
 procedure holeComparedToString(s: string) opaque {
   assume <?> == s;
-  assert true
+  check true
 };
 #end
 
@@ -111,7 +111,7 @@ procedure f<T>(x: int, y: T) opaque;
 procedure holeInConcreteSlotOfGenericCallee() entry opaque {
   var b: bool := true;
   f(<?>, b);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -126,6 +126,6 @@ procedure f<T>(x: int, y: T) opaque;
 procedure holeInGenericSlot() opaque {
   f(1, <?>);
 //     ^^^ error: could not infer type
-  assert 1 == 1
+  check 1 == 1
 };
 #end

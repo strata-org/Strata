@@ -1311,6 +1311,7 @@ private theorem ext_emit (c : ExploreCfg) (name : String) (ev : @IEvent Expressi
   cases ev with
   | assume arg => exact ext_bind (hEval arg) fun cnd => hAss _ cnd _
   | assert arg => exact ext_bind (hEval arg) fun cnd => hRec _ arg cnd
+  | check arg => exact ext_bind (hEval arg) fun cnd => hRec _ arg cnd
   | cover arg => exact ext_bind (hEval arg) fun cnd => hRec _ arg cnd
 
 /-- Running computations that add entries only at the front in sequence (`forM`) does too. -/
@@ -1499,6 +1500,7 @@ private theorem one_emit (c : ExploreCfg) (name : String) (ev : @IEvent Expressi
   cases ev with
   | assume arg => exact one_bind (hEval arg) fun cnd => hAss _ cnd _
   | assert arg => exact one_bind (hEval arg) fun cnd => hRec _ arg cnd
+  | check arg => exact one_bind (hEval arg) fun cnd => hRec _ arg cnd
   | cover arg => exact one_bind (hEval arg) fun cnd => hRec _ arg cnd
 
 /-- Running computations with one outcome each in sequence (`forM`) has one outcome. -/
@@ -1794,7 +1796,7 @@ private theorem total_choose (c : ExploreCfg) (name : String) (F : Lambda.Factor
     rw [choose_eq]
     split <;> exact ⟨_, rfl, rfl⟩
 
-/-- Emitting an `assert` or a `cover` has one outcome and keeps the path condition. -/
+/-- Emitting an `assert`, a `check` or a `cover` has one outcome and keeps the path condition. -/
 private theorem total_emit (c : ExploreCfg) (name : String) (ev : @IEvent Expression (symLang c))
     (hev : ∀ arg, ev ≠ .assume arg) :
     Total holds (@InterpEffects.emit Expression (symLang c) ForkM (forkEffects c name) ev) := by
@@ -1805,6 +1807,7 @@ private theorem total_emit (c : ExploreCfg) (name : String) (ev : @IEvent Expres
   cases ev with
   | assume arg => exact absurd rfl (hev arg)
   | assert arg => exact total_bind (hEval arg) fun cnd => hRec _ arg cnd
+  | check arg => exact total_bind (hEval arg) fun cnd => hRec _ arg cnd
   | cover arg => exact total_bind (hEval arg) fun cnd => hRec _ arg cnd
 
 /-- Running computations in sequence (`forM`) that each have an outcome whose path condition
@@ -1839,7 +1842,7 @@ private theorem total_symStepCmd (c : ExploreCfg) (fuel : Nat)
         (stepBaseCmdStore (m := ForkM) fuel env.factory env.store base) := by
       cases base with
       | assume => simp [isAssumeCmd] at hcmd
-      | assert l e md =>
+      | assert l e md | check l e md =>
         unfold stepBaseCmdStore
         exact total_bind (total_forM _ _ fun ev hev => total_emit c _ ev (by
           intro arg h

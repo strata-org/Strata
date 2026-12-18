@@ -197,10 +197,10 @@ theorem jump_steps {fr' : Fr} {t j : Label} {bj : LBlock} {s' : CState}
   .step _ [] _ [] _ (jump_step hs)
     (step_one' (stepFetch ((lookup_frCfg (Γ := Cx' Γ) (fr := fr')).2 ⟨_, h, rfl⟩) hs))
 
-/-- An assertion whose erasure does not read `$heap` reads no location that is not a variable. -/
-private theorem assert_hasRead {Γ₀ : UnorderedProgram} {l : String} {e : Expr} {md : MD}
-    (hrh : (eraseCmd Γ₀ (Cmd.assert l e md)).readsHeap = false) :
-    cmdHasRead (Cmd.assert l e md) Γ₀.sfReads = false := by
+/-- A check whose erasure does not read `$heap` reads no location that is not a variable. -/
+private theorem check_hasRead {Γ₀ : UnorderedProgram} {l : String} {e : Expr} {md : MD}
+    (hrh : (eraseCmd Γ₀ (Cmd.check l e md)).readsHeap = false) :
+    cmdHasRead (Cmd.check l e md) Γ₀.sfReads = false := by
   rw [← Bool.not_eq_true]
   intro hr
   obtain ⟨x, hx, hsx⟩ := LocExpr.stateName_mem_hfvs_of_hasRead_rd Γ₀.sfReads_readsHeap e .current
@@ -213,15 +213,16 @@ private theorem assert_hasRead {Γ₀ : UnorderedProgram} {l : String} {e : Expr
     exact List.mem_map.2 ⟨_, ht, rfl⟩))
 
 /-- The checks of a call run in the output, from a state that records no exception, as they emit
-their events in the input: assertions, from related states, of conditions that do not name the
-test variable, each in the store of its state with `$heap` bound to the heap when it reads
-`$heap` (`stateCheckEvents`). No call of a state-reading function reads the test variable. -/
+their events in the input: check-only assertions (`check`), from related states, of conditions
+that do not name the test variable, each in the store of its state with `$heap` bound to the
+heap when it reads `$heap` (`stateCheckEvents`). No call of a state-reading function reads the
+test variable. -/
 theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
     (hSF : SfNoTest (Cx Γ))
     {tr : TransferCmd Label CortexExpression} {s s' : CState} (hst : StRel k s s')
     (hs : s'.exn = none) :
     ∀ (cs : List (Cmd CortexExpression)) (rest : List IRCmd),
-      (∀ c ∈ cs, ∃ l e md, c = .assert l e md) → (∀ c ∈ cs, NoTest (Cx Γ) (.cmd c)) →
+      (∀ c ∈ cs, ∃ l e md, c = .check l e md) → (∀ c ∈ cs, NoTest (Cx Γ) (.cmd c)) →
       ∃ evs', ReflTransTrace (Step' Γ) (.inBlock cfg t (cs.map .cmd ++ rest) tr s') evs'
           (.inBlock cfg t rest tr s') ∧
         EvRel (stateCheckEvents (Cx Γ) cs s) evs'
@@ -233,30 +234,30 @@ theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
     have hfv := (hok _ (.head _)).1 e (.head _)
     have hcons : ∀ σ σ' : Store, Core.Expression.eval s.env.factory σ' (eraseExpr (Cx Γ) e) =
           Core.Expression.eval s.env.factory σ (eraseExpr (Cx Γ) e) →
-        EvRel (checkEvents (Cx Γ) [.assert l e md] s.env.factory σ)
-          [.assert { factory := s'.env.factory, store := σ', label := l,
-                     expr := eraseExpr (Cx Γ) e, metadata := MetaData.toCore md }] :=
+        EvRel (checkEvents (Cx Γ) [.check l e md] s.env.factory σ)
+          [.check { factory := s'.env.factory, store := σ', label := l,
+                    expr := eraseExpr (Cx Γ) e, metadata := MetaData.toCore md }] :=
         fun σ σ' hv => .cons ⟨rfl, rfl, trivial, hst.factory, rfl, by
           dsimp only; rw [hst.factory]; exact hv⟩ .nil
-    cases hrh : (eraseCmd (Cx Γ) (Cmd.assert l e md)).readsHeap
-    · have hE := EvalIRCmd.base (Γ := Cx' Γ) (s := s') (c := .assert l e md)
-        (σ' := s'.env.store) (by rw [eraseCmd_eq]; exact .eval_assert) (fun _ _ h hn => absurd h hn)
+    cases hrh : (eraseCmd (Cx Γ) (Cmd.check l e md)).readsHeap
+    · have hE := EvalIRCmd.base (Γ := Cx' Γ) (s := s') (c := .check l e md)
+        (σ' := s'.env.store) (by rw [eraseCmd_eq]; exact .eval_check) (fun _ _ h hn => absurd h hn)
         (fun _ _ _ h => by cases h) (by rw [eraseCmd_eq]; exact hrh)
-        (by rw [sfReads_eq]; exact .inl (assert_hasRead (Γ₀ := Cx Γ) hrh))
+        (by rw [sfReads_eq]; exact .inl (check_hasRead (Γ₀ := Cx Γ) hrh))
       refine ⟨_, .step _ _ _ _ _ (stepCmd (cfg := cfg) (t := t) (cs := cs.map IRCmd.cmd ++ rest)
         (tr := tr) hE rfl hs) hr, ?_⟩
-      have he : stateCheckEvents (Cx Γ) (.assert l e md :: cs) s =
-          checkEvents (Cx Γ) [.assert l e md] s.env.factory s.env.store ++
+      have he : stateCheckEvents (Cx Γ) (.check l e md :: cs) s =
+          checkEvents (Cx Γ) [.check l e md] s.env.factory s.env.store ++
             stateCheckEvents (Cx Γ) cs s := by
         simp only [stateCheckEvents, List.flatMap_cons, hrh, Bool.false_eq_true, ↓reduceIte]
       rw [he]
       exact (hcons _ _ (eval_agree (hSF := hSF) hst.agree hfv)).append hrel
-    · have hE := EvalIRCmd.check (Γ := Cx' Γ) (s := s') (c := .assert l e md)
-        (by rw [eraseCmd_eq]; exact hrh) (by rw [eraseCmd_eq]; exact .eval_assert)
+    · have hE := EvalIRCmd.check (Γ := Cx' Γ) (s := s') (c := .check l e md)
+        (by rw [eraseCmd_eq]; exact hrh) (by rw [eraseCmd_eq]; exact .eval_check)
       refine ⟨_, .step _ _ _ _ _ (stepCmd (cfg := cfg) (t := t) (cs := cs.map IRCmd.cmd ++ rest)
         (tr := tr) hE rfl hs) hr, ?_⟩
-      have he : stateCheckEvents (Cx Γ) (.assert l e md :: cs) s =
-          checkEvents (Cx Γ) [.assert l e md] s.env.factory
+      have he : stateCheckEvents (Cx Γ) (.check l e md :: cs) s =
+          checkEvents (Cx Γ) [.check l e md] s.env.factory
             (s.checkStore (heapStore s.env.store s.heap)) ++ stateCheckEvents (Cx Γ) cs s := by
         simp only [stateCheckEvents, List.flatMap_cons, hrh, ↓reduceIte]
       rw [he]
@@ -265,10 +266,10 @@ theorem checks_run {k : Bool} {cfg : CFG Label IBlock} {t : Label}
       exact (hcons _ _ (eval_stamped hst.times hag ((hok _ (.head _)).2.2.2.2 _ (.head _)))).append
         hrel
 
-/-- A check before a call is an assertion. -/
+/-- A check before a call is a check-only assertion (`check`). -/
 theorem callPreChecks_assert {Γc : UnorderedProgram} {q : ProcName} {args : List Expr} {md : MD}
     {c : Cmd CortexExpression} (h : c ∈ callPreChecks Γc q args md) :
-    ∃ l e md', c = .assert l e md' := by
+    ∃ l e md', c = .check l e md' := by
   simp only [callPreChecks, List.mem_flatMap] at h
   obtain ⟨⟨t?, a⟩, -, h⟩ := h
   cases t? with
@@ -982,6 +983,12 @@ theorem guardCheck_ok (hSF : SfNoTest (Cx Γ)) {v : String}
     · exact he x hx
   cases c with
   | assert l e md =>
+    exact ⟨fun e' he' => by
+      simp only [guardCheck, IRCmd.exprs, List.mem_singleton] at he'; subst he'
+      exact hor e (h.1 e (.head _)), nofun, nofun, nofun, fun e' he' => by
+        simp only [guardCheck, IRCmd.exprs, List.mem_singleton] at he'; subst he'
+        exact hore e (h.2.2.2.2 e (.head _))⟩
+  | check l e md =>
     exact ⟨fun e' he' => by
       simp only [guardCheck, IRCmd.exprs, List.mem_singleton] at he'; subst he'
       exact hor e (h.1 e (.head _)), nofun, nofun, nofun, fun e' he' => by

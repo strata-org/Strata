@@ -69,7 +69,7 @@ spec {
 }
 {
   r := x;
-  assert [a]: forall y : int :: { f(y) } int.gt(f(y), 0);
+  check [a]: forall y : int :: { f(y) } int.gt(f(y), 0);
 };
 #end
 
@@ -637,7 +637,7 @@ axiom [pos]: forall x : int :: { h(p(x) && q(x)) } int.gt(f(x), 0);
 
 procedure P()
 {
-  assert [a]: int.gt(f(1), 0);
+  check [a]: int.gt(f(1), 0);
 };
 #end
 
@@ -711,7 +711,7 @@ axiom [pos]: forall x : int :: { k(x) } int.gt(k(x), 0);
 
 procedure P()
 {
-  assert [a]: int.gt(k(1), 0);
+  check [a]: int.gt(k(1), 0);
 };
 #end
 
@@ -735,7 +735,7 @@ axiom [pos]: forall x : int :: { x } int.gt(f(x), 0);
 
 procedure P()
 {
-  assert [a]: int.gt(f(1), 0);
+  check [a]: int.gt(f(1), 0);
 };
 #end
 
@@ -759,8 +759,8 @@ axiom [pos]: forall x : int :: { x } int.gt(f(x), 0);
 
 procedure P()
 {
-  assert [a]: int.gt(f(1), 0);
-  assert [b]: int.gt(f(1), 1);
+  check [a]: int.gt(f(1), 0);
+  check [b]: int.gt(f(1), 1);
 };
 #end
 
@@ -800,7 +800,7 @@ procedure P(c : int)
 {
   function incr(a : int): int { a }
   assume [h]: forall x : int :: { incr(x) } int.gt(g(incr(x)), 0);
-  assert [a]: int.gt(g(5), 0);
+  check [a]: int.gt(g(5), 0);
 };
 #end
 
@@ -874,8 +874,8 @@ axiom [pos]: forall x : int :: { x } int.gt(f(x), 0);
 
 procedure P()
 {
-  assert [a]: int.gt(f(1), 0);
-  assert [b]: int.gt(f(2), 0);
+  check [a]: int.gt(f(1), 0);
+  check [b]: int.gt(f(2), 0);
 };
 #end
 
@@ -911,8 +911,8 @@ axiom [a3]: forall x : Shape :: { circ(x) } R(x);
 procedure P(c : Shape)
 {
   assume [h]: Shape..isCircle(c);
-  assert [g]: Q(c);
-  assert [bad]: Shape..isSquare(c);
+  check [g]: Q(c);
+  check [bad]: Shape..isSquare(c);
 };
 #end
 
@@ -946,7 +946,7 @@ function g(x : int, y : int): int;
 procedure P(x : int, out r : int)
 {
   r := x;
-  assert [a]: forall y : int, z : int :: { g(y, y) } int.gt(g(y, z), 0);
+  check [a]: forall y : int, z : int :: { g(y, y) } int.gt(g(y, z), 0);
 };
 #end
 

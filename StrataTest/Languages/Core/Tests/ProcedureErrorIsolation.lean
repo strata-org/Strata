@@ -40,7 +40,7 @@ procedure second()
 
 procedure third()
 {
-  assert [bad]: false;
+  check [bad]: false;
 };
 #end
 

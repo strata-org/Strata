@@ -234,7 +234,7 @@ spec {
   requires x == x;
 }
 {
-  assert x == x;
+  check x == x;
 };
 #end
 
@@ -246,7 +246,7 @@ procedure useT (x : $__opaque_useT_a_0)
 spec {
   requires [useT_requires_0]: x == x;
   } {
-  assert [assert_0]: x == x;
+  check [assert_0]: x == x;
 };
 -/
 #guard_msgs in
@@ -494,7 +494,7 @@ procedure P<a> ()
 {
   type $__opaque_P_a_0;
   assume [one]: forall x : $__opaque_P_a_0, y : $__opaque_P_a_0 :: x == y;
-  assert [aa]: forall x : a, y : a :: x == y;
+  check [aa]: forall x : a, y : a :: x == y;
 };
 #end
 
@@ -777,7 +777,7 @@ spec {
 }
 {
   var n : Map $__opaque_x int := m[X1() := 8][X2() := 0];
-  assert n[X1()] == 8;
+  check n[X1()] == 8;
   r := x;
 };
 #end

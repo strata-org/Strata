@@ -38,7 +38,7 @@ procedure allEq<T>(x: T) returns (r: bool) opaque ensures forall(y: T) => (y == 
 
 procedure callsAllEq() opaque {
   var b: bool := allEq(5);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -59,7 +59,7 @@ procedure allEqBad<T>(x: T) returns (r: bool)
 
 procedure callsAllEqBad() opaque {
   var b: bool := allEqBad(5);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -85,6 +85,6 @@ procedure allEqM<T>(x: T) returns (r: bool)
 procedure callsAllEqMTwice() opaque {
   var bi: bool := allEqM(5);
   var bb: bool := allEqM(true);
-  assert 1 == 1
+  check 1 == 1
 };
 #end

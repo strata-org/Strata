@@ -95,6 +95,11 @@ inductive CmdWellTyped (C : LContext CoreLParams) :
       ExprWellTyped C ts e .bool →
       HMaps.Equiv ts' ts →
       CmdWellTyped C ts (.assert l e md) ts'
+  /-- `check l e` checks a boolean `e`, which is not assumed afterwards. -/
+  | check : ∀ ts l e md ts',
+      ExprWellTyped C ts e .bool →
+      HMaps.Equiv ts' ts →
+      CmdWellTyped C ts (.check l e md) ts'
   /-- `assume l e` assumes a boolean `e`. -/
   | assume : ∀ ts l e md ts',
       ExprWellTyped C ts e .bool →

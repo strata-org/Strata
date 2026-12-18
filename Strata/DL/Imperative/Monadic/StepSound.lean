@@ -182,6 +182,7 @@ theorem baseStep_sound (scope : String) (c : Cmd P) (ρ : REnv P (Runtime.ofPure
             cases hx.symm.trans hp
             exact hpp (storedTy_ofPure.2 ⟨ty, h1, h1⟩)
   | assert l e md => exact ⟨.eval_assert, rfl, rfl⟩
+  | check l e md => exact ⟨.eval_check, rfl, rfl⟩
   | assume l e md => exact ⟨.eval_assume, rfl, rfl⟩
   | cover l e md => exact ⟨.eval_cover, rfl, rfl⟩
 
@@ -743,10 +744,9 @@ variable [HasBoolOps P]
     (evs : List (Runtime.ofPure P).Event) :
     Option (Except (Exit PEmpty.{u + 1} (Event P)) PUnit × MState P (Runtime.ofPure P)) → Prop
   | some (.ok _, s') => ChecksPass chk evs ∧ s' = { s with trace := s.trace ++ evs }
-  | some (.error (.failed _), s') => ∃ (pre post : List (Runtime.ofPure P).Event) (a : EventArg P),
-      evs = pre ++ ((Event.assert a : (Runtime.ofPure P).Event) :: post) ∧ ChecksPass chk pre ∧
-      chk (.assert a) = false ∧ s'.trace = s.trace ++ (pre ++ [(Event.assert a : (Runtime.ofPure
-          P).Event)])
+  | some (.error (.failed _), s') => ∃ (pre post : List (Runtime.ofPure P).Event) (e : Event P),
+      evs = pre ++ (e :: post) ∧ ChecksPass chk pre ∧ e.isAssertion = true ∧
+      chk e = false ∧ s'.trace = s.trace ++ (pre ++ [e])
   | some (.error (.blocked _), s') => ∃ (pre post : List (Runtime.ofPure P).Event) (a : EventArg P),
       evs = pre ++ ((Event.assume a : (Runtime.ofPure P).Event) :: post) ∧ ChecksPass chk pre ∧
       chk (.assume a) = false ∧ s'.trace = s.trace ++ (pre ++ [(Event.assume a : (Runtime.ofPure
@@ -782,8 +782,8 @@ theorem commit_res (chk : Event P → Bool) (evs : List (Runtime.ofPure P).Event
       · rename_i x
         cases x with
         | failed =>
-          rintro ⟨pre, post, a', rfl, hp, ha, ht⟩
-          exact ⟨e :: pre, post, a', rfl, hcons pre he hp, ha, by simp [ht]⟩
+          rintro ⟨pre, post, a', rfl, hp, hasn, ha, ht⟩
+          exact ⟨e :: pre, post, a', rfl, hcons pre he hp, hasn, ha, by simp [ht]⟩
         | blocked =>
           rintro ⟨pre, post, a', rfl, hp, ha, ht⟩
           exact ⟨e :: pre, post, a', rfl, hcons pre he hp, ha, by simp [ht]⟩
@@ -794,7 +794,12 @@ theorem commit_res (chk : Event P → Bool) (evs : List (Runtime.ofPure P).Event
     | assert a =>
       simp only [checkEvent, Runtime.ofPure]
       cases hc : chk (.assert a)
-      · exact ⟨[], evs, a, rfl, nofun, hc, by simp⟩
+      · exact ⟨[], evs, .assert a, rfl, nofun, rfl, hc, by simp⟩
+      · exact hgo fun _ => hc
+    | check a =>
+      simp only [checkEvent, Runtime.ofPure]
+      cases hc : chk (.check a)
+      · exact ⟨[], evs, .check a, rfl, nofun, rfl, hc, by simp⟩
       · exact hgo fun _ => hc
     | assume a =>
       simp only [checkEvent, Runtime.ofPure]

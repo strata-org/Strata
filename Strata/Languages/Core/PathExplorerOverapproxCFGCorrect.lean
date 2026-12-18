@@ -277,7 +277,7 @@ private theorem cfg_claim_obligations {options : VerifyOptions}
   have hMx : SameEval ρ.factory Mx := sameEval_withTable _ _ _
   obtain ⟨trace1, e1, hk1, -, hm⟩ := cfg_failure_matched hb hfo hcyc hscope hspec
     hnc hag hfree hE hF hops hr0 hc0 hwf hCP hrun hk hMx rfl
-  obtain ⟨evs0, a0, rfl, hA, -, -⟩ := hk1
+  obtain ⟨evs0, ev, rfl, hA, hf, -⟩ := hk1
   have hφ := hMx.preserves
   have hA' : Trace.AssumptionsHold Expression (BigStep.evalInterp (P := Expression)) ()
       (evs0.map (Event.mapFactory (swapFactory ρ.factory Mx))) :=
@@ -285,7 +285,9 @@ private theorem cfg_claim_obligations {options : VerifyOptions}
       (evalInterp_holds_mapFactory hφ e.condition).symm).1 hA
   obtain ⟨i, o, ho, -, -⟩ := hm evs0 _ rfl hA' (by
     intro a h
-    cases k <;> simp [Event.mapFactory] at h)
+    cases ev with
+    | assume _ => exact hf
+    | assert _ | check _ | cover _ => cases h)
   obtain ⟨j, n, hj, hon⟩ := mem_chainObls i o ho
   exact List.ne_nil_of_mem (mem_obligations_of_node hj hon)
 

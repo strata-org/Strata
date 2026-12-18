@@ -288,21 +288,21 @@ fi
 # Programs the translation rejects as known limitations (exit code 4).
 # `coreToGoto` reports positions as byte ranges.
 REJECTS=(
-  "contains_literal.core.st|(99-145): Str.Contains cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)"
-  "contains_symbolic.core.st|(200-262): Str.Contains cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)"
-  "non_ascii_literal.core.st|(35-70): string constants with non-ASCII code points are not supported by the CBMC 6.11 translation because CBMC changes their SMT-LIB meaning"
+  "contains_literal.core.st|(98-143): Str.Contains cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)"
+  "contains_symbolic.core.st|(199-260): Str.Contains cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)"
+  "non_ascii_literal.core.st|(35-69): string constants with non-ASCII code points are not supported by the CBMC 6.11 translation because CBMC changes their SMT-LIB meaning"
   "non_ascii_unused_local.core.st|(50-79): string constants with non-ASCII code points are not supported by the CBMC 6.11 translation because CBMC changes their SMT-LIB meaning"
-  "backslash_u_literal.core.st|(35-75): string constants containing a backslash followed by 'u' are not supported by the CBMC 6.11 translation because CBMC reads them as SMT-LIB escapes"
+  "backslash_u_literal.core.st|(35-74): string constants containing a backslash followed by 'u' are not supported by the CBMC 6.11 translation because CBMC reads them as SMT-LIB escapes"
   "lone_surrogate_literal.core.st|(35-66): [toGotoExpr] a string with a lone surrogate (U+D800-U+DFFF) is not supported: CBMC's strings are text"
   "cover_direct.core.st|(53-86): cover c_direct: the procedure applies Str.Lt, which CBMC 6.11 does not interpret, so a witness CBMC reports for this cover may not exist"
   "cover_indirect.core.st|(108-130): cover c_indirect: the procedure applies Str.Lt, which CBMC 6.11 does not interpret, so a witness CBMC reports for this cover may not exist"
-  "cover_unrelated.core.st|(117-141): cover c_int: the procedure applies Str.Lt, which CBMC 6.11 does not interpret, so a witness CBMC reports for this cover may not exist"
-  "loop_bound_too_large.core.st|(99-170): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 0 and 4294967296"
-  "loop_bound_symbolic_local.core.st|(50-113): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
-  "loop_bound_symbolic_formal.core.st|(42-105): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
-  "loop_bound_symbolic_quoted.core.st|(60-133): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and a and b"
-  "loop_bound_symbolic_marker.core.st|(154-321): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1"
-  "refusal_before_internal_error.core.st|(99-162): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
+  "cover_unrelated.core.st|(116-140): cover c_int: the procedure applies Str.Lt, which CBMC 6.11 does not interpret, so a witness CBMC reports for this cover may not exist"
+  "loop_bound_too_large.core.st|(98-168): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 0 and 4294967296"
+  "loop_bound_symbolic_local.core.st|(50-112): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
+  "loop_bound_symbolic_formal.core.st|(42-104): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
+  "loop_bound_symbolic_quoted.core.st|(60-132): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and a and b"
+  "loop_bound_symbolic_marker.core.st|(154-320): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1"
+  "refusal_before_internal_error.core.st|(98-160): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n"
   "structured_loop.core.st|@contains:[transformToGoto] We can process Strata Core commands only, not statements!"
 )
 declare -A reject_entries=()

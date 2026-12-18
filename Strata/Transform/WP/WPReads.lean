@@ -183,7 +183,7 @@ private theorem resolveObls_fv :
       cs.mapM (fun (isCover, l, e, md) => do
         let e ← resolveE T Y e
         pure (if isCover then (.cmd (.cmd (.cover l e md)) : PStmt P)
-          else .cmd (.cmd (.assert l e md)))) = .ok cs' →
+          else .cmd (.cmd (.check l e md)))) = .ok cs' →
       ∀ x ∈ Block.freeVars cs', x ∈ cs.flatMap (fun c => wreads c.2.2.1)
   | [], _, rfl, x, hx => by simp [Block.freeVars] at hx
   | (b, l, e, md) :: cs, cs', h, x, hx => by

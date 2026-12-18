@@ -48,8 +48,8 @@ opaque Handle
 procedure distinctValues(a: Handle, b: Handle)
   opaque
 {
-  assert a == b
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == b
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -67,8 +67,8 @@ procedure id<T>(x: T): T { return x };
 procedure reflexive(a: Handle)
   opaque
 {
-  assert a == a;
-  assert id(a) == a
+  check a == a;
+  check id(a) == a
 };
 #end
 
@@ -87,8 +87,8 @@ procedure id<T>(x: T): T { return x };
 procedure typeArgsFlow(si: Token<int>, sb: Token<bool>)
   opaque
 {
-  assert id(si) == si;
-  assert id(sb) == sb
+  check id(si) == si;
+  check id(sb) == sb
 };
 #end
 
@@ -103,8 +103,8 @@ opaque Token<T>
 procedure notAllEqual(si: Token<int>, sj: Token<int>)
   opaque
 {
-  assert si == sj
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check si == sj
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -203,6 +203,6 @@ procedure writeThenRead(c: Container, x: Handle)
   modifies c
 {
   c#h := x;
-  assert c#h == x
+  check c#h == x
 };
 #end

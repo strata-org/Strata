@@ -210,6 +210,10 @@ private theorem CmdHasType_transport {C : LContext CoreLParams}
     exact ⟨Ξ, .assert _ Ξ l e md Ξ (HasType_FindEq C _ _ _ _ hR hexpr)
       (writtenAnnotsOk_of_aliases_eq hR.aliases hann) hsc (TContext.Equiv.refl _),
       hR.trans hEqv.toFindEq.symm⟩
+  | check l e md Γo hexpr hann hsc hEqv =>
+    exact ⟨Ξ, .check _ Ξ l e md Ξ (HasType_FindEq C _ _ _ _ hR hexpr)
+      (writtenAnnotsOk_of_aliases_eq hR.aliases hann) hsc (TContext.Equiv.refl _),
+      hR.trans hEqv.toFindEq.symm⟩
   | assume l e md Γo hexpr hann hsc hEqv =>
     exact ⟨Ξ, .assume _ Ξ l e md Ξ (HasType_FindEq C _ _ _ _ hR hexpr)
       (writtenAnnotsOk_of_aliases_eq hR.aliases hann) hsc (TContext.Equiv.refl _),
@@ -289,6 +293,10 @@ theorem CmdExtHasType_idents_irrel (C : Expression.TyContext) (P : Program)
       exact .cmd _ _ _ _ _ (.assert _ Γ l e md Γ'
         (HasType_idents_irrel C j Γ _ _ hexpr)
         (writtenAnnotsOk_idents_irrel C j Γ e hann) hsc hEqv)
+    | check l e md Γ' hexpr hann hsc hEqv =>
+      exact .cmd _ _ _ _ _ (.check _ Γ l e md Γ'
+        (HasType_idents_irrel C j Γ _ _ hexpr)
+        (writtenAnnotsOk_idents_irrel C j Γ e hann) hsc hEqv)
     | assume l e md Γ' hexpr hann hsc hEqv =>
       exact .cmd _ _ _ _ _ (.assume _ Γ l e md Γ'
         (HasType_idents_irrel C j Γ _ _ hexpr)
@@ -314,6 +322,7 @@ private theorem CmdHasType_MonoScope {C : LContext CoreLParams} {Δ Δ' : Writte
   | set_det _ _ _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | set_nondet _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | assert _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
+  | check _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | assume _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | cover _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
 

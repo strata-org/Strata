@@ -42,12 +42,12 @@ spec {
 
   listOfOpt := Cons(Some(42), Nil());
 
-  assert [isCons]: List..isCons(listOfOpt);
+  check [isCons]: List..isCons(listOfOpt);
 
   headOpt := List..hd(listOfOpt);
   value := Option..OptionVal(headOpt);
 
-  assert [valueIs42]: value == 42;
+  check [valueIs42]: value == 42;
 };
 #end
 
@@ -113,7 +113,7 @@ spec {
   vp := Container..visiblePart(container);
   assume vp == 42;
 
-  assert [isWithHidden]: Container..isWithHidden(container);
+  check [isWithHidden]: Container..isWithHidden(container);
 };
 #end
 

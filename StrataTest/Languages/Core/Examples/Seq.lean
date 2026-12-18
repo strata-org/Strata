@@ -26,13 +26,13 @@ procedure P()
   t := Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30);
   assume [s_empty]: Sequence.length(s) == 0;
 
-  assert [t_length]: Sequence.length(t) == 3;
-  assert [t_0]: Sequence.select(t, 0) == 10;
-  assert [t_1]: Sequence.select(t, 1) == 20;
-  assert [t_2]: Sequence.select(t, 2) == 30;
+  check [t_length]: Sequence.length(t) == 3;
+  check [t_0]: Sequence.select(t, 0) == 10;
+  check [t_1]: Sequence.select(t, 1) == 20;
+  check [t_2]: Sequence.select(t, 2) == 30;
 
   // This should fail: length is 3, not 0
-  assert [t_length_wrong]: Sequence.length(t) == 0;
+  check [t_length_wrong]: Sequence.length(t) == 0;
 };
 #end
 
@@ -50,11 +50,11 @@ procedure P ()
   var t : (Sequence int);
   t := Sequence.build(Sequence.build(Sequence.build(s, 10), 20), 30);
   assume [s_empty]: Sequence.length(s) == 0;
-  assert [t_length]: Sequence.length(t) == 3;
-  assert [t_0]: Sequence.select(t, 0) == 10;
-  assert [t_1]: Sequence.select(t, 1) == 20;
-  assert [t_2]: Sequence.select(t, 2) == 30;
-  assert [t_length_wrong]: Sequence.length(t) == 0;
+  check [t_length]: Sequence.length(t) == 3;
+  check [t_0]: Sequence.select(t, 0) == 10;
+  check [t_1]: Sequence.select(t, 1) == 20;
+  check [t_2]: Sequence.select(t, 2) == 30;
+  check [t_length_wrong]: Sequence.length(t) == 0;
 };
 -/
 #guard_msgs in
@@ -125,28 +125,28 @@ procedure SeqOps()
   // --- append ---
   u := Sequence.build(Sequence.build(s, 40), 50);
   v := Sequence.append(t, u);
-  assert [append_length]: Sequence.length(v) == 5;
-  assert [append_elem_0]: Sequence.select(v, 0) == 10;
-  assert [append_elem_4]: Sequence.select(v, 4) == 50;
+  check [append_length]: Sequence.length(v) == 5;
+  check [append_elem_0]: Sequence.select(v, 0) == 10;
+  check [append_elem_4]: Sequence.select(v, 4) == 50;
 
   // --- update ---
   u := Sequence.update(t, 1, 99);
-  assert [update_length]: Sequence.length(u) == 3;
-  assert [update_same]: Sequence.select(u, 1) == 99;
-  assert [update_other]: Sequence.select(u, 0) == 10;
+  check [update_length]: Sequence.length(u) == 3;
+  check [update_same]: Sequence.select(u, 1) == 99;
+  check [update_other]: Sequence.select(u, 0) == 10;
 
   // --- contains ---
-  assert [contains_yes]: Sequence.contains(t, 20);
+  check [contains_yes]: Sequence.contains(t, 20);
 
   // --- take ---
   u := Sequence.take(t, 2);
-  assert [take_length]: Sequence.length(u) == 2;
-  assert [take_elem]: Sequence.select(u, 0) == 10;
+  check [take_length]: Sequence.length(u) == 2;
+  check [take_elem]: Sequence.select(u, 0) == 10;
 
   // --- drop ---
   u := Sequence.drop(t, 1);
-  assert [drop_length]: Sequence.length(u) == 2;
-  assert [drop_elem]: Sequence.select(u, 0) == 20;
+  check [drop_length]: Sequence.length(u) == 2;
+  check [drop_elem]: Sequence.select(u, 0) == 20;
 };
 #end
 
@@ -260,12 +260,12 @@ procedure SeqEmpty()
 
   // Create an empty sequence using Sequence.empty syntax
   s := Sequence.empty<int>();
-  assert [empty_length]: Sequence.length(s) == 0;
+  check [empty_length]: Sequence.length(s) == 0;
 
   // Build on top of an empty sequence
   s := Sequence.build(Sequence.empty<int>(), 42);
-  assert [build_on_empty_length]: Sequence.length(s) == 1;
-  assert [build_on_empty_elem]: Sequence.select(s, 0) == 42;
+  check [build_on_empty_length]: Sequence.length(s) == 1;
+  check [build_on_empty_elem]: Sequence.select(s, 0) == 42;
 };
 #end
 
@@ -281,10 +281,10 @@ procedure SeqEmpty ()
 {
   var s : (Sequence int);
   s := Sequence.empty<int>();
-  assert [empty_length]: Sequence.length(s) == 0;
+  check [empty_length]: Sequence.length(s) == 0;
   s := Sequence.build(Sequence.empty<int>(), 42);
-  assert [build_on_empty_length]: Sequence.length(s) == 1;
-  assert [build_on_empty_elem]: Sequence.select(s, 0) == 42;
+  check [build_on_empty_length]: Sequence.length(s) == 1;
+  check [build_on_empty_elem]: Sequence.select(s, 0) == 42;
 };
 -/
 #guard_msgs in
@@ -331,9 +331,9 @@ procedure SeqEmptyTypes()
   ssi := Sequence.empty<Sequence int>();
   smi := Sequence.empty<Map int bool>();
 
-  assert [bool_len]: Sequence.length(sb) == 0;
-  assert [seq_seq_len]: Sequence.length(ssi) == 0;
-  assert [seq_map_len]: Sequence.length(smi) == 0;
+  check [bool_len]: Sequence.length(sb) == 0;
+  check [seq_seq_len]: Sequence.length(ssi) == 0;
+  check [seq_map_len]: Sequence.length(smi) == 0;
 };
 #end
 
@@ -352,9 +352,9 @@ procedure SeqEmptyTypes ()
   sb := Sequence.empty<bool>();
   ssi := Sequence.empty<Sequence int>();
   smi := Sequence.empty<Map int bool>();
-  assert [bool_len]: Sequence.length(sb) == 0;
-  assert [seq_seq_len]: Sequence.length(ssi) == 0;
-  assert [seq_map_len]: Sequence.length(smi) == 0;
+  check [bool_len]: Sequence.length(sb) == 0;
+  check [seq_seq_len]: Sequence.length(ssi) == 0;
+  check [seq_map_len]: Sequence.length(smi) == 0;
 };
 -/
 #guard_msgs in
@@ -395,8 +395,8 @@ procedure P()
   assume [g_0]: Sequence.select!(g, 0) == 10;
   assume [g_1]: Sequence.select!(g, 1) == 20;
 
-  assert [read_0]: Sequence.select!(g, 0) == 10;
-  assert [read_1]: Sequence.select!(g, 1) == 20;
+  check [read_0]: Sequence.select!(g, 0) == 10;
+  check [read_1]: Sequence.select!(g, 1) == 20;
 };
 #end
 
@@ -414,8 +414,8 @@ procedure P ()
   assume [g_len]: Sequence.length(g) == 2;
   assume [g_0]: Sequence.select!(g, 0) == 10;
   assume [g_1]: Sequence.select!(g, 1) == 20;
-  assert [read_0]: Sequence.select!(g, 0) == 10;
-  assert [read_1]: Sequence.select!(g, 1) == 20;
+  check [read_0]: Sequence.select!(g, 0) == 10;
+  check [read_1]: Sequence.select!(g, 1) == 20;
 };
 -/
 #guard_msgs in
@@ -452,8 +452,8 @@ procedure P()
   t := Sequence.build(Sequence.build(s, 10), 20);
   assume [s_empty]: Sequence.length(s) == 0;
 
-  assert [reads_20]: Sequence.select!(t, 1) == 20;
-  assert [reads_10]: Sequence.select!(t, 0) == 10;
+  check [reads_20]: Sequence.select!(t, 1) == 20;
+  check [reads_10]: Sequence.select!(t, 0) == 10;
 };
 #end
 
@@ -560,10 +560,10 @@ const g : Sequence int;
 procedure P()
 {
   assume [g_len]: Sequence.length(g) == 2;
-  assert [select_pair]: Sequence.select(g, 0) == Sequence.select!(g, 0);
-  assert [update_pair]: Sequence.update(g, 0, 7) == Sequence.update!(g, 0, 7);
-  assert [take_pair]: Sequence.take(g, 1) == Sequence.take!(g, 1);
-  assert [drop_pair]: Sequence.drop(g, 1) == Sequence.drop!(g, 1);
+  check [select_pair]: Sequence.select(g, 0) == Sequence.select!(g, 0);
+  check [update_pair]: Sequence.update(g, 0, 7) == Sequence.update!(g, 0, 7);
+  check [take_pair]: Sequence.take(g, 1) == Sequence.take!(g, 1);
+  check [drop_pair]: Sequence.drop(g, 1) == Sequence.drop!(g, 1);
 };
 #end
 
@@ -618,7 +618,7 @@ const g : Sequence int;
 procedure Q()
 {
   assume [g_len]: Sequence.length(g) == 2;
-  assert [select_oob]: Sequence.select(g, 5) == Sequence.select!(g, 5);
+  check [select_oob]: Sequence.select(g, 5) == Sequence.select!(g, 5);
 };
 #end
 
@@ -706,7 +706,7 @@ function gTake(s : Sequence int) : Sequence int { Sequence.take(s, 1) }
 procedure P()
 {
   assume [g_len]: Sequence.length(g) == 3;
-  assert [a]: gTake(g) == Sequence.take(g, 1);
+  check [a]: gTake(g) == Sequence.take(g, 1);
 };
 #end
 

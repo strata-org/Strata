@@ -72,7 +72,7 @@ procedure P(a : int)
   var b : int;
   assume [neg]: int.lt(a, 0);
   call Q(a, out b);
-  assert [pos]: int.gt(b, 0);
+  check [pos]: int.gt(b, 0);
 };
 #end
 

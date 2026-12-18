@@ -60,7 +60,7 @@ const k : T;
 axiom [onlyk]: forall a : T :: a == k;
 procedure Q(x : T, y : T)
 {
-  assert [same]: x == y;
+  check [same]: x == y;
   cover [diff]: x != y;
 };
 #end
@@ -96,7 +96,7 @@ program Core;
 axiom [no]: false;
 procedure test(i : int)
 {
-  assert [two]: i == 2;
+  check [two]: i == 2;
   cover [reach]: i == 1;
 };
 #end
@@ -110,7 +110,7 @@ function f(x : int) : int;
 axiom [fz]: forall x : int :: f(x) == 0;
 procedure g()
 {
-  assert [one]: f(1) == 1;
+  check [one]: f(1) == 1;
   cover [cf]: f(1) == 1;
 };
 #end
@@ -127,7 +127,7 @@ axiom [sel7]: forall i : int :: Sequence.select!(Sequence.build(Sequence.empty<i
 procedure P(i : int)
 {
   assume [far]: i == 5;
-  assert [seven]: Sequence.select!(Sequence.build(Sequence.empty<int>(), 7), i) == 7;
+  check [seven]: Sequence.select!(Sequence.build(Sequence.empty<int>(), 7), i) == 7;
   cover [other]: Sequence.select!(Sequence.build(Sequence.empty<int>(), 7), i) == 8;
 };
 #end
@@ -146,7 +146,7 @@ rec function f (x : int) : int
 { int.add(f(x), 1) };
 procedure g(i : int)
 {
-  assert [two]: i == 2;
+  check [two]: i == 2;
 };
 #end
 
@@ -228,7 +228,7 @@ function f(x : int) : int;
 axiom [fbit]: forall x : int :: f(x) == 0 || f(x) == 1;
 procedure p(y : int)
 {
-  assert [ybig]: int.gt(y, 0);
+  check [ybig]: int.gt(y, 0);
   cover [yzero]: y == 0;
 };
 #end
@@ -243,7 +243,7 @@ axiom [wnonneg]: forall b : Box :: int.ge(weight(b), 0);
 axiom [wempty]: weight(Empty()) == 0;
 procedure q(b : Box)
 {
-  assert [isEmpty]: Box..isEmpty(b);
+  check [isEmpty]: Box..isEmpty(b);
 };
 #end
 
@@ -257,7 +257,7 @@ function g(a : T) : int;
 axiom [gnonneg]: forall a : T :: int.ge(g(a), 0);
 procedure r(x : T, y : T)
 {
-  assert [same]: x == y;
+  check [same]: x == y;
 };
 #end
 
@@ -314,7 +314,7 @@ function g(a : T) : int;
 axiom [gnonneg]: forall a : T :: int.ge(g(a), 0);
 procedure r(x : T, y : T)
 {
-  assert [same]: x == y;
+  check [same]: x == y;
 };
 #end
 
@@ -350,9 +350,9 @@ axiom [gnot]: forall x : T :: g(x) != x;
 axiom [hmono]: forall x : T :: int.lt(h(x), h(g(x)));
 procedure p(a : T, b : T, c : T)
 {
-  assert [a1]: a == b;
-  assert [a2]: b == c;
-  assert [a3]: a == c;
+  check [a1]: a == b;
+  check [a2]: b == c;
+  check [a3]: a == c;
 };
 #end
 
@@ -501,7 +501,7 @@ const k : T;
 axiom [onlyk]: forall a : T :: sumTo(3) == 6 ==> a == k;
 procedure Q(x : T, y : T)
 {
-  assert [same]: x == y;
+  check [same]: x == y;
 };
 #end
 
@@ -522,7 +522,7 @@ const k : T;
 axiom [onlyk]: forall a : T :: len(Cons(1, Nil())) == 1 ==> a == k;
 procedure Q(x : T, y : T)
 {
-  assert [same]: x == y;
+  check [same]: x == y;
 };
 #end
 
@@ -537,7 +537,7 @@ program Core;
 axiom [d0]: forall x : int :: int.div(x, 0) == 0;
 procedure P(x : int)
 {
-  assert [dz]: int.div(x, 0) == 0;
+  check [dz]: int.div(x, 0) == 0;
   cover [dzo]: int.div(x, 0) == 1;
 };
 #end
@@ -562,7 +562,7 @@ procedure Q(x : T, y : T)
   } else {
     i := 11;
   }
-  assert [ten]: i == 10;
+  check [ten]: i == 10;
 };
 #end
 
@@ -621,7 +621,7 @@ procedure Q()
   } else {
     while (int.lt(i, 10)) invariant int.ge(i, 0) { i := int.add(i, 1); }
   }
-  assert [ten]: i == 10;
+  check [ten]: i == 10;
 };
 #end
 

@@ -217,7 +217,7 @@ private theorem scopedReads_of_freeVars (sc : Expression.Ident → Prop) :
           fun y hy => h y (by simpa [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars] using hy)
         refine ⟨fun y hy => by simp [Cmd.getVars, ExprOrNondet.getVars] at hy,
           scopedReads_of_freeVars _ rest hr fun y hy => .inl (h' y (List.mem_append_right _ hy))⟩
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       have h' : ∀ y ∈ exprFV (P := Expression) e ++ Block.freeVars (embedStmts rest), sc y :=
         fun y hy => h y (by simpa [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars] using hy)
       exact ⟨fun y hy => h' y (List.mem_append_left _ (by

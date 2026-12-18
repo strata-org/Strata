@@ -39,7 +39,7 @@ private def failPgm :=
 program Core;
 procedure P(x : int)
 {
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 #end
 
@@ -182,7 +182,7 @@ rec function f (x : int) : int
 };
 procedure P(y : int)
 {
-  assert [t]: int.gt(y, 0);
+  check [t]: int.gt(y, 0);
 };
 #end
 
@@ -244,7 +244,7 @@ open _root_.Core _root_.Imperative in
 /-- The obligation unit `var x := 5; assert [g]: x == 6`. -/
 private def body : List Statement :=
   [Statement.init "x" (.forAll [] .int) (.det (.intConst coreLoc 5)) .empty,
-   Statement.assert "g" goal .empty]
+   Statement.check "g" goal .empty]
 
 open _root_.Core _root_.Imperative in
 /-- The obligation `x == 6` under the definition `x := 5`. -/

@@ -90,6 +90,7 @@ theorem Statement.typeCheckCmd_declTyRel
     | setDet => exact List.Rel₂.nil
     | setNondet => exact List.Rel₂.nil
     | assert => exact List.Rel₂.nil
+    | check => exact List.Rel₂.nil
     | assume => exact List.Rel₂.nil
     | cover => exact List.Rel₂.nil
   | call => exact List.Rel₂.nil
@@ -145,6 +146,7 @@ private theorem renameCmd_initTypes (rigid : List TyIdentifier) (m : WrittenTyVa
           exact ⟨[], by simp only [LMonoTy.subst, Subst.hasEmptyScopes, List.all_nil, ite_true]⟩
     | set x e md => exact List.Rel₂.nil
     | assert l e md => exact List.Rel₂.nil
+    | check l e md => exact List.Rel₂.nil
     | assume l e md => exact List.Rel₂.nil
     | cover l e md => exact List.Rel₂.nil
   | call => exact List.Rel₂.nil

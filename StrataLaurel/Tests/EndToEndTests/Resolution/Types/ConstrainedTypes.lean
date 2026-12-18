@@ -27,6 +27,6 @@ procedure callerGood()
   opaque
 {
   var x: int := goodFunc();
-  assert x >= 0
+  check x >= 0
 };
 #end

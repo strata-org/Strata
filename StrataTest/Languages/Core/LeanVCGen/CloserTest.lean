@@ -42,7 +42,7 @@ spec {
 }
 {
   y := int.mul(a, int.mul(b, c));
-  assert [p]: int.le(y, 1);
+  check [p]: int.le(y, 1);
 };
 #end
 

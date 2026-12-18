@@ -154,6 +154,8 @@ instance : ToExpr (Cmd Core.Expression) where
     | .set x e m => mkApp4 (pConst ``Imperative.Cmd.set) pureE (toExpr x) (toExpr e) (toExpr m)
     | .assert l e m => mkApp4 (pConst ``Imperative.Cmd.assert) pureE (toExpr l) (toExpr e)
         (toExpr m)
+    | .check l e m => mkApp4 (pConst ``Imperative.Cmd.check) pureE (toExpr l) (toExpr e)
+        (toExpr m)
     | .assume l e m => mkApp4 (pConst ``Imperative.Cmd.assume) pureE (toExpr l) (toExpr e)
         (toExpr m)
     | .cover l e m => mkApp4 (pConst ``Imperative.Cmd.cover) pureE (toExpr l) (toExpr e) (toExpr m)

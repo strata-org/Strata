@@ -32,12 +32,12 @@ private def callerAndCallee :=
 program Core;
 procedure callee(x : int)
 {
-  assert [inner]: int.lt(0, x);
+  check [inner]: int.lt(0, x);
 };
 procedure __main__(y : int)
 {
   call callee(y);
-  assert [direct]: int.lt(0, y);
+  check [direct]: int.lt(0, y);
 };
 #end
 
@@ -105,7 +105,7 @@ spec { requires [pre]: int.lt(0, x); }
 procedure __main__(y : int)
 {
   call callee(y);
-  assert [direct]: int.lt(0, y);
+  check [direct]: int.lt(0, y);
 };
 #end
 

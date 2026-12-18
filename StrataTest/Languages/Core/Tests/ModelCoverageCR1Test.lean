@@ -78,7 +78,7 @@ private def typeCheckObligation (F : @Lambda.Factory CoreLParams)
   let pc ← entries.mapM entryStmt
   let goal := if obligation.property == .cover then
     Statement.cover obligation.label obligation.obligation #[]
-    else Statement.assert obligation.label obligation.obligation #[]
+    else Statement.check obligation.label obligation.obligation #[]
   let defined := entries.filterMap fun | .varDecl n _ _ => some n | _ => none
   let exprs := obligation.obligation :: entries.flatMap fun
     | .assumption _ e _ | .varDecl _ _ (.det e) => [e]
@@ -95,7 +95,8 @@ private def typeCheckObligation (F : @Lambda.Factory CoreLParams)
   let some (.proc p _) := prog.decls.head? | .error "no procedure"
   let .structured ss _ := p.body | .error "unstructured body"
   let g ← match ss.getLast? with
-    | some (Statement.assert _ g _) | some (Statement.cover _ g _) => pure g
+    | some (Statement.assert _ g _) | some (Statement.check _ g _)
+    | some (Statement.cover _ g _) => pure g
     | _ => .error "no goal"
   let pc ← ss.dropLast.mapM stmtEntry
   return { obligation with assumptions := [pc], obligation := g }

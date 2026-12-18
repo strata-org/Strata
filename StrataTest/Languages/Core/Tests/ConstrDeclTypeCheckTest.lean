@@ -24,7 +24,7 @@ program Core;
 function kf(x : int) : int;
 procedure P() {
   assume [same]: kf(1) == kf(2);
-  assert [differ]: !(kf(1) == kf(2));
+  check [differ]: !(kf(1) == kf(2));
 };
 #end
 

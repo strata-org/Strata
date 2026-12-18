@@ -39,7 +39,7 @@ spec {
 
 procedure second()
 {
-  assert [bad]: false;
+  check [bad]: false;
 };
 #end
 

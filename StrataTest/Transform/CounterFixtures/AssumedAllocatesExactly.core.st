@@ -11,7 +11,7 @@ spec {
   requires [aeSelf]: Heap.allocatesExactly(h, h, r);
 }
 {
-  assert [aeFalse]: false;
+  check [aeFalse]: false;
 };
 
 // Assumed through a callee's contract; the empty body is all the implementation says.
@@ -28,7 +28,7 @@ spec {
 }
 {
   call Probe.aeCallee(r, inout h);
-  assert [callerFalse]: false;
+  check [callerFalse]: false;
 };
 
 // An allocating summary guarantees freshness to its caller.

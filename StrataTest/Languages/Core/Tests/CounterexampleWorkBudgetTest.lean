@@ -170,7 +170,7 @@ decreases k
 procedure F(x : int, j : int) {
   assume [jj]: j == 12;
   var r : int := fib(j);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -184,7 +184,7 @@ decreases k
 procedure F(x : int, j : int) {
   assume [jj]: j == 16;
   var r : int := fib(j);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -198,7 +198,7 @@ decreases k
 procedure F(x : int, j : int) {
   assume [jj]: j == 9;
   var r : int := fib(j);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -212,7 +212,7 @@ decreases k
 procedure F(x : int, j : int) {
   assume [jj]: j == 10;
   var r : int := fib(j);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -226,7 +226,7 @@ decreases k
 procedure F(x : int, j : int) {
   assume [jj]: j == 20;
   var r : int := fib(j);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -240,7 +240,7 @@ decreases k
 procedure F(x : int, j : int) {
   assume [jj]: j == 21;
   var r : int := fib(j);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -297,7 +297,7 @@ procedure G(n : int, out r : int) { r := fib(n); };
 procedure P(x : int) {
   var r : int := 0;
   call G(16, out r);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -311,7 +311,7 @@ decreases k
 procedure P(x : int) {
   var j : int := 0;
   while (int.lt(j, 16)) { j := int.add(j, 1); var r : int := fib(j); }
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -323,7 +323,7 @@ program Core;
 inline function dup (v : int) : int
 { if int.gt(v, 0) then int.add(v, v) else int.sub(v, v) }
 procedure P(x : int, c : int) {
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
   var d : int := dup(dup(dup(dup(dup(dup(dup(dup(dup(dup(dup(dup(c))))))))))));
 };
 #end
@@ -337,7 +337,7 @@ function rd (h : H) : int { H..d!(h) }
 procedure P(inout h : H, x : int) {
   h := MkH(H..d!(h));
   var v : int := rd(h);
-  assert [t]: x != 7;
+  check [t]: x != 7;
 };
 #end
 
@@ -352,7 +352,7 @@ procedure P(x : int, c : int) {
   var d : int := int.add(c, 1);
   cover [cv2]: int.gt(d, 0);
   cover [cv3]: int.lt(d, 5);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -361,7 +361,7 @@ private def mapSelfRead :=
 #strata
 program Core;
 procedure P(inout g : Map int int) {
-  assert [a]: int.le(g[5], 1);
+  check [a]: int.le(g[5], 1);
   g[2] := g[0];
   cover [c]: int.le(g[1], 1);
 };
@@ -376,7 +376,7 @@ procedure F(g : Map int int, out y : int) { y := g[1]; };
 procedure P(inout g : Map int int, x : int) {
   var y : int := 0;
   call F(g[2 := g[0]], out y);
-  assert [t]: x != 7;
+  check [t]: x != 7;
 };
 #end
 
@@ -445,7 +445,7 @@ decreases k
 { if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
 procedure P(x : int, j : int) {
   assume [jj]: j == 12;
-  if * { assert [a]: int.lt(x, 0); } else { }
+  if * { check [a]: int.lt(x, 0); } else { }
   var r : int := fib(j);
 };
 #end
@@ -473,14 +473,14 @@ rec function fib (k : int) : int
 decreases k
 { if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
 procedure P(x : int) {
-  assert [a0]: x != int.add(fib(6), 0);
-  assert [a1]: x != int.add(fib(6), 1);
-  assert [a2]: x != int.add(fib(6), 2);
-  assert [a3]: x != int.add(fib(6), 3);
-  assert [a4]: x != int.add(fib(6), 4);
-  assert [a5]: x != int.add(fib(6), 5);
-  assert [a6]: x != int.add(fib(6), 6);
-  assert [a7]: x != int.add(fib(6), 7);
+  check [a0]: x != int.add(fib(6), 0);
+  check [a1]: x != int.add(fib(6), 1);
+  check [a2]: x != int.add(fib(6), 2);
+  check [a3]: x != int.add(fib(6), 3);
+  check [a4]: x != int.add(fib(6), 4);
+  check [a5]: x != int.add(fib(6), 5);
+  check [a6]: x != int.add(fib(6), 6);
+  check [a7]: x != int.add(fib(6), 7);
 };
 #end
 
@@ -495,8 +495,8 @@ decreases k
 procedure P(x : int, j : int) {
   assume [jj]: j == 12;
   var r : int := 0;
-  if (int.gt(x, 0)) { r := fib(j); assert [u]: int.ge(r, 0); } else { r := 0; }
-  assert [t]: int.gt(x, 0);
+  if (int.gt(x, 0)) { r := fib(j); check [u]: int.ge(r, 0); } else { r := 0; }
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -509,7 +509,7 @@ procedure F(g : Map int (Sequence int), out y : Sequence int) { y := g[1]; };
 procedure P(inout g : Map int (Sequence int), x : int) {
   var y : Sequence int;
   call F(g[2 := g[0]], out y);
-  assert [t]: x != 7;
+  check [t]: x != 7;
 };
 #end
 
@@ -534,7 +534,7 @@ private def wide : Core.Program :=
             (iop "Int.Ge" .bool (x i) (.intConst coreLoc 0)) .empty) ++
           (List.range n).map (fun i => Statement.init ⟨s!"s{i}", ()⟩ (.forAll [] .int)
             (.det (if i == 0 then x 0 else iop "Int.Add" .int (s (i - 1)) (x i))) .empty) ++
-          [Statement.assert "t" (iop "Int.Gt" .bool (s (n - 1)) (.intConst coreLoc 7)) .empty])
+          [Statement.check "t" (iop "Int.Gt" .bool (s (n - 1)) (.intConst coreLoc 7)) .empty])
           false } .empty] }
 
 /-- The verdict of `t` under `--cel-mode gating`, with the reason the lift gives for not
@@ -680,7 +680,7 @@ procedure P(out s : int) {
   if (int.gt(c, 0)) { s := int.add(s, 1); } else { s := int.sub(s, 1); }
   havoc c;
   if (int.gt(c, 0)) { s := int.add(s, 1); } else { s := int.sub(s, 1); }
-  assert [big]: s == 12345;
+  check [big]: s == 12345;
 };
 #end
 
@@ -835,8 +835,8 @@ decreases k
 { if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
 procedure P(x : int, j : int, out r : int)
 cfg entry {
-  entry: { assume [jj]: j == 12; r := fib(j); assert [a]: int.gt(r, x); goto done; }
-  done: { assert [t]: int.gt(x, 0); return; }
+  entry: { assume [jj]: j == 12; r := fib(j); check [a]: int.gt(r, x); goto done; }
+  done: { check [t]: int.gt(x, 0); return; }
 };
 #end
 
@@ -876,7 +876,7 @@ cfg entry {
   entry: { assume [jj]: j == 12; branch (int.gt(fib(j), 0)) goto l else goto r; }
   l: { goto done; }
   r: { goto done; }
-  done: { assert [t]: int.gt(x, 0); return; }
+  done: { check [t]: int.gt(x, 0); return; }
 };
 #end
 
@@ -916,7 +916,7 @@ procedure F(x : int, j : int) {
   var r : int := fib(j);
   var y : int := 0;
   if (g(x)) { y := 1; } else { y := 2; }
-  assert [t]: int.gt(y, 1);
+  check [t]: int.gt(y, 1);
 };
 #end
 
@@ -950,7 +950,7 @@ procedure F(x : int, j : int) {
   var r : int := fib(j);
   var y : int := 0;
   if (int.gt(g(x), r)) { y := 1; } else { y := 2; }
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -968,7 +968,7 @@ procedure F(x : int, j : int) {
   assume [ga]: int.gt(g(x), 0);
   var y : int := 0;
   if (int.gt(g(x), r)) { y := 1; } else { y := 2; }
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -989,7 +989,7 @@ procedure F(x : int) {
   var r : int := 0;
   call H(x, out r);
   var v : int := fib(14);
-  assert [t]: int.lt(r, 5);
+  check [t]: int.lt(r, 5);
 };
 #end
 
@@ -1010,7 +1010,7 @@ procedure F(x : int) {
   call G(8, out r);
   var y : int := 0;
   if (int.gt(g(x), r)) { y := 1; } else { y := 2; }
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -1031,7 +1031,7 @@ procedure F(x : int) {
   var u : int := fib(8);
   var r : int := 0;
   if (int.gt(g(x), 0)) { call H(x, out r); } else { r := fib(8); }
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -1176,7 +1176,7 @@ spec { ensures [en]: r == fib(n); }
 procedure F(x : int) {
   var r : int := 0;
   call G(8, out r);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -1219,7 +1219,7 @@ procedure F(x : int, j : int) {
   assume [jj]: j == 14;
   assume [ga]: int.gt(g(x), 0);
   assume [big]: int.ge(fib(j), 0);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 

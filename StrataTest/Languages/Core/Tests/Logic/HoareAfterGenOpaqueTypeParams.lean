@@ -29,7 +29,7 @@ spec {
 {
   assume [refl]: forall y : a :: y == y;
   r := n;
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 
 procedure Id<a>(x : a, out y : a)
@@ -95,7 +95,7 @@ private abbrev reflE (τ : Lambda.LMonoTy) : Core.Expression.Expr :=
 private def mdsOf : Core.Procedure.Body →
     MetaData Core.Expression × MetaData Core.Expression × MetaData Core.Expression
   | .structured [.cmd (.cmd (.assume _ _ m₀)), .cmd (.cmd (.set _ _ m₁)),
-      .cmd (.cmd (.assert _ _ m₂))] _ => (m₀, m₁, m₂)
+      .cmd (.cmd (.check _ _ m₂))] _ => (m₀, m₁, m₂)
   | _ => default
 
 /-- The body over the type parameter `a`, or over its opaque type, with the metadata `m`. -/
@@ -104,7 +104,7 @@ private abbrev bodyAt (τ : Lambda.LMonoTy)
     Core.Statements :=
   [Core.Statement.assume "refl" (reflE τ) m.1] ++
     ([Core.Statement.set rId (v nId) m.2.1] ++
-      [Core.Statement.assert "nonneg" (ge0 rId) m.2.2])
+      [Core.Statement.check "nonneg" (ge0 rId) m.2.2])
 
 /-- The metadata of the translated body. -/
 private def keepMds := mdsOf keepProc.body
@@ -172,7 +172,7 @@ private theorem keepTgt_triple :
     cases hev
     cases hup with
     | update _ hnew _ => exact ⟨hp, k, hnew, hk⟩
-  · refine Core.Logic.Hoare.assert_eval πo testParams _ _ _ _ (fun _ h => h.1) ?_
+  · refine Core.Logic.Hoare.check_eval πo testParams _ _ _ _ (fun _ h => h.1) ?_
     intro ρ ⟨hp, k, hr, hk⟩
     rw [ge0_eval hp hr, decide_eq_true hk]
     rfl

@@ -54,7 +54,7 @@ private def prog :=
 program Core;
 procedure f(out y : int) {
   call g(out y);
-  assert [bad]: false;
+  check [bad]: false;
 };
 inline function h(x : int) : int { x }
 procedure g(out r : int) spec { ensures [post]: (r == h(0)); } { r := 0; };
@@ -122,7 +122,7 @@ procedure f (out y : int)
   var $__callElimTmp_y_0 : int := y;
   havoc y;
   assume [$__callElimAssume_post_1]: y == h(0);
-  assert [bad]: false;
+  check [bad]: false;
 };
 inline function h (x : int) : int {
   x

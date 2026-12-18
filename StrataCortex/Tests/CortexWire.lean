@@ -2945,9 +2945,9 @@ cfg $cteEntry {
     goto b0;
   }
   $uncaught$exn0: {
-    assert [uncaught_exception]: false;
+    check [uncaught_exception]: false;
     assume [uncaught_exception]: false;
-    assert [constraint_Empty_0]: false;
+    check [constraint_Empty_0]: false;
     return;
   }
   $raise$exn1: {
@@ -2955,7 +2955,7 @@ cfg $cteEntry {
     goto $uncaught$exn0;
   }
   b0: {
-    assert [a]: false;
+    check [a]: false;
     $callResult0 := x;
     call q(out $callResult0, out $callThrown, out $callExc, inout $heap);
     assume [constraint_Empty_1]: $callThrown || false;
@@ -2963,7 +2963,7 @@ cfg $cteEntry {
   }
   $noThrow$exn2: {
     x := $callResult0;
-    assert [constraint_Empty_2]: false;
+    check [constraint_Empty_2]: false;
     return;
   }
 };

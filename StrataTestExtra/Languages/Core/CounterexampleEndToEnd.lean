@@ -24,7 +24,7 @@ program Core;
 procedure P() {
   var x : int;
   havoc x;
-  assert [must_be_42]: (x == 42);
+  check [must_be_42]: (x == 42);
 };
 #end
 

@@ -136,9 +136,8 @@ private theorem lastAssertReflected_of_reflectsLastAssertion
     {I : ConditionInterp Expression} (h : Trace.ReflectsLastAssertion I R) :
     LastAssertReflected R I I := by
   intro t t' hr hv t₀ c ht w hw
-  subst ht
-  obtain ⟨pre', post, rfl, hA⟩ := h t₀ c t' hr
-  exact (Trace.AssertionsValid_iff_occurrences I).1 hv pre' c post rfl w (hA w hw)
+  obtain ⟨pre', post, hpost, hA⟩ := h t₀ c t' (by rcases ht with rfl | rfl <;> simp [hr])
+  exact (Trace.AssertionsValid_iff_occurrences I).1 hv pre' c post hpost w (hA w hw)
 
 /-- The prefix relation of loop elimination over `F` reflects the validity of the last assertion
     of each prefix under the reading of conditions over `F`. -/
@@ -1078,7 +1077,8 @@ private theorem carried_ground :
       Cmd.modifiedVars] at hx
     exact hn.2 x hx trivial
   | .cmd (.cmd (.init ..)), _, _, _, _, hx, _ | .cmd (.cmd (.assert ..)), _, _, _, _, hx, _
-  | .cmd (.cmd (.assume ..)), _, _, _, _, hx, _ | .cmd (.cmd (.cover ..)), _, _, _, _, hx, _ => by
+  | .cmd (.cmd (.check ..)), _, _, _, _, hx, _ | .cmd (.cmd (.assume ..)), _, _, _, _, hx, _
+  | .cmd (.cmd (.cover ..)), _, _, _, _, hx, _ => by
     simp [Stmt.modifiedVars, HasVarsImp.modifiedVars, CmdExt.modifiedVars,
       Cmd.modifiedVars] at hx
   | .cmd (.call ..), _, _, hc, _, _, _ => by

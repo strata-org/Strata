@@ -430,6 +430,7 @@ theorem extractGoLinked_events_prefix
         EventsPrefixOK base arr := by
     induction pc, events, ss, acc using extractGoLinked_induct procName entry <;>
       simp_all only [extractGoLinked_nil, extractGoLinked_assert, extractGoLinked_cover,
+        extractGoLinked_check,
         extractGoLinked_assume, extractGoLinked_ite, extractGoLinked_init,
         extractGoLinked_unsupported, bind, Except.bind, Except.ok.injEq, reduceCtorEq,
         forall_eq'] <;>
@@ -503,7 +504,8 @@ private theorem extractGoLinked_assumes_prepend
         AssumesPrependOK root arr := by
     induction pc, events, ss, acc using extractGoLinked_induct procName entry <;>
       simp_all +zetaDelta only [extractGoLinked_nil, extractGoLinked_assert,
-        extractGoLinked_cover, extractGoLinked_assume, extractGoLinked_ite, extractGoLinked_init,
+        extractGoLinked_cover, extractGoLinked_check, extractGoLinked_assume, extractGoLinked_ite,
+        extractGoLinked_init,
         extractGoLinked_unsupported, Except.bind_is_ok, Except.ok.injEq, forall_eq',
         forall_exists_index, and_imp, reduceCtorEq, forall_const]
     case case4 | case6 =>

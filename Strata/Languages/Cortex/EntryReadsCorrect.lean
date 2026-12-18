@@ -295,7 +295,7 @@ theorem evRel_ensuresEvents {Γ : UnorderedProgram} {p : Procedure} {σ₀ : Sto
       (ensuresEvents Γ (flatProc Γ p).ensures ins outs σ₀ s) := by
   rcases flatProc_cases Γ p with h | h <;> rw [h]
   · simp only [ensuresEvents, filter_map_flatPost]
-    exact evRel_postEventsAt (mk := Event.assert) (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩) hb _ _
+    exact evRel_postEventsAt (mk := Event.check) (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩) hb _ _
   · exact CopyAssignedInputs.EvRel.refl _
 
 /-- The assumptions of the rewritten postconditions at a call by the contract are the input's up

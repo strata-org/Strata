@@ -193,8 +193,8 @@ theorem Statements.treeForm_eq (ss : Statements) :
     rw [← ih1, ← ih2]
     cases rest <;>
       simp [Imperative.Block.allSubstmts, Bool.and_assoc, Bool.and_comm, Bool.and_left_comm]
-  case case8 s _ _ _ _ _ _ _ =>
-    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;>
+  case case9 s _ _ _ _ _ _ _ _ =>
+    rcases s with ((_ | _ | ⟨_ | _ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;>
       grind [Imperative.Stmt.allSubstmts, Statement.isTreeForm]
 
 /-- The check of the `hasObligationForm` fact is the language-generic passive form
@@ -204,8 +204,8 @@ theorem Statements.hasObligationForm_eq (ss : Statements) :
   induction ss using Imperative.Block.passiveForm.induct <;>
     simp_all [Statements.hasObligationForm, Imperative.Block.passiveForm,
       Imperative.Block.allSubstmts, Imperative.Stmt.allSubstmts, Statement.isObligationForm]
-  case case7 s _ _ _ _ _ _ =>
-    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;>
+  case case8 s _ _ _ _ _ _ _ =>
+    rcases s with ((_ | _ | ⟨_ | _ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;>
       grind [Imperative.Stmt.allSubstmts, Statement.isObligationForm]
 
 /-! ### Facts and the declarations they read -/

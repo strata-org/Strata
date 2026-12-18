@@ -307,7 +307,7 @@ def simple (s : Scope) : GenM (Command × Scope) := do
       return (.cmd (.set ⟨x, ()⟩ (.det (← expr s (resolved ty) 2)) #[]), s)),
     (if locals.isEmpty then 0 else 1, do
       return (.cmd (.set ⟨(← pick locals).1, ()⟩ .nondet #[]), s)),
-    (3, do return (.cmd (.assert (← label s "assert") (← expr s .bool 2) #[]), s)),
+    (3, do return (.cmd (.check (← label s "assert") (← expr s .bool 2) #[]), s)),
     (1, do
       let e ← if (← below 5) == 0 then pure (.boolConst loc false) else expr s .bool 2
       return (.cmd (.assume (← label s "assume") e #[]), s)),

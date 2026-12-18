@@ -50,7 +50,7 @@ true
 #guard_msgs in
 #eval (evalOne ∅ [.init "x" t[int] (.det eb[#0]) .empty,
                     .set "x" eb[#18] .empty,
-                    .assert "x_eq_18" eb[x == #18] .empty]) |> format
+                    .check "x_eq_18" eb[x == #18] .empty]) |> format
 
 /--
 info: Error:
@@ -85,7 +85,7 @@ _yinit == 12
   ((Env.init (empty_factory := true)).pushScope [("y", (mty[int], eb[_yinit]))])
   [.init "x" t[int] (.det eb[#0]) .empty,
   .set "x" eb[y] .empty,
-  .assert "x_eq_12" eb[x == #12] .empty]) |> format
+  .check "x_eq_12" eb[x == #12] .empty]) |> format
 
 /--
 info: Error:
@@ -166,10 +166,10 @@ true
   .init "m0" t[int] (.det eb[(m #0)]) .empty,
   .set "m" eb[λ (if (%0 == #1) then #10 else ((m : int → int) %0))] .empty,
   .set "m" eb[λ (if (%0 == #2) then #20 else ((m : int → int) %0))] .empty,
-  .assert "m_5_eq_50" eb[(m #5) == #50] .empty,
-  .assert "m_2_eq_20" eb[(m #2) == #20] .empty,
+  .check "m_5_eq_50" eb[(m #5) == #50] .empty,
+  .check "m_2_eq_20" eb[(m #2) == #20] .empty,
   .set "m" eb[λ (if (%0 == #3) then #30 else ((m : int → int) %0))] .empty,
-  .assert "m_1_eq_10" eb[(m #1) == #10] .empty
+  .check "m_1_eq_10" eb[(m #1) == #10] .empty
   ]) |> format
 
 /--
@@ -218,10 +218,10 @@ true
   [.init "m" t[int → int] (.det eb[minit]) .empty,
   .set "m" eb[λ (if (%0 == #1) then #10 else (m %0))] .empty,
   .set "m" eb[λ (if (%0 == #2) then #20 else (m %0))] .empty,
-  .assert "m_5_eq_50" eb[(m #5) == #50] .empty,
-  .assert "m_2_eq_20" eb[(m #2) == #20] .empty,
+  .check "m_5_eq_50" eb[(m #5) == #50] .empty,
+  .check "m_2_eq_20" eb[(m #2) == #20] .empty,
   .set "m" eb[λ (if (%0 == #3) then #30 else (m %0))] .empty,
-  .assert "m_1_eq_10" eb[(m #1) == #10] .empty
+  .check "m_1_eq_10" eb[(m #1) == #10] .empty
   ]) |> format
 
 
@@ -242,13 +242,13 @@ private def prog1 : Statements :=
      -- However, if the conclusion were anything else (including `false`) and
      -- the path conditions weren't empty, then this proof obligation would be
      -- sent on to the SMT solver.
-     [Statement.assert "trivial" eb[#true] .empty]
+     [Statement.check "trivial" eb[#true] .empty]
      .empty,
 
-   Statement.assert "x_eq_y_label_0" eb[x == y] .empty,
+   Statement.check "x_eq_y_label_0" eb[x == y] .empty,
    ]
    .empty,
- .assert "x_eq_y" eb[x == y] .empty
+ .check "x_eq_y" eb[x == y] .empty
  ]
 
 /--
@@ -311,7 +311,7 @@ private def prog2 : Statements := [
   .init "x" t[int] (.det eb[#0]) .empty,
   .set "x" eb[#1] .empty,
   .havoc "x" .empty,
-  .assert "x_eq_1" eb[x == #1] .empty, -- error
+  .check "x_eq_1" eb[x == #1] .empty, -- error
   .havoc "x" .empty,
   .set "x" eb[#8] .empty
 ]
@@ -378,7 +378,7 @@ Deferred Proof Obligations:
                       [Statement.set "x" eb[#1] .empty]
                       [Statement.set "x" eb[#2] .empty]
                       .empty,
-                    .assert "x_pos" eb[(x == #1)] .empty]) |> format
+                    .check "x_pos" eb[(x == #1)] .empty]) |> format
 
 /-- The proof obligations deferred in `E`, one per line. -/
 private def deferredFormat (E : Env) : Format :=

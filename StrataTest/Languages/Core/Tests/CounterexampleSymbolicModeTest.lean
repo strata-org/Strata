@@ -37,7 +37,7 @@ program Core;
 procedure chosen()
 {
   var c : bool;
-  assert [chosenBad]: !c;
+  check [chosenBad]: !c;
 };
 #end
 
@@ -79,7 +79,7 @@ spec { requires [notB]: !b; }
   var x : int := 0;
   if (b) { havoc x; }
   var c : bool;
-  assert [afterBranch]: !c;
+  check [afterBranch]: !c;
 };
 #end
 
@@ -113,7 +113,7 @@ program Core;
 procedure elseBranch(b : bool)
 spec { requires [notB]: !b; }
 {
-  if (b) { var x : int; } else { var y : bool; assert [inElse]: !y; }
+  if (b) { var x : int; } else { var y : bool; check [inElse]: !y; }
 };
 #end
 
@@ -154,7 +154,7 @@ spec { requires [notB]: !b; }
     var x : int := 0;
     if (b) { havoc x; }
     var c : bool;
-    assert [inLoop]: !c;
+    check [inLoop]: !c;
     i := int.add(i, 1);
   }
 };
@@ -199,7 +199,7 @@ procedure R(out x : int, out y : int)
 {
   havoc x;
   havoc y;
-  assert [a2]: y != 2;
+  check [a2]: y != 2;
 };
 #end
 
@@ -239,19 +239,19 @@ procedure P0(i : int, out x : int)
 spec { requires [r0]: i == 5; }
 {
   havoc x;
-  assert [a0]: x != i;
+  check [a0]: x != i;
 };
 procedure P1(i : int, out x : int)
 spec { requires [r1]: i == 5; }
 {
   havoc x;
-  assert [a1]: x != i;
+  check [a1]: x != i;
 };
 procedure P2(i : int, out x : int)
 spec { requires [r2]: i == 5; }
 {
   havoc x;
-  assert [a2]: x != i;
+  check [a2]: x != i;
 };
 #end
 
@@ -291,7 +291,7 @@ procedure P(inout g : int, out x : int)
 {
   x := 0;
   g := int.add(g, 1);
-  assert [a2]: g == int.add(old g, 0);
+  check [a2]: g == int.add(old g, 0);
 };
 #end
 
@@ -385,7 +385,7 @@ program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
   if (int.gt(r, 1)) { havoc r; } else { havoc r; }
-  assert [a]: int.gt(r, 5);
+  check [a]: int.gt(r, 5);
 };
 #end
 
@@ -407,7 +407,7 @@ program Core;
 function f(x : int) : int;
 axiom [f0]: f(0) == 1;
 procedure P(x : int, out r : int) {
-  assert [fx]: f(x) == 1;
+  check [fx]: f(x) == 1;
 };
 #end
 
@@ -457,7 +457,7 @@ cfg entry {
     goto check;
   }
   check: {
-    assert [pos]: int.gt(y, 0);
+    check [pos]: int.gt(y, 0);
     return;
   }
 };
@@ -474,7 +474,7 @@ lemma [L]: forall x : int :: int.gt(x, 0);
 procedure P(out i : int) {
   i := 0;
   while (int.lt(i, 10)) invariant true { i := int.add(i, 1); }
-  assert [L]: i == 10;
+  check [L]: i == 10;
 };
 #end
 
@@ -490,7 +490,7 @@ cfg entry {
     goto check;
   }
   check: {
-    assert [pos]: int.gt(y, 0);
+    check [pos]: int.gt(y, 0);
     return;
   }
 };
@@ -649,7 +649,7 @@ private def nonDefault :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [x0]: x == 0;
+  check [x0]: x == 0;
 };
 #end
 
@@ -659,7 +659,7 @@ program Core;
 procedure P(x : int, out r : int) {
   var b : int;
   r := int.add(x, 1);
-  assert [a]: int.gt(int.add(b, r), 100);
+  check [a]: int.gt(int.add(b, r), 100);
 };
 #end
 
@@ -679,7 +679,7 @@ procedure P(out s : int) {
   havoc c; if (int.gt(c, 0)) { s := int.add(s, 1); } else { s := int.sub(s, 1); }
   havoc c; if (int.gt(c, 0)) { s := int.add(s, 1); } else { s := int.sub(s, 1); }
   havoc c; if (int.gt(c, 0)) { s := int.add(s, 1); } else { s := int.sub(s, 1); }
-  assert [big]: int.lt(s, 10);
+  check [big]: int.lt(s, 10);
 };
 #end
 

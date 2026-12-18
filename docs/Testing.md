@@ -28,6 +28,9 @@ ergonomic work).
   **positive tests** — wrap an `#eval` in `#guard_msgs in` and pin the
   expected output via a `/-- info: … -/` docstring directly above. Negative
   tests use inline annotations instead (see recipe 2).
+- Test programs write `check` for an assertion that nothing after it assumes.
+  `Scripts/rewrite_assert_to_check.py` is the migration tool for packages that
+  still write `assert` with that meaning.
 
 Diagnostic positions in inline annotations are snippet-local: lines are
 1-indexed within the `#strata` block, columns are 0-indexed. The helper

@@ -179,7 +179,7 @@ theorem cmdStoredTysKnown_of_allCmdTys (C : LContext CoreLParams) (c : Command)
           simpa only [allCmdTys, allExprOrNondetTys] using h
         | nondet =>
           simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at he
-      | assert l e0 md | assume l e0 md | cover l e0 md =>
+      | assert l e0 md | check l e0 md | assume l e0 md | cover l e0 md =>
         simp only [Imperative.Cmd.readExprs, List.mem_singleton] at he
         subst he
         simpa only [allCmdTys] using h
@@ -450,7 +450,7 @@ theorem annotsKnown_of_stored_cmd (C : LContext CoreLParams) (S : Subst)
       simp only [Statement.Cmd.subst, Statement.substExprOrNondet, Imperative.ExprOrNondet.map,
         Imperative.Cmd.readExprs, ExprOrNondet.toList, List.mem_singleton]
     | nondet => simp only [Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at hc
-  | assert l e0 md | assume l e0 md | cover l e0 md =>
+  | assert l e0 md | check l e0 md | assume l e0 md | cover l e0 md =>
     simp only [Imperative.Cmd.readExprs, List.mem_singleton] at hc
     subst hc
     simp only [Statement.Cmd.subst, Imperative.Cmd.readExprs, List.mem_singleton]
@@ -641,8 +641,8 @@ private theorem imperativeCmd_sound
       exact LExpr.HasType.talias (C := C) _ _ _ _ hae
         (resolveSource_HasType_after_unify C Env E2 expr ea _ Sx S hres hu
           h_env h_fac h_mono h_aliasNames h_absorbs h_wf hknown)
-  | @assert l e e1 ety md _ hinf hbool | @assume l e e1 ety md _ hinf hbool
-  | @cover l e e1 ety md _ hinf hbool =>
+  | @assert l e e1 ety md _ hinf hbool | @check l e e1 ety md _ hinf hbool
+  | @assume l e e1 ety md _ hinf hbool | @cover l e e1 ety md _ hinf hbool =>
     have hknown : AnnotsKnown C (LExpr.applyTypeSubst e1 S) :=
       annotsKnown_of_stored_cmd C S _ _ (List.mem_singleton.mpr rfl)
         (cmdStoredTysKnown_of_allCmdTys C _ h_stored)
@@ -652,6 +652,8 @@ private theorem imperativeCmd_sound
     refine ⟨_, ?_, hfind⟩
     first
       | exact CmdHasType.assert (substEnv S) _ l e md _ ht hw
+          (annotsInScope_substEnv _ _ _) (TContext.Equiv.refl _)
+      | exact CmdHasType.check (substEnv S) _ l e md _ ht hw
           (annotsInScope_substEnv _ _ _) (TContext.Equiv.refl _)
       | exact CmdHasType.assume (substEnv S) _ l e md _ ht hw
           (annotsInScope_substEnv _ _ _) (TContext.Equiv.refl _)
@@ -1606,7 +1608,8 @@ theorem writtenAnnotsOk_deskolemize (σ : RigidNames) (Csk Crig : LContext CoreL
   | .cmd (.init _ ty e _) =>
     (∀ v ∈ LTy.freeVars ty, v ∉ ps) ∧ ∀ x, e = .det x → LExpr.AnnotsAvoid x ps
   | .cmd (.set _ e _) => ∀ x, e = .det x → LExpr.AnnotsAvoid x ps
-  | .cmd (.assert _ b _) | .cmd (.assume _ b _) | .cmd (.cover _ b _) => LExpr.AnnotsAvoid b ps
+  | .cmd (.assert _ b _) | .cmd (.check _ b _) | .cmd (.assume _ b _) | .cmd (.cover _ b _) =>
+    LExpr.AnnotsAvoid b ps
   | .call _ _ args _ => ∀ e ∈ CallArg.getInputExprs args, LExpr.AnnotsAvoid e ps
 
 /-- No literal in an expression a command reads has a type that deskolemization changes. -/
@@ -2153,8 +2156,8 @@ theorem TypeSpec.CmdExtHasType.deskolemize
         (TContext.Equiv.refl _))
       rw [hsc.2 x, hfind]
       rfl
-    | assert l e md _ hexpr hann hin heqv | assume l e md _ hexpr hann hin heqv
-    | cover l e md _ hexpr hann hin heqv =>
+    | assert l e md _ hexpr hann hin heqv | check l e md _ hexpr hann hin heqv
+    | assume l e md _ hexpr hann hin heqv | cover l e md _ hexpr hann hin heqv =>
       have hin' := hin
       rw [hrig] at hin'
       refine ⟨Γ', Δ', ?_, DeskolemizesScope.of_equiv_left σ Γ_out Γ Γ' heqv hsc, h_env, h_np⟩
@@ -2165,6 +2168,8 @@ theorem TypeSpec.CmdExtHasType.deskolemize
       have hsco := annotsInScope_deskolemize σ hσrig h_env hin'
       first
         | exact .cmd _ _ _ _ _ (.assert _ Γ' l (mapExprTys (deskolemizeTy σ) e) md Γ' he hwr
+            hsco (TContext.Equiv.refl _))
+        | exact .cmd _ _ _ _ _ (.check _ Γ' l (mapExprTys (deskolemizeTy σ) e) md Γ' he hwr
             hsco (TContext.Equiv.refl _))
         | exact .cmd _ _ _ _ _ (.assume _ Γ' l (mapExprTys (deskolemizeTy σ) e) md Γ' he hwr
             hsco (TContext.Equiv.refl _))
@@ -2368,6 +2373,9 @@ theorem Statement.typeCheckCmd_litTyNames_eq
     | assert hinfer hbool =>
       simp only [Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons, List.flatMap_nil]
       rw [hlit (CmdType.inferType_getConsts_eq hinfer)]
+    | check hinfer hbool =>
+      simp only [Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons, List.flatMap_nil]
+      rw [hlit (CmdType.inferType_getConsts_eq hinfer)]
     | assume hinfer hbool =>
       simp only [Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons, List.flatMap_nil]
       rw [hlit (CmdType.inferType_getConsts_eq hinfer)]
@@ -2423,6 +2431,8 @@ theorem Statement.typeCheckCmd_eraseAnnots_eq
       simp only [Command.eraseAnnots, Command.mapExpr, CmdType.inferType_eraseTypes_eq hinfer]
     | setNondet => rfl
     | assert hinfer hbool =>
+      simp only [Command.eraseAnnots, Command.mapExpr, CmdType.inferType_eraseTypes_eq hinfer]
+    | check hinfer hbool =>
       simp only [Command.eraseAnnots, Command.mapExpr, CmdType.inferType_eraseTypes_eq hinfer]
     | assume hinfer hbool =>
       simp only [Command.eraseAnnots, Command.mapExpr, CmdType.inferType_eraseTypes_eq hinfer]
@@ -2908,7 +2918,7 @@ private theorem imperativeCmd_preserves_TEnvWF
         (Nat.le_trans hgen2 hn)
     exact CmdType.unifyTypes_single_TEnvWF Env2 Env' _ ety hu hEnv2WF hfreshX hfreshE
   | setNondet => exact h_env
-  | assert hi | assume hi | cover hi =>
+  | assert hi | check hi | assume hi | cover hi =>
     exact (CmdType.inferType_TEnvWF C Env _ _ _ _ _ hi h_env h_fac).1
 
 /-- `typeCheckCmd` never decreases the type-variable generator counter. -/
@@ -3122,7 +3132,7 @@ theorem Statement.typeCheckCmd_varsAvoid {ps : List TyIdentifier}
           (TContext.resolveScheme_freeVars_subset he.aliasesWF _ v hv)))
         hety
     | setNondet => exact hE
-    | assert hinf | assume hinf | cover hinf => exact (hinfer hinf hc).1
+    | assert hinf | check hinf | assume hinf | cover hinf => exact (hinfer hinf hc).1
   | @call nm tyArgs callArgs md proc lhs_tys io_sig argsa Env1 Env2 Env3 Suni
       instTys EnvA hproc _ _ hlhs hsig hres hunif hargs =>
     obtain ⟨hE1, hlhsTys⟩ :=
@@ -3358,8 +3368,8 @@ private theorem imperativeCmd_storedTysKnown
     intro e he
     simp only [Statement.Cmd.subst, Statement.substExprOrNondet, Imperative.ExprOrNondet.map,
       Imperative.Cmd.readExprs, ExprOrNondet.toList, List.not_mem_nil] at he
-  | @assert l e e' ety md Env1 hinf hbool | @assume l e e' ety md Env1 hinf hbool
-  | @cover l e e' ety md Env1 hinf hbool =>
+  | @assert l e e' ety md Env1 hinf hbool | @check l e e' ety md Env1 hinf hbool
+  | @assume l e e' ety md Env1 hinf hbool | @cover l e e' ety md Env1 hinf hbool =>
     obtain ⟨hR, hA, hM, hB⟩ := hcheck hinf
     refine ⟨hR, hA, hM, fun S hS hRS => ⟨(fun _ _ _ _ heq => by cases heq), ?_⟩⟩
     intro e0 he

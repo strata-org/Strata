@@ -108,7 +108,7 @@ private def checkFacts : IO Unit := do
 
 -- A caller's SSA-only pipeline admits a split program with no allocation call.
 #eval show IO Unit from do
-  let raw ← textClient "noAllocator" "procedure P(h : Heap) { assert [ok]: true; };"
+  let raw ← textClient "noAllocator" "procedure P(h : Heap) { check [ok]: true; };"
   let p ← IO.ofExcept ((Concrete.elaborate raw).mapError toString)
   let (_, q) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel p)
   unless q.decls.all (fun d => d.name != heapNewProc.header.name) &&
@@ -214,7 +214,7 @@ private def checkHiddenAlloc : IO Unit := do
       ("axiom [Heap.pfPlus] (h : Heap, t : Tag): |$__heap.allocate|(h,t) == h;", allocateOpName),
       ("procedure P(h : Heap, t : Tag) cfg entry { @[probe = (|$__heap.fresh|(h,t) != Ref.null)]\n\
          entry: { return; } };", freshOpName),
-      ("procedure scalar() { assert [predict]: forall h : Heap, t : Tag ::\n\
+      ("procedure scalar() { check [predict]: forall h : Heap, t : Tag ::\n\
            |$__heap.fresh|(h,t) != Ref.null; };", freshOpName)] do
     -- The public signatures do not declare the private witnesses, so the reader
     -- refuses the client outright.
@@ -229,7 +229,7 @@ private def checkHiddenAlloc : IO Unit := do
 /- An unused explicit theory and independent client declarations need no lowering. -/
 #eval show IO Unit from do
   let program ← textClient "unused-block" "type Alloc;\n\
-    procedure same(x : Alloc) { assert [same]: x == x; };"
+    procedure same(x : Alloc) { check [same]: x == x; };"
   for phase in [Strata.Core.passPerFieldModel] do
     let (changed, q) ← IO.ofExcept (phaseOn phase program)
     unless !changed && q.decls == program.decls do
@@ -238,7 +238,7 @@ private def checkHiddenAlloc : IO Unit := do
   let .program pgm ← StrataDDM.readStrataText fm "native-table" "program Core;
     type NativeArray;
     function NativeArray.get(x : NativeArray) : NativeArray { x }
-    procedure P(x : NativeArray) { assert [same]: NativeArray.get(x) == x; };".toUTF8
+    procedure P(x : NativeArray) { check [same]: NativeArray.get(x) == x; };".toUTF8
     | throw (IO.userError "expected an independent Core program")
   let table ← IO.ofExcept (Strata.strataProgramToCore pgm)
   for mode in [VCGenMode.usp, .uwp] do
@@ -271,7 +271,7 @@ private def checkHiddenAlloc : IO Unit := do
 private def independentBox := #strata
 program Core;
 function Box.int(x : int) : bool;
-procedure check(x : int) { assert [boxFails]: Box.int(x); };
+procedure |check|(x : int) { check [boxFails]: Box.int(x); };
 #end
 
 #eval show IO Unit from do
@@ -344,7 +344,7 @@ private def factoryClient := #strata
 program Core;
 function |Heap..probe|(x : bool) : bool { false }
 function |Heap_impl..probe|(x : bool) : bool { true }
-procedure check(h : Heap) { assert [bad]: |Heap..probe|(true); };
+procedure |check|(h : Heap) { check [bad]: |Heap..probe|(true); };
 #end
 
 #eval show IO Unit from do

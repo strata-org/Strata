@@ -25,7 +25,7 @@ The input is a body satisfying `Statements.hasObligationForm`, the pipeline fact
 nested under `if *` to any depth.
 
 This pass reconstructs path conditions by tracking `assume` statements
-encountered on the path to each `assert`/`cover`.
+encountered on the path to each `assert`/`check`/`cover`.
 
 The linked extraction (`extractGoLinked`, `extractLinkedObligations`) takes its obligations
 from `extractGo` and `extractDecl` and computes only the back-links itself. Its properties are
@@ -72,6 +72,10 @@ def extractGo (pc : RevPathConditions Expression) : Statements →
   | s :: rest, acc =>
     match s with
     | .cmd (.cmd (.assert label e md)) =>
+      let propType := convertMetaDataPropertyType md
+      extractGo pc rest (acc.push (ProofObligation.mk label propType pc.consume e md))
+
+    | .cmd (.cmd (.check label e md)) =>
       let propType := convertMetaDataPropertyType md
       extractGo pc rest (acc.push (ProofObligation.mk label propType pc.consume e md))
 
@@ -126,14 +130,15 @@ end
 
 /-- The back-link events of the obligations `extractGo` emits from `ss`, one per obligation
     and in the same order. `events` is the path of oracle-relevant events up to `ss`: an
-    `assert` or `cover` gets the path itself, a nondeterministic `init` extends it with its
+    `assert`, `check` or `cover` gets the path itself, a nondeterministic `init` extends it with its
     write, a nondeterministic `if` extends it with the branch taken inside each branch and with
     the else-branch completion path after the join. -/
 def linkEventsGo (events : List ExtractReplayEvent) : Statements → Array (List ExtractReplayEvent)
   | [] => #[]
   | s :: rest =>
     match s with
-    | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.cover ..)) => #[events] ++ linkEventsGo events rest
+    | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.check ..)) | .cmd (.cmd (.cover ..)) =>
+      #[events] ++ linkEventsGo events rest
     | .ite .nondet thenSs elseSs _ =>
       linkEventsGo (events ++ [.branch true]) thenSs ++
         linkEventsGo (events ++ [.branch false]) elseSs ++

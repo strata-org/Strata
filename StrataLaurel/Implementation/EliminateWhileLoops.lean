@@ -32,7 +32,7 @@ the condition is evaluated again on every jump back. A `break` or `continue` is 
 leaves in place.
 
 A block that no backward `goto` restarts, enclosed in it or not, is not a loop. A separate pass,
-`AssertBlockInvariants`, which runs early, turns its invariants into `assert`s on
+`AssertBlockInvariants`, which runs early, turns its invariants into check-only `assert`s on
 entry and drops its measure, which has no iteration to decrease across:
 
 ```
@@ -75,7 +75,7 @@ private def assertBlockInvariants (restarted : Std.HashSet String) (node : StmtE
     if (invs.isEmpty && dec.isNone) || label.any (fun l => restarted.contains l || isLoopBlock l stmts) then node
     else
       let asserts := invs.zipIdx.map fun (inv, i) =>
-        (⟨.Assert inv (some s!"loop invariant {i} on entry"), inv.source⟩ : StmtExprMd)
+        (⟨.Assert inv (some s!"loop invariant {i} on entry") true, inv.source⟩ : StmtExprMd)
       ⟨.Block (asserts ++ [⟨.Block stmts label [] none, node.source⟩]) none [] none, node.source⟩
   | _ => node
 

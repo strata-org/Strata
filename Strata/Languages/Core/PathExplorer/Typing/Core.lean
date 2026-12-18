@@ -131,7 +131,7 @@ private theorem ft_emit (name : String) (ev : @IEvent Expression (symLang c)) :
   | assume arg =>
     exact (hc arg).bindV fun v _ => Triple.assumeCond _ v _ (fun _ _ _ => trivial)
       fun _ _ ⟨ht, hs⟩ => ⟨⟨ht, hs.defs, hs.segment, hs.memo⟩, trivial, trivial⟩
-  | assert arg => exact (hc arg).bindV fun v _ => hr _ arg v
+  | assert arg | check arg => exact (hc arg).bindV fun v _ => hr _ arg v
   | cover arg => exact (hc arg).bindV fun v _ => hr _ arg v
 
 /-- Branching on a guard keeps the types and `PathT`. -/
@@ -403,7 +403,7 @@ private theorem ft_stepBaseCmdStore {n : NameSet} (fuel : Nat) (env : @IEnv Expr
             exact storeT_update hσT (fun τ' h => by
               rw [hTx] at h; cases h; exact hvt) ⟨τx, hTx⟩
           · exact Triple.throw _
-  | assert l e md | assume l e md | cover l e md =>
+  | assert l e md | check l e md | assume l e md | cover l e md =>
     have hσT : StoreT T env.store.get := fun y t hy => hσ y t hy (by simp [initVar?])
     dsimp only
     exact Triple.bindV

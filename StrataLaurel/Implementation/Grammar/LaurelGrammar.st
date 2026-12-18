@@ -183,6 +183,9 @@ op ifThenElse (cond: StmtExpr, thenBranch: StmtExpr, elseBranch: Option ElseBran
   @[prec(20)] "if " cond indent(2, "\nthen " thenBranch:0 elseBranch:0);
 
 op assert (cond : StmtExpr, errorMessage: Option ErrorSummary) : StmtExpr => @[prec(0)] "assert " cond:0 errorMessage:0;
+// A check-only assertion: checked, but not assumed afterwards.
+op check (cond : StmtExpr, errorMessage: Option ErrorSummary) : StmtExpr =>
+  @[prec(0)] "check " cond:0 errorMessage:0;
 op assume (cond : StmtExpr) : StmtExpr => @[prec(0)] "assume " cond:0;
 op throw (value : StmtExpr) : StmtExpr => @[prec(0)] "throw " value:0;
 // A multi-output procedure returns one value per declared output. The extra values are

@@ -338,10 +338,11 @@ private theorem mem_signature {sig : List (CoreIdent × LMonoTy)} {y : CoreIdent
 
 /-- `command` keeps the accumulator. -/
 private theorem command_keeps : Keeps command := fun acc c x h => by
-  rcases c with ⟨_ | _ | _ | _ | _⟩ | ⟨p, tyArgs, args, _⟩
+  rcases c with ⟨_ | _ | _ | _ | _ | _⟩ | ⟨p, tyArgs, args, _⟩
   all_goals simp only [command]
   · exact exprOrNondet_keeps _ _ _ (ty_keeps _ _ _ (add_keeps _ _ _ h))
   · exact exprOrNondet_keeps _ _ _ (add_keeps _ _ _ h)
+  · exact expr_keeps _ _ _ (add_keeps _ _ _ h)
   · exact expr_keeps _ _ _ (add_keeps _ _ _ h)
   · exact expr_keeps _ _ _ (add_keeps _ _ _ h)
   · exact expr_keeps _ _ _ (add_keeps _ _ _ h)
@@ -391,6 +392,7 @@ private theorem mem_stmt : ∀ (s : Statement) {y : String}, Strata.Name.isInter
     subst hy
     exact exprOrNondet_keeps _ _ _ (ty_keeps _ _ _ (mem_add hin))
   | .cmd (.cmd (.set ..)), _, _, hy, _ | .cmd (.cmd (.assert ..)), _, _, hy, _
+  | .cmd (.cmd (.check ..)), _, _, hy, _
   | .cmd (.cmd (.assume ..)), _, _, hy, _ | .cmd (.cmd (.cover ..)), _, _, hy, _
   | .cmd (.call ..), _, _, hy, _ | .exit .., _, _, hy, _ => by
     simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
@@ -927,8 +929,8 @@ private theorem mem_command (acc : Acc) : ∀ (c : Command) (x : CoreIdent),
     rcases h with rfl | h
     · exact sub_exprOrNondet _ _ _ (mem_add hi)
     · exact mem_exprOrNondet h hi
-  | .cmd (.assert l b _), x, h, hi | .cmd (.assume l b _), x, h, hi
-  | .cmd (.cover l b _), x, h, hi => by
+  | .cmd (.assert l b _), x, h, hi | .cmd (.check l b _), x, h, hi
+  | .cmd (.assume l b _), x, h, hi | .cmd (.cover l b _), x, h, hi => by
     unfold command
     simp only [HasVarsImp.definedVars, HasVarsImp.modifiedVars, HasVarsImp.readVars,
       CmdExt.definedVars, CmdExt.modifiedVars, CmdExt.readVars, Cmd.definedVars,

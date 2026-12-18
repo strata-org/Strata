@@ -706,12 +706,12 @@ private theorem fsc_loopW {X : EvalM PM Unit} {c' : StmtExprMd} {invs' : List St
     (k : Unit → EvalM PM Unit)
     (hf : FS (SmO E Gl G ol) Eq X (tryCatch ((do
         forIn invs'.zipIdx PUnit.unit fun r _ => do
-          evalStmt cfg m ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")), r.1.source⟩
+          evalStmt cfg m ⟨.Assert r.1 (some (invariantSummary r.2 "on entry")) true, r.1.source⟩
           pure (ForInStep.yield PUnit.unit)
         pure PUnit.unit) >>= fun _ => evalWhileIter cfg (trueE src) (loopBody c' body' src L) false
       (do
         forIn invs'.zipIdx PUnit.unit fun r _ => do
-          evalStmt cfg m ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")), r.1.source⟩
+          evalStmt cfg m ⟨.Assert r.1 (some (invariantSummary r.2 "maintained")) true, r.1.source⟩
           pure (ForInStep.yield PUnit.unit)
         pure PUnit.unit) (pure ()) m >>= k) h)) :
     FS (SmO E Gl G ol) Eq X (tryCatch (evalStmt cfg (m + 1) (loopW c' invs' dec' body' src L) >>= k) h) := by
@@ -770,10 +770,10 @@ private theorem dw_stmt {s t : StmtExprMd} (hrw : Rw s t) (M : Nat) (hM : 6 * (n
   refine fsc_loopW _ _ ?_
   have hchk : ∀ ph : String, FS (Sm E Gl G) Eq
       (forIn invs.zipIdx PUnit.unit fun r _ => do
-        evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+        evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)) true, r.1.source⟩
         pure (ForInStep.yield PUnit.unit))
       (forIn invs'.zipIdx PUnit.unit fun r _ => do
-        evalStmt cfg (M + 1) ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+        evalStmt cfg (M + 1) ⟨.Assert r.1 (some (invariantSummary r.2 ph)) true, r.1.source⟩
         pure (ForInStep.yield PUnit.unit)) := fun ph =>
     fs_forIn (his.zipIdx_from 0) (fun ⟨a, i⟩ ⟨a', i'⟩ ha _ => by
       obtain ⟨hr, hi⟩ := ha
@@ -785,12 +785,12 @@ private theorem dw_stmt {s t : StmtExprMd} (hrw : Rw s t) (M : Nat) (hM : 6 * (n
   have hciOf : ∀ ph : String, FS (SmO E Gl G ol) Eq
       (do
         forIn invs.zipIdx PUnit.unit fun r _ => do
-          evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+          evalStmt cfg n ⟨.Assert r.1 (some (invariantSummary r.2 ph)) true, r.1.source⟩
           pure (ForInStep.yield PUnit.unit)
         pure PUnit.unit)
       (do
         forIn invs'.zipIdx PUnit.unit fun r _ => do
-          evalStmt cfg (M + 1) ⟨.Assert r.1 (some (invariantSummary r.2 ph)), r.1.source⟩
+          evalStmt cfg (M + 1) ⟨.Assert r.1 (some (invariantSummary r.2 ph)) true, r.1.source⟩
           pure (ForInStep.yield PUnit.unit)
         pure PUnit.unit) := fun ph =>
     FSH.toO (fun o => by have ih := keepsAt cfg (M + 1); keep_tac) ol

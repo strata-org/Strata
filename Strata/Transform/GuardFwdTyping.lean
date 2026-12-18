@@ -200,7 +200,7 @@ theorem walk_typed [LawfulHasFvars P] (hS : GuardFwdSynLaws P) (hL : TypedOpLaws
       (scopeOK_push hs (Bool.eq_false_iff.2 hd.1.2) (val := none) (fun _ h => by cases h)
         fun z hz => by simp [hz]) (scopeTyped_push hst (val := none) fun _ h => by cases h)
       hT.2⟩
-  case case3 ih | case4 ih | case5 ih =>
+  case case3 ih | case4 ih | case5 ih | case7 ih =>
     exact ⟨trivial, ih hp st _ _ hd.2 hf.2 (hs.mono (fun z hz => by simp [hz]) fun _ _ => rfl)
       hst hT.2⟩
   case case6 t e _ _ iht ihe ihr =>
@@ -216,7 +216,7 @@ theorem walk_typed [LawfulHasFvars P] (hS : GuardFwdSynLaws P) (hL : TypedOpLaws
     exact ⟨⟨iht hpt st dv Γ hdt hft hs hst hT.1.1, ihe hpe _ dv Γ hde hfe (hc s1) (hct s1)
       hT.1.2⟩, ihr hpr _ _ _ hdr hfr ((hc s2).mono (fun z hz => by simp [hz]) fun _ _ => rfl)
       (hct s2) hT.2⟩
-  case case7 => simp_all
+  case case8 => simp_all
 
 /-- **Guard forwarding keeps `init`s typed.** Under the typing laws `TypedOpLaws`, on a list in
     passive form that is def-use well formed (from the defined-names predicate `dv` and the
@@ -298,7 +298,7 @@ private theorem walk_condsTyped [LawfulHasFvars P] (hS : GuardFwdSynLaws P)
     exact ⟨(rw_typed hS hL hs hst st.trailLen false false cx.cnt ∅ ∅ e
       (fun _ _ h => by simp at h) (fun _ _ h => by simp at h) ⟨hfv, hf.1, hops⟩ hc.1).1,
       ih hp st _ _ hrest hf.2 (hs.mono (fun z hz => by simp [hz]) fun _ _ => rfl) hst hT.2 hc.2⟩
-  case case4 _ e _ _ ih | case5 _ e _ _ ih =>
+  case case4 _ e _ _ ih | case5 _ e _ _ ih | case7 _ e _ _ ih =>
     exact ⟨rwExact_typed hL htt hst hf.1 hc.1, ih hp st _ _ hd.2 hf.2
       (hs.mono (fun z hz => by simp [hz]) fun _ _ => rfl) hst hT.2 hc.2⟩
   case case6 t e _ _ iht ihe ihr =>
@@ -314,7 +314,7 @@ private theorem walk_condsTyped [LawfulHasFvars P] (hS : GuardFwdSynLaws P)
     exact ⟨⟨iht hpt st dv Γ hdt hft hs hst hT.1.1 hc.1.1, ihe hpe _ dv Γ hde hfe (hcs s1)
       (hct s1) hT.1.2 hc.1.2⟩, ihr hpr _ _ _ hdr hfr
       ((hcs s2).mono (fun z hz => by simp [hz]) fun _ _ => rfl) (hct s2) hT.2 hc.2⟩
-  case case7 => simp_all
+  case case8 => simp_all
 
 /-- **Guard forwarding keeps the conditions Boolean.** Under the typing laws `TypedOpLaws` of a
     typing predicate `Typ` that types `true` as Boolean, on a list in passive form that is def-use

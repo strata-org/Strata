@@ -27,11 +27,11 @@ program Core;
 procedure P() {
   var $__var0 : int := 3;
   var $__var1 : int := 4;
-  assert [d1_bad]: (forall x : int :: x == $__var0);
-  assert [d1_ok]: (exists x : int :: x == $__var0);
+  check [d1_bad]: (forall x : int :: x == $__var0);
+  check [d1_ok]: (exists x : int :: x == $__var0);
   assume (exists x : int :: x != $__var0);
-  assert [d2_ok]: (forall x : int :: x == x);
-  assert [d3_bad]: (forall x : int :: forall y : int :: y == $__var1);
+  check [d2_ok]: (forall x : int :: x == x);
+  check [d3_bad]: (forall x : int :: forall y : int :: y == $__var1);
 };
 #end
 

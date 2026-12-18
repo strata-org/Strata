@@ -59,7 +59,7 @@ def doubled : Nat → Expression.Expr → Expression.Expr
     `last` doubled `n` times, built afresh at each call: `never_extract` keeps the compiler
     from sharing two calls with the same arguments. -/
 @[never_extract, noinline] def body (n : Nat) (last : Expression.Expr) : Statements :=
-  [Statement.set ⟨"y", ()⟩ (doubled n yVar) .empty, Statement.assert "a" (doubled n last) .empty]
+  [Statement.set ⟨"y", ()⟩ (doubled n yVar) .empty, Statement.check "a" (doubled n last) .empty]
 
 /-- The number of entries of a cache: the pairs of expression nodes the comparison decided by
     their constructors and fields, read from the `Squash`ed map, which the runtime represents as
@@ -81,7 +81,7 @@ unsafe def cacheEntries (c : PtrPairCache Expression.Expr) : Nat :=
   (@decide _ d, cacheEntries c)
 
 /-- The command `assert "a" f` for `f` the leaf `x` doubled `n` times. -/
-def assertCmd (n : Nat) : Command := .cmd (.assert "a" (doubled n xVar) .empty)
+def assertCmd (n : Nat) : Command := .cmd (.check "a" (doubled n xVar) .empty)
 
 /-- A tree of depth `d` over the leaf `leaf` with no shared inner node: each call builds its own
     subtrees, which `k` keeps apart. -/
@@ -93,7 +93,7 @@ def unshared : Nat → Nat → Expression.Expr → Expression.Expr
 /-- The body `assert "t" f` for `f` an unshared tree of depth `11` over `leaf`, built afresh at
     each call. -/
 @[never_extract, noinline] def unsharedBody (leaf : Expression.Expr) : Statements :=
-  [Statement.assert "t" (unshared 11 0 leaf) .empty]
+  [Statement.check "t" (unshared 11 0 leaf) .empty]
 
 /-- `e` under `n` applications `int.add(·, x)`, a spine whose right arguments are leaves. -/
 def spine : Nat → Expression.Expr → Expression.Expr
@@ -104,11 +104,11 @@ def spine : Nat → Expression.Expr → Expression.Expr
     applications, built afresh at each call. As a tree it has more nodes than
     `Statements.treeEqBudget` and fewer than `Statements.treeEqBudgetLarge`. -/
 @[never_extract, noinline] def spineBody (n : Nat) (last : Expression.Expr) : Statements :=
-  [Statement.assert "s" (spine n (doubled 12 last)) .empty]
+  [Statement.check "s" (spine n (doubled 12 last)) .empty]
 
-/-- The expression of the `assert` of a body. -/
+/-- The expression of the `check` of a body. -/
 def assertExpr : Statements → Expression.Expr
-  | [_, .cmd (.cmd (.assert _ e _))] => e
+  | [_, .cmd (.cmd (.check _ e _))] => e
   | _ => xVar
 
 /-- The decision of `exprEqFuel a b n` from an empty cache, by `exprEqM` when the walk runs out
@@ -164,7 +164,7 @@ unsafe def check : IO Unit := do
   expect "by statement, depth 60" (compareTree big₁ big₂ == (true, 240))
   expect "by statement, leaf differs, depth 60" (compareTree big₁ bigZ == (false, 241))
   expect "unshared, over the budget" (commandBudgetLeft Statements.treeEqBudget
-    (.cmd (.assert "t" (unshared 11 0 xVar) .empty)) == 0)
+    (.cmd (.check "t" (unshared 11 0 xVar) .empty)) == 0)
   expect "unshared, distinct objects" ((compare (unsharedBody xVar) (unsharedBody xVar)).2 > 0)
   expect "unshared, as a tree" (compareTree (unsharedBody xVar) (unsharedBody xVar) == (true, 0))
   expect "shared under a spine, found"

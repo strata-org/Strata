@@ -90,7 +90,7 @@ variable [Hashable P.Ident]
   | .cmd (.set loc (.det e) _) => insertFV ((P.locUses loc).foldl (fun h x => h.insert x) h) e
   | .cmd (.init x _ .nondet _) => h.insert x
   | .cmd (.set loc .nondet _) => (P.locUses loc).foldl (fun h x => h.insert x) h
-  | .cmd (.assume _ e _) | .cmd (.assert _ e _) | .cmd (.cover _ e _) => insertFV h e
+  | .cmd (.event _ _ e _) => insertFV h e
   | .call _ _ args _ => args.foldl insertCallArg h
 
 mutual

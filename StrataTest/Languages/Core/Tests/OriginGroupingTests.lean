@@ -67,7 +67,7 @@ private def inlinePgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure callee(x : int) {
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 procedure caller() {
   call callee(1);
@@ -113,7 +113,7 @@ private def inlinePassPgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure callee(x : int) {
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 procedure caller() {
   call callee(1);
@@ -130,7 +130,7 @@ private def inlineLivePgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure callee(x : int) {
-  assert [live]: x == x;
+  check [live]: x == x;
 };
 procedure caller(n : int) {
   call callee(n);
@@ -174,7 +174,7 @@ private def inlineDeadCopyPgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure callee(x : int) {
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 procedure caller(b : int) {
   call callee(1);
@@ -304,8 +304,8 @@ private def lookalikePgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure p(x : int) {
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: int.ge(x, x);
-  assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.gt(x, x);
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: int.ge(x, x);
+  check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.gt(x, x);
 };
 #end
 
@@ -414,8 +414,8 @@ function f(x : int) : int
   requires int.gt(x, 0);
 { x }
 procedure p(y : int) {
-  assert [r_calls_f_0]: int.gt(y, y);
-  assert [use]: f(y) == y;
+  check [r_calls_f_0]: int.gt(y, y);
+  check [use]: f(y) == y;
 };
 #end
 
@@ -775,7 +775,7 @@ private def deadCallSitePgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure callee(x : int) {
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 procedure caller(y : int) {
   call callee(y);
@@ -784,16 +784,16 @@ procedure caller(y : int) {
 };
 procedure lone() {
   assume [dead]: false;
-  assert [d]: true;
+  check [d]: true;
 };
 procedure holdsW(y : int) {
   assume [ypos]: int.gt(y, 0);
-  assert [w]: int.gt(y, 0);
+  check [w]: int.gt(y, 0);
 };
 procedure twice(y : int) {
   assume [ypos]: int.gt(y, 0);
-  assert [t]: int.gt(y, 0);
-  assert [t]: int.gt(y, 1);
+  check [t]: int.gt(y, 0);
+  check [t]: int.gt(y, 1);
 };
 procedure holds() {
   call callee(5);
@@ -803,7 +803,7 @@ procedure holds() {
 procedure split(y : int) {
   assume [ypos]: int.gt(y, 0);
   if (int.gt(y, 0)) { assume [t]: true; } else { }
-  assert [x]: int.gt(y, 0);
+  check [x]: int.gt(y, 0);
 };
 #end
 
@@ -869,23 +869,23 @@ procedure split4(y : int) {
   var a : int;
   assume [ygt5]: int.gt(y, 5);
   if (int.lt(y, 1)) { a := 2; } else { a := 1; }
-  assert [x4]: int.gt(y, 3);
-  assert [z4]: int.ge(y, 2);
+  check [x4]: int.gt(y, 3);
+  check [z4]: int.ge(y, 2);
 };
 procedure later(y : int) {
   assume [ypos]: int.gt(y, 0);
-  assert [w]: int.gt(y, 0);
+  check [w]: int.gt(y, 0);
 };
 procedure three(y : int) {
   var a : int;
   assume [ypos]: int.gt(y, 0);
   if (int.lt(y, 0)) { a := 0; } else { if (int.lt(y, 5)) { a := 1; } else { a := 2; } }
-  assert [q]: int.gt(y, 3);
+  check [q]: int.gt(y, 3);
 };
 procedure pf(y : int) {
   var a : int;
   if (int.gt(y, 0)) { a := 1; } else { a := 0; }
-  assert [m]: int.gt(a, 0);
+  check [m]: int.gt(a, 0);
 };
 procedure dbody() {
   var i : int;

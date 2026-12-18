@@ -20,17 +20,17 @@ program Core;
 
 procedure SetOps()
 {
-  assert [contains_inserted]: Set.contains(Set.insert(Set.empty<int>(), 1), 1);
-  assert [not_in_empty]: !Set.contains(Set.empty<int>(), 1);
-  assert [removed]:
+  check [contains_inserted]: Set.contains(Set.insert(Set.empty<int>(), 1), 1);
+  check [not_in_empty]: !Set.contains(Set.empty<int>(), 1);
+  check [removed]:
     !Set.contains(Set.remove(Set.insert(Set.empty<int>(), 1), 1), 1);
-  assert [in_union]:
+  check [in_union]:
     Set.contains(Set.union(Set.insert(Set.empty<int>(), 1),
                            Set.insert(Set.empty<int>(), 2)), 2);
-  assert [in_intersect]:
+  check [in_intersect]:
     Set.contains(Set.intersect(Set.insert(Set.empty<int>(), 1),
                                Set.insert(Set.empty<int>(), 1)), 1);
-  assert [not_in_difference]:
+  check [not_in_difference]:
     !Set.contains(Set.difference(Set.insert(Set.empty<int>(), 1),
                                  Set.insert(Set.empty<int>(), 1)), 1);
 };
@@ -88,7 +88,7 @@ program Core;
 procedure SetExt(s : Set int, t : Set int)
 {
   assume [same_members]: (forall x : int :: Set.contains(s, x) == Set.contains(t, x));
-  assert [ext]: s == t;
+  check [ext]: s == t;
 };
 #end
 
@@ -170,7 +170,7 @@ program Core;
 
 procedure MembershipOnly(s : Set int)
 {
-  assert [contains_free]: Set.contains(s, 1);
+  check [contains_free]: Set.contains(s, 1);
 };
 #end
 
@@ -213,7 +213,7 @@ function f(s : Set int) : int;
 procedure UserFunction(s1 : Set int, s2 : Set int)
 {
   assume [same]: (forall x : int :: Set.contains(s1, x) == Set.contains(s2, x));
-  assert [f_eq]: f(s1) == f(s2);
+  check [f_eq]: f(s1) == f(s2);
 };
 #end
 
@@ -243,7 +243,7 @@ axiom [s_is_t_plus_1]: S == Set.insert(T, 1);
 
 procedure AxiomEq()
 {
-  assert [one]: Set.contains(S, 2);
+  check [one]: Set.contains(S, 2);
 };
 #end
 
@@ -263,7 +263,7 @@ procedure InDatatype(b1 : Box, b2 : Box)
 {
   assume [same]: (forall x : int ::
     Set.contains(Box..items(b1), x) == Set.contains(Box..items(b2), x));
-  assert [boxes_eq]: b1 == b2;
+  check [boxes_eq]: b1 == b2;
 };
 #end
 
@@ -295,7 +295,7 @@ datatype Inner { MkInner(items: Set int), Wrap(o: Outer) };
 procedure ThroughMutual(s : Set int, o1 : Outer, o2 : Outer)
 {
   assume [same]: o1 == o2;
-  assert [mem]: Set.contains(s, 1);
+  check [mem]: Set.contains(s, 1);
 };
 #end
 
@@ -310,7 +310,7 @@ program Core;
 
 procedure InMap(m : Map int (Set int))
 {
-  assert [mapped]: Set.contains(m[0], 1);
+  check [mapped]: Set.contains(m[0], 1);
 };
 #end
 
@@ -325,7 +325,7 @@ program Core;
 
 procedure InSequence(q : Sequence (Set int))
 {
-  assert [sequenced]: Set.contains(Sequence.select!(q, 0), 1);
+  check [sequenced]: Set.contains(Sequence.select!(q, 0), 1);
 };
 #end
 
@@ -342,8 +342,8 @@ program Core;
 
 procedure IteQuant(s : Set int, t : Set int, b : bool)
 {
-  assert [all_in]: (forall x : int :: Set.contains(if b then s else t, x));
-  assert [inserted]: Set.contains(Set.insert(if b then s else t, 1), 1);
+  check [all_in]: (forall x : int :: Set.contains(if b then s else t, x));
+  check [inserted]: Set.contains(Set.insert(if b then s else t, 1), 1);
 };
 #end
 
@@ -394,7 +394,7 @@ axiom [user_ext]: (forall s : Set int, t : Set int ::
 
 procedure UserExtShape(s : Set int)
 {
-  assert [one]: Set.contains(s, 1);
+  check [one]: Set.contains(s, 1);
 };
 #end
 
@@ -413,7 +413,7 @@ program Core;
 procedure UnderBinder(s : Set int, t : Set int)
 {
   assume [same_members]: (forall x : int :: Set.contains(s, x) == Set.contains(t, x));
-  assert [all_eq]: (forall x : int :: Set.insert(s, x) == Set.insert(t, x));
+  check [all_eq]: (forall x : int :: Set.insert(s, x) == Set.insert(t, x));
 };
 #end
 
@@ -448,7 +448,7 @@ procedure Nested(S : Set (Set int), s1 : Set int, s2 : Set int)
 {
   assume [same]: (forall x : int :: Set.contains(s1, x) == Set.contains(s2, x));
   assume [in1]: Set.contains(S, s1);
-  assert [in2]: Set.contains(S, s2);
+  check [in2]: Set.contains(S, s2);
 };
 #end
 
@@ -478,7 +478,7 @@ procedure HavocLocal(s : Set int)
   var u : Set int;
   havoc u;
   assume [same]: (forall x : int :: Set.contains(u, x) == Set.contains(s, x));
-  assert [ueq]: u == s;
+  check [ueq]: u == s;
 };
 #end
 
@@ -524,7 +524,7 @@ datatype IntList () { Nil(), Cons(hd: int, tl: IntList) };
 
 procedure ListMember(s : Set int, l : IntList)
 {
-  assert [mem]: Set.contains(s, IntList..hd(l));
+  check [mem]: Set.contains(s, IntList..hd(l));
 };
 #end
 
@@ -555,7 +555,7 @@ function Set.diff(x : int) : int;
 
 procedure UserSetDiff()
 {
-  assert [t]: Set.diff(1) == Set.diff(1);
+  check [t]: Set.diff(1) == Set.diff(1);
 };
 #end
 
@@ -579,7 +579,7 @@ program Core;
 
 procedure FalseEq(s : Set int, t : Set int)
 {
-  assert [eq]: s == t;
+  check [eq]: s == t;
 };
 #end
 
@@ -614,7 +614,7 @@ datatype State () { MkState(items: Set int, count: int) };
 
 procedure CountZero(st : State)
 {
-  assert [count_zero]: State..count(st) == 0;
+  check [count_zero]: State..count(st) == 0;
 };
 #end
 
@@ -644,7 +644,7 @@ program Core;
 procedure Positive(s : Set int, t : Set int, x : int)
 {
   assume [same]: s == t;
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 #end
 
@@ -703,7 +703,7 @@ procedure BranchDef(s : Set int, u : Set int, b : bool)
 {
   var t : Set int;
   if (b) { t := s; } else { t := u; }
-  assert [mem]: Set.contains(t, 1);
+  check [mem]: Set.contains(t, 1);
   cover [cv]: Set.contains(t, 1);
 };
 #end
@@ -738,7 +738,7 @@ procedure ChainedDef(s : Set int, u : Set int, b : bool)
   var t2 : Set int;
   t1 := s;
   if (b) { t2 := t1; } else { t2 := u; }
-  assert [mem]: Set.contains(t2, 1);
+  check [mem]: Set.contains(t2, 1);
 };
 #end
 
@@ -756,7 +756,7 @@ procedure DefUserFunction(s : Set int, u : Set int, b : bool)
 {
   var t : Set int;
   if (b) { t := g(s); } else { t := u; }
-  assert [mem]: Set.contains(t, 1);
+  check [mem]: Set.contains(t, 1);
 };
 #end
 
@@ -781,7 +781,7 @@ procedure SetCard(a : Set bool, b : Set bool, c : Set bool, d : Set bool, e : Se
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [unreachable]: false;
+  check [unreachable]: false;
 };
 #end
 
@@ -830,7 +830,7 @@ procedure SetCardDatatype(a : BoolBox, b : BoolBox, c : BoolBox, d : BoolBox, e 
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [unreachable]: false;
+  check [unreachable]: false;
 };
 #end
 
@@ -862,7 +862,7 @@ procedure SetCardPolyDatatype(a : Box bool, b : Box bool, c : Box bool, d : Box 
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [unreachable]: false;
+  check [unreachable]: false;
 };
 #end
 
@@ -889,7 +889,7 @@ program Core;
 
 procedure SetOfSetsEq(s : Set (Set bool), t : Set (Set bool))
 {
-  assert [eq]: s == t;
+  check [eq]: s == t;
 };
 #end
 

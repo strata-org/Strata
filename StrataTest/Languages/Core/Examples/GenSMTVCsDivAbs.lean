@@ -28,8 +28,8 @@ spec {
   ensures int.le(int.mul(r, 2), a) || int.lt(a, 0);
 }
 {
-  assert [divT_one]: int.divT(a, 1) == a;
-  assert [divT_neg]: int.divT(int.neg(a), 2) == int.neg(int.divT(a, 2));
+  check [divT_one]: int.divT(a, 1) == a;
+  check [divT_neg]: int.divT(int.neg(a), 2) == int.neg(int.divT(a, 2));
   r := int.divT(a, 2);
 };
 #end

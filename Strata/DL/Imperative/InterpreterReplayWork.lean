@@ -193,7 +193,7 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     that does not match the target is decided without evaluation. -/
 @[expose] def assertFailureHaltW (target : AssertId P) (fuel : Nat) :
     IEvent P → Nat → Option (Bool × Nat)
-  | .assert arg, w =>
+  | .assert arg, w | .check arg, w =>
     if target.label == arg.label && decide (target.md = arg.metadata) then
       (InterpLangCounted.countedEval fuel w arg.factory arg.store arg.expr).map fun (r, w') =>
         (match r with
@@ -207,7 +207,7 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
          | some v => InterpLang.eqModuloMeta v (HasBool.tt (P := P))
          | none => false, w')
     else some (false, w)
-  | _, w => some (false, w)
+  | .assume _, w => some (false, w)
 
 /-- `enforceInterrupt` with its evaluations counted (`WorkHook`). -/
 @[expose] def enforceInterruptW (target : AssertId P) (fuel : Nat) : WorkHook P
@@ -220,7 +220,8 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
          | some false => some (.assumptionFalseUnderReplay arg.label)
          | none => some .expressionWasNotBoolean
        | none => some .expressionDidNotEvaluate, w')
-  | ev, w => (assertFailureHaltW target fuel ev w).map fun (b, w') =>
+  | ev@(.assert _), w | ev@(.check _), w | ev@(.cover _), w =>
+    (assertFailureHaltW target fuel ev w).map fun (b, w') =>
       (if b then some (.interrupted "target failure reached") else none, w')
 
 /-- `targetInterrupt` with its evaluation counted (`WorkHook`). -/
@@ -238,7 +239,7 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     | some (r, w') =>
       if (assumeHolds? r == some true) then PathFeasibleBW fuel evs w'
       else some (false, w')
-  | _ :: evs, w => PathFeasibleBW fuel evs w
+  | .assert _ :: evs, w | .check _ :: evs, w | .cover _ :: evs, w => PathFeasibleBW fuel evs w
 
 /-- The first assumption of `evs`, in list order, whose condition does not hold, with its
     evaluations counted from `work` steps as `PathFeasibleBW` counts them: its label and what

@@ -60,9 +60,9 @@ axiom [szEmp]: sz((emp() : Sequence A)) == 0;
 procedure P()
 {
   var t : Sequence A := (emp() : Sequence A);
-  assert [szEmpA]: sz((emp() : Sequence A)) == 0;
-  assert [szT]: sz(t) == 0;
-  assert [nRefl]: (n() : A) == n();
+  check [szEmpA]: sz((emp() : Sequence A)) == 0;
+  check [szT]: sz(t) == 0;
+  check [nRefl]: (n() : A) == n();
 };
 #end
 
@@ -78,9 +78,9 @@ axiom [szEmp]: sz((emp : Sequence A)) == 0;
 procedure P ()
 {
   var t : Sequence A := (emp : Sequence A);
-  assert [szEmpA]: sz((emp : Sequence A)) == 0;
-  assert [szT]: sz(t) == 0;
-  assert [nRefl]: (n : A) == n;
+  check [szEmpA]: sz((emp : Sequence A)) == 0;
+  check [szT]: sz(t) == 0;
+  check [nRefl]: (n : A) == n;
 };
 -/
 #guard_msgs in
@@ -99,9 +99,9 @@ axiom [szEmp]: sz((emp : Sequence A)) == 0;
 procedure P ()
 {
   var t : Sequence A := (emp : Sequence A);
-  assert [szEmpA]: sz((emp : Sequence A)) == 0;
-  assert [szT]: sz(t) == 0;
-  assert [nRefl]: (n : A) == n;
+  check [szEmpA]: sz((emp : Sequence A)) == 0;
+  check [szT]: sz(t) == 0;
+  check [nRefl]: (n : A) == n;
 };
 #end
 
@@ -182,9 +182,9 @@ axiom [szEmp]: sz((emp : Sequence A)) == 0;
 procedure P ()
 {
   var t : Sequence A := (emp : Sequence A);
-  assert [szEmpA]: sz((emp : Sequence A)) == 0;
-  assert [szT]: sz(t) == 0;
-  assert [nRefl]: (n : A) == n;
+  check [szEmpA]: sz((emp : Sequence A)) == 0;
+  check [szT]: sz(t) == 0;
+  check [nRefl]: (n : A) == n;
 };
 
 ACCEPTED
@@ -211,11 +211,11 @@ function isEmp<T>(s : Sequence T) : bool {
 
 procedure P(c : bool, d : bool)
 {
-  assert [ite]: (emp() : Sequence int) == (if c then emp() else emp());
-  assert [nested]: sz((if c then (emp() : Sequence int) else if d then emp() else emp())) == 0;
-  assert [ctor]: len((Nil() : MyList int)) == 0;
-  assert [poly]: sz(id((emp() : Sequence int))) == 0;
-  assert [tester]: MyList..isNil((Nil() : MyList int));
+  check [ite]: (emp() : Sequence int) == (if c then emp() else emp());
+  check [nested]: sz((if c then (emp() : Sequence int) else if d then emp() else emp())) == 0;
+  check [ctor]: len((Nil() : MyList int)) == 0;
+  check [poly]: sz(id((emp() : Sequence int))) == 0;
+  check [tester]: MyList..isNil((Nil() : MyList int));
 };
 #end
 
@@ -235,11 +235,11 @@ function isEmp<T> (s : Sequence T) : bool {
 }
 procedure P (c : bool, d : bool)
 {
-  assert [ite]: (emp : Sequence int) == (if c then emp else emp);
-  assert [nested]: sz(if c then (emp : Sequence int) else if d then emp else emp) == 0;
-  assert [ctor]: len((Nil : MyList int)) == 0;
-  assert [poly]: sz(id((emp : Sequence int))) == 0;
-  assert [tester]: MyList..isNil((Nil : MyList int));
+  check [ite]: (emp : Sequence int) == (if c then emp else emp);
+  check [nested]: sz(if c then (emp : Sequence int) else if d then emp else emp) == 0;
+  check [ctor]: len((Nil : MyList int)) == 0;
+  check [poly]: sz(id((emp : Sequence int))) == 0;
+  check [tester]: MyList..isNil((Nil : MyList int));
 };
 
 ACCEPTED
@@ -274,7 +274,7 @@ program Core;
 
 procedure P()
 {
-  assert [sum]: int.add((5 : int), 1) == 6;
+  check [sum]: int.add((5 : int), 1) == 6;
 };
 #end
 
@@ -295,7 +295,7 @@ program Core;
 
 procedure P()
 {
-  assert [id]: (fun x : int => x)(1) == 1;
+  check [id]: (fun x : int => x)(1) == 1;
 };
 #end
 
@@ -304,7 +304,7 @@ info: program Core;
 
 procedure P ()
 {
-  assert [id]: (fun x : int => x)(1) == 1;
+  check [id]: (fun x : int => x)(1) == 1;
 };
 -/
 #guard_msgs in
@@ -340,9 +340,9 @@ axiom [fId]: forall x : int :: { f((x : int)) } f((x : int)) == x;
 
 procedure P()
 {
-  assert [f3]: f(3) == 3;
-  assert [two]: two() == 2;
-  assert [wrong]: f(3) == 4;
+  check [f3]: f(3) == 3;
+  check [two]: two() == 2;
+  check [wrong]: f(3) == 4;
 };
 #end
 
@@ -357,9 +357,9 @@ axiom [fId]: forall x : int :: { f(x) } f(x) == x;
 
 procedure P()
 {
-  assert [f3]: f(3) == 3;
-  assert [two]: two() == 2;
-  assert [wrong]: f(3) == 4;
+  check [f3]: f(3) == 3;
+  check [two]: two() == 2;
+  check [wrong]: f(3) == 4;
 };
 #end
 
@@ -446,7 +446,7 @@ private def eraseKeeps (p : Core.Program) : Bool :=
 private def cfgPgm : Core.Program :=
   let x : Core.Expression.Expr := .read Core.coreLoc ⟨"x", ()⟩ none
   { decls := [Core.TestUtil.cfgProc "C" [(⟨"x", ()⟩, .int)] []
-      [("entry", { cmds := [.cmd (.assert "a" (.eq Core.coreLoc x x) .empty)],
+      [("entry", { cmds := [.cmd (.check "a" (.eq Core.coreLoc x x) .empty)],
                    transfer := .condGoto (.eq Core.coreLoc x (.intConst Core.coreLoc 0))
                      "done" "done" .empty }),
        ("done", { cmds := [], transfer := .finish .empty })]] }
@@ -463,8 +463,8 @@ program Core;
 procedure P()
 {
   var b : bool := (forall x : int :: x == x);
-  assert [q]: (exists x : int :: x == 0) && (have y : int = 1 in y == 1);
-  assert [f]: (fun x : int => int.add(x, 1))(1) == 2;
+  check [q]: (exists x : int :: x == 0) && (have y : int = 1 in y == 1);
+  check [f]: (fun x : int => int.add(x, 1))(1) == 2;
 };
 #end
 
@@ -483,7 +483,7 @@ function sz<T>(s : Sequence T) : int;
 
 procedure P()
 {
-  assert [a]: sz(emp()) == 0;
+  check [a]: sz(emp()) == 0;
 };
 #end
 
@@ -500,7 +500,7 @@ function sz<T>(s : Sequence T) : int;
 
 procedure P()
 {
-  assert [a]: sz((emp() : Sequence int)) == 0;
+  check [a]: sz((emp() : Sequence int)) == 0;
 };
 #end
 
@@ -552,7 +552,7 @@ program Core;
 
 procedure P()
 {
-  assert [bad]: (1 : bool);
+  check [bad]: (1 : bool);
 };
 #end
 
@@ -572,7 +572,7 @@ type MyInt := int;
 
 procedure P()
 {
-  assert [ok]: (1 : MyInt) == 1;
+  check [ok]: (1 : MyInt) == 1;
 };
 #end
 
@@ -588,7 +588,7 @@ type MyInt := int;
 
 procedure P()
 {
-  assert [bad]: (1 : MyInt) == true;
+  check [bad]: (1 : MyInt) == true;
 };
 #end
 

@@ -306,11 +306,11 @@ private theorem cfgProcsByLabel_mem (input : Program) (l : String) (y : Procedur
         | .cfg cfg _ =>
           ((CFGSourceReplay.cmdsOf (CFGLoopElim.bracketed p cfg)).foldl
             (fun (m : Std.HashMap String (Array Procedure)) (c : Command) => match c with
-              | .cmd (.assert l _ _) | .cmd (.cover l _ _) =>
+              | .cmd (.assert l _ _) | .cmd (.check l _ _) | .cmd (.cover l _ _) =>
                 let ps := m.getD l #[]
                 if (ps.back?.map (·.header.name.name)) == some pn then m
                 else m.insert l (ps.push p)
-              | _ => m) st.1,
+              | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => m) st.1,
             st.2.insert pn)
         | _ => (st.1, st.2.insert pn)) st) := by
     intro L

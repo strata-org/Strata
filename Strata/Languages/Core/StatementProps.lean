@@ -365,6 +365,12 @@ theorem mapCmdTys_assert (f : LMonoTy → LMonoTy) (l : String) (b : Expression.
     mapCmdTys f (.cmd (.assert l b md)) = .cmd (.assert l (mapExprTys f b) md) := by
   simp only [mapCmdTys, mapCmdWith]
 
+/-- Mapping type annotations over a `check` command maps its condition. -/
+theorem mapCmdTys_check (f : LMonoTy → LMonoTy) (l : String) (b : Expression.Expr)
+    (md : MetaData Expression) :
+    mapCmdTys f (.cmd (.check l b md)) = .cmd (.check l (mapExprTys f b) md) := by
+  simp only [mapCmdTys, mapCmdWith]
+
 /-- Mapping type annotations over an `assume` command maps its condition. -/
 theorem mapCmdTys_assume (f : LMonoTy → LMonoTy) (l : String) (b : Expression.Expr)
     (md : MetaData Expression) :
@@ -392,6 +398,7 @@ theorem mapCmdTys_cmd_exists (f : LMonoTy → LMonoTy) (c0 : Imperative.Cmd Expr
   | init x ty e md => exact ⟨_, mapCmdTys_init ..⟩
   | set x e md => exact ⟨_, mapCmdTys_set ..⟩
   | assert l b md => exact ⟨_, mapCmdTys_assert ..⟩
+  | check l b md => exact ⟨_, mapCmdTys_check ..⟩
   | assume l b md => exact ⟨_, mapCmdTys_assume ..⟩
   | cover l b md => exact ⟨_, mapCmdTys_cover ..⟩
 
@@ -488,6 +495,19 @@ theorem mapStmtsTys_mapIdx (g : LMonoTy → LMonoTy) (inv : List (String × Expr
   intro i h₁ h₂
   simp only [List.getElem_map, List.getElem_mapIdx, hmk]
 
+/-- Mapping type annotations over the concatenated statement lists built from each invariant
+    maps them over the invariants, when it maps them over the expression of each built list. -/
+theorem mapStmtsTys_flatten_mapIdx (g : LMonoTy → LMonoTy) :
+    ∀ (inv : List (String × Expression.Expr))
+      (mk : Nat → String → Expression.Expr → List Statement),
+    (∀ i l e, mapStmtsTys g (mk i l e) = mk i l (mapExprTys g e)) →
+    mapStmtsTys g (inv.mapIdx fun i (l, e) => mk i l e).flatten =
+      ((inv.map fun (l, e) => (l, mapExprTys g e)).mapIdx fun i (l, e) => mk i l e).flatten
+  | [], _, _ => mapStmtsTys_nil g
+  | (l, e) :: inv, mk, hmk => by
+    simp only [List.mapIdx_cons, List.map_cons, List.flatten_cons, mapStmtsTys_append, hmk]
+    exact congrArg _ (mapStmtsTys_flatten_mapIdx g inv (fun i => mk (i + 1)) fun i => hmk (i + 1))
+
 /-- Mapping the type annotations of a command by the identity leaves it unchanged. -/
 theorem mapCmdTys_id (c : Command) : mapCmdTys id c = c := by
   have hid : mapExprTys (T := CoreLParams) id = id := Lambda.mapExprTys_id
@@ -562,6 +582,8 @@ theorem Statement.ground_mapStmtTys {S : Subst} {as : List TyIdentifier}
     rw [mapStmtTys_cmd, mapCmdTys_set]; trivial
   | .cmd (.cmd (.assert l b md)), _ => by
     rw [mapStmtTys_cmd, mapCmdTys_assert]; trivial
+  | .cmd (.cmd (.check l b md)), _ => by
+    rw [mapStmtTys_cmd, mapCmdTys_check]; trivial
   | .cmd (.cmd (.assume l b md)), _ => by
     rw [mapStmtTys_cmd, mapCmdTys_assume]; trivial
   | .cmd (.cmd (.cover l b md)), _ => by
@@ -719,6 +741,7 @@ theorem Statement.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty �
   | .cmd (.cmd (.init _ ty _ _)), hp, hq => h ty hp hq
   | .cmd (.cmd (.set ..)), _, _ => trivial
   | .cmd (.cmd (.assert ..)), _, _ => trivial
+  | .cmd (.cmd (.check ..)), _, _ => trivial
   | .cmd (.cmd (.assume ..)), _, _ => trivial
   | .cmd (.cmd (.cover ..)), _, _ => trivial
   | .cmd (.call ..), hp, hq => fun tys htys ty hty => h ty (hp tys htys ty hty)
@@ -758,6 +781,7 @@ theorem Statement.AllDeclTys.of_mem_initTypes {p : LTy → Prop} :
       Cmd.initTypes, List.mem_singleton] at hty
     exact hty ▸ hp
   | .cmd (.cmd (.set ..)), _, ty, hty | .cmd (.cmd (.assert ..)), _, ty, hty
+  | .cmd (.cmd (.check ..)), _, ty, hty
   | .cmd (.cmd (.assume ..)), _, ty, hty | .cmd (.cmd (.cover ..)), _, ty, hty => by
     simp only [Imperative.Stmt.initTypes, HasInitTypesImp.initTypes, CmdExt.initTypes,
       Cmd.initTypes, List.not_mem_nil] at hty
@@ -889,7 +913,7 @@ theorem Statement.AllDeclTys.of_declaredTypes {p : LTy → Prop} :
   | .cmd (.cmd (.init x ty e md)), _, h => h (x, ty) (by
       simp [Imperative.Stmt.declaredTypes, HasTypedVarsImp.typedDefinedVars,
         CmdExt.typedDefinedVars, Cmd.typedDefinedVars])
-  | .cmd (.cmd (.set ..)), _, _ | .cmd (.cmd (.assert ..)), _, _
+  | .cmd (.cmd (.set ..)), _, _ | .cmd (.cmd (.assert ..)), _, _ | .cmd (.cmd (.check ..)), _, _
   | .cmd (.cmd (.assume ..)), _, _ | .cmd (.cmd (.cover ..)), _, _ => trivial
   | .cmd (.call ..), hnc, _ => by
     obtain ⟨_, h⟩ := exists_baseCmd_of_noCalls hnc
@@ -1163,6 +1187,7 @@ theorem mapCmdWith_id (fe : Expression.Expr → Expression.Expr) (ft : LMonoTy �
       simp only [mapCmdWith, mapLTyTys, hft, ExprOrNondet.map_id fe hfe]
     | set x e md => simp only [mapCmdWith, ExprOrNondet.map_id fe hfe]
     | assert l b md => simp only [mapCmdWith, hfe]
+    | check l b md => simp only [mapCmdWith, hfe]
     | assume l b md => simp only [mapCmdWith, hfe]
     | cover l b md => simp only [mapCmdWith, hfe]
   | call pname tyArgs args md =>
@@ -1198,6 +1223,11 @@ theorem Statement.mem_cmdExprs_set_det {x : Expression.Ident} {e : Expression.Ex
 /-- The condition of an assertion is among the command's read expressions. -/
 theorem Statement.mem_cmdExprs_assert {l : String} {e : Expression.Expr}
     {md : MetaData Expression} : e ∈ Statement.cmdExprs (.cmd (.assert l e md)) := by
+  simp only [Statement.cmdExprs, Cmd.readExprs, List.mem_singleton]
+
+/-- The condition of a check is among the command's read expressions. -/
+theorem Statement.mem_cmdExprs_check {l : String} {e : Expression.Expr}
+    {md : MetaData Expression} : e ∈ Statement.cmdExprs (.cmd (.check l e md)) := by
   simp only [Statement.cmdExprs, Cmd.readExprs, List.mem_singleton]
 
 /-- The condition of an assumption is among the command's read expressions. -/
@@ -1364,7 +1394,7 @@ theorem Statement.AllDeclTys.of_stmtCollect
     simp only [stmtCollect_cmd, cmdCollect, List.mem_append, List.mem_flatMap,
       CmdExt.initTypes, Cmd.initTypes, List.mem_singleton]
     exact Or.inl (Or.inl ⟨ty, rfl, hv⟩)
-  | .cmd (.cmd (.set ..)), _ | .cmd (.cmd (.assert ..)), _
+  | .cmd (.cmd (.set ..)), _ | .cmd (.cmd (.assert ..)), _ | .cmd (.cmd (.check ..)), _
   | .cmd (.cmd (.assume ..)), _ | .cmd (.cmd (.cover ..)), _ => trivial
   | .cmd (.call _ tyArgs _ _), h => by
     intro tys htys ty hty
@@ -1460,6 +1490,7 @@ theorem Stmt.definedVars_true_eq_typed (s : Statement) :
       (Stmt.typedDefinedVars (P := Expression) (C := Command) s).map Prod.fst := by
   match s with
   | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assert ..))
+  | .cmd (.cmd (.check ..))
   | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.call ..) =>
     simp [Stmt.definedVars, Stmt.typedDefinedVars, HasVarsImp.definedVars,
       HasTypedVarsImp.typedDefinedVars, CmdExt.definedVars, CmdExt.typedDefinedVars,
@@ -1481,6 +1512,21 @@ theorem Statement.defUseWellFormed_check {D df : Expression.Ident → Bool} {e :
     CmdExt.definedVars, Cmd.definedVars, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps,
     List.all_nil, Bool.and_true, Bool.and_eq_true, List.all_eq_true]
   exact ⟨⟨hr, ho⟩, ⟨hr, ho⟩⟩
+
+/-- A check-only assertion (`check`) is def-use well formed when its condition reads only defined
+    names and refers to declared operators. -/
+theorem Statement.defUseWellFormed_checkOnly {D df : Expression.Ident → Bool}
+    {e : Expression.Expr}
+    (hr : ∀ x ∈ HasFvars.getFvars (P := Expression) e, D x = Bool.true)
+    (ho : ∀ o ∈ HasOps.getOps (P := Expression) e, df o = Bool.true) (l : String)
+    (md : Imperative.MetaData Expression) :
+    Stmt.defUseWellFormed D df (.cmd (CmdExt.cmd (Cmd.check l e md)) : Statement) =
+      Bool.true := by
+  simp only [Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
+    HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars, HasVarsImp.definedVars,
+    CmdExt.definedVars, Cmd.definedVars, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps,
+    List.all_nil, Bool.and_true, Bool.and_eq_true, List.all_eq_true]
+  exact ⟨hr, ho⟩
 
 /-- A list of `init`s of distinct names, none defined, each reading defined names and referring
     to declared operators, is def-use well formed. -/
@@ -1763,7 +1809,8 @@ theorem cmdsInitTy_cons_of_mem {x : Expression.Ident} {c : Command} {cs : List C
       List.mem_singleton] at hx
     subst hx
     simp [cmdsInitTy]
-  | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.assume _ _ _) | .cmd (.cover _ _ _) =>
+  | .cmd (.set _ _ _) | .cmd (.assert _ _ _) | .cmd (.check _ _ _) | .cmd (.assume _ _ _)
+  | .cmd (.cover _ _ _) =>
     simp [Command.definedVars, CmdExt.definedVars, Cmd.definedVars] at hx
   | .call _ _ _ _ => simp [Command.definedVars, CmdExt.definedVars] at hx
 
@@ -1783,6 +1830,7 @@ private theorem Statement.collectExprsInto_toList (acc : Array Expression.Expr) 
   unfold Statement.collectExprs
   match s with
   | .cmd (.cmd (.assert _ e _)) => simp [Statement.collectExprsInto]
+  | .cmd (.cmd (.check _ e _)) => simp [Statement.collectExprsInto]
   | .cmd (.cmd (.assume _ e _)) => simp [Statement.collectExprsInto]
   | .cmd (.cmd (.cover _ e _)) => simp [Statement.collectExprsInto]
   | .cmd (.cmd (.init _ _ e _)) => cases e <;> simp [Statement.collectExprsInto, pushExprOrNondet]
@@ -1827,6 +1875,11 @@ end
 /-- The expressions of an `assert` are its condition. -/
 @[simp] theorem Statement.collectExprs_assert (l : String) (e : Expression.Expr) (md) :
     Statement.collectExprs (.cmd (.cmd (.assert l e md))) = [e] := by
+  simp [Statement.collectExprs, Statement.collectExprsInto]
+
+/-- The expressions of a `check` are its condition. -/
+@[simp] theorem Statement.collectExprs_check (l : String) (e : Expression.Expr) (md) :
+    Statement.collectExprs (.cmd (.cmd (.check l e md))) = [e] := by
   simp [Statement.collectExprs, Statement.collectExprsInto]
 
 /-- The expressions of an `assume` are its condition. -/
@@ -1917,6 +1970,7 @@ theorem Statement.collectExprs_mapExpr (f : Expression.Expr → Expression.Expr)
       (Statement.collectExprs s).map f := by
   match s with
   | .cmd (.cmd (.assert _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.check _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.assume _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.cover _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.init _ _ e _)) =>
@@ -2064,7 +2118,7 @@ theorem Command.mapExprM_run (hk : ∀ e s, ∃ s', (h e).run s = (k e, s')) (c 
         exact ⟨s1, by simp only [Command.mapExprM, Command.mapExpr, StateT.run, bind, StateT.bind,
           h1, pure, StateT.pure]⟩
       | nondet => exact ⟨s, rfl⟩
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       obtain ⟨s1, h1⟩ := hk e s
       simp only [StateT.run] at h1
       exact ⟨s1, by simp only [Command.mapExprM, Command.mapExpr, StateT.run, bind, StateT.bind,
@@ -2195,6 +2249,9 @@ theorem stmtCollect_of_mem_collectExprs (s : Statement) (hnc : Statement.noCalls
       simpa [Statement.cmdExprs, Cmd.readExprs] using he
     | assert l e' md =>
       simp only [Statement.collectExprs_assert, List.mem_singleton] at he
+      simp [Statement.cmdExprs, Cmd.readExprs, he]
+    | check l e' md =>
+      simp only [Statement.collectExprs_check, List.mem_singleton] at he
       simp [Statement.cmdExprs, Cmd.readExprs, he]
     | assume l e' md =>
       simp only [Statement.collectExprs_assume, List.mem_singleton] at he

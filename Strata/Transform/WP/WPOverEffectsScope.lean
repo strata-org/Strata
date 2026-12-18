@@ -934,6 +934,7 @@ theorem wpStmt_scope [LawfulHasFvar P] [LawfulHasFvars P] {κ : RE P} (hκ : κ 
     · nomatch (wpStmt_set_none hnone h).1
   | .cmd (.cmd (.assume ..)), _, _, _, _, h, _, _, hS, _
   | .cmd (.cmd (.assert ..)), _, _, _, _, h, _, _, hS, _
+  | .cmd (.cmd (.check ..)), _, _, _, _, h, _, _, hS, _
   | .cmd (.cmd (.cover ..)), _, _, _, _, h, _, _, hS, _
   | .cmd (.call ..), _, _, _, _, h, _, _, hS, _ => by
     refine .of_cmd hκ (by simp) h ?_

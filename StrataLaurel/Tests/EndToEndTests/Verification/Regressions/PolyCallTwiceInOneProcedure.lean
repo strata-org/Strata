@@ -26,34 +26,34 @@ only assert tautologies.
 program Laurel;
 procedure idp<T>(x: T) returns (r: T) opaque { r := x };
 procedure twoInstantiationsInOneProcedure(k: int) opaque {
-  assert idp(true) || true;
-  assert idp(k) == k || true
+  check idp(true) || true;
+  check idp(k) == k || true
 };
 procedure twoInstantiationsInOneProcedureFalseTwin(k: int) opaque {
-  assert idp(true) || true;
-  assert idp(k) == k
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check idp(true) || true;
+  check idp(k) == k
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 // One instantiation is the ENCLOSING procedure's type parameter rather than a concrete type.
 procedure twoInstantiationsInGenericProcedure<U>(x: U) opaque {
-  assert idp(x) == x || true;
-  assert idp(1) == 1 || true
+  check idp(x) == x || true;
+  check idp(1) == 1 || true
 };
 procedure twoInstantiationsInGenericProcedureFalseTwin<U>(x: U) opaque {
-  assert idp(x) == x || true;
-  assert idp(1) == 2
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check idp(x) == x || true;
+  check idp(1) == 2
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 // Both instantiations are the enclosing procedure's type parameters, so neither lifted local is
 // concrete.
 procedure twoTypeParametersInGenericProcedure<U, V>(u: U, v: V) opaque {
-  assert idp(u) == u || true;
-  assert idp(v) == v || true
+  check idp(u) == u || true;
+  check idp(v) == v || true
 };
 procedure twoTypeParametersInGenericProcedureFalseTwin<U, V>(u: U, v: V) opaque {
-  assert idp(u) == u || true;
-  assert idp(v) == v
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check idp(u) == u || true;
+  check idp(v) == v
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 // A clause becomes a helper body, which this pass lifts in turn, so the collision is reachable from
 // `ensures` as well. Each call sits in a disjunct the body itself discharges, because a clause does
@@ -73,13 +73,13 @@ procedure twoInstantiationsInEnsuresClausesFalseTwin(k: int) returns (o: int)
 // instantiation has to survive from the context the lift removes.
 procedure mk<T>() returns (r: T) opaque;
 procedure twoNullaryInstantiationsInOneProcedure() opaque {
-  assert mk() == 1 || true;
-  assert mk() || true
+  check mk() == 1 || true;
+  check mk() || true
 };
 procedure twoNullaryInstantiationsInOneProcedureFalseTwin() opaque {
-  assert mk() == 1 || true;
-  assert mk() && false
-//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check mk() == 1 || true;
+  check mk() && false
+//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 // The type variable sits INSIDE a parameter type rather than being one, so the instantiation has
 // to be read out of the argument's type arguments and not just off the parameter.
@@ -89,20 +89,20 @@ datatype Option<T> {
 }
 procedure unwrap<T>(o: Option<T>) returns (r: T) opaque;
 procedure twoInstantiationsThroughACompositeParameter() opaque {
-  assert unwrap(Some(true)) || true;
-  assert unwrap(Some(1)) == 1 || true
+  check unwrap(Some(true)) || true;
+  check unwrap(Some(1)) == 1 || true
 };
 // The local a CONDITIONAL's result goes into is declared bare and assigned in both branches, so
 // it has no initializer to be typed from and the call itself has to carry the instantiation.
 procedure twoInstantiationsInConditionalBranches(k: int) opaque {
   var b: bool := if k > 0 then idp(true) else false;
   var i: int := if k > 0 then idp(k) else 0;
-  assert b || i == i || true
+  check b || i == i || true
 };
 procedure twoInstantiationsInConditionalBranchesFalseTwin(k: int) opaque {
   var b: bool := if k > 0 then idp(true) else false;
   var i: int := if k > 0 then idp(k) else 0;
-  assert b && i != i
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b && i != i
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

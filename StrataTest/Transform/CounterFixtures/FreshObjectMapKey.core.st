@@ -13,7 +13,7 @@ spec {
 procedure caller(inout h : Heap) {
   var r : Ref;
   call make(out r,inout h);
-  assert [optionalKey]: (Heap.read(h,r,has))["key"];
+  check [optionalKey]: (Heap.read(h,r,has))["key"];
 };
 
 procedure makeWithBroadFrame(out result : Ref, inout h : Heap)
@@ -26,5 +26,5 @@ spec {
 procedure callerBroad(inout h : Heap) {
   var r : Ref;
   call makeWithBroadFrame(out r,inout h);
-  assert [broadOptionalKey]: (Heap.read(h,r,has))["key"];
+  check [broadOptionalKey]: (Heap.read(h,r,has))["key"];
 };

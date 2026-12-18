@@ -44,7 +44,9 @@ private def coroutineProgram : LaurelProgram :=
   { staticProcedures := [
       { name := mkId "c", inputs := [], outputs := [], preconditions := [], decreases := none,
         contracts := .Coroutine [] [{ condition := ⟨.LiteralBool false, default⟩ }] [] [],
-        body := .Opaque [] (some ⟨.Block [⟨.Assert ⟨.LiteralBool true, default⟩ none, default⟩] none [] none, default⟩) [] }]
+        body := .Opaque []
+          (some ⟨.Block [⟨.Assert ⟨.LiteralBool true, default⟩ none true, default⟩] none [] none,
+            default⟩) [] }]
     staticFields := []
     types := [] }
 

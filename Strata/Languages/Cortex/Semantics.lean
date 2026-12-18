@@ -64,8 +64,9 @@ types them (`TypeCheck.annotateOps`); `Wire.Program.toCortex` alone leaves them 
   Handlers are chosen by the dynamic type of the exception (`semDynTy`), and a handler writes the
   exception to its binder only if it has the type of the value the binder holds, as an assignment
   does (`valueOfStoredTy`). An exception that no handler catches ends a procedure with `throws`
-  in `raised`; in a procedure without `throws` it emits the failing assertion and the assumption
-  of `false` that `LowerExceptions` emits (`uncaughtEvents`) and the procedure returns normally.
+  in `raised`; in a procedure without `throws` it emits the failing check-only assertion and the
+  assumption of `false` that `LowerExceptions` emits (`uncaughtEvents`) and the procedure
+  returns normally.
 - **Constrained types.** A constrained type reads as its base type (`eraseMono`), and its
   constraint is checked where `LowerCTE` checks it: a block runs each command with the
   checks `checkedCmd` puts around it, a virtual call checks its arguments once its receiver
@@ -140,7 +141,7 @@ abbrev GExpr (L : Type) := Lambda.LExpr Core.CoreLParams.mono L
   | .cmd (.init _ _ (.det e) _) => [e]
   | .cmd (.set l (.det e) _) => l.exprs ++ [e]
   | .cmd (.set l .nondet _) => l.exprs
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .cmd (.event _ _ e _) => [e]
   | .cmd _ => []
   | .new _ _ inits _ => inits.map Prod.snd
   | .instanceOf _ o _ _ | .throw o _ => [o]
@@ -170,7 +171,7 @@ its commands other than a check, and the conditions of its jumps. -/
 @[expose] def _root_.Cortex.Body.computationsTimePure (b : Body) : Bool :=
   b.cfg.blocks.all fun (_, blk) =>
     (blk.cmds.all fun c => match c with
-      | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => true
+      | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) => true
       | c => c.exprs.all (·.timePure)) &&
     blk.transfer.guards.all (·.timePure)
 
@@ -218,8 +219,7 @@ not carry: a time binder in the constraint of a constrained type, or in a comput
 
 /-- The metadata of a command. -/
 @[expose] def IRCmd.md : IRCmd → MD
-  | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.assert _ _ md) | .cmd (.assume _ _ md)
-  | .cmd (.cover _ _ md) => md
+  | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.event _ _ _ md) => md
   | .cast _ _ _ _ md | .new _ _ _ md
   | .instanceOf _ _ _ md | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
@@ -975,6 +975,7 @@ variable has no erasure: its meaning is `EvalIRCmd.setLoc`, and it erases to a f
   | .set (.var x) e md => .set x (eraseRhs Γ e) (MetaData.toCore md)
   | .set _ _ md => .assume "$unsupported" (.const Core.valueLoc (.boolConst false)) (MetaData.toCore md)
   | .assert l b md => .assert l (eraseExpr Γ b) (MetaData.toCore md)
+  | .check l b md => .check l (eraseExpr Γ b) (MetaData.toCore md)
   | .assume l b md => .assume l (eraseExpr Γ b) (MetaData.toCore md)
   | .cover l b md => .cover l (eraseExpr Γ b) (MetaData.toCore md)
 
@@ -996,6 +997,7 @@ theorem eraseCmd_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMo
     | elem a i => cases e <;> simp [eraseCmd]
     | stateAt e' l => cases e <;> simp [eraseCmd]
   | assert l b md => simp [eraseCmd, he]
+  | check l b md => simp [eraseCmd, he]
   | assume l b md => simp [eraseCmd, he]
   | cover l b md => simp [eraseCmd, he]
 
@@ -1014,13 +1016,14 @@ operator of the read set `rd` that reads one, as a state-reading function reads 
   | .init _ _ e _ => rhsHasRead e rd
   | .set _ e _ => rhsHasRead e rd
   | .assert _ b _ => LocExpr.hasRead b .current rd
+  | .check _ b _ => LocExpr.hasRead b .current rd
   | .assume _ b _ => LocExpr.hasRead b .current rd
   | .cover _ b _ => LocExpr.hasRead b .current rd
 
 /-- A base command that reads no location with the read set `rd` reads none without one. -/
 theorem cmdHasRead_noReads {c : Cmd CortexExpression} {rd : ReadsOf} (h : cmdHasRead c rd = false) :
     cmdHasRead c = false := by
-  rcases c with ⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _ <;>
+  rcases c with ⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _ | _ <;>
     first | rfl | exact LocExpr.hasRead_noReads_of h
 
 /-- A command that is no write of a location that is not a variable. -/
@@ -1684,15 +1687,15 @@ constrained type of `Γ`, each with that type and the last binding of a name fir
       | _ => m) m) params
 
 /-- The check of the constraint of the constrained type `t` on `e`, as `LowerCTE.checkOf`:
-an assertion of its checked parts when `assert`, with the type's property summary
-(`constraintMd`), an assumption of all of them otherwise, and nothing when there is nothing to
-check. -/
+a check-only assertion (`check`) of its checked parts when `assert`, with the type's property
+summary (`constraintMd`), an assumption of all of them otherwise, and nothing when there is
+nothing to check. -/
 @[expose] def checkOf (Γ : UnorderedProgram) (assert : Bool) (t : String) (e : Expr) (md : MD) :
     List (Cmd CortexExpression) :=
   match pred (semConstrained Γ) t e (checkedOnly := assert) with
   | none => []
   | some p =>
-    if assert then [.assert s!"constraint_{t}" p (constraintMd Γ.constrained t md)]
+    if assert then [.check s!"constraint_{t}" p (constraintMd Γ.constrained t md)]
     else [.assume s!"constraint_{t}" p md]
 
 /-- The check of the constraint of the type that `vars` gives the variable `x`. -/
@@ -1713,6 +1716,7 @@ one of that name, as `LowerCTE` reads a callee's signature. -/
 /-- A check `e` as the check `$v || e`, which holds when the Boolean variable `v` does. -/
 @[expose] def guardCheck (v : String) : Cmd CortexExpression → Cmd CortexExpression
   | .assert l e md => .assert l (mkOr (mkFvar v) e) md
+  | .check l e md => .check l (mkOr (mkFvar v) e) md
   | .assume l e md => .assume l (mkOr (mkFvar v) e) md
   | c => c
 
@@ -1953,22 +1957,22 @@ read in the store `σT` that binds the names of the time stamps. -/
       metadata := MetaData.toCore post.md }
 
 /-- The postcondition events of a normal return of a procedure with the postconditions `ens`, the
-inputs `ins` and the outputs `outs`, entered at the store `σ₀`, at state `s`: an assertion per
+inputs `ins` and the outputs `outs`, entered at the store `σ₀`, at state `s`: a check per
 postcondition that is not free, in order, with the postcondition's metadata, reading the entry
 values of `σ₀` for `old`, the heap of `s` for the heap variable, and the other names of the time
 stamps as the stamps of `s` bind them (`Stamps.bind`). -/
 @[expose] noncomputable def ensuresEvents (Γ : UnorderedProgram) (ens : List Postcondition)
     (ins outs : List Core.Expression.Ident) (σ₀ : Store) (s : CState) : Trace Core.Expression :=
-  postEventsAt Event.assert Γ s.env.factory
+  postEventsAt Event.check Γ s.env.factory
     (postStore (entryOld Γ ins outs σ₀) (s.times.bind (bindHeap s.env.store s.heap)))
     (ens.filter (!·.free))
 
 /-- The precondition events of a call to `p` at metadata `md`, at the callee's entry
-store `σ₀`: an assertion per precondition, an assumption per free precondition. -/
+store `σ₀`: a check per precondition that is not free, an assumption per free precondition. -/
 @[expose] def requiresEvents (Γ : UnorderedProgram) (p : Procedure) (md : MD) (f : Fac)
     (σ₀ : Store) : Trace Core.Expression :=
   p.requires.map fun pre =>
-    (if pre.free then Event.assume else Event.assert)
+    (if pre.free then Event.assume else Event.check)
       { factory := f, store := σ₀, label := s!"requires_{p.name}",
         expr := eraseExpr Γ pre.cond, metadata := MetaData.toCore (preconditionMd md pre) }
 
@@ -1986,11 +1990,11 @@ where
     | none => ""
 
 /-- The events of an exception raised by `c` that escapes a procedure without `throws`, at the
-factory `f` and the store `σ`: the failing assertion and the assumption of `false` that
-`LowerExceptions` emits for it, the assertion with the summary of the failed property. -/
+factory `f` and the store `σ`: the failing check-only assertion and the assumption of `false`
+that `LowerExceptions` emits for it, the check with the summary of the failed property. -/
 @[expose] def uncaughtEvents (Γ : UnorderedProgram) (f : Fac) (σ : Store) (c : IRCmd) :
     Trace Core.Expression :=
-  [.assert { factory := f, store := σ, label := "uncaught_exception",
+  [.check { factory := f, store := σ, label := "uncaught_exception",
              expr := .const Core.valueLoc (.boolConst false),
              metadata := MetaData.toCore
                (LowerExceptions.uncaughtMd (raiseSummary Γ c) (IRCmd.md c)) },
@@ -2012,9 +2016,9 @@ the argument `n`. -/
 /-- The failed precondition `pre` of the unwrap at metadata `md` on the argument `n`. -/
 @[expose] def unwrapEvent (Γ : UnorderedProgram) (f : Fac) (x : Core.Expression.Ident)
     (n : SemValue) (pre : Precondition) (md : MD) : Event Core.Expression :=
-  .assert { factory := f, store := bindStore [(x.name, n)],
-            label := s!"requires_{nullableValueName}", expr := eraseExpr Γ pre.cond,
-            metadata := MetaData.toCore (preconditionMd md pre) }
+  .check { factory := f, store := bindStore [(x.name, n)],
+           label := s!"requires_{nullableValueName}", expr := eraseExpr Γ pre.cond,
+           metadata := MetaData.toCore (preconditionMd md pre) }
 
 /-! ## Step relation -/
 
@@ -2189,7 +2193,7 @@ the variable `$heap` (`readHeapVar`), as the allocation conjunct of a class cons
 (`compositeAllocT`), or an `old` name, the name of a variable at entry or in a snapshot, as the
 erasure of a time binder does. -/
 @[expose] def _root_.Imperative.Cmd.readsHeap : Cmd Core.Expression → Bool
-  | .assert _ e _ | .assume _ e _ | .cover _ e _ =>
+  | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ =>
     (HasFvars.getFvars (P := Core.Expression) e).any
       (fun x => x.name == readHeapVar || Core.CoreIdent.isOldIdent x)
   | _ => false
@@ -2337,20 +2341,21 @@ bound to `h` (`heapStore`), as `HeapExplicit` assumes it before the read's assig
 
 
 /-- The events of the check of an access of the element at the index `i` of the array `a`, from
-the store `σ` and the heap `h`, at metadata `md`: the assertion that the index is within the
-array's length (`inBoundsT`), read in `σ` with `$heap` bound to `h` (`heapStore`). -/
+the store `σ` and the heap `h`, at metadata `md`: the check-only assertion (`check`) that the
+index is within the array's length (`inBoundsT`), read in `σ` with `$heap` bound to `h`
+(`heapStore`). -/
 @[expose] def boundsEvents (Γ : UnorderedProgram) (f : Fac) (σ : Store) (h : SemValue) (a i : Expr)
     (md : MD) : Trace Core.Expression :=
-  [.assert
+  [.check
     { factory := f, store := heapStore σ h,
       label := "index-out-of-range", expr := eraseExpr Γ (inBoundsT a i),
       metadata := MetaData.toCore md }]
 
 /-- The events of the check of an allocation of an array of length `n` at metadata `md`: the
-assertion that `n` is not negative, over the variable `lenVar`. -/
+check-only assertion (`check`) that `n` is not negative, over the variable `lenVar`. -/
 @[expose] def negLenEvents (Γ : UnorderedProgram) (f : Fac) (n : SemValue) (md : MD) :
     Trace Core.Expression :=
-  [.assert
+  [.check
     { factory := f, store := bindStore [(lenVar, n)],
       label := "negative-array-length", expr := eraseExpr Γ nonNegT, metadata := MetaData.toCore md }]
 

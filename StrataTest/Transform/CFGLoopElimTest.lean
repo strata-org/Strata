@@ -64,6 +64,7 @@ private def generatedLabels (p : StrataDDM.Program) : List String :=
   | .ok (_, p') => p'.decls.flatMap fun d => match d with
     | .proc q _ => match q.body with
       | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun c => match c with
+        | .cmd (.check l _ _)
         | .cmd (.assert l _ _) => some l
         | .cmd (.assume l _ _) => some l
         | _ => none
@@ -123,8 +124,8 @@ spec {
     return;
   }
   $__cfgLoopElim_pre_loop: {
-    assert [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
-    assert [$__cfgLoopElimAssert_entry_loop_1]: int.ge(y, 0);
+    check [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
+    check [$__cfgLoopElimAssert_entry_loop_1]: int.ge(y, 0);
     assume [$__cfgLoopElimAssume_havoc_loop]: true;
     havoc y;
     assume [$__cfgLoopElimAssume_invariant_loop_0]: int.le(y, n);
@@ -132,8 +133,8 @@ spec {
     goto loop;
   }
   $__cfgLoopElim_back_body_loop: {
-    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
-    assert [$__cfgLoopElimAssert_maintain_loop_body_1]: int.ge(y, 0);
+    check [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
+    check [$__cfgLoopElimAssert_maintain_loop_body_1]: int.ge(y, 0);
     assume [$__cfgLoopElimAssume_cut_loop_body]: false;
     return;
   }
@@ -231,7 +232,7 @@ cfg entry {
   entry: { y := 0; goto h; }
   h: { goto body, after; }
   body: { goto h; }
-  after: { call Q(x, out y); var m : int := safeMod(x, 1); assert [chk]: (y == x); return; }
+  after: { call Q(x, out y); var m : int := safeMod(x, 1); check [chk]: (y == x); return; }
 };
 #end
 
@@ -372,14 +373,14 @@ spec {
     return;
   }
   $__cfgLoopElim_pre_entry: {
-    assert [$__cfgLoopElimAssert_entry_entry_0]: int.ge(x, 0);
+    check [$__cfgLoopElimAssert_entry_entry_0]: int.ge(x, 0);
     assume [$__cfgLoopElimAssume_havoc_entry]: true;
     havoc x;
     assume [$__cfgLoopElimAssume_invariant_entry_0]: int.ge(x, 0);
     goto entry;
   }
   $__cfgLoopElim_back_dec_entry: {
-    assert [$__cfgLoopElimAssert_maintain_entry_dec_0]: int.ge(x, 0);
+    check [$__cfgLoopElimAssert_maintain_entry_dec_0]: int.ge(x, 0);
     assume [$__cfgLoopElimAssume_cut_entry_dec]: false;
     return;
   }
@@ -505,6 +506,7 @@ private def checkLocations (p : StrataDDM.Program) : List String :=
   | .ok (_, p') => p'.decls.flatMap fun d => match d with
     | .proc pr _ => match pr.body with
       | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun c => match c with
+        | .cmd (.check l _ md)
         | .cmd (.assert l _ md) =>
           if l.startsWith Core.CFGLoopElim.cfgLoopElimAssertPrefix then some s!"{l}: {name md}"
           else none
@@ -745,8 +747,8 @@ spec {
     return;
   }
   $__cfgLoopElim_pre_outer: {
-    assert [$__cfgLoopElimAssert_entry_outer_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_entry_outer_1]: int.le(i, n);
+    check [$__cfgLoopElimAssert_entry_outer_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_entry_outer_1]: int.le(i, n);
     assume [$__cfgLoopElimAssume_havoc_outer]: true;
     havoc j;
     havoc s;
@@ -756,8 +758,8 @@ spec {
     goto outer;
   }
   $__cfgLoopElim_pre_inner: {
-    assert [$__cfgLoopElimAssert_entry_inner_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_entry_inner_1]: int.lt(i, n);
+    check [$__cfgLoopElimAssert_entry_inner_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_entry_inner_1]: int.lt(i, n);
     assume [$__cfgLoopElimAssume_havoc_inner]: true;
     havoc s;
     havoc j;
@@ -766,14 +768,14 @@ spec {
     goto inner;
   }
   $__cfgLoopElim_back_ibody_inner: {
-    assert [$__cfgLoopElimAssert_maintain_inner_ibody_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_maintain_inner_ibody_1]: int.lt(i, n);
+    check [$__cfgLoopElimAssert_maintain_inner_ibody_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_maintain_inner_ibody_1]: int.lt(i, n);
     assume [$__cfgLoopElimAssume_cut_inner_ibody]: false;
     return;
   }
   $__cfgLoopElim_back_onext_outer: {
-    assert [$__cfgLoopElimAssert_maintain_outer_onext_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_maintain_outer_onext_1]: int.le(i, n);
+    check [$__cfgLoopElimAssert_maintain_outer_onext_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_maintain_outer_onext_1]: int.le(i, n);
     assume [$__cfgLoopElimAssume_cut_outer_onext]: false;
     return;
   }
@@ -1457,7 +1459,7 @@ cfg entry {
   decl: { var x : int := 0; goto loop; }
   loop: { branch (false) goto body else goto done; }
   body: { x := 1; goto loop; }
-  done: { assert [after]: (false); return; }
+  done: { check [after]: (false); return; }
 };
 #end
 
@@ -1481,7 +1483,7 @@ cfg entry {
     goto $__cfgLoopElim_back_body_loop;
   }
   done: {
-    assert [after]: false;
+    check [after]: false;
     return;
   }
   $__cfgLoopElim_pre_loop: {
@@ -1533,13 +1535,13 @@ cfg entry {
     return;
   }
   $__cfgLoopElim_pre_loop: {
-    assert [$__cfgLoopElimAssert_entry_loop_0]: int.ge(n, 0);
+    check [$__cfgLoopElimAssert_entry_loop_0]: int.ge(n, 0);
     assume [$__cfgLoopElimAssume_havoc_loop]: true;
     assume [$__cfgLoopElimAssume_invariant_loop_0]: int.ge(n, 0);
     goto loop;
   }
   $__cfgLoopElim_back_body_loop: {
-    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.ge(n, 0);
+    check [$__cfgLoopElimAssert_maintain_loop_body_0]: int.ge(n, 0);
     assume [$__cfgLoopElimAssume_cut_loop_body]: false;
     return;
   }

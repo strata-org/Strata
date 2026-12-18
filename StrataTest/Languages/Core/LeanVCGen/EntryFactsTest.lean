@@ -30,7 +30,7 @@ def incrBody : List Statement :=
   [Statement.set ⟨"y", ()⟩ (.app default (.app default (.op default ⟨"Int.Add", ()⟩
       (some (.tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "int" [], .tcons "int" []]])))
       (.read default ⟨"x", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 1))) #[],
-   Statement.assert "a" (.app default (.app default (.op default ⟨"Int.Gt", ()⟩
+   Statement.check "a" (.app default (.app default (.op default ⟨"Int.Gt", ()⟩
       (some (.tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "int" [], .tcons "bool" []]])))
       (.read default ⟨"y", ()⟩ (some (.tcons "int" [])))) (.const default (.intConst 0))) #[]]
 

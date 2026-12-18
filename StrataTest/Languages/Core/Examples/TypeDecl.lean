@@ -24,7 +24,7 @@ const fooConst : Foo int bool;
 procedure P () {
   var f : Foo int bool;
   f := fooConst;
-  assert [f_test]: (f == fooConst);
+  check [f_test]: (f == fooConst);
 };
 #end
 
@@ -57,7 +57,7 @@ type Foo (a : Type, b : Type);
 procedure P () {
   var f1 : Foo bool bool;
   var f2 : Foo int bool;
-  assert [f_test]: (f1 == f2);
+  check [f_test]: (f1 == f2);
 };
 #end
 
@@ -86,7 +86,7 @@ const fooConst2 : Foo int bool;
 procedure P () {
   assume [fooConst1_value]: (fooConst1 == fooVal);
   assume [fooConst2_value]: (fooConst2 == fooVal);
-  assert [fooAssertion]: (fooConst1 == fooConst2);
+  check [fooAssertion]: (fooConst1 == fooConst2);
 };
 #end
 

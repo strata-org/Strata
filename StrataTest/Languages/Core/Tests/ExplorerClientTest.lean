@@ -71,7 +71,7 @@ procedure P(x : int, out r : int) {
   } else {
     if (int.gt(x, 0)) { r := 3; } else { r := 4; }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -98,7 +98,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { r := 1; goto done; }
   b: { r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -111,7 +111,7 @@ cfg entry {
   entry: { r := 0; branch (int.gt(x, 0)) goto a else goto done; }
   a: { branch (int.gt(x, 5)) goto b else goto done; }
   b: { r := 1; goto done; }
-  done: { assert [nonneg]: int.ge(r, 0); return; }
+  done: { check [nonneg]: int.ge(r, 0); return; }
 };
 #end
 
@@ -228,7 +228,7 @@ cfg entry {
   b: { branch (int.gt(x, 0)) goto c else goto d; }
   c: { r := 1; goto done; }
   d: { r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -286,7 +286,7 @@ cfg entry {
   entry: { goto a, b; }
   a: { r := 1; goto done; }
   b: { r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 

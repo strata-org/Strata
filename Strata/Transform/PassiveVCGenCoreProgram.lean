@@ -209,6 +209,7 @@ def uniquifyInits (env : Renames) : Statements →
     | .set x e md => return .set (id x) (ex e) md :: (← uniquifyInits env rest)
     | .havoc x md => return .havoc (id x) md :: (← uniquifyInits env rest)
     | .assert l e md => return .assert l (ex e) md :: (← uniquifyInits env rest)
+    | .check l e md => return .check l (ex e) md :: (← uniquifyInits env rest)
     | .assume l e md => return .assume l (ex e) md :: (← uniquifyInits env rest)
     | .cover l e md => return .cover l (ex e) md :: (← uniquifyInits env rest)
     | .call pname tyArgs args md =>
@@ -492,8 +493,9 @@ def obligationVars (procName : String) (defined : List Expression.Ident)
     ones after.
 
     An arm defines what only its goal uses (under WP, the target's `W` chain),
-    assumes the obligation's path facts and precondition, then asserts (or
-    covers) its goal, with the label and metadata of the command it checks. The
+    assumes the obligation's path facts and precondition, then checks (with a
+    check-only assertion, `check`) or covers its goal, with the label and metadata
+    of the command it checks. The
     precondition is the condition of reaching the command, so the back end's
     reachability checks (`--check-level full`) and check modes classify the
     result as under `--vcgen symbolic`. For each key (`labelKey`) of the labels of the
@@ -531,7 +533,7 @@ def obligationProc (method : PassiveVCGen.VcMethod) (prefixes : List String)
     emitted := upto
     let md := o.md.pushElem (.label sourceProcKey) (.msg p.header.name.name)
     let check := if o.isCover then Statement.cover o.label o.goal md
-      else Statement.assert o.label o.goal md
+      else Statement.check o.label o.goal md
     let marks := o.assumeLabels.map fun l =>
       Statement.assume l (Lambda.LExpr.boolConst passiveVCLoc true) .empty
     body := body.push (.ite .nondet (marks ++ o.goalDefs.map defStmt ++

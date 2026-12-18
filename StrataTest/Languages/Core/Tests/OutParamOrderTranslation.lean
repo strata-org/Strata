@@ -35,7 +35,7 @@ procedure caller (out r : int, a : int, b : int)
   r := 0;
   assume [pa]: a == int.neg(1);
   assume [pb]: b == int.neg(1);
-  assert [aa]: int.gt(a, 0);
+  check [aa]: int.gt(a, 0);
 };
 #end
 
@@ -57,7 +57,7 @@ procedure caller (a : int, b : int, out r : int)
   r := 0;
   assume [pa]: a == int.neg(1);
   assume [pb]: b == int.neg(1);
-  assert [aa]: int.gt(a, 0);
+  check [aa]: int.gt(a, 0);
 };
 -/
 #guard_msgs in
@@ -77,7 +77,7 @@ procedure caller (inout r : int, a : int, b : int)
   r := 0;
   assume [pa]: a == int.neg(1);
   assume [pb]: b == int.neg(1);
-  assert [aa]: int.gt(a, 0);
+  check [aa]: int.gt(a, 0);
 };
 #end
 
@@ -98,7 +98,7 @@ procedure caller (inout r : int, a : int, b : int)
   r := 0;
   assume [pa]: a == int.neg(1);
   assume [pb]: b == int.neg(1);
-  assert [aa]: int.gt(a, 0);
+  check [aa]: int.gt(a, 0);
 };
 -/
 #guard_msgs in
@@ -118,7 +118,7 @@ procedure caller (out r : int, inout s : int, a : int)
   r := s;
   assume [pa]: a == int.neg(1);
   assume [ps]: s == 5;
-  assert [aa]: int.gt(a, 0);
+  check [aa]: int.gt(a, 0);
 };
 #end
 
@@ -139,7 +139,7 @@ procedure caller (out r : int, inout s : int, a : int)
   r := s;
   assume [pa]: a == int.neg(1);
   assume [ps]: s == 5;
-  assert [aa]: int.gt(a, 0);
+  check [aa]: int.gt(a, 0);
 };
 -/
 #guard_msgs in
@@ -209,7 +209,7 @@ cfg entry {
   entry: {
     r := a;
     assume [pa]: a == int.neg(1);
-    assert [aa]: int.gt(a, 0);
+    check [aa]: int.gt(a, 0);
     return;
   }
 };
@@ -226,7 +226,7 @@ info: #[]
 -- `assert a > 0` (we format only `cmds`, not the transfer, whose metadata
 -- carries an unstable source offset).
 /--
-info: [r := a;, assume [pa]: a == int.neg(1);, assert [aa]: int.gt(a, 0);]
+info: [r := a;, assume [pa]: a == int.neg(1);, check [aa]: int.gt(a, 0);]
 -/
 #guard_msgs in
 #eval Std.format (entryCmds outFirstCFG 0)

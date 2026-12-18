@@ -2166,6 +2166,7 @@ private theorem commandVarsAvoid_skolemizeCmd (σ : RigidNames) (c : Command) :
         exact annotsAvoid_skolemizeBody_self none σ e0
       | nondet => cases hx'
     | assert l b md => exact annotsAvoid_skolemizeBody_self none σ b
+    | check l b md => exact annotsAvoid_skolemizeBody_self none σ b
     | assume l b md => exact annotsAvoid_skolemizeBody_self none σ b
     | cover l b md => exact annotsAvoid_skolemizeBody_self none σ b
   | call pname tyArgs args md =>
@@ -3237,6 +3238,10 @@ private theorem AliasScopeCtxRel.cmdExtΔ {aliases : List TypeAlias}
         hrel.rightEquiv hΓ⟩
     | assert l e md _ he hann hsc hΓ =>
       exact ⟨ΓD, .cmd _ _ _ _ _ (.assert _ ΓD l e md ΓD (hrel.expr hwf he)
+        (writtenAnnotsOk_of_aliases_eq haliases hann) hsc (TContext.Equiv.refl _)),
+        hrel.rightEquiv hΓ⟩
+    | check l e md _ he hann hsc hΓ =>
+      exact ⟨ΓD, .cmd _ _ _ _ _ (.check _ ΓD l e md ΓD (hrel.expr hwf he)
         (writtenAnnotsOk_of_aliases_eq haliases hann) hsc (TContext.Equiv.refl _)),
         hrel.rightEquiv hΓ⟩
     | assume l e md _ he hann hsc hΓ =>
@@ -4528,7 +4533,7 @@ private theorem TypeSpec.CmdExtWellTyped.monoScope {C : LContext CoreLParams} {P
       · rw [HMaps.find?_insert_ne _ _ _ _ hzx] at hz
         exact hmono z tz hz
     | set_det _ _ _ _ _ _ _ hEqv | set_nondet _ _ _ _ _ hEqv | assert _ _ _ _ _ hEqv
-    | assume _ _ _ _ _ hEqv | cover _ _ _ _ _ hEqv =>
+    | check _ _ _ _ _ hEqv | assume _ _ _ _ _ hEqv | cover _ _ _ _ _ hEqv =>
       intro z tz hz
       rw [hEqv.find? z] at hz
       exact hmono z tz hz
@@ -4762,6 +4767,10 @@ private theorem TypeSpec.CmdExtWellTyped.deskolemize (σ : RigidNames) (hpfx : R
       | assert l e md _ he hEqv =>
         have hb := hbool (hlit e Statement.mem_cmdExprs_assert) he
         exact ⟨ts', .cmd _ _ _ (.assert _ _ _ _ _ hb (HMaps.Equiv.refl _)),
+          hsame hEqv⟩
+      | check l e md _ he hEqv =>
+        have hb := hbool (hlit e Statement.mem_cmdExprs_check) he
+        exact ⟨ts', .cmd _ _ _ (.check _ _ _ _ _ hb (HMaps.Equiv.refl _)),
           hsame hEqv⟩
       | assume l e md _ he hEqv =>
         have hb := hbool (hlit e Statement.mem_cmdExprs_assume) he

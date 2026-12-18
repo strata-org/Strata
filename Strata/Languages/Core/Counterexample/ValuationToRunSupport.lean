@@ -158,6 +158,7 @@ theorem extractGoLinked_pc_entries_subset
       generalizing arr <;>
     simp_all +zetaDelta only [ObligationExtraction.extractGoLinked_nil,
       ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
+      ObligationExtraction.extractGoLinked_check,
       ObligationExtraction.extractGoLinked_assume, ObligationExtraction.extractGoLinked_ite,
       ObligationExtraction.extractGoLinked_init, ObligationExtraction.extractGoLinked_unsupported,
       Except.bind_is_ok, Array.mem_toList_iff, Array.toList_append, List.mem_append,
@@ -217,6 +218,7 @@ private theorem cel_ssa_walk (g : Imperative.PathConditionEntry Expression → L
       generalizing arr D <;>
     simp only [ObligationExtraction.extractGoLinked_nil,
       ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
+      ObligationExtraction.extractGoLinked_check,
       ObligationExtraction.extractGoLinked_assume, ObligationExtraction.extractGoLinked_init,
       Block.readsDefined, Block.nondetIteLast, Bool.and_eq_true] at h hw hs
   case case5 =>
@@ -363,6 +365,7 @@ theorem extractGoLinked_pc_prefix
       generalizing arr <;>
     simp_all +zetaDelta only [ObligationExtraction.extractGoLinked_nil,
       ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
+      ObligationExtraction.extractGoLinked_check,
       ObligationExtraction.extractGoLinked_assume, ObligationExtraction.extractGoLinked_ite,
       ObligationExtraction.extractGoLinked_init, ObligationExtraction.extractGoLinked_unsupported,
       Except.bind_is_ok, Array.mem_toList_iff, Array.toList_append, List.mem_append,

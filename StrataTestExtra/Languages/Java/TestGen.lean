@@ -548,4 +548,22 @@ private def teamIon (members : Array (Ion.Ion String)) (mascot : Ion.Ion String)
 #guard (desLeague (encode (.struct #[("rosters", .null), ("groups", .list #[])]))).toOption
     == some { rosters := none, groups := [] }
 
+/-- A multi-constructor inductive whose constructor has an argument with a default: the argument
+is optional in the sexp encoding. -/
+inductive Mark where
+  | flag (n : Nat) (on : Bool := true)
+  | none
+deriving Repr, BEq
+
+private partial def desMark : ByteArray → Except Std.Format Mark :=
+  getIonDeserializer% Mark
+
+-- Test 19: a constructor argument declared with a default may be absent from its sexp, as an
+-- older serialization that predates it is: it reads as the default. Present, it is read.
+#guard (desMark (encode (.sexp #[.symbol "flag", .int 3]))).toOption == some (.flag 3 true)
+#guard (desMark (encode (.sexp #[.symbol "flag", .int 3, .bool false]))).toOption
+    == some (.flag 3 false)
+-- An argument without a default is still required.
+#guard (desMark (encode (.sexp #[.symbol "flag"]))).toOption == none
+
 end Strata.Java.Test

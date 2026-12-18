@@ -6,5 +6,5 @@ function g(L : Locs) : bool;
 procedure observe2()
 {
   assume [hiddenBitG]: g(Locs.union(Locs.none(), Locs.none())) != g(Locs.none());
-  assert [boom2]: false;
+  check [boom2]: false;
 };

@@ -548,8 +548,9 @@ private theorem commit_pass {evs : List (Event P)} (hp : ChecksPass chk evs)
   · rename_i e
     cases e with
     | failed =>
-      rintro ⟨pre, post, a, rfl, -, ha, -⟩
-      exact absurd (hp _ (List.mem_append_right _ (List.mem_cons_self ..)) rfl) (by simp [ha])
+      rintro ⟨pre, post, e, rfl, -, hasn, ha, -⟩
+      have hce : e.isCheck = true := by cases e <;> simp_all [Event.isAssertion, Event.isCheck]
+      exact absurd (hp _ (List.mem_append_right _ (List.mem_cons_self ..)) hce) (by simp [ha])
     | blocked =>
       rintro ⟨pre, post, a, rfl, -, ha, -⟩
       exact absurd (hp _ (List.mem_append_right _ (List.mem_cons_self ..)) rfl) (by simp [ha])
@@ -604,6 +605,7 @@ private theorem commit_reject {pre post : List (Event P)} {e : Event P}
         some (.ok ⟨⟩, { s with trace := s.trace ++ [e'] }) := by
       cases e' with
       | assert x => simp only [checkEvent, Runtime.ofPure, M.check, he' _ (.head _) rfl]; rfl
+      | check x => simp only [checkEvent, Runtime.ofPure, M.check, he' _ (.head _) rfl]; rfl
       | assume x => simp only [checkEvent, Runtime.ofPure, M.assume, he' _ (.head _) rfl]; rfl
       | cover x => rfl
     rw [M.bind_apply, hce]
@@ -618,6 +620,16 @@ theorem commit_failed {pre post : List (Event P)} {a : EventArg P} (hp : ChecksP
     (ha : chk (.assert a) = false) (s : MState P (Runtime.ofPure P)) :
     commit (Runtime.ofPure P) chk (pre ++ Event.assert a :: post) s =
       some (.error (.failed (.assert a)), { s with trace := s.trace ++ (pre ++ [Event.assert a]) })
+          :=
+  commit_reject chk hp (fun _ => by simp only [checkEvent, Runtime.ofPure, M.check, ha]; rfl) s
+
+omit [HasFvar P] [DecidableEq P.Expr] [DecidableEq P.Ty] [HasOldIdent P] [HasBoolOps P] [HasFvars
+    P] in
+/-- Committing events whose first rejected check is the check-only assertion `a` fails there. -/
+theorem commit_failedCheck {pre post : List (Event P)} {a : EventArg P}
+    (hp : ChecksPass chk pre) (ha : chk (.check a) = false) (s : MState P (Runtime.ofPure P)) :
+    commit (Runtime.ofPure P) chk (pre ++ Event.check a :: post) s =
+      some (.error (.failed (.check a)), { s with trace := s.trace ++ (pre ++ [Event.check a]) })
           :=
   commit_reject chk hp (fun _ => by simp only [checkEvent, Runtime.ofPure, M.check, ha]; rfl) s
 
@@ -1058,6 +1070,13 @@ theorem denote_complete (π : String → Option (Procedure P (CmdExt P) Hdr)) (m
     obtain ⟨ω', k', mpre, spre, smid, hag, hr', hstep, htr'⟩ := topStep_sim π mode chk hst scope s₁
     exact obs_of_reachC π mode chk (hr.trans π mode chk ⟨ω', hag, hr'⟩)
       (iterFuel_one_error (hstep.trans (deliver_top_error chk (commit_failed chk hpre ha smid))))
+      (by simp [Obs.ofRun, htr', htr, MState.init])
+  | failedCheck hrun hp hst hpre ha =>
+    obtain ⟨k, s₁, hr, htr⟩ := topRun_sim π mode chk hrun hp scope (MState.init ω₀)
+    obtain ⟨ω', k', mpre, spre, smid, hag, hr', hstep, htr'⟩ := topStep_sim π mode chk hst scope s₁
+    exact obs_of_reachC π mode chk (hr.trans π mode chk ⟨ω', hag, hr'⟩)
+      (iterFuel_one_error (hstep.trans
+        (deliver_top_error chk (commit_failedCheck chk hpre ha smid))))
       (by simp [Obs.ofRun, htr', htr, MState.init])
   | blocked hrun hp hst hpre ha =>
     obtain ⟨k, s₁, hr, htr⟩ := topRun_sim π mode chk hrun hp scope (MState.init ω₀)

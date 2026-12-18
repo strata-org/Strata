@@ -125,6 +125,11 @@ theorem cmd_widen [DecidableEq P.Ident] [LawfulHasVal P] (hE : EvCongr F) {c : C
   | assert l e md =>
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
     exact ⟨σ', _, .eval_assert, by simp [Event.obs, hobs e fun y hy => by simpa [Stmt.idents]], hN⟩
+  | check l e md =>
+    match h with
+    | .eval_check =>
+      exact ⟨σ', _, .eval_check,
+        by simp [Event.obs, hobs e fun y hy => by simpa [Stmt.idents]], hN⟩
   | assume l e md =>
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assume_inv h
     exact ⟨σ', _, .eval_assume, by simp [Event.obs, hobs e fun y hy => by simpa [Stmt.idents]], hN⟩

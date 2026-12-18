@@ -44,7 +44,7 @@ private def plus1 (x : String) : Expression.Expr :=
 private def lt (x : String) (n : Int) : Expression.Expr :=
   .app default (.app default intLtOp (v x)) (int n)
 private def assertS (label : String) (e : Expression.Expr) : Statement :=
-  .cmd (.cmd (.assert label e md))
+  .cmd (.cmd (.check label e md))
 private def aEq (n : Int) : Expression.Expr := .eq default (v "a") (int n)
 private def tgtA (n : Int) : Statement := assertS "tgt" (aEq n)
 private def tgtId : AssertId Expression := { label := "tgt", md := md }

@@ -57,7 +57,7 @@ program Core;
 procedure test(x : int)
 spec { requires [pre]: int.ge(x, 0); }
 {
-  assert [a]: int.ge(x, 0);
+  check [a]: int.ge(x, 0);
 };
 #end
 
@@ -67,7 +67,7 @@ info: program Core;
 procedure test ()
 {
   assume [pre]: int.ge(x@1, 0);
-  assert [a]: int.ge(x@1, 0);
+  check [a]: int.ge(x@1, 0);
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -96,7 +96,7 @@ info: program Core;
 procedure Q ()
 {
   assume [r]: int.gt(x@1, 0);
-  assert [|(Origin_Q_Requires)qa|]: int.gt(x@1, 0);
+  check [|(Origin_Q_Requires)qa|]: int.gt(x@1, 0);
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -126,11 +126,11 @@ info: program Core;
 procedure Q ()
 {
   if * {
-    assert [q_post]: true;
+    check [q_post]: true;
   } else {
     assume [|(Origin_Q_Ensures)q_post|]: x@3 == int.add(x@2, 1);
     assume [|(Origin_Q_Ensures)q_post|]: x@4 == int.add(x@3, 1);
-    assert [p_post]: x@4 == int.add(x@2, 2);
+    check [p_post]: x@4 == int.add(x@2, 2);
   }
 };
 -/
@@ -146,9 +146,9 @@ procedure detIfTest(x : int)
 spec { requires [pre]: int.ge(x, 0); }
 {
   if (int.gt(x, 5)) {
-    assert [big]: int.gt(x, 5);
+    check [big]: int.gt(x, 5);
   } else {
-    assert [small]: int.le(x, 5);
+    check [small]: int.le(x, 5);
   }
 };
 #end
@@ -161,11 +161,11 @@ procedure detIfTest ()
   if * {
     assume [pre]: int.ge(x@1, 0);
     assume [|<label_ite_cond_true: int.gt(x, 5)>|]: int.gt(x@1, 5);
-    assert [big]: int.gt(x@1, 5);
+    check [big]: int.gt(x@1, 5);
   } else {
     assume [pre]: int.ge(x@1, 0);
     assume [|<label_ite_cond_false: !(int.gt(x, 5))>|]: if int.gt(x@1, 5) then false else true;
-    assert [small]: int.le(x@1, 5);
+    check [small]: int.le(x@1, 5);
   }
 };
 -/
@@ -203,7 +203,7 @@ procedure nondetIfTest ()
   assume [pre]: int.ge(x@1, 0);
   assume [|<label_ite_cond_true: $__ndelim_ite$_0>|]: if $__ndelim_ite$_0@1 then $__ndelim_ite$_0@1 else true;
   assume [|<label_ite_cond_false: !($__ndelim_ite$_0)>|]: if if $__ndelim_ite$_0@1 then false else true then if $__ndelim_ite$_0@1 then false else true else true;
-  assert [post]: int.ge(if $__ndelim_ite$_0@1 then x@1 else int.add(x@1, 1), 0);
+  check [post]: int.ge(if $__ndelim_ite$_0@1 then x@1 else int.add(x@1, 1), 0);
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -219,10 +219,10 @@ spec { requires [pre]: int.ge(x, 0); }
 {
   outer: {
     if (int.gt(x, 10)) {
-      assert [big]: int.gt(x, 10);
+      check [big]: int.gt(x, 10);
       exit outer;
     }
-    assert [small]: int.le(x, 10);
+    check [small]: int.le(x, 10);
   }
 };
 #end
@@ -235,11 +235,11 @@ procedure blockExitTest ()
   if * {
     assume [pre]: int.ge(x@1, 0);
     assume [|<label_ite_cond_true: int.gt(x, 10)>|]: int.gt(x@1, 10);
-    assert [big]: int.gt(x@1, 10);
+    check [big]: int.gt(x@1, 10);
   } else {
     assume [pre]: int.ge(x@1, 0);
     assume [|<label_ite_cond_false: !(int.gt(x, 10))>|]: if int.gt(x@1, 10) then false else true;
-    assert [small]: int.le(x@1, 10);
+    check [small]: int.le(x@1, 10);
   }
 };
 -/
@@ -261,7 +261,7 @@ spec {
   outer: {
     if (int.gt(x, 10)) {
       r := x;
-      assert [big_x]: int.gt(r, 10);
+      check [big_x]: int.gt(r, 10);
       exit outer;
     }
     inner: {
@@ -271,9 +271,9 @@ spec {
         r := int.add(x, y);
       }
     }
-    assert [after_inner]: int.ge(r, 0);
+    check [after_inner]: int.ge(r, 0);
   }
-  assert [final]: int.ge(r, 0);
+  check [final]: int.ge(r, 0);
 };
 #end
 
@@ -290,18 +290,18 @@ procedure blockTest ()
             assume [pre_x]: int.ge(x@1, 0);
             assume [pre_y]: int.ge(y@1, 0);
             assume [|<label_ite_cond_true: int.gt(x, 10)>|]: int.gt(x@1, 10);
-            assert [big_x]: int.gt(x@1, 10);
+            check [big_x]: int.gt(x@1, 10);
           } else {
             assume [pre_x]: int.ge(x@1, 0);
             assume [pre_y]: int.ge(y@1, 0);
             assume [|<label_ite_cond_true: int.gt(x, 10)>|]: int.gt(x@1, 10);
-            assert [final]: int.ge(x@1, 0);
+            check [final]: int.ge(x@1, 0);
           }
         } else {
           assume [pre_x]: int.ge(x@1, 0);
           assume [pre_y]: int.ge(y@1, 0);
           assume [|<label_ite_cond_true: int.gt(x, 10)>|]: int.gt(x@1, 10);
-          assert [post]: int.ge(x@1, 0);
+          check [post]: int.ge(x@1, 0);
         }
       } else {
         assume [pre_x]: int.ge(x@1, 0);
@@ -309,7 +309,7 @@ procedure blockTest ()
         assume [|<label_ite_cond_false: !(int.gt(x, 10))>|]: if int.gt(x@1, 10) then false else true;
         assume [|<label_ite_cond_true: $__ndelim_ite$_0>|]: if $__ndelim_ite$_0@1 then $__ndelim_ite$_0@1 else true;
         assume [|<label_ite_cond_false: !($__ndelim_ite$_0)>|]: if if $__ndelim_ite$_0@1 then false else true then if $__ndelim_ite$_0@1 then false else true else true;
-        assert [after_inner]: int.ge(if $__ndelim_ite$_0@1 then y@1 else int.add(x@1, y@1), 0);
+        check [after_inner]: int.ge(if $__ndelim_ite$_0@1 then y@1 else int.add(x@1, y@1), 0);
       }
     } else {
       assume [pre_x]: int.ge(x@1, 0);
@@ -317,7 +317,7 @@ procedure blockTest ()
       assume [|<label_ite_cond_false: !(int.gt(x, 10))>|]: if int.gt(x@1, 10) then false else true;
       assume [|<label_ite_cond_true: $__ndelim_ite$_0>|]: if $__ndelim_ite$_0@1 then $__ndelim_ite$_0@1 else true;
       assume [|<label_ite_cond_false: !($__ndelim_ite$_0)>|]: if if $__ndelim_ite$_0@1 then false else true then if $__ndelim_ite$_0@1 then false else true else true;
-      assert [final]: int.ge(if $__ndelim_ite$_0@1 then y@1 else int.add(x@1, y@1), 0);
+      check [final]: int.ge(if $__ndelim_ite$_0@1 then y@1 else int.add(x@1, y@1), 0);
     }
   } else {
     assume [pre_x]: int.ge(x@1, 0);
@@ -325,7 +325,7 @@ procedure blockTest ()
     assume [|<label_ite_cond_false: !(int.gt(x, 10))>|]: if int.gt(x@1, 10) then false else true;
     assume [|<label_ite_cond_true: $__ndelim_ite$_0>|]: if $__ndelim_ite$_0@1 then $__ndelim_ite$_0@1 else true;
     assume [|<label_ite_cond_false: !($__ndelim_ite$_0)>|]: if if $__ndelim_ite$_0@1 then false else true then if $__ndelim_ite$_0@1 then false else true else true;
-    assert [post]: int.ge(if $__ndelim_ite$_0@1 then y@1 else int.add(x@1, y@1), 0);
+    check [post]: int.ge(if $__ndelim_ite$_0@1 then y@1 else int.add(x@1, y@1), 0);
   }
 };
 -/

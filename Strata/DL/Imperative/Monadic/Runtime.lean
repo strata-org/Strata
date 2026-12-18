@@ -23,9 +23,10 @@ public section
 
 universe u v
 
-/-- The kind of an emitted check: an assertion, an assumption or a cover. -/
+/-- The kind of an emitted check: an assertion, a check-only assertion, an assumption or a
+    cover. -/
 inductive CheckKind where
-  | assert | assume | cover
+  | assert | check | assume | cover
 deriving DecidableEq, Repr
 
 /-- How a call is run: by running the callee's body, or by replacing it with the callee's
@@ -82,10 +83,11 @@ structure Runtime.{u', v'} (P : PureExpr.{u'}) : Type (v' + 1) where
     if h : ∃ ws, ok ws = true then some (Classical.choose h) else none
   event k label expr md f σ := match k with
     | .assert => .assert { factory := f, store := σ, label, expr, metadata := md }
+    | .check => .check { factory := f, store := σ, label, expr, metadata := md }
     | .assume => .assume { factory := f, store := σ, label, expr, metadata := md }
     | .cover => .cover { factory := f, store := σ, label, expr, metadata := md }
   kind e := match e with
-    | .assert _ => .assert | .assume _ => .assume | .cover _ => .cover
+    | .assert _ => .assert | .check _ => .check | .assume _ => .assume | .cover _ => .cover
 
 /-- Stores over the values of a runtime. -/
 abbrev RStore (P : PureExpr.{u}) (R : Runtime.{u, v} P) : Type v := P.Ident → Option R.Val

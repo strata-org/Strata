@@ -249,7 +249,7 @@ spec {
   $start: {
     call java?add_int32(value, align, out t1);
     call java?sub_int32(t1, 1, out t2);
-    assert [pre_9]: !(align == 0);
+    check [pre_9]: !(align == 0);
     branch (!(align == 0)) goto $pre_ok$13 else goto $pre_unmet$11;
   }
   $pre_ok$13: {
@@ -988,7 +988,7 @@ procedure main() entry
   ensures g == 5
   modifies *
 {
-  assert g == 5
+  check g == 5
 };
 "
 
@@ -1110,7 +1110,7 @@ procedure f(n: int) returns (r: int)
     }lp
       invariant n >= 0
   }done;
-  assert n == 0;
+  check n == 0;
   return r
 };
 "
@@ -1154,7 +1154,7 @@ spec {
     goto lp$start$2;
   }
   done$end$1: {
-    assert [assert_12]: $copy$n == 0;
+    check [assert_12]: $copy$n == 0;
     goto $region$13;
   }
   $region$13: {
@@ -1258,7 +1258,7 @@ procedure f() returns (r: int)
   opaque
 {
   var a: pos := inc(1);
-  assert a == 2;
+  check a == 2;
   return a
 };
 " ++ entryOver "var x: int := f()"
@@ -1319,7 +1319,7 @@ procedure f() returns (r: int)
   var a: int := getG();
   g := g + 1;
   var b: int := getG();
-  assert a == b;
+  check a == b;
   return a
 };
 
@@ -1559,7 +1559,7 @@ info: error: Laurel to Cortex translation failed: [Cortex does not support a cal
 private def assertingHelper := "
 procedure h(x: int) returns (r: int)
 {
-  assert x > 0;
+  check x > 0;
   return x
 };
 
@@ -1667,7 +1667,7 @@ procedure f(x: int) returns (r: int)
   checked requires x > 0
   opaque
 {
-  assert x > 0;
+  check x > 0;
   return x
 };
 "
@@ -1694,7 +1694,7 @@ procedure f(x: int) returns (r: int)
   free requires x > 0
   opaque
 {
-  assert x > 0;
+  check x > 0;
   return x
 };
 
@@ -1770,7 +1770,7 @@ procedure main() entry
 {
   var c: Cell := new Cell;
   put(c);
-  assert c#v == 5
+  check c#v == 5
 };
 "
 

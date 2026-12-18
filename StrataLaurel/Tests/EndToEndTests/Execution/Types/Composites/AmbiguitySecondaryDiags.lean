@@ -36,7 +36,7 @@ procedure goS(d: DS)
 {
   var x: int := d#m(42);
 //              ^^^^^^^ error: call to 'm' is ambiguous: 'DS' inherits it from the unrelated types LS, RS
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -60,7 +60,7 @@ procedure goT(d: DT)
 {
   var x: int := d#m(42);
 //              ^^^^^^^ error: call to 'm' is ambiguous: 'DT' inherits it from the unrelated types LT, RT
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -85,7 +85,7 @@ procedure goR(d: DR)
 {
   var x: bool := d#m();
 //               ^^^^^ error: call to 'm' is ambiguous: 'DR' inherits it from the unrelated types LR, RR
-  assert x == true
+  check x == true
 };
 #end
 
@@ -111,6 +111,6 @@ procedure goU(d: DU)
   var x: int := d#m(nosuchVar);
 //              ^^^^^^^^^^^^^^ error: call to 'm' is ambiguous: 'DU' inherits it from the unrelated types LU, RU
 //                  ^^^^^^^^^ error: not defined
-  assert x == 1
+  check x == 1
 };
 #end

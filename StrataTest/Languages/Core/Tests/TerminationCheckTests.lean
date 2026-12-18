@@ -45,8 +45,8 @@ procedure TestListLen() spec {
   ensures true;
 }
 {
-  assert [nilLen]: listLen(Nil()) == 0;
-  assert [oneLen]: listLen(Cons(1, Nil())) == 1;
+  check [nilLen]: listLen(Nil()) == 0;
+  check [oneLen]: listLen(Cons(1, Nil())) == 1;
 };
 #end
 
@@ -259,8 +259,8 @@ procedure TestMutual() spec {
   ensures true;
 }
 {
-  assert [zeroEven]: isEven(Zero()) == true;
-  assert [oneOdd]: isOdd(Succ(Zero())) == true;
+  check [zeroEven]: isEven(Zero()) == true;
+  check [oneOdd]: isOdd(Succ(Zero())) == true;
 };
 #end
 
@@ -321,8 +321,8 @@ procedure Test() spec {
   ensures true;
 }
 {
-  assert [lenNil]: listLen(Nil()) == 0;
-  assert [sumNil]: listSum(Nil()) == 0;
+  check [lenNil]: listLen(Nil()) == 0;
+  check [sumNil]: listSum(Nil()) == 0;
 };
 #end
 
@@ -437,9 +437,9 @@ procedure TestTreeSize() spec {
   ensures true;
 }
 {
-  assert [leaf]: treeSize(Leaf(42)) == 1;
-  assert [branch]: treeSize(Branch(Leaf(1), Leaf(2))) == 2;
-  assert [chain]: treeSize(Chain(0, Leaf(1))) == 2;
+  check [leaf]: treeSize(Leaf(42)) == 1;
+  check [branch]: treeSize(Branch(Leaf(1), Leaf(2))) == 2;
+  check [chain]: treeSize(Chain(0, Leaf(1))) == 2;
 };
 #end
 
@@ -661,7 +661,7 @@ procedure TestZipLen() spec {
 {
   var ys : IntList;
   // case split on ys
-  assert [nilCases]: zipLen(Nil(), ys) == 0;
+  check [nilCases]: zipLen(Nil(), ys) == 0;
 };
 #end
 
@@ -826,8 +826,8 @@ procedure TestMutualDt() spec {
   ensures true;
 }
 {
-  assert [leaf]: treeSize(Leaf(42)) == 1;
-  assert [singleNode]: treeSize(Node(RCons(Leaf(1), RNil()))) == 1;
+  check [leaf]: treeSize(Leaf(42)) == 1;
+  check [singleNode]: treeSize(Node(RCons(Leaf(1), RNil()))) == 1;
 };
 #end
 
@@ -1542,7 +1542,7 @@ rec function hl (@[cases] xs : IntList) : bool
 
 procedure P() spec { ensures true; }
 {
-  assert [contra]: hl(Nil()) && !hl(Nil());
+  check [contra]: hl(Nil()) && !hl(Nil());
 };
 #end
 

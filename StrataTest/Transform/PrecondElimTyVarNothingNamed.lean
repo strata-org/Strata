@@ -64,7 +64,7 @@ private def pgm (proc : Option Bool) : Core.Program :=
     .proc { header := { name := ⟨"P", ()⟩, typeArgs := ["t"], inputs := [(⟨"x", ()⟩, .ftvar "t")],
                         outputs := [] }
             spec := { preconditions := [], postconditions := [] }
-            body := .structured [Core.Statement.assert "callPh" callPh .empty] false }
+            body := .structured [Core.Statement.check "callPh" callPh .empty] false }
       .empty] }
 
 private def run (proc : Option Bool) (b : Core.ContractWFMode) : IO Unit := do

@@ -65,9 +65,9 @@ spec {
   h := Heap.write(h, b, Account.count, 0);
   oldB := Heap.read(h, b, Account.balance);
   call Account.deposit(a, 100, inout h);           // count not in deposit's set: unchanged
-  assert [aIsAccount]: Ref.tag(a) == Tag.Account;
-  assert [frameOther]: Heap.read(h, b, Account.balance) == oldB;    // b != a, b allocated
-  assert [depositA]: Heap.read(h, a, Account.balance) == 100;
-  assert [unnamedCount]: Heap.read(h, a, Account.count) == 0;      // id count != id balance
-  assert [wrongBalance]: Heap.read(h, a, Account.balance) == oldB;  // wrong: balance is 100
+  check [aIsAccount]: Ref.tag(a) == Tag.Account;
+  check [frameOther]: Heap.read(h, b, Account.balance) == oldB;    // b != a, b allocated
+  check [depositA]: Heap.read(h, a, Account.balance) == 100;
+  check [unnamedCount]: Heap.read(h, a, Account.count) == 0;      // id count != id balance
+  check [wrongBalance]: Heap.read(h, a, Account.balance) == oldB;  // wrong: balance is 100
 };

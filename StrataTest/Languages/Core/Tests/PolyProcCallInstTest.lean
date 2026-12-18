@@ -40,10 +40,10 @@ procedure Test() spec { ensures true; }
 {
   var ai : int;
   call idp(7, out ai);
-  assert (ai == 7);
+  check (ai == 7);
   var bb : bool;
   call idp(true, out bb);
-  assert (bb == true);
+  check (bb == true);
 };
 #end
 
@@ -86,10 +86,10 @@ procedure Test() spec { ensures true; }
 {
   var ai : int;
   call idp(7, out ai);
-  assert (ai == 7);
+  check (ai == 7);
   var bb : bool;
   call idp(true, out bb);
-  assert (bb == false);
+  check (bb == false);
 };
 #end
 
@@ -132,7 +132,7 @@ spec {
 };
 procedure RealBug() spec { ensures true; }
 {
-  assert (1 == 2);
+  check (1 == 2);
 };
 procedure TwoInstances() spec { ensures true; }
 {
@@ -193,7 +193,7 @@ procedure Test(inout g : int, out r : int) spec { ensures true; }
 {
   g := 5;
   call bump(inout g, out r);
-  assert (r == 5);
+  check (r == 5);
 };
 #end
 
@@ -236,13 +236,13 @@ procedure Test() spec { ensures true; }
   var i : int;
   var b : bool;
   call swap(1, true, out b, out i);
-  assert (b == true);
-  assert (i == 1);
+  check (b == true);
+  check (i == 1);
   var b2 : bool;
   var i2 : int;
   call swap(false, 2, out i2, out b2);
-  assert (i2 == 2);
-  assert (b2 == false);
+  check (i2 == 2);
+  check (b2 == false);
 };
 #end
 
@@ -294,10 +294,10 @@ procedure Test() spec { ensures true; }
 {
   var ai : int;
   call pick(7, out ai);
-  assert (ai == 7);
+  check (ai == 7);
   var bb : bool;
   call pick(true, out bb);
-  assert (bb == true);
+  check (bb == true);
 };
 #end
 
@@ -342,10 +342,10 @@ procedure Test() spec { ensures true; }
 {
   var ai : int;
   call req(7, out ai);
-  assert (ai == 7);
+  check (ai == 7);
   var bb : bool;
   call req(true, out bb);
-  assert (bb == true);
+  check (bb == true);
 };
 #end
 

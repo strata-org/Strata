@@ -216,7 +216,8 @@ theorem walk_condsTyped [LawfulHasFvars P] (hS : GuardFwdSynLaws P) (hP : GuardP
         fun z hz => by simp [hz]
     · exact scopeTyped_insert hst fun _ h => by cases h
     · exact tysOK_insert htys (Bool.eq_false_iff.2 hd.1.2) (fun z hz => by simp [hz]) (by simp)
-  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih =>
+  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+    | case7 l e md rest ih =>
     obtain ⟨⟨hfv, hops⟩, hrest⟩ := hd
     have hK : ∀ g b, st.facts[g]? = some b → Γ g = some HasBool.boolTy :=
       fun g b h => (htys.1 g _ (htys.2 g b h)).1

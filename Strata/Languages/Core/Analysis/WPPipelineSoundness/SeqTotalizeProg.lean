@@ -341,6 +341,9 @@ private theorem CmdTot.mapTys (S : Subst) {c c' : Command} (h : CmdTot c c') :
   | assert ha =>
     simp only [mapCmdTys, mapCmdWith, mapExprTys_tot]
     exact .assert (checkedAnn_mapExprTys S ha)
+  | check ha =>
+    simp only [mapCmdTys, mapCmdWith, mapExprTys_tot]
+    exact .check (checkedAnn_mapExprTys S ha)
   | assume ha =>
     simp only [mapCmdTys, mapCmdWith, mapExprTys_tot]
     exact .assume (checkedAnn_mapExprTys S ha)

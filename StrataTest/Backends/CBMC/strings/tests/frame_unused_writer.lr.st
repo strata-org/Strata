@@ -14,5 +14,5 @@ procedure setIt(c: Container, x: int) returns (r: int)
 
 procedure main() {
   var y: int := 1;
-  assert y == 1
+  check y == 1
 };

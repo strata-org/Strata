@@ -75,7 +75,7 @@ private theorem ffE_eval (n : Nat) (F : Lambda.Factory CoreLParams) (σr : RStor
 def wProc : Procedure :=
   { header := { name := ⟨"w", ()⟩, typeArgs := [], inputs := [], outputs := [] },
     spec := { preconditions := [], postconditions := [] },
-    body := .structured [.cmd (.cmd (.assert "fail" ffE md))] false }
+    body := .structured [.cmd (.cmd (.check "fail" ffE md))] false }
 
 /-- The procedure table: `"w"` resolves to `wProc`. -/
 def wPi : String → Option Procedure := fun n => if n = "w" then some wProc else none
@@ -106,13 +106,13 @@ private theorem wRun (F : Expression.Factory) :
         .step _ _ _ _ _ (.step_det .step_block)
           (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_cons))
           (.step _ _ _ _ _ (.step_block_body (.step_seq_inner (.step_cmd
-            ⟨_, rfl, .eval_assert, .inl ⟨rfl, rfl⟩⟩)))
+            ⟨_, rfl, .eval_check, .inl ⟨rfl, rfl⟩⟩)))
           (.step _ _ _ _ _ (.step_det (.step_block_body .step_seq_done))
           (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_nil))
           (.step _ _ _ _ _ (.step_det .step_block_done) (.refl _)))))),
         ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩, rfl, nofun,
         fun _ _ _ _ _ _ h _ => by cases h; rfl⟩))))
-    (.refl _))⟩, .assert ⟨F,
+    (.refl _))⟩, .check ⟨F,
       Calls.withOldSnapshots (Calls.inoutParams wProc.header) emptyStore, "fail", ffE, md⟩,
     by simp [wProc, IEnv.abs], rfl, rfl, ffE_denote F _,
     fun σr v _ hv => ⟨0, ffE, evalBounded_eq_some_iff.2 ⟨evalTypedDomain_const _ _ _ rfl,
@@ -141,7 +141,7 @@ def hProc : Procedure :=
   { header := { name := ⟨"h", ()⟩, typeArgs := [], inputs := [], outputs := [] },
     spec := { preconditions := [], postconditions := [] },
     body := .structured [.cmd (.cmd (.init bId HasBool.boolTy .nondet md)),
-      .cmd (.cmd (.assert "neg" bE md))] false }
+      .cmd (.cmd (.check "neg" bE md))] false }
 
 /-- The procedure table: `"h"` resolves to `hProc`. -/
 def hPi : String → Option Procedure := fun n => if n = "h" then some hProc else none
@@ -254,13 +254,13 @@ private theorem hRun (F : Expression.Factory) (hF : F.factory = Core.Factory) :
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_seq_done))
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_cons))
             (.step _ _ _ _ _ (.step_block_body (.step_seq_inner (.step_cmd
-              ⟨_, rfl, .eval_assert, .inl ⟨rfl, rfl⟩⟩)))
+              ⟨_, rfl, .eval_check, .inl ⟨rfl, rfl⟩⟩)))
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_seq_done))
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_nil))
             (.step _ _ _ _ _ (.step_det .step_block_done) (.refl _))))))))),
         ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩, rfl, nofun,
         fun _ _ _ _ _ _ h _ => by cases h; rfl⟩))))))
-    (.refl _))))⟩, .assert ⟨F, hStore F, "neg", bE, md⟩,
+    (.refl _))))⟩, .check ⟨F, hStore F, "neg", bE, md⟩,
     by simp [hProc, IEnv.abs, hStore, hFrame], rfl, rfl,
     hAssert_denote F,
     ⟨fun σr v hS hv => ⟨1, Option.some.inj ((hAssert_denote F).symm.trans hv) ▸

@@ -90,7 +90,7 @@ theorem inc_wellTyped :
   simp only [inc, incBody, Procedure.contractWrapped, Check.assumes, Check.asserts, ListMap.toList,
     List.map, Statements.WellTyped,
     Block.WellTyped, Block.ExprsTyped, Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated,
-    HasPassiveCmds.assume, HasPassiveCmds.assert, List.cons_append, List.nil_append]
+    HasPassiveCmds.assume, HasPassiveCmds.check, List.cons_append, List.nil_append]
   refine ⟨⟨⟨⟨⟩, fun _ hx => by
       simp only [Core.Expression.locVars_eq, List.mem_singleton] at hx
       subst hx; exact ⟨_, by decide, typed rfl (by decide) rfl⟩, ⟨⟩, ⟨⟩⟩,

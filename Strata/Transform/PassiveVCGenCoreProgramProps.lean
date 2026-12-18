@@ -55,7 +55,7 @@ def obDefStmt (d : Expression.Ident × Expression.Expr) : Statement :=
 def obArm (name : String) (o : PassiveVCGen.DefObligation Expression) : Statement :=
   let md := o.md.pushElem (.label sourceProcKey) (.msg name)
   let check := if o.isCover then Statement.cover o.label o.goal md
-    else Statement.assert o.label o.goal md
+    else Statement.check o.label o.goal md
   .ite .nondet (o.assumeLabels.map (fun l =>
       Statement.assume l (Lambda.LExpr.boolConst passiveVCLoc true) .empty) ++
     o.goalDefs.map obDefStmt ++
@@ -216,17 +216,19 @@ private theorem reach_arm {F : Expression.Factory} (name : String)
   let ap : EventArg Expression :=
     { factory := F, store := σg, label := "", expr := o.pre, metadata := .empty }
   have hc : BReach F [Statement.assume "" o.facts .empty, Statement.assume "" o.pre .empty,
-      if o.isCover then Statement.cover o.label o.goal md else Statement.assert o.label o.goal md]
-      σg [.assume af, .assume ap, if o.isCover then .cover arg else .assert arg] := by
+      if o.isCover then Statement.cover o.label o.goal md else Statement.check o.label o.goal md]
+      σg [.assume af, .assume ap, if o.isCover then .cover arg else .check arg] := by
     refine .later (evs1 := [.assume af]) (BRunS.cmd EvalCmdE.eval_assume)
       (.later (evs1 := [.assume ap]) (BRunS.cmd EvalCmdE.eval_assume) (.here ?_))
     cases o.isCover
-    · exact .cmd EvalCmdE.eval_assert (by simp)
+    · exact .cmd EvalCmdE.eval_check (by simp)
     · exact .cmd EvalCmdE.eval_cover (by simp)
   have hl := breach_append_run (brun_append hm hgd) hc
   refine ⟨_, .ite_nondet_true (by simpa [List.append_assoc] using hl),
     evs ++ [.assume af, .assume ap],
-    arg, by cases o.isCover <;> simp, fun c hc => ?_, ?_, rfl⟩
+    if o.isCover then .cover arg else .check arg, by cases o.isCover <;> simp,
+    fun c hc => ?_, ?_,
+    by cases o.isCover <;> rfl⟩
   · rcases List.mem_append.1 hc with hc | hc
     · exact hA c hc
     · simp only [List.mem_cons, Event.assume.injEq, List.not_mem_nil, or_false] at hc
@@ -454,7 +456,7 @@ theorem bracketCfgSpec_lookup_exit {cfg : DetCFG} {reqs ens : List Command} {x :
   rw [bracketCfgSpec_eq, hx]
   simp [List.lookup_append, List.lookup_map_snd_map, hn, List.lookup]
 
-/-- The commands the bracket appends to a block are none or the `assert`s `ens`. -/
+/-- The commands the bracket appends to a block are none or the commands `ens`. -/
 theorem bracketTail_cmds (cfg : DetCFG) (ens : List Command)
     (blk : Imperative.BasicBlock String Command Expression) :
     (bracketTail cfg ens blk).1 = [] ∨ (bracketTail cfg ens blk).1 = ens := by
@@ -583,10 +585,11 @@ theorem requiresAssumes_eq (s : Procedure.Spec) :
   unfold requiresAssumes
   rfl
 
-/-- `ensuresCmds` asserts each checked postcondition under its label. -/
+/-- `ensuresCmds` checks (with a check-only assertion) each checked postcondition under its
+    label. -/
 theorem ensuresCmds_eq (s : Procedure.Spec) :
     ensuresCmds s = (s.postconditions.toList.filter (·.2.attr = .Default)).map
-      (fun p => .cmd (.assert p.1 p.2.expr p.2.md)) := by
+      (fun p => .cmd (.check p.1 p.2.expr p.2.md)) := by
   unfold ensuresCmds Check.asserts
   refine List.map_congr_left fun p hp => ?_
   have hd := (List.mem_filter.1 hp).2

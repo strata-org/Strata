@@ -63,7 +63,7 @@ procedure P(x : int)
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -82,7 +82,7 @@ procedure P(x : int)
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) invariant int.le(i, 1) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -101,7 +101,7 @@ procedure P(x : int)
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -120,7 +120,7 @@ procedure P(x : int)
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) invariant int.le(i, 1) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -140,7 +140,7 @@ procedure P()
   call R(1, out r);
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.ge(r, 0) && i == 1;
+  check [a1]: int.ge(r, 0) && i == 1;
 };
 #end
 
@@ -159,7 +159,7 @@ procedure P()
   call R(1, out r);
   var i : int := 0;
   while (int.lt(i, 1)) invariant int.le(i, 1) { i := int.add(i, 1); }
-  assert [a1]: int.ge(r, 0) && i == 1;
+  check [a1]: int.ge(r, 0) && i == 1;
 };
 #end
 
@@ -177,7 +177,7 @@ procedure P(x : int)
   var r : int := 0;
   assume int.gt(x, 0);
   call F(x, out r);
-  assert [a1]: int.gt(r, 5);
+  check [a1]: int.gt(r, 5);
 };
 #end
 
@@ -191,7 +191,7 @@ spec { requires [rp]: int.ge(n, 0); }
   if (n == 0) { call R(int.sub(0, 1)); } else { }
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.ge(n, 0) && i == 1;
+  check [a1]: int.ge(n, 0) && i == 1;
 };
 #end
 
@@ -285,7 +285,7 @@ spec { free requires [fr]: int.ge(n, 0); free ensures [fe]: int.ge(r, 0); }
   if (int.ge(n, 0)) { call P(int.sub(n, 10), out s); }
   r := s;
   if (int.lt(n, 0)) { r := 7; }
-  assert [a1]: r != 7;
+  check [a1]: r != 7;
   r := 1;
 };
 #end
@@ -603,7 +603,7 @@ procedure P(x : int)
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -649,7 +649,7 @@ spec { requires [px]: int.le(x, 0); }
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -703,7 +703,7 @@ spec { requires [px]: int.le(x, 0); }
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -742,7 +742,7 @@ spec { requires [rp]: int.ge(n, 0); }
   if (n == 0) { call R(int.sub(0, 1)); } else { }
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  if (int.ge(i, 0)) { assert [a1]: int.ge(n, 0) && i == 1; } else { }
+  if (int.ge(i, 0)) { check [a1]: int.ge(n, 0) && i == 1; } else { }
 };
 #end
 
@@ -755,7 +755,7 @@ spec { requires [rp]: int.ge(n, 0); }
 {
   if (n == 0) { call R(int.sub(0, 1)); } else { }
   var i : int := 0;
-  while (int.lt(i, 1)) { assert [a1]: int.ge(n, 0) && i == 0; i := int.add(i, 1); }
+  while (int.lt(i, 1)) { check [a1]: int.ge(n, 0) && i == 0; i := int.add(i, 1); }
 };
 #end
 
@@ -783,7 +783,7 @@ spec { requires [rp1]: int.le(n, 100); requires [rp2]: int.ge(n, 0); }
   if (n == 0) { call R(int.sub(0, 1)); } else { }
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.ge(n, 0) && i == 1;
+  check [a1]: int.ge(n, 0) && i == 1;
 };
 #end
 
@@ -802,7 +802,7 @@ procedure P(x : int)
   call F(x, out r);
   var i : int := 0;
   while (int.lt(i, 1)) { i := int.add(i, 1); }
-  assert [a1]: int.gt(r, 0) && i == 1;
+  check [a1]: int.gt(r, 0) && i == 1;
 };
 #end
 
@@ -826,7 +826,7 @@ private def unevaluated :=
 #strata
 program Core;
 procedure F(a : int) spec { free requires [fr]: forall i : int :: int.le(i, i); } { };
-procedure P(x : int) { call F(x); assert [a1]: int.gt(x, 0); };
+procedure P(x : int) { call F(x); check [a1]: int.gt(x, 0); };
 #end
 
 /--
@@ -885,7 +885,7 @@ private def independentAfterCall :=
 #strata
 program Core;
 procedure callee(y : int) spec { requires [cpre]: int.lt(0, y); } { };
-procedure P(y : int, z : int) { call callee(y); assert [a1]: int.lt(0, z); };
+procedure P(y : int, z : int) { call callee(y); check [a1]: int.lt(0, z); };
 #end
 
 /--

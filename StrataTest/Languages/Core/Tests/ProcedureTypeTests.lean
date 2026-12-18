@@ -526,7 +526,7 @@ spec {
 -- An assertion may not refine the rigid `a` to `bool`.
 private def assertRefinePgm : Program := { decls :=
   [mkProc "AssertRefine" ["a"] [("x", .ftvar "a")] []
-    [Statement.assert "assert_0" xAndTrue .empty]] }
+    [Statement.check "assert_0" xAndTrue .empty]] }
 
 /--
 info: error: Procedure 'AssertRefine': Rigid type variable 'a' was refined to 'bool'
@@ -600,7 +600,7 @@ program Core;
 function g<a>(x : a) : int;
 procedure BodyCallCoincident<a>(y : a)
 {
-  assert (g(42) == 0);
+  check (g(42) == 0);
 };
 #end
 
@@ -613,7 +613,7 @@ info: ok: program Core;
 function g<a> (x : a) : int;
 procedure BodyCallCoincident<a> (y : a)
 {
-  assert [assert_0]: g(42) == 0;
+  check [assert_0]: g(42) == 0;
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -788,7 +788,7 @@ info: error: Procedure 'PreRefineThroughCall', condition 'PreRefineThroughCall_r
 private def bodyRefineThroughCallPgm : Program := { decls :=
   [polyIdG,
    mkProc "BodyRefineThroughCall" ["a"] [("y", .ftvar "a")] []
-     [Statement.assert "assert_0" gOfYEq5 .empty]] }
+     [Statement.check "assert_0" gOfYEq5 .empty]] }
 
 /--
 info: error: Procedure 'BodyRefineThroughCall': Rigid type variable 'a' was refined to 'int'
@@ -882,7 +882,7 @@ program Core;
 function h<a>(x : a) : int;
 procedure h<a>(y : a)
 {
-  assert (h(42) == 0);
+  check (h(42) == 0);
 };
 #end
 
@@ -1582,7 +1582,7 @@ program Core;
 procedure Outer<a>(p : a)
 {
   function loc (y : int) : int { if p == p then y else y }
-  assert [ok]: loc(1) == loc(1);
+  check [ok]: loc(1) == loc(1);
 };
 #end
 
@@ -1595,7 +1595,7 @@ info: ok: program Core;
 procedure Outer<a> (p : a)
 {
   var loc : int -> int := fun y : int => (if p == p then y else y);
-  assert [ok]: loc(1) == loc(1);
+  check [ok]: loc(1) == loc(1);
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -1655,7 +1655,7 @@ ACCEPTED
   .proc { header := { name := "pp", typeArgs := ["a"], inputs := [("x", .ftvar "a")],
                       outputs := [] }
           spec := { preconditions := [], postconditions := [] }
-          body := .structured [Statement.assert "t" (idfTrueEq ann) .empty] false } .empty] }
+          body := .structured [Statement.check "t" (idfTrueEq ann) .empty] false } .empty] }
 
 /-! ## Ambient rigid type variables
 
@@ -1809,7 +1809,7 @@ private def cfgCommandAnnotated : Procedure :=
     body := .cfg {
       entry := "entry",
       blocks := [("entry", {
-        cmds := [.cmd (.assert "a" rigidEq .empty)],
+        cmds := [.cmd (.check "a" rigidEq .empty)],
         transfer := .finish .empty
       })]
     } false }
@@ -1829,7 +1829,7 @@ private def cfgIllTypedControl : Procedure :=
     body := .cfg {
       entry := "entry",
       blocks := [("entry", {
-        cmds := [.cmd (.assert "not_bool" (LExpr.intConst Core.coreLoc 1) .empty)],
+        cmds := [.cmd (.check "not_bool" (LExpr.intConst Core.coreLoc 1) .empty)],
         transfer := .finish .empty
       })]
     } false }
@@ -1943,7 +1943,7 @@ program Core;
 function n<a>() : a;
 procedure P()
 {
-  assert (n() == n());
+  check (n() == n());
 };
 #end
 
@@ -1964,7 +1964,7 @@ function emp<a>() : Sequence a;
 function sz<a>(s : Sequence a) : int;
 procedure P()
 {
-  assert [e]: sz(emp()) == 0;
+  check [e]: sz(emp()) == 0;
 };
 #end
 
@@ -1988,7 +1988,7 @@ function sz<a>(s : Sequence a) : int;
 procedure P()
 {
   var s : Sequence A := emp();
-  assert [e]: sz(s) == 0;
+  check [e]: sz(s) == 0;
 };
 #end
 
@@ -2029,7 +2029,7 @@ function sz<a>(s : Sequence a) : int;
 procedure P<t>()
 {
   var s : Sequence t := emp();
-  assert [e]: sz(s) == 0;
+  check [e]: sz(s) == 0;
 };
 #end
 
@@ -2204,7 +2204,7 @@ writing a type ascription `(e : T)`, annotating a binder or through a local vari
     `x` fixes its type, so the check still accepts it. -/
 private def inferredBinderPgm : Program := { decls :=
   [mkProc "p" [] [("x", .bool)] []
-    [Statement.assert "a"
+    [Statement.check "a"
       (.quant Core.coreLoc .all "z" none (.bvar Core.coreLoc 0)
         (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.read Core.coreLoc ⟨"x", ()⟩ none))) .empty]] }
 
@@ -2216,7 +2216,7 @@ private def inferredBinderPgm : Program := { decls :=
     assertion is rejected. -/
 private def unfixedBinderPgm : Program := { decls :=
   [mkProc "p" [] [] []
-    [Statement.assert "a"
+    [Statement.check "a"
       (.quant Core.coreLoc .all "z" none (.bvar Core.coreLoc 0)
         (.const Core.coreLoc (.boolConst true))) .empty]] }
 

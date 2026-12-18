@@ -20,7 +20,7 @@ cfg entry {
   }
   else_branch: {
     m := y;
-    assert [else_m_gt_x]: (int.gt(m, x));
+    check [else_m_gt_x]: (int.gt(m, x));
     goto done;
   }
   done: {
@@ -42,7 +42,7 @@ cfg entry {
   }
   below: {
     r := lo;
-    assert [below_r_le_hi]: (int.le(r, hi));
+    check [below_r_le_hi]: (int.le(r, hi));
     goto done;
   }
   not_below: {

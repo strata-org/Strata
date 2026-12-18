@@ -119,7 +119,7 @@ private theorem commandOK_of {pre : String} {M : ModeledFactory CoreLParams}
       | det e =>
         exact ⟨hns, hex e (by simp [Statement.cmdExprs, Cmd.readExprs, ExprOrNondet.toList])⟩
       | nondet => trivial
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       exact ⟨hns, hex e (by simp [Statement.cmdExprs, Cmd.readExprs])⟩
 
 /-- The expressions a base command evaluates, when its statement is well typed
@@ -148,7 +148,7 @@ private theorem cmdExprs_ground {Γ : VarTyping Expression} {b : Imperative.Cmd 
       obtain ⟨T, -, hT⟩ := hr x (by simp)
       exact typ hT
     | nondet => simp [Statement.cmdExprs, Cmd.readExprs, ExprOrNondet.toList] at he
-  | assert l r md | assume l r md | cover l r md =>
+  | assert l r md | check l r md | assume l r md | cover l r md =>
     simp only [Statement.cmdExprs, Cmd.readExprs, List.mem_singleton] at he
     subst he
     exact typ hc
@@ -194,6 +194,7 @@ private theorem check_keeps_store {π : String → Option Procedure} {F : Expres
     have hb := evalCommandE_cmd_inv h
     cases b with
     | assert => exact (EvalCmdE.assert_inv hb).1
+    | check => exact (EvalCmdE.check_inv hb).1
     | assume => exact (EvalCmdE.assume_inv hb).1
     | cover => exact (EvalCmdE.cover_inv hb).1
     | _ => exact hc.elim

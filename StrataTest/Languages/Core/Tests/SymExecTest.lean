@@ -87,7 +87,7 @@ private def straight := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   r := int.add(x, 1);
-  assert [a]: int.gt(r, x);
+  check [a]: int.gt(r, x);
 };
 #end
 /-- info: some { finished := 1, stopped := 0, unmatchedExits := 0, obligations := 1 } -/
@@ -104,7 +104,7 @@ private def twoBranchesPgm : StrataDDM.Program :=
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /-- The procedure of `twoBranchesPgm`. -/
@@ -125,7 +125,7 @@ private def concrete := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(1, 0)) { r := 1; } else { r := 2; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /-- info: some { finished := 1, stopped := 0, unmatchedExits := 0, obligations := 1 } -/
@@ -143,7 +143,7 @@ procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) {
     if (int.gt(x, 5)) { r := 1; } else { r := 2; }
   } else { r := 3; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /-- info: some { finished := 3, stopped := 0, unmatchedExits := 0, obligations := 3 } -/
@@ -163,7 +163,7 @@ private def before := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  assert [pre]: int.gt(x, 0);
+  check [pre]: int.gt(x, 0);
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
 };
 #end
@@ -231,7 +231,7 @@ program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
   if (int.gt(x, 0)) { r := int.add(r, 1); } else { r := int.sub(r, 1); }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /-- The guards of the top-level `if`s of `p`'s body. -/
@@ -260,7 +260,7 @@ private def assumeFalse := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   assume [f]: false;
-  assert [a]: false;
+  check [a]: false;
 };
 #end
 /-- info: some { finished := 0, stopped := 0, unmatchedExits := 0, obligations := 0 } -/
@@ -273,7 +273,7 @@ private def labelled := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   assume [callElimAssume_q]: int.gt(x, 0);
-  assert [a]: true;
+  check [a]: true;
 };
 #end
 #guard ((run labelled).map (·.obligations.map fun o => o.pc.map (·.1))) ==
@@ -286,7 +286,7 @@ program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) {
     assume [$__loopElimAssume_guard_0]: int.gt(x, 0);
-    assert [a]: int.gt(x, 0);
+    check [a]: int.gt(x, 0);
   }
 };
 #end
@@ -336,7 +336,7 @@ private def inout := procOf <|
 program Core;
 procedure P(inout x : int) {
   x := int.add(x, 1);
-  assert [a]: int.gt(x, old x);
+  check [a]: int.gt(x, old x);
 };
 #end
 /-- info: [a] under []  check: int.gt(int.add($__symx_0, 1), $__symx_0) -/
@@ -350,7 +350,7 @@ private def failing := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 0; } else { r := 1; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /--
@@ -366,7 +366,7 @@ private def deadBranch := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  if (false) { assert [da]: false; cover [dc]: true; } else { assert [live]: true; }
+  if (false) { check [da]: false; cover [dc]: true; } else { check [live]: true; }
 };
 #end
 /-- info: [live] under []  check: true -/
@@ -388,7 +388,7 @@ private def deadBranchUnderPc := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   assume [pos]: int.gt(x, 0);
-  if (int.gt(x, 0)) { r := 1; } else { assert [dead]: true; }
+  if (int.gt(x, 0)) { r := 1; } else { check [dead]: true; }
 };
 #end
 
@@ -401,7 +401,7 @@ private def deadOnTwoPaths := procOf <|
 program Core;
 procedure P(x : int, b : bool, out r : int) {
   if (b) { r := 1; } else { r := 2; }
-  if (false) { assert [d2]: false; }
+  if (false) { check [d2]: false; }
 };
 #end
 
@@ -413,7 +413,7 @@ private def skipped := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  b: { exit b; assert [sk]: false; cover [skc]: true; }
+  b: { exit b; check [sk]: false; cover [skc]: true; }
 };
 #end
 #guard ((run skipped).map fun r => r.obligations.length) == some 0
@@ -431,7 +431,7 @@ private def halfSkipped := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  b: { if (int.gt(x, 0)) { exit b; } else { r := 1; } assert [half]: int.gt(r, 0); }
+  b: { if (int.gt(x, 0)) { exit b; } else { r := 1; } check [half]: int.gt(r, 0); }
 };
 #end
 #guard ((run halfSkipped).map fun r => (r.obligations.map (·.label), unreachedLabels r)) ==
@@ -444,7 +444,7 @@ private def decidedOnOnePath := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 0; }
-  if (r == 1) { assert [one]: r == 1; }
+  if (r == 1) { check [one]: r == 1; }
 };
 #end
 #guard ((run decidedOnOnePath).map fun r => (r.obligations.map (·.label), unreachedLabels r))
@@ -479,7 +479,7 @@ procedure P(x : int, out r : int)
 spec { requires [pre]: int.gt(x, 0); }
 {
   assume [n]: if int.gt(x, 0) then false else true;
-  assert [a]: false;
+  check [a]: false;
 };
 #end
 /-- info: some { finished := 1, stopped := 0, unmatchedExits := 0, obligations := 1 } -/
@@ -526,8 +526,8 @@ private def siblings := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  if (int.gt(x, 0)) { var a : int; assert [pa]: int.gt(a, 0); }
-  else { var b : int; assert [pb]: int.gt(b, 0); }
+  if (int.gt(x, 0)) { var a : int; check [pa]: int.gt(a, 0); }
+  else { var b : int; check [pb]: int.gt(b, 0); }
 };
 #end
 /--
@@ -544,7 +544,7 @@ private def clashing := procOf <|
 program Core;
 procedure P($__sym0 : int, out r : int) {
   r := int.add($__sym0, 1);
-  assert [a]: int.gt(r, $__sym0);
+  check [a]: int.gt(r, $__sym0);
 };
 #end
 #guard choosePrefix ["$__sym0", "r"] == "$__sym_"
@@ -649,9 +649,9 @@ private def twoSeq := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
-  assert [a1]: int.gt(r, 0);
+  check [a1]: int.gt(r, 0);
   if (int.gt(x, 5)) { r := int.add(r, 1); }
-  assert [a2]: int.gt(r, 0);
+  check [a2]: int.gt(r, 0);
 };
 #end
 #guard sameAsPaths twoSeq
@@ -714,7 +714,7 @@ private def branchAssume := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { assume [callElimAssume_q]: int.gt(x, 3); r := 1; } else { r := 2; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /--
@@ -734,7 +734,7 @@ procedure P(x : int, out r : int)
 spec { requires [pre]: int.gt(x, 0); }
 {
   if (int.gt(x, 5)) { assume [q]: int.gt(x, 7); r := 1; } else { r := 2; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /--
@@ -754,7 +754,7 @@ private def sameValue := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := int.add(x, 1); } else { r := int.add(x, 1); }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 -- The two assigned values differ in their source locations only.
@@ -789,7 +789,7 @@ procedure P(x : int, out r : int) {
     if (int.gt(x, 0)) {
       if (int.gt(x, 5)) { r := 1; exit b; } else { r := 2; }
     } else { r := 3; }
-    assert [a]: int.gt(r, 0);
+    check [a]: int.gt(r, 0);
   }
 };
 #end
@@ -810,7 +810,7 @@ procedure P(x : int, out r : int) {
       while (int.gt(x, 5)) { r := 1; exit l; }
       r := 2;
     } else { r := 3; }
-    assert [a]: int.gt(r, 1);
+    check [a]: int.gt(r, 1);
   }
 };
 #end
@@ -827,7 +827,7 @@ procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
   if (int.gt(x, 5)) { r := int.add(r, 1); }
   if (int.gt(x, 9)) { r := int.add(r, 1); }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /--
@@ -853,7 +853,7 @@ private def elseIfChain : Nat → Statement
   | k + 1 => ifS (gt (v "x") (int k)) [setR (int (k + 1))] [elseIfChain k]
 /-- The else-if chain of depth `k` followed by `assert [a]: r > -1`. -/
 private def deepElse (k : Nat) : Option Procedure :=
-  proc [elseIfChain k, .assert "a" (gt (v "r") (int (-1))) md]
+  proc [elseIfChain k, .check "a" (gt (v "r") (int (-1))) md]
 /--
 info: some { finished := 7, stopped := 0, unmatchedExits := 0, obligations := 7, merges := 0 }
 -/
@@ -900,7 +900,7 @@ procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
   if (int.gt(x, 5)) { r := int.add(r, 1); }
   if (int.gt(x, 9)) { r := int.add(r, 1); }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /-- The obligation program `toSymExecObligationProgram` builds for `pgm` under merge mode `mode`
@@ -934,10 +934,10 @@ private def twoProcsPgm : StrataDDM.Program :=
 program Core;
 procedure P(x : int, out r : int) {
   r := int.add(x, 1);
-  assert [p]: int.gt(r, x);
+  check [p]: int.gt(r, x);
 };
 procedure Q(y : int) {
-  assert [q]: int.ge(int.mul(y, y), 0);
+  check [q]: int.ge(int.mul(y, y), 0);
 };
 #end
 
@@ -948,12 +948,12 @@ program Core;
 procedure P ()
 {
   var $__sym0_x_0 : int;
-  assert [p]: int.gt(int.add($__sym0_x_0, 1), $__sym0_x_0);
+  check [p]: int.gt(int.add($__sym0_x_0, 1), $__sym0_x_0);
 };
 procedure Q ()
 {
   var $__sym1_y_0 : int;
-  assert [q]: int.ge(int.mul($__sym1_y_0, $__sym1_y_0), 0);
+  check [q]: int.ge(int.mul($__sym1_y_0, $__sym1_y_0), 0);
 };
 -/
 #guard_msgs in
@@ -966,7 +966,7 @@ private def lemmaProcPgm : StrataDDM.Program :=
 program Core;
 lemma [l0]: int.gt(2, 1);
 procedure P(x : int) {
-  assert [p]: int.gt(x, 0);
+  check [p]: int.gt(x, 0);
 };
 #end
 
@@ -976,12 +976,12 @@ program Core;
 
 procedure P$lemmas ()
 {
-  assert [l0]: true;
+  check [l0]: true;
 };
 procedure P ()
 {
   var $__sym0_x_0 : int;
-  assert [p]: int.gt($__sym0_x_0, 0);
+  check [p]: int.gt($__sym0_x_0, 0);
 };
 -/
 #guard_msgs in
@@ -1004,7 +1004,7 @@ program Core;
 
 procedure P$lemmas ()
 {
-  assert [l0]: false;
+  check [l0]: false;
 };
 -/
 #guard_msgs in
@@ -1023,7 +1023,7 @@ program Core;
 
 procedure l0$lemmas ()
 {
-  assert [l0]: true;
+  check [l0]: true;
 };
 -/
 #guard_msgs in
@@ -1036,10 +1036,10 @@ private def lemmaClashPgm : StrataDDM.Program :=
 program Core;
 lemma [l0]: int.gt(2, 1);
 procedure P(x : int) {
-  assert [p]: int.gt(x, 0);
+  check [p]: int.gt(x, 0);
 };
 procedure P$lemmas(y : int) {
-  assert [q]: int.gt(y, 0);
+  check [q]: int.gt(y, 0);
 };
 #end
 
@@ -1049,17 +1049,17 @@ program Core;
 
 procedure P$lemmas_1 ()
 {
-  assert [l0]: true;
+  check [l0]: true;
 };
 procedure P ()
 {
   var $__sym0_x_0 : int;
-  assert [p]: int.gt($__sym0_x_0, 0);
+  check [p]: int.gt($__sym0_x_0, 0);
 };
 procedure P$lemmas ()
 {
   var $__sym1_y_0 : int;
-  assert [q]: int.gt($__sym1_y_0, 0);
+  check [q]: int.gt($__sym1_y_0, 0);
 };
 -/
 #guard_msgs in
@@ -1075,12 +1075,12 @@ function a () : int;
 function b () : int;
 lemma [l0]: int.gt(2, 1);
 procedure P(x : int) {
-  assert [p]: int.gt(x, 0);
+  check [p]: int.gt(x, 0);
 };
 distinct [d]: [a(), b()];
 lemma [l1]: int.gt(3, 1);
 procedure Q(y : int) {
-  assert [q]: int.gt(y, 0);
+  check [q]: int.gt(y, 0);
 };
 #end
 
@@ -1092,22 +1092,22 @@ function a () : int;
 function b () : int;
 procedure P$lemmas ()
 {
-  assert [l0]: true;
+  check [l0]: true;
 };
 procedure P ()
 {
   var $__sym0_x_0 : int;
-  assert [p]: int.gt($__sym0_x_0, 0);
+  check [p]: int.gt($__sym0_x_0, 0);
 };
 distinct [distinct_0]: [a, b];
 procedure P$lemmas$seg1 ()
 {
-  assert [l1]: true;
+  check [l1]: true;
 };
 procedure Q ()
 {
   var $__sym1_y_0 : int;
-  assert [q]: int.gt($__sym1_y_0, 0);
+  check [q]: int.gt($__sym1_y_0, 0);
 };
 -/
 #guard_msgs in
@@ -1119,8 +1119,8 @@ private def deadAndLivePgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure P(x : int) {
-  if (false) { assert [d]: false; }
-  assert [a]: int.gt(x, 0);
+  if (false) { check [d]: false; }
+  check [a]: int.gt(x, 0);
 };
 #end
 
@@ -1132,10 +1132,10 @@ procedure P ()
 {
   var $__sym0_x_0 : int;
   if * {
-    assert [a]: int.gt($__sym0_x_0, 0);
+    check [a]: int.gt($__sym0_x_0, 0);
   } else {
     assume [|<dead_branch: false>|]: false;
-    assert [d]: true;
+    check [d]: true;
   }
 };
 -/
@@ -1150,8 +1150,8 @@ program Core;
 procedure P(x : int) {
   var y : int;
   if (int.gt(x, 0)) { y := 1; } else { y := 2; }
-  if (false) { assert [d]: false; }
-  assert [a]: int.gt(y, x);
+  if (false) { check [d]: false; }
+  check [a]: int.gt(y, x);
 };
 #end
 
@@ -1169,10 +1169,10 @@ procedure P ()
       assume [|<label_ite_cond_false: !(int.gt($__sym0_x_0, 0))>|]: if int.gt($__sym0_x_0, 0) then false else true;
     }
     var $__sym0_y_2 : int := if int.gt($__sym0_x_0, 0) then 1 else 2;
-    assert [a]: int.gt($__sym0_y_2, $__sym0_x_0);
+    check [a]: int.gt($__sym0_y_2, $__sym0_x_0);
   } else {
     assume [|<dead_branch: false>|]: false;
-    assert [d]: true;
+    check [d]: true;
   }
 };
 -/
@@ -1187,7 +1187,7 @@ private def unannotatedPgm : Program :=
       .proc { header := { name := id "P", typeArgs := [], inputs := [(id "x", .int)],
                           outputs := [] }
               spec := { preconditions := [], postconditions := [] }
-              body := .structured [Statement.assert "a" (gt (v "x") (int 0)) md] false } md] }
+              body := .structured [Statement.check "a" (gt (v "x") (int 0)) md] false } md] }
 /-- info: error: symExec: procedure 'P': variable 'g' has no type annotation -/
 #guard_msgs in
 #eval match toSymExecObligationProgram { VerifyOptions.default with verbose := .quiet }
@@ -1216,13 +1216,13 @@ procedure P(x : int, out r : int) {
   r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
   if (int.gt(x, 0)) {
     r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
-    assert [inThen]: int.ge(r, r);
+    check [inThen]: int.ge(r, r);
   } else {
     r := int.add(int.add(int.add(r, x), int.add(r, x)), int.add(int.add(r, x), int.add(r, x)));
   }
   r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
   assume [big]: int.gt(r, 0);
-  assert [after]: int.gt(r, 0);
+  check [after]: int.gt(r, 0);
 };
 #end
 
@@ -1270,7 +1270,7 @@ program Core;
 procedure P(x : int, out r : int, out s : int) {
   r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
   s := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
-  if (r == s) { assert [same]: r == s; } else { assert [never]: false; }
+  if (r == s) { check [same]: r == s; } else { check [never]: false; }
 };
 #end
 
@@ -1294,10 +1294,10 @@ program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) {
     r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
-    assert [a]: r == r;
+    check [a]: r == r;
   } else {
     r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
-    assert [b]: r == r;
+    check [b]: r == r;
   }
 };
 #end
@@ -1319,7 +1319,7 @@ procedure P(x : int, b : bool, out r : int, out s : int) {
     s := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
   }
   r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
-  assert [after]: r == r;
+  check [after]: r == r;
 };
 #end
 
@@ -1342,7 +1342,7 @@ procedure P(x : int, b : bool, out r : int, out s : int) {
   }
   s := if (b) then int.add(int.add(x, x), int.add(x, x))
        else int.mul(int.mul(x, x), int.mul(x, x));
-  if (r == s) { assert [same]: r == s; } else { assert [never]: false; }
+  if (r == s) { check [same]: r == s; } else { check [never]: false; }
 };
 #end
 
@@ -1363,9 +1363,9 @@ procedure P(x : int, out r0 : int, out r1 : int, out r2 : int) {
   assume [a1]: int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 1)))), 0);
   r2 := int.add(x, int.add(x, int.add(x, int.add(x, 2))));
   assume [a2]: int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 2)))), 0);
-  if (int.gt(r0, 0)) { assert [p0]: int.gt(r0, 0); } else { assert [never0]: false; }
-  if (int.gt(r1, 0)) { assert [p1]: int.gt(r1, 0); } else { assert [never1]: false; }
-  if (int.gt(r2, 0)) { assert [p2]: int.gt(r2, 0); } else { assert [never2]: false; }
+  if (int.gt(r0, 0)) { check [p0]: int.gt(r0, 0); } else { check [never0]: false; }
+  if (int.gt(r1, 0)) { check [p1]: int.gt(r1, 0); } else { check [never1]: false; }
+  if (int.gt(r2, 0)) { check [p2]: int.gt(r2, 0); } else { check [never2]: false; }
 };
 #end
 
@@ -1386,9 +1386,9 @@ procedure P(x : int, out r : int) {
   r := int.add(x, int.add(x, int.add(x, int.add(x, 0))));
   assume [pos]: int.gt(r, 0);
   if (int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 0)) {
-    assert [p]: true;
+    check [p]: true;
   } else {
-    assert [never]: false;
+    check [never]: false;
   }
 };
 #end
@@ -1405,7 +1405,7 @@ program Core;
 procedure P(x : int, b : bool, out r : int) {
   if (b) { r := 1; } else { r := 2; }
   assume [pos]: int.gt(r, 1);
-  if (int.gt(if (b) then 1 else 2, 1)) { assert [p]: true; } else { assert [never]: false; }
+  if (int.gt(if (b) then 1 else 2, 1)) { check [p]: true; } else { check [never]: false; }
 };
 #end
 
@@ -1426,7 +1426,7 @@ procedure P(x : int, y : int, out r : int, out s : int) {
   } else {
     s := 2;
   }
-  assert [after]: int.gt(s, 0);
+  check [after]: int.gt(s, 0);
 };
 #end
 
@@ -1444,9 +1444,9 @@ procedure P(x : int, out r : int, out s : int) {
   s := int.add(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 1);
   assume [pos]: int.gt(s, 0);
   if (int.gt(int.add(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 1), 0)) {
-    assert [p]: true;
+    check [p]: true;
   } else {
-    assert [never]: false;
+    check [never]: false;
   }
 };
 #end
@@ -1464,7 +1464,7 @@ program Core;
 procedure P(x : int, out r : int) {
   assume [pos]: int.gt(int.add(x, int.add(x, int.add(x, int.add(x, 0)))), 0);
   r := int.add(x, int.add(x, int.add(x, int.add(x, 0))));
-  if (int.gt(r, 0)) { assert [p]: true; } else { assert [never]: false; }
+  if (int.gt(r, 0)) { check [p]: true; } else { check [never]: false; }
 };
 #end
 
@@ -1488,7 +1488,7 @@ private def havocAssert := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   var b : int;
-  assert [hb]: int.gt(b, 0);
+  check [hb]: int.gt(b, 0);
 };
 #end
 #guard replayAt havocAssert .never 0 [("b_2", -5)] == some .genuine
@@ -1501,7 +1501,7 @@ program Core;
 procedure P(x : int, out r : int)
 spec { requires [pre]: int.gt(x, 0); }
 {
-  assert [a5]: int.gt(x, 5);
+  check [a5]: int.gt(x, 5);
 };
 #end
 #guard replayAt preFails .never 0 [("x_0", 2)] == some .genuine
@@ -1515,7 +1515,7 @@ private def mergedFailing := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 0; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 #guard ((run mergedFailing .always).map fun r => r.obligations.map (·.merged)) == some [true]
@@ -1528,7 +1528,7 @@ private def havocBoth := procOf <|
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { havoc r; } else { havoc r; r := int.neg(r); }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /--
@@ -1549,7 +1549,7 @@ procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) {
     if (int.gt(x, 5)) { havoc r; } else { r := 0; }
   } else { havoc r; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /--
@@ -1570,7 +1570,7 @@ private def havocOnBool := procOf <|
 program Core;
 procedure P(c : bool, out r : int) {
   if (c) { havoc r; } else { havoc r; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 #guard replayAt havocOnBool .always 0 [("c_0", 1), ("r_2", 1), ("r_3", 1)] == none
@@ -1581,7 +1581,7 @@ private def onlyCheckPgm :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [a]: int.gt(x, 0);
+  check [a]: int.gt(x, 0);
 };
 #end
 /-- The verifier's run of the procedure `P` of `progOf pgm`. -/
@@ -1601,7 +1601,7 @@ private def srcMarkedPgm :=
 #strata
 program Core;
 procedure P(x : int) {
-  @[symExecOnlyCheck] assert [a]: int.gt(x, 0);
+  @[symExecOnlyCheck] check [a]: int.gt(x, 0);
 };
 #end
 #guard ((verifierRun srcMarkedPgm).bind fun r => r.obligations.head? >>= fun o =>
@@ -1630,8 +1630,8 @@ private def twoChecksPgm :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [a]: int.gt(x, int.neg(10));
-  assert [a]: int.gt(x, 0);
+  check [a]: int.gt(x, int.neg(10));
+  check [a]: int.gt(x, 0);
 };
 #end
 -- Two checks with one label and the same marked metadata: neither is the only one, so no run
@@ -1668,7 +1668,7 @@ private def srcMarkedCfgPgm :=
 program Core;
 procedure P(x : int)
 cfg entry {
-  entry: { @[symExecOnlyCheck] assert [a]: int.gt(x, 0); return; }
+  entry: { @[symExecOnlyCheck] check [a]: int.gt(x, 0); return; }
 };
 #end
 #guard ((verifierRun srcMarkedCfgPgm).bind fun r => r.obligations.head? >>= fun o =>
@@ -1739,7 +1739,7 @@ procedure P(x : int, t1 : T, t2 : T, out r : int) {
   } else {
     r := idf(x); b := false; m := m[0 := 2]; l := Nil(); t := t2;
   }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 /--
@@ -1758,7 +1758,7 @@ program Core;
 procedure P(x : int, out r : int) {
   var y : int;
   if (int.gt(x, 0)) { r := 1; y := 1; } else { r := 2; y := 2; }
-  assert [same]: r == y;
+  check [same]: r == y;
 };
 #end
 /-- info: some ["$__symr_3 : int"] -/
@@ -1860,7 +1860,7 @@ program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
   if (int.gt(r, 1)) { havoc r; } else { havoc r; }
-  assert [a]: int.gt(r, 5);
+  check [a]: int.gt(r, 5);
 };
 #end
 /-- A model giving each listed symbol, by its full name, its `int` value. -/
@@ -1903,8 +1903,8 @@ private def failThenCheck := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  assert [f]: false;
-  assert [later]: int.gt(x, 0);
+  check [f]: false;
+  check [later]: int.gt(x, 0);
 };
 #end
 #guard ((run failThenCheck).map fun r => r.obligations.map (·.label)) == some ["f", "later"]
@@ -1917,7 +1917,7 @@ program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else {
     assume [no]: int.gt(x, 0);
-    assert [a]: int.gt(x, 7);
+    check [a]: int.gt(x, 7);
   }
 };
 #end
@@ -1945,44 +1945,44 @@ program Core;
 procedure P(x : int, b0 : bool, b1 : bool, b2 : bool, b3 : bool,
     b4 : bool, b5 : bool, b6 : bool, b7 : bool, out r : int) {
   r := x;
-  if (false) { assert [never]: int.gt(r, x); }
+  if (false) { check [never]: int.gt(r, x); }
   if (b0) { r := int.add(r, 1); } else { r := int.sub(r, 1); }
-  assert [s0]: int.ge(r, int.sub(x, 100));
+  check [s0]: int.ge(r, int.sub(x, 100));
   if (b1) { r := int.add(r, 2); } else { r := int.sub(r, 1); }
-  assert [s1]: int.ge(r, int.sub(x, 100));
+  check [s1]: int.ge(r, int.sub(x, 100));
   if (b2) { r := int.add(r, 3); } else { r := int.sub(r, 1); }
-  assert [s2]: int.ge(r, int.sub(x, 100));
+  check [s2]: int.ge(r, int.sub(x, 100));
   if (b3) { r := int.add(r, 4); } else { r := int.sub(r, 1); }
-  assert [s3]: int.ge(r, int.sub(x, 100));
+  check [s3]: int.ge(r, int.sub(x, 100));
   if (b4) { r := int.add(r, 5); } else { r := int.sub(r, 1); }
-  assert [s4]: int.ge(r, int.sub(x, 100));
+  check [s4]: int.ge(r, int.sub(x, 100));
   if (b5) { r := int.add(r, 6); } else { r := int.sub(r, 1); }
-  assert [s5]: int.ge(r, int.sub(x, 100));
+  check [s5]: int.ge(r, int.sub(x, 100));
   if (b6) { r := int.add(r, 7); } else { r := int.sub(r, 1); }
-  assert [s6]: int.ge(r, int.sub(x, 100));
+  check [s6]: int.ge(r, int.sub(x, 100));
   if (b7) { r := int.add(r, 8); } else { r := int.sub(r, 1); }
-  assert [s7]: int.ge(r, int.sub(x, 100));
-  assert [t0]: int.ge(int.add(r, 0), int.sub(x, 1000));
-  assert [t1]: int.ge(int.add(r, 1), int.sub(x, 1000));
-  assert [t2]: int.ge(int.add(r, 2), int.sub(x, 1000));
-  assert [t3]: int.ge(int.add(r, 3), int.sub(x, 1000));
-  assert [t4]: int.ge(int.add(r, 4), int.sub(x, 1000));
-  assert [t5]: int.ge(int.add(r, 5), int.sub(x, 1000));
-  assert [t6]: int.ge(int.add(r, 6), int.sub(x, 1000));
-  assert [t7]: int.ge(int.add(r, 7), int.sub(x, 1000));
-  assert [t8]: int.ge(int.add(r, 8), int.sub(x, 1000));
-  assert [t9]: int.ge(int.add(r, 9), int.sub(x, 1000));
-  assert [t10]: int.ge(int.add(r, 10), int.sub(x, 1000));
-  assert [t11]: int.ge(int.add(r, 11), int.sub(x, 1000));
-  assert [t12]: int.ge(int.add(r, 12), int.sub(x, 1000));
-  assert [t13]: int.ge(int.add(r, 13), int.sub(x, 1000));
-  assert [t14]: int.ge(int.add(r, 14), int.sub(x, 1000));
-  assert [t15]: int.ge(int.add(r, 15), int.sub(x, 1000));
-  assert [t16]: int.ge(int.add(r, 16), int.sub(x, 1000));
-  assert [t17]: int.ge(int.add(r, 17), int.sub(x, 1000));
-  assert [t18]: int.ge(int.add(r, 18), int.sub(x, 1000));
-  assert [t19]: int.ge(int.add(r, 19), int.sub(x, 1000));
-  assert [t0]: int.ge(r, int.sub(x, 2000));
+  check [s7]: int.ge(r, int.sub(x, 100));
+  check [t0]: int.ge(int.add(r, 0), int.sub(x, 1000));
+  check [t1]: int.ge(int.add(r, 1), int.sub(x, 1000));
+  check [t2]: int.ge(int.add(r, 2), int.sub(x, 1000));
+  check [t3]: int.ge(int.add(r, 3), int.sub(x, 1000));
+  check [t4]: int.ge(int.add(r, 4), int.sub(x, 1000));
+  check [t5]: int.ge(int.add(r, 5), int.sub(x, 1000));
+  check [t6]: int.ge(int.add(r, 6), int.sub(x, 1000));
+  check [t7]: int.ge(int.add(r, 7), int.sub(x, 1000));
+  check [t8]: int.ge(int.add(r, 8), int.sub(x, 1000));
+  check [t9]: int.ge(int.add(r, 9), int.sub(x, 1000));
+  check [t10]: int.ge(int.add(r, 10), int.sub(x, 1000));
+  check [t11]: int.ge(int.add(r, 11), int.sub(x, 1000));
+  check [t12]: int.ge(int.add(r, 12), int.sub(x, 1000));
+  check [t13]: int.ge(int.add(r, 13), int.sub(x, 1000));
+  check [t14]: int.ge(int.add(r, 14), int.sub(x, 1000));
+  check [t15]: int.ge(int.add(r, 15), int.sub(x, 1000));
+  check [t16]: int.ge(int.add(r, 16), int.sub(x, 1000));
+  check [t17]: int.ge(int.add(r, 17), int.sub(x, 1000));
+  check [t18]: int.ge(int.add(r, 18), int.sub(x, 1000));
+  check [t19]: int.ge(int.add(r, 19), int.sub(x, 1000));
+  check [t0]: int.ge(r, int.sub(x, 2000));
 };
 #end
 -- Paths finished, obligations, checks reached, distinct labels among them, and the labels of

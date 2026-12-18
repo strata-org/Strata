@@ -208,12 +208,10 @@ theorem claimK_obs {tr tr' : List (Event P)} (hm : tr'.map Event.obs = tr.map Ev
     {t : AssertId P} {c : P.Expr} {k : Bool} (h : ClaimK k t c tr) : ClaimK k t c tr' := by
   obtain ⟨evs, a, rfl, hfeas, hfe, hc⟩ := h
   obtain ⟨evs', b, rfl, ha, hb⟩ := List.map_eq_append_iff.1 (hm.trans (List.map_append ..))
-  obtain ⟨e', rfl, he⟩ := List.map_eq_singleton_iff.1 hb
-  obtain ⟨a', rfl⟩ : ∃ a', e' = if k then .cover a' else .assert a' := by
-    cases k <;> cases e' <;> simp_all [Event.obs]
-  refine ⟨evs', a', rfl, feasible_obs ha hfeas, failsAt_obs he hfe, ?_⟩
-  cases k <;> simp only [Event.obs, Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at he <;>
-    exact he.2.2.1.trans hc
+  obtain ⟨a', rfl, he⟩ := List.map_eq_singleton_iff.1 hb
+  have hk : a'.isAssertion = a.isAssertion := by
+    cases a <;> cases a' <;> simp [Event.obs, Event.isAssertion] at he ⊢
+  exact ⟨evs', a', rfl, feasible_obs ha hfeas, failsAt_obs he hfe, hk.trans hc⟩
 
 /-- **A failure, replayed from a wider store, keeps its kind.**  A statement list with a reach from
     the value-valued store `σ` whose trace fails the target `t` on a feasible path at an event of

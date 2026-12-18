@@ -74,16 +74,16 @@ private def opsPgm : StrataDDM.Program :=
 program Core;
 procedure Ops(s : Sequence cpString, n : Sequence (Sequence u8String), x : cpString, i : int)
 {
-  assert [select]: Sequence.select(s, i) == x;
-  assert [selectU]: Sequence.select!(s, i) == x;
-  assert [selectU2]: Sequence.select!(s, int.add(i, 1)) == x;
-  assert [update]: Sequence.length(Sequence.update(s, i, x)) == Sequence.length(s);
-  assert [updateU]: Sequence.length(Sequence.update!(s, i, x)) == Sequence.length(s);
-  assert [take]: Sequence.length(Sequence.take(s, i)) == i;
-  assert [takeU]: Sequence.length(Sequence.take!(s, i)) == i;
-  assert [drop]: Sequence.length(Sequence.drop(s, i)) == i;
-  assert [dropU]: Sequence.length(Sequence.drop!(s, i)) == i;
-  assert [nested]: Sequence.length(Sequence.select!(n, i)) == 0;
+  check [select]: Sequence.select(s, i) == x;
+  check [selectU]: Sequence.select!(s, i) == x;
+  check [selectU2]: Sequence.select!(s, int.add(i, 1)) == x;
+  check [update]: Sequence.length(Sequence.update(s, i, x)) == Sequence.length(s);
+  check [updateU]: Sequence.length(Sequence.update!(s, i, x)) == Sequence.length(s);
+  check [take]: Sequence.length(Sequence.take(s, i)) == i;
+  check [takeU]: Sequence.length(Sequence.take!(s, i)) == i;
+  check [drop]: Sequence.length(Sequence.drop(s, i)) == i;
+  check [dropU]: Sequence.length(Sequence.drop!(s, i)) == i;
+  check [nested]: Sequence.length(Sequence.select!(n, i)) == 0;
 };
 #end
 
@@ -113,20 +113,20 @@ function |StringsToSmt.SeqOff.in.44#$__mono#Sequence.select!#Sequence#1#u8String
 procedure Ops ()
 {
   assume [stringsToSmt_range_x@2_0]: str.in.re(x@2, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x@2), 2) == 0;
-  assert [assert_select_calls_Sequence.select_0]: int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0));
-  assert [select]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
-  assert [selectU]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
-  assert [selectU2]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, int.add(i@3, 1)) == x@2;
-  assert [assert_update_calls_Sequence.update_0]: int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0));
-  assert [update]: Sequence.length(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
-  assert [updateU]: Sequence.length(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
-  assert [assert_take_calls_Sequence.take_0]: int.le(0, i@3) && int.le(i@3, Sequence.length(s@0));
-  assert [take]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
-  assert [takeU]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
-  assert [assert_drop_calls_Sequence.drop_0]: int.le(0, i@3) && int.le(i@3, Sequence.length(s@0));
-  assert [drop]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
-  assert [dropU]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
-  assert [nested]: Sequence.length(|StringsToSmt.SeqOff.in.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String|(n@1, i@3)) == 0;
+  check [assert_select_calls_Sequence.select_0]: int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0));
+  check [select]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
+  check [selectU]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
+  check [selectU2]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, int.add(i@3, 1)) == x@2;
+  check [assert_update_calls_Sequence.update_0]: int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0));
+  check [update]: Sequence.length(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
+  check [updateU]: Sequence.length(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.update!#cpString#cpString|(s@0, i@3, x@2)) == Sequence.length(s@0);
+  check [assert_take_calls_Sequence.take_0]: int.le(0, i@3) && int.le(i@3, Sequence.length(s@0));
+  check [take]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
+  check [takeU]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.take!#cpString#cpString|(s@0, i@3)) == i@3;
+  check [assert_drop_calls_Sequence.drop_0]: int.le(0, i@3) && int.le(i@3, Sequence.length(s@0));
+  check [drop]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
+  check [dropU]: Sequence.length(|StringsToSmt.SeqOff.in.31#$__mono#Sequence.drop!#cpString#cpString|(s@0, i@3)) == i@3;
+  check [nested]: Sequence.length(|StringsToSmt.SeqOff.in.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String|(n@1, i@3)) == 0;
 };
 -/
 #guard_msgs in
@@ -226,7 +226,7 @@ procedure Meet()
 {
   assume [cp]: Sequence.select!(Sequence.empty<cpString>(), 0) == cp"a";
   assume [smt]: Sequence.select!(Sequence.empty<smtString>(), 0) == "b";
-  assert [contra]: false;
+  check [contra]: false;
 };
 #end
 
@@ -241,7 +241,7 @@ procedure Meet ()
 {
   assume [cp]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(Sequence.empty<smtString>(), 0) == "\0𐁡";
   assume [smt]: Sequence.select!(Sequence.empty<smtString>(), 0) == "b";
-  assert [contra]: false;
+  check [contra]: false;
 };
 -/
 #guard_msgs in
@@ -292,8 +292,8 @@ private def plainPgm : StrataDDM.Program :=
 program Core;
 procedure Plain(t : Sequence smtString, q : Sequence int, x : cpString)
 {
-  assert [sel]: str.len(Sequence.select!(t, 0)) == cpstr.len(x);
-  assert [take]: int.le(Sequence.length(Sequence.take!(q, 1)), 1);
+  check [sel]: str.len(Sequence.select!(t, 0)) == cpstr.len(x);
+  check [take]: int.le(Sequence.length(Sequence.take!(q, 1)), 1);
 };
 #end
 
@@ -303,8 +303,8 @@ info: program Core;
 procedure Plain ()
 {
   assume [stringsToSmt_range_x@2_0]: str.in.re(x@2, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x@2), 2) == 0;
-  assert [sel]: str.len(Sequence.select!(t@0, 0)) == int.div(str.len(x@2), 2);
-  assert [take]: int.le(Sequence.length(Sequence.take!(q@1, 1)), 1);
+  check [sel]: str.len(Sequence.select!(t@0, 0)) == int.div(str.len(x@2), 2);
+  check [take]: int.le(Sequence.length(Sequence.take!(q@1, 1)), 1);
 };
 -/
 #guard_msgs in
@@ -319,7 +319,7 @@ program Core;
 procedure Graph(s : Sequence cpString)
 cfg entry {
   entry: {
-    assert [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
+    check [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
     return;
   }
 };
@@ -340,7 +340,7 @@ procedure Graph ()
   if * {
     assume [||]: true;
     assume [||]: $__vcA_0;
-    assert [a]: int.le(0, int.div(str.len(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@1, 0)), 2));
+    check [a]: int.le(0, int.div(str.len(|StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@1, 0)), 2));
   }
 };
 -/
@@ -382,7 +382,7 @@ program Core;
 function StringsToSmt.SeqOff.Sequence.select!.cpString (s : Sequence smtString, i : int) : smtString;
 procedure Forge(s : Sequence cpString)
 {
-  assert [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
+  check [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
 };
 #end
 
@@ -396,7 +396,7 @@ function |StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|
 function StringsToSmt.SeqOff.Sequence.select!.cpString (s : Sequence smtString, i : int) : smtString;
 procedure Forge ()
 {
-  assert [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
+  check [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
 #guard_msgs in
@@ -410,7 +410,7 @@ program Core;
 datatype Forged () { StringsToSmt.SeqOff.C() };
 procedure Forge(s : Sequence cpString)
 {
-  assert [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
+  check [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
 };
 #end
 
@@ -426,7 +426,7 @@ datatype Forged {
 };
 procedure Forge ()
 {
-  assert [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
+  check [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
 #guard_msgs in
@@ -438,7 +438,7 @@ program Core;
 datatype Forged () { StringsToSmt.CastU8Off() };
 procedure Forge(s : Sequence cpString)
 {
-  assert [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
+  check [a]: int.le(0, cpstr.len(Sequence.select!(s, 0)));
 };
 #end
 
@@ -454,7 +454,7 @@ datatype Forged {
 };
 procedure Forge ()
 {
-  assert [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
+  check [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
 #guard_msgs in
@@ -468,7 +468,7 @@ program Core;
 function StringsToSmt.FailClosed (x : int) : int;
 procedure Forge(s : cpString)
 {
-  assert [a]: int.le(0, StringsToSmt.FailClosed(cpstr.len(s)));
+  check [a]: int.le(0, StringsToSmt.FailClosed(cpstr.len(s)));
 };
 #end
 
@@ -479,7 +479,7 @@ function StringsToSmt.FailClosed (x : int) : int;
 procedure Forge ()
 {
   assume [stringsToSmt_range_s@0_0]: str.in.re(s@0, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s@0), 2) == 0;
-  assert [a]: int.le(0, StringsToSmt.FailClosed(int.div(str.len(s@0), 2)));
+  check [a]: int.le(0, StringsToSmt.FailClosed(int.div(str.len(s@0), 2)));
 };
 -/
 #guard_msgs in
@@ -493,7 +493,7 @@ program Core;
 function StringsToSmt.FailClosed (x : int) : int;
 procedure Forge(x : int)
 {
-  assert [pos]: int.lt(0, StringsToSmt.FailClosed(x));
+  check [pos]: int.lt(0, StringsToSmt.FailClosed(x));
 };
 #end
 
@@ -513,7 +513,7 @@ private def shadowPgm : StrataDDM.Program :=
 program Core;
 procedure Q(s : cpString)
 {
-  assert [shadowFalse]: forall |StringsToSmt.Abs.0| : bool :: !|StringsToSmt.Abs.0| ||
+  check [shadowFalse]: forall |StringsToSmt.Abs.0| : bool :: !|StringsToSmt.Abs.0| ||
     (exists q : Sequence cpString :: int.lt(Sequence.length(q), 0));
 };
 #end
@@ -524,7 +524,7 @@ info: program Core;
 function StringsToSmt_.Abs.0 () : bool;
 procedure Q ()
 {
-  assert [shadowFalse]: forall StringsToSmt.Abs.0 : bool :: !StringsToSmt.Abs.0 || StringsToSmt_.Abs.0;
+  check [shadowFalse]: forall StringsToSmt.Abs.0 : bool :: !StringsToSmt.Abs.0 || StringsToSmt_.Abs.0;
 };
 -/
 #guard_msgs in
@@ -543,9 +543,9 @@ private def shadowVarPgm : StrataDDM.Program :=
 program Core;
 procedure Q(s : cpString, |StringsToSmt.Abs.0| : bool)
 {
-  assert [shadowVar]: !|StringsToSmt.Abs.0| ||
+  check [shadowVar]: !|StringsToSmt.Abs.0| ||
     (exists q : Sequence cpString :: int.lt(Sequence.length(q), 0));
-  assert [shadowPadded]: forall |StringsToSmt_.Abs.0| : bool :: !|StringsToSmt_.Abs.0| ||
+  check [shadowPadded]: forall |StringsToSmt_.Abs.0| : bool :: !|StringsToSmt_.Abs.0| ||
     (exists q : Sequence cpString :: int.lt(Sequence.length(q), 0));
 };
 #end
@@ -557,8 +557,8 @@ function StringsToSmt__.Abs.0 () : bool;
 function StringsToSmt__.Abs.1 () : bool;
 procedure Q ()
 {
-  assert [shadowVar]: !StringsToSmt.Abs.0@1 || StringsToSmt__.Abs.0;
-  assert [shadowPadded]: forall StringsToSmt_.Abs.0 : bool :: !StringsToSmt_.Abs.0 || StringsToSmt__.Abs.1;
+  check [shadowVar]: !StringsToSmt.Abs.0@1 || StringsToSmt__.Abs.0;
+  check [shadowPadded]: forall StringsToSmt_.Abs.0 : bool :: !StringsToSmt_.Abs.0 || StringsToSmt__.Abs.1;
 };
 -/
 #guard_msgs in
@@ -583,7 +583,7 @@ function k(a : int, |StringsToSmt.Abs.0| : bool, b : int) : bool {
 }
 procedure P()
 {
-  assert [kFalse]: k(1, false, 2);
+  check [kFalse]: k(1, false, 2);
 };
 #end
 
@@ -596,7 +596,7 @@ function k (a : int, StringsToSmt.Abs.0 : bool, b : int) : bool {
 }
 procedure P ()
 {
-  assert [kFalse]: k(1, false, 2);
+  check [kFalse]: k(1, false, 2);
 };
 -/
 #guard_msgs in
@@ -616,7 +616,7 @@ private def absArgsPgm : StrataDDM.Program :=
 program Core;
 procedure A(s : cpString, n : int)
 {
-  assert [args]: forall t : cpString :: int.le(n, int.add(cpstr.to_int(s), cpstr.to_int(t)));
+  check [args]: forall t : cpString :: int.le(n, int.add(cpstr.to_int(s), cpstr.to_int(t)));
 };
 #end
 
@@ -628,7 +628,7 @@ function StringsToSmt.Abs.1 (x0 : smtString) : int;
 procedure A ()
 {
   assume [stringsToSmt_range_s@0_0]: str.in.re(s@0, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s@0), 2) == 0;
-  assert [args]: forall t : smtString :: str.in.re(t, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(t), 2) == 0 ==> int.le(n@1, int.add(StringsToSmt.Abs.0(s@0), StringsToSmt.Abs.1(t)));
+  check [args]: forall t : smtString :: str.in.re(t, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(t), 2) == 0 ==> int.le(n@1, int.add(StringsToSmt.Abs.0(s@0), StringsToSmt.Abs.1(t)));
 };
 -/
 #guard_msgs in
@@ -646,7 +646,7 @@ private def useOpPgm (f : String) : Core.Program :=
   { decls := [.proc { header := { name := ⟨"Use", ()⟩, typeArgs := [], inputs := [(⟨"s", ()⟩, cp)],
                                   outputs := [] },
                       spec := { preconditions := [], postconditions := [] },
-                      body := .structured [Core.Statement.assert "a" (.eq tmU app s) #[]] false } #[]] }
+                      body := .structured [Core.Statement.check "a" (.eq tmU app s) #[]] false } #[]] }
 
 /--
 info: translated
@@ -668,7 +668,7 @@ private def varNamedPgm : Core.Program :=
     (.op tmU ⟨"Sequence.select!", ()⟩
       (some (.arrow seqTy (.arrow .int (.tcons "cpString" [])))))
     [v, .const tmU (.intConst 0)]
-  let goal := Core.Statement.assert "a" (.eq tmU sel sel) #[]
+  let goal := Core.Statement.check "a" (.eq tmU sel sel) #[]
   { decls := [Core.Decl.proc
       { header := { name := ⟨"UseVar", ()⟩, typeArgs := [],
                     inputs := [(⟨"StringsToSmt.SeqOff.v", ()⟩, seqTy)], outputs := [] },
@@ -763,9 +763,9 @@ private def copiesPgm : StrataDDM.Program :=
 program Core;
 procedure Q(t : Sequence cpString, x : cpString, m : Map int cpString)
 {
-  assert [lenOnly]: int.le(0, Sequence.length(t));
-  assert [mapUpd]: m[0 := x][0] == x;
-  assert [selLen]: int.le(0, cpstr.len(Sequence.select!(t, 0)));
+  check [lenOnly]: int.le(0, Sequence.length(t));
+  check [mapUpd]: m[0 := x][0] == x;
+  check [selLen]: int.le(0, cpstr.len(Sequence.select!(t, 0)));
 };
 #end
 
@@ -786,8 +786,8 @@ private def nestedCopiesPgm : StrataDDM.Program :=
 program Core;
 procedure N(n : Sequence (Sequence u8String), i : int, t : Sequence cpString, u : Sequence cpString)
 {
-  assert [nestedWrong]: Sequence.select!(n, i) == Sequence.select!(n, int.add(i, 1));
-  assert [appendLen]: Sequence.length(Sequence.append(t, u)) == int.add(Sequence.length(t), Sequence.length(u));
+  check [nestedWrong]: Sequence.select!(n, i) == Sequence.select!(n, int.add(i, 1));
+  check [appendLen]: Sequence.length(Sequence.append(t, u)) == int.add(Sequence.length(t), Sequence.length(u));
 };
 #end
 
@@ -805,9 +805,9 @@ private def literalsPgm : StrataDDM.Program :=
 program Core;
 procedure L(s : Sequence cpString, b : Sequence u8String, m : Map int cpString)
 {
-  assert [litEq]: s == Sequence.build(Sequence.empty<cpString>(), cp"a") ==> Sequence.length(s) == 1;
-  assert [litEqU8]: b == Sequence.build(Sequence.empty<u8String>(), u8"a") ==> Sequence.length(b) == 1;
-  assert [mapLit]: m == m[0 := cp"a"] ==> m[0] == cp"a";
+  check [litEq]: s == Sequence.build(Sequence.empty<cpString>(), cp"a") ==> Sequence.length(s) == 1;
+  check [litEqU8]: b == Sequence.build(Sequence.empty<u8String>(), u8"a") ==> Sequence.length(b) == 1;
+  check [mapLit]: m == m[0 := cp"a"] ==> m[0] == cp"a";
 };
 #end
 
@@ -825,8 +825,8 @@ private def updLenPgm : StrataDDM.Program :=
 program Core;
 procedure U(s : Sequence cpString, t : Sequence int, x : cpString, i : int, v : int)
 {
-  assert [updCp]: Sequence.length(Sequence.update!(s, i, x)) == Sequence.length(s);
-  assert [updInt]: Sequence.length(Sequence.update!(t, i, v)) == Sequence.length(t);
+  check [updCp]: Sequence.length(Sequence.update!(s, i, x)) == Sequence.length(s);
+  check [updInt]: Sequence.length(Sequence.update!(t, i, v)) == Sequence.length(t);
 };
 #end
 
@@ -861,8 +861,8 @@ private def lenUsedPgm : StrataDDM.Program :=
 program Core;
 procedure Q(t : Sequence cpString)
 {
-  assert [len]: int.le(0, Sequence.length(t));
-  assert [sel]: int.le(0, cpstr.len(Sequence.select!(t, 0)));
+  check [len]: int.le(0, Sequence.length(t));
+  check [sel]: int.le(0, cpstr.len(Sequence.select!(t, 0)));
 };
 #end
 
@@ -911,7 +911,7 @@ private def nestedPgm (a : LMonoTy) (k : Nat) : Core.Program :=
   let header : Core.Procedure.Header :=
     { name := ⟨"Nested", ()⟩, typeArgs := [],
       inputs := [(⟨"s", ()⟩, seqOf a), (⟨"i", ()⟩, .int), (⟨"x", ()⟩, a)], outputs := [] }
-  let goal := Core.Statement.assert "nestedLen"
+  let goal := Core.Statement.check "nestedLen"
     (.eq tm (lenOf a (nestedUpd a k)) (lenOf a (nestedUpd a 0))) #[]
   { decls := [Core.Decl.proc { header, spec := { preconditions := [], postconditions := [] },
                                body := .structured [goal] false } #[]] }
@@ -1024,7 +1024,7 @@ program Core;
 procedure Bare(t : Sequence smtString)
 {
   assume [cp]: Sequence.select!(Sequence.empty<cpString>(), 0) == cp"a";
-  assert [len]: int.le(0, Sequence.length(t));
+  check [len]: int.le(0, Sequence.length(t));
 };
 #end
 
@@ -1052,7 +1052,7 @@ procedure Bare()
 {
   assume [cp]: Sequence.select!(Sequence.empty<cpString>(), 0) == cp"a";
   assume [smt]: Sequence.select!(Sequence.empty<smtString>(), 0) == "b";
-  assert [contra]: false;
+  check [contra]: false;
 };
 #end
 

@@ -14,8 +14,8 @@ open Strata
 program Laurel;
 procedure assertAndAssumeInFunctions(a: int) returns (r: int)
 {
-  assert 2 == 3;
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check 2 == 3;
+//^^^^^^^^^^^^ error: assertion does not hold
   assume true;
   return a
 };
@@ -29,7 +29,7 @@ procedure letsInFunction() returns (r: int) {
 
 procedure callLetsInFunction() opaque {
   var x: int := letsInFunction();
-  assert x == 2
+  check x == 2
 };
 
 // An unused declaration with no initializer binds nothing and is simply dropped,
@@ -53,7 +53,7 @@ program Laurel;
 
 procedure transparentBodyMultipleOuts() returns (q: int, r: int)
 {
-  assert true;
+  check true;
   q := 3;
   r := 2
 };

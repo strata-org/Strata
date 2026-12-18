@@ -123,6 +123,11 @@ theorem StatementWellTyped.removeFresh {P : Program} {C : LContext CoreLParams}
         List.mem_append, not_or] at hx
       exact ⟨_, .cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ l e md _ (he.of_addFresh hadd hx.1)
         (Strata.Util.HMaps.Equiv.refl _))), hadd.of_equiv_right heq⟩
+    | check l e md _ he heq =>
+      simp only [Stmt.getVars, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
+        List.mem_append, not_or] at hx
+      exact ⟨_, .cmd _ _ _ _ _ (.cmd _ _ _ (.check _ l e md _ (he.of_addFresh hadd hx.1)
+        (Strata.Util.HMaps.Equiv.refl _))), hadd.of_equiv_right heq⟩
     | assume l e md _ he heq =>
       simp only [Stmt.getVars, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
         List.mem_append, not_or] at hx

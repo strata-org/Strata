@@ -312,7 +312,7 @@ private theorem assertionsValidFromP_map (hφ : FactoryMapPreservesSemantics (P 
     have ih := assertionsValidFromP_map hφ keep hk rest (acc ++ [.assume c])
     simpa only [List.map_cons, Trace.AssertionsValidFromP, List.map_append, List.map_nil,
       Event.mapFactory] using ih
-  | .assert c :: rest, acc => by
+  | .assert c :: rest, acc | .check c :: rest, acc => by
     simp only [List.map_cons, Trace.AssertionsValidFromP, Event.mapFactory]
     refine and_congr (imp_congr (hk c) (forall_congr' fun w => imp_congr ?_
       (evalInterp_holds_mapFactory hφ w c))) (assertionsValidFromP_map hφ keep hk rest acc)

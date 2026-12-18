@@ -34,14 +34,14 @@ procedure needsPAndQsInvoke2(): int {
 procedure fireAxiomUsingPattern(x: int)
   opaque
 {
-  assert P(x)
+  check P(x)
 };
 
 procedure axiomDoesNotFireBecauseOfPattern(x: int)
   opaque
 {
-  assert Q(x)
-//^^^^^^^^^^^ error: assertion could not be proved
+  check Q(x)
+//^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure A(x: int, y: real): bool;
@@ -54,14 +54,14 @@ procedure AAndB(x: int, y: real)
 procedure invokeA(x: int, y :real)
   opaque
 {
-  assert A(x, y)
+  check A(x, y)
 };
 
 procedure invokeB(x: int, y :real)
   opaque
 {
-  assert B(y)
-//^^^^^^^^^^^ error: assertion could not be proved
+  check B(y)
+//^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure R(x: int): bool;
@@ -110,14 +110,14 @@ procedure cellTrigger()
 procedure usesCellTrigger()
   opaque
 {
-  assert P(c#value);
-  assert Q(c#value)
+  check P(c#value);
+  check Q(c#value)
 };
 procedure unimpliedArgument()
   opaque
 {
-  assert P(c#value + 1)
-//^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check P(c#value + 1)
+//^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure bumpCell()
   opaque
@@ -131,7 +131,7 @@ procedure observesBump()
   modifies c
 {
   bumpCell();
-  assert c#value == 7
+  check c#value == 7
 };
 #end
 
@@ -227,7 +227,7 @@ procedure trigger()
   ensures g < 0
 //        ^^^^^ error: postcondition does not hold
 { };
-procedure user() opaque { assert false };
+procedure user() opaque { check false };
 #end
 
 /-! ## The axioms of procedures on a cycle of calls
@@ -255,14 +255,14 @@ procedure B(n: int)
   opaque
 {
   if n > 0 then { A(n - 1) } else { };
-  assert T(n + 100)
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check T(n + 100)
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure afterCycle(n: int)
   opaque
 {
   A(0);
-  assert T(n + 100)
+  check T(n + 100)
 };
 #end
 
@@ -275,8 +275,8 @@ procedure B(n: int)
   opaque
 {
   if n > 0 then { A(n - 1) } else { };
-  assert T(n + 100)
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check T(n + 100)
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure A(n: int)
   invokeOn T(n)
@@ -290,6 +290,6 @@ procedure afterCycle(n: int)
   opaque
 {
   A(0);
-  assert T(n + 100)
+  check T(n + 100)
 };
 #end

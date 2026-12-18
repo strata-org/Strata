@@ -25,7 +25,7 @@ open Imperative
 def shadowCfg : DetCFG :=
   { entry := "entry", blocks := [("entry", {
       cmds := [.cmd (.init "x" (.forAll [] .int) (.det (.intConst Core.coreLoc 0)) .empty),
-        .cmd (.assert "a"
+        .cmd (.check "a"
           (.eq Core.coreLoc (.read Core.coreLoc "x" (some .int)) (.intConst Core.coreLoc 0))
           .empty)],
       transfer := .finish .empty })] }
@@ -46,7 +46,7 @@ info: {
     var $__vcW_3 : bool := x@2 == 0 ==> x@2 == 0;
     assume [||]: $__vcF_2;
     assume [||]: $__vcR_1;
-    assert [a]: $__vcW_3;
+    check [a]: $__vcW_3;
   }
   else {}
 }

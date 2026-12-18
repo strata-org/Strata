@@ -821,7 +821,7 @@ program Core;
 procedure Test(out y : int)
 {
   y := 42;
-  assert [check]: (y == 42);
+  check [check]: (y == 42);
 };
 #end
 
@@ -836,7 +836,7 @@ program Core;
 procedure Test(out y : int)
 {
   y := 42;
-  assert [check]: (y == 0);
+  check [check]: (y == 0);
 };
 #end
 
@@ -1005,7 +1005,7 @@ procedure Distinct()
   var b : int;
   call Any(1, out a);
   call Any(1, out b);
-  assert [aNeB]: a != b;
+  check [aNeB]: a != b;
 };
 #end
 
@@ -1052,7 +1052,7 @@ procedure Inc(x : int, out r : int)
 procedure Caller(out a : int)
 {
   call Inc(1, out a);
-  assert [aIs2]: a == 2;
+  check [aIs2]: a == 2;
 };
 #end
 
@@ -1148,7 +1148,7 @@ procedure TwoNops(out a : int, out b : int)
   b := 2;
   call Nop(out a);
   call Nop(out b);
-  assert [aNeB]: a != b;
+  check [aNeB]: a != b;
 };
 #end
 

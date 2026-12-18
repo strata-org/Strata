@@ -132,10 +132,10 @@ procedure runAll() entry
   opaque
   modifies *
 {
-  try { declShadows() } catch e { assert true };
-  try { declFresh() } catch e { assert true };
-  try { quantEnclosedDecl() } catch e { assert true };
-  try { quantEnclosedDeclFresh() } catch e { assert true }
+  try { declShadows() } catch e { check true };
+  try { declFresh() } catch e { check true };
+  try { quantEnclosedDecl() } catch e { check true };
+  try { quantEnclosedDeclFresh() } catch e { check true }
 };
 #end
 
@@ -205,8 +205,8 @@ procedure runAll() entry
     var a: int := valueShadows();
     var b: int := valueFresh();
     var c: int := valueStillBinds();
-    assert c > 0
-  } catch e { assert true }
+    check c > 0
+  } catch e { check true }
 };
 #end
 
@@ -276,11 +276,11 @@ procedure runAll() entry
   opaque
   modifies *
 {
-  try { bindingStillWorks() } catch e { assert true };
-  try { mixed() } catch e { assert true };
-  try { readBeforeShadow() } catch e { assert true };
-  try { nestedBlockShadow() } catch e { assert true };
-  try { quantInsideBlock() } catch e { assert true }
+  try { bindingStillWorks() } catch e { check true };
+  try { mixed() } catch e { check true };
+  try { readBeforeShadow() } catch e { check true };
+  try { nestedBlockShadow() } catch e { check true };
+  try { quantInsideBlock() } catch e { check true }
 };
 #end
 
@@ -301,7 +301,7 @@ procedure catchQuantShadows() returns (r: int)
   try {
     throw x
   } catch e when e is Err {
-    assert (forall(e: int) => e >= e);
+    check (forall(e: int) => e >= e);
     r := e#code
   }
 };
@@ -316,7 +316,7 @@ procedure catchQuantFresh() returns (r: int)
   try {
     throw x
   } catch e when e is Err {
-    assert (forall(q: int) => q >= q);
+    check (forall(q: int) => q >= q);
     r := e#code
   }
 };
@@ -367,7 +367,7 @@ procedure catchBindingFullyShadowed() returns (r: int)
   try {
     throw x
   } catch e when e is Err {
-    assert (forall(e: int) => e >= e);
+    check (forall(e: int) => e >= e);
     r := 1
   }
 };
@@ -382,7 +382,7 @@ procedure catchBindingFullyFresh() returns (r: int)
   try {
     throw x
   } catch e when e is Err {
-    assert (forall(q: int) => q >= q);
+    check (forall(q: int) => q >= q);
     r := 1
   }
 };
@@ -442,7 +442,7 @@ procedure runAll() entry
   try {
     var a: int := nestedCatchSameName();
     var b: int := nestedCatchFresh();
-    assert a == 7 && b == 7
-  } catch e { assert true }
+    check a == 7 && b == 7
+  } catch e { check true }
 };
 #end

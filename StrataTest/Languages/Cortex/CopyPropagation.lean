@@ -59,7 +59,7 @@ info: procedure literal() returns (r: int)
 b0:
   var a: int := 0  @1
   a := 2  @2
-  assert positive: int.gt(2, 0)  @3
+  check positive: int.gt(2, 0)  @3
   call r := id(2)  @4
   r := int.add(r, 2)  @5
   finish  @6

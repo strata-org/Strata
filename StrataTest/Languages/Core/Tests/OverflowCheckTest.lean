@@ -89,10 +89,10 @@ private def sdivStmts :=
 #guard sdivStmts.length == 2
 -- First is divisionByZero, second is arithmeticOverflow.
 open Strata Core Lambda Imperative in
-#guard (match sdivStmts[0]! with | Statement.assert _ _ md => md.getPropertyType | _ => none)
+#guard (match sdivStmts[0]! with | Statement.check _ _ md => md.getPropertyType | _ => none)
   == some MetaData.divisionByZero
 open Strata Core Lambda Imperative in
-#guard (match sdivStmts[1]! with | Statement.assert _ _ md => md.getPropertyType | _ => none)
+#guard (match sdivStmts[1]! with | Statement.check _ _ md => md.getPropertyType | _ => none)
   == some MetaData.arithmeticOverflow
 
 -- Verify nested SafeSDiv: both inner and outer calls get correct classification
@@ -109,16 +109,16 @@ private def nestedStmts :=
 -- Inner call: precond 0 = divisionByZero, precond 1 = arithmeticOverflow;
 -- outer call: precond 2 = divisionByZero, precond 3 = arithmeticOverflow.
 open Strata Core Lambda Imperative in
-#guard (match nestedStmts[0]! with | Statement.assert _ _ md => md.getPropertyType | _ => none)
+#guard (match nestedStmts[0]! with | Statement.check _ _ md => md.getPropertyType | _ => none)
   == some MetaData.divisionByZero
 open Strata Core Lambda Imperative in
-#guard (match nestedStmts[1]! with | Statement.assert _ _ md => md.getPropertyType | _ => none)
+#guard (match nestedStmts[1]! with | Statement.check _ _ md => md.getPropertyType | _ => none)
   == some MetaData.arithmeticOverflow
 open Strata Core Lambda Imperative in
-#guard (match nestedStmts[2]! with | Statement.assert _ _ md => md.getPropertyType | _ => none)
+#guard (match nestedStmts[2]! with | Statement.check _ _ md => md.getPropertyType | _ => none)
   == some MetaData.divisionByZero
 open Strata Core Lambda Imperative in
-#guard (match nestedStmts[3]! with | Statement.assert _ _ md => md.getPropertyType | _ => none)
+#guard (match nestedStmts[3]! with | Statement.check _ _ md => md.getPropertyType | _ => none)
   == some MetaData.arithmeticOverflow
 
 end

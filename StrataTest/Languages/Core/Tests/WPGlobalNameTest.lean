@@ -51,7 +51,7 @@ axiom [c0]: c == 0;
 
 procedure P(c : int, out r : int)
 {
-  assert [pc]: c == 0;
+  check [pc]: c == 0;
 };
 
 #end
@@ -66,7 +66,7 @@ axiom [c0]: c == 0;
 
 procedure P(c : int, out r : int)
 {
-  assert [pc]: c == 0;
+  check [pc]: c == 0;
 };
 
 #end
@@ -82,7 +82,7 @@ axiom [c0]: c == 0;
 procedure P(c : int, out r : int)
 {
   r := c;
-  assert [pr]: r == 0;
+  check [pr]: r == 0;
 };
 
 #end
@@ -123,7 +123,7 @@ spec {
   ensures [inc]: c == int.add(old(c), 1);
 }
 {
-  assert [pc]: c == 0;
+  check [pc]: c == 0;
   c := int.add(c, 1);
 };
 
@@ -177,7 +177,7 @@ function g(x : int) : int { x }
 
 procedure P(g : int -> int)
 {
-  assert [paramApplied]: g(1) == 1;
+  check [paramApplied]: g(1) == 1;
 };
 
 #end
@@ -200,9 +200,9 @@ axiom [c0]: c == 0;
 
 procedure P()
 {
-  assert [globalBefore]: c == 0;
+  check [globalBefore]: c == 0;
   var c : int;
-  assert [localAfter]: c == 0;
+  check [localAfter]: c == 0;
 };
 
 #end
@@ -239,8 +239,8 @@ procedure P(|c@1| : int, out c : int)
 {
   c := |c@1|;
   c := int.add(c, 1);
-  assert [renamedNotGlobal]: c == 1;
-  assert [versionsApart]: c == int.add(|c@1|, 1);
+  check [renamedNotGlobal]: c == 1;
+  check [versionsApart]: c == int.add(|c@1|, 1);
 };
 
 #end
@@ -284,7 +284,7 @@ private def procP (body : List Core.Statement) : Core.Decl :=
 
 /-- The body `assert [pc]: c == 0`. -/
 private def assertPc : List Core.Statement :=
-  [.cmd (.cmd (.assert "pc" (.eq Core.coreLoc (intVar "c") (.intConst Core.coreLoc 0)) .empty))]
+  [.cmd (.cmd (.check "pc" (.eq Core.coreLoc (intVar "c") (.intConst Core.coreLoc 0)) .empty))]
 
 /-- `functionPgm` as an AST. -/
 private def functionAst : Core.Program :=
@@ -299,7 +299,7 @@ private def constAst : Core.Program :=
 private def assignAst : Core.Program :=
   { decls := [.func { name := "c", inputs := [], output := .int } .empty, c0Axiom,
               procP [.cmd (.cmd (.set "r" (.det (intVar "c")) .empty)),
-                     .cmd (.cmd (.assert "pr" (.eq Core.coreLoc (intVar "r")
+                     .cmd (.cmd (.check "pr" (.eq Core.coreLoc (intVar "r")
                                                (.intConst Core.coreLoc 0)) .empty))]] }
 
 /-- The facts the type check establishes. -/

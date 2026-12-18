@@ -66,7 +66,7 @@ private theorem processCmd_shape (nm : Naming) (tys : TyMap Expression)
   | init x _ rhs md | set x rhs md =>
     obtain ⟨h1, h2⟩ := processWrite_shape nm tys inline c m x rhs md
     exact .inr ⟨x, h1, by simp [processCmd, h2], by simp [processCmd, h2]⟩
-  | assert | assume | cover => exact .inl ⟨rfl, rfl, rfl⟩
+  | assert | check | assume | cover => exact .inl ⟨rfl, rfl, rfl⟩
 
 /-- An ownership extended at `c` by the key of `x`. -/
 @[expose] def ownAt (own : Nat → String) (c : Nat) (k : String) : Nat → String :=

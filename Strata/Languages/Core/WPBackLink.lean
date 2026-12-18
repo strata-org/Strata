@@ -126,7 +126,8 @@ mutual
     | e => (o, e, sk)
   | .block _ _ _, sk => ([], .stuck, sk)
   | .exit l _, sk => ([], .exit l, sk)
-  | .cmd (.cmd (.assert _ _ _)), .obl _ :: sk | .cmd (.cmd (.cover _ _ _)), .obl _ :: sk =>
+  | .cmd (.cmd (.assert _ _ _)), .obl _ :: sk | .cmd (.cmd (.check _ _ _)), .obl _ :: sk
+  | .cmd (.cmd (.cover _ _ _)), .obl _ :: sk =>
     ([], .normal, sk)
   | _, sk => ([], .normal, sk)
 end
@@ -171,7 +172,7 @@ end
       match (val h).orElse fun _ => (Lambda.LTy.toMonoType? ty).bind (defaultValueIn F) with
       | some v => v :: ssaWalk a val F rest
       | none => []
-    | .cmd (.cmd (.assert l _ md)) | .cmd (.cmd (.cover l _ md)) =>
+    | .cmd (.cmd (.assert l _ md)) | .cmd (.cmd (.check l _ md)) | .cmd (.cmd (.cover l _ md)) =>
       if ObligationIds.sameId a { label := l, md := md } then [] else ssaWalk a val F rest
     | .ite .nondet tss ess _ =>
       if (ObligationIds.stmtsObls tss).any (ObligationIds.sameId a) then

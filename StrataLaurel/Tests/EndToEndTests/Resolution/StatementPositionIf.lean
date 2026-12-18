@@ -31,7 +31,7 @@ procedure nonLastIf(k: int)
   var go: bool := true;
   var steps: int32 := 0;
   if (k == 1) then { go := false } else { steps := steps + 1 };
-  assert steps >= 0
+  check steps >= 0
 };
 #end
 
@@ -60,7 +60,7 @@ procedure blockEndingInIf(k: int)
   var go: bool := true;
   var n: int := 0;
   { var t: int := k; if (t == 1) then { go := false } else { n := n + 1 } };
-  assert n >= 0
+  check n >= 0
 };
 #end
 
@@ -92,7 +92,7 @@ procedure ifNoElse(k: int)
 {
   var steps: int := 0;
   if (k == 1) then { steps := steps + 1 };
-  assert steps >= 0
+  check steps >= 0
 };
 #end
 
@@ -110,7 +110,7 @@ procedure valueArmsAsStatement(c: bool)
   opaque
 {
   if c then 1 else true;
-  assert true
+  check true
 };
 #end
 
@@ -121,8 +121,8 @@ program Laurel;
 procedure valueIf(c: bool)
   opaque
 {
-  assert (if c then 1 else true) == 3
-//        ^^^^^^^^^^^^^^^^^^^^^ error: 'if' branches have incompatible types 'int' and 'bool'
+  check (if c then 1 else true) == 3
+//       ^^^^^^^^^^^^^^^^^^^^^ error: 'if' branches have incompatible types 'int' and 'bool'
 };
 #end
 
@@ -155,7 +155,7 @@ procedure mk<V>() returns (r: V) opaque;
 procedure trailingGeneric()
   opaque
 {
-  assert true;
+  check true;
   mk()
 //^^^^ error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
 };
@@ -168,9 +168,9 @@ procedure mk<V>() returns (r: V) opaque;
 procedure genericInArm(c: bool)
   opaque
 {
-  if c then { mk() } else { assert true };
+  if c then { mk() } else { check true };
 //            ^^^^ error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
-  if c then mk() else assert true
+  if c then mk() else check true
 //          ^^^^ error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
 };
 #end
@@ -183,6 +183,6 @@ procedure expectedIntoArms(c: bool)
   opaque
 {
   var v: Set<int> := if c then setEmpty() else setEmpty();
-  var w: Set<int> := if c then { setEmpty() } else { assert true; setEmpty() }
+  var w: Set<int> := if c then { setEmpty() } else { check true; setEmpty() }
 };
 #end

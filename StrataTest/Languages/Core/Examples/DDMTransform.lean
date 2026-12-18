@@ -93,7 +93,7 @@ procedure MS_check (x1: int, x2: int, g: int, out r1: int, out r2: int, out g': 
   g' := g_cur;
 
   // mutual summary assertion
-  assert MS(x1, x2, g1, g2, g1', g2', r1, r2);
+  check MS(x1, x2, g1, g2, g1', g2', r1, r2);
 };
 #end
 

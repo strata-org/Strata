@@ -99,11 +99,11 @@ private theorem mem_block_iff {x : String} {ss : List Statement} :
   | nil => simp [mem_block_nil]
   | cons s ss ih => simp only [mem_block_cons, ih, List.mem_cons, exists_eq_or_imp]
 
-/-- The names of an assertion are its label and those of its expression. -/
+/-- The names of a check are its label and those of its expression. -/
 private theorem mem_assert {x l : String} {e : Expression.Expr} {md : MetaData Expression} :
-    x ∈ stmt {} (Stmt.cmd (HasPassiveCmds.assert (P := Expression) (CmdT := Command) l e md)) ↔
+    x ∈ stmt {} (Stmt.cmd (HasPassiveCmds.check (P := Expression) (CmdT := Command) l e md)) ↔
       x ∈ add {} l ∨ x ∈ exprNames e := by
-  simp only [HasPassiveCmds.assert, stmt, command, mem_expr]
+  simp only [HasPassiveCmds.check, stmt, command, mem_expr]
 
 /-- **What the source loop holds**: the names of its guard, its measure, its invariants' expressions
     and its body are among its names. -/
@@ -166,7 +166,7 @@ private abbrev Src (x : String) (g : ExprOrNondet Expression) (m : Option Expres
 private theorem assert_names {x l : String} {e : Expression.Expr} {md : MetaData Expression}
     (hl : Core.insertLoopInvAssertPrefix.toList <+: l.toList)
     (h : x ∈ stmt {}
-      (Stmt.cmd (HasPassiveCmds.assert (P := Expression) (CmdT := Command) l e md))) :
+      (Stmt.cmd (HasPassiveCmds.check (P := Expression) (CmdT := Command) l e md))) :
     x ∈ exprNames e :=
   (mem_assert.1 h).resolve_left (not_mem_assertLabel hl)
 

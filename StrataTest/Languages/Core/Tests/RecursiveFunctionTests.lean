@@ -43,9 +43,9 @@ spec {
   ensures true;
 }
 {
-  assert [nilLen]: listLen(Nil()) == 0;
-  assert [oneLen]: listLen(Cons(1, Nil())) == 1;
-  assert [twoLen]: listLen(Cons(1, Cons(2, Nil()))) == 2;
+  check [nilLen]: listLen(Nil()) == 0;
+  check [oneLen]: listLen(Cons(1, Nil())) == 1;
+  check [twoLen]: listLen(Cons(1, Cons(2, Nil()))) == 2;
 };
 #end
 
@@ -108,7 +108,7 @@ spec {
   ensures true;
 }
 {
-  assert [nilCase]: listLen(xs) == 0;
+  check [nilCase]: listLen(xs) == 0;
 };
 
 procedure TestConsCase(xs : IntList)
@@ -117,7 +117,7 @@ spec {
   ensures true;
 }
 {
-  assert [consLen]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
+  check [consLen]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
 };
 #end
 
@@ -183,9 +183,9 @@ spec {
   ensures true;
 }
 {
-  assert [emptyList]: !contains(1, Nil());
-  assert [found]: contains(2, Cons(1, Cons(2, Nil())));
-  assert [notFound]: !contains(3, Cons(1, Cons(2, Nil())));
+  check [emptyList]: !contains(1, Nil());
+  check [found]: contains(2, Cons(1, Cons(2, Nil())));
+  check [notFound]: !contains(3, Cons(1, Cons(2, Nil())));
 };
 #end
 
@@ -327,8 +327,8 @@ spec {
   ensures true;
 }
 {
-  assert [first]:  nth(Cons(10, Cons(20, Nil())), 0) == 10;
-  assert [second]: nth(Cons(10, Cons(20, Nil())), 1) == 20;
+  check [first]:  nth(Cons(10, Cons(20, Nil())), 0) == 10;
+  check [second]: nth(Cons(10, Cons(20, Nil())), 1) == 20;
 };
 #end
 
@@ -546,7 +546,7 @@ rec function f<a> (xs : MyList a, n : int) : int
 
 procedure P()
 {
-  assert [two]: f(Cons(1, Nil()), 2) == 2;
+  check [two]: f(Cons(1, Nil()), 2) == 2;
 };
 #end
 
@@ -585,7 +585,7 @@ rec function f<a> (xs : MyList a, n : int) : int
 };
 #end
 
-/-- info: error: (13324-13491) Rigid type variable 'a' was refined to '(MyList a)' -/
+/-- info: error: (13313-13480) Rigid type variable 'a' was refined to '(MyList a)' -/
 #guard_msgs in
 #eval Core.typeCheck .quiet (translateWithMetaData selfCallsBothReadingsFailPgm)
 
@@ -613,8 +613,8 @@ rec function intListLen (@[cases] xs : MyList int) : int
 procedure P(l : MyList int, x : int)
 {
   assume [single]: l == Cons(x, Nil());
-  assert [lenOne]: intListLen(l) == 1;
-  assert [lenTwo]: intListLen(l) == 2;
+  check [lenOne]: intListLen(l) == 1;
+  check [lenTwo]: intListLen(l) == 2;
 };
 #end
 
@@ -656,8 +656,8 @@ rec function len<b> (@[cases] xs : MyList b) : int
 procedure P(l : MyList int, x : int)
 {
   assume [single]: l == Cons(x, Nil());
-  assert [lenOne]: len(l) == 1;
-  assert [lenTwo]: len(l) == 2;
+  check [lenOne]: len(l) == 1;
+  check [lenTwo]: len(l) == 2;
 };
 #end
 
@@ -687,8 +687,8 @@ rec function outerLen (@[cases] xs : MyList (MyList int)) : int
 procedure P(l : MyList (MyList int), x : MyList int)
 {
   assume [single]: l == Cons(x, Nil());
-  assert [lenOne]: outerLen(l) == 1;
-  assert [lenTwo]: outerLen(l) == 2;
+  check [lenOne]: outerLen(l) == 1;
+  check [lenTwo]: outerLen(l) == 2;
 };
 #end
 

@@ -206,7 +206,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { r := 1; goto done; }
   b: { r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -242,7 +242,7 @@ cfg entry {
   a2: { r := 2; goto ka; }
   ka: { goto done; }
   b: { r := 3; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -273,7 +273,7 @@ cfg entry {
   entry: { r := 0; branch (int.gt(x, 0)) goto a else goto done; }
   a: { branch (int.gt(x, 5)) goto b else goto done; }
   b: { r := 1; goto done; }
-  done: { assert [nonneg]: int.ge(r, 0); return; }
+  done: { check [nonneg]: int.ge(r, 0); return; }
 };
 #end
 
@@ -307,7 +307,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { r := 1; return; }
   b: { r := 2; goto done; }
-  done: { assert [two]: r == 2; return; }
+  done: { check [two]: r == 2; return; }
 };
 #end
 
@@ -334,8 +334,8 @@ spec { requires [xpos]: int.gt(x, 0); }
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { r := 1; goto done; }
-  b: { assert [never]: int.lt(x, 0); r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  b: { check [never]: int.lt(x, 0); r := 2; goto done; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -355,7 +355,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { var t : int := 5; r := t; goto done; }
   b: { r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -384,7 +384,7 @@ cfg entry {
   d2: { var t : int := 1; r := 0; return; }
   a: { r := 1; goto j; }
   b: { r := 2; goto j; }
-  j: { assert [tpos]: int.gt(t, 0); return; }
+  j: { check [tpos]: int.gt(t, 0); return; }
 };
 #end
 
@@ -413,7 +413,7 @@ cfg entry {
   d2: { var t : int := 1; r := 0; return; }
   a: { r := 1; goto j; }
   b: { r := 2; goto j; }
-  j: { t := 2; assert [tpos]: int.gt(t, 1); return; }
+  j: { t := 2; check [tpos]: int.gt(t, 1); return; }
 };
 #end
 
@@ -495,7 +495,7 @@ cfg entry {
   a2: { r := int.add(r, 1); goto j2; }
   j2: { branch (int.gt(x, 9)) goto a3 else goto done; }
   a3: { r := int.add(r, 1); goto done; }
-  done: { assert [nonneg]: int.ge(r, 0); return; }
+  done: { check [nonneg]: int.ge(r, 0); return; }
 };
 #end
 
@@ -588,7 +588,7 @@ private def failThenCover := procOf <|
 program Core;
 procedure P(x : int, out r : int)
 cfg entry {
-  entry: { assert [f]: false; goto c; }
+  entry: { check [f]: false; goto c; }
   c: { cover [cv]: int.gt(x, 0); r := 1; return; }
 };
 #end
@@ -626,7 +626,7 @@ cfg entry {
   entry: { r := 0; branch (int.gt(x, 0)) goto a else goto done; }
   a: { branch (int.gt(x, 5)) goto b else goto done; }
   b: { r := 1; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -664,7 +664,7 @@ cfg entry {
   disc: { p := int.sub(p, 5); goto bulkCheck; }
   bulkCheck: { branch (int.ge(qty, 10)) goto bulk else goto done; }
   bulk: { p := int.sub(p, 100); goto done; }
-  done: { assert [p_le_list]: int.le(p, int.mul(qty, 10)); return; }
+  done: { check [p_le_list]: int.le(p, int.mul(qty, 10)); return; }
 };
 #end
 
@@ -842,7 +842,7 @@ procedure P(x : int, out t : int, out r : int)
 spec { requires [x_nneg]: int.ge(x, 0); ensures [r_big]: int.gt(r, 1); }
 cfg entry {
   entry: { call Q(x, out t); call Q(t, out r); goto done; }
-  done: { assert [r_gt_t]: int.gt(r, t); return; }
+  done: { check [r_gt_t]: int.gt(r, t); return; }
 };
 #end
 
@@ -876,7 +876,7 @@ cfg entry {
   entry: { var z : T := y; branch (c) goto a else goto b; }
   a: { r := x; goto done; }
   b: { r := z; goto done; }
-  done: { assert [r_eq]: (r == x) || (r == z); return; }
+  done: { check [r_eq]: (r == x) || (r == z); return; }
 };
 #end
 
@@ -900,8 +900,8 @@ cfg entry {
 };
 procedure Caller(y : int, out z : int) {
   call Abs(y, out z);
-  assert [z_nonneg]: int.ge(z, 0);
-  assert [z_ge_y]: int.ge(z, y);
+  check [z_nonneg]: int.ge(z, 0);
+  check [z_ge_y]: int.ge(z, y);
 };
 #end
 
@@ -962,7 +962,7 @@ cfg entry {
 };
 procedure Caller(y : int, out z : int) {
   call Abs(y, out z);
-  assert [z_pos]: int.gt(z, 0);
+  check [z_pos]: int.gt(z, 0);
 };
 #end
 
@@ -994,8 +994,8 @@ cfg entry {
 };
 procedure Caller(y : int, out z : int) {
   call Abs(y, out z);
-  assert [z_nonneg]: int.ge(z, 0);
-  assert [z_ge_y]: int.ge(z, y);
+  check [z_nonneg]: int.ge(z, 0);
+  check [z_ge_y]: int.ge(z, y);
 };
 #end
 
@@ -1027,7 +1027,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto pos else goto neg; }
   pos: { call Inc(x, out r); goto done; }
   neg: { call Inc(x, out r); call Inc(r, out r); goto done; }
-  done: { assert [r_gt_x]: int.gt(r, x); return; }
+  done: { check [r_gt_x]: int.gt(r, x); return; }
 };
 #end
 
@@ -1057,7 +1057,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto pos else goto neg; }
   pos: { call Inc(x, out r); goto done; }
   neg: { call Inc(x, out r); call Inc(r, out r); goto done; }
-  done: { assert [r_gt_x1]: int.gt(r, int.add(x, 1)); return; }
+  done: { check [r_gt_x1]: int.gt(r, int.add(x, 1)); return; }
 };
 #end
 
@@ -1085,7 +1085,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto pos else goto neg; }
   pos: { call Inc(x, out r); goto done; }
   neg: { call Inc(x, out r); call Inc(r, out r); goto done; }
-  done: { assert [r_gt_x]: int.gt(r, x); return; }
+  done: { check [r_gt_x]: int.gt(r, x); return; }
 };
 #end
 
@@ -1214,7 +1214,7 @@ procedure P(x : int, y : int, out r : int) {
       r := int.add(r, 1);
     } else { r := int.mul(r, 2); }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -1240,7 +1240,7 @@ procedure P(x : int, y : int, out r : int) {
       r := int.add(r, 1);
     } else { r := int.mul(r, 2); }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -1313,7 +1313,7 @@ procedure P(x : int, y : int, out r : int) {
       r := int.add(r, 1);
     } else { r := int.mul(r, 2); }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -1334,7 +1334,7 @@ procedure P(x : int, y : int, z : int, out r : int) {
     if (int.gt(x, 1)) { if (int.gt(y, 1)) { exit B; } else { } }
     else { if (int.gt(z, 1)) { exit B; } else { } }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -1380,7 +1380,7 @@ procedure P(x : int, y : int, z : int, out r : int) {
     if (int.gt(x, 13)) { if (int.gt(y, 13)) { exit B; } else { } }
     else { if (int.gt(z, 13)) { exit B; } else { } }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -1407,7 +1407,7 @@ procedure P(x : int, y : int, z : int, out r : int) {
       if (int.gt(z, 1)) { exit B; } else { }
     } else { r := int.add(r, 3); }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -1428,7 +1428,7 @@ cfg entry {
   a: { branch (int.gt(x, 5)) goto ret else goto j; }
   ret: { r := 1; return; }
   b: { goto j; }
-  j: { r := 2; assert [at_j]: int.ge(r, 0); return; }
+  j: { r := 2; check [at_j]: int.ge(r, 0); return; }
 };
 #end
 
@@ -1453,7 +1453,7 @@ cfg entry {
   ret: { r := 1; return; }
   a2: { var t : int := 1; r := t; goto j; }
   b: { var t : int := 2; r := t; goto j; }
-  j: { assert [at_j]: int.ge(r, 0); return; }
+  j: { check [at_j]: int.ge(r, 0); return; }
 };
 #end
 
@@ -1472,7 +1472,7 @@ cfg entry {
   ret: { r := 1; return; }
   a2: { var t : int := 1; r := t; goto j; }
   b: { r := 2; goto j; }
-  j: { assert [at_j]: int.ge(r, 0); return; }
+  j: { check [at_j]: int.ge(r, 0); return; }
 };
 #end
 
@@ -1497,7 +1497,7 @@ procedure P(x : int, y : int, z : int, out r : int) {
     }
     r := 5;
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -1521,7 +1521,7 @@ procedure P(x : int, y : int, out r : int) {
     }
     r := int.add(r, 3);
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 

@@ -31,7 +31,7 @@ def selfCopyProg (k : Nat) : String := Id.run do
     "  assume int.gt(x, 0);", "  r := x;"]
   for _ in [0:k] do
     lines := lines.push "  r := int.add(r, r);"
-  lines := lines ++ #["  assert [pos]: int.ge(r, r);", "};"]
+  lines := lines ++ #["  check [pos]: int.ge(r, r);", "};"]
   return "\n".intercalate lines.toList
 
 /-- The milliseconds `--profile` reports for the `contextualRewrite` phase. -/
@@ -101,8 +101,8 @@ def diamondProg (k : Nat) (each : Bool := false) : String := Id.run do
   for i in [0:k] do
     lines := lines.push
       s!"  if (b{i}) \{ r := Some(int.add(IntOpt..val(r), IntOpt..val(r))); } else \{ r := r; }"
-    if each then lines := lines.push s!"  assert [s{i}]: IntOpt..isSome(r);"
-  lines := lines ++ #["  assert [s]: IntOpt..isSome(r);", "};"]
+    if each then lines := lines.push s!"  check [s{i}]: IntOpt..isSome(r);"
+  lines := lines ++ #["  check [s]: IntOpt..isSome(r);", "};"]
   return "\n".intercalate lines.toList
 
 /--
@@ -138,7 +138,7 @@ def straightProg (n : Nat) : String := Id.run do
   let mut lines := #["program Core;", "procedure P(x : int, y : int) {"]
   for i in [0:n] do
     lines := lines ++ #[s!"  var v{i} : int := int.add(x, {i});",
-      s!"  assume int.gt(v{i}, y);", s!"  assert [a{i}]: int.gt(v{i}, y);"]
+      s!"  assume int.gt(v{i}, y);", s!"  check [a{i}]: int.gt(v{i}, y);"]
   lines := lines.push "};"
   return "\n".intercalate lines.toList
 
@@ -180,7 +180,7 @@ def nestedLoopsProg (n : Nat) : String := Id.run do
   for i in [0:n] do
     let inner := if i + 1 < n then s!"h{i+1}" else s!"x{n-1}"
     let out := if i == 0 then "done" else s!"x{i-1}"
-    lines := lines ++ #[s!"  h{i}: \{ assert [a{i}]: int.gt(k, 0); \
+    lines := lines ++ #[s!"  h{i}: \{ check [a{i}]: int.gt(k, 0); \
       branch (int.lt(x, k)) goto {inner} else goto {out}; }",
       s!"  x{i}: \{ x := int.add(x, 1); goto h{i}; }"]
   lines := lines ++ #["  done: { return; }", "};"]
@@ -208,7 +208,7 @@ building the literals of each left operand by appending lists. The phase proves 
 def conjProg (n : Nat) : String :=
   let conj := " && ".intercalate ((List.range n).map fun i => s!"x != {i}")
   "\n".intercalate ["program Core;", "procedure P(x : int) {", s!"  assume {conj};",
-    s!"  assert [g]: x != {n / 2};", "};"]
+    s!"  check [g]: x != {n / 2};", "};"]
 
 /--
 info: All 1 goals passed.
@@ -239,7 +239,7 @@ def splitsProg (n : Nat) : String := Id.run do
   lines := lines.push "  done: {"
   for i in [0:n] do
     lines := lines.push s!"    if (x == {i}) \{ assume [a{i}]: int.ge(int.add(y, {i}), 0); \
-      r := y; assert [b{i}]: r == y; exit done; }"
+      r := y; check [b{i}]: r == y; exit done; }"
   lines := lines ++ #["    r := y;", "  }", "};"]
   return "\n".intercalate lines.toList
 

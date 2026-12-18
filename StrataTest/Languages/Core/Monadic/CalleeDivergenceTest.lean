@@ -31,7 +31,7 @@ def mkProc0 (name : String) (body : Procedure.Body) : Decl :=
           spec := { preconditions := [], postconditions := [] }, body := body } .empty
 
 /-- `assert [a] false`. -/
-def assertF : Statement := Statement.assert "a" (bC false) #[]
+def assertF : Statement := Statement.check "a" (bC false) #[]
 
 /-- `while (true) {}`. -/
 def spin : Statement := .loop (.det (bC true)) none [] [] #[]

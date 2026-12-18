@@ -41,11 +41,11 @@ public section
 @[expose] def ExprHeapRead (e : CExpr) : Prop :=
   ∀ x ty, (x, ty) ∈ e.freeVars → ¬ pfx.isPrefixOf x.name ∨ x = ident heapVar
 
-/-- A check: an assertion or an assumption whose erased condition names, of the names with the
-prefix `$heap`, only `$heap` (`ExprHeapRead`), and no name of a time stamp of such a name
-(`ExprUnres`). -/
+/-- A check: a check-only assertion (`check`) or an assumption whose erased condition names, of
+the names with the prefix `$heap`, only `$heap` (`ExprHeapRead`), and no name of a time stamp of
+such a name (`ExprUnres`). -/
 @[expose] def ChkCmd (Γ : UnorderedProgram) (c : IRCmd) : Prop :=
-  ∃ l e md, (c = .cmd (.assert l e md) ∨ c = .cmd (.assume l e md)) ∧
+  ∃ l e md, (c = .cmd (.check l e md) ∨ c = .cmd (.assume l e md)) ∧
     ExprHeapRead (eraseExpr Γ e) ∧ ExprUnres (eraseExpr Γ e)
 
 /-- The variables of the erased condition of a check are not reserved (`reservedName`), or are

@@ -40,9 +40,10 @@ def callElimAssertPrefix : String := callElimPrefix ++ "Assert_"
     (`MetaData.markGenerated`): its origin map reports them on lines of their own. -/
 @[expose] def generatedMark : String := "callElim"
 
-/-- `c`, marked as a check call elimination generated when it is an assert. -/
+/-- `c`, marked as a check call elimination generated when it is an assert or a check. -/
 def markGeneratedAssert : Command → Command
   | .cmd (.assert l e md) => .cmd (.assert l e (md.markGenerated generatedMark))
+  | .cmd (.check l e md) => .cmd (.check l e (md.markGenerated generatedMark))
   | c => c
 
 /-- The callee instance whose contract replaces a call to `proc` with type arguments `tys`
@@ -59,8 +60,9 @@ def markGeneratedAssert : Command → Command
 /--
 The call elimination kernel: replace the call `procName(callArgs)` (with call-site metadata `md`)
 by the callee's contract, as a flat sequence of commands: `init`s for the argument, output and
-`old` temporaries, `assert`s of the non-free preconditions, each followed by its `assume`
-(`callElimPrePrefix`), and `assume`s of the free ones, in order, `havoc`s of the call's outputs, and
+`old` temporaries, check-only assertions (`check`s) of the non-free preconditions, each
+followed by its `assume` (`callElimPrePrefix`), and `assume`s of the free ones, in order,
+`havoc`s of the call's outputs, and
 `assume`s of the postconditions. It introduces no control flow, so the result can replace the
 call in a structured body or in a CFG block alike. `vt` gives the declared types of the
 variables in scope at the call, `taken` the type names the callee's opaque types must avoid,
@@ -182,10 +184,10 @@ def callElimCall (pfx typfx : String) (taken takenVars : Std.HashSet String)
                     createTypedFvars (outTrips.map fun ((_, ty), x) => (x, ty))
 
   -- The preconditions as the call semantics emits them (`Imperative.Calls.preconditionEvents`),
-  -- clause by clause: a non-free one is asserted, then assumed; the assumption's label is the
-  -- assertion's with `callElimPrePrefix`, so it draws no generated name of its own, and it stands
-  -- for that assertion (`MetaData.withAssumedChecks`). A free one, trusted at every call, is
-  -- only assumed.
+  -- clause by clause: a non-free one is checked (a check-only assertion, `Cmd.check`), then
+  -- assumed; the assumption's label is the check's with `callElimPrePrefix`, so it draws no
+  -- generated name of its own, and it stands for that check (`MetaData.withAssumedChecks`). A
+  -- free one, trusted at every call, is only assumed.
   let asserts ← cproc.spec.preconditions.toList.flatMapM fun (l, check) => do
     if check.attr == .Free then
       let newLabel ← genIdent l (fun s => s!"{callElimPrePrefix}{s}")
@@ -195,9 +197,10 @@ def callElimCall (pfx typfx : String) (taken takenVars : Std.HashSet String)
       return (← createAssertCmds [(l, check)] (arg_subst ++ ret_subst) md
           callElimAssertPrefix takenVars).flatMap fun c =>
         match c with
-        | .cmd (.assert l e amd) =>
-          [markGeneratedAssert c, .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
-            e (amd.withAssumedChecks [Imperative.AssumedCheck.of l amd]))]
+        | .cmd (.check l e amd) =>
+          [markGeneratedAssert (.cmd (.check l e amd)),
+            .cmd (.assume (callElimPrePrefix ++ (l.drop callElimAssertPrefix.length).toString)
+              e (amd.withAssumedChecks [Imperative.AssumedCheck.of l amd]))]
         | _ => [c]
   -- For postconditions, filter out input substitutions for inout params
   -- (already covered by ret_subst with post-call values).

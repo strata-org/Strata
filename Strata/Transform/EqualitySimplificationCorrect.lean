@@ -255,13 +255,14 @@ whose operators are annotated at instances of their signatures in the folding fa
 (`Lambda.OpsConsistentR`), and the phase is sound on the commands whose expressions are. -/
 
 /-- The command `c` reads expressions whose operators are consistent with `F`: the goal of
-    an `assert` or `cover`, the condition of an `assume`, the value of a definition. The
+    an `assert`, `check` or `cover`, the condition of an `assume`, the value of a definition. The
     condition of an `assume` is moreover typed at `bool` by its own annotations, a premise of
     `AssumeSound`; `assumeSound_of` proves `AssumeSound` without using it. Type checking is
     expected to supply both: it annotates each operator at an instance of its signature and each
     variable at its declared type. -/
 @[expose] def CmdOps (F : Lambda.Factory CoreLParams) : Cmd Expression → Prop
-  | .assert _ e _ | .cover _ e _ | .init _ _ (.det e) _ => Lambda.OpsConsistentR F e
+  | .assert _ e _ | .check _ e _ | .cover _ e _ | .init _ _ (.det e) _ =>
+    Lambda.OpsConsistentR F e
   | .assume _ e _ => Lambda.OpsConsistentR F e ∧ Lambda.LExpr.HasTypeA [] e .bool
   | _ => True
 
@@ -356,7 +357,7 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     | update _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
       exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, PureExpr.locVars, h]))
-  | eval_assert | eval_assume | eval_cover => exact ⟨hσ, fun _ _ => rfl⟩
+  | eval_assert | eval_check | eval_assume | eval_cover => exact ⟨hσ, fun _ _ => rfl⟩
 
 /-! ## The phase's walk is sound -/
 
@@ -575,6 +576,7 @@ theorem pass_sound {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory} {f
   cmd_rel fs c hok := by
     cases c with
     | assert l e md => exact .assert (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
+    | check l e md => exact .check (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
     | cover l e md => exact .cover (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
     | init x ty e md =>
       cases e
@@ -587,7 +589,7 @@ theorem pass_sound {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory} {f
     have hσ := h.1.1
     obtain ⟨hσ', hfr⟩ := cmd_frame hc hσ
     cases hc with
-    | eval_assert | eval_cover => exact h
+    | eval_assert | eval_check | eval_cover => exact h
     | eval_assume =>
       exact has fs σ _ h.2 hok.1 hok.2 h.1 (hA _ (List.mem_singleton_self _))
     | eval_init _ _ _ _ => exact ⟨holds_init h.1 hc0, ops_init h.2 hok⟩

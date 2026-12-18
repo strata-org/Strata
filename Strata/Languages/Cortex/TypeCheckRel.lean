@@ -93,6 +93,7 @@ locations related by `LocRel` and expressions related by `ExprRel`. -/
   | .init x t e md, .init x' t' e' md' => x' = x ∧ t' = t ∧ md' = md ∧ RhsRel Γ e e'
   | .set x e md, .set x' e' md' => LocRel Γ x x' ∧ md' = md ∧ RhsRel Γ e e'
   | .assert l e md, .assert l' e' md' => l' = l ∧ md' = md ∧ ExprRel Γ e e'
+  | .check l e md, .check l' e' md' => l' = l ∧ md' = md ∧ ExprRel Γ e e'
   | .assume l e md, .assume l' e' md' => l' = l ∧ md' = md ∧ ExprRel Γ e e'
   | .cover l e md, .cover l' e' md' => l' = l ∧ md' = md ∧ ExprRel Γ e e'
   | _, _ => False

@@ -107,15 +107,24 @@ theorem entryVerdict_valid_iff (I : ConditionInterp.{1, w} Expression)
     | @failed tr pre post _ _ a' hrun hp hst hpre ha =>
       obtain ⟨n, hn⟩ := (raises_iff input e _).2 ⟨_, ReflTransTrace.trans _ hrun (rtt_single hst)⟩
       exact (assertionValid_iff_noRejectedAssert I a _).1 (h n _ hn) wd
-        ⟨tr ++ pre, a', post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩, ha⟩
+        ⟨tr ++ pre, .assert a', post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩, rfl, ha⟩
+    | @failedCheck tr pre post _ _ a' hrun hp hst hpre ha =>
+      obtain ⟨n, hn⟩ := (raises_iff input e _).2 ⟨_, ReflTransTrace.trans _ hrun (rtt_single hst)⟩
+      exact (assertionValid_iff_noRejectedAssert I a _).1 (h n _ hn) wd
+        ⟨tr ++ pre, .check a', post, by simp, ChecksPass.append.2 ⟨hp, hpre⟩, rfl, ha⟩
   · intro hm n trace hr
     refine (assertionValid_iff_noRejectedAssert I a trace).2 fun wd hfra => ?_
     obtain ⟨c, hc⟩ := (raises_iff input e trace).1 ⟨n, hr⟩
-    obtain ⟨tr, c₂, pre, a', post, c₃, hrun, hp, hst, hpre, ha⟩ := failed_parts_rel hc hfra
-    obtain ⟨ω, hω⟩ := denote_complete input.prog.findProcByString? .body _ e.procName _ _
-      hwf (.failed hrun hp hst hpre ha)
-    obtain ⟨c', s, hd⟩ := ofRun_failed hω
-    exact not_wp_noFail_iff.2 ⟨c', s, hd⟩ (hm wd ω)
+    obtain ⟨tr, c₂, pre, a', post, c₃, hrun, hp, hst, hpre, hae, ha⟩ := failed_parts_rel hc hfra
+    cases a' <;> simp only [Event.isAssertion, Bool.false_eq_true] at hae
+    · obtain ⟨ω, hω⟩ := denote_complete input.prog.findProcByString? .body _ e.procName _ _
+        hwf (.failed hrun hp hst hpre ha)
+      obtain ⟨c', s, hd⟩ := ofRun_failed hω
+      exact not_wp_noFail_iff.2 ⟨c', s, hd⟩ (hm wd ω)
+    · obtain ⟨ω, hω⟩ := denote_complete input.prog.findProcByString? .body _ e.procName _ _
+        hwf (.failedCheck hrun hp hst hpre ha)
+      obtain ⟨c', s, hd⟩ := ofRun_failed hω
+      exact not_wp_noFail_iff.2 ⟨c', s, hd⟩ (hm wd ω)
 
 /-- **Both directions**: the compositional and the machine certificate statements agree. -/
 theorem compCert_iff_stepCert (p : Program) (q : String) (a : Imperative.AssertId Expression) :

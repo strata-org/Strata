@@ -39,9 +39,9 @@ procedure divmodSum(a: int, b: int) returns (s: int)
 };
 
 procedure testDivmod() opaque {
-  assert divmodSum(7, 2) == 4;
-  assert divmodSum(7, 2) == 5
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check divmodSum(7, 2) == 4;
+  check divmodSum(7, 2) == 5
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A valued return supplies one value per output.
@@ -59,9 +59,9 @@ procedure swapFirst(a: int, b: int) returns (r: int)
 };
 
 procedure testSwap() opaque {
-  assert swapFirst(1, 2) == 2;
-  assert swapFirst(1, 2) == 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check swapFirst(1, 2) == 2;
+  check swapFirst(1, 2) == 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A valued return that reads the outputs themselves: the values are written
@@ -82,9 +82,9 @@ procedure swapOutputsFirst() returns (r: int)
 };
 
 procedure testSwapOutputs() opaque {
-  assert swapOutputsFirst() == 2;
-  assert swapOutputsFirst() == 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check swapOutputsFirst() == 2;
+  check swapOutputsFirst() == 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // An early exit in a multi-output body: the multi-value return is the value of
@@ -109,10 +109,10 @@ procedure clampBothSum(x: int) returns (s: int)
 };
 
 procedure testClampBoth() opaque {
-  assert clampBothSum(-5) == 0;
-  assert clampBothSum(3) == 7;
-  assert clampBothSum(3) == 6
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check clampBothSum(-5) == 0;
+  check clampBothSum(3) == 7;
+  check clampBothSum(3) == 6
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // An output no path assigns holds an arbitrary-but-fixed value, exactly as with a
@@ -131,9 +131,9 @@ procedure onlyFirstSecond(a: int) returns (r: int)
 };
 
 procedure testOnlyFirst() opaque {
-  assert onlyFirstSecond(1) == onlyFirstSecond(1);
-  assert onlyFirstSecond(1) == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check onlyFirstSecond(1) == onlyFirstSecond(1);
+  check onlyFirstSecond(1) == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // An *inout* — an output sharing an input's name, which resolution binds to the same
@@ -146,9 +146,9 @@ procedure incr(x: int) returns (x: int)
 };
 
 procedure testIncr() opaque {
-  assert incr(3) == 4;
-  assert incr(3) == 5
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check incr(3) == 4;
+  check incr(3) == 5
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // An inout among several outputs: the packaging datatype's first field is the inout,
@@ -168,9 +168,9 @@ procedure bumpAndDoubleSum(a: int, b: int) returns (s: int)
 };
 
 procedure testBumpAndDouble() opaque {
-  assert bumpAndDoubleSum(1, 5) == 12;
-  assert bumpAndDoubleSum(1, 5) == 11
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check bumpAndDoubleSum(1, 5) == 12;
+  check bumpAndDoubleSum(1, 5) == 11
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A multi-output body that itself destructures a multi-output call: both `inner` and
@@ -200,9 +200,9 @@ procedure outerSum() returns (s: int)
 };
 
 procedure testNested() opaque {
-  assert outerSum() == 23;
-  assert outerSum() == 32
-//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check outerSum() == 23;
+  check outerSum() == 32
+//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Two multi-output calls in one body. Each rewrite declares its own temporary for the
@@ -220,9 +220,9 @@ procedure twoCallsInOneBody() returns (s: int)
 };
 
 procedure testTwoCallsInOneBody() opaque {
-  assert twoCallsInOneBody() == 21;
-  assert twoCallsInOneBody() == 12
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check twoCallsInOneBody() == 21;
+  check twoCallsInOneBody() == 12
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // The *declaring* form of the assignment: each target is declared by the assignment
@@ -237,9 +237,9 @@ procedure divmodSumDeclaring(a: int, b: int) returns (s: int)
 };
 
 procedure testDivmodDeclaring() opaque {
-  assert divmodSumDeclaring(7, 2) == 4;
-  assert divmodSumDeclaring(7, 2) == 5
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check divmodSumDeclaring(7, 2) == 4;
+  check divmodSumDeclaring(7, 2) == 5
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Two *declaring* calls in one block: the collision case and the declaring case at
@@ -254,9 +254,9 @@ procedure twoDeclaringCallsInOneBody() returns (s: int)
 };
 
 procedure testTwoDeclaringCalls() opaque {
-  assert twoDeclaringCallsInOneBody() == 21;
-  assert twoDeclaringCallsInOneBody() == 12
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check twoDeclaringCallsInOneBody() == 21;
+  check twoDeclaringCallsInOneBody() == 12
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Three outputs, not two. The packaging is list-based throughout — the constructor takes
@@ -280,9 +280,9 @@ procedure threeOutsPacked(n: int) returns (r: int)
 };
 
 procedure testThreeOuts() opaque {
-  assert threeOutsPacked(1) == 123;
-  assert threeOutsPacked(1) == 321
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check threeOutsPacked(1) == 123;
+  check threeOutsPacked(1) == 321
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A multi-output call from an *opaque* body. `packAndSwap` is transparent and holds no
@@ -301,10 +301,10 @@ procedure testPackAndSwapFromOpaque() opaque {
   var a: int;
   var b: int;
   assign a, b := packAndSwap();
-  assert a == 2;
-  assert b == 3;
-  assert a == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 2;
+  check b == 3;
+  check a == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -317,7 +317,7 @@ program Laurel;
 
 procedure twinnedSwap() returns (x: int, y: int)
 {
-  assert 1 == 1;
+  check 1 == 1;
   return 2, 3
 };
 
@@ -325,10 +325,10 @@ procedure testTwinnedSwapFromOpaque() opaque {
   var a: int;
   var b: int;
   assign a, b := twinnedSwap();
-  assert a == 2;
-  assert b == 3;
-  assert a == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 2;
+  check b == 3;
+  check a == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -423,9 +423,9 @@ procedure opaqueSecond(k: int) returns (r: int)
 };
 
 procedure testOpaqueTwoOuts() opaque {
-  assert opaqueSum(3) == opaqueFirst(3) + opaqueSecond(3);
-  assert opaqueFirst(3) == opaqueSecond(3)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check opaqueSum(3) == opaqueFirst(3) + opaqueSecond(3);
+  check opaqueFirst(3) == opaqueSecond(3)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // The declaring form against an opaque callee. Nothing is known about either output, so what is provable is only that the
@@ -452,9 +452,9 @@ procedure opaquePairSecond() returns (r: int)
 };
 
 procedure testOpaquePairDeclaring() opaque {
-  assert opaquePairSum() == opaquePairFirst() + opaquePairSecond();
-  assert opaquePairFirst() == opaquePairSecond()
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check opaquePairSum() == opaquePairFirst() + opaquePairSecond();
+  check opaquePairFirst() == opaquePairSecond()
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Outputs of different types: the datatype's fields are typed one per output, so the
@@ -470,9 +470,9 @@ procedure opaqueMixedFlag(k: int) returns (r: bool)
 };
 
 procedure testOpaqueMixed() opaque {
-  assert opaqueMixedFlag(3) == opaqueMixedFlag(3);
-  assert opaqueMixedFlag(3)
-//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check opaqueMixedFlag(3) == opaqueMixedFlag(3);
+  check opaqueMixedFlag(3)
+//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -504,9 +504,9 @@ procedure polyTwoOutsFirst(a: int, b: int) returns (r: int)
 };
 
 procedure testPolyTwoOuts() opaque {
-  assert polyTwoOutsFirst(1, 2) == 21;
-  assert polyTwoOutsFirst(1, 2) == 12
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check polyTwoOutsFirst(1, 2) == 21;
+  check polyTwoOutsFirst(1, 2) == 12
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -546,10 +546,10 @@ procedure swapBools(a: bool, b: bool) returns (r: bool)
 };
 
 procedure testTwoInstantiations() opaque {
-  assert swapInts(1, 2) == 21;
-  assert swapBools(false, true);
-  assert swapBools(true, false)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check swapInts(1, 2) == 21;
+  check swapBools(false, true);
+  check swapBools(true, false)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -571,16 +571,16 @@ procedure polyMaybe<T>(x: T, b: bool) returns (r: T)
 procedure polyMaybeAssigned() opaque
 {
   var r: int := polyMaybe(5, true);
-  assert r == 5
+  check r == 5
 };
 
 procedure polyMaybeUnassignedIsFixed() opaque
 {
   var r1: int := polyMaybe(5, false);
   var r2: int := polyMaybe(5, false);
-  assert r1 == r2;
-  assert r1 == 5
-//^^^^^^^^^^^^^^ error: assertion does not hold
+  check r1 == r2;
+  check r1 == 5
+//^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -611,11 +611,11 @@ procedure callsWritesGlobal() opaque
   var x: int;
   var y: int;
   assign x, y := writesGlobal();
-  assert x == 1;
-  assert y == 2;
-  assert g == 1;
-  assert x == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 1;
+  check y == 2;
+  check g == 1;
+  check x == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -669,10 +669,10 @@ procedure writesGlobalThroughWrapper() opaque
 {
   g := 0;
   var s: int := wrapsWrapper();
-  assert s == 3;
-  assert g == 1;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check s == 3;
+  check g == 1;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -706,9 +706,9 @@ procedure callsWrapsSetG() opaque
 {
   g := 7;
   var s: int := wrapsSetG(5);
-  assert g == 5;
-  assert g == 7
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 5;
+  check g == 7
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -745,21 +745,21 @@ procedure callsPolySetG() opaque
   var a: int;
   var b: int;
   assign a, b := polySetG(3, 5);
-  assert a == 3;
-  assert b == 3;
-  assert g == 5;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 3;
+  check b == 3;
+  check g == 5;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsWrapsPolySetG() opaque
 {
   g := 0;
   var s: int := wrapsPolySetG(4, 6);
-  assert s == 8;
-  assert g == 6;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check s == 8;
+  check g == 6;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -809,38 +809,38 @@ procedure callsPlusOne() opaque
 {
   g := 0;
   var r: int := plusOne(4);
-  assert r == 5;
-  assert g == 4;
-  assert r == 4
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 5;
+  check g == 4;
+  check r == 4
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsPlusOneWrongWrite() opaque
 {
   g := 0;
   var r: int := plusOne(4);
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsWrapped() opaque
 {
   g := 0;
   var r: int := wrapped(6);
-  assert r == 6;
-  assert g == 6;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 6;
+  check g == 6;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsDiscardsPlusOne() opaque
 {
   g := 0;
   var r: int := discardsPlusOne(3);
-  assert r == 1;
-  assert g == 3;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 1;
+  check g == 3;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -878,19 +878,19 @@ procedure readAfter() returns (r: int)
 procedure callsReadBefore() opaque
 {
   var r: int := readBefore();
-  assert r == 5;
-  assert g == 5;
-  assert r == 10
-//^^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 5;
+  check g == 5;
+  check r == 10
+//^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsReadAfter() opaque
 {
   var r: int := readAfter();
-  assert r == 10;
-  assert g == 5;
-  assert r == 5
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 10;
+  check g == 5;
+  check r == 5
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -917,18 +917,18 @@ procedure callsBumpPlusOne(c: Cell) opaque modifies c
 {
   c#v := 1;
   var r: int := bumpPlusOne(c);
-  assert r == 3;
-  assert c#v == 2;
-  assert r == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 3;
+  check c#v == 2;
+  check r == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsBumpPlusOneWrongWrite(c: Cell) opaque modifies c
 {
   c#v := 1;
   var r: int := bumpPlusOne(c);
-  assert c#v == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check c#v == 1
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -966,26 +966,26 @@ procedure callsInBranch() opaque
 {
   g := 1;
   var t: int := inBranch(true, 7);
-  assert t == 8;
-  assert g == 7;
+  check t == 8;
+  check g == 7;
   var f: int := inBranch(false, 9);
-  assert f == 1;
-  assert g == 7;
-  assert g == 9
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check f == 1;
+  check g == 7;
+  check g == 9
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsShortCircuit() opaque
 {
   g := 1;
   var f: bool := shortCircuit(false, 9);
-  assert !f;
-  assert g == 1;
+  check !f;
+  check g == 1;
   var t: bool := shortCircuit(true, 9);
-  assert t;
-  assert g == 9;
-  assert g == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check t;
+  check g == 9;
+  check g == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1016,17 +1016,17 @@ procedure writesHeapReturnsValue(c: Cell) returns (x: int)
 procedure callsWritesHeapReturnsValue(c: Cell) opaque modifies c
 {
   var x: int := writesHeapReturnsValue(c);
-  assert x == 2;
-  assert c#v == 9;
-  assert x == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 2;
+  check c#v == 9;
+  check x == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsWritesHeapReturnsValueWrongWrite(c: Cell) opaque modifies c
 {
   var x: int := writesHeapReturnsValue(c);
-  assert c#v == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check c#v == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1044,9 +1044,9 @@ procedure writesHeapVoid(c: Cell)
 procedure callsWritesHeapVoid(c: Cell) opaque modifies c
 {
   writesHeapVoid(c);
-  assert c#v == 9;
-  assert c#v == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check c#v == 9;
+  check c#v == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1070,9 +1070,9 @@ procedure incrTail(x: int) returns (x: int)
 
 procedure callsIncrTail() opaque
 {
-  assert incrTail(3) == 4;
-  assert incrTail(3) == 40
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check incrTail(3) == 4;
+  check incrTail(3) == 40
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1092,9 +1092,9 @@ procedure readsThenClobbersLocal(c: Cell) returns (r: int)
 procedure callsReadsThenClobbersLocal(c: Cell) opaque modifies c
 {
   c#v := 5;
-  assert readsThenClobbersLocal(c) == 5;
-  assert readsThenClobbersLocal(c) == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check readsThenClobbersLocal(c) == 5;
+  check readsThenClobbersLocal(c) == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1110,8 +1110,8 @@ procedure tailWithoutReturn(x: int): int
 
 procedure callsTailWithoutReturn() opaque
 {
-  assert tailWithoutReturn(1) == 2
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check tailWithoutReturn(1) == 2
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1143,17 +1143,17 @@ procedure wrapsHeapWriter(c: Cell) returns (r: int)
 procedure callsWrapsHeapWriter(c: Cell) opaque modifies c
 {
   var r: int := wrapsHeapWriter(c);
-  assert r == 2;
-  assert c#v == 9;
-  assert c#v == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 2;
+  check c#v == 9;
+  check c#v == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure callsWrapsHeapWriterWrongOutput(c: Cell) opaque modifies c
 {
   var r: int := wrapsHeapWriter(c);
-  assert r == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1236,9 +1236,9 @@ procedure echoes(n: int) returns (r: int)
 
 procedure callsEchoes() opaque {
   var v: int := echoes(7);
-  assert v == 7;
-  assert v == 8
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check v == 7;
+  check v == 8
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // And the body has to prove it: this one returns `n + 1`.
@@ -1269,7 +1269,7 @@ program Laurel;
 procedure voidTwinned(x: int)
   requires x > 0
 {
-  assert 1 == 1
+  check 1 == 1
 };
 
 procedure callsVoidTwinnedSatisfied() opaque {

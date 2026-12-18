@@ -255,6 +255,7 @@ theorem command_unionLike : ∀ c : Command, UnionLike fun acc => command acc c
   | .cmd (.set x e _) => .congr (fun _ => rfl)
       ((exprOrNondet_unionLike e).comp (add_unionLike x.name))
   | .cmd (.assert l b _) => .congr (fun _ => rfl) ((expr_unionLike b).comp (add_unionLike l))
+  | .cmd (.check l b _) => .congr (fun _ => rfl) ((expr_unionLike b).comp (add_unionLike l))
   | .cmd (.assume l b _) => .congr (fun _ => rfl) ((expr_unionLike b).comp (add_unionLike l))
   | .cmd (.cover l b _) => .congr (fun _ => rfl) ((expr_unionLike b).comp (add_unionLike l))
   | .call p tyArgs args _ => .congr (fun _ => rfl)
@@ -436,7 +437,7 @@ theorem command_le : ∀ c : Command, Le (command · (Command.mapExpr fe c)) (co
   | .cmd (.set _ (.det e) _) => Le.comp (expr_unionLike _) (expr_unionLike _) (Le.refl _)
       (expr_le hfe e)
   | .cmd (.set _ .nondet _) => Le.refl _
-  | .cmd (.assert _ b _) | .cmd (.assume _ b _) | .cmd (.cover _ b _) =>
+  | .cmd (.assert _ b _) | .cmd (.check _ b _) | .cmd (.assume _ b _) | .cmd (.cover _ b _) =>
     Le.comp (expr_unionLike _) (expr_unionLike _) (Le.refl _) (expr_le hfe b)
   | .call _ _ args _ =>
     have hA : ∀ a : CallArg Expression, UnionLike fun acc => match a with

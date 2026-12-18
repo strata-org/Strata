@@ -39,7 +39,7 @@ spec {
 }
 {
   assume [x_pos]: int.gt(x, 0);
-  assert [x_pos_again]: int.gt(x, 0);
+  check [x_pos_again]: int.gt(x, 0);
   r := x;
 };
 #end
@@ -115,13 +115,13 @@ private def testSrc : Core.Statements := bodyOf crPgmAST "Test"
 /-- The translated body of `Test`. -/
 private abbrev testBody : Core.Statements :=
   [Core.Statement.assume "x_pos" (gt0 xId) (mdAt testSrc 0),
-   Core.Statement.assert "x_pos_again" (gt0 xId) (mdAt testSrc 1),
+   Core.Statement.check "x_pos_again" (gt0 xId) (mdAt testSrc 1),
    Core.Statement.set rId (v xId) (mdAt testSrc 2)]
 
 /-- The body the walk writes for `Test`: the assertion's goal is `true`. -/
 private abbrev testOut : Core.Statements :=
   [Core.Statement.assume "x_pos" (gt0 xId) (mdAt testSrc 0),
-   Core.Statement.assert "x_pos_again" (.true Core.valueLoc) (mdAt testSrc 1),
+   Core.Statement.check "x_pos_again" (.true Core.valueLoc) (mdAt testSrc 1),
    Core.Statement.set rId (v xId) (mdAt testSrc 2)]
 
 /-- The engine's environment for the program, from `Core.Factory`. -/
@@ -278,7 +278,7 @@ private theorem testOut_triple : Core.Logic.Hoare.Triple π testParams Entry tes
       (fun ρ₀ ⟨hp, _, p, _, hx, _⟩ hev => ⟨hp, p, hx, ?_⟩)
     rw [gt0_eval hp hx] at hev
     exact of_decide_eq_true (Lambda.SemValue.ofBool_injective (Option.some.inj hev))
-  · exact Core.Logic.Hoare.assert_eval π testParams _ _ _ _ (fun _ h => h.1)
+  · exact Core.Logic.Hoare.check_eval π testParams _ _ _ _ (fun _ h => h.1)
       (fun ρ₀ _ => Core.eval_boolConst _ _ true)
   · refine Core.Logic.Hoare.set π testParams _ _ _ _ _
       (fun ρ₀ σ' w ⟨hp, p, hx, hpos⟩ hev hup => ?_)
@@ -586,7 +586,7 @@ private abbrev notE (e : Core.Expression.Expr) : Core.Expression.Expr :=
 /-- A body `assume e₁; assert e₂; r := 1`. -/
 private abbrev guardedBody (l₁ : String) (e₁ : Core.Expression.Expr) (l₂ : String)
     (e₂ : Core.Expression.Expr) (md₀ md₁ md₂ : MetaData Core.Expression) : Core.Statements :=
-  [Core.Statement.assume l₁ e₁ md₀, Core.Statement.assert l₂ e₂ md₁,
+  [Core.Statement.assume l₁ e₁ md₀, Core.Statement.check l₂ e₂ md₁,
    Core.Statement.set rId (.intConst Core.valueLoc 1) md₂]
 
 section Guarded
@@ -608,10 +608,10 @@ private theorem guarded_triple :
   refine Core.Logic.Hoare.seq πt testParams (ss₁ := [Core.Statement.assume l₁ e₁ md₀])
     (Mid := fun ρ => ρ.factory.factory = F) ?_
     (Core.Logic.Hoare.seq πt testParams
-      (ss₁ := [Core.Statement.assert l₂ (.true Core.valueLoc) md₁])
+      (ss₁ := [Core.Statement.check l₂ (.true Core.valueLoc) md₁])
       (Mid := fun ρ => ρ.factory.factory = F) ?_ ?_ (by covered)) (by covered)
   · exact Core.Logic.Hoare.assume πt testParams _ _ _ _ _ fun _ h _ => h.1
-  · exact Core.Logic.Hoare.assert_eval πt testParams _ _ _ _ (fun _ h => h)
+  · exact Core.Logic.Hoare.check_eval πt testParams _ _ _ _ (fun _ h => h)
       (fun ρ₀ _ => Core.eval_boolConst _ _ true)
   · refine Core.Logic.Hoare.set πt testParams _ _ _ _ _ (fun ρ₀ σ' w hp hev hup => ?_)
     rw [Core.eval_intConst] at hev
@@ -690,7 +690,7 @@ spec {
 }
 {
   assume [not_red]: !Color..isRed(c);
-  assert [is_green]: Color..isGreen(c);
+  check [is_green]: Color..isGreen(c);
   r := 1;
 };
 #end
@@ -815,7 +815,7 @@ spec {
 }
 {
   assume [not_nil]: !IntList..isNil(xs);
-  assert [is_cons]: IntList..isCons(xs);
+  check [is_cons]: IntList..isCons(xs);
   r := 1;
 };
 #end

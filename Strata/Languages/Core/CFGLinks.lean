@@ -122,8 +122,8 @@ def unchangedOrDirectCexLink [LiftWorkBudget] (name : String) (input output : Pr
     the phase gives (`precondElimExt`) and its id is not a check of the phase's input
     (`isInput`). -/
 def insertedCmd (isInput : AssertId Expression → Bool) : Command → Bool
-  | .cmd (.assert l _ md) => precondElimExt l && !isInput { label := l, md }
-  | _ => false
+  | .cmd (.assert l _ md) | .cmd (.check l _ md) => precondElimExt l && !isInput { label := l, md }
+  | .cmd (.cover ..) | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => false
 
 /-- **The point check of an inserted assertion.** For the assertion `a` that precondition
     elimination inserted in `cfg` (`isInput`: is an id a check of the phase's input), the check
@@ -140,7 +140,7 @@ where
     | [] => none
     | c :: rest =>
       match c with
-      | .cmd (.assert l e md) =>
+      | .cmd (.assert l e md) | .cmd (.check l e md) =>
         if l == a.label && decide (md = a.md) && !isInput a then
           match rest.find? (!insertedCmd isInput ·) with
           | some c' => some (.point (CFGSourceReplay.cmdMd c') false e)
@@ -148,13 +148,14 @@ where
             | .condGoto _ _ _ tmd => some (.point tmd true e)
             | .finish _ | .nondetGoto .. => none
         else go tr rest
-      | _ => go tr rest
+      | .cmd (.cover ..) | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. =>
+        go tr rest
 
-/-- The ids of the assertions of a CFG. -/
+/-- The ids of the assertions and check-only assertions of a CFG. -/
 def assertIds (g : DetCFG) : List (AssertId Expression) :=
   (CFGSourceReplay.cmdsOf g).filterMap fun c => match c with
-    | .cmd (.assert l _ md) => some { label := l, md }
-    | _ => none
+    | .cmd (.assert l _ md) | .cmd (.check l _ md) => some { label := l, md }
+    | .cmd (.cover ..) | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => none
 
 /-- **The CFG target rewrite of precondition elimination**, for the phase run from `input` to
     `output`. An assertion (not a cover) the phase inserted in the CFG body of the obligation's
@@ -215,7 +216,8 @@ def loopCheckIn (cfg out : DetCFG) (a : AssertId Expression) :
   out.blocks.findSome? fun (l, b) =>
     if labels.contains l then none else
     let e? := b.cmds.findSome? fun c => match c with
-      | .cmd (.assert l' e md) => if l' == a.label && decide (md = a.md) then some e else none
+      | .cmd (.assert l' e md) | .cmd (.check l' e md) =>
+        if l' == a.label && decide (md = a.md) then some e else none
       | .cmd _ | .call .. => none
     e?.bind fun e => match b.transfer with
       | .condGoto _ h h' _ => if h == h' then some (.loopEntry h e) else none

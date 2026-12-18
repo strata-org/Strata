@@ -6,6 +6,6 @@ spec {
 }
 {
   y := int.add(x, 1);
-  assert [holds]: (int.gt(y, 0));
-  assert [fails]: (int.gt(y, 1));
+  check [holds]: (int.gt(y, 0));
+  check [fails]: (int.gt(y, 1));
 };

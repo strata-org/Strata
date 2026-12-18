@@ -569,7 +569,7 @@ private theorem walkSF_eq (fac : Lambda.Factory CoreLParams) (cx : ICtx Expressi
     exact h.push _ _
   | st, stF, .cmd (.cmd (.init x ty .nondet md)), h => ⟨rfl, h.push x none⟩
   | st, stF, .cmd (.cmd (.assume l e md)), h | st, stF, .cmd (.cmd (.assert l e md)), h
-  | st, stF, .cmd (.cmd (.cover l e md)), h => by
+  | st, stF, .cmd (.cmd (.check l e md)), h | st, stF, .cmd (.cmd (.cover l e md)), h => by
     simp only [walkSF, DefInline.walkS, rwE, loopNormF_eq fac h.1, true_and]
     exact h
   | st, stF, .cmd (.cmd (.set _ _ _)), h | st, stF, .cmd (.call _ _ _ _), h

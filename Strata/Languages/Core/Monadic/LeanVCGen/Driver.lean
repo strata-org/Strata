@@ -19,9 +19,9 @@ import Strata.Transform.CFGLoopElim
 
 `verifyWithEnv env p opts mode` verifies the type-checked Core program `p` inside Lean. It
 certifies `p` with the loop invariants its CFG bodies carry as block annotations,
-`@[loopInvariant = (e)]`, made `assert` commands at the heads of their headers' blocks
-(`withCfgInvariantAsserts`), the cut points' invariants; the runs of that program are those of `p`
-with the events of those `assert`s added, and the program is the `p` of the rest of this
+`@[loopInvariant = (e)]`, made check-only assertions (`check`) at the heads of their headers'
+blocks (`withCfgInvariantAsserts`), the cut points' invariants; the runs of that program are those
+of `p` with the events of those checks added, and the program is the `p` of the rest of this
 description. For every assertion `a` of a procedure being verified and every entry procedure `q` in `E a` (the
 procedures being verified whose call closure, the procedures whose bodies their runs reach,
 contains the procedure that declares `a`; a call of an opaque callee runs its contract, not its
@@ -175,14 +175,14 @@ structure AssertSite where
 /-- A call of an item list: the callee's name, the call's type arguments and its metadata. -/
 abbrev CallItem := String × Option (List Core.Expression.Ty) × MetaData Core.Expression
 
-/-- The `assert` commands among `cs`, with the calls: `.inl (label, condition, metadata)` and
-`.inr (callee, type arguments, call metadata)`. -/
+/-- The `assert` and `check` commands among `cs`, with the calls: `.inl (label, condition,
+metadata)` and `.inr (callee, type arguments, call metadata)`. -/
 def cmdItems (cs : List Core.Command) :
     List ((String × Core.Expression.Expr × MetaData Core.Expression) ⊕ CallItem) :=
   cs.filterMap fun
-    | .cmd (.assert l e md) => some (.inl (l, e, md))
+    | .cmd (.assert l e md) | .cmd (.check l e md) => some (.inl (l, e, md))
     | .call n tyArgs _ md => some (.inr (n, tyArgs, md))
-    | _ => none
+    | .cmd (.assume ..) | .cmd (.cover ..) | .cmd (.init ..) | .cmd (.set ..) => none
 
 /-- The `assert` commands and calls of a statement list, in program order (`stmtCmds`). -/
 def stmtItems (ss : List Core.Statement) :
@@ -333,7 +333,7 @@ def stepContracted (p : Core.Program) (q : String) : List String :=
 
 /-- Whether every loop of a procedure body has an invariant, the annotation the Lean modes cut it
 at: every structured loop, at any depth, has an `invariant` clause, and the block of every cut
-point of a CFG body starts with an `assert` (`headAsserts`). -/
+point of a CFG body starts with an `assert` or a `check` (`headAsserts`). -/
 def loopsHaveInvariants : Imperative.Body Core.Expression Core.Command → Bool
   | .structured ss _ => Imperative.Block.allSubstmts (fun
       | .loop _ _ invs _ _ => !invs.isEmpty
@@ -555,7 +555,7 @@ def unlistedCheckGoals (p : Core.Program) (procs : List String) (goals : List Go
 
 /-- The goals reported when verifying the procedures `procs?` of `p` (all when `none`), in order:
 the assertions (`programAsserts`) of `withCfgInvariantAsserts p`, each followed by the maintenance
-goals of the annotated CFG loop invariant it is the `assert` of (`cfgMaintainGoals`), then the
+goals of the annotated CFG loop invariant it is the check of (`cfgMaintainGoals`), then the
 goals of `obligationGoals`, without a goal that has the
 owner, id and reported label of an earlier one, and without the goals of procedures not being
 verified. Two goals with the same owner and id and different reported labels are both reported;
@@ -583,7 +583,7 @@ def verifyWithEnvRecords (env : Environment) (p : Core.Program) (opts : LeanOpti
     (mode : LeanMode) (quote : Core.Program → Expr := toExpr) :
     IO (Core.VCResults × Array CertRecord) := do
   let goals := reportedGoals p opts.proceduresToVerify
-  -- The certificates are about the program with the CFG loop invariants as `assert`s.
+  -- The certificates are about the program with the CFG loop invariants as checks.
   let p := withCfgInvariantAsserts p
   let verified := verifiedProcs p opts.proceduresToVerify
   let closures := verified.map fun q => (q, callClosure p q)

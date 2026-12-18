@@ -8,9 +8,9 @@ spec { ensures [acceptedMask]: observer(Locs.unallocated(h)); }
 {};
 
 procedure getter(inout h : Heap) {
-  assert [acceptedResult]: observer(getMask(h));
+  check [acceptedResult]: observer(getMask(h));
 };
 
 procedure directArgument(inout h : Heap) {
-  assert [acceptedArgument]: observer(Locs.unallocated(h));
+  check [acceptedArgument]: observer(Locs.unallocated(h));
 };

@@ -55,15 +55,15 @@ program Core;
 
 procedure P(x : real, y : real)
 {
-  assert [div_zero_functional]: real.div(x, 0.0) == real.div(x, 0.0);
-  assert [div_zero_unconstrained]: real.div(x, 0.0) == 0.0;
-  assert [div_zero_unconstrained_one]: real.div(x, 0.0) == 1.0;
-  assert [div_nonzero]: real.div(1.0, 4.0) == 0.25;
-  assert [div_mul_cancel]: !(y == 0.0) ==> real.mul(real.div(x, y), y) == x;
-  assert [neg_sub]: real.neg(real.sub(x, y)) == real.sub(y, x);
-  assert [lt_irrefl]: !real.lt(x, x);
-  assert [le_total]: real.le(x, y) || real.ge(x, y);
-  assert [gt_lt]: real.gt(x, y) == real.lt(y, x);
+  check [div_zero_functional]: real.div(x, 0.0) == real.div(x, 0.0);
+  check [div_zero_unconstrained]: real.div(x, 0.0) == 0.0;
+  check [div_zero_unconstrained_one]: real.div(x, 0.0) == 1.0;
+  check [div_nonzero]: real.div(1.0, 4.0) == 0.25;
+  check [div_mul_cancel]: !(y == 0.0) ==> real.mul(real.div(x, y), y) == x;
+  check [neg_sub]: real.neg(real.sub(x, y)) == real.sub(y, x);
+  check [lt_irrefl]: !real.lt(x, x);
+  check [le_total]: real.le(x, y) || real.ge(x, y);
+  check [gt_lt]: real.gt(x, y) == real.lt(y, x);
 };
 #end
 

@@ -74,8 +74,9 @@ def seedPlan (avoid : List String) (proc : Procedure) : Option SeedPlan :=
 
 /-- Does the command check the obligation `a` (`ObligationIds.sameId`)? -/
 def checksTarget (a : AssertId Expression) : Cmd Expression → Bool
-  | .assert l _ md | .cover l _ md => ObligationIds.sameId a { label := l, md := md }
-  | _ => false
+  | .assert l _ md | .check l _ md | .cover l _ md =>
+    ObligationIds.sameId a { label := l, md := md }
+  | .assume .. | .init .. | .set .. => false
 
 /-- The label of the first block of `p` with a command that checks `a` (`checksTarget`). -/
 def targetBlock? (p : PassiveVCGen.PCFG Expression) (a : AssertId Expression) : Option String :=
@@ -113,7 +114,7 @@ def assumesPossibleW (fuel : Nat) (F : @Lambda.Factory CoreLParams) (σ : RStore
       match ← evalBoundedW fuel F σ e with
       | some v => pure (InterpLang.boolLit? (P := Expression) v != some false)
       | none => pure true
-    | _ => pure true
+    | .assert .. | .check .. | .cover .. | .init .. | .set .. => pure true
 
 /-- The path through the passive CFG `q` from its entry to the block `target`, as the model
     (the store `σ` under the factory `F`) takes it: a path that can reach `target` (`reach`)
@@ -265,8 +266,9 @@ def passiveSeedW (fuel : Nat) (plan : SeedPlan) (F : @Lambda.Factory CoreLParams
   -- phase's `origin` erases them.
   let check : Cmd Expression → Bool := fun c => match c with
     | .assert l e md => checksTarget a (.assert l e (inputMd md))
+    | .check l e md => checksTarget a (.check l e (inputMd md))
     | .cover l e md => checksTarget a (.cover l e (inputMd md))
-    | _ => false
+    | .assume .. | .init .. | .set .. => false
   let some path ← pathToW fuel F σ q (reachesTarget q target) target check | return none
   -- Each parameter's first write on the path is its declaration at the entry.
   let (entry, oracle, _) := (seedSteps plan proc path).foldl

@@ -134,7 +134,7 @@ cfg entry {
     goto loop;
   }
   loop: {
-    assert [inv]: int.le(y, n);
+    check [inv]: int.le(y, n);
     branch (int.lt(y, n)) goto body else goto done;
   }
   body: {
@@ -168,7 +168,7 @@ spec {
 procedure caller(out z : int)
 {
   call incr(1, out z);
-  assert [zpos]: int.gt(z, 0);
+  check [zpos]: int.gt(z, 0);
 };
 #end
 
@@ -211,7 +211,7 @@ spec {
 }
 {
   call Max(a, 0, out r);
-  assert [use_nn]: int.ge(r, 0);
+  check [use_nn]: int.ge(r, 0);
 };
 #end
 
@@ -355,7 +355,7 @@ spec {
     r := 0;
   } else {
     call Pong(int.sub(n, 1), out r);
-    assert [ping_rz]: r == 0;
+    check [ping_rz]: r == 0;
   }
 }
 
@@ -473,12 +473,12 @@ cfg entry {
     goto loop;
   }
   loop: {
-    assert [pcl_inv]: int.ge(r, 0);
+    check [pcl_inv]: int.ge(r, 0);
     branch (int.lt(r, n)) goto body else goto done;
   }
   body: {
     call Ping(r, out r);
-    assert [pcl_zero]: r == 0;
+    check [pcl_zero]: r == 0;
     r := int.add(r, 1);
     goto loop;
   }
@@ -519,7 +519,7 @@ spec {
     invariant int.ge(s, 0)
   {
     call CountCalls(s, out s);
-    assert [ll_s]: int.ge(s, 0);
+    check [ll_s]: int.ge(s, 0);
     s := int.add(s, 1);
   }
 };
@@ -553,7 +553,7 @@ cfg entry {
     goto loop;
   }
   loop: {
-    assert [inv]: int.ge(y, 0);
+    check [inv]: int.ge(y, 0);
     branch (int.lt(y, n)) goto body else goto done;
   }
   body: {
@@ -775,7 +775,7 @@ spec {
   {
     i := int.add(i, 1);
   }
-  assert [after]: int.ge(i, 0);
+  check [after]: int.ge(i, 0);
 };
 #end
 
@@ -814,14 +814,14 @@ spec {
   var r : Tree;
   t := Leaf(42);
   v := Tree..val(t);
-  assert [valIs42]: v == 42;
+  check [valIs42]: v == 42;
   t := Node(Leaf(10), Leaf(20));
   l := Tree..left(t);
-  assert [leftIsLeaf]: Tree..isLeaf(l);
-  assert [leftVal]: Tree..val(l) == 10;
+  check [leftIsLeaf]: Tree..isLeaf(l);
+  check [leftVal]: Tree..val(l) == 10;
   r := Tree..right(t);
-  assert [rightIsLeaf]: Tree..isLeaf(r);
-  assert [rightVal]: Tree..val(r) == 20;
+  check [rightIsLeaf]: Tree..isLeaf(r);
+  check [rightVal]: Tree..val(r) == 20;
 };
 #end
 

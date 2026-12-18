@@ -1028,13 +1028,14 @@ structure AssertedExprs where
 @[expose] def Command.precondExprs : Command → List Expression.Expr
   | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
   | .cmd (.init _ _ .nondet _) | .cmd (.set _ .nondet _) => []
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .cmd (.event _ _ e _) => [e]
   | .call _ _ args _ => CallArg.getInputExprs args
 
-/-- The expression a statement asserts, if it is an `assert`. -/
+/-- The expression a statement asserts, if it is an `assert` or a `check`. -/
 @[expose] def Statement.assertedExprs : Statement → List Expression.Expr
-  | .cmd (.cmd (.assert _ e _)) => [e]
-  | _ => []
+  | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _)) => [e]
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => []
 
 mutual
 /-- Is the precondition of every built-in call in `s`, outside its nested blocks, among
@@ -1079,8 +1080,9 @@ end
     fun (ok, prior) c =>
       (ok && Expression.precondsAmong tyParams prior c.precondExprs,
        match c with
-       | .cmd (.assert _ e _) => prior.add tyParams e
-       | _ => prior)
+       | .cmd (.assert _ e _) | .cmd (.check _ e _) => prior.add tyParams e
+       | .cmd (.assume ..) | .cmd (.cover ..) | .cmd (.init ..) | .cmd (.set ..)
+       | .call .. => prior)
   ok && match b.transfer with
     | .condGoto e _ _ _ => Expression.precondsAmong tyParams prior [e]
     | .finish _ | .nondetGoto .. => true

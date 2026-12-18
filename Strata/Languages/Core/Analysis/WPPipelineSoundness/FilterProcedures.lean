@@ -218,12 +218,12 @@ theorem declsBeforeProcedure_filter {K : Decl → Bool} {n : String} {p : Progra
     · by_cases hk : K d = Bool.true <;>
         rcases d with _ | _ | _ | _ | ⟨q, md⟩ | _ | _ <;> simp_all [IsProcNamed]
 
-/-- The events a run of the declarations kept by a lemma filter raises: those whose assertions
+/-- The events a run of the declarations kept by a lemma filter raises: those whose checks
     carry the name and metadata of a kept lemma. -/
 @[expose] def keptEvent (keepName : String → Imperative.MetaData Expression → Bool) :
     Event Expression → Bool
-  | .assert c => keepName c.label c.metadata
-  | _ => Bool.true
+  | .check c => keepName c.label c.metadata
+  | .assert _ | .assume _ | .cover _ => Bool.true
 
 /-- The configuration of a run over the declarations `K` keeps. -/
 @[expose] def declsCfgFilter (K : Decl → Bool) : DeclsCfg → DeclsCfg
@@ -250,10 +250,10 @@ private theorem declEvents_filter {K : Decl → Bool}
     · simp only [declEvents]
       split <;> simp_all [keptEvent, lemmaEvent, declArg]
 
-/-- An assertion a declaration raises is the assertion of a lemma, under its name and
-    metadata. -/
-private theorem declEvents_assert {ρ : Imperative.Env Expression} {d : Decl} {e : EventArg Expression}
-    (h : .assert e ∈ declEvents ρ d) :
+/-- A check a declaration raises is the check of a lemma, under its name and metadata. -/
+private theorem declEvents_check {ρ : Imperative.Env Expression} {d : Decl}
+    {e : EventArg Expression}
+    (h : .check e ∈ declEvents ρ d) :
     ∃ l md, d = .lemma l md ∧ e.label = l.name ∧ e.metadata = md := by
   cases d <;> simp_all [declEvents, declAssumes, lemmaEvent, declArg]
 
@@ -269,7 +269,7 @@ private theorem declsRun_terminal {k : Nat} {ρ : Imperative.Env Expression} {t 
 
 /-- A run over declarations gives a run over those `K` keeps, which drops procedures and lemmas
     and keeps a lemma by its name and metadata, raising the events of the kept lemmas; every
-    assertion of the run is the assertion of a lemma of the declarations, under its name and
+    check of the run is the check of a lemma of the declarations, under its name and
     metadata. -/
 private theorem declsRun_filter {K : Decl → Bool}
     {keepName : String → Imperative.MetaData Expression → Bool}
@@ -277,7 +277,7 @@ private theorem declsRun_filter {K : Decl → Bool}
     ∀ {k c t c'}, ReflTransTraceN DeclsStep k c t c' →
       (∃ k' c'', ReflTransTraceN DeclsStep k' (declsCfgFilter K c)
         (t.filter (keptEvent keepName)) c'') ∧
-      ∀ e, .assert e ∈ t → ∀ ρ ds, c = .run ρ ds →
+      ∀ e, .check e ∈ t → ∀ ρ ds, c = .run ρ ds →
         ∃ l md, Decl.lemma l md ∈ ds ∧ e.label = l.name ∧ e.metadata = md := by
   intro k
   induction k with
@@ -300,7 +300,7 @@ private theorem declsRun_filter {K : Decl → Bool}
           exact ⟨k', c'', hr⟩
       · cases hc
         rcases List.mem_append.1 he with he | he
-        · obtain ⟨l, md, rfl, h1, h2⟩ := declEvents_assert he
+        · obtain ⟨l, md, rfl, h1, h2⟩ := declEvents_check he
           exact ⟨l, md, List.mem_cons_self, h1, h2⟩
         · obtain ⟨l, md, hl, h1, h2⟩ := hm e he _ _ rfl
           exact ⟨l, md, List.mem_cons_of_mem _ hl, h1, h2⟩
@@ -308,13 +308,13 @@ private theorem declsRun_filter {K : Decl → Bool}
       cases declsRun_terminal hrest
       exact ⟨⟨k' + 1, c'', .inr ⟨_, _, _, .done, hr, rfl⟩⟩, by simp⟩
 
-/-- Dropping from a trace assertions the validity predicate does not select keeps validity:
-    when every event of `t` that `G` drops is an assertion `keep` does not select, the validity
+/-- Dropping from a trace checks the validity predicate does not select keeps validity:
+    when every event of `t` that `G` drops is a check `keep` does not select, the validity
     of the selected assertions of `t.filter G` gives theirs in `t`. -/
 private theorem assertionsValidFromP_of_filter {I : ConditionInterp Expression}
     {keep : EventArg Expression → Prop} {G : Event Expression → Bool} :
     ∀ {acc t : Trace Expression},
-      (∀ e ∈ t, G e = Bool.false → ∃ c, e = .assert c ∧ ¬ keep c) →
+      (∀ e ∈ t, G e = Bool.false → ∃ c, e = .check c ∧ ¬ keep c) →
       Trace.AssertionsValidFromP Expression I keep acc (t.filter G) →
       Trace.AssertionsValidFromP Expression I keep acc t := by
   intro acc t
@@ -328,6 +328,7 @@ private theorem assertionsValidFromP_of_filter {I : ConditionInterp Expression}
       cases e with
       | assume c => exact ih hG' hv
       | assert c => exact ⟨hv.1, ih hG' hv.2⟩
+      | check c => exact ⟨hv.1, ih hG' hv.2⟩
       | cover c => exact ih hG' hv
     · simp only [List.filter_cons, he] at hv
       obtain ⟨c, rfl, hc⟩ := hG _ List.mem_cons_self (by simpa using he)
@@ -353,7 +354,8 @@ theorem entrySpecHolds_decls_filter {K : Decl → Bool}
   cases e with
   | assume c => simp [keptEvent] at hG
   | cover c => simp [keptEvent] at hG
-  | assert c =>
+  | assert c => simp [keptEvent] at hG
+  | check c =>
     refine ⟨c, rfl, fun ⟨h1, h2⟩ => ?_⟩
     obtain ⟨l, md, hl, hn, hmd⟩ := hm c he _ _ rfl
     have hid : (a.label, a.md) ∈ lemmaIds p.decls :=

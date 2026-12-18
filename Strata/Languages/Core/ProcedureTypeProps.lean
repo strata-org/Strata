@@ -452,7 +452,7 @@ private theorem Statement.typeCheckCmd_readVars_known {C : LContext CoreLParams}
     | setDet _ hinfer =>
       obtain ⟨ea, hres, -⟩ := CmdType.inferType_inv C _ _ _ _ _ _ hinfer
       exact SourceExpr.resolve_getFvars_known hres
-    | assert hinfer | assume hinfer | cover hinfer =>
+    | assert hinfer | check hinfer | assume hinfer | cover hinfer =>
       obtain ⟨ea, hres, -⟩ := CmdType.inferType_inv C _ _ _ _ _ _ hinfer
       exact SourceExpr.resolve_getFvars_known hres
     | initNondet | setNondet =>
@@ -508,7 +508,7 @@ private theorem Statement.typeCheckCmd_knownVars {C : LContext CoreLParams} {E E
       obtain ⟨a, b, Sx, -, -, -, rfl⟩ := CmdType.unifyTypes_inv _ _ _ _ hunify
       exact fun x hx => .inl (hres hr x hx)
     | setNondet => exact fun x hx => .inl hx
-    | assert hinfer | assume hinfer | cover hinfer =>
+    | assert hinfer | check hinfer | assume hinfer | cover hinfer =>
       obtain ⟨ea, hr, -⟩ := CmdType.inferType_inv C _ _ _ _ _ _ hinfer
       exact fun x hx => .inl (hres hr x hx)
   | call _ _ _ hlhs hsig hr =>
@@ -540,7 +540,7 @@ private theorem Command.readVars_mapCmdWith {fe : Expression.Expr → Expression
     | set x e md =>
       cases e <;> simp [mapCmdWith, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
         ExprOrNondet.getVars, ExprOrNondet.map, hfe]
-    | assert | assume | cover =>
+    | assert | check | assume | cover =>
       simp [mapCmdWith, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, hfe]
   | call pname tyArgs args md =>
     simp only [mapCmdWith, HasVarsImp.readVars, CmdExt.readVars]

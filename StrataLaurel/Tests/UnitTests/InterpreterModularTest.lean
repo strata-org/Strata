@@ -37,14 +37,14 @@ private def run (modular : Bool) (src : String) : IO Unit := do
   IO.println outcome
 
 private def staticCalls : String := "
-procedure inner(x: int) requires x > 0 opaque ensures false { assert false };
-procedure main() opaque { inner(0); inner(1); assert 1 == 2 };"
+procedure inner(x: int) requires x > 0 opaque ensures false { check false };
+procedure main() opaque { inner(0); inner(1); check 1 == 2 };"
 
 private def instanceCalls : String := "
 composite C {
-  procedure m(self: C, x: int) requires x > 0 opaque ensures false { assert false };
+  procedure m(self: C, x: int) requires x > 0 opaque ensures false { check false };
 }
-procedure main() opaque { var c: C := new C; c#m(0); c#m(1); assert 1 == 2 };"
+procedure main() opaque { var c: C := new C; c#m(0); c#m(1); check 1 == 2 };"
 
 /-- info: failures: #[precondition does not hold, assertion does not hold]
 completed

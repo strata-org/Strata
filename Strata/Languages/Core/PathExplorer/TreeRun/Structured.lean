@@ -462,11 +462,11 @@ private theorem stmtCheckObls_closed (ss : List Statement) :
     ∀ o ∈ stmtCheckObls ss, ClosedObl o := by
   let collect (c : Command) : StateM (Array Obl) Command := do
     match c with
-    | .cmd (.assert label _ md) =>
+    | .cmd (.assert label _ md) | .cmd (.check label _ md) =>
       modify (·.push (unreachedObl .assert s!"<unreachable_check: {label}>" label md))
     | .cmd (.cover label _ md) =>
       modify (·.push (unreachedObl .cover s!"<unreachable_check: {label}>" label md))
-    | _ => pure ()
+    | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => pure ()
     pure c
   have hc : ∀ (k : OblKind) (l : String) (md : MetaData Expression),
       ClosedObl (unreachedObl k s!"<unreachable_check: {l}>" l md) := by
@@ -484,6 +484,14 @@ private theorem stmtCheckObls_closed (ss : List Statement) :
         | assert l e md =>
           intro o ho
           have : (collect (.cmd (.assert l e md)) arr).2 =
+              arr.push (unreachedObl .assert s!"<unreachable_check: {l}>" l md) := rfl
+          rw [this, Array.mem_push] at ho
+          rcases ho with ho | rfl
+          · exact harr o ho
+          · exact hc _ _ _
+        | check l e md =>
+          intro o ho
+          have : (collect (.cmd (.check l e md)) arr).2 =
               arr.push (unreachedObl .assert s!"<unreachable_check: {l}>" l md) := rfl
           rw [this, Array.mem_push] at ho
           rcases ho with ho | rfl
@@ -537,7 +545,8 @@ private theorem stmtOKA_of (pre : String) (F : Lambda.Factory CoreLParams) (s : 
       cmdOKA, guardOKA, exprOKA, Bool.and_eq_true] at h1 h2 h3 ⊢
     exact ⟨⟨⟨h1, h2⟩, h3.1⟩, h3.2⟩
   | .cmd (.cmd (.set x .nondet md)) => rfl
-  | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.assume l e md)) | .cmd (.cmd (.cover l e md)) =>
+  | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.check l e md)) | .cmd (.cmd (.assume l e md))
+  | .cmd (.cmd (.cover l e md)) =>
     simp only [stmtNoSym, cmdNoSym, stmtAnn, cmdAnn, stmtGT, cmdGT, exprGT, stmtOKA, cmdOKA,
       exprOKA, Bool.and_eq_true] at h1 h2 h3 ⊢
     exact ⟨⟨⟨h1, h2⟩, h3.1⟩, h3.2⟩

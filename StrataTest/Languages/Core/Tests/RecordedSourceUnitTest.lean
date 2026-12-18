@@ -32,7 +32,7 @@ private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def setY : Statement :=
   .cmd (.cmd (.set (id "y") (.det (int 1)) md))
 private def assertTgt : Statement :=
-  .cmd (.cmd (.assert "tgt" (.eq default (v "y") (int 1)) md))
+  .cmd (.cmd (.check "tgt" (.eq default (v "y") (int 1)) md))
 
 /-- `P() { y := 1; assert tgt (y == 1); }`. -/
 private def procP : Procedure := {

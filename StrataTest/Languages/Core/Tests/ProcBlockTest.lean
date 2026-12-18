@@ -178,7 +178,7 @@ spec {
 };
 axiom [ax]: forall k : int :: T(k);
 procedure C(n : int) {
-  assert [afterBlock]: T(n);
+  check [afterBlock]: T(n);
 };
 #end
 

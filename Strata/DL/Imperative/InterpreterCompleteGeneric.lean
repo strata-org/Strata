@@ -705,8 +705,9 @@ private theorem obs_stepBaseCmdStore_complete_on (obs : InterpObs P m) (cfgr : o
     obtain ⟨s, h1⟩ := (by first
       | exact hemit F (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _))
       | exact hemit F (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _))
+      | exact hemit F (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _))
       | exact hemit F (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _)))
-    exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, Cmd.rEmittedEvents],
+    exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, stepBaseCmdStore, Cmd.rEmittedEvents],
       traceExt_single (obs.emit_trace _ _ _ _ _ h1)⟩
 
 omit [HasBoolOps P] in
@@ -1351,8 +1352,9 @@ theorem oracleCmdEngE_follows (obs : InterpObs P m) (cfgr : obs.Cfg) {F : P.Fact
       obtain ⟨s, h1⟩ := (by first
         | exact hemit F (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _))
         | exact hemit F (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _))
+        | exact hemit F (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _))
         | exact hemit F (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _)))
-      exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, Cmd.rEmittedEvents],
+      exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, stepBaseCmdStore, Cmd.rEmittedEvents],
         hf.emit _ _ _ _ _ h1 hst, traceExt_single (obs.emit_trace _ _ _ _ _ h1)⟩
   · rcases hk with ⟨ty, md, rfl⟩ | ⟨md, rfl⟩
     · cases he with | eval_init_nondet hx0 hR =>

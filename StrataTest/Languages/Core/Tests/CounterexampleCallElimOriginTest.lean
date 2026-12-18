@@ -275,7 +275,7 @@ spec {
 
 procedure P($__callElimTmp_arg_0 : int, out y : int) {
   call Inc($__callElimTmp_arg_0, out y);
-  assert [a]: ($__callElimTmp_arg_0 != 5);
+  check [a]: ($__callElimTmp_arg_0 != 5);
 };
 #end
 

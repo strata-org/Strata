@@ -106,6 +106,8 @@ def WellScopedObl (σ : RStore Expression) : Statements → Prop
       RStore.isDefined σ (Lambda.LExpr.freeVars e).unzip.fst ∧ WellScopedObl σ rest
   | (.cmd (.cmd (.assert _ e _))) :: rest =>
       RStore.isDefined σ (Lambda.LExpr.freeVars e).unzip.fst ∧ WellScopedObl σ rest
+  | (.cmd (.cmd (.check _ e _))) :: rest =>
+      RStore.isDefined σ (Lambda.LExpr.freeVars e).unzip.fst ∧ WellScopedObl σ rest
   | (.cmd (.cmd (.cover _ e _))) :: rest =>
       RStore.isDefined σ (Lambda.LExpr.freeVars e).unzip.fst ∧ WellScopedObl σ rest
   | (.ite .nondet thenSs elseSs _) :: _ =>

@@ -49,8 +49,9 @@ import all Strata.Languages.Core.Analysis.WPPipelineSoundness.InsertLoopGate
 
 /-! # Inserting loop checks keeps the polymorphic bodies typed by the type checker's rules
 
-The checks the phase inserts are assertions and assumptions of the invariants, of the negated
-guard and of the measure bounds, and the declaration of the measure snapshot at the integer type.
+The checks the phase inserts are check-only assertions and assumptions of the invariants, of the
+negated guard and of the measure bounds, and the declaration of the measure snapshot at the
+integer type.
 Over a context whose function table gives `Int.Lt` and `Bool.Not` the scheme `∀ a. a`
 (`univCtx`), every annotation of these operators is an instance, so a body typed by the type
 checker's rules (`TypeSpec.StatementsWellTyped`) stays typed with its checks inserted
@@ -407,12 +408,12 @@ private theorem wt_append {P : Program} {L : List String} : ∀ {a b : Statement
     have ⟨tsO, h, ho⟩ := wt_append hss hb
     ⟨tsO, .cons _ _ _ _ _ _ _ hs h, ho⟩
 
-/-- Every statement of `l` asserts or assumes a Boolean expression typed in `C` and `ts`. -/
+/-- Every statement of `l` checks or assumes a Boolean expression typed in `C` and `ts`. -/
 private def PassiveWT (C : LContext CoreLParams) (ts : TypeScopes) (l : Statements) : Prop :=
   ∀ s ∈ l, ∃ lbl e md, ExprWellTyped C ts e .bool ∧
-    (s = .cmd (.cmd (.assert lbl e md)) ∨ s = .cmd (.cmd (.assume lbl e md)))
+    (s = .cmd (.cmd (.check lbl e md)) ∨ s = .cmd (.cmd (.assume lbl e md)))
 
-/-- Typed assertions and assumptions are typed, keeping the context and the scopes. -/
+/-- Typed checks and assumptions are typed, keeping the context and the scopes. -/
 private theorem PassiveWT.wt {P : Program} {C : LContext CoreLParams} {ts : TypeScopes}
     {L : List String} : ∀ {l : Statements}, PassiveWT C ts l → StatementsWellTyped P C ts L l ts
   | [], _ => .nil _ _ _ _ (.refl _)
@@ -421,17 +422,17 @@ private theorem PassiveWT.wt {P : Program} {C : LContext CoreLParams} {ts : Type
     obtain ⟨lbl, e, md, he, rfl | rfl⟩ := h s List.mem_cons_self <;>
       exact .cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (by constructor <;> trivial))) ih
 
-/-- When every statement of two lists asserts or assumes a Boolean expression typed in `C` and
+/-- When every statement of two lists checks or assumes a Boolean expression typed in `C` and
     `ts`, so does every statement of their concatenation. -/
 private theorem PassiveWT.append {C : LContext CoreLParams} {ts : TypeScopes} {a b : Statements}
     (ha : PassiveWT C ts a) (hb : PassiveWT C ts b) : PassiveWT C ts (a ++ b) := fun s hs =>
   (List.mem_append.1 hs).elim (ha s) (hb s)
 
-/-- An indexed list of assertions or of assumptions of typed invariants is `PassiveWT`. -/
+/-- An indexed list of checks or of assumptions of typed invariants is `PassiveWT`. -/
 private theorem passiveWT_mapIdx {C : LContext CoreLParams} {ts : TypeScopes}
     (inv : List (String × Expression.Expr)) (hinv : ∀ p ∈ inv, ExprWellTyped C ts p.2 .bool)
     (f : Nat → String × Expression.Expr → Statement)
-    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.assert lbl x.2 md)) ∨
+    (hf : ∀ i x, ∃ lbl md, f i x = .cmd (.cmd (.check lbl x.2 md)) ∨
       f i x = .cmd (.cmd (.assume lbl x.2 md))) :
     PassiveWT C ts (inv.mapIdx f) := fun s hs => by
   obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.1 hs
@@ -481,7 +482,8 @@ private theorem cmdExt_wts {P : Program} {C : LContext CoreLParams} {ts ts' : Ty
     | set_nondet x _ _ _ hx hEqv =>
       exact ⟨ts₂, .cmd _ _ _ (.set_nondet _ _ _ _ _ ((hA.1 x (unres_of_find hN hx)).trans hx)
         (.refl _)), hA.equiv hN hEqv⟩
-    | assert _ _ _ _ hexpr hEqv | assume _ _ _ _ hexpr hEqv | cover _ _ _ _ hexpr hEqv =>
+    | assert _ _ _ _ hexpr hEqv | check _ _ _ _ hexpr hEqv | assume _ _ _ _ hexpr hEqv
+    | cover _ _ _ _ hexpr hEqv =>
       refine ⟨ts₂, .cmd _ _ _ ?_, hA.equiv hN hEqv⟩
       constructor <;> first | rfl | exact ewt_agree hexpr hN hA hC
   | call _ _ _ _ _ σ _ hpf hwf hlhs hargs hlhsTy hinst hkind hEqv =>
@@ -552,7 +554,7 @@ private theorem stmtRel_wellTypedSpec {P : Program} : ∀ {C : LContext CoreLPar
           (.forAll [] .int)
         refine ⟨_, .cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.init_det _ _ _ _ _ _ _
           (hA.2 _ hsn hsE) (fun hmem => ?_) rfl hk.int (ewt_agree (hm me rfl) hN hA hk)
-          (.refl _)))) (.cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _
+          (.refl _)))) (.cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.check _ _ _ _ _
           (ewt_not hk (ewt_lt hk (ExprWellTyped.intFvar hself) (ExprWellTyped.zero _ _)))
             (.refl _))))
           (.nil _ _ _ _ (.refl _))),
@@ -637,7 +639,7 @@ private theorem passive_facts {R : Expression.Expr → Prop} : ∀ {l : Statemen
   | [], _ => ⟨fun _ => trivial, nofun, nofun⟩
   | s :: l, h => by
     obtain ⟨ih₁, ih₂, ih₃⟩ := passive_facts (l := l) fun s hs => h s (List.mem_cons_of_mem _ hs)
-    obtain ⟨lbl, e, md, he, rfl | rfl⟩ := h s List.mem_cons_self
+    obtain ⟨lbl, e, md, he, rfl | rfl | rfl⟩ := h s List.mem_cons_self
     all_goals
       refine ⟨fun p => ⟨trivial, ih₁ p⟩, fun e' he' => ?_, fun c hc x e' md' => ?_⟩
       · simp only [readsOfB, stmtsCollect, stmtCollect, stmtOwnCollect, cmdCollect,
@@ -796,7 +798,7 @@ private theorem stmtRel_facts {E : List Expression.Ident} : ∀ {s : Statement} 
           | none => simp [measurePre, stmtsCollect] at he
           | some me =>
             simp only [measurePre, stmtsCollect, stmtCollect, stmtOwnCollect,
-              cmdCollect, HasInit.init, HasPassiveCmds.assert, Statement.cmdExprs,
+              cmdCollect, HasInit.init, HasPassiveCmds.check, Statement.cmdExprs,
               Cmd.readExprs, Statement.cmdTyArgs, CmdExt.initTypes, Cmd.initTypes,
               List.flatMap_cons, List.flatMap_nil, List.nil_append, List.append_nil,
               ExprOrNondet.toList,
@@ -835,7 +837,7 @@ private theorem stmtRel_facts {E : List Expression.Ident} : ∀ {s : Statement} 
         | exact absurd hc (hns ‹_›)
         | exact b₄ _ hc x e md' rfl
         | cases m <;> simp [measurePre, stmtsCmds, stmtCmds, HasInit.init,
-            HasPassiveCmds.assert] at hc
+            HasPassiveCmds.check] at hc
 
 /-- **The checked form of a list adds only integer declarations, keeps every declaration, reads only
     what the list reads and what it declares, and adds no assignment** (`BlockRelFacts`). -/

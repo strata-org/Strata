@@ -70,7 +70,8 @@ theorem walkS_frame (norm : SubstNorm P) (cx : ICtx P) :
   | st, .cmd (.cmd (.init x ty (.det e) md)) => GFrame.push _ _ _
   | st, .cmd (.cmd (.init x ty .nondet md)) => GFrame.push _ _ _
   | st, .cmd (.cmd (.set _ _ _)) | st, .cmd (.cmd (.assume _ _ _))
-  | st, .cmd (.cmd (.assert _ _ _)) | st, .cmd (.cmd (.cover _ _ _)) | st, .cmd (.call _ _ _ _)
+  | st, .cmd (.cmd (.assert _ _ _)) | st, .cmd (.cmd (.check _ _ _))
+  | st, .cmd (.cmd (.cover _ _ _)) | st, .cmd (.call _ _ _ _)
   | st, .loop _ _ _ _ _ | st, .exit _ _ => GFrame.refl st
   | st, .ite c tss ess md => by
     obtain ⟨t1, k1, s1⟩ := (walk_frame norm cx st tss).undo
@@ -186,12 +187,13 @@ theorem walk_gate [LawfulBEq P.Ident] [LawfulHasFvars P] (hS : DefInlineSynLaws 
       Block.fvarTypesWellAnnotated Γ (walk norm cx st ss).1 := by
   induction ss using Block.passiveForm.induct
   case' case2 x ty e md rest ih => rcases e with e | _
-  case' case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih => skip
+  case' case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+    | case7 l e md rest ih => skip
   all_goals intro st dv Γ hd hf hs
   case case1 => exact ⟨rfl, trivial⟩
-  case case7 => simp_all [Block.passiveForm]
+  case case8 => simp_all [Block.passiveForm]
   case' case6 t e md rest iht ihe ihr => skip
-  case' case2.det | case2.nondet | case3 | case4 | case5 | case6 =>
+  case' case2.det | case2.nondet | case3 | case4 | case5 | case6 | case7 =>
     simp only [Block.passiveForm, Bool.and_eq_true] at hp
     simp only [walk, walkS, Block.defUseWellFormed, Stmt.defUseWellFormed,
       Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated, HasVarsImp.readVars,
@@ -215,7 +217,7 @@ theorem walk_gate [LawfulBEq P.Ident] [LawfulHasFvars P] (hS : DefInlineSynLaws 
       (scopeOK_push hs (Bool.eq_false_iff.2 hd.1.2) (val := none) (fun _ h => by cases h)
         fun z hz => by simp [hz])
     exact ⟨⟨hd.1, h1⟩, hf.1, h2⟩
-  case case3 | case4 | case5 =>
+  case case3 | case4 | case5 | case7 =>
     obtain ⟨⟨hfv, hops⟩, hrest⟩ := hd
     obtain ⟨h1, h2⟩ := ih hp st _ _ hrest hf.2 (hs.mono (fun z hz => by simp [hz]) fun _ _ => rfl)
     have he' := rwE_ok hS hs e ⟨hfv, hf.1, hops⟩

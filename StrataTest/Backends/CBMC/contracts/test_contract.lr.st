@@ -10,5 +10,5 @@ procedure main()
   opaque
 {
   var a: int := 42;
-  assert a > 0;
+  check a > 0;
 };

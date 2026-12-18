@@ -1190,9 +1190,9 @@ private theorem obs_stepCmd_base_err (obs : InterpObs P m)
     (h : obs.run (stepCmd π .contract d k env (.cmd base)) cfgr st = (.error r, st')) :
     ∃ revs : List (IEvent P), InterruptedSound π (.stmt (.cmd (CmdExt.cmd base)) (env.abs F)) (revs.map (REvent.abs F))
         ∧ obs.trace st' = revs.reverse ++ obs.trace st := by
-  rcases base with ⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _
+  rcases base with ⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _ | _
   rotate_left 4
-  iterate 3
+  iterate 4
     simp only [stepCmd_cmd, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_eq_forM,
       List.forM_cons, List.forM_nil, obs.run_bind, obs.run_pure] at h
     generalize hE : obs.run (InterpEffects.emit (P := P) _) cfgr st = q at h
@@ -1996,11 +1996,12 @@ Under `TargetNotInProcs π target`, no event a callee contributes reaches the ta
 target-reaching event of an `InterruptedSound` certificate lies in its flat outer prefix. -/
 
 /-- A command that does not *reach* `target` in the sense of `targetReached`:
-    it is not an `assert`/`cover` whose label and metadata both equal `target`'s. -/
+    it is not an `assert`/`check`/`cover` whose label and metadata both equal `target`'s. -/
 @[expose] def cmdAvoidsTarget (target : AssertId P) : CmdExt P → Bool
   | .cmd (.assert l _ md) => !(target.label == l && decide (target.md = md))
+  | .cmd (.check l _ md) => !(target.label == l && decide (target.md = md))
   | .cmd (.cover l _ md) => !(target.label == l && decide (target.md = md))
-  | _ => true
+  | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => true
 
 /-- No spec clause of `checks` has both `target`'s label and `target`'s metadata. -/
 @[expose] def ChecksAvoidTarget (target : AssertId P)
@@ -2009,9 +2010,9 @@ target-reaching event of an `InterruptedSound` certificate lies in its flat oute
 
 /-- **The target id occurs in no procedure of `π`**: for every `p` a call can run (`π`'s procedure
     instantiated at the call's type arguments), no pre- or postcondition clause of `p` has
-    `target`'s label and metadata, and no `assert`/`cover` command of `p`'s body does: anywhere in a
-    structured body (nested `block`/`ite`/`loop` bodies included, via `Block.allCmds`), and in any
-    block of a CFG body. -/
+    `target`'s label and metadata, and no `assert`/`check`/`cover` command of `p`'s body does:
+    anywhere in a structured body (nested `block`/`ite`/`loop` bodies included, via
+    `Block.allCmds`), and in any block of a CFG body. -/
 @[expose] def TargetNotInProcs (π : String → Option (Procedure P (CmdExt P) Hdr))
     (target : AssertId P) : Prop :=
   ∀ n tyArgs p, typeInstantiatedCallee π n tyArgs = some p →

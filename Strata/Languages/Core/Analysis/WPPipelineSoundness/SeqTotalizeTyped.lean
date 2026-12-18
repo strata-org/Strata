@@ -71,6 +71,7 @@ private theorem CmdTot.typed {c c' : Command} (h : CmdTot c c') :
       fun G N Γ ⟨h₁, h₂⟩ => ⟨?_, h₂⟩⟩
     exact fun hf => h₁ ((feeds_tot N _).1 hf)
   | assert _ => exact ⟨fun _ h => h, fun h => typed_tot h, fun _ _ _ h => h⟩
+  | check _ => exact ⟨fun _ h => h, fun h => typed_tot h, fun _ _ _ h => h⟩
   | assume _ => exact ⟨fun _ h => h, fun h => typed_tot h, fun _ _ _ h => h⟩
   | cover _ => exact ⟨fun _ h => h, fun h => typed_tot h, fun _ _ _ h => h⟩
   | initNondet => exact ⟨fun _ h => h, fun h => h, fun _ _ _ h => h⟩
@@ -123,9 +124,10 @@ end
 
 /-! ## Contract-wrapped bodies -/
 
-/-- `s` is an assumption or an assertion of the condition `e`. -/
+/-- `s` is an assumption or an assertion (an `assert` or a `check`) of the condition `e`. -/
 @[expose] def IsChk (s : Statement) (e : Expression.Expr) : Prop :=
-  (∃ l md, s = .cmd (.cmd (.assume l e md))) ∨ (∃ l md, s = .cmd (.cmd (.assert l e md)))
+  (∃ l md, s = .cmd (.cmd (.assume l e md))) ∨ (∃ l md, s = .cmd (.cmd (.assert l e md))) ∨
+    (∃ l md, s = .cmd (.cmd (.check l e md)))
 
 /-- **A statement list and a counterpart for typing**: statement by statement, either a
     statement and its counterpart (`StmtTot`), or an assumption or assertion and an assumption or
@@ -145,7 +147,7 @@ private theorem IsChk.facts {s : Statement} {e : Expression.Expr} (h : IsChk s e
       (Stmt.condsTyped Expression.Typed s ↔ Expression.Typed e HasBool.boolTy) ∧
       (∀ G N Γ, Stmt.nondetGround G N Γ s) ∧ Stmt.typedDefinedVars s = [] ∧
       ∀ Γ, Stmt.fvarTypesWellAnnotated Γ s ↔ Γ.annotates (Expression.typedFvars e) := by
-  rcases h with ⟨l, md, rfl⟩ | ⟨l, md, rfl⟩ <;>
+  rcases h with ⟨l, md, rfl⟩ | ⟨l, md, rfl⟩ | ⟨l, md, rfl⟩ <;>
     exact ⟨fun _ => trivial, Iff.rfl, fun _ _ _ => trivial, rfl, fun _ => Iff.rfl⟩
 
 /-- **A counterpart for typing is well typed where its list is.** -/
@@ -213,7 +215,8 @@ private theorem wrel_asserts : ∀ cs : ListMap CoreLabel Procedure.Check,
     simp only [Check.asserts, totChecks, ListMap.toList, List.map_cons]
     cases c.attr with
     | Free => exact .chk (e := HasBool.tt) (.inl ⟨l, _, rfl⟩) (.inl ⟨l, _, rfl⟩) (wrel_asserts cs)
-    | Default => exact .chk (.inr ⟨l, c.md, rfl⟩) (.inr ⟨l, c.md, rfl⟩) (wrel_asserts cs)
+    | Default =>
+      exact .chk (.inr (.inr ⟨l, c.md, rfl⟩)) (.inr (.inr ⟨l, c.md, rfl⟩)) (wrel_asserts cs)
 
 /-- **The contract-wrapped body of a procedure's counterpart is related for typing to the
     procedure's.** -/
@@ -224,13 +227,16 @@ theorem wrel_contractWrapped {q q' : Procedure} (h : ProcTot q q') {ss ss' : Sta
 
 /-! ## The invariant facts -/
 
-/-- A body of an obligation unit: one assertion or one cover, not opaque. -/
+/-- A body of an obligation unit: one assertion (an `assert` or a `check`) or one cover, not
+    opaque. -/
 @[expose] def UnitBody (b : Procedure.Body) : Prop :=
   (∃ l e md, b = .structured [.cmd (.cmd (.assert l e md))] false) ∨
+    (∃ l e md, b = .structured [.cmd (.cmd (.check l e md))] false) ∨
     ∃ l e md, b = .structured [.cmd (.cmd (.cover l e md))] false
 
 /-- A procedure is an obligation unit exactly when it has no type parameter, parameter or
-    contract clause, and its body is one assertion or one cover, not opaque. -/
+    contract clause, and its body is one assertion (an `assert` or a `check`) or one cover, not
+    opaque. -/
 private theorem isObligationUnit_iff (q : Procedure) :
     WP.isObligationUnit q = Bool.true ↔ q.header.typeArgs = [] ∧ q.header.inputs = [] ∧
       q.header.outputs = [] ∧ q.spec.preconditions = [] ∧ q.spec.postconditions = [] ∧
@@ -240,11 +246,14 @@ private theorem isObligationUnit_iff (q : Procedure) :
   · rename_i h₁ h₂ h₃ h₄ h₅ h₆
     exact iff_of_true rfl ⟨h₁, h₂, h₃, h₄, h₅, .inl ⟨_, _, _, h₆⟩⟩
   · rename_i h₁ h₂ h₃ h₄ h₅ h₆
-    exact iff_of_true rfl ⟨h₁, h₂, h₃, h₄, h₅, .inr ⟨_, _, _, h₆⟩⟩
-  · rename_i ha hc
+    exact iff_of_true rfl ⟨h₁, h₂, h₃, h₄, h₅, .inr (.inl ⟨_, _, _, h₆⟩)⟩
+  · rename_i h₁ h₂ h₃ h₄ h₅ h₆
+    exact iff_of_true rfl ⟨h₁, h₂, h₃, h₄, h₅, .inr (.inr ⟨_, _, _, h₆⟩)⟩
+  · rename_i ha hk hc
     refine iff_of_false Bool.false_ne_true ?_
-    rintro ⟨h₁, h₂, h₃, h₄, h₅, ⟨l, e, md, h₆⟩ | ⟨l, e, md, h₆⟩⟩
+    rintro ⟨h₁, h₂, h₃, h₄, h₅, ⟨l, e, md, h₆⟩ | ⟨l, e, md, h₆⟩ | ⟨l, e, md, h₆⟩⟩
     · exact ha l e md h₁ h₂ h₃ h₄ h₅ h₆
+    · exact hk l e md h₁ h₂ h₃ h₄ h₅ h₆
     · exact hc l e md h₁ h₂ h₃ h₄ h₅ h₆
 
 /-- Contract clauses with their conditions replaced by `tot` are empty exactly when the clauses
@@ -260,7 +269,7 @@ private theorem unitBody_tot {ss ss' : Statements} (hr : BlockTot ss ss') (o : B
   rcases hr with _ | ⟨hs, _ | ⟨_, _⟩⟩
   · simp
   · rcases hs with ⟨hc⟩ | _ | _ | _ | _ | _ | _ | _
-    · rcases hc with _ | _ | _ | _ | _ | _ | _ <;> simp
+    · rcases hc with _ | _ | _ | _ | _ | _ | _ | _ <;> simp
     all_goals simp
   · simp
 
@@ -337,7 +346,8 @@ theorem WRel.defUse {decl : Expression.Ident → Bool} (hd : TwinsDeclared decl)
         Block.defUseWellFormed D decl ss' = Bool.true
   | _, _, .nil, _, h => h
   | _, _, .chk hs hs' hr, D, h => by
-    rcases hs with ⟨l, md, rfl⟩ | ⟨l, md, rfl⟩ <;> rcases hs' with ⟨l', md', rfl⟩ | ⟨l', md', rfl⟩ <;>
+    rcases hs with ⟨l, md, rfl⟩ | ⟨l, md, rfl⟩ | ⟨l, md, rfl⟩ <;>
+      rcases hs' with ⟨l', md', rfl⟩ | ⟨l', md', rfl⟩ | ⟨l', md', rfl⟩ <;>
       simp only [Block.defUseWellFormed, Stmt.defUseWellFormed, Bool.and_eq_true,
         HasVarsImp.readVars, HasVarsImp.modifiedVars, HasVarsImp.definedVars, HasOpsImp.getOps,
         CmdExt.readVars, CmdExt.modifiedVars, CmdExt.definedVars, CmdExt.getOps, Cmd.getVars,

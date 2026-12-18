@@ -27,7 +27,7 @@ axiom [p_step]: forall x : int :: { p(int.add(x, 1)) } int.gt(x, 5) ==> p(int.ad
 
 procedure Check()
 {
-  assert [p7]: p(7);
+  check [p7]: p(7);
 };
 #end
 
@@ -161,7 +161,7 @@ axiom [v7]: Validity == 7;
 
 procedure Check()
 {
-  assert [p7]: p(Validity);
+  check [p7]: p(Validity);
 };
 #end
 
@@ -188,7 +188,7 @@ axiom [q_step]: forall x : int :: { q(int.add(x, 1)) } int.gt(x, 5) ==> q(int.ad
 
 procedure Check()
 {
-  assert [q5]: q(5);
+  check [q5]: q(5);
 };
 #end
 

@@ -17,8 +17,8 @@ procedure assumeLabelledBlock(x: int)
   opaque
 {
   assume { var s: bool := false; { if x > 0 then { s := true; exit m }; s := false } m; s };
-  assert x > 0;
-  assert x < 0
-//^^^^^^^^^^^^ error: assertion does not hold
+  check x > 0;
+  check x < 0
+//^^^^^^^^^^^ error: assertion does not hold
 };
 #end

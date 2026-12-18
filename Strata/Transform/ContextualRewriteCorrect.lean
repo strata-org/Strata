@@ -1044,7 +1044,7 @@ private theorem assumeOk_of_upTo {t t' : List (Event Expression)}
       rcases List.mem_cons.mp hc with rfl | hc
       · cases x with
         | assume a => cases hxy; exact hA _ List.mem_cons_self
-        | assert _ | cover _ => simp only [EvRel] at hxy
+        | assert _ | check _ | cover _ => simp only [EvRel] at hxy
       · exact ih (fun c h => hA c (List.mem_cons_of_mem _ h)) c hc
   exact key hr hA
 

@@ -167,6 +167,10 @@ private def readStmts (facts : Array (PathConditionEntry Expression))
       readStmts facts
         (goals.push { label, property := Imperative.convertMetaDataPropertyType md,
                       expr := e, md }) rest
+    | .cmd (.cmd (.check label e md)) =>
+      readStmts facts
+        (goals.push { label, property := Imperative.convertMetaDataPropertyType md,
+                      expr := e, md }) rest
     | .cmd (.cmd (.cover label e md)) =>
       readStmts facts (goals.push { label, property := .cover, expr := e, md }) rest
     | .cmd (.cmd (.assume label e md)) => fact (.assumption label e md)

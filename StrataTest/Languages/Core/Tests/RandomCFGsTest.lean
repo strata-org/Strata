@@ -108,11 +108,11 @@ info: program Core;
 procedure p0 (a : int, b : bool, c : int)
 cfg B0 {
   B0: {
-    assert [a0]: int.ge(int.neg(c), c);
+    check [a0]: int.ge(int.neg(c), c);
     branch (!(!true)) goto B1 else goto B2;
   }
   B1: {
-    assert [a1]: int.gt(int.mod(1, 2), int.sub(a, 2));
+    check [a1]: int.gt(int.mod(1, 2), int.sub(a, 2));
     var z : int;
     z := int.sub(if false then 2 else z, int.sub(z, a));
     branch (int.sub(3, c) == c) goto B2 else goto B2;

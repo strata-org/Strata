@@ -180,7 +180,7 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     have hr := ih hW.2 hR.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
     split <;> first | exact hr | exact ⟨trivial, hr⟩
   · intro mk b l e md rest s out s' hmk _ ih Γ hW hR hA
-    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
+    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
       exact ⟨trivial, ih hW.2 hR.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])⟩
   · intro tss ess md s t sT sU e out s' hT ihT hU _ ihE h1 h2 h3 Γ hW hR hA
     have hρ := (undoTo_frame (ssaList_frame _ hT) hU).2
@@ -296,7 +296,7 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     · exact hr
     · exact ⟨ht, hr⟩
   · intro mk b l e md rest s out s' hmk _ ih Γ hW hR hC hA
-    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       refine ⟨oblCond_typed hL _ _ _ hC.1 fun p hp => hA p.1 (by
         simp [Block.freeVars, Stmt.freeVars, mem_exprFV,
           LawfulHasFvars.mem_getFvars_of_typed _ _ _ hp]) p.2 (hW.1 _ _ (by

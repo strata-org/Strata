@@ -69,7 +69,7 @@ program Core;
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
-  a: { var z : int; havoc z; r := z; assert [small]: int.lt(r, x); return; }
+  a: { var z : int; havoc z; r := z; check [small]: int.lt(r, x); return; }
   b: { r := 0; return; }
 };
 #end
@@ -104,7 +104,7 @@ program Core;
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
-  a: { var z : int; havoc z; r := z; assert [small]: int.lt(r, x); return; }
+  a: { var z : int; havoc z; r := z; check [small]: int.lt(r, x); return; }
   b: { r := 1; return; }
 };
 #end

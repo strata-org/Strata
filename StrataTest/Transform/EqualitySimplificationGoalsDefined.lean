@@ -55,8 +55,8 @@ public abbrev strGoal : Expression.Expr :=
 public abbrev body (l₁ l₂ l₃ l₄ : String) (m₁ m₂ m₃ m₄ : MetaData Expression) : Statements :=
   [.cmd (.cmd (.assume l₁ (.eq Core.coreLoc n (.intConst Core.valueLoc 3)) m₁)),
    .cmd (.cmd (.assume l₂ (.eq Core.coreLoc s (.strConst! Core.valueLoc "ab")) m₂)),
-   .cmd (.cmd (.assert l₃ intGoal m₃)),
-   .cmd (.cmd (.assert l₄ strGoal m₄))]
+   .cmd (.cmd (.check l₃ intGoal m₃)),
+   .cmd (.cmd (.check l₄ strGoal m₄))]
 
 variable {Fs : Expression.Factory} {σ : SemanticStore Expression}
 

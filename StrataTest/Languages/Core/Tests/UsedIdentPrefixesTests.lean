@@ -30,7 +30,7 @@ procedure P (x : int)
   var $__ndelim_ite$_0 : int := x;
   var $__0 : int := x;
   var $___x : int := x;
-  assert [a]: int.ge($__ndelim_ite$_0, int.add($__0, $___x));
+  check [a]: int.ge($__ndelim_ite$_0, int.add($__0, $___x));
 };
 #end
 
@@ -40,7 +40,7 @@ def plainPgm :=
 program Core;
 procedure P (x : int)
 {
-  assert [a]: int.ge(x, x);
+  check [a]: int.ge(x, x);
 };
 #end
 
@@ -99,7 +99,7 @@ procedure P (x : int)
   var r : int;
   call g(x, out r);
   if * {
-    assert [a]: (r == x);
+    check [a]: (r == x);
   }
 };
 #end
@@ -115,7 +115,7 @@ procedure P (x : int)
   var r : int;
   call g(x, out r);
   if * {
-    assert [a]: (r == x);
+    check [a]: (r == x);
   }
 };
 #end
@@ -162,7 +162,7 @@ procedure g(x : int, out y : int) spec { ensures (y == int.add(x, 1)); } { y := 
 procedure C(n : int, out r : int) {
   var $__callElimTmp_arg_0 : int := 5;
   call g(7, out r);
-  assert [same]: ($__callElimTmp_arg_0 == 7);
+  check [same]: ($__callElimTmp_arg_0 == 7);
 };
 #end
 
@@ -356,7 +356,7 @@ def inlineTwicePgm :=
 program Core;
 procedure g(x : int, out y : int) spec { ensures (y == x); } { y := x; };
 procedure h(x : int, out y : int) { call g(x, out y); };
-procedure P(x : int, out r : int) { call h(x, out r); assert [ok]: (r == x); };
+procedure P(x : int, out r : int) { call h(x, out r); check [ok]: (r == x); };
 #end
 
 -- Inlining twice: the first run records the prefix of its variables, `$__inline`, but not that of
@@ -398,7 +398,7 @@ procedure g(x : int, out y : int) { y := x; };
 procedure C(n : int, out r : int) {
   var $__inline1_x : int := 5;
   call g(7, out r);
-  assert [kept]: ($__inline1_x == 5);
+  check [kept]: ($__inline1_x == 5);
 };
 #end
 
@@ -419,7 +419,7 @@ program Core;
 function $__lam_0(x : int) : int { x }
 function gi(f : int -> int) : int;
 procedure Test(i : int) {
-  assert [a]: gi(fun x : int => x) == $__lam_0(i);
+  check [a]: gi(fun x : int => x) == $__lam_0(i);
 };
 #end
 
@@ -446,7 +446,7 @@ program Core;
 function gi(f : int -> int) : int;
 procedure Test() {
   assume [pos]: int.gt(gi(fun x : int => x), 0);
-  assert [$__lam_0]: int.ge(gi(fun x : int => x), 0);
+  check [$__lam_0]: int.ge(gi(fun x : int => x), 0);
 };
 #end
 
@@ -493,7 +493,7 @@ program Core;
 function c() : int;
 procedure Q() {
   assume [allFns]: forall g : int -> int :: g(0) == c() || g(0) != c();
-  assert [q]: c() == 1;
+  check [q]: c() == 1;
 };
 #end
 
@@ -532,7 +532,7 @@ procedure D($__x : int, out r : int) {
   r := int.add(r, r); r := int.add(r, r); r := int.add(r, r); r := int.add(r, r);
   r := int.add(r, r); r := int.add(r, r); r := int.add(r, r); r := int.add(r, r);
   r := int.add(r, r); r := int.add(r, r); r := int.add(r, r); r := int.add(r, r);
-  assert [big]: int.ge(r, $__x);
+  check [big]: int.ge(r, $__x);
 };
 #end
 
@@ -564,7 +564,7 @@ program Core;
 lemma [sq] ($__q : int): int.ge(int.mul($__q, $__q), 0);
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := int.add(x, 1); } else { r := int.sub(1, x); }
-  assert [pos]: int.gt(r, 0);
+  check [pos]: int.gt(r, 0);
 };
 #end
 
@@ -616,7 +616,7 @@ procedure P(x : int, out r : int) {
   var $__vcx : int := x;
   if (int.gt(x, 0)) { $__vcx := int.add($__vcx, 1); } else { $__vcx := int.sub(1, x); }
   r := $__vcx;
-  assert [pos]: int.gt(r, 0);
+  check [pos]: int.gt(r, 0);
 };
 #end
 
@@ -638,7 +638,7 @@ program Core;
 procedure P(x : int, out r : int) {
   var $__sym0_r : int := int.add(x, 1);
   if (int.gt(x, 0)) { r := $__sym0_r; } else { r := int.sub(1, x); }
-  assert [pos]: int.gt(r, 0);
+  check [pos]: int.gt(r, 0);
 };
 #end
 
@@ -667,7 +667,7 @@ def cseClashPgm :=
 #strata
 program Core;
 procedure P(x : int, $__cse.0 : int, out r : int) {
-  assert [a]: int.add(int.add(x, 1), int.add(x, 1)) == $__cse.0;
+  check [a]: int.add(int.add(x, 1), int.add(x, 1)) == $__cse.0;
 };
 #end
 
@@ -681,7 +681,7 @@ program Core;
 procedure P (x : int, $__cse.0 : int, out r : int)
 {
   var $__cse.1 : int := int.add(x, 1);
-  assert [a]: int.add($__cse.1, $__cse.1) == $__cse.0;
+  check [a]: int.add($__cse.1, $__cse.1) == $__cse.0;
 };
 -/
 #guard_msgs in
@@ -695,7 +695,7 @@ program Core;
 procedure P(n : int, out r : int) {
   var $__ndelim_ite$_0 : bool := true;
   if * { r := 1; } else { r := 2; }
-  assert [kept]: $__ndelim_ite$_0;
+  check [kept]: $__ndelim_ite$_0;
 };
 #end
 
@@ -714,7 +714,7 @@ procedure P (n : int, out r : int)
   } else {
     r := 2;
   }
-  assert [kept]: $__ndelim_ite$_0;
+  check [kept]: $__ndelim_ite$_0;
 };
 -/
 #guard_msgs in
@@ -728,7 +728,7 @@ program Core;
 procedure P(n : int, out r : int) {
   var $__ndelim_ite$_0 : bool := true;
   if * { r := 1; } else { r := 2; }
-  assert [one]: r == 1;
+  check [one]: r == 1;
 };
 #end
 
@@ -757,7 +757,7 @@ procedure P(n : int, out r : int) {
   while (int.gt(r, 0))
     decreases r
   { r := int.sub(r, 1); }
-  assert [kept]: $__loop_measure_loop_0 == 7;
+  check [kept]: $__loop_measure_loop_0 == 7;
 };
 #end
 
@@ -776,12 +776,12 @@ procedure P (n : int, out r : int)
   while (int.gt(r, 0))
   {
     var $__loop_measure__loop_1 : int := r;
-    assert [insertLoopInvAssert_measure_lb_loop_1]: !(int.lt($__loop_measure__loop_1, 0));
+    check [insertLoopInvAssert_measure_lb_loop_1]: !(int.lt($__loop_measure__loop_1, 0));
     r := int.sub(r, 1);
-    assert [insertLoopInvAssert_measure_decrease_loop_1]: int.lt(r, $__loop_measure__loop_1);
+    check [insertLoopInvAssert_measure_decrease_loop_1]: int.lt(r, $__loop_measure__loop_1);
   }
   assume [$__insertLoopInvAssume_exit_not_guard_loop_1]: !(int.gt(r, 0));
-  assert [kept]: $__loop_measure_loop_0 == 7;
+  check [kept]: $__loop_measure_loop_0 == 7;
 };
 -/
 #guard_msgs in
@@ -841,7 +841,7 @@ procedure P(x : int, out r : int) {
   var $__s1 : int := x;
   var $__s_x : int := x;
   if (int.gt(x, 0)) { r := $__s1; } else { r := $__s_x; }
-  assert [pos]: int.ge(r, x);
+  check [pos]: int.ge(r, x);
 };
 #end
 

@@ -143,7 +143,7 @@ def stepBaseCmdStore [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [Int
           if ops.isValue factory v && ops.sameType factory old v then
             return store.update name v
           else throw .illTypedValue
-    | .assert _ _ _ | .assume _ _ _ | .cover _ _ _ =>
+    | .event _ _ _ _ =>
       (Cmd.rEmittedEvents (P := P) cmd factory store.get).forM (InterpEffects.emit (P := P))
       return store
 

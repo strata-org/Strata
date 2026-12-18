@@ -30,14 +30,14 @@ function R(x: int): bool;
 
 procedure P()
 {
-  assert [p_needs_later_axiom]: R(1);
+  check [p_needs_later_axiom]: R(1);
 };
 
 axiom [allR]: (forall y : int :: R(y));
 
 procedure Q()
 {
-  assert [q_uses_earlier_axiom]: R(2);
+  check [q_uses_earlier_axiom]: R(2);
 };
 
 #end
@@ -109,7 +109,7 @@ const b : int;
 
 procedure P()
 {
-  assert [p_needs_later_distinct]: a != b;
+  check [p_needs_later_distinct]: a != b;
 };
 
 lemma [l_needs_later_distinct]: a != b;
@@ -118,7 +118,7 @@ distinct [ab]: [a, b];
 
 procedure Q()
 {
-  assert [q_uses_earlier_distinct]: a != b;
+  check [q_uses_earlier_distinct]: a != b;
 };
 
 lemma [l_uses_earlier_distinct]: a != b;
@@ -166,7 +166,7 @@ const c : int;
 
 procedure P1()
 {
-  assert [p1_ab]: a != b;
+  check [p1_ab]: a != b;
 };
 
 lemma [l1_bc]: b != c;
@@ -175,8 +175,8 @@ distinct [ab]: [a, b];
 
 procedure P2()
 {
-  assert [p2_ab]: a != b;
-  assert [p2_bc]: b != c;
+  check [p2_ab]: a != b;
+  check [p2_bc]: b != c;
 };
 
 lemma [l2_bc]: b != c;
@@ -185,8 +185,8 @@ distinct [bc]: [b, c];
 
 procedure P3()
 {
-  assert [p3_ab]: a != b;
-  assert [p3_bc]: b != c;
+  check [p3_ab]: a != b;
+  check [p3_bc]: b != c;
 };
 
 lemma [l3_ab_bc]: a != b && b != c;
@@ -237,8 +237,8 @@ distinct [ab]: [a, b];
 
 procedure P1()
 {
-  assert [e1_ab]: a != b;
-  assert [e1_bc]: b != c;
+  check [e1_ab]: a != b;
+  check [e1_bc]: b != c;
 };
 
 distinct [bc]: [b, c];
@@ -246,9 +246,9 @@ distinct [cd]: [c, d];
 
 procedure P2()
 {
-  assert [e2_bc]: b != c;
-  assert [e2_cd]: c != d;
-  assert [e2_ad]: a != d;
+  check [e2_bc]: b != c;
+  check [e2_cd]: c != d;
+  check [e2_ad]: a != d;
 };
 
 distinct [ad]: [a, d];
@@ -289,7 +289,7 @@ const b : int;
 
 procedure P1()
 {
-  assert [p1_needs_later_distinct]: a != b;
+  check [p1_needs_later_distinct]: a != b;
 };
 
 distinct [ab]: [a, b];
@@ -298,12 +298,12 @@ procedure P2(x : bool)
 {
   body: {
     if (x) {
-      assert [p2_then]: a != b;
+      check [p2_then]: a != b;
     } else {
-      assert [p2_else]: a != b;
+      check [p2_else]: a != b;
       exit body;
     }
-    assert [p2_after]: a != b;
+    check [p2_after]: a != b;
   }
 };
 
@@ -405,8 +405,8 @@ distinct [justA]: [a];
 
 procedure P()
 {
-  assert [p_refl]: a == a;
-  assert [p_ab]: a != b;
+  check [p_refl]: a == a;
+  check [p_ab]: a != b;
 };
 
 #end

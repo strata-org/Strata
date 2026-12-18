@@ -54,7 +54,7 @@ procedure u()
 {
   var b: Box := new Box;
   var x: int := Box$get(b);
-  assert 1 == 1
+  check 1 == 1
 };
 procedure Box$get(self: Box)
   returns (r: int)
@@ -71,7 +71,7 @@ program Laurel;
 composite Box { var v: int
   procedure get(self: Box) returns (r: int) opaque ensures r == self#v { r := self#v };
 }
-procedure u() opaque { var b: Box := new Box; var x: int := b#get(); assert 1 == 1 };
+procedure u() opaque { var b: Box := new Box; var x: int := b#get(); check 1 == 1 };
 #end
 
 /-! ## Overridden method: dispatcher + `$impl` split
@@ -90,7 +90,7 @@ procedure u()
 {
   var a: Animal := new Dog;
   var x: int := Animal$speak(a);
-  assert 1 == 1
+  check 1 == 1
 };
 procedure Animal$speak$impl(self: Animal)
   returns (r: int)
@@ -137,7 +137,7 @@ composite Animal {
 composite Dog extends Animal {
   procedure speak(self: Dog) returns (r: int) opaque ensures r == 5 { r := 5 };
 }
-procedure u() opaque { var a: Animal := new Dog; var x: int := a#speak(); assert 1 == 1 };
+procedure u() opaque { var a: Animal := new Dog; var x: int := a#speak(); check 1 == 1 };
 #end
 
 /-! ## Two sibling overriders: nested dispatcher chain + multi-clause posts
@@ -157,7 +157,7 @@ procedure u()
 {
   var a: Animal := new Dog;
   var x: int := Animal$speak(a);
-  assert 1 == 1
+  check 1 == 1
 };
 procedure Animal$speak$impl(self: Animal)
   returns (r: int)
@@ -227,7 +227,7 @@ composite Dog extends Animal {
 composite Cat extends Animal {
   procedure speak(self: Cat) returns (r: int) opaque ensures r == 3 { r := 3 };
 }
-procedure u() opaque { var a: Animal := new Dog; var x: int := a#speak(); assert 1 == 1 };
+procedure u() opaque { var a: Animal := new Dog; var x: int := a#speak(); check 1 == 1 };
 #end
 
 /-! ## An overrider's post that writes its own type parameter

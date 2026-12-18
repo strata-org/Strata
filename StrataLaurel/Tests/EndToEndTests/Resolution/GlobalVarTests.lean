@@ -616,7 +616,7 @@ procedure runMe()
   entry
   opaque
 {
-  assert true
+  check true
 };
 procedure caller() opaque {
   g := 1;
@@ -631,7 +631,7 @@ procedure caller() opaque {
 program Laurel;
 composite Box { var v: int }
 procedure a() entry opaque modifies * { var b: Box := new Box; b#v := 1 };
-procedure b() entry opaque modifies * { a(); assert false };
+procedure b() entry opaque modifies * { a(); check false };
 //                                      ^^^ error: entry procedure 'a' cannot be called
 #end
 
@@ -692,7 +692,7 @@ procedure runMe()
   entry
   opaque
 {
-  assert Box..v!(b) == 0
+  check Box..v!(b) == 0
 };
 #end
 
@@ -860,11 +860,11 @@ procedure caller(c: InstPair) opaque {
   var x: int;
   var y: int;
   assign x, y := c#pair();
-  assert x == 2;
-  assert y == 3;
-  assert g == 1;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 2;
+  check y == 3;
+  check g == 1;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -890,11 +890,11 @@ procedure caller() opaque {
   var x: int := 1;
   var r: int;
   assign x, r := writeBoth(x, 5);
-  assert x == 6;
-  assert r == 6;
-  assert g == 5;
-  assert g == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 6;
+  check r == 6;
+  check g == 5;
+  check g == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -979,11 +979,11 @@ procedure caller() opaque {
   var x: int;
   var y: int;
   assign x, y := pair();
-  assert x == 2;
-  assert y == 3;
-  assert g == 1;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 2;
+  check y == 3;
+  check g == 1;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1011,8 +1011,8 @@ procedure bump() returns (r: int) opaque {
   return g
 };
 procedure caller() opaque {
-  assert forall(x: int) => bump() > x
-//                         ^^^^ error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+  check forall(x: int) => bump() > x
+//                        ^^^^ error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 };
 #end
 
@@ -1056,8 +1056,8 @@ procedure caller() opaque {
 program Laurel;
 var g: bool := false
 procedure caller() opaque {
-  assert forall(x: bool) => (g := x)
-//                           ^^^^^^ error: global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+  check forall(x: bool) => (g := x)
+//                          ^^^^^^ error: global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 };
 #end
 
@@ -1107,8 +1107,8 @@ constrained GlobalWitness = x: int where x >= 0 witness readG()
 program Laurel;
 var g: int := 0
 procedure caller() opaque {
-  assert forall(x: int) => g++ > x
-//                         ^^^ error: global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
+  check forall(x: int) => g++ > x
+//                        ^^^ error: global mutations are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 };
 #end
 
@@ -1200,11 +1200,11 @@ procedure caller() opaque {
   var x: int;
   var y: int;
   assign x, y := pair(setG(5));
-  assert x == 10;
-  assert y == 5;
-  assert g == 5;
-  assert x == 5
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 10;
+  check y == 5;
+  check g == 5;
+  check x == 5
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1227,10 +1227,10 @@ procedure caller() opaque {
   var x: int;
   var y: int;
   assign x, y := pair2(g, setG(5));
-  assert x == 1;
-  assert y == 10;
-  assert x == 5
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 1;
+  check y == 10;
+  check x == 5
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1254,10 +1254,10 @@ procedure caller(c: P) opaque {
   var x: int;
   var y: int;
   assign x, y := c#pair(setG(5));
-  assert x == 10;
-  assert y == 5;
-  assert y == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 10;
+  check y == 5;
+  check y == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1280,10 +1280,10 @@ procedure caller() opaque {
   var p: int;
   var q: int;
   assign p, q := polyPair(setG(5), 1);
-  assert p == 5;
-  assert q == 6;
-  assert q == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check p == 5;
+  check q == 6;
+  check q == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1312,12 +1312,12 @@ procedure caller() opaque {
   var r: int;
   var s: int;
   assign x, r, s := w(x, (x := 3));
-  assert x == 4;
-  assert r == 4;
-  assert s == 3;
-  assert g == 3;
-  assert x == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 4;
+  check r == 4;
+  check s == 3;
+  check g == 3;
+  check x == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1338,10 +1338,10 @@ procedure caller() opaque {
   var x: int := 1;
   var r: int;
   assign x, r := w1(x, (x := 3));
-  assert x == 4;
-  assert r == 4;
-  assert x == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 4;
+  check r == 4;
+  check x == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1363,11 +1363,11 @@ procedure caller() opaque {
   var y: int;
   var r: int;
   assign y, r := w1(x, (x := 3));
-  assert x == 3;
-  assert y == 4;
-  assert r == 4;
-  assert x == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 3;
+  check y == 4;
+  check r == 4;
+  check x == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1387,10 +1387,10 @@ procedure w2(x: int, v: int) returns (x: int) opaque
 procedure caller() opaque {
   var x: int := 1;
   var t: int := w2(x, (x := 3));
-  assert x == 3;
-  assert t == 4;
-  assert x == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 3;
+  check t == 4;
+  check x == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1411,10 +1411,10 @@ procedure caller(b: Box) opaque modifies b {
   var x: int := 1;
   var r: int;
   assign x, r := wh(x, b, (x := 3));
-  assert x == 4;
-  assert b#v == 3;
-  assert x == 6
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check x == 4;
+  check b#v == 3;
+  check x == 6
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -1435,9 +1435,9 @@ procedure caller() opaque {
   var r: int;
   var s: int;
   assign x, r, s := w0(x, (x := 3));
-  assert x == 4;
-  assert x == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 4;
+  check x == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1463,11 +1463,11 @@ procedure caller(b: Box) opaque modifies b {
   var x: int;
   var y: int;
   assign x, y := pair(bump(b), b);
-  assert x == 1;
-  assert y == 1;
-  assert b#v == 11;
-  assert y == 0
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check x == 1;
+  check y == 1;
+  check b#v == 11;
+  check y == 0
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -1491,10 +1491,10 @@ procedure caller(b: Box) opaque modifies b {
   var x: int;
   var y: int;
   assign x, y := pair3(b#v, b, bump(b));
-  assert x == 0;
-  assert y == 2;
-  assert x == 1
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check x == 0;
+  check y == 2;
+  check x == 1
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -1653,7 +1653,7 @@ procedure bump() returns (r: bool) opaque ensures r {
   return true
 };
 procedure assertCaller() opaque {
-  assert bump()
+  check bump()
 };
 #end
 

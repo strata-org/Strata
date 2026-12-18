@@ -61,7 +61,7 @@ def DirectCall :=
 program Core;
 function f(x : int) : int { x }
 procedure test(y : int) {
-  assert (f(y) == y);
+  check (f(y) == y);
 };
 #end
 
@@ -78,8 +78,8 @@ def QuantifiedCall :=
 program Core;
 function f(x : int) : int { x }
 procedure test(y : int) {
-  assert (f(y) == y);
-  assert (forall q : int :: f(q) == q);
+  check (f(y) == y);
+  check (forall q : int :: f(q) == q);
 };
 #end
 
@@ -98,7 +98,7 @@ procedure test(y : int)
 spec {
   requires (f(y) == y);
 } {
-  assert (f(y) == y);
+  check (f(y) == y);
 };
 #end
 
@@ -138,8 +138,8 @@ program Core;
 function f(x : int) : int { x }
 function g(x : int) : int { x }
 procedure test(y : int) {
-  assert (g(y) == y);
-  assert (forall q : int :: f(q) == q);
+  check (g(y) == y);
+  check (forall q : int :: f(q) == q);
 };
 #end
 
@@ -161,7 +161,7 @@ rec function fact (n : int) : int
 };
 function twice(x : int) : int { int.add(fact(x), fact(x)) }
 procedure test(y : int) {
-  assert (twice(y) == int.mul(2, fact(y)));
+  check (twice(y) == int.mul(2, fact(y)));
 };
 #end
 

@@ -738,7 +738,7 @@ theorem CtxRen.eraseRel {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {e e' :
 /-- The output's event `e'` is the input's `e` under related factories: the same kind, label and
 metadata, and a condition of a related value. -/
 @[expose] def DynEv : Event Core.Expression → Event Core.Expression → Prop
-  | .assert e, .assert e' | .assume e, .assume e' | .cover e, .cover e' =>
+  | .assert e, .assert e' | .check e, .check e' | .assume e, .assume e' | .cover e, .cover e' =>
     FacRen boxTy dynamicTy boxOp e.factory e'.factory ∧ e'.label = e.label ∧
       e'.metadata = e.metadata ∧
       Option.Rel (ValRen boxTy dynamicTy e.factory.model.tcInterp)
@@ -765,7 +765,8 @@ theorem valueOfTy_ren {f f' : Fac} (hf : FacRen boxTy dynamicTy boxOp f f') {v v
 @[expose] def CCmdDynFree : Cmd Core.Expression → Prop
   | .init _ t (.det e) _ => ltyHasCon dynamicTy t = false ∧ e.hasCon dynamicTy = false
   | .init _ t .nondet _ => ltyHasCon dynamicTy t = false
-  | .set _ (.det e) _ | .assert _ e _ | .assume _ e _ | .cover _ e _ => e.hasCon dynamicTy = false
+  | .set _ (.det e) _ | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ =>
+    e.hasCon dynamicTy = false
   | .set _ .nondet _ => True
 
 /-- The Core base command `k'` of the output reads back as the Core base command `k` of the
@@ -781,7 +782,7 @@ it writes too. -/
   | .set l (.det e) _ =>
     (∀ x ∈ l.exprs, Expr.hasCon dynamicTy x = false) ∧ Expr.hasCon dynamicTy e = false
   | .set l .nondet _ => ∀ x ∈ l.exprs, Expr.hasCon dynamicTy x = false
-  | .assert _ e _ | .assume _ e _ | .cover _ e _ => Expr.hasCon dynamicTy e = false
+  | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ => Expr.hasCon dynamicTy e = false
 
 /-- The base command `k'` of the output reads back as the base command `k` of the input with
 its metadata reset, and mentions no `$Dynamic`. -/
@@ -921,7 +922,13 @@ theorem baseCmd_sim (hf : FacRen boxTy dynamicTy boxOp f f')
     rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
       simp only [sigCCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
-    exact ⟨σ', _, .eval_assert, hσ, .cons ⟨hf, rfl, rfl, (show CExprRel _ e' from ⟨he', hd⟩).eval
+    have hev := (show CExprRel _ e' from ⟨he', hd⟩).eval hf hσ
+    exact ⟨σ', _, .eval_assert, hσ, .cons ⟨hf, rfl, rfl, hev⟩ .nil⟩
+  | eval_check =>
+    rcases k' with _ | _ | ⟨_ | _ | _ | _, l', e', md'⟩ <;>
+      simp only [sigCCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
+    obtain ⟨rfl, he', rfl⟩ := hk
+    exact ⟨σ', _, .eval_check, hσ, .cons ⟨hf, rfl, rfl, (show CExprRel _ e' from ⟨he', hd⟩).eval
       hf hσ⟩ .nil⟩
   | eval_assume =>
     rcases k' with _ | _ | ⟨_ | _ | _, l', e', md'⟩ <;>
@@ -1075,7 +1082,7 @@ theorem cmdRel_cmd {k : Cmd CortexExpression} {c' : IRCmd} (h : CmdRel (.cmd k) 
   rcases c' with k' | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ | _ <;>
     simp only [sigIRCmd, mapCmd, reduceCtorEq, IRCmd.cmd.injEq] at h1
   refine ⟨k', rfl, h1, ?_⟩
-  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
+  rcases k' with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _ | _), l, e, md⟩ <;>
     simp_all [CmdDynFree, LowerGlobals.cmdExprs, LowerGlobals.eOrN, cmdTys]
 
 /-- A signature map keeps the variables of a Core term. -/
@@ -1095,8 +1102,8 @@ theorem readsHeap_rel {k k' : Cmd Core.Expression} (h : CBaseRel k k') :
       HasFvars.getFvars (P := Core.Expression) e' = HasFvars.getFvars (P := Core.Expression) e :=
     fun e e' he => by
       rw [← getFvars_sigCExpr boxTy dynamicTy boxOp e', he, getFvars_sigCExpr]
-  rcases k' with _ | _ | ⟨(_ | _ | _), l', e', md'⟩ <;>
-    rcases k with _ | _ | ⟨(_ | _ | _), l, e, md⟩ <;>
+  rcases k' with _ | _ | ⟨(_ | _ | _ | _), l', e', md'⟩ <;>
+    rcases k with _ | _ | ⟨(_ | _ | _ | _), l, e, md⟩ <;>
     simp only [sigCCmd, reduceCtorEq, Cmd.event.injEq, true_and, false_and] at h1 <;>
     first | (simp only [Cmd.readsHeap]; done) | simp only [Cmd.readsHeap, hf _ _ h1.2.1]
 
@@ -1352,7 +1359,8 @@ theorem CtxRen.eraseBase {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ') {k k' 
       rintro ⟨vs, m⟩ hm
       exact hasCon_eraseMono (by decide) hc.constrainedDyn hm
     obtain ⟨-, h2⟩ := h
-    rcases k' with ⟨x, t, e | _, md⟩ | ⟨l, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩
+    rcases k' with ⟨x, t, e | _, md⟩ | ⟨l, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ |
+      ⟨l, e, md⟩
     all_goals first
       | (obtain ⟨x, rfl⟩ := hw'.set_var
          simp_all [CmdDynFree, CCmdDynFree, eraseCmd, eraseRhs])
@@ -2832,8 +2840,8 @@ theorem emittedEvents_ren {k k' : Cmd Core.Expression} (hk : CBaseRel k k')
     List.Rel₂ DynEv (Cmd.emittedEvents (P := Core.Expression) k f σ)
       (Cmd.emittedEvents (P := Core.Expression) k' f' σ') := by
   obtain ⟨hk, hd⟩ := hk
-  rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩ <;>
-  rcases k' with ⟨x', t', e' | _, md'⟩ | ⟨x', e' | _, md'⟩ | ⟨(_ | _ | _), l', e', md'⟩ <;>
+  rcases k with ⟨x, t, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _ | _), l, e, md⟩ <;>
+  rcases k' with ⟨x', t', e' | _, md'⟩ | ⟨x', e' | _, md'⟩ | ⟨(_ | _ | _ | _), l', e', md'⟩ <;>
   simp only [sigCCmd, reduceCtorEq, Cmd.event.injEq, true_and,
     false_and] at hk <;>
   simp only [Cmd.emittedEvents] <;>
@@ -2841,6 +2849,9 @@ theorem emittedEvents_ren {k k' : Cmd Core.Expression} (hk : CBaseRel k k')
   | exact .nil
   | (obtain ⟨rfl, he, rfl⟩ := hk
      exact .cons ⟨hf, rfl, rfl, (show CExprRel e e' from ⟨he, hd⟩).eval hf hσ⟩ .nil)
+  | (obtain ⟨rfl, he, rfl⟩ := hk
+     have hev := (show CExprRel e e' from ⟨he, hd⟩).eval hf hσ
+     exact .cons ⟨hf, rfl, rfl, hev⟩ (.cons ⟨hf, rfl, rfl, hev⟩ .nil))
 
 /-- **Related checks emit related events**, in related factories and stores. -/
 theorem CtxRen.checkEvents_ren {Γ Γ' : UnorderedProgram} (hc : CtxRen Γ Γ')

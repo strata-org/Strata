@@ -110,6 +110,10 @@ private theorem CmdWellTyped.progress {C : LContext CoreLParams} {ts ts' : TypeS
     simp only [mapCmdTys_assert] at hmap
     cases hmap
     exact ⟨_, _, .eval_assert⟩
+  | check =>
+    simp only [mapCmdTys_check] at hmap
+    cases hmap
+    exact ⟨_, _, .eval_check⟩
   | assume =>
     simp only [mapCmdTys_assume] at hmap
     cases hmap

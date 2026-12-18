@@ -80,13 +80,13 @@ subst:
 
                       .ite (.det eb[z == #false])
                         [Statement.set "x" eb[y] .empty]
-                        [Statement.assert "trivial" eb[#true] .empty]
+                        [Statement.check "trivial" eb[#true] .empty]
                         .empty,
 
-                      Statement.assert "x_eq_y_label_0" eb[x == y] .empty,
+                      Statement.check "x_eq_y_label_0" eb[x == y] .empty,
                       ]
                       .empty,
-                    .assert "x_eq_y" eb[x == y] .empty
+                    .check "x_eq_y" eb[x == y] .empty
                     ]
           return format ans.snd
 
@@ -129,7 +129,7 @@ subst:
                     .ite (.det eb[x == #3])
                     [
                       Statement.init "y" t[int] (.det eb[x]) .empty,
-                      Statement.assert "local_y_eq_3" eb[y == #3] .empty
+                      Statement.check "local_y_eq_3" eb[y == #3] .empty
                     ]
                     [ Statement.init "z" t[bool] (.det eb[#true]) .empty ]
                     .empty
@@ -208,7 +208,7 @@ info: ok: ({
 -- An assertion with a reserved label is accepted.
 /--
 info: ok: ({
-   assert [$__ty0]: true;
+   check [$__ty0]: true;
  },
  context:
  types:   []
@@ -216,7 +216,7 @@ info: ok: ({
 -/
 #guard_msgs in
 #eval do let ans ← Statement.typeCheck LContext.default TEnv.default Program.init none
-                   [.assert "$__ty0" eb[#true] .empty]
+                   [.check "$__ty0" eb[#true] .empty]
          return format ans
 
 -- A block with a reserved label is accepted.
@@ -392,7 +392,7 @@ private def iteBranchSolvingTyVarStmts : List Statement :=
 private def blockTypeOnlyGeneratedStmts : List Statement :=
   [ .block "blk" [
       Statement.init "x" (.forAll [] (.tcons "T" [])) .nondet .empty,
-      Statement.assert "a"
+      Statement.check "a"
         (LExpr.app Core.coreLoc (LExpr.abs Core.coreLoc "z" none
                                  (LExpr.eq Core.coreLoc (LExpr.bvar Core.coreLoc 0)
                                    (LExpr.bvar Core.coreLoc 0)))
@@ -538,7 +538,7 @@ private def outerTyVarToBlockTypeStmts : List Statement :=
 private def annotationAfterBlockStmts : List Statement :=
   [ declInit "w" (.tcons "bool" []) (LExpr.boolConst Core.coreLoc true),
     .block "blk" [declInit "y" tyB (LExpr.intConst Core.coreLoc 1)] .empty,
-    Statement.assert "a" (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "w" (some tyB))
+    Statement.check "a" (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "w" (some tyB))
                           (LExpr.boolConst Core.coreLoc true))
       .empty ]
 
@@ -687,7 +687,7 @@ subst:
                       [Statement.set "x" eb[#1] .empty]
                       [Statement.set "x" eb[#2] .empty]
                       .empty,
-                    .assert "x_pos" eb[(x == x)] .empty
+                    .check "x_pos" eb[(x == x)] .empty
                     ]
          return format ans.snd
 
@@ -1130,11 +1130,11 @@ private def reservedVerdict (ss : List Statement) : Format :=
 
 /-- An assertion whose unannotated binder makes the checker generate a type variable. -/
 private def generatingAssert : Statement :=
-  .assert "g" (LExpr.all Core.coreLoc "z" none (LExpr.boolConst Core.coreLoc true)) .empty
+  .check "g" (LExpr.all Core.coreLoc "z" none (LExpr.boolConst Core.coreLoc true)) .empty
 
 /-- An assertion that `y`, annotated with `ty`, equals `0`. -/
 private def annotatedAssert (ty : LMonoTy) : Statement :=
-  .assert "a" (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "y" (some ty))
+  .check "a" (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "y" (some ty))
                (LExpr.intConst Core.coreLoc 0)) .empty
 
 /--
@@ -1217,7 +1217,7 @@ info: REJECTED: type variable `$__ty999` is not in scope
 -/
 #guard_msgs in
 #eval reservedVerdict
-  [.assert "b" (LExpr.all Core.coreLoc "x" (some (.ftvar "$__ty999"))
+  [.check "b" (LExpr.all Core.coreLoc "x" (some (.ftvar "$__ty999"))
                 (LExpr.boolConst Core.coreLoc true)) .empty]
 
 /--
@@ -1311,13 +1311,13 @@ in-scope variable. -/
 /--
 info: {
   var y : b;
-  assert [a]: forall q : b :: y == q;
+  check [a]: forall q : b :: y == q;
 }
 -/
 #guard_msgs in
 #eval storedStmts
   [declNondet "y" (.ftvar "b"),
-   .assert "a" (LExpr.all Core.coreLoc "q" (some (.ftvar "b"))
+   .check "a" (LExpr.all Core.coreLoc "q" (some (.ftvar "b"))
                 (.eq Core.coreLoc (.read Core.coreLoc "y" none) (.bvar Core.coreLoc 0)))
     .empty]
 
@@ -1325,13 +1325,13 @@ info: {
 /--
 info: {
   var y : b;
-  assert [a]: forall q : b :: y == q;
+  check [a]: forall q : b :: y == q;
 }
 -/
 #guard_msgs in
 #eval storedStmts
   [declNondet "y" (.ftvar "b"),
-   .assert "a" (LExpr.all Core.coreLoc "q" none
+   .check "a" (LExpr.all Core.coreLoc "q" none
                 (.eq Core.coreLoc (.read Core.coreLoc "y" none) (.bvar Core.coreLoc 0))) .empty]
 
 -- `f`'s type is solved through a lambda over `b` and a comparison with an unannotated lambda.
@@ -1339,7 +1339,7 @@ info: {
 info: {
   var y : b;
   var f : b -> b := fun z : b => z;
-  assert [a]: f == (fun z : b => z);
+  check [a]: f == (fun z : b => z);
 }
 -/
 #guard_msgs in
@@ -1347,7 +1347,7 @@ info: {
   [declNondet "y" (.ftvar "b"),
    .init "f" (.forAll [] (.ftvar "c"))
        (.det (.abs Core.coreLoc "z" (some (.ftvar "b")) (.bvar Core.coreLoc 0))) .empty,
-   .assert "a" (.eq Core.coreLoc (.read Core.coreLoc "f" none)
+   .check "a" (.eq Core.coreLoc (.read Core.coreLoc "f" none)
                 (.abs Core.coreLoc "z" none (.bvar Core.coreLoc 0))) .empty]
 
 -- The later `b` is not the block's, so `y2` and the binder store it as `b_1`.
@@ -1358,14 +1358,14 @@ info: {
     var y : b;
   }
   var y2 : b_1;
-  assert [a]: forall q : b_1 :: y2 == q;
+  check [a]: forall q : b_1 :: y2 == q;
 }
 -/
 #guard_msgs in
 #eval storedStmts
   [.block "blk" [declNondet "y" (.ftvar "b")] .empty,
    declNondet "y2" (.ftvar "b"),
-   .assert "a" (LExpr.all Core.coreLoc "q" (some (.ftvar "b"))
+   .check "a" (LExpr.all Core.coreLoc "q" (some (.ftvar "b"))
                 (.eq Core.coreLoc (.read Core.coreLoc "y2" none) (.bvar Core.coreLoc 0)))
     .empty]
 
@@ -1380,7 +1380,7 @@ namespace AnnotationScopeTests
 open Lambda Imperative
 open Core.TestUtil (Env0 declNondet printEach stmtEnv tv var verdictOf)
 
-private def assertE (e : Expression.Expr) : Statement := Statement.assert "a" e .empty
+private def assertE (e : Expression.Expr) : Statement := Statement.check "a" e .empty
 
 private def annot (x : String) (ty : LMonoTy) : Expression.Expr := LExpr.read Core.coreLoc x
     (some ty)
@@ -1399,7 +1399,7 @@ private def verdict (ss : List Statement) : Std.Format :=
 /--
 info: {
   var y : int := 1;
-  assert [a]: y == 1;
+  check [a]: y == 1;
 }
 -/
 #guard_msgs in
@@ -1417,7 +1417,7 @@ info: {
 /--
 info: {
   var y : int := 1;
-  assert [a]: forall q : int :: q == y;
+  check [a]: forall q : int :: q == y;
 }
 -/
 #guard_msgs in
@@ -1448,7 +1448,7 @@ info: program Core;
 
 procedure P<a> (x : a)
 {
-  assert [a]: x == x;
+  check [a]: x == x;
 };
 -/
 #guard_msgs in
@@ -1461,13 +1461,13 @@ open Strata.Util (HMaps)
 /-- Solves `a` to the type of `value`, then declares `x : int`. -/
 private def solvedPrefix (value : Core.Expression.Expr) : List Statement :=
   [ declNondet "seed" (.ftvar "a"),
-    Statement.assert "solveA"
+    Statement.check "solveA"
       (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "seed" none) value) .empty,
     declNondet "x" .int ]
 
 /-- An assertion annotating `x` with `a`. -/
 private def annotatedXAssertion : Statement :=
-  Statement.assert "xAtA"
+  Statement.check "xAtA"
     (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "x" (some (.ftvar "a")))
       (LExpr.intConst Core.coreLoc 0)) .empty
 
@@ -1512,7 +1512,7 @@ private def solveAnnotationAfterOccurrence (value : Core.Expression.Expr) : List
   unsolvedAnnotationPrefix ++
     [ annotatedXAssertion,
       declNondet "later" (.ftvar "a"),
-      Statement.assert "solveLater"
+      Statement.check "solveLater"
         (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "later" none) value) .empty ]
 
 private def annotationSolvedLater (value : Core.Expression.Expr) : Std.Format :=
@@ -1563,9 +1563,9 @@ private def binderAnnotationExpression : Expression.Expr :=
 private def expressionBeforeLaterSolution
     (C : Expression.TyContext) (e value : Expression.Expr) : Std.Format :=
   verdictOf (Statement.typeCheckAux C stmtEnv Program.init none
-    [ Statement.assert "source" e .empty,
+    [ Statement.check "source" e .empty,
       declNondet "later" (.ftvar "a"),
-      Statement.assert "solveLater"
+      Statement.check "solveLater"
           (LExpr.eq Core.coreLoc (LExpr.read Core.coreLoc "later" none) value) .empty ])
 
 /-- The verdict on `e`, checked after `boolSolvedPrefix` solved `a` to `bool`. -/
@@ -1573,7 +1573,7 @@ private def expressionAfterExistingSolution
     (C : Expression.TyContext) (e : Expression.Expr) : Std.Format :=
   verdictOf do
     let (_, Env, _) ← Statement.typeCheckAux C stmtEnv Program.init none boolSolvedPrefix
-    Statement.typeCheckAux C Env Program.init none [Statement.assert "source" e .empty]
+    Statement.typeCheckAux C Env Program.init none [Statement.check "source" e .empty]
 
 /--
 info: ACCEPTED

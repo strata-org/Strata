@@ -334,6 +334,15 @@ theorem simp_cmd {base ctx : Ctx} {M : Expression.Factory} {T : List CoreIdent}
     obtain ⟨v, hv, -⟩ := eval_of_ok (c := base.carriers) hok I.typed hTe hd
     rw [simpCmd_assert]
     refine ⟨_, .eval_assert, .cons ⟨rfl, rfl, check_rel fun u => ?_⟩ .nil, I⟩
+    all_goals rw [hv, hpres v hv]
+  | .check l e md, .eval_check =>
+    have hTe : e.NamesIn (fun y : CoreIdent => y ∈ T) := namesIn_of_getFvars hT
+    have hd := defines_of_bound I.wf fun i hi => I.bound i (hT i hi) (by
+      obtain ⟨_, -, -, hdef, -⟩ := hok.1; exact hdef i hi)
+    obtain ⟨-, hpres⟩ := simp_expr S I hok hTe hd
+    obtain ⟨v, hv, -⟩ := eval_of_ok (c := base.carriers) hok I.typed hTe hd
+    rw [simpCmd_check]
+    refine ⟨_, .eval_check, .cons ⟨rfl, rfl, check_rel fun u => ?_⟩ .nil, I⟩
     rw [hv, hpres v hv]
   | .assume l e md, .eval_assume =>
     have hTe : e.NamesIn (fun y : CoreIdent => y ∈ T) := namesIn_of_getFvars hT

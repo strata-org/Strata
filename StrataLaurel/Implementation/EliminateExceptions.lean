@@ -224,13 +224,13 @@ private def asTypeOf (e : StmtExprMd) (ty : HighTypeMd) : StmtExprMd := nn (.AsT
 private def isTypeOf (e : StmtExprMd) (ty : HighTypeMd) : StmtExprMd := nn (.IsType e ty)
 /-- `assume c` — a free assumption. -/
 private def assumeOf (c : StmtExprMd) : StmtExprMd := nn (.Assume c)
-/-- `assert c; assume c; leave`. A Core assertion is not assumed by later checks, so
-    the `assume` keeps the verifier from reporting the failure again downstream (e.g.
+/-- `assert c; assume c; leave`, the assert check-only (`checkOnly`): the `assume` after it
+    assumes `c`, which keeps the verifier from reporting the failure again downstream (e.g.
     at the `value(…)` unwrap of a call); `leave` ends the path for the Core
     interpreter, which ignores `assume`s. -/
 private def assertThenLeave (c : StmtExprMd) (summary : String) (leave : StmtExprMd) :
     List StmtExprMd :=
-  [nn (.Assert c (some summary)), nn (.Assume c), leave]
+  [nn (.Assert c (some summary) true), nn (.Assume c), leave]
 private def notOf (c : StmtExprMd) : StmtExprMd := callStatic Operation.Not.procName [c]
 /-- A type as shown in an assertion summary. -/
 private def showType (ty : HighTypeMd) : String := toString (formatHighTypeVal ty.val)
@@ -643,7 +643,8 @@ private def lowerThrowingCall (ctx : Ctx) (callNode : StmtExprMd)
     (match capTy? with | some capTy => asTypeOf errVal capTy | none => errVal)
   let onBad : List StmtExprMd := match capTy? with
     | some capTy =>
-      ⟨.Assert (isTypeOf errVal capTy) (some (callEscapeSummary errTy)), callNode.source⟩ ::
+      -- Check-only: the `assume` after it assumes the same condition.
+      ⟨.Assert (isTypeOf errVal capTy) (some (callEscapeSummary errTy)) true, callNode.source⟩ ::
         assumeOf (isTypeOf errVal capTy) :: onBad
     | none => onBad
   let propagate := iteOf (resultApp exnResultIsBad (localRef callres))
@@ -1005,13 +1006,14 @@ private def lowerTry (ctx : Ctx) (src : FileRange)
         else if isSubtype lattice ti tp then [ setLocal vp (localRef vi) ]
         else if isSubtype lattice tp ti then
           -- In a capped procedure nothing behind the cast shows the exception is a
-          -- `tp`, so it is asserted.
-          (if toCappedProc then [⟨.Assert isTp (some (capSummary tp)), src⟩] else []) ++ cast
+          -- `tp`, so it is asserted. The asserts of these edges are check-only: the
+          -- `assume` right after each assumes its condition (`cast` starts with one).
+          (if toCappedProc then [⟨.Assert isTp (some (capSummary tp)) true, src⟩] else []) ++ cast
         else if crossesShared then
           ⟨.Assert isTp (some s!"the exception escaping this try fits the '{showType tp}' \
-              it propagates into"), src⟩ :: cast
+              it propagates into") true, src⟩ :: cast
         else if toCappedProc then
-          [ ⟨.Assert (litBool false) (some (capSummary tp)), src⟩, assumeOf (litBool false) ]
+          [ ⟨.Assert (litBool false) (some (capSummary tp)) true, src⟩, assumeOf (litBool false) ]
         else []
     | _, _ => []
   -- Pending unwinding `exit`s, one arm each: continue to the next crossed
@@ -1039,14 +1041,16 @@ private def lowerTry (ctx : Ctx) (src : FileRange)
     -- abruptly). There is one assertion per recorded throw site,
     -- `!($thrown && $throwSite == k)`, carrying that site's range and summary, so
     -- exactly the sites that can escape are reported. A site whose exception an
-    -- inner `try` passes on keeps its number, so the original throw is named.
+    -- inner `try` passes on keeps its number, so the original throw is named. The site
+    -- asserts are check-only: the `assume !$thrown` after them assumes each of their
+    -- conditions.
     let propagateThrown :=
       iteOf (localRef exnThrownVar) (blockOf (copyStmts ++ [exitTo thrownExit])) none
     let siteAsserts : List StmtExprMd := match siteVar with
       | some sv => sites.map (fun (k, siteSrc, summary) =>
           ⟨.Assert (notOf (andOf (localRef exnThrownVar)
               (callStatic Operation.Eq.procName [localRef sv, nn (.LiteralInt (Int.ofNat k))])))
-            (some summary), siteSrc⟩)
+            (some summary) true, siteSrc⟩)
       | none => []
     let onThrown : List StmtExprMd :=
       if outermost then

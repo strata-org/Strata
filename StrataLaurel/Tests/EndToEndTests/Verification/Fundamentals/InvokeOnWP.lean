@@ -38,14 +38,14 @@ procedure needsPAndQsInvoke2(): int {
 procedure fireAxiomUsingPattern(x: int)
   opaque
 {
-  assert P(x)
+  check P(x)
 };
 
 procedure axiomDoesNotFireBecauseOfPattern(x: int)
   opaque
 {
-  assert Q(x)
-//^^^^^^^^^^^ error: assertion could not be proved
+  check Q(x)
+//^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure A(x: int, y: real): bool;
@@ -58,14 +58,14 @@ procedure AAndB(x: int, y: real)
 procedure invokeA(x: int, y :real)
   opaque
 {
-  assert A(x, y)
+  check A(x, y)
 };
 
 procedure invokeB(x: int, y :real)
   opaque
 {
-  assert B(y)
-//^^^^^^^^^^^ error: assertion could not be proved
+  check B(y)
+//^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure R(x: int): bool;

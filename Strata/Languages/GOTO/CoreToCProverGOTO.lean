@@ -144,6 +144,9 @@ def Core.Cmd.renameVars (frto : Map String String) (c : Imperative.Cmd Core.Expr
   | .assert label e md =>
     let e' := substVarNames e frto
     .assert label e' (convertMetaData md)
+  | .check label e md =>
+    let e' := substVarNames e frto
+    .check label e' (convertMetaData md)
   | .cover label e md =>
     let e' := substVarNames e frto
     .cover label e' (convertMetaData md)

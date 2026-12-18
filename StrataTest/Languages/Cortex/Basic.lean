@@ -207,13 +207,14 @@ def castFailures (v : Int) (mode : CastMode) : Option Nat :=
 def castEvents (v : Int) (mode : CastMode) : Option (List String) :=
   (castRun v mode).map fun (_, t) => t.map fun
     | .assert a => s!"assert {a.label}"
+    | .check a => s!"check {a.label}"
     | .assume a => s!"assume {a.label}"
     | .cover a => s!"cover {a.label}"
 
 #guard ((castRun 5 .check).map (·.1)) == some (some (intC 5))
 #guard castFailures 5 .check == some 0
 #guard castFailures 0 .check == some 1
-#guard castEvents 0 .check == some ["assert constraint_pos_0"]
+#guard castEvents 0 .check == some ["check constraint_pos_0"]
 #guard castFailures 0 .assume == some 0
 #guard castEvents 0 .assume == some ["assume constraint_pos_0"]
 
@@ -237,7 +238,7 @@ info: ["constraint_pos: !(|Heap.allocated|($heap, |Heap.read|($heap, x, C.f))) |
   "constraint_pos: !(|Heap.allocated|($heap, x)) || int.gt(|Heap.read|($heap, x, C.f), 0)"]
 -/
 #guard_msgs in
-#eval readAssumed (.cmd (.assert "a" (heapRead (heapRead (fv "x") "C.f") "C.f") .empty))
+#eval readAssumed (.cmd (.check "a" (heapRead (heapRead (fv "x") "C.f") "C.f") .empty))
 
 /--
 info: ["constraint_pos: !(|Heap.allocated|($heap, x)) || int.gt(|Heap.read|($heap, x, C.f), 0)"]

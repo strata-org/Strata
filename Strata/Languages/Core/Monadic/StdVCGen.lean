@@ -22,7 +22,8 @@ compositional semantics as unfold lemmas.
 reference runtime `Runtime.ofPure P` are equal only after unfolding `Runtime.ofPure`: the event type
 `Imperative.Event P` and `(Runtime.ofPure P).Event`, and the kind of an event built by
 `(Runtime.ofPure P).event`. `lean_vcgen_norm` rewrites the first in the goal, and the equations
-`checkEvent_ofPure_assert`, `checkEvent_ofPure_assume`, `checkEvent_ofPure_cover` and
+`checkEvent_ofPure_assert`, `checkEvent_ofPure_check`, `checkEvent_ofPure_assume`,
+`checkEvent_ofPure_cover` and
 `emit_true`, `emit_false` read the matches and conditionals that `vcgen` would otherwise split.
 
 Key definitions: `lean_vcgen_norm`, `lean_vcgen_comp_run`, `compUnfolds`.
@@ -73,9 +74,9 @@ theorem map_cmdStep_toCfg {R : Runtime.{u, v} P} {C : Type v} (ρ : REnv P R) (g
   funext r
   cases r <;> rfl
 
-/-- The events of `evs` that are assertions are accepted by `chk`. -/
+/-- The events of `evs` that are assertions or check-only assertions are accepted by `chk`. -/
 @[expose] def AssertsAcc {R : Runtime.{u, v} P} (chk : R.Event → Bool) (evs : List R.Event) : Prop :=
-  ∀ e ∈ evs, R.kind e = .assert → chk e = true
+  ∀ e ∈ evs, R.kind e = .assert ∨ R.kind e = .check → chk e = true
 
 /-- Committing events whose assertions `chk` accepts ends normally in some state, or is blocked by
     a rejected assumption: it meets `post` when `post` holds in every state and every `blocked`
@@ -101,7 +102,10 @@ theorem map_cmdStep_toCfg {R : Runtime.{u, v} P} {C : Type v} (ρ : REnv P R) (g
     have hes : AssertsAcc chk es := fun e' h => hacc e' (List.mem_cons_of_mem _ h)
     split
     · next hk =>
-      rw [wp_bind, wp_check, he hk]
+      rw [wp_bind, wp_check, he (.inl hk)]
+      exact ih _ hes
+    · next hk =>
+      rw [wp_bind, wp_check, he (.inr hk)]
       exact ih _ hes
     · rw [wp_bind, wp_assume]
       split
@@ -118,6 +122,13 @@ theorem checkEvent_ofPure_assert (chk : (Runtime.ofPure P).Event → Bool) (l : 
     checkEvent (Runtime.ofPure P) chk ((Runtime.ofPure P).event .assert l e md f σ) =
       M.check (chk ((Runtime.ofPure P).event .assert l e md f σ))
         ((Runtime.ofPure P).event .assert l e md f σ) := rfl
+
+/-- Checking a check-only assertion event of the reference runtime is `M.check`. -/
+theorem checkEvent_ofPure_check (chk : (Runtime.ofPure P).Event → Bool) (l : String)
+    (e : P.Expr) (md : MetaData P) (f : P.Factory) (σ : P.Ident → Option P.Val) :
+    checkEvent (Runtime.ofPure P) chk ((Runtime.ofPure P).event .check l e md f σ) =
+      M.check (chk ((Runtime.ofPure P).event .check l e md f σ))
+        ((Runtime.ofPure P).event .check l e md f σ) := rfl
 
 /-- Checking an assumption event of the reference runtime is `M.assume`. -/
 theorem checkEvent_ofPure_assume (chk : (Runtime.ofPure P).Event → Bool) (l : String)
@@ -176,6 +187,7 @@ macro "lean_vcgen_comp_vcgen" : tactic => `(tactic| set_option experimental.vcge
   open Std.Internal.Order in (
   vcgen (errorOnMissingSpec := false) [map_eq_pure_bind, Strata.Semantics.Monadic.StdSpec.set_havoc, Strata.Semantics.Monadic.StdSpec.modify_havoc, Core.Monadic.StdVCGen.emit_true, Core.Monadic.StdVCGen.emit_false,
     Core.Monadic.StdVCGen.checkEvent_ofPure_assert, Core.Monadic.StdVCGen.checkEvent_ofPure_assume, Core.Monadic.StdVCGen.checkEvent_ofPure_cover,
+    Core.Monadic.StdVCGen.checkEvent_ofPure_check,
     Imperative.Monadic.cconf, Imperative.Monadic.ccfgConf, Imperative.Monadic.cstmt, Imperative.Monadic.cstmts, Imperative.Monadic.ccmds, Imperative.Monadic.ctransfer, Imperative.Monadic.cblock, Imperative.Monadic.ccfg, Imperative.Monadic.cbody, Imperative.Monadic.cmdMean, Imperative.Monadic.cmdStep,
     Imperative.Monadic.baseStep, Imperative.Monadic.commit, Imperative.Monadic.require, Imperative.Monadic.pick, Imperative.Monadic.pickBranch, Imperative.Monadic.keepFallback, Imperative.Monadic.guardVal, Imperative.Monadic.evalBool, Imperative.Monadic.loopStep,
     Imperative.Monadic.Outcome.andThen, Imperative.Monadic.closeBlock, Imperative.Monadic.callMeaning, Imperative.Monadic.callStep, Imperative.Monadic.callEntry, Imperative.Monadic.callExit, Imperative.Monadic.evalExprs,

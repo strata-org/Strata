@@ -81,7 +81,7 @@ def cmdToJson (e : Core.Command) (loc: SourceLoc) : Except String Json :=
           ← exprToJson (I:=CoreLParams) expr exprLoc
         ]
       ])
-    | .assert label expr _ => do
+    | .assert label expr _ | .check label expr _ => do
       let exprLoc : SourceLoc := { functionName := loc.functionName, lineNum := "7" }
       return (mkCodeBlock "expression" "7" loc.functionName #[
         mkSideEffect "function_call" "7" loc.functionName

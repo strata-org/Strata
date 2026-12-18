@@ -571,6 +571,7 @@ theorem wpStmt_arm {κ : RE P} (hκ : κ ≠ .top) (d : Nat) :
       · exact (set_nondet_a h).congrI (by simp [stmtsInits])
     · nomatch (wpStmt_set_none hnone h).1
   | .cmd (.cmd (.assume ..)), _, _, _, h | .cmd (.cmd (.assert ..)), _, _, _, h
+  | .cmd (.cmd (.check ..)), _, _, _, h
   | .cmd (.cmd (.cover ..)), _, _, _, h | .cmd (.call ..), _, _, _, h
   | .loop .., _, _, _, h | .ite .nondet .., _, _, _, h => by
     simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h

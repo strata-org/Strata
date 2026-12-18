@@ -67,7 +67,7 @@ cfg entry {
     goto loop;
   }
   done: {
-    assert [post]: int.ge(x, 0);
+    check [post]: int.ge(x, 0);
     return;
   }
 };
@@ -149,7 +149,7 @@ private def okCmd (c : Core.Command) : Bool :=
   | .cmd bc =>
     !(Core.Command.modifiedVars c).contains xId && !(Core.Command.definedVars c).contains xId &&
       match bc with
-      | .assert _ e _ => decide (Core.eraseLocs e = ge0 xId)
+      | .assert _ e _ | .check _ e _ => decide (Core.eraseLocs e = ge0 xId)
       | _ => true
   | _ => false
 
@@ -175,8 +175,9 @@ private def Inv (F : Core.Expression.Factory) (k : Int)
 private theorem cmd_asserts {f : Core.Expression.Factory} {σ σ' : SemanticStore Core.Expression}
     {bc : Imperative.Cmd Core.Expression} {ev : Trace Core.Expression}
     (h : Core.EvalCommandE π f σ (.cmd bc) σ' ev) :
-    ∀ a, Event.assert a ∈ ev → bc = .assert a.label a.expr a.metadata ∧ a.store = σ ∧
-      a.factory = f := by
+    ∀ a, Event.assert a ∈ ev ∨ Event.check a ∈ ev →
+      (bc = .assert a.label a.expr a.metadata ∨ bc = .check a.label a.expr a.metadata) ∧
+        a.store = σ ∧ a.factory = f := by
   cases Imperative.evalCmdExtE_cmd_iff.mp h <;> simp
 
 /-- `int.ge(x, 0)`, up to source locations, holds where `x` holds a non-negative integer. -/
@@ -195,7 +196,7 @@ private theorem step_inv {F : Core.Expression.Factory} (hF : F.factory = Core.Fa
     (hk : 0 ≤ k) {c c' : CFGConfig String Core.Command Core.Expression}
     {ev : Trace Core.Expression} (hinv : Inv F k c)
     (hstep : StepCFGE Core.Expression (Core.EvalCommandE π) c ev c') :
-    Inv F k c' ∧ ∀ a, Event.assert a ∈ ev → ∀ w,
+    Inv F k c' ∧ ∀ a, Event.assert a ∈ ev ∨ Event.check a ∈ ev → ∀ w,
       (Core.Logic.DenoteBasedInterp Core.Factory).holds w a := by
   obtain ⟨hf, hx, hok⟩ := hinv
   cases hstep with
@@ -215,8 +216,9 @@ private theorem step_inv {F : Core.Expression.Factory} (hF : F.factory = Core.Fa
     obtain ⟨⟨hm, hd⟩, ha⟩ := hc
     have hx' : σ' xId = some (intOf F k) := (Core.evalCommandE_frame hcmd hm hd).trans hx
     refine ⟨⟨hf, hx', rfl, fun c hc => hcs c (List.mem_cons_of_mem _ hc)⟩, fun a hae w => ?_⟩
-    obtain ⟨rfl, hs, hfa⟩ := cmd_asserts hcmd a hae
-    exact ge0_holds hF hk hx (hfa.trans hf) hs (by simpa using ha) w
+    obtain ⟨hbc, hs, hfa⟩ := cmd_asserts hcmd a hae
+    rcases hbc with rfl | rfl <;>
+      exact ge0_holds hF hk hx (hfa.trans hf) hs (by simpa using ha) w
   | goto_true _ => obtain ⟨rfl, -⟩ := hok; exact ⟨⟨hf, hx, rfl⟩, fun _ h => nomatch h⟩
   | goto_false _ => obtain ⟨rfl, -⟩ := hok; exact ⟨⟨hf, hx, rfl⟩, fun _ h => nomatch h⟩
   | nondet_true | nondet_false =>
@@ -228,27 +230,39 @@ private theorem run_inv {F : Core.Expression.Factory} (hF : F.factory = Core.Fac
     (hk : 0 ≤ k) {c c' : CFGConfig String Core.Command Core.Expression}
     {tr : Trace Core.Expression} (hinv : Inv F k c)
     (hrun : ReflTransTrace (StepCFGE Core.Expression (Core.EvalCommandE π)) c tr c') :
-    Inv F k c' ∧ ∀ a, Event.assert a ∈ tr → ∀ w,
+    Inv F k c' ∧ ∀ a, Event.assert a ∈ tr ∨ Event.check a ∈ tr → ∀ w,
       (Core.Logic.DenoteBasedInterp Core.Factory).holds w a := by
   induction hrun with
-  | refl => exact ⟨hinv, fun _ h => nomatch h⟩
+  | refl => exact ⟨hinv, fun _ h => by simp at h⟩
   | step _ _ _ _ _ hstep _ ih =>
     obtain ⟨h1, ha1⟩ := step_inv hF hk hinv hstep
     obtain ⟨h2, ha2⟩ := ih h1
-    exact ⟨h2, fun a ha => (List.mem_append.mp ha).elim (ha1 a) (ha2 a)⟩
+    exact ⟨h2, fun a ha => by
+      simp only [List.mem_append] at ha
+      rcases ha with (ha | ha) | (ha | ha)
+      · exact ha1 a (.inl ha)
+      · exact ha2 a (.inl ha)
+      · exact ha1 a (.inr ha)
+      · exact ha2 a (.inr ha)⟩
 
 /-- A trace whose assertions all hold in `w` has its assertions hold there, each after its
     assumptions. -/
 private theorem holdsIn_of_asserts {I : ConditionInterp Core.Expression} {w : I.World} :
-    ∀ {tr : Trace Core.Expression}, (∀ a, Event.assert a ∈ tr → I.holds w a) →
-      Trace.AssertionsHoldIn Core.Expression I w tr
+    ∀ {tr : Trace Core.Expression}, (∀ a, Event.assert a ∈ tr ∨ Event.check a ∈ tr →
+      I.holds w a) → Trace.AssertionsHoldIn Core.Expression I w tr
   | [], _ => trivial
   | .assume _ :: rest, h => fun _ =>
-    holdsIn_of_asserts (tr := rest) fun a ha => h a (List.mem_cons_of_mem _ ha)
-  | .assert _ :: rest, h => ⟨h _ List.mem_cons_self,
-    holdsIn_of_asserts (tr := rest) fun a ha => h a (List.mem_cons_of_mem _ ha)⟩
+    holdsIn_of_asserts (tr := rest) fun a ha =>
+      h a (ha.imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _))
+  | .assert _ :: rest, h => ⟨h _ (.inl List.mem_cons_self),
+    holdsIn_of_asserts (tr := rest) fun a ha =>
+      h a (ha.imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _))⟩
+  | .check _ :: rest, h => ⟨h _ (.inr List.mem_cons_self),
+    holdsIn_of_asserts (tr := rest) fun a ha =>
+      h a (ha.imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _))⟩
   | .cover _ :: rest, h =>
-    holdsIn_of_asserts (tr := rest) fun a ha => h a (List.mem_cons_of_mem _ ha)
+    holdsIn_of_asserts (tr := rest) fun a ha =>
+      h a (ha.imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _))
 
 /-! ## The triple -/
 

@@ -63,7 +63,7 @@ procedure impureContractIsNotLegal2(x: int)
 //          ^^^^^^ error: destructive assignments are not supported in transparent bodies or contracts
   opaque
 {
-  assert (x := 2) == 2
+  check (x := 2) == 2
 };
 #end
 

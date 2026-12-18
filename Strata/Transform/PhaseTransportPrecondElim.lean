@@ -125,9 +125,9 @@ private theorem mkWFLemmas_procsOK (taken : Std.HashSet String) (fns : List Func
     (fun ⟨hyps, names, lemmas⟩ hb s _ => ?_) q md (List.mem_reverse.1 h)
   simp only [mkWFLemmasStep]
   split
-  · exact hb
-  · exact fun q md h => (List.mem_cons.1 h).elim (fun h => nomatch h) (hb q md)
-  · exact hb
+  all_goals first
+    | exact hb
+    | exact fun q md h => (List.mem_cons.1 h).elim (fun h => nomatch h) (hb q md)
 
 /-- Rewriting the commands of a CFG keeps its labels. -/
 private theorem runCFGCmds_labels (f : Command → CoreTransformM (Option (List Command)))

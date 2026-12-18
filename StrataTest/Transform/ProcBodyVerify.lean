@@ -50,8 +50,8 @@ info: ok: verify_Test: {
     y := x;
     g := int.add(g, 1);
   }
-  assert [Test_ensures_1]: int.gt(y, 0);
-  assert [Test_ensures_2]: g == int.add(|old g|, 1);
+  check [Test_ensures_1]: int.gt(y, 0);
+  check [Test_ensures_2]: g == int.add(|old g|, 1);
 }
 -/
 #guard_msgs in
@@ -82,7 +82,7 @@ info: ok: verify_Simple: {
   body_Simple: {
     y := x;
   }
-  assert [Simple_ensures_1]: y;
+  check [Simple_ensures_1]: y;
 }
 -/
 #guard_msgs in
@@ -113,7 +113,7 @@ info: ok: verify_WithFree: {
     y := x;
   }
   assume [WithFree_ensures_2]: true;
-  assert [WithFree_ensures_3]: y == x;
+  check [WithFree_ensures_3]: y == x;
 }
 -/
 #guard_msgs in
@@ -150,9 +150,9 @@ info: ok: verify_MultipleModifies: {
     g1 := int.add(g1, 1);
     g2 := true;
   }
-  assert [MultipleModifies_ensures_1]: y == x;
-  assert [MultipleModifies_ensures_2]: g1 == int.add(|old g1|, 1);
-  assert [MultipleModifies_ensures_3]: g2;
+  check [MultipleModifies_ensures_1]: y == x;
+  check [MultipleModifies_ensures_2]: g1 == int.add(|old g1|, 1);
+  check [MultipleModifies_ensures_3]: g2;
 }
 -/
 #guard_msgs in

@@ -156,7 +156,7 @@ procedure mask(inout h : Heap, A : Locs, r : Ref, k : FieldId)
 spec { ensures [frame]: Heap.onlyModifies(old h, h, A); }
 cfg entry {
   entry: { branch (Locs.mem(A,r,k)) goto yes else goto no; }
-  yes: { assert [membership]: Locs.mem(A,r,k); return; }
+  yes: { check [membership]: Locs.mem(A,r,k); return; }
   no: { return; }
 };"
 
@@ -167,7 +167,7 @@ axiom [positive]: int.gt(n,0);
 function mask(h : Heap) : Locs { Locs.unallocated(h) }
 procedure save(h : Heap) {
   var saved : Locs := mask(h);
-  assert [same]: saved == Locs.unallocated(h);
+  check [same]: saved == Locs.unallocated(h);
 };"
 
 /-- Branches and CFG back edges allocate independently. Every generated declaration

@@ -56,7 +56,7 @@ private def transformed (p : Program) (phases : List PipelinePhase) : IO Unit :=
 `Bad` initializes an integer variable with a boolean, and is not among the procedures to
 verify; the run is refused all the same. -/
 
-private def goodProc : Decl := proc "Good" [Statement.assert "good" (.true Core.coreLoc) md]
+private def goodProc : Decl := proc "Good" [Statement.check "good" (.true Core.coreLoc) md]
 
 private def badProc : Decl :=
   proc "Bad" [Statement.init (ident "x") (.forAll [] .int) (.det (.true Core.coreLoc)) md]
@@ -97,7 +97,7 @@ private def accessor : Program :=
   { decls := [
       .type (.data [innerType]) md,
       proc "P" (inputs := [(ident "m", .tcons "Inner" [])])
-        [Statement.assert "x_zero"
+        [Statement.check "x_zero"
           (.eq Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc (ident "Inner..x") none)
                              (.read Core.coreLoc (ident "m") none))
             (intConst 0)) md]] }

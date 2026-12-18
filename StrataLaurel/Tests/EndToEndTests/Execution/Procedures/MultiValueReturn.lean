@@ -63,28 +63,28 @@ procedure bumpAndReport(x: int) returns (x: int, prev: int)
 procedure main() entry
 {
   assign var x: int, var y: int := swap(1, 2);
-  assert x == 2;
-  assert y == 1;
+  check x == 2;
+  check y == 1;
 
   assign var p: int, var q: int := swapOwnOutputs();
-  assert p == 2;
-  assert q == 1;
+  check p == 2;
+  check q == 1;
 
   assign var f1: bool, var v1: int := firstPositive(5);
-  assert f1;
-  assert v1 == 5;
+  check f1;
+  check v1 == 5;
   assign var f2: bool, var v2: int := firstPositive(-3);
-  assert !f2;
+  check !f2;
 
   assign var lo: int, var hi: int := transparentPair(7);
-  assert lo == 7;
-  assert hi == 8;
+  check lo == 7;
+  check hi == 8;
 
   var c: int := 10;
   var o: int;
   assign c, o := bumpAndReport(c);
-  assert c == 11;
-  assert o == 10
+  check c == 11;
+  check o == 10
 };
 #end
 
@@ -106,7 +106,7 @@ procedure swap(a: int, b: int) returns (x: int, y: int)
 procedure main() entry
 {
   assign var x: int, var y: int := swap(1, 2);
-  assert x == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

@@ -142,6 +142,7 @@ theorem CmdWellTyped.extra {X : String → Prop} {C D : LContext CoreLParams} {t
   | set_det x mty e md _ hf hexpr heq => exact .set_det _ x mty e md _ hf (he hexpr) heq
   | set_nondet x mty md _ hf heq => exact .set_nondet _ x mty md _ hf heq
   | assert l e md _ hexpr heq => exact .assert _ l e md _ (he hexpr) heq
+  | check l e md _ hexpr heq => exact .check _ l e md _ (he hexpr) heq
   | assume l e md _ hexpr heq => exact .assume _ l e md _ (he hexpr) heq
   | cover l e md _ hexpr heq => exact .cover _ l e md _ (he hexpr) heq
 

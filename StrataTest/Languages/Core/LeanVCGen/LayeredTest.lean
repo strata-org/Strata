@@ -67,8 +67,8 @@ spec {
   if (int.gt(x, 1)) { y := int.add(y, 1); }
   if (int.gt(x, 2)) { y := int.add(y, 1); }
   if (int.gt(x, 3)) { y := int.add(y, 1); }
-  assert [low]: int.ge(y, 0);
-  assert [high]: int.le(y, x);
+  check [low]: int.ge(y, 0);
+  check [high]: int.le(y, x);
 };
 #end
 
@@ -94,7 +94,7 @@ spec {
   exit_block: {
     if (int.lt(x, 0)) { exit exit_block; }
     y := x;
-    assert [pos]: int.ge(y, 0);
+    check [pos]: int.ge(y, 0);
   }
 };
 #end
@@ -120,8 +120,8 @@ spec {
   y := 0;
   if (int.gt(x, 1)) { y := int.add(y, 1); }
   if (int.gt(x, 2)) { y := int.add(y, 1); }
-  assert [low]: int.ge(y, 0);
-  assert [one]: int.ge(y, 1);
+  check [low]: int.ge(y, 0);
+  check [one]: int.ge(y, 1);
 };
 #end
 
@@ -156,7 +156,7 @@ spec {
   if (int.gt(x, 4)) { y := int.add(y, 1); }
   if (int.gt(x, 5)) { y := int.add(y, 1); }
   if (int.gt(x, 6)) { y := int.add(y, 1); }
-  assert [high]: int.le(y, x);
+  check [high]: int.le(y, x);
 };
 #end
 
@@ -175,8 +175,8 @@ procedure eqAdd(n : int, out r : int)
 spec { ensures [post]: (r == int.add(n, n)); }
 {
   r := int.add(n, n);
-  assert [a]: r == int.add(n, n);
-  assert [b]: int.sub(r, r) == 0;
+  check [a]: r == int.add(n, n);
+  check [b]: int.sub(r, r) == 0;
 };
 procedure Double(n : int, out result : int)
 spec { ensures [double_correct]: (result == int.mul(n, 2)); }
@@ -185,9 +185,9 @@ procedure TestProc(x : int, out output : int)
 spec { ensures [testProc_result]: (output == int.mul(x, 4)); }
 {
   call Double(x, out output);
-  assert [twice]: output == int.mul(x, 2);
+  check [twice]: output == int.mul(x, 2);
   call Double(output, out output);
-  assert [quad]: output == int.mul(x, 4);
+  check [quad]: output == int.mul(x, 4);
 };
 #end
 
@@ -216,7 +216,7 @@ spec { requires [nonneg]: (int.ge(x, 0)); }
   var b : bool := false;
   if (int.gt(x, 1)) { b := true; }
   if (b) { y := int.add(y, 1); }
-  assert [ylex]: int.le(y, x);
+  check [ylex]: int.le(y, x);
 };
 procedure exits(x : int, out y : int)
 spec { ensures [post]: (int.ge(y, 0)); }
@@ -224,10 +224,10 @@ spec { ensures [post]: (int.ge(y, 0)); }
   y := 0;
   blk: {
     if (int.gt(x, 5)) { y := 1; exit blk; } else { y := 2; }
-    assert [inner]: y == 2;
+    check [inner]: y == 2;
     if (int.gt(x, 2)) { y := int.add(y, 1); }
   }
-  assert [after]: int.ge(y, 1);
+  check [after]: int.ge(y, 1);
 };
 #end
 
@@ -253,8 +253,8 @@ spec { requires [nonneg]: (int.ge(x, 0)); }
   if (int.gt(x, 2)) { if (int.gt(x, 6)) { y := int.add(y, 2); } else { y := int.add(y, 1); } }
   if (int.gt(x, 3)) { if (int.gt(x, 7)) { y := int.add(y, 2); } else { y := int.add(y, 1); } }
   if (int.gt(x, 4)) { if (int.gt(x, 8)) { y := int.add(y, 2); } else { y := int.add(y, 1); } }
-  assert [le8]: int.le(y, 8);
-  assert [ge0]: int.ge(y, 0);
+  check [le8]: int.le(y, 8);
+  check [ge0]: int.ge(y, 0);
 };
 #end
 
@@ -282,7 +282,7 @@ spec { requires [nonneg]: (int.ge(x, 0)); }
   if (int.gt(x, 4)) { y := int.add(y, 1); } else { z := int.add(z, 1); }
   if (int.gt(x, 5)) { y := int.add(y, 1); } else { z := int.add(z, 1); }
   if (int.gt(x, 6)) { y := int.add(y, 1); } else { z := int.add(z, 1); }
-  assert [high]: int.le(y, x);
+  check [high]: int.le(y, x);
 };
 #end
 
@@ -303,56 +303,56 @@ program Core;
 procedure same(x : int, out y : int)
 {
   if (int.gt(x, 0)) { y := int.add(x, 1); } else { y := int.add(x, 1); }
-  assert [sameEq]: y == int.add(x, 1);
+  check [sameEq]: y == int.add(x, 1);
 };
 procedure oneSided(x : int, out y : int)
 spec { ensures [neqPost]: (y != 2); }
 {
   y := 0;
   if (int.gt(x, 0)) { y := 1; }
-  assert [addZero]: int.add(y, 0) == y;
-  assert [zeroOrOne]: (y == 0) || (y == 1);
-  assert [notEq]: !(y == 2);
-  assert [neq]: y != 2;
-  assert [selfEq]: y == y;
+  check [addZero]: int.add(y, 0) == y;
+  check [zeroOrOne]: (y == 0) || (y == 1);
+  check [notEq]: !(y == 2);
+  check [neq]: y != 2;
+  check [selfEq]: y == y;
 };
 procedure eqIf(x : int, out y : int)
 spec { ensures [eqPost]: (y == int.add(x, 1)) || (y == int.add(x, 2)); }
 {
   var b : bool := false;
   if (int.gt(x, 0)) { y := int.add(x, 1); b := true; } else { y := int.add(x, 2); }
-  assert [eqBranch]: (y == int.add(x, 1)) || (y == int.add(x, 2));
-  assert [eqFlag]: b == int.gt(x, 0);
+  check [eqBranch]: (y == int.add(x, 1)) || (y == int.add(x, 2));
+  check [eqFlag]: b == int.gt(x, 0);
 };
 procedure nested(x : int, out y : int, out w : int)
 {
   y := 0;
   if (int.gt(x, 0)) { y := 1; }
-  assert [disjNeq]: (y != 2) || (x == 0);
-  assert [disjEq]: ((y == 0) || (y == 1)) || (x == 7);
-  assert [implNeq]: int.gt(x, 0) ==> (y != 0);
-  assert [dblNeg]: (!(!(y == 1))) || (y == 0);
+  check [disjNeq]: (y != 2) || (x == 0);
+  check [disjEq]: ((y == 0) || (y == 1)) || (x == 7);
+  check [implNeq]: int.gt(x, 0) ==> (y != 0);
+  check [dblNeg]: (!(!(y == 1))) || (y == 0);
   w := 0;
   if (y != 2) { w := 1; }
-  assert [condNeq]: w == 1;
-  if (!(y == 0)) { assert [condNot]: int.gt(y, 0); }
+  check [condNeq]: w == 1;
+  if (!(y == 0)) { check [condNot]: int.gt(y, 0); }
 };
 procedure nestedMerge(x : int, out y : int, out b : bool)
 {
   b := false;
   if (int.gt(x, 3)) { y := 7; b := true; } else { y := 9; }
-  assert [mergeNeq]: (y != 8) || int.gt(x, 3);
-  assert [boolNeq]: (b != true) ==> !(int.gt(x, 3));
+  check [mergeNeq]: (y != 8) || int.gt(x, 3);
+  check [boolNeq]: (b != true) ==> !(int.gt(x, 3));
 };
 procedure neqGuard(x : int, out y : int, out w : int, out v : int)
 {
   y := 0;
   if (int.gt(x, 0)) { y := 1; }
   if (y != 0) { w := 1; } else { w := 2; }
-  assert [flatNeq]: int.gt(x, 0) ==> (w == 1);
+  check [flatNeq]: int.gt(x, 0) ==> (w == 1);
   v := 0;
   if (int.gt(x, 5)) { if (y != 0) { v := 1; } else { v := 2; } }
-  assert [nestNeq]: int.gt(x, 5) ==> (v == 1);
+  check [nestNeq]: int.gt(x, 5) ==> (v == 1);
 };
 #end
 
@@ -404,9 +404,9 @@ spec { requires [nn]: int.ge(x, 0); }
   if (b1) { y := int.add(y, 1); }
   if (b2) { y := int.add(y, 1); }
   if (b3) { y := int.add(y, 1); }
-  assert [fle]: int.le(y, x);
-  assert [fne]: (y != int.add(x, 1)) || (b0 != b1);
-  assert [fwrong]: (y != 2) || b0;
+  check [fle]: int.le(y, x);
+  check [fne]: (y != int.add(x, 1)) || (b0 != b1);
+  check [fwrong]: (y != 2) || b0;
 };
 #end
 
@@ -432,10 +432,10 @@ spec { ensures [post1]: (int.ge(y, 1)); }
     inner: {
       if (int.gt(x, 5)) { y := 1; exit outer; } else { y := 2; exit inner; }
     }
-    assert [mid1]: int.ge(y, 2);
+    check [mid1]: int.ge(y, 2);
     y := int.add(y, 1);
   }
-  assert [after1]: int.ge(y, 1);
+  check [after1]: int.ge(y, 1);
 };
 procedure twoExits(x : int, out y : int)
 spec { ensures [post2]: (int.ge(y, 1)); }
@@ -447,10 +447,10 @@ spec { ensures [post2]: (int.ge(y, 1)); }
       if (int.gt(x, 2)) { y := 2; exit inner; }
       y := 3;
     }
-    assert [mid2]: int.ge(y, 2);
+    check [mid2]: int.ge(y, 2);
     if (int.gt(x, 0)) { y := int.add(y, 1); }
   }
-  assert [after2]: int.ge(y, 1);
+  check [after2]: int.ge(y, 1);
 };
 #end
 
@@ -478,7 +478,7 @@ spec {
   y := 0;
   if (int.gt(x, 1)) { if (int.gt(x, 5)) { y := 3; } else { y := 1; } } else { y := 2; }
   if (int.gt(x, 2)) { y := int.add(y, 1); }
-  assert [ok]: int.le(y, 4);
+  check [ok]: int.le(y, 4);
 };
 #end
 
@@ -504,7 +504,7 @@ spec {
     r := 0;
   } else {
     call down(int.sub(n, 1), out r);
-    assert [rz]: r == 0;
+    check [rz]: r == 0;
   }
 };
 #end

@@ -696,7 +696,7 @@ public theorem parent_of_mem_childrenArr {r : Result} {j p : Nat}
   (∃ Y, (OblPt nodes Y ∨ ChildPt nodes Y) ∧ ∃ a b, c ∈ entryCmds Y.1 a Y.2 b) ∨
     (∃ (j : Nat) (n : Node) (o : Obl), nodes[j]? = some n ∧ o ∈ n.obls.toList ∧
       c = checkCmd o) ∨
-    c = CmdExt.cmd (Cmd.assert "<symexec_tree_depth>" Core.false #[])
+    c = CmdExt.cmd (Cmd.check "<symexec_tree_depth>" Core.false #[])
 
 /-- The commands that write a node's obligations are entries of their points or their checks. -/
 private theorem mem_oblCmds {nodes : Array Node} {j : Nat} {n : Node}

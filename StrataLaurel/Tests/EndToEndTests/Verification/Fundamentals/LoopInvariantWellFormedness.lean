@@ -344,7 +344,7 @@ procedure single() opaque {
     x := x + 1;
     if (x < 10) then { goto bb1 };
     if (x > 100) then { z := 1 };
-    assert z == 0
+    check z == 0
   } bb2
 };
 #end
@@ -370,6 +370,6 @@ procedure flat() opaque {
     i := i + 1;
     if (!(i >= 100)) then { goto bb1 }
   } bb12;
-  { assert i == 2 } bb14
+  { check i == 2 } bb14
 };
 #end

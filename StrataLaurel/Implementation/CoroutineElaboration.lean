@@ -504,7 +504,7 @@ private def linearize (naming : FieldNaming) (resumeParam : Option Identifier)
     -- `self#…` fields. `decreases` is dropped — termination is a separate
     -- obligation against `$pc`, not expressible as an inline assert.
     let asserts : List StmtExprMd := invs.map fun i =>
-      { val := .Assert i none, source := i.source }
+      { val := .Assert i none true, source := i.source }
     let head ← freshState
     let bodyEnd ← freshState
     -- Body's continuation is `bodyEnd` (assert, then back to `head`), so

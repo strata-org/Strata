@@ -628,7 +628,7 @@ private def binderAtTypeParamPgm :=
 program Core;
 
 function allEq<a>(x : a) : bool { forall y : a :: y == y }
-procedure P() { assert [allEqInt]: allEq(1); };
+procedure P() { check [allEqInt]: allEq(1); };
 #end
 
 /--

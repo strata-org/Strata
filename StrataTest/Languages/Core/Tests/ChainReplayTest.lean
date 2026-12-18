@@ -35,7 +35,7 @@ private def setS (x : String) (n : Int) : Statement :=
   .cmd (.cmd (.set (id x) (.det (int n)) md))
 /-- Target assert `a == rhs`. -/
 private def tgtA (rhs : Int) : Statement :=
-  .cmd (.cmd (.assert "tgt" (.eq default (v "a") (int rhs)) md))
+  .cmd (.cmd (.check "tgt" (.eq default (v "a") (int rhs)) md))
 private def tgtId : AssertId Expression :=
   { label := "tgt", md := md }
 
@@ -151,7 +151,7 @@ private def piCallee : String → Option Procedure :=
 /-- `call callee(a; out y)`. -/
 private def callS : Statement :=
   .cmd (CmdExt.call "callee" none [.inArg (v "a"), .outArg (id "y")] md)
-private def tgtY : Statement := .cmd (.cmd (.assert "tgtY" (.eq default (v "y") (int 0)) md))
+private def tgtY : Statement := .cmd (.cmd (.check "tgtY" (.eq default (v "y") (int 0)) md))
 private def tgtIdY : AssertId Expression := { label := "tgtY", md := md }
 
 -- The read set of a pending call is its actuals: input `a`, write-back target `y`.

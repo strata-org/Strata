@@ -74,12 +74,12 @@ program Core;
 procedure P(x : int)
 cfg entry {
   entry: {
-    assert [live]: (x == x);
+    check [live]: (x == x);
     return;
   }
   dead: {
     cover [dead_cover]: (x == x);
-    assert [dead_assert]: (x == 0);
+    check [dead_assert]: (x == 0);
     return;
   }
 };
@@ -144,7 +144,7 @@ procedure T(x : int, c : bool, d : bool, out r : int) {
   if (c) { z := 1; } else { z := 2; }
   if (c) { z := 1; } else { z := 2; }
   if (d) { r := 1; } else { call F(x, out r); }
-  assert [tgt]: (int.gt(r, 0));
+  check [tgt]: (int.gt(r, 0));
 };
 #end
 
@@ -173,12 +173,12 @@ procedure Test(y : int)
 {
   if (int.gt(y, 0)) {
     var t : int := 1;
-    assert [a]: (t == 1);
+    check [a]: (t == 1);
   } else {
     var t : bool := true;
-    assert [b]: (t == true);
+    check [b]: (t == true);
   }
-  assert [c]: (y == y);
+  check [c]: (y == y);
 };
 #end
 
@@ -291,7 +291,7 @@ procedure S(n : int)
   while (int.lt(i, n)) invariant (int.ge(i, 0)) {
     i := int.add(i, 1);
   }
-  assert [s_ok]: (int.ge(i, 0));
+  check [s_ok]: (int.ge(i, 0));
 };
 procedure Q(x : int, out y : int)
 spec { ensures [q_ok]: (y == x); }
@@ -421,8 +421,8 @@ def lambdaGoal :=
 program Core;
 procedure P(p : bool, q : bool)
 {
-  assert [lam]: (fun y : int => p) == (fun y : int => q);
-  assert [ok]: (p == p);
+  check [lam]: (fun y : int => p) == (fun y : int => q);
+  check [ok]: (p == p);
 };
 #end
 
@@ -502,7 +502,7 @@ program Core;
 procedure P(n : int)
 cfg entry {
   entry: { goto loop; }
-  loop: { var t : int := 1; assert [t1]: (t == 1); goto loop, done; }
+  loop: { var t : int := 1; check [t1]: (t == 1); goto loop, done; }
   done: { return; }
 };
 #end
@@ -618,7 +618,7 @@ cfg entry {
     call Q(out y);
     call Q(out y);
     call Q(out y);
-    assert [last]: (int.ge(y, 0));
+    check [last]: (int.ge(y, 0));
     return;
   }
 };
@@ -639,6 +639,7 @@ cfg entry {
         | .structured ss _ => ss.filterMap fun s => match s with
           | .ite _ arm _ _ =>
             let label := arm.findSome? fun s => match s with
+              | .cmd (.cmd (.check l _ _))
               | .cmd (.cmd (.assert l _ _)) => some l
               | _ => none
             some (label.getD "", (arm.filter fun s => match s with
@@ -713,14 +714,14 @@ procedure P(a : int, c : bool) {
   var b : int := 1;
   function addb(v : int) : int { int.add(v, b) }
   b := 5;
-  assert [cap]: (addb(0) == 1);
-  assert [plain]: (a == a);
+  check [cap]: (addb(0) == 1);
+  check [plain]: (a == a);
   if (c) {
     function sq(v : int) : int { int.mul(v, v) }
-    assert [s1]: (int.ge(sq(a), 0));
+    check [s1]: (int.ge(sq(a), 0));
   } else {
     function sq(v : bool) : bool { v }
-    assert [s2]: (sq(true));
+    check [s2]: (sq(true));
   }
 };
 #end
@@ -819,7 +820,7 @@ procedure P(c : bool, d : bool) {
   if (c) { f := fun y : int => 7; }
   assume (f(0) == 0);
   if (d) { f := fun y : int => 1; }
-  assert [bad]: (f(0) == 0);
+  check [bad]: (f(0) == 0);
 };
 #end
 
@@ -834,7 +835,7 @@ cfg entry {
   a2: { goto a3; }
   a3: { assume (true); goto j; }
   b: { goto j; }
-  j: { assert [bad]: (f(0) == 0); return; }
+  j: { check [bad]: (f(0) == 0); return; }
 };
 #end
 
@@ -865,7 +866,7 @@ procedure P(c : bool) {
   var f : int -> int := fun y : int => 0;
   if (c) { f := fun y : int => 0; }
   cover [cvBad]: (f(0) == 5);
-  assert [aOk]: (f(0) == 0);
+  check [aOk]: (f(0) == 0);
 };
 #end
 
@@ -876,7 +877,7 @@ procedure P(c : bool) {
   var f : int -> int := fun y : int => 0;
   if (c) { f := fun y : int => 1; }
   cover [cvDiv]: (f(0) == 5);
-  assert [aDiv]: (f(0) == 0);
+  check [aDiv]: (f(0) == 0);
 };
 #end
 
@@ -932,7 +933,7 @@ procedure S(n : int)
   while (int.lt(i, n)) invariant (int.ge(i, 0)) {
     i := int.add(i, 1);
   }
-  assert [s_ok]: (int.ge(i, 0));
+  check [s_ok]: (int.ge(i, 0));
 };
 procedure Q(a : int, out r : int)
 spec { ensures [q_ok]: (int.ge(r, 0)); }
@@ -1149,10 +1150,10 @@ procedure P(c : bool, x : int) {
   var f : int -> int := fun y : int => y;
   var h : int -> int := fun y : int => 0;
   var g : int -> int := f;
-  assert [copy_ok]: (g(1) == 1);
-  assert [copy_bad]: (g(1) == 2);
+  check [copy_ok]: (g(1) == 1);
+  check [copy_bad]: (g(1) == 2);
   var k : int -> int := if c then f else h;
-  assert [plain]: (x == x);
+  check [plain]: (x == x);
 };
 #end
 
@@ -1177,9 +1178,9 @@ def branchLocalFn :=
 program Core;
 procedure R(c : bool) {
   var f : int -> int := fun y : int => int.add(y, 1);
-  if (c) { var g : int -> int := fun y : int => y; assert [r0]: (g(1) == 1); }
-  assert [r1]: (f(1) == 2);
-  assert [r2]: (f(1) == 3);
+  if (c) { var g : int -> int := fun y : int => y; check [r0]: (g(1) == 1); }
+  check [r1]: (f(1) == 2);
+  check [r2]: (f(1) == 3);
 };
 #end
 
@@ -1246,9 +1247,9 @@ def twoAsserts :=
 #strata
 program Core;
 procedure P(x : int, c : bool) {
-  assert [a1]: (int.ge(x, x));
+  check [a1]: (int.ge(x, x));
   if (c) { assume (int.gt(x, 0)); }
-  assert [a2]: (int.ge(x, 0));
+  check [a2]: (int.ge(x, 0));
 };
 #end
 
@@ -1291,9 +1292,9 @@ program Core;
 procedure P(c : bool, x : int)
 cfg entry {
   entry: { branch (c) goto a else goto b; }
-  a: { var f : int -> int := fun y : int => int.add(y, 1); assert [fa]: (f(0) == 1); goto j; }
-  b: { var f : int -> int := fun y : int => int.add(y, 2); assert [fb]: (f(0) == 2); goto j; }
-  j: { assert [after]: (int.gt(x, x)); return; }
+  a: { var f : int -> int := fun y : int => int.add(y, 1); check [fa]: (f(0) == 1); goto j; }
+  b: { var f : int -> int := fun y : int => int.add(y, 2); check [fb]: (f(0) == 2); goto j; }
+  j: { check [after]: (int.gt(x, x)); return; }
 };
 #end
 
@@ -1331,6 +1332,7 @@ private def postChecks : Nat :=
     | .proc r _ => match r.body with
       | .structured ss _ => n + (ss.filter fun s => match s with
         | .ite _ arm _ _ => arm.any fun t => match t with
+          | .cmd (.cmd (.check l _ _))
           | .cmd (.cmd (.assert l _ _)) => l == "post"
           | _ => false
         | _ => false).length
@@ -1393,7 +1395,7 @@ procedure P(c : bool)
 cfg entry {
   entry: { branch (c) goto a else goto j; }
   a: { var t : int := 1; goto j; }
-  j: { assert [t_pos]: (int.gt(t, 0)); return; }
+  j: { check [t_pos]: (int.gt(t, 0)); return; }
 };
 #end
 
@@ -1443,7 +1445,7 @@ function |c@1|() : int;
 axiom [ax]: |c@1|() == 5;
 procedure P(c : int)
 cfg entry {
-  entry: { assert [a]: (c == 5); return; }
+  entry: { check [a]: (c == 5); return; }
 };
 #end
 
@@ -1469,7 +1471,7 @@ program Core;
 function |$__vcA_0|() : bool;
 axiom [ax]: !(|$__vcA_0|());
 procedure P(x : int) {
-  assert [a]: (x == 5);
+  check [a]: (x == 5);
 };
 #end
 
@@ -1783,7 +1785,7 @@ cfg entry {
   loop: { branch (int.lt(i, n)) goto body else goto done; }
   body: { call f(out s); i := int.add(i, 1); goto loop; }
   done: { branch (s == 0) goto bad else goto ok; }
-  bad: { assert [unreach]: (false); assert [reached]: (s == 0); return; }
+  bad: { check [unreach]: (false); check [reached]: (s == 0); return; }
   ok: { return; }
 };
 #end
@@ -1919,17 +1921,17 @@ procedure g(x : int, out y : int) spec { ensures (y == int.add(x, 1)); } { y := 
 procedure C(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 5; call g(7, out r);
-    assert [c_bad]: ($__callElimTmp_arg_0 == 7); return; }
+    check [c_bad]: ($__callElimTmp_arg_0 == 7); return; }
 };
 procedure D($__callElimTmp_arg_0 : int, out r : int)
 spec { requires ($__callElimTmp_arg_0 == 5); }
 cfg entry {
-  entry: { call g(7, out r); assert [d_bad]: ($__callElimTmp_arg_0 == 7); return; }
+  entry: { call g(7, out r); check [d_bad]: ($__callElimTmp_arg_0 == 7); return; }
 };
 procedure E(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 5; call g(7, out r);
-    assert [e_ok]: ($__callElimTmp_arg_0 == 5); return; }
+    check [e_ok]: ($__callElimTmp_arg_0 == 5); return; }
 };
 #end
 
@@ -1963,7 +1965,7 @@ procedure h(inout s : int) spec { ensures (s == int.add(old s, 1)); } { s := int
 procedure SI(n : int, out r : int)
 { var s : int := 0; var $__callElimTmp_s_1 : int := 5; var $__callElimOld_s_2 : int := 5;
   call h(inout s);
-  assert [si_bad]: (int.add($__callElimTmp_s_1, $__callElimOld_s_2) == 0); };
+  check [si_bad]: (int.add($__callElimTmp_s_1, $__callElimOld_s_2) == 0); };
 #end
 
 def structuredTempClashArg :=
@@ -1972,7 +1974,7 @@ program Core;
 procedure g(x : int, out y : int) spec { ensures (y == int.add(x, 1)); } { y := int.add(x, 1); };
 procedure SC(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 5; call g(7, out r);
-  assert [sc_bad]: ($__callElimTmp_arg_0 == 7); };
+  check [sc_bad]: ($__callElimTmp_arg_0 == 7); };
 #end
 
 /--
@@ -2012,27 +2014,27 @@ procedure g2(x : int, out y : int) spec { requires [g2_pre]: (x == 5); ensures (
 procedure H(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 5; call g2($__callElimTmp_arg_0, out r);
-    assert [h_ok]: (r == 6); return; }
+    check [h_ok]: (r == 6); return; }
 };
 procedure SH(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 5; call g2($__callElimTmp_arg_0, out r);
-  assert [sh_ok]: (r == 6); };
+  check [sh_ok]: (r == 6); };
 procedure F(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-    assert [f_bad]: ($__callElimTmp_arg_0 == 100); return; }
+    check [f_bad]: ($__callElimTmp_arg_0 == 100); return; }
 };
 procedure G(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-    assert [g_bad]: false; return; }
+    check [g_bad]: false; return; }
 };
 procedure SF(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-  assert [sf_bad]: ($__callElimTmp_arg_0 == 100); };
+  check [sf_bad]: ($__callElimTmp_arg_0 == 100); };
 procedure SG(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-  assert [sg_bad]: false; };
+  check [sg_bad]: false; };
 #end
 
 /--
@@ -2094,7 +2096,7 @@ cfg entry {
   loop: { branch (int.lt(i, n)) goto body else goto done; }
   body: { call Q(out r); i := int.add(i, 1); goto loop; }
   done: { branch (r == 0) goto bad else goto ok; }
-  bad: { assert [unreach]: (false); return; }
+  bad: { check [unreach]: (false); return; }
   ok: { return; }
 };
 #end
@@ -2124,7 +2126,7 @@ function $__callElimTmp_arg_0(x : int) : int { 100 }
 procedure g(x : int, out y : int) spec { ensures (y == int.add(x, 1)); } { y := int.add(x, 1); };
 procedure K(n : int, out r : int)
 cfg entry {
-  entry: { call g(7, out r); assert [k_ok]: ($__callElimTmp_arg_0(r) == 100); return; }
+  entry: { call g(7, out r); check [k_ok]: ($__callElimTmp_arg_0(r) == 100); return; }
 };
 #end
 
@@ -2287,7 +2289,7 @@ function |y@1|() : int;
 function |y@2|() : int;
 axiom [ax1]: (|y@1|() == 5);
 axiom [ax2]: (|y@2|() == 5);
-procedure P(out y : int) { y := 3; assert [bad]: (y == 4); };
+procedure P(out y : int) { y := 3; check [bad]: (y == 4); };
 #end
 
 /-- info: [(bad, fail)]
@@ -2328,7 +2330,7 @@ cfg entry {
   body: { j := int.add(j, 1); k := int.add(k, 1); goto loop; }
   done: { branch (n == 1) goto recb else goto chk; }
   recb: { call P(0, out r); goto chk; }
-  chk: { assert [a]: (int.ge(k, 1)); return; }
+  chk: { check [a]: (int.ge(k, 1)); return; }
 };
 #end
 
@@ -2353,7 +2355,7 @@ def forgedCutMarker :=
 program Core;
 procedure P(out r : int)
 cfg entry {
-  entry: { r := 0; assume [$__cfgLoopElimAssume_x]: (true); assert [bad]: (r == 1); return; }
+  entry: { r := 0; assume [$__cfgLoopElimAssume_x]: (true); check [bad]: (r == 1); return; }
 };
 #end
 
@@ -2429,7 +2431,7 @@ cfg entry {
   body: { j := int.add(j, 1); k := int.add(k, 1); goto loop; }
   done: { branch (n == 1) goto recb else goto chk; }
   recb: { call P(0, out r); goto chk; }
-  chk: { assert [a]: (int.ge(k, 1)); return; }
+  chk: { check [a]: (int.ge(k, 1)); return; }
 };
 #end
 
@@ -2444,7 +2446,7 @@ cfg entry {
   body: { j := int.add(j, 1); k := int.add(k, 1); goto loop; }
   done: { branch (n == 1) goto recb else goto chk; }
   recb: { call P(0, out r); goto chk; }
-  chk: { assert [a]: (int.ge(k, 1)); return; }
+  chk: { check [a]: (int.ge(k, 1)); return; }
 };
 #end
 
@@ -2629,7 +2631,7 @@ program Core;
 procedure P($__s2u_nondet_ite$_2 : bool)
 {
   if * { } else { }
-  assert [a]: ($__s2u_nondet_ite$_2 == $__s2u_nondet_ite$_2);
+  check [a]: ($__s2u_nondet_ite$_2 == $__s2u_nondet_ite$_2);
 };
 #end
 

@@ -112,11 +112,11 @@ procedure strConcat(a: string, b: string) : string
 };
 
 procedure userProceduresWin() entry opaque {
-  assert intAdd(5, 3) == 2;
-  assert !eq(1, 1);
-  assert strConcat("a", "b") == "a";
+  check intAdd(5, 3) == 2;
+  check !eq(1, 1);
+  check strConcat("a", "b") == "a";
   // The operators themselves are unaffected: `+` is still `$add`.
-  assert 5 + 3 == 8;
-  assert (1 == 1)
+  check 5 + 3 == 8;
+  check (1 == 1)
 };
 #end

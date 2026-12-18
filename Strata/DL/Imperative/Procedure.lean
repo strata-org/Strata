@@ -310,7 +310,8 @@ instance [HasFvars P] [HasVarsImp P C] [ProcedureHeader P Hdr] :
     (checks : ListMap String (Check P)) : List C :=
   checks.toList.map fun (label, check) => HasPassiveCmds.assume label check.expr check.md
 
-/-- An `assert` of each clause of `checks`. A free clause is not checked: it becomes
+/-- A check-only assertion (`check`, which later checks do not assume) of each clause of
+    `checks`. A free clause is not checked: it becomes
     `assume true`, its label and expression kept in the metadata, with the message
     `FreePostCondition`. -/
 @[expose] def Check.asserts {P : PureExpr} {C : Type} [HasBool P] [HasPassiveCmds P C]
@@ -324,10 +325,11 @@ instance [HasFvars P] [HasVarsImp P C] [ProcedureHeader P Hdr] :
       HasPassiveCmds.assume label HasBool.tt
         ((MetaData.pushElem (MetaData.pushElem #[] (.label label) (.expr check.expr))
           (.label label) (.msg "FreePostCondition")))
-    | .Default => HasPassiveCmds.assert label check.expr check.md
+    | .Default => HasPassiveCmds.check label check.expr check.md
 
 /-- The statement list that checks `body` against the contract of `p`: an `assume` of each
-    precondition, then `body`, then an `assert` of each postcondition (`Check.asserts`). -/
+    precondition, then `body`, then a check-only assertion of each postcondition
+    (`Check.asserts`). -/
 @[expose] def Procedure.contractWrapped [HasBool P] [HasPassiveCmds P C] (p : Procedure P C Hdr)
     (body : List (Stmt P C)) : List (Stmt P C) :=
   (Check.assumes p.spec.preconditions).map Stmt.cmd ++ body ++

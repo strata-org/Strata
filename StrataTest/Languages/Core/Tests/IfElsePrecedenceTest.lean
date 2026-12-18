@@ -33,7 +33,7 @@ spec {
   ensures true;
 }
 {
-  assert [trueCase]: myFunc(true, 5) == 10;
+  check [trueCase]: myFunc(true, 5) == 10;
 };
 #end
 

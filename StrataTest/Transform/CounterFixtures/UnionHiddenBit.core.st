@@ -5,5 +5,5 @@ program Core;
 procedure observe()
 {
   assume [hiddenBit]: Locs.union(Locs.none(), Locs.none()) != Locs.none();
-  assert [boom]: false;
+  check [boom]: false;
 };

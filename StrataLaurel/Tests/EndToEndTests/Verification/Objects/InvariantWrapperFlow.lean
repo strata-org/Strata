@@ -63,7 +63,7 @@ procedure flows() opaque {
   var dog: Dog := new Dog;
   var box := wrap(dog);                    // arg dog:Dog checked <: Animal; box inferred AnimalBox
   var unwrapped: Animal := box#contents;   // the wrapped value reads back at Animal
-  assert unwrapped == box#contents
+  check unwrapped == box#contents
 };
 #end
 

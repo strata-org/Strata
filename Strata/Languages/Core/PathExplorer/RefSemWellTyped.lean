@@ -307,6 +307,7 @@ private theorem nextOK_of_runTy {pre : String} {M : ModeledFactory CoreLParams} 
       exact ⟨ht.1, exprOK_of_typed he hf hσ (by simp_all) (by simp_all)⟩
     | .cmd (.cmd (.set x .nondet md)), _, _, _, _ => trivial
     | .cmd (.cmd (.assert l e md)), _, hc, hf, ht
+    | .cmd (.cmd (.check l e md)), _, hc, hf, ht
     | .cmd (.cmd (.assume l e md)), _, hc, hf, ht
     | .cmd (.cmd (.cover l e md)), _, hc, hf, ht =>
       simp only [stmtTextOK, stmtNoSym, cmdNoSym, stmtOwnCollect, cmdCollect,

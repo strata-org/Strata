@@ -88,14 +88,14 @@ program Laurel;
 procedure helper()
   opaque
 {
-  assert false
+  check false
 };
 procedure runMe()
   entry
   opaque
 {
   var x: int := 2;
-  assert x + x == 4
+  check x + x == 4
 };
 #end
 
@@ -117,7 +117,7 @@ procedure runMe()
   opaque
 {
   var x: int := 5;
-  assert x == 10
+  check x == 10
 };
 #end
 
@@ -136,18 +136,18 @@ procedure first()
   entry
   opaque
 {
-  assert 1 + 1 == 2
+  check 1 + 1 == 2
 };
 procedure notMarked()
   opaque
 {
-  assert false
+  check false
 };
 procedure second()
   entry
   opaque
 {
-  assert 2 * 3 == 6
+  check 2 * 3 == 6
 };
 #end
 
@@ -169,7 +169,7 @@ program Laurel;
 procedure main()
   opaque
 {
-  assert true
+  check true
 };
 #end
 
@@ -194,7 +194,7 @@ program Laurel;
 procedure noEntryMarked()
   opaque
 {
-  assert 1 + 1 == 2
+  check 1 + 1 == 2
 };
 #end
 
@@ -206,7 +206,7 @@ program Laurel;
 procedure noEntryOptedOut()
   opaque
 {
-  assert 1 + 1 == 2
+  check 1 + 1 == 2
 };
 #end
 
@@ -247,7 +247,7 @@ procedure takesInput(x: int)
   entry
   opaque
 {
-  assert x == x
+  check x == x
 };
 #end
 
@@ -324,7 +324,7 @@ procedure transparent(): int
 };
 procedure failing(): int
 {
-  assert false;
+  check false;
   return 0
 };
 procedure positive(): pos
@@ -448,7 +448,7 @@ procedure runMe()
   entry
   opaque
 {
-  assert true
+  check true
 };
 #end
 

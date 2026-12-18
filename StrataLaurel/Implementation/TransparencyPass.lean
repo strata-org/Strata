@@ -112,7 +112,7 @@ private def functionalize (asFunctionNames : Std.HashSet String)
   mapStmtExprFlattenM (m := Id) (fun _ _ => none)
     (fun resultUsed e =>
       match e.val with
-      | .Assert cond _ | .Assume cond =>
+      | .Assert cond _ _ | .Assume cond =>
         if (collectStmtExprList (fun n => match n.val with
             | .Assign .. => [()]
             | _ => []) cond).isEmpty then []

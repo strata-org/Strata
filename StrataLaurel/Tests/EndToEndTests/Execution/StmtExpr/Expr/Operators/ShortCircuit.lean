@@ -28,7 +28,7 @@ procedure testAndThenFunc()
   opaque
 {
   var b: bool := false && mustNotCallFunc(0) > 0;
-  assert !b
+  check !b
 };
 
 procedure testOrElseFunc()
@@ -36,7 +36,7 @@ procedure testOrElseFunc()
   opaque
 {
   var b: bool := true || mustNotCallFunc(0) > 0;
-  assert b
+  check b
 };
 
 procedure testImpliesFunc()
@@ -44,7 +44,7 @@ procedure testImpliesFunc()
   opaque
 {
   var b: bool := false ==> mustNotCallFunc(0) > 0;
-  assert b
+  check b
 };
 
 // Pure path: division by zero
@@ -53,21 +53,21 @@ procedure testAndThenDivByZero()
   entry
   opaque
 {
-  assert !(false && 1 / 0 > 0)
+  check !(false && 1 / 0 > 0)
 };
 
 procedure testOrElseDivByZero()
   entry
   opaque
 {
-  assert true || 1 / 0 > 0
+  check true || 1 / 0 > 0
 };
 
 procedure testImpliesDivByZero()
   entry
   opaque
 {
-  assert false ==> 1 / 0 > 0
+  check false ==> 1 / 0 > 0
 };
 
 // Imperative path: procedure with requires false
@@ -77,7 +77,7 @@ procedure testAndThenProc()
   opaque
 {
   var b: bool := false && mustNotCallProc() > 0;
-  assert !b
+  check !b
 };
 
 procedure testOrElseProc()
@@ -85,7 +85,7 @@ procedure testOrElseProc()
   opaque
 {
   var b: bool := true || mustNotCallProc() > 0;
-  assert b
+  check b
 };
 
 procedure testImpliesProc()
@@ -93,7 +93,7 @@ procedure testImpliesProc()
   opaque
 {
   var b: bool := false ==> mustNotCallProc() > 0;
-  assert b
+  check b
 };
 #end
 
@@ -116,7 +116,7 @@ procedure boom() returns (r: bool)
   requires false
   opaque
 {
-  assert false;
+  check false;
   return true
 };
 
@@ -125,7 +125,7 @@ procedure shortCircuitAndThen()
   opaque
 {
   var b: bool := false && boom();
-  assert !b
+  check !b
 };
 
 procedure shortCircuitOrElse()
@@ -133,6 +133,6 @@ procedure shortCircuitOrElse()
   opaque
 {
   var b: bool := true || boom();
-  assert b
+  check b
 };
 #end

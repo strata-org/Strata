@@ -69,7 +69,7 @@ procedure returnValue(x: int) returns (r: pos)
 procedure summarized(x: int)
   opaque
 {
-    assert x > 0 summary "own summary"
+    check x > 0 summary "own summary"
 };
 #end
 

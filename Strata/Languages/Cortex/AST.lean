@@ -436,8 +436,7 @@ whose composite `dyn` is one of, else `owner`'s. -/
   | _ => false
 
 @[expose] def IRCmd.md : IRCmd → MD
-  | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.assert _ _ md) | .cmd (.assume _ _ md)
-  | .cmd (.cover _ _ md) => md
+  | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.event _ _ _ md) => md
   | .cast _ _ _ _ md | .new _ _ _ md | .instanceOf _ _ _ md
   | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md

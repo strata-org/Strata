@@ -59,6 +59,11 @@ private theorem evB_var (hV : WellFormedSemanticEvalVar (P := Expression) F)
     (cs : List (Cmd Expression)) : Prop :=
   ∀ l e md, Cmd.assume l e md ∈ cs → EvB F σ e true
 
+/-- The assumptions of a list hold when those of a list containing its commands do. -/
+theorem AssumesHold.mono {F : Expression.Factory} {σ : SemanticStore Expression}
+    {a b : List (Cmd Expression)} (hab : ∀ c ∈ a, c ∈ b) (h : AssumesHold F σ b) :
+    AssumesHold F σ a := fun l e md hm => h l e md (hab _ hm)
+
 /-- A path of the passive CFG with blocks `bm` from `entry` to the start of `l`, through the
     blocks `π` in order, each of whose assumptions hold in `σ`. -/
 inductive FeasPath (F : Expression.Factory) (σ : SemanticStore Expression)
@@ -68,10 +73,10 @@ inductive FeasPath (F : Expression.Factory) (σ : SemanticStore Expression)
   | snoc {π m l b} : FeasPath F σ bm entry π m → bm.get? m = some b →
       AssumesHold F σ b.cmds → l ∈ b.succs → FeasPath F σ bm entry (π ++ [m]) l
 
-/-- A command is a check (an assertion or a cover). -/
+/-- A command is a check (an assertion, a check command or a cover). -/
 @[expose] def isCheck : Cmd Expression → Bool
-  | .assert .. | .cover .. => true
-  | _ => false
+  | .assert .. | .check .. | .cover .. => true
+  | .assume .. | .init .. | .set .. => false
 
 end
 end Core.PassiveVC
@@ -217,13 +222,13 @@ abbrev SPOuter := Array (Expression.Ident × Expression.Expr) × Nat ×
       HasFvar.mkTypedFvar (vcDefName naming "F" (s.2.1 + 1)) HasBool.boolTy,
       if (!(labelKey l).isEmpty) = true then s.2.2.2.2.2.1.insert (labelKey l)
       else s.2.2.2.2.2.1, s.2.2.2.2.2.2)
-  | .assert .. | .cover .. =>
+  | .assert .. | .check .. | .cover .. =>
     (s.1, s.2.1,
       s.2.2.1.insert (label, s.2.2.2.2.2.2)
         (s.2.2.2.2.1, s.2.2.2.1,
           (s.2.2.2.2.2.1.toList.toArray.qsort fun x1 x2 => decide (x1 < x2)).toList),
       s.2.2.2.1, s.2.2.2.2.1, s.2.2.2.2.2.1, s.2.2.2.2.2.2 + 1)
-  | _ => s
+  | .init .. | .set .. => s
 
 /-- The state at the start of a block in the SP loop. -/
 @[expose] def spBlockInit (pq : Passified Expression) (naming : Naming) (label : String)
@@ -247,10 +252,10 @@ abbrev SPOuter := Array (Expression.Ident × Expression.Expr) × Nat ×
   (w.1, w.2.1, s.2.2.1.insert label w.2.2.2.1, s.2.2.2.1.insert label w.2.2.2.2.1,
     s.2.2.2.2.1.insert label w.2.2.2.2.2.1, w.2.2.1)
 
-/-- The condition of an `assume`, `assert` or `cover` evaluates to a Boolean in `σ`. -/
+/-- The condition of an `assume`, `assert`, `check` or `cover` evaluates to a Boolean in `σ`. -/
 @[expose] def CondBool (F : Expression.Factory) (σ : SemanticStore Expression) :
     Cmd Expression → Prop
-  | .assume _ e _ | .assert _ e _ | .cover _ e _ => ∃ b, EvB F σ e b
+  | .assume _ e _ | .assert _ e _ | .check _ e _ | .cover _ e _ => ∃ b, EvB F σ e b
   | _ => True
 
 /-- A store satisfying a list of definitions satisfies each prefix of it. -/
@@ -299,7 +304,7 @@ private theorem sp_step (t0 : SPInner) (c : Cmd Expression) (hc : CondBool F σ 
     · intro h1 h2; rw [h1, evB_det hbe (h2 l e md (by simp))]; rfl
     · exact evB_def hV hσ hD (by simp) (evB_and hBC hb hbe)
     · intro h1 h2; rw [h1, evB_det hbe (h2 l e md (by simp))]; rfl
-  | assert l e md | cover l e md =>
+  | assert l e md | check l e md | cover l e md =>
     refine ⟨⟨[], by simp [spCmdStep], fun Z _ => ⟨fun b hb => ⟨b, hb, fun h _ => h⟩,
       fun b hb => ⟨b, hb, fun h _ => h⟩⟩⟩, by simp only [spCmdStep]; rfl, fun key hk => ?_,
       fun _ => ⟨_, by simp only [spCmdStep]; exact Std.HashMap.getElem?_insert_self⟩⟩
@@ -366,8 +371,8 @@ private theorem sp_inner : ∀ (cs : List (Cmd Expression)) (t0 : SPInner) (P0 :
         ⟨bf1, hbf1, fun h => hf1 (hf0 h.1) h.2⟩
       have hsplit : ∀ {Q : Prop}, AssumesHold F σ (c :: cs) →
           (AssumesHold F σ [c] → AssumesHold F σ cs → Q) → Q :=
-        fun hA k => k (fun l e md h => hA l e md (List.mem_cons.2 (.inl (List.mem_singleton.1 h))))
-          (fun l e md h => hA l e md (List.mem_cons_of_mem _ h))
+        fun hA k => k (hA.mono fun _ h => List.mem_cons.2 (.inl (List.mem_singleton.1 h)))
+          (hA.mono fun _ h => List.mem_cons_of_mem _ h)
       refine ⟨⟨b2, hb2, fun h0 hA => hsplit hA fun h1 h2' => h2 ⟨h0, h1⟩ h2'⟩,
         ⟨b3, hb3, fun h0 hA => hsplit hA fun h1 h2' => h3 ⟨h0, h1⟩ h2'⟩, ?_⟩
       intro ca c' cb hcs hck h0 hA
@@ -383,10 +388,10 @@ private theorem sp_inner : ∀ (cs : List (Cmd Expression)) (t0 : SPInner) (P0 :
         simp only [List.cons_append, List.cons.injEq] at hcs
         obtain ⟨hce, rfl⟩ := hcs
         subst hce
-        have hc0 : AssumesHold F σ [c] := fun l e md h =>
-          hA l e md (List.mem_cons.2 (.inl (List.mem_singleton.1 h)))
+        have hc0 : AssumesHold F σ [c] :=
+          hA.mono fun _ h => List.mem_cons.2 (.inl (List.mem_singleton.1 h))
         obtain ⟨fa, pr, ls, h, hfa, hpr⟩ := hchk ca c' cb rfl hck ⟨h0, hc0⟩
-          (fun l e md h => hA l e md (List.mem_cons_of_mem _ h))
+          (hA.mono fun _ h => List.mem_cons_of_mem _ h)
         refine ⟨fa, pr, ls, ?_, hfa, hpr⟩
         rw [← h, hi1]
         cases hc : isCheck c <;> simp [hc, Nat.add_assoc, Nat.add_comm 1]
@@ -549,10 +554,10 @@ theorem sp_outer : ∀ (l pre rest : List String) (s : SPOuter), pre ++ l ++ res
     simpa using sp_outer l (pre ++ [a]) rest _ (by simpa using hord) h1
 end
 
-/-- Is the command an assertion? -/
+/-- Is the command an assertion (an `assert` or a `check`)? -/
 @[expose] def isAssert : Cmd Expression → Bool
-  | .assert .. => true
-  | _ => false
+  | .assert .. | .check .. => true
+  | .assume .. | .cover .. | .init .. | .set .. => false
 
 /-- One block of the WP chain of an assertion of `tgt`: its definition `W`. -/
 @[expose] def wpAncStep (pq : Passified Expression) (naming : Naming) (tgt : String)
@@ -575,13 +580,13 @@ end
     Nat × Std.HashMap (String × Nat) (Expression.Expr × List (Expression.Ident × Expression.Expr)) ×
       Nat × Nat :=
   match c with
-  | .assert .. =>
+  | .assert .. | .check .. =>
     let r := (List.filter (ancestorsOf pq.preds tgt).contains pq.order.reverse).foldl
       (wpAncStep pq naming tgt st.2.2.2) (st.1, ∅, #[])
     (r.1, st.2.1.insert (tgt, st.2.2.1) ((r.2.1.get? pq.cfg.entry).getD HasBool.tt, r.2.2.toList),
       st.2.2.1 + 1, st.2.2.2 + 1)
   | .cover .. => (st.1, st.2.1, st.2.2.1 + 1, st.2.2.2)
-  | _ => st
+  | .assume .. | .init .. | .set .. => st
 
 /-- One block of the WP loop. -/
 @[expose] def wpBlockStep (pq : Passified Expression) (naming : Naming)
@@ -603,12 +608,12 @@ end
     (g : Std.HashMap (String × Nat) (Expression.Expr × List (Expression.Ident × Expression.Expr)))
     (lk : String) (i : Nat) (c : Cmd Expression) (o : DefObligation Expression) : Prop :=
   match c with
-  | .assert l ψ md => o.label = l ∧ o.md = md ∧ o.isCover = false ∧
+  | .assert l ψ md | .check l ψ md => o.label = l ∧ o.md = md ∧ o.isCover = false ∧
       atCmd[(lk, i)]? = some (o.facts, o.pre, o.assumeLabels) ∧
       (o.goal, o.goalDefs) = (g.get? (lk, i)).getD (ψ, [])
   | .cover l ψ md => o.label = l ∧ o.md = md ∧ o.isCover = true ∧
       atCmd[(lk, i)]? = some (o.facts, o.pre, o.assumeLabels) ∧ o.goal = ψ ∧ o.goalDefs = []
-  | _ => False
+  | .assume .. | .init .. | .set .. => False
 
 /-- Every reached check position of the blocks of `P` that the passive CFG has has an
     obligation in `obs` recording it. -/
@@ -668,7 +673,8 @@ private theorem snoc_decomp {α : Type} {ca ca' cb : List α} {c c' : α}
   ((∃ key ls, A.get? key = some (o.facts, o.pre, ls)) ∨
     (o.facts = HasBool.tt ∧ o.pre = HasBool.ff)) ∧
   ((o.goalDefs = [] ∧ (o.goal = HasBool.tt ∨ ∃ l qb, bm.get? l = some qb ∧ ∃ lb md,
-      Cmd.assert lb o.goal md ∈ qb.cmds ∨ Cmd.cover lb o.goal md ∈ qb.cmds)) ∨
+      Cmd.assert lb o.goal md ∈ qb.cmds ∨ Cmd.check lb o.goal md ∈ qb.cmds ∨
+        Cmd.cover lb o.goal md ∈ qb.cmds)) ∨
     ∃ key, g.get? key = some (o.goal, o.goalDefs))
 
 
@@ -773,7 +779,7 @@ theorem defObligations_ok {method : VcMethod} {p : PCFG Expression}
         rw [List.forIn_eq_foldl_of_yield (m := Except _) _ _ (wpCmdStep pq naming tgt)
             (fun c t => by
           cases c
-          case assert =>
+          case assert | check =>
             simp only [wpCmdStep]
             rw [List.forIn_eq_foldl_of_yield (m := Except _) _ _ (wpAncStep pq naming tgt t.2.2.2)
                 (fun l u => by rfl)]
@@ -892,6 +898,29 @@ theorem defObligations_ok {method : VcMethod} {p : PCFG Expression}
               · rw [Array.toList_push]
                 exact goalNames_push U hN hC hk (hgo.imp And.left id)
             · simp [throw, throwThe, MonadExceptOf.throw] at hf
+          | check l ψ md =>
+            simp only at hf
+            split at hf
+            · rename_i fa pr ls heq
+              cases hf
+              have hgo := goal_cases (g := g) (x.1, t.2) ψ
+              refine ⟨⟨by rw [List.filter_append, List.length_append, ← hi]; rfl,
+                ⟨X ++ [_], by rw [Array.toList_push, hX, List.append_assoc]⟩,
+                fun ca' c' cb hca hck => ?_⟩, U ++ [(x.1, t.2)], hU2,
+                hO2 _ ⟨.inl ⟨_, ls, heq⟩, ?_⟩, ?_⟩
+              · rcases snoc_decomp hca with ⟨rfl, rfl, rfl⟩ | ⟨cb', rfl, hca'⟩
+                · refine ⟨t.1.size, _, by simp; rfl, ?_⟩
+                  rw [Std.HashMap.get?_eq_getElem?] at heq
+                  exact ⟨rfl, rfl, rfl, by rw [← hi]; exact heq,
+                    by rw [← hi, Std.HashMap.get?_eq_getElem?]⟩
+                · exact hold _ [_] (by simp; rfl) ca' c' cb' hca' hck
+              · rcases hgo with ⟨h1, h2⟩ | h
+                · exact .inl ⟨h1, .inr ⟨x.1, qb, hq, l, md,
+                    .inr (.inl ((congrArg (Cmd.check l · md ∈ qb.cmds) h2).mpr hcmd))⟩⟩
+                · exact .inr ⟨_, h⟩
+              · rw [Array.toList_push]
+                exact goalNames_push U hN hC hk (hgo.imp And.left id)
+            · simp [throw, throwThe, MonadExceptOf.throw] at hf
           | cover l ψ md =>
             simp only at hf
             split at hf
@@ -900,7 +929,8 @@ theorem defObligations_ok {method : VcMethod} {p : PCFG Expression}
               refine ⟨⟨by rw [List.filter_append, List.length_append, ← hi]; rfl,
                 ⟨X ++ [_], by rw [Array.toList_push, hX, List.append_assoc]⟩,
                 fun ca' c' cb hca hck => ?_⟩, U ++ [(x.1, t.2)], hU2,
-                hO2 _ ⟨.inl ⟨_, ls, heq⟩, .inl ⟨rfl, .inr ⟨x.1, qb, hq, l, md, .inr hcmd⟩⟩⟩, ?_⟩
+                hO2 _ ⟨.inl ⟨_, ls, heq⟩, .inl ⟨rfl, .inr ⟨x.1, qb, hq, l, md, .inr (.inr hcmd)⟩⟩⟩,
+                ?_⟩
               · rcases snoc_decomp hca with ⟨rfl, rfl, rfl⟩ | ⟨cb', rfl, hca'⟩
                 · refine ⟨t.1.size, _, by simp; rfl, ?_⟩
                   rw [Std.HashMap.get?_eq_getElem?] at heq
@@ -1023,44 +1053,47 @@ private theorem evB_wpToTarget (idx : Nat) : ∀ (cs : List (Cmd Expression)) (c
       obtain ⟨be, hbe⟩ := hc
       obtain ⟨b, hb⟩ := ih cur
       exact ⟨_, evB_imp hBC hbe hb⟩
-    | assert l e md =>
+    | assert l e md | check l e md =>
       simp only [wpToTarget]
       split
       · exact hc
       · exact ih (cur + 1)
     | _ => exact ih cur
 
-/-- The WP chain of the assertion with index `idx` evaluates to `false` when the assertion's
-    condition is false and the assumptions before it hold. -/
+/-- The WP chain of the assertion (an `assert` or a `check`) with index `idx` evaluates to
+    `false` when the assertion's condition is false and the assumptions before it hold. -/
 private theorem evB_wpToTarget_false {l : String} {ψ : Expression.Expr} {md : MetaData Expression}
+    {mk : String → Expression.Expr → MetaData Expression → Cmd Expression}
+    (hmk : mk = Cmd.assert ∨ mk = Cmd.check)
     (hψ : EvB F σ ψ false) (idx : Nat) (cb : List (Cmd Expression)) :
     ∀ (ca : List (Cmd Expression)) (cur : Nat), cur + (ca.filter isAssert).length = idx →
-      (∀ c ∈ ca ++ Cmd.assert l ψ md :: cb, CondBool F σ c) → AssumesHold F σ ca →
-      EvB F σ (wpToTarget idx (ca ++ Cmd.assert l ψ md :: cb) cur) false
-  | [], cur, hi, _, _ => by simp at hi; simp [wpToTarget, hi, hψ]
+      (∀ c ∈ ca ++ mk l ψ md :: cb, CondBool F σ c) → AssumesHold F σ ca →
+      EvB F σ (wpToTarget idx (ca ++ mk l ψ md :: cb) cur) false
+  | [], cur, hi, _, _ => by
+    simp at hi; rcases hmk with rfl | rfl <;> simp [wpToTarget, hi, hψ]
   | c :: ca, cur, hi, hb, hA => by
-    have hb' := fun c' (hc : c' ∈ ca ++ Cmd.assert l ψ md :: cb) =>
+    have hb' := fun c' (hc : c' ∈ ca ++ mk l ψ md :: cb) =>
       hb c' (List.mem_cons_of_mem _ hc)
-    have hA' : AssumesHold F σ ca := fun l e md h => hA l e md (List.mem_cons_of_mem _ h)
+    have hA' : AssumesHold F σ ca := hA.mono fun _ h => List.mem_cons_of_mem _ h
     cases c with
     | assume l' e md' =>
       have he : EvB F σ e true := hA l' e md' (by simp)
-      have := evB_wpToTarget_false hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
+      have := evB_wpToTarget_false hmk hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
       simpa [wpToTarget] using evB_imp hBC he this
-    | assert l' e md' =>
+    | assert l' e md' | check l' e md' =>
       simp only [List.cons_append, wpToTarget]
       have hne : (cur == idx) = false := by
         simp only [List.filter_cons, isAssert, ↓reduceIte, List.length_cons] at hi; simp; omega
       rw [hne]
-      exact evB_wpToTarget_false hψ idx cb ca (cur + 1)
+      exact evB_wpToTarget_false hmk hψ idx cb ca (cur + 1)
         (by simp only [List.filter_cons, isAssert, ↓reduceIte, List.length_cons] at hi; omega)
         hb' hA'
     | cover l' e md' =>
-      exact evB_wpToTarget_false hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
+      exact evB_wpToTarget_false hmk hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
     | init x ty e md' =>
-      exact evB_wpToTarget_false hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
+      exact evB_wpToTarget_false hmk hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
     | set x e md' =>
-      exact evB_wpToTarget_false hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
+      exact evB_wpToTarget_false hmk hψ idx cb ca cur (by simpa [isAssert] using hi) hb' hA'
 
 /-- When `β` evaluates to `bβ` and every condition of `cs` to a Boolean, `wpAssumes cs β`
     evaluates to a Boolean, which is `false` when the assumptions of `cs` hold and `bβ` is
@@ -1072,7 +1105,7 @@ private theorem evB_wpAssumes {β : Expression.Expr} {bβ : Bool} (hβ : EvB F �
   | c :: cs, h => by
     obtain ⟨b, hb, ht⟩ := evB_wpAssumes hβ cs fun c' hc => h c' (List.mem_cons_of_mem _ hc)
     have hA' : ∀ {cs'}, AssumesHold F σ (c :: cs') → AssumesHold F σ cs' :=
-      fun hA l e md h => hA l e md (List.mem_cons_of_mem _ h)
+      fun hA => hA.mono fun _ h => List.mem_cons_of_mem _ h
     cases c with
     | assume l e md =>
       obtain ⟨be, hbe⟩ := h (.assume l e md) (by simp)
@@ -1097,7 +1130,7 @@ private theorem wpCmd_fold_keep (pq : Passified Expression) (naming : Naming) (t
     rw [List.foldl_cons, wpCmd_fold_keep pq naming tgt cs _ key fun h => by
       have := hk h; cases c <;> simp [wpCmdStep] <;> omega]
     cases c <;> simp only [wpCmdStep]
-    case assert =>
+    case assert | check =>
       rw [Std.HashMap.getElem?_insert]
       split
       · rename_i h; simp only [beq_iff_eq] at h; subst h; exact absurd (hk rfl) (Nat.lt_irrefl _)
@@ -1107,20 +1140,23 @@ private theorem wpCmd_fold_keep (pq : Passified Expression) (naming : Naming) (t
     `ca`, the goal at its position is the chain's value at the entry, with the chain's
     definitions, for the number of assertions before it and some counter. -/
 private theorem wpCmd_fold_at (pq : Passified Expression) (naming : Naming) (tgt : String)
-    {l : String} {ψ : Expression.Expr} {md : MetaData Expression} (cb : List (Cmd Expression)) :
+    {l : String} {ψ : Expression.Expr} {md : MetaData Expression}
+    {mk : String → Expression.Expr → MetaData Expression → Cmd Expression}
+    (hmk : mk = Cmd.assert ∨ mk = Cmd.check) (cb : List (Cmd Expression)) :
     ∀ (ca : List (Cmd Expression)) st, ∃ k,
-      ((ca ++ Cmd.assert l ψ md :: cb).foldl (wpCmdStep pq naming tgt) st).2.1[
+      ((ca ++ mk l ψ md :: cb).foldl (wpCmdStep pq naming tgt) st).2.1[
           (tgt, st.2.2.1 + (ca.filter isCheck).length)]? =
         some (((wpChain pq naming tgt (st.2.2.2 + (ca.filter isAssert).length) k).2.1.get?
             pq.cfg.entry).getD HasBool.tt,
           (wpChain pq naming tgt (st.2.2.2 + (ca.filter isAssert).length) k).2.2.toList)
   | [], st => by
     refine ⟨st.1, ?_⟩
-    rw [List.nil_append, List.foldl_cons, wpCmd_fold_keep pq naming tgt cb _ _ (fun _ => by
-      simp [wpCmdStep])]
-    simp [wpCmdStep, wpChain]
+    rcases hmk with rfl | rfl <;>
+    · rw [List.nil_append, List.foldl_cons, wpCmd_fold_keep pq naming tgt cb _ _ (fun _ => by
+        simp [wpCmdStep])]
+      simp [wpCmdStep, wpChain]
   | c :: ca, st => by
-    obtain ⟨k, hk⟩ := wpCmd_fold_at pq naming tgt cb ca (wpCmdStep pq naming tgt st c)
+    obtain ⟨k, hk⟩ := wpCmd_fold_at pq naming tgt hmk cb ca (wpCmdStep pq naming tgt st c)
     refine ⟨k, ?_⟩
     have e1 : st.2.2.1 + ((c :: ca).filter isCheck).length =
         (wpCmdStep pq naming tgt st c).2.2.1 + (ca.filter isCheck).length := by
@@ -1146,13 +1182,15 @@ private theorem wpBlock_fold_keep (pq : Passified Expression) (naming : Naming) 
     · rfl
     · exact wpCmd_fold_keep pq naming t _ _ _ fun e => absurd e ht
 
-/-- **The WP loop records the chain of each assertion**: for the assertion after `ca` in the
-    block `lk`, the goal at its position is the value at the entry of its chain, with the
-    chain's definitions, for some counter. -/
+/-- **The WP loop records the chain of each assertion**: for the assertion (an `assert` or a
+    `check`) after `ca` in the block `lk`, the goal at its position is the value at the entry of
+    its chain, with the chain's definitions, for some counter. -/
 theorem wp_goal (pq : Passified Expression) (naming : Naming) (hnd : pq.order.Nodup)
     {lk : String} (hlk : lk ∈ pq.order) {ca cb : List (Cmd Expression)} {l : String}
     {ψ : Expression.Expr} {md : MetaData Expression}
-    (hcs : cmdsOf pq.cfg.blockMap lk = ca ++ Cmd.assert l ψ md :: cb) (st0) : ∃ k,
+    {mk : String → Expression.Expr → MetaData Expression → Cmd Expression}
+    (hmk : mk = Cmd.assert ∨ mk = Cmd.check)
+    (hcs : cmdsOf pq.cfg.blockMap lk = ca ++ mk l ψ md :: cb) (st0) : ∃ k,
       (pq.order.foldl (wpBlockStep pq naming) st0).2[(lk, (ca.filter isCheck).length)]? =
         some (((wpChain pq naming lk (ca.filter isAssert).length k).2.1.get?
             pq.cfg.entry).getD HasBool.tt,
@@ -1163,8 +1201,8 @@ theorem wp_goal (pq : Passified Expression) (naming : Naming) (hnd : pq.order.No
   rw [hord, List.foldl_append, List.foldl_cons, wpBlock_fold_keep pq naming lk _ rest _ hrest]
   generalize pre.foldl (wpBlockStep pq naming) st0 = st
   simp only [wpBlockStep]
-  rw [ite_eq_right (by simp [hcs, isAssert])]
-  obtain ⟨k, hk⟩ := wpCmd_fold_at pq naming lk cb ca (st.1, st.2, 0, 0)
+  rw [ite_eq_right (by rcases hmk with rfl | rfl <;> simp [hcs, isAssert])]
+  obtain ⟨k, hk⟩ := wpCmd_fold_at pq naming lk hmk cb ca (st.1, st.2, 0, 0)
   exact ⟨k, by simpa [hcs] using hk⟩
 
 section
@@ -1317,15 +1355,15 @@ public section
 /-- A check fails in `σ`: an assertion whose condition is false, a cover whose condition is true. -/
 @[expose] def CheckFails (F : Expression.Factory) (σ : SemanticStore Expression) :
     Cmd Expression → Prop
-  | .assert _ ψ _ => EvB F σ ψ false
+  | .assert _ ψ _ | .check _ ψ _ => EvB F σ ψ false
   | .cover _ ψ _ => EvB F σ ψ true
-  | _ => False
+  | .assume .. | .init .. | .set .. => False
 
 /-- The obligation `o` is for the check `c`: same label, metadata and kind. -/
 @[expose] def ObFor (o : DefObligation Expression) : Cmd Expression → Prop
-  | .assert l _ md => o.label = l ∧ o.md = md ∧ o.isCover = false
+  | .assert l _ md | .check l _ md => o.label = l ∧ o.md = md ∧ o.isCover = false
   | .cover l _ md => o.label = l ∧ o.md = md ∧ o.isCover = true
-  | _ => False
+  | .assume .. | .init .. | .set .. => False
 
 /-- **The definitional obligations are sound for the passive CFG.**  Let `defObligations`
     succeed on `p`, passifying it into `pq`. In a store `σ` giving every definition (shared, and
@@ -1334,8 +1372,8 @@ public section
     each block after the blocks that jump to it; the predecessor map holds every edge; the
     dominator of each block reached through a feasible path lies on it; under WP every block of
     the path to a check is among the check's block's ancestors): for every check of a block of
-    `p` that the passive CFG reaches through a path whose assumptions hold, the assumptions before
-    the check holding and the check failing, some obligation is for that check, and its facts
+    `p` that the passive CFG reaches through a path whose assumptions and `assert`s hold, those
+    before the check holding and the check failing, some obligation is for that check, and its facts
     and precondition are true and its goal fails in `σ`. -/
 theorem defObligations_claim {method : VcMethod} {p : PCFG Expression}
     {labelKey : String → String} {inline : Expression.Ty → Bool}
@@ -1384,7 +1422,7 @@ theorem defObligations_claim {method : VcMethod} {p : PCFG Expression}
     obtain ⟨h1, h2, h3, h4, h5, -⟩ := ho
     rw [hfp] at h4; cases h4
     exact ⟨j, o, hj', ⟨h1, h2, h3⟩, hfa, hpr, by rw [h5, h3]; exact hcf⟩
-  | assert l ψ md =>
+  | assert l ψ md | check l ψ md =>
     obtain ⟨h1, h2, h3, h4, h5⟩ := ho
     rw [hfp] at h4; cases h4
     refine ⟨j, o, hj', ⟨h1, h2, h3⟩, hfa, hpr, ?_⟩
@@ -1392,7 +1430,8 @@ theorem defObligations_claim {method : VcMethod} {p : PCFG Expression}
     split at h5
     · rename_i hm
       have hwp : method = .wp := by simpa using hm
-      obtain ⟨k, hk⟩ := wp_goal pq naming hnd hxo (hcmds.trans hcs)
+      obtain ⟨k, hk⟩ := wp_goal pq naming hnd hxo
+        (hmk := by first | exact .inl rfl | exact .inr rfl) (hcmds.trans hcs)
         ((pq.order.foldl (spBlockStep pq naming labelKey) (#[], 0, ∅, ∅, ∅, ∅)).2.1, ∅)
       rw [Std.HashMap.get?_eq_getElem?, hk] at h5
       simp only [Option.getD_some, Prod.mk.injEq] at h5
@@ -1415,9 +1454,10 @@ theorem defObligations_claim {method : VcMethod} {p : PCFG Expression}
       have hspec := wpChain_spec hV hσ hBC pq naming x.1 (cs₁.filter isAssert).length
         (fun m => m ∈ π ++ [x.1])
         (by
-          have := evB_wpToTarget_false hBC hcf (cs₁.filter isAssert).length cs₂ cs₁ 0 (by simp)
-            (fun c hc => hcb x.1 hxo c (by rw [hcmds, hcs]; exact hc)) hA
-          rw [hcmds, hcs]; exact this)
+          rw [hcmds, hcs]
+          exact evB_wpToTarget_false hBC (by first | exact .inl rfl | exact .inr rfl) hcf
+            (cs₁.filter isAssert).length cs₂ cs₁ 0 (by simp)
+            (fun c hc => hcb x.1 hxo c (by rw [hcmds, hcs]; exact hc)) hA)
         (by
           intro m hm hne
           have hmπ : m ∈ π := by simpa [hne] using hm

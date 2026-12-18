@@ -62,7 +62,7 @@ composite Other extends Base { var w: int }
 procedure siblings(x: Node, y: Other) opaque modifies * {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 #end
 
@@ -91,7 +91,7 @@ procedure newThenCall() opaque modifies * {
   var y: Other := makeOther();
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 #end
 
@@ -114,7 +114,7 @@ composite Node extends Base { var value: int }
 procedure sameClass(x: Node, y: Node) opaque modifies * {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 #end
 
@@ -132,7 +132,7 @@ composite Node extends Base { var value: int }
 procedure subAndSuper(x: Node, y: Base) opaque modifies * {
   x#v := 1;
   y#v := 2;
-  assert x#v == 1
+  check x#v == 1
 };
 #end
 
@@ -168,7 +168,7 @@ procedure loopAlloc() opaque modifies * {
   while(i < 3) invariant i >= 0 {
     var n: Node := new Node;
     n#v := i;
-    assert n#v == 0;
+    check n#v == 0;
     i := i + 1
   }
 };
@@ -194,7 +194,7 @@ composite Base { var v: int }
 composite Node extends Base { var value: int }
 procedure superclassRange(x: Node) opaque modifies * {
   assume forall(y: Base) => y == x;
-  assert false
+  check false
 };
 #end
 
@@ -220,8 +220,8 @@ composite B { var v: int }
 procedure oldThenNew(p: P) opaque modifies * {
   p#x := 1;
   var b: B := new B;
-  assert old(p#x) == 7;
-  assert false
+  check old(p#x) == 7;
+  check false
 };
 #end
 

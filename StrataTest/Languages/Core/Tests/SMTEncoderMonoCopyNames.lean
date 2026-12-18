@@ -231,7 +231,7 @@ function |$__mono#Sequence.select!#int|(t : Sequence int, i : int) : int { 7 }
 procedure P()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [selectLike]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==>
+  check [selectLike]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==>
     |$__mono#Sequence.select!#int|(s, i) == Sequence.select!(s, i);
 };
 #end

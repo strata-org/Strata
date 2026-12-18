@@ -31,7 +31,7 @@ private def coverDiv :=
 program Core;
 procedure P(x : bv W8, y : bv W8) {
   cover [c]: y == bv{8}(0) && bv8.uDiv(x, y) == bv{8}(255);
-  assert [a]: x == bv{8}(7);
+  check [a]: x == bv{8}(7);
 };
 #end
 
@@ -42,7 +42,7 @@ axiom [t]: int.gt(2, 1);
 procedure P(x : bv W8, y : bv W8) {
   assume [yz]: y == bv{8}(0);
   var q : bv W8 := bv8.uDiv(x, y);
-  assert [a]: !(q == bv{8}(255));
+  check [a]: !(q == bv{8}(255));
 };
 #end
 
@@ -52,7 +52,7 @@ program Core;
 function f(x : int) : int;
 procedure P(x : int) {
   cover [c]: (exists q : int :: f(q) == x && int.gt(q, 3));
-  assert [a]: x == 7;
+  check [a]: x == 7;
 };
 #end
 

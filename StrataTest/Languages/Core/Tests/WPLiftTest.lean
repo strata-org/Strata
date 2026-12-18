@@ -48,36 +48,36 @@ procedure inThen(c : bool)
 {
   var x : int := 0;
   var y : int := 0;
-  if (c) { havoc x; assert [thenFails]: int.gt(x, 0); } else { havoc y; }
-  assert [afterThen]: int.ge(int.mul(x, x), 0);
+  if (c) { havoc x; check [thenFails]: int.gt(x, 0); } else { havoc y; }
+  check [afterThen]: int.ge(int.mul(x, x), 0);
 };
 procedure inElse(c : bool)
 {
   var x : int := 0;
   var y : int := 0;
-  if (c) { havoc x; } else { havoc y; assert [elseFails]: int.gt(y, 0); }
-  assert [afterElse]: int.ge(int.mul(y, y), 0);
+  if (c) { havoc x; } else { havoc y; check [elseFails]: int.gt(y, 0); }
+  check [afterElse]: int.ge(int.mul(y, y), 0);
 };
 procedure elseOrder(c : bool)
 {
   var x : int := 0;
   var y : int := 0;
-  if (c) { havoc x; } else { havoc y; assert [elseOrderFails]: !(y == 7); }
-  assert [afterElseOrder]: int.ge(int.mul(y, y), 0);
+  if (c) { havoc x; } else { havoc y; check [elseOrderFails]: !(y == 7); }
+  check [afterElseOrder]: int.ge(int.mul(y, y), 0);
 };
 procedure writeThrough(c : bool)
 {
   var x : int := 1;
   var y : int;
   if (c) { x := y; } else { }
-  assert [writeThroughFails]: int.gt(x, 0);
+  check [writeThroughFails]: int.gt(x, 0);
 };
 procedure restore(c : bool, a : int)
 {
   var x : int;
   var y : int := 1;
   if (c) { x := int.add(x, a); } else { y := int.add(x, 1); }
-  assert [restoreFails]: int.gt(y, 0);
+  check [restoreFails]: int.gt(y, 0);
 };
 procedure carry(c : bool)
 {
@@ -86,20 +86,20 @@ procedure carry(c : bool)
     if (c) { x := 1; exit L; } else { }
     x := 2;
   }
-  assert [carryFails]: x == 2;
+  check [carryFails]: x == 2;
 };
 procedure literalGuard()
 {
   var b : bool := true;
   var z : int := 0;
   if (b) { havoc z; } else { }
-  assert [literalGuardFails]: int.gt(z, 0);
+  check [literalGuardFails]: int.gt(z, 0);
 };
 procedure realBranch(c : bool)
 {
   var x : int;
   var y : int;
-  if (c) { assert [realThenFails]: int.gt(x, 0); } else { assert [realElseFails]: int.gt(y, 0); }
+  if (c) { check [realThenFails]: int.gt(x, 0); } else { check [realElseFails]: int.gt(y, 0); }
 };
 procedure exitInElse(c : bool)
 {
@@ -107,14 +107,14 @@ procedure exitInElse(c : bool)
   L: {
     if (c) { } else { exit L; }
     havoc z;
-    assert [exitInElseFails]: int.gt(z, 0);
+    check [exitInElseFails]: int.gt(z, 0);
   }
-  assert [afterL]: int.ge(int.mul(z, z), 0);
+  check [afterL]: int.ge(int.mul(z, z), 0);
 };
 procedure inoutParam(inout g : int, unread : int)
 {
   g := int.add(g, 1);
-  assert [inoutFails]: int.gt(old g, 0);
+  check [inoutFails]: int.gt(old g, 0);
 };
 #end
 

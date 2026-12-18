@@ -19,7 +19,7 @@ constrained posnat = x: nat where x != 0 witness 1
 procedure inputAssumed(n: nat)
   opaque
 {
-  assert n >= 0
+  check n >= 0
 };
 
 // Output constraint — valid return passes
@@ -44,7 +44,7 @@ procedure callerAssumes() returns (r: int)
   opaque
 {
   var x: int := opaqueNat();
-  assert x >= 0;
+  check x >= 0;
   return x
 };
 
@@ -78,14 +78,14 @@ procedure nondetHoleAtConstrainedType()
   opaque
 {
   var x: nat := <??>;
-  assert x >= 0
+  check x >= 0
 };
 
 procedure detHoleAtConstrainedType()
   opaque
 {
   var x: nat := <?>;
-  assert x >= 0
+  check x >= 0
 };
 
 procedure holeAtConstrainedParameter() returns (r: int)
@@ -100,8 +100,8 @@ procedure holeIsAnyValueOfItsType()
 {
   var x: nat := <?>;
   var y: nat := <??>;
-  assert x == y
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == y
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // `natToInt` never assigns its output `r` (its body only evaluates `n`), so `natToInt(x)` is an
@@ -122,8 +122,8 @@ procedure holeInInvariant()
 procedure holeInQuantifier()
   opaque
 {
-  assert forall(k: int) => natToInt(<?>) >= 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check forall(k: int) => natToInt(<?>) >= 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure natOfHole() returns (r: int) { natToInt(<?>) };
@@ -131,8 +131,8 @@ procedure holeInTransparentBody()
   opaque
 {
   var y: int := natOfHole();
-  assert y >= 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check y >= 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A hole of a constrained type is a value of that type wherever it is read, also as a function:
@@ -152,7 +152,7 @@ procedure assignedHoleInInvariant()
 procedure assignedHoleInQuantifier()
   opaque
 {
-  assert forall(k: int) => natToIntAssigned(<?>) >= 0
+  check forall(k: int) => natToIntAssigned(<?>) >= 0
 };
 
 procedure natOfAssignedHole() returns (r: int) { r := natToIntAssigned(<?>) };
@@ -160,7 +160,7 @@ procedure assignedHoleInTransparentBody()
   opaque
 {
   var y: int := natOfAssignedHole();
-  assert y >= 0
+  check y >= 0
 };
 
 // The hole is any value of the type, not a particular one: a property false of some `nat` fails
@@ -179,8 +179,8 @@ procedure assignedHoleNegative()
 procedure assignedHoleNegativeValue()
   opaque
 {
-  assert natToIntAssigned(<?>) < 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check natToIntAssigned(<?>) < 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A hole at a type parameter that a binding nested in another type binds to a constrained type is
@@ -191,8 +191,8 @@ procedure holeAtNestedConstrainedBinding(m: TotalMap int nat)
   opaque
 {
   var y: int := pickV(<?>, m);
-  assert y >= 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check y >= 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Argument to constrained-typed parameter — valid
@@ -221,16 +221,16 @@ constrained evenpos = x: even where x > 0 witness 2
 procedure nestedInput(x: evenpos)
   opaque
 {
-  assert x > 0;
-  assert x % 2 == 0
+  check x > 0;
+  check x % 2 == 0
 };
 
 // Multiple constrained-typed parameters
 procedure multiParam(a: nat, b: nat)
   opaque
 {
-  assert a >= 0;
-  assert b >= 0
+  check a >= 0;
+  check b >= 0
 };
 
 // Two calls to same procedure — no temp var collision
@@ -247,7 +247,7 @@ procedure constrainedInExpr()
   opaque
 {
   var b: bool := forall(n: nat) => n + 1 > n;
-  assert b
+  check b
 };
 
 // Invalid witness — witness -1 does not satisfy x > 0
@@ -264,7 +264,7 @@ procedure uninitNat()
   opaque
 {
   var y: nat;
-  assert y >= 0
+  check y >= 0
 };
 
 procedure sideEffect()
@@ -274,8 +274,8 @@ procedure sideEffect()
   var y : int;
   y := (x := -1) + 1;
 //      ^^^^^^^ error: assertion does not hold
-  assert x==-1;
-  assert y==0
+  check x==-1;
+  check y==0
 };
 
 // Uninitialized nested constrained variable — havoc + assume constraint
@@ -283,8 +283,8 @@ procedure uninitPosnat()
   opaque
 {
   var y: posnat;
-  assert y != 0;
-  assert y >= 0
+  check y != 0;
+  check y >= 0
 };
 
 // Uninitialized constrained variable — witness value is not provable
@@ -292,15 +292,15 @@ procedure uninitNotWitness()
   opaque
 {
   var y: posnat;
-  assert y == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check y == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Quantifier constraint injection — forall
 // n + 1 > 0 is only provable with n >= 0 injected; false for all int
 procedure forallNat() opaque {
   var b: bool := forall(n: nat) => n + 1 > 0;
-  assert b
+  check b
 };
 
 // Quantifier constraint injection — exists
@@ -308,7 +308,7 @@ procedure forallNat() opaque {
 // n == 42 works because 42 >= 0
 procedure existsNat() opaque {
   var b: bool := exists(n: nat) => n == 42;
-  assert b
+  check b
 };
 
 // Quantifier constraint injection — exists, guarding its body
@@ -323,7 +323,7 @@ procedure forallPosnat()
   opaque
 {
   var b: bool := forall(n: posnat) => n - 1 >= 0;
-  assert b
+  check b
 };
 
 // Quantifier constraint injection — in a constraint and in a witness
@@ -333,7 +333,7 @@ constrained one = x: int where x == 1 witness (if (forall(k: nat) => k >= 0) the
 procedure evenNatIsNat(e: evenNat)
   opaque
 {
-  assert e >= 0
+  check e >= 0
 };
 
 // A constrained local in a constraint is checked, as in a transparent body: x need not be a nat
@@ -348,8 +348,8 @@ constrained haslarger = x: int where (exists(y: int) => y > x) witness 0
 procedure captureTest(y: haslarger)
   opaque
 {
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A TRANSPARENT procedure returning a constrained type stays transparent, so the
@@ -362,7 +362,7 @@ procedure double(n: nat) : nat
 procedure callerSeesValue(n: nat)
   opaque
 {
-  assert double(n) == n + n
+  check double(n) == n + n
 };
 
 // A transparent procedure's constrained output is checked at the definition, at the
@@ -414,7 +414,7 @@ procedure countOf<T>(x: T) : nat
 procedure usesCountOf(b: bool)
   opaque
 {
-  assert countOf(b) == 0
+  check countOf(b) == 0
 };
 
 // The constraint is still checked for a polymorphic procedure, not merely
@@ -548,7 +548,7 @@ procedure unassignedOnOnePath(b: bool) returns (r: nat)
 
 procedure returnValue(): nat { return 3 };
 procedure returnValueIf(b: bool): nat { return if b then 1 else 2 };
-procedure usesReturnValues() opaque { assert returnValue() == 3; assert returnValueIf(true) == 1 };
+procedure usesReturnValues() opaque { check returnValue() == 3; check returnValueIf(true) == 1 };
 
 procedure badReturnValue(): nat { return -1 };
 //                                ^^^^^^^^^ error: assertion does not hold
@@ -557,11 +557,11 @@ procedure badReturnValueIf(b: bool): nat { return if b then 1 else -1 };
 
 procedure knowsPositive(x: int) opaque ensures x > 0;
 procedure tailLemma(x: nat) returns (r: nat) { r := x * x; knowsPositive(x) };
-procedure useTailLemma(x: nat) opaque { assert tailLemma(x) == x * x };
+procedure useTailLemma(x: nat) opaque { check tailLemma(x) == x * x };
 
 procedure partialNat(b: bool): nat { if b then { return 1 } };
 //                             ^^^ error: assertion does not hold
-procedure neverNat() returns (r: nat) { assert true };
+procedure neverNat() returns (r: nat) { check true };
 //                               ^^^ error: assertion does not hold
 procedure earlyBadReturn(x: int): nat { if x < 0 then { return x }; return 0 };
 //                                                      ^^^^^^^^ error: assertion does not hold

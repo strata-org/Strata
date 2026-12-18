@@ -266,7 +266,11 @@ theorem evalCmdE_replay {fac : Expression.Factory} {σs σt σs' : CoreStore}
       (by simpa [HasVal.valueOfStoredTy, (hrel x).1 hx] using hty) hwf, hupd hx hsome hfr, .nil⟩
   | eval_assert =>
     rename_i l e md
-    exact ⟨_, _, .eval_assert, hrel, .cons ⟨rfl, rfl, hsv l e md fun y hy => hc y (by
+    have hs := hsv l e md fun y hy => hc y (by simp [Cmd.vars, Imperative.Cmd.getVars, hy])
+    exact ⟨_, _, .eval_assert, hrel, .cons ⟨rfl, rfl, hs⟩ .nil⟩
+  | eval_check =>
+    rename_i l e md
+    exact ⟨_, _, .eval_check, hrel, .cons ⟨rfl, rfl, hsv l e md fun y hy => hc y (by
       simp [Cmd.vars, Imperative.Cmd.getVars, hy])⟩ .nil⟩
   | eval_assume =>
     rename_i l e md
@@ -477,7 +481,8 @@ end TypedCalls
 `Replaces q callArgs md as os ds cs` says what `callElimCall` makes of the call `call n(callArgs)`
 with metadata `md` to the callee instance `q`, with the argument, output and `old` temporaries `as`,
 `os` and `ds`: the commands `cs` are, in order, the `init`s of the temporaries, for each
-precondition in order its assertion, when it is not `free`, and then its assumption, the havocs of
+precondition in order its check-only assertion, when it is not `free`, and then its assumption, the
+havocs of
 the call's result variables, and the assumptions of the postconditions (or, for a call with results
 to a callee that is not opaque and has no postcondition, one assumption of `true`).  The definitions
 below spell out its parts as `callElimCall` builds them. -/
@@ -563,7 +568,7 @@ below spell out its parts as `callElimCall` builds them. -/
     ds.length = (oldPairs q callArgs).length ∧
     List.Rel₂ (fun (lc : CoreLabel × Procedure.Check) cs => ∃ l l' amd',
         cs = (if lc.2.attr = .Default then
-            [.cmd (.assert l (Lambda.LExpr.substFvars lc.2.expr (preSubst q callArgs as))
+            [.cmd (.check l (Lambda.LExpr.substFvars lc.2.expr (preSubst q callArgs as))
               ((lc.2.md.setCallSiteFileRange md).markGenerated CallElim.generatedMark))] else []) ++
           [.cmd (.assume l' (Lambda.LExpr.substFvars lc.2.expr (preSubst q callArgs as)) amd')])
       q.spec.preconditions.toList asserts ∧
@@ -1278,18 +1283,27 @@ theorem formals_isSome {q : Procedure} {ρ : Imperative.Env Expression}
     obtain ⟨v, hv, -⟩ := hout x ty (List.mem_of_getElem? hty)
     rw [hv]; rfl
 
+/-- An assertion is related to the check-only assertion of its condition: the two hold in the
+    same worlds, and neither is an assumption. -/
+private theorem assert_check {I : Imperative.ConditionInterp Expression}
+    (c : Imperative.EventArg Expression) :
+    Trace.ImpliesReachabilityAndAssertValidityPerWorld I [.assert c] [.check c] :=
+  fun _ => ⟨fun h => ⟨h.1, trivial⟩, fun _ _ d hd => by
+    simp only [List.mem_cons, reduceCtorEq, List.not_mem_nil, or_false] at hd⟩
+
 /-- **The preconditions, replayed.**  Events that give, for each precondition of `pre` in order,
-    an assertion, when it is not `free`, and then an assumption, at `τ`, of an expression of the
-    value the precondition has at `σ`, are related to a call's precondition events at `σ`
-    (`Calls.preconditionEvents`), which have the same shape, by
-    `Trace.ImpliesReachabilityAndAssertValidityPerWorld`. -/
+    a check-only assertion (`check`), when it is not `free`, and then an assumption, at `τ`, of an
+    expression of the value the precondition has at `σ`, are related to a call's precondition
+    events at `σ` (`Calls.preconditionEvents`), which check each non-`free` precondition and
+    then assume it, by `Trace.ImpliesReachabilityAndAssertValidityPerWorld`: event for event,
+    the conditions have the same value. -/
 theorem preconditionEvents_replay {F : Lambda.Factory CoreLParams} {fac : Expression.Factory}
     (hF : fac.factory = F) {τ σ : CoreStore} (md : Imperative.MetaData Expression)
     {f : CoreLabel × Procedure.Check → Expression.Expr}
     {g : CoreLabel × Procedure.Check → Imperative.MetaData Expression}
     (pre : ListMap CoreLabel Procedure.Check) {evss : List (Trace Expression)}
     (h : List.Rel₂ (fun a (evs : Trace Expression) => ∃ l l' m,
-        evs = (if a.2.attr = .Default then [.assert ⟨fac, τ, l, f a, g a⟩] else []) ++
+        evs = (if a.2.attr = .Default then [.check ⟨fac, τ, l, f a, g a⟩] else []) ++
           [.assume ⟨fac, τ, l', f a, m⟩]) pre evss)
     (heq : ∀ a ∈ pre.toList, Expression.eval fac τ (f a) = Expression.eval fac σ a.2.expr) :
     Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F)
@@ -1304,18 +1318,18 @@ theorem preconditionEvents_replay {F : Lambda.Factory CoreLParams} {fac : Expres
     have h₁ := heq (l, c) List.mem_cons_self
     have hcons : Calls.preconditionEvents fac σ md ((l, c) :: pre) =
         ((if c.attr = .Default then
-            [Event.assert ⟨fac, σ, l, c.expr, c.md.setCallSiteFileRange md⟩] else []) ++
+            [Event.check ⟨fac, σ, l, c.expr, c.md.setCallSiteFileRange md⟩] else []) ++
           [Event.assume ⟨fac, σ, l, c.expr, c.md⟩]) ++
           Calls.preconditionEvents fac σ md pre := rfl
     rw [hcons, List.flatten_cons]
-    refine Trace.ImpliesReachabilityAndAssertValidityPerWorld.append
-      (impliesReachabilityAndAssertValidityPerWorld_of_sameEval ?_)
+    refine Trace.ImpliesReachabilityAndAssertValidityPerWorld.append ?_
       (ih hrest fun a ha => heq a (List.mem_cons_of_mem _ ha))
     by_cases hattr : c.attr = .Default
     · rw [ite_eq_left hattr, ite_eq_left (show (l, c).2.attr = .Default from hattr)]
-      exact .cons ⟨hF, rfl, h₁⟩ (.cons ⟨hF, rfl, h₁⟩ .nil)
+      exact impliesReachabilityAndAssertValidityPerWorld_of_sameEval
+        (.cons ⟨hF, rfl, h₁⟩ (.cons ⟨hF, rfl, h₁⟩ .nil))
     · rw [ite_eq_right hattr, ite_eq_right (show ¬ (l, c).2.attr = .Default from hattr)]
-      exact .cons ⟨hF, rfl, h₁⟩ .nil
+      exact impliesReachabilityAndAssertValidityPerWorld_of_sameEval (.cons ⟨hF, rfl, h₁⟩ .nil)
 
 /-- **The replacement replays a contract call.**  A run of the call `call n(callArgs)` with
     metadata `md` to the callee instance `q` under the contract semantics, from the caller's
@@ -1387,8 +1401,8 @@ theorem contractCall_replay (π : String → Option Procedure) {F : Lambda.Facto
   have hτ1lhs : ∀ y ∈ CallArg.getLhs callArgs, τ1 y = σs y := fun y hy => by
     rw [hfr1 y (hnotTmp y (hlhsTmp y hy))]
     exact (hrel y).1 (hlhsTmp y hy)
-  -- 2. The assertions of the non-`free` preconditions and the assumptions of all of them.
-  obtain ⟨aevss, hrunA, haevs⟩ := cmdsRun_assertAssumes π fac τ1
+  -- 2. The checks of the non-`free` preconditions and the assumptions of all of them.
+  obtain ⟨aevss, hrunA, haevs⟩ := cmdsRun_checkAssumes π fac τ1
     (fun lc : CoreLabel × Procedure.Check => lc.2.attr = .Default)
     (fun lc : CoreLabel × Procedure.Check =>
       Lambda.LExpr.substFvars lc.2.expr (preSubst q callArgs as))
@@ -2263,17 +2277,17 @@ private theorem definedVars_of_rel₂ {α : Type} {xs : List α} {cs : List Comm
     rw [List.flatMap_cons, ih, List.append_nil]
     exact hF _ _
 
-/-- A command of the assumptions, one for each member of `L`, each preceded by an assertion of the
-    same expression when `chk` holds of the member, is the assertion or the assumption of a
-    member's expression. -/
-theorem mem_flatten_of_rel₂_assertAssume {α : Type _} {chk : α → Prop} [DecidablePred chk]
+/-- A command of the assumptions, one for each member of `L`, each preceded by a check-only
+    assertion of the same expression when `chk` holds of the member, is the check or the
+    assumption of a member's expression. -/
+theorem mem_flatten_of_rel₂_checkAssume {α : Type _} {chk : α → Prop} [DecidablePred chk]
     {f : α → Expression.Expr} {g : α → Imperative.MetaData Expression} {L : List α}
     {css : List (List Command)}
     (h : List.Rel₂ (fun a cs => ∃ l l' m,
-      cs = (if chk a then [.cmd (.assert l (f a) (g a))] else []) ++
+      cs = (if chk a then [.cmd (.check l (f a) (g a))] else []) ++
         [.cmd (.assume l' (f a) m)]) L css)
     {c : Command} (hc : c ∈ css.flatten) :
-    ∃ a ∈ L, (∃ l, c = .cmd (.assert l (f a) (g a))) ∨ ∃ l m, c = .cmd (.assume l (f a) m) := by
+    ∃ a ∈ L, (∃ l, c = .cmd (.check l (f a) (g a))) ∨ ∃ l m, c = .cmd (.assume l (f a) m) := by
   obtain ⟨cs, hcs, hc⟩ := List.mem_flatten.1 hc
   obtain ⟨a, ha, l, l', m, rfl⟩ := List.Rel₂.mem_right h hcs
   rcases List.mem_append.1 hc with hc | hc
@@ -2294,7 +2308,7 @@ theorem Replaces.definedVars_sublist {q : Procedure} {opq : Bool}
   obtain ⟨oldTys, asserts, assumes, _, -, -, -, -, hAs, hAm, rfl⟩ := h
   have has : asserts.flatten.flatMap CmdExt.definedVars = [] :=
     flatMap_definedVars_nil fun c hc => by
-      obtain ⟨_, -, ⟨_, rfl⟩ | ⟨_, _, rfl⟩⟩ := mem_flatten_of_rel₂_assertAssume hAs hc <;> rfl
+      obtain ⟨_, -, ⟨_, rfl⟩ | ⟨_, _, rfl⟩⟩ := mem_flatten_of_rel₂_checkAssume hAs hc <;> rfl
   have ham : assumes.flatMap CmdExt.definedVars = [] := by
     rcases hAm with hAm | ⟨-, -, -, l, rfl⟩
     · exact definedVars_of_rel₂ (fun _ _ => rfl) hAm
@@ -2397,7 +2411,7 @@ theorem callElimCall_spec {p : Program} {taken takenVars : Std.HashSet String}
     · exact .bind (Good.createAssertCmds _ _ _ _ _) fun _ => .pure _
   have hAs := Post.flatMapM (fun (lc : CoreLabel × Procedure.Check) (cs : List Command) =>
       ∃ l l' m, cs = (if lc.2.attr = .Default then
-          [.cmd (.assert l (Lambda.LExpr.substFvars lc.2.expr (preSubst cproc args as))
+          [.cmd (.check l (Lambda.LExpr.substFvars lc.2.expr (preSubst cproc args as))
             ((lc.2.md.setCallSiteFileRange md).markGenerated CallElim.generatedMark))] else []) ++
         [.cmd (.assume l' (Lambda.LExpr.substFvars lc.2.expr (preSubst cproc args as)) m)])
     (fun lc => ?_) _ _ _ _ h7
@@ -2413,7 +2427,7 @@ theorem callElimCall_spec {p : Program} {taken takenVars : Std.HashSet String}
     · rename_i hc
       simp only [Classical.not_not.1 (mt (hfree c).2 hc), ↓reduceIte]
       refine Post.bind (Post.mapM (fun (lc : CoreLabel × Procedure.Check) (c : Command) => ∃ l,
-          c = .cmd (.assert l (Lambda.LExpr.substFvars lc.2.expr
+          c = .cmd (.check l (Lambda.LExpr.substFvars lc.2.expr
             (preSubst cproc args as)) (lc.2.md.setCallSiteFileRange md)))
         (fun lc => ?_) _) fun cs hcs => ?_
       · obtain ⟨l, c⟩ := lc
@@ -4080,7 +4094,7 @@ theorem replaces_rest_shape {q : Procedure} {opq : Bool} {args : List (CallArg E
     {amd : CoreLabel × Procedure.Check → Imperative.MetaData Expression}
     (hasserts : List.Rel₂ (fun (lc : CoreLabel × Procedure.Check) cs => ∃ l l' amd',
         cs = (if lc.2.attr = .Default then
-            [.cmd (.assert l (Lambda.LExpr.substFvars lc.2.expr (preSubst q args as))
+            [.cmd (.check l (Lambda.LExpr.substFvars lc.2.expr (preSubst q args as))
               ((lc.2.md.setCallSiteFileRange md).markGenerated CallElim.generatedMark))] else []) ++
           [.cmd (.assume l' (Lambda.LExpr.substFvars lc.2.expr (preSubst q args as)) amd')])
       q.spec.preconditions.toList asserts)
@@ -4094,7 +4108,7 @@ theorem replaces_rest_shape {q : Procedure} {opq : Bool} {args : List (CallArg E
     {c : Command}
     (hc : c ∈ asserts.flatten ++ createHavocCmds (CallArg.getLhs args) md ++ assumes) :
     (∃ lc ∈ q.spec.preconditions.toList, ∃ l md',
-      c = .cmd (.assert l (Lambda.LExpr.substFvars lc.2.expr (preSubst q args as)) md')) ∨
+      c = .cmd (.check l (Lambda.LExpr.substFvars lc.2.expr (preSubst q args as)) md')) ∨
     (∃ lc ∈ q.spec.preconditions.toList, ∃ l md',
       c = .cmd (.assume l (Lambda.LExpr.substFvars lc.2.expr (preSubst q args as)) md')) ∨
     (∃ y ∈ CallArg.getLhs args, c = .cmd (.set y .nondet md)) ∨
@@ -4103,7 +4117,7 @@ theorem replaces_rest_shape {q : Procedure} {opq : Bool} {args : List (CallArg E
     (∃ l, c = .cmd (.assume l (Lambda.LExpr.true default) md)) := by
   simp only [List.mem_append] at hc
   rcases hc with (hc | hc) | hc
-  · obtain ⟨lc, hlc, ⟨l, rfl⟩ | ⟨l, m, rfl⟩⟩ := mem_flatten_of_rel₂_assertAssume hasserts hc
+  · obtain ⟨lc, hlc, ⟨l, rfl⟩ | ⟨l, m, rfl⟩⟩ := mem_flatten_of_rel₂_checkAssume hasserts hc
     · exact .inl ⟨lc, hlc, l, _, rfl⟩
     · exact .inr (.inl ⟨lc, hlc, l, _, rfl⟩)
   · obtain ⟨y, hy, rfl⟩ := List.mem_map.1 hc
@@ -4208,7 +4222,7 @@ theorem replaces_defUse {p : Program} {df : Expression.Ident → Bool}
     rcases replaces_rest_shape hasserts hassumes hc with
       ⟨lc, hlc, l, md', rfl⟩ | ⟨lc, hlc, l, md', rfl⟩ | ⟨y, hy, rfl⟩ | ⟨e, he, l, md', rfl⟩ |
         ⟨l, rfl⟩
-    · refine ⟨rfl, (Statement.defUseWellFormed_check (fun x hx => ?_) (fun o ho => ?_) l md').1⟩
+    · refine ⟨rfl, Statement.defUseWellFormed_checkOnly (fun x hx => ?_) (fun o ho => ?_) l md'⟩
       · obtain ⟨τ, hxτ⟩ := Core.Expression.exists_mem_freeVars hx
         exact hRep x τ (preSubst_repOcc hw.inputsNodup hw.outputsNodup haslen' hlhslen'
           (hw.wfspec.pre_fvars lc hlc) hxτ)
@@ -4627,7 +4641,7 @@ theorem Replaces.definedVars_eq {q : Procedure} {opq : Bool}
   obtain ⟨oldTys, asserts, assumes, _, holdTys, haslen, hoslen, hdslen, hAs, hAm, rfl⟩ := h
   have has : asserts.flatten.flatMap CmdExt.definedVars = [] :=
     flatMap_definedVars_nil fun c hc => by
-      obtain ⟨_, -, ⟨_, rfl⟩ | ⟨_, _, rfl⟩⟩ := mem_flatten_of_rel₂_assertAssume hAs hc <;> rfl
+      obtain ⟨_, -, ⟨_, rfl⟩ | ⟨_, _, rfl⟩⟩ := mem_flatten_of_rel₂_checkAssume hAs hc <;> rfl
   have ham : assumes.flatMap CmdExt.definedVars = [] := by
     rcases hAm with hAm | ⟨-, -, -, l, rfl⟩
     · exact definedVars_of_rel₂ (fun _ _ => rfl) hAm

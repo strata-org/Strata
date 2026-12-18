@@ -84,6 +84,15 @@ def Cmd.typeCheck {P C T} [ToFormat P.Ident] [ToFormat P.Ty] [ToFormat (Cmd P)]
       .error <| md.toDiagnosticF f!"Assertion {label} expected to be of type boolean, \
                 but inferred type is {ety}."
 
+  | .check label e md =>
+    let (e, ety, τ) ← TC.inferType ctx τ c e
+    if TC.isBoolType ety then
+       let c := Cmd.check label e md
+       .ok (c, τ)
+    else
+      .error <| md.toDiagnosticF f!"Assertion {label} expected to be of type boolean, \
+                but inferred type is {ety}."
+
   | .assume label e md =>
     let (e, ety, τ) ← TC.inferType ctx τ c e
     if TC.isBoolType ety then

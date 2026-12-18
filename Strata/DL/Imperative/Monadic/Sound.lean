@@ -194,10 +194,13 @@ private theorem deliver_sound (frames : List (Frame P (Runtime.ofPure P) Hdr)) (
     · rename_i e
       cases e with
       | failed =>
-        rintro ⟨pre, post, a, rfl, hp, ha, ht⟩
+        rintro ⟨pre, post, e, rfl, hp, hasn, ha, ht⟩
         show RelObs π mode chk c₀ (.failed s'.trace)
         rw [ht, ← List.append_assoc]
-        exact .failed htop hcp hstep hp ha
+        cases e with
+        | assert a => exact .failed htop hcp hstep hp ha
+        | check a => exact .failedCheck htop hcp hstep hp ha
+        | assume a | cover a => cases hasn
       | blocked =>
         rintro ⟨pre, post, a, rfl, hp, ha, ht⟩
         show RelObs π mode chk c₀ (.blocked s'.trace)

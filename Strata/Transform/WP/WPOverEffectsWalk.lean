@@ -1045,6 +1045,7 @@ theorem wpStmt_writes [LawfulHasIdent P] [LawfulHasFvar P] [LawfulHasFvars P] {D
     · obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
       exact .empty D κ _
   | .cmd (.cmd (.assume ..)), _, _, _, _, h | .cmd (.cmd (.assert ..)), _, _, _, _, h
+  | .cmd (.cmd (.check ..)), _, _, _, _, h
   | .cmd (.cmd (.cover ..)), _, _, _, _, h | .cmd (.call ..), _, _, _, _, h
   | .loop .., _, _, _, _, h | .ite .nondet .., _, _, _, _, h => by
     unfold wpStmt at h

@@ -71,6 +71,7 @@ def CmdAvoids (Tmp : CoreIdent → Bool) : Cmd Expression → Prop
   | .init x _ e _ => Tmp x = Bool.false ∧ GuardAvoids Tmp e
   | .set x e _ => Tmp x = Bool.false ∧ GuardAvoids Tmp e
   | .assert _ e _ => ExprAvoids Tmp e
+  | .check _ e _ => ExprAvoids Tmp e
   | .assume _ e _ => ExprAvoids Tmp e
   | .cover _ e _ => ExprAvoids Tmp e
 
@@ -257,20 +258,22 @@ inductive Seg (π : String → Option Procedure) (CS : Command → List (Cmd Exp
 
 /-- The label and metadata of the condition of an event. -/
 def evId : Event Expression → String × MetaData Expression
-  | .assert a | .assume a | .cover a => (a.label, a.metadata)
+  | .assert a | .check a | .assume a | .cover a => (a.label, a.metadata)
 
 /-- Two matching events (`SameEv`) whose conditions have the same label and metadata. -/
 def SameEvI (e e' : Event Expression) : Prop := SameEv e e' ∧ evId e = evId e'
 
-/-- The labels and metadata of the assertions of a list of base commands. -/
+/-- The labels and metadata of the assertions (`assert` and `check` commands) of a list of base
+    commands. -/
 def assertIds : List (Cmd Expression) → List (String × MetaData Expression)
   | [] => []
   | .assert l _ md :: cs => (l, md) :: assertIds cs
-  | _ :: cs => assertIds cs
+  | .check l _ md :: cs => (l, md) :: assertIds cs
+  | .assume .. :: cs | .cover .. :: cs | .init .. :: cs | .set .. :: cs => assertIds cs
 
 /-- The segments of `Seg`, with identifiers: matching events have the same label and metadata,
-    and every assertion of the target events of a call has the label and metadata of an assertion
-    of its replacement `cs`. -/
+    and every assertion (an `assert` or a `check` event) of the target events of a call has the
+    label and metadata of an assertion of its replacement `cs`. -/
 inductive SegI (π : String → Option Procedure) (CS : Command → List (Cmd Expression) → Prop)
     (E : EvalCmdParamE Expression Command (Event Expression))
     (Adm : Expression.Factory → CoreStore → Command → Prop) :
@@ -279,7 +282,7 @@ inductive SegI (π : String → Option Procedure) (CS : Command → List (Cmd Ex
   | call {fac : Expression.Factory} {σ σ' : CoreStore} {c : Command} {cs : List (Cmd Expression)}
       {evs evs' : Trace Expression} :
       E fac σ c σ' evs → Adm fac σ c → CS c cs → CallSeg π fac σ c evs evs' →
-      (∀ a, Event.assert a ∈ evs' → (a.label, a.metadata) ∈ assertIds cs) →
+      (∀ a, Event.assert a ∈ evs' ∨ Event.check a ∈ evs' → (a.label, a.metadata) ∈ assertIds cs) →
       SegI π CS E Adm evs evs'
 
 /-- A segment with identifiers is a segment. -/
@@ -365,7 +368,10 @@ theorem cmd_simI {Tmp : CoreIdent → Bool} {fac : Expression.Factory} {σ σ' �
   | eval_set_nondet hu hty hwf =>
     obtain ⟨hu', hty', hs', hk⟩ := hs.updateState hc.1 hu hty
     exact ⟨_, _, .eval_set_nondet hu' hty' hwf, hs', .nil, hk⟩
-  | eval_assert => exact ⟨σT, _, .eval_assert, hs, .cons ⟨hsame hc, rfl⟩ .nil, fun _ _ => rfl⟩
+  | eval_assert =>
+    exact ⟨σT, _, .eval_assert, hs, .cons ⟨hsame hc, rfl⟩ .nil,
+      fun _ _ => rfl⟩
+  | eval_check => exact ⟨σT, _, .eval_check, hs, .cons ⟨hsame hc, rfl⟩ .nil, fun _ _ => rfl⟩
   | eval_assume => exact ⟨σT, _, .eval_assume, hs, .cons ⟨hsame hc, rfl⟩ .nil, fun _ _ => rfl⟩
   | eval_cover => exact ⟨σT, _, .eval_cover, hs, .cons ⟨hsame hc, rfl⟩ .nil, fun _ _ => rfl⟩
 
@@ -461,15 +467,17 @@ private theorem trRel_of_rel₂I {π : String → Option Procedure}
   | nil => exact .nil
   | cons he _ ih => exact (TrRel.app (SegI.ev he) ih :)
 
-/-- Every assertion a run of base commands emits has the label and metadata of an assertion of
-    the commands. -/
+/-- Every assertion (an `assert` or a `check` event) a run of base commands emits has the label
+    and metadata of an assertion of the commands. -/
 private theorem cmdsE_assertIds {fac : Expression.Factory} {σ σ' : CoreStore}
     {cs : List (Cmd Expression)} {evs : Trace Expression} (h : CmdsE fac σ cs σ' evs) :
-    ∀ a, Event.assert a ∈ evs → (a.label, a.metadata) ∈ assertIds cs := by
+    ∀ a, Event.assert a ∈ evs ∨ Event.check a ∈ evs → (a.label, a.metadata) ∈ assertIds cs := by
   induction h with
   | nil => exact fun _ h => nomatch h
   | cons hc _ ih =>
-    cases hc <;> simp_all [assertIds]
+    cases hc <;> simp only [assertIds, List.mem_append, List.mem_cons, List.mem_nil_iff,
+      Event.assert.injEq, Event.check.injEq, reduceCtorEq, false_or, or_false] <;>
+      intro a ha <;> grind
 
 /-- Projections of related stores through related parents are related. -/
 theorem StoreRel.project {Tmp : CoreIdent → Bool} {σp σTp σ σT : CoreStore}

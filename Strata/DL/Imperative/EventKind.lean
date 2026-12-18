@@ -25,6 +25,9 @@ public section
 inductive EventKind where
   /-- The condition must hold on every path reaching the event. -/
   | assert
+  /-- The condition must hold on every path reaching the event; nothing after the event
+      assumes it. -/
+  | check
   /-- Paths on which the condition does not hold are of no interest to the
       checks after the event. -/
   | assume
@@ -35,6 +38,7 @@ inductive EventKind where
 /-- The keyword of an event kind, as written in concrete syntax. -/
 def EventKind.name : EventKind → String
   | .assert => "assert"
+  | .check => "check"
   | .assume => "assume"
   | .cover => "cover"
 

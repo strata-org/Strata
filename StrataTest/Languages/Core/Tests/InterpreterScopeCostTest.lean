@@ -57,7 +57,7 @@ private def piEnv : String → Option Procedure :=
 
 /-- Target assert `x == k`. -/
 private def tgt (x : String) (k : Nat) : Statement :=
-  .cmd (.cmd (.assert "tgt" (.eq default (v x) (int k)) md))
+  .cmd (.cmd (.check "tgt" (.eq default (v x) (int k)) md))
 
 /-- The target assertion id matching `tgt x k`. -/
 private def tgtId (_x : String) (_k : Nat) : AssertId Expression :=

@@ -39,15 +39,15 @@ spec {
   var f : Forest;
 
   f := FNil();
-  assert [isFNil]: Forest..isFNil(f);
-  assert [notFCons]: !Forest..isFCons(f);
+  check [isFNil]: Forest..isFNil(f);
+  check [notFCons]: !Forest..isFCons(f);
 
   t := Node(42, FNil());
-  assert [isNode]: RoseTree..isNode(t);
+  check [isNode]: RoseTree..isNode(t);
 
   f := FCons(Node(1, FNil()), FNil());
-  assert [isFCons]: Forest..isFCons(f);
-  assert [notFNil]: !Forest..isFNil(f);
+  check [isFCons]: Forest..isFCons(f);
+  check [notFNil]: !Forest..isFNil(f);
 };
 #end
 
@@ -111,19 +111,19 @@ spec {
   t := Node(42, FNil());
 
   v := RoseTree..val(t);
-  assert [valIs42]: v == 42;
+  check [valIs42]: v == 42;
 
   c := RoseTree..children(t);
-  assert [childrenIsNil]: Forest..isFNil(c);
+  check [childrenIsNil]: Forest..isFNil(c);
 
   f := FCons(Node(10, FNil()), FNil());
 
   t := Forest..head(f);
-  assert [headIsNode]: RoseTree..isNode(t);
-  assert [headVal]: RoseTree..val(t) == 10;
+  check [headIsNode]: RoseTree..isNode(t);
+  check [headVal]: RoseTree..val(t) == 10;
 
   f := Forest..tail(f);
-  assert [tailIsNil]: Forest..isFNil(f);
+  check [tailIsNil]: Forest..isFNil(f);
 };
 #end
 
@@ -194,15 +194,15 @@ spec {
 
   t1 := Node(42, FNil());
   t2 := Node(42, FNil());
-  assert [leafEquality]: t1 == t2;
+  check [leafEquality]: t1 == t2;
 
   f1 := FNil();
   f2 := FNil();
-  assert [emptyForestEquality]: f1 == f2;
+  check [emptyForestEquality]: f1 == f2;
 
   f1 := FCons(Node(1, FNil()), FNil());
   f2 := FCons(Node(1, FNil()), FNil());
-  assert [forestEquality]: f1 == f2;
+  check [forestEquality]: f1 == f2;
 };
 #end
 
@@ -259,9 +259,9 @@ spec {
   assume t == Node(42, FNil());
   assume f == FCons(t, FNil());
 
-  assert [valIs42]: RoseTree..val(t) == 42;
-  assert [headIsT]: Forest..head(f) == t;
-  assert [headVal]: RoseTree..val(Forest..head(f)) == 42;
+  check [valIs42]: RoseTree..val(t) == 42;
+  check [headIsT]: Forest..head(f) == t;
+  check [headVal]: RoseTree..val(Forest..head(f)) == 42;
 };
 #end
 
@@ -334,10 +334,10 @@ spec {
   assume s == Block(1, SCons(Cmd(42), SNil()));
   assume ss == SCons(s, SCons(Goto(1), SNil()));
 
-  assert [isBlock]: Stmt..isBlock(s);
-  assert [bodyHd]: Stmt..isCmd(StmtList..hd(Stmt..blockBody(s)));
-  assert [cmdVal]: Stmt..cmd(StmtList..hd(Stmt..blockBody(s))) == 42;
-  assert [secondIsGoto]: Stmt..isGoto(StmtList..hd(StmtList..tl(ss)));
+  check [isBlock]: Stmt..isBlock(s);
+  check [bodyHd]: Stmt..isCmd(StmtList..hd(Stmt..blockBody(s)));
+  check [cmdVal]: Stmt..cmd(StmtList..hd(Stmt..blockBody(s))) == 42;
+  check [secondIsGoto]: Stmt..isGoto(StmtList..hd(StmtList..tl(ss)));
 };
 #end
 

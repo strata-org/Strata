@@ -82,7 +82,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { r := x; goto done; }
   b: { r := 0; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -97,7 +97,7 @@ spec { ensures [inc]: (y == int.add(x, 1)); }
 procedure Q(x : int, out r : int)
 cfg entry {
   entry: { call Inc(x, out r); goto done; }
-  done: { assert [big]: int.gt(r, 5); return; }
+  done: { check [big]: int.gt(r, 5); return; }
 };
 #end
 
@@ -111,7 +111,7 @@ cfg entry {
   @[loopInvariant = (int.ge(y, 0))]
   loop: { branch (int.lt(y, n)) goto body else goto done; }
   body: { y := int.add(y, 1); goto loop; }
-  done: { assert [ybig]: int.gt(y, 3); return; }
+  done: { check [ybig]: int.gt(y, 3); return; }
 };
 #end
 
@@ -126,7 +126,7 @@ spec { ensures [grows]: int.ge(y, x); }
 procedure Q(x : int, out r : int)
 cfg entry {
   entry: { call Grow(x, out r); goto done; }
-  done: { assert [far]: int.gt(r, int.add(x, 5)); return; }
+  done: { check [far]: int.gt(r, int.add(x, 5)); return; }
 };
 #end
 
@@ -140,7 +140,7 @@ cfg entry {
   @[loopInvariant = (int.ge(y, 0))]
   loop: { branch (int.lt(y, n)) goto body else goto done; }
   body: { y := int.add(y, 1); goto loop; }
-  done: { assert [exact]: (y == n); return; }
+  done: { check [exact]: (y == n); return; }
 };
 #end
 
@@ -150,12 +150,12 @@ program Core;
 procedure S(x : int, out r : int)
 {
   r := int.sub(x, 1);
-  assert [spos]: int.gt(r, 0);
+  check [spos]: int.gt(r, 0);
 };
 procedure C(x : int, out r : int)
 cfg entry {
   entry: { r := int.add(x, 1); goto done; }
-  done: { assert [cpos]: int.gt(r, 0); return; }
+  done: { check [cpos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -252,12 +252,12 @@ program Core;
 procedure S(x : int, out r : int)
 {
   r := int.sub(x, 1);
-  @[symExecOnlyCheck] assert [spos]: int.gt(r, 0);
+  @[symExecOnlyCheck] check [spos]: int.gt(r, 0);
 };
 procedure C(x : int, out r : int)
 cfg entry {
   entry: { r := int.add(x, 1); goto done; }
-  done: { @[symExecOnlyCheck] assert [cpos]: int.gt(r, 0); return; }
+  done: { @[symExecOnlyCheck] check [cpos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -338,7 +338,7 @@ cfg entry {
   @[loopInvariant = (int.ge(y, 0))]
   loop: { branch (int.lt(y, n)) goto body else goto done; }
   body: { z := fib(12); y := int.add(y, 1); goto loop; }
-  done: { assert [ybig]: int.gt(y, 3); return; }
+  done: { check [ybig]: int.gt(y, 3); return; }
 };
 #end
 
@@ -372,7 +372,7 @@ decreases x
 procedure P(y : int, out r : int)
 cfg entry {
   entry: { r := y; goto done; }
-  done: { assert [t]: int.gt(r, 0); return; }
+  done: { check [t]: int.gt(r, 0); return; }
 };
 #end
 
@@ -396,7 +396,7 @@ procedure ext(x : int, out r : int);
 procedure caller(x : int, out y : int)
 cfg entry {
   entry: { call ext(x, out y); assume [extm]: true; goto done; }
-  done: { assert [y_nonneg]: int.ge(y, 0); return; }
+  done: { check [y_nonneg]: int.ge(y, 0); return; }
 };
 #end
 
@@ -447,7 +447,7 @@ axiom [gz]: forall x : int :: g(x) == 0;
 procedure P(y : int, out r : int)
 cfg entry {
   entry: { r := y; goto done; }
-  done: { assert [t]: int.gt(r, 0); return; }
+  done: { check [t]: int.gt(r, 0); return; }
 };
 #end
 
@@ -459,7 +459,7 @@ function g(x : int) : int;
 procedure P(y : int, out r : int)
 cfg entry {
   entry: { r := y; goto done; }
-  done: { assert [t]: int.gt(r, 0); return; }
+  done: { check [t]: int.gt(r, 0); return; }
 };
 #end
 
@@ -494,7 +494,7 @@ lemma [Q]: forall x : int :: int.gt(x, 0);
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { r := x; goto done; }
-  done: { assert [Q]: int.gt(r, 0); return; }
+  done: { check [Q]: int.gt(r, 0); return; }
 };
 #end
 
@@ -503,6 +503,7 @@ cfg entry {
 private def clashIds (p : Core.Program) : Core.Program :=
   let clear : Core.Command → Core.Command
     | .cmd (.assert l e _) => .cmd (.assert l e #[])
+    | .cmd (.check l e _) => .cmd (.check l e #[])
     | c => c
   { p with decls := p.decls.map fun
     | .lemma l _ => .lemma l #[]
@@ -529,7 +530,7 @@ lemma [Q]: forall x : int :: (x == x);
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { r := x; goto done; }
-  done: { assert [Q]: int.gt(r, 0); return; }
+  done: { check [Q]: int.gt(r, 0); return; }
 };
 #end
 
@@ -792,7 +793,7 @@ private def cfgHavoc :=
 program Core;
 procedure H(out y : int)
 cfg entry {
-  entry: { var z : int; havoc z; y := z; assert [nn]: int.ge(y, 0); return; }
+  entry: { var z : int; havoc z; y := z; check [nn]: int.ge(y, 0); return; }
 };
 #end
 
@@ -811,11 +812,11 @@ private def secondCfgHavoc :=
 program Core;
 procedure P(x : int, out r : int) {
   r := int.add(x, 1);
-  assert [p]: int.gt(r, x);
+  check [p]: int.gt(r, x);
 };
 procedure Q(y : int, out r : int)
 cfg entry {
-  entry: { var b : int; havoc b; r := int.add(b, y); assert [q]: int.gt(r, 100); return; }
+  entry: { var b : int; havoc b; r := int.add(b, y); check [q]: int.gt(r, 100); return; }
 };
 #end
 
@@ -884,7 +885,7 @@ spec { ensures [inc]: (y == int.add(x, 1)); }
 };
 procedure HC(x : int, out y : int)
 cfg entry {
-  entry: { call Inc(x, out y); var z : int := 0; havoc z; assert [hz]: !(z == int.add(y, 1));
+  entry: { call Inc(x, out y); var z : int := 0; havoc z; check [hz]: !(z == int.add(y, 1));
     return; }
 };
 #end
@@ -904,11 +905,11 @@ private def nondetLoop :=
 program Core;
 procedure N(n : int, out y : int)
 cfg entry {
-  entry: { y := 0; assert [neg]: int.lt(n, 0); goto h; }
+  entry: { y := 0; check [neg]: int.lt(n, 0); goto h; }
   @[loopInvariant = (int.ge(y, 0))]
   h: { goto body, done; }
   body: { y := int.add(y, 1); goto h; }
-  done: { assert [zero]: (y == 0); assert [small]: int.lt(y, 2); return; }
+  done: { check [zero]: (y == 0); check [small]: int.lt(y, 2); return; }
 };
 #end
 
@@ -934,7 +935,7 @@ program Core;
 function idf<T>(x : T) : T { x }
 procedure P(x : int)
 cfg entry {
-  entry: { assert [cfgPolyBad]: int.lt(idf(x), 0); return; }
+  entry: { check [cfgPolyBad]: int.lt(idf(x), 0); return; }
 };
 #end
 

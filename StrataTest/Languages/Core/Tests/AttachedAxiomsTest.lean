@@ -39,11 +39,11 @@ const pulse : bool;
 const keeper : bool;
 axiom [k]: pulse;
 procedure Observe() {
-  assert [signal]: pulse;
+  check [signal]: pulse;
 };
 procedure Uses() {
   assume [kept]: keeper;
-  assert [signalWithKeeper]: pulse;
+  check [signalWithKeeper]: pulse;
 };
 #end
 
@@ -58,7 +58,7 @@ function odd(n : int) : bool decreases n
 { if int.le(n, 0) then false else even(int.sub(n, 1)) };
 axiom [k]: pulse;
 procedure Observe() {
-  assert [signal]: pulse;
+  check [signal]: pulse;
 };
 #end
 
@@ -70,7 +70,7 @@ const pulse : bool;
 axiom [k]: pulse;
 const keeper : bool;
 procedure Observe() {
-  assert [signal]: pulse;
+  check [signal]: pulse;
 };
 #end
 

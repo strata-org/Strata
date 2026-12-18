@@ -2628,6 +2628,7 @@ condition, or a call's input arguments; `[]` for every other command. -/
 private def cmdAnnots : Core.Command → List (String × String)
   | .cmd (.init _ _ (.det e) _) => exprAnnots e
   | .cmd (.set _ (.det e) _) => exprAnnots e
+  | .cmd (.check _ e _)
   | .cmd (.assert _ e _) => exprAnnots e
   | .cmd (.assume _ e _) => exprAnnots e
   | .cmd (.cover _ e _) => exprAnnots e
@@ -2666,7 +2667,7 @@ program Core;
 procedure P<a>(x : a, out y : int)
 cfg entry {
   entry: {
-    assert (x == x);
+    check (x == x);
     goto n;
   }
   n: {
@@ -2688,7 +2689,7 @@ info: Except.error "Procedure 'P': Rigid type variable 'a' was refined to 'int'"
 private def laterSolvesEarlierAst : Core.Program :=
   cfgProgram [("y", .int)]
     [("entry", { cmds := [.cmd (.init "x" (.forAll [] (.ftvar "b")) .nondet .empty),
-                          .cmd (.assert "x_eq" (.eq Core.coreLoc xVar xVar) .empty)],
+                          .cmd (.check "x_eq" (.eq Core.coreLoc xVar xVar) .empty)],
                  transfer := .jump "n" }),
      ("n", { cmds := [.cmd (.set "y" (.det xVar) .empty)], transfer := .finish .empty })]
 
@@ -2798,11 +2799,11 @@ cfg entry {
     goto live;
   }
   dead: {
-    assert (None() == None());
+    check (None() == None());
     return;
   }
   live: {
-    assert (None() == None());
+    check (None() == None());
     y := 1;
     return;
   }

@@ -44,8 +44,8 @@ procedure ArgClash(n : int, out r : int)
 {
   var $__callElimTmp_arg_0 : int := 5;
   call g(7, out r);
-  assert [arg_ok]: ($__callElimTmp_arg_0 == 5);
-  assert [arg_bad]: ($__callElimTmp_arg_0 == 7);
+  check [arg_ok]: ($__callElimTmp_arg_0 == 5);
+  check [arg_bad]: ($__callElimTmp_arg_0 == 7);
 };
 #end
 
@@ -68,8 +68,8 @@ procedure OutClash(n : int, out r : int)
   var $__callElimTmp_r_1 : int := 5;
   r := 3;
   call g(7, out r);
-  assert [out_ok]: ($__callElimTmp_r_1 == 5);
-  assert [out_bad]: ($__callElimTmp_r_1 == 3);
+  check [out_ok]: ($__callElimTmp_r_1 == 5);
+  check [out_bad]: ($__callElimTmp_r_1 == 3);
 };
 #end
 
@@ -91,8 +91,8 @@ procedure OldClash(inout x : int)
 {
   var $__callElimOld_x_2 : int := 5;
   call inc(inout x);
-  assert [old_ok]: ($__callElimOld_x_2 == 5);
-  assert [old_bad]: ($__callElimOld_x_2 == int.sub(x, 1));
+  check [old_ok]: ($__callElimOld_x_2 == 5);
+  check [old_bad]: ($__callElimOld_x_2 == int.sub(x, 1));
 };
 #end
 
@@ -116,8 +116,8 @@ procedure OutArg()
 {
   var $__callElimTmp_arg_0 : int := 0;
   call g(7, out $__callElimTmp_arg_0);
-  assert [outarg_ok]: ($__callElimTmp_arg_0 == 8);
-  assert [outarg_bad]: ($__callElimTmp_arg_0 == 100);
+  check [outarg_ok]: ($__callElimTmp_arg_0 == 8);
+  check [outarg_bad]: ($__callElimTmp_arg_0 == 100);
 };
 #end
 
@@ -142,8 +142,8 @@ spec {
 procedure FnClash(out r : int)
 {
   call g(7, out r);
-  assert [fn_ok]: ($__callElimTmp_arg_0 == 5);
-  assert [fn_bad]: ($__callElimTmp_arg_0 == 7);
+  check [fn_ok]: ($__callElimTmp_arg_0 == 5);
+  check [fn_bad]: ($__callElimTmp_arg_0 == 7);
 };
 #end
 
@@ -219,8 +219,8 @@ procedure TwoClash(n : int, out r : int)
   var $__callElimTmp_arg_0 : int := 5;
   var $__callElim_Tmp_arg_0 : int := 6;
   call g(7, out r);
-  assert [two_ok]: ($__callElimTmp_arg_0 == 5 && $__callElim_Tmp_arg_0 == 6);
-  assert [two_bad]: ($__callElim_Tmp_arg_0 == 7);
+  check [two_ok]: ($__callElimTmp_arg_0 == 5 && $__callElim_Tmp_arg_0 == 6);
+  check [two_bad]: ($__callElim_Tmp_arg_0 == 7);
 };
 #end
 

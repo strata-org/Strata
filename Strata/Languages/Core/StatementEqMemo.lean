@@ -136,6 +136,9 @@ def commandEqM (a b : Command) : ExprEqM (Decidable (a = b)) :=
   | .cmd (.assert l e md), .cmd (.assert l' e' md') =>
     castDec ((CmdExt.cmd.injEq ..).trans (Cmd.assert.injEq ..)) <| andM (ptrDecEq l l') <|
       andM (exprEqM e e') (metaDataEqM md md')
+  | .cmd (.check l e md), .cmd (.check l' e' md') =>
+    castDec ((CmdExt.cmd.injEq ..).trans (Cmd.check.injEq ..)) <| andM (ptrDecEq l l') <|
+      andM (exprEqM e e') (metaDataEqM md md')
   | .cmd (.assume l e md), .cmd (.assume l' e' md') =>
     castDec ((CmdExt.cmd.injEq ..).trans (Cmd.assume.injEq ..)) <| andM (ptrDecEq l l') <|
       andM (exprEqM e e') (metaDataEqM md md')
@@ -221,7 +224,8 @@ def commandBudgetLeft (n : Nat) (c : Command) : Nat :=
   match c with
   | .cmd (.init _ _ e md) | .cmd (.set _ e md) =>
     metaDataBudgetLeft (exprOrNondetBudgetLeft n e) md
-  | .cmd (.assert _ e md) | .cmd (.assume _ e md) | .cmd (.cover _ e md) =>
+  | .cmd (.assert _ e md) | .cmd (.check _ e md) | .cmd (.assume _ e md)
+  | .cmd (.cover _ e md) =>
     metaDataBudgetLeft (exprBudgetLeft n e) md
   | .call _ _ args md =>
     metaDataBudgetLeft (args.foldl (fun n a => match a with
@@ -308,7 +312,7 @@ def commandSharedProbe {β : Type} [Subsingleton β] (c : Command) (k : Bool →
   let done : Option (Std.HashSet USize × Nat) → β := fun r => k r.isSome
   match c with
   | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) | .cmd (.assert _ e _)
-  | .cmd (.assume _ e _) | .cmd (.cover _ e _) => sharedProbe e {} n done
+  | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => sharedProbe e {} n done
   | .call _ _ args _ =>
     let rec go : List (CallArg Expression) → Std.HashSet USize → Nat → β
       | [], _, _ => k true
@@ -398,6 +402,9 @@ def commandFuelEqM (a b : Command) : ExprEqM (Decidable (a = b)) :=
       andM (detEq e e') (metaDataEqM md md')
   | .cmd (.assert l e md), .cmd (.assert l' e' md') =>
     castDec ((CmdExt.cmd.injEq ..).trans (Cmd.assert.injEq ..)) <| andM (ptrDecEq l l') <|
+      andM (exprFuelEqM e e') (metaDataEqM md md')
+  | .cmd (.check l e md), .cmd (.check l' e' md') =>
+    castDec ((CmdExt.cmd.injEq ..).trans (Cmd.check.injEq ..)) <| andM (ptrDecEq l l') <|
       andM (exprFuelEqM e e') (metaDataEqM md md')
   | .cmd (.assume l e md), .cmd (.assume l' e' md') =>
     castDec ((CmdExt.cmd.injEq ..).trans (Cmd.assume.injEq ..)) <| andM (ptrDecEq l l') <|

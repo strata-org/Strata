@@ -906,7 +906,7 @@ have to be edited together. That is deliberate: it is the only way to state
 
 /-- The reference program, in Laurel concrete syntax.
 
-`assert i == n` follows from the invariant (`i <= n`) and the negated loop
+`check i == n` follows from the invariant (`i <= n`) and the negated loop
 condition (`i >= n`), so this verifies; `requires n >= 0` is what establishes the
 invariant on entry. Its Go counterpart is `sumTo` in `testdata/laurel_main.go`. -/
 def laurelReferenceSource : String :=
@@ -923,7 +923,7 @@ def laurelReferenceSource : String :=
      "  {",
      "    i := i + 1",
      "  };",
-     "  assert i == n;",
+     "  check i == n;",
      "  return i",
      "};"] ++ "\n"
 

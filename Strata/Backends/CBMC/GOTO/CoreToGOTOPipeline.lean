@@ -84,6 +84,7 @@ def renameCmd
   | .init name ty e md => .init (renameIdent rn name) ty (e.map (renameExpr rn)) md
   | .set name e md => .set (renameIdent rn name) (e.map (renameExpr rn)) md
   | .assert l e md => .assert l (renameExpr rn e) md
+  | .check l e md => .check l (renameExpr rn e) md
   | .assume l e md => .assume l (renameExpr rn e) md
   | .cover l e md => .cover l (renameExpr rn e) md
 

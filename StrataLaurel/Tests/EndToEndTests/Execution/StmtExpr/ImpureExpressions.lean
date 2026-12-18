@@ -20,9 +20,9 @@ procedure nestedImpureStatements()
   var y: int := 0;
   var x: int := y;
   var z: int := y := y + 1;
-  assert x == y;
-//^^^^^^^^^^^^^ error: assertion does not hold
-  assert z == y
+  check x == y;
+//^^^^^^^^^^^^ error: assertion does not hold
+  check z == y
 };
 
 procedure multipleAssignments()
@@ -31,7 +31,7 @@ procedure multipleAssignments()
 {
   var x: int := 1;
   var y: int := x + ((x := 2) + x) + (x := 3);
-  assert y == 8
+  check y == 8
 };
 
 procedure conditionalAssignmentInExpression(x: int)
@@ -40,11 +40,11 @@ procedure conditionalAssignmentInExpression(x: int)
   var y: int := 0;
   var z: int := (if x > 0 then { y := y + 1 } else { 0 }) + y;
   if x > 0 then {
-    assert y == 1;
-    assert z == 2
+    check y == 1;
+    check z == 2
   } else {
-    assert z == 0;
-    assert y == 0
+    check z == 0;
+    check y == 0
   }
 };
 
@@ -55,11 +55,11 @@ procedure conditionalAssignmentRightOfRead(x: int)
   var y: int := 0;
   var z: int := y + (if x > 0 then { y := y + 1 } else { 0 });
   if x > 0 then {
-    assert y == 1;
-    assert z == 1
+    check y == 1;
+    check z == 1
   } else {
-    assert z == 0;
-    assert y == 0
+    check z == 0;
+    check y == 0
   }
 };
 
@@ -68,8 +68,8 @@ procedure anotherConditionAssignmentInExpression(c: bool)
 {
   var b: bool := c;
   var z: bool := (if b then { b := false } else (b := true)) || b;
-  assert z
-//^^^^^^^^ error: assertion does not hold
+  check z
+//^^^^^^^ error: assertion does not hold
 };
 
 // Both values, so the passing case is exercised too: at `false` the else-branch assigns
@@ -90,9 +90,9 @@ procedure blockWithTwoAssignmentsInExpression()
   var x: int := 0;
   var y: int := 0;
   var z: int := { x := 1; y := 2 };
-  assert x == 1;
-  assert y == 2;
-  assert z == 2
+  check x == 1;
+  check y == 2;
+  check z == 2
 };
 
 procedure nestedImpureStatementsAndOpaque()
@@ -102,9 +102,9 @@ procedure nestedImpureStatementsAndOpaque()
   var y: int := 0;
   var x: int := y;
   var z: int := y := y + 1;
-  assert x == y;
-//^^^^^^^^^^^^^ error: assertion does not hold
-  assert z == y
+  check x == y;
+//^^^^^^^^^^^^ error: assertion does not hold
+  check z == y
 };
 
 // An imperative procedure call in expression position is lifted before the
@@ -125,8 +125,8 @@ procedure imperativeCallInExpressionPosition()
   // imperativeProc(x) is lifted out; its argument is evaluated before the call,
   // so the result is 1 (imperativeProc(0)), and x is still 0 afterwards.
   var y: int := imperativeProc(x) + x;
-  assert y == 1;
-  assert x == 0
+  check y == 1;
+  check x == 0
 };
 
 // An imperative call inside a conditional expression is also lifted.
@@ -137,9 +137,9 @@ procedure imperativeCallInConditionalExpression(b: bool)
   // The imperative call in the then-branch is lifted out of the expression.
   var result: int := (if b then { imperativeProc(counter) } else { 0 }) + counter;
   if b then {
-    assert result == 1
+    check result == 1
   } else {
-    assert result == 0
+    check result == 0
   }
 };
 
@@ -155,8 +155,8 @@ procedure repeatedBlockExpressions()
   var x: int := 2;
   var y: int := { x := 1; x } + { x := x + 10; x };
   var z: int := add({ x := 1; x }, { x := x + 10; x });
-  assert y == 1 + 11;
-  assert z == 1 + 11
+  check y == 1 + 11;
+  check z == 1 + 11
 };
 
 procedure addProc(a: int, b: int) returns (r: int)
@@ -170,7 +170,7 @@ procedure addProcCaller(): int
 {
   var x: int := 0;
   var y: int := addProc({x := 1; x}, {x := x + 10; x});
-  assert y == 12
+  check y == 12
 
   // The next statement is not translated correctly.
   // I think it's a bug in the handling of StaticCall
@@ -183,9 +183,9 @@ procedure assertInsideConditionalExpression(a: int): int
   return if a > 2
     then 4
     else {
-      assert a <= 2;
-      assert a < 2;
-//    ^^^^^^^^^^^^ error: assertion does not hold
+      check a <= 2;
+      check a < 2;
+//    ^^^^^^^^^^^ error: assertion does not hold
       5
     };
 
@@ -202,8 +202,8 @@ procedure assertInBlockExpr()
 entry
 opaque {
   var x: int := 0;
-  var y: int := { assert x == 0; x := 1; x };
-  assert y == 1
+  var y: int := { check x == 0; x := 1; x };
+  check y == 1
 };
 
 procedure transparentProc(x: int) returns (r: int)
@@ -216,7 +216,7 @@ entry
 opaque {
   var x: int := 0;
   var y: int := transparentProc(x) + (x := 2);
-  assert y == 3
+  check y == 3
 };
 
 procedure liftInsideAssignmentInExpression()
@@ -224,7 +224,7 @@ entry
 opaque {
   var x: int := 0;
   var y: int := ((x := 1) + transparentProc(x));
-  assert y == 3
+  check y == 3
 };
 
 procedure hasMultipleOutputs() returns (x: int, y: int) opaque {
@@ -266,7 +266,7 @@ procedure whileInBranch(b: bool)
       x
     }
     else { 0 });
-  assert z >= 0
+  check z >= 0
 };
 
 #end
@@ -283,8 +283,8 @@ procedure loopInGuardedBranchStaysGuarded(c: bool)
   opaque
 {
   var y: int := (if c then { while (true) { }; 0 } else { 1 });
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 
 #end

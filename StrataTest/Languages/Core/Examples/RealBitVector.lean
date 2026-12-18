@@ -25,8 +25,8 @@ axiom [real_y_ge_2]: real.ge(y, 2.0);
 
 procedure P()
 {
-  assert [real_add_ge_good]: real.ge(real.add(x, y), 3.0);
-  assert [real_add_ge_bad]: real.ge(real.add(x, y), 4.0);
+  check [real_add_ge_good]: real.ge(real.add(x, y), 3.0);
+  check [real_add_ge_bad]: real.ge(real.add(x, y), 4.0);
 };
 #end
 
@@ -44,8 +44,8 @@ axiom [real_x_ge_1]: real.ge(x, 1.0);
 axiom [real_y_ge_2]: real.ge(y, 2.0);
 procedure P ()
 {
-  assert [real_add_ge_good]: real.ge(real.add(x, y), 3.0);
-  assert [real_add_ge_bad]: real.ge(real.add(x, y), 4.0);
+  check [real_add_ge_good]: real.ge(real.add(x, y), 3.0);
+  check [real_add_ge_bad]: real.ge(real.add(x, y), 4.0);
 };
 -/
 #guard_msgs in
@@ -83,7 +83,7 @@ axiom [bv_y_ge_2]: bv8.uLe(bv{8}(2), y);
 
 procedure P()
 {
-  assert [bv_add_ge]: bv8.add(x, y) == bv8.add(y, x);
+  check [bv_add_ge]: bv8.add(x, y) == bv8.add(y, x);
 };
 
 procedure Q(x: bv W1, out r: bv W1)
@@ -108,7 +108,7 @@ axiom [bv_x_ge_1]: bv8.uLe(bv{8}(1), x);
 axiom [bv_y_ge_2]: bv8.uLe(bv{8}(2), y);
 procedure P ()
 {
-  assert [bv_add_ge]: bv8.add(x, y) == bv8.add(y, x);
+  check [bv_add_ge]: bv8.add(x, y) == bv8.add(y, x);
 };
 procedure Q (x : |bv| W1, out r : |bv| W1)
 spec {
@@ -141,13 +141,13 @@ def bvMoreOpsPgm : Program :=
 program Core;
 
 procedure P(x: bv W8, y: bv W8, z: bv W8) {
-  assert [add_comm]: bv8.add(x, y) == bv8.add(y, x);
-  assert [xor_cancel]: bv8.xor(x, x) == bv{8}(0);
-  assert [div_shift]: bv8.uDiv(x, bv{8}(2)) == bv8.uShr(x, bv{8}(1));
-  assert [mul_shift]: bv8.mul(x, bv{8}(2)) == bv8.shl(x, bv{8}(1));
-  assert [demorgan]: bv8.not(bv8.and(x, y)) == bv8.or(bv8.not(x), bv8.not(y));
-  assert [mod_and]: bv8.uMod(x, bv{8}(2)) == bv8.and(x, bv{8}(1));
-  assert [bad_shift]: bv8.uShr(x, y) == bv8.shl(x, y);
+  check [add_comm]: bv8.add(x, y) == bv8.add(y, x);
+  check [xor_cancel]: bv8.xor(x, x) == bv{8}(0);
+  check [div_shift]: bv8.uDiv(x, bv{8}(2)) == bv8.uShr(x, bv{8}(1));
+  check [mul_shift]: bv8.mul(x, bv{8}(2)) == bv8.shl(x, bv{8}(1));
+  check [demorgan]: bv8.not(bv8.and(x, y)) == bv8.or(bv8.not(x), bv8.not(y));
+  check [mod_and]: bv8.uMod(x, bv{8}(2)) == bv8.and(x, bv{8}(1));
+  check [bad_shift]: bv8.uShr(x, y) == bv8.shl(x, y);
   var xy : bv W16 := bvconcat{8}{8}(x, y);
   var xy2 : bv W32 := bvconcat{16}{16}(xy, xy);
   var xy4 : bv W64 := bvconcat{32}{32}(xy2, xy2);

@@ -64,7 +64,7 @@ private def cmdsReads : List CoreIdent → List Command → Prop
   | D, .cmd (.init x _ (.det e) _) :: cs =>
     x ∉ D ∧ (∀ y ∈ LExpr.LExpr.getVars e, y ∈ D) ∧ cmdsReads (x :: D) cs
   | D, .cmd (.init x _ .nondet _) :: cs => x ∉ D ∧ cmdsReads (x :: D) cs
-  | D, .cmd (.assume _ e _) :: cs | D, .cmd (.assert _ e _) :: cs
+  | D, .cmd (.assume _ e _) :: cs | D, .cmd (.assert _ e _) :: cs | D, .cmd (.check _ e _) :: cs
   | D, .cmd (.cover _ e _) :: cs => (∀ y ∈ LExpr.LExpr.getVars e, y ∈ D) ∧ cmdsReads D cs
   | D, _ :: cs => cmdsReads D cs
 
@@ -88,6 +88,7 @@ private theorem readsDefined_cmds :
     exact readsDefined_cmds cs _ rest hc h
   | .cmd (.assume _ e _) :: cs, D, rest, ⟨he, hc⟩, h
   | .cmd (.assert _ e _) :: cs, D, rest, ⟨he, hc⟩, h
+  | .cmd (.check _ e _) :: cs, D, rest, ⟨he, hc⟩, h
   | .cmd (.cover _ e _) :: cs, D, rest, ⟨he, hc⟩, h => by
     simp only [List.map_cons, List.cons_append, Block.readsDefined, Bool.and_eq_true,
       List.all_eq_true, List.contains_iff_mem]
@@ -109,7 +110,7 @@ private theorem cmdsReads_append :
     ⟨⟨hx, ih.1⟩, ih.2⟩
   | .cmd (.set _ _ _) :: a, b, D, hc, h => cmdsReads_append a b D hc h
   | .cmd (.assume _ _ _) :: a, b, D, ⟨he, hc⟩, h | .cmd (.assert _ _ _) :: a, b, D, ⟨he, hc⟩, h
-  | .cmd (.cover _ _ _) :: a, b, D, ⟨he, hc⟩, h =>
+  | .cmd (.check _ _ _) :: a, b, D, ⟨he, hc⟩, h | .cmd (.cover _ _ _) :: a, b, D, ⟨he, hc⟩, h =>
     let ih := cmdsReads_append a b D hc h
     ⟨⟨he, ih.1⟩, ih.2⟩
   | .call _ _ _ _ :: a, b, D, hc, h => cmdsReads_append a b D hc h
@@ -295,10 +296,10 @@ private theorem oblCmds_reads {Base : CoreIdent → Prop} :
     exact h8
 
 /-- A command of the passive form the obligation procedure writes: an `init`, `assume`,
-    `assert` or `cover`. -/
+    `check` or `cover`. -/
 private def PassiveCmd (c : Command) : Prop :=
   (∃ x ty e md, c = .cmd (.init x ty e md)) ∨ (∃ l e md, c = .cmd (.assume l e md)) ∨
-    (∃ l e md, c = .cmd (.assert l e md)) ∨ ∃ l e md, c = .cmd (.cover l e md)
+    (∃ l e md, c = .cmd (.check l e md)) ∨ ∃ l e md, c = .cmd (.cover l e md)
 
 /-- Passive commands in front of a list keep its tree and passive forms. -/
 private theorem forms_cmds :
@@ -770,7 +771,8 @@ private theorem fvarTypes_of_readsDefined (A : VarTyping Expression) :
         (by simpa [Block.passiveForm] using hP) hΓ' fun c hc => hA c (.tail hc)⟩
       simp [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
         ExprOrNondet.getTypedVars] at hy
-  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih =>
+  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+  | case7 l e md rest ih =>
     intro D Γ hr hT hP hΓ hA
     obtain ⟨hAr, -⟩ := hA _ .head
     simp only [Block.readsDefined, Bool.and_eq_true, List.all_eq_true,
@@ -792,7 +794,7 @@ private theorem fvarTypes_of_readsDefined (A : VarTyping Expression) :
     refine ⟨⟨fun y t hy => by simp [ExprOrNondet.getTypedVars] at hy,
       ihT hr.1 hT1 hP.1.1 hΓ fun c hc => hA c (.thenB hc),
       ihE hr.2 hT2 hP.1.2 hΓ fun c hc => hA c (.elseB hc)⟩, trivial⟩
-  case case7 =>
+  case case8 =>
     intro D Γ hr hT hP
     simp_all [Block.passiveForm]
 
@@ -982,7 +984,7 @@ private theorem passive_measures_labels :
   induction ss using Block.passiveForm.induct
   case case1 => intro _; exact ⟨rfl, rfl⟩
   case case2 _ _ _ _ rest ih | case3 _ _ _ rest ih | case4 _ _ _ rest ih
-  | case5 _ _ _ rest ih =>
+  | case5 _ _ _ rest ih | case7 _ _ _ rest ih =>
     intro h
     rw [Block.passiveForm] at h
     obtain ⟨h1, h2⟩ := ih h
@@ -995,7 +997,7 @@ private theorem passive_measures_labels :
     obtain ⟨e1, e2⟩ := ihE h.1.2
     obtain ⟨r1, r2⟩ := ihR h.2
     simp [Block.measures, Stmt.measures, Block.labels, Stmt.labels, t1, t2, e1, e2, r1, r2]
-  case case7 => intro h; simp_all [Block.passiveForm]
+  case case8 => intro h; simp_all [Block.passiveForm]
 
 /-- A type a passive list declares a variable at is the type of one of its `init`s. -/
 private theorem passive_initTypes :
@@ -1013,7 +1015,8 @@ private theorem passive_initTypes :
     · exact ⟨x, e0, md0, .head⟩
     · obtain ⟨x', e', md', h'⟩ := ih h ty hty
       exact ⟨x', e', md', .tail h'⟩
-  case case3 _ _ _ rest ih | case4 _ _ _ rest ih | case5 _ _ _ rest ih =>
+  case case3 _ _ _ rest ih | case4 _ _ _ rest ih | case5 _ _ _ rest ih
+  | case7 _ _ _ rest ih =>
     intro h ty hty
     rw [Block.passiveForm] at h
     simp only [Block.initTypes, Stmt.initTypes, HasInitTypesImp.initTypes, CmdExt.initTypes,
@@ -1032,7 +1035,7 @@ private theorem passive_initTypes :
       exact ⟨x', e', md', .elseB h'⟩
     · obtain ⟨x', e', md', h'⟩ := ihR h.2 ty hty
       exact ⟨x', e', md', .tail h'⟩
-  case case7 => intro h; simp_all [Block.passiveForm]
+  case case8 => intro h; simp_all [Block.passiveForm]
 
 /-- The gate parameters an obligation procedure's entry is checked under: no reserved prefix,
     and every operator declared. -/
@@ -1046,7 +1049,7 @@ private theorem passive_exitsCovered :
   induction ss using Block.passiveForm.induct
   case case1 => intro _; simp [Block.exitsCoveredByBlocks]
   case case2 _ _ _ _ rest ih | case3 _ _ _ rest ih | case4 _ _ _ rest ih
-  | case5 _ _ _ rest ih =>
+  | case5 _ _ _ rest ih | case7 _ _ _ rest ih =>
     intro h
     rw [Block.passiveForm] at h
     simp only [Block.exitsCoveredByBlocks, Stmt.exitsCoveredByBlocks, true_and]
@@ -1057,7 +1060,7 @@ private theorem passive_exitsCovered :
     simp only [Bool.and_eq_true] at h
     simp only [Block.exitsCoveredByBlocks, Stmt.exitsCoveredByBlocks]
     exact ⟨⟨ihT h.1.1, ihE h.1.2⟩, ihR h.2⟩
-  case case7 => intro h; simp_all [Block.passiveForm]
+  case case8 => intro h; simp_all [Block.passiveForm]
 
 /-- **The obligation procedure's body is well formed to run from the empty store**
     (`BlockInitEnvWF`), as a statement list, under gate parameters with no reserved identifier

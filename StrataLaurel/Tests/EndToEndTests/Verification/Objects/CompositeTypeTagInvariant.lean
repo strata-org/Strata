@@ -24,9 +24,9 @@ composite Animal { var legs: int }
 composite Dog extends Animal { var name: int }
 composite Cat extends Animal { var lives: int }
 
-procedure paramIsItsType(d: Dog) opaque { assert d is Dog };
-procedure paramIsAncestor(d: Dog) opaque { assert d is Animal };
-procedure paramIsNotSibling(d: Dog) opaque { var a: Animal := d; assert !(a is Cat) };
+procedure paramIsItsType(d: Dog) opaque { check d is Dog };
+procedure paramIsAncestor(d: Dog) opaque { check d is Animal };
+procedure paramIsNotSibling(d: Dog) opaque { var a: Animal := d; check !(a is Cat) };
 procedure upcastThenDowncast(d: Dog) opaque { var a: Animal := d; var e: Dog := a as Dog };
 #end
 
@@ -36,8 +36,8 @@ program Laurel;
 composite Animal { var legs: int }
 composite Dog extends Animal { var name: int }
 
-procedure supertypeIsNotSubtype(a: Animal) opaque { assert a is Dog };
-//                                                  ^^^^^^^^^^^^^^^ error: assertion does not hold
+procedure supertypeIsNotSubtype(a: Animal) opaque { check a is Dog };
+//                                                  ^^^^^^^^^^^^^^ error: assertion does not hold
 procedure unguardedDowncast(a: Animal) opaque { var d: Dog := a as Dog };
 //                                                            ^^^^^^^^ error: precondition does not hold
 #end
@@ -55,9 +55,9 @@ composite Kennel {
 }
 
 procedure makeDog() returns (r: Dog) opaque;
-procedure callResult() opaque { var d: Dog := makeDog(); assert d is Dog };
-procedure fieldRead(k: Kennel) opaque { assert k#dog is Dog };
-procedure forallDogs() opaque { assert forall(d: Dog) => d is Animal };
+procedure callResult() opaque { var d: Dog := makeDog(); check d is Dog };
+procedure fieldRead(k: Kennel) opaque { check k#dog is Dog };
+procedure forallDogs() opaque { check forall(d: Dog) => d is Animal };
 #end
 
 #eval testLaurelVerification <|
@@ -70,8 +70,8 @@ composite Kennel {
   var pet: Animal
 }
 
-procedure ancestorFieldRead(k: Kennel) opaque { assert k#pet is Dog };
-//                                              ^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+procedure ancestorFieldRead(k: Kennel) opaque { check k#pet is Dog };
+//                                              ^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 #end
 
 /-! ## Throwing procedures -/
@@ -91,7 +91,7 @@ procedure throwingCallResult()
   opaque
 {
   var d: Dog := maybeDog(true);
-  assert d is Dog
+  check d is Dog
 };
 #end
 
@@ -138,7 +138,7 @@ procedure catThroughDogView() opaque modifies * {
   var t: Dog := b#v;
 //                ^ error: the value read from a field that another generic instantiation shares has its declared type does not hold
   takeDog(t);
-  assert false
+  check false
 };
 #end
 
@@ -162,6 +162,6 @@ procedure catThroughDogViewDotted() opaque modifies * {
   var t: «p.Dog» := b#v;
 //                    ^ error: the value read from a field that another generic instantiation shares has its declared type does not hold
   takeDog(t);
-  assert false
+  check false
 };
 #end

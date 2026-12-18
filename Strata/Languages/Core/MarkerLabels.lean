@@ -20,16 +20,16 @@ namespace Core
 
 public section
 
-/-- The label of `c` if `c` is an `assert`, an `assume` or a `cover` whose label starts with
-    `pfx`. -/
+/-- The label of `c` if `c` is an `assert`, a `check`, an `assume` or a `cover` whose label
+    starts with `pfx`. -/
 def Command.labelWithPrefix? (pfx : String) : Command → Option String
-  | .cmd (.assert l _ _) | .cmd (.assume l _ _) | .cmd (.cover l _ _) =>
+  | .cmd (.event _ l _ _) =>
     if l.startsWith pfx then some l else none
   | _ => none
 
 mutual
 /-- The first label in `s` that starts with `pfx`: the label of a block, a loop invariant, an
-    `assert`, an `assume` or a `cover`, in program order. -/
+    `assert`, a `check`, an `assume` or a `cover`, in program order. -/
 def Statement.labelWithPrefix? (pfx : String) : Statement → Option String
   | .cmd c => Command.labelWithPrefix? pfx c
   | .exit _ _ => none

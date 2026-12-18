@@ -43,7 +43,7 @@ private def keywordVarsProg : Core.Program :=
         init "x" (var "old"),
         init "assert" (intLit 2),
         Statement.set "assert" (var "x") .empty,
-        Statement.assert "in" (.eq testLoc (var "assert") (var "const")) .empty] false } #[]] }
+        Statement.check "in" (.eq testLoc (var "assert") (var "const")) .empty] false } #[]] }
 
 /-- info: program Core;
 
@@ -57,7 +57,7 @@ procedure P ()
   var x : int := |old|;
   var |assert| : int := 2;
   |assert| := x;
-  assert [|in|]: |assert| == |const|;
+  check [|in|]: |assert| == |const|;
 };
 -/
 #guard_msgs in
@@ -72,6 +72,7 @@ private def stmtNames (p : Core.Program) : List String :=
       | .structured ss _ => ss.filterMap fun
         | .cmd (.cmd (.init name ..)) => some name.name
         | .cmd (.cmd (.set name ..)) => some name.name
+        | .cmd (.cmd (.check label ..))
         | .cmd (.cmd (.assert label ..)) => some label
         | _ => none
       | _ => []
@@ -152,8 +153,8 @@ procedure P(out r : int) {
   var g : int := |old|(1);
   |while|: { exit |while|; }
   call |call|(1, out r);
-  assert [q]: forall |exists| : int :: |exists| == |exists|;
-  assert [l]: (fun |old| : int => |old|)(1) == 1;
+  check [q]: forall |exists| : int :: |exists| == |exists|;
+  check [l]: (fun |old| : int => |old|)(1) == 1;
 };
 "
 

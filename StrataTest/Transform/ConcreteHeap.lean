@@ -47,7 +47,7 @@ private def readSource (source : String) (enabled : Bool) : IO Program :=
   let source ← readSource "
     procedure ordinary(inout h : Heap, t : Tag, out r : Ref) {
       call Heap.new(inout h, t, out r);
-      assert [ordinaryReachable]: false;
+      check [ordinaryReachable]: false;
     };" true
   for solver in ["z3", "cvc5"] do
     let options := { VerifyOptions.quiet with
@@ -62,7 +62,7 @@ private def readSource (source : String) (enabled : Bool) : IO Program :=
 -- table is a model.
 #eval show IO Unit from do
   let p ← readSource "
-    procedure check(h : Heap, o : Ref) { assert [wrong]: !Heap.allocated(h,o); };" true
+    procedure |check|(h : Heap, o : Ref) { check [wrong]: !Heap.allocated(h,o); };" true
   let options := { VerifyOptions.quiet with
     heapApi := true, solver := "z3", solverTimeout := 4, useArrayTheory := true,
     verbose := .models }
@@ -128,23 +128,23 @@ spec {
   var color : Color := Heap.read(h, o, Account.color);
   h := Heap.write(h, o, Account.credit, 4);
   h := Heap.write(h, o, Account.credit, 7);
-  assert [repeatWrite]: Heap.onlyModifies(h, Heap.write(h, o, Account.credit, 7), Locs.none());
-  assert [outsideFootprint]: !Heap.onlyModifies(h, Heap.write(h, o, Account.credit, 9),
+  check [repeatWrite]: Heap.onlyModifies(h, Heap.write(h, o, Account.credit, 7), Locs.none());
+  check [outsideFootprint]: !Heap.onlyModifies(h, Heap.write(h, o, Account.credit, 9),
                                                 Locs.at(o, Field.id(Account.debit)));
-  assert [lastWrite]: Heap.read(h, o, Account.credit) == 7;
-  assert [otherObject]: Heap.read(h, q, Account.credit) == other;
-  assert [otherIntegerField]: Heap.read(h, o, Account.debit) == debit;
-  assert [otherPayloadType]: Heap.read(h, o, Account.color) == color;
+  check [lastWrite]: Heap.read(h, o, Account.credit) == 7;
+  check [otherObject]: Heap.read(h, q, Account.credit) == other;
+  check [otherIntegerField]: Heap.read(h, o, Account.debit) == debit;
+  check [otherPayloadType]: Heap.read(h, o, Account.color) == color;
 };
 
 procedure recolor(inout h : Heap, o : Ref, c : Color) {
   h := Heap.write(h, o, Account.color, c);
-  assert [colorWrite]: Heap.read(h, o, Account.color) == c;
+  check [colorWrite]: Heap.read(h, o, Account.color) == c;
 };
 
 procedure stale(inout h : Heap, o : Ref) {
   h := Heap.write(h, o, Account.credit, 7);
-  assert [staleRead]: Heap.read(h, o, Account.credit) == 4;
+  check [staleRead]: Heap.read(h, o, Account.credit) == 4;
 };"
 
 #eval show IO Unit from do
@@ -190,7 +190,7 @@ procedure stale(inout h : Heap, o : Ref) {
     const balance : Field Amount;
     procedure deposit(inout h : Heap, r : Ref) {
       h := Heap.write(h,r,balance,7);
-      assert [balanceAfter]: Heap.read(h,r,balance) == 7;
+      check [balanceAfter]: Heap.read(h,r,balance) == 7;
     };"
   let source ← readSource client true
   let surface ← readSource client false
@@ -233,7 +233,7 @@ private def entryFactsClient : IO Program := StrataTest.CounterFixtures.textClie
   const f : Field int;
   procedure probe(inout h : Heap, r : Ref) {
     h := Heap.write(h, r, f, 1);
-    assert [A]: Heap.read(h, r, f) == 1;
+    check [A]: Heap.read(h, r, f) == 1;
   };"
 
 /-- Verify `p` under `--heap-api` with the entry fact `noCFGBodies`, and print each result or
@@ -299,7 +299,7 @@ private def verifyWithEntryFacts (p : Program)
 #eval show IO Unit from do
   let source ← readSource "type Ref; type Tag; const t0 : Tag;
     function |Ref.tag|(r : Ref) : Tag { t0 }
-    procedure ordinary(r : Ref) { assert [own]: Ref.tag(r) == t0; };" false
+    procedure ordinary(r : Ref) { check [own]: Ref.tag(r) == t0; };" false
   if isConcreteProgram source then throw (IO.userError "The ordinary user-defined heap changed.")
   let results ← (Strata.Core.verifyProgram source
     { VerifyOptions.quiet with heapApi := false, solver := "z3" }).toIO IO.userError
@@ -311,7 +311,7 @@ private def verifyWithEntryFacts (p : Program)
   | .ok _ => throw (IO.userError "a reserved API name was accepted under the flag")
   let forged := "datatype Heap () { |$__heap.MkHeap|(fake: int) };
     function |Heap.read|(h : Heap) : int { 42 }
-    procedure fake(h : Heap) { assert |Heap.read|(h) == 42; };"
+    procedure fake(h : Heap) { check |Heap.read|(h) == 42; };"
   let result ← (readSource forged true).toBaseIO
   match result with
   | .error msg =>
@@ -336,11 +336,11 @@ private def verifyWithEntryFacts (p : Program)
 -- Computing the whole schema must preserve the lexical scope of client assumptions.
 #eval show IO Unit from do
   let source ← readSource "
-    procedure early(h : Heap) { assert [beforeFact]: false; };
+    procedure early(h : Heap) { check [beforeFact]: false; };
     datatype Color () { Red(), Blue() };
     const Account.color : Field Color;
     axiom [laterFact]: false;
-    procedure late(h : Heap) { assert [afterFact]: false; };" true
+    procedure late(h : Heap) { check [afterFact]: false; };" true
   let fields := (HeapInfo.ofDecls source.decls).fields
   requireConcreteSource {source with decls := source.decls.filter (!· matches .ax ..)}
     "early" fields
@@ -360,7 +360,7 @@ private def verifyWithEntryFacts (p : Program)
 #eval show IO Unit from do
   let late := "datatype Choice () { Red(), Blue() };
     const slot : Field Choice;
-    procedure later() { assert [distinctColors]: Red() != Blue(); };"
+    procedure later() { check [distinctColors]: Red() != Blue(); };"
   for early in [
       "procedure early(inout h : Heap) { call later(); };",
       "procedure early(inout h : Heap) { call middle(); };
@@ -399,14 +399,14 @@ private def verifyWithEntryFacts (p : Program)
 #eval show IO Unit from do
   let p ← readSource "
     procedure alloc(inout h : Heap, t : Tag, skip : bool, out r : Ref) {
-      if (skip) { assert [skipped]: false; } else {
-        call Heap.new(inout h,t,out r); assert [reachable]: false; } };
+      if (skip) { check [skipped]: false; } else {
+        call Heap.new(inout h,t,out r); check [reachable]: false; } };
     procedure stop() { assume false; };
     procedure stopped(inout h : Heap, t : Tag, out r : Ref) {
-      call Heap.new(inout h,t,out r); call stop(); assert [unreachable]: false; };
+      call Heap.new(inout h,t,out r); call stop(); check [unreachable]: false; };
     procedure setTrue(out b : bool) spec { ensures [weakPost]: true; } { b := true; };
     procedure mixed(inout h : Heap, t : Tag, out r : Ref) {
-      var b : bool; call setTrue(out b); assert [weakResult]: b; \
+      var b : bool; call setTrue(out b); check [weakResult]: b; \
         call Heap.new(inout h,t,out r); };" true
   for solver in ["z3", "cvc5"] do
     let run (entry : String) := (Strata.Core.verifyProgram p { VerifyOptions.quiet with
@@ -436,7 +436,7 @@ private def verifyWithEntryFacts (p : Program)
 #eval show IO Unit from do
   let source ← readSource "procedure original(h : Heap) {};" true
   let extra ← StrataTest.CounterFixtures.textClient "direct-heap-equality"
-    "procedure freshObserve(h : Heap) { assert [whole]: h == h; };"
+    "procedure freshObserve(h : Heap) { check [whole]: h == h; };"
   let some proc := extra.decls.find? (·.name.name == "freshObserve")
     | throw (IO.userError "Missing the new client procedure.")
   match clientView {source with decls := source.decls ++ [proc]} with
@@ -457,17 +457,17 @@ function |$__heap.Alloc.allocated|(a : $__heapAlloc, r : Ref) : bool;
 function |$__heap.Alloc.mark|(a : $__heapAlloc, r : Ref) : $__heapAlloc;
 procedure bitmap(members : Map Ref bool, r : Ref, q : Ref) {
   var a : $__heapAlloc := |$__heap.MkAlloc|(members);
-  assert [representsMembers]: |$__heap.Alloc.allocated|(a,q) == (q != Ref.null && members[q]);
+  check [representsMembers]: |$__heap.Alloc.allocated|(a,q) == (q != Ref.null && members[q]);
   var marked : $__heapAlloc := |$__heap.Alloc.mark|(a,r);
-  assert [pointStore]: |$__heapAlloc..members!|(marked)[q] == (members[q] || q == r);
+  check [pointStore]: |$__heapAlloc..members!|(marked)[q] == (members[q] || q == r);
 };
 procedure fullBitmap(q : Ref) {
   var members : Map Ref bool := mapConst<Ref>(true);
-  assert [saturatedLive]: q != Ref.null ==> |$__heap.Alloc.allocated|(|$__heap.MkAlloc|(members),q);
+  check [saturatedLive]: q != Ref.null ==> |$__heap.Alloc.allocated|(|$__heap.MkAlloc|(members),q);
 };
 procedure references(members : Map Ref bool, tag : Tag, tok : $__heapRefToken, i : int, j : int) {
-  assert [nullDead]: !|$__heap.Alloc.allocated|(|$__heap.MkAlloc|(members),Ref.null);
-  assert [differentSerial]: i != j ==> |$__heap.ref|(tag,i,tok) != |$__heap.ref|(tag,j,tok);
+  check [nullDead]: !|$__heap.Alloc.allocated|(|$__heap.MkAlloc|(members),Ref.null);
+  check [differentSerial]: i != j ==> |$__heap.ref|(tag,i,tok) != |$__heap.ref|(tag,j,tok);
 };
 #end
 

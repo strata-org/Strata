@@ -109,7 +109,7 @@ mutual
 /-- `s` with the condition of the assertion labeled `l` replaced by `false`. -/
 def falsifyStmt (l : String) : Statement → Statement
   | .cmd (.cmd (.assert l' e md)) =>
-    .cmd (.cmd (.assert l' (if l' == l then .boolConst RandomPrograms.loc false else e) md))
+    .cmd (.cmd (.check l' (if l' == l then .boolConst RandomPrograms.loc false else e) md))
   | .block label b md => .block label (falsify l b) md
   | .ite c t f md => .ite c (falsify l t) (falsify l f) md
   | .loop g m i b md => .loop g m i (falsify l b) md
@@ -125,7 +125,7 @@ end
 def falsifyCFG (l : String) (g : DetCFG) : DetCFG :=
   { g with blocks := g.blocks.map fun (k, b) => (k, { b with cmds := b.cmds.map fun
     | .cmd (.assert l' e md) =>
-      .cmd (.assert l' (if l' == l then .boolConst RandomPrograms.loc false else e) md)
+      .cmd (.check l' (if l' == l then .boolConst RandomPrograms.loc false else e) md)
     | c => c }) }
 
 /-- Whether a concrete run of a procedure of `program`, structured or CFG, on one of `runs`

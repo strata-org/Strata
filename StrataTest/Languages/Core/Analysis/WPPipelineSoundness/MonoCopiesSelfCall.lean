@@ -35,7 +35,7 @@ program Core;
 rec function cnt<a>(x : a, n : int) : int
   decreases n
 { if int.le(n, 0) then 0 else cnt(x, int.sub(n, 1)) };
-procedure P() { assert [t]: cnt(1, 0) == 0; };
+procedure P() { check [t]: cnt(1, 0) == 0; };
 #end
 
 private def input : Core.Program := (TransM.run Inhabited.default (translateProgram prog)).fst

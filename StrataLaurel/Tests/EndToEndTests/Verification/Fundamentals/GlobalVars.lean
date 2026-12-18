@@ -30,7 +30,7 @@ procedure setG(v: int)
 };
 procedure useG() opaque {
   setG(42);
-  assert g == 42
+  check g == 42
 };
 #end
 
@@ -46,10 +46,10 @@ var g: int := 0
 procedure readG() returns (r: int) {
   return g
 };
-procedure check() opaque {
+procedure |check|() opaque {
   g := 7;
   var x: int := readG();
-  assert x == 7
+  check x == 7
 };
 #end
 
@@ -70,13 +70,13 @@ procedure maybe(c: bool, incoming: int)
   if c then {
     g := 99
   } else {
-    assert true
+    check true
   }
 };
 procedure keepsValue() opaque {
   g := 5;
   maybe(false, 5);
-  assert g == 5
+  check g == 5
 };
 #end
 
@@ -96,7 +96,7 @@ procedure bump()
 procedure caller() opaque {
   count := 5;
   bump();
-  assert count == 6
+  check count == 6
 };
 #end
 
@@ -115,13 +115,13 @@ procedure maybeOld(c: bool)
   if c then {
     g := 99
   } else {
-    assert true
+    check true
   }
 };
 procedure keepsValueOld() opaque {
   g := 5;
   maybeOld(false);
-  assert g == 5
+  check g == 5
 };
 #end
 
@@ -144,7 +144,7 @@ procedure framing() opaque {
   a := 0;
   b := 3;
   bumpA();
-  assert b == 3
+  check b == 3
 };
 #end
 
@@ -165,8 +165,8 @@ procedure setG(v: int)
 };
 procedure wrongClaim() opaque {
   setG(42);
-  assert g == 43
-//^^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 43
+//^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -191,7 +191,7 @@ procedure setAndGet(v: int) returns (r: int)
 };
 procedure useIt() opaque {
   g := setAndGet(5);
-  assert g == 5
+  check g == 5
 };
 #end
 
@@ -224,7 +224,7 @@ procedure checkShadows() opaque {
   g := 0;
   var a: int := withParameter(5);
   var b: int := withLocal();
-  assert a == 5 && b == 7
+  check a == 5 && b == 7
 };
 #end
 
@@ -274,7 +274,7 @@ procedure needsPositive()
   requires g > 0
   opaque
 {
-  assert g > 0
+  check g > 0
 };
 procedure caller() opaque {
   g := 5;
@@ -331,7 +331,7 @@ procedure castWriter() returns (c: CastCell)
 procedure castCaller() opaque {
   castGlobal := 0;
   castWriter() as CastCell;
-  assert castGlobal == 1
+  check castGlobal == 1
 };
 #end
 
@@ -358,7 +358,7 @@ procedure readAfter(x: int) returns (r: int) {
 procedure argumentOrder() opaque {
   g := 0;
   var observed: int := readAfter(writeAndReturn(5));
-  assert observed == 10
+  check observed == 10
 };
 #end
 
@@ -385,7 +385,7 @@ procedure observe(before: int, written: int) returns (r: int) {
 procedure explicitArgumentOrder() opaque {
   g := 2;
   var observed: int := observe(g, writeAndReturn(5));
-  assert observed == 255
+  check observed == 255
 };
 #end
 
@@ -410,8 +410,8 @@ procedure readAfter(x: int) returns (r: int) {
 procedure wrongArgumentOrder() opaque {
   g := 0;
   var observed: int := readAfter(writeAndReturn(5));
-  assert observed == 5
-//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check observed == 5
+//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -428,9 +428,9 @@ procedure readCount() returns (r: int) {
   return count
 };
 procedure constrainedGlobal() opaque {
-  assert readCount() >= 0;
+  check readCount() >= 0;
   count := 3;
-  assert count == 3;
+  check count == 3;
   count := -1
 //^^^^^^^^^^^ error: assertion does not hold
 };
@@ -449,7 +449,7 @@ var count: nat := 0
 //         ^^^ error: postcondition does not hold
 composite ConstrainedCounter {
   procedure read(self: ConstrainedCounter) returns (r: int) {
-    assert count >= 0;
+    check count >= 0;
     return count
   };
   procedure writeInvalid(self: ConstrainedCounter) opaque {
@@ -459,7 +459,7 @@ composite ConstrainedCounter {
 }
 procedure checkInstanceConstraint(c: ConstrainedCounter) opaque {
   var observed: int := c#read();
-  assert observed >= 0
+  check observed >= 0
 };
 #end
 #guard_msgs (drop info) in
@@ -509,7 +509,7 @@ composite GlobalCell {
 procedure checkInstance(c: GlobalCell) opaque {
   c#set(9);
   var observed: int := c#get();
-  assert observed == 9
+  check observed == 9
 };
 #end
 
@@ -533,7 +533,7 @@ procedure checkInout() opaque {
   var x: int := 1;
   var r: int;
   assign x, r := readMutate(x, 0);
-  assert x == 4 && r == 4
+  check x == 4 && r == 4
 };
 #end
 
@@ -565,9 +565,9 @@ procedure checkGlobalAndHeap(c: StateCell)
   g := 0;
   c#value := 0;
   var r: int := mutateGlobalAndHeap(c);
-  assert g == 7;
-  assert c#value == 8;
-  assert r == 9
+  check g == 7;
+  check c#value == 8;
+  check r == 9
 };
 #end
 
@@ -600,7 +600,7 @@ procedure checkHeapArgumentOrder(c: OrderedCell)
   orderedGlobal := 1;
   c#value := 0;
   var observed: int := readGlobalAndHeap(c, writeHeap(c));
-  assert observed == 8
+  check observed == 8
 };
 #end
 
@@ -629,7 +629,7 @@ procedure checkGlobalField()
 {
   globalCell#value := 0;
   setGlobalField();
-  assert globalCell#value == 11
+  check globalCell#value == 11
 };
 #end
 
@@ -665,10 +665,10 @@ procedure checkMixedOutputs(state: MixedState)
   var x: int := 1;
   var r: int;
   assign x, r := mutateAll(state, x);
-  assert x == 4;
-  assert mixedGlobal == 3;
-  assert state#value == 6;
-  assert r == 7
+  check x == 4;
+  check mixedGlobal == 3;
+  check state#value == 6;
+  check r == 7
 };
 #end
 
@@ -698,9 +698,9 @@ procedure catchGlobalWrite() opaque {
   try {
     writeThenThrow()
   } catch err when err is GlobalError {
-    assert exceptionalGlobal == 5
+    check exceptionalGlobal == 5
   };
-  assert exceptionalGlobal == 5
+  check exceptionalGlobal == 5
 };
 #end
 
@@ -728,9 +728,9 @@ procedure catchBumpedGlobal() opaque {
   try {
     bumpThenThrow()
   } catch err when err is BumpError {
-    assert thrownCount == 8
+    check thrownCount == 8
   };
-  assert thrownCount == 8
+  check thrownCount == 8
 };
 #end
 
@@ -781,7 +781,7 @@ procedure observeGuardedFrame() opaque {
   g := 0;
   d#value := 7;
   touchGuarded(c);
-  assert d#value == 7
+  check d#value == 7
 };
 #end
 
@@ -830,7 +830,7 @@ procedure callerField()
 {
   counter#value := 5;
   bumpField();
-  assert counter#value == 6
+  check counter#value == 6
 };
 #end
 
@@ -856,7 +856,7 @@ procedure incViaCall()
 procedure callerVia() opaque {
   g := 10;
   incViaCall();
-  assert g == 11
+  check g == 11
 };
 #end
 
@@ -910,7 +910,7 @@ var diagCell: DiagCell := new DiagCell
 procedure readsIt()
   opaque
 {
-  assert diagCell#value == diagCell#value
+  check diagCell#value == diagCell#value
 };
 #end
 
@@ -943,7 +943,7 @@ procedure e()
 {
   var c: EntryHeapCell := new EntryHeapCell;
   c#v := 1;
-  assert c#v == 1
+  check c#v == 1
 };
 #end
 
@@ -977,7 +977,7 @@ procedure e()
   entry
   opaque
 {
-  assert childIsParent
+  check childIsParent
 };
 #end
 
@@ -997,8 +997,8 @@ procedure e2()
   entry
   opaque
 {
-  assert parentIsChild
-//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check parentIsChild
+//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1031,7 +1031,7 @@ procedure containsWithoutInsert()
   ensures setContains(s, 1)
 //        ^^^^^^^^^^^^^^^^^ error: postcondition does not hold
 {
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -1185,7 +1185,7 @@ procedure e()
   entry
   opaque
 {
-  assert quant
+  check quant
 };
 #end
 
@@ -1208,8 +1208,8 @@ procedure e2()
   entry
   opaque
 {
-  assert !quant
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check !quant
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1275,7 +1275,7 @@ procedure containsBoxWithoutInsert(b: Box<int>)
   ensures setContains(s, b)
 //        ^^^^^^^^^^^^^^^^^ error: postcondition does not hold
 {
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -1304,7 +1304,7 @@ procedure callerSees()
   opaque
 {
   setsGTo7();
-  assert g == 7
+  check g == 7
 };
 #end
 
@@ -1324,7 +1324,7 @@ procedure callerReads()
   opaque
 {
   var v: int := echoesG();
-  assert v == g
+  check v == g
 };
 #end
 
@@ -1344,8 +1344,8 @@ procedure callerCannotAssume()
 {
   var before: int := g;
   clobbersG();
-  assert g == before
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check g == before
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1366,30 +1366,30 @@ procedure setG(v: int) returns (r: int)
 };
 procedure assertCallsOpaque() opaque {
   g := 0;
-  assert setG(5) == 5;
-  assert g == 5
+  check setG(5) == 5;
+  check g == 5
 };
 procedure assertCallsOpaqueWrongResult() opaque {
   g := 0;
-  assert setG(5) == 6
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check setG(5) == 6
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure assertCallsOpaqueStaleGlobal() opaque {
   g := 0;
-  assert setG(5) == 5;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check setG(5) == 5;
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure assumeCallsOpaque() opaque {
   g := 0;
   assume setG(5) == 5;
-  assert g == 5
+  check g == 5
 };
 procedure assumeCallsOpaqueStaleGlobal() opaque {
   g := 0;
   assume setG(5) == 5;
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1406,30 +1406,30 @@ procedure incG() returns (r: int) {
 };
 procedure assertCallsTransparent() opaque {
   g := 3;
-  assert incG() == 4;
-  assert g == 4
+  check incG() == 4;
+  check g == 4
 };
 procedure assertCallsTransparentWrongResult() opaque {
   g := 3;
-  assert incG() == 3
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check incG() == 3
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure assertCallsTransparentStaleGlobal() opaque {
   g := 3;
-  assert incG() == 4;
-  assert g == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check incG() == 4;
+  check g == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure assumeCallsTransparent() opaque {
   g := 3;
   assume incG() == 4;
-  assert g == 4
+  check g == 4
 };
 procedure assumeCallsTransparentStaleGlobal() opaque {
   g := 3;
   assume incG() == 4;
-  assert g == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1450,29 +1450,29 @@ procedure bump(c: C) returns (r: int)
 };
 procedure assertCallsHeapWriter(c: C) opaque modifies c {
   c#f := 0;
-  assert bump(c) == 1;
-  assert c#f == 1
+  check bump(c) == 1;
+  check c#f == 1
 };
 procedure assertCallsHeapWriterWrongResult(c: C) opaque modifies c {
-  assert bump(c) == 2
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check bump(c) == 2
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure assertCallsHeapWriterStaleField(c: C) opaque modifies c {
   c#f := 0;
-  assert bump(c) == 1;
-  assert c#f == 0
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check bump(c) == 1;
+  check c#f == 0
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 procedure assumeCallsHeapWriter(c: C) opaque modifies c {
   c#f := 0;
   assume bump(c) == 1;
-  assert c#f == 1
+  check c#f == 1
 };
 procedure assumeCallsHeapWriterStaleField(c: C) opaque modifies c {
   c#f := 0;
   assume bump(c) == 1;
-  assert c#f == 0
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#f == 0
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -1485,29 +1485,29 @@ procedure assumeCallsHeapWriterStaleField(c: C) opaque modifies c {
 program Laurel;
 var g: int := 0
 procedure bumpG() returns (r: bool) { g := g + 1; r := true };
-procedure assertsBump() returns (r: int) { assert bumpG(); r := 0 };
+procedure assertsBump() returns (r: int) { check bumpG(); r := 0 };
 procedure assumesBump() returns (r: int) { assume bumpG(); r := 0 };
 procedure callerSeesAssertWrite() opaque {
   g := 0;
   var x: int := assertsBump();
-  assert g == 1
+  check g == 1
 };
 procedure callerSeesAssertWriteStale() opaque {
   g := 0;
   var x: int := assertsBump();
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure callerSeesAssumeWrite() opaque {
   g := 0;
   var x: int := assumesBump();
-  assert g == 1
+  check g == 1
 };
 procedure callerSeesAssumeWriteStale() opaque {
   g := 0;
   var x: int := assumesBump();
-  assert g == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1517,16 +1517,16 @@ procedure callerSeesAssumeWriteStale() opaque {
 program Laurel;
 composite Cell { var v: int }
 procedure setV(c: Cell) returns (r: bool) { c#v := 7; r := true };
-procedure assertsSet(c: Cell) returns (r: int) { assert setV(c); r := 0 };
+procedure assertsSet(c: Cell) returns (r: int) { check setV(c); r := 0 };
 procedure callerSeesHeapWrite(c: Cell) opaque modifies c {
   c#v := 0;
   var x: int := assertsSet(c);
-  assert c#v == 7
+  check c#v == 7
 };
 procedure callerSeesHeapWriteStale(c: Cell) opaque modifies c {
   c#v := 0;
   var x: int := assertsSet(c);
-  assert c#v == 0
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check c#v == 0
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

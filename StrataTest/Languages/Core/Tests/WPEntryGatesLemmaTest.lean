@@ -29,7 +29,7 @@ def xv : Expression.Expr := .read Core.valueLoc ⟨"x@1", ()⟩ (some .int)
 def obl : Expression.Expr := .eq Core.valueLoc xv xv
 
 /-- The body of the obligation unit: the assertion of the obligation. -/
-def body : Statements := [.cmd (.cmd (.assert "l" obl #[]))]
+def body : Statements := [.cmd (.cmd (.check "l" obl #[]))]
 
 /-- The obligation unit of the lemma, as `Decl.obligationProc` builds it. -/
 def unit : Procedure :=

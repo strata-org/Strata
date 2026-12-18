@@ -40,10 +40,10 @@ spec {
 
 procedure Q(out r : int) {
   var $__callElimTmp_arg_0 : int := 5;
-  assert [$__callElimAssert_pre_0]: true;
-  assert [$__callElimAssert_pre_1]: true;
-  assert [$__callElimAssert_pre_2]: true;
-  assert [$__callElimAssert_pre_3]: true;
+  check [$__callElimAssert_pre_0]: true;
+  check [$__callElimAssert_pre_1]: true;
+  check [$__callElimAssert_pre_2]: true;
+  check [$__callElimAssert_pre_3]: true;
   call g(7, out r);
 };
 #end
@@ -77,6 +77,7 @@ private def labels (pgm : StrataDDM.Program) : IO (List String) := do
   | .ok (q, _) =>
     let rec go : List Statement → List String
       | [] => []
+      | .cmd (.cmd (.check l _ _)) :: r
       | .cmd (.cmd (.assert l _ _)) :: r => l :: go r
       | .block _ ss _ :: r => go ss ++ go r
       | .loop _ _ _ ss _ :: r => go ss ++ go r

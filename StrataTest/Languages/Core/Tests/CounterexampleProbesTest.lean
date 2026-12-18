@@ -33,7 +33,7 @@ function g (x : int) : int;
 procedure P(x: int, out a: int)
 {
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -45,7 +45,7 @@ function n () : int;
 procedure Q(out a: int)
 {
   a := n();
-  assert [aZero]: a == 0;
+  check [aZero]: a == 0;
 };
 #end
 
@@ -58,7 +58,7 @@ function g (x : int) : int { h(x) }
 procedure U(x: int, out a: int)
 {
   a := g(x);
-  assert [aZero]: a == 0;
+  check [aZero]: a == 0;
 };
 #end
 
@@ -72,7 +72,7 @@ procedure R(x: int, y: int, out a: int)
 {
   assume [yz]: y == 0;
   a := int.div(x, y);
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -84,7 +84,7 @@ procedure S(x: bv W8, out r: bv W8)
 {
   assume [xOne]: x == bv{8}(1);
   r := bv8.shl(x, bv{8}(9));
-  assert [rOne]: r == bv{8}(1);
+  check [rOne]: r == bv{8}(1);
 };
 #end
 
@@ -97,7 +97,7 @@ procedure T(t: Tree, out a: int)
 {
   assume [isNode]: Tree..isNode(t);
   a := Tree..v!(t);
-  assert [aZero]: a == 0;
+  check [aZero]: a == 0;
 };
 #end
 
@@ -169,7 +169,7 @@ procedure P(y: int, out a: int)
 {
   assume [ySq]: int.ge(y, 0);
   a := f(int.mul(y, y));
-  assert [aPos]: int.gt(a, 0);
+  check [aPos]: int.gt(a, 0);
 };
 #end
 
@@ -200,7 +200,7 @@ axiom [pos]: forall x : int :: { g(x) } int.gt(f(x), 0);
 procedure P(y: int, out a: int)
 {
   a := f(y);
-  assert [aPos]: int.gt(a, 0);
+  check [aPos]: int.gt(a, 0);
 };
 #end
 
@@ -223,7 +223,7 @@ axiom [nFive]: n() == 5;
 procedure Q(out a: int)
 {
   if (n() == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -239,7 +239,7 @@ axiom [fFive]: f() == 5;
 procedure Q(out a: int)
 {
   if (n() == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -255,7 +255,7 @@ axiom [A2]: h(0) == 5;
 procedure Q(out a: int)
 {
   if (g(0) == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -273,7 +273,7 @@ axiom [B]: forall x : int :: int.lt(k(x), int.add(x, 1));
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -289,7 +289,7 @@ axiom [A2]: Sequence.select!(Sequence.empty<int>(), 0) == 5;
 procedure Q(out a: int)
 {
   if (g(0) == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -387,7 +387,7 @@ axiom [nFive]: n() == 5;
 procedure Q(x: int, out a: int)
 {
   if (int.gt(n(), 4)) { a := x; } else { a := int.mul(x, 1); }
-  assert [aPos]: int.gt(a, 0);
+  check [aPos]: int.gt(a, 0);
 };
 #end
 
@@ -410,7 +410,7 @@ axiom [B]: forall x : int :: real.lt(real.add(k(x), 1.0), 3.0);
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -424,7 +424,7 @@ axiom [B]: forall x : int :: int.lt(str.len(k(x)), 3);
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -463,7 +463,7 @@ distinct [cs]: [c1, c2];
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -475,7 +475,7 @@ axiom [ax]: int.lt(g(0), 1000);
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -508,7 +508,7 @@ axiom [ax]: int.gt(g(0), 0);
 procedure P(out a: int)
 {
   a := 2;
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -553,8 +553,8 @@ axiom [ax]: int.gt(g(0), 0);
 procedure P(out a: int)
 {
   a := 2;
-  assert [aOne]: a == 1;
-  assert [aThree]: a == 3;
+  check [aOne]: a == 1;
+  check [aThree]: a == 3;
 };
 #end
 
@@ -601,7 +601,7 @@ confirms the counterexample (`VCResult.liftConfirms`). -/
 
 /-- A counterexample at the statement `assert [t]: false` in the empty store. -/
 private def claimCex : Imperative.CexA Core.Expression Core.Command :=
-  { cfg := Imperative.IConfig.stmt (.cmd (.cmd (.assert "t" _root_.Core.Core.false #[])))
+  { cfg := Imperative.IConfig.stmt (.cmd (.cmd (.check "t" _root_.Core.Core.false #[])))
       (.ofStore (fun _ => none) Core.Factory)
     oracle := [] }
 
@@ -644,7 +644,7 @@ program Core;
 function f<T>(y: T) : T;
 procedure Q(x: int)
 {
-  assert [fPos]: int.gt(f(x), 0);
+  check [fPos]: int.gt(f(x), 0);
 };
 #end
 
@@ -666,7 +666,7 @@ const k : int;
 axiom [k5]: k == 5;
 procedure Q(x: int)
 {
-  assert [big]: int.gt(x, 5);
+  check [big]: int.gt(x, 5);
 };
 #end
 
@@ -709,7 +709,7 @@ function g (x : int) : int;
 procedure P(|$__probe.0|: int, out a: int)
 {
   if (int.gt(g(|$__probe.0|), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -737,9 +737,9 @@ function h (x : int) : int;
 procedure P(x: int, out a: int, out b: int)
 {
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
   if (int.gt(h(x), 0)) { b := 1; } else { b := 2; }
-  assert [bOne]: b == 1;
+  check [bOne]: b == 1;
 };
 #end
 
@@ -878,7 +878,7 @@ procedure P(x: int, y: int, out a: int)
   assume [yGt]: int.gt(y, 1);
   assume [xy]: int.mul(x, y) == 22499;
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -919,7 +919,7 @@ procedure P(x: int, y: int, out a: int)
   assume [yGt]: int.gt(y, 1);
   assume [xy]: int.mul(x, y) == 1022117;
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -1030,7 +1030,7 @@ procedure P(x: int, out a: int)
 {
   if (int.gt(x, 0)) { a := 1; } else { a := 2; }
   cover [aTwo]: a == 2;
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 

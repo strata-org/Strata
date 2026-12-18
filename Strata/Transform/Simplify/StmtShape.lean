@@ -80,7 +80,7 @@ theorem simpCmd_writes (ctx : Ctx) (c : Imperative.Cmd Expression) :
   cases c with
   | init x ty e md => cases e <;> exact ⟨rfl, rfl⟩
   | set x e md => cases e <;> exact ⟨rfl, rfl⟩
-  | assert | assume | cover => exact ⟨rfl, rfl⟩
+  | assert | check | assume | cover => exact ⟨rfl, rfl⟩
 
 /-- What `insertNames` adds is the names of the identifiers it is given. -/
 theorem mem_insertNames {names : Std.HashSet String} {vs : List CoreIdent} {n : String} :
@@ -186,6 +186,11 @@ theorem simpCmd_set_nondet (x : CoreIdent) (md : MetaData Expression) :
 /-- An `assert` simplifies its condition and records nothing. -/
 theorem simpCmd_assert (l : String) (e : Expression.Expr) (md : MetaData Expression) :
     simpCmd ctx (.assert l e md) = (.assert l (simplifyExpr ctx e) md, ctx) := by
+  simp only [simpCmd]
+
+/-- A `check` simplifies its condition and records nothing. -/
+theorem simpCmd_check (l : String) (e : Expression.Expr) (md : MetaData Expression) :
+    simpCmd ctx (.check l e md) = (.check l (simplifyExpr ctx e) md, ctx) := by
   simp only [simpCmd]
 
 /-- An `assume` simplifies its condition and records nothing. -/
@@ -541,7 +546,7 @@ theorem simpCmd_values_sub (ctx : Ctx) (c : Imperative.Cmd Expression) {y : Core
         PureExpr.locVars, Core.Expression] at hkey
     · exact h
   | .init x ty .nondet md | .set x .nondet md => exact (mem_invalidateVar hmem).1
-  | .assert l e md | .assume l e md | .cover l e md => exact hmem
+  | .assert l e md | .check l e md | .assume l e md | .cover l e md => exact hmem
 
 mutual
 
@@ -672,7 +677,7 @@ theorem simpCmd_nodupKeys {ctx : Ctx} (h : ctx.NodupKeys) (c : Imperative.Cmd Ex
   match c with
   | .init x ty (.det e) md | .set x (.det e) md => exact h.record _ _
   | .init x ty .nondet md | .set x .nondet md => exact h.invalidateVar x
-  | .assert l e md | .assume l e md | .cover l e md => exact h
+  | .assert l e md | .check l e md | .assume l e md | .cover l e md => exact h
 
 mutual
 

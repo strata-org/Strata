@@ -3303,8 +3303,8 @@ def Synth.resolveStmtExpr (exprMd : StmtExprMd)
   | .Return val => do
     let r ← Check.return exprMd val source (by rw [h_node, h_expr])
     return (r, ⟨ .TVoid, source ⟩)
-  | .Assert condExpr summary => do
-    let r ← Check.assert exprMd condExpr summary source (by rw [h_node, h_expr])
+  | .Assert condExpr summary checkOnly => do
+    let r ← Check.assert exprMd condExpr summary checkOnly source (by rw [h_node, h_expr])
     return (r, ⟨ .TVoid, source ⟩)
   | .Assume cond => do
     let r ← Check.assume exprMd cond source (by rw [h_node, h_expr])
@@ -4017,12 +4017,12 @@ def Synth.block (exprMd : StmtExprMd)
     `cond` is checked against `TBool`. `assert` is a statement: it
     yields no value, so it synthesizes `TVoid`. -/
 def Check.assert (exprMd : StmtExprMd)
-    (condExpr : StmtExprMd) (summary : Option String)
+    (condExpr : StmtExprMd) (summary : Option String) (checkOnly : Bool)
     (source : FileRange)
-    (h : exprMd.val = .Assert condExpr summary) :
+    (h : exprMd.val = .Assert condExpr summary checkOnly) :
     ResolveM StmtExprMd := do
   let cond' ← Check.resolveStmtExpr condExpr { val := .TBool, source := condExpr.source }
-  pure { val := .Assert cond' summary, source := source }
+  pure { val := .Assert cond' summary checkOnly, source := source }
   termination_by sizeOf exprMd * 5 + 0
   decreasing_by
     have hsz := exprMd.sizeOf_val_lt
@@ -7662,7 +7662,7 @@ private def foldRestrictedStmtExprM [Monad m]
   | .Assigned name => foldRestrictedStmtExprM f restricted name
   | .Fresh name => foldRestrictedStmtExprM f restricted name
   | .Old value _ => foldRestrictedStmtExprM f true value
-  | .Assert cond _ => foldRestrictedStmtExprM f restricted cond
+  | .Assert cond _ _ => foldRestrictedStmtExprM f restricted cond
   | .Assume cond => foldRestrictedStmtExprM f restricted cond
   | .Throw value => foldRestrictedStmtExprM f restricted value
   | .Try body catches finally? =>

@@ -777,7 +777,7 @@ source meets no triple, so neither does its output.
 ```
 var $__callElimTmp_arg_0 : int := x;
 var $__callElimTmp_r_1 : int := r;
-assert [$__callElimAssert_Inc_requires_0_2]: int.ge($__callElimTmp_arg_0, 0);
+check [$__callElimAssert_Inc_requires_0_2]: int.ge($__callElimTmp_arg_0, 0);
 havoc r;
 assume [$__callElimAssume_Inc_ensures_1_3]: int.gt(r, $__callElimTmp_arg_0);
 ```

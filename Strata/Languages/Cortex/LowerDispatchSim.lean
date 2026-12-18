@@ -617,9 +617,10 @@ theorem StRel.writeTest {k : Bool} {s s' : CState} (h : StRel k s s') (v : Bool)
   · simp only [SemanticStore.update, hy, ↓reduceIte]; exact h.agree y hy
   · simp [SemanticStore.update, h.factory]
 
-/-- Whether a command is a check: an assertion, an assumption or a cover. -/
+/-- Whether a command is a check: an assertion, a check-only assertion (`check`), an assumption
+or a cover. -/
 @[expose] def _root_.Cortex.IRCmd.isCheck : IRCmd → Bool
-  | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => true
+  | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) => true
   | _ => false
 
 /-- The command `c` names only `NotTest` names, in its expressions, its updated and its declared
@@ -665,7 +666,8 @@ theorem baseCmd_sim {Γ : UnorderedProgram} {f : Fac} {σ σ' σ₁ : Store} {c 
     fun e he => eval_agree (hSF := hSF) hσ (hexp e he)
   have hsame : ∀ (l : String) (e : Expr) (md : MetaData Core.Expression)
       (mk : EventArg Core.Expression → Event Core.Expression),
-      e ∈ IRCmd.exprs (.cmd c) → (mk = Event.assert ∨ mk = Event.assume ∨ mk = Event.cover) →
+      e ∈ IRCmd.exprs (.cmd c) →
+      (mk = Event.check ∨ mk = Event.assume ∨ mk = Event.cover) →
       EvRel
         [mk { factory := f, store := σ, label := l, expr := eraseExpr (Cx Γ) e
               metadata := md }]
@@ -718,7 +720,11 @@ theorem baseCmd_sim {Γ : UnorderedProgram} {f : Fac} {σ σ' σ₁ : Store} {c 
             (storedTy_at hst (hσ _ hx)) hvar, .nil, .inr ⟨_, _, hx, rfl, rfl⟩⟩
   | assert l e md =>
     cases h
-    exact ⟨σ', _, .eval_assert, hsame l e _ _ (by simp [IRCmd.exprs]) (.inl rfl), .inl ⟨rfl, rfl⟩⟩
+    have hv := hev e (by simp [IRCmd.exprs])
+    exact ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ .nil, .inl ⟨rfl, rfl⟩⟩
+  | check l e md =>
+    cases h
+    exact ⟨σ', _, .eval_check, hsame l e _ _ (by simp [IRCmd.exprs]) (.inl rfl), .inl ⟨rfl, rfl⟩⟩
   | assume l e md =>
     cases h
     exact ⟨σ', _, .eval_assume, hsame l e _ _ (by simp [IRCmd.exprs]) (.inr (.inl rfl)),
@@ -847,7 +853,7 @@ theorem cmdGoal_check {s : CState} {c : Cmd CortexExpression} {σ : Store}
       | set x => cases x <;> simp [eraseCmd, Cmd.readsHeap, HasFvars.getFvars] at hr
       | _ =>
         simp only [eraseCmd] at hc
-        rcases hc with hc | hc | hc <;> cases hc <;>
+        rcases hc with hc | hc | hc | hc <;> cases hc <;>
           exact eval_stamped hst.times hag (hok.2.2.2.2 _ (.head _))
   rw [← hst.factory] at hE'
   exact ⟨_, _, .check (by rw [eraseCmd_eq]; exact hr) (by rw [eraseCmd_eq]; exact hE'), hrel, hst⟩
@@ -1046,7 +1052,11 @@ private theorem checkEvents_agree {cs : List (Cmd CortexExpression)}
         first | exact .nil | exact .cons ⟨rfl, rfl, trivial, rfl, rfl,
           LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun _ _ h => by simp at h⟩ .nil
     all_goals simp only [eraseCmd, Cmd.emittedEvents] <;>
-      first | exact .nil | exact .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ (.head _)⟩ .nil
+      first
+        | exact .nil
+        | exact .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ (.head _)⟩ .nil
+        | exact .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ (.head _)⟩
+            (.cons ⟨rfl, rfl, trivial, rfl, rfl, he _ (.head _)⟩ .nil)
 
 /-- An allocation of the input is simulated (`CmdGoal`). -/
 theorem cmdGoal_new (hc : RunCtx Γ) {s : CState} {x : Core.Expression.Ident} {ty : TypeName}

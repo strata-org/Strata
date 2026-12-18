@@ -170,7 +170,7 @@ private theorem cmd_wt {C : LContext CoreLParams} {P : Program} {ts ts' : TypeSc
       rename_i x mty md hx heq
       exact ⟨⟨trivial, trivial, (fun _ _ h => nomatch h : Γ.annotates []), fun _ _ _ => trivial,
         fun z hz _ => by simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz; subst hz; exact ⟨_, hI.1 z _ hx, hI.2 z _ (hI.1 z _ hx)⟩⟩, inv_of_equiv heq hI⟩
-    | assert | assume | cover =>
+    | assert | check | assume | cover =>
       rename_i _ e md hwt heq
       simp only [cmdCollect, CmdExt.initTypes, Cmd.initTypes, Statement.cmdTyArgs,
         Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons, List.flatMap_nil,
@@ -357,10 +357,10 @@ private theorem ground_paramTys {P : Program} {C : LContext CoreLParams} {ts : T
     exact hg ty (List.mem_append_left _
       (List.mem_map_of_mem (f := Prod.snd) (List.mem_filter.1 hy).1))
 
-/-- A list of `assume`s and `assert`s of Boolean conditions whose annotations agree with `Γ`,
+/-- A list of `assume`s and `check`s of Boolean conditions whose annotations agree with `Γ`,
     followed by `rest`, meets the parts of `Statements.WellTyped` under `Γ` when `rest` does. -/
 private theorem checks_wt {Γ : VarTyping Expression} {cs : List Command} {rest : Statements}
-    (hc : ∀ c ∈ cs, ∃ l e md, (c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md)) ∧
+    (hc : ∀ c ∈ cs, ∃ l e md, (c = .cmd (.assume l e md) ∨ c = .cmd (.check l e md)) ∧
       Expression.Typed e HasBool.boolTy ∧ Γ.annotates (HasFvars.getTypedFvars (P := Expression) e))
     (hr : WT Γ rest) : WT Γ (cs.map Stmt.cmd ++ rest) := by
   induction cs with

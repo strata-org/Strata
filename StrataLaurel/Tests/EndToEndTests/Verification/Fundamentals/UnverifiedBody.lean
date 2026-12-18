@@ -30,15 +30,15 @@ constrained int32 = x: int where -2147483648 <= x && x <= 2147483647 witness 0
 procedure unverifiedBody(x: int, y: int): int32
   unverified
 {
-  assert false;
+  check false;
   var z: int := x / y;
   return x + y
 };
 
 procedure callsUnverifiedBody() opaque {
-  assert unverifiedBody(2, 1) == 3;
-  assert unverifiedBody(2, 1) == 4
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check unverifiedBody(2, 1) == 3;
+  check unverifiedBody(2, 1) == 4
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -50,8 +50,8 @@ constrained int32 = x: int where -2147483648 <= x && x <= 2147483647 witness 0
 
 procedure verifiedBody(x: int, y: int): int32
 {
-  assert false;
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false;
+//^^^^^^^^^^^ error: assertion does not hold
   var z: int := x / y;
 //              ^^^^^ error: divisor is non-zero does not hold
   return x + y
@@ -59,7 +59,7 @@ procedure verifiedBody(x: int, y: int): int32
 };
 
 procedure callsVerifiedBody() opaque {
-  assert verifiedBody(2, 1) == 3
+  check verifiedBody(2, 1) == 3
 };
 #end
 
@@ -81,9 +81,9 @@ procedure unverifiedPure(x: int, y: int): int32
 };
 
 procedure callsUnverifiedPure() opaque {
-  assert unverifiedPure(6, 3) == 8;
-  assert unverifiedPure(6, 3) == 9
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check unverifiedPure(6, 3) == 8;
+  check unverifiedPure(6, 3) == 9
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -101,7 +101,7 @@ procedure verifiedPure(x: int, y: int): int32
 };
 
 procedure callsVerifiedPure() opaque {
-  assert verifiedPure(6, 3) == 8
+  check verifiedPure(6, 3) == 8
 };
 #end
 
@@ -118,7 +118,7 @@ composite Cell { var v: int }
 procedure unverifiedWritesHeap(c: Cell)
   unverified
 {
-  assert false;
+  check false;
   c#v := 9
 };
 
@@ -126,9 +126,9 @@ procedure callsUnverifiedWritesHeap(c: Cell) opaque modifies c
 {
   var before: int := c#v;
   unverifiedWritesHeap(c);
-  assert c#v == 9;
-  assert c#v == before
-//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check c#v == 9;
+  check c#v == before
+//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -142,12 +142,12 @@ procedure unverifiedWithPrecondition(x: int): int
   requires x > 0
   unverified
 {
-  assert false;
+  check false;
   return x + 1
 };
 
 procedure callsUnverifiedWithPrecondition() opaque {
-  assert unverifiedWithPrecondition(1) == 2;
+  check unverifiedWithPrecondition(1) == 2;
   var y: int := unverifiedWithPrecondition(0)
 //              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition does not hold
 };
@@ -169,15 +169,15 @@ procedure unverifiedOpaque(x: int, y: int) returns (r: int32)
   opaque
   ensures r == x + y
 {
-  assert false;
+  check false;
   r := x / 0
 };
 
 procedure callsUnverifiedOpaque() opaque {
   var r: int := unverifiedOpaque(1, 2);
-  assert r == 3;
-  assert r == 4
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 3;
+  check r == 4
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -211,8 +211,8 @@ procedure unverifiedFact(n: int): int
 };
 
 procedure callsUnverifiedFact() opaque {
-  assert unverifiedFact(3) == 6;
-  assert unverifiedFact(3) == 7
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check unverifiedFact(3) == 6;
+  check unverifiedFact(3) == 7
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end

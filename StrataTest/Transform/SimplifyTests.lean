@@ -73,7 +73,7 @@ procedure p (x : int)
   var concrete : int := dup(3);
   var symbolic : int := dup(x);
   var nested : int := dup(dup(dup(x)));
-  assert [both]: int.ge(int.add(concrete, int.add(symbolic, nested)), 0);
+  check [both]: int.ge(int.add(concrete, int.add(symbolic, nested)), 0);
 };
 #end
 
@@ -86,7 +86,7 @@ procedure p (x : int)
 {
   var symbolic : int := int.add(x, x);
   var nested : int := dup(dup(int.add(x, x)));
-  assert [both]: int.ge(int.add(6, int.add(symbolic, nested)), 0);
+  check [both]: int.ge(int.add(6, int.add(symbolic, nested)), 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint dupSelective
@@ -104,7 +104,7 @@ inline function unwrap (v : int) : int { v }
 
 procedure p (x : int)
 {
-  assert [ok]: int.ge(unwrap(unwrap(x)), 0);
+  check [ok]: int.ge(unwrap(unwrap(x)), 0);
 };
 #end
 
@@ -115,7 +115,7 @@ inline function unwrap (v : int) : int {
 }
 procedure p (x : int)
 {
-  assert [ok]: int.ge(x, 0);
+  check [ok]: int.ge(x, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint expandWhenSmaller
@@ -160,7 +160,7 @@ program Core;
 inline function dup (v : int) : int { int.add(v, v) }
 procedure p (x : int)
 {
-  assert [ok]: int.ge(dup(dup(dup(dup(x)))), 0);
+  check [ok]: int.ge(dup(dup(dup(dup(x)))), 0);
 };
 #end
 
@@ -170,13 +170,13 @@ program Core;
 inline function dup (v : int) : int { int.add(v, v) }
 procedure p (x : int)
 {
-  assert [ok]: int.ge(dup(dup(dup(dup(dup(dup(dup(dup(x)))))))), 0);
+  check [ok]: int.ge(dup(dup(dup(dup(dup(dup(dup(dup(x)))))))), 0);
 };
 #end
 
 #guard simplifiedSize nested8 < 2 * simplifiedSize nested4
 
-/-- info: 154 174 -/
+/-- info: 153 173 -/
 #guard_msgs in
 #eval IO.println s!"{simplifiedSize nested4} {simplifiedSize nested8}"
 
@@ -198,9 +198,9 @@ procedure p (x : int)
   var alias : int := x;
   var wide : int := int.add(x, 1);
   var built : List := Cons(7, Nil());
-  assert [aliasSubstituted]: int.ge(alias, 0);
-  assert [wideKept]: int.ge(wide, 0);
-  assert [builtFoldsAtUse]: int.ge(List..head(built), 0);
+  check [aliasSubstituted]: int.ge(alias, 0);
+  check [wideKept]: int.ge(wide, 0);
+  check [builtFoldsAtUse]: int.ge(List..head(built), 0);
 };
 #end
 
@@ -213,9 +213,9 @@ datatype List {
 procedure p (x : int)
 {
   var wide : int := int.add(x, 1);
-  assert [aliasSubstituted]: int.ge(x, 0);
-  assert [wideKept]: int.ge(wide, 0);
-  assert [builtFoldsAtUse]: true;
+  check [aliasSubstituted]: int.ge(x, 0);
+  check [wideKept]: int.ge(wide, 0);
+  check [builtFoldsAtUse]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint substSelective
@@ -229,7 +229,7 @@ procedure p (x : int)
 {
   var a : int := int.add(2, 3);
   var b : bool := int.lt(1, 2);
-  assert [ok]: b && int.ge(a, 5);
+  check [ok]: b && int.ge(a, 5);
 };
 #end
 
@@ -237,7 +237,7 @@ procedure p (x : int)
 
 procedure p (x : int)
 {
-  assert [ok]: true;
+  check [ok]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint folding
@@ -257,9 +257,9 @@ procedure p (x : int)
 {
   var a : int := 1;
   if (int.gt(a, 0)) {
-    assert [live]: int.ge(a, 1);
+    check [live]: int.ge(a, 1);
   } else {
-    assert [dead]: int.le(a, 0);
+    check [dead]: int.le(a, 0);
     cover [unreachable]: int.ge(x, 0);
   }
 };
@@ -270,9 +270,9 @@ procedure p (x : int)
 procedure p (x : int)
 {
   if (true) {
-    assert [live]: true;
+    check [live]: true;
   } else {
-    assert [dead]: false;
+    check [dead]: false;
     cover [unreachable]: int.ge(x, 0);
   }
 }; -/
@@ -300,7 +300,7 @@ procedure p (x : int)
   if (int.gt(a, 4)) {
     a := int.add(a, 1);
   }
-  assert [ok]: (a == 6);
+  check [ok]: (a == 6);
 };
 #end
 
@@ -317,7 +317,7 @@ procedure p (x : int)
   if (true) {
     a := 6;
   }
-  assert [ok]: true;
+  check [ok]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint decidedIfCarries
@@ -348,7 +348,7 @@ procedure p ()
   if (int.gt(h, 2)) {
     xs := Cons(1, Cons(3, Nil()));
   }
-  assert [sorted]: (headOr(xs, 0) == 1);
+  check [sorted]: (headOr(xs, 0) == 1);
 };
 #end
 
@@ -367,7 +367,7 @@ procedure p ()
   if (true) {
     xs := Cons(1, Cons(3, Nil));
   }
-  assert [sorted]: true;
+  check [sorted]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint closedValuesCopy
@@ -394,7 +394,7 @@ procedure p (y : int, out r : int)
   } else {
     r := 0;
   }
-  assert [r1]: (r == 1);
+  check [r1]: (r == 1);
 };
 #end
 
@@ -413,7 +413,7 @@ procedure p (y : int, out r : int)
   } else {
     r := 0;
   }
-  assert [r1]: true;
+  check [r1]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint exposedChain
@@ -437,7 +437,7 @@ inline function getOr (o : Opt, d : int) : int {
 
 procedure p (x : int)
 {
-  assert [ok]: int.ge(getOr(Some(int.add(x, 1)), 0), 0);
+  check [ok]: int.ge(getOr(Some(int.add(x, 1)), 0), 0);
 };
 #end
 
@@ -452,7 +452,7 @@ inline function getOr (o : Opt, d : int) : int {
 }
 procedure p (x : int)
 {
-  assert [ok]: int.ge(int.add(x, 1), 0);
+  check [ok]: int.ge(int.add(x, 1), 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint constrArgExpands
@@ -469,8 +469,8 @@ program Core;
 procedure p (x : int)
 {
   assume [triv]: int.ge(1, 0);
-  assert [triv2]: int.ge(2, 0);
-  assert [real]: int.ge(x, 0);
+  check [triv2]: int.ge(2, 0);
+  check [real]: int.ge(x, 0);
 };
 #end
 
@@ -479,8 +479,8 @@ procedure p (x : int)
 procedure p (x : int)
 {
   assume [triv]: true;
-  assert [triv2]: true;
-  assert [real]: int.ge(x, 0);
+  check [triv2]: true;
+  check [real]: int.ge(x, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint assumeAssert
@@ -497,7 +497,7 @@ procedure p (x : int)
 {
   var a : int := 3;
   havoc a;
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -507,7 +507,7 @@ procedure p (x : int)
 {
   var a : int := 3;
   havoc a;
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint havocForgets
@@ -524,7 +524,7 @@ procedure p (x : int)
   if (int.gt(g(x), 0)) {
     a := 4;
   }
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -537,7 +537,7 @@ procedure p (x : int)
   if (int.gt(g(x), 0)) {
     a := 4;
   }
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint branchForgets
@@ -564,7 +564,7 @@ procedure p (n : int)
   if (int.gt(g(n), 0)) {
     x := 7;
   }
-  assert [dependentForgotten]: int.ge(b, 0);
+  check [dependentForgotten]: int.ge(b, 0);
 };
 #end
 
@@ -578,7 +578,7 @@ procedure p (n : int)
   if (int.gt(g(n), 0)) {
     x := 7;
   }
-  assert [dependentForgotten]: int.ge(b, 0);
+  check [dependentForgotten]: int.ge(b, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint branchForgetsDependent
@@ -600,14 +600,14 @@ procedure p (x : int)
   var w : int := 7;
   readOnly: {
     var inner : int := 4;
-    assert [inside]: int.ge(int.add(outer, inner), 0);
+    check [inside]: int.ge(int.add(outer, inner), 0);
   }
-  assert [afterReadOnly]: int.ge(outer, 0);
+  check [afterReadOnly]: int.ge(outer, 0);
   writes: {
     w := g(x);
   }
-  assert [outerSurvivesWrite]: int.ge(outer, 0);
-  assert [afterWrite]: int.ge(w, 0);
+  check [outerSurvivesWrite]: int.ge(outer, 0);
+  check [afterWrite]: int.ge(w, 0);
 };
 #end
 
@@ -618,14 +618,14 @@ procedure p (x : int)
 {
   var w : int := 7;
   readOnly: {
-    assert [inside]: true;
+    check [inside]: true;
   }
-  assert [afterReadOnly]: true;
+  check [afterReadOnly]: true;
   writes: {
     w := g(x);
   }
-  assert [outerSurvivesWrite]: true;
-  assert [afterWrite]: int.ge(w, 0);
+  check [outerSurvivesWrite]: true;
+  check [afterWrite]: int.ge(w, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint blockScoping
@@ -743,7 +743,7 @@ procedure p (x : int)
   {
     a := int.add(a, 1);
   }
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -756,7 +756,7 @@ procedure p (x : int)
   {
     a := int.add(a, 1);
   }
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint loopForgets
@@ -778,7 +778,7 @@ procedure p ()
   {
     i := int.add(i, 1);
   }
-  assert [ok]: int.ge(k, 0);
+  check [ok]: int.ge(k, 0);
 };
 #end
 
@@ -791,7 +791,7 @@ procedure p ()
   {
     i := int.add(i, 1);
   }
-  assert [ok]: true;
+  check [ok]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint loopKeepsUnwritten
@@ -873,7 +873,7 @@ procedure p (x : int)
 {
   inline function twice (v : int) : int { int.mul(2, v) }
   var a : int := twice(4);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -881,7 +881,7 @@ procedure p (x : int)
 
 procedure p (x : int)
 {
-  assert [ok]: true;
+  check [ok]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint localFunc
@@ -900,7 +900,7 @@ procedure p (n : int)
   var captured : int := int.add(n, 1);
   function usesCaptured (v : int) : int { int.add(v, captured) }
   var r : int := usesCaptured(2);
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 };
 #end
 
@@ -911,7 +911,7 @@ procedure p (n : int)
   var captured : int := int.add(n, 1);
   var usesCaptured : int -> int := fun v : int => int.add(v, captured);
   var r : int := usesCaptured(2);
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint localFuncKeepsAlive
@@ -952,9 +952,9 @@ procedure p ()
   var h : int := List..head(Cons(7, Nil()));
   var isc : bool := List..isCons(Cons(7, Nil()));
   var isn : bool := List..isNil(Cons(7, Nil()));
-  assert [h7]: (h == 7);
-  assert [c]: isc;
-  assert [n]: !isn;
+  check [h7]: (h == 7);
+  check [c]: isc;
+  check [n]: !isn;
 };
 #end
 
@@ -966,9 +966,9 @@ datatype List {
 };
 procedure p ()
 {
-  assert [h7]: true;
-  assert [c]: true;
-  assert [n]: true;
+  check [h7]: true;
+  check [c]: true;
+  check [n]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint datatypeFold
@@ -987,7 +987,7 @@ datatype List () { Nil(), Cons(head: int, tail: List) };
 procedure p (xs : List)
 {
   var h : int := List..head(xs);
-  assert [ok]: int.ge(h, 0);
+  check [ok]: int.ge(h, 0);
 };
 #end
 
@@ -1000,7 +1000,7 @@ datatype List {
 procedure p (xs : List)
 {
   var h : int := List..head(xs);
-  assert [ok]: int.ge(h, 0);
+  check [ok]: int.ge(h, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint datatypeSymbolic
@@ -1019,7 +1019,7 @@ datatype List () { Nil(), Cons(head: int, tail: List) };
 procedure p (y : int)
 {
   var h : int := List..head(Cons(y, Nil()));
-  assert [ok]: int.ge(h, 0);
+  check [ok]: int.ge(h, 0);
 };
 #end
 
@@ -1031,7 +1031,7 @@ datatype List {
 };
 procedure p (y : int)
 {
-  assert [ok]: int.ge(y, 0);
+  check [ok]: int.ge(y, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint datatypeSymbolicField
@@ -1051,7 +1051,7 @@ datatype List () { Nil(), Cons(head: int, tail: List) };
 procedure p (a : int, b : int, c : int, y : int)
 {
   var z : List := Cons(y, Nil());
-  assert [ok]: int.ge(int.add(int.add(a, b), List..head(z)), c);
+  check [ok]: int.ge(int.add(int.add(a, b), List..head(z)), c);
 };
 #end
 
@@ -1064,7 +1064,7 @@ datatype List {
 procedure p (a : int, b : int, c : int, y : int)
 {
   var z : List := Cons(y, Nil);
-  assert [ok]: int.ge(int.add(int.add(a, b), y), c);
+  check [ok]: int.ge(int.add(int.add(a, b), y), c);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint substAfterUnrecorded
@@ -1083,7 +1083,7 @@ procedure p (x : int)
   var a : int;
   havoc a;
   a := int.add(a, 1);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -1094,7 +1094,7 @@ procedure p (x : int)
   var a : int;
   havoc a;
   a := int.add(a, 1);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint selfReferential
@@ -1112,7 +1112,7 @@ procedure p (x : int)
 {
   var a : int := int.add(x, 1);
   havoc x;
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -1122,7 +1122,7 @@ procedure p (x : int)
 {
   var a : int := int.add(x, 1);
   havoc x;
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint dependentForgets
@@ -1145,7 +1145,7 @@ procedure p ()
   var y : int;
   var x : int := y;
   y := 2;
-  assert [stale]: x == y;
+  check [stale]: x == y;
 };
 #end
 
@@ -1156,7 +1156,7 @@ procedure p ()
   var y : int;
   var x : int := y;
   y := 2;
-  assert [stale]: x == 2;
+  check [stale]: x == 2;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint assignmentForgetsDependent
@@ -1177,7 +1177,7 @@ inline function ping (n : int) : int { pong(n) }
 
 procedure p (x : int)
 {
-  assert [ok]: int.ge(ping(ping(ping(x))), 0);
+  check [ok]: int.ge(ping(ping(ping(x))), 0);
 };
 #end
 
@@ -1191,7 +1191,7 @@ inline function ping (n : int) : int {
 }
 procedure p (x : int)
 {
-  assert [ok]: int.ge(x, 0);
+  check [ok]: int.ge(x, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint chainedExpansion
@@ -1218,7 +1218,7 @@ procedure p ()
 {
   var a : int := 3;
   call q(inout a);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -1234,7 +1234,7 @@ procedure p ()
 {
   var a : int := 3;
   call q(inout a);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint callWrites
@@ -1316,7 +1316,7 @@ program Core;
 procedure p ()
 {
   var a : int;
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -1325,7 +1325,7 @@ procedure p ()
 procedure p ()
 {
   var a : int;
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint nondetInit
@@ -1341,7 +1341,7 @@ program Core;
 procedure p (x : int)
 {
   assume [kept]: int.ge(int.add(x, 0), 0);
-  assert [ok]: int.ge(x, 0);
+  check [ok]: int.ge(x, 0);
 };
 #end
 
@@ -1350,7 +1350,7 @@ procedure p (x : int)
 procedure p (x : int)
 {
   assume [kept]: int.ge(int.add(x, 0), 0);
-  assert [ok]: int.ge(x, 0);
+  check [ok]: int.ge(x, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint assumeKept
@@ -1372,7 +1372,7 @@ inline function unwrap (v : int) : int { v }
 
 procedure p (x : int)
 {
-  assert [ok]: unwrap(unwrap(x));
+  check [ok]: unwrap(unwrap(x));
 };
 #end
 
@@ -1385,7 +1385,7 @@ inline function ping (n : int) : int { pong(n) }
 
 procedure p (x : int)
 {
-  assert [ok]: ping(x);
+  check [ok]: ping(x);
 };
 #end
 
@@ -1398,6 +1398,7 @@ private def firstAssertCond (prog : Core.Program) : Option Core.Expression.Expr 
       | .structured ss _ =>
         ss.findSome? fun s =>
           match s with
+          | .cmd (.cmd (.check _ e _))
           | .cmd (.cmd (.assert _ e _)) => some e
           | _ => none
       | .cfg _ _ | .abstract => none
@@ -1437,7 +1438,7 @@ program Core;
 procedure p (x : int)
 {
   var outside : int := int.add(2, 3);
-  assert [ok]: (forall y : int :: int.ge(int.add(y, int.add(2, 3)), 0)) && int.ge(outside, 0);
+  check [ok]: (forall y : int :: int.ge(int.add(y, int.add(2, 3)), 0)) && int.ge(outside, 0);
 };
 #end
 
@@ -1445,7 +1446,7 @@ procedure p (x : int)
 
 procedure p (x : int)
 {
-  assert [ok]: (forall y : int :: int.ge(int.add(y, int.add(2, 3)), 0)) && true;
+  check [ok]: (forall y : int :: int.ge(int.add(y, int.add(2, 3)), 0)) && true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint underBinder
@@ -1463,8 +1464,8 @@ private def appliedBinder :=
 program Core;
 procedure p (x : int)
 {
-  assert [reduced]: have y : int = 3 in int.add(y, y) == 6;
-  assert [symbolicBinder]: have y : int = x in int.add(y, y) == int.mul(2, x);
+  check [reduced]: have y : int = 3 in int.add(y, y) == 6;
+  check [symbolicBinder]: have y : int = x in int.add(y, y) == int.mul(2, x);
 };
 #end
 
@@ -1472,8 +1473,8 @@ procedure p (x : int)
 
 procedure p (x : int)
 {
-  assert [reduced]: true;
-  assert [symbolicBinder]: int.add(x, x) == int.mul(2, x);
+  check [reduced]: true;
+  check [symbolicBinder]: int.add(x, x) == int.mul(2, x);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint appliedBinder
@@ -1490,7 +1491,7 @@ private def emptyProgram :=
 program Core;
 procedure p ()
 {
-  assert [ok]: true;
+  check [ok]: true;
 };
 #end
 
@@ -1566,7 +1567,7 @@ procedure p (x : int)
 {
   if (int.gt(g(x), 0)) {
     var inner : int := 5;
-    assert [live]: int.ge(inner, 0);
+    check [live]: int.ge(inner, 0);
   }
 };
 #end
@@ -1577,7 +1578,7 @@ function g (x : int) : int;
 procedure p (x : int)
 {
   if (int.gt(g(x), 0)) {
-    assert [live]: true;
+    check [live]: true;
   }
 }; -/
 #guard_msgs in
@@ -1597,7 +1598,7 @@ procedure p (x : int)
   if (int.gt(g(x), 0)) {
     if (int.gt(g(int.add(x, 1)), 0)) {
       var inner : int := 5;
-      assert [live]: int.ge(inner, 0);
+      check [live]: int.ge(inner, 0);
     }
   }
 };
@@ -1610,7 +1611,7 @@ procedure p (x : int)
 {
   if (int.gt(g(x), 0)) {
     if (int.gt(g(int.add(x, 1)), 0)) {
-      assert [live]: true;
+      check [live]: true;
     }
   }
 }; -/
@@ -1633,7 +1634,7 @@ procedure p (x : int)
   var a : int := int.add(x, 1);
   var b : int := int.add(a, a);
   var c : int := int.add(b, b);
-  assert [readsNone]: int.ge(x, 0);
+  check [readsNone]: int.ge(x, 0);
 };
 #end
 
@@ -1644,7 +1645,7 @@ procedure p (x : int)
   var a : int := int.add(x, 1);
   var b : int := int.add(a, a);
   var c : int := int.add(b, b);
-  assert [readsNone]: int.ge(x, 0);
+  check [readsNone]: int.ge(x, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint deadChain
@@ -1670,7 +1671,7 @@ procedure p (y : int, a : real, b : real, q : Opt)
   var o : Opt := None();
   var t : real := real.add(a, b);
   var s : bool := Opt..isNone(q);
-  assert [ok]: int.ge(y, 0);
+  check [ok]: int.ge(y, 0);
 };
 #end
 
@@ -1684,7 +1685,7 @@ procedure p (y : int, a : real, b : real, q : Opt)
 {
   var t : real := real.add(a, b);
   var s : bool := Opt..isNone(q);
-  assert [ok]: int.ge(y, 0);
+  check [ok]: int.ge(y, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint deadCopyAndConstructor
@@ -1704,7 +1705,7 @@ procedure p (x : int)
 {
   var a : int := 3;
   var r : int := dup(a);
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 };
 #end
 
@@ -1715,7 +1716,7 @@ inline function dup (v : int) : int {
 }
 procedure p (x : int)
 {
-  assert [ok]: true;
+  check [ok]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint substThenExpand
@@ -1741,7 +1742,7 @@ procedure p (x : int)
   } else {
     a := 5;
   }
-  assert [agreed]: int.ge(a, 0);
+  check [agreed]: int.ge(a, 0);
 };
 #end
 
@@ -1756,7 +1757,7 @@ procedure p (x : int)
   } else {
     a := 5;
   }
-  assert [agreed]: true;
+  check [agreed]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint branchAgrees
@@ -1773,7 +1774,7 @@ procedure p (x : int)
   } else {
     a := 6;
   }
-  assert [disagreed]: int.ge(a, 0);
+  check [disagreed]: int.ge(a, 0);
 };
 #end
 
@@ -1788,7 +1789,7 @@ procedure p (x : int)
   } else {
     a := 6;
   }
-  assert [disagreed]: int.ge(a, 0);
+  check [disagreed]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint branchDisagrees
@@ -1811,7 +1812,7 @@ inline function halve (v : int) : int
 procedure p (x : int)
 {
   var r : int := halve(x);
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 };
 #end
 
@@ -1824,7 +1825,7 @@ inline function halve (v : int) : int requires int.ge(v, 0);
 procedure p (x : int)
 {
   var r : int := halve(x);
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint precondNotExpanded
@@ -1850,7 +1851,7 @@ procedure p (x : int)
     var t : int := int.add(x, 1);
     a := t;
   }
-  assert [notRecorded]: int.ge(a, 0);
+  check [notRecorded]: int.ge(a, 0);
 };
 #end
 
@@ -1867,7 +1868,7 @@ procedure p (x : int)
     var t : int := int.add(x, 1);
     a := t;
   }
-  assert [notRecorded]: int.ge(a, 0);
+  check [notRecorded]: int.ge(a, 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint branchAgreesArmLocal
@@ -1897,7 +1898,7 @@ inline function f10 (v : int) : int { f9(v) }
 
 procedure p (x : int)
 {
-  assert [c]: int.ge(f10(x), 0);
+  check [c]: int.ge(f10(x), 0);
 };
 #end
 
@@ -1935,7 +1936,7 @@ inline function f10 (v : int) : int {
 }
 procedure p (x : int)
 {
-  assert [c]: int.ge(f2(x), 0);
+  check [c]: int.ge(f2(x), 0);
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint inlineChain
@@ -1985,7 +1986,7 @@ inline function half (v : int) : int
 
 procedure P (y : int) {
   assume int.ge(y, 0);
-  assert [h]: int.le(half(y), y);
+  check [h]: int.le(half(y), y);
 };
 #end
 
@@ -2008,8 +2009,8 @@ inline function half (v : int) : int {
 procedure P (y : int)
 {
   assume [assume_0]: int.ge(y, 0);
-  assert [assert_h_calls_half_0]: int.ge(y, 0);
-  assert [h]: int.le(int.div(y, 2), y);
+  check [assert_h_calls_half_0]: int.ge(y, 0);
+  check [h]: int.le(int.div(y, 2), y);
 }; -/
 #guard_msgs in
 #eval precondElimThenSimplify precondFn
@@ -2067,7 +2068,7 @@ length. -/
 public def writeFreeIfs (n : Nat) : List Statement :=
   (List.range n).map fun i =>
     .ite (.det (.read Core.valueLoc ⟨s!"c{i}", ()⟩ none))
-      [Statement.assert s!"a{i}" (.read Core.valueLoc ⟨s!"p{i}", ()⟩ none) .empty] [] .empty
+      [Statement.check s!"a{i}" (.read Core.valueLoc ⟨s!"p{i}", ()⟩ none) .empty] [] .empty
 
 /-- info: true -/
 #guard_msgs in
@@ -2078,10 +2079,10 @@ public def writeFreeIfs (n : Nat) : List Statement :=
 A variable one arm reads does not keep the other arm's dead definition of the same
 name, whichever arm is swept first. -/
 
-private def tRead : Statement := Statement.assert "a" (.read Core.valueLoc ⟨"t", ()⟩ none) .empty
+private def tRead : Statement := Statement.check "a" (.read Core.valueLoc ⟨"t", ()⟩ none) .empty
 private def tDef : Statement :=
   Statement.init ⟨"t", ()⟩ (.forAll [] .int) (.det (.intConst Core.valueLoc 1)) .empty
-private def noRead : Statement := Statement.assert "b" (.boolConst Core.valueLoc true) .empty
+private def noRead : Statement := Statement.check "b" (.boolConst Core.valueLoc true) .empty
 private def cGuard : Imperative.ExprOrNondet Expression := .det (.read Core.valueLoc ⟨"c", ()⟩ none)
 
 #guard dropDeadDefs Core.Factory {} {} [.ite cGuard [tRead] [tDef] .empty] =
@@ -2110,7 +2111,7 @@ program Core;
 
 procedure p () {
   var c : bool := true;
-  assert [ok]: true;
+  check [ok]: true;
 };
 #end
 
@@ -2131,7 +2132,7 @@ private def deadNotInit : Core.Program :=
 procedure p ()
 {
   var c : bool := Bool.Not;
-  assert [ok]: true;
+  check [ok]: true;
 };
 
 
@@ -2163,9 +2164,9 @@ procedure p () {
   var b : bool := forall n : int :: n == n;
   var c : bool := true;
   var d : bool := forall n : int :: n == n;
-  assert [bRead]: b;
-  assert [bReadAgain]: b ==> b;
-  assert [cRead]: c;
+  check [bRead]: b;
+  check [bReadAgain]: b ==> b;
+  check [cRead]: c;
 };
 #end
 
@@ -2175,9 +2176,9 @@ procedure p ()
 {
   var b : bool := forall n : int :: n == n;
   var d : bool := forall n : int :: n == n;
-  assert [bRead]: b;
-  assert [bReadAgain]: b ==> b;
-  assert [cRead]: true;
+  check [bRead]: b;
+  check [bReadAgain]: b ==> b;
+  check [cRead]: true;
 }; -/
 #guard_msgs in
 #eval simplifyAndPrint quantInit
@@ -2202,7 +2203,7 @@ procedure p (x : int)
   } else {
     a := 7;
   }
-  assert [agreed]: int.ge(a, 7);
+  check [agreed]: int.ge(a, 7);
 };
 #end
 

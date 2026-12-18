@@ -89,11 +89,13 @@ public section
   avoidOf [] (reserved ++ declNames program)
 
 /-- Is the procedure an obligation unit: no type parameter, no parameter, an empty contract and a
-    body that is one `assert` or one `cover` (the shape of `lemmaUnit`)? -/
+    body that is one `assert`, one `check` or one `cover` (`lemmaUnit` states a `check` or a
+    `cover`)? -/
 @[expose] def isObligationUnit (p : Procedure) : Bool :=
   match p.header.typeArgs, p.header.inputs, p.header.outputs, p.spec.preconditions,
       p.spec.postconditions, p.body with
   | [], [], [], [], [], .structured [.cmd (.cmd (.assert _ _ _))] false
+  | [], [], [], [], [], .structured [.cmd (.cmd (.check _ _ _))] false
   | [], [], [], [], [], .structured [.cmd (.cmd (.cover _ _ _))] false => true
   | _, _, _, _, _, _ => false
 

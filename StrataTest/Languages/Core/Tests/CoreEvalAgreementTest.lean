@@ -69,14 +69,14 @@ private def TypedCase.toCase (c : TypedCase) : Case := ⟨c.name, c.goal, c.args
 
 /-- A procedure that asserts `c` on literals. -/
 private def TypedCase.onLiterals (c : TypedCase) : String :=
-  s!"procedure {c.name}_literals()\n\{\n  assert [{c.name}]: \
+  s!"procedure {c.name}_literals()\n\{\n  check [{c.name}]: \
     {c.toCase.render fun i => (c.args.getD i default).lit};\n};\n"
 
 /-- A procedure that asserts `c` on parameters assumed equal to its literals. -/
 private def TypedCase.onParameters (c : TypedCase) : String :=
   let params := ", ".intercalate (c.args.zipIdx.map fun (a, i) => s!"a{i} : {a.ty}")
   let assumes := String.join <| c.args.zipIdx.map fun (a, i) => s!"  assume a{i} == {a.lit};\n"
-  s!"procedure {c.name}_parameters({params})\n\{\n{assumes}  assert [{c.name}]: \
+  s!"procedure {c.name}_parameters({params})\n\{\n{assumes}  check [{c.name}]: \
     {c.toCase.render (s!"a{·}")};\n};\n"
 
 /-- Verify each case on literals and on parameters, after `prelude`, and print both verdicts

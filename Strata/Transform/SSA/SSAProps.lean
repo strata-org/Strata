@@ -228,7 +228,7 @@ theorem ssaList_ind {Q : PStmts P → SSt P → PStmts P → SSt P → Prop} (ni
         !WPOps.keepsTrueAssume (P := P) l then out
         else .cmd (.cmd (.assume l (foldE oe s.ρ a) md)) :: out) s')
     (check : ∀ {mk : String → P.Expr → MetaData P → Cmd P} {b : Bool} {l e md rest s out s'},
-      (mk = .assert ∧ b = true ∨ mk = .cover ∧ b = false) →
+      (mk = .assert ∧ b = true ∨ mk = .check ∧ b = true ∨ mk = .cover ∧ b = false) →
       ssaList oe rest { s with obls := some (.obl l (oblSubS s.ρ e)) :: s.obls } = .ok (out, s') →
       Q rest { s with obls := some (.obl l (oblSubS s.ρ e)) :: s.obls } out s' →
       Q (.cmd (.cmd (mk l e md)) :: rest) s (.cmd (.cmd (mk l (oblCond oe b s.ρ e) md)) :: out) s')
@@ -258,13 +258,13 @@ theorem ssaList_ind {Q : PStmts P → SSt P → PStmts P → SSt P → Prop} (ni
     obtain ⟨r, _, hr, h⟩ := h
     split at h <;> rename_i hb <;> obtain ⟨rfl, rfl⟩ := SM.pure_iff.1 h <;>
       simpa [hb] using assume (l := l) (a := a) (md := md) (ih hr)
-  case case9 _ _ _ _ ih | case10 _ _ _ _ ih =>
+  case case9 _ _ _ _ ih | case10 _ _ _ _ ih | case11 _ _ _ _ ih =>
     obtain ⟨r, _, hr, rfl, rfl⟩ := h
     exact check (by simp) hr (ih hr)
-  case case11 _ _ _ _ hr _ _ =>
+  case case12 _ _ _ _ hr _ _ =>
     rw [ite_eq_left hr] at h
     nomatch h
-  case case12 rest tss ess md hr ihT ihE =>
+  case case13 rest tss ess md hr ihT ihE =>
     obtain rfl : rest = [] := by simpa using hr
     simp only [ite_eq_right hr, SM.bind_iff, SM.get_bind] at h
     obtain ⟨t, sT, hT, _, sU, hU, e, _, hE, h⟩ := h
@@ -364,12 +364,12 @@ private theorem ssaList_shape (ss : PStmts P) : ∀ {s s' : SSt P} {out : PStmts
     (fun _ _ ih hg ho => ?_) (fun ih hg ho => ?_) (fun hmk hr ih hg ho => ?_)
     (fun {_ _ _ _ t _ _ e _ _} _ ihT _ _ ihE h1 h2 h3 hg ho => ?_) h
   case refine_6 =>
-    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       simp only [Block.treeForm, Block.onlyChecksAfterAssert, Block.passiveForm, Block.noLoops_cons,
         Stmt.noLoops_cmd, Bool.true_and] at hg ho ⊢
     · have h := ih hg (Block.onlyChecksAfterAssert_of_all_isCheck ho)
       exact ⟨h.1, ssaList_obls _ hr ho, h.2.2⟩
-    · exact ih hg ho
+    all_goals exact ih hg ho
   case refine_7 =>
     simp only [Block.treeForm, Block.onlyChecksAfterAssert, List.isEmpty_nil, Bool.true_and,
       Bool.and_true, Bool.and_eq_true] at hg ho
@@ -521,7 +521,7 @@ private theorem ssaList_wellScoped (ss : PStmts P) : ∀ {s s' : SSt P} {out : P
       hA y (by simp [Block.freeVars, Stmt.freeVars, mem_exprFV, hy])
     split <;> simp_all [Block.readsDefined]
   · intro mk b l e md rest s out s' hmk _ ih Dd hN hA
-    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
     all_goals
       have hfe : ∀ y ∈ HasFvars.getFvars e, SNames Dd y s.ρ[y]? := fun y hy =>
         hA y (by simp [Block.freeVars, Stmt.freeVars, mem_exprFV, hy])
@@ -990,7 +990,7 @@ private theorem ssaList_fvarTypesWellAnnotated (ss : PStmts P) :
         by simp only [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
           CmdExt.typedDefinedVars, Cmd.typedDefinedVars]; exact hr⟩
   · intro mk b l e md rest s out s' hmk _ ih Γ Dd hN hΓ hDd hid hA
-    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
     all_goals
       have hr := ih hN hΓ hDd (fun z hz => hid z (by simp [Block.idents, hz]))
         fun y hy => hA y (by simp [Block.freeVars, Stmt.freeVars, hy])

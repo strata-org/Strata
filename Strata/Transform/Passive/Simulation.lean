@@ -94,12 +94,11 @@ structure Rel (F : P.Factory) (Lc : List P.Ident) (ρ : (Ren P)) (S V : List P.I
   canon' : WellFormedStore σ' F
 
 /-- A trace reaching a failing occurrence of `t` with the condition `e` on a feasible path
-    (`Claim`) at an event of kind `k`: a cover when `k` is `true`, an assertion when `k` is
-    `false`. -/
+    (`Claim`) at an event of kind `k`: a cover when `k` is `true`, an assertion (an `assert` or a
+    `check`, `Event.isAssertion`) when `k` is `false`. -/
 @[expose] def ClaimK (k : Bool) (t : AssertId P) (e : P.Expr) (tr : List (Event P)) : Prop :=
-  ∃ evs a, tr = evs ++ [if k then .cover a else .assert a] ∧
-    Trace.AssumptionsHold P evalInterp () evs ∧ FailsAt t e (if k then .cover a else .assert a) ∧
-    a.expr = e
+  ∃ evs ev, tr = evs ++ [ev] ∧ Trace.AssumptionsHold P evalInterp () evs ∧
+    FailsAt t e ev ∧ ev.isAssertion = !k
 
 end -- public section
 

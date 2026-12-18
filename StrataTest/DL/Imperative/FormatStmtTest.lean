@@ -45,8 +45,8 @@ private def xEq1 : E := .eq testLoc x int1
 #guard_msgs in #eval format (Statement.havoc "x" .empty : S)
 
 -- 4. cmd: assert
-/-- info: assert [lbl]: true; -/
-#guard_msgs in #eval format (Statement.assert "lbl" tt .empty : S)
+/-- info: check [lbl]: true; -/
+#guard_msgs in #eval format (Statement.check "lbl" tt .empty : S)
 
 -- 5. cmd: assume
 /-- info: assume [lbl]: x == 5; -/
@@ -70,12 +70,12 @@ private def xEq1 : E := .eq testLoc x int1
 info: myBlock :
 {
   x := 1;
-  assert [check]: x == 1;
+  check [check]: x == 1;
 }
 -/
 #guard_msgs in
 #eval format (Stmt.block "myBlock" ([Statement.set "x" int1 .empty,
-                                      Statement.assert "check" xEq1 .empty] : Ss) .empty : S)
+                                      Statement.check "check" xEq1 .empty] : Ss) .empty : S)
 
 def p := (Stmt.ite (.det xEq0)
                 ([Statement.set "y" int1 .empty] : Ss)
@@ -161,12 +161,12 @@ info: while
 /--
 info: {
   x := 1;
-  assert [check]: x == 1;
+  check [check]: x == 1;
 }
 -/
 #guard_msgs in
 #eval format ([Statement.set "x" int1 .empty,
-                Statement.assert "check" xEq1 .empty] : Ss)
+                Statement.check "check" xEq1 .empty] : Ss)
 
 end FormatStmtTest
 end

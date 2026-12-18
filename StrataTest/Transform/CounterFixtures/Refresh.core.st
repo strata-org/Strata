@@ -27,9 +27,9 @@ spec {
   call Heap.new(inout h, Tag.Job, out job);
   if (Router.goesLeft(job)) {
     owner := 1;
-    assert [leftWorker]: owner == 0;
+    check [leftWorker]: owner == 0;
   } else {
     owner := 0;
-    assert [rightWorker]: owner == 1;
+    check [rightWorker]: owner == 1;
   }
 };

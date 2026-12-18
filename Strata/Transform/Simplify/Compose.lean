@@ -231,7 +231,7 @@ private theorem Stmt.exprsOKIn_congr {F : Lambda.Factory CoreLParams} {fs : Core
       List.mem_singleton, forall_eq] at hdu
     simp only [Stmt.exprsOKIn] at h ⊢
     rw [hag x hdu.1.1.2 (by simp [Stmt.idents])]; exact h
-  | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.assume l e md))
+  | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.check l e md)) | .cmd (.cmd (.assume l e md))
   | .cmd (.cmd (.cover l e md)) =>
     simp only [Stmt.exprsOKIn] at h ⊢
     simp only [Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,

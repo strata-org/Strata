@@ -88,7 +88,8 @@ end
       (match e with | .det e => exprHasNonSmtStr e | .nondet => false)
   | .cmd (.set _ (.det e) _) => exprHasNonSmtStr e
   | .cmd (.set _ .nondet _) => false
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => exprHasNonSmtStr e
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) =>
+    exprHasNonSmtStr e
   | c@(.call _ _ args _) =>
     (Statement.cmdTyArgs c).any (tyHasNonSmtStr ·.toMonoTypeUnsafe) ||
       (CallArg.getInputExprs args).any exprHasNonSmtStr

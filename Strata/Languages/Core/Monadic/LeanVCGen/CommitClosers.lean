@@ -29,17 +29,20 @@ universe u v
 
 variable {P : PureExpr.{u}} {R : Runtime.{u, v} P}
 
-/-- Every assertion among the events `evs` is accepted by the check reading `chk`. -/
+/-- Every assertion and check-only assertion among the events `evs` is accepted by the check
+    reading `chk`. -/
 @[expose] def AllAcc (R : Runtime.{u, v} P) (chk : R.Event → Bool) (evs : List R.Event) : Prop :=
-  ∀ e ∈ evs, R.kind e = .assert → chk e = true
+  ∀ e ∈ evs, R.kind e = .assert ∨ R.kind e = .check → chk e = true
 
 /-- The empty event list has no rejected assertion. -/
 theorem allAcc_nil (chk : R.Event → Bool) : AllAcc R chk [] ↔ True :=
   iff_true_intro nofun
 
-/-- The assertions of `e :: evs` are accepted when `e`, if an assertion, and those of `evs` are. -/
+/-- The assertions of `e :: evs` are accepted when `e`, if an assertion or a check-only
+    assertion, and those of `evs` are. -/
 theorem allAcc_cons (chk : R.Event → Bool) (e : R.Event) (evs : List R.Event) :
-    AllAcc R chk (e :: evs) ↔ (R.kind e = .assert → chk e = true) ∧ AllAcc R chk evs :=
+    AllAcc R chk (e :: evs) ↔
+      (R.kind e = .assert ∨ R.kind e = .check → chk e = true) ∧ AllAcc R chk evs :=
   List.forall_mem_cons
 
 /-- The assertions of `evs ++ evs'` are accepted when those of both lists are. -/
@@ -61,7 +64,10 @@ theorem wp_commit_of_allAcc {chk : R.Event → Bool} {post : PUnit → MState P 
     split
     · rename_i hk
       exact wp_spec_check ⟨fun _ => wp_commit_of_allAcc hbl hpost hs, fun hc => by
-        simp [he hk] at hc⟩
+        simp [he (.inl hk)] at hc⟩
+    · rename_i hk
+      exact wp_spec_check ⟨fun _ => wp_commit_of_allAcc hbl hpost hs, fun hc => by
+        simp [he (.inr hk)] at hc⟩
     · exact wp_spec_assume ⟨fun _ => wp_commit_of_allAcc hbl hpost hs, fun _ => hbl _ _⟩
     · exact wp_spec_pure (wp_commit_of_allAcc hbl hpost hs)
 

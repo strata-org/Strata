@@ -739,6 +739,9 @@ private theorem evalCmdE_replay_agreement_typed_lockstep {P : PureExpr}
     | exact .cons
         ⟨hfac.symm, ⟨hagree, fun _ _ => Or.inr trivial⟩, rfl, rfl, rfl⟩
         .nil
+    | exact .cons
+        ⟨hfac.symm, ⟨hagree, fun _ _ => Or.inr trivial⟩, rfl, rfl, rfl⟩
+        (.cons ⟨hfac.symm, ⟨hagree, fun _ _ => Or.inr trivial⟩, rfl, rfl, rfl⟩ .nil)
 
 private theorem initToSetEvalCmdE_lockstep {P : PureExpr}
     [HasFvar P] [HasFvars P] [HasBoolOps P] [DecidableEq P.Ident] [LawfulHasVal P]
@@ -1161,6 +1164,19 @@ theorem liftConfigRel_stepE {P : PureExpr}
                 evalCmdE_replay_agreement_typed_lockstep
                   (henv.targetFactory.trans henv.sourceFactory.symm)
                   henv.agreement henv.typed (.eval_assert)
+                  (by simpa [henv.sourceFactory] using hmono) (by simp [Cmd.definedVars])
+              exact ⟨_, targetTrace, Imperative.StepStmtStarE.single (.step_cmd heval'),
+                .terminal ⟨hagree, henv.sourceFactory, henv.targetFactory,
+                  htyped⟩, ⟨hlock.toTraceStuttersEnv, hlock⟩⟩
+          | eval_check =>
+              rename_i label e md
+              have ht := hstmt.residual
+              simp only [Stmt.liftInitsInLoopBody, List.cons.injEq, and_true] at ht
+              subst_vars
+              obtain ⟨σt', targetTrace, heval', hagree, htyped, hlock⟩ :=
+                evalCmdE_replay_agreement_typed_lockstep
+                  (henv.targetFactory.trans henv.sourceFactory.symm)
+                  henv.agreement henv.typed (.eval_check)
                   (by simpa [henv.sourceFactory] using hmono) (by simp [Cmd.definedVars])
               exact ⟨_, targetTrace, Imperative.StepStmtStarE.single (.step_cmd heval'),
                 .terminal ⟨hagree, henv.sourceFactory, henv.targetFactory,

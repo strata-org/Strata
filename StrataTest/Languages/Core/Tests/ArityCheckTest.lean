@@ -196,7 +196,7 @@ private def assertPgm (pre : List Core.Decl) (typeArgs : List String)
   { decls := pre ++ [.proc
       { header := { name := ⟨"p", ()⟩, typeArgs := typeArgs, inputs := inputs, outputs := [] },
         spec := { preconditions := [], postconditions := [] },
-        body := .structured [Statement.assert "a" e .empty] false } .empty] }
+        body := .structured [Statement.check "a" e .empty] false } .empty] }
 
 /-- `forall x : ty :: true`. -/
 private def forallTrue (ty : LMonoTy) : Core.Expression.Expr :=

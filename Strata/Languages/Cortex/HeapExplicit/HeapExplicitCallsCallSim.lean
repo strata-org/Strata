@@ -281,8 +281,8 @@ theorem posts_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : 
     (hσ : ∀ x : Core.Expression.Ident, stampName x.name = true → σ' x = σ x) :
     ∀ L : List Postcondition,
       (∀ post ∈ L, ∀ x ∈ LocExpr.hfvs post.cond .current Γ.sfReads, stampName x.name = true) →
-    HTrace (postEvents Event.assert (Program.unordered Γ).ctx f σ L)
-      (postEvents Event.assert (Program.unordered Γ').ctx f σ' L)
+    HTrace (postEvents Event.check (Program.unordered Γ).ctx f σ L)
+      (postEvents Event.check (Program.unordered Γ').ctx f σ' L)
   | [], _ => .nil
   | post :: L, hL => by
     obtain ⟨-, -, hee⟩ := ctx_erase hrun

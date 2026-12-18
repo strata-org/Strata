@@ -351,7 +351,7 @@ procedure p1 (a : int, b : int)
 };
 procedure p2 (a : int, b : int)
 {
-  assert [a3]: int.gt(int.sub(3, b), int.add(b, b));
+  check [a3]: int.gt(int.sub(3, b), int.add(b, b));
 };
 #end
 

@@ -193,7 +193,7 @@ theorem TyOf.det {tys : TyMap Expression} {x : Expression.Ident} {τ τ' : LMono
 
 /-- The condition of a check or assumption is a typed passive Boolean expression. -/
 @[expose] def CmdPT (nm : Naming) (tys : TyMap Expression) : Cmd Expression → Prop
-  | .assume _ e _ | .assert _ e _ | .cover _ e _ => PT nm tys e .bool
+  | .event _ _ e _ => PT nm tys e .bool
   | _ => True
 
 /-- Substitution of a free variable by a list of bindings, for a read of a variable. -/
@@ -342,6 +342,7 @@ theorem condBool_of_pt {F : Expression.Factory} {nm : Naming} {tys : TyMap Expre
   cases c with
   | assume _ e _ => exact hb e h
   | assert _ e _ => exact hb e h
+  | check _ e _ => exact hb e h
   | cover _ e _ => exact hb e h
   | _ => trivial
 
@@ -350,7 +351,7 @@ theorem condBool_of_pt {F : Expression.Factory} {nm : Naming} {tys : TyMap Expre
 /-- A typed source command: each condition typed Boolean, each written variable typed, its
     right-hand side typed at its type, and an `init`'s type the variable's type. -/
 @[expose] def CmdSrc (tys : TyMap Expression) : Cmd Expression → Prop
-  | .assume _ e _ | .assert _ e _ | .cover _ e _ => SrcT tys e .bool
+  | .event _ _ e _ => SrcT tys e .bool
   | .init x ty rhs _ => tys.get? (toString x) = some ty ∧
       ∃ τ, TyOf tys x τ ∧ ∀ e, rhs = .det e → SrcT tys e τ
   | .set x rhs _ => ∃ τ, TyOf tys x τ ∧ ∀ e, rhs = .det e → SrcT tys e τ
@@ -460,6 +461,11 @@ private theorem processCmd_typed (c : Nat) {m : IncMap Expression} (hm : KeyOK t
     subst hc'
     exact pt_rename m hc
   | assert l e md =>
+    refine ⟨hm, fun c' hc' => ?_, nofun⟩
+    simp only [processCmd, List.mem_singleton] at hc'
+    subst hc'
+    exact pt_rename m hc
+  | check l e md =>
     refine ⟨hm, fun c' hc' => ?_, nofun⟩
     simp only [processCmd, List.mem_singleton] at hc'
     subst hc'
@@ -705,6 +711,7 @@ private theorem pbody_typed (hbt : BlocksSrc c.tys c.blocks) (l : String) :
     cases c0 with
     | assume _ e _ => exact pt_substInlined (c.sm_typed hinj hbt) h0
     | assert _ e _ => exact pt_substInlined (c.sm_typed hinj hbt) h0
+    | check _ e _ => exact pt_substInlined (c.sm_typed hinj hbt) h0
     | cover _ e _ => exact pt_substInlined (c.sm_typed hinj hbt) h0
     | _ => trivial
 
@@ -861,6 +868,7 @@ theorem EvalCmdE.tyStore {F : Expression.Factory} {tys : TyMap Expression}
       exact hU x _ hx hst hfr
   | assume => cases h; exact hσ
   | assert => cases h; exact hσ
+  | check => cases h; exact hσ
   | cover => cases h; exact hσ
 
 /-- **A run of typed commands keeps its points typed.** -/
@@ -1252,6 +1260,8 @@ private theorem cmdSrc_of_typed {N : Expression.Ident → Prop} {c0 c1 : Cmd Exp
     | assume l e md =>
       exact srcT_of hT1 hct rfl hat (hrr e fun _ h => h)
     | assert l e md =>
+      exact srcT_of hT1 hct rfl hat (hrr e fun _ h => h)
+    | check l e md =>
       exact srcT_of hT1 hct rfl hat (hrr e fun _ h => h)
     | cover l e md =>
       exact srcT_of hT1 hct rfl hat (hrr e fun _ h => h)

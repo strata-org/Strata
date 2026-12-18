@@ -18,7 +18,7 @@ spec {
     sum := int.add(sum, i);
     i := int.add(i, 1);
   }
-  assert [sum_assert]: (int.div(int.mul(n, int.sub(n, 1)), 2) == sum);
-  assert [neg_cond]: (i == n);
+  check [sum_assert]: (int.div(int.mul(n, int.sub(n, 1)), 2) == sum);
+  check [neg_cond]: (i == n);
   r := sum;
 };

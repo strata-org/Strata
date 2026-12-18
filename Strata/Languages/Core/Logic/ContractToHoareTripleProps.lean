@@ -308,12 +308,11 @@ theorem assertionsValid_defaultAssertEvents
     Trace.AssertionsValid Expression conditionInterp
       (defaultAssertEvents fac σ checks) :=
   Trace.AssertionsValidFrom.of_forall_assert_holds conditionInterp fun c hc => by
-    simp only [defaultAssertEvents, Calls.defaultAssertEvents, List.mem_filterMap] at hc
-    obtain ⟨⟨label, check⟩, hmem, he⟩ := hc
-    split at he
-    · cases he
-      exact h label check hmem ‹_›
-    · cases he
+    rcases hc with hc | hc <;>
+      simp only [defaultAssertEvents, Calls.defaultAssertEvents, List.mem_filterMap] at hc <;>
+      obtain ⟨⟨label, check⟩, hmem, he⟩ := hc <;>
+      split at he <;> cases he
+    exact h label check hmem ‹_›
 
 /-- The assert-then-assume events of contract clauses are assertion-valid whenever every
 non-`free` clause, with its assertion's metadata, holds in every world. -/
@@ -330,10 +329,10 @@ theorem assertionsValid_assertThenAssumeEvents
     Trace.AssertionsValid Expression conditionInterp
       (Calls.assertThenAssumeEvents fac σ assertMd assumeMd checks) :=
   Trace.AssertionsValidFrom.of_forall_assert_holds conditionInterp fun c hc => by
-    obtain ⟨label, check, hmem, ⟨hattr, he⟩ | he⟩ := Calls.mem_assertThenAssumeEvents hc
-    · cases he
-      exact h label check hmem hattr
-    · cases he
+    rcases hc with hc | hc <;>
+      obtain ⟨label, check, hmem, ⟨hattr, he⟩ | he⟩ := Calls.mem_assertThenAssumeEvents hc <;>
+      cases he
+    exact h label check hmem hattr
 
 /-- A call's precondition events are assertion-valid whenever every non-`free` precondition,
 with its site metadata at the call, holds in every world at the call's entry snapshot. -/

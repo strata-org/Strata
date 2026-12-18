@@ -61,7 +61,8 @@ def dispatch (procThrows : Bool) (exitLabel : Label) (md : MD) (summary : String
       addBlock l { cmds := [setCmd excOut (mkFvar exvVar) md, setCmd thrownOut tt md],
                    transfer := .jump exitLabel }
     else
-      addBlock l { cmds := [.cmd (.assert "uncaught_exception" ff (uncaughtMd summary md)),
+      -- A check-only assertion: the `assume false` after it already assumes its condition.
+      addBlock l { cmds := [.cmd (.check "uncaught_exception" ff (uncaughtMd summary md)),
                             .cmd (.assume "uncaught_exception" ff md)],
                    transfer := .finish md }
     return l

@@ -69,7 +69,7 @@ theorem blockNamesAvoid_append {N : Expression.Ident → Bool} :
 /-- Commands reading only the expressions of `es` and writing nothing mention no name `N`
     selects when `es` read none. -/
 private theorem blockNamesAvoid_checks {N : Expression.Ident → Bool} {cs : List Command}
-    (hc : ∀ c ∈ cs, ∃ l e md, (c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md)) ∧
+    (hc : ∀ c ∈ cs, ∃ l e md, (c = .cmd (.assume l e md) ∨ c = .cmd (.check l e md)) ∧
       (e = HasBool.tt (P := Expression) ∨ exprsNamesAvoid N [e])) :
     blockNamesAvoid N (cs.map Stmt.cmd) := by
   induction cs with

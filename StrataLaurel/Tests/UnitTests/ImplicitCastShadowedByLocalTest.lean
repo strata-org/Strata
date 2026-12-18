@@ -53,7 +53,7 @@ procedure fromInt(x: int) : Meters implicit return MkMeters(x);
 procedure use() opaque {
   var fromInt: int := 3;
   var d: Meters := 5;
-  assert Meters..m!(d) == 5
+  check Meters..m!(d) == 5
 };
 "
 

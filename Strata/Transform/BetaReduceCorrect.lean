@@ -119,7 +119,14 @@ private theorem br_runS {F : Expression.Factory} :
   | _, _, _, _, .cmd (c := .cmd (.assert l e md)) h, _, _, hc, hΓ, hA => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
     simp only [reduceStmt, Command.mapExpr]
-    exact ⟨_, .cmd .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, reduceExpr_eval_typed hΓ hA hc⟩ .nil,
+    have hr := reduceExpr_eval_typed hΓ hA hc
+    exact ⟨_, .cmd .eval_assert,
+      .cons ⟨rfl, rfl, rfl, rfl, hr⟩ .nil,
+      fun σ' ho => by cases ho; exact hΓ⟩
+  | _, _, _, _, .cmd (c := .cmd (.check l e md)) h, _, _, hc, hΓ, hA => by
+    obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv h
+    simp only [reduceStmt, Command.mapExpr]
+    exact ⟨_, .cmd .eval_check, .cons ⟨rfl, rfl, rfl, rfl, reduceExpr_eval_typed hΓ hA hc⟩ .nil,
       fun σ' ho => by cases ho; exact hΓ⟩
   | _, _, _, _, .cmd (c := .cmd (.cover l e md)) h, _, _, hc, hΓ, hA => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.cover_inv h

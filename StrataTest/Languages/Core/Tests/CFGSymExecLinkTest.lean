@@ -59,6 +59,7 @@ private def idOf (prog : Program) (n label : String) (isCover : Bool := false) :
     AssertId E :=
   let md := (prog.findProcByString? n).bind fun q => match q.body with
     | .cfg g _ => (CFGSourceReplay.cmdsOf g).findSome? fun c => match c with
+      | .cmd (.check l _ md)
       | .cmd (.assert l _ md) => if !isCover && l == label then some md else none
       | .cmd (.cover l _ md) => if isCover && l == label then some md else none
       | _ => none
@@ -122,7 +123,7 @@ program Core;
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
-  a: { var z : int; havoc z; r := z; assert [small]: int.lt(r, x); return; }
+  a: { var z : int; havoc z; r := z; check [small]: int.lt(r, x); return; }
   b: { r := 0; return; }
 };
 #end
@@ -199,7 +200,7 @@ program Core;
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
-  a: { r := 1; assert [c]: int.lt(x, 5); return; }
+  a: { r := 1; check [c]: int.lt(x, 5); return; }
   b: { r := 2; cover [c]: int.lt(x, 5); return; }
 };
 #end).map fun p => withCoverMd "c" (idOf p "P" "c").md p
@@ -308,7 +309,7 @@ program Core;
 procedure Q(x : int, out r : int)
 {
   r := x;
-  assert [big]: int.gt(r, 0);
+  check [big]: int.gt(r, 0);
 };
 #end
 
@@ -341,12 +342,12 @@ program Core;
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
-  a: { var z : int; havoc z; r := z; assert [small]: int.lt(r, x); return; }
+  a: { var z : int; havoc z; r := z; check [small]: int.lt(r, x); return; }
   b: { r := 0; return; }
 };
 procedure R(y : int, out s : int)
 cfg entry {
-  entry: { s := y; assert [other]: int.ge(s, y); return; }
+  entry: { s := y; check [other]: int.ge(s, y); return; }
 };
 #end
 
@@ -372,6 +373,7 @@ private def withStmtAssertMd (n label : String) (md : MetaData E) (prog : Progra
         if q.header.name.name != n then .proc q dmd else
         let fs : Statement → Statement := fun
           | .cmd (.cmd (.assert l e m)) => .cmd (.cmd (.assert l e (if l == label then md else m)))
+          | .cmd (.cmd (.check l e m)) => .cmd (.cmd (.check l e (if l == label then md else m)))
           | s => s
         .proc { q with body := .structured (ss.map fs) opq } dmd
       | _ => .proc q dmd
@@ -382,12 +384,12 @@ private def shared := (progOf <|
 program Core;
 procedure P(x : int, out r : int)
 cfg entry {
-  entry: { r := x; assert [small]: int.lt(r, 5); return; }
+  entry: { r := x; check [small]: int.lt(r, 5); return; }
 };
 procedure Q(x : int, out r : int)
 {
   r := x;
-  assert [small]: int.lt(r, 5);
+  check [small]: int.lt(r, 5);
 };
 #end).map fun p => withStmtAssertMd "Q" "small" (idOf p "P" "small").md p
 

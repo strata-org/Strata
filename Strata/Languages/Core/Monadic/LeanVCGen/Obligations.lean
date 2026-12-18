@@ -105,26 +105,29 @@ def bodyCmds : Imperative.Body Core.Expression Core.Command → List Core.Comman
   | .cfg g _ => g.blocks.flatMap (·.2.cmds)
   | .abstract => []
 
-/-- The `assert` commands of a list of commands, with their conditions. -/
+/-- The `assert` and `check` commands of a list of commands, with their conditions. -/
 def cmdAsserts (cs : List Core.Command) :
     List (String × Core.Expression.Expr × MetaData Core.Expression) :=
   cs.filterMap fun
-    | .cmd (.assert l e md) => some (l, e, md)
-    | _ => none
+    | .cmd (.assert l e md) | .cmd (.check l e md) => some (l, e, md)
+    | .cmd (.assume ..) | .cmd (.cover ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => none
 
 /-- The `cover` commands of a list of commands. -/
 def cmdCovers (cs : List Core.Command) :
     List (String × Core.Expression.Expr × MetaData Core.Expression) :=
   cs.filterMap fun
     | .cmd (.cover l e md) => some (l, e, md)
-    | _ => none
+    | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..)
+    | .call .. => none
 
-/-- The `assert` commands of a statement list with their conditions (`stmtCmds`). -/
+/-- The `assert` and `check` commands of a statement list with their conditions
+(`stmtCmds`). -/
 def stmtAsserts (ss : List Core.Statement) :
     List (String × Core.Expression.Expr × MetaData Core.Expression) :=
   cmdAsserts (stmtCmds ss)
 
-/-- The ids (label and metadata) of the `assert` commands of a statement list (`stmtCmds`). -/
+/-- The ids (label and metadata) of the `assert` and `check` commands of a statement list
+(`stmtCmds`). -/
 def stmtAssertIds (ss : List Core.Statement) : List (String × MetaData Core.Expression) :=
   (stmtAsserts ss).map fun (l, _, md) => (l, md)
 
@@ -133,27 +136,30 @@ def stmtCovers (ss : List Core.Statement) :
     List (String × Core.Expression.Expr × MetaData Core.Expression) :=
   cmdCovers (stmtCmds ss)
 
-/-- The statement list without the `assert` commands whose id `drop` selects, through blocks,
-conditionals and loop bodies. -/
+/-- The statement list without the `assert` and `check` commands whose id `drop` selects, through
+blocks, conditionals and loop bodies. -/
 partial def dropAsserts (drop : String × MetaData Core.Expression → Bool) :
     List Core.Statement → List Core.Statement
   | [] => []
   | s :: ss =>
     let rest := dropAsserts drop ss
     match s with
-    | .cmd (.cmd (.assert l _ md)) => if drop (l, md) then rest else s :: rest
+    | .cmd (.cmd (.assert l _ md)) | .cmd (.cmd (.check l _ md)) =>
+      if drop (l, md) then rest else s :: rest
     | .block l b md => .block l (dropAsserts drop b) md :: rest
     | .ite c t e md => .ite c (dropAsserts drop t) (dropAsserts drop e) md :: rest
     | .loop g m invs b md => .loop g m invs (dropAsserts drop b) md :: rest
-    | _ => s :: rest
+    | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..))
+    | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .exit .. => s :: rest
 
-/-- The CFG without the `assert` commands whose id `drop` selects. -/
+/-- The CFG without the `assert` and `check` commands whose id `drop` selects. -/
 def dropCfgAsserts (drop : String × MetaData Core.Expression → Bool)
     (g : Imperative.DetCFG Core.Expression Core.Command) :
     Imperative.DetCFG Core.Expression Core.Command :=
   { g with blocks := g.blocks.map fun (l, b) => (l, { b with cmds := b.cmds.filter fun
-      | .cmd (.assert l' _ md) => !drop (l', md)
-      | _ => true }) }
+      | .cmd (.assert l' _ md) | .cmd (.check l' _ md) => !drop (l', md)
+      | .cmd (.assume ..) | .cmd (.cover ..) | .cmd (.init ..) | .cmd (.set ..)
+      | .call .. => true }) }
 
 /-- The metadata field that marks a loop carrying invariants or a measure with its position
 among such loops (`tagLoops`). -/
@@ -241,8 +247,8 @@ partial def tagCalls : List Core.Statement → StateM Nat (List Core.Statement)
       | _ => pure s
     return s' :: (← tagCalls ss)
 
-/-- `Core.CallElim.callElimCmd` on a statement, with each `assert` and `assume` command it
-returns for a call marked by `callTagField` marked by `callOutField` with the call's position and
+/-- `Core.CallElim.callElimCmd` on a statement, with each `assert`, `check` and `assume` command
+it returns for a call marked by `callTagField` marked by `callOutField` with the call's position and
 by `callLabelField` with its own label. The marks are metadata only: the names drawn from the
 counter are those `callElimCmd` draws, under the temporaries' prefix `pfx` and the opaque
 types' prefix `typfx`. -/
@@ -258,6 +264,7 @@ def recordCallElim (pfx typfx : String) (taken takenVars : Std.HashSet String)
     (md.pushElem callOutField (.msg k)).pushElem callLabelField (.msg l)
   return out.map (·.map fun
     | .cmd (.cmd (.assert l e md)) => .cmd (.cmd (.assert l e (mark l md)))
+    | .cmd (.cmd (.check l e md)) => .cmd (.cmd (.check l e (mark l md)))
     | .cmd (.cmd (.assume l e md)) => .cmd (.cmd (.assume l e (mark l md)))
     | t => t)
 
@@ -421,9 +428,10 @@ def smtNames (p : Core.Program) (procs : Option (List String) := none) :
   let (callAsserts, callExtras) := outProcs.foldl (init := ({}, [])) fun acc proc =>
     (stmtCmds (bodyOf proc)).foldl (init := acc) fun (asserts, extras) c =>
       let (l, e, md, isAssert) := match c with
-        | .cmd (.assert l e md) => (l, e, md, true)
+        | .cmd (.assert l e md) | .cmd (.check l e md) => (l, e, md, true)
         | .cmd (.assume l e md) => (l, e, md, false)
-        | _ => ("", .boolConst default true, #[], false)
+        | .cmd (.cover ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. =>
+          ("", .boolConst default true, #[], false)
       match msg md callOutField, msg md callLabelField with
       | some k, some own =>
         if own == l then
@@ -449,10 +457,11 @@ def smtNames (p : Core.Program) (procs : Option (List String) := none) :
   return { loopNums, callAsserts, callExtras }
 
 /-- The loops of a statement list that carry invariants or a measure, the `n`-th of them in the
-order of `tagLoops` (`n` from the state) numbered `nums[n]`, with an `assert` of each invariant
-inserted before the loop (entry) and at the end of its body (preservation), labelled as
-`Core.insertLoopInvariantAsserts` labels them; nothing is inserted for a loop whose number is
-`none`. Returns the measure conditions of the numbered loops, which are not inserted. -/
+order of `tagLoops` (`n` from the state) numbered `nums[n]`, with a check-only assertion
+(`check`) of each invariant inserted before the loop (entry) and at the end of its body
+(preservation), labelled as `Core.insertLoopInvariantAsserts` labels them; nothing is inserted
+for a loop whose number is `none`. Returns the measure conditions of the numbered loops, which
+are not inserted. -/
 partial def insertInvariantAsserts (nums : List (Option String)) :
     List Core.Statement →
       StateM (Nat × List (String × Core.Expression.Expr × MetaData Core.Expression))
@@ -479,10 +488,10 @@ partial def insertInvariantAsserts (nums : List (Option String)) :
           set (n + 1, measures)
           let suffix (i : Nat) (lbl : String) := if lbl.isEmpty then toString i else s!"{i}_{lbl}"
           let entry := invs.mapIdx fun i (lbl, inv) =>
-            Core.Statement.assert s!"{pfx}entry_invariant_{num}_{suffix i lbl}" inv
+            Core.Statement.check s!"{pfx}entry_invariant_{num}_{suffix i lbl}" inv
               (md.invariantMd i)
           let keep := invs.mapIdx fun i (lbl, inv) =>
-            Core.Statement.assert s!"{pfx}arbitrary_iter_maintain_invariant_{num}_{suffix i lbl}"
+            Core.Statement.check s!"{pfx}arbitrary_iter_maintain_invariant_{num}_{suffix i lbl}"
               inv (md.invariantMd i)
           let b' ← insertInvariantAsserts nums b
           pure (entry ++ [.loop g m invs (b' ++ keep) md])
@@ -537,44 +546,47 @@ where
     | .cmd c => some c
     | _ => none
 
-/-- The callee of the first statement of a list that is not an `assert` command, if it is a
-call. -/
+/-- The callee of the first statement of a list that is not an `assert` or `check` command, if it
+is a call. -/
 def nextCallee : List Core.Statement → Option String
-  | .cmd (.cmd (.assert ..)) :: ss => nextCallee ss
+  | .cmd (.cmd (.assert ..)) :: ss | .cmd (.cmd (.check ..)) :: ss => nextCallee ss
   | .cmd (.call n _ _ _) :: _ => some n
   | _ => none
 
-/-- The statement list with each `assert` command whose id `inserted` selects and that is
-followed, past other `assert` commands, by a call of `n` with its label `call_<n>_arg<rest>`
-labelled `init<rest>` instead, through blocks, conditionals and loop bodies. `precondElim` labels
-the precondition sites of the arguments of a call `call_<n>_arg_calls_<f>_<i>` and puts their
-`assert`s right before the call; the SMT pipelines run `callElim` first, which makes each argument
-the value of an `init`, and `precondElim` labels the same sites `init_calls_<f>_<i>`. -/
+/-- The statement list with each `assert` or `check` command whose id `inserted` selects and that
+is followed, past other `assert` and `check` commands, by a call of `n` with its label
+`call_<n>_arg<rest>` labelled `init<rest>` instead, through blocks, conditionals and loop bodies.
+`precondElim` labels the precondition sites of the arguments of a call
+`call_<n>_arg_calls_<f>_<i>` and puts their checks right before the call; the SMT pipelines run
+`callElim` first, which makes each argument the value of an `init`, and `precondElim` labels the
+same sites `init_calls_<f>_<i>`. -/
 partial def renameArgSites (inserted : String × MetaData Core.Expression → Bool) :
     List Core.Statement → List Core.Statement
   | [] => []
   | s :: ss =>
+    -- The site `s` labelled `l` with metadata `md`, rebuilt by `mk` under its new label.
+    let rename (l : String) (md : MetaData Core.Expression) (mk : String → Core.Statement) :=
+      match nextCallee ss with
+      | some n =>
+        let pfx := s!"call_{n}_arg"
+        if inserted (l, md) && l.startsWith pfx then mk ("init" ++ (l.drop pfx.length).toString)
+        else s
+      | none => s
     let s' := match s with
-      | .cmd (.cmd (.assert l e md)) =>
-        match nextCallee ss with
-        | some n =>
-          let pfx := s!"call_{n}_arg"
-          if inserted (l, md) && l.startsWith pfx then
-            .cmd (.cmd (.assert ("init" ++ (l.drop pfx.length).toString) e md))
-          else s
-        | none => s
+      | .cmd (.cmd (.assert l e md)) => rename l md fun l' => .cmd (.cmd (.assert l' e md))
+      | .cmd (.cmd (.check l e md)) => rename l md fun l' => .cmd (.cmd (.check l' e md))
       | .block l b md => .block l (renameArgSites inserted b) md
       | .ite c t e md => .ite c (renameArgSites inserted t) (renameArgSites inserted e) md
       | .loop g m invs b md => .loop g m invs (renameArgSites inserted b) md
       | _ => s
     s' :: renameArgSites inserted ss
 
-/-- The `assert` commands of a procedure body with their conditions (`bodyCmds`). -/
+/-- The `assert` and `check` commands of a procedure body with their conditions (`bodyCmds`). -/
 def bodyAsserts (b : Imperative.Body Core.Expression Core.Command) :
     List (String × Core.Expression.Expr × MetaData Core.Expression) :=
   cmdAsserts (bodyCmds b)
 
-/-- The ids of the `assert` commands of a procedure body (`bodyCmds`). -/
+/-- The ids of the `assert` and `check` commands of a procedure body (`bodyCmds`). -/
 def bodyAssertIds (b : Imperative.Body Core.Expression Core.Command) :
     List (String × MetaData Core.Expression) :=
   (bodyAsserts b).map fun (l, _, md) => (l, md)
@@ -584,7 +596,7 @@ def bodyCovers (b : Imperative.Body Core.Expression Core.Command) :
     List (String × Core.Expression.Expr × MetaData Core.Expression) :=
   cmdCovers (bodyCmds b)
 
-/-- The procedure body without the `assert` commands whose id `drop` selects. -/
+/-- The procedure body without the `assert` and `check` commands whose id `drop` selects. -/
 def dropBodyAsserts (drop : String × MetaData Core.Expression → Bool) :
     Imperative.Body Core.Expression Core.Command → Imperative.Body Core.Expression Core.Command
   | .structured ss o => .structured (dropAsserts drop ss) o
@@ -648,9 +660,9 @@ def cfgInvariants (g : Core.DetCFG) : List CfgInvariant := Id.run do
       out := out.push { header := h, expr := inv, entry, md, maintain }
   return out.toList
 
-/-- The CFG `g` with each loop invariant (`cfgInvariants`) an `assert` command at the head of its
-header's block, labelled as its entry check, with the metadata of that check, in the order of the
-invariants, and without the `loopInvariant` metadata. The `assert`s are the cut point's
+/-- The CFG `g` with each loop invariant (`cfgInvariants`) a check-only assertion (`check`) at the
+head of its header's block, labelled as its entry check, with the metadata of that check, in the
+order of the invariants, and without the `loopInvariant` metadata. The checks are the cut point's
 invariant (`cfgInvOf`), checked at every arrival at the header: on entry and after every
 iteration. -/
 def cfgWithInvariantAsserts (g : Core.DetCFG) : Core.DetCFG :=
@@ -660,12 +672,12 @@ def cfgWithInvariantAsserts (g : Core.DetCFG) : Core.DetCFG :=
       let mine := invs.filter (·.header == l)
       if mine.isEmpty then (l, b) else
       (l, { b with
-        cmds := mine.map (fun c => .cmd (.assert c.entry c.expr c.md)) ++ b.cmds,
+        cmds := mine.map (fun c => .cmd (.check c.entry c.expr c.md)) ++ b.cmds,
         md := b.md.eraseAllElems (.label MetaData.loopInvariantKey) }) }
 
-/-- The program with the loop invariants of every CFG body as `assert` commands at the heads of
-their headers' blocks (`cfgWithInvariantAsserts`). Its runs are those of `p` with the events of
-those `assert`s added: an `assert` changes no state. -/
+/-- The program with the loop invariants of every CFG body as check-only assertions (`check`) at
+the heads of their headers' blocks (`cfgWithInvariantAsserts`). Its runs are those of `p` with the
+events of those checks added: a check changes no state and assumes nothing. -/
 def withCfgInvariantAsserts (p : Core.Program) : Core.Program :=
   mapBodies p fun proc => match proc.body with
     | .cfg g o => .cfg (cfgWithInvariantAsserts g) o

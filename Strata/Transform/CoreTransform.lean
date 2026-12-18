@@ -474,8 +474,9 @@ def createInitVars (trips : List ((Expression.Ident × Expression.Ty) × Express
   : List Statement :=
   trips.map (createInitVar · md)
 
-/-- turns a list of preconditions into assert commands with substitution, with labels drawn by
-    `genTempIdent` so that none is in `taken` -/
+/-- turns a list of preconditions into check-only assertion commands (`check`, which later
+    checks do not assume) with substitution, with labels drawn by `genTempIdent` so that none is
+    in `taken` -/
 def createAssertCmds
     (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr)
@@ -489,10 +490,10 @@ def createAssertCmds
           -- Use the call site as the primary file range, preserving the requires
           -- clause location as a related file range for richer diagnostics.
           let assertMd := check.md.setCallSiteFileRange md
-          return .cmd (.assert newLabel.toPretty (Lambda.LExpr.substFvars check.expr subst)
+          return .cmd (.check newLabel.toPretty (Lambda.LExpr.substFvars check.expr subst)
             assertMd))
 
-/-- turns a list of preconditions into asserts with substitution -/
+/-- turns a list of preconditions into check-only assertions (`check`) with substitution -/
 def createAsserts
     (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr)

@@ -50,7 +50,7 @@ The SSA shape of `if (c == 1) { x := 1 } else { x := -1 }`: `x@4` is `1` under `
     "{",
     "  var g : bool := c == 1;",
     "  var x@5 : int := if g then 1 else int.neg(1);",
-    "  assert [a]: int.gt(x@5, 0);",
+    "  check [a]: int.gt(x@5, 0);",
     "}"]
 
 /-! ## A guarded fact reading a merge
@@ -63,7 +63,7 @@ The fact of the `g` side reads the merge `h@15 := ite(g, h@14, h@2)`: under `g` 
     assert' "a" (gt (iv "y") (int 0))] == lines [
     "{",
     "  assume [post]: if g then int.gt(int.add(h@14, 1), 0) else true;",
-    "  assert [a]: int.gt(y, 0);",
+    "  check [a]: int.gt(y, 0);",
     "}"]
 
 /-! ## Scoping and assertions
@@ -78,11 +78,11 @@ assertion's condition is not rewritten under a guard. -/
     "{",
     "  if * {",
     "    var x@2 : int := if g then 1 else 2;",
-    "    assert [t]: if g then int.gt(x@2, 0) else true;",
+    "    check [t]: if g then int.gt(x@2, 0) else true;",
     "  }",
     "  else {",
     "    var z@3 : int := if g then x@2 else 3;",
-    "    assert [e]: int.gt(z@3, 0);",
+    "    check [e]: int.gt(z@3, 0);",
     "  }",
     "}"]
 
@@ -93,7 +93,7 @@ A copy `r@2 := y@1` is replaced by its variable in an assertion, and `y@1 == y@1
 #guard gf [initT "y@1" .int (add (iv "c") (int 1)), initT "r@2" .int (iv "y@1"),
     assert' "a" (.eq Core.valueLoc (iv "r@2") (iv "y@1"))] == lines [
     "{",
-    "  assert [a]: true;",
+    "  check [a]: true;",
     "}"]
 
 /-! ## The SMT query of a program whose arms assign constants
@@ -110,7 +110,7 @@ procedure P(c : int, out x : int)
   if (c == 2) { x := 2; } else { x := int.neg(2); }
   if (c == 3) { x := 3; } else { x := int.neg(3); }
   if (c == 4) { x := 4; } else { x := int.neg(4); }
-  assert [a]: int.gt(x, 0);
+  check [a]: int.gt(x, 0);
 };
 #end
 
@@ -154,16 +154,16 @@ spec {
   y := int.add(int.mul(y, y), y);
   y := int.add(int.mul(y, y), y);
   done: {
-    if (x == 0) { assume [a0]: int.ge(int.add(y, 0), 0); r := y; assert [b0]: r == y; exit done; }
-    if (x == 1) { assume [a1]: int.ge(int.add(y, 1), 0); r := y; assert [b1]: r == y; exit done; }
-    if (x == 2) { assume [a2]: int.ge(int.add(y, 2), 0); r := y; assert [b2]: r == y; exit done; }
-    if (x == 3) { assume [a3]: int.ge(int.add(y, 3), 0); r := y; assert [b3]: r == y; exit done; }
-    if (x == 4) { assume [a4]: int.ge(int.add(y, 4), 0); r := y; assert [b4]: r == y; exit done; }
-    if (x == 5) { assume [a5]: int.ge(int.add(y, 5), 0); r := y; assert [b5]: r == y; exit done; }
-    if (x == 6) { assume [a6]: int.ge(int.add(y, 6), 0); r := y; assert [b6]: r == y; exit done; }
-    if (x == 7) { assume [a7]: int.ge(int.add(y, 7), 0); r := y; assert [b7]: r == y; exit done; }
-    if (x == 8) { assume [a8]: int.ge(int.add(y, 8), 0); r := y; assert [b8]: r == y; exit done; }
-    if (x == 9) { assume [a9]: int.ge(int.add(y, 9), 0); r := y; assert [b9]: r == y; exit done; }
+    if (x == 0) { assume [a0]: int.ge(int.add(y, 0), 0); r := y; check [b0]: r == y; exit done; }
+    if (x == 1) { assume [a1]: int.ge(int.add(y, 1), 0); r := y; check [b1]: r == y; exit done; }
+    if (x == 2) { assume [a2]: int.ge(int.add(y, 2), 0); r := y; check [b2]: r == y; exit done; }
+    if (x == 3) { assume [a3]: int.ge(int.add(y, 3), 0); r := y; check [b3]: r == y; exit done; }
+    if (x == 4) { assume [a4]: int.ge(int.add(y, 4), 0); r := y; check [b4]: r == y; exit done; }
+    if (x == 5) { assume [a5]: int.ge(int.add(y, 5), 0); r := y; check [b5]: r == y; exit done; }
+    if (x == 6) { assume [a6]: int.ge(int.add(y, 6), 0); r := y; check [b6]: r == y; exit done; }
+    if (x == 7) { assume [a7]: int.ge(int.add(y, 7), 0); r := y; check [b7]: r == y; exit done; }
+    if (x == 8) { assume [a8]: int.ge(int.add(y, 8), 0); r := y; check [b8]: r == y; exit done; }
+    if (x == 9) { assume [a9]: int.ge(int.add(y, 9), 0); r := y; check [b9]: r == y; exit done; }
     r := y;
   }
 };

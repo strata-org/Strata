@@ -506,7 +506,7 @@ private theorem wName_carries {x n : P.Ident} {st st' : WSt P}
 private theorem opsWalk_cmd {O : List P.Ident} (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P)
     (hc : ∀ o ∈ Stmt.getOps (.cmd c : PStmt P), o ∈ O) : OpsWalk O (wpStmt κ d f (.cmd c)) := by
   intro st a st' hC h
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
   all_goals try
     rcases P.loc_cases x with ⟨x, rfl⟩ | hnone

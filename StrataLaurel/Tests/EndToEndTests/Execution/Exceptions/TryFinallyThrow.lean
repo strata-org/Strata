@@ -58,7 +58,7 @@ procedure finallyAlwaysRuns(doThrow: bool)
   } finally {
     ran := 99
   };
-  assert ran == 99
+  check ran == 99
 };
 
 procedure runAll() entry opaque modifies * {
@@ -332,7 +332,7 @@ procedure exitRunsFinally()
       r := 1
     }
   } out;
-  assert r == 1
+  check r == 1
 };
 
 procedure runAll() entry opaque {
@@ -365,7 +365,7 @@ procedure exitRunsAllFinally()
       log := log + 2
     }
   } out;
-  assert log == 3
+  check log == 3
 };
 
 procedure runAll() entry opaque {
@@ -423,7 +423,7 @@ procedure exitFromCatchRunsFinally()
       r := 5
     }
   } out;
-  assert r == 5
+  check r == 5
 };
 
 procedure runAll() entry opaque modifies * {
@@ -500,9 +500,9 @@ procedure runAll() entry opaque modifies * {
 program Laurel;
 procedure tryFinally() opaque {
   try {
-    assert true
+    check true
   } finally {
-    assert true
+    check true
   }
 };
 
@@ -538,7 +538,7 @@ procedure exitFromLoopRunsFinally()
       r := 1
     }
   } out;
-  assert r == 1
+  check r == 1
 };
 
 procedure runAll() entry opaque {
@@ -566,8 +566,8 @@ procedure finallyThrowsOnce() entry
       throw 4
     }
   } catch o {
-    assert o == 4
+    check o == 4
   };
-  assert g == 11
+  check g == 11
 };
 #end

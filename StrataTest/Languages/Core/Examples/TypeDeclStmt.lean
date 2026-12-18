@@ -25,7 +25,7 @@ procedure P () {
   var c : T;
   assume [ab]: (a == b);
   assume [bc]: (b == c);
-  assert [trans]: (a == c);
+  check [trans]: (a == c);
 };
 #end
 
@@ -163,7 +163,7 @@ procedure P () {
   var y : U;
   var z : T;
   assume [x_eq_z]: (x == z);
-  assert [reflexive]: (x == x);
+  check [reflexive]: (x == x);
 };
 #end
 
@@ -195,7 +195,7 @@ procedure P () {
   var x : T int bool;
   var y : T int bool;
   assume [diff]: (x != y);
-  assert [neq]: (x != y);
+  check [neq]: (x != y);
 };
 #end
 
@@ -288,7 +288,7 @@ procedure P () {
   type T (a : Type, b : Type);
   var p1 : T int bool;
   var p2 : T bool int;
-  assert [wrong]: (p1 == p2);
+  check [wrong]: (p1 == p2);
 };
 #end
 
@@ -316,7 +316,7 @@ procedure P () {
   var x : T;
   var y : T;
   assume [xy]: (x == y);
-  assert [yx]: (y == x);
+  check [yx]: (y == x);
 };
 #end
 

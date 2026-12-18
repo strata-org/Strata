@@ -62,7 +62,7 @@ procedure h(i : bool, inout j : bool, k : bool) {
   var $__callElimTmp_arg_2 : bool := k;
   var $__callElimTmp_j_3 : bool := j;
   var $__callElimTmp_b_4 : bool := b;
-  assert [$__callElimAssert_f_requires_0_5]: ($__callElimTmp_arg_0 == (!$__callElimTmp_arg_2));
+  check [$__callElimAssert_f_requires_0_5]: ($__callElimTmp_arg_0 == (!$__callElimTmp_arg_2));
   assume [$__callElimPre_f_requires_0_5]: ($__callElimTmp_arg_0 == (!$__callElimTmp_arg_2));
   havoc j;
   havoc b;
@@ -105,7 +105,7 @@ procedure h(i : bool, inout j : bool, k : bool, l : bool) {
   var $__callElimTmp_j_5 : bool := j;
   var $__callElimTmp_b_6 : bool := b;
   var $__callElimOld_j_7 : bool := j;
-  assert [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
+  check [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   assume [$__callElimPre_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   havoc j;
   havoc b;
@@ -148,7 +148,7 @@ procedure h(i : bool, inout j : bool, k : bool, l : bool) {
   var $__callElimTmp_j_5 : bool := j;
   var $__callElimTmp_b_6 : bool := b;
   var $__callElimOld_j_7 : bool := j;
-  assert [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
+  check [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   assume [$__callElimPre_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   havoc j;
   havoc b;
@@ -190,7 +190,7 @@ procedure h(inout j : bool, k : bool) {
   var $__callElimTmp_j_3 : bool := j;
   var $__callElimTmp_b_4 : bool := b;
   assume [$__callElimPre_f_requires_0_5]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_1);
-  assert [$__callElimAssert_f_requires_1_6]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_0);
+  check [$__callElimAssert_f_requires_1_6]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_0);
   assume [$__callElimPre_f_requires_1_6]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_0);
   havoc j;
   havoc b;
@@ -374,7 +374,7 @@ spec {
 procedure Caller (t : Sequence (Sequence int))
 {
   var $__callElimTmp_arg_0 : Sequence (Sequence int) := t;
-  assert [$__callElimAssert_p_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_p_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_p_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -439,7 +439,7 @@ spec {
 };
 procedure Caller ()
 {
-  assert [$__callElimAssert_q_requires_0_1]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_q_requires_0_1]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_q_requires_0_1]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -461,9 +461,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -484,7 +484,7 @@ spec {
 };
 procedure Caller ()
 {
-  assert [$__callElimAssert_q_requires_0_0]: forall y : int :: y == y;
+  check [$__callElimAssert_q_requires_0_0]: forall y : int :: y == y;
   assume [$__callElimPre_q_requires_0_0]: forall y : int :: y == y;
 };
 -/
@@ -521,7 +521,7 @@ spec {
 procedure P<b> (y : b)
 {
   var $__callElimTmp_arg_0 : b := y;
-  assert [$__callElimAssert_q_requires_0_1]: forall y : b :: y == y;
+  check [$__callElimAssert_q_requires_0_1]: forall y : b :: y == y;
   assume [$__callElimPre_q_requires_0_1]: forall y : b :: y == y;
 };
 -/
@@ -545,7 +545,7 @@ type $__opaque_P_b_1;
 procedure P (y : $__opaque_P_b_1)
 {
   var $__callElimTmp_arg_0 : $__opaque_P_b_1 := y;
-  assert [$__callElimAssert_q_requires_0_1]: forall y : $__opaque_P_b_1 :: y == y;
+  check [$__callElimAssert_q_requires_0_1]: forall y : $__opaque_P_b_1 :: y == y;
   assume [$__callElimPre_q_requires_0_1]: forall y : $__opaque_P_b_1 :: y == y;
 };
 -/
@@ -573,9 +573,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -602,7 +602,7 @@ procedure Caller ()
 {
   var s : (Sequence $__ty0);
   var $__callElimTmp_arg_0 : Sequence int := s;
-  assert [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -636,7 +636,7 @@ procedure Caller ()
   var s : $__ty0;
   var $__callElimTmp_arg_0 : int := s;
   var $__callElimTmp_arg_1 : int := s;
-  assert [$__callElimAssert_Both_requires_0_2]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_Both_requires_0_2]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_Both_requires_0_2]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -663,7 +663,7 @@ procedure Caller ()
   var s : $__ty0;
   var $__callElimTmp_arg_1 : int := s;
   var $__callElimTmp_arg_2 : $__cety_0 := s;
-  assert [$__callElimAssert_Both_requires_0_3]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_Both_requires_0_3]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_Both_requires_0_3]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
 };
 -/
@@ -700,9 +700,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -762,7 +762,7 @@ procedure Caller ()
 {
   var s : (Sequence $__callty0);
   var $__callElimTmp_arg_0 : Sequence int := s;
-  assert [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -814,9 +814,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -842,9 +842,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_2 : $__cety_0 := int.neg(7);
-  assert [$__callElimAssert_r_requires_0_3]: $__callElimTmp_arg_2 == $__callElimTmp_arg_2;
+  check [$__callElimAssert_r_requires_0_3]: $__callElimTmp_arg_2 == $__callElimTmp_arg_2;
   assume [$__callElimPre_r_requires_0_3]: $__callElimTmp_arg_2 == $__callElimTmp_arg_2;
-  assert [$__callElimAssert_r_requires_1_4]: forall y : $__cety_1 :: y == y;
+  check [$__callElimAssert_r_requires_1_4]: forall y : $__cety_1 :: y == y;
   assume [$__callElimPre_r_requires_1_4]: forall y : $__cety_1 :: y == y;
 };
 -/
@@ -933,7 +933,7 @@ spec {
 };
 procedure P ()
 {
-  assert [$__callElimAssert_Q_requires_0_1]: forall x : $__cety___0 :: forall y : $__cety___0 :: x
+  check [$__callElimAssert_Q_requires_0_1]: forall x : $__cety___0 :: forall y : $__cety___0 :: x
   == y;
   assume [$__callElimPre_Q_requires_0_1]: forall x : $__cety___0 :: forall y : $__cety___0 :: x ==
   y;
@@ -976,7 +976,7 @@ procedure Inc(x : int, out y : int)
 spec { requires [inc_pre]: int.ge(x, 0); ensures [inc_post]: y == int.add(x, 1); };
 procedure P(a : int, out b : int, out c : int)
 cfg entry {
-  entry: { b := a; call Inc(b, out c); call Inc(c, out b); assert [b_big]: int.gt(b, a);
+  entry: { b := a; call Inc(b, out c); call Inc(c, out b); check [b_big]: int.gt(b, a);
     goto check; }
   check: { call Inc(b, out c); branch (int.gt(c, b)) goto up else goto down; }
   up: { return; }
@@ -998,23 +998,23 @@ cfg entry {
     b := a;
     var $__callElimTmp_arg_0 : int := b;
     var $__callElimTmp_c_1 : int := c;
-    assert [$__callElimAssert_inc_pre_2]: int.ge($__callElimTmp_arg_0, 0);
+    check [$__callElimAssert_inc_pre_2]: int.ge($__callElimTmp_arg_0, 0);
     assume [$__callElimPre_inc_pre_2]: int.ge($__callElimTmp_arg_0, 0);
     havoc c;
     assume [$__callElimPost_inc_post_3]: c == int.add($__callElimTmp_arg_0, 1);
     var $__callElimTmp_arg_4 : int := c;
     var $__callElimTmp_b_5 : int := b;
-    assert [$__callElimAssert_inc_pre_6]: int.ge($__callElimTmp_arg_4, 0);
+    check [$__callElimAssert_inc_pre_6]: int.ge($__callElimTmp_arg_4, 0);
     assume [$__callElimPre_inc_pre_6]: int.ge($__callElimTmp_arg_4, 0);
     havoc b;
     assume [$__callElimPost_inc_post_7]: b == int.add($__callElimTmp_arg_4, 1);
-    assert [b_big]: int.gt(b, a);
+    check [b_big]: int.gt(b, a);
     goto check;
   }
   check: {
     var $__callElimTmp_arg_8 : int := b;
     var $__callElimTmp_c_9 : int := c;
-    assert [$__callElimAssert_inc_pre_10]: int.ge($__callElimTmp_arg_8, 0);
+    check [$__callElimAssert_inc_pre_10]: int.ge($__callElimTmp_arg_8, 0);
     assume [$__callElimPre_inc_pre_10]: int.ge($__callElimTmp_arg_8, 0);
     havoc c;
     assume [$__callElimPost_inc_post_11]: c == int.add($__callElimTmp_arg_8, 1);

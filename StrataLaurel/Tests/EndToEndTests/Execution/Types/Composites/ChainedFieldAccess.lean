@@ -55,14 +55,14 @@ procedure chainedReadWrite()
   o#inner := i;
 
   o#inner#count := 7;
-  assert o#inner#count == 7;
+  check o#inner#count == 7;
 
   // Write through the chain again and read it back.
   o#inner#count := o#inner#count + 1;
-  assert o#inner#count == 8;
+  check o#inner#count == 8;
 
   // The chained read agrees with the single-level read of the same object.
-  assert i#count == 8
+  check i#count == 8
 };
 
 procedure chainedReadAfterInnerAssign()
@@ -75,7 +75,7 @@ procedure chainedReadAfterInnerAssign()
   i#count := 3;
   o#inner := i;
   // Reading through the chain sees the value written on `i` directly.
-  assert o#inner#count == 3
+  check o#inner#count == 3
 };
 
 procedure chainedAliasing()
@@ -91,7 +91,7 @@ procedure chainedAliasing()
   // `i` and `o#inner` alias the same Inner, so a write through one is seen
   // through the other.
   i#count := 42;
-  assert o#inner#count == 42
+  check o#inner#count == 42
 };
 
 procedure depth3ReadWrite()
@@ -106,9 +106,9 @@ procedure depth3ReadWrite()
   b#inner := c;
 
   a#mid#inner#count := 9;
-  assert a#mid#inner#count == 9;
+  check a#mid#inner#count == 9;
   // The depth-3 chain agrees with the single-level read of the same object.
-  assert c#count == 9
+  check c#count == 9
 };
 
 procedure chainedReadOnBothSides()
@@ -125,7 +125,7 @@ procedure chainedReadOnBothSides()
   i#count := 4;
   j#count := 4;
   // Chained read on both operands of a comparison.
-  assert o#inner#count == p#inner#count
+  check o#inner#count == p#inner#count
 };
 
 // Paren-free chained incr/decr: `o#inner#count++` parses as `(o#inner#count)++`
@@ -141,13 +141,13 @@ procedure chainedParenFreeIncrDecr()
   o#inner := i;
   o#inner#count := 10;
   o#inner#count++;
-  assert o#inner#count == 11;
+  check o#inner#count == 11;
   o#inner#count--;
-  assert o#inner#count == 10;
+  check o#inner#count == 10;
   // Postfix in expression position yields the OLD value (10); the cell becomes 11.
   var y: int := o#inner#count++;
-  assert o#inner#count == 11;
-  assert y == 10
+  check o#inner#count == 11;
+  check y == 10
 };
 
 #end
@@ -172,8 +172,8 @@ procedure chainedReadUnconstrainedFails()
   var o: Outer := new Outer;
   var i: Inner := new Inner;
   o#inner := i;
-  assert o#inner#count == 7
-//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check o#inner#count == 7
+//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Negative (frame soundness): two distinct outers whose inner fields MAY alias.
@@ -188,8 +188,8 @@ procedure chainedMayAliasFails()
   a#inner := i;
   b#inner := i;
   a#inner#count := 5;
-  assert b#inner#count == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b#inner#count == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Negative (write isolation): a write through one chain must not be observable on
@@ -202,8 +202,8 @@ procedure chainedWriteIsolationFails()
   var d: Inner := new Inner;
   o#inner := i;
   o#inner#count := 7;
-  assert d#count == 7
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check d#count == 7
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 procedure runAll() entry
   opaque
@@ -246,7 +246,7 @@ procedure genericChainedRead()
   var zz: Z := new Z;
   zz#az := 5;
   p#b := zz;
-  assert p#b#az == 5
+  check p#b#az == 5
 };
 
 // Write through the generic field, then read it back.
@@ -259,7 +259,7 @@ procedure genericChainedWrite()
   var zz: Z := new Z;
   p#b := zz;
   p#b#az := 7;
-  assert p#b#az == 7
+  check p#b#az == 7
 };
 
 // Three levels, the first of which is the generic field: resolution has to recurse through
@@ -275,7 +275,7 @@ procedure genericChainedThreeLevels()
   ww#aw := 9;
   zz#z2 := ww;
   p#b := zz;
-  assert p#b#z2#aw == 9
+  check p#b#z2#aw == 9
 };
 #end
 
@@ -297,8 +297,8 @@ procedure genericChainedReadFalse()
   var zz: Z := new Z;
   zz#az := 5;
   p#b := zz;
-  assert p#b#az == 6
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check p#b#az == 6
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -320,8 +320,8 @@ procedure genericChainedUnknownField()
   var p: Pair<int, Z> := new Pair<int, Z>;
   var zz: Z := new Z;
   p#b := zz;
-  assert p#b#nope == 5
-//           ^^^^ error: Resolution failed: 'nope' is not defined
+  check p#b#nope == 5
+//          ^^^^ error: Resolution failed: 'nope' is not defined
 };
 #end
 
@@ -350,6 +350,6 @@ procedure appliedFieldReceiver()
   c#v := 3;
   h#c := c;
   var r: int := h#c#get();
-  assert r == 3
+  check r == 3
 };
 #end

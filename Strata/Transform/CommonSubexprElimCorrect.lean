@@ -71,6 +71,23 @@ private theorem cmap_assert_inv {g : Expression.Expr → Expression.Expr} {c : C
     | _ => simp [Command.mapExpr] at h
   | call => simp [Command.mapExpr] at h
 
+/-- A command mapped to a check is a check. -/
+private theorem cmap_check_inv {g : Expression.Expr → Expression.Expr} {c : Command} {l : String}
+    {x : Expression.Expr} {md : MetaData Expression}
+    (h : Command.mapExpr g c = .cmd (.check l x md)) :
+    ∃ e, c = .cmd (.check l e md) ∧ g e = x := by
+  cases c with
+  | cmd c =>
+    cases c with
+    | check l' e md' =>
+      simp only [Command.mapExpr, CmdExt.cmd.injEq, Cmd.check.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact ⟨e, rfl, rfl⟩
+    | init n ty e md' => cases e <;> simp [Command.mapExpr] at h
+    | set n e md' => cases e <;> simp [Command.mapExpr] at h
+    | _ => simp [Command.mapExpr] at h
+  | call => simp [Command.mapExpr] at h
+
 /-- A command mapped to an assumption is an assumption. -/
 private theorem cmap_assume_inv {g : Expression.Expr → Expression.Expr} {c : Command} {l : String}
     {x : Expression.Expr} {md : MetaData Expression}
@@ -174,7 +191,7 @@ variable (F : Expression.Factory) (σa σb : SemanticStore Expression)
 /-- Two events correspond: the same kind, label and metadata, the factory `F`, the stores
     `σa` and `σb`, and conditions with equal images under `f` and `g`. -/
 private def EvC : Event Expression → Event Expression → Prop
-  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .assume a, .assume b | .cover a, .cover b =>
     a.factory = F ∧ b.factory = F ∧ a.label = b.label ∧ a.metadata = b.metadata ∧ a.store = σa ∧
       b.store = σb ∧ f a.expr = g b.expr
   | _, _ => False
@@ -225,19 +242,21 @@ section Sim2
 variable {F : Expression.Factory} {σa σb : SemanticStore Expression}
   {f g : Expression.Expr → Expression.Expr}
 
-/-- A command that is neither an `init` nor a `set`: an assertion, an assumption, a cover or
-    a call. -/
+/-- A command that is neither an `init` nor a `set`: an assertion, a check, an assumption, a
+    cover or a call. -/
 private theorem cmd_cases {c : Command} (hq : Quiet (.cmd c) = true) :
-    (∃ l e md, c = .cmd (.assert l e md)) ∨ (∃ l e md, c = .cmd (.assume l e md)) ∨
-      (∃ l e md, c = .cmd (.cover l e md)) ∨ (∃ p ty a md, c = .call p ty a md) := by
+    (∃ l e md, c = .cmd (.assert l e md)) ∨ (∃ l e md, c = .cmd (.check l e md)) ∨
+      (∃ l e md, c = .cmd (.assume l e md)) ∨ (∃ l e md, c = .cmd (.cover l e md)) ∨
+      (∃ p ty a md, c = .call p ty a md) := by
   cases c with
   | cmd c =>
     cases c with
     | assert l e md => exact .inl ⟨l, e, md, rfl⟩
-    | assume l e md => exact .inr (.inl ⟨l, e, md, rfl⟩)
-    | cover l e md => exact .inr (.inr (.inl ⟨l, e, md, rfl⟩))
+    | check l e md => exact .inr (.inl ⟨l, e, md, rfl⟩)
+    | assume l e md => exact .inr (.inr (.inl ⟨l, e, md, rfl⟩))
+    | cover l e md => exact .inr (.inr (.inr (.inl ⟨l, e, md, rfl⟩)))
     | _ => simp [Quiet, Statement.isNotInit, Statement.isNotReassignment] at hq
-  | call p ty a md => exact .inr (.inr (.inr ⟨p, ty, a, md, rfl⟩))
+  | call p ty a md => exact .inr (.inr (.inr (.inr ⟨p, ty, a, md, rfl⟩)))
 
 /-- **A command keeps its runs and reaches** against a related command. -/
 private theorem sim_cmd (hc : ∀ a b, f a = g b → Expression.eval F σa a = Expression.eval F σb b)
@@ -249,12 +268,18 @@ private theorem sim_cmd (hc : ∀ a b, f a = g b → Expression.eval F σa a = E
     have hm' : Statement.mapExprs g t = .cmd (Command.mapExpr f c) := by
       rw [← hm]; simp only [Statement.mapExprs, Stmt.mapExpr]
     obtain ⟨c', rfl, hc'⟩ := smap_cmd_inv hm'
-    rcases cmd_cases hq with ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨p, ty, a, md, rfl⟩
+    rcases cmd_cases hq with ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ |
+      ⟨l, e, md, rfl⟩ | ⟨p, ty, a, md, rfl⟩
     · obtain ⟨e', rfl, he'⟩ := cmap_assert_inv (l := l) (x := f e) (md := md)
         (hc'.trans (by simp only [Command.mapExpr]))
       cases he
       refine ⟨rfl, by simp, _, .cmd (c := .cmd (.assert l e' md)) .eval_assert, by simp, ⟨_, rfl, .eval_assert⟩,
         .cons ⟨rfl, rfl, rfl, rfl, rfl, rfl, he'.symm⟩ .nil⟩
+    · obtain ⟨e', rfl, he'⟩ := cmap_check_inv (l := l) (x := f e) (md := md)
+        (hc'.trans (by simp only [Command.mapExpr]))
+      cases he
+      refine ⟨rfl, by simp, _, .cmd (c := .cmd (.check l e' md)) .eval_check, by simp,
+        ⟨_, rfl, .eval_check⟩, .cons ⟨rfl, rfl, rfl, rfl, rfl, rfl, he'.symm⟩ .nil⟩
     · obtain ⟨e', rfl, he'⟩ := cmap_assume_inv (l := l) (x := f e) (md := md)
         (hc'.trans (by simp only [Command.mapExpr]))
       cases he
@@ -460,6 +485,7 @@ private theorem rel₂_assume {evs evs' : List (Event Expression)}
     · cases x with
       | assume a => exact ⟨a, by simp, hxy⟩
       | assert a => simp [EvC] at hxy
+      | check a => simp [EvC] at hxy
       | cover a => simp [EvC] at hxy
     · obtain ⟨a, ha, h⟩ := ih hb
       exact ⟨a, List.mem_cons_of_mem _ ha, h⟩
@@ -488,6 +514,14 @@ private theorem fails_of_sim (hc : ∀ a b, f a = g b → Expression.eval F σa 
   | assert a =>
     cases ev' with
     | assert b =>
+      obtain ⟨hfa', hfb, hl, hmd, hsa, hsb, hab⟩ := hrel2
+      obtain ⟨h1, h2, rfl, h4⟩ := hfa
+      refine ⟨b.expr, ⟨evs', _, hr', has', ⟨hl ▸ h1, hmd ▸ h2, rfl, ?_⟩⟩, hab⟩
+      rw [hfb, hsb, ← hc _ _ hab, ← hsa, ← hfa']; exact h4
+    | _ => simp [EvC] at hrel2
+  | check a =>
+    cases ev' with
+    | check b =>
       obtain ⟨hfa', hfb, hl, hmd, hsa, hsb, hab⟩ := hrel2
       obtain ⟨h1, h2, rfl, h4⟩ := hfa
       refine ⟨b.expr, ⟨evs', _, hr', has', ⟨hl ▸ h1, hmd ▸ h2, rfl, ?_⟩⟩, hab⟩

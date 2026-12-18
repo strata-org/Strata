@@ -89,12 +89,11 @@ theorem weakensAssumes_denoteBasedInterp {F : Lambda.Factory CoreLParams}
     refine .cons ?_ (ih (fun ev hev => hs ev (List.mem_cons_of_mem _ hev))
       (fun ev hev => ht ev (List.mem_cons_of_mem _ hev)))
     cases e <;> cases e' <;> simp only [Event.WeakensAssume, Event.condition] at he hfe hfe' ⊢
-    · exact ⟨he.1, he.2.1, fun w => (evalInterp_holds_iff_denoteBasedInterp w _ hfe).symm.trans
-        ((he.2.2 ()).trans (evalInterp_holds_iff_denoteBasedInterp w _ hfe'))⟩
-    · exact ⟨he.1, he.2.1, fun w h => (evalInterp_holds_iff_denoteBasedInterp w _ hfe').1
-        (he.2.2 () ((evalInterp_holds_iff_denoteBasedInterp w _ hfe).2 h))⟩
-    · exact ⟨he.1, he.2.1, fun w => (evalInterp_holds_iff_denoteBasedInterp w _ hfe).symm.trans
-        ((he.2.2 ()).trans (evalInterp_holds_iff_denoteBasedInterp w _ hfe'))⟩
+    all_goals first
+      | exact ⟨he.1, he.2.1, fun w => (evalInterp_holds_iff_denoteBasedInterp w _ hfe).symm.trans
+          ((he.2.2 ()).trans (evalInterp_holds_iff_denoteBasedInterp w _ hfe'))⟩
+      | exact ⟨he.1, he.2.1, fun w h => (evalInterp_holds_iff_denoteBasedInterp w _ hfe').1
+          (he.2.2 () ((evalInterp_holds_iff_denoteBasedInterp w _ hfe).2 h))⟩
   | dropAssume _ ih => exact .dropAssume (ih (fun ev hev => hs ev (List.mem_cons_of_mem _ hev)) ht)
 
 /-- The reading of conditions by `DenoteBasedInterp F` on conditions captured under a factory

@@ -943,6 +943,10 @@ private theorem own_GT {F : Lambda.Factory CoreLParams} (s : Statement) (hg : St
     simp only [stmtGT, cmdGT]
     exact hown e (by simp [stmtOwnCollect, cmdCollect, Statement.cmdExprs,
       Imperative.Cmd.readExprs])
+  | .cmd (.cmd (.check l e md)), _, hown =>
+    simp only [stmtGT, cmdGT]
+    exact hown e (by simp [stmtOwnCollect, cmdCollect, Statement.cmdExprs,
+      Imperative.Cmd.readExprs])
   | .cmd (.cmd (.assume l e md)), _, hown =>
     simp only [stmtGT, cmdGT]
     exact hown e (by simp [stmtOwnCollect, cmdCollect, Statement.cmdExprs,

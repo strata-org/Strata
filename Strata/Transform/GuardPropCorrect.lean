@@ -79,6 +79,9 @@ inductive Trace.KeepsWhileAssumed : Trace P → Trace P → Prop where
   | assert {a a' : EventArg P} {t t' : Trace P} : a'.label = a.label →
       a'.metadata = a.metadata → (Held a' ↔ Held a) → Trace.KeepsWhileAssumed t t' →
       Trace.KeepsWhileAssumed (.assert a :: t) (.assert a' :: t')
+  | check {a a' : EventArg P} {t t' : Trace P} : a'.label = a.label →
+      a'.metadata = a.metadata → (Held a' ↔ Held a) → Trace.KeepsWhileAssumed t t' →
+      Trace.KeepsWhileAssumed (.check a :: t) (.check a' :: t')
   | cover {a a' : EventArg P} {t t' : Trace P} : a'.label = a.label →
       a'.metadata = a.metadata → (Held a' ↔ Held a) → Trace.KeepsWhileAssumed t t' →
       Trace.KeepsWhileAssumed (.cover a :: t) (.cover a' :: t')
@@ -98,6 +101,8 @@ theorem Trace.KeepsWhileAssumed.append {t₁ t₁' t₂ t₂' : Trace P}
       (List.mem_cons.1 hb).elim (fun h => Event.assume.inj h ▸ ha) (ha' b)
   | assert hl hm hh _ ih =>
     exact .assert hl hm hh (ih fun ha => h₂ fun b hb => ha b (by simpa using hb))
+  | check hl hm hh _ ih =>
+    exact .check hl hm hh (ih fun ha => h₂ fun b hb => ha b (by simpa using hb))
   | cover hl hm hh _ ih =>
     exact .cover hl hm hh (ih fun ha => h₂ fun b hb => ha b (by simpa using hb))
 
@@ -110,6 +115,8 @@ private theorem validFrom_of_failed {I : ConditionInterp P} {keep : EventArg P �
   | .assume c :: t, A, hA =>
     validFrom_of_failed hn t (A ++ [.assume c]) (List.mem_append_left _ hA)
   | .assert _ :: t, A, hA =>
+    ⟨fun _ w hw => absurd (hw a hA) (hn w), validFrom_of_failed hn t A hA⟩
+  | .check _ :: t, A, hA =>
     ⟨fun _ w hw => absurd (hw a hA) (hn w), validFrom_of_failed hn t A hA⟩
   | .cover _ :: t, A, hA => validFrom_of_failed hn t A hA
 
@@ -129,6 +136,9 @@ private theorem keeps_reflectFrom {aid : AssertId P} :
     · exact validFrom_of_failed (I := evalInterp) (a := a) (fun _ h => ha h) _ (A ++ [.assume a])
         (List.mem_append_right _ (List.mem_singleton_self _))
   | _, _, .assert (a := a) (a' := a') hl hm hh ht, A, A', hA, ⟨h1, h2⟩ =>
+    ⟨fun hk w hw => hh.1 (h1 ⟨hl.trans hk.1, hm.trans hk.2⟩ w (hA w hw)),
+      keeps_reflectFrom ht A A' hA h2⟩
+  | _, _, .check (a := a) (a' := a') hl hm hh ht, A, A', hA, ⟨h1, h2⟩ =>
     ⟨fun hk w hw => hh.1 (h1 ⟨hl.trans hk.1, hm.trans hk.2⟩ w (hA w hw)),
       keeps_reflectFrom ht A A' hA h2⟩
   | _, _, .cover _ _ _ ht, A, A', hA, h => keeps_reflectFrom ht A A' hA h
@@ -473,13 +483,14 @@ omit [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [HasSubstFvar P] [WPLang P] 
   [BEq P.Ident] [LawfulBEq P.Ident] [Hashable P.Ident] [LawfulHasVal P] in
 /-- An event of a single statement corresponds to its rewrite. -/
 private theorem keeps_single {mk : EventArg P → Event P} {l : String} {md : MetaData P}
-    {e e' : P.Expr} (hmk : mk = .assume ∨ mk = .assert ∨ mk = .cover)
+    {e e' : P.Expr} (hmk : mk = .assume ∨ mk = .assert ∨ mk = .check ∨ mk = .cover)
     (h : P.eval F σ e' = P.eval F σ e) :
     Trace.KeepsWhileAssumed [mk ⟨F, σ, l, e, md⟩] [mk ⟨F, σ, l, e', md⟩] := by
   have hh : Held (⟨F, σ, l, e', md⟩ : EventArg P) ↔ Held ⟨F, σ, l, e, md⟩ := by simp only [Held, h]
-  rcases hmk with rfl | rfl | rfl
+  rcases hmk with rfl | rfl | rfl | rfl
   · exact .assume rfl rfl hh fun _ => .nil
   · exact .assert rfl rfl hh .nil
+  · exact .check rfl rfl hh .nil
   · exact .cover rfl rfl hh .nil
 
 omit [DecidableEq P.Ident] [HasFvars P] [HasSubstFvar P] [WPLang P] [GuardOps P] [BEq P.Ident]
@@ -627,12 +638,18 @@ private theorem gp_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
       fun σ' ho => by cases ho; exact ⟨hW, fun _ hK _ => hK⟩⟩
     subst hτ
     exact ⟨keeps_single (.inr (.inl rfl)) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
+  | _, σ, _, _, .cmd (c := .cmd (.check l e md)) h, st, τ, _, _, hW, hD => by
+    obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv h
+    refine ⟨_, _, .cmd .eval_check, ⟨_, τ, rfl, rfl, hD⟩, fun hτ hK => ?_,
+      fun σ' ho => by cases ho; exact ⟨hW, fun _ hK _ => hK⟩⟩
+    subst hτ
+    exact ⟨keeps_single (.inr (.inr (.inl rfl))) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
   | _, σ, _, _, .cmd (c := .cmd (.cover l e md)) h, st, τ, _, _, hW, hD => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.cover_inv h
     refine ⟨_, _, .cmd .eval_cover, ⟨_, τ, rfl, rfl, hD⟩, fun hτ hK => ?_,
       fun σ' ho => by cases ho; exact ⟨hW, fun _ hK _ => hK⟩⟩
     subst hτ
-    exact ⟨keeps_single (.inr (.inr rfl)) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
+    exact ⟨keeps_single (.inr (.inr (.inr rfl))) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
   | _, _, _, _, .cmd (c := .call _ _ _ _) h, _, _, _, _, _, _ => h.elim
   | _, _, _, _, .ite_true _ _, _, _, hp, _, _, _ | _, _, _, _, .ite_false _ _, _, _, hp, _, _, _ =>
     by simp [Block.passiveForm] at hp

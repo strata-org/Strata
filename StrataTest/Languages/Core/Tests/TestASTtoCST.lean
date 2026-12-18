@@ -355,16 +355,16 @@ private def bitvecPgm :=
 program Core;
 
 procedure P(x: bv W8, y: bv W8, z: bv W8) {
-  assert [add_comm]: bv8.add(x, y) == bv8.add(y, x);
-  assert [xor_cancel]: bv8.xor(x, x) == bv{8}(0);
-  assert [div_shift]: bv8.uDiv(x, bv{8}(2)) == bv8.uShr(x, bv{8}(1));
-  assert [mul_shift]: bv8.mul(x, bv{8}(2)) == bv8.shl(x, bv{8}(1));
-  assert [demorgan]: bv8.not(bv8.and(x, y)) == bv8.or(bv8.not(x), bv8.not(y));
-  assert [mod_and]: bv8.uMod(x, bv{8}(2)) == bv8.and(x, bv{8}(1));
-  assert [bad_shift]: bv8.uShr(x, y) == bv8.shl(x, y);
-  assert [arith_shift]: bv8.sShr(x, y) == bv8.uShr(x, y);
-  assert [signed_lt]: bv8.sLt(x, y);
-  assert [signed_le]: bv8.sLe(x, y);
+  check [add_comm]: bv8.add(x, y) == bv8.add(y, x);
+  check [xor_cancel]: bv8.xor(x, x) == bv{8}(0);
+  check [div_shift]: bv8.uDiv(x, bv{8}(2)) == bv8.uShr(x, bv{8}(1));
+  check [mul_shift]: bv8.mul(x, bv{8}(2)) == bv8.shl(x, bv{8}(1));
+  check [demorgan]: bv8.not(bv8.and(x, y)) == bv8.or(bv8.not(x), bv8.not(y));
+  check [mod_and]: bv8.uMod(x, bv{8}(2)) == bv8.and(x, bv{8}(1));
+  check [bad_shift]: bv8.uShr(x, y) == bv8.shl(x, y);
+  check [arith_shift]: bv8.sShr(x, y) == bv8.uShr(x, y);
+  check [signed_lt]: bv8.sLt(x, y);
+  check [signed_le]: bv8.sLe(x, y);
   var xy : bv W16 := bvconcat{8}{8}(x, y);
   var xy2 : bv W32 := bvconcat{16}{16}(xy, xy);
   var xy4 : bv W64 := bvconcat{32}{32}(xy2, xy2);
@@ -376,16 +376,16 @@ info: program Core;
 
 procedure P (x : |bv| W8, y : |bv| W8, z : |bv| W8)
 {
-  assert [add_comm]: bv8.add(x, y) == bv8.add(y, x);
-  assert [xor_cancel]: bv8.xor(x, x) == bv{8}(0);
-  assert [div_shift]: bv8.uDiv(x, bv{8}(2)) == bv8.uShr(x, bv{8}(1));
-  assert [mul_shift]: bv8.mul(x, bv{8}(2)) == bv8.shl(x, bv{8}(1));
-  assert [demorgan]: bv8.not(bv8.and(x, y)) == bv8.or(bv8.not(x), bv8.not(y));
-  assert [mod_and]: bv8.uMod(x, bv{8}(2)) == bv8.and(x, bv{8}(1));
-  assert [bad_shift]: bv8.uShr(x, y) == bv8.shl(x, y);
-  assert [arith_shift]: bv8.sShr(x, y) == bv8.uShr(x, y);
-  assert [signed_lt]: bv8.sLt(x, y);
-  assert [signed_le]: bv8.sLe(x, y);
+  check [add_comm]: bv8.add(x, y) == bv8.add(y, x);
+  check [xor_cancel]: bv8.xor(x, x) == bv{8}(0);
+  check [div_shift]: bv8.uDiv(x, bv{8}(2)) == bv8.uShr(x, bv{8}(1));
+  check [mul_shift]: bv8.mul(x, bv{8}(2)) == bv8.shl(x, bv{8}(1));
+  check [demorgan]: bv8.not(bv8.and(x, y)) == bv8.or(bv8.not(x), bv8.not(y));
+  check [mod_and]: bv8.uMod(x, bv{8}(2)) == bv8.and(x, bv{8}(1));
+  check [bad_shift]: bv8.uShr(x, y) == bv8.shl(x, y);
+  check [arith_shift]: bv8.sShr(x, y) == bv8.uShr(x, y);
+  check [signed_lt]: bv8.sLt(x, y);
+  check [signed_le]: bv8.sLe(x, y);
   var xy : |bv| W16 := bvconcat{8}{8}(x, y);
   var xy2 : |bv| W32 := bvconcat{16}{16}(xy, xy);
   var xy4 : |bv| W64 := bvconcat{32}{32}(xy2, xy2);
@@ -404,14 +404,14 @@ private def intDivModPgm :=
 program Core;
 
 procedure Q(a: int, b: int) {
-  assert [euclid_div]: int.div(a, b) == int.div(a, b);
-  assert [euclid_mod]: int.mod(a, b) == int.mod(a, b);
-  assert [safe_div]: int.safeDiv(a, b) == int.safeDiv(a, b);
-  assert [safe_mod]: int.safeMod(a, b) == int.safeMod(a, b);
-  assert [trunc_div]: int.divT(a, b) == int.divT(a, b);
-  assert [trunc_mod]: int.modT(a, b) == int.modT(a, b);
-  assert [safe_trunc_div]: int.safeDivT(a, b) == int.safeDivT(a, b);
-  assert [safe_trunc_mod]: int.safeModT(a, b) == int.safeModT(a, b);
+  check [euclid_div]: int.div(a, b) == int.div(a, b);
+  check [euclid_mod]: int.mod(a, b) == int.mod(a, b);
+  check [safe_div]: int.safeDiv(a, b) == int.safeDiv(a, b);
+  check [safe_mod]: int.safeMod(a, b) == int.safeMod(a, b);
+  check [trunc_div]: int.divT(a, b) == int.divT(a, b);
+  check [trunc_mod]: int.modT(a, b) == int.modT(a, b);
+  check [safe_trunc_div]: int.safeDivT(a, b) == int.safeDivT(a, b);
+  check [safe_trunc_mod]: int.safeModT(a, b) == int.safeModT(a, b);
 };
 #end
 
@@ -420,14 +420,14 @@ info: program Core;
 
 procedure Q (a : int, b : int)
 {
-  assert [euclid_div]: int.div(a, b) == int.div(a, b);
-  assert [euclid_mod]: int.mod(a, b) == int.mod(a, b);
-  assert [safe_div]: int.safeDiv(a, b) == int.safeDiv(a, b);
-  assert [safe_mod]: int.safeMod(a, b) == int.safeMod(a, b);
-  assert [trunc_div]: int.divT(a, b) == int.divT(a, b);
-  assert [trunc_mod]: int.modT(a, b) == int.modT(a, b);
-  assert [safe_trunc_div]: int.safeDivT(a, b) == int.safeDivT(a, b);
-  assert [safe_trunc_mod]: int.safeModT(a, b) == int.safeModT(a, b);
+  check [euclid_div]: int.div(a, b) == int.div(a, b);
+  check [euclid_mod]: int.mod(a, b) == int.mod(a, b);
+  check [safe_div]: int.safeDiv(a, b) == int.safeDiv(a, b);
+  check [safe_mod]: int.safeMod(a, b) == int.safeMod(a, b);
+  check [trunc_div]: int.divT(a, b) == int.divT(a, b);
+  check [trunc_mod]: int.modT(a, b) == int.modT(a, b);
+  check [safe_trunc_div]: int.safeDivT(a, b) == int.safeDivT(a, b);
+  check [safe_trunc_mod]: int.safeModT(a, b) == int.safeModT(a, b);
 };
 -/
 #guard_msgs in
@@ -443,12 +443,12 @@ private def safeBvPgm :=
 program Core;
 
 procedure R(x: bv W8, y: bv W8) {
-  assert [s_add]: bv8.safeAdd(x, y) == bv8.safeAdd(x, y);
-  assert [s_sub]: bv8.safeSub(x, y) == bv8.safeSub(x, y);
-  assert [s_mul]: bv8.safeMul(x, y) == bv8.safeMul(x, y);
-  assert [s_neg]: bv8.safeNeg(x) == bv8.safeNeg(x);
-  assert [s_sdiv]: bv8.safeSDiv(x, y) == bv8.safeSDiv(x, y);
-  assert [s_smod]: bv8.safeSMod(x, y) == bv8.safeSMod(x, y);
+  check [s_add]: bv8.safeAdd(x, y) == bv8.safeAdd(x, y);
+  check [s_sub]: bv8.safeSub(x, y) == bv8.safeSub(x, y);
+  check [s_mul]: bv8.safeMul(x, y) == bv8.safeMul(x, y);
+  check [s_neg]: bv8.safeNeg(x) == bv8.safeNeg(x);
+  check [s_sdiv]: bv8.safeSDiv(x, y) == bv8.safeSDiv(x, y);
+  check [s_smod]: bv8.safeSMod(x, y) == bv8.safeSMod(x, y);
 };
 #end
 
@@ -457,12 +457,12 @@ info: program Core;
 
 procedure R (x : |bv| W8, y : |bv| W8)
 {
-  assert [s_add]: bv8.safeAdd(x, y) == bv8.safeAdd(x, y);
-  assert [s_sub]: bv8.safeSub(x, y) == bv8.safeSub(x, y);
-  assert [s_mul]: bv8.safeMul(x, y) == bv8.safeMul(x, y);
-  assert [s_neg]: bv8.safeNeg(x) == bv8.safeNeg(x);
-  assert [s_sdiv]: bv8.safeSDiv(x, y) == bv8.safeSDiv(x, y);
-  assert [s_smod]: bv8.safeSMod(x, y) == bv8.safeSMod(x, y);
+  check [s_add]: bv8.safeAdd(x, y) == bv8.safeAdd(x, y);
+  check [s_sub]: bv8.safeSub(x, y) == bv8.safeSub(x, y);
+  check [s_mul]: bv8.safeMul(x, y) == bv8.safeMul(x, y);
+  check [s_neg]: bv8.safeNeg(x) == bv8.safeNeg(x);
+  check [s_sdiv]: bv8.safeSDiv(x, y) == bv8.safeSDiv(x, y);
+  check [s_smod]: bv8.safeSMod(x, y) == bv8.safeSMod(x, y);
 };
 -/
 #guard_msgs in
@@ -488,9 +488,9 @@ spec {
   havoc f;
   assume t == Node(42, FNil());
   assume f == FCons(t, FNil());
-  assert [valIs42]: RoseTree..val(t) == 42;
-  assert [headIsT]: Forest..head(f) == t;
-  assert [headVal]: RoseTree..val(Forest..head(f)) == 42;
+  check [valIs42]: RoseTree..val(t) == 42;
+  check [headIsT]: Forest..head(f) == t;
+  check [headVal]: RoseTree..val(Forest..head(f)) == 42;
 };
 #end
 
@@ -514,9 +514,9 @@ spec {
   havoc f;
   assume [assume_0]: t == Node(42, FNil);
   assume [assume_1]: f == FCons(t, FNil);
-  assert [valIs42]: RoseTree..val(t) == 42;
-  assert [headIsT]: Forest..head(f) == t;
-  assert [headVal]: RoseTree..val(Forest..head(f)) == 42;
+  check [valIs42]: RoseTree..val(t) == 42;
+  check [headIsT]: Forest..head(f) == t;
+  check [headVal]: RoseTree..val(Forest..head(f)) == 42;
 };
 -/
 #guard_msgs in
@@ -532,7 +532,7 @@ procedure testFuncDecl(c: int) {
   function double(x : int) : int { int.add(int.add(x, x), c) }
   var y : int := 5;
   var result : int := double(y);
-  assert result == 12;
+  check result == 12;
 };
 
 #end
@@ -545,7 +545,7 @@ procedure testFuncDecl (c : int)
   var double : int -> int := fun x : int => int.add(int.add(x, x), c);
   var y : int := 5;
   var result : int := double(y);
-  assert [assert_0]: result == 12;
+  check [assert_0]: result == 12;
 };
 -/
 #guard_msgs in
@@ -701,7 +701,7 @@ procedure TestNondetIf()
   } else {
     x := 2;
   }
-  assert [x_pos]: int.ge(x, 0);
+  check [x_pos]: int.ge(x, 0);
 };
 
 procedure TestNondetWhile()
@@ -712,7 +712,7 @@ procedure TestNondetWhile()
   {
     x := int.add(x, 1);
   }
-  assert [x_pos]: int.ge(x, 0);
+  check [x_pos]: int.ge(x, 0);
 };
 #end
 
@@ -727,7 +727,7 @@ procedure TestNondetIf ()
   } else {
     x := 2;
   }
-  assert [x_pos]: int.ge(x, 0);
+  check [x_pos]: int.ge(x, 0);
 };
 procedure TestNondetWhile ()
 {
@@ -737,7 +737,7 @@ procedure TestNondetWhile ()
   {
     x := int.add(x, 1);
   }
-  assert [x_pos]: int.ge(x, 0);
+  check [x_pos]: int.ge(x, 0);
 };
 -/
 #guard_msgs in
@@ -761,7 +761,7 @@ spec {
 };
 
 procedure UnitCallee(a : int) {
-  assert int.gt(a, 0);
+  check int.gt(a, 0);
 };
 
 procedure Caller(inout g : int, out result : int) {
@@ -785,7 +785,7 @@ spec {
 };
 procedure UnitCallee (a : int)
 {
-  assert [assert_0]: int.gt(a, 0);
+  check [assert_0]: int.gt(a, 0);
 };
 procedure Caller (inout g : int, out result : int)
 {
@@ -924,8 +924,8 @@ spec {
   ensures str.suffixof(s1, s2) || str.prefixof(s1, s2);
 }
 {
-  assert [prefix_holds]: str.prefixof(s1, s2);
-  assert [either]: str.suffixof(s1, s2) || str.prefixof(s1, s2);
+  check [prefix_holds]: str.prefixof(s1, s2);
+  check [either]: str.suffixof(s1, s2) || str.prefixof(s1, s2);
 };
 #end
 
@@ -937,8 +937,8 @@ spec {
   requires [TestPrefixSuffix_requires_0]: str.prefixof(s1, s2);
   ensures [TestPrefixSuffix_ensures_1]: str.suffixof(s1, s2) || str.prefixof(s1, s2);
   } {
-  assert [prefix_holds]: str.prefixof(s1, s2);
-  assert [either]: str.suffixof(s1, s2) || str.prefixof(s1, s2);
+  check [prefix_holds]: str.prefixof(s1, s2);
+  check [either]: str.suffixof(s1, s2) || str.prefixof(s1, s2);
 };
 -/
 #guard_msgs in

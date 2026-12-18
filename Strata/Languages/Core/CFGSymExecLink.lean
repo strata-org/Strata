@@ -54,16 +54,16 @@ abbrev Runs :=
   Std.HashMap String (Thunk (SymExec.Result × Std.HashMap String
     (Array (MetaData Expression × SymExec.PcTrie))))
 
-/-- The procedures of `input` with a CFG body, by the label of each `assert` and `cover` of
-    their bracketed CFG (`CFGLoopElim.bracketed`), once per label and name (the first
+/-- The procedures of `input` with a CFG body, by the label of each `assert`, `check` and
+    `cover` of their bracketed CFG (`CFGLoopElim.bracketed`), once per label and name (the first
     procedure of a name). These are the procedures whose run can have a check of that label. -/
 def cfgProcsByLabel (input : Program) : Std.HashMap String (Array Procedure) :=
   let add (pn : String) (p : Procedure) (m : Std.HashMap String (Array Procedure)) :
       Command → Std.HashMap String (Array Procedure)
-    | .cmd (.assert l _ _) | .cmd (.cover l _ _) =>
+    | .cmd (.assert l _ _) | .cmd (.check l _ _) | .cmd (.cover l _ _) =>
       let ps := m.getD l #[]
       if (ps.back?.map (·.header.name.name)) == some pn then m else m.insert l (ps.push p)
-    | _ => m
+    | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => m
   let step (st : Std.HashMap String (Array Procedure) × Std.HashSet String) (p : Procedure) :=
     let pn := p.header.name.name
     if st.2.contains pn then st else

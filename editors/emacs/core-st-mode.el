@@ -5,11 +5,11 @@
 
 ;; Keywords
 (defvar core-st-keywords
-  '(    "var" "assume" "assert" "cover" "if" "else" "havoc" "invariant"
-    "decreases" "while" "out" "inout" "call" "exit" "free" "ensures"
-    "requires" "spec" "opaque" "procedure" "type" "inline" "const"
-    "function" "rec" "axiom" "lemma" "distinct" "datatype" "goto" "cfg"
-    "old" "forall" "exists" "program"))
+  '(    "check" "var" "assume" "assert" "cover" "if" "else" "havoc"
+    "invariant" "decreases" "while" "out" "inout" "call" "exit" "free"
+    "ensures" "requires" "spec" "opaque" "procedure" "type" "inline"
+    "const" "function" "rec" "axiom" "lemma" "distinct" "datatype"
+    "goto" "cfg" "old" "forall" "exists" "program"))
 
 (defvar core-st-types
   '(    "bool" "int" "string" "smtString" "cpString" "u16String" "u8String"

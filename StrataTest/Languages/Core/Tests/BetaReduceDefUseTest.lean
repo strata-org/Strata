@@ -30,7 +30,7 @@ def redex (b a : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.abs 
 def body : Statements :=
   [.cmd (.cmd (.init (id' "x") (.forAll [] .int) (.det (redex (.bvar Core.valueLoc 0) (iv "z"))) #[])),
    .cmd (.cmd (.init (id' "v") (.forAll [] .int) (.det (redex (.intConst Core.valueLoc 1) (iv "w"))) #[])),
-   .cmd (.cmd (.assert "a" (.eq Core.valueLoc (iv "x") (iv "v")) #[]))]
+   .cmd (.cmd (.check "a" (.eq Core.valueLoc (iv "x") (iv "v")) #[]))]
 
 /-- A program with one procedure of body `body`. -/
 def pgm : Program :=

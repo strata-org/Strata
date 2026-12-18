@@ -52,27 +52,27 @@ private def carriers : StrataDDM.Program :=
 program Core;
 procedure U8(x : u8String)
 {
-  assert [u8Valid]: int.lt(u8str.to_code(u8str.at(x, 0)), 256) &&
+  check [u8Valid]: int.lt(u8str.to_code(u8str.at(x, 0)), 256) &&
     u8str.len(u8str.concat(x, u8"ab")) == int.add(u8str.len(x), 2);
-  assert [u8Invalid]: u8str.len(x) == 1;
+  check [u8Invalid]: u8str.len(x) == 1;
 };
 procedure U16(x : u16String)
 {
-  assert [u16Valid]: int.lt(u16str.to_code(u16str.at(x, 0)), 65536) &&
+  check [u16Valid]: int.lt(u16str.to_code(u16str.at(x, 0)), 65536) &&
     u16str.prefixof(x, u16str.concat(x, u16"\u{d800}"));
-  assert [u16Invalid]: u16str.contains(x, u16"a");
+  check [u16Invalid]: u16str.contains(x, u16"a");
 };
 procedure Cp(x : cpString)
 {
-  assert [cpValid]: int.lt(cpstr.to_code(cpstr.at(x, 0)), 1114112) &&
+  check [cpValid]: int.lt(cpstr.to_code(cpstr.at(x, 0)), 1114112) &&
     cpstr.len(cpstr.concat(x, cp"é😀")) == int.add(cpstr.len(x), 2);
-  assert [cpInvalid]: int.lt(cpstr.to_code(cpstr.at(x, 0)), 65536);
+  check [cpInvalid]: int.lt(cpstr.to_code(cpstr.at(x, 0)), 65536);
 };
 procedure U32(x : u32String)
 {
-  assert [u32Valid]: int.le(int.neg(1), u32str.to_code(x)) &&
+  check [u32Valid]: int.le(int.neg(1), u32str.to_code(x)) &&
     int.lt(u32str.to_code(x), 4294967296);
-  assert [u32Invalid]: u32str.to_code(x) == int.neg(1);
+  check [u32Invalid]: u32str.to_code(x) == int.neg(1);
 };
 #end
 
@@ -105,10 +105,10 @@ private def existsPgm : StrataDDM.Program :=
 program Core;
 procedure E()
 {
-  assert [exU8None]: exists s : u8String :: u8str.to_code(s) == 300;
-  assert [exCpNone]: exists s : cpString :: cpstr.to_code(s) == 1114112;
-  assert [exU8Some]: exists s : u8String :: u8str.to_code(s) == 200;
-  assert [exCpSome]: exists s : cpString :: cpstr.to_code(s) == 1114111;
+  check [exU8None]: exists s : u8String :: u8str.to_code(s) == 300;
+  check [exCpNone]: exists s : cpString :: cpstr.to_code(s) == 1114112;
+  check [exU8Some]: exists s : u8String :: u8str.to_code(s) == 200;
+  check [exCpSome]: exists s : cpString :: cpstr.to_code(s) == 1114111;
 };
 #end
 
@@ -126,10 +126,10 @@ info: program Core;
 
 procedure E ()
 {
-  assert [exU8None]: exists s : smtString :: str.in.re(s, re.*(re.range("\0", "ÿ"))) && str.to_code(s) == 300;
-  assert [exCpNone]: exists s : smtString :: str.in.re(s, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s), 2) == 0 && (if str.len(s) == 2 then int.sub(int.add(int.mul(str.to_code(str.at(s, 0)), 1024), str.to_code(str.at(s, 1))), 65536) else int.neg(1)) == 1114112;
-  assert [exU8Some]: exists s : smtString :: str.in.re(s, re.*(re.range("\0", "ÿ"))) && str.to_code(s) == 200;
-  assert [exCpSome]: exists s : smtString :: str.in.re(s, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s), 2) == 0 && (if str.len(s) == 2 then int.sub(int.add(int.mul(str.to_code(str.at(s, 0)), 1024), str.to_code(str.at(s, 1))), 65536) else int.neg(1)) == 1114111;
+  check [exU8None]: exists s : smtString :: str.in.re(s, re.*(re.range("\0", "ÿ"))) && str.to_code(s) == 300;
+  check [exCpNone]: exists s : smtString :: str.in.re(s, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s), 2) == 0 && (if str.len(s) == 2 then int.sub(int.add(int.mul(str.to_code(str.at(s, 0)), 1024), str.to_code(str.at(s, 1))), 65536) else int.neg(1)) == 1114112;
+  check [exU8Some]: exists s : smtString :: str.in.re(s, re.*(re.range("\0", "ÿ"))) && str.to_code(s) == 200;
+  check [exCpSome]: exists s : smtString :: str.in.re(s, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s), 2) == 0 && (if str.len(s) == 2 then int.sub(int.add(int.mul(str.to_code(str.at(s, 0)), 1024), str.to_code(str.at(s, 1))), 65536) else int.neg(1)) == 1114111;
 };
 -/
 #guard_msgs in
@@ -152,20 +152,20 @@ spec {
   requires [lit]: s == cp"é😀\u{e007f}";
 }
 {
-  assert [len]: cpstr.len(s) == 3;
-  assert [contains]: cpstr.contains(s, cp"😀\u{e007f}");
-  assert [notContains]: !cpstr.contains(s, cp"\u{e007f}é");
-  assert [indexof]: cpstr.indexof(s, cp"\u{e007f}", 0) == 2;
-  assert [indexofFrom]: cpstr.indexof(s, cp"😀", 2) == int.neg(1);
-  assert [indexofNeg]: cpstr.indexof(s, cp"", int.neg(1)) == int.neg(1);
-  assert [substr]: cpstr.substr(s, 1, 1) == cp"😀";
-  assert [substrNeg]: cpstr.substr(s, int.neg(1), 2) == cp"";
-  assert [at]: cpstr.at(s, 2) == cp"\u{e007f}";
-  assert [atOut]: cpstr.at(s, 3) == cp"";
-  assert [lt]: cpstr.lt(cp"é", s) && cpstr.lt(s, cp"ê");
-  assert [toCode]: cpstr.to_code(cpstr.at(s, 1)) == 128512;
-  assert [fromCode]: cpstr.from_code(917631) == cpstr.at(s, 2);
-  assert [wrong]: cpstr.len(s) == 6;
+  check [len]: cpstr.len(s) == 3;
+  check [contains]: cpstr.contains(s, cp"😀\u{e007f}");
+  check [notContains]: !cpstr.contains(s, cp"\u{e007f}é");
+  check [indexof]: cpstr.indexof(s, cp"\u{e007f}", 0) == 2;
+  check [indexofFrom]: cpstr.indexof(s, cp"😀", 2) == int.neg(1);
+  check [indexofNeg]: cpstr.indexof(s, cp"", int.neg(1)) == int.neg(1);
+  check [substr]: cpstr.substr(s, 1, 1) == cp"😀";
+  check [substrNeg]: cpstr.substr(s, int.neg(1), 2) == cp"";
+  check [at]: cpstr.at(s, 2) == cp"\u{e007f}";
+  check [atOut]: cpstr.at(s, 3) == cp"";
+  check [lt]: cpstr.lt(cp"é", s) && cpstr.lt(s, cp"ê");
+  check [toCode]: cpstr.to_code(cpstr.at(s, 1)) == 128512;
+  check [fromCode]: cpstr.from_code(917631) == cpstr.at(s, 2);
+  check [wrong]: cpstr.len(s) == 6;
 };
 #end
 
@@ -199,9 +199,9 @@ function f(s : cpString) : int;
 axiom [fNonNeg]: forall s : cpString :: int.le(0, f(s));
 procedure A(x : cpString)
 {
-  assert [cpForall]: forall s : cpString :: int.lt(cpstr.to_code(s), 1114112);
-  assert [fromAxiom]: int.le(0, f(x));
-  assert [cpForallWrong]: forall s : cpString :: int.lt(cpstr.len(s), 2);
+  check [cpForall]: forall s : cpString :: int.lt(cpstr.to_code(s), 1114112);
+  check [fromAxiom]: int.le(0, f(x));
+  check [cpForallWrong]: forall s : cpString :: int.lt(cpstr.len(s), 2);
 };
 #end
 
@@ -224,11 +224,11 @@ procedure Places(p : u16String)
   var y : u16String;
   y := u16"\u{ffff}";
   havoc y;
-  assert [inQuantifier]: forall s : u8String :: int.lt(u8str.to_code(s), 256);
-  assert [inParameter]: int.lt(u16str.to_code(p), 65536);
-  assert [afterInit]: int.lt(u8str.to_code(x), 256);
-  assert [afterHavoc]: int.lt(u16str.to_code(y), 65536);
-  assert [afterHavocWrong]: int.lt(u16str.to_code(y), 256);
+  check [inQuantifier]: forall s : u8String :: int.lt(u8str.to_code(s), 256);
+  check [inParameter]: int.lt(u16str.to_code(p), 65536);
+  check [afterInit]: int.lt(u8str.to_code(x), 256);
+  check [afterHavoc]: int.lt(u16str.to_code(y), 65536);
+  check [afterHavocWrong]: int.lt(u16str.to_code(y), 256);
 };
 #end
 
@@ -254,7 +254,7 @@ program Core;
 datatype Named () { MkNamed(name: cpString) };
 procedure D(n : Named)
 {
-  assert [named]: cpstr.len(Named..name(n)) == cpstr.len(Named..name(n));
+  check [named]: cpstr.len(Named..name(n)) == cpstr.len(Named..name(n));
 };
 #end
 
@@ -277,8 +277,8 @@ program Core;
 type Box (a : Type);
 procedure B(x : Box cpString, y : Box cpString)
 {
-  assert [refl]: x == x;
-  assert [boxOpen]: x == y;
+  check [refl]: x == x;
+  check [boxOpen]: x == y;
 };
 #end
 
@@ -296,8 +296,8 @@ program Core;
 datatype Opt (a : Type) { Nothing(), Just(v : a) };
 procedure O(x : Opt cpString)
 {
-  assert [either]: Opt..isJust(x) || Opt..isNothing(x);
-  assert [justOpen]: Opt..isJust(x);
+  check [either]: Opt..isJust(x) || Opt..isNothing(x);
+  check [justOpen]: Opt..isJust(x);
 };
 #end
 
@@ -392,10 +392,10 @@ private def abstractedPgm : StrataDDM.Program :=
 program Core;
 procedure F(s : cpString)
 {
-  assert [utf8]: int.le(0, u8str.len(cpstr.encode_utf8(s)));
-  assert [decided]: int.le(0, cpstr.len(s));
+  check [utf8]: int.le(0, u8str.len(cpstr.encode_utf8(s)));
+  check [decided]: int.le(0, cpstr.len(s));
   assume [h]: cpstr.to_int(s) == 0;
-  assert [afterAssume]: int.le(0, cpstr.len(s));
+  check [afterAssume]: int.le(0, cpstr.len(s));
 };
 #end
 
@@ -424,8 +424,8 @@ private def outsideRefused : StrataDDM.Program :=
 program Core;
 procedure O(s : cpString)
 {
-  assert [outside]: str.len("a󠀁b") == 3;
-  assert [decided]: int.le(0, cpstr.len(s));
+  check [outside]: str.len("a󠀁b") == 3;
+  check [decided]: int.le(0, cpstr.len(s));
 };
 #end
 
@@ -434,8 +434,8 @@ private def outsideCpPgm : StrataDDM.Program :=
 program Core;
 procedure O(s : cpString)
 {
-  assert [outside]: cpstr.len(cp"a\u{e0001}b") == 3;
-  assert [decided]: int.le(0, cpstr.len(s));
+  check [outside]: cpstr.len(cp"a\u{e0001}b") == 3;
+  check [decided]: int.le(0, cpstr.len(s));
 };
 #end
 
@@ -456,7 +456,7 @@ program Core;
 function g(s : cpString) : cpString;
 procedure U(x : cpString)
 {
-  assert [viaUf]: cpstr.len(g(x)) == 0;
+  check [viaUf]: cpstr.len(g(x)) == 0;
 };
 #end
 
@@ -475,7 +475,7 @@ procedure P(x : int, out r : int)
 spec { ensures [post]: int.lt(cpstr.to_code(g()), 1114112); }
 {
   r := x;
-  assert [inBody]: int.lt(cpstr.to_code(g()), 1114112);
+  check [inBody]: int.lt(cpstr.to_code(g()), 1114112);
 };
 #end
 

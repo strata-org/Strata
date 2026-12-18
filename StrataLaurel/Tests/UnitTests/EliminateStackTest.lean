@@ -73,7 +73,7 @@ procedure ordered()
   stk := 1;
   stk := 2;
   var d: int := stk - stk;
-  assert d == -1
+  check d == -1
 };
 "
 
@@ -82,7 +82,7 @@ info: procedure ordered()
   opaque
 {
   var d: int := 1 - 2;
-  assert d == -1
+  check d == -1
 };
 -/
 #guard_msgs in
@@ -104,8 +104,8 @@ procedure merged(b: bool)
   stk := f(1);
   if (b) then { stki := f(2) } else { stki := 5 };
   var r: int := stk + stk;
-  assert r == 5 || r == 7;
-  assert r == 7
+  check r == 5 || r == 7;
+  check r == 7
 };
 "
 
@@ -122,8 +122,8 @@ procedure merged(b: bool)
     then f(2)
     else 5;
   var r: int := $stack_0 + $stack_3;
-  assert r == 5 || r == 7;
-  assert r == 7
+  check r == 5 || r == 7;
+  check r == 7
 };
 -/
 #guard_msgs in
@@ -143,7 +143,7 @@ procedure guarded(x: int)
   requires { stk := f(x); stk > 1 }
   opaque
 {
-  assert x > 0
+  check x > 0
 };
 "
 
@@ -293,7 +293,7 @@ procedure main()
   stk := 1;
   stk := 2;
   var d: int := stk - stk;
-  assert d == -1
+  check d == -1
 };
 "
 
@@ -310,8 +310,8 @@ procedure main()
   stk := 1;
   if (b) then { stk := 2 } else { stk := 5 };
   var r: int := stk + stk;
-  assert r == 3;
-  assert r == 6
+  check r == 3;
+  check r == 6
 };
 "
 
@@ -334,8 +334,8 @@ procedure main()
   stk := 1;
   var x: int := g();
   var y: int := stk;
-  assert x == 10;
-  assert y == 1
+  check x == 10;
+  check y == 1
 };
 "
 
@@ -356,7 +356,7 @@ procedure untypedMerge(b: bool)
   stk := 1;
   if (b) then { stk := 2 } else { stk := 5 };
   var r: int := stk + stk;
-  assert r == 3 || r == 6
+  check r == 3 || r == 6
 };
 "
 
@@ -390,7 +390,7 @@ procedure caughtPushed()
   } catch e {
     r := 1
   };
-  assert r == 1
+  check r == 1
 };
 "
 
@@ -411,8 +411,8 @@ procedure dupped()
   assign stk, stk := permute_0_0(stk);
   var a: int := stk;
   var b: int := stk;
-  assert a == b;
-  assert a == 2
+  check a == b;
+  check a == 2
 };
 "
 
@@ -427,8 +427,8 @@ procedure dupped()
   var $stack_0 := f(1);
   var a: int := $stack_0;
   var b: int := $stack_0;
-  assert a == b;
-  assert a == 2
+  check a == b;
+  check a == 2
 };
 -/
 #guard_msgs in
@@ -450,7 +450,7 @@ procedure main()
   stk := 5;
   assign stk, stk := permute_0_0(stk);
   var r: int := stk + stk;
-  assert r == 10
+  check r == 10
 };
 "
 
@@ -514,7 +514,7 @@ procedure readsBox(b: Box)
   stk := b;
   stk := stk#get();
   var r: int := stk;
-  assert r == b#v
+  check r == b#v
 };
 "
 
@@ -546,7 +546,7 @@ procedure g() returns (r: small)
 procedure f(c: bool, a: small, b: small)
   opaque
 {
-  if c then { stks := g() } else { assert a == a; stks := b };
+  if c then { stks := g() } else { check a == a; stks := b };
   var r: small := stks
 };
 "
@@ -564,7 +564,7 @@ procedure f(c: bool, a: small, b: small)
       $stack_2 := g()
     }
     else {
-      assert a == a;
+      check a == a;
       $stack_2 := b
     };
   var r: small := $stack_2
@@ -632,7 +632,7 @@ procedure abruptElseLess(c: bool)
   stk := 1;
   if c then { stk := true; return };
   var r: int := stk;
-  assert r == 1
+  check r == 1
 };
 "
 
@@ -646,7 +646,7 @@ procedure permuted()
   var a: int := stk;
   var b: int := stk;
   var c: int := stk;
-  assert a == 2 && b == 1 && c == 2
+  check a == 2 && b == 1 && c == 2
 };
 "
 
@@ -658,7 +658,7 @@ info: procedure permuted()
   var a: int := $stack_1;
   var b: int := 1;
   var c: int := $stack_1;
-  assert a == 2 && b == 1 && c == 2
+  check a == 2 && b == 1 && c == 2
 };
 -/
 #guard_msgs in
@@ -681,7 +681,7 @@ procedure main()
   stk := 2;
   assign stk, stk := permute_1_0(stk, stk);
   var a: int := stk - stk;
-  assert a == 1
+  check a == 1
 };
 "
 
@@ -739,7 +739,7 @@ procedure main()
   stk := b;
   stk := 3;
   stk#v := stk;
-  assert b#v == 3
+  check b#v == 3
 };
 "
 
@@ -762,7 +762,7 @@ procedure storeIntoOldReceiver(h: Node, a: Node, b: Node)
   stk := h#next;
   stki := redirect(h, b);
   stk#v := stki;
-  assert a#v == 7
+  check a#v == 7
 };
 "
 
@@ -783,11 +783,11 @@ procedure main()
   stk := 5;
   stk := cmp3(stk, stk);
   var c: int := stk;
-  assert c == -1;
+  check c == -1;
   stk := 5;
   stk := 5;
   stk := cmp3(stk, stk);
-  assert stk == 0
+  check stk == 0
 };
 "
 
@@ -821,13 +821,13 @@ procedure pushed(y: int)
 {
   stk := y;
   var b: bool := preconditionOf(f(stk));
-  assert b ==> y > 0
+  check b ==> y > 0
 };
 procedure main()
   opaque
 {
-  assert preconditionOf(f(5));
-  assert !preconditionOf(f(0))
+  check preconditionOf(f(5));
+  check !preconditionOf(f(0))
 };
 "
 
@@ -854,7 +854,7 @@ procedure f(x: int) returns (r: int)
 procedure wrong(y: int)
   opaque
 {
-  assert preconditionOf(f(y))
+  check preconditionOf(f(y))
 };
 "
 
@@ -870,7 +870,7 @@ procedure f(x: int) returns (r: int)
 procedure wrongArity(y: int)
   opaque
 {
-  assert preconditionOf(f(y, y))
+  check preconditionOf(f(y, y))
 };
 "
 
@@ -884,7 +884,7 @@ procedure f(x: int) returns (r: int)
 procedure main()
   opaque
 {
-  assert preconditionOf(f(1)) && preconditionOf(f(2))
+  check preconditionOf(f(1)) && preconditionOf(f(2))
 };
 "
 
@@ -909,8 +909,8 @@ procedure f(x: int) returns (r: int)
 procedure main()
   opaque
 {
-  assert preconditionOf(f(1));
-  assert preconditionOf(f(2))
+  check preconditionOf(f(1));
+  check preconditionOf(f(2))
 };
 "
 
@@ -936,8 +936,8 @@ procedure main()
   opaque
 {
   var t: int := 3;
-  assert preconditionOf(f(2));
-  assert t == 3
+  check preconditionOf(f(2));
+  check t == 3
 };
 "
 
@@ -963,7 +963,7 @@ procedure f(x: int) returns (r: int)
 procedure main()
   opaque
 {
-  assert preconditionOf(f(1))
+  check preconditionOf(f(1))
 };
 "
 
@@ -994,7 +994,7 @@ procedure f(x: int) returns (r: int)
 procedure main()
   opaque
 {
-  assert preconditionOf(f(1))
+  check preconditionOf(f(1))
 };
 "
 
@@ -1025,7 +1025,7 @@ procedure f(x: int) returns (r: int)
 procedure main()
   opaque
 {
-  assert preconditionOf(f(0))
+  check preconditionOf(f(0))
 };
 "
 
@@ -1043,7 +1043,7 @@ procedure f(x: int) returns (r: int)
 procedure main()
   opaque
 {
-  assert preconditionOf(f(1))
+  check preconditionOf(f(1))
 };
 "
 
@@ -1075,9 +1075,9 @@ procedure main()
   opaque
 {
   var a: int := pick(3, 5);
-  assert a == 5;
+  check a == 5;
   var b: int := pick(5, 3);
-  assert b == 5
+  check b == 5
 };
 "
 
@@ -1108,9 +1108,9 @@ procedure main()
   opaque
 {
   var a: int := pick(3, 5);
-  assert a == 5;
+  check a == 5;
   var b: int := pick(5, 3);
-  assert b == 5
+  check b == 5
 };
 -/
 #guard_msgs in
@@ -1120,7 +1120,7 @@ private def quantifiedStack := r"
 procedure q(n: int)
   opaque
 {
-  assert forall(i: int) => {
+  check forall(i: int) => {
     {
       {
         stki := i;
@@ -1186,7 +1186,7 @@ procedure main()
   stki := g;
   stki := setG(5);
   var y: int := stk + stk;
-  assert y == 6
+  check y == 6
 };
 "
 
@@ -1206,7 +1206,7 @@ procedure main()
   var $stack_0: int := g;
   var $stack_1: int := setG(5);
   var y: int := $stack_0 + $stack_1;
-  assert y == 6
+  check y == 6
 };
 -/
 #guard_msgs in
@@ -1244,7 +1244,7 @@ procedure main()
   var h: Node := new Node;
   h#next := a;
   h#next#v := redirect(h, b);
-  assert a#v == 7
+  check a#v == 7
 };
 "
 
@@ -1266,7 +1266,7 @@ procedure main()
   stk := 3;
   stk := permute_0(stk);
   var y: int := stk;
-  assert y == 3
+  check y == 3
 };
 "
 
@@ -1275,7 +1275,7 @@ info: procedure main()
   opaque
 {
   var y: int := 3;
-  assert y == 3
+  check y == 3
 };
 -/
 #guard_msgs in
@@ -1300,7 +1300,7 @@ procedure main()
   stk := 2;
   stk := permute_1(stk, stk);
   var y: int := stk;
-  assert y == 2
+  check y == 2
 };
 "
 
@@ -1310,7 +1310,7 @@ info: procedure main()
 {
   var $stack_0 := 1;
   var y: int := 2;
-  assert y == 2
+  check y == 2
 };
 -/
 #guard_msgs in
@@ -1349,7 +1349,7 @@ procedure main()
   h#next := a;
   stk := h;
   stk#next#v := redirect(h, b);
-  assert a#v == 7
+  check a#v == 7
 };
 "
 
@@ -1379,7 +1379,7 @@ procedure main()
   if (x > 0) then { x := 1 } else { x := -1 };
   stki := x;
   var y: int := stk;
-  assert y == 1
+  check y == 1
 };
 "
 
@@ -1404,7 +1404,7 @@ procedure main()
       x := -1
     };
   var y: int := x;
-  assert y == 1
+  check y == 1
 };
 -/
 #guard_msgs in
@@ -1434,7 +1434,7 @@ procedure m(t: Node, o: Node)
   stk := n;
   stk := stk#v;
   var r: int := old(stk);
-  assert r == old(o#v)
+  check r == old(o#v)
 };
 "
 
@@ -1446,7 +1446,7 @@ info: procedure m(t: Node, o: Node)
   t#next := o;
   var n: Node := t#next;
   var r: int := old(old(n)#v);
-  assert r == old(o#v)
+  check r == old(o#v)
 };
 -/
 #guard_msgs in
@@ -1464,7 +1464,7 @@ procedure m(p: int) returns (r: int)
   stk := p;
   stk := old(stk);
   var y: int := stk;
-  assert y == p
+  check y == p
 };
 "
 
@@ -1475,7 +1475,7 @@ info: procedure m(p: int)
 {
   p := p + 1;
   var y: int := old(p);
-  assert y == p
+  check y == p
 };
 -/
 #guard_msgs in
@@ -1493,7 +1493,7 @@ procedure m(p: int) returns (r: int)
   stk := p;
   stk := old(stk);
   var y: int := stk;
-  assert y + 1 == p
+  check y + 1 == p
 };
 "
 
@@ -1504,7 +1504,7 @@ info: procedure m(p: int)
 {
   p := p + 1;
   var y: int := old(p);
-  assert y + 1 == p
+  check y + 1 == p
 };
 -/
 #guard_msgs in
@@ -1540,7 +1540,7 @@ procedure main()
   opaque
 {
   var a: int := f(2);
-  assert a == 2
+  check a == 2
 };
 "
 
@@ -1557,7 +1557,7 @@ procedure main()
   opaque
 {
   var a: int := f(2);
-  assert a == 2
+  check a == 2
 };
 -/
 #guard_msgs in
@@ -1600,7 +1600,7 @@ procedure main()
   opaque
 {
   var a: int := f(5);
-  assert a == 5
+  check a == 5
 };
 "
 
@@ -1617,7 +1617,7 @@ procedure main()
   opaque
 {
   var a: int := f(5);
-  assert a == 5
+  check a == 5
 };
 -/
 #guard_msgs in
@@ -1663,7 +1663,7 @@ procedure main()
   opaque
 {
   var a: int := f(2, 5);
-  assert a == 2
+  check a == 2
 };
 "
 
@@ -1680,7 +1680,7 @@ procedure main()
   opaque
 {
   var a: int := f(2, 5);
-  assert a == 2
+  check a == 2
 };
 -/
 #guard_msgs in
@@ -1720,7 +1720,7 @@ procedure main()
   opaque
 {
   var a: bool := f(9);
-  assert a
+  check a
 };
 "
 
@@ -1754,7 +1754,7 @@ procedure main()
   opaque
 {
   var a: bool := f(9);
-  assert a
+  check a
 };
 -/
 #guard_msgs in
@@ -1800,7 +1800,7 @@ procedure main()
   opaque
 {
   var a: bool := f(9);
-  assert a
+  check a
 };
 "
 
@@ -1841,7 +1841,7 @@ procedure main()
   opaque
 {
   var a: bool := f(9);
-  assert a
+  check a
 };
 -/
 #guard_msgs in
@@ -1950,7 +1950,7 @@ procedure main()
   opaque
 \{
   var a: bool := f(3);
-  assert a
+  check a
 };
 "
 
@@ -1968,7 +1968,7 @@ procedure main()
   opaque
 {
   var a: bool := f(3);
-  assert a
+  check a
 };
 -/
 #guard_msgs in
@@ -2008,7 +2008,7 @@ procedure main()
   opaque
 {
   var a: int := f(2);
-  assert a == 2
+  check a == 2
 };
 "
 
@@ -2025,7 +2025,7 @@ procedure main()
   opaque
 {
   var a: int := f(2);
-  assert a == 2
+  check a == 2
 };
 -/
 #guard_msgs in
@@ -2070,7 +2070,7 @@ procedure main()
   opaque
 {
   var a: bool := f(12);
-  assert a
+  check a
 };
 "
 
@@ -2086,7 +2086,7 @@ procedure main()
   opaque
 {
   var a: bool := f(12);
-  assert a
+  check a
 };
 -/
 #guard_msgs in
@@ -2237,9 +2237,9 @@ procedure main()
   opaque
 {
   var a: int := pick(true);
-  assert a == 1;
+  check a == 1;
   var c: int := pick(false);
-  assert c == 2
+  check c == 2
 };
 "
 
@@ -2273,9 +2273,9 @@ procedure main()
   opaque
 {
   var a: int := pick(true);
-  assert a == 1;
+  check a == 1;
   var c: int := pick(false);
-  assert c == 2
+  check c == 2
 };
 -/
 #guard_msgs in
@@ -2308,9 +2308,9 @@ procedure main()
   opaque
 {
   var a: int := pick(true);
-  assert a == 1;
+  check a == 1;
   var c: int := pick(false);
-  assert c == 2
+  check c == 2
 };
 "
 
@@ -2469,9 +2469,9 @@ procedure main()
   opaque
 {
   var a: int := pick(true);
-  assert a == 1;
+  check a == 1;
   var c: int := pick(false);
-  assert c == 2
+  check c == 2
 };
 "
 
@@ -2503,9 +2503,9 @@ procedure main()
   opaque
 {
   var a: int := pick(true);
-  assert a == 1;
+  check a == 1;
   var c: int := pick(false);
-  assert c == 2
+  check c == 2
 };
 "
 
@@ -3019,9 +3019,9 @@ procedure main()
   opaque
 {
   var a: int := clamp(-3);
-  assert a == -4;
+  check a == -4;
   var c: int := clamp(4);
-  assert c == 4
+  check c == 4
 };
 "
 
@@ -3056,9 +3056,9 @@ procedure main()
   opaque
 {
   var a: int := clamp(-3);
-  assert a == -4;
+  check a == -4;
   var c: int := clamp(4);
-  assert c == 4
+  check c == 4
 };
 -/
 #guard_msgs in

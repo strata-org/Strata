@@ -44,7 +44,7 @@ procedure bad<T>(b: Box<T>) returns (r: int)
   ensures r == 0
 //        ^^^^^^ error: postcondition does not hold
 { r := 1 };
-procedure main() opaque { assert 1 == 1 };
+procedure main() opaque { check 1 == 1 };
 #end
 
 -- CONTROL: a TRUE contract on an uncalled procedure must still verify. Without this, a witness
@@ -54,7 +54,7 @@ procedure main() opaque { assert 1 == 1 };
 program Laurel;
 composite Box<T> { var val: T }
 procedure good<T>(b: Box<T>) returns (r: int) opaque ensures r == 0 { r := 0 };
-procedure main() opaque { assert 1 == 1 };
+procedure main() opaque { check 1 == 1 };
 #end
 
 -- The body reads a FRESH box rather than the parameter, so `ensures r == b#val` is false. Pins
@@ -68,7 +68,7 @@ procedure rd<T>(b: Box<T>) returns (r: T)
   ensures r == b#val
 //        ^^^^^^^^^^ error: postcondition does not hold
 { var t: Box<T> := new Box<T>; r := t#val };
-procedure main() opaque { assert 1 == 1 };
+procedure main() opaque { check 1 == 1 };
 #end
 
 /-! ## The witness sort is NOT a singleton
@@ -88,7 +88,7 @@ procedure f<T>(a: Box<T>, b: Box<T>) returns (r: int)
   ensures a#val == b#val
 //        ^^^^^^^^^^^^^^ error: postcondition does not hold
 { r := 0 };
-procedure main() opaque { assert 1 == 1 };
+procedure main() opaque { check 1 == 1 };
 #end
 
 /-! ## A witness is emitted exactly for the uncalled procedures
@@ -117,7 +117,7 @@ procedure callsOnlyUsed()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := used(bx);
-  assert got == 7
+  check got == 7
 };
 #end
 
@@ -146,5 +146,5 @@ procedure b3<T>(b: Box<T>) returns (r: int)
   ensures r == 3
 //        ^^^^^^ error: postcondition does not hold
 { r := 0 };
-procedure main() opaque { assert 1 == 1 };
+procedure main() opaque { check 1 == 1 };
 #end

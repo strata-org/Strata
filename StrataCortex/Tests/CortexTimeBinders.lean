@@ -64,6 +64,7 @@ meta partial def demark : Cortex.Expr → Cortex.Expr
 `$snapshot:l` replaced by the command `snapshot l`. -/
 meta def demarkCmd : IRCmd → IRCmd
   | .cmd (.assert lbl e md) => .cmd (.assert lbl (demark e) md)
+  | .cmd (.check lbl e md) => .cmd (.check lbl (demark e) md)
   | .cmd (.assume lbl e md) =>
     if lbl.startsWith "$snapshot:" then .snapshot (lbl.drop 10).toString md
     else .cmd (.assume lbl (demark e) md)

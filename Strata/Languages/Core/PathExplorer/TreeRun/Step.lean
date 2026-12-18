@@ -254,7 +254,7 @@ private theorem emit_ok (name : String) (ev : @IEvent Expression (symLang c)) :
   | assume arg =>
     exact ⟨(inert_evalCond arg).gr.bind fun v => (assumeCond_ok (R := R) _ v _).1,
       det_bind (inert_evalCond arg).det fun v => (assumeCond_ok (R := R) _ v _).2⟩
-  | assert arg =>
+  | assert arg | check arg =>
     exact ⟨(inert_evalCond arg).gr.bind fun v => (record_ok (R := R) _ arg v).1,
       det_bind (inert_evalCond arg).det fun v => (record_ok (R := R) _ arg v).2⟩
   | cover arg =>
@@ -340,7 +340,7 @@ private theorem stepBase_ok (fuel : Nat) (env : @IEnv Expression (symLang c))
               split <;> first
                 | exact (inert_pure _).gr | exact (inert_pure _).det
                 | exact (inert_throw _).gr | exact (inert_throw _).det
-    | assert l e md | assume l e md | cover l e md =>
+    | assert l e md | check l e md | assume l e md | cover l e md =>
       dsimp only
       refine ⟨ForkM.Triple.bind (forM_ok _ _ fun ev _ => emit_ok _ ev).1 fun _ => (inert_pure _).gr,
         det_bind (forM_ok (R := R) _ _ fun ev _ => emit_ok (R := R) _ ev).2

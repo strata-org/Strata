@@ -58,6 +58,6 @@ type R = F<R>
 type S<T> = Set<S>
 //   ^ error: type 'S' is defined in terms of itself
 // A use of `M` gets the type error it causes besides the cycle error above.
-procedure p() opaque { var x: M := 1; assert true };
+procedure p() opaque { var x: M := 1; check true };
 //                                 ^ error: expected 'M', got 'int'
 #end

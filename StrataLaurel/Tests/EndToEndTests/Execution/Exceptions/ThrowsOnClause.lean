@@ -93,12 +93,12 @@ procedure runAll() entry
   try {
     var r1: int := div(6, 3)
   } catch e {
-    assert true
+    check true
   };
   try {
     var r2: int := div(1, 0)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -221,12 +221,12 @@ procedure runAll() entry
   try {
     var r1: int := oneCase(c, l, false)
   } catch e {
-    assert true
+    check true
   };
   try {
     var r2: int := oneCase(c, l, true)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -311,17 +311,17 @@ procedure runAll() entry
   try {
     var r1: int := bothCases(c, l, false, false)
   } catch e {
-    assert true
+    check true
   };
   try {
     var r2: int := bothCases(c, l, true, false)
   } catch e {
-    assert true
+    check true
   };
   try {
     var r3: int := bothCases(c, l, false, true)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -348,7 +348,7 @@ procedure runAll() entry
   try {
     var r: int := neverThrows(1)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -399,12 +399,12 @@ procedure runAll() entry
   try {
     var r1: int := saysNothing(1)
   } catch e {
-    assert true
+    check true
   };
   try {
     var r2: int := saysNothing(-1)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -436,7 +436,7 @@ procedure runAll() entry
   try {
     var r: int := alwaysThrows()
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -528,14 +528,14 @@ procedure runAll() entry
   var m: TotalMap int int := update(mapConst(0), 1, 7);
   try {
     var v: int := value(a, m, 1, 2);
-    assert v == 7
+    check v == 7
   } catch e {
-    assert true
+    check true
   };
   try {
     var w: int := value(a, m, 5, 2)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -616,14 +616,14 @@ procedure runAll() entry
   var m: TotalMap int int := update(mapConst(0), 1, 7);
   try {
     var v: int := value(m, 2, 1);
-    assert v == 7
+    check v == 7
   } catch e {
-    assert true
+    check true
   };
   try {
     var w: int := value(m, 2, -1)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -698,12 +698,12 @@ procedure runAll() entry
   try {
     multiThrows(true)
   } catch e {
-    assert true
+    check true
   };
   try {
     multiThrows(false)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -746,12 +746,12 @@ procedure runAll() entry
   try {
     perTypeClaims(true)
   } catch e {
-    assert true
+    check true
   };
   try {
     perTypeClaims(false)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -779,7 +779,7 @@ procedure runAll() entry
   try {
     tighterThrows()
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -842,12 +842,12 @@ procedure runAll() entry
   try {
     var r1: int := doWork(c, l, false)
   } catch e {
-    assert true
+    check true
   };
   try {
     var r2: int := doWork(c, l, true)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -922,12 +922,12 @@ procedure runAll() entry
   try {
     var r1: int := fieldGranularThrowFrame(c, l, false)
   } catch e {
-    assert true
+    check true
   };
   try {
     var r2: int := fieldGranularThrowFrame(c, l, true)
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -1008,7 +1008,7 @@ procedure handlerIsDead(c: Cell, l: Cell)
   try {
     out := doWorkGuarded(c, l, false)
   } catch e {
-    assert false
+    check false
   }
 };
 procedure runAll() entry
@@ -1067,8 +1067,8 @@ procedure handlerNotDead(c: Cell, l: Cell)
   try {
     out := doWorkUnguarded(c, l, false)
   } catch e {
-    assert false
-//  ^^^^^^^^^^^^ error: assertion does not hold
+    check false
+//  ^^^^^^^^^^^ error: assertion does not hold
   }
 };
 #end
@@ -1111,9 +1111,9 @@ procedure caller(id: int) returns (out: int)
   out := 0;
   try {
     out := fetch(id);
-    assert out > 0
+    check out > 0
   } catch e when e is NotFound {
-    assert id < 0;
+    check id < 0;
     out := -1
   }
 };
@@ -1140,7 +1140,7 @@ procedure callerKnowsItThrows() returns (out: int)
   out := 0;
   try {
     out := fetchStrict(0);
-    assert false
+    check false
   } catch e when e is NotFound {
     out := 99
   }
@@ -1208,7 +1208,7 @@ procedure callerAfterCatch()
   try {
     out := doWork(c, l, true)
   } catch e when e is Err {
-    assert snapshot == c#value;
+    check snapshot == c#value;
     out := -1
   }
 };
@@ -1259,8 +1259,8 @@ procedure callerNormalPath()
   out := 0;
   try {
     out := doWork2(c, l, false);
-    assert snapshot == l#value;
-    assert out == 0
+    check snapshot == l#value;
+    check out == 0
   } catch e when e is Err {
     out := -1
   }

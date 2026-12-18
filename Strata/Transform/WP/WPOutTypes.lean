@@ -121,7 +121,7 @@ theorem resolveItems_tys {T : Std.HashMap P.Ident P.Ty} {Y : Std.HashMap P.Ident
           cs.mapM (fun (isCover, l, e, md) => do
             let e ← resolveE T Y e
             pure (if isCover then (.cmd (.cmd (.cover l e md)) : PStmt P)
-              else .cmd (.cmd (.assert l e md)))) = .ok cs' → Block.initTypes cs' = [] := by
+              else .cmd (.cmd (.check l e md)))) = .ok cs' → Block.initTypes cs' = [] := by
         intro cs
         induction cs with
         | nil => intro cs' h; cases h; rfl

@@ -29,8 +29,8 @@ namespace CallAwareStepTest
 
 open Imperative Core
 
-/-- The callee's only body statement: `assert body: true`. -/
-private def bodyStmt : Statement := .cmd (.cmd (.assert "body" HasBool.tt .empty))
+/-- The callee's only body statement: `check body: true`. -/
+private def bodyStmt : Statement := .cmd (.cmd (.check "body" HasBool.tt .empty))
 
 /-- The callee: no formals, precondition `pre : true`, postcondition `post : true`,
     body `[bodyStmt]`. -/
@@ -47,11 +47,11 @@ private def calleeEnv : String → Option Procedure :=
 /-- The call command `call callee()`. -/
 private def callCmd : Command := .call "callee" none [] .empty
 
-/-- The assertion event of label `label` and condition `true`, captured at the
+/-- The check-only assertion event of label `label` and condition `true`, captured at the
     empty store and factory `fac`. -/
-private def trueEvent (fac : Expression.Factory) (label : String) : Event Expression :=
-  .assert { factory := fac, store := emptyStore, label := label, expr := HasBool.tt,
-            metadata := .empty }
+private def trueCheck (fac : Expression.Factory) (label : String) : Event Expression :=
+  .check { factory := fac, store := emptyStore, label := label, expr := HasBool.tt,
+           metadata := .empty }
 
 /-- The assumption event of label `label` and condition `true`, captured at the
     empty store and factory `fac`. -/
@@ -59,23 +59,23 @@ private def trueAssume (fac : Expression.Factory) (label : String) : Event Expre
   .assume { factory := fac, store := emptyStore, label := label, expr := HasBool.tt,
             metadata := .empty }
 
-/-- The trace of `callCmd`: the precondition asserted then assumed, the body, the
-    postcondition asserted then assumed. -/
+/-- The trace of `callCmd`: the precondition checked then assumed, the body, the
+    postcondition checked then assumed. -/
 private def callTrace (fac : Expression.Factory) : Trace Expression :=
-  [trueEvent fac "pre", trueAssume fac "pre", trueEvent fac "body", trueEvent fac "post",
+  [trueCheck fac "pre", trueAssume fac "pre", trueCheck fac "body", trueCheck fac "post",
    trueAssume fac "post"]
 
 /-- The callee body, wrapped as `BigStepE` wraps it, runs from the empty frame to
-    termination, emitting the `body` assertion event. -/
+    termination, emitting the `body` check event. -/
 private theorem body_run (fac : Expression.Factory) :
     StepStmtExtStarE calleeEnv
       (.stmt (Stmt.block "" [bodyStmt] #[]) ⟨emptyStore, fac⟩)
-      [trueEvent fac "body"]
+      [trueCheck fac "body"]
       (.terminal ⟨emptyStore, fac⟩) :=
   .step _ [] _ _ _ .step_block <|
   .step _ [] _ _ _ (.step_block_body .step_stmts_cons) <|
-  .step _ [trueEvent fac "body"] _ _ _
-    (.step_block_body (.step_seq_inner (.step_cmd (.cmd_sem .eval_assert)))) <|
+  .step _ [trueCheck fac "body"] _ _ _
+    (.step_block_body (.step_seq_inner (.step_cmd (.cmd_sem .eval_check)))) <|
   .step _ [] _ _ _ (.step_block_body .step_seq_done) <|
   .step _ [] _ _ _ (.step_block_body .step_stmts_nil) <|
   .step _ [] _ [] _ .step_block_done (.refl _)
@@ -85,7 +85,7 @@ private theorem callCmd_sem (fac : Expression.Factory)
     (σ : CoreStore) :
     EvalCmdExtE calleeEnv fac σ callCmd σ (callTrace fac) := by
   have hbody : BigStepE calleeEnv callee.body ⟨emptyStore, fac⟩ emptyStore
-      [trueEvent fac "body"] :=
+      [trueCheck fac "body"] :=
     .structured (ρ' := ⟨emptyStore, fac⟩) (body_run fac)
   have h := EvalCmdExtE.call_sem (n := "callee") (tyArgs := none) (callArgs := []) (md := .empty)
     (π := calleeEnv) (fac := fac) (σ := σ) (σ' := σ) (σAO := emptyStore)
@@ -94,8 +94,8 @@ private theorem callCmd_sem (fac : Expression.Factory)
     rfl ⟨[], [], .eval_none, .read_none, ⟨emptyStore, emptyStore, .init_none, .init_none, rfl⟩⟩
     hbody ⟨(by simp [Imperative.CallArg.getLhs]), [], .read_none, .update_none, .nil⟩
   simpa [Calls.preconditionEvents, Calls.postconditionEvents, Calls.assertThenAssumeEvents,
-    MetaData.setCallSiteFileRange_empty, ListMap.toList, callee, callCmd, callTrace, trueEvent,
-    trueAssume, MetaData.empty]
+    MetaData.setCallSiteFileRange_empty, ListMap.toList, callee, callCmd, callTrace,
+    trueCheck, trueAssume, MetaData.empty]
     using h
 
 /-- The same call step, derived through Core's abbreviations: `CoreBodyExecE.structured`
@@ -104,7 +104,7 @@ private theorem callCmd_semCore
     (fac : Expression.Factory) (σ : CoreStore) :
     EvalCommandE calleeEnv fac σ callCmd σ (callTrace fac) := by
   have hbody : CoreBodyExecE calleeEnv callee.body ⟨emptyStore, fac⟩ emptyStore
-      [trueEvent fac "body"] :=
+      [trueCheck fac "body"] :=
     CoreBodyExecE.structured (ρ' := ⟨emptyStore, fac⟩) (body_run fac)
   have h := EvalCommandE.call_sem (n := "callee") (tyArgs := none) (callArgs := []) (md := .empty)
     (π := calleeEnv) (fac := fac) (σ := σ) (σ' := σ) (σAO := emptyStore)
@@ -114,7 +114,7 @@ private theorem callCmd_semCore
     hbody ⟨(by simp [Imperative.CallArg.getLhs]), [], .read_none, .update_none, .nil⟩
   simpa [Calls.preconditionEvents, Calls.postconditionEvents, Calls.assertThenAssumeEvents,
     MetaData.setCallSiteFileRange_empty, ListMap.toList, callee, callCmd,
-    callTrace, trueEvent, trueAssume, MetaData.empty]
+    callTrace, trueCheck, trueAssume, MetaData.empty]
     using h
 
 /-- A one-block CFG whose block `"entry"` runs `callCmd` and then finishes. -/

@@ -51,7 +51,7 @@ theorem feasible_obs {evs evs' : List (Event P)}
     show P.eval _ _ _ = _
     rw [← heq.2.2.2.2.2, ← heq.2.2.2.2.1]
     exact h a' he
-  | assert | cover => simp [Event.obs] at heq
+  | assert | check | cover => simp [Event.obs] at heq
 
 omit [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident] [HasFvar P] [LawfulHasVal P]
     [HasFvars P] in
@@ -155,6 +155,7 @@ theorem ev_agree (hE : EvCongr F) {N : List P.Ident} {σ σ' : SemanticStore P}
     arguments (`ArgReplay`). -/
 @[expose] def EvReplay (F : P.Factory) : Event P → Event P → Prop
   | .assert a, .assert a' => ArgReplay F a a'
+  | .check a, .check a' => ArgReplay F a a'
   | .assume a, .assume a' => ArgReplay F a a'
   | .cover a, .cover a' => ArgReplay F a a'
   | _, _ => False
@@ -252,6 +253,11 @@ theorem cmd_sim (hE : EvCongr F) {c : Cmd P} {σ σ1 σ' : SemanticStore P}
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
     exact ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, rfl, hobl e rfl, hC⟩ .nil,
       hA.mono fun y hy => List.mem_append_right _ hy, hC⟩
+  | check l e md =>
+    match h with
+    | .eval_check =>
+      exact ⟨σ', _, .eval_check, .cons ⟨rfl, rfl, rfl, rfl, rfl, hobl e rfl, hC⟩ .nil,
+        hA.mono fun y hy => List.mem_append_right _ hy, hC⟩
   | assume l e md =>
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assume_inv h
     exact ⟨σ', _, .eval_assume, .cons ⟨rfl, rfl, rfl, rfl, rfl, hobl e rfl, hC⟩ .nil,

@@ -75,7 +75,7 @@ def bin (o : String) (a b : Expression.Expr) : Expression.Expr :=
 /-- The expressions of the `init`s and `assert`s of `ss`. -/
 private def stmtExprs (ss : Statements) : List Expression.Expr :=
   ss.flatMap fun
-    | Statement.init _ _ (.det e) _ | Statement.assert _ e _ => [e]
+    | Statement.init _ _ (.det e) _ | Statement.assert _ e _ | Statement.check _ e _ => [e]
     | _ => []
 
 /-- The program of one procedure `body` with inputs `inputs` and body `ss`. -/
@@ -102,13 +102,13 @@ def typeChecked (ss : Statements) (F : @Lambda.Factory CoreLParams := Core.Facto
 def st : Statements := typeChecked
   [Statement.init ⟨"y", ()⟩ (.forAll [] .int) (.det (bin "Int.Add" xv (.intConst default 1))) #[],
    Statement.init ⟨"z", ()⟩ (.forAll [] .bool) .nondet #[],
-   Statement.assert "a" obl #[]]
+   Statement.check "a" obl #[]]
 
 /-- The input with one unread `init w : ty := e` before the obligation, type checked against
     `F`. -/
 def stWith (ty : LMonoTy) (e : ExprOrNondet Expression)
     (F : @Lambda.Factory CoreLParams := Core.Factory) : Statements :=
-  typeChecked [Statement.init ⟨"w", ()⟩ (.forAll [] ty) e #[], Statement.assert "a" obl #[]] F
+  typeChecked [Statement.init ⟨"w", ()⟩ (.forAll [] ty) e #[], Statement.check "a" obl #[]] F
 
 /-- The phase's output: the obligation alone. -/
 def out : Statements := deadDefElim [] st
@@ -217,7 +217,7 @@ def stBlock : Statements :=
   typeChecked
     [Imperative.Stmt.block "b" [Statement.init ⟨"z", ()⟩ (.forAll [] .bool) .nondet #[]] #[],
      Statement.init ⟨"k", ()⟩ (.forAll [] .int) .nondet #[],
-     Statement.assert "a"
+     Statement.check "a"
        (.app default (.app default (.op default ⟨"Int.Gt", ()⟩ none) kv) (.intConst default 0))
        #[]]
 
@@ -238,11 +238,11 @@ def stBlock : Statements :=
 def stDef : Statements := typeChecked <|
   let zv : Expression.Expr := .read default ⟨"z", ()⟩ (some .int)
   let kv : Expression.Expr := .read default ⟨"k", ()⟩ (some .int)
-  [Statement.assert "xin" (bin "Int.Gt" xv (.intConst default 0)) #[],
+  [Statement.check "xin" (bin "Int.Gt" xv (.intConst default 0)) #[],
    Statement.init ⟨"z", ()⟩ (.forAll [] .int) .nondet #[],
    Statement.assume "zdef" (.eq default zv (bin "Int.Add" xv (.intConst default 1))) #[],
    Statement.init ⟨"k", ()⟩ (.forAll [] .int) .nondet #[],
-   Statement.assert "a" (bin "Int.Gt" kv (.intConst default 0)) #[]]
+   Statement.check "a" (bin "Int.Gt" kv (.intConst default 0)) #[]]
 
 -- The erased `z` gets the value of its defining assumption under the store (`x = 4`: `5`),
 -- before the output's choice for the kept `k`.
@@ -259,7 +259,7 @@ def stDef : Statements := typeChecked <|
 def stSib : Statements :=
   [Statement.init ⟨"c@1", ()⟩ (.forAll [] .int) .nondet #[],
    Statement.init ⟨"c@2", ()⟩ (.forAll [] .int) .nondet #[],
-   Statement.assert "a" (bin "Int.Gt" (.read default ⟨"c@2", ()⟩ (some .int))
+   Statement.check "a" (bin "Int.Gt" (.read default ⟨"c@2", ()⟩ (some .int))
      (.intConst default 0)) #[]]
 
 -- The erased `c@1` gets the output's choice for its kept version `c@2` (`7`), not the default.
@@ -274,7 +274,7 @@ def stSib : Statements :=
 /-- The input `y : int := x + 1; assert y > 0`, whose definition the rewrite loop inlines. -/
 def stInl : Statements := typeChecked
   [Statement.init ⟨"y", ()⟩ (.forAll [] .int) (.det (bin "Int.Add" xv (.intConst default 1))) #[],
-   Statement.assert "a" (bin "Int.Gt" (.read default ⟨"y", ()⟩ (some .int)) (.intConst default 0))
+   Statement.check "a" (bin "Int.Gt" (.read default ⟨"y", ()⟩ (some .int)) (.intConst default 0))
      #[]]
 
 -- The rewrite loop erases the definition of `y`: its output is the obligation alone, which the
@@ -289,7 +289,7 @@ def stInl : Statements := typeChecked
 def stMany (n : Nat) : Statements := typeChecked <|
   (List.range n).map (fun i => Statement.init ⟨s!"d{i}", ()⟩ (.forAll [] .int)
     (.det (bin "Int.Add" xv (.read default ⟨s!"y{i}", ()⟩ (some .int)))) #[]) ++
-  [Statement.assert "a" obl #[]]
+  [Statement.check "a" obl #[]]
 
 -- 24 erased right-hand sides reading 24 unbound inputs: confirmed within 10 s.
 /-- info: some true -/

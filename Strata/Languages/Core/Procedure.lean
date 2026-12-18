@@ -350,13 +350,14 @@ abbrev Procedure := Imperative.Procedure Expression Command Procedure.Header
 @[expose] def Procedure.postconditionIsChecked (p : Procedure) (c : Procedure.Check) : Bool :=
   !(p.body matches .abstract) && c.attr != .Free
 
-/-- The assertions of the procedure's non-free preconditions, which a caller checks. -/
+/-- The check-only assertions (`check`) of the procedure's non-free preconditions, which a
+    caller checks. -/
 @[expose] def Procedure.preconditionAsserts (p : Procedure) : List Statement :=
   p.spec.preconditions.toList.filterMap fun (label, check) =>
-    if check.attr matches .Free then none else some (Statement.assert label check.expr check.md)
+    if check.attr matches .Free then none else some (Statement.check label check.expr check.md)
 
 /-- The procedure's contract as statements, as procedure inlining and symbolic evaluation run a
-    call to an opaque callee: assert the non-free preconditions, havoc `havocs` (with metadata
+    call to an opaque callee: check the non-free preconditions, havoc `havocs` (with metadata
     `md`), then assume every postcondition. The call semantics also assumes each precondition
     after asserting it (`Imperative.Calls.preconditionEvents`), so these statements allow the runs
     of that semantics and, past a false precondition, more. -/

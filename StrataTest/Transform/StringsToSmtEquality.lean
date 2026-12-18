@@ -54,9 +54,9 @@ procedure L()
 {
   var f : cpString -> bool := fun x : cpString => int.lt(cpstr.to_code(x), 1114112);
   var g : cpString -> bool := fun x : cpString => true;
-  assert [lamNe]: !(f == g);
-  assert [lamEq]: f == g;
-  assert [lamNeDirect]: !((fun x : cpString => int.lt(cpstr.len(x), 0)) ==
+  check [lamNe]: !(f == g);
+  check [lamEq]: f == g;
+  check [lamNeDirect]: !((fun x : cpString => int.lt(cpstr.len(x), 0)) ==
     (fun x : cpString => false));
 };
 #end
@@ -66,9 +66,9 @@ info: program Core;
 
 procedure L ()
 {
-  assert [lamNe]: !StringsToSmt.Abs.0;
-  assert [lamEq]: StringsToSmt.Abs.1;
-  assert [lamNeDirect]: !StringsToSmt.Abs.2;
+  check [lamNe]: !StringsToSmt.Abs.0;
+  check [lamEq]: StringsToSmt.Abs.1;
+  check [lamNeDirect]: !StringsToSmt.Abs.2;
 };
 
 
@@ -117,9 +117,9 @@ procedure H()
   havoc f;
   havoc g;
   assume [agree]: forall x : cpString :: f(x) == g(x);
-  assert [havocNe]: !(f == g);
-  assert [havocEq]: f == g;
-  assert [pointwise]: f(cp"a") == g(cp"a");
+  check [havocNe]: !(f == g);
+  check [havocEq]: f == g;
+  check [pointwise]: f(cp"a") == g(cp"a");
 };
 #end
 
@@ -131,9 +131,9 @@ procedure H ()
   var f@2 : (smtString -> int);
   var g@3 : (smtString -> int);
   assume [agree]: forall x : smtString :: str.in.re(x, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x), 2) == 0 ==> f@2(x) == g@3(x);
-  assert [havocNe]: !(f@2 == g@3);
-  assert [havocEq]: f@2 == g@3;
-  assert [pointwise]: f@2("\0𐁡") == g@3("\0𐁡");
+  check [havocNe]: !(f@2 == g@3);
+  check [havocEq]: f@2 == g@3;
+  check [pointwise]: f@2("\0𐁡") == g@3("\0𐁡");
 };
 -/
 #guard_msgs in
@@ -158,7 +158,7 @@ procedure V()
 {
   var f : cpString -> bool := p;
   var g : cpString -> bool := q;
-  assert [fnNe]: !(f == g);
+  check [fnNe]: !(f == g);
 };
 #end
 
@@ -177,7 +177,7 @@ procedure M()
 {
   var m1 : Map cpString int;
   var m2 : Map cpString int;
-  assert [mapNe]: !(m1 == m2);
+  check [mapNe]: !(m1 == m2);
 };
 #end
 
@@ -199,10 +199,10 @@ procedure S(m1 : Map int cpString, m2 : Map int cpString)
   var h2 : int -> cpString;
   havoc h1;
   havoc h2;
-  assert [mapValEq]: m1 == m2 ==> m1[0] == m2[0];
-  assert [mapValNe]: !(m1 == m2);
-  assert [fnFromInt]: h1 == h2 ==> h1(0) == h2(0);
-  assert [boundEq]: forall x : cpString, y : cpString :: x == y ==> cpstr.len(x) == cpstr.len(y);
+  check [mapValEq]: m1 == m2 ==> m1[0] == m2[0];
+  check [mapValNe]: !(m1 == m2);
+  check [fnFromInt]: h1 == h2 ==> h1(0) == h2(0);
+  check [boundEq]: forall x : cpString, y : cpString :: x == y ==> cpstr.len(x) == cpstr.len(y);
 };
 #end
 
@@ -213,10 +213,10 @@ procedure S ()
 {
   var h1@4 : (int -> smtString);
   var h2@5 : (int -> smtString);
-  assert [mapValEq]: m1@0 == m2@1 ==> m1@0[0] == m2@1[0];
-  assert [mapValNe]: !(m1@0 == m2@1);
-  assert [fnFromInt]: h1@4 == h2@5 ==> h1@4(0) == h2@5(0);
-  assert [boundEq]: forall x : smtString :: str.in.re(x, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x), 2) == 0 ==> (forall y : smtString :: str.in.re(y, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(y), 2) == 0 ==> x == y ==> int.div(str.len(x), 2) == int.div(str.len(y), 2));
+  check [mapValEq]: m1@0 == m2@1 ==> m1@0[0] == m2@1[0];
+  check [mapValNe]: !(m1@0 == m2@1);
+  check [fnFromInt]: h1@4 == h2@5 ==> h1@4(0) == h2@5(0);
+  check [boundEq]: forall x : smtString :: str.in.re(x, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x), 2) == 0 ==> (forall y : smtString :: str.in.re(y, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(y), 2) == 0 ==> x == y ==> int.div(str.len(x), 2) == int.div(str.len(y), 2));
 };
 -/
 #guard_msgs in
@@ -250,9 +250,9 @@ procedure Q()
   havoc s;
   havoc f;
   havoc t;
-  assert [containsFn]: Sequence.contains(s, f) || !Sequence.contains(s, f);
-  assert [containsFnOpen]: Sequence.contains(s, f);
-  assert [containsCp]: Sequence.contains(Sequence.build(t, cp"a"), cp"a");
+  check [containsFn]: Sequence.contains(s, f) || !Sequence.contains(s, f);
+  check [containsFnOpen]: Sequence.contains(s, f);
+  check [containsCp]: Sequence.contains(Sequence.build(t, cp"a"), cp"a");
 };
 #end
 
@@ -264,9 +264,9 @@ procedure Q ()
   var s@4 : (Sequence (smtString -> bool));
   var f@5 : (smtString -> bool);
   var t@6 : (Sequence smtString);
-  assert [containsFn]: true;
-  assert [containsFnOpen]: Sequence.contains(s@4, f@5);
-  assert [containsCp]: Sequence.contains(Sequence.build(t@6, "\0𐁡"), "\0𐁡");
+  check [containsFn]: true;
+  check [containsFnOpen]: Sequence.contains(s@4, f@5);
+  check [containsCp]: Sequence.contains(Sequence.build(t@6, "\0𐁡"), "\0𐁡");
 };
 -/
 #guard_msgs in
@@ -299,8 +299,8 @@ procedure P()
   havoc f;
   havoc g;
   assume [agree]: forall x : cpString :: f(x) == g(x);
-  assert [eqAgree]: eqfg(f, g);
-  assert [neAgree]: !eqfg(f, g);
+  check [eqAgree]: eqfg(f, g);
+  check [neAgree]: !eqfg(f, g);
 };
 procedure R()
 {
@@ -309,7 +309,7 @@ procedure R()
   havoc f;
   havoc g;
   assume [ne]: !eqfg(f, g);
-  assert [vacuous]: false;
+  check [vacuous]: false;
 };
 procedure D()
 {
@@ -317,7 +317,7 @@ procedure D()
   var g : cpString -> int;
   havoc f;
   havoc g;
-  assert [direct]: f == g;
+  check [direct]: f == g;
 };
 #end
 
@@ -342,16 +342,16 @@ program Core;
 function eqfg(f : cpString -> int, g : cpString -> int) : bool { f == g }
 procedure P(s : cpString)
 {
-  assert [qfg]: forall f : cpString -> int, g : cpString -> int :: f == g;
-  assert [exactP]: int.le(0, cpstr.len(s));
-  assert [exactFalse]: int.lt(cpstr.len(s), 0);
+  check [qfg]: forall f : cpString -> int, g : cpString -> int :: f == g;
+  check [exactP]: int.le(0, cpstr.len(s));
+  check [exactFalse]: int.lt(cpstr.len(s), 0);
 };
 procedure C(s : cpString)
 {
   var f : cpString -> int;
   havoc f;
-  assert [exactC]: int.le(0, cpstr.len(s));
-  assert [usesEq]: eqfg(f, f);
+  check [exactC]: int.le(0, cpstr.len(s));
+  check [usesEq]: eqfg(f, f);
 };
 #end
 
@@ -378,11 +378,11 @@ function allEq(s : cpString) : bool { forall f : cpString -> int, g : cpString -
 function viaAllEq(s : cpString) : bool { allEq(s) }
 procedure B(s : cpString)
 {
-  assert [exactB]: int.le(0, cpstr.len(s));
-  assert [callsAllEq]: allEq(s);
-  assert [notAllEq]: !allEq(s);
-  assert [eitherWay]: allEq(s) || !allEq(s);
-  assert [through]: viaAllEq(s);
+  check [exactB]: int.le(0, cpstr.len(s));
+  check [callsAllEq]: allEq(s);
+  check [notAllEq]: !allEq(s);
+  check [eitherWay]: allEq(s) || !allEq(s);
+  check [through]: viaAllEq(s);
 };
 #end
 
@@ -427,9 +427,9 @@ procedure N(s : cpString)
   havoc r;
   havoc m;
   havoc n;
-  assert [seqFnEq]: q == r;
-  assert [mapFnEq]: m == n;
-  assert [exactN]: int.le(0, cpstr.len(s));
+  check [seqFnEq]: q == r;
+  check [mapFnEq]: m == n;
+  check [exactN]: int.le(0, cpstr.len(s));
 };
 #end
 
@@ -443,9 +443,9 @@ procedure N ()
   var r@7 : (Sequence (smtString -> bool));
   var m@8 : (Map int (smtString -> bool));
   var n@9 : (Map int (smtString -> bool));
-  assert [seqFnEq]: q@6 == r@7;
-  assert [mapFnEq]: m@8 == n@9;
-  assert [exactN]: int.le(0, int.div(str.len(s@0), 2));
+  check [seqFnEq]: q@6 == r@7;
+  check [mapFnEq]: m@8 == n@9;
+  check [exactN]: int.le(0, int.div(str.len(s@0), 2));
 };
 -/
 #guard_msgs in
@@ -472,7 +472,7 @@ const f2 : cpString -> int;
 distinct [fs]: [f1, f2];
 procedure D(x : cpString)
 {
-  assert [afterFs]: int.le(0, cpstr.len(x));
+  check [afterFs]: int.le(0, cpstr.len(x));
 };
 #end
 
@@ -491,7 +491,7 @@ const c2 : cpString;
 distinct [cs]: [c1, c2];
 procedure D()
 {
-  assert [useCs]: !(c1 == c2);
+  check [useCs]: !(c1 == c2);
 };
 #end
 
@@ -511,8 +511,8 @@ program Core;
 datatype Opt (a : Type) { None(), Some(v : a) };
 procedure O(x : Opt cpString, y : Opt cpString)
 {
-  assert [optEq]: x == y || !(x == y);
-  assert [optOpen]: x == y;
+  check [optEq]: x == y || !(x == y);
+  check [optOpen]: x == y;
 };
 #end
 
@@ -537,8 +537,8 @@ program Core;
 procedure P(x : cpString)
 {
   var f : cpString -> int := fun y : cpString => cpstr.to_int(y);
-  assert [lam]: f(x) == f(x);
-  assert [ok]: int.le(0, cpstr.len(x));
+  check [lam]: f(x) == f(x);
+  check [ok]: int.le(0, cpstr.len(x));
 };
 #end
 
@@ -569,8 +569,8 @@ program Core;
 procedure L(s : Sequence (cpString -> int))
 {
   var h : int -> bool := fun k : int => Sequence.contains(s, fun y : cpString => k);
-  assert [other]: true;
-  assert [usesH]: h(0);
+  check [other]: true;
+  check [usesH]: h(0);
 };
 #end
 
@@ -600,7 +600,7 @@ private def twoOpsPgm : StrataDDM.Program :=
 program Core;
 procedure M(s : Sequence (cpString -> int))
 {
-  assert [twoOps]: Sequence.contains(s, fun y : cpString => 0) == Sequence.contains(s, fun y : cpString => 1);
+  check [twoOps]: Sequence.contains(s, fun y : cpString => 0) == Sequence.contains(s, fun y : cpString => 1);
 };
 #end
 

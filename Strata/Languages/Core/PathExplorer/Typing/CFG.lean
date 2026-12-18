@@ -50,9 +50,10 @@ public section
     Prop :=
   ∀ x τ, ts.find? x = some (.forAll [] τ) → T[x]? = some τ
 
-/-- A command that keeps the scopes and the store: an `assert`, an `assume` or a `cover`. -/
+/-- A command that keeps the scopes and the store: an `assert`, a `check`, an `assume` or a
+    `cover`. -/
 @[expose] def CmdKeepsScopes : Command → Prop
-  | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => True
+  | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) => True
   | _ => False
 
 /-- The commands `cs` run from the scopes `ts` to scopes whose every declaration `ts'` has: each
@@ -248,6 +249,7 @@ private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
         exact ⟨mty, hsc x mty hfind, hewt.1, annT_of_scoped hsc hewt fun _ _ => rfl⟩
       | set_nondet _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
       | assert _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
+      | check _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
       | assume _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
       | cover _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
 

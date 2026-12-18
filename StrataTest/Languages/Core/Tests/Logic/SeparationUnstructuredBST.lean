@@ -85,7 +85,7 @@ cfg entry {
     branch (p != 0) goto body else goto done;
   }
   body: {
-    assert [allocated]: h[p] != None();
+    check [allocated]: h[p] != None();
     c := h[p];
     branch (Node..key(Cell..data(Option..val(c))) == k) goto hit else goto next;
   }
@@ -227,7 +227,7 @@ private def cmdMd (l : String) (k : Nat) : MetaData Core.Expression :=
     match b.cmds[k]? with
     | some (.cmd (.init _ _ _ md)) => md
     | some (.cmd (.set _ _ md)) => md
-    | some (.cmd (.assert _ _ md)) => md
+    | some (.cmd (.check _ _ md)) => md
     | _ => #[]
   | none => #[]
 
@@ -250,7 +250,7 @@ private def loopB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [], transfer := .condGoto guardE "body" "done" (trMd "loop") }
 /-- The block `body`. -/
 private def bodyB : BasicBlock String Core.Command Core.Expression :=
-  { cmds := [.cmd (.assert "allocated" allocE (cmdMd "body" 0)),
+  { cmds := [.cmd (.check "allocated" allocE (cmdMd "body" 0)),
       .cmd (.set cId (.det readE) (cmdMd "body" 1))],
     transfer := .condGoto hitE "hit" "next" (trMd "body") }
 /-- The block `next`. -/
@@ -944,7 +944,7 @@ private theorem body_block (E : Env Core.Expression) (H₀ : Heap Int Lambda.Sem
     (R : Heap Int Lambda.SemValue → Prop) :
     BT R (LoopP E H₀ (· ≠ 0)) bodyB.cmds (TPost E H₀ R bodyB.transfer) := by
   refine Imperative.Logic.Hoare.BlockTriple.cons (Mid := HoldsR R (LoopP E H₀ (· ≠ 0)))
-    (Hoare.CmdTriple.assert π _ _ _ (fun _ h => h.1) fun ρ h => ?_) ?_
+    (Hoare.CmdTriple.check π _ _ _ (fun _ h => h.1) fun ρ h => ?_) ?_
   · -- The cell at `p` is a node of the fragment, so the heap allocates it.
     obtain ⟨hf, Hf, ⟨mv, hmv, hsel⟩, H₁, H₂, hd, hj, ⟨_, _, _, pv, _, _, hp, ht, _, _, hne⟩, _⟩ :=
       h

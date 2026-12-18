@@ -43,7 +43,7 @@ procedure Q(x: int, y: int, out a: int)
 {
   assume [yz]: y == 0;
   a := int.div(x, y);
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -54,14 +54,14 @@ private def allIntDivisions :=
 #strata
 program Core;
 procedure Q(a: int, b: int) {
-  assert [euclid_div]: int.div(a, b) == int.div(a, b);
-  assert [euclid_mod]: int.mod(a, b) == int.mod(a, b);
-  assert [safe_div]: int.safeDiv(a, b) == int.safeDiv(a, b);
-  assert [safe_mod]: int.safeMod(a, b) == int.safeMod(a, b);
-  assert [trunc_div]: int.divT(a, b) == int.divT(a, b);
-  assert [trunc_mod]: int.modT(a, b) == int.modT(a, b);
-  assert [safe_trunc_div]: int.safeDivT(a, b) == int.safeDivT(a, b);
-  assert [safe_trunc_mod]: int.safeModT(a, b) == int.safeModT(a, b);
+  check [euclid_div]: int.div(a, b) == int.div(a, b);
+  check [euclid_mod]: int.mod(a, b) == int.mod(a, b);
+  check [safe_div]: int.safeDiv(a, b) == int.safeDiv(a, b);
+  check [safe_mod]: int.safeMod(a, b) == int.safeMod(a, b);
+  check [trunc_div]: int.divT(a, b) == int.divT(a, b);
+  check [trunc_mod]: int.modT(a, b) == int.modT(a, b);
+  check [safe_trunc_div]: int.safeDivT(a, b) == int.safeDivT(a, b);
+  check [safe_trunc_mod]: int.safeModT(a, b) == int.safeModT(a, b);
 };
 #end
 
@@ -72,7 +72,7 @@ private def divAtZero :=
 program Core;
 procedure Q(a : int, b : int) {
   assume [d]: int.div(a, b) == 0 || b != 0;
-  assert [t]: b != 0;
+  check [t]: b != 0;
 };
 #end
 
@@ -82,7 +82,7 @@ private def modAtZero :=
 program Core;
 procedure Q(a : int, b : int) {
   assume [m]: int.mod(a, b) == a || b != 0;
-  assert [t]: b != 0;
+  check [t]: b != 0;
 };
 #end
 
@@ -117,7 +117,7 @@ private def modTAtZero :=
 program Core;
 procedure Q(a : int, b : int) {
   assume [m]: !(int.modT(a, b) == a);
-  assert [t]: b != 0;
+  check [t]: b != 0;
 };
 #end
 
@@ -130,7 +130,7 @@ procedure R(x: int, y: int, out a: int)
 {
   assume [yz]: y == 0;
   a := int.div(x, y);
-  assert [xBig]: int.gt(x, 100);
+  check [xBig]: int.gt(x, 100);
 };
 #end
 
@@ -148,7 +148,7 @@ procedure R(x: int, y: int, out a: int)
   assume [x7]: x == 7;
   assume [yz]: y == 0;
   a := int.div(x, y);
-  assert [xBig]: int.gt(x, 100);
+  check [xBig]: int.gt(x, 100);
 };
 #end
 
@@ -162,10 +162,10 @@ program Core;
 function g(x: int): int;
 axiom [ga]: (forall x: int :: g(x) == 0);
 procedure P(y: int, z: int) {
-  assert [t1]: int.gt(int.div(y, 2), 0);
-  assert [t2]: int.gt(y, 0);
-  assert [t3]: int.gt(y, 1);
-  assert [t4]: int.gt(int.div(y, z), 0) || z == 0;
+  check [t1]: int.gt(int.div(y, 2), 0);
+  check [t2]: int.gt(y, 0);
+  check [t3]: int.gt(y, 1);
+  check [t4]: int.gt(int.div(y, z), 0) || z == 0;
 };
 #end
 
@@ -176,7 +176,7 @@ private def divByZeroAssumed :=
 program Core;
 procedure Q() {
   assume [d]: int.div(7, 0) == 5;
-  assert [f]: false;
+  check [f]: false;
 };
 #end
 
@@ -189,7 +189,7 @@ program Core;
 procedure Q() {
   assume [d]: int.div(5, 0) == 7;
   assume [e]: int.divT(int.neg(5), 0) == 7;
-  assert [f]: false;
+  check [f]: false;
 };
 #end
 
@@ -203,7 +203,7 @@ function h(a: int, b: int): int { int.div(a, b) }
 axiom [h7]: h(7, 0) == 1;
 procedure P(y: int, out s: int) {
   s := h(7, 0);
-  assert [t]: s == 1 || int.gt(int.div(y, 2), int.div(y, 2));
+  check [t]: s == 1 || int.gt(int.div(y, 2), int.div(y, 2));
 };
 #end
 
@@ -215,10 +215,10 @@ program Core;
 function g(x: int): int;
 axiom [ga]: (forall x: int :: g(x) == 0);
 procedure P(y: int, z: int) {
-  assert [t1]: (forall w: int :: int.gt(int.div(w, z), y));
-  assert [t2]: int.gt(y, 0);
-  assert [t3]: int.gt(y, 1);
-  assert [t4]: int.gt(y, 2);
+  check [t1]: (forall w: int :: int.gt(int.div(w, z), y));
+  check [t2]: int.gt(y, 0);
+  check [t3]: int.gt(y, 1);
+  check [t4]: int.gt(y, 2);
 };
 #end
 
@@ -232,7 +232,7 @@ function g(x: int): int;
 axiom [ga]: (forall x: int :: g(x) == 0);
 function h(a: int, b: int): int { int.add(int.div(a, b), a) }
 procedure P(y: int, z: int) {
-  assert [t]: int.gt(h(h(h(h(h(h(h(h(h(h(h(h(h(h(y, z), z), z), z), z), z), z), z), z), z), z), z), z), z), 0);
+  check [t]: int.gt(h(h(h(h(h(h(h(h(h(h(h(h(h(h(y, z), z), z), z), z), z), z), z), z), z), z), z), z), z), 0);
 };
 #end
 
@@ -245,7 +245,7 @@ function g(x: int): int;
 axiom [ga]: (forall x: int :: g(x) == 0);
 function c(): int { int.div(10, 2) }
 procedure P(y: int) {
-  assert [t1]: int.gt(int.add(y, c()), 10);
+  check [t1]: int.gt(int.add(y, c()), 10);
 };
 #end
 
@@ -270,7 +270,7 @@ function h10(a: int): int { h9(int.add(a, 1)) }
 function h11(a: int): int { h10(int.add(a, 1)) }
 function h12(a: int): int { h11(int.add(a, 1)) }
 procedure P(y: int) {
-  assert [t]: int.gt(h12(y), 0);
+  check [t]: int.gt(h12(y), 0);
 };
 #end
 
@@ -294,7 +294,7 @@ function h10(a: int): int { h9(int.add(a, 1)) }
 function h11(a: int): int { h10(int.add(a, 1)) }
 function h12(a: int): int { h11(int.add(a, 1)) }
 procedure P(y: int) {
-  assert [t]: int.gt(h12(y), 0);
+  check [t]: int.gt(h12(y), 0);
 };
 #end
 
@@ -317,7 +317,7 @@ function h10(a: int): int { h9(int.add(a, 1)) }
 function h11(a: int): int { h10(int.add(a, 1)) }
 function h12(a: int): int { h11(int.add(a, 1)) }
 procedure P(y: int) {
-  assert [t]: int.gt(h12(y), 0);
+  check [t]: int.gt(h12(y), 0);
 };
 #end
 
@@ -342,7 +342,7 @@ function p10(a: int, b: int): int { p9(int.add(a, 1), b) }
 function p11(a: int, b: int): int { p10(int.add(a, 1), b) }
 function p12(a: int, b: int): int { p11(int.add(a, 1), b) }
 procedure P(y: int) {
-  assert [t]: int.gt(p12(y, 2), 0);
+  check [t]: int.gt(p12(y, 2), 0);
 };
 #end
 
@@ -357,7 +357,7 @@ axiom [gq]: (forall x: int :: g(x) == 0);
 function z(): int { 0 }
 axiom [bad]: int.div(5, z()) == 7;
 procedure P(x: int) {
-  assert [t]: int.gt(x, 100);
+  check [t]: int.gt(x, 100);
 };
 #end
 
@@ -391,7 +391,7 @@ procedure P(x: int, y: int, out s: int) {
   s := int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(s, int.div(int.add(x, 110), y)), int.div(int.add(x, 111), y)), int.div(int.add(x, 112), y)), int.div(int.add(x, 113), y)), int.div(int.add(x, 114), y)), int.div(int.add(x, 115), y)), int.div(int.add(x, 116), y)), int.div(int.add(x, 117), y)), int.div(int.add(x, 118), y)), int.div(int.add(x, 119), y));
   s := int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(s, int.div(int.add(x, 120), y)), int.div(int.add(x, 121), y)), int.div(int.add(x, 122), y)), int.div(int.add(x, 123), y)), int.div(int.add(x, 124), y)), int.div(int.add(x, 125), y)), int.div(int.add(x, 126), y)), int.div(int.add(x, 127), y)), int.div(int.add(x, 128), y)), int.div(int.add(x, 129), y));
   s := int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(s, int.div(int.add(x, 130), y)), int.div(int.add(x, 131), y)), int.div(int.add(x, 132), y)), int.div(int.add(x, 133), y)), int.div(int.add(x, 134), y)), int.div(int.add(x, 135), y)), int.div(int.add(x, 136), y)), int.div(int.add(x, 137), y)), int.div(int.add(x, 138), y)), int.div(int.add(x, 139), y));
-  assert [t]: int.gt(x, 100);
+  check [t]: int.gt(x, 100);
 };
 #end
 
@@ -416,7 +416,7 @@ procedure P(x: int, y: int, out s: int) {
   s := int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(s, int.div(int.add(x, 110), y)), int.div(int.add(x, 111), y)), int.div(int.add(x, 112), y)), int.div(int.add(x, 113), y)), int.div(int.add(x, 114), y)), int.div(int.add(x, 115), y)), int.div(int.add(x, 116), y)), int.div(int.add(x, 117), y)), int.div(int.add(x, 118), y)), int.div(int.add(x, 119), y));
   s := int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(s, int.div(int.add(x, 120), y)), int.div(int.add(x, 121), y)), int.div(int.add(x, 122), y)), int.div(int.add(x, 123), y)), int.div(int.add(x, 124), y)), int.div(int.add(x, 125), y)), int.div(int.add(x, 126), y)), int.div(int.add(x, 127), y)), int.div(int.add(x, 128), y)), int.div(int.add(x, 129), y));
   s := int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(s, int.div(int.add(x, 130), y)), int.div(int.add(x, 131), y)), int.div(int.add(x, 132), y)), int.div(int.add(x, 133), y)), int.div(int.add(x, 134), y)), int.div(int.add(x, 135), y)), int.div(int.add(x, 136), y)), int.div(int.add(x, 137), y)), int.div(int.add(x, 138), y)), int.div(int.add(x, 139), y));
-  assert [t]: int.gt(x, 100);
+  check [t]: int.gt(x, 100);
 };
 #end
 
@@ -438,7 +438,7 @@ spec {
 };
 procedure ProcCaller (inout g : int) {
   call Proc(inout g);
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 
@@ -457,7 +457,7 @@ spec {
 };
 procedure ProcCaller (inout g : int) {
   call Proc(inout g);
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 
@@ -475,7 +475,7 @@ spec {
 };
 procedure ProcCaller (inout g : int) {
   call Proc(inout g);
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 
@@ -495,7 +495,7 @@ spec {
 };
 procedure ProcCaller (inout g : int) {
   call Proc(inout g);
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 
@@ -514,7 +514,7 @@ spec {
 };
 procedure ProcCaller (inout g : int) {
   call Proc(inout g);
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 
@@ -534,7 +534,7 @@ spec {
 };
 procedure ProcCaller (inout g : int) {
   call Proc(inout g);
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 
@@ -546,7 +546,7 @@ private def stopAfterZeroDivisionFirstUnrelated :=
 #strata
 program Core;
 procedure A(u : int) {
-  assert [a]: u == u;
+  check [a]: u == u;
 };
 procedure Proc(inout g : int)
 spec {
@@ -558,7 +558,7 @@ spec {
 };
 procedure ProcCaller (inout g : int) {
   call Proc(inout g);
-  assert [g_eq_15_internal]: (g == 15);
+  check [g_eq_15_internal]: (g == 15);
 };
 #end
 
@@ -569,7 +569,7 @@ private def calleePreAfterZeroDivision :=
 #strata
 program Core;
 procedure A(u : int) {
-  assert [a]: u == u;
+  check [a]: u == u;
 };
 procedure D(inout x : int)
 spec {
@@ -616,7 +616,7 @@ procedure C(a : int, j : int) {
   assume [jj]: j == 40;
   call D(a, out r);
   assume [big]: int.ge(fib(j), 0);
-  assert [t]: r == 5;
+  check [t]: r == 5;
 };
 #end
 

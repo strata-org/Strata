@@ -34,7 +34,7 @@ structure EventArg.SemanticWF {P : PureExpr} [HasVal P] [HasFvars P]
 /-- Semantic evidence carried by an event snapshot. -/
 @[expose] def Event.semanticWF {P : PureExpr} [HasVal P] [HasFvars P] :
     Event P → Prop
-  | .assert arg | .assume arg | .cover arg => arg.SemanticWF
+  | .assert arg | .check arg | .assume arg | .cover arg => arg.SemanticWF
 
 /-- Every event snapshot in a trace is semantically well formed. -/
 @[expose] def Trace.semanticWF {P : PureExpr} [HasVal P] [HasFvars P]

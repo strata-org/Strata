@@ -187,9 +187,11 @@ ghost, directly or at a time stamp, and no variable at a label of `ls`. -/
 def nameOK (ls : List String) (y : Core.CoreIdent) : Bool :=
   (baseNames y).all (!ghostStr ·.name) && (labelOf? y).all (!ls.contains ·.1)
 
-/-- The condition of a check: an assertion, an assumption or a cover. -/
+/-- The condition of a check: an assertion, a check-only assertion (`check`), an assumption or a
+cover. -/
 def checkCond? : IRCmd → Option Expr
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => some e
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) =>
+    some e
   | _ => none
 
 /-- The parts of `e` that `renameLabels` keeps: every subexpression but an application, a
@@ -322,6 +324,7 @@ def snapCmds (rs : List (String × Core.CoreIdent)) (ent : List Core.CoreIdent)
       (rs.filter (·.2 == x)).map fun r =>
         .cmd (.init (ghost r.1 x) (.forAll [] (ty x)) (.det (xread x)) md)
   | .cmd (.assert l e md) => [.cmd (.assert l (renameLabels rs e) md)]
+  | .cmd (.check l e md) => [.cmd (.check l (renameLabels rs e) md)]
   | .cmd (.assume l e md) => [.cmd (.assume l (renameLabels rs e) md)]
   | .cmd (.cover l e md) => [.cmd (.cover l (renameLabels rs e) md)]
   | c => [c]

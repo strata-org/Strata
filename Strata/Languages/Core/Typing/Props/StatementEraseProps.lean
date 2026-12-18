@@ -153,6 +153,9 @@ theorem Command.eraseAnnots_subst (S : Subst) (c : Command) :
     | assert l b md =>
       simp only [Statement.Command.subst, Statement.Cmd.subst, Command.eraseAnnots,
         Command.mapExpr, hg]
+    | check l b md =>
+      simp only [Statement.Command.subst, Statement.Cmd.subst, Command.eraseAnnots,
+        Command.mapExpr, hg]
     | assume l b md =>
       simp only [Statement.Command.subst, Statement.Cmd.subst, Command.eraseAnnots,
         Command.mapExpr, hg]
@@ -181,6 +184,7 @@ private theorem Command.eraseAnnots_mapCmdWith (fe : Expression.Expr → Express
       cases e <;> simp only [mapCmdWith, ExprOrNondet.map, Command.eraseAnnots,
         Command.mapExpr, hg]
     | assert l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
+    | check l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
     | assume l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
     | cover l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
   | call pname tyArgs args md =>
@@ -220,6 +224,8 @@ theorem Command.eraseAnnots_renameCmd (rigid : List TyIdentifier)
       cases e <;> simp only [WrittenTyVarScope.renameCmd, WrittenTyVarScope.renameExprOrNondet,
         ExprOrNondet.map, Command.eraseAnnots, Command.mapExpr, hg]
     | assert l b md =>
+      simp only [WrittenTyVarScope.renameCmd, Command.eraseAnnots, Command.mapExpr, hg]
+    | check l b md =>
       simp only [WrittenTyVarScope.renameCmd, Command.eraseAnnots, Command.mapExpr, hg]
     | assume l b md =>
       simp only [WrittenTyVarScope.renameCmd, Command.eraseAnnots, Command.mapExpr, hg]

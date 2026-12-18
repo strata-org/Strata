@@ -59,7 +59,7 @@ procedure main() entry
 {
     stki := 1;
     c := c + stk;
-    assert c == 4
+    check c == 4
 };
 "
 
@@ -106,7 +106,7 @@ procedure main() entry
     stki := a[0];
     bump(a);
     var r: int := stki;
-    assert r == 0
+    check r == 0
 };
 "
 
@@ -143,7 +143,7 @@ procedure main() entry
     stki := get(a);
     bump(a);
     var r: int := stki;
-    assert r == 0
+    check r == 0
 };
 "
 
@@ -162,7 +162,7 @@ private def float64Param := "
 procedure q(f: float64)
   opaque
 {
-    assert false
+    check false
 };
 "
 
@@ -231,7 +231,7 @@ procedure q(a: MyInt, b: small, c: P) returns (r: MyInt)
   opaque
 {
     var y: MyInt := a;
-    assert forall(z: MyInt) => z == z;
+    check forall(z: MyInt) => z == z;
     r := y + b
 };
 "
@@ -243,7 +243,7 @@ procedure q(a: MyInt, b: small, c: P) returns (r: MyInt)
 #eval report "
 composite Unused { var f: float64 }
 datatype FBox { MkF(v: float64) }
-procedure main() entry opaque { assert true };
+procedure main() entry opaque { check true };
 "
 
 /--
@@ -253,7 +253,7 @@ info: refused
 #guard_msgs in
 #eval report "
 composite Used { var f: float64 }
-procedure main() entry opaque modifies * { var u: Used := new Used; assert true };
+procedure main() entry opaque modifies * { var u: Used := new Used; check true };
 "
 
 -- A composite type that resolution writes as the type argument of an implicit cast it inserts,
@@ -278,7 +278,7 @@ composite Box { var items: Array<MyInt> }
 procedure main() entry opaque modifies * {
     var a: Array<MyInt> := new Array<MyInt>(2);
     a[0] := 1;
-    assert a[0] == 1;
+    check a[0] == 1;
     var b: Box := new Box;
     b#items := a
 };
@@ -292,7 +292,7 @@ procedure main() entry opaque modifies * {
 type T = int
 type Val = int
 datatype Box<Val> { MkBox(v: Val) }
-procedure main() entry opaque { var b: Box<bool> := MkBox(true); assert true };
+procedure main() entry opaque { var b: Box<bool> := MkBox(true); check true };
 "
 
 -- An alias is checked before it is unfolded, even when no type reads it.
@@ -305,7 +305,7 @@ info: refused
 #eval report "
 type A = B
 type B = A
-procedure main() entry opaque { assert true };
+procedure main() entry opaque { check true };
 "
 
 -- A `catch` binding that resolution leaves untyped is read at the type of a raised value.
@@ -321,8 +321,8 @@ procedure main()
   opaque
 {
     var y: int := 0;
-    try { y := 1 } catch e { assert e == e };
-    assert y == 1
+    try { y := 1 } catch e { check e == e };
+    check y == 1
 };
 "
 
@@ -353,7 +353,7 @@ procedure main()
     y := <??> * 2;
     var b: bool := true;
     var z: int := if b then <??> else <?>;
-    assert true
+    check true
 };
 "
 
@@ -366,7 +366,7 @@ procedure len(l: IntList) returns (r: int) opaque { r := 0 };
 procedure main() entry opaque {
     var n: int := len(<?>);
     var b: bool := IntList..isCons(<?>);
-    assert n == 0
+    check n == 0
 };
 "
 
@@ -401,7 +401,7 @@ procedure main() entry opaque modifies * {
     } catch e { y := <??> + 1 };
     var a: Array<int> := new Array<int>(3);
     a[1] := <??>;
-    assert a#length() == 3
+    check a#length() == 3
 };
 "
 
@@ -416,7 +416,7 @@ procedure main() entry opaque modifies * {
       var x: ArithError := new ArithError;
       throw x
     } catch e when <??> + 1 > 0 { y := 1 };
-    assert true
+    check true
 };
 "
 
@@ -425,7 +425,7 @@ procedure main() entry opaque modifies * {
 #guard_msgs in
 #eval report "
 coroutine tiny() yields (x: int) modifies * { x := 1; yield };
-procedure main() entry opaque { assert true };
+procedure main() entry opaque { check true };
 "
 
 -- An untyped nondeterministic hole has no type, which the Laurel route also refuses.
@@ -442,7 +442,7 @@ procedure main()
   opaque
 {
     var x := <??>;
-    assert true
+    check true
 };
 "
 
@@ -464,7 +464,7 @@ procedure main() entry
 " ++ reads ++ "
     var b: small := 1;
     var o: Oops := new Oops;
-    assert b == 1
+    check b == 1
 };
 "
 
@@ -483,9 +483,9 @@ procedure main() entry
     var y: int := 0;
     var c: bool := true;
     try { y := 1 } catch e { stk := e; goto h };
-    assert y == 1;
+    check y == 1;
     exit done;
-    { var t := stk; var u := if c then t else t; assert true } h
+    { var t := stk; var u := if c then t else t; check true } h
 } done;
 "
 
@@ -511,7 +511,7 @@ composite E {}
 procedure main() entry opaque modifies * {
     var y: int := 0;
     try { var x: E := new E; y := 1; <??> } catch e { y := 2; <?> } finally { <?> };
-    assert true
+    check true
 };
 "
 
@@ -520,7 +520,7 @@ procedure main() entry opaque modifies * {
 #guard_msgs in
 #eval report "
 procedure unused() opaque modifies * { throw <?> };
-procedure main() entry opaque { assert true };
+procedure main() entry opaque { check true };
 "
 
 -- A coroutine used only as a type is refused as a coroutine.
@@ -547,7 +547,7 @@ procedure main() entry opaque {
     var y: int := 0;
     var t := <??>;
     try { y := 1 } catch e { t := e };
-    assert y == 1
+    check y == 1
 };
 "
 
@@ -560,9 +560,9 @@ procedure main() entry
     var y: int := 0;
     var c: bool := true;
     try \{ y := 1 } catch e \{ stk := e; goto h };
-    assert y == 1;
+    check y == 1;
     exit done;
-    \{ var t := stk; {body}; assert true } h
+    \{ var t := stk; {body}; check true } h
 } done;
 "
 
@@ -601,7 +601,7 @@ procedure p()
     var x: A := NilA();
     var y: B := MkB(x);
     var w: Wrap := W(I(1));
-    assert B..isMkB(y)
+    check B..isMkB(y)
 };
 "
 
@@ -632,7 +632,7 @@ procedure p() entry
     var x: A := NilA();
     var y: B := MkB(x);
     var w: Wrap := W(I(1));
-    assert B..isMkB(y)
+    check B..isMkB(y)
 };
 "
 
@@ -744,7 +744,7 @@ procedure main() entry
   opaque
 \{
     var {x}: int := 1;
-    assert {x} == 1
+    check {x} == 1
 };
 "
 

@@ -401,7 +401,7 @@ def ExampleStmt10 : List (Imperative.Stmt LExprTP (Imperative.Cmd LExprTP)) :=
      (.const { underlying := (), type := mty[bool] } (.boolConst true)))
      [.cmd (.assume "precond" (.const { underlying := (), type := mty[bool] } (.boolConst true)) {}),
       .cmd (.set (Lambda.Identifier.mk "x" ()) (.det (.const { underlying := (), type := mty[bv32] } (.bitvecConst 32 10))) {}),
-      .cmd (.assert "postcond" (.const { underlying := (), type := mty[bool] } (.boolConst true)) {})]
+      .cmd (.check "postcond" (.const { underlying := (), type := mty[bool] } (.boolConst true)) {})]
      []
      {}]
 
@@ -548,7 +548,7 @@ private def ExampleLoopMeasure : List (Imperative.Stmt LExprTP (Imperative.Cmd L
 def ExamplePropertySummary : Imperative.Cmds LExprTP :=
   let md : Imperative.MetaData LExprTP :=
     Imperative.MetaData.empty.withPropertySummary "divisor is non-zero"
-  [.assert "assert_0" (.const { underlying := (), type := mty[bool] } (.boolConst true)) md]
+  [.check "assert_0" (.const { underlying := (), type := mty[bool] } (.boolConst true)) md]
 
 /-- info: ok: () -/
 #guard_msgs in
@@ -562,7 +562,7 @@ def ExamplePropertySummary : Imperative.Cmds LExprTP :=
 
 -- Test: without property summary, the label is used as comment
 def ExampleNoPropertySummary : Imperative.Cmds LExprTP :=
-  [.assert "my_label" (.const { underlying := (), type := mty[bool] } (.boolConst true)) .empty]
+  [.check "my_label" (.const { underlying := (), type := mty[bool] } (.boolConst true)) .empty]
 
 /-- info: ok: () -/
 #guard_msgs in

@@ -19,21 +19,21 @@ assignment in an expression introduces. -/
 #strata
 program Laurel;
 procedure shadowedTrue() opaque {
-  { var x: int := 1; assert x == 1 };
+  { var x: int := 1; check x == 1 };
   {
     var x: int := 100;
     var y: int := x + ({x := x + 10; x});
-    assert y == 210
+    check y == 210
   }
 };
 
 procedure shadowedFalse() opaque {
-  { var x: int := 1; assert x == 1 };
+  { var x: int := 1; check x == 1 };
   {
     var x: int := 100;
     var y: int := x + ({x := x + 10; x});
-    assert y == 220
-//  ^^^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 220
+//  ^^^^^^^^^^^^^^ error: assertion does not hold
   }
 };
 #end
@@ -47,12 +47,12 @@ renamed copy's without the `$`: here `shadow_y`, whose snapshot lifting names `$
 program Laurel;
 procedure shadowedNextToSnapshot() opaque {
   var shadow_y: int := 0;
-  { var y: int := 1; assert y == 1 } a;
+  { var y: int := 1; check y == 1 } a;
   {
     var y: int := 7;
     var r: int := shadow_y + ({ shadow_y := 5; 1 });
-    assert y == 0
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 0
+//  ^^^^^^^^^^^^ error: assertion does not hold
   } b
 };
 #end

@@ -68,14 +68,14 @@ procedure driveStraightLine()
 {
   var co: counter := counter();
   var a: int := resume(co);
-  assert a == 1;
+  check a == 1;
   var b: int := resume(co);
-  assert b == 2;
+  check b == 2;
   var c: int := resume(co);
-  assert c == 3;
-  assert has_next(co);
+  check c == 3;
+  check has_next(co);
   resume(co);
-  assert !has_next(co)
+  check !has_next(co)
 };
 #end
 
@@ -110,14 +110,14 @@ procedure driveLoop()
 {
   var co: ticker := ticker(3);
   var a: int := resume(co);
-  assert a == 0;
+  check a == 0;
   var b: int := resume(co);
-  assert b == 10;
+  check b == 10;
   var c: int := resume(co);
-  assert c == 20;
-  assert has_next(co);
+  check c == 20;
+  check has_next(co);
   resume(co);
-  assert !has_next(co)
+  check !has_next(co)
 };
 #end
 
@@ -150,11 +150,11 @@ procedure driveSend()
 {
   var co: adder := adder();
   var a: int := resume(co);
-  assert a == 0;
+  check a == 0;
   var b: int := resume(co, 5);
-  assert b == 6;
+  check b == 6;
   var c: int := resume(co, 7);
-  assert c == 12
+  check c == 12
 };
 #end
 
@@ -185,10 +185,10 @@ procedure driveFieldSend()
   b#v := 1;
   var co: store := store(b);
   var a: int := resume(co);
-  assert a == 0;
+  check a == 0;
   var c: int := resume(co, 5);
-  assert c == 5;
-  assert b#v == 5
+  check c == 5;
+  check b#v == 5
 };
 #end
 
@@ -216,9 +216,9 @@ procedure driveFallOff()
 {
   var co: once := once();
   var a: int := resume(co);
-  assert a == 5;
+  check a == 5;
   resume(co);
-  assert !has_next(co)
+  check !has_next(co)
 };
 #end
 
@@ -280,13 +280,13 @@ procedure driveTwoInstances()
   var p: steps := steps(100);
   var q: steps := steps(200);
   var a: int := resume(p);
-  assert a == 101;
+  check a == 101;
   var b: int := resume(q);
-  assert b == 201;
+  check b == 201;
   var c: int := resume(p);
-  assert c == 102;
+  check c == 102;
   var d: int := resume(q);
-  assert d == 202
+  check d == 202
 };
 #end
 
@@ -322,9 +322,9 @@ procedure driveCalls()
 {
   var co: doubling := doubling();
   var a: int := resume(co);
-  assert a == 6;
+  check a == 6;
   var b: int := resume(co);
-  assert b == 12
+  check b == 12
 };
 #end
 
@@ -368,12 +368,12 @@ procedure driveDelegation()
 {
   var co: outer := outer();
   var a: int := resume(co);
-  assert a == 10;
+  check a == 10;
   var b: int := resume(co);
-  assert b == 20;
-  assert has_next(co);
+  check b == 20;
+  check has_next(co);
   resume(co);
-  assert !has_next(co)
+  check !has_next(co)
 };
 #end
 
@@ -419,10 +419,10 @@ procedure driveBranch()
   c#flag := true;
   var co: branching := branching(c);
   var a: int := resume(co);
-  assert a == 1;
+  check a == 1;
   c#flag := false;
   var b: int := resume(co);
-  assert b == 2
+  check b == 2
 };
 #end
 
@@ -500,26 +500,26 @@ procedure driveNested()
   var co: once := once(c);
   var a: int := resume(co);
   var b: int := resume(co, 5);
-  assert b == 6;
-  assert c#n == 1;
+  check b == 6;
+  check c#n == 1;
 
   var s: sum := sum();
   var s0: int := resume(s);
   var s1: int := resume(s, 3);
   var s2: int := resume(s, 4);
-  assert s2 == 7;
+  check s2 == 7;
 
   var w: loop := loop();
   var w0: int := resume(w);
   var w1: int := resume(w, true);
   var w2: int := resume(w, true);
   var w3: int := resume(w, false);
-  assert w3 == 102;
-  assert has_next(w);
+  check w3 == 102;
+  check has_next(w);
 
   var l: lazy := lazy(c);
   var l0: int := resume(l);
-  assert l0 == 2
+  check l0 == 2
 };
 #end
 
@@ -554,9 +554,9 @@ procedure driveShadow()
 {
   var co: g := g();
   var a: int := resume(co);
-  assert a == 3;
+  check a == 3;
   var b: int := resume(co, 0);
-  assert b == 10
+  check b == 10
 };
 #end
 
@@ -627,9 +627,9 @@ procedure driveScope()
 {
   var co: g := g();
   var a: int := resume(co);
-  assert a == 1;
+  check a == 1;
   var b: int := resume(co);
-  assert b == 0
+  check b == 0
 };
 #end
 
@@ -710,10 +710,10 @@ procedure driveStoreAcrossSuspension()
   resume(co);
   s#r := c;
   resume(co, 0);
-  assert b#x == 5 && c#x == 0;
+  check b#x == 5 && c#x == 0;
   s#r := d;
   resume(co, 7);
-  assert c#x == 7 && d#x == 0
+  check c#x == 7 && d#x == 0
 };
 #end
 
@@ -754,7 +754,7 @@ procedure drivePicker()
   resume(co, 1);
   c#cur := d;
   resume(co, 7);
-  assert b#x == 7 && d#x == 0
+  check b#x == 7 && d#x == 0
 };
 #end
 
@@ -813,10 +813,10 @@ procedure driveSuspendingReceivers()
   resume(co);
   s#r := c;
   resume(co, 0);
-  assert s#n == 2 && c#x == 1 && b#x == 0;
+  check s#n == 2 && c#x == 1 && b#x == 0;
   s#r := d;
   resume(co, 0);
-  assert s#n == 2 && d#x == 11
+  check s#n == 2 && d#x == 11
 };
 #end
 
@@ -850,6 +850,6 @@ procedure driveLoop()
   var co: ticker := ticker(1);
   var a: int := resume(co);
   resume(co);
-  assert !has_next(co)
+  check !has_next(co)
 };
 #end

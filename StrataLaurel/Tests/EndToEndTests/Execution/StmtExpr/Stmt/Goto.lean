@@ -26,7 +26,7 @@ procedure postTested()
         if (i < 3) then { goto again }
     } again
       invariant 0 <= i && i <= 2;
-    assert i == 3
+    check i == 3
 };
 
 procedure preTested()
@@ -41,7 +41,7 @@ procedure preTested()
         goto loop
     } loop
       invariant 0 <= i && i <= n;
-    assert i == n
+    check i == n
 };
 
 procedure nested()
@@ -62,8 +62,8 @@ procedure nested()
         if (i < 3) then { goto outer }
     } outer
       invariant 0 <= i && i <= 2;
-    assert i == 3;
-    assert j == 2
+    check i == 3;
+    check j == 2
 };
 
 procedure gotoOuterFromInner()
@@ -78,7 +78,7 @@ procedure gotoOuterFromInner()
         } inner
     } outer
       invariant 0 <= i && i <= 4;
-    assert i == 5
+    check i == 5
 };
 #end
 
@@ -183,7 +183,7 @@ procedure throughFinally()
         }
     } again
       invariant 0 <= i && i <= 3 && cleanups == i;
-    assert cleanups == 3
+    check cleanups == 3
 };
 #end
 
@@ -202,7 +202,7 @@ procedure gotoInArmOfTrailingIf()
     if (go) then { go := false; goto L } else { steps := steps + 1 }
   } L
     invariant steps == 0;
-  assert steps == 1
+  check steps == 1
 };
 #end
 

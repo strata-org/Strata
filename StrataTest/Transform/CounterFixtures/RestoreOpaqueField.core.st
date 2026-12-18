@@ -9,7 +9,7 @@ spec {
 }
 {};
 
-procedure check(inout h : Heap, p : Ref)
+procedure |check|(inout h : Heap, p : Ref)
 spec { ensures [restored]: Heap.onlyModifies(old h, h, Locs.none()); }
 {
   call restore(inout h, p);

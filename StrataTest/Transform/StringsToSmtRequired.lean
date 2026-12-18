@@ -139,7 +139,7 @@ private def cpPgm : StrataDDM.Program :=
 program Core;
 procedure C(s : cpString)
 {
-  assert [nonneg]: int.le(0, cpstr.len(s));
+  check [nonneg]: int.le(0, cpstr.len(s));
 };
 #end
 
@@ -152,9 +152,9 @@ spec {
 }
 {
   var z : string := str.concat(x, y);
-  assert [len]: str.len(z) == int.add(2, str.len(y));
-  assert [prefix]: str.prefixof(x, z);
-  assert [wrong]: x == y;
+  check [len]: str.len(z) == int.add(2, str.len(y));
+  check [prefix]: str.prefixof(x, z);
+  check [wrong]: x == y;
 };
 #end
 
@@ -189,7 +189,7 @@ private def cpWrongPgm : StrataDDM.Program :=
 program Core;
 procedure W(s : cpString)
 {
-  assert [cpWrong]: cpstr.len(s) == 3;
+  check [cpWrong]: cpstr.len(s) == 3;
 };
 #end
 
@@ -223,12 +223,12 @@ function lib(x : cpString) : bool;
 function g(n : int) : cpString;
 procedure Q(y : int)
 {
-  assert [Qfail]: y == 1;
-  assert [Qpass]: y == y;
+  check [Qfail]: y == 1;
+  check [Qpass]: y == y;
 };
 procedure S()
 {
-  assert [spurious]: cpstr.len(g(0)) == 0 ==> g(0) == cp"";
+  check [spurious]: cpstr.len(g(0)) == 0 ==> g(0) == cp"";
 };
 #end
 
@@ -263,7 +263,7 @@ axiom [isEmpty]: mk(0) == cp"" ==> g(0) == 0;
 axiom [notEmpty]: !(mk(0) == cp"") ==> g(0) == 1;
 procedure Q()
 {
-  assert [gZero]: g(0) == 0;
+  check [gZero]: g(0) == 0;
 };
 #end
 
@@ -292,7 +292,7 @@ function mk(x : int) : cpString;
 axiom [mkAx]: cpstr.len(mk(0)) == 1;
 procedure R(y : int)
 {
-  assert [Rfail]: y == 2;
+  check [Rfail]: y == 2;
 };
 #end
 
@@ -303,7 +303,7 @@ function mk(x : int) : cpString;
 axiom [vac]: cpstr.len(mk(0)) == 0 && !(mk(0) == cp"");
 procedure V(y : int)
 {
-  assert [Vfail]: y == 2;
+  check [Vfail]: y == 2;
 };
 #end
 
@@ -335,7 +335,7 @@ function g (s : cpString) : int;
 axiom [kept]: forall n : Named :: g(Named..name(n)) == 0;
 procedure P(s : cpString)
 {
-  assert [vac]: g(s) == 7;
+  check [vac]: g(s) == 7;
 };
 #end
 
@@ -359,7 +359,7 @@ function f (n : int) : bool;
 axiom [ax]: forall s : cpString :: { f(cpstr.len(s)) } f(cpstr.len(s));
 procedure T(x : cpString)
 {
-  assert [useAx]: f(cpstr.len(x));
+  check [useAx]: f(cpstr.len(x));
 };
 #end
 
@@ -370,8 +370,8 @@ function h (s : cpString) : bool;
 axiom [ax]: forall s : cpString :: { cpstr.to_int(s) } h(s);
 procedure T(x : cpString)
 {
-  assert [useH]: h(x);
-  assert [unrelated]: int.le(0, cpstr.len(x));
+  check [useH]: h(x);
+  check [unrelated]: int.le(0, cpstr.len(x));
 };
 #end
 
@@ -398,7 +398,7 @@ function f (n : int, m : int) : bool;
 procedure T()
 {
   var x : int;
-  assert [trig]: forall s : cpString :: { f(x, cpstr.len(s)) } true;
+  check [trig]: forall s : cpString :: { f(x, cpstr.len(s)) } true;
 };
 #end
 
@@ -436,7 +436,7 @@ program Core;
 procedure P(s : cpString)
 cfg entry {
   entry: {
-    assert [cfgLen]: int.le(0, cpstr.len(s));
+    check [cfgLen]: int.le(0, cpstr.len(s));
     return;
   }
 };
@@ -461,7 +461,7 @@ program Core;
 procedure T(s : Sequence cpString)
 {
   assume [all]: forall t : cpString :: { Sequence.contains(s, t) } Sequence.contains(s, t);
-  assert [trig]: Sequence.contains(s, cp"a");
+  check [trig]: Sequence.contains(s, cp"a");
 };
 #end
 
@@ -472,7 +472,7 @@ procedure T ()
 {
   assume [all]: forall t : smtString ::  { Sequence.contains(s@0, t) }
     str.in.re(t, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(t), 2) == 0 ==> Sequence.contains(s@0, t);
-  assert [trig]: Sequence.contains(s@0, "\0𐁡");
+  check [trig]: Sequence.contains(s@0, "\0𐁡");
 };
 -/
 #guard_msgs in
@@ -493,21 +493,21 @@ program Core;
 function f (i : int) : cpString;
 procedure IntOnly(n : int)
 {
-  assert [intFail]: n == 1;
+  check [intFail]: n == 1;
 };
 procedure UsesF()
 {
-  assert [usesF]: cpstr.len(f(0)) == 3;
+  check [usesF]: cpstr.len(f(0)) == 3;
 };
 procedure Same(n : int)
 {
-  assert [usesF2]: int.le(0, cpstr.len(f(0)));
-  assert [intFailSame]: n == 1;
+  check [usesF2]: int.le(0, cpstr.len(f(0)));
+  check [intFailSame]: n == 1;
 };
 function g (s : Sequence cpString) : int { Sequence.length(s) }
 procedure IntOnlyG(n : int)
 {
-  assert [intFailG]: n == 1;
+  check [intFailG]: n == 1;
 };
 #end
 
@@ -533,21 +533,21 @@ program Core;
 function f (i : int) : cpString;
 procedure IntOnly(n : int)
 {
-  assert [intFail]: n == 1;
+  check [intFail]: n == 1;
 };
 procedure Same(n : int)
 {
-  assert [usesF2]: int.le(0, cpstr.len(f(0)));
-  assert [intFailSame]: n == 1;
+  check [usesF2]: int.le(0, cpstr.len(f(0)));
+  check [intFailSame]: n == 1;
 };
 procedure AssertVac(n : int)
 {
-  assert [vacA]: int.ge(cpstr.to_code(cpstr.at(f(0), 0)), 1114112);
-  assert [vacB]: n == 1;
+  check [vacA]: int.ge(cpstr.to_code(cpstr.at(f(0), 0)), 1114112);
+  check [vacB]: n == 1;
 };
 procedure SeqParam(s : Sequence cpString, n : int)
 {
-  assert [intFailSeq]: n == 1;
+  check [intFailSeq]: n == 1;
 };
 #end
 
@@ -581,8 +581,8 @@ program Core;
 procedure L(s : Sequence (cpString -> int))
 {
   var h : int -> bool := fun k : int => Sequence.contains(s, fun y : cpString => k);
-  assert [other]: true;
-  assert [usesH]: h(0);
+  check [other]: true;
+  check [usesH]: h(0);
 };
 #end
 
@@ -611,15 +611,15 @@ private def sepPgm : StrataDDM.Program :=
 program Core;
 procedure S(h : Map int cpString, p : Map int cpString -> bool, q : Map int cpString -> bool)
 {
-  assert [sep]: Map.sepImp(h, p, q, cp"");
-  assert [plain]: int.le(0, 1);
+  check [sep]: Map.sepImp(h, p, q, cp"");
+  check [plain]: int.le(0, 1);
 };
 procedure C(h : Map int cpString)
 {
   assume [conj]: Map.sepConj(h, fun m : Map int cpString => m[0] == cp"a",
     fun m : Map int cpString => true, cp"");
-  assert [sepFact]: h[0] == cp"a";
-  assert [sepWrong]: h[0] == cp"b";
+  check [sepFact]: h[0] == cp"a";
+  check [sepWrong]: h[0] == cp"b";
 };
 #end
 

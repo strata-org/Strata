@@ -78,6 +78,7 @@ private theorem stmt_noSym_of_vars {pre : String} :
       exact guardNoSym_of_getVars hr
     | set x e md => exact guardNoSym_of_getVars hr
     | assert l e md => exact exprNoSym_of_getVars hr
+    | check l e md => exact exprNoSym_of_getVars hr
     | assume l e md => exact exprNoSym_of_getVars hr
     | cover l e md => exact exprNoSym_of_getVars hr
   | .cmd (.call ..), _, _ => by rw [Stmt.allSubstmts_cmd]; rfl
@@ -290,7 +291,7 @@ private theorem wrapped_annGround {p : Procedure}
         List.mem_singleton] at he
       subst he; rfl
     | Default =>
-      simp only [hattr, HasPassiveCmds.assert, Imperative.Cmd.readExprs,
+      simp only [hattr, HasPassiveCmds.check, Imperative.Cmd.readExprs,
         List.mem_singleton] at he
       subst he
       exact hpost _ hx

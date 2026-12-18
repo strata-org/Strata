@@ -252,7 +252,7 @@ private def pos (a : Expression.Expr) : Expression.Expr :=
     `inc (x) > 0`, the measure `inc (x)` and an assertion of `inc (x) > 0` in its body. -/
 private def nested (e : Expression.Expr) : Statements :=
   [.block "b" [.ite (.det (pos e))
-    [.loop (.det (pos e)) (some e) [("inv", pos e)] [Statement.assert "a" (pos e) md0] md0]
+    [.loop (.det (pos e)) (some e) [("inv", pos e)] [Statement.check "a" (pos e) md0] md0]
     [] md0] md0]
 
 /-- `inlineBlock` on `ss` within the whole budget. -/
@@ -266,7 +266,7 @@ private def blockFailure (ss : Statements) : Option String :=
   | .ok _ => none
   | .error msg => some msg
 
-#guard blockFailure [Statement.assert "a" (pos x) md0, Statement.call "q" none [] md0] ==
+#guard blockFailure [Statement.check "a" (pos x) md0, Statement.call "q" none [] md0] ==
   some "unsupported: inlining in a procedure with calls"
 #guard blockFailure [Statement.call "q" none [] md0] ==
   some "unsupported: inlining in a procedure with calls"
@@ -279,7 +279,7 @@ the former do not, although each fits on its own. -/
 
 /-- An assertion of `e == 0`. -/
 private def assertZero (e : Expression.Expr) : Statement :=
-  Statement.assert "a" (.eq m e (lit 0)) md0
+  Statement.check "a" (.eq m e (lit 0)) md0
 
 #guard Lambda.LExpr.size _ (nestOn (lit 1) 14) == 29
 #guard ((DefinedFunctionInline.inlineBlock fac [assertZero (nestOn (lit 1) 14)]).run
@@ -289,7 +289,7 @@ private def assertZero (e : Expression.Expr) : Statement :=
 private def assertSizesLeft (ss : Statements) : Option (List Nat × Nat) :=
   ((DefinedFunctionInline.inlineBlock fac ss).run DefinedFunctionInline.inlineBudget).toOption.map
     fun (ss', n) => (ss'.filterMap fun
-      | Statement.assert _ b _ => some (Lambda.LExpr.size _ b)
+      | Statement.assert _ b _ | Statement.check _ b _ => some (Lambda.LExpr.size _ b)
       | _ => none, n)
 
 #guard assertSizesLeft (List.replicate 2 (assertZero (nestOn (lit 1) 13))) ==
@@ -378,7 +378,7 @@ private def blockInputs : List Statements :=
     [Statement.call "q" none
       [.inArg (call "h" x), .inoutArg ⟨"z", ()⟩, .outArg ⟨"w", ()⟩, .inArg (call "inc" (lit 0))]
       md0],
-    [.ite .nondet [.exit "l" md0] [Statement.assert "a" (pos (call "inc" x)) md0] md0,
+    [.ite .nondet [.exit "l" md0] [Statement.check "a" (pos (call "inc" x)) md0] md0,
       .loop .nondet none [("i1", pos (call "h" x)), ("i2", pos (call "ng" x))]
         [.block "l" [Statement.assume "v" (pos (call "dbl" x)) md0] md0] md0,
       .loop (.det (pos (call "dbl" x))) (some (call "inc" x)) [] [] md0]]
@@ -410,11 +410,11 @@ spec {
   ensures [post]: r == inc(x);
 } {
   r := inc(x);
-  assert [a]: int.gt(r, x);
+  check [a]: int.gt(r, x);
 };
 procedure Q(x : int)
 {
-  assert [b]: int.gt(x, 0);
+  check [b]: int.gt(x, 0);
 };
 #end
 
@@ -446,11 +446,11 @@ spec {
   ensures [post]: r == int.add(x, 1);
   } {
   r := int.add(x, 1);
-  assert [a]: int.gt(r, x);
+  check [a]: int.gt(r, x);
 };
 procedure Q (x : int)
 {
-  assert [b]: int.gt(x, 0);
+  check [b]: int.gt(x, 0);
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -489,11 +489,11 @@ function inc(x : int) : int { int.add(x, 1) }
 procedure T(l : IntList, x : int)
 {
   assume [n]: !IntList..isNil(l);
-  assert [t]: int.gt(inc(IntList..hd(l)), IntList..hd(l));
+  check [t]: int.gt(inc(IntList..hd(l)), IntList..hd(l));
 };
 procedure U(l : IntList)
 {
-  assert [u]: IntList..isNil(l) || IntList..isCons(l);
+  check [u]: IntList..isNil(l) || IntList..isCons(l);
 };
 #end
 
@@ -520,11 +520,11 @@ function inc (x : int) : int {
 procedure T (l : IntList, x : int)
 {
   assume [n]: !(IntList..isNil(l));
-  assert [t]: int.gt(int.add(IntList..hd(l), 1), IntList..hd(l));
+  check [t]: int.gt(int.add(IntList..hd(l), 1), IntList..hd(l));
 };
 procedure U (l : IntList)
 {
-  assert [u]: IntList..isNil(l) || IntList..isCons(l);
+  check [u]: IntList..isNil(l) || IntList..isCons(l);
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -556,7 +556,7 @@ rec function len (@[cases] xs : IntList) : int
 };
 procedure V(l : IntList)
 {
-  assert [v]: int.ge(len(l), 0);
+  check [v]: int.ge(len(l), 0);
 };
 #end
 
@@ -571,7 +571,7 @@ function inc(x : int) : int { int.add(x, 1) }
 axiom [fact_1]: fact(inc(0)) == 1;
 procedure P(x : int)
 {
-  assert [p]: int.gt(inc(x), x);
+  check [p]: int.gt(inc(x), x);
 };
 #end
 
@@ -583,7 +583,7 @@ function h(x : int) : int;
 axiom [h_pos]: forall n : int :: int.gt(h(inc(n)), 0);
 procedure Q(x : int)
 {
-  assert [q]: int.gt(h(x), 0);
+  check [q]: int.gt(h(x), 0);
 };
 #end
 

@@ -34,7 +34,7 @@ procedure P()
   var i : int := 0;
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), 3), 5);
   var v : int := Sequence.select(s, i);
-  assert [big]: int.gt(v, 4);
+  check [big]: int.gt(v, 4);
 };
 #end
 
@@ -47,7 +47,7 @@ procedure P()
   var i : int := 0;
   var s : Sequence int := Sequence.build(Sequence.build(Sequence.empty<int>(), 3), 5);
   var v : int := Sequence.select!(s, i);
-  assert [big]: int.gt(v, 4);
+  check [big]: int.gt(v, 4);
 };
 #end
 

@@ -1883,6 +1883,7 @@ theorem stmt_definedVars_nil_of_noInits {P : PureExpr} [HasFvars P] (s : Stmt P 
   | .cmd (.init _ _ _ _) => exact absurd h_ni (by simp [Stmt.noInitsAnywhere])
   | .cmd (.set _ _ _) => with_unfolding_all rfl
   | .cmd (.assert _ _ _) => with_unfolding_all rfl
+  | .cmd (.check _ _ _) => with_unfolding_all rfl
   | .cmd (.assume _ _ _) => with_unfolding_all rfl
   | .cmd (.cover _ _ _) => with_unfolding_all rfl
   | .block lbl bss md =>
@@ -1934,6 +1935,7 @@ theorem Stmt.transportShape_of_arm_preconds {P : PureExpr}
       | init _ _ rhs _ => cases rhs <;> simp only [Stmt.transportShape]
       | set _ rhs _ => cases rhs <;> simp only [Stmt.transportShape]
       | assert _ _ _ => simp only [Stmt.transportShape]
+      | check _ _ _ => simp only [Stmt.transportShape]
       | assume _ _ _ => simp only [Stmt.transportShape]
       | cover _ _ _ => simp only [Stmt.transportShape]
   | .block lbl bss md =>
@@ -2012,6 +2014,9 @@ theorem Stmt.namesFreshInRhsExprs_of_namesFreshInExprs {P : PureExpr} [HasFvars 
       exact fun a ha hmem => h ha (List.mem_append.mpr (Or.inr hmem))
   | .cmd (.assert _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
       (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
+  | .cmd (.check _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
+      (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars]
+        using h)
   | .cmd (.assume _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
       (by simpa only [Stmt.namesFreshInExprs, Stmt.getVars, HasVarsImp.readVars, Cmd.getVars] using h)
   | .cmd (.cover _ e _) => simpa only [Stmt.namesFreshInRhsExprs] using
@@ -2444,6 +2449,7 @@ theorem Block.transportShape_map_cmd {P : PureExpr} (cs : List (Cmd P)) :
       | init _ _ e _ => cases e <;> simp [Stmt.transportShape]
       | set _ e _ => cases e <;> simp [Stmt.transportShape]
       | assert _ _ _ => simp [Stmt.transportShape]
+      | check _ _ _ => simp [Stmt.transportShape]
       | assume _ _ _ => simp [Stmt.transportShape]
       | cover _ _ _ => simp [Stmt.transportShape]) cs
 
@@ -2786,15 +2792,24 @@ theorem Block.measures_of_treeForm :
 
 /-! ## Checks after assertions -/
 
+/-- A check is an `assert`, a `check` or a `cover` command. -/
+private theorem Stmt.isCheck_eq_true_iff {s : Stmt P (CmdExt P)} :
+    s.isCheck = true ↔ (∃ l b md, s = .cmd (.cmd (.assert l b md))) ∨
+      (∃ l b md, s = .cmd (.cmd (.check l b md))) ∨
+      (∃ l b md, s = .cmd (.cmd (.cover l b md))) := by
+  rcases s with (c | _) | _ | _ | _ | _
+  · cases c <;> simp [Stmt.isCheck]
+  all_goals simp [Stmt.isCheck]
+
 /-- A list of checks has only checks after each `assert`. -/
 theorem Block.onlyChecksAfterAssert_of_all_isCheck {cs : Block P (CmdExt P)}
     (h : cs.all Stmt.isCheck = true) : Block.onlyChecksAfterAssert cs = true := by
-  fun_induction Block.onlyChecksAfterAssert cs <;> grind [Stmt.isCheck]
+  fun_induction Block.onlyChecksAfterAssert cs <;> grind [Stmt.isCheck, Stmt.isCheck_eq_true_iff]
 
 /-- A list of checks is in tree form. -/
 theorem Block.treeForm_of_all_isCheck {cs : Block P (CmdExt P)}
     (h : cs.all Stmt.isCheck = true) : Block.treeForm cs = true := by
-  fun_induction Block.treeForm cs <;> grind [Stmt.isCheck]
+  fun_induction Block.treeForm cs <;> grind [Stmt.isCheck, Stmt.isCheck_eq_true_iff]
 
 /-! ## Checks of a concatenation -/
 
@@ -2855,7 +2870,8 @@ theorem Block.defUseWellFormed_of_readsDefined {df : P.Ident → Bool} (ss : Blo
         CmdExt.definedVars, Cmd.definedVars, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps,
         Block.modifiedVars, Stmt.modifiedVars, Block.definedVars, Block.getVars, Stmt.getVars, i2]
       refine ⟨by simp_all, rfl, fun n hn => by grind, fun n hn => by grind⟩
-  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih =>
+  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+  | case7 l e md rest ih =>
     intro D dv hr hT hP hd ho
     simp only [Block.readsDefined, Bool.and_eq_true, List.all_eq_true,
       List.contains_iff_mem] at hr
@@ -2884,7 +2900,7 @@ theorem Block.defUseWellFormed_of_readsDefined {df : P.Ident → Bool} (ss : Blo
       ExprOrNondet.getOps, Block.modifiedVars, Stmt.modifiedVars, Block.definedVars,
       Stmt.definedVars, Block.getVars, Stmt.getVars, t1, e1, t2, e2]
     refine ⟨by simp, by simp, fun n hn => by simp at hn, fun n hn => by grind⟩
-  case case7 =>
+  case case8 =>
     intro D dv hr hT hP
     simp_all [Block.passiveForm]
 
@@ -2903,7 +2919,7 @@ theorem Block.getOps_declared_of_defUseWellFormed {df : P.Ident → Bool} (ss : 
     simp only [Block.getOps, Stmt.getOps, ExprOrNondet.getOps, List.nil_append, List.append_nil,
       List.mem_append] at ho
     exact ho.elim (ihT hT1 hd.1.1 o) (ihE hT2 hd.1.2 o)
-  case case8 => intro dv hT; simp_all [Block.treeForm]
+  case case9 => intro dv hT; simp_all [Block.treeForm]
   all_goals
     rename_i ih
     intro dv hT hd o ho
@@ -2974,7 +2990,8 @@ theorem Stmt.idents_subset_vars :
         ExprOrNondet.getVars, List.not_mem_nil, or_false] <;>
       (simp only [PureExpr.locVars, PureExpr.locUses,
         List.mem_append] at hx ⊢ <;> grind)
-  | .cmd (.cmd (.assert _ _ _)), x, hx | .cmd (.cmd (.assume _ _ _)), x, hx
+  | .cmd (.cmd (.assert _ _ _)), x, hx | .cmd (.cmd (.check _ _ _)), x, hx
+  | .cmd (.cmd (.assume _ _ _)), x, hx
   | .cmd (.cmd (.cover _ _ _)), x, hx => by
     simp_all [Stmt.idents, Stmt.getVars, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars]
   | .cmd (.call _ _ args _), x, hx => by
@@ -3145,6 +3162,7 @@ theorem Stmt.mem_idents_of_mem_freeVars :
   | .cmd (.cmd (.init _ _ (.det _) _)), _, h
   | .cmd (.cmd (.set _ (.det _) _)), _, h
   | .cmd (.cmd (.assume _ _ _)), _, h | .cmd (.cmd (.assert _ _ _)), _, h
+  | .cmd (.cmd (.check _ _ _)), _, h
   | .cmd (.cmd (.cover _ _ _)), _, h => by
     simp only [Stmt.freeVars, Stmt.idents, List.mem_cons, List.mem_append, mem_exprFV] at h ⊢
     first | exact h | exact .inr h
@@ -3175,6 +3193,7 @@ theorem Block.mem_idents_of_mem_freeVars :
       · cases e <;> simp_all [Stmt.idents, mem_exprFV]
       · exact .inr (Block.mem_idents_of_mem_freeVars rest h)
     | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.assert ..))
+    | .cmd (.cmd (.check ..))
     | .cmd (.cmd (.cover ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop ..
     | .exit .. =>
       simp only [Block.freeVars, List.mem_append] at h

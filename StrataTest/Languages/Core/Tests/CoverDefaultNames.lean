@@ -65,7 +65,7 @@ spec {
   requires int.ge(x, 0);
 }
 {
-  assert (true);
+  check (true);
   cover (true);
 };
 #end
@@ -77,7 +77,7 @@ procedure Test (x : int)
 spec {
   requires [Test_requires_0]: int.ge(x, 0);
   } {
-  assert [assert_0]: true;
+  check [assert_0]: true;
   cover [cover_0]: true;
 };
 -/
@@ -96,7 +96,7 @@ spec {
 }
 {
   cover (true);
-  assert (true);
+  check (true);
 };
 #end
 
@@ -108,7 +108,7 @@ spec {
   requires [Test_requires_0]: int.ge(x, 0);
   } {
   cover [cover_0]: true;
-  assert [assert_0]: true;
+  check [assert_0]: true;
 };
 -/
 #guard_msgs in

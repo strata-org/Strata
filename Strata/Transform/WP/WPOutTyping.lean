@@ -85,8 +85,7 @@ structure TypingLaws (Typ : P.Expr → P.Ty → Prop) (Ground : P.Ty → Prop) :
     ∀ v, e = .det v → ExprOK Typ Θ v ty
   | .cmd (.set loc e _) => ∃ x τ, P.toIdent? loc = some x ∧ Θ x = some τ ∧ Ground τ ∧
     ∀ v, e = .det v → ExprOK Typ Θ v τ
-  | .cmd (.assume _ e _) | .cmd (.assert _ e _) | .cmd (.cover _ e _) =>
-    ExprOK Typ Θ e HasBool.boolTy
+  | .cmd (.event _ _ e _) => ExprOK Typ Θ e HasBool.boolTy
   | .call _ _ _ _ => False
 
 mutual
@@ -219,6 +218,7 @@ theorem Stmt.wellTyped_of_tyOK [LawfulHasFvars P] (hL : TypingLaws Typ Ground) :
         simp only [PureExpr.locVars, hx, Option.toList_some, List.mem_singleton] at hy
         exact hy ▸ ⟨τ, hΓ _ (fv_set_tgt (loc := loc) (by simp [PureExpr.locVars, hx])) τ hτ, hg⟩⟩
   | .cmd (.cmd (.assume _ _ _)), _, h, hΓ | .cmd (.cmd (.assert _ _ _)), _, h, hΓ
+  | .cmd (.cmd (.check _ _ _)), _, h, hΓ
   | .cmd (.cmd (.cover _ _ _)), _, h, hΓ => ⟨trivial, h.1, h.2.annotates hΓ, trivial⟩
   | .cmd (.call _ _ _ _), _, h, _ => h.elim
   | .block _ b _, Γ, h, hΓ =>
@@ -371,7 +371,7 @@ private theorem resolveObls_ok :
       cs.mapM (fun (isCover, l, e, md) => do
         let e ← resolveE T Y e
         pure (if isCover then (.cmd (.cmd (.cover l e md)) : PStmt P)
-          else .cmd (.cmd (.assert l e md)))) = .ok cs' →
+          else .cmd (.cmd (.check l e md)))) = .ok cs' →
       (∀ c ∈ cs, WOK Typ T Y c.2.2.1 HasBool.boolTy) → Block.TyOK Typ Ground (tyOpt T Y) cs'
   | [], cs', h, _ => by cases h; trivial
   | c :: cs, cs', h, hc => by

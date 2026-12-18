@@ -348,8 +348,9 @@ private def inferExpr (expr : StmtExprMd) (expectedType : HighTypeMd)
         | some d => pure (some (← inferExpr d (⟨ .TInt, source ⟩) outputType))
         | none => pure none
       return ⟨.While (← inferExpr cond ⟨ .TBool, source ⟩ outputType) (← invs.mapM (inferExpr · ⟨ .TBool, source ⟩ outputType)) dec' (← inferExpr body ⟨ .TVoid, source⟩ outputType) postTest, source⟩
-  | .Assert condExpr summary =>
-      return ⟨.Assert (← inferExpr condExpr ⟨ .TBool, source ⟩ outputType) summary, source⟩
+  | .Assert condExpr summary checkOnly =>
+      return ⟨.Assert (← inferExpr condExpr ⟨ .TBool, source ⟩ outputType) summary checkOnly,
+        source⟩
   | .Assume cond =>
       return ⟨.Assume (← inferExpr cond ⟨ .TBool, source ⟩ outputType), source⟩
   | .Throw v =>

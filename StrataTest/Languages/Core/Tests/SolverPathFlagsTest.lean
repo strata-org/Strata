@@ -193,7 +193,7 @@ procedure P() {
   var x : int; var y : int; var z : int;
   havoc x; havoc y; havoc z;
   assume (int.gt(x, 0) && int.gt(y, 0) && int.gt(z, 0));
-  assert [no_cubes]: !(int.add(int.mul(int.mul(x, x), x), int.mul(int.mul(y, y), y)) ==
+  check [no_cubes]: !(int.add(int.mul(int.mul(x, x), x), int.mul(int.mul(y, y), y)) ==
     int.mul(int.mul(z, z), z));
 };
 #end
@@ -230,7 +230,7 @@ def launchOf (s : String) : SMT.IncrementalLaunch :=
 def havocPgm : StrataDDM.Program :=
 #strata
 program Core;
-procedure P() { var x : int; havoc x; assert [must_be_42]: (x == 42); };
+procedure P() { var x : int; havoc x; check [must_be_42]: (x == 42); };
 #end
 
 /-- Under `--incremental --cel-mode gating`, with the cvc5 found on the search path given by its

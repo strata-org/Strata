@@ -31,7 +31,7 @@ procedure basic()
     x := x + 1
   } while(x < 3)
     invariant 0 <= x && x <= 2;
-  assert x == 3
+  check x == 3
 };
 
 procedure runsAtLeastOnce()
@@ -43,7 +43,7 @@ procedure runsAtLeastOnce()
     x := x + 1
   } while(x < 3)
     invariant x == 5;
-  assert x == 6
+  check x == 6
 };
 
 procedure nested()
@@ -61,7 +61,7 @@ procedure nested()
   } while(x < 3)
     invariant 0 <= x
     invariant x <= 2;
-  assert x == 3
+  check x == 3
 };
 
 procedure breakOut()
@@ -76,7 +76,7 @@ procedure breakOut()
     } while(x < 5)
       invariant 0 <= x && x <= 2
   } early;
-  assert 2 <= x && x <= 3
+  check 2 <= x && x <= 3
 };
 
 procedure noInvariant()
@@ -87,7 +87,7 @@ procedure noInvariant()
   do {
     x := x + 1
   } while(x < 3);
-  assert x >= 3
+  check x >= 3
 };
 #end
 
@@ -108,8 +108,8 @@ procedure falsePostRejected()
     x := x + 1
   } while(x < 3)
     invariant 0 <= x && x <= 2;
-  assert x == 99
-//^^^^^^^^^^^^^^ error: assertion could not be proved
+  check x == 99
+//^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 

@@ -43,13 +43,13 @@ private def uninterp :=
 #strata
 program Core;
 function f(x : int) : int;
-procedure P(x : int) { assert [a]: f(x) == 1; };
+procedure P(x : int) { check [a]: f(x) == 1; };
 #end
 
 private def mapRead :=
 #strata
 program Core;
-procedure P(m : Map int int, x : int) { var y : int := m[0]; assert [t]: x != 7; };
+procedure P(m : Map int int, x : int) { var y : int := m[0]; check [t]: x != 7; };
 #end
 
 private def fib12 :=
@@ -61,7 +61,7 @@ decreases k
 procedure F(x : int, j : int) {
   assume [jj]: j == 12;
   var r : int := fib(j);
-  assert [t]: int.gt(x, 0);
+  check [t]: int.gt(x, 0);
 };
 #end
 
@@ -114,7 +114,7 @@ Core.CELMode.gating Core.VCGenMode.wp t: ❓ unknown (counterexample not confirm
 private def noLink :=
 #strata
 program Core;
-procedure P(x : int) { assert [a]: x != 5; cover [c]: x == 7; };
+procedure P(x : int) { check [a]: x != 5; cover [c]: x == 7; };
 #end
 
 /-- The default `--vcgen wp` order with `foldAxioms`, which has no counterexample link, before
@@ -183,7 +183,7 @@ private def runEmptied : IO Unit := do
 private def alwaysFalse :=
 #strata
 program Core;
-procedure P(y : int) { assert [alwaysFalse]: int.gt(y, y); };
+procedure P(y : int) { check [alwaysFalse]: int.gt(y, y); };
 #end
 
 /-- Under `--cel-mode gating` with the front-end phase as an external phase, for each check mode

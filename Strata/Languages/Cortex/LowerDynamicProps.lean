@@ -201,6 +201,7 @@ and every metadata set to `Core.coreLoc`. -/
   | .init x ty e md => .init x (sigLTy a b ty) (e.map (sigCExpr a b on)) md
   | .set x e md => .set x (e.map (sigCExpr a b on)) md
   | .assert l e md => .assert l (sigCExpr a b on e) md
+  | .check l e md => .check l (sigCExpr a b on e) md
   | .assume l e md => .assume l (sigCExpr a b on e) md
   | .cover l e md => .cover l (sigCExpr a b on e) md
 
@@ -1397,7 +1398,7 @@ theorem eraseExpr_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ)
   | .init _ t .nondet _ => ltyHasCon b t = false
   | .set l (.det e) _ => (∀ x ∈ l.exprs, Expr.hasCon b x = false) ∧ Expr.hasCon b e = false
   | .set l .nondet _ => ∀ x ∈ l.exprs, Expr.hasCon b x = false
-  | .assert _ e _ | .assume _ e _ | .cover _ e _ => Expr.hasCon b e = false
+  | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ => Expr.hasCon b e = false
 
 variable {a b} in
 /-- Erasing a base command that mentions no `b` and writes no location that is not a variable
@@ -1428,7 +1429,7 @@ theorem eraseCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ)
       simp only [BaseHasNoCon] at hc
       simp only [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, mapExprOrNondet, eraseRhs,
         ExprOrNondet.map, eraseTy_sig on hΓ hm hbs t hc]
-  | assert l e md | assume l e md | cover l e md =>
+  | assert l e md | check l e md | assume l e md | cover l e md =>
     simp only [BaseHasNoCon] at hc
     simp only [sigCCmd, sigCmd, eraseCmd, mapBaseCmd, hE e hc]
 
@@ -2302,6 +2303,7 @@ theorem checkedBaseCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs
     | stateAt e' lb =>
       cases e <;> exact congrArg ([·]) (resetCmd_sigCmd a b on (.set (Location.stateAt e' lb) _ md))
   | assert l e md => exact congrArg ([·]) (resetCmd_sigCmd a b on (.assert l e md))
+  | check l e md => exact congrArg ([·]) (resetCmd_sigCmd a b on (.check l e md))
   | assume l e md => exact congrArg ([·]) (resetCmd_sigCmd a b on (.assume l e md))
   | cover l e md => exact congrArg ([·]) (resetCmd_sigCmd a b on (.cover l e md))
 

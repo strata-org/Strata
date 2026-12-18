@@ -691,17 +691,20 @@ private theorem holdIn_right {I : ConditionInterp Expression} {w : I.World} :
     holdIn_right (h (ha _ List.mem_cons_self)) fun c hc => ha c (List.mem_cons_of_mem _ hc)
   | .assert _ :: _, _, h, ha =>
     holdIn_right h.2 fun c hc => ha c (List.mem_cons_of_mem _ hc)
+  | .check _ :: _, _, h, ha =>
+    holdIn_right h.2 fun c hc => ha c (List.mem_cons_of_mem _ hc)
   | .cover _ :: tl, _, h, ha =>
     holdIn_right (l := tl) h fun c hc => ha c (List.mem_cons_of_mem _ hc)
 
-/-- In a trace of assertions only, every assertion holds in `w` when they hold there. -/
-private theorem holdIn_asserts {α : Type} {I : ConditionInterp Expression} {w : I.World}
+/-- In a trace of check-only assertions only, every assertion holds in `w` when they hold
+    there. -/
+private theorem holdIn_checks {α : Type} {I : ConditionInterp Expression} {w : I.World}
     (f : α → EventArg Expression) :
-    ∀ {L : List α}, Trace.AssertionsHoldIn Expression I w (L.map fun a => .assert (f a)) →
+    ∀ {L : List α}, Trace.AssertionsHoldIn Expression I w (L.map fun a => .check (f a)) →
       ∀ a ∈ L, I.holds w (f a)
   | [], _, _, h => absurd h List.not_mem_nil
   | _ :: _, h, a, ha => (List.mem_cons.1 ha).elim (fun he => he ▸ h.1)
-      (holdIn_asserts f h.2 a)
+      (holdIn_checks f h.2 a)
 
 /-- An `assume false` does not hold. -/
 private theorem eval_false_ne (f : Expression.Factory) (σ : CoreStore) (m : ExpressionMetadata) :
@@ -728,43 +731,43 @@ private theorem run_wf {π : String → Option Procedure}
     obtain ⟨h', hf⟩ := ih hs.1
     exact ⟨h', hf.trans hs.2⟩
 
-/-- The `assert`s of `L` run, leaving the store unchanged, emitting their conditions. -/
-private theorem run_asserts {π : String → Option Procedure} (G : DetCFG) (l : String)
+/-- The checks of `L` run, leaving the store unchanged, emitting their conditions. -/
+private theorem run_checks {π : String → Option Procedure} (G : DetCFG) (l : String)
     (tr : Imperative.TransferCmd String Expression) (ρ : Imperative.Env Expression) :
     ∀ (L : List (String × Procedure.Check)),
       ReflTransTrace (coreCFGStep π)
-        (.inBlock G l (L.map (fun p => .cmd (.assert p.1 p.2.expr p.2.md))) tr ρ)
-        (L.map fun p => .assert
+        (.inBlock G l (L.map (fun p => .cmd (.check p.1 p.2.expr p.2.md))) tr ρ)
+        (L.map fun p => .check
           { factory := ρ.factory, store := ρ.store, label := p.1, expr := p.2.expr,
             metadata := p.2.md })
         (.inBlock G l [] tr ρ)
   | [] => .refl _
-  | _ :: L => .step _ _ _ _ _ (.step_cmd (.cmd_sem EvalCmdE.eval_assert)) (run_asserts G l tr ρ L)
+  | _ :: L => .step _ _ _ _ _ (.step_cmd (.cmd_sem EvalCmdE.eval_check)) (run_checks G l tr ρ L)
 
-/-- From a finished configuration of `C`, the bracketed CFG runs the `assert`s of the checked
+/-- From a finished configuration of `C`, the bracketed CFG runs the checks of the checked
     postconditions `L` in the final environment, unless the block `C` finished in has an
     `assume false`, which `t` then holds. -/
 private theorem tail_run {π : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {C : DetCFG} {reqs ens : List Command} {L : List (String × Procedure.Check)}
-    (hens : ens = L.map fun q => .cmd (.assert q.1 q.2.expr q.2.md))
+    (hens : ens = L.map fun q => .cmd (.check q.1 q.2.expr q.2.md))
     {t : Trace Expression} {ρ' : Imperative.Env Expression}
     {b : CFGConfig String Command Expression}
     (hs : Sim F C reqs ens t (.terminal ρ') b)
     (hval : WellFormedSemanticEvalVal ρ'.factory) :
     FalseAssumed F t ∨ ∃ b', ReflTransTrace (coreCFGStep π) b
-      (L.map fun q => .assert
+      (L.map fun q => .check
         { factory := ρ'.factory, store := ρ'.store, label := q.1, expr := q.2.expr,
           metadata := q.2.md }) b' := by
   subst hens
   obtain ⟨-, l, blk, md, hl, htr, ha, rfl⟩ := hs
   by_cases hr : bracketReturns blk
   · simp only [bracketTail, hr, ite_true]
-    cases hx : bracketExit C (L.map fun q => .cmd (.assert q.1 q.2.expr q.2.md)) with
-    | none => exact .inr ⟨_, by simpa [htr] using run_asserts (π := π) _ l _ ρ' L⟩
+    cases hx : bracketExit C (L.map fun q => .cmd (.check q.1 q.2.expr q.2.md)) with
+    | none => exact .inr ⟨_, by simpa [htr] using run_checks (π := π) _ l _ ρ' L⟩
     | some x =>
       refine .inr ⟨_, .step _ [] _ _ _ (.goto_true (hval.eval_tt ρ'.store))
         (.step _ [] _ _ _ (.fetch (bracketCfgSpec_lookup_exit (reqs := reqs) hx))
-          (run_asserts (π := π) _ x _ ρ' L))⟩
+          (run_checks (π := π) _ x _ ρ' L))⟩
   · refine .inl ?_
     simp only [bracketReturns, htr, Bool.not_eq_true', Bool.not_eq_false] at hr
     obtain ⟨c, hc, hm⟩ := List.any_eq_true.1 hr
@@ -868,14 +871,14 @@ theorem bracketCfgSpec_tripleUnstructured (π : String → Option Procedure)
       · exact absurd hfF hne
     have hv := hvalid { ρ with store := dropVars (bracketDeclNames p.header) ρ.store } b'' _
       ⟨hfac, hA _ hAρ, hgate⟩ (hb.trans _ hb'')
-    have hall := holdIn_asserts _ (holdIn_right
+    have hall := holdIn_checks _ (holdIn_right
       ((Trace.AssertionsValid_iff_assertionsHoldIn _ _).1 hv w) ((hpreT w).append hw))
     intro label check hmem hattr world
     refine .inl ⟨hF', ?_⟩
     rcases hall (label, check) (List.mem_filter.2 ⟨hmem, by simpa using hattr⟩) with
       ⟨-, he⟩ | ⟨hne, -⟩
     · refine Eq.trans ?_ he
-      have hmc : CmdExt.cmd (Cmd.assert label check.expr check.md) ∈ ensuresCmds p.spec := by
+      have hmc : CmdExt.cmd (Cmd.check label check.expr check.md) ∈ ensuresCmds p.spec := by
         rw [ensuresCmds_eq]
         exact List.mem_map.2 ⟨(label, check), List.mem_filter.2 ⟨hmem, by simpa using hattr⟩, rfl⟩
       have hagree : ∀ x ∈ HasFvars.getFvars check.expr,

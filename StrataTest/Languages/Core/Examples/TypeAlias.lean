@@ -26,7 +26,7 @@ const fooConst2 : Foo int bool;
 procedure P () {
   assume [fooConst1_value]: (fooConst1 == fooVal);
   assume [fooConst2_value]: (fooConst2 == fooVal);
-  assert [fooAssertion]: (fooConst1 == fooConst2);
+  check [fooAssertion]: (fooConst1 == fooConst2);
 };
 #end
 
@@ -55,7 +55,7 @@ const fooConst2 : Foo (Foo int bool) bool;
 procedure P () {
   assume [fooConst1_value]: (fooConst1 == fooVal);
   assume [fooConst2_value]: (fooConst2 == fooVal);
-  assert [fooAssertion]: (fooConst1 == fooConst2);
+  check [fooAssertion]: (fooConst1 == fooConst2);
 };
 #end
 
@@ -78,7 +78,7 @@ procedure P ()
 {
   assume [fooConst1_value]: fooConst1 == fooVal;
   assume [fooConst2_value]: fooConst2 == fooVal;
-  assert [fooAssertion]: fooConst1 == fooConst2;
+  check [fooAssertion]: fooConst1 == fooConst2;
 };
 -/
 #guard_msgs in
@@ -113,7 +113,7 @@ procedure test () {
   var d : MapInt, k : int, v : int, b : bool;
   b := MapGetEq(d, k, v);
   assume (v == 0);
-  assert (b == MapGetEq(d, k, 0));
+  check (b == MapGetEq(d, k, 0));
 };
 #end
 

@@ -45,7 +45,7 @@ program Core;
 
 procedure Callee(inout T : bool)
 {
-  assert [inner]: old T;
+  check [inner]: old T;
 };
 
 procedure Caller()
@@ -60,7 +60,7 @@ info: ok: program Core;
 
 procedure Callee (inout T : bool)
 {
-  assert [inner]: old T;
+  check [inner]: old T;
 };
 procedure Caller ()
 {
@@ -68,7 +68,7 @@ procedure Caller ()
   $__inline1_Callee$inlined: {
     var $__inline1_T : bool := T;
     var $__inline1$old_T : bool := $__inline1_T;
-    assert [$__inline1_inner]: $__inline1$old_T;
+    check [$__inline1_inner]: $__inline1$old_T;
     T := $__inline1_T;
   }
 };
@@ -84,7 +84,7 @@ program Core;
 
 procedure Callee2(inout X : int, inout Y : int)
 {
-  assert [inner]: old X == old Y;
+  check [inner]: old X == old Y;
 };
 
 procedure Caller2()
@@ -100,7 +100,7 @@ info: ok: program Core;
 
 procedure Callee2 (inout X : int, inout Y : int)
 {
-  assert [inner]: old X == old Y;
+  check [inner]: old X == old Y;
 };
 procedure Caller2 ()
 {
@@ -111,7 +111,7 @@ procedure Caller2 ()
     var $__inline1_Y : int := Y;
     var $__inline1$old_X : int := $__inline1_X;
     var $__inline1$old_Y : int := $__inline1_Y;
-    assert [$__inline1_inner]: $__inline1$old_X == $__inline1$old_Y;
+    check [$__inline1_inner]: $__inline1$old_X == $__inline1$old_Y;
     X := $__inline1_X;
     Y := $__inline1_Y;
   }
@@ -129,7 +129,7 @@ program Core;
 
 procedure Callee3(inout T : bool)
 {
-  assert [inner]: old T;
+  check [inner]: old T;
 };
 
 procedure Caller3()
@@ -145,7 +145,7 @@ info: ok: program Core;
 
 procedure Callee3 (inout T : bool)
 {
-  assert [inner]: old T;
+  check [inner]: old T;
 };
 procedure Caller3 ()
 {
@@ -153,13 +153,13 @@ procedure Caller3 ()
   $__inline1_Callee3$inlined: {
     var $__inline1_T : bool := T;
     var $__inline1$old_T : bool := $__inline1_T;
-    assert [$__inline1_inner]: $__inline1$old_T;
+    check [$__inline1_inner]: $__inline1$old_T;
     T := $__inline1_T;
   }
   $__inline2_Callee3$inlined: {
     var $__inline2_T : bool := T;
     var $__inline2$old_T : bool := $__inline2_T;
-    assert [$__inline2_inner]: $__inline2$old_T;
+    check [$__inline2_inner]: $__inline2$old_T;
     T := $__inline2_T;
   }
 };
@@ -178,7 +178,7 @@ program Core;
 procedure MixedCallee(inout X : int, out Y : int)
 {
   Y := X;
-  assert [inner]: old X == X;
+  check [inner]: old X == X;
 };
 
 procedure MixedCaller(out R : int)
@@ -194,7 +194,7 @@ info: ok: program Core;
 procedure MixedCallee (inout X : int, out Y : int)
 {
   Y := X;
-  assert [inner]: old X == X;
+  check [inner]: old X == X;
 };
 procedure MixedCaller (out R : int)
 {
@@ -204,7 +204,7 @@ procedure MixedCaller (out R : int)
     var $__inline1$old_X : int := $__inline1_X;
     var $__inline1_Y : int;
     $__inline1_Y := $__inline1_X;
-    assert [$__inline1_inner]: $__inline1$old_X == $__inline1_X;
+    check [$__inline1_inner]: $__inline1$old_X == $__inline1_X;
     X := $__inline1_X;
     R := $__inline1_Y;
   }
@@ -221,7 +221,7 @@ program Core;
 
 procedure PolyCallee<a>(inout T : a)
 {
-  assert [inner]: old T == T;
+  check [inner]: old T == T;
 };
 
 procedure PolyCaller()
@@ -236,7 +236,7 @@ info: ok: program Core;
 
 procedure PolyCallee<a> (inout T : a)
 {
-  assert [inner]: old T == T;
+  check [inner]: old T == T;
 };
 procedure PolyCaller ()
 {
@@ -244,7 +244,7 @@ procedure PolyCaller ()
   $__inline1_PolyCallee$inlined: {
     var $__inline1_T : int := T;
     var $__inline1$old_T : int := $__inline1_T;
-    assert [$__inline1_inner]: $__inline1$old_T == $__inline1_T;
+    check [$__inline1_inner]: $__inline1$old_T == $__inline1_T;
     T := $__inline1_T;
   }
 };
@@ -316,7 +316,7 @@ program Core;
 procedure NestedCallee(inout T : int)
 {
   if (int.gt(T, 0)) {
-    assert [inner]: old T == T;
+    check [inner]: old T == T;
   } else {
     T := int.sub(T, 1);
   }
@@ -335,7 +335,7 @@ info: ok: program Core;
 procedure NestedCallee (inout T : int)
 {
   if (int.gt(T, 0)) {
-    assert [inner]: old T == T;
+    check [inner]: old T == T;
   } else {
     T := int.sub(T, 1);
   }
@@ -347,7 +347,7 @@ procedure NestedCaller ()
     var $__inline1_T : int := T;
     var $__inline1$old_T : int := $__inline1_T;
     if (int.gt($__inline1_T, 0)) {
-      assert [$__inline1_inner]: $__inline1$old_T == $__inline1_T;
+      check [$__inline1_inner]: $__inline1$old_T == $__inline1_T;
     } else {
       $__inline1_T := int.sub($__inline1_T, 1);
     }
@@ -397,7 +397,7 @@ procedure AbsCaller (out R : int)
     var $__inline1_X : int := X;
     var $__inline1$old_X : int := $__inline1_X;
     var $__inline1_Y : int;
-    assert [$__inline1_pre]: int.gt($__inline1_X, 0);
+    check [$__inline1_pre]: int.gt($__inline1_X, 0);
     havoc $__inline1_X;
     assume [$__inline1_post]: $__inline1_Y == $__inline1$old_X;
     assume [$__inline1_freePost]: int.gt($__inline1_X, $__inline1$old_X);

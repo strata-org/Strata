@@ -60,7 +60,7 @@ def E2E_SimpleAssert :=
 #strata
 program Core;
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -79,7 +79,7 @@ procedure test(x : int)
 spec {
   requires (int.gt(x, 0));
 } {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -101,7 +101,7 @@ procedure test(x : int)
 spec {
   ensures (int.gt(x, 0));
 } {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -136,7 +136,7 @@ def E2E_BVOps :=
 program Core;
 procedure test(x : bv W32, y : bv W32) {
   var z : bv W32 := bv32.add(x, y);
-  assert (bv32.uGt(z, bv{32}(0)));
+  check (bv32.uGt(z, bv{32}(0)));
 };
 #end
 
@@ -159,7 +159,7 @@ spec {
   ensures (int.ge(x, 0));
 }
 {
-  assert (int.ge(x, 0));
+  check (int.ge(x, 0));
 };
 #end
 
@@ -259,7 +259,7 @@ def E2E_Axiom :=
 program Core;
 axiom [positive_fact]: (int.gt(42, 0));
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -279,7 +279,7 @@ const b : int;
 const c : int;
 distinct [abc]: [a, b, c];
 procedure test() {
-  assert (a != b);
+  check (a != b);
 };
 #end
 
@@ -317,7 +317,7 @@ function myStrInRe(s : string, r : regex) : bool;
 function myReStar(r : regex) : regex;
 function myStrToRe(s : string) : regex;
 procedure test(s : string) {
-  assert (myStrInRe(s, myReStar(myStrToRe("abc"))));
+  check (myStrInRe(s, myReStar(myStrToRe("abc"))));
 };
 #end
 
@@ -344,7 +344,7 @@ procedure caller(x : int) {
   } else {
     b := 0;
   }
-  assert (int.ge(b, 0));
+  check (int.ge(b, 0));
 };
 #end
 
@@ -367,7 +367,7 @@ def E2E_LambdaValuedLocalFunction :=
 program Core;
 procedure test(x : int) {
   function double(n : int) : int { int.add(n, n) }
-  assert (int.ge(double(x), 0) || int.lt(double(x), 0));
+  check (int.ge(double(x), 0) || int.lt(double(x), 0));
 };
 #end
 
@@ -384,7 +384,7 @@ def E2E_ReLoopLiteralBounds :=
 #strata
 program Core;
 procedure test(s : string) {
-  assert (str.in.re(s, re.loop(re.range("a", "z"), 1, 3)));
+  check (str.in.re(s, re.loop(re.range("a", "z"), 1, 3)));
 };
 #end
 
@@ -419,7 +419,7 @@ def E2E_SourceLoc :=
 #strata
 program Core;
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -432,14 +432,14 @@ procedure test(x : int) {
 -------------------------------------------------------------------------------
 
 -- Test: property summary in metadata flows to GOTO JSON comment field
--- We parse a Core program, then inject a property summary into the assert's
+-- We parse a Core program, then inject a property summary into the check's
 -- metadata before translating to GOTO.
 
 private def injectPropertySummary (stmts : List Core.Statement) (msg : String)
     : List Core.Statement :=
   stmts.map fun s => match s with
-    | .cmd (.cmd (.assert label b md)) =>
-      .cmd (.cmd (.assert label b (md.withPropertySummary msg)))
+    | .cmd (.cmd (.check label b md)) =>
+      .cmd (.cmd (.check label b (md.withPropertySummary msg)))
     | other => other
 
 -- This helper is exercised only against structured Core programs because
@@ -466,7 +466,7 @@ def E2E_PropertySummary :=
 #strata
 program Core;
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -519,7 +519,7 @@ program Core;
 procedure test() {
   var x : string;
   x := "ab";
-  assert (x == x);
+  check (x == x);
 };
 #end
 
@@ -529,7 +529,7 @@ program Core;
 procedure test() {
   var x : cpString;
   x := cp"a\u{e0001}b";
-  assert (x == x);
+  check (x == x);
 };
 #end
 
@@ -540,7 +540,7 @@ def E2E_CpStringConstant :=
 #strata
 program Core;
 procedure test() {
-  assert cp"a" == cp"a";
+  check cp"a" == cp"a";
 };
 #end
 
@@ -550,7 +550,7 @@ def E2E_NestedStringCarriers :=
 #strata
 program Core;
 procedure test(x : Map cpString u8String) {
-  assert true;
+  check true;
 };
 #end
 
@@ -559,7 +559,7 @@ def E2E_StringMapKey :=
 #strata
 program Core;
 procedure test(m : Map cpString int) {
-  assert true;
+  check true;
 };
 #end
 
@@ -568,7 +568,7 @@ def E2E_FunctionTypedParameter :=
 #strata
 program Core;
 procedure test(f : int -> int) {
-  assert true;
+  check true;
 };
 #end
 
@@ -579,7 +579,7 @@ def E2E_DeclaredStringLocal :=
 program Core;
 procedure test() {
   var s : u8String;
-  assert true;
+  check true;
 };
 #end
 
@@ -588,7 +588,7 @@ def E2E_DeclaredNestedStringLocal :=
 program Core;
 procedure test() {
   var m : Map int cpString;
-  assert true;
+  check true;
 };
 #end
 
@@ -599,7 +599,7 @@ def E2E_StringOperatorResult :=
 #strata
 program Core;
 procedure test() {
-  assert cpstr.len(cpstr.from_int(1)) == 1;
+  check cpstr.len(cpstr.from_int(1)) == 1;
 };
 #end
 
@@ -608,7 +608,7 @@ def E2E_Predicate :=
 program Core;
 procedure test(s : string) {
   assume (str.ascii(s));
-  assert (str.latin1(s));
+  check (str.latin1(s));
 };
 #end
 
@@ -717,7 +717,7 @@ def E2E_SymbolicLoopBound :=
 program Core;
 procedure test(m : int) {
   var n : int;
-  assert str.in.re("ab", re.loop(re.range("a", "z"), m, n));
+  check str.in.re("ab", re.loop(re.range("a", "z"), m, n));
 };
 #end
 
@@ -733,8 +733,8 @@ def E2E_RejectionAfterInternalError :=
 program Core;
 procedure test() {
   var n : int;
-  assert (fun s : string => s)("a") == "b";
-  assert str.in.re("ab", re.loop(re.range("a", "z"), 1, n));
+  check (fun s : string => s)("a") == "b";
+  check str.in.re("ab", re.loop(re.range("a", "z"), 1, n));
 };
 #end
 
@@ -754,7 +754,7 @@ program Core;
 procedure test() {
   var x : string;
   x := "a\u{d800}b";
-  assert (x == x);
+  check (x == x);
 };
 #end
 
@@ -773,7 +773,7 @@ def E2E_Ascription :=
 program Core;
 procedure test() {
   var x : int := (5 : int);
-  assert (x == 5);
+  check (x == 5);
 };
 #end
 
@@ -783,7 +783,7 @@ def E2E_NoAscription :=
 program Core;
 procedure test() {
   var x : int := 5;
-  assert (x == 5);
+  check (x == 5);
 };
 #end
 

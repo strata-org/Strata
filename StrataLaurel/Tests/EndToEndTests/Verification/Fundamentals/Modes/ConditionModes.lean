@@ -74,15 +74,15 @@ procedure checkedReqNotAssumed(x: int) returns (r: int)
   checked requires x > 0
   opaque
 {
-  assert x > 0;
-//^^^^^^^^^^^^ error: assertion does not hold
+  check x > 0;
+//^^^^^^^^^^^ error: assertion does not hold
   r := x
 };
 procedure plainReqAssumed(x: int) returns (r: int)
   requires x > 0
   opaque
 {
-  assert x > 0;
+  check x > 0;
   r := x
 };
 #end
@@ -128,7 +128,7 @@ procedure usesCheckedEnsures()
   opaque
 {
   var v: int := checkedEnsuresCallee(3);
-  assert v > 3
-//^^^^^^^^^^^^ error: assertion does not hold
+  check v > 3
+//^^^^^^^^^^^ error: assertion does not hold
 };
 #end

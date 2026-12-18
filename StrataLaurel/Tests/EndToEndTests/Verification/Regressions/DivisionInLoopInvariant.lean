@@ -69,8 +69,8 @@ program Laurel;
 procedure divisionInAssert(k: int)
   opaque
 {
-  assert 4 / 2 == 2;
-  assert (2 * k) / 2 == k
+  check 4 / 2 == 2;
+  check (2 * k) / 2 == k
 };
 
 procedure divisionInPostcondition(k: int) returns (r: int)

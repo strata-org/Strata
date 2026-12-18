@@ -269,14 +269,18 @@ Detect if statements contain any `cover` commands.
 -/
 def Statements.containsCovers (ss : Statements) : Bool :=
   Statements.containsCmds
-    (fun c => match c with | .cover _ _ _ => true | _ => false) ss
+    (fun c => match c with
+      | .cover _ _ _ => true
+      | .assert .. | .check .. | .assume .. | .init .. | .set .. => false) ss
 
 /--
-Detect if statements contain any `assert` commands.
+Detect if statements contain any `assert` or `check` commands.
 -/
 def Statements.containsAsserts (ss : Statements) : Bool :=
   Statements.containsCmds
-    (fun c => match c with | .assert _ _ _ => true | _ => false) ss
+    (fun c => match c with
+      | .assert _ _ _ | .check _ _ _ => true
+      | .assume .. | .cover .. | .init .. | .set .. => false) ss
 
 mutual
 /--
@@ -285,7 +289,8 @@ Collect all `cover` commands from a statement `s` with their labels and metadata
 def Statement.collectCovers (s : Statement) : List (String × Imperative.MetaData Expression) :=
   match s with
   | .cmd (.cmd (.cover label _expr md)) => [(label, md)]
-  | .cmd _ => []
+  | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.check ..)) | .cmd (.cmd (.assume ..))
+  | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..) => []
   | .block _ inner_ss _ => Statements.collectCovers inner_ss
   | .ite _ then_ss else_ss _ => Statements.collectCovers then_ss ++ Statements.collectCovers else_ss
   | .loop _ _ _ body_ss _ => Statements.collectCovers body_ss
@@ -304,19 +309,20 @@ end
 
 mutual
 /--
-Collect all `assert` commands from a statement `s` with their labels and metadata.
+Collect all `assert` and `check` commands from a statement `s` with their labels and metadata.
 -/
 def Statement.collectAsserts (s : Statement) : List (String × Imperative.MetaData Expression) :=
   match s with
-  | .cmd (.cmd (.assert label _expr md)) => [(label, md)]
-  | .cmd _ => []
+  | .cmd (.cmd (.assert label _expr md)) | .cmd (.cmd (.check label _expr md)) => [(label, md)]
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) => []
   | .block _ inner_ss _ => Statements.collectAsserts inner_ss
   | .ite _ then_ss else_ss _ => Statements.collectAsserts then_ss ++ Statements.collectAsserts else_ss
   | .loop _ _ _ body_ss _ => Statements.collectAsserts body_ss
   | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 /--
-Collect all `assert` commands from statements `ss` with their labels and metadata.
+Collect all `assert` and `check` commands from statements `ss` with their labels and metadata.
 -/
 def Statements.collectAsserts (ss : Statements) : List (String × Imperative.MetaData Expression) :=
   match ss with

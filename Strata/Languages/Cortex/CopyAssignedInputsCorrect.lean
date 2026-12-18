@@ -113,7 +113,7 @@ state at a snapshot label (`LocExpr.noCustomStamp`) and whose variables are `Fre
 /-- The event `e'` is the event `e` up to its condition: the same kind, label, metadata and
 factory, and a condition with the same value in its store. -/
 @[expose] def SameEval : Event Core.Expression → Event Core.Expression → Prop
-  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .assume a, .assume b | .cover a, .cover b =>
     b.label = a.label ∧ b.metadata = a.metadata ∧ b.factory = a.factory ∧
       Core.Expression.eval b.factory b.store b.expr = Core.Expression.eval a.factory a.store a.expr
   | _, _ => False

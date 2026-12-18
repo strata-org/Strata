@@ -31,7 +31,7 @@ axiom forall m: Heap, kk: Ref, vv: Struct :: m[kk := vv][kk] == vv;
 procedure test(h: Heap, ref: Ref, field: Field)
 {
   var newH: Heap := h[ref := h[ref][field := int.add(h[ref][field], 1)]];
-  assert [assert0]: newH[ref][field] == int.add(h[ref][field], 1);
+  check [assert0]: newH[ref][field] == int.add(h[ref][field], 1);
 };
 
 #end
@@ -52,7 +52,7 @@ axiom [axiom_3]: forall m : Heap :: forall kk : Ref :: forall vv : Struct :: (m[
 procedure test (h : Heap, ref : Ref, |field| : Field)
 {
   var newH : Heap := h[ref := (h[ref])[|field| := int.add((h[ref])[|field|], 1)]];
-  assert [assert0]: (newH[ref])[|field|] == int.add((h[ref])[|field|], 1);
+  check [assert0]: (newH[ref])[|field|] == int.add((h[ref])[|field|], 1);
 };
 -/
 #guard_msgs in

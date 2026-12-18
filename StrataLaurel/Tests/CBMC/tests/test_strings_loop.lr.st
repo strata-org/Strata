@@ -9,8 +9,8 @@ procedure main()
       s := s ^ "a";
       i := i + 1
     };
-    assert i == 3;
-    assert i == 4;
-    assert s == "aaa";
-    assert s == "aa"
+    check i == 3;
+    check i == 4;
+    check s == "aaa";
+    check s == "aa"
 };

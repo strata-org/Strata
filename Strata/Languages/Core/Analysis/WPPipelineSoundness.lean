@@ -3013,13 +3013,14 @@ theorem contractTripleOverStd_coreFactory (p : Program) (params : Core.Logic.Ini
 
 /-- **The validity of a target trace gives the validity of the last assertion of a related
     source trace**: whenever `R` relates `t` to `t'` and every assertion of `t'` is valid under
-    `I'`, if `t` ends in an assertion, that assertion holds, under `I`, in every world in which
-    the assumptions before it hold. Applied to every prefix of a run, it gives every assertion of
-    the run, so a relation constraining only the last event qualifies. -/
+    `I'`, if `t` ends in an assertion (an `assert` or a `check` event), that assertion holds,
+    under `I`, in every world in which the assumptions before it hold. Applied to every prefix of
+    a run, it gives every assertion of the run, so a relation constraining only the last event
+    qualifies. -/
 @[expose] def LastAssertReflected (R : List (Event Expression) → List (Event Expression) → Prop)
     (I I' : Imperative.ConditionInterp Expression) : Prop :=
   ∀ t t', R t t' → Trace.AssertionsValid Expression I' t' →
-    ∀ t₀ c, t = t₀ ++ [Imperative.Event.assert c] →
+    ∀ t₀ c, (t = t₀ ++ [Imperative.Event.assert c] ∨ t = t₀ ++ [Imperative.Event.check c]) →
       ∀ w, Trace.AssumptionsHold Expression I w t₀ → I.holds w c
 
 /-! ## Free preconditions -/

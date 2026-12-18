@@ -280,6 +280,7 @@ where
     | .cmd (.init v ty e _) => .cmd (.init v ty e #[])
     | .cmd (.set v e _) => .cmd (.set v e #[])
     | .cmd (.assert l b _) => .cmd (.assert l b #[])
+    | .cmd (.check l b _) => .cmd (.check l b #[])
     | .cmd (.assume l b _) => .cmd (.assume l b #[])
     | .cmd (.cover l b _) => .cmd (.cover l b #[])
     | .call q tys args _ => .call q tys args #[]

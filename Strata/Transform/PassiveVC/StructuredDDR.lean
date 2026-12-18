@@ -222,7 +222,7 @@ private theorem StmtRelI.shape {F : String → Prop} {R R' : Renames} {st st' : 
   | initKeep hc =>
     exact ⟨by simp [Statement.noCalls, Stmt.allSubstmts, Statement.isNotCall],
       Stmt.noLoops_cmd _, fun x hx => .inl hx⟩
-  | set | havoc | assert | assume | cover =>
+  | set | havoc | assert | check | assume | cover =>
     exact ⟨by simp [Statement.noCalls, Stmt.allSubstmts, Statement.isNotCall],
       Stmt.noLoops_cmd _, fun x hx => .inl hx⟩
   | exit =>
@@ -1141,28 +1141,28 @@ theorem EvLe.trans {a b c : Imperative.Event Expression} (h1 : EvLe a b) (h2 : E
 theorem claimK_of_evLe {k : Bool} {a : AssertId Expression} {e : Expression.Expr}
     {tr tr' : List (Imperative.Event Expression)} (h : Imperative.WP.ClaimK k a e tr)
     (hr : List.Rel₂ EvLe tr tr') : ∃ e', Imperative.WP.ClaimK k a e' tr' := by
-  obtain ⟨evs, arg, rfl, hassm, hfail, -⟩ := h
+  obtain ⟨evs, ev, rfl, hassm, hfail, hk⟩ := h
   obtain ⟨evs', last, rfl, hevs, hlast⟩ := List.Rel₂.append_inv hr
-  cases hlast with
-  | cons hev hnil =>
-    cases hnil
-    rename_i ev'
-    refine ⟨ev'.condition.expr, evs', ev'.condition, ?_, fun c hc => ?_, ?_, rfl⟩
-    · cases k <;> cases ev' <;> simp_all [EvLe, Event.Matches, Event.condition]
-    · obtain ⟨x, hx, hrx⟩ := hevs.exists_of_mem_right hc
-      cases x with
-      | assume c0 =>
-        obtain ⟨hf, -, -, he⟩ := hrx
-        show Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)
-        exact hf ▸ he _ (hassm c0 hx)
-      | assert _ | cover _ => exact hrx.elim
-    · cases k <;> cases ev' <;> simp only [EvLe, Event.Matches, Bool.false_eq_true,
-        ite_false, ite_true] at hev hfail ⊢
-      all_goals first
-        | exact hev.elim
-        | (obtain ⟨hf, hl, hm, he⟩ := hev
-           obtain ⟨hl', hm', hx, hv⟩ := hfail
-           exact ⟨hl.symm.trans hl', hm.symm.trans hm', rfl, hf ▸ he _ hv⟩)
+  obtain ⟨ev', rfl, hev⟩ : ∃ ev', last = [ev'] ∧ EvLe ev ev' := by
+    cases hlast with
+    | cons hev hnil => cases hnil; exact ⟨_, rfl, hev⟩
+  refine ⟨ev'.condition.expr, evs', ev', rfl, fun c hc => ?_, ?_, ?_⟩
+  · obtain ⟨x, hx, hrx⟩ := hevs.exists_of_mem_right hc
+    cases x with
+    | assume c0 =>
+      obtain ⟨hf, -, -, he⟩ := hrx
+      show Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)
+      exact hf ▸ he _ (hassm c0 hx)
+    | assert _ | check _ | cover _ => exact hrx.elim
+  · cases ev <;> cases ev' <;>
+      simp only [EvLe, Event.Matches, BigStep.FailsAt, Event.condition] at hev hfail ⊢
+    all_goals first
+      | exact hev.elim
+      | exact hfail.elim
+      | (obtain ⟨hf, hl, hm, he⟩ := hev
+         obtain ⟨hl', hm', hx, hv⟩ := hfail
+         exact ⟨hl.symm.trans hl', hm.symm.trans hm', trivial, hf ▸ he _ hv⟩)
+  · cases ev <;> cases ev' <;> simp_all [EvLe, Event.Matches, Event.isAssertion]
 
 end
 end Core.PassiveVC

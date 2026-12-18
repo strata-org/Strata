@@ -124,7 +124,7 @@ private theorem freeVars_cmd_cons (c : Cmd Core.Expression)
       Cmd.modifiedVars, ExprOrNondet.getVars, Cmd.definedVars, List.mem_append, List.mem_cons,
       List.nil_append, List.not_mem_nil, Core.Expression.locUses_eq, Core.Expression.locVars_eq, List.singleton_append,
       exprFV, Strata.Util.OrderedSet.mem_eraseDups] <;> grind
-  | assert l e md | assume l e md | cover l e md =>
+  | assert l e md | check l e md | assume l e md | cover l e md =>
     simp only [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars, Cmd.getVars,
       Cmd.modifiedVars, Cmd.definedVars, List.mem_append, List.append_nil, List.not_mem_nil,
       exprFV, Strata.Util.OrderedSet.mem_eraseDups]
@@ -416,7 +416,7 @@ private theorem StmtRelI.labels_types {F : String → Prop} {R R' : Renames} {st
     Block.getBlockLabels.stmtGetBlockLabels s' = Block.getBlockLabels.stmtGetBlockLabels s ∧
       Stmt.initTypes s' = Stmt.initTypes s := by
   cases h with
-  | initRen | initKeep | set | havoc | assert | assume | cover | exit =>
+  | initRen | initKeep | set | havoc | assert | check | assume | cover | exit =>
     exact ⟨rfl, rfl⟩
   | block hb =>
     obtain ⟨h1, h2⟩ := ListRelI.labels_types hb

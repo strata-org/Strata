@@ -227,7 +227,7 @@ rec function f (@[cases] t : Tree, k : int) : bool
 
 procedure P()
 {
-  assert [bogus]: f(Leaf(1), 0) && !(f(Leaf(1), 0));
+  check [bogus]: f(Leaf(1), 0) && !(f(Leaf(1), 0));
 };
 #end
 
@@ -368,7 +368,7 @@ rec function g (@[cases] t : Tree, k : int) : bool
 
 procedure P()
 {
-  assert [bogus]: g(Leaf(1), 0) && !(g(Leaf(1), 0));
+  check [bogus]: g(Leaf(1), 0) && !(g(Leaf(1), 0));
 };
 #end
 
@@ -481,7 +481,7 @@ function square (x : int) : int { int.mul(x, x) }
 
 procedure P(x : int)
 {
-  assert [uses_square]: int.ge(square(x), 0);
+  check [uses_square]: int.ge(square(x), 0);
 };
 #end
 
@@ -520,7 +520,7 @@ rec function pid<a>(@[cases] xs : MyList a) : MyList a
 
 procedure P(xs : MyList int)
 {
-  assert [same]: pid(xs) == pid(xs);
+  check [same]: pid(xs) == pid(xs);
 };
 #end
 
@@ -624,12 +624,12 @@ rec function bad2 (@[cases] n : MyNat) : int
 
 procedure P(m : MyNat)
 {
-  assert [vac2]: int.lt(bad2(m), bad2(m));
+  check [vac2]: int.lt(bad2(m), bad2(m));
 };
 
 procedure Unrelated(z : int)
 {
-  assert [unrelated]: int.lt(z, z);
+  check [unrelated]: int.lt(z, z);
 };
 #end
 
@@ -716,7 +716,7 @@ function h(x : int) : int
 { f(x) }
 procedure P(x : int)
 {
-  assert [p]: h(x) == x;
+  check [p]: h(x) == x;
 };
 #end
 
@@ -735,7 +735,7 @@ rec function f (n : MyNat) : int
 };
 procedure P()
 {
-  assert [p]: f(Zero()) == 0;
+  check [p]: f(Zero()) == 0;
 };
 #end
 
@@ -773,8 +773,8 @@ rec function h (@[cases] xs : IntList) : int
 axiom [ax_h]: int.ge(h(Nil()), 0);
 procedure Q(z : int)
 {
-  assert [q_true]: int.le(z, z);
-  assert [q_false]: int.lt(z, z);
+  check [q_true]: int.le(z, z);
+  check [q_false]: int.lt(z, z);
 };
 #end
 
@@ -808,7 +808,7 @@ rec function bad (@[cases] n : MyNat) : int
 procedure P(z : int)
 spec { requires [rq]: bad(Zero()) == 0; }
 {
-  assert [pf]: int.lt(z, z);
+  check [pf]: int.lt(z, z);
 };
 #end
 

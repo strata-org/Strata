@@ -705,7 +705,7 @@ theorem negLength_fails :
     ∃ s', EvalIRCmd Γ₀ (st σ₀ heap₀)
         (.newArray (var "a") (.forAll [] .int) (.intConst Core.coreLoc (-1)) .empty) s'
         (negLenEvents Γ₀ fac (sv .int (-1 : Int)) .empty) ∧
-      ∃ e, negLenEvents Γ₀ fac (sv .int (-1 : Int)) .empty = [.assert e] ∧
+      ∃ e, negLenEvents Γ₀ fac (sv .int (-1 : Int)) .empty = [.check e] ∧
         Core.Expression.eval e.factory e.store e.expr =
           some (HasBool.ffVal (P := Core.Expression) fac) := by
   refine ⟨_, .newArray rfl intArr_mem int_inhabited LExpr.denoteEval_intConst ⟨rfl, rfl⟩

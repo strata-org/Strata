@@ -58,9 +58,9 @@ procedure runBitvectorLocals()
   opaque
 {
   var x: bv 16 := 100 bv 16;
-  assert x == 100 bv 16;
+  check x == 100 bv 16;
   var y: bv 8 := 3 bv 8;
-  assert y == 3 bv 8
+  check y == 3 bv 8
 };
 #end
 
@@ -75,10 +75,10 @@ procedure bvOrdering()
 {
   var x: bv 8 := 255 bv 8;
   var y: bv 8 := 1 bv 8;
-  assert x < y;
-  assert x <= y;
-  assert y > x;
-  assert y >= x;
-  assert !(y < x)
+  check x < y;
+  check x <= y;
+  check y > x;
+  check y >= x;
+  check !(y < x)
 };
 #end

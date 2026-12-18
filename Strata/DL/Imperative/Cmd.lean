@@ -88,6 +88,13 @@ inductive Cmd (P : PureExpr) : Type where
     (md : MetaData P) : Cmd P :=
   .event .assert label b md
 
+/-- Checks if condition `b` is true on _all_ paths on which this command is
+  encountered, exactly as `assert` does. Phases use it for the checks they insert that the
+  source program does not state. -/
+@[match_pattern] abbrev Cmd.check {P : PureExpr} (label : String) (b : P.Expr)
+    (md : MetaData P) : Cmd P :=
+  .event .check label b md
+
 /-- Checks after this command ignore any execution state in which `b` is not
   true. -/
 @[match_pattern] abbrev Cmd.assume {P : PureExpr} (label : String) (b : P.Expr)
@@ -102,13 +109,14 @@ inductive Cmd (P : PureExpr) : Type where
   .event .cover label b md
 
 /-- Case analysis on a command with one case per event kind, the default for `cases`:
-    `cases c` gives the goals `init`, `set`, `assert`, `assume` and `cover`. Use
+    `cases c` gives the goals `init`, `set`, `assert`, `check`, `assume` and `cover`. Use
     `cases c using Cmd.casesOn` for a single `event` case. -/
 @[elab_as_elim, cases_eliminator] def Cmd.casesKind {P : PureExpr} {motive : Cmd P → Sort u}
     (c : Cmd P)
     (init : ∀ name ty e md, motive (.init name ty e md))
     (set : ∀ name e md, motive (.set name e md))
     (assert : ∀ label b md, motive (.assert label b md))
+    (check : ∀ label b md, motive (.check label b md))
     (assume : ∀ label b md, motive (.assume label b md))
     (cover : ∀ label b md, motive (.cover label b md)) :
     motive c :=
@@ -116,6 +124,7 @@ inductive Cmd (P : PureExpr) : Type where
   | .init name ty e md => init name ty e md
   | .set name e md => set name e md
   | .assert label b md => assert label b md
+  | .check label b md => check label b md
   | .assume label b md => assume label b md
   | .cover label b md => cover label b md
 
@@ -123,6 +132,13 @@ inductive Cmd (P : PureExpr) : Type where
 theorem Cmd.assert.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
     (l' : String) (b' : P.Expr) (md' : MetaData P) :
     (Cmd.assert l b md = Cmd.assert l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
+  simp [Cmd.event.injEq]
+
+/-- Two check-only assertions are equal exactly when their labels, conditions and metadata
+    are. -/
+theorem Cmd.check.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
+    (l' : String) (b' : P.Expr) (md' : MetaData P) :
+    (Cmd.check l b md = Cmd.check l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
   simp [Cmd.event.injEq]
 
 /-- Two assumptions are equal exactly when their labels, conditions and metadata are. -/
@@ -171,7 +187,7 @@ instance [DecidableEq P.Ident] [DecidableEq P.Ty] [DecidableEq P.Expr] : LawfulB
 def Cmd.getMetaData (c : Cmd P) : MetaData P :=
   match c with
   | .init _ _ _ md | .set _ _ md
-  | .assert _ _ md | .assume _ _ md | .cover _ _ md =>
+  | .event _ _ _ md =>
    md
 
 /-- The declared types of the `init` commands in `c`: a singleton for `init`,
@@ -189,7 +205,7 @@ instance (P : PureExpr) : HasInitTypesImp P (Cmd P) where
 def Cmd.readExprs (c : Cmd P) : List P.Expr :=
   match c with
   | .init _ _ e _ | .set _ e _ => e.toList
-  | .assert _ e _ | .assume _ e _ | .cover _ e _ => [e]
+  | .event _ _ e _ => [e]
 
 ---------------------------------------------------------------------
 
@@ -242,6 +258,7 @@ while the declaration is not, leaving them dangling). -/
   | .init name ty e md => .init name ty (ExprOrNondet.substIdentMany subst e) md
   | .set name e md => .set (P.mapLocIdent (renameLookup subst) name) (ExprOrNondet.substIdentMany subst e) md
   | .assert label b md => .assert label (substFvarManyExpr subst b) md
+  | .check label b md => .check label (substFvarManyExpr subst b) md
   | .assume label b md => .assume label (substFvarManyExpr subst b) md
   | .cover label b md => .cover label (substFvarManyExpr subst b) md
 
@@ -250,10 +267,13 @@ while the declaration is not, leaving them dangling). -/
 class HasPassiveCmds (P : PureExpr) (CmdT : Type) where
   assume : String → P.Expr → MetaData P → CmdT
   assert : String → P.Expr → MetaData P → CmdT
+  /-- A check-only assertion: checked exactly like `assert`. -/
+  check : String → P.Expr → MetaData P → CmdT
 
 instance : HasPassiveCmds P (Cmd P) where
   assume l e md := .assume l e md
   assert l e md := .assert l e md
+  check l e md := .check l e md
 
 class HasHavoc (P : PureExpr) (CmdT : Type) where
   havoc : P.Ident → MetaData P → CmdT
@@ -402,6 +422,7 @@ instance [DecidableEq P.Ident] [DecidableEq P.Ty] [DecidableEq P.Expr] : Decidab
 instance : HasPassiveCmds P (CmdExt P) where
   assert l e md := .cmd (.assert l e md)
   assume l e md := .cmd (.assume l e md)
+  check l e md := .cmd (.check l e md)
 
 instance : HasHavoc P (CmdExt P) where
   havoc x md := .cmd (.set (P.ofIdent x) .nondet md)
@@ -428,6 +449,7 @@ mutual
   | .init _ _ e _ => e.getVars
   | .set loc e _ => P.locFvars loc ++ e.getVars
   | .assert _ e _ => HasFvars.getFvars e
+  | .check _ e _ => HasFvars.getFvars e
   | .assume _ e _ => HasFvars.getFvars e
   | .cover _ e _ => HasFvars.getFvars e
 
@@ -458,6 +480,7 @@ end
   | .init _ _ _ _ => []
   | .set name _ _ => P.locVars name
   | .assert _ _ _ => []
+  | .check _ _ _ => []
   | .assume _ _ _ => []
   | .cover _ _ _ => []
 
@@ -485,6 +508,7 @@ def Cmds.modifiedVars (cs : Cmds P) : List P.Ident :=
   | .init _ _ e _ => e.getTypedVars
   | .set _ e _ => e.getTypedVars
   | .assert _ e _ => HasFvars.getTypedFvars e
+  | .check _ e _ => HasFvars.getTypedFvars e
   | .assume _ e _ => HasFvars.getTypedFvars e
   | .cover _ e _ => HasFvars.getTypedFvars e
 
@@ -512,6 +536,7 @@ mutual
   | .set _ (.det e) _ => HasOps.getOps e
   | .set _ .nondet _ => []
   | .assert _ e _ => HasOps.getOps e
+  | .check _ e _ => HasOps.getOps e
   | .assume _ e _ => HasOps.getOps e
   | .cover _ e _ => HasOps.getOps e
 
@@ -549,6 +574,7 @@ def formatCmd (P : PureExpr) (c : Cmd P)
   | .set name (.det e) _md => f!"{(P.toIdent? name).map (fun x => format x) |>.getD "<location>"} := {e}"
   | .set name .nondet _md => f!"havoc {(P.toIdent? name).map (fun x => format x) |>.getD "<location>"}"
   | .assert label b _md => f!"assert [{label}] {b}"
+  | .check label b _md => f!"check [{label}] {b}"
   | .assume label b _md => f!"assume [{label}] {b}"
   | .cover label b _md => f!"cover [{label}] {b}"
 

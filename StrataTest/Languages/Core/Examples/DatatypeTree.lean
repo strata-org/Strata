@@ -47,19 +47,19 @@ spec {
   t := Leaf(42);
 
   // Test that t is Leaf
-  assert [isLeaf]: Tree..isLeaf(t);
+  check [isLeaf]: Tree..isLeaf(t);
 
   // Test that t is not Node
-  assert [notNode]: !Tree..isNode(t);
+  check [notNode]: !Tree..isNode(t);
 
   // Create a Node with two Leaf children
   u := Node(Leaf(1), Leaf(2));
 
   // Test that u is Node
-  assert [isNode]: Tree..isNode(u);
+  check [isNode]: Tree..isNode(u);
 
   // Test that u is not Leaf
-  assert [notLeaf]: !Tree..isLeaf(u);
+  check [notLeaf]: !Tree..isLeaf(u);
 };
 #end
 
@@ -119,7 +119,7 @@ spec {
   assume Tree..isNode(t);
 
   // Assert t is not Leaf (should follow from assumption)
-  assert [notLeaf]: !Tree..isLeaf(t);
+  check [notLeaf]: !Tree..isLeaf(t);
 };
 #end
 
@@ -164,7 +164,7 @@ spec {
   havoc t;
 
   // At least one tester must be true (exhaustiveness)
-  assert [exhaustive]: Tree..isLeaf(t) || Tree..isNode(t);
+  check [exhaustive]: Tree..isLeaf(t) || Tree..isNode(t);
 };
 #end
 
@@ -212,7 +212,7 @@ spec {
   assume Tree..isLeaf(t);
 
   // Assert t is not Node (mutual exclusion)
-  assert [mutualExclusion]: !Tree..isNode(t);
+  check [mutualExclusion]: !Tree..isNode(t);
 };
 #end
 
@@ -258,14 +258,14 @@ spec {
   u := Leaf(42);
 
   // Assert they are equal
-  assert [leafEquality]: t == u;
+  check [leafEquality]: t == u;
 
   // Create two Node values with same children
   t := Node(Leaf(1), Leaf(2));
   u := Node(Leaf(1), Leaf(2));
 
   // Assert they are equal
-  assert [nodeEquality]: t == u;
+  check [nodeEquality]: t == u;
 };
 #end
 
@@ -315,7 +315,7 @@ spec {
   u := Node(Leaf(1), Leaf(2));
 
   // Assert they are not equal
-  assert [leafVsNode]: t != u;
+  check [leafVsNode]: t != u;
 };
 #end
 
@@ -365,7 +365,7 @@ spec {
   v := Tree..val(t);
 
   // Assert the extracted val is correct
-  assert [valIs42]: v == 42;
+  check [valIs42]: v == 42;
 
   // Create a Node with known children
   t := Node(Leaf(10), Leaf(20));
@@ -374,15 +374,15 @@ spec {
   l := Tree..left(t);
 
   // Assert the left child is a Leaf with val 10
-  assert [leftIsLeaf]: Tree..isLeaf(l);
-  assert [leftVal]: Tree..val(l) == 10;
+  check [leftIsLeaf]: Tree..isLeaf(l);
+  check [leftVal]: Tree..val(l) == 10;
 
   // Extract the right child
   r := Tree..right(t);
 
   // Assert the right child is a Leaf with val 20
-  assert [rightIsLeaf]: Tree..isLeaf(r);
-  assert [rightVal]: Tree..val(r) == 20;
+  check [rightIsLeaf]: Tree..isLeaf(r);
+  check [rightVal]: Tree..val(r) == 20;
 };
 #end
 
@@ -472,13 +472,13 @@ spec {
   leftLeft := Tree..left(Tree..left(t));
 
   // Assert it's a Leaf
-  assert [leftLeftIsLeaf]: Tree..isLeaf(leftLeft);
+  check [leftLeftIsLeaf]: Tree..isLeaf(leftLeft);
 
   // Get its value
   v := Tree..val(leftLeft);
 
   // Assert the value is 1
-  assert [leftLeftVal]: v == 1;
+  check [leftLeftVal]: v == 1;
 };
 #end
 
@@ -546,7 +546,7 @@ spec {
   v := Tree..val(t);
 
   // Assert val is 100
-  assert [valIs100]: v == 100;
+  check [valIs100]: v == 100;
 };
 #end
 
@@ -596,14 +596,14 @@ spec {
   u := Leaf(2);
 
   // Assert they are not equal
-  assert [different_vals]: t != u;
+  check [different_vals]: t != u;
 
   // Create two Node values with different children
   t := Node(Leaf(1), Leaf(2));
   u := Node(Leaf(2), Leaf(1));
 
   // Assert they are not equal (different structure)
-  assert [different_children]: t != u;
+  check [different_children]: t != u;
 };
 #end
 

@@ -41,7 +41,7 @@ private def dtBeforeProc :=
 #strata
 program Core;
 datatype Option () { None(), Some(val: int) };
-procedure P() spec { ensures true; } { assert [a]: true; };
+procedure P() spec { ensures true; } { check [a]: true; };
 #end
 
 -- `P` is found, and the only declaration before it is the datatype.

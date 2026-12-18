@@ -30,7 +30,7 @@ procedure test()
   opaque
 {
   var i: Inner := new Inner;
-  assert i#count == 7
+  check i#count == 7
 };
 #end
 

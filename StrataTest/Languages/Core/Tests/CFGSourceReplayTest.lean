@@ -50,6 +50,7 @@ private def mdOf (p : _root_.Core.Program) (n label : String) : Imperative.MetaD
     | .cfg cfg _ =>
       let g := _root_.Core.CFGLoopElim.bracketed q cfg
       ((_root_.Core.CFGSourceReplay.cmdsOf g).findSome? fun c => match c with
+        | .cmd (.check l _ md)
         | .cmd (.assert l _ md) => if l == label then some md else none
         | _ => none).getD .empty
     | _ => .empty
@@ -94,7 +95,7 @@ spec { ensures [post]: (y != 3); }
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto pos else goto neg; }
   pos: { y := x; goto done; }
-  neg: { y := 0; assert [pos]: int.gt(y, 0); goto done; }
+  neg: { y := 0; check [pos]: int.gt(y, 0); goto done; }
   done: { return; }
 };
 #end
@@ -118,7 +119,7 @@ def outRead :=
 program Core;
 procedure O(out y : int)
 cfg entry {
-  entry: { assert [y5]: y != 5; return; }
+  entry: { check [y5]: y != 5; return; }
 };
 #end
 
@@ -139,7 +140,7 @@ def choice :=
 program Core;
 procedure Q(out y : int)
 cfg entry {
-  entry: { var z : int; havoc z; y := z; assert [nn]: int.ge(y, 0); return; }
+  entry: { var z : int; havoc z; y := z; check [nn]: int.ge(y, 0); return; }
 };
 #end
 
@@ -270,7 +271,7 @@ cfg entry {
 };
 procedure S(x : int, out y : int)
 cfg entry {
-  entry: { assert [s]: int.ge(x, 1); return; }
+  entry: { check [s]: int.ge(x, 1); return; }
 };
 #end
 
@@ -283,6 +284,7 @@ private def pointCheck (p : _root_.Core.Program) :
   let .cfg rc _ := r.body | none
   let .cfg sc _ := s.body | none
   let e ← (_root_.Core.CFGSourceReplay.cmdsOf sc).findSome? fun c => match c with
+    | .cmd (.check _ e _)
     | .cmd (.assert _ e _) => some e
     | _ => none
   let c ← (_root_.Core.CFGSourceReplay.cmdsOf rc).head?
@@ -310,7 +312,7 @@ spec { ensures [gpost]: (r == v); }
 { r := int.add(v, 1); };
 procedure H(u : int, out w : int)
 cfg entry {
-  entry: { call G(u, out w); assert [eq]: (w == u); return; }
+  entry: { call G(u, out w); check [eq]: (w == u); return; }
 };
 #end
 
@@ -334,7 +336,7 @@ spec { free ensures [gfree]: (r == v); }
 { r := int.add(v, 1); };
 procedure H2(u : int, out w : int)
 cfg entry {
-  entry: { call G2(u, out w); assert [eq2]: (w == u); return; }
+  entry: { call G2(u, out w); check [eq2]: (w == u); return; }
 };
 #end
 
@@ -359,7 +361,7 @@ def pastFailures :=
 program Core;
 procedure A(x : int, out y : int)
 cfg entry {
-  entry: { assert [early]: int.gt(x, 5); assert [late]: int.gt(x, 0); return; }
+  entry: { check [early]: int.gt(x, 5); check [late]: int.gt(x, 0); return; }
 };
 procedure U(a : int, out b : int)
 spec { requires [upre]: int.gt(a, 0); ensures [upost]: int.gt(b, 0); }
@@ -414,7 +416,7 @@ procedure R(n : int, d : int, out y : int)
 cfg entry {
   entry: { branch (int.gt(n, 0)) goto again else goto base; }
   again: { call R(int.sub(n, 1), int.add(d, 1), out y); return; }
-  base: { assert [b]: int.lt(d, 1); y := 0; return; }
+  base: { check [b]: int.lt(d, 1); y := 0; return; }
 };
 #end
 
@@ -500,15 +502,15 @@ def sharedIds :=
 program Core;
 procedure K(out y : int)
 cfg entry {
-  entry: { y := 0; cover [k]: (y == 0); assert [k]: (y == 0); return; }
+  entry: { y := 0; cover [k]: (y == 0); check [k]: (y == 0); return; }
 };
 procedure J(out y : int)
 cfg entry {
-  entry: { y := 0; assert [k]: (y == 1); cover [k]: (y == 1); return; }
+  entry: { y := 0; check [k]: (y == 1); cover [k]: (y == 1); return; }
 };
 procedure I(out y : int)
 cfg entry {
-  entry: { y := 0; cover [k]: (y == 0); assert [k]: (y == 1); return; }
+  entry: { y := 0; cover [k]: (y == 0); check [k]: (y == 1); return; }
 };
 #end
 
@@ -516,6 +518,7 @@ cfg entry {
 private def sameIds (p : _root_.Core.Program) : _root_.Core.Program :=
   let clear : _root_.Core.Command → _root_.Core.Command
     | .cmd (.assert l e _) => .cmd (.assert l e #[])
+    | .cmd (.check l e _) => .cmd (.check l e #[])
     | .cmd (.cover l e _) => .cmd (.cover l e #[])
     | c => c
   { p with decls := p.decls.map fun

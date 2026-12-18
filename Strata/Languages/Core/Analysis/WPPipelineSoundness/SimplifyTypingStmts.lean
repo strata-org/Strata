@@ -206,8 +206,9 @@ private theorem simpCmd_typed {C : LContext CoreLParams} {base ctx : Ctx} (hB : 
   | set_nondet x mty md _ hx heq =>
     rw [simpCmd_set_nondet]
     exact ⟨.set_nondet _ _ _ _ _ hx heq, (hV.of_scopeExtends hext).invalidateVar x, hgr⟩
-  | assert l e md _ hwt heq | assume l e md _ hwt heq | cover l e md _ hwt heq =>
-    first | rw [simpCmd_assert] | rw [simpCmd_assume] | rw [simpCmd_cover]
+  | assert l e md _ hwt heq | check l e md _ hwt heq | assume l e md _ hwt heq
+  | cover l e md _ hwt heq =>
+    first | rw [simpCmd_assert] | rw [simpCmd_check] | rw [simpCmd_assume] | rw [simpCmd_cover]
     simp only [cmdCollect, CmdExt.initTypes, Cmd.initTypes, Statement.cmdTyArgs,
       Statement.cmdExprs, Cmd.readExprs, List.flatMap_cons, List.flatMap_nil, List.append_nil,
       List.nil_append] at hgr ⊢
@@ -215,6 +216,7 @@ private theorem simpCmd_typed {C : LContext CoreLParams} {base ctx : Ctx} (hB : 
     have he := hB.simp hfix hV (hB.good hok hwt hgr)
     first
       | exact ⟨.assert _ _ _ _ _ he.exprWellTyped heq, hV.of_scopeExtends hext, he.annotTyVars⟩
+      | exact ⟨.check _ _ _ _ _ he.exprWellTyped heq, hV.of_scopeExtends hext, he.annotTyVars⟩
       | exact ⟨.assume _ _ _ _ _ he.exprWellTyped heq, hV.of_scopeExtends hext, he.annotTyVars⟩
       | exact ⟨.cover _ _ _ _ _ he.exprWellTyped heq, hV.of_scopeExtends hext, he.annotTyVars⟩
 

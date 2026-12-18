@@ -317,12 +317,16 @@ abbrev SM (P : PureExpr) [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
       let rest' ← ssaList oe rest
       if WPOps.boolLit? a' == some true && !WPOps.keepsTrueAssume (P := P) l then pure rest'
       else pure (.cmd (.cmd (.assume l a' md)) :: rest')
-    | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.cover l e md)) => do
+    | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.check l e md))
+    | .cmd (.cmd (.cover l e md)) => do
       let ρ := (← get).ρ
       pushObl (some (.obl l (oblSubS ρ e)))
       let c : PStmt P := match s with
         | .cmd (.cmd (.cover _ _ _)) => .cmd (.cmd (.cover l (oblCond oe false ρ e) md))
-        | _ => .cmd (.cmd (.assert l (oblCond oe true ρ e) md))
+        | .cmd (.cmd (.check _ _ _)) => .cmd (.cmd (.check l (oblCond oe true ρ e) md))
+        | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+        | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. =>
+          .cmd (.cmd (.assert l (oblCond oe true ρ e) md))
       pure (c :: (← ssaList oe rest))
     | .ite .nondet tss ess md => do
       if !rest.isEmpty then throw "SSA: `ite *` followed by a statement \

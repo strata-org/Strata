@@ -41,7 +41,7 @@ rec function bad (@[cases] xs : IntList, n : int) : int
 };
 
 procedure P() {
-  assert [bad_terminates_0]: true;
+  check [bad_terminates_0]: true;
 };
 #end
 
@@ -83,7 +83,7 @@ rec function bad (@[cases] xs : IntList, n : int) : int
 };
 
 procedure P() {
-  assert [bad_terminates_1]: false;
+  check [bad_terminates_1]: false;
 };
 #end
 
@@ -132,7 +132,7 @@ rec function bad (@[cases] xs : IntList, n : int) : int
 
 procedure P(y : int) {
   if (int.gt(y, 0)) {
-    assert [bad_terminates_1]: y == 2;
+    check [bad_terminates_1]: y == 2;
   }
 };
 #end

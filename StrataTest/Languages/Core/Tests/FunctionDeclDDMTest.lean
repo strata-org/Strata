@@ -25,7 +25,7 @@ procedure testFuncDecl(c: int) {
   function double(x : int) : int { int.add(int.add(x, x), c)}
   var y : int := 5;
   var result : int := double(y);
-  assert result == 12;
+  check result == 12;
 };
 
 #end
@@ -38,7 +38,7 @@ procedure testFuncDecl (c : int)
   function double (x : int) : int { int.add(int.add(x, x), c) }
   var y : int := 5;
   var result : int := double(y);
-  assert result == 12;
+  check result == 12;
 };
 -/
 #guard_msgs in
@@ -61,7 +61,7 @@ program Core;
   function double(x : int) : int { int.add(int.add(x, x), c) }
   var y : int := 5;
   var result : int := double(y);
-  assert result == 12;
+  check result == 12;
 };
 
 #end
@@ -74,7 +74,7 @@ info: program Core;
   function double (x : int) : int { int.add(int.add(x, x), c) }
   var y : int := 5;
   var result : int := double(y);
-  assert result == 12;
+  check result == 12;
 });
 -/
 #guard_msgs in

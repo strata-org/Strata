@@ -67,7 +67,7 @@ cfg entry {
     goto done;
   }
   done: {
-    assert [fin]: (int.le(y, n));
+    check [fin]: (int.le(y, n));
     return;
   }
 };
@@ -99,7 +99,7 @@ cfg entry {
     goto loop;
   }
   done: {
-    assert [fin]: (int.le(y, n));
+    check [fin]: (int.le(y, n));
     return;
   }
 };
@@ -184,7 +184,7 @@ spec {
     goto done;
   }
   done: {
-    assert [fin]: int.le(y, n);
+    check [fin]: int.le(y, n);
     return;
   }
 };
@@ -261,8 +261,8 @@ cfg entry {
   }
   @[note = (false)]
   done: {
-    assert [fin]: (int.le(y, n));
-    assert [past_n]: (y == int.add(n, 1));
+    check [fin]: (int.le(y, n));
+    check [past_n]: (y == int.add(n, 1));
     return;
   }
 };

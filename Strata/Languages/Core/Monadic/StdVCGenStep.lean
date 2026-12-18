@@ -192,6 +192,7 @@ macro "lean_vcgen_step_round" : tactic => `(tactic| set_option experimental.vcge
        rw [Strata.Semantics.Monadic.iter_eq_bind]
        vcgen (errorOnMissingSpec := false) [-Strata.Semantics.Monadic.StdSpec.iter_inv, Core.Monadic.StdVCGen.map_cfgStep_map, Core.Monadic.StdVCGen.map_cmdStep_toCfg, Strata.Semantics.Monadic.StdSpec.set_havoc,
         Strata.Semantics.Monadic.StdSpec.modify_havoc, Core.Monadic.StdVCGen.checkEvent_ofPure_assert, Core.Monadic.StdVCGen.checkEvent_ofPure_assume,
+        Core.Monadic.StdVCGen.checkEvent_ofPure_check,
         Core.Monadic.StdVCGen.checkEvent_ofPure_cover, Imperative.Monadic.StdVCGenStep.machine_step_stmt, Imperative.Monadic.StdVCGenStep.machine_step_stmts, Imperative.Monadic.StdVCGenStep.machine_step_block,
         Imperative.Monadic.StdVCGenStep.machine_step_seq, Imperative.Monadic.StdVCGenStep.machine_step_atBlock, Imperative.Monadic.StdVCGenStep.machine_step_inBlock, Imperative.Monadic.StdVCGenStep.machine_step_nil_terminal,
         Imperative.Monadic.StdVCGenStep.machine_step_nil_exiting, Imperative.Monadic.StdVCGenStep.machine_step_nil_cfg_terminal, Imperative.Monadic.StdVCGenStep.machine_step_cons_terminal,
@@ -211,6 +212,7 @@ macro "lean_vcgen_step_vcgen" : tactic => `(tactic| set_option experimental.vcge
   open Std.Internal.Order in (
        vcgen (errorOnMissingSpec := false) [-Strata.Semantics.Monadic.StdSpec.iter_inv, Core.Monadic.StdVCGen.map_cfgStep_map, Core.Monadic.StdVCGen.map_cmdStep_toCfg, Strata.Semantics.Monadic.StdSpec.set_havoc,
         Strata.Semantics.Monadic.StdSpec.modify_havoc, Core.Monadic.StdVCGen.checkEvent_ofPure_assert, Core.Monadic.StdVCGen.checkEvent_ofPure_assume,
+        Core.Monadic.StdVCGen.checkEvent_ofPure_check,
         Core.Monadic.StdVCGen.checkEvent_ofPure_cover, Imperative.Monadic.StdVCGenStep.machine_step_stmt, Imperative.Monadic.StdVCGenStep.machine_step_stmts, Imperative.Monadic.StdVCGenStep.machine_step_block,
         Imperative.Monadic.StdVCGenStep.machine_step_seq, Imperative.Monadic.StdVCGenStep.machine_step_atBlock, Imperative.Monadic.StdVCGenStep.machine_step_inBlock, Imperative.Monadic.StdVCGenStep.machine_step_nil_terminal,
         Imperative.Monadic.StdVCGenStep.machine_step_nil_exiting, Imperative.Monadic.StdVCGenStep.machine_step_nil_cfg_terminal, Imperative.Monadic.StdVCGenStep.machine_step_cons_terminal,

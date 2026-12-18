@@ -94,7 +94,7 @@ private def constProg (n : Int) : Program :=
     [ .proc { header := { name := p, typeArgs := [], inputs := [], outputs := [] },
               spec := { preconditions := [], postconditions := [] },
               body := .structured
-                [Statement.assert "a" (.eq coreLoc (.read coreLoc x none)
+                [Statement.check "a" (.eq coreLoc (.read coreLoc x none)
                   (.const coreLoc (.intConst n))) #[]] false } #[] ] }
 
 -- A change to a constant is not an annotation change.
@@ -103,7 +103,7 @@ info: program Core;
 
 procedure p ()
 {
-  assert [a]: x == 1;
+  check [a]: x == 1;
 };
 
 same erasure: false

@@ -42,7 +42,7 @@ program Core;
 function f(s : string) : int;
 procedure P()
 {
-  assert [usesLiteral]: f("a󠀁b") == 0;
+  check [usesLiteral]: f("a󠀁b") == 0;
 };
 #end
 
@@ -54,8 +54,8 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [usesLiteral]: f("ab") == x;
-  assert [other]: int.ge(x, 1);
+  check [usesLiteral]: f("ab") == x;
+  check [other]: int.ge(x, 1);
 };
 #end
 
@@ -109,7 +109,7 @@ program Core;
 function f(s : string) : int;
 procedure P()
 {
-  assert [usesLiteral]: f(cp"ab") == 0;
+  check [usesLiteral]: f(cp"ab") == 0;
 };
 #end
 
@@ -168,13 +168,13 @@ procedure Q()
 {
   var |𰀀x| : int;
   assume [pos]: int.gt(|𰀀x|, 0);
-  assert [neg]: int.lt(|𰀀x|, 0);
+  check [neg]: int.lt(|𰀀x|, 0);
 };
 procedure R()
 {
   var y : int;
   assume [posy]: int.gt(y, 0);
-  assert [negy]: int.lt(y, 0);
+  check [negy]: int.lt(y, 0);
 };
 #end
 

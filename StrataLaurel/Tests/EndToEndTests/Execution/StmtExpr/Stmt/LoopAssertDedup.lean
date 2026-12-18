@@ -41,8 +41,8 @@ program Laurel;
 procedure alwaysFails()
   opaque
 {
-    assert false
-//  ^^^^^^^^^^^^ error: assertion does not hold
+    check false
+//  ^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure runsItThrice()

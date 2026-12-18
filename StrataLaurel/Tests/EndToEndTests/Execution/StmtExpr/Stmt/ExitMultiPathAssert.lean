@@ -20,8 +20,8 @@ procedure foo(x: int)
       exit myBlock
     }
   } myBlock;
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A parameterless `entry` so the concrete interpreter can drive this too: `foo`

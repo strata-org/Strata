@@ -278,7 +278,7 @@ def childCollect {β : Type} (g : StmtExprMd → List β) (e : StmtExprMd) : Lis
   | .HasNext target => collectStmtExprList g target
   -- `Snapshot` is a leaf (falls to `_ => []`), mirroring `foldStmtExprM`.
   | .Fresh value => collectStmtExprList g value
-  | .Assert cond _ => collectStmtExprList g cond
+  | .Assert cond _ _ => collectStmtExprList g cond
   | .Assume cond => collectStmtExprList g cond
   | .Throw value => collectStmtExprList g value
   -- Mirrors `foldStmtExprM`'s `Try` arm: the body, then each catch clause's

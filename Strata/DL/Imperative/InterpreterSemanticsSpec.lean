@@ -232,6 +232,10 @@ inductive EvalCmdEngE (R : ChoiceRecord P) :
   | eval_assert :
     EvalCmdEngE R f σ (.assert label e md) σ
       [.assert { factory := f, store := σ, label := label, expr := e, metadata := md }]
+  /-- Emit the captured check-only assertion condition. -/
+  | eval_check :
+    EvalCmdEngE R f σ (.check label e md) σ
+      [.check { factory := f, store := σ, label := label, expr := e, metadata := md }]
   /-- Emit the captured assumption condition. -/
   | eval_assume :
     EvalCmdEngE R f σ (.assume label e md) σ
@@ -479,6 +483,7 @@ store-neutral event emitters, not an `.init` or a `.set`. -/
   | .init _ _ _ _ => false
   | .set _ _ _ => false
   | .assert _ _ _ => true
+  | .check _ _ _ => true
   | .assume _ _ _ => true
   | .cover _ _ _ => true
 

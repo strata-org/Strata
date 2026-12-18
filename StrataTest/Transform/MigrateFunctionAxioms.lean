@@ -78,7 +78,7 @@ private def migrate (p : _root_.Core.Program) (ictx : Lean.Parser.InputContext) 
 private def oneSrc : String :=
 "function f(x : int) : int;
 procedure after() {
-  assert [usesAx]: int.gt(f(3), 0);
+  check [usesAx]: int.gt(f(3), 0);
 };
 axiom [fpos]: forall x : int :: int.gt(f(x), 0);
 "
@@ -92,7 +92,7 @@ function f (x : int) : int;
 axiom [f_axiom_0]: forall x : int :: int.gt(f(x), 0);
 procedure after ()
 {
-  assert [usesAx]: int.gt(f(3), 0);
+  check [usesAx]: int.gt(f(3), 0);
 };
 
 attachments: [(f_axiom_0, (some f))]
@@ -125,7 +125,7 @@ function odd(n : int) : bool decreases n
 axiom [ev]: even(0);
 axiom [od]: !odd(0);
 procedure after() {
-  assert [usesOd]: !odd(0);
+  check [usesOd]: !odd(0);
 };
 "
 
@@ -149,7 +149,7 @@ axiom [even_axiom_0]: even(0);
 axiom [odd_axiom_0]: !(odd(0));
 procedure after ()
 {
-  assert [usesOd]: !(odd(0));
+  check [usesOd]: !(odd(0));
 };
 
 attachments: [(even_axiom_0, (some even)), (odd_axiom_0, (some even))]
@@ -166,7 +166,7 @@ private def noneSrc : String :=
 "function f(x : int) : int;
 axiom [fpos]: forall x : int :: int.gt(f(x), 0);
 procedure after() {
-  assert [usesAx]: int.gt(f(3), 0);
+  check [usesAx]: int.gt(f(3), 0);
 };
 "
 
@@ -178,7 +178,7 @@ function f (x : int) : int;
 axiom [fpos]: forall x : int :: int.gt(f(x), 0);
 procedure after ()
 {
-  assert [usesAx]: int.gt(f(3), 0);
+  check [usesAx]: int.gt(f(3), 0);
 };
 
 attachments: [(fpos, none)]
@@ -208,7 +208,7 @@ private def globalSrc : String :=
 "const c : int;
 function f(x : int) : int;
 procedure after() {
-  assert [cpos]: int.gt(c, 0);
+  check [cpos]: int.gt(c, 0);
 };
 axiom [fa]: int.gt(c, 0);
 "
@@ -233,7 +233,7 @@ private def formalSrc : String :=
 "function g(x : int) : int;
 function f(x : int, y : int) : bool requires int.ge(g(y), y); { true }
 procedure after() {
-  assert [ge]: int.ge(g(3), 3);
+  check [ge]: int.ge(g(3), 3);
 };
 "
 
@@ -249,7 +249,7 @@ function f (x : int, y : int) : bool {
 axiom [f_axiom_0]: forall y : int :: int.ge(g(y), y);
 procedure after ()
 {
-  assert [ge]: int.ge(g(3), 3);
+  check [ge]: int.ge(g(3), 3);
 };
 
 attachments: [(f_axiom_0, (some f))]
@@ -315,7 +315,7 @@ private def misannotSrc : String :=
 "function h<b>(y : b) : bool;
 function f(x : int) : int requires h(x); { x }
 procedure after() {
-  assert [hInt]: h(3);
+  check [hInt]: h(3);
 };
 "
 
@@ -343,7 +343,7 @@ function f (x : int) : int {
 }
 procedure after ()
 {
-  assert [hInt]: h(3);
+  check [hInt]: h(3);
 };
 
 attachments: []
@@ -372,7 +372,7 @@ private def lambdaSrc : String :=
 "function gi(f : int -> int) : int;
 function bar(y : int) : int { gi(fun x : int => int.mul(x, y)) }
 procedure after() {
-  assert [t]: bar(1) == bar(1);
+  check [t]: bar(1) == bar(1);
 };
 "
 
@@ -391,7 +391,7 @@ function bar (y : int) : int {
 }
 procedure after ()
 {
-  assert [t]: bar(1) == bar(1);
+  check [t]: bar(1) == bar(1);
 };
 
 attachments: [($__lam_0_axiom_0, (some $__lam_0))]

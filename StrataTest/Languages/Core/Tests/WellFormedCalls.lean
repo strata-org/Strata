@@ -98,7 +98,7 @@ spec {
 procedure caller() {
   var x : int;
   call two(out x, out x);
-  assert [after_call]: false;
+  check [after_call]: false;
 };
 #end
 
@@ -157,7 +157,7 @@ procedure caller() {
   var a : int;
   a := 0;
   call inc(5, out a);
-  assert [after_call]: (a == 1);
+  check [after_call]: (a == 1);
 };
 #end
 
@@ -197,7 +197,7 @@ procedure caller() {
   var a : int;
   a := 0;
   call inc(inout a);
-  assert [a_is_1]: (a == 1);
+  check [a_is_1]: (a == 1);
 };
 #end
 
@@ -215,7 +215,7 @@ info: procedure caller ()
   var $__callElimOld_a_2 : int := a;
   havoc a;
   assume [$__callElimAssume_inc_ensures_0_3]: a == int.add($__callElimOld_a_2, 1);
-  assert [a_is_1]: a == 1;
+  check [a_is_1]: a == 1;
 };
 -/
 #guard_msgs in
@@ -371,7 +371,7 @@ spec {
   ensures (x == 1 && y == 2);
 };
 procedure caller() {
-  assert [fine]: true;
+  check [fine]: true;
 };
 procedure other() {
   var x : int;

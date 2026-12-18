@@ -26,7 +26,7 @@ private def pgm :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [bad]: int.gt(x, 0);
+  check [bad]: int.gt(x, 0);
 };
 #end
 

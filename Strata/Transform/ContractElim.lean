@@ -13,7 +13,7 @@ Contract elimination moves every procedure contract into code, keeping the progr
 and its call structure. A procedure `P` with a contract becomes two procedures without one:
 
 * `P` itself, which keeps its name and header, so every call to it is unchanged. Its body runs a
-  call to `P` as the call semantics does (`Imperative.Calls.preconditionEvents`): it asserts
+  call to `P` as the call semantics does (`Imperative.Calls.preconditionEvents`): it checks
   each non-free precondition and assumes every precondition, calls the implementation, then
   assumes every postcondition. An `old x` in a postcondition reads the entry value of the
   in-out parameter `x`, which `P`'s own call frame binds.
@@ -21,11 +21,11 @@ and its call structure. A procedure `P` with a contract becomes two procedures w
   block labeled `""`, so `exit ""` returns from it; the implementation assumes every
   precondition, runs `P`'s body as the block `bodyLabel pfx P`, in which every return is an
   exit of the block (`Block.retarget`), then checks the postconditions as the call semantics
-  does (`Imperative.Calls.postconditionEvents`): each non-free one asserted, every one assumed.
+  does (`Imperative.Calls.postconditionEvents`): each non-free one checked, every one assumed.
   The implementation of a procedure with no body has no body either, and that of an opaque
   procedure is opaque.
 
-Verifying the implementation checks `P`'s contract, and a call of `P` asserts its preconditions
+Verifying the implementation checks `P`'s contract, and a call of `P` checks its preconditions
 and relies on its postconditions, as before. Call elimination then replaces the call to the
 implementation in `P` by a havoc of its outputs, and procedure inlining inlines `P` at its call
 sites; neither has to deal with contracts.
@@ -40,9 +40,9 @@ becomes
 ```
 procedure $__impl_inc(x : int, out y : int)
 { assume int.ge(x, 0); $__impl_body_inc: { y := int.add(x, 1); }
-  assert int.gt(y, x); assume int.gt(y, x); }
+  check int.gt(y, x); assume int.gt(y, x); }
 procedure inc(x : int, out y : int)
-{ assert int.ge(x, 0); assume int.ge(x, 0); call $__impl_inc(x, out y); assume int.gt(y, x); }
+{ check int.ge(x, 0); assume int.ge(x, 0); call $__impl_inc(x, out y); assume int.gt(y, x); }
 ```
 
 A procedure without a contract is kept as it is. So is a procedure with a contract in two cases,
@@ -74,10 +74,10 @@ def implName (pfx n : String) : String := s!"{pfx}_{n}"
 def bodyLabel (pfx n : String) : String := s!"{pfx}_body_{n}"
 
 /-- Each clause of `checks` as the call semantics emits it (`Calls.assertThenAssumeEvents`): a
-    non-free clause asserted, then every clause assumed. -/
+    non-free clause checked, then every clause assumed. -/
 def checkCmds (checks : ListMap String Procedure.Check) : List Command :=
   checks.toList.flatMap fun (label, check) =>
-    (if check.attr = .Default then [.cmd (.assert label check.expr check.md)] else []) ++
+    (if check.attr = .Default then [.cmd (.check label check.expr check.md)] else []) ++
       [.cmd (.assume label check.expr check.md)]
 
 /-- An assumption of each clause of `checks`, free or not (`Check.assumes`). -/
@@ -160,7 +160,7 @@ def impl (pfx : String) (p : Procedure) : Option Procedure :=
   | .abstract => some { header := header, spec := default, body := .abstract }
   | .cfg .. => none
 
-/-- `p` with its contract moved into its body: assert and assume the preconditions, call the
+/-- `p` with its contract moved into its body: check and assume the preconditions, call the
     implementation with the arguments `args`, assume the postconditions. -/
 def wrapper (pfx : String) (p : Procedure) (args : List (CallArg Expression)) : Procedure where
   header := p.header
@@ -226,7 +226,7 @@ def elimDecls (pfx : String) : Decls → Decls
     keeps covering the generated names.
 
     The output is not meant to be verified as it is. Each procedure with its contract in its body
-    asserts its preconditions with nothing assumed, so verified on its own it fails; it is marked
+    checks its preconditions with nothing assumed, so verified on its own it fails; it is marked
     for inlining (`isMarkedInline`). No pass reads the mark yet: the inlining pass and the
     pipeline that runs both are later changes. That pipeline must:
     * inline every marked procedure at its calls; skipping a wrapper without inlining it would

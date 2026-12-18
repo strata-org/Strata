@@ -38,8 +38,8 @@ procedure bumpTwice(c: Counter)
   var before: int := c#value;
   c#value := c#value + 1;
   c#value := c#value + 1;
-  assert c#value == before + 2;
-  assert c#value == before + 3
+  check c#value == before + 2;
+  check c#value == before + 3
 };
 #end
 
@@ -69,7 +69,7 @@ info: agree on 9:
   set_$result_calls_Int.SafeModT_0 ✅ pass
   assert(797) ✅ pass
   assert(1007) ✅ pass
-  assert(1039) ❌ fail
+  assert(1038) ❌ fail
   assert(877) ✅ pass
   assert(759) ✅ pass
 -/

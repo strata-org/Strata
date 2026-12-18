@@ -42,7 +42,7 @@ def laurelConds (source : String) : IO Unit := do
       for b in q.body.toList do
         for (_, blk) in b.cfg.blocks do
           for c in blk.cmds do
-            if let .cmd (.assert _ e _) := c then IO.println s!"{q.name} asserts {pp e}"
+            if let .cmd (.check _ e _) := c then IO.println s!"{q.name} asserts {pp e}"
 
 /--
 info: p ensures (y == Int.Mul((x)@entry)(2))
@@ -54,7 +54,7 @@ procedure p(x: int) returns (y: int)
   opaque
   ensures y == old(x) * 2
 {
-    assert x == old(x);
+    check x == old(x);
     y := x * 2
 };
 "
@@ -65,7 +65,7 @@ procedure p(x: int) returns (y: int)
 procedure p(x: int, a: int)
   opaque
 {
-    assert old(x + a) == old(old(x))
+    check old(x + a) == old(old(x))
 };
 "
 
@@ -94,7 +94,7 @@ info: error: Cortex lowering failed: ReservedNames: the program names '@x': name
 procedure p(«@x»: int)
   opaque
 {
-    assert «@x» == «@x»
+    check «@x» == «@x»
 };
 "
 
@@ -109,7 +109,7 @@ procedure p(x: int)
   opaque
 {
     var «old x»: int := x + 1;
-    assert «old x» > x
+    check «old x» > x
 };
 "
 
@@ -133,7 +133,7 @@ procedure p(x: int)
   requires old(x) > 0
   opaque
 {
-    assert true
+    check true
 };
 "
 
@@ -256,12 +256,12 @@ procedure main()
   opaque
 {
   var y: int := bump(3);
-  assert y == 4;
+  check y == 4;
   y := plus(y);
-  assert y == 5;
+  check y == 5;
   var before: int := g;
   incr();
-  assert g == before + 1
+  check g == before + 1
 };
 "
 
@@ -317,7 +317,7 @@ procedure main()
   var c: Counter := new Counter;
   bump(c);
   var y: int := plus(3);
-  assert y == 4
+  check y == 4
 };
 "
 
@@ -396,7 +396,7 @@ procedure preStateOnly()
   modifies *
 {
   var c: C := new C;
-  assert c#f > 0
+  check c#f > 0
 };
 "
 
@@ -441,7 +441,7 @@ procedure good()
 {
   var y: int := 3;
   y := bump(y);
-  assert y == 4
+  check y == 4
 };
 #end
 
@@ -521,7 +521,7 @@ procedure nested()
 {
   var y: int := 3;
   y := twice(y);
-  assert y == 5
+  check y == 5
 };
 #end
 
@@ -552,7 +552,7 @@ procedure nestedScaled()
 {
   var y: int := 5;
   y := outer(y);
-  assert y == 11
+  check y == 11
 };
 #end
 
@@ -576,7 +576,7 @@ procedure viaGlobalGood()
 {
   incr();
   incr();
-  assert counter == 2
+  check counter == 2
 };
 #end
 
@@ -615,10 +615,10 @@ program Laurel;
 procedure bump(x: int) returns (x: int)
   opaque
 {
-  assert x == old(x);
+  check x == old(x);
   x := x + 1;
-  assert x == old(x) + 1;
-  assert x == old(x)
+  check x == old(x) + 1;
+  check x == old(x)
 };
 procedure inputs()
   opaque
@@ -694,15 +694,15 @@ cli: assert_5 ❓ unknown
 #strata
 program Laurel;
 composite Counter { var count: int }
-procedure check(c: Counter)
+procedure |check|(c: Counter)
   opaque
   modifies c
 {
   assume old(c#count) > 0;
-  assert c#count > 0;
+  check c#count > 0;
   c#count := 0;
-  assert old(c#count) > 0;
-  assert c#count > 0
+  check old(c#count) > 0;
+  check c#count > 0
 };
 procedure assumed()
   opaque
@@ -710,7 +710,7 @@ procedure assumed()
 {
   var c: Counter := new Counter;
   c#count := 1;
-  check(c)
+  |check|(c)
 };
 #end
 
@@ -731,10 +731,10 @@ procedure keep(a: Array<int>, h: Holder, n: int)
   modifies *
 {
   a[0] := a[0];
-  assert forall(k: int) => 0 <= k && k < n ==> a[k] == old(a[k]);
-  assert forall(k: int) => 0 <= k && k < n ==> h#f[k] == old(h#f[k]);
+  check forall(k: int) => 0 <= k && k < n ==> a[k] == old(a[k]);
+  check forall(k: int) => 0 <= k && k < n ==> h#f[k] == old(h#f[k]);
   a[1] := a[1] + 1;
-  assert forall(k: int) => 0 <= k && k < n ==> a[k] == old(a[k])
+  check forall(k: int) => 0 <= k && k < n ==> a[k] == old(a[k])
 };
 procedure arrays()
   opaque
@@ -764,12 +764,12 @@ procedure write(a: Array<int>, i: int, j: int)
   modifies *
 {
   a[j] := 7;
-  assert a[i] == old(a[i]);
+  check a[i] == old(a[i]);
   a[i] := 7;
-  assert a[i] == old(a[i]);
+  check a[i] == old(a[i]);
   var k: int := 0;
   k := 1;
-  assert old(a[k]) == 0
+  check old(a[k]) == 0
 };
 procedure elements()
   opaque
@@ -882,12 +882,12 @@ procedure caught()
 {
   var hit: int := 0;
   try {
-    assert forall(k: int) => 0 <= k && k < 3 ==> k >= 0;
+    check forall(k: int) => 0 <= k && k < 3 ==> k >= 0;
     f()
   } catch e {
     hit := 1
   };
-  assert hit == 1
+  check hit == 1
 };
 #end
 
@@ -922,12 +922,12 @@ procedure caught()
   var i: int := 5;
   var hit: int := 0;
   try \{
-    assert {check};
+    check {check};
     f()
   } catch e \{
     hit := 1
   };
-  assert hit == 1
+  check hit == 1
 };
 "
 
@@ -1406,8 +1406,8 @@ def mainWithC : List Cmd := [.init "c" (.named "C") none (at_ 6), .new "c" "C" (
 /-- info: diagnostics #[], errors #[] -/
 #guard_msgs in
 #eval runEdited (withCallee mainWithC assertOldC) fun
-  | .cmd (.assert l (.eq m (.read m' (.stateAt e k) ty) r) md) =>
-    [.cmd (.assert l (.eq m (.read m' (.stateAt (.read m' (.stateAt e k) ty) (.custom "L"))
+  | .cmd (.check l (.eq m (.read m' (.stateAt e k) ty) r) md) =>
+    [.cmd (.check l (.eq m (.read m' (.stateAt (.read m' (.stateAt e k) ty) (.custom "L"))
       ty) r) md)]
   | c => [c]
 
@@ -1415,7 +1415,7 @@ def mainWithC : List Cmd := [.init "c" (.named "C") none (at_ 6), .new "c" "C" (
 /-- info: diagnostics #[], errors #[(main, type error: procedure p: an assignment target has a time binder)] -/
 #guard_msgs in
 #eval runEdited (withCallee mainWithC assertOldC) fun
-  | .cmd (.assert _ (.eq _ (.read _ l _) r) md) => [.cmd (.set l (.det r) md)]
+  | .cmd (.check _ (.eq _ (.read _ l _) r) md) => [.cmd (.set l (.det r) md)]
   | c => [c]
 
 /-- `m` with the state-reading function `f` of an integer input `x`, whose body reads `x`. -/
@@ -1486,7 +1486,7 @@ def records (w : Wire.Program) : IO Unit := do
   let .ok lf := Interp.programFactory prog | IO.println "factory error"
   let (r, st) := (((Interp.startProc prog lf 1000000 p).run (Interp.defaultValue prog)).run).run {}
   let index : Interp.Event → Option Int
-    | .assert a => (a.store (Interp.snapIndexVar Interp.entryLabel)).bind Interp.intOf?
+    | .assert a | .check a => (a.store (Interp.snapIndexVar Interp.entryLabel)).bind Interp.intOf?
     | _ => none
   let top := st.trace.foldl (fun k ev => max k ((index ev).getD 0)) 0
   let fails := (Interp.failures st.trace.toList).length
@@ -1541,7 +1541,7 @@ def quantsAfter (last : String) (source : String) : IO Unit := do
         for b in pr.body.toList do
           for (_, blk) in b.cfg.blocks do
             for c in blk.cmds do
-              if let .cmd (.assert _ (.quant _ _ _ ty _ e) _) := c then
+              if let .cmd (.check _ (.quant _ _ _ ty _ e) _) := c then
                 IO.println s!"{last}: {pr.name}: binder {Std.format ty}: {pp e}"
 
 /-- A procedure that asserts a quantifier over the class `Account`. -/
@@ -1550,7 +1550,7 @@ composite Account { var balance: int }
 procedure p()
   opaque
 {
-  assert forall(x: Account) => x#balance == x#balance
+  check forall(x: Account) => x#balance == x#balance
 };
 "
 
@@ -1589,7 +1589,7 @@ procedure main()
     a#balance := 1;
     var c: Account := new Account;
     c#balance := 2;
-    assert forall(x: Account) => x#balance >= 1
+    check forall(x: Account) => x#balance >= 1
 };
 #end
 
@@ -1612,7 +1612,7 @@ procedure main()
     a#balance := 1;
     var c: Account := new Account;
     c#balance := 0;
-    assert forall(x: Account) => x#balance >= 1
+    check forall(x: Account) => x#balance >= 1
 };
 #end
 
@@ -1676,7 +1676,7 @@ composite C { var f: int }
 procedure main()
   opaque
 {
-    assert exists(o: C) => true
+    check exists(o: C) => true
 };
 #end
 
@@ -1701,7 +1701,7 @@ procedure main()
   opaque
 {
     var c: C := new C;
-    assert exists(o: C) => true
+    check exists(o: C) => true
 };
 #end
 

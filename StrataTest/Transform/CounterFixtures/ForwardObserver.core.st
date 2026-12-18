@@ -10,6 +10,6 @@ procedure early(inout h : Heap, r : Ref) {
 function observer(h : Heap) : bool { true }
 
 procedure later(inout h : Heap, r : Ref) {
-  assert [sameObserver]: observer(Heap.write(h, r, counter, 0)) ==
+  check [sameObserver]: observer(Heap.write(h, r, counter, 0)) ==
     observer(Heap.write(Heap.write(h, r, counter, 0), r, counter, 0));
 };

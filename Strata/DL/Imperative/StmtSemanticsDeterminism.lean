@@ -49,14 +49,12 @@ variable {P : PureExpr}
 /-! ## The syntactic determinism predicate -/
 
 /-- A base command is deterministic when it has no `.nondet` `init`/`set`
-right-hand side.  `assert`, `assume` and `cover` are store-neutral event
+right-hand side.  `assert`, `check`, `assume` and `cover` are store-neutral event
 emitters and are always deterministic. -/
 @[expose] def CmdDeterministic : Cmd P → Bool
   | .init _ _ e _ => ExprOrNondet.isDet e
   | .set _ e _ => ExprOrNondet.isDet e
-  | .assert _ _ _ => true
-  | .assume _ _ _ => true
-  | .cover _ _ _ => true
+  | .event _ _ _ _ => true
 
 mutual
 /-- No nondeterministic rule of the reference semantics is reachable from `s`:

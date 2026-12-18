@@ -127,12 +127,12 @@ def refineModel (md : MetaData Expression) (store : RStore Expression)
 
 /-- Does the run reach `target` with its condition holding? -/
 def targetHoldsHalt (target : AssertId Expression) (fuel : Nat) : IEvent Expression → Bool
-  | .assert arg =>
+  | .assert arg | .check arg =>
       target.label == arg.label && decide (target.md = arg.metadata) &&
       (match InterpLang.boundedEval (P := Expression) fuel arg.factory arg.store arg.expr with
        | some v => InterpLang.eqModuloMeta v (HasBool.tt (P := Expression))
        | none => false)
-  | _ => false
+  | .assume _ | .cover _ => false
 
 /-- The checked condition of `arg` evaluates to false. -/
 def failsUnder (fuel : Nat) (arg : REventArg Expression (InterpLang.RFactory Expression)) : Bool :=
@@ -224,6 +224,8 @@ def tagTargetIn (target : ReplayTarget) (clone : String) (p : Procedure) : Proce
     let tagCmd : Command → Command := fun c => match c with
       | .cmd (.assert l' e md') => if l' == l && md' == md then .cmd (.assert l' e (tagTarget md'))
         else c
+      | .cmd (.check l' e md') => if l' == l && md' == md then .cmd (.check l' e (tagTarget md'))
+        else c
       | _ => c
     let posts := p.spec.postconditions.toList.map fun (l', c) =>
       (l', if l' == l && c.md == md then { c with md := tagTarget c.md } else c)
@@ -275,9 +277,9 @@ def replayValidates (abstracted : String → Bool) (input : Program)
     | .cfg cfg _ =>
       let g := bracketed p cfg
       let checks := g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun c => match c with
-        | .cmd (.assert l _ md) =>
+        | .cmd (.assert l _ md) | .cmd (.check l _ md) =>
           if l == ob.label && getFileRange md == range then some (p, .check l md) else none
-        | _ => none
+        | .cmd (.assume ..) | .cmd (.cover ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => none
       let pres := cfg.blocks.flatMap fun (_, b) => b.cmds.filterMap fun c => match c with
         | .call f _ _ callMd => do
           let callee ← procs.find? (·.header.name.name == f)
@@ -344,11 +346,11 @@ def replayValidates (abstracted : String → Bool) (input : Program)
       | .assume arg =>
         if abstracted arg.label then some (.interrupted s!"abstraction {arg.label}")
         else enforceInterrupt target fuel ev
-      | .assert arg =>
+      | .assert arg | .check arg =>
         if !targetReached target ev && failsUnder fuel arg then
           some (.interrupted s!"check {arg.label} fails before the target")
         else enforceInterrupt target fuel ev
-      | _ => enforceInterrupt target fuel ev
+      | .cover _ => enforceInterrupt target fuel ev
     let config : ReplayCfg Expression :=
       { oracleConfig := .withDefaults getDefault, interruptOn }
     let run : ReplayM Expression (IConfig Expression Command) :=
@@ -360,8 +362,8 @@ def replayValidates (abstracted : String → Bool) (input : Program)
     let (_, st) := runReplayRun run config oracle
     if let some ev := st.traceRev.reverse.find? halt then
       match ev with
-      | .assert arg => return some (refineModel ob.metadata arg.store model)
-      | _ => return some model
+      | .assert arg | .check arg => return some (refineModel ob.metadata arg.store model)
+      | .assume _ | .cover _ => return some model
   return none
 
 end -- public section

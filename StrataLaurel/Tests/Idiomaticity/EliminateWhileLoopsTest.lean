@@ -33,7 +33,7 @@ info: procedure countDown(n: int)
       }
   }$while_0
     invariant i >= 0;
-  assert i <= 0
+  check i <= 0
 };
 -/
 #guard_msgs in
@@ -49,7 +49,7 @@ procedure countDown(n: int)
   {
     i := i - 1
   };
-  assert i <= 0
+  check i <= 0
 };
 #end
 
@@ -119,7 +119,7 @@ info: procedure countUp()
       }
   }again
     invariant 0 <= i && i <= 3;
-  assert i == 3
+  check i == 3
 };
 -/
 #guard_msgs in
@@ -135,7 +135,7 @@ procedure countUp()
     if (i < 3) then { goto again }
   } again
     invariant 0 <= i && i <= 3;
-  assert i == 3
+  check i == 3
 };
 #end
 
@@ -145,7 +145,7 @@ info: procedure noBackwardJump()
 {
   var i: int := 0;
   {
-    assert i == 0 summary "loop invariant 0 on entry";
+    check i == 0 summary "loop invariant 0 on entry";
     {
       i := i + 1
     }once

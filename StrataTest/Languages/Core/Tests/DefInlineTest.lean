@@ -41,7 +41,7 @@ the obligation reads the nested sum and no definition is left. -/
 #guard di [initInt "x@1" (add (iv "x") (int 1)), initInt "x@2" (add (iv "x@1") (int 1)),
     initInt "x@3" (add (iv "x@2") (int 1)), assert' "a" (gt (iv "x@3") (int 0))] == lines [
     "{",
-    "  assert [a]: int.gt(int.add(x, 3), 0);",
+    "  check [a]: int.gt(int.add(x, 3), 0);",
     "}"]
 
 /-! ## The folding of the constants of a sum
@@ -62,7 +62,7 @@ Only `(a + c₁) + c₂` with integer literals `c₁` and `c₂`, at the root, i
     assert' "a" (gt (iv "z@2") (int 0))] == lines [
     "{",
     "  var y@1 : int := int.add(x, 1);",
-    "  assert [a]: int.gt(int.add(y@1, y@1), 0);",
+    "  check [a]: int.gt(int.add(y@1, y@1), 0);",
     "}"]
 
 /-! ## A function value stays
@@ -73,7 +73,7 @@ Substituting it would create a beta redex. -/
     assert' "a" (gt (.app Core.valueLoc (.read Core.valueLoc (id' "f") none) (int 1)) (int 0))] == lines [
     "{",
     "  var f : int := fun __q0 : int => __q0;",
-    "  assert [a]: int.gt(f(1), 0);",
+    "  check [a]: int.gt(f(1), 0);",
     "}"]
 
 /-! ## Arms are scoped
@@ -86,10 +86,10 @@ of `y`, not the `then` arm's definition. -/
     "{",
     "  if * {",
     "    var y : int := int.add(x, 1);",
-    "    assert [a]: int.gt(x, 0);",
+    "    check [a]: int.gt(x, 0);",
     "  }",
     "  else {",
-    "    assert [b]: int.gt(y, 0);",
+    "    check [b]: int.gt(y, 0);",
     "  }",
     "}"]
 
@@ -108,7 +108,7 @@ procedure P(x : int)
   y := int.add(y, 1);
   y := int.add(y, 1);
   y := int.add(y, 1);
-  assert [a]: (int.gt(y, x));
+  check [a]: (int.gt(y, x));
 };
 #end
 
@@ -181,11 +181,11 @@ def f8a (n : Nat) : Statements :=
 /- On `f8a`, the erasure after the inlining leaves only the obligation, on `x@0` plus the number
 of increments. -/
 /-- info: [{
-  assert [a]: int.gt(int.add(x@0, 10), 0);
+  check [a]: int.gt(int.add(x@0, 10), 0);
 }, {
-  assert [a]: int.gt(int.add(x@0, 40), 0);
+  check [a]: int.gt(int.add(x@0, 40), 0);
 }, {
-  assert [a]: int.gt(int.add(x@0, 160), 0);
+  check [a]: int.gt(int.add(x@0, 160), 0);
 }]
 -/
 #guard_msgs in

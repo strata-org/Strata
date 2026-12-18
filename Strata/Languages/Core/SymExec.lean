@@ -386,6 +386,8 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
     emit ev := match ev with
       | .assume arg => do assumeCond arg.label (← evalCond arg) arg.metadata
       | .assert arg => do record .assert arg (← evalCond arg)
+      -- A check-only assertion is an obligation like an assertion.
+      | .check arg => do record .assert arg (← evalCond arg)
       | .cover arg => do record .cover arg (← evalCond arg)
     branch _ _ g := fun _ st =>
       -- Over the path's named values (`Memo.rewrite`), bound once: a merge checks the two

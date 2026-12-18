@@ -97,18 +97,18 @@ procedure pAssume(x : bool)
 {
   assume [a]: x;
   if (x) {
-    assert [t]: forall y : bool :: y == y;
+    check [t]: forall y : bool :: y == y;
   } else {
-    assert [f]: false;
+    check [f]: false;
   }
 };
 
 procedure pNoAssume(x : bool)
 {
   if (x) {
-    assert [t]: forall y : bool :: y == y;
+    check [t]: forall y : bool :: y == y;
   } else {
-    assert [f]: false;
+    check [f]: false;
   }
 };
 
@@ -118,9 +118,9 @@ spec {
 }
 {
   if (x) {
-    assert [t]: forall y : bool :: y == y;
+    check [t]: forall y : bool :: y == y;
   } else {
-    assert [f]: false;
+    check [f]: false;
   }
 };
 #end
@@ -203,15 +203,15 @@ private def iteMdOf (ss : Core.Statements) : Imperative.MetaData Core.Expression
 /-- Metadata on the conditional's then-branch assertion. -/
 private def thenMdOf (ss : Core.Statements) : Imperative.MetaData Core.Expression :=
   match ss with
-  | [Stmt.ite _ (Core.Statement.assert _ _ md :: _) _ _] => md
-  | [_, Stmt.ite _ (Core.Statement.assert _ _ md :: _) _ _] => md
+  | [Stmt.ite _ (Core.Statement.check _ _ md :: _) _ _] => md
+  | [_, Stmt.ite _ (Core.Statement.check _ _ md :: _) _ _] => md
   | _ => #[]
 
 /-- Metadata on the conditional's else-branch assertion. -/
 private def elseMdOf (ss : Core.Statements) : Imperative.MetaData Core.Expression :=
   match ss with
-  | [Stmt.ite _ _ (Core.Statement.assert _ _ md :: _) _] => md
-  | [_, Stmt.ite _ _ (Core.Statement.assert _ _ md :: _) _] => md
+  | [Stmt.ite _ _ (Core.Statement.check _ _ md :: _) _] => md
+  | [_, Stmt.ite _ _ (Core.Statement.check _ _ md :: _) _] => md
   | _ => #[]
 
 /-- `pAssume`'s body is `assume x; if x then assert (∀ y, y = y) else assert false`. -/
@@ -219,24 +219,24 @@ private theorem pAssumeBody_eq :
     pAssumeBody =
       [Core.Statement.assume "a" xExpr (assumeMdOf pAssumeBody),
        Stmt.ite (.det xExpr)
-         [Core.Statement.assert "t" forallExpr (thenMdOf pAssumeBody)]
-         [Core.Statement.assert "f" ff0 (elseMdOf pAssumeBody)]
+         [Core.Statement.check "t" forallExpr (thenMdOf pAssumeBody)]
+         [Core.Statement.check "f" ff0 (elseMdOf pAssumeBody)]
          (iteMdOf pAssumeBody)] := by native_decide
 
 /-- `pNoAssume`'s body is `if x then assert (∀ y, y = y) else assert false`. -/
 private theorem pNoAssumeBody_eq :
     pNoAssumeBody =
       [Stmt.ite (.det xExpr)
-         [Core.Statement.assert "t" forallExpr (thenMdOf pNoAssumeBody)]
-         [Core.Statement.assert "f" ff0 (elseMdOf pNoAssumeBody)]
+         [Core.Statement.check "t" forallExpr (thenMdOf pNoAssumeBody)]
+         [Core.Statement.check "f" ff0 (elseMdOf pNoAssumeBody)]
          (iteMdOf pNoAssumeBody)] := by native_decide
 
 /-- `pReq`'s body is `if x then assert (∀ y, y = y) else assert false`. -/
 private theorem pReqBody_eq :
     pReqBody =
       [Stmt.ite (.det xExpr)
-         [Core.Statement.assert "t" forallExpr (thenMdOf pReqBody)]
-         [Core.Statement.assert "f" ff0 (elseMdOf pReqBody)]
+         [Core.Statement.check "t" forallExpr (thenMdOf pReqBody)]
+         [Core.Statement.check "f" ff0 (elseMdOf pReqBody)]
          (iteMdOf pReqBody)] := by native_decide
 
 /-- The inferred `pAssume` body is `.structured pAssumeBody`. -/
@@ -299,29 +299,29 @@ private theorem ite_run_inv
     {tr : List (Event Core.Expression)}
     (h : StepStmtStarE Core.Expression (Core.EvalCommandE π)
         (.stmt (Stmt.ite (.det xExpr)
-          [Core.Statement.assert "t" forallExpr mdT]
-          [Core.Statement.assert "f" ff0 mdF] mdIte) ρ) tr (.terminal ρ') ∨
+          [Core.Statement.check "t" forallExpr mdT]
+          [Core.Statement.check "f" ff0 mdF] mdIte) ρ) tr (.terminal ρ') ∨
       ∃ lbl, StepStmtStarE Core.Expression (Core.EvalCommandE π)
         (.stmt (Stmt.ite (.det xExpr)
-          [Core.Statement.assert "t" forallExpr mdT]
-          [Core.Statement.assert "f" ff0 mdF] mdIte) ρ) tr (.exiting lbl ρ')) :
+          [Core.Statement.check "t" forallExpr mdT]
+          [Core.Statement.check "f" ff0 mdF] mdIte) ρ) tr (.exiting lbl ρ')) :
     (Core.Expression.eval ρ.factory ρ.store xExpr = some (HasBool.ttVal ρ.factory) ∧
-      tr = [Event.assert ⟨ρ.factory, ρ.store, "t", forallExpr, mdT⟩]) ∨
+      tr = [Event.check ⟨ρ.factory, ρ.store, "t", forallExpr, mdT⟩]) ∨
     (Core.Expression.eval ρ.factory ρ.store xExpr = some (HasBool.ffVal ρ.factory) ∧
-      tr = [Event.assert ⟨ρ.factory, ρ.store, "f", ff0, mdF⟩]) := by
+      tr = [Event.check ⟨ρ.factory, ρ.store, "f", ff0, mdF⟩]) := by
   rcases h with hterm | ⟨lbl, hexit⟩
   · cases hterm with
     | step _ emitted _ restTr _ hstep hrest =>
       cases hstep with
       | step_ite_true hc =>
         obtain ⟨ρi, hin, _⟩ := block_reaches_doneE (.inl hrest)
-        have ⟨htr, _⟩ := EvalCmdExtE.assertRun_inv (π := π)
+        have ⟨htr, _⟩ := EvalCmdExtE.checkRun_inv (π := π)
           (l := "t") (e := forallExpr) (md := mdT) (ρ := ρ)
           (ρ' := ρi) (singletonRun_to_stmtRunE (Core.EvalCommandE π) hin)
         exact .inl ⟨hc, by simpa using htr⟩
       | step_ite_false hc =>
         obtain ⟨ρi, hin, _⟩ := block_reaches_doneE (.inl hrest)
-        have ⟨htr, _⟩ := EvalCmdExtE.assertRun_inv (π := π)
+        have ⟨htr, _⟩ := EvalCmdExtE.checkRun_inv (π := π)
           (l := "f") (e := ff0) (md := mdF) (ρ := ρ)
           (ρ' := ρi) (singletonRun_to_stmtRunE (Core.EvalCommandE π) hin)
         exact .inr ⟨hc, by simpa using htr⟩
@@ -330,13 +330,13 @@ private theorem ite_run_inv
       cases hstep with
       | step_ite_true hc =>
         obtain ⟨ρi, hin, _⟩ := block_reaches_doneE (.inr ⟨lbl, hrest⟩)
-        have ⟨htr, _⟩ := EvalCmdExtE.assertRun_inv (π := π)
+        have ⟨htr, _⟩ := EvalCmdExtE.checkRun_inv (π := π)
           (l := "t") (e := forallExpr) (md := mdT) (ρ := ρ)
           (ρ' := ρi) (singletonRun_to_stmtRunE (Core.EvalCommandE π) hin)
         exact .inl ⟨hc, by simpa using htr⟩
       | step_ite_false hc =>
         obtain ⟨ρi, hin, _⟩ := block_reaches_doneE (.inr ⟨lbl, hrest⟩)
-        have ⟨htr, _⟩ := EvalCmdExtE.assertRun_inv (π := π)
+        have ⟨htr, _⟩ := EvalCmdExtE.checkRun_inv (π := π)
           (l := "f") (e := ff0) (md := mdF) (ρ := ρ)
           (ρ' := ρi) (singletonRun_to_stmtRunE (Core.EvalCommandE π) hin)
         exact .inr ⟨hc, by simpa using htr⟩
@@ -349,13 +349,13 @@ private theorem ite_prefix_inv
     {tr : List (Event Core.Expression)}
     (h : StepStmtStarE Core.Expression (Core.EvalCommandE π)
         (.stmt (Stmt.ite (.det xExpr)
-          [Core.Statement.assert "t" forallExpr mdT]
-          [Core.Statement.assert "f" ff0 mdF] mdIte) ρ) tr cfg) :
+          [Core.Statement.check "t" forallExpr mdT]
+          [Core.Statement.check "f" ff0 mdF] mdIte) ρ) tr cfg) :
     tr = [] ∨
     (Core.Expression.eval ρ.factory ρ.store xExpr = some (HasBool.ttVal ρ.factory) ∧
-      tr = [Event.assert ⟨ρ.factory, ρ.store, "t", forallExpr, mdT⟩]) ∨
+      tr = [Event.check ⟨ρ.factory, ρ.store, "t", forallExpr, mdT⟩]) ∨
     (Core.Expression.eval ρ.factory ρ.store xExpr = some (HasBool.ffVal ρ.factory) ∧
-      tr = [Event.assert ⟨ρ.factory, ρ.store, "f", ff0, mdF⟩]) := by
+      tr = [Event.check ⟨ρ.factory, ρ.store, "f", ff0, mdF⟩]) := by
   cases h with
   | refl => exact .inl rfl
   | step _ _ _ _ _ hstep hrest =>
@@ -365,14 +365,14 @@ private theorem ite_prefix_inv
       obtain ⟨_, hin⟩ := singleton_prefixE hin
       rcases cmd_prefixE hin with ⟨_, rfl⟩ | ⟨_, rfl⟩
       · exact .inl rfl
-      · obtain ⟨htr, _⟩ := EvalCmdExtE.assertRun_inv (π := π) (.inl hin)
+      · obtain ⟨htr, _⟩ := EvalCmdExtE.checkRun_inv (π := π) (.inl hin)
         exact .inr (.inl ⟨hc, by simpa using htr⟩)
     | step_ite_false hc =>
       obtain ⟨_, hin⟩ := block_run_inner_prefixE hrest
       obtain ⟨_, hin⟩ := singleton_prefixE hin
       rcases cmd_prefixE hin with ⟨_, rfl⟩ | ⟨_, rfl⟩
       · exact .inl rfl
-      · obtain ⟨htr, _⟩ := EvalCmdExtE.assertRun_inv (π := π) (.inl hin)
+      · obtain ⟨htr, _⟩ := EvalCmdExtE.checkRun_inv (π := π) (.inl hin)
         exact .inr (.inr ⟨hc, by simpa using htr⟩)
 
 end
@@ -443,8 +443,8 @@ theorem pAssume_meets_contract :
     rcases stmts_append_prefixE (EvalCmd := Core.EvalCommandE examplePgmAST.findProcByString?)
       [Core.Statement.assume "a" xExpr (assumeMdOf pAssumeBody)]
       [Stmt.ite (.det xExpr)
-        [Core.Statement.assert "t" forallExpr (thenMdOf pAssumeBody)]
-        [Core.Statement.assert "f" ff0 (elseMdOf pAssumeBody)]
+        [Core.Statement.check "t" forallExpr (thenMdOf pAssumeBody)]
+        [Core.Statement.check "f" ff0 (elseMdOf pAssumeBody)]
         (iteMdOf pAssumeBody)] ρ₀ hinner with
       ⟨_, h₁⟩ | ⟨ρ₁, tr₁, tr₂, rfl, hterm₁, _, h₂⟩
     · -- an execution still in the assumption emits no assertion
@@ -500,30 +500,30 @@ private theorem xFalseEnv_blockrun (model : Lambda.Interp Core.Factory)
     (π : String → Option Core.Procedure) :
     StepStmtStarE Core.Expression (Core.EvalCommandE π)
       (.stmts [Stmt.block "" pNoAssumeBody #[]] (xFalseEnv model))
-      [Event.assert
+      [Event.check
           ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
       (.terminal (xFalseEnv model)) := by
   have hbody : StepStmtStarE Core.Expression (Core.EvalCommandE π)
       (.stmts pNoAssumeBody (xFalseEnv model))
-      [Event.assert
+      [Event.check
           ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
       (.terminal (xFalseEnv model)) := by
     rw [pNoAssumeBody_eq]
     have hassert : StepStmtStarE Core.Expression (Core.EvalCommandE π)
-        (.stmts [Core.Statement.assert "f" ff0 (elseMdOf pNoAssumeBody)] (xFalseEnv model))
-        [Event.assert
+        (.stmts [Core.Statement.check "f" ff0 (elseMdOf pNoAssumeBody)] (xFalseEnv model))
+        [Event.check
             ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
         (.terminal (xFalseEnv model)) := by
       refine .step _ [] _ _ _ .step_stmts_cons ?_
       refine .step _ _ _ _ _
         (StepStmtE.step_seq_inner (.step_cmd (Core.EvalCommandE.cmd_sem
-          Imperative.EvalCmdE.eval_assert))) ?_
+          Imperative.EvalCmdE.eval_check))) ?_
       refine .step _ [] _ _ _ .step_seq_done ?_
       exact .step _ [] _ _ _ .step_stmts_nil (.refl _)
     have hblock : StepStmtStarE Core.Expression (Core.EvalCommandE π)
         (.block .none (xFalseEnv model).store
-          (.stmts [Core.Statement.assert "f" ff0 (elseMdOf pNoAssumeBody)] (xFalseEnv model)))
-        [Event.assert
+          (.stmts [Core.Statement.check "f" ff0 (elseMdOf pNoAssumeBody)] (xFalseEnv model)))
+        [Event.check
             ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
         (.block .none (xFalseEnv model).store (.terminal (xFalseEnv model))) :=
       block_inner_starE hassert
@@ -533,8 +533,8 @@ private theorem xFalseEnv_blockrun (model : Lambda.Interp Core.Factory)
       simp [projectStore_self]
     have hblock_done : StepStmtStarE Core.Expression (Core.EvalCommandE π)
         (.block .none (xFalseEnv model).store
-          (.stmts [Core.Statement.assert "f" ff0 (elseMdOf pNoAssumeBody)] (xFalseEnv model)))
-        [Event.assert
+          (.stmts [Core.Statement.check "f" ff0 (elseMdOf pNoAssumeBody)] (xFalseEnv model)))
+        [Event.check
             ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
         (.terminal (xFalseEnv model)) := by
       refine ReflTransTrace.trans _ hblock ?_
@@ -550,7 +550,7 @@ private theorem xFalseEnv_blockrun (model : Lambda.Interp Core.Factory)
     exact .step _ [] _ _ _ .step_stmts_nil (.refl _)
   have hblock : StepStmtStarE Core.Expression (Core.EvalCommandE π)
       (.block (.some "") (xFalseEnv model).store (.stmts pNoAssumeBody (xFalseEnv model)))
-      [Event.assert
+      [Event.check
           ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
       (.block (.some "") (xFalseEnv model).store (.terminal (xFalseEnv model))) :=
     block_inner_starE hbody
@@ -560,7 +560,7 @@ private theorem xFalseEnv_blockrun (model : Lambda.Interp Core.Factory)
     simp [projectStore_self]
   have hblock_done : StepStmtStarE Core.Expression (Core.EvalCommandE π)
       (.block (.some "") (xFalseEnv model).store (.stmts pNoAssumeBody (xFalseEnv model)))
-      [Event.assert
+      [Event.check
           ⟨(xFalseEnv model).factory, (xFalseEnv model).store, "f", ff0, elseMdOf pNoAssumeBody⟩]
       (.terminal (xFalseEnv model)) := by
     refine ReflTransTrace.trans _ hblock ?_

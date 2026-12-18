@@ -61,7 +61,7 @@ def modelOf (bs : List (String × Int)) : CoreIdent → Option Expression.Expr :
 def replayInterrupt (target : AssertId Expression) (fuel : Nat) :
     IEvent Expression → Option StopReason := fun ev =>
   match ev with
-  | .assert arg | .cover arg =>
+  | .assert arg | .check arg | .cover arg =>
     if target.label == arg.label && decide (target.md = arg.metadata) then
       match InterpLang.boundedEval (P := Expression) fuel arg.factory arg.store arg.expr with
       | some v => if (InterpLang.boolLit? v).isSome then enforceInterrupt target fuel ev

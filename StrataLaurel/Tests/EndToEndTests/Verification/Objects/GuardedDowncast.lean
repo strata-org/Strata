@@ -43,7 +43,7 @@ procedure guardedDowncastWriteRead(p: Parent)
   if (p is Child) then {
     var c: Child := p as Child;
     c#y := 9;
-    assert c#y == 9
+    check c#y == 9
   } else { }
 };
 #end
@@ -63,8 +63,8 @@ procedure guardedDowncastWrongValue(p: Parent)
   if (p is Child) then {
     var c: Child := p as Child;
     c#y := 9;
-    assert c#y == 8
-//  ^^^^^^^^^^^^^^^ error: assertion does not hold
+    check c#y == 8
+//  ^^^^^^^^^^^^^^ error: assertion does not hold
   } else { }
 };
 #end
@@ -85,7 +85,7 @@ procedure unguardedDowncast(p: Parent)
   var c: Child := p as Child;
 //                ^^^^^^^^^^ error: precondition does not hold
   c#y := 9;
-  assert c#y == 9
+  check c#y == 9
 };
 #end
 
@@ -156,7 +156,7 @@ procedure guardedDowncastToInstantiation(base: BaseD<int>)
   if (base is BoxD<int>) then {
     var b: BoxD<int> := base as BoxD<int>;
     b#val := 9;
-    assert b#val == 9
+    check b#val == 9
   } else { }
 };
 #end

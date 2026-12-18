@@ -37,7 +37,7 @@ def gt (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Cor
 def add (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intAddOp a) b
 def intTy : Expression.Ty := .forAll [] .int
 
-def assert' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.assert l e md))
+def assert' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.check l e md))
 def cover' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.cover l e md))
 def assume' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.assume l e md))
 def set' (x : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.set (id' x) (.det e) md))
@@ -79,7 +79,8 @@ def guardedOut (params : List String) (ss : Statements) : Statements :=
 /-- The obligations of a list (label and condition), at any depth, in order. -/
 partial def oblsOf : Statements → List (String × Expression.Expr)
   | [] => []
-  | .cmd (.cmd (.assert l e _)) :: r | .cmd (.cmd (.cover l e _)) :: r => (l, e) :: oblsOf r
+  | .cmd (.cmd (.assert l e _)) :: r | .cmd (.cmd (.check l e _)) :: r
+  | .cmd (.cmd (.cover l e _)) :: r => (l, e) :: oblsOf r
   | .ite _ t e _ :: r => oblsOf t ++ oblsOf e ++ oblsOf r
   | .block _ b _ :: r => oblsOf b ++ oblsOf r
   | _ :: r => oblsOf r
@@ -237,11 +238,11 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
 #guard show' (tr ["x"] ex1) == lines [
     "{",
     "  if * {",
-    "    assert [a1]: int.gt(x@0, 0);",
+    "    check [a1]: int.gt(x@0, 0);",
     "  }",
     "  else {",
     "    var x@1 : int := int.add(x@0, 1);",
-    "    assert [a2]: int.gt(x@1, 1);",
+    "    check [a2]: int.gt(x@1, 1);",
     "  }",
     "}"]
 
@@ -251,15 +252,15 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "  var g@2 : bool := int.gt(x@0, 0);",
     "  if * {",
     "    assume [wp$reach]: g@2;",
-    "    assert [t]: int.gt(y@1, 0);",
+    "    check [t]: int.gt(y@1, 0);",
     "  }",
     "  else {",
     "    if * {",
     "      assume [wp$reach]: if g@2 then false else true;",
-    "      assert [e]: int.gt(y@1, 1);",
+    "      check [e]: int.gt(y@1, 1);",
     "    }",
     "    else {",
-    "      assert [after]: int.gt(y@1, 2);",
+    "      check [after]: int.gt(y@1, 2);",
     "    }",
     "  }",
     "}"]
@@ -273,11 +274,11 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "  var y@4 : int := if g@2 then int.add(y@1, 1) else y@1;",
     "  if * {",
     "    assume [wp$reach]: g@2;",
-    "    assert [t]: int.gt(y@4, 0);",
+    "    check [t]: int.gt(y@4, 0);",
     "  }",
     "  else {",
     "    assume [ea]: if g@2 then true else int.gt(y@1, 5);",
-    "    assert [after]: int.gt(y@4, 2);",
+    "    check [after]: int.gt(y@4, 2);",
     "  }",
     "}"]
 
@@ -292,11 +293,11 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "  var y@6 : int := if g@3 then if g@4 then y@5 else 2 else y@5;",
     "  if * {",
     "    assume [wp$reach]: g@3;",
-    "    assert [|in|]: int.gt(y@6, 0);",
+    "    check [|in|]: int.gt(y@6, 0);",
     "  }",
     "  else {",
     "    var y@7 : int := if g@3 then y@6 else 3;",
-    "    assert [after]: int.gt(y@7, 2);",
+    "    check [after]: int.gt(y@7, 2);",
     "  }",
     "}"]
 
@@ -310,7 +311,7 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "  var r@8 : bool := if g@5 then false else true;",
     "  var y@9 : int := if r@8 then 2 else y@1;",
     "  var y@10 : int := if g@5 then y@6 else y@9;",
-    "  assert [after]: int.gt(y@10, 0);",
+    "  check [after]: int.gt(y@10, 0);",
     "}"]
 
 -- A cover is an obligation like an assert; consecutive obligations share one side branch.
@@ -318,13 +319,13 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "{",
     "  var y@2 : int;",
     "  cover [c]: int.gt(y@2, x@0);",
-    "  assert [a]: int.gt(y@2, 0);",
+    "  check [a]: int.gt(y@2, 0);",
     "}"]
 
 -- Trailing statements after the last obligation are dropped.
 #guard show' (tr ["x"] ex7) == lines [
     "{",
-    "  assert [a]: int.gt(x@0, 0);",
+    "  check [a]: int.gt(x@0, 0);",
     "}"]
 
 -- An `ite` after which no obligation follows is a real branch, each arm on its own path; the
@@ -333,7 +334,7 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "{",
     "  var g@4 : bool := int.gt(g@1, 0);",
     "  assume [wp$reach]: if g@4 then false else true;",
-    "  assert [a]: false;",
+    "  check [a]: false;",
     "}"]
 
 -- A partial expression of a laid-out branch is evaluated only when the branch is taken: the
@@ -344,10 +345,10 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "  var g@4 : bool := int.gt(g@1, 0);",
     "  if * {",
     "    assume [wp$reach]: if g@4 then false else true;",
-    "    assert [a]: false;",
+    "    check [a]: false;",
     "  }",
     "  else {",
-    "    assert [b]: int.gt(y@3, 0);",
+    "    check [b]: int.gt(y@3, 0);",
     "  }",
     "}"]
 
@@ -359,7 +360,7 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "  var z@3 : int;",
     "  var z@4 : int := if g@1 then int.add(x@0, 1) else z@3;",
     "  assume [p]: if g@1 then int.gt(z@4, 1) else true;",
-    "  assert [a]: int.gt(x@0, 0);",
+    "  check [a]: int.gt(x@0, 0);",
     "}"]
 
 -- Consecutive assertions form one side branch, so an `assert` is followed by a statement
@@ -367,12 +368,12 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
 #guard show' (tr ["x"] ex10) == lines [
     "{",
     "  if * {",
-    "    assert [a1]: int.gt(x@0, 0);",
-    "    assert [a2]: int.gt(x@0, 1);",
+    "    check [a1]: int.gt(x@0, 0);",
+    "    check [a2]: int.gt(x@0, 1);",
     "  }",
     "  else {",
     "    var x@1 : int := int.add(x@0, 1);",
-    "    assert [a3]: int.gt(x@1, 2);",
+    "    check [a3]: int.gt(x@1, 2);",
     "  }",
     "}"]
 
@@ -385,7 +386,7 @@ def ex11 : Statements := [.cmd (.cmd (.init (id' "z") intTy .nondet md)),
     "  var z@4 : int := if g@3 then int.add(x@0, 1) else z@2;",
     "  var y@5 : int := if g@3 then int.mul(z@4, 2) else y@1;",
     "  var y@6 : int := if g@3 then y@5 else 0;",
-    "  assert [pos]: int.ge(y@6, 0);",
+    "  check [pos]: int.ge(y@6, 0);",
     "}"]
 
 -- The duplication checker rejects a copied expression.
@@ -405,7 +406,7 @@ def ex12 : Statements := [set' "x" (add (iv "x") (iv "x@0")),
 #guard show' (tr ["x", "x@0", "x@1"] ex12) == lines [
     "{",
     "  var x@5 : int := int.add(x@2, x@0@3);",
-    "  assert [a]: int.gt(x@5, x@1@4);",
+    "  check [a]: int.gt(x@5, x@1@4);",
     "}"]
 
 -- An `ite` ending the procedure is a real branch: each arm is translated on its own path, so
@@ -421,12 +422,12 @@ def ex13 : Statements := [ite' (gt (iv "c") (int 0))
     "  if * {",
     "    assume [wp$reach]: g@2;",
     "    var x@3 : int := 1;",
-    "    assert [a1]: int.gt(x@3, 0);",
+    "    check [a1]: int.gt(x@3, 0);",
     "  }",
     "  else {",
     "    assume [wp$reach]: if g@2 then false else true;",
     "    var x@4 : int := 2;",
-    "    assert [a2]: int.gt(x@4, 1);",
+    "    check [a2]: int.gt(x@4, 1);",
     "  }",
     "}"]
 
@@ -446,12 +447,12 @@ def ex14 : Statements := [block' "l" [ite' (gt (iv "c") (int 0)) [exit' "l"] [],
     "  if * {",
     "    assume [wp$reach]: g@9;",
     "    var x@10 : int := 1;",
-    "    assert [a1]: int.gt(x@10, 0);",
+    "    check [a1]: int.gt(x@10, 0);",
     "  }",
     "  else {",
     "    assume [wp$reach]: if r@8 then if g@9 then false else true else false;",
     "    var x@11 : int := 2;",
-    "    assert [a2]: int.gt(x@11, 1);",
+    "    check [a2]: int.gt(x@11, 1);",
     "  }",
     "}"]
 
@@ -522,7 +523,7 @@ def inoutProc : Procedure :=
 -- a global `x@0`, the parameter `x` starts as `x@1`.
 #guard show' (tr ["x"] [assert' "a" (gt (iv "x") (int 0))]) == lines [
     "{",
-    "  assert [a]: int.gt(x@0, 0);",
+    "  check [a]: int.gt(x@0, 0);",
     "}"]
 #guard match wpSSALoopFree Lambda.FactoryG.default (IdSet.ofList []) (IdSet.ofList [id' "x@0"])
     (proc ["x"] []) [assert' "a" (gt (iv "x") (int 0))] with
@@ -588,7 +589,7 @@ def procBody (n : String) (r : Except String Program) : Except String Statements
 #guard show' (procBody "P" (wpSSAProgramWith Lambda.FactoryG.default []
     { decls := globalProg.decls.take 1 } [] globalProg)) == lines [
     "{",
-    "  assert [p1]: int.gt(x@1, 0);",
+    "  check [p1]: int.gt(x@1, 0);",
     "}"]
 
 /-! ## No fake dependency
@@ -631,7 +632,7 @@ def elseReadsTemp : Statements := [havocInit "x", init' "y" (iv "b"),
     "  var x@4 : int;",
     "  var g@5 : bool := int.gt(c@2, 0);",
     "  var y@7 : int := if g@5 then b@1 else int.add(x@4, 1);",
-    "  assert [a]: int.gt(y@7, 0);",
+    "  check [a]: int.gt(y@7, 0);",
     "}"]
 
 def elseObl : Statements := [ite' (c0 "c") [set' "x" (int 1)]
@@ -645,11 +646,11 @@ def elseObl : Statements := [ite' (c0 "c") [set' "x" (int 1)]
     "  var x@5 : int := if g@2 then x@1 else 2;",
     "  if * {",
     "    assume [wp$reach]: if g@2 then false else true;",
-    "    assert [e]: x@5 == 2;",
+    "    check [e]: x@5 == 2;",
     "  }",
     "  else {",
     "    var x@6 : int := if g@2 then x@4 else x@5;",
-    "    assert [after]: int.gt(x@6, 0);",
+    "    check [after]: int.gt(x@6, 0);",
     "  }",
     "}"]
 
@@ -664,10 +665,10 @@ def elseNested : Statements := [ite' (c0 "c1") [ite' (c0 "c2") [set' "x" (int 1)
     "  var x@6 : int := if g@4 then 1 else x@2;",
     "  if * {",
     "    assume [wp$reach]: if g@3 then false else true;",
-    "    assert [e]: int.gt(x@2, 0);",
+    "    check [e]: int.gt(x@2, 0);",
     "  }",
     "  else {",
-    "    assert [after]: int.ge(x@6, 0);",
+    "    check [after]: int.ge(x@6, 0);",
     "  }",
     "}"]
 
@@ -683,7 +684,7 @@ def oneArm : Statements := [ite' (c0 "c") [set' "x" (int 1)] [],
     "{",
     "  var g@2 : bool := int.gt(c@0, 0);",
     "  var x@3 : int := if g@2 then 1 else x@1;",
-    "  assert [a]: int.gt(x@3, 0);",
+    "  check [a]: int.gt(x@3, 0);",
     "}"]
 
 def twoArm : Statements := [ite' (c0 "c") [set' "x" (int 1)] [set' "x" (int 2)],
@@ -694,7 +695,7 @@ def twoArm : Statements := [ite' (c0 "c") [set' "x" (int 1)] [set' "x" (int 2)],
     "  var g@2 : bool := int.gt(c@0, 0);",
     "  var x@3 : int := if g@2 then 1 else x@1;",
     "  var x@4 : int := if g@2 then x@3 else 2;",
-    "  assert [a]: int.gt(x@4, 0);",
+    "  check [a]: int.gt(x@4, 0);",
     "}"]
 
 def chain3 : Statements := [ite' (c0 "c1") [set' "x" (int 1)] [set' "x" (int 2)],
@@ -712,7 +713,7 @@ def chain3 : Statements := [ite' (c0 "c1") [set' "x" (int 1)] [set' "x" (int 2)]
     "  var g@11 : bool := int.gt(c3@2, 0);",
     "  var x@12 : int := if g@11 then 5 else x@10;",
     "  var x@13 : int := if g@11 then x@12 else 6;",
-    "  assert [a]: int.gt(x@13, 0);",
+    "  check [a]: int.gt(x@13, 0);",
     "}"]
 
 /-! ## Always-exiting arms
@@ -732,11 +733,11 @@ def axBlock : Statements := [block' "L" [ite' (c0 "c") [set' "x" (int 1), exit' 
     "  var r@8 : bool := if g@5 then false else true;",
     "  if * {",
     "    assume [wp$reach]: r@8;",
-    "    assert [|in|]: x@1 == 0;",
+    "    check [|in|]: x@1 == 0;",
     "  }",
     "  else {",
     "    var x@9 : int := if g@5 then x@6 else x@1;",
-    "    assert [after]: int.ge(x@9, 0);",
+    "    check [after]: int.ge(x@9, 0);",
     "  }",
     "}"]
 
@@ -754,7 +755,7 @@ def axTwoDepths : Statements := [block' "t" [block' "u" [
     "  var x@12 : int := if g@11 then 2 else x@2;",
     "  var x@15 : int := if g@5 then x@6 else x@2;",
     "  var x@17 : int := if g@11 then x@12 else x@15;",
-    "  assert [a]: x@17 == 0;",
+    "  check [a]: x@17 == 0;",
     "}"]
 
 -- An `exit` that targets no enclosing block: `checkLoopFree` rejects the list, and the WP phase
@@ -766,7 +767,7 @@ def axTop : Statements := [ite' (c0 "c") [set' "x" (int 1), exit' "Z"] [],
     "{",
     "  var g@2 : bool := int.gt(c@0, 0);",
     "  assume [wp$join]: if g@2 then false else true;",
-    "  assert [a]: x@1 == 0;",
+    "  check [a]: x@1 == 0;",
     "}"]
 
 def axTwoExits : Statements := [block' "L" [
@@ -781,11 +782,11 @@ def axTwoExits : Statements := [block' "L" [
     "  var r@12 : bool := if g@4 then false else true;",
     "  if * {",
     "    assume [wp$reach]: r@12;",
-    "    assert [|in|]: x@2 == 0;",
+    "    check [|in|]: x@2 == 0;",
     "  }",
     "  else {",
     "    var x@13 : int := if g@4 then x@5 else x@2;",
-    "    assert [after]: int.ge(x@13, 0);",
+    "    check [after]: int.ge(x@13, 0);",
     "  }",
     "}"]
 
@@ -802,17 +803,17 @@ def axTwoTargets : Statements := [block' "L2" [block' "L1" [
     "  var r@12 : bool := if g@4 then false else true;",
     "  if * {",
     "    assume [wp$reach]: r@12;",
-    "    assert [|in|]: x@2 == 0;",
+    "    check [|in|]: x@2 == 0;",
     "  }",
     "  else {",
     "    var x@13 : int := if g@4 then x@5 else x@2;",
     "    var r@14 : bool := if r@12 then true else g@6;",
     "    if * {",
     "      assume [wp$reach]: r@14;",
-    "      assert [mid]: int.ge(x@13, 0);",
+    "      check [mid]: int.ge(x@13, 0);",
     "    }",
     "    else {",
-    "      assert [|out|]: int.ge(x@13, 0);",
+    "      check [|out|]: int.ge(x@13, 0);",
     "    }",
     "  }",
     "}"]
@@ -832,7 +833,7 @@ def axNested : Statements := [block' "A" [block' "B" [
     "  var r@13 : bool := if g@5 then false else true;",
     "  if * {",
     "    assume [wp$reach]: r@13;",
-    "    assert [inB]: x@2 == 0;",
+    "    check [inB]: x@2 == 0;",
     "  }",
     "  else {",
     "    var x@14 : int := if g@5 then x@6 else x@2;",
@@ -840,10 +841,10 @@ def axNested : Statements := [block' "A" [block' "B" [
     "    var r@16 : bool := if r@13 then true else g@7;",
     "    if * {",
     "      assume [wp$reach]: r@16;",
-    "      assert [afterB]: int.le(x@15, 2);",
+    "      check [afterB]: int.le(x@15, 2);",
     "    }",
     "    else {",
-    "      assert [afterA]: int.ge(x@15, 0);",
+    "      check [afterA]: int.ge(x@15, 0);",
     "    }",
     "  }",
     "}"]
@@ -863,7 +864,7 @@ def deadAfterExit : Statements := [block' "L" [set' "x" (int 1), exit' "L", set'
 #guard !hasObl (trOut ["x"] deadAfterExit) "p"
 #guard show' (tr ["x"] deadAfterExit) == lines [
     "{",
-    "  assert [q]: true;",
+    "  check [q]: true;",
     "}"]
 
 def exitThenSet : Statements := [block' "L" [ite' (c0 "c") [exit' "L"] [], set' "x" (int 2)],
@@ -874,7 +875,7 @@ def exitThenSet : Statements := [block' "L" [ite' (c0 "c") [exit' "L"] [], set' 
     "  var g@5 : bool := int.gt(c@0, 0);",
     "  var r@7 : bool := if g@5 then false else true;",
     "  var x@8 : int := if r@7 then 2 else x@1;",
-    "  assert [a]: int.gt(x@8, 0);",
+    "  check [a]: int.gt(x@8, 0);",
     "}"]
 
 def andNegDead : Statements := [block' "L" [ite' (c0 "c1") [exit' "L"] [],
@@ -887,7 +888,7 @@ def andNegDead : Statements := [block' "L" [ite' (c0 "c1") [exit' "L"] [],
     "  var r@8 : bool := if g@5 then false else true;",
     "  var g@9 : bool := if r@8 then int.gt(c2@1, 0) else false;",
     "  var y@10 : int := if g@9 then 1 else y@2;",
-    "  assert [q]: int.gt(y@10, 0);",
+    "  check [q]: int.gt(y@10, 0);",
     "}"]
 
 def exitOuter : Statements := [block' "O" [block' "I" [ite' (c0 "c") [exit' "O"] []],
@@ -899,7 +900,7 @@ def exitOuter : Statements := [block' "O" [block' "I" [ite' (c0 "c") [exit' "O"]
     "  var g@5 : bool := int.gt(c@0, 0);",
     "  var r@7 : bool := if g@5 then false else true;",
     "  var x@8 : int := if r@7 then 1 else x@1;",
-    "  assert [a]: int.gt(x@8, 0);",
+    "  check [a]: int.gt(x@8, 0);",
     "}"]
 
 def bothExit : Statements := [block' "L" [
@@ -914,7 +915,7 @@ def bothExit : Statements := [block' "L" [
     "  var x@12 : int := if g@6 then x@1 else 2;",
     "  var x@16 : int := if if g@6 then false else true then x@12 else x@1;",
     "  var x@17 : int := if g@6 then x@9 else x@16;",
-    "  assert [a]: int.gt(x@17, 0);",
+    "  check [a]: int.gt(x@17, 0);",
     "}"]
 
 -- An `exit` that targets no enclosing block: `checkLoopFree` rejects the list, and the WP phase
@@ -925,7 +926,7 @@ def topExitArm : Statements := [ite' (c0 "c") [exit' "Z"] [], assert' "a" (gt (i
     "{",
     "  var g@2 : bool := int.gt(c@0, 0);",
     "  assume [wp$join]: if g@2 then false else true;",
-    "  assert [a]: int.gt(x@1, 0);",
+    "  check [a]: int.gt(x@1, 0);",
     "}"]
 
 -- An `exit` that targets no enclosing block: `checkLoopFree` rejects the list, and the WP phase
@@ -935,7 +936,7 @@ def topExit : Statements := [assert' "a" (gt (iv "x") (int 0)), exit' "Z",
 #guard err ["x"] topExit == uncoveredExit
 #guard show' (trW ["x"] topExit) == lines [
     "{",
-    "  assert [a]: int.gt(x@0, 0);",
+    "  check [a]: int.gt(x@0, 0);",
     "}"]
 
 -- An `exit` that targets no enclosing block: `checkLoopFree` rejects the list, and the WP phase
@@ -954,17 +955,17 @@ def realBranchExits : Statements := [ite' (c0 "c")
     "    var r@9 : bool := if g@7 then false else true;",
     "    if * {",
     "      assume [wp$reach]: r@9;",
-    "      assert [t1]: int.gt(x@2, 0);",
+    "      check [t1]: int.gt(x@2, 0);",
     "    }",
     "    else {",
-    "      assert [t2]: int.gt(x@2, 1);",
+    "      check [t2]: int.gt(x@2, 1);",
     "    }",
     "  }",
     "  else {",
     "    assume [wp$reach]: if g@4 then false else true;",
     "    var g@10 : bool := int.gt(d@1, 0);",
     "    assume [wp$join]: if g@10 then false else true;",
-    "    assert [e1]: int.gt(x@2, 2);",
+    "    check [e1]: int.gt(x@2, 2);",
     "  }",
     "}"]
 
@@ -973,7 +974,7 @@ def shadowLabel : Statements := [block' "L" [block' "L" [exit' "L"],
 #guard hasObl (trOut ["x"] shadowLabel) "p"
 #guard show' (tr ["x"] shadowLabel) == lines [
     "{",
-    "  assert [p]: int.gt(x@0, 0);",
+    "  check [p]: int.gt(x@0, 0);",
     "}"]
 
 /-! ## Renaming
@@ -993,14 +994,14 @@ def redeclared : Statements := [ite' (c0 "c") [init' "z" (int 1), assert' "t" (g
     "  var z@7 : int := if g@1 then 1 else z@6;",
     "  if * {",
     "    assume [wp$reach]: g@1;",
-    "    assert [t]: int.gt(z@7, 0);",
+    "    check [t]: int.gt(z@7, 0);",
     "  }",
     "  else {",
     "    var z@8 : int;",
     "    var z@9 : int := if g@1 then z@8 else 2;",
     "    assume [e]: if g@1 then true else int.gt(z@9, 1);",
     "    var z@10 : int := 3;",
-    "    assert [a]: int.gt(z@10, 2);",
+    "    check [a]: int.gt(z@10, 2);",
     "  }",
     "}"]
 
@@ -1011,11 +1012,11 @@ def blockRedeclared : Statements := [block' "L" [init' "z" (iv "x"),
 #guard show' (tr ["x"] blockRedeclared) == lines [
     "{",
     "  if * {",
-    "    assert [t]: int.gt(x@0, 0);",
+    "    check [t]: int.gt(x@0, 0);",
     "  }",
     "  else {",
     "    var z@4 : int := 1;",
-    "    assert [a]: int.gt(z@4, 0);",
+    "    check [a]: int.gt(z@4, 0);",
     "  }",
     "}"]
 
@@ -1041,10 +1042,10 @@ def saveLocal : Statements := [init' "z" (iv "x"),
     "  var z@4 : int := if g@2 then 1 else x@1;",
     "  if * {",
     "    assume [wp$reach]: if g@2 then false else true;",
-    "    assert [e]: int.gt(x@1, 0);",
+    "    check [e]: int.gt(x@1, 0);",
     "  }",
     "  else {",
-    "    assert [a]: int.gt(z@4, 0);",
+    "    check [a]: int.gt(z@4, 0);",
     "  }",
     "}"]
 
@@ -1056,7 +1057,7 @@ def oldRead : Statements := [set' "x" (add (iv "x") (int 1)),
     pure (deadDefElim [] so.out)) == lines [
     "{",
     "  var x@1 : int := int.add(x@0, 1);",
-    "  assert [a]: int.gt(x@1, x@0);",
+    "  check [a]: int.gt(x@1, x@0);",
     "}"]
 
 /-! ## SSA folding
@@ -1086,44 +1087,44 @@ def ff' : Expression.Expr := .boolConst Core.valueLoc false
 #guard show' (ssa [init' "y" (.ite Core.valueLoc tt' (iv "a") (iv "b")), assert' "p" (gt (iv "y") (int 0))])
   == lines [
     "{",
-    "  assert [p]: int.gt(a, 0);",
+    "  check [p]: int.gt(a, 0);",
     "}"]
 #guard show' (ssa [assume' "t" tt', assert' "p" (gt (iv "a") (int 0))]) == lines [
     "{",
-    "  assert [p]: int.gt(a, 0);",
+    "  check [p]: int.gt(a, 0);",
     "}"]
 #guard show' (ssa [assume' "i" (.ite Core.valueLoc ff' (gt (iv "a") (int 0)) tt'),
   assert' "p" (gt (iv "a") (int 0))]) == lines [
     "{",
-    "  assert [p]: int.gt(a, 0);",
+    "  check [p]: int.gt(a, 0);",
     "}"]
 #guard show' (ssa [.ite .nondet [assume' "r" ff', assert' "p" (gt (iv "a") (int 0))]
   [assert' "q" (gt (iv "a") (int 1))] md]) == lines [
     "{",
     "  if * {",
     "    assume [r]: false;",
-    "    assert [p]: int.gt(a, 0);",
+    "    check [p]: int.gt(a, 0);",
     "  }",
     "  else {",
-    "    assert [q]: int.gt(a, 1);",
+    "    check [q]: int.gt(a, 1);",
     "  }",
     "}"]
 #guard show' (ssa [.ite .nondet [] [assert' "q" (gt (iv "a") (int 1))] md]) == lines [
     "{",
-    "  assert [q]: int.gt(a, 1);",
+    "  check [q]: int.gt(a, 1);",
     "}"]
 #guard show' (ssa [initB "b" tt', initB "c" (bv "b"), assert' "p" (eq' (bv "c") tt')]) == lines [
     "{",
     "  var b@0 : bool := true;",
     "  var c@1 : bool := true;",
-    "  assert [p]: true;",
+    "  check [p]: true;",
     "}"]
 #guard show' (ssa [initB "g" (.ite Core.valueLoc (bv "q") ff' ff'), assume' "r" (bv "g"),
   assert' "p" (gt (iv "a") (int 0))]) == lines [
     "{",
     "  var g@0 : bool := false;",
     "  assume [r]: false;",
-    "  assert [p]: int.gt(a, 0);",
+    "  check [p]: int.gt(a, 0);",
     "}"]
 #guard show' (ssa [ite' tt' [] []]) == "ERROR SSA: deterministic `ite` (the input is not in tree form)"
 #guard show' (ssa [block' "L" []]) == "ERROR SSA: `block` (the input is not in tree form)"
@@ -1132,7 +1133,7 @@ def ff' : Expression.Expr := .boolConst Core.valueLoc false
 -- the copy read the name.
 #guard show' (ssa [init' "y" (iv "a"), assert' "p" (gt (iv "y") (int 0))]) == lines [
     "{",
-    "  assert [p]: int.gt(a, 0);",
+    "  check [p]: int.gt(a, 0);",
     "}"]
 -- A copy from a name without an annotation, or annotated with another type than the declared
 -- type of the copy, is not propagated: a fresh `init` defines the copy.
@@ -1140,12 +1141,12 @@ def ff' : Expression.Expr := .boolConst Core.valueLoc false
   lines [
     "{",
     "  var y@0 : int := a;",
-    "  assert [p]: int.gt(y@0, 0);",
+    "  check [p]: int.gt(y@0, 0);",
     "}"]
 #guard show' (ssa [init' "y" (bv "c"), assert' "p" (gt (iv "y") (int 0))]) == lines [
     "{",
     "  var y@0 : int := c;",
-    "  assert [p]: int.gt(y@0, 0);",
+    "  check [p]: int.gt(y@0, 0);",
     "}"]
 
 /-- `Bool.Not e`, the factory's negation applied to `e`. -/
@@ -1159,7 +1160,7 @@ def notB (e : Expression.Expr) : Expression.Expr :=
     "{",
     "  var x@0 : int := 1;",
     "  var b@1 : bool := true;",
-    "  assert [p]: int.gt(x@0, 0);",
+    "  check [p]: int.gt(x@0, 0);",
     "}"]
 #guard show' (ssa [init' "x" (int 1), initB "b" (eq' (iv "x") (int 2)), assume' "a" (bv "b"),
   assert' "p" (gt (iv "x") (int 0))]) == lines [
@@ -1167,14 +1168,14 @@ def notB (e : Expression.Expr) : Expression.Expr :=
     "  var x@0 : int := 1;",
     "  var b@1 : bool := false;",
     "  assume [a]: false;",
-    "  assert [p]: int.gt(x@0, 0);",
+    "  check [p]: int.gt(x@0, 0);",
     "}"]
 -- A merge of two equal literals is the literal.
 #guard show' (ssa [init' "z" (.ite Core.valueLoc (bv "q") (int 1) (int 1)),
   assert' "p" (gt (iv "z") (int 0))]) == lines [
     "{",
     "  var z@0 : int := 1;",
-    "  assert [p]: int.gt(z@0, 0);",
+    "  check [p]: int.gt(z@0, 0);",
     "}"]
 -- `Bool.Not` of a Boolean literal evaluates to a literal.
 #guard show' (ssa [initB "b" tt', assume' "a" (notB (bv "b")), assert' "p" (gt (iv "a") (int 0))])
@@ -1182,7 +1183,7 @@ def notB (e : Expression.Expr) : Expression.Expr :=
     "{",
     "  var b@0 : bool := true;",
     "  assume [a]: false;",
-    "  assert [p]: int.gt(a, 0);",
+    "  check [p]: int.gt(a, 0);",
     "}"]
 
 /-- The SSA phase on a guarded program, without free-variable types and entry renaming, under
@@ -1204,7 +1205,7 @@ def incrChain : Statements := [init' "x" (int 0), set' "x" (add (iv "x") (int 1)
     "  var x@1 : int := 1;",
     "  var x@2 : int := 2;",
     "  var x@3 : int := 3;",
-    "  assert [a]: true;",
+    "  check [a]: true;",
     "}"]
 -- Both phases under the factory they are given: under `Core.Factory` the SSA phase folds the
 -- increments as above.
@@ -1217,7 +1218,7 @@ def incrChain : Statements := [init' "x" (int 0), set' "x" (add (iv "x") (int 1)
     "  var x@1 : int := 1;",
     "  var x@2 : int := 2;",
     "  var x@3 : int := 3;",
-    "  assert [a]: true;",
+    "  check [a]: true;",
     "}"]
 -- Under the factory with no functions an addition of literals is not evaluated.
 #guard show' (ssa incrChain) == lines [
@@ -1226,7 +1227,7 @@ def incrChain : Statements := [init' "x" (int 0), set' "x" (add (iv "x") (int 1)
     "  var x@1 : int := int.add(0, 1);",
     "  var x@2 : int := int.add(x@1, 1);",
     "  var x@3 : int := int.add(x@2, 1);",
-    "  assert [a]: int.gt(x@3, 2);",
+    "  check [a]: int.gt(x@3, 2);",
     "}"]
 
 /-- A user-defined function with a concrete evaluator: `dbl x` is `2 * x`. -/
@@ -1246,7 +1247,7 @@ def dbl (ty : Option Lambda.LMonoTy) (a : Expression.Expr) : Expression.Expr :=
   lines [
     "{",
     "  var y@0 : int := 42;",
-    "  assert [p]: int.gt(y@0, 0);",
+    "  check [p]: int.gt(y@0, 0);",
     "}"]
 -- An application whose operator is annotated with another type than the declared one is not
 -- evaluated: the definition of `y` keeps the application.
@@ -1277,7 +1278,7 @@ def pick (ty : Option Lambda.LMonoTy) (a b : Expression.Expr) : Expression.Expr 
   lines [
     "{",
     "  var y@0 : int := 7;",
-    "  assert [p]: int.gt(y@0, 0);",
+    "  check [p]: int.gt(y@0, 0);",
     "}"]
 -- An annotation that is not an instance of `a → a → a` (two argument types) is not evaluated.
 #guard (ssaWith (Lambda.FactoryG.ofArray #[pickFunc])
@@ -1300,7 +1301,7 @@ def initF (x : String) (e : Expression.Expr) : Statement :=
     "  var c@0 : int := int.add(n, 1);",
     "  var f@1 : int -> int := fun v : int => int.add(v, c@0);",
     "  var r@2 : int := (fun v : int => int.add(v, c@0))(2);",
-    "  assert [ok]: int.gt(r@2, 0);",
+    "  check [ok]: int.gt(r@2, 0);",
     "}"]
 
 /-! ## The records of the two phases -/
@@ -1366,7 +1367,8 @@ def specStmtIdents : Statement → List CoreIdent
   | .cmd (.cmd (.init x _ (.det e) _)) | .cmd (.cmd (.set x (.det e) _)) =>
     x :: HasFvars.getFvars e
   | .cmd (.cmd (.init x _ .nondet _)) | .cmd (.cmd (.set x .nondet _)) => [x]
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     HasFvars.getFvars e
   | .cmd (.call _ _ args _) =>
     (CallArg.getInArgs args).flatMap HasFvars.getFvars ++ CallArg.getLhs args
@@ -1395,7 +1397,8 @@ def specStmtFV : Statement → List CoreIdent
   | .cmd (.cmd (.init _ _ .nondet _)) => []
   | .cmd (.cmd (.set x (.det e) _)) => x :: specExprFV e
   | .cmd (.cmd (.set x .nondet _)) => [x]
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     specExprFV e
   | .cmd (.call _ _ _ _) => []
   | .block _ ss _ => specStmtsFV ss
@@ -1427,7 +1430,8 @@ def specWfs1B (Lc : List CoreIdent) (S : List CoreIdent) : Statement → Bool
   | .cmd (.cmd (.init x _ .nondet _)) => !S.contains x && Lc.contains x
   | .cmd (.cmd (.set x (.det e) _)) => S.contains x && (specExprFV e).all S.contains
   | .cmd (.cmd (.set x .nondet _)) => S.contains x
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) =>
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) =>
     (specExprFV e).all S.contains
   | .ite (.det c) tss ess _ =>
     (specExprFV c).all S.contains && specWflB Lc S tss && specWflB Lc S ess
@@ -1505,7 +1509,7 @@ def corpusLists : List Statements :=
     assert' "b" (gt (iv "r") (int 0))]) == lines [
     "{",
     "  var r@4 : int := 0;",
-    "  assert [b]: int.gt(r@4, 0);",
+    "  check [b]: int.gt(r@4, 0);",
     "}"]
 
 end WPProgramTest

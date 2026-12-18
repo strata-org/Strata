@@ -37,8 +37,8 @@ procedure evaluationOrder(c: Counter)
 {
   c#value := 0;
   var got: int := peek(c, bump(c));
-  assert got == 10;
-  assert c#value == 1
+  check got == 10;
+  check c#value == 1
 };
 #end
 
@@ -69,8 +69,8 @@ procedure castOnce(counter: Counter)
 {
   counter#value := 0;
   var result: Base := makeBase(counter) as Base;
-  assert result is Base;
-  assert counter#value == 1
+  check result is Base;
+  check counter#value == 1
 };
 #end
 
@@ -95,7 +95,7 @@ procedure castOnceNeutral(cc: Parent)
   var x: int := 2;
   if (cc is Child) then {
     var d: Child := { x := x - 1; cc } as Child;
-    assert x == 1
+    check x == 1
   }
 };
 #end
@@ -117,8 +117,8 @@ procedure castOnceNeutralFalse(cc: Parent)
   var x: int := 2;
   if (cc is Child) then {
     var d: Child := { x := x - 1; cc } as Child;
-    assert x == 0
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check x == 0
+//  ^^^^^^^^^^^^ error: assertion does not hold
   }
 };
 #end
@@ -145,7 +145,7 @@ procedure tagOf(c: Child, n: int) returns (r: int)
 procedure caller(c: Child)
   opaque
 {
-  assert tagOf(c, 7) == 7
+  check tagOf(c, 7) == 7
 };
 #end
 
@@ -166,8 +166,8 @@ procedure tagOf(c: Child, n: int) returns (r: int)
 procedure caller(c: Child)
   opaque
 {
-  assert tagOf(c, 7) == 8
-//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check tagOf(c, 7) == 8
+//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -190,7 +190,7 @@ procedure usePre(c: Child)
   requires ((c as Parent)#p == 5)
   opaque
 {
-  assert (c as Parent)#p == 5
+  check (c as Parent)#p == 5
 };
 #end
 
@@ -208,8 +208,8 @@ procedure usePre(c: Child)
   requires ((c as Parent)#p == 5)
   opaque
 {
-  assert (c as Parent)#p == 6
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (c as Parent)#p == 6
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -253,7 +253,7 @@ procedure storeKeepsTheReceiversWrite()
   var q: Box := new Box;
   q#b := false;
   flip(p, q)#b := false;
-  assert q#b
+  check q#b
 };
 procedure storeEvaluatesTheReceiverBeforeTheValue()
   opaque
@@ -265,7 +265,7 @@ procedure storeEvaluatesTheReceiverBeforeTheValue()
   b0#b := true;
   c#b := true;
   a#r#b := setR(a, c) && false;
-  assert !b0#b && c#b
+  check !b0#b && c#b
 };
 procedure setB(q: Box)
   opaque
@@ -280,7 +280,7 @@ procedure readSamplesTheHeapAfterItsReceiver()
   var p: Box := new Box;
   p#b := false;
   var r: bool := { setB(p); p }#b;
-  assert r
+  check r
 };
 procedure updateOperatorEvaluatesTheReceiverOnce()
   opaque
@@ -290,7 +290,7 @@ procedure updateOperatorEvaluatesTheReceiverOnce()
   x#g := 0;
   { i := i + 1; x }#g += 2;
   { i := i + 1; x }#g++;
-  assert i == 2 && x#g == 3
+  check i == 2 && x#g == 3
 };
 #end
 
@@ -318,8 +318,8 @@ procedure assignInAReceiverInALoopCondition()
   {
     x := c
   };
-  assert false
-//^^^^^^^^^^^^ error: assertion could not be proved
+  check false
+//^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -342,9 +342,9 @@ procedure conditionStoreKeepsAValueThatNamesItsReceiversLocal(p: P, b: bool)
 {
   while (((if b then { var k: int := 1; p } else p)#f := k) < 0) {
   };
-  assert p#f == k;
-  assert p#f == 1
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check p#f == k;
+  check p#f == 1
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -367,8 +367,8 @@ procedure conditionReadsThroughACallAfterItsArgumentStores(p: P)
 {
   p#f := 3;
   while (pick({ p#f := 5; p })#f == 5) {
-    assert 1 == 2
-//  ^^^^^^^^^^^^^ error: assertion could not be proved
+    check 1 == 2
+//  ^^^^^^^^^^^^ error: assertion could not be proved
   }
 };
 #end

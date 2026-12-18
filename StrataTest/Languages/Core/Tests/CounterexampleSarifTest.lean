@@ -26,14 +26,14 @@ open Imperative Lambda
 
 /-- A counterexample at the statement `assert [source]: false` in the empty store. -/
 private def sourceCex : CexA Expression Command := {
-  cfg := .stmt (.cmd (.cmd (.assert "source" Core.false #[]))) {
+  cfg := .stmt (.cmd (.cmd (.check "source" Core.false #[]))) {
     store := .ofStore fun _ => none
     factory := Core.Factory }
   oracle := [] }
 
 /-- A counterexample at the unit `assert [source]: false` with one oracle choice. -/
 private def topCex : CexA Expression Command := {
-  cfg := .stmts [.cmd (.cmd (.assert "source" Core.false #[]))] {
+  cfg := .stmts [.cmd (.cmd (.check "source" Core.false #[]))] {
     store := .ofStore fun _ => none
     factory := Core.Factory }
   oracle := [Core.false] }
@@ -134,7 +134,7 @@ private def mapInput :=
 #strata
 program Core;
 type MapII := Map int int;
-procedure P(inout a : MapII) spec { requires a[0] == 0; } { assert [m]: a[0] == 1; };
+procedure P(inout a : MapII) spec { requires a[0] == 0; } { check [m]: a[0] == 1; };
 #end
 
 /--
@@ -155,7 +155,7 @@ program Core;
 rec function f (x : int) : int
 decreases x
 { int.add(f(x), 1) };
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -176,7 +176,7 @@ program Core;
 rec function f (x : int) : int
 decreases x
 { if int.le(x, 0) then 0 else f(x) };
-procedure P(y : int) { assert [t]: int.gt(f(y), 0); };
+procedure P(y : int) { check [t]: int.gt(f(y), 0); };
 #end
 
 /--

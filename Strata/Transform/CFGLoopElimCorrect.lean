@@ -160,10 +160,10 @@ same truth (`ConditionInterp.StableUnder (EventArg.SameValue …)`, as evaluatio
 /-- **A failing assertion of the input fails in the output.**  For a CFG `g` satisfying
     `WF.WFCFGProp p proc g`, whose computed dominators are sound (`Imperative.CFG.DomSound`), and
     whose loops `cutLoops` cuts into `g'`, an interpretation `I` as above, and an entry `ρ₀`
-    satisfying `CFGInitEnvWF params g`: if a run of `g` from `ρ₀` has an assertion `a` that fails
-    in a world `wd` where the assumptions before it hold, then `ρ₀` satisfies
-    `CFGInitEnvWF params g'`, and a run of `g'` from `ρ₀` has an assertion that fails in `wd` where
-    the assumptions before it hold. -/
+    satisfying `CFGInitEnvWF params g`: if a run of `g` from `ρ₀` has an assertion or a check `a`
+    that fails in a world `wd` where the assumptions before it hold, then `ρ₀` satisfies
+    `CFGInitEnvWF params g'`, and a run of `g'` from `ρ₀` has an assertion or a check that fails
+    in `wd` where the assumptions before it hold. -/
 theorem failingAssert (procName : String) (p : Program) (proc : Procedure)
     (params : InitEnvWFParams) {g g' : DetCFG} (hT : cutLoopsBody procName g = some g')
     (hwf : WF.WFCFGProp p proc g) (hdom : CFG.DomSound g) {I : ConditionInterp Expression}
@@ -173,12 +173,12 @@ theorem failingAssert (procName : String) (p : Program) (proc : Procedure)
     {cfg : CFGConfig String Command Expression} {trace pre post : Trace Expression}
     {a : EventArg Expression} {wd : I.World}
     (hrun : (EventLang.coreCFG π).traceStar ((EventLang.coreCFG π).stmtCfg g ρ₀) trace cfg)
-    (htr : trace = pre ++ .assert a :: post) (hpre : Trace.AssumptionsHold Expression I wd pre)
-    (hfail : ¬ I.holds wd a) :
+    (htr : trace = pre ++ .assert a :: post ∨ trace = pre ++ .check a :: post)
+    (hpre : Trace.AssumptionsHold Expression I wd pre) (hfail : ¬ I.holds wd a) :
     CFGInitEnvWF params g' ρ₀ ∧ ∃ cfg' trace' pre' a' post',
       (EventLang.coreCFG π).traceStar ((EventLang.coreCFG π).stmtCfg g' ρ₀) trace' cfg' ∧
-      trace' = pre' ++ .assert a' :: post' ∧ Trace.AssumptionsHold Expression I wd pre' ∧
-      ¬ I.holds wd a' := by
+      (trace' = pre' ++ .assert a' :: post' ∨ trace' = pre' ++ .check a' :: post') ∧
+      Trace.AssumptionsHold Expression I wd pre' ∧ ¬ I.holds wd a' := by
   obtain ⟨c, hcut⟩ := cutLoops_of_cutLoopsBody hT
   obtain ⟨d, hshape, hback⟩ := cutLoops_shape_be hcut hwf.uniqueLabels
   refine ⟨cutLoops_initEnvWF hcut hwf.uniqueLabels hinit, Classical.byContradiction fun hn => ?_⟩
@@ -254,21 +254,27 @@ theorem triple (procName : String) (p : Program) (proc : Procedure) (params : In
       ReflTransTrace (coreCFGStep π) (.atBlock g₀ g₀.entry ρ₀) τ c' →
       ∀ ev ∈ τ, ev.condition.factory.factory = F :=
     fun hr ev hev => (congrArg _ (cfgRun_events_factory π hr ev hev)).trans (hpin ρ₀ hpre)
-  have hvw : ∀ wd, ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
+  have hvw : ∀ wd, ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post,
+      (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
       Trace.AssumptionsHold Expression (denoteOn F) wd pre → (denoteOn F).holds wd a :=
     fun wd τ c'' hr pre a post hτ hp _ =>
       (Trace.AssertionsValid_iff_occurrences _).1 (hval c'' τ hr) pre a post hτ wd
-        (assumptionsHold_of_denoteOn (fun ev hev => hF hr ev (by simp [hτ, hev])) hp)
+        (assumptionsHold_of_denoteOn (fun ev hev => hF hr ev (by
+          rcases hτ with hτ | hτ <;> simp [hτ, hev])) hp)
   refine ⟨fun cfg trace hrun => ?_, fun ρ' trace hterm ⟨wd, hA⟩ => ?_⟩
   · rw [Trace.AssertionsValid_iff_occurrences]
     intro pre a post htr wd hp
     exact assertHolds_of_cutShape π p proc params hshape hback hwf hdom (denoteOn_stableUnder F)
       (denoteOn_trueStutterHolds F) hinit wd (fun c'' τ hr => hvw wd τ c'' hr) cfg trace hrun pre a
-      post htr (fun c hc _ => hp c hc) (hF hrun (.assert a) (by simp [htr]))
+      post htr (fun c hc _ => hp c hc) (by
+        rcases htr with h | h
+        · exact hF hrun (.assert a) (by simp [h])
+        · exact hF hrun (.check a) (by simp [h]))
   · have hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) trace (.terminal ρ') := by
       rcases hterm with h | ⟨_, h⟩ <;> exact h
     obtain ⟨t', ht', hJ⟩ := terminal_assumptions π params hshape hback hwf hdom
-      (denoteOn_stableUnder F) (denoteOn_trueStutterHolds F) hinit (hvw wd) hrun
+      (denoteOn_stableUnder F) (denoteOn_trueStutterHolds F) hinit
+      (fun τ c'' hr pre a post hτ => hvw wd τ c'' hr pre a post hτ) hrun
     exact hpost ρ' t' (.inl ht') ⟨wd, assumptionsHold_of_denoteOn (hF ht')
       (hJ fun c hc _ => hA c hc)⟩
 

@@ -51,7 +51,7 @@ private def trigBase : StrataDDM.Program :=
 program Core;
 procedure T()
 {
-  assert [trig]: cp"a" == cp"b";
+  check [trig]: cp"a" == cp"b";
 };
 #end
 
@@ -118,7 +118,7 @@ procedure Copies(s : Sequence cpString, t : Sequence smtString)
 {
   assume [cp]: Sequence.select!(s, 0) == cp"a";
   assume [smt]: Sequence.select!(t, 0) == "b";
-  assert [len]: Sequence.length(s) == Sequence.length(t);
+  check [len]: Sequence.length(s) == Sequence.length(t);
 };
 #end
 
@@ -171,10 +171,10 @@ procedure P(t : Sequence cpString, v : Sequence smtString)
   var w : Sequence smtString;
   s := Sequence.build(Sequence.empty<cpString>(), cp"a");
   w := Sequence.build(Sequence.empty<smtString>(), "a");
-  assert [len]: t == s ==> Sequence.length(t) == 1;
-  assert [sel]: t == s ==> Sequence.select!(t, 0) == cp"a";
-  assert [lenSmt]: v == w ==> Sequence.length(v) == 1;
-  assert [selSmt]: v == w ==> Sequence.select!(v, 0) == "a";
+  check [len]: t == s ==> Sequence.length(t) == 1;
+  check [sel]: t == s ==> Sequence.select!(t, 0) == cp"a";
+  check [lenSmt]: v == w ==> Sequence.length(v) == 1;
+  check [selSmt]: v == w ==> Sequence.select!(v, 0) == "a";
 };
 #end
 
@@ -210,10 +210,10 @@ procedure P(t : Sequence cpString, v : Sequence smtString)
   var w : Sequence smtString;
   s := Sequence.build(Sequence.empty<cpString>(), cp"a");
   w := Sequence.build(Sequence.empty<smtString>(), "a");
-  assert [len]: t == s ==> Sequence.length(t) == 1;
-  assert [sel]: t == s ==> Sequence.select!(t, 0) == cp"a";
-  assert [lenSmt]: v == w ==> Sequence.length(v) == 1;
-  assert [selSmt]: v == w ==> Sequence.select!(v, 0) == "a";
+  check [len]: t == s ==> Sequence.length(t) == 1;
+  check [sel]: t == s ==> Sequence.select!(t, 0) == cp"a";
+  check [lenSmt]: v == w ==> Sequence.length(v) == 1;
+  check [selSmt]: v == w ==> Sequence.select!(v, 0) == "a";
 };
 #end
 
@@ -228,10 +228,10 @@ procedure P(t : Sequence cpString, v : Sequence smtString)
   var w : Sequence smtString;
   s := Sequence.build(Sequence.empty<cpString>(), cp"a");
   w := Sequence.build(Sequence.empty<smtString>(), "a");
-  assert [len]: t == s ==> Sequence.length(t) == 1;
-  assert [sel]: t == s ==> Sequence.select!(t, 0) == cp"a";
-  assert [lenSmt]: v == w ==> Sequence.length(v) == 1;
-  assert [selSmt]: v == w ==> Sequence.select!(v, 0) == "a";
+  check [len]: t == s ==> Sequence.length(t) == 1;
+  check [sel]: t == s ==> Sequence.select!(t, 0) == cp"a";
+  check [lenSmt]: v == w ==> Sequence.length(v) == 1;
+  check [selSmt]: v == w ==> Sequence.select!(v, 0) == "a";
 };
 #end
 

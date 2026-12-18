@@ -317,7 +317,7 @@ theorem evRel_postEventsAt {Γ₁ Γ₂ : UnorderedProgram} (he : eraseExpr Γ�
     {σ σ' : Store} :
     ∀ {L : List Postcondition}, (∀ post ∈ L, Core.Expression.eval f σ' (eraseExpr Γ₁ post.cond) =
       Core.Expression.eval f σ (eraseExpr Γ₁ post.cond)) →
-    EvRel (postEventsAt Event.assert Γ₁ f σ L) (postEventsAt Event.assert Γ₂ f σ' L)
+    EvRel (postEventsAt Event.check Γ₁ f σ L) (postEventsAt Event.check Γ₂ f σ' L)
   | [], _ => .nil
   | post :: L, h => by
     simp only [postEventsAt, List.map_cons]

@@ -70,15 +70,17 @@ public section
 
 variable {d : Nat}
 
-/-- An inserted command: an `assert` or `assume` whose label is reserved. -/
+/-- An inserted command: an `assert`, `check` or `assume` whose label is reserved. -/
 @[expose] def isExtraCmd (ext : String → Bool) : Cmd Expression → Bool
   | .assert l _ _ => ext l
+  | .check l _ _ => ext l
   | .assume l _ _ => ext l
-  | _ => false
+  | .cover .. | .init .. | .set .. => false
 
 /-- An event an inserted command emits. -/
 @[expose] def InsExtra (ext : String → Bool) : IEvent Expression → Prop
   | .assert a => ext a.label = true
+  | .check a => ext a.label = true
   | .assume a => ext a.label = true
   | .cover _ => False
 
@@ -225,13 +227,14 @@ private theorem record_of_defs_nil {fr : ScopeFrame Expression} {c? : Option Com
     (h : ∀ c, c? = some c → CmdDefs.defs (P := Expression) c = []) : fr.record c? = fr := by
   obtain ⟨σ, _ | D⟩ := fr <;> cases c? <;> simp_all [ScopeFrame.record]
 
-/-- An inserted command (an `assert` or `assume` with a reserved label) defines no name. -/
+/-- An inserted command (an `assert`, `check` or `assume` with a reserved label) defines no
+    name. -/
 private theorem isExtraCmd_defs {ext : String → Bool} {c : Cmd Expression}
     (h : isExtraCmd ext c = true) :
     CmdDefs.defs (P := Expression) (CmdExt.cmd c : Command) = [] := by
   cases c <;> first | rfl | simp [isExtraCmd] at h
 
-/-- The downstream step of an inserted command (an `assert` or `assume` with a reserved
+/-- The downstream step of an inserted command (an `assert`, `check` or `assume` with a reserved
     label) emits one event only the downstream run emits (`K.Extra`) and changes nothing
     else, so it stutters relationally against the upstream list waiting after it, the
     configurations staying related by `InsC`. -/
@@ -244,8 +247,8 @@ private theorem stuttersRel_extra {K : RelCtx} (hK : K.Compat) {ext : String →
         (.seq (.stmt (.cmd (.cmd c)) env) ds)) (.stmts us env) := by
   cases c <;> simp only [isExtraCmd, Bool.false_eq_true] at hc
   all_goals
-    simp! only [replayStepCmd_cmd, stepBaseCmdStore_assert, stepBaseCmdStore_assume, bind_assoc,
-      pure_bind]
+    simp! only [replayStepCmd_cmd, stepBaseCmdStore_assert, stepBaseCmdStore_check,
+      stepBaseCmdStore_assume, bind_assoc, pure_bind]
     intro s' s hs
     simp only [rrun_emit_bind]
     split
@@ -541,7 +544,7 @@ private theorem stepBaseCmdStore_relDet {K : RelCtx} (hK : K.Compat)
         (fun a b => StoreAgreeOutside fresh a.get b.get) :=
   cel_stepBaseCmdStore_rel hK hER hkm hF hσ hag c (.inl hnd) hc
 
-/-- The downstream step of an inserted command (an `assert` or `assume` with a reserved
+/-- The downstream step of an inserted command (an `assert`, `check` or `assume` with a reserved
     label) stutters (`StutRel`) and ends terminal in the same environment: its results
     satisfy every `P` that holds of `.terminal env'`. -/
 private theorem stutRel_extraCmd {K : RelCtx} (hK : K.Compat) {ext : String → Bool}
@@ -551,7 +554,7 @@ private theorem stutRel_extraCmd {K : RelCtx} (hK : K.Compat) {ext : String → 
     StutRel K (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k
       (.stmt (.cmd (.cmd c)) env')) P := by
   cases c <;> simp_all! only [Bool.false_eq_true, replayStepCmd_cmd, stepBaseCmdStore_assert,
-    stepBaseCmdStore_assume, bind_pure_comp, Functor.map_map] <;>
+    stepBaseCmdStore_check, stepBaseCmdStore_assume, bind_pure_comp, Functor.map_map] <;>
     exact .bind (.emit_extra hK (hX _ hc)) fun _ _ => .pure hP
 
 /-- The downstream step of a measure draw `init x := *` (`x` a reserved name) stutters
@@ -786,6 +789,7 @@ private theorem measAvoidsB_spec {e : Expression.Expr} (h : measAvoidsB e = true
   | .set x (.det e) _ => !decide (measFresh x) && measAvoidsB e
   | .set _ .nondet _ => false
   | .assert _ e _ => measAvoidsB e
+  | .check _ e _ => measAvoidsB e
   | .assume _ e _ => measAvoidsB e
   | .cover _ e _ => measAvoidsB e
 

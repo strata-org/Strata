@@ -24,9 +24,9 @@ allocated in `$heap`.
   an expression stays a read of its location, which the relation's erasure reads in `$heap`;
   `pass` then replaces each by its explicit `Heap.read($heap, o, C.f)` (`lowerReads`). That a
   value read is safe is not assumed: the heap is closed (`$Heap.closed`);
-- `o.f := e` becomes `assert T(e); $heap := Heap.write($heap, o, C.f, e)`, where `assert T(e)`
-  asserts the constraint of the field's declared type `T` on `e`, as the default route checks
-  the value written, and is absent when `T` has no constraint to check;
+- `o.f := e` becomes `check T(e); $heap := Heap.write($heap, o, C.f, e)`, where `check T(e)`
+  checks (with a check-only assertion) the constraint of the field's declared type `T` on `e`,
+  as the default route checks the value written, and is absent when `T` has no constraint to check;
 - `x := new C` becomes `call $heap, x := Heap.new($heap, C$Tag)`, a call of the procedure
   `Heap.new` without a body, whose contract is the heap API's, with `$heap` in-out.
 
@@ -54,10 +54,10 @@ refuses initializers that name another field, a field twice, or the variable the
 The elements of the arrays of an erased element type `T` are the field `Array$elems$…` of type
 `Field (Map int T)` (`Sem.elemsField`), and the length of an array is `Array$length(o)`, a
 function of its reference. `x := a[i]` reads `Heap.read($heap, a, Array$elems$…)[i]` after the
-assertion that the index is in bounds; `a[i] := v` writes `Heap.write($heap, a, Array$elems$…,
-Heap.read($heap, a, Array$elems$…)[i := v])` after the assertions that the index is in bounds
-and that `v` meets the constraint of the element type. `x := new T[n]` becomes
-`$heap$len := n; assert 0 <= $heap$len; call $heap, x := Heap.new($heap, Array$Tag$…);
+check-only assertion (`check`) that the index is in bounds; `a[i] := v` writes `Heap.write($heap,
+a, Array$elems$…, Heap.read($heap, a, Array$elems$…)[i := v])` after the checks that the index is
+in bounds and that `v` meets the constraint of the element type. `x := new T[n]` becomes
+`$heap$len := n; check 0 <= $heap$len; call $heap, x := Heap.new($heap, Array$Tag$…);
 assume Array$length(x) == $heap$len; assume $Heap.closed($heap)`: the elements of the new array
 are those the heap held at its reference, arbitrary but closed.
 
@@ -178,19 +178,19 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
     let t := eraseMono Γ m
     let read := elemAtT t (mkFvar heapVar) a i
     .ok ([.cmd (.assume (elemLabel m) trueT md),
-          .cmd (.assert "index-out-of-range" (inBoundsT a i) md)] ++
+          .cmd (.check "index-out-of-range" (inBoundsT a i) md)] ++
       (if hasSafeT t then [.cmd (.assume "allocated" (safeT t (mkFvar heapVar) read) md)]
         else []) ++
       [.cast x (mangle m) read .assume md])
   | .writeElem a i v (.forAll [] m) md =>
     let t := eraseMono Γ m
     .ok ([.cmd (.assume (elemLabel m) trueT md),
-          .cmd (.assert "index-out-of-range" (inBoundsT a i) md)] ++
+          .cmd (.check "index-out-of-range" (inBoundsT a i) md)] ++
       (checkOf Γ true (mangle m) v md).map .cmd ++
       [setTo heapVar (elemPutT t (mkFvar heapVar) a i v) md])
   | .arrayLength x a md => .ok [.cmd (.set (.var x) (.det (lengthT a)) md)]
   | .newArray x (.forAll [] m) n md =>
-    .ok [setTo lenVar n md, .cmd (.assert "negative-array-length" nonNegT md),
+    .ok [setTo lenVar n md, .cmd (.check "negative-array-length" nonNegT md),
       .call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md,
       .cmd (.assume "length" (.eq Core.coreLoc (lengthT (mkFvar x.name)) (mkFvar lenVar)) md),
       .cmd (.assume "Heap.closed" (closedT (mkFvar heapVar)) md)]
@@ -737,8 +737,8 @@ def constraintsClosed (Γ : UnorderedProgram) : Bool := (openConstraint? Γ).isN
 /-- Whether the expressions of a command may read the heap: those of an assignment of a variable,
 of a declaration and of a check. -/
 def readsAllowed : IRCmd → Bool
-  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.assume ..)
-  | .cmd (.cover ..) => true
+  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.check ..)
+  | .cmd (.assume ..) | .cmd (.cover ..) => true
   | _ => false
 
 /-- Every call of a state-reading function, which reads the heap (`UnorderedProgram.sfReads`), is
@@ -851,10 +851,10 @@ def newCanon (Γ : UnorderedProgram) : IRCmd → Bool
       inits.all fun ri => !ri.1.field.toList.contains '.'
   | _ => true
 
-/-- The variables a command reads or writes outside a check (`assert`, `assume`, `cover`): those
-its expressions read, and those it updates or declares. -/
+/-- The variables a command reads or writes outside a check (`assert`, `check`, `assume`,
+`cover`): those its expressions read, and those it updates or declares. -/
 def compVars : IRCmd → List Core.Expression.Ident
-  | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => []
+  | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) => []
   | c => c.exprs.flatMap LocExpr.fvs ++ c.updated ++ c.declared
 
 /-- The variables a body reads or writes outside its checks (`compVars`), and those the

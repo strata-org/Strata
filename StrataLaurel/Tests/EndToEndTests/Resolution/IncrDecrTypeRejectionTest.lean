@@ -62,6 +62,6 @@ constrained nat = v: int where v >= 0 witness 0
 procedure incrNat() entry opaque {
   var n: nat := 0;
   n++;
-  assert n == 1
+  check n == 1
 };
 #end

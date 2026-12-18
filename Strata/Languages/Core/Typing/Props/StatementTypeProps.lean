@@ -179,7 +179,7 @@ theorem Command.cmdExprs_litTyNames_subst (S : Subst) (c : Command) :
       simp only [Statement.Command.subst, Statement.Cmd.subst, Statement.cmdExprs,
         Cmd.readExprs]
       exact hopt e
-    | assert l b md | assume l b md | cover l b md =>
+    | assert l b md | check l b md | assume l b md | cover l b md =>
       simp only [Statement.Command.subst, Statement.Cmd.subst, Statement.cmdExprs,
         Cmd.readExprs, List.flatMap_cons, List.flatMap_nil, hsub]
   | call pname tyArgs args md =>
@@ -716,6 +716,9 @@ theorem Statement.mapStmtTys_subst :
   | .cmd (.cmd (.assert l b md)), _ => by
     rw [mapStmtTys_cmd, mapCmdTys_assert, Statement_subst_cmd]
     simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, mapExprTys_subst]
+  | .cmd (.cmd (.check l b md)), _ => by
+    rw [mapStmtTys_cmd, mapCmdTys_check, Statement_subst_cmd]
+    simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, mapExprTys_subst]
   | .cmd (.cmd (.assume l b md)), _ => by
     rw [mapStmtTys_cmd, mapCmdTys_assume, Statement_subst_cmd]
     simp [Core.Statement.Command.subst, Core.Statement.Cmd.subst, mapExprTys_subst]
@@ -900,7 +903,7 @@ theorem allCmdTys_eq_all_cmdAnnotTys (p : LMonoTy → Bool) (c : Command) :
         CmdExt.initTypes, Cmd.initTypes, Statement.cmdTyArgs, cmdExprs, Cmd.readExprs,
         ExprOrNondet.toList, List.flatMap_cons, List.flatMap_nil, List.append_nil,
         List.nil_append, List.all_nil, allExprTys_eq_all_exprAnnotTys]
-    | assert l b md | assume l b md | cover l b md =>
+    | assert l b md | check l b md | assume l b md | cover l b md =>
       simp only [allCmdTys, cmdAnnotTys, cmdCollect, CmdExt.initTypes, Cmd.initTypes,
         Statement.cmdTyArgs, cmdExprs, Cmd.readExprs, List.flatMap_cons, List.flatMap_nil,
         List.append_nil, List.nil_append, allExprTys_eq_all_exprAnnotTys]
@@ -1225,6 +1228,9 @@ private theorem TypeSpec.CmdWellTyped.of_findEq {C : LContext CoreLParams}
   | assert _ _ _ _ hexpr hEqv =>
     exact ⟨tsIn, .assert _ _ _ _ _ (hexpr.of_find? hfind) (HMaps.Equiv.refl _),
       fun y => (hfind y).trans (hEqv.find? y).symm⟩
+  | check _ _ _ _ hexpr hEqv =>
+    exact ⟨tsIn, .check _ _ _ _ _ (hexpr.of_find? hfind) (HMaps.Equiv.refl _),
+      fun y => (hfind y).trans (hEqv.find? y).symm⟩
   | assume _ _ _ _ hexpr hEqv =>
     exact ⟨tsIn, .assume _ _ _ _ _ (hexpr.of_find? hfind) (HMaps.Equiv.refl _),
       fun y => (hfind y).trans (hEqv.find? y).symm⟩
@@ -1362,6 +1368,7 @@ private theorem TypeSpec.CmdExtWellTyped.of_equiv_start {C : LContext CoreLParam
     | set_nondet x mty md _ hx hEqv =>
       exact .set_nondet _ x mty md _ (by rw [hf]; exact hx) (hEqv.trans hequiv.symm)
     | assert l e md _ he' hEqv => exact .assert _ l e md _ (he he') (hEqv.trans hequiv.symm)
+    | check l e md _ he' hEqv => exact .check _ l e md _ (he he') (hEqv.trans hequiv.symm)
     | assume l e md _ he' hEqv => exact .assume _ l e md _ (he he') (hEqv.trans hequiv.symm)
     | cover l e md _ he' hEqv => exact .cover _ l e md _ (he he') (hEqv.trans hequiv.symm)
   | call pname _ callArgs proc _ σ _ hfind hwf hlhs hargs hlhsTy hinst hkind hEqv =>
@@ -1531,6 +1538,7 @@ theorem TypeSpec.CmdExtWellTyped.withIdents {C : Expression.TyContext}
     | set_det _ _ _ _ _ hx he hEqv => exact .set_det _ _ _ _ _ _ hx he.withIdents hEqv
     | set_nondet _ _ _ _ hx hEqv => exact .set_nondet _ _ _ _ _ hx hEqv
     | assert _ _ _ _ he hEqv => exact .assert _ _ _ _ _ he.withIdents hEqv
+    | check _ _ _ _ he hEqv => exact .check _ _ _ _ _ he.withIdents hEqv
     | assume _ _ _ _ he hEqv => exact .assume _ _ _ _ _ he.withIdents hEqv
     | cover _ _ _ _ he hEqv => exact .cover _ _ _ _ _ he.withIdents hEqv
   | call _ _ _ _ _ _ _ hpf hcall hlhs hin hout hinst hkind hEqv =>

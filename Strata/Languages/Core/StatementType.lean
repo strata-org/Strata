@@ -293,6 +293,7 @@ def Cmd.subst (S : Subst) : Cmd Expression → Cmd Expression
   | .init x ty e md => .init x (LTy.subst S ty) (substExprOrNondet S e) md
   | .set x e md => .set x (substExprOrNondet S e) md
   | .assert label b md => .assert label (b.applyTypeSubst S) md
+  | .check label b md => .check label (b.applyTypeSubst S) md
   | .assume label b md => .assume label (b.applyTypeSubst S) md
   | .cover label b md => .cover label (b.applyTypeSubst S) md
 

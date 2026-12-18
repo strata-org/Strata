@@ -39,8 +39,9 @@ theorem nondetGround_all (N : Expression.Ident → Prop) :
     ⟨fun _ _ _ => trivial, fun x hx _ => (hr x hx).imp fun _ ⟨hT, τ, h₁, h₂, _⟩ => ⟨hT, τ, h₁, h₂⟩⟩
   | .cmd (.cmd (.set _ .nondet _)), _, _, hn =>
     ⟨fun _ _ _ => trivial, fun x hx _ => hn.2 x hx (hn.1 trivial x hx)⟩
-  | .cmd (.cmd (.assert ..)), _, _, _ | .cmd (.cmd (.assume ..)), _, _, _
-  | .cmd (.cmd (.cover ..)), _, _, _ | .cmd (.call ..), _, _, _ | .exit _ _, _, _, _ => trivial
+  | .cmd (.cmd (.assert ..)), _, _, _ | .cmd (.cmd (.check ..)), _, _, _
+  | .cmd (.cmd (.assume ..)), _, _, _ | .cmd (.cmd (.cover ..)), _, _, _ | .cmd (.call ..), _, _, _
+  | .exit _ _, _, _, _ => trivial
   | .block _ bss _, Γ, hr, hn => nondetGround_all_block N bss Γ hr hn
   | .ite _ tss ess _, Γ, hr, hn =>
     ⟨nondetGround_all_block N tss Γ hr.2.1 hn.1, nondetGround_all_block N ess Γ hr.2.2 hn.2⟩

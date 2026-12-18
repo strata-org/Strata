@@ -70,7 +70,7 @@ coroutine petersonReliesBad(s: Shared, me: int)
 {
   if me == 0 then { s#turn := 1 } else { s#turn := 0 };
   yield;
-  assert (me == 0) ==> s#turn == 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (me == 0) ==> s#turn == 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

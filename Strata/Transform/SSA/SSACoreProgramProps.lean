@@ -199,16 +199,17 @@ private theorem OutFacts.init {Inh : Expression.Ty → Prop} {O : List Expressio
     · exact ho.elim (he o) (h5 o)
     · exact h5 o ho
 
-/-- `OutFacts` survives an `assume`, an `assert` or a `cover` in front of the output whose
-    condition has operators of `O`. -/
+/-- `OutFacts` survives an `assume`, an `assert`, a `check` or a `cover` in front of the output
+    whose condition has operators of `O`. -/
 private theorem OutFacts.check {Inh : Expression.Ty → Prop} {O : List Expression.Ident}
     {ss out : Statements} {n0 : Nat}
     {mk : String → Expression.Expr → MetaData Expression → Cmd Expression}
-    (hmk : mk = .assume ∨ mk = .assert ∨ mk = .cover) {l : String} {e : Expression.Expr}
+    (hmk : mk = .assume ∨ mk = .assert ∨ mk = .check ∨ mk = .cover) {l : String}
+    {e : Expression.Expr}
     {md : MetaData Expression} (h : OutFacts Inh O ss n0 out) (he : ∀ o ∈ HasOps.getOps e, o ∈ O) :
     OutFacts Inh O ss n0 (.cmd (.cmd (mk l e md)) :: out) := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := h
-  rcases hmk with rfl | rfl | rfl <;>
+  rcases hmk with rfl | rfl | rfl | rfl <;>
     exact ⟨by simpa [Block.treeForm] using h1, by simpa [Block.passiveForm] using h2,
       by simpa [Block.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars] using h3,
@@ -353,13 +354,14 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
         simp [Block.getOps, Stmt.getOps, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps, h])) id
   case check =>
     intro mk b l e md rest s out s' hmk _ ih hT hI hR hO hL
-    replace hmk : mk = .assert ∨ mk = .cover := hmk.imp And.left And.left
+    replace hmk : mk = .assert ∨ mk = .check ∨ mk = .cover :=
+      hmk.imp And.left (Or.imp And.left And.left)
     have hr : OutFacts Inh O (.cmd (.cmd (mk l e md)) :: rest) s.next out :=
-      (ih (by rcases hmk with rfl | rfl <;> simpa [Block.treeForm] using hT)
-        (by rcases hmk with rfl | rfl <;> simpa [Block.initTypes, Stmt.initTypes,
+      (ih (by rcases hmk with rfl | rfl | rfl <;> simpa [Block.treeForm] using hT)
+        (by rcases hmk with rfl | rfl | rfl <;> simpa [Block.initTypes, Stmt.initTypes,
           HasInitTypesImp.initTypes, CmdExt.initTypes, Cmd.initTypes] using hI)
         (fun y hy => hR y (by
-          rcases hmk with rfl | rfl <;> simp [Block.freeVars, Stmt.freeVars, hy]))
+          rcases hmk with rfl | rfl | rfl <;> simp [Block.freeVars, Stmt.freeVars, hy]))
         (fun o h => hO o (by simp [Block.getOps, h])) hL).mono (Nat.le_refl _)
     refine hr.check (.inr hmk) fun o h => hO o ?_
     have he : o ∈ HasOps.getOps e := by
@@ -369,7 +371,7 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
           simp [var_ops]) e o h).resolve_right List.not_mem_nil
       · -- the folded condition is a Boolean literal, which has no operator
         exact absurd h (by rw [Core.WP.boolLit?_getOps hb]; exact List.not_mem_nil)
-    rcases hmk with rfl | rfl <;> simp [Block.getOps, Stmt.getOps, HasOpsImp.getOps,
+    rcases hmk with rfl | rfl | rfl <;> simp [Block.getOps, Stmt.getOps, HasOpsImp.getOps,
       CmdExt.getOps, Cmd.getOps, he]
   case ite =>
     intro tss ess md s t sT sU e out s' hT ihT hU hE ihE h1 h2 h3 hTF hI hR hO hL

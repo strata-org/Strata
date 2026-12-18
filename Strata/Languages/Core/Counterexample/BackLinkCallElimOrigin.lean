@@ -66,8 +66,8 @@ structure CallOrigin where
       variable names; a label in it matches no variable, since generated names are
       fresh. -/
   freshNames : List Expression.Ident
-  /-- The precondition-target mapping of this site: for each `assert` the pass
-      generated from a non-`free` callee precondition (`createAsserts` with
+  /-- The precondition-target mapping of this site: for each check-only assertion (`check`) the
+      pass generated from a non-`free` callee precondition (`createAssertCmds` with
       `callElimAssertPrefix`), its generated label paired with the upstream
       obligation id a replay of the original `.call` emits for that precondition
       (an assertion of `Imperative.Calls.preconditionEvents`: the callee's precondition
@@ -82,7 +82,7 @@ structure CallOrigin where
       `argInit ++ outInit ++ oldInit ++ asserts ++ havocs ++ assumes`. -/
   expansion : List Statement := []
   /-- The number of statements of `expansion` before its havocs
-      (`|argInit ++ outInit ++ oldInit ++ asserts|`): the inits, and the precondition asserts
+      (`|argInit ++ outInit ++ oldInit ++ asserts|`): the inits, and the precondition checks
       with the assumes that follow them (`callElimPrePrefix`). -/
   havocStart : Nat := 0
   /-- The statements following the call in its source statement list, verbatim (the
@@ -122,9 +122,11 @@ def recordCallOrigin (pfx typfx : String) (taken takenVars : Std.HashSet String)
     let fresh := (genAfter.take newCount).reverse.filter fun n => !takenVars.contains n.name
     let generatedLabels : List String := (flat.getD []).filterMap fun st =>
       match st with
-      | .cmd (.cmd (.assert label _ _)) =>
+      | .cmd (.cmd (.check label _ _)) =>
         if label.startsWith callElimAssertPrefix then some label else none
-      | _ => none
+      | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..))
+      | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite ..
+      | .loop .. | .exit .. => none
     let upstreamIds : List (Imperative.AssertId Expression) :=
       ((Imperative.Calls.checksAtCall md proc.spec.preconditions).filter
           (fun (_, check) => check.attr != .Free)).map
@@ -144,9 +146,10 @@ def recordCallOrigin (pfx typfx : String) (taken takenVars : Std.HashSet String)
       expansion := flat.getD []
       havocStart := ((flat.getD []).takeWhile fun st =>
         match st with
-        | .cmd (.cmd (.init _ _ _ _)) | .cmd (.cmd (.assert _ _ _)) => true
+        | .cmd (.cmd (.init _ _ _ _)) | .cmd (.cmd (.check _ _ _)) => true
         | .cmd (.cmd (.assume l _ _)) => l.startsWith callElimPrePrefix
-        | _ => false).length }
+        | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.set ..))
+        | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => false).length }
   | _ => return .none
 
 /-- Origin-recording traversal of a statement list, mirroring `runStmtsRecTyped`'s

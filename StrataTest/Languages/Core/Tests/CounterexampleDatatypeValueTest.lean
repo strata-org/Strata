@@ -33,7 +33,7 @@ program Core;
 datatype Box { MkBox(value: int) };
 procedure outCtor(n : int, out r : Box) {
   r := MkBox(n);
-  assert [outBad]: Box..value(r) != 5;
+  check [outBad]: Box..value(r) != 5;
 };
 #end
 
@@ -43,7 +43,7 @@ private def intOutput :=
 program Core;
 procedure intOut(n : int, out r : int) {
   r := n;
-  assert [intOutBad]: r != 5;
+  check [intOutBad]: r != 5;
 };
 #end
 
@@ -92,7 +92,7 @@ program Core;
 datatype Box { MkBox(value: int) };
 procedure deadBox(b : Box, n : int) {
   var y : Box := b;
-  assert [deadBoxBad]: n != 0;
+  check [deadBoxBad]: n != 0;
 };
 #end
 
@@ -102,7 +102,7 @@ private def deadIntDef :=
 program Core;
 procedure deadInt(b : int, n : int) {
   var y : int := b;
-  assert [deadIntBad]: n != 0;
+  check [deadIntBad]: n != 0;
 };
 #end
 

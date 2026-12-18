@@ -89,7 +89,7 @@ nonterminating callee does only through that callee's own correctness. -/
 
 variable (I : ConditionInterp Expression)
 
-/-- The assertions of the procedure's non-free postconditions after its body terminates in
+/-- The checks of the procedure's non-free postconditions after its body terminates in
     `ρ'`: the obligations the call rule checks at the callee's final frame
     (`Imperative.Calls.postconditionEvents` also assumes each clause after these assertions). -/
 @[expose] def postconditionAsserts (proc : Procedure) (ρ' : Imperative.Env Expression) :
@@ -168,7 +168,8 @@ structure ProcedureAssertsSatisfiableOnTraces (params : InitEnvWFParams)
       CoreStepStarE p.findProcByString? (.stmt (Stmt.block "" ss #[]) ρ₀) trace
         (.terminal ρ') ∧
       Trace.AssumptionsHold Expression I world trace ∧
-      ∀ condition, Event.assert condition ∈ trace ++ postconditionAsserts proc ρ' →
+      ∀ condition, (Event.assert condition ∈ trace ++ postconditionAsserts proc ρ' ∨
+          Event.check condition ∈ trace ++ postconditionAsserts proc ρ') →
         I.holds world condition
 
 /-! ## Procedure correctness read by denotation

@@ -72,12 +72,12 @@ program Core;
 
 procedure A(x : int)
 {
-  assert [L]: (int.ge(x, x));
+  check [L]: (int.ge(x, x));
 };
 
 procedure B(x : int)
 {
-  assert [L]: (int.gt(x, x));
+  check [L]: (int.gt(x, x));
 };
 
 #end
@@ -137,7 +137,7 @@ procedure W(
   s := int.add(s, y21);
   s := int.add(s, y22);
   s := int.add(s, y23);
-  assert [wide]: (int.lt(s, 0));
+  check [wide]: (int.lt(s, 0));
 };
 
 #end

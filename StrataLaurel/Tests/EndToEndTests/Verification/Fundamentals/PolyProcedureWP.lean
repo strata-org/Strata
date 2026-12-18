@@ -24,9 +24,9 @@ procedure w<U, V>(u: U, v: V) opaque {
   var m := mapSet(mapEmpty(), 3, f(u));
   var t := Node(Leaf(), u);
   var s := Node(Leaf(), v);
-  assert mapGet(m, 3) == u && Tree..v!(t) == u && Tree..v!(s) == v;
-  assert Tree..v!(t) != u
-//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check mapGet(m, 3) == u && Tree..v!(t) == u && Tree..v!(s) == v;
+  check Tree..v!(t) != u
+//^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure calleeTypeVariableInASlot()
@@ -51,9 +51,9 @@ procedure w<U, V>(u: U, v: V) opaque {
   var m := mapSet(mapEmpty(), 3, f(u));
   var t := Node(Leaf(), u);
   var s := Node(Leaf(), v);
-  assert mapGet(m, 3) == u && Tree..v!(t) == u && Tree..v!(s) == v;
-  assert Tree..v!(t) != u
-//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check mapGet(m, 3) == u && Tree..v!(t) == u && Tree..v!(s) == v;
+  check Tree..v!(t) != u
+//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure calleeTypeVariableInASlot()

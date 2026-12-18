@@ -261,12 +261,12 @@ private def obligationForm (body : List Statement) : Bool :=
   [Statement.init "x" intTy .nondet {},
    .ite .nondet
      [Statement.assume "a" trueExpr {},
-      .ite .nondet [Statement.assert "p" trueExpr {}] [Statement.cover "c" trueExpr {}] {}]
-     [Statement.assert "q" trueExpr {}] {}] == true
+      .ite .nondet [Statement.check "p" trueExpr {}] [Statement.cover "c" trueExpr {}] {}]
+     [Statement.check "q" trueExpr {}] {}] == true
 
-#guard obligationForm [.ite (.det trueExpr) [Statement.assert "p" trueExpr {}] [] {}] == false
+#guard obligationForm [.ite (.det trueExpr) [Statement.check "p" trueExpr {}] [] {}] == false
 
-#guard obligationForm [.block "b" [Statement.assert "p" trueExpr {}] {}] == false
+#guard obligationForm [.block "b" [Statement.check "p" trueExpr {}] {}] == false
 
 #guard obligationForm [.exit "b" {}] == false
 
@@ -306,7 +306,7 @@ info: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqu
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println
-  (factNames (ofProgramFacts { decls := [.proc { (default : Procedure) with body := .cfg { entry := "entry", blocks := [("entry", { cmds := [.cmd (.assert "a" redexExpr {})], transfer := .finish {} })] } false } default] }))
+  (factNames (ofProgramFacts { decls := [.proc { (default : Procedure) with body := .cfg { entry := "entry", blocks := [("entry", { cmds := [.cmd (.check "a" redexExpr {})], transfer := .finish {} })] } false } default] }))
 
 /--
 info: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings
@@ -1322,7 +1322,7 @@ private def cfgUnannotatedProgram : Program :=
   { decls :=
       [namedProc "cfgHelper"
          (.cfg { entry := "entry", blocks :=
-           [("entry", { cmds := [.cmd (.assert "a" (Transform.createFvar "x") {})],
+           [("entry", { cmds := [.cmd (.check "a" (Transform.createFvar "x") {})],
                         transfer := .finish {} })] } false)
          (inputs := [("x", .bool)])
          (spec := { preconditions := [("pre", { expr := Transform.createFvar "x" })],
@@ -1752,7 +1752,7 @@ private def paramNextToConst (x c : String) : Program :=
               .proc { header := { name := "p", typeArgs := [],
                                   inputs := [(x, Lambda.LMonoTy.tcons "int" [])], outputs := [] },
                       spec := { preconditions := [], postconditions := [] },
-                      body := .structured [Statement.assert "nz"
+                      body := .structured [Statement.check "nz"
                         (.eq testLoc (.read testLoc x (some (Lambda.LMonoTy.tcons "int" [])))
                           (.intConst testLoc 0)) {}] false } default] }
 
@@ -1773,7 +1773,7 @@ body, the parameter becomes `r@2`. -/
                       body := .structured [
                         Statement.init "r@1" (.forAll [] (Lambda.LMonoTy.tcons "int" []))
                           (.det (.intConst testLoc 0)) {},
-                        Statement.assert "eq"
+                        Statement.check "eq"
                           (.eq testLoc (.read testLoc "r" (some (Lambda.LMonoTy.tcons "int" [])))
                             (.read testLoc "r@1" (some (Lambda.LMonoTy.tcons "int"
                                 [])))) {}] false } default] })
@@ -1790,7 +1790,7 @@ the datatype's factory. -/
               .proc { header := { name := "p", typeArgs := [],
                                   inputs := [("Nil", Lambda.LMonoTy.tcons "int" [])], outputs := [] },
                       spec := { preconditions := [], postconditions := [] },
-                      body := .structured [Statement.assert "nz"
+                      body := .structured [Statement.check "nz"
                         (.eq testLoc (.read testLoc "Nil" (some (Lambda.LMonoTy.tcons "int" [])))
                           (.intConst testLoc 0)) {}] false } default] })
 

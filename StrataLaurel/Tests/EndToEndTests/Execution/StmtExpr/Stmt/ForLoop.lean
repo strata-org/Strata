@@ -25,7 +25,7 @@ procedure sumToThree()
   {
     sum := sum + 1
   };
-  assert sum == 3
+  check sum == 3
 };
 #end
 

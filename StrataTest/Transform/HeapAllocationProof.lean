@@ -33,7 +33,7 @@ procedure step(inout h : Heap) {
   call Heap.new(inout h,T,out a);
   h := old h;
   call Heap.new(inout h,T,out b);
-  assert [sameChoice]: a == b;
+  check [sameChoice]: a == b;
 };
 #end
 
@@ -54,8 +54,8 @@ type Ref; type $__heapAlloc;
 function |$__heap.Alloc.allocated|(a : $__heapAlloc, r : Ref) : bool;
 function |$__heap.Alloc.allocatesExactly|(before : $__heapAlloc, after : $__heapAlloc,
   r : Ref) : bool;
-procedure check(before : $__heapAlloc, after : $__heapAlloc, r : Ref) {
-  assert [exactMembership]: |$__heap.Alloc.allocatesExactly|(before, after, r) ==
+procedure |check|(before : $__heapAlloc, after : $__heapAlloc, r : Ref) {
+  check [exactMembership]: |$__heap.Alloc.allocatesExactly|(before, after, r) ==
     (!|$__heap.Alloc.allocated|(before,r) && (forall o : Ref ::
       |$__heap.Alloc.allocated|(after,o) == (|$__heap.Alloc.allocated|(before,o) || o == r)));
 };
@@ -108,7 +108,7 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
   for name in ["Ref_impl", "Box", "Region", "Local"] do
     let client ← clientFromText (("procedure probe(inout h : Heap, t : Tag, ok : bool) { " ++
       "type LOCAL; var x : LOCAL; assume [singleton]: forall y : LOCAL :: y == x; " ++
-      "var r : Ref; call Heap.new(inout h,t,out r); assert [bad]: ok; };").replace "LOCAL" name)
+      "var r : Ref; call Heap.new(inout h,t,out r); check [bad]: ok; };").replace "LOCAL" name)
     checkAdmission client true ""
     -- Array-theory maps: finding the SAT witness needs a ground membership table;
     -- under the axiomatized default the Map axioms stall z3's model construction.
@@ -125,11 +125,11 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
 -- The two client fields must stay distinct from the allocation table and the remaining fields.
 #eval show IO Unit from do
   let p ← clientFromText "const $alloc : Field int; const $rest : Field int;
-    procedure check(inout h : Heap, o : Ref) spec { requires [live]: Heap.allocated(h,o); } {
+    procedure |check|(inout h : Heap, o : Ref) spec { requires [live]: Heap.allocated(h,o); } {
       h := Heap.write(h,o,$alloc,3); h := Heap.write(h,o,$rest,7);
-      assert [first]: Heap.read(h,o,$alloc) == 3;
-      assert [second]: Heap.read(h,o,$rest) == 7;
-      assert [stillLive]: Heap.allocated(h,o);
+      check [first]: Heap.read(h,o,$alloc) == 3;
+      check [second]: Heap.read(h,o,$rest) == 7;
+      check [stillLive]: Heap.allocated(h,o);
     };"
   for layout in StrataTest.CounterFixtures.layouts do
     let results ← StrataTest.CounterFixtures.verifyLayout p layout .quiet
@@ -144,7 +144,7 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
       ("Heap_impl..isMkHeap", "Heap", "h"),
       ("Locs_impl..is$__heap.mkFootprint", "Locs", "Locs.none()")] do
     let p ← clientFromText ("function |" ++ fn ++ "|(x : " ++ ty ++ ") : bool { false }
-      procedure check(h : Heap) { assert [bad]: |" ++ fn ++ "|(" ++ arg ++ "); };")
+      procedure |check|(h : Heap) { check [bad]: |" ++ fn ++ "|(" ++ arg ++ "); };")
     let elaborated ← requireOk ((Concrete.elaborate p).mapError toString)
     let (_, split) ← requireOk (phaseOn Strata.Core.passPerFieldModel elaborated)
     for (site, out) in [("elaborate", elaborated), ("perFieldModel", split)] do
@@ -158,7 +158,7 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
 #eval show IO Unit from do
   let raw ← clientFromText "datatype |Heap..Client| { C() };
     function |Heap_impl..Client$Elim|(x : |Heap..Client|, b : bool) : bool { true }
-    procedure elimCheck(h : Heap) { assert [bad]: false; };"
+    procedure elimCheck(h : Heap) { check [bad]: false; };"
   let ctor : Expr := .op heapLoc ⟨"C", ()⟩ none
   let branch : Expr := .const heapLoc (.boolConst false)
   let elim := "Heap..Client$Elim"
@@ -190,24 +190,24 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
   let bad := "function bad(x : Ref) : Ref requires false; { x }\n"
   let unsafeMask := "Locs.subset(Locs.none(),Locs.object(bad(x)))"
   for client in [
-      "procedure masked(inout h : Heap, x : Ref) { assert [subset]: " ++ unsafeMask ++ "; };",
+      "procedure masked(inout h : Heap, x : Ref) { check [subset]: " ++ unsafeMask ++ "; };",
       "procedure masked(inout h : Heap, x : Ref) spec { ensures [mask]: " ++
         unsafeMask ++ "; } {};",
       "function masked(x : Ref) : bool { (forall n : int :: have y : Ref = x in
         Locs.subset(Locs.none(),Locs.object(bad(y)))) } procedure user(h : Heap) {};",
       "datatype MaybeRef { NoRef(), ARef(value : Ref) }; \
         procedure selected(h : Heap, x : MaybeRef) {
-        assert [accessor]: Locs.subset(Locs.none(),Locs.object(MaybeRef..value(x))); };",
+        check [accessor]: Locs.subset(Locs.none(),Locs.object(MaybeRef..value(x))); };",
       "rec function loop(n : int, x : Ref) : Ref decreases n {
         if Locs.subset(Locs.none(),Locs.object(loop(n,x))) then x else x }; \
           procedure user(h : Heap) {};",
       "const F : Field Ref; procedure projected(inout h : Heap, x : Ref) { \
-        assert [write]: Heap.allocated(Heap.write(h,x,F,bad(x)),x); };"
+        check [write]: Heap.allocated(Heap.write(h,x,F,bad(x)),x); };"
       ] do
     try splitRefuses (← clientFromText (bad ++ client)) "checks in heap operands"
     catch ex => throw (IO.userError s!"{client}\n{ex}")
   let isolated ← clientFromText (bad ++ "procedure isolated(inout h : Heap, x : Ref) {
-    var y : Ref := bad(x); assert [subset]: Locs.subset(Locs.none(),Locs.object(y)); };")
+    var y : Ref := bad(x); check [subset]: Locs.subset(Locs.none(),Locs.object(y)); };")
   checkAdmission isolated true ""
   for layout in StrataTest.CounterFixtures.layouts do
     let results ← StrataTest.CounterFixtures.verifyLayout isolated layout
@@ -224,7 +224,7 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
   let positive ← clientFromText "const F : Field int;
     procedure reader(inout h : Heap, r : Ref) spec { \
       ensures [atEntry]: Heap.read(h,r,F) == Heap.read(old h,r,F); } {
-      assert [nested]: Heap.read(Heap.write(h,r,F,7),r,F) == 7;
+      check [nested]: Heap.read(Heap.write(h,r,F,7),r,F) == 7;
     };"
   checkAdmission positive true ""
   for (client, reason) in [
@@ -255,27 +255,27 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
   let claim := "forall M : Locs :: exists k : FieldId :: Locs.mem(M,o,k) != (k != balance)"
   for client in [
       "procedure missing(h : Heap, o : Ref, balance : FieldId) spec { requires [missing]: " ++
-        claim ++ "; } { assert [reachable]: false; };",
-      "procedure check(h : Heap, o : Ref, balance : FieldId, repeat : bool) \
+        claim ++ "; } { check [reachable]: false; };",
+      "procedure |check|(h : Heap, o : Ref, balance : FieldId, repeat : bool) \
         cfg entry { entry: { goto head; } " ++
         "@[loopInvariant = (" ++ claim ++
           ")] head: { branch (repeat) goto head else goto done; } done: { return; } };",
       -- A binder over the record can enumerate its footprint field just as directly.
       "datatype Envelope () { Wrap(mask : Locs) }; procedure probe(h : Heap) { " ++
-        "assert [empty]: exists w : Envelope :: Envelope..mask!(w) == Locs.none(); };",
+        "check [empty]: exists w : Envelope :: Envelope..mask!(w) == Locs.none(); };",
       -- Function equality compares their results at every possible footprint.
       "const o : Ref; const balance : FieldId; " ++
         "function missing(m : Locs) : bool { \
           exists k : FieldId :: Locs.mem(m,o,k) != (k != balance) } " ++
         "function yes(m : Locs) : bool { true } " ++
-        "procedure probe(h : Heap) { assume missing == yes; assert [reachable]: false; };",
+        "procedure probe(h : Heap) { assume missing == yes; check [reachable]: false; };",
       -- Instantiating the type variable would put the hidden binder over Locs.
       "function allEqual<t>(v : t) : bool { forall u : t :: u == v } " ++
-        "procedure probe(h : Heap) { assert [oneSet]: allEqual(Locs.none()); };"
+        "procedure probe(h : Heap) { check [oneSet]: allEqual(Locs.none()); };"
     ] do
     checkAdmission (← clientFromText client) false "heapWellFormed (footprint observations)"
   -- The factory checks a polymorphic function axiom at every type, even with no calls.
-  let poly ← clientFromText "function enumerate<t>(x : t) : bool; procedure check(h : Heap) {};"
+  let poly ← clientFromText "function enumerate<t>(x : t) : bool; procedure |check|(h : Heap) {};"
   let unused : Program := { poly with decls := poly.decls.map fun (d : Core.Decl) => match d with
     | Core.Decl.func f md => if f.name.name == "enumerate" then
         let t := f.inputs.values.head!

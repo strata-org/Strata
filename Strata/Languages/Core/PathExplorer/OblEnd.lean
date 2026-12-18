@@ -244,7 +244,7 @@ private theorem chunks_run_typed {D : CoreIdent → Prop} {Q : Snap → Prop} {F
     unfold checkCmd OblKind.checkCmd
     cases o'.kind with
     | assert =>
-      exact ⟨σ', _, .cons_normal (.cmd (EvalCmdE.eval_assert (f := F) (σ := σ)
+      exact ⟨σ', _, .cons_normal (.cmd (EvalCmdE.eval_check (f := F) (σ := σ)
         (label := o'.label) (e := o'.cond) (md := checkMd o'))) hr, hσ'⟩
     | cover =>
       exact ⟨σ', _, .cons_normal (.cmd (EvalCmdE.eval_cover (f := F) (σ := σ)

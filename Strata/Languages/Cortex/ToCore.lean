@@ -121,7 +121,8 @@ def procedureSpec (p : Procedure) : Except String Core.Procedure.Spec := do
 /-- A Cortex CFG as a Core CFG with the same labels and transfers. A block that a loop's back edge
 returns to carries its invariants as `loopInvariant` metadata, which CFG loop elimination cuts the
 loop at. An invariant on a block that is not a loop header means nothing to the cut, so it becomes
-an `assert` at the start of the block, which checks it each time control enters. A back edge
+a check-only assertion (`check`) at the start of the block, which checks it each time control
+enters. A back edge
 without a source range takes the range of the invariants it maintains, which locates the goal that
 the invariants are maintained. -/
 private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInvariants) (cfg : LCFG) :
@@ -156,7 +157,7 @@ private def cfgToCore (sigs : Std.HashMap String Sig) (invariants : List LoopInv
     if misplaced.contains l then
       let checks : List Core.Command := invariants.flatMap fun (h, invs, mds) =>
         if h == l then
-          invs.zipIdx.map fun ((name, e), i) => .cmd (.assert name e (mds.getD i .empty))
+          invs.zipIdx.map fun ((name, e), i) => .cmd (.check name e (mds.getD i .empty))
         else []
       (l, { blk with cmds := checks ++ blk.cmds, transfer,
                      md := blk.md.eraseAllElems (.label Imperative.MetaData.loopInvariantKey) })

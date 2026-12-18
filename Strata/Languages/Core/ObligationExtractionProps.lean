@@ -94,23 +94,23 @@ private theorem extractGo_acc (pc : RevPathConditions Expression) (ss : Statemen
       extractGo pc ss acc = (extractGo pc ss #[]).map (acc ++ ·) from h pc ss #[] acc
   intro pc ss acc₀
   induction pc, ss, acc₀ using extractGo.induct (motive2 := fun _ _ => True)
-  case case5 ihR =>
+  case case6 ihR =>
     intro acc
     simp only [extractGo, extractFromStatements_eq, bind, Except.bind]
     split <;> try rfl
     split <;> try rfl
     rw [ihR #[] #[] (acc ++ _ ++ _), ihR #[] #[] (_ ++ _)]
     cases extractGo _ _ #[] <;> simp [Except.map]
-  case case2 ih | case3 ih =>
+  case case2 ih | case3 ih | case4 ih =>
     intro acc
     simp only [extractGo]
     rw [ih, ih (#[].push _)]
     cases extractGo _ _ #[] <;> simp [Except.map]
-  case case4 ih | case6 ih =>
+  case case5 ih | case7 ih =>
     intro acc
     simp only [extractGo]
     exact ih acc
-  case case8 => trivial
+  case case9 => trivial
   all_goals
     intro acc
     simp [extractGo, Except.map]
@@ -124,10 +124,10 @@ private theorem linkEventsGo_size (pc : RevPathConditions Expression) (ss : Stat
   revert obs events h
   induction pc, ss, acc using extractGo.induct (motive2 := fun pc ss => ∀ obs events,
       extractGo pc ss #[] = .ok obs → (linkEventsGo events ss).size = obs.size)
-  case case8 =>
+  case case9 =>
     rename_i ih _ _ h
     simpa using ih _ _ h
-  case case6 e _ _ =>
+  case case7 e _ _ =>
     intro obs events h
     cases e <;> grind [extractGo, linkEventsGo]
   all_goals
@@ -175,8 +175,8 @@ theorem extractGoLinked_nil (procName : String) (entry : Statements)
     extractGoLinked procName entry pc events [] acc = .ok acc := by
   simp [extractGoLinked, extractGo, attachLinks, Except.map]
 
-/-- One statement of `extractGoLinked`: an `assert` or `cover` adds its obligation with the
-    link to the current `events`; an `assume` or `init` extends the path conditions, a
+/-- One statement of `extractGoLinked`: an `assert`, `check` or `cover` adds its obligation with
+    the link to the current `events`; an `assume` or `init` extends the path conditions, a
     nondeterministic `init` also the events with its write; a nondeterministic `if` walks both
     branches, each with its branch event, and the rest of the list after the join with the
     else-branch completion path; any other statement is an error. -/
@@ -187,6 +187,10 @@ private theorem extractGoLinked_cons (procName : String) (entry : Statements)
     extractGoLinked procName entry pc events (s :: rest) acc =
       match s with
       | .cmd (.cmd (.assert label e md)) =>
+        extractGoLinked procName entry pc events rest (acc.push
+          (⟨label, convertMetaDataPropertyType md, pc.consume, e, md⟩,
+            ⟨procName, entry, label, events⟩))
+      | .cmd (.cmd (.check label e md)) =>
         extractGoLinked procName entry pc events rest (acc.push
           (⟨label, convertMetaDataPropertyType md, pc.consume, e, md⟩,
             ⟨procName, entry, label, events⟩))
@@ -209,10 +213,10 @@ private theorem extractGoLinked_cons (procName : String) (entry : Statements)
   unfold extractGoLinked
   split
   all_goals simp only [extractGo, extractFromStatements_eq, linkEventsGo, bind, Except.bind]
-  case h_5 value _ =>
+  case h_6 value _ =>
     cases value <;> simp only [linkEventsGo]
-  case h_6 => rfl
-  case h_4 thenSs elseSs _ =>
+  case h_7 => rfl
+  case h_5 thenSs elseSs _ =>
     rcases ht : extractGo pc thenSs #[] with _ | t <;> simp only [Except.map]
     rcases he : extractGo pc elseSs #[] with _ | e <;> simp only
     rw [extractGo_acc]
@@ -223,9 +227,9 @@ private theorem extractGoLinked_cons (procName : String) (entry : Statements)
     rw [attachLinks_append _ _ _ _ _ _ (by rw [Array.size_append, Array.size_append, hT, hE]),
       attachLinks_append _ _ _ _ _ _ hT.symm]
     simp only [Array.append_assoc]
-  case h_1 | h_2 =>
+  case h_1 | h_2 | h_3 =>
     rw [extractGo_acc]
-    cases extractGo pc rest #[] <;> simp only [Except.map]
+    cases extractGo _ rest #[] <;> simp only [Except.map]
     rw [Array.push_eq_append, Array.empty_append, attachLinks_append _ _ _ _ _ _ rfl]
     simp [attachLinks]
 
@@ -235,6 +239,17 @@ theorem extractGoLinked_assert (procName : String) (entry : Statements)
     (events : List ExtractReplayEvent) (label : String) (e : Expression.Expr)
     (md : MetaData Expression) (rest : Statements) (acc : Array LinkedObligation) :
     extractGoLinked procName entry pc events (.cmd (.cmd (.assert label e md)) :: rest) acc =
+      extractGoLinked procName entry pc events rest (acc.push
+        (⟨label, convertMetaDataPropertyType md, pc.consume, e, md⟩,
+          ⟨procName, entry, label, events⟩)) :=
+  extractGoLinked_cons ..
+
+/-- `extractGoLinked` on a `check` adds its obligation, linked to the current `events`. -/
+theorem extractGoLinked_check (procName : String) (entry : Statements)
+    (pc : RevPathConditions Expression)
+    (events : List ExtractReplayEvent) (label : String) (e : Expression.Expr)
+    (md : MetaData Expression) (rest : Statements) (acc : Array LinkedObligation) :
+    extractGoLinked procName entry pc events (.cmd (.cmd (.check label e md)) :: rest) acc =
       extractGoLinked procName entry pc events rest (acc.push
         (⟨label, convertMetaDataPropertyType md, pc.consume, e, md⟩,
           ⟨procName, entry, label, events⟩)) :=
@@ -287,8 +302,8 @@ theorem extractGoLinked_init (procName : String) (entry : Statements)
           | .nondet => events ++ [.nondetWrite name (some ty)]) rest acc :=
   extractGoLinked_cons ..
 
-/-- `extractGoLinked` on a statement that is none of `assert`, `cover`, `assume`, `init` and
-    a nondeterministic `if` is an error. -/
+/-- `extractGoLinked` on a statement that is none of `assert`, `cover`, `assume`, `init`, a
+    nondeterministic `if` and `check` is an error. -/
 theorem extractGoLinked_unsupported (procName : String) (entry : Statements)
     (pc : RevPathConditions Expression)
     (events : List ExtractReplayEvent) (s : Statement) (rest : Statements)
@@ -297,7 +312,8 @@ theorem extractGoLinked_unsupported (procName : String) (entry : Statements)
     (h2 : ∀ label e md, s = .cmd (.cmd (.cover label e md)) → False)
     (h3 : ∀ label e md, s = .cmd (.cmd (.assume label e md)) → False)
     (h4 : ∀ thenSs elseSs md, s = .ite .nondet thenSs elseSs md → False)
-    (h5 : ∀ name ty e md, s = .cmd (.cmd (.init name ty e md)) → False) :
+    (h5 : ∀ name ty e md, s = .cmd (.cmd (.init name ty e md)) → False)
+    (h6 : ∀ label e md, s = .cmd (.cmd (.check label e md)) → False) :
     extractGoLinked procName entry pc events (s :: rest) acc =
       .error "ObligationExtraction: unsupported statement" := by
   rw [extractGoLinked_cons]
@@ -347,19 +363,28 @@ theorem extractGoLinked_induct (procName : String) (entry : Statements)
       (∀ label e md, s = .cmd (.cmd (.assume label e md)) → False) →
       (∀ thenSs elseSs md, s = .ite .nondet thenSs elseSs md → False) →
       (∀ name ty e md, s = .cmd (.cmd (.init name ty e md)) → False) →
+      (∀ label e md, s = .cmd (.cmd (.check label e md)) → False) →
       motive pc events (s :: rest) acc)
+    (case8 : ∀ pc events rest acc label e md,
+      have propType := convertMetaDataPropertyType md
+      have obligation : ProofObligation Expression := ⟨label, propType, pc.consume, e, md⟩
+      have link : ExtractBackLink := ⟨procName, entry, label, events⟩
+      motive pc events rest (acc.push (obligation, link)) →
+      motive pc events (.cmd (.cmd (.check label e md)) :: rest) acc)
     (pc : RevPathConditions Expression) (events : List ExtractReplayEvent) (ss : Statements)
     (acc : Array LinkedObligation) : motive pc events ss acc :=
   extractGo.induct (fun pc ss _ => ∀ events acc, motive pc events ss acc)
     (fun pc ss => ∀ events, motive pc events ss #[])
     (fun pc _ events acc => case1 pc events acc)
     (fun pc rest _ label e md ih events acc => case2 pc events rest acc label e md (ih _ _))
+    (fun pc rest _ label e md ih events acc => case8 pc events rest acc label e md (ih _ _))
     (fun pc rest _ label e md ih events acc => case3 pc events rest acc label e md (ih _ _))
     (fun pc rest _ label e md ih events acc => case4 pc events rest acc label e md (ih _ _))
     (fun pc rest _ thenSs elseSs md ihT ihE ihR events acc =>
       case5 pc events rest acc thenSs elseSs md (ihT _) (ihE _) fun _ _ => ihR #[] #[] _ _)
     (fun pc rest _ name ty e md ih events acc => case6 pc events rest acc name ty e md (ih _ _))
-    (fun pc rest _ s h1 h2 h3 h4 h5 events acc => case7 pc events rest acc s h1 h2 h3 h4 h5)
+    (fun pc rest _ s h1 h6 h2 h3 h4 h5 events acc =>
+      case7 pc events rest acc s h1 h2 h3 h4 h5 h6)
     (fun _ _ ih events => ih events #[]) pc ss #[] events acc
 
 /-- The obligations of a linked extraction walk are exactly those of `extractGo` on the same
@@ -634,7 +659,7 @@ private theorem extractGo_defsOrdered (ss : Statements) :
       fun _ _ h => by simp [h]
     unfold extractGo at h
     split at h
-    iterate 2
+    iterate 3
       refine extractGo_defsOrdered rest r _ obs _ df h hrest (hinv.mono (hmono _)) fun ob hob => ?_
       exact (Array.mem_push.1 hob).elim (hacc ob) (· ▸ by simpa only [consume_single] using hinv.1)
     · refine extractGo_defsOrdered rest (_ :: r) acc obs _ df h hrest ?_ hacc
@@ -768,7 +793,7 @@ private theorem extractGo_defsTyped (ss : Statements) :
       fun _ _ h => by simp [h]
     unfold extractGo at h
     split at h
-    iterate 2
+    iterate 3
       refine extractGo_defsTyped rest r _ obs _ df Γ h hrest hWr hTr (hinv.mono (hmono _))
         fun ob hob => ?_
       exact (Array.mem_push.1 hob).elim (hacc ob) (· ▸ by simpa only [consume_single] using hinv.1)
@@ -972,6 +997,7 @@ theorem extractGoLinked_facts (procName : String) (entry : Statements) :
       generalizing arr <;>
     simp_all only [ObligationExtraction.extractGoLinked_nil,
       ObligationExtraction.extractGoLinked_assert, ObligationExtraction.extractGoLinked_cover,
+      ObligationExtraction.extractGoLinked_check,
       ObligationExtraction.extractGoLinked_assume, ObligationExtraction.extractGoLinked_ite,
       ObligationExtraction.extractGoLinked_init, ObligationExtraction.extractGoLinked_unsupported,
       bind, Except.bind, Except.ok.injEq, StmtsCallFree, StmtCallFree,

@@ -148,22 +148,24 @@ The statements the checked form of a loop inserts are commands: assertions and a
 the invariants, of the negated guard and of the measure checks (`PassiveOver`), and the measure
 snapshot. -/
 
-/-- Every statement of `ss` is an assertion or an assumption of a condition satisfying `R`. -/
+/-- Every statement of `ss` is an assertion, a check-only assertion or an assumption of a
+    condition satisfying `R`. -/
 def PassiveOver (R : P.Expr → Prop) (ss : List (Stmt P (CmdExt P))) : Prop :=
   ∀ s ∈ ss, ∃ l e md, R e ∧
-    (s = .cmd (.cmd (.assert l e md)) ∨ s = .cmd (.cmd (.assume l e md)))
+    (s = .cmd (.cmd (.assert l e md)) ∨ s = .cmd (.cmd (.check l e md)) ∨
+      s = .cmd (.cmd (.assume l e md)))
 
 /-- The condition of one of the invariants `inv`. -/
 def InvExpr (inv : List (String × P.Expr)) (e : P.Expr) : Prop := ∃ p ∈ inv, e = p.2
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
-/-- A list of assertions of the invariants is passive over them. -/
-private theorem passiveOver_mapIdx_assert (inv : List (String × P.Expr))
+/-- A list of check-only assertions of the invariants is passive over them. -/
+private theorem passiveOver_mapIdx_check (inv : List (String × P.Expr))
     (lab : Nat → String × P.Expr → String) (mdf : Nat → MetaData P) :
     PassiveOver (InvExpr inv) (inv.mapIdx fun i a =>
-      Stmt.cmd (CmdExt.cmd (Cmd.assert (lab i a) a.2 (mdf i)))) := fun _ hs => by
+      Stmt.cmd (CmdExt.cmd (Cmd.check (lab i a) a.2 (mdf i)))) := fun _ hs => by
   obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.1 hs
-  exact ⟨_, _, _, ⟨_, List.getElem_mem hi, rfl⟩, .inl rfl⟩
+  exact ⟨_, _, _, ⟨_, List.getElem_mem hi, rfl⟩, .inr (.inl rfl)⟩
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- A list of assumptions of the invariants is passive over them. -/
@@ -172,7 +174,7 @@ private theorem passiveOver_mapIdx_assume (inv : List (String × P.Expr))
     PassiveOver (InvExpr inv) (inv.mapIdx fun i a =>
       Stmt.cmd (CmdExt.cmd (Cmd.assume (lab i a) a.2 (mdf i a)))) := fun _ hs => by
   obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.1 hs
-  exact ⟨_, _, _, ⟨_, List.getElem_mem hi, rfl⟩, .inr rfl⟩
+  exact ⟨_, _, _, ⟨_, List.getElem_mem hi, rfl⟩, .inr (.inr rfl)⟩
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- Passive lists concatenate. -/
@@ -187,10 +189,10 @@ private theorem PassiveOver.mono {R R' : P.Expr → Prop} {ss : List (Stmt P (Cm
   have ⟨l, e, md, he, hs⟩ := h s hs; ⟨l, e, md, hR e he, hs⟩
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
-/-- The assertions of the invariants before loop `n` are passive over them. -/
+/-- The checks of the invariants before loop `n` are passive over them. -/
 private theorem entryAsserts_passive (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : PassiveOver (InvExpr inv) (entryAsserts n inv md) :=
-  passiveOver_mapIdx_assert inv (fun i a => entryAssertLabel n i a.1)
+  passiveOver_mapIdx_check inv (fun i a => entryAssertLabel n i a.1)
     fun i => (md.invariantMd i).markGenerated generatedMark
 
 omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
@@ -209,11 +211,11 @@ private theorem midAssumes_passive (n : String) (inv : List (String × P.Expr))
     (fun i a => assumeMd n i a.1 md true)
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
-/-- The assertions of the invariants at the end of an iteration of loop `n` are passive over
+/-- The checks of the invariants at the end of an iteration of loop `n` are passive over
     them. -/
 private theorem maintainAsserts_passive (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) : PassiveOver (InvExpr inv) (maintainAsserts n inv md) :=
-  passiveOver_mapIdx_assert inv (fun i a => maintainAssertLabel n i a.1)
+  passiveOver_mapIdx_check inv (fun i a => maintainAssertLabel n i a.1)
     fun i => (md.invariantMd i).markGenerated generatedMark
 
 omit [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] in
@@ -230,7 +232,7 @@ private theorem exitAssumes_passive (n : String) (g : ExprOrNondet P)
   | det g =>
     intro s hs
     simp only [List.mem_singleton] at hs
-    exact ⟨_, _, _, .inr ⟨g, rfl, rfl⟩, .inr hs⟩
+    exact ⟨_, _, _, .inr ⟨g, rfl, rfl⟩, .inr (.inr hs)⟩
   | nondet => intro s hs; cases hs
 
 /-- The condition asserted at the start of an iteration of loop `n`: its measure is not
@@ -252,7 +254,7 @@ private theorem measurePost_passive (n : String) (m : Option P.Expr) (md : MetaD
   | some m =>
     intro s hs
     simp only [measurePost, List.mem_singleton] at hs
-    exact ⟨_, _, _, ⟨m, rfl, rfl⟩, .inl hs⟩
+    exact ⟨_, _, _, ⟨m, rfl, rfl⟩, .inr (.inl hs)⟩
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- A list of commands has no `exit` and no loop measure. -/
@@ -271,7 +273,7 @@ omit [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P] [HasIntOps 
 /-- A passive list is a list of commands. -/
 private theorem PassiveOver.cmds {R : P.Expr → Prop} {ss : List (Stmt P (CmdExt P))}
     (h : PassiveOver R ss) : ∀ s ∈ ss, ∃ c, s = .cmd c := fun s hs => by
-  obtain ⟨l, e, md, -, hs | hs⟩ := h s hs <;> exact ⟨_, hs⟩
+  obtain ⟨l, e, md, -, hs | hs | hs⟩ := h s hs <;> exact ⟨_, hs⟩
 
 /-- The measure snapshot and its check are commands. -/
 private theorem measurePre_cmds (n : String) (m : Option P.Expr) (md : MetaData P) :
@@ -339,7 +341,7 @@ private theorem PassiveOver.defs {R : P.Expr → Prop} {ss : List (Stmt P (CmdEx
   induction ss with
   | nil => exact ⟨rfl, rfl⟩
   | cons s rest ih =>
-    obtain ⟨l, e, md, -, rfl | rfl⟩ := h s List.mem_cons_self <;>
+    obtain ⟨l, e, md, -, rfl | rfl | rfl⟩ := h s List.mem_cons_self <;>
     obtain ⟨h1, h2⟩ := ih fun s hs => h s (List.mem_cons_of_mem _ hs) <;>
     simp [Block.definedVars, Block.initTypes, Stmt.initTypes, h1, h2, HasVarsImp.definedVars,
       CmdExt.definedVars, Cmd.definedVars, HasInitTypesImp.initTypes, CmdExt.initTypes,
@@ -351,7 +353,7 @@ private theorem measurePre_defs (n : String) (m : Option P.Expr) (md : MetaData 
       ∀ ty ∈ Block.initTypes (measurePre mp (C := CmdExt P) n m md), ty = HasInt.intTy := by
   cases m <;> simp [measurePre, Block.definedVars, Block.initTypes, Stmt.initTypes,
     HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, HasInitTypesImp.initTypes,
-    CmdExt.initTypes, Cmd.initTypes, HasInit.init, HasPassiveCmds.assert]
+    CmdExt.initTypes, Cmd.initTypes, HasInit.init, HasPassiveCmds.check]
 
 /-- The checked form of a loop defines, at any depth, only the variables of its body and the
     measure snapshot, with no new type but the integer type, and nothing at top level. -/
@@ -522,7 +524,7 @@ private theorem PassiveOver.defUse {R : P.Expr → Prop} {ss : List (Stmt P (Cmd
   | nil => rfl
   | cons s rest ih =>
     have ih' := ih fun s hs => h s (List.mem_cons_of_mem _ hs)
-    obtain ⟨l, e, md, he, rfl | rfl⟩ := h s List.mem_cons_self <;>
+    obtain ⟨l, e, md, he, rfl | rfl | rfl⟩ := h s List.mem_cons_self <;>
     · obtain ⟨hv, ho⟩ := hR e he
       refine defUse_append_noDefs (a := [_]) (by simp [Block.definedVars, HasVarsImp.definedVars,
         CmdExt.definedVars, Cmd.definedVars]) ?_ ih'
@@ -540,7 +542,7 @@ private theorem measurePre_topDefs (n : String) (m : Option P.Expr) (md : MetaDa
     x ∈ Block.definedVars (measurePre mp (C := CmdExt P) n m md) true ↔
       x ∈ (measureVars mp) n m := by
   cases m <;> simp [measurePre, measureVars, Block.definedVars, HasVarsImp.definedVars,
-    CmdExt.definedVars, Cmd.definedVars, HasInit.init, HasPassiveCmds.assert]
+    CmdExt.definedVars, Cmd.definedVars, HasInit.init, HasPassiveCmds.check]
 
 mutual
 /-- **The checks of a def-use well-formed statement's loops keep it def-use well formed**, from
@@ -645,7 +647,7 @@ private theorem StmtRel.defUseWellFormed {E : List P.Ident} {s : Stmt P (CmdExt 
               · exact absurd h (hfresh _ (List.mem_singleton_self _))
           have hlb := hf.lbFv n
           have hlbo := hf.lbOps n
-          simp only [measurePre, HasInit.init, HasPassiveCmds.assert, Block.defUseWellFormed,
+          simp only [measurePre, HasInit.init, HasPassiveCmds.check, Block.defUseWellFormed,
             Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
             ExprOrNondet.getVars, HasVarsImp.modifiedVars, CmdExt.modifiedVars,
             Cmd.modifiedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars,
@@ -758,7 +760,7 @@ private theorem PassiveOver.fvarTypes {R : P.Expr → Prop} {ss : List (Stmt P (
   | nil => trivial
   | cons s rest ih =>
     have ih' := ih fun s hs => h s (List.mem_cons_of_mem _ hs)
-    obtain ⟨l, e, md, he, rfl | rfl⟩ := h s List.mem_cons_self <;>
+    obtain ⟨l, e, md, he, rfl | rfl | rfl⟩ := h s List.mem_cons_self <;>
     · exact ⟨by simpa [Stmt.fvarTypesWellAnnotated, HasTypedVarsImp.typedReadVars,
         CmdExt.typedReadVars, Cmd.getTypedVars] using hR e he,
         ih'⟩
@@ -767,7 +769,7 @@ omit [HasIdent P] [HasBoolOps P] [HasInt P] [HasIntOps P] in
 /-- A passive list defines nothing with a type. -/
 private theorem PassiveOver.typedDefs {R : P.Expr → Prop} {ss : List (Stmt P (CmdExt P))}
     (h : PassiveOver R ss) : ∀ s ∈ ss, Stmt.typedDefinedVars s = [] := fun s hs => by
-  obtain ⟨l, e, md, -, rfl | rfl⟩ := h s hs <;> rfl
+  obtain ⟨l, e, md, -, rfl | rfl | rfl⟩ := h s hs <;> rfl
 
 /-- The statements with the checks of a statement's loops inserted extend a typing as the
     statement does. -/
@@ -889,7 +891,7 @@ private theorem StmtRel.fvarTypesWellAnnotated [LawfulHasFvars P] {E : List P.Id
             HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
             ExprOrNondet.getTypedVars] using hann (by simpa using hm), ?_, trivial⟩, ?_⟩
         · intro x ty hx
-          simp only [HasPassiveCmds.assert, HasTypedVarsImp.typedReadVars,
+          simp only [HasPassiveCmds.check, HasTypedVarsImp.typedReadVars,
             CmdExt.typedReadVars, Cmd.getTypedVars] at hx
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (hf.lbTy n _ hx)
           simp [HasInit.init, Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
@@ -1884,8 +1886,8 @@ private theorem mkOld_not_reserved (hmp : mp.startsWith measurePrefix = Bool.tru
 attribute [local irreducible] Core.insertLoopInvAssertPrefix Core.insertLoopInvAssumePrefix
   Core.insertLoopInvAssertReservedPrefix
 
-/-- Assertions and assumptions of booleans typed in the scopes, followed by a list typed from
-    them, are typed from them. -/
+/-- Assertions, check-only assertions and assumptions of booleans typed in the scopes, followed
+    by a list typed from them, are typed from them. -/
 private theorem passive_prepend {P : Program} {C : Lambda.LContext CoreLParams}
     {ts ts'' : TypeScopes} {L : List String} :
     ∀ {cs rest : Statements}, PassiveOver (fun e => ExprWellTyped C ts e .bool) cs →
@@ -1893,9 +1895,12 @@ private theorem passive_prepend {P : Program} {C : Lambda.LContext CoreLParams}
       StatementsWellTyped P C ts L (cs ++ rest) ts''
   | [], _, _, hr => hr
   | _ :: _, _, hcs, hr => by
-    obtain ⟨l, e, md, he, rfl | rfl⟩ := hcs _ List.mem_cons_self
+    obtain ⟨l, e, md, he, rfl | rfl | rfl⟩ := hcs _ List.mem_cons_self
     · exact .cons _ _ _ _ _ _ _
         (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _ he (Strata.Util.HMaps.Equiv.refl _))))
+        (passive_prepend (fun s hs => hcs s (List.mem_cons_of_mem _ hs)) hr)
+    · exact .cons _ _ _ _ _ _ _
+        (.cmd _ _ _ _ _ (.cmd _ _ _ (.check _ _ _ _ _ he (Strata.Util.HMaps.Equiv.refl _))))
         (passive_prepend (fun s hs => hcs s (List.mem_cons_of_mem _ hs)) hr)
     · exact .cons _ _ _ _ _ _ _
         (.cmd _ _ _ _ _ (.cmd _ _ _ (.assume _ _ _ _ _ he (Strata.Util.HMaps.Equiv.refl _))))
@@ -2013,7 +2018,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
             hbody2.scopeExtends _ _ (hadd.scopeExtends _ _ h)
           have hpost : StatementsWellTyped P' _ tsb2 L (measurePost mp n (some e) md) tsb2 :=
             .cons _ _ _ _ _ _ _
-              (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _
+              (.cmd _ _ _ _ _ (.cmd _ _ _ (.check _ _ _ _ _
                 (ExprWellTyped.lt hkt hlt
                   (hme.of_scopeExtends hsc)
                   (ExprWellTyped.intFvar haddb.found)) (Strata.Util.HMaps.Equiv.refl _))))
@@ -2030,7 +2035,7 @@ private theorem StmtRel.wellTyped {E : List Expression.Ident} {s : Statement} {s
                 (Lambda.LContext.wellKindedTy_int (hkt _ _ Core.knownTypes_int)) hme
                 (Strata.Util.HMaps.Equiv.refl _))))
               (.cons _ _ _ _ _ _ _
-                (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _
+                (.cmd _ _ _ _ _ (.cmd _ _ _ (.check _ _ _ _ _
                   (ExprWellTyped.not hkt hnot (ExprWellTyped.lt hkt hlt
                     (ExprWellTyped.intFvar hadd.found) (ExprWellTyped.zero _ _)))
                   (Strata.Util.HMaps.Equiv.refl _)))) hrest)
@@ -2092,7 +2097,7 @@ private theorem PassiveOver.collect {R : Expression.Expr → Prop} :
         ∃ e, R e ∧ v ∈ Lambda.annotTyVars e
   | [], _, _, hv => by simp [stmtsCollect] at hv
   | _ :: _, hcs, v, hv => by
-    obtain ⟨l, e, md, he, rfl | rfl⟩ := hcs _ List.mem_cons_self <;>
+    obtain ⟨l, e, md, he, rfl | rfl | rfl⟩ := hcs _ List.mem_cons_self <;>
     simp only [stmtsCollect, stmtCollect, stmtOwnCollect, cmdCollect, CmdExt.initTypes,
       Cmd.initTypes, Statement.cmdTyArgs, Statement.cmdExprs, Cmd.readExprs, List.flatMap_nil,
       List.flatMap_cons, List.nil_append, List.append_nil, List.mem_append] at hv <;>
@@ -2198,7 +2203,7 @@ private theorem StmtRel.collect_subset {E : List Expression.Ident} {s : Statemen
           | none => simp [measurePre, stmtsCollect] at hv
           | some e =>
             simp only [measurePre, stmtsCollect, stmtCollect, stmtOwnCollect, cmdCollect,
-              HasInit.init, HasPassiveCmds.assert, CmdExt.initTypes, Cmd.initTypes,
+              HasInit.init, HasPassiveCmds.check, CmdExt.initTypes, Cmd.initTypes,
               Statement.cmdTyArgs, Statement.cmdExprs, Cmd.readExprs, ExprOrNondet.toList,
               List.flatMap_cons, List.flatMap_nil, List.append_nil, List.nil_append,
               List.mem_append] at hv
@@ -2235,7 +2240,7 @@ private theorem PassiveOver.modifiedVars {R : Expression.Expr → Prop} :
     ∀ {cs : Statements}, PassiveOver R cs → Block.modifiedVars cs = []
   | [], _ => rfl
   | _ :: _, hcs => by
-    obtain ⟨l, e, md, -, rfl | rfl⟩ := hcs _ List.mem_cons_self <;>
+    obtain ⟨l, e, md, -, rfl | rfl | rfl⟩ := hcs _ List.mem_cons_self <;>
     simp [Block.modifiedVars, Stmt.modifiedVars, HasVarsImp.modifiedVars, CmdExt.modifiedVars,
       Cmd.modifiedVars, PassiveOver.modifiedVars fun s hs => hcs s (List.mem_cons_of_mem _ hs)]
 
@@ -2244,7 +2249,7 @@ private theorem measurePre_modifiedVars (n : String) (m : Option Expression.Expr
     (md : MetaData Expression) :
     Block.modifiedVars (measurePre mp (C := Command) n m md) = [] := by
   cases m <;> simp [measurePre, Block.modifiedVars, Stmt.modifiedVars, HasVarsImp.modifiedVars,
-    CmdExt.modifiedVars, Cmd.modifiedVars, HasInit.init, HasPassiveCmds.assert]
+    CmdExt.modifiedVars, Cmd.modifiedVars, HasInit.init, HasPassiveCmds.check]
 
 mutual
 /-- The statements with the checks of a statement's loops inserted modify only variables the
@@ -2415,9 +2420,9 @@ private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNonde
         (inv.map fun (l, e) => (l, mapExprTys (LMonoTy.subst S) e))
         (mapStmtsTys (LMonoTy.subst S) body) md := by
   have hasrt : ∀ (L : Nat → String → String) (M : Nat → String → MetaData Expression) i l e,
-      mapStmtTys (LMonoTy.subst S) (Stmt.cmd (HasPassiveCmds.assert (L i l) e (M i l))) =
-        Stmt.cmd (HasPassiveCmds.assert (L i l) (mapExprTys (LMonoTy.subst S) e) (M i l)) :=
-    fun _ _ _ _ _ => by simp only [mapStmtTys_cmd, HasPassiveCmds.assert, mapCmdTys_assert]
+      mapStmtTys (LMonoTy.subst S) (Stmt.cmd (HasPassiveCmds.check (L i l) e (M i l))) =
+        Stmt.cmd (HasPassiveCmds.check (L i l) (mapExprTys (LMonoTy.subst S) e) (M i l)) :=
+    fun _ _ _ _ _ => by simp only [mapStmtTys_cmd, HasPassiveCmds.check, mapCmdTys_check]
   have hasm : ∀ (L : Nat → String → String) (M : Nat → String → MetaData Expression) i l e,
       mapStmtTys (LMonoTy.subst S) (Stmt.cmd (HasPassiveCmds.assume (L i l) e (M i l))) =
         Stmt.cmd (HasPassiveCmds.assume (L i l) (mapExprTys (LMonoTy.subst S) e) (M i l)) :=
@@ -2445,7 +2450,7 @@ private theorem mapStmtsTys_invChecked (S : Subst) (n : String) (g : ExprOrNonde
   cases g <;> cases m <;>
     simp only [measurePre, measurePost, ExprOrNondet.map, Option.map_some, Option.map_none,
       mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_cmd, HasInit.init,
-      HasPassiveCmds.assert, HasPassiveCmds.assume, mapCmdTys_init, mapCmdTys_assert,
+      HasPassiveCmds.check, HasPassiveCmds.assume, mapCmdTys_init, mapCmdTys_check,
       mapCmdTys_assume, hint, Core.mapExprTys_subst_lt, Core.mapExprTys_subst_mkTypedFvar_int,
       Core.mapExprTys_subst_not, hzero, List.append_nil]
 

@@ -21,8 +21,8 @@ Most tests run the default order of `--vcgen symexec` up to `betaReduce`, then
 the phase, so the obligation program is the one symbolic execution writes, with its join
 definitions. A test prints, for each check, whether the phase replaced its goal by `true`
 (`proved`) or not (`kept`); a label ending in `_proved` or `_kept` says which is expected. Each
-test also checks that the output is the input with only some `assert` goals replaced by `true`
-(`shape: ok`). -/
+test also checks that the output is the input with only some `assert` and `check` goals replaced
+by `true` (`shape: ok`). -/
 
 namespace Strata.ContextualRewriteTest
 
@@ -57,15 +57,16 @@ private def upToBetaReduce (o : Core.VerifyOptions) : List Core.PipelinePhase :=
   let ps := Core.corePipelinePhases o
   ps.take ((ps.findIdx? (Core.phaseName · == "betaReduce")).getD ps.length + 1)
 
-/-- The check of the command `c`, if it is an `assert` or a `cover`: its label, whether it is
-    an `assert`, and its goal. -/
+/-- The check of the command `c`, if it is an `assert`, a `check` or a `cover`: its label,
+    whether it is an `assert` or a `check`, and its goal. -/
 private def cmdCheck : Core.Command → Option (String × Bool × Core.Expression.Expr)
   | .cmd (.assert l e _) => some (l, true, e)
+  | .cmd (.check l e _) => some (l, true, e)
   | .cmd (.cover l e _) => some (l, false, e)
   | _ => none
 
 mutual
-/-- The checks of `s`: each `assert` and `cover`, with its label and goal. -/
+/-- The checks of `s`: each `assert`, `check` and `cover`, with its label and goal. -/
 private partial def stmtChecks : Core.Statement → List (String × Bool × Core.Expression.Expr)
   | .cmd c => (cmdCheck c).toList
   | .block _ ss _ => stmtsChecks ss
@@ -89,10 +90,13 @@ private def programChecks (p : Core.Program) : List (String × Bool × Core.Expr
     | _ => []
 
 mutual
-/-- Whether `s'` is `s` with, at most, the goals of some `assert`s replaced by `true`: every
-    label, every piece of metadata, every `cover` and every other statement unchanged. -/
+/-- Whether `s'` is `s` with, at most, the goals of some `assert`s and `check`s replaced by
+    `true`: every label, every piece of metadata, every `cover` and every other statement
+    unchanged. -/
 private partial def sameShape : Core.Statement → Core.Statement → Bool
   | .cmd (.cmd (.assert l e md)), .cmd (.cmd (.assert l' e' md')) =>
+    l == l' && decide (md = md') && (decide (e = e') || e'.isTrue)
+  | .cmd (.cmd (.check l e md)), .cmd (.cmd (.check l' e' md')) =>
     l == l' && decide (md = md') && (decide (e = e') || e'.isTrue)
   | .block l ss md, .block l' ss' md' => l == l' && decide (md = md') && sameShapes ss ss'
   | .ite c ts es md, .ite c' ts' es' md' =>
@@ -189,17 +193,17 @@ program Core;
 procedure P(x : int, y : int, b : bool, c : bool)
 {
   assume [h]: int.gt(x, 0);
-  assert [fact_proved]: int.gt(x, 0);
-  assert [fact_kept]: int.gt(x, 1);
-  assert [or_proved]: int.gt(x, 0) || int.lt(y, 5);
-  assert [or_kept]: int.lt(y, 5) || int.lt(y, 6);
-  assert [imp_proved]: int.gt(y, 0) ==> int.gt(y, 0);
-  assert [imp_kept]: int.gt(y, 0) ==> int.gt(y, 1);
-  assert [ite_proved]: if int.gt(y, 0) then int.gt(y, 0) else true;
-  assert [ite_kept]: if int.gt(y, 0) then int.gt(y, 1) else true;
+  check [fact_proved]: int.gt(x, 0);
+  check [fact_kept]: int.gt(x, 1);
+  check [or_proved]: int.gt(x, 0) || int.lt(y, 5);
+  check [or_kept]: int.lt(y, 5) || int.lt(y, 6);
+  check [imp_proved]: int.gt(y, 0) ==> int.gt(y, 0);
+  check [imp_kept]: int.gt(y, 0) ==> int.gt(y, 1);
+  check [ite_proved]: if int.gt(y, 0) then int.gt(y, 0) else true;
+  check [ite_kept]: if int.gt(y, 0) then int.gt(y, 1) else true;
   assume [hbc]: b && c;
-  assert [conj_proved]: c;
-  assert [or_ctx_proved]: !b || b;
+  check [conj_proved]: c;
+  check [or_ctx_proved]: !b || b;
 };
 #end
 
@@ -253,17 +257,17 @@ datatype Three () { A(), B(), C() };
 procedure P(o : Option, p : Option, t : Three, u : Three, x : int, y : int)
 {
   assume [isSomeO]: Option..isSome(o);
-  assert [tester_true_proved]: !Option..isNone(o);
-  assert [tester_true_kept]: Option..isNone(p);
+  check [tester_true_proved]: !Option..isNone(o);
+  check [tester_true_kept]: Option..isNone(p);
   assume [notSome]: !Option..isSome(p);
-  assert [tester_two_ctors_proved]: Option..isNone(p);
+  check [tester_two_ctors_proved]: Option..isNone(p);
   assume [notA]: !Three..isA(t);
   assume [notB]: !Three..isB(t);
-  assert [tester_others_false_proved]: Three..isC(t);
+  check [tester_others_false_proved]: Three..isC(t);
   assume [notAu]: !Three..isA(u);
-  assert [tester_some_false_kept]: Three..isC(u);
-  assert [ctor_injective_proved]: Some(x) == Some(y) ==> x == y;
-  assert [ctor_eq_kept]: Some(x) == Some(y);
+  check [tester_some_false_kept]: Three..isC(u);
+  check [ctor_injective_proved]: Some(x) == Some(y) ==> x == y;
+  check [ctor_eq_kept]: Some(x) == Some(y);
 };
 #end
 
@@ -296,8 +300,8 @@ datatype IntList { Nil(), Cons(hd : int, tl : IntList) };
 function |$__mono#IntList..isCons#int|(l : IntList) : bool { false }
 procedure P(x : int)
 {
-  assert [copyName_kept]: |$__mono#IntList..isCons#int|(Cons(x, Nil()));
-  assert [tester_proved]: IntList..isCons(Cons(x, Nil()));
+  check [copyName_kept]: |$__mono#IntList..isCons#int|(Cons(x, Nil()));
+  check [tester_proved]: IntList..isCons(Cons(x, Nil()));
 };
 #end
 
@@ -335,24 +339,24 @@ datatype Option () { None(), Some(val: int) };
 procedure Same(b : bool, out r : Option)
 {
   if (b) { r := Some(1); } else { r := Some(2); }
-  assert [join_same_ctor_proved]: Option..isSome(r);
+  check [join_same_ctor_proved]: Option..isSome(r);
 };
 procedure Guarded(b : bool, c : bool, out r : Option)
 {
   assume [bc]: b && c;
   if (b) { r := Some(1); } else { r := None(); }
-  assert [join_guarded_proved]: Option..isSome(r);
+  check [join_guarded_proved]: Option..isSome(r);
 };
 procedure Unguarded(b : bool, out r : Option)
 {
   if (b) { r := Some(1); } else { r := None(); }
-  assert [join_unguarded_kept]: Option..isSome(r);
+  check [join_unguarded_kept]: Option..isSome(r);
 };
 procedure Nested(b : bool, c : bool, out r : Option, out s : Option)
 {
   if (b) { r := Some(1); } else { r := Some(2); }
   if (c) { s := r; } else { s := Some(3); }
-  assert [join_nested_proved]: Option..isSome(s);
+  check [join_nested_proved]: Option..isSome(s);
 };
 #end
 
@@ -373,19 +377,19 @@ private def mapPgm :=
 program Core;
 procedure P(m : Map int int, k : int, j : int, v : int, w : int, s : Sequence int, x : int)
 {
-  assert [map_same_key_proved]: m[k := v][k] == v;
-  assert [map_same_key_kept]: m[k := v][j] == v;
-  assert [map_other_key_proved]: m[1 := v][2] == m[2];
-  assert [map_other_key_kept]: m[k := v][j] == m[j];
-  assert [map_const_proved]: mapConst<int>(v)[k] == v;
-  assert [map_const_kept]: mapConst<int>(v)[k] == w;
-  assert [seq_length_proved]: Sequence.length(Sequence.build(Sequence.empty<int>(), x)) == 1;
-  assert [seq_length_sym_proved]:
+  check [map_same_key_proved]: m[k := v][k] == v;
+  check [map_same_key_kept]: m[k := v][j] == v;
+  check [map_other_key_proved]: m[1 := v][2] == m[2];
+  check [map_other_key_kept]: m[k := v][j] == m[j];
+  check [map_const_proved]: mapConst<int>(v)[k] == v;
+  check [map_const_kept]: mapConst<int>(v)[k] == w;
+  check [seq_length_proved]: Sequence.length(Sequence.build(Sequence.empty<int>(), x)) == 1;
+  check [seq_length_sym_proved]:
     Sequence.length(Sequence.build(s, x)) == int.add(Sequence.length(s), 1);
-  assert [seq_length_kept]: Sequence.length(Sequence.build(s, x)) == 1;
-  assert [int_le_proved]: int.le(x, x);
-  assert [int_offset_proved]: int.lt(int.add(x, 1), int.add(x, 2));
-  assert [int_kept]: int.le(x, j) ==> int.le(x, int.add(j, 1));
+  check [seq_length_kept]: Sequence.length(Sequence.build(s, x)) == 1;
+  check [int_le_proved]: int.le(x, x);
+  check [int_offset_proved]: int.lt(int.add(x, 1), int.add(x, 2));
+  check [int_kept]: int.le(x, j) ==> int.le(x, int.add(j, 1));
 };
 #end
 
@@ -420,13 +424,13 @@ procedure P(b : bool, x : int, y : int)
 {
   if (b) {
     assume [pos]: int.gt(x, 0);
-    assert [inThen_proved]: int.gt(x, 0);
+    check [inThen_proved]: int.gt(x, 0);
   } else {
-    assert [inElse_kept]: int.gt(x, 0);
+    check [inElse_kept]: int.gt(x, 0);
   }
-  assert [afterIf]: int.gt(x, 0);
+  check [afterIf]: int.gt(x, 0);
   assume [big]: int.gt(y, 5);
-  assert [arith_kept]: int.gt(y, 0);
+  check [arith_kept]: int.gt(y, 0);
   cover [cov_kept]: int.gt(y, 5);
 };
 #end
@@ -470,7 +474,7 @@ procedure P(b : bool, c : bool, x : int)
 {
   assume [bc]: b && c;
   assume [notB]: !b;
-  assert [dead_proved]: int.gt(x, 100);
+  check [dead_proved]: int.gt(x, 100);
 };
 #end
 
@@ -530,7 +534,7 @@ axiom [contra]: false;
 lemma [afterFalse_proved]: Option..isSome(f(1));
 procedure P(x : int)
 {
-  assert [inProc_proved]: int.gt(x, 0);
+  check [inProc_proved]: int.gt(x, 0);
 };
 #end
 
@@ -561,32 +565,32 @@ program Core;
 procedure Init()
 {
   var x : int := 5;
-  assert [init_kept]: x == 3;
+  check [init_kept]: x == 3;
 };
 procedure Nondet()
 {
   var x : int;
-  assert [nondet_kept]: x == 3;
+  check [nondet_kept]: x == 3;
 };
 procedure Branch(c : bool)
 {
   if (c) {
     var x : int := 5;
-    assert [branch_kept]: x == 3;
+    check [branch_kept]: x == 3;
   }
 };
 procedure Loop(c : bool)
 {
   while (c) {
     var x : int;
-    assert [loop_kept]: x == 3;
+    check [loop_kept]: x == 3;
   }
 };
 procedure Block()
 {
   b: {
     var x : int := 5;
-    assert [block_kept]: x == 3;
+    check [block_kept]: x == 3;
   }
 };
 #end
@@ -630,9 +634,9 @@ const x : int;
 axiom [x3]: x == 3;
 procedure P()
 {
-  assert [const_proved]: x == 3;
+  check [const_proved]: x == 3;
   var x : int := 5;
-  assert [shadow_kept]: x == 3;
+  check [shadow_kept]: x == 3;
 };
 #end
 
@@ -673,9 +677,9 @@ procedure P(x : int, b : bool, big : int, out r : int)
 {
   assume [small]: int.gt(x, 0);
   assume [large]: b && int.ge(int.add(big, big), 0);
-  assert [small_proved]: int.gt(x, 0);
-  assert [fromLarge]: b;
-  assert [largeGoal]: int.ge(int.add(big, big), int.add(big, big));
+  check [small_proved]: int.gt(x, 0);
+  check [fromLarge]: b;
+  check [largeGoal]: int.ge(int.add(big, big), int.add(big, big));
 };
 #end
 
@@ -738,9 +742,9 @@ procedure P(x : int, inout y : int, out z : int)
   assume [hy]: int.gt(y, 0);
   assume [hz]: int.gt(z, 0);
   call Q(x, inout y, out z);
-  assert [call_notWritten_proved]: int.gt(x, 0);
-  assert [call_inout_kept]: int.gt(y, 0);
-  assert [call_out_kept]: int.gt(z, 0);
+  check [call_notWritten_proved]: int.gt(x, 0);
+  check [call_inout_kept]: int.gt(y, 0);
+  check [call_out_kept]: int.gt(z, 0);
 };
 #end
 
@@ -764,19 +768,19 @@ program Core;
 procedure P(x : int, y : int, w : int, b : bool)
 {
   if (int.gt(x, 0)) {
-    assert [cond_then_proved]: int.gt(x, 0);
+    check [cond_then_proved]: int.gt(x, 0);
   } else {
-    assert [cond_else_proved]: !int.gt(x, 0);
+    check [cond_else_proved]: !int.gt(x, 0);
   }
-  assert [cond_after_kept]: int.gt(x, 0);
+  check [cond_after_kept]: int.gt(x, 0);
   if (b) {
     assume [y1]: int.gt(y, 0);
     assume [w1]: int.gt(w, 0);
   } else {
     assume [y2]: int.gt(y, 0);
   }
-  assert [join_both_proved]: int.gt(y, 0);
-  assert [join_one_kept]: int.gt(w, 0);
+  check [join_both_proved]: int.gt(y, 0);
+  check [join_one_kept]: int.gt(w, 0);
 };
 #end
 
@@ -808,13 +812,13 @@ procedure P(n : int, k : int, out i : int)
   while (int.lt(i, n))
     invariant int.ge(i, 0)
   {
-    assert [loop_guard_proved]: int.lt(i, n);
-    assert [loop_unwritten_proved]: int.gt(k, 0);
-    assert [loop_written_kept]: int.ge(i, 0);
+    check [loop_guard_proved]: int.lt(i, n);
+    check [loop_unwritten_proved]: int.gt(k, 0);
+    check [loop_written_kept]: int.ge(i, 0);
     i := int.add(i, 1);
   }
-  assert [loop_negGuard_proved]: !int.lt(i, n);
-  assert [loop_invariant_kept]: int.ge(i, 0);
+  check [loop_negGuard_proved]: !int.lt(i, n);
+  check [loop_invariant_kept]: int.ge(i, 0);
 };
 #end
 
@@ -840,14 +844,14 @@ datatype Option () { None(), Some(val: int) };
 procedure P(x : int, out r : Option)
 {
   var o : Option := Some(x);
-  assert [init_ctor_proved]: Option..isSome(o);
+  check [init_ctor_proved]: Option..isSome(o);
   var b : bool := int.gt(x, 0);
   assume [hb]: b;
-  assert [init_def_proved]: int.gt(x, 0);
+  check [init_def_proved]: int.gt(x, 0);
   var c : bool := int.gt(x, 1);
-  assert [init_def_kept]: c;
+  check [init_def_kept]: c;
   o := None();
-  assert [init_written_kept]: Option..isSome(o);
+  check [init_written_kept]: Option..isSome(o);
 };
 #end
 
@@ -878,15 +882,15 @@ procedure P(x : int, y : int, w : int, b : bool)
     }
     assume [y2]: int.gt(y, 0);
   }
-  assert [exit_join_proved]: int.gt(y, 0);
+  check [exit_join_proved]: int.gt(y, 0);
   m: {
     if (b) {
       exit m;
-      assert [exit_after_proved]: false;
+      check [exit_after_proved]: false;
     }
     assume [w1]: int.gt(w, 0);
   }
-  assert [exit_skips_kept]: int.gt(w, 0);
+  check [exit_skips_kept]: int.gt(w, 0);
 };
 #end
 
@@ -913,23 +917,23 @@ procedure D(x : int, y : int, w : int, out r : int)
 cfg entry {
   entry: { assume [hy]: int.gt(y, 0); branch (int.gt(x, 0)) goto a else goto b; }
   a: {
-    assert [cfg_edge_then_proved]: int.gt(x, 0);
+    check [cfg_edge_then_proved]: int.gt(x, 0);
     r := 1;
     assume [ra]: int.gt(r, 0);
     assume [wa]: int.gt(w, 0);
     goto done;
   }
   b: {
-    assert [cfg_edge_else_proved]: !int.gt(x, 0);
+    check [cfg_edge_else_proved]: !int.gt(x, 0);
     r := 2;
     assume [rb]: int.gt(r, 0);
     goto done;
   }
   done: {
-    assert [cfg_before_proved]: int.gt(y, 0);
-    assert [cfg_join_both_proved]: int.gt(r, 0);
-    assert [cfg_join_one_kept]: int.gt(w, 0);
-    assert [cfg_cond_kept]: int.gt(x, 0);
+    check [cfg_before_proved]: int.gt(y, 0);
+    check [cfg_join_both_proved]: int.gt(r, 0);
+    check [cfg_join_one_kept]: int.gt(w, 0);
+    check [cfg_cond_kept]: int.gt(x, 0);
     return;
   }
 };
@@ -937,12 +941,12 @@ procedure L(n : int, k : int, out i : int)
 cfg entry {
   entry: { assume [hk]: int.gt(k, 0); i := 0; assume [hi]: int.ge(i, 0); goto head; }
   head: {
-    assert [cfg_header_unwritten_proved]: int.gt(k, 0);
-    assert [cfg_header_written_kept]: int.ge(i, 0);
+    check [cfg_header_unwritten_proved]: int.gt(k, 0);
+    check [cfg_header_written_kept]: int.ge(i, 0);
     branch (int.lt(i, n)) goto body else goto done;
   }
-  body: { assert [cfg_guard_proved]: int.lt(i, n); i := int.add(i, 1); goto head; }
-  done: { assert [cfg_negGuard_proved]: !int.lt(i, n); return; }
+  body: { check [cfg_guard_proved]: int.lt(i, n); i := int.add(i, 1); goto head; }
+  done: { check [cfg_negGuard_proved]: !int.lt(i, n); return; }
 };
 #end
 
@@ -970,7 +974,7 @@ program Core;
 procedure G(c : bool)
 cfg entry {
   entry: { branch (c) goto a else goto done; }
-  a: { var x : int := 5; assert [cfg_local_kept]: x == 3; goto done; }
+  a: { var x : int := 5; check [cfg_local_kept]: x == 3; goto done; }
   done: { return; }
 };
 #end
@@ -991,8 +995,8 @@ const x : int;
 axiom [x3]: x == 3;
 procedure G(c : bool)
 cfg entry {
-  entry: { assert [cfg_const_proved]: x == 3; branch (c) goto a else goto done; }
-  a: { var x : int := 5; assert [cfg_shadow_kept]: x == 3; goto done; }
+  entry: { check [cfg_const_proved]: x == 3; branch (c) goto a else goto done; }
+  a: { var x : int := 5; check [cfg_shadow_kept]: x == 3; goto done; }
   done: { return; }
 };
 #end
@@ -1016,7 +1020,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto q1 else goto q2; }
   q1: { assume [y1]: y == 1; goto h; }
   q2: { assume [y2]: y == 2; goto a; }
-  h: { assert [cfg_irreducible_kept]: y == 1; branch (int.gt(x, 5)) goto a else goto done; }
+  h: { check [cfg_irreducible_kept]: y == 1; branch (int.gt(x, 5)) goto a else goto done; }
   a: { branch (int.gt(x, 7)) goto h else goto done; }
   done: { return; }
 };
@@ -1040,7 +1044,7 @@ axiom [cPos]: int.gt(c(), 0);
 procedure E(n : int, out i : int)
 cfg entry {
   entry: {
-    assert [cfg_entryHeader_unwritten_proved]: int.gt(c(), 0);
+    check [cfg_entryHeader_unwritten_proved]: int.gt(c(), 0);
     i := 0;
     branch (int.lt(i, n)) goto entry else goto done;
   }
@@ -1063,8 +1067,8 @@ program Core;
 procedure U(x : int)
 cfg entry {
   entry: { assume [hx]: int.gt(x, 0); goto done; }
-  z: { assert [cfg_unreachable_proved]: int.gt(x, 100); return; }
-  done: { assert [cfg_reached_kept]: int.gt(x, 100); return; }
+  z: { check [cfg_unreachable_proved]: int.gt(x, 100); return; }
+  done: { check [cfg_reached_kept]: int.gt(x, 100); return; }
 };
 #end
 
@@ -1085,7 +1089,7 @@ path dead and replaces the goal by `true`, which passes. -/
 private def deadModePgm :=
 #strata
 program Core;
-procedure P(b : bool, c : bool) { assume b && c; assume !b; assert [f]: false; };
+procedure P(b : bool, c : bool) { assume b && c; assume !b; check [f]: false; };
 #end
 
 /-- Verify `p` under `--vcgen symexec` and `deductiveAssumingSatisfiablePaths` at the check

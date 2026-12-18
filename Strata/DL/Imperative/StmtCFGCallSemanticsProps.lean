@@ -24,9 +24,10 @@ induction hypothesis re-states the callee run over the command relation
 "`EvalCmdExtE` and the motive holds", for either a structured or CFG body.
 `evalCmdExtE_cmd_iff` characterizes evaluation of an embedded base command as
 exactly `EvalCmdE`, with no call event behavior, so the `EvalCmdE.*_inv` inversions of
-`CmdSemanticsProps` apply to it. `EvalCmdExtE.assumeRun_inv` and `EvalCmdExtE.assertRun_inv`
-invert completed runs of an `assume` or `assert` statement. `EvalCmdExtE.call_iff_contract`: a
-call to an opaque callee runs exactly as the contract call semantics `EvalCmdExtContractE`.
+`CmdSemanticsProps` apply to it. `EvalCmdExtE.assumeRun_inv`, `EvalCmdExtE.assertRun_inv` and
+`EvalCmdExtE.checkRun_inv` invert completed runs of an `assume`, `assert` or `check` statement.
+`EvalCmdExtE.call_iff_contract`: a call to an opaque callee runs exactly as the contract call
+semantics `EvalCmdExtContractE`.
 `Calls.defaultAssertEvents_label_metadata`: the assertion
 events emitted for a list of clauses carry the labels and metadata of its non-free clauses,
 whatever the factory and store. `Calls.mem_assertThenAssumeEvents`: an event of a call's
@@ -327,6 +328,20 @@ theorem EvalCmdExtE.assertRun_inv
   obtain ⟨hσ, rfl⟩ := EvalCmdE.assert_inv (evalCmdExtE_cmd_iff.mp hcmd)
   exact ⟨rfl, by rw [hρ', hσ]⟩
 
+/-- A run of a `check` statement that terminates or exits emits the check of the condition
+captured at its entry environment, and ends in that environment. -/
+theorem EvalCmdExtE.checkRun_inv
+    {π : String → Option (Procedure P (CmdExt P) Hdr)}
+    {l : String} {e : P.Expr} {md : MetaData P} {ρ ρ' : Env P} {tr : Trace P}
+    (h : StepStmtStarE P (EvalCmdExtE π) (.stmt (.cmd (.cmd (.check l e md))) ρ) tr
+        (.terminal ρ') ∨
+      ∃ lbl, StepStmtStarE P (EvalCmdExtE π) (.stmt (.cmd (.cmd (.check l e md))) ρ) tr
+        (.exiting lbl ρ')) :
+    tr = [.check ⟨ρ.factory, ρ.store, l, e, md⟩] ∧ ρ' = ρ := by
+  obtain ⟨hcmd, hρ'⟩ := cmdRun_invE h
+  obtain ⟨hσ, rfl⟩ := EvalCmdE.check_inv (evalCmdExtE_cmd_iff.mp hcmd)
+  exact ⟨rfl, by rw [hρ', hσ]⟩
+
 /-- A call to an opaque callee (`Body.isOpaque`) has exactly the runs of the contract call
 semantics: `EvalCmdExtE.call_abstract_sem` and `EvalCmdExtContractE.call_sem` relate the same
 stores by the same events. -/
@@ -362,12 +377,12 @@ public section
 variable {P : PureExpr} [DecidableEq P.Ident]
 
 omit [DecidableEq P.Ident] in
-/-- The assertion events `defaultAssertEvents fac σ checks` emits carry, in order, the labels
+/-- The check events `defaultAssertEvents fac σ checks` emits carry, in order, the labels
     and metadata of the non-free clauses of `checks`, whatever the factory and store. -/
 theorem defaultAssertEvents_label_metadata (fac : P.Factory) (σ : SemanticStore P)
     (checks : ListMap String (Check P)) :
     (defaultAssertEvents fac σ checks).filterMap (fun
-      | .assert a => some (a.label, a.metadata)
+      | .check a => some (a.label, a.metadata)
       | _ => none) =
       checks.toList.filterMap (fun (label, check) =>
         if check.attr = .Default then some (label, check.md) else none) := by
@@ -380,14 +395,14 @@ theorem defaultAssertEvents_label_metadata (fac : P.Factory) (σ : SemanticStore
 
 omit [DecidableEq P.Ident] in
 /-- An event of `assertThenAssumeEvents fac σ assertMd assumeMd checks` comes from a clause of
-    `checks`: it is the clause's assertion, with metadata `assertMd check.md`, for a non-free
+    `checks`: it is the clause's check, with metadata `assertMd check.md`, for a non-free
     clause, or its assumption, with metadata `assumeMd check.md`. -/
 theorem mem_assertThenAssumeEvents {fac : P.Factory} {σ : SemanticStore P}
     {assertMd assumeMd : MetaData P → MetaData P} {checks : ListMap String (Check P)}
     {e : Event P} (h : e ∈ assertThenAssumeEvents fac σ assertMd assumeMd checks) :
     ∃ label check, (label, check) ∈ checks.toList ∧
       ((check.attr = .Default ∧
-          e = .assert
+          e = .check
             { factory := fac, store := σ, label := label, expr := check.expr,
               metadata := assertMd check.md }) ∨
         e = .assume

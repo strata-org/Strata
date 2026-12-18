@@ -57,7 +57,7 @@ procedure refs()
   c#contents := n;
   var m: Node := c#contents;
   m#v := 4;
-  assert m#v == 4
+  check m#v == 4
 };
 #end
 
@@ -80,7 +80,7 @@ procedure late()
   var i: Inner := new Inner;
   o#inner := i;
   i#count := 3;
-  assert o#inner#count == 3
+  check o#inner#count == 3
 };
 #end
 
@@ -114,7 +114,7 @@ procedure unwritten()
   modifies *
 {
   var b: Box := new Box;
-  assert b#v == 0
+  check b#v == 0
 };
 #end
 
@@ -134,7 +134,7 @@ procedure prepend(head0: Node)
   var n: Node := new Node;
   n#next := head;
   head := n;
-  assert n#next == head0
+  check n#next == head0
 };
 #end
 
@@ -215,7 +215,7 @@ procedure branches(c: bool)
 {
   var b: Box := new Box;
   if c then { b#v := 1 } else { b#v := 2 };
-  assert b#v == 1 || b#v == 2
+  check b#v == 1 || b#v == 2
 };
 #end
 
@@ -235,7 +235,7 @@ procedure mapField()
 {
   var h: H := new H;
   h#m := update(h#m, 1, true);
-  assert select(h#m, 1) == true
+  check select(h#m, 1) == true
 };
 #end
 
@@ -254,7 +254,7 @@ procedure safeValue(x: Node)
 {
   var n: NullableRef<Node> := Null();
   var y: Node := NullableRef..value(n);
-  assert !(y is Node)
+  check !(y is Node)
 };
 #end
 
@@ -273,8 +273,8 @@ procedure unsafeValue(x: Node)
 {
   var n: NullableRef<Node> := Null();
   var y: Node := NullableRef..value!(n);
-  assert !(y is Node);
-  assert y != x
+  check !(y is Node);
+  check y != x
 };
 #end
 

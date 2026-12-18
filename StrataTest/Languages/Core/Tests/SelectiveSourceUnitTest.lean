@@ -42,7 +42,7 @@ spec {
 
 procedure Unverified(k : int)
 {
-  assert [n_positive]: int.gt(k, 0);
+  check [n_positive]: int.gt(k, 0);
 };
 
 procedure MainProc(x : int, out output : int)

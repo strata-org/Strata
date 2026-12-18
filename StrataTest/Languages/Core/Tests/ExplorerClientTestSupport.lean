@@ -133,7 +133,7 @@ procedure P(x : int, out r : int) {
   var s : int := 0;
   havoc s;
   if (int.gt(x, 0)) { r := s; } else { r := 0; }
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 };
 #end
 
@@ -147,7 +147,7 @@ procedure P(s : bool, out x : int, out y : int, out z : int) {
   if (s) { x := 1; }
   if (x == 0) { y := 1; }
   if (y == 0) { z := 1; }
-  assert [sink]: int.ge(z, 0);
+  check [sink]: int.ge(z, 0);
 };
 #end
 
@@ -158,7 +158,7 @@ program Core;
 procedure P(x : int, out r : int, out q : int) {
   r := int.add(int.add(int.add(int.add(int.add(int.add(int.add(x, 1), 2), 3), 4), 5), 6), 7);
   q := int.add(int.add(int.add(int.add(int.add(int.add(int.add(x, 1), 2), 3), 4), 5), 6), 7);
-  assert [ok]: int.ge(r, q);
+  check [ok]: int.ge(r, q);
 };
 #end
 
@@ -175,7 +175,7 @@ cfg B {
   W: { w := 1; goto X; }
   C: { y := 1; branch (h) goto D else goto X; }
   D: { y := 2; goto X; }
-  X: { assert [sink]: int.ge(y, 0); return; }
+  X: { check [sink]: int.ge(y, 0); return; }
 };
 #end
 
@@ -190,7 +190,7 @@ cfg B {
   T: { goto J; }
   E: { branch (h) goto J else goto X; }
   J: { y := 1; goto X; }
-  X: { assert [sink]: int.ge(y, 0); return; }
+  X: { check [sink]: int.ge(y, 0); return; }
 };
 #end
 

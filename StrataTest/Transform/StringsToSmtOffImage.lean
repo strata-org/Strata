@@ -50,9 +50,9 @@ private def castPgm : StrataDDM.Program :=
 program Core;
 procedure C(x : u16String)
 {
-  assert [onPre]: u16str.latin1(x) ==> u8str.len(u16str.cast_u8(x)) == u16str.len(x);
-  assert [offPinned]: !u16str.latin1(x) ==> u8str.len(u16str.cast_u8(x)) == 0;
-  assert [inRange]: int.lt(u8str.to_code(u8str.at(u16str.cast_u8(x), 0)), 256);
+  check [onPre]: u16str.latin1(x) ==> u8str.len(u16str.cast_u8(x)) == u16str.len(x);
+  check [offPinned]: !u16str.latin1(x) ==> u8str.len(u16str.cast_u8(x)) == 0;
+  check [inRange]: int.lt(u8str.to_code(u8str.at(u16str.cast_u8(x), 0)), 256);
 };
 #end
 
@@ -74,12 +74,12 @@ function StringsToSmt.CastU8Off (x : smtString) : smtString;
 procedure C ()
 {
   assume [stringsToSmt_range_x@0_0]: str.in.re(x@0, re.*(re.range("\0", "\u{ffff}")));
-  assert [assert_onPre_calls_U16Str.CastU8_0]: true;
-  assert [onPre]: str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none()))) ==> str.len(if str.in.re(x@0, re.*(re.range("\0", "ÿ"))) then x@0 else if str.in.re(StringsToSmt.CastU8Off(x@0), re.*(re.range("\0", "ÿ"))) then StringsToSmt.CastU8Off(x@0) else "") == str.len(x@0);
-  assert [assert_offPinned_calls_U16Str.CastU8_0]: !(str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())))) ==> str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())));
-  assert [offPinned]: !(str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())))) ==> str.len(if str.in.re(x@0, re.*(re.range("\0", "ÿ"))) then x@0 else if str.in.re(StringsToSmt.CastU8Off(x@0), re.*(re.range("\0", "ÿ"))) then StringsToSmt.CastU8Off(x@0) else "") == 0;
-  assert [assert_inRange_calls_U16Str.CastU8_0]: str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())));
-  assert [inRange]: int.lt(str.to_code(str.at(if str.in.re(x@0, re.*(re.range("\0", "ÿ"))) then x@0 else if str.in.re(StringsToSmt.CastU8Off(x@0), re.*(re.range("\0", "ÿ"))) then StringsToSmt.CastU8Off(x@0) else "", 0)), 256);
+  check [assert_onPre_calls_U16Str.CastU8_0]: true;
+  check [onPre]: str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none()))) ==> str.len(if str.in.re(x@0, re.*(re.range("\0", "ÿ"))) then x@0 else if str.in.re(StringsToSmt.CastU8Off(x@0), re.*(re.range("\0", "ÿ"))) then StringsToSmt.CastU8Off(x@0) else "") == str.len(x@0);
+  check [assert_offPinned_calls_U16Str.CastU8_0]: !(str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())))) ==> str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())));
+  check [offPinned]: !(str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())))) ==> str.len(if str.in.re(x@0, re.*(re.range("\0", "ÿ"))) then x@0 else if str.in.re(StringsToSmt.CastU8Off(x@0), re.*(re.range("\0", "ÿ"))) then StringsToSmt.CastU8Off(x@0) else "") == 0;
+  check [assert_inRange_calls_U16Str.CastU8_0]: str.in.re(x@0, re.*(re.union(re.range("\0", "ÿ"), re.none())));
+  check [inRange]: int.lt(str.to_code(str.at(if str.in.re(x@0, re.*(re.range("\0", "ÿ"))) then x@0 else if str.in.re(StringsToSmt.CastU8Off(x@0), re.*(re.range("\0", "ÿ"))) then StringsToSmt.CastU8Off(x@0) else "", 0)), 256);
 };
 -/
 #guard_msgs in
@@ -95,9 +95,9 @@ private def litPgm : StrataDDM.Program :=
 program Core;
 procedure L()
 {
-  assert [litOffPinned]: u8str.len(u16str.cast_u8(u16"\u{100}")) == 0;
-  assert [litOffSmt]: str.len(cpstr.cast_smt(cp"\u{30000}")) == 0;
-  assert [litOn]: u8str.len(u16str.cast_u8(u16"ab")) == 2;
+  check [litOffPinned]: u8str.len(u16str.cast_u8(u16"\u{100}")) == 0;
+  check [litOffSmt]: str.len(cpstr.cast_smt(cp"\u{30000}")) == 0;
+  check [litOn]: u8str.len(u16str.cast_u8(u16"ab")) == 2;
 };
 #end
 
@@ -147,8 +147,8 @@ rec function f (@[cases] xs : IntList, y : u8String) : int
 procedure R(l : IntList, x : u8String)
 {
   assume [one]: IntList..isCons(l) && IntList..isNil(IntList..tl(l));
-  assert [recTrue]: f(l, x) == 0;
-  assert [recFalse]: f(l, x) == 1;
+  check [recTrue]: f(l, x) == 0;
+  check [recFalse]: f(l, x) == 1;
 };
 #end
 
@@ -209,7 +209,7 @@ rec function f (@[cases] xs : IntList, y : u8String) : int
 };
 procedure R(l : IntList, x : u8String)
 {
-  assert [recTrue]: f(l, x) == 0;
+  check [recTrue]: f(l, x) == 0;
 };
 #end
 
@@ -312,8 +312,8 @@ procedure R(l : IntList, x : string)
 {
   assume [inU8]: str.in.re(x, re.*(re.range("\u{0}", "\u{ff}")));
   assume [one]: IntList..isCons(l) && IntList..isNil(IntList..tl(l));
-  assert [recTrue]: f(l, x) == 0;
-  assert [recFalse]: f(l, x) == 1;
+  check [recTrue]: f(l, x) == 0;
+  check [recFalse]: f(l, x) == 1;
 };
 #end
 
@@ -382,8 +382,8 @@ private def lenPgm (ty : Lambda.LMonoTy) : Core.Program :=
       (.app m (.op m ⟨op, ()⟩ (some (.arrow t .int))) (.read m ⟨"y", ()⟩ (some t)))
   let opOf : String := if ty == .tcons "cpString" [] then "CpStr.Length" else "U8Str.Length"
   { decls := [Core.Decl.obligationProc ⟨"P", ()⟩
-      [.cmd (.cmd (.assert "a" (len "U8Str.Length" (.tcons "u8String" [])) .empty)),
-       .cmd (.cmd (.assert "b" (len opOf ty) .empty))]] }
+      [.cmd (.cmd (.check "a" (len "U8Str.Length" (.tcons "u8String" [])) .empty)),
+       .cmd (.cmd (.check "b" (len opOf ty) .empty))]] }
 
 /-- The labels of the `assume`s at the start of the translated body of `p`. -/
 private def entryAssumes (p : Core.Program) : IO Unit :=

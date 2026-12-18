@@ -581,7 +581,7 @@ theorem cmd_timePure_rename (xs : List String) (c : Cmd CortexExpression) :
   | set l e md =>
     cases l <;> cases e <;> simp [renameBaseCmd, renameLoc, mapExprOrNondet, IRCmd.exprs,
       Location.exprs, timePure_renameExpr]
-  | assert _ e _ | assume _ e _ | cover _ e _ =>
+  | assert _ e _ | check _ e _ | assume _ e _ | cover _ e _ =>
     simp [renameBaseCmd, IRCmd.exprs, timePure_renameExpr]
 
 /-! ## Commands as a context without constrained types runs them -/

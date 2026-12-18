@@ -64,7 +64,7 @@ def wLoop : Statement := .loop (.det (lt (fv "x") (iC 3))) none [] [setS "x" (bi
 
 /-- `while (x < 3) { assert [inv] x < 2; x := x + 1 }`: the assertion fails at `x = 2`. -/
 def wFail : Statement := .loop (.det (lt (fv "x") (iC 3)))
-  none [] [Statement.assert "inv" (lt (fv "x") (iC 2)) #[], setS "x" (bin intAddOp (fv "x") (iC 1))]
+  none [] [Statement.check "inv" (lt (fv "x") (iC 2)) #[], setS "x" (bin intAddOp (fv "x") (iC 1))]
   #[]
 
 -- L2: the run fails at the third assertion, with the same trace.

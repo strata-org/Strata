@@ -669,38 +669,98 @@ theorem procToVerifyStmt_structure
 
 /-! ## Correctness on event traces -/
 
-/-- Running the postcondition checks emits the non-free postconditions as assertion events
-    observed in the current environment, with a true assumption inserted for each free one. -/
+/-- `target` is `source` with assumptions inserted whose condition evaluates to `true`, and with
+    assertions of `source` made check-only assertions (`check`) of the same condition. -/
+private inductive PostRel : Trace Expression → Trace Expression → Prop
+  | nil : PostRel [] []
+  | keep {e : Event Expression} {t t' : Trace Expression} :
+      PostRel t t' → PostRel (e :: t) (e :: t')
+  | assumeTrue {a : EventArg Expression} {t t' : Trace Expression} :
+      Expression.eval a.factory a.store a.expr = some (HasBool.ttVal a.factory) →
+      PostRel t t' → PostRel t (.assume a :: t')
+  | assertCheck {a : EventArg Expression} {t t' : Trace Expression} :
+      PostRel t t' → PostRel (.assert a :: t) (.check a :: t')
+
+/-- Every trace is related to itself by `PostRel`. -/
+private theorem PostRel.refl : ∀ t : Trace Expression, PostRel t t
+  | [] => .nil
+  | _ :: t => .keep (PostRel.refl t)
+
+/-- `PostRel` is closed under concatenation. -/
+private theorem PostRel.append {a a' b b' : Trace Expression} (ha : PostRel a a')
+    (hb : PostRel b b') : PostRel (a ++ b) (a' ++ b') := by
+  induction ha with
+  | nil => exact hb
+  | keep _ ih => exact .keep ih
+  | assumeTrue he _ ih => exact .assumeTrue he ih
+  | assertCheck _ ih => exact .assertCheck ih
+
+/-- Assertion validity reflects across `PostRel` (with `A` before the source and `A'` before
+    the target), when `A` gives `A'` and every condition evaluating to `true` holds in every
+    world: a check is valid where the assertion it replaces is. -/
+private theorem PostRel.assertionsValidFrom {I : ConditionInterp Expression}
+    (htrue : ∀ c : EventArg Expression,
+      Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory) → ∀ w,
+        I.holds w c)
+    {t t' : Trace Expression} (h : PostRel t t') :
+    ∀ {A A' : Trace Expression},
+      (∀ w, Trace.AssumptionsHold Expression I w A → Trace.AssumptionsHold Expression I w A') →
+      Trace.AssertionsValidFrom Expression I A' t' →
+        Trace.AssertionsValidFrom Expression I A t := by
+  induction h with
+  | nil => intro _ _ _ _; trivial
+  | @keep e _ _ _ ih =>
+    intro A A' hA hv
+    cases e with
+    | assert c | check c => exact ⟨fun hk w hw => hv.1 hk w (hA w hw), ih hA hv.2⟩
+    | assume c =>
+      refine ih (fun w hw => ?_) hv
+      rw [Trace.AssumptionsHold_append_assume] at hw ⊢
+      exact ⟨hA w hw.1, hw.2⟩
+    | cover _ => exact ih hA hv
+  | @assumeTrue a _ _ he _ ih =>
+    intro A A' hA hv
+    refine ih (fun w hw => ?_) hv
+    rw [Trace.AssumptionsHold_append_assume]
+    exact ⟨hA w hw, htrue a he w⟩
+  | @assertCheck a _ _ _ ih =>
+    intro A A' hA hv
+    exact ⟨fun _ w hw => hv.1 trivial w (hA w hw), ih hA hv.2⟩
+
+/-- Running the postcondition checks emits, for each non-free postcondition, a check-only
+    assertion event observed in the current environment, and a true assumption for each free
+    one (`PostRel` from the assertions alone). -/
 private theorem postconditionChecks_runE
     (π : String → Option Procedure)
     (ρ : Env Expression) :
     ∀ (cs : ListMap CoreLabel Procedure.Check), ∃ t,
       CoreStepStarE π (.stmts ((Check.asserts cs).map Stmt.cmd : List Statement) ρ) t
         (.stmts [] ρ) ∧
-      Trace.InsertsTrueAssumes (fun _ => True) (defaultAssertEvents ρ.factory ρ.store cs) t
+      PostRel (defaultAssertEvents ρ.factory ρ.store cs) t
   | [] => ⟨[], .refl _, by
     simp only [defaultAssertEvents, Imperative.Calls.defaultAssertEvents, ListMap.toList,
       List.filterMap_nil]
     exact .nil⟩
   | (label, check) :: rest => by
     obtain ⟨t, hrun, hins⟩ := postconditionChecks_runE π ρ rest
-    -- The command a check becomes runs in one step and emits one event.
-    have hcmd : ∀ (c : Cmd Expression) e, EvalCmdE Expression ρ.factory ρ.store c ρ.store [e] →
+    -- The command a check becomes runs in one step.
+    have hcmd : ∀ (c : Cmd Expression) evs,
+        EvalCmdE Expression ρ.factory ρ.store c ρ.store evs →
         CoreStepStarE π (.stmts (Stmt.cmd (CmdExt.cmd c) ::
-          ((Check.asserts rest).map Stmt.cmd : List Statement)) ρ) (e :: t)
+          ((Check.asserts rest).map Stmt.cmd : List Statement)) ρ) (evs ++ t)
           (.stmts [] ρ) := by
-      intro c e hc
-      have hstep : CoreStepStarE π (.stmt (Stmt.cmd (CmdExt.cmd c)) ρ) [e] (.terminal ρ) := by
-        have h1 : CoreStepE π (.stmt (.cmd (.cmd c)) ρ) [e]
+      intro c evs hc
+      have hstep : CoreStepStarE π (.stmt (Stmt.cmd (CmdExt.cmd c)) ρ) evs (.terminal ρ) := by
+        have h1 : CoreStepE π (.stmt (.cmd (.cmd c)) ρ) evs
             (.terminal { ρ with store := ρ.store }) := .step_cmd (.cmd_sem hc)
         simpa using ReflTransTrace.step _ _ _ _ _ h1 (ReflTransTrace.refl _)
       simpa using ReflTransTrace.trans _ (Imperative.stmts_cons_stepE _ _ _ ρ ρ hstep) hrun
     obtain ⟨expr, attr, md⟩ := check
     cases attr with
     | Free =>
-      exact ⟨_, hcmd _ _ .eval_assume, .assume trivial
+      exact ⟨_, hcmd _ _ .eval_assume, .assumeTrue
         ((Core.coreEvaluator_WellFormedSemanticEvalVal ρ.factory).eval_tt ρ.store) hins⟩
-    | Default => exact ⟨_, hcmd _ _ .eval_assert, .keep hins⟩
+    | Default => exact ⟨_, hcmd _ _ .eval_check, .keep hins⟩
 
 /-- If every event trace of the verification statement produced by
     `procToVerifyStmt` is assertion-valid under `I`, then the procedure is
@@ -840,11 +900,13 @@ theorem procBodyVerify_procedureCorrectOnTraces
             (Imperative.block_inner_starE (adminRunE .step_seq_done))
             (Imperative.block_inner_starE hpost))))
     simp only [List.nil_append] at hfull
-    -- The free postconditions emit assumptions of `true`, which hold in every world.
-    have hv := Trace.InsertsTrueAssumes.assertionsValid_reflect
-      (fun c _ he w => h_assume c he w)
-      ((Trace.InsertsTrueAssumes.refl (tP ++ tr)).append hins) (by
-        simpa [List.append_assoc] using h_correct ρ_i _ _ trivial hfull)
+    -- The free postconditions emit assumptions of `true`, which hold in every world, and each
+    -- other postcondition is a check, valid where its assertion is.
+    have hv : Trace.AssertionsValid Expression I
+        ((tP ++ tr) ++ defaultAssertEvents _ _ proc'.spec.postconditions) :=
+      ((PostRel.refl (tP ++ tr)).append hins).assertionsValidFrom h_assume (fun _ hw => hw)
+        (A' := []) (by
+          simpa [List.append_assoc, Trace.AssertionsValid] using h_correct ρ_i _ _ trivial hfull)
     exact Trace.AssertionsValid.suffix _ tP _ hheld
       (by simpa [List.append_assoc, Specification.postconditionAsserts] using hv)
 

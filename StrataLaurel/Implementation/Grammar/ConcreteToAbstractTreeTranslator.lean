@@ -342,7 +342,17 @@ partial def translateStmtExpr (arg : Arg) : TransM StmtExprMd := do
             pure (some msg)
           | _, _ => pure none
         | _ => pure none
-      return mkStmtExprMd (.Assert cond summary) src
+      return mkStmtExprMd (.Assert cond summary false) src
+    | q`Laurel.check, #[arg0, errMsgArg] =>
+      let cond ← translateStmtExpr arg0
+      let summary ← match errMsgArg with
+        | .option _ (some (.op errOp)) => match errOp.name, errOp.args with
+          | q`Laurel.errorSummary, #[strArg] => do
+            let msg ← translateString strArg
+            pure (some msg)
+          | _, _ => pure none
+        | _ => pure none
+      return mkStmtExprMd (.Assert cond summary true) src
     | q`Laurel.assume, #[arg0] =>
       let cond ← translateStmtExpr arg0
       return mkStmtExprMd (.Assume cond) src

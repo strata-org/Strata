@@ -93,7 +93,7 @@ coroutine peterson(s: Shared, me: int)
   // Non-vacuous mutex: I just set my cs to true, so this requires
   // the other thread's cs to be false. Same proof obligation as the
   // split `me == 0 ==> !s#cs1` and `me == 1 ==> !s#cs0`.
-  assert !(s#cs0 & s#cs1);
+  check !(s#cs0 & s#cs1);
   yield;
   if me == 0 then { s#cs0 := false } else { s#cs1 := false };
   yield;

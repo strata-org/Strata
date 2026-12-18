@@ -769,6 +769,8 @@ theorem BaseRel.emitted {Γ : UnorderedProgram} {c c' : Cmd CortexExpression}
     | exact .nil
     | (obtain ⟨rfl, rfl, he⟩ := h
        exact .cons ⟨rfl, rfl, rfl, he.eval f σ⟩ .nil)
+    | (obtain ⟨rfl, rfl, he⟩ := h
+       exact .cons ⟨rfl, rfl, rfl, he.eval f σ⟩ (.cons ⟨rfl, rfl, rfl, he.eval f σ⟩ .nil))
 
 /-- Related checks are related in a check that reads `$thrown`-like guards. -/
 theorem BaseRel.guardCheck {Γ : UnorderedProgram} {c c' : Cmd CortexExpression}
@@ -843,6 +845,7 @@ theorem BaseRel.evalStateE {Γ : UnorderedProgram} {S : Type _} {store : S → S
   all_goals obtain ⟨rfl, rfl, he⟩ := h
   all_goals cases hE
   · exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩
+  · exact ⟨_, .eval_check, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩
   · exact ⟨_, .eval_assume, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩
   · exact ⟨_, .eval_cover, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩
 

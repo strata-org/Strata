@@ -182,7 +182,7 @@ meta def stamped (pre post : Expr) (cs : List IRCmd := []) : UnorderedProgram :=
 /-- info: "ok" -/
 #guard_msgs in
 #eval result (stamped (atT (fieldF "o") .entry) (atT (.eq Core.coreLoc (fieldF "o") (mkFvar "x"))
-  .entry) [.cmd (.assert "a" (.eq Core.coreLoc (fieldF "o") (atT (fieldF "o") .entry)) .empty)])
+  .entry) [.cmd (.check "a" (.eq Core.coreLoc (fieldF "o") (atT (fieldF "o") .entry)) .empty)])
 
 -- A command other than a check with a time binder is refused.
 /-- info: "a computation or the condition of a jump has a time binder" -/
@@ -233,7 +233,7 @@ info: "the variable 'old x' has the prefix `old ` and is read or written outside
 -- A body that reads the same variable in an assertion is accepted.
 /-- info: "ok" -/
 #guard_msgs in
-#eval result { composites := [], procedures := [runs (.cmd (.assert "a" (mkFvar "old x") .empty))] }
+#eval result { composites := [], procedures := [runs (.cmd (.check "a" (mkFvar "old x") .empty))] }
 
 -- A snapshot is accepted.
 /-- info: "ok" -/

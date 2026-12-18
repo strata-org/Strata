@@ -84,12 +84,12 @@ theorem runInterpReplay_complete {F : Expression.Factory}
 
 /-! ## `EvalEmitOk`: when `EvalM`'s `emit` succeeds on one event -/
 
-/-- `EvalM`'s `emit` succeeds on `ev` at `opts`: a `cover` always; an `assert` whose captured
-    condition evaluates to `true` (`.halt`) or to a Boolean literal (`.collect`), up to metadata
-    (`InterpLang.boolLit?`); an `assume` always (`.ignore`) or when its condition evaluates to
-    `true` up to metadata (`.enforce`). -/
+/-- `EvalM`'s `emit` succeeds on `ev` at `opts`: a `cover` always; an `assert` or `check` whose
+    captured condition evaluates to `true` (`.halt`) or to a Boolean literal (`.collect`), up to
+    metadata (`InterpLang.boolLit?`); an `assume` always (`.ignore`) or when its condition
+    evaluates to `true` up to metadata (`.enforce`). -/
 @[expose] def EvalEmitOk (opts : EvalOpts) : IEvent Expression → Prop
-  | .assert arg =>
+  | .assert arg | .check arg =>
     match opts.assertPolicy with
     | .halt =>
       (evalBounded opts.fuel arg.factory arg.store arg.expr).bind
@@ -329,8 +329,8 @@ theorem runInterpEval_complete_on {F : Expression.Factory} (opts : (obsEval).Cfg
     `EvalOpts.legacy n`, if every reference step from a configuration a reference run from `start`
     reaches is an engine-realizable step under the empty choice record (`EngineAgreesFrom`), every
     reference run from `start`, ending at a configuration the driver stops at and such that every
-    assert of every list of well-formed runtime events (`Calls.EvGood`) standing for its events
-    evaluates to `true` under `evalBounded n`, is reproduced by an `EvalM` run of
+    assert and check of every list of well-formed runtime events (`Calls.EvGood`) standing for its
+    events evaluates to `true` under `evalBounded n`, is reproduced by an `EvalM` run of
     `runInterp baseStepCmd` from every interpreter configuration `istart` denoting `start` to one
     denoting `final` at every sufficiently large fuel, with runtime events denoting exactly the
     run's events prepended to the trace. -/
@@ -344,7 +344,7 @@ theorem runInterpEval_complete_legacy {F : Expression.Factory} (n : Nat)
               start evs final)
     (hdone : Imperative.Config.Done final)
     (hasserts : ∀ revs : List (IEvent Expression), (∀ ev ∈ revs, Calls.EvGood F ev) →
-      revs.map (REvent.abs F) = evs → ∀ arg, REvent.assert arg ∈ revs →
+      revs.map (REvent.abs F) = evs → ∀ arg, (REvent.assert arg ∈ revs ∨ REvent.check arg ∈ revs) →
       evalBounded n arg.factory arg.store arg.expr = some (HasBool.tt (P := Expression))) :
     ∃ (f0 : Nat) (final' : IConfig Expression (Cmd Expression)) (st' : (obsEval).St),
       final'.Denotes F final ∧
@@ -357,7 +357,9 @@ theorem runInterpEval_complete_legacy {F : Expression.Factory} (n : Nat)
     fun revs hg hm ev hev => ?_
   cases ev with
   | assert arg =>
-    simp [EvalEmitOk, hasserts revs hg hm arg hev, HasBool.tt, Core.true]
+    simp [EvalEmitOk, hasserts revs hg hm arg (.inl hev), HasBool.tt, Core.true]
+  | check arg =>
+    simp [EvalEmitOk, hasserts revs hg hm arg (.inr hev), HasBool.tt, Core.true]
   | assume => exact trivial
   | cover => exact trivial
 

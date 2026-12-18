@@ -182,7 +182,7 @@ def blk (cmds : List (Cmd BPure)) : List String → PBlock BPure
 
 /-- `assume` / `assert` with an empty label and empty metadata. -/
 def bassume (e : BExpr) : Cmd BPure := .assume "" e .empty
-def bassert (e : BExpr) : Cmd BPure := .assert "" e .empty
+def bassert (e : BExpr) : Cmd BPure := .check "" e .empty
 
 /-! ## Test programs
 
@@ -273,7 +273,7 @@ def crit (goal : BExpr) : PCFG BPure :=
   { entry := "B",
     blocks := [ ("B", blk [setc "y" (.var "x")] ["C", "J"]),
                 ("C", blk [setc "x" .tt] ["J"]),
-                ("J", blk [.assert "l" goal .empty] []) ] }
+                ("J", blk [.check "l" goal .empty] []) ] }
 
 /-- Each assertion's label and whether its obligation is valid, with the VC's
     definitions inlined. -/
@@ -369,9 +369,9 @@ def diamonds (n : Nat) : PCFG BPure :=
 #guard_msgs in
 #eval
   let p : PCFG BPure := { entry := "c0", blocks := [
-    ("c0", blk [.assert "a0" (.var "x") .empty] ["c1"]),
-    ("c1", blk [.assert "a1" (.var "x") .empty, .assume "" (.var "x") .empty,
-                .assert "a2" (.var "x") .empty] []) ] }
+    ("c0", blk [.check "a0" (.var "x") .empty] ["c1"]),
+    ("c1", blk [.check "a1" (.var "x") .empty, .assume "" (.var "x") .empty,
+                .check "a2" (.var "x") .empty] []) ] }
   (checkAsserts .wp p, checkAsserts .sp p)
 
 /-! ## Inlined writes at a join
@@ -425,7 +425,7 @@ have the cycle `$edge$a$b → b → d → $edge$a$b` that the input does not hav
 def danglingTarget : PCFG BPure :=
   { entry := "a",
     blocks := [ ("a", blk [] ["b", "f"]), ("f", blk [setc "x" .tt] ["b"]),
-                ("b", blk [.assert "l" (.var "x") .empty] ["d"]),
+                ("b", blk [.check "l" (.var "x") .empty] ["d"]),
                 ("d", blk [] ["$edge$a$b"]) ] }
 
 #guard reachableCycleLabels danglingTarget == []

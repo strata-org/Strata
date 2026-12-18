@@ -33,7 +33,7 @@ program Laurel;
 procedure primitiveMismatch() opaque {
   var x: int := true;
 //              ^^^^ error: expected 'int', got 'bool'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -49,7 +49,7 @@ procedure crossCompositeMismatch()
 {
   var x: Dog := new Cat;
 //              ^^^^^^^ error: expected 'Dog', got 'Cat'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -72,7 +72,7 @@ procedure appliedArmAssignment()
   var a: Box<int> := new Box<int>;
   var b: Box<bool> := a;
 //                    ^ error: expected 'Box<bool>', got 'Box<int>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -80,7 +80,7 @@ procedure appliedArmAssignment()
 #strata
 program Laurel;
 composite Box<T> { var val: T }
-procedure needsBool(b: Box<bool>) opaque { assert 1 == 1 };
+procedure needsBool(b: Box<bool>) opaque { check 1 == 1 };
 
 procedure appliedArmArgument()
   opaque
@@ -89,7 +89,7 @@ procedure appliedArmArgument()
   var a: Box<int> := new Box<int>;
   needsBool(a);
 //          ^ error: expected 'Box<bool>', got 'Box<int>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -111,7 +111,7 @@ procedure bareNameWrongBase()
 {
   var b: Box<int> := new Dog;
 //                   ^^^^^^^ error: expected 'Box<int>', got 'Dog'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 

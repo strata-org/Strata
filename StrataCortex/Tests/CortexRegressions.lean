@@ -30,12 +30,12 @@ procedure main() entry
 {
     var x: int := 1;
     var r: int := x + x++;
-    assert r == 2;
-    { var t: int := 1; assert t == 1 };
-    { var t: bool := true; assert t };
+    check r == 2;
+    { var t: int := 1; check t == 1 };
+    { var t: bool := true; check t };
     var hit: int := 0;
     try { var q: pos := alwaysThrows() } catch err { hit := 1 };
-    assert hit == 1
+    check hit == 1
 };
 #end
 
@@ -50,14 +50,14 @@ procedure evaluationOrder() entry
 {
     var x: int := 1;
     var r: int := x + x++;
-    assert r == 2
+    check r == 2
 };
 
 procedure siblingScopes() entry
   opaque
 {
-    { var t: int := 1; assert t == 1 };
-    { var t: bool := true; assert t }
+    { var t: int := 1; check t == 1 };
+    { var t: bool := true; check t }
 };
 
 procedure userTypeNamedTypeTag() entry
@@ -66,7 +66,7 @@ procedure userTypeNamedTypeTag() entry
 {
     var f: TypeTag := new TypeTag;
     f#x := 1;
-    assert f#x == 1
+    check f#x == 1
 };
 #end
 
@@ -92,7 +92,7 @@ procedure main() entry
   opaque
 {
     var q: pos;
-    assert q > 0
+    check q > 0
 };
 #end
 
@@ -118,7 +118,7 @@ procedure modInConstraint() entry
   opaque
 {
     var e: even := 4;
-    assert e % 2 == 0
+    check e % 2 == 0
 };
 
 procedure divInQuantifier()
@@ -196,7 +196,7 @@ procedure mk(e0: Err) throws (e: Err) opaque
   throwsOn true { ensures e == e0 }
 { throw e0 };
 procedure caller(x: Err) opaque
-{ try { mk(x) } catch err { assert err == x } };
+{ try { mk(x) } catch err { check err == x } };
 #end
 
 #eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := false } <|
@@ -238,7 +238,7 @@ procedure caller() entry
     allocatesOnly();
     wildcardFrame(a);
     a#v := 1;
-    assert a#v == 1
+    check a#v == 1
 };
 #end
 
@@ -251,8 +251,8 @@ procedure main() entry
     var q: int := 0;
     var z: int := 10 % q;
 //                ^^^^^^ error: modulus is non-zero does not hold
-    assert 1 == 2
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check 1 == 2
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -265,8 +265,8 @@ procedure main() entry
     var q: int := 0;
     var z: int := 10 % q;
 //                ^^^^^^ error: modulus is non-zero does not hold
-    assert 1 == 2
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check 1 == 2
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -279,8 +279,8 @@ procedure main() entry
     var q: int := 0;
     var z: int := 10 / q;
 //                ^^^^^^ error: divisor is non-zero does not hold
-    assert 1 == 2
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check 1 == 2
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -293,8 +293,8 @@ procedure main() entry
     var q: int := 0;
     var z: int := 10 / q;
 //                ^^^^^^ error: divisor is non-zero does not hold
-    assert 1 == 2
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check 1 == 2
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -306,7 +306,7 @@ program Laurel;
 procedure main() entry
   opaque
 {
-    assert forall(i: int) => i < 0
+    check forall(i: int) => i < 0
 };
 #end
 
@@ -320,14 +320,14 @@ procedure uninitialisedDatatype() entry
   opaque
 {
     var c: Color;
-    assert Color..isRed(c) || Color..isGreen(c)
+    check Color..isRed(c) || Color..isGreen(c)
 };
 
 procedure initialisedDatatype() entry
   opaque
 {
     var c: Color := Red();
-    assert Color..isRed(c)
+    check Color..isRed(c)
 };
 
 procedure uninitialisedComposite() entry
@@ -337,7 +337,7 @@ procedure uninitialisedComposite() entry
     var n: Node;
     n := new Node;
     n#v := 1;
-    assert n#v == 1
+    check n#v == 1
 };
 #end
 
@@ -351,21 +351,21 @@ procedure uninitialisedGenericOfInt() entry
   opaque
 {
     var m: Maybe<int>;
-    assert Maybe..isNothing(m)
+    check Maybe..isNothing(m)
 };
 
 procedure uninitialisedGenericOfComposite() entry
   opaque
 {
     var m: Maybe<Node>;
-    assert Maybe..isNothing(m)
+    check Maybe..isNothing(m)
 };
 
 procedure uninitialisedNullableRef() entry
   opaque
 {
     var n: NullableRef<Node>;
-    assert NullableRef..isNull(n)
+    check NullableRef..isNull(n)
 };
 
 procedure reassignedNullableRef() entry
@@ -373,7 +373,7 @@ procedure reassignedNullableRef() entry
 {
     var n: NullableRef<Node>;
     n := Null();
-    assert NullableRef..isNull(n)
+    check NullableRef..isNull(n)
 };
 #end
 
@@ -390,7 +390,7 @@ procedure main() entry
   opaque
 {
     var a: int := lib(3);
-    assert a == 0
+    check a == 0
 };
 #end
 
@@ -408,7 +408,7 @@ procedure main() entry
   opaque
 {
     var a: int := lib(3);
-    assert a == 3
+    check a == 3
 };
 #end
 
@@ -431,7 +431,7 @@ procedure tryCatchInt() entry
     throw 7
 //        ^ not-yet-implemented: Cortex does not support a non-composite thrown value
   } catch e {
-    assert e == 7
+    check e == 7
   }
 };
 #end
@@ -457,7 +457,7 @@ procedure caught() entry
 {
     var hit: int := 0;
     try { f() } catch e { hit := 1 };
-    assert hit == 1
+    check hit == 1
 };
 
 procedure caughtWrong() entry
@@ -466,8 +466,8 @@ procedure caughtWrong() entry
 {
     var hit: int := 0;
     try { f() } catch e { hit := 1 };
-    assert hit == 0
-//  ^^^^^^^^^^^^^^^ error: assertion does not hold
+    check hit == 0
+//  ^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -490,7 +490,7 @@ procedure threaded() entry
     var a: Node := new Node;
     a#value := 0;
     set(a);
-    assert a#value == 1
+    check a#value == 1
 };
 
 procedure threadedWrong() entry
@@ -500,8 +500,8 @@ procedure threadedWrong() entry
     var a: Node := new Node;
     a#value := 0;
     set(a);
-    assert a#value == 0
-//  ^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+    check a#value == 0
+//  ^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -525,11 +525,11 @@ procedure main() entry
 {
     var y: int := 1;
     while (y < 3) {
-      try { y := inc(y) } catch err { assert false }
+      try { y := inc(y) } catch err { check false }
     };
-    assert y == 3;
-    assert y == 4
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 3;
+    check y == 4
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -553,9 +553,9 @@ procedure main() entry
 {
     var y: int := 1;
     try { y := incT(y) } catch err { };
-    assert y == 1;
-    assert y == 2
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 1;
+    check y == 2
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -580,9 +580,9 @@ procedure main() entry
     var z: int := 1;
     var y: int := 0;
     try { y := incT(z) } catch err { };
-    assert y == 0;
-    assert y == 1
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 0;
+    check y == 1
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -601,9 +601,9 @@ procedure main() entry
 {
     var y: int := 1;
     y := inc(y);
-    assert y == 2;
-    assert y == 3
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 2;
+    check y == 3
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -623,9 +623,9 @@ procedure main() entry
     var z: int := 1;
     var y: int := 0;
     y := inc(z);
-    assert y == 2;
-    assert y == 3
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 2;
+    check y == 3
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -644,9 +644,9 @@ procedure main() entry
 {
     var y: int := 1;
     y := inc(y + 1);
-    assert y == 3;
-    assert y == 4
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 3;
+    check y == 4
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -671,9 +671,9 @@ procedure main() entry
       z := y;
       i := i + 1
     };
-    assert y == 3;
-    assert y == 4
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 3;
+    check y == 4
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -696,9 +696,9 @@ procedure main() entry
       y := inc(y + 1);
       i := i + 1
     };
-    assert y == 5;
-    assert y == 6
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check y == 5;
+    check y == 6
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -728,7 +728,7 @@ procedure main() entry
 {
     var y: int := 0;
     try { p(); y := 1 } catch err { y := 2 };
-    assert y == 2
+    check y == 2
 };
 #end
 
@@ -755,9 +755,9 @@ procedure constrainedTypes() entry
 {
     var a: A := new A;
     var b: B := new B;
-    assert b is AnyB;
-    assert !(b is NoB);
-    assert !(a is AnyB)
+    check b is AnyB;
+    check !(b is NoB);
+    check !(a is AnyB)
 };
 
 procedure dispatchOnNoObject() entry
@@ -767,7 +767,7 @@ procedure dispatchOnNoObject() entry
     var h: Holder := new Holder;
     var x: int := h#a#m();
 //                ^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
-    assert x == 1
+    check x == 1
 };
 
 procedure isOnNoObject() entry
@@ -775,8 +775,8 @@ procedure isOnNoObject() entry
   modifies *
 {
     var h: Holder := new Holder;
-    assert h#a is AnyB
-//         ^^^^^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
+    check h#a is AnyB
+//        ^^^^^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
 };
 #end
 
@@ -798,7 +798,7 @@ procedure directOnNoObject() entry
     var h: Holder := new Holder;
     var x: int := h#c#one();
 //                ^^^^^^^^^ error: the run stops here: dangling-reference: a reference to no object
-    assert x == 1
+    check x == 1
 };
 #end
 
@@ -821,8 +821,8 @@ procedure noObjects() entry
 {
     var h: Holder := new Holder;
     var a: A := new A;
-    assert h#a == h#b;
-    assert h#a != a
+    check h#a == h#b;
+    check h#a != a
 };
 #end
 
@@ -869,10 +869,10 @@ procedure main() entry
   modifies *
 {
     var y: int := 0;
-    try { y := P(y) } catch err { assert y == 0 };
+    try { y := P(y) } catch err { check y == 0 };
     var w: int := 7;
     var z: int := 5;
-    try { z := P(w) } catch err { assert z == 5 && w == 7 }
+    try { z := P(w) } catch err { check z == 5 && w == 7 }
 };
 #end
 
@@ -896,7 +896,7 @@ procedure main() entry
 {
     var five: int := 5;
     g := P(five);
-    assert g == 11
+    check g == 11
 };
 #end
 
@@ -929,9 +929,9 @@ procedure main() entry
     var w: int := 0;
     var z: pos := 1;
     z := P(w);
-    assert z == 5;
+    check z == 5;
     try { z := Q(w) } catch err { };
     try { z := Q(z) } catch err { };
-    assert z == 5
+    check z == 5
 };
 #end

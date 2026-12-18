@@ -42,7 +42,7 @@ private def gProc : Procedure := {
   header := { name := id "G", typeArgs := [], inputs := [(id "y", (.int : LMonoTy))],
               outputs := [] }
   spec := { preconditions := [("gpre", { expr := gt yVar (int 0) })], postconditions := [] }
-  body := .structured [.cmd (.cmd (.assert "inner" (gt yVar (int 0)) md))] false }
+  body := .structured [.cmd (.cmd (.check "inner" (gt yVar (int 0)) md))] false }
 
 /-- `H(out r : int) ensures [hpost]: r > 0 { r := -1; }`. -/
 private def hProc : Procedure := {
@@ -77,7 +77,7 @@ private def frProc : Procedure := {
               outputs := [] }
   spec := { preconditions := [("frpre", { expr := gt yVar (int 0), attr := .Free })],
             postconditions := [] }
-  body := .structured [.cmd (.cmd (.assert "frinner" (gt yVar (int 0)) md))] false }
+  body := .structured [.cmd (.cmd (.check "frinner" (gt yVar (int 0)) md))] false }
 
 /-- `FE(out r : int) free ensures [fepost]: r > 0 { r := -1; }`. -/
 private def feProc : Procedure := {
@@ -132,12 +132,12 @@ private def callG (v : Int) : Statement := .cmd (CmdExt.call "G" none [.inArg (i
 /-- `call H(out r); assert [after]: r > 0`. -/
 private def callHThenAssert : List Statement :=
   [.cmd (CmdExt.call "H" none [.outArg (id "r")] md),
-   .cmd (.cmd (.assert "after" (gt rVar (int 0)) md))]
+   .cmd (.cmd (.check "after" (gt rVar (int 0)) md))]
 
 /-- `call Q(-1); assert [afterQ]: -1 > 0`. -/
 private def callQThenAssert : List Statement :=
   [.cmd (CmdExt.call "Q" none [.inArg (int (-1))] md),
-   .cmd (.cmd (.assert "afterQ" (gt (int (-1)) (int 0)) md))]
+   .cmd (.cmd (.check "afterQ" (gt (int (-1)) (int 0)) md))]
 
 /-- Caller environment: `r` is defined before the call. -/
 private def callerEnv : IEnv Expression :=
@@ -161,6 +161,7 @@ private def refutes (ss : List Statement) (label : String) : Bool :=
 private def eventsOf (ss : List Statement) (label : String) : List (String × String) :=
   (enforcedRun ss label).2.traceRev.reverse.map fun
     | .assert a => ("assert", a.label)
+    | .check a => ("check", a.label)
     | .assume a => ("assume", a.label)
     | .cover a => ("cover", a.label)
 
@@ -172,12 +173,12 @@ private def eventsOf (ss : List Statement) (label : String) : List (String × St
 -- The body's assertion relies on the precondition, assumed after it is checked.
 #guard !refutes [callG (-1)] "inner"
 
--- The precondition is asserted, then assumed; the replay stops at the false assumption.
-#guard eventsOf [callG (-1)] "inner" == [("assert", "gpre"), ("assume", "gpre")]
+-- The precondition is checked, then assumed; the replay stops at the false assumption.
+#guard eventsOf [callG (-1)] "inner" == [("check", "gpre"), ("assume", "gpre")]
 
 -- When the precondition holds, the body runs after its assumption.
 #guard eventsOf [callG 1] "inner" ==
-  [("assert", "gpre"), ("assume", "gpre"), ("assert", "inner")]
+  [("check", "gpre"), ("assume", "gpre"), ("check", "inner")]
 
 /-! ## Postconditions -/
 
@@ -187,21 +188,21 @@ private def eventsOf (ss : List Statement) (label : String) : List (String × St
 -- The caller's assertion relies on the postcondition, assumed after it is checked.
 #guard !refutes callHThenAssert "after"
 
--- The postcondition is asserted, then assumed; the replay stops at the false assumption.
-#guard eventsOf callHThenAssert "after" == [("assert", "hpost"), ("assume", "hpost")]
+-- The postcondition is checked, then assumed; the replay stops at the false assumption.
+#guard eventsOf callHThenAssert "after" == [("check", "hpost"), ("assume", "hpost")]
 
 /-! ## Clause by clause
 
-Each precondition is asserted, then assumed, before the next one: a later precondition is
+Each precondition is checked, then assumed, before the next one: a later precondition is
 checked under the earlier ones. -/
 
 -- `T(0)` breaks `ta`: the run stops at its assumption, so `tb` is not refuted.
-#guard eventsOf [callIn "T" 0] "tb" == [("assert", "ta"), ("assume", "ta")]
+#guard eventsOf [callIn "T" 0] "tb" == [("check", "ta"), ("assume", "ta")]
 #guard !refutes [callIn "T" 0] "tb"
 
 -- `T(1)` keeps `ta` and breaks `tb`, which is refuted after `ta`'s assumption.
 #guard refutes [callIn "T" 1] "tb"
-#guard eventsOf [callIn "T" 1] "tb" == [("assert", "ta"), ("assume", "ta"), ("assert", "tb")]
+#guard eventsOf [callIn "T" 1] "tb" == [("check", "ta"), ("assume", "ta"), ("check", "tb")]
 
 /-! ## Free clauses and an abstract callee -/
 
@@ -211,11 +212,11 @@ checked under the earlier ones. -/
 
 -- A free postcondition of a callee whose body runs is only assumed: the caller relies on it.
 #guard eventsOf [.cmd (CmdExt.call "FE" none [.outArg (id "r")] md),
-    .cmd (.cmd (.assert "afterFE" (gt rVar (int 0)) md))] "afterFE" == [("assume", "fepost")]
+    .cmd (.cmd (.check "afterFE" (gt rVar (int 0)) md))] "afterFE" == [("assume", "fepost")]
 
--- An abstract callee's precondition is asserted, then assumed, then its postcondition assumed.
+-- An abstract callee's precondition is checked, then assumed, then its postcondition assumed.
 #guard eventsOf [callIn "A" 1] "apre" ==
-  [("assert", "apre"), ("assume", "apre"), ("assume", "apost")]
+  [("check", "apre"), ("assume", "apre"), ("assume", "apost")]
 
 /-! ## Metadata
 
@@ -228,15 +229,16 @@ private def eventsMdOf (ss : List Statement) :
     List (String × String × Option Strata.Provenance) :=
   (enforcedRun ss "none").2.traceRev.reverse.map fun
     | .assert a => ("assert", a.label, getProvenance a.metadata)
+    | .check a => ("check", a.label, getProvenance a.metadata)
     | .assume a => ("assume", a.label, getProvenance a.metadata)
     | .cover a => ("cover", a.label, getProvenance a.metadata)
 
 #guard eventsMdOf [callIn "M" 1 callMd] ==
-  [("assert", "mpre", some callProv), ("assume", "mpre", some clauseProv),
-   ("assert", "mpost", some clauseProv), ("assume", "mpost", some callProv)]
+  [("check", "mpre", some callProv), ("assume", "mpre", some clauseProv),
+   ("check", "mpost", some clauseProv), ("assume", "mpost", some callProv)]
 
 #guard eventsMdOf [callIn "MA" 1 callMd] ==
-  [("assert", "mpre", some callProv), ("assume", "mpre", some clauseProv),
+  [("check", "mpre", some callProv), ("assume", "mpre", some clauseProv),
    ("assume", "mpost", some callProv)]
 
 /-! ## Concrete evaluation that collects failures
@@ -254,11 +256,11 @@ private def collected (ss : List Statement) : List String × Bool :=
 
 -- `G(-1)` breaks `gpre`, which is collected; the run stops at its assumption, so `G`'s `inner`
 -- and the caller's false `later` are not collected.
-#guard collected [callG (-1), .cmd (.cmd (.assert "later" (gt (int 0) (int 1)) md))] ==
+#guard collected [callG (-1), .cmd (.cmd (.check "later" (gt (int 0) (int 1)) md))] ==
   (["gpre"], false)
 
 -- When the call keeps its precondition, the run goes on and collects `later`.
-#guard collected [callG 1, .cmd (.cmd (.assert "later" (gt (int 0) (int 1)) md))] ==
+#guard collected [callG 1, .cmd (.cmd (.check "later" (gt (int 0) (int 1)) md))] ==
   (["later"], true)
 
 /-! ## A free precondition of an abstract callee -/

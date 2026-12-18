@@ -100,6 +100,7 @@ private def env : IEnv Mini := .ofStore emptyStore ()
 /-- The target event: the failing assertion `failure : false`.  Replay is genuine
     exactly when this assert is reached (its event appears in the trace). -/
 private def haltOn : IEvent Mini → Bool
+  | .check arg
   | .assert arg => arg.label == "failure" && arg.expr == Expr.bool false
   | _ => false
 
@@ -121,10 +122,10 @@ private def reason? : CEValidationVerdict StopReason → Option StopReason
   | _ => none
 
 private def failStmt : Stmt Mini (Cmd Mini) :=
-  .cmd (.assert "failure" (.bool false) #[])
+  .cmd (.check "failure" (.bool false) #[])
 
 private def passStmt : Stmt Mini (Cmd Mini) :=
-  .cmd (.assert "pass" (.bool true) #[])
+  .cmd (.check "pass" (.bool true) #[])
 
 -- Deterministic assertions and exact step bounds.
 #guard isGenuine (run (.stmt failStmt env) [] 1)

@@ -38,6 +38,7 @@ module
 -- Rebuild trigger token: heap field declarations ($heapfield, prec 0)
 -- Rebuild trigger token: heap field locations ($heapfield ... as Owner.field, prec 0)
 -- Rebuild trigger token: inferred throws clauses
+-- Rebuild trigger token: the `check` statement (check-only assertion), wrapped
 -- Rebuild trigger token: goto and block invariants
 -- Rebuild trigger token: native arrays (Array<T>, new Array<T>(n), a[i]) 7
 -- Rebuild trigger token: implicit procedures

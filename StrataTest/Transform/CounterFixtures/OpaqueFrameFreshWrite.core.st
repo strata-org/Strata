@@ -9,9 +9,9 @@ spec {
 }
 opaque {};
 
-procedure check(inout h : Heap) {
+procedure |check|(inout h : Heap) {
   var r : Ref;
   call get(out r, inout h);
   // Unknown-UNSAFE (per-field). The quantified frame permits changing a fresh row from 0 to 1.
-  assert [fortyTwo]: Heap.read(h, r, v) == 42;
+  check [fortyTwo]: Heap.read(h, r, v) == 42;
 };

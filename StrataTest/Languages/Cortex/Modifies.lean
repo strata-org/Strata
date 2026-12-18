@@ -102,7 +102,7 @@ meta def setHeap : Body :=
 /-- `assert g == 0`, then the end of the procedure. -/
 meta def readG : Body :=
   let blk : LBlock :=
-    { cmds := [.cmd (.assert "r" (.eq Core.coreLoc (.read Core.coreLoc (.var ⟨"g", ()⟩) none)
+    { cmds := [.cmd (.check "r" (.eq Core.coreLoc (.read Core.coreLoc (.var ⟨"g", ()⟩) none)
         (.intConst Core.coreLoc 0)) .empty)],
       transfer := .finish .empty }
   { cfg := { entry := "b", blocks := [("b", blk)] }, handlers := [] }

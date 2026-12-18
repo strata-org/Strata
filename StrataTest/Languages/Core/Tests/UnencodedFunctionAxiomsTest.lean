@@ -107,11 +107,11 @@ const pulse : bool;
 const keeper : bool;
 axiom [k]: pulse;
 procedure Observe() {
-  assert [signal]: pulse;
+  check [signal]: pulse;
 };
 procedure Uses() {
   assume [kept]: keeper;
-  assert [signalWithKeeper]: pulse;
+  check [signalWithKeeper]: pulse;
 };
 #end
 
@@ -124,11 +124,11 @@ rec function keeper(n : int) : bool decreases n
 { if int.le(n, 0) then true else keeper(int.sub(n, 1)) };
 axiom [k]: pulse;
 procedure Observe() {
-  assert [signal]: pulse;
+  check [signal]: pulse;
 };
 procedure Uses(x : int) {
   assume [kept]: keeper(x);
-  assert [signalWithKeeper]: pulse;
+  check [signalWithKeeper]: pulse;
 };
 #end
 
@@ -140,13 +140,13 @@ const pulse : bool;
 const keeper : bool;
 axiom [k]: pulse;
 procedure Observe() {
-  assert [signal]: pulse;
+  check [signal]: pulse;
 };
 procedure Unrelated(x : int) {
-  assert [unrelatedFail]: int.gt(x, 0);
+  check [unrelatedFail]: int.gt(x, 0);
 };
 procedure Decided() {
-  assert [decidedFalse]: false;
+  check [decidedFalse]: false;
 };
 procedure Reach(x : int) {
   cover [reachCover]: int.gt(x, 0);
@@ -161,13 +161,13 @@ program Core;
 rec function f (x : int) : int decreases 0 { 0 }
 function g (x : int) : int decreases 1 { int.safeDiv(1, int.add(f(x), 1)) };
 procedure p(x : int) {
-  assert [a]: f(x) == 0;
+  check [a]: f(x) == 0;
 };
 procedure q(x : int) {
-  assert [unrelated]: int.gt(x, 0);
+  check [unrelated]: int.gt(x, 0);
 };
 procedure r(x : int) {
-  assert [realFail]: int.gt(int.add(f(x), x), 0);
+  check [realFail]: int.gt(int.add(f(x), x), 0);
 };
 #end
 
@@ -183,10 +183,10 @@ function poly<a>(x : a) : bool;
 function kAx<a>(x : a) : bool { (forall y : a :: forall z : a :: y == z) ==> pulse == 1 }
 procedure O(x : int) {
   assume [p]: poly(x);
-  assert [pulseOne]: pulse == 1;
+  check [pulseOne]: pulse == 1;
 };
 procedure U(o : One) {
-  assert [usesOne]: poly(o);
+  check [usesOne]: poly(o);
 };
 #end
 
@@ -198,7 +198,7 @@ datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
 rec function len (@[cases] xs : IntList) : int
 { if IntList..isNil(xs) then 0 else int.add(1, len(IntList..tl(xs))) };
 procedure P(x : int) {
-  assert [two]: len(Cons(x, Cons(x, Nil()))) == 3;
+  check [two]: len(Cons(x, Cons(x, Nil()))) == 3;
 };
 #end
 
@@ -215,7 +215,7 @@ axiom [k]: pulse;
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
   assume [rk]: keeper(x) || !keeper(x);
-  assert [bad]: f(x) == 0 && x != 5;
+  check [bad]: f(x) == 0 && x != 5;
 };
 #end
 
@@ -226,8 +226,8 @@ def liftPgm : StrataDDM.Program :=
 program Core;
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [a1]: f(x) == 0 && x != 1;
-  assert [a2]: f(x) == 0 && x != 2;
+  check [a1]: f(x) == 0 && x != 1;
+  check [a2]: f(x) == 0 && x != 2;
 };
 #end
 
@@ -242,11 +242,11 @@ rec function keeper(n : int) : bool decreases n { !keeper(n) };
 axiom [k]: pulse;
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [ix0]: (keeper(x) || !keeper(x)) && f(x) == 0 && x != 100;
-  assert [ix1]: (keeper(x) || !keeper(x)) && f(x) == 0 && x != 101;
-  assert [e0]: f(x) == 0 && x != 0;
-  assert [e1]: f(x) == 0 && x != 1;
-  assert [e2]: f(x) == 0 && x != 2;
+  check [ix0]: (keeper(x) || !keeper(x)) && f(x) == 0 && x != 100;
+  check [ix1]: (keeper(x) || !keeper(x)) && f(x) == 0 && x != 101;
+  check [e0]: f(x) == 0 && x != 0;
+  check [e1]: f(x) == 0 && x != 1;
+  check [e2]: f(x) == 0 && x != 2;
 };
 #end
 
@@ -261,25 +261,25 @@ function isOdd (n : int) : bool decreases n
 { if int.le(n, 0) then false else isEven(int.sub(n, 1)) };
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [m0]: isEven(x) != isOdd(x) && x != 100;
-  assert [m1]: isEven(x) != isOdd(x) && x != 101;
-  assert [m2]: isEven(x) != isOdd(x) && x != 102;
-  assert [m3]: isEven(x) != isOdd(x) && x != 103;
-  assert [m4]: isEven(x) != isOdd(x) && x != 104;
-  assert [m5]: isEven(x) != isOdd(x) && x != 105;
-  assert [m6]: isEven(x) != isOdd(x) && x != 106;
-  assert [m7]: isEven(x) != isOdd(x) && x != 107;
-  assert [m8]: isEven(x) != isOdd(x) && x != 108;
-  assert [m9]: isEven(x) != isOdd(x) && x != 109;
-  assert [m10]: isEven(x) != isOdd(x) && x != 110;
-  assert [m11]: isEven(x) != isOdd(x) && x != 111;
-  assert [m12]: isEven(x) != isOdd(x) && x != 112;
-  assert [m13]: isEven(x) != isOdd(x) && x != 113;
-  assert [m14]: isEven(x) != isOdd(x) && x != 114;
-  assert [m15]: isEven(x) != isOdd(x) && x != 115;
-  assert [e0]: f(x) == 0 && x != 0;
-  assert [e1]: f(x) == 0 && x != 1;
-  assert [e2]: f(x) == 0 && x != 2;
+  check [m0]: isEven(x) != isOdd(x) && x != 100;
+  check [m1]: isEven(x) != isOdd(x) && x != 101;
+  check [m2]: isEven(x) != isOdd(x) && x != 102;
+  check [m3]: isEven(x) != isOdd(x) && x != 103;
+  check [m4]: isEven(x) != isOdd(x) && x != 104;
+  check [m5]: isEven(x) != isOdd(x) && x != 105;
+  check [m6]: isEven(x) != isOdd(x) && x != 106;
+  check [m7]: isEven(x) != isOdd(x) && x != 107;
+  check [m8]: isEven(x) != isOdd(x) && x != 108;
+  check [m9]: isEven(x) != isOdd(x) && x != 109;
+  check [m10]: isEven(x) != isOdd(x) && x != 110;
+  check [m11]: isEven(x) != isOdd(x) && x != 111;
+  check [m12]: isEven(x) != isOdd(x) && x != 112;
+  check [m13]: isEven(x) != isOdd(x) && x != 113;
+  check [m14]: isEven(x) != isOdd(x) && x != 114;
+  check [m15]: isEven(x) != isOdd(x) && x != 115;
+  check [e0]: f(x) == 0 && x != 0;
+  check [e1]: f(x) == 0 && x != 1;
+  check [e2]: f(x) == 0 && x != 2;
 };
 #end
 
@@ -292,7 +292,7 @@ type T;
 const keeper : bool;
 axiom [k]: forall a : T :: forall b : T :: a == b;
 procedure P(a : T, b : T) {
-  assert [sortEq]: a == b;
+  check [sortEq]: a == b;
 };
 #end
 
@@ -303,7 +303,7 @@ program Core;
 const keeper : bool;
 axiom [k]: false;
 procedure P(x : int) {
-  assert [vacuous]: int.gt(x, 0);
+  check [vacuous]: int.gt(x, 0);
 };
 #end
 
@@ -315,7 +315,7 @@ program Core;
 const keeper : bool;
 axiom [k]: forall y : int :: int.add(y, 0) == y;
 procedure P(x : int) {
-  assert [plainFail]: int.gt(x, 0);
+  check [plainFail]: int.gt(x, 0);
 };
 #end
 
@@ -330,7 +330,7 @@ rec function keeper (n : int) : bool decreases n
 axiom [k]: pulse;
 procedure P(x : int) {
   assume [neg]: int.le(x, 0);
-  assert [recBody]: keeper(x);
+  check [recBody]: keeper(x);
 };
 #end
 
@@ -345,7 +345,7 @@ rec function keeper (@[cases] xs : IntList) : int
 { if IntList..isNil(xs) then 0 else int.add(1, keeper(IntList..tl(xs))) };
 axiom [k]: pulse;
 procedure P(x : int) {
-  assert [lenNil]: keeper(Nil()) == 0;
+  check [lenNil]: keeper(Nil()) == 0;
 };
 #end
 
@@ -617,72 +617,72 @@ function od64 (n : int) : bool decreases n
 { if int.le(n, 0) then false else ev64(int.sub(n, 1)) };
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [b0]: ev0(x) != od0(x) && x != 100;
-  assert [b1]: ev1(x) != od1(x) && x != 101;
-  assert [b2]: ev2(x) != od2(x) && x != 102;
-  assert [b3]: ev3(x) != od3(x) && x != 103;
-  assert [b4]: ev4(x) != od4(x) && x != 104;
-  assert [b5]: ev5(x) != od5(x) && x != 105;
-  assert [b6]: ev6(x) != od6(x) && x != 106;
-  assert [b7]: ev7(x) != od7(x) && x != 107;
-  assert [b8]: ev8(x) != od8(x) && x != 108;
-  assert [b9]: ev9(x) != od9(x) && x != 109;
-  assert [b10]: ev10(x) != od10(x) && x != 110;
-  assert [b11]: ev11(x) != od11(x) && x != 111;
-  assert [b12]: ev12(x) != od12(x) && x != 112;
-  assert [b13]: ev13(x) != od13(x) && x != 113;
-  assert [b14]: ev14(x) != od14(x) && x != 114;
-  assert [b15]: ev15(x) != od15(x) && x != 115;
-  assert [b16]: ev16(x) != od16(x) && x != 116;
-  assert [b17]: ev17(x) != od17(x) && x != 117;
-  assert [b18]: ev18(x) != od18(x) && x != 118;
-  assert [b19]: ev19(x) != od19(x) && x != 119;
-  assert [b20]: ev20(x) != od20(x) && x != 120;
-  assert [b21]: ev21(x) != od21(x) && x != 121;
-  assert [b22]: ev22(x) != od22(x) && x != 122;
-  assert [b23]: ev23(x) != od23(x) && x != 123;
-  assert [b24]: ev24(x) != od24(x) && x != 124;
-  assert [b25]: ev25(x) != od25(x) && x != 125;
-  assert [b26]: ev26(x) != od26(x) && x != 126;
-  assert [b27]: ev27(x) != od27(x) && x != 127;
-  assert [b28]: ev28(x) != od28(x) && x != 128;
-  assert [b29]: ev29(x) != od29(x) && x != 129;
-  assert [b30]: ev30(x) != od30(x) && x != 130;
-  assert [b31]: ev31(x) != od31(x) && x != 131;
-  assert [b32]: ev32(x) != od32(x) && x != 132;
-  assert [b33]: ev33(x) != od33(x) && x != 133;
-  assert [b34]: ev34(x) != od34(x) && x != 134;
-  assert [b35]: ev35(x) != od35(x) && x != 135;
-  assert [b36]: ev36(x) != od36(x) && x != 136;
-  assert [b37]: ev37(x) != od37(x) && x != 137;
-  assert [b38]: ev38(x) != od38(x) && x != 138;
-  assert [b39]: ev39(x) != od39(x) && x != 139;
-  assert [b40]: ev40(x) != od40(x) && x != 140;
-  assert [b41]: ev41(x) != od41(x) && x != 141;
-  assert [b42]: ev42(x) != od42(x) && x != 142;
-  assert [b43]: ev43(x) != od43(x) && x != 143;
-  assert [b44]: ev44(x) != od44(x) && x != 144;
-  assert [b45]: ev45(x) != od45(x) && x != 145;
-  assert [b46]: ev46(x) != od46(x) && x != 146;
-  assert [b47]: ev47(x) != od47(x) && x != 147;
-  assert [b48]: ev48(x) != od48(x) && x != 148;
-  assert [b49]: ev49(x) != od49(x) && x != 149;
-  assert [b50]: ev50(x) != od50(x) && x != 150;
-  assert [b51]: ev51(x) != od51(x) && x != 151;
-  assert [b52]: ev52(x) != od52(x) && x != 152;
-  assert [b53]: ev53(x) != od53(x) && x != 153;
-  assert [b54]: ev54(x) != od54(x) && x != 154;
-  assert [b55]: ev55(x) != od55(x) && x != 155;
-  assert [b56]: ev56(x) != od56(x) && x != 156;
-  assert [b57]: ev57(x) != od57(x) && x != 157;
-  assert [b58]: ev58(x) != od58(x) && x != 158;
-  assert [b59]: ev59(x) != od59(x) && x != 159;
-  assert [b60]: ev60(x) != od60(x) && x != 160;
-  assert [b61]: ev61(x) != od61(x) && x != 161;
-  assert [b62]: ev62(x) != od62(x) && x != 162;
-  assert [b63]: ev63(x) != od63(x) && x != 163;
-  assert [b64]: ev64(x) != od64(x) && x != 164;
-  assert [ev]: f(x) == 0;
+  check [b0]: ev0(x) != od0(x) && x != 100;
+  check [b1]: ev1(x) != od1(x) && x != 101;
+  check [b2]: ev2(x) != od2(x) && x != 102;
+  check [b3]: ev3(x) != od3(x) && x != 103;
+  check [b4]: ev4(x) != od4(x) && x != 104;
+  check [b5]: ev5(x) != od5(x) && x != 105;
+  check [b6]: ev6(x) != od6(x) && x != 106;
+  check [b7]: ev7(x) != od7(x) && x != 107;
+  check [b8]: ev8(x) != od8(x) && x != 108;
+  check [b9]: ev9(x) != od9(x) && x != 109;
+  check [b10]: ev10(x) != od10(x) && x != 110;
+  check [b11]: ev11(x) != od11(x) && x != 111;
+  check [b12]: ev12(x) != od12(x) && x != 112;
+  check [b13]: ev13(x) != od13(x) && x != 113;
+  check [b14]: ev14(x) != od14(x) && x != 114;
+  check [b15]: ev15(x) != od15(x) && x != 115;
+  check [b16]: ev16(x) != od16(x) && x != 116;
+  check [b17]: ev17(x) != od17(x) && x != 117;
+  check [b18]: ev18(x) != od18(x) && x != 118;
+  check [b19]: ev19(x) != od19(x) && x != 119;
+  check [b20]: ev20(x) != od20(x) && x != 120;
+  check [b21]: ev21(x) != od21(x) && x != 121;
+  check [b22]: ev22(x) != od22(x) && x != 122;
+  check [b23]: ev23(x) != od23(x) && x != 123;
+  check [b24]: ev24(x) != od24(x) && x != 124;
+  check [b25]: ev25(x) != od25(x) && x != 125;
+  check [b26]: ev26(x) != od26(x) && x != 126;
+  check [b27]: ev27(x) != od27(x) && x != 127;
+  check [b28]: ev28(x) != od28(x) && x != 128;
+  check [b29]: ev29(x) != od29(x) && x != 129;
+  check [b30]: ev30(x) != od30(x) && x != 130;
+  check [b31]: ev31(x) != od31(x) && x != 131;
+  check [b32]: ev32(x) != od32(x) && x != 132;
+  check [b33]: ev33(x) != od33(x) && x != 133;
+  check [b34]: ev34(x) != od34(x) && x != 134;
+  check [b35]: ev35(x) != od35(x) && x != 135;
+  check [b36]: ev36(x) != od36(x) && x != 136;
+  check [b37]: ev37(x) != od37(x) && x != 137;
+  check [b38]: ev38(x) != od38(x) && x != 138;
+  check [b39]: ev39(x) != od39(x) && x != 139;
+  check [b40]: ev40(x) != od40(x) && x != 140;
+  check [b41]: ev41(x) != od41(x) && x != 141;
+  check [b42]: ev42(x) != od42(x) && x != 142;
+  check [b43]: ev43(x) != od43(x) && x != 143;
+  check [b44]: ev44(x) != od44(x) && x != 144;
+  check [b45]: ev45(x) != od45(x) && x != 145;
+  check [b46]: ev46(x) != od46(x) && x != 146;
+  check [b47]: ev47(x) != od47(x) && x != 147;
+  check [b48]: ev48(x) != od48(x) && x != 148;
+  check [b49]: ev49(x) != od49(x) && x != 149;
+  check [b50]: ev50(x) != od50(x) && x != 150;
+  check [b51]: ev51(x) != od51(x) && x != 151;
+  check [b52]: ev52(x) != od52(x) && x != 152;
+  check [b53]: ev53(x) != od53(x) && x != 153;
+  check [b54]: ev54(x) != od54(x) && x != 154;
+  check [b55]: ev55(x) != od55(x) && x != 155;
+  check [b56]: ev56(x) != od56(x) && x != 156;
+  check [b57]: ev57(x) != od57(x) && x != 157;
+  check [b58]: ev58(x) != od58(x) && x != 158;
+  check [b59]: ev59(x) != od59(x) && x != 159;
+  check [b60]: ev60(x) != od60(x) && x != 160;
+  check [b61]: ev61(x) != od61(x) && x != 161;
+  check [b62]: ev62(x) != od62(x) && x != 162;
+  check [b63]: ev63(x) != od63(x) && x != 163;
+  check [b64]: ev64(x) != od64(x) && x != 164;
+  check [ev]: f(x) == 0;
 };
 #end
 
@@ -694,8 +694,8 @@ program Core;
 rec function p (n : int) : int decreases 0 { 0 }
 function q (n : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [pqv]: p(x) == q(x);
-  assert [pq0]: p(x) == q(x) && x != 0;
+  check [pqv]: p(x) == q(x);
+  check [pq0]: p(x) == q(x) && x != 0;
 };
 #end
 
@@ -706,8 +706,8 @@ program Core;
 rec function p (n : int) : int decreases 0 { 0 };
 rec function q (n : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [pqv]: p(x) == q(x);
-  assert [pq0]: p(x) == q(x) && x != 0;
+  check [pqv]: p(x) == q(x);
+  check [pq0]: p(x) == q(x) && x != 0;
 };
 #end
 
@@ -720,8 +720,8 @@ rec function g (n : int) : int decreases n
 { if int.le(n, 0) then 0 else h(int.sub(n, 1)) }
 function h (n : int) : int decreases n { 0 };
 procedure P(x : int) {
-  assert [g0]: g(x) == 0 && x != 100;
-  assert [gv]: g(x) == 0;
+  check [g0]: g(x) == 0 && x != 100;
+  check [gv]: g(x) == 0;
 };
 #end
 
@@ -733,8 +733,8 @@ function h (n : int) : int { 0 }
 rec function g (n : int) : int decreases n
 { if int.le(n, 0) then 0 else h(int.sub(n, 1)) };
 procedure P(x : int) {
-  assert [g0]: g(x) == 0 && x != 100;
-  assert [gv]: g(x) == 0;
+  check [g0]: g(x) == 0 && x != 100;
+  check [gv]: g(x) == 0;
 };
 #end
 
@@ -746,8 +746,8 @@ rec function g<a> (y : a, n : int) : int decreases n
 { if int.le(n, 0) then 0 else h(y, int.sub(n, 1)) }
 function h<a> (y : a, n : int) : int decreases n { 0 };
 procedure P(x : int, b : bool) {
-  assert [g0]: int.add(g(x, x), g(b, x)) == 0 && x != 100;
-  assert [gv]: int.add(g(x, x), g(b, x)) == 0;
+  check [g0]: int.add(g(x, x), g(b, x)) == 0 && x != 100;
+  check [gv]: int.add(g(x, x), g(b, x)) == 0;
 };
 #end
 
@@ -758,9 +758,9 @@ def stopLaterPgm : StrataDDM.Program :=
 program Core;
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [b]: int.gt(x, 0);
-  assert [e]: f(x) == 0 && x != 5;
-  assert [v]: f(x) == 0;
+  check [b]: int.gt(x, 0);
+  check [e]: f(x) == 0 && x != 5;
+  check [v]: f(x) == 0;
 };
 #end
 
@@ -771,9 +771,9 @@ def stopValidPgm : StrataDDM.Program :=
 program Core;
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
-  assert [a]: f(x) == 0;
-  assert [b]: int.gt(x, 0);
-  assert [c]: x != 3;
+  check [a]: f(x) == 0;
+  check [b]: int.gt(x, 0);
+  check [c]: x != 3;
 };
 #end
 
@@ -784,8 +784,8 @@ program Core;
 rec function f (x : int) : int decreases x
 { if int.le(x, 0) then 0 else f(int.sub(x, 1)) };
 procedure P(x : int) {
-  assert [badCtrl]: f(x) == 0 && x != 5;
-  assert [after]: int.gt(x, 0);
+  check [badCtrl]: f(x) == 0 && x != 5;
+  check [after]: int.gt(x, 0);
 };
 #end
 
@@ -800,7 +800,7 @@ function |$__mono#keeper#int|(x : int) : bool;
 axiom [k]: pulse;
 procedure Observe(x : int) {
   assume [forged]: |$__mono#keeper#int|(x);
-  assert [signalForged]: pulse;
+  check [signalForged]: pulse;
 };
 #end
 
@@ -812,7 +812,7 @@ rec function |$__mono#f#int|(n : int) : bool decreases n { !|$__mono#f#int|(n) }
 rec function f (x : int) : int decreases 0 { 0 };
 procedure P(x : int) {
   assume [rk]: |$__mono#f#int|(x) || !|$__mono#f#int|(x);
-  assert [bad]: f(x) == 0 && x != 5;
+  check [bad]: f(x) == 0 && x != 5;
 };
 #end
 

@@ -181,24 +181,26 @@ match ss with
       let initCmd  := HasInit.init mIdent HasInt.intTy .nondet synthesizedMd
       let assumeCmd := HasPassiveCmds.assume s!"assume_{mLabel}"
                          (HasIntOps.eq mOldExpr mExpr) synthesizedMd
-      let lbCmd    := HasPassiveCmds.assert s!"measure_lb_{mLabel}"
+      -- The measure checks are check-only: the source states no measure property.
+      let lbCmd    := HasPassiveCmds.check s!"measure_lb_{mLabel}"
                          (HasBoolOps.not (HasIntOps.lt mOldExpr HasInt.zero)) synthesizedMd
-      let decCmd   := HasPassiveCmds.assert s!"measure_decrease_{mLabel}"
+      let decCmd   := HasPassiveCmds.check s!"measure_decrease_{mLabel}"
                          (HasIntOps.lt mExpr mOldExpr) synthesizedMd
       let ldec ← StringGenState.gen measureDecreasePrefix
       let decBlock := (ldec, { cmds := [decCmd], transfer := .jump lentry })
       pure ([initCmd, assumeCmd, lbCmd], ldec, [decBlock])
   -- Body jumps to bodyK (either directly to lentry, or through the decrease block).
   let (bl, bbs) ← stmtsToBlocks bodyK bss ((.none, kNext) :: exitConts) []
-  -- For each invariant, emit an `assert` whose label preserves the source
-  -- label when present.  When the source label is empty (frontend did not
-  -- supply one), generate a fresh `invariantPrefix` label for uniqueness.
+  -- For each invariant, emit a check-only assertion (`check`, which later checks do not
+  -- assume) whose label preserves the source label when present.  When the source label is
+  -- empty (frontend did not supply one), generate a fresh `invariantPrefix` label for
+  -- uniqueness.
   let invCmds : List CmdT ←
     is.mapM (fun (srcLabel, i) => do
       let assertLabel ←
         if srcLabel.isEmpty then StringGenState.gen invariantPrefix
         else pure srcLabel
-      pure (HasPassiveCmds.assert assertLabel i synthesizedMd))
+      pure (HasPassiveCmds.check assertLabel i synthesizedMd))
   -- For nondet guards, introduce a fresh boolean variable
   match c with
   | .det e =>

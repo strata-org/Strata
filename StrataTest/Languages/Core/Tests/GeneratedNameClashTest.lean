@@ -31,8 +31,8 @@ program Core;
 function gi(f : int -> int) : int;
 
 procedure P () {
-  assert [same]: gi(fun x : int => x) == gi(fun y : int => y);
-  assert [bad]: gi(fun x : int => x) == 0;
+  check [same]: gi(fun x : int => x) == gi(fun y : int => y);
+  check [bad]: gi(fun x : int => x) == 0;
 };
 #end
 
@@ -89,8 +89,8 @@ rec function ilen (@[cases] xs : MyList int) : int
 };
 
 procedure P () {
-  assert [len]: ilen(Cons(1, Nil())) == 1;
-  assert [bad]: ilen(Cons(1, Nil())) == 2;
+  check [len]: ilen(Cons(1, Nil())) == 1;
+  check [bad]: ilen(Cons(1, Nil())) == 2;
 };
 #end
 
@@ -144,8 +144,8 @@ rec function ilen (@[cases] xs : MyList int) : int
 };
 
 procedure P () {
-  assert [len]: ilen(Cons(1, Nil())) == 1;
-  assert [bad]: ilen(Cons(1, Nil())) == 2;
+  check [len]: ilen(Cons(1, Nil())) == 1;
+  check [bad]: ilen(Cons(1, Nil())) == 2;
 };
 #end
 

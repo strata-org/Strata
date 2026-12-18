@@ -134,18 +134,18 @@ theorem wp_prefix (π : String → Option Procedure) (params : InitEnvWFParams)
       hwf.storeWellDefined hagr hb1 hk1
     obtain ⟨cfg, hrun⟩ := breach_star hB.bool hb2
     obtain ⟨m, hm⟩ := EventLang.traceStar_iff_reachesWithin.1 (star_core π hrun)
-    refine ⟨m, tr2, cfg, hm, fun k' b _ ⟨evs2, e2, heq, _, hFb, _⟩ => ⟨substObl wsub e, ?_⟩⟩
-    obtain ⟨evs, e1, rfl, -, hFa, -⟩ := hk
-    obtain ⟨-, he⟩ := List.append_inj' heq rfl
+    refine ⟨m, tr2, cfg, hm, fun k' b _ ⟨evs2, e2, heq, _, hFb, hkb⟩ => ⟨substObl wsub e, ?_⟩⟩
+    obtain ⟨evs, e1, rfl, -, hFa, ha1⟩ := hk
+    have he := (List.cons.inj (List.append_inj' heq rfl).2).1
+    subst he
     obtain ⟨evs3, a3, rfl, hA3, hF3, hc3⟩ := hk2
-    cases k <;> cases k' <;> simp only [Bool.false_eq_true, ↓reduceIte, List.cons.injEq,
-      reduceCtorEq, Event.assert.injEq, Event.cover.injEq, and_true, FailsAt] at he hFa hFb hF3
-    all_goals
-      subst he
-      refine ⟨evs3, a3, rfl, hA3, ?_, hc3⟩
-      simp only [Bool.false_eq_true, ↓reduceIte, FailsAt]
-      exact ⟨hF3.1.trans (hFa.1.symm.trans hFb.1), hF3.2.1.trans (hFa.2.1.symm.trans hFb.2.1),
-        hF3.2.2⟩
+    refine ⟨evs3, a3, rfl, hA3, ?_, hc3.trans (ha1.symm.trans hkb)⟩
+    cases a3 <;> cases e1 <;> simp only [FailsAt] at hF3 hFa hFb ⊢ <;>
+      first
+      | exact hF3.elim
+      | exact hFa.elim
+      | exact ⟨hF3.1.trans (hFa.1.symm.trans hFb.1),
+          hF3.2.1.trans (hFa.2.1.symm.trans hFb.2.1), hF3.2.2⟩
   · exact ⟨0, [], _, ⟨rfl, rfl⟩, fun k a e ha => (hcl ⟨k, a, e, ha⟩).elim⟩
 
 end -- public section

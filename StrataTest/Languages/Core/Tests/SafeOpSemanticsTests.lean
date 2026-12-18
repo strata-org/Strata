@@ -208,18 +208,18 @@ program Core;
 
 procedure P(x : bv W8, a : int, b : int)
 {
-  assert [udiv0]: bv8.uDiv(x, bv{8}(0)) == bv{8}(255);
-  assert [umod0]: bv8.uMod(x, bv{8}(0)) == x;
-  assert [sdiv0]: bv8.sDiv(x, bv{8}(0)) == (if bv8.sLt(x, bv{8}(0)) then bv{8}(1) else bv{8}(255));
-  assert [smod0]: bv8.sMod(x, bv{8}(0)) == x;
-  assert [sdivMin]: bv8.sDiv(bv{8}(128), bv{8}(255)) == bv{8}(128);
-  assert [smodMin]: bv8.sMod(bv{8}(128), bv{8}(255)) == bv{8}(0);
-  assert [div0Function]: a == b ==> int.div(a, 0) == int.div(b, 0);
-  assert [div0Open]: int.div(a, 0) == 0;
-  assert [mod0Open]: int.mod(a, 0) == a;
-  assert [divT0]: int.divT(a, 0) == int.divT(int.neg(a), 0);
-  assert [divT0Open]: int.divT(a, 0) == 0;
-  assert [modT0]: int.modT(a, 0) == a;
+  check [udiv0]: bv8.uDiv(x, bv{8}(0)) == bv{8}(255);
+  check [umod0]: bv8.uMod(x, bv{8}(0)) == x;
+  check [sdiv0]: bv8.sDiv(x, bv{8}(0)) == (if bv8.sLt(x, bv{8}(0)) then bv{8}(1) else bv{8}(255));
+  check [smod0]: bv8.sMod(x, bv{8}(0)) == x;
+  check [sdivMin]: bv8.sDiv(bv{8}(128), bv{8}(255)) == bv{8}(128);
+  check [smodMin]: bv8.sMod(bv{8}(128), bv{8}(255)) == bv{8}(0);
+  check [div0Function]: a == b ==> int.div(a, 0) == int.div(b, 0);
+  check [div0Open]: int.div(a, 0) == 0;
+  check [mod0Open]: int.mod(a, 0) == a;
+  check [divT0]: int.divT(a, 0) == int.divT(int.neg(a), 0);
+  check [divT0Open]: int.divT(a, 0) == 0;
+  check [modT0]: int.modT(a, 0) == a;
 };
 #end
 
@@ -282,21 +282,21 @@ program Core;
 
 procedure P(x : bv W8, a : int)
 {
-  assert [sdiv0]: bv8.safeSDiv(x, bv{8}(0)) == bv8.sDiv(x, bv{8}(0));
-  assert [smod0]: bv8.safeSMod(x, bv{8}(0)) == x;
-  assert [sdivMin]: bv8.safeSDiv(bv{8}(128), bv{8}(255)) == bv{8}(128);
-  assert [add]: bv8.safeAdd(bv{8}(127), bv{8}(1)) == bv{8}(128);
-  assert [neg]: bv8.safeNeg(bv{8}(128)) == bv{8}(128);
-  assert [uadd]: bv8.safeUAdd(bv{8}(255), bv{8}(1)) == bv{8}(0);
-  assert [sub]: bv8.safeSub(bv{8}(128), bv{8}(1)) == bv{8}(127);
-  assert [mul]: bv8.safeMul(bv{8}(64), bv{8}(2)) == bv{8}(128);
-  assert [usub]: bv8.safeUSub(bv{8}(0), bv{8}(1)) == bv{8}(255);
-  assert [umul]: bv8.safeUMul(bv{8}(16), bv{8}(16)) == bv{8}(0);
-  assert [uneg]: bv8.safeUNeg(bv{8}(1)) == bv{8}(255);
-  assert [div0]: int.safeDiv(a, 0) == int.div(a, 0);
-  assert [mod0]: int.safeMod(a, 0) == int.mod(a, 0);
-  assert [divT0]: int.safeDivT(a, 0) == int.divT(a, 0);
-  assert [modT0]: int.safeModT(a, 0) == a;
+  check [sdiv0]: bv8.safeSDiv(x, bv{8}(0)) == bv8.sDiv(x, bv{8}(0));
+  check [smod0]: bv8.safeSMod(x, bv{8}(0)) == x;
+  check [sdivMin]: bv8.safeSDiv(bv{8}(128), bv{8}(255)) == bv{8}(128);
+  check [add]: bv8.safeAdd(bv{8}(127), bv{8}(1)) == bv{8}(128);
+  check [neg]: bv8.safeNeg(bv{8}(128)) == bv{8}(128);
+  check [uadd]: bv8.safeUAdd(bv{8}(255), bv{8}(1)) == bv{8}(0);
+  check [sub]: bv8.safeSub(bv{8}(128), bv{8}(1)) == bv{8}(127);
+  check [mul]: bv8.safeMul(bv{8}(64), bv{8}(2)) == bv{8}(128);
+  check [usub]: bv8.safeUSub(bv{8}(0), bv{8}(1)) == bv{8}(255);
+  check [umul]: bv8.safeUMul(bv{8}(16), bv{8}(16)) == bv{8}(0);
+  check [uneg]: bv8.safeUNeg(bv{8}(1)) == bv{8}(255);
+  check [div0]: int.safeDiv(a, 0) == int.div(a, 0);
+  check [mod0]: int.safeMod(a, 0) == int.mod(a, 0);
+  check [divT0]: int.safeDivT(a, 0) == int.divT(a, 0);
+  check [modT0]: int.safeModT(a, 0) == a;
 };
 #end
 
@@ -451,7 +451,7 @@ axiom [d]: int.safeDiv(10, c) == 5;
 
 procedure P()
 {
-  assert [nz]: !(c == 0);
+  check [nz]: !(c == 0);
 };
 #end
 
@@ -476,7 +476,7 @@ axiom [p]: Option..val(None()) == 5;
 
 procedure P()
 {
-  assert [t]: true;
+  check [t]: true;
 };
 #end
 
@@ -501,7 +501,7 @@ axiom [p]: Option..val(None()) == Option..val(None());
 
 procedure P()
 {
-  assert [t]: true;
+  check [t]: true;
 };
 #end
 
@@ -527,7 +527,7 @@ procedure P()
     requires [two]: c == 2;
   }
 {
-  assert [five]: int.safeDiv(10, c) == 5;
+  check [five]: int.safeDiv(10, c) == 5;
 };
 #end
 
@@ -555,7 +555,7 @@ procedure P(x : bv W8)
     requires [zero]: x == bv{8}(0);
   }
 {
-  assert [allOnes]: bv8.uDiv(bv{8}(1), x) == bv{8}(255);
+  check [allOnes]: bv8.uDiv(bv{8}(1), x) == bv{8}(255);
 };
 #end
 

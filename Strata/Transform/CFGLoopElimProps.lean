@@ -226,7 +226,7 @@ private def preCmds (h : String) (invs : List Expression.Expr) (md : MetaData Ex
     (M : List Expression.Ident) (emd amd : Nat → Expression.Expr → MetaData Expression) :
     List Command :=
   invs.mapIdx (fun i inv =>
-      .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv (emd i inv))) ++
+      .cmd (.check s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv (emd i inv))) ++
     [havocMark h md] ++ Transform.createHavocCmds M md ++
     invs.mapIdx fun i inv =>
       .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv (amd i inv))
@@ -288,7 +288,7 @@ private structure CutShape (g g' : DetCFG) (d : CutData) : Prop where
     (∃ h, d.hdr h = Bool.true ∧ lb.2.cmds = preCmds h (d.invs h) (d.hmd h) (d.M h) (d.emd h) (d.amd h) ∧
       lb.2.transfer = TransferCmd.jump h (d.hmd h) ∧ lb.2.md = .empty) ∨
     (∃ h, ∃ (lab : Nat → String) (md₁ : Nat → MetaData Expression) (lab' : String), d.hdr h = Bool.true ∧
-      lb.2.cmds = (d.invs h).mapIdx (fun i inv => .cmd (.assert (lab i) inv (md₁ i))) ++
+      lb.2.cmds = (d.invs h).mapIdx (fun i inv => .cmd (.check (lab i) inv (md₁ i))) ++
         [.cmd (.assume lab' (Lambda.LExpr.boolConst cfgLoopElimLoc Bool.false) (d.hmd h))] ∧
       lb.2.transfer = .finish (d.hmd h) ∧ lb.2.md = .empty)
   orig_mem : ∀ lb ∈ g.blocks, ∃ lb' ∈ g'.blocks, lb'.2.cmds = lb.2.cmds
@@ -625,7 +625,7 @@ private def HInv (n : String) (cfg0 : DetCFG) (blockOf : Std.HashMap String CBlo
   (∀ x ∈ st.2.2.2.2.2.toList, ∃ t, (st.2.2.1.get? t).isSome = Bool.true ∧ ∃ invs,
     loopInvariants n t (hblkOf blockOf t) = .ok invs ∧ ∃ (lab : Nat →
         String) (md₁ : Nat → MetaData Expression)
-      (lab' : String), x.2 = ⟨invs.mapIdx (fun i inv => .cmd (.assert (lab i) inv (md₁ i))) ++
+      (lab' : String), x.2 = ⟨invs.mapIdx (fun i inv => .cmd (.check (lab i) inv (md₁ i))) ++
         [.cmd (.assume lab' (Lambda.LExpr.boolConst cfgLoopElimLoc Bool.false)
           (hblkOf blockOf t).transfer.md)], .finish (hblkOf blockOf t).transfer.md, .empty⟩)
 
@@ -840,7 +840,7 @@ private theorem hinv_step {n : String} {cfg0 : DetCFG} {blockOf : Std.HashMap St
       (k.2 = a ∧ k.1 ∈ srcsOf edges a))
     (h5 : ∀ x ∈ R.2.2.2.toList, x ∈ st.2.2.2.2.2.toList ∨ ∃ (lab : Nat → String)
       (md₁ : Nat → MetaData Expression) (lab' : String),
-      x.2 = ⟨invs.mapIdx (fun i inv => .cmd (.assert (lab i) inv (md₁ i))) ++
+      x.2 = ⟨invs.mapIdx (fun i inv => .cmd (.check (lab i) inv (md₁ i))) ++
         [.cmd (.assume lab' (Lambda.LExpr.boolConst cfgLoopElimLoc Bool.false)
           (hblkOf blockOf a).transfer.md)], .finish (hblkOf blockOf a).transfer.md, .empty⟩) :
     HInv n cfg0 blockOf NL edges (R.1, R.2.1, st.2.2.1.insert a (Strata.Name.freshName st.1
@@ -903,7 +903,7 @@ private theorem hinv_step' {n : String} {cfg0 : DetCFG} {blockOf : Std.HashMap S
     (hF : ∀ b st, (∀ x, st.1.contains x = Bool.true → (F b st).1.contains x = Bool.true) ∧
       (∃ v, (F b st).2.2.1 = st.2.2.1.insert (b, a) v) ∧
       ∃ x, (∃ (lab : Nat → String) (md₁ : Nat → MetaData Expression) (lab' : String),
-        x.2 = ⟨invs.mapIdx (fun i inv => .cmd (.assert (lab i) inv (md₁ i))) ++
+        x.2 = ⟨invs.mapIdx (fun i inv => .cmd (.check (lab i) inv (md₁ i))) ++
           [.cmd (.assume lab' (Lambda.LExpr.boolConst cfgLoopElimLoc Bool.false)
             (hblkOf blockOf a).transfer.md)], .finish (hblkOf blockOf a).transfer.md, .empty⟩) ∧
         (F b st).2.2.2 = st.2.2.2.push x) :
@@ -963,7 +963,7 @@ private theorem foldl_fuse {A B C D E γ δ : Type}
     metadata `md`: checks of the invariants, then `assume false`. -/
 private abbrev BackBlk (invs : List Expression.Expr) (lab : Nat → String)
     (md₁ : Nat → MetaData Expression) (lab' : String) (md : MetaData Expression) : CBlock :=
-  ⟨invs.mapIdx (fun i inv => .cmd (.assert (lab i) inv (md₁ i))) ++
+  ⟨invs.mapIdx (fun i inv => .cmd (.check (lab i) inv (md₁ i))) ++
     [.cmd (.assume lab' (Lambda.LExpr.boolConst cfgLoopElimLoc Bool.false) md)], .finish md, .empty⟩
 
 /-- The invariant of the loop over the headers about back-edge labels, for the taken labels `T`,
@@ -1564,9 +1564,9 @@ private def GenCmd (d : CutData) (h : String) (c : Command) : Prop :=
   (∀ x ∈ HasVarsImp.modifiedVars (P := Expression) c, x ∈ d.M h)
 
 /-- The checks of the invariants of `h` are commands `cutLoops` adds for `h`. -/
-private theorem genCmd_asserts (d : CutData) (h : String) (lab : Nat → Expression.Expr → String)
+private theorem genCmd_checks (d : CutData) (h : String) (lab : Nat → Expression.Expr → String)
     (mdf : Nat → Expression.Expr → MetaData Expression) :
-    ∀ c ∈ (d.invs h).mapIdx (fun i inv => (.cmd (.assert (lab i inv) inv (mdf i inv)) : Command)),
+    ∀ c ∈ (d.invs h).mapIdx (fun i inv => (.cmd (.check (lab i inv) inv (mdf i inv)) : Command)),
       GenCmd d h c := by
   intro c hc
   obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.mp hc
@@ -1598,7 +1598,7 @@ private theorem genCmd_pre (d : CutData) (h : String) :
   intro c hc
   simp only [preCmds, List.mem_append, List.mem_singleton] at hc
   rcases hc with ((hc | rfl) | hc) | hc
-  · exact genCmd_asserts d h _ _ c hc
+  · exact genCmd_checks d h _ _ c hc
   · exact genCmd_assumeConst d h _ _ _
   · simp only [Transform.createHavocCmds, List.mem_map] at hc
     obtain ⟨x, hx, rfl⟩ := hc
@@ -1634,7 +1634,7 @@ private theorem cutLoops_initEnvWF {procName : String} {g g' : DetCFG} {c : Bool
     · refine .inr ⟨h, hh, fun c' hc' => ?_, by rw [ht]; rfl, hmd⟩
       rw [hc, List.mem_append, List.mem_singleton] at hc'
       rcases hc' with hc' | rfl
-      · exact genCmd_asserts d h (fun i _ => lab i) (fun i _ => md₁ i) c' hc'
+      · exact genCmd_checks d h (fun i _ => lab i) (fun i _ => md₁ i) c' hc'
       · exact genCmd_assumeConst d h _ _ _
   -- A variable of a loop invariant of a block of the input is read by the input.
   have hmdv : ∀ lb ∈ g.blocks, ∀ e, MetaDataElem.Value.expr e ∈ lb.2.md.loopInvariantValues →
@@ -1785,12 +1785,18 @@ private abbrev R1 : Trace Expression → Trace Expression → Prop :=
 private abbrev R2 : Trace Expression → Trace Expression → Prop :=
   RComp Trace.MayDropEvents (Trace.InsertsTrueAssumes (WellFormedSemanticEval (P := Expression)))
 
-/-- The entry checks of the pre-header of `h`, run in the store `σ`. -/
+/-- The conditions of the entry checks of the pre-header of `h`, run in the store `σ`. -/
+private def entryArgs (h : String) (invs : List Expression.Expr)
+    (emd : Nat → Expression.Expr → MetaData Expression)
+    (fac : Expression.Factory) (σ : SemanticStore Expression) : List (EventArg Expression) :=
+  invs.mapIdx fun i inv => ⟨fac, σ, s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}",
+    inv, emd i inv⟩
+
+/-- The entry checks of the pre-header of `h`, run in the store `σ`: check-only assertions. -/
 private def evA (h : String) (invs : List Expression.Expr)
     (emd : Nat → Expression.Expr → MetaData Expression)
     (fac : Expression.Factory) (σ : SemanticStore Expression) : Trace Expression :=
-  invs.mapIdx fun i inv => .assert ⟨fac, σ, s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}",
-    inv, emd i inv⟩
+  (entryArgs h invs emd fac σ).map Event.check
 
 /-- The invariant assumptions of the pre-header of `h`, run in the store `σ`. -/
 private def evS (h : String) (invs : List Expression.Expr)
@@ -1909,6 +1915,7 @@ private theorem R1.append {t mid e : Trace Expression}
     | nil => exact hrefl e he
     | keep hs _ ih => exact .keep hs ih
     | assert _ ih => exact .assert ih
+    | check _ ih => exact .check ih
   · exact Trace.insertsCheckedAssumes_append h₂ (Trace.insertsCheckedAssumes_refl e _)
 
 /-- The hypotheses of the simulation: the shape of the output, distinct labels, sound
@@ -1937,8 +1944,10 @@ private theorem sim_start {π params g g' d ρ₀} (H : SimHyps π params g g' d
 
 /-- The cut's entry checks are among its assertions. -/
 private theorem cutCheck_evA {h : String} {invs : List Expression.Expr} {md fac σ}
-    {c : EventArg Expression} (hc : Event.assert c ∈ evA h invs md fac σ) : CutCheck c := by
-  obtain ⟨i, _, he⟩ := List.mem_mapIdx.mp hc
+    {c : EventArg Expression} (hc : Event.check c ∈ evA h invs md fac σ) : CutCheck c := by
+  obtain ⟨c', hc', he'⟩ := List.mem_map.mp hc
+  cases he'
+  obtain ⟨i, _, he⟩ := List.mem_mapIdx.mp hc'
   cases he
   unfold CutCheck
   simp only [toString, String.append_assoc]
@@ -1951,13 +1960,13 @@ private theorem R1.arrive {t mid : Trace Expression} (h : R1 t mid) (hh : String
     (hfac : WellFormedSemanticEval (P := Expression) fac) (σ : SemanticStore Expression) :
     R1 t (mid ++ evA hh invs md fac σ ++ evS hh invs amd fac σ) := by
   obtain ⟨x, h₁, h₂⟩ := h
-  have hA : ∀ ev ∈ evA hh invs md fac σ, ∃ a, ev = .assert a := by
+  have hA : ∀ ev ∈ evA hh invs md fac σ, ∃ a, ev = .check a := by
     intro ev hev
-    obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp hev
+    obtain ⟨a, _, rfl⟩ := List.mem_map.mp hev
     exact ⟨_, rfl⟩
   refine ⟨x ++ evA hh invs md fac σ, ?_, ?_⟩
   · clear h₂
-    have hins : ∀ As : Trace Expression, (∀ ev ∈ As, ∃ a, ev = .assert a) →
+    have hins : ∀ As : Trace Expression, (∀ ev ∈ As, ∃ a, ev = .check a) →
         Trace.InsertsAsserts (WellFormedSemanticEval (P := Expression)) [] As := by
       intro As
       induction As with
@@ -1965,14 +1974,15 @@ private theorem R1.arrive {t mid : Trace Expression} (h : R1 t mid) (hh : String
       | cons ev As ih =>
         intro hAs
         obtain ⟨a, rfl⟩ := hAs ev List.mem_cons_self
-        exact .assert (ih fun ev' h => hAs ev' (List.mem_cons_of_mem _ h))
+        exact .check (ih fun ev' h => hAs ev' (List.mem_cons_of_mem _ h))
     induction h₁ with
     | nil => exact hins _ hA
     | keep hs _ ih => exact .keep hs ih
     | assert _ ih => exact .assert ih
-  · -- The entry checks are kept, and each invariant assumption copies the check before it.
+    | check _ ih => exact .check ih
+  · -- Each entry check is kept, and each invariant assumption copies the check before it.
     have hS : ∀ (S : Trace Expression) (before : Trace Expression),
-        (∀ e ∈ S, ∃ a c, e = .assume a ∧ Event.assert c ∈ before ∧ CutCheck c ∧
+        (∀ e ∈ S, ∃ a c, e = .assume a ∧ Event.check c ∈ before ∧ CutCheck c ∧
           EventArg.SameValue (WellFormedSemanticEval (P := Expression)) c a) →
         Trace.InsertsCheckedAssumes (WellFormedSemanticEval (P :=
             Expression)) CutCheck before [] S := by
@@ -1985,12 +1995,15 @@ private theorem R1.arrive {t mid : Trace Expression} (h : R1 t mid) (hh : String
         refine .assumeChecked hc hC hsv (ih _ fun e' he' => ?_)
         obtain ⟨a', c', h1, h2, h3, h4⟩ := hS' e' (List.mem_cons_of_mem _ he')
         exact ⟨a', c', h1, List.mem_append_left _ h2, h3, h4⟩
-    have hchunk := Trace.insertsCheckedAssumes_append
-      (Trace.insertsCheckedAssumes_refl (evA hh invs md fac σ) mid)
+    have hP : Trace.InsertsCheckedAssumes (WellFormedSemanticEval (P := Expression)) CutCheck
+        mid (evA hh invs md fac σ) (evA hh invs md fac σ) :=
+      Trace.insertsCheckedAssumes_refl _ _
+    have hchunk := Trace.insertsCheckedAssumes_append hP
       (hS (evS hh invs amd fac σ) _ fun e he => by
         obtain ⟨i, hi, rfl⟩ := List.mem_mapIdx.mp he
-        refine ⟨_, _, rfl, List.mem_append_right _ (List.mem_mapIdx.mpr ⟨i, hi, rfl⟩),
-          cutCheck_evA (List.mem_mapIdx.mpr ⟨i, hi, rfl⟩), hfac, rfl, rfl, rfl⟩)
+        have hm : Event.check _ ∈ evA hh invs md fac σ :=
+          List.mem_map.mpr ⟨_, List.mem_mapIdx.mpr ⟨i, hi, rfl⟩, rfl⟩
+        exact ⟨_, _, rfl, List.mem_append_right _ hm, cutCheck_evA hm, hfac, rfl, rfl, rfl⟩)
     simpa [List.append_assoc] using Trace.insertsCheckedAssumes_append h₂ (by simpa using hchunk)
 
 /-- The marking assumption holds. -/
@@ -2031,22 +2044,22 @@ private theorem fetchStep {π : String → Option Procedure} {g : DetCFG} {t : S
     coreCFGStep π (.atBlock g t ρ) [] (.inBlock g t b.cmds b.transfer ρ) :=
   StepCFGGeneric.fetch hlk
 
-/-- Running a list of assertions emits their events. -/
-private theorem run_asserts {π : String → Option Procedure} {g' : DetCFG} {p : String}
+/-- Running a list of check-only assertions emits their checks. -/
+private theorem run_checks {π : String → Option Procedure} {g' : DetCFG} {p : String}
     {tr : TransferCmd String Expression} {fac : Expression.Factory}
     {σ : SemanticStore Expression}
     (rest : List Command) : ∀ (invs : List Expression.Expr) (F : Nat → Expression.Expr → String)
       (G : Nat → Expression.Expr → MetaData Expression),
     ReflTransTrace (coreCFGStep π)
-      (.inBlock g' p ((invs.mapIdx fun i inv => .cmd (.assert (F i inv) inv (G i inv))) ++ rest) tr
+      (.inBlock g' p ((invs.mapIdx fun i inv => .cmd (.check (F i inv) inv (G i inv))) ++ rest) tr
         ⟨σ, fac⟩)
-      (invs.mapIdx fun i inv => .assert ⟨fac, σ, F i inv, inv, G i inv⟩)
+      ((invs.mapIdx fun i inv => ⟨fac, σ, F i inv, inv, G i inv⟩).map Event.check)
       (.inBlock g' p rest tr ⟨σ, fac⟩)
   | [], _, _ => .refl _
   | inv :: invs, F, G => by
-    simp only [List.mapIdx_cons, List.cons_append]
-    exact .step _ [_] _ _ _ (.step_cmd (EvalCmdExtE.cmd_sem EvalCmdE.eval_assert))
-      (run_asserts rest invs (fun i => F (i + 1)) (fun i => G (i + 1)))
+    simp only [List.mapIdx_cons, List.cons_append, List.map_cons]
+    exact .step _ [_] _ _ _ (.step_cmd (EvalCmdExtE.cmd_sem EvalCmdE.eval_check))
+      (run_checks rest invs (fun i => F (i + 1)) (fun i => G (i + 1)))
 
 /-- Running a list of assumptions emits their events. -/
 private theorem run_assumes {π : String → Option Procedure} {g' : DetCFG} {p : String}
@@ -2118,7 +2131,7 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
   refine ⟨f, hf, ?_⟩
   -- The four parts of the pre-header: entry checks, mark, havocs, invariant assumptions.
   let As : List Command := (d.invs h).mapIdx fun i inv =>
-    .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv
+    .cmd (.check s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv
       (d.emd h i inv))
   let Hs : List Command := Transform.createHavocCmds (d.M h) (d.hmd h)
   let Ss : List Command := (d.invs h).mapIdx fun i inv =>
@@ -2140,7 +2153,7 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
       (.inBlock g' (d.pre h) (As ++ (havocMark h (d.hmd h) :: (Hs ++ Ss))) tr ⟨σe, ρ₀.factory⟩)
       (evA h (d.invs h) (d.emd h) ρ₀.factory σe)
       (.inBlock g' (d.pre h) (havocMark h (d.hmd h) :: (Hs ++ Ss)) tr ⟨σe, ρ₀.factory⟩) :=
-    run_asserts _ (d.invs h) (fun i _ => s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}")
+    run_checks _ (d.invs h) (fun i _ => s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}")
       (fun i inv => d.emd h i inv)
   have h2 : coreCFGStep π (.inBlock g' (d.pre h) (havocMark h (d.hmd h) :: (Hs ++ Ss)) tr
       ⟨σe, ρ₀.factory⟩) [evMark h (d.hmd h) ρ₀.factory σe]
@@ -2651,7 +2664,7 @@ private theorem pre_checks {π params g g' d ρ₀ h blk} (H : SimHyps π params
       (evA h (d.invs h) (d.emd h) ρ₀.factory σ) c := by
   obtain ⟨md', hpre⟩ := H.shape.preBlk h blk hh hb
   have e : preCmds h (d.invs h) (d.hmd h) (d.M h) (d.emd h) (d.amd h) = (d.invs h).mapIdx (fun i inv =>
-      .cmd (.assert s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv
+      .cmd (.check s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}" inv
         (d.emd h i inv))) ++ (havocMark h (d.hmd h) ::
       (Transform.createHavocCmds (d.M h) (d.hmd h) ++ (d.invs h).mapIdx fun i inv =>
         .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv (d.amd h i inv)))) := by
@@ -2661,25 +2674,48 @@ private theorem pre_checks {π params g g' d ρ₀ h blk} (H : SimHyps π params
   have h0 := fetchStep (π := π) (ρ := ⟨σ, ρ₀.factory⟩) hpre
   dsimp only at h0
   rw [e] at h0
-  exact ⟨_, .step _ _ _ _ _ h0 (run_asserts _ (d.invs h)
+  exact ⟨_, .step _ _ _ _ _ h0 (run_checks _ (d.invs h)
     (fun i _ => s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}")
     (fun i inv => d.emd h i inv))⟩
 
-/-- The assertions `A` that end a trace `τ ++ A` hold in a world where the assumptions of `τ`
-    hold, when every assertion occurrence of `τ ++ A` holds where the assumptions before it do. -/
-private theorem asserts_hold {I : ConditionInterp Expression} {wd : I.World}
-    {τ A : Trace Expression}
-    (hv : ∀ pre a post, τ ++ A = pre ++ .assert a :: post →
-      Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
-    (hA : ∀ e ∈ A, ∃ a, e = .assert a) (hτ : Trace.AssumptionsHold Expression I wd τ) :
-    ∀ a, Event.assert a ∈ A → I.holds wd a := by
-  intro a ha
-  obtain ⟨A₁, A₂, rfl⟩ := List.append_of_mem ha
-  refine hv (τ ++ A₁) a A₂ (by simp) fun c hc => ?_
-  rcases List.mem_append.mp hc with hc | hc
-  · exact hτ c hc
-  · obtain ⟨_, he⟩ := hA _ (List.mem_append_left _ hc)
-    cases he
+/-- The conditions `as` of the check-only assertions that end a trace `τ ++ as.map Event.check`
+    hold in a world where the assumptions of `τ` hold, when every assertion occurrence of that
+    trace holds where the assumptions before it do. -/
+private theorem checks_hold {I : ConditionInterp Expression} {wd : I.World} :
+    ∀ {τ : Trace Expression} {as : List (EventArg Expression)},
+    (∀ pre a post, (τ ++ as.map Event.check = pre ++ .assert a :: post ∨
+        τ ++ as.map Event.check = pre ++ .check a :: post) →
+      Trace.AssumptionsHold Expression I wd pre → I.holds wd a) →
+    Trace.AssumptionsHold Expression I wd τ → ∀ a ∈ as, I.holds wd a
+  | _, [], _, _, _, h => nomatch h
+  | τ, a :: as, hv, hτ, c, hc => by
+    have ha : I.holds wd a := hv τ a (as.map Event.check) (.inr (by simp)) hτ
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact ha
+    · refine checks_hold (τ := τ ++ [.check a])
+        (fun pre b post h => hv pre b post (by simpa using h)) (fun d hd => ?_) c hc
+      rcases List.mem_append.mp hd with hd | hd
+      · exact hτ d hd
+      · simp at hd
+
+/-- The invariants `invs` captured in store `σ` hold in a world where their checks in `σ` do,
+    under an interpretation that gives conditions with the same value the same truth. -/
+private theorem invs_hold' {I : ConditionInterp Expression} {wd : I.World}
+    (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
+    {fac : Expression.Factory} (hfac : WellFormedSemanticEval (P := Expression) fac)
+    {σ : SemanticStore Expression} {invs : List Expression.Expr}
+    (lab : Nat → Expression.Expr → String) (mdf : Nat → Expression.Expr → MetaData Expression)
+    (h : ∀ a ∈ invs.mapIdx (fun i inv =>
+      (⟨fac, σ, lab i inv, inv, mdf i inv⟩ : EventArg Expression)), I.holds wd a)
+    (labS : Nat → Expression.Expr → String) (mdS : Nat → Expression.Expr → MetaData Expression) :
+    ∀ a ∈ invs.mapIdx (fun i inv =>
+      (⟨fac, σ, labS i inv, inv, mdS i inv⟩ : EventArg Expression)), I.holds wd a := by
+  intro c hc
+  obtain ⟨i, hi, he⟩ := List.mem_mapIdx.mp hc
+  cases he
+  exact (hstable wd ⟨fac, σ, lab i _, _, mdf i _⟩ ⟨fac, σ, labS i _, _, mdS i _⟩
+    ⟨hfac, rfl, rfl, rfl⟩).1
+    (h _ (List.mem_mapIdx.mpr ⟨i, hi, rfl⟩))
 
 /-- The assumptions of the invariants `invs` in store `σ` hold in a world where their checks in
     `σ` do, under an interpretation that gives conditions with the same value the same truth. -/
@@ -2688,17 +2724,22 @@ private theorem invs_hold {I : ConditionInterp Expression} {wd : I.World}
     {fac : Expression.Factory} (hfac : WellFormedSemanticEval (P := Expression) fac)
     {σ : SemanticStore Expression} {invs : List Expression.Expr}
     (lab : Nat → Expression.Expr → String) (mdf : Nat → Expression.Expr → MetaData Expression)
-    (h : ∀ a, Event.assert a ∈ invs.mapIdx (fun i inv =>
-      (.assert ⟨fac, σ, lab i inv, inv, mdf i inv⟩ : Event Expression)) → I.holds wd a)
+    (h : ∀ a ∈ invs.mapIdx (fun i inv =>
+      (⟨fac, σ, lab i inv, inv, mdf i inv⟩ : EventArg Expression)), I.holds wd a)
     (labS : Nat → Expression.Expr → String) (mdS : Nat → Expression.Expr → MetaData Expression) :
     Trace.AssumptionsHold Expression I wd
       (invs.mapIdx fun i inv => .assume ⟨fac, σ, labS i inv, inv, mdS i inv⟩) := by
   intro c hc
   obtain ⟨i, hi, he⟩ := List.mem_mapIdx.mp hc
   cases he
-  exact (hstable wd ⟨fac, σ, lab i _, _, mdf i _⟩ ⟨fac, σ, labS i _, _, mdS i _⟩
-    ⟨hfac, rfl, rfl, rfl⟩).1
-    (h _ (List.mem_mapIdx.mpr ⟨i, hi, rfl⟩))
+  exact invs_hold' hstable hfac lab mdf h labS mdS _ (List.mem_mapIdx.mpr ⟨i, hi, rfl⟩)
+
+/-- The entry checks of a pre-header carry no assumption. -/
+private theorem evA_assumptionsHold {I : ConditionInterp Expression} {wd : I.World}
+    {h invs md fac σ} :
+    Trace.AssumptionsHold Expression I wd (evA h invs md fac σ) := fun c hc => by
+  obtain ⟨_, _, he⟩ := List.mem_map.mp hc
+  cases he
 
 /-- The block a back edge of the input goes to in the output checks the invariants of its
     header and stops (`BackBlk`), for each block `l` of the input and each of its back edges. -/
@@ -2715,7 +2756,8 @@ private abbrev BackHyp (g g' : DetCFG) (d : CutData) : Prop :=
 private theorem startJ {π params g g' d ρ₀ blk} (H : SimHyps π params g g' d ρ₀)
     {I : ConditionInterp Expression} {wd : I.World}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
-    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
+    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post,
+      (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     (hb : g.blocks.lookup g.entry = some blk) :
     Trace.AssumptionsHold Expression I wd (if d.hdr g.entry = Bool.true then
@@ -2729,13 +2771,9 @@ private theorem startJ {π params g g' d ρ₀ blk} (H : SimHyps π params g g' 
         ρ₀.store) c₁ := by
       show ReflTransTrace (coreCFGStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
       rw [hent]; exact hc₁
-    have hA := asserts_hold (hvw _ _ hrun) (fun e he => by
-      obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp he
-      exact ⟨_, rfl⟩) (fun _ h => nomatch h)
-    refine Trace.AssumptionsHold.append (fun c hc => ?_)
+    have hA := checks_hold (hvw _ _ hrun) (fun _ h => nomatch h)
+    exact Trace.AssumptionsHold.append (by rw [List.nil_append]; exact evA_assumptionsHold)
       (invs_hold hstable H.wf.toWellFormedSemanticEval _ _ hA _ _)
-    obtain ⟨i, _, he⟩ := List.mem_mapIdx.mp hc
-    cases he
   · rw [ite_eq_right hh]
     exact fun _ h => nomatch h
 
@@ -2748,7 +2786,8 @@ private theorem arrJ {π params g g' d ρ₀ t mid l blk f t' t₀ ρ blk₀}
     {wd : I.World}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
-    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
+    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post,
+      (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     (hfac : ρ.factory = ρ₀.factory) (hblk : g.blocks.lookup l = some blk)
     (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ)) (hr2 : R2 mid t')
@@ -2767,9 +2806,18 @@ private theorem arrJ {π params g g' d ρ₀ t mid l blk f t' t₀ ρ blk₀}
   by_cases hh : d.hdr t₀ = Bool.true
   · rw [ite_eq_left hh]
     obtain ⟨htgt, hstep'⟩ := goto_retarget (g' := g') hstep
-    refine Trace.AssumptionsHold.append (Trace.AssumptionsHold.append (hJ hA) fun c hc => ?_) ?_
-    · obtain ⟨i, _, he⟩ := List.mem_mapIdx.mp hc
+    -- The invariants hold in `σρ`, whatever the labels and metadata of their conditions.
+    suffices hI : ∀ (labS : Nat → Expression.Expr → String)
+        (mdS : Nat → Expression.Expr → MetaData Expression),
+        ∀ a ∈ (d.invs t₀).mapIdx (fun i inv =>
+          (⟨ρ₀.factory, σρ, labS i inv, inv, mdS i inv⟩ : EventArg Expression)), I.holds wd a by
+      refine Trace.AssumptionsHold.append
+        (Trace.AssumptionsHold.append (hJ hA) evA_assumptionsHold) fun c hc => ?_
+      obtain ⟨i, hi, he⟩ := List.mem_mapIdx.mp hc
       cases he
+      exact hI (fun i _ => s!"{cfgLoopElimAssumePrefix}invariant_{t₀}_{i}") (d.amd t₀) _
+        (List.mem_mapIdx.mpr ⟨i, hi, rfl⟩)
+    intro labS mdS
     cases hbe : d.BE l t₀ with
     | false =>
       have hft : f t₀ = d.pre t₀ := by rw [hf t₀ hbe]; simp [hh]
@@ -2777,10 +2825,7 @@ private theorem arrJ {π params g g' d ρ₀ t mid l blk f t' t₀ ρ blk₀}
       have hrun := ht'.trans _ (.step _ _ _ _ _ (hstep' f) (hft ▸ hc₁))
       have hrun' : TRun π g' ρ₀ (t' ++ evA t₀ (d.invs t₀) (d.emd t₀) ρ₀.factory σρ) c₁ := by
         simpa using hrun
-      exact invs_hold hstable hWF _ _ (asserts_hold (hvw _ _ hrun')
-        (fun e he => by
-          obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp he
-          exact ⟨_, rfl⟩) hAt') _ _
+      exact invs_hold' hstable hWF _ _ (checks_hold (hvw _ _ hrun') hAt') _ _
     | true =>
       obtain ⟨b, hb', htr⟩ := trun_inBlock ht'
       obtain ⟨f₀, md₀, hlk₀, -⟩ := H.shape.orig l blk hblk
@@ -2789,14 +2834,12 @@ private theorem arrJ {π params g g' d ρ₀ t mid l blk f t' t₀ ρ blk₀}
         rw [hlk₀, htr]
       obtain ⟨lab, md₁, lab', hbk⟩ := hback l blk f md₀ hblk hlk' t₀ htgt hbe
       have hrun := ht'.trans _ (.step _ _ _ _ _ (hstep' f)
-        (.step _ _ _ _ _ (fetchStep hbk) (run_asserts _ (d.invs t₀) (fun i _ => lab i)
+        (.step _ _ _ _ _ (fetchStep hbk) (run_checks _ (d.invs t₀) (fun i _ => lab i)
           (fun i _ => md₁ i))))
-      obtain ⟨c₁, hrun'⟩ : ∃ c₁, TRun π g' ρ₀ (t' ++ (d.invs t₀).mapIdx fun i inv =>
-          .assert ⟨ρ₀.factory, σρ, lab i, inv, md₁ i⟩) c₁ := ⟨_, by simpa using hrun⟩
-      exact invs_hold hstable hWF _ _ (asserts_hold (hvw _ _ hrun')
-        (fun e he => by
-          obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp he
-          exact ⟨_, rfl⟩) hAt') _ _
+      obtain ⟨c₁, hrun'⟩ : ∃ c₁, TRun π g' ρ₀ (t' ++ ((d.invs t₀).mapIdx fun i inv =>
+          (⟨ρ₀.factory, σρ, lab i, inv, md₁ i⟩ : EventArg Expression)).map Event.check) c₁ :=
+        ⟨_, by simpa using hrun⟩
+      exact invs_hold' hstable hWF _ _ (checks_hold (hvw _ _ hrun') hAt') _ _
   · rw [ite_eq_right hh]
     exact hJ hA
 
@@ -2808,7 +2851,8 @@ private theorem simJ_step {π params g g' d ρ₀ t c e c' mid w} (H : SimHyps �
     (hback : BackHyp g g' d) {I : ConditionInterp Expression} {wd : I.World}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
-    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
+    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post,
+      (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     (hs : SimAt π g g' d ρ₀ t c mid w)
     (hJ : Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd mid)
@@ -2855,7 +2899,8 @@ private theorem simJ_run {π params g g' d ρ₀ t c} (H : SimHyps π params g g
     (hback : BackHyp g g' d) {I : ConditionInterp Expression} {wd : I.World}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
-    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
+    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post,
+      (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     (hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) t c) :
     ∃ mid w, SimAt π g g' d ρ₀ t c mid w ∧
@@ -2903,9 +2948,9 @@ private theorem ReflTransTrace.split_at {A : Type _} {E : Type _} {r : A → Lis
     locals are scoped as `WF.WFCFGProp` says, with each back edge going to a block checking the
     invariants of its header, and accept every entry of `g`.  For an interpretation that gives
     conditions with the same value the same truth and under which conditions evaluating to
-    `true` hold, and a world `wd`: if every assertion of every run of `g'` from an entry `ρ₀`
-    holds in `wd` where the assumptions before it do, then so does every assertion of every run
-    of `g` from `ρ₀`. -/
+    `true` hold, and a world `wd`: if every assertion and check of every run of `g'` from an
+    entry `ρ₀` holds in `wd` where the assumptions before it do, then so does every assertion and
+    check of every run of `g` from `ρ₀`. -/
 private theorem assertHolds_of_cutShape {g g' : DetCFG} {d : CutData} (p : Program)
     (proc : Procedure) (params : InitEnvWFParams) (hshape : CutShape g g' d)
     (hback : BackHyp g g' d) (hwf : WF.WFCFGProp p proc g) (hdom : CFG.DomSound g)
@@ -2914,25 +2959,30 @@ private theorem assertHolds_of_cutShape {g g' : DetCFG} {d : CutData} (p : Progr
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {ρ₀ : Imperative.Env Expression} (hinit : CFGInitEnvWF params g ρ₀) (wd : I.World)
     (hvw : ∀ cfg τ, (EventLang.coreCFG π).traceStar ((EventLang.coreCFG π).stmtCfg g' ρ₀) τ cfg →
-      ∀ pre a post, τ = pre ++ .assert a :: post →
+      ∀ pre a post, (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
         Trace.AssumptionsHold Expression I wd pre → I.holds wd a) :
     ∀ cfg τ, (EventLang.coreCFG π).traceStar ((EventLang.coreCFG π).stmtCfg g ρ₀) τ cfg →
-      ∀ pre a post, τ = pre ++ .assert a :: post →
+      ∀ pre a post, (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
         Trace.AssumptionsHold Expression I wd pre → I.holds wd a := by
   intro cfg τ hrun pre a post hτ hpre
+  obtain ⟨ev, hev, hτ⟩ : ∃ ev : Event Expression, (ev = .assert a ∨ ev = .check a) ∧
+      τ = pre ++ ev :: post := by
+    rcases hτ with h | h
+    · exact ⟨_, .inl rfl, h⟩
+    · exact ⟨_, .inr rfl, h⟩
   have H : SimHyps π params g g' d ρ₀ := ⟨hshape, hwf.uniqueLabels, hdom, hwf.domScoped, hinit⟩
   change ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) τ _ at hrun
   obtain ⟨t₀, b, e, b', e₀, e₁, hr₀, hb, rfl, rfl⟩ := ReflTransTrace.split_at hrun hτ
   obtain ⟨mid, w, hs, hJ⟩ := simJ_run H hback hstable htrue
-    (fun τ c'' h => hvw c'' τ h) hr₀
+    (fun τ c'' h pre a post hτ => hvw c'' τ h pre a post hτ) hr₀
   rw [Trace.AssumptionsHold_append] at hpre
-  generalize hem : e₀ ++ Event.assert a :: e₁ = em at hb
+  generalize hem : e₀ ++ ev :: e₁ = em at hb
   cases hb with
   | step_cmd he =>
     obtain ⟨-, -, hfac, -, -, -, -, rfl, blk, done, f, t', -, -, -, -, -, -, ht', hr2, -, -⟩ := hs
     have hr := ht'.trans _ (.step _ _ _ _ _ (.step_cmd he) (.refl _))
     rw [List.append_nil, ← hem] at hr
-    refine hvw _ _ hr (t' ++ e₀) a e₁ (by simp) ?_
+    refine hvw _ _ hr (t' ++ e₀) a e₁ (by rcases hev with rfl | rfl <;> simp) ?_
     rw [Trace.AssumptionsHold_append]
     exact ⟨Trace.mayDropEvents_insertsTrueAssumes_assumptionsHold htrue hr2 (hJ hpre.1), hpre.2⟩
   | _ => simp at hem
@@ -3028,7 +3078,8 @@ private theorem terminal_assumptions {g g' : DetCFG} {d : CutData} (params : Ini
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {ρ₀ ρ' : Imperative.Env Expression} (hinit : CFGInitEnvWF params g ρ₀) {wd : I.World}
-    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
+    (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post,
+      (τ = pre ++ .assert a :: post ∨ τ = pre ++ .check a :: post) →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     {t : Trace Expression} (hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) t
       (.terminal ρ')) :

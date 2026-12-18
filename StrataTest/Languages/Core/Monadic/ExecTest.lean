@@ -126,7 +126,7 @@ def t3 : Statement := .block "o" [setS "x" (iC 5),
 
 -- T4: `assert [a] x == 4` with `x = 3` fails; the last trace event is `a`.
 #guard let r := runB p0 (.block "o" [initI "x" (iC 3),
-  Statement.assert "a" (.eq default (fv "x") (iC 4)) #[]] #[])
+  Statement.check "a" (.eq default (fv "x") (iC 4)) #[]] #[])
   tag r == "failed" && (labels r).getLast? == some "a"
 
 -- T5: `assume [b] false` blocks.
@@ -174,7 +174,7 @@ def pInc : Program := { decls := [mkProc "inc" (.structured [setS "y" (bin intAd
 #guard let r := runB pInc (caller "inc" 5) (ns := ["r"]); tag r == "normal" && intOf r "r" == some 6
 
 /-- A callee with a false assertion followed by a write, and one precondition. -/
-def pBad : Program := { decls := [mkProc "bad" (.structured [Statement.assert "bad" (bC false) #[],
+def pBad : Program := { decls := [mkProc "bad" (.structured [Statement.check "bad" (bC false) #[],
   setS "y" (iC 1)] false) [("pre", chkE (bC true))]] }
 
 -- T9b: the run fails; the trace holds the precondition's assertion and assumption, then the
@@ -219,7 +219,7 @@ def pCfg : Program := { decls := [mkProc "inc" (.cfg { entry := "a", blocks := [
 /-- A CFG callee that asserts `false` when `x < 0`. -/
 def pNeg : Program := { decls := [mkProc "neg" (.cfg { entry := "s", blocks := [
   ("s", { cmds := [], transfer := .condGoto (bin intLtOp (fv "x") (iC 0)) "n" "p" #[] }),
-  ("n", { cmds := [.cmd (.assert "neg" (bC false) #[])], transfer := .finish #[] }),
+  ("n", { cmds := [.cmd (.check "neg" (bC false) #[])], transfer := .finish #[] }),
   ("p", { cmds := [], transfer := .finish #[] })] } false)] }
 
 -- T12b: called with `x = -1`, the run fails at `neg`.
@@ -344,7 +344,7 @@ def evalX (e : Expression.Expr) : Option Expression.Expr := ExecRuntime.eval Cor
 
 -- The run of `init x : int := 3; assert [a] x == 3` ends normally.
 #guard tag (runB p0 (.block "o" [initI "x" (iC 3),
-  Statement.assert "a" (.eq default (fv "x") (iC 3)) #[]] #[])) == "normal"
+  Statement.check "a" (.eq default (fv "x") (iC 3)) #[]] #[])) == "normal"
 
 /-- The reference evaluator evaluates `1 == 1` to `true`. -/
 example (F : Expression.Factory) (σ : CoreStore) : Expression.eval F σ (.eq default (iC 1) (iC 1)) =
@@ -381,8 +381,8 @@ def run10 (s : Statement) : Res := run p0 .body "main" 10 s ρ0 ω0
 /-- The metadata of the checks below: a source-location entry. -/
 def mdL : MetaData Expression := #[{ fld := .label "loc", value := .msg "test.core.st:3:5" }]
 
-/-- `assert [a] false`, with metadata `mdL`. -/
-def assertA : Statement := Statement.assert "a" (bC false) mdL
+/-- `check [a] false`, with metadata `mdL`. -/
+def assertA : Statement := Statement.check "a" (bC false) mdL
 
 /-- `assume [b] false`, with metadata `mdL`. -/
 def assumeB : Statement := Statement.assume "b" (bC false) mdL
@@ -395,7 +395,7 @@ def rejected : Res → Option ExecEvent
 -- The executable run of `assert [a] false` fails at the assertion `a` with metadata `mdL`, whose
 -- truth is `false`.
 #guard tag (run10 assertA) == "failed" &&
-  rejected (run10 assertA) == some ⟨.assert, "a", mdL, some false⟩
+  rejected (run10 assertA) == some ⟨.check, "a", mdL, some false⟩
 
 -- The executable run of `assume [b] false` blocks at the assumption `b` with metadata `mdL`, whose
 -- truth is `false`.
@@ -417,13 +417,13 @@ theorem envAgrees_ρRef (F : Expression.Factory) (hF : F.factory = Core.Factory)
     `mdL`), the last event of its trace. -/
 example (F : Expression.Factory) (hF : F.factory = Core.Factory)
     (se : MState Expression ExecRuntime)
-    (hrun : run10 assertA = some (.error (.failed ⟨.assert, "a", mdL, some false⟩), se)) :
+    (hrun : run10 assertA = some (.error (.failed ⟨.check, "a", mdL, some false⟩), se)) :
     ∃ (ω : Oracle Expression Ref) (a : EventArg Expression) (s' : MState Expression Ref),
       Imperative.Monadic.run Ref p0.findProcByString? .body chkEval "main" 10
           (MAnyConfig.ofConfig (.stmt (.stmt assertA (ρRef F)))) (MState.init ω) =
-        some (.error (.failed (.assert a)), s') ∧
+        some (.error (.failed (.check a)), s') ∧
       (⟨a.label, a.metadata⟩ : AssertId Expression) = ⟨"a", mdL⟩ ∧
-        s'.trace.getLast? = some (.assert a) := by
+        s'.trace.getLast? = some (.check a) := by
   obtain ⟨ω, x', s', hr, hx⟩ := run_transfer_reject p0 .body "main" 10 F
     (boundedEvalSoundAt_coreFactory F hF) assertA ρ0 (ρRef F) (envAgrees_ρRef F hF) ω0 _ se hrun rfl
   rcases x' with _ | (a | a | a) | _ | _ <;> simp only [RejectAgrees] at hx <;>

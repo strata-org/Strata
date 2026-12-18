@@ -1209,7 +1209,7 @@ private partial def liftStmt (s : StmtExprMd) : LiftM (List StmtExprMd) := do
       let notC : StmtExprMd := ⟨.Call none { text := Operation.Not.procName } [c'] [], c.source⟩
       -- The invariants are checked where the `while` case checks them: after the
       -- condition for a `while`, before each run of the body for a `do`/`while`.
-      let invChecks := invs.map fun inv => (⟨.Assert inv none, inv.source⟩ : StmtExprMd)
+      let invChecks := invs.map fun inv => (⟨.Assert inv none true, inv.source⟩ : StmtExprMd)
       let test := pc ++ [⟨.IfThenElse notC ⟨.Goto label .blockEnd, src⟩ none, src⟩]
       let loopBody := if postTest then invChecks ++ body' :: test
         else pc ++ invChecks ++ [⟨.IfThenElse notC ⟨.Goto label .blockEnd, src⟩ none, src⟩, body']
@@ -1229,9 +1229,9 @@ private partial def liftStmt (s : StmtExprMd) : LiftM (List StmtExprMd) := do
   | .Throw v => do
       let (pre, v') ← liftExpr v
       pure (pre ++ [⟨.Throw v', src⟩])
-  | .Assert c summary => do
+  | .Assert c summary checkOnly => do
       let (pre, c') ← liftExpr c
-      pure (pre ++ [⟨.Assert c' summary, src⟩])
+      pure (pre ++ [⟨.Assert c' summary checkOnly, src⟩])
   | _ => do
       let (pre, e') ← liftExpr s
       pure (pre ++ [e'])
@@ -2297,9 +2297,9 @@ def evalExpr (cfg : ExternalBackendM m) : Nat → StmtExpr → EvalM m Value
             | none => do
               let outs ← invokeCallee cfg fuel site callee argVals
               pure (outs[0]?.getD default)
-  | fuel + 1, .Assert cond summary => do
+  | fuel + 1, .Assert cond summary checkOnly => do
       -- An `assert` in expression position: same check, and its value is unused.
-      evalStmt cfg fuel ⟨.Assert cond summary, .unknown⟩
+      evalStmt cfg fuel ⟨.Assert cond summary checkOnly, .unknown⟩
       pure default
   | fuel + 1, .Assume cond => do
       evalStmt cfg fuel ⟨.Assume cond, .unknown⟩
@@ -2452,7 +2452,7 @@ def evalStmt (cfg : ExternalBackendM m) : Nat → Strata.Laurel.StmtExprMd → E
       let base := (← get).cursor
       withOpenLabel label (do
         for (inv, i) in invariants.zipIdx do
-          evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i "on entry")), inv.source⟩
+          evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i "on entry")) true, inv.source⟩
         tryCatch (do let _ ← withBlockScope stmts (evalStmtList cfg fuel stmts (asExpr := false))) fun
           | .exit_ l =>
               if l == label then
@@ -2547,7 +2547,7 @@ def evalStmt (cfg : ExternalBackendM m) : Nat → Strata.Laurel.StmtExprMd → E
       -- the body. The termination measure is a proof obligation only and is not run.
       let checkOn (phase : String) : EvalM m Unit :=
         for (inv, i) in invariants.zipIdx do
-          evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i phase)), inv.source⟩
+          evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i phase)) true, inv.source⟩
       let checkInvariants : EvalM m Unit := checkOn "maintained"
       let st ← get
       -- The body is the loop's only child, so it shares the loop's own position
@@ -2650,7 +2650,9 @@ def evalStmt (cfg : ExternalBackendM m) : Nat → Strata.Laurel.StmtExprMd → E
       emitEvent (.assume cond source (← get))
       let v ← evalExprMd cfg fuel cond
       unless ← liftM (isTrue cfg v) do throw .infeasible
-  | fuel + 1, ⟨.Assert cond summary, stmtSource⟩ => do
+  -- An assert and a check-only assert (`checkOnly`) are checked alike: a failure is recorded
+  -- and the run goes on.
+  | fuel + 1, ⟨.Assert cond summary _checkOnly, stmtSource⟩ => do
       let before ← get
       let v ← evalExprMd cfg fuel cond
       -- Use `stmtSource` (the whole `assert` statement's range, not just the
@@ -2711,7 +2713,7 @@ def evalBlockLoop (cfg : ExternalBackendM m) (fuel : Nat) (stmts : List StmtExpr
   | 0 => throw .outOfFuel
   | fuel + 1 => do
     for (inv, i) in invariants.zipIdx do
-      evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i "maintained")), inv.source⟩
+      evalStmt cfg fuel ⟨.Assert inv (some (invariantSummary i "maintained")) true, inv.source⟩
     tryCatch (do let _ ← withBlockScope stmts (evalStmtList cfg fuel stmts (asExpr := false))) fun
       | .exit_ l =>
           if l == label then

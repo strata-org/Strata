@@ -35,7 +35,7 @@ def trivialPgm :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [t]: (x == x);
+  check [t]: (x == x);
 };
 #end
 

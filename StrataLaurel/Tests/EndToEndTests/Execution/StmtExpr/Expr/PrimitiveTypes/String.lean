@@ -19,8 +19,8 @@ procedure testStringKO()
   opaque
 {
   var message: string := "Hello";
-  assert(message == "Hell");
-//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check(message == "Hell");
+//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 
   return message
 };
@@ -31,7 +31,7 @@ returns (result: string)
   opaque
 {
   var message: string := "Hello";
-  assert(message == "Hello");
+  check(message == "Hello");
 
   return message
 };
@@ -41,7 +41,7 @@ procedure testStringLiteralConcatOK()
   opaque
 {
   var result: string := "a" ^ "b";
-  assert(result == "ab")
+  check(result == "ab")
 };
 
 procedure testStringLiteralConcatKO()
@@ -49,8 +49,8 @@ procedure testStringLiteralConcatKO()
   opaque
 {
   var result: string := "a" ^ "b";
-  assert(result == "cd")
-//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check(result == "cd")
+//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testStringVarConcatOK()
@@ -59,7 +59,7 @@ procedure testStringVarConcatOK()
 {
   var x: string := "Hello";
   var result: string := x ^ " World";
-  assert(result == "Hello World")
+  check(result == "Hello World")
 };
 
 procedure testStringVarConcatKO()
@@ -68,8 +68,8 @@ procedure testStringVarConcatKO()
 {
   var x: string := "Hello";
   var result: string := x ^ " World";
-  assert(result == "Goodbye")
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check(result == "Goodbye")
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -100,12 +100,12 @@ procedure testStringOrderingOK()
 {
   var a: string := "apple";
   var b: string := "banana";
-  assert(a < b);
-  assert(a <= b);
-  assert(b > a);
-  assert(b >= a);
-  assert(a <= a);
-  assert(a >= a)
+  check(a < b);
+  check(a <= b);
+  check(b > a);
+  check(b >= a);
+  check(a <= a);
+  check(a >= a)
 };
 
 procedure testStringOrderingPrefixOK()
@@ -114,8 +114,8 @@ procedure testStringOrderingPrefixOK()
 {
   var a: string := "ab";
   var b: string := "abc";
-  assert(a < b);
-  assert(!(b < a))
+  check(a < b);
+  check(!(b < a))
 };
 
 procedure testStringOrderingCaseOK()
@@ -124,7 +124,7 @@ procedure testStringOrderingCaseOK()
 {
   var a: string := "Zebra";
   var b: string := "apple";
-  assert(a < b)
+  check(a < b)
 };
 
 procedure testStringOrderingKO()
@@ -133,8 +133,8 @@ procedure testStringOrderingKO()
 {
   var a: string := "apple";
   var b: string := "banana";
-  assert(b < a)
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check(b < a)
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure testStringOrderingStrictKO()
@@ -142,8 +142,8 @@ procedure testStringOrderingStrictKO()
   opaque
 {
   var a: string := "apple";
-  assert(a < a)
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check(a < a)
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -171,9 +171,9 @@ procedure testStringOrderingNonAsciiInterpretOnly()
 {
   var a: string := "hello";
   var b: string := "héllo";
-  assert(a < b);
-  assert(b > a);
-  assert(!(b < a))
+  check(a < b);
+  check(b > a);
+  check(!(b < a))
 };
 #end
 
@@ -186,14 +186,14 @@ procedure testStringPrimitivesOK()
   opaque
 {
   var s: string := "hello";
-  assert($strLength(s) == 5);
-  assert($strAt(s, 1) == "e");
-  assert($strAt(s, 5) == "");
-  assert($strToCode($strAt(s, 0)) == 104);
-  assert($strToCode(s) == -1);
-  assert($strFromCode(104) ^ $strAt(s, 4) == "ho");
-  assert($strFromInt(42) == "42");
-  assert($strFromInt(-1) == "")
+  check($strLength(s) == 5);
+  check($strAt(s, 1) == "e");
+  check($strAt(s, 5) == "");
+  check($strToCode($strAt(s, 0)) == 104);
+  check($strToCode(s) == -1);
+  check($strFromCode(104) ^ $strAt(s, 4) == "ho");
+  check($strFromInt(42) == "42");
+  check($strFromInt(-1) == "")
 };
 
 procedure testStringLengthKO()
@@ -201,8 +201,8 @@ procedure testStringLengthKO()
   opaque
 {
   var s: string := "hello";
-  assert($strLength(s) == 4)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check($strLength(s) == 4)
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -216,7 +216,7 @@ procedure testStringFromCodeSurrogate()
   opaque
 {
   var c: int := 55296;
-  assert($strLength($strFromCode(c)) == 1)
+  check($strLength($strFromCode(c)) == 1)
 };
 #end
 
@@ -233,6 +233,6 @@ procedure outsideAlphabet()
 {
   var s: string := "a𰀀b";
 //                 ^^^^^ not-yet-implemented: string literals with a code point at or above U+30000 are not supported: Core's strings are SMT-LIB strings
-  assert(s == s)
+  check(s == s)
 };
 #end

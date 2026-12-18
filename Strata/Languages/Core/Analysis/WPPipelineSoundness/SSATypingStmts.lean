@@ -370,7 +370,7 @@ theorem ssaList_wellTyped {fac : Lambda.Factory CoreLParams} {C : LContext CoreL
     intro mk b l e md rest s out s' hmk _ ih ts tsF ots hW hG hR hF hI hC
     obtain ⟨ts1, hs, hr⟩ := cons_inv hW
     rw [collect_cmd] at hG
-    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     all_goals
       simp only [Cmd.initTypes, Cmd.readExprs, List.flatMap_cons, List.flatMap_nil,
         List.append_nil, List.nil_append, List.append_eq_nil_iff] at hG
@@ -392,6 +392,13 @@ theorem ssaList_wellTyped {fac : Lambda.Factory CoreLParams} {C : LContext CoreL
       | assert _ _ _ _ he heq =>
         obtain ⟨hwt, hg, ⟨ots', hw'⟩, hc', hm'⟩ := go true hC.1 he rfl heq
         refine ⟨⟨ots', .cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.assert _ _ _ _ _ hwt
+          (Strata.Util.HMaps.Equiv.refl _)))) hw'⟩, ?_, ?_⟩
+        · rw [collect_cmd, hc']; simp [Cmd.initTypes, Cmd.readExprs, hg]
+        · simp only [Block.modifiedVars, hm']; rfl
+    · cases cmd_inv hs with
+      | check _ _ _ _ he heq =>
+        obtain ⟨hwt, hg, ⟨ots', hw'⟩, hc', hm'⟩ := go true hC.1 he rfl heq
+        refine ⟨⟨ots', .cons _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.cmd _ _ _ (.check _ _ _ _ _ hwt
           (Strata.Util.HMaps.Equiv.refl _)))) hw'⟩, ?_, ?_⟩
         · rw [collect_cmd, hc']; simp [Cmd.initTypes, Cmd.readExprs, hg]
         · simp only [Block.modifiedVars, hm']; rfl

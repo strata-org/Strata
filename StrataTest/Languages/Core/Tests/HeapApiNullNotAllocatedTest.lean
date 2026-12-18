@@ -48,14 +48,14 @@ spec {
 
 procedure nullNotAllocated (h : Heap)
 {
-  assert [null_unallocated]: !(|Heap.allocated|(h, Null));
+  check [null_unallocated]: !(|Heap.allocated|(h, Null));
 };
 
 procedure freshNotNull (h : Heap, t : Tag, c : Ref, out r : Ref)
 {
   var h1 : Heap := h;
   call Heap.new(inout h1, t, out r);
-  assert [fresh_not_null]: !(r == Null);
+  check [fresh_not_null]: !(r == Null);
 };
 #end
 

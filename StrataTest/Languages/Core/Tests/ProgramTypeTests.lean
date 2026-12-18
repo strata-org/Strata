@@ -36,7 +36,7 @@ def bad_prog : Program := { decls := [
                   preconditions := [],
                   postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~fooAliasVal == ~fooVal)] .empty
+                Statement.check "test" eb[(~fooAliasVal == ~fooVal)] .empty
               ] false
       } .empty
 ]}
@@ -67,7 +67,7 @@ def good_prog : Program := { decls := [
                   preconditions := [],
                   postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~fooAliasVal == ~fooVal)] .empty
+                Statement.check "test" eb[(~fooAliasVal == ~fooVal)] .empty
               ] false
       } .empty
 ]}
@@ -91,7 +91,7 @@ function fooAliasVal<a> () : Foo a bool;
 function fooVal () : Foo int bool;
 procedure P ()
 {
-  assert [test]: fooAliasVal == fooVal;
+  check [test]: fooAliasVal == fooVal;
 };
 -/
 #guard_msgs in
@@ -109,7 +109,7 @@ def paramAliasMatch : Program := { decls := [
       .proc { header := {name := "P", typeArgs := [], inputs := [], outputs := [] },
               spec := { preconditions := [], postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~p1 == ~p2)] .empty
+                Statement.check "test" eb[(~p1 == ~p2)] .empty
               ] false } .empty
 ]}
 
@@ -131,7 +131,7 @@ function p1 () : Map int bool;
 function p2 () : Map int bool;
 procedure P ()
 {
-  assert [test]: p1 == p2;
+  check [test]: p1 == p2;
 };
 -/
 #guard_msgs in
@@ -147,7 +147,7 @@ def paramAliasMismatch : Program := { decls := [
       .proc { header := {name := "P", typeArgs := [], inputs := [], outputs := [] },
               spec := { preconditions := [], postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~p1 == ~p2)] .empty
+                Statement.check "test" eb[(~p1 == ~p2)] .empty
               ] false } .empty
 ]}
 
@@ -179,14 +179,14 @@ def outOfScopeVarProg : Program := { decls := [
                            Statement.set "q" eb[#2] .empty,
                            Statement.set "y" eb[#true] .empty]
                   .empty,
-                Statement.assert "y_check" eb[y == #true] .empty,
-                Statement.assert "q_check" eb[q == #1] .empty
+                Statement.check "y_check" eb[y == #true] .empty,
+                Statement.check "q_check" eb[q == #1] .empty
               ] false
       } .empty
 ]}
 
 /--
-info: error: Procedure 'P': [assert [q_check] (q == #1)] No free variables are allowed here!
+info: error: Procedure 'P': [check [q_check] (q == #1)] No free variables are allowed here!
 Free Variables: [q]
 -/
 #guard_msgs in
@@ -197,11 +197,11 @@ Free Variables: [q]
 private def assertProg (e : Expression.Expr) : Program :=
   { decls := [.proc { header := { name := "P", typeArgs := [], inputs := [], outputs := [] },
                       spec := { preconditions := [], postconditions := [] },
-                      body := .structured [Statement.assert "a" e .empty] false } .empty] }
+                      body := .structured [Statement.check "a" e .empty] false } .empty] }
 
 -- An unbound variable is reported before a type error to its left.
 /--
-info: REJECTED: Procedure 'P': [assert [a] ((#1 == #true) == x)] No free variables are allowed here!
+info: REJECTED: Procedure 'P': [check [a] ((#1 == #true) == x)] No free variables are allowed here!
 Free Variables: [x]
 -/
 #guard_msgs in
@@ -211,7 +211,7 @@ Free Variables: [x]
 
 -- A free variable named like the generated binder is reported as unbound.
 /--
-info: REJECTED: Procedure 'P': [assert [a] (∀ (bvar:int) ($__var0 == %0))] No free variables are allowed here!
+info: REJECTED: Procedure 'P': [check [a] (∀ (bvar:int) ($__var0 == %0))] No free variables are allowed here!
 Free Variables: [$__var0]
 -/
 #guard_msgs in
@@ -323,7 +323,7 @@ info: ok: program Core;
 
 procedure l ()
 {
-  assert [l]: y@1 == z@1;
+  check [l]: y@1 == z@1;
 };
 -/
 #guard_msgs in
@@ -468,7 +468,7 @@ private def rigidAnnotationBodyPgm : Program := { decls := [
                       inputs := [("x", .ftvar "a")], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured [
-            Statement.assert "eq"
+            Statement.check "eq"
               (.eq Core.coreLoc (.read Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))
                       (.read Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))) .empty
           ] false } .empty
@@ -484,7 +484,7 @@ private def ordinaryAnnotationPgm : Program := { decls := [
                       inputs := [("x", mty[int])], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured [
-            Statement.assert "eq"
+            Statement.check "eq"
               (.eq Core.coreLoc (.read Core.coreLoc "x" (some mty[int]))
                 (.read Core.coreLoc "x" (some mty[int]))) .empty
           ] false } .empty
@@ -498,7 +498,7 @@ info: ok: program Core;
 
 procedure P (x : int)
 {
-  assert [eq]: x == x;
+  check [eq]: x == x;
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -510,7 +510,7 @@ private def transformPrefixVarNamePgm : Program := { decls := [
                       inputs := [("$__liftfncl_x", mty[int])], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured [
-            Statement.assert "eq"
+            Statement.check "eq"
               (.eq Core.coreLoc (.read Core.coreLoc "$__liftfncl_x" (some mty[int]))
                       (.read Core.coreLoc "$__liftfncl_x" (some mty[int]))) .empty
           ] false } .empty
@@ -524,7 +524,7 @@ info: ok: program Core;
 
 procedure P ($__liftfncl_x : int)
 {
-  assert [eq]: $__liftfncl_x == $__liftfncl_x;
+  check [eq]: $__liftfncl_x == $__liftfncl_x;
 };
 -/
 #guard_msgs (whitespace := lax) in

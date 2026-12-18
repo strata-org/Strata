@@ -51,14 +51,14 @@ axiom [modT]: kmodT == int.safeModT(a, 0);
 
 procedure P()
 {
-  assert [sdivPlain]: ksdiv == bv8.sDiv(x, bv{8}(0));
-  assert [smodPlain]: ksmod == bv8.sMod(bv{8}(128), bv{8}(255));
-  assert [addPlain]: kadd == bv8.add(bv{8}(127), x);
-  assert [negPlain]: kneg == bv8.neg(bv{8}(128));
-  assert [divPlain]: kdiv == int.div(a, 0);
-  assert [modPlain]: kmod == int.mod(a, 0);
-  assert [divTPlain]: kdivT == int.divT(a, 0);
-  assert [modTPlain]: kmodT == int.modT(a, 0);
+  check [sdivPlain]: ksdiv == bv8.sDiv(x, bv{8}(0));
+  check [smodPlain]: ksmod == bv8.sMod(bv{8}(128), bv{8}(255));
+  check [addPlain]: kadd == bv8.add(bv{8}(127), x);
+  check [negPlain]: kneg == bv8.neg(bv{8}(128));
+  check [divPlain]: kdiv == int.div(a, 0);
+  check [modPlain]: kmod == int.mod(a, 0);
+  check [divTPlain]: kdivT == int.divT(a, 0);
+  check [modTPlain]: kmodT == int.modT(a, 0);
 };
 #end
 

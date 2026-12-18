@@ -35,7 +35,7 @@ theorem idents_sub_fv_defs {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ident] [Has
     [HasFvar P] [HasFvars P] {L : PStmts P} (h : Block.treeForm L = true) :
     ∀ x ∈ Block.idents L, x ∈ Block.freeVars L ++ Block.definedVars L false := by
   induction L using Block.treeForm.induct with
-  | case8 => rw [Block.treeForm] at h <;> grind
+  | case9 => rw [Block.treeForm] at h <;> grind
   | case7 t e md rest iht ihe =>
     simp only [Block.treeForm, Bool.and_eq_true, List.isEmpty_iff] at h
     obtain ⟨⟨rfl, ht⟩, he⟩ := h
@@ -56,7 +56,7 @@ theorem touched_sub_fv_defs {P : PureExpr} [BEq P.Ident] [LawfulBEq P.Ident] [Ha
     [HasFvar P] [HasFvars P] {L : PStmts P} (h : Block.treeForm L = true) :
     ∀ x ∈ Block.touchedVars L, x ∈ Block.freeVars L ++ Block.definedVars L false := by
   induction L using Block.treeForm.induct with
-  | case8 => rw [Block.treeForm] at h <;> grind
+  | case9 => rw [Block.treeForm] at h <;> grind
   | case7 t e md rest iht ihe =>
     simp only [Block.treeForm, Bool.and_eq_true, List.isEmpty_iff] at h
     obtain ⟨⟨rfl, ht⟩, he⟩ := h
@@ -88,7 +88,7 @@ theorem defUse_of_treeForm {P : PureExpr} [DecidableEq P.Ident] [BEq P.Ident] [L
     Block.defUseWellFormed D decl L = true := by
   induction L using Block.treeForm.induct generalizing D with
   | case1 => rfl
-  | case8 => rw [Block.treeForm] at h <;> grind
+  | case9 => rw [Block.treeForm] at h <;> grind
   | case7 t e md rest iht ihe =>
     simp only [Block.treeForm, Bool.and_eq_true, List.isEmpty_iff] at h
     obtain ⟨⟨rfl, ht⟩, he⟩ := h

@@ -111,10 +111,10 @@ private theorem CmdWellTyped.preserves_storeFresh {F : Expression.Factory}
     simp only [mapCmdTys_init, ExprOrNondet.map] at hmap
     cases hmap
     exact init_preserves_storeFresh hequiv hfresh he
-  | set_det | set_nondet | assert | assume | cover =>
+  | set_det | set_nondet | assert | check | assume | cover =>
     rename_i hequiv
-    simp only [mapCmdTys_set, mapCmdTys_assert, mapCmdTys_assume, mapCmdTys_cover,
-      ExprOrNondet.map] at hmap
+    simp only [mapCmdTys_set, mapCmdTys_assert, mapCmdTys_check, mapCmdTys_assume,
+      mapCmdTys_cover, ExprOrNondet.map] at hmap
     cases hmap
     exact preserves_storeFresh_of_not_init hequiv he (fun _ _ _ _ hne => nomatch hne) hfresh
 
@@ -144,10 +144,10 @@ private theorem CmdWellTyped.preserves_storeHasTyping {F : Expression.Factory}
     rw [TypeScopes.instVarTyping_insert hequiv]
     subst hxty
     exact EvalCmdE.init_storeHasTyping he hs
-  | set_det | set_nondet | assert | assume | cover =>
+  | set_det | set_nondet | assert | check | assume | cover =>
     rename_i hequiv
-    simp only [mapCmdTys_set, mapCmdTys_assert, mapCmdTys_assume, mapCmdTys_cover,
-      ExprOrNondet.map] at hmap
+    simp only [mapCmdTys_set, mapCmdTys_assert, mapCmdTys_check, mapCmdTys_assume,
+      mapCmdTys_cover, ExprOrNondet.map] at hmap
     cases hmap
     exact storeHasTyping_of_equiv hequiv
       (EvalCmdE.preserves_storeHasTyping he (fun _ _ _ _ hne => nomatch hne) hs)

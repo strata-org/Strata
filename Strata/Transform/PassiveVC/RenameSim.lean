@@ -150,13 +150,15 @@ theorem Agree.eval_rename {F : Expression.Factory} {σ σs : SemanticStore Expre
   eval_renameExpr hV hσ hσs fun x hx => hA x (hr x hx)
 
 /-- What the passive commands `out` of a source command `c` (`processCmd` at the map `m`) say
-    in the passive store `σ`, against the source store `σs` before `c`: an assertion, a cover or
-    an assumption becomes the same command, the metadata of a check extended
+    in the passive store `σ`, against the source store `σs` before `c`: an assertion, a check, a
+    cover or an assumption becomes the same command, the metadata of a check extended
     (`withVarsAt`), with a condition evaluating as the source's; a write becomes assumptions
     that hold. -/
 @[expose] def CmdImg (F : Expression.Factory) (σ σs : SemanticStore Expression) (nm : Naming)
     (m : IncMap Expression) : Cmd Expression → List (Cmd Expression) → Prop
   | .assert l e md, out => ∃ e', out = [.assert l e' (withVarsAt nm m md)] ∧
+      Expression.eval F σ e' = Expression.eval F σs e
+  | .check l e md, out => ∃ e', out = [.check l e' (withVarsAt nm m md)] ∧
       Expression.eval F σ e' = Expression.eval F σs e
   | .cover l e md, out => ∃ e', out = [.cover l e' (withVarsAt nm m md)] ∧
       Expression.eval F σ e' = Expression.eval F σs e
@@ -221,7 +223,7 @@ theorem processCmd_sim {cmd : Cmd Expression} {tr : List (Imperative.Event Expre
   have hchk := hA.mono (D' := fun y => D y ∨ y ∈ ([] : List Expression.Ident))
     fun _ hy => hy.resolve_right List.not_mem_nil
   cases hr with
-  | eval_assert | eval_cover | eval_assume =>
+  | eval_assert | eval_check | eval_cover | eval_assume =>
     cases hp
     exact ⟨hchk, ⟨_, rfl, hA.eval_rename hV hσ hσs tys hrd⟩, nofun, rfl⟩
   | eval_init he hi _ _ | eval_set he hi _ _ =>
@@ -279,7 +281,7 @@ theorem EvalCmdE.wellFormed {F : Expression.Factory} {σs σs' : SemanticStore E
     obtain ⟨-, hx, hfr⟩ := hu
     obtain ⟨_, _, _, _, hty'⟩ := hty
     exact hw (LawfulHasVal.valueOfTy_isVal _ _ _ hty') hfr hx
-  | eval_assert | eval_cover | eval_assume => exact hσs
+  | eval_assert | eval_check | eval_cover | eval_assume => exact hσs
 
 /-- One step of the fold of `processCmds`: passify the command `c` and append its output. -/
 @[expose] def pcStep (nm : Naming) (tys : TyMap Expression) (inline : Expression.Ty → Bool)
@@ -300,15 +302,17 @@ theorem processCmds_eq (nm : Naming) (tys : TyMap Expression) (inline : Expressi
 @[expose] def CheckImgOf (nm : Naming) (m : IncMap Expression) :
     Imperative.Event Expression → Cmd Expression → Prop
   | .assert a, c' => ∃ e', c' = .assert a.label e' (withVarsAt nm m a.metadata)
+  | .check a, c' => ∃ e', c' = .check a.label e' (withVarsAt nm m a.metadata)
   | .cover a, c' => ∃ e', c' = .cover a.label e' (withVarsAt nm m a.metadata)
-  | _, _ => False
+  | .assume _, _ => False
 
-/-- The event `ev` fails: an assertion whose condition evaluates to false, or a cover whose
-    condition evaluates to true, in the event's store. -/
+/-- The event `ev` fails: an assertion or a check whose condition evaluates to false, or a cover
+    whose condition evaluates to true, in the event's store. -/
 @[expose] def EventFails : Imperative.Event Expression → Prop
-  | .assert a => Expression.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory)
+  | .assert a | .check a =>
+    Expression.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory)
   | .cover a => Expression.eval a.factory a.store a.expr = some (HasBool.ttVal a.factory)
-  | _ => False
+  | .assume _ => False
 
 section
 variable {F : Expression.Factory} {σ : SemanticStore Expression} {nm : Naming}
@@ -330,6 +334,7 @@ theorem SimRun.assumes {σs : SemanticStore Expression} {m : IncMap Expression}
           EvB F σ e true := fun hi => (hi _ hm).elim fun _ ⟨_, _, he, h⟩ => by cases he; exact h
       cases hc with
       | eval_assert => obtain ⟨e', rfl, -⟩ := himg; simp at hm
+      | eval_check => obtain ⟨e', rfl, -⟩ := himg; simp at hm
       | eval_cover => obtain ⟨e', rfl, -⟩ := himg; simp at hm
       | eval_assume =>
         obtain ⟨e', rfl, he⟩ := himg
@@ -373,7 +378,7 @@ theorem SimRun.claim {σs : SemanticStore Expression} {m : IncMap Expression}
         subst he
         refine ⟨[], _, out, m, rfl, (fun _ _ _ h => nomatch h), ?_, ⟨e', rfl⟩⟩
         exact hev.trans hf
-      | eval_cover =>
+      | eval_check | eval_cover =>
         obtain ⟨e', rfl, hev⟩ := himg
         rcases evs with _ | ⟨_, evs⟩
         rotate_left

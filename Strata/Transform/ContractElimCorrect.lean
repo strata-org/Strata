@@ -52,7 +52,7 @@ Fix the input's procedures `π` and the output's `π'`.
    the commands of callee bodies:
    2.1. A base command, or a call of a procedure the output keeps: the same rule, with the body's
         run matched by 1.
-   2.2. A call of an opaque procedure `P` that is split: in the output `P` asserts and assumes
+   2.2. A call of an opaque procedure `P` that is split: in the output `P` checks and assumes
         the preconditions, calls the implementation, which is opaque and has no contract, so it
         havocs the outputs as the call of `P` does, then assumes the postconditions. The call
         from `P` to its implementation rebuilds the frame `P` runs in (`selfEntry`) and writes
@@ -427,7 +427,7 @@ private theorem tyAgree_cmd {π : String → Option Procedure} {fac : Expression
       obtain ⟨hx, _, hother⟩ := hi
       exact ⟨prev, (hother y fun e => by subst e; simp [hx] at hy).trans hy, .inl rfl⟩
     | eval_set _ hu hty _ | eval_set_nondet hu hty _ => exact (TyAgree.refl _ _).update hu hty
-    | eval_assert | eval_assume | eval_cover => exact TyAgree.refl _ _
+    | eval_assert | eval_check | eval_assume | eval_cover => exact TyAgree.refl _ _
   | call_sem _ _ _ _ hexit | call_abstract_sem _ _ _ _ hexit =>
     obtain ⟨-, _, -, hup, hrel⟩ := hexit
     exact TyAgree.updates hup hrel (TyAgree.refl _ _)
@@ -614,7 +614,7 @@ private theorem checkCmds_run {π : String → Option Procedure} {fac : Expressi
     simp only [checkCmds, Calls.assertThenAssumeEvents, ListMap.toList, List.flatMap_cons] at h ⊢
     by_cases hd : check.attr = .Default
     · have hs := (CmdsRun.cons (E := EvalCommandE π) (fac := fac) (σ := σ) (cs := [])
-        (EvalCmdExtE.cmd_sem (EvalCmdE.eval_assert (label := label) (e := check.expr)
+        (EvalCmdExtE.cmd_sem (EvalCmdE.eval_check (label := label) (e := check.expr)
           (md := check.md))) .nil).append h
       simpa [hd] using hs
     · simpa [hd] using h
@@ -631,10 +631,10 @@ private theorem assumeCmds_run {π : String → Option Procedure} {fac : Express
     simpa [assumeCmds, Check.assumes, HasPassiveCmds.assume, Calls.assumeEvents,
       ListMap.toList] using h
 
-/-- An assertion or assumption command keeps the store and emits its event. -/
+/-- A check or an assumption command keeps the store and emits its event. -/
 private theorem passive_inv {π : String → Option Procedure} {fac : Expression.Factory}
     {σ σ' : CoreStore} {c : Cmd Expression} {t : Trace Expression}
-    (hc : (∃ l e md, c = .assert l e md) ∨ ∃ l e md, c = .assume l e md)
+    (hc : (∃ l e md, c = .check l e md) ∨ ∃ l e md, c = .assume l e md)
     (h : EvalCommandE π fac σ (.cmd c) σ' t) :
     σ' = σ ∧ EvalCmdE (P := Expression) fac σ c σ t := by
   cases h with
@@ -651,7 +651,7 @@ theorem checkCmds_inv {π : String → Option Procedure} {fac : Expression.Facto
     simp only [checkCmds, ListMap.toList, List.flatMap_cons] at h
     obtain ⟨σ₁, e₁, e₂, rfl, h₁, h₂⟩ := CmdsRun.append_inv h
     have hfirst : σ₁ = σ ∧ e₁ = (if check.attr = .Default then
-        [Event.assert ⟨fac, σ, label, check.expr, check.md⟩] else []) ++
+        [Event.check ⟨fac, σ, label, check.expr, check.md⟩] else []) ++
         [Event.assume ⟨fac, σ, label, check.expr, check.md⟩] := by
       by_cases hd : check.attr = .Default
       · simp only [hd, ite_true, List.cons_append, List.nil_append] at h₁ ⊢
@@ -716,7 +716,7 @@ private theorem holds_congr {fac : Expression.Factory} {σ : CoreStore} {e : Exp
     {l₁ l₂ : String} {m₁ m₂ : MetaData Expression} :
     Holds ⟨fac, σ, l₁, e, m₁⟩ ↔ Holds ⟨fac, σ, l₂, e, m₂⟩ := Iff.rfl
 
-/-- The events of the clauses `l`, asserted then assumed, match whatever metadata they carry. -/
+/-- The events of the clauses `l`, checked then assumed, match whatever metadata they carry. -/
 private theorem rel₂_assertThenAssume (fac : Expression.Factory) (σ : CoreStore)
     (m₁ m₂ m₃ m₄ : MetaData Expression → MetaData Expression) :
     ∀ (l : List (String × Procedure.Check)),
@@ -744,7 +744,7 @@ private theorem mdUpTo_id (m : MetaData Expression → MetaData Expression) : Md
 private theorem mdUpTo_set (md : MetaData Expression) :
     MdUpTo (·.setCallSiteFileRange md) id := fun _ => .inr ⟨md, rfl⟩
 
-/-- The events of the clauses `l`, asserted then assumed, match event for event when their
+/-- The events of the clauses `l`, checked then assumed, match event for event when their
     metadata agree up to a call site's file range. -/
 private theorem match_assertThenAssume (fac : Expression.Factory) (σ : CoreStore)
     {m₁ m₂ m₃ m₄ : MetaData Expression → MetaData Expression} (h₁ : MdUpTo m₁ m₃)
@@ -770,7 +770,7 @@ private theorem match_assumeEvents (fac : Expression.Factory) (σ : CoreStore)
   | [] => .nil
   | _ :: l => .cons ⟨rfl, rfl, rfl, rfl, .inr ⟨md, rfl⟩⟩ (match_assumeEvents fac σ md l)
 
-/-- Every assumption of the clauses `l` is one the clauses' events, asserted then assumed with
+/-- Every assumption of the clauses `l` is one the clauses' events, checked then assumed with
     their own metadata, make. -/
 private theorem assumeEvents_sub {fac : Expression.Factory} {σ : CoreStore}
     (m : MetaData Expression → MetaData Expression) {l : List (String × Procedure.Check)} :
@@ -1392,7 +1392,7 @@ private theorem impl_run {π' : String → Option Procedure} {pfx : String} {pi 
   exact ReflTransTrace.trans _ hc (.step _ _ _ _ _ StepStmtE.step_stmts_nil (.refl _))
 
 /-- The run of the body of `wrapper pfx pi args` around a run of the call to the implementation
-    from `σAO` to `σ₂`: assert and assume the preconditions at `σAO`, call, assume the
+    from `σAO` to `σ₂`: check and assume the preconditions at `σAO`, call, assume the
     postconditions at `σ₂`. -/
 private theorem wrapper_run {π' : String → Option Procedure} {pfx : String} {pi : Procedure}
     {args : List (CallArg Expression)} {fac : Expression.Factory} {σAO σ₂ : CoreStore}
@@ -2619,7 +2619,7 @@ theorem contractElim_stmts_prefix {p : Program} (H : SourcePre p) {ss : List Sta
     prefix of a run, for an interpretation that reads conditions through what `ArgMatch` keeps
     (evaluation does, `argMatch_evalInterp`). The input's assertion `a` is valid on every run
     from `ρ` when every output assertion it becomes (`IdMatch a b`) is valid on every output run
-    from `ρ`. The map is many to one by design: a precondition asserted at several call sites of
+    from `ρ`. The map is many to one by design: a precondition checked at several call sites of
     `P` carries each site's file range in the input, and is one assertion, with the clause's own
     metadata, inside `P`'s body in the output. -/
 theorem contractElim_assertionValid {p : Program} (H : SourcePre p) {ss : List Statement}

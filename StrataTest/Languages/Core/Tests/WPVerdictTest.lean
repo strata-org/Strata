@@ -41,11 +41,11 @@ procedure Test()
   if (false) {
     cover [unreachable_cover1]: (true);
     cover [unreachable_cover2]: (false);
-    assert [unreachable_assert]: (false);
+    check [unreachable_assert]: (false);
   } else {
     cover [reachable_cover]: (true);
     cover [unsatisfiable_cover]: (x == int.neg(1));
-    assert [reachable_assert]: (true);
+    check [reachable_assert]: (true);
   }
 };
 #end
@@ -57,11 +57,11 @@ program Core;
 procedure Test1(x : bool, out y : bool)
 {
     l1: {
-      assert [a1]: x == x;
+      check [a1]: x == x;
       exit l1;
-      assert [a2]: !(x == x); // skipped because we exited l1
+      check [a2]: !(x == x); // skipped because we exited l1
     }
-    assert [a3]: x == x;
+    check [a3]: x == x;
 };
 
 procedure Test2(x : int, out y : bool)
@@ -71,7 +71,7 @@ procedure Test2(x : int, out y : bool)
         l4_before: {
           l3_before: {
             l1: {
-              assert [a4]: x == x;
+              check [a4]: x == x;
               if (int.gt(x, 0)) {
                 exit l3_before;
               } else {
@@ -79,13 +79,13 @@ procedure Test2(x : int, out y : bool)
               }
             }
             l2: {
-              assert [a5]: !(x == x); // skipped over
+              check [a5]: !(x == x); // skipped over
             }
           }
-          assert [a6]: int.gt(int.mul(x, 2), x);
+          check [a6]: int.gt(int.mul(x, 2), x);
           exit l5;
         }
-        assert [a7]: int.le(x, 0);
+        check [a7]: int.le(x, 0);
         exit l5;
       }
     }
@@ -105,7 +105,7 @@ procedure P(out x : int, out y : int)
     }
     if (int.gt(6, 0)) { x := int.add(y, 2); exit Out; } else { x := int.add(y, 1); exit Out; }
   }
-  assert [early]: int.ge(x, y);
+  check [early]: int.ge(x, y);
 };
 
 procedure Min1(c : int, d : int, out x : int, out y : int)
@@ -117,7 +117,7 @@ procedure Min1(c : int, d : int, out x : int, out y : int)
     }
     if (d == 1) { x := y; exit Out; } else { x := int.add(x, 4); exit Out; }
   }
-  assert [min1]: int.ge(x, y);
+  check [min1]: int.ge(x, y);
 };
 
 procedure Min2(c : int, d : int, out x : int, out y : int)
@@ -128,7 +128,7 @@ procedure Min2(c : int, d : int, out x : int, out y : int)
     }
     if (int.gt(6, 0)) { x := int.add(y, 2); exit Out; } else { x := int.add(x, y); exit Out; }
   }
-  assert [min2]: int.ge(x, y);
+  check [min2]: int.ge(x, y);
 };
 
 procedure Min3(c : int, d : int, out x : int, out y : int)
@@ -146,7 +146,7 @@ procedure Min3(c : int, d : int, out x : int, out y : int)
   }
   if (int.gt(x, 0)) {
     L36: {
-      assert [a37]: int.gt(c, 0);
+      check [a37]: int.gt(c, 0);
     }
   } else {}
 };
@@ -165,7 +165,7 @@ procedure TwoExits(out x : int, out y : int)
     L2: { if (x == 2) {} else { x := int.add(y, int.neg(5)); exit Out; } }
     if (int.gt(6, 0)) { x := int.add(y, 2); exit Out; } else { x := int.add(y, 1); exit Out; }
   }
-  assert [two]: int.ge(x, y);
+  check [two]: int.ge(x, y);
 };
 
 procedure Deep(out x : int, out y : int)
@@ -175,7 +175,7 @@ procedure Deep(out x : int, out y : int)
     L1: { L2: { if (x == 1) {} else { x := int.add(y, int.neg(4)); exit Out; } } }
     if (int.gt(6, 0)) { x := int.add(y, 2); exit Out; } else { x := int.add(y, 1); exit Out; }
   }
-  assert [deep]: int.ge(x, y);
+  check [deep]: int.ge(x, y);
 };
 
 procedure BothEarly(c : int, d : int, out x : int, out y : int)
@@ -190,7 +190,7 @@ procedure BothEarly(c : int, d : int, out x : int, out y : int)
     }
     if (int.gt(d, 0)) { x := int.add(y, 2); exit Out; } else { x := int.add(y, 1); exit Out; }
   }
-  assert [both]: int.ge(x, y);
+  check [both]: int.ge(x, y);
 };
 
 procedure Vars(d : int, out x : int, out y : int)
@@ -203,7 +203,7 @@ procedure Vars(d : int, out x : int, out y : int)
     if (int.gt(d, 0)) { y := int.add(y, int.neg(1)); x := int.add(y, 2); exit Out; }
     else { x := int.add(y, 1); exit Out; }
   }
-  assert [vars]: int.ge(x, y);
+  check [vars]: int.ge(x, y);
 };
 #end
 
@@ -252,7 +252,7 @@ procedure Q(c: bool, inout h: Map int int)
   var h0: Map int int := h;
   if (c) { call P(inout h); assume [a1]: same(h0, h); }
   else { call P(inout h); }
-  assert [fr]: same(h0, h);
+  check [fr]: same(h0, h);
 };
 #end
 
@@ -280,7 +280,7 @@ procedure Q(c: bool, inout h: Map int int)
   var h0: Map int int := h;
   if (c) { call P(inout h); assume [a1]: same(h0, h); }
   else { call P(inout h); }
-  assert [fr]: same(h0, h);
+  check [fr]: same(h0, h);
 };
 #end
 
@@ -372,9 +372,9 @@ procedure DeadAfterExit()
     x := 1;
     exit L;
     x := int.add(x, 1);
-    assert [p]: int.gt(x, 0);
+    check [p]: int.gt(x, 0);
   }
-  assert [q]: int.gt(x, 0);
+  check [q]: int.gt(x, 0);
 };
 #end
 
@@ -410,7 +410,7 @@ def dblProgram : Core.Program :=
       header := { name := ⟨"Dbl", ()⟩, typeArgs := [], inputs := [], outputs := [] },
       spec := { preconditions := [], postconditions := [] },
       body := .structured [.cmd (.cmd (.init y (.forAll [] .int) (.det dbl21) md)),
-        .cmd (.cmd (.assert "p" (.eq Core.valueLoc (.read Core.valueLoc y (some .int)) (.intConst Core.valueLoc 42)) md))] false }
+        .cmd (.cmd (.check "p" (.eq Core.valueLoc (.read Core.valueLoc y (some .int)) (.intConst Core.valueLoc 42)) md))] false }
       .empty] }
 
 -- No solver is available: under `--vcgen wp` the SSA phase evaluates `dbl(21)` by the concrete
@@ -437,7 +437,7 @@ procedure p (n : int)
   var captured : int := int.add(n, 1);
   function usesCaptured (v : int) : int { int.add(v, captured) }
   var r : int := usesCaptured(2);
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 };
 #end
 
@@ -459,9 +459,9 @@ procedure Testers(x : int)
 {
   var o : Opt := Some(x);
   var n : Opt := None();
-  assert [isSome]: Opt..isSome(o);
-  assert [notNone]: !(Opt..isNone(o));
-  assert [isNone]: Opt..isNone(n);
+  check [isSome]: Opt..isSome(o);
+  check [notNone]: !(Opt..isNone(o));
+  check [isNone]: Opt..isNone(n);
 };
 #end
 
@@ -496,7 +496,7 @@ procedure Base()
       w := 0;
       exit L3;
     }
-    assert [base]: false;
+    check [base]: false;
   }
 };
 
@@ -508,7 +508,7 @@ procedure InitBase()
       w := 0;
       exit L3;
     }
-    assert [initBase]: false;
+    check [initBase]: false;
   }
 };
 
@@ -519,7 +519,7 @@ procedure NoAssign()
     L4: {
       exit L3;
     }
-    assert [noAssign]: false;
+    check [noAssign]: false;
   }
 };
 
@@ -531,7 +531,7 @@ procedure ExitInner()
       w := 0;
       exit L4;
     }
-    assert [exitInner]: w == 0;
+    check [exitInner]: w == 0;
   }
 };
 
@@ -555,7 +555,7 @@ procedure AfterOuter()
       exit L3;
     }
   }
-  assert [afterOuter]: w == 0;
+  check [afterOuter]: w == 0;
 };
 #end
 
@@ -576,9 +576,9 @@ program Core;
 procedure P(x : int, z : int)
 {
   var u : int := int.add(z, 1);
-  assert [a]: int.gt(x, 0);
-  assert [b]: int.gt(u, 1);
-  assert [c]: int.lt(u, 100);
+  check [a]: int.gt(x, 0);
+  check [b]: int.gt(u, 1);
+  check [c]: int.lt(u, 100);
 };
 #end
 
@@ -616,7 +616,7 @@ procedure F(n : int)
   function f4 (v : int) : int { f3(f3(v)) }
   function f5 (v : int) : int { f4(f4(v)) }
   var r : int := f5(n);
-  assert [ok]: int.ge(r, int.neg(1000000));
+  check [ok]: int.ge(r, int.neg(1000000));
 };
 #end
 
@@ -638,7 +638,7 @@ procedure F(n : int)
   function f9 (v : int) : int { f8(f8(v)) }
   function f10 (v : int) : int { f9(f9(v)) }
   var r : int := f10(n);
-  assert [ok]: int.ge(r, int.neg(1000000));
+  check [ok]: int.ge(r, int.neg(1000000));
 };
 #end
 
@@ -669,7 +669,7 @@ procedure F(n : int)
 {
   function f0 (v : int) : int { int.add(int.mul(v, v), n) }
   var r : int := f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(n))))))))));
-  assert [ok]: int.ge(r, int.neg(1000000));
+  check [ok]: int.ge(r, int.neg(1000000));
 };
 #end
 
@@ -681,7 +681,7 @@ procedure F(n : int)
 {
   function f0 (v : int) : int { int.add(int.mul(v, v), n) }
   var r : int := f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(f0(n))))))))))))))))));
-  assert [ok]: int.ge(r, int.neg(1000000));
+  check [ok]: int.ge(r, int.neg(1000000));
 };
 #end
 
@@ -694,7 +694,7 @@ procedure F(n : int)
   function g (v : int) : int { int.add(int.mul(v, v), n) }
   function h (v : int) : int { int.add(v, n) }
   var r : int := h(g(h(g(h(g(h(g(h(g(h(g(h(g(h(g(h(g(h(g(n))))))))))))))))))));
-  assert [ok]: int.ge(r, int.neg(1000000));
+  check [ok]: int.ge(r, int.neg(1000000));
 };
 #end
 

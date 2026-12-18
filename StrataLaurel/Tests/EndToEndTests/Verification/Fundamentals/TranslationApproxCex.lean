@@ -45,8 +45,8 @@ program Laurel;
 procedure d2() opaque {
   var s: string := ""; var a: int := 0; var b: int := 0;
   while (s != "aa") { a := b; b := <?>; s := s ^ "a" };
-  assert a == b
-//^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+  check a == b
+//^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
 #end
 
@@ -57,8 +57,8 @@ program Laurel;
 procedure lc() opaque {
   var i: int := 0; var n: int := 0;
   while ({ i := $intAdd(i, 1); $intLt(i, 3) }) { n := $intAdd(n, 1); i := $intAdd(i, 1) };
-  assert n == 1
-//^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+  check n == 1
+//^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
 #end
 
@@ -74,7 +74,7 @@ procedure ex() opaque {
     y := { if (x == 0) then { exit L }; 5 };
     x := 1
   } L;
-  assert x == 0
+  check x == 0
 };
 #end
 
@@ -100,8 +100,8 @@ procedure exf() opaque {
     y := { if (x == 0) then { exit L }; 5 };
     x := 1
   } L;
-  assert x == 1
-//^^^^^^^^^^^^^ error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
+  check x == 1
+//^^^^^^^^^^^^ error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
 };
 #end
 
@@ -112,8 +112,8 @@ program Laurel;
 procedure vb() opaque {
   var x: int := 0; var y: int := 7;
   y := { if (x == 0) then { exit B }; 5 } B;
-  assert y == 7
-//^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+  check y == 7
+//^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
 #end
 
@@ -125,8 +125,8 @@ program Laurel;
 procedure cvb() opaque {
   var x: int := 0; var y: int := 7;
   y += { if (x == 0) then { exit B }; 5 } B;
-  assert y == 7
-//^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+  check y == 7
+//^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
 #end
 

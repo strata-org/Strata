@@ -33,7 +33,7 @@ inline function foo(x : int, $__y0 : int) : int { int.add(x, $__y0) }
 procedure TestFoo()
 {
   var y : int;
-  assert [fooEq]: (foo(y, 2) == 4);
+  check [fooEq]: (foo(y, 2) == 4);
 };
 
 #end

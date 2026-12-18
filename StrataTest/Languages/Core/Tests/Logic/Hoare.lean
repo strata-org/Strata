@@ -205,16 +205,16 @@ example (label : String) (e : Core.Expression.Expr) (md : MetaData Core.Expressi
       ∀ world, (Core.Logic.DenoteBasedInterp Core.Factory).holds world
         { factory := ρ₀.factory, store := ρ₀.store, label := label, expr := e,
           metadata := md }) :
-    Core.Logic.Hoare.Triple π params Pre [Core.Statement.assert label e md] Pre :=
-  Core.Logic.Hoare.assert π params label e md Pre hvalid
+    Core.Logic.Hoare.Triple π params Pre [Core.Statement.check label e md] Pre :=
+  Core.Logic.Hoare.check π params label e md Pre hvalid
 
 example (label : String) (e : Core.Expression.Expr) (md : MetaData Core.Expression)
     (Pre : Env Core.Expression → Prop)
     (hfac : ∀ (ρ₀ : Env Core.Expression), Pre ρ₀ → ρ₀.factory.factory = Core.Factory)
     (hvalid : ∀ (ρ₀ : Env Core.Expression), Pre ρ₀ →
       Core.Expression.eval ρ₀.factory ρ₀.store e = some (HasBool.ttVal ρ₀.factory)) :
-    Core.Logic.Hoare.Triple π params Pre [Core.Statement.assert label e md] Pre :=
-  Core.Logic.Hoare.assert_eval π params label e md Pre hfac hvalid
+    Core.Logic.Hoare.Triple π params Pre [Core.Statement.check label e md] Pre :=
+  Core.Logic.Hoare.check_eval π params label e md Pre hfac hvalid
 
 example {ss : Core.Statements} {label : String} {md : MetaData Core.Expression}
     {Pre Post : Env Core.Expression → Prop}
@@ -1504,16 +1504,16 @@ private theorem assume_assert_run_inv
     {mda mdb : Imperative.MetaData Core.Expression}
     {ρ ρ' : Imperative.Env Core.Expression} {trace : List (Event Core.Expression)}
     (h : StepStmtStarE Core.Expression (Core.EvalCommandE π)
-        (.stmts [Core.Statement.assume la e mda, Core.Statement.assert lb e mdb] ρ)
+        (.stmts [Core.Statement.assume la e mda, Core.Statement.check lb e mdb] ρ)
         trace (.terminal ρ') ∨
       ∃ lbl, StepStmtStarE Core.Expression (Core.EvalCommandE π)
-        (.stmts [Core.Statement.assume la e mda, Core.Statement.assert lb e mdb] ρ)
+        (.stmts [Core.Statement.assume la e mda, Core.Statement.check lb e mdb] ρ)
         trace (.exiting lbl ρ')) :
     ρ' = ρ ∧ trace =
       [Event.assume ⟨ρ.factory, ρ.store, la, e, mda⟩,
-       Event.assert ⟨ρ.factory, ρ.store, lb, e, mdb⟩] := by
+       Event.check ⟨ρ.factory, ρ.store, lb, e, mdb⟩] := by
   rcases stmts_append_doneE (Core.EvalCommandE π) [Core.Statement.assume la e mda]
-      [Core.Statement.assert lb e mdb] ρ ρ' h with
+      [Core.Statement.check lb e mdb] ρ ρ' h with
     ⟨lbl, hexit⟩ | ⟨ρ₁, tr₁, tr₂, htr, hterm₁, hfin₂⟩
   · exact absurd hexit (stmts_exitsCoveredByBlocks_noEscapeE (Core.EvalCommandE π)
       [Core.Statement.assume la e mda]
@@ -1521,7 +1521,7 @@ private theorem assume_assert_run_inv
   · obtain ⟨htr₁, hρ₁⟩ := EvalCmdExtE.assumeRun_inv (π := π)
       (singletonRun_to_stmtRunE (Core.EvalCommandE π) (.inl hterm₁))
     subst hρ₁
-    obtain ⟨htr₂, hρ'⟩ := EvalCmdExtE.assertRun_inv (π := π)
+    obtain ⟨htr₂, hρ'⟩ := EvalCmdExtE.checkRun_inv (π := π)
       (singletonRun_to_stmtRunE (Core.EvalCommandE π) hfin₂)
     subst hρ'
     subst htr₁; subst htr₂; subst htr
@@ -1540,7 +1540,7 @@ spec {
 }
 {
   assume [a]: x == 1;
-  assert [b]: x == 1;
+  check [b]: x == 1;
 };
 #end
 
@@ -1554,13 +1554,13 @@ private def chkParts : Core.Expression.Expr × Imperative.MetaData Core.Expressi
     Imperative.MetaData Core.Expression :=
   match chkProc.body with
   | .structured [Imperative.Stmt.cmd (Imperative.CmdExt.cmd (Imperative.Cmd.assume _ e md0)),
-                 Imperative.Stmt.cmd (Imperative.CmdExt.cmd (Imperative.Cmd.assert _ _ md1))] _ =>
+                 Imperative.Stmt.cmd (Imperative.CmdExt.cmd (Imperative.Cmd.check _ _ md1))] _ =>
       (e, md0, md1)
   | _ => default
 
 private def chkBody : Core.Statements :=
   [Core.Statement.assume "a" chkParts.1 chkParts.2.1] ++
-  [Core.Statement.assert "b" chkParts.1 chkParts.2.2]
+  [Core.Statement.check "b" chkParts.1 chkParts.2.2]
 
 /-- The translated body really is the `assume` then the `assert`, on the same expression. -/
 private theorem chk_body_eq : chkProc.body = .structured chkBody false := by native_decide
@@ -1592,12 +1592,12 @@ private theorem assume_assert_prefix_inv (π : String → Option Core.Procedure)
     {ρ : Imperative.Env Core.Expression} {cfg : Config Core.Expression Core.Command}
     {trace : List (Event Core.Expression)}
     (h : StepStmtStarE Core.Expression (Core.EvalCommandE π)
-        (.stmts [Core.Statement.assume la e mda, Core.Statement.assert lb e mdb] ρ) trace cfg) :
+        (.stmts [Core.Statement.assume la e mda, Core.Statement.check lb e mdb] ρ) trace cfg) :
     ∃ suffix, trace ++ suffix =
       [Event.assume ⟨ρ.factory, ρ.store, la, e, mda⟩,
-       Event.assert ⟨ρ.factory, ρ.store, lb, e, mdb⟩] := by
+       Event.check ⟨ρ.factory, ρ.store, lb, e, mdb⟩] := by
   rcases stmts_append_prefixE (EvalCmd := Core.EvalCommandE π)
-      [Core.Statement.assume la e mda] [Core.Statement.assert lb e mdb] ρ h with
+      [Core.Statement.assume la e mda] [Core.Statement.check lb e mdb] ρ h with
     ⟨_, h₁⟩ | ⟨ρ₁, tr₁, tr₂, rfl, hterm₁, _, h₂⟩
   · obtain ⟨_, h₁⟩ := singleton_prefixE h₁
     rcases cmd_prefixE h₁ with ⟨_, rfl⟩ | ⟨_, rfl⟩
@@ -1609,7 +1609,7 @@ private theorem assume_assert_prefix_inv (π : String → Option Core.Procedure)
     obtain ⟨_, h₂⟩ := singleton_prefixE h₂
     rcases cmd_prefixE h₂ with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · exact ⟨_, rfl⟩
-    · obtain ⟨rfl, _⟩ := EvalCmdExtE.assertRun_inv (π := π) (.inl h₂)
+    · obtain ⟨rfl, _⟩ := EvalCmdExtE.checkRun_inv (π := π) (.inl h₂)
       exact ⟨[], rfl⟩
 
 /-- **Valid, and fully proved.**  The `assume` supplies the very fact the `ensures`
@@ -1683,7 +1683,7 @@ theorem chk_meets_contract_by_rules :
       (Core.Logic.Hoare.assume_eval chkPgmAST.findProcByString? testParams "a"
         chkParts.1 chkParts.2.1 _ _
         (fun _ hpre => hpre.2.1) (fun _ hpre heval => ⟨hpre.2.1, heval⟩))
-      (Core.Logic.Hoare.assert_eval chkPgmAST.findProcByString? testParams "b"
+      (Core.Logic.Hoare.check_eval chkPgmAST.findProcByString? testParams "b"
         chkParts.1 chkParts.2.2 _ (fun _ h => h.1) (fun _ h => h.2))
       (by simp [Block.exitsCoveredByBlocks, Stmt.exitsCoveredByBlocks]))
     (fun _ h => h)
@@ -2140,7 +2140,7 @@ program Core;
 
 procedure Spin()
 {
-  assert [a]: false;
+  check [a]: false;
   while (true) {
   }
 };
@@ -2155,13 +2155,13 @@ private def spinProc : Core.Procedure :=
 private def spinParts : Core.Expression.Expr × Imperative.MetaData Core.Expression ×
     Core.Statements :=
   match spinProc.body with
-  | .structured (Imperative.Stmt.cmd (Imperative.CmdExt.cmd (Imperative.Cmd.assert _ e md)) ::
+  | .structured (Imperative.Stmt.cmd (Imperative.CmdExt.cmd (Imperative.Cmd.check _ e md)) ::
       rest) _ => (e, md, rest)
   | _ => default
 
 /-- The translated body is the `assert` followed by the loop. -/
 private theorem spin_body_eq :
-    spinProc.body = .structured (Core.Statement.assert "a" spinParts.1 spinParts.2.1 ::
+    spinProc.body = .structured (Core.Statement.check "a" spinParts.1 spinParts.2.1 ::
       spinParts.2.2) false := by
   native_decide
 
@@ -2177,14 +2177,14 @@ private def spinEnv (model : Lambda.Interp Core.Factory) : Imperative.Env Core.E
 /-- The body's gate admits `spinEnv`: the body names no variable. -/
 private theorem spinEnv_blockWF (model : Lambda.Interp Core.Factory) :
     Core.Logic.BlockInitEnvWF testParams
-      [Stmt.block "" (Core.Statement.assert "a" spinParts.1 spinParts.2.1 :: spinParts.2.2) #[]]
+      [Stmt.block "" (Core.Statement.check "a" spinParts.1 spinParts.2.1 :: spinParts.2.2) #[]]
       (spinEnv model) :=
   Core.Logic.BlockInitEnvWF.of_defUseOk
     (Core.coreFactory_WellFormedSemanticEval _ rfl)
     (fun _ _ hn => by cases hn)
     (by intro n hn
         rw [show Block.definedVars (P := Core.Expression) (C := Core.Command)
-          [Stmt.block "" (Core.Statement.assert "a" spinParts.1 spinParts.2.1 :: spinParts.2.2)
+          [Stmt.block "" (Core.Statement.check "a" spinParts.1 spinParts.2.1 :: spinParts.2.2)
             #[]] false = [] from by native_decide] at hn
         simp at hn)
     (by intro n hn p hp; simp [testParams] at hp)
@@ -2198,7 +2198,7 @@ private theorem spinEnv_blockWF (model : Lambda.Interp Core.Factory) :
     (by
       intro ty hty
       rw [show Block.initTypes (P := Core.Expression) (C := Core.Command)
-        [Stmt.block "" (Core.Statement.assert "a" spinParts.1 spinParts.2.1 :: spinParts.2.2)
+        [Stmt.block "" (Core.Statement.check "a" spinParts.1 spinParts.2.1 :: spinParts.2.2)
           #[]] = [] from by native_decide] at hty
       simp at hty)
     ⟨(fun _ => none : VarTyping Core.Expression), ⟨(fun _ _ hty => nomatch hty),
@@ -2207,7 +2207,7 @@ private theorem spinEnv_blockWF (model : Lambda.Interp Core.Factory) :
     (by
       intro m hm
       rw [show Block.measures (P := Core.Expression) (C := Core.Command)
-        [Stmt.block "" (Core.Statement.assert "a" spinParts.1 spinParts.2.1 :: spinParts.2.2)
+        [Stmt.block "" (Core.Statement.check "a" spinParts.1 spinParts.2.1 :: spinParts.2.2)
           #[]] = [] from by native_decide] at hm
       simp at hm)
 
@@ -2215,9 +2215,9 @@ private theorem spinEnv_blockWF (model : Lambda.Interp Core.Factory) :
 private theorem spin_prefix (model : Lambda.Interp Core.Factory)
     (π : String → Option Core.Procedure) :
     StepStmtStarE Core.Expression (Core.EvalCommandE π)
-      (.stmts [Stmt.block "" (Core.Statement.assert "a" spinParts.1 spinParts.2.1 ::
+      (.stmts [Stmt.block "" (Core.Statement.check "a" spinParts.1 spinParts.2.1 ::
         spinParts.2.2) #[]] (spinEnv model))
-      [Event.assert ⟨(spinEnv model).factory, (spinEnv model).store, "a", spinParts.1,
+      [Event.check ⟨(spinEnv model).factory, (spinEnv model).store, "a", spinParts.1,
         spinParts.2.1⟩]
       (.seq (.block (some "") (spinEnv model).store
         (.seq (.terminal (spinEnv model)) spinParts.2.2)) []) := by
@@ -2225,7 +2225,7 @@ private theorem spin_prefix (model : Lambda.Interp Core.Factory)
   refine .step _ [] _ _ _ (.step_seq_inner .step_block) ?_
   refine .step _ [] _ _ _ (.step_seq_inner (.step_block_body .step_stmts_cons)) ?_
   exact .step _ _ _ [] _ (.step_seq_inner (.step_block_body (.step_seq_inner
-    (.step_cmd (Core.EvalCommandE.cmd_sem Imperative.EvalCmdE.eval_assert)))) :
+    (.step_cmd (Core.EvalCommandE.cmd_sem Imperative.EvalCmdE.eval_check)))) :
       StepStmtE Core.Expression (Core.EvalCommandE π) _ _ _) (.refl _)
 
 /-- **Invalid, although no run finishes.**  `assert false; while (true) {}` does not meet its

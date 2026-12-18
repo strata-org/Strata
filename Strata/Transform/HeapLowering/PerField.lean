@@ -348,7 +348,8 @@ def writes (info : HeapInfo) (ls : Layouts) (v : String) (cs : List Command) :
       | _ => []
   -- An init declares a local; heapWellFormed excludes heap locals and pure heap outputs.
   -- A component passed as an input cannot be mutated by the callee in Core.
-  | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => []
+  | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) =>
+    []
 
 /-- Every procedure's layout. An inout heap parameter takes inout the components its body
     writes, at any depth through its callees, and those no postcondition keeps; `Heap.new`'s

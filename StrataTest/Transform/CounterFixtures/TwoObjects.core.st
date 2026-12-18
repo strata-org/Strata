@@ -13,7 +13,7 @@ procedure makePair(inout h : Heap, out first : Ref, out second : Ref) {
     call Heap.new(inout h,Tag.B,out first);
   }
   call Heap.new(inout h,Tag.A,out second);
-  assert [distinctObjects]: first != second;
-  assert [secondIsA]: Ref.tag(second) == Tag.A;
-  assert [mistakenAlias]: first == second;
+  check [distinctObjects]: first != second;
+  check [secondIsA]: Ref.tag(second) == Tag.A;
+  check [mistakenAlias]: first == second;
 };

@@ -217,7 +217,7 @@ spec {
     call deposit(a, 5, $heapNext, inout $heap$Account.balance);
     var c1 : int;
     c1 := $heap$Account.count[$Composite..ref!(b)];
-    assert [countKept]: c0 == c1;
+    check [countKept]: c0 == c1;
     return;
   }
 };

@@ -32,8 +32,8 @@ program Core;
 lemma [l1]: true;
 procedure P(x : int) {
   assume [h]: int.lt(0, x);
-  assert [a1]: int.lt(0, x);
-  assert [a2]: int.le(x, 0);
+  check [a1]: int.lt(0, x);
+  check [a2]: int.le(x, 0);
   cover [c1]: int.lt(x, 0);
 };
 #end

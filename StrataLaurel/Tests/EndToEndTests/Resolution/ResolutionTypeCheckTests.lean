@@ -42,8 +42,8 @@ procedure foo(x: int): int {
 program Laurel;
 procedure baz() opaque {
   var x: int := 42;
-  assert x
-//       ^ error: expected 'bool', got 'int'
+  check x
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -217,7 +217,7 @@ procedure storeSubtypeValue() opaque {
   var m: TotalMap int Animal := mapConst(new Animal);
   var d: Dog := new Dog;
   m := update(m, 1, d);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -232,7 +232,7 @@ procedure readSubtypeKey() opaque {
   var m: TotalMap Animal int := mapConst(1);
   var d: Dog := new Dog;
   var x: int := select(m, d);
-  assert x == x
+  check x == x
 };
 #end
 
@@ -249,7 +249,7 @@ procedure passSubtypePair() opaque {
   var an: Animal := new Animal;
   var d: Dog := new Dog;
   both(an, d);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -285,7 +285,7 @@ procedure passSubtypeFirst() opaque {
   var an: Animal := new Animal;
   var d: Dog := new Dog;
   both(d, an);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -472,7 +472,7 @@ composite Dog extends Animal { }
 procedure compareRelated() opaque {
   var an: Animal := new Animal;
   var d: Dog := new Dog;
-  assert an == d
+  check an == d
 };
 #end
 
@@ -489,7 +489,7 @@ procedure idp<T>(x: T) returns (y: T) opaque;
 procedure callOverArity() opaque {
   var a: int := idp(1, 2);
 //              ^^^^^^^^^ error: call to 'idp' expects 1 argument(s) but 2 were provided
-  assert a == a
+  check a == a
 };
 #end
 
@@ -509,7 +509,7 @@ procedure mismatchedGenericArguments(flag: bool) opaque {
 //        ^^^^ error: cannot pass 'bool' as the 'Set<int>' parameter of 'keep'
   wrap(5);
 //     ^ error: cannot pass 'int' as the 'Box<T>' parameter of 'wrap'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -529,7 +529,7 @@ procedure checkedGenericArguments(c: bool, d: Dog, k: Cat) opaque {
   tagged(1, if c then d else k);
   tagged(1, 2);
 //          ^ error: expected 'Animal', got 'int'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -549,7 +549,7 @@ procedure laterArguments(c: bool, s: Set<int>) opaque {
   same2(setEmpty(), getS());
   same2(if c then setEmpty() else s, s);
   same2({ var n: int := 1; setEmpty() }, s);
-  assert 1 == 1
+  check 1 == 1
 };
 procedure rec<T>(x: T) returns (r: Set<T>) opaque {
   same2(setEmpty(), rec(true));
@@ -564,8 +564,8 @@ procedure rec<T>(x: T) returns (r: Set<T>) opaque {
 program Laurel;
 procedure multi(x: int) returns (a: int, b: int) opaque;
 procedure test() opaque {
-  assert multi(1) == 1
-//       ^^^^^^^^ error: multi-output call cannot be used as a value here
+  check multi(1) == 1
+//      ^^^^^^^^ error: multi-output call cannot be used as a value here
 };
 #end
 
@@ -580,9 +580,9 @@ offending operand (here both), short-circuiting the per-family equality check. -
 program Laurel;
 procedure multi(x: int) returns (a: int, b: int) opaque;
 procedure test() opaque {
-  assert multi(1) == multi(2)
-//       ^^^^^^^^ error: multi-output call cannot be used as a value here
-//                   ^^^^^^^^ error: multi-output call cannot be used as a value here
+  check multi(1) == multi(2)
+//      ^^^^^^^^ error: multi-output call cannot be used as a value here
+//                  ^^^^^^^^ error: multi-output call cannot be used as a value here
 };
 #end
 
@@ -735,8 +735,8 @@ guard for `getCallInfo` mapping an empty output list to `TVoid`.) -/
 program Laurel;
 procedure act() opaque;
 procedure test() opaque {
-  assert act() == 1
-//       ^^^^^^^^^^ error: cannot compare 'void' with 'int' using '=='
+  check act() == 1
+//      ^^^^^^^^^^ error: cannot compare 'void' with 'int' using '=='
 };
 #end
 
@@ -857,7 +857,7 @@ procedure switchStmtNonExhaustive(i: int) opaque {
     else
       if i == 3 then
         num := 30;
-  assert num == 10 || num == 20 || num == 30 || num == -1
+  check num == 10 || num == 20 || num == 30 || num == -1
 };
 #end
 
@@ -949,7 +949,7 @@ program Laurel;
 procedure multi() returns (a: int, b: int) opaque;
 procedure callsMultiFromOpaque() opaque {
   assign var x: int, var y: int := multi();
-  assert x == x
+  check x == x
 };
 #end
 
@@ -1198,8 +1198,8 @@ not the gradual `Unknown` (which would silently absorb the `assert`). -/
 program Laurel;
 procedure inferFromInit() opaque {
   var x := 42;
-  assert x
-//       ^ error: expected 'bool', got 'int'
+  check x
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1246,7 +1246,7 @@ program Laurel;
 procedure noAnnotationNoInit() opaque {
   var x;
 //^^^^^ error: cannot infer a type for 'x'
-  assert x
+  check x
 };
 #end
 
@@ -1261,8 +1261,8 @@ int/bool mismatch. -/
 program Laurel;
 procedure inferFromIf(c: bool) opaque {
   var x := if c then 1 else 2;
-  assert x
-//       ^ error: expected 'bool', got 'int'
+  check x
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1278,7 +1278,7 @@ program Laurel;
 procedure inferFromUndef() opaque {
   var x := nope;
 //         ^^^^ error: 'nope' is not defined
-  assert x
+  check x
 };
 #end
 
@@ -1295,8 +1295,8 @@ procedure inferThenReassign() opaque {
   var x := 1;
   x := "hello";
 //     ^^^^^^^ error: expected 'int', got 'string'
-  assert x
-//       ^ error: expected 'bool', got 'int'
+  check x
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1329,7 +1329,7 @@ procedure doNothing() opaque { };
 procedure voidBindingSuppressesCascade() opaque {
   var x := doNothing();
 //         ^^^^^^^^^^^ error: cannot infer a type for 'x': the initializer yields no value (type 'void')
-  assert x
+  check x
 };
 #end
 
@@ -1350,7 +1350,7 @@ procedure twoOut() returns (a: int, b: int)
 procedure inferFromMultiOut() opaque {
   var x := twoOut();
 //         ^^^^^^^^ error: multi-output call cannot be used as a value here
-  assert x
+  check x
 };
 #end
 
@@ -1366,7 +1366,7 @@ program Laurel;
 procedure inferFromWhile(c: bool) opaque {
   var x := while (c) { };
 //         ^^^^^^^^^^^^^ error: cannot infer a type for 'x': the initializer yields no value (type 'void')
-  assert x
+  check x
 };
 #end
 
@@ -1383,7 +1383,7 @@ procedure inferFromIf() opaque {
   var c: bool := true;
   var x := if c then 1;
 //         ^^^^^^^^^^^ error: cannot infer a type for 'x': the initializer yields no value (type 'void')
-  assert x
+  check x
 };
 #end
 
@@ -1398,8 +1398,8 @@ compare. Op-Eq now rejects a void operand even when both sides agree. -/
 program Laurel;
 procedure doNothing() opaque { };
 procedure compareVoid() opaque {
-  assert doNothing() == doNothing()
-//       ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot compare 'void' with 'void' using '=='
+  check doNothing() == doNothing()
+//      ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot compare 'void' with 'void' using '=='
 };
 #end
 
@@ -1416,7 +1416,7 @@ program Laurel;
 procedure selfRefNoOuter() opaque {
   var x := x;
 //         ^ error: 'x' is not defined
-  assert x
+  check x
 };
 #end
 
@@ -1434,8 +1434,8 @@ procedure selfRefOuterShadow() opaque {
   var x := 1;
   {
     var x := x;
-    assert x
-//         ^ error: expected 'bool', got 'int'
+    check x
+//        ^ error: expected 'bool', got 'int'
   }
 };
 #end
@@ -1459,8 +1459,8 @@ procedure annotatedSelfRefOuterShadow() opaque {
   var x := 1;
   {
     var x: int := x;
-    assert x
-//         ^ error: expected 'bool', got 'int'
+    check x
+//        ^ error: expected 'bool', got 'int'
   }
 };
 #end
@@ -1478,8 +1478,8 @@ program Laurel;
 procedure inferChained(p: int) opaque {
   var x := p;
   var y := x;
-  assert y
-//       ^ error: expected 'bool', got 'int'
+  check y
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1494,10 +1494,10 @@ program Laurel;
 procedure inferOtherLiterals() opaque {
   var s := "hi";
   var d := 1.5;
-  assert s;
-//       ^ error: expected 'bool', got 'string'
-  assert d
-//       ^ error: expected 'bool', got 'real'
+  check s;
+//      ^ error: expected 'bool', got 'string'
+  check d
+//      ^ error: expected 'bool', got 'real'
 };
 #end
 
@@ -1515,7 +1515,7 @@ procedure inferDuplicate() opaque {
   var x := 1;
   var x := true;
 //    ^ error: Duplicate definition 'x' is already defined in this scope
-  assert x
+  check x
 };
 #end
 
@@ -1533,7 +1533,7 @@ program Laurel;
 procedure inferUnjoinableIf(c: bool) opaque {
   var x := if c then 1 else "s";
 //         ^^^^^^^^^^^^^^^^^^^^ error: 'if' branches have incompatible types 'int' and 'string'
-  assert x
+  check x
 };
 #end
 
@@ -1613,9 +1613,9 @@ procedure intBool() returns (i: int, b: bool)
   opaque;
 procedure multiAssignInfer() opaque {
   assign var a, var b := intBool();
-  assert b;
-  assert a
-//       ^ error: expected 'bool', got 'int'
+  check b;
+  check a
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1632,9 +1632,9 @@ procedure threeOut() returns (i: int, j: int, b: bool)
 procedure multiAssignMixed() opaque {
   var y: int := 0;
   assign var x: int, y, var z := threeOut();
-  assert z;
-  assert x
-//       ^ error: expected 'bool', got 'int'
+  check z;
+  check x
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1653,7 +1653,7 @@ procedure threeOut() returns (i: int, j: int, b: bool)
 procedure multiAssignArity() opaque {
   assign var a, var b := threeOut();
 //                       ^^^^^^^^^^ error: tried to unpack 3 values into 2 variables
-  assert a
+  check a
 };
 #end
 
@@ -1669,7 +1669,7 @@ program Laurel;
 procedure multiAssignScalarRhs() opaque {
   assign var a, var b := 5;
 //                       ^ error: expected '(Unknown, Unknown)', got 'int'
-  assert a
+  check a
 };
 #end
 
@@ -1741,8 +1741,8 @@ coroutine prod() yields (x: int)
 procedure driver() opaque {
   var co: prod := prod();
   var z := resume(co);
-  assert z
-//       ^ error: expected 'bool', got 'int'
+  check z
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1756,8 +1756,8 @@ coroutine echo() yields (x: int) resumes (y: int)
 {
   x := 0;
   var w := yield;
-  assert w
-//       ^ error: expected 'bool', got 'int'
+  check w
+//      ^ error: expected 'bool', got 'int'
 };
 #end
 
@@ -1781,8 +1781,8 @@ procedure is a clean resolution error, not a `StrataBug` at Core translation. -/
 program Laurel;
 procedure driver() opaque {
   var n: int := 0;
-  assert oldGuarantee(n) == n
-//       ^^^^^^^^^^^^^^^ error: 'oldGuarantee' is only valid inside a coroutine body
+  check oldGuarantee(n) == n
+//      ^^^^^^^^^^^^^^^ error: 'oldGuarantee' is only valid inside a coroutine body
 };
 #end
 
@@ -1791,8 +1791,8 @@ procedure driver() opaque {
 program Laurel;
 procedure driver() opaque {
   var n: int := 0;
-  assert oldRelies(n) == n
-//       ^^^^^^^^^^^^ error: 'oldRelies' is only valid inside a coroutine body
+  check oldRelies(n) == n
+//      ^^^^^^^^^^^^ error: 'oldRelies' is only valid inside a coroutine body
 };
 #end
 
@@ -1825,7 +1825,7 @@ program Laurel;
 procedure noAnnotation() opaque {
   var s := setEmpty();
 //         ^^^^^^^^^^ error: cannot infer type argument 'T' of 'setEmpty': annotate the variable or output it is assigned to with a concrete type
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -1836,7 +1836,7 @@ procedure noAnnotation() opaque {
 program Laurel;
 procedure annotated() opaque {
   var s: Set<int> := setEmpty();
-  assert setContains(s, 1) == setContains(s, 1)
+  check setContains(s, 1) == setContains(s, 1)
 };
 #end
 
@@ -1850,7 +1850,7 @@ datatype Opt<T> { Som(value: T), Non() }
 procedure bareNon() opaque {
   var o := Non();
 //         ^^^^^ error: cannot infer type argument 'T' of 'Opt': annotate the variable or output it is assigned to with a concrete type
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -1864,7 +1864,7 @@ composite Box<T> { var val: T }
 procedure bareNew() opaque {
   var b := new Box;
 //         ^^^^^^^ error: cannot infer type argument 'T' of 'Box': write the instantiation explicitly (`new Box<…>`) or annotate the variable it is assigned to
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -1890,7 +1890,7 @@ procedure identity<T>(x: T) returns (r: T) opaque;
 procedure supertypeExpectedType() opaque {
   var d: Dog := new Dog;
   var a: Animal := identity(d);
-  assert d#barks == d#barks
+  check d#barks == d#barks
 };
 #end
 
@@ -1908,7 +1908,7 @@ program Laurel;
 procedure choose<T>(a: T, b: T) returns (r: T) opaque;
 procedure siblingDeterminesNested(known: Set<int>) opaque {
   var s := choose(setEmpty(), known);
-  assert setContains(s, 1) == setContains(s, 1)
+  check setContains(s, 1) == setContains(s, 1)
 };
 #end
 
@@ -1918,7 +1918,7 @@ program Laurel;
 procedure choose<T>(a: T, b: T) returns (r: T) opaque;
 procedure siblingDeterminesNestedReversed(known: Set<int>) opaque {
   var s := choose(known, setEmpty());
-  assert setContains(s, 1) == setContains(s, 1)
+  check setContains(s, 1) == setContains(s, 1)
 };
 #end
 
@@ -1930,7 +1930,7 @@ The first operand determines `T`, and the second is the nested call that needs i
 program Laurel;
 procedure equalityOperandDeterminesNested() opaque {
   var s: Set<int> := setEmpty();
-  assert s == setEmpty()
+  check s == setEmpty()
 };
 #end
 
@@ -1948,7 +1948,7 @@ program Laurel;
 procedure identity2<T>(x: T) returns (r: T) opaque;
 procedure ifWrapperKeepsSlot(c: bool) opaque {
   var s: Set<int> := identity2(if c then setEmpty() else setEmpty());
-  assert setContains(s, 1) == setContains(s, 1)
+  check setContains(s, 1) == setContains(s, 1)
 };
 #end
 
@@ -1960,7 +1960,7 @@ program Laurel;
 datatype Opt2<T> { Som2(value: T), Non2() }
 procedure ctorSlotThroughIfWrapper(c: bool) opaque {
   var o: Opt2<Set<int>> := Som2(if c then setEmpty() else setEmpty());
-  assert true
+  check true
 };
 #end
 
@@ -1972,7 +1972,7 @@ program Laurel;
 procedure identity3<T>(x: T) returns (r: T) opaque;
 procedure blockWrapperKeepsSlot() opaque {
   var s: Set<int> := identity3({ setEmpty() });
-  assert setContains(s, 1) == setContains(s, 1)
+  check setContains(s, 1) == setContains(s, 1)
 };
 #end
 
@@ -2074,7 +2074,7 @@ procedure descendantActual() opaque {
   var r := liftExt(b);
   var s: string := r;
 //                 ^ error: expected 'string', got 'int'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -2088,7 +2088,7 @@ procedure exactHeadActual() opaque {
   var r := exactExt(b);
   var s: string := r;
 //                 ^ error: expected 'string', got 'int'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -2111,6 +2111,6 @@ procedure agreeingDiamond() opaque {
   var r := agrExt(d);
   var s: string := r;
 //                 ^ error: expected 'string', got 'int'
-  assert 1 == 1
+  check 1 == 1
 };
 #end

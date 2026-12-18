@@ -175,8 +175,8 @@ rec function g (@[cases] n : MyNat) : int
 { if MyNat..isZero(n) then 0 else int.add(g(n), 1) };
 
 procedure P(m : MyNat) spec { requires MyNat..isZero(m); }
-{ assert [vacPre]: int.lt(g(m), g(m)); };
-procedure Unrelated(z : int) { assert [unrelatedPre]: false; };
+{ check [vacPre]: int.lt(g(m), g(m)); };
+procedure Unrelated(z : int) { check [unrelatedPre]: false; };
 #end
 
 /-- info:
@@ -802,7 +802,7 @@ procedure S(l : L) spec {
   ensures [S_head]: headOr(Cons(5, l), 0) == 5;
 } { };
 
-procedure C() spec { } { assert [C_false]: sumK(Cons(1, Nil()), 0) == 2; };
+procedure C() spec { } { check [C_false]: sumK(Cons(1, Nil()), 0) == 2; };
 #end
 
 /-- info:
@@ -1527,7 +1527,7 @@ rec function f(@[cases] l : L) : int
   requires [f_pre]: f(l) == 0;
 { int.add(f(l), 1) };
 
-procedure Q() { assert [q_goal]: f(Nil()) == 0; };
+procedure Q() { check [q_goal]: f(Nil()) == 0; };
 #end
 
 /-- Verify `p` with `equalitySimplification` added after `simplify` in the default order,
@@ -2278,7 +2278,7 @@ function g(@[cases] m : L) : int
   requires [g_pre]: int.le(0, f(Cons(0, m)));
 { 0 };
 
-procedure P() { assert [p_goal]: f(Cons(1, Nil())) == 0; };
+procedure P() { check [p_goal]: f(Cons(1, Nil())) == 0; };
 #end
 
 /-- info:
@@ -2463,7 +2463,7 @@ rec function f(@[cases] l : L) : int
 { if L..isNil(l) then 0 else f(L..tl(l)) }
 function g(@[cases] m : L) : int { if L..isNil(m) then 0 else f(m) };
 
-procedure R() { assert [R_false]: f(Cons(1, Nil())) == 1; };
+procedure R() { check [R_false]: f(Cons(1, Nil())) == 1; };
 #end
 
 /-- info:

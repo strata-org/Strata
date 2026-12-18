@@ -28,15 +28,15 @@ procedure sign(x: int) returns (r: int)
 
 procedure callerVerifies() opaque {
   var a: int := sign(5);
-  assert a == 1;
+  check a == 1;
   var b: int := sign(-2);
-  assert b == -1
+  check b == -1
 };
 
 procedure callerFails() opaque {
   var a: int := sign(5);
-  assert a == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -54,13 +54,13 @@ procedure skipsTheMiddle(x: int) returns (r: int)
 
 procedure callerVerifies() opaque {
   var a: int := skipsTheMiddle(-1);
-  assert a == 111
+  check a == 111
 };
 
 procedure callerFails() opaque {
   var a: int := skipsTheMiddle(-1);
-  assert a == 11
-//^^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 11
+//^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -99,12 +99,12 @@ procedure f(x: int) returns (r: int) {
 
 procedure callerChecked() opaque {
   var a: int := f(1);
-  assert a == 101
+  check a == 101
 };
 
 procedure callerRefuted() opaque {
   var a: int := f(1);
-  assert a == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

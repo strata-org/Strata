@@ -90,6 +90,7 @@ theorem CmdWellTyped.exprMap {f : Expression.Expr → Expression.Expr}
     exact .cmd _ _ _ (.set_det _ x mty _ md _ hfd (hf.typed _ _ _ hexpr) heq)
   | set_nondet x mty md _ hfd heq => exact .cmd _ _ _ (.set_nondet _ x mty md _ hfd heq)
   | assert l e md _ hexpr heq => exact .cmd _ _ _ (.assert _ l _ md _ (hf.typed _ _ _ hexpr) heq)
+  | check l e md _ hexpr heq => exact .cmd _ _ _ (.check _ l _ md _ (hf.typed _ _ _ hexpr) heq)
   | assume l e md _ hexpr heq => exact .cmd _ _ _ (.assume _ l _ md _ (hf.typed _ _ _ hexpr) heq)
   | cover l e md _ hexpr heq => exact .cmd _ _ _ (.cover _ l _ md _ (hf.typed _ _ _ hexpr) heq)
 

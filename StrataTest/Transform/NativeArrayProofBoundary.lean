@@ -183,7 +183,7 @@ example {R : Type} (allocated : R → Bool) (nullRef base : R)
   let control ← StrataTest.CounterFixtures.textClient "lookupControl" "type NativeArray;
     function NativeArray.get(a : NativeArray, r : Ref) : bool { false }
     procedure probe(h : Heap, r : Ref) {
-      assert [someTrue]: exists a : NativeArray :: NativeArray.get(a,r);
+      check [someTrue]: exists a : NativeArray :: NativeArray.get(a,r);
     };"
   for solver in ["cvc5", "z3"] do
     for layout in StrataTest.CounterFixtures.layouts do

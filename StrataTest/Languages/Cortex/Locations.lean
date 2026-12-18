@@ -128,7 +128,7 @@ procedure assertRead()
   opaque
 {
     var a: Account := new Account;
-    assert a#balance >= 0
+    check a#balance >= 0
 };
 #end
 
@@ -167,7 +167,7 @@ procedure readPos()
 {
     var a: Box := new Box;
     var x: int := a#v;
-    assert x > 0
+    check x > 0
 };
 #end
 
@@ -186,7 +186,7 @@ procedure readInt()
 {
     var a: Box := new Box;
     var x: int := a#v;
-    assert x > 0
+    check x > 0
 };
 #end
 
@@ -202,7 +202,7 @@ procedure withdrawable(a: Account)
   requires a#balance >= 0
   opaque
 {
-    assert a#balance >= 0
+    check a#balance >= 0
 };
 #end
 
@@ -316,7 +316,7 @@ procedure bounded(a: Account)
   requires a#balance >= 0
   opaque
 {
-    assert forall(i: int) => i < 0 || a#balance + i >= 0
+    check forall(i: int) => i < 0 || a#balance + i >= 0
 };
 #end
 
@@ -331,7 +331,7 @@ composite Account { var balance: int }
 procedure unbounded(a: Account)
   opaque
 {
-    assert forall(i: int) => i < 0 || a#balance + i >= 0
+    check forall(i: int) => i < 0 || a#balance + i >= 0
 };
 #end
 
@@ -347,7 +347,7 @@ procedure allNonNegative(a: Account)
   opaque
 {
     assume forall(x: Account) => x#balance >= 0;
-    assert a#balance >= 0
+    check a#balance >= 0
 };
 #end
 
@@ -362,7 +362,7 @@ composite Account { var balance: int }
 procedure notAll(a: Account)
   opaque
 {
-    assert a#balance >= 0
+    check a#balance >= 0
 };
 #end
 

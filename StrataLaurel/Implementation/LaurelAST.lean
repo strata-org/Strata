@@ -715,8 +715,18 @@ inductive StmtExpr : Type where
   /-- Check whether a reference is freshly allocated. May only target impure composite types. -/
   | Fresh (value : AstNode StmtExpr)
   /-- Assert a condition, generating a proof obligation. The optional summary is
-      a human-readable description of the property being checked. -/
-  | Assert (condition : AstNode StmtExpr) (summary : Option String)
+      a human-readable description of the property being checked.
+
+      `checkOnly` is `false` for a user-written `assert`, which lowers to a Core `assert`.
+      `checkOnly` is `true` for a user-written `check` and for every assert a pass inserts (a
+      contract clause, a modifies clause, an invariant, a constrained type's constraint, an
+      exception rule, a coroutine guarantee); it lowers to a Core check-only assert
+      (`Core.Statement.check`), which Core checks exactly as an `assert`. Laurel's interpreter
+      checks both kinds alike. An Ion serialization without the argument, from a front end that
+      predates it, reads as `true`: the meaning its asserts had. A writer that always writes the
+      argument from a type without defaults (the generated Go binding, whose zero `bool` is
+      `false`) must set it to `true` for today's meaning. -/
+  | Assert (condition : AstNode StmtExpr) (summary : Option String) (checkOnly : Bool := true)
   /-- Assume a condition, restricting the state space. -/
   | Assume (condition : AstNode StmtExpr)
   /-- Throw a value on the exceptional channel. The operand is unconstrained

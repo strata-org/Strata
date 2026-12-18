@@ -66,7 +66,7 @@ spec {
 procedure Caller(inout h : Map int (Option int))
 {
   call P(inout h);
-  assert [wrongFalse]: false;
+  check [wrongFalse]: false;
 };
 #end
 

@@ -30,12 +30,12 @@ spec {
   ensures true;
 }
 {
-  assert [bad]: have x : int = true in x == x;
+  check [bad]: have x : int = true in x == x;
 };
 #end
 
 /--
-info: error: (642-686) Procedure 'TestHaveBad': Impossible to unify (arrow int bool) with (arrow bool _).
+info: error: (642-685) Procedure 'TestHaveBad': Impossible to unify (arrow int bool) with (arrow bool _).
 First mismatch: int with bool.
 -/
 #guard_msgs in

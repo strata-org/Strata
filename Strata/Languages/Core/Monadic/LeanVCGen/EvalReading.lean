@@ -173,6 +173,19 @@ private theorem assertionsValidFromP_iff {F : Lambda.Factory CoreLParams}
       fun h hk _ hw => (hC ⟨fun _ => False⟩).1 (h hk _ ((hA _).2 hw))⟩
       (assertionsValidFromP_iff asm rest fun e he =>
         hF e (List.mem_append.2 ((List.mem_append.1 he).imp_right (List.mem_cons_of_mem _))))
+  | asm, .check c :: rest, hF => by
+    simp only [Trace.AssertionsValidFromP]
+    have hA : ∀ w, Trace.AssumptionsHold Expression (DenoteBasedInterp F) w asm ↔
+        Trace.AssumptionsHold Expression Imperative.BigStep.evalInterp () asm := fun w =>
+      forall_congr' fun d => imp_congr_right fun hd =>
+        (Core.Logic.evalInterp_holds_iff_denoteBasedInterp w _
+          (hF (.assume d) (List.mem_append_left _ hd))).symm
+    have hC := fun w =>
+      (Core.Logic.evalInterp_holds_iff_denoteBasedInterp w c (hF (.check c) (by simp))).symm
+    refine and_congr ⟨fun h hk w hw => (hC w).2 (h hk () ((hA w).1 hw)),
+      fun h hk _ hw => (hC ⟨fun _ => False⟩).1 (h hk _ ((hA _).2 hw))⟩
+      (assertionsValidFromP_iff asm rest fun e he =>
+        hF e (List.mem_append.2 ((List.mem_append.1 he).imp_right (List.mem_cons_of_mem _))))
 
 /-- **Both directions**: on the entries of `coreEntries` for the procedure `n` of `p`, the
     verdict `valid` about `a` read by evaluation (`Imperative.BigStep.evalInterp`) is correct

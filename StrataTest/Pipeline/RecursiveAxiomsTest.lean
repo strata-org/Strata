@@ -32,7 +32,7 @@ rec function listLen (@[cases] xs : IntList) : int
 procedure L2 (xs : IntList)
 {
   assume IntList..isCons(xs);
-  assert [l2]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
+  check [l2]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
 };
 #end
 
@@ -167,7 +167,7 @@ rec function listLen (@[cases] xs : MyList int) : int
 procedure L2 (xs : MyList int)
 {
   assume MyList..isCons(xs);
-  assert [l2]: listLen(xs) == int.add(1, listLen(MyList..tl(xs)));
+  check [l2]: listLen(xs) == int.add(1, listLen(MyList..tl(xs)));
 };
 #end
 
@@ -208,7 +208,7 @@ rec function len<b> (@[cases] xs : MyList b) : int
 procedure L2 (xs : MyList int)
 {
   assume MyList..isCons(xs);
-  assert [l2]: len(xs) == int.add(1, len(MyList..tl(xs)));
+  check [l2]: len(xs) == int.add(1, len(MyList..tl(xs)));
 };
 #end
 
@@ -324,7 +324,7 @@ datatype IntList () { Nil(), Cons(hd: int, tl: IntList) };
 function first (xs : IntList) : int { if IntList..isNil(xs) then 0 else IntList..hd(xs) }
 procedure P (xs : IntList)
 {
-  assert [p]: first(Nil()) == 0;
+  check [p]: first(Nil()) == 0;
 };
 #end).1
 

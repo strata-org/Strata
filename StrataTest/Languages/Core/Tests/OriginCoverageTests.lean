@@ -35,7 +35,7 @@ private def checksText :=
 program Core;
 lemma [l1]: true;
 procedure P() {
-  assert [a1]: true;
+  check [a1]: true;
   cover [c1]: true;
 };
 #end
@@ -99,7 +99,7 @@ private def lookalikeText :=
 #strata
 program Core;
 procedure P() {
-  assert [r_calls_f_0]: true;
+  check [r_calls_f_0]: true;
 };
 #end
 
@@ -149,10 +149,10 @@ private def twoProcsText :=
 #strata
 program Core;
 procedure P() {
-  assert [a1]: true;
+  check [a1]: true;
 };
 procedure Q() {
-  assert [b1]: true;
+  check [b1]: true;
 };
 #end
 
@@ -209,9 +209,9 @@ program Core;
 procedure E() {
   L: {
     exit L;
-    assert [dead]: false;
+    check [dead]: false;
   }
-  assert [live]: true;
+  check [live]: true;
 };
 #end
 
@@ -241,9 +241,9 @@ program Core;
 procedure G() {
   L: {
     exit L;
-    assert [dup]: false;
+    check [dup]: false;
   }
-  assert [dup]: false;
+  check [dup]: false;
 };
 #end
 
@@ -291,7 +291,7 @@ private def procOf (ss : List Core.Statement) : Core.Program :=
 
 private def assertFalse (label : String) (md : Imperative.MetaData Core.Expression) :
     Core.Statement :=
-  .cmd (.cmd (.assert label (.boolConst Core.valueLoc false) md))
+  .cmd (.cmd (.check label (.boolConst Core.valueLoc false) md))
 
 /-- `twin` after an `exit`, and a reachable failing `twin` that differs from it only by
     `MetaData.onlyCheck`. -/
@@ -397,7 +397,7 @@ private def markerLabelText :=
 program Core;
 procedure P(b : bool) {
   assume [«<dead_after_exit>»]: b;
-  assert [a]: false;
+  check [a]: false;
 };
 #end
 
@@ -412,7 +412,7 @@ private def markerFalseText :=
 program Core;
 procedure P() {
   assume [«<dead_after_exit>»]: false;
-  assert [a]: false;
+  check [a]: false;
 };
 #end
 
@@ -422,7 +422,7 @@ private def plainFalseText :=
 program Core;
 procedure P() {
   assume false;
-  assert [a]: false;
+  check [a]: false;
 };
 #end
 
@@ -467,7 +467,7 @@ procedure P(n : int, out i : int) {
     {
       i := int.add(i, 1);
       if (int.gt(i, 5)) { exit l; } else { exit l; }
-      assert [dead2]: false;
+      check [dead2]: false;
     }
   }
 };
@@ -481,9 +481,9 @@ program Core;
 procedure P(x : int) {
   l: {
     while (true) { exit l; }
-    assert [afterLoop]: false;
+    check [afterLoop]: false;
   }
-  assert [live2]: int.gt(x, 0);
+  check [live2]: int.gt(x, 0);
 };
 #end
 
@@ -707,7 +707,7 @@ procedure P(n : int, out i : int) {
       if (int.gt(i, 5)) { exit l; } else { exit l; }
     }
   }
-  assert [bad]: int.lt(i, 0);
+  check [bad]: int.lt(i, 0);
 };
 #end)
   for (name, vcgen) in [("wp", Core.VCGenMode.wp), ("symexec", .symexec .always)] do
@@ -931,7 +931,7 @@ program Core;
 procedure P(x : int) {
   l: {
     if (true) { exit l; }
-    assert [a]: int.gt(x, 0);
+    check [a]: int.gt(x, 0);
   }
 };
 #end
@@ -957,7 +957,7 @@ program Core;
 procedure P(x : int) {
   l: {
     if (int.lt(1, 2)) { exit l; }
-    assert [a]: false;
+    check [a]: false;
   }
 };
 #end
@@ -990,7 +990,7 @@ private def inlinedAfterFoldedExitText :=
 #strata
 program Core;
 procedure Q(x : int) {
-  assert [qa]: int.gt(x, 0);
+  check [qa]: int.gt(x, 0);
 };
 procedure P() {
   call Q(1);
@@ -1096,10 +1096,10 @@ private def assumeFalseText :=
 program Core;
 procedure P(x : int) {
   assume false;
-  assert [a]: int.gt(x, 0);
+  check [a]: int.gt(x, 0);
 };
 procedure Q(x : int) {
-  if (int.gt(x, 0)) { assume int.lt(x, 0); assert [b]: false; }
+  if (int.gt(x, 0)) { assume int.lt(x, 0); check [b]: false; }
 };
 #end
 
@@ -1118,8 +1118,8 @@ private def ifExitsText :=
 #strata
 program Core;
 procedure P(x : int, out y : int) {
-  assert [ok]: x == x;
-  l: { if (int.gt(x, 0)) { exit l; } else { exit l; } assert [dead1]: false; }
+  check [ok]: x == x;
+  l: { if (int.gt(x, 0)) { exit l; } else { exit l; } check [dead1]: false; }
 };
 #end
 
@@ -1145,9 +1145,9 @@ procedure F(c : bool) {
       }
       exit done;
     }
-    assert [reached]: false;
+    check [reached]: false;
   }
-  assert [afterDone]: true;
+  check [afterDone]: true;
 };
 #end
 
@@ -1168,7 +1168,7 @@ program Core;
 procedure D() {
   L: {
     exit L;
-    assert [dead]: false;
+    check [dead]: false;
   }
 };
 #end
@@ -1185,9 +1185,9 @@ private def threeText :=
 #strata
 program Core;
 procedure T() {
-  assert [first]: true;
-  assert [second]: true;
-  assert [third]: false;
+  check [first]: true;
+  check [second]: true;
+  check [third]: false;
 };
 #end
 

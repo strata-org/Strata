@@ -29,7 +29,7 @@ procedure caller(x : int, out y : int)
 {
   call ext(x, out y);
   assume [extm]: true;
-  assert [y_nonneg]: int.ge(y, 0);
+  check [y_nonneg]: int.ge(y, 0);
 };
 #end
 
@@ -97,7 +97,7 @@ program Core;
 procedure ext (out r : int);
 procedure p (b : bool, out y : int, out x : int) {
   if (b) { call ext(out y); assume [$__externalAssume_0]: true; x := 1; } else { x := 0; }
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 #end
 

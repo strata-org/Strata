@@ -187,7 +187,8 @@ private theorem CmdExtWellTyped.facts {C : LContext CoreLParams} {P : Program} {
       refine ⟨trivial, trivial, fun _ _ _ => trivial, fun y hy _ => ?_⟩
       obtain rfl := List.mem_singleton.1 hy
       exact ⟨_, hΓ y _ hx, mty, rfl, hgτ⟩
-    case assert l e md he heq | assume l e md he heq | cover l e md he heq =>
+    case assert l e md he heq | check l e md he heq | assume l e md he heq
+      | cover l e md he heq =>
       refine ⟨⟨ExprWellTyped.annotates he hΓ, fun hg => ?_⟩, ScopesTyped.of_equiv_gr heq hΓ hG⟩
       exact ⟨trivial, Core.WP.typed_of_wt he (hG hg).2 rfl, trivial⟩
   | call pname tyArgs args proc md σ _ hf hwf hl hin hout hty hk heq =>

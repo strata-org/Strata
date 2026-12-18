@@ -49,19 +49,22 @@ CFG type checker rejects it too. Then:
   `$__cfgLoopElim_pre_h`:
 
   ```
-  assert I;       // the invariant holds on entry
+  check I;        // the invariant holds on entry (a check-only assertion)
   assume true;    // labelled `$__cfgLoopElimAssume_havoc_h`: marks the cut
   havoc M;        // an arbitrary iteration ...
   assume I;       // ... in which the invariant holds
   goto h;
   ```
 
+  The entry checks are check-only (`Cmd.check`): later checks do not assume
+  them, and the pre-header assumes the invariants itself, after the havoc.
+
   The labelled `assume true` puts a `$__cfgLoopElimAssume_` label on every path
   through the cut. It comes before the havoc, so it also precedes the checks a
   later phase adds for the havoc and the assumed invariants: a result resting
   on the arbitrary iteration is validated rather than reported as definite.
   Precondition elimination runs after the cut (it refuses a block that still carries a
-  `loopInvariant`), and checks the preconditions of the cut's `assert`s and `assume`s
+  `loopInvariant`), and checks the preconditions of the cut's checks and `assume`s
   like those of any other command. Every edge into `h` that is not a back edge is
   redirected to the pre-header (if `h` is the entry, the pre-header becomes the
   entry);
@@ -69,7 +72,7 @@ CFG type checker rejects it too. Then:
 * every back edge `b → h` is redirected to a fresh block `$__cfgLoopElim_back_b_h`:
 
   ```
-  assert I;     // the iteration maintains the invariant
+  check I;      // the iteration maintains the invariant
   assume false; // and the path ends here
   return;
   ```
@@ -82,7 +85,7 @@ scope at the start of `h` is in scope in it, and every back-edge block is
 dominated by its source. Every edge into a header leaves a pre-header or
 ends in a back-edge block, so a reducible body becomes acyclic.
 
-Invariants are moved from the header's metadata into `assert`/`assume`
+Invariants are moved from the header's metadata into `check`/`assume`
 commands, so a later type check checks them as boolean conditions. The annotations
 of unreachable blocks are dropped too, so on a body the type checker accepts, the output
 carries no `loopInvariant` on any block.
@@ -243,14 +246,16 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     -- Invariant `i`'s check is labelled `<tag>_<i>`. When the header's metadata records
     -- the source of invariant `i` (`MetaData.pushInvariantProvenance`), both of its checks
     -- point there. Otherwise an entry check points at the invariant and a maintenance check
-    -- at the back edge's source (`atMd`).
+    -- at the back edge's source (`atMd`). The checks are check-only (`Cmd.check`): the
+    -- pre-header assumes the invariants itself, after the havoc, and a back-edge block ends
+    -- its path.
     let invSources := hblk.md.getInvariantProvenances
     let checkMd (i : Nat) (fallback : MetaData Expression) : MetaData Expression :=
       if (invSources[i]?).any (· matches .loc ..) then hblk.md.invariantMd i else fallback
-    let asserts (tag : String) (atMd : Expression.Expr → MetaData Expression) :
+    let checks (tag : String) (atMd : Expression.Expr → MetaData Expression) :
         List Command :=
       invs.mapIdx fun i inv =>
-        .cmd (.assert s!"{cfgLoopElimAssertPrefix}{tag}_{i}" inv
+        .cmd (.check s!"{cfgLoopElimAssertPrefix}{tag}_{i}" inv
           ((checkMd i (atMd inv)).markGenerated generatedMark))
     -- Per back edge from `b`: its block label, its key, and the metadata of its maintenance
     -- checks (the back edge's source).
@@ -274,7 +279,7 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
           backs.toList.map fun (_, _, key, bmd) =>
             AssumedCheck.of s!"{cfgLoopElimAssertPrefix}maintain_{key}_{i}" (checkMd i bmd))
     preBlock := preBlock.insert h
-      { cmds := asserts s!"entry_{h}" (invariantMd md) ++ [havocMark h md] ++
+      { cmds := checks s!"entry_{h}" (invariantMd md) ++ [havocMark h md] ++
                   Transform.createHavocCmds modified md ++
                   invs.mapIdx fun i inv =>
                     .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv
@@ -282,7 +287,7 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
         transfer := .jump h md }
     for (_, bl, key, bmd) in backs do
       backBlocks := backBlocks.push (bl,
-        { cmds := asserts s!"maintain_{key}" (fun _ => bmd) ++
+        { cmds := checks s!"maintain_{key}" (fun _ => bmd) ++
                     [.cmd (.assume s!"{cfgLoopElimAssumePrefix}cut_{key}"
                       (Lambda.LExpr.boolConst cfgLoopElimLoc false) md)]
           transfer := .finish md })

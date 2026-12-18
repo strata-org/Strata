@@ -253,8 +253,11 @@ theorem fails_restrict {F : P.Factory} (hF : WellFormedSemanticEvalBase F) {Lc S
     FailsD F ss (fun x => if S.contains x && (contFV [ss]).contains x then σ x else none) t e := by
   obtain ⟨evs, ev, hb, hfeas, hfe, -⟩ := h
   obtain ⟨k, hk⟩ := Claim.kind ⟨evs, ev, rfl, hfeas, hfe⟩
-  obtain ⟨_, hb', evs', _, rfl, hf, hfe', hce'⟩ := claimK_restrict hF hwf hVS hundef hC hb hk
-  exact ⟨evs', _, hb', hf, hfe', by cases k <;> exact hce'⟩
+  obtain ⟨_, hb', evs', ev', rfl, hf, hfe', -⟩ := claimK_restrict hF hwf hVS hundef hC hb hk
+  refine ⟨evs', ev', hb', hf, hfe', ?_⟩
+  cases ev' with
+  | assume _ => exact False.elim hfe'
+  | assert _ | check _ | cover _ => exact hfe'.2.2.1
 
 end -- public section
 

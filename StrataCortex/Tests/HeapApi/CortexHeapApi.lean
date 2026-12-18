@@ -140,7 +140,7 @@ spec {
     call Heap.new(inout $heap, Node$Tag, out $c0);
     $heap := |Heap.write|($heap, $c0, Node.value, 3);
     $c1 := |Heap.read|($heap, $c0, Node.value);
-    assert [assert_2]: $c1 == 3;
+    check [assert_2]: $c1 == 3;
     goto $return;
   }
   $return: {
@@ -161,7 +161,7 @@ procedure callAndHeap()
 {
     var a: Node := new Node;
     a#value := 3;
-    assert a#value == 3
+    check a#value == 3
 };
 #end
 
@@ -474,7 +474,7 @@ spec {
     goto $start;
   }
   $start: {
-    assert [constraint_nat_1]: int.ge(int.sub(0, 1), 0);
+    check [constraint_nat_1]: int.ge(int.sub(0, 1), 0);
     $heap := |Heap.write|($heap, c, Cell.v, int.sub(0, 1));
     goto $return;
   }
@@ -572,7 +572,7 @@ spec {
     goto $return;
   }
   $return: {
-    assert [constraint_nat_3]: int.ge(y, 0);
+    check [constraint_nat_3]: int.ge(y, 0);
     return;
   }
 };
@@ -657,8 +657,8 @@ spec {
   $start: {
     g := 1;
     call Heap.new(inout $heap, Node$Tag, out $c0);
-    assert [assert_1]: g == 1;
-    assert [assert_2]: !($c0 == c);
+    check [assert_1]: g == 1;
+    check [assert_2]: !($c0 == c);
     goto $return;
   }
   $return: {
@@ -681,8 +681,8 @@ procedure fresh(c: Node)
 {
     g := 1;
     var a: Node := new Node;
-    assert g == 1;
-    assert !(a == c)
+    check g == 1;
+    check !(a == c)
 };
 #end
 
@@ -707,8 +707,8 @@ procedure fresh(c: Node)
 {
     g := 1;
     var a: Node := new Node;
-    assert g == 1;
-    assert !(a == c)
+    check g == 1;
+    check !(a == c)
 };
 #end
 
@@ -733,8 +733,8 @@ procedure fresh(c: Node)
 {
     g := 1;
     var a: Node := new Node;
-    assert g == 1;
-    assert !(a == c)
+    check g == 1;
+    check !(a == c)
 };
 #end
 
@@ -757,10 +757,10 @@ procedure lie(c: Node)
   modifies *
 {
     var x: int := 1;
-    assert x == 2;
+    check x == 2;
     c#k := 1;
-    assert c#k == 2;
-    assert c#n == c
+    check c#k == 2;
+    check c#n == c
 };
 #end
 
@@ -778,7 +778,7 @@ procedure useLocs()
   opaque
 {
     var x: Locs := MkL(3);
-    assert Locs..n(x) == 3
+    check Locs..n(x) == 3
 };
 #end
 
@@ -796,7 +796,7 @@ procedure useField()
   opaque
 {
     var x: Field<int> := MkField(3);
-    assert Field..v(x) == 3
+    check Field..v(x) == 3
 };
 #end
 
@@ -832,7 +832,7 @@ procedure useLocs()
   opaque
 {
     var x: Locs := MkL(3);
-    assert Locs..n(x) == 3
+    check Locs..n(x) == 3
 };
 #end
 
@@ -848,7 +848,7 @@ procedure useField()
   opaque
 {
     var x: Field<int> := MkField(3);
-    assert Field..v(x) == 3
+    check Field..v(x) == 3
 };
 #end
 
@@ -878,10 +878,10 @@ procedure main()
   modifies *
 {
     var y: int := 0;
-    try { y := P(y) } catch err { assert y == 0 };
+    try { y := P(y) } catch err { check y == 0 };
     var w: int := 0;
     var z: int := 5;
-    try { z := P(w) } catch err { assert w == 0 && z == 5 }
+    try { z := P(w) } catch err { check w == 0 && z == 5 }
 };
 #end
 
@@ -949,19 +949,19 @@ spec {
   }
   $start: {
     $heap$len := 3;
-    assert [|negative-array-length|]: int.le(0, $heap$len);
+    check [|negative-array-length|]: int.le(0, $heap$len);
     call Heap.new(inout $heap, |Array$Tag$c\\i\\n\\t.)|, out $c0);
     assume [length]: Array$length($c0) == $heap$len;
     assume [Heap.closed]: $Heap.closed($heap);
     assume [|Heap.elem_c\\i\\n\\t.)|]: true;
-    assert [|index-out-of-range|]: int.le(0, 1) && int.lt(1, Array$length($c0));
+    check [|index-out-of-range|]: int.le(0, 1) && int.lt(1, Array$length($c0));
     $heap := |Heap.write|($heap, $c0, |Array$elems$c\\i\\n\\t.)|, (|Heap.read|($heap, $c0, |Array$elems$c\\i\\n\\t.)|))[1 := 7]);
     assume [|Heap.elem_c\\i\\n\\t.)|]: true;
-    assert [|index-out-of-range|]: int.le(0, 1) && int.lt(1, Array$length($c0));
+    check [|index-out-of-range|]: int.le(0, 1) && int.lt(1, Array$length($c0));
     $c1 := (|Heap.read|($heap, $c0, |Array$elems$c\\i\\n\\t.)|))[1];
-    assert [assert_2]: $c1 == 7;
+    check [assert_2]: $c1 == 7;
     $c3 := Array$length($c0);
-    assert [assert_4]: $c3 == 3;
+    check [assert_4]: $c3 == 3;
     goto $return;
   }
   $return: {
@@ -981,8 +981,8 @@ procedure arr()
 {
     var a: Array<int> := new Array<int>(3);
     a[1] := 7;
-    assert a[1] == 7;
-    assert a#length() == 3
+    check a[1] == 7;
+    check a#length() == 3
 };
 #end
 
@@ -1009,9 +1009,9 @@ procedure arrv()
 {
     var a: Array<int> := new Array<int>(3);
     a[1] := 7;
-    assert a[1] == 7;
-    assert a#length() == 3;
-    assert a[0] == 0
+    check a[1] == 7;
+    check a#length() == 3;
+    check a[0] == 0
 };
 #end
 
@@ -1032,7 +1032,7 @@ procedure p()
 {
   var a: Array<A> := new Array<A>(1);
   var b: Array<B> := new Array<B>(1);
-  assert a#length() == 1
+  check a#length() == 1
 };
 #end
 
@@ -1055,7 +1055,7 @@ procedure p()
 {
   var a: Array<A> := new Array<A>(1);
   var b: Array<B> := new Array<B>(1);
-  assert a#length() == 1
+  check a#length() == 1
 };
 #end
 
@@ -1109,6 +1109,6 @@ procedure q(x: Node)
   modifies *
 {
   var b: bool := forall(y: Node) => true;
-  assert b
+  check b
 };
 #end

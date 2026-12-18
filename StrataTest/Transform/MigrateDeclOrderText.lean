@@ -128,7 +128,7 @@ idempotent: true
     `q`. -/
 private def defect2Axiom : String :=
 "const c : int;
-procedure p(out y : int) { call q(out y); assert [pY]: y == 1; };
+procedure p(out y : int) { call q(out y); check [pY]: y == 1; };
 axiom [B]: c == 1;
 procedure q(out r : int) spec { ensures [qR]: r == 1; } {
   r := c;
@@ -136,17 +136,17 @@ procedure q(out r : int) spec { ensures [qR]: r == 1; } {
 "
 
 /--
-info: warning: migrate(2, (0-65)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(2, (0-64)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 const c : int;
 axiom [B]: c == 1;
 procedure q(out r : int) spec { ensures [qR]: r == 1; } {
   r := c;
 };
-procedure p(out y : int) { call q(out y); assert [pY]: y == 1; };
+procedure p(out y : int) { call q(out y); check [pY]: y == 1; };
 
 qR ✅ pass
 pY ✅ pass
-warning: migrate(2, (0-65)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: migrate(2, (0-64)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 verdicts of --migrate-decl-order: true
 idempotent: true
 -/
@@ -204,20 +204,20 @@ idempotent: true
 /-- `p` calls `q`, placed after the axiom `B`, and asserts what `B` states. -/
 private def direct : String :=
 "const c : int;
-procedure p(out y : int) { call q(out y); assert [direct]: c == 1; };
+procedure p(out y : int) { call q(out y); check [direct]: c == 1; };
 axiom [B]: c == 1;
 procedure q(out r : int) { r := 0; };
 "
 
 /--
-info: warning: migrate(2, (0-69)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(2, (0-68)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 const c : int;
 axiom [B]: c == 1;
 procedure q(out r : int) { r := 0; };
-procedure p(out y : int) { call q(out y); assert [direct]: c == 1; };
+procedure p(out y : int) { call q(out y); check [direct]: c == 1; };
 
 direct ✅ pass
-warning: migrate(2, (0-69)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: migrate(2, (0-68)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 verdicts of --migrate-decl-order: true
 idempotent: true
 -/
@@ -227,17 +227,17 @@ idempotent: true
 /-- `p` calls `r`, placed after `q`, which calls nothing; `s` calls the earlier `q`. -/
 private def between : String :=
 "procedure p() { call r(); };
-procedure q() { assert [qa]: true; };
+procedure q() { check [qa]: true; };
 function k() : int { 0 }
-procedure r() { assert [ra]: true; };
+procedure r() { check [ra]: true; };
 procedure s() { call q(); };
 "
 
 /--
 info: function k() : int { 0 }
-procedure r() { assert [ra]: true; };
+procedure r() { check [ra]: true; };
 procedure p() { call r(); };
-procedure q() { assert [qa]: true; };
+procedure q() { check [qa]: true; };
 procedure s() { call q(); };
 
 ra ✅ pass
@@ -258,7 +258,7 @@ const c : int;
 procedure p(out y : int) {
   // Inside p.
   call q(out y);
-  assert [pY]: y == 1;
+  check [pY]: y == 1;
 };
 // Owned by B.
 axiom [B]: c == 1; // After B on its line, before q: owned by q.
@@ -286,7 +286,7 @@ procedure q(out r : int) spec { ensures [qR]: r == 1; } {
 procedure p(out y : int) {
   // Inside p.
   call q(out y);
-  assert [pY]: y == 1;
+  check [pY]: y == 1;
 };
 // Owned by s, after the span: does not move.
 procedure s() { };
@@ -312,12 +312,12 @@ procedure c(n : int) { if (int.gt(n, 0)) { call b(int.sub(n, 1)); } }
 // Before the block's `;`.
 ;
 function k() : int { 0 }
-procedure d() { assert [da]: true; };
+procedure d() { check [da]: true; };
 "
 
 /--
 info: function k() : int { 0 }
-procedure d() { assert [da]: true; };
+procedure d() { check [da]: true; };
 procedure a() { call d(); };
 // Owned by the block's first member.
 rec /* After rec. */ procedure b(n : int) { if (int.gt(n, 0)) { call c(int.sub(n, 1)); } }
@@ -352,20 +352,20 @@ procedure d() { call a(); };"
 
 -- A heap source is migrated before its elaboration, from the same translated program.
 /--
-info: warning: migrate(1, (0-81)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(1, (0-80)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 axiom [bad]: false;
 procedure q(inout h : Heap, r : Ref) {};
-procedure p(inout h : Heap, r : Ref) { call q(inout h, r); assert [pf]: false; };
+procedure p(inout h : Heap, r : Ref) { call q(inout h, r); check [pf]: false; };
 const counter : Field int;
 
 pf ✅ pass
-warning: migrate(1, (0-81)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: migrate(1, (0-80)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 verdicts of --migrate-decl-order: true
 idempotent: true
 -/
 #guard_msgs in
 #eval check (heapApi := true)
-  "procedure p(inout h : Heap, r : Ref) { call q(inout h, r); assert [pf]: false; };\n\
+  "procedure p(inout h : Heap, r : Ref) { call q(inout h, r); check [pf]: false; };\n\
     axiom [bad]: false;\nprocedure q(inout h : Heap, r : Ref) {};\nconst counter : Field int;\n"
 
 /-! ## Top-level block commands
@@ -376,14 +376,14 @@ procedure calls: in a span, the migration places it outside any block, as a comm
 /-- A block command between `p` and its later callee `q`. -/
 private def blockBetween : String :=
 "procedure p() { call q(); };
-{ assert [blk]: true; };
-procedure q() { assert [qa]: true; };
+{ check [blk]: true; };
+procedure q() { check [qa]: true; };
 "
 
 /--
-info: procedure q() { assert [qa]: true; };
+info: procedure q() { check [qa]: true; };
 procedure p() { call q(); };
-{ assert [blk]: true; };
+{ check [blk]: true; };
 
 qa ✅ pass
 blk ✅ pass
@@ -395,13 +395,13 @@ idempotent: true
 
 /-- A block command that calls the later `q`. -/
 private def blockCalls : String :=
-"{ call q(); assert [blk]: true; };
-procedure q() { assert [qa]: true; };
+"{ call q(); check [blk]: true; };
+procedure q() { check [qa]: true; };
 "
 
 /--
-info: procedure q() { assert [qa]: true; };
-{ call q(); assert [blk]: true; };
+info: procedure q() { check [qa]: true; };
+{ call q(); check [blk]: true; };
 
 qa ✅ pass
 blk ✅ pass
@@ -418,20 +418,20 @@ idempotent: true
     verification errors of the input under `--migrate-decl-order` and of the text without it. -/
 private def twoBlocks : String :=
 "procedure p() { call q(); };
-{ assert [a]: true; };
-{ assert [b]: true; };
-procedure q() { assert [qa]: true; };
+{ check [a]: true; };
+{ check [b]: true; };
+procedure q() { check [qa]: true; };
 "
 
 /--
-info: procedure q() { assert [qa]: true; };
+info: procedure q() { check [qa]: true; };
 procedure p() { call q(); };
-{ assert [a]: true; };
-{ assert [b]: true; };
+{ check [a]: true; };
+{ check [b]: true; };
 idempotent: true
-input, migrated: migrate(3, (0-22)) ❌ Type checking error.
+input, migrated: migrate(3, (0-21)) ❌ Type checking error.
 Error in procedure : a declaration of this name already exists.
-text: migrate(4, (0-22)) ❌ Type checking error.
+text: migrate(4, (0-21)) ❌ Type checking error.
 Error in procedure : a declaration of this name already exists.
 -/
 #guard_msgs in
@@ -449,8 +449,8 @@ Error in procedure : a declaration of this name already exists.
 /-- info: true -/
 #guard_msgs in
 #eval do
-  let moved := "procedure q() { assert [qa]: true; };\nprocedure p() { call q(); };\n\
-    { call q(); assert [blk]: true; };\n"
+  let moved := "procedure q() { check [qa]: true; };\nprocedure p() { call q(); };\n\
+    { call q(); check [blk]: true; };\n"
   IO.println ((← rewrite moved false) == (moved, []))
 
 /-- A block command in a span, before the axiom `ca`: it moves after `ca`, and its warning
@@ -458,23 +458,23 @@ Error in procedure : a declaration of this name already exists.
 private def blockPastAxiom : String :=
 "const c : int;
 procedure p() { call q(); };
-{ assert [cpos]: int.gt(c, 0); };
+{ check [cpos]: int.gt(c, 0); };
 axiom [ca]: int.gt(c, 0);
 procedure q() { };
 "
 
 /--
 info: warning: migrate(2, (0-28)) Procedure 'p' is moved after axiom 'ca', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
-warning: migrate(3, (0-33)) The block command is moved after axiom 'ca', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: migrate(3, (0-32)) The block command is moved after axiom 'ca', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 const c : int;
 axiom [ca]: int.gt(c, 0);
 procedure q() { };
 procedure p() { call q(); };
-{ assert [cpos]: int.gt(c, 0); };
+{ check [cpos]: int.gt(c, 0); };
 
 cpos ✅ pass
 warning: migrate(2, (0-28)) Procedure 'p' is moved after axiom 'ca', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
-warning: migrate(3, (0-33)) The block command is moved after axiom 'ca', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: migrate(3, (0-32)) The block command is moved after axiom 'ca', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 verdicts of --migrate-decl-order: true
 idempotent: true
 -/
@@ -488,23 +488,23 @@ idempotent: true
 private def callsNothing : String :=
 "const c : int;
 procedure P() { call Q(); };
-procedure R() { assert [rc]: int.gt(c, 0); };
+procedure R() { check [rc]: int.gt(c, 0); };
 axiom [A]: int.gt(c, 0);
 procedure Q() { };
 "
 
 /--
 info: warning: migrate(2, (0-28)) Procedure 'P' is moved after axiom 'A', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
-warning: migrate(3, (0-45)) Procedure 'R' is moved after axiom 'A', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: migrate(3, (0-44)) Procedure 'R' is moved after axiom 'A', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 const c : int;
 axiom [A]: int.gt(c, 0);
 procedure Q() { };
 procedure P() { call Q(); };
-procedure R() { assert [rc]: int.gt(c, 0); };
+procedure R() { check [rc]: int.gt(c, 0); };
 
 rc ✅ pass
 warning: migrate(2, (0-28)) Procedure 'P' is moved after axiom 'A', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
-warning: migrate(3, (0-45)) Procedure 'R' is moved after axiom 'A', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: migrate(3, (0-44)) Procedure 'R' is moved after axiom 'A', to the end of its span: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 verdicts of --migrate-decl-order: true
 idempotent: true
 -/
@@ -539,17 +539,17 @@ idempotent: true
 
 /-- `direct` with CRLF line endings. -/
 private def directCrlf : String :=
-  "const c : int;\r\nprocedure p(out y : int) { call q(out y); assert [direct]: c == 1; };\r\n\
+  "const c : int;\r\nprocedure p(out y : int) { call q(out y); check [direct]: c == 1; };\r\n\
     axiom [B]: c == 1;\r\nprocedure q(out r : int) { r := 0; };\r\n"
 
 -- `Core.migrateDeclOrderFile` (the `strata migrateDeclOrder` command) keeps the CRLF line
 -- endings, and positions the warning in the text as read: `p` starts at line 2, column 0.
 /--
-info: warning: migrate(2, (0-69)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(2, (0-68)) Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 const c : int;␍
 axiom [B]: c == 1;␍
 procedure q(out r : int) { r := 0; };␍
-procedure p(out y : int) { call q(out y); assert [direct]: c == 1; };␍
+procedure p(out y : int) { call q(out y); check [direct]: c == 1; };␍
 -/
 #guard_msgs in
 #eval show IO Unit from do

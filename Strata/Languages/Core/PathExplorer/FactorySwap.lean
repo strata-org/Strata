@@ -92,16 +92,24 @@ theorem claimK_mapFactory {φ : Expression.Factory → Expression.Factory}
     (hφ : FactoryMapPreservesSemantics (P := Expression) φ) {k : Bool} {t : AssertId Expression}
     {e : Expression.Expr} {evs : Trace Expression} (h : WP.ClaimK k t e evs) :
     WP.ClaimK k t e (evs.map (Event.mapFactory φ)) := by
-  obtain ⟨evs0, a, rfl, hA, hf, he⟩ := h
-  refine ⟨evs0.map (Event.mapFactory φ), a.mapFactory φ, ?_, ?_, ?_, he⟩
-  · cases k <;> simp [Event.mapFactory]
+  obtain ⟨evs0, ev, rfl, hA, hf, he⟩ := h
+  refine ⟨evs0.map (Event.mapFactory φ), ev.mapFactory φ, ?_, ?_, ?_, ?_⟩
+  · cases ev <;> simp [Event.mapFactory]
   · exact (Trace.AssumptionsHold.mapFactory_iff fun ev _ =>
       (evalInterp_holds_mapFactory hφ ev.condition).symm).1 hA
-  · cases k <;> obtain ⟨h1, h2, h3, h4⟩ := hf <;> refine ⟨h1, h2, h3, ?_⟩
-    · show Expression.eval (φ a.factory) a.store a.expr = some (HasBool.ffVal (φ a.factory))
+  · cases ev with
+    | assert a | check a =>
+      obtain ⟨h1, h2, h3, h4⟩ := hf
+      refine ⟨h1, h2, h3, ?_⟩
+      show Expression.eval (φ a.factory) a.store a.expr = some (HasBool.ffVal (φ a.factory))
       rw [hφ.eval, hφ.ffVal]; exact h4
-    · show Expression.eval (φ a.factory) a.store a.expr = some (HasBool.ttVal (φ a.factory))
+    | cover a =>
+      obtain ⟨h1, h2, h3, h4⟩ := hf
+      refine ⟨h1, h2, h3, ?_⟩
+      show Expression.eval (φ a.factory) a.store a.expr = some (HasBool.ttVal (φ a.factory))
       rw [hφ.eval, hφ.ttVal]; exact h4
+    | assume a => exact hf.elim
+  · cases ev <;> exact he
 
 /-- The factory with the model and type-variable sorts of `M` and the function table `F`, of
     which `M`'s model is a model (`ContextualRewrite.ModelOf`). -/

@@ -79,8 +79,8 @@ composite Foo extends nat { }
 program Laurel;
 procedure multi(x: int) returns (a: int, b: int) opaque;
 procedure test() opaque {
-  assert multi(1) == 1
-//       ^^^^^^^^ error: multi-output call cannot be used as a value here
+  check multi(1) == 1
+//      ^^^^^^^^ error: multi-output call cannot be used as a value here
 };
 #end
 
@@ -165,7 +165,7 @@ program Laurel;
 constrained nat = x: int where x >= 0 witness 0
 datatype A<T> { MkA(t: T, b: B<T>), NilA() }
 datatype B<T> { MkB(a: A<T>) }
-procedure f(a: A<nat>) opaque { assert true };
+procedure f(a: A<nat>) opaque { check true };
 //               ^^^ error: constrained (subset) type 'nat' is not yet supported as a generic datatype type argument
 #end
 
@@ -178,7 +178,7 @@ constrained nat = x: int where x >= 0 witness 0
 datatype List<T> { Nil(), Cons(h: T, t: List<T>) }
 datatype P2<A, B> { MkP2(a: A, b: B) }
 datatype W<T> { MkW(p: P2<T, List<int>>) }
-procedure f(w: W<nat>) opaque { assert true };
+procedure f(w: W<nat>) opaque { check true };
 #end
 
 -- A field that holds the parameter inside a recursive datatype or a collection has no
@@ -189,7 +189,7 @@ program Laurel;
 constrained nat = x: int where x >= 0 witness 0
 datatype List<T> { Nil(), Cons(h: T, t: List<T>) }
 datatype Holder<T> { MkH(l: List<T>) }
-procedure f() opaque { var h: Holder<nat> := MkH(Cons(-1, Nil())); assert true };
+procedure f() opaque { var h: Holder<nat> := MkH(Cons(-1, Nil())); check true };
 //                                   ^^^ error: constrained (subset) type 'nat' is not yet supported as a generic datatype type argument
 #end
 
@@ -198,7 +198,7 @@ procedure f() opaque { var h: Holder<nat> := MkH(Cons(-1, Nil())); assert true }
 program Laurel;
 constrained nat = x: int where x >= 0 witness 0
 datatype Wrap<T> { MkW(m: TotalMap int T) }
-procedure f() opaque { var w: Wrap<nat> := MkW(mapConst(-1)); assert true };
+procedure f() opaque { var w: Wrap<nat> := MkW(mapConst(-1)); check true };
 //                                 ^^^ error: constrained (subset) type 'nat' is not yet supported as a generic datatype type argument
 #end
 

@@ -394,8 +394,8 @@ private theorem imperativeCmd_sound_output_subst
   | @setDet x xty0 ety expr e1 md E2 Env' hlk' hinf hunif =>
     exact imperativeCmd_setDet_output C Env S hlk' hinf hunif he hf hr h_ne h_mono h_sigsFixed hS
         habs
-  | @assert l e e1 ety md _ hinf hbool | @assume l e e1 ety md _ hinf hbool
-  | @cover l e e1 ety md _ hinf hbool =>
+  | @assert l e e1 ety md _ hinf hbool | @check l e e1 ety md _ hinf hbool
+  | @assume l e e1 ety md _ hinf hbool | @cover l e e1 ety md _ hinf hbool =>
     obtain ⟨hty, hfind⟩ :=
       boolCheck_sound_output C Env Env' _ e e1 ety S hinf hbool he hf hr h_ne
     have hB := annotsKnown_of_stored_cmd C S _ e1 (List.mem_singleton.mpr rfl) hS

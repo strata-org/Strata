@@ -499,7 +499,8 @@ theorem lowered_reads {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
       ∃ q ∈ temps Γ c₀, z = ident q.1 := by
   by_cases hc : IsCheck c₀
   · match c₀, hc, h with
-    | .cmd (.assert ..), _, h | .cmd (.assume ..), _, h | .cmd (.cover ..), _, h =>
+    | .cmd (.assert ..), _, h | .cmd (.check ..), _, h | .cmd (.assume ..), _, h
+    | .cmd (.cover ..), _, h =>
       simp only [lowerCmd, nondetAssume, Except.ok.injEq] at h
       subst h
       intro y hy z hz

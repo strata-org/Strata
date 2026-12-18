@@ -63,7 +63,7 @@ procedure fieldWriteEvaluatesRhsOnce(c: Counter)
 {
   var x: int := 0;
   c#count := (x := x + 1) + 1;
-  assert x == 1
+  check x == 1
 };
 
 // Reading a constrained-typed field RECOVERS its constraint. The declared type is
@@ -81,7 +81,7 @@ procedure readCountRecoversConstraint(c: Counter)
   opaque
 {
   var x: int := c#count;
-  assert x >= 0
+  check x >= 0
 };
 
 // The same recovery on the OUTPUT path, which is the case the pass exists for: the
@@ -124,8 +124,8 @@ composite A { var b_c: nat }
 procedure readsBothFields(x: A_b, y: A)
   opaque
 {
-  assert x#c >= 0;
-  assert y#b_c >= 0
+  check x#c >= 0;
+  check y#b_c >= 0
 };
 #end
 
@@ -149,7 +149,7 @@ procedure readQuantifiedField(c: Counter, d: Counter)
   requires forall(o: Counter) => o#count > 3
   opaque
 {
-  assert d#count > 3
+  check d#count > 3
 };
 #end
 
@@ -178,7 +178,7 @@ procedure readEvaluatesAnEffectfulReceiverOnce(c: Counter)
 {
   var i: int := 0;
   var r: int := { i := i + 1; c }#count;
-  assert i == 1 && r >= 0
+  check i == 1 && r >= 0
 };
 
 procedure storeEvaluatesAnEffectfulReceiverOnce(c: Counter)
@@ -187,7 +187,7 @@ procedure storeEvaluatesAnEffectfulReceiverOnce(c: Counter)
 {
   var i: int := 0;
   { i := i + 1; c }#count := 9;
-  assert i == 1
+  check i == 1
 };
 
 procedure storeThatReplacesItsReceiverIsTheValueStored()
@@ -199,7 +199,7 @@ procedure storeThatReplacesItsReceiverIsTheValueStored()
   x#r := x;
   v#r := w;
   var res: Node := x#r#r := v;
-  assert res == v && x#r == v
+  check res == v && x#r == v
 };
 
 procedure readThroughADeclaringReceiverInATransparentBody(c: Counter) returns (r: int)
@@ -210,7 +210,7 @@ procedure readThroughADeclaringReceiverInATransparentBody(c: Counter) returns (r
 procedure callsTheTransparentBody(c: Counter)
   opaque
 {
-  assert readThroughADeclaringReceiverInATransparentBody(c) == c#count
+  check readThroughADeclaringReceiverInATransparentBody(c) == c#count
 };
 
 procedure storeThroughADeclaringReceiverIsChecked(c: Counter)
@@ -244,7 +244,7 @@ procedure readThroughABrokenConstraint(c: CB)
   c#v := 0 - 5;
   var i: int := 0;
   var r: int := { i := i + 1; c }#v;
-  assert i == 1 && r == 0 - 5
+  check i == 1 && r == 0 - 5
 };
 #end
 
@@ -271,15 +271,15 @@ procedure conditionStoresThroughItsReceiverOnce(c: Counter)
   var i: int := 0;
   while (({ i := i + 1; c }#count := 1) > 5) {
   };
-  assert i == 1;
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 1;
+//^^^^^^^^^^^^ error: assertion could not be proved
   while (({ i := i + 1; c }#count += 1) > 5) {
   };
-  assert i == 2;
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 2;
+//^^^^^^^^^^^^ error: assertion could not be proved
   while (({ var u: Counter := c; u }#count := { var m: int := 3; m }) > 5) {
   };
-  assert c#count == 3;
+  check c#count == 3;
   while (({ var t: Counter := c; t }#count := 0 - 1) > 5) {
 //        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   }
@@ -294,10 +294,10 @@ procedure conditionIncrementsThroughItsReceiverOnce(c: Counter)
   var i: int := 0;
   while (({ i := i + 1; c }#count++) > 5) {
   };
-  assert i == 1 && c#count == 4;
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-  assert i != 1
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 1 && c#count == 4;
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check i != 1
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure conditionEvaluatesAnIfReceiverOnce(c: Counter, b: bool)
@@ -308,10 +308,10 @@ procedure conditionEvaluatesAnIfReceiverOnce(c: Counter, b: bool)
   var i: int := 0;
   while ((if b then { i := i + 1; c } else { i := i + 1; c })#count > 5) {
   };
-  assert i == 1;
-//^^^^^^^^^^^^^ error: assertion could not be proved
-  assert i != 1
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 1;
+//^^^^^^^^^^^^ error: assertion could not be proved
+  check i != 1
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure pick(c: Counter) returns (r: Counter)
@@ -328,20 +328,20 @@ procedure conditionEvaluatesACallOrCastReceiverOnce(c: Counter)
   var i: int := 0;
   while (pick({ i := i + 1; c })#count > 5) {
   };
-  assert i == 1;
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 1;
+//^^^^^^^^^^^^ error: assertion could not be proved
   while (pick({ c#count := c#count + 1; c })#count > 5) {
   };
-  assert c#count == 4;
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#count == 4;
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   while (({ i := i + 1; c } as Counter)#count > 5) {
   };
-  assert i == 2;
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 2;
+//^^^^^^^^^^^^ error: assertion could not be proved
   while (pick({ var u: Counter := c; u })#count > 5) {
   };
-  assert i != 2
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i != 2
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure conditionAndInvariantThroughADeclaringReceiver(c: Counter)
@@ -355,9 +355,9 @@ procedure conditionAndInvariantThroughADeclaringReceiver(c: Counter)
   {
     j := j + 1
   };
-  assert c#count == 3;
-  assert c#count != 3
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#count == 3;
+  check c#count != 3
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure invariantsReadThroughACallOrACast(c: Counter)
@@ -399,8 +399,8 @@ procedure gotoLoopEvaluatesItsReceiversOnce(c: Counter)
     goto loop
   } loop
     invariant { var t: Counter := c; t }#count == 0 && 0 <= n && n <= 3 && i == n;
-  assert i == 3;
-  assert i != 3
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 3;
+  check i != 3
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end

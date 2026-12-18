@@ -54,7 +54,7 @@ private def at' (e : Expr) (t : StateLabel) : Expr := .read Core.coreLoc (.state
 that records the snapshot `l` and checks `chk`. -/
 private def withChecks (post chk : Expr) (l : String := "l") : UnorderedProgram :=
   let blk : LBlock :=
-    { cmds := [.snapshot l .empty, .cmd (.assert "a" chk .empty)], transfer := .finish .empty }
+    { cmds := [.snapshot l .empty, .cmd (.check "a" chk .empty)], transfer := .finish .empty }
   let p : Procedure :=
     { name := "p", inputs := [(⟨"x", ()⟩, .forAll [] .bool)], outputs := [], throws := none
       body := some { cfg := { entry := "b", blocks := [("b", blk)] }, handlers := [] }

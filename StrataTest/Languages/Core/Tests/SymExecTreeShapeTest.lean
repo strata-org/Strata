@@ -102,10 +102,10 @@ private def straightPgm := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  assert [a]: int.gt(int.add(x, 1), x);
+  check [a]: int.gt(int.add(x, 1), x);
   assume [h]: int.gt(x, 0);
   r := int.add(x, 1);
-  assert [b]: int.gt(r, 1);
+  check [b]: int.gt(r, 1);
 };
 #end
 
@@ -114,10 +114,10 @@ private def forkPgm := procOf <|
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  assert [pre]: int.ge(int.mul(x, x), 0);
-  if (int.gt(x, 0)) { r := 1; assert [t]: int.gt(r, 0); } else { r := 2; assert [e]: int.gt(r, 1); }
+  check [pre]: int.ge(int.mul(x, x), 0);
+  if (int.gt(x, 0)) { r := 1; check [t]: int.gt(r, 0); } else { r := 2; check [e]: int.gt(r, 1); }
   assume [h]: int.gt(r, 0);
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 
@@ -130,11 +130,11 @@ procedure P(x : int, y : int, out r : int) {
   if (int.gt(x, 0)) {
     assume [hy]: int.gt(y, 0);
     if (int.gt(y, 5)) { r := z; } else { r := int.add(z, 1); }
-    assert [inner]: int.gt(r, 0);
+    check [inner]: int.gt(r, 0);
   } else {
     r := 0;
   }
-  assert [outer]: int.ge(r, 0);
+  check [outer]: int.ge(r, 0);
 };
 #end
 
@@ -160,13 +160,13 @@ procedure P(x : int, out r : int) {
   r := int.add(int.add(int.add(x, x), int.add(x, x)), int.add(int.add(x, x), int.add(x, x)));
   if (int.gt(x, 0)) {
     r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
-    assert [inThen]: int.ge(r, r);
+    check [inThen]: int.ge(r, r);
   } else {
     r := int.add(int.add(int.add(r, x), int.add(r, x)), int.add(int.add(r, x), int.add(r, x)));
   }
   r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
   assume [big]: int.gt(r, 0);
-  assert [after]: int.gt(r, 0);
+  check [after]: int.gt(r, 0);
 };
 #end
 /-- A CFG body with a conditional jump, a nondeterministic jump, a free postcondition and a large
@@ -183,8 +183,8 @@ spec {
 cfg entry {
   entry: { branch (int.gt(x, 3)) goto a else goto b; }
   a: { r := x; goto c, d; }
-  b: { r := int.sub(3, x); assert [bp]: int.ge(r, 0); return; }
-  c: { assert [cr]: int.gt(r, 3); return; }
+  b: { r := int.sub(3, x); check [bp]: int.ge(r, 0); return; }
+  c: { check [cr]: int.gt(r, 3); return; }
   d: {
     r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
     return;
@@ -209,16 +209,16 @@ cfg entry {
 -- branch's path-condition entry and checks.
 /--
 info: {
-  assert [pre]: int.ge(int.mul($__symx_0, $__symx_0), 0);
+  check [pre]: int.ge(int.mul($__symx_0, $__symx_0), 0);
   if * {
     assume [|<label_ite_cond_true: int.gt($__symx_0, 0)>|]: int.gt($__symx_0, 0);
-    assert [t]: true;
-    assert [a]: true;
+    check [t]: true;
+    check [a]: true;
   }
   else {
     assume [|<label_ite_cond_false: !(int.gt($__symx_0, 0))>|]: if int.gt($__symx_0, 0) then false else true;
-    assert [e]: true;
-    assert [a]: true;
+    check [e]: true;
+    check [a]: true;
   }
 }
 -/
@@ -252,20 +252,20 @@ info: {
     assume [|<label_ite_cond_true: int.gt($__symx_0, 3)>|]: int.gt($__symx_0, 3);
     if * {
       assume [|<label_ite_cond_true: $__sym2>|]: $__sym2;
-      assert [cr]: int.gt($__symx_0, 3);
-      assert [pr]: int.ge($__symx_0, 0);
+      check [cr]: int.gt($__symx_0, 3);
+      check [pr]: int.ge($__symx_0, 0);
     }
     else {
       assume [|<label_ite_cond_false: !($__sym2)>|]: if $__sym2 then false else true;
       var $__symr_3 : int := int.add(int.add(int.add($__symx_0, $__symx_0), int.add($__symx_0, $__symx_0)), int.add(int.add($__symx_0, $__symx_0), int.add($__symx_0, $__symx_0)));
-      assert [pr]: int.ge($__symr_3, 0);
+      check [pr]: int.ge($__symr_3, 0);
     }
   }
   else {
     assume [px]: int.ge($__symx_0, 0);
     assume [|<label_ite_cond_false: !(int.gt($__symx_0, 3))>|]: if int.gt($__symx_0, 3) then false else true;
-    assert [bp]: int.ge(int.sub(3, $__symx_0), 0);
-    assert [pr]: int.ge(int.sub(3, $__symx_0), 0);
+    check [bp]: int.ge(int.sub(3, $__symx_0), 0);
+    check [pr]: int.ge(int.sub(3, $__symx_0), 0);
   }
 }
 -/

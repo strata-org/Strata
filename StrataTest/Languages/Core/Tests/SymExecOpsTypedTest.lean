@@ -45,7 +45,7 @@ spec { requires [pre]: int.ge(x, 0); ensures [post]: int.gt(r, 0); }
 {
   var m : Map int int := m0[0 := f(x)];
   if (int.gt(m[0], 0)) { r := m[0]; } else { r := 1; }
-  assert [a]: int.gt(r, 0);
+  check [a]: int.gt(r, 0);
 };
 #end
 
@@ -112,8 +112,8 @@ spec {
 cfg entry {
   entry: { branch (int.gt(x, 3)) goto a else goto b; }
   a: { r := f(x); goto c, d; }
-  b: { r := 1; assert [b1]: int.gt(r, 0); return; }
-  c: { assert [cr]: int.gt(r, 4); return; }
+  b: { r := 1; check [b1]: int.gt(r, 0); return; }
+  c: { check [cr]: int.gt(r, 4); return; }
   d: { r := int.add(r, 1); return; }
 };
 #end
@@ -166,7 +166,7 @@ cfg entry {
 
 /-- An assertion whose condition is a datatype constant. -/
 private def dataLitAssert : Statement :=
-  Statement.assert "d"
+  Statement.check "d"
     (.const (ExprSourceLoc.synthesized "test") (.dataConst "C" [] (.tcons "C" []) #[])) #[]
 
 #guard !stmtNoDataLits dataLitAssert

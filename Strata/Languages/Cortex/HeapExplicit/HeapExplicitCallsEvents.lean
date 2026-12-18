@@ -110,7 +110,10 @@ theorem checkEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     simp only [IRCmd.cmd.injEq] at hce'
     rcases hce' with rfl | rfl <;>
       simp only [eraseCmd, Cmd.emittedEvents, List.cons_append, List.nil_append] <;>
-      exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ ih'
+      first
+        | exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ ih'
+        | exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩
+            (.keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ ih')
 
 /-- The events of a check in two stores that agree off the heap's names have the same values
 when the check does not read `$heap` (`Cmd.readsHeap`). -/
@@ -147,7 +150,10 @@ private theorem checkEvents_htrace_noHeap {Γ Γ' : UnorderedProgram} (hrun : ru
   rcases hce' with rfl | rfl <;>
     simp only [checkEvents, eraseCmd, Cmd.emittedEvents,
       List.flatMap_cons, List.flatMap_nil, List.append_nil] <;>
-    exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ .nil
+    first
+      | exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ .nil
+      | exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩
+          (.keep ⟨rfl, rfl, trivial, rfl, rfl, hev⟩ .nil)
 
 /-- The events of checks that the relation runs in a state of the input (`stateCheckEvents`)
 and in a state of the output whose store agrees with the input's off the heap's names and binds
@@ -239,7 +245,7 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
   have hfree : ∀ qs : List Precondition, (∀ q ∈ qs, q.free = true ∧
       Core.Expression.eval f σ₀' (eraseExpr (Program.unordered Γ').ctx q.cond) =
         some (HasBool.ttVal (P := Core.Expression) f)) →
-      HTrace [] (qs.map fun pre => (if pre.free then Event.assume else Event.assert)
+      HTrace [] (qs.map fun pre => (if pre.free then Event.assume else Event.check)
         { factory := f, store := σ₀', label := s!"requires_{p.name}",
           expr := eraseExpr (Program.unordered Γ').ctx pre.cond,
           metadata := MetaData.toCore (preconditionMd md pre) }) := by
@@ -255,11 +261,11 @@ theorem requiresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
   simp only [requiresEvents, hl.requires, hl.name, List.map_append]
   refine hext ?_ ?_
   · have hkeep : ∀ pres : List Precondition, (∀ pre ∈ pres, pre ∈ p.requires) →
-        HTrace (pres.map fun pre => (if pre.free then Event.assume else Event.assert)
+        HTrace (pres.map fun pre => (if pre.free then Event.assume else Event.check)
           { factory := f, store := σ₀, label := s!"requires_{p.name}",
             expr := eraseExpr (Program.unordered Γ).ctx pre.cond,
             metadata := MetaData.toCore (preconditionMd md pre) })
-        (pres.map fun pre => (if pre.free then Event.assume else Event.assert)
+        (pres.map fun pre => (if pre.free then Event.assume else Event.check)
           { factory := f, store := σ₀', label := s!"requires_{p.name}",
             expr := eraseExpr (Program.unordered Γ).ctx pre.cond,
             metadata := MetaData.toCore (preconditionMd md pre) }) := by

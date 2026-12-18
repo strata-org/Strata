@@ -53,7 +53,7 @@ theorem IRCmd.fvs_mem_usedVars {c : IRCmd} {e : Expr} (he : e ∈ c.exprs)
     x ∈ c.usedVars := by
   by_cases hc : IsCheck c
   · match c, hc with
-    | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ =>
+    | .cmd (.assert ..), _ | .cmd (.check ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ =>
       exact List.mem_flatMap.mpr ⟨e, he, hx⟩
   replace ho := ho hc
   unfold IRCmd.usedVars
@@ -146,7 +146,7 @@ theorem body_off {Γ : UnorderedProgram}
             (IRCmd.fvs_mem_usedVars he (fun h => hold lb hlb c hc h e he) hx),
         fun hr e he => ?_, fun y hy => ?_, hold lb hlb c hc, hcalls.1 lb hlb c hc, hsf,
         fun l e md hce => hstc lb hlb c hc e
-          (by rcases hce with rfl | rfl | rfl <;> simp [IRCmd.exprs]),
+          (by rcases hce with rfl | rfl | rfl | rfl <;> simp [IRCmd.exprs]),
         fun y hy => by
           obtain ⟨x, hx, rfl⟩ := assigned_mem_compVars hy
           exact hcv lb hlb c hc x hx,
@@ -332,7 +332,8 @@ theorem constrainedVars_none {Γ : UnorderedProgram} {ps : List (Core.Expression
       refine ih _ (fun x t e md h => hcs x t e md (.tail _ h)) ?_
       match c, hcs with
       | .cmd (.init x t e md), hcs => exact hadd m x t hm (hcs x t e md (.head _))
-      | .cmd (.set ..), _ | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ => exact hm
+      | .cmd (.set ..), _ | .cmd (.assert ..), _ | .cmd (.check ..), _ | .cmd (.assume ..), _
+      | .cmd (.cover ..), _ => exact hm
       | .new .., _ | .newArray .., _ | .readElem .., _
       | .writeElem .., _ | .arrayLength .., _ | .instanceOf .., _ | .instanceOfComponent .., _
       | .cast .., _ | .call .., _ | .virtualCall .., _ | .throw .., _ | .snapshot .., _ => exact hm

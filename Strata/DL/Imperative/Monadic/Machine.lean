@@ -128,11 +128,11 @@ variable (R : Runtime.{u, v} P)
 @[expose] def keepFallback (f : R.Fac) (prev : R.Val) : Option R.Val :=
   if R.storedTy f prev prev then some prev else none
 
-/-- Check one committed event by its kind: an assertion with `M.check`, an assumption with
-    `M.assume`, a cover not at all. -/
+/-- Check one committed event by its kind: an assertion or a check-only assertion with
+    `M.check`, an assumption with `M.assume`, a cover not at all. -/
 @[expose] def checkEvent (chk : R.Event → Bool) (e : R.Event) : MachM R PUnit :=
   match R.kind e with
-  | .assert => M.check (chk e) e
+  | .assert | .check => M.check (chk e) e
   | .assume => M.assume (chk e) e
   | .cover => pure ⟨⟩
 
@@ -220,25 +220,25 @@ variable (R : Runtime.{u, v} P)
   require R (storedTys R f σ (CallArg.getLhs args) outputVals)
   updateStates R σ (CallArg.getLhs args) outputVals
 
-/-- Each clause of `checks` at `(f, σ)`, in order: a non-free clause as an assertion event with
+/-- Each clause of `checks` at `(f, σ)`, in order: a non-free clause as a check event with
     metadata `assertMd check.md`, then every clause, free ones included, as an assumption event
     with metadata `assumeMd check.md` (as `Calls.assertThenAssumeEvents`). -/
 @[expose] def assertThenAssumeEventsR (f : R.Fac) (σ : RStore P R)
     (assertMd assumeMd : MetaData P → MetaData P) (checks : ListMap String (Check P)) :
     List R.Event :=
   checks.toList.flatMap fun (label, check) =>
-    (if check.attr = .Default then [R.event .assert label check.expr (assertMd check.md) f σ]
+    (if check.attr = .Default then [R.event .check label check.expr (assertMd check.md) f σ]
     else []) ++ [R.event .assume label check.expr (assumeMd check.md) f σ]
 
 /-- The precondition events of a call with metadata `md` at the callee's entry store (as
-    `Calls.preconditionEvents`): each non-free precondition as an assertion with its site
+    `Calls.preconditionEvents`): each non-free precondition as a check with its site
     metadata at the call, then every precondition as an assumption with its own metadata. -/
 @[expose] def preEvents (f : R.Fac) (σAO : RStore P R) (md : MetaData P)
     (p : Procedure P (CmdExt P) Hdr) : List R.Event :=
   assertThenAssumeEventsR R f σAO (·.setCallSiteFileRange md) id p.spec.preconditions
 
 /-- The postcondition events of a call with metadata `md` at the callee's final store (as
-    `Calls.postconditionEvents`): each non-free postcondition as an assertion with its own
+    `Calls.postconditionEvents`): each non-free postcondition as a check with its own
     metadata, then every postcondition as an assumption with its site metadata at the call. -/
 @[expose] def postEvents (f : R.Fac) (σ : RStore P R) (md : MetaData P)
     (p : Procedure P (CmdExt P) Hdr) : List R.Event :=
@@ -350,6 +350,7 @@ variable (R : Runtime.{u, v} P) (π : String → Option (Procedure P (CmdExt P) 
     let w ← pick R site (R.storedTy f prev ·) (keepFallback R f prev)
     pure (σ.update x w, [])
   | .assert l e md => pure (σ, [R.event .assert l e md f σ])
+  | .check l e md => pure (σ, [R.event .check l e md f σ])
   | .assume l e md => pure (σ, [R.event .assume l e md f σ])
   | .cover l e md => pure (σ, [R.event .cover l e md f σ])
 

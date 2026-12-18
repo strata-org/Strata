@@ -1260,7 +1260,8 @@ private theorem storeTypedV_havoc {M : ModeledFactory CoreLParams} {pre : String
 
 /-! ## Checks -/
 
-/-- Under a factory meeting `ExplorerFactoryOK`, a check command whose condition
+/-- Under a factory meeting `ExplorerFactoryOK`, a check command `cmd` (the command
+    `kind.checkCmd`, or an `assert` for the kind `assert`) whose condition
     mentions no symbol and is typed and annotated at the store's values (`ExprOK`) steps, from an
     explorer environment whose store is tracked with `M`'s factory, either to a stop or, keeping
     the store, to the path state with one obligation recorded: of the check's kind, label,
@@ -1275,8 +1276,10 @@ private theorem check_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {
       (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)))
     (hfac : @IEnv.factory _ (symLang c) env = M.factory) (hns : exprNoSym c.pre e = true)
     (he : ExprOK M
-      (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) e) :
-    ∃ o ∈ stepBase c fuel env (kind.checkCmd l e md) c st,
+      (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) e)
+    (cmd : Cmd Expression)
+    (hcmd : cmd = kind.checkCmd l e md ∨ kind = .assert ∧ cmd = .assert l e md) :
+    ∃ o ∈ stepBase c fuel env cmd c st,
       (∃ ob, o = (.ok (@IEnv.store _ (symLang c) env), { st with segment := ob :: st.segment }) ∧
         ob.kind = kind ∧ ob.label = l ∧ ob.md = md ∧ ob.pc = st.pc ∧ ob.defs = st.defs ∧
         ob.cond.denoteEval M V = e.denoteEval M
@@ -1289,7 +1292,7 @@ private theorem check_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {
   cases hsym : symEval c M.factory env.store.get e with
   | none =>
     refine ⟨(.stop (.interrupted (symEvalFailure c.pre env.store.get e)), st), ?_, Or.inr ⟨_, rfl⟩⟩
-    cases kind <;>
+    rcases hcmd with rfl | ⟨rfl, rfl⟩ <;> (try cases kind) <;>
       simp [OblKind.checkCmd, stepBase, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons,
         List.forM_nil, bind, pure, evalCond, record, hb, hsym, InterpEffects.emit, detAssigned]
   | some t =>
@@ -1298,7 +1301,7 @@ private theorem check_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {
         | some (.read _ s _) => if isSymName c.pre s then some (x, s) else none
         | _ => none), rfl, rfl, rfl,
       rfl, rfl, rfl, ?_, ?_⟩⟩
-    · cases kind <;>
+    · rcases hcmd with rfl | ⟨rfl, rfl⟩ <;> (try cases kind) <;>
         simp [OblKind.checkCmd, stepBase, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons,
           List.forM_nil, bind, pure, evalCond, record, hb, hsym, InterpEffects.emit,
           detAssigned] <;>
@@ -1943,7 +1946,8 @@ private theorem setNondet_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParam
   | .set _ (.det e) _ => exprNoSym pre e = true ∧ ExprOK M σc e
   | .init x _ .nondet _ => isSymName pre x = false
   | .set _ .nondet _ => True
-  | .assert _ e _ | .assume _ e _ | .cover _ e _ => exprNoSym pre e = true ∧ ExprOK M σc e
+  | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ =>
+    exprNoSym pre e = true ∧ ExprOK M σc e
 
 /-- Every free-variable occurrence of `e` is annotated, and the model `V` binds its variable to a
     value of `M`'s model of the sort of the annotation. -/
@@ -1987,8 +1991,9 @@ private theorem defsWF_sortedIn {V : ValStore CoreLParams} {defs : List Def} (hw
   obtain ⟨rfl, rfl⟩ := hx
   exact ⟨s, w, rfl, hVy, hsort⟩
 
-/-- The obligation `o` matches the event `ev` under `M` and `V`: an `assert` (resp. `cover`) event
-    under `M`'s factory and an obligation of that kind, label and metadata, whose path condition
+/-- The obligation `o` matches the event `ev` under `M` and `V`: an `assert` or `check` (resp.
+    `cover`) event under `M`'s factory and an obligation of kind `assert` (resp. `cover`), of the
+    event's label and metadata, whose path condition
     and definitions hold under `V`, whose data `V` gives values at their sorts (`OblSorted`), and
     whose condition evaluates under `V` exactly as the event's
     condition evaluates in the event's store. -/
@@ -1997,14 +2002,17 @@ private theorem defsWF_sortedIn {V : ValStore CoreLParams} {defs : List Def} (hw
   | .assert a => a.factory = M ∧ o.kind = .assert ∧ o.label = a.label ∧ o.md = a.metadata ∧
       PCTrue M V o.pc ∧ DefsTrue M V o.defs ∧ OblSorted M V o ∧
       o.cond.denoteEval M V = Expression.eval a.factory a.store a.expr
+  | .check a => a.factory = M ∧ o.kind = .assert ∧ o.label = a.label ∧ o.md = a.metadata ∧
+      PCTrue M V o.pc ∧ DefsTrue M V o.defs ∧ OblSorted M V o ∧
+      o.cond.denoteEval M V = Expression.eval a.factory a.store a.expr
   | .cover a => a.factory = M ∧ o.kind = .cover ∧ o.label = a.label ∧ o.md = a.metadata ∧
       PCTrue M V o.pc ∧ DefsTrue M V o.defs ∧ OblSorted M V o ∧
       o.cond.denoteEval M V = Expression.eval a.factory a.store a.expr
   | .assume _ => False
 
-/-- The obligations `os` (oldest first) match the events `evs` under `M` and `V`: each `assert`
-    and `cover` event in turn by one obligation (`ObMatches`), and each `assume` event's condition
-    evaluates to `true` in its store. -/
+/-- The obligations `os` (oldest first) match the events `evs` under `M` and `V`: each `assert`,
+    `check` and `cover` event in turn by one obligation (`ObMatches`), and each `assume` event's
+    condition evaluates to `true` in its store. -/
 @[expose] def EvsMatch (M : ModeledFactory CoreLParams) (V : ValStore CoreLParams) :
     List Obl → Trace Expression → Prop
   | os, .assume a :: evs =>
@@ -2168,7 +2176,24 @@ theorem baseCmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv hstep
     subst hσc
     obtain ⟨o, ho, ⟨ob, rfl, hk, hl, hm, hop, hod, hcond, hsrt⟩ | h⟩ :=
-      check_tracks fuel env .assert l e md st hF hσ hfac hns he
+      check_tracks fuel env .assert l e md st hF hσ hfac hns he _ (.inr ⟨rfl, rfl⟩)
+    · refine Or.inr ⟨_, ho, Or.inl ⟨_, V, [ob], rfl, hσ, rfl, fun _ _ => rfl, hV, hpc, hdefs,
+        hwf, Nat.le_refl _, rfl, htok, rfl, ?_, by simp [hod]⟩⟩
+      simp only [List.reverse_singleton, EvsMatch, ObMatches, and_true]
+      refine ⟨trivial, hk, hl, hm, hop ▸ hpc, hod ▸ hdefs,
+        ⟨sortedTerm_of hsrt (fun x w h => (hV x w h).2),
+        fun p hp => ?_, fun d hd => ?_⟩, hcond⟩
+      · rw [hop] at hp; exact sortedTerm_of (hwf.2.2 p hp) (fun x w h => (hV x w h).2)
+      · rw [hod] at hd
+        exact ⟨sortedTerm_of (defsWF_sortedIn hwf.1 hd) (fun x w h => (hV x w h).2),
+          sortedTerm_of (hwf.2.1 d hd) (fun x w h => (hV x w h).2)⟩
+    · exact Or.inr ⟨o, ho, Or.inr h⟩
+  | check l e md =>
+    obtain ⟨hns, he⟩ := hcmd
+    obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv hstep
+    subst hσc
+    obtain ⟨o, ho, ⟨ob, rfl, hk, hl, hm, hop, hod, hcond, hsrt⟩ | h⟩ :=
+      check_tracks fuel env .assert l e md st hF hσ hfac hns he _ (.inl rfl)
     · refine Or.inr ⟨_, ho, Or.inl ⟨_, V, [ob], rfl, hσ, rfl, fun _ _ => rfl, hV, hpc, hdefs,
         hwf, Nat.le_refl _, rfl, htok, rfl, ?_, by simp [hod]⟩⟩
       simp only [List.reverse_singleton, EvsMatch, ObMatches, and_true]
@@ -2185,7 +2210,7 @@ theorem baseCmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     obtain ⟨rfl, rfl⟩ := EvalCmdE.cover_inv hstep
     subst hσc
     obtain ⟨o, ho, ⟨ob, rfl, hk, hl, hm, hop, hod, hcond, hsrt⟩ | h⟩ :=
-      check_tracks fuel env .cover l e md st hF hσ hfac hns he
+      check_tracks fuel env .cover l e md st hF hσ hfac hns he _ (.inl rfl)
     · refine Or.inr ⟨_, ho, Or.inl ⟨_, V, [ob], rfl, hσ, rfl, fun _ _ => rfl, hV, hpc, hdefs,
         hwf, Nat.le_refl _, rfl, htok, rfl, ?_, by simp [hod]⟩⟩
       simp only [List.reverse_singleton, EvsMatch, ObMatches, and_true]
@@ -2352,10 +2377,14 @@ private theorem EvsMatch.append {M : ModeledFactory CoreLParams} {V : ValStore C
   | o :: os₁, os₂, .assert a :: evs₁, evs₂, h₁, h₂ => by
     simp only [EvsMatch, List.cons_append] at h₁ ⊢
     exact ⟨h₁.1, EvsMatch.append h₁.2 h₂⟩
+  | o :: os₁, os₂, .check a :: evs₁, evs₂, h₁, h₂ => by
+    simp only [EvsMatch, List.cons_append] at h₁ ⊢
+    exact ⟨h₁.1, EvsMatch.append h₁.2 h₂⟩
   | o :: os₁, os₂, .cover a :: evs₁, evs₂, h₁, h₂ => by
     simp only [EvsMatch, List.cons_append] at h₁ ⊢
     exact ⟨h₁.1, EvsMatch.append h₁.2 h₂⟩
   | [], _, .assert _ :: _, _, h₁, _ => by simp [EvsMatch] at h₁
+  | [], _, .check _ :: _, _, h₁, _ => by simp [EvsMatch] at h₁
   | [], _, .cover _ :: _, _, h₁, _ => by simp [EvsMatch] at h₁
 
 /-- An obligation's data is below the counter `n`: its condition, path condition and definitions
@@ -2386,6 +2415,19 @@ private theorem EvsMatch.agree {M : ModeledFactory CoreLParams} {V V' : ValStore
       exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
         (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
     · rw [denoteEval_agree_below hc h]; exact hcd
+  | o :: os, .check a :: evs, hb, hm => by
+    simp only [EvsMatch, ObMatches] at hm ⊢
+    obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
+    obtain ⟨⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩, hrest⟩ := hm
+    refine ⟨⟨hf, hk, hl, hmd, ?_, ?_, ⟨hsc.agree hc h, fun p hp' => (hsp p hp').agree (hp p hp') h,
+        fun d hd' => ⟨(hsd d hd').1.agree (hd d hd').1 h, (hsd d hd').2.agree (hd d hd').2 h⟩⟩, ?_⟩,
+      EvsMatch.agree h (fun o' ho' => hb o' (List.mem_cons_of_mem _ ho')) hrest⟩
+    · intro p hp'; rw [denoteEval_agree_below (hp p hp') h]; exact hpc p hp'
+    · intro d hd'
+      obtain ⟨w, h1, h2⟩ := hdf d hd'
+      exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
+        (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
+    · rw [denoteEval_agree_below hc h]; exact hcd
   | o :: os, .cover a :: evs, hb, hm => by
     simp only [EvsMatch, ObMatches] at hm ⊢
     obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
@@ -2400,6 +2442,7 @@ private theorem EvsMatch.agree {M : ModeledFactory CoreLParams} {V V' : ValStore
         (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
     · rw [denoteEval_agree_below hc h]; exact hcd
   | [], .assert _ :: _, _, hm => by simp [EvsMatch] at hm
+  | [], .check _ :: _, _, hm => by simp [EvsMatch] at hm
   | [], .cover _ :: _, _, hm => by simp [EvsMatch] at hm
   | _ :: _, [], _, hm => by simp [EvsMatch] at hm
 
@@ -2426,8 +2469,18 @@ private theorem evsMatch_last {M : ModeledFactory CoreLParams} {V : ValStore Cor
     | nil => exact absurd (List.cons.inj h).1.symm (hev a)
     | cons p pre => exact evsMatch_last hev hm.2 (List.cons.inj h).2
   | [], .assert _ :: _, _, hm, _ => by simp [EvsMatch] at hm
+  | [], .check _ :: _, _, hm, _ => by simp [EvsMatch] at hm
   | [], .cover _ :: _, _, hm, _ => by simp [EvsMatch] at hm
   | o :: os, .assert a :: evs, pre, hm, h => by
+    simp only [EvsMatch] at hm
+    cases pre with
+    | nil =>
+      obtain ⟨rfl, -⟩ := List.cons.inj h
+      exact ⟨o, List.mem_cons_self, hm.1⟩
+    | cons p pre =>
+      obtain ⟨o', ho', hm'⟩ := evsMatch_last hev hm.2 (List.cons.inj h).2
+      exact ⟨o', List.mem_cons_of_mem _ ho', hm'⟩
+  | o :: os, .check a :: evs, pre, hm, h => by
     simp only [EvsMatch] at hm
     cases pre with
     | nil =>

@@ -421,7 +421,7 @@ the `distinct` declarations sit. -/
     List (Event Expression) :=
   match d with
   | .lemma l md =>
-    if (Expression.eval ρ.factory ρ.store l.e).isSome then [.assert (lemmaEvent l md ρ)] else []
+    if (Expression.eval ρ.factory ρ.store l.e).isSome then [.check (lemmaEvent l md ρ)] else []
   | d => (declAssumes ρ d).map .assume
 
 /-- Every condition the declarations of `decls` assume holds in `ρ`. -/

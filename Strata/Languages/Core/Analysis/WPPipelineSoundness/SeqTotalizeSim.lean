@@ -58,6 +58,8 @@ open Core Imperative Imperative.BigStep Lambda
 inductive CmdTot : Command → Command → Prop where
   | assert {l : String} {e : Expression.Expr} {md : MetaData Expression} :
       CheckedAnn e → CmdTot (.cmd (.assert l e md)) (.cmd (.assert l (tot e) md))
+  | check {l : String} {e : Expression.Expr} {md : MetaData Expression} :
+      CheckedAnn e → CmdTot (.cmd (.check l e md)) (.cmd (.check l (tot e) md))
   | assume {l : String} {e : Expression.Expr} {md : MetaData Expression} :
       CheckedAnn e → CmdTot (.cmd (.assume l e md)) (.cmd (.assume l (tot e) md))
   | cover {l : String} {e : Expression.Expr} {md : MetaData Expression} :
@@ -117,6 +119,9 @@ private theorem stmtTot_mapExpr :
   | .cmd (.cmd (.assert _ e _)), h, hn => by
     simp only [Stmt.mapExpr, Command.mapExpr]
     exact .cmd (.assert (h e (by simp)))
+  | .cmd (.cmd (.check _ e _)), h, hn => by
+    simp only [Stmt.mapExpr, Command.mapExpr]
+    exact .cmd (.check (h e (by simp)))
   | .cmd (.cmd (.assume _ e _)), h, hn => by
     simp only [Stmt.mapExpr, Command.mapExpr]
     exact .cmd (.assume (h e (by simp)))
@@ -247,7 +252,7 @@ theorem blockTot_mapExprs (ss : Statements)
 /-- **An event and its counterpart**: the same kind, with its condition, which annotates its
     checked sequence operations, replaced by `tot`. -/
 @[expose] def EvTot : Event Expression → Event Expression → Prop
-  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .assume a, .assume b | .cover a, .cover b =>
     b = { a with expr := tot a.expr } ∧ CheckedAnn a.expr
   | _, _ => False
 
@@ -267,6 +272,9 @@ private theorem evalE_cmdTot (hagr : TotAgree F) {σ σ' : SemanticStore Express
   | assert ha =>
     cases hc
     exact ⟨_, .eval_assert, .cons ⟨rfl, ha⟩ .nil⟩
+  | check ha =>
+    cases hc
+    exact ⟨_, .eval_check, .cons ⟨rfl, ha⟩ .nil⟩
   | assume ha =>
     cases hc
     exact ⟨_, .eval_assume, .cons ⟨rfl, ha⟩ .nil⟩

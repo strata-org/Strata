@@ -50,8 +50,8 @@ Index of relations defined here:
   events related by `R` to those before it; `Trace.HasExtraEvents R Extra` — the target trace
   is one related by `R` followed by extra events satisfying `Extra`.
 * `Trace.ReflectsLastAssertion` — a condition on a trace relation: a source trace ending with
-  an assertion is related only to target traces containing it after assumptions implied by
-  those before it in the source.
+  an assertion (an `assert` or a `check`) is related only to target traces containing it after
+  assumptions implied by those before it in the source.
 * `Trace.ImpliesAssertValidity` — the validity of every assertion of the target trace implies
   that of every assertion of the source trace; `Trace.ImpliesReachability` — the reachability
   of the source trace implies that of the target trace.
@@ -135,11 +135,11 @@ section WeakensAssumes
 variable {P : PureExpr}
 
 /-- An event of a source trace and its counterpart in a target trace, under the interpretation
-    `I`: an assertion, or a cover, with the same label and metadata whose condition holds in
-    exactly the worlds the source's holds in; or an assumption with the same label and metadata
-    whose condition holds in every world the source's holds in. -/
+    `I`: an assertion, a check-only assertion, or a cover, with the same label and metadata
+    whose condition holds in exactly the worlds the source's holds in; or an assumption with the
+    same label and metadata whose condition holds in every world the source's holds in. -/
 @[expose] def Event.WeakensAssume (I : ConditionInterp P) : Event P → Event P → Prop
-  | .assert a, .assert b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .cover a, .cover b =>
     a.label = b.label ∧ a.metadata = b.metadata ∧ ∀ w, I.holds w a ↔ I.holds w b
   | .assume a, .assume b =>
     a.label = b.label ∧ a.metadata = b.metadata ∧ ∀ w, I.holds w a → I.holds w b
@@ -215,15 +215,15 @@ inductive Trace.InsertsTrueAssumes [HasBool P] (allowedFactory : P.Factory → P
     (`EventArg.SameValue`). -/
 @[expose] def Event.SameValue [HasBool P] (allowedFactory : P.Factory → Prop) :
     Event P → Event P → Prop
-  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .assume a, .assume b | .cover a, .cover b =>
     b.label = a.label ∧ b.metadata = a.metadata ∧ EventArg.SameValue allowedFactory a b
   | _, _ => False
 
 /-- `target` is `source` with each event replaced by one differing only in the store its
     condition is captured in (`Event.SameValue`, the factories of the conditions satisfying
-    `allowedFactory`), and with assertions inserted.  The assumptions of `target` hold where
-    those of `source` do, and validity of the assertions of `target` implies that of the
-    assertions of `source`. -/
+    `allowedFactory`), and with assertions and check-only assertions inserted.  The assumptions
+    of `target` hold where those of `source` do, and validity of the assertions of `target`
+    implies that of the assertions of `source`. -/
 inductive Trace.InsertsAsserts [HasBool P] (allowedFactory : P.Factory → Prop) :
     Trace P → Trace P → Prop where
   | nil : Trace.InsertsAsserts allowedFactory [] []
@@ -233,14 +233,17 @@ inductive Trace.InsertsAsserts [HasBool P] (allowedFactory : P.Factory → Prop)
   | assert {a : EventArg P} {t t' : Trace P} :
       Trace.InsertsAsserts allowedFactory t t' →
       Trace.InsertsAsserts allowedFactory t (.assert a :: t')
+  | check {a : EventArg P} {t t' : Trace P} :
+      Trace.InsertsAsserts allowedFactory t t' →
+      Trace.InsertsAsserts allowedFactory t (.check a :: t')
 
 /-- `target`, following the target events `before`, is `source` with assumptions inserted that
     hold wherever the target reaches them with its checking assertions valid: assumptions
-    evaluating to `true`, and assumptions of the condition, with the same value, of an
-    assertion satisfying `Checks` among the target events before them.  The factories of the
-    conditions satisfy `allowedFactory`.  Inserting the invariant checks of a loop relates its
-    traces, after inserting their assertions (`Trace.InsertsAsserts`), this way: an inserted
-    assumption of an invariant follows an inserted assertion of it.
+    evaluating to `true`, and assumptions of the condition, with the same value, of a
+    check-only assertion (`check`) satisfying `Checks` among the target events before them.  The
+    factories of the conditions satisfy `allowedFactory`.  Inserting the invariant checks of a
+    loop relates its traces, after inserting their checks (`Trace.InsertsAsserts`), this way: an
+    inserted assumption of an invariant follows an inserted check of it.
 
     An inserted assumption may fail, but then so does the assertion before it, so validity of
     the target's assertions implies that of the source's, and reachability of the source
@@ -257,7 +260,7 @@ inductive Trace.InsertsCheckedAssumes [HasBool P] (allowedFactory : P.Factory �
       Trace.InsertsCheckedAssumes allowedFactory Checks (before ++ [.assume a]) t t' →
       Trace.InsertsCheckedAssumes allowedFactory Checks before t (.assume a :: t')
   | assumeChecked {before : Trace P} {a c : EventArg P} {t t' : Trace P} :
-      Event.assert c ∈ before → Checks c → EventArg.SameValue allowedFactory c a →
+      Event.check c ∈ before → Checks c → EventArg.SameValue allowedFactory c a →
       Trace.InsertsCheckedAssumes allowedFactory Checks (before ++ [.assume a]) t t' →
       Trace.InsertsCheckedAssumes allowedFactory Checks before t (.assume a :: t')
 
@@ -268,14 +271,15 @@ section TraceInterpRelations
 variable {P : PureExpr}
 
 /-- A trace relation `R` *reflects last assertions* under `I` when a source trace ending with
-    an assertion is related only to target traces that contain that assertion after assumptions
-    holding in every world where those before it in the source hold.  Such a relation carries
-    the validity of an assertion occurrence back from the target to the source; see
+    an assertion of the condition `c` (an `assert` or a `check`) is related only to target traces
+    that contain an assertion of `c` (an `assert` or a `check`) after assumptions holding in
+    every world where those before it in the source hold.  Such a relation carries the validity
+    of an assertion occurrence back from the target to the source; see
     `Transform.overapproximatesTraces2UptoWhen_assertValid_of_reflectsLastAssertion`. -/
 @[expose] def Trace.ReflectsLastAssertion (I : ConditionInterp P)
     (R : Trace P → Trace P → Prop) : Prop :=
-  ∀ pre c target, R (pre ++ [.assert c]) target →
-    ∃ pre' post, target = pre' ++ .assert c :: post ∧
+  ∀ pre c target, (R (pre ++ [.assert c]) target ∨ R (pre ++ [.check c]) target) →
+    ∃ pre' post, (target = pre' ++ .assert c :: post ∨ target = pre' ++ .check c :: post) ∧
       ∀ world, Trace.AssumptionsHold P I world pre → Trace.AssumptionsHold P I world pre'
 
 /-- Under `I`, the validity of every assertion of `target` implies that of every assertion of

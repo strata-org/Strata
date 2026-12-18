@@ -145,10 +145,11 @@ end
   ⟨Unit, fun _ c => P.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)⟩
 
 /-- The event is a failing occurrence of the target `t` with the condition `e`: an assertion
-    with the label and metadata of `t` and the condition `e`, evaluating to false, or a cover
-    with the label and metadata of `t` and the condition `e`, evaluating to true. -/
+    or a check-only assertion with the label and metadata of `t` and the condition `e`,
+    evaluating to false, or a cover with the label and metadata of `t` and the condition `e`,
+    evaluating to true. -/
 @[expose] def FailsAt (t : AssertId P) (e : P.Expr) : Event P → Prop
-  | .assert arg => arg.label = t.label ∧ arg.metadata = t.md ∧ arg.expr = e ∧
+  | .assert arg | .check arg => arg.label = t.label ∧ arg.metadata = t.md ∧ arg.expr = e ∧
       P.eval arg.factory arg.store arg.expr = some (HasBool.ffVal arg.factory)
   | .cover arg => arg.label = t.label ∧ arg.metadata = t.md ∧ arg.expr = e ∧
       P.eval arg.factory arg.store arg.expr = some (HasBool.ttVal arg.factory)

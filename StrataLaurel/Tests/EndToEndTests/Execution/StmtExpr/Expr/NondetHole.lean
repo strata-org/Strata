@@ -32,14 +32,14 @@ procedure nondetIntReflexive()
   opaque
 {
   var x: int := <??>;
-  assert x == x
+  check x == x
 };
 
 procedure nondetBoolExcludedMiddle()
   opaque
 {
   var b: bool := <??>;
-  assert b || !b
+  check b || !b
 };
 
 procedure runAll() entry opaque {
@@ -58,8 +58,8 @@ procedure nondetIntIsArbitrary()
   opaque
 {
   var x: int := <??>;
-  assert x == 5
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 5
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure runAll() entry opaque {
@@ -75,8 +75,8 @@ procedure nondetBoolIsArbitrary()
   opaque
 {
   var b: bool := <??>;
-  assert b
-//^^^^^^^^ error: assertion does not hold
+  check b
+//^^^^^^^ error: assertion does not hold
 };
 
 procedure runAll() entry opaque {
@@ -95,8 +95,8 @@ procedure nondetHolesAreIndependent()
 {
   var x: int := <??>;
   var y: int := <??>;
-  assert x == y
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == y
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -109,8 +109,8 @@ program Laurel;
 procedure nondetHoleInAssert()
   opaque
 {
-  assert <??>
-//^^^^^^^^^^^ error: assertion does not hold
+  check <??>
+//^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure runAll() entry opaque {

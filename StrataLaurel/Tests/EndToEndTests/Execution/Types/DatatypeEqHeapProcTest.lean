@@ -47,7 +47,7 @@ procedure cmp()
   var c: C := new C;
   var p1: Pair := MkPair(1, 2);
   var p2: Pair := MkPair(1, 2);
-  assert p1 == p2
+  check p1 == p2
 };
 #end
 
@@ -68,6 +68,6 @@ procedure cmp()
   var c: C := new C;
   var p1: Pair := MkPair(1, 2);
   var p2: Pair := MkPair(3, 4);
-  assert p1 != p2
+  check p1 != p2
 };
 #end

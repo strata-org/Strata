@@ -93,7 +93,7 @@ private def ex : PCFG E :=
           [ Cmd.init (HasIdent.ident (P := E) "x") intTy (.det (HasInt.zero (P := E))) md,
             Cmd.init (HasIdent.ident (P := E) "y") intTy (.det xv) md,
             Cmd.init (HasIdent.ident (P := E) "z") intTy .nondet md,
-            Cmd.assert "a_entry" (HasIntOps.eq xv xv) md ]
+            Cmd.check "a_entry" (HasIntOps.eq xv xv) md ]
           "L" "R" md),
         ("L", mkBlock
           [ Cmd.assume "u_L" (HasIntOps.lt xv zv) md,
@@ -103,7 +103,7 @@ private def ex : PCFG E :=
           [ Cmd.assume "u_R" (HasIntOps.lt zv xv) md ]
           "J" "J" md),
         ("J", mkRetBlock
-          [ Cmd.assert "a_join" (HasIntOps.lt xv yv) md ]
+          [ Cmd.check "a_join" (HasIntOps.lt xv yv) md ]
           md) ] }
 
 /-! ## Generated verification conditions -/
@@ -182,7 +182,7 @@ def verdict (label : String) (e : E.Expr) : IO String := do
 /-- The program with the assertion at the join replaced by `goal`. -/
 private def withJoinGoal (goal : E.Expr) : PCFG E :=
   { ex with blocks := ex.blocks.map fun (l, b) =>
-    if l == "J" then (l, mkRetBlock [ Cmd.assert "a_join" goal md ] md) else (l, b) }
+    if l == "J" then (l, mkRetBlock [ Cmd.check "a_join" goal md ] md) else (l, b) }
 
 -- A fact both arms establish: on `L`, `x < z = y`; on `R`, `y = x`. Both VCs are valid.
 /-- info: wp: valid, sp: valid, wp ≡ sp: valid -/

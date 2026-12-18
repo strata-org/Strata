@@ -54,7 +54,7 @@ def BlockToKleeneStmt {P : Imperative.PureExpr} [Imperative.HasBool P] [HasBoolO
   (ss : Imperative.Block P (Cmd P)) :
   Option (Imperative.KleeneStmt P (Cmd P)) :=
   match ss with
-  | [] => some (.assert "$__skip" Imperative.HasBool.tt .empty)
+  | [] => some (.cmd (.check "$__skip" Imperative.HasBool.tt .empty))
   | s :: ss => do
     let s' ← StmtToKleeneStmt s
     let rest ← BlockToKleeneStmt ss

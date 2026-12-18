@@ -573,13 +573,16 @@ def processExpr (env : UEnv) (e : Core.CoreExpr) :
   let (e', counts) := unrollExpr env unrollDepthCap 1 0 e
   if hasBoundedQuant e' then (e, counts.discardFolds) else (e', counts)
 
-/-- Goals only: `assert` and `cover` are rewritten, and every other command is
+/-- Goals only: `assert`, `check` and `cover` are rewritten, and every other command is
     returned as it stands. Unrolling an `assume` would state it only of the range a
     resolved count covers rather than of every index. -/
 def unrollCmd (env : UEnv) : Command → Command × Counts
   | .cmd (.assert l e md) =>
     let (e', c) := processExpr env e
     (.cmd (.assert l e' md), c)
+  | .cmd (.check l e md) =>
+    let (e', c) := processExpr env e
+    (.cmd (.check l e' md), c)
   | .cmd (.cover l e md) =>
     let (e', c) := processExpr env e
     (.cmd (.cover l e' md), c)

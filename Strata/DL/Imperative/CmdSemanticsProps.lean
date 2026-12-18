@@ -55,7 +55,7 @@ evaluation relation `EvalCmdE`. Key results:
   event it emits is captured under the factory it runs with.
 - Inversions of single steps: `EvalCmdE.init_det_inv`, `EvalCmdE.init_nondet_inv`,
   `EvalCmdE.set_det_inv`, `EvalCmdE.set_nondet_inv`, `EvalCmdE.assume_inv`,
-  `EvalCmdE.assert_inv` and `EvalCmdE.cover_inv`.
+  `EvalCmdE.assert_inv`, `EvalCmdE.check_inv` and `EvalCmdE.cover_inv`.
 - List-level store relations (`EvalExpressions`, `ReadValues`, `UpdateStates`,
   `InitStates`): lengths (`ReadValuesLength`, `InitStatesLength`,
   `UpdateStatesLength`), uniqueness (`ReadValuesInjective`, `InitStatesInjective`),
@@ -388,6 +388,7 @@ theorem EvalCmdE_preserves_typedAt {P : PureExpr}
   | eval_set _ hupd hstored _ => exact UpdateState_typedAt hupd hstored hy
   | eval_set_nondet hupd hstored _ => exact UpdateState_typedAt hupd hstored hy
   | eval_assert => exact hy
+  | eval_check => exact hy
   | eval_assume => exact hy
   | eval_cover => exact hy
 
@@ -520,6 +521,7 @@ theorem evalCmdE_preserves_none_of_not_def {P : PureExpr}
   | eval_set _ h_us _ => exact UpdateState_preserves_none h_us h_none
   | eval_set_nondet h_us _ _ => exact UpdateState_preserves_none h_us h_none
   | eval_assert => exact h_none
+  | eval_check => exact h_none
   | eval_assume => exact h_none
   | eval_cover => exact h_none
 
@@ -539,6 +541,7 @@ theorem evalCmdE_preserves_isSome {P : PureExpr} [HasFvar P] [HasBool P]
   | eval_set_nondet hupd _ _ =>
     exact UpdateState_preserves_isSome hupd h_some
   | eval_assert => exact h_some
+  | eval_check => exact h_some
   | eval_assume => exact h_some
   | eval_cover => exact h_some
 
@@ -611,6 +614,7 @@ theorem EvalCmdE.mapFactory [HasFvar P] (hφ : FactoryMapPreservesSemantics φ)
     exact .eval_set (by rw [hφ.eval]; exact he) hu (hφ.valueOfStoredTy ht) (hφ.wfVar hw)
   | eval_set_nondet hu ht hw => exact .eval_set_nondet hu (hφ.valueOfStoredTy ht) (hφ.wfVar hw)
   | eval_assert => exact .eval_assert
+  | eval_check => exact .eval_check
   | eval_assume => exact .eval_assume
   | eval_cover => exact .eval_cover
 
@@ -633,6 +637,7 @@ theorem evalCmdE_definedVars_isSome {P : PureExpr} [HasFvar P] [HasBool P]
   | eval_set _ _ _ => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_set_nondet _ _ _ => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_assert => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
+  | eval_check => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_assume => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_cover => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
 
@@ -668,6 +673,7 @@ theorem evalCmdE_storeWellDefined {P : PureExpr} [HasFvar P] [HasBool P] [HasFva
     | update _ hx hoth =>
       exact hwrite _ _ (LawfulHasVal.valueOfTy_isVal _ _ _ hv) hx hoth
   | eval_assert => exact hsv
+  | eval_check => exact hsv
   | eval_assume => exact hsv
   | eval_cover => exact hsv
 /-- Event-producing command evaluation emits exactly the trace selected by the
@@ -812,6 +818,13 @@ theorem EvalCmdE.assert_inv {l : String} {e : P.Expr}
     σ' = σ ∧
       evs = [.assert { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
   match h with | .eval_assert => ⟨rfl, rfl⟩
+
+/-- A `check` step keeps the store and emits its check-only assertion event. -/
+theorem EvalCmdE.check_inv {l : String} {e : P.Expr}
+    (h : EvalCmdE P F σ (.check l e md) σ' evs) :
+    σ' = σ ∧
+      evs = [.check { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
+  match h with | .eval_check => ⟨rfl, rfl⟩
 
 /-- A `cover` step keeps the store and emits its cover event. -/
 theorem EvalCmdE.cover_inv {l : String} {e : P.Expr}
@@ -2003,6 +2016,7 @@ theorem EvalCmdE.preserves_storeHasTyping [HasFvars P] [LawfulHasVal P]
   | eval_set _ hupd hstored _ => exact UpdateState_typedAt hupd hstored hslot
   | eval_set_nondet hupd hstored _ => exact UpdateState_typedAt hupd hstored hslot
   | eval_assert => exact hslot
+  | eval_check => exact hslot
   | eval_assume => exact hslot
   | eval_cover => exact hslot
 

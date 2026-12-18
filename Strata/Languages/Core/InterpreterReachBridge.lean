@@ -298,6 +298,7 @@ theorem evalCmdEngE_of_computable {f : Expression.Factory} {σ σ' : CoreStore}
     · exact writeBackTypedComplete_core f ro r prev _ ty (hS.2 _ ro prev hro hp) hr
         ⟨hpc, hpt⟩ ⟨hvc, hvt⟩
   | eval_assert => exact .eval_assert
+  | eval_check => exact .eval_check
   | eval_assume => exact .eval_assume
   | eval_cover => exact .eval_cover
 
@@ -504,11 +505,11 @@ theorem runChoices_of_evalsComputable (π : String → Option Procedure) {c c' :
 /-! ## Completeness of Core replay on computable evaluations -/
 
 /-- The event `ev` is a failure of the target obligation whose condition is computable: an
-    assertion of the target whose condition the reference evaluator evaluates to `ffVal`, or a
-    cover of the target whose condition it evaluates to `ttVal`, the condition being computable
-    (`ComputableEval`) at the event's snapshot. -/
+    assertion or check of the target whose condition the reference evaluator evaluates to
+    `ffVal`, or a cover of the target whose condition it evaluates to `ttVal`, the condition being
+    computable (`ComputableEval`) at the event's snapshot. -/
 @[expose] def ComputableFailure (target : AssertId Expression) : Event Expression → Prop
-  | .assert a => target.label = a.label ∧ target.md = a.metadata ∧
+  | .assert a | .check a => target.label = a.label ∧ target.md = a.metadata ∧
       Expression.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory) ∧
       ComputableEval a.factory a.store a.expr
   | .cover a => target.label = a.label ∧ target.md = a.metadata ∧
@@ -530,7 +531,7 @@ private theorem engEval_eqModuloMeta {F : Expression.Factory} {σ : SemanticStor
 theorem assertFailureE_of_computable
     {target : AssertId Expression} : ∀ {ev : Event Expression}, ComputableFailure target ev →
       Calls.assertFailureE target ev
-  | .assert _, ⟨hl, hm, he, hc⟩ =>
+  | .assert _, ⟨hl, hm, he, hc⟩ | .check _, ⟨hl, hm, he, hc⟩ =>
     ⟨hl, hm, he, engEval_eqModuloMeta (b := false) hc he⟩
   | .cover _, ⟨hl, hm, he, hc⟩ =>
     ⟨hl, hm, he, engEval_eqModuloMeta (b := true) hc he⟩

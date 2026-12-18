@@ -46,7 +46,7 @@ function f (s : string) : int;
 procedure Test()
 {
   assume [h]: f("héllo") == 6;
-  assert [bad]: false;
+  check [bad]: false;
 };
 #end
 
@@ -77,7 +77,7 @@ procedure Test()
 {
   assume [h1]: f("\\u{41}") == 1;
   assume [h2]: f("A") == 2;
-  assert [bad]: false;
+  check [bad]: false;
 };
 #end
 
@@ -109,7 +109,7 @@ procedure Test()
 {
   assume [h1]: f("héllo") == 1;
   assume [h2]: f("hállo") == 2;
-  assert [bad]: false;
+  check [bad]: false;
 };
 #end
 
@@ -141,7 +141,7 @@ function f (s : string) : int;
 procedure Test()
 {
   assume [h]: f("héllo") == 6;
-  assert [good]: 6 == f("héllo");
+  check [good]: 6 == f("héllo");
 };
 #end
 
@@ -171,7 +171,7 @@ procedure Test()
 {
   assume [h1]: f("😀") == 1;
   assume [h2]: f("x") == 2;
-  assert [bad]: false;
+  check [bad]: false;
 };
 #end
 
@@ -206,12 +206,12 @@ function f (s : string) : int;
 procedure Unsupported(k : int)
 {
   assume [h]: str.in.re("ab", re.loop(re.allchar(), k, 2));
-  assert [unsupported]: false;
+  check [unsupported]: false;
 };
 procedure Unrelated()
 {
   assume [safe]: f("safe") == 2;
-  assert [unrelated]: f("safe") == 2;
+  check [unrelated]: f("safe") == 2;
 };
 #end
 
@@ -256,12 +256,12 @@ procedure Unsupported(k : int)
 {
   assume [h1]: str.in.re("ab", re.loop(re.allchar(), k, 2));
   assume [h2]: str.in.re("ab", re.loop(re.allchar(), k, 2));
-  assert [cse_unsupported]: false;
+  check [cse_unsupported]: false;
 };
 procedure Unrelated()
 {
   assume [safe]: f("safe") == 2;
-  assert [cse_unrelated]: f("safe") == 2;
+  check [cse_unrelated]: f("safe") == 2;
 };
 #end
 
@@ -336,12 +336,12 @@ procedure Unsupported()
 {
   assume [h1]: f(cp"a\u{e0001}b") == 1;
   assume [h2]: f(cp"a\u{e0001}b") == 1;
-  assert [cp_unsupported]: false;
+  check [cp_unsupported]: false;
 };
 procedure Unrelated()
 {
   assume [safe]: g("safe") == 2;
-  assert [cp_unrelated]: g("safe") == 2;
+  check [cp_unrelated]: g("safe") == 2;
 };
 #end
 
@@ -403,13 +403,13 @@ procedure First()
 {
   assume [a1]: f("alpha") == 1;
   assume [a2]: f("alpha") == 1;
-  assert [first]: false;
+  check [first]: false;
 };
 procedure Second()
 {
   assume [b1]: f("beta") == 2;
   assume [b2]: f("beta") == 2;
-  assert [second]: false;
+  check [second]: false;
 };
 #end
 

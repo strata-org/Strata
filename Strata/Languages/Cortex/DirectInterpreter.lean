@@ -57,6 +57,7 @@ structure EventArg where
 
 inductive Event where
   | assert : EventArg → Event
+  | check : EventArg → Event
   | assume : EventArg → Event
   | cover : EventArg → Event
 
@@ -64,9 +65,10 @@ abbrev Trace := List Event
 
 @[expose] def emittedEvents : Cmd CortexExpression → LFactory → Store → Trace
   | .assert label expr metadata, f, σ => [.assert { factory := f, store := σ, label, expr, metadata }]
+  | .check label expr metadata, f, σ => [.check { factory := f, store := σ, label, expr, metadata }]
   | .assume label expr metadata, f, σ => [.assume { factory := f, store := σ, label, expr, metadata }]
   | .cover label expr metadata, f, σ => [.cover { factory := f, store := σ, label, expr, metadata }]
-  | _, _, _ => []
+  | .init .., _, _ | .set .., _, _ => []
 
 @[expose] def exprFuel : Nat := 1000
 
@@ -258,7 +260,7 @@ variable {m : Type → Type} [Monad m] [Effects m] [MonadExcept StopReason m]
       let v ← chooseTyped prog f ty
       if storedTyOk prog f σ x v then setVar σ x v else throw .illTypedValue
     | none => throw .illTypedValue
-  | c@(.assert ..) | c@(.assume ..) | c@(.cover ..) => do
+  | c@(.assert ..) | c@(.check ..) | c@(.assume ..) | c@(.cover ..) => do
     Effects.emit (emittedEvents c f σ)
     pure σ
 
@@ -472,7 +474,7 @@ callee. -/
       let label := s!"requires_{p.name}"
       let md := preconditionMd callMd pre
       Effects.emit (emittedEvents (if pre.free then .assume label pre.cond md
-        else .assert label pre.cond md) ρ.factory σ₀)
+        else .check label pre.cond md) ρ.factory σ₀)
     let ρ₀ : IEnv :=
       { store := σ₀, heap := ρ.heap, factory := ρ.factory, next := ρ.next, tys := paramTys p }
     let final ← match p.body with
@@ -557,7 +559,7 @@ mutual
     match pred prog.constrained t (mkFvar x.name) (checkedOnly := mode == .check) with
     | some p =>
       let c : Cmd CortexExpression := match mode with
-        | .check => .assert s!"constraint_{t}" p md
+        | .check => .check s!"constraint_{t}" p md
         | .assume => .assume s!"constraint_{t}" p md
       Effects.emit (emittedEvents c ρ.factory σ')
     | none => pure ()
@@ -708,13 +710,13 @@ def evalsTo (a : EventArg) (b : Bool) : Bool :=
 
 def unevaluated : Trace → Nat
   | [] => 0
-  | .assert a :: rest =>
+  | .assert a :: rest | .check a :: rest =>
     (if evalsTo a true || evalsTo a false then 0 else 1) + unevaluated rest
-  | _ :: rest => unevaluated rest
+  | .assume _ :: rest | .cover _ :: rest => unevaluated rest
 
 def failures : Trace → List (MD × String)
   | [] => []
-  | .assert a :: rest =>
+  | .assert a :: rest | .check a :: rest =>
     if evalsTo a false then
       ((a.metadata : MD), (((a.metadata : MD).getPropertySummary).getD "assertion")) :: failures rest
     else failures rest

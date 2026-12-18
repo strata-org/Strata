@@ -40,7 +40,7 @@ here both sides are concrete, so the recursion has to compare rather than wildca
 #eval testLaurelResolution <|
 #strata
 program Laurel;
-procedure needsIB(m: TotalMap int bool) opaque { assert 1 == 1 };
+procedure needsIB(m: TotalMap int bool) opaque { check 1 == 1 };
 
 procedure concreteMapMismatch()
   opaque
@@ -48,7 +48,7 @@ procedure concreteMapMismatch()
   var mm: TotalMap int int;
   needsIB(mm);
 //        ^^ error: expected 'TotalMap int bool', got 'TotalMap int int'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -72,7 +72,7 @@ procedure newWrongArity()
 //       ^^^^^^^^^^^^^^ error: 'Box' expects 1 type argument(s) but 2 were provided
 //                         ^^^^^^^^^^^^^^^^^^ error: 'Box' expects 1 type argument(s) but 2 were provided
   b#val := 7;
-  assert b#val == 7
+  check b#val == 7
 };
 #end
 
@@ -94,7 +94,7 @@ procedure crossInstantiationAssignment()
   var bi: Bx<int> := MkBx(5);
   var bb: Bx<bool> := bi;
 //                    ^^ error: expected 'Bx<bool>', got 'Bx<int>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -118,6 +118,6 @@ procedure aliasUnfoldDoesNotWiden()
 {
   var o: Foo<int> := MkOther(5);
 //                   ^^^^^^^^^^ error: expected 'Foo<int>', got 'Other<int>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end

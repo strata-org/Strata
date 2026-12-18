@@ -26,7 +26,7 @@ procedure forwardToSibling()
     var x: int := 0;
     { if (x == 0) then { goto done }; x := 5 } first;
     { x := 7 } skipped;
-    { assert x == 0 } done
+    { check x == 0 } done
 };
 
 procedure loopClosedFromNested()
@@ -40,8 +40,8 @@ procedure loopClosedFromNested()
     {
         { i := i + 1; if (i <= 3) then { goto head } } inner
     } tail;
-    assert i == 4;
-    assert s == 4
+    check i == 4;
+    check s == 4
 };
 
 procedure overlappingRanges(p: bool, q: bool)
@@ -51,7 +51,7 @@ procedure overlappingRanges(p: bool, q: bool)
     { if (p) then { goto c }; r := r + 1 } a;
     { if (q) then { goto d }; r := r + 10 } b;
     { r := r + 100 } c;
-    { assert r == 111 || r == 101 || r == 100 || r == 1 } d
+    { check r == 111 || r == 101 || r == 100 || r == 1 } d
 };
 
 procedure runOverlapping()
@@ -71,7 +71,7 @@ procedure exitPastSibling()
     var x: int := 1;
     { if (x > 0) then { exit second }; x := 2 } first;
     { x := 3 } second;
-    assert x == 1
+    check x == 1
 };
 #end
 
@@ -88,8 +88,8 @@ procedure overlappingRangesWrong(p: bool, q: bool)
     { if (p) then { goto c }; r := r + 1 } a;
     { if (q) then { goto d }; r := r + 10 } b;
     { r := r + 100 } c;
-    { assert r >= 100 } d
-//    ^^^^^^^^^^^^^^^ error: assertion does not hold
+    { check r >= 100 } d
+//    ^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure runAll()
@@ -129,7 +129,7 @@ procedure irreducible()
     { if (c) then { goto second } } start;
     { i := i + 1 } first;
     { i := i + 2; if (i < 10) then { goto first } } second;
-    assert i == 11
+    check i == 11
 };
 #end
 
@@ -148,8 +148,8 @@ procedure outOfTry()
         if (x == 0) then { goto after };
         x := 5
     } finally { cleanups := cleanups + 1 };
-    { assert false } skipped;
-    { assert x == 0 && cleanups == 1 } after
+    { check false } skipped;
+    { check x == 0 && cleanups == 1 } after
 };
 #end
 
@@ -169,12 +169,12 @@ procedure jumpsInFinally()
         if (x == 0) then { goto after };
         x := 5
     } finally {
-        { if (cleanups == 0) then { goto counted } } check;
-        { assert false } missed;
+        { if (cleanups == 0) then { goto counted } } gate;
+        { check false } missed;
         { cleanups := cleanups + 1 } counted
     };
-    { assert false } skipped;
-    { assert x == 0 && cleanups == 1 } after
+    { check false } skipped;
+    { check x == 0 && cleanups == 1 } after
 };
 #end
 
@@ -197,7 +197,7 @@ procedure nestedLoops()
     { if (!(j < 2)) then { goto latch }; x := x + 1; j := j + 1; goto inner } inner
       invariant 0 <= i && i < 3 && 0 <= j && j <= 2 && x == i * 2 + j;
     { i := i + 1; goto outer } latch;
-    { assert x == 6 } done
+    { check x == 6 } done
 };
 #end
 
@@ -217,7 +217,7 @@ procedure throwThenTarget()
         throw 1;
         { r := 5 } ok
     } catch c { r := 7 };
-    assert r == 5
+    check r == 5
 };
 #end
 
@@ -235,7 +235,7 @@ procedure siblingLocals()
     { var t: int := 1; r := r + t; goto second } first;
     { var t: int := 10; r := r + t; if (r < 30) then { goto second } } second
       invariant r >= 1;
-    assert r >= 30
+    check r >= 30
 };
 #end
 
@@ -253,7 +253,7 @@ procedure pastDeclaration()
     { if (x == 0) then { goto use } } first;
 //                       ^^^^^^^^ error: a jump to 'use' would enter the scope of 'y' past its declaration
     var y: int := 1;
-    { assert y == 1 } use
+    { check y == 1 } use
 };
 
 procedure intoLoop()
@@ -291,7 +291,7 @@ procedure pastDeclaration()
     var x: int := 0;
     { if (x == 0) then { goto use } } first;
     var y: int := 1;
-    { assert y == 1 } use
+    { check y == 1 } use
 };
 
 procedure intoLoop()
@@ -331,7 +331,7 @@ procedure jumpInsideNestedFinally()
             { } b
         }
     } finally { z := z + 1 };
-    assert z == 1
+    check z == 1
 };
 #end
 
@@ -348,7 +348,7 @@ procedure hoistedClashesWithKeptIf()
 {
     { var x: int := 0; if (x == 0) then { goto b } } a;
     { } b;
-    if (true) then { var x: int := 2; assert x == 2 }
+    if (true) then { var x: int := 2; check x == 2 }
 };
 procedure hoistedClashesWithKeptWhile()
   entry
@@ -367,7 +367,7 @@ procedure hoistedClashesWithBlockValue()
     { var x: int := 0; if (x == 0) then { goto b } } a;
     { } b;
     r := { var x: int := 9; x };
-    assert r == 9
+    check r == 9
 };
 procedure hoistedClashesWithBlockInitializer()
   entry
@@ -376,7 +376,7 @@ procedure hoistedClashesWithBlockInitializer()
     { var x: int := 0; if (x == 0) then { goto b } } a;
     { } b;
     var s: int := { var x: int := 4; x + 1 };
-    assert s == 5
+    check s == 5
 };
 #end
 
@@ -399,7 +399,7 @@ procedure multiTargetSiblings()
     var r: int := 0;
     { assign var t: int, var u: int := pair(1); r := t + u; goto second } first;
     { assign var t: int, var u: int := pair(10); r := r + t + u } second;
-    assert r == 24
+    check r == 24
 };
 procedure multiTargetClash()
   entry
@@ -407,7 +407,7 @@ procedure multiTargetClash()
 {
     { assign var x: int, var y: int := pair(0); if (x == 0) then { goto b } } a;
     { } b;
-    if (true) then { var y: int := 5; assert y == 5 }
+    if (true) then { var y: int := 5; check y == 5 }
 };
 #end
 
@@ -422,7 +422,7 @@ procedure intoNested()
 {
     var x: int := 0;
     { x := 1; goto inner } a;
-    { x := 2; { assert x == 1 } inner } outer
+    { x := 2; { check x == 1 } inner } outer
 };
 #end
 
@@ -434,8 +434,8 @@ procedure intoNestedWrong(p: bool)
 {
     var x: int := 0;
     { x := 1; if (p) then { goto inner } } a;
-    { x := 2; { assert x == 2 } inner } outer
-//              ^^^^^^^^^^^^^ error: assertion does not hold
+    { x := 2; { check x == 2 } inner } outer
+//              ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -455,7 +455,7 @@ procedure fails() throws (e: Failure) opaque {
 procedure untypedLocalInferred() entry opaque {
     var t;
     { t := 3 } a;
-    assert t == 3
+    check t == 3
 };
 procedure rethrows() throws (e: Failure) opaque {
     var t;
@@ -465,7 +465,7 @@ procedure rethrows() throws (e: Failure) opaque {
     { } done
 };
 procedure callsRethrows() entry opaque modifies * {
-    try { rethrows() } catch e { assert true }
+    try { rethrows() } catch e { check true }
 };
 #end
 
@@ -479,7 +479,7 @@ procedure rethrowAfterDeadCatch() entry opaque {
 //    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ warning: the `catch` clause(s) of this `try` can never fire: no exception type could be determined for the `try` body, so they are discarded and the body is verified as if no handler were present
     { r := r + 1; goto done } normal;
     { r := r + 1; throw t } handler;
-    { assert r == 2 } done
+    { check r == 2 } done
 };
 #end
 
@@ -489,7 +489,7 @@ program Laurel;
 procedure neverAssigned() opaque {
     var u;
 //  ^^^^^ error: cannot infer a type for 'u'
-    assert true
+    check true
 };
 #end
 
@@ -536,8 +536,8 @@ procedure nestedInUnlabelled(x: int)
 {
     if (x > 0) then { goto lbl };
     goto done;
-    { { assert x > 100 } lbl };
-//      ^^^^^^^^^^^^^^ error: assertion does not hold
+    { { check x > 100 } lbl };
+//      ^^^^^^^^^^^^^ error: assertion does not hold
     { } done
 };
 #end

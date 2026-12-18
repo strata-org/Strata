@@ -22,7 +22,8 @@ The transformation:
    translator turns `old(x)` into the variable `old x`)
 3. Converts preconditions to `assume` statements
 4. Wraps the body in a labeled block
-5. Converts postconditions to `assert` statements; a free postcondition becomes
+5. Converts postconditions to check-only assertions (`check`, which later checks
+   do not assume); a free postcondition becomes
    `assume true` (`Imperative.Check.asserts`)
 
 Example:
@@ -43,8 +44,8 @@ block "verify_P" {
   init (old x) := x;
   assume "pre_0" (x > 0);
   block "body_P" { y := x; x := x + 1; }
-  assert "post_0" (y > 0);
-  assert "post_1" (x == old x + 1);
+  check "post_0" (y > 0);
+  check "post_1" (x == old x + 1);
 }
 ```
 -/
@@ -76,13 +77,13 @@ open Core Imperative Transform
   let assumes := (Check.assumes proc.spec.preconditions).map (Stmt.cmd (P := Expression))
 
   -- ProcBodyVerify expects a structured body: the prefix (inits + assumes) and
-  -- suffix (postcondition asserts) are statement-level constructs that embed
+  -- suffix (postcondition checks) are statement-level constructs that embed
   -- around the body. Unstructured CFG bodies are not supported here.
   let bodyStmts ← proc.body.getStructured.mapError Strata.Message.fromString
   -- Wrap body in labeled block
   let bodyBlock := Stmt.block bodyLabel bodyStmts #[]
 
-  -- Convert postconditions to asserts
+  -- Convert postconditions to check-only assertions
   let asserts := (Check.asserts proc.spec.postconditions).map (Stmt.cmd (P := Expression))
 
   -- Combine all parts

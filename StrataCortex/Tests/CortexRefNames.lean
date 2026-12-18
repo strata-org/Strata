@@ -28,9 +28,9 @@ procedure main() entry
 {
     var b: Box := new TaggedBox;
     b#val := 2;
-    assert b is Tag;
+    check b is Tag;
     var t: Tag := b as Tag;
-    assert b#val == 2
+    check b#val == 2
 };
 #end
 
@@ -44,10 +44,10 @@ procedure main() entry
   modifies *
 {
     var j: NullableRef<Node> := Null();
-    assert NullableRef..isNull(j);
+    check NullableRef..isNull(j);
     var n: Node := new Node;
     n#v := 1;
-    assert n#v == 1
+    check n#v == 1
 };
 #end
 
@@ -70,9 +70,9 @@ procedure main() entry
 {
     var b: Box := new TaggedBox;
     b#val := 2;
-    assert b is Tag;
+    check b is Tag;
     var t: Tag := b as Tag;
-    assert b#val == 2
+    check b#val == 2
 };
 #end
 
@@ -90,10 +90,10 @@ procedure main() entry
   modifies *
 {
     var j: NullableRef<Node> := Null();
-    assert NullableRef..isNull(j);
+    check NullableRef..isNull(j);
     var n: Node := new Node;
     n#v := 1;
-    assert n#v == 1
+    check n#v == 1
 };
 #end
 
@@ -116,7 +116,7 @@ procedure main() entry
 {
     var h: Heap := new Heap;
     h#v := 1;
-    assert h#v == 1
+    check h#v == 1
 };
 #end
 
@@ -135,7 +135,7 @@ procedure main() entry
   opaque
 {
     var k: Kind := Ref();
-    assert Kind..isRef(k)
+    check Kind..isRef(k)
 };
 #end
 
@@ -154,6 +154,6 @@ procedure main() entry
   opaque
 {
     var k: Kind := Ref();
-    assert Kind..isRef(k)
+    check Kind..isRef(k)
 };
 #end

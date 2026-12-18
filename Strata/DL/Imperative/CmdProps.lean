@@ -343,7 +343,7 @@ theorem Cmd.mem_getVars_of_typed [HasFvar P] [LawfulHasFvars P] (c : Cmd P) {x :
   cases c with
   | init _ _ e _ => exact ExprOrNondet.mem_getVars_of_typed e h
   | set _ e _ => exact List.mem_append_right _ (ExprOrNondet.mem_getVars_of_typed e h)
-  | assert _ e _ | assume _ e _ | cover _ e _ =>
+  | assert _ e _ | check _ e _ | assume _ e _ | cover _ e _ =>
     exact LawfulHasFvars.mem_getFvars_of_typed _ _ _ h
 
 end

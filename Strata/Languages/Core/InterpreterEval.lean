@@ -181,11 +181,11 @@ instance : MonadExceptOf StopReason EvalM where
       && (InterpLang.ops (P := Expression)).hasType fac v ty
 
 /-- `EvalM`'s effects.  `choose` resolves to `evalDefaultChoice` or throws
-    `nondetChoiceUnsupported`.  `emit` of an `assert` evaluates its condition and reads it as a
-    Boolean literal up to metadata (`InterpLang.boolLit?`): `true` records and continues, `false`
-    records and halts (`.halt`) or is collected (`.collect`), anything else is stuck.  An `assume`
-    is recorded under `.ignore`, and under `.enforce` only when its condition is `true`, stopping
-    otherwise.  A `cover` is recorded. -/
+    `nondetChoiceUnsupported`.  `emit` of an `assert` or a `check` evaluates its condition and
+    reads it as a Boolean literal up to metadata (`InterpLang.boolLit?`): `true` records and
+    continues, `false` records and halts (`.halt`) or is collected (`.collect`), anything else is
+    stuck.  An `assume` is recorded under `.ignore`, and under `.enforce` only when its condition
+    is `true`, stopping otherwise.  A `cover` is recorded. -/
 instance : InterpEffects Expression EvalM where
   choose fac _ ty := match evalDefaultChoice fac ty with
     | some v => pure v
@@ -193,7 +193,7 @@ instance : InterpEffects Expression EvalM where
   emit ev := do
     let opts ← read
     match ev with
-    | .assert arg =>
+    | .assert arg | .check arg =>
       match evalBounded opts.fuel arg.factory arg.store arg.expr with
       | some v =>
         match InterpLang.boolLit? (P := Expression) v with

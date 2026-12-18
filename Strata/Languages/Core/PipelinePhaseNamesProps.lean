@@ -1184,7 +1184,7 @@ private theorem mkWFLemmas_fresh (taken : Std.HashSet String) (fns : List Functi
       unfold mkWFLemmasStep
       dsimp only
       split
-      case h_2 label _ md => exact .inr ⟨label, ⟨_, typeArgs, _⟩, md, rfl, rfl⟩
+      case h_2 label _ md | h_3 label _ md => exact .inr ⟨label, ⟨_, typeArgs, _⟩, md, rfl, rfl⟩
       all_goals exact .inl rfl
     generalize mkWFLemmasStep fns typeArgs binders (hyps, names, lemmas) s = b at hs ⊢
     obtain ⟨_, names', lemmas'⟩ := b

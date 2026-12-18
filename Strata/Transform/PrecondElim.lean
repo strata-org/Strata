@@ -225,7 +225,8 @@ def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std.Ha
         | some pt => md.pushElem Imperative.MetaData.propertyType (.msg pt)
         | none => md
       let md' := md'.markGenerated generatedMark
-      let cmd := Imperative.CmdExt.cmd (.assert
+      -- A check-only assertion (`check`): the source does not state the precondition.
+      let cmd := Imperative.CmdExt.cmd (.check
         s!"{labelPrefix}_calls_{ob.funcName}_{globalIdx}" ob.obligation md')
       (ob.funcName, rawIdx, cmd :: acc)
   result.reverse
@@ -249,6 +250,7 @@ def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std
   | .set x (.det e) md => collectPrecondAssertCmds F tyTaken e s!"set_{x.name}" md mark
   | .set _ .nondet _ => []
   | .assert l e md => collectPrecondAssertCmds F tyTaken e s!"assert_{l}" md mark
+  | .check l e md => collectPrecondAssertCmds F tyTaken e s!"assert_{l}" md mark
   | .assume l e md =>
     -- A precondition's assumption at a call: its assertion just before has these checks, and a
     -- free precondition is not checked at a call.
@@ -331,7 +333,10 @@ def processCondition (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet St
 
 /-- Returns true if any statement in the list is an assert. -/
 private def hasAssert (stmts : List Statement) : Bool :=
-  stmts.any (fun s => match s with | .assert _ _ _ => true | _ => false)
+  stmts.any (fun s => match s with
+    | .assert _ _ _ | .check _ _ _ => true
+    | .assume .. | .cover .. | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+    | .block .. | .ite .. | .loop .. | .exit .. => false)
 
 /-! ## Well-formedness lemmas -/
 
@@ -344,13 +349,14 @@ def mkWFLemmasStep (fns : List Function) (typeArgs : List TyIdentifier)
   | (hyps, names, lemmas), s =>
       match s with
       | .assume _ p _ => (p :: hyps, names, lemmas)
-      | .assert label q md =>
+      | .assert label q md | .check label q md =>
         let e := hyps.foldl (init := q) fun body p => LExpr.mkApp coreLoc boolImpliesOp [p, body]
         let name := Strata.Name.freshName names label
         let e := Lemma.forallAbstractingCalls fns typeArgs binders e
         (hyps, names.insert name,
           .lemma { name, typeArgs, e } md :: lemmas)
-      | _ => (hyps, names, lemmas)
+      | .cover .. | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block ..
+      | .ite .. | .loop .. | .exit .. => (hyps, names, lemmas)
 
 /--
 The well-formedness lemmas for the checks `stmts`, quantified over `binders` and
@@ -416,7 +422,8 @@ def mkContractWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet 
 
 private def isAssume : Statement → Bool
   | .assume _ _ _ => true
-  | _ => false
+  | .assert .. | .check .. | .cover .. | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..))
+  | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => false
 
 /--
 The well-formedness procedure for a procedure's contract (`ContractWFMode.procedure`), and the
@@ -458,9 +465,9 @@ def mkContractWFProc (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet St
     (init := (([] : List Statement), taken, ([] : List String)))
     fun (acc, names, labels) s =>
       match s with
-      | .assert label q md =>
+      | .check label q md =>
         let n := Strata.Name.freshName names label
-        (Statement.assert n q md :: acc, names.insert n, n :: labels)
+        (Statement.check n q md :: acc, names.insert n, n :: labels)
       | s => (s :: acc, names, labels)
   let body := (revStmts.dropWhile isAssume).reverse
   let wfName := Strata.Name.freshName names (Procedure.wfProcBaseName proc.header.name.name)

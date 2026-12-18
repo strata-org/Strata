@@ -257,7 +257,7 @@ theorem chunks_run {D : CoreIdent → Prop} [DecidablePred D] {Q : Snap → Prop
     unfold checkCmd OblKind.checkCmd
     cases o'.kind with
     | assert =>
-      refine ⟨σ', _, .cons_normal (.cmd (EvalCmdE.eval_assert (f := F) (σ := σ)
+      refine ⟨σ', _, .cons_normal (.cmd (EvalCmdE.eval_check (f := F) (σ := σ)
         (label := o'.label) (e := o'.cond) (md := checkMd o'))) hr, hσ', fun a ha => ?_⟩
       simp only [List.cons_append, List.nil_append, List.mem_cons, reduceCtorEq, false_or] at ha
       exact hA a ha
@@ -298,17 +298,17 @@ theorem oblCheck_run {D : CoreIdent → Prop} [DecidablePred D] {r : Result}
     denoteEval_agree hσ' (hcond i n hn o ho)
       (outside_of_mentions hmodel fun x ty hx => ⟨ty, Or.inl hx⟩)
   let a : EventArg Expression := ⟨F, σ', o.label, o.cond, checkMd o⟩
-  have hc : BigStep.EvalE F σ' (checkCmd o) σ'
-      [if o.kind == .cover then .cover a else .assert a] := by
-    unfold checkCmd OblKind.checkCmd
+  let ev : Event Expression := if o.kind == .cover then .cover a else .check a
+  have hc : BigStep.EvalE F σ' (checkCmd o) σ' [ev] := by
+    unfold checkCmd OblKind.checkCmd ev
     cases o.kind
-    · exact EvalCmdE.eval_assert
+    · exact EvalCmdE.eval_check
     · exact EvalCmdE.eval_cover
-  refine ⟨evs ++ [if o.kind == .cover then .cover a else .assert a], hreach F σ0 _ ?_, evs, a,
-    rfl, hA, ?_, rfl⟩
+  refine ⟨evs ++ [ev], hreach F σ0 _ ?_, evs, ev, rfl, hA, ?_, ?_⟩
   · rw [List.map_append]
     exact BigStep.breach_append_run hrun (.here (.cmd hc (by simp)))
-  · cases hk : o.kind <;> simp only [hk] at hfail ⊢ <;> exact ⟨rfl, rfl, rfl, heq.trans hfail⟩
+  · cases hk : o.kind <;> simp only [ev, hk] at hfail ⊢ <;> exact ⟨rfl, rfl, rfl, heq.trans hfail⟩
+  · cases hk : o.kind <;> simp only [ev, hk] <;> rfl
 
 end -- public section
 

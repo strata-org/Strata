@@ -55,7 +55,7 @@ procedure readsClonedField()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := unbox(bx);
-  assert got == 7
+  check got == 7
 };
 
 // Two instantiations: each clone reads ITS OWN monomorph's field. Clearing the clone's field
@@ -70,7 +70,7 @@ procedure readsClonedFieldTwoInstantiations()
   var bb: Box<bool> := new Box<bool>;
   bb#val := true;
   var gb: bool := unbox(bb);
-  assert gi == 7 && gb == true
+  check gi == 7 && gb == true
 };
 #end
 
@@ -87,8 +87,8 @@ procedure readsClonedFieldFalse()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := unbox(bx);
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -110,8 +110,8 @@ procedure readsClonedFieldTwoInstantiationsFalse()
   var bb: Box<bool> := new Box<bool>;
   bb#val := true;
   var gb: bool := unbox(bb);
-  assert gi == 7 && gb == false
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check gi == 7 && gb == false
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -139,7 +139,7 @@ procedure falsePostconditionOnClone()
 {
   var bx: Box<int> := new Box<int>;
   var g: int := pk(bx);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -157,8 +157,8 @@ procedure violatedPreconditionOnClone()
   bx#val := 5;
   var got: int := getIf(bx, 7);
 //                ^^^^^^^^^^^^ error: precondition does not hold
-  assert got == 7
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 7
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -181,7 +181,7 @@ procedure concreteMonomorphParameter()
   var x: Box<int> := new Box;
   x#val := 7;
   var got: int := take(x);
-  assert got == 7
+  check got == 7
 };
 #end
 
@@ -198,8 +198,8 @@ procedure concreteMonomorphParameterFalse()
   var x: Box<int> := new Box;
   x#val := 7;
   var got: int := take(x);
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -220,7 +220,7 @@ procedure bareGenericDeclarationInClone()
   opaque
 {
   var z: int := mk(7);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -241,7 +241,7 @@ procedure bodyLocalGenericComposite()
   opaque
 {
   var got: int := mkl(7);
-  assert got == 7
+  check got == 7
 };
 #end
 
@@ -255,8 +255,8 @@ procedure bodyLocalGenericCompositeFalse()
   opaque
 {
   var got: int := mkl(7);
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -285,7 +285,7 @@ procedure twoHopChain()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := outer(bx);
-  assert got == 7
+  check got == 7
 };
 
 // Both hops at two instantiations, discovered independently.
@@ -299,7 +299,7 @@ procedure twoHopChainTwoInstantiations()
   var bb: Box<bool> := new Box<bool>;
   bb#val := true;
   var gb: bool := outer(bb);
-  assert gi == 7 && gb == true
+  check gi == 7 && gb == true
 };
 #end
 
@@ -321,8 +321,8 @@ procedure twoHopChainFalse()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := outer(bx);
-  assert got == 99
-//^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 99
+//^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -331,11 +331,11 @@ procedure twoHopChainFalse()
 #strata
 program Laurel;
 composite Box<T> { var val: T }
-procedure g<T>(b: Box<T>) opaque { assert 1 == 1 };
+procedure g<T>(b: Box<T>) opaque { check 1 == 1 };
 procedure h(x: Box<int>)
   invokeOn g(x)
   opaque
-{ assert 1 == 1 };
+{ check 1 == 1 };
 #end
 
 /-! ## A call is cloned at the instantiation Resolution recorded on it
@@ -352,13 +352,13 @@ procedure fresh2<T>(y: int) returns (r: Box<T>) opaque { r := new Box<T> };
 procedure expectedTypeOnly(a: int) opaque modifies * {
   var c: Box<int> := fresh();
   c#v := a;
-  assert c#v == a
+  check c#v == a
 };
 
 procedure expectedTypeOnlyPastHole(a: int) opaque modifies * {
   var c: Box<int> := fresh2(<?>);
   c#v := a;
-  assert c#v == a
+  check c#v == a
 };
 #end
 
@@ -381,20 +381,20 @@ procedure pair<T>(a: T, b: T) returns (r: Box<T>)
   opaque ensures r#v == a { r := new Box<T>; r#v := a };
 procedure get<T>(b: Box<T>) returns (r: T) opaque ensures r == b#v { r := b#v };
 
-procedure constrainedActual(a: int8) opaque { var c := mk(a); assert c#v == a };
+procedure constrainedActual(a: int8) opaque { var c := mk(a); check c#v == a };
 
-procedure constrainedCompositeActual(c: CB) opaque { var k: int := get(c); assert k == c#v };
+procedure constrainedCompositeActual(c: CB) opaque { var k: int := get(c); check k == c#v };
 
-procedure subtypeAndSupertype(d: Dog, an: Animal) opaque { var c := pair(d, an); assert c#v == d };
+procedure subtypeAndSupertype(d: Dog, an: Animal) opaque { var c := pair(d, an); check c#v == d };
 
-procedure genericField(p: Pair<int>) opaque { var k: int := get(p#fst); assert k == p#fst#v };
+procedure genericField(p: Pair<int>) opaque { var k: int := get(p#fst); check k == p#fst#v };
 
 procedure nestedInConditional(c: bool, a: int) opaque {
   var k: int := get(if c then mk(a) else mk(a));
-  assert k == a
+  check k == a
 };
 
-procedure nestedInBlock(a: int) opaque { var k: int := get({ mk(a) }); assert k == a };
+procedure nestedInBlock(a: int) opaque { var k: int := get({ mk(a) }); check k == a };
 #end
 
 -- A call short of an argument is cloned at its record too, so it draws the arity error a
@@ -424,8 +424,8 @@ procedure thrS<S>(x: S) throws (e: S) opaque throwsOn true { ensures e == x };
 
 procedure recordedThrower<S>(y: S, bb: Box<bool>) opaque modifies * {
   var k: Box<S>;
-  try { thrS(bb) } catch e { var r: bool := get(e); assert r == bb#v };
-  try { thrS(3) } catch e { var b: Box<int> := mk(e); assert b#v == 3 }
+  try { thrS(bb) } catch e { var r: bool := get(e); check r == bb#v };
+  try { thrS(3) } catch e { var b: Box<int> := mk(e); check b#v == 3 }
 };
 
 procedure unrecordedThrower<S>(y: S) opaque modifies * {
@@ -455,7 +455,7 @@ procedure id2<T>(x: T) returns (r: T)
 procedure f<S>(x: S) returns (r: S) opaque ensures r == x { r := id2(x) };
 procedure g<S>(x: S) returns (r: S) opaque ensures r == x { r := f(x) };
 
-procedure openCallerTransitive(a: int) opaque { var k: int := g(a); assert k == a };
+procedure openCallerTransitive(a: int) opaque { var k: int := g(a); check k == a };
 #end
 
 #eval testLaurelVerification <|

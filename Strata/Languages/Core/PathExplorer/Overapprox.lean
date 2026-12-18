@@ -308,17 +308,15 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
       o' ∈ r'.obligations ∧
       BigStep.BReach Mx (oblProcBody pn r' axioms rest) (fun _ => none) tr ∧
       WP.ClaimK k { t with md := t.md ++ ext } e' tr := by
-  obtain ⟨evs0, a0, rfl, hA, hf, -⟩ := hclm
-  generalize hev0 : (if k then Event.cover a0 else Event.assert a0) = ev at hfev hm hf
+  obtain ⟨evs0, ev, rfl, hA, hf, hkind⟩ := hclm
   have hev : ∀ a, ev ≠ .assume a := by
-    intro a h; subst h; cases k <;> simp at hev0
+    intro a h; subst h; exact hf
   have hφ := hMx.preserves
   have hevM : ∀ a, Event.mapFactory (swapFactory F Mx) ev ≠ .assume a := by
     intro a h
     cases ev with
     | assume a' => exact hev a' rfl
-    | assert _ => cases h
-    | cover _ => cases h
+    | assert _ | check _ | cover _ => cases h
   -- The assumptions before the check hold, read under `Mx`.
   have hA' : Trace.AssumptionsHold Expression (BigStep.evalInterp (P := Expression)) ()
       (evs0.map (Event.mapFactory (swapFactory F Mx))) :=
@@ -338,8 +336,8 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
   obtain ⟨ext', hext'⟩ := checkMd_ext o'
   cases ev with
   | assume a => exact absurd rfl (hev a)
-  | assert a =>
-    obtain rfl : k = false := by cases k <;> simp_all
+  | assert a | check a =>
+    obtain rfl : k = false := by cases k <;> simp_all [Event.isAssertion]
     obtain ⟨-, hk, hl, hmd, hpc, hdf, hso, hce⟩ := hmo
     obtain ⟨hfl, hfm, -, hfe⟩ := hf
     have hk' : o'.kind = .assert := hk
@@ -362,7 +360,7 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
     rw [hid]
     rwa [hk', show (OblKind.assert == OblKind.cover) = false from rfl] at hclaim
   | cover a =>
-    obtain rfl : k = true := by cases k <;> simp_all
+    obtain rfl : k = true := by cases k <;> simp_all [Event.isAssertion]
     obtain ⟨-, hk, hl, hmd, hpc, hdf, hso, hce⟩ := hmo
     obtain ⟨hfl, hfm, -, hfe⟩ := hf
     have hk' : o'.kind = .cover := hk

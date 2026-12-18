@@ -43,7 +43,7 @@ procedure caller()
   var d: Container := new Container;
   var x: int := d#value;
   var b: bool := modifyContainerOpaque(c);
-  assert x == d#value // pass: d#value is preserved (d ∉ modifies)
+  check x == d#value // pass: d#value is preserved (d ∉ modifies)
 };
 
 procedure multipleModifiesClauses(c: Container, d: Container, e: Container)
@@ -60,7 +60,7 @@ procedure multipleModifiesClausesCaller()
   var e: Container := new Container;
   var x: int := e#value;
   multipleModifiesClauses(c, d, e);
-  assert x == e#value // pass: e is preserved (not in the modifies set)
+  check x == e#value // pass: e is preserved (not in the modifies set)
 };
 
 procedure newObjectDoNotCountForModifies()

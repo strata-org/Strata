@@ -36,9 +36,9 @@ private def iteDupProg :=
 program Core;
 procedure test(x : int, y : int) {
   if (int.gt(int.add(x, y), 0)) {
-    assert (int.ge(int.add(x, y), 1));
+    check (int.ge(int.add(x, y), 1));
   } else {
-    assert (int.le(int.add(x, y), 0));
+    check (int.le(int.add(x, y), 0));
   }
 };
 #end
@@ -50,9 +50,9 @@ procedure test (x : int, y : int)
 {
   var $__cse.0 : int := int.add(x, y);
   if (int.gt($__cse.0, 0)) {
-    assert [assert_0]: int.ge($__cse.0, 1);
+    check [assert_0]: int.ge($__cse.0, 1);
   } else {
-    assert [assert_1]: int.le($__cse.0, 0);
+    check [assert_1]: int.le($__cse.0, 0);
   }
 };
 -/
@@ -66,7 +66,7 @@ private def noDupProg :=
 program Core;
 procedure test(x : int, y : int) {
   assume (int.ge(x, 5));
-  assert (int.le(y, 10));
+  check (int.le(y, 10));
 };
 #end
 
@@ -76,7 +76,7 @@ info: program Core;
 procedure test (x : int, y : int)
 {
   assume [assume_0]: int.ge(x, 5);
-  assert [assert_0]: int.le(y, 10);
+  check [assert_0]: int.le(y, 10);
 };
 -/
 #guard_msgs in
@@ -88,8 +88,8 @@ private def iteDupExprProg :=
 #strata
 program Core;
 procedure test(x : int, y : int) {
-  assert (int.ge((if int.gt(x, 0) then x else y), 0));
-  assert (int.le((if int.gt(x, 0) then x else y), 100));
+  check (int.ge((if int.gt(x, 0) then x else y), 0));
+  check (int.le((if int.gt(x, 0) then x else y), 100));
 };
 #end
 
@@ -99,8 +99,8 @@ info: program Core;
 procedure test (x : int, y : int)
 {
   var $__cse.0 : int := if int.gt(x, 0) then x else y;
-  assert [assert_0]: int.ge($__cse.0, 0);
-  assert [assert_1]: int.le($__cse.0, 100);
+  check [assert_0]: int.ge($__cse.0, 0);
+  check [assert_1]: int.le($__cse.0, 100);
 };
 -/
 #guard_msgs in
@@ -112,8 +112,8 @@ private def fnCallDupArgProg :=
 #strata
 program Core;
 procedure test(x : int, y : int) {
-  assert (int.gt(int.add(x, y), 0));
-  assert (int.lt(int.add(x, y), 100));
+  check (int.gt(int.add(x, y), 0));
+  check (int.lt(int.add(x, y), 100));
 };
 #end
 
@@ -123,8 +123,8 @@ info: program Core;
 procedure test (x : int, y : int)
 {
   var $__cse.0 : int := int.add(x, y);
-  assert [assert_0]: int.gt($__cse.0, 0);
-  assert [assert_1]: int.lt($__cse.0, 100);
+  check [assert_0]: int.gt($__cse.0, 0);
+  check [assert_1]: int.lt($__cse.0, 100);
 };
 -/
 #guard_msgs in
@@ -136,8 +136,8 @@ private def uniqueSubexprProg :=
 #strata
 program Core;
 procedure test(x : int, y : int) {
-  assert (int.gt(int.add(x, 1), 0));
-  assert (int.lt(int.add(y, 2), 100));
+  check (int.gt(int.add(x, 1), 0));
+  check (int.lt(int.add(y, 2), 100));
 };
 #end
 
@@ -146,8 +146,8 @@ info: program Core;
 
 procedure test (x : int, y : int)
 {
-  assert [assert_0]: int.gt(int.add(x, 1), 0);
-  assert [assert_1]: int.lt(int.add(y, 2), 100);
+  check [assert_0]: int.gt(int.add(x, 1), 0);
+  check [assert_1]: int.lt(int.add(y, 2), 100);
 };
 -/
 #guard_msgs in
@@ -165,9 +165,9 @@ private def nestedDupProg :=
 #strata
 program Core;
 procedure test(x : int) {
-  assert (int.gt(int.mul(int.add(x, 1), 2), 0));
-  assert (int.lt(int.mul(int.add(x, 1), 2), 100));
-  assert (int.gt(int.add(x, 1), 50));
+  check (int.gt(int.mul(int.add(x, 1), 2), 0));
+  check (int.lt(int.mul(int.add(x, 1), 2), 100));
+  check (int.gt(int.add(x, 1), 50));
 };
 #end
 
@@ -178,9 +178,9 @@ procedure test (x : int)
 {
   var $__cse.1 : int := int.add(x, 1);
   var $__cse.0 : int := int.mul($__cse.1, 2);
-  assert [assert_0]: int.gt($__cse.0, 0);
-  assert [assert_1]: int.lt($__cse.0, 100);
-  assert [assert_2]: int.gt($__cse.1, 50);
+  check [assert_0]: int.gt($__cse.0, 0);
+  check [assert_1]: int.lt($__cse.0, 100);
+  check [assert_2]: int.gt($__cse.1, 50);
 };
 -/
 #guard_msgs in
@@ -201,8 +201,8 @@ private def quantBoundaryProg :=
 program Core;
 procedure test (x : int)
 {
-  assert [a0]: int.gt(int.add(x, 1), 0);
-  assert [a1]: forall y : int :: int.gt(int.add(x, 1), y);
+  check [a0]: int.gt(int.add(x, 1), 0);
+  check [a1]: forall y : int :: int.gt(int.add(x, 1), y);
 };
 #end
 
@@ -211,8 +211,8 @@ info: program Core;
 
 procedure test (x : int)
 {
-  assert [a0]: int.gt(int.add(x, 1), 0);
-  assert [a1]: forall y : int :: int.gt(int.add(x, 1), y);
+  check [a0]: int.gt(int.add(x, 1), 0);
+  check [a1]: forall y : int :: int.gt(int.add(x, 1), y);
 };
 -/
 #guard_msgs in
@@ -228,7 +228,7 @@ private def quantBvarProg :=
 program Core;
 procedure test (x : int)
 {
-  assert [a0]: forall y : int :: int.gt(int.add(y, 1), 0) && int.lt(int.add(y, 1), 10);
+  check [a0]: forall y : int :: int.gt(int.add(y, 1), 0) && int.lt(int.add(y, 1), 10);
 };
 #end
 
@@ -237,7 +237,7 @@ info: program Core;
 
 procedure test (x : int)
 {
-  assert [a0]: forall y : int :: int.gt(int.add(y, 1), 0) && int.lt(int.add(y, 1), 10);
+  check [a0]: forall y : int :: int.gt(int.add(y, 1), 0) && int.lt(int.add(y, 1), 10);
 };
 -/
 #guard_msgs in
@@ -254,7 +254,7 @@ program Core;
 procedure test (x : int)
 {
   var g : int -> int := fun y : int => int.mul(int.add(y, 1), int.add(y, 1));
-  assert [a0]: int.gt(x, 0);
+  check [a0]: int.gt(x, 0);
 };
 #end
 
@@ -264,7 +264,7 @@ info: program Core;
 procedure test (x : int)
 {
   var g : int -> int := fun y : int => int.mul(int.add(y, 1), int.add(y, 1));
-  assert [a0]: int.gt(x, 0);
+  check [a0]: int.gt(x, 0);
 };
 -/
 #guard_msgs in
@@ -280,9 +280,9 @@ private def quantLiftProg :=
 program Core;
 procedure test (x : int)
 {
-  assert [a0]: int.gt(int.add(x, 1), 0);
-  assert [a1]: int.lt(int.add(x, 1), 100);
-  assert [a2]: forall y : int :: int.gt(int.add(x, 1), y);
+  check [a0]: int.gt(int.add(x, 1), 0);
+  check [a1]: int.lt(int.add(x, 1), 100);
+  check [a2]: forall y : int :: int.gt(int.add(x, 1), y);
 };
 #end
 
@@ -292,9 +292,9 @@ info: program Core;
 procedure test (x : int)
 {
   var $__cse.0 : int := int.add(x, 1);
-  assert [a0]: int.gt($__cse.0, 0);
-  assert [a1]: int.lt($__cse.0, 100);
-  assert [a2]: forall y : int :: int.gt($__cse.0, y);
+  check [a0]: int.gt($__cse.0, 0);
+  check [a1]: int.lt($__cse.0, 100);
+  check [a2]: forall y : int :: int.gt($__cse.0, y);
 };
 -/
 #guard_msgs in
@@ -310,9 +310,9 @@ private def locDupProg :=
 #strata
 program Core;
 procedure test(x : int, y : int) {
-  assert (int.gt(int.add(x, y), 0));
-  assert (int.lt(int.add(x, y), 9));
-  assert (int.le(int.add(x, y), 5));
+  check (int.gt(int.add(x, y), 0));
+  check (int.lt(int.add(x, y), 9));
+  check (int.le(int.add(x, y), 5));
 };
 #end
 
@@ -468,7 +468,7 @@ private def mul (a b : Expression.Expr) : Expression.Expr := .app mT (.app mT (o
 private def lt (a b : Expression.Expr) : Expression.Expr :=
   .app mT (.app mT (.op mT ⟨"Int.Lt", ()⟩ (some (.arrow .int (.arrow .int .bool)))) a) b
 /-- `assert [l]: e`. -/
-private def asrt (l : String) (e : Expression.Expr) : Statement := Statement.assert l e .empty
+private def asrt (l : String) (e : Expression.Expr) : Statement := Statement.check l e .empty
 /-- `assume [l]: e`. -/
 private def asm (l : String) (e : Expression.Expr) : Statement := Statement.assume l e .empty
 

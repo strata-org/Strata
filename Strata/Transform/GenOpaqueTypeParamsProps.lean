@@ -231,6 +231,11 @@ private theorem cmd_sim {F : Expression.Factory} {σ σ' : SemanticStore Express
     exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, fun _ => by
       show _ = _ ↔ _ = _
       rw [heq]⟩ .nil, hσ⟩
+  | eval_check =>
+    have heq := eval_subst_eq (S := S) hQ hσ hA hc
+    exact ⟨_, .eval_check, .cons ⟨rfl, rfl, fun _ => by
+      show _ = _ ↔ _ = _
+      rw [heq]⟩ .nil, hσ⟩
   | eval_assume =>
     exact ⟨_, .eval_assume, .cons ⟨rfl, rfl, fun _ => LExpr.denoteEval_applyTypeSubst hQ⟩ .nil,
       hσ⟩
@@ -719,6 +724,14 @@ private theorem cmd_psim (hP : PB hσ S_t S_s Ft Fs) (hTyp : ∀ e ty, Typ e ty 
     cases h with
     | eval_assert =>
       refine ⟨σt, _, .eval_assert, hst, .cons ⟨rfl, rfl, fun _ => ?_⟩ .nil, ?_, ?_⟩
+      · exact (cond_iff hP hst hwft hwfs hσt hσs hA (hTyp _ _ hc) true).symm
+      · exact hσt
+      · exact hσs
+  | check l e md =>
+    simp only [Core.Statement.Cmd.subst, Cmd.typedDefinedVars] at h ⊢
+    cases h with
+    | eval_check =>
+      refine ⟨σt, _, .eval_check, hst, .cons ⟨rfl, rfl, fun _ => ?_⟩ .nil, ?_, ?_⟩
       · exact (cond_iff hP hst hwft hwfs hσt hσs hA (hTyp _ _ hc) true).symm
       · exact hσt
       · exact hσs
@@ -2766,7 +2779,8 @@ private theorem cmdWT_typed {C : LContext CoreLParams} {ts ts' : TypeScopes}
     exact ⟨fun z hz => by simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz; subst hz; exact ⟨_, hΓ _ _ hx, ho⟩, trivial, hnodecl _ rfl, hsame heq⟩
   | set_nondet x mty md _ hx heq =>
     exact ⟨trivial, trivial, hnodecl _ rfl, hsame heq⟩
-  | assert l e md _ he heq | assume l e md _ he heq | cover l e md _ he heq =>
+  | assert l e md _ he heq | check l e md _ he heq | assume l e md _ he heq
+  | cover l e md _ he heq =>
     have ho := (exprWT_oTyped he (hsimp e (by simp [Statement.cmdExprs, Cmd.readExprs]))
       hΓ).1
     exact ⟨trivial, ho, hnodecl _ rfl, hsame heq⟩

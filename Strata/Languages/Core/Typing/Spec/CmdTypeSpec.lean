@@ -149,6 +149,13 @@ inductive CmdHasType (C : LContext CoreLParams) :
       AnnotsInScope C.rigidTypeVars Δ e →
       TContext.Equiv (T := CoreLParams) Γ' Γ →
       CmdHasType C Δ Γ (.assert l e md) Γ' Δ
+  /-- `check l e` — `e` must have type `bool`. Output up to `Equiv`. -/
+  | check : ∀ Δ Γ l e md Γ',
+      HasType C Γ (instAnnots Δ e) (.forAll [] .bool) →
+      WrittenAnnotsOk C Γ e →
+      AnnotsInScope C.rigidTypeVars Δ e →
+      TContext.Equiv (T := CoreLParams) Γ' Γ →
+      CmdHasType C Δ Γ (.check l e md) Γ' Δ
   /-- `assume l e` — `e` must have type `bool`. Output up to `Equiv`. -/
   | assume : ∀ Δ Γ l e md Γ',
       HasType C Γ (instAnnots Δ e) (.forAll [] .bool) →

@@ -360,10 +360,7 @@ private theorem blockCheckObls_closed (g : Core.DetCFG) : ∀ o ∈ blockCheckOb
   intro o ho
   simp only [blockCheckObls, List.mem_flatMap, List.mem_filterMap] at ho
   obtain ⟨_, -, c, -, hcm⟩ := ho
-  split at hcm
-  · cases hcm; exact hc _ _ _ _
-  · cases hcm; exact hc _ _ _ _
-  · cases hcm
+  split at hcm <;> first | (cases hcm; exact hc _ _ _ _) | cases hcm
 
 /-! ## Procedures -/
 

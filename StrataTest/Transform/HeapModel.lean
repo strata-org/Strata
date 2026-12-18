@@ -55,7 +55,7 @@ private def fields : String :=
 -- A heap argument must be a heap variable (or `old` of one), not a composite.
 #eval refuses "compositeHeapArg" (fields ++
   "procedure Bad.composite(h0 : Heap, b : bool, o : Ref) {
-     assert [pick]: Heap.read(if b then h0 else h0, o, Account.balance) == 1;
+     check [pick]: Heap.read(if b then h0 else h0, o, Account.balance) == 1;
    };")
   ["heapWellFormed (heap only through the API)", "expected a heap, found"]
 
@@ -66,20 +66,20 @@ private def fields : String :=
   ["heapWellFormed (heap only through the API)", "heap equality"]
 
 #eval refuses "heapQuantifier" (fields ++
-  "procedure Bad.heapQuantifier() { assert [allHeaps]: \
+  "procedure Bad.heapQuantifier() { check [allHeaps]: \
     forall g : Heap :: Heap.allocated(g, Ref.null); };")
   ["quantifier over Heap"]
 
 #eval refuses "writeTrigger" (fields ++
   "procedure Bad.writeTrigger(o : Ref, h : Heap) {
-     assert [inTrigger]: forall x : Ref :: { Heap.write(h, o, Account.balance, 1) } x == x;
+     check [inTrigger]: forall x : Ref :: { Heap.write(h, o, Account.balance, 1) } x == x;
    };")
   ["a Heap.write term where no heap is expected",
    "heapWellFormed (guarded Ref quantifiers)"]
 
 #eval refuses "writeValue" (fields ++
   "procedure Bad.writeValue(o : Ref, h : Heap) {
-     assert [inWrite]:
+     check [inWrite]:
        Heap.read(Heap.write(h, o, Account.balance, if h == h then 1 else 0), \
          o, Account.balance) == 1;
    };")
@@ -137,7 +137,7 @@ private def fields : String :=
 /-! ## One current heap -/
 
 #eval refuses "heapLocal" (fields ++
-  "procedure Bad.heapLocal(h : Heap) { var x : Heap := h; assert [sure]: true; };")
+  "procedure Bad.heapLocal(h : Heap) { var x : Heap := h; check [sure]: true; };")
   ["heapWellFormed (one current heap)",
    "a client procedure may not declare a Heap local"]
 
@@ -160,7 +160,7 @@ private def fields : String :=
 #eval refuses "heapName" (fields ++
   "procedure Bad.renamed(inout h0 : Heap, b : bool) {
      if (b) { var n : Heap := h0; assume [fst]: true; }
-     else { var n : int := 0; assert [snd]: n == 0; }
+     else { var n : int := 0; check [snd]: n == 0; }
    };")
   ["heapWellFormed (heap names)",
    "n is declared both as a heap and at another type"]
@@ -202,13 +202,13 @@ them, and no other axiom may mention field ids. -/
   "procedure Q(o : Ref, inout h : Heap) {
      var v : int := Heap.read(h, o, Account.count);
      h := Heap.write(h, o, Account.balance, 1);
-     assert [otherKept]: Heap.read(h, o, Account.count) == v;
+     check [otherKept]: Heap.read(h, o, Account.count) == v;
    };")
 
 #eval refuses "partialIds" (fields ++
   "const Account.balance_id : FieldId;
    axiom [Account.balance_idDef]: Field.id(Account.balance) == Account.balance_id;
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
   ["heapWellFormed (distinct field ids)",
    "field Account.count needs exactly one axiom"]
 
@@ -216,7 +216,7 @@ them, and no other axiom may mention field ids. -/
   "const Account.balance_id : FieldId;
    axiom [Account.balance_idDef]: Field.id(Account.balance) == Account.balance_id;
    axiom [Account.count_idDef]: Field.id(Account.count) == Account.balance_id;
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
   ["fields share the id Account.balance_id"]
 
 #eval refuses "closedIds" (fields ++
@@ -226,7 +226,7 @@ them, and no other axiom may mention field ids. -/
    axiom [Account.count_idDef]: Field.id(Account.count) == Account.count_id;
    distinct [Account.ids]: [Account.balance_id, Account.count_id];
    axiom [Bad.closedIds]: forall k : FieldId :: k == Account.balance_id || k == Account.count_id;
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
   ["axiom Bad.closedIds: only a field's id axiom may mention field ids"]
 
 -- The API's own `Field.id` counts: an axiom equating two fields' ids is refused. Admitted,
@@ -234,14 +234,14 @@ them, and no other axiom may mention field ids. -/
 -- after it would pass vacuously.
 #eval refuses "equatedIds" (fields ++
   "axiom [same]: Field.id(Account.balance) == Field.id(Account.count);
-   procedure P(h : Heap) { assert [f]: false; };")
+   procedure P(h : Heap) { check [f]: false; };")
   ["axiom same: only a field's id axiom may mention field ids"]
 
 -- The same fact through a user function's body is refused too.
 #eval refuses "equatedIdsViaFunction" (fields ++
   "function sameIds() : bool { Field.id(Account.balance) == Field.id(Account.count) }
    axiom [same]: sameIds();
-   procedure P(h : Heap) { assert [f]: false; };")
+   procedure P(h : Heap) { check [f]: false; };")
   ["axiom same: only a field's id axiom may mention field ids"]
 
 -- An id axiom is recognized in either orientation.
@@ -251,7 +251,7 @@ them, and no other axiom may mention field ids. -/
    axiom [Account.balance_idDef]: Account.balance_id == Field.id(Account.balance);
    axiom [Account.count_idDef]: Field.id(Account.count) == Account.count_id;
    distinct [Account.ids]: [Account.balance_id, Account.count_id];
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
 
 -- With two declared ids, one distinct declaration must list them all.
 #eval refuses "noDistinct" (fields ++
@@ -259,7 +259,7 @@ them, and no other axiom may mention field ids. -/
    const Account.count_id : FieldId;
    axiom [Account.balance_idDef]: Field.id(Account.balance) == Account.balance_id;
    axiom [Account.count_idDef]: Field.id(Account.count) == Account.count_id;
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
   ["no distinct declaration lists every field id"]
 
 -- An id declared as a defined function is not an uninterpreted constant.
@@ -268,7 +268,7 @@ them, and no other axiom may mention field ids. -/
    function Account.count_id() : FieldId { Account.balance_id }
    axiom [Account.balance_idDef]: Field.id(Account.balance) == Account.balance_id;
    axiom [Account.count_idDef]: Field.id(Account.count) == Account.count_id;
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
   ["the id Account.count_id of field Account.count must be a constant"]
 
 /-! ## Direct-AST backstops
@@ -327,7 +327,7 @@ no surface spelling at all and stay untested.) -/
 /-! ## Guarded `Ref` quantifiers -/
 
 #eval refuses "unguardedLemma" (fields ++
-  "procedure first(h : Heap) { assert [sure]: true; };
+  "procedure first(h : Heap) { check [sure]: true; };
    lemma [Ids.idAlias] (h0 : Heap, h1 : Heap):
      (forall p : Ref :: Heap.read(h0, p, Account.balance) == Heap.read(h1, p, Account.balance))
        ==> Heap.onlyModifies(h0, h1, Locs.none());")
@@ -338,15 +338,15 @@ no surface spelling at all and stay untested.) -/
 -- equality with a binder-free term.
 #eval admits "guardedForms" (fields ++
   "procedure first(h : Heap, m : Map Ref bool, p : Ref) {
-     assert [alloc]: forall r : Ref :: Heap.allocated(h, r) ==> r != Ref.null || true;
-     assert [select]: forall a : Ref, b : Ref :: m[a] && m[b] ==> a == b || true;
-     assert [eq]: forall r : Ref :: r == p ==> true;
+     check [alloc]: forall r : Ref :: Heap.allocated(h, r) ==> r != Ref.null || true;
+     check [select]: forall a : Ref, b : Ref :: m[a] && m[b] ==> a == b || true;
+     check [eq]: forall r : Ref :: r == p ==> true;
    };")
 
 -- An unguarded existential is refused like an unguarded universal.
 #eval refuses "unguardedExists" (fields ++
   "procedure first(h : Heap) {
-     assert [found]: exists r : Ref :: Heap.read(h, r, Account.balance) == 7;
+     check [found]: exists r : Ref :: Heap.read(h, r, Account.balance) == 7;
    };")
   ["heapWellFormed (guarded Ref quantifiers)",
    "the quantifier `exists r : Ref` is not guarded"]
@@ -355,11 +355,11 @@ no surface spelling at all and stay untested.) -/
 -- guard atoms, a negated guarded conjunction, and a guarded existential.
 #eval admits "guardedConnectives" (fields ++
   "procedure first(h : Heap, m : Map Ref bool, p : Ref) {
-     assert [orTrue]: forall r : Ref :: r == p || (Heap.allocated(h, r) ==> r != Ref.null);
-     assert [equiv]: forall r : Ref :: Heap.allocated(h, r) <==> m[r];
-     assert [negated]: forall r : Ref :: \
+     check [orTrue]: forall r : Ref :: r == p || (Heap.allocated(h, r) ==> r != Ref.null);
+     check [equiv]: forall r : Ref :: Heap.allocated(h, r) <==> m[r];
+     check [negated]: forall r : Ref :: \
        !(Heap.allocated(h, r) && Heap.read(h, r, Account.balance) == 0) || true;
-     assert [someLive]: exists r : Ref :: \
+     check [someLive]: exists r : Ref :: \
        Heap.allocated(h, r) && Heap.read(h, r, Account.balance) == 0;
    };")
 
@@ -368,7 +368,7 @@ no surface spelling at all and stay untested.) -/
 #eval refuses "prefixAxiom" (fields ++
   "function Bad.p(r : Ref) : bool;
    axiom [Bad.everywhere]: forall r : Ref :: Bad.p(r);
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
   ["heapWellFormed (guarded Ref quantifiers)",
    "axiom Bad.everywhere: the quantifier `forall r : Ref` is not guarded"]
 
@@ -376,14 +376,14 @@ no surface spelling at all and stay untested.) -/
 #eval admits "refDefiningAxiom" (fields ++
   "function Def.f(r : Ref) : int;
    axiom [Def.fDef]: forall r : Ref :: Def.f(r) == 0;
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
 
 -- ...but its right-hand side is still scanned for nested quantifiers.
 #eval refuses "definitionSmuggles" (fields ++
   "function Bad.p(r : Ref) : bool;
    function Def.g(x : int) : bool;
    axiom [Def.gDef]: forall x : int :: Def.g(x) == (forall r : Ref :: Bad.p(r));
-   procedure P(h : Heap) { assert [sure]: true; };")
+   procedure P(h : Heap) { check [sure]: true; };")
   ["heapWellFormed (guarded Ref quantifiers)",
    "axiom Def.gDef: the quantifier `forall r : Ref` is not guarded"]
 
@@ -415,7 +415,7 @@ private def renamed (source old new : String) : IO Core.Program := do
 
 #eval show IO Unit from do
   let source := fields ++
-    "function Plain.f(x : int) : int { x }\nprocedure P(h : Heap) { assert [sure]: true; };"
+    "function Plain.f(x : int) : int { x }\nprocedure P(h : Heap) { check [sure]: true; };"
   for (new, wanted) in [
       ("$__f", "the name $__f starts with `$__`, which is reserved for generated names"),
       ("Cell#val", "a field's name must not contain `#`")] do
@@ -440,8 +440,8 @@ stays the old balance. -/
        assume [sqBalance5]: Heap.read(h, o, Account.balance) == 5;
        h := Heap.write(Heap.write(h, o, Account.balance, 1), o, Account.count,
          Heap.read(h, o, Account.balance));
-       assert [sqCountIsOld]: Heap.read(h, o, Account.count) == 5;
-       assert [sqCountIsNew]: Heap.read(h, o, Account.count) == 1;
+       check [sqCountIsOld]: Heap.read(h, o, Account.count) == 5;
+       check [sqCountIsNew]: Heap.read(h, o, Account.count) == 1;
      };")
   for layout in layouts do
     let site := layoutName layout

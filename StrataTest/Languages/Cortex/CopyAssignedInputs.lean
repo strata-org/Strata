@@ -123,7 +123,7 @@ cfg $inputCopy {
     goto E;
   }
   E: {
-    assert [inv]: $copy$x == 0;
+    check [inv]: $copy$x == 0;
     $copy$x := 1;
     r := $copy$x;
     return;
@@ -250,7 +250,7 @@ asserts that `x` at `l` is `1`. -/
 def snapProg (l : String) : UnorderedProgram :=
   mkProg "snap" [("x", .int)] [("r", .int)] "E"
     [("E", blk [setI "x" 1, .snapshot l .empty, setI "x" 2,
-      .cmd (.assert "a" (.eq Core.coreLoc (xAt l) (intLit 1)) .empty), setV "r" "x"] fin)]
+      .cmd (.check "a" (.eq Core.coreLoc (xAt l) (intLit 1)) .empty), setV "r" "x"] fin)]
 
 /--
 info: program Core;
@@ -268,7 +268,7 @@ cfg $snapshotsEntry {
     |@L$$copy$x| := $copy$x;
     |@L$| := true;
     $copy$x := 2;
-    assert [a]: (if |@L$| then |@L$$copy$x| else $copy$x) == 1;
+    check [a]: (if |@L$| then |@L$$copy$x| else $copy$x) == 1;
     r := $copy$x;
     return;
   }

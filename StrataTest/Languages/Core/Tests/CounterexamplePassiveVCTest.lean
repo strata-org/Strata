@@ -54,7 +54,7 @@ procedure R(out x : int, out y : int)
 {
   havoc x;
   havoc y;
-  assert [a2]: y != 2;
+  check [a2]: y != 2;
 };
 #end
 
@@ -84,7 +84,7 @@ spec { requires [pos]: int.gt(i, 0); ensures [post]: r != 7; }
     havoc r;
     assume [above]: int.gt(r, i);
   }
-  assert [notTen]: r != 10;
+  check [notTen]: r != 10;
 };
 #end
 
@@ -116,7 +116,7 @@ procedure U(out a : int, out b : int)
     havoc a;
   } else {
     havoc b;
-    assert [bNot3]: b != 3;
+    check [bNot3]: b != 3;
   }
 };
 #end
@@ -141,7 +141,7 @@ spec { requires [big]: int.gt(n, 100); }
 {
   var k : int;
   assume [kBelow]: int.lt(k, n);
-  assert [gap]: int.lt(int.add(k, 50), n);
+  check [gap]: int.lt(int.add(k, 50), n);
 };
 #end
 
@@ -210,7 +210,7 @@ spec { ensures [grows]: int.gt(y, x); }
 procedure Caller(x : int, out y : int)
 {
   call Inc(x, out y);
-  assert [exact]: y == int.add(x, 1);
+  check [exact]: y == int.add(x, 1);
 };
 #end
 
@@ -236,7 +236,7 @@ program Core;
 procedure P(out i : int) {
   i := 0;
   while (int.lt(i, 10)) invariant int.le(0, i) { i := int.add(i, 1); }
-  assert [ten]: i == 10;
+  check [ten]: i == 10;
 };
 #end
 
@@ -263,7 +263,7 @@ private def genericCall :=
 #strata
 program Core;
 function idf<T>(x : T) : T { x }
-procedure poly(x : int) { assert [polyBad]: int.lt(idf(x), 0); };
+procedure poly(x : int) { check [polyBad]: int.lt(idf(x), 0); };
 #end
 
 /--
@@ -308,7 +308,7 @@ cfg entry {
     goto check;
   }
   check: {
-    assert [pos]: int.gt(y, 0);
+    check [pos]: int.gt(y, 0);
     return;
   }
 };
@@ -325,7 +325,7 @@ spec { ensures [inc]: (y == int.add(x, 1)); }
 procedure Q(x : int, out r : int)
 cfg entry {
   entry: { call Inc(x, out r); goto done; }
-  done: { assert [big]: int.gt(r, 5); return; }
+  done: { check [big]: int.gt(r, 5); return; }
 };
 #end
 
@@ -340,7 +340,7 @@ spec { ensures [grows]: int.ge(y, x); }
 procedure Q(x : int, out r : int)
 cfg entry {
   entry: { call Grow(x, out r); goto done; }
-  done: { assert [far]: int.gt(r, int.add(x, 5)); return; }
+  done: { check [far]: int.gt(r, int.add(x, 5)); return; }
 };
 #end
 
@@ -376,7 +376,7 @@ private def cfgHavoc :=
 program Core;
 procedure H(out y : int)
 cfg entry {
-  entry: { var z : int; havoc z; y := z; assert [nn]: int.ge(y, 0); return; }
+  entry: { var z : int; havoc z; y := z; check [nn]: int.ge(y, 0); return; }
 };
 #end
 
@@ -390,7 +390,7 @@ cfg entry {
   entry: { y := 0; goto a, b; }
   a: { y := 1; goto check; }
   b: { var z : int; havoc z; y := z; goto check; }
-  check: { assert [nn]: int.ge(y, 0); return; }
+  check: { check [nn]: int.ge(y, 0); return; }
 };
 #end
 
@@ -402,7 +402,7 @@ program Core;
 procedure W()
 cfg entry {
   entry: { var w : int; havoc w; goto a, b; }
-  a: { assert [wp]: int.gt(w, 0); return; }
+  a: { check [wp]: int.gt(w, 0); return; }
   b: { return; }
 };
 #end
@@ -414,7 +414,7 @@ program Core;
 procedure S(out x : int)
 cfg entry {
   entry: { goto a, a; }
-  a: { havoc x; assert [ne3]: !(x == 3); return; }
+  a: { havoc x; check [ne3]: !(x == 3); return; }
 };
 #end
 
@@ -429,7 +429,7 @@ cfg entry {
   a: { goto a2; }
   a2: { y := 1; goto j; }
   b: { y := 2; goto j; }
-  j: { assert [one]: y == 1; return; }
+  j: { check [one]: y == 1; return; }
 };
 #end
 
@@ -446,7 +446,7 @@ cfg entry {
   a: { goto a1; }
   a1: { y := 1; goto check; }
   b: { var z : int; havoc z; y := z; goto check; }
-  check: { assert [c]: y != 7; x := int.add(y, 1); assume [big]: int.gt(x, 100); return; }
+  check: { check [c]: y != 7; x := int.add(y, 1); assume [big]: int.gt(x, 100); return; }
 };
 #end
 
@@ -459,7 +459,7 @@ procedure D(c1 : bool, c2 : bool, out y : int)
 {
   if (c1) { y := 1; } else { y := 2; }
   if (c2) { y := y; } else { y := 0; }
-  assert [p]: int.gt(y, 0);
+  check [p]: int.gt(y, 0);
 };
 #end
 
@@ -473,7 +473,7 @@ spec { ensures [inc]: (y == int.add(x, 1)); }
 };
 procedure HC(x : int, out y : int)
 cfg entry {
-  entry: { call Inc(x, out y); var z : int := 0; havoc z; assert [hz]: !(z == int.add(y, 1));
+  entry: { call Inc(x, out y); var z : int := 0; havoc z; check [hz]: !(z == int.add(y, 1));
     return; }
 };
 #end
@@ -484,12 +484,12 @@ program Core;
 procedure S(x : int, out r : int)
 {
   r := int.sub(x, 1);
-  assert [spos]: int.gt(r, 0);
+  check [spos]: int.gt(r, 0);
 };
 procedure C(x : int, out r : int)
 cfg entry {
   entry: { r := int.add(x, 1); goto done; }
-  done: { assert [cpos]: int.gt(r, 0); return; }
+  done: { check [cpos]: int.gt(r, 0); return; }
 };
 #end
 

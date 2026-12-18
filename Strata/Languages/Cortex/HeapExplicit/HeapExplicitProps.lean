@@ -216,12 +216,12 @@ theorem safeStart_of {Γ : UnorderedProgram} {st : Frame} {ρ ρ' : Imperative.E
 pass's trace relation and composes along runs. -/
 
 /-- The output's trace is the input's, event by event up to the store of each condition, with
-assertions and true assumptions inserted. -/
+check-only assertions (`check`) and true assumptions inserted. -/
 inductive HTrace : Trace Core.Expression → Trace Core.Expression → Prop where
   | nil : HTrace [] []
   | keep {e e' t t'} : Event.SameValue (fun _ => True) e e' → HTrace t t' →
       HTrace (e :: t) (e' :: t')
-  | assert {a t t'} : HTrace t t' → HTrace t (.assert a :: t')
+  | check {a t t'} : HTrace t t' → HTrace t (.check a :: t')
   | assume {a t t'} :
       Core.Expression.eval a.factory a.store a.expr = some (HasBool.ttVal a.factory) →
       HTrace t t' → HTrace t (.assume a :: t')
@@ -240,9 +240,9 @@ private theorem HTrace.inserts {t t' : Trace Core.Expression} (h : HTrace t t') 
   | keep he _ ih =>
     obtain ⟨t₁, h₁, h₂⟩ := ih
     exact ⟨_, .keep h₁, .keep he h₂⟩
-  | assert _ ih =>
+  | check _ ih =>
     obtain ⟨t₁, h₁, h₂⟩ := ih
-    exact ⟨t₁, h₁, .assert h₂⟩
+    exact ⟨t₁, h₁, .check h₂⟩
   | assume ha _ ih =>
     obtain ⟨t₁, h₁, h₂⟩ := ih
     exact ⟨_, .assume trivial ha h₁, .keep (sameValue_refl _) h₂⟩
@@ -253,7 +253,7 @@ theorem HTrace.append {t₁ t₁' t₂ t₂' : Trace Core.Expression} (h₁ : HT
   induction h₁ with
   | nil => exact h₂
   | keep he _ ih => exact .keep he ih
-  | assert _ ih => exact .assert ih
+  | check _ ih => exact .check ih
   | assume ha _ ih => exact .assume ha ih
 
 /-- A trace is related to itself. -/
@@ -278,12 +278,12 @@ theorem HTrace.rel₂_right {t u u' : Trace Core.Expression} (h : HTrace t u)
   induction h generalizing u' with
   | nil => cases hr; exact .nil
   | keep he _ ih => cases hr with | cons h₁ h₂ => exact .keep (sameValue_trans he h₁) (ih h₂)
-  | assert _ ih =>
+  | check _ ih =>
     cases hr with
     | cons h₁ h₂ =>
       rename_i y _
       cases y <;> simp only [Event.SameValue] at h₁
-      exact .assert (ih h₂)
+      exact .check (ih h₂)
   | assume ha _ ih =>
     cases hr with
     | cons h₁ h₂ =>
@@ -927,7 +927,7 @@ theorem lowerCmd_readElem {Γ : UnorderedProgram} {rv : List (String × LMonoTy)
     {a i : Expr} {ety : Core.Expression.Ty} {md : MD} {cs : List IRCmd}
     (h : lowerCmd Γ rv (.readElem x a i ety md) = .ok cs) :
     ∃ m, ety = .forAll [] m ∧ cs = [.cmd (.assume (elemLabel m) trueT md),
-      .cmd (.assert "index-out-of-range" (inBoundsT a i) md)] ++
+      .cmd (.check "index-out-of-range" (inBoundsT a i) md)] ++
       (if hasSafeT (eraseMono Γ m) then [.cmd (.assume "allocated" (safeT (eraseMono Γ m)
         (mkFvar heapVar) (elemAtT (eraseMono Γ m) (mkFvar heapVar) a i)) md)]
         else []) ++
@@ -944,7 +944,7 @@ theorem lowerCmd_writeElem {Γ : UnorderedProgram} {rv : List (String × LMonoTy
     (h : lowerCmd Γ rv (.writeElem a i v ety md) = .ok cs) :
     ∃ m, ety = .forAll [] m ∧
       cs = [.cmd (.assume (elemLabel m) trueT md),
-      .cmd (.assert "index-out-of-range" (inBoundsT a i) md)] ++
+      .cmd (.check "index-out-of-range" (inBoundsT a i) md)] ++
       (checkOf Γ true (mangle m) v md).map .cmd ++
       [setTo heapVar (elemPutT (eraseMono Γ m) (mkFvar heapVar) a i v) md] := by
   obtain ⟨vs, m⟩ := ety
@@ -969,7 +969,7 @@ theorem lowerCmd_newArray {Γ : UnorderedProgram} {rv : List (String × LMonoTy)
     {ety : Core.Expression.Ty} {n : Expr} {md : MD} {cs : List IRCmd}
     (h : lowerCmd Γ rv (.newArray x ety n md) = .ok cs) :
     ∃ m, ety = .forAll [] m ∧ cs = [setTo lenVar n md,
-      .cmd (.assert "negative-array-length" nonNegT md),
+      .cmd (.check "negative-array-length" nonNegT md),
       .call [ident heapVar, x] heapNewName [mkFvar heapVar, arrayTagT m] md,
       .cmd (.assume "length" (.eq Core.coreLoc (lengthT (mkFvar x.name)) (mkFvar lenVar)) md),
       .cmd (.assume "Heap.closed" (closedT (mkFvar heapVar)) md)] := by
@@ -989,9 +989,9 @@ private theorem checkOf_arrayTys (Γ : UnorderedProgram) (b : Bool) (t : String)
   · split at hc' <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hc' <;> subst hc' <;>
       rfl
 
-/-- The checks before an allocation are assertions. -/
+/-- The checks before an allocation are check-only assertions (`check`). -/
 theorem newChecks_assert {Γ : UnorderedProgram} {ty : TypeName} {inits : List (FieldRef × Expr)}
-    {md : MD} : ∀ c ∈ newChecks Γ ty inits md, ∃ l e m, c = .assert l e m := by
+    {md : MD} : ∀ c ∈ newChecks Γ ty inits md, ∃ l e m, c = .check l e m := by
   intro c hc
   obtain ⟨⟨r, d⟩, -, hc⟩ := List.mem_flatMap.1 hc
   cases he : inits.lookup r with
@@ -1701,7 +1701,7 @@ prefix `$heap` (`stampVar?`). -/
 @[expose] def CmdOffHeap : Cmd Core.Expression → Prop
   | .init x _ e _ | .set x e _ =>
     ¬ pfx.isPrefixOf x.name ∧ ∀ e', e = .det e' → ExprOffHeap e'
-  | .assert _ e _ | .assume _ e _ | .cover _ e _ => ExprOffHeap e
+  | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ => ExprOffHeap e
 
 /-- An expression without free variables of the prefix `$heap` has the same value in two
 stores that agree off the heap's names. -/
@@ -1785,6 +1785,9 @@ theorem evalCmdE_offHeap {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expressi
   | eval_assert =>
     exact ⟨σ', _, .eval_assert, hσ, fun _ _ => rfl,
       .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩ .nil⟩
+  | eval_check =>
+    exact ⟨σ', _, .eval_check, hσ, fun _ _ => rfl,
+      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩ .nil⟩
   | eval_assume =>
     exact ⟨σ', _, .eval_assume, hσ, fun _ _ => rfl,
       .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩ .nil⟩
@@ -1801,7 +1804,7 @@ variable in its expressions. -/
 @[expose] def CmdHeapOK : Cmd Core.Expression → Prop
   | .init x _ e _ | .set x e _ =>
     ¬ pfx.isPrefixOf x.name ∧ ∀ e', e = .det e' → ExprHeapOK e'
-  | .assert _ e _ | .assume _ e _ | .cover _ e _ => ExprHeapOK e
+  | .assert _ e _ | .check _ e _ | .assume _ e _ | .cover _ e _ => ExprHeapOK e
 
 /-- `σ'` agrees with `σ` on every name without the prefix `$heap` and on the heap variable. -/
 @[expose] def HeapAgree (σ σ' : Store) : Prop := ∀ x : Core.Expression.Ident,
@@ -1878,6 +1881,9 @@ theorem evalCmdE_heapOK {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expressio
         heapAgree_bind hx hσ hsome hrest, keep _ hx _, .nil⟩
   | eval_assert =>
     exact ⟨σ', _, .eval_assert, hσ, fun _ _ => rfl,
+      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil⟩
+  | eval_check =>
+    exact ⟨σ', _, .eval_check, hσ, fun _ _ => rfl,
       .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil⟩
   | eval_assume =>
     exact ⟨σ', _, .eval_assume, hσ, fun _ _ => rfl,
@@ -2009,9 +2015,9 @@ constraint checks the relation runs after each of them (`checkedCmd`), step the 
 from a state related to the input's: the stores agree off the heap's names and `$heap` holds the
 input's heap. The output's traces are the input's with assertions inserted. -/
 
-/-- The checks of a constraint that assert it are assertions. -/
+/-- The checks of a constraint that assert it are check-only assertions (`check`). -/
 private theorem checkOf_assert {Γ : UnorderedProgram} {t : String} {e : Expr} {md : MD} :
-    ∀ c ∈ checkOf Γ true t e md, ∃ l e m, c = .assert l e m := by
+    ∀ c ∈ checkOf Γ true t e md, ∃ l e m, c = .check l e m := by
   intro c hc
   simp only [checkOf] at hc
   split at hc
@@ -2019,10 +2025,10 @@ private theorem checkOf_assert {Γ : UnorderedProgram} {t : String} {e : Expr} {
   · simp only [↓reduceIte, List.mem_cons, List.not_mem_nil, or_false] at hc
     exact ⟨_, _, _, hc⟩
 
-/-- The constraint checks of a deterministic write are assertions. -/
+/-- The constraint checks of a deterministic write are check-only assertions (`check`). -/
 private theorem checkVar_assert {Γ : UnorderedProgram} {vars : List (String × String)}
     {x : Core.Expression.Ident} {md : MD} :
-    ∀ c ∈ checkVar Γ vars true x md, ∃ l e m, c = .assert l e m := by
+    ∀ c ∈ checkVar Γ vars true x md, ∃ l e m, c = .check l e m := by
   intro c hc
   simp only [checkVar] at hc
   split at hc
@@ -2041,14 +2047,14 @@ theorem heapStore_bound {σ : Store} {h v : SemValue} (hv : σ (ident heapVar) =
     · subst hn; exact absurd (hy.symm.trans hv) (by simp)
     · simp only [heapStore, hy, hn, ite_false, Option.none_or]
 
-/-- An assertion runs, keeping the state; its event is an assertion. -/
-private theorem assert_runs (Γ : UnorderedProgram) (s : CState) (l : String) (e : Expr) (m : MD)
+/-- A check-only assertion runs, keeping the state; its event is a check. -/
+private theorem check_runs (Γ : UnorderedProgram) (s : CState) (l : String) (e : Expr) (m : MD)
     (hh : s.env.store heapIdent ≠ none) :
-    ∃ a, EvalIRCmd Γ s (.cmd (.assert l e m)) s [.assert a] := by
-  cases hr : (eraseCmd Γ (Cmd.assert l e m)).readsHeap
-  · exact ⟨_, .base .eval_assert (fun _ _ h hne => absurd h hne) (fun _ _ _ h => nomatch h) hr
+    ∃ a, EvalIRCmd Γ s (.cmd (.check l e m)) s [.check a] := by
+  cases hr : (eraseCmd Γ (Cmd.check l e m)).readsHeap
+  · exact ⟨_, .base .eval_check (fun _ _ h hne => absurd h hne) (fun _ _ _ h => nomatch h) hr
       (.inr hh)⟩
-  · exact ⟨_, .check hr .eval_assert⟩
+  · exact ⟨_, .check hr .eval_check⟩
 
 /-- `$heap` has the prefix `$heap`. -/
 theorem pfx_heapVar : pfx.isPrefixOf (ident heapVar).name := pfx_isPrefixOf ""
@@ -2081,18 +2087,18 @@ theorem heapIdent_ne_none {σ : Store} {h : SemValue} (hh : σ (ident heapVar) =
     σ heapIdent ≠ none := by
   rw [heapIdent_eq, hh]; exact nofun
 
-/-- Assertions run in turn: they keep the state, and their events are assertions. -/
+/-- Check-only assertions run in turn: they keep the state, and their events are checks. -/
 private theorem asserts_run (Γ : UnorderedProgram) (ρ : Imperative.Env Core.Expression)
     {T : Stamps}
     (hp : SemValue) (ex : Option SemValue) (hh : ρ.store heapIdent ≠ none) :
-    ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
+    ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .check l e m) →
       ∃ evs, RunsNormally Γ ⟨ρ, hp, ex, T⟩ (cs.map .cmd) ⟨ρ, hp, ex, T⟩ evs ∧
         HTrace [] evs
   | [], _ => ⟨[], .nil, .nil⟩
   | c :: cs, h => by
     obtain ⟨l, e, m, rfl⟩ := h c (List.mem_cons_self ..)
     obtain ⟨evs, hr, ht⟩ := asserts_run Γ ρ hp ex hh cs fun c hc => h c (List.mem_cons_of_mem _ hc)
-    exact ⟨_, .cons (assert_runs Γ _ l e m hh).choose_spec rfl hr, .assert ht⟩
+    exact ⟨_, .cons (check_runs Γ _ l e m hh).choose_spec rfl hr, .check ht⟩
 
 /-- A deterministic write that runs runs with its constraint checks, whose events are
 assertions. -/
@@ -2115,7 +2121,7 @@ private theorem asserts_checked_run (Γ : UnorderedProgram) (ρ : Imperative.Env
     {T : Stamps}
     (hp : SemValue) (ex : Option SemValue) (hh : ρ.store heapIdent ≠ none)
     (vars : List (String × String)) :
-    ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .assert l e m) →
+    ∀ cs : List (Cmd CortexExpression), (∀ c ∈ cs, ∃ l e m, c = .check l e m) →
       ∃ evs, RunsNormally Γ ⟨ρ, hp, ex, T⟩ ((cs.map .cmd).flatMap (checkedCmd Γ vars))
         ⟨ρ, hp, ex, T⟩
         evs ∧
@@ -2125,7 +2131,7 @@ private theorem asserts_checked_run (Γ : UnorderedProgram) (ρ : Imperative.Env
     obtain ⟨l, e, m, rfl⟩ := h c (List.mem_cons_self ..)
     obtain ⟨evs, hr, ht⟩ :=
       asserts_checked_run Γ ρ hp ex hh vars cs fun c hc => h c (List.mem_cons_of_mem _ hc)
-    exact ⟨_, .cons (assert_runs Γ _ l e m hh).choose_spec rfl hr, .assert ht⟩
+    exact ⟨_, .cons (check_runs Γ _ l e m hh).choose_spec rfl hr, .check ht⟩
 
 /-- The view of a state agrees with its store off the heap's names. -/
 theorem CState.offHeap_view (s : CState) : OffHeap s.env.store s.view := by
@@ -2791,9 +2797,9 @@ temporaries hold values of their erased types, and the output's heap component, 
 command of the output reads, is a well-tagged heap that allocates the objects the input's
 heap allocates; the two states record the same exception. -/
 
-/-- A check: an assertion, an assumption or a cover. -/
+/-- A check: an assertion, a check-only assertion (`check`), an assumption or a cover. -/
 @[expose] def IsCheck : IRCmd → Prop
-  | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => True
+  | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) => True
   | _ => False
 
 /-- Stamps whose recorded stores agree off the heap's names (`OffHeap`), the input's store
@@ -2922,8 +2928,8 @@ theorem StampsOff.check {T T' : Stamps} (hT : StampsOff T T') {σ σ' σ₁ : St
     (hσ : OffHeap σ σ') (hh : σ' heapIdent = σ heapIdent) {f : Fac} {c : Cmd Core.Expression}
     {evs : Trace Core.Expression}
     (h : EvalCmdE Core.Expression f (T.bind σ) c σ₁ evs) (hr : c.readsHeap = true)
-    (hv : ∀ l e md, (c = .assert l e md ∨ c = .assume l e md ∨ c = .cover l e md) →
-      ∀ x ty, (x, ty) ∈ LExpr.freeVars e → stampName x.name = true) :
+    (hv : ∀ l e md, (c = .assert l e md ∨ c = .check l e md ∨ c = .assume l e md ∨
+      c = .cover l e md) → ∀ x ty, (x, ty) ∈ LExpr.freeVars e → stampName x.name = true) :
     ∃ evs', EvalCmdE Core.Expression f (T'.bind σ') c (T'.bind σ') evs' ∧ HTrace evs evs' := by
   obtain ⟨-, evs', h', hr'⟩ := evalCmdE_check_congr h hr fun l e md hc =>
     LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun x ty hx =>
@@ -2935,17 +2941,17 @@ theorem StampsOff.check {T T' : Stamps} (hT : StampsOff T T') {σ σ' σ₁ : St
 theorem eraseCmd_check_vars {Γ : UnorderedProgram} {c : Cmd CortexExpression}
     (hst : IsCheck (.cmd c) → ∀ e ∈ (IRCmd.cmd c).exprs,
       ∀ x ∈ LocExpr.hfvs e .current Γ.sfReads, stampName x.name = true) :
-    ∀ l e md, (eraseCmd Γ c = .assert l e md ∨ eraseCmd Γ c = .assume l e md ∨
-      eraseCmd Γ c = .cover l e md) →
+    ∀ l e md, (eraseCmd Γ c = .assert l e md ∨ eraseCmd Γ c = .check l e md ∨
+      eraseCmd Γ c = .assume l e md ∨ eraseCmd Γ c = .cover l e md) →
       ∀ x ty, (x, ty) ∈ LExpr.freeVars e → stampName x.name = true := by
   intro l e md h x ty hx
   cases c with
-  | assert l' b md' | assume l' b md' | cover l' b md' =>
-    rcases h with h | h | h <;> cases h <;>
+  | assert l' b md' | check l' b md' | assume l' b md' | cover l' b md' =>
+    rcases h with h | h | h | h <;> cases h <;>
       exact hst trivial b (by simp [IRCmd.exprs]) x (LocExpr.freeVars_lower Γ b x ty hx)
   | set loc b md' =>
-    cases loc <;> rcases h with h | h | h <;> cases h <;> simp at hx
-  | _ => rcases h with h | h | h <;> cases h
+    cases loc <;> rcases h with h | h | h | h <;> cases h <;> simp at hx
+  | _ => rcases h with h | h | h | h <;> cases h
 
 /-- The erasure of an expression without a time binder whose variables are no `old` names names no
 `old` name, when the state-reading functions read none. -/
@@ -3129,14 +3135,15 @@ write, whose checks come before it. -/
 /-- The expressions of a command may read locations that are not variables: those of a base
 command that assigns a variable or assumes, asserts or covers. -/
 @[expose] def ReadsOK : IRCmd → Prop
-  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.assume ..)
-  | .cmd (.cover ..) => True
+  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.check ..)
+  | .cmd (.assume ..) | .cmd (.cover ..) => True
   | _ => False
 
 /-- A check may read locations that are not variables. -/
 theorem IsCheck.readsOK {c : IRCmd} (h : IsCheck c) : ReadsOK c := by
   match c, h with
-  | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ => trivial
+  | .cmd (.assert ..), _ | .cmd (.check ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ =>
+    trivial
 
 /-- A command reads no variable with the prefix `$heap` in its expressions, reads no location
 that is not a variable unless it is a command whose expressions may (`ReadsOK`), assigns no
@@ -3157,8 +3164,9 @@ structure CmdOff (_Γ : UnorderedProgram) (c : IRCmd) : Prop where
   sfOK : SfReadsOK _Γ
   /-- The variables of its checks are no names of the time stamps of a variable with that
   prefix (`stampVar?`). -/
-  stamps : ∀ l e md, (c = .cmd (.assert l e md) ∨ c = .cmd (.assume l e md) ∨
-    c = .cmd (.cover l e md)) → ∀ x ∈ LocExpr.fvs e, (stampVar? x.name).any pfx.isPrefixOf = false
+  stamps : ∀ l e md, (c = .cmd (.assert l e md) ∨ c = .cmd (.check l e md) ∨
+    c = .cmd (.assume l e md) ∨ c = .cmd (.cover l e md)) →
+    ∀ x ∈ LocExpr.fvs e, (stampVar? x.name).any pfx.isPrefixOf = false
   /-- The variables it assigns have no prefix `old `. -/
   oldAssigned : ∀ y ∈ assignedNames c, Core.CoreIdent.oldStr.isPrefixOf y = false
   /-- The variables its expressions read have no prefix `old `, unless its expressions may read
@@ -3177,11 +3185,12 @@ structure CmdOff (_Γ : UnorderedProgram) (c : IRCmd) : Prop where
 (`reservedName`). -/
 theorem CmdOff.reserved {Γ : UnorderedProgram} {b : Cmd CortexExpression} (h : CmdOff Γ (.cmd b))
     (l : String) (e : Expr) (md : MD)
-      (hb : b = .assert l e md ∨ b = .assume l e md ∨ b = .cover l e md) :
+      (hb : b = .assert l e md ∨ b = .check l e md ∨ b = .assume l e md ∨ b = .cover l e md) :
     ∀ x ∈ LocExpr.fvs e, reservedName x.name = false := fun x hx => by
-  have he : e ∈ (IRCmd.cmd b).exprs := by rcases hb with rfl | rfl | rfl <;> simp [IRCmd.exprs]
+  have he : e ∈ (IRCmd.cmd b).exprs := by
+    rcases hb with rfl | rfl | rfl | rfl <;> simp [IRCmd.exprs]
   have h1 := h.vars e he x hx
-  have h2 := h.stamps l e md (by rcases hb with rfl | rfl | rfl <;> simp) x hx
+  have h2 := h.stamps l e md (by rcases hb with rfl | rfl | rfl | rfl <;> simp) x hx
   simpa [reservedName, h2] using h1
 
 /-- A name that a call of a state-reading function reads has no prefix `$heap` or is the heap
@@ -3274,6 +3283,7 @@ theorem CmdOff.not_hasRead {Γ : UnorderedProgram} {b : Cmd CortexExpression}
     | det e => exact key e (by simp [IRCmd.exprs])
     | nondet => rfl
   | assert l e md => exact key e (by simp [IRCmd.exprs])
+  | check l e md => exact key e (by simp [IRCmd.exprs])
   | assume l e md => exact key e (by simp [IRCmd.exprs])
   | cover l e md => exact key e (by simp [IRCmd.exprs])
 
@@ -3792,6 +3802,7 @@ theorem run_progTimePure {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
               simp only [Body.computationsTimePure, List.all_eq_true, Bool.and_eq_true] at h
               have h' := (h lb hlb).1 c hc
               split at h'
+              · exact absurd trivial hnc
               · exact absurd trivial hnc
               · exact absurd trivial hnc
               · exact absurd trivial hnc

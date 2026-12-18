@@ -587,7 +587,7 @@ theorem symExecDeclEnv_stmtOpsOK_of_typed {options : VerifyOptions} {p : Program
           subst he
           exact .inl ⟨Cq, ts0, _, rfl, TypeSpec.ExprWellTyped.tt _ ts0⟩
         | Default =>
-          simp only [hattr, HasPassiveCmds.assert, Imperative.Cmd.readExprs,
+          simp only [hattr, HasPassiveCmds.check, Imperative.Cmd.readExprs,
             List.mem_singleton] at he
           subst he
           exact .inl ⟨Cq, _, _, rfl, hproc.postconditionsTyped _ (by

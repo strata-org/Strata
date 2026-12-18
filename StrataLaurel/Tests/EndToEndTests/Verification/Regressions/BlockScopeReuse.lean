@@ -31,11 +31,11 @@ procedure siblingBlocksReuseName()
 {
   {
     var t: int := 1;
-    assert t == 1
+    check t == 1
   };
   {
     var t: int := 2;
-    assert t == 2
+    check t == 2
   }
 };
 
@@ -47,10 +47,10 @@ procedure blockLocalDoesNotEscape()
 {
   {
     var t: int := 7;
-    assert t == 7
+    check t == 7
   };
   var t: int := 9;
-  assert t == 9
+  check t == 9
 };
 
 // Nested sibling blocks: an outer block wraps two inner blocks that each
@@ -63,11 +63,11 @@ procedure nestedSiblingReuse()
   {
     {
       var t: int := 1;
-      assert t == 1
+      check t == 1
     };
     {
       var t: int := 2;
-      assert t == 2
+      check t == 2
     }
   }
 };
@@ -80,11 +80,11 @@ procedure labeledAndUnlabeledSibling()
 {
   {
     var t: int := 3;
-    assert t == 3
+    check t == 3
   } myLabel;
   {
     var t: int := 4;
-    assert t == 4
+    check t == 4
   }
 };
 #end

@@ -58,16 +58,16 @@ private theorem assumptionsHold_cons_nonassume (I : ConditionInterp Expression)
       · exact absurd hc.symm (he c)
       · exact List.mem_append_right _ hc
 
-/-- Validity of a trace followed by assertions only: the trace's own assertions
-    are valid, and each appended assertion holds in every world satisfying the
+/-- Validity of a trace followed by checks only: the trace's own assertions
+    are valid, and each appended check holds in every world satisfying the
     trace's assumptions. -/
 private theorem assertionsValidFromP_append_asserts (I : ConditionInterp Expression)
-    (ps : Trace Expression) (hps : ∀ e ∈ ps, ∃ c, e = Event.assert c) :
+    (ps : Trace Expression) (hps : ∀ e ∈ ps, ∃ c, e = Event.check c) :
     ∀ (tr acc : Trace Expression),
       Trace.AssertionsValidFromP Expression I (fun _ => True) acc (tr ++ ps) ↔
         Trace.AssertionsValidFromP Expression I (fun _ => True) acc tr ∧
         ∀ world, Trace.AssumptionsHold Expression I world (acc ++ tr) →
-          ∀ c, Event.assert c ∈ ps → I.holds world c
+          ∀ c, Event.check c ∈ ps → I.holds world c
   | [], acc => by
     simp only [List.nil_append, List.append_nil]
     induction ps with
@@ -75,7 +75,7 @@ private theorem assertionsValidFromP_append_asserts (I : ConditionInterp Express
     | cons e ps ih =>
       obtain ⟨c, rfl⟩ := hps e List.mem_cons_self
       have ih := ih (fun e he => hps e (List.mem_cons_of_mem _ he))
-      simp only [Trace.AssertionsValidFromP, ih, List.mem_cons, Event.assert.injEq,
+      simp only [Trace.AssertionsValidFromP, ih, List.mem_cons, Event.check.injEq,
         forall_const, true_and]
       constructor
       · rintro ⟨h1, h2⟩ world hw c' (rfl | hc')
@@ -92,6 +92,13 @@ private theorem assertionsValidFromP_append_asserts (I : ConditionInterp Express
     simp only [List.cons_append, Trace.AssertionsValidFromP]
     rw [assertionsValidFromP_append_asserts I ps hps tr]
     have hiff : ∀ world, Trace.AssumptionsHold Expression I world (acc ++ Event.assert c :: tr) ↔
+        Trace.AssumptionsHold Expression I world (acc ++ tr) :=
+      fun world => assumptionsHold_cons_nonassume I world acc tr _ (by simp)
+    simp only [hiff, and_assoc]
+  | (.check c) :: tr, acc => by
+    simp only [List.cons_append, Trace.AssertionsValidFromP]
+    rw [assertionsValidFromP_append_asserts I ps hps tr]
+    have hiff : ∀ world, Trace.AssumptionsHold Expression I world (acc ++ Event.check c :: tr) ↔
         Trace.AssumptionsHold Expression I world (acc ++ tr) :=
       fun world => assumptionsHold_cons_nonassume I world acc tr _ (by simp)
     simp only [hiff, and_assoc]
@@ -112,8 +119,8 @@ theorem assertionsValid_postconditionAsserts_iff (I : ConditionInterp Expression
     Trace.AssertionsValid Expression I (tr ++ postconditionAsserts proc ρ') ↔
       Trace.AssertionsValid Expression I tr ∧
         ∀ world, Trace.AssumptionsHold Expression I world tr →
-          ∀ c, Event.assert c ∈ postconditionAsserts proc ρ' → I.holds world c := by
-  have hps : ∀ e ∈ postconditionAsserts proc ρ', ∃ c, e = Event.assert c := by
+          ∀ c, Event.check c ∈ postconditionAsserts proc ρ' → I.holds world c := by
+  have hps : ∀ e ∈ postconditionAsserts proc ρ', ∃ c, e = Event.check c := by
     intro e he
     simp only [postconditionAsserts, defaultAssertEvents, Imperative.Calls.defaultAssertEvents,
       List.mem_filterMap] at he

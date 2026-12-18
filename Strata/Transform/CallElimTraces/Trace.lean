@@ -94,6 +94,7 @@ theorem Transfers.append {s₁ t₁ s₂ t₂ : Trace Expression} (h₁ : Transf
 theorem transfers_single {e e' : Event Expression} (he : SameEv e e') : Transfers [e] [e'] := by
   cases e <;> cases e' <;> simp only [SameEv, Event.Matches] at he
   · exact fun ht => ⟨⟨he.2 ht.1, trivial⟩, fun _ _ h => nomatch h⟩
+  · exact fun ht => ⟨⟨he.2 ht.1, trivial⟩, fun _ _ h => nomatch h⟩
   · exact fun _ => ⟨fun _ => trivial, fun ha c hc => by
       cases List.mem_singleton.1 hc
       exact he.1 (ha _ (List.mem_singleton.2 rfl))⟩
@@ -143,6 +144,7 @@ def HoldK (K : EventArg Expression → Prop) : Trace Expression → Prop
   | [] => True
   | .assume c :: r => Holds c → HoldK K r
   | .assert c :: r => (K c → Holds c) ∧ HoldK K r
+  | .check c :: r => (K c → Holds c) ∧ HoldK K r
   | .cover _ :: r => HoldK K r
 
 /-- With the assumptions `acc` before it, a trace has valid assertions among those whose
@@ -156,7 +158,7 @@ private theorem assertionsValidFromP_iff (keep : EventArg Expression → Prop) :
     simp only [HoldK, AssumeOk, Trace.AssumptionsHold, List.mem_singleton, Event.assume.injEq,
       forall_eq]
     exact ⟨fun h ha hc => h ⟨ha, hc⟩, fun h ha => h ha.1 ha.2⟩
-  | acc, .assert c :: r => by
+  | acc, .assert c :: r | acc, .check c :: r => by
     rw [Trace.AssertionsValidFromP, assertionsValidFromP_iff keep _ r]
     exact ⟨fun h ha => ⟨fun hk => h.1 hk () ha, h.2 ha⟩,
       fun h => ⟨fun hk _ ha => (h ha).1 hk, fun ha => (h ha).2⟩⟩
@@ -164,11 +166,12 @@ private theorem assertionsValidFromP_iff (keep : EventArg Expression → Prop) :
     rw [Trace.AssertionsValidFromP, assertionsValidFromP_iff keep _ r]
     rfl
 
-/-- The assertions whose conditions satisfy `K` hold exactly when every such occurrence holds
-    where the assumptions before it hold. -/
+/-- The assertions whose conditions satisfy `K` hold exactly when every such occurrence (an
+    `assert` or a `check` event) holds where the assumptions before it hold. -/
 theorem holdK_iff_occurrences (K : EventArg Expression → Prop) (tr : Trace Expression) :
-    HoldK K tr ↔ ∀ pre c post, tr = pre ++ Event.assert c :: post → K c → AssumeOk pre →
-      Holds c := by
+    HoldK K tr ↔ ∀ pre c post,
+      (tr = pre ++ Event.assert c :: post ∨ tr = pre ++ Event.check c :: post) → K c →
+      AssumeOk pre → Holds c := by
   have h := (assertionsValidFromP_iff K [] tr).symm.trans
     (Trace.AssertionsValidFromP_iff_occurrences evalInterp K)
   simp only [List.nil_append] at h
@@ -206,6 +209,11 @@ theorem holdK_append (K : EventArg Expression → Prop) : ∀ (l r : Trace Expre
     have hc := Trace.assumptionsHold_cons_assert evalInterp () c l
     exact ⟨fun h => ⟨⟨h.1, (ih.1 h.2).1⟩, fun ha => (ih.1 h.2).2 (hc.1 ha)⟩,
       fun h => ⟨h.1.1, ih.2 ⟨h.1.2, fun ha => h.2 (hc.2 ha)⟩⟩⟩
+  | .check c :: l, r => by
+    have ih := holdK_append K l r
+    have hc := Trace.assumptionsHold_cons_check evalInterp () c l
+    exact ⟨fun h => ⟨⟨h.1, (ih.1 h.2).1⟩, fun ha => (ih.1 h.2).2 (hc.1 ha)⟩,
+      fun h => ⟨h.1.1, ih.2 ⟨h.1.2, fun ha => h.2 (hc.2 ha)⟩⟩⟩
   | .cover c :: l, r => by
     have ih := holdK_append K l r
     have hc := Trace.assumptionsHold_cons_cover evalInterp () c l
@@ -218,19 +226,27 @@ theorem holdK_of_holdIn (K : EventArg Expression → Prop) :
   | [], _ => trivial
   | .assume _ :: tl, h => fun hc => holdK_of_holdIn K (tr := tl) (h hc)
   | .assert _ :: tl, h => ⟨fun _ => h.1, holdK_of_holdIn K (tr := tl) h.2⟩
+  | .check _ :: tl, h => ⟨fun _ => h.1, holdK_of_holdIn K (tr := tl) h.2⟩
   | .cover _ :: tl, h => holdK_of_holdIn K (tr := tl) h
 
-/-- When every assertion of a trace has a condition satisfying `K`, the assertions satisfying
-    `K` holding is all of them holding. -/
+/-- When every assertion (an `assert` or a `check` event) of a trace has a condition satisfying
+    `K`, the assertions satisfying `K` holding is all of them holding. -/
 theorem holdIn_of_holdK {K : EventArg Expression → Prop} :
-    ∀ {tr : Trace Expression}, (∀ c, Event.assert c ∈ tr → K c) → HoldK K tr → HoldIn tr
+    ∀ {tr : Trace Expression}, (∀ c, Event.assert c ∈ tr ∨ Event.check c ∈ tr → K c) →
+      HoldK K tr → HoldIn tr
   | [], _, _ => trivial
   | .assume _ :: tl, hK, h => fun hc =>
-    holdIn_of_holdK (tr := tl) (fun c hc => hK c (List.mem_cons_of_mem _ hc)) (h hc)
-  | .assert _ :: tl, hK, h => ⟨h.1 (hK _ List.mem_cons_self),
-    holdIn_of_holdK (tr := tl) (fun c hc => hK c (List.mem_cons_of_mem _ hc)) h.2⟩
+    holdIn_of_holdK (tr := tl) (fun c hc => hK c (hc.imp (List.mem_cons_of_mem _)
+      (List.mem_cons_of_mem _))) (h hc)
+  | .assert _ :: tl, hK, h => ⟨h.1 (hK _ (.inl List.mem_cons_self)),
+    holdIn_of_holdK (tr := tl) (fun c hc => hK c (hc.imp (List.mem_cons_of_mem _)
+      (List.mem_cons_of_mem _))) h.2⟩
+  | .check _ :: tl, hK, h => ⟨h.1 (hK _ (.inr List.mem_cons_self)),
+    holdIn_of_holdK (tr := tl) (fun c hc => hK c (hc.imp (List.mem_cons_of_mem _)
+      (List.mem_cons_of_mem _))) h.2⟩
   | .cover _ :: tl, hK, h =>
-    holdIn_of_holdK (tr := tl) (fun c hc => hK c (List.mem_cons_of_mem _ hc)) h
+    holdIn_of_holdK (tr := tl) (fun c hc => hK c (hc.imp (List.mem_cons_of_mem _)
+      (List.mem_cons_of_mem _))) h
 
 /-- A source segment transfers from a target segment for the assertions whose conditions
     satisfy `KS` in the source and `KT` in the target: when the target's assertions satisfying
@@ -423,6 +439,12 @@ private theorem ah_assert {I : ConditionInterp Expression} {w : I.World} {a : Ev
       Trace.AssumptionsHold Expression I w t := by
   simp [Trace.AssumptionsHold]
 
+/-- A check changes no assumption of a trace. -/
+private theorem ah_check {I : ConditionInterp Expression} {w : I.World} {a : EventArg Expression}
+    {t : Trace Expression} : Trace.AssumptionsHold Expression I w (.check a :: t) ↔
+      Trace.AssumptionsHold Expression I w t := by
+  simp [Trace.AssumptionsHold]
+
 /-- A cover changes no assumption of a trace. -/
 private theorem ah_cover {I : ConditionInterp Expression} {w : I.World} {a : EventArg Expression}
     {t : Trace Expression} : Trace.AssumptionsHold Expression I w (.cover a :: t) ↔
@@ -456,6 +478,8 @@ theorem MatchFrom.holds {I : ConditionInterp Expression} (hI : ReadsMatch I)
     cases e <;> cases e' <;> simp only [EvMatch, Event.Matches] at he
     · have hih := ih w (hpe _ fun _ h => nomatch h)
       simp only [Trace.AssertionsHoldIn, hI w _ _ he, hih.1, ah_assert, hih.2, true_and]
+    · have hih := ih w (hpe _ fun _ h => nomatch h)
+      simp only [Trace.AssertionsHoldIn, hI w _ _ he, hih.1, ah_check, hih.2, true_and]
     · have hiff := hI w _ _ he
       simp only [Trace.AssertionsHoldIn, ah_assume]
       refine ⟨⟨fun h ha => ?_, fun h ha => ?_⟩, ⟨fun ⟨ha, hs⟩ => ?_, fun ⟨ha, ht⟩ => ?_⟩⟩
@@ -506,6 +530,11 @@ theorem MatchFrom.valid {I : ConditionInterp Expression} (hI : ReadsMatch I)
     have hpre' : ∀ c, Event.assume c ∈ pre ++ [e'] → Event.assume c ∈ accT ++ [e'] := fun c hc => by
       simp only [List.mem_append] at hc ⊢; exact hc.imp_left (hpre c)
     cases e <;> cases e' <;> simp only [EvMatch, Event.Matches] at he
+    · simp only [Trace.AssertionsValidFromP] at hv ⊢
+      refine ⟨fun hk w hw => (hI w _ _ he).2 (hv.1 (hK _ _ he hk) w (hacc w hw)), ?_⟩
+      exact ih accS accT (fun c hc => by
+        simp only [List.mem_append, List.mem_singleton] at hc
+        exact hc.elim (hpre c) (fun h => nomatch h)) hacc hv.2
     · simp only [Trace.AssertionsValidFromP] at hv ⊢
       refine ⟨fun hk w hw => (hI w _ _ he).2 (hv.1 (hK _ _ he hk) w (hacc w hw)), ?_⟩
       exact ih accS accT (fun c hc => by

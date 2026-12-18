@@ -206,6 +206,14 @@ private theorem extractGo_typed {P : Program} {C D : LContext CoreLParams}
       rcases Array.mem_push.1 hob with hob | rfl
       · exact hacc ob hob
       · cases cmd_typed hs with
+        | check =>
+          rename_i he _heq
+          exact ⟨ts, fun e he' => hr e (mem_consume_single he'),
+            ExprWellTyped.of_contextExtends hCD he⟩
+    · refine extractGo_typed hCD rest r ts₁ ts'' L _ obs h hrest hr₁ fun ob hob => ?_
+      rcases Array.mem_push.1 hob with hob | rfl
+      · exact hacc ob hob
+      · cases cmd_typed hs with
         | cover =>
           rename_i he _heq
           exact ⟨ts, fun e he' => hr e (mem_consume_single he'),

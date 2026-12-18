@@ -97,7 +97,7 @@ spec {
 cfg entry {
   entry: {
     m := 1;
-    assert [a]: (m == 1);
+    check [a]: (m == 1);
     m := 0;
     z := int.safeDiv(10, m);
     return;
@@ -383,7 +383,7 @@ rec function unused (@[cases] n : MyNat) : int
 };
 procedure P()
 {
-  assert [p]: f(Zero()) == 0;
+  check [p]: f(Zero()) == 0;
 };
 #end
 
@@ -532,7 +532,7 @@ function f(n : MyNat) : int
 axiom [ax]: f(Zero()) == 0;
 procedure P(z : int)
 {
-  assert [a]: int.le(z, z);
+  check [a]: int.le(z, z);
 };
 #end
 
@@ -651,7 +651,7 @@ rec function h (@[cases] xs : IntList) : int
 axiom [ax_h]: int.ge(h(Nil()), 0);
 procedure Q(z : int)
 {
-  assert [q]: int.le(z, z);
+  check [q]: int.le(z, z);
 };
 #end
 
@@ -672,7 +672,7 @@ function h(x : int) : int
 { f(x) }
 procedure P(x : int)
 {
-  assert [p]: h(x) == x;
+  check [p]: h(x) == x;
 };
 #end
 

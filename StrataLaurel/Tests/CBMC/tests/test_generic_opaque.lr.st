@@ -4,7 +4,7 @@
 procedure ident<T>(x: T) returns (r: T)
   opaque
 {
-  assert false;
+  check false;
   r := x
 };
 
@@ -12,5 +12,5 @@ procedure main()
   opaque
 {
   var a: int := ident(3);
-  assert a == 3
+  check a == 3
 };

@@ -1871,6 +1871,29 @@ theorem List.Rel₂.take {R : α → β → Prop} {a : List α} {b : List β} (h
     | zero => simpa using List.Rel₂.nil
     | succ n => simpa using List.Rel₂.cons h (ih n)
 
+/-- A prefix of the first of two related lists is related to the prefix of the second of the
+    same length. -/
+theorem List.Rel₂.prefix {R : α → β → Prop} {a pre : List α} {b : List β} (h : Rel₂ R a b)
+    (hp : pre <+: a) : ∃ pre', pre' <+: b ∧ Rel₂ R pre pre' := by
+  obtain ⟨t, rfl⟩ := hp
+  exact ⟨b.take pre.length, List.take_prefix _ _,
+    by simpa using List.Rel₂.take h pre.length⟩
+
+/-- A prefix of the second of two related lists is related to the prefix of the first of the
+    same length. -/
+theorem List.Rel₂.prefix_right {R : α → β → Prop} {a : List α} {b pre' : List β}
+    (h : Rel₂ R a b) (hp : pre' <+: b) : ∃ pre, pre <+: a ∧ Rel₂ R pre pre' := by
+  obtain ⟨t, rfl⟩ := hp
+  exact ⟨a.take pre'.length, List.take_prefix _ _, by simpa using List.Rel₂.take h pre'.length⟩
+
+/-- A prefix of `a ++ b` is a prefix of `a`, or `a` followed by a prefix of `b`. -/
+theorem List.prefix_append_cases {pre a b : List α} (h : pre <+: a ++ b) :
+    pre <+: a ∨ ∃ t, pre = a ++ t ∧ t <+: b := by
+  obtain ⟨u, hu⟩ := h
+  rcases List.append_eq_append_iff.mp hu with ⟨a', rfl, -⟩ | ⟨c', rfl, hb⟩
+  · exact .inl ⟨a', rfl⟩
+  · exact .inr ⟨c', rfl, u, hb.symm⟩
+
 /-- A relation between lists, read from the other side. -/
 theorem List.Rel₂.flip {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) :
     Rel₂ (fun x y => R y x) b a := by

@@ -576,11 +576,11 @@ private def unreachedObl (kind : OblKind) (pcLabel label : String)
 private def stmtCheckObls (ss : List Statement) : List Obl :=
   let collect (c : Command) : StateM (Array Obl) Command := do
     match c with
-    | .cmd (.assert label _ md) =>
+    | .cmd (.assert label _ md) | .cmd (.check label _ md) =>
       modify (·.push (unreachedObl .assert s!"<unreachable_check: {label}>" label md))
     | .cmd (.cover label _ md) =>
       modify (·.push (unreachedObl .cover s!"<unreachable_check: {label}>" label md))
-    | _ => pure ()
+    | .cmd (.assume ..) | .cmd (.init ..) | .cmd (.set ..) | .call .. => pure ()
     pure c
   ((Block.mapExprM pure collect ss).run #[]).2.toList
 
@@ -590,9 +590,11 @@ private def blockCheckObls (g : Core.DetCFG) : List Obl :=
   g.blocks.flatMap fun (l, b) =>
     let pc := s!"<unreachable_block: {l}>"
     b.cmds.filterMap fun
-      | .cmd (.assert label _ md) => some (unreachedObl .assert pc label md)
+      | .cmd (.assert label _ md) | .cmd (.check label _ md) =>
+        some (unreachedObl .assert pc label md)
       | .cmd (.cover label _ md) => some (unreachedObl .cover pc label md)
-      | _ => none
+      | .cmd (.assume ..)
+      | .cmd (.init ..) | .cmd (.set ..) | .call .. => none
 
 /-! ## Structured configurations -/
 
@@ -900,7 +902,10 @@ private def blocksWrites
     neither its successors nor the end of the body. -/
 private def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
   { g with blocks := g.blocks.map fun (l, b) =>
-      if b.cmds.any (fun | .cmd (.assume _ e _) => LExpr.isFalse _ e | _ => false) then
+      if b.cmds.any (fun
+          | .cmd (.assume _ e _) => LExpr.isFalse _ e
+          | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.cover ..) | .cmd (.init ..)
+          | .cmd (.set ..) | .call .. => false) then
         (l, { b with transfer := .jump l })
       else (l, b) }
 
@@ -1772,7 +1777,8 @@ def procTypes (p : Procedure) : Std.TreeMap CoreIdent LMonoTy identCmp :=
 def procPres (p : Procedure) : List (Imperative.Cmd Expression) :=
   Imperative.Check.assumes p.spec.preconditions
 
-/-- The commands a run of `p` ends with: an `assert` of each postcondition; a free one becomes
+/-- The commands a run of `p` ends with: a check-only assertion (`check`) of each postcondition;
+    a free one becomes
     `assume true` (`Imperative.Check.asserts`). -/
 def procPosts (p : Procedure) : List (Imperative.Cmd Expression) :=
   Imperative.Check.asserts p.spec.postconditions
@@ -1780,8 +1786,8 @@ def procPosts (p : Procedure) : List (Imperative.Cmd Expression) :=
 /-- Set up a procedure: choose a symbol prefix no name of the procedure starts with; bind every
     input and output to a fresh symbol of its declared type; bind `old x` to `x`'s entry symbol
     for in-out parameters. Then run, for a structured body, `precondition assumes ++ body ++
-    postcondition asserts`, for a CFG body, the CFG with an entry block assuming the
-    preconditions and an exit block asserting the postconditions (`wrapCFG`). A free
+    postcondition checks`, for a CFG body, the CFG with an entry block assuming the
+    preconditions and an exit block checking the postconditions (`wrapCFG`). A free
     postcondition is not checked: it becomes `assume true` (`Imperative.Check.asserts`). An
     abstract procedure has no body to check against its contract, so its result is empty.
 

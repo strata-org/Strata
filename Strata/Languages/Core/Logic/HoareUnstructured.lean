@@ -194,6 +194,24 @@ theorem CmdTriple.assert {factory : Lambda.Factory CoreLParams}
     | eval_assert =>
       exact ⟨⟨fun _ _ _ => .inl ⟨hfac ρ₀ hpre, hvalid ρ₀ hpre⟩, True.intro⟩, fun _ => hpre⟩
 
+/-- The obligation of a check (an assertion no assumption follows) in a block, where the
+    precondition fixes the runtime factory to be over `factory`: the checked condition
+    evaluates to `true`, as in `Core.Logic.Hoare.check_eval`. -/
+theorem CmdTriple.check {factory : Lambda.Factory CoreLParams}
+    (label : String) (e : Expression.Expr) (md : Imperative.MetaData Expression)
+    {Pre : Imperative.Env Expression → Prop}
+    (hfac : ∀ (ρ₀ : Imperative.Env Expression), Pre ρ₀ → ρ₀.factory.factory = factory)
+    (hvalid : ∀ (ρ₀ : Imperative.Env Expression), Pre ρ₀ →
+      Expression.eval ρ₀.factory ρ₀.store e = some (HasBool.ttVal ρ₀.factory)) :
+    Imperative.Logic.Hoare.CmdTriple (EvalCommandE π) (DenoteBasedInterp factory) Pre
+      (.cmd (.check label e md)) Pre := by
+  intro ρ₀ hpre σ' evs hstep
+  cases hstep with
+  | cmd_sem hbase =>
+    cases hbase with
+    | eval_check =>
+      exact ⟨⟨fun _ _ _ => .inl ⟨hfac ρ₀ hpre, hvalid ρ₀ hpre⟩, True.intro⟩, fun _ => hpre⟩
+
 /-- The obligation of an assumption `assume e` in a block, where the precondition fixes the
     runtime factory to be over `factory`: the postcondition is owed where `e` evaluates to
     `true`, as `Core.Logic.Hoare.assume_eval`. -/

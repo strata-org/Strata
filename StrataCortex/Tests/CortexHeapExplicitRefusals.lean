@@ -69,7 +69,7 @@ procedure p()
 {
   var c: Cell := new Cell;
   c#v := 1;
-  assert c#v == 1
+  check c#v == 1
 };
 #end
 
@@ -89,7 +89,7 @@ procedure p()
 {
   var c: Cell := new Cell;
   c#v := 1;
-  assert c#v == 1
+  check c#v == 1
 };
 #end
 
@@ -107,7 +107,7 @@ procedure p()
   modifies *
 {
   var c: Cell := new Cell;
-  assert true
+  check true
 };
 #end
 
@@ -126,7 +126,7 @@ procedure p(b: bool)
 {
   var c: Cell;
   if b then { c := new Cell };
-  assert c#v == 0
+  check c#v == 0
 };
 #end
 
@@ -146,7 +146,7 @@ procedure p()
   modifies *
 {
   var c: Cell := new Cell;
-  assert true
+  check true
 };
 #end
 
@@ -165,7 +165,7 @@ procedure p()
   modifies *
 {
   var c: Pair := new Pair;
-  assert true
+  check true
 };
 #end
 
@@ -182,6 +182,6 @@ procedure p()
   modifies *
 {
   var c: Pair := new Pair;
-  assert true
+  check true
 };
 #end

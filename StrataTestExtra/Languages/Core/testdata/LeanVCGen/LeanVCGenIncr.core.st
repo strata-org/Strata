@@ -7,5 +7,5 @@ spec {
 }
 {
   y := int.add(x, 1);
-  assert [a]: (int.gt(y, 0));
+  check [a]: (int.gt(y, 0));
 };

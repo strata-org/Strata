@@ -45,7 +45,7 @@ procedure c1(s: SubX, b: BB)
   opaque
 {
   var v: int := s#val(b);
-  assert v == 42
+  check v == 42
 };
 procedure runAll() entry
   opaque
@@ -82,7 +82,7 @@ procedure c2(s: SubZ, b: BB3)
 {
   var v: int := s#val(b);
 //                    ^ error: expected 'Str3', got 'BB3'
-  assert v == 0
+  check v == 0
 };
 #end
 
@@ -107,7 +107,7 @@ procedure c3(s: SubW, b: BB4)
   opaque
 {
   var v: int := s#val(b);
-  assert v == 9
+  check v == 9
 };
 procedure runAll() entry
   opaque

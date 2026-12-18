@@ -285,6 +285,7 @@ together. -/
   | .init x ty e md => return .init x ty (← inlineGuard fac e) md
   | .set x e md => return .set x (← inlineGuard fac e) md
   | .assert l e md => return .assert l (← inlineTopM fac e) md
+  | .check l e md => return .check l (← inlineTopM fac e) md
   | .assume l e md => return .assume l (← inlineTopM fac e) md
   | .cover l e md => return .cover l (← inlineTopM fac e) md
 

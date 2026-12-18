@@ -159,6 +159,8 @@ theorem CmdWellTyped.renameOpNodes {g : CoreIdent → Option LMonoTy → CoreIde
   | set_nondet x mty md _ hf heq => exact .cmd _ _ _ (.set_nondet _ x mty md _ hf heq)
   | assert l e md _ hexpr heq =>
     exact .cmd _ _ _ (.assert _ l _ md _ (hexpr.renameOpNodes hD (hops e (by simp))) heq)
+  | check l e md _ hexpr heq =>
+    exact .cmd _ _ _ (.check _ l _ md _ (hexpr.renameOpNodes hD (hops e (by simp))) heq)
   | assume l e md _ hexpr heq =>
     exact .cmd _ _ _ (.assume _ l _ md _ (hexpr.renameOpNodes hD (hops e (by simp))) heq)
   | cover l e md _ hexpr heq =>

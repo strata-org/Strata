@@ -43,7 +43,7 @@ function bar(y : int) : int
 
 procedure Test()
 {
-  assert [t]: foo(Zero()) == foo(Zero());
+  check [t]: foo(Zero()) == foo(Zero());
 };
 #end
 
@@ -135,7 +135,7 @@ rec function foo(@[cases] n : MyNat) : int
 
 procedure Test()
 {
-  assert [t]: foo(Zero()) == foo(Zero());
+  check [t]: foo(Zero()) == foo(Zero());
 };
 #end
 
@@ -162,7 +162,7 @@ axiom [$__lam_0_axiom_0]: forall __q0 : MyNat :: forall x : int ::  { $__lam_0(_
   $__lam_0(__q0, x) == int.add(x, foo(MyNat..pred(__q0)));
 procedure Test ()
 {
-  assert [t]: foo(Zero) == foo(Zero);
+  check [t]: foo(Zero) == foo(Zero);
 };
 
 reparsed: [MyNat, gi, $__lam_0, foo, $__lam_0_axiom_0, Test]
@@ -205,15 +205,15 @@ rec function foo(@[cases] n : MyNat) : int
 
 procedure Test()
 {
-  assert [t]: foo(Zero()) == foo(Zero());
+  check [t]: foo(Zero()) == foo(Zero());
 };
 
 procedure P(m : MyNat) spec {
   requires [h]: MyNat..isZero(m);
 }
 {
-  assert [v]: foo(m) == 0;
-  assert [w]: foo(Succ(m)) == gi(fun x : int => int.add(x, foo(m)));
+  check [v]: foo(m) == 0;
+  check [w]: foo(Succ(m)) == gi(fun x : int => int.add(x, foo(m)));
 };
 #end
 

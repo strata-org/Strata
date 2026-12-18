@@ -137,6 +137,9 @@ private theorem cmd_fwd {F : P.Factory} {R : P.Expr → P.Expr → Prop} {c c' :
   | assert he =>
     cases h
     exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
+  | check he =>
+    cases h
+    exact ⟨_, .eval_check, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
   | cover he =>
     cases h
     exact ⟨_, .eval_cover, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
@@ -156,6 +159,9 @@ private theorem cmd_bwd {F : P.Factory} {R : P.Expr → P.Expr → Prop} {c c' :
   | assert he =>
     cases h
     exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
+  | check he =>
+    cases h
+    exact ⟨_, .eval_check, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
   | cover he =>
     cases h
     exact ⟨_, .eval_cover, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
@@ -612,19 +618,34 @@ private theorem assumeOk_snoc_assert {pre : List (Event P)} {a : EventArg P}
   · simp at hc
 
 omit [HasFvar P] in
+/-- A check-only assertion adds no assumption to a trace. -/
+private theorem assumeOk_snoc_check {pre : List (Event P)} {a : EventArg P}
+    (hA : AssumeOk pre) : AssumeOk (pre ++ [.check a]) := fun c hc => by
+  rcases List.mem_append.mp hc with hc | hc
+  · exact hA c hc
+  · simp at hc
+
+omit [HasFvar P] in
 /-- **An assertion of the source reached with its assumptions holding has a counterpart** in
     a trace corresponding to it by `EvRel` up to a failed assumption: an assertion at the same
     place with the same label, metadata, factory and store, reached with its assumptions
     holding, whose goal has the value of the source's wherever the source's has one. -/
 theorem upToFailedAssume_assert {t t' : List (Event P)} (hu : UpToFailedAssume EvRel t t')
-    {pre post : List (Event P)} {a : EventArg P} (ht : t = pre ++ .assert a :: post)
+    {pre post : List (Event P)} {a : EventArg P}
+    (ht : t = pre ++ .assert a :: post ∨ t = pre ++ .check a :: post)
     (hA : AssumeOk pre) :
-    ∃ pre' a', t' = pre' ++ .assert a' :: t'.drop (pre.length + 1) ∧ AssumeOk pre' ∧
+    ∃ pre' a', (t' = pre' ++ .assert a' :: t'.drop (pre.length + 1) ∨
+        t' = pre' ++ .check a' :: t'.drop (pre.length + 1)) ∧ AssumeOk pre' ∧
       ArgRel a a' := by
-  obtain ⟨pre', ev', ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_assert hA)
-  cases ev' with
-  | assume _ | cover _ => simp only [EvRel] at he
-  | assert a' => exact ⟨pre', a', ht', assumeOk_of_rel₂ hrp hA, he⟩
+  rcases ht with ht | ht
+  · obtain ⟨pre', ev', ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_assert hA)
+    cases ev' with
+    | assume _ | check _ | cover _ => simp only [EvRel] at he
+    | assert a' => exact ⟨pre', a', .inl ht', assumeOk_of_rel₂ hrp hA, he⟩
+  · obtain ⟨pre', ev', ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_check hA)
+    cases ev' with
+    | assume _ | assert _ | cover _ => simp only [EvRel] at he
+    | check a' => exact ⟨pre', a', .inr ht', assumeOk_of_rel₂ hrp hA, he⟩
 
 omit [HasFvar P] in
 /-- **Validity of an assertion carries back along traces corresponding by `EvRel` up to a
@@ -670,75 +691,113 @@ private theorem assumptionsHold_mid {I : ConditionInterp P} {w : I.World}
     Trace.AssumptionsHold P I w (acc ++ e :: pre) ↔ Trace.AssumptionsHold P I w (acc ++ pre) := by
   cases e with
   | assume c => exact absurd rfl (he c)
-  | assert c | cover c =>
+  | assert c | check c | cover c =>
     simp only [Trace.AssumptionsHold_append, Trace.assumptionsHold_cons_assert,
-      Trace.assumptionsHold_cons_cover]
+      Trace.assumptionsHold_cons_check, Trace.assumptionsHold_cons_cover]
+
+omit [HasBool P] [HasFvar P] in
+/-- An occurrence of an assertion (`assert` or `check`) with condition `c` in a trace headed
+    by `e` is either `e` itself, or an occurrence in the tail. -/
+private theorem occurrence_cons {e : Event P} {rest pre post : List (Event P)} {c : EventArg P}
+    (h : e :: rest = pre ++ .assert c :: post ∨ e :: rest = pre ++ .check c :: post) :
+    (pre = [] ∧ (e = .assert c ∨ e = .check c)) ∨
+      ∃ pre', pre = e :: pre' ∧
+        (rest = pre' ++ .assert c :: post ∨ rest = pre' ++ .check c :: post) := by
+  cases pre with
+  | nil =>
+    left
+    refine ⟨rfl, ?_⟩
+    rcases h with h | h <;> simp only [List.nil_append, List.cons.injEq] at h <;> simp [h.1]
+  | cons p pre =>
+    right
+    refine ⟨pre, ?_, ?_⟩ <;> rcases h with h | h <;>
+      simp only [List.cons_append, List.cons.injEq] at h <;> simp [h]
 
 omit [HasBool P] [HasFvar P] in
 /-- An assertion is satisfiable in a trace, after the assumptions `acc`, exactly when one of
-    its occurrences holds in a world where `acc` and the assumptions before it hold. -/
+    its occurrences (an `assert` or a `check` event) holds in a world where `acc` and the
+    assumptions before it hold. -/
 private theorem assertionSatisfiableFrom_iff (I : ConditionInterp P) (aid : AssertId P) :
     ∀ (acc t : List (Event P)), Trace.AssertionSatisfiableFrom P I aid acc t ↔
-      ∃ pre c post, t = pre ++ .assert c :: post ∧ c.label = aid.label ∧
-        c.metadata = aid.md ∧ ∃ w, Trace.AssumptionsHold P I w (acc ++ pre) ∧ I.holds w c
+      ∃ pre c post, (t = pre ++ .assert c :: post ∨ t = pre ++ .check c :: post) ∧
+        c.label = aid.label ∧ c.metadata = aid.md ∧
+        ∃ w, Trace.AssumptionsHold P I w (acc ++ pre) ∧ I.holds w c
   | _, [] => by simp [Trace.AssertionSatisfiableFrom]
   | acc, .assume c :: rest => by
     simp only [Trace.AssertionSatisfiableFrom]
     rw [assertionSatisfiableFrom_iff I aid _ rest]
     constructor
-    · rintro ⟨pre, c', post, rfl, hl, hm, w, hw, hc⟩
-      exact ⟨.assume c :: pre, c', post, rfl, hl, hm, w, by simpa using hw, hc⟩
     · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
-      cases pre with
-      | nil => simp at ht
-      | cons e pre =>
-        obtain ⟨rfl, rfl⟩ := List.cons.inj ht
-        exact ⟨pre, c', post, rfl, hl, hm, w, by simpa using hw, hc⟩
+      exact ⟨.assume c :: pre, c', post, by rcases ht with rfl | rfl <;> simp, hl, hm, w,
+        by simpa using hw, hc⟩
+    · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
+      rcases occurrence_cons ht with ⟨rfl, he | he⟩ | ⟨pre', rfl, ht'⟩
+      · cases he
+      · cases he
+      · exact ⟨pre', c', post, ht', hl, hm, w, by simpa using hw, hc⟩
   | acc, .assert c :: rest => by
     simp only [Trace.AssertionSatisfiableFrom]
     rw [assertionSatisfiableFrom_iff I aid acc rest]
     constructor
-    · rintro (⟨hl, hm, w, hw, hc⟩ | ⟨pre, c', post, rfl, hl, hm, w, hw, hc⟩)
-      · exact ⟨[], c, rest, rfl, hl, hm, w, by simpa using hw, hc⟩
-      · exact ⟨.assert c :: pre, c', post, rfl, hl, hm, w,
+    · rintro (⟨hl, hm, w, hw, hc⟩ | ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩)
+      · exact ⟨[], c, rest, .inl rfl, hl, hm, w, by simpa using hw, hc⟩
+      · exact ⟨.assert c :: pre, c', post, by rcases ht with rfl | rfl <;> simp, hl, hm, w,
           (assumptionsHold_mid (by simp)).2 hw, hc⟩
     · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
-      cases pre with
-      | nil =>
-        obtain ⟨h1, rfl⟩ := List.cons.inj ht
-        cases h1
+      rcases occurrence_cons ht with ⟨rfl, he | he⟩ | ⟨pre', rfl, ht'⟩
+      · cases he
         exact .inl ⟨hl, hm, w, by simpa using hw, hc⟩
-      | cons e pre =>
-        obtain ⟨rfl, rfl⟩ := List.cons.inj ht
-        exact .inr ⟨pre, c', post, rfl, hl, hm, w, (assumptionsHold_mid (by simp)).1 hw, hc⟩
+      · cases he
+      · exact .inr ⟨pre', c', post, ht', hl, hm, w, (assumptionsHold_mid (by simp)).1 hw, hc⟩
+  | acc, .check c :: rest => by
+    simp only [Trace.AssertionSatisfiableFrom]
+    rw [assertionSatisfiableFrom_iff I aid acc rest]
+    constructor
+    · rintro (⟨hl, hm, w, hw, hc⟩ | ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩)
+      · exact ⟨[], c, rest, .inr rfl, hl, hm, w, by simpa using hw, hc⟩
+      · exact ⟨.check c :: pre, c', post, by rcases ht with rfl | rfl <;> simp, hl, hm, w,
+          (assumptionsHold_mid (by simp)).2 hw, hc⟩
+    · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
+      rcases occurrence_cons ht with ⟨rfl, he | he⟩ | ⟨pre', rfl, ht'⟩
+      · cases he
+      · cases he
+        exact .inl ⟨hl, hm, w, by simpa using hw, hc⟩
+      · exact .inr ⟨pre', c', post, ht', hl, hm, w, (assumptionsHold_mid (by simp)).1 hw, hc⟩
   | acc, .cover c :: rest => by
     simp only [Trace.AssertionSatisfiableFrom]
     rw [assertionSatisfiableFrom_iff I aid acc rest]
     constructor
-    · rintro ⟨pre, c', post, rfl, hl, hm, w, hw, hc⟩
-      exact ⟨.cover c :: pre, c', post, rfl, hl, hm, w, (assumptionsHold_mid (by simp)).2 hw, hc⟩
     · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
-      cases pre with
-      | nil => cases List.cons.inj ht |>.1
-      | cons e pre =>
-        obtain ⟨rfl, rfl⟩ := List.cons.inj ht
-        exact ⟨pre, c', post, rfl, hl, hm, w, (assumptionsHold_mid (by simp)).1 hw, hc⟩
+      exact ⟨.cover c :: pre, c', post, by rcases ht with rfl | rfl <;> simp, hl, hm, w,
+        (assumptionsHold_mid (by simp)).2 hw, hc⟩
+    · rintro ⟨pre, c', post, ht, hl, hm, w, hw, hc⟩
+      rcases occurrence_cons ht with ⟨rfl, he | he⟩ | ⟨pre', rfl, ht'⟩
+      · cases he
+      · cases he
+      · exact ⟨pre', c', post, ht', hl, hm, w, (assumptionsHold_mid (by simp)).1 hw, hc⟩
 
 omit [HasFvar P] in
 /-- **An assertion of the rewrite reached with its assumptions holding has a counterpart in
     the source**, along traces corresponding by `EvRel` from the source to the rewrite: an
-    assertion at the same place with the same label, metadata, factory and store, reached with
-    its assumptions holding, whose goal's value the rewrite's has. -/
+    assertion at the same place with the same label, metadata, factory and store,
+    reached with its assumptions holding, whose goal's value the rewrite's has. -/
 theorem upToFailedAssume_assert_rev {t t' : List (Event P)}
     (hu : UpToFailedAssume (fun e' e => EvRel e e') t' t)
-    {pre' post' : List (Event P)} {a' : EventArg P} (ht : t' = pre' ++ .assert a' :: post')
+    {pre' post' : List (Event P)} {a' : EventArg P}
+    (ht : t' = pre' ++ .assert a' :: post' ∨ t' = pre' ++ .check a' :: post')
     (hA : AssumeOk pre') :
-    ∃ pre a, t = pre ++ .assert a :: t.drop (pre'.length + 1) ∧ AssumeOk pre ∧
+    ∃ pre a, (t = pre ++ .assert a :: t.drop (pre'.length + 1) ∨
+        t = pre ++ .check a :: t.drop (pre'.length + 1)) ∧ AssumeOk pre ∧
       ArgRel a a' := by
-  obtain ⟨pre, ev, ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_assert hA)
-  cases ev with
-  | assume _ | cover _ => simp only [EvRel] at he
-  | assert a => exact ⟨pre, a, ht', assumeOk_of_rel₂_rev (List.Rel₂.flip hrp) hA, he⟩
+  rcases ht with ht | ht
+  · obtain ⟨pre, ev, ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_assert hA)
+    cases ev with
+    | assume _ | check _ | cover _ => simp only [EvRel] at he
+    | assert a => exact ⟨pre, a, .inl ht', assumeOk_of_rel₂_rev (List.Rel₂.flip hrp) hA, he⟩
+  · obtain ⟨pre, ev, ht', hrp, he⟩ := upTo_occurrence hu ht (assumeOk_snoc_check hA)
+    cases ev with
+    | assume _ | assert _ | cover _ => simp only [EvRel] at he
+    | check a => exact ⟨pre, a, .inr ht', assumeOk_of_rel₂_rev (List.Rel₂.flip hrp) hA, he⟩
 
 omit [HasFvar P] in
 /-- **Satisfiability of an assertion carries back along traces corresponding by `EvRel` from
