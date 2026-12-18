@@ -37,6 +37,8 @@ inductive Ty where
   | string
   /-- Core's `u16String`, a string of UTF-16 code units (`Strata.Str.Carrier.units`). -/
   | u16String
+  /-- Core's `u8String`, a string of bytes (`Strata.Str.Carrier.bytes`): Go's `string`. -/
+  | u8String
   | real
   | bv (width : Nat)
   | named (name : String)
@@ -52,6 +54,9 @@ inductive Expr where
   /-- A `u16String` of the UTF-16 code units `units`, each below `0x10000`. A lone surrogate is
   a unit like any other, so the literal holds any Java string. -/
   | u16str (units : List Nat)
+  /-- A `u8String` of the bytes `bytes`, each below `0x100`. Any byte sequence is one, valid UTF-8
+  or not, so the literal holds any Go string. -/
+  | u8str (bytes : List Nat)
   | bv (width : Nat) (value : Int)
   | op (name : String) (args : List Expr)
   | ite (cond thenExpr elseExpr : Expr)
@@ -275,6 +280,7 @@ def Ty.toMono : Ty → LMonoTy
   | .bool => .bool
   | .string => .string
   | .u16String => .u16String
+  | .u8String => .u8String
   | .real => .real
   | .bv w => .bitvec w
   | .named n => .tcons n []
@@ -291,7 +297,7 @@ partial def Expr.vars : Expr → List String
   | .field o _ _ => o.vars
   | .old e => e.vars
   | .elem a i => a.vars ++ i.vars
-  | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
+  | .int _ | .bool _ | .str _ | .u16str _ | .u8str _ | .bv .. => []
 
 /-- The variables whose entry values `e` reads: the variables under `old`, and `g` for the
 variable `old g`. -/
@@ -305,7 +311,7 @@ partial def Expr.entryReads : Expr → List String
   | .field o _ _ => o.entryReads
   | .old e => e.vars.map fun n => (Core.CoreIdent.splitOlds n).2
   | .elem a i => a.entryReads ++ i.entryReads
-  | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
+  | .int _ | .bool _ | .str _ | .u16str _ | .u8str _ | .bv .. => []
 
 /-- The read of `e` at the entry of the running procedure. -/
 def oldOf (e : Cortex.Expr) : Cortex.Expr := .read Core.coreLoc (.stateAt e .entry) none
@@ -328,6 +334,9 @@ partial def Expr.toCoreIn (pos : Option String) : Expr → Except String Cortex.
     | some v => pure (.const Core.valueLoc (.strConst .units v))
     | none => throw s!"the u16String literal {us} has a unit at or above 0x10000, \
         which is not a UTF-16 code unit"
+  | .u8str bs => match Strata.Str.StrOf.ofList? .bytes bs with
+    | some v => pure (.const Core.valueLoc (.strConst .bytes v))
+    | none => throw s!"the u8String literal {bs} has a byte at or above 0x100"
   | .bv w v => pure (.const Core.valueLoc (.bitvecConst w (BitVec.ofInt w v)))
   | .op n [] => pure (mkOp n)
   | .op n args => return mkCall n (← args.mapM (·.toCoreIn pos))
