@@ -1786,6 +1786,16 @@ theorem constrainedVars_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ)
       congr 1
       exact hcmds lb.2.cmds m₀ (hbd lb (.head _))
 
+/-- The property summaries of the constrained types (`constraintMd`) are those of the types a map
+keeps the names and summaries of. -/
+private theorem constraintMd_map (cs : List ConstrainedDecl) (f : ConstrainedDecl → ConstrainedDecl)
+    (hn : ∀ c, (f c).name = c.name) (hs : ∀ c, (f c).summary = c.summary) :
+    constraintMd (cs.map f) = constraintMd cs := by
+  funext t md
+  have hp : (fun c => (f c).name == t) = (fun c => c.name == t) := by funext c; rw [hn]
+  simp only [constraintMd, List.find?_map, Function.comp_def, hp]
+  cases cs.find? (·.name == t) <;> simp [hs]
+
 variable {a b} in
 /-- A check of a constrained type commutes with signature maps, once its metadata is reset. -/
 theorem checkOf_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : SigStable a b Γ)
@@ -1794,7 +1804,9 @@ theorem checkOf_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : SigS
     (checkOf (sigCtx a b on Γ) assert t (sigExpr a b on e) md).map resetCmd =
       (checkOf Γ assert t e md).map (sigCmd a b on) := by
   have hp := predSem_sig on hΓ hbs hon t e assert
-  simp only [checkOf]
+  have hmd : constraintMd (sigCtx a b on Γ).constrained = constraintMd Γ.constrained :=
+    constraintMd_map Γ.constrained _ (fun _ => rfl) (fun _ => rfl)
+  simp only [checkOf, hmd]
   revert hp
   cases pred (semConstrained (sigCtx a b on Γ)) t (sigExpr a b on e) assert <;>
     cases pred (semConstrained Γ) t e assert <;> intro hp <;>

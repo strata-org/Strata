@@ -241,6 +241,9 @@ structure Constrained where
   /-- The composite or array type that the type stands for as an array element type; see
   `Cortex.ConstrainedDecl.component`. -/
   component : Option Ty := none
+  /-- The property summary of the check that a value meets the constraint; see
+  `Cortex.ConstrainedDecl.summary`. -/
+  summary : Option String := none
   deriving Repr, Inhabited
 
 structure Program where
@@ -567,7 +570,7 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
     let constraint ← c.constraint.toCore
     let witness ← c.witness.mapM Expr.toCore
     return ({ name := c.name, base := c.base.toLTy, binder := ident c.binder, constraint, witness,
-              component := c.component.map Ty.toMono } : Cortex.ConstrainedDecl)
+              component := c.component.map Ty.toMono, summary := c.summary } : Cortex.ConstrainedDecl)
   let procedures ← p.procedures.mapM (Procedure.toCortex (p.globals.map (·.name)))
   p.checkCallArities
   -- The initializers run in declaration order, each able to read the globals before it.

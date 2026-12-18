@@ -15,7 +15,6 @@ public section
 
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
-def summaryMd (md : MD) (_t : String) : MD := md
 
 structure Ctx where
   cs : List ConstrainedDecl
@@ -36,7 +35,7 @@ def checkOf (ctx : Ctx) (assert : Bool) (t : String) (e : Expr) (md : MD) : List
   match pred ctx.cs t e (checkedOnly := assert) with
   | none => []
   | some p =>
-    if assert then [.cmd (.assert s!"constraint_{t}" p (summaryMd md t))]
+    if assert then [.cmd (.assert s!"constraint_{t}" p (constraintMd ctx.cs t md))]
     else [.cmd (.assume s!"constraint_{t}" p md)]
 
 def checkVar (ctx : Ctx) (assert : Bool) (x : String) (md : MD) : List IRCmd :=
@@ -278,11 +277,13 @@ def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeAr
     let guardThrown : IRCmd → IRCmd := fun
       | .cmd (.assert l e md) => .cmd (.assert l (mkOr (mkFvar "$thrown") e) md)
       | c => c
-    let outChecks : List IRCmd := p.outputs.flatMap fun (x, _) =>
-      (checkVar outCtx true x.name p.md).map fun c => if thrown then guardThrown c else c
+    -- Located at the return where it has a location, else at the procedure.
+    let outChecks (md : MD) : List IRCmd := p.outputs.flatMap fun (x, _) =>
+      (checkVar outCtx true x.name (if (Imperative.getFileRange md).isSome then md else p.md)).map fun c =>
+        if thrown then guardThrown c else c
     let blocks := b.cfg.blocks.map fun (l, blk) =>
       match blk.transfer with
-      | .finish _ => (l, { blk with cmds := blk.cmds ++ outChecks })
+      | .finish md => (l, { blk with cmds := blk.cmds ++ outChecks md })
       | _ => (l, blk)
     -- `outCtx`, not `ctx`: `ctx` leaves out every output name, and an input that is also an
     -- output (a parameter passed in and out, such as a global that the procedure writes)

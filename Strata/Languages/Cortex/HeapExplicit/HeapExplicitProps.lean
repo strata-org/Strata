@@ -1955,7 +1955,7 @@ theorem checkOf_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.comp
   have hn : isCompositeName Γ' = isCompositeName Γ := by
     funext n; simp only [isCompositeName, isClassName, hk]
   have hs : semConstrained Γ' = semConstrained Γ := by simp only [semConstrained, hn, hc]
-  funext a t e md; simp only [checkOf, hs]
+  funext a t e md; simp only [checkOf, hs, hc]
 
 /-- The checks the relation runs after the lowered cast of a field read are the checks it runs
 after the input's read, when the two programs have the same constrained types and the running

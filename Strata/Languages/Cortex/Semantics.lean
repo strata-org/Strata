@@ -1306,14 +1306,16 @@ constrained type of `Γ`, each with that type and the last binding of a name fir
       | _ => m) m) params
 
 /-- The check of the constraint of the constrained type `t` on `e`, as `LowerCTE.checkOf`:
-an assertion of its checked parts when `assert`, an assumption of all of them otherwise,
-and nothing when there is nothing to check. -/
+an assertion of its checked parts when `assert`, with the type's property summary
+(`constraintMd`), an assumption of all of them otherwise, and nothing when there is nothing to
+check. -/
 @[expose] def checkOf (Γ : UnorderedProgram) (assert : Bool) (t : String) (e : Expr) (md : MD) :
     List (Cmd CortexExpression) :=
   match pred (semConstrained Γ) t e (checkedOnly := assert) with
   | none => []
   | some p =>
-    if assert then [.assert s!"constraint_{t}" p md] else [.assume s!"constraint_{t}" p md]
+    if assert then [.assert s!"constraint_{t}" p (constraintMd Γ.constrained t md)]
+    else [.assume s!"constraint_{t}" p md]
 
 /-- The check of the constraint of the type that `vars` gives the variable `x`. -/
 @[expose] def checkVar (Γ : UnorderedProgram) (vars : List (String × String)) (assert : Bool)

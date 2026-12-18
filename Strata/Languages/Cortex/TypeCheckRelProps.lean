@@ -364,6 +364,24 @@ theorem ConsRel.same {Γ : UnorderedProgram} {c c' : ConstrainedDecl} (h : ConsR
   ⟨congrArg (·.name) h.1, congrArg (·.base) h.1, congrArg (·.binder) h.1, congrArg (·.free) h.1,
     congrArg (·.component) h.1⟩
 
+/-- Related constrained types have the same property summary. -/
+theorem ConsRel.summary {Γ : UnorderedProgram} {c c' : ConstrainedDecl} (h : ConsRel Γ c c') :
+    c'.summary = c.summary :=
+  congrArg (·.summary) h.1
+
+/-- Related constrained types give their checks the same metadata (`constraintMd`). -/
+private theorem constraintMd_rel {Γ : UnorderedProgram} {cs cs' : List ConstrainedDecl}
+    (hcs : List.Rel₂ (ConsRel Γ) cs cs') : constraintMd cs' = constraintMd cs := by
+  have hf : ∀ t, (cs'.find? (·.name == t)).bind (·.summary) = (cs.find? (·.name == t)).bind (·.summary) := by
+    intro t
+    induction hcs with
+    | nil => rfl
+    | @cons c c' _ _ hc _ ih =>
+      rw [List.find?_cons, List.find?_cons, hc.same.1]
+      cases c.name == t <;> simp [ih, hc.summary]
+  funext t md
+  simp only [constraintMd, hf]
+
 /-- **The atoms of the constraints of related constrained types are related**, on related
 expressions. -/
 theorem atomsFuel_rel {Γ : UnorderedProgram} {cs cs' : List ConstrainedDecl}
@@ -435,11 +453,12 @@ theorem semConstrained_rel {Γ Γ₀ : UnorderedProgram} (hk : Γ₀.composites 
   | @cons c c' _ _ h _ ih =>
     refine .cons ?_ ih
     obtain ⟨hn', hb, hx, hfr, hcp⟩ := h.same
+    have hsm := h.summary
     dsimp only
     rw [hn']
     split
     · refine ⟨?_, h.2.1.andT ?_, h.2.2⟩
-      · simp only [hb, hx, hfr, hcp]
+      · simp only [hb, hx, hfr, hcp, hsm]
       · rw [hb, hx]; exact ExprRel.refl _ _
     · exact h
 
@@ -1160,7 +1179,7 @@ theorem checkOf_rel {e e' : Expr} (he : ExprRel Γ e e') (a : Bool) (t : String)
   rcases (pred_rel (semConstrained_rel hc.composites_eq hc.cons) he t a).cases with
     ⟨h1, h2⟩ | ⟨p, p', h1, h2, hp⟩
   · rw [h1, h2]; exact .nil
-  · rw [h1, h2]; cases a <;> exact .cons ⟨rfl, rfl, hp⟩ .nil
+  · rw [h1, h2, constraintMd_rel hc.cons]; cases a <;> exact .cons ⟨rfl, rfl, hp⟩ .nil
 
 /-- The checks of a variable are related. -/
 theorem checkVar_rel (vars : List (String × String)) (a : Bool) (x : Core.Expression.Ident)

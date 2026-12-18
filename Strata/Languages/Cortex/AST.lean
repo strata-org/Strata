@@ -63,6 +63,17 @@ structure ConstrainedDecl where
   a constructor for no reference. Subtyping between array types (`isSubtypeTy`) and the store
   check (`instanceOfComponent`) take `component` for the element type. -/
   component : Option Lambda.LMonoTy := none
+  /-- The property summary of the assertion that a value meets the constraint, such as "the
+  reference is not null", in place of a generic one (`constraintMd`). -/
+  summary : Option String := none
+
+/-- The metadata of the assertion that a value meets the constraint of the constrained type `t` of
+`cs`: `md`, with the type's property summary (`ConstrainedDecl.summary`) where it has one and `md`
+has none. -/
+@[expose] def constraintMd (cs : List ConstrainedDecl) (t : String) (md : MD) : MD :=
+  match (cs.find? (·.name == t)).bind (·.summary), md.getPropertySummary with
+  | some s, none => md.pushElem Imperative.MetaData.propertySummary (.msg s)
+  | _, _ => md
 
 inductive CastMode where
   | check

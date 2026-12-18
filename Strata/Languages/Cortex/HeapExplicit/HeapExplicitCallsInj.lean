@@ -229,11 +229,11 @@ theorem setTo_off {Γ : UnorderedProgram} {x : String} {e : Expr} {md : MD}
 
 /-- An assertion of a constraint is none, or one assertion. -/
 theorem checkOf_cases (Γ : UnorderedProgram) (t : String) (e : Expr) (md : MD) :
-    checkOf Γ true t e md = [] ∨ ∃ l p, checkOf Γ true t e md = [.assert l p md] := by
+    checkOf Γ true t e md = [] ∨ ∃ l p md', checkOf Γ true t e md = [.assert l p md'] := by
   simp only [checkOf]
   split
   · exact .inl rfl
-  · exact .inr ⟨_, _, rfl⟩
+  · exact .inr ⟨_, _, _, rfl⟩
 
 /-- The label that names an element type is not `allocated`. -/
 private theorem elemLabel_ne (m : LMonoTy) : elemLabel m ≠ "allocated" := by
@@ -283,7 +283,7 @@ theorem head_notSafe {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c 
         IRCmd.cmd.injEq, Cmd.assume.injEq] at hl
        exact elemLabel_ne _ hl.1.1.symm)
 
-    | (rcases checkOf_cases Γ (mangle (fieldDeclTy dw)) w mw with hk | ⟨_, _, hk⟩ <;>
+    | (rcases checkOf_cases Γ (mangle (fieldDeclTy dw)) w mw with hk | ⟨_, _, _, hk⟩ <;>
         rw [writeCmds, hk] at hl <;> simp [assumeSafe, writeSet, setTo] at hl)
 
 /-- A read of a field determines the field constant read. -/
