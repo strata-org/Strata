@@ -2137,7 +2137,7 @@ public theorem lambdaLiftPhase_procLemmaNamesUnique {moreFns : Lambda.Factory Co
 
 /-- The translation of a procedure keeps its name: it rewrites the signatures of its header,
     its contract and its body only. -/
-private theorem trProc_name {P : String} {u : StringsToSmt.Unc} {q q' : Procedure}
+private theorem trProc_name {P : StringsToSmt.Ctx} {u : StringsToSmt.Unc} {q q' : Procedure}
     (h : StringsToSmt.trProc P u q = .ok q') : q'.header.name = q.header.name := by
   simp only [StringsToSmt.trProc, bind, Except.bind, pure, Except.pure] at h
   repeat' first
@@ -2146,7 +2146,7 @@ private theorem trProc_name {P : String} {u : StringsToSmt.Unc} {q q' : Procedur
     | cases h
 
 /-- The translation of a declaration keeps its procedure-or-lemma name. -/
-private theorem trDecl_procOrLemmaName {P : String} {u : StringsToSmt.Unc} {d d' : Decl}
+private theorem trDecl_procOrLemmaName {P : StringsToSmt.Ctx} {u : StringsToSmt.Unc} {d d' : Decl}
     (h : StringsToSmt.trDecl P u d = .ok d') : d'.procOrLemmaName? = d.procOrLemmaName? := by
   unfold StringsToSmt.trDecl at h
   simp only [bind, Except.bind, pure, Except.pure] at h
@@ -2158,7 +2158,7 @@ private theorem trDecl_procOrLemmaName {P : String} {u : StringsToSmt.Unc} {d d'
 
 /-- The declarations `progDecl` makes of one have the procedure-or-lemma name it has, if any:
     a function gives functions only. -/
-private theorem progDecl_names {P : String} {names : List String} {u : StringsToSmt.Unc}
+private theorem progDecl_names {P : StringsToSmt.Ctx} {names : List String} {u : StringsToSmt.Unc}
     {d : Decl} {ds : List Decl} (h : StringsToSmt.progDecl P names u d = .ok ds) :
     ds.filterMap Decl.procOrLemmaName? = [d].filterMap Decl.procOrLemmaName? := by
   unfold StringsToSmt.progDecl at h
@@ -2169,10 +2169,23 @@ private theorem progDecl_names {P : String} {names : List String} {u : StringsTo
          | rfl
          | (simp [List.filterMap_cons,
              trDecl_procOrLemmaName ‹StringsToSmt.trDecl _ _ _ = _›]; done)
+         | (have hn := trDecl_procOrLemmaName ‹StringsToSmt.trDecl _ _ _ = _›
+            rw [List.filterMap_cons, List.filterMap_cons, hn]
+            simp [Decl.procOrLemmaName?])
+         | (have hn := trDecl_procOrLemmaName ‹StringsToSmt.trDecl _ _ _ = _›
+            rw [List.filterMap_append, List.filterMap_append, List.filterMap_cons,
+              List.filterMap_cons, hn]
+            simp [List.filterMap_map, Function.comp_def, Decl.procOrLemmaName?, filterMap_none])
          | (simp [Function.comp_def, Decl.procOrLemmaName?, filterMap_none]; done)
+         | (have hn := trDecl_procOrLemmaName ‹StringsToSmt.trDecl _ _ _ = _›
+            simp only [Decl.procOrLemmaName?] at hn
+            simp [List.filterMap_append, List.filterMap_cons, List.filterMap_nil,
+              List.filterMap_map, Function.comp_def, Decl.procOrLemmaName?, filterMap_none, hn]
+            done)
          | (simp only [List.filterMap_append, List.filterMap_cons, List.filterMap_nil,
              Decl.procOrLemmaName?, List.append_nil]
             simp [Function.comp_def, Decl.procOrLemmaName?, filterMap_none]))
+    | (exfalso; simp_all [throw, throwThe, MonadExcept.throw, MonadExceptOf.throw]; done)
     | (split at h)
     | cases h
 
@@ -2212,7 +2225,7 @@ private theorem zip_chunks_names (f : Decl × Option (List Decl) → List Decl)
     rfl
 
 /-- The functions `bodilessDecl.go` declares are functions only. -/
-private theorem bodilessDecl_go_names {P : String} {names : List String}
+private theorem bodilessDecl_go_names {P : StringsToSmt.Ctx} {names : List String}
     {u : StringsToSmt.Unc} {kept : Std.HashSet String} {fs : List Function}
     {md : Imperative.MetaData Expression} {ds : List Decl}
     (h : StringsToSmt.bodilessDecl.go P names u kept fs md = some ds) :
@@ -2249,7 +2262,7 @@ private theorem ite_none_some {c : Prop} [Decidable c] {x : Option (List Decl)}
   · exact h
 
 /-- The functions `bodilessDecl` declares are functions only. -/
-private theorem bodilessDecl_names {P : String} {names : List String}
+private theorem bodilessDecl_names {P : StringsToSmt.Ctx} {names : List String}
     {u : StringsToSmt.Unc} {kept : Std.HashSet String} {d : Decl} {ds : List Decl}
     (h : StringsToSmt.bodilessDecl P names u kept d = some ds) :
     ds.filterMap Decl.procOrLemmaName? = [d].filterMap Decl.procOrLemmaName? := by
@@ -2257,7 +2270,7 @@ private theorem bodilessDecl_names {P : String} {names : List String}
     first | cases h | exact bodilessDecl_go_names h
 
 /-- The declarations `trDecls` makes have the procedure and lemma names of its input, in order. -/
-private theorem trDecls_names (P : String)
+private theorem trDecls_names (P : StringsToSmt.Ctx)
     (mkU : Std.HashSet String → Std.HashSet String → StringsToSmt.Unc) (taken : List String)
     (ds : List Decl) :
     (StringsToSmt.trDecls P mkU taken ds).filterMap Decl.procOrLemmaName? =
@@ -2311,7 +2324,7 @@ private theorem mapM_declMapExprsM_names {σ : Type}
     rw [List.filterMap_cons, List.filterMap_cons, hd, hds]
 
 /-- The declarations `absDecls` returns have the procedure and lemma names of its input. -/
-private theorem absDecls_names {P : String} {ds ds' : List Decl} {fs : List Function}
+private theorem absDecls_names {P : StringsToSmt.Ctx} {ds ds' : List Decl} {fs : List Function}
     (h : StringsToSmt.absDecls P ds = .ok (ds', fs)) :
     ds'.filterMap Decl.procOrLemmaName? = ds.filterMap Decl.procOrLemmaName? := by
   unfold StringsToSmt.absDecls at h
@@ -2321,9 +2334,18 @@ private theorem absDecls_names {P : String} {ds ds' : List Decl} {fs : List Func
   split at h
   · cases h
   · cases h
-    have := mapM_declMapExprsM_names (StringsToSmt.absResolve P) ds ⟨{}, StringsToSmt.AbsTable.ok_empty⟩
+    have := mapM_declMapExprsM_names (StringsToSmt.absResolve P.root) ds ⟨{}, StringsToSmt.AbsTable.ok_empty⟩
     rw [heq] at this
     exact this
+
+/-- Inserting declarations with no procedure or lemma name keeps the procedure and lemma names. -/
+private theorem spliceAt_names (ds gen : List Decl) (k : Nat)
+    (hg : gen.filterMap Decl.procOrLemmaName? = []) :
+    (StringsToSmt.spliceAt ds gen k).filterMap Decl.procOrLemmaName? =
+      ds.filterMap Decl.procOrLemmaName? := by
+  unfold StringsToSmt.spliceAt
+  rw [List.filterMap_append, List.filterMap_append, hg, List.append_nil, ← List.filterMap_append,
+    List.take_append_drop]
 
 /-- The program `stringsToSmtProgram` returns has the procedure and lemma names of its input, in
     order: it translates declarations in place and adds functions only. -/
@@ -2343,15 +2365,73 @@ private theorem stringsToSmtProgram_names {p p' : Program} {b : Bool}
       rename_i x habs
       split at hr
       · cases hr
+      split at hr
+      · cases hr
       cases hr
       obtain ⟨decls, absFs⟩ := x
-      simp only [List.filterMap_append, List.filterMap_map, Function.comp_def,
-        Decl.procOrLemmaName?, filterMap_none, List.nil_append]
-      rw [← trDecls_names _ _ _ p.decls, ← absDecls_names habs]
+      have hg : ∀ (fs : List Function) (as : List Axiom),
+          (fs.map (Decl.func · #[]) ++ as.map (Decl.ax · #[])).filterMap
+            Decl.procOrLemmaName? = [] := fun fs as => by
+        simp [List.filterMap_append, List.filterMap_map, Function.comp_def,
+          Decl.procOrLemmaName?, filterMap_none]
+      rw [spliceAt_names _ _ _ (by simpa using hg (absFs ++ _) []), spliceAt_names _ _ _ (hg _ _),
+        ← trDecls_names _ _ _ p.decls, ← absDecls_names habs]
       split
       · rw [List.filterMap_cons_none rfl]
       · rfl
   · cases h; rfl
+
+/-- Dropping declarations no obligation reads (`isReached`) keeps every procedure and lemma
+    name, in order: each procedure and lemma is a root. -/
+private theorem filterUnreached_names (names : Std.HashSet String) (p : Decl → Bool) (ds : List Decl) :
+    (ds.filter fun d => !(!StringsToSmt.isReached names d && p d)).filterMap
+        Decl.procOrLemmaName? = ds.filterMap Decl.procOrLemmaName? := by
+  induction ds with
+  | nil => rfl
+  | cons d ds ih =>
+    rw [List.filter_cons]
+    split
+    · rw [List.filterMap_cons, List.filterMap_cons, ih]
+    · rename_i hk
+      have : d.procOrLemmaName? = none := by
+        cases d <;> simp_all [StringsToSmt.isReached, StringsToSmt.isRootDecl,
+          Decl.procOrLemmaName?]
+      rw [List.filterMap_cons, this, ih]
+
+/-- `pruneDecls` leaves the sequence of procedure and lemma names unchanged. -/
+private theorem pruneDecls_names (ds : List Decl) (names gone0 : Std.HashSet String) :
+    (StringsToSmt.pruneDecls ds names gone0).filterMap Decl.procOrLemmaName? =
+      ds.filterMap Decl.procOrLemmaName? := by
+  unfold StringsToSmt.pruneDecls
+  generalize ds.length + 1 = k
+  generalize gone0 = gone
+  induction k generalizing gone ds with
+  | zero => rfl
+  | succ k ih =>
+    simp only [StringsToSmt.pruneDecls.go]
+    split
+    · rfl
+    · rw [ih, List.partition_eq_filter_filter]
+      exact filterUnreached_names _ _ ds
+
+/-- The run of the phase translates as `stringsToSmtProgram` does, where it does not fail. -/
+private theorem translateOrFail_names {p p' : Program} {b : Bool}
+    (h : StringsToSmt.translateOrFail p = .ok (b, p')) :
+    p'.decls.filterMap Decl.procOrLemmaName? = p.decls.filterMap Decl.procOrLemmaName? := by
+  unfold StringsToSmt.translateOrFail at h
+  cases hr : StringsToSmt.stringsToSmtProgram.stringsToSmtProgramRefusing p with
+  | error e => simp [hr, bind, Except.bind] at h
+  | ok r =>
+    obtain ⟨c, q⟩ := r
+    have hq : q.decls.filterMap Decl.procOrLemmaName? = p.decls.filterMap Decl.procOrLemmaName? :=
+      stringsToSmtProgram_names (b := c) (by unfold StringsToSmt.stringsToSmtProgram; rw [hr])
+    simp only [hr, bind, Except.bind] at h
+    split at h
+    · cases h; exact hq
+    · split at h
+      · cases h
+      · cases h
+        rw [pruneDecls_names, hq]
 
 /-- `stringsToSmt` keeps unique procedure and lemma names unique: it translates declarations in
     place, keeping their names, and adds only functions. -/
@@ -2362,19 +2442,20 @@ public theorem stringsToSmtPhase_procLemmaNamesUnique {p p' : Program}
   have hm : ∀ f d, (Decl.mapExprs f d).procOrLemmaName? = d.procOrLemmaName? := fun _ d => by
     cases d <;> simp [Decl.mapExprs, Decl.procOrLemmaName?, Procedure.mapAllExprs,
       Procedure.mapExprs]
-  have hn : ∀ {f q b}, StringsToSmt.stringsToSmtProgram (p.mapExprs f) = .ok (b, q) →
+  have hn : ∀ {f q b}, StringsToSmt.translateOrFail (p.mapExprs f) = .ok (b, q) →
       q.decls.filterMap Decl.procOrLemmaName? = p.decls.filterMap Decl.procOrLemmaName? :=
     fun h => by
-      rw [stringsToSmtProgram_names h, Program.mapExprs, List.filterMap_map,
+      rw [translateOrFail_names h, Program.mapExprs, List.filterMap_map,
         show Decl.procOrLemmaName? ∘ _ = _ from funext (hm _)]
   simp only [stringsToSmtPipelinePhase]
-  refine .bind (Post.true _) fun _ _ => ?_
   split
   · exact .pure (List.Sublist.refl _)
   · refine .bind (Post.true _) fun _ _ => ?_
     split
-    · exact .bind (Post.true _) fun _ _ => .pure (.of_eq (hn ‹_›))
-    · exact .pure (List.Sublist.refl _)
-  · exact .pure (List.Sublist.refl _)
+    · refine .bind (Post.true _) fun _ _ => ?_
+      split
+      · exact .bind (Post.true _) fun _ _ => .pure (.of_eq (hn ‹_›))
+      · exact Post.throw
+    · exact Post.throw
 
 end Core

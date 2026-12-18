@@ -92,7 +92,7 @@ structure SeqOffWit (RF : Lambda.Factory CoreLParams) where
   r : LMonoTy
   base : String
   b : SeqBound
-  site : seqSite? name (some (seqSiteTy a r)) = some (base, b, a)
+  site : seqSite? {} name (some (seqSiteTy a r)) = some (base, b, a)
   inst : FactoryInst RF name (seqSiteTy a r)
   shaped : encShaped (seqSiteTy a r) = true
 
@@ -238,7 +238,7 @@ theorem ext_site_cases {p : Program} {occs : List (String × LMonoTy)}
       Datatypes.DatatypeWF dt ∧ ∀ c ∈ dt.constrs,
         seqBound? (Core.NameMangling.demangledBaseNameAnyPrefix c.name.name) = none)
     {name : String} {a r : LMonoTy} {base : String} {b : SeqBound}
-    (hs : seqSite? name (some (seqSiteTy a r)) = some (base, b, a))
+    (hs : seqSite? {} name (some (seqSiteTy a r)) = some (base, b, a))
     (hinst : FactoryInst (addMono p.datatypeFactory occs) name (seqSiteTy a r)) :
     ((seqBound? name).isSome ∧
       (addMono p.datatypeFactory occs).get? name = Core.Factory.get? name) ∨

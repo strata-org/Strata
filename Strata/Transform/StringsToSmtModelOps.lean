@@ -966,7 +966,7 @@ theorem core_selfEncoded {tc : Lambda.TyConstrInterp} {I : Lambda.OpInterp tc}
         poly_shape mapSplitFunc ins [.tcons "Map" [.ftvar "k", .ftvar "v"], .tcons "Map" [.ftvar "k", .ftvar "v"], .tcons "Map" [.ftvar "k", .ftvar "v"], .ftvar "v"] out .tcons "bool" []
         have hb : Core.NameMangling.demangledBaseNameAnyPrefix "Map.split" = "Map.split" := by
           decide
-        have hc' : eqSafe (.tcons "Map" [LMonoTy.subst S (.ftvar "k"),
+        have hc' : eqSafe {} (.tcons "Map" [LMonoTy.subst S (.ftvar "k"),
             LMonoTy.subst S (.ftvar "v")]) = true := by
           simpa [cmpUnsafe, hb, LMonoTy.arrow] using hc
         simp only [eqSafe, Bool.and_eq_true, Bool.not_eq_true'] at hc'
@@ -975,7 +975,7 @@ theorem core_selfEncoded {tc : Lambda.TyConstrInterp} {I : Lambda.OpInterp tc}
         poly_shape mapSepConjFunc ins [.tcons "Map" [.ftvar "k", .ftvar "v"], .tcons "arrow" [.tcons "Map" [.ftvar "k", .ftvar "v"], .tcons "bool" []], .tcons "arrow" [.tcons "Map" [.ftvar "k", .ftvar "v"], .tcons "bool" []], .ftvar "v"] out .tcons "bool" []
         have hb : Core.NameMangling.demangledBaseNameAnyPrefix "Map.sepConj" = "Map.sepConj" := by
           decide
-        have hc' : eqSafe (.tcons "Map" [LMonoTy.subst S (.ftvar "k"),
+        have hc' : eqSafe {} (.tcons "Map" [LMonoTy.subst S (.ftvar "k"),
             LMonoTy.subst S (.ftvar "v")]) = true := by
           simpa [cmpUnsafe, hb, LMonoTy.arrow] using hc
         simp only [eqSafe, Bool.and_eq_true, Bool.not_eq_true'] at hc'
@@ -992,7 +992,7 @@ theorem core_selfEncoded {tc : Lambda.TyConstrInterp} {I : Lambda.OpInterp tc}
 /-- The bound of a factory `Sequence` operation at a carrier site is its own (`seqBound?`). -/
 theorem seqSite_S {name : String} (h : name.toList.head? = some 'S') {ty : Option Lambda.LMonoTy}
     {base : String} {b : SeqBound} {a : Lambda.LMonoTy}
-    (hs : seqSite? name ty = some (base, b, a)) : seqBound? name = some b := by
+    (hs : seqSite? {} name ty = some (base, b, a)) : seqBound? name = some b := by
   simp only [seqSite?, Core.NameMangling.demangledBaseNameAnyPrefix,
     Core.NameMangling.demangleFuncNameAnyPrefix, copyPrefixOf_S h, Option.bind_none] at hs
   split at hs
@@ -1122,7 +1122,7 @@ theorem seqSiteInRange_core {tc : Lambda.TyConstrInterp} {I J : Lambda.OpInterp 
     (hJ : Lambda.MapSeqStandard tc J) (name : String) (hS : name.toList.head? = some 'S')
     (hRF : RF.get? name = Core.Factory.get? name) (a r : Lambda.LMonoTy) (base : String)
     (b : SeqBound)
-    (hsite : seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) =
+    (hsite : seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) =
       some (base, b, a))
     (hinst : FactoryInst RF name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)))
     (s : Lambda.TyDenote tc vt (.tcons "Sequence" [a]))
@@ -1171,7 +1171,7 @@ theorem seqSiteParts_of {tc : Lambda.TyConstrInterp} {I J : Lambda.OpInterp tc}
     {RF : Lambda.Factory CoreLParams} {P : String} (vt : Lambda.TyVarVal) (hI : Lambda.MapSeqStandard tc I)
     (hJ : Lambda.MapSeqStandard tc J)
     (hcase : ∀ name a r base b,
-      seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
+      seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
       FactoryInst RF name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) →
       (name.toList.head? = some 'S' ∧ RF.get? name = Core.Factory.get? name ∧
         J (seqLengthName name a)
@@ -1184,9 +1184,9 @@ theorem seqSiteParts_of {tc : Lambda.TyConstrInterp} {I J : Lambda.OpInterp tc}
           (J name
             ((trMono (.arrow (.tcons "Sequence" [a]) (.arrow .int r))).substTyVars vt)))
     (hoff : ∀ name a r base b,
-      seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
+      seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
       FactoryInst RF name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) →
-      (∃ t', trTy (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
+      (∃ t', trTy {} (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
       encShaped (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = true →
       EncRel vt (.arrow (.tcons "Sequence" [a]) (.arrow .int r))
         (I name ((Lambda.LMonoTy.arrow (.tcons "Sequence" [a]) (.arrow .int r)).substTyVars vt))
@@ -1217,11 +1217,11 @@ theorem seqSiteParts_of {tc : Lambda.TyConstrInterp} {I J : Lambda.OpInterp tc}
   (l.src = l.name ∧ ¬ IsCoreName l.name ∧ ∃ f, RF.get? l.name = some f ∧ f.typeArgs = [] ∧
       l.ty = fnTy f) ∨
     (¬ IsCoreName l.src ∧ ∃ (f : Function) (off : Option Expression.Ident)
-      (q : Option Function × Function) (o : Function), trFuncOff P off f = .ok q ∧
+      (q : Option Function × Function) (o : Function), trFuncOff ⟨P, {}⟩ off f = .ok q ∧
       q.1 = some o ∧ g = o.toLFunc ∧ l.src = f.name.name ∧ RF.get? l.src = some f.toLFunc ∧
       f.typeArgs = [] ∧ l.ty = fnTy f.toLFunc) ∨
     l = TermProps.castU8OffSpec P ∨
-    ∃ base b a, seqSite? l.src (some l.ty) = some (base, b, a) ∧ l.name = seqOffName P l.src a ∧
+    ∃ base b a, seqSite? {} l.src (some l.ty) = some (base, b, a) ∧ l.name = seqOffName P l.src a ∧
       FactoryInst RF l.src l.ty
 
 /-- A program function of the source, monomorphic and at a type the encoding reaches, has a spec
@@ -1235,7 +1235,7 @@ theorem liftGood_fn {P : String} {RF : Lambda.Factory CoreLParams} {g f : Lambda
 /-- The fallback a recursive function declares has a spec to lift it from that function. -/
 theorem liftGood_off {P : String} {RF : Lambda.Factory CoreLParams} {f o : Function}
     {off : Option Expression.Ident} {q : Option Function × Function}
-    (hq : trFuncOff P off f = .ok q) (ho : q.1 = some o)
+    (hq : trFuncOff ⟨P, {}⟩ off f = .ok q) (ho : q.1 = some o)
     (hf : RF.get? f.name.name = some f.toLFunc) (hmono : f.typeArgs = [])
     (hcore : ¬ IsCoreName f.name.name) (hsh : encShaped (fnTy f.toLFunc) = true) :
     ∃ l : TermProps.LiftSpec, l.name = o.toLFunc.name.name ∧ LiftGood P RF l o.toLFunc :=

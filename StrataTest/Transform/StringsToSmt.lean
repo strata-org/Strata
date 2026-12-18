@@ -28,10 +28,11 @@ carrier through a pipeline with the phase, with cvc5:
   `<`, against the solver;
 * a `forall` over `cpString`, used as an assertion and as an axiom;
 * the `u8String`/`u16String` constraints of a quantifier, a parameter, an `init` and a `havoc`;
-* a datatype with a `cpString` field is kept as it is, and so is a type constructor other than a
+* a datatype with a `cpString` field is translated; a type constructor other than a
   function type, a map, a sequence and a set applied to `cpString`, a recursive function whose
   output type is not `eqSafe` or with a parameter of a type holding a non-SMT string other than
-  a string type, and a function axiom with a free variable of such a type;
+  a string type, and a function axiom with a free variable of such a type are kept as they are,
+  and the run fails;
 * a construct with no exact translation is read through an uninterpreted function the phase
   declares: its obligation is decided, its counterexamples validated, and the program's other
   obligations get their verdicts;
@@ -242,11 +243,10 @@ afterHavocWrong: ❌ fail
 #guard_msgs in
 #eval run placesPgm
 
-/-! ## A datatype with a `cpString` field is kept as it is
+/-! ## A datatype with a `cpString` field is translated
 
-The phase keeps a declaration it cannot translate as it is, and every declaration that refers to
-it: the SMT encoder then refuses each obligation that reaches them, and the others get their
-verdicts. -/
+`Named` is declared at `smtString` fields, under a name of the phase's root, and `named` gets its
+verdict. -/
 
 private def datatypePgm : StrataDDM.Program :=
 #strata
@@ -264,12 +264,13 @@ info: named: ✅ pass
 #guard_msgs in
 #eval run datatypePgm
 
-/-! ## A type constructor applied to a non-SMT string is kept as it is
+/-! ## A type constructor applied to a non-SMT string
 
-A type constructor other than a function type, `Map`, `Sequence` and `Set` applied to a type
-holding a non-SMT string would be written over `string`, though nothing relates its values to
-their encodings: the phase keeps what writes it as it is, here an abstract type and a datatype
-instance, and the encoder refuses each obligation over it. -/
+An abstract type constructor applied to a type holding a non-SMT string would be written over
+`string`, though nothing relates its values to their encodings: the phase keeps what writes it as
+it is, and the run fails. An instance of a datatype is translated
+at the translated arguments (`Opt cpString` as `Opt smtString`): its values are its constructors
+applied to their fields, encoded one to one. -/
 
 private def abstractInstPgm : StrataDDM.Program :=
 #strata
@@ -282,10 +283,9 @@ procedure B(x : Box cpString, y : Box cpString)
 };
 #end
 
--- `refl` is decided before the phase, which runs last; `boxOpen` reaches it.
+-- `B` writes `T cpString`, so the run fails, `refl` included.
 /--
-info: refl: ✅ pass
-boxOpen: 🚨 SMT Encoding Error! SMT encoding: the type (Box cpString) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: B
 -/
 #guard_msgs in
 #eval run abstractInstPgm
@@ -301,10 +301,11 @@ procedure O(x : Opt cpString)
 };
 #end
 
--- `either` is decided before the phase, which runs last; `justOpen` reaches it.
+-- `either` is decided before the phase, which runs last; `justOpen` reaches it, and `x` is
+-- constrained by the membership predicate of `Opt cpString`, so it fails.
 /--
 info: either: ✅ pass
-justOpen: 🚨 SMT Encoding Error! SMT encoding: the type (Opt cpString) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+justOpen: ❌ fail
 -/
 #guard_msgs in
 #eval run datatypeInstPgm
@@ -378,6 +379,18 @@ info: kept
 #guard_msgs in
 #eval IO.println (keptOrTranslated { decls := [.func
   { name := ⟨"h", ()⟩, inputs := [(⟨"y", ()⟩, u8Ty)], output := .int, axioms := [mapAx] } #[]] })
+
+-- A function with axioms is read by every obligation, used or not: its axioms are assumptions of
+-- each, and may constrain other names. So the run fails on the kept `h` though nothing applies
+-- it.
+/--
+info: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: h
+-/
+#guard_msgs in
+#eval IO.println (match Core.StringsToSmt.translateOrFail { decls := [.func
+  { name := ⟨"h", ()⟩, inputs := [(⟨"y", ()⟩, u8Ty)], output := .int, axioms := [mapAx] } #[]] } with
+  | .ok _ => "translated"
+  | .error e => e)
 
 /-! ## What has no exact translation is read through an uninterpreted function -/
 

@@ -6,6 +6,7 @@
 module
 
 public import Strata.Transform.StringsToSmtTermProps
+import Strata.Transform.StringsToSmtProps
 import all Strata.Transform.StringsToSmtTermProps
 import all Strata.DL.Lambda.LExprTypeEnv
 import all Strata.DL.Lambda.TypeFactory
@@ -84,7 +85,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- **A type the phase translates, at the usual arities, is one the encoding reaches.** -/
 theorem encShaped_of_trTy {arity : String → Option Nat} (har : StdArities arity)
-    (τ : LMonoTy) (hwk : LMonoTy.WellKinded arity τ) {τ' : LMonoTy} (h : trTy τ = .ok τ') :
+    (τ : LMonoTy) (hwk : LMonoTy.WellKinded arity τ) {τ' : LMonoTy} (h : trTy {} τ = .ok τ') :
     encShaped τ = true := by
   have hsub : ∀ n args, τ = .tcons n args →
       arity n = some args.length ∧ ∀ t ∈ args, LMonoTy.WellKinded arity t := by
@@ -114,18 +115,19 @@ theorem encShaped_of_trTy {arity : String → Option Nat} (har : StdArities arit
     split at h
     · cases h
     · rename_i ha
+      have ha' : tyHasNonSmtStr a = false := Bool.eq_false_iff.2 ha
       exact encShaped_of_free _ (by
-        simp [tyHasNonSmtStr, tysHaveNonSmtStr, isNonSmtStrTyName, Bool.eq_false_iff.2 ha])
+        simp [tyHasNonSmtStr, tysHaveNonSmtStr, isNonSmtStrTyName, ha'])
   · rename_i n args hne hmap hset
     obtain ⟨hhead, hsubs⟩ := hsub n args rfl
     unfold trTcons at h
     split at h
     · cases h
     · rename_i hcond
-      cases hts : trTys args with
+      cases hts : trTys {} args with
       | error => rw [hts] at h; cases h
       | ok as =>
-      have each : ∀ t ∈ args, ∃ t', trTy t = .ok t' := by
+      have each : ∀ t ∈ args, ∃ t', trTy {} t = .ok t' := by
         intro t ht
         clear h hcond hhead hsubs hne hmap hset hsub hwk
         induction args generalizing as with
@@ -152,7 +154,8 @@ theorem encShaped_of_trTy {arity : String → Option Nat} (har : StdArities arit
         match args, hhead, hrec with
         | [a], _, hrec => simp only [encShaped, hrec a (by simp)]
       have hfa : tysHaveNonSmtStr args = false := by
-        simpa [harr, hsq] using hcond
+        have h' : ({} : DtCtx).anyHolds n args = false := by simpa [harr, hsq] using hcond
+        exact h'
       by_cases hc : isNonSmtStrTyName n = true
       · rw [har4 n hc] at hhead
         cases args with

@@ -354,7 +354,10 @@ noncomputable def targetOps (inh : TyConstrInterp.AllInhabited tc)
     and table layer changes only the guards and the table's functions, reads the guards by their
     bodies (`GuardsByBody`) and the table's functions as the encodings of their terms
     (`AbsEncoded`), the names of the factory and of the partial `Sequence` sites are outside the
-    root, and the program's functions are related to their translations (`BodyEnc`). -/
+    root, and the program's functions are related to their translations (`BodyEnc`).
+    Stated for the empty datatype context (`{}`, `⟨P, {}⟩`): a program with no datatype holding a
+    non-SMT string. The translated case is proof debt, as recorded at
+    `Core.StringsToSmt.TermProps.tr_sound`. -/
 theorem targetOps_encoded {arity : String → Option Nat} (har : arity "arrow" = some 2)
     (inh : TyConstrInterp.AllInhabited tc) (fv₀ : FreeVarVal CoreLParams tc)
     (hinh : ∀ s, Nonempty (SortDenote tc s)) {I : OpInterp tc} {T : Array AbsKey}
@@ -378,7 +381,7 @@ theorem targetOps_encoded {arity : String → Option Nat} (har : arity "arrow" =
     (hext : ∀ l ∈ extra, (addMono p.datatypeFactory occs).get? l.name = none)
     (hseqF : ∀ name a, (addMono p.datatypeFactory occs).get? (seqOffName P name a) = none)
     (hFP : ∀ n, ((addMono p.datatypeFactory occs).get? n).isSome → ¬ Rooted P n)
-    (hsiteR : ∀ name ty, (seqSite? name ty).isSome → ¬ Rooted P name)
+    (hsiteR : ∀ name ty, (seqSite? {} name ty).isSome → ¬ Rooted P name)
     {gl : OpInterp tc → OpInterp tc}
     (hgl : ∀ K n, ¬ GuardOrAbs P n → gl K n = K n)
     (hguards : GuardsByBody P (addMono p.datatypeFactory occs)

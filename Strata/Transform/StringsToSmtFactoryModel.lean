@@ -181,17 +181,17 @@ theorem offOps_liftAll (hinh : ∀ s, Nonempty (SortDenote tc s)) (I J₀ : OpIn
     `name`'s signature in `F`, `I` at the translated type encodes `I` at the source type. -/
 @[expose] def SelfEncodedAt (F : Lambda.Factory CoreLParams) (I : OpInterp tc) (name : String) :
     Prop :=
-  ∀ ty, cmpUnsafe name (some ty) = false → seqSite? name (some ty) = none →
-    (∃ t', trTy ty = .ok t') → FactoryInst F name ty →
+  ∀ ty, cmpUnsafe {} name (some ty) = false → seqSite? {} name (some ty) = none →
+    (∃ t', trTy {} ty = .ok t') → FactoryInst F name ty →
     EncRel vt ty (I name (ty.substTyVars vt)) (I name ((trMono ty).substTyVars vt))
 
 /-- **`OpsEncoded` at the valuation `vt` of the section**: every operator the phase keeps means,
     under `J` at the translated type, the encoding of what it means under `I`. -/
 @[expose] def OpsEncodedNC (F : Lambda.Factory CoreLParams) (I J : OpInterp tc) : Prop :=
   ∀ (name : String) (ty : LMonoTy), isNonSmtStrOpName name = false →
-    cmpUnsafe name (some ty) = false →
-    seqSite? name (some ty) = none → triggerOpNames.contains name = false →
-    (∃ t', trTy ty = .ok t') → FactoryInst F name ty →
+    cmpUnsafe {} name (some ty) = false →
+    seqSite? {} name (some ty) = none → triggerOpNames.contains name = false →
+    (∃ t', trTy {} ty = .ok t') → FactoryInst F name ty →
     EncRel vt ty (I name (ty.substTyVars vt)) (J name ((trMono ty).substTyVars vt))
 
 /-- **The lifted interpretation is encoded** (`OpsEncodedNC`): at
@@ -532,7 +532,7 @@ theorem selfEnc_seqBuild {I : OpInterp tc} (hI : MapSeqStandard tc I) (a : LMono
   exact List.Rel₂.append hs (.cons hx .nil)
 
 /-- Membership in pointwise encoded lists of an `eqSafe` type agrees. -/
-theorem mem_iff_of_rel {a : LMonoTy} (hsafe : eqSafe a = true) {x : TyDenote tc vt a}
+theorem mem_iff_of_rel {a : LMonoTy} (hsafe : eqSafe {} a = true) {x : TyDenote tc vt a}
     {x' : TyDenote tc vt (trMono a)} (hx : EncRel vt a x x') :
     ∀ {s : List (TyDenote tc vt a)} {s' : List (TyDenote tc vt (trMono a))},
       List.Rel₂ (EncRel vt a) s s' → (x ∈ s ↔ x' ∈ s')
@@ -544,7 +544,7 @@ theorem mem_iff_of_rel {a : LMonoTy} (hsafe : eqSafe a = true) {x : TyDenote tc 
 /-- `Sequence.contains` is encoded, at an `eqSafe` element type, in a model where it is
     membership. -/
 theorem selfEnc_seqContains {I : OpInterp tc} (hI : MapSeqStandard tc I) (a : LMonoTy)
-    (hsafe : eqSafe a = true) :
+    (hsafe : eqSafe {} a = true) :
     let ty : LMonoTy := .arrow (.tcons "Sequence" [a]) (.arrow a .bool)
     EncRel vt ty (I "Sequence.contains" (ty.substTyVars vt))
       (I "Sequence.contains" ((trMono ty).substTyVars vt)) := by
@@ -855,7 +855,7 @@ theorem encRel_apply {o : LMonoTy} :
 
 /-- **The encoding is single-valued at a type where equality is decided on the encodings**
     (`eqSafe`). -/
-theorem encRel_unique {τ : LMonoTy} (hs : eqSafe τ = true) {x : TyDenote tc vt τ}
+theorem encRel_unique {τ : LMonoTy} (hs : eqSafe {} τ = true) {x : TyDenote tc vt τ}
     {y y' : TyDenote tc vt (trMono τ)} (h : EncRel vt τ x y) (h' : EncRel vt τ x y') : y = y' :=
   (encRel_eq_iff vt τ hs x x y y' h h').1 rfl
 
@@ -1100,7 +1100,7 @@ theorem consistent_of_constraints {RF : Lambda.Factory CoreLParams} {I J : OpInt
     (hout : f'.output = trMono f.output) (hnd : (f.inputs.toList.map Prod.fst).Nodup)
     (htr : Tr P T RF [] b b') (hb : LExpr.HasTypeA (T := CoreLParams) [] b f.output)
     (hfv : ∀ x ty, (x, some ty) ∈ LExpr.freeVars b → (x, ty) ∈ f.inputs.toList)
-    (hcons : LFuncG.InterpConsistentBody tc I f b) (hsafe : eqSafe f.output = true)
+    (hcons : LFuncG.InterpConsistentBody tc I f b) (hsafe : eqSafe {} f.output = true)
     (hparams : ∀ p ∈ f.inputs.toList, (carrierOfTy? p.2).isSome ∨ tyHasNonSmtStr p.2 = false)
     (os : List (Option Expr))
     (hrel : List.Rel₂ (fun p o => paramConstraint m p = .ok o) f.inputs.toList os)
@@ -1169,7 +1169,7 @@ theorem unguarded_consistent {RF : Lambda.Factory CoreLParams} {I J : OpInterp t
     (hout : f'.output = trMono f.output) (hnd : (f.inputs.toList.map Prod.fst).Nodup)
     (htr : Tr P T RF [] b b') (hb : LExpr.HasTypeA (T := CoreLParams) [] b f.output)
     (hfv : ∀ x ty, (x, some ty) ∈ LExpr.freeVars b → (x, ty) ∈ f.inputs.toList)
-    (hcons : LFuncG.InterpConsistentBody tc I f b) (hsafe : eqSafe f.output = true)
+    (hcons : LFuncG.InterpConsistentBody tc I f b) (hsafe : eqSafe {} f.output = true)
     (hparams : ∀ p ∈ f.inputs.toList, (carrierOfTy? p.2).isSome ∨ tyHasNonSmtStr p.2 = false)
     (hvc : f.inputs.toList.filterMapM (paramConstraint m) = .ok cs) (hg : conj? m cs = none)
     (henc : EncRel vt (LMonoTy.mkArrow' f.output (f.inputs.toList.map Prod.snd))
@@ -1204,7 +1204,7 @@ theorem guarded_consistent {RF : Lambda.Factory CoreLParams} {I J : OpInterp tc}
     (hout : f'.output = trMono f.output) (hnd : (f.inputs.toList.map Prod.fst).Nodup)
     (htr : Tr P T RF [] b b') (hb : LExpr.HasTypeA (T := CoreLParams) [] b f.output)
     (hfv : ∀ x ty, (x, some ty) ∈ LExpr.freeVars b → (x, ty) ∈ f.inputs.toList)
-    (hcons : LFuncG.InterpConsistentBody tc I f b) (hsafe : eqSafe f.output = true)
+    (hcons : LFuncG.InterpConsistentBody tc I f b) (hsafe : eqSafe {} f.output = true)
     (hparams : ∀ p ∈ f.inputs.toList, (carrierOfTy? p.2).isSome ∨ tyHasNonSmtStr p.2 = false)
     (hvc : f.inputs.toList.filterMapM (paramConstraint m) = .ok cs)
     (hg : conj? m cs = some g)

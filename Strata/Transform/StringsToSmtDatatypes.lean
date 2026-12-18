@@ -5,6 +5,7 @@
 -/
 module
 public import Strata.Transform.StringsToSmtModelOps
+import Strata.Transform.StringsToSmtProps
 import all Strata.Transform.StringsToSmtTermProps
 import all Strata.Languages.Core.OnlySmtStrings
 import Strata.DL.Lambda.DatatypeFactoryWFProps
@@ -14,8 +15,11 @@ import Strata.DL.Lambda.DatatypeFactoryParametric
 
 /-! # The functions a program's datatypes generate, under `stringsToSmt`
 
-The phase refuses a datatype with a field holding a non-SMT string (`trDecl`), and a type
-constructor other than a function type, a map or a sequence applied to a type holding one
+These results are for a program with no datatype holding a non-SMT string, the empty datatype
+context (`DtCtx`, `{}`), where the phase translates no datatype; the phase does translate the
+datatypes that hold one (`trDecl`, `DtCtx.eqDts`), and that case is open here. With the empty
+context, a datatype with a field holding a non-SMT string does not occur, and the phase refuses a
+type constructor other than a function type, a map or a sequence applied to a type holding one
 (`trTcons`). So an instance of a constructor, tester or destructor that the phase's type
 translation accepts holds no non-SMT string: each of those functions mentions its datatype
 applied to all of the datatype's type parameters, and the fields are free of non-SMT strings.
@@ -69,12 +73,12 @@ end
     holds no non-SMT string** when its name is not a non-SMT string type's (`trTcons`). -/
 theorem tyFree_of_trTy_tcons {n : String} {args : List LMonoTy} {t' : LMonoTy}
     (hmap : n ≠ "Map") (hset : n ≠ "Set") (harr : n ≠ "arrow") (hseq : n ≠ "Sequence")
-    (hstr : isNonSmtStrTyName n = false) (h : trTy (.tcons n args) = .ok t') :
+    (hstr : isNonSmtStrTyName n = false) (h : trTy {} (.tcons n args) = .ok t') :
     tyHasNonSmtStr (.tcons n args) = false := by
   cases args with
   | nil => simp [tyHasNonSmtStr, tysHaveNonSmtStr, hstr]
   | cons a as =>
-    have h' : trTcons n (a :: as) (trTys (a :: as)) = .ok t' := by
+    have h' : trTcons {} n (a :: as) (trTys {} (a :: as)) = .ok t' := by
       rw [trTy.eq_def] at h
       split at h <;> simp_all
     unfold trTcons at h'
@@ -91,8 +95,8 @@ theorem tysHaveNonSmtStr_eq_any : ∀ (ts : List LMonoTy), tysHaveNonSmtStr ts =
 
 /-- What `trTy` accepts of a curried function type, it accepts of its result and arguments. -/
 theorem trTy_mkArrow'_parts (o : LMonoTy) : ∀ (is : List LMonoTy),
-    (∃ t', trTy (LMonoTy.mkArrow' o is) = .ok t') →
-      (∃ t', trTy o = .ok t') ∧ ∀ i ∈ is, ∃ t', trTy i = .ok t'
+    (∃ t', trTy {} (LMonoTy.mkArrow' o is) = .ok t') →
+      (∃ t', trTy {} o = .ok t') ∧ ∀ i ∈ is, ∃ t', trTy {} i = .ok t'
   | [], h => ⟨by simpa [LMonoTy.mkArrow'] using h, by simp⟩
   | i :: is, h => by
     obtain ⟨hi, hr⟩ := trTy_arrow (a := i) (b := LMonoTy.mkArrow' o is)
@@ -113,12 +117,12 @@ theorem instTy_free_of_data {f : LFunc CoreLParams} {d : LDatatype Unit} (S : Su
       tyHasNonSmtStr t = false ∧ ∀ v ∈ t.freeVars, v ∈ d.typeArgs)
     (hmap : d.name ≠ "Map") (hset : d.name ≠ "Set") (harr : d.name ≠ "arrow")
     (hseq : d.name ≠ "Sequence") (hstr : isNonSmtStrTyName d.name = false)
-    (hT : ∃ t', trTy (f.instTy S) = .ok t') :
+    (hT : ∃ t', trTy {} (f.instTy S) = .ok t') :
     tyHasNonSmtStr (f.instTy S) = false := by
   unfold LFuncG.instTy at hT ⊢
   obtain ⟨ho, his⟩ := trTy_mkArrow'_parts _ _ hT
   -- The datatype, instantiated, is accepted, so its parameters' values hold no non-SMT string.
-  have hd : ∃ t', trTy (LMonoTy.subst S (dataDefault d)) = .ok t' := by
+  have hd : ∃ t', trTy {} (LMonoTy.subst S (dataDefault d)) = .ok t' := by
     rcases List.mem_cons.1 hdin with h | h
     · rw [h]; exact ho
     · exact his _ (List.mem_map.2 ⟨_, h, rfl⟩)
@@ -163,7 +167,7 @@ theorem genBlock_instTy_free {block : MutualDatatype Unit}
     (hfld : ∀ dt ∈ block, ∀ c ∈ dt.constrs, ∀ a ∈ c.args, tyHasNonSmtStr a.2 = false)
     {f : LFunc CoreLParams} (hf : f ∈ fac.toArray)
     (helim : f ∉ elimFuncs (T := CoreLParams) block default)
-    (S : Subst) (hT : ∃ t', trTy (f.instTy S) = .ok t') :
+    (S : Subst) (hT : ∃ t', trTy {} (f.instTy S) = .ok t') :
     tyHasNonSmtStr (f.instTy S) = false := by
   -- The datatype applied to its parameters holds no non-SMT string, over those parameters.
   have hdata : ∀ dt ∈ block, tyHasNonSmtStr (dataDefault dt) = false ∧

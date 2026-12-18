@@ -110,9 +110,20 @@ function |StringsToSmt.SeqOff.44#$__mono#Sequence.select!#Sequence#1#u8String#Se
 function |StringsToSmt.SeqOff.in.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String| (s : Sequence (Sequence smtString), i : int) : Sequence smtString {
   if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt.SeqOff.44#$__mono#Sequence.select!#Sequence#1#u8String#Sequence#1#u8String|(s, i)
 }
+function |StringsToSmt.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
+function |StringsToSmt.In.I#Sequence#1#u8String| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.range("\0", "ÿ")))
+}
+function |StringsToSmt.In.I#Sequence#1#Sequence#1#u8String| (x : Sequence (Sequence smtString)) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> |StringsToSmt.In.I#Sequence#1#u8String|(Sequence.select(x, i))
+}
 procedure Ops ()
 {
-  assume [stringsToSmt_range_x@2_0]: str.in.re(x@2, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x@2), 2) == 0;
+  assume [stringsToSmt_range_s@0_0]: |StringsToSmt.In.I#Sequence#1#cpString|(s@0);
+  assume [stringsToSmt_range_x@2_1]: str.in.re(x@2, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x@2), 2) == 0;
+  assume [stringsToSmt_range_n@1_2]: |StringsToSmt.In.I#Sequence#1#Sequence#1#u8String|(n@1);
   check [assert_select_calls_Sequence.select_0]: int.le(0, i@3) && int.lt(i@3, Sequence.length(s@0));
   check [select]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
   check [selectU]: |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, i@3) == x@2;
@@ -333,9 +344,13 @@ function |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s 
 function |StringsToSmt.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
   if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
 }
+function |StringsToSmt.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
 procedure Graph ()
 {
   var s@1 : (Sequence smtString);
+  assume [stringsToSmt_range_s@1_0]: |StringsToSmt.In.I#Sequence#1#cpString|(s@1);
   var $__vcA_0 : bool := true;
   if * {
     assume [||]: true;
@@ -393,9 +408,13 @@ function |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s
 function |StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
   if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
 }
+function |StringsToSmt_.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
 function StringsToSmt.SeqOff.Sequence.select!.cpString (s : Sequence smtString, i : int) : smtString;
 procedure Forge ()
 {
+  assume [stringsToSmt_range_s@0_0]: |StringsToSmt_.In.I#Sequence#1#cpString|(s@0);
   check [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
@@ -417,15 +436,19 @@ procedure Forge(s : Sequence cpString)
 /--
 info: program Core;
 
+datatype Forged {
+  StringsToSmt.SeqOff.C()
+};
 function |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
 function |StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
   if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
 }
-datatype Forged {
-  StringsToSmt.SeqOff.C()
-};
+function |StringsToSmt_.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
 procedure Forge ()
 {
+  assume [stringsToSmt_range_s@0_0]: |StringsToSmt_.In.I#Sequence#1#cpString|(s@0);
   check [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
@@ -445,15 +468,19 @@ procedure Forge(s : Sequence cpString)
 /--
 info: program Core;
 
+datatype Forged {
+  StringsToSmt.CastU8Off()
+};
 function |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString;
 function |StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString| (s : Sequence smtString, i : int) : smtString {
   if int.le(0, i) && int.lt(i, Sequence.length(s)) then Sequence.select!(s, i) else |StringsToSmt_.SeqOff.33#$__mono#Sequence.select!#cpString#cpString|(s, i)
 }
-datatype Forged {
-  StringsToSmt.CastU8Off()
-};
+function |StringsToSmt_.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
 procedure Forge ()
 {
+  assume [stringsToSmt_range_s@0_0]: |StringsToSmt_.In.I#Sequence#1#cpString|(s@0);
   check [a]: int.le(0, int.div(str.len(|StringsToSmt_.SeqOff.in.33#$__mono#Sequence.select!#cpString#cpString|(s@0, 0)), 2));
 };
 -/
@@ -503,11 +530,11 @@ info: pos: ❌ fail
 #guard_msgs in
 #eval printVerdicts (parse forgeMarkerPgm) .quiet (Core.corePipelinePhases .quiet)
 
--- A term with no exact translation is read through an uninterpreted function the phase declares
--- first, `StringsToSmt.Abs.<k>`, of the term's variables. Here the `exists` over a
--- `Sequence cpString` has none: a function of no argument. A binder named like that function
--- moves the root, so the binder hides no function of the phase: the assertion, false of the
--- binder `true` whatever the `exists` is, is not proved.
+-- The names the phase generates live under a root, `StringsToSmt`, away from the program's: a
+-- term with no exact translation is read through `StringsToSmt.Abs.<k>`, and the `exists` over a
+-- `Sequence cpString` here is guarded by the membership predicate `StringsToSmt.In.<…>`. A binder
+-- named under the root moves it, so the binder hides no function of the phase: the assertion,
+-- false of the binder `true` whatever the `exists` is, is not proved.
 private def shadowPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -521,10 +548,12 @@ procedure Q(s : cpString)
 /--
 info: program Core;
 
-function StringsToSmt_.Abs.0 () : bool;
+function |StringsToSmt_.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
 procedure Q ()
 {
-  check [shadowFalse]: forall StringsToSmt.Abs.0 : bool :: !StringsToSmt.Abs.0 || StringsToSmt_.Abs.0;
+  check [shadowFalse]: forall StringsToSmt.Abs.0 : bool :: !StringsToSmt.Abs.0 || (exists q : (Sequence smtString) :: |StringsToSmt_.In.I#Sequence#1#cpString|(q) && int.lt(Sequence.length(q), 0));
 };
 -/
 #guard_msgs in
@@ -536,8 +565,8 @@ info: shadowFalse: ❓ unknown
 #guard_msgs in
 #eval printVerdicts (parse shadowPgm) .quiet (Core.corePipelinePhases .quiet)
 
--- The same with a variable named like the function the term is read through, and with a binder
--- named under the padded root: each moves the root once more.
+-- The same with a variable named under the root, and with a binder named under the padded root:
+-- each moves the root once more.
 private def shadowVarPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -553,12 +582,13 @@ procedure Q(s : cpString, |StringsToSmt.Abs.0| : bool)
 /--
 info: program Core;
 
-function StringsToSmt__.Abs.0 () : bool;
-function StringsToSmt__.Abs.1 () : bool;
+function |StringsToSmt__.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
 procedure Q ()
 {
-  check [shadowVar]: !StringsToSmt.Abs.0@1 || StringsToSmt__.Abs.0;
-  check [shadowPadded]: forall StringsToSmt_.Abs.0 : bool :: !StringsToSmt_.Abs.0 || StringsToSmt__.Abs.1;
+  check [shadowVar]: !StringsToSmt.Abs.0@1 || (exists q : (Sequence smtString) :: |StringsToSmt__.In.I#Sequence#1#cpString|(q) && int.lt(Sequence.length(q), 0));
+  check [shadowPadded]: forall StringsToSmt_.Abs.0 : bool :: !StringsToSmt_.Abs.0 || (exists q : (Sequence smtString) :: |StringsToSmt__.In.I#Sequence#1#cpString|(q) && int.lt(Sequence.length(q), 0));
 };
 -/
 #guard_msgs in
@@ -573,7 +603,8 @@ shadowPadded: ❓ unknown
 
 -- A function's parameter is a variable of the query too: the SMT encoder writes it as a formal
 -- of the function's `define-fun`, where it would hide a generated function of its name. The
--- parameter `StringsToSmt.Abs.0`, which the body does not read, moves the root, so `kFalse`,
+-- parameter `StringsToSmt.Abs.0`, which the body does not read, moves the root of the
+-- predicate the quantifier reads, so `kFalse`,
 -- false since `1 ≠ 2` and every sequence has a length of at least 0, is not proved.
 private def paramPgm : StrataDDM.Program :=
 #strata
@@ -590,9 +621,11 @@ procedure P()
 /--
 info: program Core;
 
-function StringsToSmt_.Abs.0 () : bool;
+function |StringsToSmt_.In.I#Sequence#1#u8String| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.range("\0", "ÿ")))
+}
 function k (a : int, StringsToSmt.Abs.0 : bool, b : int) : bool {
-  a == b || !StringsToSmt_.Abs.0
+  a == b || !(forall m : (Sequence smtString) :: |StringsToSmt_.In.I#Sequence#1#u8String|(m) ==> int.ge(Sequence.length(m), 0))
 }
 procedure P ()
 {
@@ -678,6 +711,7 @@ private def varNamedPgm : Core.Program :=
 /--
 info: StringsToSmt_.SeqOff.16#Sequence.select!#cpString
 StringsToSmt_.SeqOff.in.16#Sequence.select!#cpString
+StringsToSmt_.In.I#Sequence#1#cpString
 -/
 #guard_msgs in
 #eval match Core.StringsToSmt.stringsToSmtProgram varNamedPgm with

@@ -661,17 +661,18 @@ procedure Unrelated()
 #end
 
 -- A datatype holding a string of another carrier, directly (`Box`) or through another datatype
--- (`Pair`), is refused as that string type is: its obligations get an encoding error, and the
--- program's other obligations their verdicts.
+-- (`Pair`), is translated by `stringsToSmt`, its fields written as SMT-LIB strings: its
+-- obligations are decided, and a variable of it is constrained by its membership predicate, so
+-- a counterexample is one of source values and reported.
 /--
 info:
 Obligation: boxEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Box holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❌ fail
 
 Obligation: nestedEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Pair holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❌ fail
 
 Obligation: plain
 Property: assert
@@ -698,12 +699,13 @@ procedure Ints(l : IntList, m : IntList)
 #end
 
 -- `Tree` holds a `cpString` only through `Forest`, declared after it in the same mutual block,
--- so it is refused too; a recursive datatype with no such string, `IntList`, is encoded.
+-- so it is read as holding one too; a recursive datatype with no such string, `IntList`, is
+-- encoded as it is.
 /--
 info:
 Obligation: treeEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Tree holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: intsEq
 Property: assert
@@ -740,21 +742,22 @@ procedure Clean(o : Opt int, p : Opt int)
 
 -- A datatype holds a string of another carrier through a recursive field (`SList`), through
 -- the argument of a type constructor in a field (`Table`), or through a type argument
--- (`Opt Box`), and each is refused; an instance of the same generic datatype without such a
--- string (`Opt int`) is encoded.
+-- (`Opt Box`), and each obligation over it is decided: `SList` and `Table` are translated, and so
+-- is the instance `Opt Box` of the generic `Opt`, at the translated `Box`; an instance without such
+-- a string (`Opt int`) is encoded as it is.
 /--
 info:
 Obligation: listEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type SList holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: tableEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Table holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: optBoxEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type (Opt Box) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: optIntEq
 Property: assert
@@ -762,6 +765,37 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify boxedGraph (options := Core.VerifyOptions.quiet)
+
+private def keptBoxed : StrataDDM.Program :=
+#strata
+program Core;
+datatype Box () { MkBox(v : cpString, f : cpString -> int) };
+datatype Pair () { MkPair(a : Box, n : int) };
+datatype Tree { Leaf(n : int), Node(kids : Forest) }
+datatype Forest { FNil(), FCons(head : Tree, tail : Forest, tag : Box) };
+procedure Two(a : Box, b : Box)
+{
+  check [boxEq]: a == b;
+};
+procedure Nested(p : Pair, q : Pair)
+{
+  check [nestedEq]: p == q;
+};
+procedure Trees(t : Tree, u : Tree)
+{
+  check [treeEq]: t == u;
+};
+#end
+
+-- A datatype `stringsToSmt` keeps as it is (`Box`, whose field `cpString -> int` is one at which
+-- equality is not decided on the encodings) fails the run: no obligation, those over `Pair` or
+-- `Tree` (through `Forest`, declared after it in the same mutual block) included, gets a
+-- verdict.
+/--
+error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: Box
+-/
+#guard_msgs in
+#eval Core.verify keptBoxed (options := Core.VerifyOptions.quiet)
 
 -- A nondeterministic slot of each string type gets that type's empty string as its default in
 -- the Core interpreter, as `string` does.

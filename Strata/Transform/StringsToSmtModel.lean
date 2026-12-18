@@ -512,7 +512,7 @@ theorem heq_of_unit {α β : Type} (ha : α = Unit) (hb : β = Unit) (x : α) (y
   subst ha hb; rfl
 
 /-- What `trTys` accepts, `trTy` accepts of each type. -/
-theorem trTys_all : ∀ {as as' : List LMonoTy}, trTys as = .ok as' → ∀ a ∈ as, ∃ t', trTy a = .ok t'
+theorem trTys_all : ∀ {as as' : List LMonoTy}, trTys {} as = .ok as' → ∀ a ∈ as, ∃ t', trTy {} a = .ok t'
   | [], _, _ => fun a ha => by cases ha
   | x :: xs, as', has => by
     simp only [trTys, bind_ok, pure_ok] at has
@@ -525,8 +525,8 @@ theorem trTys_all : ∀ {as as' : List LMonoTy}, trTys as = .ok as' → ∀ a �
 /-- What `trTy` accepts of a type `.tcons n args` other than a map or a set, it accepts of each
     argument. -/
 theorem trTy_args {t : LMonoTy} {n : String} {args : List LMonoTy} (ht : t = .tcons n args)
-    (hm : n ≠ "Map") (hs : n ≠ "Set") (h : ∃ t', trTy t = .ok t') :
-    ∀ a ∈ args, ∃ t', trTy a = .ok t' := by
+    (hm : n ≠ "Map") (hs : n ≠ "Set") (h : ∃ t', trTy {} t = .ok t') :
+    ∀ a ∈ args, ∃ t', trTy {} a = .ok t' := by
   obtain ⟨t', h⟩ := h
   unfold trTy at h
   split at h
@@ -545,8 +545,8 @@ theorem trTy_args {t : LMonoTy} {n : String} {args : List LMonoTy} (ht : t = .tc
     exact (hall _ _ ht).elim
 
 /-- `trTy` accepts a map type whose keys hold no non-SMT string, and whose values it accepts. -/
-theorem trTy_map {t a b : LMonoTy} (ht : t = .tcons "Map" [a, b]) (h : ∃ t', trTy t = .ok t') :
-    tyHasNonSmtStr a = false ∧ (∃ t', trTy b = .ok t') := by
+theorem trTy_map {t a b : LMonoTy} (ht : t = .tcons "Map" [a, b]) (h : ∃ t', trTy {} t = .ok t') :
+    tyHasNonSmtStr a = false ∧ (∃ t', trTy {} b = .ok t') := by
   obtain ⟨t', h⟩ := h
   unfold trTy at h
   split at h
@@ -567,7 +567,7 @@ theorem trTy_map {t a b : LMonoTy} (ht : t = .tcons "Map" [a, b]) (h : ∃ t', t
     exact (hall _ _ ht).elim
 
 /-- `trTy` refuses a set of values holding a non-SMT string. -/
-theorem trTy_set {t a : LMonoTy} (ht : t = .tcons "Set" [a]) (h : ∃ t', trTy t = .ok t') :
+theorem trTy_set {t a : LMonoTy} (ht : t = .tcons "Set" [a]) (h : ∃ t', trTy {} t = .ok t') :
     tyHasNonSmtStr a = false := by
   obtain ⟨t', h⟩ := h
   unfold trTy at h
@@ -587,14 +587,14 @@ theorem trTy_set {t a : LMonoTy} (ht : t = .tcons "Set" [a]) (h : ∃ t', trTy t
     exact (hall _ _ ht).elim
 
 /-- What `trTy` accepts of a function type, it accepts of its parts. -/
-theorem trTy_arrow {a b : LMonoTy} (h : ∃ t', trTy (.tcons "arrow" [a, b]) = .ok t') :
-    (∃ t', trTy a = .ok t') ∧ (∃ t', trTy b = .ok t') :=
+theorem trTy_arrow {a b : LMonoTy} (h : ∃ t', trTy {} (.tcons "arrow" [a, b]) = .ok t') :
+    (∃ t', trTy {} a = .ok t') ∧ (∃ t', trTy {} b = .ok t') :=
   ⟨trTy_args rfl (by decide) (by decide) h a (by simp),
     trTy_args rfl (by decide) (by decide) h b (by simp)⟩
 
 /-- What `trTy` accepts of a sequence type, it accepts of its elements. -/
-theorem trTy_seq {a : LMonoTy} (h : ∃ t', trTy (.tcons "Sequence" [a]) = .ok t') :
-    ∃ t', trTy a = .ok t' :=
+theorem trTy_seq {a : LMonoTy} (h : ∃ t', trTy {} (.tcons "Sequence" [a]) = .ok t') :
+    ∃ t', trTy {} a = .ok t' :=
   trTy_args rfl (by decide) (by decide) h a (by simp)
 
 /-- Type substitution keeps the number of arguments. -/
@@ -616,7 +616,7 @@ theorem trMono_tcons_cons (n : String) (x : LMonoTy) (xs : List LMonoTy) :
 
 /-- **The default value of a type the phase accepts is related to the default value of its
     translation.** -/
-theorem encRel_default (vt : TyVarVal) (τ : LMonoTy) (hT : ∃ t', trTy τ = .ok t') :
+theorem encRel_default (vt : TyVarVal) (τ : LMonoTy) (hT : ∃ t', trTy {} τ = .ok t') :
     EncRel (tc := tcInterp) vt τ default default := by
   by_cases hfree : tyHasNonSmtStr τ = false
   · exact encRel_self_free vt hfree (fun σ => (default : TyDenote tcInterp vt σ))
@@ -729,7 +729,7 @@ theorem ite_rel {α β : Type} {R : α → β → Prop} {c : Prop} [Decidable c]
   · simp only [hc, ↓reduceIte]; exact h2 hc
 
 /-- **Indexing related sequences gives related values**, the default values out of range. -/
-theorem enc_seqGet (vt : TyVarVal) {A : LMonoTy} (hT : ∃ t', trTy A = .ok t')
+theorem enc_seqGet (vt : TyVarVal) {A : LMonoTy} (hT : ∃ t', trTy {} A = .ok t')
     {s : List (TyDenote tcInterp vt A)} {s' : List (TyDenote tcInterp vt (trMono A))}
     (hs : List.Rel₂ (EncRel vt A) s s') (i : Int) :
     EncRel vt A (seqGet (A.substTyVars vt) (A.substTyVars vt) s i)
@@ -779,7 +779,7 @@ theorem enc_seqAppend (vt : TyVarVal) (A : LMonoTy) :
 
 /-- The model reads `Sequence.select` at a sequence type and at its translation as related
     functions: indexing related sequences gives related elements. -/
-theorem enc_seqSelect (vt : TyVarVal) (A : LMonoTy) (hT : ∃ t', trTy A = .ok t') :
+theorem enc_seqSelect (vt : TyVarVal) (A : LMonoTy) (hT : ∃ t', trTy {} A = .ok t') :
     let ty : LMonoTy := .arrow (seqT A) (.arrow .int A)
     EncRel (tc := tcInterp) vt ty (opInterp "Sequence.select" (ty.substTyVars vt))
       (opInterp "Sequence.select" ((trMono ty).substTyVars vt)) := by
@@ -825,7 +825,7 @@ theorem enc_seqTake (vt : TyVarVal) (A : LMonoTy) :
   exact hs.take _
 
 /-- `Sequence.drop`; a negative count pads with default values, which are related. -/
-theorem enc_seqDrop (vt : TyVarVal) (A : LMonoTy) (hT : ∃ t', trTy A = .ok t') :
+theorem enc_seqDrop (vt : TyVarVal) (A : LMonoTy) (hT : ∃ t', trTy {} A = .ok t') :
     let ty : LMonoTy := .arrow (seqT A) (.arrow .int (seqT A))
     EncRel (tc := tcInterp) vt ty (opInterp "Sequence.drop" (ty.substTyVars vt))
       (opInterp "Sequence.drop" ((trMono ty).substTyVars vt)) := by
@@ -838,8 +838,8 @@ theorem enc_seqDrop (vt : TyVarVal) (A : LMonoTy) (hT : ∃ t', trTy A = .ok t')
 
 /-- The model reads `Sequence.contains` at a sequence type and at its translation as related
     functions, on elements at which equality is decided on the encodings. -/
-theorem enc_seqContains (vt : TyVarVal) (A : LMonoTy) (hT : ∃ t', trTy A = .ok t')
-    (hsafe : eqSafe A = true) :
+theorem enc_seqContains (vt : TyVarVal) (A : LMonoTy) (hT : ∃ t', trTy {} A = .ok t')
+    (hsafe : eqSafe {} A = true) :
     let ty : LMonoTy := .arrow (seqT A) (.arrow A .bool)
     EncRel (tc := tcInterp) vt ty (opInterp "Sequence.contains" (ty.substTyVars vt))
       (opInterp "Sequence.contains" ((trMono ty).substTyVars vt)) := by
@@ -910,7 +910,7 @@ theorem sepConjLaw_model : SepConjLaw (tc := tcInterp) opInterp := fun k v h P�
 
 /-- `Map.split`, at a heap type where equality is decided on the encodings. -/
 theorem enc_mapSplit (vt : TyVarVal) (K V : LMonoTy) (hK : tyHasNonSmtStr K = false)
-    (hV : eqSafe V = true) :
+    (hV : eqSafe {} V = true) :
     let ty : LMonoTy := .arrow (mapT K V) (.arrow (mapT K V) (.arrow (mapT K V) (.arrow V .bool)))
     EncRel (tc := tcInterp) vt ty (opInterp "Map.split" (ty.substTyVars vt))
       (opInterp "Map.split" ((trMono ty).substTyVars vt)) :=
@@ -918,7 +918,7 @@ theorem enc_mapSplit (vt : TyVarVal) (K V : LMonoTy) (hK : tyHasNonSmtStr K = fa
 
 /-- `Map.sepConj`, at a heap type where equality is decided on the encodings. -/
 theorem enc_mapSepConj (vt : TyVarVal) (K V : LMonoTy) (hK : tyHasNonSmtStr K = false)
-    (hV : eqSafe V = true) :
+    (hV : eqSafe {} V = true) :
     let ty : LMonoTy := .arrow (mapT K V) (.arrow (.arrow (mapT K V) .bool)
       (.arrow (.arrow (mapT K V) .bool) (.arrow V .bool)))
     EncRel (tc := tcInterp) vt ty (opInterp "Map.sepConj" (ty.substTyVars vt))
@@ -960,8 +960,8 @@ theorem instTy_free (f : LFunc CoreLParams) (S : Subst)
     model**, at every instance of its signature that the phase accepts: the case of
     `TermProps.OpsEncoded` for the factory's functions. -/
 theorem factory_opsEncoded (vt : TyVarVal) (name : String) (ty : LMonoTy)
-    (hn : isNonSmtStrOpName name = false) (hc : cmpUnsafe name (some ty) = false)
-    (hT : ∃ t', trTy ty = .ok t') (f : LFunc CoreLParams)
+    (hn : isNonSmtStrOpName name = false) (hc : cmpUnsafe {} name (some ty) = false)
+    (hT : ∃ t', trTy {} ty = .ok t') (f : LFunc CoreLParams)
     (hf : Core.Factory.get? name = some f) (hinst : ∃ S, ty = f.instTy S) :
     EncRel (tc := tcInterp) vt ty (opInterp name (ty.substTyVars vt))
       (opInterp name ((trMono ty).substTyVars vt)) := by
@@ -1200,7 +1200,7 @@ theorem factory_opsEncoded (vt : TyVarVal) (name : String) (ty : LMonoTy)
         show seqContainsFunc.func.output = (.tcons "bool" [] : LMonoTy) from rfl] at hty
       simp only [List.map, LMonoTy.subst_tcons, LMonoTys.subst_eq_map, LMonoTy.mkArrow'] at hty
       subst hty
-      have hsafe : eqSafe (LMonoTy.subst S (.ftvar "a")) = true := by
+      have hsafe : eqSafe {} (LMonoTy.subst S (.ftvar "a")) = true := by
         simpa [cmpUnsafe, LMonoTy.arrow, seqContains_base] using hc
       exact enc_seqContains vt _ (trTy_seq (trTy_arrow hT).1) hsafe
     · -- `Sequence.take`
@@ -1289,7 +1289,7 @@ theorem factory_opsEncoded (vt : TyVarVal) (name : String) (ty : LMonoTy)
       subst hty
       have hb : Core.NameMangling.demangledBaseNameAnyPrefix "Map.split" = "Map.split" :=
         by decide
-      have hc' : eqSafe (mapT (LMonoTy.subst S (.ftvar "k")) (LMonoTy.subst S (.ftvar "v"))) =
+      have hc' : eqSafe {} (mapT (LMonoTy.subst S (.ftvar "k")) (LMonoTy.subst S (.ftvar "v"))) =
           true := by
         simpa [cmpUnsafe, hb, LMonoTy.arrow] using hc
       simp only [eqSafe, Bool.and_eq_true, Bool.not_eq_true'] at hc'
@@ -1307,7 +1307,7 @@ theorem factory_opsEncoded (vt : TyVarVal) (name : String) (ty : LMonoTy)
       subst hty
       have hb : Core.NameMangling.demangledBaseNameAnyPrefix "Map.sepConj" = "Map.sepConj" :=
         by decide
-      have hc' : eqSafe (mapT (LMonoTy.subst S (.ftvar "k")) (LMonoTy.subst S (.ftvar "v"))) =
+      have hc' : eqSafe {} (mapT (LMonoTy.subst S (.ftvar "k")) (LMonoTy.subst S (.ftvar "v"))) =
           true := by
         simpa [cmpUnsafe, hb, LMonoTy.arrow] using hc
       simp only [eqSafe, Bool.and_eq_true, Bool.not_eq_true'] at hc'

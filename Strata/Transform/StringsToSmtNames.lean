@@ -9,6 +9,7 @@ public import Strata.Transform.StringsToSmt
 import all Strata.Transform.StringsToSmt
 import Strata.Languages.Core.NameManglingProps
 import Strata.Util.NameProofs
+import Strata.Util.StringProps
 
 /-! # The names `stringsToSmt` generates read back in one way
 
@@ -26,8 +27,15 @@ The functions the phase declares for the terms with no exact translation are num
 (`absName`): two with the same name have the same number, and none is named as a fallback or a
 guard.
 
+The datatypes the phase translates are declared under `<root>.Dt.<name>` (`dtName`), as are
+their constructors and testers: two with the same name have the same source name, none is named
+as a function of a term with no exact translation, a fallback, a guard or `CastU8Off`, and none
+is a name of the program (`dtName_fresh`).
+
 Key results: `tyTag_inj`, `seqOffName_inj`, `seqGuardName_inj`, `seqGuardName_ne_seqOffName`,
-`absName_inj`, `absName_ne_seqOffName`, `absName_ne_seqGuardName`, `genRoot_fresh`. -/
+`absName_inj`, `absName_ne_seqOffName`, `absName_ne_seqGuardName`, `genRoot_fresh`, `dtName_inj`,
+`dtName_ne_absName`, `dtName_ne_seqOffName`, `dtName_ne_seqGuardName`, `dtName_ne_castU8OffName`,
+`dtName_fresh`. -/
 
 public section
 
@@ -152,6 +160,72 @@ theorem absName_ne_seqGuardName (P : String) (k : Nat) (n : String) (a : LMonoTy
 theorem genRoot_fresh (names : List String) :
     ∀ n ∈ names, n.startsWith (genRoot names) = false :=
   fun _ hn => Strata.Name.freshPrefix_free hn
+
+/-- **The translated datatypes are named apart**: two names `dtName P n` under one root are the
+    names of one source name. -/
+theorem dtName_inj {P n₁ n₂ : String} (h : dtName P n₁ = dtName P n₂) : n₁ = n₂ := by
+  have hl := congrArg String.toList h
+  simp only [dtName, String.toList_append, List.append_assoc] at hl
+  exact String.toList_inj.1 (List.append_cancel_left (List.append_cancel_left hl))
+
+/-- After the root, a translated datatype's name continues with `.D`, and the name of a function of
+    a term with no exact translation with `.A`. -/
+theorem dtName_ne_absName (P n : String) (k : Nat) : dtName P n ≠ absName P k := by
+  intro h
+  have hl := congrArg String.toList h
+  simp only [dtName, absName, String.toList_append, List.append_assoc] at hl
+  have hl := List.append_cancel_left hl
+  have hd : (".Dt." : String).toList = ['.', 'D', 't', '.'] := rfl
+  have ha : (".Abs." : String).toList = ['.', 'A', 'b', 's', '.'] := rfl
+  rw [hd, ha] at hl
+  simp at hl
+
+/-- After the root, a translated datatype's name continues with `.D`, and a name under
+    `seqOffPrefix P` with `.S`. -/
+private theorem dtName_ne_seqOff (P n s : String) : dtName P n ≠ seqOffPrefix P ++ s := by
+  intro h
+  have hl := congrArg String.toList h
+  simp only [dtName, seqOffPrefix, String.toList_append, List.append_assoc] at hl
+  have hl := List.append_cancel_left hl
+  have hd : (".Dt." : String).toList = ['.', 'D', 't', '.'] := rfl
+  have hs : (".SeqOff." : String).toList = ['.', 'S', 'e', 'q', 'O', 'f', 'f', '.'] := rfl
+  rw [hd, hs] at hl
+  simp at hl
+
+/-- **A translated datatype's name is no fallback** of a partial `Sequence` operator
+    (`seqOffName`) under the same root. -/
+theorem dtName_ne_seqOffName (P n o : String) (a : LMonoTy) : dtName P n ≠ seqOffName P o a := by
+  simpa only [seqOffName, String.append_assoc] using dtName_ne_seqOff P n _
+
+/-- **A translated datatype's name is no guard** of a partial `Sequence` operator
+    (`seqGuardName`) under the same root. -/
+theorem dtName_ne_seqGuardName (P n o : String) (a : LMonoTy) :
+    dtName P n ≠ seqGuardName P o a := by
+  simpa only [seqGuardName, seqGuardPrefix, String.append_assoc] using dtName_ne_seqOff P n _
+
+/-- **A translated datatype's name is not `CastU8Off`** under the same root. -/
+theorem dtName_ne_castU8OffName (P n : String) : dtName P n ≠ castU8OffName P := by
+  intro h
+  have hl := congrArg String.toList h
+  simp only [dtName, castU8OffName, String.toList_append, List.append_assoc] at hl
+  have hl := List.append_cancel_left hl
+  have hd : (".Dt." : String).toList = ['.', 'D', 't', '.'] := rfl
+  have hc : (".CastU8Off" : String).toList = ['.', 'C', 'a', 's', 't', 'U', '8', 'O', 'f', 'f'] :=
+    rfl
+  rw [hd, hc] at hl
+  simp at hl
+
+/-- **A translated datatype's name is no name of the program**: the root `genRoot names` starts
+    every `dtName`, and no name of `names` starts with it (`genRoot_fresh`). -/
+theorem dtName_fresh (names : List String) (x : String) :
+    ∀ n ∈ names, n ≠ dtName (genRoot names) x := by
+  intro n hn h
+  have hs : (dtName (genRoot names) x).startsWith (genRoot names) = true := by
+    simp only [dtName, String.append_assoc]
+    exact String.startsWith_append_self _ _
+  rw [← h] at hs
+  rw [genRoot_fresh names n hn] at hs
+  cases hs
 
 end Core.StringsToSmt
 

@@ -30,11 +30,11 @@ A translation of these equalities as the equality of the encodings would be unso
 function types: the lambdas of `lamPgm` are equal source functions whose encodings differ at the
 two-character string `"\u{2ffff}\u{1ffff}"`, outside the pairs. With cvc5, only the back end's
 refusals of higher-order terms would stand between such a translation and a wrong pass, so the
-phase refuses each of these equalities, per obligation (`lamPgm`, `havocPgm`, `fnValPgm`,
-`seqPgm`, `distinctFnPgm`). `mapPgm` (`Map cpString int`) is kept as it is. A datatype
-instance holding a non-SMT string is kept as it is, because its fields may hold its
-argument under a function; for `Opt cpString` (`dataPgm`), where they do not, this is an
-incompleteness.
+phase keeps each of these equalities as it is, and the run fails, naming the declarations that
+hold one (`lamPgm`, `havocPgm`, `fnValPgm`, `seqPgm`, `distinctFnPgm`). `mapPgm`
+(`Map cpString int`) is translated, its equality read on the encoded keys. An instance of a
+datatype whose fields may hold its argument under a function is not translated either; one where
+they do not (`Opt cpString`, `dataPgm`) is.
 -/
 
 namespace Strata.Test.StringsToSmtEquality
@@ -104,8 +104,7 @@ lamNeDirect: ❓ unknown
 The assumption makes `f` and `g` equal on every `cpString`, so `havocEq` holds and `havocNe`
 does not. The encoded assumption constrains them on the pairs only. An equality of `f` and `g`
 is not decided on the encodings, and no first-order function reads it, as `f` and `g` are of a
-function type: the phase keeps it as it is, so the SMT encoder refuses `havocNe` and `havocEq` at
-once, before any solver runs, while `pointwise` is decided. -/
+function type: the phase keeps it as it is, so the run fails, `pointwise` included. -/
 
 private def havocPgm : StrataDDM.Program :=
 #strata
@@ -124,25 +123,13 @@ procedure H()
 #end
 
 /--
-info: program Core;
-
-procedure H ()
-{
-  var f@2 : (smtString -> int);
-  var g@3 : (smtString -> int);
-  assume [agree]: forall x : smtString :: str.in.re(x, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x), 2) == 0 ==> f@2(x) == g@3(x);
-  check [havocNe]: !(f@2 == g@3);
-  check [havocEq]: f@2 == g@3;
-  check [pointwise]: f@2("\0𐁡") == g@3("\0𐁡");
-};
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: H
 -/
 #guard_msgs in
 #eval showTranslatedProc havocPgm "H"
 
 /--
-info: havocNe: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-havocEq: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-pointwise: ✅ pass
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: H
 -/
 #guard_msgs in
 #eval run havocPgm
@@ -168,7 +155,11 @@ info: fnNe: ❓ unknown
 #guard_msgs in
 #eval run fnValPgm
 
-/-! ## Maps keyed by `cpString` are kept as they are; other maps and functions are decided -/
+/-! ## Maps keyed by `cpString` are translated; their variables are unconstrained
+
+A map keyed by `cpString` is written at `smtString` keys and its equality read on the encoded
+keys, but its entries at keys that encode no source key are arbitrary: a counterexample to
+`mapNe` may differ from the source only there, so it reads unknown. -/
 
 private def mapPgm : StrataDDM.Program :=
 #strata
@@ -182,7 +173,7 @@ procedure M()
 #end
 
 /--
-info: mapNe: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: mapNe: ❓ unknown
 -/
 #guard_msgs in
 #eval run mapPgm
@@ -209,8 +200,13 @@ procedure S(m1 : Map int cpString, m2 : Map int cpString)
 /--
 info: program Core;
 
+function |StringsToSmt.In.I#Map#2#int#cpString| (x : Map int smtString) : bool {
+  forall i : int :: str.in.re(x[i], re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(x[i]), 2) == 0
+}
 procedure S ()
 {
+  assume [stringsToSmt_range_m1@0_0]: |StringsToSmt.In.I#Map#2#int#cpString|(m1@0);
+  assume [stringsToSmt_range_m2@1_1]: |StringsToSmt.In.I#Map#2#int#cpString|(m2@1);
   var h1@4 : (int -> smtString);
   var h2@5 : (int -> smtString);
   check [mapValEq]: m1@0 == m2@1 ==> m1@0[0] == m2@1[0];
@@ -237,7 +233,7 @@ At `cpString -> bool` elements the phase, which reads the monomorphized `Sequenc
 the operation, keeps it as it is: its element `f` is of a function type, which no first-order
 function reads; at `cpString` it is translated, with the monomorphized function itself, and
 passes. `containsFn` is a tautology, which contextual rewriting decides before the phase;
-`containsFnOpen` holds the function, and the SMT encoder refuses it. -/
+`containsFnOpen` holds the function, so the run fails. -/
 
 private def seqPgm : StrataDDM.Program :=
 #strata
@@ -257,25 +253,13 @@ procedure Q()
 #end
 
 /--
-info: program Core;
-
-procedure Q ()
-{
-  var s@4 : (Sequence (smtString -> bool));
-  var f@5 : (smtString -> bool);
-  var t@6 : (Sequence smtString);
-  check [containsFn]: true;
-  check [containsFnOpen]: Sequence.contains(s@4, f@5);
-  check [containsCp]: Sequence.contains(Sequence.build(t@6, "\0𐁡"), "\0𐁡");
-};
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: Q
 -/
 #guard_msgs in
 #eval showTranslatedProc seqPgm "Q"
 
 /--
-info: containsFn: ✅ pass
-containsFnOpen: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-containsCp: ✅ pass
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: Q
 -/
 #guard_msgs in
 #eval run seqPgm
@@ -284,9 +268,8 @@ containsCp: ✅ pass
 
 The SMT encoder reads a function's body through its formals, which keep no source type, so it
 would not refuse an equality of `cpString -> int` values kept as it is there: the phase keeps
-`eqfg` as it is, its signature not being first-order, and each command that calls it, so the SMT
-encoder refuses every obligation that calls it, before any solver runs, while `direct` is
-refused as in a procedure. -/
+`eqfg` as it is, its signature not being first-order, and each command that calls it, so the run
+fails. -/
 
 private def fnBodyPgm : StrataDDM.Program :=
 #strata
@@ -322,19 +305,16 @@ procedure D()
 #end
 
 /--
-info: eqAgree: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-neAgree: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-vacuous: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-direct: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: eqfg; P; R; D
 -/
 #guard_msgs in
 #eval run fnBodyPgm
 
-/-! ## Only the obligations that hold what has no translation are refused
+/-! ## A program holding what has no translation fails the run
 
-In `P`, the equality of `qfg` has no translation, so that `assert` alone is kept as it is: the
-other obligations of `P` get their verdicts. In `C`, only the `assert` that calls `eqfg`, kept as
-it is, is refused. -/
+In `P`, the equality of `qfg` has no translation, so that `assert` is kept as it is; in `C`, the
+`assert` that calls `eqfg`, kept as it is, is too. The run fails, naming them, and no obligation,
+the exact ones of `P` included, gets a verdict. -/
 
 private def sameProcPgm : StrataDDM.Program :=
 #strata
@@ -356,11 +336,7 @@ procedure C(s : cpString)
 #end
 
 /--
-info: qfg: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-exactP: ✅ pass
-exactFalse: ❓ unknown
-exactC: ✅ pass
-usesEq: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: eqfg; P; C
 -/
 #guard_msgs in
 #eval run sameProcPgm
@@ -368,8 +344,8 @@ usesEq: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no S
 /-! ## A function with no translation and a first-order signature has no body
 
 The body of `allEq` has no translation, and its signature `cpString -> bool` is first-order, so
-the phase declares it with no body: each obligation that reads it, directly or through
-`viaAllEq`, has its counterexamples validated, and is never a confirmed failure. -/
+the translation declares it with no body; the phase fails the run on a function whose body it
+drops, so no obligation, `exactB` included, gets a verdict. -/
 
 private def bodilessPgm : StrataDDM.Program :=
 #strata
@@ -387,22 +363,13 @@ procedure B(s : cpString)
 #end
 
 /--
-info: program Core;
-
-function allEq (s : smtString) : bool;
-function viaAllEq (s : smtString) : bool {
-  allEq(s)
-}
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: allEq
 -/
 #guard_msgs in
 #eval showTranslatedNamed bodilessPgm ["allEq", "viaAllEq"]
 
 /--
-info: exactB: ✅ pass
-callsAllEq: ❓ unknown
-notAllEq: ❓ unknown
-eitherWay: ✅ pass
-through: ❓ unknown
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: allEq
 -/
 #guard_msgs in
 #eval run bodilessPgm
@@ -411,8 +378,8 @@ through: ❓ unknown
 
 `Sequence (cpString -> bool)` and `Map int (cpString -> bool)` hold a function type below the
 top level (`LMonoTy.containsArrow`): an equality of such values is not read through a function,
-whose signature would not be first-order, but kept as it is, and the SMT encoder refuses the
-obligation holding it, while the exact obligation next to it gets its verdict. -/
+whose signature would not be first-order, but kept as it is, and the run fails, the exact
+obligation next to it included. -/
 
 private def nestedFnPgm : StrataDDM.Program :=
 #strata
@@ -434,27 +401,13 @@ procedure N(s : cpString)
 #end
 
 /--
-info: program Core;
-
-procedure N ()
-{
-  assume [stringsToSmt_range_s@0_0]: str.in.re(s@0, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(s@0), 2) == 0;
-  var q@6 : (Sequence (smtString -> bool));
-  var r@7 : (Sequence (smtString -> bool));
-  var m@8 : (Map int (smtString -> bool));
-  var n@9 : (Map int (smtString -> bool));
-  check [seqFnEq]: q@6 == r@7;
-  check [mapFnEq]: m@8 == n@9;
-  check [exactN]: int.le(0, int.div(str.len(s@0), 2));
-};
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: N
 -/
 #guard_msgs in
 #eval showTranslatedProc nestedFnPgm "N"
 
 /--
-info: seqFnEq: 🚨 SMT Encoding Error! SMT encoding: the type (Sequence (arrow cpString bool)) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-mapFnEq: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-exactN: ✅ pass
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: N
 -/
 #guard_msgs in
 #eval run nestedFnPgm
@@ -462,8 +415,7 @@ exactN: ✅ pass
 /-! ## `distinct` states disequalities -/
 
 -- At `cpString -> int` the values are of a function type, which no first-order function reads:
--- the declaration is kept as it is, and it is an assumption of every obligation, each of which
--- the SMT encoder refuses.
+-- the declaration is kept as it is, and the run fails.
 private def distinctFnPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -477,7 +429,7 @@ procedure D(x : cpString)
 #end
 
 /--
-info: afterFs: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: fs
 -/
 #guard_msgs in
 #eval run distinctFnPgm
@@ -501,9 +453,10 @@ procedure D()
 
 /-! ## A datatype instance holding a non-SMT string
 
-A datatype's fields may hold its type argument anywhere, under a function too, and nothing
-relates a value of an instance holding a non-SMT string to its encoding, so the phase keeps what
-writes the type as it is, and the encoder refuses each obligation over it. -/
+An instance of a datatype whose type parameters occur in its fields only where the encoding is one
+to one (here a field of type `a`) is translated at the translated arguments, and equality at it
+is decided on the encodings. `x` and `y` are constrained by the membership predicate of
+`Opt cpString`, so `optOpen` fails. -/
 
 private def dataPgm : StrataDDM.Program :=
 #strata
@@ -519,7 +472,7 @@ procedure O(x : Opt cpString, y : Opt cpString)
 -- `optEq`, a tautology, is decided before the phase, which runs last; `optOpen` reaches it.
 /--
 info: optEq: ✅ pass
-optOpen: 🚨 SMT Encoding Error! SMT encoding: the type (Opt cpString) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+optOpen: ❌ fail
 -/
 #guard_msgs in
 #eval run dataPgm
@@ -592,8 +545,7 @@ order is then refused, since `simplify`, run after `betaReduce` and `lambdaLift`
 phase or without it. The order with the phase right after `monomorphizeFunctions`, which
 `simplify` and the rest of the default order follow, is repaired into the default order with the
 phase last, and runs: the two operations read `s`, of a type holding a function type, so they are
-kept as they are (`abstractAt`), and the SMT encoder refuses the assertion. Either way it does not
-pass. -/
+kept as they are (`abstractAt`), and the run fails. Either way it does not pass. -/
 
 private def twoOpsPgm : StrataDDM.Program :=
 #strata
@@ -617,7 +569,7 @@ info: refused: phase #25 `the verification back end` requires:
     (some (early ++ [Core.passSimplify, Core.passEqualitySimplification]))
 
 /--
-info: twoOps: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: M
 -/
 #guard_msgs in
 #eval do

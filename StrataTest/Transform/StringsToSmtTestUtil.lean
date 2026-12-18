@@ -72,10 +72,11 @@ def showTranslatedDecls (p : StrataDDM.Program) (keep : Core.Decl → Bool) : IO
   | .ok out => IO.println (Core.formatProgram { decls := out.decls.filter keep }).pretty
   | .error e => IO.println s!"error: {e}"
 
-/-- `showTranslatedDecls` of the procedure `name`. -/
+/-- `showTranslatedDecls` of the procedure `name` and the membership predicates it may read. -/
 def showTranslatedProc (p : StrataDDM.Program) (name : String) : IO Unit :=
   showTranslatedDecls p fun
     | .proc q _ => q.header.name.name == name
+    | .func f _ => (f.name.name.splitOn ".In.").length > 1
     | _ => false
 
 /-- `showTranslatedDecls` of the declarations that declare a name in `names`. -/

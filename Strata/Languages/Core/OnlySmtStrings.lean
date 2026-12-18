@@ -119,6 +119,35 @@ mutual
   termination_by Imperative.Block.sizeOf ss
 end
 
+/-- Whether `ty` is a type `base` accepts, or names a datatype of `dts`, or has such a type
+    among its arguments at any depth. -/
+def LMonoTy.holdsIn (base : LMonoTy → Bool) (dts : Std.HashSet String) : LMonoTy → Bool
+  | ty@(.tcons id args) =>
+    base ty || dts.contains id || args.attach.any fun ⟨a, _⟩ => holdsIn base dts a
+  | ty => base ty
+
+/-- The datatypes of `ds` with a constructor field whose type holds a type `base` accepts,
+    directly or through another datatype (`LMonoTy.holdsIn`): the least fixpoint, from the
+    empty set, of adding each datatype with such a field. Each round adds a datatype or stops,
+    so at most `ds.length + 1` rounds run. -/
+def datatypesHolding (base : LMonoTy → Bool) (ds : List (LDatatype CoreLParams.IDMeta)) :
+    Std.HashSet String :=
+  go (ds.length + 1) {}
+where
+  go : Nat → Std.HashSet String → Std.HashSet String
+  | 0, s => s
+  | n + 1, s =>
+    let s' := ds.foldl (fun s d =>
+      if !s.contains d.name &&
+          d.constrs.any (·.args.any fun (_, t) => LMonoTy.holdsIn base s t)
+      then s.insert d.name else s) s
+    if s'.size == s.size then s else go n s'
+
+/-- Whether `ty` is the string type of a carrier other than `smt`. -/
+def LMonoTy.isNonSmtString : LMonoTy → Bool
+  | .cpString | .u16String | .u8String | .u32String => true
+  | _ => false
+
 /-- Whether a signature mentions a string type other than SMT-LIB's. -/
 @[expose] def sigHasNonSmtStr {I : Type} (sig : List (I × LMonoTy)) : Bool :=
   sig.any (tyHasNonSmtStr ·.2)

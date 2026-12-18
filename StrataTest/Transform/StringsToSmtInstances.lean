@@ -23,7 +23,7 @@ function:
 * a trigger operator outside a trigger (`TriggerGroup.addTrigger` at `cpString` and at
   `smtString`, compared on arguments with one encoding, built through the Core API, as the
   parser writes these operators only in triggers): the expression has no translation, so the
-  obligation is kept as it is and gets an encoding error, and it does not pass;
+  obligation is kept as it is and the run fails, naming its procedure;
 * the control: the same comparison on arguments with two encodings;
 * two copies `monomorphizeFunctions` made of `Sequence.select!`, at `Sequence cpString` and at
   `Sequence smtString`, stay two functions of the target, in the program and in the factory;
@@ -91,20 +91,21 @@ private def hasAddTrigger (p : Core.Program) : Bool :=
 #guard !hasAddTrigger (parse trigBase) && hasAddTrigger (trigPgm true) &&
   hasAddTrigger (trigPgm false)
 
--- The assertion is kept as it is, its `cpString` with it, which the SMT encoder refuses.
+-- The assertion is kept as it is, its `cpString` with it, so the run fails.
 /--
-info: wp: trig: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-symbolic: trig: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-symexec: trig: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: wp: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: T
+symbolic: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: T
+symexec: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: T
 -/
 #guard_msgs in
 #eval allVerdicts (trigPgm true)
 
--- The control: the second argument is the encoding of `cp"b"`. The assertion is kept as well.
+-- The control: the second argument is the encoding of `cp"b"`. The assertion is kept as well,
+-- and the run fails.
 /--
-info: wp: trig: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-symbolic: trig: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-symexec: trig: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: wp: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: T
+symbolic: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: T
+symexec: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: T
 -/
 #guard_msgs in
 #eval allVerdicts (trigPgm false)
@@ -137,16 +138,19 @@ private def showCopies (p : Core.Program) : IO Unit :=
   | .error e => IO.println s!"error: {e}"
 
 -- The copies at `cpString` keep their names, and the guard of `select!` at `cpString` reads the
--- copy of `length` at `cpString`.
+-- copy of `length` at `cpString`. The membership predicate of `Sequence cpString` reads its
+-- elements through the copy of `select` at `cpString`, which the factory adds.
 /--
 info: program: $__mono#Sequence.length#cpString : (arrow (Sequence string) int)
 program: $__mono#Sequence.select!#cpString : (arrow (Sequence string) (arrow int string))
+program: $__mono#Sequence.select#cpString : (arrow (Sequence string) (arrow int string))
 program: $__mono#Sequence.select!#string : (arrow (Sequence string) (arrow int string))
 program: $__mono#Sequence.length#string : (arrow (Sequence string) int)
 factory: $__mono#Sequence.select!#cpString : [(Sequence string), int] -> string
 factory: $__mono#Sequence.select!#string : [(Sequence string), int] -> string
 factory: $__mono#Sequence.length#cpString : [(Sequence string)] -> int
 factory: $__mono#Sequence.length#string : [(Sequence string)] -> int
+factory: $__mono#Sequence.select#cpString : [(Sequence string), int] -> string
 -/
 #guard_msgs in
 #eval showCopies (parse copiesPgm)
@@ -268,6 +272,20 @@ symexec: selSmt: ✅ pass
 -/
 #guard_msgs in
 #eval allVerdicts (parse lookalikePgm)
+
+/-! A literal whose builders the program never applies at its instance (one a front end writes
+directly, not one symbolic evaluation folds) has no copy of them in the factory. Its builders are
+named as the copies at its source instance, not as the polymorphic operators, which after the
+translation would be those a native `Sequence smtString` literal is written with; the factory
+then adds those copies. -/
+
+private def directLit : Core.Expression.Expr :=
+  .const default (.sequenceConst (.tcons "cpString" []) #[.strConst .codePoints (Strata.Str.StrOf.mk [97] (by decide))])
+
+/-- info: [$__mono#Sequence.build#cpString, $__mono#Sequence.empty#cpString] -/
+#guard_msgs in
+#eval IO.println ((Lambda.LExpr.getOps (Core.StringsToSmt.expandCarrierLits {}
+  (Lambda.FactoryG.ofArray #[]) directLit)).map (·.name)).eraseDups
 
 end Strata.Test.StringsToSmtInstances
 

@@ -6,6 +6,7 @@
 module
 
 public import Strata.Transform.StringsToSmt
+import Strata.Transform.StringsToSmtProps
 import Strata.Languages.Core.NameManglingProps
 import Strata.DL.Lambda.TypeFactoryElimProps
 import Strata.DL.Lambda.LTyUnifyProps
@@ -325,7 +326,7 @@ theorem encRel_other {τ : LMonoTy} (h : shape τ = .other) (x : TyDenote tc vt 
 
 /-- **Equality is decided on the encodings**, at an `eqSafe` type: two values are equal exactly
     when their encodings are. -/
-theorem encRel_eq_iff (τ : LMonoTy) (hs : eqSafe τ = true)
+theorem encRel_eq_iff (τ : LMonoTy) (hs : eqSafe {} τ = true)
     (x1 x2 : TyDenote tc vt τ) (y1 y2 : TyDenote tc vt (trMono τ))
     (h1 : EncRel vt τ x1 y1) (h2 : EncRel vt τ x2 y2) : x1 = x2 ↔ y1 = y2 := by
   cases hsh : shape τ with
@@ -889,17 +890,17 @@ theorem denote_of_eraseMetadata {tc : TyConstrInterp} (I : OpInterp tc)
     denote nothing, so the term theorem holds outside them (`tr_sound`, at `Tr`). -/
 inductive TrB (P : String) (T : Array AbsKey) (F : Lambda.Factory CoreLParams) : Bool → List LMonoTy → Expr → Expr → Prop where
   /-- A constant: `trConst?`. -/
-  | const {inTrigger Δ m m' c c'} : trConst? c = some c' → c.dataOps = [] →
+  | const {inTrigger Δ m m' c c'} : trConst? {} c = some c' → c.dataOps = [] →
       TrB P T F inTrigger Δ (.const m c) (.const m' c')
   /-- An operator that is not a non-SMT string operation, at the translated type. -/
   | op {inTrigger Δ m m'} {o : CoreIdent} {ty} : isNonSmtStrOpName o.name = false →
       (inTrigger = false → triggerOpNames.contains o.name = false) →
-      cmpUnsafe o.name (some ty) = false →
-      seqSite? o.name (some ty) = none →
-      (∃ t', trTy ty = .ok t') → FactoryInst F o.name ty →
+      cmpUnsafe {} o.name (some ty) = false →
+      seqSite? {} o.name (some ty) = none →
+      (∃ t', trTy {} ty = .ok t') → FactoryInst F o.name ty →
       TrB P T F inTrigger Δ (.op m o (some ty)) (.op m' o (some (trMono ty)))
   /-- A free variable, at the translated type. -/
-  | read {inTrigger Δ m m' x ty} : (∃ t', trTy ty = .ok t') →
+  | read {inTrigger Δ m m' x ty} : (∃ t', trTy {} ty = .ok t') →
       TrB P T F inTrigger Δ (.read m x (some ty)) (.read m' x (some (trMono ty)))
   /-- A bound variable. -/
   | bvar {inTrigger Δ m m' i} : TrB P T F inTrigger Δ (.bvar m i) (.bvar m' i)
@@ -916,7 +917,7 @@ inductive TrB (P : String) (T : Array AbsKey) (F : Lambda.Factory CoreLParams) :
   /-- An equality, at a type where it is decided on the encodings (`eqSafe`). -/
   | eq {inTrigger Δ m m' a a' b b'} : TrB P T F inTrigger Δ a a' → TrB P T F inTrigger Δ b b' →
       (∀ τ, LExpr.HasTypeA (T := CoreLParams) Δ a τ → LExpr.HasTypeA (T := CoreLParams) Δ b τ →
-        eqSafe τ = true) → TrB P T F inTrigger Δ (.eq m a b) (.eq m' a' b')
+        eqSafe {} τ = true) → TrB P T F inTrigger Δ (.eq m a b) (.eq m' a' b')
   /-- A quantifier over a type with no non-SMT string: unchanged (`trMono ty` is `ty`). -/
   | quant {inTrigger Δ m m' k n ty tr tr' b b'} : tyHasNonSmtStr ty = false →
       TrB P T F true (ty :: Δ) tr tr' → TrB P T F inTrigger (ty :: Δ) b b' →
@@ -945,7 +946,7 @@ inductive TrB (P : String) (T : Array AbsKey) (F : Lambda.Factory CoreLParams) :
       signature at `n` (`abstractAt`, then `absResolve`). -/
   | abstr {inTrigger Δ m ty e e₀ n sig atoms'} : LExpr.HasTypeA (T := CoreLParams) Δ e ty →
       e.eraseMetadata = e₀.eraseMetadata →
-      abstractAt P (some Δ) m ty e₀ =
+      abstractAt ⟨P, {}⟩ (some Δ) m ty e₀ =
         .ok (LExpr.mkApp m (.op m ⟨absMark P, ()⟩ (some (.arrow ty sig))) (e₀ :: atoms')) →
       T[n]? = some ⟨e₀, sig⟩ →
       TrB P T F inTrigger Δ e (LExpr.mkApp m (.op m ⟨absName P n, ()⟩ (some sig)) atoms')
@@ -967,16 +968,16 @@ inductive TrB (P : String) (T : Array AbsKey) (F : Lambda.Factory CoreLParams) :
   /-- **A partial `Sequence` operation of two arguments at a carrier site** (`select`, `take`,
       `drop`): the operation in range, its fallback out of range (`seqGuarded`). -/
   | seq2 {inTrigger Δ m m₁ mo m' mo' t base b a s s' i i'} {o : CoreIdent} :
-      seqSite? o.name (some t) = some (base, b, a) → arity t = 2 → SeqShape a t →
-      (∃ t', trTy t = .ok t') → encShaped t = true → FactoryInst F o.name t →
+      seqSite? {} o.name (some t) = some (base, b, a) → arity t = 2 → SeqShape a t →
+      (∃ t', trTy {} t = .ok t') → encShaped t = true → FactoryInst F o.name t →
       TrB P T F inTrigger Δ s s' →
       TrB P T F inTrigger Δ i i' →
       TrB P T F inTrigger Δ (.app m (.app m₁ (.op mo o (some t)) s) i)
         (LExpr.mkApp m' (.op mo' ⟨seqGuardName P o.name a, ()⟩ (some (trMono t))) [s', i'])
   /-- **A partial `Sequence` operation of three arguments at a carrier site** (`update`). -/
   | seq3 {inTrigger Δ m m₁ m₂ mo m' mo' t base b a s s' i i' x x'} {o : CoreIdent} :
-      seqSite? o.name (some t) = some (base, b, a) → arity t = 3 → SeqShape a t →
-      (∃ t', trTy t = .ok t') → encShaped t = true → FactoryInst F o.name t →
+      seqSite? {} o.name (some t) = some (base, b, a) → arity t = 3 → SeqShape a t →
+      (∃ t', trTy {} t = .ok t') → encShaped t = true → FactoryInst F o.name t →
       TrB P T F inTrigger Δ s s' →
       TrB P T F inTrigger Δ i i' →
       TrB P T F inTrigger Δ x x' →
@@ -1019,7 +1020,7 @@ theorem constTy_free {c : LConst} (h : constHasNonSmtStr c = false) :
 
 /-- What `trTcons` accepts is the type constructor applied to the translated arguments. -/
 theorem trTcons_ok {n : String} {args : List LMonoTy} {r : Except String (List LMonoTy)}
-    {t : LMonoTy} (h : trTcons n args r = .ok t) : ∃ as, r = .ok as ∧ t = .tcons n as := by
+    {t : LMonoTy} (h : trTcons {} n args r = .ok t) : ∃ as, r = .ok as ∧ t = .tcons n as := by
   unfold trTcons at h
   split at h
   · cases h
@@ -1033,7 +1034,7 @@ theorem trTcons_ok {n : String} {args : List LMonoTy} {r : Except String (List L
 
 mutual
 /-- **`trTy` is `trMono`** where it succeeds. -/
-theorem trTy_ok (t : LMonoTy) {t' : LMonoTy} (h : trTy t = .ok t') : t' = trMono t := by
+theorem trTy_ok (t : LMonoTy) {t' : LMonoTy} (h : trTy {} t = .ok t') : t' = trMono t := by
   unfold trTy at h
   split at h
   · rename_i n
@@ -1074,7 +1075,7 @@ theorem trTy_ok (t : LMonoTy) {t' : LMonoTy} (h : trTy t = .ok t') : t' = trMono
 termination_by sizeOf t
 decreasing_by all_goals (simp_wf; subst_vars; simp only [LMonoTy.tcons.sizeOf_spec, List.cons.sizeOf_spec]; omega)
 /-- `trTys` is `trMono.trMonos` where it succeeds. -/
-theorem trTys_ok (ts : List LMonoTy) {ts' : List LMonoTy} (h : trTys ts = .ok ts') :
+theorem trTys_ok (ts : List LMonoTy) {ts' : List LMonoTy} (h : trTys {} ts = .ok ts') :
     ts' = trMono.trMonos ts := by
   match ts, h with
   | [], h => simp only [trTys, Except.ok.injEq, List.nil_eq] at h; subst h; rfl
@@ -1086,11 +1087,11 @@ termination_by sizeOf ts
 end
 
 /-- A translated sort is the sort of the translated type. -/
-theorem trSort?_toMonoTy {s s' : LSort} (h : trSort? s = some s') :
+theorem trSort?_toMonoTy {s s' : LSort} (h : trSort? {} s = some s') :
     s'.toMonoTy = trMono s.toMonoTy := by
   simp only [trSort?, Option.bind_eq_some_iff] at h
   obtain ⟨t, ht, hs⟩ := h
-  cases htr : trTy s.toMonoTy with
+  cases htr : trTy {} s.toMonoTy with
   | error e => rw [htr] at ht; cases ht
   | ok t' =>
     rw [htr] at ht
@@ -1167,7 +1168,7 @@ theorem constSort_free {c : LConst} (h : constHasNonSmtStr c = false) (hw : c.wt
     typed: a string of a carrier other than SMT-LIB's becomes an SMT-LIB string, and a sequence
     or map literal the literal of its translated elements (values and default), at the
     translated sort. -/
-theorem trConst_wt (c : LConst) {c' : LConst} (hc : trConst? c = some c') (hw : c.wt = true) :
+theorem trConst_wt (c : LConst) {c' : LConst} (hc : trConst? {} c = some c') (hw : c.wt = true) :
     c'.wt = true ∧ c'.sort.toMonoTy = trMono c.sort.toMonoTy := by
   unfold trConst? at hc
   generalize hcc : c = cc at hc
@@ -1182,9 +1183,10 @@ theorem trConst_wt (c : LConst) {c' : LConst} (hc : trConst? c = some c') (hw : 
     · cases hc
       rename_i hf
       exact ⟨hw, (constSort_free (by simpa using hf) hw).symm⟩
-    · simp only [Option.bind_eq_some_iff, pure, Option.some.injEq, bind] at hc
+    · simp only [Option.bind_eq_some_iff, pure,
+        Option.some.injEq, bind] at hc
       obtain ⟨srt', hsrt, es', hes, rfl⟩ := hc
-      have hrel := attach_mapM_rel (f := trConst?) hes
+      have hrel := attach_mapM_rel (f := trConst? {}) hes
       have hs' := trSort?_toMonoTy hsrt
       rw [LConst_wt_seq] at hw
       refine ⟨?_, ?_⟩
@@ -1207,8 +1209,8 @@ theorem trConst_wt (c : LConst) {c' : LConst} (hc : trConst? c = some c') (hw : 
         simp only [Option.bind_eq_some_iff, pure, Option.some.injEq, bind] at hc
         obtain ⟨vs', hvs, d', hd, es', hes, rfl⟩ := hc
         have hrel0 := attach_mapM_rel
-          (f := fun (kv : LConst × LConst) => (trConst? kv.2).bind fun v' => some (kv.1, v')) hes
-        have hrel : List.Rel₂ (fun a b => b.1 = a.1 ∧ trConst? a.2 = some b.2)
+          (f := fun (kv : LConst × LConst) => (trConst? {} kv.2).bind fun v' => some (kv.1, v')) hes
+        have hrel : List.Rel₂ (fun a b => b.1 = a.1 ∧ trConst? {} a.2 = some b.2)
             es.toList es'.toList :=
           hrel0.imp fun {a b} h => by
             simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
@@ -1223,7 +1225,7 @@ theorem trConst_wt (c : LConst) {c' : LConst} (hc : trConst? c = some c') (hw : 
         · rw [LConst_wt_map]
           simp only [Bool.and_eq_true, decide_eq_true_eq]
           refine ⟨⟨hwd', LSort.toMonoTy_injective (by rw [hsd', hsd, hvs'])⟩, ?_⟩
-          refine wtEntries_of_rel (R := fun a b => trConst? a = some b) hrel
+          refine wtEntries_of_rel (R := fun a b => trConst? {} a = some b) hrel
             (fun a ha b hab hwa hsa => ?_) hwe
           obtain ⟨a1, a2⟩ := a
           have hmem : (a1, a2) ∈ es := Array.mem_def.mpr ha
@@ -1234,6 +1236,13 @@ theorem trConst_wt (c : LConst) {c' : LConst} (hc : trConst? c = some c') (hw : 
           rw [hvs']
           show _ = LMonoTy.tcons "Map" [trMono ks.toMonoTy, trMono vs.toMonoTy]
           rw [trMono_of_free _ (Bool.eq_false_iff.mpr hks)]
+  · -- A datatype value: the empty context translates none, so it is the case below.
+    simp only [DtCtx.translates_empty, Bool.not_false, ↓reduceIte] at hc
+    split at hc
+    · cases hc
+    · cases hc
+      rename_i hf
+      exact ⟨hw, (constSort_free (Bool.eq_false_iff.mpr hf) hw).symm⟩
   · split at hc
     · cases hc
     · cases hc
@@ -1251,7 +1260,7 @@ decreasing_by
 open LExpr in
 /-- A translated constant has the translated type. -/
 theorem trConst_typed {Δ Δ' : List LMonoTy} {m m' : ExprSourceLoc} {c c' : LConst} {τ : LMonoTy}
-    (hc : trConst? c = some c') (h : LExpr.HasTypeA (T := CoreLParams) Δ (LExpr.const m c : Expr) τ) :
+    (hc : trConst? {} c = some c') (h : LExpr.HasTypeA (T := CoreLParams) Δ (LExpr.const m c : Expr) τ) :
     LExpr.HasTypeA (T := CoreLParams) Δ' (LExpr.const m' c' : Expr) (trMono τ) := by
   cases h with
   | const hw =>
@@ -1351,11 +1360,11 @@ theorem absAtoms_mapM_spec {Δ : List LMonoTy} :
       as.mapM (fun
         | .bvar m' i =>
           match (some Δ).bind (·[i]?) with
-          | some t => do pure ((.bvar m' i : Expr), ← trTy t)
+          | some t => do pure ((.bvar m' i : Expr), ← trTy {} t)
           | none => throw "stringsToSmt: a term with no exact translation reads a bound variable of \
               no known type"
         | .read m' x (some t) => do
-          let t' ← trTy t
+          let t' ← trTy {} t
           pure (.read m' x (some t'), t')
         | _ => throw "stringsToSmt: a term with no exact translation reads a variable of no type")
         = .ok args →
@@ -1391,7 +1400,7 @@ theorem absAtoms_mapM_spec {Δ : List LMonoTy} :
     signature. -/
 theorem abstractAt_spec {Δ : List LMonoTy} {m : ExprSourceLoc} {ty sig : LMonoTy} {e : Expr}
     {atoms' : List Expr}
-    (h : abstractAt P (some Δ) m ty e =
+    (h : abstractAt ⟨P, {}⟩ (some Δ) m ty e =
       .ok (LExpr.mkApp m (.op m ⟨absMark P, ()⟩ (some (.arrow ty sig))) (e :: atoms'))) :
     ∃ args : List (Expr × LMonoTy), atoms' = args.map (·.1) ∧
       sig = args.foldr (fun a acc => LMonoTy.arrow a.2 acc) (trMono ty) ∧
@@ -1426,7 +1435,7 @@ theorem foldr_arrow_mkArrow' (r : LMonoTy) :
     translated type of the term. -/
 theorem abstr_typed {Δ : List LMonoTy} {m : ExprSourceLoc} {ty sig : LMonoTy} {e : Expr}
     {atoms' : List Expr} (n : Nat)
-    (h : abstractAt P (some Δ) m ty e =
+    (h : abstractAt ⟨P, {}⟩ (some Δ) m ty e =
       .ok (LExpr.mkApp m (.op m ⟨absMark P, ()⟩ (some (.arrow ty sig))) (e :: atoms'))) :
     LExpr.HasTypeA (T := CoreLParams) (Δ.map trMono)
       (LExpr.mkApp m (.op m ⟨absName P n, ()⟩ (some sig)) atoms') (trMono ty) := by
@@ -2868,9 +2877,9 @@ variable {tc : TyConstrInterp} {I J : OpInterp tc}
 @[expose] def OpsEncoded (F : Lambda.Factory CoreLParams)
     (I J : OpInterp tc) (vt : TyVarVal) : Prop :=
   ∀ (name : String) (ty : LMonoTy), isNonSmtStrOpName name = false →
-    cmpUnsafe name (some ty) = false →
-    seqSite? name (some ty) = none → triggerOpNames.contains name = false →
-    (∃ t', trTy ty = .ok t') → FactoryInst F name ty →
+    cmpUnsafe {} name (some ty) = false →
+    seqSite? {} name (some ty) = none → triggerOpNames.contains name = false →
+    (∃ t', trTy {} ty = .ok t') → FactoryInst F name ty →
     EncRel vt ty (I name (ty.substTyVars vt)) (J name ((trMono ty).substTyVars vt))
 
 /-- The bound of a partial `Sequence` operation's index or count `i` against a length `n`. -/
@@ -2885,9 +2894,9 @@ variable {tc : TyConstrInterp} {I J : OpInterp tc}
 structure SeqSiteParts (P : String) (F : Lambda.Factory CoreLParams) (I J : OpInterp tc)
     (vt : TyVarVal) : Prop where
   inRange : ∀ (name : String) (a r : LMonoTy) base b,
-    seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
+    seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
     FactoryInst F name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) →
-    (∃ t', trTy (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
+    (∃ t', trTy {} (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
     ∀ (s : TyDenote tc vt (.tcons "Sequence" [a]))
       (s' : TyDenote tc vt (.tcons "Sequence" [trMono a])),
       EncRel vt (.tcons "Sequence" [a]) s s' → ∀ i : Int, 0 ≤ i →
@@ -2901,9 +2910,9 @@ structure SeqSiteParts (P : String) (F : Lambda.Factory CoreLParams) (I J : OpIn
           ((trMono (.arrow (.tcons "Sequence" [a]) (.arrow .int r))).substTyVars vt) :
           TyDenote tc vt (.tcons "Sequence" [trMono a]) → Int → TyDenote tc vt (trMono r)) s' i)
   off : ∀ (name : String) (a r : LMonoTy) base b,
-    seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
+    seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
     FactoryInst F name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) →
-    (∃ t', trTy (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
+    (∃ t', trTy {} (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
     encShaped (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = true →
     EncRel vt (.arrow (.tcons "Sequence" [a]) (.arrow .int r))
       (I name ((LMonoTy.arrow (.tcons "Sequence" [a]) (.arrow .int r)).substTyVars vt))
@@ -2913,7 +2922,7 @@ structure SeqSiteParts (P : String) (F : Lambda.Factory CoreLParams) (I J : OpIn
 /-- The names `SeqSiteParts` reads the target interpretation at: the partial `Sequence` operations
     at carrier sites, the lengths their range conditions read, and their fallbacks. -/
 @[expose] def SeqSiteName (P : String) (n : String) : Prop :=
-  (∃ name ty, (seqSite? name ty).isSome ∧
+  (∃ name ty, (seqSite? {} name ty).isSome ∧
     (n = name ∨ ∃ a, n = seqLengthName name a)) ∨
     ∃ name a, n = seqOffName P name a
 
@@ -2923,7 +2932,7 @@ theorem SeqSiteParts.congr {F : Lambda.Factory CoreLParams} {I K K' : OpInterp t
     (h : SeqSiteParts P F I K vt) (hag : ∀ n, SeqSiteName P n → K' n = K n) :
     SeqSiteParts P F I K' vt where
   inRange name a r base b hs hinst hT s s' hss i h0 hb := by
-    have hsite : (seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r)))).isSome :=
+    have hsite : (seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r)))).isSome :=
       by rw [hs]; rfl
     rw [hag _ (.inl ⟨_, _, hsite, .inl rfl⟩)]
     rw [hag (seqLengthName name a) (.inl ⟨_, _, hsite, .inr ⟨_, rfl⟩⟩)] at hb
@@ -2939,9 +2948,9 @@ theorem SeqSiteParts.congr {F : Lambda.Factory CoreLParams} {I K K' : OpInterp t
 @[expose] def SeqSiteOps (P : String) (F : Lambda.Factory CoreLParams) (I J : OpInterp tc)
     (vt : TyVarVal) : Prop :=
   ∀ (name : String) (a r : LMonoTy) base b,
-    seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
+    seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
     FactoryInst F name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) →
-    (∃ t', trTy (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
+    (∃ t', trTy {} (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = .ok t') →
     encShaped (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) = true →
     EncRel vt (.arrow (.tcons "Sequence" [a]) (.arrow .int r))
       (I name ((LMonoTy.arrow (.tcons "Sequence" [a]) (.arrow .int r)).substTyVars vt))
@@ -2963,7 +2972,7 @@ open Classical in
 @[expose] def GuardsByBody (P : String) (F : Lambda.Factory CoreLParams) (J : OpInterp tc)
     (vt : TyVarVal) : Prop :=
   ∀ (name : String) (a r : LMonoTy) base b,
-    seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
+    seqSite? {} name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
     FactoryInst F name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) →
     ∀ (s' : TyDenote tc vt (.tcons "Sequence" [trMono a])) (i : Int),
       ((J (seqGuardName P name a)
@@ -3028,14 +3037,14 @@ theorem denote_seqInRange (hJ : IntBoolOps J) {fv : FreeVarVal CoreLParams tc} {
     the translated type, is related to its value under the source valuation, at every type `trTy`
     accepts. -/
 @[expose] def FreeVarsEncoded (fv fv' : FreeVarVal CoreLParams tc) (vt : TyVarVal) : Prop :=
-  ∀ (x : CoreIdent) (ty : LMonoTy), (∃ t', trTy ty = .ok t') →
+  ∀ (x : CoreIdent) (ty : LMonoTy), (∃ t', trTy {} ty = .ok t') →
     EncRel vt ty (fv x (ty.substTyVars vt)) (fv' x ((trMono ty).substTyVars vt))
 
 /-- The valuations are related by the encoding at each free variable of `e`, at its annotation:
     `FreeVarsEncoded` restricted to the free variables of `e`. -/
 @[expose] def FreeVarsEncodedIn (e : Expr) (fv fv' : FreeVarVal CoreLParams tc) (vt : TyVarVal) :
     Prop :=
-  ∀ (x : CoreIdent) (ty : LMonoTy), (x, some ty) ∈ LExpr.freeVars e → (∃ t', trTy ty = .ok t') →
+  ∀ (x : CoreIdent) (ty : LMonoTy), (x, some ty) ∈ LExpr.freeVars e → (∃ t', trTy {} ty = .ok t') →
     EncRel vt ty (fv x (ty.substTyVars vt)) (fv' x ((trMono ty).substTyVars vt))
 
 /-- **The functions of the terms with no exact translation are interpreted on the encodings**: at
@@ -3048,7 +3057,7 @@ theorem denote_seqInRange (hJ : IntBoolOps J) {fv : FreeVarVal CoreLParams tc} {
     Prop :=
   ∀ (n : Nat) (Δ : List LMonoTy) (m : ExprSourceLoc) (ty sig : LMonoTy) (e : Expr)
     (atoms' : List Expr), T[n]? = some ⟨e, sig⟩ →
-    abstractAt P (some Δ) m ty e =
+    abstractAt ⟨P, {}⟩ (some Δ) m ty e =
       .ok (LExpr.mkApp m (.op m ⟨absMark P, ()⟩ (some (.arrow ty sig))) (e :: atoms')) →
     ∀ (fv fv' : FreeVarVal CoreLParams tc), FreeVarsEncodedIn e fv fv' vt →
     ∀ (bv : BVarVal tc vt Δ) (bv' : BVarVal tc vt (Δ.map trMono)), BRel vt Δ bv bv' →
@@ -3243,7 +3252,7 @@ theorem constVal_enc_free {vt : TyVarVal} {c : LConst} (hf : constHasNonSmtStr c
     no datatype value, so the interpretations agree on its operators. By well-founded recursion on
     the constant: a sequence literal is related element by element, and a map literal, whose keys
     hold no non-SMT string and are kept, value by value at every key and at its default. -/
-theorem constVal_enc {vt : TyVarVal} (c : LConst) {c' : LConst} (hc : trConst? c = some c')
+theorem constVal_enc {vt : TyVarVal} (c : LConst) {c' : LConst} (hc : trConst? {} c = some c')
     (hw : c.wt = true) (hdo : c.dataOps = []) :
     ∀ {τ : LMonoTy} (x : TyDenote tc vt τ) (y : TyDenote tc vt (trMono τ)) {s s' : LSort}
       {xs : SortDenote tc s} {ys : SortDenote tc s'},
@@ -3279,7 +3288,7 @@ theorem constVal_enc {vt : TyVarVal} (c : LConst) {c' : LConst} (hc : trConst? c
       intro τ x y s s' xs ys hxs hys hτ hx hy
       have hcs := constVal_sort hxs
       subst hcs hτ
-      have hrel := attach_mapM_rel (f := trConst?) hes
+      have hrel := attach_mapM_rel (f := trConst? {}) hes
       have hys' := constVal_sort hys
       subst hys'
       change constVal tc I (.seq srt) (.sequenceConst srt ⟨es.toList⟩) = some xs at hxs
@@ -3316,8 +3325,8 @@ theorem constVal_enc {vt : TyVarVal} (c : LConst) {c' : LConst} (hc : trConst? c
         have hcs := constVal_sort hxs
         subst hcs hτ
         have hrel0 := attach_mapM_rel
-          (f := fun (kv : LConst × LConst) => (trConst? kv.2).bind fun v' => some (kv.1, v')) hes
-        have hrel : List.Rel₂ (fun a b => b.1 = a.1 ∧ trConst? a.2 = some b.2)
+          (f := fun (kv : LConst × LConst) => (trConst? {} kv.2).bind fun v' => some (kv.1, v')) hes
+        have hrel : List.Rel₂ (fun a b => b.1 = a.1 ∧ trConst? {} a.2 = some b.2)
             es.toList es'.toList :=
           hrel0.imp fun {a b} h => by
             simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
@@ -3377,6 +3386,13 @@ theorem constVal_enc {vt : TyVarVal} (c : LConst) {c' : LConst} (hc : trConst? c
                   rw [← trSort?_toMonoTy hvs, LSort.toMonoTy_substTyVars])) hy hyk
           · cases hys
         · cases hxs
+  · -- A datatype value: the empty context translates none, so it is the case below.
+    simp only [DtCtx.translates_empty, Bool.not_false, ↓reduceIte] at hc
+    split at hc
+    · cases hc
+    · cases hc; rename_i hf
+      intro τ x y s s' xs ys hxs hys hτ hx hy
+      exact constVal_enc_free (Bool.eq_false_iff.mpr hf) hw hdo x y hxs hys hτ hx hy
   · split at hc
     · cases hc
     · cases hc; rename_i hf
@@ -3398,7 +3414,7 @@ open LExpr in
 /-- A translated constant denotes the encoding of the constant's value. -/
 theorem trConst_sound {fv fv' : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
     {bv : BVarVal tc vt Δ} {bv' : BVarVal tc vt (Δ.map trMono)} {m m' : ExprSourceLoc}
-    {c c' : LConst} {τ : LMonoTy} (hc : trConst? c = some c') (hdo : c.dataOps = [])
+    {c c' : LConst} {τ : LMonoTy} (hc : trConst? {} c = some c') (hdo : c.dataOps = [])
     (h : HasTypeA (T := CoreLParams) Δ (LExpr.const m c : Expr) τ)
     (h' : HasTypeA (T := CoreLParams) (Δ.map trMono) (LExpr.const m' c' : Expr) (trMono τ)) :
     EncRel vt τ (LExpr.denote tc I fv vt bv (.const m c : Expr) τ h)
@@ -4050,7 +4066,11 @@ theorem trB_sound (hI : StrOps I) (hJs : StrOps J) (hJ : IntBoolOps J) (hR : Reg
 
 open LExpr in
 /-- **The expression translation of `stringsToSmt` preserves meaning** outside triggers
-    (`trB_sound` at `Tr`). -/
+    (`trB_sound` at `Tr`). Stated for the empty datatype context (`{}`, `⟨P, {}⟩`): a program with no datatype holding a
+    non-SMT string. Proof debt: the case of translated datatypes, instances, membership
+    predicates and constrained map keys (a context `progCtx` builds that is not `{}`) is open;
+    the target is a Lean proof of this statement for that context, the fallback the tests of
+    `StringsToSmtDatatypes`, `StringsToSmtInstances` and `StringsToSmtEquality`. -/
 theorem tr_sound (hI : StrOps I) (hJs : StrOps J) (hJ : IntBoolOps J) (hR : RegexOps J rd)
     (hO : OffOps P I J) {vt : TyVarVal} (hops : OpsEncoded F I J vt) (hseq : SeqSiteOps P F I J vt)
     (habs : AbsEncoded P T I J vt)
@@ -4188,8 +4208,8 @@ open LExpr in
 /-- **An equality the phase translates is at an `eqSafe` type** (`eqDecided`): the type the
     annotations give either operand is the type of both. -/
 theorem eqSafe_of_eqDecided {Δ : List LMonoTy} {a b : Expr} {τ : LMonoTy}
-    (hd : eqDecided (some Δ) a b = true) (ha : HasTypeA (T := CoreLParams) Δ a τ)
-    (hb : HasTypeA (T := CoreLParams) Δ b τ) : eqSafe τ = true := by
+    (hd : eqDecided {} (some Δ) a b = true) (ha : HasTypeA (T := CoreLParams) Δ a τ)
+    (hb : HasTypeA (T := CoreLParams) Δ b τ) : eqSafe {} τ = true := by
   simp only [eqDecided] at hd
   split at hd
   · rename_i t ht
@@ -4204,15 +4224,15 @@ theorem eqSafe_of_eqDecided {Δ : List LMonoTy} {a b : Expr} {τ : LMonoTy}
   · cases hd
 
 /-- `trTyOpt` is `trMono` on an annotation. -/
-theorem trTyOpt_ok {t : LMonoTy} {o : Option LMonoTy} (h : trTyOpt (some t) = .ok o) :
+theorem trTyOpt_ok {t : LMonoTy} {o : Option LMonoTy} (h : trTyOpt {} (some t) = .ok o) :
     o = some (trMono t) := by
   simp only [trTyOpt, bind_ok, pure_ok] at h
   obtain ⟨t', ht, rfl⟩ := h
   rw [trTy_ok _ ht]
 
 /-- Where `trTyOpt` succeeds on an annotation, `trTy` does. -/
-theorem trTy_ok_of_trTyOpt {t : LMonoTy} {o : Option LMonoTy} (h : trTyOpt (some t) = .ok o) :
-    ∃ t', trTy t = .ok t' := by
+theorem trTy_ok_of_trTyOpt {t : LMonoTy} {o : Option LMonoTy} (h : trTyOpt {} (some t) = .ok o) :
+    ∃ t', trTy {} t = .ok t' := by
   simp only [trTyOpt, bind_ok, pure_ok] at h
   obtain ⟨t', ht, _⟩ := h
   exact ⟨t', ht⟩
@@ -4548,7 +4568,7 @@ inductive CovApp (F : Lambda.Factory CoreLParams)
         o.name = opName c op ∧ ∃ t, ty = some t ∧ opTy c op = some t) ∧
       foldLit? (LExpr.mkApp m (.op mo o ty) args) = none ∧
       (∀ a, args = [a] → (foldLit? a).bind (evalLit? o.name) = none)) →
-      (∀ s t, seqSite? o.name ty = some s → ty = some t →
+      (∀ s t, seqSite? {} o.name ty = some s → ty = some t →
         SeqShape s.2.2 t ∧ (arity t = 2 ∨ arity t = 3) ∧ encShaped t = true) →
       (∀ t, ty = some t → FactoryInst F o.name t) →
       CovApp F Δ m (.op mo o ty) args
@@ -4747,7 +4767,7 @@ theorem except_mapM_length {ε α β : Type} {f : α → Except ε β} :
     or a variable of function type, or the placeholder applied to the term and to one translated
     variable per variable it reads. -/
 theorem abstractAt_cases {Δ? : Option (List LMonoTy)} {m : ExprSourceLoc} {ty : LMonoTy}
-    {e o : Expr} (h : abstractAt P Δ? m ty e = .ok o) :
+    {e o : Expr} (h : abstractAt ⟨P, {}⟩ Δ? m ty e = .ok o) :
     (o = e ∧ exprHasNonSmtStr e = true) ∨
       ∃ sig atoms', o = LExpr.mkApp m (.op m ⟨absMark P, ()⟩ (some (LMonoTy.arrow ty sig))) (e :: atoms') ∧
         atoms'.length = (absAtoms e).length := by
@@ -4848,7 +4868,7 @@ theorem abstractAt_tr {inTrigger : Bool} {Δ : List LMonoTy} {m : ExprSourceLoc}
     {e e₀ o : Expr} (idx : AbsKey → Option Nat) (hidx : ∀ k n, idx k = some n → T[n]? = some k)
     (hty : LExpr.HasTypeA (T := CoreLParams) Δ e ty) (hmeta : e.eraseMetadata = e₀.eraseMetadata)
     (hmf : markFree P e₀ = true)
-    (h : abstractAt P (some Δ) m ty e₀ = .ok o) (hc : Clean P (absRes P idx o)) :
+    (h : abstractAt ⟨P, {}⟩ (some Δ) m ty e₀ = .ok o) (hc : Clean P (absRes P idx o)) :
     TrB P T F inTrigger Δ e (absRes P idx o) := by
   rcases abstractAt_cases h with ⟨rfl, hns⟩ | ⟨sig, atoms', rfl, hlen⟩
   · rw [absRes_of_markFree idx hmf] at hc; rw [hc.1] at hns; cases hns
@@ -4937,7 +4957,7 @@ theorem absRes_constraint (idx : AbsKey → Option Nat) {m : ExprSourceLoc} {c :
 /-- **A placeholder applied to more arguments than its term reads is no site**, nor a term
     `abstractAt` keeps that heads no site. -/
 private theorem absSite_go_abstractAt {Δ? : Option (List LMonoTy)} {m : ExprSourceLoc} {ty : LMonoTy}
-    {e o : Expr} (h : abstractAt P Δ? m ty e = .ok o)
+    {e o : Expr} (h : abstractAt ⟨P, {}⟩ Δ? m ty e = .ok o)
     (he : ∀ a args, absSite?.go P e (a :: args) = none) :
     ∀ a args, absSite?.go P o (a :: args) = none := by
   rcases abstractAt_cases h with ⟨rfl, _⟩ | ⟨sig, atoms', rfl, hlen⟩
@@ -4952,7 +4972,7 @@ private theorem absSite_go_abstractAt {Δ? : Option (List LMonoTy)} {m : ExprSou
     under more arguments. -/
 private theorem absSite_go_trExprIn {Δ? : Option (List LMonoTy)} {f f' : Expr}
     (hnapp : ∀ m g b, f ≠ .app m g b) (hnop : ∀ mo o ty, f ≠ .op mo o ty)
-    (h : trExprIn P Δ? f = .ok f') : ∀ a args, absSite?.go P f' (a :: args) = none := by
+    (h : trExprIn ⟨P, {}⟩ Δ? f = .ok f') : ∀ a args, absSite?.go P f' (a :: args) = none := by
   have hf : ∀ a args, absSite?.go P f (a :: args) = none := by
     intro a args
     cases f <;> first | rfl | exact absurd rfl (hnapp _ _ _) | exact absurd rfl (hnop _ _ _)
@@ -5046,15 +5066,15 @@ theorem trApp_op_tail {inTrigger : Bool} {Δ : List LMonoTy} {m mo : ExprSourceL
         | some c => do
           match ← trOp? P m c opn (args.map (·.2)) with
           | some e' => return e'
-          | none => (abstractAt P (some Δ) m (LMonoTy.arrowResult args.length t)
+          | none => (abstractAt ⟨P, {}⟩ (some Δ) m (LMonoTy.arrowResult args.length t)
               (LExpr.mkApp m (.op mo o (some t)) (args.map (·.1))))
-        | none => abstractAt P (some Δ) m (LMonoTy.arrowResult args.length t)
+        | none => abstractAt ⟨P, {}⟩ (some Δ) m (LMonoTy.arrowResult args.length t)
             (LExpr.mkApp m (.op mo o (some t)) (args.map (·.1)))
-      | _ => abstractAt P (some Δ) m (LMonoTy.arrowResult args.length t)
+      | _ => abstractAt ⟨P, {}⟩ (some Δ) m (LMonoTy.arrowResult args.length t)
           (LExpr.mkApp m (.op mo o (some t)) (args.map (·.1)))) = Except.ok e')
     (hc : Clean P (absRes P idx e')) : TrB P T F inTrigger Δ src (absRes P idx e') := by
   have hmeta := Spine.eraseMetadata (m := m) hsp
-  have habs := fun {o'} (h : abstractAt P (some Δ) m (LMonoTy.arrowResult args.length t)
+  have habs := fun {o'} (h : abstractAt ⟨P, {}⟩ (some Δ) m (LMonoTy.arrowResult args.length t)
       (LExpr.mkApp m (.op mo o (some t)) (args.map (·.1))) = .ok o')
       (hc : Clean P (absRes P idx o')) =>
     abstractAt_tr (F := F) (inTrigger := inTrigger) idx hidx hty hmeta
@@ -5226,7 +5246,7 @@ theorem trExpr_tr (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option N
     ∀ {inTrigger : Bool} {Δ : List LMonoTy} {e : Expr},
     Cov F Δ e → (inTrigger = false → triggerOpOutside e = false) →
     ∀ {τ : LMonoTy} {e' : Expr}, HasTypeA (T := CoreLParams) Δ e τ →
-      trExprIn P (some Δ) e = .ok e' → markFree P e = true → Clean P (absRes P idx e') →
+      trExprIn ⟨P, {}⟩ (some Δ) e = .ok e' → markFree P e = true → Clean P (absRes P idx e') →
       TrB P T F inTrigger Δ e (absRes P idx e')
   | _, _, _, .const hdo, _, _, _, h, htr, hmf, hc => by
     rw [trExprIn.eq_def] at htr
@@ -5291,9 +5311,9 @@ theorem trExpr_tr (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option N
     cases h with
     | quant htrT hbT =>
     -- The trigger: kept as its translation, or dropped.
-    have htrig : ∀ trg, triggerOf m₀ tr₀ (trExprIn P (some (t₀ :: Δ₀)) tr₀) = trg →
+    have htrig : ∀ trg, triggerOf m₀ tr₀ (trExprIn ⟨P, {}⟩ (some (t₀ :: Δ₀)) tr₀) = trg →
         Clean P (absRes P idx trg) →
-        (∃ tr', trExprIn P (some (t₀ :: Δ₀)) tr₀ = .ok tr' ∧ trg = tr' ∧
+        (∃ tr', trExprIn ⟨P, {}⟩ (some (t₀ :: Δ₀)) tr₀ = .ok tr' ∧ trg = tr' ∧
           TrB P T F true (t₀ :: Δ₀) tr₀ (absRes P idx tr')) ∨ trg = LExpr.noTrigger m₀ := by
       intro trg htt hct
       rcases triggerOf_cases htt with ⟨tr', htr', htrg⟩ | hn
@@ -5301,7 +5321,7 @@ theorem trExpr_tr (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option N
         exact .inl ⟨tr', htr', htrg,
           trExpr_tr hP0 idx hidx htrc (by intro h; cases h) htrT htr' hmf.1 hct⟩
       · exact .inr hn
-    generalize htt : triggerOf m₀ tr₀ (trExprIn P (some (t₀ :: Δ₀)) tr₀) = trg at rest
+    generalize htt : triggerOf m₀ tr₀ (trExprIn ⟨P, {}⟩ (some (t₀ :: Δ₀)) tr₀) = trg at rest
     split at rest
     · rename_i c hc'
       simp only [bind_ok] at rest
@@ -5403,7 +5423,7 @@ theorem trApp_tr (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option Na
         HasTypeA (T := CoreLParams) Δ src τ → markFree P src = true →
         (∀ p ∈ args, Clean P (absRes P idx p.2) → TrB P T F inTrigger Δ p.1 (absRes P idx p.2)) →
         (inTrigger = false → triggerOpOutside src = false) →
-        trAppIn P (some Δ) m f args = .ok e' → Clean P (absRes P idx e') →
+        trAppIn ⟨P, {}⟩ (some Δ) m f args = .ok e' → Clean P (absRes P idx e') →
         TrB P T F inTrigger Δ src (absRes P idx e')
   | _, _, _, _, _, .app hb hcov, args, hargs, _, _, _, hsp, h, hmf, hP, htg, htr, hc => by
     rw [trAppIn] at htr
@@ -5476,7 +5496,7 @@ theorem trApp_tr (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option Na
           simp only [bind_ok] at htr
           obtain ⟨t', ht', htr⟩ := htr
           obtain rfl := trTy_ok t ht'
-          have hT : ∃ t', trTy t = .ok t' := ⟨_, ht'⟩
+          have hT : ∃ t', trTy {} t = .ok t' := ⟨_, ht'⟩
           rcases har with h2 | h3
           · rw [h2, List.length_map] at hlen'
             match args, hlen' with
@@ -5507,10 +5527,10 @@ theorem trApp_tr (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option Na
         obtain rfl := HasTypeA.op_inv_opt hfT
         have hT := trTy_ok_of_trTyOpt hty'
         obtain rfl := trTyOpt_ok hty'
-        rw [absRes_mkApp_op hho] at hc ⊢
+        rw [DtCtx.opName_empty, absRes_mkApp_op hho] at hc ⊢
         rw [clean_mkApp] at hc
-        have hnone : seqSite? o.name (some tyF) = none := by
-          cases hs : seqSite? o.name (some tyF) with
+        have hnone : seqSite? {} o.name (some tyF) = none := by
+          cases hs : seqSite? {} o.name (some tyF) with
           | none => rfl
           | some p =>
             obtain ⟨base, b, a⟩ := p
@@ -5561,7 +5581,8 @@ open LExpr in
     is well typed at `trMono τ` in the translated context and, for all free- and bound-variable
     valuations related by the encoding (at the free variables of `e`, `FreeVarsEncodedIn`, and
     `BRel`), it denotes under `J` the encoding of what `e` denotes under `I` (`EncRel τ`; for
-    `int`, `bool` and every other type without a non-SMT string, the same value). -/
+    `int`, `bool` and every other type without a non-SMT string, the same value). Stated for the empty datatype context (`{}`, `⟨P, {}⟩`): a program with no datatype holding a
+    non-SMT string. The translated case is proof debt, as recorded at `tr_sound`. -/
 theorem trExpr_sound (hI : StrOps I) (hJs : StrOps J) (hJ : IntBoolOps J) (hR : RegexOps J rd)
     (hO : OffOps P I J) {vt : TyVarVal} (hops : OpsEncoded F I J vt) (hseq : SeqSiteOps P F I J vt)
     (habs : AbsEncoded P T I J vt) (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option Nat)
@@ -5569,7 +5590,7 @@ theorem trExpr_sound (hI : StrOps I) (hJs : StrOps J) (hJ : IntBoolOps J) (hR : 
     {fv fv' : FreeVarVal CoreLParams tc}
     {Δ : List LMonoTy} {e e' : Expr} (hfv : FreeVarsEncodedIn e fv fv' vt)
     (htrig : triggerOpOutside e = false) {τ : LMonoTy}
-    (hc : Cov F Δ e) (h : HasTypeA (T := CoreLParams) Δ e τ) (htr : trExprIn P (some Δ) e = .ok e')
+    (hc : Cov F Δ e) (h : HasTypeA (T := CoreLParams) Δ e τ) (htr : trExprIn ⟨P, {}⟩ (some Δ) e = .ok e')
     (hmf : markFree P e = true) (hcl : Clean P (absRes P idx e')) :
     ∃ h' : HasTypeA (T := CoreLParams) (Δ.map trMono) (absRes P idx e') (trMono τ),
       ∀ (bv : BVarVal tc vt Δ) (bv' : BVarVal tc vt (Δ.map trMono)), BRel vt Δ bv bv' →
@@ -5589,12 +5610,12 @@ theorem trExpr_sound_bool (hI : StrOps I) (hJs : StrOps J) (hJ : IntBoolOps J)
     (hidx : ∀ k n, idx k = some n → T[n]? = some k)
     {fv fv' : FreeVarVal CoreLParams tc} {e e' : Expr} (hfv : FreeVarsEncodedIn e fv fv' vt)
     (htrig : triggerOpOutside e = false) (hc : Cov F [] e)
-    (h : HasTypeA (T := CoreLParams) [] e .bool) (htr : trExpr P e = .ok e')
+    (h : HasTypeA (T := CoreLParams) [] e .bool) (htr : trExpr ⟨P, {}⟩ e = .ok e')
     (hmf : markFree P e = true) (hcl : Clean P (absRes P idx e')) :
     ∃ h' : HasTypeA (T := CoreLParams) [] (absRes P idx e') .bool,
       (LExpr.denote tc J fv' vt .nil (absRes P idx e') .bool h' : Bool) =
         LExpr.denote tc I fv vt .nil e .bool h := by
-  have htr' : trExprIn P (some []) e = .ok e' := by
+  have htr' : trExprIn ⟨P, {}⟩ (some []) e = .ok e' := by
     simpa only [trExpr, htrig, Bool.false_eq_true, ↓reduceIte] using htr
   obtain ⟨h', hrel⟩ :=
     trExpr_sound hI hJs hJ hR hO hops hseq habs hP0 idx hidx hfv htrig hc h htr' hmf hcl
@@ -5654,7 +5675,7 @@ open Classical in
 /-- **A cell of a split, read on encodings**: at a type where equality is decided on the
     encodings (`eqSafe`), the cell condition of `Map.split` holds of encoded cells exactly when it
     holds of the cells. -/
-theorem splitCell_iff (vt : TyVarVal) {V : LMonoTy} (hV : eqSafe V = true)
+theorem splitCell_iff (vt : TyVarVal) {V : LMonoTy} (hV : eqSafe {} V = true)
     {a a₁ a₂ d : TyDenote tc vt V} {b b₁ b₂ e : TyDenote tc vt (trMono V)}
     (h : EncRel vt V a b) (h₁ : EncRel vt V a₁ b₁) (h₂ : EncRel vt V a₂ b₂)
     (hd : EncRel vt V d e) :
@@ -5677,7 +5698,7 @@ open Classical in
 /-- `Map.split`, at a heap type where equality is decided on the encodings: its keys hold no
     non-SMT string and its values are `eqSafe`. -/
 theorem enc_mapSplit_of (vt : TyVarVal) {I J : OpInterp tc} (hI : SplitLaw I) (hJ : SplitLaw J)
-    (K V : LMonoTy) (hK : tyHasNonSmtStr K = false) (hV : eqSafe V = true) :
+    (K V : LMonoTy) (hK : tyHasNonSmtStr K = false) (hV : eqSafe {} V = true) :
     let ty : LMonoTy := .arrow (mapT K V) (.arrow (mapT K V) (.arrow (mapT K V) (.arrow V .bool)))
     EncRel (tc := tc) vt ty (I "Map.split" (ty.substTyVars vt))
       (J "Map.split" ((trMono ty).substTyVars vt)) := by
@@ -5693,7 +5714,7 @@ open Classical in
     has each cell either the heap's or the default, so a split of the encoded heap is the
     encoding of a split of the heap, cell by cell, and conversely: the two existentials agree. -/
 theorem enc_mapSepConj_of (vt : TyVarVal) {I J : OpInterp tc} (hI : SepConjLaw I)
-    (hJ : SepConjLaw J) (K V : LMonoTy) (hK : tyHasNonSmtStr K = false) (hV : eqSafe V = true) :
+    (hJ : SepConjLaw J) (K V : LMonoTy) (hK : tyHasNonSmtStr K = false) (hV : eqSafe {} V = true) :
     let ty : LMonoTy := .arrow (mapT K V) (.arrow (.arrow (mapT K V) .bool)
       (.arrow (.arrow (mapT K V) .bool) (.arrow V .bool)))
     EncRel (tc := tc) vt ty (I "Map.sepConj" (ty.substTyVars vt))

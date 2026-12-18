@@ -15,9 +15,9 @@ meta section
 /-!
 # `stringsToSmt` runs last in every default order, and what it requires
 
-Every default order ends with the phase, and the back end does not require `onlySmtStrings`:
-an obligation the phase cannot translate keeps its string of another carrier and gets an
-encoding error, as before the phase existed. `Strata.Core.withStringsToSmt` puts the phase
+Every default order ends with the phase. When an obligation may read a declaration the phase
+cannot translate, the run fails with one error naming it; a declaration no obligation reads is
+dropped. `Strata.Core.withStringsToSmt` puts the phase
 last, right before the back end, where the order validates; an order with a phase after it is
 repaired, with a warning, by moving it last. From the other facts the phase requires, the phase
 alone is refused, and the
@@ -318,19 +318,18 @@ Vfail: ❓ unknown
 
 /-! ## A kept declaration over a translated function
 
-The datatype `Named` has a `cpString` field, so the phase keeps it and the axiom over it as they
-are, while it translates `g` and the procedure. The kept axiom refers to `g` at its source type,
+The datatype `Named` has a field `cpString -> int`, at which equality is not decided on the
+encodings, so the phase keeps it and the axiom over it as they are, while it translates `g` and the procedure. The kept axiom refers to `g` at its source type,
 `cpString -> int`, and the translated goal to `g` at `string -> int`: were the two read as one
 symbol, the axiom could make the goal's facts inconsistent and the goal pass vacuously. The
-encoder refuses every type holding a string of another carrier (`LMonoTy.toSMTType`), so an
-obligation the kept axiom is sent with gets an encoding error, and one it is pruned from is
-decided without it. `vac` fails in the source (the axiom makes `g` zero on every name, so on
-`s`): it must not pass. -/
+phase fails the run on a program with a declaration it keeps as it is, so no obligation is
+decided. `vac` fails in the source (the axiom makes `g` zero on every name, so on `s`): it must
+not pass. -/
 
 private def keptOverTranslatedPgm : StrataDDM.Program :=
 #strata
 program Core;
-datatype Named () { MkNamed(name: cpString) };
+datatype Named () { MkNamed(name: cpString, h: cpString -> int) };
 function g (s : cpString) : int;
 axiom [kept]: forall n : Named :: g(Named..name(n)) == 0;
 procedure P(s : cpString)
@@ -340,7 +339,7 @@ procedure P(s : cpString)
 #end
 
 /--
-info: vac: 🚨 SMT Encoding Error! SMT encoding: the type Named holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: Named; kept
 -/
 #guard_msgs in
 #eval do (← verdictLines (parse keptOverTranslatedPgm)).forM IO.println
@@ -468,8 +467,12 @@ procedure T(s : Sequence cpString)
 /--
 info: program Core;
 
+function |StringsToSmt.In.I#Sequence#1#cpString| (x : Sequence smtString) : bool {
+  forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(x)) ==> str.in.re(Sequence.select(x, i), re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(Sequence.select(x, i)), 2) == 0
+}
 procedure T ()
 {
+  assume [stringsToSmt_range_s@0_0]: |StringsToSmt.In.I#Sequence#1#cpString|(s@0);
   assume [all]: forall t : smtString ::  { Sequence.contains(s@0, t) }
     str.in.re(t, re.*(re.concat(re.range("\0", "п"), re.range("𐀀", "𐏿")))) && int.mod(str.len(t), 2) == 0 ==> Sequence.contains(s@0, t);
   check [trig]: Sequence.contains(s@0, "\0𐁡");
@@ -596,15 +599,15 @@ usesH: ❓ unknown
 /-! `Map.sepImp` quantifies over every heap that splits off from its heap, so at a type holding a
 `cpString` the phase does not translate it: the translated quantification would range over maps
 whose cells are not encodings, and no first-order function can read it, as its predicates are of
-a function type, so it is kept as it is and the SMT encoder refuses `sep`. `Map.sepConj` at
+a function type, so it is kept as it is and the run of `sepPgm` fails. `Map.sepConj` at
 `Map int cpString` is translated, since its value type is `eqSafe` and a split of an encoded heap
-has encoded cells, but a predicate over such heaps written as a lambda is a function of a type
-holding a `cpString` inside, so the phase reads the application through an uninterpreted
-function of the heap, and `sepFact` and `sepWrong`
-are unknown rather than pass and fail. These pins are a tripwire: when they stop being unknown (a
-change lets the phase state predicates over such heaps), replace them with the check they stand
-for, `sepFact` passing and `sepWrong` failing; likewise when `sep` gets a verdict,
-`Map.sepImp` at carrier types needs its own argument. -/
+has encoded cells, and the heap is constrained by the membership predicate of
+`Map int cpString` (each cell an encoding): `sepFact` passes (`sepConjPgm`). A predicate over
+such heaps written
+as a lambda is a function of a type holding a `cpString` inside, which the phase reads through an
+uninterpreted function of the heap, so a counterexample to `sepWrong` may be one no source run
+has, and it reads unknown rather than fail. When `sep` gets a verdict, `Map.sepImp` at carrier
+types needs its own argument. -/
 
 private def sepPgm : StrataDDM.Program :=
 #strata
@@ -624,20 +627,37 @@ procedure C(h : Map int cpString)
 #end
 
 /--
-info: sep: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
-plain: ✅ pass
-sepFact: ❓ unknown
-sepWrong: ❓ unknown
+info: error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: S
 -/
 #guard_msgs in
 #eval do (← verdictLines (parse sepPgm)).forM IO.println
+
+private def sepConjPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure C(h : Map int cpString)
+{
+  assume [conj]: Map.sepConj(h, fun m : Map int cpString => m[0] == cp"a",
+    fun m : Map int cpString => true, cp"");
+  check [sepFact]: h[0] == cp"a";
+  check [sepWrong]: h[0] == cp"b";
+};
+#end
+
+/--
+info: sepFact: ✅ pass
+sepWrong: ❓ unknown
+-/
+#guard_msgs in
+#eval do (← verdictLines (parse sepConjPgm)).forM IO.println
 
 /-! `Map.split` and `Map.sepConj` compare each cell of a heap with the default, an equality at the
 heap's value type, and a target heap has cells at keys that encode no source key. They are
 translated only at an `eqSafe` heap type, keys and values: at `Map int (cpString -> int)` the
 cell equality is not decided on the encodings (two encodings of the same function can differ off
 the image), so the phase reads both through uninterpreted functions; at `Map cpString int` the
-keys hold a non-SMT string, a map type the phase refuses outright, as it does every such map. The
+keys hold a non-SMT string, which `trExpr` refuses with no program context (in a program, the
+keys' constraint reads such a map's equality on the encoded keys, `mapKeyEqTy?`). The
 surface syntax always applies them, so these cases are built as Core expressions: the operator is
 read off its own annotation, so applied to fewer arguments or passed as a value, it is a value of
 a function type, kept as it is, and with no annotation at all it is refused; at
@@ -659,16 +679,16 @@ private def opE (name : String) (ty : Option LMonoTy) : Core.Expression.Expr :=
 
 /-- Whether translating `e` reads some part of it through an uninterpreted function. -/
 private def abstracted (e : Core.Expression.Expr) : Bool :=
-  Core.StringsToSmt.abstracts Core.StringsToSmt.genRootBase e
+  Core.StringsToSmt.abstracts { root := Core.StringsToSmt.genRootBase } e
 
 /-- Whether translating `e` gives `e` itself. -/
 private def keptAsIs (e : Core.Expression.Expr) : Bool :=
-  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase e with
+  match Core.StringsToSmt.trExpr { root := Core.StringsToSmt.genRootBase } e with
   | .ok e' => e' == e
   | .error _ => false
 
 -- Unapplied, at a value type that is not `eqSafe`: a value of a function type, which no
--- first-order function reads, so kept as it is, for the SMT encoder to refuse.
+-- first-order function reads, so kept as it is, and a run over it fails.
 #guard keptAsIs
   (opE "Map.sepConj" (some (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int))))
 #guard keptAsIs
@@ -676,14 +696,14 @@ private def keptAsIs (e : Core.Expression.Expr) : Bool :=
 -- Passed as a value, the argument of a function `g`: the argument is kept as it is too.
 #guard
   let sepConj := opE "Map.sepConj" (some (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int)))
-  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase
+  match Core.StringsToSmt.trExpr { root := Core.StringsToSmt.genRootBase }
     (.app default (opE "g" (some (.arrow (sepConjTy fnHeapTy (.arrow (.tcons "cpString" []) .int))
       .bool))) sepConj) with
   | .ok (.app _ _ a) => a == sepConj
   | _ => false
 /-- Whether the phase refuses to translate `e`. -/
 private def refused (e : Core.Expression.Expr) : Bool :=
-  match Core.StringsToSmt.trExpr Core.StringsToSmt.genRootBase e with
+  match Core.StringsToSmt.trExpr { root := Core.StringsToSmt.genRootBase } e with
   | .ok _ => false
   | .error _ => true
 
@@ -691,7 +711,7 @@ private def refused (e : Core.Expression.Expr) : Bool :=
 #guard refused (opE "Map.sepConj" none)
 #guard refused (opE "Map.split" none)
 
--- At a heap type whose keys hold a `cpString`: refused, as every such map is.
+-- At a heap type whose keys hold a `cpString`, with no program context: refused.
 #guard refused (opE "Map.sepConj" (some (sepConjTy cpKeyHeapTy .int)))
 #guard refused (opE "Map.split" (some (splitTy cpKeyHeapTy .int)))
 -- At an `eqSafe` heap type: translated.
