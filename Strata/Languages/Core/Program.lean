@@ -242,6 +242,18 @@ def Decl.funcAndAxioms (f : Function) (taken : Std.HashSet String) :
   (.func { f with axioms := [] } .empty,
     (f.axioms.zip names).map fun (e, n) => .ax { name := n, e } .empty, taken')
 
+/-- Program axioms for axioms that the function named `fname` carried itself, each given with
+its position `i` among them: the axiom at position `i` is named `<fname>_axiom_<i>`, made fresh
+against `taken` and the names picked before it (`Strata.Name.freshNames`), and carries `md`
+attached (`Decl.blockAxiomField`) to the block named `block`. Also returns `taken` with the new
+names. -/
+def Decl.attachedFuncAxioms (taken : Std.HashSet String) (fname block : String)
+    (md : Imperative.MetaData Expression) (axs : List (Expression.Expr × Nat)) :
+    List Decl × Std.HashSet String :=
+  let (names, taken') := Strata.Name.freshNames taken (axs.map fun (_, i) => s!"{fname}_axiom_{i}")
+  ((axs.zip names).map fun ((e, _), n) =>
+    .ax { name := n, e } (md.pushElem Decl.blockAxiomField (.msg block)), taken')
+
 /-- The declaration of the opaque type `name`, which takes no type parameters. -/
 def Decl.opaqueType (name : String) : Decl :=
   .type (.con { name := name, params := [] }) .empty

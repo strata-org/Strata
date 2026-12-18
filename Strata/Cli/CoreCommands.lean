@@ -18,6 +18,7 @@ public import Strata.Languages.Core.IncrementalSolve
 public import Strata.Languages.Core.SarifOutput
 public import Strata.Pipeline.Context
 public import Strata.Transform.ProcedureInlining
+public import Strata.Transform.MigrateDeclOrderText
 public import Strata.Backends.CBMC.GOTO.CoreToCProverGOTO
 public import StrataDDM.Util.IO
 public import Strata.SimpleAPI
@@ -56,15 +57,13 @@ def readStrataProgram (fm : StrataDDM.DialectFileMap) (file : String)
     : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
   parseStrataProgram fm file (← StrataDDM.Util.readInputSource file)
 
-/-- `readStrataProgram`, hinting at heap spellings on parse failure. The heap
-    spellings are grammar tokens in every mode. With `heapApi` off, a parse error
-    naming one gets a hint; the text may well declare the name — the parse fails
-    on the token itself — so the hint suggests quoting it. When the hint does not
-    fire, the original exception passes through untouched. Only the parse is
-    wrapped: a failure to read the file is never hinted. -/
-private def readStrataProgramHinted (fm : StrataDDM.DialectFileMap) (file : String)
+/-- `parseStrataProgram` on the text `text` of `file`, already read, hinting at heap
+    spellings on parse failure. The heap spellings are grammar tokens in every mode. With
+    `heapApi` off, a parse error naming one gets a hint; the text may well declare the name —
+    the parse fails on the token itself — so the hint suggests quoting it. When the hint does
+    not fire, the original exception passes through untouched. -/
+def parseStrataProgramHinted (fm : StrataDDM.DialectFileMap) (file text : String)
     (heapApi : Bool) : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
-  let text ← StrataDDM.Util.readInputSource file
   try parseStrataProgram fm file text
   catch e =>
     if heapApi then throw e else
@@ -72,6 +71,12 @@ private def readStrataProgramHinted (fm : StrataDDM.DialectFileMap) (file : Stri
     let hinted := Core.Heap.Hosting.withHostedHint { decls := [] } base (parsing := true)
     if toString hinted.message == toString base.message then throw e
     else throw (IO.userError (toString hinted.message))
+
+/-- `readStrataProgram` with the hint of `parseStrataProgramHinted`. Only the parse is
+    hinted: a failure to read the file is never hinted. -/
+private def readStrataProgramHinted (fm : StrataDDM.DialectFileMap) (file : String)
+    (heapApi : Bool) : IO (StrataDDM.Program × Lean.Parser.InputContext) := do
+  parseStrataProgramHinted fm file (← StrataDDM.Util.readInputSource file) heapApi
 
 /-! Canonical phase names (`AbstractedPhase.name`) for the passes supported
     by the `transform` command. The CLI's help text and pass dispatch use
@@ -244,6 +249,9 @@ def transformCommand (dialects : LoadedDialects) : Command where
       help := "Before the passes, migrate a program written when calls to later procedures \
         were accepted, as in `verify`, writing a warning for each procedure whose verdicts may \
         change." },
+    { name := "split-func-blocks",
+      help := "Before the passes, split each rec function block into the strongly connected \
+        components of the references between its members, as in `verify`." },
     { name := "pass",
       help := s!"Transform pass to apply (repeatable, applied left to right). \
                Valid passes: {validPasses}. \
@@ -268,12 +276,13 @@ def transformCommand (dialects : LoadedDialects) : Command where
     -- Read and parse the Core program
     let (pgm, ictx) ← readStrataProgramHinted fm file heapApi
     let options := { Core.VerifyOptions.default with
-      migrateDeclOrder := pflags.getBool "migrate-decl-order" }
+      migrateDeclOrder := pflags.getBool "migrate-decl-order"
+      splitFuncBlocks := pflags.getBool "split-func-blocks" }
     match Strata.strataProgramToCore pgm ictx (heapApi := heapApi) (options := options) with
     | .error msg =>
       exitFailure msg
     | .ok initProgram =>
-      -- `strataProgramToCore` migrates a heap source before elaborating it.
+      -- `strataProgramToCore` splits and migrates a heap source before elaborating it.
       let initProgram := if heapApi then initProgram
         else initProgram.migrateDeclOrder options ictx.fileMap
       -- Validate and convert pass configs to TransformPass values, after type checking
@@ -310,6 +319,40 @@ def transformCommand (dialects : LoadedDialects) : Command where
         for w in state.warnings do IO.eprintln s!"[warning] {w.message}"
         IO.print (Core.formatProgram program)
       | .error e => exitFailure s!"Transform failed: {e}"
+
+/-- `strata migrateDeclOrder`: the text of a Core program migrated as by
+    `--migrate-decl-order` (`Core.migrateDeclOrderFile`), with its comments and layout, on
+    standard output or in the `--output` file, and the migration's warnings on standard error.
+    The source ranges of the parse are offsets into the file as read, so the output and the
+    warnings' positions are computed on the text without normalized line endings. -/
+def migrateDeclOrderCommand (dialects : LoadedDialects) : Command where
+  name := "migrateDeclOrder"
+  args := [ "file" ]
+  flags := [
+    includeFlag,
+    { name := "heap-api", help := "Read the program as `verify --heap-api on` does (default: off).",
+      takesArg := .arg "on|off" },
+    { name := "output",
+      help := "Write the migrated program to this file (default: standard output).",
+      takesArg := .arg "file" }]
+  help := "Migrate a Core program written when calls to later procedures were accepted, as \
+    `--migrate-decl-order` does, and print its text with its comments and layout. The \
+    migration's warnings go to standard error."
+  callback := fun v pflags => do
+    let file := v[0]
+    let fm ← pflags.buildDialectFileMap dialects
+    let heapApi ← parseHeapApiFlag pflags false
+    let text ← StrataDDM.Util.readInputSource file
+    let (pgm, ictx) ← parseStrataProgramHinted fm file text heapApi
+    let reparse (t : String) : IO StrataDDM.Program := do
+      return (← parseStrataProgram fm file t).1
+    match ← Core.migrateDeclOrderFile reparse pgm text ictx.fileName heapApi with
+    | .error msg => exitFailure s!"migrateDeclOrder: {msg}"
+    | .ok (out, warnings) =>
+      for w in warnings do IO.eprintln w
+      match pflags.getString "output" with
+      | some path => IO.FS.writeFile path out
+      | none => IO.print out
 
 /-- A rejected `--phases` list gets a pointer to the contract table, which is where the
     reason lives: the table shows, per phase, which requirement went unmet. An unknown phase
@@ -610,7 +653,8 @@ def buildCommandGroups (backends : List SolverBackend := [])
   [ { name := "Core"
       commands := [verifyCommand dialects extraFlags checkOptions resolver
                      (dispatchBackend backends),
-                   transformCommand dialects, coreToGotoCommand dialects, checkCommand dialects,
+                   transformCommand dialects, migrateDeclOrderCommand dialects,
+                   coreToGotoCommand dialects, checkCommand dialects,
                    toIonCommand dialects,
                    printCommand dialects, diffCommand dialects]
       commonFlags := [includeFlag] } ] ++
@@ -629,7 +673,7 @@ def buildCommandMap (backends : List SolverBackend := [])
   (buildCommandList backends resolver frontends).foldl (init := {}) fun m c => m.insert c.name c
 
 private def expectedCommandNames : List String :=
-  ["check", "coreToGoto", "diff", "print", "toIon", "transform", "verify"]
+  ["check", "coreToGoto", "diff", "migrateDeclOrder", "print", "toIon", "transform", "verify"]
 
 private def commandNames (backends : List SolverBackend := []) : List String :=
   (buildCommandList backends).map (·.name) |>.mergeSort (· < ·)

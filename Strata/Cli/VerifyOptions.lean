@@ -96,11 +96,17 @@ def verifyOptionsFlags : List Flag := [
     help := "Use SMT-LIB Array theory instead of axiomatized maps." },
   { name := "migrate-decl-order",
     help := "Before type checking, migrate a program written when calls to later procedures \
-      were accepted: each run of consecutive procedures that covers the calls to later \
-      procedures becomes one procedure block (rec procedure), at its last member's position, \
-      so its other members move past the declarations between them. Procedures keep their \
-      order. A warning names each procedure moved past an axiom or distinct declaration, whose \
+      were accepted: the procedures of each run of consecutive procedures that covers the calls \
+      to later procedures move to its last member's position, past the declarations between \
+      them, callees first; procedures that call each other become one procedure block (rec \
+      procedure), the others stay outside any block. A warning names each procedure moved past an axiom or distinct declaration, whose \
       obligations now assume them, so its verdicts may change (for example to proved)." },
+  { name := "split-func-blocks",
+    help := "Before type checking, split each rec function block into the strongly connected \
+      components of the references between its members, callees first: a function that refers \
+      to no member of its block, itself included, becomes a plain function. Valid obligations \
+      stay valid, and the well-formedness checks of a split function can use the definitions of \
+      the functions before it." },
   { name := "cvc5-full-saturate-quant",
     help := "With cvc5, fall back to enumerative quantifier instantiation (--full-saturate-quant) on every query. A satisfiability check (--check-level full) of a satisfiable property may then run until the time limit; --cvc5-retry-full-saturate-quant applies the fallback to the validity check only." },
   { name := "cvc5-retry-full-saturate-quant",
@@ -783,6 +789,7 @@ def parseVerifyOptions (pflags : ParsedFlags)
     stopOnFirstError := pflags.getBool "stop-on-first-error" || base.stopOnFirstError,
     useArrayTheory := pflags.getBool "use-array-theory" || base.useArrayTheory,
     migrateDeclOrder := pflags.getBool "migrate-decl-order" || base.migrateDeclOrder,
+    splitFuncBlocks := pflags.getBool "split-func-blocks" || base.splitFuncBlocks,
     strictCoverage := pflags.getBool "strict-coverage" || base.strictCoverage,
     cvc5FullSaturateQuant := pflags.getBool "cvc5-full-saturate-quant" || base.cvc5FullSaturateQuant,
     cvc5RetryFullSaturateQuant :=

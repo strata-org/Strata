@@ -152,6 +152,11 @@ import Strata.Transform.NondetElimCorrect
 import Strata.Transform.NondetElimCoreCorrect
 import Strata.Transform.NondetElimProps
 import Strata.Transform.ProcBodyVerifyCorrect
+import Strata.Transform.SplitBlocks
+import Strata.Transform.SplitBlocksProps
+import Strata.Transform.SplitBlocksCorrect
+import Strata.Transform.MigrateDeclOrderText
+import Strata.Transform.MigrateDeclOrderTextProps
 import Strata.Transform.Simplify
 import Strata.Transform.Simplify.Expr
 import Strata.Transform.Simplify.LiveSweep

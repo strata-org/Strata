@@ -10016,8 +10016,10 @@ rules included). The file boundary refuses such input outright (`translateSource
 only a direct API caller may supply it, and is trusted to pass either a surface
 program or genuine elaboration output.
 
-Under `options.migrateDeclOrder` the program is first migrated (`Program.blockForwardCalls`).
-Each warning of the migration is a diagnostic of the pipeline context, and is written to stderr
+Under `options.splitFuncBlocks` (`--split-func-blocks`) the recursive function blocks of the
+program are first split (`Program.splitFuncBlocks`), which is refused if that changes the program
+and `entryFacts` are given about it. Under `options.migrateDeclOrder` the program is then
+migrated (`Program.blockForwardCalls`). Each warning of the migration is a diagnostic of the pipeline context, and is written to stderr
 at every verbosity with its source position, read in `fileMap` when given
 (`reportMigrationWarnings`). -/
 def verifyPipeline (program : Program)
@@ -10040,6 +10042,14 @@ def verifyPipeline (program : Program)
     | none =>
       let mode := if options.profile then Strata.Pipeline.OutputMode.profile else .quiet
       (PipelineContext.create (outputMode := mode) : BaseIO _)
+  let program ← if options.splitFuncBlocks then do
+    let split := program.splitFuncBlocksIf options
+    if !(Strata.Pipeline.factsOf entryFacts).isEmpty && split.decls != program.decls then
+      throw (Message.fromString
+        "Split the function blocks (--split-func-blocks) before supplying pipeline entry facts \
+         about the program.")
+    pure split
+    else pure program
   let program ← if options.migrateDeclOrder then do
     let (migrated, warnings) := program.blockForwardCalls
     reportMigrationWarnings (some pctx) fileMap warnings
@@ -10827,10 +10837,11 @@ public section
 
 /-- Keep DDM diagnostics distinct from located Core source diagnostics. The partial
     program remains available to clients of `getProgram` reporting multiple DDM errors.
-    With `heapApi` the program is elaborated, which type checks the client, so under
-    `options.migrateDeclOrder` it is migrated first (`Program.blockForwardCalls`, its warnings
-    positioned in `ictx`); without `heapApi` it is returned unmigrated, for the caller's type
-    check to migrate. The migration warnings are returned, not printed
+    With `heapApi` the program is elaborated, which type checks the client, so its recursive
+    function blocks are first split under `options.splitFuncBlocks`
+    (`Program.splitFuncBlocksIf`) and it is then migrated under `options.migrateDeclOrder` (`Program.blockForwardCalls`, its warnings
+    positioned in `ictx`); without `heapApi` it is returned unsplit and unmigrated, for
+    the caller's type check to split and migrate. The migration warnings are returned, not printed
     (`Core.translateSource` prints them). -/
 def Core.translateSourceWithWarnings (p : StrataDDM.Program) (ictx : InputContext)
     (heapApi : Bool) (moreFns : Lambda.Factory Core.CoreLParams)
@@ -10848,8 +10859,9 @@ def Core.translateSourceWithWarnings (p : StrataDDM.Program) (ictx : InputContex
         generated heap definitions — feed the surface program instead, or verify the \
         file without --heap-api, which treats it as ordinary Core")), [])
     else
+      let split := program.splitFuncBlocksIf options
       let (migrated, warnings) :=
-        if options.migrateDeclOrder then program.blockForwardCalls else (program, [])
+        if options.migrateDeclOrder then split.blockForwardCalls else (split, [])
       (program, (Core.Heap.Concrete.elaborate migrated moreFns).mapError Sum.inr, warnings)
 
 /-- `Core.translateSourceWithWarnings`, printing each migration warning

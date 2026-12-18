@@ -671,6 +671,14 @@ function listSize (@[cases] xs : RoseList) : int
 };
 ```
 
+The well-formedness checks of a function in a `rec` block hold for every function in
+place of the block's members, so a check that needs the definition of a member it calls
+can fail. The opt-in option `--split-func-blocks` of `strata verify` and `strata transform`
+(`splitFuncBlocks` in the verifier options) first splits each `rec` block into the
+strongly connected components of the references between its members, callees first; a
+function that refers to no member of its block, itself included, becomes a plain function.
+An assertion is valid after the split exactly when it is valid before it.
+
 #### Termination Checking
 
 Termination checking is always on for all `rec` functions.
@@ -924,13 +932,13 @@ may carry its own annotations; annotations written before `rec` apply to every m
 Before procedure blocks, Strata accepted calls to procedures placed later. The opt-in
 option `--migrate-decl-order` of `strata verify` and of the other commands that take the
 verify options, and of `strata transform` (`migrateDeclOrder` in the verifier options),
-migrates such a program before type checking; it never runs by default. It does
-not reorder procedures. Each minimal run of consecutive procedures that covers every call
-to a later procedure, with the procedures in between, becomes one procedure block, placed
-at its last member's position: its other members move downwards across the declarations
-other than procedures that lie between them (functions, axioms, `distinct` declarations,
-lemmas, types), which keep their order and come before the block. A procedure that is in
-no such run does not move. A program without calls to later procedures is unchanged.
+migrates such a program before type checking; it never runs by default. The procedures of
+each minimal run of consecutive procedures that covers every call to a later procedure, with
+the procedures in between, are placed at its last member's position: they move downwards
+across the declarations other than procedures that lie between them (functions, axioms,
+`distinct` declarations, lemmas, types), which keep their order and come before them. There
+they are ordered callees first: procedures that call each other become one procedure block,
+and the others stay outside any block. A procedure that is in no such run does not move. A program without calls to later procedures is unchanged.
 
 The migration clarifies the meaning of a program written for the earlier rule; it does
 not preserve every verdict. A procedure that moves past an axiom or a `distinct`
@@ -939,6 +947,17 @@ declaration now assumes it, so an obligation that was not proved may become prov
 procedure every function. The migration prints, with the type checker's messages, one warning for each
 procedure it moves past an axiom or a `distinct` declaration, naming them. Moving past functions, types and
 lemmas gives no warning.
+
+To migrate the source file itself, `strata migrateDeclOrder <file>` prints the program
+as the migration rewrites it, with the same warnings on standard error (`--output <file>`
+writes it to a file, `--heap-api on` reads a heap source). It keeps the program's comments
+and layout: it copies the text of each declaration, in the migrated order, with `rec` before
+the first member of each block and a `;` after each procedure outside a block and after the
+last member of each block only. A comment between
+two declarations moves with the declaration that follows it; the text before the first
+declaration does not move. Verifying its output without `--migrate-decl-order` gives the
+verdicts of `--migrate-decl-order` on the original file, and a program without calls to
+later procedures is printed unchanged.
 
 ### Body and verification
 

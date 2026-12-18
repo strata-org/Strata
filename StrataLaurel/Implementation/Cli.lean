@@ -516,7 +516,7 @@ private def expectedCommandNames : List String :=
   ["check", "coreToGoto", "diff",
    "laurelAnalyze", "laurelAnalyzeBinary", "laurelAnalyzeToGoto",
    "laurelInterpret", "laurelInterpretBinary", "laurelParse",
-   "laurelPrint", "laurelToCore", "print",
+   "laurelPrint", "laurelToCore", "migrateDeclOrder", "print",
    "toIon", "transform", "verify"]
 
 def commandGroups : List CommandGroup := Strata.Cli.buildCommandGroups [] {} [laurelFrontend]

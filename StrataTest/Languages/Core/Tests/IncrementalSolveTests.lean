@@ -4068,6 +4068,33 @@ siblingLemma walked: agree on 2, 1 with a counterexample
   bothWays "siblingLemma" (parse siblingLemmaNotAssumed) VerifyOptions.quiet
   bothWays "siblingLemma walked" (parse siblingLemmaNotAssumed) VerifyOptions.quiet (walkAll := true)
 
+/-! ## The type-check gate does not migrate
+
+With `typeCheckFirst`, `typeCheckGate` type checks the program the walk then verifies, not a
+migrated copy, even under `migrateDeclOrder`: `P` calls `Q`, placed later outside a procedure
+block, so the program is rejected with the type checker's error. -/
+
+private def callsLater :=
+#strata
+program Core;
+procedure P() { call Q(); };
+procedure Q() { assert [q]: true; };
+#end
+
+-- The error is printed from the type checker's message on, after its source range, a byte
+-- offset into this file.
+/--
+info: migrate false: error: Procedure 'P' calls procedure 'Q', which is declared later, outside a common procedure block: place 'Q' before 'P', or put both in one `rec procedure` block. A program written when calls to later procedures were accepted can be migrated with `--migrate-decl-order`.
+migrate true: error: Procedure 'P' calls procedure 'Q', which is declared later, outside a common procedure block: place 'Q' before 'P', or put both in one `rec procedure` block. A program written when calls to later procedures were accepted can be migrated with `--migrate-decl-order`.
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for migrate in [false, true] do
+    match ← Core.IncrementalSolve.verifyProgram (parse callsLater) 1
+        { VerifyOptions.quiet with migrateDeclOrder := migrate } (typeCheckFirst := true) with
+    | .ok (results, _, _) => IO.println s!"migrate {migrate}: {results.size} results"
+    | .error e =>
+      IO.println s!"migrate {migrate}: error: {") ".intercalate ((toString e).splitOn ") ").tail}"
 
 end Core.IncrementalSolve.Tests
 end

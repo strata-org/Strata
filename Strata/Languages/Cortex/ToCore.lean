@@ -310,12 +310,10 @@ def programToCore (prog : Program) (heapApi : Bool := false) : Except String Cor
       | .function f =>
         let api := heapApi && Core.Heap.publicOpNames.contains f.name.name
         let f := if heapApi then { f with axioms := f.axioms.filter (!Core.Heap.bindsHeap ·) } else f
-        let (names, taken') := Strata.Name.freshNames taken
-          (f.axioms.zipIdx.map fun (_, i) => s!"{f.name.name}_axiom_{i}")
+        let (axs, taken') := Core.Decl.attachedFuncAxioms taken f.name.name f.name.name .empty
+          f.axioms.zipIdx
         taken := taken'
-        axioms := axioms ++ (f.axioms.zip names).map fun (ax, n) =>
-          Core.Decl.ax { name := n, e := ax }
-            (Imperative.MetaData.empty.pushElem Core.Decl.blockAxiomField (.msg f.name.name))
+        axioms := axioms ++ axs
         let f := { f with axioms := [] }
         if f.body.isNone && !f.isRecursive then
           if !api then decls := decls ++ [Core.Decl.func f.toFunc .empty]

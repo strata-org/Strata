@@ -1770,7 +1770,10 @@ private def pruneFor (options : VerifyOptions) (program : Program) (axiomProgram
     what they say (a front end may put an undeclared operator where it rejected a construct).
     A caller that passes a program the pipeline has already type checked and transformed turns
     `check` off. The gate only decides whether to proceed; the walk
-    verifies the caller's program as given. -/
+    verifies the caller's program as given. The gate checks that same program, not migrated even
+    under `options.migrateDeclOrder`, so the gate and the walk see the same declarations: a
+    program that calls a procedure placed later outside a procedure block is rejected here, with
+    the type checker's error pointing at `--migrate-decl-order`. -/
 def typeCheckGate (check : Bool) (options : VerifyOptions) (program : Program)
     (factory : @Lambda.Factory CoreLParams) : Except Format Unit :=
   if !check then .ok () else
@@ -1793,7 +1796,9 @@ structure SessionFactory where
   prelude : Array (String × String) := #[]
 
 /-- Verify a program by walking its obligation tree with `sessions` solvers, opened by
-    `session`, or local solver processes when it is `none`. -/
+    `session`, or local solver processes when it is `none`. This back end does not migrate
+    (`--migrate-decl-order`): the caller passes an ordered program, such as the pipeline's
+    output. -/
 def verifyProgramWith (session : SessionFactory) (program : Program) (sessions : Nat := 1)
     (options : VerifyOptions := VerifyOptions.quiet)
     (factory : @Lambda.Factory CoreLParams := Factory)
@@ -1826,7 +1831,9 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
         (shadowed := Program.varNames (axiomProgram.getD program)) (stopRule := stopRule)
       return .ok r
 
-/-- Verify a program by walking its obligation tree with `sessions` solvers.
+/-- Verify a program by walking its obligation tree with `sessions` solvers. This back end does
+    not migrate (`--migrate-decl-order`): the caller passes an ordered program, such as the
+    pipeline's output; with `typeCheckFirst`, an unordered one is rejected (`typeCheckGate`).
 
     `wrapSolver` is applied to every solver this opens. It is the identity in production; a test
     passes a wrapper that observes what reaches the solver, such as how many checks it is asked,

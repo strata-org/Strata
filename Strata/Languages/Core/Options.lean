@@ -589,11 +589,23 @@ structure VerifyOptions where
   /-- Elaborate the heap API to its concrete Core source definitions. -/
   heapApi : Bool := false
   /-- Before type checking, migrate a program written when calls to later procedures were
-      accepted: each run of consecutive procedures that covers the calls to later procedures
-      becomes one procedure block, with a warning for each procedure moved past an axiom or a
-      `distinct` declaration, whose verdicts may then change. Off by default; the command line
+      accepted: the procedures of each run of consecutive procedures that covers the calls to later
+      procedures move to its last member's position, callees first, those that call each other
+      as one procedure block (`Program.blockForwardCalls`), with a warning for each procedure moved past an axiom or a
+      `distinct` declaration, whose verdicts may then change. First, each axiom that a function
+      carries itself moves out of it into a program axiom after its function block, attached to
+      the block (`Program.liftFuncAxioms`), with a warning for each moved axiom, as the verdicts
+      of the declarations after the block and inside it may then change, and an error for each
+      axiom that cannot be moved and stays in its function. Off by default; the command line
       sets it with `--migrate-decl-order`. -/
   migrateDeclOrder : Bool := false
+  /-- Before type checking, and before `migrateDeclOrder`'s migration, split each recursive
+      function block into the strongly connected components of the references between its
+      members, callees first (`Program.splitFuncBlocks`): a function that refers to no member of
+      its block, itself included, becomes a plain function, whose well-formedness lemmas can read
+      the definitions of the functions before it. Off by default; the command line sets it with
+      `--split-func-blocks`. -/
+  splitFuncBlocks : Bool := false
 
 def VerifyOptions.default : VerifyOptions := {
   verbose := .normal,

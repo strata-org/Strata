@@ -14,10 +14,10 @@ meta import StrataTest.Languages.Core.Tests.TestUtil
 /-! # Migrating programs with calls to later procedures
 
 `Core.Program.blockForwardCalls` turns a program that calls procedures placed later
-into one that the type checker accepts, without reordering procedures:
-each minimal run of consecutive procedures covering every call to a later procedure becomes one
-`rec procedure` block, placed at its last member's position, and the other declarations between
-its members move before it. It warns about each procedure moved past an axiom or a `distinct`
+into one that the type checker accepts: in each minimal run of consecutive procedures covering
+every call to a later procedure, the procedures are placed at its last member's position,
+callees first, each strongly connected component of two or more as one `rec procedure` block,
+and the other declarations between its members move before them. It warns about each procedure moved past an axiom or a `distinct`
 declaration, whose obligations now assume them.
 
 Each test prints the warnings and the migrated program, then verifies it.
@@ -26,7 +26,7 @@ Each test prints the warnings and the migrated program, then verifies it.
   defect 1 (`f`, `bad`, `g`), defect 2 (`f`, `h`, `g`) and its axiom program (`c`, `p`, `B`,
   `q`), and defect 3 (`Ping`, `Pong`).
 * A verdict that turns from ❌ to ✅ because the migrated procedure now assumes an axiom.
-* A procedure between a caller and its later callee joins their block.
+* A procedure between a caller and its later callee stays outside any block.
 * A program without calls to later procedures outside a block is unchanged, including a
   procedure block whose tag is not its first member's name.
 * `Core.verify` migrates only with the option `migrateDeclOrder` (`--migrate-decl-order`). With
@@ -67,7 +67,7 @@ spec { ensures [g_post]: r == bad(Nil()); } {
 };
 #end
 
--- `f` moves past `bad` into a block with `g`. Moving past a function gives no warning, also for
+-- `f` moves past `bad`, after `g`. Moving past a function gives no warning, also for
 -- a recursive function with defining axioms: the verifier gives a procedure every
 -- function, wherever it is declared, so moving `f` does not change the verdict of `f_goal`.
 /--
@@ -81,23 +81,23 @@ rec function bad (@[cases] l : L) : int
 {
   int.add(bad(l), 1)
 };
-rec procedure f (x : int)
-spec {
-  ensures [f_goal]: x == 7;
-  } {
-  var y : int;
-  call g(out y);
-}
 procedure g (out r : int)
 spec {
   ensures [g_post]: r == bad(Nil);
   } {
   r := bad(Nil);
 };
+procedure f (x : int)
+spec {
+  ensures [f_goal]: x == 7;
+  } {
+  var y : int;
+  call g(out y);
+};
 
 bad_terminates_0 ❓ unknown
-f_goal ✅ pass
 g_post ✅ pass
+f_goal ✅ pass
 -/
 #guard_msgs in
 #eval migrateAndVerify defect1Pgm
@@ -117,15 +117,15 @@ info: program Core;
 function h (x : int) : int {
   x
 }
-rec procedure f (out y : int)
-{
-  call g(out y);
-}
 procedure g (out r : int)
 spec {
   ensures [g_ensures_0]: r == h(0);
   } {
   r := 0;
+};
+procedure f (out y : int)
+{
+  call g(out y);
 };
 
 g_ensures_0 ✅ pass
@@ -147,25 +147,25 @@ procedure q(out r : int) spec { ensures [qR]: r == 1; } {
 #end
 
 /--
-info: warning: Procedure 'p' is moved after axiom 'B', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 program Core;
 
 function c () : int;
 axiom [B]: c == 1;
-rec procedure p (out y : int)
-{
-  call q(out y);
-  assert [pY]: y == 1;
-}
 procedure q (out r : int)
 spec {
   ensures [qR]: r == 1;
   } {
   r := c;
 };
+procedure p (out y : int)
+{
+  call q(out y);
+  assert [pY]: y == 1;
+};
 
-pY ✅ pass
 qR ✅ pass
+pY ✅ pass
 -/
 #guard_msgs in
 #eval migrateAndVerify defect2AxiomPgm
@@ -238,19 +238,19 @@ procedure q(out r : int) { r := 0; };
 
 -- Migrated, `p` follows `B` and assumes it: `direct` is ✅.
 /--
-info: warning: Procedure 'p' is moved after axiom 'B', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 program Core;
 
 function c () : int;
 axiom [B]: c == 1;
-rec procedure p (out y : int)
-{
-  call q(out y);
-  assert [direct]: c == 1;
-}
 procedure q (out r : int)
 {
   r := 0;
+};
+procedure p (out y : int)
+{
+  call q(out y);
+  assert [direct]: c == 1;
 };
 
 direct ✅ pass
@@ -288,32 +288,33 @@ procedure r() { assert [ra]: true; };
 procedure s() { call q(); };
 #end
 
--- `p`, `q` and `r` become one block, placed at `r`'s position after `k`; `s` does not move.
+-- `p`, `q` and `r` are placed at `r`'s position after `k`, `r` before its caller `p`, none in a
+-- block; `s` does not move.
 /--
 info: program Core;
 
 function k () : int {
   0
 }
-rec procedure p ()
-{
-  call r();
-}
-procedure q ()
-{
-  assert [qa]: true;
-}
 procedure r ()
 {
   assert [ra]: true;
+};
+procedure p ()
+{
+  call r();
+};
+procedure q ()
+{
+  assert [qa]: true;
 };
 procedure s ()
 {
   call q();
 };
 
-qa ✅ pass
 ra ✅ pass
+qa ✅ pass
 -/
 #guard_msgs in
 #eval migrateAndVerify betweenPgm
@@ -353,16 +354,16 @@ Procedure 'p' calls procedure 'q', which is declared later, outside a common pro
 
 -- With it, the program is migrated, the warning printed, and the program verified.
 /--
-info: warning: Procedure 'p' is moved after axiom 'B', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 [Strata.Core] Type checking succeeded.
 
 ---
 info:
-Obligation: pY
+Obligation: qR
 Property: assert
 Result: ✅ pass
 
-Obligation: qR
+Obligation: pY
 Property: assert
 Result: ✅ pass
 -/
@@ -374,11 +375,11 @@ Result: ✅ pass
 -- checker's log. The program of `typeCheckAndEval` is translated without source metadata, so
 -- its warning has no position; the test of `.quiet` below checks one.
 /--
-info: warning: Procedure 'p' is moved after axiom 'B', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 [Strata.Core] Type checking succeeded.
 
 type check: ok
-warning: Procedure 'p' is moved after axiom 'B', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+warning: Procedure 'p' is moved after axiom 'B', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 [Strata.Core] Type checking succeeded.
 
 type check and eval: ok
@@ -411,9 +412,9 @@ def verifyQuiet (src : String) (heapApi : Bool) : IO Unit := do
 -- Under `.quiet` the warning is still written, with the moved procedure's source position, and
 -- it is a diagnostic of the pipeline context.
 /--
-info: warning: migrate(1, (0-48)) Procedure 'p' is moved after axiom 'bad', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(1, (0-48)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 pf ✅ pass
-diagnostic: warning Procedure 'p' is moved after axiom 'bad', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+diagnostic: warning Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 -/
 #guard_msgs in
 #eval verifyQuiet (heapApi := false)
@@ -421,9 +422,9 @@ diagnostic: warning Procedure 'p' is moved after axiom 'bad', into a procedure b
 
 -- The same for a heap source, which is migrated before its elaboration.
 /--
-info: warning: migrate(1, (0-81)) Procedure 'p' is moved after axiom 'bad', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+info: warning: migrate(1, (0-81)) Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 pf ✅ pass
-diagnostic: warning Procedure 'p' is moved after axiom 'bad', into a procedure block with the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
+diagnostic: warning Procedure 'p' is moved after axiom 'bad', next to the procedures it calls: its obligations now assume them, so its verdicts may change (for example from ❌ to ✅).
 -/
 #guard_msgs in
 #eval verifyQuiet (heapApi := true)
