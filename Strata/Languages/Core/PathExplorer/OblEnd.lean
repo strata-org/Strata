@@ -11,7 +11,6 @@ public import Strata.Languages.Core.PathExplorer.OblProc
 public import Strata.Transform.Passive.CoreTyped
 import all Strata.Languages.Core.PathExplorer.OblDecls
 import all Strata.Languages.Core.SymExecTreeProps
-import all Strata.Languages.Core.PathExplorer.TreeRun
 import all Strata.Languages.Core.PathExplorer.OblRun
 import all Strata.DL.Lambda.LTy
 import Strata.DL.Imperative.StmtSemanticsProps

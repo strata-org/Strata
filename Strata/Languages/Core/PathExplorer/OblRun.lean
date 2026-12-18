@@ -6,7 +6,7 @@
 module
 
 public import Strata.Languages.Core.SymExecTreeProps
-public import Strata.Languages.Core.PathExplorer.RefSimStructured
+public import Strata.Languages.Core.PathExplorer.RefSimCmd
 public import Strata.Languages.Core.StatementSemantics
 public import Strata.Transform.Passive.Simulation
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps

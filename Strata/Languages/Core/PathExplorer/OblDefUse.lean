@@ -9,7 +9,7 @@ public import Strata.Languages.Core.PathExplorer.OblDecls
 public import Strata.Transform.CoreSpecification
 import all Strata.Languages.Core.PathExplorer.OblDecls
 import all Strata.Languages.Core.SymExecTreeProps
-import all Strata.Languages.Core.PathExplorer.TreeRun
+import all Strata.Languages.Core.PathExplorer.TreeRun.Scope
 import all Strata.DL.Imperative.Stmt
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Imperative.StmtProps

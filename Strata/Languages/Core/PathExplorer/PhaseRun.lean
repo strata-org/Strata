@@ -40,6 +40,9 @@ import Strata.Languages.Core.StatementProps
 public import Strata.Languages.Core.Typing.Spec.TypingSpec
 import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 import Strata.Languages.Core.Typing.Props.TypingSpecProps
+import Strata.Transform.PassiveVCStructuredPreTypeCheck
+import Strata.Languages.Core.ProgramFactProps
+import Strata.Languages.Core.ProcedureProps
 
 /-! # The symexec phase and its obligation program
 
@@ -53,13 +56,14 @@ obligation procedure body the phase writes from the run (`symExecOblBody`: `oblP
 run with its single checks marked, with the blocks of the checks no path reached,
 `symExecRestBlocks`), and the entry that body runs from (`SymExecEntry`, from a source entry
 meeting `SymExecEntryAt`). Key results: `symExecProcRun_eq` and `symExecProcRun_some`, the
-phase's run as a run of `exploreProcWith`; `procNamesFree_of_symExecFree_structured`, the
+phase's run as a run of `exploreProcWith`; `symExecPhase_procRun`, for each procedure whose
+body is not abstract, the phase's run of it is complete and, when it has obligations, the output
+has the obligation procedure with that body; `procNamesFree_of_symExecFree_structured`, the
 phase's choice to skip the program's names (`symExecFree`) is sound for each procedure with a
 structured body (`ProcNamesFree`); and in a well-typed program the axioms before a procedure are
 closed (`axiomsBefore_closed`).
 
-The private facts the phase theorems use: for each procedure whose run has obligations, the
-output has the obligation procedure named after it with that body; and, from the passive VC
+The private facts the phase theorems use: from the passive VC
 generator's typing of the checked statements, the tree of the phase's run of a procedure is
 shaped without merged continuations, scoped, typed (`RunTyped`), with an empty root start, and
 its obligation procedure's declarations suit it (`OblDeclsOK`).
@@ -523,6 +527,150 @@ theorem symExecProcRun_some {options : VerifyOptions} {p : Program}
       (pol := .never) (procNamesFree := free)).result = r0 := by
   rw [symExecProcRun_eq, hE] at hr0
   exact Option.some.inj hr0
+
+/-- A successful run of the symexec phase's obligation program found no required fact failing. -/
+private theorem symExec_requires {options : VerifyOptions} {moreFns : Lambda.Factory CoreLParams}
+    {policy : Option MergePolicy} {p P : Program} {stats : Statistics} {free : Bool}
+    {pfx : List String}
+    (h : symExecObligationProgramWithPrefixes options p moreFns policy free = .ok (P, stats, pfx)) :
+    failedRequires p = [] := by
+  unfold symExecObligationProgramWithPrefixes at h
+  simp only [symExecRunProc] at h
+  cases hreq : failedRequires p with
+  | nil => rfl
+  | cons => simp only [hreq] at h; exact absurd h nofun
+
+/-- A required fact with an executable check holds of a program none of whose required facts
+    fails. -/
+private theorem check_of_requires {p : Program} (h : failedRequires p = [])
+    {f : ProgramFact} (hf : f ∈ symExecRequires) {chk : Program → Bool}
+    (hc : f.check? = some chk) : chk p = true := by
+  have hfilter := List.filter_eq_nil_iff.1 h f hf
+  simp only [hc, Bool.not_eq_true', Bool.not_eq_false] at hfilter
+  cases hh : chk p
+  · exact absurd hh (by simpa using hfilter)
+  · rfl
+
+/-- The structured body of a procedure of a program the symexec phase accepts makes no call. -/
+private theorem noCall_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
+    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) {body : List Statement}
+    {opq : Bool} (hb : q.body = .structured body opq) :
+    Statements.noCalls body = true :=
+  Program.allStatements_of_proc (check_of_requires h (f := .noCalls) (by simp [symExecRequires])
+    rfl) hq hb
+
+/-- The structured body of a procedure of a program the symexec phase accepts has no loop. -/
+private theorem noLoop_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
+    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) {body : List Statement}
+    {opq : Bool} (hb : q.body = .structured body opq) :
+    Block.noLoops body = true :=
+  Program.allStatements_of_proc (check_of_requires h (f := .noLoops) (by simp [symExecRequires])
+    rfl) hq hb
+
+/-- A procedure of a program the symexec phase accepts has no type parameters. -/
+private theorem mono_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
+    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) : q.header.typeArgs = [] := by
+  have hp := check_of_requires h (f := .noPolymorphicProcedures) (by simp [symExecRequires]) rfl
+  simp only [Program.noPolymorphicProcedures, List.all_eq_true] at hp
+  have := hp _ hq
+  simpa using this
+
+/-- **The statement list checking a procedure of the symexec phase's input meets
+    `StructuredPre`** when the input is well typed in global scopes that bind nothing: the phase
+    requires monomorphic procedures (`PassiveVC.structuredPre_verifyStmts_of_procWellTyped`). -/
+private theorem structuredPre_of_run {options : VerifyOptions}
+    {moreFns : Lambda.Factory CoreLParams} {policy : Option MergePolicy}
+    {s s' : Transform.CoreTransformState} {p p' : Program}
+    (hrun : (symExecPipelinePhase options moreFns policy).Runs s p s' p')
+    {C : LContext CoreLParams} {ts0 : TypeSpec.TypeScopes}
+    (hpwt : TypeSpec.ProgramWellTyped C ts0 p) (hts0 : ∀ x, ts0.find? x = none)
+    {q : Procedure} {md : MetaData Expression}
+    (hmem : Decl.proc q md ∈ p.decls) {body : List Statement} {opq : Bool}
+    (hb : q.body = .structured body opq) :
+    PassiveVC.StructuredPre (PassiveVC.verifyStmts q body) := by
+  obtain ⟨P0, stats, pfx, hprog, -, -⟩ := symExecPhase_runs hrun
+  change symExecObligationProgramWithPrefixes options p moreFns policy (symExecFree s p) =
+    .ok (P0, stats, pfx) at hprog
+  obtain ⟨C0, hproc⟩ := hpwt.procWellTyped hmem
+  exact PassiveVC.structuredPre_verifyStmts_of_procWellTyped hproc hts0
+    (mono_of_requires (symExec_requires hprog) hmem) hb
+
+open Imperative.Specification.Transform in
+/-- An over-approximation of the statement list checking `q`'s structured body when it meets
+    `StructuredPre` over-approximates it under any source predicate `P` that holds only of that
+    list, when the list meets `StructuredPre`. -/
+private theorem overapprox_of_structuredPre {p : Program} {q : Procedure} {E : Env}
+    {body : List Statement} {π : String → Option Procedure}
+    {params : Core.Logic.InitEnvWFParams} {ss' : List Statement}
+    (hsp : PassiveVC.StructuredPre (PassiveVC.verifyStmts q body))
+    (h : OverapproximatesTraces2UptoWhen PassiveVC.ClaimReflectedMdExt (fun _ _ => True)
+      (SymExecEntry p q E) (fun _ _ => True) (Core.Logic.EventLang.coreBlock π)
+      (Core.Logic.EventLang.coreBlock π) (fun _ => some ss')
+      (fun ss => ss = PassiveVC.verifyStmts q body ∧ PassiveVC.StructuredPre ss)
+      params (PassiveVC.cfgTgtParams params))
+    {P : List Statement → Prop} (hP : ∀ ss, P ss → ss = PassiveVC.verifyStmts q body) :
+    OverapproximatesTraces2UptoWhen PassiveVC.ClaimReflectedMdExt (fun _ _ => True)
+      (SymExecEntry p q E) (fun _ _ => True) (Core.Logic.EventLang.coreBlock π)
+      (Core.Logic.EventLang.coreBlock π) (fun _ => some ss') P
+      params (PassiveVC.cfgTgtParams params) := fun st st' hT hst => by
+  obtain rfl := hP st hst
+  exact h _ st' hT ⟨rfl, hsp⟩
+
+/-- Marking single checks (`markOnlyObls`) keeps whether a run has obligations. -/
+private theorem markOnlyObls_obligations_eq_nil
+    (counts : Std.HashMap (Imperative.AssertId Expression) Nat) (r : Result) :
+    (markOnlyObls counts r).obligations = [] ↔ r.obligations = [] := by
+  simp [markOnlyObls, Result.obligations, List.flatMap_eq_nil_iff]
+
+/-- **The symexec phase's run of a procedure.** For a run of the symexec phase in per-path mode
+    (`hpol`) on a program whose procedures have distinct names, and a procedure `q` of it whose
+    body is not abstract: no required fact of the phase fails (`failedRequires`), the
+    declarations evaluate to an environment `E` (`symExecDeclEnv`), and the phase's run of `q`
+    (`symExecProcRun`) has a complete result `r0` whose obligation procedure, with the body
+    `symExecOblBody p q r0`, is in the output when `r0` has obligations. -/
+theorem symExecPhase_procRun {options : VerifyOptions} {moreFns : Lambda.Factory CoreLParams}
+    {policy : Option MergePolicy} {s s' : Transform.CoreTransformState} {p p' : Program}
+    (hrun : (symExecPipelinePhase options moreFns policy).Runs s p s' p')
+    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
+    (hnd : (TypeSpec.programNamesOfKind p .proc).Nodup) {q : Procedure}
+    {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
+    (hna : q.body.isAbstract = false) :
+    failedRequires p = [] ∧ ∃ E, symExecDeclEnv options p moreFns = some E ∧ ∃ r0,
+      symExecProcRun options p moreFns (symExecFree s p) q = some r0 ∧
+      r0.completeness = .complete ∧
+      (r0.obligations ≠ [] →
+        Decl.obligationProc q.header.name (symExecOblBody p q r0) ∈ p'.decls) := by
+  obtain ⟨P0, stats, pfx, hprog, hdecls', -⟩ := symExecPhase_runs hrun
+  change symExecObligationProgramWithPrefixes options p moreFns policy (symExecFree s p) =
+    .ok (P0, stats, pfx) at hprog
+  refine ⟨symExec_requires hprog, ?_⟩
+  obtain ⟨decls, distincts, deferred, stats0, E, idx, hE, hidx, hcomp, hobl⟩ :=
+    toSymExec_oblProc hprog hnd hmem hna
+  have hEenv : symExecDeclEnv options p moreFns = some E := by
+    unfold symExecDeclEnv
+    rw [hE]
+  have hr0 : symExecExploreProc options E.exprEnv.config.fuel E.exprEnv.config.factory
+      (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) policy idx q (symExecFree s p) =
+      (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
+        symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
+        (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
+        (pol := .never) (procNamesFree := symExecFree s p)).result := by
+    unfold symExecExploreProc
+    rw [hpol]
+    exact exploreProcWith_collect_result_free _ _ _ _ _ _ _ _ _ _ _
+  unfold symExecRunProc at hobl
+  rw [hr0] at hcomp hobl
+  generalize hr0def : (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
+    symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
+    (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
+    (pol := .never) (procNamesFree := symExecFree s p)).result = r0 at hcomp hobl
+  refine ⟨E, hEenv, r0, ?_, hcomp, fun hob => ?_⟩
+  · rw [symExecProcRun_eq, hEenv, ← hidx]
+    exact congrArg some hr0def
+  · have hmem := hobl _ rfl (fun h => hob ((markOnlyObls_obligations_eq_nil _ _).1 h))
+    unfold symExecOblBody
+    rw [hdecls']
+    exact hmem
 
 /-- The axioms declared before `q` hold at an entry that satisfies the declarations before
     it (`AxiomsBeforeProcedureDecl`), in every store when they have no free variables. -/

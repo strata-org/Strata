@@ -5,19 +5,20 @@
 -/
 module
 
-import Strata.Languages.Core.PathExplorer.OverapproxProc
-import Strata.Languages.Core.PathExplorer.OblEnd
+public import Strata.Languages.Core.PathExplorer.OverapproxProc
+public import Strata.Languages.Core.PathExplorer.OblEnd
 import Strata.Languages.Core.PipelinePhaseProps
 import all Strata.Languages.Core.PathExplorer
 import all Strata.Languages.Core.PathExplorerFresh
 import all Strata.Languages.Core.PathExplorer.PhaseRun
 import all Strata.Languages.Core.PathExplorer.OverapproxProc
+import all Strata.Languages.Core.PathExplorer.Overapprox
 import all Strata.Languages.Core.PathExplorer.RefSemEntry
 import Strata.Languages.Core.PathExplorer.RefSemWellTypedAnn
 import Strata.Transform.PassiveVCStructuredPreTypeCheck
 import Strata.Languages.Core.Typing.Props.TypingSpecProps
-import all Strata.Languages.Core.PathExplorer.TreeRun
-import all Strata.Languages.Core.PathExplorer.Typing
+import all Strata.Languages.Core.PathExplorer.Typing.Core
+import all Strata.Languages.Core.PathExplorer.Typing.Structured
 import all Strata.Languages.Core.Verifier
 import Strata.Languages.Core.ProgramFactProps
 import Strata.DL.Imperative.StmtProps
@@ -34,11 +35,11 @@ import Strata.Languages.Core.PathExplorerProps
 Lemmas about one procedure's run of the symexec phase (`--vcgen symexec`, the path explorer):
 the formals and the typing of the
 explorer's start store from the checked statements (`procStartStore_typed`, `entry_listTy`,
-`inout_olds_wf`), the typing of the run's nodes (`symExecProc_nodesT`), the obligation procedure
-body running to its end (`symExecProc_terminates`), and the over-approximation of the checked
-statements by that body for any entry relation that meets the conditions the proof reads
-(`symExecProc_structured_overapproximatesTraces_gen`). The lemmas are private;
-`import all` of this module reaches them.
+`inout_olds_wf`), the typing of the run's nodes (`symExecProc_nodesT`), the over-approximation of
+a source whose failures are matched in the run's tree by the obligation procedure body
+(`overapprox_gen`), and its instance for the checked statements of a structured body
+(`symExecProc_structured_overapproximatesTraces_gen`). `overapprox_gen` and `inout_olds_wf`,
+which do not depend on the body's shape, are public; the other lemmas are private.
 -/
 
 namespace Core.SymExec
@@ -349,7 +350,7 @@ private theorem typeOldSnapshots_ann : ∀ ss : List Statement,
       split
       · rename_i y τ m x md
         exfalso
-        simp [stmtAnn, cmdAnn, exprAnn, LExpr.freeVars] at hc
+        simp [stmtAnn, cmdAnn, exprAnn] at hc
       · rfl
     | _ => rfl
 
@@ -424,7 +425,7 @@ private theorem entry_listTy {q : Procedure} (hwf : ProcFormalsOK q)
 
 /-- The `old` names of a well-formed procedure's in-out parameters are distinct, and none is an
     in-out parameter's name. -/
-private theorem inout_olds_wf {q : Procedure} (hwf : ProcFormalsOK q) :
+theorem inout_olds_wf {q : Procedure} (hwf : ProcFormalsOK q) :
     (q.header.getInoutParams.toList.map fun x => CoreIdent.mkOld x.1.name).Nodup ∧
       ∀ x ∈ q.header.getInoutParams.toList, ∀ y ∈ q.header.getInoutParams.toList,
         CoreIdent.mkOld x.1.name ≠ y.1 := by
@@ -493,165 +494,94 @@ private theorem symExecProc_nodesT {options : VerifyOptions} {E : Env} {q : Proc
   rw [hr']
   exact nodesT_map_obls (fun o => { o with md := mark o.label o.md }) (fun _ => rfl) h
 
-/-- **The symexec phase's obligation procedure body runs to its end.** Under the conditions of
-    `symExecProc_structured_gate` on `q` and its run, for contract-wrapped statements of `q` typed
-    under a typing `Γ0` (`StmtsTyped`) that the declared types of `q`'s formals and their `old`
-    names (`procTypes`) are compatible with, from start stores typed by them: under every factory
-    with a well-formed evaluator, `q`'s obligation procedure body, as a block, has a run
-    from the empty store to its end. -/
-private theorem symExecProc_terminates {options : VerifyOptions}
-    {moreFns : Lambda.Factory CoreLParams}
-    {p : Program} {q : Procedure} {body : List Statement} {opq : Bool}
-    (hb : q.body = .structured body opq)
-    (hwt : Statements.WellTyped (fun _ => none)
-      (PassiveVC.typeOldSnapshots (PassiveVC.verifyStmts q body)))
-    (hsnap : PassiveVC.typeOldSnapshots body = body)
-    (hag : Block.allSubstmts stmtAnnGround (q.contractWrapped body) = true)
-    (hnc : Statements.noCalls body = true)
+/-- **An obligation procedure body reflects the failures of a source whose failures are matched.**
+    For a procedure `q` of `p`, the environment `E` of `p`'s declarations, the axioms before `q`
+    closed, and `r'` a run `r0` with each obligation's metadata extended by `mark`, whose tree is
+    shaped without merged continuations, starts at the empty point, is scoped and typed, and has
+    typed definitions; and statements `st` of a source language `L`, from an entry `ρ` meeting
+    `SymExecEntryAt` whose evaluator is well formed. Let every run of `st` from `ρ` that claims a
+    failure have, under every factory `Mx` with `E`'s functions that evaluates as `ρ`'s, a run over
+    `ρ`'s factory claiming a failure at the same check whose failure is matched in `r0`'s tree under
+    `Mx` (`FailureMatched`). Then, from `ρ`'s factory and the empty store, under `EvalCommandE πo`,
+    `r'`'s obligation procedure body has, for every finite run of `st`, a finite run reflecting its
+    last failure up to metadata (`PassiveVC.ClaimReflectedMdExt`); it has a terminating run; and it
+    meets `BlockInitEnvWF (PassiveVC.cfgTgtParams params)` there. -/
+theorem overapprox_gen {L : Strata.Logic.EventLang Expression (Event Expression)}
+    (params : Core.Logic.InitEnvWFParams)
+    {p : Program} {q : Procedure} {E : Env}
     (hcl : ∀ a ∈ axiomsBefore p q, LExpr.freeVars a.2.1 = [])
-    {free : Bool} (hfree : ProcNamesFree free q) {E : Env}
-    (hE : symExecDeclEnv options p moreFns = some E)
-    (hF : ExplorerFactoryOK E.exprEnv.config.factory)
-    (hops : Block.allSubstmts (stmtOpsOK E.exprEnv.config.factory) (q.contractWrapped body) = true)
-    {r0 : Result} (hr0 : symExecProcRun options p moreFns free q = some r0)
-    {mark : String → MetaData Expression → MetaData Expression} {r' : Result}
-    (hr' : r'.nodes = r0.nodes.map fun n =>
-      { n with obls := n.obls.map fun o => { o with md := mark o.label o.md } })
-    (hu' : r'.unreached = r0.unreached.map fun o => { o with md := mark o.label o.md })
-    {Γ0 : VarTyping Expression} {D : List Expression.Ident}
-    (hl : StmtsTyped Γ0 D (q.contractWrapped body))
-    (hc : TypingCompat (procTypes q) Γ0)
-    (hst : ∀ c : ExploreCfg,
-      StoreT (procTypes q) (@IStore.get _ (symLang c) _ (procStartStore c q).1))
-    {πo : String → Option Procedure} {F : Expression.Factory}
-    (hwf : WellFormedSemanticEval (P := Expression) F) :
-    ∃ ρ'' trace', StepStmtStarE Expression (EvalCommandE πo)
-      (.stmts [Stmt.block "" (oblProcBody q.header.name.name r' (axiomsBefore p q)
-          (symExecRestBlocks (axiomsBefore p q) r')) #[]]
-        { store := fun _ => none, factory := F }) trace' (.terminal ρ'') := by
-  have hr0e := symExecProcRun_some hE hr0
-  obtain ⟨hfg, hann, hGT⟩ := tree_facts_pre hwt hsnap hnc hag hops
-  obtain ⟨hshape, hnocont, hscoped, -, -, -, -, hroot, pre, hty⟩ :=
-    symExecProc_tree (options := options) (E := E) hb hfg hann hF hGT hfree
-      (symExecProcIndex p q) mark hcl (r' := r') (by rw [hr', ← hr0e]) (by rw [hu', ← hr0e])
-  have hnt := symExecProc_nodesT (options := options) (E := E) hb hfg hann hF hGT hfree
-    (symExecProcIndex p q) mark (r' := r') (by rw [hr', ← hr0e]) hl hc hst
-  obtain ⟨σf, evs, hbr⟩ := oblProcBody_terminates hshape hnocont hroot hscoped hty hnt
-    (axiomsBefore p q) hcl hwf.var
-  have hblk := BigStep.BRun.cons_normal (rest := []) (BigStep.BRunS.block (l := "") (md := #[])
-    hbr) BigStep.BRun.nil
-  exact ⟨_, _, Core.Logic.star_core πo (BigStep.brun_star hwf.bool hblk)⟩
-
-open Imperative.Specification.Transform in
-/-- **The checked statements of a procedure are over-approximated by its obligation procedure
-    body run as a block**: for a procedure `q` with a structured body without calls or loops,
-    whose formals meet `ProcFormalsOK`, whose contract-wrapped statements have ground
-    annotations and annotate operators at instances of the explored factory's functions, with
-    the axioms before it closed, under the environment `E` of `p`'s declarations whose factory
-    meets `ExplorerFactoryOK`, and a complete run `r0` of the symexec phase on `q`, marked by
-    `mark` (which extends metadata) into `r'`: the statement list checking `q`'s body against its
-    contract, when it satisfies `StructuredPre`, is over-approximated, from the empty store where
-    the axioms and `distinct` declarations before `q` hold and the extra functions are modeled
-    (`SymExecEntry`), by the single statement that runs `r'`'s obligation procedure body as an
-    unlabeled block, the source under `π` and the target under `πo`. -/
-private theorem symExecProc_structured_overapproximatesTraces_block {options : VerifyOptions}
-    {moreFns : Lambda.Factory CoreLParams} {p : Program} {q : Procedure} {body : List Statement}
-    {opq : Bool} (hb : q.body = .structured body opq)
-    (hsnap : PassiveVC.typeOldSnapshots body = body)
-    (hag : Block.allSubstmts stmtAnnGround (q.contractWrapped body) = true)
-    (hwfq : ProcFormalsOK q)
-    (hnc : Statements.noCalls body = true) (hnl : Block.noLoops body = true)
-    (hcl : ∀ a ∈ axiomsBefore p q, LExpr.freeVars a.2.1 = [])
-    {free : Bool} (hfree : ProcNamesFree free q) {E : Env}
-    (hE : symExecDeclEnv options p moreFns = some E)
-    (hF : ExplorerFactoryOK E.exprEnv.config.factory)
-    (hops : Block.allSubstmts (stmtOpsOK E.exprEnv.config.factory) (q.contractWrapped body) = true)
-    {r0 : Result} (hr0 : symExecProcRun options p moreFns free q = some r0)
-    (hc0 : r0.completeness = .complete)
-    {mark : String → MetaData Expression → MetaData Expression}
+    {r0 : Result} {mark : String → MetaData Expression → MetaData Expression}
     (hmark : ∀ l md, ∃ ext, mark l md = md ++ ext) {r' : Result}
     (hr' : r'.nodes = r0.nodes.map fun n =>
       { n with obls := n.obls.map fun o => { o with md := mark o.label o.md } })
-    (hu' : r'.unreached = r0.unreached.map fun o => { o with md := mark o.label o.md })
-    (π πo : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
-    OverapproximatesTraces2UptoWhen PassiveVC.ClaimReflectedMdExt (fun _ _ => True)
-      (SymExecEntry p q E)
-      (fun _ _ => True) (Core.Logic.EventLang.coreBlock π) (Core.Logic.EventLang.coreBlock πo)
-      (fun _ => some
-        [Stmt.block "" (oblProcBody q.header.name.name r' (axiomsBefore p q)
-            (symExecRestBlocks (axiomsBefore p q) r')) #[]])
-      (fun ss => ss = PassiveVC.verifyStmts q body ∧ PassiveVC.StructuredPre ss)
-      params oblEntryParams := by
-  obtain ⟨hnd, hdis⟩ := inout_olds_wf hwfq
-  intro st st' hT hpre ρ₀ ρ₀' hRin hwf
-  cases Option.some.inj hT
-  obtain ⟨rfl, hSP⟩ := hpre
-  obtain ⟨rfl, hent⟩ := hRin
-  have hwf0 : WellFormedSemanticEval (P := Expression) ρ₀.factory :=
-    hwf.toWellFormedSemanticEval
-  have hρ : ({ ρ₀ with store := fun _ => none } : Imperative.Env Expression) =
-      { store := fun _ => none, factory := ρ₀.factory } := by cases ρ₀; rfl
-  refine ⟨fun c trace hrun => ?_, fun ρ' trace _ => ?_, fun lbl ρ' trace hrun => ?_, ?_⟩
+    (hshape : TreeShaped r'.nodes) (hnocont : NoCont r'.nodes)
+    (hscoped : ∀ Y, IsTreePoint r'.nodes Y → PtScoped (TreeD r'.nodes) Y)
+    (hcond : ∀ (i : Nat) (n : Node), r'.nodes[i]? = some n → ∀ o ∈ n.obls.toList, ∀ x ty,
+      (x, ty) ∈ o.cond.freeVars → TreeD r'.nodes x → x ∈ o.defs.filterMap Def.symName?)
+    {vars : List (CoreIdent × LMonoTy)}
+    (hdecls : blockVarDecls q.header.name.name
+      (((axiomsBefore p q).map (fun (l, e, md) => Statement.assume l e md) ++ r'.treeStmts) ::
+        symExecRestBlocks (axiomsBefore p q) r').flatten = vars.map PassiveVC.obVarDecl)
+    (hdeclsOK : ∀ M : Expression.Factory, OblDeclsOK (TreeD r'.nodes) M r' vars)
+    (hroot : ∀ n, r'.nodes[0]? = some n → n.startSnap = ([], []))
+    {tpre : String} (hty : RunTyped tpre r'.nodes r'.unreached) (hnt : NodesT r'.nodes)
+    {st : L.StmtT} {ρ : Imperative.Env Expression}
+    (hent : SymExecEntryAt p q E ρ) (hwf0 : WellFormedSemanticEval (P := Expression) ρ.factory)
+    (hfail : ∀ cfg trace, L.traceStar (L.stmtCfg st ρ) trace cfg → ∀ k t e, WP.ClaimK k t e trace →
+      ∀ Mx : Expression.Factory, SameEval ρ.factory Mx →
+        Mx.factory = E.exprEnv.config.factory →
+        ∃ trace1 e1, WP.ClaimK k t e1 trace1 ∧
+          (∀ ev ∈ trace1, ev.condition.factory = ρ.factory) ∧
+          FailureMatched ρ.factory Mx r0.nodes trace1)
+    (πo : String → Option Procedure) :
+    (∀ cfg trace, L.traceStar (L.stmtCfg st ρ) trace cfg → ∃ cfg' trace',
+      StepStmtStarE Expression (EvalCommandE πo)
+        (.stmts (oblProcBody q.header.name.name r' (axiomsBefore p q)
+          (symExecRestBlocks (axiomsBefore p q) r'))
+          { store := fun _ => none, factory := ρ.factory }) trace' cfg' ∧
+      PassiveVC.ClaimReflectedMdExt trace trace') ∧
+    (∃ ρ'' trace', StepStmtStarE Expression (EvalCommandE πo)
+      (.stmts (oblProcBody q.header.name.name r' (axiomsBefore p q)
+        (symExecRestBlocks (axiomsBefore p q) r'))
+        { store := fun _ => none, factory := ρ.factory }) trace' (.terminal ρ'')) ∧
+    Core.Logic.BlockInitEnvWF (PassiveVC.cfgTgtParams params)
+      (oblProcBody q.header.name.name r' (axiomsBefore p q)
+        (symExecRestBlocks (axiomsBefore p q) r'))
+      { store := fun _ => none, factory := ρ.factory } := by
+  have : DecidablePred (TreeD r'.nodes) := fun _ => Classical.propDecidable _
+  refine ⟨fun c trace hrun => ?_, ?_,
+    oblProcBody_initEnvWF hshape hnocont hroot hty _ hcl rfl rfl hwf0⟩
   · by_cases hcl' : ∃ k a e, WP.ClaimK k a e trace
     · obtain ⟨k, a, e, hk⟩ := hcl'
-      obtain ⟨-, c', ext, e', evs', hr, hk'⟩ :=
-        symExecProc_structured_failingPrefix (πo := πo) hb hSP.2.1 hsnap hag hwfq hnc hnl hcl hfree
-          hE hF hops hr0 hc0 hmark hr' hu' hnd hdis hwf0 hSP.1
-        (fun x hx => Option.isNone_iff_eq_none.1 (hwf.defsUndefined x hx)) hent hrun hk
-      refine ⟨c', evs', hr, fun k₂ a₂ e₂ hk₂ => ?_⟩
+      obtain ⟨hax, hX⟩ := hent
+      let Mx := withTable ρ.factory E.exprEnv.config.factory
+        (ContextualRewrite.modelOf_of_extrasModeled rfl hX)
+      have hMx : SameEval ρ.factory Mx := sameEval_withTable _ _ _
+      have hax0 := axiomsBefore_hold hax hcl
+      have haxM : ∀ a ∈ axiomsBefore p q, ∀ σ,
+          Expression.eval Mx σ a.2.1 = some (HasBool.ttVal Mx) := fun a ha σ =>
+        (hMx.eval σ a.2.1).symm.trans ((hax0 a ha σ).trans (congrArg some hMx.ttVal))
+      obtain ⟨trace1, e1, hk1, hfev, hm⟩ := hfail c trace hrun k a e hk Mx hMx rfl
+      obtain ⟨-, ext, e', tr, -, hreach, hcl2⟩ := claim_of_matched hMx hr' hmark hshape hnocont
+        hscoped hcond (by simpa using hMx.preserves.wfVar hwf0.var) hdecls (hdeclsOK Mx) haxM
+        hfev hm hk1
+      -- The reach is a small-step run of the body under `EvalCommandE πo`.
+      have hWB : WellFormedSemanticEvalBool (P := Expression) Mx := fun σ e => by
+        rw [← hMx.eval, ← hMx.eval, ← hMx.ttVal, ← hMx.ffVal]
+        exact hwf0.bool σ e
+      obtain ⟨c2, hrun2⟩ := BigStep.breach_star hWB hreach
+      have hrun2' := Core.Logic.star_core πo hrun2
+      have hφ := hMx.symm.preserves
+      have hrun3 := StepStmtStarE.mapFactory hφ (fun _ _ _ _ _ h => EvalCmdExtE.mapFactory hφ h)
+        hrun2'
+      simp only [Config.mapFactory, Env.mapFactory, swapFactory_self] at hrun3
+      refine ⟨_, _, hrun3, fun k₂ a₂ e₂ hk₂ => ?_⟩
       obtain ⟨rfl, rfl, rfl⟩ := PassiveVC.claimK_unique hk hk₂
-      exact ⟨ext, e', hk'⟩
+      exact ⟨ext, _, claimK_mapFactory hφ hcl2⟩
     · exact ⟨_, [], .refl _, fun k a e hk => absurd ⟨k, a, e, hk⟩ hcl'⟩
-  · obtain ⟨Γ0, D, hl, hc⟩ := entry_listTy hwfq (stmtAnn_of_structuredPre hSP.2.1 hsnap) hSP
-    obtain ⟨ρ'', trace', hr⟩ := symExecProc_terminates (πo := πo) hb hSP.2.1 hsnap hag hnc hcl
-      hfree
-      hE hF hops hr0 hr' hu' hl hc (procStartStore_typed hwfq) hwf0
-    exact ⟨ρ'', trace', hρ ▸ hr, trivial, trivial⟩
-  · exact absurd hrun (Core.WP.wp_noExit π hSP.2.2.1 ρ₀ lbl ρ' trace)
-  · rw [hρ]
-    exact symExecProc_structured_gate hb hSP.2.1 hsnap hag hnc hcl hfree hE hF hops hr0 hr' hu'
-      hwf.toWellFormedSemanticEval
-
-/-- **The symexec phase's obligation procedure body has no escaping `exit` and is well formed
-    to run from the empty store**: under the conditions of `symExecProc_structured_gate` on `q` and
-    its run, `q`'s obligation procedure body has no `exit` that escapes it, and meets
-    `BlockInitEnvWF` from the empty store and every factory whose evaluator is well formed, under
-    gate parameters with no reserved identifier prefix and every operator declared. -/
-private theorem symExecProc_body_facts {options : VerifyOptions}
-    {moreFns : Lambda.Factory CoreLParams}
-    {p : Program} {q : Procedure} {body : List Statement} {opq : Bool}
-    (hb : q.body = .structured body opq)
-    (hwt : Statements.WellTyped (fun _ => none)
-      (PassiveVC.typeOldSnapshots (PassiveVC.verifyStmts q body)))
-    (hsnap : PassiveVC.typeOldSnapshots body = body)
-    (hag : Block.allSubstmts stmtAnnGround (q.contractWrapped body) = true)
-    (hnc : Statements.noCalls body = true)
-    (hcl : ∀ a ∈ axiomsBefore p q, LExpr.freeVars a.2.1 = [])
-    {free : Bool} (hfree : ProcNamesFree free q) {E : Env}
-    (hE : symExecDeclEnv options p moreFns = some E)
-    (hF : ExplorerFactoryOK E.exprEnv.config.factory)
-    (hops : Block.allSubstmts (stmtOpsOK E.exprEnv.config.factory) (q.contractWrapped body) = true)
-    {r0 : Result} (hr0 : symExecProcRun options p moreFns free q = some r0)
-    {mark : String → MetaData Expression → MetaData Expression} {r' : Result}
-    (hr' : r'.nodes = r0.nodes.map fun n =>
-      { n with obls := n.obls.map fun o => { o with md := mark o.label o.md } })
-    (hu' : r'.unreached = r0.unreached.map fun o => { o with md := mark o.label o.md }) :
-    Block.exitsCoveredByBlocks [] (oblProcBody q.header.name.name r' (axiomsBefore p q)
-        (symExecRestBlocks (axiomsBefore p q) r')) ∧
-    ∀ {params : Core.Logic.InitEnvWFParams}, params.prefixIdents = [] →
-      params.declaredFuncs = (fun _ => true) →
-      ∀ {M : Expression.Factory}, WellFormedSemanticEval (P := Expression) M →
-      Core.Logic.BlockInitEnvWF params
-        (oblProcBody q.header.name.name r' (axiomsBefore p q)
-          (symExecRestBlocks (axiomsBefore p q) r'))
-        { store := fun _ => none, factory := M } := by
-  have hr0e := symExecProcRun_some hE hr0
-  obtain ⟨hfg, hann, hGT⟩ := tree_facts_pre hwt hsnap hnc hag hops
-  obtain ⟨hshape, hnocont, -, -, -, -, -, hroot, pre, hty⟩ :=
-    symExecProc_tree (options := options) (E := E) hb hfg hann hF hGT hfree
-      (symExecProcIndex p q) mark hcl (r' := r') (by rw [hr', ← hr0e]) (by rw [hu', ← hr0e])
-  exact ⟨oblProcBody_exitsCovered hshape hnocont hroot hty _ hcl,
-    fun hpi hdf _ hM => oblProcBody_initEnvWF hshape hnocont hroot hty _ hcl hpi hdf hM⟩
+  · obtain ⟨σf, evs, hbr⟩ := oblProcBody_terminates hshape hnocont hroot hscoped hty hnt
+      (axiomsBefore p q) hcl hwf0.var
+    exact ⟨_, _, Core.Logic.star_core πo (BigStep.brun_star hwf0.bool hbr)⟩
 
 open Imperative.Specification.Transform in
 /-- **The checked statements of a procedure are over-approximated by its obligation procedure
@@ -693,25 +623,48 @@ private theorem symExecProc_structured_overapproximatesTraces_gen {options : Ver
       (fun _ => some (oblProcBody q.header.name.name r' (axiomsBefore p q)
         (symExecRestBlocks (axiomsBefore p q) r')))
       (fun ss => ss = PassiveVC.verifyStmts q body ∧ PassiveVC.StructuredPre ss)
-      params (PassiveVC.cfgTgtParams params) :=
-  Core.Specification.overapproximatesTraces_body_of_block "" #[]
-    (symExecProc_structured_overapproximatesTraces_block hb hsnap hag hwfq hnc hnl hcl hfree hE hF
-      hops hr0 hc0 hmark hr' hu' π πo params)
-    (fun _ _ hT ⟨hst, hSP⟩ => by
-      cases Option.some.inj hT
-      subst hst
-      exact (symExecProc_body_facts hb hSP.2.1 hsnap hag hnc hcl hfree hE hF hops hr0 hr'
-        hu').1)
-    (fun _ _ _ _ => trivial)
-    (fun st _ hT hpre ρ ρ' hR hwf => by
-      cases Option.some.inj hT
-      obtain ⟨rfl, hSP⟩ := hpre
-      obtain ⟨rfl, -, -⟩ := hR
-      have hρ : ({ ρ with store := fun _ => none } : Imperative.Env Expression) =
-          { store := fun _ => none, factory := ρ.factory } := by cases ρ; rfl
-      rw [hρ]
-      exact (symExecProc_body_facts hb hSP.2.1 hsnap hag hnc hcl hfree hE hF hops hr0 hr'
-        hu').2 rfl rfl hwf.toWellFormedSemanticEval)
+      params (PassiveVC.cfgTgtParams params) := by
+  intro st st' hT hpre ρ₀ ρ₀' hRin hwf
+  cases Option.some.inj hT
+  obtain ⟨rfl, hSP⟩ := hpre
+  obtain ⟨rfl, hent⟩ := hRin
+  have hr0e := symExecProcRun_some hE hr0
+  obtain ⟨hnd, hdis⟩ := inout_olds_wf hwfq
+  obtain ⟨hfg, hann, hGT⟩ := tree_facts_pre hSP.2.1 hsnap hnc hag hops
+  obtain ⟨hshape, hnocont, hscoped, hcond, vars, hdecls, hdeclsOK, hroot, tpre, hty⟩ :=
+    symExecProc_tree (options := options) (E := E) hb hfg hann hF hGT hfree
+      (symExecProcIndex p q) mark hcl (r' := r') (by rw [hr', ← hr0e]) (by rw [hu', ← hr0e])
+  obtain ⟨Γ0, D, hl, hc⟩ := entry_listTy hwfq (stmtAnn_of_structuredPre hSP.2.1 hsnap) hSP
+  have hnt := symExecProc_nodesT (options := options) (E := E) hb hfg hann hF hGT hfree
+    (symExecProcIndex p q) mark (r' := r') (by rw [hr', ← hr0e]) hl hc (procStartStore_typed hwfq)
+  have hρ : ({ ρ₀ with store := fun _ => none } : Imperative.Env Expression) =
+      { store := fun _ => none, factory := ρ₀.factory } := by cases ρ₀; rfl
+  obtain ⟨hp, ⟨ρ'', tr'', ht⟩, hg⟩ := overapprox_gen (L := Core.Logic.EventLang.coreBlock π)
+    params hcl hmark hr' hshape hnocont hscoped hcond hdecls hdeclsOK hroot hty hnt
+    (st := PassiveVC.verifyStmts q body) hent hwf.toWellFormedSemanticEval
+    (fun c trace hrun k t e hk Mx hMx hMxF => by
+      -- Frame the run to the empty store, as the passive VC generator does.
+      obtain ⟨hncv, hnlv⟩ := PassiveVC.verifyStmts_noCalls_noLoops q hnc hnl
+      obtain ⟨c1, evs1, hrun1, hrel, -⟩ := PassiveVC.frame_run hncv hnlv hSP.1
+        (fun x hx => Option.isNone_iff_eq_none.1 (hwf.defsUndefined x hx)) hrun
+      obtain ⟨e1, hclm1⟩ :=
+        PassiveVC.claimK_of_evLe hk (hrel.imp fun _ _ => PassiveVC.evLe_of_evRelI)
+      cases Mx with
+      | mk fac model tv =>
+        dsimp only at hMxF
+        subst hMxF
+        obtain ⟨hfev, hm⟩ := verifyStmts_matched (symExecCfg options E.exprEnv.config.fuel)
+          symExecMaxSteps symExecRunFuel q .unit none
+          (E.exprEnv.config.factory.toArray.toList.map (·.name.name))
+          s!"{symExecProcIndex p q}_" hb hSP.2.1 hsnap hag hwfq hnd hdis (F := ρ₀.factory) hMx hF
+          hfree hops (hr0e.symm ▸ hc0) hrun1
+        exact ⟨evs1, e1, hclm1, hfev, hr0e ▸ hm⟩) πo
+  exact ⟨fun c trace hrun => by
+      obtain ⟨c', tr', h1, h2⟩ := hp c trace hrun
+      exact ⟨c', tr', hρ ▸ h1, h2⟩,
+    fun _ _ _ => ⟨ρ'', tr'', hρ ▸ ht, trivial, trivial⟩,
+    fun lbl ρ' trace hrun => absurd hrun (Core.WP.wp_noExit π hSP.2.2.1 ρ₀ lbl ρ' trace),
+    hρ ▸ hg⟩
 
 end -- public section
 

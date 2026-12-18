@@ -41,7 +41,7 @@ open Imperative Lambda
 public section
 
 /-- Marking a single check (`markOnlyMd`) extends its metadata. -/
-private theorem markOnlyMd_ext (counts : Std.HashMap (Imperative.AssertId Expression) Nat)
+theorem markOnlyMd_ext (counts : Std.HashMap (Imperative.AssertId Expression) Nat)
     (l : String) (md : MetaData Expression) : ∃ ext, markOnlyMd counts l md = md ++ ext := by
   unfold markOnlyMd
   split

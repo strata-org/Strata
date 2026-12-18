@@ -16,8 +16,6 @@ import all Strata.Languages.Core.PathExplorer.RefSemEntry
 import Strata.Languages.Core.PathExplorer.RefSemWellTypedAnn
 import Strata.Transform.PassiveVCStructuredPreTypeCheck
 import Strata.Languages.Core.Typing.Props.TypingSpecProps
-import all Strata.Languages.Core.PathExplorer.TreeRun
-import all Strata.Languages.Core.PathExplorer.Typing
 import all Strata.Languages.Core.Verifier
 import Strata.Languages.Core.ProgramFactProps
 public import Strata.Languages.Core.PathExplorer.FactoryOK
@@ -35,12 +33,12 @@ import all Strata.Languages.Core.PathExplorer.ProcStart
 /-! # The symexec phase over-approximates the checked bodies of procedures
 
 These theorems cover the path explorer (`--vcgen symexec`) in per-path mode
-(`--vcgen symexec:per-path`, merge policy `.never`); its default mode, `merged`, is not yet
-covered. The symexec phase (`symExecPipelinePhase`) writes, for each procedure `q` of its input
-with a structured body and obligations, an obligation procedure whose body is `symExecOblBody`.
-This module proves that body over-approximates the statement list checking `q`'s body against its
-contract (`PassiveVC.verifyStmts`), in the framework of `Strata/Transform/Specification.lean`
-(`OverapproximatesTraces2UptoWhen`):
+(`--vcgen symexec:per-path`, merge policy `.never`); the path explorer's default mode, `merged`,
+is not covered. The symexec phase (`symExecPipelinePhase`) writes, for each procedure `q` of its
+input with a structured body and obligations, an obligation procedure whose body is
+`symExecOblBody`. This module proves that body over-approximates the statement list checking
+`q`'s body against its contract (`PassiveVC.verifyStmts`), in the framework of
+`Strata/Transform/Specification.lean` (`OverapproximatesTraces2UptoWhen`):
 
 * `symExecProc_structured_overapproximatesTraces`: for the symexec phase's run of one procedure;
 * `symExecPhase_structuredProc_overapproximatesTraces`: for a run of the symexec phase, with the
@@ -60,9 +58,8 @@ contract (`PassiveVC.verifyStmts`), in the framework of `Strata/Transform/Specif
   the program `Core.typeCheck` returns, with the typing premises and `hio` discharged.
 
 The target is the obligation procedure's body itself, as the phase emits it
-(`Decl.obligationProc`, `symExecOblBody`); the proofs run it as a block and drop the block
-(`Specification.overapproximatesTraces_body_of_block`). On the way, the obligation procedure
-body runs to its end (`symExecProc_terminates`). The target runs from `SymExecEntry`
+(`Decl.obligationProc`, `symExecOblBody`); the proofs run it from the empty store, and it runs
+to its end (`oblProcBody_terminates`). The target runs from `SymExecEntry`
 (`PathExplorer/PhaseRun`): the source's factory and the empty store, from a source entry meeting
 `SymExecEntryAt`, where the axioms and `distinct` declarations before `q` hold and the factory
 models the functions of the explored factory's table beyond its own. The verifier's entry
@@ -95,8 +92,7 @@ relation) are in `PathExplorer/ProcStart`.
   `symExecPhase_structuredProc_overapproximatesTraces` and
   `symExecPhase_checks_every_structured_procedure`, the source predicate also asks
   `PassiveVC.StructuredPre` of the checked statements, as the passive VC generator's theorems do.
-  It
-  follows from `hpwt`, `hts0` and the monomorphism the phase requires
+  It follows from `hpwt`, `hts0` and the monomorphism the phase requires
   (`PassiveVC.structuredPre_verifyStmts_of_procWellTyped`), and the corollaries `_of_typed`,
   `_of_noFuncs` and `_of_typeCheck` drop it.
 
@@ -108,7 +104,7 @@ the phase on that output. Under `--vcgen symexec` the pipeline runs other phases
 of `transformLinkedPhases` (`eraseAscriptions`, the procedure filters, `cfgLoopElim`, `callElim`,
 `termCheck`, `precondElim`, `seqTotalize`, `insertLoopInvariantAsserts`, `loopElim`) and of
 `preSymbolicEvalPipelinePhases` (`genOpaqueTypeParams`, `monomorphizeFunctions`, `simplify`,
-`nondetElim`). Mainline states that a phase keeps programs well typed
+`nondetElim`). Strata states that a phase keeps programs well typed
 (`Specification.PhasePreservesWellTypedWhen`, composed along a list of phases by
 `Specification.Analysis.PhasesRun.preservesWellTyped`) and proves it of
 `insertLoopInvariantAsserts`, `loopElim` and `genOpaqueTypeParams`
@@ -118,8 +114,8 @@ of `transformLinkedPhases` (`eraseAscriptions`, the procedure filters, `cfgLoopE
 the two lists have no such lemma, and no lemma carries `hio` across a phase.
 
 **Limitations.**
-* Per-path mode only: the merge policy is `.never` (`hpol`); the default mode, `merged`, is not
-  covered.
+* Per-path mode only: the merge policy is `.never` (`hpol`); the path explorer's default mode,
+  `merged`, is not covered.
 * The theorems are about programs the phase accepts. On a program it does not accept (loops,
   calls, polymorphic procedures, an incomplete run: `failedRequires`, `symExecIncomplete`), the
   phase throws, and no verdict is reported.
@@ -300,59 +296,6 @@ private theorem symExecProc_claim_obligations {options : VerifyOptions}
 
 /-! ## The symexec phase -/
 
-/-- A successful run of the symexec phase's obligation program found no required fact failing. -/
-private theorem symExec_requires {options : VerifyOptions} {moreFns : Lambda.Factory CoreLParams}
-    {policy : Option MergePolicy} {p P : Program} {stats : Statistics} {free : Bool}
-    {pfx : List String}
-    (h : symExecObligationProgramWithPrefixes options p moreFns policy free = .ok (P, stats, pfx)) :
-    failedRequires p = [] := by
-  unfold symExecObligationProgramWithPrefixes at h
-  simp only [symExecRunProc] at h
-  cases hreq : failedRequires p with
-  | nil => rfl
-  | cons => simp only [hreq] at h; exact absurd h nofun
-
-/-- A required fact with an executable check holds of a program none of whose required facts
-    fails. -/
-private theorem check_of_requires {p : Program} (h : failedRequires p = [])
-    {f : ProgramFact} (hf : f ∈ symExecRequires) {chk : Program → Bool}
-    (hc : f.check? = some chk) : chk p = true := by
-  have hfilter := List.filter_eq_nil_iff.1 h f hf
-  simp only [hc, Bool.not_eq_true', Bool.not_eq_false] at hfilter
-  cases hh : chk p
-  · exact absurd hh (by simpa using hfilter)
-  · rfl
-
-/-- The structured body of a procedure of a program the symexec phase accepts makes no call. -/
-private theorem noCall_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
-    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) {body : List Statement}
-    {opq : Bool} (hb : q.body = .structured body opq) :
-    Statements.noCalls body = true :=
-  Program.allStatements_of_proc (check_of_requires h (f := .noCalls) (by simp [symExecRequires])
-    rfl) hq hb
-
-/-- The structured body of a procedure of a program the symexec phase accepts has no loop. -/
-private theorem noLoop_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
-    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) {body : List Statement}
-    {opq : Bool} (hb : q.body = .structured body opq) :
-    Block.noLoops body = true :=
-  Program.allStatements_of_proc (check_of_requires h (f := .noLoops) (by simp [symExecRequires])
-    rfl) hq hb
-
-/-- A procedure of a program the symexec phase accepts has no type parameters. -/
-private theorem mono_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
-    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) : q.header.typeArgs = [] := by
-  have hp := check_of_requires h (f := .noPolymorphicProcedures) (by simp [symExecRequires]) rfl
-  simp only [Program.noPolymorphicProcedures, List.all_eq_true] at hp
-  have := hp _ hq
-  simpa using this
-
-/-- Marking single checks (`markOnlyObls`) keeps whether a run has obligations. -/
-private theorem markOnlyObls_obligations_eq_nil
-    (counts : Std.HashMap (Imperative.AssertId Expression) Nat) (r : Result) :
-    (markOnlyObls counts r).obligations = [] ↔ r.obligations = [] := by
-  simp [markOnlyObls, Result.obligations, List.flatMap_eq_nil_iff]
-
 open Imperative.Specification.Transform Specification.Analysis in
 /-- **The symexec phase over-approximates the checked body of a procedure**, in per-path mode,
     in the form of the passive VC generator's phase theorems
@@ -413,10 +356,9 @@ theorem symExecPhase_structuredProc_overapproximatesTraces {options : VerifyOpti
   obtain ⟨C0, hproc⟩ := hpwt.procWellTyped hmem
   have hwfq : ProcFormalsOK q := ⟨hproc.inputsNodup, hproc.outputsNodup, hio⟩
   have hfree := procNamesFree_of_symExecFree_structured htrust hmem hb
-  obtain ⟨P0, stats, pfx, hprog, hdecls', -⟩ := symExecPhase_runs hrun
-  change symExecObligationProgramWithPrefixes options p moreFns policy (symExecFree s p) =
-    .ok (P0, stats, pfx) at hprog
-  have hreq := symExec_requires hprog
+  have hna : q.body.isAbstract = false := by rw [hb]; rfl
+  obtain ⟨hreq, E, hEenv, r0, hrun0, hcomp, hoblMem⟩ :=
+    symExecPhase_procRun hrun hpol hnd hmem hna
   have hnc := noCall_of_requires hreq hmem hb
   have hnl := noLoop_of_requires hreq hmem hb
   have hfv := (ProcBodyVerify.verifyStmts_closed_of_procWellTyped hproc hts0 hb).1
@@ -424,42 +366,12 @@ theorem symExecPhase_structuredProc_overapproximatesTraces {options : VerifyOpti
   have hwt := PassiveVC.wellTyped_verifyStmts_of_procWellTyped hproc hts0 hmono hb
   have hsnap := PassiveVC.typeOldSnapshots_body_of_procWellTyped hproc hts0 hmono hb
   have hag := wrapped_annGround hproc.annotTyVarsBound hb hmono
-  generalize hfr : symExecFree s p = free at hprog hfree
-  have hna : q.body.isAbstract = false := by rw [hb]; rfl
-  obtain ⟨decls, distincts, deferred, stats0, E, idx, hE, hidx, hcomp, hobl⟩ :=
-    toSymExec_oblProc hprog hnd hmem hna
-  have hEenv : symExecDeclEnv options p moreFns = some E := by
-    unfold symExecDeclEnv
-    rw [hE]
   have hF := hfac E hEenv
   have hops := hops E hEenv
-  have hr0 : symExecExploreProc options E.exprEnv.config.fuel E.exprEnv.config.factory
-      (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) policy idx q free =
-      (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
-        symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
-        (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
-        (pol := .never) (procNamesFree := free)).result := by
-    unfold symExecExploreProc
-    rw [hpol]
-    exact exploreProcWith_collect_result_free _ _ _ _ _ _ _ _ _ _ _
-  unfold symExecRunProc at hobl
-  rw [hr0] at hcomp hobl
-  generalize hr0def : (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
-    symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
-    (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
-    (pol := .never) (procNamesFree := free)).result = r0 at hcomp hobl
-  have hrun0 : symExecProcRun options p moreFns free q = some r0 := by
-    rw [symExecProcRun_eq, hEenv, ← hidx]
-    exact congrArg some hr0def
-  subst hfr
-  refine ⟨E, hEenv, r0, hrun0, fun hob => ?_,
+  refine ⟨E, hEenv, r0, hrun0, hoblMem,
     fun h0 ρ₀ _ hR hwf cfg trace hr hk => ?_,
     symExecProc_structured_overapproximatesTraces hb hsnap hag hwfq hnc hnl hcl hfree hEenv hF
       hops hrun0 hcomp π params⟩
-  · have hmem := hobl _ rfl (fun h => hob ((markOnlyObls_obligations_eq_nil _ _).1 h))
-    unfold symExecOblBody
-    rw [hdecls']
-    exact hmem
   · obtain ⟨-, hent⟩ := hR
     obtain ⟨k, t, e, hk⟩ := hk
     exact symExecProc_claim_obligations hb hwt hsnap hag hwfq hnc hnl hfv hcl hfree hEenv hF hops
@@ -516,26 +428,6 @@ theorem symExecPhase_checks_every_structured_procedure {options : VerifyOptions}
   · exact .inr (hno h)
   · exact .inl ⟨_, hem h, hov⟩
 
-/-- **The statement list checking a procedure of the symexec phase's input meets
-    `StructuredPre`** when the input is well typed in global scopes that bind nothing: the phase
-    requires monomorphic procedures (`PassiveVC.structuredPre_verifyStmts_of_procWellTyped`). -/
-private theorem structuredPre_of_run {options : VerifyOptions}
-    {moreFns : Lambda.Factory CoreLParams} {policy : Option MergePolicy}
-    {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hrun : (symExecPipelinePhase options moreFns policy).Runs s p s' p')
-    {C : LContext CoreLParams} {ts0 : TypeSpec.TypeScopes}
-    (hpwt : TypeSpec.ProgramWellTyped C ts0 p) (hts0 : ∀ x, ts0.find? x = none)
-    {q : Procedure} {md : MetaData Expression}
-    (hmem : Decl.proc q md ∈ p.decls) {body : List Statement} {opq : Bool}
-    (hb : q.body = .structured body opq) :
-    PassiveVC.StructuredPre (PassiveVC.verifyStmts q body) := by
-  obtain ⟨P0, stats, pfx, hprog, -, -⟩ := symExecPhase_runs hrun
-  change symExecObligationProgramWithPrefixes options p moreFns policy (symExecFree s p) =
-    .ok (P0, stats, pfx) at hprog
-  obtain ⟨C0, hproc⟩ := hpwt.procWellTyped hmem
-  exact PassiveVC.structuredPre_verifyStmts_of_procWellTyped hproc hts0
-    (mono_of_requires (symExec_requires hprog) hmem) hb
-
 open Imperative.Specification.Transform Specification.Analysis in
 /-- `symExecPhase_checks_every_structured_procedure` for a well-typed program run without extra
     functions, with `hfac` and `hops` discharged and `StructuredPre` dropped from the source
@@ -566,9 +458,8 @@ private theorem checks_every_structured_procedure_of_typed_bodies {options : Ver
     (fun _ hE => symExecDeclEnv_stmtOpsOK_of_typed hpwt hdt hE hmem hb hlit)
     htrust π params
   have hsp := structuredPre_of_run hrun hpwt hts0 hmem hb
-  refine ⟨E, hE, h.imp (fun ⟨ss', hm, hov⟩ => ⟨ss', hm, fun st st' hT hst => ?_⟩) id⟩
-  obtain ⟨rfl, -⟩ := hst
-  exact hov _ st' hT ⟨rfl, hsp⟩
+  exact ⟨E, hE, h.imp (fun ⟨ss', hm, hov⟩ =>
+    ⟨ss', hm, overapprox_of_structuredPre hsp hov fun _ h => h.1⟩) id⟩
 
 open Imperative.Specification.Transform Specification.Analysis in
 /-- **The symexec phase checks every procedure with a structured body of a well-typed program**,
