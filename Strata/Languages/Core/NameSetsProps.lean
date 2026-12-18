@@ -37,6 +37,9 @@ Key results:
 - `Program.mem_internalNames_of_formal`, `Program.mem_internalNames_of_body` — the internal
   formals of a procedure, and the internal variables and block labels its structured body
   defines, are internal names of the program.
+- `Program.mem_internalNames_of_procName`, `Program.mem_internalNames_of_callExit` — the internal
+  name of a procedure, and the internal names of the procedures its structured body calls and of
+  the labels of its exits (`stmtsCallExitNames`), are internal names of the program.
 -/
 
 public section
@@ -156,6 +159,22 @@ theorem Program.mem_varNames_of_find? {p : Program} {n : Expression.Ident} {proc
 Every collecting step of `Program.internalNames` only adds names to its accumulator; the internal
 formals of a procedure, the internal variables its structured body defines and the internal labels
 of the blocks of that body are among the names it collects. -/
+
+mutual
+/-- The names of the procedures a statement calls and the labels of its exits, at any depth. -/
+@[expose] def stmtCallExitNames : Statement → List String
+  | .cmd (.call n _ _ _) => [n]
+  | .cmd (.cmd _) => []
+  | .block _ ss _ => stmtsCallExitNames ss
+  | .ite _ tss ess _ => stmtsCallExitNames tss ++ stmtsCallExitNames ess
+  | .loop _ _ _ b _ => stmtsCallExitNames b
+  | .exit l _ => [l]
+
+/-- `stmtCallExitNames` for each statement of a list. -/
+@[expose] def stmtsCallExitNames : List Statement → List String
+  | [] => []
+  | s :: ss => stmtCallExitNames s ++ stmtsCallExitNames ss
+end
 
 namespace Program.InternalNames
 
@@ -413,6 +432,47 @@ private theorem mem_block : ∀ (ss : List Statement) {y : String}, Strata.Name.
     · exact mem_block ss hin (.inr hy) _
 end
 
+mutual
+/-- `stmt` collects the internal names of the procedures the statement calls and of the labels
+    of its exits. -/
+private theorem mem_stmt_callExit : ∀ (s : Statement) {y : String},
+    Strata.Name.isInternal y = true → y ∈ stmtCallExitNames s → ∀ acc, y ∈ stmt acc s
+  | .cmd (.call n tyArgs args _), y, hin, hy, acc => by
+    simp only [stmtCallExitNames, List.mem_singleton] at hy
+    subst hy
+    simp only [stmt, command]
+    refine foldl_keeps (fun acc a x h => ?_) args _ _
+      (foldl_keeps ty_keeps _ _ _ (mem_add hin))
+    rcases a with e | v | v
+    · exact expr_keeps acc e x h
+    · exact add_keeps acc _ x h
+    · exact add_keeps acc _ x h
+  | .cmd (.cmd _), _, _, hy, _ => by simp [stmtCallExitNames] at hy
+  | .exit l _, y, hin, hy, acc => by
+    simp only [stmtCallExitNames, List.mem_singleton] at hy
+    subst hy
+    exact mem_add hin
+  | .block l ss _, y, hin, hy, acc => mem_block_callExit ss hin hy _
+  | .ite c ts es _, y, hin, hy, acc => by
+    simp only [stmtCallExitNames, List.mem_append] at hy
+    simp only [stmt]
+    rcases hy with hy | hy
+    · exact block_keeps _ es _ (mem_block_callExit ts hin hy _)
+    · exact mem_block_callExit es hin hy _
+  | .loop g m invs body _, y, hin, hy, acc => mem_block_callExit body hin hy _
+/-- `block` collects the internal names of the procedures the statements call and of the labels
+    of their exits. -/
+private theorem mem_block_callExit : ∀ (ss : List Statement) {y : String},
+    Strata.Name.isInternal y = true → y ∈ stmtsCallExitNames ss → ∀ acc, y ∈ block acc ss
+  | [], _, _, hy, _ => by simp [stmtsCallExitNames] at hy
+  | s :: ss, y, hin, hy, acc => by
+    simp only [stmtsCallExitNames, List.mem_append] at hy
+    simp only [block]
+    rcases hy with hy | hy
+    · exact block_keeps _ ss _ (mem_stmt_callExit s hin hy _)
+    · exact mem_block_callExit ss hin hy _
+end
+
 /-- `body` keeps the accumulator. -/
 private theorem body_keeps : Keeps body := fun acc b x h => by
   rcases b with ⟨ss, _⟩ | ⟨g, _⟩ | _
@@ -523,6 +583,28 @@ theorem Program.mem_internalNames_of_formal {p : Program} {proc : Procedure}
   rcases List.mem_append.1 hy with hy | hy
   · exact signature_keeps _ _ _ (mem_signature hy hin _)
   · exact mem_signature hy hin _
+
+open Program.InternalNames in
+/-- The name of a procedure of `p`, when internal, is an internal name of `p`. -/
+theorem Program.mem_internalNames_of_procName {p : Program} {proc : Procedure}
+    {md : Imperative.MetaData Expression} (hd : Decl.proc proc md ∈ p.decls)
+    (hin : Strata.Name.isInternal proc.header.name.name = true) :
+    proc.header.name.name ∈ p.internalNames :=
+  mem_internalNames_of_decl hd hin (mem_decl_proc fun _ => body_keeps _ _ _
+    (checks_keeps _ _ _ (checks_keeps _ _ _ (addAll_keeps _ _ _ (signature_keeps _ _ _
+      (signature_keeps _ _ _ (addAll_keeps _ _ _ (mem_add hin))))))))
+
+open Program.InternalNames in
+/-- The internal names of the procedures a structured body of a procedure of `p` calls, and of
+    the labels of its exits, are internal names of `p`. -/
+theorem Program.mem_internalNames_of_callExit {p : Program} {proc : Procedure}
+    {md : Imperative.MetaData Expression} (hd : Decl.proc proc md ∈ p.decls) {ss : Statements}
+    {opq : Bool} (hb : proc.body = .structured ss opq) {y : String}
+    (hy : y ∈ stmtsCallExitNames ss) (hin : Strata.Name.isInternal y = true) :
+    y ∈ p.internalNames := by
+  refine mem_internalNames_of_decl hd hin (mem_decl_proc fun acc => ?_)
+  simp only [procedure, hb, body]
+  exact mem_block_callExit ss hin hy _
 
 open Program.InternalNames in
 /-- The internal variables a structured body of a procedure of `p` defines, and the internal

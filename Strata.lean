@@ -95,6 +95,8 @@ import Strata.Transform.CFGLoopElimCorrect
 import Strata.Transform.CallElimProps
 import Strata.Transform.CallElimCorrect
 import Strata.Transform.CallElimPhase
+import Strata.Transform.ContractElim
+import Strata.Transform.ContractElimCorrect
 import Strata.Transform.CallElimTraces.Trace
 import Strata.Transform.CallElimTraces.Sim
 import Strata.Transform.CallElimTraces.Frame
