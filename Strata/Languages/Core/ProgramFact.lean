@@ -439,8 +439,10 @@ inductive ProgramFact where
       check (`check?` is `none`). Required by `stringsToSmt`: triggers denote nothing, so the phase
       need not relate a trigger to its translation, but `TriggerGroup.addTrigger : a ->
       TriggerGroup -> TriggerGroup` is polymorphic, and its instances at `cpString` and at
-      `u8String`, which a model of the source may read differently, become one function at
-      `string` in the target.
+      `u8String`, which a model of the source may read differently, have one signature at
+      `string` in the target. The phase also keeps every expression that breaks the fact as it
+      is (`Core.StringsToSmt.trExpr`); the requirement stays until a soundness proof of the
+      phase shows that it is unused.
 
       Established by `typeCheck`, declared, not proved: the only syntax that produces these
       operators is a quantifier's trigger, and no front end writes them elsewhere

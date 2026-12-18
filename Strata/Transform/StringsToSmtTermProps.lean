@@ -897,7 +897,7 @@ inductive TrB (P : String) (T : Array AbsKey) (F : Lambda.Factory CoreLParams) :
       cmpUnsafe o.name (some ty) = false →
       seqSite? o.name (some ty) = none →
       (∃ t', trTy ty = .ok t') → FactoryInst F o.name ty →
-      TrB P T F inTrigger Δ (.op m o (some ty)) (.op m' (canonOp o (some ty)) (some (trMono ty)))
+      TrB P T F inTrigger Δ (.op m o (some ty)) (.op m' o (some (trMono ty)))
   /-- A free variable, at the translated type. -/
   | read {inTrigger Δ m m' x ty} : (∃ t', trTy ty = .ok t') →
       TrB P T F inTrigger Δ (.read m x (some ty)) (.read m' x (some (trMono ty)))
@@ -1281,18 +1281,18 @@ theorem trMono_tcons_seq (a : LMonoTy) :
 
 /-- The range condition of a partial `Sequence` operation is a Boolean. -/
 theorem seqInRange_typed {Δ : List LMonoTy} (m : ExprSourceLoc) (name : String) (b : SeqBound)
-    (a : LMonoTy) {s i : Expr}
+    (a₀ a : LMonoTy) {s i : Expr}
     (hs : LExpr.HasTypeA (T := CoreLParams) Δ s (.tcons "Sequence" [a]))
     (hi : LExpr.HasTypeA (T := CoreLParams) Δ i .int) :
-    LExpr.HasTypeA (T := CoreLParams) Δ (seqInRange m name b a s i) .bool := by
+    LExpr.HasTypeA (T := CoreLParams) Δ (seqInRange m name b a₀ a s i) .bool := by
   cases b <;>
     simp only [seqInRange, app, LExpr.mkApp, boolAndOp_eq, intLeOp_eq, intLtOp_eq, intLit] <;>
     exact .app (.app .op (.app (.app .op (.const rfl)) hi)) (.app (.app .op hi) (.app .op hs))
 
 /-- The free variables of a range condition are its sequence's and its index's. -/
 theorem mem_freeVars_seqInRange {m : ExprSourceLoc} {name : String} {b : SeqBound}
-    {a : LMonoTy} {s i : Expr} {p : IdentT LMonoTy CoreLParams.IDMeta} :
-    p ∈ LExpr.freeVars (seqInRange m name b a s i) ↔
+    {a₀ a : LMonoTy} {s i : Expr} {p : IdentT LMonoTy CoreLParams.IDMeta} :
+    p ∈ LExpr.freeVars (seqInRange m name b a₀ a s i) ↔
       p ∈ LExpr.freeVars s ∨ p ∈ LExpr.freeVars i := by
   cases b <;>
     simp only [seqInRange, app, LExpr.mkApp, boolAndOp_eq, intLeOp_eq, intLit, intLtOp_eq,
@@ -2871,8 +2871,7 @@ variable {tc : TyConstrInterp} {I J : OpInterp tc}
     cmpUnsafe name (some ty) = false →
     seqSite? name (some ty) = none → triggerOpNames.contains name = false →
     (∃ t', trTy ty = .ok t') → FactoryInst F name ty →
-    EncRel vt ty (I name (ty.substTyVars vt))
-      (J (canonOp ⟨name, ()⟩ (some ty)).name ((trMono ty).substTyVars vt))
+    EncRel vt ty (I name (ty.substTyVars vt)) (J name ((trMono ty).substTyVars vt))
 
 /-- The bound of a partial `Sequence` operation's index or count `i` against a length `n`. -/
 @[expose] def seqBoundOk : SeqBound → Int → Int → Prop
@@ -2880,9 +2879,9 @@ variable {tc : TyConstrInterp} {I J : OpInterp tc}
   | .count, i, n => i ≤ n
 
 /-- **The parts of the guard of a partial `Sequence` operation at a carrier site are interpreted
-    on the encodings**: in range, the operation itself (the range read through `J`'s length at the translated type,
-    `seqLengthName`), and out of range its fallback (`seqOffName`), which means the encoding of the
-    operation at every argument. -/
+    on the encodings**: in range, the operation itself (the range read through the
+    `Sequence.length` the guard calls, `seqLengthName`), and out of range its fallback
+    (`seqOffName`), which means the encoding of the operation at every argument. -/
 structure SeqSiteParts (P : String) (F : Lambda.Factory CoreLParams) (I J : OpInterp tc)
     (vt : TyVarVal) : Prop where
   inRange : ∀ (name : String) (a r : LMonoTy) base b,
@@ -2892,13 +2891,13 @@ structure SeqSiteParts (P : String) (F : Lambda.Factory CoreLParams) (I J : OpIn
     ∀ (s : TyDenote tc vt (.tcons "Sequence" [a]))
       (s' : TyDenote tc vt (.tcons "Sequence" [trMono a])),
       EncRel vt (.tcons "Sequence" [a]) s s' → ∀ i : Int, 0 ≤ i →
-      seqBoundOk b i ((J (seqLengthName name (trMono a))
+      seqBoundOk b i ((J (seqLengthName name a)
         ((LMonoTy.arrow (.tcons "Sequence" [trMono a]) .int).substTyVars vt) :
           TyDenote tc vt (.tcons "Sequence" [trMono a]) → Int) s') →
       EncRel vt r
         ((I name ((LMonoTy.arrow (.tcons "Sequence" [a]) (.arrow .int r)).substTyVars vt) :
           TyDenote tc vt (.tcons "Sequence" [a]) → Int → TyDenote tc vt r) s i)
-        ((J (canonOp ⟨name, ()⟩ (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r)))).name
+        ((J name
           ((trMono (.arrow (.tcons "Sequence" [a]) (.arrow .int r))).substTyVars vt) :
           TyDenote tc vt (.tcons "Sequence" [trMono a]) → Int → TyDenote tc vt (trMono r)) s' i)
   off : ∀ (name : String) (a r : LMonoTy) base b,
@@ -2915,7 +2914,7 @@ structure SeqSiteParts (P : String) (F : Lambda.Factory CoreLParams) (I J : OpIn
     at carrier sites, the lengths their range conditions read, and their fallbacks. -/
 @[expose] def SeqSiteName (P : String) (n : String) : Prop :=
   (∃ name ty, (seqSite? name ty).isSome ∧
-    (n = (canonOp ⟨name, ()⟩ ty).name ∨ ∃ a, n = seqLengthName name a)) ∨
+    (n = name ∨ ∃ a, n = seqLengthName name a)) ∨
     ∃ name a, n = seqOffName P name a
 
 /-- `SeqSiteParts` holds of a target interpretation agreeing at the names it reads
@@ -2927,7 +2926,7 @@ theorem SeqSiteParts.congr {F : Lambda.Factory CoreLParams} {I K K' : OpInterp t
     have hsite : (seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r)))).isSome :=
       by rw [hs]; rfl
     rw [hag _ (.inl ⟨_, _, hsite, .inl rfl⟩)]
-    rw [hag (seqLengthName name (trMono a)) (.inl ⟨_, _, hsite, .inr ⟨_, rfl⟩⟩)] at hb
+    rw [hag (seqLengthName name a) (.inl ⟨_, _, hsite, .inr ⟨_, rfl⟩⟩)] at hb
     exact h.inRange name a r base b hs hinst hT s s' hss i h0 hb
   off name a r base b hs hinst hT := by
     rw [hag (seqOffName P name a) (.inr ⟨_, _, rfl⟩)]
@@ -2959,7 +2958,7 @@ theorem SeqSiteOps.congr {F : Lambda.Factory CoreLParams} {I K K' : OpInterp tc}
 
 open Classical in
 /-- **The guard read through its body**: at the guard of a site, `J` is `if inRange then op'
-    else d`, the operation named for the target in range and its fallback off it, as the guard's
+    else d`, the operation itself in range and its fallback off it, as the guard's
     body says (`seqGuardFunc`). -/
 @[expose] def GuardsByBody (P : String) (F : Lambda.Factory CoreLParams) (J : OpInterp tc)
     (vt : TyVarVal) : Prop :=
@@ -2970,10 +2969,10 @@ open Classical in
       ((J (seqGuardName P name a)
         ((trMono (.arrow (.tcons "Sequence" [a]) (.arrow .int r))).substTyVars vt) :
           TyDenote tc vt (.tcons "Sequence" [trMono a]) → Int → TyDenote tc vt (trMono r)) s' i) =
-      if 0 ≤ i ∧ seqBoundOk b i ((J (seqLengthName name (trMono a))
+      if 0 ≤ i ∧ seqBoundOk b i ((J (seqLengthName name a)
           ((LMonoTy.arrow (.tcons "Sequence" [trMono a]) .int).substTyVars vt) :
             TyDenote tc vt (.tcons "Sequence" [trMono a]) → Int) s')
-      then (J (canonOp ⟨name, ()⟩ (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r)))).name
+      then (J name
           ((trMono (.arrow (.tcons "Sequence" [a]) (.arrow .int r))).substTyVars vt) :
           TyDenote tc vt (.tcons "Sequence" [trMono a]) → Int → TyDenote tc vt (trMono r)) s' i
       else (J (seqOffName P name a)
@@ -3001,16 +3000,16 @@ open LExpr in
     nonnegative and within the bound of the length `J` gives the sequence. -/
 theorem denote_seqInRange (hJ : IntBoolOps J) {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal}
     {Δ : List LMonoTy} {bv : BVarVal tc vt Δ} (m : ExprSourceLoc) (name : String) (b : SeqBound)
-    (a : LMonoTy) {s i : Expr} (hs : HasTypeA (T := CoreLParams) Δ s (.tcons "Sequence" [a]))
+    (a₀ a : LMonoTy) {s i : Expr} (hs : HasTypeA (T := CoreLParams) Δ s (.tcons "Sequence" [a]))
     (hi : HasTypeA (T := CoreLParams) Δ i .int)
-    (h : HasTypeA (T := CoreLParams) Δ (seqInRange m name b a s i) .bool) :
-    (LExpr.denote tc J fv vt bv (seqInRange m name b a s i) .bool h : Bool) = true ↔
+    (h : HasTypeA (T := CoreLParams) Δ (seqInRange m name b a₀ a s i) .bool) :
+    (LExpr.denote tc J fv vt bv (seqInRange m name b a₀ a s i) .bool h : Bool) = true ↔
       (0 : Int) ≤ (LExpr.denote tc J fv vt bv i .int hi : Int) ∧
       seqBoundOk b (LExpr.denote tc J fv vt bv i .int hi : Int)
-        ((J (seqLengthName name a)
+        ((J (seqLengthName name a₀)
           ((LMonoTy.arrow (.tcons "Sequence" [a]) .int).substTyVars vt) :
           TyDenote tc vt (.tcons "Sequence" [a]) → Int) (LExpr.denote tc J fv vt bv s _ hs)) := by
-  have hlen : HasTypeA (T := CoreLParams) Δ (.app m (.op m ⟨seqLengthName name a, ()⟩
+  have hlen : HasTypeA (T := CoreLParams) Δ (.app m (.op m ⟨seqLengthName name a₀, ()⟩
       (some (LMonoTy.arrow (.tcons "Sequence" [a]) .int))) s) .int := .app .op hs
   have h0 : HasTypeA (T := CoreLParams) Δ (.const m (.intConst 0) : Expr) .int := .const rfl
   cases b <;>
@@ -5125,7 +5124,7 @@ resolved placeholder is the table's function, since an unresolved one is not cle
     2. a partial `Sequence` operation at a carrier site: its guard (`Tr.seq2`, `Tr.seq3`);
     3. another operator, or another head: the spine of `Tr.app`s over `Tr.op` or the head's own
        translation (`tr_spine`); `absRes` goes through the spine, whose head is no placeholder
-       (`canonOp_ne_absMark`) or no site under more arguments (`absSite_go_trExprIn`).
+       or no site under more arguments (`absSite_go_trExprIn`).
 -/
 /-- The trigger `triggerOf` gives: the translation of the source trigger, or no trigger. -/
 theorem triggerOf_cases {m : ExprSourceLoc} {tr t : Expr} {r : Except String Expr}
@@ -5138,16 +5137,6 @@ theorem triggerOf_cases {m : ExprSourceLoc} {tr t : Expr} {r : Except String Exp
     split at h
     · exact .inl ⟨_, rfl, h.symm⟩
     · exact .inr h.symm
-
-/-- An operator whose name is not of a copy's shape is named for the target as it is. -/
-theorem canonOp_of_not_copy {o : CoreIdent} (ty : Option LMonoTy)
-    (h : Core.NameMangling.copyPrefixOf? o.name = none) : canonOp o ty = o := by
-  unfold canonOp
-  split
-  · split
-    · simp [canonCopyName?, Core.NameMangling.demangleFuncNameAnyPrefix, h]
-    · rfl
-  · rfl
 
 /-- `mapM` in `Option` keeps lengths. -/
 theorem mapM_option_length {α β : Type} {f : α → Option β} :
@@ -5172,30 +5161,6 @@ theorem copyPrefixOf_head {name pfx : String}
     rw [String.toList_ofList, ← ht]
     rfl
   · cases h
-
-/-- **A name `canonCopyName?` gives is a copy's**: it starts with `$`. -/
-theorem canonCopyName_head {o n : String} {ty : LMonoTy} (h : canonCopyName? o ty = some n) :
-    n.toList.head? = some '$' := by
-  unfold canonCopyName? at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨base, _⟩, _, pfx, hpfx, f, _, h⟩ := h
-  split at h
-  · cases h
-  · rename_i hne
-    simp only [Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨_, _, tys', htys, rfl⟩ := h
-    have hlen : tys'.length = f.typeArgs.length := by
-      simpa using mapM_option_length htys
-    have hne' : tys'.isEmpty = false := by
-      cases tys' with
-      | nil => simp at hlen; exact absurd (List.isEmpty_iff.2 (List.length_eq_zero_iff.1 hlen.symm)) hne
-      | cons _ _ => rfl
-    simp only [Core.NameMangling.copyName, hne', Bool.false_eq_true, ↓reduceIte,
-      String.toList_append, List.append_assoc]
-    have hp := copyPrefixOf_head hpfx
-    cases hl : pfx.toList with
-    | nil => rw [hl] at hp; cases hp
-    | cons c cs => rw [hl] at hp; simp only [List.head?_cons] at hp ⊢; exact hp
 
 /-- A prefix ending at the first `#` holds no `#`. -/
 theorem copyPrefixOf_noHash {n pfx : String} (h : Core.NameMangling.copyPrefixOf? n = some pfx) :
@@ -5237,102 +5202,6 @@ theorem copyPrefixOf_copyName {n pfx f : String} {ts : List LMonoTy}
     rename_i hc
     simp only [String.toList_ofList, hc, ↓reduceIte]
   · cases h
-
-/-- **The base of a renamed copy**: a name of a copy of a polymorphic function of
-    `Core.Factory`, read back as that function. -/
-@[expose] def canonBase? (n : String) : Option String := do
-  let (b, _) ← Core.NameMangling.demangleFuncNameAnyPrefix n
-  let f ← Core.Factory[b]?
-  if f.typeArgs.isEmpty then none
-  return b
-
-/-- **What `canonCopyName?` renames, and what it renames to**: a copy `o` of a polymorphic
-    function `b` of `Core.Factory` at an instance `ty` of `b`'s signature, renamed to a name that
-    is again a copy of `b`. -/
-theorem canonCopyName_spec {o c : String} {ty : LMonoTy} (h : canonCopyName? o ty = some c) :
-    ∃ b f σ, Core.Factory[b]? = some f ∧ f.typeArgs.isEmpty = false ∧
-      canonBase? o = some b ∧ canonBase? c = some b ∧
-      (f.inputs.foldr (fun (_, t) acc => LMonoTy.arrow t acc) f.output).subst σ = ty := by
-  unfold canonCopyName? at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨b, rest⟩, hdm, pfx, hpfx, f, hf, h⟩ := h
-  split at h
-  · cases h
-  · rename_i hne
-    simp only [Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨σ, hσ, tys', htys, rfl⟩ := h
-    have hlen : tys'.length = f.typeArgs.length := by simpa using mapM_option_length htys
-    have htsne : tys' ≠ [] := by
-      intro he; subst he
-      exact hne (List.isEmpty_iff.2 (List.length_eq_zero_iff.1 hlen.symm))
-    refine ⟨b, f, σ, hf, Bool.eq_false_iff.mpr hne, ?_, ?_, LMonoTy.matchSubst_sound hσ⟩
-    · have hne' : ¬ f.typeArgs = [] := fun he => hne (by simp [he])
-      simp [canonBase?, hdm, hf, hne']
-    · have hne' : ¬ f.typeArgs = [] := fun he => hne (by simp [he])
-      have hd : Core.NameMangling.demangleFuncNameAnyPrefix
-          (Core.NameMangling.copyName pfx b tys') =
-          some (b, Core.NameMangling.mangleTyArgs tys') := by
-        simp only [Core.NameMangling.demangleFuncNameAnyPrefix,
-          copyPrefixOf_copyName hpfx htsne, Option.bind_some]
-        exact Core.NameMangling.demangleFuncName_copyName pfx b htsne
-      simp [canonBase?, hd, hf, hne']
-
-/-- **The name the translation gives an operator** is the operator's own, or a copy's. -/
-theorem canonOp_cases (o : CoreIdent) (ty : Option LMonoTy) :
-    canonOp o ty = o ∨ (canonOp o ty).name.toList.head? = some '$' := by
-  unfold canonOp
-  split
-  · split
-    · cases hc : canonCopyName? o.name _ with
-      | none => exact .inl rfl
-      | some n => exact .inr (canonCopyName_head hc)
-    · exact .inl rfl
-  · exact .inl rfl
-
-/-- An operator that is no renamed copy's (`canonBase?`) is named for the target as it is. -/
-theorem canonOp_of_canonBase_none {o : CoreIdent} (ty : Option LMonoTy)
-    (h : canonBase? o.name = none) : canonOp o ty = o := by
-  unfold canonOp
-  split
-  · split
-    · cases hc : canonCopyName? o.name _ with
-      | none => rfl
-      | some c =>
-        obtain ⟨b, -, -, -, -, hb, -⟩ := canonCopyName_spec hc
-        rw [h] at hb; cases hb
-    · rfl
-  · rfl
-
-/-- The target name of a copy is a copy of the same base. -/
-theorem canonBase_canonOp {o : CoreIdent} (ty : Option LMonoTy) {b : String}
-    (h : canonBase? o.name = some b) : canonBase? (canonOp o ty).name = some b := by
-  unfold canonOp
-  split
-  · split
-    · cases hc : canonCopyName? o.name _ with
-      | none => exact h
-      | some c =>
-        obtain ⟨b', -, -, -, -, hb, hc', -⟩ := canonCopyName_spec hc
-        rw [h] at hb; cases hb
-        exact hc'
-    · exact h
-  · exact h
-
-/-- **The name the translation gives an operator is not the placeholder**, for an operator that
-    is not and a root that does not start as a copy does. -/
-theorem canonOp_ne_absMark (hP0 : P.toList.head? ≠ some '$') {o : CoreIdent}
-    {ty : Option LMonoTy} (ho : o.name ≠ absMark P) : (canonOp o ty).name ≠ absMark P := by
-  rcases canonOp_cases o ty with h | h
-  · rw [h]; exact ho
-  · intro he
-    rw [he] at h
-    simp only [absMark, String.toList_append] at h
-    cases hp : P.toList with
-    | nil => rw [hp] at h; simp at h
-    | cons c cs =>
-      rw [hp] at h hP0
-      simp only [List.cons_append, List.head?_cons, Option.some.injEq] at h hP0
-      exact hP0 (congrArg some h)
 
 /-- `absRes` through the conjunct or premise a quantifier over a carrier adds. -/
 theorem absRes_join (idx : AbsKey → Option Nat) {mc : ExprSourceLoc} {k : QuantifierKind}
@@ -5638,7 +5507,7 @@ theorem trApp_tr (hP0 : P.toList.head? ≠ some '$') (idx : AbsKey → Option Na
         obtain rfl := HasTypeA.op_inv_opt hfT
         have hT := trTy_ok_of_trTyOpt hty'
         obtain rfl := trTyOpt_ok hty'
-        rw [absRes_mkApp_op (canonOp_ne_absMark hP0 hho)] at hc ⊢
+        rw [absRes_mkApp_op hho] at hc ⊢
         rw [clean_mkApp] at hc
         have hnone : seqSite? o.name (some tyF) = none := by
           cases hs : seqSite? o.name (some tyF) with
@@ -5725,8 +5594,10 @@ theorem trExpr_sound_bool (hI : StrOps I) (hJs : StrOps J) (hJ : IntBoolOps J)
     ∃ h' : HasTypeA (T := CoreLParams) [] (absRes P idx e') .bool,
       (LExpr.denote tc J fv' vt .nil (absRes P idx e') .bool h' : Bool) =
         LExpr.denote tc I fv vt .nil e .bool h := by
+  have htr' : trExprIn P (some []) e = .ok e' := by
+    simpa only [trExpr, htrig, Bool.false_eq_true, ↓reduceIte] using htr
   obtain ⟨h', hrel⟩ :=
-    trExpr_sound hI hJs hJ hR hO hops hseq habs hP0 idx hidx hfv htrig hc h htr hmf hcl
+    trExpr_sound hI hJs hJ hR hO hops hseq habs hP0 idx hidx hfv htrig hc h htr' hmf hcl
   exact ⟨h', (encRel_bool vt _ _).1 (hrel .nil .nil trivial)⟩
 
 end Final

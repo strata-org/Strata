@@ -11,6 +11,7 @@ public import Strata.DL.Str.PairEncoding
 public import Strata.Languages.Core.NameMangling
 public import Strata.Util.Name
 public import Strata.Transform.MonomorphizeFunctions
+import Strata.Languages.Core.CollectionOpIdent
 import all Strata.DL.Imperative.Stmt
 
 /-! # Writing every string as an SMT-LIB string (`stringsToSmt`)
@@ -156,12 +157,24 @@ of nodes, and `k` nested sites (`Sequence.update!(Sequence.update!(s, i, x), j, 
 times at each level. Each is keyed by the
 operator's own name: a copy `monomorphizeFunctions` made (`$__mono#Sequence.select#cpString`)
 is another function of the source, whose values out of range are free of the built-in's, and gets
-its own fallback and guard. In the target, `op'` is the copy at the translated instance
-(`$__mono#Sequence.select#string`, `canonCopyName?`), one function for every source instance
-with that translation (the runtime factory's copies are renamed likewise,
-`stringsToSmtFactory`): in range they agree, and out of range the fallbacks keep them apart.
+its own fallback and guard. In the target, `op'` is the operator itself, retyped, and
+`length` the copy of `Sequence.length` at the same source instance for a copy, Core's
+`Sequence.length` for Core's operator (`seqLengthName`).
 A program with such a site has its counterexamples validated (below): the fallback's results get
 no range constraint.
+
+## Copies keep their names
+
+A copy `monomorphizeFunctions` made keeps its name (`$__mono#Sequence.select#cpString`), in the
+program and in the runtime factory (`stringsToSmtFactory`), with its types translated. Copies made
+at two source instances with one translation (at `cpString` and at `smtString`) have one
+signature in the target, but stay two functions, as they are in the source: two copies are
+one function in the target only when they are one in the source. Before the translation, a
+map or sequence literal holding a non-SMT string (one symbolic evaluation folds, say) is
+written as the applications that build it, with the copies of the runtime factory at its
+source instance, found by their mark as the SMT encoder finds a literal's builders
+(`expandCarrierLits`): it is then read through the same functions as the program's own
+applications at that instance.
 
 ## The names the phase generates
 
@@ -699,30 +712,6 @@ def seqOffPrefix (P : String) : String := P ++ ".SeqOff."
     `Map int u8String`. Injective (`tyTag_inj`), so that two source sorts get two names. -/
 def tyTag (a : LMonoTy) : String := Core.NameMangling.mangleTyArgs [a]
 
-/-- The name of the copy `o` of a polymorphic function of Core's factory, annotated `ty` (a
-    source type holding a non-SMT string), at the translated instance: the name
-    `monomorphizeFunctions` gives the function at the type arguments written by `trTy`, under the
-    prefix of `o` (`$__mono#Sequence.length#cpString` gives `$__mono#Sequence.length#string`).
-    Copies at instances with one translation are one function in the target: a copy is its base
-    function at its instance, and the instances are equal there. `none` when `o` is not such a
-    copy. -/
-def canonCopyName? (o : String) (ty : LMonoTy) : Option String := do
-  let (base, _) ← Core.NameMangling.demangleFuncNameAnyPrefix o
-  let pfx ← Core.NameMangling.copyPrefixOf? o
-  let f ← Core.Factory[base]?
-  if f.typeArgs.isEmpty then none
-  let sig := f.inputs.foldr (fun (_, t) acc => LMonoTy.arrow t acc) f.output
-  let σ ← LMonoTy.matchSubst sig ty
-  let tys' ← (f.typeArgs.map fun a => LMonoTy.subst σ (.ftvar a)).mapM fun t => (trTy t).toOption
-  return Core.NameMangling.copyName pfx base tys'
-
-/-- The operator `o`, annotated `ty`, named for the target: `canonCopyName?` when `ty` holds a
-    non-SMT string and `o` is a copy of a function of Core's factory, `o` otherwise. -/
-def canonOp (o : CoreIdent) (ty : Option LMonoTy) : CoreIdent :=
-  match ty with
-  | some t => if tyHasNonSmtStr t then ((canonCopyName? o.name t).map (⟨·, ()⟩)).getD o else o
-  | none => o
-
 /-- The name of the function the phase reads the partial `Sequence` operator `name` on sequences
     of `a` through out of range: the prefix, the length of `name`, then `name` and `a`'s tag, each
     after `#` (`StringsToSmt.SeqOff.15#Sequence.select#cpString`). The length makes it read back
@@ -747,26 +736,27 @@ def seqGuardPrefix (P : String) : String := seqOffPrefix P ++ "in."
 def seqGuardName (P name : String) (a : LMonoTy) : String :=
   seqGuardPrefix P ++ toString name.length ++ "#" ++ name ++ "#" ++ tyTag a
 
-/-- The name of the copy of `Sequence.length` at `a'` (a target type) beside the operator `name`
-    on sequences: under the prefix of `name` when `name` is the name of a copy
-    `monomorphizeFunctions` made (`$__mono#Sequence.select#cpString` gives
-    `$__mono#Sequence.length#string`, the copy at the translated instance, `canonCopyName?`),
-    under `$__mono` otherwise. The polymorphic `Sequence.length` is not in the factory after
-    `monomorphizeFunctions`; the copy is added there when missing (`stringsToSmtFactory`). The
-    name is built by `copyName`. -/
-def seqLengthName (name : String) (a' : LMonoTy) : String :=
-  let pfx := match Core.NameMangling.copyPrefixOf? name with
-    | some pfx => if (Core.NameMangling.demangleFuncName pfx name).isSome then pfx
-                  else Core.NameMangling.monoPrefix
-    | none => Core.NameMangling.monoPrefix
-  Core.NameMangling.copyName pfx "Sequence.length" [a']
+/-- The name of the `Sequence.length` the range guard of the operator `name` on sequences of `a`
+    (a source type) reads: when `name` is the name of a copy `monomorphizeFunctions` made, the
+    copy of `Sequence.length` at the same source instance, under its prefix
+    (`$__mono#Sequence.select#cpString` gives `$__mono#Sequence.length#cpString`, built by
+    `copyName`), so that a guard reads the length the source's axioms of `name` read; the copy is
+    added to the factory, at the translated signature, when missing (`stringsToSmtFactory`).
+    Otherwise `name` is Core's polymorphic operator itself, and the guard reads Core's
+    polymorphic `Sequence.length`, which the factory keeps: a copy of `Sequence.length` at the
+    translated element type is the length of another source instance, whose values may differ. -/
+def seqLengthName (name : String) (a : LMonoTy) : String :=
+  match (Core.NameMangling.copyPrefixOf? name).filter
+      fun pfx => (Core.NameMangling.demangleFuncName pfx name).isSome with
+  | some pfx => Core.NameMangling.copyName pfx "Sequence.length" [a]
+  | none => "Sequence.length"
 
-/-- `inRange(s, i)` of the partial `Sequence` operation `name`, written on sequences of `a'`
-    (the translation of its element type): `0 <= i && i < length(s)` for an index,
-    `0 <= i && i <= length(s)` for a count. -/
-def seqInRange (m : ExprSourceLoc) (name : String) (b : SeqBound) (a' : LMonoTy) (s i : Expr) :
+/-- `inRange(s, i)` of the partial `Sequence` operation `name` on sequences of `a`, written on
+    sequences of `a'` (the translation of `a`): `0 <= i && i < length(s)` for an index,
+    `0 <= i && i <= length(s)` for a count, `length` named by `seqLengthName`. -/
+def seqInRange (m : ExprSourceLoc) (name : String) (b : SeqBound) (a a' : LMonoTy) (s i : Expr) :
     Expr :=
-  let len := app m (.op m ⟨seqLengthName name a', ()⟩
+  let len := app m (.op m ⟨seqLengthName name a, ()⟩
     (some (LMonoTy.arrow (.tcons "Sequence" [a']) .int))) [s]
   let upper := match b with
     | .index => intLtOp
@@ -792,7 +782,7 @@ def seqParamNames (k : Nat) : List String :=
 /-- The guard of the partial `Sequence` operation `o`, annotated `ty`, on sequences of `a`, with
     range condition `b` (`seqSite?`): the function `seqGuardName o.name a`, of the translated
     annotation, whose body is `if inRange(s, i) then op'(s, i, …) else d(s, i, …)`, with `op'` the
-    operator named for the target (`canonOp`) and `d` the fallback (`seqOffName`). `none` when the
+    operator itself, retyped, and `d` the fallback (`seqOffName`). `none` when the
     operator takes fewer than two arguments. -/
 def seqGuardFunc (P : String) (o : CoreIdent) (b : SeqBound) (a ty : LMonoTy) :
     Except String (Option Function) := do
@@ -805,9 +795,9 @@ def seqGuardFunc (P : String) (o : CoreIdent) (b : SeqBound) (a ty : LMonoTy) :
   let vars : List Expr := params.map fun (n, t) => .read m ⟨n, ()⟩ (some t)
   match vars with
   | s :: i :: _ =>
-    let op' : Expr := .op m (canonOp o (some ty)) (some ty')
+    let op' : Expr := .op m o (some ty')
     let d : Expr := .op m ⟨seqOffName P o.name a, ()⟩ (some ty')
-    let body : Expr := .ite m (seqInRange m o.name b a' s i) (LExpr.mkApp m op' vars)
+    let body : Expr := .ite m (seqInRange m o.name b a a' s i) (LExpr.mkApp m op' vars)
       (LExpr.mkApp m d vars)
     return some { name := ⟨seqGuardName P o.name a, ()⟩,
                   inputs := params.map fun (n, t) => (⟨n, ()⟩, t),
@@ -887,8 +877,7 @@ def pushCtx (Δ? : Option (List LMonoTy)) (ty : Option LMonoTy) : Option (List L
 mutual
 /-- The trigger of a quantifier, given the source trigger `tr` and its translation `tr'`: `tr'`
     when the translation applies only operators `tr` already applies, so that each term keeps its
-    shape and stays a usable pattern (a factory copy renamed at its translated instance counts as
-    the operator it is a copy of), and no trigger (`LExpr.noTrigger`) otherwise. A term the
+    shape and stays a usable pattern, and no trigger (`LExpr.noTrigger`) otherwise. A term the
     translation rewrites through an encoding (`cpstr.len(s)` becomes arithmetic over `str.len`),
     a site of a partial `Sequence` operation (its guard, an operator the source trigger does not
     apply), a conditional, or an application of a function the phase declares for a term with no
@@ -897,11 +886,8 @@ mutual
 def triggerOf (m : ExprSourceLoc) (tr : Expr) (tr' : Except String Expr) : Expr :=
   match tr' with
   | .ok t =>
-    -- A copy `monomorphizeFunctions` made is renamed at its translated instance
-    -- (`canonOp`), so operators are compared by the function they are copies of.
-    let base (n : String) := Core.NameMangling.demangledBaseNameAnyPrefix n
-    let srcOps := (LExpr.getOps tr).map (base ·.name)
-    if (LExpr.getOps t).all (fun o => srcOps.contains (base o.name)) && !hasIte t then t
+    let srcOps := (LExpr.getOps tr).map (·.name)
+    if (LExpr.getOps t).all (fun o => srcOps.contains o.name) && !hasIte t then t
     else LExpr.noTrigger m
   | .error _ => LExpr.noTrigger m
 where
@@ -940,7 +926,7 @@ def trExprIn (P : String) (Δ? : Option (List LMonoTy)) (e : Expression.Expr) :
       match ty with
       | some t => abstractAt P Δ? m t e
       | none => .error s!"stringsToSmt: the operator {o.name} carries no type"
-    else do return .op m (canonOp o ty) (← trTyOpt ty)
+    else do return .op m o (← trTyOpt ty)
   | .bvar m i => .ok (.bvar m i)
   | .read m n ty => do return .read m n (← trTyOpt ty)
   | .abs m n ty body => do
@@ -1039,7 +1025,7 @@ def trAppIn (P : String) (Δ? : Option (List LMonoTy)) (m : ExprSourceLoc) (f : 
             (LExpr.mkApp m (.op mo o ty) (args.map (·.1)))
         else do seqGuarded P m mo o a (← trTy t) (args.map (·.2))
       | _, _ => do
-        return LExpr.mkApp m (.op mo (canonOp o ty) (← trTyOpt ty)) (args.map (·.2))
+        return LExpr.mkApp m (.op mo o (← trTyOpt ty)) (args.map (·.2))
   | _ => do
     let f' ← trExprIn P Δ? f
     return LExpr.mkApp m f' (args.map (·.2))
@@ -1051,9 +1037,16 @@ decreasing_by
     | (subst_vars; apply Prod.Lex.right; omega)
 end
 
-/-- An expression with no bound variable in scope, translated (`trExprIn`). -/
+/-- An expression with no bound variable in scope, translated (`trExprIn`). One in which an
+    operator that builds triggers occurs outside a trigger (`triggerOpOutside`) has no
+    translation: `TriggerGroup.addTrigger` is polymorphic and uninterpreted, so its instances at
+    `cpString` and at `smtString` may differ in a model of the source, and the translation would
+    give both one signature. Its callers keep such an expression as it is (`trExprOr`, `trDecls`),
+    its strings of other carriers with it, which the SMT encoder refuses. -/
 def trExpr (P : String) (e : Expression.Expr) : Except String Expression.Expr :=
-  trExprIn P (some []) e
+  if triggerOpOutside e then
+    .error "stringsToSmt: an operator that builds triggers occurs outside a trigger"
+  else trExprIn P (some []) e
 
 /-! ## Statements -/
 
@@ -1694,15 +1687,16 @@ def seqOffOperator? (P : String) (name : String) : Option String := do
 /-- The axiom of the fallback `name` (at type `ty`) of an `update` or `update!`: the length of
     its result is the length of its sequence, `∀ s i x. length(d(s, i, x)) == length(s)`, as the
     factory's axiom states of `update` at every index, in range or not. Other fallbacks get none:
-    the factory says nothing of the other operations out of range. -/
-def seqOffAxiom? (P : String) (name : String) (ty : LMonoTy) : Option Expr := do
+    the factory says nothing of the other operations out of range. `a` is the source element
+    type, which names the length (`seqLengthName`). -/
+def seqOffAxiom? (P : String) (name : String) (a ty : LMonoTy) : Option Expr := do
   let op ← seqOffOperator? P name
   let base := Core.NameMangling.demangledBaseNameAnyPrefix op
   if base != "Sequence.update" && base != "Sequence.update!" then none
   match ty.destructArrow with
-  | [sTy@(.tcons "Sequence" [a']), iTy, xTy, _] =>
+  | [sTy@(.tcons "Sequence" [_]), iTy, xTy, _] =>
     let m := ExprSourceLoc.synthesized "stringsToSmt"
-    let len : Expr := .op m ⟨seqLengthName op a', ()⟩ (some (LMonoTy.arrow sTy .int))
+    let len : Expr := .op m ⟨seqLengthName op a, ()⟩ (some (LMonoTy.arrow sTy .int))
     let d : Expr := .op m ⟨name, ()⟩ (some ty)
     let lhs := app m len [app m d [.bvar m 2, .bvar m 1, .bvar m 0]]
     let body : Expr := .eq m lhs (app m len [.bvar m 2])
@@ -1713,13 +1707,13 @@ def seqOffAxiom? (P : String) (name : String) (ty : LMonoTy) : Option Expr := do
 
 /-- The declaration of a fallback of a partial `Sequence` operation (`seqOffName`) at the
     annotation `ty`: an uninterpreted function of the operation's arguments (`seqParamNames`) to
-    its result. -/
-def seqOffFunc (P : String) (name : String) (ty : LMonoTy) : Function :=
+    its result, on sequences of the source element type `a`. -/
+def seqOffFunc (P : String) (name : String) (a ty : LMonoTy) : Function :=
   let tys := ty.destructArrow
   let ins := tys.dropLast
   { name := ⟨name, ()⟩,
     inputs := ((seqParamNames ins.length).zip ins).map fun (n, t) => (⟨n, ()⟩, t),
-    output := tys.getLastD ty, axioms := (seqOffAxiom? P name ty).toList }
+    output := tys.getLastD ty, axioms := (seqOffAxiom? P name a ty).toList }
 
 /-- The fallbacks and guards of the partial `Sequence` operations the translated declarations
     `decls` use, given the source program `p`: for each guard they apply (`seqGuardName`), in the
@@ -1744,7 +1738,7 @@ def seqGuardFuncs (P : String) (p : Program) (decls : List Decl) :
     match sites[g.name]? with
     | some (o, b, a, ty) =>
       match ← seqGuardFunc P o b a ty with
-      | some gf => pure [seqOffFunc P (seqOffName P o.name a) ty', gf]
+      | some gf => pure [seqOffFunc P (seqOffName P o.name a) a ty', gf]
       | none => throw s!"stringsToSmt: the operator {o.name} takes fewer than two arguments"
     | none => throw s!"stringsToSmt: the guard {g.name} has no site in the source"
   return fs.flatten
@@ -2126,14 +2120,13 @@ def lengthCopy (n : String) (a' : LMonoTy) : Option (Lambda.LFunc CoreLParams) :
                               attr := f.attr.push (.monoCopyOf "Sequence.length") },
            concreteEval := base.concreteEval }
 
-/-- `e` with every type annotation retyped by `trTy`, and the copies it calls named for the
-    target (`canonOp`). -/
+/-- `e` with every type annotation retyped by `trTy`. -/
 def retypeExpr : Expr → Except String Expr
   | .const m c =>
     match trConst? c with
     | some c' => .ok (.const m c')
     | none => .error s!"stringsToSmt: a factory copy holds a constant of type {Std.format c.ty}"
-  | .op m o ty => do return .op m (canonOp o ty) (← trTyOpt ty)
+  | .op m o ty => do return .op m o (← trTyOpt ty)
   | .bvar m i => .ok (.bvar m i)
   | .read m n ty => do return .read m n (← trTyOpt ty)
   | .abs m n ty body => do return .abs m n (← trTyOpt ty) (← retypeExpr body)
@@ -2143,12 +2136,10 @@ def retypeExpr : Expr → Except String Expr
   | .ite m c t f => do return .ite m (← retypeExpr c) (← retypeExpr t) (← retypeExpr f)
   | .eq m e1 e2 => do return .eq m (← retypeExpr e1) (← retypeExpr e2)
 
-/-- A factory copy, retyped (`retypeExpr`): its signature and its expressions, under its name at
-    the translated instance (`canonCopyName?`). -/
+/-- A factory copy, retyped (`retypeExpr`): its signature and its expressions, under its own
+    name. -/
 def retypeFunc (f : Function) : Except String Function := do
-  let sig := f.inputs.foldr (fun (_, t) acc => LMonoTy.arrow t acc) f.output
   return { f with
-    name := ⟨(canonCopyName? f.name.name sig).getD f.name.name, ()⟩
     inputs := ← trSig f.inputs
     output := ← trTy f.output
     body := ← f.body.mapM retypeExpr
@@ -2164,23 +2155,19 @@ def retypeFunc (f : Function) : Except String Function := do
     functions name no non-SMT string type. The axioms of a polymorphic function hold at every
     instance, so the retyped copy's hold in the target; its operators keep the names of the
     copies they call, which are retyped too, and its concrete evaluator, which does not look
-    inside the elements, is kept. A retyped copy is named at its translated instance
-    (`canonCopyName?`), as the program's calls to it are, so that copies made at instances with
-    one translation (at `cpString`, `u8String` and `smtString`) are one function, the one SMT
-    function the SMT encoder also writes a literal at that type with (`SMT.collectionOpIdent`
-    finds a copy by that name); one of them is kept. A range guard of a partial `Sequence` operation at a copy calls
-    the copy of `Sequence.length` beside it (`seqLengthName`), which the program need not have
-    used: it is added, at the translated element type, when the factory and the program do not
-    have it. -/
+    inside the elements, is kept. A retyped copy keeps its name, as the program's calls to it
+    do, so that copies made at two source instances with one translation (at `cpString` and at
+    `smtString`) stay two functions. A range guard of a partial `Sequence` operation at a copy
+    calls the copy of `Sequence.length` at the same source instance (`seqLengthName`), which the
+    program need not have used: it is added, at the translated signature, when the factory and the
+    program do not have it. A guard of Core's polymorphic operator calls Core's `Sequence.length`,
+    which the factory has. -/
 def stringsToSmtFactory (fac : @Lambda.Factory CoreLParams) (p' : Program) :
     Except String (@Lambda.Factory CoreLParams) := do
   let fs ← fac.toArray.mapM fun lf => do
     if isCarrierCopy lf.toFunc then
       return { lf with toFunc := ← retypeFunc lf.toFunc }
     else return lf
-  -- Copies at instances with one translation now have one name: one function is kept.
-  let fs := fs.foldl (init := (#[] : Array (Lambda.LFunc CoreLParams))) fun acc f =>
-    if acc.any (·.name.name == f.name.name) then acc else acc.push f
   let declared := p'.decls.flatMap fun d => (d.names ++ d.funcNames).map (·.name)
   let missing := p'.opOccurrences.foldl (init := ([] : List (String × LMonoTy)))
     fun acc (n, ty) =>
@@ -2198,6 +2185,48 @@ def stringsToSmtFactory (fac : @Lambda.Factory CoreLParams) (p' : Program) :
     | some lf => pure lf
     | none => throw s!"stringsToSmt: Core's factory has no Sequence.length to copy as {n}"
   return Lambda.FactoryG.ofArray (fs ++ added.toArray)
+
+/-- The instance of the polymorphic function `o` of Core's factory at the annotation `ty`: its
+    type arguments, read off its signature (`LMonoTy.matchSubst`). `none` when `o` is not such a
+    function or `ty` is not an instance of its signature. -/
+def instTys? (o : String) (ty : LMonoTy) : Option (List LMonoTy) := do
+  let f ← Core.Factory[o]?
+  if f.typeArgs.isEmpty then none
+  let sig := f.inputs.foldr (fun (_, t) acc => LMonoTy.arrow t acc) f.output
+  let σ ← LMonoTy.matchSubst sig ty
+  return f.typeArgs.map fun a => LMonoTy.subst σ (.ftvar a)
+
+/-- `e`, the expression of a collection literal (`Core.litToOpExpr`), with each polymorphic
+    operator named as the function of `fac` that implements it at its instance
+    (`Core.collectionOpIdent`: the copy marked as its copy, under the copies' own prefix, or the
+    operator itself). -/
+def litBuilders (fac : @Lambda.Factory CoreLParams) : Expr → Expr
+  | .op m o (some ty) =>
+    .op m (((instTys? o.name ty).bind fun tys =>
+      (Core.collectionOpIdent fac o.name tys).toOption).getD o) (some ty)
+  | .app m f a => .app m (litBuilders fac f) (litBuilders fac a)
+  | e => e
+
+/-- `e` with every map or sequence literal that holds a non-SMT string and has a translation
+    (`trConst?`) written as the applications that build it (`Core.litToOpExpr`), each operator
+    the function of `fac` the SMT encoder would write the literal with (`litBuilders`). The SMT
+    encoder writes a literal as these applications at the literal's type; once the phase writes
+    `Sequence cpString` as `Sequence string`, it would pick the functions at `string`, which are
+    other functions than the copies the program applies at `cpString`. -/
+def expandCarrierLits (fac : @Lambda.Factory CoreLParams) : Expr → Expr
+  | e@(.const _ c) =>
+    match c with
+    | .sequenceConst .. | .mapConst .. =>
+      if constHasNonSmtStr c && (trConst? c).isSome then litBuilders fac (Core.litToOpExpr c)
+      else e
+    | _ => e
+  | .abs m n ty b => .abs m n ty (expandCarrierLits fac b)
+  | .quant m k n ty tr b => .quant m k n ty (expandCarrierLits fac tr) (expandCarrierLits fac b)
+  | .app m f a => .app m (expandCarrierLits fac f) (expandCarrierLits fac a)
+  | .ite m c t f =>
+    .ite m (expandCarrierLits fac c) (expandCarrierLits fac t) (expandCarrierLits fac f)
+  | .eq m a b => .eq m (expandCarrierLits fac a) (expandCarrierLits fac b)
+  | e => e
 
 end Core.StringsToSmt
 
@@ -2236,8 +2265,9 @@ namespace Core
   -- `monomorphizeFunctions` recorded, so it introduces no `$__` prefix the recorded ones miss.
   maintainsIdentPrefixes := true
   transform p := do
-    match StringsToSmt.stringsToSmtProgram p with
-    | .ok (false, p') => return (false, p')
+    let fac := (← get).factory
+    match StringsToSmt.stringsToSmtProgram (p.mapExprs (StringsToSmt.expandCarrierLits fac)) with
+    | .ok (false, _) => return (false, p)
     | .ok (true, p') =>
       let st ← get
       match StringsToSmt.stringsToSmtFactory st.factory p' with

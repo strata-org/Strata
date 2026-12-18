@@ -452,8 +452,8 @@ info: cfgLen: ✅ pass
 #eval do (← verdictLines (parse cfgStrPgm) symexecOpts).forM IO.println
 
 /-! A trigger over a copy `monomorphizeFunctions` made (`Sequence.contains` at `cpString`) is
-kept: the phase renames the copy at its translated instance, and the trigger names the same
-function. -/
+kept: the copy keeps its name in the translation, so the translated trigger applies only
+operators the source trigger applies. -/
 
 private def copyTriggerPgm : StrataDDM.Program :=
 #strata

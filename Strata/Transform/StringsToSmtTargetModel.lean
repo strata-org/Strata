@@ -25,15 +25,13 @@ interpretation `I` (`targetOps`):
 1. the operators the source factory lacks, each at its one type, and the functions the phase
    adds (`StringsToSmt.CastU8Off`), lifted from the source (`liftAll`), with the fallbacks of
    the partial `Sequence` operations read as their operations (`liftSeqOffs`): `liftedOps`;
-2. the copies of Core's polymorphic functions read as their bases (`copyView`);
-3. a layer interpreting the guards of the partial `Sequence` operations and the functions of
+2. a layer interpreting the guards of the partial `Sequence` operations and the functions of
    the table of terms with no exact translation, a parameter here;
-4. the program's functions defined by a body, read by their bodies (`bodyOps`).
+3. the program's functions defined by a body, read by their bodies (`bodyOps`).
 
 Key results: `targetOps_encoded` (the target model meets the term theorem's hypotheses on the
-operators, `OpsEncoded`, `SeqSiteOps` and `AbsEncoded`, given the third layer's reading of the
-guards and the table's functions), `opsEncoded_copyView` (reading copies as their bases keeps an
-interpretation encoded), `liftedOps_seqSiteOps` (the lifted operators read the partial
+operators, `OpsEncoded`, `SeqSiteOps` and `AbsEncoded`, given the second layer's reading of the
+guards and the table's functions), `liftedOps_seqSiteOps` (the lifted operators read the partial
 `Sequence` sites as the term theorem needs). -/
 
 public section
@@ -48,125 +46,10 @@ variable {tc : TyConstrInterp} (vt : TyVarVal) (P : String)
 theorem OpsEncodedNC.congr {F : Lambda.Factory CoreLParams} {I K K' : OpInterp tc}
     (h : OpsEncodedNC vt F I K) (hag : ∀ n, (F.get? n).isSome → K' n = K n) :
     OpsEncodedNC vt F I K' := by
-  intro name ty hb hn hc hs htg hT hinst
+  intro name ty hn hc hs htg hT hinst
   obtain ⟨f, hf, -⟩ := id hinst
   rw [hag name (by rw [hf]; rfl)]
-  exact h name ty hb hn hc hs htg hT hinst
-
-/-! ## Copies read as their bases -/
-
-/-- **Copies read as their bases**: at the name of a copy of a polymorphic function of
-    `Core.Factory` (`canonBase?`), the base's interpretation; `J₀` elsewhere. The translation
-    names a copy at its translated instance (`canonOp`), a name the source need not have. -/
-noncomputable def copyView (J₀ : OpInterp tc) : OpInterp tc := fun n =>
-  match canonBase? n with
-  | some b => J₀ b
-  | none => J₀ n
-
-/-- `copyView` keeps a name that is no copy. -/
-theorem copyView_of_none {J₀ : OpInterp tc} {n : String} (h : canonBase? n = none) :
-    copyView J₀ n = J₀ n := by
-  unfold copyView; rw [h]
-
-/-- `copyView` reads a copy as its base. -/
-theorem copyView_of_some {J₀ : OpInterp tc} {n b : String} (h : canonBase? n = some b) :
-    copyView J₀ n = J₀ b := by
-  unfold copyView; rw [h]
-
-/-- A name that does not start as a copy's does is no copy. -/
-theorem canonBase_none_of_head {n : String} (h : n.toList.head? ≠ some '$') :
-    canonBase? n = none := by
-  have hd : Core.NameMangling.demangleFuncNameAnyPrefix n = none := by
-    unfold Core.NameMangling.demangleFuncNameAnyPrefix
-    rw [copyPrefixOf_none_of_head h]; rfl
-  unfold canonBase?
-  rw [hd]; rfl
-
-set_option maxRecDepth 1000 in -- fails at 512, builds at 1000
-/-- `Sequence.length` is a polymorphic function of `Core.Factory`. -/
-theorem canonBase_seqLength_poly : ∃ f, Core.Factory["Sequence.length"]? = some f ∧
-    f.typeArgs.isEmpty = false :=
-  ⟨_, get?_wf (wf := seqLengthFunc) (by wf_mem), by decide⟩
-
-/-- `$__mono` is a copy prefix. -/
-theorem copyPrefixOf_monoPrefix :
-    Core.NameMangling.copyPrefixOf? Core.NameMangling.monoPrefix =
-      some Core.NameMangling.monoPrefix := by decide +kernel
-
-/-- A copy of `Sequence.length` is read as `Sequence.length`. -/
-theorem canonBase_copyName_seqLength {n pfx : String}
-    (hn : Core.NameMangling.copyPrefixOf? n = some pfx) (a' : LMonoTy) :
-    canonBase? (Core.NameMangling.copyName pfx "Sequence.length" [a']) = some "Sequence.length" := by
-  have hd : Core.NameMangling.demangleFuncNameAnyPrefix
-      (Core.NameMangling.copyName pfx "Sequence.length" [a']) =
-      some ("Sequence.length", Core.NameMangling.mangleTyArgs [a']) := by
-    unfold Core.NameMangling.demangleFuncNameAnyPrefix
-    rw [copyPrefixOf_copyName hn (List.cons_ne_nil a' [])]
-    exact Core.NameMangling.demangleFuncName_copyName _ _ (List.cons_ne_nil a' [])
-  obtain ⟨f, hf, hta⟩ := canonBase_seqLength_poly
-  unfold canonBase?
-  rw [hd]
-  dsimp only [bind, Option.bind]
-  rw [hf]
-  dsimp only
-  rw [hta]
-  rfl
-
-/-- **The copy of `Sequence.length` a range condition reads is read as `Sequence.length`.** -/
-theorem canonBase_seqLengthName (name : String) (a' : LMonoTy) :
-    canonBase? (seqLengthName name a') = some "Sequence.length" := by
-  unfold seqLengthName
-  split
-  · rename_i pfx hp
-    split
-    · exact canonBase_copyName_seqLength hp a'
-    · exact canonBase_copyName_seqLength copyPrefixOf_monoPrefix a'
-  · exact canonBase_copyName_seqLength copyPrefixOf_monoPrefix a'
-
-/-- A name that is no copy's shape is no copy. -/
-theorem canonBase_none_of_copyPrefix {n : String}
-    (h : Core.NameMangling.copyPrefixOf? n = none) : canonBase? n = none := by
-  have hd : Core.NameMangling.demangleFuncNameAnyPrefix n = none := by
-    unfold Core.NameMangling.demangleFuncNameAnyPrefix
-    rw [h]; rfl
-  unfold canonBase?
-  rw [hd]; rfl
-
-/-- A name under the root `P` starts as `P` does, or with `.`. -/
-theorem head_root_append (hP0 : P.toList.head? ≠ some '$') (r : String)
-    (hr : r.toList.head? ≠ some '$') : (P ++ r).toList.head? ≠ some '$' := by
-  rw [String.toList_append]
-  cases hp : P.toList with
-  | nil => simpa using hr
-  | cons c cs => rw [hp] at hP0; simpa using hP0
-
-/-- A fallback's name starts as the root does. -/
-theorem seqOffName_head (hP0 : P.toList.head? ≠ some '$') (name : String) (a : LMonoTy) :
-    (seqOffName P name a).toList.head? ≠ some '$' := by
-  have : seqOffName P name a = P ++ (".SeqOff." ++ toString name.length ++ "#" ++ name ++ "#" ++
-      tyTag a) := by
-    simp only [seqOffName, seqOffPrefix, String.append_assoc]
-  rw [this]
-  exact head_root_append P hP0 _ (by simp [String.toList_append])
-
-/-- **Reading copies as their bases keeps an interpretation encoded** (`OpsEncoded`), when it is
-    at the names that are no copies (`OpsEncodedNC`), and each copy's source interpretation is
-    encoded by the base's target one (`hcopy`: a copy is its base at its instance). -/
-theorem opsEncoded_copyView {F : Lambda.Factory CoreLParams} {I J₀ : OpInterp tc}
-    (hnc : OpsEncodedNC vt F I J₀)
-    (hcopy : ∀ name b ty, canonBase? name = some b → isNonSmtStrOpName name = false →
-      cmpUnsafe name (some ty) = false → seqSite? name (some ty) = none →
-      (∃ t', trTy ty = .ok t') → FactoryInst F name ty →
-      EncRel vt ty (I name (ty.substTyVars vt)) (J₀ b ((trMono ty).substTyVars vt))) :
-    OpsEncoded F I (copyView J₀) vt := by
-  intro name ty hn hc hs htg hT hinst
-  cases hb : canonBase? name with
-  | none =>
-    rw [canonOp_of_canonBase_none (o := ⟨name, ()⟩) (some ty) hb, copyView_of_none hb]
-    exact hnc name ty hb hn hc hs htg hT hinst
-  | some b =>
-    rw [copyView_of_some (canonBase_canonOp (o := ⟨name, ()⟩) (some ty) hb)]
-    exact hcopy name b ty hb hn hc hs hT hinst
+  exact h name ty hn hc hs htg hT hinst
 
 /-- `liftAll` at a name reads its base only at that name. -/
 theorem liftAll_congr_base (hinh : ∀ s, Nonempty (SortDenote tc s)) (I J₀ J₀' : OpInterp tc)
@@ -213,8 +96,7 @@ theorem liftedOps_at (hinh : ∀ s, Nonempty (SortDenote tc s)) (I : OpInterp tc
   rw [hext l hl] at hn
   cases hn
 
-/-- **The lifted operators are encoded at the names that are no copies** (`OpsEncodedNC`) of the
-    extended factory, under the hypotheses of `opsEncoded_addMono`. -/
+/-- **The lifted operators are encoded** (`OpsEncodedNC`) over the extended factory, under the hypotheses of `opsEncoded_addMono`. -/
 theorem liftedOps_encoded {arity : String → Option Nat} (har : arity "arrow" = some 2)
     (hinh : ∀ s, Nonempty (SortDenote tc s)) (I : OpInterp tc) {D : Lambda.Factory CoreLParams}
     {occs : List (String × LMonoTy)}
@@ -297,7 +179,6 @@ theorem seqBound_head {name : String} {b : SeqBound} (h : seqBound? name = some 
     declared at their type by their lift, and every fallback as its operation. -/
 theorem liftedOps_seqSiteOps {arity : String → Option Nat} (har : arity "arrow" = some 2)
     (hinh : ∀ s, Nonempty (SortDenote tc s)) {I : OpInterp tc} (hI : MapSeqStandard tc I)
-    (hP0 : P.toList.head? ≠ some '$')
     {p : Program} {occs : List (String × LMonoTy)}
     (hdt : ∀ block md, Decl.type (.data block) md ∈ p.decls → ∀ dt ∈ block,
       Datatypes.DatatypeWF dt ∧ ∀ c ∈ dt.constrs,
@@ -309,37 +190,22 @@ theorem liftedOps_seqSiteOps {arity : String → Option Nat} (har : arity "arrow
     (hsh : ∀ q ∈ newOccs p.datatypeFactory occs, encShaped q.2 = true)
     {extra : List LiftSpec}
     (hext : ∀ l ∈ extra, (addMono p.datatypeFactory occs).get? l.name = none)
-    (hseqF : ∀ name a, (addMono p.datatypeFactory occs).get? (seqOffName P name a) = none)
-    (hcopy : ∀ name b ty, canonBase? name = some b →
-      FactoryInst (addMono p.datatypeFactory occs) name ty →
-      EncRel vt ty (I name (ty.substTyVars vt))
-        (liftedOps vt P hinh I p.datatypeFactory occs hsh extra b ((trMono ty).substTyVars vt))) :
+    (hseqF : ∀ name a, (addMono p.datatypeFactory occs).get? (seqOffName P name a) = none) :
     SeqSiteParts P (addMono p.datatypeFactory occs) I
-      (copyView (liftedOps vt P hinh I p.datatypeFactory occs hsh extra)) vt := by
+      (liftedOps vt P hinh I p.datatypeFactory occs hsh extra) vt := by
   have hcore := fun {n} (hn : IsCoreName n) => liftedOps_core vt P hinh I hsh hext hseqF
     (fun n f hf => datatypeFactory_core hf) hn
-  have hcoreV : ∀ {n}, IsCoreName n →
-      copyView (liftedOps vt P hinh I p.datatypeFactory occs hsh extra) n = I n := by
-    intro n hn
-    obtain ⟨f, hf⟩ := hn
-    rw [copyView_of_none (canonBase_none_of_copyPrefix (core_copyPrefix_none hf))]
-    exact hcore ⟨f, hf⟩
-  have hJ : MapSeqStandard tc (copyView (liftedOps vt P hinh I p.datatypeFactory occs hsh extra)) :=
-    hI.congr_op fun n hn => hcoreV (mapSeqOps_core n hn)
+  have hJ : MapSeqStandard tc (liftedOps vt P hinh I p.datatypeFactory occs hsh extra) :=
+    hI.congr_op fun n hn => hcore (mapSeqOps_core n hn)
   refine seqSiteParts_of vt hI hJ ?_ ?_
   · intro name a r base b hsite hinst
     rcases ext_site_cases hdt hsite hinst with ⟨hb, hRF⟩ | ⟨-, -, ty, hq, hD, hm⟩
     · obtain ⟨b', hb'⟩ := Option.isSome_iff_exists.1 hb
       refine .inl ⟨seqBound_head hb', hRF, ?_⟩
-      rw [copyView_of_some (canonBase_seqLengthName name (trMono a)),
-        copyView_of_none (canonBase_none_of_head (n := "Sequence.length") (by decide))]
+      unfold seqLengthName
+      rw [copyPrefixOf_S (seqBound_head hb')]
+      rfl
     · right
-      cases hcb : canonBase? name with
-      | some b₀ =>
-        rw [copyView_of_some (canonBase_canonOp (o := ⟨name, ()⟩) _ hcb)]
-        exact hcopy name b₀ _ hcb hinst
-      | none =>
-      rw [canonOp_of_canonBase_none (o := ⟨name, ()⟩) _ hcb, copyView_of_none hcb]
       -- The operator is declared at its occurrence's type, its one instance.
       obtain ⟨f, hf, S, hS⟩ := hinst
       rw [hm] at hf
@@ -353,7 +219,6 @@ theorem liftedOps_seqSiteOps {arity : String → Option Nat} (har : arity "arrow
       subst hS
       exact henc
   · intro name a r base b hsite hinst _ hshp
-    rw [copyView_of_none (canonBase_none_of_head (seqOffName_head P hP0 name a))]
     exact liftSeqOffs_off vt P _ hinh I _
       (seqOffsApart_ext hdt fun q hq _ _ S S' => by
         rw [monoFunc_instTy_ground har q.1 (hwk q hq) (hg q hq) S,
@@ -425,24 +290,22 @@ theorem seqGuardName_rooted (name : String) (a : LMonoTy) : Rooted P (seqGuardNa
 theorem absName_rooted (k : Nat) : Rooted P (absName P k) := by
   simpa only [absName, String.append_assoc] using rooted_append P _
 
-/-- The copy of `Sequence.length` a range condition reads starts as a copy's name. -/
-theorem seqLengthName_head (name : String) (a' : LMonoTy) :
-    (seqLengthName name a').toList.head? = some '$' := by
-  have hpfx : ∀ pfx, pfx.toList.head? = some '$' →
-      (Core.NameMangling.copyName pfx "Sequence.length" [a']).toList.head? = some '$' := by
-    intro pfx hp
+/-- The `Sequence.length` a guard reads is not under the root, when Core's is not: it is Core's, or
+    a copy, whose name starts as a copy's does. -/
+theorem seqLengthName_not_rooted (hP0 : P.toList.head? ≠ some '$') (hPne : P ≠ "")
+    (hS : ¬ Rooted P "Sequence.length") (name : String) (a : LMonoTy) :
+    ¬ Rooted P (seqLengthName name a) := by
+  unfold seqLengthName
+  split
+  · rename_i pfx hpfx
+    have hp := copyPrefixOf_head (Option.filter_eq_some_iff.1 hpfx).1
+    refine not_rooted_of_head P hP0 hPne ?_
     simp only [Core.NameMangling.copyName, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
       String.toList_append, List.append_assoc]
     cases hq : pfx.toList with
     | nil => rw [hq] at hp; cases hp
     | cons c cs => rw [hq] at hp; simpa using hp
-  unfold seqLengthName
-  split
-  · rename_i pfx hp
-    split
-    · exact hpfx _ (copyPrefixOf_head hp)
-    · exact hpfx _ (copyPrefixOf_head copyPrefixOf_monoPrefix)
-  · exact hpfx _ (copyPrefixOf_head copyPrefixOf_monoPrefix)
+  · exact hS
 
 /-- `StringsToSmt.CastU8Off` is not a guard. -/
 theorem castU8Off_ne_seqGuard (name : String) (a : LMonoTy) :
@@ -478,22 +341,20 @@ theorem rooted_of_guardOrAbs {n : String} (h : GuardOrAbs P n) : Rooted P n := b
 
 /-- **The operators of the target model**: the program's functions defined by a body read by
     their translated bodies (`bodyOps`), over a layer `gl` interpreting the guards and the
-    table's functions, over the lifted operators with copies read as their bases
-    (`copyView`, `liftedOps`). -/
+    table's functions, over the lifted operators (`liftedOps`). -/
 noncomputable def targetOps (inh : TyConstrInterp.AllInhabited tc)
     (fv₀ : FreeVarVal CoreLParams tc) (hinh : ∀ s, Nonempty (SortDenote tc s))
     (I : OpInterp tc) (D : Lambda.Factory CoreLParams) (occs : List (String × LMonoTy))
     (hsh : ∀ q ∈ newOccs D occs, encShaped q.2 = true) (extra : List LiftSpec)
     (gl : OpInterp tc → OpInterp tc) (bs : List (BodySpec CoreLParams)) : OpInterp tc :=
-  bodyOps inh vt fv₀ (gl (copyView (liftedOps vt P hinh I D occs hsh extra))) bs
+  bodyOps inh vt fv₀ (gl (liftedOps vt P hinh I D occs hsh extra)) bs
 
 /-- **The operators of the target model are encoded where the term theorem reads them**
     (`OpsEncoded`, `SeqSiteOps`, `AbsEncoded`), over a program's extended factory, when the guard
     and table layer changes only the guards and the table's functions, reads the guards by their
     bodies (`GuardsByBody`) and the table's functions as the encodings of their terms
-    (`AbsEncoded`), copies of Core's polymorphic functions are encoded by their bases at their
-    instances (`hcopy`), the names of the factory and of the partial `Sequence` sites are outside
-    the root, and the program's functions are related to their translations (`BodyEnc`). -/
+    (`AbsEncoded`), the names of the factory and of the partial `Sequence` sites are outside the
+    root, and the program's functions are related to their translations (`BodyEnc`). -/
 theorem targetOps_encoded {arity : String → Option Nat} (har : arity "arrow" = some 2)
     (inh : TyConstrInterp.AllInhabited tc) (fv₀ : FreeVarVal CoreLParams tc)
     (hinh : ∀ s, Nonempty (SortDenote tc s)) {I : OpInterp tc} {T : Array AbsKey}
@@ -518,16 +379,12 @@ theorem targetOps_encoded {arity : String → Option Nat} (har : arity "arrow" =
     (hseqF : ∀ name a, (addMono p.datatypeFactory occs).get? (seqOffName P name a) = none)
     (hFP : ∀ n, ((addMono p.datatypeFactory occs).get? n).isSome → ¬ Rooted P n)
     (hsiteR : ∀ name ty, (seqSite? name ty).isSome → ¬ Rooted P name)
-    (hcopy : ∀ name b ty, canonBase? name = some b →
-      FactoryInst (addMono p.datatypeFactory occs) name ty →
-      EncRel vt ty (I name (ty.substTyVars vt))
-        (liftedOps vt P hinh I p.datatypeFactory occs hsh extra b ((trMono ty).substTyVars vt)))
     {gl : OpInterp tc → OpInterp tc}
     (hgl : ∀ K n, ¬ GuardOrAbs P n → gl K n = K n)
     (hguards : GuardsByBody P (addMono p.datatypeFactory occs)
-      (gl (copyView (liftedOps vt P hinh I p.datatypeFactory occs hsh extra))) vt)
+      (gl (liftedOps vt P hinh I p.datatypeFactory occs hsh extra)) vt)
     (habs : AbsEncoded P T I
-      (gl (copyView (liftedOps vt P hinh I p.datatypeFactory occs hsh extra))) vt)
+      (gl (liftedOps vt P hinh I p.datatypeFactory occs hsh extra)) vt)
     {srcs : List (LFunc CoreLParams × Expr)} {bs : List (BodySpec CoreLParams)}
     (hbs : List.Rel₂ (BodyEnc P T (addMono p.datatypeFactory occs) I) srcs bs) :
     OpsEncoded (addMono p.datatypeFactory occs) I
@@ -536,14 +393,11 @@ theorem targetOps_encoded {arity : String → Option Nat} (har : arity "arrow" =
         (targetOps vt P inh fv₀ hinh I p.datatypeFactory occs hsh extra gl bs) vt ∧
       AbsEncoded P T I
         (targetOps vt P inh fv₀ hinh I p.datatypeFactory occs hsh extra gl bs) vt := by
-  let base := copyView (liftedOps vt P hinh I p.datatypeFactory occs hsh extra)
+  let base := liftedOps vt P hinh I p.datatypeFactory occs hsh extra
   have hnr : ∀ n, ¬ Rooted P n → gl base n = base n :=
     fun n hn => hgl base n fun h => hn (rooted_of_guardOrAbs P h)
-  have hcoreB : ∀ n, IsCoreName n → base n = I n := by
-    intro n hn
-    obtain ⟨f, hf⟩ := hn
-    rw [show base n = _ from copyView_of_none (canonBase_none_of_copyPrefix (core_copyPrefix_none hf))]
-    exact liftedOps_core vt P hinh I hsh hext hseqF (fun _ _ hf => datatypeFactory_core hf) ⟨f, hf⟩
+  have hcoreB : ∀ n, IsCoreName n → base n = I n :=
+    fun _ hn => liftedOps_core vt P hinh I hsh hext hseqF (fun _ _ hf => datatypeFactory_core hf) hn
   have hcoreR : ∀ n, IsCoreName n → ¬ Rooted P n := by
     intro n hn
     obtain ⟨f, hf⟩ := hn
@@ -551,39 +405,29 @@ theorem targetOps_encoded {arity : String → Option Nat} (har : arity "arrow" =
       rw [addMono_get_of (datatypeFactory_core hf)]; rfl)
   -- The operators the phase keeps.
   have hops : OpsEncoded (addMono p.datatypeFactory occs) I (gl base) vt := by
-    have h0 := opsEncoded_copyView vt
-      (liftedOps_encoded vt P har hinh I hone hwk hg hsh hD hcastD hcastO hext hseqF)
-      (fun name b ty hb _ _ _ _ hinst => hcopy name b ty hb hinst)
+    have h0 := liftedOps_encoded vt P har hinh I hone hwk hg hsh hD hcastD hcastO hext hseqF
     intro name ty hn hc' hs htg hT hinst
-    have hr : ¬ Rooted P (canonOp ⟨name, ()⟩ (some ty)).name := by
-      rcases canonOp_cases ⟨name, ()⟩ (some ty) with h | h
-      · rw [h]
-        obtain ⟨f, hf, -⟩ := hinst
-        exact hFP name (by rw [hf]; rfl)
-      · exact not_rooted_of_head P hP0 hPne h
+    have hr : ¬ Rooted P name := by
+      obtain ⟨f, hf, -⟩ := hinst
+      exact hFP name (by rw [hf]; rfl)
     rw [hnr _ hr]
     exact h0 name ty hn hc' hs htg hT hinst
   -- The partial `Sequence` sites.
   have hparts : SeqSiteParts P (addMono p.datatypeFactory occs) I (gl base) vt := by
-    refine (liftedOps_seqSiteOps vt P har hinh hI hP0 hdt hone hwk hg hsh hext hseqF
-      hcopy).congr fun n hn => hgl base n ?_
+    have hlen := seqLengthName_not_rooted P hP0 hPne
+      (hcoreR _ (mapSeqOps_core "Sequence.length" (by simp [mapSeqOpNames])))
+    refine (liftedOps_seqSiteOps vt P har hinh hI hdt hone hwk hg hsh hext
+      hseqF).congr fun n hn => hgl base n ?_
     rintro (⟨name', a', rfl⟩ | ⟨k, rfl⟩)
     · rcases hn with ⟨name, ty, hsite, hcn | ⟨a, hl⟩⟩ | ⟨name, a, ho⟩
-      · rcases canonOp_cases ⟨name, ()⟩ ty with h | h
-        · rw [h] at hcn
-          exact hsiteR name ty hsite (by
-            have := seqGuardName_rooted P name' a'; rw [hcn] at this; exact this)
-        · exact not_rooted_of_head P hP0 hPne (hcn ▸ h) (seqGuardName_rooted P name' a')
-      · exact not_rooted_of_head P hP0 hPne (hl ▸ seqLengthName_head name a)
-          (seqGuardName_rooted P name' a')
+      · exact hsiteR name ty hsite (by
+          have := seqGuardName_rooted P name' a'; rw [hcn] at this; exact this)
+      · exact hlen name a (hl ▸ seqGuardName_rooted P name' a')
       · exact seqGuardName_ne_seqOffName P name' name a' a ho
     · rcases hn with ⟨name, ty, hsite, hcn | ⟨a, hl⟩⟩ | ⟨name, a, ho⟩
-      · rcases canonOp_cases ⟨name, ()⟩ ty with h | h
-        · rw [h] at hcn
-          exact hsiteR name ty hsite (by
-            have := absName_rooted P k; rw [hcn] at this; exact this)
-        · exact not_rooted_of_head P hP0 hPne (hcn ▸ h) (absName_rooted P k)
-      · exact not_rooted_of_head P hP0 hPne (hl ▸ seqLengthName_head name a) (absName_rooted P k)
+      · exact hsiteR name ty hsite (by
+          have := absName_rooted P k; rw [hcn] at this; exact this)
+      · exact hlen name a (hl ▸ absName_rooted P k)
       · exact absName_ne_seqOffName P k name a ho
   have hseq : SeqSiteOps P (addMono p.datatypeFactory occs) I (gl base) vt :=
     SeqSiteOps.of_parts hparts hguards
@@ -595,8 +439,6 @@ theorem targetOps_encoded {arity : String → Option Nat} (har : arity "arrow" =
       rintro (⟨name, a, h⟩ | ⟨k, h⟩)
       · exact castU8Off_ne_seqGuard P name a h
       · exact castU8Off_ne_abs P k h)]
-    rw [show base (castU8OffName P) = _ from
-      copyView_of_none (canonBase_none_of_head (head_root_append P hP0 _ (by decide)))]
     exact h0.castU8Off vt' x hx
   exact bodyOps_encoded vt hIs hIi hIr inh fv₀ _ hbs hops hseq habs hO
     (fun n hn => by rw [hnr n (hcoreR n hn)]; exact hcoreB n hn)
@@ -611,11 +453,11 @@ theorem targetOps_of_D (inh : TyConstrInterp.AllInhabited tc) (fv₀ : FreeVarVa
     (hseqF : ∀ name a, (addMono D occs).get? (seqOffName P name a) = none)
     {gl : OpInterp tc → OpInterp tc} (hgl : ∀ K n, ¬ GuardOrAbs P n → gl K n = K n)
     {bs : List (BodySpec CoreLParams)} {n : String} {f : LFunc CoreLParams}
-    (hD : D.get? n = some f) (hn : ¬ GuardOrAbs P n) (hnb : canonBase? n = none)
+    (hD : D.get? n = some f) (hn : ¬ GuardOrAbs P n)
     (hb : n ∉ bs.map (·.f.name.name)) :
     targetOps vt P inh fv₀ hinh I D occs hsh extra gl bs n = I n := by
   unfold targetOps
-  rw [bodyOps_other inh vt fv₀ _ bs hb, hgl _ n hn, copyView_of_none hnb]
+  rw [bodyOps_other inh vt fv₀ _ bs hb, hgl _ n hn]
   exact liftedOps_of_D vt P hinh I hsh hext hseqF hD
 
 /-! ## Consistency with the evaluators -/

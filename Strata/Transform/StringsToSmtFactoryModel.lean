@@ -178,26 +178,23 @@ theorem offOps_liftAll (hinh : ∀ s, Nonempty (SortDenote tc s)) (I J₀ : OpIn
     OffOps P I (liftAll vt hinh I J₀ ls) where
   castU8Off _ x _ := liftAll_encodes vt hinh I J₀ hnd _ hl x _ rfl
 /-- `I` is **encoded at `name`** in `F`: at every annotation the phase keeps that instantiates
-    `name`'s signature in `F`, `I` at the translated type encodes `I` at the source type. `I` is
-    read at the translation's name of the operator (`canonOp`): a copy of a polymorphic function
-    of Core's factory is renamed at its translated instance. -/
+    `name`'s signature in `F`, `I` at the translated type encodes `I` at the source type. -/
 @[expose] def SelfEncodedAt (F : Lambda.Factory CoreLParams) (I : OpInterp tc) (name : String) :
     Prop :=
   ∀ ty, cmpUnsafe name (some ty) = false → seqSite? name (some ty) = none →
     (∃ t', trTy ty = .ok t') → FactoryInst F name ty →
-    EncRel vt ty (I name (ty.substTyVars vt))
-      (I (canonOp ⟨name, ()⟩ (some ty)).name ((trMono ty).substTyVars vt))
+    EncRel vt ty (I name (ty.substTyVars vt)) (I name ((trMono ty).substTyVars vt))
 
-/-- **`OpsEncoded` at the names that are no copies** (`canonBase?`), which the translation keeps
-    as they are; the copies are read as their bases (`copyView`). -/
+/-- **`OpsEncoded` at the valuation `vt` of the section**: every operator the phase keeps means,
+    under `J` at the translated type, the encoding of what it means under `I`. -/
 @[expose] def OpsEncodedNC (F : Lambda.Factory CoreLParams) (I J : OpInterp tc) : Prop :=
-  ∀ (name : String) (ty : LMonoTy), canonBase? name = none → isNonSmtStrOpName name = false →
+  ∀ (name : String) (ty : LMonoTy), isNonSmtStrOpName name = false →
     cmpUnsafe name (some ty) = false →
     seqSite? name (some ty) = none → triggerOpNames.contains name = false →
     (∃ t', trTy ty = .ok t') → FactoryInst F name ty →
     EncRel vt ty (I name (ty.substTyVars vt)) (J name ((trMono ty).substTyVars vt))
 
-/-- **The lifted interpretation is encoded at the names that are no copies** (`OpsEncodedNC`): at
+/-- **The lifted interpretation is encoded** (`OpsEncodedNC`): at
     each lifted name, the function of `F` it lifts has the lifted type as its only instance; every
     other name the phase keeps is one `I` is encoded at. -/
 theorem opsEncoded_liftAll (F : Lambda.Factory CoreLParams)
@@ -209,7 +206,7 @@ theorem opsEncoded_liftAll (F : Lambda.Factory CoreLParams)
       SelfEncodedAt vt F I name)
     (hcast : F.get? (castU8OffName P) = none) :
     OpsEncodedNC vt F I (liftAll vt hinh I I ls) := by
-  intro name ty hnb hn hc hs _ hT hinst
+  intro name ty hn hc hs _ hT hinst
   by_cases hmem : name ∈ ls.map (·.name)
   · obtain ⟨l, hl, rfl⟩ := List.mem_map.1 hmem
     by_cases hco : l.name = castU8OffName P
@@ -220,9 +217,7 @@ theorem opsEncoded_liftAll (F : Lambda.Factory CoreLParams)
       have := liftAll_encodes vt hinh I I (.of_nodup hnd) l hl
       rwa [hsrc] at this
   · rw [liftAll_other vt hinh I I hmem]
-    have henc := hother name hmem hn ty hc hs hT hinst
-    rw [canonOp_of_canonBase_none (o := ⟨name, ()⟩) (some ty) hnb] at henc
-    exact henc
+    exact hother name hmem hn ty hc hs hT hinst
 /-! ### The functions to lift, from a factory -/
 
 /-- **The names of a factory to lift**: for each function of `F` that has a spec meeting `Good`, one

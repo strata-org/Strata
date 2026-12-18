@@ -32,7 +32,9 @@ one fallback per operator and source sort
   passes with the guard removed (`unguard`) or with its bound off by one (`offByOne`,
   `i < length(s)` becoming `i <= length(s)`, which lets index `0` of the empty sequence through);
 * check that a program with no sequence of a non-SMT string gets no guard and no fallback, and
-  that a program declaring a name with the fallbacks' prefix is kept as it is.
+  that a program declaring a name with the fallbacks' prefix is kept as it is;
+* check that the guard of Core's polymorphic operator reads Core's `Sequence.length`, not the copy
+  of `Sequence.length` of another source instance.
 
 In the default pipeline `monomorphizeFunctions` copies each factory function once per source
 instantiation (`$__mono#Sequence.select!#cpString`, `$__mono#Sequence.select!#string`), and the
@@ -266,16 +268,16 @@ info: contra: ✅ pass
 #guard_msgs in
 #eval printVerdicts (parse meetPgm) (phases := some (after [bodyPhase "offByOne" offByOne, merged])) (exact := true)
 
--- In the default pipeline, with and without the guard. The phase names a copy at its translated
--- instance, so the copies at `cpString` and at `smtString` are one function in the target, as in
--- the merged sort above: without the guard, `contra` passes.
+-- In the default pipeline, with and without the guard. The copies at `cpString` and at
+-- `smtString` keep their names, so they are two functions in the target, as in the source: even
+-- without the guard, `contra` does not pass.
 /--
 info: contra: ❓ unknown
 -/
 #guard_msgs in
 #eval printVerdicts (parse meetPgm) (phases := some dflt)
 /--
-info: contra: ✅ pass
+info: contra: ❓ unknown
 -/
 #guard_msgs in
 #eval printVerdicts (parse meetPgm) (phases := some (after [bodyPhase "unguard" unguard])) (exact := true)
@@ -846,9 +848,10 @@ private def showLengthCopies (p : StrataDDM.Program) : IO Unit :=
   | .error e => IO.println s!"error: {e}"
 
 -- Added: the program never calls `Sequence.length` at `cpString`, so the guard's copy is added,
--- marked as a copy of `Sequence.length`, at the translated element type and under its name.
+-- marked as a copy of `Sequence.length`, at the translated signature, under its name at the
+-- source instance.
 /--
-info: $__mono#Sequence.length#string : [(Sequence string)] → int
+info: $__mono#Sequence.length#cpString : [(Sequence string)] → int
 -/
 #guard_msgs in
 #eval showLengthCopies copiesPgm
@@ -864,10 +867,9 @@ procedure Q(t : Sequence cpString)
 #end
 
 -- Reused: the program calls `Sequence.length` at `cpString`, so `monomorphizeFunctions` made the
--- copy; the phase retypes it and names it at the translated instance, keeping its mark, and adds
--- none.
+-- copy; the phase retypes it, keeping its name and its mark, and adds none.
 /--
-info: $__mono#Sequence.length#string : [(Sequence string)] → int
+info: $__mono#Sequence.length#cpString : [(Sequence string)] → int
 -/
 #guard_msgs in
 #eval showLengthCopies lenUsedPgm
@@ -972,6 +974,99 @@ info: [nestedLen: ✅ pass], under 8000 bytes: true
   nestedQuery (.tcons "cpString" []) 48 false 8000
   nestedQuery (.tcons "cpString" []) 48 true 8000
   nestedQuery .int 48 false 8000
+
+/-! ## The length a guard of Core's operator reads
+
+After `monomorphizeFunctions` a site is a copy, whose guard reads the copy of `Sequence.length` at
+the same source instance. A site that is Core's polymorphic operator itself (here made by a test
+phase right after `monomorphizeFunctions`, `bareSelect`, which names the copy of `select!` at
+`cpString` as Core's `Sequence.select!`) reads Core's polymorphic `Sequence.length`, and no copy
+at the translated element type: `$__mono#Sequence.length#string` is the length of the
+`smtString` instance, another function of the source. The SMT encoder declares a function at
+its factory signature, and Core's `Sequence.length` has a type variable there, so each
+obligation of such a program is an encoding error: it is not checked. -/
+
+/-- The copy of `select!` at `cpString` named as Core's `Sequence.select!`. -/
+private def bareName (n : String) : String :=
+  match Core.NameMangling.demangleFuncNameAnyPrefix n with
+  | some (b, tys) => if b == "Sequence.select!" && tys == "cpString" then b else n
+  | none => n
+
+/-- The default pipeline with the phases `extra` right after `monomorphizeFunctions`. -/
+private def afterMono (extra : List Core.PipelinePhase) : List Core.PipelinePhase :=
+  dflt.flatMap fun ph => if Core.phaseName ph == "monomorphizeFunctions" then ph :: extra else [ph]
+
+/-- `afterMono` with `bareSelect`. -/
+private def bare : List Core.PipelinePhase :=
+  afterMono [bodyPhase "bareSelect" (renameOps bareName)]
+
+/-- The operators named like a `Sequence.length` that the guards' bodies apply, as named. -/
+private def guardLengths (p : StrataDDM.Program) : IO Unit :=
+  match runUpTo bare "stringsToSmt" (parse p) with
+  | .ok out =>
+    for d in out.decls do
+      match d with
+      | .func f _ =>
+        if f.name.name.startsWith
+            (Core.StringsToSmt.seqGuardPrefix Core.StringsToSmt.genRootBase) then
+          for e in f.body.toList do
+            for o in e.getOps do
+              if (o.name.splitOn "Sequence.length").length > 1 then
+                IO.println s!"{f.name.name}: {o.name}"
+      | _ => pure ()
+  | .error e => IO.println s!"error: {e}"
+
+-- The program uses `Sequence.length` at `smtString`, so `monomorphizeFunctions` makes
+-- `$__mono#Sequence.length#string`; the guard of `select!` at `cpString` does not read it.
+private def bareLenPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure Bare(t : Sequence smtString)
+{
+  assume [cp]: Sequence.select!(Sequence.empty<cpString>(), 0) == cp"a";
+  assert [len]: int.le(0, Sequence.length(t));
+};
+#end
+
+/--
+info: StringsToSmt.SeqOff.in.16#Sequence.select!#cpString: Sequence.length
+-/
+#guard_msgs in
+#eval guardLengths bareLenPgm
+
+/--
+info: len: 🚨 SMT Encoding Error! SMT encoding: unexpected type variable 'a' — the input to SMTEncoder should be fully monomorphic.
+-/
+#guard_msgs in
+#eval printVerdicts (parse bareLenPgm) (phases := some bare) (exact := true)
+
+-- A function named like the copy of `Sequence.length` at `string` says every sequence has length
+-- 10. Read by the guard, it would put index 0 of the empty sequence in range, where `select!`
+-- at `string` is `"b"`, and prove `false`; the guard reads Core's `Sequence.length` instead, and
+-- `contra` is not checked.
+private def lenNamedPgm : StrataDDM.Program :=
+#strata
+program Core;
+function |$__mono#Sequence.length#string|(s : Sequence smtString) : int { 10 }
+procedure Bare()
+{
+  assume [cp]: Sequence.select!(Sequence.empty<cpString>(), 0) == cp"a";
+  assume [smt]: Sequence.select!(Sequence.empty<smtString>(), 0) == "b";
+  assert [contra]: false;
+};
+#end
+
+/--
+info: StringsToSmt.SeqOff.in.16#Sequence.select!#cpString: Sequence.length
+-/
+#guard_msgs in
+#eval guardLengths lenNamedPgm
+
+/--
+info: contra: 🚨 SMT Encoding Error! SMT encoding: unexpected type variable 'a' — the input to SMTEncoder should be fully monomorphic.
+-/
+#guard_msgs in
+#eval printVerdicts (parse lenNamedPgm) (phases := some bare) (exact := true)
 
 /-! The names the phase generates read back in one way, with Lean's standard axioms only. -/
 

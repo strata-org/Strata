@@ -1373,7 +1373,6 @@ theorem core_copyPrefix_none {name : String} {f : LFunc CoreLParams}
 theorem opsEncoded (vt : TyVarVal) : OpsEncoded Core.Factory
     (tc := tcInterp) opInterp opInterp vt := by
   intro name ty hn hc _ _ hT ⟨f, hf, hinst⟩
-  rw [canonOp_of_not_copy _ (core_copyPrefix_none hf)]
   exact factory_opsEncoded vt name ty hn hc hT f hf hinst
 
 /-! ## The function the phase reads `U16Str.CastU8` through off its precondition -/

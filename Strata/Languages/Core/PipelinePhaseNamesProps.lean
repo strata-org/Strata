@@ -2359,12 +2359,21 @@ public theorem stringsToSmtPhase_procLemmaNamesUnique {p p' : Program}
     (hp : stringsToSmtPipelinePhase.Produces p p') (hu : p.ProcLemmaNamesUnique) :
     p'.ProcLemmaNamesUnique := by
   refine procLemmaNamesUnique_of_post ?_ hp hu
+  have hm : ∀ f d, (Decl.mapExprs f d).procOrLemmaName? = d.procOrLemmaName? := fun _ d => by
+    cases d <;> simp [Decl.mapExprs, Decl.procOrLemmaName?, Procedure.mapAllExprs,
+      Procedure.mapExprs]
+  have hn : ∀ {f q b}, StringsToSmt.stringsToSmtProgram (p.mapExprs f) = .ok (b, q) →
+      q.decls.filterMap Decl.procOrLemmaName? = p.decls.filterMap Decl.procOrLemmaName? :=
+    fun h => by
+      rw [stringsToSmtProgram_names h, Program.mapExprs, List.filterMap_map,
+        show Decl.procOrLemmaName? ∘ _ = _ from funext (hm _)]
   simp only [stringsToSmtPipelinePhase]
+  refine .bind (Post.true _) fun _ _ => ?_
   split
-  · exact .pure (.of_eq (stringsToSmtProgram_names ‹_›))
+  · exact .pure (List.Sublist.refl _)
   · refine .bind (Post.true _) fun _ _ => ?_
     split
-    · exact .bind (Post.true _) fun _ _ => .pure (.of_eq (stringsToSmtProgram_names ‹_›))
+    · exact .bind (Post.true _) fun _ _ => .pure (.of_eq (hn ‹_›))
     · exact .pure (List.Sublist.refl _)
   · exact .pure (List.Sublist.refl _)
 

@@ -693,12 +693,6 @@ structure BodyEnc {tc : Lambda.TyConstrInterp} (P : String) (T : Array AbsKey)
   notGuard : ∀ name a, src.1.name.name ≠ seqGuardName P name a
   /-- Nor a function of the table of terms with no exact translation. -/
   notAbs : ∀ n, src.1.name.name ≠ absName P n
-  /-- The translation does not rename the function (`canonOp`): it is no copy of a function of
-      `Core.Factory`. -/
-  canon : ∀ ty, canonOp src.1.name (some ty) = src.1.name
-  /-- No other operator is renamed to the function's name. -/
-  notCanon : ∀ (n : String) ty, (canonOp ⟨n, ()⟩ (some ty)).name = src.1.name.name →
-    n = src.1.name.name
 
 /-- **Interpreting functions by their translated bodies keeps an interpretation encoded**: from one
     that is encoded (`OpsEncoded`, `SeqSiteOps`), reads `StringsToSmt.CastU8Off` as the source
@@ -733,10 +727,8 @@ theorem bodyOps_encoded {tc : Lambda.TyConstrInterp} {RF : Lambda.Factory CoreLP
       by_cases hname : name = src.1.name.name
       · subst hname
         obtain rfl := he.inst ty h6
-        have hc := he.canon (Lambda.LMonoTy.mkArrow' src.1.output (src.1.inputs.toList.map Prod.snd))
-        rw [show (⟨src.1.name.name, ()⟩ : CoreIdent) = src.1.name from rfl, hc]
         exact hK
-      · rw [hother _ (fun h => hname (he.notCanon name ty h))]
+      · rw [hother _ hname]
         exact hops name ty h1 h2 h3 h7 h5 h6
     · exact hseq.congr fun name a => hother _ fun h => he.notGuard name a h.symm
     · exact habs.congr fun n => hother _ fun h => he.notAbs n h.symm
@@ -792,7 +784,6 @@ theorem core_selfEncoded {tc : Lambda.TyConstrInterp} {I : Lambda.OpInterp tc}
     (htg : triggerOpNames.contains name = false) :
     SelfEncodedAt vt RF I name := by
   intro ty hc hsq hT hinst
-  rw [canonOp_of_not_copy _ (core_copyPrefix_none hf)]
   obtain ⟨f₁, hf₁, hinst⟩ := hinst
   rw [hRF] at hf₁; cases hf₁
   by_cases hfree : tyHasNonSmtStr ty = false
@@ -1137,10 +1128,10 @@ theorem seqSiteInRange_core {tc : Lambda.TyConstrInterp} {I J : Lambda.OpInterp 
     (s : Lambda.TyDenote tc vt (.tcons "Sequence" [a]))
     (s' : Lambda.TyDenote tc vt (.tcons "Sequence" [trMono a]))
     (hs : EncRel vt (.tcons "Sequence" [a]) s s') (i : Int) (h0 : 0 ≤ i)
-    (hlenJ : J (seqLengthName name (trMono a))
+    (hlenJ : J (seqLengthName name a)
       ((Lambda.LMonoTy.arrow (.tcons "Sequence" [trMono a]) .int).substTyVars vt) =
       J "Sequence.length" ((Lambda.LMonoTy.arrow (.tcons "Sequence" [trMono a]) .int).substTyVars vt))
-    (hb : seqBoundOk b i ((J (seqLengthName name (trMono a))
+    (hb : seqBoundOk b i ((J (seqLengthName name a)
       ((Lambda.LMonoTy.arrow (.tcons "Sequence" [trMono a]) .int).substTyVars vt) :
         Lambda.TyDenote tc vt (.tcons "Sequence" [trMono a]) → Int) s')) :
     EncRel vt r
@@ -1183,14 +1174,14 @@ theorem seqSiteParts_of {tc : Lambda.TyConstrInterp} {I J : Lambda.OpInterp tc}
       seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
       FactoryInst RF name (.arrow (.tcons "Sequence" [a]) (.arrow .int r)) →
       (name.toList.head? = some 'S' ∧ RF.get? name = Core.Factory.get? name ∧
-        J (seqLengthName name (trMono a))
+        J (seqLengthName name a)
           ((Lambda.LMonoTy.arrow (.tcons "Sequence" [trMono a]) .int).substTyVars vt) =
         J "Sequence.length"
           ((Lambda.LMonoTy.arrow (.tcons "Sequence" [trMono a]) .int).substTyVars vt)) ∨
         EncRel vt (.arrow (.tcons "Sequence" [a]) (.arrow .int r))
           (I name
             ((Lambda.LMonoTy.arrow (.tcons "Sequence" [a]) (.arrow .int r)).substTyVars vt))
-          (J (canonOp ⟨name, ()⟩ (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r)))).name
+          (J name
             ((trMono (.arrow (.tcons "Sequence" [a]) (.arrow .int r))).substTyVars vt)))
     (hoff : ∀ name a r base b,
       seqSite? name (some (.arrow (.tcons "Sequence" [a]) (.arrow .int r))) = some (base, b, a) →
@@ -1204,8 +1195,7 @@ theorem seqSiteParts_of {tc : Lambda.TyConstrInterp} {I J : Lambda.OpInterp tc}
     SeqSiteParts P RF I J vt where
   inRange name a r base b hsite hinst _ s s' hs i h0 hb := by
     rcases hcase name a r base b hsite hinst with ⟨hS, hRF, hlen⟩ | henc
-    · rw [canonOp_of_not_copy _ (copyPrefixOf_S hS)]
-      exact seqSiteInRange_core vt hI hJ name hS hRF a r base b hsite hinst s s' hs i h0 hlen hb
+    · exact seqSiteInRange_core vt hI hJ name hS hRF a r base b hsite hinst s s' hs i h0 hlen hb
     · exact henc s s' hs i i HEq.rfl
   off name a r base b hsite hinst hT hsh := hoff name a r base b hsite hinst hT hsh
 
