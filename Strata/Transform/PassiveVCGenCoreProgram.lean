@@ -97,6 +97,35 @@ def bracketCfgSpec (cfg : Imperative.DetCFG Core.Expression Command)
       | some x => blocks ++ [(x, { cmds := ens, transfer := .finish .empty })]
       | none => blocks }
 
+/-- Whether `bracketCfgSpec` treats `blk` as a returning block. -/
+@[expose] def bracketReturns (blk : Imperative.BasicBlock String Command Expression) : Bool :=
+  match blk.transfer with
+  | .finish _ => !endsPath blk
+  | _ => false
+
+/-- The label of the exit block `bracketCfgSpec` adds, if it adds one. -/
+@[expose] def bracketExit (cfg : DetCFG) (ens : List Command) : Option String :=
+  if (cfg.blocks.filter fun (_, blk) => bracketReturns blk).length ≤ 1 || ens.isEmpty then none
+  else some (Strata.Name.freshName (Std.HashSet.ofList (cfg.blocks.map (·.1))) "$return")
+
+/-- The commands `bracketCfgSpec` appends to the commands of `blk`, and its new transfer. -/
+@[expose] def bracketTail (cfg : DetCFG) (ens : List Command)
+    (blk : Imperative.BasicBlock String Command Expression) :
+    List Command × Imperative.TransferCmd String Expression :=
+  if bracketReturns blk then
+    match bracketExit cfg ens with
+    | some x => ([], .jump x blk.transfer.md)
+    | none => (ens, blk.transfer)
+  else ([], blk.transfer)
+
+/-- The block `bracketCfgSpec` makes of the block `blk` labelled `l`. -/
+@[expose] def bracketBlock (cfg : DetCFG) (reqs ens : List Command) (l : String)
+    (blk : Imperative.BasicBlock String Command Expression) :
+    Imperative.BasicBlock String Command Expression :=
+  { blk with
+    cmds := (if l == cfg.entry then reqs else []) ++ blk.cmds ++ (bracketTail cfg ens blk).1,
+    transfer := (bracketTail cfg ens blk).2 }
+
 /-- The `assume`s of a procedure's preconditions (checked or free), as
     `ProcBodyVerify` makes them (`Imperative.Check.assumes`). -/
 def requiresAssumes (spec : Procedure.Spec) : List Command :=

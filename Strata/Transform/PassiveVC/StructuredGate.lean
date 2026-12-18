@@ -499,12 +499,12 @@ theorem structured_pcfg_ops {method : PassiveVCGen.VcMethod} {prefixes : List St
   have hbr : ∀ lb ∈ (verifyCFG p g0).blocks, BlkOps D lb.2 := by
     intro lb hlb
     refine ⟨fun c hc o ho => ?_, fun e lt lf md he o ho => ?_⟩
-    · rcases bracket_cmds lb hlb c hc with hc' | hc' | ⟨lb', hlb', hc'⟩
+    · rcases bracketCfgSpec_cmds lb hlb c hc with hc' | hc' | ⟨lb', hlb', hc'⟩
       · exact hD o (getOps_of_mem (hre c (List.mem_append_left _ hc')) o ho)
       · exact hD o (getOps_of_mem (hre c (List.mem_append_right _ hc')) o ho)
       · exact (hg lb' hlb').1 c hc' o ho
-    · rcases mem_bracket hlb with ⟨lb0, h0, rfl⟩ | ⟨x, -, rfl⟩
-      · rcases bblk_condGoto he with he | he
+    · rcases bracketCfgSpec_mem hlb with ⟨lb0, h0, rfl⟩ | ⟨x, -, rfl⟩
+      · rcases bracketBlock_condGoto he with he | he
         · exact (hg lb0 h0).2 e lt lf md he o ho
         · rw [he] at ho
           simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst, HasOps.getOps] at ho

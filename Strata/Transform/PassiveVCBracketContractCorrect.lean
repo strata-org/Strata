@@ -8,6 +8,7 @@ module
 public import Strata.Transform.PassiveVCGenCoreProgram
 public import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 import Strata.Util.NameProofs
+import Strata.Transform.PassiveVCGenCoreProgramProps
 import all Strata.Transform.PassiveVCGenCoreProgram
 import all Strata.Languages.Core.Statement
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
@@ -92,96 +93,7 @@ theorem entryNotReentered_of_cycleLabelsWith {cfg : DetCFG} (hnd : cfg.labels.No
   have hr := hreach _ l hl (.refl _)
   exact hac l cfg.entry hr (hedge _ _ ⟨blk, hb, hmem⟩) hr
 
-/-! ## The blocks of the bracketed CFG -/
-
-/-- Whether `bracketCfgSpec` treats `blk` as a returning block. -/
-private def retB (blk : Imperative.BasicBlock String Command Expression) : Bool :=
-  match blk.transfer with
-  | .finish _ => !endsPath blk
-  | _ => false
-
-/-- The label of the exit block `bracketCfgSpec` adds, if it adds one. -/
-private def exitB (cfg : DetCFG) (ens : List Command) : Option String :=
-  if (cfg.blocks.filter fun (_, blk) => retB blk).length ≤ 1 || ens.isEmpty then none
-  else some (Strata.Name.freshName (Std.HashSet.ofList (cfg.blocks.map (·.1))) "$return")
-
-/-- The commands `bracketCfgSpec` appends to the commands of `blk`, and its new transfer. -/
-private def tailB (cfg : DetCFG) (ens : List Command)
-    (blk : Imperative.BasicBlock String Command Expression) :
-    List Command × Imperative.TransferCmd String Expression :=
-  if retB blk then
-    match exitB cfg ens with
-    | some x => ([], .jump x blk.transfer.md)
-    | none => (ens, blk.transfer)
-  else ([], blk.transfer)
-
-/-- The block `bracketCfgSpec` makes of the block `blk` labelled `l`. -/
-private def bblk (cfg : DetCFG) (reqs ens : List Command) (l : String)
-    (blk : Imperative.BasicBlock String Command Expression) :
-    Imperative.BasicBlock String Command Expression :=
-  { blk with cmds := (if l == cfg.entry then reqs else []) ++ blk.cmds ++ (tailB cfg ens blk).1,
-             transfer := (tailB cfg ens blk).2 }
-
-/-- `bracketCfgSpec` maps each block of `cfg` to its bracketed block (`bblk`) under the same
-    label, and appends the exit block when it adds one. -/
-private theorem bracket_eq (cfg : DetCFG) (reqs ens : List Command) :
-    bracketCfgSpec cfg reqs ens =
-      { cfg with blocks := match exitB cfg ens with
-          | some x => cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)) ++
-              [(x, { cmds := ens, transfer := .finish .empty })]
-          | none => cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)) } := by
-  have hm : (cfg.blocks.map
-      fun ((lbl, blk) : String × Imperative.BasicBlock String Command Expression) =>
-      let pre := if lbl == cfg.entry then reqs else []
-      if retB blk then
-        match exitB cfg ens with
-        | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .jump x blk.transfer.md })
-        | none => (lbl, { blk with cmds := pre ++ blk.cmds ++ ens })
-      else (lbl, { blk with cmds := pre ++ blk.cmds })) =
-      cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)) := by
-    refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
-    simp only [bblk, tailB]
-    split
-    · cases exitB cfg ens <;> simp
-    · simp
-  rw [← hm]
-  rfl
-
 /-! ## The commands the bracket adds -/
-
-/-- `headerTypeDecls` declares each input and output-only parameter, unconstrained. -/
-private theorem headerTypeDecls_eq (h : Procedure.Header) :
-    headerTypeDecls h = (h.inputs.toList ++ h.getOutputOnlyParams.toList).map
-      (fun p => .cmd (.init p.1 (.forAll [] p.2) .nondet #[])) := by
-  simp only [headerTypeDecls, Statements.commands, ProcBodyVerify.paramInits, List.filterMap_map,
-    List.map_append, List.filterMap_append]
-  rw [← List.filterMap_eq_map]
-  rfl
-
-/-- `oldSnapshotDecls` declares `old g := g` for each in-out parameter `g`. -/
-private theorem oldSnapshotDecls_eq (h : Procedure.Header) :
-    oldSnapshotDecls h = h.getInoutParams.toList.map
-      (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
-        (.det (.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) := by
-  simp only [oldSnapshotDecls, Statements.commands, ProcBodyVerify.oldInits, List.filterMap_map]
-  rw [← List.filterMap_eq_map]
-  rfl
-
-/-- `requiresAssumes` assumes each precondition under its label. -/
-private theorem requiresAssumes_eq (s : Procedure.Spec) :
-    requiresAssumes s = s.preconditions.toList.map
-      (fun p => .cmd (.assume p.1 p.2.expr p.2.md)) := rfl
-
-/-- `ensuresCmds` asserts each checked postcondition under its label. -/
-private theorem ensuresCmds_eq (s : Procedure.Spec) :
-    ensuresCmds s = (s.postconditions.toList.filter (·.2.attr = .Default)).map
-      (fun p => .cmd (.assert p.1 p.2.expr p.2.md)) := by
-  unfold ensuresCmds Check.asserts
-  refine List.map_congr_left fun p hp => ?_
-  have hd := (List.mem_filter.1 hp).2
-  simp only [decide_eq_true_eq] at hd
-  simp only [hd]
-  rfl
 
 /-- `bracketDeclNames` lists the input and output-only parameters, then the snapshot names of
     the in-out parameters. -/
@@ -190,125 +102,6 @@ private theorem bracketDeclNames_eq (h : Procedure.Header) :
       h.getInoutParams.toList.map (CoreIdent.mkOld ·.1.name) := by
   simp [bracketDeclNames, headerTypeDecls_eq, oldSnapshotDecls_eq, List.flatMap_map,
     HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars, ← List.map_eq_flatMap]
-
-/-- Mapping each entry under its key commutes with lookup. -/
-private theorem lookup_map_key {B C : Type} (f : String → B → C) (l : String) :
-    ∀ L : List (String × B),
-      (L.map fun lb => (lb.1, f lb.1 lb.2)).lookup l = (L.lookup l).map (f l)
-  | [] => rfl
-  | (k, b) :: L => by
-    by_cases h : l = k
-    · subst h; simp [List.lookup]
-    · simp [List.lookup, beq_false_of_ne h, lookup_map_key f l L]
-
-/-- The bracketed CFG fetches, at a label of `cfg`, the bracketed block of the block `cfg`
-    fetches there. -/
-private theorem lookup_bracket {cfg : DetCFG} {reqs ens : List Command} {l : String}
-    {blk : Imperative.BasicBlock String Command Expression} (h : cfg.blocks.lookup l = some blk) :
-    (bracketCfgSpec cfg reqs ens).blocks.lookup l = some (bblk cfg reqs ens l blk) := by
-  rw [bracket_eq]
-  cases exitB cfg ens <;> simp [List.lookup_append, lookup_map_key, h]
-
-/-- The bracketed CFG fetches its exit block at its label. -/
-private theorem lookup_bracket_exit {cfg : DetCFG} {reqs ens : List Command} {x : String}
-    (hx : exitB cfg ens = some x) :
-    (bracketCfgSpec cfg reqs ens).blocks.lookup x =
-      some { cmds := ens, transfer := .finish .empty } := by
-  have hn : cfg.blocks.lookup x = none := by
-    refine List.lookup_eq_none_iff.2 fun lb hlb => ?_
-    have hf : x ∉ Std.HashSet.ofList (cfg.blocks.map (·.1)) := by
-      unfold exitB at hx
-      split at hx
-      · cases hx
-      · cases hx; exact Strata.Name.freshName_not_mem _ _
-    refine bne_iff_ne.2 fun he => hf ?_
-    exact Std.HashSet.mem_ofList.2 (List.elem_iff.2 (he ▸ List.mem_map_of_mem hlb))
-  rw [bracket_eq, hx]
-  simp [List.lookup_append, lookup_map_key, hn, List.lookup]
-
-/-- The commands the bracket appends to a block are none or the `assert`s `ens`. -/
-private theorem tailB_cmds (cfg : DetCFG) (ens : List Command)
-    (blk : Imperative.BasicBlock String Command Expression) :
-    (tailB cfg ens blk).1 = [] ∨ (tailB cfg ens blk).1 = ens := by
-  unfold tailB
-  split
-  · cases exitB cfg ens <;> simp
-  · simp
-
-/-- Every command of the bracketed CFG is an added one or a command of `cfg`. -/
-private theorem bracket_cmds {cfg : DetCFG} {reqs ens : List Command} :
-    ∀ lb ∈ (bracketCfgSpec cfg reqs ens).blocks, ∀ c ∈ lb.2.cmds,
-      c ∈ reqs ∨ c ∈ ens ∨ ∃ lb' ∈ cfg.blocks, c ∈ lb'.2.cmds := by
-  have hb : ∀ lb ∈ cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)),
-      ∀ c ∈ lb.2.cmds, c ∈ reqs ∨ c ∈ ens ∨ ∃ lb' ∈ cfg.blocks, c ∈ lb'.2.cmds := by
-    intro lb hlb c hc
-    obtain ⟨lb', hlb', rfl⟩ := List.mem_map.1 hlb
-    simp only [bblk, List.mem_append] at hc
-    rcases hc with (hc | hc) | hc
-    · split at hc
-      · exact .inl hc
-      · cases hc
-    · exact .inr (.inr ⟨lb', hlb', hc⟩)
-    · rcases tailB_cmds cfg ens lb'.2 with h | h <;> rw [h] at hc
-      · cases hc
-      · exact .inr (.inl hc)
-  rw [bracket_eq]
-  cases exitB cfg ens
-  · exact hb
-  · intro lb hlb c hc
-    rcases List.mem_append.1 hlb with hlb | hlb
-    · exact hb lb hlb c hc
-    · cases List.mem_singleton.1 hlb
-      exact .inr (.inl hc)
-
-/-- Every command of `cfg` is a command of the bracketed CFG. -/
-private theorem cmds_bracket {cfg : DetCFG} {reqs ens : List Command} :
-    ∀ lb ∈ cfg.blocks, ∀ c ∈ lb.2.cmds,
-      ∃ lb' ∈ (bracketCfgSpec cfg reqs ens).blocks, c ∈ lb'.2.cmds := by
-  intro lb hlb c hc
-  refine ⟨(lb.1, bblk cfg reqs ens lb.1 lb.2), ?_, by simp [bblk, hc]⟩
-  rw [bracket_eq]
-  cases exitB cfg ens <;> simp [List.mem_map_of_mem hlb]
-
-/-- When `cfg` has an entry block, every added entry command is a command of the bracketed
-    CFG. -/
-private theorem reqs_bracket {cfg : DetCFG} {reqs ens : List Command}
-    {blk : Imperative.BasicBlock String Command Expression}
-    (hl : cfg.blocks.lookup cfg.entry = some blk) :
-    ∀ c ∈ reqs, ∃ lb' ∈ (bracketCfgSpec cfg reqs ens).blocks, c ∈ lb'.2.cmds := by
-  intro c hc
-  have hm := List.mem_of_lookup_eq_some hl
-  refine ⟨(cfg.entry, bblk cfg reqs ens cfg.entry blk), ?_, by simp [bblk, hc]⟩
-  rw [bracket_eq]
-  cases exitB cfg ens <;> simp [List.mem_map_of_mem (f := fun lb => (lb.1, bblk cfg reqs ens lb.1
-    lb.2)) hm]
-
-/-- Every transfer of the bracketed CFG is a transfer of `cfg`, a `goto`, or a `finish`. -/
-private theorem bracket_transfer {cfg : DetCFG} {reqs ens : List Command} :
-    ∀ lb ∈ (bracketCfgSpec cfg reqs ens).blocks,
-      (∃ lb' ∈ cfg.blocks, lb.2.transfer = lb'.2.transfer) ∨
-        (∃ x md, lb.2.transfer = .jump x md) ∨ ∃ md, lb.2.transfer = .finish md := by
-  intro lb hlb
-  have hb : ∀ lb ∈ cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)),
-      (∃ lb' ∈ cfg.blocks, lb.2.transfer = lb'.2.transfer) ∨
-        (∃ x md, lb.2.transfer = .jump x md) ∨ ∃ md, lb.2.transfer = .finish md := by
-    intro lb hlb
-    obtain ⟨lb', hlb', rfl⟩ := List.mem_map.1 hlb
-    simp only [bblk, tailB]
-    split
-    · cases exitB cfg ens
-      · exact .inl ⟨lb', hlb', rfl⟩
-      · exact .inr (.inl ⟨_, _, rfl⟩)
-    · exact .inl ⟨lb', hlb', rfl⟩
-  revert lb
-  rw [bracket_eq]
-  cases exitB cfg ens
-  · exact hb
-  · intro lb hlb
-    rcases List.mem_append.1 hlb with hlb | hlb
-    · exact hb lb hlb
-    · cases List.mem_singleton.1 hlb
-      exact .inr (.inr ⟨_, rfl⟩)
 
 /-- The variables a CFG declares are those its commands declare. -/
 private theorem mem_definedVars {G : DetCFG} {x : Expression.Ident} :
@@ -342,13 +135,13 @@ private theorem mem_readVars {G : DetCFG} {x : Expression.Ident} :
 private theorem bracket_md {cfg : DetCFG} {reqs ens : List Command} :
     ∀ lb ∈ (bracketCfgSpec cfg reqs ens).blocks,
       (∃ lb' ∈ cfg.blocks, lb.2.md = lb'.2.md) ∨ lb.2.md = .empty := by
-  rw [bracket_eq]
+  rw [bracketCfgSpec_eq]
   intro lb hlb
-  have hb : lb ∈ cfg.blocks.map (fun lb => (lb.1, bblk cfg reqs ens lb.1 lb.2)) →
+  have hb : lb ∈ cfg.blocks.map (fun lb => (lb.1, bracketBlock cfg reqs ens lb.1 lb.2)) →
       ∃ lb' ∈ cfg.blocks, lb.2.md = lb'.2.md := fun h => by
     obtain ⟨lb', hlb', rfl⟩ := List.mem_map.1 h
     exact ⟨lb', hlb', rfl⟩
-  cases hx : exitB cfg ens <;> simp only [hx] at hlb
+  cases hx : bracketExit cfg ens <;> simp only [hx] at hlb
   · exact .inl (hb hlb)
   · rcases List.mem_append.1 hlb with h | h
     · exact .inl (hb h)
@@ -425,10 +218,6 @@ private def FalseAssumed (F : Lambda.Factory CoreLParams) (t : Trace Expression)
 private def IsAssumeFalse (c : Command) : Prop :=
   ∃ lab m md, c = .cmd (.assume lab (.const m (.boolConst false)) md)
 
-/-- `l` is reachable from the entry of `cfg` along the blocks a run fetches. -/
-private def LReach (cfg : DetCFG) (l : String) : Prop :=
-  ReflTrans (fun u v => ∃ b, cfg.blocks.lookup u = some b ∧ v ∈ b.transfer.targets) cfg.entry l
-
 /-- A configuration `c` of a run of `C` after its first fetch, the configuration `b` of the
     bracketed CFG it corresponds to, for a run of `C` with trace `t`: the same label and
     environment, the bracketed block's residual commands those of `C`'s block followed by its
@@ -437,17 +226,18 @@ private def LReach (cfg : DetCFG) (l : String) : Prop :=
 private def Sim (F : Lambda.Factory CoreLParams) (C : DetCFG) (reqs ens : List Command)
     (t : Trace Expression) : CFGConfig String Command Expression →
       CFGConfig String Command Expression → Prop
-  | .atBlock g l ρ, b => g = C ∧ ρ.factory.factory = F ∧ l ≠ C.entry ∧ LReach C l ∧
+  | .atBlock g l ρ, b => g = C ∧ ρ.factory.factory = F ∧ l ≠ C.entry ∧ CFGLabelReach C l ∧
       b = .atBlock (bracketCfgSpec C reqs ens) l ρ
   | .inBlock g l cs tr ρ, b => g = C ∧ ρ.factory.factory = F ∧
-      ∃ blk done, C.blocks.lookup l = some blk ∧ LReach C l ∧ done ++ cs = blk.cmds ∧
+      ∃ blk done, C.blocks.lookup l = some blk ∧ CFGLabelReach C l ∧ done ++ cs = blk.cmds ∧
         tr = blk.transfer ∧ (∀ c ∈ done, IsAssumeFalse c → FalseAssumed F t) ∧
-        b = .inBlock (bracketCfgSpec C reqs ens) l (cs ++ (tailB C ens blk).1)
-          (tailB C ens blk).2 ρ
+        b = .inBlock (bracketCfgSpec C reqs ens) l (cs ++ (bracketTail C ens blk).1)
+          (bracketTail C ens blk).2 ρ
   | .terminal ρ, b => ρ.factory.factory = F ∧
       ∃ l blk md, C.blocks.lookup l = some blk ∧ blk.transfer = .finish md ∧
         (∀ c ∈ blk.cmds, IsAssumeFalse c → FalseAssumed F t) ∧
-        b = .inBlock (bracketCfgSpec C reqs ens) l (tailB C ens blk).1 (tailB C ens blk).2 ρ
+        b = .inBlock (bracketCfgSpec C reqs ens) l (bracketTail C ens blk).1
+          (bracketTail C ens blk).2 ρ
 
 /-- A trace extending one that holds an `assume false` holds it too. -/
 private theorem falseAssumed_append {F : Lambda.Factory CoreLParams} {t : Trace Expression}
@@ -466,32 +256,22 @@ private theorem falseAssumed_of_eval {π : String → Option Procedure}
     cases h
     exact ⟨fac, σ, lab, m, md, hf, by simp⟩
 
-/-- One step of the Core CFG semantics (`EventLang.coreCFG`). -/
-private abbrev CStep (π : String → Option Procedure) :=
-  StepCFGE Expression (EvalCommandE π) (l := String)
-
-/-- One step is a run. -/
-private theorem run_one {π : String → Option Procedure}
-    {b b' : CFGConfig String Command Expression} {e : Trace Expression}
-    (h : CStep π b e b') : ReflTransTrace (CStep π) b e b' := by
-  simpa using ReflTransTrace.step _ _ _ _ _ h (.refl _)
-
 /-- One step of a run of `C` from a configuration corresponding to `b` is matched by a run of
     the bracketed CFG from `b` with the same events. -/
 private theorem sim_step {π : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {C : DetCFG} {reqs ens : List Command} (hent : EntryNotReentered C)
     {c c₁ b : CFGConfig String Command Expression} {e t : Trace Expression}
-    (hstep : CStep π c e c₁) (hs : Sim F C reqs ens t c b) :
-    ∃ b₁, ReflTransTrace (CStep π) b e b₁ ∧ Sim F C reqs ens (t ++ e) c₁ b₁ := by
+    (hstep : coreCFGStep π c e c₁) (hs : Sim F C reqs ens t c b) :
+    ∃ b₁, ReflTransTrace (coreCFGStep π) b e b₁ ∧ Sim F C reqs ens (t ++ e) c₁ b₁ := by
   cases hstep with
   | fetch hl =>
     obtain ⟨rfl, hF, hne, hr, rfl⟩ := hs
-    refine ⟨_, run_one (.fetch (lookup_bracket hl)), rfl, hF, _, [], hl, hr, rfl, rfl,
+    refine ⟨_, .single (.fetch (bracketCfgSpec_lookup hl)), rfl, hF, _, [], hl, hr, rfl, rfl,
       fun _ h => absurd h List.not_mem_nil, ?_⟩
-    simp [bblk, beq_false_of_ne hne, BlockLike.commands, BlockLike.transfer]
+    simp [bracketBlock, beq_false_of_ne hne, BlockLike.commands, BlockLike.transfer]
   | @step_cmd _ _ c _ _ _ _ _ _ hc =>
     obtain ⟨rfl, hF, blk, done, hl, hr, hd, rfl, ha, rfl⟩ := hs
-    refine ⟨_, run_one (.step_cmd hc), rfl, hF, blk, done ++ [c], hl, hr, by simp [← hd], rfl,
+    refine ⟨_, .single (.step_cmd hc), rfl, hF, blk, done ++ [c], hl, hr, by simp [← hd], rfl,
       fun c hc' hfa => ?_, rfl⟩
     rcases List.mem_append.1 hc' with hc' | hc'
     · exact falseAssumed_append _ (ha c hc' hfa)
@@ -500,24 +280,26 @@ private theorem sim_step {π : String → Option Procedure} {F : Lambda.Factory 
   | @goto_true fr _ _ _ _ _ _ _ hc | @goto_false fr _ _ _ _ _ _ _ hc =>
     obtain ⟨hC, hF, blk, -, hl, hr, -, htr, -, rfl⟩ := hs
     subst fr
-    have htl : tailB C ens blk = ([], blk.transfer) := by simp [tailB, retB, ← htr]
+    have htl : bracketTail C ens blk = ([], blk.transfer) := by
+      simp [bracketTail, bracketReturns, ← htr]
     have hnot := hent _ _ hr hl
-    have hmem : ∀ v, v ∈ blk.transfer.targets → v ≠ C.entry ∧ LReach C v := fun v hv =>
+    have hmem : ∀ v, v ∈ blk.transfer.targets → v ≠ C.entry ∧ CFGLabelReach C v := fun v hv =>
       ⟨fun he => hnot (he ▸ hv), ReflTrans_Transitive _ _ _ _ hr
         (.step _ _ _ ⟨blk, hl, hv⟩ (.refl _))⟩
-    refine ⟨_, run_one (by rw [htl, ← htr]; first | exact .goto_true hc | exact .goto_false hc),
+    refine ⟨_, .single (by rw [htl, ← htr]; first | exact .goto_true hc | exact .goto_false hc),
       rfl, hF, hmem _ ?_ |>.1, hmem _ ?_ |>.2, rfl⟩
     all_goals simp only [TransferCmd.targets, ← htr]
     all_goals split <;> simp_all
   | @nondet_true fr | @nondet_false fr =>
     obtain ⟨hC, hF, blk, -, hl, hr, -, htr, -, rfl⟩ := hs
     subst fr
-    have htl : tailB C ens blk = ([], blk.transfer) := by simp [tailB, retB, ← htr]
+    have htl : bracketTail C ens blk = ([], blk.transfer) := by
+      simp [bracketTail, bracketReturns, ← htr]
     have hnot := hent _ _ hr hl
-    have hmem : ∀ v, v ∈ blk.transfer.targets → v ≠ C.entry ∧ LReach C v := fun v hv =>
+    have hmem : ∀ v, v ∈ blk.transfer.targets → v ≠ C.entry ∧ CFGLabelReach C v := fun v hv =>
       ⟨fun he => hnot (he ▸ hv), ReflTrans_Transitive _ _ _ _ hr
         (.step _ _ _ ⟨blk, hl, hv⟩ (.refl _))⟩
-    refine ⟨_, run_one (by rw [htl, ← htr]; first | exact .nondet_true | exact .nondet_false),
+    refine ⟨_, .single (by rw [htl, ← htr]; first | exact .nondet_true | exact .nondet_false),
       rfl, hF, hmem _ ?_ |>.1, hmem _ ?_ |>.2, rfl⟩
     all_goals simp only [TransferCmd.targets, ← htr]
     all_goals split <;> simp_all
@@ -531,9 +313,9 @@ private theorem sim_step {π : String → Option Procedure} {F : Lambda.Factory 
 private theorem sim_run {π : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {C : DetCFG} {reqs ens : List Command} (hent : EntryNotReentered C)
     {c c' : CFGConfig String Command Expression} {e : Trace Expression}
-    (hrun : ReflTransTrace (CStep π) c e c') :
+    (hrun : ReflTransTrace (coreCFGStep π) c e c') :
     ∀ {t b}, Sim F C reqs ens t c b →
-      ∃ b', ReflTransTrace (CStep π) b e b' ∧
+      ∃ b', ReflTransTrace (coreCFGStep π) b e b' ∧
         Sim F C reqs ens (t ++ e) c' b' := by
   induction hrun with
   | refl => exact fun hs => ⟨_, .refl _, by simpa using hs⟩
@@ -553,7 +335,7 @@ private theorem run_inits {π : String → Option Procedure} (G : DetCFG) (l : S
     ∀ (L : List (Expression.Ident × Lambda.LMonoTy)) (σ : CoreStore) (rest : List Command),
       (L.map (·.1)).Nodup → (∀ p ∈ L, σ p.1 = none) →
       (∀ p ∈ L, ∃ v, τ p.1 = some v ∧ HasVal.valueOfTy f v (.forAll [] p.2)) →
-      ReflTransTrace (CStep π)
+      ReflTransTrace (coreCFGStep π)
         (.inBlock G l (L.map (fun p => .cmd (.init p.1 (.forAll [] p.2) .nondet #[])) ++ rest)
           tr ⟨σ, f⟩) []
         (.inBlock G l rest tr ⟨fun x => if x ∈ L.map (·.1) then τ x else σ x, f⟩)
@@ -567,7 +349,7 @@ private theorem run_inits {π : String → Option Procedure} (G : DetCFG) (l : S
         have hne : p.1 ≠ x := fun he => hnd.1 (he ▸ List.mem_map_of_mem hp)
         simp [hne, hun p (List.mem_cons_of_mem _ hp)])
       (fun p hp => hty p (List.mem_cons_of_mem _ hp))
-    have hstep : CStep π
+    have hstep : coreCFGStep π
         (.inBlock G l (.cmd (.init x (.forAll [] ty) .nondet #[]) ::
           (L.map (fun p => .cmd (.init p.1 (.forAll [] p.2) .nondet #[])) ++ rest)) tr ⟨σ, f⟩) []
         (.inBlock G l (L.map (fun p => .cmd (.init p.1 (.forAll [] p.2) .nondet #[])) ++ rest)
@@ -594,7 +376,7 @@ private theorem run_olds {π : String → Option Procedure} (G : DetCFG) (l : St
       (∀ p ∈ L, ∃ v, τ (CoreIdent.mkOld p.1.name) = some v ∧
         HasVal.valueOfTy f v (.forAll [] p.2)) →
       WellFormedStore σ f →
-      ReflTransTrace (CStep π)
+      ReflTransTrace (coreCFGStep π)
         (.inBlock G l (L.map (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
           (.det (.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) ++ rest)
           tr ⟨σ, f⟩) []
@@ -619,7 +401,7 @@ private theorem run_olds {π : String → Option Procedure} (G : DetCFG) (l : St
         by_cases h : y = CoreIdent.mkOld x.name
         · simp only [h, ite_true, hv, Option.some.injEq] at hy; exact hy ▸ hvt.1
         · simp only [h, ite_false] at hy; exact hwf y w hy)
-    have hstep : CStep π
+    have hstep : coreCFGStep π
         (.inBlock G l (.cmd (.init (CoreIdent.mkOld x.name) (.forAll [] ty)
           (.det (.read (ExprSourceLoc.synthesized "transform") x none)) #[]) ::
           (L.map (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
@@ -645,7 +427,7 @@ private theorem run_olds {π : String → Option Procedure} (G : DetCFG) (l : St
 private theorem run_assumes {π : String → Option Procedure} (G : DetCFG) (l : String)
     (tr : Imperative.TransferCmd String Expression) (ρ : Imperative.Env Expression) :
     ∀ (L : List (String × Procedure.Check)) (rest : List Command),
-      ReflTransTrace (CStep π)
+      ReflTransTrace (coreCFGStep π)
         (.inBlock G l (L.map (fun p => .cmd (.assume p.1 p.2.expr p.2.md)) ++ rest) tr ρ)
         (L.map fun p => .assume
           { factory := ρ.factory, store := ρ.store, label := p.1, expr := p.2.expr,
@@ -701,7 +483,7 @@ private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C
     (hvar : WellFormedSemanticEvalVar ρE.factory) (hwf : WellFormedStore ρE.store ρE.factory)
     (hin : Hoare.Procedure.inputAsPredicate p ρE) (hout : Hoare.Procedure.outputAsPredicate p ρE)
     (hold : Hoare.Procedure.oldInoutAsPredicate p ρE) :
-    ReflTransTrace (CStep π)
+    ReflTransTrace (coreCFGStep π)
       (.atBlock (bracketCfgSpec C (headerTypeDecls p.header ++
           oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) C.entry
         { ρE with store := dropVars (bracketDeclNames p.header) ρE.store })
@@ -710,32 +492,32 @@ private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C
           metadata := q.2.md })
       (.inBlock (bracketCfgSpec C (headerTypeDecls p.header ++
           oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) C.entry
-        (blk.cmds ++ (tailB C (ensuresCmds p.spec) blk).1) (tailB C (ensuresCmds p.spec) blk).2
-        ρE) := by
+        (blk.cmds ++ (bracketTail C (ensuresCmds p.spec) blk).1)
+        (bracketTail C (ensuresCmds p.spec) blk).2 ρE) := by
   have hD := bracketDeclNames_eq p.header
   have hnd' : (bracketDeclNames p.header).Nodup := hnd
   rw [hD] at hnd'
   obtain ⟨hndH, hndO, hdisj⟩ := List.nodup_append.1 hnd'
-  have hfetch : ReflTransTrace (CStep π)
+  have hfetch : ReflTransTrace (coreCFGStep π)
       (.atBlock (bracketCfgSpec C (headerTypeDecls p.header ++
           oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) C.entry
         { ρE with store := dropVars (bracketDeclNames p.header) ρE.store }) []
       (.inBlock (bracketCfgSpec C (headerTypeDecls p.header ++
           oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) C.entry
-        (bblk C (headerTypeDecls p.header ++ oldSnapshotDecls p.header ++
+        (bracketBlock C (headerTypeDecls p.header ++ oldSnapshotDecls p.header ++
           requiresAssumes p.spec) (ensuresCmds p.spec) C.entry blk).cmds
-        (tailB C (ensuresCmds p.spec) blk).2
+        (bracketTail C (ensuresCmds p.spec) blk).2
         { ρE with store := dropVars (bracketDeclNames p.header) ρE.store }) :=
-    run_one (.fetch (lookup_bracket hl))
-  have hcmds : (bblk C (headerTypeDecls p.header ++ oldSnapshotDecls p.header ++
+    ReflTransTrace.single (.fetch (bracketCfgSpec_lookup hl))
+  have hcmds : (bracketBlock C (headerTypeDecls p.header ++ oldSnapshotDecls p.header ++
       requiresAssumes p.spec) (ensuresCmds p.spec) C.entry blk).cmds =
       (p.header.inputs.toList ++ p.header.getOutputOnlyParams.toList).map
         (fun q => .cmd (.init q.1 (.forAll [] q.2) .nondet #[])) ++
       (p.header.getInoutParams.toList.map (fun q => .cmd (.init (CoreIdent.mkOld q.1.name)
         (.forAll [] q.2) (.det (.read (ExprSourceLoc.synthesized "transform") q.1 none)) #[])) ++
       (p.spec.preconditions.toList.map (fun q => .cmd (.assume q.1 q.2.expr q.2.md)) ++
-      (blk.cmds ++ (tailB C (ensuresCmds p.spec) blk).1))) := by
-    simp [bblk, headerTypeDecls_eq, oldSnapshotDecls_eq, requiresAssumes_eq]
+      (blk.cmds ++ (bracketTail C (ensuresCmds p.spec) blk).1))) := by
+    simp [bracketBlock, headerTypeDecls_eq, oldSnapshotDecls_eq, requiresAssumes_eq]
   rw [hcmds] at hfetch
   have hH := header_typed hwf hin hout
   have hinH : ∀ q ∈ p.header.getInoutParams.toList,
@@ -745,23 +527,23 @@ private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C
     fun q hq => by rw [ListMap.keys_eq_map_fst]; exact List.mem_map_of_mem hq
   have hinits := run_inits (π := π) (bracketCfgSpec C (headerTypeDecls p.header ++
       oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) C.entry
-    (tailB C (ensuresCmds p.spec) blk).2 ρE.factory ρE.store hvar _
+    (bracketTail C (ensuresCmds p.spec) blk).2 ρE.factory ρE.store hvar _
     (dropVars (bracketDeclNames p.header) ρE.store)
     (p.header.getInoutParams.toList.map (fun q => .cmd (.init (CoreIdent.mkOld q.1.name)
         (.forAll [] q.2) (.det (.read (ExprSourceLoc.synthesized "transform") q.1 none)) #[])) ++
       (p.spec.preconditions.toList.map (fun q => .cmd (.assume q.1 q.2.expr q.2.md)) ++
-      (blk.cmds ++ (tailB C (ensuresCmds p.spec) blk).1))) hndH
+      (blk.cmds ++ (bracketTail C (ensuresCmds p.spec) blk).1))) hndH
     (fun q hq => by
       have hm : q.1 ∈ bracketDeclNames p.header :=
         hD ▸ List.mem_append_left _ (List.mem_map_of_mem hq)
       simp [dropVars, hm]) fun q hq => hH q (List.mem_append_left _ hq)
   have holds := run_olds (π := π) (bracketCfgSpec C (headerTypeDecls p.header ++
       oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) C.entry
-    (tailB C (ensuresCmds p.spec) blk).2 ρE.factory ρE.store hvar _
+    (bracketTail C (ensuresCmds p.spec) blk).2 ρE.factory ρE.store hvar _
     (fun x => if x ∈ (p.header.inputs.toList ++ p.header.getOutputOnlyParams.toList).map (·.1)
       then ρE.store x else dropVars (bracketDeclNames p.header) ρE.store x)
     (p.spec.preconditions.toList.map (fun q => .cmd (.assume q.1 q.2.expr q.2.md)) ++
-      (blk.cmds ++ (tailB C (ensuresCmds p.spec) blk).1)) hndO
+      (blk.cmds ++ (bracketTail C (ensuresCmds p.spec) blk).1)) hndO
     (fun q hq => by
       have hm := List.mem_map_of_mem (f := (CoreIdent.mkOld ·.1.name)) hq
       have hn : CoreIdent.mkOld q.1.name ∉ (p.header.inputs.toList ++
@@ -794,8 +576,8 @@ private theorem prefix_run {π : String → Option Procedure} {p : Procedure} {C
   rw [hst] at holds
   have hass := run_assumes (π := π) (bracketCfgSpec C (headerTypeDecls p.header ++
     oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) C.entry
-    (tailB C (ensuresCmds p.spec) blk).2 ρE p.spec.preconditions.toList
-    (blk.cmds ++ (tailB C (ensuresCmds p.spec) blk).1)
+    (bracketTail C (ensuresCmds p.spec) blk).2 ρE p.spec.preconditions.toList
+    (blk.cmds ++ (bracketTail C (ensuresCmds p.spec) blk).1)
   simpa using (hfetch.trans _ hinits).trans _ (holds.trans _ hass)
 
 /-- The bracketed CFG's gate holds at a contract entry of `cfg` with its parameters and
@@ -853,17 +635,17 @@ private theorem gate_bracket {params : InitEnvWFParams} {p : Procedure} {C : Det
     simp only [List.mem_append] at hx ⊢
     rcases hx with (hx | hx) | hx
     · obtain ⟨lb, hlb, c, hc, hxc⟩ := mem_modifiedVars.1 hx
-      rcases bracket_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
+      rcases bracketCfgSpec_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
       · simp [(reqs_vars hclosed c hc).1] at hxc
       · simp [(ens_vars hclosed c hc).1] at hxc
       · exact .inl (.inl (mem_modifiedVars.2 ⟨lb', hlb', c, hc', hxc⟩))
     · exact absurd hx hnot
     · obtain ⟨lb, hlb, (⟨c, hc, hxc⟩ | hxg) | hxi⟩ := mem_readVars.1 hx
-      · rcases bracket_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
+      · rcases bracketCfgSpec_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
         · exact absurd ((reqs_vars hclosed c hc).2.1 x hxc) hnD
         · exact absurd ((ens_vars hclosed c hc).2.2.2 x hxc) hnD
         · exact .inr (mem_readVars.2 ⟨lb', hlb', .inl (.inl ⟨c, hc', hxc⟩)⟩)
-      · rcases bracket_transfer lb hlb with ⟨lb', hlb', ht⟩ | ⟨y, md, ht⟩ | ⟨md, ht⟩ <;>
+      · rcases bracketCfgSpec_transfer lb hlb with ⟨lb', hlb', ht⟩ | ⟨y, md, ht⟩ | ⟨md, ht⟩ <;>
           rw [ht] at hxg
         · exact .inr (mem_readVars.2 ⟨lb', hlb', .inl (.inr hxg)⟩)
         · simp [TransferCmd.guardFvars, ExprOrNondet.getVars, LawfulHasBool.tt_getFvars] at hxg
@@ -873,7 +655,7 @@ private theorem gate_bracket {params : InitEnvWFParams} {p : Procedure} {C : Det
         · simp [Imperative.MetaData.loopInvariantValues, Imperative.MetaData.empty] at hxi
   · intro x hx
     obtain ⟨lb, hlb, c, hc, hxc⟩ := mem_definedVars.1 hx
-    rcases bracket_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
+    rcases bracketCfgSpec_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
     · simp [dropVars, (reqs_vars hclosed c hc).2.2.1 x hxc]
     · simp [(ens_vars hclosed c hc).2.1] at hxc
     · have hu := hg.defsUndefined x (mem_definedVars.2 ⟨lb', hlb', c, hc', hxc⟩)
@@ -882,14 +664,14 @@ private theorem gate_bracket {params : InitEnvWFParams} {p : Procedure} {C : Det
       · exact hu
   · intro x hx
     obtain ⟨lb, hlb, c, hc, hxc⟩ := mem_definedVars.1 hx
-    rcases bracket_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
+    rcases bracketCfgSpec_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
     · exact hg.reservedFresh x (hDdef x ((reqs_vars hclosed c hc).2.2.1 x hxc))
     · simp [(ens_vars hclosed c hc).2.1] at hxc
     · exact hg.definedVarsNotReserved x (mem_definedVars.2 ⟨lb', hlb', c, hc', hxc⟩)
   · exact fun x h => hg.reservedFresh x (hsub x h)
   · intro ty hty
     obtain ⟨lb, hlb, c, hc, htyc⟩ := mem_initTypes.1 hty
-    rcases bracket_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
+    rcases bracketCfgSpec_cmds lb hlb c hc with hc | hc | ⟨lb', hlb', hc'⟩
     · obtain ⟨q, hq, rfl⟩ := (reqs_vars hclosed c hc).2.2.2 ty htyc
       obtain ⟨v, -, hv⟩ := hty' q (hq.elim (List.mem_append_left _) (List.mem_append_right _))
       exact ⟨v, hv⟩
@@ -930,7 +712,7 @@ private theorem eval_false_ne (f : Expression.Factory) (σ : CoreStore) (m : Exp
 /-- A run of `cfg` from a well-formed store keeps the store well formed and the factory. -/
 private theorem run_wf {π : String → Option Procedure}
     {c c' : CFGConfig String Command Expression} {t : Trace Expression}
-    (hrun : ReflTransTrace (CStep π) c t c') :
+    (hrun : ReflTransTrace (coreCFGStep π) c t c') :
     WellFormedStore c.getEnv.store c.getEnv.factory →
       WellFormedStore c'.getEnv.store c'.getEnv.factory ∧ c'.getEnv.factory = c.getEnv.factory := by
   induction hrun with
@@ -949,7 +731,7 @@ private theorem run_wf {π : String → Option Procedure}
 private theorem run_asserts {π : String → Option Procedure} (G : DetCFG) (l : String)
     (tr : Imperative.TransferCmd String Expression) (ρ : Imperative.Env Expression) :
     ∀ (L : List (String × Procedure.Check)),
-      ReflTransTrace (CStep π)
+      ReflTransTrace (coreCFGStep π)
         (.inBlock G l (L.map (fun p => .cmd (.assert p.1 p.2.expr p.2.md))) tr ρ)
         (L.map fun p => .assert
           { factory := ρ.factory, store := ρ.store, label := p.1, expr := p.2.expr,
@@ -968,22 +750,22 @@ private theorem tail_run {π : String → Option Procedure} {F : Lambda.Factory 
     {b : CFGConfig String Command Expression}
     (hs : Sim F C reqs ens t (.terminal ρ') b)
     (hval : WellFormedSemanticEvalVal ρ'.factory) :
-    FalseAssumed F t ∨ ∃ b', ReflTransTrace (CStep π) b
+    FalseAssumed F t ∨ ∃ b', ReflTransTrace (coreCFGStep π) b
       (L.map fun q => .assert
         { factory := ρ'.factory, store := ρ'.store, label := q.1, expr := q.2.expr,
           metadata := q.2.md }) b' := by
   subst hens
   obtain ⟨-, l, blk, md, hl, htr, ha, rfl⟩ := hs
-  by_cases hr : retB blk
-  · simp only [tailB, hr, ite_true]
-    cases hx : exitB C (L.map fun q => .cmd (.assert q.1 q.2.expr q.2.md)) with
+  by_cases hr : bracketReturns blk
+  · simp only [bracketTail, hr, ite_true]
+    cases hx : bracketExit C (L.map fun q => .cmd (.assert q.1 q.2.expr q.2.md)) with
     | none => exact .inr ⟨_, by simpa [htr] using run_asserts (π := π) _ l _ ρ' L⟩
     | some x =>
       refine .inr ⟨_, .step _ [] _ _ _ (.goto_true (hval.eval_tt ρ'.store))
-        (.step _ [] _ _ _ (.fetch (lookup_bracket_exit (reqs := reqs) hx))
+        (.step _ [] _ _ _ (.fetch (bracketCfgSpec_lookup_exit (reqs := reqs) hx))
           (run_asserts (π := π) _ x _ ρ' L))⟩
   · refine .inl ?_
-    simp only [retB, htr, Bool.not_eq_true', Bool.not_eq_false] at hr
+    simp only [bracketReturns, htr, Bool.not_eq_true', Bool.not_eq_false] at hr
     obtain ⟨c, hc, hm⟩ := List.any_eq_true.1 hr
     refine ha c hc ?_
     split at hm
@@ -1042,8 +824,8 @@ theorem bracketCfgSpec_tripleUnstructured (π : String → Option Procedure)
     obtain ⟨q, hq, he⟩ := List.mem_map.1 hc
     cases he
     exact hpre q.1 q.2 hq w
-  have hmain : ∀ c t, ReflTransTrace (CStep π) (.atBlock cfg cfg.entry ρ) t c →
-      (t = [] ∧ c = .atBlock cfg cfg.entry ρ) ∨ ∃ b', ReflTransTrace (CStep π)
+  have hmain : ∀ c t, ReflTransTrace (coreCFGStep π) (.atBlock cfg cfg.entry ρ) t c →
+      (t = [] ∧ c = .atBlock cfg cfg.entry ρ) ∨ ∃ b', ReflTransTrace (coreCFGStep π)
         (.atBlock (bracketCfgSpec cfg (headerTypeDecls p.header ++
           oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec)) cfg.entry
           { ρ with store := dropVars (bracketDeclNames p.header) ρ.store })
@@ -1072,7 +854,7 @@ theorem bracketCfgSpec_tripleUnstructured (π : String → Option Procedure)
         ⟨hfac, hA _ hAρ, hgate⟩ hb
       exact (Trace.AssertionsValid_iff_assertionsHoldIn _ _).2 fun w =>
         holdIn_right ((Trace.AssertionsValid_iff_assertionsHoldIn _ _).1 hv w) (hpreT w)
-  · have hrun : ReflTransTrace (CStep π) (.atBlock cfg cfg.entry ρ) t (.terminal ρ') :=
+  · have hrun : ReflTransTrace (coreCFGStep π) (.atBlock cfg cfg.entry ρ) t (.terminal ρ') :=
       hterm.elim id fun ⟨_, h⟩ => h
     rcases hmain _ t hrun with ⟨-, he⟩ | ⟨b', hb, hs, hgate⟩
     · cases he

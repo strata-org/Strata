@@ -251,7 +251,7 @@ theorem triple (procName : String) (p : Program) (proc : Procedure) (params : In
   intro ρ₀ hpre hinit
   obtain ⟨hval, hpost⟩ := h ρ₀ hpre (cutLoops_initEnvWF hcut hwf.uniqueLabels hinit)
   have hF : ∀ {g₀ : DetCFG} {τ : Trace Expression} {c' : CFGConfig String Command Expression},
-      ReflTransTrace (CStep π) (.atBlock g₀ g₀.entry ρ₀) τ c' →
+      ReflTransTrace (coreCFGStep π) (.atBlock g₀ g₀.entry ρ₀) τ c' →
       ∀ ev ∈ τ, ev.condition.factory.factory = F :=
     fun hr ev hev => (congrArg _ (cfgRun_events_factory π hr ev hev)).trans (hpin ρ₀ hpre)
   have hvw : ∀ wd, ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
@@ -265,7 +265,7 @@ theorem triple (procName : String) (p : Program) (proc : Procedure) (params : In
     exact assertHolds_of_cutShape π p proc params hshape hback hwf hdom (denoteOn_stableUnder F)
       (denoteOn_trueStutterHolds F) hinit wd (fun c'' τ hr => hvw wd τ c'' hr) cfg trace hrun pre a
       post htr (fun c hc _ => hp c hc) (hF hrun (.assert a) (by simp [htr]))
-  · have hrun : ReflTransTrace (CStep π) (.atBlock g g.entry ρ₀) trace (.terminal ρ') := by
+  · have hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) trace (.terminal ρ') := by
       rcases hterm with h | ⟨_, h⟩ <;> exact h
     obtain ⟨t', ht', hJ⟩ := terminal_assumptions π params hshape hback hwf hdom
       (denoteOn_stableUnder F) (denoteOn_trueStutterHolds F) hinit (hvw wd) hrun

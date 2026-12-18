@@ -7,6 +7,7 @@ module
 
 import all Strata.Transform.PassiveVC.StructuredDDR
 import all Strata.Transform.PassiveVCBracketContractCorrect
+import Strata.Transform.PassiveVCGenCoreProgramProps
 import all Strata.Transform.StructuredToUnstructured
 import all Strata.Transform.StructuredToUnstructuredCorrect
 import all Strata.Transform.StructuredToUnstructuredNondetCorrect
@@ -588,16 +589,16 @@ private theorem bracket_rw {p : Procedure} {body : Statements} {o : Bool}
   apply hD
   rcases List.mem_append.1 hx with hx | hx
   · obtain ⟨lb, hlb', c, hc, hxc⟩ := mem_modifiedVars.1 hx
-    rcases bracket_cmds lb hlb' c hc with hc | hc | ⟨lb', hlb', hc'⟩
+    rcases bracketCfgSpec_cmds lb hlb' c hc with hc | hc | ⟨lb', hlb', hc'⟩
     · simp [(reqs_vars hcr c hc).1] at hxc
     · simp [(ens_vars hcr c hc).1] at hxc
     · exact ((hlb lb' hlb').1 c hc').1 x (List.mem_append_left _ hxc)
   · obtain ⟨lb, hlb', (⟨c, hc, hxc⟩ | hxg) | ⟨e, he, -⟩⟩ := mem_readVars.1 hx
-    · rcases bracket_cmds lb hlb' c hc with hc | hc | ⟨lb', hlb', hc'⟩
+    · rcases bracketCfgSpec_cmds lb hlb' c hc with hc | hc | ⟨lb', hlb', hc'⟩
       · exact .inl ((reqs_vars hcr c hc).2.1 x hxc)
       · exact .inl ((ens_vars hcr c hc).2.2.2 x hxc)
       · exact ((hlb lb' hlb').1 c hc').1 x (List.mem_append_right _ hxc)
-    · rcases bracket_transfer lb hlb' with ⟨lb', hlb', ht⟩ | ⟨y, md, ht⟩ | ⟨md, ht⟩ <;>
+    · rcases bracketCfgSpec_transfer lb hlb' with ⟨lb', hlb', ht⟩ | ⟨y, md, ht⟩ | ⟨md, ht⟩ <;>
         rw [ht] at hxg
       · exact (hlb lb' hlb').2.1 x hxg
       · simp [TransferCmd.guardFvars, ExprOrNondet.getVars] at hxg
@@ -684,7 +685,7 @@ theorem structured_cfgInit {params : Core.Logic.InitEnvWFParams} {p : Procedure}
         (Block.initTypes body ++ Block.initTypes
           ((Check.asserts (C := Command) p.spec.postconditions).map Stmt.cmd)) := by
       rw [verifyStmts_split, Block.initTypes_append, Block.initTypes_append (as := body)]
-    rcases bracket_cmds lb hlb' c hc with hc | hc | ⟨lb', hlb', hc'⟩
+    rcases bracketCfgSpec_cmds lb hlb' c hc with hc | hc | ⟨lb', hlb', hc'⟩
     · refine hwf.initTypesInhabited ty ?_
       rw [hsplit, Block.initTypes_append, Block.initTypes_append]
       simp only [List.mem_append] at hc ⊢

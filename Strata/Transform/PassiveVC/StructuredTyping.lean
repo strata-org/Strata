@@ -9,6 +9,7 @@ import Strata.Transform.Passive.WellTypedProps
 import all Strata.DL.Lambda.LTy
 import all Strata.Transform.PassiveVC.StructuredDDR
 import all Strata.Transform.PassiveVCBracketContractCorrect
+import Strata.Transform.PassiveVCGenCoreProgramProps
 import all Strata.Transform.PassiveVCUniquifyInitsCorrect
 import all Strata.Transform.StructuredToUnstructured
 import all Strata.Transform.StructuredToUnstructuredCorrect
@@ -1440,21 +1441,22 @@ theorem structured_cfgWellTypedN {p : Procedure} {body : Statements} {o : Bool}
   unfold verifyCFG
   rw [hreqs]
   intro lb hlb
-  rcases mem_bracket hlb with ⟨lb0, h0, rfl⟩ | ⟨x, -, rfl⟩
-  · obtain ⟨h1, h2⟩ := hcl (bblk (Imperative.stmtsToCFG (P := Expression) (CmdT := Command) ss')
+  rcases bracketCfgSpec_mem hlb with ⟨lb0, h0, rfl⟩ | ⟨x, -, rfl⟩
+  · obtain ⟨h1, h2⟩ := hcl (bracketBlock
+        (Imperative.stmtsToCFG (P := Expression) (CmdT := Command) ss')
         reqs (ensuresCmds p.spec) lb0.1 lb0.2).cmds fun c hc => hgood c (by
-      rw [bblk_cmds] at hc
+      rw [bracketBlock_cmds] at hc
       simp only [List.mem_append] at hc
       rcases hc with (hc | hc) | hc
       · split at hc
         · exact .inl hc
         · cases hc
       · exact .inr (.inr ⟨lb0, h0, hc⟩)
-      · rcases tailB_cmds _ _ lb0.2 with ht | ht <;> rw [ht] at hc
+      · rcases bracketTail_cmds _ _ lb0.2 with ht | ht <;> rw [ht] at hc
         · cases hc
         · exact .inr (.inl hc))
     refine ⟨h1, h2, fun gd lt lf md ht => ?_⟩
-    rcases bblk_condGoto ht with ht | rfl
+    rcases bracketBlock_condGoto ht with ht | rfl
     · rcases (hparts lb0 h0).2 gd lt lf md ht with rfl | hg | ⟨gen, rfl⟩
       · exact .inl htt
       · exact .inl (hbodyOK.2 gd hg)

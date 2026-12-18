@@ -1776,10 +1776,6 @@ private abbrev R1 : Trace Expression → Trace Expression → Prop :=
 private abbrev R2 : Trace Expression → Trace Expression → Prop :=
   RComp Trace.MayDropEvents (Trace.InsertsTrueAssumes (WellFormedSemanticEval (P := Expression)))
 
-/-- The step relation of `EventLang.coreCFG π`. -/
-private abbrev CStep (π : String → Option Procedure) :=
-  StepCFGE (l := String) Expression (EvalCommandE π)
-
 /-- The entry checks of the pre-header of `h`, run in the store `σ`. -/
 private def evA (h : String) (invs : List Expression.Expr) (md : MetaData Expression)
     (fac : Expression.Factory) (σ : SemanticStore Expression) : Trace Expression :=
@@ -1819,7 +1815,7 @@ private def FProp (d : CutData) (l : String) (f : String → String) : Prop :=
 /-- A run of the output from `ρ₀`. -/
 private abbrev TRun (π : String → Option Procedure) (g' : DetCFG) (ρ₀ : Imperative.Env Expression)
     (τ : Trace Expression) (c : CFGConfig String Command Expression) : Prop :=
-  ReflTransTrace (CStep π) (.atBlock g' g'.entry ρ₀) τ c
+  ReflTransTrace (coreCFGStep π) (.atBlock g' g'.entry ρ₀) τ c
 
 /-- The records of the loops whose natural loop contains block `l`: for each, a run of the
     output to its pre-header in a store `σe` the current store `σ` differs from only on its
@@ -1848,7 +1844,7 @@ private def Sim (π : String → Option Procedure) (g g' : DetCFG) (d : CutData)
       ((t₀ = g.entry ∧ t = [] ∧ mid = [] ∧ ρ = ρ₀ ∧ w = [g.entry]) ∨
        ∃ l blk f t', w.head? = some l ∧ g.blocks.lookup l = some blk ∧ Completed g w ρ.store ∧
         TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
-        CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ) ∧
+        coreCFGStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ) ∧
         Recs π g' d ρ₀ l mid ρ.store)
     | .inBlock g₀ l cs tr ρ => g₀ = g ∧ ∃ blk done f t', g.blocks.lookup l = some blk ∧
         blk.cmds = done ++ cs ∧ tr = blk.transfer ∧ w.head? = some l ∧
@@ -1871,7 +1867,7 @@ private def SimAt (π : String → Option Procedure) (g g' : DetCFG) (d : CutDat
       ((t₀ = g.entry ∧ t = [] ∧ mid = [] ∧ ρ = ρ₀ ∧ w = [g.entry]) ∨
        ∃ l blk f t', w.head? = some l ∧ g.blocks.lookup l = some blk ∧ Completed g w ρ.store ∧
         TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ) ∧ R2 mid t' ∧ FProp d l f ∧
-        CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ) ∧
+        coreCFGStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ) ∧
         Recs π g' d ρ₀ l mid ρ.store)
     | .inBlock g₀ l cs tr ρ => g₀ = g ∧ ∃ blk done f t', g.blocks.lookup l = some blk ∧
         blk.cmds = done ++ cs ∧ tr = blk.transfer ∧ w.head? = some l ∧
@@ -2022,7 +2018,7 @@ private theorem R2.back {midh τ : Trace Expression} (h : R2 midh τ) (Ae Se res
 /-- A fetch step of the CFG semantics. -/
 private theorem fetchStep {π : String → Option Procedure} {g : DetCFG} {t : String} {b : CBlock}
     {ρ : Imperative.Env Expression} (hlk : g.blocks.lookup t = some b) :
-    CStep π (.atBlock g t ρ) [] (.inBlock g t b.cmds b.transfer ρ) :=
+    coreCFGStep π (.atBlock g t ρ) [] (.inBlock g t b.cmds b.transfer ρ) :=
   StepCFGGeneric.fetch hlk
 
 /-- Running a list of assertions emits their events. -/
@@ -2031,7 +2027,7 @@ private theorem run_asserts {π : String → Option Procedure} {g' : DetCFG} {p 
     {σ : SemanticStore Expression}
     (rest : List Command) : ∀ (invs : List Expression.Expr) (F : Nat → Expression.Expr → String)
       (G : Nat → Expression.Expr → MetaData Expression),
-    ReflTransTrace (CStep π)
+    ReflTransTrace (coreCFGStep π)
       (.inBlock g' p ((invs.mapIdx fun i inv => .cmd (.assert (F i inv) inv (G i inv))) ++ rest) tr
         ⟨σ, fac⟩)
       (invs.mapIdx fun i inv => .assert ⟨fac, σ, F i inv, inv, G i inv⟩)
@@ -2048,7 +2044,7 @@ private theorem run_assumes {π : String → Option Procedure} {g' : DetCFG} {p 
     {σ : SemanticStore Expression}
     (rest : List Command) : ∀ (invs : List Expression.Expr)
       (F : Nat → Expression.Expr → String) (G : Nat → Expression.Expr → MetaData Expression),
-    ReflTransTrace (CStep π)
+    ReflTransTrace (coreCFGStep π)
       (.inBlock g' p ((invs.mapIdx fun i inv => .cmd (.assume (F i inv) inv (G i inv))) ++ rest)
         tr ⟨σ, fac⟩)
       (invs.mapIdx fun i inv => .assume ⟨fac, σ, F i inv, inv, G i inv⟩)
@@ -2067,7 +2063,8 @@ private theorem run_havocs {π : String → Option Procedure} {g' : DetCFG} {p :
     (hvar : WellFormedSemanticEvalVar (P := Expression) fac) (rest : List Command)
     (md : MetaData Expression) : ∀ (M : List Expression.Ident) (σ₁ : SemanticStore Expression),
     StoreRel fac M σ₁ σ →
-    ReflTransTrace (CStep π) (.inBlock g' p (Transform.createHavocCmds M md ++ rest) tr ⟨σ₁, fac⟩)
+    ReflTransTrace (coreCFGStep π)
+      (.inBlock g' p (Transform.createHavocCmds M md ++ rest) tr ⟨σ₁, fac⟩)
       [] (.inBlock g' p rest tr ⟨σ, fac⟩)
   | [], σ₁, ⟨hfr, _⟩ => by
     have : σ = σ₁ := funext fun y => hfr y (by simp)
@@ -2089,7 +2086,7 @@ private theorem run_havocs {π : String → Option Procedure} {g' : DetCFG} {p :
           exact ⟨v', ty, by simp [σ₂, hv'], hv't, v', hv', hv't⟩
         · obtain ⟨u, ty', hu, hut, u', hu', hu't⟩ := hty x' (List.mem_cons_of_mem _ hx')
           exact ⟨u, ty', by simp [σ₂, hxx, hu], hut, u', hu', hu't⟩
-    have hstep : CStep π (.inBlock g' p (Transform.createHavocCmd x md ::
+    have hstep : coreCFGStep π (.inBlock g' p (Transform.createHavocCmd x md ::
         (Transform.createHavocCmds M md ++ rest)) tr ⟨σ₁, fac⟩) []
         (.inBlock g' p (Transform.createHavocCmds M md ++ rest) tr ⟨σ₂, fac⟩) :=
       .step_cmd (EvalCmdExtE.cmd_sem (EvalCmdE.eval_set_nondet hupd ⟨v, ty, hv, hvt, hv't⟩ hvar))
@@ -2101,7 +2098,7 @@ private theorem run_havocs {π : String → Option Procedure} {g' : DetCFG} {p :
 private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g g' d ρ₀)
     (hh : d.hdr h = Bool.true) (hb : g.blocks.lookup h = some blk) {σe σ : SemanticStore Expression}
     (hrel : StoreRel ρ₀.factory (d.M h) σe σ) :
-    ∃ f, FProp d h f ∧ ReflTransTrace (CStep π) (.atBlock g' (d.pre h) ⟨σe, ρ₀.factory⟩)
+    ∃ f, FProp d h f ∧ ReflTransTrace (coreCFGStep π) (.atBlock g' (d.pre h) ⟨σe, ρ₀.factory⟩)
       (evA h (d.invs h) (d.hmd h) ρ₀.factory σe ++
         evMark h (d.hmd h) ρ₀.factory σe :: evS h (d.invs h) (d.amd h) ρ₀.factory σ)
       (.inBlock g' h blk.cmds (TransferCmd.mapTargets f blk.transfer) ⟨σ, ρ₀.factory⟩) := by
@@ -2117,7 +2114,7 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
   let Ss : List Command := (d.invs h).mapIdx fun i inv =>
     .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv (d.amd h i inv))
   let tr := TransferCmd.jump (P := Expression) h (d.hmd h)
-  have h0 : CStep π (.atBlock g' (d.pre h) ⟨σe, ρ₀.factory⟩) []
+  have h0 : coreCFGStep π (.atBlock g' (d.pre h) ⟨σe, ρ₀.factory⟩) []
       (.inBlock g' (d.pre h) (As ++ (havocMark h (d.hmd h) :: (Hs ++ Ss))) tr ⟨σe,
           ρ₀.factory⟩) := by
     have h0 := fetchStep (π := π) (ρ := ⟨σe, ρ₀.factory⟩) hpre
@@ -2129,29 +2126,29 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
     dsimp only at h0
     rw [e] at h0
     exact h0
-  have h1 : ReflTransTrace (CStep π)
+  have h1 : ReflTransTrace (coreCFGStep π)
       (.inBlock g' (d.pre h) (As ++ (havocMark h (d.hmd h) :: (Hs ++ Ss))) tr ⟨σe, ρ₀.factory⟩)
       (evA h (d.invs h) (d.hmd h) ρ₀.factory σe)
       (.inBlock g' (d.pre h) (havocMark h (d.hmd h) :: (Hs ++ Ss)) tr ⟨σe, ρ₀.factory⟩) :=
     run_asserts _ (d.invs h) (fun i _ => s!"{cfgLoopElimAssertPrefix}{s!"entry_{h}"}_{i}")
       (fun _ inv => (invariantMd (d.hmd h) inv).markGenerated generatedMark)
-  have h2 : CStep π (.inBlock g' (d.pre h) (havocMark h (d.hmd h) :: (Hs ++ Ss)) tr
+  have h2 : coreCFGStep π (.inBlock g' (d.pre h) (havocMark h (d.hmd h) :: (Hs ++ Ss)) tr
       ⟨σe, ρ₀.factory⟩) [evMark h (d.hmd h) ρ₀.factory σe]
       (.inBlock g' (d.pre h) (Hs ++ Ss) tr ⟨σe, ρ₀.factory⟩) :=
     .step_cmd (EvalCmdExtE.cmd_sem EvalCmdE.eval_assume)
-  have h3 : ReflTransTrace (CStep π) (.inBlock g' (d.pre h) (Hs ++ Ss) tr ⟨σe, ρ₀.factory⟩) []
+  have h3 : ReflTransTrace (coreCFGStep π) (.inBlock g' (d.pre h) (Hs ++ Ss) tr ⟨σe, ρ₀.factory⟩) []
       (.inBlock g' (d.pre h) Ss tr ⟨σ, ρ₀.factory⟩) :=
     run_havocs hWF.var Ss (d.hmd h) (d.M h) σe hrel
-  have h4 : ReflTransTrace (CStep π) (.inBlock g' (d.pre h) Ss tr ⟨σ, ρ₀.factory⟩)
+  have h4 : ReflTransTrace (coreCFGStep π) (.inBlock g' (d.pre h) Ss tr ⟨σ, ρ₀.factory⟩)
       (evS h (d.invs h) (d.amd h) ρ₀.factory σ) (.inBlock g' (d.pre h) [] tr ⟨σ, ρ₀.factory⟩) := by
     have h4 := run_assumes (π := π) (g' := g') (p := d.pre h) (tr := tr) (fac := ρ₀.factory) (σ :=
         σ)
       [] (d.invs h) (fun i _ => s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}") (d.amd h)
     rw [List.append_nil] at h4
     exact h4
-  have h5 : CStep π (.inBlock g' (d.pre h) [] tr ⟨σ, ρ₀.factory⟩) []
+  have h5 : coreCFGStep π (.inBlock g' (d.pre h) [] tr ⟨σ, ρ₀.factory⟩) []
       (.atBlock g' h ⟨σ, ρ₀.factory⟩) := .goto_true (hWF.val.eval_tt σ)
-  have h6 : CStep π (.atBlock g' h ⟨σ, ρ₀.factory⟩) []
+  have h6 : coreCFGStep π (.atBlock g' h ⟨σ, ρ₀.factory⟩) []
       (.inBlock g' h blk.cmds (TransferCmd.mapTargets f blk.transfer) ⟨σ, ρ₀.factory⟩) := fetchStep hlk
   have := ReflTransTrace.step _ _ _ _ _ h0 (h1.trans _ (ReflTransTrace.step _ _ _ _ _ h2
     (h3.trans _ (h4.trans _ (.step _ _ _ _ _ h5 (.step _ _ _ _ _ h6 (.refl _)))))))
@@ -2160,9 +2157,10 @@ private theorem pre_run {π params g g' d ρ₀ h blk} (H : SimHyps π params g 
 /-- A jump of the input is a jump of the output along the retargeted edge. -/
 private theorem goto_retarget {π : String → Option Procedure} {g g' : DetCFG} {l t₀ : String}
     {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression}
-    (h : CStep π (.inBlock g l [] tr ρ) [] (.atBlock g t₀ ρ)) :
+    (h : coreCFGStep π (.inBlock g l [] tr ρ) [] (.atBlock g t₀ ρ)) :
     t₀ ∈ tr.targets ∧ ∀ f,
-        CStep π (.inBlock g' l [] (TransferCmd.mapTargets f tr) ρ) [] (.atBlock g' (f t₀) ρ) := by
+        coreCFGStep π (.inBlock g' l [] (TransferCmd.mapTargets f tr) ρ) []
+          (.atBlock g' (f t₀) ρ) := by
   cases h with
   | goto_true hc =>
     refine ⟨?_, fun f => .goto_true hc⟩
@@ -2325,14 +2323,14 @@ private theorem simAt_fetch_start {π params g g' d ρ₀ blk} (H : SimHyps π p
       hb, rfl, rfl, rfl, ?_, ?_, ?_, ?_, hf, ?_⟩
     · intro _ h; cases h
     · intro _ h; cases h
-    · show ReflTransTrace (CStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
+    · show ReflTransTrace (coreCFGStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
       rw [hent]; exact hrun
     · simpa using R2.arrive hR20 (evA g.entry (d.invs g.entry) (d.hmd g.entry) ρ₀.factory ρ₀.store)
         (evS g.entry (d.invs g.entry) (d.amd g.entry) ρ₀.factory ρ₀.store) (σ := ρ₀.store) hWF
     · intro h' hh' hb'
       obtain rfl := (body_entry H hh' hb').symm
       exact ⟨[], ρ₀.store, [], [], by
-        show ReflTransTrace (CStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
+        show ReflTransTrace (coreCFGStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
         rw [hent]; exact .refl _, hR20, by simp,
         StoreRel.refl H.wf.storeWellDefined hdef⟩
   · have hh' : d.hdr g.entry = Bool.false := by simpa using hh
@@ -2343,7 +2341,7 @@ private theorem simAt_fetch_start {π params g g' d ρ₀ blk} (H : SimHyps π p
       ⟨_, hw⟩, rfl, blk, [], f, [], hb, rfl, rfl, rfl, ?_, ?_, ?_, hR20, hf, ?_⟩
     · intro _ h; cases h
     · intro _ h; cases h
-    · show ReflTransTrace (CStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
+    · show ReflTransTrace (coreCFGStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
       rw [hent]
       exact .step _ _ _ _ _ (StepCFGGeneric.fetch hlk) (.refl _)
     · intro h' hh₁ hb'
@@ -2368,7 +2366,7 @@ private theorem simAt_fetch_arr {π params g g' d ρ₀ t mid w l blk f t' t₀ 
     (hl : w.head? = some l)
     (hblk : g.blocks.lookup l = some blk) (hcomp : Completed g w ρ.store)
     (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ)) (hr2 : R2 mid t')
-    (hf : FProp d l f) (hstep : CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
+    (hf : FProp d l f) (hstep : coreCFGStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
     (hrecs : Recs π g' d ρ₀ l mid ρ.store) (hb₀ : g.blocks.lookup t₀ = some blk₀) :
     SimAt π g g' d ρ₀ t (.inBlock g t₀ blk₀.cmds blk₀.transfer ρ)
       (if d.hdr t₀ = Bool.true then mid ++ evA t₀ (d.invs t₀) (d.hmd t₀) ρ₀.factory ρ.store ++
@@ -2478,7 +2476,7 @@ private theorem sim_fetch_arr {π params g g' d ρ₀ t mid w l blk f t' t₀ ρ
     (hl : w.head? = some l)
     (hblk : g.blocks.lookup l = some blk) (hcomp : Completed g w ρ.store)
     (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ)) (hr2 : R2 mid t')
-    (hf : FProp d l f) (hstep : CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
+    (hf : FProp d l f) (hstep : coreCFGStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
     (hrecs : Recs π g' d ρ₀ l mid ρ.store) (hb₀ : g.blocks.lookup t₀ = some blk₀) :
     Sim π g g' d ρ₀ t (.inBlock g t₀ blk₀.cmds blk₀.transfer ρ) :=
   ⟨_, _, simAt_fetch_arr H hr1 hev hfac hwfs hdefd hlast hw hl hblk hcomp ht' hr2 hf hstep hrecs
@@ -2527,7 +2525,7 @@ private theorem simAt_cmd {π params g g' d ρ₀ t fr l c cs tr ρ e σ' mid w}
 /-- The simulation is kept by a jump, with the same intermediate trace and walk. -/
 private theorem simAt_goto {π params g g' d ρ₀ t fr l tr ρ t₀ mid w}
     (H : SimHyps π params g g' d ρ₀) (hs : SimAt π g g' d ρ₀ t (.inBlock fr l [] tr ρ) mid w)
-    (hstep : CStep π (.inBlock fr l [] tr ρ) [] (.atBlock fr t₀ ρ)) :
+    (hstep : coreCFGStep π (.inBlock fr l [] tr ρ) [] (.atBlock fr t₀ ρ)) :
     SimAt π g g' d ρ₀ t (.atBlock fr t₀ ρ) mid w := by
   obtain ⟨hr1, hev, hfac, hwfs, hdefd, hlast, hw, rfl, blk, done, f, t', hblk, hcmds, rfl,
     hl, hcomp, hdone, ht', hr2, hf, hrecs⟩ := hs
@@ -2556,14 +2554,14 @@ private theorem sim_cmd {π params g g' d ρ₀ t fr l c cs tr ρ e σ'}
 /-- The simulation is kept by a jump. -/
 private theorem sim_goto {π params g g' d ρ₀ t fr l tr ρ t₀}
     (H : SimHyps π params g g' d ρ₀) (hs : Sim π g g' d ρ₀ t (.inBlock fr l [] tr ρ))
-    (hstep : CStep π (.inBlock fr l [] tr ρ) [] (.atBlock fr t₀ ρ)) :
+    (hstep : coreCFGStep π (.inBlock fr l [] tr ρ) [] (.atBlock fr t₀ ρ)) :
     Sim π g g' d ρ₀ t (.atBlock fr t₀ ρ) := by
   obtain ⟨_, _, h⟩ := hs
   exact ⟨_, _, simAt_goto H h hstep⟩
 
 /-- The simulation is kept by every step. -/
 private theorem sim_step {π params g g' d ρ₀ t c e c'} (H : SimHyps π params g g' d ρ₀)
-    (hs : Sim π g g' d ρ₀ t c) (hstep : CStep π c e c') : Sim π g g' d ρ₀ (t ++ e) c' := by
+    (hs : Sim π g g' d ρ₀ t c) (hstep : coreCFGStep π c e c') : Sim π g g' d ρ₀ (t ++ e) c' := by
   cases hstep with
   | fetch hb =>
     obtain ⟨mid, w, hr1, hev, hfac, hwfs, hdefd, hlast, hw, hg, hpos⟩ := hs
@@ -2592,8 +2590,8 @@ private theorem sim_step {π params g g' d ρ₀ t c e c'} (H : SimHyps π param
 
 /-- The simulation holds after every run of the input from `ρ₀`. -/
 private theorem sim_run {π params g g' d ρ₀ t c} (H : SimHyps π params g g' d ρ₀)
-    (hrun : ReflTransTrace (CStep π) (.atBlock g g.entry ρ₀) t c) : Sim π g g' d ρ₀ t c := by
-  have key : ∀ b u c, ReflTransTrace (CStep π) b u c → ∀ t, Sim π g g' d ρ₀ t b →
+    (hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) t c) : Sim π g g' d ρ₀ t c := by
+  have key : ∀ b u c, ReflTransTrace (coreCFGStep π) b u c → ∀ t, Sim π g g' d ρ₀ t b →
       Sim π g g' d ρ₀ (t ++ u) c := by
     intro b u c h
     induction h with
@@ -2620,7 +2618,7 @@ private theorem trun_inBlock {π : String → Option Procedure} {g' : DetCFG}
     {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression}
     (h : TRun π g' ρ₀ τ (.inBlock g' l cs tr ρ)) :
     ∃ b, g'.blocks.lookup l = some b ∧ tr = b.transfer := by
-  have key : ∀ c₀ τ c, ReflTransTrace (CStep π) c₀ τ c →
+  have key : ∀ c₀ τ c, ReflTransTrace (coreCFGStep π) c₀ τ c →
       (∀ fr l cs tr ρ, c₀ = .inBlock fr l cs tr ρ → ∃ b, fr.blocks.lookup l = some b ∧
         tr = b.transfer) →
       ∀ fr l cs tr ρ, c = .inBlock fr l cs tr ρ → ∃ b, fr.blocks.lookup l = some b ∧
@@ -2639,7 +2637,7 @@ private theorem trun_inBlock {π : String → Option Procedure} {g' : DetCFG}
 /-- The output runs the entry checks of the pre-header of a cut header `h`, in any store. -/
 private theorem pre_checks {π params g g' d ρ₀ h blk} (H : SimHyps π params g g' d ρ₀)
     (hh : d.hdr h = Bool.true) (hb : g.blocks.lookup h = some blk) (σ : SemanticStore Expression) :
-    ∃ c, ReflTransTrace (CStep π) (.atBlock g' (d.pre h) ⟨σ, ρ₀.factory⟩)
+    ∃ c, ReflTransTrace (coreCFGStep π) (.atBlock g' (d.pre h) ⟨σ, ρ₀.factory⟩)
       (evA h (d.invs h) (d.hmd h) ρ₀.factory σ) c := by
   obtain ⟨md', hpre⟩ := H.shape.preBlk h blk hh hb
   have e : preCmds h (d.invs h) (d.hmd h) (d.M h) (d.amd h) = (d.invs h).mapIdx (fun i inv =>
@@ -2719,7 +2717,7 @@ private theorem startJ {π params g g' d ρ₀ blk} (H : SimHyps π params g g' 
     obtain ⟨c₁, hc₁⟩ := pre_checks H hh hb ρ₀.store
     have hrun : TRun π g' ρ₀ ([] ++ evA g.entry (d.invs g.entry) (d.hmd g.entry) ρ₀.factory
         ρ₀.store) c₁ := by
-      show ReflTransTrace (CStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
+      show ReflTransTrace (coreCFGStep π) (CFGConfig.atBlock g' g'.entry ρ₀) _ _
       rw [hent]; exact hc₁
     have hA := asserts_hold (hvw _ _ hrun) (fun e he => by
       obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.mp he
@@ -2744,7 +2742,7 @@ private theorem arrJ {π params g g' d ρ₀ t mid l blk f t' t₀ ρ blk₀}
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     (hfac : ρ.factory = ρ₀.factory) (hblk : g.blocks.lookup l = some blk)
     (ht' : TRun π g' ρ₀ t' (.inBlock g' l [] (TransferCmd.mapTargets f blk.transfer) ρ)) (hr2 : R2 mid t')
-    (hf : FProp d l f) (hstep : CStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
+    (hf : FProp d l f) (hstep : coreCFGStep π (.inBlock g l [] blk.transfer ρ) [] (.atBlock g t₀ ρ))
     (hb₀ : g.blocks.lookup t₀ = some blk₀)
     (hJ : Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd mid) :
     Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd
@@ -2804,7 +2802,7 @@ private theorem simJ_step {π params g g' d ρ₀ t c e c' mid w} (H : SimHyps �
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
     (hs : SimAt π g g' d ρ₀ t c mid w)
     (hJ : Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd mid)
-    (hstep : CStep π c e c') :
+    (hstep : coreCFGStep π c e c') :
     ∃ mid' w', SimAt π g g' d ρ₀ (t ++ e) c' mid' w' ∧
       (Trace.AssumptionsHold Expression I wd (t ++ e) →
         Trace.AssumptionsHold Expression I wd mid') := by
@@ -2849,10 +2847,11 @@ private theorem simJ_run {π params g g' d ρ₀ t c} (H : SimHyps π params g g
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
-    (hrun : ReflTransTrace (CStep π) (.atBlock g g.entry ρ₀) t c) :
+    (hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) t c) :
     ∃ mid w, SimAt π g g' d ρ₀ t c mid w ∧
       (Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd mid) := by
-  have key : ∀ b u c, ReflTransTrace (CStep π) b u c → ∀ t mid w, SimAt π g g' d ρ₀ t b mid w →
+  have key : ∀ b u c, ReflTransTrace (coreCFGStep π) b u c →
+      ∀ t mid w, SimAt π g g' d ρ₀ t b mid w →
       (Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd mid) →
       ∃ mid w, SimAt π g g' d ρ₀ (t ++ u) c mid w ∧
         (Trace.AssumptionsHold Expression I wd (t ++ u) →
@@ -2912,7 +2911,7 @@ private theorem assertHolds_of_cutShape {g g' : DetCFG} {d : CutData} (p : Progr
         Trace.AssumptionsHold Expression I wd pre → I.holds wd a := by
   intro cfg τ hrun pre a post hτ hpre
   have H : SimHyps π params g g' d ρ₀ := ⟨hshape, hwf.uniqueLabels, hdom, hwf.domScoped, hinit⟩
-  change ReflTransTrace (CStep π) (.atBlock g g.entry ρ₀) τ _ at hrun
+  change ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) τ _ at hrun
   obtain ⟨t₀, b, e, b', e₀, e₁, hr₀, hb, rfl, rfl⟩ := ReflTransTrace.split_at hrun hτ
   obtain ⟨mid, w, hs, hJ⟩ := simJ_run H hback hstable htrue
     (fun τ c'' h => hvw c'' τ h) hr₀
@@ -2972,7 +2971,7 @@ private theorem overapproximatesTraces_of_cutShape (T : DetCFG → Option DetCFG
       ∃ ρ'' trace', (EventLang.coreCFG π).traceStar ((EventLang.coreCFG π).stmtCfg g' ρ₀) trace'
           (.terminal ρ'') ∧ ρ' = ρ'' ∧ RComp R1 R2 trace trace' := by
     intro ρ' trace hrun
-    change ReflTransTrace (CStep π) (.atBlock g g.entry ρ₀) trace _ at hrun
+    change ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) trace _ at hrun
     rcases ReflTransTrace.last_step hrun with ⟨hc, -⟩ | ⟨t₀, b, e, hrun₀, hb, rfl⟩
     · cases hc
     · cases hb with
@@ -2982,11 +2981,11 @@ private theorem overapproximatesTraces_of_cutShape (T : DetCFG → Option DetCFG
           sim_run H hrun₀
         rw [List.append_nil]
         refine ⟨_, t', ?_, rfl, mid, hr1, hr2⟩
-        change ReflTransTrace (CStep π) (.atBlock g' g'.entry ρ₀) _ _
+        change ReflTransTrace (coreCFGStep π) (.atBlock g' g'.entry ρ₀) _ _
         simpa using ht'.trans _ (.step _ _ _ _ _ .finish (.refl _))
   refine ⟨fun cfg trace hrun => ?_, hterm, fun _ ρ' trace hrun => hterm ρ' trace hrun,
     henv hT hnd hwf⟩
-  change ReflTransTrace (CStep π) (.atBlock g g.entry ρ₀) trace _ at hrun
+  change ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) trace _ at hrun
   rcases ReflTransTrace.last_emit hrun with rfl | ⟨t₀, b, e, b', hrun₀, hb, hne, rfl⟩
   · exact ⟨_, [], .refl _, [], ⟨[], .nil, .nil⟩, [], [], rfl, .inl ⟨rfl, rfl⟩, .nil⟩
   · cases hb with
@@ -3021,7 +3020,7 @@ private theorem terminal_assumptions {g g' : DetCFG} {d : CutData} (params : Ini
     {ρ₀ ρ' : Imperative.Env Expression} (hinit : CFGInitEnvWF params g ρ₀) {wd : I.World}
     (hvw : ∀ τ c'', TRun π g' ρ₀ τ c'' → ∀ pre a post, τ = pre ++ .assert a :: post →
       Trace.AssumptionsHold Expression I wd pre → I.holds wd a)
-    {t : Trace Expression} (hrun : ReflTransTrace (CStep π) (.atBlock g g.entry ρ₀) t
+    {t : Trace Expression} (hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) t
       (.terminal ρ')) :
     ∃ t', TRun π g' ρ₀ t' (.terminal ρ') ∧
       (Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd t') := by

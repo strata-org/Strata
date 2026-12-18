@@ -9,7 +9,10 @@ public import Strata.Transform.PassiveVCGenCoreProgram
 public import Strata.Transform.Passive.Simulation
 public import Strata.DL.Imperative.BigStep.SemProps
 import Strata.Util.ExceptProps
+import Strata.Util.NameProofs
+import Strata.Util.ListUtilsProps
 import all Strata.Transform.PassiveVCGenCoreProgram
+import all Strata.Languages.Core.Statement
 
 /-! # Runs of the obligation procedure of the passive VC phase
 
@@ -19,11 +22,22 @@ variables, then, per obligation, the shared definitions it reads not yet emitted
 expression, the body runs past every arm and reaches the failing check of any obligation whose
 facts and precondition hold and whose goal fails there (`reach_obligation`). Every procedure the
 program pass returns is an obligation unit of its input or the obligation procedure of one of
-its procedures (`passiveVCProgram_out`).
+its procedures (`passiveVCProgram_out`). The CFG `bracketCfgSpec` makes has, under each label of
+the input CFG, the bracketed block of the block there (`bracketBlock`, `bracketCfgSpec_lookup`),
+and under the label `bracketExit` gives, when there is one, the exit block
+(`bracketCfgSpec_lookup_exit`); a block that does not finish keeps its transfer
+(`bracketTail_goto`). The commands the bracket adds are the parameter and snapshot
+declarations, the precondition assumes and the postcondition asserts (`headerTypeDecls_eq`,
+`oldSnapshotDecls_eq`, `requiresAssumes_eq`, `ensuresCmds_eq`; as statements, the declarations
+are those `verifyStmts` starts with: `headerDecls_map_cmd`), and every command of the input
+CFG is one of the bracketed CFG (`cmds_bracket`). Runs of a CFG reach the labels
+`CFGLabelReach` gives.
 
-Key definitions: `obStep`, `DefsClosed`, `PassiveVCOut`.
+Key definitions: `obStep`, `DefsClosed`, `PassiveVCOut`, `bracketBlock`, `bracketExit`,
+`CFGLabelReach`.
 
-Key theorems: `obligationProc_ok`, `reach_obligation`, `passiveVCProgram_out`. -/
+Key theorems: `obligationProc_ok`, `reach_obligation`, `passiveVCProgram_out`,
+`bracketCfgSpec_eq`. -/
 
 namespace Core.PassiveVC
 
@@ -384,6 +398,229 @@ theorem passiveVCProgram_out {method : PassiveVCGen.VcMethod} {prog out : Progra
               fun he => hab (by rw [he]), ho⟩
     | _ => simp at hdo
 
+/-! ## The blocks of the bracketed CFG -/
+
+/-- `bracketCfgSpec` maps each block of `cfg` to its bracketed block (`bracketBlock`) under the same
+    label, and appends the exit block when it adds one. -/
+theorem bracketCfgSpec_eq (cfg : DetCFG) (reqs ens : List Command) :
+    bracketCfgSpec cfg reqs ens =
+      { cfg with blocks := match bracketExit cfg ens with
+          | some x => cfg.blocks.map (fun lb => (lb.1, bracketBlock cfg reqs ens lb.1 lb.2)) ++
+              [(x, { cmds := ens, transfer := .finish .empty })]
+          | none => cfg.blocks.map (fun lb => (lb.1, bracketBlock cfg reqs ens lb.1 lb.2)) } := by
+  have hm : (cfg.blocks.map
+      fun ((lbl, blk) : String × Imperative.BasicBlock String Command Expression) =>
+      let pre := if lbl == cfg.entry then reqs else []
+      if bracketReturns blk then
+        match bracketExit cfg ens with
+        | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .jump x blk.transfer.md })
+        | none => (lbl, { blk with cmds := pre ++ blk.cmds ++ ens })
+      else (lbl, { blk with cmds := pre ++ blk.cmds })) =
+      cfg.blocks.map (fun lb => (lb.1, bracketBlock cfg reqs ens lb.1 lb.2)) := by
+    refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
+    simp only [bracketBlock, bracketTail]
+    split
+    · cases bracketExit cfg ens <;> simp
+    · simp
+  rw [← hm]
+  rfl
+
+/-- The bracketed CFG fetches, at a label of `cfg`, the bracketed block of the block `cfg`
+    fetches there. -/
+theorem bracketCfgSpec_lookup {cfg : DetCFG} {reqs ens : List Command} {l : String}
+    {blk : Imperative.BasicBlock String Command Expression} (h : cfg.blocks.lookup l = some blk) :
+    (bracketCfgSpec cfg reqs ens).blocks.lookup l = some (bracketBlock cfg reqs ens l blk) := by
+  rw [bracketCfgSpec_eq]
+  cases bracketExit cfg ens <;> simp [List.lookup_append, List.lookup_map_snd_map, h]
+
+/-- The label of the exit block the bracket adds is no label of `cfg`. -/
+theorem bracketExit_fresh {cfg : DetCFG} {ens : List Command} {x : String}
+    (hx : bracketExit cfg ens = some x) : x ∉ cfg.blocks.map Prod.fst := by
+  unfold bracketExit at hx
+  split at hx
+  · cases hx
+  · cases hx
+    exact fun hm => Strata.Name.freshName_not_mem _ _
+      (Std.HashSet.mem_ofList.2 (List.elem_iff.2 hm))
+
+/-- The bracketed CFG fetches its exit block at its label. -/
+theorem bracketCfgSpec_lookup_exit {cfg : DetCFG} {reqs ens : List Command} {x : String}
+    (hx : bracketExit cfg ens = some x) :
+    (bracketCfgSpec cfg reqs ens).blocks.lookup x =
+      some { cmds := ens, transfer := .finish .empty } := by
+  have hn : cfg.blocks.lookup x = none := by
+    refine List.lookup_eq_none_iff.2 fun lb hlb => ?_
+    exact bne_iff_ne.2 fun he => bracketExit_fresh hx (he ▸ List.mem_map_of_mem hlb)
+  rw [bracketCfgSpec_eq, hx]
+  simp [List.lookup_append, List.lookup_map_snd_map, hn, List.lookup]
+
+/-- The commands the bracket appends to a block are none or the `assert`s `ens`. -/
+theorem bracketTail_cmds (cfg : DetCFG) (ens : List Command)
+    (blk : Imperative.BasicBlock String Command Expression) :
+    (bracketTail cfg ens blk).1 = [] ∨ (bracketTail cfg ens blk).1 = ens := by
+  unfold bracketTail
+  split
+  · cases bracketExit cfg ens <;> simp
+  · simp
+
+/-- The bracket keeps the transfer of a block that does not finish, and appends no command. -/
+theorem bracketTail_goto {cfg : DetCFG} {ens : List Command}
+    {blk : Imperative.BasicBlock String Command Expression}
+    (h : ∀ md, blk.transfer ≠ .finish md) : bracketTail cfg ens blk = ([], blk.transfer) := by
+  cases ht : blk.transfer <;>
+    first | exact absurd ht (h _) | simp [bracketTail, bracketReturns, ht]
+
+/-- Every command of the bracketed CFG is an added one or a command of `cfg`. -/
+theorem bracketCfgSpec_cmds {cfg : DetCFG} {reqs ens : List Command} :
+    ∀ lb ∈ (bracketCfgSpec cfg reqs ens).blocks, ∀ c ∈ lb.2.cmds,
+      c ∈ reqs ∨ c ∈ ens ∨ ∃ lb' ∈ cfg.blocks, c ∈ lb'.2.cmds := by
+  have hb : ∀ lb ∈ cfg.blocks.map (fun lb => (lb.1, bracketBlock cfg reqs ens lb.1 lb.2)),
+      ∀ c ∈ lb.2.cmds, c ∈ reqs ∨ c ∈ ens ∨ ∃ lb' ∈ cfg.blocks, c ∈ lb'.2.cmds := by
+    intro lb hlb c hc
+    obtain ⟨lb', hlb', rfl⟩ := List.mem_map.1 hlb
+    simp only [bracketBlock, List.mem_append] at hc
+    rcases hc with (hc | hc) | hc
+    · split at hc
+      · exact .inl hc
+      · cases hc
+    · exact .inr (.inr ⟨lb', hlb', hc⟩)
+    · rcases bracketTail_cmds cfg ens lb'.2 with h | h <;> rw [h] at hc
+      · cases hc
+      · exact .inr (.inl hc)
+  rw [bracketCfgSpec_eq]
+  cases bracketExit cfg ens
+  · exact hb
+  · intro lb hlb c hc
+    rcases List.mem_append.1 hlb with hlb | hlb
+    · exact hb lb hlb c hc
+    · cases List.mem_singleton.1 hlb
+      exact .inr (.inl hc)
+
+/-- Every transfer of the bracketed CFG is a transfer of `cfg`, a `goto`, or a `finish`. -/
+theorem bracketCfgSpec_transfer {cfg : DetCFG} {reqs ens : List Command} :
+    ∀ lb ∈ (bracketCfgSpec cfg reqs ens).blocks,
+      (∃ lb' ∈ cfg.blocks, lb.2.transfer = lb'.2.transfer) ∨
+        (∃ x md, lb.2.transfer = .jump x md) ∨ ∃ md, lb.2.transfer = .finish md := by
+  intro lb hlb
+  have hb : ∀ lb ∈ cfg.blocks.map (fun lb => (lb.1, bracketBlock cfg reqs ens lb.1 lb.2)),
+      (∃ lb' ∈ cfg.blocks, lb.2.transfer = lb'.2.transfer) ∨
+        (∃ x md, lb.2.transfer = .jump x md) ∨ ∃ md, lb.2.transfer = .finish md := by
+    intro lb hlb
+    obtain ⟨lb', hlb', rfl⟩ := List.mem_map.1 hlb
+    simp only [bracketBlock, bracketTail]
+    split
+    · cases bracketExit cfg ens
+      · exact .inl ⟨lb', hlb', rfl⟩
+      · exact .inr (.inl ⟨_, _, rfl⟩)
+    · exact .inl ⟨lb', hlb', rfl⟩
+  revert lb
+  rw [bracketCfgSpec_eq]
+  cases bracketExit cfg ens
+  · exact hb
+  · intro lb hlb
+    rcases List.mem_append.1 hlb with hlb | hlb
+    · exact hb lb hlb
+    · cases List.mem_singleton.1 hlb
+      exact .inr (.inr ⟨_, rfl⟩)
+
+/-- A block of the bracketed CFG is the bracketed block of a block of `cfg`, or the exit
+    block. -/
+theorem bracketCfgSpec_mem {cfg : DetCFG} {reqs ens : List Command}
+    {lb : String × BasicBlock String Command Expression}
+    (h : lb ∈ (bracketCfgSpec cfg reqs ens).blocks) :
+    (∃ lb0 ∈ cfg.blocks, lb = (lb0.1, bracketBlock cfg reqs ens lb0.1 lb0.2)) ∨
+      ∃ x, bracketExit cfg ens = some x ∧
+        lb = (x, { cmds := ens, transfer := .finish .empty }) := by
+  rw [bracketCfgSpec_eq] at h
+  revert h
+  cases hx : bracketExit cfg ens with
+  | none => exact fun h => .inl ((List.mem_map.1 h).imp fun _ h => ⟨h.1, h.2.symm⟩)
+  | some x =>
+    intro h
+    rcases List.mem_append.1 h with h | h
+    · exact .inl ((List.mem_map.1 h).imp fun _ h => ⟨h.1, h.2.symm⟩)
+    · exact .inr ⟨x, rfl, List.mem_singleton.1 h⟩
+
+/-- The commands of a bracketed block. -/
+theorem bracketBlock_cmds (cfg : DetCFG) (reqs ens : List Command) (l : String)
+    (b : BasicBlock String Command Expression) :
+    (bracketBlock cfg reqs ens l b).cmds =
+      (if l == cfg.entry then reqs else []) ++ b.cmds ++ (bracketTail cfg ens b).1 := rfl
+
+/-! ## The commands the bracket adds -/
+
+/-- `headerTypeDecls` declares each input and output-only parameter, unconstrained. -/
+theorem headerTypeDecls_eq (h : Procedure.Header) :
+    headerTypeDecls h = (h.inputs.toList ++ h.getOutputOnlyParams.toList).map
+      (fun p => .cmd (.init p.1 (.forAll [] p.2) .nondet #[])) := by
+  simp only [headerTypeDecls, Statements.commands, ProcBodyVerify.paramInits, List.filterMap_map,
+    List.map_append, List.filterMap_append]
+  rw [← List.filterMap_eq_map]
+  rfl
+
+/-- `oldSnapshotDecls` declares `old g := g` for each in-out parameter `g`. -/
+theorem oldSnapshotDecls_eq (h : Procedure.Header) :
+    oldSnapshotDecls h = h.getInoutParams.toList.map
+      (fun p => .cmd (.init (CoreIdent.mkOld p.1.name) (.forAll [] p.2)
+        (.det (.read (ExprSourceLoc.synthesized "transform") p.1 none)) #[])) := by
+  simp only [oldSnapshotDecls, Statements.commands, ProcBodyVerify.oldInits, List.filterMap_map]
+  rw [← List.filterMap_eq_map]
+  rfl
+
+/-- The parameter and snapshot declarations the bracket adds, as statements, are those
+    `verifyStmts` starts with (`ProcBodyVerify.paramInits`, `ProcBodyVerify.oldInits`). -/
+theorem headerDecls_map_cmd (h : Procedure.Header) :
+    (headerTypeDecls h ++ oldSnapshotDecls h).map Stmt.cmd =
+      ProcBodyVerify.paramInits h ++ ProcBodyVerify.oldInits h := by
+  simp only [ProcBodyVerify.paramInits, ProcBodyVerify.oldInits, List.map_append, List.map_map,
+    headerTypeDecls_eq, oldSnapshotDecls_eq]
+  rfl
+
+/-- `requiresAssumes` assumes each precondition under its label. -/
+theorem requiresAssumes_eq (s : Procedure.Spec) :
+    requiresAssumes s = s.preconditions.toList.map
+      (fun p => .cmd (.assume p.1 p.2.expr p.2.md)) := by
+  unfold requiresAssumes
+  rfl
+
+/-- `ensuresCmds` asserts each checked postcondition under its label. -/
+theorem ensuresCmds_eq (s : Procedure.Spec) :
+    ensuresCmds s = (s.postconditions.toList.filter (·.2.attr = .Default)).map
+      (fun p => .cmd (.assert p.1 p.2.expr p.2.md)) := by
+  unfold ensuresCmds Check.asserts
+  refine List.map_congr_left fun p hp => ?_
+  have hd := (List.mem_filter.1 hp).2
+  simp only [decide_eq_true_eq] at hd
+  simp only [hd]
+  rfl
+
+/-- Every command of `cfg` is a command of the bracketed CFG. -/
+theorem cmds_bracket {cfg : DetCFG} {reqs ens : List Command} :
+    ∀ lb ∈ cfg.blocks, ∀ c ∈ lb.2.cmds,
+      ∃ lb' ∈ (bracketCfgSpec cfg reqs ens).blocks, c ∈ lb'.2.cmds := by
+  intro lb hlb c hc
+  refine ⟨(lb.1, bracketBlock cfg reqs ens lb.1 lb.2), ?_, by simp [bracketBlock, hc]⟩
+  rw [bracketCfgSpec_eq]
+  cases bracketExit cfg ens <;> simp [List.mem_map_of_mem hlb]
+
+/-- When `cfg` has an entry block, every added entry command is a command of the bracketed
+    CFG. -/
+theorem reqs_bracket {cfg : DetCFG} {reqs ens : List Command}
+    {blk : Imperative.BasicBlock String Command Expression}
+    (hl : cfg.blocks.lookup cfg.entry = some blk) :
+    ∀ c ∈ reqs, ∃ lb' ∈ (bracketCfgSpec cfg reqs ens).blocks, c ∈ lb'.2.cmds := by
+  intro c hc
+  have hm := List.mem_of_lookup_eq_some hl
+  refine ⟨(cfg.entry, bracketBlock cfg reqs ens cfg.entry blk), ?_, by simp [bracketBlock, hc]⟩
+  rw [bracketCfgSpec_eq]
+  cases bracketExit cfg ens <;>
+    simp [List.mem_map_of_mem (f := fun lb => (lb.1, bracketBlock cfg reqs ens lb.1 lb.2)) hm]
+
+/-! ## Runs of a CFG -/
+
+/-- `l` is reachable from the entry of `cfg` along the blocks a run fetches. -/
+@[expose] def CFGLabelReach (cfg : DetCFG) (l : String) : Prop :=
+  ReflTrans (fun u v => ∃ b, cfg.blocks.lookup u = some b ∧ v ∈ b.transfer.targets) cfg.entry l
 
 end -- public section
 
