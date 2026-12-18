@@ -15,7 +15,7 @@ import StrataDDM.Integration.Lean.HashCommands
 `treeShapedB` decides the conditions of `Core.SymExec.TreeShaped` on a run's tree, comparing
 expressions with `==`. Each test runs the explorer per path (`.never`) and merged (`.always`) and
 checks the tree, so a change to the explorer that breaks the shape `Result.treeStmts` relies on
-fails here.
+fails here. The programs have structured bodies, and one (`cfgPgm`) a CFG body.
 -/
 
 meta section
@@ -169,12 +169,36 @@ procedure P(x : int, out r : int) {
   assert [after]: int.gt(r, 0);
 };
 #end
+/-- A CFG body with a conditional jump, a nondeterministic jump, a free postcondition and a large
+    value named by a definition in one block. -/
+private def cfgPgm := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int)
+spec {
+  requires [px]: int.ge(x, 0);
+  ensures [pr]: int.ge(r, 0);
+  free ensures [fr]: int.ge(r, x);
+}
+cfg entry {
+  entry: { branch (int.gt(x, 3)) goto a else goto b; }
+  a: { r := x; goto c, d; }
+  b: { r := int.sub(3, x); assert [bp]: int.ge(r, 0); return; }
+  c: { assert [cr]: int.gt(r, 3); return; }
+  d: {
+    r := int.add(int.add(int.add(r, r), int.add(r, r)), int.add(int.add(r, r), int.add(r, r)));
+    return;
+  }
+};
+#end
 #guard shaped (forks := false) straightPgm
 #guard shaped forkPgm
 #guard shaped nestedPgm
 #guard shaped contractPgm
 #guard shaped namedPgm
 #guard hasDefs namedPgm
+#guard shaped cfgPgm
+#guard hasDefs cfgPgm
 
 -- The per-path tree of `namedPgm` has ten definitions (each path's own, with repeats across
 -- paths), of five symbols.
@@ -216,6 +240,46 @@ private def hasCont (p : Option Procedure) : Option Bool :=
 #guard nodesNever nestedPgm == some 5
 #guard nodesNever contractPgm == some 3
 #guard nodesNever namedPgm == some 3
+
+-- The tree program of `cfgPgm`, per path: the precondition and the conditional jump's
+-- path-condition entry in each branch, an `if *` for the nondeterministic jump, the definition
+-- of block `d`'s value, and the checked postcondition at the end of each path. The free
+-- postcondition is `assume true` in the explorer's CFG and adds nothing to the tree.
+/--
+info: {
+  if * {
+    assume [px]: int.ge($__symx_0, 0);
+    assume [|<label_ite_cond_true: int.gt($__symx_0, 3)>|]: int.gt($__symx_0, 3);
+    if * {
+      assume [|<label_ite_cond_true: $__sym2>|]: $__sym2;
+      assert [cr]: int.gt($__symx_0, 3);
+      assert [pr]: int.ge($__symx_0, 0);
+    }
+    else {
+      assume [|<label_ite_cond_false: !($__sym2)>|]: if $__sym2 then false else true;
+      var $__symr_3 : int := int.add(int.add(int.add($__symx_0, $__symx_0), int.add($__symx_0, $__symx_0)), int.add(int.add($__symx_0, $__symx_0), int.add($__symx_0, $__symx_0)));
+      assert [pr]: int.ge($__symr_3, 0);
+    }
+  }
+  else {
+    assume [px]: int.ge($__symx_0, 0);
+    assume [|<label_ite_cond_false: !(int.gt($__symx_0, 3))>|]: if int.gt($__symx_0, 3) then false else true;
+    assert [bp]: int.ge(int.sub(3, $__symx_0), 0);
+    assert [pr]: int.ge(int.sub(3, $__symx_0), 0);
+  }
+}
+-/
+#guard_msgs in
+#eval IO.println <|
+  ((run cfgPgm (pol := .never)).map fun r => toString (Std.format r.treeStmts)).getD "none"
+
+-- The run of `cfgPgm` is complete, has five nodes per path and seven merged, and defines one
+-- symbol.
+#guard (run cfgPgm (pol := .never)).map (·.completeness matches .complete) == some true
+#guard nodesNever cfgPgm == some 5
+#guard (run cfgPgm (pol := .always)).map (·.nodes.size) == some 7
+#guard (run cfgPgm (pol := .never)).map (fun r => (defNames r).map (·.name)) ==
+  some ["$__symr_3"]
 
 /-- The number of nodes of the merged tree of `p`. -/
 private def nodesAlways (p : Option Procedure) : Option Nat :=

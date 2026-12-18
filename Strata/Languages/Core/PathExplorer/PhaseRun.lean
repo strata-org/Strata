@@ -15,6 +15,9 @@ import all Strata.Languages.Core.NameSets
 import all Strata.Transform.CoreTransform
 import all Strata.Languages.Core.PipelinePhase
 import Strata.Languages.Core.NameSetsProps
+import Strata.Languages.Core.Typing.Props.TypingSpecProps
+import Strata.DL.Lambda.LExprWFProps
+import Strata.Util.ListUtilsProps
 import Strata.Transform.CoreTransformProps
 import all Strata.Languages.Core.PathExplorer
 import all Strata.Languages.Core.PathExplorerFresh
@@ -67,6 +70,8 @@ The private facts the phase theorems use: from the passive VC
 generator's typing of the checked statements, the tree of the phase's run of a procedure is
 shaped without merged continuations, scoped, typed (`RunTyped`), with an empty root start, and
 its obligation procedure's declarations suit it (`OblDeclsOK`).
+
+`procNamesFree_of_symExecFree_cfg` states the same for a procedure with a CFG body.
 -/
 
 namespace Core.SymExec
@@ -719,53 +724,18 @@ private theorem comparable_of_startsWith {n a b : String} (ha : n.startsWith a =
   · simp [Strata.Name.prefixesComparable, (String.startsWith_string_iff ..).mpr h]
   · simp [Strata.Name.prefixesComparable, (String.startsWith_string_iff ..).mpr h]
 
-/-- **The phase's choice to skip the program's names is sound for a procedure**: when the
-    known prefixes of `p` (trusted only if they cover its internal names) are free of the
-    explorer's symbol prefix, no name of a procedure of `p` with a structured body starts with
-    it (`ProcNamesFree`). -/
-theorem procNamesFree_of_symExecFree_structured {s : Transform.CoreTransformState} {p : Program}
-    (htrust : s.identPrefixesTrusted = true → p.identPrefixesCovered = true)
-    {q : Procedure} {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
-    {ss : List Statement} {opq : Bool} (hb : q.body = .structured ss opq) :
+/-- The phase's choice to skip the program's names is sound for a procedure whose names with the
+    explorer's symbol prefix are internal names of `p`, when the known prefixes of `p` (trusted
+    only if they cover its internal names) are free of that prefix. -/
+private theorem procNamesFree_of_internalNames {s : Transform.CoreTransformState} {p : Program}
+    (htrust : s.identPrefixesTrusted = true → p.identPrefixesCovered = true) {q : Procedure}
+    (hin : ∀ n ∈ procNames q, n.startsWith defaultSymPrefix = true → n ∈ p.internalNames) :
     ProcNamesFree (symExecFree s p) q := by
   intro hfree n hn
   cases hstart : n.startsWith defaultSymPrefix
   · rfl
   exfalso
-  have hint := sym_internal hstart
-  -- `n` is an internal name of `p`.
-  have hin : n ∈ p.internalNames := by
-    unfold procNames at hn
-    simp only [List.mem_append, List.mem_map] at hn
-    rcases hn with (⟨x, hx, rfl⟩ | ⟨y, ⟨x, -, rfl⟩, rfl⟩) | ⟨x, (hx | hx) | hx, rfl⟩
-    · rcases hx with hx | hx
-      · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb (Or.inl hx) hint
-      · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb (Or.inr (Or.inl hx))
-          hint
-    · exact absurd hstart (by rw [old_not_sym]; simp)
-    · rw [hb] at hx
-      exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
-        (Or.inr (Or.inr (Or.inl (by
-          simp only [Program.InternalNames.blockAllVars, List.mem_append]
-          exact Or.inl (Or.inl hx))))) hint
-    · rw [hb] at hx
-      exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
-        (Or.inr (Or.inr (Or.inl (by
-          simp only [Program.InternalNames.blockAllVars, List.mem_append]
-          exact Or.inl (Or.inr hx))))) hint
-    · unfold Imperative.Procedure.getVars at hx
-      rw [hb] at hx
-      simp only [List.mem_filter, List.mem_append, Imperative.Body.readVars] at hx
-      rcases hx.1 with (hx | hx) | hx
-      · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
-          (Or.inr (Or.inr (Or.inr (Or.inr hx)))) hint
-      · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
-          (Or.inr (Or.inr (Or.inr (Or.inl hx)))) hint
-      · refine Program.InternalNames.mem_internalNames_of_procVar hmem hb
-          (Or.inr (Or.inr (Or.inl ?_))) hint
-        simp only [Program.InternalNames.blockAllVars, List.mem_append,
-          Block.getVars_eq_flatMap]
-        exact Or.inr hx
+  have hin := hin n hn hstart
   -- Trusted, some recorded prefix covers `n` and is comparable with the symbol prefix;
   -- otherwise the check walks `n` itself.
   unfold symExecFree Transform.claimedPrefixesCheck at hfree
@@ -781,6 +751,161 @@ theorem procNamesFree_of_symExecFree_structured {s : Transform.CoreTransformStat
   · have h1 := List.all_eq_true.1 hfree n hin
     simp only [List.all_cons, List.all_nil, Bool.and_true, hstart, Bool.not_true,
       Bool.false_eq_true] at h1
+
+/-- **The phase's choice to skip the program's names is sound for a procedure**: when the
+    known prefixes of `p` (trusted only if they cover its internal names) are free of the
+    explorer's symbol prefix, no name of a procedure of `p` with a structured body starts with
+    it (`ProcNamesFree`). -/
+theorem procNamesFree_of_symExecFree_structured {s : Transform.CoreTransformState} {p : Program}
+    (htrust : s.identPrefixesTrusted = true → p.identPrefixesCovered = true)
+    {q : Procedure} {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
+    {ss : List Statement} {opq : Bool} (hb : q.body = .structured ss opq) :
+    ProcNamesFree (symExecFree s p) q := by
+  refine procNamesFree_of_internalNames htrust fun n hn hstart => ?_
+  have hint := sym_internal hstart
+  unfold procNames at hn
+  simp only [List.mem_append, List.mem_map] at hn
+  rcases hn with (⟨x, hx, rfl⟩ | ⟨y, ⟨x, -, rfl⟩, rfl⟩) | ⟨x, (hx | hx) | hx, rfl⟩
+  · rcases hx with hx | hx
+    · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb (Or.inl hx) hint
+    · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb (Or.inr (Or.inl hx))
+        hint
+  · exact absurd hstart (by rw [old_not_sym]; simp)
+  · rw [hb] at hx
+    exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
+      (Or.inr (Or.inr (Or.inl (by
+        simp only [Program.InternalNames.blockAllVars, List.mem_append]
+        exact Or.inl (Or.inl hx))))) hint
+  · rw [hb] at hx
+    exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
+      (Or.inr (Or.inr (Or.inl (by
+        simp only [Program.InternalNames.blockAllVars, List.mem_append]
+        exact Or.inl (Or.inr hx))))) hint
+  · unfold Imperative.Procedure.getVars at hx
+    rw [hb] at hx
+    simp only [List.mem_filter, List.mem_append, Imperative.Body.readVars] at hx
+    rcases hx.1 with (hx | hx) | hx
+    · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
+        (Or.inr (Or.inr (Or.inr (Or.inr hx)))) hint
+    · exact Program.InternalNames.mem_internalNames_of_procVar hmem hb
+        (Or.inr (Or.inr (Or.inr (Or.inl hx)))) hint
+    · refine Program.InternalNames.mem_internalNames_of_procVar hmem hb
+        (Or.inr (Or.inr (Or.inl ?_))) hint
+      simp only [Program.InternalNames.blockAllVars, List.mem_append,
+        Block.getVars_eq_flatMap]
+      exact Or.inr hx
+
+/-- **The phase's choice to skip the program's names is sound for a well-typed procedure with a
+    CFG body**: when the known prefixes of `p` (trusted only if they cover its internal names) are
+    free of the explorer's symbol prefix, no name of a procedure of `p` with a CFG body, well typed
+    in global scopes that bind nothing, starts with it (`ProcNamesFree`). -/
+theorem procNamesFree_of_symExecFree_cfg {s : Transform.CoreTransformState} {p : Program}
+    (htrust : s.identPrefixesTrusted = true → p.identPrefixesCovered = true)
+    {q : Procedure} {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
+    {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes} (hproc : TypeSpec.ProcWellTyped p C ts q)
+    (hts : ∀ x, ts.find? x = none) {g : Core.DetCFG} {o : Bool} (hb : q.body = .cfg g o) :
+    ProcNamesFree (symExecFree s p) q := by
+  refine procNamesFree_of_internalNames htrust fun n hn hstart => ?_
+  have hint := sym_internal hstart
+  have hvar : ∀ x : CoreIdent, x.name = n →
+      x ∈ q.header.inputs.keys ∨ x ∈ q.header.outputs.keys ∨
+        x ∈ Program.InternalNames.cfgAllVars g ∨
+        x ∈ (q.spec.preconditions.values.map Imperative.Check.expr).flatMap
+          (HasFvars.getFvars (P := Expression)) ∨
+        x ∈ (q.spec.postconditions.values.map Imperative.Check.expr).flatMap
+          (HasFvars.getFvars (P := Expression)) → n ∈ p.internalNames := by
+    rintro x rfl h
+    exact Program.InternalNames.mem_internalNames_of_cfgProcVar hmem hb h hint
+  -- A variable a command of a block declares, writes or reads is a variable of `g`.
+  have hcmd : ∀ x, ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds,
+      x ∈ HasVarsImp.definedVars (P := Expression) c false ++
+        HasVarsImp.modifiedVars (P := Expression) c ++ HasVarsImp.readVars (P := Expression) c →
+      x ∈ Program.InternalNames.cfgAllVars g := fun x lb hlb c hc hx =>
+    List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _ (List.mem_flatMap.2 ⟨c, hc, hx⟩)⟩
+  have hdef : ∀ x ∈ HasVarsImp.definedVars (P := Expression) g false,
+      x ∈ Program.InternalNames.cfgAllVars g := fun x hx => by
+    obtain ⟨lb, hlb, hx⟩ := List.mem_flatMap.1 hx
+    obtain ⟨c, hc, hx⟩ := List.mem_flatMap.1 hx
+    exact hcmd x lb hlb c hc (List.mem_append_left _ (List.mem_append_left _ hx))
+  unfold procNames at hn
+  simp only [List.mem_append, List.mem_map] at hn
+  rcases hn with (⟨x, hx, rfl⟩ | ⟨y, ⟨x, -, rfl⟩, rfl⟩) | ⟨x, (hx | hx) | hx, rfl⟩
+  · exact hvar x rfl (hx.imp_right Or.inl)
+  · exact absurd hstart (by rw [old_not_sym]; simp)
+  · rw [hb] at hx
+    exact hvar x rfl (.inr (.inr (.inl (hdef x hx))))
+  · rw [hb] at hx
+    obtain ⟨lb, hlb, hx⟩ := List.mem_flatMap.1 hx
+    obtain ⟨c, hc, hx⟩ := List.mem_flatMap.1 hx
+    exact hvar x rfl (.inr (.inr (.inl
+      (hcmd x lb hlb c hc (List.mem_append_left _ (List.mem_append_right _ hx))))))
+  · unfold Imperative.Procedure.getVars at hx
+    rw [hb] at hx
+    simp only [List.mem_filter, List.mem_append, Imperative.Body.readVars] at hx
+    rcases hx.1 with (hx | hx) | hx
+    · exact hvar x rfl (.inr (.inr (.inr (.inr hx))))
+    · exact hvar x rfl (.inr (.inr (.inr (.inl hx))))
+    obtain ⟨⟨l, b⟩, hlb, hx⟩ := List.mem_flatMap.1 hx
+    rcases List.mem_append.1 hx with hx | hx
+    · rcases List.mem_append.1 hx with hx | hx
+      · obtain ⟨c, hc, hx⟩ := List.mem_flatMap.1 hx
+        exact hvar x rfl (.inr (.inr (.inl
+          (hcmd x _ hlb c hc (List.mem_append_right _ hx)))))
+      · refine hvar x rfl (.inr (.inr (.inl
+          (List.mem_flatMap.2 ⟨(l, b), hlb, List.mem_append_right _ ?_⟩))))
+        revert hx
+        generalize b.transfer = tr
+        rcases tr with ⟨_ | _, _, _, _⟩ | _ <;> exact id
+    -- A loop invariant reads only variables in scope: formals, `old` names or locals of `g`.
+    obtain ⟨v, hv, hx⟩ := List.mem_flatMap.1 hx
+    cases v with
+    | expr e =>
+      have hbt := hproc.bodyTyped
+      rw [hb] at hbt
+      cases hbt with
+      | cfg _ R Γ _ hW =>
+      have hlk := List.lookup_of_mem_nodup _ hW.labelsNodup _ _ hlb
+      have hinv := hW.invariantsTyped l b hlk e hv
+      obtain ⟨τ?, hτ⟩ := (Lambda.mem_getVars_iff (e := e)).1 hx
+      have hfind : ∀ sc, TypeSpec.ExprWellTyped C sc e .bool → ∃ T, sc.find? x = some T := by
+        intro sc hwt
+        obtain ⟨τ, rfl⟩ := Option.isSome_iff_exists.1 (hwt.1.freeVars_annotated x τ? hτ)
+        exact ⟨_, hwt.2.2.fvarsDeclared x τ hτ⟩
+      have hsc : (∃ T, (TypeSpec.procBodyScopes ts q).find? x = some T) ∨
+          x ∈ HasVarsImp.definedVars (P := Expression) g false := by
+        by_cases hR : R l
+        · obtain ⟨T, hT⟩ := hfind _ ((hinv.1 hR))
+          exact (hW.scopesBounded l hR x T hT).imp (fun h => ⟨T, h⟩) id
+        · exact .inl (hfind _ (hinv.2 hR))
+      rcases hsc with ⟨T, hT⟩ | hd
+      · rcases TypeSpec.procBodyScopes_find?_some (hts x) hproc.inputsNodup hproc.outputsNodup hT
+          with ⟨t, ht, -⟩ | ⟨-, t, ht, -⟩ | ⟨-, -, y, t, -, rfl, -⟩
+        · exact hvar x rfl (.inl (by
+            rw [ListMap.keys_eq_map_fst]; exact List.mem_map_of_mem (f := Prod.fst) ht))
+        · exact hvar x rfl (.inr (.inl (by
+            rw [ListMap.keys_eq_map_fst]; exact List.mem_map_of_mem (f := Prod.fst) ht)))
+        · exact absurd hstart (by rw [old_not_sym]; simp)
+      · exact hvar x rfl (.inr (.inr (.inl (hdef x hd))))
+    | _ => cases hx
+
+/-- The CFG body of a procedure of a program the symexec phase accepts has no cycle reachable
+    from its entry. -/
+private theorem cyc_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
+    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) {g : Core.DetCFG} {o : Bool}
+    (hb : q.body = .cfg g o) :
+    (Imperative.CFG.cycleLabelsWith g.succMap [g.entry]).isEmpty = true := by
+  have hp := check_of_requires h (f := .noCFGCycles) (by simp [symExecRequires]) rfl
+  simp only [Program.noCFGCycles, List.all_eq_true] at hp
+  have := hp _ hq
+  simpa [hb] using this
+
+/-- The CFG body of a procedure of a program the symexec phase accepts makes no call. -/
+private theorem cfgNoCall_of_requires {p : Program} (h : failedRequires p = []) {q : Procedure}
+    {md : MetaData Expression} (hq : Decl.proc q md ∈ p.decls) {g : Core.DetCFG} {o : Bool}
+    (hb : q.body = .cfg g o) : ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c' := by
+  have hp := check_of_requires h (f := .noCalls) (by simp [symExecRequires]) rfl
+  simp only [Program.allStatements, List.all_eq_true] at hp
+  exact Procedure.noCalls_cfg (by simpa [Decl.allStatements] using hp (Decl.proc q md) hq) g o hb
 
 /-- A declared type that is a ground monotype is `tyGroundScheme`. -/
 private theorem tyG_of_groundMono {ty : Expression.Ty}

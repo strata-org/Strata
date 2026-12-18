@@ -30,7 +30,8 @@ Key results:
 - `Program.addIdentPrefixes_decls` — recording prefixes keeps the declarations.
 - `InternalNames.mem_internalNames_of_procVar` — the internal names of a program include the
   internal names of each procedure's variables: its formals, the variables its body declares,
-  writes and reads, and the variables its contract reads.
+  writes and reads, and the variables its contract reads; `mem_internalNames_of_cfgProcVar`
+  for a CFG body, the variables of its commands and conditional jumps (`cfgAllVars`).
 - `Program.mem_varNames_of_find?` — the formals of a procedure are among the program's variable
   names.
 - `Program.mem_internalNames_of_formal`, `Program.mem_internalNames_of_body` — the internal
@@ -886,6 +887,18 @@ private def stmtVars (s : Statement) : List CoreIdent :=
 @[expose] def blockAllVars (ss : List Statement) : List CoreIdent :=
   Block.definedVars ss false ++ Block.modifiedVars ss ++ Block.getVars ss
 
+/-- The variables the commands of the blocks of a CFG declare, write and read, and the variables
+    its conditional jumps read: the variables of `HasVarsImp` of the CFG, block by block, without
+    those its blocks' loop invariants read, since the internal names of a CFG body
+    (`InternalNames.body`) do not include its metadata. -/
+@[expose] def cfgAllVars (g : Core.DetCFG) : List CoreIdent :=
+  g.blocks.flatMap fun (_, b) =>
+    b.cmds.flatMap (fun c => HasVarsImp.definedVars (P := Expression) c false ++
+      HasVarsImp.modifiedVars (P := Expression) c ++ HasVarsImp.readVars (P := Expression) c) ++
+    match b.transfer with
+    | .condGoto e _ _ _ => HasFvars.getFvars (P := Expression) e
+    | .finish _ | .nondetGoto .. => []
+
 /-- Collecting a loop's invariants keeps what was collected. -/
 private theorem sub_invs (acc : Acc) (invs : List (String × Expression.Expr)) :
     Sub acc (invs.foldl (fun acc (l, e) => expr (add acc l) e) acc) :=
@@ -1030,6 +1043,68 @@ theorem mem_internalNames_of_procVar {p : Program} {q : Procedure} {md : MetaDat
         (HasFvars.getFvars (P := Expression)))
     (hi : Strata.Name.isInternal x.name = true) : x.name ∈ p.internalNames :=
   mem_internalNames_of_decl hmem hi (mem_decl_proc fun acc => mem_procedure acc q hb h hi)
+
+/-- Every internal name of a variable in `cfgAllVars g` is among the names collected from the
+    CFG body `g` (`body acc (.cfg g o)`). -/
+private theorem mem_cfg_allVars (acc : Acc) (g : Core.DetCFG) (o : Bool) {x : CoreIdent}
+    (h : x ∈ cfgAllVars g) (hi : Strata.Name.isInternal x.name = true) :
+    x.name ∈ body acc (.cfg g o) := by
+  unfold cfgAllVars at h
+  obtain ⟨⟨l, ⟨cmds, tr, bmd⟩⟩, hlb, hx⟩ := List.mem_flatMap.1 h
+  simp only [body]
+  refine mem_foldl (fun acc lb x h => ?_) (a := (l, ⟨cmds, tr, bmd⟩)) (fun acc => ?_) _ _ hlb
+  · obtain ⟨l, b⟩ := lb
+    have h1 := foldl_keeps command_keeps b.cmds _ x (add_keeps acc l x h)
+    dsimp only
+    split
+    · exact add_keeps _ _ x (add_keeps _ _ x (expr_keeps _ _ x h1))
+    · exact h1
+    · exact add_keeps _ _ x (add_keeps _ _ x h1)
+  · dsimp only at hx ⊢
+    have hcs : ∀ acc, (∃ c ∈ cmds, x ∈ HasVarsImp.definedVars (P := Expression) c false ++
+        HasVarsImp.modifiedVars (P := Expression) c ++ HasVarsImp.readVars (P := Expression) c) →
+        x.name ∈ cmds.foldl command acc := fun acc ⟨c, hc, hx⟩ =>
+      mem_foldl command_keeps (fun acc => mem_command acc c x hx hi) cmds acc hc
+    rcases tr with ⟨e | _, lt, lf, md⟩ | md <;> dsimp only at hx ⊢ <;>
+      rcases List.mem_append.1 hx with hx | hx
+    · exact add_keeps _ _ _ (add_keeps _ _ _ (expr_keeps _ _ _ (hcs _ (List.mem_flatMap.1 hx))))
+    · exact add_keeps _ _ _ (add_keeps _ _ _ ((expr_sub _ e).2 _ (mem_exprNames e x hx hi)))
+    · exact add_keeps _ _ _ (add_keeps _ _ _ (hcs _ (List.mem_flatMap.1 hx)))
+    · cases hx
+    · exact hcs _ (List.mem_flatMap.1 hx)
+    · cases hx
+
+/-- **The internal names of a program include the internal names of the variables of a
+    procedure with a CFG body**: its formals, the variables the commands of its blocks declare,
+    write and read, the variables its conditional jumps read, and the variables its contract
+    reads. -/
+theorem mem_internalNames_of_cfgProcVar {p : Program} {q : Procedure} {md : MetaData Expression}
+    (hmem : Decl.proc q md ∈ p.decls) {g : Core.DetCFG} {o : Bool}
+    (hb : q.body = .cfg g o) {x : CoreIdent}
+    (h : x ∈ q.header.inputs.keys ∨ x ∈ q.header.outputs.keys ∨ x ∈ cfgAllVars g ∨
+      x ∈ (q.spec.preconditions.values.map Imperative.Check.expr).flatMap
+        (HasFvars.getFvars (P := Expression)) ∨
+      x ∈ (q.spec.postconditions.values.map Imperative.Check.expr).flatMap
+        (HasFvars.getFvars (P := Expression)))
+    (hi : Strata.Name.isInternal x.name = true) : x.name ∈ p.internalNames := by
+  have hval : ∀ (m : ListMap CoreLabel Procedure.Check),
+      m.values.map Imperative.Check.expr = (m.toList.map (·.2.expr)) := fun m => by
+    rw [ListMap.values_eq_map_snd]
+    exact List.map_map
+  rcases h with h | h | h | h | h
+  · exact Program.mem_internalNames_of_formal hmem (List.mem_append_left _ h) hi
+  · exact Program.mem_internalNames_of_formal hmem (List.mem_append_right _ h) hi
+  · refine mem_internalNames_of_decl hmem hi (mem_decl_proc fun acc => ?_)
+    unfold procedure
+    rw [hb]
+    exact mem_cfg_allVars _ g o h hi
+  all_goals
+    refine mem_internalNames_of_decl hmem hi (mem_decl_proc fun acc => ?_)
+    unfold procedure
+    refine body_keeps _ _ _ ?_
+    rw [hval] at h
+  · exact sub_checks _ _ _ (mem_checks _ _ h hi)
+  · exact mem_checks _ _ h hi
 
 end -- public section
 

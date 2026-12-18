@@ -57,6 +57,11 @@ input with a structured body and obligations, an obligation procedure whose body
 * `symExecPhase_checks_every_structured_procedure_of_typeCheck`: `_of_typed` for the phase run on
   the program `Core.typeCheck` returns, with the typing premises and `hio` discharged.
 
+`PathExplorerOverapproxCFGCorrect` states the theorems for a procedure with a CFG body
+(`symExecProc_cfg_overapproximatesTraces`, `symExecPhase_cfgProc_overapproximatesTraces`), with
+`PassiveVC.verifyCFG` as the source, and for every procedure whose body is not abstract
+(`symExecPhase_checks_every_procedure` and its `_of_typed`, `_of_noFuncs` and `_of_typeCheck`).
+
 The target is the obligation procedure's body itself, as the phase emits it
 (`Decl.obligationProc`, `symExecOblBody`); the proofs run it from the empty store, and it runs
 to its end (`oblProcBody_terminates`). The target runs from `SymExecEntry`
@@ -72,7 +77,8 @@ The lemmas about one procedure's run that the proofs read (the typing of the exp
 store, the typing of the run's nodes, termination, and the over-approximation for an entry
 relation) are in `PathExplorer/ProcStart`.
 
-**Premises.** The phase theorems take:
+**Premises.** The phase theorems of this module, for structured bodies, take the following;
+`PathExplorerOverapproxCFGCorrect` lists the premises of the CFG theorems:
 * `hfac`: the factory the symexec phase explores under meets `ExplorerFactoryOK`; `hops`: the
   statements a run executes annotate operators at instances of its functions (`stmtOpsOK`).
   `PathExplorer/OpsTyped` proves both for a program well typed from `initTyContext`, without
@@ -119,7 +125,8 @@ the two lists have no such lemma, and no lemma carries `hio` across a phase.
 * The theorems are about programs the phase accepts. On a program it does not accept (loops,
   calls, polymorphic procedures, an incomplete run: `failedRequires`, `symExecIncomplete`), the
   phase throws, and no verdict is reported.
-* Structured bodies only.
+* This module covers structured bodies; `PathExplorerOverapproxCFGCorrect` covers CFG bodies and
+  every procedure whose body is not abstract.
 * No theorem covers the contents of the lemmas' obligation procedure (`…$lemmas`,
   `…$lemmas$seg<k>`): each is about the obligation procedure named after an input procedure.
   That every obligation procedure's name is unique, given the input's unique names, is

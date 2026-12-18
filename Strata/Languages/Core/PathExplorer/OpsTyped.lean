@@ -27,6 +27,7 @@ import Strata.Languages.Core.StatementProps
 import Strata.Util.ListMapProps
 import Strata.Languages.Core.PathExplorerProps
 import Strata.DL.Imperative.StmtProps
+import Strata.Languages.Core.PathExplorer.ProcStartCFG
 
 /-! # Operator annotations of a well-typed program are instances of the explored factory's
 
@@ -51,7 +52,8 @@ that declares no datatype, run without extra functions:
 
 Key definition: `stmtNoDataLits`. Key theorems: `funcBodies_noDataLits`,
 `symExecDeclEnv_stmtOpsOK_of_typed` (the
-contract-wrapped statements of a procedure pass `stmtOpsOK`) and
+contract-wrapped statements of a procedure pass `stmtOpsOK`; the private
+`symExecDeclEnv_cfgOpsOK_of_typed` is the same for the wrapped CFG of a CFG body) and
 `symExecDeclEnv_explorerFactoryOK_of_typed` (the explored factory meets `ExplorerFactoryOK`
 when the program's functions are monomorphic). -/
 
@@ -230,6 +232,20 @@ private theorem cmdExprs_typedIn {C : LContext CoreLParams} {P : Program}
     split at hx
     · exact .inr ⟨_, _, rfl⟩
     · exact .inl ⟨C, _, _, rfl, hx⟩
+
+/-- The commands of a list the type checker types read expressions `TypedIn` its context's
+    functions. -/
+private theorem cmdsExprs_typedIn {C : LContext CoreLParams} {P : Program}
+    {ts ts' : TypeSpec.TypeScopes} {cs : List Command}
+    (h : TypeSpec.CmdExtsWellTyped C P ts cs ts') :
+    ∀ c ∈ cs, ∀ e ∈ Statement.cmdExprs c, TypedIn C.functions e := by
+  induction h with
+  | nil => intro c hc; cases hc
+  | cons _ _ _ c cs hc _ ih =>
+    intro d hd
+    rcases List.mem_cons.1 hd with rfl | hd
+    · exact cmdExprs_typedIn hc
+    · exact ih d hd
 
 /-- The own expressions of a well-typed statement are `TypedIn` its context's functions. -/
 private theorem stmtOwn_typedIn {P : Program} {C : LContext CoreLParams}
@@ -585,6 +601,59 @@ theorem symExecDeclEnv_stmtOpsOK_of_typed {options : VerifyOptions} {p : Program
     have := h2 e he
     rw [h1 e he] at this
     simpa using this
+
+/-- **The wrapped CFG of a procedure passes `opsInstantiated`** under the factory the symexec
+    phase explores under (`symExecDeclEnv`), for a program well typed from `initTyContext` that
+    declares no datatype, run without extra functions, when the wrapped CFG's commands and
+    conditional jumps hold no datatype value in a constant. -/
+private theorem symExecDeclEnv_cfgOpsOK_of_typed {options : VerifyOptions} {p : Program} {E : Env}
+    {ts0 : TypeSpec.TypeScopes} (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p)
+    (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls)
+    (hE : symExecDeclEnv options p Lambda.FactoryG.default = some E)
+    {q : Procedure} {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
+    {g : Core.DetCFG} {o : Bool} (hb : q.body = .cfg g o)
+    (hlit : (ContextualRewrite.cfgExprs (wrapProcCFG q g)).all
+      (fun e => e.getConsts.all (!·.hasData)) = true) :
+    (ContextualRewrite.cfgExprs (wrapProcCFG q g)).all
+      (opsInstantiated E.exprEnv.config.factory) = true := by
+  have hds := hpwt.2.choose_spec
+  obtain ⟨hprocs, -⟩ := declsChain hdt hds (fun _ h => h) (ChainCtx.init p)
+  obtain ⟨Cq, hCq, hproc⟩ := hprocs q md hmem
+  have hag := fnsAgree_of_chain hpwt hdt hE hCq
+  have htt : TypedIn Cq.functions HasBool.tt :=
+    .inl ⟨Cq, ts0, _, rfl, TypeSpec.ExprWellTyped.tt _ ts0⟩
+  have hbody := hproc.bodyTyped
+  rw [hb] at hbody
+  cases hbody with
+  | cfg _ R Γ _ hW =>
+  have hty : ∀ e ∈ ContextualRewrite.cfgExprs (wrapProcCFG q g), TypedIn Cq.functions e := by
+    intro e he
+    rcases mem_cfgExprs_wrapProcCFG he with rfl | ⟨x, hx, rfl⟩ | ⟨x, hx, -, rfl⟩ |
+      ⟨lb, hlb, ⟨c, hc, he⟩ | ⟨lt, lf, md, ht⟩⟩
+    · exact htt
+    · exact .inl ⟨Cq, _, _, rfl, hproc.preconditionsTyped _ (by
+        rw [ListMap.values_eq_map_snd]; exact List.mem_map_of_mem hx)⟩
+    · exact .inl ⟨Cq, _, _, rfl, hproc.postconditionsTyped _ (by
+        rw [ListMap.values_eq_map_snd]; exact List.mem_map_of_mem hx)⟩
+    · have hlk := List.lookup_of_mem_nodup _ hW.labelsNodup lb.1 lb.2 hlb
+      by_cases hR : R lb.1
+      · obtain ⟨ts', hcs, -⟩ := hW.blocksTyped _ _ hR hlk
+        exact cmdsExprs_typedIn hcs c hc e he
+      · obtain ⟨ts', hcs, -⟩ := hW.othersTyped _ _ hR hlk
+        exact cmdsExprs_typedIn hcs c hc e he
+    · have hlk := List.lookup_of_mem_nodup _ hW.labelsNodup lb.1 lb.2 hlb
+      by_cases hR : R lb.1
+      · obtain ⟨ts', -, htw⟩ := hW.blocksTyped _ _ hR hlk
+        rw [ht] at htw
+        cases htw with
+        | condGoto _ _ _ _ hwe _ _ _ _ => exact .inl ⟨Cq, _, _, rfl, hwe⟩
+      · obtain ⟨ts', -, hg⟩ := hW.othersTyped _ _ hR hlk
+        exact .inl ⟨Cq, _, _, rfl, hg _ _ _ _ ht⟩
+  rw [List.all_eq_true] at hlit ⊢
+  intro e he
+  have h := opsIfNoData_of_typedIn hag (hty e he)
+  rw [hlit e he] at h
+  simpa using h
 
 /-- **The factory the symexec phase explores under meets `ExplorerFactoryOK` for a well-typed
     program** (`TypeSpec.ProgramWellTyped` from `initTyContext`, in global scopes that bind
