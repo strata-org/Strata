@@ -95,6 +95,20 @@ def heapNextReferenceAccessor : String := "Heap..nextReference!"
 
 def compositeCtorName : String := "MkComposite"
 
+/-- `Composite..typeTag!(o)`, the type tag the reference value `o` carries. -/
+def compositeTypeTagAccessor : String := "Composite..typeTag!"
+
+/-- `$tagOf(r)`, the type tag the object at reference `r` was allocated with. `LowerComposite`
+    declares it, uninterpreted; `HeapParameterization` assumes `$tagOf(r) == C_TypeTag()` where
+    `new C` allocates `r`. A reference is allocated once, so the tag of each is one value, as
+    `Ref.tag` gives it in Core's heap API. -/
+def refTagProcName : String := "$tagOf"
+
+/-- The composite name `n` is a witness of an uncalled generic procedure (`$Witness$<proc>$<i>`),
+    or an instantiation at one (`Box$a1$$Witness$<proc>$<i>`). A witness stands for every type,
+    so an object of such a composite may be one of any instantiation. -/
+def isWitnessName (n : String) : Bool := (n.splitOn "$Witness$").length > 1
+
 end -- public section
 
 end Strata.Laurel

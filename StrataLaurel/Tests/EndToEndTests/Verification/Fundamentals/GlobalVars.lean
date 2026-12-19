@@ -1150,8 +1150,10 @@ Both roots must be VERIFICATION roots: an un-lowered instantiation surfaces only
 from the post-pass re-resolution, which the full pipeline alone reaches.
 
 The reader is `entry`, where a global carries its initializer's value, so the assert pins the
-QUANTIFIER slot's answer and not merely that the program lowers: `forall(x: Box<int>) => true` holds
-over the monomorph. The twin below is what makes it non-vacuous. The other three slots carry no
+QUANTIFIER slot's answer and not merely that the program lowers: `forall(x: Opt<Box<int>>) => true`
+holds over the monomorph. The binder is a datatype that holds the instantiation, not the instantiation
+itself: a quantifier over objects ranges over the allocated ones, so it reads the heap, which an
+initializer may not. The twin below is what makes it non-vacuous. The other three slots carry no
 assertable value — `mkBox` is `external`, so its result's tag is open, and `<??>` is unconstrained —
 so for them reaching Core is the check.
 
@@ -1170,11 +1172,12 @@ CALL, which erasure refuses to drop, since dropping one would lose the callee's 
 program Laurel;
 composite Base { }
 composite Box<T> extends Base { var v: T }
+datatype Opt<T> { None(), Some(value: T) }
 procedure mkBox() returns (r: Box<int>) external;
 procedure mkBase() returns (r: Base)
   opaque
   ensures r is Box<int>;
-var quant: bool := forall(x: Box<int>) => true
+var quant: bool := forall(x: Opt<Box<int>>) => true
 var isNode: bool := mkBox() is Box<int>
 var asNode: Box<int> := mkBase() as Box<int>
 var hole: Box<int> := <??>
@@ -1192,11 +1195,12 @@ procedure e()
 program Laurel;
 composite Base { }
 composite Box<T> extends Base { var v: T }
+datatype Opt<T> { None(), Some(value: T) }
 procedure mkBox() returns (r: Box<int>) external;
 procedure mkBase() returns (r: Base)
   opaque
   ensures r is Box<int>;
-var quant: bool := forall(x: Box<int>) => true
+var quant: bool := forall(x: Opt<Box<int>>) => true
 var isNode: bool := mkBox() is Box<int>
 var asNode: Box<int> := mkBase() as Box<int>
 var hole: Box<int> := <??>

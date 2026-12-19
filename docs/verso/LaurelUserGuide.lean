@@ -4150,9 +4150,9 @@ These parse and resolve, so nothing warns you early, and they fail or misbehave 
 - `new` should be used only with composites, even though the resolver also accepts datatypes.
 - A composite field whose type is a generic datatype instantiation is rejected, because the heap
   representation cannot distinguish instantiations.
-- A generic composite's field is one field for all its instantiations, and references at two
-  instantiations are not assumed to be different objects: for parameters `x: Box<int>` and
-  `y: Box<bool>`, writing `y#item` may change `x#item`, even where no composite extends both.
+- A generic composite's field is one field for all its instantiations. Parameters at two
+  instantiations that no composite extends together, such as `x: Box<int>` and `y: Box<bool>`,
+  are known to be different objects only in a procedure that reads or writes the heap.
 - A constraint is not assumed for a field two instantiations declare at different types: `item`
   of a `new Box<int8>` is not known to be an `int8` once `Box` is used at another type anywhere,
   even by an uncalled generic procedure.

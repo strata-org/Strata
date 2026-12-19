@@ -74,8 +74,8 @@ procedure typeVariableField<A, B>(x: Box<A>, y: Box<B>, a: A, b: B)
 };
 #end
 
--- Parameters at two concrete instantiations are not assumed to be different objects, though no
--- composite here extends both.
+-- Parameters at two concrete instantiations are different objects when no composite extends both:
+-- the object at a reference has the one tag `new` recorded for it.
 #eval testLaurelVerification <|
 #strata
 program Laurel;
@@ -89,7 +89,6 @@ procedure twoInstantiations(x: Box<Item>, y: Box<int>)
   x#n := 1;
   y#n := 2;
   assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 

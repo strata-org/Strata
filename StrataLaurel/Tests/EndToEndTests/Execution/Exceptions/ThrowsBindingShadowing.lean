@@ -49,7 +49,7 @@ procedure quantFresh()
 #end
 
 #guard_msgs in
--- No interpreters: the annotated failures are "could not be proved", which a concrete run cannot produce.
+-- No interpreters: neither interpreter checks a quantified postcondition.
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
 #strata
 program Laurel;
@@ -59,7 +59,6 @@ procedure existsShadows()
   opaque
   throwsOn true {
     ensures exists(e: Err) => e#code > 0
-//          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
   }
 {
   var x: Err := new Err;
@@ -71,7 +70,6 @@ procedure existsFresh()
   opaque
   throwsOn true {
     ensures exists(q: Err) => q#code > 0
-//          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
   }
 {
   var x: Err := new Err;

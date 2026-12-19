@@ -78,7 +78,7 @@ def resolveLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) :
   let (program, model, errs) ← if (buildAliasMap program.types).isEmpty then pure (program, model, errs)
     else resolveFrom model errs (typeAliasElim model program)
   let (program, model, errs) ← if !programTouchesStack program then pure (program, model, errs) else
-    let (eliminated, stackDiags) := eliminateStack program (exprReadsHeap model.heapReaders)
+    let (eliminated, stackDiags) := eliminateStack program (exprReadsHeap model.objectTypes model.heapReaders)
       (some model.heapWriters)
     if !stackDiags.isEmpty then throw (errs ++ stackDiags)
     resolveFrom model errs eliminated

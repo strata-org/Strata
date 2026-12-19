@@ -540,14 +540,14 @@ var n: int := mkO()#i#v
 //                    ^ error: the initializer of file-scope global 'n' must be effect-free
 #end
 
--- ... and here the read's target is a quantifier binder rather than a call.
+-- ... and here the quantifier itself reads the heap: it ranges over the allocated objects of `C`.
 #guard_msgs in
 #eval testLaurelResolution <|
 #strata
 program Laurel;
 composite C { var v: int }
 var b: bool := forall(c: C) => c#v == 0
-//                               ^ error: the initializer of file-scope global 'b' must be effect-free
+//             ^^^^^^^^^^^^^^^^^^^^^^^^ error: the initializer of file-scope global 'b' must be effect-free
 #end
 
 -- A datatype's field is read through a selector call rather than a field access, so this arm leaves

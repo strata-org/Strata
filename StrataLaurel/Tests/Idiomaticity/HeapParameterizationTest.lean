@@ -44,7 +44,7 @@ procedure Node$constraint($c: Composite): bool
 };
 procedure read(n: Composite)
   returns (r: int)
-  free requires Composite..ref!(n) < Heap..nextReference!($heap) summary "input is allocated on the heap"
+  free requires 0 <= Composite..ref!(n) & Composite..ref!(n) < Heap..nextReference!($heap) & $tagOf(Composite..ref!(n)) == Composite..typeTag!(n) summary "input is allocated on the heap"
   free requires Node$constraint(n)
   opaque
 {
@@ -52,8 +52,8 @@ procedure read(n: Composite)
   r
 };
 procedure link(n: Composite, m: Composite)
-  free requires Composite..ref!(n) < Heap..nextReference!($heap) summary "input is allocated on the heap"
-  free requires Composite..ref!(m) < Heap..nextReference!($heap) summary "input is allocated on the heap"
+  free requires 0 <= Composite..ref!(n) & Composite..ref!(n) < Heap..nextReference!($heap) & $tagOf(Composite..ref!(n)) == Composite..typeTag!(n) summary "input is allocated on the heap"
+  free requires 0 <= Composite..ref!(m) & Composite..ref!(m) < Heap..nextReference!($heap) & $tagOf(Composite..ref!(m)) == Composite..typeTag!(m) summary "input is allocated on the heap"
   free requires Node$constraint(n)
   free requires Node$constraint(m)
   opaque
@@ -70,16 +70,18 @@ procedure fresh()
   returns (r: Composite)
   opaque
   free ensures old(Heap..nextReference!($heap)) <= Heap..nextReference!($heap) summary "monotonic heap pointer"
-  free ensures Composite..ref!(r) < Heap..nextReference!($heap) summary "output is allocated on the heap"
+  free ensures 0 <= Composite..ref!(r) & Composite..ref!(r) < Heap..nextReference!($heap) & $tagOf(Composite..ref!(r)) == Composite..typeTag!(r) summary "output is allocated on the heap"
   free ensures Node$constraint(r)
   modifies *
   writes $heap
 {
-  r := MkComposite({
+  r := {
+    assume 0 <= Heap..nextReference!($heap);
     var $allocated2: int := Heap..nextReference!($heap);
     $heap := increment($heap);
-    $allocated2
-  }, Node_TypeTag());
+    assume $tagOf($allocated2) == Node_TypeTag();
+    MkComposite($allocated2, Node_TypeTag())
+  };
   r
 };
 procedure pure(x: int)

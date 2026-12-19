@@ -150,6 +150,9 @@ structure SemanticModel where
   nextId: Nat
   compositeCount: Nat
   refToDef: Std.HashMap Nat ResolvedNode
+  /-- The declared types whose values are references to objects, keyed by `uniqueId`: a
+      quantifier over one of them reads the heap. Computed by `HeapAnalysis.objectTypeIds`. -/
+  objectTypes: Std.HashSet Nat := {}
   /-- Procedures that (transitively) read the heap, keyed by `uniqueId`. Computed
       once by `HeapAnalysis` during resolution so downstream checks can decide
       whether a call reads the heap without re-running the call-graph analysis. -/

@@ -1029,7 +1029,7 @@ def eliminateStackPass : LaurelPass where
   removes := [NodeKind.StmtExpr.Var.var.Stack]
   run := fun _ p m => match p with
     | .Unordered program =>
-      let (program', diags) := eliminateStack program (exprReadsHeap m.heapReaders) (some m.heapWriters)
+      let (program', diags) := eliminateStack program (exprReadsHeap m.objectTypes m.heapReaders) (some m.heapWriters)
       (.Unordered program', diags, {})
     | other => wrongProgram "EliminateStack" other
 

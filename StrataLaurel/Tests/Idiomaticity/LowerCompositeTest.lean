@@ -138,6 +138,10 @@ private meta def heapFieldsRoundTrip (program : StrataDDM.Program) (monomorphize
 info: $heapfield var Animal.legs: int
 
 $heapfield Animal.tag: bool
+
+procedure $tagOf(r: int)
+  returns (t: TypeTag)
+  opaque;
 reparsed: [(Animal.legs, (true, Animal.legs)), (Animal.tag, (false, Animal.tag))]
 -/
 #guard_msgs in
@@ -153,6 +157,10 @@ info: $heapfield var Plain.w: bool
 $heapfield var Box$a1$int.v: int as Box.v
 
 $heapfield var Box$a1$bool.v: bool as Box.v
+
+procedure $tagOf(r: int)
+  returns (t: TypeTag)
+  opaque;
 reparsed: [(Plain.w, (true, Plain.w)), (Box$a1$int.v, (true, Box.v)), (Box$a1$bool.v, (true, Box.v))]
 -/
 #guard_msgs in

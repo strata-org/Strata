@@ -138,12 +138,12 @@ program Laurel;
 var k: int := 5
 composite P { var f: int }
 procedure g2(p: P) opaque modifies p {
-//        ^^ error: modifies clause could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+//        ^^ error: modifies clause could not be proved [source counterexample: unknown]
   var x: int := 0;
   while (((if true then { var k: int := 1; x := 7; p } else p)#f := x + k) < 0)
     invariant p#f == 7 + k { }
 //            ^^^^^^^^^^^^ error: loop invariant 0 on entry could not be proved [source counterexample: unknown; quality=whole-verification-unit]
-//            ^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+//            ^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved [source counterexample: unknown]
 };
 #end
 

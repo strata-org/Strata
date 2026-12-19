@@ -399,8 +399,9 @@ procedure bump(c: Container)
   c#value := c#value + 1
 };
 
-// A procedure that cannot allocate keeps the enumerated frame, which also covers the
-// rows of objects allocated after the call.
+// The precondition ranges over the objects allocated at the call, so it says nothing of `t`,
+// which is allocated after it: the enumerated frame of `bump` covers its row, the precondition
+// does not.
 procedure callerOfBump(c: Container)
   requires forall(o: Container) => o#value == 0
   opaque
@@ -409,6 +410,7 @@ procedure callerOfBump(c: Container)
   bump(c);
   var t: Container := new Container;
   assert t#value == 0
+//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 

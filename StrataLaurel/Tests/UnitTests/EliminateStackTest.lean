@@ -1479,7 +1479,7 @@ info: procedure m(p: int)
 };
 -/
 #guard_msgs in
-#eval showEliminated oldOfAssignedInput (exprReadsHeap {})
+#eval showEliminated oldOfAssignedInput (exprReadsHeap {} {})
 
 /-- info: userError: assertion does not hold -/
 #guard_msgs in
@@ -1508,7 +1508,7 @@ info: procedure m(p: int)
 };
 -/
 #guard_msgs in
-#eval showEliminated oldOfAssignedInputHolds (exprReadsHeap {})
+#eval showEliminated oldOfAssignedInputHolds (exprReadsHeap {} {})
 
 /-- info: verified -/
 #guard_msgs in

@@ -260,7 +260,7 @@ quantified frame. -/
 /--
 info: -- before ModifiesClauses:
 procedure p(b: Composite)
-  free requires Composite..ref!(b) < Heap..nextReference!($heap) summary "input is allocated on the heap"
+  free requires 0 <= Composite..ref!(b) & Composite..ref!(b) < Heap..nextReference!($heap) & $tagOf(Composite..ref!(b)) == Composite..typeTag!(b) summary "input is allocated on the heap"
   free requires C$constraint(b)
   opaque
   free ensures old(Heap..nextReference!($heap)) <= Heap..nextReference!($heap) summary "monotonic heap pointer"
@@ -272,7 +272,7 @@ procedure p(b: Composite)
 };
 -- after ModifiesClauses:
 procedure p(b: Composite)
-  free requires Composite..ref!(b) < Heap..nextReference!($heap) summary "input is allocated on the heap"
+  free requires 0 <= Composite..ref!(b) & Composite..ref!(b) < Heap..nextReference!($heap) & $tagOf(Composite..ref!(b)) == Composite..typeTag!(b) summary "input is allocated on the heap"
   free requires C$constraint(b)
   opaque
   free ensures old(Heap..nextReference!($heap)) <= Heap..nextReference!($heap) summary "monotonic heap pointer"

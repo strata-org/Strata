@@ -73,6 +73,8 @@ structure TransformState where
   freshCounter : Nat := 0  -- Counter for generating fresh variable names
   /-- Box constructors used during transformation, collected for datatype generation -/
   usedBoxConstructors : List DatatypeConstructor := []
+  /-- The `TypeTag` constructors of the composites the passes name, with a `$` (`sharedTypeTags`). -/
+  sharedTags : List String := []
 
 abbrev TransformM := ExceptT String (StateM TransformState)
 
@@ -207,6 +209,84 @@ private def wrapList (source : FileRange) : List StmtExprMd → StmtExprMd
   | [single] => single
   | many => ⟨.Block many none [] none, source⟩
 
+/-- The `TypeTag` constructors of the composites whose name has a `$`, which only the passes
+    give: the instantiations of a generic composite (`Box$a1$int`) and the witnesses of an
+    uncalled generic procedure (`$Witness$<proc>$<i>`). The free conditions "allocated" of
+    inputs and outputs exempt those at a witness (`isWitnessName`) from the recorded tag: two
+    parameters at two witnesses may be one object (`GenericInstantiationAliasing`). -/
+def sharedTypeTags (program : LaurelProgram) : List String :=
+  program.types.flatMap fun
+    | .Datatype dt =>
+      if dt.name.text == "TypeTag" then
+        (dt.constructors.map (·.name.text)).filter fun c =>
+          ((c.splitOn "_TypeTag").headD c).contains '$'
+      else []
+    | _ => []
+
+/-- The reference value `obj` is allocated in `heap`: for `r = Composite..ref!(obj)`,
+    `0 <= r && r < Heap..nextReference!(heap)`, and `$tagOf(r) == Composite..typeTag!(obj)`
+    unless that tag is one of `sharedTags`. `$allocate` hands out the references from `0` up,
+    and `new C` records `$tagOf(r) == C_TypeTag()` unless `C` is a witness (`isWitnessName`), so
+    these are the references that `new` returned, with the tag their object was allocated with. -/
+private def allocatedIn (sharedTags : List String) (heap obj : StmtExprMd) (source : FileRange) :
+    StmtExprMd :=
+  let call (f : String) (args : List StmtExprMd) := mkMd (.Call none (mkId f) args []) source
+  let ref := call compositeRefAccessor [obj]
+  let objTag := call compositeTypeTagAccessor [obj]
+  let lower := call "$intLe" [mkMd (.LiteralInt 0) source, ref]
+  let upper := call "$intLt" [ref, call heapNextReferenceAccessor [heap]]
+  let recorded := call Operation.Eq.procName [call refTagProcName [ref], objTag]
+  let tag := sharedTags.foldl (init := recorded) fun acc w =>
+    call Operation.Or.procName [acc, call Operation.Eq.procName [objTag, call w []]]
+  call Operation.And.procName [call Operation.And.procName [lower, upper], tag]
+
+/-- The body `body` of a quantifier of mode `mode` over objects, bound to `x`, guarded to the
+    objects allocated in `heapVar`: `allocated ==> body` for `forall`, `allocated && body` for
+    `exists`. `ConstrainedTypeElim` has already guarded `body` with the type test of the
+    binder's class, so the quantifier ranges over the allocated objects of that class. `new`
+    records the tag of an instantiation (`Box$a1$int`) too, so `exists(o: Box<int>) => true` needs
+    a `Box<int>` allocated. `new` records no witness tag, which leaves `$tagOf` free there: such an
+    object is in the range of every quantifier whose type test it passes. `LowerComposite` refuses
+    a quantifier over an instantiation at a witness (`Box<A>`); a quantifier over the witness
+    itself (a type parameter `A`), which no `new` allocates, ranges over the allocated references,
+    the tags in `witnessTags`. -/
+private def guardAllocated (witnessTags : List String) (heapVar : Identifier) (mode : QuantifierMode) (x : Identifier)
+    (body : StmtExprMd) (source : FileRange) : StmtExprMd :=
+  let alloc := allocatedIn witnessTags (mkMd (.Var (.Local heapVar)) source) (mkMd (.Var (.Local x)) source) source
+  let combiner := match mode with | .Forall => Operation.Implies | .Exists => Operation.AndThen
+  mkMd (.Call none (mkId combiner.procName) [alloc, body] []) source
+
+/-- The tag `C_TypeTag()` of `new C`, which `LowerComposite` lowers to
+    `MkComposite($allocate(), C_TypeTag())`; `none` for any other call. -/
+private def newTag? (receiver? : Option StmtExprMd) (callee : Identifier)
+    (args : List StmtExprMd) : Option StmtExprMd :=
+  match receiver?, args with
+  | none, [⟨.Call none alloc [] _, _⟩, tag@⟨.Call none _ [] _, _⟩] =>
+    if callee.text == compositeCtorName && alloc.text == allocateProcName then some tag else none
+  | _, _ => none
+
+/-- Allocate the next reference of `heapVar` into a fresh local `r`:
+    ```
+    assume 0 <= Heap..nextReference!($heap);
+    var r: int := Heap..nextReference!($heap);
+    $heap := increment($heap)
+    ```
+    The `assume` removes no run: `nextReference` starts at `0` in the empty heap and only
+    `increment` changes it, so every heap a run reaches has `0 <= nextReference`. A procedure
+    other than an `entry` one starts from an arbitrary heap, where without it `r` could be
+    negative and so not allocated. -/
+private def allocateNext (heapVar : Identifier) (source : FileRange) :
+    TransformM (Identifier × List StmtExprMd) := do
+  let ref ← freshVarName "$allocated"
+  let heapRead := mkMd (.Var (.Local heapVar)) source
+  let next := mkMd (.Call none heapNextReferenceAccessor [heapRead] []) source
+  let nonneg := mkMd (.Assume (mkMd (.Call none "$intLe" [mkMd (.LiteralInt 0) source, next] [])
+    source)) source
+  let saveRef := mkMd (.Assign [mkVarMd (.Declare ⟨ref, some ⟨.TInt, source⟩⟩) source] next) source
+  let updateHeap := mkMd (.Assign [mkVarMd (.Local heapVar) source]
+    (mkMd (.Call none incrementName [heapRead] []) source)) source
+  return (ref, [nonneg, saveRef, updateHeap])
+
 /--
 Transform an expression, adding heap parameters where needed.
 - `heapVar`: the name of the heap variable to use
@@ -233,16 +313,25 @@ where
         return [mkMd (.Call none (boxDestructorName valTy.val) [readExpr] []) source]
     | .Call none callee [] _ =>
         if callee.text == allocateProcName then
-          let ref ← freshVarName "$allocated"
-          let heapRead := mkMd (.Var (.Local heapVar)) source
-          let saveRef := mkMd (.Assign [mkVarMd (.Declare ⟨ref, some ⟨.TInt, source⟩⟩) source]
-            (mkMd (.Call none heapNextReferenceAccessor [heapRead] []) source)) source
-          let updateHeap := mkMd (.Assign [mkVarMd (.Local heapVar) source]
-            (mkMd (.Call none incrementName [heapRead] []) source)) source
-          return [mkMd (.Block [saveRef, updateHeap, mkMd (.Var (.Local ref)) source] none [] none) source]
+          let (ref, allocate) ← allocateNext heapVar source
+          return [mkMd (.Block (allocate ++ [mkMd (.Var (.Local ref)) source]) none [] none) source]
         else
           return [exprMd]
     | .Call receiver? callee args tyArgs =>
+        -- `new C`, lowered by `LowerComposite` to `MkComposite($allocate(), C_TypeTag())`:
+        -- allocate the next reference `r` and record that its object is a `C`,
+        -- `assume $tagOf(r) == C_TypeTag()`.
+        if let some tag := newTag? receiver? callee args then
+          let (ref, allocate) ← allocateNext heapVar source
+          let refRead := mkMd (.Var (.Local ref)) source
+          let recordTag := mkMd (.Assume (mkMd (.Call none (mkId Operation.Eq.procName)
+            [mkMd (.Call none (mkId refTagProcName) [refRead] []) source, tag] []) source)) source
+          let witness := match tag.val with
+            | .Call none t [] _ => isWitnessName ((t.text.splitOn "_TypeTag").headD t.text)
+            | _ => false
+          let recordTag := if witness then [] else [recordTag]
+          return [mkMd (.Block (allocate ++ recordTag ++ [
+            mkMd (.Call none (mkId compositeCtorName) [refRead, tag] []) source]) none [] none) source]
         let receiver?' ← match receiver? with | some r => some <$> recurseOne r | none => pure none
         let args' ← args.mapM (recurseOne ·)
         -- No heap threading: handled by `GlobalParameterization` (see `heapGlobalField`).
@@ -321,7 +410,14 @@ where
     | .ReferenceEquals l r => return [⟨ .ReferenceEquals (← recurseOne l) (← recurseOne r), source ⟩]
     | .Quantifier mode p trigger b =>
       let trigger' ← trigger.attach.mapM fun ⟨t, _⟩ => recurseOne t
-      return [⟨.Quantifier mode p trigger' (← recurseOne b), source⟩]
+      let b' ← recurseOne b
+      let witnessTags := (← get).sharedTags.filter (·.startsWith "$Witness$")
+      -- A quantifier over objects ranges over the allocated objects of its class.
+      let b' := match p.type.val with
+        | .UserDefined n =>
+          if n.text == compositeTypeName.text then guardAllocated witnessTags heapVar mode p.name b' source else b'
+        | _ => b'
+      return [⟨.Quantifier mode p trigger' b', source⟩]
     | .Assigned n => return [⟨ .Assigned (← recurseOne n), source ⟩]
     -- Native pre-state `old`: heap-transform `v`; `pushOldInward` later
     -- distributes the `Old` onto the inout `$heap`.
@@ -381,18 +477,14 @@ private def isCompositeParam (p : Parameter) : Bool :=
     but not for indirectly reachable references (composite fields, set elements).
     Closing that gap needs axioms over custom types. -/
 
-/-- For each composite parameter `p`, the free precondition
-    `Composite..ref!(p) < Heap..nextReference!(heapVar)` (`p` is allocated) -/
-private def heapWellFormednessPreconds
+/-- For each composite parameter `p`, the free precondition that `p` is allocated in `heapVar`
+    (`allocatedIn`). -/
+private def heapWellFormednessPreconds (sharedTags : List String)
     (inputs : List Parameter) (heapVar : Identifier) : List Condition :=
   inputs.filterMap fun p =>
     if isCompositeParam p then
       let src := p.name.source
-      let pRead := { val := .Var (.Local p.name), source := src }
-      let pRef := { val := .Call none compositeRefAccessor [pRead] [], source := src }
-      let heapRead := { val := .Var (.Local heapVar), source := src }
-      let counter := { val := .Call none heapNextReferenceAccessor [heapRead] [], source := src }
-      let allocated := { val := .Call none "$intLt" [pRef, counter] [], source := src }
+      let allocated := allocatedIn sharedTags (mkMd (.Var (.Local heapVar)) src) (mkMd (.Var (.Local p.name)) src) src
       some { condition := allocated, summary := some "input is allocated on the heap", mode := .Assume }
     else none
 
@@ -408,19 +500,14 @@ private def heapMonotonicityPostcond (source : FileRange)
   { condition := { val := .Call none "$intLe" [inCounter, outCounter] [], source },
     summary := some "monotonic heap pointer", mode := .Assume }
 
-/-- For each composite output `o`, the free postcondition
-    `Composite..ref!(o) < Heap..nextReference!($heap)` - a returned
-    composite is allocated in the output heap. -/
-private def heapOutputAllocationPostconds
+/-- For each composite output `o`, the free postcondition that `o` is allocated in the output
+    heap (`allocatedIn`). -/
+private def heapOutputAllocationPostconds (sharedTags : List String)
     (outputs : List Parameter) (heapOutVar : Identifier) : List Condition :=
   outputs.filterMap fun o =>
     if isCompositeParam o then
       let src := o.name.source
-      let oRead := { val := .Var (.Local o.name), source := src }
-      let oRef := { val := .Call none compositeRefAccessor [oRead] [], source := src }
-      let heapRead := { val := .Var (.Local heapOutVar), source := src }
-      let counter := { val := .Call none heapNextReferenceAccessor [heapRead] [], source := src }
-      some { condition := { val := .Call none "$intLt" [oRef, counter] [], source := src },
+      some { condition := allocatedIn sharedTags (mkMd (.Var (.Local heapOutVar)) src) (mkMd (.Var (.Local o.name)) src) src,
              summary := some "output is allocated on the heap", mode := .Assume }
     else none
 
@@ -480,6 +567,9 @@ def heapTransformProcedure (proc : Procedure) : TransformM Procedure := do
   -- below rebuilds the cases from these. (A heap-neutral procedure has no `throwsOn` —
   -- `EliminateExceptions` cleared it upstream.)
   let originalThrowsOn := proc.throwsOn
+  -- The free conditions "allocated" exempt the witness tags only: an input at a witness may be
+  -- one of any instantiation, so two inputs at two witnesses may be one object.
+  let sharedTags := (← get).sharedTags.filter isWitnessName
   let proc ←
     if readsHeap || writesHeap then mapProcedureSpecificationsM (heapTransformSpecificationExpr heapName) proc
     else pure proc
@@ -508,7 +598,7 @@ def heapTransformProcedure (proc : Procedure) : TransformM Procedure := do
     -- and an entry procedure has none.
     let preconditions' :=
       if proc.isInterpretEntry then proc.preconditions
-      else heapWellFormednessPreconds proc.inputs heapName ++ proc.preconditions
+      else heapWellFormednessPreconds sharedTags proc.inputs heapName ++ proc.preconditions
 
     let bodyValueIsUsed := !proc.outputs.isEmpty
     -- Synthesized postconditions: allocation counter is monotone, and every
@@ -516,7 +606,7 @@ def heapTransformProcedure (proc : Procedure) : TransformM Procedure := do
     let wfPostconditions :=
       if proc.isInterpretEntry then []
       else heapMonotonicityPostcond proc.name.source heapName
-             :: heapOutputAllocationPostconds proc.outputs heapName
+             :: heapOutputAllocationPostconds sharedTags proc.outputs heapName
     let body' ← match proc.body with
       | .Transparent bodyExpr =>
           let bodyExpr' ← heapTransformSpecificationExpr heapName bodyExpr
@@ -580,7 +670,7 @@ def heapTransformProcedure (proc : Procedure) : TransformM Procedure := do
     -- (see the heap-writer branch above).
     let preconditions' :=
       if proc.isInterpretEntry then proc.preconditions
-      else heapWellFormednessPreconds proc.inputs heapName ++ proc.preconditions
+      else heapWellFormednessPreconds sharedTags proc.inputs heapName ++ proc.preconditions
 
     let body' ← match proc.body with
       | .Transparent bodyExpr =>
@@ -648,10 +738,12 @@ private def heapGlobalField : Field :=
 def heapParameterization (program : LaurelProgram) : Except String LaurelProgram := do
   -- Instance procedures are already lifted to `staticProcedures` by an earlier
   -- pass, so they're covered by the calls below.
-  let heapReaders ← computeReadsHeap program.staticProcedures
-  let heapWriters ← computeWritesHeap program.staticProcedures
+  let objectTypes := objectTypeIds program.types
+  let heapReaders ← computeReadsHeap objectTypes program.staticProcedures
+  let heapWriters ← computeWritesHeap objectTypes program.staticProcedures
   let heapFields := program.heapFields.foldl (init := {}) fun acc f => acc.insert f.name.text f
-  let initState : TransformState := { heapReaders, heapWriters, heapFields }
+  let initState : TransformState :=
+    { heapReaders, heapWriters, heapFields, sharedTags := sharedTypeTags program }
   let userProcs := program.staticProcedures.filter (·.name.text != allocateProcName)
   let (result, state1) := (userProcs.mapM heapTransformProcedure).run.run initState
   let procs' ← match result with

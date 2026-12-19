@@ -57,6 +57,9 @@ private def runMarkedEntries (laurel : Laurel.LaurelProgram) (fuel : Nat := 1000
   match core.run with
   | .error diag => IO.println s!"setup failed: {diag}"
   | .ok E =>
+    -- `assume`s are no-ops at run time, as in `Core.Program.interpretEntries`: the record
+    -- `assume $tagOf(r) == C_TypeTag()` of a `new C` reads an abstract function.
+    let E := { E with ignoreAssumes := true }
     match Core.Program.entryProcedures core with
     | [] => IO.println "no entry marked"
     | entries =>

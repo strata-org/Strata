@@ -12,17 +12,16 @@ the verdict should be and why.
 
 How objects are encoded. `LowerComposite` lowers every object to `MkComposite(ref, typeTag)`.
 `==` and `!=` on composites compare `ref` only (reference identity, as the user guide defines
-`==`). `HeapParameterization` stores fields by `ref`, and states for each composite parameter and
-output of a procedure that uses the heap only that it is allocated, `ref < nextReference`. `x is T`
-tests the tag. Nothing states that one reference has one tag. So the verifier may take
-`x = MkComposite(5, Node)` and `y = MkComposite(5, Other)`: one object for `==` and for the heap,
-with two runtime types. No run can produce such a pair: an object gets its type when it is
-allocated, and neither casts nor assignments change it.
+`==`). `x is T` tests the tag. `HeapParameterization` stores fields by `ref`. The function
+`$tagOf : int -> TypeTag`, which has no body, gives the tag each reference was allocated with:
+`new T` assumes `$tagOf(r) == T` for the reference `r` it allocates, and each composite parameter
+and output of a procedure that uses the heap is assumed allocated, `0 <= ref`,
+`ref < nextReference` and `$tagOf(ref) == typeTag`. Where none of these facts applies, the
+verifier may take `x = MkComposite(5, Node)` and `y = MkComposite(5, Other)`: one object for `==`
+and for the heap, with two runtime types. No run can produce such a pair: an object gets its type
+when it is allocated, and neither casts nor assignments change it.
 
-A natural fix is an uninterpreted function `tagOfRef : int -> TypeTag` with
-`typeTag(o) == tagOfRef(ref(o))` for every composite value, and `tagOfRef(r) == T` assumed where
-`new T` allocates `r`. The blocks below say which ones that fix would settle. It also interacts
-with how uncalled generic procedures are verified (last section).
+The tag of a witness of an uncalled generic procedure is exempt from these facts (last section).
 -/
 
 import StrataLaurel.Tests.Util.TestLaurel
@@ -33,13 +32,12 @@ open Strata
 /-! ## A shared field written through objects of sibling classes
 
 `Node` and `Other` both extend `Base`, which declares `v`, and no composite extends both. So `x`
-and `y` are never one object and the assertion always holds. The verifier picks
-`x = (5, Node)`, `y = (5, Other)`: both writes go to the cell of `v` at reference 5, and the read
-gives 2. Should verify. The `tagOfRef` fix settles it: equal references then force equal tags,
-which `Node` and `Other` are not.
+and `y` are never one object and the assertion always holds. It verifies: the procedure uses the
+heap, so `$tagOf` of the reference of `x` is `Node` and that of `y` is `Other`, and equal
+references would force equal tags.
 
-Only a field declared in a common superclass is affected. When each class declares its own `v`
-(next block), the two writes go to different fields and the program verifies today. -/
+Only a field declared in a common superclass could be shared. When each class declares its own `v`
+(next block), the two writes go to different fields whatever the references. -/
 
 #eval testLaurelVerification <|
 #strata
@@ -55,7 +53,6 @@ procedure siblings(x: Node, y: Other)
   x#v := 1;
   y#v := 2;
   assert x#v == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -81,10 +78,10 @@ procedure ownFields(x: Node, y: Other)
 agree. Should verify. The verifier takes `a = (5, Node)`, `b = (5, Other)`: `==` compares only the
 references, so the assumption holds while the tags differ.
 
-This needs no heap, so a `tagOfRef` fact placed only in the allocation preconditions does not
-reach it: these procedures read and write no field, so they get no allocation preconditions.
-Stating the fact on every composite parameter settles them, and so does making `==` compare the
-tag as well as the reference. -/
+This needs no heap, so the `$tagOf` facts of the allocation preconditions do not reach it: these
+procedures read and write no field, so they get no allocation preconditions. Stating the fact on
+every composite parameter would settle them, and so would making `==` compare the tag as well as
+the reference. -/
 
 #eval testLaurelVerification <|
 #strata
@@ -133,14 +130,12 @@ procedure sameDeclaredType(x: Node, y: Node)
 /-! ## A new object and a call result of a sibling class
 
 `x` is freshly allocated as a `Node`; `y` is an `Other` returned by a call. They are different
-objects, so the assertion holds. Should verify. Allocation gives `x` the reference
-`nextReference`, but nothing ties that reference to the tag `Node`, and `y` is only known to be
-allocated, so the verifier lets `y` share `x`'s reference.
+objects, so the assertion holds. It verifies: `new Node` assumes that `$tagOf` of the reference it
+allocates is `Node`, and the allocation postcondition of `makeOther` makes `$tagOf` of the
+reference of `y` its tag, `Other`, so the two references differ.
 
-A `tagOfRef` fact on parameters and outputs alone does not settle this: the fact must also be
-assumed at `new`. That assumption is an `assume` the concrete interpreter cannot evaluate, since
-`tagOfRef` has no body; the interpreter treats `assume` as a no-op, as Laurel's semantics
-specifies. -/
+The assumption at `new` is an `assume` the concrete interpreter cannot evaluate, since `$tagOf`
+has no body; the interpreter treats `assume` as a no-op, as Laurel's semantics specifies. -/
 
 #eval testLaurelVerification <|
 #strata
@@ -160,7 +155,6 @@ procedure newThenCall()
   x#v := 1;
   y#v := 2;
   assert x#v == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -198,25 +192,24 @@ procedure commonSubclass(x: Node, y: Other)
 };
 #end
 
-/-! ## Uncalled generic procedures: right verdicts by accident
+/-! ## Uncalled generic procedures: the witness tags are exempt
 
 `MonomorphizeComposites` verifies a generic procedure that nothing calls once, binding each type
 variable to its own fresh witness composite. Two type variables get two witnesses with two
 different tags. The procedure below can fail: `sameBox(b, b)` with `b: Box<int>` passes one object
-twice, so `a != b` is false. Today it fails, as it should, but only because the encoding lets the
-two values share a reference while their witness tags differ.
+twice, so `a != b` is false. It fails, as it should, because the allocation preconditions do not
+assume `$tagOf(ref) == typeTag` for a value at a witness, so the two values may share a reference
+while their witness tags differ.
 
-Any fix that ties a reference to one tag removes that, and this procedure then verifies although
-a call can fail: the `tagOfRef` fact (it touches the heap, so even the allocation-preconditions
-placement reaches it), and equally a `==` that compares tags. The same happens to
-`twoTypeVariables`, `typeVariableField`, `framedAcrossInstantiations` and `inheritedField` in
-`GenericInstantiationAliasing.lean`. So such a fix also needs the witnesses to be able to
-coincide: with each other (`A = B`), with a concrete type (`A = int`), and with instantiations a
-composite extends together.
+Without that exemption, this procedure would verify although a call can fail, and so would one
+with a `==` that compares tags. The same holds for `twoTypeVariables`, `typeVariableField`,
+`framedAcrossInstantiations` and `inheritedField` in `GenericInstantiationAliasing.lean`. Lifting
+the exemption needs the witnesses to be able to coincide: with each other (`A = B`), with a
+concrete type (`A = int`), and with instantiations a composite extends together.
 
 A call is verified separately, at its own types, and is unaffected (the block after next).
 
-`sameBox` both writes a field and compares through `Top`, so every fix above reaches it. The
+`sameBox` both writes a field and compares through `Top`. The
 next block is the field-only form, `twoTypeVariables` from `GenericInstantiationAliasing.lean`:
 `twoTypeVariables(b, b)` makes the second write overwrite `x#n`. -/
 
@@ -284,9 +277,9 @@ procedure caller()
 
 The same program as `twoInstantiations` in `GenericInstantiationAliasing.lean`. No composite
 extends both `Box<Item>` and `Box<int>`, and resolution rejects every way to make one object both
-(a call passing one value for both, `==`, `is`), so the assertion appears to hold and the failure
-to be a false alarm. The user guide lists it under "Accepted today, but limited". With a
-`tagOfRef` fix it verifies. -/
+(a call passing one value for both, `==`, `is`), so the assertion holds. It verifies: the
+allocation preconditions make `$tagOf` of the two references the tags of `Box<Item>` and
+`Box<int>`, which differ, so the references differ. -/
 
 #eval testLaurelVerification <|
 #strata
@@ -301,6 +294,5 @@ procedure twoInstantiations(x: Box<Item>, y: Box<int>)
   x#n := 1;
   y#n := 2;
   assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
