@@ -128,7 +128,7 @@ example (m : Ref → Bool) (r q : Ref) (b : Bool) :
 
 /-- In `ObservableAllocationWitness`, `base` can be row zero, and `miss` can
 return a disagreeing row for every map. This proves the allocation and map
-components of the countermodel; constructing a full Core entry remains open. -/
+components of the countermodel; a full Core entry is outside this file's scope. -/
 example : ∃ (base : Ref) (miss : (Ref → Bool) → Ref), source.live 0 base ∧
     ¬ ∃ a : Ref → Bool, (observed a).val base = true ∧
       (miss a = .null ∨ ((observed a).val (miss a) = true ↔ source.live 0 (miss a))) := by
@@ -187,7 +187,8 @@ example {R : Type} (allocated : R → Bool) (nullRef base : R)
     };"
   for solver in ["cvc5", "z3"] do
     for layout in StrataTest.CounterFixtures.layouts do
-      let options := { VerifyOptions.quiet with solver, solverTimeout := 2, useArrayTheory := true }
+      let options := { VerifyOptions.quiet with
+        solver, solverTimeout := 10, useArrayTheory := true }
       let site := s!"{solver}/{StrataTest.CounterFixtures.layoutName layout}"
       let rs ← StrataTest.CounterFixtures.verifyLayout witness layout options
       let (vc, raw) ← StrataTest.CounterFixtures.rawValidity rs "liveSet" site

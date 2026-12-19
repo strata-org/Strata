@@ -1,5 +1,8 @@
 program Core;
 
+// Repair of FailoverReturn: the old leader is demoted first; both postconditions are pinned
+// to pass (CounterPipelineBattery.lean).
+
 const Tag.Server : Tag;
 
 

@@ -409,26 +409,13 @@ def HeapInfo.heapCall? (i : HeapInfo) (e : Expr) : Option (String × List (Expr 
   | _ => none
 
 /-- The heap variables a CFG body declares: every block-level `init` at type `Heap`,
-    across all blocks. The flat set recognizes the body's heap uses exactly: a CFG
-    local has one type across the body (the CFG type checker's `checkInitTypesAgree` and
-    `checkSolvedInitTypesAgree`), and `heapWellFormed` rule 6 keeps a heap variable's name
-    at type `Heap` in every declaration of the procedure. Defensive for admitted clients:
-    rule 9 refuses every heap local, CFG ones included, so the consumers (`currentHeapWF`,
-    the per-field lowering) see an empty list on programs that pass admission. -/
+    across all blocks. The flat set recognizes the body's heap uses exactly, by Core's
+    CFG type checks: no CFG local shadows a procedure parameter, and a CFG local has one
+    type across the body (`checkInitTypesAgree` and `checkSolvedInitTypesAgree`). -/
 def cfgHeapLocals (g : DetCFG) : List String :=
   g.blocks.flatMap fun (_, blk) => blk.cmds.filterMap fun c => match c with
     | .cmd (.init v ty _ _) => if ty.toMonoType?.any isHeapTy then some v.name else none
     | _ => none
-
-/-- A field's id axiom `Field.id(C.f) == k` (either orientation): the field and `k`. -/
-def idAxiom? (info : HeapInfo) : Axiom → Option (String × String)
-  | { e := .eq _ a b, .. } =>
-    let side := fun (lhs rhs : Expr) => match rhs, opApp? lhs with
-      | .op _ k _, some (.fieldId, [.op _ f _]) =>
-        if info.isField f.name then some (f.name, k.name) else none
-      | _, _ => none
-    side a b <|> side b a
-  | _ => none
 
 /-- The heap variables in scope after statement `s`, given those in scope before it: a
     declaration of a heap adds its variable. What a nested block declares stays in it, and

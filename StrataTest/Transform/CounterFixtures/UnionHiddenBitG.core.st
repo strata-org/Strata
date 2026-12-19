@@ -1,6 +1,7 @@
 program Core;
 
-// The same constructor identity also holds as an argument to an opaque function.
+// The same constructor identity also holds as an argument to an opaque function; pinned to
+// pass under both solvers (CounterPipelineBattery.lean).
 function g(L : Locs) : bool;
 
 procedure observe2()

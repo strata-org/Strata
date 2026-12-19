@@ -1,6 +1,12 @@
 program Core;
 
-// An ordinary entry can allocate and reach a failure in this same file.
+// Admitted: full, useLastFree and stillRoom below compare the unallocated reserve with
+// finite footprints. Each claim is true in every run, or holds vacuously there, only
+// because a heap keeps infinitely many free references, which Core does not assume: no
+// label is certified on either layout (ConcreteHeap.lean).
+
+// An ordinary entry can allocate and reach a failure in this same file; ConcreteHeap.lean
+// verifies an inline copy of it end to end, and both solvers find that counterexample.
 procedure ordinary(inout h : Heap, t : Tag, out r : Ref) {
   call Heap.new(inout h, t, out r);
   check [ordinaryReachable]: false;

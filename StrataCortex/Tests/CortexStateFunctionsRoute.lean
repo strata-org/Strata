@@ -156,15 +156,17 @@ heap API: post: ❌ fail
   verify (oldP (.eq len2X (.op "Int.Add" [.old len2X, .int 3])) bumpXG) [lenF, len2F]
   verify (oldP (.eq len2X (.op "Int.Add" [.old len2X, .int 2])) bumpXG) [lenF, len2F]
 
--- In an `assert` of the body. The route over the heap API refuses the entry heap outside the
--- contract.
+-- In an `assert` of the body. Core's heap API admits the entry heap in a body, so the three
+-- routes agree.
 /--
 info: default: a: ✅ pass
 default: post: ✅ pass
 per field: a: ✅ pass
 per field: post: ✅ pass
----
-error: T.java(1-2) heapWellFormed (one current heap): procedure p: the entry heap is available only in the procedure contract
+heap API: Heap.new_freshFor: ✅ pass
+heap API: Heap.new_mark: ✅ pass
+heap API: a: ✅ pass
+heap API: post: ✅ pass
 -/
 #guard_msgs in
 #eval verify (oldP (.bool true)

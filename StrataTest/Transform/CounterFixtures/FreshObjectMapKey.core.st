@@ -2,7 +2,10 @@ program Core;
 const has : Field (Map string bool);
 const n : Field int;
 
-// Unknown-UNSAFE (per-field, cvc5). Both summaries allow a fresh row with has["key"] false.
+// Known source failures left undecided (per-field, cvc5): both callee summaries allow a
+// fresh row whose has["key"] is false, so optionalKey and broadOptionalKey are failures,
+// pinned never proved in HeapSolverPortfolio.lean; the encoding facts are pinned in
+// HeapLayoutFacts.lean.
 procedure make(out result : Ref, inout h : Heap)
 spec {
   free ensures [fresh]: !Heap.allocated(old h,result) && Heap.allocated(h,result) && Heap.grows(old h,h);

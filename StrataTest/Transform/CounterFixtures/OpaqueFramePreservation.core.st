@@ -1,4 +1,11 @@
 program Core;
+
+// Verified design choice: the opaque update's frame preserves an observed row. The
+// 160-call chains and the checked wrapper's three guarantees are pinned in
+// HeapSolverPortfolio.lean. Manual, per-field symbolic execution: default Z3 4.12.6 and
+// cvc5 1.3.4 both time out at five seconds on `preserved` across 160 calls; Z3 proves it
+// in under a second with --set-option smt.relevancy=0 --set-option
+// smt.qi.eager_threshold=1000.
 const v : Field int;
 
 procedure update(anchor : Ref, out result : Ref, inout h : Heap)
@@ -34,7 +41,8 @@ spec {
   var saved : int := Heap.read(h, p, v);
   var t : Ref;
   call update(anchor, out t, inout h);
-  // Unknown-SAFE (per-field, 160 calls in HeapSolverPortfolio). Growth keeps p live, and
-  // every frame protects p.v. The one-call control proves this assertion.
+  // A tolerated unknown on a safe assert (per-field, 160 calls in HeapSolverPortfolio).
+  // Growth keeps p live, and every frame protects p.v. The one-call control proves this
+  // assertion.
   check [preserved]: Heap.read(h, p, v) == saved;
 };

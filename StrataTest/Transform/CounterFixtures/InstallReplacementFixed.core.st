@@ -1,13 +1,11 @@
 program Core;
 
-// ---- Per program: fields, field ids, tags ----
+// Repair of InstallReplacement: current is deregistered before the replacement registers;
+// [uniqueAfter] is pinned to pass (CounterPipelineBattery.lean).
+
+// ---- Per program: fields, tags ----
 const Account.number : Field int;
 const Account.balance : Field int;
-const Account.numberId : FieldId;
-const Account.balanceId : FieldId;
-axiom [Account.numberIdDef]: Field.id(Account.number) == Account.numberId;
-axiom [Account.balanceIdDef]: Field.id(Account.balance) == Account.balanceId;
-distinct [Account.fieldIds]: [Account.numberId, Account.balanceId];
 const Tag.Account : Tag;
 
 procedure replaceAccount(inout h : Heap, inout members : Map Ref bool, current : Ref, out replacement : Ref)

@@ -1094,8 +1094,8 @@ procedure loadUser(id: int)
   | _ => none) == ["Heap.nullNotAllocated", "Heap.growsKeepsAllocated"]
 
 -- A quantifier over a class type ranges over the allocated objects of the class:
--- its body is guarded with `Heap.allocated`, which Core's heap API requires of a quantifier over
--- `Ref`, so the route over the heap API accepts it.
+-- its body is guarded with `Heap.allocated`. Core's heap API admits it, as it admits any
+-- quantifier over `Ref`.
 /--
 info: type check: ok
 -/
@@ -1110,5 +1110,45 @@ procedure q(x: Node)
 {
   var b: bool := forall(y: Node) => true;
   check b
+};
+#end
+
+-- A quantifier over a class inside a constraint is guarded like any other: by allocation and
+-- the class's tag in the heap at the check. So no unguarded quantifier over `Ref` reaches
+-- Core's heap API through a constraint: with an `Other` allocated, the constraint of
+-- `OnlyNode` does not make `false` provable.
+/--
+info: type check: ok
+-/
+#guard_msgs in
+#eval checkHeapApiCore <|
+#strata
+program Laurel;
+composite Node { var value: int }
+composite Other { var value: int }
+constrained OnlyNode = x: Node where forall(y: Node) => y == x witness new Node
+procedure q(a: OnlyNode, b: Other)
+  opaque
+  modifies *
+{
+  check false
+};
+#end
+
+/--
+info: assert_0: ❓ unknown
+-/
+#guard_msgs in
+#eval verifyHeapApiCore <|
+#strata
+program Laurel;
+composite Node { var value: int }
+composite Other { var value: int }
+constrained OnlyNode = x: Node where forall(y: Node) => y == x witness new Node
+procedure q(a: OnlyNode, b: Other)
+  opaque
+  modifies *
+{
+  check false
 };
 #end

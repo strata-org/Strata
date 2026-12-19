@@ -10643,11 +10643,6 @@ def verifyPipeline (program : Program)
   let final := (grouped.demoteUnprovedTermination options.celMode
     program).flagUnprovedTermination options.celMode program
   if !heapLayoutApplied then return final
-  -- A global omitted premise can exclude a model of any path, even when later
-  -- simplifications erased every heap symbol from the assertion and its hypotheses.
-  let final : VCResults := if pipelineStats.get Heap.Hosting.omittedAssumptionKey > 0 then
-    final.map (fun r => { r with outcome := r.outcome.map fun o =>
-      { o with axiomsDropped := true }.withAxiomsDropped }) else final
   return final.map ({ · with outsideProvedFragment := true })
 
 /-- Quality point of a reconstructed imperative counterexample entry. -/

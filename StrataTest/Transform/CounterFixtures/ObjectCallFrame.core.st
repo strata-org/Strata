@@ -1,4 +1,10 @@
 program Core;
+
+// An object-granularity frame across a call must preserve a distinct live q's field:
+// [preserved] is pinned to pass and [deliberatelyFalse] never passes
+// (CounterPipelineBattery.lean); per-field cvc5 refutes deliberatelyFalse decisively in
+// bug-finding mode (HeapSolverPortfolio.lean).
+
 const pos : Field int;
 procedure setOne(inout h : Heap, p : Ref)
 spec {

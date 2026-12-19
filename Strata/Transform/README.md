@@ -66,6 +66,8 @@ each tag free, every admissible table satisfies the havoc's assumption even
 after any finite list of prior choices, and allocating preserves admissibility.
 Quantifying over all tables therefore over-approximates the admissible entry
 states, so a proof over arbitrary tables is a proof about every admissible run.
+This holds for checks whose assumptions constrain particular heaps, which is why
+no client axiom binds a heap (`heapWellFormed`); covers are not over-approximated.
 [Allocation proofs](../../StrataTest/HeapProofs/ConcreteAllocation.lean)
 
 One class of client claims is true of admissible tables but not of arbitrary
@@ -73,10 +75,10 @@ ones: comparing an unallocated footprint (`Locs.unallocated`,
 `Locs.unallocatedAt`) for equality or containment against a finite footprint
 built from `Locs.none`, `Locs.at`, `Locs.object` and their unions. On an
 admissible table the free set has no finite description, so such comparisons are
-always false, while an arbitrary table can satisfy them vacuously. The front end
-rejects them up front (`heapWellFormed`, reserve comparisons), as Dafny cannot
-express them at all. Observing single locations with `Locs.mem` and bounding
-writes with `Heap.onlyModifies` remain the supported idioms.
+always false, while an arbitrary table can satisfy them. An assertion that one
+fails is therefore not provable, and an assumption that one holds is consistent.
+Observing single locations with `Locs.mem` and bounding writes with
+`Heap.onlyModifies` are the supported idioms.
 [Runnable examples](../../StrataTest/Transform/CounterFixtures/AllocationReserve.core.st)
 
 ## The files of a pass

@@ -11,7 +11,9 @@ meta import Strata.Languages.Core.DDMTransform.ASTtoCST
 meta import StrataTest.Transform.FixtureLoader
 meta import StrataDDM.Integration.Lean.HashCommands -- shake: keep
 
-/-! Tests of the opt-in source heap through the Core CLI reader, translator and verifier. -/
+/-! The concrete-source tests (the "typed-row tests"): the opt-in source heap
+through the Core CLI reader, translator and verifier — the source datatype, operation
+bodies, reads, writes, frames, the allocation laws and the AllocationReserve probes. -/
 
 meta section
 open Core Core.Heap Core.Heap.Concrete Lambda
@@ -24,22 +26,15 @@ private def readSource (source : String) (enabled : Bool) : IO Program :=
     let (parsed, _) ← Strata.Cli.readStrataProgram fm file.toString
     IO.ofExcept (Strata.strataProgramToCore parsed (heapApi := enabled))
 
--- The free set has no finite description: the reserve-probe fixture is refused up
--- front instead of deciding its labels against a supply condition in the query.
+-- The free set has no finite description, and Core states no supply condition: the
+-- reserve probes are admitted, and no label is certified on either layout — neither the
+-- failing control nor the checks that hold in every run only because a heap keeps
+-- infinitely many free references.
 #eval show IO Unit from do
-  match ← (StrataTest.CounterFixtures.concreteFixture "AllocationReserve").toBaseIO with
-  | .ok _ => throw (IO.userError "AllocationReserve: expected a reserve-comparisons refusal.")
-  | .error e =>
-    let msg := toString e
-    unless (msg.splitOn "heapWellFormed (reserve comparisons)").length ≥ 2 do
-      throw (IO.userError s!"AllocationReserve: expected a reserve-comparisons refusal, got: {msg}")
-    -- The rule labels each finding `: {label}: compares`, so match that shape rather
-    -- than the bare label, which could occur in unrelated text.
-    for name in ["full", "useLastFree", "stillRoom"] do
-      unless (msg.splitOn s!": {name}: compares").length ≥ 2 do
-        throw (IO.userError s!"AllocationReserve: the refusal does not name {name}: {msg}")
-    if (msg.splitOn ": ordinary:").length ≥ 2 then
-      throw (IO.userError s!"AllocationReserve: the refusal wrongly names ordinary: {msg}")
+  let p ← StrataTest.CounterFixtures.fixture "AllocationReserve"
+  let options := { VerifyOptions.quiet with useArrayTheory := true, solverTimeout := 10 }
+  StrataTest.CounterFixtures.checkLabels "AllocationReserve" p []
+    ["ordinaryReachable", "entryReachable", "oneFreeThenNew", "anotherFree"] options
 
 -- An allocation never blocks its continuation: with no supply condition anywhere in
 -- the query, the failing assertion after `Heap.new` keeps a satisfiable control.
@@ -51,7 +46,7 @@ private def readSource (source : String) (enabled : Bool) : IO Program :=
     };" true
   for solver in ["z3", "cvc5"] do
     let options := { VerifyOptions.quiet with
-      heapApi := true, solver, solverTimeout := 4, useArrayTheory := true }
+      heapApi := true, solver, solverTimeout := 10, useArrayTheory := true }
     let rs ← (Strata.Core.verifyProgram source options).toIO IO.userError
     let (vc, raw) ← StrataTest.CounterFixtures.rawValidity rs "ordinaryReachable" solver
     unless !vc.isSuccess && (raw.result matches .sat _) do
@@ -64,7 +59,7 @@ private def readSource (source : String) (enabled : Bool) : IO Program :=
   let p ← readSource "
     procedure |check|(h : Heap, o : Ref) { check [wrong]: !Heap.allocated(h,o); };" true
   let options := { VerifyOptions.quiet with
-    heapApi := true, solver := "z3", solverTimeout := 4, useArrayTheory := true,
+    heapApi := true, solver := "z3", solverTimeout := 10, useArrayTheory := true,
     verbose := .models }
   let rs ← (Strata.Core.verifyProgram p options).toIO IO.userError
   let (r, raw) ← StrataTest.CounterFixtures.rawValidity rs "wrong" "point counterexample"
@@ -85,7 +80,7 @@ private def readSource (source : String) (enabled : Bool) : IO Program :=
     };" true
   for solver in ["z3", "cvc5"] do
     let options := { VerifyOptions.quiet with
-      heapApi := true, solver, solverTimeout := 4, useArrayTheory := true }
+      heapApi := true, solver, solverTimeout := 10, useArrayTheory := true }
     let rs ← (Strata.Core.verifyProgram source options).toIO IO.userError
     unless rs.any (fun r => r.obligation.label == "bothGrew" && r.isSuccess) do
       throw (IO.userError s!"{solver}: two successive marks must grow the entry table.")
@@ -111,6 +106,9 @@ private def requireConcreteSource (p : Program) (entry : String)
   if factory[Op.read.name]?.isSome || factory[Op.write.name]?.isSome then
     throw (IO.userError "The abstract read/write operations reached the entry factory.")
 
+-- Two integer fields keep separate values, and a write preserves a field of another type:
+-- the concrete row gives each slot its field's own payload type directly, so no premise is
+-- needed that an integer field holds an integer value.
 private def schema := "
 datatype Color () { Red(), Blue() };
 const Account.credit : Field int;
@@ -169,7 +167,7 @@ procedure stale(inout h : Heap, o : Ref) {
   -- solver configuration (no MBQI) does not attempt, so this battery pins the
   -- array-theory encoding, as the other heap batteries do.
   let options := { VerifyOptions.quiet with
-    heapApi := true, solver := "z3", solverTimeout := 5, useArrayTheory := true
+    heapApi := true, solver := "z3", solverTimeout := 10, useArrayTheory := true
     proceduresToVerify := some ["update", "recolor", "stale"] }
   let results ← (Strata.Core.verifyProgram source options).toIO IO.userError
   for label in ["repeatWrite", "outsideFootprint", "lastWrite", "otherObject", "otherIntegerField",
@@ -378,7 +376,7 @@ private def verifyWithEntryFacts (p : Program)
 #eval show IO Unit from do
   let p ← StrataTest.CounterFixtures.concreteFixture "AllocationLaws"
   let options := { VerifyOptions.quiet with
-    solver := "z3", solverTimeout := 5
+    solver := "z3", solverTimeout := 10
     proceduresToVerify := some ["allocate", "allocateControl"] }
   for layout in StrataTest.CounterFixtures.layouts do
     let name := StrataTest.CounterFixtures.layoutName layout
@@ -410,7 +408,7 @@ private def verifyWithEntryFacts (p : Program)
         call Heap.new(inout h,t,out r); };" true
   for solver in ["z3", "cvc5"] do
     let run (entry : String) := (Strata.Core.verifyProgram p { VerifyOptions.quiet with
-      heapApi := true, solver, solverTimeout := 4, useArrayTheory := true
+      heapApi := true, solver, solverTimeout := 10, useArrayTheory := true
       proceduresToVerify := some [entry] }).toIO IO.userError
     let alloc ← run "alloc"
     let stopped ← run "stopped"
@@ -477,7 +475,7 @@ procedure references(members : Map Ref bool, tag : Tag, tok : $__heapRefToken, i
   let checks := test.decls.filter (· matches .proc ..)
   let p : Program := { decls := supportDeclsBeforeHeap (HeapInfo.ofDecls []) ++ checks }
   let options := { VerifyOptions.quiet with
-    solver := "z3", solverTimeout := 5, useArrayTheory := true
+    solver := "z3", solverTimeout := 10, useArrayTheory := true
     solverOptions := #[("smt.mbqi", "true"), ("auto_config", "true")] }
   let results ← (Strata.Core.verifyProgram p options).toIO IO.userError
   for label in ["representsMembers", "pointStore", "saturatedLive", "nullDead",

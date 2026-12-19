@@ -1,4 +1,10 @@
 program Core;
+
+// A write to p must preserve the same field of a distinct live q: [preserved] is pinned to
+// pass on both layouts and [deliberatelyFalse] never passes (CounterPipelineBattery.lean).
+// HeapDefaultEncoding.lean pins the monolithic degradation: decisive with array theory,
+// unknown with default maps.
+
 const pos : Field int;
 procedure direct(inout h : Heap, p : Ref, q : Ref)
 spec {

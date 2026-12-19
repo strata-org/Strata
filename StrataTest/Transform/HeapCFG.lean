@@ -152,11 +152,12 @@ private def checkConcreteFootprints (client : String) : IO Unit := do
       throw (IO.userError s!"expected concrete footprint membership, got axioms {axioms}")
 
 #eval checkConcreteFootprints "
-procedure mask(inout h : Heap, A : Locs, r : Ref, k : FieldId)
+const C.f : Field int;
+procedure mask(inout h : Heap, A : Locs, r : Ref)
 spec { ensures [frame]: Heap.onlyModifies(old h, h, A); }
 cfg entry {
-  entry: { branch (Locs.mem(A,r,k)) goto yes else goto no; }
-  yes: { check [membership]: Locs.mem(A,r,k); return; }
+  entry: { branch (Locs.mem(A,r,Field.id(C.f))) goto yes else goto no; }
+  yes: { check [membership]: Locs.mem(A,r,Field.id(C.f)); return; }
   no: { return; }
 };"
 

@@ -278,8 +278,7 @@ across the allocator call. The optional `perFieldModel` transformation is
 experimental: it gives each named field a separately threaded table, and its
 lowering carries no soundness theorem yet. To try it in a custom pipeline, prepend
 `perFieldModel` to the order printed by `--heap-api=on --display-phases`. The
-transformation checks its admission conditions against the source program. Some
-quantified client assumptions must be omitted in the split representation.
+transformation checks its admission conditions against the source program.
 Counterexamples that need a source witness remain inconclusive. The general
 proof that the split preserves source failures is open; passing verdicts of a
 split run are marked `(outside the proved fragment)` in the output and the

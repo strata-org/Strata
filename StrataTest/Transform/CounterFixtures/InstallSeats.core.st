@@ -1,9 +1,11 @@
 program Core;
 
+// Two fresh seats allocated unreserved, the existential postcondition carrying its own
+// Heap.allocated guards; [haveTwoOpenSeats] is pinned unknown — the solver does not prove the
+// pair within budget (CounterPipelineBattery.lean).
+
 const Tag.Seat : Tag;
 const Seat.holder : Field int;
-const Seat.holder_id : FieldId;
-axiom [Seat.holderId]: Field.id(Seat.holder) == Seat.holder_id;
 
 // Install replacement seats. 0 is the distinguished unreserved status.
 function isUnreserved(h:Heap,s:Ref):bool {Heap.allocated(h,s) && Ref.tag(s) == Tag.Seat && Heap.read(h,s,Seat.holder) == 0}

@@ -16,7 +16,11 @@ free. These lemmas justify the rule against that model: every admissible table
 satisfies the assumption even outside any finite list of prior choices
 (`fresh_outside`), allocating one reference preserves admissibility (`valid_mark`),
 and quantifying over all tables over-approximates the admissible entry states, so a
-proof over arbitrary tables is a proof about every admissible run. The validity
+proof over arbitrary tables is a proof about every admissible run. The premise is that
+the checks' assumptions constrain particular heaps: an assumption over every heap would
+range over the inadmissible tables too, and could be false of one, which is why no
+client axiom binds a heap (`Core.Heap.concreteClientErrors`). Covers are not
+over-approximated: a cover can be reached through an inadmissible table. The validity
 predicate uses Core's integer-indexed exclusions. -/
 
 namespace Core.Heap.Proofs.ConcreteAllocation
@@ -189,9 +193,9 @@ theorem observed_marks_exactly (null : Ref Tag Token) (members : Members Tag Tok
 
 /-- On an admissible inventory, an unallocated footprint differs from every footprint
     confined to a finite list of references. For `Locs.object(Ref.null)` take
-    `objects = [null]`. The verifier refuses such comparisons up front
-    (`heapWellFormed`, reserve comparisons) precisely because raw tables need not
-    satisfy this. -/
+    `objects = [null]`. Raw tables need not satisfy this, and Core assumes no
+    admissibility of the heaps a procedure starts from, so the verifier cannot prove
+    such a difference (the module doc of `Strata.Languages.Core.HeapWellFormed`). -/
 theorem unallocated_outside_objects {Field : Type} {null : Ref Tag Token}
     {members : Members Tag Token} (h : Valid null members)
     (objects : List (Ref Tag Token)) (field : Field) (footprint : Ref Tag Token → Field → Prop)

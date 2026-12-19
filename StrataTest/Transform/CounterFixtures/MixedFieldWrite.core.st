@@ -1,6 +1,6 @@
 program Core;
-// Same shape as DistinctObjectWrite, plus an unused bool field: the mixed-type
-// schema alone must not change the int-field write verdicts.
+// Same shape as DistinctObjectWrite, plus an unused bool field: the mixed-type schema
+// alone must not change the int-field write verdicts (CounterPipelineBattery.lean).
 const pos : Field int;
 const flag : Field bool;
 procedure direct(inout h : Heap, p : Ref, q : Ref)

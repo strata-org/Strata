@@ -15,10 +15,8 @@ heap API definitionally in the source and checks the result; the optional per-fi
 (`HeapLowering/ConcretePerField.lean`) is the only representation-changing pass.
 This file holds the helpers they share: assembling generated declarations
 (`defineFunc`, `withGenerated`, `dropForwardRefs`), name hygiene on the emitted
-program (`declaredNames`, `outputNameConflict?`), and
-`omitHeapQuantifiedAssumptions`, which drops the client assumptions the per-field
-layout weakens. `Languages/Core/HeapWellFormed.lean` defines the accepted client
-language.
+program (`declaredNames`, `outputNameConflict?`). `Languages/Core/HeapWellFormed.lean`
+defines the accepted client language.
 -/
 
 namespace Core.Heap
@@ -68,30 +66,6 @@ def dropForwardRefs (before : List String) (ds : List Decl) : List Decl :=
   ds.filter fun d => match d with
     | .type (.con _) _ | .func { body := none, .. } _ => !before.contains d.name.name
     | _ => true
-
-/-- Exactly the client declarations whose assumptions the per-field layout weakens. -/
-def omitsHeapAssumption (d : Decl) : Bool :=
-  if isApiDecl d then false else
-  match d with
-  | .ax a _ => bindsHeap a.e
-  | .distinct _ es _ => es.any bindsHeap
-  | .func f _ => f.axioms.any (functionAxiomRangesOverHeap f)
-  | .recFuncBlock fs _ => fs.any (fun f => f.axioms.any (functionAxiomRangesOverHeap f))
-  | _ => false
-
-/-- A global assumption about every source heap need only hold on the image of those
-    heaps in a split layout. Reasserting it on every value of a target datatype
-    could exclude source models. The per-field layout omits these client assumptions;
-    definitions still lower through their bodies. -/
-def omitHeapQuantifiedAssumptions (p : Program) : Program :=
-  let filterFunc (f : Function) :=
-    { f with axioms := f.axioms.filter (!functionAxiomRangesOverHeap f ·) }
-  { p with decls := p.decls.filterMap fun d =>
-    if !omitsHeapAssumption d then some d else
-    match d with
-    | .func f md => some (.func (filterFunc f) md)
-    | .recFuncBlock fs md => some (.recFuncBlock (fs.map filterFunc) md)
-    | _ => none }
 
 end -- public section
 

@@ -27,8 +27,8 @@ the admissible allocation tables of the pinned model leave infinitely many non-n
 references free at every tag, marking one reference preserves that property, and
 verification quantifying over all tables over-approximates those admissible ones.
 `Core.Heap.Proofs.ConcreteAllocation` proves this once (`valid_empty`, `valid_mark`,
-`fresh_outside`); `heapWellFormed`'s reserve-mask rule keeps clients from stating
-observations that only an in-query supply condition could decide. -/
+`fresh_outside`). Core states no supply condition, so an observation that only one
+could decide (that the free set is not a finite footprint, say) is not provable. -/
 
 namespace Core.Heap.Concrete
 

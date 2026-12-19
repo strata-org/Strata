@@ -1,12 +1,11 @@
 program Core;
 
+// Seeded bug: both fresh accounts receive firstNumber, violating [uniqueAfter]; pinned
+// unknown deductively and a definite failure in bug-finding mode
+// (CounterPipelineBattery.lean). OpenBundleFixed is the repair.
+
 const Account.number : Field int;
-const Account.number_id : FieldId;
-axiom [Account.numberId]: Field.id(Account.number) == Account.number_id;
 const Account.balance : Field int;
-const Account.balance_id : FieldId;
-axiom [Account.balanceId]: Field.id(Account.balance) == Account.balance_id;
-distinct [fieldIds]: [Account.number_id, Account.balance_id];
 const Tag.Account : Tag;
 
 procedure openBundle(inout h : Heap, inout members : Map Ref bool, firstNumber : int, out checking : Ref, out savings : Ref) spec {

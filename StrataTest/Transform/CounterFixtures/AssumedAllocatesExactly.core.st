@@ -3,8 +3,10 @@ program Core;
 // satisfy the allocation predicate. Check the implementation of an empty callee
 // separately from the consequences of its declared contract for its callers.
 
-// UnsoundLowering with target-only freshness (fixed). An already-live r satisfied the old
-// membership law on an unchanged heap. The current API requires freshness, so entry is impossible.
+// Guards the encoding's freshness requirement: a membership law without freshness
+// would let an already-live r satisfy it on an unchanged heap. The API requires freshness,
+// so entry is impossible. Verdicts pinned in CounterPipelineBattery.lean and
+// HeapSolverPortfolio.lean.
 procedure Probe.aeReq(r : Ref, inout h : Heap)
 spec {
   requires [rAlloc]: Heap.allocated(h, r);

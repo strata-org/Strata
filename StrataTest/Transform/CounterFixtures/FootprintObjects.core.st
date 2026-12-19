@@ -1,4 +1,7 @@
 program Core;
+
+// Verified design choice: the footprint constructors satisfy the membership and bound laws
+// below; pinned decisively in HeapSolverPortfolio.lean.
 const pos : Field int;
 procedure member(h : Heap, s : Map Ref bool, p : Ref, q : Ref) {
   // A member of the table appears in the footprint built from it.

@@ -1481,10 +1481,12 @@ meta def preAt (route : HeapRoute) : IO Unit := do
 
 -- The types in a function's preconditions are rewritten as those of its body, on the route over
 -- the heap API (`ExposeRef`) as on the monolithic route. On the route over the heap API, the
--- quantifier over `$AnyComposite` becomes one over `Ref` that no `Heap.allocated` guards, which
--- Core's heap API refuses.
+-- quantifier over `$AnyComposite` becomes one over `Ref` with no guard, as it should:
+-- `$AnyComposite` is not a class, so `quantRange` (`Strata/Languages/Cortex/Semantics.lean`)
+-- ranges it over every value of the erased type. Core's heap API admits a `Ref` quantifier
+-- with or without a guard.
 /--
-info: Core type checking failed: heapWellFormed (guarded Ref quantifiers): declaration pos: the quantifier `forall o : Ref` is not guarded: guard o with Heap.allocated, a Map Ref bool select, or equality with a binder-free Ref term (e.g. `forall a b :: m[a] && m[b] ==> a == b`)
+info: Core type checking succeeded.
 -/
 #guard_msgs in
 #eval preAt .heapApi

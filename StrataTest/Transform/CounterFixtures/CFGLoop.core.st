@@ -3,6 +3,10 @@ program Core;
 const Counter.count : Field int;
 const Tag.Counter : Tag;
 
+// Heap programs in CFG form: diamonds and loops with heap-reading guards and invariants.
+// All verdicts, including DropLoop's deliberately unprovable maintenance assert, are
+// pinned in HeapCFG.lean.
+
 // A CFG diamond, no loop: a branch guard that reads the heap.
 procedure Reset(o : Ref, inout h : Heap)
 spec {

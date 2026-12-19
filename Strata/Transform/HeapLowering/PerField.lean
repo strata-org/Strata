@@ -346,8 +346,9 @@ def writes (info : HeapInfo) (ls : Layouts) (v : String) (cs : List Command) :
       |>.flatMap fun
       | (x, .inoutArg w) => if w.name == v then (ls.of q).inouts x.name else []
       | _ => []
-  -- An init declares a local; heapWellFormed excludes heap locals and pure heap outputs.
-  -- A component passed as an input cannot be mutated by the callee in Core.
+  -- An init declares a new local, never the parameter `v` (Core refuses a declaration
+  -- of a name in scope). A component passed as an input cannot be mutated by the callee
+  -- in Core.
   | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.check ..) | .cmd (.assume ..) | .cmd (.cover ..) =>
     []
 
@@ -602,7 +603,8 @@ def Ctx.lowerCommand (c : Ctx) (n : Nat) (cmd : Command) : Except String (List C
 
 /-- A CFG body: every block's commands, its branch guard and its metadata (the loop
     invariants among it) rewritten. The heaps in scope are flat — the parameters plus
-    every block-level heap local — which rule 6 of the admission makes exact. -/
+    every block-level heap local — which Core's CFG type checks make exact: no CFG local
+    shadows a parameter, and each CFG local has one type (`cfgHeapLocals`). -/
 def Ctx.lowerCfg (c : Ctx) (g : DetCFG) : Except String DetCFG := do
   let mut n := 0
   let mut blocks := []
@@ -741,9 +743,12 @@ def lowerDecl (info : HeapInfo) (ls : Layouts) : Decl → Except String Decl
   | d => pure d
 
 /-- At a forward procedure call the callee uses the function definitions visible at
-    the caller's entry. A heap function without its definition can distinguish two
-    source heaps with equal components. Splitting its arguments would lose that
-    distinction. Check every entry that can reach a use, including through helpers. -/
+    the caller's entry, so a heap function defined after the caller is uninterpreted at
+    that entry and defined at the callee's own. The split refuses a program in which an
+    entry can reach a use, including through helpers, before the definition is in scope;
+    it keeps each use of a heap function on the same side of its definition in both
+    layouts. A bodiless heap function has no definition: it is uninterpreted at every
+    use, in both layouts, so its position does not matter. -/
 def checkHeapFunctionScope (p : Program) : Except String Unit := do
   let clients := p.decls.filter (!isApiDecl ·)
   let mut earlierProcs : List String := []
@@ -753,7 +758,7 @@ def checkHeapFunctionScope (p : Program) : Except String Unit := do
       earlierProcs := proc.header.name.name :: earlierProcs
     else if !earlierProcs.isEmpty then
       for f in d.functions do
-        if f.inputs.values.any isHeapTy then
+        if f.body.isSome && f.inputs.values.any isHeapTy then
           lateFunctions := (f.name.name, earlierProcs) :: lateFunctions
   if lateFunctions.isEmpty then return
 

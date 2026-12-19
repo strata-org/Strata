@@ -124,7 +124,7 @@ def tableWrite (table key value : Expr) : Expr :=
 private def isLoopTemporary (x : CoreIdent) : Bool :=
   match x.name.splitOn NameMangling.monoDelim with
   | ["$__heap", "new", n, role] => n.toNat?.isSome && role == "tag"
-  | ["$__heap", "table", n] => n.toNat?.isSome
+  | ["$__heap", "$__table", n] => n.toNat?.isSome
   | ["$__heap", "crossRead", _, _, _] => true
   | _ => false
 

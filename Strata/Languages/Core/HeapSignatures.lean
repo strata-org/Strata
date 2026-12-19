@@ -115,8 +115,8 @@ def heapNewProc : Procedure :=
     body := .abstract }
 
 /-- `$__heap.fresh(h, t)`: the private witness for the reference `Heap.new` returns.
-    Clients cannot invoke or name it (rule 8); the elaboration installs the concrete
-    allocator, which does not use it. -/
+    Its name is reserved (`$__`), and a client use is a heap outside the heap API; the
+    elaboration installs the concrete allocator, which does not use it. -/
 def freshFunc : Function := fn "$__heap.fresh" [("h", heapTy), ("t", tagTy)] refTy
 /-- `$__heap.allocate(h, t)`: the private witness for the heap `Heap.new` returns. -/
 def allocateFunc : Function := fn "$__heap.allocate" [("h", heapTy), ("t", tagTy)] heapTy

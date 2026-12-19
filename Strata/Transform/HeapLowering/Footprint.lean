@@ -193,7 +193,9 @@ def materialize (cmd : Command) : StateM Nat (List Command) := do
       unless totalConstructor sub do return (none, [])
       let n ← get
       set (n + 1)
-      let x : CoreIdent := ⟨genName ["table", toString n], ()⟩
+      -- The `$__` part keeps the name apart from every heap component
+      -- `$__heap#<heap>#<field>`: no client heap name starts with `$__`.
+      let x : CoreIdent := ⟨genName ["$__table", toString n], ()⟩
       let table := LExpr.read heapLoc x (some locsTy)
       let init := initTable (.cmd (.init x (.forAll [] locsTy) (.det sub) md))
       return (some table, init)) e

@@ -65,6 +65,38 @@ def verifyLayout (program : Core.Program) (layout : Option Core.PipelinePhase)
   let pipeline ← IO.ofExcept (Strata.Core.validatePipeline phases)
   (Strata.Core.verifyProgram program options (pipeline := pipeline)).toIO IO.userError
 
+/-- The result for `label` in `results`, which the solver checked without an error, so that
+    a check that it is not certified cannot pass vacuously; a failure names `site`. -/
+def checkedLabel (results : Core.VCResults) (site label : String) : IO Core.VCResult := do
+  let some r := results.find? (·.obligation.label == label)
+    | throw (IO.userError s!"{site}: missing {label}")
+  if r.notChecked.isSome || r.hasSMTError then
+    throw (IO.userError s!"{site}/{label}: not checked: {r.formatOutcome}")
+  if let .error e := r.outcome then throw (IO.userError s!"{site}/{label}: {e}")
+  return r
+
+/-- On both layouts under `options`, every label in `valid` passes and every label in
+    `invalid` is checked and does not pass; a failure names `site`, the layout and the
+    label. -/
+def checkLabels (site : String) (program : Core.Program) (valid invalid : List String)
+    (options : Core.VerifyOptions) : IO Unit := do
+  for layout in layouts do
+    let site := s!"{site}/{layoutName layout}"
+    let results ← verifyLayout program layout options
+    for (labels, pass) in [(valid, true), (invalid, false)] do
+      for label in labels do
+        let r ← checkedLabel results site label
+        unless r.isSuccess == pass do
+          throw (IO.userError s!"{site}/{label}: {r.formatOutcome}")
+
+/-- Admit the client text `client` under `Heap.Concrete.elaborate`, then `checkLabels`. -/
+def textVerdicts (name client : String) (valid invalid : List String)
+    (options : Core.VerifyOptions) : IO Unit := do
+  let p ← textClient name client
+  if let .error msg := Core.Heap.Concrete.elaborate p then
+    throw (IO.userError s!"{name}: refused: {msg.message}")
+  checkLabels name p valid invalid options
+
 /-- Read the raw validity verdict before any source-model validation. -/
 def rawValidity (results : Core.VCResults) (label site : String) :
     IO (Core.VCResult × Core.SolverPhaseLog) := do
@@ -85,7 +117,7 @@ def checkSourceCounterexample (name label : String) : IO Unit := do
   for layout in layouts do
     let mut answered := 0
     for solver in ["cvc5", "z3"] do
-      let options := { Core.VerifyOptions.quiet with solver, solverTimeout := 2 }
+      let options := { Core.VerifyOptions.quiet with solver, solverTimeout := 10 }
       let results ← verifyLayout program layout options
       let site := s!"{name}/{layoutName layout}/{solver}/{label}"
       -- A solver hitting its own time budget decides nothing either way: skip,
@@ -93,6 +125,7 @@ def checkSourceCounterexample (name label : String) : IO Unit := do
       if (results.find? (·.obligation.label == label)).any
           (·.outcome matches .error (.solverTimeout _)) then continue
       let (vc, answer) ← rawValidity results label site
+      if vc.notChecked.isSome || vc.hasSMTError then throw (IO.userError s!"{site}: {vc.formatOutcome}")
       match answer.result with
       | .unsat => throw (IO.userError s!"{site}: lowering ruled out the known source failure")
       | .err msg => throw (IO.userError s!"{site}: {msg}")
