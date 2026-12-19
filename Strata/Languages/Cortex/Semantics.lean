@@ -19,18 +19,15 @@ public import Strata.DL.Imperative.StmtCFGCallSemantics
 
 An event-trace small-step relation over Cortex configurations. It covers the base commands,
 the object and array commands, calls and virtual calls, `throw`, exception tables and the
-`raised` outcome. It has no step for the `opaque` command. A call or a virtual call of an abstract
-procedure, one without a body or with an opaque body (`Procedure.isAbstract`), is read by the
-procedure's contract (`CallProc.abstract`).
+`raised` outcome. A call or a virtual call of an abstract procedure, one without a body or with an
+opaque body (`Procedure.isAbstract`), is read by the procedure's contract (`CallProc.abstract`).
 
 Values are Core's semantic values (`Lambda.SemValue`) and expressions evaluate by
 `Core.Expression.eval` under the factory of the environment. Evaluation types an expression by
 its annotations, so an operator without a type annotation has no value, nor has any expression
-that contains one. The wire format builds every operator without an annotation, and the Laurel
-translation builds some without one, such as calls of functions that are not built-in
-operators: the relation has no run of such a program past the first command or jump that
-evaluates such an expression. Annotating the operators on the
-Cortex route is a follow-up.
+that contains one. The wire reader (`wireToCortexForRun`) and the Laurel translation
+(`FromLaurel.run`) annotate the operators of a program the type checker accepts as the checker
+types them (`TypeCheck.annotateOps`); `Wire.Program.toCortex` alone leaves them bare.
 
 - **Objects.** An object, a class value, is a value of the sort `$Composite`, which has no null.
   `Tag` has one constant `C$Tag` per composite `C`, all distinct (`RefTagModel`), and the tag of
@@ -154,7 +151,6 @@ abbrev GExpr (L : Type) := Lambda.LExpr Core.CoreLParams.mono L
   | .arrayLength _ a _ => [a]
   | .instanceOfComponent _ o a _ => [o, a]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
-  | .opaque _ _ _ keys _ => keys.map (·.1)
   | .snapshot _ _ => []
 
 /-- The expressions of `p`, the ones `UnorderedProgram.mapExprs` maps and the bodies of the
@@ -216,7 +212,7 @@ not carry: a time binder in the constraint of a constrained type, or in a comput
   | .cmd (.set l _ _) => l.assigned
   | .new x _ _ _ | .instanceOf x _ _ _ => [x]
   | .cast x _ _ _ _ | .newArray x _ _ _ | .readElem x _ _ _ _ | .arrayLength x _ _ => [x]
-  | .instanceOfComponent x _ _ _ | .opaque x .. => [x]
+  | .instanceOfComponent x _ _ _ => [x]
   | .call lhs .. | .virtualCall lhs .. => lhs
   | _ => []
 
@@ -228,7 +224,7 @@ not carry: a time binder in the constraint of a constrained type, or in a comput
   | .instanceOf _ _ _ md | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
-  | .opaque _ _ _ _ md | .snapshot _ md => md
+  | .snapshot _ md => md
 
 /-- The check of precondition `pre` at a call at `callMd`: located at the call, with the
 precondition's property summary. -/

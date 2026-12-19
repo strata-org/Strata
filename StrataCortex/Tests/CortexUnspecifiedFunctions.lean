@@ -11,33 +11,42 @@ meta import StrataCortex.Tests.Util.TestCortex
 /-!
 # Unspecified values
 
-Runs of `opaque` commands on the Cortex interpreter: an unspecified value may be copied, stored and passed; `==`
-between two values of one tag is decided when their keys are equal; a check the value would decide is not decided;
-another use that the value would decide stops the run, or is an interpreter error where Core's interpreter evaluates
-it. Then every route to Core, and the programs that `checkOpaque` refuses.
+Runs of functions without a body on the Cortex interpreter, whose values are unspecified: such a value may be copied,
+stored and passed; `==` between two values of one function is decided when their arguments are equal; a check the value
+would decide is not decided; another use that the value would decide stops the run, or is an interpreter error where
+Core's interpreter evaluates it. Then every route to Core, and the declarations and applications that are refused.
 -/
 
 open Strata Cortex.Wire
 open Cortex.TestCortex
 
-namespace Cortex.OpaqueTest
+namespace Cortex.UnspecifiedFunctionsTest
 
 meta def bv (n : Int) : Wire.Expr := .bv 32 n
 
-/-- `x`, an unspecified value of tag `tag` whose one key is `k`, at `at_ n`. -/
-meta def hash (x tag : String) (k : Int) (n : Nat) : List Cmd :=
-  [.init x bv32 none (at_ n), .opaque x bv32 tag [{ value := bv k, ty := bv32 }] (at_ n)]
+/-- A function without a body from `ins` to `out`. -/
+meta def fn (name : String) (ins : List Ty) (out : Ty) : Wire.Function :=
+  { name, inputs := ins.zipIdx.map fun (t, i) => { name := s!"k{i}", ty := t }, output := out }
+
+/-- `x`, the value of the function `f` at `k`, at `at_ n`. -/
+meta def hash (x f : String) (k : Int) (n : Nat) : List Cmd :=
+  [.init x bv32 none (at_ n), .set x (some (.op f [bv k])) (at_ n)]
 
 meta def program : Wire.Program :=
   { composites := [{ name := "Box", extending := [], fields := [{ name := "h", ty := bv32 }] }],
-    constrained := [],
-    globals := [{ name := "G", ty := bv32, init := none, source := at_ 0 }],
+    constrained := [
+      { name := "I31", base := bv32, binder := "$v", constraint := .op "Bv32.SLe" [bv 0, .var "$v"],
+        witness := some (bv 0) }],
+    globals := [{ name := "G", ty := bv32, init := some (.op "Y" [bv 1]), source := at_ 0 }],
+    functions := [fn "T" [bv32] bv32, fn "U" [bv32] bv32, fn "L" [] .int, fn "Q" [bv32] bv32, fn "P" [bv32] bv32,
+      fn "R" [.named "Box"] bv32, fn "K" [bv32, .int] bv32, fn "I" [] .int, fn "S" [] .string, fn "F" [] .real,
+      fn "H" [] .real, fn "W" [] .u16String, fn "V" [bv32] bv32, fn "Y" [bv32] bv32],
     procedures := [
       { name := "id", inputs := [{ name := "x", ty := bv32 }], outputs := [{ name := "r", ty := bv32 }],
         throws := none, requires := [], entry := false, source := at_ 1,
         body := some { entry := "b0", handlers := [], blocks := [
           blk "b0" [.set "r" (some (.var "x")) (at_ 2)] (.finish (at_ 3))] } },
-      -- Equal keys: the same value.
+      -- Equal arguments: the same value.
       entry "equalKeys" 10 (hash "a" "T" 5 11 ++ hash "b" "T" 5 12 ++ [
         .assert "same" (.eq (.var "a") (.var "b")) none (at_ 13)]),
       -- Stored in a field and an array element, returned by a call, and copied.
@@ -57,7 +66,7 @@ meta def program : Wire.Program :=
         .assert "after" (.bool false) none (at_ 34)]),
       entry "differentTags" 40 (hash "a" "T" 5 41 ++ hash "b" "U" 5 42 ++ [
         .assert "same" (.eq (.var "a") (.var "b")) none (at_ 43)]),
-      -- A comparison with a literal is not decided; the comparison of equal keys beside it is.
+      -- A comparison with a literal is not decided; the comparison of equal arguments beside it is.
       entry "concrete" 50 (hash "a" "T" 5 51 ++ hash "b" "T" 5 51 ++ [
         .assert "five" (.op "Bool.And" [.eq (.var "a") (.var "b"), .op "Bool.Not" [.eq (.var "a") (bv 5)]]) none
           (at_ 52)]),
@@ -80,7 +89,7 @@ meta def program : Wire.Program :=
         .init "arr" (.array bv32) none (at_ 82), .newArray "arr" bv32 (.int 1) (at_ 82),
         .init "d" bv32 none (at_ 83), .readElem "d" (.var "arr") (.op "Bv32.ToInt" [.var "a"]) bv32 (at_ 83)]),
       -- So does its use as it is where a step needs a literal, as an array's length.
-      entry "length" 370 [.init "n" .int none (at_ 371), .opaque "n" .int "L" [] (at_ 371),
+      entry "length" 370 [.init "n" .int none (at_ 371), .set "n" (some (.op "L" [])) (at_ 371),
         .init "arr" (.array bv32) none (at_ 372), .newArray "arr" bv32 (.var "n") (at_ 372)],
       -- A use in a callee stops the run there.
       { name := "helper", inputs := [{ name := "x", ty := bv32 }], outputs := [{ name := "r", ty := bv32 }],
@@ -99,25 +108,19 @@ meta def program : Wire.Program :=
         .call [] "brancher" [.var "a", .var "b"] (at_ 163)]),
       entry "calleeBranchDecided" 165 (hash "a" "T" 5 166 ++ hash "b" "T" 5 167 ++ [
         .call [] "brancher" [.var "a", .var "b"] (at_ 168)]),
-      -- An `opaque` command assigns its variable, so copy propagation keeps the copy of its old value.
-      entry "reassigned" 240 [
-        .init "a" bv32 none (at_ 241), .call ["a"] "id" [bv 1] (at_ 241),
-        .init "c" bv32 (some (.var "a")) (at_ 242),
-        .opaque "a" bv32 "T" [{ value := bv 5, ty := bv32 }] (at_ 243),
-        .assert "old" (.eq (.var "c") (bv 1)) none (at_ 244)],
-      -- A key is evaluated.
+      -- An argument is evaluated.
       entry "computedKey" 250 (hash "b" "T" 5 251 ++ [
         .init "x" bv32 (some (.op "Bv32.Add" [bv 2, bv 2])) (at_ 252),
         .init "a" bv32 none (at_ 254),
-        .opaque "a" bv32 "T" [{ value := .op "Bv32.Add" [.var "x", bv 1], ty := bv32 }] (at_ 254),
+        .set "a" (some (.op "T" [.op "Bv32.Add" [.var "x", bv 1]])) (at_ 254),
         .assert "same" (.eq (.var "a") (.var "b")) none (at_ 255)]),
-      -- A key or the variable may be a global.
+      -- An argument or the variable may be a global, in a callee too.
       { name := "keyFromG", inputs := [], outputs := [{ name := "r", ty := bv32 }], throws := none, requires := [],
         entry := false, source := at_ 260, body := some { entry := "b0", handlers := [], blocks := [
-          blk "b0" [.opaque "r" bv32 "T" [{ value := .var "G", ty := bv32 }] (at_ 261)] (.finish (at_ 262))] } },
+          blk "b0" [.set "r" (some (.op "T" [.var "G"])) (at_ 261)] (.finish (at_ 262))] } },
       { name := "writeG", inputs := [], outputs := [], throws := none, requires := [], entry := false,
         source := at_ 263, body := some { entry := "b0", handlers := [], blocks := [
-          blk "b0" [.opaque "G" bv32 "T" [{ value := bv 6, ty := bv32 }] (at_ 264)] (.finish (at_ 265))] } },
+          blk "b0" [.set "G" (some (.op "T" [bv 6])) (at_ 264)] (.finish (at_ 265))] } },
       entry "globals" 270 (hash "b" "T" 5 271 ++ hash "c" "T" 6 272 ++ [
         .set "G" (some (bv 5)) (at_ 273),
         .init "a" bv32 none (at_ 274), .call ["a"] "keyFromG" [] (at_ 274),
@@ -163,40 +166,64 @@ meta def program : Wire.Program :=
         ensures := [{ label := "nonzero", cond := .op "Bool.Not" [.eq (.var "r") (bv 0)], summary := none,
                       source := at_ 231 }],
         body := some { entry := "b0", handlers := [], blocks := [
-          blk "b0" [.opaque "r" bv32 "T" [{ value := .var "x", ty := bv32 }] (at_ 232)] (.finish (at_ 233))] } },
+          blk "b0" [.set "r" (some (.op "T" [.var "x"])) (at_ 232)] (.finish (at_ 233))] } },
       entry "ensured" 235 [.init "h" bv32 none (at_ 236), .call ["h"] "hashOf" [bv 5] (at_ 236)],
-      -- A key may be an unspecified value: equal when its tag and keys are.
+      -- A function applied only outside a body has unspecified values too, as `V` in a precondition and `Y` in the
+      -- initializer of `G`.
+      { name := "keyed", inputs := [{ name := "x", ty := bv32 }], outputs := [], throws := none,
+        requires := [{ cond := .eq (.op "V" [.var "x"]) (.op "V" [bv 1]), summary := none }], entry := false,
+        source := at_ 240,
+        body := some { entry := "b0", handlers := [], blocks := [blk "b0" [] (.finish (at_ 241))] } },
+      entry "inPrecondition" 242 [.call [] "keyed" [bv 1] (at_ 243), .call [] "keyed" [bv 2] (at_ 244)],
+      entry "inInitializer" 245 [.assert "one" (.eq (.var "G") (bv 1)) none (at_ 246)],
+      -- Under `old`, an application reads its arguments at entry.
+      { name := "bumped", inputs := [{ name := "x", ty := bv32 }], outputs := [], throws := none, requires := [],
+        entry := false, source := at_ 420, body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.set "x" (some (.op "Bv32.Add" [.var "x", bv 1])) (at_ 421),
+            .assert "entry" (.eq (.old (.op "T" [.var "x"])) (.op "T" [.op "Bv32.Sub" [.var "x", bv 1]])) none
+              (at_ 422),
+            .assert "moved" (.eq (.old (.op "T" [.var "x"])) (.op "T" [.var "x"])) none (at_ 423)]
+            (.finish (at_ 424))] } },
+      entry "underOld" 425 [.call [] "bumped" [bv 5] (at_ 426)],
+      -- An argument may be an unspecified value: equal when its function and arguments are.
       entry "nestedKeys" 100 (hash "q" "Q" 1 101 ++ hash "r" "Q" 1 102 ++ hash "s" "Q" 2 103 ++ [
-        .init "a" bv32 none (at_ 104), .opaque "a" bv32 "P" [{ value := .var "q", ty := bv32 }] (at_ 104),
-        .init "b" bv32 none (at_ 105), .opaque "b" bv32 "P" [{ value := .var "r", ty := bv32 }] (at_ 105),
-        .init "c" bv32 none (at_ 106), .opaque "c" bv32 "P" [{ value := .var "s", ty := bv32 }] (at_ 106),
+        .init "a" bv32 none (at_ 104), .set "a" (some (.op "P" [.var "q"])) (at_ 104),
+        .init "b" bv32 none (at_ 105), .set "b" (some (.op "P" [.var "r"])) (at_ 105),
+        .init "c" bv32 none (at_ 106), .set "c" (some (.op "P" [.var "s"])) (at_ 106),
         .assert "same" (.eq (.var "a") (.var "b")) none (at_ 107),
         .assert "other" (.eq (.var "a") (.var "c")) none (at_ 108)]),
-      -- A key may be a reference: equal when it is the same object.
+      -- An argument may be a reference: equal when it is the same object.
       entry "refKeys" 310 [
         .init "o" (.named "Box") none (at_ 311), .new "o" "Box" (at_ 311),
         .init "p" (.named "Box") none (at_ 312), .new "p" "Box" (at_ 312),
-        .init "a" bv32 none (at_ 313), .opaque "a" bv32 "R" [{ value := .var "o", ty := .named "Box" }] (at_ 313),
-        .init "b" bv32 none (at_ 314), .opaque "b" bv32 "R" [{ value := .var "o", ty := .named "Box" }] (at_ 314),
-        .init "c" bv32 none (at_ 315), .opaque "c" bv32 "R" [{ value := .var "p", ty := .named "Box" }] (at_ 315),
+        .init "a" bv32 none (at_ 313), .set "a" (some (.op "R" [.var "o"])) (at_ 313),
+        .init "b" bv32 none (at_ 314), .set "b" (some (.op "R" [.var "o"])) (at_ 314),
+        .init "c" bv32 none (at_ 315), .set "c" (some (.op "R" [.var "p"])) (at_ 315),
         .assert "same" (.eq (.var "a") (.var "b")) none (at_ 316),
         .assert "other" (.eq (.var "a") (.var "c")) none (at_ 317)],
-      -- Keys of two types: equal when each is.
+      -- Arguments of two types: equal when each is.
       entry "twoKeys" 320 ([("a", 6), ("b", 6), ("c", 7)].flatMap (fun (x, k) => [.init x bv32 none (at_ 321),
-          .opaque x bv32 "K" [{ value := bv 5, ty := bv32 }, { value := .int k, ty := .int }] (at_ 321)]) ++ [
+          .set x (some (.op "K" [bv 5, .int k])) (at_ 321)]) ++ [
         .assert "same" (.eq (.var "a") (.var "b")) none (at_ 322),
         .assert "other" (.eq (.var "a") (.var "c")) none (at_ 323)]),
-      -- Values of the other types, of no key.
+      -- Values of the other types, of no argument.
       entry "otherTypes" 330 [
-        .init "i" .int none (at_ 331), .opaque "i" .int "I" [] (at_ 331),
-        .init "s" .string none (at_ 332), .opaque "s" .string "S" [] (at_ 332),
-        .init "r" .real none (at_ 333), .opaque "r" .real "F" [] (at_ 333),
-        .init "q" .real none (at_ 334), .opaque "q" .real "G" [] (at_ 334),
-        .init "u" .u16String none (at_ 338), .opaque "u" .u16String "W" [] (at_ 338),
+        .init "i" .int none (at_ 331), .set "i" (some (.op "I" [])) (at_ 331),
+        .init "s" .string none (at_ 332), .set "s" (some (.op "S" [])) (at_ 332),
+        .init "r" .real none (at_ 333), .set "r" (some (.op "F" [])) (at_ 333),
+        .init "q" .real none (at_ 334), .set "q" (some (.op "H" [])) (at_ 334),
+        .init "u" .u16String none (at_ 338), .set "u" (some (.op "W" [])) (at_ 338),
         .assert "int" (.eq (.var "i") (.int 0)) none (at_ 335),
         .assert "string" (.eq (.var "s") (.str "")) none (at_ 336),
         .assert "real" (.eq (.var "r") (.var "q")) none (at_ 337),
-        .assert "u16String" (.eq (.var "u") (.u16str [])) none (at_ 339)]] }
+        .assert "u16String" (.eq (.var "u") (.u16str [])) none (at_ 339)],
+      -- An application is an unspecified value wherever it is, as in a check: equal arguments give the same value.
+      entry "inline" 390 [
+        .assert "same" (.eq (.op "T" [bv 5]) (.op "T" [bv 5])) none (at_ 391),
+        .assert "other" (.eq (.op "T" [bv 5]) (.op "T" [bv 6])) none (at_ 392),
+        .init "c" bv32 (some (.op "Bv32.Add" [.op "T" [bv 5], bv 1])) (at_ 393)],
+      -- A variable of a constrained type takes the value, and its constraint is checked as at any assignment.
+      entry "constrained" 395 [.init "x" (.named "I31") none (at_ 396), .set "x" (some (.op "T" [bv 5])) (at_ 396)]] }
 
 /--
 info: 33: assertion is not decided: implementation-defined: T of different keys may collide
@@ -222,13 +249,20 @@ info: 33: assertion is not decided: implementation-defined: T of different keys 
 227: the interpreter fails here: an expression did not evaluate
 231: assertion is not decided: implementation-defined: T is unspecified
 236: the run stops here: implementation-defined: T is unspecified
+244: assertion is not decided: implementation-defined: V of different keys may collide
+244: the run stops here: implementation-defined: V of different keys may collide
+246: assertion is not decided: implementation-defined: Y is unspecified
+423: assertion is not decided: implementation-defined: T of different keys may collide
 108: assertion is not decided: implementation-defined: P of different keys may collide
 317: assertion is not decided: implementation-defined: R of different keys may collide
 323: assertion is not decided: implementation-defined: K of different keys may collide
 335: assertion is not decided: implementation-defined: I is unspecified
 336: assertion is not decided: implementation-defined: S is unspecified
-337: assertion is not decided: implementation-defined: F and G are unspecified
+337: assertion is not decided: implementation-defined: F and H are unspecified
 339: assertion is not decided: implementation-defined: W is unspecified
+392: assertion is not decided: implementation-defined: T of different keys may collide
+393: the run stops here: implementation-defined: T is unspecified
+396: assertion is not decided: implementation-defined: T is unspecified
 stop: 'differentKeys'
 stop: 'differentTags'
 stop: 'concrete'
@@ -244,10 +278,15 @@ stop: 'assumed'
 stop: 'stuckAssumption'
 stop: 'required'
 stop: 'ensured'
+stop: 'inPrecondition'
+stop: 'inInitializer'
+stop: 'underOld'
 stop: 'nestedKeys'
 stop: 'refKeys'
 stop: 'twoKeys'
 stop: 'otherTypes'
+stop: 'inline'
+stop: 'constrained'
 error: 'zeroDivisor': an expression did not evaluate
 error: 'zeroIndex': an expression did not evaluate
 error: 'argument': an expression did not evaluate
@@ -267,11 +306,8 @@ meta def verify (p : Wire.Program) : IO Unit := do
     let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
     for r in rs do IO.println s!"{route}: {r.obligation.label}: {r.formatOutcome}"
 
--- On every route to Core, a tag is an uninterpreted function of the keys. A variable named `Null`,
--- also as the target of an `opaque` command, is no name of the heap API, whose null reference is
--- `Ref.null`, so the route over the heap API, which refuses the heap API's names
--- (`ExposeRef.apiNamesPass`), keeps it. Its failure is on a path through `Heap.new`, which Core's
--- heap API reports unknown.
+-- On every route to Core, a function without a body is uninterpreted. Over the heap API, the failure is on a path
+-- through `Heap.new`, which Core's heap API reports unknown.
 /--
 info: default: equalKeys: ✅ pass
 default: differentKeys: ❌ fail
@@ -287,26 +323,26 @@ heap API: sameObject: ✅ pass
 -/
 #guard_msgs in
 #eval verify
-  { composites := [{ name := "Box", extending := [], fields := [] }], constrained := [], procedures := [
+  { composites := [{ name := "Box", extending := [], fields := [] }], constrained := [],
+    functions := [fn "T" [bv32] bv32, fn "I" [.named "Box"] bv32], procedures := [
       entry "main" 100 (hash "a" "T" 5 101 ++ hash "b" "T" 5 102 ++ hash "c" "T" 6 103 ++ [
         .init "o" (.named "Box") none (at_ 104), .new "o" "Box" (at_ 104),
-        .init "Null" bv32 none (at_ 105),
-        .opaque "Null" bv32 "I" [{ value := .var "o", ty := .named "Box" }] (at_ 105),
-        .init "d" bv32 none (at_ 106), .opaque "d" bv32 "I" [{ value := .var "o", ty := .named "Box" }] (at_ 106),
+        .init "e" bv32 none (at_ 105), .set "e" (some (.op "I" [.var "o"])) (at_ 105),
+        .init "d" bv32 none (at_ 106), .set "d" (some (.op "I" [.var "o"])) (at_ 106),
         .assert "equalKeys" (.eq (.var "a") (.var "b")) none (at_ 107),
         .assert "differentKeys" (.eq (.var "a") (.var "c")) none (at_ 108),
-        .assert "sameObject" (.eq (.var "Null") (.var "d")) none (at_ 109)])] }
+        .assert "sameObject" (.eq (.var "e") (.var "d")) none (at_ 109)])] }
 
-/-- `x`, an unspecified value of tag `N` whose one key is a null reference of the Java prelude's `NullableRef`, at
-`at_ n`. -/
+/-- `x`, the value of the function `N` at a null reference of the Java prelude's `NullableRef`, at `at_ n`. -/
 meta def nullKeyed (x : String) (n : Nat) : List Cmd :=
-  [.init x bv32 none (at_ n), .opaque x bv32 "N" [{ value := .op "Null" [], ty := .named "NullableRef" }] (at_ n)]
+  [.init x bv32 none (at_ n), .set x (some (.op "N" [.op "Null" []])) (at_ n)]
 
--- A key may be of a prelude's datatype, which the program then gets, as when it declares something of that type.
+-- An argument may be of a prelude's datatype, which the program then gets, as when it declares something of that type.
 #guard_msgs in
 #eval interpret
   { composites := [{ name := "java.lang.Object", extending := [], fields := [] }], constrained := [],
-    preludes := ["java"], procedures := [entry "nullKey" 340 (nullKeyed "a" 341 ++ nullKeyed "b" 342 ++ [
+    functions := [fn "N" [.named "NullableRef"] bv32], preludes := ["java"],
+    procedures := [entry "nullKey" 340 (nullKeyed "a" 341 ++ nullKeyed "b" 342 ++ [
       .assert "same" (.eq (.var "a") (.var "b")) none (at_ 343)])] }
 
 /-- What `Cortex.checkWire` says of `p`. -/
@@ -319,25 +355,49 @@ meta def mainOf (cmds : List Cmd) : Wire.Program :=
     constrained := [
       { name := "I31", base := bv32, binder := "$v", constraint := .op "Bv32.SLe" [bv 0, .var "$v"],
         witness := some (bv 0) }],
-    procedures := [entry "main" 110 cmds] }
+    functions := [fn "T" [bv32] bv32], procedures := [entry "main" 110 cmds] }
 
--- A tag has one signature, and its value type is one `opaqueValueTy` admits: the type of the variable set.
+-- A function without a body has a name that no other function, Core's included, and no procedure has, parameters of
+-- distinct names and a result type that `opaqueValueTy` admits, and is applied as Core types it.
 /--
-info: invalid Cortex program: 'main': opaque 'T' is used with two signatures
-invalid Cortex program: 'main': opaque 'T' is used with two signatures
-invalid Cortex program: 'main': opaque 'R' has type Box, not int, real, a string type or a bitvector type
-invalid Cortex program: 'main': opaque 'B' has type bool, not int, real, a string type or a bitvector type
-invalid Cortex program: 'main': opaque 'T' gives x, of type I31, a value of type bv32
+info: invalid Cortex program: duplicate function 'T'
+invalid Cortex program: function 'Int.Add' has the name of a Core function
+invalid Cortex program: function 'main' has the name of a procedure
+invalid Cortex program: duplicate parameter of function 'K' 'k'
+invalid Cortex program: function 'R' has result type Box, not int, real, a string type or a bitvector type
+invalid Cortex program: function 'B' has result type bool, not int, real, a string type or a bitvector type
+Cortex lowering failed: GroundAnnots: the program does not type-check: procedure main: Impossible to unify (arrow bv32 bv32) with (arrow bv64 $__ty0).
+First mismatch: bv32 with bv64.
 -/
 #guard_msgs in
 #eval do
-  typeCheck (mainOf (hash "a" "T" 5 111 ++ ([
-    .init "b" bv32 none (at_ 112), .opaque "b" bv32 "T" [{ value := .bv 64 5, ty := .bv 64 }] (at_ 112)] : List Cmd)))
-  typeCheck (mainOf (hash "a" "T" 5 111 ++ ([
-    .init "b" (.bv 64) none (at_ 112), .opaque "b" (.bv 64) "T" [{ value := bv 5, ty := bv32 }] (at_ 112)] : List Cmd)))
-  typeCheck (mainOf [.init "o" (.named "Box") none (at_ 113), .opaque "o" (.named "Box") "R" [] (at_ 113)])
-  typeCheck (mainOf [.init "o" .bool none (at_ 114), .opaque "o" .bool "B" [] (at_ 114)])
-  typeCheck (mainOf [.init "x" (.named "I31") none (at_ 115), .opaque "x" bv32 "T" [] (at_ 115)])
+  typeCheck { mainOf [] with functions := [fn "T" [] .int, fn "T" [] .int] }
+  typeCheck { mainOf [] with functions := [fn "Int.Add" [.int, .int] .int] }
+  typeCheck { mainOf [] with functions := [fn "main" [] .int] }
+  let k : Wire.Param := { name := "k", ty := bv32 }
+  typeCheck { mainOf [] with functions := [{ name := "K", inputs := [k, k], output := bv32 }] }
+  typeCheck { mainOf [] with functions := [fn "R" [] (.named "Box")] }
+  typeCheck { mainOf [] with functions := [fn "B" [] .bool] }
+  typeCheck (mainOf [.init "b" bv32 none (at_ 112), .set "b" (some (.op "T" [.bv 64 5])) (at_ 112)])
+
+/-- An entry whose jump compares `x` with one, in a program that declares `fns`. -/
+meta def jumper (fns : List Wire.Function) (x : Wire.Expr) : Wire.Program :=
+  { composites := [], constrained := [], functions := fns, procedures := [
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true, source := at_ 400,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "i" bv32 (some (bv 0)) (at_ 401)]
+            (.condGoto (.op "Bv32.SLt" [x, bv 1]) "b1" "b1" (at_ 402)),
+          blk "b1" [] (.finish (at_ 403))] } }] }
+
+-- The interpreter assigns a jump's condition to a variable first, so as to stop there at an unspecified value, only in
+-- a program that applies a function without a body: one that only declares it runs as without it.
+#guard
+  let blocks (p : Wire.Program) := (Cortex.wireToCortexForRun p >>= Cortex.Interp.lower).toOption.map fun m =>
+    m.procedures.map fun q => (q.body.map (·.cfg.blocks.map (·.1))).getD []
+  match blocks (jumper [] (.var "i")), blocks (jumper [fn "T" [bv32] bv32] (.var "i")),
+      blocks (jumper [fn "T" [bv32] bv32] (.op "T" [.var "i"])) with
+  | some plain, some declared, some applied => declared == plain && applied != plain
+  | _, _, _ => false
 
 -- Each value type has the literal default that `unspecifiedUse?` puts in place of an unspecified value.
 #guard ([.int, .real, .string, .cpString, .u16String, .u8String, .u32String, .bitvec 8, .bitvec 32, .bitvec 64] :
@@ -345,11 +405,11 @@ invalid Cortex program: 'main': opaque 'T' gives x, of type I31, a value of type
   Cortex.opaqueValueTy (.forAll [] t) && (Cortex.Interp.literalDefault (.forAll [] t)).isSome
 #guard !Cortex.opaqueValueTy (.forAll [] .bool)
 
--- The direct interpreter refuses the command.
-/-- info: main: `opaque` is not supported -/
+-- The direct interpreter does not evaluate a function without a body.
+/-- info: main: an expression did not evaluate -/
 #guard_msgs in
 #eval match Cortex.wireToCortex (mainOf (hash "a" "T" 5 111)) >>= (Cortex.interpretProgramDirect · 1000) with
   | .ok o => for (name, reason) in o.errors do IO.println s!"{name}: {reason}"
   | .error e => IO.println e
 
-end Cortex.OpaqueTest
+end Cortex.UnspecifiedFunctionsTest

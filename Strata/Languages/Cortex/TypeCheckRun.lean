@@ -490,13 +490,6 @@ private theorem checkCmd_rel (hok : constrainedOk Γ = true) (hin : inputsOk Γ 
     simp only [checkCmd, Except.bind_is_ok, Except.pure_is_ok] at h
     obtain ⟨-, -, ins, -, args', ha, rfl⟩ := h
     exact ⟨rfl, rfl, rfl, rfl, annotateArgs_rel hok hin hC htys he ha⟩
-  | «opaque» x t g ks md =>
-    simp only [checkCmd, Except.bind_is_ok, Except.pure_is_ok] at h
-    obtain ⟨ks', h, rfl⟩ := h
-    refine ⟨rfl, rfl, rfl, rfl, (mapM_except_rel₂ _ _ _ h).imp_mem fun p hp b hb => ?_⟩
-    simp only [Except.bind_is_ok, Except.pure_is_ok] at hb
-    obtain ⟨fty, -, e', he', rfl⟩ := hb
-    exact ⟨rfl, A (List.mem_map_of_mem hp) he'⟩
   | snapshot l md =>
     simp only [checkCmd, Except.pure_is_ok] at h
     subst h

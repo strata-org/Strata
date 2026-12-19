@@ -1715,8 +1715,7 @@ heap and of bounds checks, over the input's store with `$heap` bound to the heap
 have the values of the output's. An element read assigns the value read, which the output's
 assignment requires to be safe, as closedness gives it; a nondeterministic `set` may keep the
 variable's value, which the inserted assumption then requires to be safe, as the store gives it;
-and the inserted assumption evaluates `Heap.allocated` on the heap. The relation has no step for
-the `opaque` command, so this says nothing about one. -/
+and the inserted assumption evaluates `Heap.allocated` on the heap. -/
 theorem lowered_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {vars vars' : List (String × String)} (hv : VarsAgree vars' vars)
     {ts : List (String × LMonoTy)} (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1)
@@ -1763,9 +1762,6 @@ theorem lowered_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   | writeElem a ie v ety md => exact writeElem_case hrun hoff hcs hck h hwf hha hn hs
   | arrayLength x a md => exact arrayLength_case hrun hv hoff hcs hck h hwf hs
   | instanceOfComponent => cases hcs
-  | «opaque» =>
-    obtain ⟨rfl, rfl⟩ := List.cons.inj hck
-    cases h
   | snapshot l md =>
     cases hcs
     exact snapshot_case hck h hn hs

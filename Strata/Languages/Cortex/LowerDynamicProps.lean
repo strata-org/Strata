@@ -2777,7 +2777,6 @@ theorem checkedCmd_sig {Γ : UnorderedProgram} (hΓ : NamesFree a b Γ) (hbs : S
   | newArray x t len md => exact hone _
   | writeElem arr i v t md => exact hone _
   | throw e md => exact hone _
-  | «opaque» x ty tag keys md => exact hone _
   | snapshot l md => exact hone _
 
 
@@ -3241,11 +3240,10 @@ theorem ltyHasCon_dyn_renamed (t : LTy) :
 /-! ### Commands, bodies, procedures and contexts -/
 
 /-- The types a command states: the type an `init` declares, the type an `instanceOf` tests, and
-the element type of an array command, and the types of an `opaque` command and of its keys. -/
+the element type of an array command. -/
 @[expose] def cmdTys : IRCmd → List LTy
   | .cmd (.init _ ty _ _) => [ty]
   | .instanceOf _ _ ty _ | .newArray _ ty _ _ | .readElem _ _ _ ty _ | .writeElem _ _ _ ty _ => [ty]
-  | .opaque _ ty _ keys _ => ty :: keys.map (·.2)
   | _ => []
 
 /-- Mapping the expression of an `init`'s or a `set`'s right side twice is mapping it once by
@@ -3295,11 +3293,6 @@ theorem mapCmd_congr {g g' : Expr → Expr} {t t' : LTy → LTy} {c : IRCmd}
       forall_exists_index, mapCmd, IRCmd.new.injEq, List.map_inj_left, Prod.mk.injEq, true_and,
       Prod.forall, and_true]
     exact fun x e h => hg e x h
-  | «opaque» x ty tag keys md =>
-    simp_all only [LowerGlobals.cmdExprs, List.mem_map, Prod.exists, exists_and_right,
-      exists_eq_right, forall_exists_index, cmdTys, List.mem_cons, forall_eq_or_imp, mapCmd,
-      IRCmd.opaque.injEq, List.map_inj_left, Prod.mk.injEq, Prod.forall, and_true, true_and]
-    exact fun e x h => ⟨hg e x h, ht.2 x e h⟩
   | _ => simp_all [mapCmd, LowerGlobals.cmdExprs, cmdTys]
 
 /-- The command `c` reads back after `LowerDynamic`: its expressions do (`BoxReady`) and its

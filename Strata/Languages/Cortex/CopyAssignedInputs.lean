@@ -143,8 +143,6 @@ def renameCmd (xs : List String) : IRCmd → IRCmd
   | .virtualCall ls o m as md =>
     .virtualCall (ls.map (renameVar xs)) o m (as.map (renameExpr xs)) md
   | .throw e md => .throw (renameExpr xs e) md
-  | .opaque x ty tag keys md =>
-    .opaque (renameVar xs x) ty tag (keys.map fun (k, t) => (renameExpr xs k, t)) md
   | .snapshot l md => .snapshot l md
 
 /-- A transfer with the variables named in `xs` renamed to their copies. -/

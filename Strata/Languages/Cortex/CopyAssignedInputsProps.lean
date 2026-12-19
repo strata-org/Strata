@@ -96,7 +96,6 @@ theorem renameCmd_nil (c : IRCmd) : renameCmd [] c = c := by
       cases l <;> simp [renameLoc, renameVar_nil, renameExpr_nil]
     cases c <;> simp [renameCmd, renameBaseCmd, renameVar_nil, renameExpr_nil, hm, hloc]
   | new x t is md => simp [renameCmd, renameVar_nil, renameExpr_nil]
-  | «opaque» x t g ks md => simp [renameCmd, renameVar_nil, renameExpr_nil]
   | _ => simp only [renameCmd, renameVar_nil, renameExpr_nil, hl, List.map_id']
 
 /-- Renaming no name leaves a transfer unchanged. -/
@@ -1215,8 +1214,6 @@ theorem renameCmd_vars (xs : List String) (c : IRCmd) :
       | _ => cases e <;> exact ⟨hm rfl, rfl, rfl⟩
     | _ => exact ⟨hm rfl, rfl, rfl⟩
   | new x t is md =>
-    exact ⟨hm (by simp only [renameCmd, IRCmd.exprs, List.map_map, Function.comp_def]), rfl, rfl⟩
-  | «opaque» x t g ks md =>
     exact ⟨hm (by simp only [renameCmd, IRCmd.exprs, List.map_map, Function.comp_def]), rfl, rfl⟩
   | _ => exact ⟨hm rfl, rfl, rfl⟩
 

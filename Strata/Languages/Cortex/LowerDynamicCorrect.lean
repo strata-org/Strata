@@ -77,15 +77,6 @@ theorem irDynFree_renamed (c : IRCmd) :
     simp only [mapCmd, LowerGlobals.cmdExprs, List.map_map, List.mem_map]
     rintro _ ⟨⟨r, e⟩, -, rfl⟩
     exact he e
-  | «opaque» x ty tag keys md =>
-    refine ⟨?_, ?_⟩
-    · simp only [mapCmd, LowerGlobals.cmdExprs, List.map_map, List.mem_map]
-      rintro _ ⟨⟨k, kt⟩, -, rfl⟩
-      exact he k
-    · simp only [mapCmd, cmdTys, List.map_map, List.mem_cons, List.mem_map]
-      rintro _ (rfl | ⟨⟨k, kt⟩, -, rfl⟩)
-      · exact ht ty
-      · exact ht kt
   | _ => simp [IRDynFree, mapCmd, LowerGlobals.cmdExprs, cmdTys, he, ht]
 
 /-- A lowered body mentions no `$Dynamic`. -/

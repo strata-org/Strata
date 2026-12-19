@@ -84,7 +84,6 @@ def cmdExprs : IRCmd → List Expr
   | .instanceOfComponent _ o a _ => [o, a]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .throw e _ => [e]
-  | .opaque _ _ _ keys _ => keys.map (·.1)
   | .snapshot _ _ => []
 
 /-- The variables that a command reads in the state in which it runs. A

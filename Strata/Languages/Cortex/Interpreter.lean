@@ -289,24 +289,23 @@ reference. -/
   HeapEffects.setHeap hs
   pure σ'
 
-/-- The constructor of the values of type `ty` of `opaque` commands (`opaqueValue`). -/
+/-- The constructor of the unspecified values of type `ty` (`opaqueValue`). -/
 @[expose] def opaqueCtor (ty : LMonoTy) : String := s!"$opaque:{mangle ty}"
 
-/-- The function of the keys of the `opaque` commands of `tag` (`opaqueValue`): it has no body. -/
+/-- The function that a value of `tag` applies to the keys (`opaqueValue`). It has no body, so an application of it
+does not evaluate. -/
 @[expose] def opaqueKeys (tag : String) : String := s!"$opaqueKeys:{tag}"
 
-/-- The value of type `ty` of an `opaque` command of `tag` whose keys are `keys`, each with its type: `opaqueCtor ty`
-applied to a closed function whose body applies `opaqueKeys tag` to the keys' values. Core decides it equal to another
-value only when that is the same, of the same tag and keys (`Lambda.LExpr.eql`), and gets stuck at any other use of it.
-The keys are the arguments of a function that returns the closed one: Core evaluates them before it substitutes them,
-and does not evaluate under a binder. -/
-@[expose] def opaqueValue (ty : LMonoTy) (tag : String) (keys : List (Expr × LMonoTy)) : Expr :=
-  let n := keys.length
-  let body := mkCall (opaqueKeys tag) ((List.range n).map fun i => .bvar Core.coreLoc (n - i))
-  let fn := keys.foldr (fun (_, t) f => .abs Core.coreLoc "k" (some t) f) (.abs Core.coreLoc "_" (some .int) body)
-  mkCall (opaqueCtor ty) [mkApp fn (keys.map (·.1))]
+/-- The value of type `ty` of `tag`, a function without a body, at `keys`: `opaqueCtor ty` applied to a function whose
+body applies `opaqueKeys tag` to the keys. The function makes it a value (`Lambda.LExpr.isValue`), as Core does not
+evaluate under a binder. Core decides it equal to another value only when that is the same, of the same tag and keys
+(`Lambda.LExpr.eql`), and gets stuck at any other use of it. -/
+@[expose] def opaqueValue (ty : LMonoTy) (tag : String) (keys : List Core.CoreExpr) : Core.CoreExpr :=
+  let op (n : String) : Core.CoreExpr := .op Core.coreLoc ⟨n, ()⟩ none
+  .app Core.coreLoc (op (opaqueCtor ty))
+    (.abs Core.coreLoc "_" (some .int) (Lambda.LExpr.mkApp Core.coreLoc (op (opaqueKeys tag)) keys))
 
-/-- The tag of `v`, if it is a value of an `opaque` command. -/
+/-- The tag of `v`, if `v` is an unspecified value (`opaqueValue`). -/
 @[expose] def opaqueTag? (v : Expr) : Option String :=
   match v with
   | .app _ (.op _ c _) (.abs _ _ _ body) =>
@@ -317,10 +316,32 @@ and does not evaluate under a binder. -/
     else none
   | _ => none
 
-/-- The free variables of `e` whose values in `σ` are unspecified, each with its value's tag. -/
-@[expose] def unspecifiedIn (σ : Core.Expression.Ident → Option Expr) (e : Expr) :
-    List (Core.Expression.Ident × String) :=
-  (Imperative.HasFvars.getFvars (P := CortexExpression) e).filterMap fun x => (σ x >>= opaqueTag?).map (x, ·)
+/-- `e` with each of the largest subexpressions whose values at `σ` are unspecified, such as a variable that holds one
+or the application of a function without a body (`unspecifiedFunction`), replaced by `g` of its value. -/
+@[expose] partial def mapUnspecified {m : Type → Type} [Monad m] (fuel : Nat) (f : LFactory)
+    (σ : Core.Expression.Ident → Option Expr) (g : Expr → m Expr) (e : Expr) : m Expr :=
+  match (InterpLang.boundedEval (P := CortexExpression) fuel f σ e).filter (opaqueTag? · |>.isSome) with
+  | some v => g v
+  | none =>
+    let go := mapUnspecified fuel f σ g
+    match e with
+    | .app md a b => return .app md (← go a) (← go b)
+    | .eq md a b => return .eq md (← go a) (← go b)
+    | .ite md c t e => return .ite md (← go c) (← go t) (← go e)
+    | .read md (.field o r) ty => return .read md (.field (← go o) r) ty
+    | .read md (.elem a i) ty => return .read md (.elem (← go a) (← go i)) ty
+    | .abs md n ty b => return .abs md n ty (← go b)
+    | .quant md k n ty t b => return .quant md k n ty (← go t) (← go b)
+    | e => pure e
+
+/-- The tags of the unspecified values `e` uses at `σ` (`mapUnspecified`). When `f` has no `opaqueKeys` function
+(`withOpaqueValues`), there are none, and nothing is evaluated. -/
+@[expose] def unspecifiedIn (fuel : Nat) (f : LFactory) (σ : Core.Expression.Ident → Option Expr) (e : Expr) :
+    List String :=
+  if f.toArray.any (·.name.name.startsWith (opaqueKeys "")) then
+    (mapUnspecified (m := StateM (List String)) fuel f σ (fun v => do modify (· ++ (opaqueTag? v).toList); pure v) e
+      |>.run []).2
+  else []
 
 /-- The operands of each `==` in `e`, outer ones first. -/
 @[expose] partial def comparisons : Expr → List (Expr × Expr)
@@ -331,18 +352,15 @@ and does not evaluate under a binder. -/
   | .ite _ c t e => comparisons c ++ comparisons t ++ comparisons e
   | _ => []
 
-/-- Why a use of `e` at `σ` is stuck, if `e` evaluates with each unspecified value it uses replaced by its type's
-default, or with each replaced by one (`literalOne`): the first comparison of unspecified values that it leaves
-undecided, or else the tag of the first unspecified variable. -/
+/-- Why a use of `e` at `σ` is stuck, if `e` evaluates with each unspecified value it uses (`unspecifiedIn`) replaced by
+its type's default, or with each replaced by one (`literalOne`): the first comparison of unspecified values that it
+leaves undecided, or else the tag of the first unspecified value. -/
 @[expose] def unspecifiedUse? (fuel : Nat) (f : LFactory)
     (σ : Core.Expression.Ident → Option Expr) (e : Expr) : Option String := do
-  let xs := unspecifiedIn σ e
-  let (_, tag) ← xs.head?
+  let tag ← (unspecifiedIn fuel f σ e).head?
   let evaluatesWith (lit : Core.Expression.Ty → Option Expr) : Bool := Option.isSome do
-    let σ' ← xs.foldlM (init := σ) fun σ' (x, _) => do
-      let d ← lit (← InterpLang.typeOf (P := CortexExpression) f (← σ x))
-      return fun y => if y == x then some d else σ' y
-    InterpLang.boundedEval (P := CortexExpression) fuel f σ' e
+    InterpLang.boundedEval (P := CortexExpression) fuel f σ
+      (← mapUnspecified fuel f σ (fun v => InterpLang.typeOf (P := CortexExpression) f v >>= lit) e)
   guard (evaluatesWith literalDefault || evaluatesWith literalOne)
   let eval := fun a => InterpLang.boundedEval (P := CortexExpression) fuel f σ a
   let undecided := fun (a, b) => do
@@ -508,7 +526,6 @@ an object at its address, and only a reference to no object (a negative address)
         setVar σ x (boolLit (tagIsSubtype prog arrays tag
           (prog.componentOf et)))
       | none => stop .illTypedValue
-  | .opaque .. => throwThe StopReason (.notLowered "opaque")
   | .cmd (.set (.var x) (.det (.read _ (.var y) _)) _) => do
     -- A target of a hoisted read is read in the current store: a recorded store may hold the
     -- value it had before the read.
@@ -799,34 +816,53 @@ def invariantsAsAsserts (b : Body) : Body :=
       (l, { blk with cmds := checks ++ blk.cmds }) }
     invariants := [] }
 
-/-- `opaque` commands as Core commands: each sets its variable to `opaqueValue` of its keys; the program gets the
-functions the values apply. -/
-def withOpaqueValues (prog : UnorderedProgram) : Except String UnorderedProgram := do
-  let erase := TypeCheck.eraseTy .lowered prog
-  let lowerCmd : IRCmd → Except String IRCmd
-    | .opaque x ty tag keys md => do
-      let keys ← keys.mapM fun (k, t) => return (k, ← erase t)
-      return .cmd (.set (.var x) (.det (opaqueValue (← erase ty) tag keys)) md)
-    | c => pure c
-  let procedures ← prog.procedures.mapM fun p => do
-    let some b := p.body | return p
-    let blocks ← b.cfg.blocks.mapM fun (l, blk) => return (l, { blk with cmds := ← blk.cmds.mapM lowerCmd })
-    return { p with body := some { b with cfg := { b.cfg with blocks } } }
-  let sigs ← (opaqueSigs prog.procedures).mapM fun (tag, kts, ty) => return (tag, ← kts.mapM erase, ← erase ty)
-  let fns := sigs.map (fun (tag, kts, _) =>
-      LFuncG.mk ⟨opaqueKeys tag, ()⟩ (inputs := kts.zipIdx.map fun (t, i) => (⟨s!"k{i}", ()⟩, t)) (output := .bool)) ++
-    (sigs.map (·.2.2)).eraseDups.map fun ty =>
-      LFuncG.mk ⟨opaqueCtor ty, ()⟩ (isConstr := true) (inputs := [(⟨"keys", ()⟩, .arrow .int .bool)]) (output := ty)
-  return { prog with procedures, functions := prog.functions ++ fns }
+/-- The functions of `prog` that a run may evaluate: those whose names the program uses outside
+its functions (`ProgramNames.usedOps`), and those that the body, an axiom, a precondition or the
+measure of such a function names, transitively. A worklist over the names: each name enters the
+set once and is expanded once, so the time is linear in the size of `prog`. -/
+def usedFunctions (prog : UnorderedProgram) : Std.HashSet String :=
+  let callees : Std.HashMap String (List String) := prog.functions.foldl (init := {}) fun m f =>
+    m.insert f.name.name ((f.toFunc.exprs.map LocExpr.ofCore).flatMap ProgramNames.opsOfExpr ++ m.getD f.name.name [])
+  let push (ns : List String) (acc : List String × Std.HashSet String) :=
+    ns.foldl (init := acc) fun (w, s) n => if s.contains n then (w, s) else (n :: w, s.insert n)
+  let roots := ProgramNames.usedOps { prog with functions := [] }
+  -- Every name is pushed at most once, so the number of pushes bounds the iterations.
+  let rec go : Nat → List String × Std.HashSet String → Std.HashSet String
+    | fuel + 1, (n :: work, seen) => go fuel (push (callees.getD n []) (work, seen))
+    | _, (_, seen) => seen
+  go (callees.fold (fun k _ l => k + l.length) roots.length) (push roots ([], {}))
 
-/-- Whether `prog`, lowered, can hold values of `opaque` commands: whether it has the functions they apply. -/
+/-- Whether `f` has an unspecified value at each argument, the same for the same arguments: it has no body, axiom,
+built-in evaluation or type parameter, is no constructor, and has a result type that `opaqueValueTy` admits. -/
+@[expose] def unspecifiedFunction (f : Lambda.LFunc Core.CoreLParams) : Bool :=
+  f.body.isNone && f.axioms.isEmpty && f.concreteEval.isNone && !f.isConstr && f.typeArgs.isEmpty &&
+    opaqueValueTy (.forAll [] f.output)
+
+/-- Each function without a body (`unspecifiedFunction`) that a run may evaluate (`usedFunctions`) with the body
+`opaqueValue` of its arguments, which the evaluator inlines, and its signature erased as the lowered program's
+references need; the program gets the functions the values apply. -/
+def withOpaqueValues (prog : UnorderedProgram) : UnorderedProgram :=
+  let used := usedFunctions prog
+  let unspecified := (prog.functions.filter fun f => unspecifiedFunction f && used.contains f.name.name).map fun fn =>
+    let fn := TypeCheck.eraseFunc .lowered prog fn
+    let body := opaqueValue fn.output fn.name.name (fn.inputs.map fun x => .read Core.coreLoc x.1 none)
+    { fn with body := some body, attr := fn.attr.push .inline }
+  let functions := prog.functions.map fun fn => (unspecified.find? (·.name == fn.name)).getD fn
+  let keys := unspecified.map fun fn =>
+    LFuncG.mk ⟨opaqueKeys fn.name.name, ()⟩ (inputs := fn.inputs.zipIdx.map fun ((_, t), i) => (⟨s!"k{i}", ()⟩, t))
+      (output := .bool)
+  let ctors := (unspecified.map (·.output)).eraseDups.map fun ty =>
+    LFuncG.mk ⟨opaqueCtor ty, ()⟩ (isConstr := true) (inputs := [(⟨"keys", ()⟩, .arrow .int .bool)]) (output := ty)
+  { prog with functions := functions ++ keys ++ ctors }
+
+/-- Whether `prog`, lowered, can hold unspecified values: whether it has the functions they apply. -/
 def hasOpaqueValues (prog : UnorderedProgram) : Bool :=
   prog.functions.any (·.name.name.startsWith (opaqueKeys ""))
 
 /-- `b` with the condition of each jump set, right before the jump, to a fresh variable that a new entry block
 declares. The step of a command stops the run where it uses an unspecified value (`stopAtUnspecified`); a jump's
 does not, and Core's call rule takes a callee's jumps itself. A condition that is a variable or a literal stays: a
-variable holds a value, and no unspecified value is a Boolean (`UnorderedProgram.checkOpaque`). -/
+variable holds a value, and no unspecified value is a Boolean (`opaqueValueTy`). -/
 def hoistJumpConditions (b : Body) : Body :=
   let hoisted : Imperative.TransferCmd Label CortexExpression → Bool
     | .condGoto (.read ..) .. | .condGoto (.const ..) .. | .finish _ | .nondetGoto .. => false
@@ -1235,28 +1271,12 @@ def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
   let typed ← match ← runPasses (sharedPasses true ++ interpreterPasses) (.unordered prog) with
     | .unordered p => pure p
     | .ordered _ => throw "the shared passes gave an ordered program"
-  let prog ← (withOpaqueValues typed).mapError (s!"opaque values: {·}")
+  let prog := withOpaqueValues typed
   let prog ← (LowerCTE.runTests true true prog).mapError (s!"LowerCTE: {·}")
   let prog ← (InoutArgs.run prog).mapError (s!"InoutArgs: {·}")
   let prog := eraseArrays prog
   if !hasOpaqueValues prog then return prog
   return prog.mapProcedures fun p => { p with body := p.body.map hoistJumpConditions }
-
-/-- The functions of `prog` that a run may evaluate: those whose names the program uses outside
-its functions (`ProgramNames.usedOps`), and those that the body, an axiom, a precondition or the
-measure of such a function names, transitively. A worklist over the names: each name enters the
-set once and is expanded once, so the time is linear in the size of `prog`. -/
-def usedFunctions (prog : UnorderedProgram) : Std.HashSet String :=
-  let callees : Std.HashMap String (List String) := prog.functions.foldl (init := {}) fun m f =>
-    m.insert f.name.name ((f.toFunc.exprs.map LocExpr.ofCore).flatMap ProgramNames.opsOfExpr ++ m.getD f.name.name [])
-  let push (ns : List String) (acc : List String × Std.HashSet String) :=
-    ns.foldl (init := acc) fun (w, s) n => if s.contains n then (w, s) else (n :: w, s.insert n)
-  let roots := ProgramNames.usedOps { prog with functions := [] }
-  -- Every name is pushed at most once, so the number of pushes bounds the iterations.
-  let rec go : Nat → List String × Std.HashSet String → Std.HashSet String
-    | fuel + 1, (n :: work, seen) => go fuel (push (callees.getD n []) (work, seen))
-    | _, (_, seen) => seen
-  go (callees.fold (fun k _ l => k + l.length) roots.length) (push roots ([], {}))
 
 /-- The refusal of a function that a run may evaluate (`usedFunctions`) whose input or output has
 a reference type (a class, a `$Any…` type or an array type, `TypeCheck.eraseMono`). The lowering
@@ -1265,10 +1285,11 @@ rewrites the `$Any…` types of a function's signature to `$Composite` (`LowerCo
 values of `$Composite`, do not have. The signature of a function over a `$Any…` type does
 type-check after that rewrite, and the refusal covers it too: it refuses every type that erases
 to one that mentions `$Composite`, which is wider than the typing reason. A function that no run
-evaluates is not refused. -/
+evaluates is not refused, nor is one whose value is unspecified (`unspecifiedFunction`): `withOpaqueValues`
+erases its signature. -/
 def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
   let used := usedFunctions prog
-  (prog.functions.filter (used.contains ·.name.name)).forM fun f =>
+  (prog.functions.filter fun f => used.contains f.name.name && !unspecifiedFunction f).forM fun f =>
     (f.inputs.map (·.2) ++ [f.output]).forM fun t =>
       if (TypeCheck.eraseMono .lowered prog t).getTyConstructors.contains TypeCheck.Form.lowered.ref
       then throw s!"function {f.name.name}: the interpreter does not run a function over the \
@@ -1371,7 +1392,7 @@ def stopAtUndecidedAssumption {α : Type} (result : Except StopReason α) (trace
     Except StopReason α × Trace :=
   let undecided (a : EventArg) : Option String := match checkOutcome a with
     | .undecided why => some why
-    | .unevaluated => (unspecifiedIn a.store a.expr).head?.map fun (_, tag) => s!"{tag} is unspecified"
+    | .unevaluated => (unspecifiedIn exprFuel a.factory a.store a.expr).head?.map (s!"{·} is unspecified")
     | _ => none
   match trace.zipIdx.findSome? fun
       | (.assume a, i) => (undecided a).map fun why => (i, (a.metadata : MD), why)

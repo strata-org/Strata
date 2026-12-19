@@ -398,17 +398,14 @@ theorem checkVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (Str
   · exact checkOfVar_chk hp hx c hc
   · cases hc
 
-/-- The checked form of a command of a block that stays in it, whose head the relation runs, is a
-command of a base command, a field read, a field write or a type test, naming no variable with
-the prefix `$heap`, followed by checks. The relation has no step for the `opaque` command, so this
-says nothing about one. -/
+/-- The checked form of a command of a block that stays in it is a base command, a field write, a
+type test, an element read or write, an array length or a snapshot, naming no variable with the
+prefix `$heap`, followed by checks. -/
 theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : ConstraintsClosed Γ)
     {vars : List (String × String)}
     {rv : List (String × LMonoTy)} {c₀ c : IRCmd} {tail cs : List IRCmd} (hk : LocalCmd c₀)
     (hoff : CmdOff Γ c₀) (hcs : lowerCmd Γ rv c₀ = .ok cs)
-    (hck : checkedCmd (Program.unordered Γ).ctx vars c₀ = c :: tail)
-    {s s₁ : CState} {evs : Trace Core.Expression}
-    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) :
+    (hck : checkedCmd (Program.unordered Γ).ctx vars c₀ = c :: tail) :
     CmdOff Γ c ∧ (∀ c' ∈ tail, ChkCmd Γ c') ∧
       ((∃ b, c = .cmd b ∧ NoLocWrite b) ∨ (∃ e r w md, c = .writeField e r w md) ∨
         (∃ x e t md, c = .instanceOf x e t md) ∨
@@ -545,9 +542,6 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
     obtain ⟨rfl, rfl⟩ := hck
     exact ⟨hoff, nofun, .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))),
       fun _ _ _ _ h => nomatch h⟩
-  | «opaque» =>
-    obtain ⟨rfl, -⟩ := List.cons.inj hck
-    cases h
 
 /-- A command that ends normally from a state with no exception keeps the state safe. -/
 theorem step_safe {Γ : UnorderedProgram} {f : Fac}
@@ -731,7 +725,7 @@ theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : P
       HTrace evs evs' ∧ SRel Γ f ann ts rv s₁ s₁' ∧
       PostOK Γ' post s₁' := by
   obtain ⟨hcoff, htail, hform, hinit'⟩ :=
-    checked_local hp (run_constraintsClosed hrun) hk hoff hcs hck h
+    checked_local hp (run_constraintsClosed hrun) hk hoff hcs hck
   obtain ⟨hf, hss, hcl⟩ := hs.safe
   subst hf
   obtain ⟨ho, pre, post, s₁', evs', evp, hl, hr, ht, hs₁, hrp, htp⟩ :=

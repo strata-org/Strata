@@ -17,11 +17,12 @@ A serializable form of a Cortex program, for frontends that emit Cortex
 directly. Its Ion encoding is the one `getIonSerializer%` gives the Java side.
 
 Expressions name Core functions by their factory names (`Int.Add`,
-`Bool.And`, …); Core's type checker resolves them. Types are primitives, the
-names of composites and constrained types the program declares, and the array
-types over them. Every local, a handler's binder included, is declared by an
-`init` before it is assigned. A procedure or a composite may carry metadata entries: facts
-the frontend records for backends, which Cortex keeps but does not interpret.
+`Bool.And`, …) and the program's functions; Core's type checker resolves them.
+Types are primitives, the names of composites and constrained types the program
+declares, and the array types over them. Every local, a handler's binder
+included, is declared by an `init` before it is assigned. A procedure or a
+composite may carry metadata entries: facts the frontend records for backends,
+which Cortex keeps but does not interpret.
 -/
 
 namespace Cortex.Wire
@@ -73,12 +74,6 @@ inductive Expr where
   | elem (arr index : Expr)
   deriving Repr, Inhabited
 
-/-- A key of an `opaque` value, with its type. -/
-structure OpaqueKey where
-  value : Expr
-  ty : Ty
-  deriving Repr, Inhabited
-
 inductive Cmd where
   | init (name : String) (ty : Ty) (value : Option Expr) (source : Strata.FileRange)
   | set (name : String) (value : Option Expr) (source : Strata.FileRange)
@@ -96,9 +91,6 @@ inductive Cmd where
   | call (lhs : List String) (proc : String) (args : List Expr) (source : Strata.FileRange)
   | virtualCall (lhs : List String) (owner method : String) (args : List Expr) (source : Strata.FileRange)
   | throw (exn : Expr) (summary : Option String) (source : Strata.FileRange)
-  /-- `lhs` gets an unspecified value of type `ty`, the same in a run for the same `tag` and key values
-  (`Cortex.IRCmd.opaque`). -/
-  | opaque (lhs : String) (ty : Ty) (tag : String) (keys : List OpaqueKey) (source : Strata.FileRange)
   deriving Repr, Inhabited
 
 inductive Transfer where
@@ -155,6 +147,14 @@ structure Global where
   ty : Ty
   init : Option Expr
   source : Strata.FileRange
+  deriving Repr, Inhabited
+
+/-- A function without a body: its value is unspecified, the same for the same arguments, such as a hash
+(`Cortex.Interp.unspecifiedFunction`). Its result type is `int`, `real`, a string type or a bitvector type. -/
+structure Function where
+  name : String
+  inputs : List Param
+  output : Ty
   deriving Repr, Inhabited
 
 /-- A precondition over the procedure's inputs, checked at each call with the
@@ -264,6 +264,8 @@ structure Program where
   constrained : List Constrained
   procedures : List Procedure
   globals : List Global := []
+  /-- The functions expressions may apply, besides Core's, each without a body. -/
+  functions : List Function := []
   /-- Preludes whose procedures the program calls, such as `"java"`; see
   `Cortex.Preludes`. -/
   preludes : List String := []
@@ -449,9 +451,6 @@ def Cmd.toCortex : Cmd → Except String IRCmd
     return .throw (← e.toCore) (match summary with
       | some s => md.pushElem MetaData.propertySummary (.msg s)
       | none => md)
-  | .opaque x ty tag keys src => do
-    let keys ← keys.mapM fun k => return (← k.value.toCore "an opaque key", k.ty.toLTy)
-    return .opaque (ident x) ty.toLTy tag keys (mdOf src)
 
 def Transfer.toCortex : Transfer → Except String (TransferCmd Cortex.Label CortexExpression)
   | .goto l src => pure (.jump l (mdOf src))
@@ -662,11 +661,22 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
   let globalInit : List (Imperative.Cmd CortexExpression) ← p.globals.mapM fun g => do
     return .init (ident g.name) g.ty.toLTy (← exprOrNondet "a global initializer" g.init)
       (mdOf g.source)
+  checkUnique "function" (p.functions.map (·.name))
+  let functions ← p.functions.mapM fun f => do
+    if (Core.Factory.get? f.name).isSome then
+      throw s!"function '{f.name}' has the name of a Core function"
+    if p.procedures.any (·.name == f.name) then
+      throw s!"function '{f.name}' has the name of a procedure"
+    checkUnique s!"parameter of function '{f.name}'" (f.inputs.map (·.name))
+    unless opaqueValueTy f.output.toLTy do
+      throw s!"function '{f.name}' has result type {Std.format f.output.toMono}, not int, real, a string type or \
+        a bitvector type"
+    return ({ name := ident f.name, inputs := f.inputs.map fun x => (ident x.name, x.ty.toMono),
+              output := f.output.toMono } : Lambda.LFunc Core.CoreLParams)
   let program : Cortex.UnorderedProgram :=
     { composites, covariantArrays := p.covariantArrays, arrayParents := p.arrayParents, constrained, procedures,
-      globals, globalInit }
+      globals, globalInit, functions }
   program.checkHandlers
-  program.checkOpaque
   return program
 
 private partial def deserializeProgram : ByteArray → Except Std.Format Program :=

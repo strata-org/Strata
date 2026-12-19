@@ -34,13 +34,12 @@ def cmdExprs : IRCmd → List Expr
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .throw e _ => [e]
   | .new _ _ is _ => is.map Prod.snd
-  | .opaque _ _ _ keys _ => keys.map (·.1)
   | .snapshot _ _ => []
 
 def cmdWrites : IRCmd → List String
   | .cmd (.set x ..) => x.assigned.map (·.name)
   | .cmd (.init x ..) | .cast x .. | .new x .. | .instanceOf x .. => [x.name]
-  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. | .opaque x .. => [x.name]
+  | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. => [x.name]
   | .call lhs .. | .virtualCall lhs .. => lhs.map (·.name)
   | _ => []
 

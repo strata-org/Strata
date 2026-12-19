@@ -1610,10 +1610,6 @@ theorem viewSound (prog : UnorderedProgram) :
       show st'.trace.toList.reverse = _
       rw [htr]
       rfl
-    -- The `opaque` command, which `withOpaqueValues` lowers before a run.
-    all_goals
-      simp only [extCmd, extCmdWith] at h1
-      exact absurd h1 hostRun_throwCortex_ne
 
 /-- A successful run of `locatedAt md x` is a successful run of `x`, with the same result and
     final state. -/

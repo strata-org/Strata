@@ -60,7 +60,6 @@ step, agrees with an `opaque` command. -/
         (callPreChecks Γ (implName o m) args md).map (eraseCmd Γ))
   | .throw e _, .throw e' _ => sameErase Γ Γ₂ [e] [e']
   | .snapshot l _, .snapshot l' _ => decide (l' = l)
-  | .opaque .., .opaque .. => true
   | _, _ => false
 
 /-- The transfer `tr'` of `Γ₂` jumps as the transfer `tr` of `Γ`: to the same labels, on a guard

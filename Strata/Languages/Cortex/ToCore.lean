@@ -78,19 +78,6 @@ def callArgs (sig : Option Sig) (lhs : List Core.Expression.Ident) (args : List 
     termination_by is.length
     return merge (s.inputs.zip ins) outs
 
-/-- The Core function an `opaque` command of `tag` applies: uninterpreted, so values of equal keys are
-equal, and nothing else is known. -/
-def opaqueFunction (tag : String) : String := s!"$opaque:{tag}"
-
-/-- The uninterpreted function of each `opaque` tag in `ps`, with its key and value types. -/
-def opaqueFunctions (ps : List Procedure) : Except String (List Core.Decl) :=
-  (opaqueSigs ps).mapM fun (tag, kts, ty) => do
-    let f : Core.Function :=
-      { name := ⟨opaqueFunction tag, ()⟩
-        inputs := (← kts.mapM toMono).zipIdx.map fun (t, i) => (⟨s!"k{i}", ()⟩, t)
-        output := ← toMono ty }
-    return Core.Decl.func f .empty
-
 def toCoreCmd (sigs : Std.HashMap String Sig) : IRCmd → Except String Core.Command
   | .cmd c => .cmd <$> Cmd.toCore c
   | .call lhs p args md => do
@@ -102,9 +89,6 @@ def toCoreCmd (sigs : Std.HashMap String Sig) : IRCmd → Except String Core.Com
   | .newArray .. | .readElem .. | .writeElem .. | .arrayLength .. | .instanceOfComponent .. =>
     .error "Cortex array commands are not lowered to Core"
   | .throw .. => .error "Cortex `throw` must be lowered before Core"
-  | .opaque x _ tag keys md => do
-    let e ← LocExpr.toCore (mkCall (opaqueFunction tag) (keys.map (·.1)))
-    return .cmd (.set x (.det e) (MetaData.toCore md))
   | .snapshot .. => .error "Cortex `snapshot` must be lowered before Core"
 
 /-- The Core header of a procedure: its name and its parameters with monomorphic
@@ -324,12 +308,8 @@ def programToCore (prog : Program) (heapApi : Bool := false) : Except String Cor
           decls := decls ++ [Core.Decl.proc (← procedureToCore sigs p) (MetaData.toCore p.md)]
       if lastFunc == some i then
         decls := decls ++ axioms
-    let funcs ← opaqueFunctions (prog.decls.filterMap fun | .procedure p => some p | _ => none)
-    -- The functions use the program's types and are used by its procedures.
-    let (types, rest) := decls.span fun d => d.kind == .type
     let core : Core.Program :=
-      { decls := types ++ funcs ++ rest.filter (!·.isProc) ++
-          orderByCalls (rest.filter (·.isProc)) }
+      { decls := decls.filter (!·.isProc) ++ orderByCalls (decls.filter (·.isProc)) }
     if let .error e := Core.Transform.run core
         (Core.rejectMarkerLabels "the lowering of Cortex to Core" Core.externalAssumePrefix) then
       throw (toString e.message)

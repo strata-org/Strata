@@ -623,7 +623,6 @@ mutual
   | _, ρ, .throw e _ => do
     let v ← evalExpr ρ.factory ρ.store e
     pure ⟨ρ.store, ρ.heap, ρ.next, .exn v⟩
-  | _, _, .opaque .. => throw (.unsupported "opaque")
   | _, _, .snapshot .. => throw (.unsupported "snapshot")
   | 0, _, .call _ _ _ _ | 0, _, .virtualCall _ _ _ _ _ => throw .fuelExhausted
   | fuel + 1, ρ, .call lhs n args md => callProc prog lowered (run prog lowered fuel) ρ lhs n args md

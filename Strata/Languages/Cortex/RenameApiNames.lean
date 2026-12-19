@@ -448,7 +448,6 @@ private def renValCmd (ren methods : List (String × String)) (c : IRCmd) : IRCm
   | .instanceOfComponent x o a md => .instanceOfComponent (x' x) o a md
   | .call lhs q args md => .call (lhs.map x') (renName ren q) args md
   | .virtualCall lhs o m args md => .virtualCall (lhs.map x') o (renName methods m) args md
-  | .opaque x ty tag keys md => .opaque (x' x) ty tag keys md
   | c => c
 
 /-- `p` with each procedure, function, global, datatype constructor and tester, parameter, local

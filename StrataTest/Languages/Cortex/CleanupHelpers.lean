@@ -101,8 +101,6 @@ def showCmd : IRCmd → String
   | .virtualCall lhs o m args md => s!"virtualCall {showResults lhs}{o}.{m}({showExprs args}){offset md}"
   | .throw e md => s!"throw {Std.format e}{offset md}"
   | .snapshot l md => s!"snapshot {l}{offset md}"
-  | .opaque x ty tag keys md =>
-    s!"{x.name} := opaque {tag}({showExprs (keys.map (·.1))}) : {Std.format ty}{offset md}"
 
 def showTransfer : TransferCmd Label CortexExpression → String
   | .finish md => s!"finish{offset md}"

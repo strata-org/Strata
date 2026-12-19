@@ -572,9 +572,6 @@ def checkCmd (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) : IRCmd 
     for q in prog.virtualTargets owner meth do checkTargets F prog tys q lhs
     return .virtualCall lhs owner meth (← annotateArgs F prog C tys (← calleeInputs F prog (implName owner meth)) args) md
   | .throw e md => do return .throw (← annotateIn F prog C tys e (some F.handle)) md
-  | .opaque x ty tag keys md => do
-    let keys ← keys.mapM fun (k, t) => do return (← annotateIn F prog C tys k (some (← eraseTy F prog t)), t)
-    return .opaque x ty tag keys md
   | .snapshot l md => return .snapshot l md
 
 def checkTransfer (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) :
@@ -1202,9 +1199,6 @@ def fillCmd : IRCmd → IRCmd → IRCmd
   | .virtualCall lhs o m args md, .virtualCall _ _ _ args' _ =>
     .virtualCall lhs o m (fillList args args') md
   | .throw e md, .throw e' _ => .throw (fillAnnots e e') md
-  | .opaque x ty tag keys md, .opaque _ _ _ keys' _ =>
-    .opaque x ty tag (if keys.length == keys'.length then (keys.zip keys').map fun ((k, t), (k', _)) =>
-      (fillAnnots k k', t) else keys) md
   | c, _ => c
 
 /-- `f` on two lists, position by position, or the first list when their lengths differ. -/

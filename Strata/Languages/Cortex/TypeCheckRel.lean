@@ -119,8 +119,6 @@ related by `ExprRel`. -/
   | .virtualCall lhs o m args md, .virtualCall lhs' o' m' args' md' =>
     lhs' = lhs ∧ o' = o ∧ m' = m ∧ md' = md ∧ List.Rel₂ (ExprRel Γ) args args'
   | .throw e md, .throw e' md' => md' = md ∧ ExprRel Γ e e'
-  | .opaque x t g ks md, .opaque x' t' g' ks' md' =>
-    x' = x ∧ t' = t ∧ g' = g ∧ md' = md ∧ List.Rel₂ (fun a b => b.2 = a.2 ∧ ExprRel Γ a.1 b.1) ks ks'
   | .snapshot l md, .snapshot l' md' => l' = l ∧ md' = md
   | _, _ => False
 
