@@ -1480,7 +1480,7 @@ private theorem trace_safe (hm : HeapApiModel Γ f) {c evs c'}
     obtain ⟨hc', g'⟩ := ih' hc₁ hst.noExn
     exact ⟨hc', g.trans g'⟩
   · exact fun _ ih => ih
-  · intro _ _ _ _ _ _ _ _ _ _ h _ _ hx _ _ _ ih hs hn
+  · intro _ _ _ _ _ _ _ _ _ _ h _ _ hx _ _ _ _ ih hs hn
     obtain ⟨⟨hf, hs', hc'⟩, hg, hv⟩ := ih hs hn
     rw [hx] at hv
     exact ⟨⟨hf, hs'.update hv, hc'⟩, .of hg rfl rfl⟩
@@ -1611,7 +1611,7 @@ private theorem trace_constrained (hm : HeapApiModel Γ f) (hrt : RefTagModel Γ
   · intro _ _ _ _ _ hst _ ih ih' hf hc
     exact ih' ((hst.factory_eq fun _ _ _ _ h => h.factory_eq).trans hf) (ih hf hc)
   · exact fun _ ih => ih
-  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hf hc
+  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hf hc
     exact ih hf hc
   · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hf hc
     exact ih hf hc

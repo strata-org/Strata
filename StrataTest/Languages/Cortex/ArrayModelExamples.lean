@@ -840,11 +840,12 @@ private theorem heapExplicit_ok : (HeapExplicit.run arrVarProg).isOk = true := b
       List.find?_eq_none, or_false, decide_eq_true_eq, forall_eq_or_imp, forall_eq, and_true]
     decide
   have hr : (programNames arrVarProg ++ arrVarProg.procedures.flatMap procVarNames ++
-      constraintVarNames arrVarProg).find? reservedName = none := by
+      constraintVarNames arrVarProg ++
+      arrVarProg.stateFunctions.flatMap (·.globals.map (·.1.name))).find? reservedName = none := by
     simp [programNames, procVarNames, constraintVarNames, arrVarProg, reservedName, heap_off,
       List.isPrefixOf, pfx, arrVarBody, oneBlock, Body.used, Body.declared, IRCmd.declared,
-      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, heapVar, readHeapVar, Core.CoreIdent.mkOld,
-      Core.CoreIdent.oldStr]
+      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, Cortex.Sem.stampVar?_of_noOld,
+      Cortex.Sem.old_off]
   have he : erasureStable arrVarProg = true := by
     simp only [erasureStable, hel, List.all_cons, List.all_nil, Bool.and_true]
     simp [LMonoTy.int, eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, arrayValueTy,
@@ -861,7 +862,9 @@ private theorem heapExplicit_ok : (HeapExplicit.run arrVarProg).isOk = true := b
   unfold run
   dsimp only
   rw [hd, hr, he]
-  simp only [inputError?]
+  simp only [inputError?, show oldLocal? arrVarProg = none by
+    simp [oldLocal?, bodyCompVars, compVars, arrVarProg, arrVarBody, oneBlock, IRCmd.exprs,
+      IRCmd.updated, IRCmd.declared, TransferCmd.guards, Cortex.Sem.old_off, List.isPrefixOf, Core.CoreIdent.oldStr]]
   simp (config := { decide := true }) [refVarsTyped, namesTyped, callsTyped,
     lowerBody, entryRefInputs, refParams, eraseTy, ht, hc, arrVarProg, arrVarBody,
     oneBlock, refLocals, bodyRefVars, declTyOf, declAgrees, declAnn, argTyped, callTyped, badInit?,
@@ -962,7 +965,7 @@ theorem heapExplicit_arrays_nonvacuous (params : Core.Logic.InitEnvWFParams)
       hp]
     decide +kernel
   have hfr : HeapExplicit.EntryPre arrVarProg arrVarEntry := by
-    refine ⟨⟨?_, by simp [arrVarEntry]⟩, _, rfl, rfl⟩
+    refine ⟨⟨?_, by simp [arrVarEntry, arrVarFrame]⟩, _, rfl, rfl⟩
     simp [HeapExplicit.FrameFresh, arrVarEntry, arrVarFrame, arrVarBody, oneBlock, Body.used,
       Body.declared, IRCmd.declared,
       IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, HeapExplicit.pfx, heap_off, List.isPrefixOf]

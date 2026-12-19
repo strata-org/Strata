@@ -169,11 +169,15 @@ theorem eraseMono_procs : eraseMono { Γ with procedures := ps } = eraseMono Γ 
 
 /-- The erasure of expressions reads no procedure. -/
 theorem eraseExpr_procs : eraseExpr { Γ with procedures := ps } = eraseExpr Γ :=
-  funext (LocExpr.lower_congr eraseMono_procs (fun _ => rfl) rfl)
+  funext (LocExpr.lower_congr eraseMono_procs (fun _ => rfl) rfl rfl)
 
 /-- The erasure of type schemes reads no procedure. -/
 theorem eraseTy_procs : eraseTy { Γ with procedures := ps } = eraseTy Γ := by
   funext t; cases t; simp only [eraseTy, eraseMono_procs]
+
+/-- The read sets of the operators and binders read no procedure. -/
+theorem sfReads_procs : ({ Γ with procedures := ps } : UnorderedProgram).sfReads = Γ.sfReads :=
+  UnorderedProgram.sfReads_congr rfl (binderTags_congr eraseMono_procs rfl)
 
 /-- The erasure of base commands reads no procedure. -/
 theorem eraseCmd_procs : eraseCmd { Γ with procedures := ps } = eraseCmd Γ := by
@@ -467,12 +471,13 @@ private theorem runs_procs {Good : ProcName → Prop}
     ?_ ?_ ?_ h hc).1
   · intro s c s' evs hev hw hr hn hh _
     exact .baseState (Γ := { Γ with procedures := ps }) (by rw [eraseCmd_procs]; exact hev)
-      hw (by rw [eraseCmd_procs]; exact hr) hn hh
+      hw (by rw [eraseCmd_procs]; exact hr) hn (by rw [sfReads_procs]; exact hh)
   · intro s c σ evs hr hev _
     exact .check (Γ := { Γ with procedures := ps }) (by rw [eraseCmd_procs]; exact hr)
       (by rw [eraseCmd_procs]; exact hev)
   · intro s c σ' evs hc hn hev hw hl hr _
-    exact .baseHeap (Γ := { Γ with procedures := ps }) hc hn (by rw [eraseCmd_procs]; exact hev)
+    exact .baseHeap (Γ := { Γ with procedures := ps }) (by rw [sfReads_procs]; exact hc) hn
+      (by rw [eraseCmd_procs]; exact hev)
       hw hl (by rw [eraseCmd_procs]; exact hr)
   · intro s loc rhs md s' hn hl _
     exact .setLoc hn (EvalCLoc.congr ceval_procs.symm rfl fieldMonoTy_procs.symm
@@ -543,9 +548,9 @@ private theorem runs_procs {Good : ProcName → Prop}
     obtain ⟨h₂, hc₂⟩ := ih' hc₁
     exact ⟨.step _ _ _ _ _ h₁ h₂, hc₂⟩
   · exact fun _ ih => ih
-  · intro cfg t c cs tr s s' v evs ty h blk _ hx hty hl hhf ih hc
-    exact ⟨.cmd_caught (ih (hc.2 c (.head _))) hx hty hl (by rw [handlerFor_procs]; exact hhf),
-      hc.1⟩
+  · intro cfg t c cs tr s s' v evs ty h blk _ hx hty hl hhf hst ih hc
+    exact ⟨.cmd_caught (ih (hc.2 c (.head _))) hx hty hl (by rw [handlerFor_procs]; exact hhf)
+      hst, hc.1⟩
   · intro cfg t c cs tr s s' v evs ty th blk _ hx hty hl hhf hth ih hc
     exact ⟨.cmd_uncaught_throws (ih (hc.2 c (.head _))) hx hty hl
       (by rw [handlerFor_procs]; exact hhf) hth, trivial⟩

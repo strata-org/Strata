@@ -81,10 +81,32 @@ def lowerBody (prog : UnorderedProgram) (b : Body) : Body :=
     { h with covered := h.covered ++ (st.added.toList.filter fun (o, _) => h.covered.contains o).map (·.2) }
   { b with cfg := { entry, blocks := (entry, init) :: st.blocks.toList }, handlers }
 
-/-- The pass, on a program without time binders and state-reading functions
-(`UnorderedProgram.timeBinderRefusal?`). -/
+/-- Whether the erasure of `e` reads no name (`LocExpr.hfvs`) that is the test variable or a name
+of a time stamp of it (`stampVar?`): `old $dispatchTest`, or a name at a snapshot label that
+decodes to it (`labelOf?`), such as `old @a$$dispatchTest` for `dispatchTest@a$`. -/
+@[expose] def erasedNoTest (prog : UnorderedProgram) (e : Expr) : Bool :=
+  (LocExpr.hfvs e .current prog.sfReads).all fun z =>
+    z.name != testVar && stampVar? z.name != some testVar
+
+/-- Whether the erasures of the postconditions and of the commands of the procedures of `prog`
+read no name of the test variable (`erasedNoTest`). -/
+@[expose] def checksNoTest (prog : UnorderedProgram) : Bool :=
+  prog.procedures.all fun p => p.ensures.all (erasedNoTest prog ·.cond) &&
+    p.body.all fun b => b.cfg.blocks.all fun lb => lb.2.cmds.all (·.exprs.all (erasedNoTest prog))
+
+/-- The pass, on a program without time binders in its computations
+(`UnorderedProgram.computationBinderRefusal?`), whose state-reading functions read no global
+named like the test variable or with it as the variable of a name of a time stamp (`stampVar?`),
+such as `old $dispatchTest`, and whose postconditions and commands read no such name
+(`checksNoTest`). -/
 def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
-  match prog.timeBinderRefusal? with
+  if prog.stateFunctions.any (·.globals.any fun g =>
+      g.1.name == testVar || stampVar? g.1.name == some testVar) then
+    .error s!"a function that reads the state reads a global named '{testVar}' or a time stamp \
+      of it"
+  else if !checksNoTest prog then
+    .error s!"a postcondition or a command reads '{testVar}' or a time stamp of it"
+  else match prog.computationBinderRefusal? with
   | some e => .error e
   | none => .ok (prog.mapProcedures fun p => { p with body := p.body.map (lowerBody prog) })
 

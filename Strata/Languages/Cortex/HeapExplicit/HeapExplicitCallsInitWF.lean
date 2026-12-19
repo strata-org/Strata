@@ -243,7 +243,7 @@ theorem semPred_hfvs {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {n
   intro x hx
   have hheap : x = heapIdent → x = ident heapVar := fun h =>
     h.trans (by simp [heapIdent, ident, heapVar, readHeapVar])
-  obtain ⟨a, ha, hxa⟩ := conjoin_hfvs _ h x hx
+  obtain ⟨a, ha, hxa⟩ := conjoin_hfvs rfl _ h x hx
   obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
   obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
@@ -251,7 +251,8 @@ theorem semPred_hfvs {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {n
   rcases substFvars_hfvs' _ _ (timePure_semConstrained hclosed hc) x hxa
     with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-    have hcl : x ∈ LocExpr.hfvs c₀.constraint → x.name = c₀.binder.name := (hclosed c₀ hc₀).1 x
+    have hcl : x ∈ LocExpr.hfvs c₀.constraint → x.name = c₀.binder.name := fun h =>
+      (hclosed c₀ hc₀).1 x (LocExpr.hfvs_noReads_sub _ _ _ _ h)
     rcases hl with hl | hl
     · exact .inr (hheap hl)
     split at hm
@@ -356,7 +357,7 @@ local macro "fv_close" : tactic => `(tactic| (
     List.flatMap_nil, List.append_nil, List.nil_append, List.mem_append, or_imp, forall_and,
     hfvs_andOrOp.1, hfvs_andOrOp.2, List.mem_cons, List.not_mem_nil, or_false,
     forall_eq_or_imp, forall_eq, false_implies, implies_true, and_true, true_and, IRCmd.exprs,
-    IRCmd.updated, setTo, Location.exprs, Location.assigned]
+    IRCmd.updated, setTo, Location.exprs, Location.assigned, Cortex.noReads_apply, List.map_nil]
   all_goals (repeat' apply And.intro)
   all_goals first
     | exact hPh
@@ -489,16 +490,24 @@ private theorem lowered_reads_of {Γ : UnorderedProgram} (hclosed : ConstraintsC
     obtain rfl := List.mem_singleton.mp hy
     exact reads_of hP0 hPu hO0
 
-/-- A lowered command without a time binder reads what its command reads or declares, `$heap`, or
-temporaries. -/
+/-- A lowered command, without a time binder unless it is a check, reads what its command reads or
+declares, `$heap`, or temporaries. -/
 theorem lowered_reads {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
     {rv : List (String × LMonoTy)} {c₀ : IRCmd} {l : List IRCmd} (h : lowerCmd Γ rv c₀ = .ok l)
-    (ho : ∀ e ∈ c₀.exprs, e.timePure = true) :
+    (ho' : ¬ IsCheck c₀ → ∀ e ∈ c₀.exprs, e.timePure = true) :
     ∀ y ∈ l, ∀ z ∈ cmdReads y, z ∈ cmdReads c₀ ∨ z ∈ c₀.declared ∨ z = ident heapVar ∨
-      ∃ q ∈ temps Γ c₀, z = ident q.1 :=
-  lowered_reads_of hclosed h
+      ∃ q ∈ temps Γ c₀, z = ident q.1 := by
+  by_cases hc : IsCheck c₀
+  · match c₀, hc, h with
+    | .cmd (.assert ..), _, h | .cmd (.assume ..), _, h | .cmd (.cover ..), _, h =>
+      simp only [lowerCmd, nondetAssume, Except.ok.injEq] at h
+      subst h
+      intro y hy z hz
+      exact .inl (List.mem_singleton.mp hy ▸ hz)
+  have ho := ho' hc
+  exact lowered_reads_of hclosed h
     (fun e he z hz => (LocExpr.hfvs_sub e z (ho e he) hz).elim
-      (fun h => .inl (List.mem_append_left _ (IRCmd.fvs_mem_usedVars he (ho e he) h)))
+      (fun h => .inl (List.mem_append_left _ (IRCmd.fvs_mem_usedVars he (fun _ => ho e he) h)))
       fun h => .inr (.inr (.inl h)))
     (fun _ hz => .inl (List.mem_append_right _ hz)) (fun _ hz => .inr (.inl hz))
     (.inr (.inr (.inl rfl))) (fun q hq => .inr (.inr (.inr ⟨q, hq, rfl⟩))) ho
@@ -549,12 +558,13 @@ theorem declared_lowered {Γ : UnorderedProgram}
     rw [he]
     exact List.mem_flatten.mpr ⟨_, hcs, List.mem_cons_self⟩
 
-/-- The variables a lowered body without a time binder reads or updates: those its input reads,
-updates or declares, `$heap`, the temporaries, and the reference inputs it assumes safe. -/
+/-- The variables a lowered body without a time binder outside its checks reads or updates: those
+its input reads, updates or declares, `$heap`, the temporaries, and the reference inputs it
+assumes safe. -/
 theorem lowered_used {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
     {refIns refPars : List (Core.Expression.Ident × LMonoTy)} {b b' : Body}
     (hl : lowerBody Γ refIns refPars b = .ok b')
-    (ho : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs, e.timePure = true) :
+    (ho : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ¬ IsCheck c → ∀ e ∈ c.exprs, e.timePure = true) :
     ∀ x ∈ b'.used, x ∈ b.used ∨ x ∈ b.declared ∨ x = ident heapVar ∨
       (∃ q ∈ bodyTemps Γ b, x = ident q.1) ∨ x ∈ refIns.map Prod.fst := by
   obtain ⟨blocks, hb', hR⟩ := lowered_blocks hl
@@ -770,7 +780,7 @@ theorem output_initWF {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       · rfl
       · exact h
     simp only at hx hnd ⊢
-    rcases lowered_used hclosed hlow ((run_progTimePure hrun (List.mem_of_find?_eq_some hfp)).2.2 _
+    rcases lowered_used hclosed hlow (run_progTimePure hrun (List.mem_of_find?_eq_some hfp) _
         hpst) x hx with
       h | h | rfl | ⟨q, hq, rfl⟩ | h
     · exact hsome (hwf.entryReadsDefined x h fun h' => hnd (declared_lowered hlow x h'))

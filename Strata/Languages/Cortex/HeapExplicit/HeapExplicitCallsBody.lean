@@ -150,16 +150,18 @@ theorem assumes_run {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     {h hp : SemValue} (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy) :
     ∀ xs : List (Core.Expression.Ident × LMonoTy),
       (∀ x ∈ xs, hasSafeT x.2 = true ∧ ∃ v, σ x.1 = some v ∧ IsOfTy f v x.2 ∧ SafeRef f h v) →
+      (∀ x ∈ xs, ∀ z, x.1 ≠ oldIdent z) →
       ∃ evp, RunsNormally (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none, T⟩
           ((xs.map fun (x, t) => assumeSafe t x .empty).flatMap
             (checkedCmd (Program.unordered Γ').ctx vars)) ⟨⟨σ, f⟩, hp, none, T⟩ evp ∧
         HTrace [] evp
-  | [], _ => ⟨[], .nil, .nil⟩
-  | x :: xs, hx => by
+  | [], _, _ => ⟨[], .nil, .nil⟩
+  | x :: xs, hx, hxo => by
     obtain ⟨hst, v, hv, hvt, hvs⟩ := hx x (.head _)
     obtain ⟨e₁, h₁, t₁⟩ := assumeSafe_runs hrun (vars := vars) (md := .empty) hm (hp := hp)
-      (ex := none) hst hh hv hht hvt hvs
-    obtain ⟨e₂, h₂, t₂⟩ := assumes_run hrun hm hh hht xs fun y hy => hx y (.tail _ hy)
+      (ex := none) hst hh hv (hxo x (.head _)) hht hvt hvs
+    obtain ⟨e₂, h₂, t₂⟩ := assumes_run hrun hm hh hht xs (fun y hy => hx y (.tail _ hy))
+      fun y hy => hxo y (.tail _ hy)
     exact ⟨e₁ ++ e₂, by simpa using h₁.append h₂, by simpa [List.flatMap_append] using t₁.append t₂⟩
 
 /-- The entry block of a lowered body runs, from a store that binds `$heap` to a heap, the
@@ -175,7 +177,8 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
     (hh : σ (ident heapVar) = some h) (hht : IsOfTy f h heapTy)
     (hfresh : ∀ p ∈ bodyTemps Γ b, σ (ident p.1) = none)
     (hrefs : ∀ x ∈ refIns,
-      hasSafeT x.2 = true ∧ ∃ v, σ x.1 = some v ∧ IsOfTy f v x.2 ∧ SafeRef f h v) :
+      hasSafeT x.2 = true ∧ ∃ v, σ x.1 = some v ∧ IsOfTy f v x.2 ∧ SafeRef f h v)
+    (hrefo : ∀ x ∈ refIns, ∀ z, x.1 ≠ oldIdent z) :
     ∃ σ₁ evs,
       ReflTransTrace (StepCortex (Program.unordered Γ').ctx (EvalIRCmd (Program.unordered Γ').ctx))
         (.atBlock (fr'.cfg (Program.unordered Γ').ctx) fr'.body.cfg.entry ⟨⟨σ, f⟩, hp, none, T⟩) evs
@@ -185,6 +188,7 @@ theorem entry_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
       ∀ y, (∀ p ∈ bodyTemps Γ b, y ≠ ident p.1) → σ₁ y = σ y := by
   obtain ⟨-, -, hlk⟩ := lowered_entry hl
   obtain ⟨e₁, h₁, t₁⟩ := assumes_run hrun hm (vars := fr'.vars) (hp := hp) hh hht refIns hrefs
+    hrefo
   obtain ⟨σ₁, h₂, ht, hk⟩ := temps_init_runs hrun hwf (vars := fr'.vars) (hp := hp)
     (bodyTemps Γ b) σ (bodyTemps_nodup Γ b) (fun p hp => temp_ok hrun hp) hfresh hvars
   have htt : ceval (Program.unordered Γ').ctx f σ₁ (HasBool.tt : CortexExpression.Expr) =

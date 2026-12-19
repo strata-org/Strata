@@ -458,12 +458,47 @@ partial def mapExprThrough (f : Expr → Option Expr) : Expr → Expr :=
     | .read m (.stateAt x t) ty => some (.read m (.stateAt (mapExprThrough f x) t) ty)
     | _ => none
 
+/-- The element type of the array that `a` reads, when its type is known: a variable annotated
+    with an array type, or a field whose type `fieldTys` gives as an array type. -/
+def arrayElemTy? (fieldTys : List ((String × String) × Lambda.LMonoTy)) :
+    Expr → Option Lambda.LMonoTy
+  | .read _ (.var _) (some (.tcons "Array" [t])) => some t
+  | .read _ (.field _ r) _ => match fieldTys.lookup (r.owner, r.field) with
+    | some (.tcons "Array" [t]) => some t
+    | _ => none
+  | _ => none
+
+/-- `e` with each read of an array element that has no annotation annotated with the element type
+    of its array (`arrayElemTy?`), under the time binders too: the route to Core types such a read at
+    its annotation. -/
+partial def annotElemReads (fieldTys : List ((String × String) × Lambda.LMonoTy)) (e : Expr) :
+    Expr :=
+  mapExprThrough (fun
+    | .read m (.elem a i) ty =>
+      let a := annotElemReads fieldTys a
+      some (.read m (.elem a (annotElemReads fieldTys i)) (ty <|> arrayElemTy? fieldTys a))
+    | _ => none) e
+
+/-- The types of the fields `refs` of the composites, by owner and field name. -/
+def fieldMonoTys (refs : List Cortex.FieldRef) : CM (List ((String × String) × Lambda.LMonoTy)) := do
+  let mut out := []
+  for c in (← get).composites do
+    for fd in c.fields do
+      if refs.any (fun r => r.owner == c.name.text && r.field == fd.name.text) then
+        if let .forAll [] t ← lty fd.type then out := ((c.name.text, fd.name.text), t) :: out
+  return out
+
 def pureExpr (e : StmtExprMd) : CM Expr := do
   let model := (← getThe TranslateState).model
   if anyStmtExpr (fun n => n.val matches .Old ..) e then checkOld e
   let marked := markOld model (inlineWrappers model (← get).prelude e)
   let marked := markFieldReads model (if (← get).oldOk then markElemReads marked else marked)
   let r := readOldMarkers (readMarkedFields (Cortex.LocExpr.ofCore (← translateExpr marked)))
+  let r ← if anyStmtExpr (fun n => match n.val with
+      | .Var (.ArrayElement ..) => true
+      | .Call none c .. => c.text == elemReadMarker
+      | _ => false) e then
+      pure (annotElemReads (← fieldMonoTys r.fieldRefs) r) else pure r
   let twins := (← get).twins
   let twinTypes := (← get).twinTypes
   let r := if twins.isEmpty then r else mapExprThrough (fun

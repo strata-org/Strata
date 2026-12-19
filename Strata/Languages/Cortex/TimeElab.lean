@@ -6,6 +6,8 @@
 module
 
 public import Strata.Languages.Cortex.OldLoc
+public import Strata.DL.Str.Convert
+import Strata.DL.Str.ConvertProps
 import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWF
 import all Strata.DL.Lambda.LExprWFProps
@@ -61,8 +63,8 @@ public section
 /-- The type of time stamps. -/
 @[expose] def stampTy : LMonoTy := .tcons "$Stamp" []
 
-/-- The type of the labels of custom stamps. -/
-@[expose] def labelTy : LMonoTy := .tcons "$StampLabel" []
+/-- The type of the labels of custom stamps: Core's code-point strings. -/
+@[expose] def labelTy : LMonoTy := .tcons "cpString" []
 
 /-- `$Stamp → a`: the type of a value that depends on the stamp. -/
 @[expose] def hatTy (a : LMonoTy) : LMonoTy := .arrow stampTy a
@@ -72,14 +74,24 @@ public section
   | .tcons "arrow" [_, a] => a
   | t => t
 
-/-- The literal of a stamp: an operator for `entry` and `current`, and an operator applied to
-an operator named by the label for a custom label. -/
+/-- The datatype of the time stamps: one constructor for `entry`, one for `current`, and one for
+the custom labels, applied to the label as a code-point string. -/
+@[expose] def stampDatatype : LDatatype Unit where
+  name := "$Stamp"
+  typeArgs := []
+  constrs := [{ name := ⟨"$stamp.entry", ()⟩, args := [] },
+    { name := ⟨"$stamp.current", ()⟩, args := [] },
+    { name := ⟨"$stamp.label", ()⟩, args := [(⟨"$label", ()⟩, labelTy)] }]
+  constrs_ne := rfl
+
+/-- The literal of a stamp: a constructor of `stampDatatype` for `entry` and `current`, and the
+label constructor applied to the label, a code-point string, for a custom label. -/
 @[expose] def stampLit : StateLabel → CExpr
   | .entry => .op Core.coreLoc ⟨"$stamp.entry", ()⟩ (some stampTy)
   | .current => .op Core.coreLoc ⟨"$stamp.current", ()⟩ (some stampTy)
   | .custom l => .app Core.coreLoc
       (.op Core.coreLoc ⟨"$stamp.label", ()⟩ (some (.arrow labelTy stampTy)))
-      (.op Core.coreLoc ⟨l, ()⟩ (some labelTy))
+      (.const Core.coreLoc (.strConst .codePoints (Strata.Str.StrOf.ofLeanString l)))
 
 /-- The stamp a term is the literal of, its operators at the types of `stampLit`. -/
 @[expose] def stampOf? : CExpr → Option StateLabel
@@ -87,9 +99,9 @@ an operator named by the label for a custom label. -/
     if ty ≠ stampTy then none
     else if o.name = "$stamp.entry" then some .entry
     else if o.name = "$stamp.current" then some .current else none
-  | .app _ (.op _ o (some ty)) (.op _ l (some ty')) =>
-    if o.name = "$stamp.label" ∧ ty = .arrow labelTy stampTy ∧ ty' = labelTy then
-      some (.custom l.name)
+  | .app _ (.op _ o (some ty)) (.const _ (.strConst .codePoints s)) =>
+    if o.name = "$stamp.label" ∧ ty = .arrow labelTy stampTy then
+      (Strata.Str.StrOf.toLeanString? s).map .custom
     else none
   | _ => none
 
@@ -150,7 +162,8 @@ the elaboration of `e` at the stamp `t`: the redex contracted. -/
     .abs m n (ty.map (eraseMono Γ)) (LocExpr.elabC Γ isMut mk e (true :: c) st)
   | .quant m k n ty tr e, c, st =>
     .quant m k n (ty.map (eraseMono Γ)) (LocExpr.elabC Γ isMut mk tr (true :: c) st)
-      (LocExpr.elabC Γ isMut mk e (true :: c) st)
+      (guardObj Γ ty k (atStamp (true :: c) st (heapAt (true :: c))) (.bvar m 0)
+        (LocExpr.elabC Γ isMut mk e (true :: c) st))
   | .app m f e, c, st => .app m (LocExpr.elabC Γ isMut mk f c st) (LocExpr.elabC Γ isMut mk e c st)
   | .ite m b t e, c, st =>
     .ite m (LocExpr.elabC Γ isMut mk b c st) (LocExpr.elabC Γ isMut mk t c st)
@@ -329,6 +342,13 @@ variable (t : StateLabel) (c : List Bool) (d : Nat) (m : Core.ExpressionMetadata
 /-- `sub` keeps an operator. -/
 @[simp] private theorem sub_op (o ty) : sub t c d (.op m o ty) = .op m o ty := by simp [sub]
 
+/-- `sub` maps the guard of a quantifier body through its parts. -/
+private theorem sub_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h o b : CExpr) :
+    sub t c d (guardObj Γ ty k h o b) = guardObj Γ ty k (sub t c d h) (sub t c d o) (sub t c d b) :=
+  guardObj_map (sub t c d) (by simp [sub]) (by simp [sub]) (by simp [sub]) (by simp [sub])
+    (by simp [sub]) Γ ty k h o b
+
 /-- `sub` keeps a free variable. -/
 @[simp] private theorem sub_read (x ty) : sub t c d (.read m x ty) = .read m x ty := by simp [sub]
 
@@ -394,10 +414,14 @@ private theorem LocExpr.sub_elabC (Γ isMut t c) :
   | .abs _ _ _ e, d, st => by
     have := LocExpr.sub_elabC Γ isMut t c e (d + 1) st
     simp only [List.replicate_succ, List.cons_append] at this; simp [LocExpr.elabC, this]
-  | .quant _ _ _ _ tr e, d, st => by
+  | .quant m _ _ _ tr e, d, st => by
     have h1 := LocExpr.sub_elabC Γ isMut t c tr (d + 1) st
     have h2 := LocExpr.sub_elabC Γ isMut t c e (d + 1) st
-    simp only [List.replicate_succ, List.cons_append] at h1 h2; simp [LocExpr.elabC, h1, h2]
+    have h3 := sub_atStamp t c (d + 1) st (heapAt (List.replicate (d + 1) true ++ false :: c))
+    have h4 := sub_bIdx t c (d + 1) m 0
+    rw [sub_heapAt] at h3
+    simp only [List.replicate_succ, List.cons_append, bIdx] at h1 h2 h3 h4
+    simp [LocExpr.elabC, h1, h2, sub_guardObj, h3, h4]
   | .app _ f e, d, st => by
     simp [LocExpr.elabC, LocExpr.sub_elabC Γ isMut t c f d st,
       LocExpr.sub_elabC Γ isMut t c e d st]
@@ -466,6 +490,14 @@ end
 @[simp] theorem stampAbsFree_atStamp (c : List Bool) (st : Option StateLabel) (x : CExpr) :
     stampAbsFree (atStamp c st x) = stampAbsFree x := by simp [atStamp, stampAbsFree]
 
+/-- The guard of a quantifier body has no abstraction over `$Stamp` when its parts have none. -/
+theorem stampAbsFree_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    {h o b : CExpr} (hh : stampAbsFree h) (ho : stampAbsFree o) (hb : stampAbsFree b) :
+    stampAbsFree (guardObj Γ ty k h o b) :=
+  guardObj_all stampAbsFree (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => by simp [stampAbsFree]) (fun _ _ _ _ _ _ _ => by simp [stampAbsFree])
+    Γ ty k hh ho hb
+
 mutual
 /-- The elaboration that builds no redex has no abstraction over `$Stamp`, for an expression
 with no binder whose type erases to `$Stamp`. -/
@@ -482,8 +514,9 @@ theorem LocExpr.stampAbsFree_elabC (Γ isMut) :
     simpa [LocExpr.elabC, stampAbsFree, LocExpr.stampAbsFree_elabC Γ isMut e _ st h.2] using h.1
   | .quant _ _ _ _ tr e, c, st, h => by
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
-    simp [LocExpr.elabC, stampAbsFree, LocExpr.stampAbsFree_elabC Γ isMut tr _ st h.1,
-      LocExpr.stampAbsFree_elabC Γ isMut e _ st h.2]
+    simp only [LocExpr.elabC, stampAbsFree, LocExpr.stampAbsFree_elabC Γ isMut tr _ st h.1,
+      Bool.true_and]
+    exact stampAbsFree_guardObj Γ _ _ (by simp) rfl (LocExpr.stampAbsFree_elabC Γ isMut e _ st h.2)
   | .app _ f e, c, st, h => by
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
     simp [LocExpr.elabC, stampAbsFree, LocExpr.stampAbsFree_elabC Γ isMut f c st h.1,
@@ -576,6 +609,13 @@ variable (b : CExpr) (m' : Core.ExpressionMetadata)
 @[simp] private theorem normApp_app_app (f x y : CExpr) :
     normApp m (.app m' (.app m'' f x) y) b = .app m (.app m' (.app m'' f x) y) b := rfl
 
+/-- Normalization maps the guard of a quantifier body through its parts. -/
+private theorem norm_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h o b : CExpr) :
+    norm (guardObj Γ ty k h o b) = guardObj Γ ty k (norm h) (norm o) (norm b) :=
+  guardObj_map norm (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ ty k h o b
+
 /-- A value at the ambient stamp is in normal form when the value has no abstraction. -/
 @[simp] private theorem norm_atStamp (c st x) (h : stampAbsFree x) :
     norm (atStamp c st x) = atStamp c st x := norm_of _ (by simpa using h)
@@ -596,7 +636,7 @@ theorem LocExpr.norm_elabC (Γ isMut) : ∀ (e : LocExpr) (c : List Bool) (st : 
     simp [LocExpr.elabC, LocExpr.norm_elabC Γ isMut e _ st h.2]
   | .quant _ _ _ _ tr e, c, st, h => by
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
-    simp [LocExpr.elabC, norm, LocExpr.norm_elabC Γ isMut tr _ st h.1,
+    simp [LocExpr.elabC, norm, norm_guardObj, LocExpr.norm_elabC Γ isMut tr _ st h.1,
       LocExpr.norm_elabC Γ isMut e _ st h.2]
   | .app _ f e, c, st, h => by
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
@@ -957,7 +997,7 @@ private theorem bIdx_rep_nil (d i : Nat) : bIdx (List.replicate d true) i = i :=
 
 /-- A stamp literal decodes to its stamp. -/
 theorem stampOf_stampLit (t : StateLabel) : stampOf? (stampLit t) = some t := by
-  cases t <;> simp [stampLit, stampOf?]
+  cases t <;> simp [stampLit, stampOf?, Strata.Str.StrOf.toLeanString?_ofLeanString]
 
 /-- `F` is not the read of a variable. -/
 private abbrev NotRead (F : CExpr) : Prop := ∀ m x a, F ≠ .read m x a
@@ -995,6 +1035,13 @@ private theorem name_mkApp (m : Core.ExpressionMetadata) (as : List CExpr) :
   | cons a rest ih =>
     intro F h; simp only [LExpr.mkApp, List.map_cons]
     rw [ih _ (by intro _ _ _ h; cases h), name_app_of _ _ _ h]
+
+/-- Naming maps the guard of a quantifier body through its parts. -/
+private theorem name_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h o b : CExpr) :
+    name (guardObj Γ ty k h o b) = guardObj Γ ty k (name h) (name o) (name b) :=
+  guardObj_map name (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ ty k h o b
 
 /-- Naming `x̂ t`. -/
 private theorem name_atStamp_read (m : Core.ExpressionMetadata) (c : List Bool) (x : Core.CoreIdent)
@@ -1050,7 +1097,9 @@ theorem LocExpr.name_elabC (Γ : UnorderedProgram) : ∀ (e : LocExpr) (d : Nat)
   | .quant _ _ _ _ tr e, d, t => by
     have h1 := LocExpr.name_elabC Γ tr (d + 1) t
     have h2 := LocExpr.name_elabC Γ e (d + 1) t
-    simp only [List.replicate_succ] at h1 h2; simp [LocExpr.elabC, LocExpr.lower, name, h1, h2]
+    have h3 := heapAt_rep (d + 1)
+    simp only [List.replicate_succ] at h1 h2 h3
+    simp [LocExpr.elabC, LocExpr.lower, name, name_guardObj, h1, h2, h3, hatHeap, name_atStamp_read]
   | .app _ f e, d, t => by
     simp only [LocExpr.elabC, LocExpr.lower]
     rw [name_app_of _ _ _ (LocExpr.elabC_notRead Γ _ f _), LocExpr.name_elabC Γ f d t,
@@ -1122,9 +1171,9 @@ theorem ceval_eq_elabAnnot (Γ : UnorderedProgram) (F : Fac) (σ : Store) (e : L
       Core.Expression.eval F σ (name (norm (LocExpr.elabAnnot Γ (fun _ => true) e))) := by
   rw [name_norm_elabAnnot Γ e h]; rfl
 
-/-- `ceval_stamp` for the meaning: in a program without state-reading functions, the named normal
+/-- `ceval_stamp` for the meaning: the named normal
 form of `e@t`, for a time-pure `e`, evaluates as that of `e` in the store read at `t`. -/
-theorem ceval_stamp_elabAnnot (Γ : UnorderedProgram) (hS : Γ.stateFunctions = []) (F : Fac)
+theorem ceval_stamp_elabAnnot (Γ : UnorderedProgram) (F : Fac)
     (σ : Store) (m : Core.ExpressionMetadata) (ty : Option LMonoTy) (e : LocExpr) (t : StateLabel)
     (he : e.timePure) (h : LocExpr.noStampBinder Γ e) :
     Core.Expression.eval F σ
@@ -1132,7 +1181,7 @@ theorem ceval_stamp_elabAnnot (Γ : UnorderedProgram) (hS : Γ.stateFunctions = 
       Core.Expression.eval F (σ ∘ t.ident)
         (name (norm (LocExpr.elabAnnot Γ (fun _ => true) e))) := by
   rw [← ceval_eq_elabAnnot Γ F σ (.read m (.stateAt e t) ty) h, ← ceval_eq_elabAnnot Γ F _ e h]
-  exact ceval_stamp Γ hS F σ m ty e t he
+  exact ceval_stamp Γ F σ m ty e t he
 
 /-- The push laws of the erasure (`push_app`, …) are laws of the meaning: two expressions with
 the same erasure have the same named normal form. -/
@@ -1143,10 +1192,10 @@ theorem name_norm_elabAnnot_eq (Γ : UnorderedProgram) (e e' : LocExpr)
       name (norm (LocExpr.elabAnnot Γ (fun _ => true) e')) := by
   rw [name_norm_elabAnnot Γ e h, name_norm_elabAnnot Γ e' h', hl]
 
-/-- **Immutable variables as values**: in a program without state-reading functions, elaborating
+/-- **Immutable variables as values**: elaborating
 an immutable `x` as a value gives `x@t` the denotation it has with `x` mutable, when `x` has the
 same value at the stamp `t` as now. -/
-theorem ceval_immutable_elabAnnot (Γ : UnorderedProgram) (hS : Γ.stateFunctions = []) (F : Fac)
+theorem ceval_immutable_elabAnnot (Γ : UnorderedProgram) (F : Fac)
     (σ : Store) (isMut : Core.CoreIdent → Bool) (m mx : Core.ExpressionMetadata)
     (ty tx : Option LMonoTy) (x : Core.CoreIdent) (t : StateLabel) (hx : isMut x = false)
     (hσ : σ (t.ident x) = σ x) :
@@ -1154,7 +1203,7 @@ theorem ceval_immutable_elabAnnot (Γ : UnorderedProgram) (hS : Γ.stateFunction
         (name (norm (LocExpr.elabAnnot Γ isMut (.read m (.stateAt (.read mx (.var x) tx) t) ty)))) =
       Core.Expression.eval F σ (name (norm (LocExpr.elabAnnot Γ (fun _ => true)
         (.read m (.stateAt (.read mx (.var x) tx) t) ty)))) := by
-  rw [← ceval_eq_elabAnnot Γ F σ _ rfl, ceval_var_stamp Γ hS F σ m mx ty tx x t hσ,
+  rw [← ceval_eq_elabAnnot Γ F σ _ rfl, ceval_var_stamp Γ F σ m mx ty tx x t hσ,
     norm_elabAnnot _ _ _ rfl]
   simp [LocExpr.elabC, Location.elabC, hx, name, ceval, eraseExpr, LocExpr.lower, Location.lower]
 
@@ -1171,9 +1220,9 @@ variable (tc : TyConstrInterp) (op : OpInterp tc)
 @[expose] noncomputable def stampVal (vt : TyVarVal) : StateLabel → TyDenote tc vt stampTy
   | .entry => op "$stamp.entry" stampSort
   | .current => op "$stamp.current" stampSort
-  | .custom l => (op "$stamp.label" (.tcons "arrow" [.tcons "$StampLabel" [], stampSort]) :
-      SortDenote tc (.tcons "$StampLabel" []) → SortDenote tc stampSort)
-      (op l (.tcons "$StampLabel" []))
+  | .custom l => (op "$stamp.label" (.tcons "arrow" [.tcons "cpString" [], stampSort]) :
+      SortDenote tc (.tcons "cpString" []) → SortDenote tc stampSort)
+      (Strata.Str.StrOf.ofLeanString l)
 
 /-- `f s`: a value of `$Stamp → A` at a stamp. -/
 @[expose] def hatApp {vt : TyVarVal} {A : LMonoTy} (f : TyDenote tc vt (hatTy A))
@@ -1196,12 +1245,19 @@ private theorem stampOf_spec (fv : FreeVarVal Core.CoreLParams tc) (vt : TyVarVa
       · split at hs
         · cases hs; rename_i _ ho; simp only [stampVal, ho]; rfl
         · simp at hs
-  | .app m (.op m1 o (some ty)) (.op m2 l (some ty')), t, hs, Δ => by
+  | .app m (.op m1 o (some ty)) (.const m2 (.strConst .codePoints s)), t, hs, Δ => by
     simp only [stampOf?] at hs
     split at hs
-    · rename_i hc; obtain ⟨ho, rfl, rfl⟩ := hc; cases hs
-      refine ⟨.app .op .op, fun bv => ?_⟩
-      rw [denote_app _ .op .op, denote_op, denote_op]; simp only [stampVal, ho]; rfl
+    · rename_i hc; obtain ⟨ho, rfl⟩ := hc
+      obtain ⟨l, hl, rfl⟩ := Option.map_eq_some_iff.1 hs
+      obtain rfl : Strata.Str.StrOf.ofLeanString l = s := Strata.Str.StrOf.ext
+        ((Strata.Str.StrOf.val_ofLeanString l).trans (Strata.Str.ofLeanString_of_toLeanString? hl))
+      have hk : (LExpr.const m2 (.strConst .codePoints (Strata.Str.StrOf.ofLeanString l)) :
+        CExpr).HasTypeA Δ labelTy := .const rfl
+      refine ⟨.app .op hk, fun bv => ?_⟩
+      rw [denote_app _ .op hk, denote_op, denote_const]
+      simp only [stampVal, ho]
+      rfl
     · simp at hs
 end
 
@@ -1289,7 +1345,12 @@ theorem LocExpr.stampedReads_elabC (Γ : UnorderedProgram) :
   | .quant _ _ _ _ tr e, d, t => by
     have h1 := LocExpr.stampedReads_elabC Γ tr (d + 1) t
     have h2 := LocExpr.stampedReads_elabC Γ e (d + 1) t
-    simp only [List.replicate_succ] at h1 h2; simp [LocExpr.elabC, stampedReads, h1, h2]
+    have h3 := heapAt_rep (d + 1)
+    simp only [List.replicate_succ] at h1 h2 h3
+    simp only [LocExpr.elabC, stampedReads, h1, Bool.true_and]
+    exact guardObj_all stampedReads (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+      (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ _ _
+      (by simp [h3, hatHeap, stampedReads_atStamp_read, hatAnnOk]) rfl h2
   | .app _ f e, d, t => by
     simp only [LocExpr.elabC]
     rw [stampedReads_app_of _ _ _ (LocExpr.elabC_notRead Γ _ f _),
@@ -1340,8 +1401,8 @@ end
 private theorem annotateFvars_of_stampOf (ann : Core.CoreIdent → Option LMonoTy) :
     ∀ (s : CExpr) (t : StateLabel), stampOf? s = some t → s.annotateFvars ann = s
   | .op .., _, _ => by simp
-  | .app _ (.op ..) (.op ..), _, _ => by simp
-  | .app _ (.op _ _ _) (.const ..), _, h | .app _ (.op _ _ _) (.bvar ..), _, h
+  | .app _ (.op ..) (.const ..), _, _ => by simp
+  | .app _ (.op _ _ _) (.op ..), _, h | .app _ (.op _ _ _) (.bvar ..), _, h
   | .app _ (.op _ _ _) (.read ..), _, h | .app _ (.op _ _ _) (.abs ..), _, h
   | .app _ (.op _ _ _) (.quant ..), _, h | .app _ (.op _ _ _) (.app ..), _, h
   | .app _ (.op _ _ _) (.ite ..), _, h | .app _ (.op _ _ _) (.eq ..), _, h => by

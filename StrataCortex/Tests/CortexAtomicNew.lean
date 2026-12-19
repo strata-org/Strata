@@ -297,12 +297,7 @@ procedure arrayName()
 -- An assumption between two writes ends the fold: the `new` does not move past it, so the check
 -- of the first write, which fails, stays before `assume false` and is reported.
 /--
-info:
-
-Obligation constraint_pos_0: failed!
-
-Result obtained during evaluation.
-constraint_pos_0: ❌ fail
+info: constraint_pos_0: ❌ fail
 -/
 #guard_msgs in
 #eval verifyAtomic false <| #strata program Laurel;

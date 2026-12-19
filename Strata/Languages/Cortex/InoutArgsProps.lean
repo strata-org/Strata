@@ -67,6 +67,8 @@ theorem run_eq {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   · rename_i hn
     simp only [Except.ok.injEq] at h
     refine ⟨h ▸ rfl, fun p hp b hb lb hlb c hc => ?_⟩
@@ -87,7 +89,21 @@ theorem run_timeBinderRefusal {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ')
   · cases h
   split at h
   · cases h
+  split at h
+  · cases h
   · assumption
+
+/-- A program the pass accepts has no state-reading function. -/
+theorem run_stateFunctions {Γ Γ' : UnorderedProgram} (h : run Γ = .ok Γ') :
+Γ.stateFunctions = [] := by
+  unfold run at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  · cases hl : Γ.stateFunctions <;> simp_all
 
 /-- A call the pass does not refuse has no target of `copyPositions` that is a target of the call
 more than once, no argument of `snapPositions` of a class type, and no argument that is a field

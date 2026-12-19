@@ -107,15 +107,6 @@ theorem programFields_sigCtx (a b : String) (on : String → String) (X : Unorde
     programFields (sigCtx a b on X) = (programFields X).map fun (r, d) => (r, sigField a b d) := by
   simp [programFields, sigCtx, List.flatMap_map, List.map_flatMap, sigField, Function.comp_def]
 
-/-- An application of a Core term that mentions no constructor `d` to arguments that mention none
-mentions none. -/
-private theorem hasCon_mkAppC {d : String} {g : CExpr} (hg : g.hasCon d = false) {es : List CExpr}
-    (he : ∀ e ∈ es, e.hasCon d = false) : (LExpr.mkApp Core.coreLoc g es).hasCon d = false := by
-  induction es generalizing g with
-  | nil => exact hg
-  | cons x xs ih =>
-    exact ih (by simp [LExpr.hasCon, hg, he x (.head _)]) (fun e h => he e (.tail _ h))
-
 section HasCon
 
 variable {t t' : LMonoTy} (ht : t.hasCon dynamicTy = false) (ht' : t'.hasCon dynamicTy = false)

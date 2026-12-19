@@ -76,25 +76,24 @@ private theorem cmdGoal_base (hc : ProgRel Γ Γ') {s : CState} {c : Cmd CortexE
     (hsafe : ∀ x v, s'.env.store x = some v → s.env.store x ≠ some v →
       WriteSafe s.env.factory s.heap v)
     (hr : (eraseCmd Γ c).readsHeap = false) (hn : NoLocWrite c)
-    (hh : cmdHasRead c = false ∨ s.env.store heapIdent ≠ none) :
+    (hh : cmdHasRead c Γ.sfReads = false ∨ s.env.store heapIdent ≠ none) :
     CmdGoal Γ Γ' s (.cmd c) s' evs := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨evs', hE, hR⟩ := h.evalStateE (fun f (s : CState) _ _ he => he.eval f s.env.store) hev
   refine ⟨_, .baseState (by rw [hc.eraseCmd_eq]; exact hE) hsafe ?_ (h.noLocWrite.2 hn)
-    (by rw [h.cmdHasRead]; exact hh), hR⟩
+    (by rw [hc.sfReads, h.cmdHasRead]; exact hh), hR⟩
   rw [hc.eraseCmd_eq, h.readsHeap]
   exact hr
 
 /-- A check of the input that reads `$heap` is simulated. -/
 private theorem cmdGoal_check (hc : ProgRel Γ Γ') {s : CState} {c : Cmd CortexExpression}
     {σ : Store} {evs : List (Event Core.Expression)} (hr : (eraseCmd Γ c).readsHeap = true)
-    (hev : EvalCmdE Core.Expression s.env.factory (s.checkStore c (heapStore s.env.store s.heap))
+    (hev : EvalCmdE Core.Expression s.env.factory (s.checkStore (heapStore s.env.store s.heap))
       (eraseCmd Γ c) σ evs) : CmdGoal Γ Γ' s (.cmd c) s evs := by
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨evs', hE, hR⟩ := h.evalStateE (fun f (σ : Store) _ _ he => he.eval f σ) hev
-  rw [← h.checkStore] at hE
   refine ⟨_, .check ?_ (by rw [hc.eraseCmd_eq]; exact hE), hR⟩
   rw [hc.eraseCmd_eq, h.readsHeap]
   exact hr
@@ -102,7 +101,7 @@ private theorem cmdGoal_check (hc : ProgRel Γ Γ') {s : CState} {c : Cmd Cortex
 /-- A base command of the input that reads a location that is not a variable, run in the view of
 its state, is simulated. -/
 private theorem cmdGoal_baseHeap (hc : ProgRel Γ Γ') {s : CState} {c : Cmd CortexExpression}
-    {σ' : Store} {evs : List (Event Core.Expression)} (hh : cmdHasRead c = true)
+    {σ' : Store} {evs : List (Event Core.Expression)} (hh : cmdHasRead c Γ.sfReads = true)
     (hs : s.env.store heapIdent = none)
     (hev : EvalCmdE Core.Expression s.env.factory s.view (eraseCmd Γ c) σ' evs)
     (hsafe : ∀ x v, σ' x = some v → s.view x ≠ some v → WriteSafe s.env.factory s.heap v)
@@ -111,8 +110,8 @@ private theorem cmdGoal_baseHeap (hc : ProgRel Γ Γ') {s : CState} {c : Cmd Cor
   intro c' h
   cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   obtain ⟨evs', hE, hR⟩ := h.evalStateE (fun f (σ : Store) _ _ he => he.eval f σ) hev
-  refine ⟨_, .baseHeap (by rw [h.cmdHasRead]; exact hh) hs (by rw [hc.eraseCmd_eq]; exact hE)
-    hsafe (h.noLocWrite.2 hn) ?_, hR⟩
+  refine ⟨_, .baseHeap (by rw [hc.sfReads, h.cmdHasRead]; exact hh) hs
+    (by rw [hc.eraseCmd_eq]; exact hE) hsafe (h.noLocWrite.2 hn) ?_, hR⟩
   rw [hc.eraseCmd_eq, h.readsHeap]
   exact hr
 
@@ -533,7 +532,7 @@ private theorem block_rel (hc : ProgRel Γ Γ') {fr fr' : Fr} (hfr : FrRel Γ fr
   have hb' := lookup_optRel (k := t)
     (R := fun (a b : LBlock) => List.Rel₂ (CmdRel Γ) a.cmds b.cmds ∧
       TransRel Γ a.transfer b.transfer)
-    hfr.body.2
+    hfr.body.2.1
   rw [hb] at hb'
   obtain ⟨b', hl', hcs, htr⟩ := hb'.exists_of_some
   refine ⟨_, lookup_frCfg.2 ⟨b', hl', rfl⟩, hc.blockCmds_rel hfr hcs htr, htr, fun ty => ?_,
@@ -634,6 +633,7 @@ private theorem caught_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : 
     {evs : Trace Core.Expression} {ty : LMonoTy} {h : Handler} {blk : IBlock}
     (hx : s'.exn = some v) (hdt : semDynTy Γ s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ ty = some h)
+    (hst : HasVal.valueOfStoredTy (P := Core.Expression) s'.env.factory s'.env.store h.binder v)
     (ih : CmdGoal Γ Γ' s c s' evs) :
     CfgGoal Γ Γ' (.inBlock cfg t (c :: cs) tr s) evs
       (.atBlock cfg h.target
@@ -647,7 +647,7 @@ private theorem caught_goal (hc : ProgRel Γ Γ') {cfg : CFG Label IBlock} {t : 
       obtain ⟨evs', hE, hR⟩ := ih _ hcc
       obtain ⟨blk', hl', -, -, hh', -⟩ := block_rel hc hfr hl
       exact ⟨_, evs', step_one (StepCortex.cmd_caught hE hx (by rwa [hc.semDynTy_eq]) hl'
-        ((hh' ty).trans hh)), hR, rfl, rfl, rfl, rfl⟩
+        ((hh' ty).trans hh) hst), hR, rfl, rfl, rfl, rfl⟩
   | _ => simp only [CfgRel] at hrel
 
 /-- An exception of the input that escapes a procedure with `throws` is simulated, when its
@@ -789,7 +789,7 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {c c₂ : CC
   · exact fun c => CfgGoal.refl c
   · exact fun _ _ _ _ _ _ _ ih ih' => CfgGoal.trans ih ih'
   · exact fun _ ih => ih
-  · exact fun _ hx hdt hl hh ih => caught_goal hc hx hdt hl hh ih
+  · exact fun _ hx hdt hl hh hst ih => caught_goal hc hx hdt hl hh hst ih
   · exact fun _ hx hdt hl hh hth ih => throws_goal hc hx hdt hl hh hth ih
   · exact fun _ hx hdt hl hh hth ih => nothrows_goal hc hx hdt hl hh hth ih
   · exact fun h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 => unwrap_goal hc h1 h2 h3 h4 h5 h6 h7 h8 h9 h10

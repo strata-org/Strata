@@ -150,7 +150,16 @@ theorem callFrame_length {Γ₀ : UnorderedProgram} {f : Fac} {σ σ₀ : Store}
   omega
 
 /-- The variables the erasure of a temporary reads: the temporary. -/
-private theorem hfvs_mkFvar (t : String) : LocExpr.hfvs (mkFvar t) = [ident t] := (rfl)
+private theorem hfvs_mkFvar (t : String) (rd : ReadsOf) :
+    LocExpr.hfvs (mkFvar t) .current rd = [ident t] := (rfl)
+
+/-- What a program without state-reading functions reads at a read key is what `binderReads`
+reads there. -/
+private theorem sfReads_sub_binderReads {Γ₀ : UnorderedProgram} (hS : Γ₀.stateFunctions = []) :
+    ∀ n, ∀ y ∈ Γ₀.sfReads n, y ∈ binderReads n
+  | .op _, y, h => by simp [UnorderedProgram.sfReads_op_eq_nil hS] at h
+  | .binder _, y, h => by
+    rw [UnorderedProgram.sfReads_binder_mem h]; exact List.mem_singleton_self _
 
 /-- **A call of the input that ends normally is simulated by its lowering.** The output runs the
 reads of arguments into their temporaries and the writes of the arguments to the targets, without
@@ -222,20 +231,23 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
       (eraseExpr (Cx' Γ) e) = Core.Expression.eval s.env.factory s.env.store (eraseExpr (Cx Γ) e) :=
     fun e he => by rw [SimCtx.eraseExpr_eq]; exact eval_agree (hSF := hc.noState) hst.agree (ha e
         he)
-  have hfvT : ∀ e ∈ args, ∀ x ∈ LocExpr.hfvs e, IsTemp x = false := fun e he x hx => by
-    rcases LocExpr.hfvs_sub_or_old e .current x hx with hx | rfl | ⟨t, y, ht, rfl⟩
-    · exact ha e he x hx
-    · exact heap_notTemp
-    · exact (StateLabel.ident_eq_oldIdent ht y).elim fun z hz => hz ▸ oldIdent_notTemp z
+  have hfvT : ∀ e ∈ args, ∀ x ∈ LocExpr.hfvs e .current (Cx' Γ).sfReads, IsTemp x = false :=
+    fun e he x hx => by
+      rw [SimCtx.sfReads_eq] at hx
+      rcases CopyAssignedInputs.hfvs_sfReads_sub hc.noState (hpa e he) hx with hx | rfl
+      · exact ha e he x hx
+      · exact heap_notTemp
   have hrdL : ∀ (L : List (Core.Expression.Ident × Expr)) (σ : Store),
       σ heapIdent = s'.env.store heapIdent →
-      (∀ xe ∈ L, xe.2.hasRead = true → ∃ e ∈ args, e.hasRead = true) →
-      (∀ xe ∈ L, xe.2.hasRead = false) ∨ σ heapIdent ≠ none := fun L σ hσ hL => by
-    by_cases hr : ∃ xe ∈ L, xe.2.hasRead = true
+      (∀ xe ∈ L, xe.2.hasRead .current (Cx' Γ).sfReads = true →
+        ∃ e ∈ args, e.hasRead .current (Cx Γ).sfReads = true) →
+      (∀ xe ∈ L, xe.2.hasRead .current (Cx' Γ).sfReads = false) ∨ σ heapIdent ≠ none :=
+      fun L σ hσ hL => by
+    by_cases hr : ∃ xe ∈ L, xe.2.hasRead .current (Cx' Γ).sfReads = true
     · obtain ⟨xe, hxe, hxr⟩ := hr
       obtain ⟨e, he, her⟩ := hL xe hxe hxr
-      have hm := (CopyAssignedInputs.getFvars_eraseExpr (Cx Γ) hc.noState e heapIdent).2
-        (LocExpr.heapIdent_mem_hfvs_of_hasRead _ her (hpa e he))
+      have hm := (CopyAssignedInputs.getFvars_eraseExpr (Cx Γ) e heapIdent).2
+        (LocExpr.heapIdent_mem_hfvs_of_hasRead_rd (Cx Γ).sfReads_readsHeap _ her (hpa e he))
       rw [hσ, hst.agree _ heap_notTemp]
       exact .inr (Option.isSome_iff_ne_none.1 (callFrame_arg_defined hcf₀ he _ hm))
     · exact .inl fun xe hxe => Bool.eq_false_iff.2 fun h => hr ⟨xe, hxe, h⟩
@@ -252,16 +264,17 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
     rw [hL₀, show (fun st : St => ident st.2) = ident ∘ Prod.snd from rfl, ← List.map_map]
     exact List.Pairwise.map _ (fun a b hab he =>
       hab (congrArg (fun i : Core.Expression.Ident => i.name) he)) hsn
-  obtain ⟨σA, hrunA, hkA, hwA⟩ := sets_run (Γ₀ := Cx' Γ) hwf.var md L₀ s' hst.factory hnd₀
+  obtain ⟨σA, hrunA, hkA, hwA⟩ := sets_run (Γ₀ := Cx' Γ) hc.noState hwf.var md L₀ s'
+      hst.factory hnd₀
     (List.pairwise_of_forall_mem_list fun xe hxe xe' hxe' y hy he => by
       obtain ⟨st', hst', rfl⟩ := List.mem_map.1 hxe'
-      rw [CopyAssignedInputs.getFvars_eraseExpr (Cx' Γ) hc.noState] at hy
+      rw [CopyAssignedInputs.getFvars_eraseExpr] at hy
       have hy' := hfvT _ (List.mem_of_getElem? (hsf' st' hst').1) y hy
       rw [he, hmem₀ _ (List.mem_map_of_mem hxe)] at hy'
       cases hy')
     (hrdL L₀ _ rfl fun xe hxe hr => by
       obtain ⟨st, hsm, rfl⟩ := List.mem_map.1 hxe
-      exact ⟨_, List.mem_of_getElem? (hsf' st hsm).1, hr⟩)
+      exact ⟨_, List.mem_of_getElem? (hsf' st hsm).1, SimCtx.sfReads_eq ▸ hr⟩)
     (fun xe hxe => by
       obtain ⟨st, hsm, rfl⟩ := List.mem_map.1 hxe
       obtain ⟨he, ⟨n, hn⟩, -⟩ := hsf' st hsm
@@ -288,7 +301,7 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
     fun k e he => by
       rcases snapArgs_getElem? args sts k with ⟨st, -, -, hge⟩ | ⟨-, hge⟩ <;> rw [hge, he] <;> simp
   have hR : ∀ (k : Nat) e₁, (snapArgs args sts)[k]? = some e₁ → ∀ pt ∈ pts,
-      ∀ y ∈ LocExpr.hfvs e₁, y = pt.2.2.2.1 →
+      ∀ y ∈ LocExpr.hfvs e₁ .current binderReads, y = pt.2.2.2.1 →
         pt.1 = k ∧ ∀ pt' ∈ pts, pt'.1 = k → pt'.2.1 = pt.2.1 := by
     intro k e₁ he₁ pt hpt y hy hyx
     obtain ⟨e, he, ⟨st, hsm, -, rfl⟩ | ⟨rfl, hno⟩⟩ := hA₁ k e₁ he₁
@@ -311,7 +324,7 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
         rw [hwA' st hsm, hse, heval _ (List.mem_of_getElem? he), hv]
       rw [eraseExpr_mkFvar]
       exact eval_mkFvar hσ (LExpr.denoteEval_tc hv)
-    · rw [eval_congr_on (Γ₀ := Cx' Γ) (hSF := hc.noState) fun x hx => hkA' x (hfvT _
+    · rw [eval_congr_on (Γ₀ := Cx' Γ) fun x hx => hkA' x (hfvT _
           (List.mem_of_getElem? he) x hx)]
       exact (heval _ (List.mem_of_getElem? he)).trans hv
   -- the writes of the arguments to the targets
@@ -329,21 +342,22 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
   have hpre₁ : groupPre (copyArgs (snapArgs args sts) pts) md =
       L₁.map fun xe => .cmd (.set (.var xe.1) (.det xe.2) md) := by
     simp [L₁, ex, groupPre, copyArgs, List.map_map]
-  obtain ⟨σp, hrun₁, hk₁, hw₁⟩ := sets_run (Γ₀ := Cx' Γ) hwf.var md L₁
+  obtain ⟨σp, hrun₁, hk₁, hw₁⟩ := sets_run (Γ₀ := Cx' Γ) hc.noState hwf.var md L₁
     { s' with env := { s'.env with store := σA } } hst.factory
     (by rw [hL₁]; exact hg.targets_nodup hnd)
     (by
       rw [List.pairwise_map]
       rw [List.Nodup, List.pairwise_map] at hj
       refine hj.imp_of_mem fun {a b} ha' hb hab y hy he => ?_
-      rw [CopyAssignedInputs.getFvars_eraseExpr (Cx' Γ) hc.noState] at hy
-      exact hab ((hR _ _ (hex b hb) a ha' y hy he).2 b hb rfl).symm)
+      rw [CopyAssignedInputs.getFvars_eraseExpr, SimCtx.sfReads_eq] at hy
+      exact hab ((hR _ _ (hex b hb) a ha' y
+        (LocExpr.hfvs_rd_mono (sfReads_sub_binderReads hc.noState) _ _ _ hy) he).2 b hb rfl).symm)
     (hrdL L₁ σA (hkA' _ heap_notTemp) fun xe hxe hr => by
       obtain ⟨pt, hpt, rfl⟩ := List.mem_map.1 hxe
-      change (ex pt).hasRead = true at hr
+      change (ex pt).hasRead .current (Cx' Γ).sfReads = true at hr
       obtain ⟨e, he, ⟨st, -, -, h⟩ | ⟨h, -⟩⟩ := hA₁ _ _ (hex pt hpt)
       · rw [h] at hr; cases hr
-      · exact ⟨e, List.mem_of_getElem? he, h ▸ hr⟩)
+      · exact ⟨e, List.mem_of_getElem? he, SimCtx.sfReads_eq ▸ h ▸ hr⟩)
     (fun xe hxe => by
       obtain ⟨pt, hpt, rfl⟩ := List.mem_map.1 hxe
       obtain ⟨τ, v, hv, hsv', hvτ, hax⟩ := hexv pt hpt
@@ -382,11 +396,13 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
           subst hx; simp [hσ]
         · rw [eraseExpr_mkFvar]
           exact eval_mkFvar hσ (LExpr.denoteEval_tc hv)
-      · have hc' : ∀ x ∈ LocExpr.hfvs e₂, σp x = σA x := fun x hx =>
-          hkp x fun pt hpt hxe => hno pt hpt (hR _ _ h₂ pt hpt x hx hxe).1
-        refine ⟨fun x hx => ?_, (eval_congr_on (Γ₀ := Cx' Γ) (hSF := hc.noState) hc').trans (hVA _ _
+      · have hc' : ∀ x ∈ LocExpr.hfvs e₂ .current (Cx' Γ).sfReads, σp x = σA x := fun x hx =>
+          hkp x fun pt hpt hxe => hno pt hpt (hR _ _ h₂ pt hpt x
+            (LocExpr.hfvs_rd_mono (sfReads_sub_binderReads hc.noState) _ _ _
+              (SimCtx.sfReads_eq (Γ := Γ) ▸ hx)) hxe).1
+        refine ⟨fun x hx => ?_, (eval_congr_on (Γ₀ := Cx' Γ) hc').trans (hVA _ _
             _ _ h₂ he hv')⟩
-        replace hx := (CopyAssignedInputs.getFvars_eraseExpr (Cx' Γ) hc.noState _ x).1 hx
+        replace hx := (CopyAssignedInputs.getFvars_eraseExpr (Cx' Γ) _ x).1 hx
         rw [hc' x hx]
         obtain ⟨e', he', h⟩ := hA₁ _ _ h₂
         rw [he] at he'
@@ -396,7 +412,7 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
           subst hx
           rw [hwA' st hsm, hse, heval _ (List.mem_of_getElem? he), hv']; rfl
         · rw [hkA' x (hfvT _ (List.mem_of_getElem? he) x hx)]
-          exact hd x ((CopyAssignedInputs.getFvars_eraseExpr (Cx' Γ) hc.noState _ x).2 hx))
+          exact hd x ((CopyAssignedInputs.getFvars_eraseExpr (Cx' Γ) _ x).2 hx))
     (fun y hy => by
       have hyt : IsTemp y = false := by
         cases h : IsTemp y
@@ -420,7 +436,8 @@ theorem group_normal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
         exact ⟨v, .forAll [] τ, hv, hvτ, hts₁ _ r τ hr hax⟩)
   have hf₁ : s₁.env.factory = s.env.factory := hst₃.factory.symm.trans (hf₃.trans hst.factory)
   have hst₅ : StRel tt s₁ { s₃ with env := { s₃.env with store := σ₃ } } := by
-    refine ⟨hst₃.factory, hst₃.heap, fun y hy => ?_, hst₃.free, fun y m hm' => ?_, hst₃.exn⟩
+    refine ⟨hst₃.factory, hst₃.heap, fun y hy => ?_, hst₃.free, fun y m hm' => ?_, hst₃.exn,
+      hst₃.times⟩
     · refine (hσ₃a y ?_).trans (hst₃.agree y hy)
       by_cases hyt : ∃ pt ∈ pts, y = pt.2.2.2.1
       · obtain ⟨pt, hpt, rfl⟩ := hyt
@@ -813,7 +830,7 @@ theorem unwrap_goal (hc : SimCtx Γ) {cfg : CFG Label IBlock} {t : Label}
       { s' with env := { s'.env with store := σ₁' } } →
       StRel tt ⟨{ s.env with store := σ₁ }, s.heap, none, s.times⟩
         ⟨{ s'.env with store := σ₁' }, s'.heap, none, s'.times⟩ :=
-    fun h => ⟨h.factory, h.heap, h.agree, h.free, h.temps, rfl⟩
+    fun h => ⟨h.factory, h.heap, h.agree, h.free, h.temps, rfl, h.times⟩
   cases hrest with
   | same hok hrest =>
     have ha' := (ceval_rel (hSF := hc.noState) hst (hok.1 a (.head _))).trans ha
@@ -993,16 +1010,27 @@ theorem SimCtx.body_names (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.proced
       (List.mem_append_left _ hx)))⟩))
 
 
+/-- The names of a body of a procedure of the input have no temporary at a time stamp. -/
+theorem SimCtx.body_stamps (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
+    (hb : p.body = some b) : ∀ x ∈ b.used ++ b.declared, StampOk x := fun x hx =>
+  hc.stampOk (List.mem_append_left _ (List.mem_flatMap.2 ⟨p, hp, by
+    simp only [HeapExplicit.procVarNames, hb, Option.map_some, Option.getD_some]
+    exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem
+      (List.mem_append_left _ hx)))⟩))
+
 /-- A command of a body of a procedure of the input names no temporary. -/
 theorem SimCtx.cmd_ok (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
     (hb : p.body = some b) {lb : Label × LBlock} (hlb : lb ∈ b.cfg.blocks) {c : IRCmd}
     (hcm : c ∈ lb.2.cmds) : COK c := by
   obtain ⟨he, hu, hd⟩ := CopyAssignedInputs.cmd_vars hlb hcm
   have hn := hc.body_names hp hb
+  have hs := hc.body_stamps hp hb
   exact ⟨fun e h x hx => hn x (List.mem_append_left _ (he (hc.bodiesPure p hp b hb) e h x hx)),
     fun x h => hn x (List.mem_append_left _ (hu x h)),
     fun x h => hn x (List.mem_append_right _ (hd x h)),
-    List.all_eq_true.2 ((hc.contractsPure p hp).2.2 b hb lb hlb c hcm)⟩
+    List.all_eq_true.2 ((hc.contractsPure p hp).2.2 b hb lb hlb c hcm),
+    fun e h x hx => hs x (List.mem_append_left _ (he (hc.bodiesPure p hp b hb) e h x hx)),
+    fun x h => hs x (List.mem_append_left _ (hu x h))⟩
 
 /-- The arguments of a call of a body of a procedure of the input have no time binder. -/
 theorem SimCtx.callArgs_pure (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.procedures) {b : Body}
@@ -1148,7 +1176,8 @@ theorem SimCtx.frame_start (hc : SimCtx Γ) {p : Procedure} (hp : p ∈ Γ.proce
     hfree _ (hpfx _ (List.mem_map_of_mem hc')).2
   have hst : StRel (declTy Γ (lowerBlocks Γ [] fr.body.cfg.blocks).1) s₀
       { s₀ with env := { s₀.env with store := σ₁ } } := by
-    refine ⟨rfl, rfl, fun y hy => hk y fun c hc' he => ?_, hfree, fun y m hm => ?_, rfl⟩
+    refine ⟨rfl, rfl, fun y hy => hk y fun c hc' he => ?_, hfree, fun y m hm => ?_, rfl,
+      stampsRel_refl _⟩
     · rw [he] at hy
       have := (hpfx _ (List.mem_map_of_mem hc')).2
       simp only [IsTemp, ident] at hy
@@ -1335,7 +1364,7 @@ theorem SimCtx.trace_sim {Γ : UnorderedProgram} (hc : SimCtx Γ) {c c' : CConfi
   · exact fun c => CfgGoal.refl c
   · exact fun _ _ _ _ _ hs _ ih ih' => CfgGoal.trans hc hs ih ih'
   · exact fun _ ih => ih
-  · exact fun _ _ _ hl hh _ => caught_goal hl hh
+  · exact fun _ _ _ hl hh _ _ => caught_goal hl hh
   · exact fun hin hx hdt hl _ hth ih => throws_goal hc hin hx hdt hl hth ih
   · exact fun hin hx hdt hl _ hth ih => nothrows_goal hc hin hx hdt hl hth ih
   · exact fun h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 => unwrap_goal hc h1 h2 h3 h4 h5 h6 h7 h8 h9 h10

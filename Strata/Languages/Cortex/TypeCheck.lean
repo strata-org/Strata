@@ -161,17 +161,18 @@ def annotsGround (prog : UnorderedProgram) (e : Expr) : Bool :=
 
 /-- Every expression the checker annotates satisfies `annotsGround`: the constraints and
 witnesses of the constrained types, the global initialization, the function bodies, the
-contracts, and the commands and branch conditions of the bodies. -/
+contracts, the commands and branch conditions of the bodies, and the loop invariants. -/
 def programAnnotsGround (prog : UnorderedProgram) : Bool :=
   let g := annotsGround prog
   prog.constrained.all (fun c => g c.constraint && c.witness.all g) &&
     prog.globalInit.all (fun c => (IRCmd.cmd c).exprs.all g) &&
     prog.functions.all (fun f => f.body.all (g <| LocExpr.ofCore ·)) &&
     prog.procedures.all fun p => p.requires.all (g ·.cond) && p.ensures.all (g ·.cond) &&
-      p.body.all fun b => b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
+      p.body.all fun b => (b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
         match blk.transfer with
         | .condGoto c _ _ _ => g c
-        | .finish _ | .nondetGoto .. => true
+        | .finish _ | .nondetGoto .. => true) &&
+        b.invariants.all fun inv => inv.invariants.all (g ·.2)
 
 def eraseTy (F : Form) (prog : UnorderedProgram) (t : Core.Expression.Ty) : Except String LMonoTy :=
   match LTy.toMonoType? (t : LTy) with
@@ -401,6 +402,30 @@ read (`encodeLocs` inverted). -/
   | .eq m a b => .eq m (decodeLocs tbl a) (decodeLocs tbl b)
   | e => e
 
+mutual
+/-- The checker's annotation `e` of the expression `e₀`, which has the shape of `e₀`, with the
+binder annotation of each quantifier of `e₀`: the checker checks a quantifier at
+the erased type of its binder, and the output keeps the binder's type, which the semantics reads
+(`binderTags`). -/
+@[expose] def restoreBinders : Expr → Expr → Expr
+  | .read _ l₀ _, .read m l ty => .read m (restoreBindersLoc l₀ l) ty
+  | .abs _ _ _ b₀, .abs m n ty b => .abs m n ty (restoreBinders b₀ b)
+  | .quant _ _ _ ty₀ tr₀ b₀, .quant m k n ty tr b =>
+    .quant m k n (ty₀ <|> ty) (restoreBinders tr₀ tr) (restoreBinders b₀ b)
+  | .app _ a₀ b₀, .app m a b => .app m (restoreBinders a₀ a) (restoreBinders b₀ b)
+  | .ite _ c₀ t₀ e₀, .ite m c t e =>
+    .ite m (restoreBinders c₀ c) (restoreBinders t₀ t) (restoreBinders e₀ e)
+  | .eq _ a₀ b₀, .eq m a b => .eq m (restoreBinders a₀ a) (restoreBinders b₀ b)
+  | _, e => e
+
+/-- `restoreBinders` on the receiver, array and index of a location and of its annotation. -/
+@[expose] def restoreBindersLoc : Location → Location → Location
+  | .field o₀ _, .field o f => .field (restoreBinders o₀ o) f
+  | .elem a₀ i₀, .elem a i => .elem (restoreBinders a₀ a) (restoreBinders i₀ i)
+  | .stateAt e₀ _, .stateAt e s => .stateAt (restoreBinders e₀ e) s
+  | _, l => l
+end
+
 /-- `e` with its operators annotated by their types, its variables typed by `tys`, at the type
 `expected` when it is given. The type environment holds only the variables of `e`, so that the
 cost of an annotation does not grow with the frame. Unification binds a type variable of the
@@ -408,6 +433,7 @@ first side of a pair first: with `expectedFirst`, the expected type comes first,
 variables of a callee's input type are bound to the caller's types and not the reverse. -/
 def annotateIn (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : Expr)
     (expected : Option LMonoTy) (expectedFirst : Bool := false) : Except String Expr := do
+  let e₀ := e
   let rs := (e.fieldRefs).eraseDups
   let fs ← rs.mapM fun r => do
     match prog.findField? r with
@@ -433,8 +459,8 @@ def annotateIn (F : Form) (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : E
       (Constraints.unify [c] env.stateSubstInfo).mapError fun f =>
         s!"expression {Std.format e} has type {Std.format et.toLMonoTy}, expected {Std.format t}: {Std.format f}"
     | none => pure env.stateSubstInfo
-  return decodeLocs (fun n => tbl.find? (·.name == n))
-    (LocExpr.ofCore (LExpr.applySubstT et S.subst).unresolved)
+  return restoreBinders e₀ (decodeLocs (fun n => tbl.find? (·.name == n))
+    (LocExpr.ofCore (LExpr.applySubstT et S.subst).unresolved))
 
 /-- `annotateIn` in the type environment of the variables of `Γ`. -/
 def annotate (F : Form) (prog : UnorderedProgram) (C : Ctx) (Γ : Gamma) (e : Expr)
@@ -587,7 +613,11 @@ def checkProcedure (F : Form) (prog : UnorderedProgram) (C : Ctx) (p : Procedure
         let cmds ← blk.cmds.mapM (checkCmd F prog C tys)
         let transfer ← checkTransfer F prog C tys blk.transfer
         return (l, { cmds, transfer : LBlock })
-      pure (some { b with cfg := { b.cfg with blocks } })
+      -- A loop invariant, like a postcondition, may read `old x`.
+      let invariants ← b.invariants.mapM fun inv => do
+        return { inv with invariants := ← inv.invariants.mapM fun ne => do
+          return (ne.1, ← annotateIn F prog C oldTys ne.2 (some boolTy)) }
+      pure (some { b with cfg := { b.cfg with blocks }, invariants })
   return { p with requires, ensures, body }
 
 def checkConstrained (F : Form) (prog : UnorderedProgram) (C : Ctx) (c : ConstrainedDecl) : Except String ConstrainedDecl := do
@@ -642,10 +672,11 @@ def programConstSortsFixed (prog : UnorderedProgram) : Bool :=
     prog.globalInit.all (fun c => (IRCmd.cmd c).exprs.all g) &&
     prog.functions.all (fun f => f.body.all (g <| LocExpr.ofCore ·)) &&
     prog.procedures.all fun p => p.requires.all (g ·.cond) && p.ensures.all (g ·.cond) &&
-      p.body.all fun b => b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
+      p.body.all fun b => (b.cfg.blocks.all fun (_, blk) => blk.cmds.all (·.exprs.all g) &&
         match blk.transfer with
         | .condGoto c _ _ _ => g c
-        | .finish _ | .nondetGoto .. => true
+        | .finish _ | .nondetGoto .. => true) &&
+        b.invariants.all fun inv => inv.invariants.all (g ·.2)
 
 /-- The checker's inputs are well formed: its frame types are closed (`frameTysClosed`), its
 constants keep their sorts (`programConstSortsFixed`) and the functions of its context have
@@ -669,8 +700,9 @@ def stampedReads (prog : UnorderedProgram) : Expr → StateLabel →
     | none => []
   | .read _ l _, s => stampedReadsLoc prog l s
   | .abs _ _ _ e, s => stampedReads prog e s
-  | .quant _ _ _ _ a b, s | .app _ a b, s | .eq _ a b, s =>
-    stampedReads prog a s ++ stampedReads prog b s
+  | .quant _ _ _ ty a b, s =>
+    stampedReads prog a s ++ (prog.sfReads (.binder ty)).map (s, ·) ++ stampedReads prog b s
+  | .app _ a b, s | .eq _ a b, s => stampedReads prog a s ++ stampedReads prog b s
   | .ite _ c t e, s => stampedReads prog c s ++ stampedReads prog t s ++ stampedReads prog e s
 /-- `stampedReads` of the read of a location. -/
 def stampedReadsLoc (prog : UnorderedProgram) : Location → StateLabel →
@@ -717,31 +749,39 @@ def elabFunc (n : String) (typeArgs : List String) (inputs : List LMonoTy) (outp
     (inputs := inputs.zipIdx.map fun (t, i) => (⟨s!"$a{i}", ()⟩, t)) (output := output)
 
 /-- The context of the elaborated terms of `prog`: its context in the form `Form.elab`, with the
-types `$Composite` (declared before the datatypes, unless one of them is `$Composite`), `$Stamp`,
-`$StampLabel`, `Heap` and `Field` when it lacks them, the stamp literals with the one label
-`$label` (`elabTerm`), `Heap.read`, and for each state-reading function `f` the Core function
-`f$heap` at its type `StateFunc.heapFnTy`. -/
+types `$Composite` (declared before the datatypes, unless one of them is `$Composite`),
+`Heap`, `Tag` and `Field` when it lacks them, the datatype `$Stamp` of the stamps
+(`Sem.stampDatatype`, whose constructors are the operators of the stamp literals), `Heap.read`, the operators of the guard of a quantifier over objects
+(`Sem.guardObj`: `Heap.allocated`, `Composite.tag` and the tags of the classes and
+of the array types `Sem.arrayTys`), and for each state-reading function `f` the Core function
+`f$heap` at its type `StateFunc.heapFnTy`, refused when a function of the context already has
+that name. -/
 def elabContext (prog : UnorderedProgram) : Except String Ctx := do
   let C ← context { Form.elab with
     declareRef := !prog.datatypes.any (·.name == "$Composite") } prog
-  let C ← ["$Composite", "$Stamp", "$StampLabel", "Heap"].foldlM addTypeIfAbsent C
+  let C ← ["$Composite", "Heap", "Tag"].foldlM addTypeIfAbsent C
+  let C ← (C.addMutualBlock [Sem.stampDatatype]).mapError (·.message)
   let C ← if C.knownTypes.containsName "Field" then pure C else
     (C.addKnownTypeWithError { name := "Field", metadata := 1 }
       (Strata.Message.fromString "type Field is already known")).mapError (·.message)
+  if let some f := prog.stateFunctions.find? (fun f => f.heapName ∈ C.functions) then
+    throw s!"function {f.name}: a function of the context of the elaborations has the name \
+      {f.heapName}"
   let T : LMonoTy := .ftvar "T"
-  let fs := [elabFunc "$stamp.entry" [] [] Sem.stampTy, elabFunc "$stamp.current" [] [] Sem.stampTy,
-    elabFunc "$stamp.label" [] [Sem.labelTy] Sem.stampTy, elabFunc "$label" [] [] Sem.labelTy,
-    elabFunc "Heap.read" ["T"] [Sem.heapTy, Sem.compositeTy, Sem.fieldTy T] T] ++
+  let tags := (prog.composites.map (s!"{·.name}$Tag") ++
+    (Sem.arrayTys prog).filterMap fun a => (arrayElem? a).map Sem.arrayTagName).eraseDups
+  let fs := [elabFunc "Heap.read" ["T"] [Sem.heapTy, Sem.compositeTy, Sem.fieldTy T] T,
+    elabFunc "Heap.allocated" [] [Sem.heapTy, Sem.compositeTy] .bool,
+    elabFunc "Composite.tag" [] [Sem.compositeTy] Sem.tagTy] ++
+    tags.map (elabFunc · [] [] Sem.tagTy) ++
     prog.stateFunctions.map fun f =>
       elabFunc f.heapName [] ((f.formals prog).map (·.2)) (Sem.eraseMono prog f.output)
   return fs.foldl (init := C) fun C f => C.addFactoryFunction f
 
 /-- The elaborated term `t` as the checker types it: every free variable unannotated, since the
-type environment types it, and every custom label read as `$label`, since typing does not
-depend on the label. -/
+type environment types it. -/
 def elabTerm : Sem.CExpr → Sem.CExpr
   | .read m x _ => .read m x none
-  | .op m _ (some (.tcons "$StampLabel" [])) => .op m ⟨"$label", ()⟩ (some Sem.labelTy)
   | .app m f a => .app m (elabTerm f) (elabTerm a)
   | .abs m n ty b => .abs m n ty (elabTerm b)
   | .quant m k n ty tr b => .quant m k n ty (elabTerm tr) (elabTerm b)
@@ -1010,9 +1050,24 @@ body of a state-reading function, a constraint or a witness of a constrained typ
 initialization, a precondition, the expressions of a command other than a check and the
 condition of a jump) has no `T` or `M` type (`compCheck`), so no time binder; a check (a
 postcondition, an `assert`, an `assume`, a `cover` and a loop invariant) has the type `M Bool`
-(`annotCheck`). -/
+(`annotCheck`). The functions of the context of the elaborations must have well-formed
+signatures (`FactoryG.sigWFb`), the erased type of each field must have no type variable, and so
+must the type `StateFunc.heapFnTy` of each state-reading function and the erased type of each
+global it reads. -/
 def timeTypeCheck (prog : UnorderedProgram) : Except String Unit := do
   let C ← elabContext prog
+  (if C.functions.sigWFb then pure () else
+    throw "a function of the context of the elaborations has an ill-formed signature" :
+    Except String Unit)
+  (match (prog.composites.flatMap fun c => c.fields.map (c.name, ·)).find?
+      (fun p => !(Sem.fieldMonoTy prog p.2).freeVars.isEmpty) with
+    | some (c, d) => throw s!"the type of the field {c}.{d.name} has a type variable"
+    | none => pure () : Except String Unit)
+  (match prog.stateFunctions.find? (fun f => !(f.heapFnTy prog).freeVars.isEmpty ||
+      f.globals.any fun g => !(Sem.eraseMono prog g.2).freeVars.isEmpty) with
+    | some f => throw s!"the type of the function {f.heapName} or of a global it reads has a type \
+        variable"
+    | none => pure () : Except String Unit)
   let F := Form.elab
   for f in prog.stateFunctions do
     let tys ← (f.inputs ++ f.globals).foldlM (init := ({} : Tys)) fun acc (x, t) =>
@@ -1172,7 +1227,12 @@ def fillBlock (blk blk' : LBlock) : LBlock :=
 def fillBody (b b' : Body) : Body :=
   let blocks := zipFill (fun (l, blk) (_, blk') => (l, fillBlock blk blk')) b.cfg.blocks
     b'.cfg.blocks
-  { b with cfg := { b.cfg with blocks } }
+  let fillInv (inv inv' : LoopInvariants) : LoopInvariants :=
+    let invariants := zipFill (fun ne ne' => (ne.1, fillAnnots ne.2 ne'.2)) inv.invariants
+      inv'.invariants
+    { inv with invariants }
+  let invariants := zipFill fillInv b.invariants b'.invariants
+  { b with cfg := { b.cfg with blocks }, invariants }
 
 /-- `fillAnnots` on the expressions of a procedure and of its annotation. -/
 def fillProcedure (p p' : Procedure) : Procedure :=

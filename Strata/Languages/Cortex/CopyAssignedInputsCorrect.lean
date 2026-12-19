@@ -415,7 +415,7 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
       by simp [Frame.toFr, procVars, constrainedVars_nil hc.cons'], exitChecks_nil hc.cons _,
       exitChecks_nil hc.cons' _, fun t blk hT' hl => ?_, hc.bodyNames p hp _ hpb,
       fun x hx hxs => ?_, lowered_handlers' hcp hpb, lowered_handlers hcp hb',
-      copyInputs_timePure hcp hpb, (hc.stamps p hp).2.2 _ hpb, body_snap hcp hpb⟩
+      copyInputs_timePure hcp hpb, (hc.stamps p hp).2.2 _ hpb, body_labels hcp hpb⟩
     · rcases hlow with ⟨hx, rfl⟩ | ⟨-, rfl⟩
       · rw [hx, renameBlock_nil]; exact hl
       · exact withCopies_lookup hT' hl
@@ -436,6 +436,7 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
     ((hc.nodup p hp _ hpb).sublist (List.filter_sublist.map Prod.fst)) hins
     (fun xt hxt => (hc.params p hp xt (List.mem_append_left _ (copied_spec hxt).1)).1)
     (fun xt hxt => hc.heapIn p hp _ hpb xt hxt) hop hfree (fun xt hxt => hdefIns xt hxt)
+    fun _ => rfl
   have hE := entryChecks_nil hc.cons (st.frame.procOf (Program.ordered q).ctx)
   have hE' := entryChecks_nil hc.cons' (({ st.frame with body := b' } : Frame).procOf
     (Program.ordered q').ctx)
@@ -536,7 +537,8 @@ theorem copyAssignedInputs_overapproximates {q q' : OrderedProgram}
       exact ⟨hin ▸ h1, hout ▸ h2, checkHandlers_nil (lowered_handlers hcp₂ hb₂')⟩
   · rcases hlow with ⟨-, rfl⟩ | ⟨-, rfl⟩
     · exact hwf.entryReadsDefined x hx hxd
-    · rcases used_lowered hnk hx with ⟨y, hy, rfl | rfl⟩ | ⟨xt, hxt, rfl⟩
+    · rcases used_lowered hnk (copyInputs_timePure hcp hpb) hx with
+        ⟨y, hy, rfl | rfl⟩ | ⟨xt, hxt, rfl⟩
       · by_cases hyx : y.name ∈ xsOf p st.frame.body
         · obtain ⟨xt, hxt, rfl⟩ := xsOf_mem hyx
           refine absurd ?_ hxd

@@ -138,7 +138,7 @@ theorem unwrapReq_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') 
   rw [hl.requires, List.mem_append] at hpre
   rcases hpre with hpre | hpre
   · obtain ⟨-, -, hee⟩ := ctx_erase hrun
-    rw [hee, ctx_eraseExpr Γ, eval_heapAgree (hS := run_stateFunctions_nil (Γ := Γ) hrun)
+    rw [hee, ctx_eraseExpr Γ, eval_heapAgree (hsf := run_sfReadsOK (Γ := Γ) hrun)
       ((run_contractOff hrun hp).1 pre hpre) hσ hh,
       ← ctx_eraseExpr Γ]
     exact h hn pre hpre hfree
@@ -156,8 +156,8 @@ theorem entryChecks_chk {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p
   intro c hc
   simp only [entryChecks, List.mem_flatMap] at hc
   obtain ⟨⟨x, t⟩, hx, hc⟩ := hc
-  exact checkVar_chk (run_predOff hrun)
-    ((run_paramsOff hrun hp).1 _ (List.mem_map.mpr ⟨_, hx, rfl⟩)) c hc
+  exact checkVar_chk (run_predOff hrun) (run_paramsReserved hrun hp _ (List.mem_append_left _ hx))
+    c hc
 
 /-- The free preconditions `addRefContract` adds hold at the output's entry of a call of a
 procedure with a body, whose inputs assumed safe hold values of their types that are safe. -/
@@ -241,7 +241,7 @@ theorem caller_afterRaised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       rcases hG' prev hp with ⟨w, hw, hwt⟩ | ⟨w, hw, hwt⟩
       · exact .inl ⟨w, hw, fun m h => hpv m (hwt m h)⟩
       · exact .inr ⟨w, hw, fun m h => hpv m (hwt m h)⟩
-  refine ⟨⟨hs.rel.factory, hσ'', hh'', fun q hq => ?_, rfl, hEout, hEalloc⟩,
+  refine ⟨⟨hs.rel.factory, hσ'', hh'', fun q hq => ?_, rfl, hEout, hEalloc, hs.rel.times⟩,
     ⟨rfl, ((hss.mono hgrow).updateStates hu (hEsafe.readValues hr)).updateStates hup hvalsSafe,
       hEcl⟩, hEty, fun y m hy => ⟨(hs.refs y m hy).1, fun v hv => ?_⟩, fun y v m hv hm => ?_,
       fun y hy => ?_, hEcon⟩
@@ -275,80 +275,65 @@ theorem refEnsures_free (Γ : UnorderedProgram) (p : Procedure) :
     | cons c cs ih => intro acc ha; exact ih _ (by simp [List.filter_append, ha, hf])
   exact h _ (fun _ _ => rfl) _ [] rfl
 
-/-- The postcondition assertions of related states are related. -/
+/-- The postcondition assertions of states that agree at the `stampName`s are related, for
+postconditions whose erasures read only `stampName`s. -/
 theorem posts_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac} {σ σ' : Store}
-    (hσ : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name → x ≠ Core.CoreIdent.mkOld heapVar →
-      σ' x = σ x) (hh : σ' heapIdent = σ heapIdent) :
-    ∀ L : List Postcondition, (∀ post ∈ L, ∀ x ∈ LocExpr.fvs post.cond,
-      ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar) →
-    (∀ post ∈ L, post.cond.timePure = true) →
+    (hσ : ∀ x : Core.Expression.Ident, stampName x.name = true → σ' x = σ x) :
+    ∀ L : List Postcondition,
+      (∀ post ∈ L, ∀ x ∈ LocExpr.hfvs post.cond .current Γ.sfReads, stampName x.name = true) →
     HTrace (postEvents Event.assert (Program.unordered Γ).ctx f σ L)
       (postEvents Event.assert (Program.unordered Γ').ctx f σ' L)
-  | [], _, _ => .nil
-  | post :: L, hL, hLo => by
+  | [], _ => .nil
+  | post :: L, hL => by
     obtain ⟨-, -, hee⟩ := ctx_erase hrun
-    have hv := eval_offOld (f := f) (e := post.cond) (hLo post (.head _)) (fun x hx => by
-        obtain ⟨h1, h2⟩ := hL post (.head _) x hx
-        simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne]
-        exact ⟨by simpa using h1, fun he => h2 (by cases x; simp_all [Core.CoreIdent.mkOld])⟩)
-      hσ hh (Program.unordered Γ).ctx (run_stateFunctions_nil (Γ := Γ) hrun)
+    have hv := eval_stamped (f := f) (Program.unordered Γ).ctx (ctx_sfReads Γ ▸ hL post (.head _))
+        hσ
     simp only [postEvents, List.map_cons, hee] at ⊢
-    have ih := posts_htrace hrun (f := f) hσ hh L (fun p hp => hL p (.tail _ hp))
-      fun p hp => hLo p (.tail _ hp)
+    have ih := posts_htrace hrun (f := f) hσ L fun p hp => hL p (.tail _ hp)
     simp only [postEvents, hee] at ih
     exact .keep ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ ih
 
 /-- The postcondition assertions of a normal return of a procedure with the postconditions `ens`,
-the inputs `ins` and the outputs `outs`, in the input and in the output, are related, for
-inputs and postconditions that read no name with the prefix `$heap` nor `old $heap`, from entry
-stores that agree off the heap's names, at return states of the same factory whose stores agree
-off those names. -/
+the inputs `ins` and the outputs `outs`, in the input and in the output, are related, for inputs
+without the prefix `$heap` and not named `old $heap`, and postconditions whose erasures read only
+`stampName`s, from entry stores that agree off the heap's names, the output's being the store its
+stamps recorded at entry, at return states of the same factory whose stores agree off those
+names. -/
 theorem ensuresEvents_htrace_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     {ens : List Postcondition} {ins outs : List Core.Expression.Ident} (hins : NamesOff ins)
-    (hens : ∀ post ∈ ens, ∀ x ∈ LocExpr.fvs post.cond,
-      ¬ pfx.isPrefixOf x.name ∧ x ≠ Core.CoreIdent.mkOld heapVar)
-    (henso : ∀ post ∈ ens, post.cond.timePure = true)
+    (hino : ∀ x ∈ ins, x ≠ Core.CoreIdent.mkOld heapVar)
+    (hens : ∀ post ∈ ens, ∀ x ∈ LocExpr.hfvs post.cond .current Γ.sfReads,
+      stampName x.name = true)
     {σ₀ σ₀' : Store} (hσ₀ : OffHeap σ₀ σ₀') {sE sE' : CState}
     (hf : sE'.env.factory = sE.env.factory) (hσ : OffHeap sE.env.store sE'.env.store)
-    (hnh : sE.env.store heapIdent = none) (hh : sE'.env.store heapIdent = some sE.heap) :
+    (hnh : sE.env.store heapIdent = none) (hh : sE'.env.store heapIdent = some sE.heap)
+    (hT : StampsOff sE.times sE'.times) (hE₀ : sE'.times.entry.store = σ₀') :
     HTrace (ensuresEvents (Program.unordered Γ).ctx ens ins outs σ₀ sE)
       (ensuresEvents (Program.unordered Γ').ctx ens ins outs σ₀' sE') := by
-  have hnm : ∀ g : String, Core.CoreIdent.mkOld g ≠ heapIdent := fun g e =>
-    mkOld_ne_heapVar g (congrArg (·.name) (e.trans heapIdent_eq))
-  have hin : heapIdent ∉ ins ∨ heapIdent ∈ outs := .inl (heapIdent_eq ▸ heapVar_not_mem hins)
-  have hst : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name →
-      x ≠ Core.CoreIdent.mkOld heapVar →
-      postStore (entryOld (Program.unordered Γ').ctx ins outs σ₀') sE'.env.store x =
+  have hbh : bindHeap sE'.env.store sE'.heap heapIdent =
+      bindHeap sE.env.store sE.heap heapIdent := by
+    simp only [bindHeap, ↓reduceIte, hnh, hh, Option.some_or, Option.none_or]
+  have hst : ∀ x : Core.Expression.Ident, stampName x.name = true →
+      postStore (entryOld (Program.unordered Γ').ctx ins outs σ₀')
+        (sE'.times.bind (bindHeap sE'.env.store sE'.heap)) x =
       postStore (entryOld (Program.unordered Γ).ctx ins outs σ₀)
-        (bindHeap sE.env.store sE.heap) x :=
-    fun x hx hxo => by
-      have hne : x ≠ heapIdent := fun e => hx (e ▸ heapIdent_eq ▸ pfx_heapVar)
-      simp only [postStore, bindHeap, hne, ↓reduceIte, entryOld_agree hrun hins hσ₀ hx hxo,
-        hσ x hx]
-  have hhh : postStore (entryOld (Program.unordered Γ').ctx ins outs σ₀') sE'.env.store
-        heapIdent =
-      postStore (entryOld (Program.unordered Γ).ctx ins outs σ₀)
-        (bindHeap sE.env.store sE.heap) heapIdent := by
-    simp only [postStore, entryOld_none (Γ := (Program.unordered Γ').ctx) hnm hin,
-      entryOld_none (Γ := (Program.unordered Γ).ctx) hnm hin, Option.none_or,
-      bindHeap_of_none hnh, hh]
-  unfold ensuresEvents
-  have hpf : ∀ post ∈ ens.filter (!·.free), post.cond.timePure = true := fun post hpost =>
-    henso post (List.mem_filter.mp hpost).1
-  rw [postEventsAt_of_timePure hpf, postEventsAt_of_timePure hpf]
-  rw [hf, bindHeap_of_some (σ := sE'.env.store) (h := sE'.heap) (hh ▸ rfl : sE'.env.store heapIdent = some sE.heap)]
-  exact posts_htrace hrun (f := sE.env.factory) hst hhh (ens.filter (!·.free))
-    (fun post hpost x hx => hens post (List.mem_filter.mp hpost).1 x hx)
-    fun post hpost => henso post (List.mem_filter.mp hpost).1
+        (sE.times.bind (bindHeap sE.env.store sE.heap)) x := fun x hx =>
+    postStore_stamp hrun hins hino hσ₀ hT (hE₀ ▸ hT.1.2.2) (hσ.bindHeap _ _) hbh hx
+  unfold ensuresEvents postEventsAt
+  rw [hf]
+  exact posts_htrace hrun (f := sE.env.factory) hst (ens.filter (!·.free))
+    fun post hpost x hx => hens post (List.mem_filter.mp hpost).1 x hx
 
 /-- The postcondition assertions of a normal return of a procedure of the input and of its
-lowering are related, from entry stores that agree off the heap's names, at return states of the
-same factory whose stores agree off those names. -/
+lowering are related, from entry stores that agree off the heap's names, the output's being the
+store its stamps recorded at entry, at return states of the same factory whose stores agree off
+those names. -/
 theorem ensuresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p p' : Procedure}
     (hp : p ∈ Γ.procedures) (hl : LoweredProc Γ p p') {σ₀ σ₀' : Store} (hσ₀ : OffHeap σ₀ σ₀')
     {sE sE' : CState} (hf : sE'.env.factory = sE.env.factory)
     (hσ : OffHeap sE.env.store sE'.env.store) (hnh : sE.env.store heapIdent = none)
-    (hh : sE'.env.store heapIdent = some sE.heap) :
+    (hh : sE'.env.store heapIdent = some sE.heap) (hT : StampsOff sE.times sE'.times)
+    (hE₀ : sE'.times.entry.store = σ₀') :
     HTrace (ensuresEvents (Program.unordered Γ).ctx p.ensures (p.inputs.map Prod.fst)
         (p.outputs.map Prod.fst) σ₀ sE)
       (ensuresEvents (Program.unordered Γ').ctx p'.ensures (p'.inputs.map Prod.fst)
@@ -362,12 +347,13 @@ theorem ensuresEvents_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
       (p.outputs.map Prod.fst) σ₀' sE' = ensuresEvents (Program.unordered Γ').ctx p.ensures
       (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀' sE' := by
     simp only [ensuresEvents, hens]
+  have hino : ∀ x ∈ p.inputs.map Prod.fst, x ≠ Core.CoreIdent.mkOld heapVar := fun x hx he => by
+    obtain ⟨xt, hxt, rfl⟩ := List.mem_map.mp hx
+    exact (reservedName_eq_false (run_paramsReserved hrun hp xt
+      (List.mem_append_left _ hxt))).2.1 (congrArg (·.name) he)
   rw [hl.inputs, hl.outputs, he]
-  exact ensuresEvents_htrace_of hrun (run_paramsOff hrun hp).1 (fun post hpost x hx => by
-      have h := (run_contractOff hrun hp).2 post hpost x hx
-      simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
-      exact ⟨by simpa using h.1, fun he => h.2 (by rw [he])⟩)
-    (run_progTimePure hrun hp).2.1 hσ₀ hf hσ hnh hh
+  exact ensuresEvents_htrace_of hrun (run_paramsOff hrun hp).1 hino
+    (fun _ h => run_stampNames_post hrun hp h) hσ₀ hf hσ hnh hh hT hE₀
 
 /-- A call of the input that runs its callee's body to a normal return is simulated by the
 same call in the output, given the simulation of the body (`BodyGoal`). -/
@@ -437,7 +423,9 @@ theorem callNormal_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
   · have hoff : OffHeap σ₀ (bind σ₀ (ident heapVar) s.heap) := hentry.offHeap
     refine HTrace.append (HTrace.append (HTrace.append ?_ ?_) htr)
       (ensuresEvents_htrace hrun hp hl hoff hsE.rel.factory hsE.rel.offHeap
-        (hsE.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (heapIdent_eq ▸ hsE.rel.heap))
+        (hsE.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar))
+          (heapIdent_eq ▸ hsE.rel.heap) hsE.rel.times
+          (congrArg EntryVals.store (entry_runBody hrb')))
     · have hbh : bind σ₀ (ident heapVar) s.heap heapIdent = some s.heap := by
         simp [bind, heapIdent_eq]
       have hag := bindHeap_agree hoff (hentry.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) hbh

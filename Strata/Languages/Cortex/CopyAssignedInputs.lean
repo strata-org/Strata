@@ -16,9 +16,17 @@ gives every Cortex procedure body that shape: for an input `x` that the body
 assigns and that is not an output, the body starts with
 `init $copy$x := x`, which makes `$copy$x` a local, and every other occurrence
 of `x` in the body, read or written, names `$copy$x`, in its commands, its
-transfers and its loop invariants. The procedure keeps its
+transfers and its loop invariants, except a read of `x` at `entry`, which reads
+the input's value at entry. A read `x@l` at a snapshot label becomes
+`$copy$x@l`, since the snapshot records the copy. The procedure keeps its
 inputs, and its preconditions and postconditions are unchanged: they read the
 input `x`, which the body no longer assigns.
+
+The store of a check names the value of `x` at the label `l` `old @l$x` and
+decodes such a name at its first `$`, so the pass refuses a body with a
+snapshot label that has a `$`. It also refuses a contract that reads a state at
+a snapshot label, which a postcondition would read as the input's value where
+the snapshot records the copy's.
 
 The copies are prepended to the entry block when no block transfers to the
 entry and no loop invariant names it, so that they run once, before every read
@@ -76,8 +84,9 @@ def renameVar (xs : List String) (x : Core.Expression.Ident) : Core.Expression.I
 
 mutual
 /-- `e` at the ambient stamp `s` with every read of a variable whose name is in `xs`, bound to
-`current`, renamed to its copy. A read bound to another stamp is kept: it reads the variable's
-value in another state, which its copy does not hold. -/
+`current` or to a snapshot label, renamed to its copy: the body writes the copy, so a snapshot
+records the copy's value. A read bound to `entry` is kept: the entry value is the input's, which
+the body no longer writes. -/
 def renameExpr (xs : List String) : Expr → (s : StateLabel := .current) → Expr
   | .const m c, _ => .const m c
   | .op m o ty, _ => .op m o ty
@@ -89,13 +98,12 @@ def renameExpr (xs : List String) : Expr → (s : StateLabel := .current) → Ex
   | .ite m c t e, s => .ite m (renameExpr xs c s) (renameExpr xs t s) (renameExpr xs e s)
   | .eq m a b, s => .eq m (renameExpr xs a s) (renameExpr xs b s)
 /-- The read of a location at the ambient stamp `s` with the reads of variables named in `xs`
-and bound to `current` renamed to their copies. -/
+and bound to `current` or to a snapshot label renamed to their copies. -/
 def renameRead (xs : List String) (m : Core.ExpressionMetadata) (ty : Option Lambda.LMonoTy) :
     Location → (s : StateLabel := .current) → Expr
-  | .var x, .current =>
+  | .var x, .current | .var x, .custom _ =>
     if xs.contains x.name then .read m (.var (copyName x)) none else .read m (.var x) ty
   | .var x, .entry => .read m (.var x) ty
-  | .var x, .custom _ => .read m (.var x) ty
   | .field o f, s => .read m (.field (renameExpr xs o s) f) ty
   | .elem a i, s => .read m (.elem (renameExpr xs a s) (renameExpr xs i s)) ty
   | .stateAt e t, _ => .read m (.stateAt (renameExpr xs e t) t) ty
@@ -163,26 +171,56 @@ def copiedInputs (p : Procedure) (b : Body) : List (Core.Expression.Ident × Cor
 def copyCmds (ins : List (Core.Expression.Ident × Core.Expression.Ty)) : List IRCmd :=
   ins.map fun (x, t) => .cmd (.init (copyName x) t (.det (.read Core.coreLoc (.var x) none)) .empty)
 
-/-- The body `b` records no snapshot, and neither `b` nor the conditions of `p` read a state at a
-snapshot label (`LocExpr.noCustomStamp`). -/
-def snapshotFree (p : Procedure) (b : Body) : Bool :=
-  (b.cfg.blocks.all fun (_, blk) =>
-    blk.cmds.all (fun c => !(c matches .snapshot ..) && c.exprs.all (·.noCustomStamp)) &&
-    blk.transfer.guards.all (·.noCustomStamp)) &&
-  b.invariants.all (·.invariants.all (·.2.noCustomStamp)) &&
+mutual
+/-- Whether every snapshot label of a time binder of `e` has no `$`. -/
+def labelsClean : Expr → Bool
+  | .const _ _ | .op _ _ _ | .bvar _ _ => true
+  | .read _ l _ => labelsCleanLoc l
+  | .abs _ _ _ e => labelsClean e
+  | .quant _ _ _ _ tr e => labelsClean tr && labelsClean e
+  | .app _ f e => labelsClean f && labelsClean e
+  | .ite _ c t e => labelsClean c && labelsClean t && labelsClean e
+  | .eq _ a b => labelsClean a && labelsClean b
+/-- Whether every snapshot label of a time binder of a location has no `$`. -/
+def labelsCleanLoc : Location → Bool
+  | .var _ => true
+  | .field r _ => labelsClean r
+  | .elem a i => labelsClean a && labelsClean i
+  | .stateAt e (.custom l) => !l.toList.contains '$' && labelsClean e
+  | .stateAt e _ => labelsClean e
+end
+
+/-- Whether the labels of the snapshots of `b` and the snapshot labels of the time binders of its
+commands and loop invariants have no `$` (`labelsClean`). The store of a check names the value of
+`x` at the label `l` `old @l$x` (`labelIdent`) and decodes such a name at its first `$`
+(`labelOf?`), so a renamed read `$copy$x@l` is decoded as a read of the copy only for an `l`
+without `$`. -/
+def bodyLabelsClean (b : Body) : Bool :=
+  (b.cfg.blocks.all fun (_, blk) => blk.cmds.all fun c =>
+    (match c with | .snapshot l _ => !l.toList.contains '$' | _ => true) &&
+      c.exprs.all labelsClean) &&
+  b.invariants.all (·.invariants.all (labelsClean ·.2))
+
+/-- Whether the preconditions and the postconditions of `p` read no state at a snapshot label
+(`LocExpr.noCustomStamp`): the pass does not rename them, and a postcondition would read the
+input's value at a snapshot that records the copy's. -/
+def contractsNoCustomStamp (p : Procedure) : Bool :=
   p.requires.all (·.cond.noCustomStamp) && p.ensures.all (·.cond.noCustomStamp)
 
 /-- `p` with a local copy of each input that its body assigns and that is not an output. A body
 with a computation that has a time binder (`Body.computationsTimePure`) is refused, and so is a
-procedure that records a snapshot or reads a state at a snapshot label (`snapshotFree`). -/
+body with a snapshot label that has a `$` (`bodyLabelsClean`) and a procedure whose contract reads
+a state at a snapshot label (`contractsNoCustomStamp`). -/
 def copyInputs (p : Procedure) : Except String Procedure := do
   let some b := p.body | return p
   b.refuseHandlers "CopyAssignedInputs"
   if !b.computationsTimePure then
     throw s!"CopyAssignedInputs: a computation of '{p.name}' has a time binder"
-  if !snapshotFree p b then
-    throw s!"CopyAssignedInputs: '{p.name}' has a snapshot label, which the routes to Core do \
-      not support"
+  if !bodyLabelsClean b then
+    throw s!"'{p.name}' has a snapshot label with '$', which the names of \
+      the states at snapshot labels do not decode"
+  if !contractsNoCustomStamp p then
+    throw s!"a contract of '{p.name}' reads a state at a snapshot label"
   let ins := copiedInputs p b
   if ins.isEmpty then return p
   return { p with body := some (withCopies (renameBody (ins.map (·.1.name)) b) (copyCmds ins)) }

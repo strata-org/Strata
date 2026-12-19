@@ -38,11 +38,12 @@ theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IR
     (hc : ChkCmd Γ c) {s s₁ s' : CState} {evs : Trace Core.Expression}
     (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs)
     (hf : s'.env.factory = s.env.factory) (hσ : OffHeap s.env.store s'.env.store)
-    (hn : s.env.store (ident heapVar) = none) (hh : s'.env.store (ident heapVar) = some s.heap) :
+    (hn : s.env.store (ident heapVar) = none) (hh : s'.env.store (ident heapVar) = some s.heap)
+    (hT : StampsOff s.times s'.times) :
     s₁.exn = s.exn ∧ s₁ = s ∧ ∃ evs', EvalIRCmd (Program.unordered Γ').ctx s' c s' evs' ∧
       HTrace evs evs' := by
-  obtain ⟨l, e, md, hce, he, hpe⟩ := hc
-  obtain ⟨-, -, hee⟩ := ctx_erase hrun
+  obtain ⟨l, e, md, hce, he, hu⟩ := hc
+  obtain ⟨-, het, hee⟩ := ctx_erase hrun
   have he' : ExprHeapRead (eraseExpr (Program.unordered Γ).ctx e) := by
     rwa [show eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ by
       exact ctx_eraseExpr _]
@@ -71,7 +72,8 @@ theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IR
   rcases hce with rfl | rfl <;> cases h with
   | baseHeap hr _ _ _ _ hrh =>
     obtain ⟨x, hx, hx'⟩ :=
-      LocExpr.stateName_mem_hfvs_of_hasRead e _ (by simpa [cmdHasRead] using hr)
+      LocExpr.stateName_mem_hfvs_of_hasRead_rd (UnorderedProgram.sfReads_readsHeap _) e _
+        (by simpa [cmdHasRead] using hr)
     obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower (Program.unordered Γ).ctx e _ hx
     simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_false] at hrh
     refine absurd ?_ (hrh x (by
@@ -83,22 +85,34 @@ theorem check_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {c : IR
     obtain ⟨_, hb, rfl⟩ := evalCState_iff.1 hbs
     simp only [eraseCmd] at hb
     cases hb
-    refine ⟨rfl, rfl, _, check_runs _ hh (by
-      simp only [eraseCmd, hee]
-      first | exact .eval_assert | exact .eval_assume) (fun _ _ _ h => nomatch h)
-      (by simp [IRCmd.exprs, hpe]), ?_⟩
+    have hr' := hr
     simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_false, Bool.or_eq_true,
       beq_iff_eq, not_or] at hr
-    exact .keep ⟨rfl, rfl, trivial, hf, rfl, hev₀ fun x hx => (hr x hx).1⟩ .nil
-  | check _ hb =>
-    rw [CState.checkStore_of_timePure (by simp [IRCmd.exprs, hpe])] at hb
-    simp only [eraseCmd] at hb
-    cases hb
-    refine ⟨rfl, rfl, _, check_runs _ hh (by
+    refine ⟨rfl, rfl, _, EvalIRCmd.base (by
       simp only [eraseCmd, hee]
-      first | exact .eval_assert | exact .eval_assume) (fun _ _ _ h => nomatch h)
-      (by simp [IRCmd.exprs, hpe]), ?_⟩
-    exact .keep ⟨rfl, rfl, trivial, hf, rfl, hev⟩ .nil
+      first | exact .eval_assert | exact .eval_assume) (fun _ _ h hne => absurd h hne)
+      (fun _ _ _ h => nomatch h) (by simpa [eraseCmd, hee] using hr')
+      (.inr (heapIdent_ne_none hh)), ?_⟩
+    exact .keep ⟨rfl, rfl, trivial, hf, rfl, hev₀ fun x hx => (hr x hx).1⟩ .nil
+  | check hr hb =>
+    have hoff := offHeap_heapStore (h := s.heap) (h' := s'.heap) hσ
+    rw [heapStore_bound hh] at hoff
+    have hhp : s'.env.store heapIdent = heapStore s.env.store s.heap heapIdent := by
+      rw [heapIdent_eq, hh]
+      simp only [heapStore, hn, Option.none_or]; simp [heapVar, readHeapVar, ident]
+    obtain ⟨evs', h', ht⟩ := StampsOff.check hT hoff hhp hb hr fun l' e' md' hc x ty hx => by
+      have he₁ : e' = eraseExpr (Program.unordered Γ).ctx e := by
+        simp only [eraseCmd] at hc
+        rcases hc with h | h | h <;> cases h <;> rfl
+      subst he₁
+      rw [ctx_eraseExpr] at hx
+      exact ChkCmd.stamp he hu x ty hx
+    have hcmd : eraseCmd (Program.unordered Γ').ctx = eraseCmd (Program.unordered Γ).ctx := by
+      funext c; simp only [eraseCmd, eraseRhs, hee, het]
+    refine ⟨rfl, rfl, evs', .check (σ := s'.times.bind s'.env.store) (by rw [hcmd]; exact hr) ?_,
+      ht⟩
+    rw [hcmd, hf, heapStore_bound hh]
+    exact h'
 
 /-- Every name `σ` binds, `σ'` binds to a value of the same type. -/
 @[expose] def KeepsTy (f : Fac) (σ σ' : Store) : Prop :=
@@ -231,7 +245,7 @@ theorem local_facts {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c :
     (hl : (∃ b, c = .cmd b ∧ NoLocWrite b) ∨ (∃ e r w md, c = .writeField e r w md) ∨
       (∃ x e t md, c = .instanceOf x e t md) ∨
       (∃ x a i t md, c = .readElem x a i t md) ∨ (∃ a i v t md, c = .writeElem a i v t md) ∨
-      ∃ x a md, c = .arrayLength x a md)
+      (∃ x a md, c = .arrayLength x a md) ∨ ∃ l md, c = .snapshot l md)
     (hoff : CmdOff Γ c)
     (hinit : ∀ x t e md, c = .cmd (.init x t e md) → ∀ m, rv.lookup x.name = some m →
       safeMono? Γ t = some m)
@@ -258,7 +272,7 @@ theorem local_facts {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c :
       · exact absurd ((hrest _ hyx).symm.trans hu) (by rw [hnone]; exact nofun)
     · exact (hrest y (hx x hxa y hy)).trans (hn y hy)
   rcases hl with ⟨b, rfl, hnl⟩ | ⟨e, r, w, md, rfl⟩ | ⟨x, e, t, md, rfl⟩ |
-    ⟨x, a, i, t, md, rfl⟩ | ⟨a, i, v, t, md, rfl⟩ | ⟨x, a, md, rfl⟩
+    ⟨x, a, i, t, md, rfl⟩ | ⟨a, i, v, t, md, rfl⟩ | ⟨x, a, md, rfl⟩ | ⟨l, md, rfl⟩
   · cases h with
     | check => exact ⟨rfl, hh, hr, hn⟩
     | setLoc hn _ => exact (hnl _ _ _ rfl hn).elim
@@ -338,6 +352,8 @@ theorem local_facts {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c :
       fun hnone _ _ => ?_⟩
     cases hu with
     | update hold _ _ => rw [hnone] at hold; cases hold
+  · cases h
+    exact ⟨rfl, hh, hr, hn⟩
 
 /-- A variable without the prefix `$heap` names no such variable once erased. -/
 theorem fvar_off {Γ : UnorderedProgram} {x : Core.Expression.Ident} (hx : ¬ pfx.isPrefixOf x.name) :
@@ -347,15 +363,39 @@ theorem fvar_off {Γ : UnorderedProgram} {x : Core.Expression.Ident} (hx : ¬ pf
     List.mem_singleton, Prod.mk.injEq] at hy
   rw [hy.1]; exact hx
 
-/-- The check of the constrained type of a variable without the prefix `$heap` names no such
-variable. -/
+/-- A variable that names no time stamp of a variable with the prefix `$heap` names none once
+erased. -/
+theorem fvar_unres {Γ : UnorderedProgram} {x : Core.Expression.Ident}
+    (hx : (stampVar? x.name).any pfx.isPrefixOf = false) :
+    ExprUnres (eraseExpr Γ (mkFvar x.name)) := by
+  intro y ty hy
+  simp only [eraseExpr, mkFvar, LocExpr.lower, Location.lower, LExpr.freeVars_read_identifier,
+    List.mem_singleton, Prod.mk.injEq] at hy
+  rw [hy.1]; exact hx
+
+/-- A name without the prefixes `$heap` and `old ` is not reserved (`reservedName`). -/
+theorem reservedName_of_noOld {y : String} (hp : ¬ pfx.isPrefixOf y)
+    (ho : Core.CoreIdent.oldStr.isPrefixOf y = false) : reservedName y = false := by
+  have h := stampVar?_of_ne_oldIdent (ne_oldIdent_of_noOld (y := ⟨y, ()⟩) ho)
+  simp only at h
+  simp [reservedName, hp, h]
+
+/-- A constraint check on a variable that is not reserved (`reservedName`) is a check. -/
+theorem checkOfVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t : String}
+    {x : Core.Expression.Ident} {md : MD} (hx : reservedName x.name = false) :
+    ∀ c ∈ checkOf (Program.unordered Γ).ctx assert t (mkFvar x.name) md, ChkCmd Γ (.cmd c) :=
+  have hx' := reservedName_eq_false hx
+  checkOf_chk hp (fvar_off (by simp [hx'.1])) rfl (fvar_unres hx'.2.2)
+
+/-- The check of the constrained type of a variable that is not reserved (`reservedName`) is a
+check. -/
 theorem checkVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
-    {assert : Bool} {x : Core.Expression.Ident} {md : MD} (hx : ¬ pfx.isPrefixOf x.name) :
+    {assert : Bool} {x : Core.Expression.Ident} {md : MD} (hx : reservedName x.name = false) :
     ∀ c ∈ checkVar (Program.unordered Γ).ctx vars assert x md, ChkCmd Γ (.cmd c) := by
   intro c hc
   simp only [checkVar] at hc
   split at hc
-  · exact checkOf_chk hp (fvar_off hx) rfl c hc
+  · exact checkOfVar_chk hp hx c hc
   · cases hc
 
 /-- The checked form of a command of a block that stays in it, whose head the relation runs, is a
@@ -373,17 +413,18 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       ((∃ b, c = .cmd b ∧ NoLocWrite b) ∨ (∃ e r w md, c = .writeField e r w md) ∨
         (∃ x e t md, c = .instanceOf x e t md) ∨
       (∃ x a i t md, c = .readElem x a i t md) ∨ (∃ a i v t md, c = .writeElem a i v t md) ∨
-      ∃ x a md, c = .arrayLength x a md) ∧
+      (∃ x a md, c = .arrayLength x a md) ∨ ∃ l md, c = .snapshot l md) ∧
       ∀ x t e md, c = .cmd (.init x t e md) → c₀ = c := by
   have hchk : ∀ (l : List (Cmd CortexExpression)), (∀ c ∈ l, ChkCmd Γ (.cmd c)) →
       ∀ c' ∈ l.map IRCmd.cmd, ChkCmd Γ c' := fun l hl c' hc' => by
     obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'; exact hl c hc
-  have hoa := hoff.assigned
+  have hoa : ∀ y ∈ assignedNames c₀, reservedName y = false := fun y hy =>
+    reservedName_of_noOld (hoff.assigned y hy) (hoff.oldAssigned y hy)
   cases c₀ with
   | cmd b =>
     cases b with
     | init x t e md =>
-      have hx : ¬ pfx.isPrefixOf x.name := hoa _ (by simp [assignedNames])
+      have hx : reservedName x.name = false := hoa _ (by simp [assignedNames])
       cases e <;> simp only [checkedCmd, checkedBaseCmd, List.map_cons, List.cons.injEq] at hck <;>
         obtain ⟨rfl, rfl⟩ := hck <;>
         exact ⟨hoff, hchk _ (checkVar_chk hp hx), .inl ⟨_, rfl, fun _ _ _ h => nomatch h⟩,
@@ -391,7 +432,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
     | set l e md =>
       cases l with
       | var x =>
-        have hx : ¬ pfx.isPrefixOf x.name := hoa _ (by simp [assignedNames, Location.assigned])
+        have hx : reservedName x.name = false := hoa _ (by simp [assignedNames, Location.assigned])
         by_cases hfr : (IRCmd.cmd (.set (.var x) e md)).fieldRead? = none
         · rw [checkedCmd_cmd_of_fieldRead_none hfr (NoLocWrite.setVar _ _ _)] at hck
           cases e <;> simp only [checkedBaseCmd, List.map_cons, List.cons.injEq] at hck <;>
@@ -410,7 +451,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
               refine ⟨hoff, hchk _ fun c hc => ?_, .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩,
                 fun _ _ _ _ h => nomatch h⟩
               rcases List.mem_append.mp hc with hc | hc
-              · exact checkOf_chk hp (fvar_off hx) rfl c hc
+              · exact checkOfVar_chk hp hx c hc
               · split at hc
                 · cases hc
                 · exact checkVar_chk hp hx c hc
@@ -429,23 +470,26 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       exact ⟨hoff, nofun, .inl ⟨_, rfl, fun _ _ _ h => nomatch h⟩,
         fun _ _ _ _ h => nomatch h⟩
   | cast x t e m md =>
-    have hx : ¬ pfx.isPrefixOf x.name := hoa _ (by simp [assignedNames])
+    have hx : reservedName x.name = false := hoa _ (by simp [assignedNames])
     simp only [checkedCmd, List.cons.injEq] at hck
     obtain ⟨rfl, rfl⟩ := hck
     refine ⟨⟨fun e' he' => hoff.vars e' (by simpa [IRCmd.exprs, Location.exprs] using he'),
       fun h => (h trivial).elim,
-      fun y hy => hoa y (by simpa [assignedNames, Location.assigned] using hy),
-      fun e' he' => hoff.timePure e' (by simpa [IRCmd.exprs, Location.exprs] using he'),
-          hoff.noState⟩,
+      fun y hy => hoff.assigned y (by simpa [assignedNames, Location.assigned] using hy),
+      fun _ e' he' => hoff.timePure id e' (by simpa [IRCmd.exprs, Location.exprs] using he'),
+          fun h => (h trivial).elim, hoff.sfOK,
+          fun _ _ _ h => (by rcases h with h | h | h <;> cases h),
+          fun y hy => hoff.oldAssigned y (by simpa [assignedNames, Location.assigned] using hy),
+          fun h => (h trivial).elim, fun h => (h trivial).elim, fun h => h.elim⟩,
       hchk _ fun c hc => ?_,
       .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩, fun _ _ _ _ h => nomatch h⟩
     rcases List.mem_append.mp hc with hc | hc
-    · exact checkOf_chk hp (fvar_off hx) rfl c hc
+    · exact checkOfVar_chk hp hx c hc
     · split at hc
       · cases hc
       · exact checkVar_chk hp hx c hc
   | instanceOf x o t md =>
-    have hx : ¬ pfx.isPrefixOf x.name := hoa _ (by simp [assignedNames])
+    have hx : reservedName x.name = false := hoa _ (by simp [assignedNames])
     simp only [checkedCmd] at hck
     split at hck
     · rename_i q hq
@@ -453,10 +497,13 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       obtain ⟨rfl, rfl⟩ := hck
       obtain ⟨n, -, hq⟩ := Option.bind_eq_some_iff.mp hq
       have hqo : q.timePure = true := pred_timePure (fun c hc => (hclosed c hc).2.2) hq
-        (hoff.timePure _ (by simp [IRCmd.exprs]))
+        (hoff.timePure id _ (by simp [IRCmd.exprs]))
       refine ⟨⟨fun e' he' => ?_, fun h => (h trivial).elim,
-        fun y hy => hoa y (by simpa [assignedNames, Location.assigned] using hy),
-        fun e' he' => ?_, hoff.noState⟩,
+        fun y hy => hoff.assigned y (by simpa [assignedNames, Location.assigned] using hy),
+        fun _ e' he' => ?_, fun h => (h trivial).elim, hoff.sfOK,
+        fun _ _ _ h => (by rcases h with h | h | h <;> cases h),
+        fun y hy => hoff.oldAssigned y (by simpa [assignedNames, Location.assigned] using hy),
+        fun h => (h trivial).elim, fun h => (h trivial).elim, fun h => h.elim⟩,
         hchk _ (checkVar_chk hp hx), .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩,
         fun _ _ _ _ h => nomatch h⟩
       all_goals simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he'
@@ -469,13 +516,13 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       exact ⟨hoff, nofun, .inr (.inr (.inl ⟨_, _, _, _, rfl⟩)), fun _ _ _ _ h => nomatch h⟩
   | readElem x a i t md =>
     obtain ⟨_, m⟩ := t
-    have hx : ¬ pfx.isPrefixOf x.name := hoa _ (by simp [assignedNames])
+    have hx : reservedName x.name = false := hoa _ (by simp [assignedNames])
     simp only [checkedCmd, List.cons.injEq] at hck
     obtain ⟨rfl, rfl⟩ := hck
     refine ⟨hoff, hchk _ fun c hc => ?_, .inr (.inr (.inr (.inl ⟨_, _, _, _, _, rfl⟩))),
       fun _ _ _ _ h => nomatch h⟩
     rcases List.mem_append.mp hc with hc | hc
-    · exact checkOf_chk hp (fvar_off hx) rfl c hc
+    · exact checkOfVar_chk hp hx c hc
     · split at hc
       · cases hc
       · exact checkVar_chk hp hx c hc
@@ -486,13 +533,18 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
     exact ⟨hoff, nofun, .inr (.inr (.inr (.inr (.inl ⟨_, _, _, _, _, rfl⟩)))),
       fun _ _ _ _ h => nomatch h⟩
   | arrayLength x a md =>
-    have hx : ¬ pfx.isPrefixOf x.name := hoa _ (by simp [assignedNames])
+    have hx : reservedName x.name = false := hoa _ (by simp [assignedNames])
     simp only [checkedCmd, List.cons.injEq] at hck
     obtain ⟨rfl, rfl⟩ := hck
-    exact ⟨hoff, hchk _ (checkVar_chk hp hx), .inr (.inr (.inr (.inr (.inr
-      ⟨_, _, _, rfl⟩)))), fun _ _ _ _ h => nomatch h⟩
+    exact ⟨hoff, hchk _ (checkVar_chk hp hx), .inr (.inr (.inr (.inr (.inr (.inl
+      ⟨_, _, _, rfl⟩))))), fun _ _ _ _ h => nomatch h⟩
   | new | call | virtualCall | throw | newArray => exact hk.elim
-  | instanceOfComponent | snapshot => cases hcs
+  | instanceOfComponent => cases hcs
+  | snapshot l md =>
+    simp only [checkedCmd, List.cons.injEq] at hck
+    obtain ⟨rfl, rfl⟩ := hck
+    exact ⟨hoff, nofun, .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))),
+      fun _ _ _ _ h => nomatch h⟩
   | «opaque» =>
     obtain ⟨rfl, -⟩ := List.cons.inj hck
     cases h
@@ -542,7 +594,7 @@ theorem local_writes {Γ : UnorderedProgram} {c : IRCmd} {s s₁ : CState}
     (hl : (∃ b, c = .cmd b ∧ NoLocWrite b) ∨ (∃ e r w md, c = .writeField e r w md) ∨
       (∃ x e t md, c = .instanceOf x e t md) ∨
       (∃ x a i t md, c = .readElem x a i t md) ∨ (∃ a i v t md, c = .writeElem a i v t md) ∨
-      ∃ x a md, c = .arrayLength x a md) :
+      (∃ x a md, c = .arrayLength x a md) ∨ ∃ l md, c = .snapshot l md) :
     KeepsTy s.env.factory s.env.store s₁.env.store ∧
       ∀ y v, s.env.store y = none → s₁.env.store y = some v → ∃ t e md,
         c = .cmd (.init y t e md) ∧
@@ -557,7 +609,7 @@ theorem local_writes {Γ : UnorderedProgram} {c : IRCmd} {s s₁ : CState}
     · subst hyx; rw [hnone] at hold; cases hold
     · rw [hrest y hyx, hnone] at hy; cases hy
   rcases hl with ⟨b, rfl, -⟩ | ⟨e, r, w, md, rfl⟩ | ⟨x, e, t, md, rfl⟩ |
-    ⟨x, a, i, t, md, rfl⟩ | ⟨a, i, v, t, md, rfl⟩ | ⟨x, a, md, rfl⟩
+    ⟨x, a, i, t, md, rfl⟩ | ⟨a, i, v, t, md, rfl⟩ | ⟨x, a, md, rfl⟩ | ⟨l, md, rfl⟩
   · cases h with
     | check =>
       exact ⟨KeepsTy.refl _ _, fun y u hnone hy => absurd hy (by rw [hnone]; exact nofun)⟩
@@ -637,6 +689,8 @@ theorem local_writes {Γ : UnorderedProgram} {c : IRCmd} {s s₁ : CState}
   · cases h with
     | arrayLength _ _ _ hst hu =>
     exact ⟨updateState_keepsTy hu hst, fun y u hnone hy => (hupd _ _ _ hu y u hnone hy).elim⟩
+  · cases h
+    exact ⟨KeepsTy.refl _ _, fun y u hnone hy => absurd hy (by rw [hnone]; exact nofun)⟩
 
 /-- A value of the erased type of a declaration whose erasure is the monotype `m` is a value of
 `m`. -/
@@ -789,7 +843,8 @@ theorem newArray_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
     (hlt : (lenVar, .int) ∈ ts) {rv : List (String × LMonoTy)}
     {x : Core.Expression.Ident} {ety : Core.Expression.Ty} {n : Expr} {md : MD}
     {cs : List IRCmd} (hcs : lowerCmd Γ rv (.newArray x ety n md) = .ok cs)
-    (hx : ¬ pfx.isPrefixOf x.name) (hno : ExprOffHeap (eraseExpr Γ n))
+    (hx : ¬ pfx.isPrefixOf x.name) (hxo : Core.CoreIdent.oldStr.isPrefixOf x.name = false)
+    (hno : ExprOffHeap (eraseExpr Γ n))
     {ann : Core.Expression.Ident → Option LMonoTy}
     {s s₁ s' : CState} {evs : Trace Core.Expression}
     (h : EvalIRCmd (Program.unordered Γ).ctx s (.newArray x ety n md) s₁ evs)
@@ -803,7 +858,7 @@ theorem newArray_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
   | @newArray _ _ _ _ _ ty nv v h₂ σin hty hat hinh hlen hnti hna hst hu =>
   have he := EvalIRCmd.newArray (Γ := (Program.unordered Γ).ctx) (md := md) hty hat hinh hlen hnti
     hna hst hu
-  obtain ⟨s₁', evs', hr, ht, hs₁⟩ := newArray_simulates hrun vars' hlt hpfx he hcs hx hno
+  obtain ⟨s₁', evs', hr, ht, hs₁⟩ := newArray_simulates hrun vars' hlt hpfx he hcs hx hxo hno
     hwf hm hrt hs.constrained hss hs.rel
   have hsafe₁ := step_safe hm cfg t tr he rfl hse hs.safe
   have hal := allocated_typed hna.2.1

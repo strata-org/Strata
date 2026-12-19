@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Cortex.LowerCompositesRef
 public import Strata.Languages.Cortex.LangDef
 public import Strata.Languages.Cortex.LowerGlobals
+public import Strata.Languages.Cortex.HeapExplicit.HeapExplicitPassCheck
 public import Std.Data.HashMap
 
 /-! # The heap made explicit over the heap API
@@ -61,7 +62,9 @@ assume Array$length(x) == $heap$len; assume $Heap.closed($heap)`: the elements o
 are those the heap held at its reference, arbitrary but closed.
 
 The pass also refuses, so that its output over-approximates its input (`inputError?`): a field
-access, `new` or `throw` whose operand does not type-check at `$Composite` (`heapCmdTyped`).
+access, `new` or `throw` whose operand does not type-check at `$Composite` (`heapCmdTyped`); and
+a variable with the prefix `old ` that a body reads or writes outside a check, or that a
+state-reading function reads (`oldLocal?`), since a check reads such a name at the time stamps.
 
 The pass declares the heap API in the program, with the names and types of the heap API
 of Core (`HeapSignatures`): the opaque types `Heap`, `Field T`, `FieldId` and `Locs`; the
@@ -196,7 +199,6 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
   | .cmd (.set (.field _ _) .nondet _) | .cmd (.set (.elem _ _) _ _) =>
     .error "a nondeterministic field write and an element write are not lowered onto the heap API"
   | .cmd (.set (.stateAt _ _) _ _) => .error "a time binder is not written"
-  | .snapshot .. => .error "a snapshot is not lowered onto the heap API"
   | .cmd c => .ok (.cmd c :: nondetAssume Γ refVars c)
   | c => .ok [c]
 
@@ -422,12 +424,31 @@ def procVarNames (p : Procedure) : List String :=
     (p.requires.flatMap (LocExpr.fvs ·.cond) ++
       p.ensures.flatMap (LocExpr.fvs ·.cond)).map (·.name)
 
-/-- The names the pass reserves: those with the prefix `$heap`, and `old $heap`, the entry value
-of `$heap` that a postcondition of the output reads. The refusal is a contract with the front ends,
-not a name the pass renames: no front end produces such a name, and a front end whose source
-language allows one mangles it. -/
+/-- The names the pass reserves: those with the prefix `$heap`, and the names of the time stamps
+of such a name (`stampVar?`: `old $heap…` and `old @l$$heap…`), which the store of a check reads
+at the recorded states; `old $heap` is the entry value of `$heap` that a postcondition of the
+output reads. The refusal is a contract with the front ends, not a name the pass renames: no front
+end produces such a name, and a front end whose source language allows one mangles it. -/
 def reservedName (n : String) : Bool :=
-  pfx.isPrefixOf n || n == (Core.CoreIdent.mkOld heapVar).name
+  pfx.isPrefixOf n || (stampVar? n).any pfx.isPrefixOf
+
+/-- A name that the erasure of a contract or of a check may read (`LocExpr.hfvs`): a name the pass
+does not reserve (`reservedName`), `$heap`, or a name of `$heap` at a time stamp (`stampVar?`).
+The stamped store of the output (`Stamps.bind`) reads such a name as the input's does. -/
+def stampName (n : String) : Bool :=
+  !reservedName n || n == heapVar || stampVar? n == some heapVar
+
+/-- The first name that the erasure of a contract or of an expression of a command of `Γ` reads
+(`LocExpr.hfvs`, with the variables the calls of its state-reading functions read) and that is no
+`stampName`. A time binder `e@l` whose label `l` has a `$`, or that reads a variable whose name
+starts with `@`, gives names that `labelOf?` decodes at their first `$`, possibly to a variable
+with the prefix `$heap`. -/
+def badStampName? (Γ : UnorderedProgram) : Option String :=
+  ((Γ.procedures.flatMap fun p =>
+    p.requires.map (·.cond) ++ p.ensures.map (·.cond) ++
+      (p.body.map fun b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap IRCmd.exprs).getD
+        []).flatMap fun e => (LocExpr.hfvs e .current Γ.sfReads).map (·.name)).find?
+    (!stampName ·)
 
 /-- The variable names of the constraints of `Γ`'s constrained types: their binders and the
 free variables of their predicates. -/
@@ -689,7 +710,8 @@ def dottedField? (Γ : UnorderedProgram) : Option String :=
 binder, the offender of `constraintsClosed`. -/
 def openConstraint? (Γ : UnorderedProgram) : Option ConstrainedDecl :=
   Γ.constrained.find? fun c =>
-    !(c.constraint.timePure && (LocExpr.hfvs c.constraint).all (·.name == c.binder.name))
+    !(c.constraint.timePure &&
+      (LocExpr.hfvs c.constraint .current Γ.sfReads).all (·.name == c.binder.name))
 
 /-- No parameter of a procedure and no global has the prefix `old `, the prefix of the names under
 which a postcondition reads entry values (`Core.CoreIdent.mkOld`): such a variable would be read as
@@ -711,6 +733,21 @@ def fieldsDotFree (Γ : UnorderedProgram) : Bool := (dottedField? Γ).isNone
 binder, so that a check of the constraint on a value reads only the variables of the value, as
 the lowering of a field write puts such a check into the body. -/
 def constraintsClosed (Γ : UnorderedProgram) : Bool := (openConstraint? Γ).isNone
+
+/-- Whether the expressions of a command may read the heap: those of an assignment of a variable,
+of a declaration and of a check. -/
+def readsAllowed : IRCmd → Bool
+  | .cmd (.set (.var _) _ _) | .cmd (.init ..) | .cmd (.assert ..) | .cmd (.assume ..)
+  | .cmd (.cover ..) => true
+  | _ => false
+
+/-- Every call of a state-reading function, which reads the heap (`UnorderedProgram.sfReads`), is
+in a command whose expressions may read the heap (`readsAllowed`): it is in no other command and
+in no condition of a jump, as no read of a field is. -/
+def stateCallsPlaced (Γ : UnorderedProgram) : Bool :=
+  Γ.procedures.all fun p => p.body.all fun b => b.cfg.blocks.all fun lb =>
+    (lb.2.cmds.all fun c => readsAllowed c || c.exprs.all (·.noCalls Γ.sfReads)) &&
+    lb.2.transfer.guards.all (·.noCalls Γ.sfReads)
 
 /-- The refusal of a body that fails `refVarsTyped`, `namesTyped` or `callsTyped`: the first
 procedure whose body fails one, and the check it fails. -/
@@ -742,7 +779,13 @@ def declCheckError (Γ : UnorderedProgram) : String :=
   | none, none, none, none =>
     if !classesRef Γ then
       "a class does not erase to `$Composite`, or an output `$thrown` is no `bool`"
-    else (Γ.timeBinderRefusal?).getD "a declaration is refused"
+    else if let some e := Γ.computationBinderRefusal? then e
+    else if !stateCallsPlaced Γ then
+      "a function that reads the state is called in a command or a condition that may not read \
+        the heap"
+    else if !Γ.sfNamesPlain then
+      "the name of a function that reads the state has a `.` or a `$`, or is `select` or `update`"
+    else "a declaration is refused"
 
 /-- The commands the pass appends to the global initialization: `$heap` gets an arbitrary value,
 and then each global without an initial value of a type whose values the pass assumes safe
@@ -808,12 +851,41 @@ def newCanon (Γ : UnorderedProgram) : IRCmd → Bool
       inits.all fun ri => !ri.1.field.toList.contains '.'
   | _ => true
 
-/-- The refusal message of the first check `Γ` fails among: the initializers of its `new`s
-(`badInit?`); and, for each command of a body, `heapCmdTyped`, `newInitsOff` and `newCanon`. -/
+/-- The variables a command reads or writes outside a check (`assert`, `assume`, `cover`): those
+its expressions read, and those it updates or declares. -/
+def compVars : IRCmd → List Core.Expression.Ident
+  | .cmd (.assert ..) | .cmd (.assume ..) | .cmd (.cover ..) => []
+  | c => c.exprs.flatMap LocExpr.fvs ++ c.updated ++ c.declared
+
+/-- The variables a body reads or writes outside its checks (`compVars`), and those the
+conditions of its jumps read. -/
+def bodyCompVars (b : Body) : List Core.Expression.Ident :=
+  b.cfg.blocks.flatMap fun (_, blk) =>
+    blk.cmds.flatMap compVars ++ blk.transfer.guards.flatMap LocExpr.fvs
+
+/-- A variable with the prefix `old ` that a body reads or writes outside its checks
+(`bodyCompVars`), or that a state-reading function reads. A check reads such a name at the time
+stamps (`Stamps.bind`), any other command in the current store: the pass moves reads of a
+computation into the checks it inserts, and assumes facts of the variables a command writes. -/
+def oldLocal? (Γ : UnorderedProgram) : Option Core.Expression.Ident :=
+  ((Γ.procedures.flatMap fun p => (p.body.map bodyCompVars).getD []) ++
+    Γ.stateFunctions.flatMap (·.globals.map (·.1))).find? fun x =>
+      Core.CoreIdent.oldStr.isPrefixOf x.name
+
+/-- The refusal message of the first check `Γ` fails among: a variable with the prefix `old `
+outside a check (`oldLocal?`); the initializers of its `new`s (`badInit?`); a name read once erased
+that is no `stampName` (`badStampName?`); and, for each command of a body, `heapCmdTyped`,
+`newInitsOff` and `newCanon`. -/
 def inputError? (Γ : UnorderedProgram) : Option String :=
-  if let some (p, c) := badInit? Γ then
+  if let some x := oldLocal? Γ then
+    some s!"the variable '{x.name}' has the prefix `old ` and is read or written outside a check, \
+      or read by a function that reads the state"
+  else if let some (p, c) := badInit? Γ then
     some s!"'{p}': the initializers of a `new {c}` name a field that is no field of '{c}', name \
       one twice, or read the variable the `new` writes"
+  else if let some n := badStampName? Γ then
+    some s!"a contract or a command reads '{n}' once erased, a name of a time stamp that the \
+      pass reserves"
   else Γ.procedures.findSome? fun p => p.body.bind fun b =>
     (b.cfg.blocks.flatMap fun (_, blk) => blk.cmds).findSome? fun c =>
       if !heapCmdTyped Γ p b c then
@@ -838,9 +910,15 @@ def heapCmdTypedBy (Γ : UnorderedProgram) (dt : String → Option LTy) : IRCmd 
 /-- `inputError?` with each body's declared types read from `declTyMap`, built once for the
 body. -/
 def inputErrorFast (Γ : UnorderedProgram) : Option String :=
-  if let some (p, c) := badInit? Γ then
+  if let some x := oldLocal? Γ then
+    some s!"the variable '{x.name}' has the prefix `old ` and is read or written outside a check, \
+      or read by a function that reads the state"
+  else if let some (p, c) := badInit? Γ then
     some s!"'{p}': the initializers of a `new {c}` name a field that is no field of '{c}', name \
       one twice, or read the variable the `new` writes"
+  else if let some n := badStampName? Γ then
+    some s!"a contract or a command reads '{n}' once erased, a name of a time stamp that the \
+      pass reserves"
   else Γ.procedures.findSome? fun p => p.body.bind fun b =>
     let m := declTyMap Γ p b
     (b.cfg.blocks.flatMap fun (_, blk) => blk.cmds).findSome? fun c =>
@@ -870,8 +948,8 @@ def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
   let names := programNames Γ
   if let some n := (declaredNames Γ).find? names.contains then
     throw s!"the program declares '{n}', a name of the heap API"
-  if let some n := (names ++ Γ.procedures.flatMap procVarNames ++ constraintVarNames Γ).find?
-      reservedName then
+  if let some n := (names ++ Γ.procedures.flatMap procVarNames ++ constraintVarNames Γ ++
+      Γ.stateFunctions.flatMap (·.globals.map (·.1.name))).find? reservedName then
     throw s!"the program uses '{n}', a name reserved for the heap"
   if !erasureStable Γ then
     throw "the erasure of the type of a field, of `$Composite`, of `Tag` or of `bool` is \
@@ -883,7 +961,8 @@ def run (Γ : UnorderedProgram) : Except String UnorderedProgram := do
       refVarsTyped Γ p b && namesTyped Γ p b && callsTyped Γ p b) then
     throw (bodyCheckError Γ)
   if !(paramsOldClean Γ && paramsDistinct Γ && fieldsDotFree Γ && constraintsClosed Γ &&
-      classesRef Γ && Γ.timeBinderRefusal?.isNone) then
+      classesRef Γ && Γ.computationBinderRefusal?.isNone && stateCallsPlaced Γ &&
+      Γ.sfNamesPlain) then
     throw (declCheckError Γ)
   if let some e := inputError? Γ then throw e
   let procs ← Γ.procedures.mapM fun p => do
@@ -905,20 +984,168 @@ def readExplicit (Γ : UnorderedProgram) (f : FieldRef) (o : Expr) : Option Expr
   pure (LocExpr.ofCore (readT (fieldMonoTy Γ d) (.read Core.coreLoc heapIdent none) oc
     (fieldConst f (fieldMonoTy Γ d))))
 
-/-- The guard of the body of a quantifier over objects: the bound object is allocated. -/
-def quantGuard (Γ : UnorderedProgram) (ty : Option LMonoTy) :
-    Option (Lambda.QuantifierKind → Core.ExpressionMetadata → LocExpr → LocExpr) :=
-  if isObjBinder Γ ty then
-    some fun k m body =>
-      guardBody k (allocatedT (.read Core.coreLoc (.var heapIdent) none) (.bvar m 0)) body
-  else none
+/-- The binder type `$Composite` and the guard of the body of a quantifier over objects of the
+binder type `ty`: the bound object is allocated in `$heap` and has one of the tags
+of `ty` (`binderTags`), the term that the relation's erasure gives the quantifier (`guardObj`). -/
+def quantGuard (Γ : UnorderedProgram) (ty : Option LMonoTy) : Option (Option LMonoTy ×
+    (Lambda.QuantifierKind → Core.ExpressionMetadata → LocExpr → LocExpr)) :=
+  (binderTags Γ ty).map fun ns => (some compositeTy, fun k m body =>
+    guardQ k (boolOpT "Bool.And" (allocatedT (.read Core.coreLoc (.var heapIdent) none) (.bvar m 0))
+      (tagInT (.bvar m 0) ns)) body)
+
+/-- Whether the tags `binderTags Γ ty` are the whole type test of the binder type `ty`: no array
+type is below the class `ty`, and arrays are not covariant when `ty` is an array type. -/
+def binderTestExact (Γ : UnorderedProgram) : Option LMonoTy → Bool
+  | some (.tcons "Array" [_]) => !Γ.covariantArrays
+  | some (.tcons c []) => !Γ.arrayParents.any (Γ.isSubtype · c)
+  | _ => true
+
+mutual
+/-- The binder type of a quantifier of `e` over objects whose type test is not its tags
+(`binderTags`, `binderTestExact`). -/
+def LocExpr.untaggedBinder? (Γ : UnorderedProgram) : LocExpr → Option LMonoTy
+  | .quant _ _ _ ty tr e =>
+    (if isObjBinder Γ ty && ((binderTags Γ ty).isNone || !binderTestExact Γ ty) then ty
+      else none) <|>
+      LocExpr.untaggedBinder? Γ tr <|> LocExpr.untaggedBinder? Γ e
+  | .read _ l _ => Location.untaggedBinder? Γ l
+  | .abs _ _ _ e => LocExpr.untaggedBinder? Γ e
+  | .app _ f e => LocExpr.untaggedBinder? Γ f <|> LocExpr.untaggedBinder? Γ e
+  | .ite _ c t e =>
+    LocExpr.untaggedBinder? Γ c <|> LocExpr.untaggedBinder? Γ t <|> LocExpr.untaggedBinder? Γ e
+  | .eq _ a b => LocExpr.untaggedBinder? Γ a <|> LocExpr.untaggedBinder? Γ b
+  | _ => none
+/-- `LocExpr.untaggedBinder?` of the expressions of a location. -/
+def Location.untaggedBinder? (Γ : UnorderedProgram) : Location → Option LMonoTy
+  | .var _ => none
+  | .field r _ => LocExpr.untaggedBinder? Γ r
+  | .elem a i => LocExpr.untaggedBinder? Γ a <|> LocExpr.untaggedBinder? Γ i
+  | .stateAt e _ => LocExpr.untaggedBinder? Γ e
+end
+
+/-- The refusal of a quantifier over objects whose binder type has no tags (`binderTags`), or
+whose type test admits objects whose tags it does not list (`binderTestExact`: arrays below a
+class, covariant arrays): its guard to the allocated objects of the type would be missing or
+too narrow. -/
+def untaggedBinderError? (Γ : UnorderedProgram) : Option String :=
+  (Γ.exprs.findSome? (LocExpr.untaggedBinder? Γ)).map fun ty =>
+    s!"a quantifier over objects of the type {Std.format ty}, whose type test is not a list of \
+      tags (no declared class, arrays below the class, or covariant arrays), is not lowered"
 
 /-- The program with each read of a field in an expression replaced by its explicit heap read,
-and the body of each quantifier over objects guarded to the allocated objects. -/
+and each quantifier over objects ranging over the allocated objects of its type (`quantGuard`). -/
 def lowerReads (Γ : UnorderedProgram) : UnorderedProgram :=
   Γ.mapExprs (LocExpr.lowerReads (readExplicit Γ) (quantGuard Γ))
 
-def pass : Pass := Pass.onUnordered "HeapExplicit" fun Γ => do return lowerReads (← run Γ)
+mutual
+/-- `e` with each read of an element at the type `t` replaced by its explicit read in `$heap`
+(`elemAtT`), the term that the erasure gives it. -/
+@[expose] def LocExpr.lowerElems (Γ : UnorderedProgram) : LocExpr → LocExpr
+  | .const m c => .const m c
+  | .op m o ty => .op m o ty
+  | .bvar m i => .bvar m i
+  | .read m l ty => Location.lowerElems Γ m ty l
+  | .abs m n ty e => .abs m n ty (LocExpr.lowerElems Γ e)
+  | .quant m k n ty tr e => .quant m k n ty (LocExpr.lowerElems Γ tr) (LocExpr.lowerElems Γ e)
+  | .app m f e => .app m (LocExpr.lowerElems Γ f) (LocExpr.lowerElems Γ e)
+  | .ite m c t e =>
+    .ite m (LocExpr.lowerElems Γ c) (LocExpr.lowerElems Γ t) (LocExpr.lowerElems Γ e)
+  | .eq m a b => .eq m (LocExpr.lowerElems Γ a) (LocExpr.lowerElems Γ b)
+/-- `LocExpr.lowerElems` of the read of the location `l` with the metadata `m` and the annotation
+`ty`. A read of an element without an annotation is kept. -/
+@[expose] def Location.lowerElems (Γ : UnorderedProgram) (m : Core.ExpressionMetadata)
+    (ty : Option LMonoTy) : Location → LocExpr
+  | .var x => .read m (.var x) ty
+  | .field r f => .read m (.field (LocExpr.lowerElems Γ r) f) ty
+  | .elem a i => match ty with
+    | some t => Sem.elemAtT (eraseMono Γ t) (.read Core.coreLoc (.var heapIdent) none)
+        (LocExpr.lowerElems Γ a) (LocExpr.lowerElems Γ i)
+    | none => .read m (.elem (LocExpr.lowerElems Γ a) (LocExpr.lowerElems Γ i)) ty
+  | .stateAt e t => .read m (.stateAt (LocExpr.lowerElems Γ e) t) ty
+end
+
+mutual
+/-- `e` with each call of a state-reading function `f` of `Γ` replaced by the call of its Core
+function `f$heap` on the heap and on the globals `f` reads (`StateFunc.callT`), read at the
+current stamp. Under a time binder `e@t`, these reads are reads at `t`, so a call under `old`
+calls `f$heap` on `old $heap`: the rewrite goes under time binders too. -/
+@[expose] def LocExpr.lowerSFCalls (Γ : UnorderedProgram) : LocExpr → LocExpr
+  | .const m c => .const m c
+  | .op m o ty => match Γ.findStateFunc? o.name with
+    | some f => LocExpr.ofCore (f.callT Γ .current)
+    | none => .op m o ty
+  | .bvar m i => .bvar m i
+  | .read m l ty => .read m (Location.lowerSFCalls Γ l) ty
+  | .abs m n ty e => .abs m n ty (LocExpr.lowerSFCalls Γ e)
+  | .quant m k n ty tr e =>
+    .quant m k n ty (LocExpr.lowerSFCalls Γ tr) (LocExpr.lowerSFCalls Γ e)
+  | .app m f e => .app m (LocExpr.lowerSFCalls Γ f) (LocExpr.lowerSFCalls Γ e)
+  | .ite m c t e =>
+    .ite m (LocExpr.lowerSFCalls Γ c) (LocExpr.lowerSFCalls Γ t) (LocExpr.lowerSFCalls Γ e)
+  | .eq m a b => .eq m (LocExpr.lowerSFCalls Γ a) (LocExpr.lowerSFCalls Γ b)
+/-- `LocExpr.lowerSFCalls` on the expressions of a location, the expression of a time binder
+included. -/
+@[expose] def Location.lowerSFCalls (Γ : UnorderedProgram) : Location → Location
+  | .var x => .var x
+  | .field r f => .field (LocExpr.lowerSFCalls Γ r) f
+  | .elem a i => .elem (LocExpr.lowerSFCalls Γ a) (LocExpr.lowerSFCalls Γ i)
+  | .stateAt e t => .stateAt (LocExpr.lowerSFCalls Γ e) t
+end
+
+/-- The program with each call of a state-reading function `f` replaced by its erasure, the call
+of the Core function `f$heap` on the heap and on the globals `f` reads (`LocExpr.lowerSFCalls`),
+and with `f$heap` (`StateFunc.toFunc`) among its functions: no state-reading function remains. -/
+def lowerStateFuncs (Γ : UnorderedProgram) : UnorderedProgram :=
+  { Γ.mapExprs (LocExpr.lowerSFCalls Γ) with
+    functions := Γ.functions ++ Γ.stateFunctions.map (·.toFunc Γ), stateFunctions := [] }
+
+/-- The calls of the state-reading functions of `Γ` rewritten into the calls of their Core
+functions, as `lowerStateFuncs` rewrites them. -/
+@[expose] def sfCallMap (Γ : UnorderedProgram) : Expr → Expr := LocExpr.lowerSFCalls Γ
+
+/-- The rewrite of the expressions of the output `Γ'` of `run` that `pass` makes: the explicit
+reads of the fields, then those of the elements, then the calls of the Core functions of the
+state-reading functions. -/
+@[expose] def passMap (Γ' : UnorderedProgram) : Expr → Expr :=
+  sfCallMap ((lowerReads Γ').mapExprs (LocExpr.lowerElems Γ')) ∘ LocExpr.lowerElems Γ' ∘
+    LocExpr.lowerReads (readExplicit Γ') (quantGuard Γ')
+
+/-- Every entry frame of a procedure of `Γ` that `run` lowers runs, in the output `Γo` of `pass`,
+as in the output `Γ'` of `run` (`frameAgrees`), its expressions rewritten by `passMap`. The body of
+such a frame is the body of the procedure lowered with the reference inputs and parameters of the
+procedure, or with none, for a frame whose inputs are not the procedure's (`lowerFrame`); the
+check reads a frame only through its body and the name of its procedure. The variables that the
+rewrite may read where the frame does not are the heap variable and the globals that the
+state-reading functions read. The program whose state-reading functions `passMap Γ'` reads is
+computed once, before the frames, rather than at each expression the rewrite maps. -/
+def entryFramesAgree (Γ Γ' Γo : UnorderedProgram) : Bool :=
+  let extra := heapIdent :: Γ'.stateFunctions.flatMap (·.globals.map (·.1))
+  let Γr := (lowerReads Γ').mapExprs (LocExpr.lowerElems Γ')
+  let pm : Expr → Expr := fun e => LocExpr.lowerSFCalls Γr
+    (LocExpr.lowerElems Γ' (LocExpr.lowerReads (readExplicit Γ') (quantGuard Γ') e))
+  let c' := (Program.unordered Γ').ctx
+  let co := (Program.unordered Γo).ctx
+  Γ.procedures.all fun p => p.body.all fun b =>
+    [(refInputs Γ p, refParams Γ p), ([], [])].all fun (ri, rp) =>
+      match lowerBody Γ ri rp b with
+      | .ok b' =>
+        let fr : Frame :=
+          { body := b', throws := none, inputs := [], outputs := [], proc := p.name }
+        frameAgrees c' co extra fr
+          { fr with body := mapBody (fun c => [mapCmdExprs pm id c]) pm b' }
+      | .error _ => true
+
+def pass : Pass := Pass.onUnordered "HeapExplicit" fun Γ => do
+  let Γ' ← run Γ
+  if let some e := untaggedBinderError? Γ' then throw e
+  let Γo := lowerStateFuncs ((lowerReads Γ').mapExprs (LocExpr.lowerElems Γ'))
+  if !ctxAgrees (Program.unordered Γ').ctx (Program.unordered Γo).ctx then
+    throw "the explicit heap reads do not erase as the reads they replace"
+  if !entryFramesAgree Γ Γ' Γo then
+    throw "the explicit heap reads of an entry frame do not erase as the reads they replace"
+  if !heapFnTysStable (Program.unordered Γ').ctx then
+    throw "the type of the Core function of a state-reading function does not erase to itself"
+  return Γo
 
 /-- The program with the initialization of `$heap` first in its global initialization, before
 the checks of the class constraints of the globals read it. The composites stay, for the relation;

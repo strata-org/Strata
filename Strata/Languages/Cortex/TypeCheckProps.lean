@@ -707,52 +707,68 @@ end ReadOps
 
 /-! ## The annotation of an expression -/
 
+/-- Erasing the types of free variables maps the guard of a quantifier body (`guardObj`) through
+its heap, its object and its body. -/
+theorem eraseFvarTys_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy)
+    (k : Lambda.QuantifierKind) (h o b : Core.CoreExpr) :
+    (guardObj Γ ty k h o b).eraseFvarTys =
+      guardObj Γ ty k h.eraseFvarTys o.eraseFvarTys b.eraseFvarTys :=
+  guardObj_map LExpr.eraseFvarTys (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ ty k h o b
+
 mutual
 /-- `sem_eraseExpr_source` by recursion on the expression. -/
 private theorem lower_source {Γ : UnorderedProgram}
     (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ) :
     (e : Expr) → constSortsFixed Γ e = true → (s : StateLabel := .current) →
-      LocExpr.lower Γ (mapExprMonoTys (eraseMono .source Γ) e) s = LocExpr.lower Γ e s
-  | .const m c, hk, _ => by simp_all [constSortsFixed, constsOf, mapExprMonoTys]
-  | .op m o ty, _, _ => by simp [mapExprMonoTys, LocExpr.lower, Option.map_map, hf]
+      LocExpr.lower Γ (restoreBinders e (mapExprMonoTys (eraseMono .source Γ) e)) s =
+        LocExpr.lower Γ e s
+  | .const m c, hk, _ => by simp_all [constSortsFixed, constsOf, mapExprMonoTys, restoreBinders]
+  | .op m o ty, _, _ => by
+    simp [mapExprMonoTys, restoreBinders, LocExpr.lower, Option.map_map, hf]
   | .bvar m i, _, _ => rfl
   | .read m l ty, hk, s => by
-    simp only [mapExprMonoTys, LocExpr.lower]
+    simp only [mapExprMonoTys, restoreBinders, LocExpr.lower]
     exact lowerLoc_source hf m ty l hk s
   | .abs m n ty b, hk, s => by
-    simp [mapExprMonoTys, LocExpr.lower, Option.map_map, hf, lower_source hf b hk s]
+    simp [mapExprMonoTys, restoreBinders, LocExpr.lower, Option.map_map, hf,
+      lower_source hf b hk s]
   | .quant m k n ty tr b, hk, s => by
     simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
-    simp [mapExprMonoTys, LocExpr.lower, Option.map_map, hf, lower_source hf tr hk.1 s,
+    cases ty <;> simp [mapExprMonoTys, restoreBinders, LocExpr.lower, lower_source hf tr hk.1 s,
       lower_source hf b hk.2 s]
   | .app m a b, hk, s => by
     simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
-    simp [mapExprMonoTys, LocExpr.lower, lower_source hf a hk.1 s, lower_source hf b hk.2 s]
+    simp [mapExprMonoTys, restoreBinders, LocExpr.lower, lower_source hf a hk.1 s,
+      lower_source hf b hk.2 s]
   | .ite m c t e, hk, s => by
     simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
-    simp [mapExprMonoTys, LocExpr.lower, lower_source hf c hk.1.1 s, lower_source hf t hk.1.2 s,
-      lower_source hf e hk.2 s]
+    simp [mapExprMonoTys, restoreBinders, LocExpr.lower, lower_source hf c hk.1.1 s,
+      lower_source hf t hk.1.2 s, lower_source hf e hk.2 s]
   | .eq m a b, hk, s => by
     simp only [constSortsFixed, constsOf, List.all_append, Bool.and_eq_true] at hk
-    simp [mapExprMonoTys, LocExpr.lower, lower_source hf a hk.1 s, lower_source hf b hk.2 s]
+    simp [mapExprMonoTys, restoreBinders, LocExpr.lower, lower_source hf a hk.1 s,
+      lower_source hf b hk.2 s]
 /-- `lower_source` on a read of a location. -/
 private theorem lowerLoc_source {Γ : UnorderedProgram}
     (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ)
     (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
     (l : Location) → constSortsFixed Γ (.read m l ty) = true → (s : StateLabel := .current) →
-      Location.lower Γ m (ty.map (eraseMono .source Γ)) (mapLocExprMonoTys (eraseMono .source Γ) l)
-        s = Location.lower Γ m ty l s
-  | .var x, _, _ => by simp [mapLocExprMonoTys, Location.lower, Option.map_map, hf]
+      Location.lower Γ m (ty.map (eraseMono .source Γ))
+        (restoreBindersLoc l (mapLocExprMonoTys (eraseMono .source Γ) l)) s =
+      Location.lower Γ m ty l s
+  | .var x, _, _ => by
+    simp [mapLocExprMonoTys, restoreBindersLoc, Location.lower, Option.map_map, hf]
   | .field r f, hk, s => by
-    simp [mapLocExprMonoTys, Location.lower, lower_source hf r hk s]
+    simp [mapLocExprMonoTys, restoreBindersLoc, Location.lower, lower_source hf r hk s]
   | .elem a i, hk, s => by
     simp only [constSortsFixed, constsOf, constsOfLoc, List.all_append, Bool.and_eq_true] at hk
     have hf' : ∀ t, Sem.eraseMono Γ (eraseMono .source Γ t) = Sem.eraseMono Γ t := congrFun hf
-    cases ty <;> simp [mapLocExprMonoTys, Location.lower, lower_source hf a hk.1 s,
-      lower_source hf i hk.2 s, hf']
+    cases ty <;> simp [mapLocExprMonoTys, restoreBindersLoc, Location.lower,
+      lower_source hf a hk.1 s, lower_source hf i hk.2 s, hf']
   | .stateAt e l, hk, _ => by
     simp only [constSortsFixed, constsOf, constsOfLoc] at hk
-    simp [mapLocExprMonoTys, Location.lower, lower_source hf e hk l]
+    simp [mapLocExprMonoTys, restoreBindersLoc, Location.lower, lower_source hf e hk l]
 end
 
 /-- The relation reads an expression the checker reads as it reads the expression, when its
@@ -760,7 +776,7 @@ constants keep their sorts (`constSortsFixed`) and the check `constrainedOk` acc
 program. -/
 theorem sem_eraseExpr_source {Γ : UnorderedProgram} (hok : constrainedOk Γ = true) (e : Expr)
     (hk : constSortsFixed Γ e = true) :
-    Sem.eraseExpr Γ (eraseExpr .source Γ e) = Sem.eraseExpr Γ e :=
+    Sem.eraseExpr Γ (restoreBinders e (eraseExpr .source Γ e)) = Sem.eraseExpr Γ e :=
   lower_source (funext (eraseMono_source_of_ok hok)) e hk
 
 mutual
@@ -897,7 +913,7 @@ private def EncRel (Γ : UnorderedProgram) (tbl : String → Option ReadOp) (e :
   AnnotsGroundBut isReadOp [] V ∧ (∀ m o ty, V = .op m o ty → isReadOp o.name = false) ∧
     (∀ m m' o ty X, V = .app m (.op m' o ty) X → ∀ t, tbl o.name ≠ some (.elem t)) ∧
     ∀ U : Core.CoreExpr, dropOps isReadOp U.eraseFvarTys = dropOps isReadOp V.eraseFvarTys →
-      ∀ s, (LocExpr.lower Γ (decodeLocs tbl (LocExpr.ofCore U)) s).eraseFvarTys =
+      ∀ s, (LocExpr.lower Γ (restoreBinders e (decodeLocs tbl (LocExpr.ofCore U))) s).eraseFvarTys =
         (LocExpr.lower Γ e s).eraseFvarTys
 
 /-- The function of an application in a term equal to an encoding up to annotations is no
@@ -955,7 +971,7 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     refine ⟨trivial, by simp, by simp, fun U hU => ?_⟩
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.const.injEq] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    exact fun _ => by simp [LocExpr.ofCore, decodeLocs, LocExpr.lower]
+    exact fun _ => by simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower]
   | .op m o ty, e1, V, hok, _, he, hv => by
     simp only [encodeLocs, Except.ok.injEq] at he
     subst he
@@ -977,7 +993,7 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     subst hU
     have ht := congrFun hf t
     simp only [Function.comp_apply] at ht
-    exact fun _ => by simp [LocExpr.ofCore, decodeLocs, LocExpr.lower, ht]
+    exact fun _ => by simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower, ht]
   | .bvar m i, e1, V, hok, _, he, hv => by
     simp only [encodeLocs, Except.ok.injEq] at he
     subst he
@@ -986,7 +1002,7 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     refine ⟨trivial, by simp, by simp, fun U hU => ?_⟩
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.bvar.injEq] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    exact fun _ => by simp [LocExpr.ofCore, decodeLocs, LocExpr.lower]
+    exact fun _ => by simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower]
   | .read m l ty, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs] at he
     exact encLoc_rel hf hN m ty l e1 V hok hT he hv
@@ -1014,7 +1030,7 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     simp only [Function.comp_apply] at ht
     have lb := ihU _ hU
     exact fun s => by
-      simp [LocExpr.ofCore, decodeLocs, LocExpr.lower, LExpr.eraseFvarTys, ht, lb s]
+      simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower, LExpr.eraseFvarTys, ht, lb s]
   | .quant m k n ty tr b, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨tr1, htr1, b1, hb1, rfl⟩ := he
@@ -1042,12 +1058,11 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, Option.map_some,
         LExpr.quant.injEq] at hU
     obtain ⟨rfl, rfl, rfl, rfl, hUt, hUb⟩ := hU
-    have ht := congrFun hf t
-    simp only [Function.comp_apply] at ht
     have lt := iut _ hUt
     have lb := iub _ hUb
     exact fun s => by
-      simp [LocExpr.ofCore, decodeLocs, LocExpr.lower, LExpr.eraseFvarTys, ht, lt s, lb s]
+      simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower, LExpr.eraseFvarTys,
+        eraseFvarTys_guardObj, lt s, lb s]
   | .app m a b, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
@@ -1073,7 +1088,7 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     have la := iua _ hUa
     have lb := iub _ hUb
     rw [LocExpr.ofCore, decode_app h1 h2]
-    exact fun s => by simp [LocExpr.lower, LExpr.eraseFvarTys, la s, lb s]
+    exact fun s => by simp [restoreBinders, LocExpr.lower, LExpr.eraseFvarTys, la s, lb s]
   | .ite m c t f, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨c1, hc1, t1, ht1, f1, hf1, rfl⟩ := he
@@ -1099,7 +1114,8 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     have lt := iut _ hUt
     have lf := iuf _ hUf
     exact fun s => by
-      simp [LocExpr.ofCore, decodeLocs, LocExpr.lower, LExpr.eraseFvarTys, lc s, lt s, lf s]
+      simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower, LExpr.eraseFvarTys, lc s,
+          lt s, lf s]
   | .eq m a b, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
@@ -1120,7 +1136,8 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     have la := iua _ hUa
     have lb := iub _ hUb
     exact fun s => by
-      simp [LocExpr.ofCore, decodeLocs, LocExpr.lower, LExpr.eraseFvarTys, la s, lb s]
+      simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower, LExpr.eraseFvarTys, la s,
+          lb s]
 /-- `enc_rel` on a read of a location. -/
 private theorem encLoc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Option ReadOp}
     (hf : Sem.eraseMono Γ ∘ eraseMono .source Γ = Sem.eraseMono Γ)
@@ -1141,7 +1158,8 @@ private theorem encLoc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String →
         and_true] at hU
     obtain ⟨rfl, rfl⟩ := hU
     exact fun _ => by
-      simp [LocExpr.ofCore, decodeLocs, LocExpr.lower, Location.lower, LExpr.eraseFvarTys]
+      simp [LocExpr.ofCore, decodeLocs, restoreBinders, restoreBindersLoc, LocExpr.lower,
+          Location.lower, LExpr.eraseFvarTys]
   | .field r f, e1, V, hok, hT, he, hv => by
     simp only [encodeLoc, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨r1, hr1, rfl⟩ := he
@@ -1165,7 +1183,7 @@ private theorem encLoc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String →
         ite_eq_left_iff, Bool.not_eq_true] at hUf
     obtain ⟨rfl, rfl, -⟩ := hUf
     have lr := iur _ hUr
-    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf]
+    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, restoreBinders, restoreBindersLoc]
     exact fun s => by
       simp only [LocExpr.lower]
       exact lower_field_erase (lr s)
@@ -1200,7 +1218,7 @@ private theorem encLoc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String →
       obtain ⟨rfl, rfl, -⟩ := hUo
       have la := iua _ hUa
       have li := iui _ hUi
-      simp only [LocExpr.ofCore, decodeLocs, htf]
+      simp only [LocExpr.ofCore, decodeLocs, htf, restoreBinders, restoreBindersLoc]
       exact fun s => by
         simp only [LocExpr.lower]
         exact lower_elem_erase (la s) (li s)
@@ -1227,7 +1245,7 @@ private theorem encLoc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String →
         ite_eq_left_iff, Bool.not_eq_true] at hUf
     obtain ⟨rfl, rfl, -⟩ := hUf
     have lr := iur _ hUr
-    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf]
+    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, restoreBinders, restoreBindersLoc]
     exact fun _ => by
       simp only [LocExpr.lower, Location.lower]
       exact lr s0
@@ -1298,8 +1316,8 @@ private theorem annotateIn_inv {Γ : UnorderedProgram} {C : Ctx} {tys : Tys} {e 
         (envOf ((Imperative.HasFvars.getFvars (P := Core.Expression) V).filterMap fun x =>
           (tys[x.name]?).map (x, ·))) V = .ok (et, env') ∧
       Subst.absorbs S env'.stateSubstInfo.subst ∧
-      e' = decodeLocs (fun n => tbl.find? (·.name == n))
-        (LocExpr.ofCore (LExpr.applySubstT et S).unresolved) := by
+      e' = restoreBinders e (decodeLocs (fun n => tbl.find? (·.name == n))
+        (LocExpr.ofCore (LExpr.applySubstT et S).unresolved)) := by
   have hd : Form.source.dropPlaceholderVarTys = true := rfl
   simp only [annotateIn, hd, ↓reduceIte, Except.bind_is_ok] at h
   obtain ⟨fs, hfs, h⟩ := h
@@ -1320,9 +1338,9 @@ private theorem annotateIn_inv {Γ : UnorderedProgram} {C : Ctx} {tys : Tys} {e 
       exact hc
     · cases hV
   have hS : ∃ S : SubstInfo, Subst.absorbs S.subst env'.stateSubstInfo.subst ∧
-      e' = decodeLocs (fun n => (fs ++ (elemAnnots e).eraseDups.map ReadOp.elem ++
+      e' = restoreBinders e (decodeLocs (fun n => (fs ++ (elemAnnots e).eraseDups.map ReadOp.elem ++
         (stamps e).eraseDups.map ReadOp.at).find? (·.name == n))
-        (LocExpr.ofCore (LExpr.applySubstT et S.subst).unresolved) := by
+        (LocExpr.ofCore (LExpr.applySubstT et S.subst).unresolved)) := by
     cases expected with
     | none =>
       simp only [Except.bind_is_ok, Except.pure_is_ok] at h
@@ -1399,7 +1417,7 @@ private theorem annotateIn_enc {Γ : UnorderedProgram} {C : Ctx} {tys : Tys} {e 
       LocExpr.toCore? (dropPlaceholderVarTys tys (mapExprMonoTys (eraseMono .source Γ) e1)) =
         some V ∧ AnnotsGroundBut isReadOp [] V ∧
       dropOps isReadOp U.eraseFvarTys = dropOps isReadOp V.eraseFvarTys ∧
-      e' = decodeLocs tbl (LocExpr.ofCore U) := by
+      e' = restoreBinders e (decodeLocs tbl (LocExpr.ofCore U)) := by
   obtain ⟨tbl, e1, V, et, env', S, hF, hEl, hT2, hT3, hT4, hD, he1, hV, hr, hS, rfl⟩ :=
     annotateIn_inv h
   simp only [annotsGround, Bool.and_eq_true, List.all_eq_true] at hg
@@ -1458,35 +1476,40 @@ theorem annotateIn_rel {Γ : UnorderedProgram} {C : Ctx} {tys : Tys} {e e' : Exp
 /-! ## The names the binding check reads -/
 
 mutual
-/-- **The binding check reads the names of the erasure.** In a program without state-reading
-functions, the names `t.ident x` (`StateLabel.ident`) of the pairs of a stamp and a variable that
-`stampedReads` collects in `e` at the ambient stamp `s` are the names its erasure reads
-(`LocExpr.hfvs`). -/
-theorem stampedReads_ident {prog : UnorderedProgram} (hS : prog.stateFunctions = []) :
+/-- **The binding check reads the names of the erasure.** The names `t.ident x`
+(`StateLabel.ident`) of the pairs of a stamp and a variable that `stampedReads` collects in `e` at
+the ambient stamp `s` are the names its erasure reads (`LocExpr.hfvs`), with what the calls of
+state-reading functions read (`UnorderedProgram.sfReads`). -/
+theorem stampedReads_ident {prog : UnorderedProgram} :
     ∀ (e : Expr) (s : StateLabel),
-      (stampedReads prog e s).map (fun p => p.1.ident p.2) = LocExpr.hfvs e s
+      (stampedReads prog e s).map (fun p => p.1.ident p.2) = LocExpr.hfvs e s prog.sfReads
   | .const _ _, _ | .bvar _ _, _ => rfl
   | .op _ o _, _ => by
-    simp [stampedReads, LocExpr.hfvs, UnorderedProgram.findStateFunc?_eq_none hS]
-  | .read _ l _, s => stampedReadsLoc_ident hS l s
-  | .abs _ _ _ e, s => stampedReads_ident hS e s
-  | .quant _ _ _ _ a b, s | .app _ a b, s | .eq _ a b, s => by
-    simp only [stampedReads, LocExpr.hfvs, List.map_append, stampedReads_ident hS a s,
-      stampedReads_ident hS b s]
+    cases h : prog.findStateFunc? o.name <;>
+      simp [stampedReads, LocExpr.hfvs, UnorderedProgram.sfReads, h]
+  | .read _ l _, s => stampedReadsLoc_ident l s
+  | .abs _ _ _ e, s => stampedReads_ident e s
+  | .quant _ _ _ _ a b, s => by
+    simp only [stampedReads, LocExpr.hfvs, List.map_append, List.map_map, stampedReads_ident a s,
+      stampedReads_ident b s]
+    rfl
+  | .app _ a b, s | .eq _ a b, s => by
+    simp only [stampedReads, LocExpr.hfvs, List.map_append, stampedReads_ident a s,
+      stampedReads_ident b s]
   | .ite _ c a b, s => by
-    simp only [stampedReads, LocExpr.hfvs, List.map_append, stampedReads_ident hS c s,
-      stampedReads_ident hS a s, stampedReads_ident hS b s]
+    simp only [stampedReads, LocExpr.hfvs, List.map_append, stampedReads_ident c s,
+      stampedReads_ident a s, stampedReads_ident b s]
 /-- `stampedReads_ident` for the read of a location (`Location.hfvs`). -/
-theorem stampedReadsLoc_ident {prog : UnorderedProgram} (hS : prog.stateFunctions = []) :
+theorem stampedReadsLoc_ident {prog : UnorderedProgram} :
     ∀ (l : Location) (s : StateLabel),
-      (stampedReadsLoc prog l s).map (fun p => p.1.ident p.2) = Location.hfvs l s
+      (stampedReadsLoc prog l s).map (fun p => p.1.ident p.2) = Location.hfvs l s prog.sfReads
   | .var _, _ => rfl
   | .field r _, s => by
-    simp only [stampedReadsLoc, Location.hfvs, List.map_cons, stampedReads_ident hS r s]
+    simp only [stampedReadsLoc, Location.hfvs, List.map_cons, stampedReads_ident r s]
   | .elem a i, s => by
     simp only [stampedReadsLoc, Location.hfvs, List.map_cons, List.map_append,
-      stampedReads_ident hS a s, stampedReads_ident hS i s]
-  | .stateAt e t, _ => stampedReads_ident hS e t
+      stampedReads_ident a s, stampedReads_ident i s]
+  | .stateAt e t, _ => stampedReads_ident e t
 end
 
 end

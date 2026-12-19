@@ -98,6 +98,33 @@ procedure p(«@x»: int)
 };
 "
 
+/-! Names starting with `old ` are reserved for the entry values the checks read: the route to
+Core refuses a local so named, here one that the cleanup keeps. -/
+/--
+info: error: Cortex lowering failed: ReservedNames: the program declares the variable 'old x': names starting with 'old ' are reserved for the entry values that the checks read
+-/
+#guard_msgs in
+#eval laurelCore "
+procedure p(x: int)
+  opaque
+{
+    var «old x»: int := x + 1;
+    assert «old x» > x
+};
+"
+
+/-! A name with the prefix `old` but not `old `, and `old(x)` in a postcondition, are accepted. -/
+#guard_msgs in
+#eval laurelCore "
+procedure p(x: int) returns (y: int)
+  opaque
+  ensures y == old(x) + 1
+{
+    var «older»: int := x;
+    y := «older» + 1
+};
+"
+
 -- Laurel's resolution refuses `old` in a precondition.
 /-- info: error: `old(...)` is not allowed in a precondition: it is already evaluated in the pre-state -/
 #guard_msgs in
@@ -129,8 +156,7 @@ def verifyCore (name : String) (core : Core.Program) : IO Unit := do
 /-- The failed goals of verifying the Core program of `source` on the route `Cortex.translate`
 and on the route of the CLI (`laurelToCortexForCore`, then `toCoreProgram`), each with its
 property summary, or `all goals pass`. -/
-def verifyRoutes (source : String) : IO Unit := do
-  let program ← parse source
+def verifyRoutesOf (program : LaurelProgram) : IO Unit := do
   let viaCli : Except String Core.Program := do
     let (m, _) ← Cortex.laurelToCortexForCore program
     Cortex.toCoreProgram m
@@ -143,6 +169,9 @@ def verifyRoutes (source : String) : IO Unit := do
     match core? with
     | .error e => IO.println s!"{name}: error: {e}"
     | .ok core => verifyCore name core
+
+/-- `verifyRoutesOf` on the Laurel program `source`. -/
+def verifyRoutes (source : String) : IO Unit := do verifyRoutesOf (← parse source)
 
 /-- A procedure `pos` with the precondition `n > 0`, and a procedure `set` with the precondition
 `pre` whose postcondition calls `pos` on the global `g` under `old`, and which sets `g` to `b`;
@@ -307,6 +336,70 @@ cli: all goals pass
 -/
 #guard_msgs in
 #eval do routeWarnings freeOld; verifyRoutes freeOld
+
+/-- A procedure `sum` whose loop invariant reads the entry value of its in-out parameter `s`, and
+an entry procedure that calls it. -/
+def sumOld : String := "
+procedure sum(s: int, n: int) returns (s: int)
+  requires n >= 0
+  opaque
+{
+  var i: int := 0;
+  while(i < n)
+    invariant i <= n && s == old(s) + i
+  {
+    s := s + 1;
+    i := i + 1
+  }
+};
+procedure main() entry opaque
+{
+  var s: int := 1;
+  s := sum(s, 2)
+};
+"
+
+/-! `old` of an in-out parameter in a loop invariant: the invariant reads the entry value of `s`,
+the variable `old s` of Core's procedure, which binds the entry value of an in-out parameter. -/
+/--
+info: translate: all goals pass
+cli: all goals pass
+-/
+#guard_msgs in
+#eval verifyRoutes sumOld
+
+/-! With `old(s) + i + 1` the invariant fails at the loop's entry. -/
+/--
+info: translate: $__cfgLoopElimAssert_entry_$loop_head$0_0 ❌ fail
+cli: $__cfgLoopElimAssert_entry_$loop_head$0_0 ❌ fail
+-/
+#guard_msgs in
+#eval verifyRoutes (sumOld.replace "old(s) + i" "old(s) + i + 1")
+
+/-! A precondition that quantifies over a class and reads a field of the bound object, in a
+procedure that allocates: `LowerDynamic` lowers the `$fromDynamic` of the read under the binder,
+so Core types the precondition. The quantifier ranges over the objects of `C` allocated at entry:
+`HeapExplicit` guards its body with `Heap.allocated` and the tag of `C`, so the
+precondition covers no object `new` allocates later, and the assertion does not hold. Both routes
+give `❓ unknown`, not `❌ fail`: the solver answers unknown on the negated goal under the
+quantified precondition rather than giving a model, a solver limit. -/
+/--
+info: translate: assert_2 ❓ unknown
+cli: assert_2 ❓ unknown
+-/
+#guard_msgs in
+#eval verifyRoutes "
+composite C { var f: int }
+procedure preStateOnly()
+  requires forall(o: C) => o#f > 0
+  opaque
+  modifies *
+{
+  var c: C := new C;
+  assert c#f > 0
+};
+"
+
 /-! ## On the interpreter -/
 
 open StrataTest.Util
@@ -322,9 +415,19 @@ def runEntry (name : String) (block : StrataDDM.SourcedProgram) : IO Unit := do
       IO.println s!"{target}: diagnostics {outcome.diagnostics.map (·.message)}, \
         errors {outcome.errors}"
 
-/-- info: good: diagnostics #[], errors #[] -/
+/-- `runEntry`, then the failed goals of verifying the Core program of `block` on both routes to
+Core (`verifyRoutesOf`). -/
+def runEntryRoutes (name : String) (block : StrataDDM.SourcedProgram) : IO Unit := do
+  runEntry name block
+  verifyRoutesOf (← translateLaurel block.program)
+
+/--
+info: good: diagnostics #[], errors #[]
+translate: all goals pass
+cli: all goals pass
+-/
 #guard_msgs in
-#eval runEntry "good" <|
+#eval runEntryRoutes "good" <|
 #strata
 program Laurel;
 procedure bump(x: int) returns (x: int)
@@ -342,9 +445,13 @@ procedure good()
 };
 #end
 
-/-- info: bad: diagnostics #[postcondition does not hold], errors #[] -/
+/--
+info: bad: diagnostics #[postcondition does not hold], errors #[]
+translate: postcondition ❌ fail
+cli: postcondition ❌ fail
+-/
 #guard_msgs in
-#eval runEntry "bad" <|
+#eval runEntryRoutes "bad" <|
 #strata
 program Laurel;
 procedure bump(x: int) returns (x: int)
@@ -361,9 +468,15 @@ procedure bad()
 };
 #end
 
-/-- info: second: diagnostics #[postcondition does not hold], errors #[] -/
+/--
+info: second: diagnostics #[postcondition does not hold], errors #[]
+translate: postcondition ❌ fail
+translate: postcondition ❌ fail
+cli: postcondition ❌ fail
+cli: postcondition ❌ fail
+-/
 #guard_msgs in
-#eval runEntry "second" <|
+#eval runEntryRoutes "second" <|
 #strata
 program Laurel;
 procedure bump(x: int) returns (x: int)
@@ -381,9 +494,13 @@ procedure second()
 };
 #end
 
-/-- info: nested: diagnostics #[], errors #[] -/
+/--
+info: nested: diagnostics #[], errors #[]
+translate: all goals pass
+cli: all goals pass
+-/
 #guard_msgs in
-#eval runEntry "nested" <|
+#eval runEntryRoutes "nested" <|
 #strata
 program Laurel;
 procedure bump(x: int) returns (x: int)
@@ -408,9 +525,13 @@ procedure nested()
 };
 #end
 
-/-- info: nestedScaled: diagnostics #[], errors #[] -/
+/--
+info: nestedScaled: diagnostics #[], errors #[]
+translate: all goals pass
+cli: all goals pass
+-/
 #guard_msgs in
-#eval runEntry "nestedScaled" <|
+#eval runEntryRoutes "nestedScaled" <|
 #strata
 program Laurel;
 procedure inner(x: int) returns (x: int)
@@ -435,9 +556,13 @@ procedure nestedScaled()
 };
 #end
 
-/-- info: viaGlobalGood: diagnostics #[], errors #[] -/
+/--
+info: viaGlobalGood: diagnostics #[], errors #[]
+translate: assert_1 ❓ unknown
+cli: assert_1 ❓ unknown
+-/
 #guard_msgs in
-#eval runEntry "viaGlobalGood" <|
+#eval runEntryRoutes "viaGlobalGood" <|
 #strata
 program Laurel;
 var counter: int := 0
@@ -455,9 +580,13 @@ procedure viaGlobalGood()
 };
 #end
 
-/-- info: viaGlobalBad: diagnostics #[postcondition does not hold], errors #[] -/
+/--
+info: viaGlobalBad: diagnostics #[postcondition does not hold], errors #[]
+translate: postcondition ❌ fail
+cli: postcondition ❌ fail
+-/
 #guard_msgs in
-#eval runEntry "viaGlobalBad" <|
+#eval runEntryRoutes "viaGlobalBad" <|
 #strata
 program Laurel;
 var counter: int := 0
@@ -474,9 +603,13 @@ procedure viaGlobalBad()
 #end
 
 -- An input before and after an assignment to it.
-/-- info: inputs: diagnostics #[assertion does not hold], errors #[] -/
+/--
+info: inputs: diagnostics #[assertion does not hold], errors #[]
+translate: assert_2 ❌ fail
+cli: assert_2 ❌ fail
+-/
 #guard_msgs in
-#eval runEntry "inputs" <|
+#eval runEntryRoutes "inputs" <|
 #strata
 program Laurel;
 procedure bump(x: int) returns (x: int)
@@ -496,9 +629,13 @@ procedure inputs()
 #end
 
 -- A doubled input and `old` of a sum.
-/-- info: laurel: diagnostics #[], errors #[] -/
+/--
+info: laurel: diagnostics #[], errors #[]
+translate: all goals pass
+cli: all goals pass
+-/
 #guard_msgs in
-#eval runEntry "laurel" <|
+#eval runEntryRoutes "laurel" <|
 #strata
 program Laurel;
 procedure double(x: int, a: int) returns (x: int)
@@ -518,9 +655,13 @@ procedure laurel()
 
 /-! ### Fields -/
 
-/-- info: fields: diagnostics #[postcondition does not hold], errors #[] -/
+/--
+info: fields: diagnostics #[postcondition does not hold], errors #[]
+translate: error: Cortex does not support the frame of procedure 'incr'
+cli: postcondition ❓ unknown
+-/
 #guard_msgs in
-#eval runEntry "fields" <|
+#eval runEntryRoutes "fields" <|
 #strata
 program Laurel;
 composite Counter { var count: int }
@@ -543,9 +684,13 @@ procedure fields()
 #end
 
 -- `assume old(c#count) > 0`, then an assertion that uses it.
-/-- info: assumed: diagnostics #[assertion does not hold], errors #[] -/
+/--
+info: assumed: diagnostics #[assertion does not hold], errors #[]
+translate: error: Cortex does not support the frame of procedure 'check'
+cli: assert_5 ❓ unknown
+-/
 #guard_msgs in
-#eval runEntry "assumed" <|
+#eval runEntryRoutes "assumed" <|
 #strata
 program Laurel;
 composite Counter { var count: int }
@@ -573,9 +718,11 @@ procedure assumed()
 
 /--
 info: arrays: diagnostics #[assertion does not hold], errors #[]
+translate: error: Cortex lowering failed: ConcretizeHeapApi: Cortex array types are not lowered to Core
+cli: error: ConcretizeHeapApi: Cortex array types are not lowered to Core
 -/
 #guard_msgs in
-#eval runEntry "arrays" <|
+#eval runEntryRoutes "arrays" <|
 #strata
 program Laurel;
 composite Holder { var f: Array<int> }
@@ -603,9 +750,13 @@ procedure arrays()
 #end
 
 -- `a[i]` after a write to `a[i]` and to `a[j]`; `old(a[k])` reads the current `k`.
-/-- info: elements: diagnostics #[assertion does not hold], errors #[] -/
+/--
+info: elements: diagnostics #[assertion does not hold], errors #[]
+translate: error: Cortex lowering failed: ConcretizeHeapApi: Cortex array types are not lowered to Core
+cli: error: ConcretizeHeapApi: Cortex array types are not lowered to Core
+-/
 #guard_msgs in
-#eval runEntry "elements" <|
+#eval runEntryRoutes "elements" <|
 #strata
 program Laurel;
 procedure write(a: Array<int>, i: int, j: int)
@@ -633,9 +784,13 @@ procedure elements()
 
 /-! ### Loop invariants -/
 
-/-- info: loops: diagnostics #[loop invariant does not hold], errors #[] -/
+/--
+info: loops: diagnostics #[loop invariant does not hold], errors #[]
+translate: $__cfgLoopElimAssert_entry_$loop_head$4_0 ❓ unknown
+cli: $__cfgLoopElimAssert_entry_$loop_head$4_0 ❓ unknown
+-/
 #guard_msgs in
-#eval runEntry "loops" <|
+#eval runEntryRoutes "loops" <|
 #strata
 program Laurel;
 procedure sum(s: int, n: int) returns (s: int)
@@ -663,9 +818,12 @@ procedure loops()
 
 /--
 info: functions: diagnostics #[postcondition does not hold], errors #[(functions?entry, an assertion could not be evaluated)]
+translate: error: Cortex does not support the frame of procedure 'bump'
+cli: postcondition ❓ unknown
+cli: postcondition ❓ unknown
 -/
 #guard_msgs in
-#eval runEntry "functions" <|
+#eval runEntryRoutes "functions" <|
 #strata
 program Laurel;
 composite Counter { var count: int }
@@ -700,9 +858,13 @@ procedure functions()
 
 -- A bounded quantifier splits its block into a loop (`stampBody`); the handler of the `try`
 -- covers the blocks split off, so the exception `f` throws after it is caught.
-/-- info: caught: diagnostics #[], errors #[] -/
+/--
+info: caught: diagnostics #[], errors #[]
+translate: assert_14 ❓ unknown
+cli: assert_14 ❓ unknown
+-/
 #guard_msgs in
-#eval runEntry "caught" <|
+#eval runEntryRoutes "caught" <|
 #strata
 program Laurel;
 composite Exn { var code: int }
@@ -840,6 +1002,53 @@ def checkWireMsg (p : Wire.Program) : IO Unit :=
 #guard_msgs in
 #eval checkWireMsg (extProgram [post 1 (.eq (.var "g") (plus1 (.var "old g")))])
 
+/-- A program whose entry `main` catches the exception `q` throws in a handler with the binder
+`b`. -/
+meta def catchInto (b : String) : Wire.Program :=
+  { composites := [{ name := "Exn", extending := [], fields := [] }],
+    constrained := [], globals := [],
+    procedures := [
+      { name := "q", inputs := [], outputs := [], throws := some "Exn", requires := [],
+        entry := false, source := at_ 1,
+        body := some {
+          entry := "q0"
+          handlers := []
+          blocks := [blk "q0" [.init "x" (.named "Exn") none (at_ 2), .new "x" "Exn" (at_ 2),
+            .throw (.var "x") none (at_ 3)] (.finish (at_ 4))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 5,
+        body := some {
+          entry := "b0"
+          handlers := [
+            { covered := ["b0"], catchType := some "Exn", binder := b, target := "caught",
+              source := at_ 6 }]
+          blocks := [
+            blk "b0" [.init b (.named "Exn") none (at_ 7), .call [] "q" [] (at_ 8)] (.finish (at_ 9)),
+            blk "caught" [.assert "t" (.bool true) none (at_ 10)]
+              (.finish (at_ 11))] } }] }
+
+/-! The route to Core refuses a handler binder named with the prefix `old `, and accepts the same
+program with the binder `e`. -/
+/--
+info: error: Cortex lowering failed: ReservedNames: the program declares the variable 'old e': names starting with 'old ' are reserved for the entry values that the checks read
+-/
+#guard_msgs in
+#eval checkWireMsg (catchInto "old e")
+
+/-- info: core ok -/
+#guard_msgs in
+#eval checkWireMsg (catchInto "e")
+
+/-! Names starting with `$Stamp` are reserved: the type checker's elaboration of time binders
+declares the datatype `$Stamp`. The route to Core refuses a program that declares a type with
+that prefix, here `$StampLabel`. -/
+/--
+info: error: Cortex lowering failed: ReservedNames: the program names '$StampLabel': names starting with '$Stamp' are reserved for the names that the lowering to Core generates
+-/
+#guard_msgs in
+#eval checkWireMsg { extProgram [] with
+  composites := [{ name := "$StampLabel", extending := [], fields := [] }] }
+
 /-- info: core ok -/
 #guard_msgs in
 #eval checkWireMsg (extProgram [post 1 (.eq (.var "g") (plus1 (.old (.var "g"))))])
@@ -973,19 +1182,24 @@ def loopEntry (iv : Wire.Expr) : Wire.Program :=
   { loopG iv with procedures := (loopG iv).procedures.filterMap fun p =>
       if p.name == "main" then none else some { p with entry := true } }
 
-/-! A loop invariant that reads a global at `entry` lowers to `old g`, also when `LowerGlobals`
-does not pass `g` in and out: `LowerGlobals` reads `old g` of a global the procedure only reads as
-`g` (`init t := g`, or an `assert` over `g`; both spellings), and so of a global the body never
-reads but the invariant (`old g == old g`). A global written through a call of `inc` is in-out
-(`procedure ext (inout g : int)` in Core). The invariant of an entry procedure, whose globals are
-locals of its body, keeps its time binder, and the route refuses it. -/
+/-! A loop invariant that reads at `entry` a global that `LowerGlobals` does not pass in and out
+lowers too: `LowerOld` names the read by its stamp, `old g`, which the route binds to the entry
+value of `g`. This covers a global the procedure only reads (`init t := g`, or an `assert` over
+`g`; both spellings), a global the body never reads but the invariant (`old g == old g`), and a
+global of an entry procedure, which writes it. A global written through a call of `inc` is in-out
+(`procedure ext (inout g : int)` in Core). The invariant over the global that is only read
+verifies, as does the one in the entry procedure; `g == old g + 1` fails where it is first
+checked. -/
 /--
 info: core ok
 core ok
 core ok
 core ok
-error: Cortex lowering failed: LowerDispatch: a loop invariant has a time binder, which the route to Core does not lower
 core ok
+core ok
+wire: all goals pass
+wire: all goals pass
+wire: $__cfgLoopElimAssert_entry_h_0 ❌ fail
 -/
 #guard_msgs in
 #eval do
@@ -998,6 +1212,11 @@ core ok
   checkWireMsg (loopWith [] [] (.eq (.old (.var "g")) (.old (.var "g"))))
   checkWireMsg (loopEntry (.op "Int.Le" [.old (.var "g"), .var "g"]))
   checkWireMsg (loopWith [] [.call [] "inc" [] (at_ 4)] (.op "Int.Le" [.old (.var "g"), .var "g"]))
+  verifyWire (loopWith [.init "t" .int (some (.var "g")) (at_ 2)] []
+    (.eq (.var "g") (.old (.var "g"))))
+  verifyWire (loopEntry (.op "Int.Le" [.old (.var "g"), .var "g"]))
+  verifyWire (loopWith [.init "t" .int (some (.var "g")) (at_ 2)] []
+    (.eq (.var "g") (plus1 (.old (.var "g")))))
 
 /-- `p` with the block `dead`, which no path from the entry of `ext` reaches, holding the
 commands `cmds`. -/
@@ -1007,10 +1226,10 @@ def withDead (cmds : List Cmd) (p : Wire.Program) : Wire.Program :=
         { b with blocks := b.blocks ++ [blk "dead" cmds (.finish (at_ 31))] } } else q }
 
 /-! A write of `g` in a block that no path reaches, directly or through a call of `inc`, does not
-make `g` in-out: `PruneUnreachable` drops the block before `LowerGlobals` runs, which reads `old g`
-in the loop invariant as `g`, in both spellings. The invariant `old g <= g` holds, and
-`g == old g + 1` fails at the entry of the loop. With a reachable write, the dead block changes
-nothing. -/
+make `g` in-out: `PruneUnreachable` drops the block before `LowerGlobals` runs, so `g` is not
+passed in and out, and the loop invariant reads its entry value through the stamp name `old g`,
+in both spellings. The invariant `old g <= g` holds, and `g == old g + 1` fails at the entry of
+the loop. With a reachable write, the dead block changes nothing. -/
 /--
 info: core ok
 core ok
@@ -1111,19 +1330,18 @@ procedure inc(x: int) returns (r: int)
 };
 "
 
-/-! A loop invariant that reads at `entry` an input that is no output keeps its time binder, which
-both routes to Core refuse. -/
+/-! A loop invariant that reads at `entry` an input that is no output, and that the body assigns:
+`CopyAssignedInputs` moves the writes to a copy, and `LowerOld.inputsPass` reads `old x` as `x`,
+so both routes verify it. -/
 /--
-info: translate: error: Cortex lowering failed: LowerDispatch: a loop invariant has a time binder, which the route to Core does not lower
-cli: error: LowerDispatch: a loop invariant has a time binder, which the route to Core does not lower
+info: translate: all goals pass
+cli: all goals pass
 -/
 #guard_msgs in
 #eval verifyRoutes inputLoop
 
--- A binder over a field stays, and the route refuses it.
-/--
-info: error: Cortex lowering failed: LowerDispatch: a contract or a command has a time binder
--/
+-- A binder over a field stays, and the route lowers it.
+/-- info: core ok -/
 #guard_msgs in
 #eval checkWireMsg (withCallee [.init "c" (.named "C") none (at_ 6), .new "c" "C" (at_ 6)] []
   [post 1 (.eq (.field (.var "c") "C" "f") (.old (.field (.var "c") "C" "f")))])
@@ -1211,10 +1429,11 @@ def assertTrue : Wire.Program :=
   { composites := [], constrained := [], globals := [],
     procedures := [Cortex.TestCortex.entry "main" 1 [.assert "a" (.bool true) none (at_ 2)]] }
 
--- Both the interpreter and the route to Core refuse a program with a state-reading function.
+-- The interpreter refuses a program with a state-reading function; the route to Core lowers it
+-- (`HeapExplicit.lowerStateFuncs`).
 /--
-info: error: lowering: LowerDispatch: the program has a state-reading function, which the route to Core does not lower
-error: LowerDispatch: the program has a state-reading function, which the route to Core does not lower
+info: error: lowering: InoutArgs: the program has a state-reading function, which only the route to Core lowers
+core ok
 -/
 #guard_msgs in
 #eval do
@@ -1300,5 +1519,188 @@ def calls (n : Nat) (name : String) (args : List Wire.Expr := []) : List Cmd :=
 #guard_msgs in
 #eval records (callsOld (calls 100 "ext" ++ [.set "g" (some (plus1 (.var "g"))) (at_ 12)])
   [.assert "m" (.eq (.old (.var "g")) (.var "g")) none (at_ 13)])
+
+/-! ## Quantifiers over objects
+
+A quantifier over a class ranges over the allocated objects of the class: the semantics guards
+its body with `Heap.allocated($heap, o) && Composite.tag(o) == C$Tag` (`Sem.guardObj`), and
+`HeapExplicit` emits the same guard (`HeapExplicit.quantGuard`). -/
+
+/-- The binder type and body of each quantifier asserted at the top of a body of the program
+after the passes of `passes` up to and including the pass named `last`. -/
+def quantsAfter (last : String) (source : String) : IO Unit := do
+  match Cortex.toCortex {} (← parse source) with
+  | (none, ms) => for m in ms do IO.println s!"error: {m.message}"
+  | (some p, _) =>
+    let ps := (Cortex.passes.takeWhile (·.name != last)) ++
+      (Cortex.passes.filter (·.name == last)).take 1
+    match Cortex.runPasses ps (.unordered p) with
+    | .error e => IO.println s!"error: {e}"
+    | .ok q =>
+      for pr in q.ctx.procedures do
+        for b in pr.body.toList do
+          for (_, blk) in b.cfg.blocks do
+            for c in blk.cmds do
+              if let .cmd (.assert _ (.quant _ _ _ ty _ e) _) := c then
+                IO.println s!"{last}: {pr.name}: binder {Std.format ty}: {pp e}"
+
+/-- A procedure that asserts a quantifier over the class `Account`. -/
+def quantSource : String := "
+composite Account { var balance: int }
+procedure p()
+  opaque
+{
+  assert forall(x: Account) => x#balance == x#balance
+};
+"
+
+/-- info: TypeCheck: p: binder some Account: (%0.balance == %0.balance) -/
+#guard_msgs in
+#eval quantsAfter "TypeCheck" quantSource
+
+/--
+info: HeapExplicit: p: binder some $Composite: Bool.Implies(Bool.And(Heap.allocated($heap)(%0))((Composite.tag(%0) == Account$Tag)))((Heap.read($heap)(%0)(Account.balance) == Heap.read($heap)(%0)(Account.balance)))
+-/
+#guard_msgs in
+#eval quantsAfter "HeapExplicit" quantSource
+
+-- An entry procedure whose precondition is that every `Account` has a positive balance,
+-- which allocates two accounts, sets their balances to `1` and to `b`, and asserts that every
+-- `Account` has a positive balance: the quantifier holds of every allocated object exactly when
+-- `b >= 1`; it need not hold of an object that is not allocated, whose balance is arbitrary.
+-- The interpreter stops at the quantifier, whose body reads the heap under the binder
+-- (`stampUnsupportedCheck`); the solver answers `unknown` on the failing goal.
+/--
+info: main: diagnostics #[the run stops here: unsupported: a heap read that depends on a bound variable], errors #[]
+translate: all goals pass
+cli: all goals pass
+-/
+#guard_msgs in
+#eval runEntryRoutes "main" <|
+#strata
+program Laurel;
+composite Account { var balance: int }
+procedure main()
+  requires forall(x: Account) => x#balance >= 1
+  opaque
+  modifies *
+{
+    var a: Account := new Account;
+    a#balance := 1;
+    var c: Account := new Account;
+    c#balance := 2;
+    assert forall(x: Account) => x#balance >= 1
+};
+#end
+
+/--
+info: main: diagnostics #[the run stops here: unsupported: a heap read that depends on a bound variable], errors #[]
+translate: assert_2 ❓ unknown
+cli: assert_2 ❓ unknown
+-/
+#guard_msgs in
+#eval runEntryRoutes "main" <|
+#strata
+program Laurel;
+composite Account { var balance: int }
+procedure main()
+  requires forall(x: Account) => x#balance >= 1
+  opaque
+  modifies *
+{
+    var a: Account := new Account;
+    a#balance := 1;
+    var c: Account := new Account;
+    c#balance := 0;
+    assert forall(x: Account) => x#balance >= 1
+};
+#end
+
+/-- The verdict of each obligation of `core` verified with `opts`, prefixed by `name`. -/
+def verifyCoreWith (name : String) (core : Core.Program) (opts : Core.VerifyOptions) :
+    IO Unit := do
+  try
+    let rs ← EIO.toIO (fun e => IO.Error.userError (toString e)) (Core.verifyProgram core opts)
+    for r in rs do IO.println s!"{name}: {r.obligation.label}: {r.formatOutcome}"
+  catch e => IO.println s!"{name}: exception: {e}"
+
+/-- The interpreter's run of the entry procedure `name` of `block`, then the verdicts on every
+route to Core: `translate`, the CLI's, the monolithic and per-field heaps, the heap API and its
+axiomatic meaning. -/
+def allRoutes (name : String) (block : StrataDDM.SourcedProgram) : IO Unit := do
+  let lp ← translateLaurel block.program
+  runEntry name block
+  let base := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
+  match Cortex.translate {} lp with
+  | (some c, _) => verifyCoreWith "translate" c base
+  | (none, ms) => IO.println s!"translate error {ms.map (·.message)}"
+  match Cortex.laurelToCortexForCore lp with
+  | .error e => IO.println s!"cli error {e}"
+  | .ok (m, _) =>
+    match Cortex.toCoreProgram m with
+    | .error e => IO.println s!"cli error {e}"
+    | .ok c => verifyCoreWith "cli" c base
+  match Cortex.toCortex {} lp with
+  | (none, ds) => IO.println s!"toCortex error {ds.map (·.message)}"
+  | (some m, _) =>
+    for (n, r) in [("monolithic", Cortex.HeapRoute.monolithic), ("perField", .perField)] do
+      match Cortex.toCoreProgram m (route := r) with
+      | .error e => IO.println s!"{n} error {e}"
+      | .ok c => verifyCoreWith n c base
+    match Cortex.toCoreProgram m (route := .heapApi) with
+    | .error e => IO.println s!"heapApi error {e}"
+    | .ok c => verifyCoreWith "heapApi" c (Cortex.heapApiVerifyOptions base)
+    match Cortex.toCoreProgramHeapApiAxiomatic m with
+    | .error e => IO.println s!"axiomatic error {e}"
+    | .ok c => verifyCoreWith "axiomatic" c (Cortex.heapApiAxiomaticVerifyOptions base)
+
+-- In a heap with no object of class `C`, `exists(o: C) => true` does not hold: no route passes
+-- it. The interpreter checks an assertion with Core's evaluator, which leaves a quantifier over
+-- objects unevaluated, so it reports that the assertion could not be evaluated.
+/--
+info: main: diagnostics #[], errors #[(main?entry, an assertion could not be evaluated)]
+translate: assert_0: ❌ fail
+cli: assert_0: ❌ fail
+monolithic: assert_0: ❌ fail
+perField: assert_0: ❌ fail
+heapApi: assert_0: ❓ unknown
+axiomatic: assert_0: ❌ fail
+-/
+#guard_msgs in
+#eval allRoutes "main" <|
+#strata
+program Laurel;
+composite C { var f: int }
+procedure main()
+  opaque
+{
+    assert exists(o: C) => true
+};
+#end
+
+-- After `new C`, the new object is an allocated object of class `C`.
+/--
+info: main: diagnostics #[], errors #[(main?entry, an assertion could not be evaluated)]
+translate: assert_1: ✅ pass
+cli: assert_1: ✅ pass
+monolithic: assert_1: ✅ pass
+perField: assert_1: ✅ pass
+heapApi: Heap.new_freshFor: ✅ pass
+heapApi: Heap.new_mark: ✅ pass
+heapApi: assert_1: ✅ pass
+axiomatic: assert_1: ✅ pass
+-/
+#guard_msgs in
+#eval allRoutes "main" <|
+#strata
+program Laurel;
+composite C { var f: int }
+procedure main()
+  opaque
+{
+    var c: C := new C;
+    assert exists(o: C) => true
+};
+#end
 
 end Cortex.OldTest

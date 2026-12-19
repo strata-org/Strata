@@ -232,11 +232,16 @@ theorem inoutArgs_nonvacuous (params : Core.Logic.InitEnvWFParams)
   have hio : inoutTypesAgree prog = true := by
     simp [inoutTypesAgree, inoutPositions, prog, qProc, mainProc, aVar]
   have hnames : tempNamesFree prog = true := by
-    simp [tempNamesFree, HeapExplicit.procVarNames, HeapExplicit.constraintVarNames,
-      HeapExplicit.witnessVarNames, prog, qProc,
-      mainProc, mainBody, Body.used, Body.declared, IRCmd.exprs, IRCmd.updated, IRCmd.declared,
-      HasFvars.getFvars, mkFvar, aVar, xVar, yVar, notTemp, IRCmd.usedVars,
-      LocExpr.hfvs, Location.hfvs, LExpr.intConst]
+    simp only [tempNamesFree, prog, qProc, aVar, mainProc, yVar, mainBody, xVar, LExpr.intConst,
+      mkFvar, List.flatMap_cons, HeapExplicit.procVarNames, List.cons_append, List.nil_append,
+      List.map_cons, List.map_nil, Body.used, IRCmd.usedVars, IRCmd.exprs, IRCmd.updated,
+      Body.declared, List.append_assoc, Option.map_none, Option.getD_none, List.append_nil,
+      List.flatMap_nil, Option.map_some, LExpr.LExpr.getVars.eq_1, LocExpr.hfvs, Location.hfvs,
+      StateLabel.ident_current, IRCmd.declared, Option.getD_some, HeapExplicit.constraintVarNames,
+      HeapExplicit.witnessVarNames, HasFvars.getFvars, List.all_cons, notTemp, Bool.not_false,
+      Bool.true_and, List.all_nil, Bool.and_true, Bool.and_self, Bool.and_self_left,
+      Bool.and_eq_true]
+    exact ⟨rfl, rfl, rfl⟩
   have hpre : InoutPre prog :=
     ⟨hty, hio, hnames, rfl, rfl, rfl, by decide, by decide⟩
   have hfp : FramePre prog entry :=
@@ -264,5 +269,31 @@ theorem inoutArgs_nonvacuous (params : Core.Logic.InitEnvWFParams)
   have hpos : (copyPositions qProc [xVar] [mkFvar "y"]).isEmpty = false := by
     simp [copyPositions, inoutPositions, inPlace, qProc, aVar, xVar, mkFvar]
   exact ⟨Γ', st', hrun, hpos, hpre, hst, hfp, hρ, hwf, hwf'⟩
+
+
+/-! ## The `old` forms of the temporaries are refused -/
+
+/-- `prog` with the global `g`. -/
+private def withGlobal (g : String) : UnorderedProgram :=
+  { prog with procedures := [], globals := [(⟨g, ()⟩, .forAll [] .int)] }
+
+/-- `tempNamesFree` refuses the `old` name of a temporary. -/
+example : tempNamesFree (withGlobal "old $inoutArg0") = false := by
+  simp (config := { decide := true }) [tempNamesFree, withGlobal, prog,
+    HeapExplicit.constraintVarNames, HeapExplicit.witnessVarNames, tempPfx,
+    stampVar?, labelOf?, oldOf?, CopyAssignedInputs.isPrefixOf_iff, Bool.eq_false_iff]
+
+/-- `tempNamesFree` refuses the name of a temporary at a snapshot label. -/
+example : tempNamesFree (withGlobal "old @l$$inoutArg0") = false := by
+  simp (config := { decide := true }) [tempNamesFree, withGlobal, prog,
+    HeapExplicit.constraintVarNames, HeapExplicit.witnessVarNames, tempPfx,
+    stampVar?, labelOf?, oldOf?, splitAtDollar, CopyAssignedInputs.isPrefixOf_iff,
+    Bool.eq_false_iff]
+
+/-- `tempNamesFree` accepts the `old` name of a name that is no temporary. -/
+example : tempNamesFree (withGlobal "old x") = true := by
+  simp (config := { decide := true }) [tempNamesFree, withGlobal, prog,
+    HeapExplicit.constraintVarNames, HeapExplicit.witnessVarNames, tempPfx,
+    stampVar?, labelOf?, oldOf?, CopyAssignedInputs.isPrefixOf_iff, Bool.eq_false_iff]
 
 end Cortex.InoutArgs.Examples

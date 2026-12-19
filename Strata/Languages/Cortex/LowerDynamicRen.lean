@@ -290,6 +290,77 @@ theorem boxOp_eq_self {n : String} (h : n.toList.take 4 ≠ "$Box".toList)
   simp [boxOp, hp "$Box$" (fun t => by simp), hp "$Box.." (fun t => by simp), not_arrayTagName h',
     not_elemsName h'']
 
+/-- Two lists that continue with `c` after prefixes without `c` have equal prefixes and equal
+continuations. -/
+private theorem append_cons_inj {c : Char} : ∀ {l₁ l₂ r₁ r₂ : List Char}, c ∉ l₁ → c ∉ l₂ →
+    l₁ ++ c :: r₁ = l₂ ++ c :: r₂ → l₁ = l₂ ∧ r₁ = r₂
+  | [], [], _, _, _, _, h => ⟨rfl, (List.cons.inj h).2⟩
+  | [], _ :: _, _, _, _, h₂, h => by simp_all
+  | _ :: _, [], _, _, h₁, _, h => by simp_all
+  | _ :: _, _ :: _, _, _, h₁, h₂, h => by
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    obtain ⟨h1, h2⟩ := append_cons_inj (List.not_mem_of_not_mem_cons h₁)
+      (List.not_mem_of_not_mem_cons h₂) h
+    exact ⟨congrArg _ h1, h2⟩
+
+/-- A prefix of `n$heap`, for a name `n` without `$`, is no name `p$c…` with `p` without `$` and
+`c` other than `h`. -/
+private theorem take_heap_ne {n p q : List Char} {c : Char} (k : Nat) (hn : '$' ∉ n)
+    (hp : '$' ∉ p) (hc : c ≠ 'h') : (n ++ "$heap".toList).take k ≠ p ++ '$' :: c :: q := by
+  intro h
+  have h2 := List.take_append_drop k (n ++ "$heap".toList)
+  rw [h, show "$heap".toList = '$' :: "heap".toList from rfl, List.append_assoc,
+    List.cons_append] at h2
+  obtain ⟨-, h3⟩ := append_cons_inj hp hn h2
+  exact hc (List.cons.inj (h3.trans rfl)).1
+
+/-- The renaming keeps a name without `$`. -/
+theorem boxOp_eq_self_of_not_mem {n : String} (hn : '$' ∉ n.toList) : boxOp n = n :=
+  boxOp_eq_self (fun h => hn (List.mem_of_mem_take (i := 4) (a := '$') (by rw [h]; decide)))
+    (fun h => hn (List.mem_of_mem_take (i := 10) (a := '$') (by rw [h]; decide)))
+    (fun h => hn (List.mem_of_mem_take (i := 12) (a := '$') (by rw [h]; decide)))
+
+/-- The renaming keeps the name `n$heap` of the Core function of a state-reading function whose
+name `n` has no `$`. -/
+theorem boxOp_append_heap {n : String} (hn : '$' ∉ n.toList) :
+    boxOp (n ++ "$heap") = n ++ "$heap" := by
+  refine boxOp_eq_self ?_ ?_ ?_ <;> rw [String.toList_append]
+  · exact take_heap_ne (p := []) (q := "ox".toList) 4 hn (by simp) (by decide)
+  · exact take_heap_ne (p := "Array".toList) (q := "ag$".toList) 10 hn (by decide) (by decide)
+  · exact take_heap_ne (p := "Array".toList) (q := "lems$".toList) 12 hn (by decide)
+      (by decide)
+
+/-- The renaming of a name is the name itself or a name with `$`. -/
+theorem boxOp_mem_or (n : String) : '$' ∈ (boxOp n).toList ∨ boxOp n = n := by
+  unfold boxOp
+  split
+  · exact .inl (by simp [toDynamicOp])
+  split
+  · exact .inl (by simp [fromDynamicOp])
+  split
+  · exact .inl (by simp [arrayTagName, String.toList_append])
+  split
+  · exact .inl (by simp [elemsName, String.toList_append])
+  exact .inr rfl
+
+/-- The renaming keeps the state-reading functions of a context whose state-reading functions have
+names without `$` (`SfOpsKept`). -/
+theorem sfOpsKept_boxOp {Γ : UnorderedProgram}
+    (h : ∀ f ∈ Γ.stateFunctions, '$' ∉ f.name.toList) : SfOpsKept boxOp Γ := by
+  have hf : ∀ {n f}, Γ.findStateFunc? n = some f → '$' ∉ n.toList := fun {n f} hf => by
+    have he : f.name = n := by simpa using List.find?_some hf
+    exact he ▸ h _ (List.mem_of_find?_eq_some hf)
+  refine ⟨fun n => ?_, fun f hf' => boxOp_append_heap (h f hf')⟩
+  rcases boxOp_mem_or n with hd | he
+  · cases h1 : Γ.findStateFunc? (boxOp n) with
+    | some f => exact absurd hd (hf h1)
+    | none =>
+      cases h2 : Γ.findStateFunc? n with
+      | none => rfl
+      | some f => exact absurd (boxOp_eq_self_of_not_mem (hf h2) ▸ hd) (hf h2)
+  · rw [he]
+
 /-- The renaming keeps the sort of references. -/
 theorem renCon_refTy : refTy.renCon boxTy dynamicTy = refTy := by
   simp [refTy, LMonoTy.renCon_tcons, boxTy]

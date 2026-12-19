@@ -79,7 +79,8 @@ theorem SRel.setExn {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ide
     (hs : SRel Γ f ann ts rv s s')
     (e : Option SemValue) : SRel Γ f ann ts rv { s with exn := e } { s' with exn := e } :=
   ⟨⟨hs.rel.factory, hs.rel.offHeap, hs.rel.heap, hs.rel.temps, rfl, hs.rel.outHeap,
-    hs.rel.outAlloc⟩, hs.safe, hs.heapTy, hs.refs, hs.typed, hs.noHeap, hs.constrained⟩
+    hs.rel.outAlloc, hs.rel.times⟩, hs.safe, hs.heapTy, hs.refs, hs.typed, hs.noHeap,
+      hs.constrained⟩
 
 /-- Binding a variable without the prefix `$heap`, declared and assumed safe only at
 `$Composite`, to a safe object in both stores keeps related states, which then record no
@@ -97,7 +98,7 @@ theorem SRel.update {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ide
   have hne : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → y ≠ x := fun y hy he =>
     hx (he ▸ hy)
   refine ⟨⟨hs.rel.factory, fun y hy => ?_, ?_, fun p hp => ?_, rfl, hs.rel.outHeap,
-    hs.rel.outAlloc⟩,
+    hs.rel.outAlloc, hs.rel.times⟩,
     ⟨hf, hss.update hsv, hcl⟩, hs.heapTy, fun y m hy => ⟨(hs.refs y m hy).1, fun u hu => ?_⟩,
     fun y u m hu hm => ?_, fun y hy => ?_, hs.constrained⟩
   · simp only [SemanticStore.update]; split
@@ -140,7 +141,8 @@ theorem SRel.write {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Iden
     hrest y fun he => by cases hu with | update hold _ _ => rw [← he, hy] at hold; cases hold
   refine ⟨⟨hs.rel.factory, hσ, (hk _ pfx_heapVar).trans hs.rel.heap,
     fun p hp => (hs.rel.temps p hp).imp fun _ h => ⟨(hk _ (hts p hp)).trans h.1, h.2⟩,
-    hs.rel.exn, hs.rel.outHeap, hs.rel.outAlloc⟩, ⟨hf, hss.updateState hu (hf ▸ hv), hcl⟩,
+    hs.rel.exn, hs.rel.outHeap, hs.rel.outAlloc, hs.rel.times⟩, ⟨hf, hss.updateState hu (hf ▸ hv),
+      hcl⟩,
     hs.heapTy, hf ▸ RefsHold.keeps (hf ▸ hs.refs) hkt fun y _ _ hy u hu => by
       simp [hnew _ hy, hy] at hu,
     hf ▸ TypedStore.keeps (hf ▸ hs.typed) hkt fun y u _ hy hu => by simp [hnew _ hy, hy] at hu,
@@ -219,7 +221,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
     simp only [List.cons_append, List.cons.injEq] at hcs
     obtain ⟨rfl, rfl⟩ := hcs
     obtain ⟨-, rfl, evs', he, hev⟩ := check_step hrun (htl c (.head _)) h hf hs.rel.offHeap
-      (hs.noHeap _ pfx_heapVar) hs.rel.heap
+      (hs.noHeap _ pfx_heapVar) hs.rel.heap hs.rel.times
     refine ⟨fun _ => ⟨s', evs', tl', post, rest, rest', ?_, hev, rfl,
       fun c hc => htl c (.tail _ hc), hpost, hr, hs⟩, fun _ h => nomatch h.symm.trans hse⟩
     exact step_one (stepCmd he rfl hse')
@@ -233,7 +235,7 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
       simp only [List.cons.injEq] at hcs
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨-, rfl, evs', he, hev⟩ := check_step hrun hc h hf hs.rel.offHeap
-        (hs.noHeap _ pfx_heapVar) hs.rel.heap
+        (hs.noHeap _ pfx_heapVar) hs.rel.heap hs.rel.times
       refine ⟨fun _ => ⟨s', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl, nofun,
         ⟨[], .nil, .nil⟩, hr', hs⟩, fun _ h => nomatch h.symm.trans hse⟩
       exact ReflTransTrace.trans _ hfl (by simpa using step_one (stepCmd he rfl hse'))
@@ -279,7 +281,8 @@ theorem cmd_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
       obtain ⟨rfl, rfl⟩ := hcs
       obtain ⟨ho, s₁', evs', hrun', hev, hs₁⟩ :=
         newArray_step hrun hwf hm hrt (fr'.cfg (Program.unordered Γ').ctx) t tr fr'.vars hpfx hlt
-          hlow hx (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs])) h hse hs
+          hlow hx (hoff.oldAssigned _ (by simp [assignedNames]))
+          (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs])) h hse hs
       refine ⟨fun _ => ⟨s₁', evp ++ evs', [], [], _, _, ?_, HTrace.pre hhp hev, rfl,
         nofun, ⟨[], .nil, .nil⟩, hr', hs₁⟩, fun _ h => nomatch (h.symm.trans ho).trans hse⟩
       exact ReflTransTrace.trans _ hfl (by simpa using hrun'.steps hse' _ t _ tr)
@@ -475,6 +478,7 @@ theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
     (hty : semDynTy (Program.unordered Γ).ctx s.env.factory v = some ty)
     (hl : List.lookup t cfg.blocks = some blk)
     (hh : blk.handlerFor? (Program.unordered Γ).ctx ty = some hd)
+    (hst : HasVal.valueOfStoredTy (P := Core.Expression) s₁.env.factory s₁.env.store hd.binder v)
     (ih : CmdGoal Γ Γ' f s c s₁ evs) :
     CfgGoal Γ Γ' f (.inBlock cfg t (c :: cs) tr s) evs
       (.atBlock cfg hd.target
@@ -493,9 +497,12 @@ theorem caught_goal {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : F
   have hh' : fr'.body.handlerFor? (Program.unordered Γ').ctx t ty = some hd := by
     rw [handlerFor_lowered hrun hok.rel.lower]; exact hh
   have hmem : hd ∈ fr.body.handlers := List.mem_of_find?_eq_some hh
+  have hst' : HasVal.valueOfStoredTy (P := Core.Expression) s₁'.env.factory s₁'.env.store
+      hd.binder v := by
+    rw [hs₁.rel.factory]; exact storedTy_agree hst (hs₁.rel.offHeap _ (hok.rel.bindersOff hd hmem))
   refine ⟨_, evs₀ ++ evs', .trans _ hrn (step_one (StepCortex.cmd_caught he
       (hs₁.rel.exn.trans hx) hty' (lookup_frCfg.2 ⟨b', hl', rfl⟩)
-      (by rw [frCfg_handlerFor]; exact hh'))),
+      (by rw [frCfg_handlerFor]; exact hh') hst')),
     by simpa using hev₀.append hev, ?_⟩
   dsimp only [CfgRel]
   refine ⟨rfl, rfl, rfl, hs₁.update (fun p hp => (hok.temps p hp).1) (hok.rel.bindersOff hd hmem)

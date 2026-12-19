@@ -32,20 +32,23 @@ namespace Cortex.Sem.Test
 open Imperative
 
 /-- A throw of a safe reference whose class has a covering handler jumps to the handler's
-target with the binder set to the exception, emitting no event. -/
+target with the binder, which holds a value of the exception's type, set to the exception,
+emitting no event. -/
 example {Γ cfg t e md cs tr s v ty blk} {h : Handler}
     (he : ceval Γ s.env.factory s.env.store e = some v) (hsafe : SafeRef s.env.factory s.heap v)
     (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? Γ ty = some h) :
+    (hh : blk.handlerFor? Γ ty = some h)
+    (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store h.binder v) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s) []
       (.atBlock cfg h.target
         ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none, s.times⟩) :=
-  .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh
+  .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh hst
 
 /-- A callee with `throws`, entered with a store of safe references and, if it is the unwrap
 `$nullableRefValue`, with no precondition failing, that ends with the exception `v` makes the
-call raise `v`, and the caller's covering handler catches it after the callee's events, with the
-globals copied back and the call's targets unchanged. -/
+call raise `v`, and the caller's covering handler, whose binder holds a value of the exception's
+type, catches it after the callee's events, with the globals copied back and the call's targets
+unchanged. -/
 example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG ty blk} {h : Handler}
     (hp : Γ.findProcedure? n = some p) (hab : p.isAbstract = false)
     (hcf : CallFrame Γ s.env.factory s.env.store p args lhs σ₀)
@@ -57,13 +60,14 @@ example {Γ cfg t lhs n args md cs tr s p σ₀ evs sE v σG ty blk} {h : Handle
     (hnd : lhs.Nodup)
     (hback : GlobalsBack Γ s.env.factory p s.env.store sE.env.store σG)
     (hty : semDynTy Γ s.env.factory v = some ty) (hl : List.lookup t cfg.blocks = some blk)
-    (hh : blk.handlerFor? Γ ty = some h) :
+    (hh : blk.handlerFor? Γ ty = some h)
+    (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory σG h.binder v) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.call lhs n args md :: cs) tr s)
       (requiresEvents Γ p md s.env.factory (bindHeap σ₀ s.heap) ++
         checkEvents Γ (entryChecks Γ p) s.env.factory (heapStore σ₀ s.heap) ++ evs)
       (.atBlock cfg h.target
         ⟨{ s.env with store := σG.update h.binder v }, sE.heap, none, s.times⟩) :=
-  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hun hrun hnd hback)) rfl hty hl hh
+  .cmd_caught (EvalIRCmd.call (.raised hp hab hcf hσ₀ hun hrun hnd hback)) rfl hty hl hh hst
 
 /-- An uncaught throw of a safe reference in a procedure without `throws` emits the events of an
 escaping exception (`uncaughtEvents`) and returns normally. -/
@@ -516,14 +520,16 @@ example {Γ s arr idx rhs md₁ md₂ a w h' x σ' evs}
     exact hm.elemReadWriteSame _ hmem _ _ _ _ _ hh hav hi hwt hwr
 
 /-- A thrown array is caught by a handler of its type, such as one of `java.lang.Object`, which
-covers every array type: handlers read the exception's type (`semDynTy`), not only its class. -/
+covers every array type: handlers read the exception's type (`semDynTy`), not only its class. The
+handler's binder holds a value of the array's type. -/
 example {Γ cfg t e md cs tr s v el blk} {h : Handler}
     (he : ceval Γ s.env.factory s.env.store e = some v) (hsafe : SafeRef s.env.factory s.heap v)
     (hty : semDynTy Γ s.env.factory v = some (arrayTy el))
-    (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ (arrayTy el) = some h) :
+    (hl : List.lookup t cfg.blocks = some blk) (hh : blk.handlerFor? Γ (arrayTy el) = some h)
+    (hst : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.env.store h.binder v) :
     StepCortex Γ (EvalIRCmd Γ) (.inBlock cfg t (.throw e md :: cs) tr s) []
       (.atBlock cfg h.target
         ⟨{ s.env with store := s.env.store.update h.binder v }, s.heap, none, s.times⟩) :=
-  .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh
+  .cmd_caught (s' := { s with exn := some v }) (EvalIRCmd.throw he hsafe) rfl hty hl hh hst
 
 end Cortex.Sem.Test

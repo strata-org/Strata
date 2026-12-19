@@ -48,16 +48,16 @@ public section
 
 /-! ## The contexts -/
 
-/-- The procedure `LowerDynamic` gives the procedure `pr`: its types renamed and its body
-lowered (`lowerBody`). -/
+/-- The procedure `LowerDynamic` gives the procedure `pr`: its types renamed, and its contract
+and body lowered (`lowerExpr`, `lowerBody`). -/
 @[expose] def renProc (pr : Procedure) : Procedure :=
   { pr with
     inputs := pr.inputs.map fun (x, t) => (x, mapLTyTys (LMonoTy.renCon dynamicTy boxTy) t)
     outputs := pr.outputs.map fun (x, t) => (x, mapLTyTys (LMonoTy.renCon dynamicTy boxTy) t)
     requires := pr.requires.map fun pre =>
-      { pre with cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) pre.cond }
+      { pre with cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) (lowerExpr pre.cond) }
     ensures := pr.ensures.map fun post =>
-      { post with cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) post.cond }
+      { post with cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) (lowerExpr post.cond) }
     body := pr.body.map lowerBody }
 
 /-- A command with its expressions and types renamed by `LowerDynamic` mentions no `$Dynamic`. -/
@@ -115,8 +115,7 @@ theorem run_ctx {p p' : UnorderedProgram} (h : run p = .ok p') :
                    constraint := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) c.constraint }
         globals := p.globals.map fun (x, t) => (x, mapLTyTys (LMonoTy.renCon dynamicTy boxTy) t)
         procedures := p.procedures.map renProc, stateFunctions := p.stateFunctions } := by
-  simp only [run, stateFunctions_of_run h, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true,
-    ↓reduceIte, Except.ok.injEq] at h
+  simp only [run, sfKept_of_run h, contractsAnnotated_of_run h, ite_true, Except.ok.injEq] at h
   subst h
   simp only [Program.ctx, UnorderedProgram.mapTys, UnorderedProgram.mapMonoTys,
     mapProgramMonoTys, UnorderedProgram.mapProcedures, mapMonoTy_dyn, List.map_map,
@@ -125,27 +124,41 @@ theorem run_ctx {p p' : UnorderedProgram} (h : run p = .ok p') :
   simp only [Function.comp_apply, renProc, Option.map_map]
   have hd : (mapMonoTy fun n => if (n == dynamicTy) = true then some (tcon boxTy) else none) =
       LMonoTy.renCon dynamicTy boxTy := mapMonoTy_dyn
-  rw [hd]
+  rw [hd, List.map_map, List.map_map]
   rfl
+
+/-- The renaming keeps the state-reading functions of `LowerDynamic`'s output (`SfOpsKept`,
+`SfTysKept`), which are its input's. -/
+theorem stateFns_of_run {p p' : UnorderedProgram} (h : run p = .ok p') :
+    SfOpsKept boxOp (Program.unordered p').ctx ∧
+      SfTysKept boxTy dynamicTy (Program.unordered p').ctx := by
+  have hk := sfKept_of_run h
+  simp only [sfKept, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
+    List.contains_eq_mem, decide_eq_false_iff_not, decide_eq_true_eq, mapMonoTy_dyn,
+    mapMonoTy_ren'] at hk
+  rw [run_ctx h]
+  refine ⟨sfOpsKept_boxOp fun f hf => (hk f hf).1, fun f hf t ht => ⟨((hk f hf).2 t ht).2, ?_⟩⟩
+  rw [← ((hk f hf).2 t ht).1]
+  exact LMonoTy.hasCon_renCon (by decide) t
 
 /-- **The contexts of `LowerDynamic`'s input and output are related**, for an input that reads
 back (`CtxReady`), in which `$Box` and `$Dynamic` name no type, no constrained type is named
 like a field type whose name the renaming changes, and no tag or field constant reads back as
-another operator. The pass refuses state-reading functions. -/
+another operator. -/
 theorem ctxRen_of_run {p p' : UnorderedProgram} (h : run p = .ok p')
     (hr : CtxReady (Program.unordered p).ctx)
     (hn : NamesFree boxTy dynamicTy (Program.unordered p).ctx)
     (hm : MangleStable dynamicTy boxTy (Program.unordered p).ctx)
     (hb : BoxNamesFree (Program.unordered p).ctx) :
     CtxRen (Program.unordered p).ctx (Program.unordered p').ctx := by
-  have hs := stateFunctions_of_run h
   have hrb := ctx_readBack h hr
   have hn' : NamesFree boxTy dynamicTy (Program.unordered p').ctx :=
     namesFree_sigCtx (hrb ▸ sigCtx_namesFree hn)
   have hR : ∀ t : LTy, ltyHasCon dynamicTy (mapLTyTys (LMonoTy.renCon dynamicTy boxTy) t) = false :=
     ltyHasCon_dyn_renamed
-  rw [run_ctx h] at hrb hn' ⊢
-  refine ⟨hrb, hn', hb, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨hs, hs⟩⟩
+  have hsf := stateFns_of_run h
+  rw [run_ctx h] at hrb hn' hsf ⊢
+  refine ⟨hrb, hn', hb, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hsf⟩
   · simp only [List.mem_map]
     rintro _ ⟨c, -, rfl⟩ fd hfd
     simp only [List.mem_map] at hfd
@@ -210,11 +223,11 @@ values. -/
   FacRen boxTy dynamicTy boxOp ρ.factory ρ'.factory ∧
     StoreRen boxTy dynamicTy ρ.factory ρ.store ρ'.store
 
-/-- The entry of the output: the entry with the body of its frame lowered and its
-postconditions' types renamed. -/
+/-- The entry of the output: the entry with the body of its frame and its postconditions lowered,
+as `LowerDynamic` lowers the procedure's (`renProc`). -/
 @[expose] def dynFrame (e : Entry) : Option Entry :=
   some ⟨{ e.frame with body := lowerBody e.frame.body }, e.ensures.map fun post =>
-    { post with cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) post.cond }⟩
+    { post with cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) (lowerExpr post.cond) }⟩
 
 /-- The entry `e` runs a procedure of `Γ`: the body of its frame and its postconditions are those
 of the procedure of its name. -/
@@ -535,7 +548,7 @@ theorem initEnvWF_out {p p' : UnorderedProgram} (h : run p = .ok p')
 (`CtxReady`), in which `$Box` and `$Dynamic` name no type (`NamesFree`), no constrained type is
 named like a field type whose name the renaming of `$Dynamic` to `$Box` changes
 (`MangleStable`), and no tag or field constant has a name that reads back as a box operator
-(`BoxNamesFree`); the pass refuses state-reading functions: from an initial environment whose
+(`BoxNamesFree`): from an initial environment whose
 factory pulls back the input's along the renaming, with the input's values renamed (`DynRin`),
 every run of the input from an entry of one of its procedures (`DynFramePre`), postconditions
 asserted after a normal return included, has a
@@ -554,7 +567,8 @@ theorem lowerDynamic_overapproximates {p p' : UnorderedProgram} (hrun : run p = 
   have hc := ctxRen_of_run hrun hr hn hm hb
   have he := entry_rel hrun hr hc hfp hpb hρ hwf.refTag.arrayTagsDistinct
   have hens : List.Rel₂ PostRel e.ensures (e.ensures.map fun post =>
-      { post with cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) post.cond }) :=
+      { post with
+        cond := mapExprMonoTys (LMonoTy.renCon dynamicTy boxTy) (lowerExpr post.cond) }) :=
     hpe ▸ (procRen_renProc hrun hr hc (List.mem_of_find?_eq_some hfp)).ensures_rel
   have hend : ∀ ρ tr, ReflTransTrace (StepProc (Program.unordered p).ctx
       (EvalIRCmd (Program.unordered p).ctx)) ((EventLang.cortex (.unordered p)).stmtCfg e ρ₀) tr

@@ -57,15 +57,13 @@ theorem exitChecks_chk {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p 
   intro c hc
   simp only [exitChecks, List.mem_flatMap, List.mem_map] at hc
   obtain ⟨⟨x, t⟩, hxt, c₀, hc₀, rfl⟩ := hc
-  have hx : ¬ pfx.isPrefixOf x.name :=
-    (run_paramsOff hrun hp).2.1 x (List.mem_map_of_mem (f := Prod.fst) (a := (x, t)) hxt)
   have h := checkVar_chk (run_predOff hrun) (vars := constrainedVars (Program.unordered Γ).ctx
-    (p.inputs ++ p.outputs) p.body) (assert := true) (md := p.md) hx c₀ hc₀
+    (p.inputs ++ p.outputs) p.body) (assert := true) (md := p.md)
+    (run_paramsReserved hrun hp _ (List.mem_append_right _ hxt)) c₀ hc₀
   split
-  · refine guardCheck_chk (run_stateFunctions_nil hrun) ?_ h
-    unfold String.isPrefixOf
-    rw [String.startsWith_string_iff]
-    simp [pfx]
+  · refine guardCheck_chk (run_sfNamesPlain hrun) ?_ (Bool.eq_false_iff.2 fun h => ?_) h <;>
+      unfold String.isPrefixOf at * <;> rw [String.startsWith_string_iff] at * <;>
+      simp [pfx, Core.CoreIdent.oldStr] at *
   · exact h
 
 /-- The names of a body of a procedure of the input have no prefix `$heap`. -/
@@ -156,7 +154,13 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     (fr' := procFrame (Program.unordered Γ').ctx p' b') (hp := hpv)
     hlow hvars he.heap
     he.heapTy (fun q hq => he.fresh (ident q.1) (bodyTemps_pfx q hq).1 (bodyTemps_pfx q hq).2)
-    hrefs
+    hrefs fun x hx => by
+      simp only [entryRefInputs] at hx
+      split at hx
+      · obtain ⟨⟨x', ty⟩, hxt, hx⟩ := List.mem_filterMap.mp hx
+        obtain ⟨t, -, rfl⟩ := Option.map_eq_some_iff.mp hx
+        exact run_inputs_ne_old hrun hp (List.mem_map_of_mem (f := Prod.fst) hxt)
+      · cases hx
   have hne : ∀ y : Core.Expression.Ident, (¬ pfx.isPrefixOf y.name ∨ y = ident heapVar) →
       ∀ q ∈ bodyTemps Γ b, y ≠ ident q.1 := by
     intro y hy q hq hyq
@@ -166,7 +170,8 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
   have hs : SRel Γ f₀ (declAnn Γ p b) (bodyTemps Γ b) (bodyRefVars Γ (refParams Γ p) b)
       ⟨⟨σ₀, f₀⟩, h₀, none, T⟩ ⟨⟨σ₁, f₀⟩, hpv, none, T'⟩ := by
     refine ⟨⟨rfl, fun y hy => (hkeep y (hne y (.inl hy))).trans (he.offHeap y hy),
-      (hkeep _ (hne _ (.inr rfl))).trans he.heap, fun q hq => ?_, rfl, he.outHeap, he.outAlloc⟩,
+      (hkeep _ (hne _ (.inr rfl))).trans he.heap, fun q hq => ?_, rfl, he.outHeap, he.outAlloc,
+        he.times⟩,
       he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap, he.constrained⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
@@ -258,7 +263,7 @@ theorem trace_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
   · exact fun c => CfgGoal.refl c
   · exact fun _ _ _ _ _ _ _ ih ih' => ih.trans ih'
   · exact fun _ ih => ih
-  · exact fun h hx hty hl hh ih => caught_goal hrun hwf hm hrt h hx hty hl hh ih
+  · exact fun h hx hty hl hh hst ih => caught_goal hrun hwf hm hrt h hx hty hl hh hst ih
   · exact fun h hx hty hl hh hth ih => throws_goal hrun hwf hm hrt h hx hty hl hh hth ih
   · exact fun h hx hty hl hh hth ih => nothrows_goal hrun hwf hm hrt h hx hty hl hh hth ih
   · exact fun hp hi ha hn hpre hfl hy hst hw hu =>

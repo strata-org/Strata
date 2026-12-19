@@ -59,28 +59,69 @@ def lowerExpr : Expr → Expr :=
     | (true, t) => mkOpAt (boxCtor t) (.arrow t (tcon boxTy))
     | (false, t) => mkOpAt s!"$Box..{boxField t}!" (.arrow (tcon boxTy) t)
 
+mutual
+/-- Every `$toDynamic` of `e` annotated with a function type boxes into `$Dynamic`, and every
+`$fromDynamic` annotated with a function type unboxes from `$Dynamic`. -/
+@[expose] def dynAnnotated : Expr → Bool
+  | .op _ o (some (.tcons n [x, y])) =>
+    n != "arrow" || (o.name != toDynamicOp || y == tcon dynamicTy) &&
+      (o.name != fromDynamicOp || x == tcon dynamicTy)
+  | .read _ l _ => dynAnnotatedLoc l
+  | .abs _ _ _ e => dynAnnotated e
+  | .quant _ _ _ _ tr e => dynAnnotated tr && dynAnnotated e
+  | .app _ f x => dynAnnotated f && dynAnnotated x
+  | .eq _ f x => dynAnnotated f && dynAnnotated x
+  | .ite _ c t e => dynAnnotated c && dynAnnotated t && dynAnnotated e
+  | _ => true
+/-- `dynAnnotated` of the receiver, the array and the index of a location. -/
+@[expose] def dynAnnotatedLoc : Location → Bool
+  | .var _ => true
+  | .field r _ => dynAnnotated r
+  | .elem x i => dynAnnotated x && dynAnnotated i
+  | .stateAt e _ => dynAnnotated e
+end
+
 def programExprs (p : UnorderedProgram) : List Expr :=
-  p.procedures.flatMap fun pr => match pr.body with
+  (p.procedures.flatMap fun pr => match pr.body with
     | some b => b.cfg.blocks.flatMap fun (_, blk) =>
         blk.cmds.flatMap LowerGlobals.cmdExprs ++ blk.transfer.guards
-    | none => []
+    | none => []) ++
+  p.funcExprs ++ p.contractExprs
 
 def mkDatatype (name : String) (ctors : List (LConstr Unit)) (dflt : String) : LDatatype Unit :=
   let cs := if ctors.isEmpty then [{ name := ⟨dflt, ()⟩, args := [] }] else ctors
   have h : cs.length != 0 := by simp only [cs]; split <;> simp_all
   { name, typeArgs := [], constrs := cs, constrs_ne := h }
 
-/-- The lowering of `$Dynamic`: refused for a program with state-reading functions, whose
-signatures the renaming of types does not reach. -/
+/-- The types of the state-reading function `f`: its output, and the types of the globals it
+reads and of its inputs. -/
+@[expose] def sfTys (f : StateFunc) : List LMonoTy :=
+  f.output :: (f.globals ++ f.inputs).map (·.2)
+
+/-- Whether the pass can keep the state-reading functions of `p` as they are: their names have no
+`$`, so no operator the pass reads back names one of them, and their types mention neither
+`$Dynamic` nor `$Box`. -/
+def sfKept (p : UnorderedProgram) : Bool :=
+  p.stateFunctions.all fun f => !f.name.toList.contains '$' && (sfTys f).all fun t =>
+    decide (mapMonoTy (fun n => if n == dynamicTy then some (tcon boxTy) else none) t = t) &&
+      decide (mapMonoTy (fun n => if n == boxTy then some (tcon dynamicTy) else none) t = t)
+
 def run (p : UnorderedProgram) : Except String UnorderedProgram :=
-  if !p.stateFunctions.isEmpty then
-    .error "LowerDynamic: a program with state-reading functions is not supported" else
   let tys := (programExprs p).flatMap boxedTys |>.foldl (fun acc t => if acc.contains t then acc else acc ++ [t]) []
   let boxDt := mkDatatype boxTy (tys.map fun t => { name := ⟨boxCtor t, ()⟩, args := [(⟨boxField t, ()⟩, t)] }) "$NoBox"
-  let q := p.mapProcedures fun pr => { pr with body := pr.body.map (mapBody (fun c => [mapCmdExprs lowerExpr id c]) lowerExpr) }
+  let q := p.mapProcedures fun pr => { pr with
+    requires := pr.requires.map fun pre => { pre with cond := lowerExpr pre.cond }
+    ensures := pr.ensures.map fun post => { post with cond := lowerExpr post.cond }
+    body := pr.body.map (mapBody (fun c => [mapCmdExprs lowerExpr id c]) lowerExpr) }
+  let q := { q with functions := q.functions.map (mapFunctionExprs (viaLoc lowerExpr)) }
   let q := q.mapTys fun n => if n == dynamicTy then some (tcon boxTy) else none
   let (before, after) := q.datatypes.span (·.name != "$Heap")
-  .ok { q with datatypes := before ++ boxDt :: after }
+  if sfKept p then
+    if p.contractExprs.all dynAnnotated then .ok { q with datatypes := before ++ boxDt :: after }
+    else .error "LowerDynamic: a contract has a `$toDynamic` or a `$fromDynamic` whose type is not \
+      a function type from or to `$Dynamic`"
+  else .error "LowerDynamic: a state-reading function has a name with `$` or a type that \
+    mentions `$Dynamic` or `$Box`"
 
 def pass : Pass := Pass.onUnordered "LowerDynamic" run
 

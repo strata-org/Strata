@@ -30,24 +30,23 @@ import all Strata.DL.Lambda.LExpr
 `EntryReads.pass` rewrites postconditions (`flatProc`) and loop invariants (`flatBody`), which a
 run does not read. The erasure of a rewritten condition
 is the erasure of the condition with the `old` names of the inputs of `pins` renamed to the inputs
-(`LocExpr.flatAt_spec`), and it is read in the store without the names of the time stamps instead
-of the one with them (`postEventsAt`). Read through that renaming, the two stores agree on every
-name the erasure reads (`entryNamesOk`), when the entry store binds the inputs and the globals whose
-`old` names it reads, and the stamps keep the entry store (`EntryBound`): a call binds every input
-and every global it passes (`callFrame_inputs`, `callFrame_bound`), the store of an entry binds
-every input (`inputsBound`) and here every global (`GlobalsRin`), and a run keeps the entry state
-(`entry_run`). So the events of the postconditions are the input's up to the values of their
-conditions (`SameCond`), and every other event is the input's: a run of the input is a run of the
-output, by mutual induction over commands, calls and bodies (`runs_flat`).
+(`LocExpr.flatAt_spec`), and both are read in the store with the names of the time stamps
+(`postEventsAt`). There the `old` name of an input of `pins` has the value of the input
+(`postStore_pinR`), when the entry store binds the inputs and the stamps keep it (`EntryBound`): a
+call binds every input (`callFrame_inputs`), the store of an entry binds every input
+(`inputsBound`), and a run keeps the entry state (`entry_run`). So the events of the
+postconditions are the input's up to the values of their conditions (`SameCond`), and every other
+event is the input's: a run of the input is a run of the output, by mutual induction over
+commands, calls and bodies (`runs_flat`).
 
 ## Key theorems
 
 - `LocExpr.flatAt_spec`: the erasure of the rewrite is the renamed erasure.
 - `eval_flatPost`: a rewritten postcondition has the value of the input's in its store.
 - `entryReadsPass_overapproximates`: the pass trace-overapproximates its input, up to the values of
-  the conditions of the events (`List.Rel₂ SameCond`) and equal environments that bind every
-  global (`GlobalsRin`), from an entry whose frame runs the body of its procedure with its inputs
-  and outputs and asserts its postconditions (`FramePre`).
+  the conditions of the events (`List.Rel₂ SameCond`) and equal environments, from an entry whose
+  frame runs the body of its procedure with its inputs and outputs and asserts its postconditions
+  (`FramePre`).
 -/
 
 namespace Cortex.EntryReads
@@ -80,14 +79,15 @@ theorem LocExpr.flatAt_spec (Γ : UnorderedProgram) (hS : Γ.stateFunctions = []
     obtain ⟨e₁, h₁, rfl⟩ := Option.map_eq_some_iff.1 h
     obtain ⟨hp, hl⟩ := LocExpr.flatAt_spec Γ hS hR e t e₁ h₁
     exact ⟨hp, by simp only [LocExpr.lower, hl, LExpr.mapFvarNames_abs]⟩
-  | .quant m k n ty tr e, t, e', h => by
+  | .quant m k n ty tr e, .current, e', h => by
     simp only [LocExpr.flatAt, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h
     obtain ⟨a, ha, b, hb, rfl⟩ := h
-    obtain ⟨hpa, hla⟩ := LocExpr.flatAt_spec Γ hS hR tr t a ha
-    obtain ⟨hpb, hlb⟩ := LocExpr.flatAt_spec Γ hS hR e t b hb
+    obtain ⟨hpa, hla⟩ := LocExpr.flatAt_spec Γ hS hR tr .current a ha
+    obtain ⟨hpb, hlb⟩ := LocExpr.flatAt_spec Γ hS hR e .current b hb
     exact ⟨by simp only [LocExpr.timePure, hpa, hpb, Bool.and_self],
-      by simp only [LocExpr.lower, hla, hlb, LExpr.mapFvarNames_quant]⟩
+      by simp [LocExpr.lower, hla, hlb, mapFvarNames_guardObj, StateLabel.ident, hR]⟩
+  | .quant .., .entry, _, h | .quant .., .custom _, _, h => by simp [LocExpr.flatAt] at h
   | .app m f e, t, e', h => by
     simp only [LocExpr.flatAt, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h
@@ -152,55 +152,29 @@ end
 
 /-- The entry store `σ₀` and the stamps `T` of a return of `p` whose postconditions are read with
 the inputs `ins` and the outputs `outs`: those of `p`; the entry state of `T` has the store `σ₀`,
-which binds every input and every global that a call of `p` passes (`callGlobals`) and the body of
-`p`, if any, does not declare. -/
-@[expose] def EntryBound (Γ : UnorderedProgram) (p : Procedure)
-    (ins outs : List Core.Expression.Ident) (σ₀ : Store) (T : Stamps) : Prop :=
+which binds every input. -/
+@[expose] def EntryBound (p : Procedure) (ins outs : List Core.Expression.Ident) (σ₀ : Store)
+    (T : Stamps) : Prop :=
   ins = p.inputs.map Prod.fst ∧ outs = p.outputs.map Prod.fst ∧ T.entry.store = σ₀ ∧
-    (∀ x ∈ ins, (σ₀ x).isSome) ∧
-    ∀ a ∈ callGlobals Γ p, (∀ b, p.body = some b → a ∉ b.declared) → (σ₀ a).isSome
+    ∀ x ∈ ins, (σ₀ x).isSome
 
 /-- The `old` names of two variables are equal only for equal variables. -/
 private theorem oldIdent_inj {z w : Core.Expression.Ident} (h : oldIdent z = oldIdent w) : z = w :=
   Option.some.inj ((oldOf?_oldIdent z).symm.trans (h ▸ oldOf?_oldIdent w))
 
-/-- The entry values of a postcondition bind the `old` name of a global or of an input that is
-also an output, `x`, to the value of `x` in the entry store. -/
-private theorem entryOld_old {Γ : UnorderedProgram} {ins outs : List Core.Expression.Ident}
-    {σ₀ : Store} {x : Core.Expression.Ident}
-    (hx : x ∈ Γ.globals.map Prod.fst ++ ins.filter (· ∈ outs)) :
-    entryOld Γ ins outs σ₀ (oldIdent x) = σ₀ x := by
-  unfold entryOld
-  have hp : (fun g : Core.Expression.Ident => Core.CoreIdent.mkOld g.name == oldIdent x) =
-      (· == x) := funext fun g => by
-    rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
-    exact ⟨oldIdent_inj, fun h => h ▸ rfl⟩
-  rw [hp]
-  have hs : ((Γ.globals.map Prod.fst ++ ins.filter (· ∈ outs)).find? (· == x)).isSome :=
-    List.find?_isSome.2 ⟨x, hx, beq_self_eq_true x⟩
-  obtain ⟨z, hz⟩ := Option.isSome_iff_exists.1 hs
-  obtain rfl : z = x := by simpa using List.find?_some hz
-  rw [hz]
-
-/-- **The two stores of a postcondition agree on a name `entryNamesOk` admits**, read through
-`pinR` in the store without the names of the time stamps. -/
+/-- **The store of a postcondition agrees with itself read through `pinR`**: the `old` name of an
+input of `pins` has the value of the input, for an entry store and stamps of a return of `p`
+(`EntryBound`). -/
 private theorem postStore_pinR {Γ : UnorderedProgram} {p : Procedure} {σ₀ X : Store} {T : Stamps}
-    {ins outs : List Core.Expression.Ident} (hb : EntryBound Γ p ins outs σ₀ T)
-    {y : Core.Expression.Ident} (hy : (match oldOf? y with
-      | none => true
-      | some x => (pins Γ p).contains x ||
-        (p.inputs.map Prod.fst).contains x && (p.outputs.map Prod.fst).contains x ||
-        (callGlobals Γ p).contains x && p.body.all fun b => !b.declared.contains x) = true) :
-    postStore (entryOld Γ ins outs σ₀) X (pinR (pins Γ p) y) =
+    {ins outs : List Core.Expression.Ident} (hb : EntryBound p ins outs σ₀ T)
+    (y : Core.Expression.Ident) :
+    postStore (entryOld Γ ins outs σ₀) (T.bind X) (pinR (pins Γ p) y) =
       postStore (entryOld Γ ins outs σ₀) (T.bind X) y := by
-  obtain ⟨rfl, rfl, hT, hin, hg⟩ := hb
+  obtain ⟨rfl, rfl, hT, hin⟩ := hb
   cases ho : oldOf? y with
-  | none =>
-    have hne : ∀ z, y ≠ oldIdent z := fun z h => by rw [h, oldOf?_oldIdent] at ho; cases ho
-    simp only [pinR, ho, postStore, Stamps.bind_of_ne hne]
+  | none => simp only [pinR, ho]
   | some x =>
     obtain rfl := oldOf?_sound ho
-    simp only [ho, Bool.or_eq_true, Bool.and_eq_true, List.contains_iff_mem] at hy
     by_cases hp : x ∈ pins Γ p
     · obtain ⟨hxi, hp'⟩ := List.mem_filter.1 hp
       simp only [Bool.and_eq_true] at hp'
@@ -232,52 +206,30 @@ private theorem postStore_pinR {Γ : UnorderedProgram} {p : Procedure} {σ₀ X 
         simp only [entryOld, hf, hoi, false_and, ite_false]
       simp only [pinR, oldOf?_oldIdent, List.contains_iff_mem.2 hp, ite_true, postStore, hl, hr,
         Option.some_or, Option.none_or, Stamps.bind, hlab, EntryVals.read, hxh, ite_false, hT, hv]
-    · have hpin : pinR (pins Γ p) (oldIdent x) = oldIdent x := by
-        simp only [pinR, oldOf?_oldIdent, List.contains_iff_mem, hp, ite_false]
-      have hmem : x ∈ Γ.globals.map Prod.fst ++ (p.inputs.map Prod.fst).filter
-          (· ∈ p.outputs.map Prod.fst) ∧ (σ₀ x).isSome := by
-        rcases hy with (hy | ⟨hxi, hxo⟩) | ⟨hxg, hxd⟩
-        · exact absurd hy hp
-        · exact ⟨List.mem_append_right _ (List.mem_filter.2 ⟨hxi, decide_eq_true hxo⟩),
-            hin x hxi⟩
-        · refine ⟨List.mem_append_left _ ?_, hg x hxg fun b hb hd => ?_⟩
-          · unfold callGlobals at hxg
-            split at hxg <;> obtain ⟨g, hg', rfl⟩ := List.mem_map.1 hxg
-            · exact List.mem_map_of_mem (List.mem_filter.1 hg').1
-            · exact List.mem_map_of_mem hg'
-          · simp [hb, hd] at hxd
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hmem.2
-      simp only [hpin, postStore, entryOld_old hmem.1, hv, Option.some_or]
+    · simp only [pinR, oldOf?_oldIdent, List.contains_iff_mem, hp, ite_false]
 
-/-- **A rewritten postcondition has the value of the input's**, each in the store it is read in
-(`postEventsAt`): without the names of the time stamps for one without a time binder, with them
-otherwise, for an entry store and stamps of a return of `p` (`EntryBound`). -/
+/-- **A rewritten postcondition has the value of the input's** in the store with the names of the
+time stamps (`postEventsAt`), for an entry store and stamps of a return of `p` (`EntryBound`). -/
 theorem eval_flatPost {Γ : UnorderedProgram} {p : Procedure} {σ₀ X : Store} {T : Stamps}
-    {ins outs : List Core.Expression.Ident} (hb : EntryBound Γ p ins outs σ₀ T) (f : Fac)
+    {ins outs : List Core.Expression.Ident} (hb : EntryBound p ins outs σ₀ T) (f : Fac)
     (post : Postcondition) :
-    Core.Expression.eval f (if (flatPost Γ p post).cond.timePure then
-        postStore (entryOld Γ ins outs σ₀) X else postStore (entryOld Γ ins outs σ₀) (T.bind X))
-      (eraseExpr Γ (flatPost Γ p post).cond) =
-    Core.Expression.eval f (if post.cond.timePure then
-        postStore (entryOld Γ ins outs σ₀) X else postStore (entryOld Γ ins outs σ₀) (T.bind X))
-      (eraseExpr Γ post.cond) := by
+    Core.Expression.eval f (postStore (entryOld Γ ins outs σ₀) (T.bind X))
+        (eraseExpr Γ (flatPost Γ p post).cond) =
+      Core.Expression.eval f (postStore (entryOld Γ ins outs σ₀) (T.bind X))
+        (eraseExpr Γ post.cond) := by
   unfold flatPost
   split
   · next hg =>
-    simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, List.isEmpty_iff] at hg
-    obtain ⟨⟨hS, hc⟩, hok⟩ := hg
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at hg
     split
     · next e he =>
       have hR : pinR (pins Γ p) heapIdent = heapIdent := by
         simp only [pinR, show oldOf? heapIdent = none from rfl]
-      obtain ⟨hp, hl⟩ := LocExpr.flatAt_spec Γ hS hR post.cond .current e he
-      simp only [hp, hc, ite_true, Bool.false_eq_true, ite_false]
-      rw [show eraseExpr Γ e = _ from hl]
-      refine (ceval_rename f _ _ _).trans ?_
-      exact Core.Expression.eval_congr _ fun y hy => postStore_pinR hb (List.all_eq_true.1 hok y hy)
+      rw [show eraseExpr Γ e = _ from (LocExpr.flatAt_spec Γ hg.1.1 hR post.cond .current e he).2]
+      exact (ceval_rename f _ _ _).trans
+        (Core.Expression.eval_congr _ fun y _ => postStore_pinR hb y)
     · rfl
   · rfl
-
 
 /-- The label, the metadata and the mode of a postcondition are kept. -/
 theorem flatPost_fields (Γ : UnorderedProgram) (p : Procedure) (post : Postcondition) :
@@ -295,12 +247,10 @@ theorem evRel_postEventsAt {mk : EventArg Core.Expression → Event Core.Express
       b.factory = a.factory → Core.Expression.eval b.factory b.store b.expr =
         Core.Expression.eval a.factory a.store a.expr → SameCond (mk a) (mk b))
     {Γ : UnorderedProgram} {p : Procedure} {σ₀ X : Store} {T : Stamps}
-    {ins outs : List Core.Expression.Ident} (hb : EntryBound Γ p ins outs σ₀ T) (f : Fac) :
+    {ins outs : List Core.Expression.Ident} (hb : EntryBound p ins outs σ₀ T) (f : Fac) :
     ∀ L : List Postcondition,
-    EvRel (postEventsAt mk Γ f (postStore (entryOld Γ ins outs σ₀) X)
-        (postStore (entryOld Γ ins outs σ₀) (T.bind X)) L)
-      (postEventsAt mk Γ f (postStore (entryOld Γ ins outs σ₀) X)
-        (postStore (entryOld Γ ins outs σ₀) (T.bind X)) (L.map (flatPost Γ p)))
+    EvRel (postEventsAt mk Γ f (postStore (entryOld Γ ins outs σ₀) (T.bind X)) L)
+      (postEventsAt mk Γ f (postStore (entryOld Γ ins outs σ₀) (T.bind X)) (L.map (flatPost Γ p)))
   | [] => List.Rel₂.nil
   | post :: L => by
     simp only [postEventsAt, List.map_cons] at *
@@ -340,7 +290,7 @@ theorem filter_map_flatPost (Γ : UnorderedProgram) (p : Procedure) (L : List Po
 /-- The assertions of the rewritten postconditions at a normal return are the input's up to the
 values of their conditions. -/
 theorem evRel_ensuresEvents {Γ : UnorderedProgram} {p : Procedure} {σ₀ : Store}
-    {ins outs : List Core.Expression.Ident} {s : CState} (hb : EntryBound Γ p ins outs σ₀ s.times) :
+    {ins outs : List Core.Expression.Ident} {s : CState} (hb : EntryBound p ins outs σ₀ s.times) :
     EvRel (ensuresEvents Γ p.ensures ins outs σ₀ s)
       (ensuresEvents Γ (flatProc Γ p).ensures ins outs σ₀ s) := by
   rcases flatProc_cases Γ p with h | h <;> rw [h]
@@ -352,23 +302,13 @@ theorem evRel_ensuresEvents {Γ : UnorderedProgram} {p : Procedure} {σ₀ : Sto
 to the values of their conditions. -/
 theorem evRel_assumeEnsuresEvents {Γ : UnorderedProgram} {p : Procedure} {σ₀ : Store}
     {h₀ : SemValue}
-    (hb : EntryBound Γ p (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀ (Stamps.init σ₀ h₀))
+    (hb : EntryBound p (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀ (Stamps.init σ₀ h₀))
     (f : Fac) (σ₁ : Store) :
     EvRel (assumeEnsuresEvents Γ p f σ₀ h₀ σ₁)
       (assumeEnsuresEvents Γ (flatProc Γ p) f σ₀ h₀ σ₁) := by
   rcases flatProc_cases Γ p with h | h <;> rw [h]
   · exact evRel_postEventsAt (mk := Event.assume) (fun _ _ h1 h2 h3 h4 => ⟨h1, h2, h3, h4⟩) hb _ _
   · exact CopyAssignedInputs.EvRel.refl _
-
-/-- The callee's entry store of a call binds every global the call passes. -/
-theorem callFrame_bound {Γ : UnorderedProgram} {f : Fac} {σ : Store} {p : Procedure}
-    {args : List Expr} {lhs : List Core.Expression.Ident} {σ₀ : Store}
-    (h : CallFrame Γ f σ p args lhs σ₀) : ∀ a ∈ callGlobals Γ p, (σ₀ a).isSome := by
-  obtain ⟨_, _, _, σG, σI, -, hG, -, hI, -, h0⟩ := h
-  intro a ha
-  have h1 := (HeapExplicit.initStates_bound hG a ha).1
-  have h2 : (σI a).isSome := by rw [HeapExplicit.initStates_keepBound hI h1]; exact h1
-  rw [HeapExplicit.initStates_keepBound h0 h2]; exact h2
 
 /-- The callee's entry store of a call binds every input of the callee. -/
 theorem callFrame_inputs {Γ : UnorderedProgram} {f : Fac} {σ : Store} {p : Procedure}
@@ -537,13 +477,14 @@ private theorem globalsBack_F (hcg : ∀ p, callGlobals Γ (F p) = callGlobals �
 /-- **Runs of the program with the postconditions of each procedure rewritten by `F`.** A run of
 `Γ` is a run of `Γ` with the procedures `F p`, which keep everything but the postconditions, the
 loop invariants of their bodies (`B`) and the globals a call passes, with the events of the
-postconditions related by `SameCond` when the entry store binds the globals the call passes, and
-every other event the same. By mutual induction over commands, calls and bodies. -/
+postconditions related by `SameCond` when the stamps keep the entry store, which binds the inputs
+(`EntryBound`), and every other event the same. By mutual induction over commands, calls and
+bodies. -/
 private theorem runs_flat (hB : OnlyInvs B) (hF : OnlyEnsures B F)
     (hcg : ∀ p, callGlobals Γ (F p) = callGlobals Γ p)
-    (hens : ∀ p ins outs σ₀ s, EntryBound Γ p ins outs σ₀ s.times →
+    (hens : ∀ p ins outs σ₀ s, EntryBound p ins outs σ₀ s.times →
       EvRel (ensuresEvents Γ p.ensures ins outs σ₀ s) (ensuresEvents Γ (F p).ensures ins outs σ₀ s))
-    (hass : ∀ p f σ₀ h₀ σ₁, EntryBound Γ p (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀
+    (hass : ∀ p f σ₀ h₀ σ₁, EntryBound p (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀
       (Stamps.init σ₀ h₀) →
         EvRel (assumeEnsuresEvents Γ p f σ₀ h₀ σ₁) (assumeEnsuresEvents Γ (F p) f σ₀ h₀ σ₁))
     {c c' : CConfig} {evs : Trace Core.Expression}
@@ -585,12 +526,14 @@ private theorem runs_flat (hB : OnlyInvs B) (hF : OnlyEnsures B F)
     ?_ ?_ ?_ h)
   · intro s c s' evs hev hw hr hn hh
     exact ⟨_, .baseState (Γ := (withF Γ F)) (by rw [eraseCmd_procs]; exact hev) hw
-      (by rw [eraseCmd_procs]; exact hr) hn hh, CopyAssignedInputs.EvRel.refl _⟩
+      (by rw [eraseCmd_procs]; exact hr) hn (by rw [sfReads_procs]; exact hh),
+      CopyAssignedInputs.EvRel.refl _⟩
   · intro s c σ evs hr hev
     exact ⟨_, .check (Γ := (withF Γ F)) (by rw [eraseCmd_procs]; exact hr)
       (by rw [eraseCmd_procs]; exact hev), CopyAssignedInputs.EvRel.refl _⟩
   · intro s c σ' evs hc hn hev hw hl hr
-    exact ⟨_, .baseHeap (Γ := (withF Γ F)) hc hn (by rw [eraseCmd_procs]; exact hev)
+    exact ⟨_, .baseHeap (Γ := (withF Γ F)) (by rw [sfReads_procs]; exact hc) hn
+      (by rw [eraseCmd_procs]; exact hev)
       hw hl (by rw [eraseCmd_procs]; exact hr), CopyAssignedInputs.EvRel.refl _⟩
   · intro s loc rhs md s' hn hl
     exact ⟨_, .setLoc hn (EvalCLoc.congr ceval_procs.symm rfl fieldMonoTy_procs.symm
@@ -650,8 +593,7 @@ private theorem runs_flat (hB : OnlyInvs B) (hF : OnlyEnsures B F)
       (by rw [globalsBack_F hcg]; exact hgb) hrel hup, ?_⟩
     rw [hreqE, hce, hent, ensuresEvents_procs (Γ := Γ) (ps := Γ.procedures.map F), hin, hout]
     exact ((CopyAssignedInputs.EvRel.refl _).append hr).append
-      (hens p _ _ σ₀ sE ⟨rfl, rfl, entry_runBody hrb, callFrame_inputs hcf,
-        fun a ha _ => callFrame_bound hcf a ha⟩)
+      (hens p _ _ σ₀ sE ⟨rfl, rfl, entry_runBody hrb, callFrame_inputs hcf⟩)
   · intro s lhs n args md p σ₀ evs sE v σG hfp' habs' hcf hs₀ hnu _ hnd hgb ih
     obtain ⟨evs', h', hr⟩ := ih
     refine ⟨_, .raised (Γ := (withF Γ F)) (p := F p) (hfp hfp') (by rw [habs]; exact habs')
@@ -667,7 +609,7 @@ private theorem runs_flat (hB : OnlyInvs B) (hF : OnlyEnsures B F)
       (by rw [globalsBack_F hcg]; exact hgb) hrel hup, ?_⟩
     rw [hreqE, hce, hent, assumeEnsuresEvents_procs (Γ := Γ) (ps := Γ.procedures.map F)]
     exact (CopyAssignedInputs.EvRel.refl _).append (hass p _ σ₀ _ _
-      ⟨rfl, rfl, rfl, callFrame_inputs hcf, fun a ha _ => callFrame_bound hcf a ha⟩)
+      ⟨rfl, rfl, rfl, callFrame_inputs hcf⟩)
   · intro p b s₀ evs sE hb _ ih
     obtain ⟨evs', h', hr⟩ := ih
     refine ⟨evs', .returned (hbody hb) (by rw [hfr, hB p b]; exact h'), hr⟩
@@ -680,9 +622,9 @@ private theorem runs_flat (hB : OnlyInvs B) (hF : OnlyEnsures B F)
     obtain ⟨e₂, h₂, r₂⟩ := ih'
     exact ⟨_, .step _ _ _ _ _ h₁ h₂, r₁.append r₂⟩
   · exact fun _ ih => ih
-  · intro cfg t c cs tr s s' v evs ty h blk _ hx hty hl hhf ih
+  · intro cfg t c cs tr s s' v evs ty h blk _ hx hty hl hhf hst ih
     obtain ⟨evs', h', hr⟩ := ih
-    exact ⟨evs', .cmd_caught h' hx hty hl (by rw [handlerFor_procs]; exact hhf), hr⟩
+    exact ⟨evs', .cmd_caught h' hx hty hl (by rw [handlerFor_procs]; exact hhf) hst, hr⟩
   · intro cfg t c cs tr s s' v evs ty th blk _ hx hty hl hhf hth ih
     obtain ⟨evs', h', hr⟩ := ih
     exact ⟨evs', .cmd_uncaught_throws h' hx hty hl (by rw [handlerFor_procs]; exact hhf) hth, hr⟩
@@ -775,7 +717,7 @@ theorem callGlobals_flatAll (Γ : UnorderedProgram) (p : Procedure) :
 theorem eraseExpr_ctx (Γ : UnorderedProgram) :
     eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ :=
   funext fun e => LocExpr.lower_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx)
-    (HeapExplicit.eraseMono_congr rfl rfl) (fun _ => rfl) rfl e
+    (HeapExplicit.eraseMono_congr rfl rfl) (fun _ => rfl) rfl rfl e
 
 /-- `ensuresEvents` in the part of a program the relation reads is the program's. -/
 theorem ensuresEvents_ctx (Γ : UnorderedProgram) :
@@ -793,20 +735,16 @@ theorem assumeEnsuresEvents_ctx (Γ : UnorderedProgram) :
   TypeCheck.FramePre Γ st ∧ ∀ p, Γ.findProcedure? st.frame.proc = some p →
     p.inputs.map Prod.fst = st.frame.inputs ∧ p.outputs.map Prod.fst = st.frame.outputs
 
-/-- The initial environments are equal, and the store binds every global of `Γ`. -/
-@[expose] def GlobalsRin (Γ : UnorderedProgram) (ρ ρ' : Imperative.Env Core.Expression) : Prop :=
-  ρ = ρ' ∧ ∀ g ∈ Γ.globals, (ρ.store g.1).isSome
-
 /-- **`EntryReads.pass` trace-overapproximates its input**, up to the values of the conditions of
-the events (`SameCond`) and equal environments: from the same initial environment, which binds
-every global (`GlobalsRin`), every run of `Γ` from an entry whose frame runs the body of its
-procedure with its inputs and outputs and asserts its postconditions (`FramePre`) has a run of
+the events (`SameCond`) and equal environments: from the same initial environment, every run of
+`Γ` from an entry whose frame runs the body of its procedure with its inputs and outputs and
+asserts its postconditions (`FramePre`) has a run of
 the output from the entry with the rewritten postconditions (`entryFrame`), event by event with
 conditions of the same values, and a run that ends has one that ends in the same environment; the
 initial environment is well formed for the output. -/
 theorem entryReadsPass_overapproximates {Γ : UnorderedProgram} {q : Program}
     (h : pass.run (.unordered Γ) = .ok q) (params : Core.Logic.InitEnvWFParams) :
-    OverapproximatesTracesUptoWhen (List.Rel₂ SameCond) (GlobalsRin Γ) (· = ·)
+    OverapproximatesTracesUptoWhen (List.Rel₂ SameCond) (· = ·) (· = ·)
       (EventLang.cortex (.unordered Γ)) (EventLang.cortex q) (entryFrame Γ)
       (FramePre Γ) params params := by
   simp only [pass, Pass.onUnordered, Except.map, Functor.map, Except.ok.injEq] at h
@@ -816,16 +754,16 @@ theorem entryReadsPass_overapproximates {Γ : UnorderedProgram} {q : Program}
   have hF : OnlyEnsures (flatBody Γ) (flatAll Γ) := fun p => by unfold flatAll; rw [flatProc_eq Γ p]
   have hq : (Program.unordered (run Γ)).ctx = withF Γc (flatAll Γ) := rfl
   have hcg : ∀ p, callGlobals Γc (flatAll Γ p) = callGlobals Γc p := callGlobals_flatAll Γ
-  have hens : ∀ p ins outs σ₀ s, EntryBound Γc p ins outs σ₀ s.times →
+  have hens : ∀ p ins outs σ₀ s, EntryBound p ins outs σ₀ s.times →
       EvRel (ensuresEvents Γc p.ensures ins outs σ₀ s)
         (ensuresEvents Γc (flatAll Γ p).ensures ins outs σ₀ s) := fun p ins outs σ₀ s hb => by
     rw [ensuresEvents_ctx]; exact evRel_ensuresEvents (Γ := Γ) hb
-  have hass : ∀ p f σ₀ h₀ σ₁, EntryBound Γc p (p.inputs.map Prod.fst) (p.outputs.map Prod.fst)
+  have hass : ∀ p f σ₀ h₀ σ₁, EntryBound p (p.inputs.map Prod.fst) (p.outputs.map Prod.fst)
       σ₀ (Stamps.init σ₀ h₀) → EvRel (assumeEnsuresEvents Γc p f σ₀ h₀ σ₁)
         (assumeEnsuresEvents Γc (flatAll Γ p) f σ₀ h₀ σ₁) := fun p f σ₀ h₀ σ₁ hb => by
     rw [assumeEnsuresEvents_ctx]
     exact evRel_assumeEnsuresEvents (Γ := Γ) hb f σ₁
-  intro st st' hT ⟨⟨p, hfp, hpb, hpe⟩, hio⟩ ρ₀ ρ₀' ⟨hρ, hgl⟩ hwf
+  intro st st' hT ⟨⟨p, hfp, hpb, hpe⟩, hio⟩ ρ₀ ρ₀' hρ hwf
   subst hρ
   obtain ⟨hins, houts⟩ := hio p hfp
   simp only [entryFrame, hfp] at hT
@@ -839,11 +777,6 @@ theorem entryReadsPass_overapproximates {Γ : UnorderedProgram} {q : Program}
     rw [← hins] at hx
     obtain ⟨xt, hxt, rfl⟩ := List.mem_map.1 hx
     exact hwf.inputsBound xt (by unfold Frame.procOf; rw [hfp']; exact hxt)
-  have hgb : ∀ a ∈ callGlobals Γ p, (ρ₀.store a).isSome := fun a ha => by
-    unfold callGlobals at ha
-    split at ha <;> obtain ⟨g, hg, rfl⟩ := List.mem_map.1 ha
-    · exact hgl g (List.mem_filter.1 hg).1
-    · exact hgl g hg
   have hrun : ∀ {τ d}, (EventLang.cortex (.unordered Γ)).traceStar
       ((EventLang.cortex (.unordered Γ)).stmtCfg st ρ₀) τ d →
       ∃ d' τ', (EventLang.cortex (.unordered (run Γ))).traceStar
@@ -865,7 +798,7 @@ theorem entryReadsPass_overapproximates {Γ : UnorderedProgram} {q : Program}
       rw [hq, ensuresEvents_procs (Γ := Γc) (ps := Γc.procedures.map (flatAll Γ)),
         ensuresEvents_ctx, ← hpe]
       exact evRel_ensuresEvents ⟨hins.symm, houts.symm,
-        congrArg EntryVals.store (entry_run h'), hinb, fun a ha _ => hgb a ha⟩
+        congrArg EntryVals.store (entry_run h'), hinb⟩
   have hterm : ∀ ρ' τ, (EventLang.cortex (.unordered Γ)).traceStar
       ((EventLang.cortex (.unordered Γ)).stmtCfg st ρ₀) τ (.done ρ') →
       ∃ ρ'' τ', (EventLang.cortex (.unordered (run Γ))).traceStar

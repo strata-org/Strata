@@ -234,7 +234,9 @@ theorem entry_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
               show (σ₀ x).isSome
               rw [initStates_keepBound hio h]; exact h
             exn := ⟨rfl, rfl⟩
-            constrained := hs.constrained }
+            constrained := hs.constrained
+            times := StampsOff.init hoff (hnone heapIdent (heapIdent_eq ▸ pfx_heapVar))
+              (by simp [bind, heapIdent_eq]) }
 
 end -- public section
 

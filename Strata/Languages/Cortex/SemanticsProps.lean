@@ -164,7 +164,7 @@ theorem StepCortex.imp {Γ}
     (h : StepCortex Γ E₁ c evs c') : StepCortex Γ E₂ c evs c' := by
   cases h with
   | base h => exact .base (h.imp fun _ _ _ _ _ => hE _ _ _ _)
-  | cmd_caught hc h0 h1 h2 h3 => exact .cmd_caught (hE _ _ _ _ hc) h0 h1 h2 h3
+  | cmd_caught hc h0 h1 h2 h3 h4 => exact .cmd_caught (hE _ _ _ _ hc) h0 h1 h2 h3 h4
   | cmd_uncaught_throws hc h0 h1 h2 h3 h4 =>
     exact .cmd_uncaught_throws (hE _ _ _ _ hc) h0 h1 h2 h3 h4
   | cmd_uncaught_nothrows hc h0 h1 h2 h3 h4 =>
@@ -332,29 +332,73 @@ theorem freeVars_mkApp_cexpr (m : Core.ExpressionMetadata) :
     simp [LExpr.freeVars_app,
       List.append_assoc]
 
+/-- The free variables of a fold of disjunctions are those of its disjuncts. -/
+theorem freeVars_foldl_orT : ∀ (es : List CExpr) (e : CExpr),
+    (es.foldl (boolOpT "Bool.Or") e).freeVars = e.freeVars ++ es.flatMap LExpr.freeVars
+  | [], e => by simp
+  | a :: es, e => by
+    simp only [List.foldl_cons, freeVars_foldl_orT es, List.flatMap_cons]
+    simp [boolOpT, List.append_assoc]
+
+/-- A tag test of a bound variable has no free variable. -/
+theorem freeVars_tagInT_bvar (m : Core.ExpressionMetadata) (ns : List String) :
+    (tagInT (.bvar m 0 : CExpr) ns).freeVars = [] := by
+  cases ns with
+  | nil => simp [tagInT]
+  | cons n ns =>
+    simp [tagInT, freeVars_foldl_orT, tagOfT, tagNameT, apiCall, freeVars_mkApp_cexpr]
+
+/-- The free variables of a quantifier body guarded to the objects of its binder type
+(`guardObj`) are those of the heap, when it is guarded, and those of the body. -/
+theorem freeVars_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h b : CExpr) (m : Core.ExpressionMetadata) :
+    (guardObj Γ ty k h (.bvar m 0) b).freeVars =
+      (if (binderTags Γ ty).isSome then h.freeVars else []) ++ b.freeVars := by
+  unfold guardObj
+  split <;> rename_i hb
+  · cases k <;> simp [guardQ, boolOpT, allocatedT, apiCall, freeVars_mkApp_cexpr,
+      freeVars_tagInT_bvar, hb]
+  · simp [hb]
+
 
 mutual
 /-- A variable the erasure of an expression reads is a free variable of the erasure. -/
 theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
-    ∀ (e : LocExpr) {s : StateLabel} (x : Core.CoreIdent), x ∈ LocExpr.hfvs e s →
+    ∀ (e : LocExpr) {s : StateLabel} (x : Core.CoreIdent), x ∈ LocExpr.hfvs e s Γ.sfReads →
       ∃ t, (x, t) ∈ (LocExpr.lower Γ e s).freeVars
   | .const _ _, _, x, h => by simp [LocExpr.hfvs] at h
-  | .op _ _ _, _, x, h => by simp [LocExpr.hfvs] at h
+  | .op _ o _, s, x, h => by
+    simp only [LocExpr.hfvs, UnorderedProgram.sfReads] at h
+    simp only [LocExpr.lower]
+    cases hf : Γ.findStateFunc? o.name with
+    | none => simp [hf] at h
+    | some f =>
+      simp only [hf, Option.map_some, Option.getD_some, List.mem_map] at h
+      obtain ⟨g, hg, rfl⟩ := h
+      refine ⟨none, ?_⟩
+      simp only [StateFunc.callT, freeVars_mkApp_cexpr, LExpr.freeVars_op, List.nil_append,
+        List.mem_flatMap]
+      exact ⟨_, List.mem_map_of_mem hg, by simp⟩
   | .bvar _ _, _, x, h => by simp [LocExpr.hfvs] at h
   | .read m l ty, _, x, h => by
     simpa only [LocExpr.lower] using Location.hfvs_freeVars_lower Γ m ty l x (by simpa [LocExpr.hfvs] using h)
   | .abs _ _ _ e, _, x, h => by
     simpa [LocExpr.lower] using LocExpr.hfvs_freeVars_lower Γ e x
       (by simpa [LocExpr.hfvs] using h)
-  | .quant _ _ _ _ tr e, _, x, h => by
+  | .quant _ _ _ ty tr e, s, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
-    simp only [LocExpr.lower,
-      LExpr.freeVars_quant, List.mem_append]
-    rcases h with h | h
+    simp only [LocExpr.lower, LExpr.freeVars_quant, freeVars_guardObj, List.mem_append]
+    rcases h with (h | h) | h
     · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ tr x h
       exact ⟨t, .inl ht⟩
+    · simp only [UnorderedProgram.sfReads] at h
+      split at h
+      · rename_i hb
+        obtain rfl : x = s.ident heapIdent := by simpa using h
+        exact ⟨none, .inr (.inl (by simp [hb]))⟩
+      · simp at h
     · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x h
-      exact ⟨t, .inr ht⟩
+      exact ⟨t, .inr (.inr ht)⟩
   | .app _ f e, _, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
     simp only [LocExpr.lower, LExpr.freeVars_app,
@@ -387,7 +431,7 @@ theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
 /-- A variable the erasure of the read of a location reads is a free variable of the erasure. -/
 theorem Location.hfvs_freeVars_lower (Γ : UnorderedProgram) (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) :
-    ∀ (l : Location) {s : StateLabel} (x : Core.CoreIdent), x ∈ Location.hfvs l s →
+    ∀ (l : Location) {s : StateLabel} (x : Core.CoreIdent), x ∈ Location.hfvs l s Γ.sfReads →
       ∃ t, (x, t) ∈ (Location.lower Γ m ty l s).freeVars
   | .var y, _, x, h => by
     simp only [Location.hfvs, List.mem_singleton] at h
@@ -451,12 +495,11 @@ theorem StateName.readsHeap {x : Core.CoreIdent} (h : StateName x) :
 
 /-- A program with no refusal for its time binders (`UnorderedProgram.timeBinderRefusal?`) has no
 time binder in the constraint of a constrained type, in a computation of a body, in a contract or
-in a command, and no state-reading function. -/
+in a command. -/
 theorem _root_.Cortex.UnorderedProgram.timeBinderRefusal?_none {prog : UnorderedProgram}
     (h : prog.timeBinderRefusal? = none) :
     (∀ c ∈ prog.constrained, c.constraint.timePure = true) ∧
       (∀ p ∈ prog.procedures, ∀ b, p.body = some b → b.computationsTimePure = true) ∧
-      prog.stateFunctions = [] ∧
       ∀ p ∈ prog.procedures, (∀ pre ∈ p.requires, pre.cond.timePure = true) ∧
         (∀ post ∈ p.ensures, post.cond.timePure = true) ∧
         ∀ b, p.body = some b → ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs,
@@ -470,16 +513,30 @@ theorem _root_.Cortex.UnorderedProgram.timeBinderRefusal?_none {prog : Unordered
   · cases h
   split at h
   · cases h
-  split at h
-  · cases h
-  rename_i hs hc _ hp hb
+  rename_i hc _ hp hb
   simp only [UnorderedProgram.contractsTimePure, Bool.not_eq_true', Bool.not_eq_false,
     List.all_eq_true, Option.all_eq_true, Bool.and_eq_true] at hp
-  refine ⟨by simpa using hc, fun p hp b hb' => ?_, by simpa using hs,
-    fun p hq => and_assoc.1 (hp p hq)⟩
+  refine ⟨by simpa using hc, fun p hp b hb' => ?_, fun p hq => and_assoc.1 (hp p hq)⟩
   have hpb := List.all_eq_true.1 (by simpa using hb) p hp
   rwa [hb'] at hpb
 
+
+/-- A program with no refusal for the time binders of its computations
+(`UnorderedProgram.computationBinderRefusal?`) has no time binder in the constraint of a
+constrained type or in a computation of a body. -/
+theorem _root_.Cortex.UnorderedProgram.computationBinderRefusal?_none {prog : UnorderedProgram}
+    (h : prog.computationBinderRefusal? = none) :
+    (∀ c ∈ prog.constrained, c.constraint.timePure = true) ∧
+      ∀ p ∈ prog.procedures, ∀ b, p.body = some b → b.computationsTimePure = true := by
+  unfold UnorderedProgram.computationBinderRefusal? at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i hc hb
+  refine ⟨by simpa using hc, fun p hp b hb' => ?_⟩
+  have hpb := List.all_eq_true.1 (by simpa using hb) p hp
+  rwa [hb'] at hpb
 
 /-! ## Stamped stores -/
 
@@ -535,27 +592,71 @@ theorem Stamps.bind_congr {T : Stamps} {σ σ' : Store} (h : ∀ z, σ z = σ' z
   funext fun _ => Stamps.bind_eq_of fun z _ => h z
 
 
-/-- A check without a time binder is evaluated in the store it is given. -/
-theorem CState.checkStore_of_timePure {s : CState} {c : Cmd CortexExpression} {σ : Store}
-    (h : (IRCmd.cmd c).exprs.all (·.timePure) = true) : s.checkStore c σ = σ := by
-  simp only [CState.checkStore, h, ↓reduceIte]
+/-- An expression none of whose free variables is an `old` name (`oldIdent`) has the same value
+in the stamped store of `σ` (`Stamps.bind`) as in `σ`. -/
+theorem Stamps.eval_bind {T : Stamps} {f : Fac} {σ : Store} {e : Core.Expression.Expr}
+    (h : ∀ x ty, (x, ty) ∈ LExpr.freeVars e → ∀ z, x ≠ oldIdent z) :
+    Core.Expression.eval f (T.bind σ) e = Core.Expression.eval f σ e :=
+  LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun x ty hx =>
+    Stamps.bind_of_ne (h x ty hx)
 
-/-- A check without a time binder that reads the heap steps by `EvalCmdE` on its erasure in the
-store of the state with the heap bound to the heap variable. -/
-theorem EvalIRCmd.check_pure {Γ : UnorderedProgram} {s : CState} {c : Cmd CortexExpression}
-    {σ : Store} {evs : Trace Core.Expression} (hp : (IRCmd.cmd c).exprs.all (·.timePure) = true)
-    (hr : (eraseCmd Γ c).readsHeap = true)
-    (h : EvalCmdE Core.Expression s.env.factory (heapStore s.env.store s.heap) (eraseCmd Γ c) σ
-      evs) :
-    EvalIRCmd Γ s (.cmd c) s evs :=
-  .check hr (by rwa [CState.checkStore_of_timePure hp])
+/-- Stamps whose recorded states are related by `R`: the entry states, and the states under each
+label, recorded under both or under neither. -/
+@[expose] def Stamps.Rel (R : EntryVals → EntryVals → Prop) (T T' : Stamps) : Prop :=
+  R T.entry T'.entry ∧ ∀ l, Option.Rel R (T.snapshots l) (T'.snapshots l)
 
-/-- The events of postconditions without a time binder are read in the store for them. -/
-theorem postEventsAt_of_timePure {mk : EventArg Core.Expression → Event Core.Expression}
-    {Γ : UnorderedProgram} {f : Fac} {σ σT : Store} {L : List Postcondition}
-    (h : ∀ post ∈ L, post.cond.timePure = true) :
-    postEventsAt mk Γ f σ σT L = postEvents mk Γ f σ L :=
-  List.map_congr_left fun post hp => by simp only [h post hp, ↓reduceIte]
+/-- The stamps of procedures entered in states related by `R` are related. -/
+theorem Stamps.Rel.init {R : EntryVals → EntryVals → Prop} {σ σ' : Store} {h h' : SemValue}
+    (hR : R ⟨σ, h⟩ ⟨σ', h'⟩) : (Stamps.init σ h).Rel R (Stamps.init σ' h') :=
+  ⟨hR, fun _ => .none⟩
+
+/-- Recording states related by `R` under a label keeps stamps related. -/
+theorem Stamps.Rel.record {R : EntryVals → EntryVals → Prop} {T T' : Stamps} (hT : T.Rel R T')
+    (l : String) {σ σ' : Store} {h h' : SemValue} (hR : R ⟨σ, h⟩ ⟨σ', h'⟩) :
+    (T.record l σ h).Rel R (T'.record l σ' h') := by
+  refine ⟨hT.1, fun l' => ?_⟩
+  simp only [Stamps.record]
+  split
+  · exact .some hR
+  · exact hT.2 l'
+
+/-- **The stamped stores of related stamps agree at a name `y`** where the current stores agree,
+when the current stores agree at its variable (`stampVar?`) and states related by `R` read it
+alike. -/
+theorem Stamps.bind_rel {R : EntryVals → EntryVals → Prop} {T T' : Stamps} (hT : T.Rel R T')
+    {σ σ' : Store} {y : Core.Expression.Ident} (hy : σ' y = σ y)
+    (hx : ∀ x, stampVar? y.name = some x.name →
+      σ' x = σ x ∧ ∀ E E', R E E' → E'.read σ' x = E.read σ x) :
+    T'.bind σ' y = T.bind σ y := by
+  unfold Stamps.bind
+  cases hl : labelOf? y with
+  | some lx =>
+    obtain ⟨l, x⟩ := lx
+    obtain ⟨h1, h2⟩ := hx x (stampVar?_of_labelOf hl)
+    dsimp only
+    have h3 := hT.2 l
+    revert h3
+    cases T.snapshots l <;> cases T'.snapshots l <;> intro h3 <;> cases h3
+    · exact h1
+    · exact h2 _ _ ‹_›
+  | none =>
+    cases ho : oldOf? y with
+    | some x => exact (hx x (stampVar?_of_oldOf hl ho)).2 _ _ hT.1
+    | none => exact hy
+
+/-- Recorded states with the same heap whose stores agree at the names `P` admits. -/
+@[expose] def EntryVals.AgreeOn (P : Core.Expression.Ident → Prop) (E E' : EntryVals) : Prop :=
+  E'.heap = E.heap ∧ ∀ y, P y → E'.store y = E.store y
+
+/-- **The stamped stores of stamps that agree at the names `P` admits agree at a name `y`** that
+`P` admits with its variable (`stampVar?`), when the current stores agree at the names `P`
+admits. -/
+theorem Stamps.bind_agreeOn {P : Core.Expression.Ident → Prop} {T T' : Stamps}
+    (hT : T.Rel (EntryVals.AgreeOn P) T') {σ σ' : Store} (hσ : ∀ y, P y → σ' y = σ y)
+    {y : Core.Expression.Ident} (hy : P y) (hx : ∀ x, stampVar? y.name = some x.name → P x) :
+    T'.bind σ' y = T.bind σ y :=
+  Stamps.bind_rel hT (hσ y hy) fun x h => ⟨hσ x (hx x h), fun _ _ ⟨hh, hs⟩ => by
+    simp only [EntryVals.read, hh, hs x (hx x h), hσ x (hx x h)]⟩
 
 end -- public section
 

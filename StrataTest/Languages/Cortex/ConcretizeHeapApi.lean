@@ -102,9 +102,11 @@ meta def render (v : ConcretizeHeapApi.Variant) (Γ : UnorderedProgram)
    "datatypes [$TypeTag, $Composite, $Field, $Heap] types [] functions []",
    "constraint C: $Composite..typeTag!($composite) == C$TypeTag",
    "procedure p modifies [$heap]",
-   "requires int.lt($Composite..ref!(o), $Heap..nextReference!($heap))",
+   "requires int.le(0, $Composite..ref!(o)) && int.lt($Composite..ref!(o), $Heap..nextRefere\
+    nce!($heap))",
    "ensures [Heap.grows] int.le($Heap..nextReference!(|old $heap|), $Heap..nextReference!($heap))",
    "$heap$entry:",
+   "assume [heapNext] int.le(0, $Heap..nextReference!($heap))",
    "l:",
    "r := ($fromDynamic((($Heap..data!($heap))[$Composite..ref!(o)])[$field$C.f]) : int)",
    "$heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!(o) := (($Heap..data!($heap))[$Composite\
@@ -126,9 +128,10 @@ meta def render (v : ConcretizeHeapApi.Variant) (Γ : UnorderedProgram)
    "datatypes [$TypeTag, $Composite] types [] functions []",
    "constraint C: $Composite..typeTag!($composite) == C$TypeTag",
    "procedure p modifies [$heapNext, $heap$C.f, $heap$C.n]",
-   "requires int.lt($Composite..ref!(o), $heapNext)",
+   "requires int.le(0, $Composite..ref!(o)) && int.lt($Composite..ref!(o), $heapNext)",
    "ensures [Heap.grows] int.le(|old $heapNext|, $heapNext)",
    "$heap$entry:",
+   "assume [heapNext] int.le(0, $heapNext)",
    "l:",
    "r := ($heap$C.f[$Composite..ref!(o)] : int)",
    "$heap$C.f := $heap$C.f[$Composite..ref!(o) := r]",
@@ -173,8 +176,10 @@ meta def allocH : Expr := Sem.allocatedT (mkFvar "h") (mkFvar "o")
 -- A heap other than `$heap`: the monolithic heap reads its next reference; the per-field heap,
 -- whose components are globals, refuses it.
 #guard (render .monolithic (prog) (withPre allocH)).filter (·.startsWith "requires") ==
-  ["requires int.lt($Composite..ref!(o), $Heap..nextReference!($heap))",
-   "requires int.lt($Composite..ref!(o), $Heap..nextReference!(h))"]
+  ["requires int.le(0, $Composite..ref!(o)) && int.lt($Composite..ref!(o), $Heap..nextRefere\
+    nce!($heap))",
+   "requires int.le(0, $Composite..ref!(o)) && int.lt($Composite..ref!(o), $Heap..nextRefere\
+    nce!(h))"]
 #guard render .perField (prog) (withPre allocH) ==
   ["the heap API's 'Heap.allocated' has no concrete form on this heap"]
 

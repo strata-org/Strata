@@ -768,13 +768,14 @@ procedure run() entry
 info: procedure t (b : bool, out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
   ensures [ensures_0]: $thrown || int.gt(r, 0);
-  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -1592,12 +1593,7 @@ procedure caller() returns (r: int) opaque ensures r == 0 { var t: int := lib(0)
 "
 
 /--
-info:
-
-Obligation $__callElimAssert_requires_0_5: failed!
-
-Result obtained during evaluation.
-$__callElimAssert_requires_0_5: ❌ fail located
+info: $__callElimAssert_requires_0_5: ❌ fail located
 -/
 #guard_msgs in
 #eval verifiedLocated callsBodilessWrongly (reachableOnly := false)
@@ -1753,6 +1749,41 @@ procedure main() entry
 /-- info: ok -/
 #guard_msgs in
 #eval refusal freeEnsuresReadingTheHeap
+
+/-! A postcondition that reads a field, on the default route: `LowerHeap` reads the field through
+`$fromDynamic`, which `LowerDynamic` lowers in the contract as in the body. -/
+private def ensuresReadingAField := "
+composite Cell { var v: int }
+
+procedure put(c: Cell)
+  opaque
+  ensures c#v == 5
+  modifies c
+{
+  c#v := 5
+};
+
+procedure main() entry
+  opaque
+  modifies *
+{
+  var c: Cell := new Cell;
+  put(c);
+  assert c#v == 5
+};
+"
+
+/-- info: all 2 goals passed -/
+#guard_msgs in
+#eval verifiedLocated ensuresReadingAField
+
+-- The postcondition is checked: a wrong one is not proved.
+/--
+info: ensures_0: ❓ unknown located
+assert_3: ❓ unknown located
+-/
+#guard_msgs in
+#eval verifiedLocated (ensuresReadingAField.replace "ensures c#v == 5" "ensures c#v == 6")
 
 private def helperOverAnArray := "
 procedure len(a: Array<int>) returns (r: int)

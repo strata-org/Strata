@@ -46,10 +46,16 @@ open Imperative Lambda Cortex.Sem
 
 public section
 
-/-- A variable that an expression without a time binder of a command reads is one the command uses.
--/
-theorem IRCmd.fvs_mem_usedVars {c : IRCmd} {e : Expr} (he : e ∈ c.exprs) (ho : e.timePure = true)
-    {x : Core.CoreIdent} (hx : x ∈ LocExpr.fvs e) : x ∈ c.usedVars := by
+/-- A variable that an expression of a command reads is one the command uses, for an expression
+without a time binder unless the command is a check. -/
+theorem IRCmd.fvs_mem_usedVars {c : IRCmd} {e : Expr} (he : e ∈ c.exprs)
+    (ho : ¬ IsCheck c → e.timePure = true) {x : Core.CoreIdent} (hx : x ∈ LocExpr.fvs e) :
+    x ∈ c.usedVars := by
+  by_cases hc : IsCheck c
+  · match c, hc with
+    | .cmd (.assert ..), _ | .cmd (.assume ..), _ | .cmd (.cover ..), _ =>
+      exact List.mem_flatMap.mpr ⟨e, he, hx⟩
+  replace ho := ho hc
   unfold IRCmd.usedVars
   split <;> first
     | exact List.mem_flatMap.mpr ⟨e, he, hx⟩
@@ -69,12 +75,54 @@ theorem IRCmd.hfvs_mem_usedVars_of_not_readsOK {c : IRCmd} (h : ¬ ReadsOK c) {e
   rw [IRCmd.usedVars_of_not_readsOK h]
   exact List.mem_flatMap.mpr ⟨e, he, hx⟩
 
-/-- A body without a time binder whose names have no prefix `$heap` has commands and conditions that
-name none, and handlers that bind none. The program has no state-reading function. -/
+/-- A variable a command assigns is one it writes outside a check (`compVars`). -/
+theorem assigned_mem_compVars {c : IRCmd} {y : String} (hy : y ∈ assignedNames c) :
+    ∃ x ∈ compVars c, x.name = y := by
+  cases c with
+  | cmd b =>
+    cases b with
+    | set l e md =>
+      simp only [assignedNames, List.mem_map] at hy
+      obtain ⟨x, hx, rfl⟩ := hy
+      exact ⟨x, by simp [compVars, IRCmd.updated, hx], rfl⟩
+    | _ => simp_all [assignedNames, compVars, IRCmd.updated, IRCmd.declared]
+  | call lhs _ _ _ | virtualCall lhs _ _ _ _ =>
+    simp only [assignedNames, List.mem_map] at hy
+    obtain ⟨x, hx, rfl⟩ := hy
+    exact ⟨x, by simp [compVars, IRCmd.updated, hx], rfl⟩
+  | _ => simp_all [assignedNames, compVars, IRCmd.updated, IRCmd.declared]
+
+/-- A variable an expression of a command that may not read locations reads is one the command
+reads outside a check (`compVars`). -/
+theorem exprs_mem_compVars {c : IRCmd} (hr : ¬ ReadsOK c) {e : Expr} (he : e ∈ c.exprs)
+    {x : Core.CoreIdent} (hx : x ∈ LocExpr.fvs e) : x ∈ compVars c := by
+  cases c with
+  | cmd b =>
+    cases b with
+    | set l _ _ => cases l <;> first | exact absurd trivial hr |
+        simp only [compVars]; exact List.mem_append_left _ (List.mem_append_left _
+          (List.mem_flatMap.2 ⟨e, he, hx⟩))
+    | _ => exact absurd trivial hr
+  | _ =>
+    simp only [compVars]
+    exact List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.2 ⟨e, he, hx⟩))
+
+/-- A body without a time binder outside its checks, whose names have no prefix `$heap` and whose
+checks read only `stampName`s once erased, has commands and conditions that name none, and
+handlers that bind none, when the calls of state-reading functions read the heap and names without
+that prefix and are only in commands whose expressions may read locations. -/
 theorem body_off {Γ : UnorderedProgram}
-    (hS : Γ.stateFunctions = []) {b : Body}
+    (hsf : SfReadsOK Γ) {b : Body}
+    (hcalls : (∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ¬ ReadsOK c → ∀ e ∈ c.exprs,
+      e.noCalls Γ.sfReads = true) ∧
+      ∀ lb ∈ b.cfg.blocks, ∀ e ∈ lb.2.transfer.guards, e.noCalls Γ.sfReads = true)
     (h : ∀ x ∈ b.used ++ b.declared ++ b.handlers.map (·.binder), ¬ pfx.isPrefixOf x.name)
-    (hold : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs, e.timePure = true) :
+    (hst : ∀ x ∈ b.used, (stampVar? x.name).any pfx.isPrefixOf = false)
+    (hcv : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ x ∈ compVars c,
+      Core.CoreIdent.oldStr.isPrefixOf x.name = false)
+    (hold : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ¬ IsCheck c → ∀ e ∈ c.exprs, e.timePure = true)
+    (hstn : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs,
+      ∀ x ∈ LocExpr.hfvs e .current Γ.sfReads, stampName x.name = true) :
     (∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, CmdOff Γ c) ∧
     (∀ lb ∈ b.cfg.blocks, ∀ e lt lf md, lb.2.transfer = .condGoto e lt lf md →
       ExprOffHeap (eraseExpr Γ e)) ∧
@@ -87,17 +135,32 @@ theorem body_off {Γ : UnorderedProgram}
       ¬ pfx.isPrefixOf x.name := fun lb hlb c hc x hx =>
     hu x (List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append_left _ (List.mem_flatMap.mpr
       ⟨c, hc, List.mem_append_left _ hx⟩)⟩)
+  have hstc : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs, ∀ x ∈ LocExpr.fvs e,
+      (stampVar? x.name).any pfx.isPrefixOf = false := fun lb hlb c hc e he x hx =>
+    hst x (List.mem_flatMap.mpr ⟨lb, hlb, List.mem_append_left _ (List.mem_flatMap.mpr
+      ⟨c, hc, List.mem_append_left _
+        (IRCmd.fvs_mem_usedVars he (fun h => hold lb hlb c hc h e he) hx)⟩)⟩)
   refine ⟨fun lb hlb c hc =>
       ⟨fun e he x hx =>
-          husedVars lb hlb c hc x (IRCmd.fvs_mem_usedVars he (hold lb hlb c hc e he) hx),
-        fun hr e he => ?_, fun y hy => ?_, hold lb hlb c hc, hS⟩,
-    fun lb hlb e lt lf md htr => expr_off hS fun x hx => hu x ?_,
+          husedVars lb hlb c hc x
+            (IRCmd.fvs_mem_usedVars he (fun h => hold lb hlb c hc h e he) hx),
+        fun hr e he => ?_, fun y hy => ?_, hold lb hlb c hc, hcalls.1 lb hlb c hc, hsf,
+        fun l e md hce => hstc lb hlb c hc e
+          (by rcases hce with rfl | rfl | rfl <;> simp [IRCmd.exprs]),
+        fun y hy => by
+          obtain ⟨x, hx, rfl⟩ := assigned_mem_compVars hy
+          exact hcv lb hlb c hc x hx,
+        fun hr e he x hx => hcv lb hlb c hc x (exprs_mem_compVars hr he hx),
+        fun _ => hstc lb hlb c hc, fun _ => hstn lb hlb c hc⟩,
+    fun lb hlb e lt lf md htr =>
+      expr_off (hcalls.2 lb hlb e (by simp [htr, TransferCmd.guards])) fun x hx => hu x ?_,
     fun hd' hh => h _ (List.mem_append_right _ (List.mem_map_of_mem hh))⟩
   · cases hre : e.hasRead
     · rfl
     · exact absurd pfx_heapVar (husedVars lb hlb c hc heapIdent
         (IRCmd.hfvs_mem_usedVars_of_not_readsOK hr he
-          (LocExpr.heapIdent_mem_hfvs_of_hasRead e hre (hold lb hlb c hc e he))))
+          (LocExpr.heapIdent_mem_hfvs_of_hasRead e hre
+            (hold lb hlb c hc (fun h => hr h.readsOK) e he))))
   · have hmem : ∀ x : Core.Expression.Ident, x ∈ c.updated ∨ x ∈ c.declared →
         ¬ pfx.isPrefixOf x.name := by
       rintro x (hx | hx)
@@ -174,9 +237,24 @@ theorem frameOK_of {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Pr
       (bodyRefVars Γ (refParams Γ p) b).lookup y = some m)
     (hin : HeapInputOK Γ) :
     FrameOK Γ Γ' refIns refPars (declAnn Γ p b) fr fr' := by
+  have hst : ∀ x ∈ b.used, (stampVar? x.name).any pfx.isPrefixOf = false := fun x hx =>
+    (reservedName_eq_false (run_reserved_off hrun _ (List.mem_append_left _ (List.mem_append_right _
+      (List.mem_flatMap.mpr ⟨p, hp, by
+        simp only [procVarNames, hb, Option.map_some, Option.getD_some, List.mem_append,
+          List.mem_map]
+        exact .inl (.inr ⟨x, by simp [hx], rfl⟩)⟩))))).2.2
+  have hcv : ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ x ∈ compVars c,
+      Core.CoreIdent.oldStr.isPrefixOf x.name = false := fun lb hlb c hc x hx => by
+    have h := inputError_oldLocal (run_inputError hrun)
+    simp only [oldLocal?, List.find?_eq_none] at h
+    exact Bool.eq_false_iff.2 (h x (List.mem_append_left _ (List.mem_flatMap.2 ⟨p, hp, by
+      simp only [hb, Option.map_some, Option.getD_some, bodyCompVars]
+      exact List.mem_flatMap.2 ⟨lb, hlb, List.mem_append_left _
+        (List.mem_flatMap.2 ⟨c, hc, hx⟩)⟩⟩)))
   subst hfb
-  obtain ⟨hco, hgo, hbo⟩ := body_off (Γ := Γ) (run_stateFunctions_nil hrun) hoff ((run_progTimePure
-      hrun hp).2.2 _ hb)
+  obtain ⟨hco, hgo, hbo⟩ := body_off (Γ := Γ) (run_sfReadsOK hrun) (run_bodyCalls hrun hp
+      hb) hoff hst hcv (run_progTimePure hrun hp _ hb)
+      fun _ hlb _ hc _ he => run_stampNames_cmd hrun hp hb hlb hc he
   obtain ⟨-, hnt, hct⟩ := run_bodyChecks hrun hp hb
   refine ⟨⟨hlower, hthrows, hvars, hexits, hexitsChk, hco, hgo, hbo,
     fun lb hlb x t e md hc m hm =>

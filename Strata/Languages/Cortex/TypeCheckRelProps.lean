@@ -68,15 +68,15 @@ theorem annotReads_of_freeVars_lower {Γ : UnorderedProgram} {e : Expr}
   rw [← name_norm_elabAnnot Γ e hb] at h
   exact stampReads_of_freeVars_name _ h
 
-/-- **Every name the erasure reads is collected.** In a program without state-reading functions,
-each free variable of the erasure of `e` at the ambient stamp `s` is the name `t.ident x` of a
-pair of a stamp `t` and a variable `x` that `stampedReads` collects. -/
-theorem stampedReads_of_freeVars_lower {Γ : UnorderedProgram} (hS : Γ.stateFunctions = [])
+/-- **Every name the erasure reads is collected.** Each free variable of the erasure of `e` at the
+ambient stamp `s` is the name `t.ident x` of a pair of a stamp `t` and a variable `x` that
+`stampedReads` collects. -/
+theorem stampedReads_of_freeVars_lower {Γ : UnorderedProgram}
     {e : Expr} {s : StateLabel} {x : Core.CoreIdent} {ty : Option LMonoTy}
     (h : (x, ty) ∈ (LocExpr.lower Γ e s).freeVars) :
     ∃ p ∈ stampedReads Γ e s, x = p.1.ident p.2 := by
-  have hx := HeapExplicit.LocExpr.freeVars_lower Γ hS e x ty h
-  rw [← stampedReads_ident hS e s] at hx
+  have hx := HeapExplicit.LocExpr.freeVars_lower Γ e x ty h
+  rw [← stampedReads_ident e s] at hx
   obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx
   exact ⟨p, hp, rfl⟩
 
@@ -131,8 +131,8 @@ end
 mutual
 /-- Dropping the type annotations keeps whether an expression at a stamp reads a location that
 is not a variable. -/
-theorem hasRead_stripTys : ∀ (e : Expr) (s : StateLabel := .current),
-    (stripTys e).hasRead s = e.hasRead s
+theorem hasRead_stripTys {rd : ReadsOf} : ∀ (e : Expr) (s : StateLabel := .current),
+    (stripTys e).hasRead s rd = e.hasRead s rd
   | .const .., _ | .op .., _ | .bvar .., _ => rfl
   | .read _ l _, s => hasRead_stripLocTys l s
   | .abs _ _ _ e, s => by simp only [stripTys, LocExpr.hasRead]; exact hasRead_stripTys e s
@@ -143,8 +143,8 @@ theorem hasRead_stripTys : ∀ (e : Expr) (s : StateLabel := .current),
       hasRead_stripTys y s]
 /-- Dropping the type annotations keeps whether the read of a location at a stamp reads a
 location that is not a variable. -/
-theorem hasRead_stripLocTys : ∀ (l : Location) (s : StateLabel := .current),
-    (stripLocTys l).hasRead s = l.hasRead s
+theorem hasRead_stripLocTys {rd : ReadsOf} : ∀ (l : Location) (s : StateLabel := .current),
+    (stripLocTys l).hasRead s rd = l.hasRead s rd
   | .var _, s => by cases s <;> rfl
   | .field _ _, _ | .elem _ _, _ => rfl
   | .stateAt e t, _ => hasRead_stripTys e t
@@ -180,8 +180,8 @@ theorem ExprRel.timePure {Γ : UnorderedProgram} {e e' : Expr} (h : ExprRel Γ e
   rw [← timePure_stripTys e', h.2, timePure_stripTys]
 
 /-- Related expressions both read a location that is not a variable, or neither does. -/
-theorem ExprRel.hasRead {Γ : UnorderedProgram} {e e' : Expr} (h : ExprRel Γ e e') :
-    e'.hasRead = e.hasRead := by
+theorem ExprRel.hasRead {Γ : UnorderedProgram} {e e' : Expr} {rd : ReadsOf} (h : ExprRel Γ e e') :
+    e'.hasRead .current rd = e.hasRead .current rd := by
   rw [← hasRead_stripTys e', h.2, hasRead_stripTys]
 
 /-- Related applications are the applications of related functions to related arguments. -/
@@ -224,16 +224,22 @@ theorem ExprRel.abs_iff {Γ : UnorderedProgram} {m : Core.ExpressionMetadata} {n
     LExpr.abs.injEq, true_and]
   grind
 
-/-- Related quantifications have binder annotations the relation reads alike and related
-triggers and bodies. -/
+/-- Related quantifications have the same binder annotation and related triggers and bodies. -/
 theorem ExprRel.quant_iff {Γ : UnorderedProgram} {m : Core.ExpressionMetadata}
     {k : QuantifierKind} {n : String} {ty ty' : Option LMonoTy} {tr tr' b b' : Expr} :
     ExprRel Γ (.quant m k n ty tr b) (.quant m k n ty' tr' b') ↔
-      ty'.map (Sem.eraseMono Γ) = ty.map (Sem.eraseMono Γ) ∧ ExprRel Γ tr tr' ∧
-        ExprRel Γ b b' := by
-  simp only [ExprRel, Sem.eraseExpr, LocExpr.lower, LExpr.eraseFvarTys, stripTys,
-    LExpr.quant.injEq, true_and]
-  grind
+      ty' = ty ∧ ExprRel Γ tr tr' ∧ ExprRel Γ b b' := by
+  constructor
+  · rintro ⟨h1, h2⟩
+    simp only [stripTys, LExpr.quant.injEq, true_and] at h2
+    obtain ⟨rfl, h2t, h2b⟩ := h2
+    simp only [Sem.eraseExpr, LocExpr.lower, LExpr.eraseFvarTys, LExpr.quant.injEq, true_and,
+      eraseFvarTys_guardObj, guardObj_inj] at h1
+    exact ⟨rfl, ⟨h1.1, h2t⟩, ⟨h1.2, h2b⟩⟩
+  · rintro ⟨rfl, ⟨h1t, h2t⟩, ⟨h1b, h2b⟩⟩
+    refine ⟨?_, by simp only [stripTys, h2t, h2b]⟩
+    simp only [Sem.eraseExpr] at h1t h1b
+    simp only [Sem.eraseExpr, LocExpr.lower, LExpr.eraseFvarTys, eraseFvarTys_guardObj, h1t, h1b]
 
 /-- Related conditionals have related conditions and branches. -/
 theorem ExprRel.ite_iff {Γ : UnorderedProgram} {m : Core.ExpressionMetadata}
@@ -609,12 +615,10 @@ theorem ProcRel.same {Γ : UnorderedProgram} {p p' : Procedure} (h : ProcRel Γ 
   ⟨congrArg (·.name) h.eq, congrArg (·.inputs) h.eq, congrArg (·.outputs) h.eq,
     congrArg (·.throws) h.eq, congrArg (·.md) h.eq, congrArg (·.modifies) h.eq⟩
 
-/-- Related bodies have the same entry, handlers, opacity and invariants. -/
+/-- Related bodies have the same entry, handlers and opacity. -/
 theorem BodyRel.same {Γ : UnorderedProgram} {b b' : Body} (h : BodyRel Γ b b') :
-    b'.cfg.entry = b.cfg.entry ∧ b'.handlers = b.handlers ∧ b'.isOpaque = b.isOpaque ∧
-      b'.invariants = b.invariants :=
-  ⟨congrArg (·.cfg.entry) h.1, congrArg (·.handlers) h.1, congrArg (·.isOpaque) h.1,
-    congrArg (·.invariants) h.1⟩
+    b'.cfg.entry = b.cfg.entry ∧ b'.handlers = b.handlers ∧ b'.isOpaque = b.isOpaque :=
+  ⟨congrArg (·.cfg.entry) h.1, congrArg (·.handlers) h.1, congrArg (·.isOpaque) h.1⟩
 
 /-- Related preconditions have the same metadata and freeness. -/
 theorem PreRel.same {Γ : UnorderedProgram} {a b : Precondition} (h : PreRel Γ a b) :
@@ -634,7 +638,7 @@ theorem ProcRel.isAbstract {Γ : UnorderedProgram} {p p' : Procedure} (h : ProcR
   revert hb
   unfold BodyOptRel
   cases p.body <;> cases p'.body <;> simp only [OptRel] <;> intro hb
-  all_goals first | trivial | exact hb.elim | exact hb.same.2.2.1
+  all_goals first | trivial | exact hb.elim | exact hb.same.2.2
 
 /-- Every expression of a list is related to itself. -/
 theorem exprRel₂_refl (Γ : UnorderedProgram) (l : List Expr) : List.Rel₂ (ExprRel Γ) l l :=
@@ -668,7 +672,7 @@ theorem CmdRel.arrayTys {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdRel Γ c 
 /-- Related bodies mention the same array types. -/
 theorem BodyRel.arrayTys {Γ : UnorderedProgram} {b b' : Body} (h : BodyRel Γ b b') :
     bodyArrayTys b' = bodyArrayTys b :=
-  (h.2.flatMap_eq fun ⟨_, _⟩ ⟨_, _⟩ hb => hb.2.1.flatMap_eq fun _ _ hc => hc.arrayTys.symm).symm
+  (h.2.1.flatMap_eq fun ⟨_, _⟩ ⟨_, _⟩ hb => hb.2.1.flatMap_eq fun _ _ hc => hc.arrayTys.symm).symm
 
 /-- Related procedures mention the same array types. -/
 theorem ProcRel.arrayTys {Γ : UnorderedProgram} {p p' : Procedure} (h : ProcRel Γ p p') :
@@ -727,11 +731,6 @@ theorem BaseRel.timePure {Γ : UnorderedProgram} {c c' : Cmd CortexExpression}
     · simp only [IRCmd.exprs, LocRel.timePure h.1]
   all_goals simp only [IRCmd.exprs, List.all_cons, List.all_nil, h.2.2.timePure]
 
-/-- Related base commands read the same stamped store. -/
-theorem BaseRel.checkStore {Γ : UnorderedProgram} {c c' : Cmd CortexExpression}
-    (h : BaseRel Γ c c') (s : CState) (σ : Store) : s.checkStore c' σ = s.checkStore c σ := by
-  simp only [CState.checkStore, h.timePure]
-
 /-- Related base commands are both writes of a location that is not a variable, or neither
 is. -/
 theorem BaseRel.noLocWrite {Γ : UnorderedProgram} {c c' : Cmd CortexExpression}
@@ -745,8 +744,8 @@ theorem BaseRel.noLocWrite {Γ : UnorderedProgram} {c c' : Cmd CortexExpression}
   all_goals simp [NoLocWrite]
 
 /-- Related base commands both read a location that is not a variable, or neither does. -/
-theorem BaseRel.cmdHasRead {Γ : UnorderedProgram} {c c' : Cmd CortexExpression}
-    (h : BaseRel Γ c c') : cmdHasRead c' = cmdHasRead c := by
+theorem BaseRel.cmdHasRead {Γ : UnorderedProgram} {c c' : Cmd CortexExpression} {rd : ReadsOf}
+    (h : BaseRel Γ c c') : cmdHasRead c' rd = cmdHasRead c rd := by
   cases c <;> cases c' <;> simp only [BaseRel] at h <;> (try exact h.elim)
   case init.init _ _ e _ _ _ e' _ =>
     cases e <;> cases e' <;> simp only [RhsRel] at h <;> (try exact h.2.2.2.elim)
@@ -1041,6 +1040,11 @@ theorem eraseMono_eq : Sem.eraseMono Γ' = Sem.eraseMono Γ := by
   simp only [Sem.eraseMono, constrainedValueTy_rel hc.cons,
     HeapExplicit.eraseRefs_congr hc.composites_eq]
 
+/-- The calls of the output's operators and quantifiers read what those of the input read. -/
+theorem sfReads : Γ'.sfReads = Γ.sfReads :=
+  UnorderedProgram.sfReads_congr (congrArg (·.stateFunctions) hc.eq)
+    (binderTags_congr hc.eraseMono_eq hc.composites_eq)
+
 /-- Related programs read type schemes alike. -/
 theorem eraseTy_eq : Sem.eraseTy Γ' = Sem.eraseTy Γ := by
   funext t; cases t; simp only [Sem.eraseTy, hc.eraseMono_eq]
@@ -1049,13 +1053,13 @@ theorem eraseTy_eq : Sem.eraseTy Γ' = Sem.eraseTy Γ := by
 theorem eraseExpr_eq : Sem.eraseExpr Γ' = Sem.eraseExpr Γ := by
   funext e
   exact LocExpr.lower_congr hc.eraseMono_eq (fun r => by rw [hc.eq]; rfl)
-    (congrArg (·.stateFunctions) hc.eq) e
+    (congrArg (·.stateFunctions) hc.eq) hc.composites_eq e
 
 /-- Related programs read base commands alike. -/
 theorem eraseCmd_eq : eraseCmd Γ' = eraseCmd Γ := by
   funext c
   exact eraseCmd_congr hc.eraseMono_eq (fun r => by rw [hc.eq]; rfl) (congrArg (·.stateFunctions)
-      hc.eq) c
+      hc.eq) hc.composites_eq c
 
 /-- Related programs evaluate alike. -/
 theorem ceval_eq : Sem.ceval Γ' = Sem.ceval Γ := by
@@ -1259,7 +1263,7 @@ theorem constrainedVars_rel (ps : List (Core.Expression.Ident × LTy)) {b b' : O
   unfold BodyOptRel
   cases b <;> cases b' <;> simp only [OptRel] <;> intro hb
   all_goals first | trivial | exact hb.elim | skip
-  refine foldl_rel₂ (fun m _ _ hl => ?_) hb.2 _
+  refine foldl_rel₂ (fun m _ _ hl => ?_) hb.2.1 _
   refine foldl_rel₂ (fun m c c' hc => ?_) hl.2.1 _
   cases c <;> cases c' <;> (try rename_i a a'; cases a <;> cases a') <;>
     simp_all [CmdRel, BaseRel]
@@ -1288,7 +1292,7 @@ theorem stateCheckEvents_rel {cs cs' : List (Cmd CortexExpression)}
   | nil => exact EvRel.nil
   | cons hab _ ih =>
     simp only [List.flatMap_cons]
-    rw [congrFun hc.eraseCmd_eq, hab.readsHeap, hab.checkStore]
+    rw [congrFun hc.eraseCmd_eq, hab.readsHeap]
     exact (hc.checkEvents_rel (.cons hab .nil) _ _).append ih
 
 /-- **The checks of a constrained type on related expressions are related.** -/
@@ -1553,7 +1557,7 @@ theorem assumeEnsuresEvents_rel {p p' : Procedure} (h : ProcRel Γ p p') (f : Fa
   unfold assumeEnsuresEvents postEventsAt
   rw [hc.eraseExpr_eq, hc.entryOld_eq, h.same.2.1, h.same.2.2.1]
   refine EvRel.map (fun a b hab => ?_) h.ensures
-  rw [hab.same.1, hab.same.2.1, hab.2.timePure]
+  rw [hab.same.1, hab.same.2.1]
   exact ⟨rfl, rfl, rfl, hab.2.eval _ _⟩
 
 /-- The postcondition events of a normal return of procedures with related postconditions are
@@ -1564,7 +1568,7 @@ theorem ensuresEvents_rel {ens ens' : List Postcondition} (h : List.Rel₂ (Post
   unfold ensuresEvents postEventsAt
   rw [hc.eraseExpr_eq, hc.entryOld_eq]
   refine EvRel.map (fun a b hab => ?_) (filter_rel₂ (fun a b hab => by rw [hab.same.2.2]) h)
-  rw [hab.same.1, hab.same.2.1, hab.2.timePure]
+  rw [hab.same.1, hab.same.2.1]
   exact ⟨rfl, rfl, rfl, hab.2.eval _ _⟩
 
 /-- A failed precondition of an unwrap fails in the related procedure. -/

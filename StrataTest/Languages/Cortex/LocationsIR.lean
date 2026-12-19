@@ -6,6 +6,7 @@
 module
 
 meta import StrataTest.Languages.Cortex.HandBuilt
+meta import Strata.Languages.Core
 
 /-!
 # Cortex expressions that read and write locations, on the IR
@@ -64,7 +65,8 @@ def fieldRead : LocExpr :=
 #guard (Location.var ⟨"x", ()⟩).toIdent? == some ⟨"x", ()⟩
 #guard LocExpr.lower accounts fieldRead ==
   readT .int (apiVar heapIdent.name) (apiVar "o") (fieldConst balance .int)
-#guard (LExpr.freeVars (LocExpr.lower accounts allNonNegative)).map (·.1) == [heapIdent]
+-- The guard of a quantifier over objects (`Sem.guardObj`) reads `$heap` too.
+#guard ((LExpr.freeVars (LocExpr.lower accounts allNonNegative)).map (·.1)).eraseDups == [heapIdent]
 #guard LocExpr.lower accounts elemRead ==
   unsupportedRead Core.coreLoc (.app Core.coreLoc (apiVar "a") (apiVar "i"))
 
@@ -213,6 +215,74 @@ def tagAssert : UnorderedProgram :=
 #guard match LowerCompositesRef.refuseInternalNames tagReceiver with | .error _ => true | .ok _ => false
 #guard match LowerCompositesRef.refuseInternalNames tagAssert with | .error _ => true | .ok _ => false
 #guard match Interp.prepare viaReceiver with | .error _ => true | .ok _ => false
+
+/-! ### Allocated objects
+
+`HeapExplicit` guards a quantifier over a class to the objects allocated in `$heap`. An entry
+procedure that allocates nothing may start from a heap that holds no object, so
+`exists (Account o) -> true` does not verify there; after `o := new Account` it does. The
+program enters the route at `LowerCompositesRef.heapApiPass`, with the binder at its class type,
+so that `HeapExplicit` guards it. -/
+
+/-- `exists (Account o) -> true`. -/
+def someAccount : LocExpr :=
+  .quant Core.coreLoc .exist "o" (some (.tcons "Account" [])) (.const Core.coreLoc (.boolConst true))
+    (.const Core.coreLoc (.boolConst true))
+
+/-- `main` asserting `someAccount`, after `a := new Account` when `alloc`. -/
+def someAccountProgram (alloc : Bool) : UnorderedProgram :=
+  let new : List IRCmd := [.cmd (.init (idn "a") (mono (.tcons "Account" [])) .nondet .empty),
+    .new (idn "a") "Account" [] .empty]
+  { mkProg "main" [] [] "E"
+      [("E", blk ((if alloc then new else []) ++ [.cmd (.assert "some" someAccount .empty)]) fin)]
+    with composites := [accountDecl] }
+
+/-- The passes of the route `r` from `LowerCompositesRef.heapApiPass` on. -/
+def fromHeapApiPass (r : HeapRoute) : List Pass :=
+  let ps := routeLoweringPasses r
+  ps.drop (((ps.findIdx? (·.name == "HeapExplicit")).getD 1) - 1)
+
+/-- The outcome of each obligation of `prog` after `fromHeapApiPass` on the monolithic and the
+per-field heap, on the heap API with Core's concrete heap, and on the axiomatic heap
+(`heapApiAxiomaticPrelude`), each with its route's options. The concrete heaps get cvc5's
+model-based quantifier instantiation (`mbqi`), as `heapApiVerifyOptions` gives the heap API: the
+goal is a quantifier over objects, which cvc5 answers `unknown` without it. -/
+def verifyHeapRoutes (prog : UnorderedProgram) : IO Unit := do
+  let base := { Core.VerifyOptions.quiet with vcgen := .symexec .default }
+  let mbqi := { base with solverOptions := base.solverOptions.push ("mbqi", "true") }
+  let routes : List (String × HeapRoute × (Core.Program → Core.Program) × Core.VerifyOptions) :=
+    [("monolithic", .monolithic, id, mbqi), ("perField", .perField, id, mbqi),
+     ("heapApi", .heapApi, id, heapApiVerifyOptions base),
+     ("axiomatic", .heapApi, fun c => { c with decls := heapApiAxiomaticPrelude ++ c.decls },
+       heapApiAxiomaticVerifyOptions base)]
+  for (name, r, pre, opts) in routes do
+    match runPasses (fromHeapApiPass r) (.unordered prog) >>=
+        fun p => ToCore.programToCore p (heapApi := r matches .heapApi) with
+    | .error e => IO.println s!"{name}: error {e}"
+    | .ok core =>
+      let rs ← EIO.toIO (fun e => IO.Error.userError (toString e))
+        (Strata.Core.verifyProgram (pre core) opts)
+      for x in rs do IO.println s!"{name}: {x.obligation.label}: {x.formatOutcome}"
+
+/--
+info: monolithic: some: ❌ fail
+perField: some: ❌ fail
+heapApi: some: ❓ unknown
+axiomatic: some: ❌ fail
+-/
+#guard_msgs in
+#eval verifyHeapRoutes (someAccountProgram false)
+
+/--
+info: monolithic: some: ✅ pass
+perField: some: ✅ pass
+heapApi: Heap.new_freshFor: ✅ pass
+heapApi: Heap.new_mark: ✅ pass
+heapApi: some: ✅ pass
+axiomatic: some: ✅ pass
+-/
+#guard_msgs in
+#eval verifyHeapRoutes (someAccountProgram true)
 
 end Cortex.LocationsIRTest
 

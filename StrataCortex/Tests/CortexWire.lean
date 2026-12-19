@@ -1777,15 +1777,16 @@ Core type checking succeeded.
 #guard_msgs in
 #eval typeCheckBoth modifiesProgram
 
-/-! On every route, the program that `CopyAssignedInputs`, the last pass, receives satisfies
+/-! On every route, the program that `CopyAssignedInputs`, the pass before the last
+(`LowerOld.inputsPass`), receives satisfies
 `copyNamesFree`, the premise of its correctness theorem, though `LowerGlobals` has made the heap
 `$heap` a parameter of `wr` on the monolithic route: `$heap` is no input that `wr` assigns. -/
 
 #guard [Cortex.HeapRoute.monolithic, .perField, .heapApi].all fun r =>
   let ps := Cortex.Cleanup.pass :: Cortex.routeLoweringPasses r
-  ps.getLast?.map (·.name) == some "CopyAssignedInputs" &&
+  ps.dropLast.getLast?.map (·.name) == some "CopyAssignedInputs" &&
   match Cortex.wireToCortex modifiesProgram with
-  | .ok m => match Cortex.runPasses ps.dropLast (.unordered m) with
+  | .ok m => match Cortex.runPasses ps.dropLast.dropLast (.unordered m) with
     | .ok q => Cortex.CopyAssignedInputs.copyNamesFree q.ctx
     | .error _ => false
   | .error _ => false
@@ -2886,12 +2887,7 @@ meta def emptyResult : Wire.Program :=
 -- `int` of `Empty`, so its declaration assumes nothing and `a` fails; the call's result is
 -- assumed of `Empty` only on the call's normal path, after `a`.
 /--
-info:
-
-Obligation a: failed!
-
-Result obtained during evaluation.
-obligations: [a, uncaught_exception, constraint_Empty_2, constraint_Empty_0]
+info: obligations: [a, uncaught_exception, constraint_Empty_2, constraint_Empty_0]
 a: ❌ fail
 uncaught_exception: ❌ fail
 constraint_Empty_2: ✅ pass
@@ -2923,7 +2919,7 @@ datatype $Heap {
 };
 procedure q (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
-  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } ;
 procedure main (out x : int)
@@ -2936,6 +2932,7 @@ cfg $cteEntry {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {

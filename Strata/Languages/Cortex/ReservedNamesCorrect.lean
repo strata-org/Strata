@@ -98,7 +98,7 @@ theorem reservedNamesPass_ok {Γ : UnorderedProgram} {q : Program}
     (h : reservedNamesPass.run (.unordered Γ) = .ok q) : q = .unordered Γ ∧ ReservedNamesOk Γ := by
   simp only [reservedNamesPass, Pass.onUnordered] at h
   repeat (split at h; · cases h)
-  rename_i h1 _ h2 _ h3 _ h4 _ h5 _ h6 _ h7 _ h8 _ h9 _ h10 _ h11 _ _
+  rename_i h1 _ _ _ h2 _ h3 _ h4 _ h5 _ h6 _ h7 _ h8 _ h9 _ h10 _ h11 _ _
   cases h
   refine ⟨rfl, fun n hn => ?_, nil_of_not_cons fun a t e => h2 a.1 a.2 t e, nil_of_not_cons h3,
     nil_of_not_cons h4, nil_of_not_cons h5, nil_of_not_cons h6, nil_of_not_cons h7,
@@ -213,10 +213,19 @@ theorem ReservedNamesOk.simCtx {Γ : UnorderedProgram} (h : ReservedNamesOk Γ) 
     rintro rfl
     cases h1
   names n hn := by
-    rintro rfl
-    have := h.not_prefix (front_mem hn) (pre := "$dispatch") (by decide)
-    rw [isPrefixOf_of_toList (by simp [LowerDispatch.testVar])] at this
-    cases this
+    have hpf := fun pre (hp : pre ∈ reservedPrefixes) => h.not_prefix (front_mem hn) hp
+    refine ⟨?_, fun hs => ?_⟩
+    · rintro rfl
+      have := hpf "$dispatch" (by decide)
+      rw [isPrefixOf_of_toList (by simp [LowerDispatch.testVar])] at this
+      cases this
+    · rcases stampVar?_some hs with hp | rfl
+      · have := hpf "old @" (by decide)
+        rw [isPrefixOf_of_toList hp] at this
+        cases this
+      · have := hpf "old $dispatch" (by decide)
+        rw [isPrefixOf_of_toList (by simp [LowerDispatch.testVar])] at this
+        cases this
   bool := by
     have hb := h.bool
     simp only [boolTypes, List.filter_eq_nil_iff, List.mem_append, List.mem_map,
@@ -269,9 +278,24 @@ private theorem ensures_var {p : Procedure} {post : Postcondition} (hp : post �
 /-- **`InoutArgs`' premise `tempNamesFree`** holds of a program `reservedNamesPass` accepts. -/
 theorem ReservedNamesOk.tempNamesFree {Γ : UnorderedProgram} (h : ReservedNamesOk Γ) :
     InoutArgs.tempNamesFree Γ = true := by
-  simp only [InoutArgs.tempNamesFree, List.all_eq_true, Bool.not_eq_true']
+  simp only [InoutArgs.tempNamesFree, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true']
   intro n hn
-  exact h.not_prefix (front_mem hn) (by decide)
+  refine ⟨h.not_prefix (front_mem hn) (by decide), ?_⟩
+  cases hs : stampVar? n with
+  | none => rfl
+  | some m =>
+    simp only [Option.all_some]
+    cases ht : InoutArgs.tempPfx.isPrefixOf m
+    · rfl
+    · rcases stampVar?_some hs with hp | rfl
+      · have h1 := h.not_prefix (front_mem hn) (pre := "old @") (by decide)
+        rw [isPrefixOf_of_toList hp] at h1
+        cases h1
+      · have h1 := h.not_prefix (front_mem hn) (pre := "old $inoutArg") (by decide)
+        obtain ⟨t, ht'⟩ := CopyAssignedInputs.isPrefixOf_iff.1 ht
+        rw [isPrefixOf_of_toList
+          ⟨t, by simp [String.toList_append, ← ht', InoutArgs.tempPfx]⟩] at h1
+        cases h1
 
 /-- **`InoutArgs`' premise `unwrapNoInout`** holds of a program `reservedNamesPass` accepts. -/
 theorem ReservedNamesOk.unwrapNoInout {Γ : UnorderedProgram} (h : ReservedNamesOk Γ) :

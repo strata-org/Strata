@@ -309,6 +309,7 @@ structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀'
   inputs : ∀ x ∈ p.inputs.map Prod.fst, (s₀.env.store x).isSome
   exn : s₀.exn = none ∧ s₀'.exn = none
   constrained : HeapConstrained (Program.unordered Γ).ctx f s₀.heap
+  times : StampsOff s₀.times s₀'.times
 
 /-- The output's result `r'` of the lowering of the body of `p` is related to the input's `r`: the
 same kind and exception, related states for the body's temporaries and variables assumed safe,

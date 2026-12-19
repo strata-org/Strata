@@ -66,10 +66,16 @@ def copyPositions (p : Procedure) (lhs : List Core.Expression.Ident) (args : Lis
     | some a, some x, some (_, ty) => if inPlace lhs args i j then none else some (i, j, a, x, ty)
     | _, _, _ => none
 
+/-- A read set (`ReadsOf`) that reads `$heap` at every quantifier binder: what the erasure of a
+quantifier over objects reads (`UnorderedProgram.sfReads`), for every binder type. -/
+@[expose] def binderReads : ReadsOf
+  | .op _ => []
+  | .binder _ => [heapIdent]
+
 /-- The erasure of the expression `e` reads a variable named `x`: one of its variables, or `$heap`
-for a read of a field or an element. -/
+for a read of a field or an element or for a quantifier (`binderReads`). -/
 def reads (e : Expr) (x : Core.Expression.Ident) : Bool :=
-  (LocExpr.hfvs e).any (·.name == x.name)
+  (LocExpr.hfvs e .current binderReads).any (·.name == x.name)
 
 /-- The expression `e` is a read of a field `o.f`. On the route to Core the pass runs after
 `HeapExplicit.pass`, which lowers every read of a field location to a `Heap.read` term, so no
@@ -206,7 +212,7 @@ def procRefusal? (prog : UnorderedProgram) (p : Procedure) : Option String :=
     (blk.cmds.findSome? (callRefusal? prog)).map fun e => s!"procedure '{p.name}': {e}"
 
 /-- The pass, on a program none of whose bodies has handlers and none of whose procedures has
-`throws`, as `LowerExceptions` leaves it, without time binders and state-reading functions
+`throws`, as `LowerExceptions` leaves it, without state-reading functions and time binders
 (`UnorderedProgram.timeBinderRefusal?`), as `HeapExplicit` leaves it, and none of whose calls it
 refuses (`procRefusal?`). -/
 def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
@@ -214,6 +220,8 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
     .error "a procedure has exception handlers, which LowerExceptions removes"
   else if !prog.procedures.all (fun p => p.throws.isNone) then
     .error "a procedure has a throws clause, which LowerExceptions removes"
+  else if !prog.stateFunctions.isEmpty then
+    .error "the program has a state-reading function, which only the route to Core lowers"
   else match prog.timeBinderRefusal? with
   | some e => .error e
   | none => match prog.procedures.findSome? (procRefusal? prog) with

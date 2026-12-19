@@ -1083,13 +1083,14 @@ private theorem heapExplicit_ok : (HeapExplicit.run boxProg).isOk = true := by
     simp [programNames, closedName, apiTypes, apiFuncs, fieldConsts, opaqueFunc, programFields,
       boxProg, fieldConstName, heapNewName, LFuncG.mk, toString]
   have hr : (programNames boxProg ++ boxProg.procedures.flatMap procVarNames ++
-      constraintVarNames boxProg).find? reservedName = none := by
+      constraintVarNames boxProg ++
+      boxProg.stateFunctions.flatMap (·.globals.map (·.1.name))).find? reservedName = none := by
     simp [programNames, procVarNames, constraintVarNames, boxProg, reservedName, heap_off,
       List.isPrefixOf, pfx, allocBody, IRCmd.readField, mkFvar, nullE, oneBlock, LocExpr.hfvs,
           LocExpr.fvs, Location.exprs,
       Location.assigned, Body.used, IRCmd.usedVars, Body.declared, IRCmd.declared,
-      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, heapVar,
-      readHeapVar, Core.CoreIdent.mkOld, Core.CoreIdent.oldStr, boxInits]
+      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, boxInits, Cortex.Sem.stampVar?_of_noOld,
+      Cortex.Sem.old_off]
   have he : erasureStable boxProg = true := by
     simp only [erasureStable, hel, List.all_nil, Bool.and_true]
     simp [eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedValueTyList,
@@ -1104,7 +1105,18 @@ private theorem heapExplicit_ok : (HeapExplicit.run boxProg).isOk = true := by
       isRefName, UnorderedProgram.findComposite?, compositeTy, LMonoTy.int, safeMono?, hasSafeT,
       isNullableTy, nullableName, tcon, List.lookup]
   have hie : inputError? boxProg = none := by
-    simp only [inputError?, show badInit? boxProg = none by decide +kernel]
+    simp only [inputError?, show oldLocal? boxProg = none by
+        simp [oldLocal?, bodyCompVars, compVars, boxProg, allocBody, IRCmd.readField, mkFvar,
+          nullE, oneBlock, IRCmd.exprs, IRCmd.updated, IRCmd.declared, LocExpr.fvs,
+          Location.exprs, Location.assigned, boxInits, TransferCmd.guards, Cortex.Sem.old_off,
+          List.isPrefixOf, Core.CoreIdent.oldStr],
+      show badInit? boxProg = none by decide +kernel,
+      show badStampName? boxProg = none by
+        simp [badStampName?, stampName, boxProg, allocBody, IRCmd.readField, mkFvar, nullE,
+          oneBlock, IRCmd.exprs, LocExpr.hfvs, Location.hfvs, UnorderedProgram.sfReads,
+          UnorderedProgram.findStateFunc?, StateLabel.ident, heapIdent, heapVar, reservedName,
+          heap_off, List.isPrefixOf, pfx, Cortex.Sem.stampVar?_of_noOld, Cortex.Sem.old_off,
+          readHeapVar, Location.exprs, boxInits]]
     simp +decide [boxProg, allocBody, IRCmd.readField, mkFvar, nullE, oneBlock, heapCmdTyped,
         newInitsOff, newCanon, canonInits,
       newFields, List.lookup,
@@ -1159,7 +1171,7 @@ theorem heapExplicit_nonvacuous (params : Core.Logic.InitEnvWFParams)
       hl]
     rfl
   have hfr : HeapExplicit.EntryPre boxProg allocEntry := by
-    refine ⟨⟨?_, by simp [allocEntry]⟩, _, rfl, rfl⟩
+    refine ⟨⟨?_, by simp [allocEntry, allocFrame]⟩, _, rfl, rfl⟩
     simp [HeapExplicit.FrameFresh, allocEntry, allocFrame, allocBody, IRCmd.readField, mkFvar,
       nullE, oneBlock, LocExpr.hfvs, LocExpr.fvs, Location.exprs, Location.assigned, Body.used,
       IRCmd.usedVars, Body.declared, IRCmd.declared, IRCmd.exprs, IRCmd.updated, HeapExplicit.pfx,
@@ -1222,13 +1234,13 @@ private theorem heapExplicit_holder_ok : (HeapExplicit.run holderProg).isOk = tr
     simp [programNames, closedName, apiTypes, apiFuncs, fieldConsts, opaqueFunc, programFields,
       holderProg, boxProg, holderDt, fieldConstName, heapNewName, LFuncG.mk, toString]
   have hr : (programNames holderProg ++ holderProg.procedures.flatMap procVarNames ++
-      constraintVarNames holderProg).find? reservedName = none := by
+      constraintVarNames holderProg ++
+      holderProg.stateFunctions.flatMap (·.globals.map (·.1.name))).find? reservedName = none := by
     simp [programNames, procVarNames, constraintVarNames, holderProg, boxProg, holderDt,
       reservedName, heap_off, List.isPrefixOf, pfx, holderBody, oneBlock, Body.used,
       Body.declared, IRCmd.declared, IRCmd.exprs, IRCmd.usedVars, IRCmd.updated,
-      LExpr.LExpr.getVars, mkFvar, apiCall, Lambda.LExpr.mkApp, heapVar, readHeapVar,
-          Core.CoreIdent.mkOld,
-      Core.CoreIdent.oldStr]
+      LExpr.LExpr.getVars, mkFvar, apiCall, Lambda.LExpr.mkApp, Cortex.Sem.stampVar?_of_noOld,
+      Cortex.Sem.old_off]
   have he : erasureStable holderProg = true := by
     simp only [erasureStable, hel, List.all_nil, Bool.and_true]
     simp [eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedValueTyList,
@@ -1243,7 +1255,18 @@ private theorem heapExplicit_holder_ok : (HeapExplicit.run holderProg).isOk = tr
       UnorderedProgram.findComposite?, boxProg, compositeTy, holderTy, LMonoTy.int, safeMono?,
       hasSafeT, isNullableTy, nullableName, tcon, List.lookup]
   have hie : inputError? holderProg = none := by
-    simp only [inputError?, show badInit? holderProg = none by decide +kernel]
+    simp only [inputError?, show oldLocal? holderProg = none by
+        simp [oldLocal?, bodyCompVars, compVars, holderProg, boxProg, holderBody, oneBlock,
+          IRCmd.exprs, IRCmd.updated, IRCmd.declared, LExpr.LExpr.getVars, mkFvar, apiCall,
+          Lambda.LExpr.mkApp, TransferCmd.guards, Cortex.Sem.old_off, List.isPrefixOf,
+          Core.CoreIdent.oldStr],
+      show badInit? holderProg = none by decide +kernel,
+      show badStampName? holderProg = none by
+        simp [badStampName?, stampName, holderProg, boxProg, holderBody, oneBlock, IRCmd.exprs,
+          LocExpr.hfvs, Location.hfvs, mkFvar, apiCall, Lambda.LExpr.mkApp,
+          UnorderedProgram.sfReads, UnorderedProgram.findStateFunc?, StateLabel.ident, heapIdent,
+          heapVar, reservedName, heap_off, List.isPrefixOf, pfx, Cortex.Sem.stampVar?_of_noOld,
+          Cortex.Sem.old_off]]
     simp [holderProg, holderBody, oneBlock, heapCmdTyped, newInitsOff, newCanon, boxProg]
   unfold run
   dsimp only
@@ -1331,7 +1354,7 @@ theorem heapExplicit_premises_noConstr (params : Core.Logic.InitEnvWFParams) :
     decide +kernel
   refine ⟨Γ', st', ⟨env₀.store.update (HeapExplicit.ident HeapExplicit.heapVar)
       (entryHeap fac env₀.store), fac⟩, hrun, hlow,
-    ⟨⟨?_, by simp [holderEntry]⟩, _, rfl, rfl⟩,
+    ⟨⟨?_, by simp [holderEntry, holderFrame]⟩, _, rfl, rfl⟩,
     ⟨⟨rfl, rfl⟩, safeStart_alloc.storeSafe, heapClosed_holder,
       heapConstrained_of_nil (by decide) _ _⟩,
     initEnvWF_holder (params.extend [HeapExplicit.pfx])⟩

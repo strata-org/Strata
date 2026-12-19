@@ -7,14 +7,14 @@ module
 meta import Strata.Languages.Cortex.TypeCheck
 
 /-!
-# Functions that read state: the checks of `TypeCheck.timeCheck` and the route's refusal
+# Functions that read state: the checks of `TypeCheck.timeCheck` and the refusal of time binders
 
 Each test builds a Cortex program with state-reading functions and pins the result of
 `TypeCheck.timeCheck` on it: the body of a state-reading function reads only its inputs, the heap
 and the globals it declares, which are globals of the program; no two functions share a name
 (a function, a state-reading function `f` or its Core function `f$heap`); a call of `f` has as
-many arguments as `f` has inputs and no program names `f$heap`. The route to Core refuses every
-program with a state-reading function (`UnorderedProgram.timeBinderRefusal?`).
+many arguments as `f` has inputs and no program names `f$heap`. The refusal of time binders
+(`UnorderedProgram.timeBinderRefusal?`) accepts a program with a state-reading function.
 -/
 
 open Cortex Lambda
@@ -86,9 +86,8 @@ meta def prog (fs : List StateFunc) (gs : List String := []) : UnorderedProgram 
     (prog [sf "f" (.read Core.coreLoc (.stateAt (rd "x") .entry) none)]))
   == "function f: the body has a time binder"
 
--- The route to Core refuses a program with a state-reading function, and accepts one without.
-#guard (prog [sf "f" (rd "x")]).timeBinderRefusal?
-  == some "the program has a state-reading function, which the route to Core does not lower"
+-- The refusal of time binders accepts a program with or without a state-reading function.
+#guard (prog [sf "f" (rd "x")]).timeBinderRefusal? == none
 #guard (prog []).timeBinderRefusal? == none
 
 /-- The result of the type checker, as `ok` or its message. -/

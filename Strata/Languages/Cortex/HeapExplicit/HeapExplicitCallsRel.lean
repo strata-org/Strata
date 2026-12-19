@@ -41,17 +41,27 @@ public section
 @[expose] def ExprHeapRead (e : CExpr) : Prop :=
   ∀ x ty, (x, ty) ∈ e.freeVars → ¬ pfx.isPrefixOf x.name ∨ x = ident heapVar
 
-/-- A check: an assertion or an assumption without a time binder whose erased condition names, of
-the names with the prefix `$heap`, only `$heap` (`ExprHeapRead`). -/
+/-- A check: an assertion or an assumption whose erased condition names, of the names with the
+prefix `$heap`, only `$heap` (`ExprHeapRead`), and no name of a time stamp of such a name
+(`ExprUnres`). -/
 @[expose] def ChkCmd (Γ : UnorderedProgram) (c : IRCmd) : Prop :=
   ∃ l e md, (c = .cmd (.assert l e md) ∨ c = .cmd (.assume l e md)) ∧
-    ExprHeapRead (eraseExpr Γ e) ∧ e.timePure = true
+    ExprHeapRead (eraseExpr Γ e) ∧ ExprUnres (eraseExpr Γ e)
 
-/-- A check has no time binder. -/
-theorem ChkCmd.timePure {Γ : UnorderedProgram} {c : Cmd CortexExpression} (hc : ChkCmd Γ (.cmd c)) :
-    (IRCmd.cmd c).exprs.all (·.timePure) = true := by
-  obtain ⟨_, _, _, hc, -, hp⟩ := hc
-  rcases hc with hc | hc <;> cases hc <;> simp [IRCmd.exprs, hp]
+/-- The variables of the erased condition of a check are not reserved (`reservedName`), or are
+the heap variable. -/
+theorem ChkCmd.reserved {Γ : UnorderedProgram} {e : Expr} (hh : ExprHeapRead (eraseExpr Γ e))
+    (hu : ExprUnres (eraseExpr Γ e)) :
+    ∀ x ty, (x, ty) ∈ (eraseExpr Γ e).freeVars → reservedName x.name = false ∨ x = heapIdent :=
+  fun x ty hx => (hh x ty hx).elim (fun h => .inl (by simp [reservedName, h, hu x ty hx]))
+    fun h => .inr (h.trans heapIdent_eq.symm)
+
+/-- The variables of the erased condition of a check are `stampName`s. -/
+theorem ChkCmd.stamp {Γ : UnorderedProgram} {e : Expr} (hh : ExprHeapRead (eraseExpr Γ e))
+    (hu : ExprUnres (eraseExpr Γ e)) :
+    ∀ x ty, (x, ty) ∈ (eraseExpr Γ e).freeVars → stampName x.name = true :=
+  fun x ty hx => (ChkCmd.reserved hh hu x ty hx).elim (fun h => by simp [stampName, h])
+    fun h => by subst h; simp [stampName, heapIdent, heapVar, readHeapVar]
 
 /-- On an expression whose erasure names no variable with the prefix `$heap`, the predicate of a
 constrained type of the relation (`semConstrained`) names, of those, only `$heap` once erased,
@@ -63,17 +73,20 @@ constrained type of the relation on an expression without a time binder has none
     ExprOffHeap (eraseExpr Γ e) → ExprHeapRead (eraseExpr Γ p)) ∧
   (∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
     ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p)) ∧
+  (∀ (n : String) (e : Expr) (b : Bool) (p : Expr),
+    pred (semConstrained (Program.unordered Γ).ctx) n e b = some p → e.timePure = true →
+    p.timePure = true) ∧
   ∀ (n : String) (e : Expr) (b : Bool) (p : Expr),
     pred (semConstrained (Program.unordered Γ).ctx) n e b = some p → e.timePure = true →
-    p.timePure = true
+    ExprUnres (eraseExpr Γ e) → ExprUnres (eraseExpr Γ p)
 
 mutual
 /-- A variable the erasure of a mapped expression reads is read by the expression, or by a
 replacement `f` produces. -/
-theorem LocExpr.hfvs_mapExpr (f : Expr → Option Expr) (R : List Expr)
+theorem LocExpr.hfvs_mapExpr {rd : ReadsOf} (f : Expr → Option Expr) (R : List Expr)
     (hf : ∀ e e', f e = some e' → e' ∈ R) :
-    ∀ (e : Expr) (x : Core.CoreIdent), x ∈ LocExpr.hfvs (mapExpr f e) →
-      x ∈ LocExpr.hfvs e ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r
+    ∀ (e : Expr) (x : Core.CoreIdent), x ∈ LocExpr.hfvs (mapExpr f e) .current rd →
+      x ∈ LocExpr.hfvs e .current rd ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r .current rd
   | .const m c, x, h => by
     rcases hfe : f (.const m c) with _ | e'
     · simp [mapExpr, hfe, LocExpr.hfvs] at h
@@ -81,7 +94,7 @@ theorem LocExpr.hfvs_mapExpr (f : Expr → Option Expr) (R : List Expr)
       exact .inr ⟨e', hf _ _ hfe, h⟩
   | .op m o ty, x, h => by
     rcases hfe : f (.op m o ty) with _ | e'
-    · simp [mapExpr, hfe, LocExpr.hfvs] at h
+    · simp only [mapExpr, hfe] at h; exact .inl h
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
   | .bvar m i, x, h => by
@@ -104,8 +117,9 @@ theorem LocExpr.hfvs_mapExpr (f : Expr → Option Expr) (R : List Expr)
   | .quant m k n ty tr b, x, h => by
     rcases hfe : f (.quant m k n ty tr b) with _ | e'
     · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
-      rcases h with h | h
-      · exact (LocExpr.hfvs_mapExpr f R hf tr x h).imp_left .inl
+      rcases h with (h | h) | h
+      · exact (LocExpr.hfvs_mapExpr f R hf tr x h).imp_left fun h => .inl (.inl h)
+      · exact .inl (.inl (.inr h))
       · exact (LocExpr.hfvs_mapExpr f R hf b x h).imp_left .inr
     · simp only [mapExpr, hfe] at h
       exact .inr ⟨e', hf _ _ hfe, h⟩
@@ -136,10 +150,10 @@ theorem LocExpr.hfvs_mapExpr (f : Expr → Option Expr) (R : List Expr)
       exact .inr ⟨e', hf _ _ hfe, h⟩
 /-- A variable the erasure of the read of a mapped location reads is read by the location, or by
 a replacement `f` produces. -/
-theorem Location.hfvs_mapLocExprsIn (f : Expr → Option Expr) (R : List Expr)
+theorem Location.hfvs_mapLocExprsIn {rd : ReadsOf} (f : Expr → Option Expr) (R : List Expr)
     (hf : ∀ e e', f e = some e' → e' ∈ R) :
-    ∀ (l : Location) (x : Core.CoreIdent), x ∈ Location.hfvs (mapLocExprsIn f l) →
-      x ∈ Location.hfvs l ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r
+    ∀ (l : Location) (x : Core.CoreIdent), x ∈ Location.hfvs (mapLocExprsIn f l) .current rd →
+      x ∈ Location.hfvs l .current rd ∨ ∃ r ∈ R, x ∈ LocExpr.hfvs r .current rd
   | .var y, x, h => .inl (by simpa [mapLocExprsIn] using h)
   | .field r fl, x, h => by
     simp only [mapLocExprsIn, Location.hfvs, List.mem_cons] at h ⊢
@@ -157,8 +171,9 @@ end
 
 /-- A variable the erasure of an expression with variables substituted reads is read by the
 expression, or by a substituted expression. -/
-theorem substFvars_hfvs (σ : List (String × Expr)) (e : Expr) :
-    ∀ x ∈ LocExpr.hfvs (substFvars σ e), x ∈ LocExpr.hfvs e ∨ ∃ p ∈ σ, x ∈ LocExpr.hfvs p.2 := by
+theorem substFvars_hfvs {rd : ReadsOf} (σ : List (String × Expr)) (e : Expr) :
+    ∀ x ∈ LocExpr.hfvs (substFvars σ e) .current rd,
+      x ∈ LocExpr.hfvs e .current rd ∨ ∃ p ∈ σ, x ∈ LocExpr.hfvs p.2 .current rd := by
   intro x hx
   have hlk : ∀ (l : List (String × Expr)) (n : String) (e' : Expr), l.lookup n = some e' →
       ∃ p ∈ l, p.2 = e' := by
@@ -181,15 +196,17 @@ theorem substFvars_hfvs (σ : List (String × Expr)) (e : Expr) :
   · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hr
     exact .inr ⟨p, hp, hxr⟩
 
-/-- The variables the erasure of a conjunction reads are those of its conjuncts. -/
-theorem conjoin_hfvs : ∀ (es : List Expr) {p : Expr}, conjoin es = some p →
-    ∀ x ∈ LocExpr.hfvs p, ∃ e ∈ es, x ∈ LocExpr.hfvs e
+/-- The variables the erasure of a conjunction reads are those of its conjuncts, when the
+conjunction `Bool.And` reads none. -/
+theorem conjoin_hfvs {rd : ReadsOf} (hand : rd (.op "Bool.And") = [] := by rfl) :
+    ∀ (es : List Expr) {p : Expr}, conjoin es = some p →
+    ∀ x ∈ LocExpr.hfvs p .current rd, ∃ e ∈ es, x ∈ LocExpr.hfvs e .current rd
   | [], _, h => by cases h
   | e :: es, p, h => by
     simp only [conjoin, Option.some.injEq] at h
     subst h
-    have hf : ∀ (acc : Expr) (l : List Expr), ∀ x ∈ LocExpr.hfvs (l.foldl mkAnd acc),
-        x ∈ LocExpr.hfvs acc ∨ ∃ e ∈ l, x ∈ LocExpr.hfvs e := by
+    have hf : ∀ (acc : Expr) (l : List Expr), ∀ x ∈ LocExpr.hfvs (l.foldl mkAnd acc) .current rd,
+        x ∈ LocExpr.hfvs acc .current rd ∨ ∃ e ∈ l, x ∈ LocExpr.hfvs e .current rd := by
       intro acc l
       induction l generalizing acc with
       | nil => intro x hx; exact .inl hx
@@ -197,7 +214,7 @@ theorem conjoin_hfvs : ∀ (es : List Expr) {p : Expr}, conjoin es = some p →
         intro x hx
         rcases ih _ x hx with h | ⟨e', he', hx'⟩
         · simp only [mkAnd, mkApp, List.foldl_cons, List.foldl_nil, LocExpr.hfvs,
-            List.nil_append, List.mem_append] at h
+            List.map_nil, List.nil_append, List.mem_append, hand] at h
           rcases h with h | h
           · exact .inl h
           · exact .inr ⟨a, .head _, h⟩
@@ -246,7 +263,8 @@ theorem LocExpr.hfvs_mapExpr' (f : Expr → Option Expr) (R : List Expr) (Pf : C
   | .quant m k n ty tr b, x, ho, h => by
     simp only [LocExpr.timePure, Bool.and_eq_true] at ho
     rcases hfe : f (.quant m k n ty tr b) with _ | e'
-    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append] at h ⊢
+    · simp only [mapExpr, hfe, LocExpr.hfvs, List.mem_append, Cortex.noReads_apply, List.map_nil,
+        List.append_nil] at h ⊢
       rcases h with h | h
       · exact (LocExpr.hfvs_mapExpr' f R Pf hf hP tr x ho.1 h).imp_left
           (fun hh => ⟨.inl hh.1, hh.2⟩)
@@ -363,7 +381,7 @@ theorem hfvs_classAlloc (a : Expr) (base : LTy) (b : String) :
   simp only [andT, compositeAllocT, apiCall, LExpr.mkApp, mkFvar,
     hop,
     LocExpr.hfvs, Location.hfvs, StateLabel.ident_current, List.nil_append, List.mem_append,
-    List.mem_cons, List.not_mem_nil, or_false] at hy
+    List.mem_cons, List.not_mem_nil, or_false, noReads_apply, List.map_nil] at hy
   rcases hy with h | h | h <;>
     first | exact .inl h | exact .inr (.inl h) | exact .inr (.inr (by rw [h]))
 
@@ -374,23 +392,64 @@ theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : Pred
   have hraw : ∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
       ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p) := by
     intro n e b p hp he x ty hx
-    have hxp := LocExpr.freeVars_lower Γ (run_stateFunctions_nil hrun) p x ty hx
-    obtain ⟨a, ha, hya⟩ := conjoin_hfvs _ hp x hxp
+    have hxp := LocExpr.freeVars_lower Γ p x ty hx
+    obtain ⟨a, ha, hya⟩ := conjoin_hfvs
+      (UnorderedProgram.sfReads_eq_nil_of_not_plain (run_sfNamesPlain hrun) (by decide)) _ hp x hxp
     obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
     obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
     simp only at hae
     subst hae
     rcases substFvars_hfvs _ _ _ hya with h | ⟨q, hq, hx'⟩
-    · exact run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hc,
-        List.mem_map.2 ⟨x, List.mem_cons_of_mem _ h, rfl⟩⟩))
+    · have hcc := run_constraintsClosed hrun c hc
+      exact hcc.1 x h ▸ hcc.2.1
     · simp only [List.mem_singleton] at hq
       subst hq
       obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x hx'
       exact he x t ht
+  have hheap : ∀ y : Core.CoreIdent, y = heapIdent →
+    (stampVar? y.name).any pfx.isPrefixOf = false := by
+    rintro y rfl; rw [stampVar?_of_ne_oldIdent (ne_oldIdent_of_oldOf rfl)]; rfl
+  have hunres : ∀ (n : String) (e : Expr) (b : Bool) (p : Expr),
+      pred (semConstrained (Program.unordered Γ).ctx) n e b = some p → e.timePure = true →
+      ExprUnres (eraseExpr Γ e) → ExprUnres (eraseExpr Γ p) := by
+    intro n e b p hp ho he x ty hx
+    have hpo := pred_timePure (fun _ h => timePure_semConstrained (run_constraintsClosed hrun) h)
+      hp ho
+    rcases LocExpr.hfvs_rd_sub_pure Γ.sfReads p x hpo (LocExpr.freeVars_lower Γ p x ty hx)
+      with hxp | ⟨m, hxm⟩
+    rotate_left
+    · rw [stampVar?_of_ne_oldIdent (run_sfReadsNoOld hrun m x hxm)]; rfl
+    obtain ⟨a, ha, hya⟩ := conjoin_hfvs rfl _ hp x hxp
+    obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
+    obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
+    simp only at hae
+    subst hae
+    rcases substFvars_hfvs' _ _ (timePure_semConstrained (run_constraintsClosed hrun) hc) _ hya
+      with ⟨h, hl⟩ | ⟨q, hq, hx'⟩
+    · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
+      have hoff : x ∈ LocExpr.hfvs c₀.constraint →
+          (stampVar? x.name).any pfx.isPrefixOf = false := fun h =>
+        (reservedName_eq_false (run_reserved_off hrun _ (List.mem_append_right _
+          (List.mem_flatMap.2 ⟨c₀, hc₀, List.mem_map.2 ⟨x, List.mem_cons_of_mem _ h, rfl⟩⟩)))).2.2
+      split at h
+      · rename_i hk
+        rcases hfvs_classAlloc _ _ _ _ h with h | h | h
+        · exact hoff h
+        · exact hheap x (h.trans heapIdent_eq.symm)
+        · rcases hl with hl | hl
+          · exact hheap x hl
+          · simp [hk, List.lookup, h] at hl
+      · exact hoff h
+    · simp only [List.mem_singleton] at hq
+      subst hq
+      obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x (LocExpr.hfvs_noReads_sub _ e _ _ hx')
+      exact he x t ht
   refine ⟨fun n e b p hp he x ty hx => ?_, hraw, fun _ _ _ _ hp he =>
-    pred_timePure (fun _ h => timePure_semConstrained (run_constraintsClosed hrun) h) hp he⟩
-  have hxp := LocExpr.freeVars_lower Γ (run_stateFunctions_nil hrun) p x ty hx
-  obtain ⟨a, ha, hya⟩ := conjoin_hfvs _ hp x hxp
+    pred_timePure (fun _ h => timePure_semConstrained (run_constraintsClosed hrun) h) hp he, hunres⟩
+  rcases LocExpr.hfvs_rd_sub Γ.sfReads p _ x (LocExpr.freeVars_lower Γ p x ty hx) with hxp | hxp
+  rotate_left
+  · exact (run_sfReadsOK hrun).callRead hxp
+  obtain ⟨a, ha, hya⟩ := conjoin_hfvs rfl _ hp x hxp
   obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
   obtain ⟨c, hc, hae⟩ := atomsFuel_mem _ e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
@@ -412,14 +471,15 @@ theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : Pred
     · exact .inl (hoff h)
   · simp only [List.mem_singleton] at hq
     subst hq
-    obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x hx'
+    obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x (LocExpr.hfvs_noReads_sub _ e _ _ hx')
     exact .inl (he x t ht)
 
 /-- A constraint check on an expression whose erasure names no variable with the prefix
 `$heap`, without a time binder, is a check that names none, when the predicates name none
 (`PredOff`). -/
 theorem checkOf_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t : String}
-    {e : Expr} {md : MD} (he : ExprOffHeap (eraseExpr Γ e)) (hpe : e.timePure = true) :
+    {e : Expr} {md : MD} (he : ExprOffHeap (eraseExpr Γ e)) (hpe : e.timePure = true)
+    (hu : ExprUnres (eraseExpr Γ e)) :
     ∀ c ∈ checkOf (Program.unordered Γ).ctx assert t e md, ChkCmd Γ (.cmd c) := by
   intro c hc
   simp only [checkOf] at hc
@@ -428,8 +488,8 @@ theorem checkOf_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t
   · rename_i q hq
     have hq' := hp.1 t e assert q hq he
     split at hc <;> simp only [List.mem_singleton] at hc <;> subst hc
-    · exact ⟨_, _, _, .inl rfl, hq', hp.2.2 t e assert q hq hpe⟩
-    · exact ⟨_, _, _, .inr rfl, hq', hp.2.2 t e assert q hq hpe⟩
+    · exact ⟨_, _, _, .inl rfl, hq', hp.2.2.2 t e assert q hq hpe hu⟩
+    · exact ⟨_, _, _, .inr rfl, hq', hp.2.2.2 t e assert q hq hpe hu⟩
 
 /-- The temporaries of the lowering of the body `b`, with their types. -/
 @[expose] def bodyTemps (Γ : UnorderedProgram) (b : Body) : List (String × LMonoTy) :=

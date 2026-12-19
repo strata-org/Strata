@@ -659,7 +659,7 @@ private theorem typed_all {Γ : UnorderedProgram} (hty : ProgTyped Γ = true) {f
   · intro _ _ _ _ _ hs _ ih ih' ann hn hc
     exact ih' ann hs.noExn (ih ann hn hc)
   · exact fun _ ih => ih
-  · rintro cfg t c cs tr s s' v evs ty h blk - hx - hl hh ih ann hn ⟨hcf, hcs, rfl, ht⟩
+  · rintro cfg t c cs tr s s' v evs ty h blk - hx - hl hh - ih ann hn ⟨hcf, hcs, rfl, ht⟩
     obtain ⟨hf', ht', hvr⟩ := ih ann (hcs c (.head _)) hcf.globals rfl ht
     refine ⟨hcf, hf', typed_write ht' (fun y hy => ite_eq_right hy) fun u m hu hm => ?_⟩
     have hvu : v = u := by simpa [SemanticStore.update] using hu

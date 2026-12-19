@@ -52,12 +52,31 @@ public section
   some { st with frame := { st.frame with body := lowerBody Γ st.frame.body } }
 
 /-- The entries of `lowerDispatch_overapproximates`: the frame of the procedure of `Γ` it names,
-with the procedure's body, with postconditions that have no time binder and do not read the test
-variable. -/
+with the procedure's body, with postconditions whose erasures read no name of the test variable
+(`ErasedNoTest`). -/
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (∃ p, Γ.findProcedure? st.frame.proc = some p ∧ p.body = some st.frame.body) ∧
-  ∀ post ∈ st.ensures, post.cond.timePure = true ∧
-    ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond, x ≠ testId
+  ∀ post ∈ st.ensures, ErasedNoTest (Cx Γ) post.cond
+
+/-- An expression that the pass's check accepts (`erasedNoTest`) has an erasure that reads only
+`NotTest` names. -/
+theorem erasedNoTest_sound {Γ : UnorderedProgram} {e : Expr} (h : erasedNoTest Γ e = true) :
+    ErasedNoTest (Cx Γ) e := fun x hx => by
+  have h' := List.all_eq_true.1 h x (by rwa [HeapExplicit.ctx_sfReads] at hx)
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h'
+  exact notTest_of h'
+
+/-- The postconditions and the commands of a program that the pass's check accepts
+(`checksNoTest`) have erasures that read only `NotTest` names. -/
+theorem checksNoTest_sound {Γ : UnorderedProgram} (h : checksNoTest Γ = true) :
+    ∀ p ∈ Γ.procedures, (∀ post ∈ p.ensures, ErasedNoTest (Cx Γ) post.cond) ∧
+      ∀ b, p.body = some b → ∀ lb ∈ b.cfg.blocks, ∀ c ∈ lb.2.cmds, ∀ e ∈ c.exprs,
+        ErasedNoTest (Cx Γ) e := fun p hp => by
+  obtain ⟨h1, h2⟩ := Bool.and_eq_true _ _ ▸ List.all_eq_true.1 h p hp
+  refine ⟨fun post hpost => erasedNoTest_sound (List.all_eq_true.1 h1 post hpost),
+    fun b hb lb hlb c hcm e he => erasedNoTest_sound ?_⟩
+  rw [hb, Option.all_some] at h2
+  exact List.all_eq_true.1 (List.all_eq_true.1 (List.all_eq_true.1 h2 lb hlb) c hcm) e he
 
 section WF
 
@@ -111,10 +130,12 @@ theorem lowerDispatch_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run �
     OverapproximatesTracesUptoWhen HeapExplicit.heapTraceRel (· = ·) EnvStoreAgree
       (EventLang.cortex (.unordered Γ)) (EventLang.cortex (.unordered Γ'))
       (lowerFrame Γ) (FramePre Γ) (params.extend [testVar]) params := by
-  obtain ⟨rfl, hnt⟩ := run_eq hrun
-  obtain ⟨hcp, hbp, hS, hpt⟩ := UnorderedProgram.timeBinderRefusal?_none hnt
+  obtain ⟨rfl, hck, hnt⟩ := run_eq hrun
+  obtain ⟨hcp, hbp⟩ := UnorderedProgram.computationBinderRefusal?_none hnt
   replace hc : RunCtx Γ :=
-    { hc with constrPure := hcp, bodiesPure := hbp, contractsPure := hpt, noState := hS }
+    { hc with
+      constrPure := hcp, bodiesPure := hbp, checksNoTest := (checksNoTest_sound hck),
+      sfNoTest := run_sfNoTest hrun }
   intro st st' hT hfp ρ₀ ρ₀' hρ hwf
   subst hρ
   obtain ⟨⟨p, hpf, hpb⟩, hposts⟩ := hfp
@@ -187,8 +208,7 @@ theorem lowerDispatch_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run �
       rw [hE', stateCheckEvents_eq] at hr
       refine ⟨_, _, StepProc.run_done hr,
         ((InoutArgs.EvRel.refl _).append hrel).append
-          (ensures_rel (hSF := hc.noState) (fun post hp => (hposts post hp).2)
-            (fun post hp => (hposts post hp).1) hcfg), fun _ h => ?_⟩
+          (ensures_rel hposts hcfg), fun _ h => ?_⟩
       cases h
       refine ⟨_, rfl, fun y hy => ?_⟩
       have hd : (s.env.store y).isSome := by simpa [SemanticStore.varsDefined] using hy

@@ -301,8 +301,12 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
       have hag := bindHeap_agree hσ₁
         (havocVars_none hhav (hentry.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar))) hh1'
       rw [hf', bindHeap_of_some hh1']
-      refine assumeEnsures_htrace hrun hp hl hoff hag.1 hag.2 fun _ => ?_
-      refine refEnsures_hold hrun hp hm hσ₁ (by simp [bind]) hh1 hs.heapTy hh't hgr hcl hss1
+      refine assumeEnsures_htrace hrun hp hl hoff
+        (hentry.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (by simp [bind, heapIdent_eq])
+        hag.1 hag.2 fun _ => ?_
+      refine refEnsures_hold hrun hp hm (fun y hy hz => (Stamps.bind_of_ne hz).trans (hσ₁ y hy))
+        (by simp [bind]) (Stamps.bind_of_ne (heapIdent_eq ▸ ne_oldIdent_of_oldOf rfl) |>.trans hh1)
+        hs.heapTy hh't hgr hcl hss1
         (fun y t hy => ?_) (fun y t hy => ?_)
       · obtain ⟨ty, hyt, hst⟩ := mem_refResults hy
         rcases List.mem_append.mp hyt with hyo | hyw

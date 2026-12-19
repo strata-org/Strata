@@ -42,8 +42,8 @@ Key theorems:
 
 Key definitions: `LocExpr.freeReads` (the variables and heap of the time-free reads) and
 `LocExpr.boundNames` (the names read under the binders inside an expression); `StateFunc.toFunc`
-(the Core function `f$heap` of a state-reading function), with its body `StateFunc.bodyT` and
-the actuals of a call `StateFunc.callArgs`.
+(the Core function `f$heap` of a state-reading function, in `Semantics`), with its body
+`StateFunc.bodyT` and the actuals of a call `StateFunc.callArgs`.
 -/
 
 namespace Cortex
@@ -55,222 +55,382 @@ public section
 mutual
 /-- The variables of the time-free reads of a Cortex expression, with the heap variable for
 each time-free read of a field or of an element. -/
-@[expose] def LocExpr.freeReads : LocExpr → List Core.CoreIdent
-  | .const _ _ => []
-  | .op _ _ _ => []
-  | .bvar _ _ => []
-  | .read _ l _ => Location.freeReads l
-  | .abs _ _ _ e => LocExpr.freeReads e
-  | .quant _ _ _ _ tr e => LocExpr.freeReads tr ++ LocExpr.freeReads e
-  | .app _ f e => LocExpr.freeReads f ++ LocExpr.freeReads e
-  | .ite _ c t e => LocExpr.freeReads c ++ LocExpr.freeReads t ++ LocExpr.freeReads e
-  | .eq _ a b => LocExpr.freeReads a ++ LocExpr.freeReads b
+@[expose] def LocExpr.freeReads : LocExpr → (rd : ReadsOf := noReads) → List Core.CoreIdent
+  | .const _ _, _ => []
+  | .op _ o _, rd => rd (.op o.name)
+  | .bvar _ _, _ => []
+  | .read _ l _, rd => Location.freeReads l rd
+  | .abs _ _ _ e, rd => LocExpr.freeReads e rd
+  | .quant _ _ _ ty tr e, rd =>
+    LocExpr.freeReads tr rd ++ rd (.binder ty) ++ LocExpr.freeReads e rd
+  | .app _ f e, rd => LocExpr.freeReads f rd ++ LocExpr.freeReads e rd
+  | .ite _ c t e, rd => LocExpr.freeReads c rd ++ LocExpr.freeReads t rd ++ LocExpr.freeReads e rd
+  | .eq _ a b, rd => LocExpr.freeReads a rd ++ LocExpr.freeReads b rd
 /-- The variables of the time-free reads of the read of a location. -/
-@[expose] def Location.freeReads : Location → List Core.CoreIdent
-  | .var x => [x]
-  | .field r _ => heapIdent :: LocExpr.freeReads r
-  | .elem a i => heapIdent :: (LocExpr.freeReads a ++ LocExpr.freeReads i)
-  | .stateAt _ _ => []
+@[expose] def Location.freeReads : Location → (rd : ReadsOf := noReads) → List Core.CoreIdent
+  | .var x, _ => [x]
+  | .field r _, rd => heapIdent :: LocExpr.freeReads r rd
+  | .elem a i, rd => heapIdent :: (LocExpr.freeReads a rd ++ LocExpr.freeReads i rd)
+  | .stateAt _ _, _ => []
 end
 
 mutual
 /-- The names that the erasure of a Cortex expression reads under the time binders it contains:
 for each outermost binder `e@t`, the names `LocExpr.hfvs e t`. -/
-@[expose] def LocExpr.boundNames : LocExpr → List Core.CoreIdent
-  | .const _ _ => []
-  | .op _ _ _ => []
-  | .bvar _ _ => []
-  | .read _ l _ => Location.boundNames l
-  | .abs _ _ _ e => LocExpr.boundNames e
-  | .quant _ _ _ _ tr e => LocExpr.boundNames tr ++ LocExpr.boundNames e
-  | .app _ f e => LocExpr.boundNames f ++ LocExpr.boundNames e
-  | .ite _ c t e => LocExpr.boundNames c ++ LocExpr.boundNames t ++ LocExpr.boundNames e
-  | .eq _ a b => LocExpr.boundNames a ++ LocExpr.boundNames b
+@[expose] def LocExpr.boundNames : LocExpr → (rd : ReadsOf := noReads) → List Core.CoreIdent
+  | .const _ _, _ => []
+  | .op _ _ _, _ => []
+  | .bvar _ _, _ => []
+  | .read _ l _, rd => Location.boundNames l rd
+  | .abs _ _ _ e, rd => LocExpr.boundNames e rd
+  | .quant _ _ _ _ tr e, rd => LocExpr.boundNames tr rd ++ LocExpr.boundNames e rd
+  | .app _ f e, rd => LocExpr.boundNames f rd ++ LocExpr.boundNames e rd
+  | .ite _ c t e, rd =>
+    LocExpr.boundNames c rd ++ LocExpr.boundNames t rd ++ LocExpr.boundNames e rd
+  | .eq _ a b, rd => LocExpr.boundNames a rd ++ LocExpr.boundNames b rd
 /-- The names that the erasure of the read of a location reads under the time binders it
 contains. -/
-@[expose] def Location.boundNames : Location → List Core.CoreIdent
-  | .var _ => []
-  | .field r _ => LocExpr.boundNames r
-  | .elem a i => LocExpr.boundNames a ++ LocExpr.boundNames i
-  | .stateAt e t => LocExpr.hfvs e t
+@[expose] def Location.boundNames : Location → (rd : ReadsOf := noReads) → List Core.CoreIdent
+  | .var _, _ => []
+  | .field r _, rd => LocExpr.boundNames r rd
+  | .elem a i, rd => LocExpr.boundNames a rd ++ LocExpr.boundNames i rd
+  | .stateAt e t, rd => LocExpr.hfvs e t rd
 end
 
 mutual
 /-- The name at the stamp `s` of a time-free read of an expression is a name its erasure at `s`
 reads. -/
-private theorem LocExpr.ident_mem_hfvs_of_freeReads :
+private theorem LocExpr.ident_mem_hfvs_of_freeReads (rd : ReadsOf) :
     ∀ (e : LocExpr) (s : StateLabel) (x : Core.CoreIdent),
-    x ∈ e.freeReads → s.ident x ∈ LocExpr.hfvs e s
+    x ∈ e.freeReads rd → s.ident x ∈ LocExpr.hfvs e s rd
   | .const _ _, _, _, h => by simp [LocExpr.freeReads] at h
-  | .op _ _ _, _, _, h => by simp [LocExpr.freeReads] at h
+  | .op _ _ _, _, _, h => by
+    simp only [LocExpr.freeReads, LocExpr.hfvs] at h ⊢; exact List.mem_map_of_mem h
   | .bvar _ _, _, _, h => by simp [LocExpr.freeReads] at h
-  | .read _ l _, s, x, h => Location.ident_mem_hfvs_of_freeReads l s x h
-  | .abs _ _ _ e, s, x, h => LocExpr.ident_mem_hfvs_of_freeReads e s x h
+  | .read _ l _, s, x, h => Location.ident_mem_hfvs_of_freeReads rd l s x h
+  | .abs _ _ _ e, s, x, h => LocExpr.ident_mem_hfvs_of_freeReads rd e s x h
   | .quant _ _ _ _ tr e, s, x, h => by
     simp only [LocExpr.freeReads, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.ident_mem_hfvs_of_freeReads tr s x)
-      (LocExpr.ident_mem_hfvs_of_freeReads e s x)
+    exact h.imp (Or.imp (LocExpr.ident_mem_hfvs_of_freeReads rd tr s x) List.mem_map_of_mem)
+      (LocExpr.ident_mem_hfvs_of_freeReads rd e s x)
   | .app _ f e, s, x, h => by
     simp only [LocExpr.freeReads, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.ident_mem_hfvs_of_freeReads f s x)
-      (LocExpr.ident_mem_hfvs_of_freeReads e s x)
+    exact h.imp (LocExpr.ident_mem_hfvs_of_freeReads rd f s x)
+      (LocExpr.ident_mem_hfvs_of_freeReads rd e s x)
   | .ite _ c t e, s, x, h => by
     simp only [LocExpr.freeReads, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (Or.imp (LocExpr.ident_mem_hfvs_of_freeReads c s x)
-      (LocExpr.ident_mem_hfvs_of_freeReads t s x))
-      (LocExpr.ident_mem_hfvs_of_freeReads e s x)
+    exact h.imp (Or.imp (LocExpr.ident_mem_hfvs_of_freeReads rd c s x)
+      (LocExpr.ident_mem_hfvs_of_freeReads rd t s x))
+      (LocExpr.ident_mem_hfvs_of_freeReads rd e s x)
   | .eq _ a b, s, x, h => by
     simp only [LocExpr.freeReads, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.ident_mem_hfvs_of_freeReads a s x)
-      (LocExpr.ident_mem_hfvs_of_freeReads b s x)
+    exact h.imp (LocExpr.ident_mem_hfvs_of_freeReads rd a s x)
+      (LocExpr.ident_mem_hfvs_of_freeReads rd b s x)
 /-- The name at the stamp `s` of a time-free read of a location's read is a name its erasure at
 `s` reads. -/
-private theorem Location.ident_mem_hfvs_of_freeReads :
+private theorem Location.ident_mem_hfvs_of_freeReads (rd : ReadsOf) :
     ∀ (l : Location) (s : StateLabel) (x : Core.CoreIdent),
-    x ∈ l.freeReads → s.ident x ∈ Location.hfvs l s
+    x ∈ l.freeReads rd → s.ident x ∈ Location.hfvs l s rd
   | .var _, _, _, h => by simp_all [Location.freeReads, Location.hfvs]
   | .field r _, s, x, h => by
     simp only [Location.freeReads, List.mem_cons] at h
     simp only [Location.hfvs, List.mem_cons]
-    exact h.imp (congrArg s.ident) (LocExpr.ident_mem_hfvs_of_freeReads r s x)
+    exact h.imp (congrArg s.ident) (LocExpr.ident_mem_hfvs_of_freeReads rd r s x)
   | .elem a i, s, x, h => by
     simp only [Location.freeReads, List.mem_cons, List.mem_append] at h
     simp only [Location.hfvs, List.mem_cons, List.mem_append]
-    exact h.imp (congrArg s.ident) (Or.imp (LocExpr.ident_mem_hfvs_of_freeReads a s x)
-      (LocExpr.ident_mem_hfvs_of_freeReads i s x))
+    exact h.imp (congrArg s.ident) (Or.imp (LocExpr.ident_mem_hfvs_of_freeReads rd a s x)
+      (LocExpr.ident_mem_hfvs_of_freeReads rd i s x))
   | .stateAt _ _, _, _, h => by simp [Location.freeReads] at h
 end
 
 mutual
 /-- A name read under a time binder of an expression is a name its erasure reads, at every
 ambient stamp. -/
-private theorem LocExpr.mem_hfvs_of_boundNames :
+private theorem LocExpr.mem_hfvs_of_boundNames (rd : ReadsOf) :
     ∀ (e : LocExpr) (s : StateLabel) (x : Core.CoreIdent),
-    x ∈ e.boundNames → x ∈ LocExpr.hfvs e s
+    x ∈ e.boundNames rd → x ∈ LocExpr.hfvs e s rd
   | .const _ _, _, _, h => by simp [LocExpr.boundNames] at h
   | .op _ _ _, _, _, h => by simp [LocExpr.boundNames] at h
   | .bvar _ _, _, _, h => by simp [LocExpr.boundNames] at h
-  | .read _ l _, s, x, h => Location.mem_hfvs_of_boundNames l s x h
-  | .abs _ _ _ e, s, x, h => LocExpr.mem_hfvs_of_boundNames e s x h
+  | .read _ l _, s, x, h => Location.mem_hfvs_of_boundNames rd l s x h
+  | .abs _ _ _ e, s, x, h => LocExpr.mem_hfvs_of_boundNames rd e s x h
   | .quant _ _ _ _ tr e, s, x, h => by
     simp only [LocExpr.boundNames, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.mem_hfvs_of_boundNames tr s x) (LocExpr.mem_hfvs_of_boundNames e s x)
+    exact h.imp (.inl ∘ LocExpr.mem_hfvs_of_boundNames rd tr s x)
+      (LocExpr.mem_hfvs_of_boundNames rd e s x)
   | .app _ f e, s, x, h => by
     simp only [LocExpr.boundNames, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.mem_hfvs_of_boundNames f s x) (LocExpr.mem_hfvs_of_boundNames e s x)
+    exact h.imp (LocExpr.mem_hfvs_of_boundNames rd f s x) (LocExpr.mem_hfvs_of_boundNames rd e s x)
   | .ite _ c t e, s, x, h => by
     simp only [LocExpr.boundNames, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (Or.imp (LocExpr.mem_hfvs_of_boundNames c s x)
-      (LocExpr.mem_hfvs_of_boundNames t s x)) (LocExpr.mem_hfvs_of_boundNames e s x)
+    exact h.imp (Or.imp (LocExpr.mem_hfvs_of_boundNames rd c s x)
+      (LocExpr.mem_hfvs_of_boundNames rd t s x)) (LocExpr.mem_hfvs_of_boundNames rd e s x)
   | .eq _ a b, s, x, h => by
     simp only [LocExpr.boundNames, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
-    exact h.imp (LocExpr.mem_hfvs_of_boundNames a s x) (LocExpr.mem_hfvs_of_boundNames b s x)
+    exact h.imp (LocExpr.mem_hfvs_of_boundNames rd a s x) (LocExpr.mem_hfvs_of_boundNames rd b s x)
 /-- A name read under a time binder of a location's read is a name its erasure reads, at every
 ambient stamp. -/
-private theorem Location.mem_hfvs_of_boundNames :
+private theorem Location.mem_hfvs_of_boundNames (rd : ReadsOf) :
     ∀ (l : Location) (s : StateLabel) (x : Core.CoreIdent),
-    x ∈ l.boundNames → x ∈ Location.hfvs l s
+    x ∈ l.boundNames rd → x ∈ Location.hfvs l s rd
   | .var _, _, _, h => by simp [Location.boundNames] at h
-  | .field r _, s, x, h => List.mem_cons_of_mem _ (LocExpr.mem_hfvs_of_boundNames r s x h)
+  | .field r _, s, x, h => List.mem_cons_of_mem _ (LocExpr.mem_hfvs_of_boundNames rd r s x h)
   | .elem a i, s, x, h => by
     simp only [Location.boundNames, List.mem_append] at h
     simp only [Location.hfvs, List.mem_cons, List.mem_append]
-    exact .inr (h.imp (LocExpr.mem_hfvs_of_boundNames a s x) (LocExpr.mem_hfvs_of_boundNames i s x))
+    exact .inr (h.imp (LocExpr.mem_hfvs_of_boundNames rd a s x) (LocExpr.mem_hfvs_of_boundNames rd
+        i s x))
   | .stateAt _ _, _, _, h => h
 end
 
 mutual
 /-- A time-pure expression reads no name under a time binder. -/
-theorem LocExpr.boundNames_of_timePure : ∀ e : LocExpr, e.timePure = true → e.boundNames = []
+theorem LocExpr.boundNames_of_timePure (rd : ReadsOf) : ∀ e : LocExpr, e.timePure = true →
+    e.boundNames rd = []
   | .const _ _, _ => rfl
   | .op _ _ _, _ => rfl
   | .bvar _ _, _ => rfl
-  | .read _ l _, h => Location.boundNames_of_timePure l h
-  | .abs _ _ _ e, h => LocExpr.boundNames_of_timePure e h
+  | .read _ l _, h => Location.boundNames_of_timePure rd l h
+  | .abs _ _ _ e, h => LocExpr.boundNames_of_timePure rd e h
   | .quant _ _ _ _ tr e, h => by
     simp only [LocExpr.timePure, Bool.and_eq_true] at h
-    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure tr h.1,
-      LocExpr.boundNames_of_timePure e h.2]
+    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure rd tr h.1,
+      LocExpr.boundNames_of_timePure rd e h.2]
   | .app _ f e, h => by
     simp only [LocExpr.timePure, Bool.and_eq_true] at h
-    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure f h.1,
-      LocExpr.boundNames_of_timePure e h.2]
+    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure rd f h.1,
+      LocExpr.boundNames_of_timePure rd e h.2]
   | .ite _ c t e, h => by
     simp only [LocExpr.timePure, Bool.and_eq_true] at h
-    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure c h.1.1,
-      LocExpr.boundNames_of_timePure t h.1.2, LocExpr.boundNames_of_timePure e h.2]
+    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure rd c h.1.1,
+      LocExpr.boundNames_of_timePure rd t h.1.2, LocExpr.boundNames_of_timePure rd e h.2]
   | .eq _ a b, h => by
     simp only [LocExpr.timePure, Bool.and_eq_true] at h
-    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure a h.1,
-      LocExpr.boundNames_of_timePure b h.2]
+    simp only [LocExpr.boundNames, List.append_nil, LocExpr.boundNames_of_timePure rd a h.1,
+      LocExpr.boundNames_of_timePure rd b h.2]
 /-- A time-pure location's read reads no name under a time binder. -/
-theorem Location.boundNames_of_timePure : ∀ l : Location, l.timePure = true → l.boundNames = []
+theorem Location.boundNames_of_timePure (rd : ReadsOf) : ∀ l : Location, l.timePure = true →
+    l.boundNames rd = []
   | .var _, _ => rfl
-  | .field r _, h => LocExpr.boundNames_of_timePure r h
+  | .field r _, h => LocExpr.boundNames_of_timePure rd r h
   | .elem a i, h => by
     simp only [Location.timePure, Bool.and_eq_true] at h
-    simp only [Location.boundNames, List.append_nil, LocExpr.boundNames_of_timePure a h.1,
-      LocExpr.boundNames_of_timePure i h.2]
+    simp only [Location.boundNames, List.append_nil, LocExpr.boundNames_of_timePure rd a h.1,
+      LocExpr.boundNames_of_timePure rd i h.2]
   | .stateAt _ _, h => by simp [Location.timePure] at h
 end
 
+/-- Renaming the free names of an application renames the function and the arguments. -/
+theorem mapFvarNames_mkApp (g : Core.CoreIdent → Core.CoreIdent)
+    (m : Core.ExpressionMetadata) : ∀ (fn : Core.Expression.Expr) (as : List Core.Expression.Expr),
+    LExpr.mapFvarNames (T := Core.CoreLParams) g (LExpr.mkApp m fn as) =
+      LExpr.mkApp m (LExpr.mapFvarNames g fn) (as.map (LExpr.mapFvarNames g))
+  | _, [] => rfl
+  | fn, a :: as => by simp only [LExpr.mkApp, List.map_cons, mapFvarNames_mkApp g m (.app m fn a)
+      as, LExpr.mapFvarNames_app]
+
+/-- Renaming the free names of a fold of disjunctions renames each disjunct. -/
+theorem mapFvarNames_foldl_orT (g : Core.CoreIdent → Core.CoreIdent) :
+    ∀ (es : List CExpr) (e : CExpr),
+    LExpr.mapFvarNames (T := Core.CoreLParams) g (es.foldl (boolOpT "Bool.Or") e) =
+      (es.map (LExpr.mapFvarNames g)).foldl (boolOpT "Bool.Or") (LExpr.mapFvarNames g e)
+  | [], _ => rfl
+  | a :: es, e => by
+    simp only [List.foldl_cons, List.map_cons, mapFvarNames_foldl_orT g es]
+    simp [boolOpT]
+
+/-- Renaming the free names of a tag test renames those of the tested object. -/
+theorem mapFvarNames_tagInT (g : Core.CoreIdent → Core.CoreIdent) (o : CExpr) (ns : List String) :
+    LExpr.mapFvarNames (T := Core.CoreLParams) g (tagInT o ns) =
+      tagInT (LExpr.mapFvarNames g o) ns := by
+  cases ns with
+  | nil => simp [tagInT]
+  | cons n ns =>
+    simp only [tagInT, List.map_cons, mapFvarNames_foldl_orT, List.map_map]
+    simp [Function.comp_def, tagOfT, tagNameT, apiCall, LExpr.mkApp]
+
+section GuardMap
+variable {L : Type} (F : GExpr L → GExpr L)
+  (hop : ∀ m o ty, F (.op m o ty) = .op m o ty)
+  (hc : ∀ m c, F (.const m c) = .const m c)
+  (heq : ∀ m a b, F (.eq m a b) = .eq m (F a) (F b))
+  (h1 : ∀ m m' o ty a, F (.app m (.op m' o ty) a) = .app m (.op m' o ty) (F a))
+  (h2 : ∀ m m' m'' o ty a b,
+    F (.app m (.app m' (.op m'' o ty) a) b) = .app m (.app m' (.op m'' o ty) (F a)) (F b))
+include hop hc heq h1 h2
+
+/-- A map of terms that keeps operators and constants and maps the arguments of equations and of
+operators applied to one or two arguments maps the guard of a quantifier body (`guardObj`)
+through its heap, its object and its body. -/
+theorem guardObj_map (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : Lambda.QuantifierKind)
+    (h o b : GExpr L) : F (guardObj Γ ty k h o b) = guardObj Γ ty k (F h) (F o) (F b) := by
+  have hor : ∀ (es : List (GExpr L)) (e : GExpr L),
+      F (es.foldl (boolOpT "Bool.Or") e) = (es.map F).foldl (boolOpT "Bool.Or") (F e) := by
+    intro es; induction es with
+    | nil => intro e; rfl
+    | cons a es ih =>
+      intro e
+      simp only [List.foldl_cons, List.map_cons, ih]
+      exact congrArg (List.foldl (boolOpT "Bool.Or") · _) (h2 ..)
+  have htag : ∀ ns, F (tagInT o ns) = tagInT (F o) ns := by
+    intro ns; cases ns with
+    | nil => exact hc ..
+    | cons n ns =>
+      simp only [tagInT, List.map_cons, hor, List.map_map]
+      congr 1
+      · simp only [heq, tagOfT, apiCall, LExpr.mkApp, h1, hop,
+          tagNameT]
+      · apply List.map_congr_left; intro n _
+        simp only [Function.comp_apply, heq, tagOfT, apiCall, LExpr.mkApp,
+          h1, hop, tagNameT]
+  have hb : ∀ n a b, F (boolOpT n a b) = boolOpT n (F a) (F b) := fun _ _ _ => h2 ..
+  have hal : ∀ a b, F (allocatedT a b) = allocatedT (F a) (F b) := fun _ _ => h2 ..
+  unfold guardObj
+  split
+  · cases k <;> simp only [guardQ, hb, hal, htag]
+  · rfl
+end GuardMap
+
+/-- The guard of a quantifier body (`guardObj`) determines the body. -/
+theorem guardObj_inj {L : Type} {Γ : UnorderedProgram} {ty : Option LMonoTy}
+    {k : Lambda.QuantifierKind} {h o b b' : GExpr L} :
+    guardObj Γ ty k h o b = guardObj Γ ty k h o b' ↔ b = b' := by
+  unfold guardObj
+  split
+  · cases k <;> simp [guardQ, boolOpT]
+  · rfl
+
+section GuardAll
+variable {L : Type} (P : GExpr L → Bool)
+  (hop : ∀ m o ty, P (.op m o ty) = true)
+  (hc : ∀ m c, P (.const m c) = true)
+  (heq : ∀ m a b, P (.eq m a b) = (P a && P b))
+  (h1 : ∀ m m' o ty a, P (.app m (.op m' o ty) a) = P a)
+  (h2 : ∀ m m' m'' o ty a b, P (.app m (.app m' (.op m'' o ty) a) b) = (P a && P b))
+include hop hc heq h1 h2
+
+/-- A test of terms that holds of operators and constants and of equations and operators applied
+to one or two arguments when it holds of their arguments holds of the guard of a quantifier body
+(`guardObj`) when it holds of its heap, its object and its body. -/
+theorem guardObj_all (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : Lambda.QuantifierKind)
+    {h o b : GExpr L} (hh : P h = true) (ho : P o = true) (hb : P b = true) :
+    P (guardObj Γ ty k h o b) = true := by
+  have hor : ∀ (es : List (GExpr L)) (e : GExpr L), P e = true → (∀ a ∈ es, P a = true) →
+      P (es.foldl (boolOpT "Bool.Or") e) = true := by
+    intro es; induction es with
+    | nil => intro e he _; exact he
+    | cons a es ih =>
+      intro e he ha
+      exact ih _ ((h2 ..).trans (by simp [he, ha a (.head _)])) fun x hx => ha x (.tail _ hx)
+  have heqt : ∀ n, P (.eq Core.coreLoc (tagOfT o) (tagNameT n)) = true := fun n =>
+    (heq ..).trans (by
+      rw [show P (tagOfT o) = P o from h1 .., show P (tagNameT n : GExpr L) = true from hop ..]
+      simp [ho])
+  have htag : ∀ ns, P (tagInT o ns) = true := by
+    intro ns; cases ns with
+    | nil => exact hc ..
+    | cons n ns =>
+      simp only [tagInT, List.map_cons]
+      exact hor _ _ (heqt n) fun a ha => by
+        obtain ⟨n', -, rfl⟩ := List.mem_map.1 ha; exact heqt n'
+  have hal : P (allocatedT h o) = true := (h2 ..).trans (by simp [hh, ho])
+  have hand : ∀ ns, P (boolOpT "Bool.And" (allocatedT h o) (tagInT o ns)) = true := fun ns =>
+    (h2 ..).trans (by simp [hal, htag])
+  unfold guardObj
+  split
+  · cases k
+    · exact (h2 ..).trans (by simp [hand, hb])
+    · exact (h2 ..).trans (by simp [hand, hb])
+  · exact hb
+end GuardAll
+
+/-- Renaming the free names of a guarded quantifier body renames those of the heap, the object
+and the body. -/
+theorem mapFvarNames_guardObj (g : Core.CoreIdent → Core.CoreIdent) (Γ : UnorderedProgram)
+    (ty : Option LMonoTy) (k : QuantifierKind) (h o b : CExpr) :
+    LExpr.mapFvarNames (T := Core.CoreLParams) g (guardObj Γ ty k h o b) =
+      guardObj Γ ty k (LExpr.mapFvarNames g h) (LExpr.mapFvarNames g o)
+        (LExpr.mapFvarNames g b) := by
+  unfold guardObj
+  split
+  · cases k <;>
+      simp [guardQ, boolOpT, allocatedT, apiCall, LExpr.mkApp, mapFvarNames_tagInT]
+  · rfl
+
 mutual
-/-- In a program without state-reading functions, renaming the free names of the erasure of `e`
+/-- Renaming the free names of the erasure of `e`
 at the stamp `s` by `g` gives its erasure at the stamp `t`, when `g` sends the name at `s` of each
 time-free read of `e` to its name at `t` and fixes every name read under a binder inside `e`. -/
-theorem LocExpr.mapFvarNames_lower (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
+theorem LocExpr.mapFvarNames_lower (Γ : UnorderedProgram)
     (g : Core.CoreIdent → Core.CoreIdent) :
-    ∀ (e : LocExpr) (s t : StateLabel), (∀ x ∈ e.freeReads, g (s.ident x) = t.ident x) →
-    (∀ x ∈ e.boundNames, g x = x) →
+    ∀ (e : LocExpr) (s t : StateLabel), (∀ x ∈ e.freeReads Γ.sfReads, g (s.ident x) = t.ident x) →
+    (∀ x ∈ e.boundNames Γ.sfReads, g x = x) →
     LExpr.mapFvarNames (T := Core.CoreLParams) g (LocExpr.lower Γ e s) = LocExpr.lower Γ e t
   | .const _ _, _, _, _, _ => by simp only [LocExpr.lower, LExpr.mapFvarNames_const]
-  | .op _ _ _, _, _, _, _ => by
-    simp only [LocExpr.lower, UnorderedProgram.findStateFunc?_eq_none hS, LExpr.mapFvarNames_op]
+  | .op _ o _, s, t, hf, _ => by
+    simp only [LocExpr.lower]
+    cases h : Γ.findStateFunc? o.name with
+    | none => simp only [LExpr.mapFvarNames_op]
+    | some f =>
+      simp only [LocExpr.freeReads, UnorderedProgram.sfReads, h, Option.map_some,
+        Option.getD_some] at hf
+      simp only [StateFunc.callT, mapFvarNames_mkApp, LExpr.mapFvarNames_op, List.map_map]
+      congr 1
+      exact List.map_congr_left fun x hx => by simp [hf x hx]
   | .bvar _ _, _, _, _, _ => by simp only [LocExpr.lower, LExpr.mapFvarNames_bvar]
-  | .read m l ty, s, t, hf, hb => Location.mapFvarNames_lower Γ hS g m ty l s t hf hb
+  | .read m l ty, s, t, hf, hb => Location.mapFvarNames_lower Γ g m ty l s t hf hb
   | .abs _ _ _ e, s, t, hf, hb => by
     simp only [LocExpr.lower, LExpr.mapFvarNames_abs,
-      LocExpr.mapFvarNames_lower Γ hS g e s t hf hb]
-  | .quant _ _ _ _ tr e, s, t, hf, hb => by
+      LocExpr.mapFvarNames_lower Γ g e s t hf hb]
+  | .quant _ _ _ ty tr e, s, t, hf, hb => by
     simp only [LocExpr.freeReads, LocExpr.boundNames, List.mem_append] at hf hb
-    simp only [LocExpr.lower, LExpr.mapFvarNames_quant,
-      LocExpr.mapFvarNames_lower Γ hS g tr s t (fun x h => hf x (.inl h))
+    simp only [LocExpr.lower, LExpr.mapFvarNames_quant, mapFvarNames_guardObj,
+      LocExpr.mapFvarNames_lower Γ g tr s t (fun x h => hf x (.inl (.inl h)))
         (fun x h => hb x (.inl h)),
-      LocExpr.mapFvarNames_lower Γ hS g e s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h))]
+      LocExpr.mapFvarNames_lower Γ g e s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h)),
+      LExpr.mapFvarNames_bvar, LExpr.mapFvarNames_read]
+    unfold guardObj
+    split
+    · rename_i hty
+      have hh : g (s.ident heapIdent) = t.ident heapIdent :=
+        hf heapIdent (.inl (.inr (by simp [UnorderedProgram.sfReads, hty])))
+      simp [hh]
+    · rfl
   | .app _ f e, s, t, hf, hb => by
     simp only [LocExpr.freeReads, LocExpr.boundNames, List.mem_append] at hf hb
     simp only [LocExpr.lower, LExpr.mapFvarNames_app,
-      LocExpr.mapFvarNames_lower Γ hS g f s t (fun x h => hf x (.inl h)) (fun x h => hb x (.inl h)),
-      LocExpr.mapFvarNames_lower Γ hS g e s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h))]
+      LocExpr.mapFvarNames_lower Γ g f s t (fun x h => hf x (.inl h)) (fun x h => hb x (.inl h)),
+      LocExpr.mapFvarNames_lower Γ g e s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h))]
   | .ite _ c a b, s, t, hf, hb => by
     simp only [LocExpr.freeReads, LocExpr.boundNames, List.mem_append] at hf hb
     simp only [LocExpr.lower, LExpr.mapFvarNames_ite,
-      LocExpr.mapFvarNames_lower Γ hS g c s t (fun x h => hf x (.inl (.inl h)))
+      LocExpr.mapFvarNames_lower Γ g c s t (fun x h => hf x (.inl (.inl h)))
         (fun x h => hb x (.inl (.inl h))),
-      LocExpr.mapFvarNames_lower Γ hS g a s t (fun x h => hf x (.inl (.inr h)))
+      LocExpr.mapFvarNames_lower Γ g a s t (fun x h => hf x (.inl (.inr h)))
         (fun x h => hb x (.inl (.inr h))),
-      LocExpr.mapFvarNames_lower Γ hS g b s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h))]
+      LocExpr.mapFvarNames_lower Γ g b s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h))]
   | .eq _ a b, s, t, hf, hb => by
     simp only [LocExpr.freeReads, LocExpr.boundNames, List.mem_append] at hf hb
     simp only [LocExpr.lower, LExpr.mapFvarNames_eq,
-      LocExpr.mapFvarNames_lower Γ hS g a s t (fun x h => hf x (.inl h)) (fun x h => hb x (.inl h)),
-      LocExpr.mapFvarNames_lower Γ hS g b s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h))]
-/-- In a program without state-reading functions, renaming the free names of the erasure of a
+      LocExpr.mapFvarNames_lower Γ g a s t (fun x h => hf x (.inl h)) (fun x h => hb x (.inl h)),
+      LocExpr.mapFvarNames_lower Γ g b s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h))]
+/-- Renaming the free names of the erasure of a
 location's read at the stamp `s` by `g` gives its erasure at the stamp `t`, under the conditions
 of `LocExpr.mapFvarNames_lower`. -/
-theorem Location.mapFvarNames_lower (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
+theorem Location.mapFvarNames_lower (Γ : UnorderedProgram)
     (g : Core.CoreIdent → Core.CoreIdent)
     (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
-    ∀ (l : Location) (s t : StateLabel), (∀ x ∈ l.freeReads, g (s.ident x) = t.ident x) →
-    (∀ x ∈ l.boundNames, g x = x) →
+    ∀ (l : Location) (s t : StateLabel), (∀ x ∈ l.freeReads Γ.sfReads, g (s.ident x) = t.ident x) →
+    (∀ x ∈ l.boundNames Γ.sfReads, g x = x) →
     LExpr.mapFvarNames (T := Core.CoreLParams) g (Location.lower Γ m ty l s) =
       Location.lower Γ m ty l t
   | .var x, s, t, hf, _ => by
@@ -278,35 +438,35 @@ theorem Location.mapFvarNames_lower (Γ : UnorderedProgram) (hS : Γ.stateFuncti
   | .field r f, s, t, hf, hb => by
     simp only [Location.freeReads, List.mem_cons] at hf
     have hh := hf heapIdent (.inl rfl)
-    have hr := LocExpr.mapFvarNames_lower Γ hS g r s t (fun x h => hf x (.inr h)) hb
+    have hr := LocExpr.mapFvarNames_lower Γ g r s t (fun x h => hf x (.inr h)) hb
     simp only [Location.lower]
     split <;> simp [readT, apiCall, fieldConst, unsupportedRead, unsupportedTerm, LExpr.mkApp,
       hh, hr]
   | .elem a i, s, t, hf, hb => by
     simp only [Location.freeReads, Location.boundNames, List.mem_cons, List.mem_append] at hf hb
     have hh := hf heapIdent (.inl rfl)
-    have ha := LocExpr.mapFvarNames_lower Γ hS g a s t (fun x h => hf x (.inr (.inl h)))
+    have ha := LocExpr.mapFvarNames_lower Γ g a s t (fun x h => hf x (.inr (.inl h)))
       (fun x h => hb x (.inl h))
-    have hi := LocExpr.mapFvarNames_lower Γ hS g i s t (fun x h => hf x (.inr (.inr h)))
+    have hi := LocExpr.mapFvarNames_lower Γ g i s t (fun x h => hf x (.inr (.inr h)))
       (fun x h => hb x (.inr h))
     simp only [Location.lower]
     split <;> simp [elemAtT, selectT, readT, apiCall, elemsField, unsupportedRead,
       unsupportedTerm, LExpr.mkApp, hh, ha, hi]
   | .stateAt e u, _, _, _, hb => by
     simp only [Location.lower]
-    exact LocExpr.mapFvarNames_lower Γ hS g e u u
-      (fun x h => hb _ (LocExpr.ident_mem_hfvs_of_freeReads e u x h))
-      (fun x h => hb x (LocExpr.mem_hfvs_of_boundNames e u x h))
+    exact LocExpr.mapFvarNames_lower Γ g e u u
+      (fun x h => hb _ (LocExpr.ident_mem_hfvs_of_freeReads Γ.sfReads e u x h))
+      (fun x h => hb x (LocExpr.mem_hfvs_of_boundNames Γ.sfReads e u x h))
 end
 
-/-- In a program without state-reading functions, the erasure of a time-pure expression at the
+/-- The erasure of a time-pure expression at the
 stamp `t` is its erasure at the current stamp with every free name `x` renamed to `t.ident x`. -/
-theorem LocExpr.lower_stamp (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
+theorem LocExpr.lower_stamp (Γ : UnorderedProgram)
     (e : LocExpr) (t : StateLabel)
     (he : e.timePure = true) :
     LocExpr.lower Γ e t = LExpr.mapFvarNames (T := Core.CoreLParams) t.ident (LocExpr.lower Γ e) :=
-  (LocExpr.mapFvarNames_lower Γ hS t.ident e .current t (fun _ _ => rfl)
-    (by simp [LocExpr.boundNames_of_timePure e he])).symm
+  (LocExpr.mapFvarNames_lower Γ t.ident e .current t (fun _ _ => rfl)
+    (by simp [LocExpr.boundNames_of_timePure Γ.sfReads e he])).symm
 
 end
 
@@ -326,37 +486,38 @@ theorem ceval_rename (f : Fac) (σ : Store) (g : Core.CoreIdent → Core.CoreIde
       Core.Expression.eval f (σ ∘ g) e :=
   LExpr.denoteEval_mapFvarNames (T := Core.CoreLParams) g e
 
-/-- In a program without state-reading functions, a time binder `e@t` evaluates as `e` in the
+/-- A time binder `e@t` evaluates as `e` in the
 store read through a renaming `g` that sends each time-free read of `e` to its name at `t` and
 fixes every name read under a binder inside `e`. -/
-theorem ceval_stamp_of (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
+theorem ceval_stamp_of (Γ : UnorderedProgram)
     (f : Fac) (σ : Store) (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) (e : LocExpr) (t : StateLabel) (g : Core.CoreIdent → Core.CoreIdent)
-    (hf : ∀ x ∈ e.freeReads, g x = t.ident x) (hb : ∀ x ∈ e.boundNames, g x = x) :
+    (hf : ∀ x ∈ e.freeReads Γ.sfReads, g x = t.ident x) (hb : ∀ x ∈ e.boundNames
+        Γ.sfReads, g x = x) :
     ceval Γ f σ (.read m (.stateAt e t) ty) = ceval Γ f (σ ∘ g) e := by
   show Core.Expression.eval f σ (LocExpr.lower Γ e t) = _
-  rw [← LocExpr.mapFvarNames_lower Γ hS g e .current t hf hb]
+  rw [← LocExpr.mapFvarNames_lower Γ g e .current t hf hb]
   exact ceval_rename f σ g _
 
-/-- In a program without state-reading functions, a time binder `e@t` on a time-pure expression
+/-- A time binder `e@t` on a time-pure expression
 evaluates as `e` in the store read through `t.ident`: every read of `e` reads the name of its
 variable, or of the heap, at `t`. -/
-theorem ceval_stamp (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
+theorem ceval_stamp (Γ : UnorderedProgram)
     (f : Fac) (σ : Store) (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) (e : LocExpr) (t : StateLabel) (he : e.timePure = true) :
     ceval Γ f σ (.read m (.stateAt e t) ty) = ceval Γ f (σ ∘ t.ident) e :=
-  ceval_stamp_of Γ hS f σ m ty e t t.ident (fun _ _ => rfl)
-    (by simp [LocExpr.boundNames_of_timePure e he])
+  ceval_stamp_of Γ f σ m ty e t t.ident (fun _ _ => rfl)
+    (by simp [LocExpr.boundNames_of_timePure Γ.sfReads e he])
 
-/-- In a program without state-reading functions, a time binder on a variable that has the same
+/-- A time binder on a variable that has the same
 value at the stamp `t` as now changes nothing: `x@t` and `x` evaluate alike. -/
-theorem ceval_var_stamp (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
+theorem ceval_var_stamp (Γ : UnorderedProgram)
     (f : Fac) (σ : Store)
     (m mx : Core.ExpressionMetadata) (ty tx : Option LMonoTy) (x : Core.CoreIdent) (t : StateLabel)
     (hx : σ (t.ident x) = σ x) :
     ceval Γ f σ (.read m (.stateAt (.read mx (.var x) tx) t) ty) =
       ceval Γ f σ (.read mx (.var x) tx) := by
-  rw [ceval_stamp Γ hS f σ m ty _ t rfl]
+  rw [ceval_stamp Γ f σ m ty _ t rfl]
   refine LExpr.denoteEval_congr _ fun y _ hy => ?_
   simp only [eraseExpr, LocExpr.lower, Location.lower, StateLabel.ident_current,
     LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hy
@@ -438,15 +599,16 @@ theorem push_abs (Γ : UnorderedProgram) (s t : StateLabel) (m ma : Core.Express
       LocExpr.lower Γ (.abs ma n aty (.read m (.stateAt e t) ty)) s :=
   rfl
 
-/-- A time binder on a quantifier binds its trigger and its body, whose bound variables it
-leaves unchanged. -/
+/-- A time binder on a quantifier whose binder type is not over objects (`binderTags`) binds its
+trigger and its body, whose bound variables it leaves unchanged. A quantifier over objects reads
+the heap at its own stamp, which the time binder sets. -/
 theorem push_quant (Γ : UnorderedProgram) (s t : StateLabel) (m mq : Core.ExpressionMetadata)
     (ty : Option LMonoTy) (k : QuantifierKind) (n : String) (qty : Option LMonoTy)
-    (tr e : LocExpr) :
+    (tr e : LocExpr) (hq : binderTags Γ qty = none) :
     LocExpr.lower Γ (.read m (.stateAt (.quant mq k n qty tr e) t) ty) s =
       LocExpr.lower Γ (.quant mq k n qty (.read m (.stateAt tr t) ty)
-        (.read m (.stateAt e t) ty)) s :=
-  rfl
+        (.read m (.stateAt e t) ty)) s := by
+  simp [LocExpr.lower, Location.lower, guardObj, hq]
 
 /-- The substitution of the heap, the array and the index of an element read for the variables
 `$h`, `$o` and `$i` of `elemReadT`. -/
@@ -511,19 +673,6 @@ theorem push_call (Γ : UnorderedProgram) (s t : StateLabel) (m ma mo : Core.Exp
     LocExpr.lower Γ (.read m (.stateAt (LExpr.mkApp ma (.op mo o oty) args) t) ty) s =
       LExpr.mkApp ma (f.callT Γ t) (args.map (LocExpr.lower Γ · t)) := by
   simp only [LocExpr.lower, Location.lower, LocExpr.lower_mkApp, hf]
-
-/-- The body of the Core function `f$heap` of the state-reading function `f`: the erasure of the
-body of `f`, each free variable annotated at its type among the formals (`StateFunc.formals`). -/
-@[expose] def _root_.Cortex.StateFunc.bodyT (Γ : UnorderedProgram) (f : StateFunc) :
-    Core.Expression.Expr :=
-  (LocExpr.lower Γ f.body).annotateFvars fun x => (f.formals Γ).lookup x
-
-/-- The Core function `f$heap` of the state-reading function `f`: the formals
-`StateFunc.formals`, the erased output type of `f`, and the body `StateFunc.bodyT`. -/
-@[expose] def _root_.Cortex.StateFunc.toFunc (Γ : UnorderedProgram) (f : StateFunc) :
-    LFunc Core.CoreLParams :=
-  LFuncG.mk ⟨f.heapName, ()⟩ (inputs := f.formals Γ) (output := eraseMono Γ f.output)
-    (body := some (f.bodyT Γ))
 
 /-- The actuals of `f$heap` at a call of the state-reading function `f` on `args`, now: the heap
 variable, the globals `f` reads and the erased arguments. -/

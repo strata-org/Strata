@@ -21,10 +21,13 @@ erased type of a field when applied again, one that declares a constrained type 
 or procedure contracts name a variable with the prefix `$heap` or the variable `old $heap`, one
 that binds a variable at two types, one with a call whose arguments or targets do not have the
 types of the callee's parameters, one with a parameter or a global with the prefix `old `, one
-with two outputs of the same name, one with a field name containing `.`, and one with a constraint
-that reads a variable other than its binder. `ExposeRef`, before it, refuses a program in which
-its renaming repeats a type name or a function name, and keeps the two namespaces apart; it
-renames a generic type named after the heap API at every use.
+with two outputs of the same name, one with a field name containing `.`, one with a constraint
+that reads a variable other than its binder, one with a time binder in a command other than a
+check, and one whose contracts or commands read, once erased, a name of a time stamp that decodes
+to a variable with the prefix `$heap` other than `$heap` (`badStampName?`); it accepts a field
+read at the entry in a contract or a check, and a snapshot, which it keeps. `ExposeRef`, before
+it, refuses a program in which its renaming repeats a type name or a function name, and keeps the
+two namespaces apart; it renames a generic type named after the heap API at every use.
 -/
 
 namespace Cortex.HeapExplicitRefusalsTest
@@ -133,6 +136,119 @@ meta def withContract (pre post : Expr) : Procedure :=
 #eval result
   { composites := [],
     procedures := [withContract (mkFvar "x") (mkFvar (Core.CoreIdent.mkOld "x").name)] }
+
+-- A postcondition that reads the entry value of a variable with the prefix `$heap` is refused.
+/-- info: "the program uses 'old $heap$x', a name reserved for the heap" -/
+#guard_msgs in
+#eval result
+  { composites := [],
+    procedures := [withContract tt (mkFvar (Core.CoreIdent.mkOld "$heap$x").name)] }
+
+-- A postcondition that reads the heap at a snapshot label is refused.
+/-- info: "the program uses 'old @l$$heap', a name reserved for the heap" -/
+#guard_msgs in
+#eval result
+  { composites := [],
+    procedures := [withContract tt (mkFvar (Core.CoreIdent.mkOld "@l$$heap").name)] }
+
+/-- `e` at the time stamp `t`. -/
+meta def atT (e : Expr) (t : StateLabel) : Expr := .read Core.coreLoc (.stateAt e t) none
+
+/-- The read of the field `f` of the class `C` of the object `o`. -/
+meta def fieldF (o : String) : Expr := .read Core.coreLoc (.field (mkFvar o) ⟨"C", "f"⟩) none
+
+/-- A program with the class `C` of one field `f : int`, and a procedure `p` with the input
+`o : C` and an input `x : int`, the precondition `pre`, the postcondition `post`, and a body that
+runs `cs` and returns. -/
+meta def stamped (pre post : Expr) (cs : List IRCmd := []) : UnorderedProgram :=
+  { composites :=
+      [{ name := "C", extending := [], fields := [{ name := "f", ty := .forAll [] .int }] }],
+    procedures := [{
+      name := "p",
+      inputs := [(⟨"o", ()⟩, .forAll [] (.tcons "C" [])), (⟨"x", ()⟩, .forAll [] .int)],
+      outputs := [], throws := none,
+      requires := [{ cond := pre }], ensures := [{ label := "e", cond := post }],
+      body := some ⟨{ entry := "a", blocks := [("a", { cmds := cs, transfer := .finish .empty })] },
+        [], false, []⟩ }] }
+
+-- A postcondition that reads a field at the entry, `(o.f)@entry`, is accepted: its erasure
+-- reads `old $heap`, which the output's postcondition reads as the entry heap.
+/-- info: "ok" -/
+#guard_msgs in
+#eval result (stamped tt (.eq Core.coreLoc (fieldF "o") (atT (fieldF "o") .entry)))
+
+-- So is the elaborated `old(o.f)`, the field read at the entry, and the same read in a
+-- precondition and in an assertion of the body.
+/-- info: "ok" -/
+#guard_msgs in
+#eval result (stamped (atT (fieldF "o") .entry) (atT (.eq Core.coreLoc (fieldF "o") (mkFvar "x"))
+  .entry) [.cmd (.assert "a" (.eq Core.coreLoc (fieldF "o") (atT (fieldF "o") .entry)) .empty)])
+
+-- A command other than a check with a time binder is refused.
+/-- info: "a computation or the condition of a jump has a time binder" -/
+#guard_msgs in
+#eval result (stamped tt tt
+  [.cmd (.init ⟨"y", ()⟩ (.forAll [] .int) (.det (atT (mkFvar "x") .entry)) .empty)])
+
+-- A read at the entry of a variable with the prefix `$heap` is refused: the names the program
+-- uses include those under a time binder.
+/-- info: "the program uses '$heap$x', a name reserved for the heap" -/
+#guard_msgs in
+#eval result (stamped tt (atT (mkFvar "$heap$x") .entry))
+
+-- A field read at a label with a `$` is refused: `labelOf?` decodes the name of the heap at that
+-- label at its first `$`, to a variable with the prefix `$heap` other than `$heap`.
+/--
+info: "a contract or a command reads 'old @a$$heapX$$heap' once erased, a name of a time stamp that the pass reserves"
+-/
+#guard_msgs in
+#eval result (stamped tt (atT (fieldF "o") (.custom "a$$heapX")))
+
+-- So is a read at the entry of a variable whose name starts with `@`, which decodes the same way.
+/--
+info: "a contract or a command reads 'old @a$$heapX' once erased, a name of a time stamp that the pass reserves"
+-/
+#guard_msgs in
+#eval result (stamped tt (atT (mkFvar "@a$$heapX") .entry))
+
+-- A field read at a label without `$` is accepted.
+/-- info: "ok" -/
+#guard_msgs in
+#eval result (stamped tt (atT (fieldF "o") (.custom "l")))
+
+/-- A procedure without parameters whose body runs `c` and returns. -/
+meta def runs (c : IRCmd) : Procedure :=
+  { name := "p", inputs := [], outputs := [], throws := none,
+    body := some ⟨{ entry := "l", blocks := [("l", { cmds := [c], transfer := .finish .empty })] },
+      [], false, []⟩ }
+
+-- A body that reads a variable with the prefix `old ` outside a check is refused.
+/--
+info: "the variable 'old x' has the prefix `old ` and is read or written outside a check, or read by a function that reads the state"
+-/
+#guard_msgs in
+#eval result { composites := [], procedures :=
+  [runs (.cmd (.init ⟨"y", ()⟩ (.forAll [] .int) (.det (mkFvar "old x")) .empty))] }
+
+-- A body that reads the same variable in an assertion is accepted.
+/-- info: "ok" -/
+#guard_msgs in
+#eval result { composites := [], procedures := [runs (.cmd (.assert "a" (mkFvar "old x") .empty))] }
+
+-- A snapshot is accepted.
+/-- info: "ok" -/
+#guard_msgs in
+#eval result { composites := [], procedures := [runs (.snapshot "l" .empty)] }
+
+/-- Whether the lowering of the body that takes the snapshot `l` keeps the snapshot. -/
+meta def snapshotKept : Bool :=
+  match HeapExplicit.run { composites := [], procedures := [runs (.snapshot "l" .empty)] } with
+  | .ok q => q.procedures.any fun p => p.body.any fun b => b.cfg.blocks.any fun (_, blk) =>
+      blk.cmds.any fun | .snapshot "l" _ => true | _ => false
+  | .error _ => false
+
+-- The snapshot passes through.
+#guard snapshotKept
 
 /-- `init x : t` without a value, and `init x : int := 0`. -/
 meta def initX (t : Lambda.LMonoTy) : IRCmd := .cmd (.init ⟨"x", ()⟩ (.forAll [] t) .nondet .empty)
@@ -522,5 +638,29 @@ meta def mapHeapAxioms (heapApi : Bool) : Option Nat :=
   { decls := [.ax { name := "a", e := mapHeapAxiom } .empty] }).isEmpty
 #guard mapHeapAxioms true == some 0
 #guard mapHeapAxioms false == some 1
+
+/-- `HeapExplicit.pass` on `p`: `ok`, or its error. -/
+meta def passResult (p : UnorderedProgram) : String :=
+  match HeapExplicit.pass.run (.unordered p) with
+  | .ok _ => "ok"
+  | .error e => e
+
+/-- `forall (y : C) :: true`, a quantifier over the objects of the class `C`. -/
+meta def forallC : Expr :=
+  .quant Core.coreLoc .all "y" (some (.tcons "C" [])) (.const Core.coreLoc (.boolConst true))
+    (.const Core.coreLoc (.boolConst true))
+
+-- A quantifier over the objects of `C` is lowered to range over the allocated objects tagged
+-- `C$Tag`. Where arrays are below `C` (`arrayParents`), the type test of `C` also admits the
+-- arrays, whose tags the guard does not list, and the pass refuses the quantifier (fail-closed).
+/-- info: "ok" -/
+#guard_msgs in
+#eval passResult (stamped forallC tt)
+
+/--
+info: "a quantifier over objects of the type C, whose type test is not a list of tags (no declared class, arrays below the class, or covariant arrays), is not lowered"
+-/
+#guard_msgs in
+#eval passResult { stamped forallC tt with arrayParents := ["C"] }
 
 end Cortex.HeapExplicitRefusalsTest

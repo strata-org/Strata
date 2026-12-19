@@ -549,11 +549,12 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_ h d hd
   · intro s c s' evs hev hw hr hn hh
-    exact .baseState (by rw [eraseCmd_procs]; exact hev) hw (by rw [eraseCmd_procs]; exact hr) hn hh
+    exact .baseState (by rw [eraseCmd_procs]; exact hev) hw (by rw [eraseCmd_procs]; exact hr) hn
+      (by rw [sfReads_procs]; exact hh)
   · intro s c σ evs hr hev
     exact .check (by rw [eraseCmd_procs]; exact hr) (by rw [eraseCmd_procs]; exact hev)
   · intro s c σ' evs hc hn hev hw hl hr
-    exact .baseHeap hc hn (by rw [eraseCmd_procs]; exact hev) hw hl
+    exact .baseHeap (by rw [sfReads_procs]; exact hc) hn (by rw [eraseCmd_procs]; exact hev) hw hl
       (by rw [eraseCmd_procs]; exact hr)
   · intro s loc rhs md s' hn hl
     exact .setLoc hn (EvalCLoc.congr ceval_procs.symm rfl fieldMonoTy_procs.symm
@@ -645,7 +646,7 @@ private theorem runs_prune (hP : Γ.bodiesPrunable)
     obtain ⟨d₂, h₂, hd₂⟩ := ih' d₁ hd₁
     exact ⟨d₂, .step _ _ _ _ _ h₁ h₂, hd₂⟩
   · exact fun _ ih => ih
-  · intro cfg t c cs tr s s' v evs ty h blk _ _ _ hl hh _ d hd
+  · intro cfg t c cs tr s s' v evs ty h blk _ _ _ hl hh _ _ d hd
     cases d <;> simp only [CRel] at hd
     obtain ⟨fr, fr', rfl, -, hfr, -⟩ := hd
     exact absurd hh (by rw [handlerFor_nil hfr.handlers hl]; exact nofun)

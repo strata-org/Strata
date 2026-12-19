@@ -8,10 +8,13 @@ module
 public import Strata.Languages.Cortex.LangDef
 public import Strata.Transform.Specification
 public import Strata.Languages.Cortex.SemanticsProps
+public import Strata.DL.Imperative.Logic.TraceRelations
 import all Strata.Languages.Cortex.Module
 import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.Util.ListUtilsProps
 import Strata.Languages.Core.IdentifiersProps
+import all Init.Data.String.TakeDrop
+import Init.Data.String.Lemmas.Pattern.TakeDrop.String
 import Strata.DL.Lambda.LExprWFProps
 
 /-! # Properties of the Cortex event-trace language
@@ -91,10 +94,10 @@ theorem Frame.inputsBound_of {Γ Γ' : UnorderedProgram} {st st' : Frame} {σ σ
 /-- An assumption that reads a location that is not a variable reads `$heap` or an `old` name in
 its erasure. -/
 private theorem assume_readsHeap {Γ : UnorderedProgram} {l : String} {e : Expr} {md : MD}
-    (hr : cmdHasRead (Cmd.assume l e md) = true) :
+    (hr : cmdHasRead (Cmd.assume l e md) Γ.sfReads = true) :
     (eraseCmd Γ (Cmd.assume l e md)).readsHeap = true := by
   obtain ⟨x, hx, hx'⟩ :=
-    LocExpr.stateName_mem_hfvs_of_hasRead e _ (by simpa [cmdHasRead] using hr)
+    LocExpr.stateName_mem_hfvs_of_hasRead_rd Γ.sfReads_readsHeap e _ hr
   obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e _ hx
   simp only [eraseCmd, Imperative.Cmd.readsHeap, List.any_eq_true, Bool.or_eq_true,
     beq_iff_eq]
@@ -111,8 +114,7 @@ private theorem assume_step_iff {Γ : UnorderedProgram} {s s' : CState} {l : Str
     EvalIRCmd Γ s (.cmd (.assume l e md)) s' evs ↔
       s' = s ∧ evs = stateCheckEvents Γ [.assume l e md] s := by
   have hsc : stateCheckEvents Γ [.assume l e md] s = checkEvents Γ [.assume l e md] s.env.factory
-      (if (eraseCmd Γ (.assume l e md)).readsHeap then s.checkStore (.assume l e md)
-        (heapStore s.env.store s.heap)
+      (if (eraseCmd Γ (.assume l e md)).readsHeap then s.checkStore (heapStore s.env.store s.heap)
         else s.env.store) := by simp [stateCheckEvents]
   rw [hsc]
   constructor
@@ -131,8 +133,8 @@ private theorem assume_step_iff {Γ : UnorderedProgram} {s s' : CState} {l : Str
   · rintro ⟨h₁, rfl⟩
     rw [h₁]
     cases hr : (eraseCmd Γ (Cmd.assume l e md)).readsHeap
-    · have hh : cmdHasRead (Cmd.assume l e md) = false := by
-        cases hh : cmdHasRead (Cmd.assume l e md)
+    · have hh : cmdHasRead (Cmd.assume l e md) Γ.sfReads = false := by
+        cases hh : cmdHasRead (Cmd.assume l e md) Γ.sfReads
         · rfl
         · exact absurd (assume_readsHeap (Γ := Γ) hh) (by simp [hr])
       simpa [checkEvents, eraseCmd, Cmd.emittedEvents] using
@@ -261,7 +263,8 @@ private theorem blockCmds_liftBlock {Γ : UnorderedProgram} {fr : Fr} (hx : fr.e
     | cons c l ih =>
       intro hl
       simp only [List.flatMap_cons]
-      rw [checkedCmd_cmd_of_fieldRead_none (fieldRead_none_of_noRead (hl c (List.mem_cons_self ..)).1)
+      rw [checkedCmd_cmd_of_fieldRead_none (fieldRead_none_of_noRead
+          (cmdHasRead_noReads (hl c (List.mem_cons_self ..)).1))
           (hl c (List.mem_cons_self ..)).2,
         ih fun c' hc' => hl c' (List.mem_cons_of_mem _ hc')]
   have this := key b.cmds hr
@@ -530,6 +533,76 @@ theorem cortex_traceStar_cfg {prog : Program} {g : DetCFG CortexExpression (Cmd 
       (.atBlock (eraseCFG prog.ctx g) g.entry ρ) τ (.terminal ρ') :=
   ReflTransTrace.imp (fun _ _ _ => StepCFGE.imp fun _ _ _ _ _ h => h.1)
     ((cortex_traceStar_iff_cfg hg hb he hu hp).1 h)
+
+/-- **A check runs alike in a store where its condition has the same value**: it keeps the store
+and emits an event of the same value. -/
+theorem evalCmdE_check_congr {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expression}
+    {evs : Trace Core.Expression} (h : EvalCmdE Core.Expression f σ c σ₁ evs)
+    (hr : c.readsHeap = true)
+    (he : ∀ l e md, (c = .assert l e md ∨ c = .assume l e md ∨ c = .cover l e md) →
+      Core.Expression.eval f σ' e = Core.Expression.eval f σ e) :
+    σ₁ = σ ∧ ∃ evs', EvalCmdE Core.Expression f σ' c σ' evs' ∧
+      List.Rel₂ (Event.SameValue (fun _ => True)) evs evs' := by
+  cases c <;> simp only [Cmd.readsHeap, Bool.false_eq_true] at hr <;> cases h
+  · exact ⟨rfl, _, .eval_assert, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inl rfl)⟩ .nil⟩
+  · exact ⟨rfl, _, .eval_assume, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inr (.inl rfl))⟩
+      .nil⟩
+  · exact ⟨rfl, _, .eval_cover, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inr (.inr rfl))⟩
+      .nil⟩
+
+/-- A base command keeps the recorded states. -/
+theorem EvalIRCmd.times_cmd {Γ : UnorderedProgram} {s s₁ : CState} {c : Cmd CortexExpression}
+    {evs : Trace Core.Expression} (h : EvalIRCmd Γ s (.cmd c) s₁ evs) : s₁.times = s.times := by
+  cases h with
+  | baseState hb => obtain ⟨_, _, rfl⟩ := evalCState_iff.1 hb; rfl
+  | setLoc _ hl => rcases hl.state_eq with rfl | ⟨_, rfl⟩ <;> rfl
+  | _ => rfl
+
+/-- A name without an `old` name's decoding (`oldOf?`) is no `old` name. -/
+theorem ne_oldIdent_of_oldOf {y : Core.Expression.Ident} (h : oldOf? y = none) :
+    ∀ z, y ≠ oldIdent z := fun z e => by rw [e, oldOf?_oldIdent] at h; cases h
+
+/-- A name that is no `old` name decodes as the name of no time stamp (`stampVar?`). -/
+theorem stampVar?_of_ne_oldIdent {y : Core.Expression.Ident} (h : ∀ z, y ≠ oldIdent z) :
+    stampVar? y.name = none := by
+  obtain ⟨n, ⟨⟩⟩ := y
+  unfold stampVar?
+  cases hl : labelOf? ⟨n, ()⟩ with
+  | some p => exact absurd (labelOf?_sound (l := p.1) (x := p.2) hl) (h _)
+  | none =>
+    cases ho : oldOf? ⟨n, ()⟩ with
+    | some x => exact absurd (oldOf?_sound ho) (h x)
+    | none => rfl
+
+/-- A string whose characters do not start with those of `old ` has no prefix `old `. -/
+theorem old_off {s : String} (h : "old ".toList.isPrefixOf s.toList = false) :
+    "old ".isPrefixOf s = false :=
+  Bool.eq_false_iff.2 fun h' => by
+    unfold String.isPrefixOf at h'
+    rw [String.startsWith_string_iff] at h'
+    rw [List.isPrefixOf_iff_prefix.mpr h'] at h
+    cases h
+
+/-- A name without the prefix `old ` is no `old` name. -/
+theorem ne_oldIdent_of_noOld {y : Core.Expression.Ident}
+    (h : Core.CoreIdent.oldStr.isPrefixOf y.name = false) : ∀ z, y ≠ oldIdent z := by
+  intro z hz
+  subst hz
+  have ho : Core.CoreIdent.oldStr.isPrefixOf (oldIdent z).name = true := by
+    unfold String.isPrefixOf
+    rw [String.startsWith_string_iff]
+    simp [oldIdent, Core.CoreIdent.mkOld, Core.CoreIdent.oldStr, String.toList_append]
+  simp [ho] at h
+
+/-- A name without the prefix `old ` decodes as the name of no time stamp (`stampVar?`). -/
+theorem stampVar?_of_noOld {n : String} (h : "old ".isPrefixOf n = false) : stampVar? n = none :=
+  stampVar?_of_ne_oldIdent (y := ⟨n, ()⟩) (ne_oldIdent_of_noOld h)
+
+/-- A name without the prefix `old ` is no name of a time stamp: the stamped store reads it in
+the current store. -/
+theorem Stamps.bind_of_noOld {T : Stamps} {σ : Store} {y : Core.Expression.Ident}
+    (h : Core.CoreIdent.oldStr.isPrefixOf y.name = false) : T.bind σ y = σ y :=
+  Stamps.bind_of_ne (ne_oldIdent_of_noOld h)
 
 end -- public section
 

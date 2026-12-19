@@ -1093,10 +1093,11 @@ procedure loadUser(id: int)
   | .ax a _ => some a.name
   | _ => none) == ["Heap.nullNotAllocated", "Heap.growsKeepsAllocated"]
 
--- A quantifier over a class type is refused on the route over the heap API: it ranges over `Ref`
--- without a `Heap.allocated` guard, which Core's heap API requires of a quantifier over `Ref`.
+-- A quantifier over a class type ranges over the allocated objects of the class:
+-- its body is guarded with `Heap.allocated`, which Core's heap API requires of a quantifier over
+-- `Ref`, so the route over the heap API accepts it.
 /--
-info: type check: heapWellFormed (guarded Ref quantifiers): procedure q: the quantifier `forall y : Ref` is not guarded: guard y with Heap.allocated, a Map Ref bool select, or equality with a binder-free Ref term (e.g. `forall a b :: m[a] && m[b] ==> a == b`)
+info: type check: ok
 -/
 #guard_msgs in
 #eval checkHeapApiCore <|

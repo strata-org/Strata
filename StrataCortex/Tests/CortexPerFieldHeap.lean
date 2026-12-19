@@ -171,7 +171,7 @@ datatype $Composite {
 };
 procedure deposit (a : $Composite, v : int, $heapNext : int, inout $heap$Account.balance : Map int int)
 spec {
-  free requires [requires_0]: int.lt($Composite..ref!(a), $heapNext);
+  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && int.lt($Composite..ref!(a), $heapNext);
   free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
   } cfg $cteEntry {
   $cteEntry: {
@@ -179,6 +179,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $heapNext);
     goto $exnEntry;
   }
   $exnEntry: {
@@ -193,8 +194,8 @@ spec {
 };
 procedure client (a : $Composite, b : $Composite, $heapNext : int, inout $heap$Account.balance : Map int int, $heap$Account.count : Map int int)
 spec {
-  free requires [requires_0]: int.lt($Composite..ref!(a), $heapNext);
-  free requires [requires_1]: int.lt($Composite..ref!(b), $heapNext);
+  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && int.lt($Composite..ref!(a), $heapNext);
+  free requires [requires_1]: int.le(0, $Composite..ref!(b)) && int.lt($Composite..ref!(b), $heapNext);
   free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
   } cfg $cteEntry {
   $cteEntry: {
@@ -203,6 +204,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $heapNext);
     goto $exnEntry;
   }
   $exnEntry: {
@@ -689,8 +691,8 @@ datatype $Composite {
 };
 procedure p (x : $Composite, y : $Composite, $heapNext : int, $heap$A.b.c : Map int int, $heap$A.b_c : Map int int)
 spec {
-  free requires [requires_0]: int.lt($Composite..ref!(x), $heapNext);
-  free requires [requires_1]: int.lt($Composite..ref!(y), $heapNext);
+  free requires [requires_0]: int.le(0, $Composite..ref!(x)) && int.lt($Composite..ref!(x), $heapNext);
+  free requires [requires_1]: int.le(0, $Composite..ref!(y)) && int.lt($Composite..ref!(y), $heapNext);
   } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_A.b_0]: $Composite..typeTag!(x) == A.b$TypeTag;
@@ -698,6 +700,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $heapNext);
     goto $exnEntry;
   }
   $exnEntry: {

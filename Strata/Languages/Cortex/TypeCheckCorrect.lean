@@ -107,7 +107,8 @@ private theorem hfvs_stripTys : ∀ (e : Expr) (s : StateLabel := .current),
   | .read _ l _, s => hfvs_stripLocTys l s
   | .abs _ _ _ e, s => by simp only [stripTys, LocExpr.hfvs]; exact hfvs_stripTys e s
   | .quant _ _ _ _ x y, s | .app _ x y, s | .eq _ x y, s => by
-    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys x s, hfvs_stripTys y s]
+    simp only [stripTys, LocExpr.hfvs, hfvs_stripTys x s, hfvs_stripTys y s, Cortex.noReads_apply,
+        List.map_nil, List.append_nil]
   | .ite _ c x y, s => by
     simp only [stripTys, LocExpr.hfvs, hfvs_stripTys c s, hfvs_stripTys x s, hfvs_stripTys y s]
 /-- Dropping the type annotations of a location keeps the variables the erasure of its read
@@ -144,8 +145,8 @@ private theorem cmdRel_usedVars {Γ : UnorderedProgram} {c c' : IRCmd} (h : CmdR
 /-- Related bodies use and declare the same variables. -/
 private theorem bodyRel_vars {Γ : UnorderedProgram} {b b' : Body} (h : BodyRel Γ b b') :
     b'.used = b.used ∧ b'.declared = b.declared := by
-  refine ⟨(h.2.flatMap_eq fun ⟨_, blk⟩ ⟨_, blk'⟩ hb => ?_).symm,
-    (h.2.flatMap_eq fun _ _ hb => hb.2.1.flatMap_eq fun _ _ hc => (cmdRel_vars hc).2.symm).symm⟩
+  refine ⟨(h.2.1.flatMap_eq fun ⟨_, blk⟩ ⟨_, blk'⟩ hb => ?_).symm,
+    (h.2.1.flatMap_eq fun _ _ hb => hb.2.1.flatMap_eq fun _ _ hc => (cmdRel_vars hc).2.symm).symm⟩
   obtain ⟨-, hc, ht⟩ := hb
   dsimp only at hc ht ⊢
   congr 1
@@ -160,7 +161,7 @@ private theorem bodyRel_vars {Γ : UnorderedProgram} {b b' : Body} (h : BodyRel 
 /-- Related bodies of related programs check their handlers alike. -/
 private theorem checkHandlers_rel {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') {b b' : Body}
     (h : BodyRel Γ b b') : b'.checkHandlers Γ' = b.checkHandlers Γ := by
-  have hl : b'.cfg.labels = b.cfg.labels := (h.2.map_eq fun _ _ h => h.1.symm).symm
+  have hl : b'.cfg.labels = b.cfg.labels := (h.2.1.map_eq fun _ _ h => h.1.symm).symm
   simp only [Body.checkHandlers, hl, h.same.2.1, hc.findComposite_eq]
 
 /-- The context the semantics reads of the unordered program `Γ`. -/
@@ -194,7 +195,8 @@ private theorem procRel_congr : ProcRel Γ₁ = ProcRel Γ₂ := by
   have hl : BlockRel Γ₁ = BlockRel Γ₂ := by
     funext a b; simp only [BlockRel, ht, cmdRel_congr he]
   have hb : BodyOptRel Γ₁ = BodyOptRel Γ₂ := by
-    have hb : BodyRel Γ₁ = BodyRel Γ₂ := by funext a b; simp only [BodyRel, hl]
+    have hi : InvRel Γ₁ = InvRel Γ₂ := by funext a b; simp only [InvRel, hx]
+    have hb : BodyRel Γ₁ = BodyRel Γ₂ := by funext a b; simp only [BodyRel, hl, hi]
     funext a b; simp only [BodyOptRel, hb]
   have h1 : PreRel Γ₁ = PreRel Γ₂ := by funext a b; simp only [PreRel, hx]
   have h2 : PostRel Γ₁ = PostRel Γ₂ := by funext a b; simp only [PostRel, hx]
@@ -214,7 +216,7 @@ private theorem progRel_cx {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') :
   have he : Sem.eraseExpr (cx Γ) = Sem.eraseExpr Γ := by
     funext e
     exact LocExpr.lower_congr (Γ := Γ) (Γ' := cx Γ) (HeapExplicit.eraseMono_congr rfl rfl)
-      (fun _ => rfl) rfl e
+      (fun _ => rfl) rfl rfl e
   refine ⟨?_, consRel_congr he ▸ hc.cons, procRel_congr he ▸ hc.procs⟩
   simp only [cx, Program.ctx, hc.composites_eq, hc.globals_eq,
     show Γ'.stateFunctions = Γ.stateFunctions from congrArg (·.stateFunctions) hc.eq]

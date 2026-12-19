@@ -520,11 +520,11 @@ private theorem mkOld_ne {g : Core.Expression.Ident} {n : String} (hn : n.length
   intro e
   exact old_ne hn (congrArg Identifier.name e)
 
-/-- The store `Heap.new`'s postconditions read: `old h` the heap at entry, `h` the heap after the
-call, `r` the object and `t` the tag. -/
-private theorem newPost_values (Γ : UnorderedProgram) (h t n r h' : SemValue) :
-    let P := postStore (entryOld Γ [ident "h", ident "t"] [ident "h", ident "r"] (newEntry h t n))
-      (newExit h t n r h')
+/-- The store `Heap.new`'s postconditions read, over a store `X` that binds `h` to the heap after
+the call, `r` to the object and `t` to the tag: `old h` the heap at entry, and those. -/
+private theorem newPost_values (Γ : UnorderedProgram) (h t n : SemValue) {r h' : SemValue}
+    {X : Store} (hXh : X ⟨"h", ()⟩ = some h') (hXr : X ⟨"r", ()⟩ = some r) :
+    let P := postStore (entryOld Γ [ident "h", ident "t"] [ident "h", ident "r"] (newEntry h t n)) X
     P ⟨(Core.CoreIdent.mkOld "h").name, ()⟩ = some h ∧ P ⟨"h", ()⟩ = some h' ∧
       P ⟨"r", ()⟩ = some r ∧ P ⟨"t", ()⟩ = some t := by
   intro P
@@ -548,17 +548,28 @@ private theorem newPost_values (Γ : UnorderedProgram) (h t n r h' : SemValue) :
       have hnh := List.find?_eq_none.mp hn (ident "h") (by simp [ident])
       exact hnh (beq_self_eq_true _)
   · simp only [P, postStore, entryOld, hnone "h" (by decide)]
-    simp [newExit, bind, ident]
+    simp [hXh, ident]
   · simp only [P, postStore, entryOld, hnone "r" (by decide)]
-    simp [newExit, bind, ident]
+    simp [hXr, ident]
   · simp only [P, postStore, entryOld, hnone "t" (by decide)]
-    simp [newExit, newEntry, bind, ident]
+    simp [newEntry, bind, ident]
+
+/-- The stamped store after a call of `Heap.new`, with the heap component bound, binds `h` to the
+heap after the call and `r` to the object. -/
+private theorem newExit_values {T : Stamps} (h t n r h' hb : SemValue) :
+    T.bind (bindHeap (newExit h t n r h') hb) ⟨"h", ()⟩ = some h' ∧
+      T.bind (bindHeap (newExit h t n r h') hb) ⟨"r", ()⟩ = some r := by
+  have hne {n : String} (hn : n.length < 4) : ∀ z, (⟨n, ()⟩ : Core.Expression.Ident) ≠ oldIdent z :=
+    fun z e => old_ne (g := z.name) hn (congrArg Identifier.name e).symm
+  simp only [Stamps.bind_of_ne (hne (n := "h") (by decide)),
+    Stamps.bind_of_ne (hne (n := "r") (by decide))]
+  simp [bindHeap, newExit, bind, heapIdent, ident]
 
 /-- The erasure in `Γ` keeps the postconditions of `Heap.new` for the program `Γ₀` when it keeps
 their types: `Heap`, `$Composite`, `Tag`, `bool`, `Locs` and the erased type of each field of
-`Γ₀`. The program has no state-reading function. -/
+`Γ₀`. Its state-reading functions have plain names. -/
 private theorem eraseExpr_heapNewEnsures {Γ : UnorderedProgram}
-    (hS : Γ.stateFunctions = [])
+    (hS : Γ.sfNamesPlain = true)
     (hH : eraseMono Γ heapTy = heapTy) (hR : eraseMono Γ compositeTy = compositeTy)
     (hT : eraseMono Γ tagTy = tagTy) (hB : eraseMono Γ .bool = .bool)
     (hL : eraseMono Γ locsTy = locsTy) :
@@ -572,11 +583,12 @@ private theorem eraseExpr_heapNewEnsures {Γ : UnorderedProgram}
       .op default ⟨"Bool.Not", default⟩ (some (LMonoTy.arrow .bool .bool)) := rfl
   simp only [heapNewEnsures, List.mem_cons, List.not_mem_nil, or_false] at hpost
   rcases hpost with rfl | rfl | rfl | rfl | rfl | rfl <;>
-  simp [UnorderedProgram.findStateFunc?_eq_none hS, boolOr_opExprL, boolImplies_opExprL,
+  simp [UnorderedProgram.findStateFunc?_eq_none_of_not_plain hS, plainName, boolOr_opExprL,
+      boolImplies_opExprL,
       boolNot_opExprL, eraseExpr, LocExpr.lower, Location.lower, heapNewEnsuresC, apiVar,
           List.mem_cons, notT, orT, impliesT, allocatedT, tagOfT, growsT,
     onlyModifiesT, locsNoneT, apiCall, LExpr.mkApp, mkFvar,
-    LExpr.noTrigger, eraseMono_arrow, hR, hH, hT, hB, hL]
+    LExpr.noTrigger, eraseMono_arrow, hR, hH, hT, hB, hL, guardObj, binderTags, isObjBinder]
 
 /-- `bind` updates a bound name. -/
 private theorem bind_update {σ : Store} {x : Core.Expression.Ident} {u v : SemValue}
@@ -620,7 +632,9 @@ private theorem newCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
       Γ').ctx e) = some tv := by
     rintro e rfl
     have he : eraseExpr (Program.unordered Γ').ctx (tagConst c) = tagConst c := by
-      simp [ctx_findStateFunc? hrun, eraseExpr, LocExpr.lower, tagConst, hT]
+      simp [UnorderedProgram.findStateFunc?_tagConst
+        (Γ := (Program.unordered Γ').ctx) (run_sfNamesPlain' (Γ' := Γ') hrun), eraseExpr,
+            LocExpr.lower, tagConst, hT]
     rw [he]
     exact (LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => by
       simp [tagConst] at hy).trans htv
@@ -649,7 +663,9 @@ private theorem newCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ
           List.mem_cons, List.not_mem_nil, or_false] at hy
         subst hy; show (σ (ident heapVar)).isSome = true; rw [hh]; rfl
       · exact LExpr.denoteEval_fvar hh hht.1
-      · simp [ctx_findStateFunc? hrun, eraseExpr, LocExpr.lower, tagConst, hT, HasFvars.getFvars,
+      · simp [UnorderedProgram.findStateFunc?_tagConst
+        (Γ := (Program.unordered Γ').ctx) (run_sfNamesPlain' (Γ' := Γ') hrun), eraseExpr,
+            LocExpr.lower, tagConst, hT, HasFvars.getFvars,
           ] at hy
     · exact .init_some (bind_init rfl) (.init_some (bind_init (by simp [bind, ident, emptyStore]))
         .init_none)
@@ -741,12 +757,12 @@ inserted assumptions. -/
 theorem assumes_htrace {Γ : UnorderedProgram} {f : Fac} {p : Procedure} {σ₀ σ₁ : Store}
     {h₀ : SemValue}
     (h : ∀ q ∈ p.ensures, Core.Expression.eval f
-      (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀) σ₁)
-      (eraseExpr Γ q.cond) = some (HasBool.ttVal (P := Core.Expression) f))
-    (hp : ∀ q ∈ p.ensures, q.cond.timePure = true) :
+      (postStore (entryOld Γ (p.inputs.map Prod.fst) (p.outputs.map Prod.fst) σ₀)
+        ((Stamps.init σ₀ h₀).bind σ₁))
+      (eraseExpr Γ q.cond) = some (HasBool.ttVal (P := Core.Expression) f)) :
     HTrace [] (assumeEnsuresEvents Γ p f σ₀ h₀ σ₁) := by
-  rw [assumeEnsuresEvents, postEventsAt_of_timePure hp]
-  unfold postEvents
+  rw [assumeEnsuresEvents]
+  unfold postEventsAt
   generalize p.ensures = es at h ⊢
   induction es with
   | nil => exact .nil
@@ -778,20 +794,13 @@ private theorem newEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .
   have hm' : eraseMono (Program.unordered Γ').ctx = eraseMono Γ :=
     eraseMono_congr (Γ₁ := (Program.unordered Γ').ctx) (Γ₂ := Γ) hc hk
   have he := eraseExpr_heapNewEnsures (Γ := (Program.unordered Γ').ctx)
-    (hS := run_stateFunctions_nil' (Γ' := Γ') hrun)
+    (hS := run_sfNamesPlain' (Γ' := Γ') hrun)
     (hm' ▸ run_eraseMono_heapTy hrun) (hm' ▸ run_eraseMono_compositeTy hrun)
     (hm' ▸ run_eraseMono_tagTy hrun) (hm' ▸ run_eraseMono_bool hrun)
     (hm' ▸ run_eraseMono_locsTy hrun)
-  obtain ⟨h0, h1, hr, ht⟩ := newPost_values (Program.unordered Γ').ctx h tv n v h'
-  have hold := heapNewEnsures_hold hm h0 h1 hr ht hn htv
-  refine assumes_htrace (fun p hp => ?_) heapNewEnsures_timePure
-  rw [← hold _ (he p hp)]
-  refine LExpr.denoteEval_congr (T := Core.CoreLParams) (M := f) _ fun y ty hy => ?_
-  by_cases hyh : y = heapIdent
-  · subst hyh
-    exact absurd hy (heapNewEnsuresC_heapIdent (he p hp) ty)
-  · simp only [postStore, bindHeap, hyh, ite_false]
-    rfl
+  obtain ⟨hXh, hXr⟩ := newExit_values (T := Stamps.init (newEntry h tv n) h₀) h tv n v h' hb
+  obtain ⟨h0, h1, hr, ht⟩ := newPost_values (Program.unordered Γ').ctx h tv n hXh hXr
+  exact assumes_htrace fun p hp => heapNewEnsures_hold hm h0 h1 hr ht hn htv _ (he p hp)
 
 /-- A test between two classes is their subtyping. -/
 private theorem isSubtypeTy_tcon (p : UnorderedProgram) (a b : TypeName) :
@@ -904,7 +913,7 @@ private theorem writes_run {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     have hwT := eraseExpr_writeT (Γ := (Program.unordered Γ').ctx) (r := r) (a := heapVar)
       (o := mkFvar X.name) (e := e) (hm' ▸ run_eraseMono_heapTy hrun)
       (hm' ▸ run_eraseMono_compositeTy hrun)
-      (hm' ▸ run_eraseMono_field hrun hd) (run_stateFunctions_nil' (Γ' := Γ') hrun)
+      (hm' ▸ run_eraseMono_field hrun hd) (run_sfNamesPlain' (Γ' := Γ') hrun)
     have hXe : eraseExpr (Program.unordered Γ').ctx (mkFvar X.name) = apiVar X.name := by
       simp [eraseExpr, LocExpr.lower, Location.lower, mkFvar, apiVar]
     have hh₂ := write_isHeap hwr
@@ -1073,7 +1082,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     have hall := (te.append t₂).append t₄
     simpa [hreq, hchk, List.flatMap_append] using hall
   case rel =>
-    refine ⟨rfl, fun y hy => ?_, hFh, fun p hp' => ?_, rfl, ⟨hh't, ?_⟩, fun _ _ => .rfl⟩
+    refine ⟨rfl, fun y hy => ?_, hFh, fun p hp' => ?_, rfl, ⟨hh't, ?_⟩, fun _ _ => .rfl, hs.times⟩
     · show σF y = σin y
       rw [hFk y (ne_heapVar hy)]
       exact hσ₃ y hy

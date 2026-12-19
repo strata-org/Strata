@@ -57,8 +57,9 @@ public section
 mutual
 /-- The expression `e` at the stamp `t` without time binders, when it has one: each read of a
 variable `x` at `entry` or `current` is the read of `R (t.ident x)`, the innermost binder winning;
-a read of a field or an element only at `current`; none for a read at a custom label or a read of
-the heap at `entry`. -/
+a read of a field or an element, and a quantifier, whose binder may read the heap (`Sem.guardObj`),
+only at `current`; none for a read at a custom label or a read of the heap at
+`entry`. -/
 @[expose] def LocExpr.flatAt (R : Core.CoreIdent → Core.CoreIdent) :
     LocExpr → StateLabel → Option LocExpr
   | .const m c, _ => some (.const m c)
@@ -66,8 +67,9 @@ the heap at `entry`. -/
   | .bvar m i, _ => some (.bvar m i)
   | .read m l ty, t => Location.flatAt R m ty l t
   | .abs m n ty e, t => (LocExpr.flatAt R e t).map (.abs m n ty ·)
-  | .quant m k n ty tr e, t => do
-    some (.quant m k n ty (← LocExpr.flatAt R tr t) (← LocExpr.flatAt R e t))
+  | .quant m k n ty tr e, .current => do
+    some (.quant m k n ty (← LocExpr.flatAt R tr .current) (← LocExpr.flatAt R e .current))
+  | .quant .., _ => none
   | .app m f e, t => do some (.app m (← LocExpr.flatAt R f t) (← LocExpr.flatAt R e t))
   | .ite m c a b, t => do
     some (.ite m (← LocExpr.flatAt R c t) (← LocExpr.flatAt R a t) (← LocExpr.flatAt R b t))

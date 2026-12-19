@@ -178,7 +178,8 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   obtain ⟨hrp, hri⟩ : (∀ y m, (bodyRefVars Γ (frameRefParams Γ st) st.body).lookup y = some m →
         (bodyRefVars Γ (refParams Γ p) st.body).lookup y = some m) ∧
       ∀ x ∈ frameRefInputs Γ st, hasSafeT x.2 = true ∧
-        (∃ v, ρ₀.store x.1 = some v ∧ IsOfTy ρ₀.factory v x.2) ∧ x.1 ∈ st.inputs := by
+        (∃ v, ρ₀.store x.1 = some v ∧ IsOfTy ρ₀.factory v x.2) ∧ x.1 ∈ st.inputs ∧
+        x.1 ∈ p.inputs.map Prod.fst := by
     cases hfq : frameProc Γ st with
     | some p₀ =>
       obtain ⟨hfp₀, hd⟩ : Γ.findProcedure? st.proc = some p₀ ∧
@@ -187,11 +188,12 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       obtain rfl := Option.some.inj (hfp₀.symm.trans hfp)
       refine ⟨fun y m hy => by simpa [frameRefParams, hfq] using hy, fun x hx => ?_⟩
       simp only [frameRefInputs, hfq, Option.map_some, Option.getD_some] at hx
-      refine ⟨?_, hwf.entryRefsBound p₀ hfp hd x (by rwa [refInputs_ctx]), ?_⟩
+      refine ⟨?_, hwf.entryRefsBound p₀ hfp hd x (by rwa [refInputs_ctx]), ?_, ?_⟩
       all_goals obtain ⟨⟨x', ty⟩, hxt, hx'⟩ := List.mem_filterMap.mp hx
       all_goals obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hx'
       · exact (safeMono?_some ht).2
       · rw [← hd]; exact List.mem_map_of_mem (f := Prod.fst) hxt
+      · exact List.mem_map_of_mem (f := Prod.fst) hxt
     | none =>
       refine ⟨fun y m hy => ?_, fun x hx => ?_⟩
       · simp only [frameRefParams, hfq, Option.map_none, Option.getD_none] at hy
@@ -274,8 +276,9 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       simp only [SemanticStore.update, (bodyTemps_pfx q hq).2, ↓reduceIte]
       exact hnoHeap _ (bodyTemps_pfx q hq).1)
     (fun x hx => by
-      obtain ⟨hst, ⟨v, hv, hvt⟩, hxi⟩ := hri x hx
+      obtain ⟨hst, ⟨v, hv, hvt⟩, hxi, -⟩ := hri x hx
       exact ⟨hst, v, (hOff x.1 (hinOff x.1 hxi)).trans hv, hvt, hss x.1 v hv⟩)
+    (fun x hx => run_inputs_ne_old hrun hp (hri x hx).2.2.2)
   have hEH : entryHeap f (σ₀.update (ident heapVar) H) = H := by
     rw [← hHdef]
     simp [entryHeap, SemanticStore.update, hne _ entryHeapVar_off]
@@ -291,7 +294,10 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     refine ⟨⟨rfl, fun y hy => (hkeep y (hnt y (.inl hy))).trans (hOff y hy),
       (hkeep _ (hnt _ (.inr rfl))).trans (by simp [CState.init, SemanticStore.update]),
       fun q hq => ?_, rfl,
-      hH, fun _ _ => Iff.rfl⟩, ⟨rfl, hss, hcl⟩, hH.1,
+      hH, fun _ _ => Iff.rfl, StampsOff.init (fun x hx => by
+        have hne : x ≠ ident heapVar := fun he => hx (he ▸ pfx_heapVar)
+        simp [SemanticStore.update, hne]) (hnoHeap _ (heapIdent_eq ▸ pfx_heapVar))
+        (by simp [SemanticStore.update, heapIdent_eq])⟩, ⟨rfl, hss, hcl⟩, hH.1,
       fun y m hy => TypedStore.refs hrun hp hb (initial_typed hwf hfp) y m (hrp y m hy),
       initial_typed hwf hfp, hnoHeap, hcon⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
@@ -342,11 +348,13 @@ theorem entryChecks_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') 
   refine ⟨?_, hf', fun cs hcs => ?_⟩
   · exact entryChecks_lowered hrun (p' := { p' with body := some b' }) hl.inputs hl.outputs hl.md
       hb rfl hlow hp
-  · refine stateCheckEvents_htrace hrun (fun c hc => entryChecks_chk hrun hp c (hcs c hc)) hf'
-      (fun x hx => ?_) (by simp [CState.init, hσ', SemanticStore.update]) hn
-    simp only [CState.init]
-    rw [hσ']
-    simp [SemanticStore.update, show x ≠ ident heapVar from fun he => hx (he ▸ pfx_heapVar)]
+  · have hoff : OffHeap ρ₀.store ρ₀'.store := fun x hx => by
+      rw [hσ']
+      simp [SemanticStore.update, show x ≠ ident heapVar from fun he => hx (he ▸ pfx_heapVar)]
+    exact stateCheckEvents_htrace hrun (fun c hc => entryChecks_chk hrun hp c (hcs c hc)) hf'
+      hoff (by simp [CState.init, hσ', SemanticStore.update]) hn
+      (StampsOff.init hoff (by rw [heapIdent_eq]; exact hn)
+        (by simp [hσ', SemanticStore.update, heapIdent_eq]))
 
 /-- The runs of the input from an entry are simulated by the output's runs from the lowered
 entry: every prefix by a prefix with a related trace, and every run to the end, the assertions of
@@ -412,7 +420,8 @@ theorem frame_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       heapTraceRel_of_HTrace ((hall.append (HTrace.pre ht₀ ht₂)).append
         (ensuresEvents_htrace_of hrun hins hfr.1.2.1 hfr.1.2.2 hσ₀ hc₂.1.rel.factory
           hc₂.1.rel.offHeap
-          (hc₂.1.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (heapIdent_eq ▸ hc₂.1.rel.heap))),
+          (hc₂.1.noHeap heapIdent (heapIdent_eq ▸ pfx_heapVar)) (heapIdent_eq ▸ hc₂.1.rel.heap)
+          hc₂.1.rel.times (congrArg EntryVals.store (entry_run (.trans _ htr₀ htr₂))))),
       fun _ h => ⟨_, rfl, (ProcConfig.done.inj h) ▸ hc₂.1.agree⟩⟩
 
 end -- public section

@@ -12,8 +12,8 @@ meta import StrataLaurel.Tests.Util.TestLaurel
 
 Each test is a Laurel program in syntax, translated to Cortex, made explicit over the heap API
 (`Cortex.toCoreProgramHeapApi`) and verified by symbolic execution, as in `CortexHeapApi`; the
-tests of a quantifier over a class type use the default route (`Cortex.toCoreProgram`), as the
-route over the heap API refuses such a quantifier. A field of an object is a location that the
+tests of a quantifier over a class type use the default route (`Cortex.toCoreProgram`). A field
+of an object is a location that the
 program reads and writes. `Heap.read` and `Heap.write` have no allocation precondition, so a read
 or a write has no obligation, of a field of an object the procedure allocated or of a parameter
 alike; a `new` has the two postconditions of the heap API's allocator (`Heap.new_freshFor`,

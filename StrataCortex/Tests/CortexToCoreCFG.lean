@@ -212,6 +212,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -269,6 +270,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -351,13 +353,14 @@ procedure handlers()
 /--
 info: procedure dispatch (a : $Composite, $heap : $Heap, out r : int)
 spec {
-  free requires [requires_0]: int.lt($Composite..ref!(a), $Heap..nextReference!($heap));
+  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && int.lt($Composite..ref!(a), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_A_0]: $Composite..typeTag!(a) == A$TypeTag || $Composite..typeTag!(a) == B$TypeTag;
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -422,6 +425,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -497,13 +501,14 @@ procedure typedCatch() returns (r: int)
 /--
 info: procedure thrower (out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
-  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -535,13 +540,14 @@ spec {
 };
 procedure propagates (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
-  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -615,6 +621,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -715,6 +722,7 @@ spec {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -789,6 +797,7 @@ spec {
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $heap$entry {
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {
@@ -830,6 +839,7 @@ cfg $cteEntry {
     goto $heap$entry;
   }
   $heap$entry: {
+    assume [heapNext]: int.le(0, $Heap..nextReference!($heap));
     goto $exnEntry;
   }
   $exnEntry: {

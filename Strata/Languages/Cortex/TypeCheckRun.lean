@@ -131,7 +131,7 @@ variables and of read operators decodes to an expression of the shape of `e` (`s
 private def EncStrip (tbl : String → Option ReadOp) (e : Expr)
     (V : Core.CoreExpr) : Prop :=
   ∀ U : Core.CoreExpr, dropOps isReadOp U.eraseFvarTys = dropOps isReadOp V.eraseFvarTys →
-    stripTys (decodeLocs tbl (LocExpr.ofCore U)) = stripTys e
+    stripTys (restoreBinders e (decodeLocs tbl (LocExpr.ofCore U))) = stripTys e
 
 mutual
 /-- **The checker's annotation of the encoding of an expression decodes to an expression of its
@@ -153,7 +153,7 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.const.injEq] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys]
+    simp [LocExpr.ofCore, decodeLocs, restoreBinders, stripTys]
   | .op m o ty, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.ok.injEq] at he
     subst he
@@ -162,7 +162,7 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq] at hU
     obtain ⟨rfl, rfl, -⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys]
+    simp [LocExpr.ofCore, decodeLocs, restoreBinders, stripTys]
   | .bvar m i, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.ok.injEq] at he
     subst he
@@ -171,7 +171,7 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.bvar.injEq] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys]
+    simp [LocExpr.ofCore, decodeLocs, restoreBinders, stripTys]
   | .read m l ty, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs] at he
     exact encLoc_strip hf hN m ty l e1 V hok hT he hv
@@ -187,7 +187,7 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.abs.injEq] at hU
     obtain ⟨rfl, rfl, -, hU⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys, ihU _ hU]
+    simp [LocExpr.ofCore, decodeLocs, restoreBinders, stripTys, ihU _ hU]
   | .quant m k n ty tr b, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨tr1, htr1, b1, hb1, rfl⟩ := he
@@ -204,8 +204,9 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     have iub := enc_strip hf hN b b1 Vb hb (tbl_child hT) hb1 hvb
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.quant.injEq] at hU
-    obtain ⟨rfl, rfl, rfl, -, hUt, hUb⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys, iut _ hUt, iub _ hUb]
+    obtain ⟨rfl, rfl, rfl, hty, hUt, hUb⟩ := hU
+    cases ty <;> simp_all [LocExpr.ofCore, decodeLocs, restoreBinders, stripTys, iut _ hUt,
+      iub _ hUb]
   | .app m a b, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
@@ -227,7 +228,7 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     obtain ⟨rfl, hUa, hUb⟩ := hU
     obtain ⟨h1, h2⟩ := app_head hN hoa hea hUa
     rw [LocExpr.ofCore, decode_app h1 h2]
-    simp [stripTys, iua _ hUa, iub _ hUb]
+    simp [restoreBinders, stripTys, iua _ hUa, iub _ hUb]
   | .ite m c t f, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨c1, hc1, t1, ht1, f1, hf1, rfl⟩ := he
@@ -249,7 +250,7 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.ite.injEq] at hU
     obtain ⟨rfl, hUc, hUt, hUf⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys, iuc _ hUc, iut _ hUt, iuf _ hUf]
+    simp [LocExpr.ofCore, decodeLocs, restoreBinders, stripTys, iuc _ hUc, iut _ hUt, iuf _ hUf]
   | .eq m a b, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he
@@ -267,7 +268,7 @@ private theorem enc_strip {Γ : UnorderedProgram} {tys : Tys}
     intro U hU
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.eq.injEq] at hU
     obtain ⟨rfl, hUa, hUb⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys, iua _ hUa, iub _ hUb]
+    simp [LocExpr.ofCore, decodeLocs, restoreBinders, stripTys, iua _ hUa, iub _ hUb]
 /-- `enc_strip` on a read of a location. -/
 private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
     {tbl : String → Option ReadOp}
@@ -288,7 +289,7 @@ private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
     cases U <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.read.injEq,
         and_true] at hU
     obtain ⟨rfl, rfl⟩ := hU
-    simp [LocExpr.ofCore, decodeLocs, stripTys, stripLocTys]
+    simp [LocExpr.ofCore, decodeLocs, restoreBinders, restoreBindersLoc, stripTys, stripLocTys]
   | .field r f, e1, V, hok, hT, he, hv => by
     simp only [encodeLoc, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨r1, hr1, rfl⟩ := he
@@ -308,7 +309,8 @@ private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
     cases Uf <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq,
         ite_eq_left_iff, Bool.not_eq_true] at hUf
     obtain ⟨rfl, rfl, -⟩ := hUf
-    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, stripTys, stripLocTys, iur _ hUr]
+    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, restoreBinders, restoreBindersLoc,
+        stripTys, stripLocTys, iur _ hUr]
   | .elem a i, e1, V, hok, hT, he, hv => by
     cases ty with
     | none => simp [encodeLoc] at he
@@ -337,7 +339,8 @@ private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
       obtain ⟨rfl, hUo, hUa⟩ := hUf
       cases Uo <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq] at hUo
       obtain ⟨rfl, rfl, -⟩ := hUo
-      simp only [LocExpr.ofCore, decodeLocs, htf, stripTys, stripLocTys, iua _ hUa, iui _ hUi]
+      simp only [LocExpr.ofCore, decodeLocs, htf, restoreBinders, restoreBindersLoc, stripTys,
+          stripLocTys, iua _ hUa, iui _ hUi]
   | .stateAt e s0, e1, V, hok, hT, he, hv => by
     simp only [encodeLoc, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨r1, hr1, rfl⟩ := he
@@ -357,7 +360,8 @@ private theorem encLoc_strip {Γ : UnorderedProgram} {tys : Tys}
     cases Uf <;> simp only [reduceCtorEq, LExpr.eraseFvarTys, dropOps, LExpr.op.injEq,
         ite_eq_left_iff, Bool.not_eq_true] at hUf
     obtain ⟨rfl, rfl, -⟩ := hUf
-    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, stripTys, stripLocTys, iur _ hUr]
+    simp only [LocExpr.ofCore, decodeLocs, decodeUnary, htf, restoreBinders, restoreBindersLoc,
+        stripTys, stripLocTys, iur _ hUr]
 end
 
 /-- **The checker's annotation of an expression is related to it** (`ExprRel`): it reads alike
@@ -559,12 +563,19 @@ private theorem checkProcedure_rel (hok : constrainedOk Γ = true) (hin : inputs
   | some b =>
     simp only [hpb, Option.all_some, List.all_eq_true, Bool.and_eq_true] at h hgB hkB
     simp only [Except.bind_is_ok, pure_bind, Except.pure_is_ok] at h
-    obtain ⟨blocks, hbl, rfl⟩ := h
+    obtain ⟨blocks, hbl, invs, hinvs, rfl⟩ := h
     refine ⟨rfl, hR, hE, ?_⟩
     rw [hpb]
-    refine ⟨rfl, (mapM_except_rel₂ _ _ _ hbl).imp_mem fun lb hlb lb' hb => ?_⟩
+    have hI : List.Rel₂ (InvRel Γ) b.invariants invs :=
+      (mapM_except_rel₂ _ _ _ hinvs).imp_mem fun inv hinv inv' h => by
+        obtain ⟨es, hes, ⟨⟩⟩ := (Except.bind_is_ok _ _ _).1 h
+        exact ⟨rfl, (mapM_except_rel₂ _ _ _ hes).imp_mem fun ne hne ne' h => by
+          obtain ⟨e', he', ⟨⟩⟩ := (Except.bind_is_ok _ _ _).1 h
+          exact ⟨rfl, annotateIn_exprRel hok hin hC (hgB.2 inv hinv ne hne)
+            (hkB.2 inv hinv ne hne) hold' he'⟩⟩
+    refine ⟨rfl, (mapM_except_rel₂ _ _ _ hbl).imp_mem fun lb hlb lb' hb => ?_, hI⟩
     obtain ⟨l, blk⟩ := lb
-    obtain ⟨⟨hgC, hgT⟩, ⟨hkC, hkT⟩⟩ := And.intro (hgB _ hlb) (hkB _ hlb)
+    obtain ⟨⟨hgC, hgT⟩, ⟨hkC, hkT⟩⟩ := And.intro (hgB.1 _ hlb) (hkB.1 _ hlb)
     obtain ⟨cmds, hcmds, hb⟩ := (Except.bind_is_ok _ _ _).1 hb
     obtain ⟨tr, htr, ⟨⟩⟩ := (Except.bind_is_ok _ _ _).1 hb
     refine ⟨rfl, (mapM_except_rel₂ _ _ _ hcmds).imp_mem fun c hc c' h =>

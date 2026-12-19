@@ -31,6 +31,7 @@ public import Strata.Languages.Cortex.TypeCheck
 public import Strata.Languages.Core.Options
 public import Strata.Languages.Cortex.ProgTyped
 public import Strata.Languages.Cortex.EntryReads
+public import Strata.Languages.Cortex.LowerOld
 import Strata.DL.Imperative.CFG
 
 namespace Cortex
@@ -275,9 +276,13 @@ open Imperative Lambda Sem
 /-- The prefixes of the names that the passes of the routes to Core generate: the variables,
 labels, types and operators of `LowerExceptions`, `LowerDispatch`, `InoutArgs`, `LowerCTE`,
 `CopyAssignedInputs`, `HeapExplicit`, `LowerCompositesRef`, `LowerDynamic`, `LowerComposites` and
-`LowerHeap`, the variable `$entryHeap` of the relation's entry heap, and the prefix `@` of the
+`LowerHeap`, the variable `$entryHeap` of the relation's entry heap, the prefix `$Stamp` of the
+types that the type checker's elaboration of time binders declares (`$Stamp`),
+and the prefix `@` of the
 names under which the semantics binds the values at a snapshot label (`labelIdent`), with the `old`
-forms `old @` and `old $copy$` of the names with the prefixes `@` and `$copy$`. The labels
+forms `old @`, `old $copy$`, `old $inoutArg` and `old $dispatch` of the names with the prefixes
+`@`, `$copy$`, `$inoutArg` and `$dispatch`, which the store of a check reads at the stamps
+(`stampVar?`). The labels
 that `LowerGlobals` and `InoutArgs` make fresh against the body's labels (`$globalsEntry`,
 `$inoutDecl`) are not reserved.
 The names the front ends generate (`$entry`, `$start`, `$region$…`, `$catch_dispatch$…`,
@@ -288,10 +293,20 @@ def reservedPrefixes : List String :=
     "$inoutArg", "$cteEntry", "$copy$", "$inputCopy", "$heap", "$entryHeap", "$Ref", "$Tag",
     "$Null", "$MkTypeTag", "$Box", "$Dynamic", "$NoBox", "$val$", "$toDynamic", "$fromDynamic",
     "$Heap", "$MkHeap", "$Field", "$NoField", "$field$", "$fieldValue", "$Composite",
-    "$MkComposite", "$TypeTag", "$composite", "@", "old @", "old $copy$"]
+    "$MkComposite", "$TypeTag", "$composite", "$Stamp", "@", "old @", "old $copy$", "old $inoutArg",
+    "old $dispatch"]
 
 /-- The name `n` has a reserved prefix (`reservedPrefixes`). -/
 def isReservedName (n : String) : Bool := reservedPrefixes.any (·.isPrefixOf n)
+
+/-- A declared variable whose name has the prefix `old ` (`Core.CoreIdent.oldStr`): a parameter of
+a procedure, a variable a body declares, a handler binder or a global. A check reads the entry value
+of `x` under the name `old x` (`Core.CoreIdent.mkOld`), so such a variable would be read as the
+entry value of another. -/
+def oldDeclared? (p : UnorderedProgram) : Option String :=
+  (((p.procedures.flatMap fun pr => (pr.inputs ++ pr.outputs).map (·.1) ++
+      (pr.body.map fun b => b.declared ++ b.handlers.map (·.binder)).getD []) ++
+    p.globals.map (·.1)).map (·.name)).find? Core.CoreIdent.oldStr.isPrefixOf
 
 /-- The labels of a body: those of its blocks, and the covered blocks and targets of its
 handlers. -/
@@ -439,6 +454,7 @@ of the types that are no datatype of the program (`inhabitedDatatypes`). `D = mk
 
 /-- The refusal of the names the passes of the routes to Core generate (`isReservedName`) and of
 the programs that fail a static fact that the passes and their theorems read:
+- no parameter, global, local or handler binder has the prefix `old ` (`oldDeclared?`);
 - every dispatch target has the constrained parameter types and the `throws` summary of the
   method it overrides (`dispatchMismatches`);
 - no type a virtual call tests its receiver against is named like a constrained type
@@ -461,6 +477,9 @@ def reservedNamesPass : Pass := Pass.onUnordered "ReservedNames" fun p =>
     .error s!"the program names '{n}': names starting with \
       '{(reservedPrefixes.find? (·.isPrefixOf n)).getD ""}' are reserved for the names that the \
       lowering to Core generates"
+  else if let some n := oldDeclared? p then
+    .error s!"the program declares the variable '{n}': names starting with 'old ' are reserved \
+      for the entry values that the checks read"
   else if let (q, m) :: _ := dispatchMismatches p then
     .error s!"the override '{q}' of '{m}' differs from the method in the constrained types of \
       its parameters or in its 'throws' clause"
@@ -512,16 +531,20 @@ the type checker also checks the blocks no run reaches, which `PruneUnreachable`
 a loop invariant over a read at `entry` of an in-out parameter or a global, into the read of its
 `old` name, which the route lowers (`LowerGlobals` reads `old g` of a global it does not pass out
 as `g`); `LowerDispatch` refuses every other time binder in a contract, a loop invariant or a
-command, and every state-reading function. A program that declares or uses a name of the heap API is
-refused (`ExposeRef.refuseApiNames`). `LowerCompositesRef` names the tags as Core's heap API does
-(`LowerCompositesRef.heapApiPass`), and the heap is made explicit over objects (`HeapExplicit`).
-Every route runs these passes; each then drops the array types (`HeapExplicit.dropArrayTypes`,
-`dropArrayTypesToRef`). -/
+command. A program that declares or uses a name of the heap API is refused
+(`ExposeRef.refuseApiNames`). `LowerCompositesRef` names the tags as Core's heap API does
+(`LowerCompositesRef.heapApiPass`), and the heap is made explicit over objects (`HeapExplicit`),
+which also lowers each call of a state-reading function `f` to its Core function `f$heap`
+(`HeapExplicit.lowerStateFuncs`), and replaces each read of an element by its read in `$heap`
+(`HeapExplicit.LocExpr.lowerElems`); `LowerOld` then replaces each time binder by the names of the
+time stamps it reads (`LowerOld.LocExpr.renameStamps`), and each snapshot by assignments of ghost
+variables (`LowerOld.lowerSnapshots`). Every route runs these passes; each then drops the array
+types (`HeapExplicit.dropArrayTypes`, `dropArrayTypesToRef`). -/
 private def loweringFrontPasses : List Pass :=
   [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
     constrainedTypesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass, EntryReads.pass] ++
     sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
-      HeapExplicit.heapInitFirst]
+      HeapExplicit.heapInitFirst, LowerOld.pass, LowerOld.snapshotsPass]
 
 /-- On the route over the heap API, the tag of each new array named as the heap API's vocabulary
 names it (`LowerCompositesRef.heapApiVocab`). `HeapExplicit` gives a new array of `e` the tag
@@ -601,7 +624,8 @@ private def dynamicLoweringPasses : HeapRoute → List Pass
 /-- The passes all routes to Core run after their route-specific constrained-type lowering. Each
 route checks that the program is typed before `CopyAssignedInputs` (`progTypedCheck`). -/
 private def loweringBackPasses (route : HeapRoute) : List Pass :=
-  dynamicLoweringPasses route ++ [Ordering.pass, progTypedCheck, CopyAssignedInputs.pass]
+  dynamicLoweringPasses route ++
+    [Ordering.pass, progTypedCheck, CopyAssignedInputs.pass, LowerOld.inputsPass]
 
 /-- Lower a Cortex program to the form `ToCore` translates, choosing the pass list for the heap.
 The public entry points may preprocess their input differently: `toCoreProgram` removes external

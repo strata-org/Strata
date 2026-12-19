@@ -235,6 +235,60 @@ type check ok
 #eval reportCopied <| mkProg "outputTaken" [("x", .int)] [("x$in", .int)] "E"
   [("E", blk [setI "x" 1, setV "x$in" "x"] fin)]
 
+/-! ## Reads at a snapshot label
+
+The body records the snapshot `L` after it assigns its input `x`, so the snapshot records the
+copy, and the read `x@L` becomes `$copy$x@L`. The ghost variable `@L$$copy$x` that
+`LowerOld.snapshotsPass` gives it shows the renamed read, guarded by the flag `@L$` of the
+snapshot. -/
+
+/-- The read of `x` at the snapshot label `l`. -/
+def xAt (l : String) : Expr := .read Core.coreLoc (.stateAt (mkFvar "x") (.custom l)) none
+
+/-- A procedure that assigns its input `x`, records the snapshot `l`, assigns `x` again and
+asserts that `x` at `l` is `1`. -/
+def snapProg (l : String) : UnorderedProgram :=
+  mkProg "snap" [("x", .int)] [("r", .int)] "E"
+    [("E", blk [setI "x" 1, .snapshot l .empty, setI "x" 2,
+      .cmd (.assert "a" (.eq Core.coreLoc (xAt l) (intLit 1)) .empty), setV "r" "x"] fin)]
+
+/--
+info: program Core;
+
+procedure snap (x : int, out r : int)
+cfg $snapshotsEntry {
+  $snapshotsEntry: {
+    var |@L$| : bool := false;
+    goto E;
+  }
+  E: {
+    var $copy$x : int := x;
+    var |@L$$copy$x| : int := $copy$x;
+    $copy$x := 1;
+    |@L$$copy$x| := $copy$x;
+    |@L$| := true;
+    $copy$x := 2;
+    assert [a]: (if |@L$| then |@L$$copy$x| else $copy$x) == 1;
+    r := $copy$x;
+    return;
+  }
+};
+
+type check ok
+-/
+#guard_msgs in
+#eval report (print := true) (snapProg "L") (passes :=
+  [CopyAssignedInputs.pass, LowerOld.pass, LowerOld.snapshotsPass, Ordering.pass])
+
+/-! The pass refuses a snapshot label with `$`: the name of the state of `x` at `L$1` would be
+`old @L$1$x`, which decodes at its first `$`. -/
+
+/--
+info: CopyAssignedInputs: 'snap' has a snapshot label with '$', which the names of the states at snapshot labels do not decode
+-/
+#guard_msgs in
+#eval reportCopied (snapProg "L$1")
+
 /-! ## Handlers
 
 The pass refuses a body whose handlers are not lowered: the handler enters the

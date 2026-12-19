@@ -64,12 +64,14 @@ public section
 
 /-! ## The premises -/
 
-/-- No name of `Γ` has the prefix `tempPfx`: no parameter, no variable a body uses or
-declares, no handler binder, no free variable of a precondition, a postcondition, a constraint or
-a witness of a constrained type, and no global. -/
+/-- No name of `Γ` has the prefix `tempPfx`, and none is the `old` name or the name at a snapshot
+label of one that has it (`stampVar?`): no parameter, no variable a body uses or declares, no
+handler binder, no free variable of a precondition, a postcondition, a constraint or a witness of
+a constrained type, and no global. -/
 def tempNamesFree (Γ : UnorderedProgram) : Bool :=
   (Γ.procedures.flatMap HeapExplicit.procVarNames ++ HeapExplicit.constraintVarNames Γ ++
-    HeapExplicit.witnessVarNames Γ ++ Γ.globals.map (·.1.name)).all fun n => !tempPfx.isPrefixOf n
+    HeapExplicit.witnessVarNames Γ ++ Γ.globals.map (·.1.name)).all
+    fun n => !tempPfx.isPrefixOf n && (stampVar? n).all (!tempPfx.isPrefixOf ·)
 
 /-- Every procedure named like the unwrap of a nullable reference (`nullableValueName`) has no
 in-out position, so that the pass keeps the arguments of its calls in place. -/
@@ -147,13 +149,15 @@ structure InoutPre (Γ : UnorderedProgram) : Prop where
 
 /-- The entries of `inoutArgs_overapproximates`: the frame of the procedure of `Γ` it names,
 whose body has a block at its entry label, with postconditions that have no time binder and read
-no name with the prefix `tempPfx` and not `$callThrown`. -/
+no name with the prefix `tempPfx`, no name whose stamp variable (`stampVar?`) has it, and not
+`$callThrown`. -/
 @[expose] def FramePre (Γ : UnorderedProgram) (st : Entry) : Prop :=
   (∃ p, Γ.findProcedure? st.frame.proc = some p ∧ p.body = some st.frame.body ∧
     p.inputs.map Prod.fst = st.frame.inputs ∧ p.outputs.map Prod.fst = st.frame.outputs) ∧
   (∀ post ∈ st.ensures, post.cond.timePure = true ∧
     ∀ x ∈ HasFvars.getFvars (P := CortexExpression) post.cond,
-      IsTemp x = false ∧ x.name ≠ LowerExceptions.callThrown) ∧
+      IsTemp x = false ∧ x.name ≠ LowerExceptions.callThrown ∧
+        (stampVar? x.name).all (!tempPfx.isPrefixOf ·) = true) ∧
   (st.frame.body.cfg.blocks.lookup st.frame.body.cfg.entry).isSome = true
 
 /-- The initial environments are equal, the store holds only safe references in the heap it
@@ -196,10 +200,16 @@ theorem InoutPre.simCtx {Γ : UnorderedProgram} (h : InoutPre Γ) (hcalls : Call
     exact h1
   names n hn := by
     have h1 := List.all_eq_true.1 h.names n (List.mem_append_left _ (List.mem_append_left _ hn))
-    simpa using h1
+    simp only [Bool.and_eq_true] at h1
+    simpa using h1.1
+  stamps n hn := by
+    have h1 := List.all_eq_true.1 h.names n (List.mem_append_left _ (List.mem_append_left _ hn))
+    simp only [Bool.and_eq_true] at h1
+    exact h1.2
   witness n hn := by
     have h1 := List.all_eq_true.1 h.names n (List.mem_append_left _ (List.mem_append_right _ hn))
-    simpa using h1
+    simp only [Bool.and_eq_true] at h1
+    simpa using h1.1
   unwrap p hp := by
     have h1 := List.all_eq_true.1 h.unwrap p
       (List.mem_of_find?_eq_some hp)
@@ -518,8 +528,9 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
       (EventLang.cortex (.unordered Γ)) (EventLang.cortex (.unordered Γ'))
       (lowerFrame Γ) (FramePre Γ) (params.extend [tempPfx]) params := by
   obtain ⟨rfl, hcalls⟩ := run_eq hrun
-  obtain ⟨hcp, hbp, hS, hpt⟩ :=
+  obtain ⟨hcp, hbp, hpt⟩ :=
     UnorderedProgram.timeBinderRefusal?_none (run_timeBinderRefusal hrun)
+  have hS := run_stateFunctions hrun
   have hc := hpre.simCtx hcalls hcp hbp hpt hS
   intro st st' hT hfp ρ₀ ρ₀' hρ hwf
   obtain ⟨⟨rfl, hsafe⟩, hclosed, hsv⟩ := hρ
@@ -607,7 +618,8 @@ theorem inoutArgs_overapproximates {Γ Γ' : UnorderedProgram} (hrun : run Γ = 
       refine ⟨_, _, StepProc.run_done hr,
         hrel.append (ensures_rel (hSF := hc.noState)
           (fun post hpost x hx => ((hposts post hpost).2 x hx).1)
-          (fun post hpost => (hposts post hpost).1) hcfg),
+          (fun post hpost => (hposts post hpost).1)
+          (fun post hpost x hx => ((hposts post hpost).2 x hx).2.2) hcfg),
         fun _ h => ?_⟩
       cases h
       refine ⟨_, rfl, fun y hy => ?_⟩

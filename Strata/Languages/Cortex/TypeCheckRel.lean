@@ -22,8 +22,8 @@ procedures, constrained types and programs, and for the frames and configuration
 - `stripTys`: an expression without its type annotations.
 - `ExprRel`: two expressions read alike up to the annotations of free variables, and of the
   same shape.
-- `LocRel`, `BaseRel`, `CmdRel`, `TransRel`, `BlockRel`, `BodyRel`, `BodyOptRel`: commands, transfers,
-  blocks and bodies of the same shape whose locations and expressions are related by `ExprRel`.
+- `LocRel`, `BaseRel`, `CmdRel`, `TransRel`, `BlockRel`, `InvRel`, `BodyRel`, `BodyOptRel`: commands,
+  transfers, blocks, loop invariants and bodies of the same shape whose locations and expressions are related by `ExprRel`.
 - `PreRel`, `PostRel`, `ProcRel`, `ConsRel`, `ProgRel`: the same for contracts, procedures,
   constrained types and programs.
 - `FrRel`, `CfgRel`: the frames and configurations of a run of the output related to the input's.
@@ -36,15 +36,17 @@ open Lambda Imperative Cortex.Sem
 public section
 
 mutual
-/-- `e` with every type annotation dropped: those of its operators, binders and reads, in the
-receivers, arrays and indices of the locations it reads too. -/
+/-- `e` with every type annotation dropped but the binder annotations of its quantifiers, which
+the semantics reads (`Sem.binderTags`): those of its operators, the binders of its
+abstractions and its reads, in the receivers, arrays and indices of the locations it reads
+too. -/
 @[expose] def stripTys : Expr → Expr
   | .const m c => .const m c
   | .op m o _ => .op m o none
   | .bvar m i => .bvar m i
   | .read m l _ => .read m (stripLocTys l) none
   | .abs m n _ b => .abs m n none (stripTys b)
-  | .quant m k n _ tr b => .quant m k n none (stripTys tr) (stripTys b)
+  | .quant m k n ty tr b => .quant m k n ty (stripTys tr) (stripTys b)
   | .app m a b => .app m (stripTys a) (stripTys b)
   | .ite m c t e => .ite m (stripTys c) (stripTys t) (stripTys e)
   | .eq m a b => .eq m (stripTys a) (stripTys b)
@@ -135,10 +137,18 @@ related by `ExprRel`. -/
 @[expose] def BlockRel (Γ : UnorderedProgram) (lb lb' : Label × LBlock) : Prop :=
   lb'.1 = lb.1 ∧ List.Rel₂ (CmdRel Γ) lb.2.cmds lb'.2.cmds ∧ TransRel Γ lb.2.transfer lb'.2.transfer
 
-/-- Two bodies that differ only in their blocks, which are related by `BlockRel`. -/
+/-- Two loop invariants at the same header with the same metadata, whose expressions, under the
+same names, are related by `ExprRel`. -/
+@[expose] def InvRel (Γ : UnorderedProgram) (inv inv' : LoopInvariants) : Prop :=
+  inv' = { inv with invariants := inv'.invariants } ∧
+    List.Rel₂ (fun a b => b.1 = a.1 ∧ ExprRel Γ a.2 b.2) inv.invariants inv'.invariants
+
+/-- Two bodies that differ only in their blocks, related by `BlockRel`, and in their loop
+invariants, related by `InvRel`. -/
 @[expose] def BodyRel (Γ : UnorderedProgram) (b b' : Body) : Prop :=
-  b' = { b with cfg := { b.cfg with blocks := b'.cfg.blocks } } ∧
-    List.Rel₂ (BlockRel Γ) b.cfg.blocks b'.cfg.blocks
+  b' = { b with cfg := { b.cfg with blocks := b'.cfg.blocks }, invariants := b'.invariants } ∧
+    List.Rel₂ (BlockRel Γ) b.cfg.blocks b'.cfg.blocks ∧
+    List.Rel₂ (InvRel Γ) b.invariants b'.invariants
 
 /-- Two optional bodies related by `BodyRel`, or both absent. -/
 @[expose] def BodyOptRel (Γ : UnorderedProgram) : Option Body → Option Body → Prop :=

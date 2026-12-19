@@ -80,9 +80,9 @@ def bodyEff (gs : List String) (p : Procedure) (b : Body) : Eff :=
   let postReads := p.ensures.foldl (fun s post => fvarsInto s post.cond) {}
   let assigned := Std.HashSet.ofList (cmds.flatMap cmdWrites)
   let reads := gs.foldl (init := {}) fun s g =>
-    if directReads.contains g || postReads.contains g ||
-        postReads.contains (Core.CoreIdent.mkOld g).name ||
-        directReads.contains (Core.CoreIdent.mkOld g).name then s.insert g else s
+    if directReads.contains g || directReads.contains (Core.CoreIdent.mkOld g).name ||
+        postReads.contains g || postReads.contains (Core.CoreIdent.mkOld g).name then s.insert g
+    else s
   let writes := gs.foldl (init := {}) fun s g => if assigned.contains g then s.insert g else s
   { reads, writes }
 
@@ -132,13 +132,19 @@ def isEntry (p : Procedure) : Bool :=
   | some { value := .switch true, .. } => true
   | _ => false
 
+/-- The expressions of the body `b`: of its commands, of its jumps and of its loop invariants. -/
+def bodyExprs (b : Body) : List Expr :=
+  b.cfg.blocks.flatMap (fun (_, blk) => blk.cmds.flatMap cmdExprs ++ blk.transfer.guards) ++
+    b.invariants.flatMap fun inv => inv.invariants.map (·.2)
+
 /-- The program with its globals passed as parameters: a procedure takes as inputs the
 globals it or its callees read or write, or its postconditions read, and as outputs the
 globals they write, a global that is both an input and an output being one variable. In a
-postcondition and in a loop invariant, `old g` becomes `g` for a global `g` that the procedure
-reads and does not write. The entry procedure initializes the globals it uses, and its
-postconditions may not read `old g`. A global of `entryParams` is instead an in-out parameter of
-the entry procedure, whose global initialization drops the declaration of it and keeps the rest. -/
+postcondition and in the body, `old g` becomes `g` for a global `g` that the procedure reads and
+does not write. The entry procedure initializes the globals it uses, and its postconditions may
+not read `old g`; in its body, `old g` reads a local `$entry$g` set to `g` after the
+initialization. A global of `entryParams` is instead an in-out parameter of the entry procedure,
+whose global initialization drops the declaration of it and keeps the rest. -/
 def run (prog : UnorderedProgram) (entryParams : List String := []) :
     Except String UnorderedProgram :=
   if prog.globals.isEmpty then .ok prog else do
@@ -195,21 +201,27 @@ def run (prog : UnorderedProgram) (entryParams : List String := []) :
   let readOnlyOlds := fun (n : String) =>
     ((insOf n).filter (!(outsOf n).contains ·)).map fun g =>
       ((Core.CoreIdent.mkOld g).name, mkFvar g)
-  let invOlds := fun (n : String) (b : Body) =>
-    let sub := fun (inv : String × Expr) => (inv.1, substFvars (readOnlyOlds n) inv.2)
-    { b with invariants := b.invariants.map fun i => { i with invariants := i.invariants.map sub } }
   let entryGs := order.filter entryParams.contains
   let entryInit := prog.globalInit.filter fun
     | .init x .. => !entryGs.contains x.name
     | _ => true
+  let substBody := fun (σ : List (String × Expr)) (b : Body) =>
+    mapBody (fun c => [mapCmdExprs (substFvars σ) id c]) (substFvars σ) b
   let procs := prog.procedures.map fun p =>
     if isEntry p then
       let gs := entryGs.map fun g => (ident g, gty g)
+      let entryOlds := fun (b : Body) => order.filter fun g =>
+        (bodyExprs b).any fun e => (fvarsOf e).contains (Core.CoreIdent.mkOld g).name
+      let snap := fun (g : String) => "$entry$" ++ g
       { p with
         inputs := p.inputs ++ gs
         outputs := p.outputs ++ gs
-        body := p.body.map (lowerBody ((p.inputs ++ p.outputs).map (·.1.name) ++ entryGs)
-          (entryInit.map .cmd)) }
+        body := p.body.map fun b =>
+          let os := entryOlds b
+          lowerBody ((p.inputs ++ p.outputs).map (·.1.name) ++ entryGs ++ os.map snap)
+            (entryInit.map .cmd ++ os.map fun g =>
+              .cmd (.init (ident (snap g)) (gty g) (.det (mkFvar g)) .empty))
+            (substBody (os.map fun g => ((Core.CoreIdent.mkOld g).name, mkFvar (snap g))) b) }
     else
     { p with
       inputs := p.inputs ++ (insOf p.name).map fun g => (ident g, gty g)
@@ -217,7 +229,7 @@ def run (prog : UnorderedProgram) (entryParams : List String := []) :
       ensures := p.ensures.map fun post =>
         { post with cond := substFvars (readOnlyOlds p.name) post.cond }
       body := p.body.map fun b =>
-        lowerBody ((p.inputs ++ p.outputs).map (·.1.name)) [] (invOlds p.name b) }
+        lowerBody ((p.inputs ++ p.outputs).map (·.1.name)) [] (substBody (readOnlyOlds p.name) b) }
   .ok { prog with procedures := procs, globals := [], globalInit := [] }
 
 def pass : Pass := Pass.onUnordered "LowerGlobals" run

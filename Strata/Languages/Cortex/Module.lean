@@ -310,7 +310,8 @@ theorem hasRead_mapExpr (f : Expr → Option Expr) (hf : ∀ e r, f e = some r �
         simp only [LocExpr.hasRead] at h
         simpa [mapExpr, hfe, LocExpr.hasRead] using hasRead_mapExpr f hf b h
       | quant m k n ty tr b =>
-        simp only [LocExpr.hasRead, Bool.or_eq_false_iff] at h
+        simp only [LocExpr.hasRead, Bool.or_eq_false_iff, Cortex.noReads_apply, List.isEmpty_nil,
+            Bool.not_true, Bool.or_false] at h
         simp [mapExpr, hfe, LocExpr.hasRead, hasRead_mapExpr f hf tr h.1,
           hasRead_mapExpr f hf b h.2]
       | app m a b =>
@@ -472,6 +473,14 @@ def mapProgramMonoTys (m : LMonoTy → LMonoTy) (elem : LMonoTy → LMonoTy)
     functions := p.functions.map fun f =>
       { mapFunctionExprs (viaLoc g) f with
         inputs := f.inputs.map fun (x, ty) => (x, m ty), output := m f.output } }
+
+/-- The conditions of the preconditions and postconditions of the procedures of `p`. -/
+@[expose] def UnorderedProgram.contractExprs (p : UnorderedProgram) : List Expr :=
+  p.procedures.flatMap fun pr => pr.requires.map (·.cond) ++ pr.ensures.map (·.cond)
+
+/-- The expressions of the bodies of the functions of `p`. -/
+@[expose] def UnorderedProgram.funcExprs (p : UnorderedProgram) : List Expr :=
+  p.functions.flatMap fun f => f.body.toList.map LocExpr.ofCore
 
 /-- Applies `g` to every expression of the procedures of the program, of its constrained types and
 of its global initializers. -/
@@ -676,7 +685,7 @@ def ofCmd (c : IRCmd) : List String :=
     | .snapshot _ _ => []
 
 /-- The operator and type names a program uses: in its declarations, its contracts and its
-bodies, the expressions of the blocks' metadata included. -/
+bodies, the expressions of the blocks' metadata and the loop invariants included. -/
 def used (p : UnorderedProgram) : List String :=
   p.composites.flatMap (fun c => c.extending ++ c.fields.flatMap (ofTy ·.ty)) ++
     p.constrained.flatMap (fun c => ofTy c.base ++ ofExpr c.constraint ++
@@ -691,7 +700,8 @@ def used (p : UnorderedProgram) : List String :=
         ((pr.body.map fun b => b.cfg.blocks.flatMap (fun (_, blk) => blk.cmds.flatMap ofCmd ++
           blk.md.exprs.flatMap ofExpr ++ match blk.transfer with
           | .condGoto c _ _ _ => ofExpr c
-          | .finish _ | .nondetGoto .. => []) ++ b.handlers.flatMap (·.catchType.toList)).getD [])
+          | .finish _ | .nondetGoto .. => []) ++ b.handlers.flatMap (·.catchType.toList) ++
+          b.invariants.flatMap (·.invariants.flatMap (ofExpr ·.2))).getD [])
 
 /-- The operator names a program declares: its datatype constructors and testers and its
 functions. -/

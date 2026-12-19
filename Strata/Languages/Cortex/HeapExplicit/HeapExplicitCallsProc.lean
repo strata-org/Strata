@@ -208,8 +208,7 @@ theorem contractReads_lowered {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
     (p'.contractReads ((Γ.globals ++ [(ident heapVar, mono heapTy)]).map (·.1.name))).contains g =
       (p.contractReads (Γ.globals.map (·.1.name))).contains g := by
   have hres := run_global_reserved hrun hg
-  simp only [reservedName, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hres
-  obtain ⟨hpfx, hoh⟩ := hres
+  obtain ⟨hpfx, hoh, -⟩ := reservedName_eq_false hres
   have hgh : g ≠ heapVar := fun e => by
     subst e
     exact absurd pfx_heapVar (by rw [show (ident heapVar).name = heapVar from rfl, hpfx]; decide)
@@ -470,7 +469,7 @@ theorem ctx_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
   refine ⟨hm, ?_, ?_⟩ <;> funext x
   · cases x; simp only [eraseTy, hm]
   · exact LocExpr.lower_congr hm (fun r => run_findField (Γ := Γ) (Γ' := Γ') hrun r)
-      (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun) x
+      (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun) hc x
 
 /-- An initialization of other names keeps the value of `z`. -/
 theorem initStates_keep {σ σ₁ : Store} {xs : List Core.Expression.Ident} {vs : List SemValue}
@@ -531,6 +530,22 @@ theorem run_paramsOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p :
     have hres := run_global_reserved hrun (List.mem_map.mpr ⟨y, hy, rfl⟩)
     simp only [reservedName, Bool.or_eq_false_iff] at hres
     simp [hres.1]
+
+/-- An input of a procedure of the input is no `old` name. -/
+theorem run_inputs_ne_old {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) {x : Core.Expression.Ident} (hx : x ∈ p.inputs.map Prod.fst) :
+    ∀ z, x ≠ oldIdent z := fun z e =>
+  run_oldClean hrun (.inl ⟨p, hp, by
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    exact List.mem_map.2 ⟨y, List.mem_append_left _ hy, rfl⟩⟩) z.name (congrArg Identifier.name e)
+
+/-- The parameters of a procedure of the input are not reserved (`reservedName`). -/
+theorem run_paramsReserved {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {p : Procedure}
+    (hp : p ∈ Γ.procedures) : ∀ x ∈ p.inputs ++ p.outputs, reservedName x.1.name = false :=
+  fun x hx => run_reserved_off hrun _ (List.mem_append_left _ (List.mem_append_right _
+    (List.mem_flatMap.2 ⟨p, hp, List.mem_append_left _ (List.mem_append_left _
+      (List.mem_map.2 ⟨x, hx, rfl⟩))⟩)))
+
 
 /-- The entry store of a call of the output's procedure, from a store that agrees with the
 input's off the heap's names and holds the heap `h` in `$heap`, is the input's entry store with

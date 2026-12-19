@@ -21,8 +21,12 @@ On both variants:
   `C$TypeTag` per class (`LowerComposites.compositeDt`, `typeTagDt`). The tag of an object
   `Composite.tag` becomes the destructor `$Composite..typeTag!`, and each tag constant `C$Tag`
   the constructor `C$TypeTag`;
-- `Heap.allocated(h, o)` becomes `ref(o) < next(h)`, and `Heap.grows(h0, h1)` becomes
-  `next(h0) <= next(h1)`, where `next(h)` is the next reference to allocate in `h`;
+- `Heap.allocated(h, o)` becomes `0 <= ref(o) && ref(o) < next(h)`, and `Heap.grows(h0, h1)`
+  becomes `next(h0) <= next(h1)`, where `next(h)` is the next reference to allocate in `h`: the
+  objects allocated in `h` are those that the allocations since an empty heap gave, at the
+  references `0`, `1`, …, `next(h) - 1`. A body that reads `next($heap)` first assumes
+  `0 <= next($heap)`, which every heap a run reaches satisfies, so that `Heap.grows` is the
+  inclusion of the allocated objects and the object an allocation gives is allocated;
 - `call $heap, x := Heap.new($heap, t)` becomes `x := $MkComposite(next($heap), t)` followed by
   the increment of `next($heap)`, as `LowerHeap`'s allocation; the procedure `Heap.new` goes;
 - `$Heap.closed(h)` becomes `true`, as the concrete heaps assume no closedness, and its
@@ -82,6 +86,13 @@ structure Env where
   /-- The name of the tester of `Null` that the datatype `NullableRef` of the program declares:
   `NullableRef..isNull` for the generic declaration, `isNull` for the Java prelude's. -/
   nullTester : String
+  /-- The functions whose first input is the heap `$heap`: the Core functions `f$heap` of the
+  state-reading functions (`HeapExplicit.lowerStateFuncs`). -/
+  heapFns : Std.HashSet String := {}
+  /-- The variables that a heap stands for as an argument of a function of `heapFns`, with their
+  types: none on the monolithic variant, which keeps `$heap`; the next reference and the map of
+  each field on the per-field variant (`heapArgs`). -/
+  heapArgs : List (Core.Expression.Ident × LMonoTy) := []
 
 /-- The name of the tester of `Null` of the datatype `NullableRef` of `Γ`, `NullableRef..isNull`
 when `Γ` declares none. -/
@@ -140,16 +151,22 @@ def refOfV (v : Variant) (o : Expr) : Expr :=
   | .monolithic => LowerComposites.refOf o
   | .perField => LowerHeapPerField.refOf o
 
+/-- The application of the operator `op`, from two arguments of the type `arg` to `bool`, to `a`
+and `b`: untyped on the monolithic variant, typed on the per-field one. -/
+def binOp (v : Variant) (op : String) (arg : LMonoTy) (a b : Expr) : Expr :=
+  match v with
+  | .monolithic => mkCall op [a, b]
+  | .perField => LowerHeapPerField.typedCall op (.arrow arg (.arrow arg .bool)) [a, b]
+
 /-- The concrete term of the heap API's application of `n` to `args`, whose arguments are
-already concrete, or `none` when the variant has none (`leftover?` then refuses it). -/
+already concrete, or `none` when the variant has none (`leftover?` then refuses it). An object is
+allocated in `h` when its reference lies in `0 <= ref(o) < next(h)`. -/
 def apiTerm (v : Variant) (en : Env) (n : String) (args : List Expr) : Option Expr :=
-  let intOp (op : String) (res : LMonoTy) (a b : Expr) : Expr :=
-    match v with
-    | .monolithic => mkCall op [a, b]
-    | .perField => LowerHeapPerField.typedCall op (.arrow .int (.arrow .int res)) [a, b]
   match n, args with
-  | "Heap.allocated", [h, o] => (nextOf v h).map (intOp "Int.Lt" .bool (refOfV v o))
-  | "Heap.grows", [h0, h1] => do intOp "Int.Le" .bool (← nextOf v h0) (← nextOf v h1)
+  | "Heap.allocated", [h, o] => (nextOf v h).map fun next =>
+    binOp v "Bool.And" .bool (binOp v "Int.Le" .int (intLit 0) (refOfV v o))
+      (binOp v "Int.Lt" .int (refOfV v o) next)
+  | "Heap.grows", [h0, h1] => do binOp v "Int.Le" .int (← nextOf v h0) (← nextOf v h1)
   | "$Heap.closed", [_] => some trueE
   | "Heap.read", [h, o, f] => do
     let (r, t) ← fieldOf? en f
@@ -171,10 +188,22 @@ def apiTerm (v : Variant) (en : Env) (n : String) (args : List Expr) : Option Ex
     | .perField => none
   | _, _ => none
 
+/-- The call `f(h)` of a function of `Env.heapFns` on the heap `h` (`$heap` or `old $heap`)
+applied to the variables that the heap stands for (`Env.heapArgs`) instead, at their types, when
+there are some. -/
+def threadHeap? (en : Env) : Expr → Option Expr
+  | .app m (.op mo n (some (.tcons "arrow" [_, rest]))) h => do
+    guard (!en.heapArgs.isEmpty && en.heapFns.contains n.name)
+    let old ← heapRef? h
+    pure (LExpr.mkApp m (.op mo n (some (en.heapArgs.foldr (fun (_, t) r => .arrow t r) rest)))
+      (en.heapArgs.map fun (x, _) => atOld old x.name))
+  | _ => none
+
 /-- The concrete form of the node `e`, whose subterms are already concrete: a tag constant
 becomes its constructor of `$TypeTag`, `Composite.tag` the destructor `$Composite..typeTag!`, the
 test `NullableRef..isNull` of a safety fact (`Sem.isNullT`) the tester of `Null` that the program
-declares (`Env.nullTester`), and an application of the heap API its concrete term
+declares (`Env.nullTester`), a call of a function on the heap the variables of the heap
+(`threadHeap?`), and an application of the heap API its concrete term
 (`apiTerm`). -/
 def concNode (v : Variant) (en : Env) (e : Expr) : Expr :=
   match e with
@@ -186,9 +215,11 @@ def concNode (v : Variant) (en : Env) (e : Expr) : Expr :=
     else match en.tags.get? n.name with
       | some c => .op m ⟨c, ()⟩ (some (tcon typeTagTy))
       | none => e
-  | _ => match spine e with
-    | some (n, args) => (apiTerm v en n args).getD e
-    | none => e
+  | _ => match threadHeap? en e with
+    | some e' => e'
+    | none => match spine e with
+      | some (n, args) => (apiTerm v en n args).getD e
+      | none => e
 
 /-- `e` with `f` applied to each node after its subterms, bottom-up. -/
 def bottomUp (f : Expr → Expr) : Expr → Expr
@@ -276,10 +307,6 @@ def apiNames (Γ : UnorderedProgram) : List String :=
     (Sem.programFields Γ).map (Sem.fieldConstName ·.1) ++
     Γ.composites.map fun c => s!"{c.name}$Tag"
 
-/-- The expressions of the contracts of `Γ`'s procedures. -/
-def contractExprs (Γ : UnorderedProgram) : List Expr :=
-  Γ.procedures.flatMap fun p => p.requires.map (·.cond) ++ p.ensures.map (·.cond)
-
 /-- A name of the heap API that the output `q` of the pass on `Γ` still uses (`apiNames`), a call
 of `Heap.new`, or, on the per-field variant, a use of `$heap` or `old $heap`. -/
 def leftover? (v : Variant) (Γ q : UnorderedProgram) : Option String :=
@@ -290,7 +317,7 @@ def leftover? (v : Variant) (Γ q : UnorderedProgram) : Option String :=
       | .call _ n _ _ => some n
       | _ => none).getD []
   let exprs := q.globalInit.flatMap (ProgramNames.cmdExprs ∘ .cmd) ++ bodyExprs q ++
-    contractExprs q
+    q.contractExprs
   let assigned := q.globalInit.filterMap (fun
       | .init x .. | .set (.var x) .. => some x.name
       | _ => none) ++
@@ -320,6 +347,16 @@ def heapGlobals (v : Variant) (fs : List (FieldRef × LMonoTy)) :
   | .monolithic => [(ident HeapExplicit.heapVar, mono (tcon LowerHeap.heapTy))]
   | .perField => (ident LowerHeapPerField.nextVar, mono .int) :: fs.map fun (r, t) =>
       (ident (LowerHeapPerField.fieldMapVar r), mono (LowerHeapPerField.mapTy .int t))
+
+/-- The variables of the heap on the variant `v`, as inputs of a function (`Env.heapArgs`): none
+on the monolithic variant, the next reference and the map of each field of `fs` on the per-field
+one. -/
+def heapArgsOf (v : Variant) (fs : List (FieldRef × LMonoTy)) :
+    List (Core.Expression.Ident × LMonoTy) :=
+  match v with
+  | .monolithic => []
+  | .perField => (ident LowerHeapPerField.nextVar, .int) :: fs.map fun (r, t) =>
+      (ident (LowerHeapPerField.fieldMapVar r), LowerHeapPerField.mapTy .int t)
 
 /-- `l` with each element that `isHeap` holds of replaced by `new`. -/
 def replaceHeap {α : Type} (isHeap : α → Bool) (new : List α) (l : List α) : List α :=
@@ -357,26 +394,56 @@ def dropsPost (writers : Std.HashSet String) (p : Procedure) (e : Expr) : Bool :
     | some (n, [_, _]) => n == "Heap.grows"
     | _ => false)
 
+/-- `assume [heapNext]: 0 <= next($heap)`: the next reference of `$heap` is not negative. A heap
+whose next reference is negative allocates no object, as one whose next reference is `0` does, and
+an allocation, a write and a call, after which `next` does not decrease (`Heap.grows`), keep the
+bound. With it, the object an allocation gives is allocated, and `Heap.grows` is the inclusion of
+the allocated objects. -/
+def nextNonNeg (v : Variant) : Option IRCmd :=
+  (nextOf v (mkFvar HeapExplicit.heapVar)).map fun next =>
+    .cmd (.assume "heapNext" (binOp v "Int.Le" .int (intLit 0) next) .empty)
+
+/-- The variable that holds the next reference on the variant `v`: `$heap` on the monolithic
+variant, `$heapNext` on the per-field one. -/
+def nextName : Variant → String
+  | .monolithic => HeapExplicit.heapVar
+  | .perField => LowerHeapPerField.nextVar
+
+/-- The body `b` with `c` first in its entry block. -/
+def atEntry (c : IRCmd) (b : Body) : Body :=
+  { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+    (l, if l == b.cfg.entry then { blk with cmds := c :: blk.cmds } else blk) } }
+
 /-- The procedure `p` made concrete: its contract and body (`concExpr`, `concCmd`), without the
 postconditions `dropsPost` drops, and `$heap` in its `modifies` clause replaced by the globals `gs`
-of the heap. -/
+of the heap. A body of a procedure that reads the next reference (`nextName`) starts with the
+assumption that it is not negative (`nextNonNeg`). -/
 def concProc (v : Variant) (en : Env) (writers : Std.HashSet String)
     (gs : List Core.Expression.Ident) (p : Procedure) : Procedure :=
   let g := concExpr v en
-  { p with
+  let q := { p with
     requires := p.requires.map fun r => { r with cond := g r.cond }
     ensures := (p.ensures.filter (!dropsPost writers p ·.cond)).map fun e =>
       { e with cond := g e.cond }
     modifies := p.modifies.map (replaceHeap (·.name == HeapExplicit.heapVar) gs)
     body := p.body.map (mapBody (concCmd v en) g) }
+  let one : UnorderedProgram := { composites := [], procedures := [q] }
+  let readsNext := ((bodyExprs one ++ one.contractExprs).flatMap LowerGlobals.fvarsOf).contains
+    (nextName v)
+  match nextNonNeg v, readsNext with
+  | some c, true => { q with body := q.body.map (atEntry c) }
+  | _, _ => q
 
 /-- The heap API of the output of `HeapExplicit` made concrete on the variant `v`. -/
 def run (v : Variant) (Γ : UnorderedProgram) : Except String UnorderedProgram := do
   if Γ.functions.any (·.name.name == Sem.lengthName) then throw LowerHeap.arrayTypeError
-  let en := env Γ
-  let g := concExpr v en
-  let fs := namedFields Γ (bodyExprs Γ ++ contractExprs Γ)
+  let fs := namedFields Γ (bodyExprs Γ ++ Γ.contractExprs ++ Γ.funcExprs)
   let hgs := heapGlobals v fs
+  let isHeapFn (f : LFunc Core.CoreLParams) : Bool :=
+    f.inputs.head?.map (·.1.name == HeapExplicit.heapVar) == some true
+  let heapFns := Std.HashSet.ofList ((Γ.functions.filter isHeapFn).map (·.name.name))
+  let en := { env Γ with heapFns, heapArgs := heapArgsOf v fs }
+  let g := concExpr v en
   let names : Std.HashSet String := Std.HashSet.ofList (apiNames Γ)
   let q : UnorderedProgram := { Γ with
     constrained := Γ.constrained.map fun c =>
@@ -384,8 +451,10 @@ def run (v : Variant) (Γ : UnorderedProgram) : Except String UnorderedProgram :
     globals := replaceHeap (·.1.name == HeapExplicit.heapVar) hgs Γ.globals
     globalInit := Γ.globalInit.flatMap (concInit v en fs)
     opaqueTypes := Γ.opaqueTypes.filter (!apiTypeNames.contains ·.name)
-    functions :=
-      (Γ.functions.filter (!names.contains ·.name.name)).map (mapFunctionExprs (viaLoc g))
+    functions := (Γ.functions.filter (!names.contains ·.name.name)).map fun f =>
+      let f := mapFunctionExprs (viaLoc g) f
+      if isHeapFn f && !en.heapArgs.isEmpty then { f with inputs := en.heapArgs ++ f.inputs.tail }
+      else f
     procedures := (Γ.procedures.filter (·.name != HeapExplicit.heapNewName)).map
       (concProc v en (heapWriters Γ) (hgs.map (·.1))) }
   let q := q.mapTys fun n =>
