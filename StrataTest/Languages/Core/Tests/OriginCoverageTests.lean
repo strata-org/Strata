@@ -275,6 +275,51 @@ private def deadLines (options : Core.VerifyOptions) : IO Unit :=
 #guard_msgs in
 #eval deadLines { Core.VerifyOptions.quiet with vcgen := .symbolic }
 
+/-- `p` with an entry naming a variable's model key added to the metadata of each check of its
+    structured procedure bodies, inside top-level blocks too. Programs built through the API can
+    write such an entry; parsed programs do not. -/
+private def withVarAt (p : Core.Program) : Core.Program :=
+  let varAt (md : Imperative.MetaData Core.Expression) :=
+    md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}x") (.msg "x@1")
+  let onCheck (s : Core.Statement) : Core.Statement := match s with
+    | .cmd (.cmd (.event k l e md)) => .cmd (.cmd (.event k l e (varAt md)))
+    | s => s
+  let onStmt (s : Core.Statement) : Core.Statement := match s with
+    | .block l ss md => .block l (ss.map onCheck) md
+    | s => onCheck s
+  let onBody (b : Core.Procedure.Body) : Core.Procedure.Body := match b with
+    | .structured ss opq => .structured (ss.map onStmt) opq
+    | b => b
+  { p with decls := p.decls.map fun d => match d with
+    | .proc q pmd => .proc { q with body := onBody q.body } pmd
+    | d => d }
+
+/-- The line of `dead` in bug-finding mode under `vcgen`, for `afterExit` with a model-key entry
+    on each assertion, through the default pipeline. -/
+private def varAtDeadLine (vcgen : Core.VCGenMode) : IO Unit :=
+  let o := { Core.VerifyOptions.quiet with vcgen, checkMode := .bugFinding }
+  runShow (withVarAt afterExit) o
+    (fun rs => s!"[{lines (rs.filter (·.obligation.label == "dead"))}]")
+    (pipeline := corePipeline o)
+
+-- A check no execution reaches gets no line in bug-finding mode also when its metadata names a
+-- model key: it is found dead by the key its results are traced with (`symExecCheckKey`).
+/-- info: [] -/
+#guard_msgs in
+#eval varAtDeadLine .wp
+/-- info: [] -/
+#guard_msgs in
+#eval varAtDeadLine .symbolic
+/-- info: [] -/
+#guard_msgs in
+#eval varAtDeadLine (.symexec default)
+/-- info: [] -/
+#guard_msgs in
+#eval varAtDeadLine .uwp
+/-- info: [] -/
+#guard_msgs in
+#eval varAtDeadLine .usp
+
 /-! ### Bug-finding mode drops no reachable check
 
 Programs built through the API can write two checks that differ only by a message-only field
@@ -360,6 +405,39 @@ private def assumeFalseTwinProgram : Core.Program :=
 /-- info: twin: ❌ fail -/
 #guard_msgs in
 #eval runShow twinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+
+-- The same with an entry naming a model key on every check. A result's id leaves that entry out,
+-- so the dead `twin` is found dead by its id as a result's id has it (`idWithoutVarsAt`), and its
+-- result gets no line under `--vcgen symexec` either: only the reachable `twin` fails.
+private def failLines (rs : Core.VCResults) : String :=
+  lines (rs.filter fun r => r.formatOutcome.startsWith "❌")
+
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow (withVarAt twinProgram)
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } failLines
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow (withVarAt twinProgram)
+  { Core.VerifyOptions.quiet with vcgen := .symexec .always, checkMode := .bugFinding } failLines
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow (withVarAt twinProgram)
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } failLines
+
+/-- `d` after an `exit` with no model-key entry, and a copy of `d` with one after an
+    `assume false` the program writes. -/
+private def assumeFalseMarkedTwin : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  let marked := md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}x") (.msg "x@1")
+  procOf [.block "L" [.exit "L" md, assertFalse "d" md] md,
+    .cmd (.cmd (.assume "a" (.boolConst Core.valueLoc false) md)), assertFalse "d" marked]
+
+-- The copy after the written `assume false` keeps its failure.
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseMarkedTwin
   { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
 
 /-- An assumption labeled like the dead-after-exit marker, on a variable, before a failing
@@ -529,6 +607,28 @@ private def bugFindingLines (p : Core.Program) (strict : Bool := false) : IO Uni
     runShow p { Core.VerifyOptions.quiet with
         vcgen, checkMode := .bugFinding, strictCoverage := strict } fun rs =>
       s!"{name}: {if rs.isEmpty then "no lines" else lines rs}"
+
+/-- `t` false after an `exit`, and a reachable `t` true whose metadata names a model key: the two
+    differ only by that entry, which a result's id leaves out. -/
+private def deadPlainLiveKeyed : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  let marked := md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}x") (.msg "x@1")
+  procOf [.block "L" [.exit "L" md, assertFalse "t" md] md,
+    .cmd (.cmd (.assert "t" (.boolConst Core.valueLoc true) marked))]
+
+-- The dead `t`'s failure is not reported on the reachable `t`'s line, in any VC generator. The
+-- unknown path is the reachable `t`'s own result, which the written-check matching does not tie to
+-- it while its written id keeps the model-key entry.
+/--
+info: symbolic: t: ❓ satisfiable (satisfiable on 1 path, unknown on 1 path)
+wp: t: ❓ satisfiable (satisfiable on 1 path, unknown on 1 path)
+symexec: t: ❓ satisfiable (satisfiable on 1 path, unknown on 1 path)
+symexec:per-path: t: ❓ satisfiable (satisfiable on 1 path, unknown on 1 path)
+uwp: t: ❓ satisfiable (satisfiable on 1 path, unknown on 1 path)
+usp: t: ❓ satisfiable (satisfiable on 1 path, unknown on 1 path)
+-/
+#guard_msgs in
+#eval bugFindingLines deadPlainLiveKeyed
 
 /-- A loop that exits early only on some iterations: its maintenance check is reached, and can
     fail (`i` grows past 3). -/
@@ -982,6 +1082,19 @@ usp: no lines
 -/
 #guard_msgs in
 #eval bugFindingLines (translate checkAfterFoldedExitText) (strict := true)
+
+-- The same check with an entry naming a variable's model key in its metadata is found dead by
+-- the key its results are traced with (`symExecCheckKey`), so it gets no line either.
+/--
+info: symbolic: no lines
+wp: no lines
+symexec: no lines
+symexec:per-path: no lines
+uwp: no lines
+usp: no lines
+-/
+#guard_msgs in
+#eval bugFindingLines (withVarAt (translate checkAfterFoldedExitText))
 
 /-- A callee's assertion inlined at two calls, the second after an `if` whose guard `1 < 2` the
     phases fold to `true`: the second copy is dead code in the input of the phase that states

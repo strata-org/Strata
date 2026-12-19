@@ -1400,21 +1400,11 @@ private def countChecksBy (key : Imperative.AssertId Expression → Imperative.A
 
 /-- The checks of `program` (`programCheckIds`), with how many share each label and
     metadata, up to message-only fields (`AssertId.sameCheck`): a check marked as the only one
-    (`markOnlyMd`) is then the only one its results can be matched to. -/
+    (`markOnlyMd`) is then the only one its results can be matched to. The checks no execution
+    reaches are counted by another key (`symExecCheckKey`, in `deadCheckKeys`), the one a check's
+    results are traced back with, so they do not read these counts. -/
 def checkCounts (program : Program) : Std.HashMap (Imperative.AssertId Expression) Nat :=
   countChecksBy (·.eraseMessageOnly) (programCheckIds program)
-
-/-- The checks of `program` no execution reaches, syntactically, up to message-only fields
-    (`AssertId.eraseMessageOnly`): those every check of the program with that label and metadata
-    follows, in its list, a statement that never ends normally (`afterExitCheckIds`). Second, the
-    checks of `program` (`programCheckIds`) whose label and metadata are not among them. -/
-def deadCheckKeys (program : Program) :
-    List (Imperative.AssertId Expression) × List (Imperative.AssertId Expression) :=
-  let all := checkCounts program
-  let afterExit := countChecksBy (·.eraseMessageOnly) ((afterExitCheckIds program).map (·.1))
-  let dead := afterExit.toList.filterMap fun (a, n) => if all.getD a 0 ≤ n then some a else none
-  let deadSet : Std.HashSet (Imperative.AssertId Expression) := .ofList dead
-  (dead, (programCheckIds program).filter fun a => !deadSet.contains a.eraseMessageOnly)
 
 /-- The metadata `md` of a check labelled `label`, marked (`onlyCheckField`) when the check is
     the only one in the program with that label and metadata (`checkCounts`). -/
@@ -2857,6 +2847,12 @@ where
     that name model keys (`MetaData.withoutVarsAt`), which differ between one check's paths. -/
 @[expose] def VCResult.assertId (r : VCResult) : Imperative.AssertId Expression :=
   ⟨r.obligation.label, MetaData.withoutVarsAt r.obligation.metadata⟩
+
+/-- An id without the metadata entries that name model keys, as a result's id has it
+    (`VCResult.assertId`, `MetaData.withoutVarsAt`). -/
+@[expose] def idWithoutVarsAt (a : Imperative.AssertId Expression) :
+    Imperative.AssertId Expression :=
+  ⟨a.label, MetaData.withoutVarsAt a.md⟩
 
 /-- **What a reported line stands for**, by label and metadata:
     - `written a`: the assertion `a` of the input program, the only one there with that label and
@@ -4308,6 +4304,18 @@ where
     verifier's mark, `markOnlyObls`, and one the program's text writes). -/
 def symExecCheckKey (a : AssertId Expression) : AssertId Expression :=
   ({ a with md := MetaData.withoutVarsAt a.md } : AssertId Expression).eraseMessageOnly
+
+/-- The checks of `program` no execution reaches, syntactically, by the key a check and its
+    results share (`symExecCheckKey`): those every check of the program with that key follows,
+    in its list, a statement that never ends normally (`afterExitCheckIds`). Second, the checks of
+    `program` (`programCheckIds`) whose key is not among them. -/
+def deadCheckKeys (program : Program) :
+    List (Imperative.AssertId Expression) × List (Imperative.AssertId Expression) :=
+  let all := countChecksBy symExecCheckKey (programCheckIds program)
+  let afterExit := countChecksBy symExecCheckKey ((afterExitCheckIds program).map (·.1))
+  let dead := afterExit.toList.filterMap fun (a, n) => if all.getD a 0 ≤ n then some a else none
+  let deadSet : Std.HashSet (Imperative.AssertId Expression) := .ofList dead
+  (dead, (programCheckIds program).filter fun a => !deadSet.contains (symExecCheckKey a))
 
 /-- The checks of the path explorer's input `p` (`programCheckIds`), indexed by
     `symExecCheckKey`. -/
@@ -10387,22 +10395,26 @@ def verifyPipeline (program : Program)
   -- body that always exits) included; those are the results bug-finding mode drops.
   -- A back end that is given such a check (one written once, after a statement that never ends
   -- normally) answers on a path no execution takes; that result is dropped too. A result is
-  -- matched to a dead check up to message-only fields (`AssertId.eraseMessageOnly`), so a result
-  -- is dropped by its id only when every check of the program with that id, up to those fields,
-  -- is reached by no execution: a check that some execution may reach keeps its results, however
-  -- many dead copies share its id.
-  -- Whether every check of the program with `a`'s id under `key` (up to message-only fields, or
-  -- exactly) is reached by no execution.
+  -- matched to a dead check by the key a check and its results share (`symExecCheckKey`: without
+  -- the entries that name model keys and the message-only fields), so a result is dropped by its
+  -- id only when every check of the program with that key is reached by no execution: a check
+  -- that some execution may reach keeps its results, however many dead copies share its key.
+  -- Whether every check of the program with `a`'s id under `key` (`symExecCheckKey`, or the id as
+  -- a result's id has it, `idWithoutVarsAt`) is reached by no execution.
   let allDead (key : Imperative.AssertId Expression → Imperative.AssertId Expression)
       (counts : Std.HashMap (Imperative.AssertId Expression) Nat) :=
     let deadCounts := countChecksBy key (unreached.map (·.1))
     fun a => 0 < deadCounts.getD (key a) 0 && counts.getD (key a) 0 ≤ deadCounts.getD (key a) 0
-  let deadByCheck := allDead (·.eraseMessageOnly) (checkCounts program)
-  let deadExactly := allDead id (countChecksBy id (programCheckIds program))
+  let deadByCheck :=
+    allDead symExecCheckKey (countChecksBy symExecCheckKey (programCheckIds program))
+  let deadExactly :=
+    allDead idWithoutVarsAt (countChecksBy idWithoutVarsAt (programCheckIds program))
+  let deadAsWritten :=
+    allDead (·.eraseMessageOnly) (countChecksBy (·.eraseMessageOnly) (programCheckIds program))
   -- The check of the input of the first phase that states obligations that `r` is for, when no
   -- execution reaches it there (`deadChecksAt`, `deadCheckKeys`): `r`'s id traced back through
-  -- that phase and the ones after it. A check a phase before it generated (an invariant's maintenance at the end of
-  -- a loop body that always exits) is in that input, and a guard an earlier phase folds to a
+  -- that phase and the ones after it. A check a phase before it generated (an invariant's
+  -- maintenance at the end of a loop body that always exits) is in that input, and a guard an earlier phase folds to a
   -- literal (`1 < 2`) is read there as the literal (`Statement.alwaysExitsTo`).
   let deadAtVCInput : VCResult → Option (Imperative.AssertId Expression) :=
     match deadChecksAt with
@@ -10411,10 +10423,10 @@ def verifyPipeline (program : Program)
       let keys : Std.HashSet (Imperative.AssertId Expression) := .ofList keys
       let after := (pipelinePhases.drop k).map (·.phase)
       fun r => match originalAssert after r.assertId with
-        | .ok b => if keys.contains b.eraseMessageOnly then some b else none
+        | .ok b => if keys.contains (symExecCheckKey b) then some b else none
         | .error _ => none
   let deadAtVC (r : VCResult) : Bool := (deadAtVCInput r).isSome
-  -- The check of the input program, up to message-only fields, that a check of the input of the
+  -- The key (`symExecCheckKey`) of the check of the input program that a check of the input of the
   -- first phase that states obligations comes from: its id traced back through the phases before
   -- that one.
   let toInput : Imperative.AssertId Expression → Option (Imperative.AssertId Expression) :=
@@ -10423,15 +10435,15 @@ def verifyPipeline (program : Program)
     | some (k, _) =>
       let before := (pipelinePhases.take k).map (·.phase)
       fun a => match originalAssert before a with
-        | .ok b => some b.eraseMessageOnly
+        | .ok b => some (symExecCheckKey b)
         | .error _ => none
   let results := if reportsDead then results
     else results.filter fun r =>
       -- A result's id is traced back through the Core phases' origin maps, which undo what a
       -- phase adds to a check's metadata (the passive VC phase's counterexample entries), and
-      -- matched up to its message-only fields (`AssertId.eraseMessageOnly`: symbolic execution's
-      -- `MetaData.onlyCheck`). The front end's phases are not traced through: `program` is their
-      -- output, so its dead checks are named as they ran (an inlined copy, not its callee's
+      -- matched by `symExecCheckKey`, which also drops the message-only fields (symbolic
+      -- execution's `MetaData.onlyCheck`). The front end's phases are not traced through:
+      -- `program` is their output, so its dead checks are named as they ran (an inlined copy, not its callee's
       -- live check).
       let traced := match originalAssert phases r.assertId with
         | .ok b => b
@@ -10441,24 +10453,36 @@ def verifyPipeline (program : Program)
       -- writes does not carry the mark, and a path assuming `false` is taken by no execution.
       -- Symbolic execution states a check that no path reaches under an assumption of `false`
       -- carrying a mark no program writes (`SymExec.isUnreachedAssumption`). Such a result is
-      -- dropped when every check with exactly its id is reached by no execution, even when a
-      -- reachable check shares its id up to message-only fields: the exact id tells the two
-      -- apart. A check after an `assume false` a program writes is reached by no path too, but
-      -- it is not dead code, so a result whose exact id it shares keeps its line.
+      -- dropped when every check with its id, as a result's id has it (`idWithoutVarsAt`, which
+      -- keeps the message-only fields), is reached by no execution, even when a reachable check
+      -- shares its id up to message-only fields: that id tells the two apart. A check after an
+      -- `assume false` a program writes is reached by no path too, but it is not dead code, so a
+      -- result whose id it shares keeps its line.
+      -- A result's id drops the entries that name model keys, so it cannot tell a dead check from a
+      -- reachable one that differs from it only by such an entry. The result is then also traced
+      -- with its obligation's own metadata, which keeps them, and matched with the checks as
+      -- written up to message-only fields. Only a result already on a path no execution takes
+      -- (`unreachedPath`) is a candidate; the keys only decide which written check it belongs to,
+      -- so a key collision never drops a result of a check that some execution may reach.
+      let tracedWritten :=
+        let a : Imperative.AssertId Expression := ⟨r.obligation.label, r.obligation.metadata⟩
+        match originalAssert phases a with
+        | .ok b => b
+        | .error _ => a
       let unreachedPath := r.obligation.assumptions.any (·.any SymExec.isUnreachedAssumption)
       !deadByCheck traced &&
-        !(unreachedPath && deadExactly traced) &&
+        !(unreachedPath && (deadExactly traced || deadAsWritten tracedWritten)) &&
         !r.obligation.assumptions.any (·.any Statement.isDeadAfterExitAssumption) &&
         !deadAtVC r
-  -- The checks of the input program, up to message-only fields, that a check some execution may
-  -- reach in the input of the first phase that states obligations comes from (`toInput`).
+  -- The keys (`symExecCheckKey`) of the checks of the input program that a check some execution
+  -- may reach in the input of the first phase that states obligations comes from (`toInput`).
   let liveAtVCChecks : Std.HashSet (Imperative.AssertId Expression) := match deadChecksAt with
     | none => {}
     | some (_, _, live) => .ofList (live.filterMap toInput)
-  -- The checks of the input program, up to message-only fields, whose results `deadAtVC` dropped
-  -- and no copy of which some execution may reach in the input of the first phase that states
-  -- obligations: like a check after an `exit` of the input program, they are not gaps of the back
-  -- end. A copy that execution may reach (an inlined call's assertion at a call no `exit`
+  -- The keys (`symExecCheckKey`) of the checks of the input program whose results `deadAtVC`
+  -- dropped and no copy of which some execution may reach in the input of the first phase that
+  -- states obligations: like a check after an `exit` of the input program, they are not gaps of
+  -- the back end. A copy that execution may reach (an inlined call's assertion at a call no `exit`
   -- skips) keeps the check a gap when it has no result.
   let deadAtVCChecks : Std.HashSet (Imperative.AssertId Expression) := if reportsDead then {}
     else .ofList <| (VCss.flatMap (·.fst.toList)).filterMap fun r =>
@@ -10480,7 +10504,7 @@ def verifyPipeline (program : Program)
       -- A check no execution reaches gets no result under `--vcgen wp`; it is not a gap of the
       -- back end.
       let gaps := missing.filter fun a =>
-        !unreached.any (·.1 == a) && !deadAtVCChecks.contains a.eraseMessageOnly
+        !unreached.any (·.1 == a) && !deadAtVCChecks.contains (symExecCheckKey a)
       -- Under `strictCoverage`, a check with no result that some execution reaches fails the run.
       if options.strictCoverage && !gaps.isEmpty then
         throw (Message.fromFormat f!"❌ The verification back end did not return a result for \
@@ -10493,7 +10517,7 @@ def verifyPipeline (program : Program)
       let covers := programCoverIds program
       let stoppedAt := results.toList.find? (·.stopsRun) |>.map (·.obligation.label)
       pure (results ++ (missing.filterMap fun a =>
-        if deadAtVCChecks.contains a.eraseMessageOnly then none else
+        if deadAtVCChecks.contains (symExecCheckKey a) then none else
         match unreached.find? (·.1 == a) with
         | some (_, property) =>
           if !reportsDead then none else
