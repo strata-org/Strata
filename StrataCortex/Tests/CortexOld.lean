@@ -1656,13 +1656,15 @@ def allRoutes (name : String) (block : StrataDDM.SourcedProgram) : IO Unit := do
 
 -- In a heap with no object of class `C`, `exists(o: C) => true` does not hold: no route passes
 -- it. The interpreter checks an assertion with Core's evaluator, which leaves a quantifier over
--- objects unevaluated, so it reports that the assertion could not be evaluated.
+-- objects unevaluated, so it reports that the assertion could not be evaluated. On the routes
+-- that make the heap concrete, the quantifier's range reads `$tagOfRef`, a function without a
+-- body, and the solver's candidate counterexample, the empty heap, is not confirmed.
 /--
 info: main: diagnostics #[], errors #[(main?entry, an assertion could not be evaluated)]
-translate: assert_0: ❌ fail
-cli: assert_0: ❌ fail
-monolithic: assert_0: ❌ fail
-perField: assert_0: ❌ fail
+translate: assert_0: ❓ unknown
+cli: assert_0: ❓ unknown
+monolithic: assert_0: ❓ unknown
+perField: assert_0: ❓ unknown
 heapApi: assert_0: ❓ unknown
 axiomatic: assert_0: ❌ fail
 -/

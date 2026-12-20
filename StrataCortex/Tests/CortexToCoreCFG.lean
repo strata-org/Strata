@@ -226,6 +226,7 @@ spec {
   }
   $start: {
     $c1 := $MkComposite($Heap..nextReference!($heap), Node$TypeTag);
+    assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Node$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
     call inc(3, out $c2);
     $heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!($c1) := (($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value := $Box$int($c2)]], $Heap..nextReference!($heap));
@@ -298,6 +299,7 @@ spec {
   }
   $region$5: {
     $c6 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
+    assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
     $exv := $c6;
     goto $catch$exn0;
@@ -353,7 +355,7 @@ procedure handlers()
 /--
 info: procedure dispatch (a : $Composite, $heap : $Heap, out r : int)
 spec {
-  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && int.lt($Composite..ref!(a), $Heap..nextReference!($heap));
+  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && (int.lt($Composite..ref!(a), $Heap..nextReference!($heap)) && $Composite..typeTag!(a) == $tagOfRef($Composite..ref!(a)));
   } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_A_0]: $Composite..typeTag!(a) == A$TypeTag || $Composite..typeTag!(a) == B$TypeTag;
@@ -450,6 +452,7 @@ spec {
   }
   $region$5: {
     $c6 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
+    assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
     $exv := $c6;
     goto $catch$exn0;
@@ -501,7 +504,7 @@ procedure typedCatch() returns (r: int)
 /--
 info: procedure thrower (out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
-  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && (int.lt($Composite..ref!($exc), $Heap..nextReference!($heap)) && $Composite..typeTag!($exc) == $tagOfRef($Composite..ref!($exc)));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
@@ -533,6 +536,7 @@ spec {
   }
   $start: {
     $c0 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
+    assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
     $exv := $c0;
     goto $uncaught$exn0;
@@ -540,7 +544,7 @@ spec {
 };
 procedure propagates (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
-  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && (int.lt($Composite..ref!($exc), $Heap..nextReference!($heap)) && $Composite..typeTag!($exc) == $tagOfRef($Composite..ref!($exc)));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {

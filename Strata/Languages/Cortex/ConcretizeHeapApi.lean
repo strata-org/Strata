@@ -21,14 +21,17 @@ On both variants:
   `C$TypeTag` per class (`LowerComposites.compositeDt`, `typeTagDt`). The tag of an object
   `Composite.tag` becomes the destructor `$Composite..typeTag!`, and each tag constant `C$Tag`
   the constructor `C$TypeTag`;
-- `Heap.allocated(h, o)` becomes `0 <= ref(o) && ref(o) < next(h)`, and `Heap.grows(h0, h1)`
-  becomes `next(h0) <= next(h1)`, where `next(h)` is the next reference to allocate in `h`: the
-  objects allocated in `h` are those that the allocations since an empty heap gave, at the
-  references `0`, `1`, …, `next(h) - 1`. A body that reads `next($heap)` first assumes
-  `0 <= next($heap)`, which every heap a run reaches satisfies, so that `Heap.grows` is the
-  inclusion of the allocated objects and the object an allocation gives is allocated;
-- `call $heap, x := Heap.new($heap, t)` becomes `x := $MkComposite(next($heap), t)` followed by
-  the increment of `next($heap)`, as `LowerHeap`'s allocation; the procedure `Heap.new` goes;
+- `Heap.allocated(h, o)` becomes `0 <= ref(o) && ref(o) < next(h) && typeTag(o) ==
+  $tagOfRef(ref(o))`, and `Heap.grows(h0, h1)` becomes `next(h0) <= next(h1)`, where `next(h)` is
+  the next reference to allocate in `h` and `$tagOfRef`, a function without a body, gives the tag
+  each reference was allocated with: the objects allocated in `h` are those that the allocations
+  since an empty heap gave, at the references `0`, `1`, …, `next(h) - 1`. A body that reads
+  `next($heap)` first assumes `0 <= next($heap)`, which every heap a run reaches satisfies, so that
+  `Heap.grows` is the inclusion of the allocated objects and the object an allocation gives is
+  allocated;
+- `call $heap, x := Heap.new($heap, t)` becomes `x := $MkComposite(next($heap), t)`, the assumption
+  `$tagOfRef(next($heap)) == t`, then the increment of `next($heap)`, as `LowerHeap`'s allocation;
+  the procedure `Heap.new` goes;
 - `$Heap.closed(h)` becomes `true`, as the concrete heaps assume no closedness, and its
   assumptions and free postconditions go: the safety facts of the values read stay, as the
   assumptions of the field reads;
@@ -158,6 +161,27 @@ def binOp (v : Variant) (op : String) (arg : LMonoTy) (a b : Expr) : Expr :=
   | .monolithic => mkCall op [a, b]
   | .perField => LowerHeapPerField.typedCall op (.arrow arg (.arrow arg .bool)) [a, b]
 
+/-- The name of the function `$tagOfRef : int -> $TypeTag`, the tag the reference `r` was
+allocated with. -/
+def tagOfRefName : String := "$tagOfRef"
+
+/-- The declaration of `$tagOfRef`, a function without a body. -/
+def tagOfRefFunc : LFunc Core.CoreLParams :=
+  HeapExplicit.opaqueFunc tagOfRefName [] [("r", .int)] (tcon typeTagTy)
+
+/-- `$tagOfRef(r)`. -/
+def tagOfRefT (r : Expr) : Expr :=
+  LowerHeapPerField.typedCall tagOfRefName (.arrow .int (tcon typeTagTy)) [r]
+
+/-- The object `o` is allocated in the heap whose next reference is `next`: `ref(o) < next`, and
+the tag of `o` is the one its reference was allocated with, `typeTag(o) == $tagOfRef(ref(o))`. The
+heap stores the fields of an object by its reference alone, so without the second conjunct two
+objects with one reference and different tags would both be allocated, distinct and share their
+fields. -/
+def allocatedTerm (v : Variant) (o next : Expr) : Expr :=
+  binOp v "Bool.And" .bool (binOp v "Int.Lt" .int (refOfV v o) next)
+    (.eq Core.coreLoc (LowerComposites.typeTagOf o) (tagOfRefT (refOfV v o)))
+
 /-- The concrete term of the heap API's application of `n` to `args`, whose arguments are
 already concrete, or `none` when the variant has none (`leftover?` then refuses it). An object is
 allocated in `h` when its reference lies in `0 <= ref(o) < next(h)`. -/
@@ -165,7 +189,7 @@ def apiTerm (v : Variant) (en : Env) (n : String) (args : List Expr) : Option Ex
   match n, args with
   | "Heap.allocated", [h, o] => (nextOf v h).map fun next =>
     binOp v "Bool.And" .bool (binOp v "Int.Le" .int (intLit 0) (refOfV v o))
-      (binOp v "Int.Lt" .int (refOfV v o) next)
+      (allocatedTerm v o next)
   | "Heap.grows", [h0, h1] => do binOp v "Int.Le" .int (← nextOf v h0) (← nextOf v h1)
   | "$Heap.closed", [_] => some trueE
   | "Heap.read", [h, o, f] => do
@@ -240,20 +264,24 @@ def isClosed (e : Expr) : Bool :=
   | _ => false
 
 /-- The commands of `x := Heap.new(h, t)` on the variant `v`, with `h` and `t` concrete:
-`x := $MkComposite(next(h), t)`, then `next(h)` incremented, by `$heap := $MkHeap(data($heap),
-next($heap) + 1)` or by `$heapNext := $heapNext + 1`. -/
+`x := $MkComposite(next(h), t)`, the assumption `$tagOfRef(next(h)) == t` (in every run the
+reference is fresh, so reading `$tagOfRef` as the tag each reference was allocated with makes the
+assumption true), then `next(h)` incremented, by
+`$heap := $MkHeap(data($heap), next($heap) + 1)` or by `$heapNext := $heapNext + 1`. -/
 def allocCmds (v : Variant) (x : Core.Expression.Ident) (h t : Expr) (md : MD) :
     Option (List IRCmd) := do
   let next ← nextOf v h
+  let tagged : IRCmd := .cmd (.assume "Heap.new_tag" (.eq Core.coreLoc (tagOfRefT next) t) md)
   match v with
   | .monolithic =>
-    some [.cmd (.set (.var x) (.det (mkCall compositeCtor [next, t])) md),
+    some [.cmd (.set (.var x) (.det (mkCall compositeCtor [next, t])) md), tagged,
       .cmd (.set (.var (ident HeapExplicit.heapVar))
         (.det (mkCall heapCtor [heapData h, mkCall "Int.Add" [next, intLit 1]])) md)]
   | .perField =>
     let int2 : LMonoTy := .arrow .int (.arrow .int .int)
     some [.cmd (.set (.var x) (.det (LowerHeapPerField.typedCall compositeCtor
         (.arrow .int (.arrow (tcon typeTagTy) (tcon LowerComposites.compositeTy))) [next, t])) md),
+      tagged,
       .cmd (.set (.var (ident LowerHeapPerField.nextVar))
         (.det (LowerHeapPerField.typedCall "Int.Add" int2 [next, intLit 1])) md)]
 
@@ -465,7 +493,8 @@ def run (v : Variant) (Γ : UnorderedProgram) : Except String UnorderedProgram :
   let extra := match v with
     | .monolithic => monoDatatypes Γ
     | .perField => []
-  pure { q with datatypes := [typeTagDt Γ [], compositeDt] ++ q.datatypes ++ extra }
+  pure { q with datatypes := [typeTagDt Γ [], compositeDt] ++ q.datatypes ++ extra
+                functions := tagOfRefFunc :: q.functions }
 
 /-- The pass on the monolithic heap. -/
 def monoPass : Pass := Pass.onUnordered "ConcretizeHeapApi" (run .monolithic)

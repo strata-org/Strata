@@ -768,7 +768,7 @@ procedure run() entry
 info: procedure t (b : bool, out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
   ensures [ensures_0]: $thrown || int.gt(r, 0);
-  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && (int.lt($Composite..ref!($exc), $Heap..nextReference!($heap)) && $Composite..typeTag!($exc) == $tagOfRef($Composite..ref!($exc)));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
@@ -803,6 +803,7 @@ spec {
   }
   $then$0: {
     $c3 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
+    assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
     $exv := $c3;
     goto $uncaught$exn0;

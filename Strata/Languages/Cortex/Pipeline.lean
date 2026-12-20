@@ -275,10 +275,10 @@ open Imperative Lambda Sem
 
 /-- The prefixes of the names that the passes of the routes to Core generate: the variables,
 labels, types and operators of `LowerExceptions`, `LowerDispatch`, `InoutArgs`, `LowerCTE`,
-`CopyAssignedInputs`, `HeapExplicit`, `LowerCompositesRef`, `LowerDynamic`, `LowerComposites` and
-`LowerHeap`, the variable `$entryHeap` of the relation's entry heap, the prefix `$Stamp` of the
-types that the type checker's elaboration of time binders declares (`$Stamp`),
-and the prefix `@` of the
+`CopyAssignedInputs`, `HeapExplicit`, `LowerCompositesRef`, `LowerDynamic`, `LowerComposites`,
+`LowerHeap` and `ConcretizeHeapApi`, the variable `$entryHeap` of the relation's entry heap, the
+prefix `$Stamp` of the types that the type checker's elaboration of time binders declares
+(`$Stamp`), and the prefix `@` of the
 names under which the semantics binds the values at a snapshot label (`labelIdent`), with the `old`
 forms `old @`, `old $copy$`, `old $inoutArg` and `old $dispatch` of the names with the prefixes
 `@`, `$copy$`, `$inoutArg` and `$dispatch`, which the store of a check reads at the stamps
@@ -293,8 +293,8 @@ def reservedPrefixes : List String :=
     "$inoutArg", "$cteEntry", "$copy$", "$inputCopy", "$heap", "$entryHeap", "$Ref", "$Tag",
     "$Null", "$MkTypeTag", "$Box", "$Dynamic", "$NoBox", "$val$", "$toDynamic", "$fromDynamic",
     "$Heap", "$MkHeap", "$Field", "$NoField", "$field$", "$fieldValue", "$Composite",
-    "$MkComposite", "$TypeTag", "$composite", "$Stamp", "@", "old @", "old $copy$", "old $inoutArg",
-    "old $dispatch"]
+    "$MkComposite", "$TypeTag", "$composite", "$tagOfRef", "$Stamp", "@", "old @", "old $copy$",
+    "old $inoutArg", "old $dispatch"]
 
 /-- The name `n` has a reserved prefix (`reservedPrefixes`). -/
 def isReservedName (n : String) : Bool := reservedPrefixes.any (·.isPrefixOf n)

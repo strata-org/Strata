@@ -169,9 +169,10 @@ datatype $TypeTag {
 datatype $Composite {
   $MkComposite(ref : int, typeTag : $TypeTag)
 };
+function $tagOfRef (r : int) : $TypeTag;
 procedure deposit (a : $Composite, v : int, $heapNext : int, inout $heap$Account.balance : Map int int)
 spec {
-  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && int.lt($Composite..ref!(a), $heapNext);
+  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && (int.lt($Composite..ref!(a), $heapNext) && $Composite..typeTag!(a) == $tagOfRef($Composite..ref!(a)));
   free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
   } cfg $cteEntry {
   $cteEntry: {
@@ -194,8 +195,8 @@ spec {
 };
 procedure client (a : $Composite, b : $Composite, $heapNext : int, inout $heap$Account.balance : Map int int, $heap$Account.count : Map int int)
 spec {
-  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && int.lt($Composite..ref!(a), $heapNext);
-  free requires [requires_1]: int.le(0, $Composite..ref!(b)) && int.lt($Composite..ref!(b), $heapNext);
+  free requires [requires_0]: int.le(0, $Composite..ref!(a)) && (int.lt($Composite..ref!(a), $heapNext) && $Composite..typeTag!(a) == $tagOfRef($Composite..ref!(a)));
+  free requires [requires_1]: int.le(0, $Composite..ref!(b)) && (int.lt($Composite..ref!(b), $heapNext) && $Composite..typeTag!(b) == $tagOfRef($Composite..ref!(b)));
   free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
   } cfg $cteEntry {
   $cteEntry: {
@@ -689,10 +690,11 @@ datatype $TypeTag {
 datatype $Composite {
   $MkComposite(ref : int, typeTag : $TypeTag)
 };
+function $tagOfRef (r : int) : $TypeTag;
 procedure p (x : $Composite, y : $Composite, $heapNext : int, $heap$A.b.c : Map int int, $heap$A.b_c : Map int int)
 spec {
-  free requires [requires_0]: int.le(0, $Composite..ref!(x)) && int.lt($Composite..ref!(x), $heapNext);
-  free requires [requires_1]: int.le(0, $Composite..ref!(y)) && int.lt($Composite..ref!(y), $heapNext);
+  free requires [requires_0]: int.le(0, $Composite..ref!(x)) && (int.lt($Composite..ref!(x), $heapNext) && $Composite..typeTag!(x) == $tagOfRef($Composite..ref!(x)));
+  free requires [requires_1]: int.le(0, $Composite..ref!(y)) && (int.lt($Composite..ref!(y), $heapNext) && $Composite..typeTag!(y) == $tagOfRef($Composite..ref!(y)));
   } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_A.b_0]: $Composite..typeTag!(x) == A.b$TypeTag;

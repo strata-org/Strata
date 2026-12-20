@@ -2917,9 +2917,10 @@ datatype $Composite {
 datatype $Heap {
   $MkHeap(data : Map int (Map $Field $Box), nextReference : int)
 };
+function $tagOfRef (r : int) : $TypeTag;
 procedure q (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
-  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [Heap.safe_$exc]: int.le(0, $Composite..ref!($exc)) && (int.lt($Composite..ref!($exc), $Heap..nextReference!($heap)) && $Composite..typeTag!($exc) == $tagOfRef($Composite..ref!($exc)));
   free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } ;
 procedure main (out x : int)
