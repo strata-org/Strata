@@ -88,6 +88,22 @@ annotated program it returns:
 * a branch on a local of a written type variable that another block uses at
   `bool` is accepted in either block order.
 
+## Unreachable-block notes
+
+When the reported error is the rejection of a use, in a block not reachable from the entry, of
+locals that only other blocks declare, the error ends with one note per local the failing
+check rejects, naming the block, the local and its first declaring block:
+
+* uses in a command, a branch guard and `loopInvariant` metadata, and in an unreachable cycle,
+* no note for a block reachable only through a nondeterministic jump, or for one that uses only
+  its own locals and the formals,
+* no note when the reported error has another cause: a type error, an unknown label or a
+  dominance violation in reachable code, an error in another unreachable block, an error
+  earlier in the same block, an error from a declaration, or a call to an undeclared
+  procedure or with the wrong number of arguments, and
+* a note only for the variables the failing check rejects: an assignment's target before its
+  right-hand side, a call's results before its arguments.
+
 ## Type annotations
 
 The printed program shows no expression types, so some tests read the type
@@ -1606,11 +1622,985 @@ cfg entry {
 #end
 
 /--
-info: "Procedure 'P': [y := (x : int)] No free variables are allowed here!\nFree Variables: [x]"
+info: "Procedure 'P': [y := (x : int)] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d2\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"d1\"."
 -/
 #guard_msgs in
 #eval errorTail
   (Std.format (Core.typeCheck .default (translatePgm deadReadsDeadPgm).stripMetaData)).pretty
+
+/-! ## The rejection of a local used in an unreachable block says why.
+
+When the check of a CFG body fails on a use of locals that only other blocks declare, in a
+block not reachable from the entry, a note follows the error for each such local at that use:
+such a block is checked without the locals of any other block. Here `dead` reads `x`, which
+`entry` declares. -/
+
+private def deadReadsEntryLocalPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int;
+    x := 1;
+    y := x;
+    return;
+  }
+  dead: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [y := (x : int)] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadReadsEntryLocalPgm).stripMetaData)).pretty
+
+/-! An unreachable cycle: `d1` and `d2` jump to each other and neither is reachable. `d1`
+assigns `entry`'s `x` and `d2` reads it; `d1` is checked first and fails, so its use gets the
+note. -/
+
+private def deadCyclePgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int;
+    x := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    x := 2;
+    goto d2;
+  }
+  d2: {
+    y := x;
+    goto d1;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Cannot set undeclared variable x.\nnote: block \"d1\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadCyclePgm).stripMetaData)).pretty
+
+/-! An unreachable block that uses several locals of other blocks: `dead` assigns `z` (declared
+in `d1`) before it reads `x` (declared in `entry`). The check fails at `z := 2`, so only `z`
+gets a note. Its own local `w` and the output `y` get none. -/
+
+private def deadManyLocalsPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int;
+    x := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    var z : int;
+    z := 0;
+    return;
+  }
+  dead: {
+    var w : int;
+    z := 2;
+    w := x;
+    y := x;
+    y := w;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Cannot set undeclared variable z.\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"z\", a local declared in block \"d1\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadManyLocalsPgm).stripMetaData)).pretty
+
+/-! A local declared in more than one block: `entry` and the unreachable `d1` both declare `x`,
+and the unreachable `d2` reads it. The note names the first declaring block in source order. -/
+
+private def deadReadsTwiceDeclaredPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int;
+    x := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    var x : int;
+    x := 2;
+    return;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [y := (x : int)] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d2\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadReadsTwiceDeclaredPgm).stripMetaData)).pretty
+
+/-! ## A note is added only when the uses it names cause the failure.
+
+The check that rejects a variable records it in the error, and the note is added from that
+record, so it is added only to the error of the check that rejected the use. In each of the
+following programs the unreachable `d2` reads `entry`'s local `x`, but the body fails for
+another reason, so the error carries no note.
+
+A type error in the reachable `entry`. -/
+
+private def reachableMismatchPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := true;
+    return;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Impossible to unify int with bool."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm reachableMismatchPgm).stripMetaData)).pretty
+
+/-! A transfer in the reachable `entry` to a label that does not exist. -/
+
+private def reachableBadLabelPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    goto nowhere;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: Block \"entry\" branches to unknown label \"nowhere\". Available labels: [entry, d2]"
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm reachableBadLabelPgm).stripMetaData)).pretty
+
+/-! A transfer in another unreachable block, `d1`, to a label that does not exist. -/
+
+private def deadBadLabelPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    goto nowhere;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: Block \"d1\" branches to unknown label \"nowhere\". Available labels: [entry, d1, d2]"
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadBadLabelPgm).stripMetaData)).pretty
+
+/-! A dominance violation in reachable code: `m` reads `w`, declared on only one arm of a
+nondeterministic jump. -/
+
+private def reachableDomPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    goto a, b;
+  }
+  a: {
+    var w : int := 1;
+    goto m;
+  }
+  b: {
+    goto m;
+  }
+  m: {
+    y := w;
+    return;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: a CFG-local is read or assigned on a path where its declaration does not dominate."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm reachableDomPgm).stripMetaData)).pretty
+
+/-! A type error in another unreachable block, `d1`, checked before `d2`. -/
+
+private def deadMismatchPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    var b : bool := 1;
+    return;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Impossible to unify bool with int."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadMismatchPgm).stripMetaData)).pretty
+
+/-! Declarations of one local at two types: `entry` declares `z : int` and the unreachable
+`d1` declares `z : bool`. -/
+
+private def deadInitTypesPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    var z : bool := true;
+    return;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: CFG-local `z` is declared at different types in different blocks."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadInitTypesPgm).stripMetaData)).pretty
+
+/-! The noted block itself declares a local at another type: `d2` declares `z : bool`, which
+`entry` declares as `int`. The declaration stays in the second check, so its error is reported
+again and no note is added. -/
+
+private def notedInitTypesPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 1;
+    y := x;
+    return;
+  }
+  d2: {
+    var z : bool := true;
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: CFG-local `z` is declared at different types in different blocks."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm notedInitTypesPgm).stripMetaData)).pretty
+
+/-! A use in a branch guard gets a note: the unreachable `d2` reads `entry`'s `x` only in its
+guard. -/
+
+private def deadGuardPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d2: {
+    branch (int.lt(x, 0)) goto d2 else goto d2;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d2\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadGuardPgm).stripMetaData)).pretty
+
+/-! A use in `loopInvariant` metadata gets a note: the unreachable `d3` reads `entry`'s `x`
+only in its invariant. -/
+
+private def deadInvariantPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  @[loopInvariant = (int.le(x, 0))]
+  d3: {
+    goto d3;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: in metadata `loopInvariant` of block \"d3\": No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d3\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadInvariantPgm).stripMetaData)).pretty
+
+/-! An earlier error in the same unreachable block: `d2` assigns `true` to the `int` output
+before it reads `x`, so the check fails on the type error and the error carries no note. -/
+
+private def notedOwnErrorPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d2: {
+    y := true;
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Impossible to unify int with bool."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm notedOwnErrorPgm).stripMetaData)).pretty
+
+/-! An error in a later unreachable block does not hide the note: `d1` reads `x` and fails
+first, so its note is added although `d2` has a type error too. -/
+
+private def noteThenOtherDeadErrorPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    y := x;
+    return;
+  }
+  d2: {
+    y := true;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [y := (x : int)] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d1\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm noteThenOtherDeadErrorPgm).stripMetaData)).pretty
+
+/-! The same blocks in the other order: `d2`'s type error comes first, so no note. -/
+
+private def otherDeadErrorThenNotePgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d2: {
+    y := true;
+    return;
+  }
+  d1: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Impossible to unify int with bool."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm otherDeadErrorThenNotePgm).stripMetaData)).pretty
+
+/-! Two unreachable blocks that read `x`: `d1` fails first on its own type error, so neither
+block gets a note. -/
+
+private def twoNotedOwnErrorPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    y := true;
+    y := x;
+    return;
+  }
+  d2: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Impossible to unify int with bool."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm twoNotedOwnErrorPgm).stripMetaData)).pretty
+
+/-! Two unreachable blocks that read other blocks' locals: only `d1`, which fails first, gets a
+note. -/
+
+private def twoNotedPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    y := x;
+    return;
+  }
+  d2: {
+    y := z;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [y := (x : int)] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d1\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm twoNotedPgm).stripMetaData)).pretty
+
+/-! Two unreachable blocks with the same guard, whose errors read alike: `d1` fails first and
+gets the note. -/
+
+private def sameGuardTwiceInvalidPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    return;
+  }
+  d1: {
+    branch (int.lt(x, 0)) goto e else goto e;
+  }
+  d2: {
+    branch (int.lt(x, 0)) goto e else goto e;
+  }
+  e: {
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d1\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm sameGuardTwiceInvalidPgm).stripMetaData)).pretty
+
+/-! An unreachable block checked before a reachable block with an error: `d1` comes first in the
+source, fails first, and gets the note. -/
+
+private def noteBeforeReachableErrorPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    goto r;
+  }
+  d1: {
+    y := x;
+    return;
+  }
+  r: {
+    y := true;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [y := (x : int)] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"d1\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm noteBeforeReachableErrorPgm).stripMetaData)).pretty
+
+/-! The same blocks with the reachable `r` first: `r`'s type error is reported, with no note. -/
+
+private def reachableErrorBeforeNotePgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    y := x;
+    goto r;
+  }
+  r: {
+    y := true;
+    return;
+  }
+  d1: {
+    y := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Impossible to unify int with bool."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm reachableErrorBeforeNotePgm).stripMetaData)).pretty
+
+/-! ## Only the variables a check rejects get a note.
+
+A call to a procedure that is not declared is rejected before its arguments are checked, so
+the unreachable `dead`, which passes `entry`'s `x`, gets no note. -/
+
+private def deadCallUndeclaredPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 2;
+    var w : int := 3;
+    y := x;
+    return;
+  }
+  dead: {
+    call missing(x);
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [call missing(x);]: Ill-formed call: no procedure named missing is declared"
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadCallUndeclaredPgm).stripMetaData)).pretty
+
+/-! A call with the wrong number of arguments is rejected before its arguments are checked: no
+note. -/
+
+private def deadCallArityPgm :=
+#strata
+program Core;
+procedure Q(a : int, out r : int)
+spec {
+  ensures (r == a);
+};
+procedure R(out a : int, out b : int)
+spec {
+  ensures (a == b);
+};
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 2;
+    var w : int := 3;
+    y := x;
+    return;
+  }
+  dead: {
+    call Q(x, x, out y);
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [call Q(x, x, out y);]: Ill-formed call: the call to Q passes 2 input arguments, but Q has 1 input parameter (a)"
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadCallArityPgm).stripMetaData)).pretty
+
+/-! An assignment checks its target first: `z := x`, with both `z` and `x` declared in
+`entry`, is rejected for `z`, which gets the only note. -/
+
+private def deadSetForeignPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 2;
+    var w : int := 3;
+    y := x;
+    return;
+  }
+  dead: {
+    z := x;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Cannot set undeclared variable z.\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"z\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadSetForeignPgm).stripMetaData)).pretty
+
+/-! A call's results are checked together: both `z` and `w` get a note. -/
+
+private def deadCallResultsPgm :=
+#strata
+program Core;
+procedure Q(a : int, out r : int)
+spec {
+  ensures (r == a);
+};
+procedure R(out a : int, out b : int)
+spec {
+  ensures (a == b);
+};
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 2;
+    var w : int := 3;
+    y := x;
+    return;
+  }
+  dead: {
+    call R(out z, out w);
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [call R(out z, out w);]: All the return variables [z, w] must exist in the context!\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"z\", a local declared in block \"entry\".\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"w\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadCallResultsPgm).stripMetaData)).pretty
+
+/-! A call's results are checked before its arguments: `call Q(x, out w)` is rejected for
+`w`, which gets the only note. -/
+
+private def deadCallResultBeforeArgPgm :=
+#strata
+program Core;
+procedure Q(a : int, out r : int)
+spec {
+  ensures (r == a);
+};
+procedure R(out a : int, out b : int)
+spec {
+  ensures (a == b);
+};
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 2;
+    var w : int := 3;
+    y := x;
+    return;
+  }
+  dead: {
+    call Q(x, out w);
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [call Q(x, out w);]: All the return variables [w] must exist in the context!\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"w\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadCallResultBeforeArgPgm).stripMetaData)).pretty
+
+/-! A call whose result is in scope is rejected for its argument `x`, which gets the note. -/
+
+private def deadCallArgPgm :=
+#strata
+program Core;
+procedure Q(a : int, out r : int)
+spec {
+  ensures (r == a);
+};
+procedure R(out a : int, out b : int)
+spec {
+  ensures (a == b);
+};
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 2;
+    var w : int := 3;
+    y := x;
+    return;
+  }
+  dead: {
+    call Q(x, out y);
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': [(x : int)] No free variables are allowed here!\nFree Variables: [x]\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"x\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadCallArgPgm).stripMetaData)).pretty
+
+/-! `havoc z` is rejected for its target `z`, which gets the note. -/
+
+private def deadHavocPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int := 1;
+    var z : int := 2;
+    var w : int := 3;
+    y := x;
+    return;
+  }
+  dead: {
+    havoc z;
+    return;
+  }
+};
+#end
+
+/--
+info: "Procedure 'P': Cannot set undeclared variable z.\nnote: block \"dead\" is not reachable from the entry block \"entry\", so it cannot use \"z\", a local declared in block \"entry\"."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadHavocPgm).stripMetaData)).pretty
+
+/-! A block reachable only through a nondeterministic jump is reachable: `b` reads the local
+`x` of its dominator `entry`, which is accepted. The rejection of `a`, which reads the local `w`
+of its sibling `b`, carries no note: every block is reachable. -/
+
+private def nondetOnlyPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  entry: {
+    var x : int;
+    x := 1;
+    goto a, b;
+  }
+  b: {
+    var w : int;
+    w := x;
+    y := w;
+    return;
+  }
+  a: {
+    y := w;
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: a CFG-local is read or assigned on a path where its declaration does not dominate."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm nondetOnlyPgm).stripMetaData)).pretty
+
+/-! An unreachable block that uses only the procedure's formals and its own locals gets no
+note: here the error is the reachable `entry` reading `dead`'s local `w`. -/
+
+private def deadOwnLocalsPgm :=
+#strata
+program Core;
+
+procedure P(out y : int)
+cfg entry {
+  dead: {
+    var w : int;
+    w := 1;
+    y := w;
+    return;
+  }
+  entry: {
+    y := w;
+    return;
+  }
+};
+#end
+
+/--
+info: "error: Procedure 'P': [P]: a CFG-local is read or assigned on a path where its declaration does not dominate."
+-/
+#guard_msgs in
+#eval errorTail
+  (Std.format (Core.typeCheck .default (translatePgm deadOwnLocalsPgm).stripMetaData)).pretty
 
 /-! ## Type annotations in the annotated body.
 

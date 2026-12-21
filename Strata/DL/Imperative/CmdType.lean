@@ -58,7 +58,8 @@ def Cmd.typeCheck {P C T} [ToFormat P.Ident] [ToFormat P.Ty] [ToFormat (Cmd P)]
     | none => .error <| md.toDiagnosticF f!"Cannot set a location that is not a variable."
     | some x =>
         match TC.lookup τ x with
-        | none => .error <| md.toDiagnosticF f!"Cannot set undeclared variable {x}."
+        | none => .error { md.toDiagnosticF f!"Cannot set undeclared variable {x}." with
+            detail := some (.unboundVars [toString (Std.format x)]) }
         | some xty =>
           match e with
           | .det expr =>

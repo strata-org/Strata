@@ -611,22 +611,39 @@ def TEnv.eraseFromContextImpl (Env : TEnv T.IDMeta) (x : T.Identifier) : TEnv T.
     @TEnv.eraseFromContext = @TEnv.eraseFromContextImpl := by
   funext; simp only [TEnv.eraseFromContext, TEnv.eraseFromContextImpl, TEnv.updateContext]
 
-/-- Reject `e` if it has a free variable `Env` does not bind; `msg` is the error-message prefix,
-    built only on failure. -/
-def TEnv.freeVarCheck [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExprM T)
-    (msg : Unit → Format) : Except Format Unit :=
+/-- The rejection of an expression by `TEnv.freeVarCheckE`: the free variables the environment
+    does not bind, and the error message. -/
+structure TEnv.FreeVarError (IDMeta : Type) where
+  vars : List (Identifier IDMeta)
+  msg : Format
+
+/-- Reject `e` if it has a free variable `Env` does not bind, with those variables; `msg` is the
+    error-message prefix, built only on failure. -/
+def TEnv.freeVarCheckE [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExprM T)
+    (msg : Unit → Format) : Except (TEnv.FreeVarError T.IDMeta) Unit :=
   let efv := (LExpr.freeVars e).map Prod.fst
   let freeVars := efv.filter (fun v => (Env.context.types.find? v).isNone)
   match freeVars with
   | [] => .ok ()
   | _ =>
-    .error f!"{msg ()} No free variables are allowed here!\
+    .error ⟨freeVars, f!"{msg ()} No free variables are allowed here!\
               {Format.line}\
-              Free Variables: {freeVars}"
+              Free Variables: {freeVars}"⟩
 
+/-- `TEnv.freeVarCheckE` with only the error message. -/
+def TEnv.freeVarCheck [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExprM T)
+    (msg : Unit → Format) : Except Format Unit :=
+  (Env.freeVarCheckE e msg).mapError (·.msg)
+
+/-- `TEnv.freeVarCheckE` on each of `es` in order, failing on the first rejected one. -/
+def TEnv.freeVarChecksE [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (es : List (LExprM T)) :
+    Except (TEnv.FreeVarError T.IDMeta) Unit :=
+  es.forM (fun e => Env.freeVarCheckE e (fun _ => f!"[{e}]"))
+
+/-- `TEnv.freeVarChecksE` with only the error message. -/
 def TEnv.freeVarChecks [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (es : List (LExprM T)) :
     Except Format Unit :=
-  es.forM (fun e => Env.freeVarCheck e (fun _ => f!"[{e}]"))
+  (Env.freeVarChecksE es).mapError (·.msg)
 
 /--
 Variable Generator. `genVar avoid Env` produces a variable that is neither a

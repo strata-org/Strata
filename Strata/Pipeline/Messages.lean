@@ -142,6 +142,14 @@ def strataBug : MessageKind :=
 
 end MessageKind
 
+/-- What a check that produced a `Message` rejected, for a caller that adds a hint to the
+    message. -/
+inductive MessageDetail where
+  /-- The message reports a use of the variables `names` (as formatted) that are not in
+      scope. -/
+  | unboundVars (names : List String)
+  deriving Repr, BEq, Hashable
+
 /-- A located, categorized message: a source range, a human-readable message
     string, and its kind. This is the phase-independent payload of a
     `PipelineMessage`, and the successor to `Strata.DiagnosticModel` (it carries
@@ -150,6 +158,9 @@ structure Message where
   fileRange : FileRange
   message : String
   kind : MessageKind
+  /-- What the check that produced the message rejected, if a caller may add a hint to it;
+      not printed. -/
+  detail : Option MessageDetail := none
   deriving Repr, BEq, Hashable
 
 instance : Inhabited Message where

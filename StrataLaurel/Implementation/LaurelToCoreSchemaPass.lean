@@ -1643,7 +1643,9 @@ private def reachedFrom (succ : Std.HashMap String (List String)) (fuel : Nat) (
 
 /-- The blocks of `blocks` that `entry` reaches. A block carrying loop invariants that no
     longer lies on a cycle, because the jumps back to it are unreachable, asserts them on
-    entry instead: it is not a loop header. -/
+    entry instead: it is not a loop header. The unreachable blocks are dropped: Core's CFG type
+    checker checks such a block without the locals of any other block, so it rejects every
+    local of another block that the block uses. -/
 private def reachableBlocks (entry : String) (blocks : List (String × CfgBlock)) : List (String × CfgBlock) :=
   let fuel := blocks.length * 3 + 1
   let seen := reachedFrom (cfgSuccessors blocks) fuel [entry]

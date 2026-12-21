@@ -16,9 +16,10 @@ Drops the blocks of each procedure body that no path from the entry reaches.
 and the block that follows a `throw`.
 
 The translation to Core (`ToCore.programToCore`) requires the pass, and it has
-to run before the Core type check: Core's CFG type checker gives an unreachable
-block none of its dominators' locals, so it rejects every local that such a
-block uses.
+to run before the Core type check: Core's CFG type checker checks an unreachable
+block without the locals of any other block, so it rejects every local that such
+a block uses but does not declare itself. The rejection carries a note naming
+the unreachable block.
 
 The pass runs after `LowerExceptions`. Before it, a handler block is entered
 through the handler table and not through a transfer, so the pass refuses a

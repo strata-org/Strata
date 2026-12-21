@@ -439,6 +439,26 @@ namespace CFG
 
 open Procedure
 
+/-- Appends to `m` a note for each out-of-scope variable that `m.detail` names, that block `lbl`
+    does not declare, and that another block declares. `CFG.typeCheck` checks a block not
+    reachable from the entry without the locals of any other block, so such a variable is one
+    of those locals. Returns `m` unchanged when the block is reachable or `m` names no
+    out-of-scope variable. `declBlocks` pairs each `init` target with its block, and `entry`
+    is the label of the entry block. -/
+private def unreachableUseNotes (reachable : Bool) (entry lbl : String)
+    (blk : Imperative.BasicBlock String Command Expression)
+    (declBlocks : List (Expression.Ident × String)) (m : Message) : Message :=
+  match reachable, m.detail with
+  | false, some (.unboundVars names) =>
+    let own := (WF.blockInitVars blk).map fun x => toString (Std.format x)
+    let notes := names.eraseDups.filterMap fun x =>
+      if own.contains x then none else
+      (declBlocks.find? fun (y, _) => toString (Std.format y) == x).map fun (_, d) =>
+        s!"\nnote: block \"{lbl}\" is not reachable from the entry block \"{entry}\", \
+          so it cannot use \"{x}\", a local declared in block \"{d}\"."
+    { m with message := m.message ++ String.join notes }
+  | _, _ => m
+
 open Lambda Lambda.LTy.Syntax in
 /-- Type-check a `.cfg` body.
 
@@ -610,9 +630,13 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         -- undeclared free variable of the expression.
         let pfx := f!"[{proc.header.name}]: in metadata `{key}` of block \"{lbl}\":"
         let (ea, newEnv) ←
-          (SourceExpr.orFreeVarError (fun _ => currentEnv.freeVarCheck e (fun _ => pfx))
-            ((SourceExpr.resolve C currentEnv e).mapError fun err => f!"{pfx} {err}")).mapError
-          fun err => (Message.fromFormat err).withRangeIfUnknown sourceLoc
+          (SourceExpr.orFreeVarError
+            (fun _ => (currentEnv.freeVarCheckE e (fun _ => pfx)).mapError
+              CmdType.freeVarErrorMessage)
+            ((SourceExpr.resolve C currentEnv e).mapError fun err =>
+              Message.fromFormat f!"{pfx} {err}")).mapError
+          fun m => unreachableUseNotes blockReachable cfg.entry lbl blk declBlocks
+            (m.withRangeIfUnknown sourceLoc)
         currentEnv := newEnv
         if key == Imperative.MetaData.loopInvariantKey then
           -- Unified rather than compared, as a branch condition is.
@@ -627,7 +651,8 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
     -- Accumulate in reverse and reverse once, avoiding the quadratic tail append.
     let mut cmdsRev := []
     for cmd in blk.cmds do
-      let (cmd', newEnv) ← Statement.typeCheckCmd C currentEnv P cmd
+      let (cmd', newEnv) ← (Statement.typeCheckCmd C currentEnv P cmd).mapError
+        (unreachableUseNotes blockReachable cfg.entry lbl blk declBlocks)
       currentEnv := newEnv
       cmdsRev := cmd' :: cmdsRev
     let cmds' := cmdsRev.reverse
@@ -637,9 +662,11 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         -- undeclared free variable of the guard.
         let (pa, newEnv) ←
           (SourceExpr.orFreeVarError
-            (fun _ => currentEnv.freeVarCheck p (fun _ => f!"[{proc.header.name}]"))
-            (SourceExpr.resolve C currentEnv p)).mapError fun e =>
-          (Message.fromFormat e).withRangeIfUnknown sourceLoc
+            (fun _ => (currentEnv.freeVarCheckE p (fun _ => f!"[{proc.header.name}]")).mapError
+              CmdType.freeVarErrorMessage)
+            ((SourceExpr.resolve C currentEnv p).mapError Message.fromFormat)).mapError fun m =>
+          unreachableUseNotes blockReachable cfg.entry lbl blk declBlocks
+            (m.withRangeIfUnknown sourceLoc)
         -- Unify the condition's type with `bool` rather than compare it, so a
         -- type variable that another block solves later is accepted in any
         -- block order.

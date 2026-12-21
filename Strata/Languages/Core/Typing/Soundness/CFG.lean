@@ -159,13 +159,14 @@ private theorem forIn_insert_spec {β γ σ ε} (R : β → γ → Prop)
     loop starts in such an environment, and checking each of its commands keeps `I`, which the
     final environment then satisfies. -/
 private theorem forIn_typeCheckCmd_spec {C : Core.Expression.TyContext} {P : Program}
+    {f : Strata.Message → Strata.Message}
     (I : Lambda.TContext Unit → Prop) (Q : Command → Command → Prop) (xs : List Command)
     (hI : ∀ x ∈ xs, ∀ E E' y, I E.context → Statement.typeCheckCmd C E P x = .ok (y, E') →
       I E'.context)
     (hQ : ∀ E E' x y, I E.context → Statement.typeCheckCmd C E P x = .ok (y, E') → Q x y) :
     ∀ (init res : Lambda.TEnv Unit × List Command), I init.1.context →
       forIn xs init (fun cmd (s : Lambda.TEnv Unit × List Command) => do
-          let r ← Statement.typeCheckCmd C s.fst P cmd
+          let r ← (Statement.typeCheckCmd C s.fst P cmd).mapError f
           pure (ForInStep.yield (r.snd, r.fst :: s.snd))) = .ok res →
       I res.1.context ∧ ∃ ys, res.2 = ys.reverse ++ init.2 ∧ List.Rel₂ Q xs ys := by
   intro init res hA hloop
@@ -174,6 +175,7 @@ private theorem forIn_typeCheckCmd_spec {C : Core.Expression.TyContext} {P : Pro
   intro c hc st r hst h
   rw [Except.bind_is_ok] at h
   obtain ⟨⟨y, E'⟩, hy, h⟩ := h
+  replace hy := Except.mapError_ok_h' hy
   simp only [pure, Except.pure, Except.ok.injEq] at h
   subst h
   exact ⟨y, E', rfl, hI c hc _ _ _ hst hy, hQ _ _ _ _ hst hy⟩
@@ -375,7 +377,7 @@ private theorem typeCheck_blocksRel_inv {C : Core.Expression.TyContext}
         · contradiction
         · rename_i v1 hv1
           have hres : SourceExpr.resolve C s1.fst p = .ok v :=
-            SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hv)
+            Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hv))
           have hguard : G p v.fst.unresolved := hG _ _ _ _ hs1 hres
           split at h
           · cases h
@@ -910,11 +912,12 @@ private theorem cmdsInitTy_of_initStored {Γ : TContext Unit} {Sf S : Subst}
     monotypes, and the output with `S` applied is typed by `CmdExtsWellTyped` from the start
     scopes, ending in scopes with the lookups of the final scopes (both `S`-applied and
     alias-resolved). -/
-private theorem cfgCmds_sound_output (C : LContext CoreLParams) (P : Program) (S : Subst) :
+private theorem cfgCmds_sound_output (C : LContext CoreLParams) (P : Program) (S : Subst)
+    {f : Strata.Message → Strata.Message} :
     ∀ (cs : List Command) (Env : TEnv Unit) (acc : List Command)
       (res : TEnv Unit × List Command),
       forIn cs (Env, acc) (fun cmd (s : TEnv Unit × List Command) => do
-          let r ← Statement.typeCheckCmd C s.fst P cmd
+          let r ← (Statement.typeCheckCmd C s.fst P cmd).mapError f
           pure (ForInStep.yield (r.snd, r.fst :: s.snd))) = .ok res →
       LExpr.TEnvWF (T := CoreLParams) Env → FactorySigWF C.functions →
       TContext.AliasesResolved Env.context → Env.context.types ≠ [] →
@@ -949,6 +952,7 @@ private theorem cfgCmds_sound_output (C : LContext CoreLParams) (P : Program) (S
     obtain ⟨r, hr0, h⟩ := h
     rw [Except.bind_is_ok] at hr0
     obtain ⟨⟨c', Env1⟩, htc, hr0⟩ := hr0
+    replace htc := Except.mapError_ok_h' htc
     simp only [pure, Except.pure, Except.ok.injEq] at hr0
     subst hr0
     simp only at h
@@ -1001,11 +1005,12 @@ private theorem cfgCmds_sound_output (C : LContext CoreLParams) (P : Program) (S
     registered types. -/
 private theorem cfgCmds_storedTysKnown (C : LContext CoreLParams) (P : Program)
     (hf : FactorySigWF C.functions) (h_arrow : C.knownTypes["arrow"]? = some 2)
-    (h_bool : C.knownTypes["bool"]? = some 0) (h_lit : LExpr.LiteralTysKnown C) :
+    (h_bool : C.knownTypes["bool"]? = some 0) (h_lit : LExpr.LiteralTysKnown C)
+    {f : Strata.Message → Strata.Message} :
     ∀ (cs : List Command) (Env : TEnv Unit) (acc : List Command)
       (res : TEnv Unit × List Command),
       forIn cs (Env, acc) (fun cmd (s : TEnv Unit × List Command) => do
-          let r ← Statement.typeCheckCmd C s.fst P cmd
+          let r ← (Statement.typeCheckCmd C s.fst P cmd).mapError f
           pure (ForInStep.yield (r.snd, r.fst :: s.snd))) = .ok res →
       LExpr.TEnvWF (T := CoreLParams) Env → MonoScope (IDMeta := Unit) Env.context →
       (∀ al ∈ Env.context.aliases, C.knownTypes.containsName al.name = false) →
@@ -1031,6 +1036,7 @@ private theorem cfgCmds_storedTysKnown (C : LContext CoreLParams) (P : Program)
     obtain ⟨r, hr0, h⟩ := h
     rw [Except.bind_is_ok] at hr0
     obtain ⟨⟨c', Env1⟩, htc, hr0⟩ := hr0
+    replace htc := Except.mapError_ok_h' htc
     simp only [pure, Except.pure, Except.ok.injEq] at hr0
     subst hr0
     simp only at h
@@ -2199,7 +2205,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
         rw [Except.bind_is_ok] at h
         obtain ⟨v, hv, h⟩ := h
         have hres : SourceExpr.resolve C s1.1 p = .ok v :=
-          SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hv)
+          Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hv))
         rw [Except.bind_is_ok] at h
         obtain ⟨b, hb, h⟩ := h
         have hu := Except.mapError_ok_h' hb

@@ -62,14 +62,20 @@ def postprocess (_: LContext CoreLParams) (Env: TEnv Unit) (ty : LTy) :
   else
     .error <| Message.fromFormat f!"[postprocess] Expected mono-type; instead got {ty}"
 
+/-- The message of a free-variable rejection, recording the rejected variables. -/
+def freeVarErrorMessage (err : TEnv.FreeVarError Unit) : Message :=
+  { Message.fromFormat err.msg with
+    detail := some (.unboundVars (err.vars.map fun x => toString (Std.format x))) }
+
 /--
 The inferred type of `e` will be an `LMonoTy`, but we return an `LTy` with no
 bound variables.
 -/
 def inferType (C: LContext CoreLParams) (Env: TEnv Unit) (c : Cmd Expression) (e : Core.CoreExpr) :
     Except Message ((Core.CoreExpr) × LTy × TEnv Unit) := do
-  let (ea, T) ← SourceExpr.orFreeVarError (fun _ => Env.freeVarCheck e (fun _ => f!"[{c}]"))
-    (SourceExpr.resolve C Env e) |>.mapError Message.fromFormat
+  let (ea, T) ← SourceExpr.orFreeVarError
+    (fun _ => (Env.freeVarCheckE e (fun _ => f!"[{c}]")).mapError freeVarErrorMessage)
+    ((SourceExpr.resolve C Env e).mapError Message.fromFormat)
   let ety := ea.toLMonoTy
   return (ea.unresolved, (.forAll [] ety), T)
 

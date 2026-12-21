@@ -72,7 +72,9 @@ def typeCheckCmd (C: LContext CoreLParams) (Env : TEnv Unit) (P : Program) (c : 
        if let some msg := callArgsError? pname proc callArgs then
          .error <| illFormedCallError c md msg
        else if lhs.any (fun (l: CoreIdent) => (Env.context.types.find? l).isNone) then
-         .error <| md.toDiagnosticF f!"[{c}]: All the return variables {lhs} must exist in the context!"
+         .error { md.toDiagnosticF f!"[{c}]: All the return variables {lhs} must exist in the context!"
+           with detail := some (.unboundVars ((lhs.filter fun l =>
+             (Env.context.types.find? l).isNone).map fun l => toString (Std.format l))) }
        else do
          -- Get the types of lhs variables and unify with the procedures'
          -- return types.
@@ -82,18 +84,19 @@ def typeCheckCmd (C: LContext CoreLParams) (Env : TEnv Unit) (P : Program) (c : 
                              Types of {lhs} should have been known."
          | some (lhs_tys, Env) =>
            -- Every argument's free variables are reported before any later failure.
-           let argsFreeVarErr := fun _ => Env.freeVarChecks args
+           let argsFreeVarErr := fun _ =>
+             (Env.freeVarChecksE args).mapError CmdType.freeVarErrorMessage
            let (inp_sig, ret_sig, instTys, Env) ←
-             SourceExpr.orFreeVarError argsFreeVarErr (proc.header.instantiate C Env)
-               |>.mapError Message.fromFormat
+             SourceExpr.orFreeVarError argsFreeVarErr
+               ((proc.header.instantiate C Env).mapError Message.fromFormat)
            let inp_mtys := LMonoTys.subst Env.stateSubstInfo.subst inp_sig.values
            let ret_mtys := LMonoTys.subst Env.stateSubstInfo.subst ret_sig.values
            let ret_lhs_constraints := lhs_tys.zip ret_mtys
            -- Infer the types of the actuals and unify with the types of the
            -- procedure's formals.
            let (argsa, Env) ←
-             SourceExpr.orFreeVarError argsFreeVarErr (SourceExpr.resolves C Env args)
-               |>.mapError Message.fromFormat
+             SourceExpr.orFreeVarError argsFreeVarErr
+               ((SourceExpr.resolves C Env args).mapError Message.fromFormat)
            let args_tys := argsa.map LExpr.toLMonoTy
            let args' := argsa.map $ LExpr.unresolved
            let lhs_inp_constraints := (args_tys.zip inp_mtys)

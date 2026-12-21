@@ -2335,7 +2335,7 @@ private theorem CmdType.inferType_getConsts_eq {C : LContext CoreLParams} {Env E
   obtain ⟨ea, T⟩ := p
   simp only [Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, -⟩ := h
-  have hr := SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hp)
+  have hr := Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hp)
   rw [Lambda.LExpr.Proofs.getConsts_unresolved]
   exact SourceExpr.resolve_getConsts_eq _ _ _ _ _ hr
 
@@ -2402,7 +2402,7 @@ private theorem CmdType.inferType_eraseTypes_eq {C : LContext CoreLParams} {Env 
   obtain ⟨ea, T⟩ := p
   simp only [Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, -⟩ := h
-  have hr := SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hp)
+  have hr := Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hp)
   exact SourceExpr.resolve_unresolved_eraseTypes _ _ _ _ _ hr
 
 /-- Successful command checking keeps the erasure of the command: the checker adds annotations

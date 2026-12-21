@@ -71,7 +71,7 @@ info: type check: Procedure 'loopInit': [loopInit]: a CFG-local is declared in a
 
 No transfer reaches block `D`, which reads the local `t` of the entry block. The
 translation maps `D` like any other block, and Core's CFG type checker rejects it,
-since an unreachable block has no dominator whose locals it could see.
+since an unreachable block sees no other block's locals; a note names `D`.
 `PruneUnreachable` drops `D`. -/
 
 def deadBlock : UnorderedProgram := mkProg "dead" [] [("r", .int)] "E"
@@ -95,6 +95,7 @@ cfg E {
 
 type check: Procedure 'dead': [r := t] No free variables are allowed here!
 Free Variables: [t]
+note: block "D" is not reachable from the entry block "E", so it cannot use "t", a local declared in block "E".
 -/
 #guard_msgs in
 #eval report (print := true) deadBlock

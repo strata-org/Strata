@@ -108,7 +108,7 @@ theorem CmdType.inferType_inv
   elim_err h with v hres
   obtain ⟨ea, E⟩ := v
   have hres' : SourceExpr.resolve C Env e = .ok (ea, E) :=
-    SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hres)
+    Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hres)
   simp only [Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl, rfl⟩ := h
   exact ⟨ea, hres', rfl, rfl⟩
@@ -364,7 +364,7 @@ theorem Statement.typeCheckCmd_ok_inv {C : LContext CoreLParams} {Env Env' : TEn
       obtain ⟨inp_sig, ret_sig, instTys, Env2⟩ := sigPair
       obtain ⟨io_sig, EnvA, hsig, hargs, hsplit⟩ :=
         Procedure.Header.instantiate_ok_inv
-          (SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hhdr))
+          (Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hhdr))
       elim_err heq with resPair hres
       obtain ⟨argsa, Env3⟩ := resPair
       elim_err heq with Suni huni
@@ -384,7 +384,7 @@ theorem Statement.typeCheckCmd_ok_inv {C : LContext CoreLParams} {Env Env' : TEn
         (Option.eq_none_iff_forall_ne_some.mpr hargsNone)
       have hwf : WF.WFcallProp P nm callArgs := WF.WFcallProp.of_argsMatch hproc hmatch hnodup
       exact .call hproc hlhsSome' hwf hlhs hsig
-        (SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hres))
+        (Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hres))
         (Except.mapError_ok_h' huni) hargs
 
 /-! ### Reading and instantiating declared types never records a solution -/

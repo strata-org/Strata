@@ -534,11 +534,11 @@ theorem WellScoped_of_freeVarCheck (Env : TEnv T.IDMeta) (e : LExprM T)
     WellScoped e Env.context := by
   have h_filter : ((LExpr.freeVars e).map Prod.fst).filter
       (fun v => (Env.context.types.find? v).isNone) = [] := by
-    unfold TEnv.freeVarCheck at h
+    unfold TEnv.freeVarCheck TEnv.freeVarCheckE at h
     simp only at h
     split at h
     · assumption
-    · simp at h
+    · simp [Except.mapError] at h
   intro x hx
   have hx_map : x.1 ∈ (LExpr.freeVars e).map Prod.fst := List.mem_map.mpr ⟨x, hx, rfl⟩
   by_cases h_in : x.1 ∈ Env.context.knownVars
