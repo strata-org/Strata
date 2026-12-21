@@ -46,6 +46,8 @@ Key results:
 - `UndoFold.advance_inv` — the faithfulness of the undo fold: advancing keeps any relation
   between entries and states that the step and the undo step keep, and leaves exactly the
   target's entries.
+- `UndoFold.advanceKeep_inv` — `advanceKeep`, which undoes past a known shared prefix without
+  comparing entries, advances as `advance` does when the prefix is shared.
 -/
 
 namespace Imperative
@@ -768,6 +770,27 @@ theorem UndoFold.advance_inv (f : UndoFold σ P) (R : PathCondition P → σ →
       hpre, List.take_append_drop]
   rw [UndoFold.advance, hk]
   exact ⟨f1, he⟩
+
+omit [DecidableEq P.Ident] [DecidableEq P.Ty] [DecidableEq P.Expr] in
+/-- **`advanceKeep` advances as `advance` does.** Let `R` relate entry lists to states, kept by
+    the step when an entry is appended and by the undo step when the newest entry is dropped, and
+    let `R` relate the state's processed entries to its current state. When the first `keep`
+    processed entries are `target`'s first `keep`, advancing by `keep` and the rest of `target`
+    leaves exactly the entries `target`, in a state `R` relates to them. -/
+theorem UndoFold.advanceKeep_inv (f : UndoFold σ P) (R : PathCondition P → σ → Prop)
+    (hstep : ∀ l s e, R l s → R (l ++ [e]) (f.step s e))
+    (hundo : ∀ l s e, R (l ++ [e]) s → R l (f.undo s e)) {st : UndoFoldState σ P}
+    (h : R st.entries.toList st.current) {keep : Nat} {target : PathCondition P}
+    (hkeep : keep ≤ st.entries.size) (hpre : st.entries.toList.take keep = target.take keep) :
+    R (f.advanceKeep st keep (target.drop keep)).entries.toList
+        (f.advanceKeep st keep (target.drop keep)).current ∧
+      (f.advanceKeep st keep (target.drop keep)).entries.toList = target := by
+  obtain ⟨p1, p2⟩ := UndoFold.repeat_pop_inv f R hundo h (st.entries.size - keep)
+  obtain ⟨f1, f2⟩ := UndoFold.foldl_push_inv f R hstep (target.drop keep) p1
+  rw [UndoFold.advanceKeep]
+  refine ⟨f1, ?_⟩
+  rw [f2, p2, Array.length_toList, show st.entries.size - (st.entries.size - keep) = keep by omega,
+    hpre, List.take_append_drop]
 
 end -- public section
 

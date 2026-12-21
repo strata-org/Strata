@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Core.Verifier
+public import Strata.Languages.Core.ModelVarPath
 public import Std.Sync.Mutex
 import Strata.Languages.Core.ObligationExtraction
 
@@ -68,7 +69,9 @@ of it touches SMT:
 
 1. `readProgram` walks the declarations and statements and returns a `VTree`: one
    node per run of facts, holding those facts once and the assertions checked after
-   them, with the arms of a tail `if *` as children. The assertions of one branch
+   them, with the arms of a tail `if *` as children, except, when the verifier reads it
+   (`readTrees`), a then arm holding only assertions, whose assertions join the node
+   (`readStmts`). The assertions of one branch
    stay together because they were written together.
 2. `layoutOf` numbers the nodes in pre-order and records, for each, its goals, its
    children. A goal's path holds the nodes' own arrays of facts, so a session appends
@@ -149,8 +152,16 @@ def VTree.goalCount : VTree → Nat
 
 /-- Read a procedure's body into a tree, for `readDecls`, which hangs the result off the point
     the procedure is declared at. `facts` and `goals` are those of the node
-    being read, which a fact after a goal closes: the rest of the body then goes in a child. -/
-private def readStmts (facts : Array (PathConditionEntry Expression))
+    being read, which a fact after a goal closes: the rest of the body then goes in a child.
+
+    With `fold`, a tail `if *` whose then arm is a leaf holding no fact, and whose else arm holds
+    facts, is read as one node: the then arm's goals join this node's goals, and the else arm is
+    its only child. Such a then arm adds nothing to the context its goals are checked in, so they
+    are goals of this node, checked before the else arm's facts are added. That is the shape the
+    WP generator gives `assume; assert` repeated: without the fold every assertion is a leaf of its
+    own, and so a session of its own; with it the whole body is one chain. The goals keep their
+    pre-order numbers. An else arm holding no fact is left a sibling of the then arm. -/
+private def readStmts (fold : Bool) (facts : Array (PathConditionEntry Expression))
     (goals : Array Goal) (ss : Statements) : Except String VTree :=
   match ss with
   | [] => .ok { facts, goals, children := #[] }
@@ -158,31 +169,33 @@ private def readStmts (facts : Array (PathConditionEntry Expression))
     -- A fact before any goal joins this node; one after a goal starts a child, so the goals
     -- above it are checked without it.
     let fact (entry : PathConditionEntry Expression) : Except String VTree :=
-      if goals.isEmpty then readStmts (facts.push entry) goals rest
+      if goals.isEmpty then readStmts fold (facts.push entry) goals rest
       else do
-        let child ← readStmts #[entry] #[] rest
+        let child ← readStmts fold #[entry] #[] rest
         .ok { facts, goals, children := #[child] }
     match s with
     | .cmd (.cmd (.assert label e md)) =>
-      readStmts facts
+      readStmts fold facts
         (goals.push { label, property := Imperative.convertMetaDataPropertyType md,
                       expr := e, md }) rest
     | .cmd (.cmd (.check label e md)) =>
-      readStmts facts
+      readStmts fold facts
         (goals.push { label, property := Imperative.convertMetaDataPropertyType md,
                       expr := e, md }) rest
     | .cmd (.cmd (.cover label e md)) =>
-      readStmts facts (goals.push { label, property := .cover, expr := e, md }) rest
+      readStmts fold facts (goals.push { label, property := .cover, expr := e, md }) rest
     | .cmd (.cmd (.assume label e md)) => fact (.assumption label e md)
     | .cmd (.cmd (.init name ty e _md)) => fact (.varDecl name ty e)
     | .ite .nondet thenSs elseSs _md => do
-      let t ← readStmts #[] #[] thenSs
-      let f ← readStmts #[] #[] elseSs
+      let t ← readStmts fold #[] #[] thenSs
+      let f ← readStmts fold #[] #[] elseSs
       -- Nothing follows an `if *` in a passified body, but the extractor accepts it,
       -- so a continuation is read as one more child: it sees neither arm's facts.
       let after ← if rest.isEmpty then pure (#[] : Array VTree)
-        else do let r ← readStmts #[] #[] rest; pure #[r]
-      .ok { facts, goals, children := #[t, f] ++ after }
+        else do let r ← readStmts fold #[] #[] rest; pure #[r]
+      if fold && rest.isEmpty && t.facts.isEmpty && t.children.isEmpty && !f.facts.isEmpty then
+        .ok { facts, goals := goals ++ t.goals, children := #[f] }
+      else .ok { facts, goals, children := #[t, f] ++ after }
     -- Anything else is refused, as
     -- `extractObligations` refuses it: the tree reads exactly the programs that path reads.
     | _ => .error "IncrementalSolve: unsupported statement in a passive body"
@@ -192,7 +205,7 @@ private def readStmts (facts : Array (PathConditionEntry Expression))
     and no others, which is what `ObligationExtraction` accumulates as it walks. That
     prefix is a chain of ancestors, so procedures sharing a prelude share the nodes
     holding it. -/
-private def readDecls
+private def readDecls (fold : Bool)
     (facts : Array (PathConditionEntry Expression))
     (goals : Array Goal) (kids : Array VTree) (ds : List Decl) : Except String VTree :=
   match ds with
@@ -202,14 +215,14 @@ private def readDecls
     -- its children, and everything after keeps the declaration order.
     let below (facts' : Array (PathConditionEntry Expression)) (goals' : Array Goal) :
         Except String VTree := do
-      let t ← readDecls facts' goals' #[] rest
+      let t ← readDecls fold facts' goals' #[] rest
       .ok { facts, goals, children := kids.push t }
     let global (entry : PathConditionEntry Expression) : Except String VTree :=
-      if kids.isEmpty && goals.isEmpty then readDecls (facts.push entry) goals kids rest
+      if kids.isEmpty && goals.isEmpty then readDecls fold (facts.push entry) goals kids rest
       else below #[entry] #[]
     -- A function of `()`, so the rest is read only on the paths that use it.
     let definition (_ : Unit) : Except String VTree :=
-      if kids.isEmpty && goals.isEmpty then readDecls facts goals kids rest
+      if kids.isEmpty && goals.isEmpty then readDecls fold facts goals kids rest
       else below #[] #[]
     match d with
     | .ax a md => global (.assumption a.name a.e md)
@@ -217,11 +230,11 @@ private def readDecls
     -- Read from the statements `extractObligations` reads, so a procedure with a contract is
     -- refused here too.
     | .proc proc _ => do
-      let t ← readStmts #[] #[] (← ObligationExtraction.procedureStatements proc)
+      let t ← readStmts fold #[] #[] (← ObligationExtraction.procedureStatements proc)
       if t.facts.isEmpty && t.children.isEmpty then
-        if kids.isEmpty then readDecls facts (goals ++ t.goals) kids rest
+        if kids.isEmpty then readDecls fold facts (goals ++ t.goals) kids rest
         else below #[] t.goals
-      else readDecls facts goals (kids.push t) rest
+      else readDecls fold facts goals (kids.push t) rest
     -- A function reaches a solver as a definition when a term mentions it. Goals declared
     -- after it are read in a child, so a solver holding its definition never checks a goal
     -- declared before it: a definition need not be a conservative extension (a recursive one,
@@ -242,21 +255,33 @@ private def readDecls
       let goal : Goal := { label := toString l.name,
                            property := Imperative.convertMetaDataPropertyType md,
                            expr := l.e, md }
-      if kids.isEmpty then readDecls facts (goals.push goal) kids rest
+      if kids.isEmpty then readDecls fold facts (goals.push goal) kids rest
       else below #[] #[goal]
-    | _ => readDecls facts goals kids rest
+    | _ => readDecls fold facts goals kids rest
 
 /-- Read a program as one tree. Every verdict of this back end rests on the tree holding exactly
     the obligations `extractObligations` finds, each under the same assumptions in the same order.
     That agreement is proved: whenever this succeeds, so does `extractObligations`, with exactly
     the tree's obligations. Like `extractObligations`, it refuses a program in which a procedure
-    variable has the name of a function or constant. -/
-def readProgram (p : Program) : Except String VTree :=
+    variable has the name of a function or constant.
+
+    `foldThenArms` is the `fold` of `readStmts`, off by default, so that a caller that reads a
+    tree and runs it gets one session per goal that the plan sends alone, as before folding.
+    The verifier opts in (`readTrees`): `run` walks the folded tree and is given the tree read
+    without folding too, whose plan it follows (`run`), except under `--stop-on-first-error`. -/
+def readProgram (p : Program) (foldThenArms : Bool := false) : Except String VTree :=
   if !p.varsNotFunctions then .error ObligationExtraction.varsNotFunctionsError
-  else readDecls #[] #[] #[] p.decls
+  else readDecls foldThenArms #[] #[] #[] p.decls
 
 /-- A position in the tree, as the child indices taken from the root. -/
 abbrev Pos := Array Nat
+
+/-- The obligation `g` stands for under the facts `ctx`, oldest first, as one frame: the shape
+    `extractObligations` gives an obligation. -/
+def Goal.obligation (ctx : List (PathConditionEntry Expression)) (g : Goal) :
+    Imperative.ProofObligation Expression :=
+  { label := g.label, property := g.property, assumptions := [ctx], obligation := g.expr,
+    metadata := g.md }
 
 /-- One unit of work: an assertion, where it sits, and the runs of facts on the way
     there, outermost first. The arrays in `path` are the nodes' own: what a session
@@ -284,6 +309,22 @@ structure WorkItem where
       are not sent to the solver for this goal and do not seed its axiom relevance, as the
       per-obligation discharge leaves them out (`unreadDefinitions`). -/
   unreadDefs : Std.HashSet String := {}
+  /-- Whether the goal is reported as the per-obligation discharge answers it (`sendAlone` of
+      `run`) although a session walks it: the plan of the tree read without folding then arms
+      (`readProgram`, without `foldThenArms`) sends it alone, and `run` joins it to another
+      session. Its walked result is kept only when every check it asks came back `unsat`, which
+      carries no model; otherwise the goal is sent alone after the walk, and that result is
+      reported. This re-ask-alone rule keeps the output of every goal the walk does not prove
+      identical to the per-goal plan's. A walked `unsat` is kept even when the session holds
+      definitions or axioms that earlier goals brought in, so such a goal may pass where the
+      goal sent alone would read unknown or time out; that is sound, since its question is the
+      same. It is one of the
+      second-query rules; see `retryVerdict` (Strata/DL/Imperative/SMTUtils.lean). -/
+  reaskAlone : Bool := false
+  /-- The goal's obligation, `obligationOf` of the item, computed the first time it is read, so the
+      run builds each goal's flattened context once however many times it reports it. -/
+  obligation : Thunk (Imperative.ProofObligation Expression) :=
+    Thunk.mk fun _ => goal.obligation (path.toList.flatMap (·.toList))
 
 /-- The tree laid out for the walk. Nodes, and so goals, are numbered in pre-order, which is
     the order a solver walking the tree depth-first checks them in. All of it is immutable and
@@ -336,6 +377,20 @@ decreasing_by exact VTree.sizeOf_lt_of_mem ‹_›
 def layoutOf (t : VTree) : Layout :=
   let b := buildLayout t #[] #[] {}
   { tasks := b.tasks, goalIds := b.goalIds, children := b.children }
+
+/-- Per goal, the node it sits at, by node number. -/
+def Layout.goalNodes (l : Layout) : Array Nat :=
+  l.goalIds.size.fold (init := Array.replicate l.tasks.size 0) fun u _ acc =>
+    (l.goalIds.getD u #[]).foldl (fun a g => a.setIfInBounds g u) acc
+
+/-- Per node, one past the last node of its subtree. Nodes are numbered in pre-order, so the
+    subtree of `u` is the nodes from `u` up to that one, and node `v` sits at `u` or below it
+    exactly when `u ≤ v` and `v` is before it. A node's children have larger numbers, so the
+    nodes are taken from the last. -/
+def Layout.subtreeEnds (l : Layout) : Array Nat :=
+  let n := l.children.size
+  (List.range n).reverse.foldl (init := (List.range n).toArray.map (· + 1)) fun ends u =>
+    (l.children.getD u #[]).foldl (fun ends c => ends.modify u (max · (ends.getD c (c + 1)))) ends
 
 /-- The index of the first element of `xs` that `size` ranks largest, by its first component and
     then its second, among those whose first component is at least 2, or `none` when there is
@@ -510,6 +565,19 @@ structure Session (τ σ : Type) where
   /-- Assumptions this solver has been sent, by identity. With pruning, two goals on one path
       may keep different axioms, so each assumption is sent the first time a goal keeps it. -/
   toldAssums : Std.HashSet Term := {}
+  /-- `core`'s single frame assembled keeping every entry, kept as the walk appends to it, so a
+      goal that prunes nothing is snapshot from it (`snapshotHeld`). -/
+  held : EncodeResult.HeldAssembly := {}
+  /-- What `collectModelVars` reads of the entries of the path's levels this session holds
+      (`ModelVarPath`), all of them, as the goal's obligation has them. -/
+  modelPath : ModelVarPath := {}
+  /-- How many of `held`'s distinctness facts, assumptions and definitions, the first ones, are
+      known to be in `toldAssums` (a definition: its name in `toldDefNames` and in `managed`), so
+      a goal that prunes nothing is checked against `toldAssums` for the others only. A goal that
+      prunes something sets them back to zero. -/
+  toldHeldDistincts : Nat := 0
+  toldHeldAssumptions : Nat := 0
+  toldHeldDefs : Nat := 0
   /-- The set of axioms this solver holds, stored as a number as `WorkItem.keptAxioms` is. Each
       goal adds its kept axioms with `|||`. A goal that keeps every one of them is asked exactly
       the per-obligation question. Any other goal sees the extra axioms under lazy pruning, and
@@ -526,9 +594,10 @@ structure Session (τ σ : Type) where
   toldDefNames : Std.HashSet String := {}
   /-- How many levels of a path this session has been sent. -/
   heldLevels : Nat := 0
-  /-- The node the session last proved a goal on, as child indices from the root. While
-      `heldLevels` is positive, the session holds exactly the path to it. -/
-  heldPos : Pos := #[]
+  /-- The node the session last proved a goal on, by node number, which `workLoop` sets after
+      each goal it checks. While `heldLevels` is positive, the session holds exactly the path to
+      it. -/
+  heldNode : Nat := 0
   checks : Nat := 0
   /-- Contexts built: one when the session opens, one per rebuild after that. -/
   contexts : Nat := 0
@@ -564,10 +633,20 @@ structure Session (τ σ : Type) where
   /-- The assumptions of the goals this session has decided (`EvalTrail`), so goals on one path
       share that work. It describes no solver state. -/
   evalTrail : EvalTrail := .init {}
+  /-- The node of the goal `evalTrail` was last advanced to, `none` before any, and per level of
+      its path the number of entries up to the end of that level and `pathConditionShape` of
+      those entries. A goal at that node or below it shares every one of those levels. This
+      invariant gives `evaluatorResultsTrailKeep_eq` its hypotheses where the walk calls the
+      fast path; it is trusted, not proved. -/
+  trailNode : Option Nat := none
+  trailLevels : Array (Nat × PathConditionShape) := #[]
   /-- The `set-option`s this solver was opened with, kept because `(reset)` clears them and
       a rebuild has to send them again. Held on the session so a rebuild does not need the
       options that produced them. -/
   preludeOptions : Array (String × String) := #[]
+  /-- The group (`run`) of the goal this solver last checked, `none` on a solver that has checked
+      none since it was started or rebuilt. -/
+  lastGroup : Option Nat := none
 
 /-- Run an encoder action against this session's solver, threading both states. The `Session`
     functions talk to the solver through it. -/
@@ -627,7 +706,8 @@ def Session.rebuild {τ σ : Type} (s : Session τ σ) (ctx0 : SMT.Context) :
       goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
       droppedTriggerGroups := s.droppedTriggerGroups,
       recursiveResets := s.recursiveResets, preludeOptions := s.preludeOptions,
-      answered := s.answered, evalTrail := s.evalTrail }
+      answered := s.answered, evalTrail := s.evalTrail, trailNode := s.trailNode,
+      trailLevels := s.trailLevels }
   s.startContext
 
 /-- The prefix that marks the failure of a walk that could start no solver at all, so a caller
@@ -666,7 +746,8 @@ def Session.respawn {τ σ : Type} (s : Session τ σ)
   return { fresh with checks := s.checks, contexts := s.contexts + 1,
                       goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
                       droppedTriggerGroups := s.droppedTriggerGroups,
-                      recursiveResets := s.recursiveResets, evalTrail := s.evalTrail }
+                      recursiveResets := s.recursiveResets, evalTrail := s.evalTrail,
+                      trailNode := s.trailNode, trailLevels := s.trailLevels }
 
 /-- Turn a solver verdict and the counterexample text that came with it into the `SMT.Result`
     the rest of the pipeline reports.
@@ -699,13 +780,6 @@ where
       match Imperative.SMT.getSMTId (Core.SMT.typedVarToSMTFn ctx) v ty estate with
       | .ok id => values[id]?.map (v, ·)
       | .error _ => none
-
-/-- The obligation `g` stands for under the facts `ctx`, oldest first, as one frame: the shape
-    `extractObligations` gives an obligation. -/
-private def Goal.obligation (ctx : List (PathConditionEntry Expression)) (g : Goal) :
-    Imperative.ProofObligation Expression :=
-  { label := g.label, property := g.property, assumptions := [ctx], obligation := g.expr,
-    metadata := g.md }
 
 /-- The obligation a goal stands for, in the shape every other back end reports. Its
     assumptions are the facts of the runs on the goal's path, in order. -/
@@ -767,7 +841,11 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     (holdExport : Option ((Option LeanExport.Answer → IO Unit) → IO Unit) := none)
     -- Whether to print a line for each trigger group the encoder drops from this goal's
     -- formulas (`droppedTriggerGroupLine`).
-    (debugDrops : Bool := false) :
+    (debugDrops : Bool := false)
+    -- Where this goal's dropped trigger groups go, one line each, instead of being printed and
+    -- counted on the session: for a goal whose walked result may be replaced by the result of
+    -- sending it alone, which counts and prints its own (`WorkItem.reaskAlone`).
+    (heldDrops : Option (IO.Ref (List String)) := none) :
     IO ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ) := do
   -- Append the runs of facts this session has not walked yet. `appendEntry` takes
   -- one entry at a time, so nothing is compared: a session knows what it holds
@@ -775,10 +853,13 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
   let fold := smtEncodingFold factory
   let mut core := s.core
   let mut levels := s.heldLevels
+  let mut added : Array (PathConditionEntry Expression) := #[]
+  let mut modelPath := s.modelPath
   for lvl in [s.heldLevels : item.path.size] do
     match item.path[lvl]? with
     | none => pure ()
     | some run =>
+      modelPath := run.foldl ModelVarPath.addEntry modelPath
       let run := run.filter fun
         | .varDecl name _ _ => !item.skippedDefs.contains name.name
         | _ => true
@@ -787,24 +868,54 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
         s.encodingFailure.set (some s!"{e}")
         throw (IO.userError s!"encoding failed: {e}")
       | .ok core' => core := core'
+      added := added ++ run
       levels := lvl + 1
+  -- The session only appends to the fold state, which so has a single frame.
+  let held := match core.frames with
+    | f :: _ => s.held.extend f.output added.toList
+    | [] => s.held
+  -- A goal that prunes nothing reads the path as the session holds it: its snapshot assembles
+  -- from `held`, it is told only what `held` gained since this solver was last told it, and its
+  -- model variables are finished from `modelPath`. Any other goal takes the whole path.
+  -- Add new goal shapes to the test StrataTest/Languages/Core/Tests/IncrementalAssemblyTest.lean
+  let whole := item.pruned.isEmpty && item.unreadDefs.isEmpty && item.skippedDefs.isEmpty
   -- The axioms this goal's pruning drops are left out, exactly as on the per-obligation path.
   -- The caller has already reset the solver if it holds one of them.
-  match snapshotObligation factory core item.goal.expr item.pruned item.unreadDefs with
+  let snapshot := if whole then snapshotHeld factory core held item.goal.expr
+    else snapshotObligation factory core item.goal.expr item.pruned item.unreadDefs
+  match snapshot with
   | .error e =>
     s.encodingFailure.set (some s!"{e}")
     throw (IO.userError s!"encoding failed: {e}")
   | .ok r =>
-    if debugDrops then
-      for drop in r.droppedTriggerGroups do IO.eprintln (droppedTriggerGroupLine drop)
+    match heldDrops with
+    | some held => held.set (r.droppedTriggerGroups.map droppedTriggerGroupLine)
+    | none =>
+      if debugDrops then
+        for drop in r.droppedTriggerGroups do IO.eprintln (droppedTriggerGroupLine drop)
     -- The context to declare from is the one `snapshotObligation` returns. It encodes the goal
     -- against a fork and deliberately does not write the goal's discoveries back, so a sort,
     -- function, axiom or datatype reachable only from the goal and from no assumption on the path
     -- appears in `r.ctx` alone. Declaring from the fold's context would omit it while the goal
     -- still refers to it, and the solver would reject an unknown symbol.
     let ctx := r.declaredCtx removeDatatypes
-    let managed := (r.varDecls.map (·.name) ++ r.varDefs.map (·.name)).foldl
-      (fun acc n => acc.insert n) s.managed
+    -- The assumptions and definitions this solver may not have been told: for a goal that prunes
+    -- nothing, those `held` gained past the ones already told, else all of the goal's.
+    let newHeld {α : Type} (rev : List α) (count told : Nat) : List α :=
+      (rev.take (count - told)).reverse
+    let toTell : List Term := if whole then
+        newHeld held.distinctsRev held.distinctCount s.toldHeldDistincts ++
+          newHeld held.assumptionsRev held.assumptionCount s.toldHeldAssumptions
+      else r.assumptions
+    let defsToTell : List VarDefinition := if whole then
+        newHeld held.varDefsRev held.varDefCount s.toldHeldDefs
+      else r.varDefs
+    -- Every goal adds its declarations' names, so those of the first `toldDecls` are in already.
+    let managed := if whole then
+        ((r.varDecls.drop s.toldDecls).map (·.name) ++ defsToTell.map (·.name)).foldl
+          (fun acc n => acc.insert n) s.managed
+      else (r.varDecls.map (·.name) ++ r.varDefs.map (·.name)).foldl
+        (fun acc n => acc.insert n) s.managed
     let newDatatypes := ctx.seenDatatypes.toList.filter fun n => !s.declDatatypes.contains n
     -- What this assertion needs and this solver has not been sent, by identity.
     let newSorts := ctx.sorts.toArray.toList.filter fun srt => !s.declSorts.contains srt.name
@@ -818,7 +929,7 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     let ownRecursive :=
       ctx.ufs.toArray.toList.any (fun uf => isRecursive uf.id && !pathCtx.ufs.contains uf) ||
       ctx.ifs.toArray.toList.any (fun fn => fn.isRec && !pathCtx.ifs.contains fn)
-    let toldDefNames := r.varDefs.foldl (fun acc d => acc.insert d.name) s.toldDefNames
+    let toldDefNames := defsToTell.foldl (fun acc d => acc.insert d.name) s.toldDefNames
     -- Whether the solver holds nothing beyond this goal's own query: no program axiom the goal does
     -- not keep, no function definition or axiom the encoder found for another goal, and no
     -- definition the goal does not read. Only then is an `unknown` it answers the one a solver
@@ -842,10 +953,14 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     -- they reach.
     let declared := Core.SMT.nullaryUFNames ctx
     let constantTy := modelConstantTy factory declared shadowed
-    let vars := (collectModelVars
+    -- For a goal that prunes nothing, `modelPath` holds what that choice reads of the path: the
+    -- goal leaves out no definition, and its variable definitions are all of the path's.
+    let modelVars := if whole then modelPath.finish item.goal.expr (some constantTy)
+      else collectModelVars
         (ProofObligation.withoutDefinitions (pruneUnusedCSEDefinitions (obligationOf item))
           item.unreadDefs)
-        r.varDefs r.varDecls (some constantTy)).filterMap fun
+        r.varDefs r.varDecls (some constantTy)
+    let vars := modelVars.filterMap fun
       | (v, some ty) => some (v, Lambda.LTy.forAll [] ty)
       | (_, none) => none
     let solveTime ← IO.mkRef (0 : Nat)
@@ -860,14 +975,14 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
         let sort ← liftM (AbstractEncoder.termTypeToSort solver decl.ty)
         let h ← liftM (solver.declareFun decl.name [] sort)
         modify fun st => { st with varHandles := st.varHandles.insert decl.name h }
-      for def_ in r.varDefs.filter (!s.toldDefNames.contains ·.name) do
+      for def_ in defsToTell.filter (!s.toldDefNames.contains ·.name) do
         let body ← AbstractEncoder.encodeTerm solver def_.body
         let sort ← liftM (AbstractEncoder.termTypeToSort solver def_.ty)
         liftM (solver.defineFun def_.name [] sort body)
       for ax in newAxms do
         let t ← AbstractEncoder.encodeTerm solver ax
         liftM (solver.assert t)
-      for a in r.assumptions do
+      for a in toTell do
         if !s.toldAssums.contains a then
           let t ← AbstractEncoder.encodeTerm solver a
           liftM (solver.assert t)
@@ -976,13 +1091,18 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
                declIfs := newIfs.foldl (fun acc x => acc.insert x.id) s.declIfs,
                declAxms := newAxms.foldl (fun acc x => acc.insert x) s.declAxms,
                declDatatypes := newDatatypes.foldl (fun acc n => acc.insert n) s.declDatatypes,
-               toldAssums := r.assumptions.foldl (fun acc a => acc.insert a) s.toldAssums,
+               toldAssums := toTell.foldl (fun acc a => acc.insert a) s.toldAssums,
+               held, modelPath,
+               toldHeldDistincts := if whole then held.distinctCount else 0,
+               toldHeldAssumptions := if whole then held.assumptionCount else 0,
+               toldHeldDefs := if whole then held.varDefCount else 0,
                heldAxioms := s.heldAxioms ||| item.keptAxioms,
                toldDecls := max s.toldDecls r.varDecls.length,
                toldDefNames,
-               heldLevels := levels, heldPos := item.pos,
+               heldLevels := levels,
                checks := s.checks + 1, answered := s.answered + 1,
-               droppedTriggerGroups := s.droppedTriggerGroups + r.droppedTriggerGroups.length,
+               droppedTriggerGroups := s.droppedTriggerGroups +
+                 (if heldDrops.isSome then 0 else r.droppedTriggerGroups.length),
                solveNanos := s.solveNanos + (← solveTime.get),
                incompleteGoal, resetAfter := ownRecursive })
 
@@ -1067,6 +1187,19 @@ structure Schedule where
   /-- Per goal, the Lean export its session held back for the model search
       (`VCResult.leanExportLater`). -/
   heldExports : Std.HashMap Nat (Option LeanExport.Answer → IO Unit) := {}
+  /-- Per goal re-sent alone (`WorkItem.reaskAlone`) that a session encoded, the lines of the
+      trigger groups the encoder dropped from it (`droppedTriggerGroupLine`), held back: they
+      are printed and counted only when the walked result is kept, since a goal sent alone
+      prints and counts its own. -/
+  walkedDrops : Std.HashMap Nat (List String) := {}
+  /-- The trigger groups dropped from the goals re-sent alone whose walked result was kept
+      (`Schedule.walkedDrops`), which are counted from their walk. -/
+  keptDrops : Nat := 0
+  /-- The next goal re-sent alone (`WorkItem.reaskAlone`) nobody has taken yet, as a position in
+      the order the goals are re-sent in (`run`). -/
+  nextResend : Nat := 0
+  /-- The workers that have finished walking their sessions. -/
+  walkersDone : Nat := 0
   deriving Inhabited
 
 /-- Read and change the shared schedule under its lock, returning what `f` returns. -/
@@ -1104,7 +1237,7 @@ private def Schedule.stopsAt (shared : Std.Mutex Schedule) (options : VerifyOpti
     (item : WorkItem) (outcome : Except VCError VCOutcome) : IO Bool := do
   if !options.stopOnFirstError || awaitsSecondQuery options outcome then return false
   let (stopped, stops) ← Schedule.update shared fun st => ((st.stopped, st.stops), st)
-  let r : VCResult := { obligation := obligationOf item, outcome := outcome,
+  let r : VCResult := { obligation := item.obligation.get, outcome := outcome,
                         verbose := options.verbose, checkLevel := options.checkLevel,
                         checkMode := options.checkMode }
   return !stopped && stops r
@@ -1119,7 +1252,8 @@ private def Schedule.finish (st : Schedule) (g : Nat) (by_ : Nat)
   { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing ns incomplete),
             stopped := st.stopped || stops }
 
-/-- For `workLoop`, after a proved `assert false`: the goals of session `me` in the subtree of `u`
+/-- For `workLoop`, after a proved `assert false`: the goals of group `me` (`owner` gives each
+    goal's group, see `run`) in the subtree of `u`
     that the contradiction decides, given that the facts on the path to `u` contradict each other,
     each with what the solver would have answered: both checks `unsat`, for whichever of them the
     goal asks. So an `assert` reads as proved and a `cover` as unreachable, which is a failure, and
@@ -1127,9 +1261,10 @@ private def Schedule.finish (st : Schedule) (g : Nat) (by_ : Nat)
 
     Goals in the subtree see those facts and possibly more, so the contradiction holds for every
     one of them. Goals elsewhere do not see them and are left alone, and so are the goals of other
-    sessions, which their own sessions check: deciding them here would make their verdicts depend
-    on which session got there first. This reads only the layout, so it runs outside the
-    schedule's lock; `decideBelow` records the outcomes under it. -/
+    groups, which their own groups check: deciding them here would make their verdicts depend
+    on which session got there first, and on how `run` joins groups into sessions. This reads
+    only the layout, so it runs outside the schedule's lock; `decideBelow` records the outcomes
+    under it. -/
 private def decidedBelow (l : Layout) (options : VerifyOptions) (owner : Array Nat) (u : Nat)
     (me : Nat) (kept : Nat) : Array (Nat × WorkItem × VCOutcome) :=
   (subtreeOf l u).foldl (init := #[]) fun acc k =>
@@ -1139,8 +1274,9 @@ private def decidedBelow (l : Layout) (options : VerifyOptions) (owner : Array N
         | none => acc
         -- A goal whose pruning drops an axiom the contradiction used may not be contradictory,
         -- so it is left to a solver, as the per-obligation path would leave it.
+        -- A goal reported as sent alone (`WorkItem.reaskAlone`) is left to that discharge.
         | some item =>
-          if kept &&& item.keptAxioms != kept then acc else
+          if item.reaskAlone || kept &&& item.keptAxioms != kept then acc else
           let (satCheck, validCheck) := checksFor item.goal.property item.goal.md options
           acc.push (g, item,
             { satisfiabilityProperty := if satCheck then .unsat else .unknown none,
@@ -1166,16 +1302,29 @@ private def provesContradiction (goal : Goal) (outcome : VCOutcome) : Bool :=
     | .unsat => true
     | _ => false
 
+/-- Per level of `path`, the number of its entries up to the end of that level and
+    `pathConditionShape` of those entries (`Session.trailLevels`). -/
+def trailLevelsOf (path : Array (Array (PathConditionEntry Expression))) :
+    Array (Nat × PathConditionShape) :=
+  let init : Array (Nat × PathConditionShape) × Nat × PathConditionShape :=
+    (#[], 0, .onlyDefinitions)
+  (path.foldl (init := init) fun (acc, count, shape) run =>
+      let count := count + run.size
+      let shape := run.foldl PathConditionShape.step shape
+      (acc.push (count, shape), count, shape)).1
+
 /-- One session's goals, from the `i`-th on, checked in order on one solver, for `run`. A goal on
     the path the solver holds extends it; any other makes the solver start again from the root,
-    which is the only expensive move. `me` is the session, `owner` gives each goal's session, and
-    `nodeOf` each goal's node. -/
+    which is the only expensive move. `me` is the session, `groupOf` gives each goal's group
+    (`run`), and `nodeOf` each goal's node. A goal of a group other than the last goal's starts
+    the solver again, unless it is re-sent alone (`WorkItem.reaskAlone`), so the goals of a group
+    are checked as a session of their own; and a contradiction decides only goals of its group. -/
 private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : Layout) (hook : Hook)
     (factory : @Lambda.Factory CoreLParams) (ctx0 : SMT.Context) (options : VerifyOptions)
     (resetPerGoal : Bool) (exactPruning : Bool)
     (spawn : IO.Ref (Option String) → IO (AbstractSolver τ σ IO))
-    (owner nodeOf : Array Nat) (me : Nat) (goals : Array Nat) (i : Nat) (s : Session τ σ) :
-    IO (Session τ σ) := do
+    (groupOf nodeOf ends : Array Nat) (me : Nat) (goals : Array Nat) (i : Nat)
+    (s : Session τ σ) : IO (Session τ σ) := do
   -- A solver that died between two checks fails its reset, so a session that cannot be reset is
   -- replaced by a new solver and the worker carries on.
   --
@@ -1193,7 +1342,10 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
   let fresh (s : Session τ σ) : IO (Session τ σ) := do
     try s.rebuild ctx0 catch _ => pure (← replace s).1
   let next := workLoop shared l hook factory ctx0 options resetPerGoal exactPruning spawn
-    owner nodeOf me goals (i + 1)
+    groupOf nodeOf ends me goals (i + 1)
+  -- Whether node `v` is node `u` or below it, that is, whether `u`'s position is a prefix of
+  -- `v`'s (`Layout.subtreeEnds`).
+  let atOrBelow (u v : Nat) : Bool := u ≤ v && v < ends.getD u (u + 1)
   hook Event.beforeClaim s.name s.checks
   match goals[i]? with
   | none => return s
@@ -1207,11 +1359,15 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
     | none => return s
     | some item =>
       -- A goal off the path the solver holds is checked after starting again from the root.
-      -- Defensive: `planSessions` makes each session a chain of nodes down to one leaf, so no
-      -- goal of a session is off the path its earlier goals left. The sessions of two branches are
-      -- kept apart by the rebuild `walkAll` does between sessions, not by this reset; revisit this
-      -- if `planSessions` ever merges sessions.
-      let s ← if s.heldLevels > 0 && !(s.heldPos.isPrefixOf item.pos) then fresh s else pure s
+      -- `planSessions` makes each session a chain of nodes down to one leaf, and `run` joins a
+      -- session only to the one whose path it extends, so no goal of a session is off the path
+      -- its earlier goals left; this reset is defensive. The sessions of two branches are kept
+      -- apart by the rebuild `walkAll` does between sessions.
+      let node := nodeOf.getD g 0
+      let s ← if s.heldLevels > 0 && !atOrBelow s.heldNode node then fresh s else pure s
+      let group := groupOf.getD g me
+      let s ← if !item.reaskAlone && s.lastGroup.isSome && s.lastGroup != some group then fresh s
+        else pure s
       let fits := fun (g : Nat) => match l.tasks[g]? with
         | some item => s.heldAxioms &&& item.keptAxioms == s.heldAxioms
         | none => true
@@ -1220,9 +1376,30 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       -- per-obligation path decides it, without sending the solver anything. The session's
       -- trail keeps the previous goal's path, so only the entries past the shared prefix
       -- are processed.
-      let (evaluated, trail) := evaluatorResultsTrail s.evalTrail (obligationOf item)
-        options.checkMode satCheck validCheck
-      let s := { s with evalTrail := trail }
+      -- A goal whose position extends the one the trail was last advanced to shares all of the
+      -- trail's levels, so only its own levels are processed; any other goal compares its whole
+      -- path with the trail's entries.
+      let (evaluated, trail, trailLevels) :=
+        if s.trailNode.all (atOrBelow · node) then Id.run do
+          let (keep, shape0) := s.trailLevels.back?.getD (0, .onlyDefinitions)
+          let mut levels := s.trailLevels
+          let mut count := keep
+          let mut shape := shape0
+          let mut delta : Array (PathConditionEntry Expression) := #[]
+          for lvl in [s.trailLevels.size : item.path.size] do
+            let run := item.path[lvl]?.getD #[]
+            count := count + run.size
+            shape := run.foldl PathConditionShape.step shape
+            delta := delta ++ run
+            levels := levels.push (count, shape)
+          let (evaluated, trail) := evaluatorResultsTrailKeep s.evalTrail keep delta.toList shape
+            (item.goal.obligation []) options.checkMode satCheck validCheck
+          return (evaluated, trail, levels)
+        else
+          let (evaluated, trail) := evaluatorResultsTrail s.evalTrail item.obligation.get
+            options.checkMode satCheck validCheck
+          (evaluated, trail, trailLevelsOf item.path)
+      let s := { s with evalTrail := trail, trailNode := some node, trailLevels }
       match evaluated with
       | (some sat, some valid) =>
         let outcome : VCOutcome := { satisfiabilityProperty := sat, validityProperty := valid }
@@ -1230,7 +1407,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
         let stops ← Schedule.stopsAt shared options item (.ok outcome)
         Schedule.update shared fun st =>
           ((), st.finish g me (.ok outcome) [] ({} : ModelReport) stops)
-        next s
+        next { s with lastGroup := some group }
       | _ =>
       -- This goal's pruning drops an axiom the solver holds, which cannot be taken back. Exact
       -- pruning starts the solver again so it is told only what this goal keeps; lazy pruning
@@ -1238,6 +1415,9 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       -- A goal that omits a definition the path holds sees a context no other goal shares, so
       -- it runs on a fresh one and leaves a fresh one behind.
       let isolated := !item.skippedDefs.isEmpty
+      -- A goal reported as sent alone that this session could not ask the question the
+      -- per-obligation discharge asks is left for that discharge, after the walk.
+      if item.reaskAlone && (isolated || !fits g) then next s else
       let s ← if isolated && s.heldLevels > 0 then fresh s
         else if fits g then pure s
         else if exactPruning then fresh s
@@ -1245,6 +1425,8 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       -- One attempt at the goal: its result and the session to go on with, or the solver's
       -- failure, the session to go on with, a new solver if one could be started, and the
       -- refusal when none could.
+      -- The dropped trigger groups of a goal re-sent alone are held back (`Schedule.walkedDrops`).
+      let heldDrops ← if item.reaskAlone then some <$> IO.mkRef [] else pure none
       let attempt (s : Session τ σ) :
           IO (Sum ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ)
             (IO.Error × Session τ σ × Option IO.Error)) := do
@@ -1258,7 +1440,7 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
               ((), { st with heldExports := st.heldExports.insert item.id write }))
           let ((o, model, missing), s') ← s.prove factory item satCheck validCheck
             options.removeIrrelevantDatatypes options.leanExport l.shadowed holdExport
-            (options.verbose >= .debug)
+            (options.verbose >= .debug) heldDrops
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
@@ -1310,17 +1492,25 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       let contradiction := match outcome with
         | .ok o => provesContradiction item.goal o
         | .error _ => false
-      let decided := match contradiction, nodeOf[g]? with
-        | true, some u => decidedBelow l options owner u me s'.heldAxioms
+      -- A goal reported as sent alone decides nothing, as the per-obligation discharge does not.
+      let decided := match contradiction && !item.reaskAlone, nodeOf[g]? with
+        | true, some u => decidedBelow l options groupOf u group s'.heldAxioms
         | _, _ => #[]
       -- The stop rule may run the VC check, so it is evaluated before the lock is taken.
       let stops ← Schedule.stopsAt shared options item outcome
       let decided ← decided.mapM fun (g, item, o) =>
         return (g, o, ← Schedule.stopsAt shared options item (.ok o))
+      let drops ← match heldDrops with
+        | some held => some <$> held.get
+        | none => pure none
       Schedule.update shared fun st =>
+        let st := match drops with
+          | some lines => { st with walkedDrops := st.walkedDrops.insert g lines }
+          | none => st
         ((), decideBelow me decided (st.finish g me outcome model missing stops (some ns)
           (s'.incompleteGoal == some item.id)))
       hook Event.afterCheck s'.name s'.checks
+      let s' := { s' with lastGroup := some group, heldNode := node }
       -- Throwing the context away here turns this worker into one that rebuilds per goal,
       -- which is what the per-obligation path does. Everything else is unchanged, so the
       -- two runs differ only in whether the context is kept.
@@ -1344,6 +1534,39 @@ def WorkerStats.of {τ σ : Type} (s : Session τ σ) : WorkerStats :=
   { name := s.name, checks := s.checks, contexts := s.contexts,
     goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
     droppedTriggerGroups := s.droppedTriggerGroups, recursiveResets := s.recursiveResets }
+
+/-- What the entries of a goal's path hold, for `run`: their read state (`ReadState.step` over them
+    in order), the axioms their assumptions name, as `WorkItem.keptAxioms` numbers them, and how
+    many CSE definitions (`isCSEDefinitionName`) they hold. -/
+structure PathFacts where
+  reads : ReadState := {}
+  axioms : Nat := 0
+  cseDefinitions : Nat := 0
+
+/-- Add one more entry of the path, numbering the axioms by `bit`. -/
+def PathFacts.step (bit : Std.HashMap String Nat) (p : PathFacts)
+    (e : PathConditionEntry Expression) : PathFacts :=
+  { reads := p.reads.step e,
+    axioms := match e with
+      | .assumption label _ _ => match bit.get? label with
+        | some i => p.axioms ||| (1 <<< i)
+        | none => p.axioms
+      | _ => p.axioms,
+    cseDefinitions := match e with
+      | .varDecl name _ (.det _) =>
+        if isCSEDefinitionName name.name then p.cseDefinitions + 1 else p.cseDefinitions
+      | _ => p.cseDefinitions }
+
+/-- `out` with, per goal of `t` in pre-order, which is the goal order of `layoutOf`, the
+    `PathFacts` of its path, given `p`, those of the path above `t`. Each node's facts are added
+    once, for all the goals below it. -/
+def pathFactsOf (bit : Std.HashMap String Nat) (t : VTree) (p : PathFacts)
+    (out : Array PathFacts) : Array PathFacts :=
+  let p := t.facts.foldl (PathFacts.step bit) p
+  let out := t.goals.foldl (fun o _ => o.push p) out
+  t.children.foldl (init := out) fun o c => pathFactsOf bit c p o
+termination_by t
+decreasing_by exact VTree.sizeOf_lt_of_mem ‹_›
 
 /-- Whether an outcome for `item` leaves its verdict open: a check ran out of time, or the check
     the verdict rests on came back `unknown` (the validity check when the goal asks for it, the
@@ -1374,6 +1597,13 @@ def settles (options : VerifyOptions) (item : WorkItem) :
     if validCheck then decided o.validityProperty
     else satCheck && decided o.satisfiabilityProperty
 
+/-- For `run`: whether every check `item` asks came back `unsat` in `o`, which leaves no model to
+    report. The walked result of a goal re-sent alone (`WorkItem.reaskAlone`) is kept only then. -/
+private def provedAll (options : VerifyOptions) (item : WorkItem) (o : VCOutcome) : Bool :=
+  let (satCheck, validCheck) := checksFor item.goal.property item.goal.md options
+  (!satCheck || o.satisfiabilityProperty matches .unsat) &&
+    (!validCheck || o.validityProperty matches .unsat)
+
 /-- A retry of several goals at once, with the number of workers it may use: one result per goal,
     in the goals' order. A result missing at the end settles nothing. -/
 abbrev RetryAll := Array WorkItem → Nat → IO (Array VCResult)
@@ -1395,7 +1625,16 @@ abbrev RetryAll := Array WorkItem → Nat → IO (Array VCResult)
     `none` is not asked again. The retry's answer is reported when it settles the verdict
     (`settles`). A shared context can make a solver lose its way on a goal it decides on its own,
     and either answer is a solver's answer to the goal's own obligation. A run stopped under
-    `--stop-on-first-error` asks no goal again. -/
+    `--stop-on-first-error` asks no goal again.
+
+    `unfolded` is `tree` read without folding then arms (`readProgram` without `foldThenArms`).
+    When it is given, the sessions are those its plan has, some joined into one (see
+    `groupOf` in the body), and with `sendAlone` the goals its plan sends alone are the goals
+    reported as sent alone: one left a session of its own is sent alone, and one joined to another
+    session is walked there and re-sent alone after the walk unless the walk proved it
+    (`WorkItem.reaskAlone`). Without `unfolded`, the sessions are planned on `tree`, and every
+    session of one goal is sent alone. Callers give no `unfolded` under `--stop-on-first-error`
+    (`readTrees`). -/
 def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (spawn : IO.Ref (Option String) → IO (AbstractSolver τ σ IO))
     (preludeOptions : Array (String × String))
@@ -1408,8 +1647,12 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (retryTimeout : Option (WorkItem → IO VCResult) := none)
     (retryFreshAll : Option RetryAll := none) (retryTimeoutAll : Option RetryAll := none)
     (shadowed : Std.HashSet String := {})
-    (stopRule : VCResult → Bool := VCResult.stopsRun) :
+    (stopRule : VCResult → Bool := VCResult.stopsRun)
+    (unfolded : Option VTree := none) :
     IO (VCResults × Statistics × Trace) := do
+  -- Under stop-on-first-error the walk is never folded (`readTrees`): the stop point is the
+  -- unfolded plan's, so an `unfolded` plan given with it is ignored.
+  let unfolded := if options.stopOnFirstError then none else unfolded
   -- What the trigger rules need to know about the functions, computed once for the run.
   let ctx0 := { ctx0 with triggerCtx := some (ctx0.triggerCtxFor factory) }
   let exactPruning := options.exactPruning
@@ -1417,43 +1660,128 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
   let bit : Std.HashMap String Nat :=
     (axiomNames.zip (List.range axiomNames.length)).foldl (fun m (n, i) => m.insert n i) {}
   -- Each goal's unread definitions and pruning, decided once from the goal and its path alone.
-  -- The read state is advanced along the goals in order, so goals sharing a path prefix share
-  -- its processing.
-  let reads ← IO.mkRef
-    (.init {} : Imperative.PathConditions.FoldState ReadState Unit Expression)
-  let tasks ← l0.tasks.mapM fun t => do
-    let ob := obligationOf t
-    let unreadDefs ← reads.modifyGet fun st =>
-      match (readFold.advance ob.assumptions.reverse).exec st with
-      | .ok st => (unreadDefinitions st.current ob, st)
-      | .error e => nomatch e
-    let t := { t with unreadDefs }
-    let pruned ← prune t
+  -- What each goal's path holds is read once per node (`pathFactsOf`); a goal whose path holds a
+  -- definition, or a CSE definition, or that prunes an axiom, reads its whole obligation for it.
+  -- Add new goal shapes to the test StrataTest/Languages/Core/Tests/IncrementalAssemblyTest.lean
+  let keptMaskOf (t : WorkItem) (pruned : List String) : Nat :=
     let dropped : Std.HashSet String := Std.HashSet.ofList pruned
-    let keptMask := t.path.foldl (init := 0) fun acc run =>
+    t.path.foldl (init := 0) fun acc run =>
       run.foldl (init := acc) fun acc entry => match entry with
         | .assumption label _ _ =>
           match bit.get? label with
           | some i => if dropped.contains label then acc else acc ||| (1 <<< i)
           | none => acc
         | _ => acc
-    let skippedDefs : Std.HashSet String :=
-      let defs := cseDefinitions ob
-      let needed := neededCSEDefinitions ob defs
-      Std.HashSet.ofList (defs.filterMap fun (n, _) => if needed.contains n then none else some n)
-    pure { t with pruned, keptAxioms := keptMask, skippedDefs }
+  let skippedDefsOf (ob : Imperative.ProofObligation Expression) : Std.HashSet String :=
+    let defs := cseDefinitions ob
+    let needed := neededCSEDefinitions ob defs
+    Std.HashSet.ofList (defs.filterMap fun (n, _) => if needed.contains n then none else some n)
+  let byGoal := pathFactsOf bit tree {} #[]
+  let tasks ← if byGoal.size == l0.tasks.size then
+    l0.tasks.mapM fun t => do
+      let pf := byGoal[t.id]?.getD {}
+      -- A path holding no definition has none unread (`unreadDefinitions`).
+      let unreadDefs : Std.HashSet String :=
+        if pf.reads.bodies.isEmpty then {} else unreadDefinitions pf.reads t.obligation.get
+      let t := { t with unreadDefs }
+      let pruned ← prune t
+      -- Pruning nothing keeps every axiom the path's assumptions name.
+      let keptMask := if pruned.isEmpty then pf.axioms else keptMaskOf t pruned
+      -- A path holding no CSE definition has none to skip (`cseDefinitions`).
+      let skippedDefs : Std.HashSet String :=
+        if pf.cseDefinitions == 0 then {} else skippedDefsOf t.obligation.get
+      pure { t with pruned, keptAxioms := keptMask, skippedDefs }
+  else do
+    -- The read state is advanced along the goals in order, so goals sharing a path prefix share
+    -- its processing.
+    let reads ← IO.mkRef
+      (.init {} : Imperative.PathConditions.FoldState ReadState Unit Expression)
+    l0.tasks.mapM fun t => do
+      let ob := obligationOf t
+      let unreadDefs ← reads.modifyGet fun st =>
+        match (readFold.advance ob.assumptions.reverse).exec st with
+        | .ok st => (unreadDefinitions st.current ob, st)
+        | .error e => nomatch e
+      let t := { t with unreadDefs }
+      let pruned ← prune t
+      pure { t with pruned, keptAxioms := keptMaskOf t pruned, skippedDefs := skippedDefsOf ob }
   let l := { l0 with tasks }
-  let sessions := planSessions l (options.minSessions.getD n) options.splitByNode
-  let alone := fun (j : Nat) => sendAlone.isSome && (sessions.getD j #[]).size == 1
+  let planFor (lay : Layout) := planSessions lay (options.minSessions.getD n) options.splitByNode
+  let sessionOf (plan : Array (Array Nat)) : Array Nat :=
+    plan.size.fold (init := Array.replicate l.tasks.size 0) fun j _ acc =>
+      (plan.getD j #[]).foldl (fun a g => a.setIfInBounds g j) acc
+  -- The plan of `unfolded`, when it is given. Folding keeps every goal and its number, so both
+  -- layouts number the same goals; a tree that does not is not used.
+  let before : Option (Layout × Array (Array Nat)) := unfolded.bind fun u =>
+    let lu := layoutOf u
+    if lu.tasks.size != l.tasks.size then none else some (lu, planFor lu)
+  let sentAloneIn (plan : Array (Array Nat)) : Array Nat :=
+    if sendAlone.isNone then #[]
+    else plan.filterMap fun ses => if ses.size == 1 then ses[0]? else none
+  -- The goals the plan of `unfolded` sends alone, in that plan's order.
+  let aloneBefore : Option (Array Nat) := match before, sendAlone with
+    | some (_, plan), some _ => some (sentAloneIn plan)
+    | _, _ => none
+  let wasAlone : Array Bool := match aloneBefore with
+    | some gs => gs.foldl (fun a g => a.setIfInBounds g true) (Array.replicate l.tasks.size false)
+    | none => Array.replicate l.tasks.size true
+  -- With `unfolded`, the sessions are those of its plan, each one that follows a session sent
+  -- alone, or that is sent alone itself, joined to the session before it when its goals lie
+  -- below that session's last goal in `tree` and not in `unfolded`: where only the fold put them
+  -- on one path, so that one solver walks on from that goal. A session the plan cut off a longer
+  -- one, for more sessions, stays apart. A run of `assume; assert` pairs, every one of them a
+  -- session sent alone in that plan, is so one session. A goal keeps the session of that plan
+  -- as its group (`groupOf`). A walk entering the group of a goal that is not re-sent alone
+  -- starts its solver again (`workLoop`), so every such goal is checked as that plan checks it.
+  -- Without `unfolded`, the sessions are planned on `tree` and each is its own group.
+  let (sessions, groupOf) : Array (Array Nat) × Array Nat := match before with
+    | none => let plan := planFor l; (plan, sessionOf plan)
+    | some (lu, plan) =>
+      let isAlone := fun (ses : Array Nat) => sendAlone.isSome && ses.size == 1
+      -- Whether goal `b` sits at goal `a`'s node or below it, that is, whether `a`'s position is
+      -- a prefix of `b`'s, read from the goals' nodes and the nodes' subtrees.
+      let below := fun (lay : Layout) (nodes ends : Array Nat) (a b : Nat) =>
+        match lay.tasks[a]?, lay.tasks[b]? with
+        | some _, some _ =>
+          let u := nodes.getD a 0
+          let v := nodes.getD b 0
+          u ≤ v && v < ends.getD u (u + 1)
+        | _, _ => false
+      let (nodesL, endsL) := (l.goalNodes, l.subtreeEnds)
+      let (nodesLu, endsLu) := (lu.goalNodes, lu.subtreeEnds)
+      let inL := below l nodesL endsL
+      let inLu := below lu nodesLu endsLu
+      -- The session being built is kept apart from the ones before it, so joining one to it
+      -- extends it in place.
+      let (done, cur?, _) := plan.foldl
+        (init := ((#[] : Array (Array Nat)), (none : Option (Array Nat)), false))
+        fun (done, cur?, lastAlone) ses =>
+          match cur?, ses[0]? with
+          | some cur, some first =>
+            let last := cur.back?.getD 0
+            if (lastAlone || isAlone ses) && inL last first && !inLu last first then
+              (done, some (cur ++ ses), isAlone ses)
+            else (done.push cur, some ses, isAlone ses)
+          | some cur, none => (done.push cur, some ses, isAlone ses)
+          | none, _ => (done, some ses, isAlone ses)
+      let merged := match cur? with
+        | some cur => done.push cur
+        | none => done
+      (merged, sessionOf plan)
+  let alone := fun (j : Nat) => sendAlone.isSome && (sessions.getD j #[]).size == 1 &&
+    wasAlone.getD ((sessions.getD j #[])[0]?.getD 0) false
   let queue := (List.range sessions.size).toArray.filter (!alone ·)
   let aloneQueue := (List.range sessions.size).toArray.filter alone
   let workers := min (max 1 n) sessions.size
   -- Only the workers with a session to walk need a solver.
   let solverWorkers := min workers queue.size
-  let owner := sessions.size.fold (init := Array.replicate l.tasks.size 0) fun j _ acc =>
-    (sessions.getD j #[]).foldl (fun a g => a.setIfInBounds g j) acc
-  let nodeOf := l.goalIds.size.fold (init := Array.replicate l.tasks.size 0) fun u _ acc =>
-    (l.goalIds.getD u #[]).foldl (fun a g => a.setIfInBounds g u) acc
+  let owner := sessionOf sessions
+  let nodeOf := l.goalNodes
+  let ends := l.subtreeEnds
+  let tasks := tasks.map fun t =>
+    { t with reaskAlone := aloneBefore.isSome && wasAlone.getD t.id false &&
+                           !alone (owner.getD t.id 0) }
+  let l := { l with tasks }
   let shared ← Std.Mutex.new { claims := Array.replicate l.tasks.size Claim.unclaimed,
                                 stops := stopRule,
                                 perSession := Array.replicate sessions.size none : Schedule }
@@ -1488,43 +1816,88 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
       throw (IO.userError s!"{noSolverStarted}{e}")
     IO.eprintln s!"incremental: {solverWorkers - opened.size} of {solverWorkers} solvers could not \
       be started, going on with {opened.size}: {e}"
+  let debugDrops := options.verbose >= .debug
+  -- Whether goal `g`, re-sent alone (`WorkItem.reaskAlone`), keeps its walked result: every check
+  -- it asks came back `unsat` (`provedAll`). A kept result is reported as the result of sending
+  -- the goal alone would be: the trigger groups its session dropped are counted and printed now
+  -- (`Schedule.walkedDrops`).
+  let keepWalked (g : Nat) (item : WorkItem) : IO Bool := do
+    let (claim, drops) ← Schedule.update shared fun st =>
+      ((st.claims.getD g default, st.walkedDrops.getD g []), st)
+    match claim with
+    | .done _ (.ok o) .. =>
+      if !provedAll options item o then return false
+      if debugDrops then for line in drops do IO.eprintln line
+      Schedule.update shared fun st => ((), { st with keptDrops := st.keptDrops + drops.length })
+      return true
+    | _ => return false
   -- A worker takes sessions in plan order until none is left, and resets its solver between two,
   -- so a session is checked from an empty solver whichever worker takes it, and a run planned for
   -- many sessions can be replayed with fewer solvers. A solver that cannot be reset is replaced.
   -- A session sent alone: its goal goes through `sendAlone`, and a failure to send it is that
   -- goal's own, reported as a crash.
+  let sendGoal (send : WorkItem → IO VCResult) (j g : Nat) : IO Unit := do
+    match l.tasks[g]? with
+    | none => pure ()
+    | some item =>
+      let crashed (e : IO.Error) : VCResult :=
+        { obligation := item.obligation.get, outcome := .error (VCError.solverCrash s!"{e}"),
+          verbose := options.verbose, checkLevel := options.checkLevel,
+          checkMode := options.checkMode }
+      let r ← try send item catch e => pure (crashed e)
+      -- The stop rule may run the VC check, so it is evaluated before the lock is taken.
+      let stops ← if !options.stopOnFirstError then pure false else do
+        let (stopped, rule) ← Schedule.update shared fun st => ((st.stopped, st.stops), st)
+        pure (!stopped && rule r)
+      Schedule.update shared fun st =>
+        ((), { st with claims := st.claims.setIfInBounds g (Claim.sent j r),
+                       stopped := st.stopped || stops })
   let sendOne (j : Nat) : IO Unit := do
     match (sessions.getD j #[])[0]?, sendAlone with
-    | some g, some send =>
-      match l.tasks[g]? with
-      | none => pure ()
-      | some item =>
-        let crashed (e : IO.Error) : VCResult :=
-          { obligation := obligationOf item, outcome := .error (VCError.solverCrash s!"{e}"),
-            verbose := options.verbose, checkLevel := options.checkLevel,
-            checkMode := options.checkMode }
-        let r ← try send item catch e => pure (crashed e)
-        -- The stop rule may run the VC check, so it is evaluated before the lock is taken.
-        let stops ← if !options.stopOnFirstError then pure false else do
-          let (stopped, rule) ← Schedule.update shared fun st => ((st.stopped, st.stops), st)
-          pure (!stopped && rule r)
-        Schedule.update shared fun st =>
-          ((), { st with claims := st.claims.setIfInBounds g (Claim.sent j r),
-                         stopped := st.stopped || stops })
+    | some g, some send => sendGoal send j g
     | _, _ => pure ()
   -- The next session sent alone nobody has taken yet, if the run goes on.
   let takeAlone : IO (Option Nat) := Schedule.update shared fun st =>
     if st.stopped || st.nextAlone ≥ aloneQueue.size then (none, st)
     else (aloneQueue[st.nextAlone]?, { st with nextAlone := st.nextAlone + 1 })
-  -- A worker without a solver only sends sessions alone.
-  let mut aloneHandles : Array (Task (Except IO.Error Unit)) := #[]
-  if !aloneQueue.isEmpty then
-    for _ in [opened.size : workers] do
-      aloneHandles := aloneHandles.push (← IO.asTask (prio := .dedicated) do
+  -- The goals re-sent alone (`WorkItem.reaskAlone`), in the order the plan of `unfolded` sends
+  -- them. There are none under `--stop-on-first-error`, whose callers give no `unfolded`
+  -- (`readTrees`), so no re-send stops the run, and each is sent as soon as the walk has left it
+  -- unproved, by a worker with no session left to walk (`sendRest`).
+  let resendOrder : Array Nat := match aloneBefore, sendAlone with
+    | some order, some _ => order.filter fun g => (l.tasks[g]?.map (·.reaskAlone)).getD false
+    | _, _ => #[]
+  let resendEarly := !resendOrder.isEmpty
+  -- The next goal to re-send that nobody has taken yet.
+  let takeResend : IO (Option Nat) := Schedule.update shared fun st =>
+    if st.nextResend ≥ resendOrder.size then (none, st)
+    else (resendOrder[st.nextResend]?, { st with nextResend := st.nextResend + 1 })
+  -- Send the sessions sent alone, then, with `resendEarly`, the goals re-sent alone: each once
+  -- the walk has recorded an outcome for it or every walker has finished (a goal the walk leaves
+  -- to the re-send has none), and only when the walk did not prove it (`keepWalked`).
+  let sendRest : IO Unit := do
+    repeat
+      match ← takeAlone with
+      | some j => sendOne j
+      | none =>
+        if !resendEarly then break
+        let some g ← takeResend | break
+        let (some item, some send) := (l.tasks[g]?, sendAlone) | continue
         repeat
-          match ← takeAlone with
-          | none => break
-          | some j => sendOne j)
+          let (open_, done) ← Schedule.update shared fun st =>
+            (((st.claims.getD g default).isUnclaimed, st.walkersDone), st)
+          if !open_ || done ≥ opened.size then break
+          IO.sleep 1
+        if !(← keepWalked g item) then sendGoal send (owner.getD g 0) g
+  -- A worker without a solver only sends goals alone. With `resendEarly`, the goals re-sent
+  -- alone count as sessions sent alone, so that as many workers send them as when they were
+  -- sessions sent alone from the start; no more than `n` solvers run at once either way.
+  let senders := if resendEarly then max workers (min (max 1 n) (aloneQueue.size +
+      resendOrder.size)) else workers
+  let mut aloneHandles : Array (Task (Except IO.Error Unit)) := #[]
+  if !aloneQueue.isEmpty || resendEarly then
+    for _ in [opened.size : senders] do
+      aloneHandles := aloneHandles.push (← IO.asTask (prio := .dedicated) sendRest)
   -- A worker walks sessions until none is left to walk, and returns its session.
   let walkAll (s : Session τ σ) : IO (Session τ σ) := do
     let mut s := s
@@ -1545,8 +1918,10 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
             try s.respawn spawn ctx0 (patient := !s.dead)
             catch _ => pure { s with dead := true }
         first := false
+        -- The session starts from a solver that holds no group, even one left dead.
+        s := { s with lastGroup := none }
         s ← workLoop shared l hook factory ctx0 options resetPerGoal exactPruning spawn
-          owner nodeOf j (sessions.getD j #[]) 0 s
+          groupOf nodeOf ends j (sessions.getD j #[]) 0 s
         let done := (s.checks - checks, s.contexts - contexts)
         Schedule.update shared fun st =>
           ((), { st with perSession := st.perSession.setIfInBounds j (some done) })
@@ -1559,13 +1934,11 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
   for s in opened do
     handles := handles.push (← IO.asTask (prio := .dedicated) do
       let stats ← (do
-        let s ← walkAll s
+        let s ← try walkAll s finally
+          Schedule.update shared fun st => ((), { st with walkersDone := st.walkersDone + 1 })
         try s.close catch _ => pure ()
         pure (WorkerStats.of s))
-      repeat
-        match ← takeAlone with
-        | none => break
-        | some j => sendOne j
+      sendRest
       pure stats)
   let mut finals : Array WorkerStats := #[]
   -- A worker's own failure is reported before a refused start, which is kept for goals no
@@ -1583,6 +1956,15 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
   -- Each close is best-effort: a solver a worker already replaced is closed, and closing it
   -- again must not stop the rest from being closed.
   closeAll
+  -- The re-ask-alone rule (`WorkItem.reaskAlone`): a goal re-sent alone that the walk did not
+  -- prove is sent alone, and that result replaces the walked one; one the walk proved keeps its
+  -- walked result (`keepWalked`). The workers have sent them (`sendRest`); the ones a failed worker
+  -- left are sent now, in the order the plan of `unfolded` sends them.
+  if let some send := sendAlone then
+    repeat
+      let some g ← takeResend | break
+      let some item := l.tasks[g]? | continue
+      if !(← keepWalked g item) then sendGoal send (owner.getD g 0) g
   -- A worker that could not go on leaves the goal it held, and any nobody reached, without a
   -- verdict; they report its failure, and every goal another worker proved keeps its result.
   do
@@ -1596,12 +1978,12 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
       tasks.filter fun t => !(st.claims.getD t.id default).isUnclaimed else tasks
     let resultOf (t : WorkItem) : VCResult :=
       match st.claims.getD t.id default with
-      | .sent _ r => r.withObligation (obligationOf t)
+      | .sent _ r => r.withObligation t.obligation.get
       | .done _ outcome model missing ns _ =>
         -- Counterexamples are given in the program's variables (`atCheck`).
-        let atCheck m := LExprModel.atCheck (obligationOf t).metadata m
-        let missingAt := LExprModel.missingAtCheck (obligationOf t).metadata
-        { obligation := obligationOf t, outcome,
+        let atCheck m := LExprModel.atCheck t.obligation.get.metadata m
+        let missingAt := LExprModel.missingAtCheck t.obligation.get.metadata
+        { obligation := t.obligation.get, outcome,
           verbose := options.verbose, checkLevel := options.checkLevel,
           checkMode := options.checkMode, lexprModel := atCheck model,
           modelMissing := missingAt missing.missing,
@@ -1615,13 +1997,15 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
           | some e => .error (VCError.solverCrash s!"{e}")
           | none =>
             .ok { satisfiabilityProperty := .unknown none, validityProperty := .unknown none }
-        { obligation := obligationOf t, outcome,
+        { obligation := t.obligation.get, outcome,
           verbose := options.verbose, checkLevel := options.checkLevel,
           checkMode := options.checkMode }
-    let stoppedAt := (reached.map resultOf).find? stopRule |>.map (·.obligation.label)
+    -- Read only by a stopped run.
+    let stoppedAt := if !stopped then none
+      else (reached.map resultOf).find? stopRule |>.map (·.obligation.label)
     let results : VCResults := tasks.map fun t =>
       if stopped && (st.claims.getD t.id default).isUnclaimed then
-        VCResult.ofNotChecked (obligationOf t) options stoppedAt
+        VCResult.ofNotChecked t.obligation.get options stoppedAt
       else resultOf t
     let trace : Trace :=
       { perGoal := tasks.map fun t =>
@@ -1641,6 +2025,8 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
         "incremental.solveMs" (s.solveNanos / 1000000)).increment
         "incremental.recursiveResets" s.recursiveResets).increment
         s!"{Evaluator.Stats.smtDroppedTriggerGroups}" s.droppedTriggerGroups
+    let stats := if st.keptDrops == 0 then stats
+      else stats.increment s!"{Evaluator.Stats.smtDroppedTriggerGroups}" st.keptDrops
     let sent := (st.claims.filter fun | .sent .. => true | _ => false).size
     -- The goals a session left inconclusive, each with its retry, asked again `n` at a time (see
     -- `run`).
@@ -1815,6 +2201,16 @@ structure SessionFactory where
   spawn : VerifyOptions → IO (AbstractSolver τ σ IO)
   prelude : Array (String × String) := #[]
 
+/-- The tree `run` walks and the tree whose plan it follows (`run`'s `unfolded`): the program read
+    with folded then arms, and read without. Under `--stop-on-first-error` the program is read
+    without folding and no plan is given, so the walk is planned and run as before folding: no
+    goal is walked and then re-sent alone (`WorkItem.reaskAlone`), and the run stops where the
+    per-obligation plan stops it. -/
+def readTrees (options : VerifyOptions) (p : Program) :
+    Except String (VTree × Option VTree) :=
+  if options.stopOnFirstError then return (← readProgram p, none)
+  else return (← readProgram p (foldThenArms := true), (readProgram p).toOption)
+
 /-- Verify a program by walking its obligation tree with `sessions` solvers, opened by
     `session`, or local solver processes when it is `none`. This back end does not migrate
     (`--migrate-decl-order`): the caller passes an ordered program, such as the pipeline's
@@ -1837,9 +2233,10 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
   | .ok (E, _) =>
     -- A program handed to this back end directly may still have a variable named like a
     -- function; rename such variables apart, as the pipeline's last phase does.
-    match readProgram (ObligationExtraction.separated program factory) with
+    let separated := ObligationExtraction.separated program factory
+    match readTrees options separated with
     | .error e => return .error f!"{e}"
-    | .ok tree =>
+    | .ok (tree, unfolded) =>
       let smtCtx := { SMT.Context.default with
         datatypes := SMT.Datatypes.ofFactory E.datatypes,
         useArrayTheory := options.useArrayTheory,
@@ -1849,6 +2246,7 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
         (← pruneFor options program axiomProgram) sendAlone retryFresh retryTimeout
         retryFreshAll retryTimeoutAll
         (shadowed := Program.varNames (axiomProgram.getD program)) (stopRule := stopRule)
+        (unfolded := unfolded)
       return .ok r
 
 /-- Verify a program by walking its obligation tree with `sessions` solvers. This back end does
@@ -1884,9 +2282,10 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
   | .ok (E, _) =>
     -- A program handed to this back end directly may still have a variable named like a
     -- function; rename such variables apart, as the pipeline's last phase does.
-    match readProgram (ObligationExtraction.separated program factory) with
+    let separated := ObligationExtraction.separated program factory
+    match readTrees options separated with
     | .error e => return .error f!"{e}"
-    | .ok tree =>
+    | .ok (tree, unfolded) =>
       let smtCtx := { SMT.Context.default with
         datatypes := SMT.Datatypes.ofFactory E.datatypes,
         useArrayTheory := options.useArrayTheory,
@@ -1903,7 +2302,7 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
         (axiomNamesOf (axiomProgram.getD program)) (← pruneFor options program axiomProgram)
         sendAlone retryFresh retryTimeout retryFreshAll retryTimeoutAll
         (shadowed := Program.varNames (axiomProgram.getD program))
-        (stopRule := stopRule)
+        (stopRule := stopRule) (unfolded := unfolded)
       return .ok r
 
 /-- The validity verdict, which is the one every `assert` gets in deductive mode. A goal

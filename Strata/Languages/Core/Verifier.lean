@@ -1739,20 +1739,24 @@ def AbstractedPhase.validateModel (phases : List AbstractedPhase)
       else (.sat m, false)
     | .unknownFinal, _ => (.unknown (some m), true)
     | .markersOnPath _, _ | .modelPreserving, _ | .demoteOnly, _ => (r, false)
-  -- `final`: a phase made the result final (`unknownFinal`); `noPromote`: a phase forbade the
-  -- phases outside it to promote (`demoteOnly`).
-  let (finalResult, revLog, _, _) := phases.reverse.foldl (init := (result, [], false, false))
-    fun (r, log, final, noPromote) p =>
-      let noPromote := noPromote || (p.getValidation obligation matches .demoteOnly)
-      let (r', final') := if final then (r, true) else match r with
-        | .sat m => check p m r
-        | .unknown (some m) =>
-          let (r', f) := check p m r
-          (if noPromote && (r' matches .sat _) then r else r', f)
-        | _ => (r, false)
-      (r', { phase := p.name, result := r' } :: log, final', noPromote)
-  -- Reverse log so outermost is first, deepest is last
-  (finalResult, revLog.reverse)
+  -- A result without a model passes every phase unchanged; no validation is built for it.
+  match result with
+  | .sat _ | .unknown (some _) =>
+    -- `final`: a phase made the result final (`unknownFinal`); `noPromote`: a phase forbade the
+    -- phases outside it to promote (`demoteOnly`).
+    let (finalResult, revLog, _, _) := phases.reverse.foldl (init := (result, [], false, false))
+      fun (r, log, final, noPromote) p =>
+        let noPromote := noPromote || (p.getValidation obligation matches .demoteOnly)
+        let (r', final') := if final then (r, true) else match r with
+          | .sat m => check p m r
+          | .unknown (some m) =>
+            let (r', f) := check p m r
+            (if noPromote && (r' matches .sat _) then r else r', f)
+          | _ => (r, false)
+        (r', { phase := p.name, result := r' } :: log, final', noPromote)
+    -- Reverse log so outermost is first, deepest is last
+    (finalResult, revLog.reverse)
+  | _ => (result, phases.reverse.map fun p => { phase := p.name, result := result })
 
 /--
 Analysis outcome of a verification condition based on two SMT queries:

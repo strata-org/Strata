@@ -40,6 +40,12 @@ incremental trail gives the same results.
   condition holds
 - `Core.evaluatorResultsTrail_eq` — on a trail satisfying its invariant, the discharge's evaluator
   results are `evaluatorResults`, and the advanced trail satisfies the invariant
+- `Core.evaluatorResultsTrailKeep_eq` — the fast path that advances the trail by the goal's new
+  entries only gives `evaluatorResults` too, when the trail shares the goal's first entries
+- `Core.evaluatorResultsTrailKeep_assumptions` — the fast path does not read the assumptions of
+  the obligation it is given
+- `Core.pathConditionShape_eq_foldl` — `pathConditionShape` folds `PathConditionShape.step` over
+  the path's entries, oldest first
 -/
 
 open Strata
@@ -473,6 +479,46 @@ theorem evaluatorResultsTrail_eq {t : EvalTrail} (ht : t.Inv)
   obtain ⟨g1, g2⟩ := EvalTrail.goal_facts h1 obligation h2
   exact ⟨by simp only [evaluatorResultsTrail, evaluatorResults, g1, g2], h1⟩
 
+/-- **The fast path of the discharge's evaluator results is `evaluatorResults` too.** On a trail
+    whose counts are those of its entries, when the trail's first `keep` entries are the first
+    `keep` of `obligation`'s, `evaluatorResultsTrailKeep` given the rest of them and
+    `obligation`'s path shape gives the results `evaluatorResults` gives for `obligation`, and a
+    trail whose counts are those of its entries again. -/
+theorem evaluatorResultsTrailKeep_eq {t : EvalTrail} (ht : t.Inv) {keep : Nat}
+    (obligation : ProofObligation Expression) (checkMode : VerificationMode)
+    (satisfiabilityCheck validityCheck : Bool) (hkeep : keep ≤ t.entries.size)
+    (hpre : t.entries.toList.take keep = (obligation.assumptions.reverse.flatten).take keep) :
+    (evaluatorResultsTrailKeep t keep ((obligation.assumptions.reverse.flatten).drop keep)
+        (pathConditionShape obligation) obligation checkMode satisfiabilityCheck
+        validityCheck).1 =
+        evaluatorResults obligation checkMode satisfiabilityCheck validityCheck ∧
+      (evaluatorResultsTrailKeep t keep ((obligation.assumptions.reverse.flatten).drop keep)
+        (pathConditionShape obligation) obligation checkMode satisfiabilityCheck
+        validityCheck).2.Inv := by
+  obtain ⟨h1, h2⟩ := PathConditions.UndoFold.advanceKeep_inv evalCountsFold EvalCounts.Of
+    (fun _ _ e h => evalCountsFold_step h e) (fun _ _ _ => evalCountsFold_undo) ht hkeep hpre
+  obtain ⟨g1, g2⟩ := EvalTrail.goal_facts h1 obligation h2
+  exact ⟨by simp only [evaluatorResultsTrailKeep, evaluatorResults, g1, g2], h1⟩
+
+/-- **The fast path does not read the obligation's assumptions.** `evaluatorResultsTrailKeep`
+    gives the same results and trail for an obligation and for that obligation with any other
+    assumptions, so a caller may pass the goal with none. -/
+theorem evaluatorResultsTrailKeep_assumptions (t : EvalTrail) (keep : Nat)
+    (delta : List (PathConditionEntry Expression)) (shape : PathConditionShape)
+    (obligation : ProofObligation Expression) (as : PathConditions Expression)
+    (checkMode : VerificationMode) (satisfiabilityCheck validityCheck : Bool) :
+    evaluatorResultsTrailKeep t keep delta shape { obligation with assumptions := as } checkMode
+        satisfiabilityCheck validityCheck =
+      evaluatorResultsTrailKeep t keep delta shape obligation checkMode satisfiabilityCheck
+        validityCheck := rfl
+
 end Incremental
+
+/-- `pathConditionShape` folds `PathConditionShape.step` over the entries, oldest first. -/
+theorem pathConditionShape_eq_foldl (obligation : Imperative.ProofObligation Expression) :
+    pathConditionShape obligation =
+      obligation.assumptions.flatten.foldl PathConditionShape.step .onlyDefinitions := by
+  rw [List.foldl_flatten]
+  rfl
 
 end Core

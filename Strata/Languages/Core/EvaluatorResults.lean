@@ -273,6 +273,30 @@ def evaluatorResultsTrail (t : EvalTrail) (obligation : ProofObligation Expressi
   (evaluatorResultsWith (t.goalAssumed obligation) (t.goalRefuted obligation)
     (pathConditionShape obligation) obligation checkMode satisfiabilityCheck validityCheck, t)
 
+/-- One entry's step of `pathConditionShape`, which folds it over the entries in order
+    (`pathConditionShape_eq_foldl`, in `EvaluatorResultsProps`). -/
+@[expose] def PathConditionShape.step (shape : PathConditionShape)
+    (entry : PathConditionEntry Expression) : PathConditionShape :=
+  match shape, entry with
+  | .hasFalseAssumption, _ => .hasFalseAssumption
+  | _, .assumption _ e _ => if e.isFalse then .hasFalseAssumption else .other
+  | _, .distinct .. => .other
+  | shape, .varDecl .. => shape
+
+/-- `evaluatorResultsTrail` for a caller that knows what the trail shares with `obligation`'s
+    entries: the trail's first `keep` entries are `obligation`'s first `keep`, `delta` is the rest
+    of them, and `shape` is `pathConditionShape obligation`. The trail is advanced without
+    comparing entries (`UndoFold.advanceKeep`), and the goal is read from `obligation`, whose
+    assumptions are not read, so a caller may pass the goal with none. -/
+def evaluatorResultsTrailKeep (t : EvalTrail) (keep : Nat)
+    (delta : List (PathConditionEntry Expression)) (shape : PathConditionShape)
+    (obligation : ProofObligation Expression) (checkMode : VerificationMode)
+    (satisfiabilityCheck validityCheck : Bool) :
+    (Option SMT.Result × Option SMT.Result) × EvalTrail :=
+  let t : EvalTrail := evalCountsFold.advanceKeep t keep delta
+  (evaluatorResultsWith (t.goalAssumed obligation) (t.goalRefuted obligation)
+    shape obligation checkMode satisfiabilityCheck validityCheck, t)
+
 end -- public section
 
 end Core

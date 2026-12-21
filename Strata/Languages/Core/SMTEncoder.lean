@@ -1827,6 +1827,8 @@ structure SMTEncodedPathCondition where
   /-- The trigger groups the encoder dropped from each variable definition that has some, by
       variable name. -/
   varDefDroppedRev : List (String × List (ExpressionMetadata × TriggerProblem)) := []
+  /-- The length of `varDefDroppedRev`. -/
+  varDefDroppedCount : Nat := 0
 
 /-- Encode one `PathConditionEntry` against the accumulated context
     (`current.ctx`), returning the updated `SMTCheckpoint` and `out` extended
@@ -1860,9 +1862,11 @@ def encodePathConditionEntry (factory : @Lambda.Factory CoreLParams) (current : 
       .ok (current, { out with distinctsRev := entry :: out.distinctsRev })
   | .varDecl name ty (.det rhs) =>
     let (d, ctx, pending, dropped) ← SMT.encodeVarDefItem factory (name, ty, rhs) current.ctx {}
-    let varDefDroppedRev :=
-      if dropped.isEmpty then out.varDefDroppedRev else (d.name, dropped) :: out.varDefDroppedRev
-    .ok ({ ctx }, { out with varDefsRev := (d, pending) :: out.varDefsRev, varDefDroppedRev })
+    let (varDefDroppedRev, varDefDroppedCount) :=
+      if dropped.isEmpty then (out.varDefDroppedRev, out.varDefDroppedCount)
+      else ((d.name, dropped) :: out.varDefDroppedRev, out.varDefDroppedCount + 1)
+    .ok ({ ctx }, { out with varDefsRev := (d, pending) :: out.varDefsRev, varDefDroppedRev,
+                             varDefDroppedCount })
   | .varDecl name ty .nondet =>
     let (d, ctx) ← SMT.encodeVarDeclItem (name, ty) current.ctx
     .ok ({ ctx }, { out with varDeclsRev := d :: out.varDeclsRev })
@@ -2323,6 +2327,111 @@ def snapshotObligation (factory : @Lambda.Factory CoreLParams) (st : SMTEncodeSt
     prunedLabels.foldl (fun acc l => acc.insert l) ∅
   let asm ← EncodeResult.Assembly.ofFramesKept (fun l => !pruned.contains l)
     (fun x => !unreadDefs.contains x) st.frames
+  asm.finish factory goalTerm goalPending goalDropped ctx
+
+/-! ## Assembling a growing frame
+
+A state that only ever grows by `Fold.appendEntry`, as the incremental back end's sessions do,
+has a single frame, whose outputs gain the new entries' contributions at their heads. Its
+assembly keeping every entry is then the previous one with the new contributions appended, so
+`EncodeResult.HeldAssembly` keeps it as the frame grows, and a snapshot of such a state assembles
+only what the frame gained since the last one (`snapshotHeld`). -/
+
+/-- `EncodeResult.Assembly.ofFramesKept` keeping every entry of one frame, kept as the frame
+    grows (`extend`): the encoded terms and definitions of the frame's entries, newest first,
+    the first encoding error among its distinctness facts and among its assumptions, the
+    drain seeds of its assumptions, distinctness facts and definitions, each in entry order, and
+    the trigger groups the encoder dropped from its distinctness facts, assumptions and
+    definitions, newest entry first. -/
+structure EncodeResult.HeldAssembly where
+  distinctsRev : List Term := []
+  assumptionsRev : List Term := []
+  varDefsRev : List VarDefinition := []
+  varDeclsRev : List VarDeclaration := []
+  /-- How many entries of each kind the frame held when it was last added here. -/
+  distinctCount : Nat := 0
+  assumptionCount : Nat := 0
+  varDefCount : Nat := 0
+  varDeclCount : Nat := 0
+  distinctError : Option Format := none
+  assumptionError : Option Format := none
+  assumptionSeed : SMT.PendingFnQueue := {}
+  distinctSeed : SMT.PendingFnQueue := {}
+  varDefSeed : SMT.PendingFnQueue := {}
+  distinctDroppedRev : List (List (ExpressionMetadata × TriggerProblem)) := []
+  assumptionDroppedRev : List (List (ExpressionMetadata × TriggerProblem)) := []
+  varDefDroppedRev : List (List (ExpressionMetadata × TriggerProblem)) := []
+  /-- The frame's `varDefDroppedCount` when it was last added here. -/
+  varDefDroppedCount : Nat := 0
+
+/-- Add the contributions of `added`, the entries the frame whose output is `out` gained since it
+    was last added here, in order. They are the heads of `out`'s lists. -/
+def EncodeResult.HeldAssembly.extend (h : EncodeResult.HeldAssembly)
+    (out : SMTEncodedPathCondition) (added : List (PathConditionEntry Expression)) :
+    EncodeResult.HeldAssembly := Id.run do
+  let (nd, na, nv, nc) := added.foldl (init := (0, 0, 0, 0)) fun (nd, na, nv, nc) e =>
+    match e with
+    | .distinct .. => (nd + 1, na, nv, nc)
+    | .assumption .. => (nd, na + 1, nv, nc)
+    | .varDecl _ _ (.det _) => (nd, na, nv + 1, nc)
+    | .varDecl _ _ .nondet => (nd, na, nv, nc + 1)
+  let addEntries (terms : List Term) (err : Option Format) (seed : SMT.PendingFnQueue)
+      (dropped : List (List (ExpressionMetadata × TriggerProblem)))
+      (new : List EncodedEntry) : List Term × Option Format × SMT.PendingFnQueue ×
+        List (List (ExpressionMetadata × TriggerProblem)) :=
+    new.foldl (init := (terms, err, seed, dropped)) fun (terms, err, seed, dropped) e =>
+      let dropped := if e.dropped.isEmpty then dropped else e.dropped :: dropped
+      match e.result with
+      | .ok (t, q) => (t :: terms, err, q.toList.foldl (·.insert ·) seed, dropped)
+      | .error m => (terms, err <|> some m, seed, dropped)
+  let (distinctsRev, distinctError, distinctSeed, distinctDroppedRev) := addEntries
+    h.distinctsRev h.distinctError h.distinctSeed h.distinctDroppedRev
+    (out.distinctsRev.take nd).reverse
+  let (assumptionsRev, assumptionError, assumptionSeed, assumptionDroppedRev) := addEntries
+    h.assumptionsRev h.assumptionError h.assumptionSeed h.assumptionDroppedRev
+    (out.assumptionsRev.take na).reverse
+  -- The definitions with dropped groups the frame gained are the heads of its
+  -- `varDefDroppedRev`.
+  let varDefDroppedRev := (out.varDefDroppedRev.take
+    (out.varDefDroppedCount - h.varDefDroppedCount)).reverse.foldl
+    (fun ds (_, d) => d :: ds) h.varDefDroppedRev
+  let (varDefsRev, varDefSeed) := (out.varDefsRev.take nv).reverse.foldl
+    (init := (h.varDefsRev, h.varDefSeed)) fun (defs, seed) (d, q) =>
+      (d :: defs, q.toList.foldl (·.insert ·) seed)
+  return { distinctsRev, assumptionsRev, varDefsRev,
+           varDeclsRev := (out.varDeclsRev.take nc).reverse.foldl (fun ds d => d :: ds)
+             h.varDeclsRev,
+           distinctCount := h.distinctCount + nd, assumptionCount := h.assumptionCount + na,
+           varDefCount := h.varDefCount + nv, varDeclCount := h.varDeclCount + nc,
+           distinctError, assumptionError, assumptionSeed, distinctSeed, varDefSeed,
+           distinctDroppedRev, assumptionDroppedRev, varDefDroppedRev,
+           varDefDroppedCount := out.varDefDroppedCount }
+
+/-- The assembly: `ofFramesKept` keeping every entry of the frame. A distinctness fact's
+    encoding error is reported before an assumption's, as `ofFramesKept` forces the distinctness
+    facts first. -/
+def EncodeResult.HeldAssembly.toAssembly (h : EncodeResult.HeldAssembly) :
+    Except Format EncodeResult.Assembly := do
+  if let some e := h.distinctError then .error e
+  if let some e := h.assumptionError then .error e
+  -- The seed `ofFramesKept` builds inserts the assumptions' queues, then the distinctness
+  -- facts', then the definitions', each element unless its key is in already.
+  let keptSeed := h.varDefSeed.toList.foldl (·.insert ·)
+    (h.distinctSeed.toList.foldl (·.insert ·) h.assumptionSeed)
+  -- `ofFramesKept` lists the dropped groups of the distinctness facts, then of the
+  -- assumptions, then of the definitions, each in entry order.
+  let dropped := (h.distinctDroppedRev.reverse ++ h.assumptionDroppedRev.reverse ++
+    h.varDefDroppedRev.reverse).flatten
+  .ok { distincts := h.distinctsRev.reverse, assumptions := h.assumptionsRev.reverse,
+        varDefs := h.varDefsRev.reverse, varDecls := h.varDeclsRev.reverse, keptSeed, dropped }
+
+/-- `snapshotObligation` pruning nothing, for a state with one frame that `held` holds every entry
+    of: the goal is encoded against the state as there, and the assembly is `held`'s. -/
+def snapshotHeld (factory : @Lambda.Factory CoreLParams) (st : SMTEncodeState)
+    (held : EncodeResult.HeldAssembly) (goal : Expression.Expr) : Except Format EncodeResult := do
+  let (goal, goalDropped, ctx) := st.current.ctx.filterTriggersWithDrops factory goal
+  let (goalTerm, ctx, goalPending) ← Core.toSMTTerm factory [] goal ctx {}
+  let asm ← held.toAssembly
   asm.finish factory goalTerm goalPending goalDropped ctx
 
 /-- Advance the fold over the obligation's `assumptions` (encoding only what
