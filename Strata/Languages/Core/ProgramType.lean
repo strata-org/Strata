@@ -167,7 +167,7 @@ def typeCheck.stepThen {α : Type} (program : Program) (PS : Thunk (Std.HashSet 
     | .type td md => try
         match td with
         | .con tc =>
-          let C ← TypeConstructor.typeCheck tc .program C Env
+          let C ← TypeConstructor.typeCheck tc C
           .ok (Decl.type td md, C, Env, S)
         | .syn ts =>
           let (ts', Env) ← TypeSynonym.typeCheck ts C Env

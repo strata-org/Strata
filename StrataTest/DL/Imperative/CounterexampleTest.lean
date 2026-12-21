@@ -47,6 +47,10 @@ inductive Ty where
 
 abbrev Mini : PureExpr := {
   Ident := String
+  Location := String
+  ofIdent := fun x => x
+  toIdent? := some
+  renameLoc := fun f x => f x
   EqIdent := inferInstance
   Expr := Expr
   Ty := Ty

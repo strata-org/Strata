@@ -279,7 +279,7 @@ theorem dropDeadDefsStmt_agree (D : Defined) {a b : HashSet String} (h : SameLiv
     simp only at hi hl ⊢
     subst hi
     exact ⟨rfl, hl.seq (insertTracked_agree hl.1 r₁ r₂ _)⟩
-  | .cmd _ | .exit _ _ | .typeDecl _ _ =>
+  | .cmd _ | .exit _ _ =>
     simp only [dropDeadDefsStmt, true_and]
     exact insertTracked_agree h added₁ added₂ _
   termination_by sizeOf stmt

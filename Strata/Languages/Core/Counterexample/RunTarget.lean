@@ -46,7 +46,7 @@ structure LoopVCId where
 
 /-- The constructor of a statement. -/
 inductive StmtKind where
-  | cmd | block | ite | loop | exit | typeDecl
+  | cmd | block | ite | loop | exit
   deriving DecidableEq, Repr
 
 /-- The constructor of the statement `s`. -/
@@ -56,7 +56,6 @@ inductive StmtKind where
   | .ite .. => .ite
   | .loop .. => .loop
   | .exit .. => .exit
-  | .typeDecl .. => .typeDecl
 
 /-- A check that belongs at a statement of the program but is not a statement of it: a
     precondition of a partial function called in the statement's expressions

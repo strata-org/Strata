@@ -90,11 +90,12 @@ private theorem names_of_freeVars (sc : Expression.Ident → Prop) :
       simp only [namesS, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars, HasVarsImp.definedVars,
         HasVarsImp.modifiedVars, HasVarsImp.readVars, CmdExt.definedVars, CmdExt.modifiedVars,
         CmdExt.readVars, Cmd.definedVars, Cmd.modifiedVars, Cmd.getVars, List.mem_append,
-        List.mem_singleton, List.not_mem_nil, false_or] at hx
+        List.not_mem_nil, false_or] at hx
       cases e with
       | det e =>
         simp only [ExprOrNondet.getVars] at hx
-        rcases hx with h | h <;> simp [h, exprFV, Strata.Util.OrderedSet.mem_eraseDups]
+        rcases hx with h | h <;>
+          simp_all [exprFV, Strata.Util.OrderedSet.mem_eraseDups, Expression.locVars_eq]
       | nondet => simp_all [ExprOrNondet.getVars]
     | .cmd (.cmd (.assert l e md)), _, _, hf, _ | .cmd (.cmd (.assume l e md)), _, _, hf, _
     | .cmd (.cmd (.cover l e md)), _, _, hf, _ =>
@@ -140,7 +141,7 @@ private theorem names_of_freeVars (sc : Expression.Ident → Prop) :
       · exact ht x (by simp [hx])
       · exact hff x (by simp [hx])
     | .loop .., _, hl, _, _ => rw [Stmt.noLoops_loop] at hl; cases hl
-    | .exit _ _, _, _, hf, _ | .typeDecl _ _, _, _, hf, _ =>
+    | .exit _ _, _, _, hf, _ =>
       refine ⟨fun x hx => hf x (by simpa [Block.freeVars, Stmt.freeVars] using hx),
         fun x hx => ?_⟩
       simp [namesS, Stmt.definedVars, Stmt.modifiedVars, Stmt.getVars] at hx
@@ -307,7 +308,6 @@ private theorem step_mask {J : CoreStore} {c d : Config Expression Command}
   | step_loop_enter | step_loop_exit | step_loop_nondet_enter | step_loop_nondet_exit =>
     exact absurd hok.2.2 (by simp [Stmt.noLoops_loop])
   | step_exit => exact ⟨[], .step_exit, .nil, trivial⟩
-  | step_typeDecl => exact ⟨[], .step_typeDecl, .nil, trivial⟩
   | step_stmts_nil => exact ⟨[], .step_stmts_nil, .nil, trivial⟩
   | step_stmts_cons =>
     obtain ⟨hn, hnc, hnl⟩ := hok

@@ -6,6 +6,7 @@
 module
 
 meta import Strata.Languages.Core.Counterexample.BackLinkChainReplay
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Cost of re-validating a counterexample through a loop
 
@@ -20,10 +21,12 @@ meta section
 
 namespace Core.ReplayCandidateCostTest
 
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
+
 open Core _root_.Lambda Imperative
 
 private def int (n : Int) : Expression.Expr := .intConst default n
-private def v (x : String) : Expression.Expr := .fvar default ⟨x, ()⟩ (some .int)
+private def v (x : String) : Expression.Expr := .read default ⟨x, ()⟩ (some .int)
 private def md : MetaData Expression := #[]
 
 /-- `a := 0; n := k; while (a < n) { a := a + 1 }; assert [end]: a == -1`. -/
@@ -52,7 +55,7 @@ private def check (k : Nat) : IO Unit := do
   let h0 ← IO.getNumHeartbeats
   let ok ← IO.lazyPure fun _ =>
     (replayCandidate (fun _ => none) target (fun _ _ _ => none)
-      { cfg := .stmts (program n) env0 } replayFuelGuess).isSome
+      { cfg := .stmts (program n) env0 } replayFuelGuess liftWorkBudget).1.isSome
   IO.println s!"re-validated: {ok}"
   let h1 ← IO.getNumHeartbeats
   IO.println s!"within bound: {decide (h1 - h0 ≤ maxHeartbeats)}"

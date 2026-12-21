@@ -17,6 +17,7 @@ import Strata.Languages.Core.ExpressionsProps
 import Strata.DL.Imperative.CFGSemanticsProps
 import Strata.DL.Imperative.CmdSemanticsProps
 import Strata.Util.ListUtilsProps
+import Strata.Util.StringProps
 import Strata.Languages.Core.ProgramProps
 public import Strata.Languages.Core.MarkerLabels
 import all Strata.Languages.Core.MarkerLabels
@@ -32,10 +33,14 @@ proof.
 
 `Core.Transform.recordIdentPrefixes_run` and `Core.Transform.withClaimedPrefixes_run` reduce a
 successful run of a pass that records or claims name prefixes to a run of the pass itself, with
-the same declarations; `Core.Transform.recordIdentPrefixes_run_of_run` goes the other way.
+the same declarations (`Core.Transform.withClaimedPrefixes_run_check` also gives the answer the
+pass is told and the factory it starts from); `Core.Transform.recordIdentPrefixes_run_of_run`
+goes the other way.
 `Core.Transform.Post.recordIdentPrefixes` and `Core.Transform.Post.withClaimedPrefixes` carry a
 property of the output program through recording, when recording keeps it. Pipeline-phase
 correctness proofs use them.
+`Core.Transform.liftDiag_ok`: a successful `liftDiag e` returns the value `e` holds and keeps the
+state.
 
 `Core.Transform.genArgExprIdentsTrip_run` and `genOutExprIdentsTrip_run` describe a successful
 run of the generators of argument and output names, and `createInitCmds_definedVars` and
@@ -161,6 +166,15 @@ theorem ok_pair_inj {ε α σT : Type} {a b : α} {s t : σT}
     (h : ((@Except.ok ε α a), s) = (Except.ok b, t)) : a = b ∧ s = t := by
   simp only [Prod.mk.injEq, Except.ok.injEq] at h
   exact h
+
+/-- A successful run of `liftDiag e` leaves the state alone and returns the value `e` holds. -/
+theorem liftDiag_ok {α : Type} {e : Except Strata.Message α} {σ σ' : CoreTransformState} {a : α}
+    (h : (liftDiag e) σ = (.ok a, σ')) : e = .ok a ∧ σ' = σ := by
+  cases e with
+  | error m => cases h
+  | ok v =>
+    obtain ⟨rfl, rfl⟩ := ok_pair_inj h
+    exact ⟨rfl, rfl⟩
 
 /-- `get` returns the state. -/
 theorem get_apply (σ : CoreTransformState) :
@@ -625,7 +639,6 @@ theorem Good.runStmtsRecTyped {I : CoreTransformState → Prop}
         | block => exact .bind hsub fun _ => .pure _
         | ite => exact .bind hsub.1 fun _ => .bind hsub.2 fun _ => .pure _
         | loop => exact .bind hsub fun _ => .pure _
-        | typeDecl => exact .pure _
         | exit => exact .pure _
     · exact .bind (htail _) fun _ => .pure _
 
@@ -781,7 +794,6 @@ private theorem runStmtsRecTyped_const (f : Statement → CoreTransformM (Option
       have hb : ∀ v, runStmtsRecTyped (fun _ => f) (vt.push .empty) body =
           runStmtsRecTyped (fun _ => f) v body := hsub
       simp only [runStmtsRecTyped, htail', hb (vt'.push .empty)]
-    | typeDecl tc md => simp only [runStmtsRecTyped, htail']
     | exit label md => simp only [runStmtsRecTyped, htail']
 
 /-- A run of `runStmtsRecTyped` whose step ignores the variable types is `runStmtsRec`. -/
@@ -814,7 +826,6 @@ theorem runStmtsRec_eq (f : Statement → CoreTransformM (Option (List Statement
             | .loop guard measure invariant body md => do
               let (changed, body') ← runStmtsRec f body
               return (changed, [.loop guard measure invariant body' md])
-            | .typeDecl _ _ => return (false, [s])
             | .exit _ _ => return (false, [s]))
         let (changed0, ss'') ← runStmtsRec f ss'
         return ⟨changed || changed0, sres ++ ss''⟩ : CoreTransformM (Bool × List Statement)) := by
@@ -1593,25 +1604,29 @@ theorem recordIdentPrefixes_run_of_run {pfxs : List String} {p : Program}
   simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure, StateT.bind,
     ExceptT.bindCont, StateT.pure, h]
 
-/-- A successful run of `withClaimedPrefixes` is a run of `t` at its answer to whether the
-    prefixes `pfxs` are free, recording the prefixes `known` it read (the recorded ones of `p`
-    when the state trusts them, `Program.knownIdentPrefixes`, or those collected from `p`), from
-    a state that may hold one more warning, with the same declarations and generator. -/
-theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Program}
+/-- A successful run of `withClaimedPrefixes` is a run of `t` at `claimedPrefixesCheck`'s
+    answer to whether the prefixes `pfxs` are free, recording the prefixes `known` it read (the
+    recorded ones of `p` when the state trusts them, `Program.knownIdentPrefixes`, or those
+    collected from `p`), from a state that may hold one more warning, with the same declarations,
+    generator and factory. -/
+theorem withClaimedPrefixes_run_check {pass : String} {pfxs : List String} {p : Program}
     {t : Bool → CoreTransformM (Bool × Program)} {recorded : Bool → Program → List String}
     {s s' : CoreTransformState} {changed : Bool} {out : Program}
     (h : (withClaimedPrefixes pass pfxs p t recorded).run s = (.ok (changed, out), s')) :
-    ∃ known free s₀ out₀, (t free).run s₀ = (.ok (changed, out₀), s') ∧
-      s₀.genState = s.genState ∧ out = out₀.addIdentPrefixes (known ++ recorded changed out₀) := by
+    ∃ known s₀ out₀,
+      (t (claimedPrefixesCheck s.identPrefixesTrusted p pfxs).2).run s₀ =
+        (.ok (changed, out₀), s') ∧
+      s₀.genState = s.genState ∧ s₀.factory = s.factory ∧
+      out = out₀.addIdentPrefixes (known ++ recorded changed out₀) := by
   unfold withClaimedPrefixes at h
   simp only [ExceptT.run, bind, ExceptT.bind, ExceptT.mk, pure, ExceptT.pure,
       StateT.bind, ExceptT.bindCont, get, getThe,
       MonadStateOf.get, StateT.get, ExceptT.lift, liftM, monadLift,
       modify, modifyGet, MonadStateOf.modifyGet,
       MonadLift.monadLift, Functor.map, StateT.map] at h
-  generalize claimedPrefixesCheck s.identPrefixesTrusted p pfxs = kf at h
+  generalize claimedPrefixesCheck s.identPrefixesTrusted p pfxs = kf at h ⊢
   obtain ⟨known, free⟩ := kf
-  refine ⟨known, free, ?_⟩
+  refine ⟨known, ?_⟩
   cases free <;>
     simp only [↓reduceIte, Bool.false_eq_true, StateT.bind,
       StateT.map, StateT.modifyGet, ExceptT.bindCont, pure_bind] at h
@@ -1619,12 +1634,24 @@ theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Progra
     obtain ⟨_ | ⟨c, o⟩, σ⟩ := r
     · cases h
     · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
-      exact ⟨_, o, hr, rfl, rfl⟩
+      exact ⟨_, o, hr, rfl, rfl, rfl⟩
   · generalize hr : t true s = r at h
     obtain ⟨_ | ⟨c, o⟩, σ⟩ := r
     · cases h
     · obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
-      exact ⟨_, o, hr, rfl, rfl⟩
+      exact ⟨_, o, hr, rfl, rfl, rfl⟩
+
+/-- A successful run of `withClaimedPrefixes` is a run of `t` at its answer to whether the
+    prefixes `pfxs` are free, recording the prefixes `known` it read, from a state that may hold
+    one more warning, with the same declarations and generator (`withClaimedPrefixes_run_check`). -/
+theorem withClaimedPrefixes_run {pass : String} {pfxs : List String} {p : Program}
+    {t : Bool → CoreTransformM (Bool × Program)} {recorded : Bool → Program → List String}
+    {s s' : CoreTransformState} {changed : Bool} {out : Program}
+    (h : (withClaimedPrefixes pass pfxs p t recorded).run s = (.ok (changed, out), s')) :
+    ∃ known free s₀ out₀, (t free).run s₀ = (.ok (changed, out₀), s') ∧
+      s₀.genState = s.genState ∧ out = out₀.addIdentPrefixes (known ++ recorded changed out₀) :=
+  let ⟨known, s₀, out₀, ht, hg, _, hout⟩ := withClaimedPrefixes_run_check h
+  ⟨known, _, s₀, out₀, ht, hg, hout⟩
 
 /-- A property of the output program that holds after every run of `t`, whichever way it is told
     the prefixes are, holds after every run of `withClaimedPrefixes`, when recording prefixes
@@ -1660,7 +1687,7 @@ theorem mem_freeVars_createTypedFvars {xs : List Expression.Ident} {tys : List E
   obtain ⟨⟨a, ty⟩, hm, rfl⟩ := List.mem_map.1 hr
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hm
   obtain ⟨ha, hty⟩ := List.getElem?_zip_eq_some.1 hi
-  simp only [createFvar, Lambda.LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hx
+  simp only [createFvar, Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hx
   obtain ⟨rfl, rfl⟩ := hx
   exact ⟨i, ty, ha, hty, rfl⟩
 
@@ -1668,7 +1695,7 @@ theorem mem_freeVars_createTypedFvars {xs : List Expression.Ident} {tys : List E
 theorem getOps_createTypedFvars {vs : List (Expression.Ident × Expression.Ty)}
     {r : Expression.Expr} (hr : r ∈ createTypedFvars vs) : Lambda.LExpr.getOps r = [] := by
   obtain ⟨⟨a, ty⟩, -, rfl⟩ := List.mem_map.1 hr
-  rfl
+  simp [createFvar]
 
 /-- The `init`s of variables from variables are the `init`s from references to them. -/
 theorem createInitVarCmds_eq

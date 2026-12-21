@@ -56,14 +56,14 @@ variable [DecidableEq T.IDMeta]
 
 omit [DecidableEq T.IDMeta] in
 /-- The free-variable occurrences of an instance of `e` carry the instances of its annotations. -/
-private theorem LExpr.freeVars_applyTypeSubst (S : Subst) (e : LExpr T.mono) :
+private theorem LExpr.freeVars_applyTypeSubst (S : Subst) (e : LExprM T) :
     (e.applyTypeSubst S).freeVars = e.freeVars.map (fun p => (p.1, p.2.map (LMonoTy.subst S))) :=
   by rw [LExpr.applyTypeSubst_eq_replaceUserProvidedType, freeVars_replaceUserProvidedType]
 
 /-- An instance of `e` whose annotations are the sorts of the values a store holds is left alone
     by annotating it with them. -/
 private theorem LExpr.annotateFvars_applyTypeSubst_self {S : Subst} {σ : ValStore T}
-    {e : LExpr T.mono}
+    {e : LExprM T}
     (h : ∀ x ty?, (x, ty?) ∈ e.freeVars → ∃ ty, ty? = some ty ∧ σ.ann x = some (ty.subst S)) :
     (e.applyTypeSubst S).annotateFvars σ.ann = e.applyTypeSubst S := by
   refine LExpr.annotateFvars_eq_self _ fun x ty? hx => ?_
@@ -89,7 +89,7 @@ private theorem ValStore.fvarVal_heq_of {tc : TyConstrInterp} [TyConstrInterp.Al
 omit [DecidableEq T.IDMeta] in
 /-- Denotations of equal expressions at equal types under equal valuations are related. -/
 private theorem denote_heq_of_eqs {tc : TyConstrInterp} {op : OpInterp tc} {fv : FreeVarVal T tc}
-    {vt₁ vt₂ : TyVarVal} (hvt : vt₁ = vt₂) {e₁ e₂ : LExpr T.mono} (he : e₁ = e₂)
+    {vt₁ vt₂ : TyVarVal} (hvt : vt₁ = vt₂) {e₁ e₂ : LExprM T} (he : e₁ = e₂)
     {τ₁ τ₂ : LMonoTy} (hτ : τ₁ = τ₂) (h₁ : LExpr.HasTypeA [] e₁ τ₁) (h₂ : LExpr.HasTypeA [] e₂ τ₂) :
     HEq (LExpr.denote tc op fv vt₁ .nil e₁ τ₁ h₁) (LExpr.denote tc op fv vt₂ .nil e₂ τ₂ h₂) := by
   subst hvt; exact denote_heq_congr he hτ h₁ h₂
@@ -112,7 +112,7 @@ theorem LExpr.denoteEval_pullBack {σ : OpaqueTypeSubst} (hσ : σ.AvoidsBuiltin
       (match S_s.find? x with
         | some t => LMonoTy.substTyVars Ms.tyVarVal t | none => Ms.tyVarVal x))
     {σt σs : ValStore T} (hst : ValStore.PullsBack σ Ms.model.tcInterp σt σs)
-    {e : LExpr T.mono} {τ₀ : LMonoTy} (hτ₀ : LExpr.HasTypeA [] e τ₀) (he : e.substOpaque σ = e)
+    {e : LExprM T} {τ₀ : LMonoTy} (hτ₀ : LExpr.HasTypeA [] e τ₀) (he : e.substOpaque σ = e)
     (hk : ∀ c ∈ e.getConsts, c.dataSortsKept σ = true)
     (hann_t : ∀ x ty?, (x, ty?) ∈ e.freeVars → ∃ ty, ty? = some ty ∧
       σt.ann x = some (ty.subst S_t))
@@ -201,7 +201,7 @@ theorem LExpr.denoteEval_pullBack {σ : OpaqueTypeSubst} (hσ : σ.AvoidsBuiltin
     holding at each free-variable occurrence a value of the model whose sort is the instance of
     the annotation: to a value of the model of that sort. -/
 theorem LExpr.denoteEval_applyTypeSubst_of_typed {M : ModeledFactory T} {σ : ValStore T}
-    {S : Subst} {e : LExpr T.mono} {τ : LMonoTy} (hτ : LExpr.HasTypeA [] e τ)
+    {S : Subst} {e : LExprM T} {τ : LMonoTy} (hτ : LExpr.HasTypeA [] e τ)
     (hg : (τ.subst S).IsGround)
     (hann : ∀ x ty?, (x, ty?) ∈ e.freeVars → ∃ ty, ty? = some ty ∧
       σ.ann x = some (ty.subst S))
@@ -302,7 +302,7 @@ theorem SemValue.PullsBack.ofBool_iff {σ : OpaqueTypeSubst} (hσ : σ.AvoidsBui
 
 /-- The type of an instance of a typed expression that evaluates is ground. -/
 theorem LExpr.denoteEval_applyTypeSubst_isGround {M : ModeledFactory T} {σ : ValStore T}
-    {S : Subst} {e : LExpr T.mono} {τ : LMonoTy} (hτ : LExpr.HasTypeA [] e τ)
+    {S : Subst} {e : LExprM T} {τ : LMonoTy} (hτ : LExpr.HasTypeA [] e τ)
     (hann : ∀ x ty?, (x, ty?) ∈ e.freeVars → ∃ ty, ty? = some ty ∧
       σ.ann x = some (ty.subst S))
     {v : SemValue} (h : (e.applyTypeSubst S).denoteEval M σ = some v) :

@@ -67,7 +67,6 @@ theorem prunS_of_left
     let ⟨e, p⟩ := prun_of_left hL he h; ⟨e, .ite_nondet_false p⟩
   | _, _, _, _, _, .block hb, .block h => let ⟨e, p⟩ := prun_of_left hL hb h; ⟨e, .block p⟩
   | _, _, _, _, _, .exit, .exit => ⟨[], .exit⟩
-  | _, _, _, _, _, .typeDecl, .typeDecl => ⟨[], .typeDecl⟩
   | _, _, _, _, _, .loop _, .loop_exit hg => ⟨[], .loop_exit hg⟩
   | _, _, _, _, _, .loop hb, .loop_iter hg h1 h2 =>
     let ⟨e1, p1⟩ := prun_of_left hL hb h1
@@ -109,7 +108,6 @@ theorem prunS_of_right
     let ⟨e, p⟩ := prun_of_right hR he h; ⟨e, .ite_nondet_false p⟩
   | _, _, _, _, _, .block hb, .block h => let ⟨e, p⟩ := prun_of_right hR hb h; ⟨e, .block p⟩
   | _, _, _, _, _, .exit, .exit => ⟨[], .exit⟩
-  | _, _, _, _, _, .typeDecl, .typeDecl => ⟨[], .typeDecl⟩
   | _, _, _, _, _, .loop _, .loop_exit hg => ⟨[], .loop_exit hg⟩
   | _, _, _, _, _, .loop hb, .loop_iter hg h1 h2 =>
     let ⟨e1, p1⟩ := prun_of_right hR hb h1
@@ -224,7 +222,6 @@ theorem PRunS.left (hl : ∀ σ c c' σ' evs evs', PC F σ c c' σ' evs evs' →
   | _, _, _, _, _, _, .ite_nondet_false h => .ite_nondet_false (PRun.left hl h)
   | _, _, _, _, _, _, .block h => .block (PRun.left hl h)
   | _, _, _, _, _, _, .exit => .exit
-  | _, _, _, _, _, _, .typeDecl => .typeDecl
   | _, _, _, _, _, _, .loop_exit hg => .loop_exit hg
   | _, _, _, _, _, _, .loop_iter hg h1 h2 => .loop_iter hg (PRun.left hl h1) (PRunS.left hl h2)
   | _, _, _, _, _, _, .loop_break hg h => .loop_break hg (PRun.left hl h)
@@ -251,7 +248,6 @@ theorem PRunS.right (hr : ∀ σ c c' σ' evs evs', PC F σ c c' σ' evs evs' �
   | _, _, _, _, _, _, .ite_nondet_false h => .ite_nondet_false (PRun.right hr h)
   | _, _, _, _, _, _, .block h => .block (PRun.right hr h)
   | _, _, _, _, _, _, .exit => .exit
-  | _, _, _, _, _, _, .typeDecl => .typeDecl
   | _, _, _, _, _, _, .loop_exit hg => .loop_exit hg
   | _, _, _, _, _, _, .loop_iter hg h1 h2 =>
     .loop_iter hg (PRun.right hr h1) (PRunS.right hr h2)
@@ -332,7 +328,7 @@ theorem PRunS.rel₂ {Q : Event P → Event P → Prop}
   | _, _, _, _, _, _, .ite_true _ h | _, _, _, _, _, _, .ite_false _ h
   | _, _, _, _, _, _, .ite_nondet_true h | _, _, _, _, _, _, .ite_nondet_false h
   | _, _, _, _, _, _, .block h | _, _, _, _, _, _, .loop_break _ h => PRun.rel₂ hq h
-  | _, _, _, _, _, _, .exit | _, _, _, _, _, _, .typeDecl | _, _, _, _, _, _, .loop_exit _ => .nil
+  | _, _, _, _, _, _, .exit | _, _, _, _, _, _, .loop_exit _ => .nil
   | _, _, _, _, _, _, .loop_iter _ h1 h2 => (PRun.rel₂ hq h1).append (PRunS.rel₂ hq h2)
 end
 

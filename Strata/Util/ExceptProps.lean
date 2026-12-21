@@ -11,6 +11,12 @@ import Strata.Util.ListUtilsProps
 
 /-!
 ## `Except` Utilities
+
+Key results: bind inversion (`Except.bind_is_ok`); successful folds (`Except.foldlM_inv`, an
+invariant; `Except.foldlM_ok_split`, `Except.foldlM_ok_tagged`, `Except.foldlM_ok_acc`,
+`Except.foldlM_split_tagged`, `Except.foldlM_grows`, what each step adds to the accumulator);
+successful `mapM` (`mapM_except_rel₂`, `mapM_except_mem_left`, `mapM_except_mem_right`) and
+`for` loops (`forIn_except_inv`, `forIn_guard_all`).
 -/
 
 public section
@@ -98,6 +104,88 @@ theorem foldlM_inv {σ α ε : Type} (F : σ → α → Except ε σ) (I : σ �
   induction l <;> intro init r hinit hstep h
   all_goals simp only [List.foldlM_nil, List.foldlM_cons, pure_is_ok, bind_is_ok] at h; grind
 
+/-- A successful fold over `ds1 ++ d :: ds2` folds `ds1`, then `d`, then `ds2`. -/
+theorem foldlM_ok_split {ε A D : Type} {f : A → D → Except ε A} {acc out : A}
+    {ds1 ds2 : List D} {d : D} (h : (ds1 ++ d :: ds2).foldlM f acc = .ok out) :
+    ∃ a1 a2, ds1.foldlM f acc = .ok a1 ∧ f a1 d = .ok a2 ∧ ds2.foldlM f a2 = .ok out := by
+  rw [List.foldlM_append] at h
+  obtain ⟨a1, h1, h⟩ := (bind_is_ok _ _ _).1 h
+  rw [List.foldlM_cons] at h
+  obtain ⟨a2, h2, h⟩ := (bind_is_ok _ _ _).1 h
+  exact ⟨a1, a2, h1, h2, h⟩
+
+/-- A successful fold whose steps each extend `blk` of the accumulator by items `Pt`-related to
+    the item processed extends `blk` by items each `Pt`-related to some item of the list. -/
+theorem foldlM_ok_tagged {ε A D B : Type} {f : A → D → Except ε A} {blk : A → List B}
+    {Pt : D → B → Prop}
+    (hstep : ∀ a d a', f a d = .ok a' → ∃ X, blk a' = blk a ++ X ∧ ∀ b ∈ X, Pt d b) :
+    ∀ {ds : List D} {acc out : A}, ds.foldlM f acc = .ok out →
+      ∃ X, blk out = blk acc ++ X ∧ ∀ b ∈ X, ∃ d ∈ ds, Pt d b
+  | [], acc, out, h => by
+    rw [List.foldlM_nil] at h
+    obtain rfl : acc = out := Except.ok.inj h
+    exact ⟨[], by simp, by simp⟩
+  | d :: ds, acc, out, h => by
+    rw [List.foldlM_cons] at h
+    obtain ⟨a, ha, h⟩ := (bind_is_ok _ _ _).1 h
+    obtain ⟨X, hX, hXt⟩ := hstep _ _ _ ha
+    obtain ⟨Y, hY, hYt⟩ := foldlM_ok_tagged hstep h
+    refine ⟨X ++ Y, by rw [hY, hX, List.append_assoc], fun b hb => ?_⟩
+    rcases List.mem_append.1 hb with hb | hb
+    · exact ⟨d, by simp, hXt b hb⟩
+    · obtain ⟨d', hd', h'⟩ := hYt b hb
+      exact ⟨d', List.mem_cons_of_mem _ hd', h'⟩
+
+/-- A successful fold whose steps each extend `blk` of the accumulator by `g` of the item they
+    process extends it by `g` of each item, in order. -/
+theorem foldlM_ok_acc {ε A D B : Type} {f : A → D → Except ε A} {blk : A → List B}
+    {g : D → List B} (hstep : ∀ a d a', f a d = .ok a' → blk a' = blk a ++ g d) :
+    ∀ {ds : List D} {acc out : A}, ds.foldlM f acc = .ok out → blk out = blk acc ++ ds.flatMap g
+  | [], acc, out, h => by
+    rw [List.foldlM_nil] at h
+    obtain rfl : acc = out := Except.ok.inj h
+    simp
+  | d :: ds, acc, out, h => by
+    rw [List.foldlM_cons] at h
+    obtain ⟨a, ha, h⟩ := (bind_is_ok _ _ _).1 h
+    rw [foldlM_ok_acc hstep h, hstep _ _ _ ha, List.flatMap_cons, List.append_assoc]
+
+/-- `foldlM_ok_split` and `foldlM_ok_tagged` together: a successful fold over
+    `ds1 ++ d :: ds2` folds `ds1` to `a1`, extending `blk` by items related to items of `ds1`,
+    then `d` to `a2`, then `ds2`, extending `blk` by items related to items of `ds2`. -/
+theorem foldlM_split_tagged {ε A D B : Type} {f : A → D → Except ε A} {acc out : A}
+    {ds1 ds2 : List D} {d : D} (h : (ds1 ++ d :: ds2).foldlM f acc = .ok out)
+    {blk : A → List B} {Pt : D → B → Prop}
+    (hstep : ∀ a d a', f a d = .ok a' → ∃ X, blk a' = blk a ++ X ∧ ∀ b ∈ X, Pt d b) :
+    ∃ a1 a2 X1 X2, ds1.foldlM f acc = .ok a1 ∧ f a1 d = .ok a2 ∧ blk a1 = blk acc ++ X1 ∧
+      (∀ b ∈ X1, ∃ d ∈ ds1, Pt d b) ∧ blk out = blk a2 ++ X2 ∧ ∀ b ∈ X2, ∃ d ∈ ds2, Pt d b := by
+  obtain ⟨a1, a2, h1, h2, h3⟩ := foldlM_ok_split h
+  obtain ⟨X1, hX1, hX1t⟩ := foldlM_ok_tagged hstep h1
+  obtain ⟨X2, hX2, hX2t⟩ := foldlM_ok_tagged hstep h3
+  exact ⟨a1, a2, X1, X2, h1, h2, hX1, hX1t, hX2, hX2t⟩
+
+/-- A successful fold whose steps keep the list `blk` of the accumulator and make `Q` of the
+    item they process hold of it, with `Q` kept by growing lists, keeps the initial list and
+    makes `Q` of every item hold of the result's. -/
+theorem foldlM_grows {ε S A B : Type} {f : S → B → Except ε S} {blk : S → List A}
+    {Q : B → List A → Prop}
+    (hgrow : ∀ s x s', f s x = .ok s' → ∀ y ∈ blk s, y ∈ blk s')
+    (hadd : ∀ s x s', f s x = .ok s' → Q x (blk s'))
+    (hmono : ∀ x l l', Q x l → (∀ y ∈ l, y ∈ l') → Q x l') :
+    ∀ {L : List B} {s r : S}, L.foldlM f s = .ok r →
+      (∀ y ∈ blk s, y ∈ blk r) ∧ ∀ x ∈ L, Q x (blk r)
+  | [], s, r, heq => by
+    obtain rfl : s = r := Except.ok.inj heq
+    exact ⟨fun _ h => h, by simp⟩
+  | x :: L, s, r, heq => by
+    rw [List.foldlM_cons] at heq
+    obtain ⟨s', hs', heq⟩ := (bind_is_ok _ _ _).1 heq
+    obtain ⟨h1, h2⟩ := foldlM_grows hgrow hadd hmono heq
+    refine ⟨fun y hy => h1 y (hgrow s x s' hs' y hy), fun z hz => ?_⟩
+    rcases List.mem_cons.1 hz with rfl | hz
+    · exact hmono _ _ _ (hadd s z s' hs') h1
+    · exact h2 z hz
+
 end Except
 
 /-- An invariant of a successful `for` loop in `Except` whose body never stops early. -/
@@ -123,6 +211,17 @@ theorem forIn_except_inv {α β ε : Type} (P : List α → β → Prop)
           (fun pre' a' b b' hm => hf pre' a' b b' (List.mem_cons_of_mem _ hm))
           (fun a' b b' hm => hd a' b b' (List.mem_cons_of_mem _ hm)) h
         simpa using this
+
+/-- A loop in `Except` whose body succeeds on every element, from every state, does not fail. -/
+theorem forIn_except_ne_error {α β ε : Type} {f : α → β → Except ε (ForInStep β)} :
+    ∀ (l : List α), (∀ a ∈ l, ∀ b, ∃ r, f a b = .ok r) → ∀ b (e : ε), forIn l b f ≠ .error e
+  | [], _, _, _ => nofun
+  | a :: l, h, b, e => by
+    obtain ⟨r, hr⟩ := h a List.mem_cons_self b
+    rw [List.forIn_cons, hr]
+    cases r with
+    | done b' => exact nofun
+    | yield b' => exact forIn_except_ne_error l (fun a ha => h a (List.mem_cons_of_mem _ ha)) b' e
 
 /-- An invariant of a `for` loop in `Except` over `L` whose body never stops early, when the
     step knows its position in `L`: `I pre b` holds of the state `b` after the prefix `pre`. -/
@@ -284,6 +383,37 @@ theorem mapM_except_mem_right {α β ε : Type _} (f : α → Except ε β) :
       ∀ b ∈ bs, ∃ a ∈ as, f a = .ok b :=
   fun as bs h _ hb => (mapM_except_rel₂ f as bs h).exists_of_mem_right hb
 
+/-- A successful `flatMapM` is the concatenation of the lists `f` returns for each input. -/
+theorem flatMapM_except_ok {α β ε : Type} (f : α → Except ε (List β)) :
+    ∀ (as : List α) (bs : List β), as.flatMapM f = .ok bs →
+      ∃ bss, List.Rel₂ (fun a b => f a = .ok b) as bss ∧ bs = bss.flatten
+  | [], bs, h => by
+    simp only [List.flatMapM_nil, pure, Except.pure, Except.ok.injEq] at h
+    exact ⟨[], .nil, h.symm⟩
+  | a :: as, bs, h => by
+    rw [List.flatMapM_cons] at h
+    obtain ⟨b, hb, h⟩ := (Except.bind_is_ok _ _ _).mp h
+    obtain ⟨bs', hbs', h⟩ := (Except.bind_is_ok _ _ _).mp h
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    obtain ⟨bss, hrel, rfl⟩ := flatMapM_except_ok f as bs' hbs'
+    exact ⟨b :: bss, .cons hb hrel, by simp [h]⟩
+
+/-- A successful `flatMapM` succeeds on every input, and its result holds exactly the elements
+    of the lists `f` returns for the inputs. -/
+theorem flatMapM_except_mem {α β ε : Type} {f : α → Except ε (List β)} {l : List α}
+    {r : List β} (h : l.flatMapM f = .ok r) :
+    (∀ x ∈ l, ∃ rx, f x = .ok rx) ∧ ∀ y, y ∈ r ↔ ∃ x ∈ l, ∃ rx, f x = .ok rx ∧ y ∈ rx := by
+  obtain ⟨bss, hrel, rfl⟩ := flatMapM_except_ok f l r h
+  refine ⟨fun x hx => (hrel.exists_of_mem_left hx).elim fun b hb => ⟨b, hb.2⟩, fun y => ?_⟩
+  simp only [List.mem_flatten]
+  constructor
+  · rintro ⟨b, hb, hy⟩
+    obtain ⟨x, hx, hfx⟩ := hrel.exists_of_mem_right hb
+    exact ⟨x, hx, b, hfx, hy⟩
+  · rintro ⟨x, hx, rx, hfx, hy⟩
+    obtain ⟨b, hb, hfb⟩ := hrel.exists_of_mem_left hx
+    exact ⟨b, hb, Except.ok.inj (hfb.symm.trans hfx) ▸ hy⟩
+
 /-- If a `for` loop that throws when `b` fails succeeds, `b` holds on every element. -/
 theorem forIn_guard_all {ε α : Type} (b : α → Bool) (e : α → ε) :
     ∀ (xs : List α) (s r : PUnit),
@@ -341,3 +471,43 @@ theorem foldrM_check_ok {α ε : Type _} (f : α → Except ε Unit) :
     rcases List.mem_cons.mp ha with rfl | ha'
     · rw [hb]
     · exact ih hv a ha'
+
+namespace Except
+
+/-- A successful fold whose steps each extend `blk` of the accumulator by a sublist of `g` of
+    the item they process extends it by a sublist of `g` of the items, in order. -/
+theorem foldlM_ok_sublist {ε A D B : Type} {f : A → D → Except ε A} {blk : A → List B}
+    {g : D → List B} :
+    ∀ {ds : List D} {acc out : A}, ds.foldlM f acc = .ok out →
+      (∀ a d a', f a d = .ok a' → ∃ X, blk a' = blk a ++ X ∧ List.Sublist X (g d)) →
+      ∃ X, blk out = blk acc ++ X ∧ List.Sublist X (ds.flatMap g)
+  | [], acc, out, h, _ => by
+    rw [List.foldlM_nil] at h
+    obtain rfl : acc = out := Except.ok.inj h
+    exact ⟨[], by simp, List.nil_sublist _⟩
+  | d :: ds, acc, out, h, hstep => by
+    rw [List.foldlM_cons] at h
+    obtain ⟨a, ha, h⟩ := (bind_is_ok _ _ _).1 h
+    obtain ⟨X, hX, hXg⟩ := hstep _ _ _ ha
+    obtain ⟨Y, hY, hYg⟩ := foldlM_ok_sublist h hstep
+    exact ⟨X ++ Y, by rw [hY, hX, List.append_assoc],
+      by rw [List.flatMap_cons]; exact hXg.append hYg⟩
+
+/-- An invariant `I n` of the state before the item numbered `n` of a successful fold over
+    `l.zipIdx n`, kept by each step, holds after the last item. -/
+theorem foldlM_zipIdx_inv {σ α ε : Type} {F : σ → α × Nat → Except ε σ}
+    (I : Nat → σ → Prop) :
+    ∀ {l : List α} {n : Nat} {s r : σ}, (l.zipIdx n).foldlM F s = .ok r → I n s →
+      (∀ n s a s', I n s → F s (a, n) = .ok s' → I (n + 1) s') → I (n + l.length) r
+  | [], n, s, r, h, hs, _ => by
+    rw [List.zipIdx_nil, List.foldlM_nil] at h
+    obtain rfl : s = r := Except.ok.inj h
+    exact hs
+  | a :: l, n, s, r, h, hs, hstep => by
+    rw [List.zipIdx_cons, List.foldlM_cons] at h
+    obtain ⟨s', hs', h⟩ := (bind_is_ok _ _ _).1 h
+    have hrec := foldlM_zipIdx_inv I h (hstep n s a s' hs hs') hstep
+    rw [List.length_cons, show n + (l.length + 1) = n + 1 + l.length by omega]
+    exact hrec
+
+end Except

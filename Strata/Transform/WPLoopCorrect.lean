@@ -436,7 +436,7 @@ private theorem rwBelowI_eq (fac : Lambda.Factory CoreLParams)
   | eq m a b iha ihb =>
     simp only [rwBelowI, rwBelowWith, iha, ihb]
     exact rinfo_eq .. ▸ rwRootI_eq fac _
-  | fvar m x ty =>
+  | read m x ty =>
     simp only [rwBelowI, rwBelowWith, leafRwI, leafRwWith, hg x]
     cases g x <;> rfl
   | _ => simp only [rwBelowI, rwBelowWith, leafRwI, leafRwWith, hg1]
@@ -573,7 +573,7 @@ private theorem walkSF_eq (fac : Lambda.Factory CoreLParams) (cx : ICtx Expressi
     simp only [walkSF, DefInline.walkS, rwE, loopNormF_eq fac h.1, true_and]
     exact h
   | st, stF, .cmd (.cmd (.set _ _ _)), h | st, stF, .cmd (.call _ _ _ _), h
-  | st, stF, .loop _ _ _ _ _, h | st, stF, .exit _ _, h | st, stF, .typeDecl _ _, h => ⟨rfl, h⟩
+  | st, stF, .loop _ _ _ _ _, h | st, stF, .exit _ _, h => ⟨rfl, h⟩
   | st, stF, .ite c tss ess md, h => by
     obtain ⟨t1, r1⟩ := walkF_eq fac cx st stF tss h
     obtain ⟨t2, r2⟩ := walkF_eq fac cx _ _ ess (r1.undoTo st.trailLen)

@@ -131,15 +131,19 @@ private def expandRenamed (tyX tyY : Lambda.LMonoTy) : Std.Format :=
   let opExpr : Core.Expression.Expr :=
     .op m ⟨"wrapPair", ()⟩ (some (.arrow tyX (.arrow tyY .bool)))
   match Strata.inlineCallBody (Lambda.RenamingFixtures.wrapPair m "wrapPair" "b" "a") opExpr
-      [.fvar m ⟨"u", ()⟩ (some tyX), .fvar m ⟨"v", ()⟩ (some tyY)] with
-  | some e => (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono).format e
+      [.read m ⟨"u", ()⟩ (some tyX), .read m ⟨"v", ()⟩ (some tyY)] with
+  | some e => (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono _).format e
   | none => "not expanded"
 
-/-- info: ((~opPair : (arrow a (arrow b bool))) (u : a) (v : b)) -/
+/--
+info: ((~opPair : (arrow a (arrow b bool))) (u : a) (v : b))
+-/
 #guard_msgs in
 #eval expandRenamed (.ftvar "a") (.ftvar "b")
 
-/-- info: ((~opPair : (arrow d (arrow c bool))) (u : d) (v : c)) -/
+/--
+info: ((~opPair : (arrow d (arrow c bool))) (u : d) (v : c))
+-/
 #guard_msgs in
 #eval expandRenamed (.ftvar "d") (.ftvar "c")
 
@@ -1476,8 +1480,8 @@ procedure p (x : int)
 
 /-! ### The factory reaching the phase is the pipeline's, not a fresh one
 
-Earlier phases change the factory: monomorphization drops polymorphic entries and
-adds specializations under mangled names, and a caller can supply extra functions.
+Earlier phases change the factory: monomorphization adds specializations under mangled
+names, and a caller can supply extra functions.
 A factory rebuilt from `Core.Factory` would resolve none of those, so a function
 present only in the accumulated state must still reach the phase. -/
 
@@ -2025,7 +2029,7 @@ is linear in the depth. -/
 public def elseIfChain : Nat → List Statement
   | 0 => []
   | n + 1 =>
-    [.ite (.det (.fvar Core.valueLoc ⟨s!"c{n + 1}", ()⟩ none))
+    [.ite (.det (.read Core.valueLoc ⟨s!"c{n + 1}", ()⟩ none))
       [Statement.set ⟨"x", ()⟩ (.intConst Core.valueLoc (n + 1)) .empty] (elseIfChain n) .empty]
 
 /-- The chain of the given depth, branching on `c₁, c₂, …`, whose level `k` declares
@@ -2034,9 +2038,9 @@ public def freshVarChain : Nat → List Statement
   | 0 => []
   | n + 1 =>
     let t : CoreIdent := ⟨s!"t{n + 1}", ()⟩
-    [.ite (.det (.fvar Core.valueLoc ⟨s!"c{n + 1}", ()⟩ none))
+    [.ite (.det (.read Core.valueLoc ⟨s!"c{n + 1}", ()⟩ none))
       [Statement.init t (.forAll [] .int) .nondet .empty,
-       Statement.set ⟨"x", ()⟩ (.fvar Core.valueLoc t none) .empty] (freshVarChain n) .empty]
+       Statement.set ⟨"x", ()⟩ (.read Core.valueLoc t none) .empty] (freshVarChain n) .empty]
 
 /-- Whether simplifying `ss` and sweeping its dead definitions leaves it unchanged. -/
 public def simplifiesUnchanged (ss : List Statement) : Bool :=
@@ -2062,8 +2066,8 @@ length. -/
 /-- The branches `if cᵢ { assert pᵢ } else {}` for `i < n`, in sequence. -/
 public def writeFreeIfs (n : Nat) : List Statement :=
   (List.range n).map fun i =>
-    .ite (.det (.fvar Core.valueLoc ⟨s!"c{i}", ()⟩ none))
-      [Statement.assert s!"a{i}" (.fvar Core.valueLoc ⟨s!"p{i}", ()⟩ none) .empty] [] .empty
+    .ite (.det (.read Core.valueLoc ⟨s!"c{i}", ()⟩ none))
+      [Statement.assert s!"a{i}" (.read Core.valueLoc ⟨s!"p{i}", ()⟩ none) .empty] [] .empty
 
 /-- info: true -/
 #guard_msgs in
@@ -2074,11 +2078,11 @@ public def writeFreeIfs (n : Nat) : List Statement :=
 A variable one arm reads does not keep the other arm's dead definition of the same
 name, whichever arm is swept first. -/
 
-private def tRead : Statement := Statement.assert "a" (.fvar Core.valueLoc ⟨"t", ()⟩ none) .empty
+private def tRead : Statement := Statement.assert "a" (.read Core.valueLoc ⟨"t", ()⟩ none) .empty
 private def tDef : Statement :=
   Statement.init ⟨"t", ()⟩ (.forAll [] .int) (.det (.intConst Core.valueLoc 1)) .empty
 private def noRead : Statement := Statement.assert "b" (.boolConst Core.valueLoc true) .empty
-private def cGuard : Imperative.ExprOrNondet Expression := .det (.fvar Core.valueLoc ⟨"c", ()⟩ none)
+private def cGuard : Imperative.ExprOrNondet Expression := .det (.read Core.valueLoc ⟨"c", ()⟩ none)
 
 #guard dropDeadDefs Core.Factory {} {} [.ite cGuard [tRead] [tDef] .empty] =
   [.ite cGuard [tRead] [] .empty]

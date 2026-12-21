@@ -7,6 +7,7 @@
 import Strata.Languages.Core.Verifier
 import Strata.Languages.Core
 import Strata.MetaVerifier
+import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Calls outside their callee's contract under `--cel-mode gating`
 
@@ -42,6 +43,8 @@ not depend on the callee's precondition, is `❌ fail`: the model keeps the prec
 call elimination assumes after checking it. -/
 
 namespace Strata.CounterexampleContractGuardTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 /-- A free postcondition the callee's body breaks. -/
 private def freeEnsures :=
@@ -318,7 +321,7 @@ free postcondition excludes:
 * `pointCheck`: the precondition of a function `g` at a definition whose argument is `1` when
   `F`'s postcondition holds and `0` otherwise.
 
-Each check is `❓ unknown` under `gating`, under both VC generators. -/
+Each check is `❓ unknown` under `gating`, under both VC generators, with no reason given. -/
 
 /-- The entry check of an invariant that holds only when `F` keeps its free postcondition. -/
 private def loopEntry :=
@@ -374,22 +377,22 @@ private def notPassing (pgm : StrataDDM.SourcedProgram) : IO Unit := do
         IO.println s!"{repr v}: {r.obligation.label}: {r.formatOutcome}"
 
 /--
-info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
-Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed)
 -/
 #guard_msgs in
 #eval notPassing loopEntry
 
 /--
-info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
-Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): maintenance (counterexample not confirmed)
 -/
 #guard_msgs in
 #eval notPassing loopMaintain
 
 /--
-info: Core.VCGenMode.symbolic: init_calls_g_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
-Core.VCGenMode.wp: init_calls_g_0: ❓ unknown (counterexample not confirmed: its replay stops at the assumption 'fe', which the counterexample breaks)
+info: Core.VCGenMode.symbolic: init_calls_g_0: ❓ unknown (counterexample not confirmed)
+Core.VCGenMode.wp: init_calls_g_0: ❓ unknown (counterexample not confirmed)
 -/
 #guard_msgs in
 #eval notPassing pointCheck
@@ -550,7 +553,8 @@ on every precondition and assumes every postcondition:
 * `twoEnsures`: a callee with two free postconditions whose body breaks only the second;
 * `offCallPre`: the precondition check of a call that `R(-1)` makes, which holds at every call
   made in an activation entered with the precondition true;
-* `unevaluated`: a contract condition with a quantifier, which the guard cannot evaluate.
+* `unevaluated`: a contract condition with a quantifier, which the guard cannot evaluate (no
+  reason is given).
 
 Each target is `❓ unknown` under `gating`, under both VC generators:
 `offCallPre`'s check is its program's only check that does not pass. -/
@@ -695,8 +699,8 @@ Core.VCGenMode.wp: $__callElimAssert_gpre_3: ❓ unknown (counterexample not con
 #eval notPassing offCallPre
 
 /--
-info: Core.VCGenMode.symbolic: ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'fr')
-Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'fr')
+info: Core.VCGenMode.symbolic: ❓ unknown (counterexample not confirmed)
+Core.VCGenMode.wp: ❓ unknown (counterexample not confirmed)
 -/
 #guard_msgs in
 #eval a1 unevaluated

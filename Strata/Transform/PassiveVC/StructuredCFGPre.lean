@@ -42,14 +42,14 @@ public section
 /-- The commands of `b` read and write only names of `S` and declare only at types of `T`, its
     branch guard reads only names of `S`, and its metadata is empty. -/
 @[expose] def BlockRW (S : Core.Expression.Ident → Prop) (T : Core.Expression.Ty → Prop)
-    (b : DetBlock String (Cmd Core.Expression) Core.Expression) : Prop :=
+    (b : BasicBlock String (Cmd Core.Expression) Core.Expression) : Prop :=
   (∀ c ∈ b.cmds, (∀ x ∈ Cmd.getVars c ++ Cmd.modifiedVars c, S x) ∧
     ∀ ty ∈ Cmd.initTypes c, T ty) ∧
   (∀ x ∈ b.transfer.guardFvars, S x) ∧ b.md = .empty
 
 /-- `BlockRW` is monotone in the names. -/
 private theorem BlockRW.mono {S S' : Core.Expression.Ident → Prop} {T : Core.Expression.Ty → Prop}
-    {b : DetBlock String (Cmd Core.Expression) Core.Expression} (h : BlockRW S T b)
+    {b : BasicBlock String (Cmd Core.Expression) Core.Expression} (h : BlockRW S T b)
     (hs : ∀ x, S x → S' x) : BlockRW S' T b :=
   ⟨fun c hc => ⟨fun x hx => hs x ((h.1 c hc).1 x hx), (h.1 c hc).2⟩,
     fun x hx => hs x (h.2.1 x hx), h.2.2⟩
@@ -60,17 +60,17 @@ end
     declare, and touch only names in `S` or declared by them when the pending commands and the
     transfer do. -/
 private theorem flush_rw {pfx k : String} {accum : List (Cmd Core.Expression)}
-    {tr : Option (DetTransferCmd String Core.Expression)} {gen gen' : StringGenState}
-    {entry : String} {blocks : DetBlocks String (Cmd Core.Expression) Core.Expression}
+    {tr : Option (TransferCmd String Core.Expression)} {gen gen' : StringGenState}
+    {entry : String} {blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression}
     (h : flushCmds pfx accum tr k gen = ((entry, blocks), gen'))
     {S : Core.Expression.Ident → Prop} {T : Core.Expression.Ty → Prop}
     (hacc : ∀ c ∈ accum, (∀ x ∈ Cmd.getVars c ++ Cmd.modifiedVars c,
       S x ∨ x ∈ Cmds.definedVars accum) ∧ ∀ ty ∈ Cmd.initTypes c, T ty)
-    (hg : ∀ x ∈ (tr.getD (.goto k)).guardFvars, S x ∨ x ∈ Cmds.definedVars accum) :
+    (hg : ∀ x ∈ (tr.getD (.jump k)).guardFvars, S x ∨ x ∈ Cmds.definedVars accum) :
     (∀ x ∈ Cmds.definedVars accum, x ∈ blockDefs blocks) ∧
       ∀ lb ∈ blocks, BlockRW (fun x => S x ∨ x ∈ blockDefs blocks) T lb.2 := by
-  have hone : ∀ (l : String) (t : DetTransferCmd String Core.Expression)
-      (B : DetBlocks String (Cmd Core.Expression) Core.Expression),
+  have hone : ∀ (l : String) (t : TransferCmd String Core.Expression)
+      (B : BasicBlocks String (Cmd Core.Expression) Core.Expression),
       B = [(l, { cmds := accum.reverse, transfer := t })] →
       (∀ x ∈ t.guardFvars, S x ∨ x ∈ Cmds.definedVars accum) →
       (∀ x ∈ Cmds.definedVars accum, x ∈ blockDefs B) ∧
@@ -78,7 +78,7 @@ private theorem flush_rw {pfx k : String} {accum : List (Cmd Core.Expression)}
     rintro l t B rfl ht
     have hd : ∀ x ∈ Cmds.definedVars accum,
         x ∈ blockDefs [(l, ({ cmds := accum.reverse, transfer := t } :
-          DetBlock String (Cmd Core.Expression) Core.Expression))] := fun x hx => by
+          BasicBlock String (Cmd Core.Expression) Core.Expression))] := fun x hx => by
       obtain ⟨c, hc, hx⟩ := exists_of_mem_cmds_definedVars hx
       simpa [blockDefs] using mem_cmds_definedVars' (List.mem_reverse.2 hc) hx
     refine ⟨hd, fun lb hlb => ?_⟩
@@ -121,7 +121,7 @@ private theorem freeVars_cmd_cons (c : Cmd Core.Expression)
   | set x e md =>
     cases e <;> simp only [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars, Cmd.getVars,
       Cmd.modifiedVars, ExprOrNondet.getVars, Cmd.definedVars, List.mem_append, List.mem_cons,
-      List.nil_append, List.not_mem_nil,
+      List.nil_append, List.not_mem_nil, Core.Expression.locUses_eq, Core.Expression.locVars_eq, List.singleton_append,
       exprFV, Strata.Util.OrderedSet.mem_eraseDups] <;> grind
   | assert l e md | assume l e md | cover l e md =>
     simp only [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars, Cmd.getVars,
@@ -135,7 +135,7 @@ private abbrev RWSpec (k : String) (ss : List (Stmt Core.Expression (Cmd Core.Ex
     Prop :=
   ∀ (exitConts : List (Option String × String)) (accum : List (Cmd Core.Expression))
     (gen gen' : StringGenState) (entry : String)
-    (blocks : DetBlocks String (Cmd Core.Expression) Core.Expression),
+    (blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression),
     stmtsToBlocks k ss exitConts accum gen = ((entry, blocks), gen') →
     Block.noLoops ss = true →
     ∀ (sc : Core.Expression.Ident → Prop) (T : Core.Expression.Ty → Prop),
@@ -155,7 +155,7 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
   | case1 k =>
     intro ec accum gen gen' entry blocks h _ sc T _ hacc _ _
     unfold stmtsToBlocks at h
-    exact flush_rw h hacc (by simp [DetTransferCmd.guardFvars])
+    exact flush_rw h hacc (by simp [TransferCmd.guardFvars])
   | case2 k _ _ c rest ih =>
     intro ec accum gen gen' entry blocks h hnl sc T hT hacc hfv hty
     unfold stmtsToBlocks at h
@@ -180,23 +180,15 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
         · exact .inr ((hdefs x).2 (.inl h)))
       (fun ty h => htyc ty (.inr h))
     exact ⟨fun x hx => hd x ((hdefs x).2 (.inr hx)), hb⟩
-  | case3 k _ _ t md rest ih =>
-    intro ec accum gen gen' entry blocks h hnl sc T hT hacc hfv hty
-    unfold stmtsToBlocks at h
-    exact ih ec accum gen gen' entry blocks h
-      (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) sc T hT hacc
-      (fun x hx => hfv x (by simpa [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars]
-        using hx))
-      (fun ty h => hty ty (by simpa [Block.initTypes, Stmt.initTypes] using h))
-  | case7 k =>
+  | case6 k =>
     intro ec accum gen gen' entry blocks h _ sc T _ hacc _ _
     unfold stmtsToBlocks at h
-    exact flush_rw h hacc (by simp [DetTransferCmd.guardFvars])
-  | case6 =>
+    exact flush_rw h hacc (by simp [TransferCmd.guardFvars])
+  | case5 =>
     intro _ _ _ _ _ _ _ hnl
     rw [Block.noLoops_cons, Stmt.noLoops_loop] at hnl
     cases hnl
-  | case4 k _ _ bl body md rest ihR ihB =>
+  | case3 k _ _ bl body md rest ihR ihB =>
     intro ec accum gen gen' entry blocks h hnl sc T hT hacc hfv hty
     obtain ⟨next, restBlocks, genRest, bodyEntry, bodyBlocks, genBody,
         accumEntry, accumBlocks, genFlush, hrestEq, hbodyEq, hflushEq,
@@ -212,7 +204,7 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
       hbodyEq hnl.1 sc' T hT nofun (fun x hx => .inl (hfv x (.inl hx)))
       (fun ty h => hty ty (.inl h))
     obtain ⟨hda, ha⟩ := flush_rw hflushEq hacc
-      (by simp [DetTransferCmd.guardFvars])
+      (by simp [TransferCmd.guardFvars])
     have hfin : ∀ X, accumBlocks ++ X ++ bodyBlocks ++ restBlocks = blocks →
         (∀ lb ∈ X, BlockRW (fun x => sc x ∨ x ∈ blockDefs blocks) T lb.2) →
         (∀ x ∈ Cmds.definedVars accum, x ∈ blockDefs blocks) ∧
@@ -242,8 +234,8 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
     · exact hfin [] (by simpa using hblocks) nofun
     · refine hfin _ hblocks fun lb hlb => ?_
       rcases List.mem_singleton.1 hlb with rfl
-      exact ⟨nofun, by simp [DetTransferCmd.guardFvars], rfl⟩
-  | case5 k _ _ c t f md rest ihR ihT ihF =>
+      exact ⟨nofun, by simp [TransferCmd.guardFvars], rfl⟩
+  | case4 k _ _ c t f md rest ihR ihT ihF =>
     cases c with
     | det cond =>
       intro ec accum gen gen' entry blocks h hnl sc T hT hacc hfv hty
@@ -265,7 +257,7 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
         helseEq hnl.1.2 sc' T hT nofun (fun x hx => .inl (hfv x (.inl (.inr hx))))
         (fun ty h => hty ty (.inl (.inr h)))
       obtain ⟨hda, ha⟩ := flush_rw hflushEq hacc (fun x hx => hfv x (.inl (.inl (.inl (by
-        simpa [DetTransferCmd.guardFvars, exprFV, Strata.Util.OrderedSet.mem_eraseDups]
+        simpa [TransferCmd.guardFvars, exprFV, Strata.Util.OrderedSet.mem_eraseDups]
           using hx)))))
       have hsub : ∀ x, x ∈ Cmds.definedVars accum →
           x ∈ blockDefs (accumBlocks ++ thenBlocks ++ elseBlocks ++ restBlocks) := fun x h => by
@@ -330,7 +322,7 @@ private theorem stmtsToBlocks_rw (ss : List (Stmt Core.Expression (Cmd Core.Expr
               exact h ▸ hT)
         (fun y hy => by
           have hy' := LawfulHasFvars.mkFvar_getFvars (P := Core.Expression) x
-            (by simpa [DetTransferCmd.guardFvars] using hy)
+            (by simpa [TransferCmd.guardFvars] using hy)
           rw [List.mem_singleton] at hy'
           exact .inr (hy' ▸ hxdef))
       have hsub : ∀ y, y ∈ Cmds.definedVars accum →
@@ -402,7 +394,7 @@ mutual
 private theorem StmtRel.initTypes {E : List (String × String)} {s s' : Statement}
     (h : LabelRename.StmtRel E s s') : Stmt.initTypes s' = Stmt.initTypes s := by
   cases h with
-  | cmd | typeDecl | exit => rfl
+  | cmd | exit => rfl
   | block _ hb => simp only [Stmt.initTypes, ListRel.initTypes hb]
   | ite ht hf => simp only [Stmt.initTypes, ListRel.initTypes ht, ListRel.initTypes hf]
   | loop hb => simp only [Stmt.initTypes, ListRel.initTypes hb]
@@ -423,7 +415,7 @@ private theorem StmtRelI.labels_types {F : String → Prop} {R R' : Renames} {st
     Block.getBlockLabels.stmtGetBlockLabels s' = Block.getBlockLabels.stmtGetBlockLabels s ∧
       Stmt.initTypes s' = Stmt.initTypes s := by
   cases h with
-  | initRen | initKeep | set | havoc | assert | assume | cover | exit | typeDecl =>
+  | initRen | initKeep | set | havoc | assert | assume | cover | exit =>
     exact ⟨rfl, rfl⟩
   | block hb =>
     obtain ⟨h1, h2⟩ := ListRelI.labels_types hb
@@ -540,14 +532,14 @@ private theorem lowered_rw {p : Procedure} {body : Statements} {o : Bool}
       obtain ⟨lb0, h0, hx0⟩ := List.mem_flatMap.1 hx
       obtain ⟨c, hc, hxc⟩ :=
         StructuredToUnstructuredCorrect.S2UTrace.exists_of_mem_cmds_definedVars hx0
-      exact mem_definedVars.2 ⟨(lb0.1, embedDetBlock lb0.2), List.mem_map_of_mem h0,
+      exact mem_definedVars.2 ⟨(lb0.1, embedBasicBlock lb0.2), List.mem_map_of_mem h0,
         embedCommand c, List.mem_map_of_mem hc, hxc⟩
   intro lb hlb
   simp only [embedCFG, List.mem_map] at hlb
   obtain ⟨lb0, h0, rfl⟩ := hlb
   obtain ⟨hcm, hgd, hmd⟩ := hrw lb0 h0
   refine ⟨fun c hc => ?_, fun x hx => hS x (hgd x hx), hmd⟩
-  simp only [embedDetBlock, List.mem_map] at hc
+  simp only [embedBasicBlock, List.mem_map] at hc
   obtain ⟨c0, hc0, rfl⟩ := hc
   obtain ⟨hv, ht⟩ := hcm c0 hc0
   refine ⟨fun x hx => hS x (hv x ?_), fun ty hty' => ?_⟩
@@ -608,8 +600,8 @@ private theorem bracket_rw {p : Procedure} {body : Statements} {o : Bool}
     · rcases bracket_transfer lb hlb' with ⟨lb', hlb', ht⟩ | ⟨y, md, ht⟩ | ⟨md, ht⟩ <;>
         rw [ht] at hxg
       · exact (hlb lb' hlb').2.1 x hxg
-      · cases hxg
-      · cases hxg
+      · simp [TransferCmd.guardFvars, ExprOrNondet.getVars] at hxg
+      · simp [TransferCmd.guardFvars] at hxg
     · rcases bracket_md lb hlb' with ⟨lb', hlb', hm⟩ | hm
       · rw [hm, (hlb lb' hlb').2.2] at he
         simp [MetaData.loopInvariantValues, MetaData.empty] at he

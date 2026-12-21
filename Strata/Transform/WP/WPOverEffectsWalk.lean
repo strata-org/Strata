@@ -77,8 +77,10 @@ theorem MainRun.frame :
       rw [MainRun.frame hr' hm y fun it hit => hy it (.tail _ hit)]
       have hy0 := hy it (.head _)
       cases it <;> simp only [resolveItem, resolveOE, bind, Except.bind, pure, Except.pure] at ha
-      all_goals (repeat' split at ha) <;> cases ha <;> unfold EvalE at hc <;> cases hc
-      all_goals grind [InitState, UpdateState, WItem.tgt, mkInit]
+      all_goals (repeat' split at ha) <;> cases ha <;> unfold EvalE at hc
+      all_goals first
+        | (have hoth := EvalCmdE.set_frame hc; grind [WItem.tgt])
+        | (cases hc <;> grind [InitState, UpdateState, WItem.tgt, mkInit])
 
 section
 omit iDE iBE iLB iSF iHI iLI iHa iWL
@@ -573,9 +575,10 @@ private theorem contains_one (h : (Std.HashSet.ofList [n]).contains y = true) :
     y = n := (by simpa using h : n = y).symm
 /-- The walk of a deterministic `set` has the write facts. -/
 private theorem set_det_w {f : Bool} {e : P.Expr} {md : MetaData P}
-    (h : (wpStmt κ d f (.cmd (.cmd (.set x (.det e) md)))).run s = .ok (r, s'))
+    (h : (wpStmt κ d f (.cmd (.cmd (.set (P.ofIdent x) (.det e) md)))).run s = .ok (r, s'))
     (hD : x ∈ D) : WalkW D κ s s' r := by
   walk_on f h
+  simp only [P.toIdent?_ofIdent] at h
   peel h ⟨⟨we, rd⟩, s1, h1⟩ ⟨n, s2, h2⟩
   have hm1 := wRen_w (D := D) h1
   obtain ⟨hm2, hn⟩ := wName_w (D := D) h2
@@ -588,9 +591,10 @@ private theorem set_det_w {f : Bool} {e : P.Expr} {md : MetaData P}
       fun y hy => contains_one hy ▸ hw, by simp [Rope.toList_nil]⟩
 /-- The walk of a nondeterministic `set` has the write facts. -/
 private theorem set_nondet_w {f : Bool} {md : MetaData P}
-    (h : (wpStmt κ d f (.cmd (.cmd (.set x .nondet md)))).run s = .ok (r, s'))
+    (h : (wpStmt κ d f (.cmd (.cmd (.set (P.ofIdent x) .nondet md)))).run s = .ok (r, s'))
     (hD : x ∈ D) : WalkW D κ s s' r := by
   walk_on f h
+  simp only [P.toIdent?_ofIdent] at h
   peel h ⟨n, s2, h2⟩ ⟨xh, s3, h3⟩
   obtain ⟨hm2, hn⟩ := wName_w (D := D) h2
   obtain ⟨hm3, hx⟩ := wFreshLike_w (D := D) h3
@@ -1033,11 +1037,16 @@ theorem wpStmt_writes [LawfulHasIdent P] [LawfulHasFvar P] [LawfulHasFvars P] {D
       (wpStmt κ d f s).run st = .ok (r, st') → WalkW D κ st st' r
   | .cmd (.cmd (.init x _ (.det _) _)), _, _, _, hD, h => init_w h (hD x (.head _))
   | .cmd (.cmd (.init x _ .nondet _)), _, _, _, hD, h => init_w h (hD x (.head _))
-  | .cmd (.cmd (.set x (.det _) _)), _, _, _, hD, h => set_det_w h (hD x (.head _))
-  | .cmd (.cmd (.set x .nondet _)), _, _, _, hD, h => set_nondet_w h (hD x (.head _))
+  | .cmd (.cmd (.set loc rhs _)), _, _, _, hD, h => by
+    rcases P.loc_cases loc with ⟨x, rfl⟩ | hnone
+    · cases rhs
+      · exact set_det_w h (hD x (by simp [Stmt.idents]))
+      · exact set_nondet_w h (hD x (by simp [Stmt.idents]))
+    · obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+      exact .empty D κ _
   | .cmd (.cmd (.assume ..)), _, _, _, _, h | .cmd (.cmd (.assert ..)), _, _, _, _, h
   | .cmd (.cmd (.cover ..)), _, _, _, _, h | .cmd (.call ..), _, _, _, _, h
-  | .typeDecl .., _, _, _, _, h | .loop .., _, _, _, _, h | .ite .nondet .., _, _, _, _, h => by
+  | .loop .., _, _, _, _, h | .ite .nondet .., _, _, _, _, h => by
     unfold wpStmt at h
     first
       | exact ren_live_w (fun _ => ⟨by simp [Rope.toList_one, WItem.tgt], rfl, rfl⟩) h
@@ -1104,7 +1113,8 @@ theorem MainRun.canon (hF : WellFormedSemanticEvalBase F) :
     unfold EvalE at hc
     split at hc
     · rcases hc with ⟨he, ⟨_, h1, h2⟩⟩ | ⟨⟨_, h1, h2⟩, hv⟩ | ⟨he, ⟨_, h1, h2⟩⟩ |
-        ⟨⟨_, h1, h2⟩, ⟨_, _, _, _, hv⟩⟩ | _ | _ | _
+        ⟨⟨_, h1, h2⟩, ⟨_, _, _, _, hv⟩⟩ | ⟨_, _, _, ⟨_, h1, h2⟩, ⟨_, _, _, _, hv⟩⟩ |
+        ⟨_, _, ⟨_, h1, h2⟩, ⟨_, _, _, _, hv⟩⟩ | _ | _ | _
       all_goals first
         | exact canon_put hC h1 h2 (EvalsTo.value hF.val hC he)
         | exact canon_put hC h1 h2 (LawfulHasVal.valueOfTy_isVal _ _ _ hv)

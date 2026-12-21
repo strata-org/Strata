@@ -54,7 +54,7 @@ private def obligation : ProofObligation Expression := {
     outcome := .ok {
       satisfiabilityProperty := .unsat
       validityProperty := .sat [] }
-    reconstruction := .reconstructed ⟨[], some (sourceCex, 1)⟩
+    reconstruction := .reconstructed ⟨[], .confirmed sourceCex 1⟩
     liftConfirms := true }
   let result := Core.Sarif.vcResultToSarifResult .deductive {} vcr
   result.properties.counterexampleStatus == some "genuine" &&
@@ -67,7 +67,7 @@ private def obligation : ProofObligation Expression := {
   let vcr : VCResult := {
     obligation
     outcome := .ok { satisfiabilityProperty := .unsat, validityProperty := .sat [] }
-    reconstruction := .reconstructed ⟨[], some (sourceCex, 1)⟩ }
+    reconstruction := .reconstructed ⟨[], .confirmed sourceCex 1⟩ }
   (Core.Sarif.vcResultToSarifResult .deductive {} vcr).properties.counterexampleStatus ==
     some "unknown"
 
@@ -104,7 +104,7 @@ private def obligation : ProofObligation Expression := {
   let vcr : VCResult := {
     obligation
     outcome := .ok { satisfiabilityProperty := .unsat, validityProperty := .sat [] }
-    reconstruction := .reconstructed ⟨[topCex], some (sourceCex, 7)⟩ }
+    reconstruction := .reconstructed ⟨[topCex], .confirmed sourceCex 7⟩ }
   let result := Core.Sarif.vcResultToSarifResult .deductive {} vcr
   result.properties.counterexampleStatus == some "unknown" &&
   result.properties.counterexampleQuality == some "direct-source-statement" &&

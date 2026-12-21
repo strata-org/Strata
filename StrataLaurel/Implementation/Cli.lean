@@ -212,7 +212,7 @@ private def runLaurelInterpret (ionBytes : ByteArray) (pflags : ParsedFlags)
     | (none, diags) => exitFailure s!"Laurel to Core translation failed: {diags.map (·.message)}"
 
   -- Type-check with the default Core factory (the Laurel verify path uses
-  -- `Lambda.Factory.default`, not the Python `ReFactory`).
+  -- `Lambda.FactoryG.default`, not the Python `ReFactory`).
   let core ← match Core.typeCheck Core.VerifyOptions.quiet core with
     | .ok prog => pure prog
     | .error e => exitFailure s!"Core type checking failed: {e.message}"
@@ -381,7 +381,7 @@ def laurelAnalyzeToGotoCommand : Command where
           match procedureToGotoCtx Env p (sourceText := sourceText) (axioms := axioms)
                 (distincts := distincts) with
           | .error e =>
-            if procedureErrorIsCbmcKnownLimitation p axioms distincts e then
+            if procedureErrorIsCbmcKnownLimitation p axioms distincts sourceText e then
               exitKnownLimitation s!"{e}"
             else
               exitInternalError s!"{e}"
@@ -407,9 +407,7 @@ def laurelAnalyzeToGotoCommand : Command where
               if procs.isEmpty || hasAnyCover then exitKnownLimitation s!"{e}"
               IO.eprintln f!"warning: {e}; its body is not emitted and its applications remain uninterpreted"
             | none =>
-              if CoreToGOTO.cbmcErrorIsKnownRouteLimitation e ||
-                  f.body.toList.any (fun body =>
-                    CoreToGOTO.cbmcErrorMatchesKnownRejection e [body]) then
+              if functionErrorIsCbmcKnownLimitation f sourceText e then
                 exitKnownLimitation s!"{e}"
               else
                 exitInternalError s!"{e}"

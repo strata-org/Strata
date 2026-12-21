@@ -29,7 +29,7 @@ open Core Lambda Imperative
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst default n
 private def md : MetaData Expression := #[]
-private def v (n : String) : Expression.Expr := .fvar default (id n) (some .int)
+private def v (n : String) : Expression.Expr := .read default (id n) (some .int)
 private def lt (x : String) (e : Expression.Expr) : Expression.Expr :=
   .app default (.app default intLtOp (v x)) e
 private def plus1 (x : String) : Expression.Expr := .app default (.app default intAddOp (v x)) (int 1)

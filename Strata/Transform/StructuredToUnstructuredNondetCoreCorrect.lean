@@ -55,32 +55,31 @@ theorem embedStmts_noLoops (bs : List (Stmt P (Cmd P))) :
       simp only [embedStmt, Stmt.noLoops_ite, embedStmts_noLoops t, embedStmts_noLoops f]
     | .loop _ _ _ _ _ => simp [embedStmt, Stmt.noLoops_loop]
     | .exit l md => simp [embedStmt, Stmt.noLoops_exit]
-    | .typeDecl tc md => simp [embedStmt, Stmt.noLoops_typeDecl]
 termination_by sizeOf bs
 
 variable [HasBoolOps P] [HasIdent P] [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P]
 
 /-- Embedding the blocks of a lowering. -/
-@[expose] def embedDetBlocks (bs : DetBlocks String (Cmd P) P) : DetBlocks String (CmdExt P) P :=
-  bs.map fun lb => (lb.1, embedDetBlock lb.2)
+@[expose] def embedBasicBlocks (bs : BasicBlocks String (Cmd P) P) : BasicBlocks String (CmdExt P) P :=
+  bs.map fun lb => (lb.1, embedBasicBlock lb.2)
 
 omit [HasIdent P] [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] in
 /-- Flushing embedded pending commands emits the embedded blocks. -/
 private theorem flushCmds_embed (pfx : String) (accum : List (Cmd P))
-    (tr? : Option (DetTransferCmd String P)) (k : String) (gen : StringGenState) :
+    (tr? : Option (TransferCmd String P)) (k : String) (gen : StringGenState) :
     flushCmds (CmdT := CmdExt P) pfx (accum.map embedCommand) tr? k gen =
       (((flushCmds pfx accum tr? k gen).1.1,
-        embedDetBlocks (flushCmds pfx accum tr? k gen).1.2),
+        embedBasicBlocks (flushCmds pfx accum tr? k gen).1.2),
         (flushCmds pfx accum tr? k gen).2) := by
   unfold flushCmds
   rcases h : StringGenState.gen pfx gen with ⟨l, g'⟩
   cases tr? with
   | none =>
     by_cases ha : accum = [] <;>
-      simp [ha, bind, pure, StateT.bind, StateT.pure, h, embedDetBlocks, embedDetBlock,
+      simp [ha, bind, pure, StateT.bind, StateT.pure, h, embedBasicBlocks, embedBasicBlock,
         List.map_reverse]
   | some tr =>
-    simp [bind, pure, StateT.bind, StateT.pure, h, embedDetBlocks, embedDetBlock,
+    simp [bind, pure, StateT.bind, StateT.pure, h, embedBasicBlocks, embedBasicBlock,
       List.map_reverse]
 
 /-- **Lowering an embedded loop-free list emits the embedded blocks** of the lowering of the
@@ -90,7 +89,7 @@ theorem stmtsToBlocks_embed (k : String) (bs : List (Stmt P (Cmd P)))
     (accum : List (Cmd P)) (gen : StringGenState) :
     stmtsToBlocks (CmdT := CmdExt P) k (embedStmts bs) exitConts (accum.map embedCommand) gen =
       (((stmtsToBlocks k bs exitConts accum gen).1.1,
-        embedDetBlocks (stmtsToBlocks k bs exitConts accum gen).1.2),
+        embedBasicBlocks (stmtsToBlocks k bs exitConts accum gen).1.2),
         (stmtsToBlocks k bs exitConts accum gen).2) := by
   match bs with
   | [] =>
@@ -101,10 +100,6 @@ theorem stmtsToBlocks_embed (k : String) (bs : List (Stmt P (Cmd P)))
     simp only [embedStmts, embedStmt]
     unfold stmtsToBlocks
     exact stmtsToBlocks_embed k rest (noLoops_tail' hnl) exitConts (c :: accum) gen
-  | .typeDecl t md :: rest =>
-    simp only [embedStmts, embedStmt]
-    unfold stmtsToBlocks
-    exact stmtsToBlocks_embed k rest (noLoops_tail' hnl) exitConts accum gen
   | .exit l md :: rest =>
     simp only [embedStmts, embedStmt]
     unfold stmtsToBlocks
@@ -126,7 +121,7 @@ theorem stmtsToBlocks_embed (k : String) (bs : List (Stmt P (Cmd P)))
     rw [h3] at e3
     simp only [List.map_nil] at e1 e2
     simp only [bind, StateT.bind, h1, h2, h3, e1, e2, e3]
-    split <;> simp [pure, StateT.pure, embedDetBlocks, embedDetBlock]
+    split <;> simp [pure, StateT.pure, embedBasicBlocks, embedBasicBlock]
   | .ite g t f md :: rest =>
     have hh := noLoops_head' hnl
     rw [Stmt.noLoops_ite, Bool.and_eq_true] at hh
@@ -151,7 +146,7 @@ theorem stmtsToBlocks_embed (k : String) (bs : List (Stmt P (Cmd P)))
       rw [h4] at e4
       simp only [List.map_append, List.map_nil] at e4
       simp only [bind, StateT.bind, h1, hl, h2, h3, e1, e2, e3, e4, h4, pure, StateT.pure]
-      simp [embedDetBlocks]
+      simp [embedBasicBlocks]
     | nondet =>
       rcases hx : StringGenState.gen nondetItePrefix g3 with ⟨xn, gn⟩
       rcases h4 : flushCmds (P := P) (CmdT := Cmd P) iteFlushPrefix
@@ -173,7 +168,7 @@ theorem stmtsToBlocks_embed (k : String) (bs : List (Stmt P (Cmd P)))
           (accum ++ [Cmd.init (HasIdent.ident xn) HasBool.boolTy .nondet synthesizedMd])
           (some (.condGoto (HasFvar.mkFvar (HasIdent.ident xn)) tl fl .empty)) l gn =
           ((ae, abs), g4) := h4
-      simp [embedDetBlocks, h4']
+      simp [embedBasicBlocks, h4']
   | .loop g m i body md :: rest =>
     have h := noLoops_head' hnl
     rw [Stmt.noLoops_loop] at h
@@ -191,7 +186,7 @@ theorem stmtsToCFG_embed (bs : List (Stmt P (Cmd P))) (hnl : Block.noLoops bs = 
     (StringGenState.gen endPrefix StringGenState.emp).2 with ⟨⟨e, b⟩, g⟩
   rw [hr] at h
   simp [stmtsToCFG, stmtsToCFGM, bind, StateT.bind, pure, StateT.pure, h, hr, embedCFG,
-    embedDetBlocks, embedDetBlock]
+    embedBasicBlocks, embedBasicBlock]
 
 end Imperative
 

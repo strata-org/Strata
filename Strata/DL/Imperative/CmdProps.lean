@@ -56,7 +56,7 @@ public section
 @[simp] theorem Cmd.hasHavoc_eq {P : PureExpr}
     (ident : P.Ident) (md : MetaData P) :
     (HasHavoc.havoc (P := P) (CmdT := Cmd P) ident md) =
-      Cmd.set ident .nondet md :=
+      Cmd.set (P.ofIdent ident) .nondet md :=
   rfl
 
 /-- Extended-command initialization wraps the base initialization. -/
@@ -70,7 +70,7 @@ public section
 @[simp] theorem CmdExt.hasHavoc_eq {P : PureExpr}
     (ident : P.Ident) (md : MetaData P) :
     (HasHavoc.havoc (P := P) (CmdT := CmdExt P) ident md) =
-      CmdExt.cmd (Cmd.set ident .nondet md) :=
+      CmdExt.cmd (Cmd.set (P.ofIdent ident) .nondet md) :=
   rfl
 
 /-- An initialization command defines exactly its target register. -/
@@ -104,7 +104,8 @@ theorem havoc_modVars {P : PureExpr} [HasFvars P]
     (x : P.Ident) (md : MetaData P) :
     HasVarsImp.modifiedVars
       (HasHavoc.havoc (P := P) (CmdT := Cmd P) x md) = [x] := by
-  with_unfolding_all rfl
+  show Cmd.modifiedVars (Cmd.set (P.ofIdent x) .nondet md) = [x]
+  simp [Cmd.modifiedVars]
 
 variable {P : PureExpr}
 
@@ -276,7 +277,7 @@ theorem Cmd.modifiedVars_substIdentMany [HasSubstFvar P]
     (scope : List (P.Ident × P.Ident)) (c : Cmd P) :
     Cmd.modifiedVars (Cmd.substIdentMany scope c)
       = (Cmd.modifiedVars c).map (renameLookup scope) := by
-  cases c <;> simp only [Cmd.substIdentMany, Cmd.modifiedVars, List.map_cons, List.map_nil]
+  cases c <;> simp [Cmd.substIdentMany, Cmd.modifiedVars]
 
 /-- A `substIdentMany`-rewritten command with no defined vars still contributes no
 init vars: renaming preserves a command's defined variables, so a command that
@@ -289,7 +290,7 @@ theorem Stmt.initVars_cmd_substIdentMany_of_definedVars_nil [HasSubstFvar P] [Ha
 /-- A `set` command rewritten by `substIdentMany` contributes no init vars
 (`set` is not an `init`, so its `definedVars` is empty). -/
 theorem Stmt.initVars_cmd_substIdentMany_set [HasSubstFvar P] [HasFvars P]
-    (scope : List (P.Ident × P.Ident)) (name : P.Ident)
+    (scope : List (P.Ident × P.Ident)) (name : P.Location)
     (e : ExprOrNondet P) (md : MetaData P) :
     Stmt.initVars (P := P) (Stmt.cmd (Cmd.substIdentMany scope (Cmd.set name e md))) = [] :=
   Stmt.initVars_cmd_substIdentMany_of_definedVars_nil scope _ rfl
@@ -329,14 +330,6 @@ theorem ExprOrNondet.map_id (f : P.Expr → P.Expr) (hf : ∀ e, f e = e) (e : E
 section
 variable [HasFvars P]
 
-/-- The free variables of a deterministic guard or right-hand side are those of its
-    expression. -/
-theorem ExprOrNondet.getVars_det (e : P.Expr) :
-    (ExprOrNondet.det e).getVars = HasFvars.getFvars e := (rfl)
-
-/-- A nondeterministic guard or right-hand side has no free variables. -/
-theorem ExprOrNondet.getVars_nondet : (ExprOrNondet.nondet : ExprOrNondet P).getVars = [] := (rfl)
-
 /-- An annotated read of a guard or right-hand side is one of its free variables. -/
 theorem ExprOrNondet.mem_getVars_of_typed [HasFvar P] [LawfulHasFvars P] (e : ExprOrNondet P)
     {x : P.Ident} {ty : P.Ty} (h : (x, ty) ∈ e.getTypedVars) : x ∈ e.getVars := by
@@ -348,7 +341,8 @@ theorem ExprOrNondet.mem_getVars_of_typed [HasFvar P] [LawfulHasFvars P] (e : Ex
 theorem Cmd.mem_getVars_of_typed [HasFvar P] [LawfulHasFvars P] (c : Cmd P) {x : P.Ident}
     {ty : P.Ty} (h : (x, ty) ∈ Cmd.getTypedVars c) : x ∈ Cmd.getVars c := by
   cases c with
-  | init _ _ e _ | set _ e _ => exact ExprOrNondet.mem_getVars_of_typed e h
+  | init _ _ e _ => exact ExprOrNondet.mem_getVars_of_typed e h
+  | set _ e _ => exact List.mem_append_right _ (ExprOrNondet.mem_getVars_of_typed e h)
   | assert _ e _ | assume _ e _ | cover _ e _ =>
     exact LawfulHasFvars.mem_getFvars_of_typed _ _ _ h
 

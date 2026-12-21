@@ -8,6 +8,7 @@ module
 meta import Strata.Languages.Core.SMTEncoder
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -31,6 +32,8 @@ adjusted `SMT.Result`. The satisfying condition tested is:
 meta section
 
 namespace Core.ModelValidationTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 open Core _root_.Lambda Strata.SMT
 open Imperative (PathConditionEntry ExprOrNondet ProofObligation)
 
@@ -46,24 +49,24 @@ private def fuel : Nat := Core.vcCheckDefaultFuel
 /-- The identifier named `s`. -/
 private def mkId (s : String) : Expression.Ident := ⟨s, ()⟩
 /-- The free variable `s`, annotated `int`. -/
-private def fv (s : String) : LExpr CoreLParams.mono := .fvar default (mkId s) (some .int)
+private def fv (s : String) : Core.CoreExpr := .read default (mkId s) (some .int)
 /-- The integer literal `n`. -/
-private def i (n : Int) : LExpr CoreLParams.mono := .intConst default n
+private def i (n : Int) : Core.CoreExpr := .intConst default n
 /-- The equality `a == b`. -/
-private def eqE (a b : LExpr CoreLParams.mono) : LExpr CoreLParams.mono := .eq default a b
+private def eqE (a b : Core.CoreExpr) : Core.CoreExpr := .eq default a b
 
 /-- A lifted-model binding tagged as a value (`value? = true`). -/
-private def valBind (s : String) (e : LExpr CoreLParams.mono)
-    : Expression.Ident × LExpr CoreLParams.mono × Bool := (mkId s, e, true)
+private def valBind (s : String) (e : Core.CoreExpr)
+    : Expression.Ident × Core.CoreExpr × Bool := (mkId s, e, true)
 /-- A lifted-model binding whose source value was unliftable (`value? = false`);
     the VC check's valuation (`modelValuation`) leaves it unbound. -/
-private def nonValBind (s : String) (e : LExpr CoreLParams.mono)
-    : Expression.Ident × LExpr CoreLParams.mono × Bool := (mkId s, e, false)
+private def nonValBind (s : String) (e : Core.CoreExpr)
+    : Expression.Ident × Core.CoreExpr × Bool := (mkId s, e, false)
 
 /-- A `ProofObligation` with the given assumption exprs (as one `PathCondition`)
     and goal. -/
-private def mkOb (assumptions : List (LExpr CoreLParams.mono))
-    (goal : LExpr CoreLParams.mono) : ProofObligation Expression :=
+private def mkOb (assumptions : List (Core.CoreExpr))
+    (goal : Core.CoreExpr) : ProofObligation Expression :=
   { label := "t", property := .assert,
     assumptions := [assumptions.map (fun e => .assumption "a" e #[])],
     obligation := goal, metadata := {} }
@@ -71,7 +74,7 @@ private def mkOb (assumptions : List (LExpr CoreLParams.mono))
 /-- A `ProofObligation` with structured assumption entries (to test `.varDecl`
     and `.distinct`). -/
 private def mkObEntries (entries : List (PathConditionEntry Expression))
-    (goal : LExpr CoreLParams.mono) : ProofObligation Expression :=
+    (goal : Core.CoreExpr) : ProofObligation Expression :=
   { label := "t", property := .assert,
     assumptions := [entries], obligation := goal, metadata := {} }
 
@@ -139,14 +142,14 @@ private def mkObEntries (entries : List (PathConditionEntry Expression))
 -- Obligations whose CSE temporaries read unannotated program constants are therefore
 -- can't-validate.
 #guard runVCCheck F fuel [valBind "x" (i 0)]
-    (mkOb [] (eqE (.fvar default (mkId "z") none) (i 42))) (isValidityCheck := Bool.true)
+    (mkOb [] (eqE (.read default (mkId "z") none) (i 42))) (isValidityCheck := Bool.true)
   == .cantValidate "goal did not reduce to a boolean"
 
 -- Quantified-P: an assumption `∀ q : int. q == q` does not reduce under
 -- `LExpr.eval`, so P is stuck ⇒ can't-validate. The conjunct is NOT skipped or
 -- assumed true.
 /-- The quantified assumption `∀ q : int. q == q`. -/
-private def forallQ : LExpr CoreLParams.mono :=
+private def forallQ : Core.CoreExpr :=
   LExpr.all default "q" (some .int) (eqE (.bvar default 0) (.bvar default 0))
 
 #guard runVCCheck F fuel [valBind "x" (i 0)]
@@ -177,7 +180,7 @@ private def mapII : LMonoTy := .tcons "Map" [.int, .int]
 private def arr (a b : LMonoTy) : LMonoTy := .tcons "arrow" [a, b]
 /-- The map of type `Map int int` that `mapConst(0)` is, updated at the keys of `kvs`, in
     order. -/
-private def mapOf (kvs : List (Int × Int)) : LExpr CoreLParams.mono :=
+private def mapOf (kvs : List (Int × Int)) : Core.CoreExpr :=
   kvs.foldl (fun m (k, v) => LExpr.mkApp default
       (.op default ⟨"update", ()⟩ (some (arr mapII (arr .int (arr .int mapII))))) [m, i k, i v])
     (LExpr.mkApp default (.op default ⟨"mapConst", ()⟩ (some (arr .int mapII))) [i 0])
@@ -278,12 +281,13 @@ private def cexTrivial : Imperative.CexA Expression Command :=
     oracle := [] }
 
 /-- A lone claim: the `Fail` shape. -/
-private def claimOnly : BackLinkOutcome Expression Command := ⟨[], some (cexTrivial, 1)⟩
+private def claimOnly : BackLinkOutcome Expression Command := ⟨[], .confirmed cexTrivial 1⟩
 /-- An unconfirmed slice alone. -/
-private def sliceOnly : BackLinkOutcome Expression Command := ⟨[cexTrivial], none⟩
+private def sliceOnly : BackLinkOutcome Expression Command := ⟨[cexTrivial],
+    .unconfirmed .notGenuine⟩
 /-- An unconfirmed slice followed by a claim. -/
 private def sliceThenClaim : BackLinkOutcome Expression Command :=
-  ⟨[cexTrivial], some (cexTrivial, 1)⟩
+  ⟨[cexTrivial], .confirmed cexTrivial 1⟩
 
 /-- An outcome with `.unsat` satisfiability and `.sat` validity (model `x = 0`). -/
 private def oSatVal : VCOutcome :=

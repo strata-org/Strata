@@ -326,12 +326,14 @@ theorem cfgCfgInv_stepE {l : Type} [BEq l]
   have h' : StepCFGGE P (EvalCommandVT (Calls.CmdExt.sem (Hdr := Hdr)) π) (a, ()) emitted
       (b, ()) := by
     cases h with
-    | fetch h => exact StepCFGStateE.fetch (s := (_, ())) h
+    | fetch h => exact StepCFGGeneric.fetch (m := (_, ())) h
     | step_cmd h =>
-      exact StepCFGStateE.step_cmd (s := (_, ())) (r := (_, ())) (evalCommandVT_of_ET h)
-    | goto_true h => exact StepCFGStateE.goto_true (s := (_, ())) h
-    | goto_false h => exact StepCFGStateE.goto_false (s := (_, ())) h
-    | finish => exact StepCFGStateE.finish (s := (_, ()))
+      exact StepCFGGeneric.step_cmd (m := (_, ())) (m' := (_, ())) (evalCommandVT_of_ET h)
+    | goto_true h => exact StepCFGGeneric.goto_true (m := (_, ())) h
+    | goto_false h => exact StepCFGGeneric.goto_false (m := (_, ())) h
+    | nondet_true => exact StepCFGGeneric.nondet_true (m := (_, ()))
+    | nondet_false => exact StepCFGGeneric.nondet_false (m := (_, ()))
+    | finish => exact StepCFGGeneric.finish (m := (_, ()))
   exact cfgCfgInvV_stepE _ π fac h' hinv
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
@@ -844,7 +846,7 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
       {args : List (CallArg P)} {md : MetaData P}
       {p : Procedure P (CmdExt P) Hdr} {σAO : SemanticStore P} {g g' : DetCFG P (CmdExt P)}
       {cfgEvs : Trace P} {t : String} {c : CmdExt P} {cs : List (CmdExt P)}
-      {tr : DetTransferCmd String P} {ρ : Env P} {cmdEvs : Trace P} :
+      {tr : TransferCmd String P} {ρ : Env P} {cmdEvs : Trace P} :
       StepStmtStarE P (EvalCmdExtE π) start outerEvs C →
       CallActive C pn tyArgs args md env →
       typeInstantiatedCallee π pn tyArgs = some p →
@@ -933,7 +935,7 @@ inductive CFGInterrupted (π : String → Option (Procedure P (CmdExt P) Hdr)) :
       StepCFGStarE P (EvalCmdExtE π) c evs mid → CFGInterrupted π c evs
   /-- A run that stops inside its command `cmd`. -/
   | inCmd {c : CFGConfig String (CmdExt P) P} {cfgEvs cmdEvs : Trace P} {g : DetCFG P (CmdExt P)}
-      {t : String} {cmd : CmdExt P} {cs : List (CmdExt P)} {tr : DetTransferCmd String P}
+      {t : String} {cmd : CmdExt P} {cs : List (CmdExt P)} {tr : TransferCmd String P}
       {ρ : Env P} :
       StepCFGStarE P (EvalCmdExtE π) c cfgEvs (.inBlock g t (cmd :: cs) tr ρ) →
       InterruptedSound π (.stmt (.cmd cmd) ⟨ρ.store, c.getEnv.factory⟩) cmdEvs →
@@ -1023,7 +1025,7 @@ private theorem obs_resolveGuard_trace (obs : InterpObs P m)
     obs.trace st' = obs.trace st := by
   cases g with
   | det c =>
-    simp only [resolveGuard] at h
+    simp only [resolveGuard, InterpMeter.evalE_unmetered] at h
     split at h
     · split at h <;> simp only [InterpObs.run_pure, InterpObs.branch_stuck, Prod.mk.injEq] at h <;>
         rw [← h.2]
@@ -1202,7 +1204,7 @@ private theorem obs_stepCmd_base_err (obs : InterpObs P m)
     all_goals try (rw [hemitStep]; rfl)
     exact .clean (StepStmtStarE.single (StepStmtE.step_cmd (EvalCmdExtE.cmd_sem (by constructor))))
   all_goals
-    simp only [stepCmd_cmd, stepBaseCmdStore] at h
+    simp only [stepCmd_cmd, stepBaseCmdStore, InterpMeter.evalE_unmetered] at h
     (repeat' first | split at h | simp only [obs.run_bind, obs.run_pure, obs.run_throw] at h)
   all_goals cases h
   all_goals
@@ -1226,7 +1228,7 @@ private theorem obs_havocVarList_trace (obs : InterpObs P m)
     rw [← h.2]
   | x :: xs, store, cfgr, st, res, st', h => by
     have hb : ∀ (res' : Except StopReason (IStore P)) (s : obs.St),
-        obs.run (stepBaseCmdStore fuel fac store (.set x .nondet MetaData.empty)) cfgr st =
+        obs.run (stepBaseCmdStore fuel fac store (.set (P.ofIdent x) .nondet MetaData.empty)) cfgr st =
           (res', s) → obs.trace s = obs.trace st := by
       intro _ _ h
       simp only [stepBaseCmdStore] at h
@@ -1290,26 +1292,43 @@ private theorem callee_run_err [InterpLangBool P] (obs : InterpObs P m)
 
 omit [HasFvar P] [HasFvars P] [CallLangWF P] [HasOldIdent P]
     [ProcedureHeader P Hdr] [ProcedureTypeInstantiation P Hdr] [LawfulMonad m] in
-/-- A throwing CFG step either leaves the state alone, or is a throwing command step of the store
-    stepper on the first residual command of the current block. -/
+/-- A throwing CFG step either leaves the trace alone (it throws before any command, or at a
+    nondeterministic jump, whose `choose` emits nothing), or is a throwing command step of the
+    store stepper on the first residual command of the current block. -/
 private theorem stepInterpCFG_err (obs : InterpObs P m) (S : StepCmdStoreM P (CmdExt P) m)
+    (hchooseErr : ∀ (f : InterpLang.RFactory P) (store : RStore P) (ty : P.Ty)
+        (cfgr : obs.Cfg) (st : obs.St) (e : StopReason) (st' : obs.St),
+        obs.run (InterpEffects.choose (P := P) f store ty) cfgr st = (.error e, st') →
+        obs.trace st' = obs.trace st)
     (n : Nat) (c : ICFGConfig String (CmdExt P) P)
     {cfgr : obs.Cfg} {st st' : obs.St} {r : StopReason}
     (h : obs.run (stepInterpCFG S n c) cfgr st = (.error r, st')) :
-    st' = st ∨ ∃ g t c' cs tr ρ, c = .inBlock g t (c' :: cs) tr ρ ∧
+    obs.trace st' = obs.trace st ∨ ∃ g t c' cs tr ρ, c = .inBlock g t (c' :: cs) tr ρ ∧
       ∃ r', obs.run (S n ρ.factory ρ.store c') cfgr st = (.error r', st') := by
-  fun_cases stepInterpCFG <;> simp only [stepInterpCFG] at h <;>
-    (repeat' first
-      | split at h
-      | simp only [obs.run_pure, obs.run_throw, obs.run_bind, Prod.mk.injEq, reduceCtorEq,
-          false_and] at h) <;>
-    grind
+  fun_cases stepInterpCFG <;> simp only [stepInterpCFG, InterpMeter.evalE_unmetered] at h <;> first
+    | ((repeat' first
+        | split at h
+        | simp only [obs.run_pure, obs.run_throw, obs.run_bind, Prod.mk.injEq, reduceCtorEq,
+            false_and] at h) <;>
+      grind)
+    | -- A nondeterministic jump: `choose` fails, or gives a non-Boolean; neither emits.
+      (left
+       rw [obs.run_bind] at h
+       split at h
+       · rename_i v s hch
+         have hs := (obs.choose_sound _ _ _ _ _ _ _ hch).2
+         split at h <;> simp only [obs.run_pure, obs.run_throw, Prod.mk.injEq, reduceCtorEq,
+           false_and] at h
+         rw [← h.2, hs]
+       · rename_i e s hch
+         obtain ⟨-, rfl⟩ := Prod.mk.inj h
+         exact hchooseErr _ _ _ _ _ _ _ hch)
 
 omit [LawfulMonad m] in
 /-- Assume every successful step `stepCmd π .contract d k` from a configuration with a well-formed
-    factory satisfying `CfgInv π` is one reference step over `EvalCommandET π` (`IH`), and every
-    throwing one records events certified by `InterruptedSound π` (`IHerr`).  Then a throwing
-    run of `runInterpCFG` over the store stepper of `stepCmd π .contract d k`, at a well-formed
+    factory satisfying `CfgInv π` is one reference step over `EvalCommandET π` (`IH`), every
+    throwing one records events certified by `InterruptedSound π` (`IHerr`), and a throwing
+    `choose` leaves the trace unchanged.  Then a throwing run of `runInterpCFG` over the store stepper of `stepCmd π .contract d k`, at a well-formed
     factory
     `fac`, from a configuration satisfying `CFGCfgInv`, recorded the events of a CFG reference
     run from that configuration, possibly followed by events certified from the configuration
@@ -1318,6 +1337,10 @@ omit [LawfulMonad m] in
 private theorem cfg_run_err [InterpLangBool P] (obs : InterpObs P m)
     (π : String → Option (Procedure P (CmdExt P) Hdr))
     (hEval : BoundedEvalSoundAt P F)
+    (hchooseErr : ∀ (f : InterpLang.RFactory P) (store : RStore P) (ty : P.Ty)
+        (cfgr : obs.Cfg) (st : obs.St) (e : StopReason) (st' : obs.St),
+        obs.run (InterpEffects.choose (P := P) f store ty) cfgr st = (.error e, st') →
+        obs.trace st' = obs.trace st)
     {k d : Nat}
     (IH : ∀ (_fuel : Nat) (cmd : CmdExt P) (env : IEnv P) (cfg' : IConfig P (CmdExt P))
         (cfgr : obs.Cfg) (st st' : obs.St),
@@ -1368,8 +1391,8 @@ private theorem cfg_run_err [InterpLangBool P] (obs : InterpObs P m)
       | inCmd R hcmd => exact List.append_assoc .. ▸ .inCmd (.step _ _ _ _ _ hstepE R) (hF ▸ hcmd)
     · rename_i r' s hs
       obtain ⟨-, rfl⟩ := Prod.mk.inj h
-      rcases stepInterpCFG_err obs _ _ _ hs with rfl | ⟨g, t, c', cs, tr, ρ, rfl, r'', he⟩
-      · exact ⟨[], .between (.refl _), rfl⟩
+      rcases stepInterpCFG_err obs _ hchooseErr _ _ hs with htr | ⟨g, t, c', cs, tr, ρ, rfl, r'', he⟩
+      · exact ⟨[], .between (.refl _), by simp [htr]⟩
       · rw [obs.run_bind] at he
         split at he
         · simp only [obs.run_pure, Prod.mk.injEq, reduceCtorEq, false_and] at he
@@ -1479,7 +1502,7 @@ private theorem runCallee_err [InterpLangBool P] (obs : InterpObs P m)
         h.2 ▸ htr⟩
     · rename_i r' s hrun
       obtain ⟨revs, hc, ht⟩ :=
-        cfg_run_err obs π hEval IH IHerr hfac _ _ _ _ _ _ (hdA g) hInv hrun
+        cfg_run_err obs π hEval hchooseErr IH IHerr hfac _ _ _ _ _ _ (hdA g) hInv hrun
       exact ⟨revs, .inr ⟨g, rfl, hA ▸ hc⟩, (Prod.mk.inj h).2 ▸ ht⟩
   | abstract => simp [hb] at hnabs
 
@@ -1743,7 +1766,7 @@ private theorem call_cmd_errArm [InterpLangBool P] (obs : InterpObs P m)
   have ih := ih d
   have A := fun k => call_cmd_arm obs π hprocs hEval (F := F) k d
   rw [stepCmd, stepCmdWith] at h
-  simp only [CmdExt.view, dispatchCall, callBody] at h
+  simp only [CmdExt.view, dispatchCall, callBody, Calls.evalListE_unmetered] at h
   repeat' first
     | rw [obs_run_throw_bind] at h
     | split at h
@@ -1907,7 +1930,7 @@ theorem cfg_replayRun_interruptedSound [InterpLangBool P]
       IH hfac (c := istart) (cfgr := cfg) (st := st) hd hinv hrun
     exact ⟨revs, .between (R.imp fun _ _ _ => .imp fun _ _ _ _ _ => And.left), htr⟩
   | error r =>
-    exact cfg_run_err (obsReplay (P := P)) π hEval (k := fuel) (d := d) IH
+    exact cfg_run_err (obsReplay (P := P)) π hEval replayRun_choose_err (k := fuel) (d := d) IH
       (fun cmd env cfgr st st' r h hf hd hrf hi =>
         call_cmd_errArm (obsReplay (P := P)) π hprocs hEval
           (fun _ _ _ => congrArg _ (replayRun_emit_state ..)) replayRun_choose_err fuel d cmd env
@@ -2098,7 +2121,9 @@ private theorem stepCFGStarE_avoid_of {E : EvalCmdParamE P (CmdExt P) (Event P)}
       simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hc
       have := hE _ _ _ _ _ he
       grind [CFGConfig.allCmds]
-    | _ => grind [CFGConfig.allCmds, CFG.allCmds]
+    | _ =>
+      dsimp only [BlockLike.commands, BlockLike.transfer] at *
+      grind [CFGConfig.allCmds, CFG.allCmds]
 
 omit [CallLangWF P] [InterpLang P] in
 /-- Under `TargetNotInProcs`, a reference evaluation of a command that avoids the target emits no
@@ -2309,7 +2334,7 @@ theorem cfgInterrupted_flat_of_targetReached
       obtain ⟨σ', he⟩ := stepStmtStarE_cmd_of_mem R1 hm1
       rw [R.preserves_factory] at he
       have hs : StepCFGE P (EvalCmdExtE π) (.inBlock g t (cmd :: cs) tr ρ) evs1
-          (.inBlock g t cs tr { ρ with store := σ' }) := StepCFGStateE.step_cmd he
+          (.inBlock g t cs tr { ρ with store := σ' }) := StepCFGGeneric.step_cmd he
       exact ⟨cfgEvs ++ evs1, _, ReflTransTrace.trans _ R
         (by simpa using ReflTransTrace.step _ _ _ _ _ hs (.refl _)),
         List.mem_append_right _ hm1⟩

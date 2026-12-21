@@ -14,6 +14,7 @@ import all Strata.DL.Lambda.Denote.LExprAnnotated
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.Languages.Core.InstExprTyping
+import Strata.Languages.Core.ExpressionsProps
 
 /-! # Typed Core expressions
 
@@ -41,13 +42,6 @@ public section
 @[expose] def Expression.Typed (e : Expression.Expr) (ty : Expression.Ty) : Prop :=
   ∃ τ, ty.toMonoType? = some τ ∧ τ.IsGround ∧
     (∀ x τ?, (x, τ?) ∈ LExpr.freeVars e → ∃ τx, τ? = some τx ∧ τx.IsGround) ∧ e.HasTypeA [] τ
-
-/-- An annotated free-variable occurrence of a Core expression is one of its annotated
-    occurrences as a monomorphic type scheme. -/
-private theorem mem_typedFvars {e : Expression.Expr} {x : Expression.Ident} {τ : LMonoTy}
-    (h : (x, some τ) ∈ LExpr.freeVars e) :
-    (x, LTy.forAll [] τ) ∈ HasFvars.getTypedFvars (P := Expression) e :=
-  List.mem_filterMap.2 ⟨(x, some τ), h, rfl⟩
 
 /-- A conditional is typed at `ty` exactly when its condition is typed at `bool` and its arms
     at `ty`, whatever the conditional's source location. -/
@@ -81,7 +75,7 @@ theorem typedLaws :
     obtain ⟨τ, hτ, hgr, ha, hT⟩ := he
     have himg : ∀ x τx r, (x, some τx) ∈ LExpr.freeVars e → g x = some r →
         Expression.Typed r (.forAll [] τx) := fun x τx r hx hr =>
-      hg (x, .forAll [] τx) (mem_typedFvars hx) r hr
+      hg (x, .forAll [] τx) (Expression.mem_typedFvars_iff.2 ⟨τx, hx, rfl⟩) r hr
     refine ⟨τ, hτ, hgr, fun x τ? hx => ?_,
       LExpr.HasTypeA_substFvarsBy (fun x tyo r hx hr Δ' => ?_) hT⟩
     · rcases LExpr.mem_freeVars_substFvarsBy hx with ⟨hx, -⟩ | ⟨y, tyy, r, hy, hgy, hr⟩
@@ -103,22 +97,22 @@ theorem typedLaws :
     cases e <;> simp only [HasFvar.getFvar, reduceCtorEq, Option.some.injEq] at hy
     subst hy
     rename_i m ann
-    obtain ⟨τx, rfl, -⟩ := ha m ann (by simp [LExpr.freeVars])
+    obtain ⟨τx, rfl, -⟩ := ha m ann (by simp)
     cases hT
     cases ty with
     | forAll vs t =>
       cases vs with
       | nil =>
         cases hτ
-        exact List.mem_filterMap.2 ⟨(_, some _), by simp [LExpr.freeVars], rfl⟩
+        exact List.mem_filterMap.2 ⟨(_, some _), by simp, rfl⟩
       | cons => simp [LTy.toMonoType?] at hτ
   var {e ty p} y he hp := by
     obtain ⟨⟨x, τ?⟩, hx, hp⟩ := List.mem_filterMap.1 hp
     obtain ⟨-, -, -, ha, -⟩ := he
     obtain ⟨τx, rfl, hg⟩ := ha x τ? hx
     cases hp
-    refine ⟨τx, rfl, hg, fun z τz hz => ?_, .fvar⟩
-    simp only [HasFvar.mkVar, HasFvar.mkTypedFvar, LTy.toMonoType?, LExpr.freeVars,
+    refine ⟨τx, rfl, hg, fun z τz hz => ?_, .read (fun c hc => by simp at hc)⟩
+    simp only [HasFvar.mkVar, HasFvar.mkTypedFvar, LTy.toMonoType?, LExpr.freeVars_read_identifier,
       List.mem_singleton, Prod.mk.injEq] at hz
     exact ⟨τx, hz.2, hg⟩
 
@@ -136,7 +130,7 @@ private theorem constFold_ty : ∀ {e : Expression.Expr} {c : LConst} {τ : LMon
 
 /-- **`true` is a Boolean Core expression** (`Core.Expression.Typed` at the Boolean type). -/
 theorem Expression.Typed_tt : Expression.Typed (HasBool.tt (P := Expression)) HasBool.boolTy :=
-  ⟨.bool, rfl, by decide, fun _ _ h => by simp [LExpr.freeVars, HasBool.tt, Core.true] at h,
+  ⟨.bool, rfl, by decide, fun _ _ h => by simp [HasBool.tt, Core.true, LExpr.boolConst] at h,
     .const rfl⟩
 
 /-- **The typing laws of Core expressions under a factory** `fac`: the `TypedOpLaws` of
@@ -153,7 +147,7 @@ theorem typedOpLaws (fac : Lambda.Factory CoreLParams) :
       · exact constFold_ty ‹_› hT
       · exact Option.some.inj
           ((concreteFold_typeCheck hc).symm.trans (LExpr.HasTypeA_to_typeCheck hT))
-    exact ⟨τ, hτ, hgr, fun _ _ hx => by simp [LExpr.freeVars] at hx, hty ▸ .const (opFold_wt hc)⟩
+    exact ⟨τ, hτ, hgr, fun _ _ hx => by simp at hx, hty ▸ .const (opFold_wt hc)⟩
 
 /-- **A typed expression evaluates.**  A Core expression typed at `ty` evaluates, in a store
     binding the variable of each annotated free-variable occurrence to a value of the annotated
@@ -195,6 +189,22 @@ instance : WPIteLang Expression where
     fun x τ hx => hσ _ (List.mem_filterMap.2 ⟨(x, some τ), hx, rfl⟩)
   valueOfTy_bool h := Core.valueOfTy_bool _ _ h
 
+/-- A type is ground: a monomorphic scheme of a ground type. -/
+abbrev GroundTy (ty : Expression.Ty) : Prop := ∃ τ, ty.toMonoType? = some τ ∧ τ.IsGround
+
+/-- `GroundTy` is `LTy.GroundMono`: `toMonoType?` gives a monotype exactly for a scheme with no
+    bound variables. -/
+theorem groundTy_iff_groundMono {ty : Expression.Ty} : GroundTy ty ↔ LTy.GroundMono ty := by
+  constructor
+  · rintro ⟨τ, hτ, hg⟩
+    match ty, hτ with
+    | .forAll [] t, hτ =>
+      simp only [LTy.toMonoType?, Option.some.injEq] at hτ
+      subst hτ
+      exact ⟨_, rfl, hg⟩
+  · rintro ⟨τ, rfl, hg⟩
+    exact ⟨τ, by simp [LTy.toMonoType?], hg⟩
+
 /-- **A well-typed Core statement list**, under the typing `Γ` of the names in scope at its
     entry: `Imperative.Block.WellTyped` for the typed Core expressions (`Expression.Typed`) and
     the ground monomorphic types.  Every expression of `ss` has its type under its own
@@ -203,7 +213,7 @@ instance : WPIteLang Expression where
     (`Core.WP.TypeCheckWPWellTyped`) for the contract-wrapped body of a procedure under the types
     of its parameters. -/
 @[expose] def Statements.WellTyped (Γ : VarTyping Expression) (ss : Statements) : Prop :=
-  Block.WellTyped Expression.Typed (fun ty => ∃ τ, ty.toMonoType? = some τ ∧ τ.IsGround) Γ ss
+  Block.WellTyped Expression.Typed GroundTy Γ ss
 
 end -- public section
 

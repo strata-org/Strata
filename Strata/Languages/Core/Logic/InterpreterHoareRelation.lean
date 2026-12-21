@@ -80,8 +80,8 @@ private theorem stepLit_triple (π : String → Option Procedure) (params : Init
     exact set π params x e md _ _ fun ρ₀ σ' v hpre hev hup => by
       have hv := Option.some.inj (hev.symm.trans (eval_of_evalLit hpre.1 hpre.2 hg hc))
       subst hv
-      cases hup with
-      | update _ hnew hoth => exact ⟨hpre.1, hpre.2.set hnew hoth⟩
+      exact match hup with
+        | .update _ hnew hoth => ⟨hpre.1, hpre.2.set hnew hoth⟩
   · rename_i x ty e md
     obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp h
     exact init π params x ty e md _ _ fun ρ₀ σ' v hpre hev hinit => by

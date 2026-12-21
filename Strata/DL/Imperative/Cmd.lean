@@ -5,9 +5,11 @@
 -/
 module
 
+public import Strata.DL.Imperative.EventKind
 public import Strata.DL.Imperative.MetaData
 public import Strata.DL.Imperative.HasVars
 public import Strata.Util.ListMap
+public import Strata.DL.Imperative.ExprOrNondet
 
 ---------------------------------------------------------------------
 
@@ -23,46 +25,6 @@ programs. These constructs are parameterized by `PureExpr`, which can be
 instantiated with any language construct that does not have side-effects.
 -/
 
-/-! ## Deterministic or Non-deterministic Expressions
-
-`ExprOrNondet` represents a value that is either a deterministic expression or
-a non-deterministic (arbitrary) choice. This is used in commands where the
-right-hand side can be either a concrete expression or a havoc.
--/
-
-/-- A value that is either a deterministic expression or a non-deterministic choice. -/
-inductive ExprOrNondet (P : PureExpr) where
-  /-- A deterministic expression. -/
-  | det (e : P.Expr)
-  /-- A non-deterministic (arbitrary) value. -/
-  | nondet
-  deriving Inhabited
-
-@[grind] def ExprOrNondet.beq [BEq P.Expr] (a b : ExprOrNondet P) : Bool :=
-  match a, b with
-  | .det e1, .det e2 => e1 == e2
-  | .nondet, .nondet => true
-  | _, _ => false
-
-instance [BEq P.Expr] : BEq (ExprOrNondet P) where
-  beq := ExprOrNondet.beq
-
-/-- The expression of a deterministic value, as a list: empty for a
-    non-deterministic one. -/
-def ExprOrNondet.toList : ExprOrNondet P → List P.Expr
-  | .det e => [e]
-  | .nondet => []
-
-theorem ExprOrNondet.beq_eq {P : PureExpr} [DecidableEq P.Expr]
-    (a b : ExprOrNondet P) : ExprOrNondet.beq a b = true ↔ a = b := by
-  solve_beq a b
-
-instance [DecidableEq P.Expr] : DecidableEq (ExprOrNondet P) :=
-  beq_eq_DecidableEq ExprOrNondet.beq ExprOrNondet.beq_eq
-
-instance [DecidableEq P.Expr] : LawfulBEq (ExprOrNondet P) where
-  eq_of_beq h := (ExprOrNondet.beq_eq _ _).mp h
-  rfl := (ExprOrNondet.beq_eq _ _).mpr rfl
 
 /-! ## Assertion and cover identity -/
 
@@ -112,37 +74,83 @@ inductive Cmd (P : PureExpr) : Type where
   | init     (name : P.Ident) (ty : P.Ty) (e : ExprOrNondet P) (md : (MetaData P))
   /-- Assign `e` to a pre-existing variable `name`.
       When `e` is `.nondet`, assigns an arbitrary value (havoc semantics). -/
-  | set      (name : P.Ident) (e : ExprOrNondet P) (md : (MetaData P))
-  /-- Checks if condition `b` is true on _all_ paths on which this command is
-    encountered. Reports an error if `b` does not hold on _any_ of these paths.
-  -/
-  | assert   (label : String) (b : P.Expr) (md : (MetaData P))
-  /-- Ignore any execution state in which `b` is not true. -/
-  | assume   (label : String) (b : P.Expr) (md : (MetaData P))
-  /--
-  Checks if there _exists_ a path that reaches this command and condition `b` is
+  | set      (loc : P.Location) (e : ExprOrNondet P) (md : (MetaData P))
+  /-- Observe condition `b` at this point, as an event of kind `kind`. The state
+    is unchanged whatever `b` evaluates to; the kind tells analyses how to read
+    the observation (see `EventKind`). -/
+  | event    (kind : EventKind) (label : String) (b : P.Expr) (md : (MetaData P))
+
+/-- Checks if condition `b` is true on _all_ paths on which this command is
+  encountered. Reports an error if `b` does not hold on _any_ of these paths. -/
+@[match_pattern] abbrev Cmd.assert {P : PureExpr} (label : String) (b : P.Expr)
+    (md : MetaData P) : Cmd P :=
+  .event .assert label b md
+
+/-- Checks after this command ignore any execution state in which `b` is not
+  true. -/
+@[match_pattern] abbrev Cmd.assume {P : PureExpr} (label : String) (b : P.Expr)
+    (md : MetaData P) : Cmd P :=
+  .event .assume label b md
+
+/-- Checks if there _exists_ a path that reaches this command and condition `b` is
   true. Reports an error otherwise. This is the dual of `assert`, and can be
-  used for coverage analysis.
-  -/
-  | cover    (label : String) (b : P.Expr) (md : (MetaData P))
+  used for coverage analysis. -/
+@[match_pattern] abbrev Cmd.cover {P : PureExpr} (label : String) (b : P.Expr)
+    (md : MetaData P) : Cmd P :=
+  .event .cover label b md
+
+/-- Case analysis on a command with one case per event kind, the default for `cases`:
+    `cases c` gives the goals `init`, `set`, `assert`, `assume` and `cover`. Use
+    `cases c using Cmd.casesOn` for a single `event` case. -/
+@[elab_as_elim, cases_eliminator] def Cmd.casesKind {P : PureExpr} {motive : Cmd P → Sort u}
+    (c : Cmd P)
+    (init : ∀ name ty e md, motive (.init name ty e md))
+    (set : ∀ name e md, motive (.set name e md))
+    (assert : ∀ label b md, motive (.assert label b md))
+    (assume : ∀ label b md, motive (.assume label b md))
+    (cover : ∀ label b md, motive (.cover label b md)) :
+    motive c :=
+  match c with
+  | .init name ty e md => init name ty e md
+  | .set name e md => set name e md
+  | .assert label b md => assert label b md
+  | .assume label b md => assume label b md
+  | .cover label b md => cover label b md
+
+/-- Two assertions are equal exactly when their labels, conditions and metadata are. -/
+theorem Cmd.assert.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
+    (l' : String) (b' : P.Expr) (md' : MetaData P) :
+    (Cmd.assert l b md = Cmd.assert l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
+  simp [Cmd.event.injEq]
+
+/-- Two assumptions are equal exactly when their labels, conditions and metadata are. -/
+theorem Cmd.assume.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
+    (l' : String) (b' : P.Expr) (md' : MetaData P) :
+    (Cmd.assume l b md = Cmd.assume l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
+  simp [Cmd.event.injEq]
+
+/-- Two covers are equal exactly when their labels, conditions and metadata are. -/
+theorem Cmd.cover.injEq {P : PureExpr} (l : String) (b : P.Expr) (md : MetaData P)
+    (l' : String) (b' : P.Expr) (md' : MetaData P) :
+    (Cmd.cover l b md = Cmd.cover l' b' md') = (l = l' ∧ b = b' ∧ md = md') := by
+  simp [Cmd.event.injEq]
 
 abbrev Cmds (P : PureExpr) := List (Cmd P)
 
 instance [Inhabited P.Ident]: Inhabited (Cmd P) where
-  default := .set default .nondet default
+  default := .set (P.ofIdent default) .nondet default
 
-@[grind] def Cmd.beq [BEq P.Ident] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)]
+@[grind] def Cmd.beq [BEq P.Ident] [BEq P.Location] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)]
     (a b : Cmd P) : Bool :=
   match a, b with
   | .init n1 t1 e1 md1, .init n2 t2 e2 md2 =>
     n1 == n2 && t1 == t2 && e1 == e2 && md1 == md2
   | .set n1 e1 md1, .set n2 e2 md2 => n1 == n2 && e1 == e2 && md1 == md2
-  | .assert l1 b1 md1, .assert l2 b2 md2 => l1 == l2 && b1 == b2 && md1 == md2
-  | .assume l1 b1 md1, .assume l2 b2 md2 => l1 == l2 && b1 == b2 && md1 == md2
-  | .cover l1 b1 md1, .cover l2 b2 md2 => l1 == l2 && b1 == b2 && md1 == md2
+  | .event k1 l1 b1 md1, .event k2 l2 b2 md2 =>
+    k1 == k2 && l1 == l2 && b1 == b2 && md1 == md2
   | _, _ => false
 
-instance [BEq P.Ident] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)] : BEq (Cmd P) where
+instance [BEq P.Ident] [BEq P.Location] [BEq P.Ty] [BEq P.Expr] [BEq (MetaData P)] : BEq (Cmd P) where
   beq := Cmd.beq
 
 theorem Cmd.beq_eq {P : PureExpr} [DecidableEq P.Ident] [DecidableEq P.Ty] [DecidableEq P.Expr]
@@ -230,7 +238,7 @@ while the declaration is not, leaving them dangling). -/
     (subst : List (P.Ident × P.Ident)) (c : Cmd P) : Cmd P :=
   match c with
   | .init name ty e md => .init name ty (ExprOrNondet.substIdentMany subst e) md
-  | .set name e md => .set (renameLookup subst name) (ExprOrNondet.substIdentMany subst e) md
+  | .set name e md => .set (P.mapLocIdent (renameLookup subst) name) (ExprOrNondet.substIdentMany subst e) md
   | .assert label b md => .assert label (substFvarManyExpr subst b) md
   | .assume label b md => .assume label (substFvarManyExpr subst b) md
   | .cover label b md => .cover label (substFvarManyExpr subst b) md
@@ -249,7 +257,7 @@ class HasHavoc (P : PureExpr) (CmdT : Type) where
   havoc : P.Ident → MetaData P → CmdT
 
 instance : HasHavoc P (Cmd P) where
-  havoc x md := .set x .nondet md
+  havoc x md := .set (P.ofIdent x) .nondet md
 
 /-- Declare a variable with a given type and value (deterministic or non-deterministic). -/
 class HasInit (P : PureExpr) (CmdT : Type) where
@@ -394,7 +402,7 @@ instance : HasPassiveCmds P (CmdExt P) where
   assume l e md := .cmd (.assume l e md)
 
 instance : HasHavoc P (CmdExt P) where
-  havoc x md := .cmd (.set x .nondet md)
+  havoc x md := .cmd (.set (P.ofIdent x) .nondet md)
 
 instance : HasInit P (CmdExt P) where
   init x ty e md := .cmd (.init x ty e md)
@@ -411,29 +419,12 @@ instance (P : PureExpr) : HasInitTypesImp P (CmdExt P) where
 
 ---------------------------------------------------------------------
 
-/-- Get all variables accessed by an `ExprOrNondet`. -/
-@[expose] def ExprOrNondet.getVars [HasFvars P] (e : ExprOrNondet P) : List P.Ident :=
-  match e with
-  | .det e => HasFvars.getFvars e
-  | .nondet => []
-
-/-- Get all operator/function names referenced by an `ExprOrNondet`. -/
-@[expose] def ExprOrNondet.getOps [HasOps P] (e : ExprOrNondet P) : List P.Ident :=
-  match e with
-  | .det e => HasOps.getOps e
-  | .nondet => []
-
-/-- Map a function over the expression in an `ExprOrNondet`. -/
-def ExprOrNondet.map {P Q : PureExpr} (f : P.Expr → Q.Expr) : ExprOrNondet P → ExprOrNondet Q
-  | .det e => .det (f e)
-  | .nondet => .nondet
-
 mutual
 /-- Get all variables accessed by `c`. -/
 @[expose] def Cmd.getVars [HasFvars P] (c : Cmd P) : List P.Ident :=
   match c with
   | .init _ _ e _ => e.getVars
-  | .set _ e _ => e.getVars
+  | .set loc e _ => P.locFvars loc ++ e.getVars
   | .assert _ e _ => HasFvars.getFvars e
   | .assume _ e _ => HasFvars.getFvars e
   | .cover _ e _ => HasFvars.getFvars e
@@ -463,7 +454,7 @@ end
 @[expose] def Cmd.modifiedVars (c : Cmd P) : List P.Ident :=
   match c with
   | .init _ _ _ _ => []
-  | .set name _ _ => [name]
+  | .set name _ _ => P.locVars name
   | .assert _ _ _ => []
   | .assume _ _ _ => []
   | .cover _ _ _ => []
@@ -553,8 +544,8 @@ def formatCmd (P : PureExpr) (c : Cmd P)
   match c with
   | .init name ty (.det e) _md => f!"init ({name} : {ty}) := {e}"
   | .init name ty .nondet _md => f!"init ({name} : {ty})"
-  | .set name (.det e) _md => f!"{name} := {e}"
-  | .set name .nondet _md => f!"havoc {name}"
+  | .set name (.det e) _md => f!"{(P.toIdent? name).map (fun x => format x) |>.getD "<location>"} := {e}"
+  | .set name .nondet _md => f!"havoc {(P.toIdent? name).map (fun x => format x) |>.getD "<location>"}"
   | .assert label b _md => f!"assert [{label}] {b}"
   | .assume label b _md => f!"assume [{label}] {b}"
   | .cover label b _md => f!"cover [{label}] {b}"

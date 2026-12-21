@@ -50,19 +50,19 @@ public section
     [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
      genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase]
 
-/-- `passiveVCGenPhases` is the hoisting of nondeterministic choices, type checking, the phases
+/-- `passiveVCGenPhases` is type checking, the phases
     of `passiveVCMidPhases`, simplification, the declaration phase, then the passive VC phase
     and the phases after it. -/
 theorem passiveVCGenPhases_eq (options : VerifyOptions) (moreFns : Lambda.Factory CoreLParams) :
     ∃ pfx, passiveVCGenPhases options moreFns =
-      [hoistNondetChoicesPipelinePhase, typeCheckPipelinePhase options (moreFns := moreFns)] ++
+      [typeCheckPipelinePhase options (moreFns := moreFns)] ++
         passiveVCMidPhases options ++ [simplifyPhase, declObligationsPipelinePhase options moreFns,
         passiveVCPipelinePhase options.vcgen pfx, betaReducePipelinePhase,
         lambdaLiftPipelinePhase moreFns] :=
   by
     rcases h : procedureFilterPhases options with ⟨f1, f2⟩
-    exact ⟨_, by simp only [passiveVCGenPhases, passiveVCMidPhases, h, List.append_assoc,
-      List.cons_append, List.nil_append]; rfl⟩
+    exact ⟨_, by simp only [passiveVCGenPhases, passiveVCGenMiddle, passiveVCMidPhases, h,
+      List.append_assoc, List.cons_append, List.nil_append]; rfl⟩
 
 /-- **The type checking phase establishes `BracketPre` of every procedure** of its output, when
     the type checker's graph analyses are correct for the CFG bodies of its input
@@ -102,9 +102,9 @@ private theorem getVars_eraseAscriptions (e : Expression.Expr) :
     split
     · rename_i hf
       match f, hf with
-      | .abs _ _ (some _) (.bvar _ 0), _ => simp [Lambda.LExpr.LExpr.getVars, iha]
-    · simp [Lambda.LExpr.LExpr.getVars, ihf, iha]
-  | _ => simp_all [Lambda.LExpr.eraseAscriptions, Lambda.LExpr.LExpr.getVars]
+      | .abs _ _ (some _) (.bvar _ 0), _ => simp [iha]
+    · simp [ihf, iha]
+  | _ => simp_all [Lambda.LExpr.eraseAscriptions]
 
 /-- **Erasing the type ascriptions keeps `BracketPre`**: it rewrites the expressions of
     contracts and CFG bodies only, keeping their free variables, and keeps every header and
@@ -124,7 +124,7 @@ private theorem eraseAscriptions_keeps_bracketPre :
   refine bracketPre_of_specMap (p := p)
     (m := fun lc => (lc.1, { lc.2 with expr := Lambda.LExpr.eraseAscriptions lc.2.expr }))
     (fun lc => ⟨rfl, rfl, getVars_eraseAscriptions _⟩) rfl rfl rfl ?_ (hP p _ hd)
-  simp only [Procedure.mapExprs]
+  simp only [Procedure.mapAllExprs, Procedure.mapExprs]
   intro g' o' h'
   rcases hb : p.body with ⟨ss, o⟩ | ⟨g, o⟩ | _ <;>
     simp only [hb, Body.cfg.injEq, reduceCtorEq] at h'

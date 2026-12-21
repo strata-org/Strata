@@ -208,7 +208,7 @@ def funcToCST {M} [Inhabited M]
   pure result
 
 /-- The annotations, label and proposition of an axiom or a lemma, in CST form. -/
-def propositionToCST {M} [Inhabited M] (name : String) (e : Lambda.LExpr Core.CoreLParams.mono)
+def propositionToCST {M} [Inhabited M] (name : String) (e : Core.CoreExpr)
     (md : Imperative.MetaData Core.Expression) :
     ToCSTM M (Ann (Option (MetadataAnn M)) M × Ann (Option (Label M)) M × CoreDDM.Expr M) := do
   let labelAnn : Ann (Option (Label M)) M := ⟨default, some (.label default ⟨default, name⟩)⟩
@@ -226,9 +226,9 @@ def axiomToCST {M} [Inhabited M] (ax : Core.Axiom)
 together with the trigger of the innermost one and the body under them. The
 binders before a trigger carry none, since a parameter list attaches its
 triggers to the innermost binder only. -/
-private def lemmaBinders (e : Lambda.LExpr Core.CoreLParams.mono) :
-    List (String × Option Lambda.LMonoTy) × Lambda.LExpr Core.CoreLParams.mono ×
-      Lambda.LExpr Core.CoreLParams.mono :=
+private def lemmaBinders (e : Core.CoreExpr) :
+    List (String × Option Lambda.LMonoTy) × Core.CoreExpr ×
+      Core.CoreExpr :=
   match e with
   | .quant _ .all name ty trigger body =>
     if trigger matches .bvar _ 0 then
@@ -284,7 +284,7 @@ def lemmaToCST {M} [Inhabited M] (l : Core.Lemma)
       dl triggersAnn bodyExpr)
 
 /-- Convert a distinct declaration to CST -/
-def distinctToCST {M} [Inhabited M] (name : Core.CoreIdent) (es : List (Lambda.LExpr Core.CoreLParams.mono))
+def distinctToCST {M} [Inhabited M] (name : Core.CoreIdent) (es : List (Core.CoreExpr))
     (md : Imperative.MetaData Core.Expression) : ToCSTM M (Command M) := do
   let labelAnn : Ann (Option (Label M)) M := ⟨default, some (.label default ⟨default, name.toPretty⟩)⟩
   let exprsCST ← es.mapM (fun a => lexprToExpr a 0)

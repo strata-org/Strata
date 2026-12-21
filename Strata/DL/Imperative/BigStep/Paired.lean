@@ -38,7 +38,6 @@ inductive StmtCmdRel (R : CmdExt P → CmdExt P → Prop) : PStmt P → PStmt P 
       StmtCmdRel R (.ite c ts es md) (.ite c ts' es' md)
   | loop : StmtsCmdRel R b b' → StmtCmdRel R (.loop g m i b md) (.loop g m i b' md)
   | exit : StmtCmdRel R (.exit l md) (.exit l md)
-  | typeDecl : StmtCmdRel R (.typeDecl t md) (.typeDecl t md)
 
 /-- The list `ss'` is `ss` with each command related to the one at its place by `R`. -/
 inductive StmtsCmdRel (R : CmdExt P → CmdExt P → Prop) : PStmts P → PStmts P →
@@ -82,7 +81,6 @@ inductive PRunS (PC : PairedCmdRel P) (F : P.Factory) :
   | block : PRun PC F ss ss' σ e e' o →
       PRunS PC F (.block l ss md) (.block l ss' md) σ e e' (o.block l σ)
   | exit : PRunS PC F (.exit l md) (.exit l md) σ [] [] (.exit l σ)
-  | typeDecl : PRunS PC F (.typeDecl tc md) (.typeDecl tc md) σ [] [] (.normal σ)
   | loop_exit : guardExits F σ g →
       PRunS PC F (.loop g m inv b md) (.loop g m inv b' md) σ [] [] (.normal σ)
   | loop_iter : guardEnters F σ g → PRun PC F b b' σ e1 e1' (.normal σ1) →

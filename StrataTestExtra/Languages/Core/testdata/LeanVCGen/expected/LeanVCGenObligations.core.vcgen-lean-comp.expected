@@ -1,0 +1,6 @@
+Successfully parsed.
+LeanVCGenObligations.core.st(11, 2) [after]: ✅ pass
+LeanVCGenObligations.core.st(10, 2) [reached]: ❓ unknown
+LeanVCGenObligations.core.st(8, 2) [set_y_calls_Int.SafeDiv_0]: ✅ pass
+LeanVCGenObligations.core.st(9, 2) [set_y_calls_Int.SafeDiv_0_1]: ❓ unknown
+Finished with 2 goals passed, 2 failed.

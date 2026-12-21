@@ -30,7 +30,8 @@ configuration, whatever the procedure table is.
 Key results:
 * `ConfigWellTyped`: the typing of configurations.
 * `coreStep_preserves_configWellTyped`, `coreStepStar_preserves_configWellTyped`: one step and
-  every run preserve it.
+  every run preserve it. `ConfigWellTyped.nextCmd`: the command a well-typed configuration is
+  about to run (`NextCmd`) is typed in scopes its store conforms to and binds nothing outside.
 * `CmdExtWellTyped.preserves_storeHasTyping`: a well-typed command keeps a store conforming to
   its scopes, whatever else the store binds.
 * `reachable_configs_wellTyped`: every configuration reachable from the start of a well-typed
@@ -230,12 +231,12 @@ private theorem CmdExtWellTyped.preserves_store {π : String → Option Procedur
     ends in scopes equivalent to the scopes the list is typed from. -/
 private theorem blockStmts_configWellTyped {P : Program} {F : Expression.Factory} {S : Subst}
     {L Lin : List String} {label : Option String} {ρ : Env Expression}
-    {C Cb : LContext CoreLParams} {ts tsb ts' tsf : TypeScopes} {ss ss0 : List Statement}
+    {C : LContext CoreLParams} {ts tsb ts' tsf : TypeScopes} {ss ss0 : List Statement}
     (hlabels : ∀ l ∈ Lin, l ∈ blockLabels label L) (hfac : ρ.factory = F)
     (hmap : ss = mapStmtsTys (LMonoTy.subst S) ss0)
     (hstore : StoreHasTyping F ρ.store (ts.instVarTyping S))
     (hfresh : StoreFresh ρ.store ts.find?) (hfloor : ScopeExtends tsf ts)
-    (hgr : Statements.Ground ss) (hss : StatementsWellTyped P C ts Lin ss0 Cb tsb)
+    (hgr : Statements.Ground ss) (hss : StatementsWellTyped P C ts Lin ss0 tsb)
     (hequiv : HMaps.Equiv ts' ts) :
     ConfigWellTyped P F S L (.block label ρ.store (.stmts ss ρ)) C ts' tsf :=
   .block hlabels hstore hfresh hfloor (StatementsWellTyped.scopeExtends hss)
@@ -244,11 +245,11 @@ private theorem blockStmts_configWellTyped {P : Program} {F : Expression.Factory
 /-- A finished configuration whose store conforms to scopes `ts` with `S` applied and binds
     nothing outside them is well typed at any scopes `ts'` equivalent to `ts`. -/
 private theorem terminal_configWellTyped {P : Program} {F : Expression.Factory} {S : Subst}
-    {L : List String} {ρ : Env Expression} {C' : LContext CoreLParams} {ts ts' tsf : TypeScopes}
+    {L : List String} {ρ : Env Expression} {C : LContext CoreLParams} {ts ts' tsf : TypeScopes}
     (hfac : ρ.factory = F) (hequiv : HMaps.Equiv ts' ts)
     (hstore : StoreHasTyping F ρ.store (ts.instVarTyping S))
     (hfresh : StoreFresh ρ.store ts.find?) :
-    ConfigWellTyped P F S L (.terminal ρ) C' ts' tsf :=
+    ConfigWellTyped P F S L (.terminal ρ) C ts' tsf :=
   .terminal hfac (storeHasTyping_of_equiv hequiv hstore) (storeFresh_of_equiv hequiv hfresh)
 
 /-- Entering a branch of a well-typed conditional gives a well-typed configuration: the branch
@@ -256,15 +257,15 @@ private theorem terminal_configWellTyped {P : Program} {F : Expression.Factory} 
     branch for `false` and the then branch for `true`, whether the condition is deterministic or
     not. -/
 private theorem enterIte_configWellTyped {P : Program} {F : Expression.Factory} {S : Subst}
-    {L : List String} {ρ : Env Expression} {C C' : LContext CoreLParams}
+    {L : List String} {ρ : Env Expression} {C : LContext CoreLParams}
     {ts ts' tsf : TypeScopes} {c : ExprOrNondet Expression} {thenb elseb : List Statement}
     {md : MetaData Expression} {s0 : Statement} (b : Bool) (hfac : ρ.factory = F)
     (hmap : (.ite c thenb elseb md : Statement) = mapStmtTys (LMonoTy.subst S) s0)
     (hstore : StoreHasTyping F ρ.store (ts.instVarTyping S))
     (hfresh : StoreFresh ρ.store ts.find?) (hfloor : ScopeExtends tsf ts)
     (hgr : Statement.Ground (.ite c thenb elseb md))
-    (hstmt : StatementWellTyped P C ts L s0 C' ts') :
-    ConfigWellTyped P F S L (.block none ρ.store (.stmts (cond b thenb elseb) ρ)) C' ts' tsf := by
+    (hstmt : StatementWellTyped P C ts L s0 ts') :
+    ConfigWellTyped P F S L (.block none ρ.store (.stmts (cond b thenb elseb) ρ)) C ts' tsf := by
   obtain ⟨c0, tss0, ess0, rfl, -, hthen0, helse0⟩ := mapStmtTys_eq_ite hmap
   cases hstmt with
   | ite_det | ite_nondet =>
@@ -278,7 +279,7 @@ private theorem enterIte_configWellTyped {P : Program} {F : Expression.Factory} 
 /-- Entering the body of a well-typed loop gives a well-typed configuration: the body runs in a
     block that keeps the entry store as its parent store, followed by the loop itself. -/
 private theorem enterLoop_configWellTyped {P : Program} {F : Expression.Factory} {S : Subst}
-    {L : List String} {ρ : Env Expression} {C C' : LContext CoreLParams}
+    {L : List String} {ρ : Env Expression} {C : LContext CoreLParams}
     {ts ts' tsf : TypeScopes} {g : ExprOrNondet Expression} {m : Option Expression.Expr}
     {inv : List (String × Expression.Expr)} {body : List Statement} {md : MetaData Expression}
     {s0 : Statement} (hfac : ρ.factory = F)
@@ -286,15 +287,15 @@ private theorem enterLoop_configWellTyped {P : Program} {F : Expression.Factory}
     (hstore : StoreHasTyping F ρ.store (ts.instVarTyping S))
     (hfresh : StoreFresh ρ.store ts.find?) (hfloor : ScopeExtends tsf ts)
     (hgr : Statement.Ground (.loop g m inv body md))
-    (hstmt : StatementWellTyped P C ts L s0 C' ts') :
+    (hstmt : StatementWellTyped P C ts L s0 ts') :
     ConfigWellTyped P F S L
-      (.seq (.block none ρ.store (.stmts body ρ)) [.loop g m inv body md]) C' ts' tsf := by
+      (.seq (.block none ρ.store (.stmts body ρ)) [.loop g m inv body md]) C ts' tsf := by
   have hloop := hstmt
   obtain ⟨g0, m0, i0, bss0, rfl, -, -, -, hbody0⟩ := mapStmtTys_eq_loop hmap
   cases hstmt with
   | loop =>
     rename_i _ _ _ hbody hequiv
-    have hrest := StatementsWellTyped.cons _ _ _ _ _ _ _ _ _ hloop
+    have hrest := StatementsWellTyped.cons _ _ _ _ _ _ _ hloop
       (StatementsWellTyped.nil _ _ _ _ (HMaps.Equiv.refl _))
     have hrest0 : [(.loop g m inv body md : Statement)] =
         mapStmtsTys (LMonoTy.subst S)
@@ -321,10 +322,10 @@ private theorem mem_of_mem_blockLabels {label : Option String} {l : String} {L :
     ill-typed value. -/
 theorem coreStep_preserves_configWellTyped {π : String → Option Procedure} {P : Program}
     {F : Expression.Factory} {S : Subst} {L : List String} {cfg cfg' : CoreConfig}
-    {evs : Trace Expression} {C' : LContext CoreLParams} {ts' tsf : TypeScopes}
-    (hstep : CoreStepE π cfg evs cfg') (hty : ConfigWellTyped P F S L cfg C' ts' tsf) :
-    ConfigWellTyped P F S L cfg' C' ts' tsf := by
-  induction hstep generalizing L C' ts' tsf with
+    {evs : Trace Expression} {C : LContext CoreLParams} {ts' tsf : TypeScopes}
+    (hstep : CoreStepE π cfg evs cfg') (hty : ConfigWellTyped P F S L cfg C ts' tsf) :
+    ConfigWellTyped P F S L cfg' C ts' tsf := by
+  induction hstep generalizing L C ts' tsf with
   | step_cmd heval =>
     cases hty with
     | stmt hfac hmap hstore hfresh _ hgr hstmt =>
@@ -380,14 +381,6 @@ theorem coreStep_preserves_configWellTyped {π : String → Option Procedure} {P
       | exit =>
         rename_i hlabel _
         exact .exiting hfac hlabel (storeHasTyping_of_scopeExtends hfloor hstore)
-  | step_typeDecl =>
-    cases hty with
-    | stmt hfac hmap hstore hfresh _ hgr hstmt =>
-      obtain rfl := mapStmtTys_eq_typeDecl hmap
-      cases hstmt with
-      | typeDecl =>
-        rename_i _ _ hequiv
-        exact terminal_configWellTyped hfac hequiv hstore hfresh
   | step_stmts_nil =>
     cases hty with
     | stmts hfac hmap hstore hfresh _ hgr hss =>
@@ -450,27 +443,51 @@ theorem coreStep_preserves_configWellTyped {π : String → Option Procedure} {P
             (StoreHasTyping.projectStore hstore hinnerStore))
 
 /-- Every run of Core's small-step semantics from a well-typed configuration ends in a
-    well-typed configuration with the same substitution, enclosing labels, final context, final
-    scopes and floor scopes. -/
+    well-typed configuration with the same substitution, enclosing labels, context, final scopes
+    and floor scopes. -/
 theorem coreStepStar_preserves_configWellTyped {π : String → Option Procedure} {P : Program}
     {F : Expression.Factory} {S : Subst} {L : List String} {cfg cfg' : CoreConfig}
-    {evs : Trace Expression} {C' : LContext CoreLParams} {ts' tsf : TypeScopes}
-    (hstar : CoreStepStarE π cfg evs cfg') (hty : ConfigWellTyped P F S L cfg C' ts' tsf) :
-    ConfigWellTyped P F S L cfg' C' ts' tsf := by
+    {evs : Trace Expression} {C : LContext CoreLParams} {ts' tsf : TypeScopes}
+    (hstar : CoreStepStarE π cfg evs cfg') (hty : ConfigWellTyped P F S L cfg C ts' tsf) :
+    ConfigWellTyped P F S L cfg' C ts' tsf := by
   revert hty
   induction hstar with
   | refl => exact fun hty => hty
   | step _ _ _ _ _ hstep _ ih =>
     exact fun hty => ih (coreStep_preserves_configWellTyped hstep hty)
 
+/-- The command a well-typed configuration is about to run is typed in scopes that its store
+    conforms to and binds nothing outside of, and is ground. -/
+theorem ConfigWellTyped.nextCmd {P : Program} {F : Expression.Factory} {L : List String}
+    {cfg : CoreConfig} {C' : LContext CoreLParams} {ts' tsf : TypeScopes}
+    {c : Command} {σ : CoreStore}
+    (h : ConfigWellTyped P F Subst.empty L cfg C' ts' tsf) (hn : NextCmd cfg c σ) :
+    ∃ C₁ ts₁ ts₂, CmdExtWellTyped C₁ P ts₁ c ts₂ ∧ StoreHasTyping F σ ts₁.find? ∧
+      StoreFresh σ ts₁.find? ∧ Statement.Ground (.cmd c) := by
+  induction hn generalizing L C' ts' tsf with
+  | here =>
+    cases h with
+    | stmt hfac hmap hstore hfresh _ hgr hstmt =>
+      rw [Statement.mapStmtTys_subst_empty] at hmap
+      subst hmap
+      cases hstmt with
+      | cmd _ _ _ _ hc =>
+        exact ⟨_, _, _, hc, TypeScopes.instVarTyping_empty _ ▸ hstore, hfresh, hgr⟩
+  | seq _ ih =>
+    cases h with
+    | seq hinner _ _ _ _ => exact ih hinner
+  | block _ ih =>
+    cases h with
+    | block _ _ _ _ _ hinner _ => exact ih hinner
+
 /-- The configuration after the first step of a well-typed structured body is well typed. The
     step enters the body in a block labeled `""` that keeps the entry store as its parent store.
     The body is the image under the substitution `S` of a body typed in scopes `ts`, the entry
     store conforms to `ts` with `S` applied and binds no other variable, and the body's
     declarations are at ground types. -/
-private theorem entry_configWellTyped {P : Program} {C C' : LContext CoreLParams} {S : Subst}
+private theorem entry_configWellTyped {P : Program} {C : LContext CoreLParams} {S : Subst}
     {ts ts' : TypeScopes} {ss ss0 : List Statement} {ρ : Env Expression}
-    (hss : StatementsWellTyped P C ts [] ss0 C' ts')
+    (hss : StatementsWellTyped P C ts [] ss0 ts')
     (hmap : ss = mapStmtsTys (LMonoTy.subst S) ss0) (hground : Statements.Ground ss)
     (hρ : StoreHasTyping ρ.factory ρ.store (ts.instVarTyping S))
     (hfresh : StoreFresh ρ.store ts.find?) :
@@ -485,10 +502,10 @@ private theorem entry_configWellTyped {P : Program} {C C' : LContext CoreLParams
     typed in scopes `ts`, the body starts in a store that conforms to `ts` with `S` applied and
     binds no other variable, and its declarations are at ground types. The procedure table is
     arbitrary. -/
-theorem reachable_configs_wellTyped_of_typed {P : Program} {C C' : LContext CoreLParams}
+theorem reachable_configs_wellTyped_of_typed {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {ss0 ss : List Statement} {π : String → Option Procedure}
     {ρ : Env Expression} (S : Subst)
-    (hss : StatementsWellTyped P C ts [] ss0 C' ts')
+    (hss : StatementsWellTyped P C ts [] ss0 ts')
     (hmap : ss = mapStmtsTys (LMonoTy.subst S) ss0) (hground : Statements.Ground ss)
     (hρ : StoreHasTyping ρ.factory ρ.store (ts.instVarTyping S))
     (hfresh : StoreFresh ρ.store ts.find?) :
@@ -508,10 +525,10 @@ theorem reachable_configs_wellTyped_of_typed {P : Program} {C C' : LContext Core
     block labeled `""`. The body is typed in scopes `ts`, it starts in a store that conforms to
     `ts` and binds no other variable, and its declarations are at ground types. The procedure
     table is arbitrary. -/
-theorem reachable_configs_wellTyped_of_typed_empty {P : Program} {C C' : LContext CoreLParams}
+theorem reachable_configs_wellTyped_of_typed_empty {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {ss : List Statement} {π : String → Option Procedure}
     {ρ : Env Expression}
-    (hss : StatementsWellTyped P C ts [] ss C' ts') (hground : Statements.Ground ss)
+    (hss : StatementsWellTyped P C ts [] ss ts') (hground : Statements.Ground ss)
     (hρ : StoreHasTyping ρ.factory ρ.store ts.find?)
     (hfresh : StoreFresh ρ.store ts.find?) :
     ∀ evs cfg, CoreStepStarE π (.stmt (Stmt.block "" ss #[]) ρ) evs cfg →
@@ -545,7 +562,7 @@ theorem reachable_configs_wellTyped {C0 : LContext CoreLParams} {ts0 : TypeScope
   have hbt := hproc.bodyTyped
   rw [hbody] at hbt
   cases hbt with
-  | structured _ C' ts' _ hss =>
+  | structured _ ts' _ hss =>
     exact ⟨C, reachable_configs_wellTyped_of_typed_empty hss hground hρ hfresh⟩
 
 end -- public section

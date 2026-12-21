@@ -21,8 +21,8 @@ private abbrev Ss := List S
 private abbrev E := Expression.Expr
 
 private def intTy : Expression.Ty := .forAll [] .int
-private def x : E := .fvar testLoc (⟨"x", ()⟩) (some .int)
-private def y : E := .fvar testLoc (⟨"y", ()⟩) (some .int)
+private def x : E := .read testLoc (⟨"x", ()⟩) (some .int)
+private def y : E := .read testLoc (⟨"y", ()⟩) (some .int)
 private def tt : E := .boolConst testLoc true
 private def int0 : E := .intConst testLoc 0
 private def int1 : E := .intConst testLoc 1

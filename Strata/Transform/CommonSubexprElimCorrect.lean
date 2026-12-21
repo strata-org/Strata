@@ -41,6 +41,7 @@ inlined, as `DeadDefElimCoreCorrect` does, so that it composes with the other pa
 namespace Core.CSE
 
 open Lambda Imperative Imperative.BigStep
+open Core.Statements (mapExprs_eq_block)
 
 /-! ## Statements with related expressions -/
 
@@ -158,16 +159,6 @@ private theorem smap_exit_inv {g : Expression.Expr → Expression.Expr} {t : Sta
     {md : MetaData Expression} (h : Statement.mapExprs g t = .exit l md) : t = .exit l md := by
   cases t with
   | exit l' md' => simpa [Statement.mapExprs, Stmt.mapExpr] using h
-  | ite cnd => cases cnd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | loop gd => cases gd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | _ => simp [Statement.mapExprs, Stmt.mapExpr] at h
-
-/-- A statement mapped to a type declaration is that declaration. -/
-private theorem smap_typeDecl_inv {g : Expression.Expr → Expression.Expr} {t : Statement}
-    {tc : TypeConstructor} {md : MetaData Expression}
-    (h : Statement.mapExprs g t = .typeDecl tc md) : t = .typeDecl tc md := by
-  cases t with
-  | typeDecl tc' md' => simpa [Statement.mapExprs, Stmt.mapExpr] using h
   | ite cnd => cases cnd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | loop gd => cases gd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | _ => simp [Statement.mapExprs, Stmt.mapExpr] at h
@@ -435,13 +426,6 @@ private theorem sim_one (hc : ∀ a b, f a = g b → Expression.eval F σa a = E
     refine ⟨fun evs o h => ?_, fun evs h => by cases h⟩
     cases h
     exact ⟨[], _, .exit, .nil, .inr ⟨l, rfl, rfl⟩⟩
-  | .typeDecl tc md, t, _, hm => by
-    have ht : t = .typeDecl tc md :=
-      smap_typeDecl_inv (by rw [← hm]; simp [Statement.mapExprs, Stmt.mapExpr])
-    subst ht
-    refine ⟨fun evs o h => ?_, fun evs h => by cases h⟩
-    cases h
-    exact ⟨[], _, .typeDecl, .nil, .inl ⟨rfl, rfl⟩⟩
   | .loop .., _, hq, _ => by simp [Stmt.allSubstmts, Quiet, Stmt.isNotLoop] at hq
 end
 
@@ -523,38 +507,6 @@ end Fails
 
 /-! ## Statements without writes -/
 
-mutual
-/-- A conjunction holds of every statement of a list when each conjunct does. -/
-private theorem block_allSubstmts_and (p q : Statement → Bool) :
-    ∀ ss : Statements, Block.allSubstmts p ss = true → Block.allSubstmts q ss = true →
-      Block.allSubstmts (fun s => p s && q s) ss = true
-  | [], _, _ => by simp [Block.allSubstmts]
-  | s :: ss, hp, hq => by
-    simp only [Block.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨stmt_allSubstmts_and p q s hp.1 hq.1, block_allSubstmts_and p q ss hp.2 hq.2⟩
-
-/-- A conjunction holds of every substatement when each conjunct does. -/
-private theorem stmt_allSubstmts_and (p q : Statement → Bool) :
-    ∀ s : Statement, Stmt.allSubstmts p s = true → Stmt.allSubstmts q s = true →
-      Stmt.allSubstmts (fun s => p s && q s) s = true
-  | .cmd c, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
-  | .exit l md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
-  | .typeDecl tc md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
-  | .block l ss md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨by simp [hp.1, hq.1], block_allSubstmts_and p q ss hp.2 hq.2⟩
-  | .ite c tss ess md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨by simp [hp.1, hq.1], block_allSubstmts_and p q tss hp.2.1 hq.2.1,
-      block_allSubstmts_and p q ess hp.2.2 hq.2.2⟩
-  | .loop gd m inv body md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨by simp [hp.1, hq.1], block_allSubstmts_and p q body hp.2 hq.2⟩
-end
-
 /-- Mapping the expressions keeps what kind of statement each statement is. -/
 private theorem quiet_mapExprs (f : Expression.Expr → Expression.Expr) (s : Statement) :
     Quiet (Statement.mapExprs f s) = Quiet s := by
@@ -596,7 +548,6 @@ private theorem stmt_quiet_mapExprs (f : Expression.Expr → Expression.Expr) :
     simp only [Statement.mapExprs, Stmt.mapExpr] at hqc ⊢
     simp only [Stmt.allSubstmts, hqc]
   | .exit l md => by simp only [Statement.mapExprs, Stmt.mapExpr]
-  | .typeDecl tc md => by simp only [Statement.mapExprs, Stmt.mapExpr]
   | .block l ss md => by
     rw [smap_block]
     simp only [Stmt.allSubstmts]
@@ -890,7 +841,10 @@ private theorem CSEFailures.refl (F : Expression.Factory) (ss : Statements) (σ 
 private theorem quiet_of (ss : Statements) (hinits : Statements.noInits ss = true)
     (hssa : Statements.staticSingleAssignment ss = true) (hloops : Block.noLoops ss = true) :
     Block.allSubstmts Quiet ss = true :=
-  block_allSubstmts_and _ _ ss (block_allSubstmts_and _ _ ss hinits hssa) hloops
+  Block.allSubstmts_of2 (f := fun s => Statement.isNotInit s && Statement.isNotReassignment s)
+    (g := Stmt.isNotLoop) (fun _ h1 h2 => by simp only [Quiet, h1, h2, Bool.and_true]) ss
+    (Block.allSubstmts_of2 (f := Statement.isNotInit) (g := Statement.isNotReassignment)
+      (fun _ h1 h2 => by simp only [h1, h2, Bool.and_true]) ss hinits hssa) hloops
 
 public section
 

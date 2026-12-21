@@ -149,7 +149,6 @@ private theorem br_runS {F : Expression.Factory} :
     exact hΓ
   | _, _, _, _, .block _, _, hp, _, _, _
   | _, _, _, _, .exit, _, hp, _, _, _
-  | _, _, _, _, .typeDecl, _, hp, _, _, _
   | _, _, _, _, .loop_exit _, _, hp, _, _, _
   | _, _, _, _, .loop_iter _ _ _, _, hp, _, _, _
   | _, _, _, _, .loop_break _ _, _, hp, _, _, _ => by simp [Block.passiveForm] at hp

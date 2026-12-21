@@ -36,8 +36,7 @@ private def opts (mode : Core.MergeMode := .always) : Core.VerifyOptions :=
 /-- The default order of `o` without the phase, checked to compose. -/
 private def withoutPhase (o : Core.VerifyOptions) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
-  Core.validatePipeline
-    ((Core.corePipelinePhases o).filter (Core.phaseName · != "contextualRewrite"))
+  Core.pipelineWithoutContextualRewrite o
 
 /-- Run `phases` on `prog` from the state `σ0` (by default, one whose factory is Core's): the
     output program, the statistics the phases recorded, and the final state, or the error. -/
@@ -594,7 +593,7 @@ procedure Block()
 
 /-- `p` with the axiom `x == 3` on the free variable `x` declared first. -/
 private def withAxiomOnX (p : Core.Program) : Core.Program :=
-  let x : Core.Expression.Expr := .fvar Core.valueLoc ⟨"x", ()⟩ (some .int)
+  let x : Core.Expression.Expr := .read Core.valueLoc ⟨"x", ()⟩ (some .int)
   let ax : Core.Axiom := { name := "ax", e := .eq Core.valueLoc x (.intConst Core.valueLoc 3) }
   { p with decls := .ax ax .empty :: p.decls }
 
@@ -661,7 +660,7 @@ private abbrev testLoc : ExprSourceLoc := ExprSourceLoc.synthesized "test"
 
 /-- `x` doubled `k` times: `x + x`, then that sum plus itself, and so on, each copy shared. -/
 private def doubled : Nat → Core.Expression.Expr
-  | 0 => .fvar testLoc ⟨"x", ()⟩ none
+  | 0 => .read testLoc ⟨"x", ()⟩ none
   | k + 1 =>
     let r := doubled k
     .app testLoc (.app testLoc Core.intAddOp r) r

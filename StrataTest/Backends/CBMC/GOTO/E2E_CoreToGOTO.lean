@@ -527,6 +527,76 @@ procedure test() {
 };
 #end
 
+-- A carrier-typed constant holds its type on the constant itself, not in a
+-- user-provided annotation (`exprAnnotTys`), so the direct-route failure
+-- classifier must also read constant types.
+def E2E_CpStringConstant :=
+#strata
+program Core;
+procedure test() {
+  assert cp"a" == cp"a";
+};
+#end
+
+-- `Map` translates only its value type, so the classifier must match the carrier
+-- in the `Map` value type rather than the first one found in the source type.
+def E2E_NestedStringCarriers :=
+#strata
+program Core;
+procedure test(x : Map cpString u8String) {
+  assert true;
+};
+#end
+
+-- A carrier in a `Map` key type is not translated, so the program translates.
+def E2E_StringMapKey :=
+#strata
+program Core;
+procedure test(m : Map cpString int) {
+  assert true;
+};
+#end
+
+-- A `toGotoType` failure that is not a string-carrier refusal is internal.
+def E2E_FunctionTypedParameter :=
+#strata
+program Core;
+procedure test(f : int -> int) {
+  assert true;
+};
+#end
+
+-- A declared-only local holds its carrier type in its declaration, not in any
+-- expression, so the classifier must also read declared variable types.
+def E2E_DeclaredStringLocal :=
+#strata
+program Core;
+procedure test() {
+  var s : u8String;
+  assert true;
+};
+#end
+
+def E2E_DeclaredNestedStringLocal :=
+#strata
+program Core;
+procedure test() {
+  var m : Map int cpString;
+  assert true;
+};
+#end
+
+-- An operator's result type is translated when the operator is applied. Here
+-- `cpString` occurs only as the result type of `cpstr.from_int`, so the
+-- classifier must also read operator result types.
+def E2E_StringOperatorResult :=
+#strata
+program Core;
+procedure test() {
+  assert cpstr.len(cpstr.from_int(1)) == 1;
+};
+#end
+
 def E2E_Predicate :=
 #strata
 program Core;
@@ -540,9 +610,136 @@ procedure test(s : string) {
 #guard match CoreToGOTO.transformToGoto (translateCore E2E_CpString) with
   | .error e => (toString e).contains "cpString"
   | .ok _ => false
+
+-- The command-facing direct route classifies the same unsupported carrier as a known
+-- limitation, not as an internal translation failure.
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_CpString with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"cpString limitation omits its type: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"cpString was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "cpString unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_CpStringConstant with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"cpString constant limitation omits its type: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"cpString constant was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "cpString constant unexpectedly translated"
+
+-- The route translates only the map's `u8String` value type, not its `cpString`
+-- key, so the error names `u8String` and is a known limitation even though
+-- `cpString` occurs first in the source type.
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_NestedStringCarriers with
+  | .error (.knownLimitation message) =>
+    unless message.contains "u8String" do
+      Lean.IO.throwServerError s!"nested-carrier limitation omits u8String: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"nested-carrier rejection was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "nested non-SMT string carriers unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_StringMapKey with
+  | .ok _ => pure ()
+  | .error other =>
+    Lean.IO.throwServerError s!"Map cpString int did not translate: {repr other}"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_FunctionTypedParameter with
+  | .error (.internalError _) => pure ()
+  | .error other =>
+    Lean.IO.throwServerError s!"function-typed parameter was not internal: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "function-typed parameter unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_DeclaredStringLocal with
+  | .error (.knownLimitation message) =>
+    unless message.contains "u8String" do
+      Lean.IO.throwServerError s!"declared-local limitation omits u8String: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"declared u8String local was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "declared u8String local unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_DeclaredNestedStringLocal with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"declared map-local limitation omits cpString: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"declared Map int cpString local was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "declared Map int cpString local unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_StringOperatorResult with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"operator-result limitation omits cpString: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"cpString operator result was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "cpString operator result unexpectedly translated"
+
+-- The operator-result type is matched exactly too: an unrelated internal message
+-- that merely ends with the same diagnostic remains internal.
+#guard match typeCheckCore (translateCore E2E_StringOperatorResult) with
+  | .ok (program, _) =>
+    CoreToGOTO.directTypeErrorMatchesKnownRejection program
+        (Lambda.strCarrierTypeError .codePoints) &&
+      !CoreToGOTO.directTypeErrorMatchesKnownRejection program
+        f!"internal translation failure: {Lambda.strCarrierTypeError .codePoints}"
+  | .error _ => false
+
+-- Exact matching accepts the real carrier diagnostic and rejects an unrelated
+-- internal message that merely ends with the same text.
+#guard CoreToGOTO.directTypeErrorMatchesKnownRejection
+  (translateCore E2E_NestedStringCarriers) (Lambda.strCarrierTypeError .bytes)
+#guard !CoreToGOTO.directTypeErrorMatchesKnownRejection
+  (translateCore E2E_NestedStringCarriers)
+  f!"internal translation failure: {Lambda.strCarrierTypeError .bytes}"
+
 #guard match CoreToGOTO.transformToGoto (translateCore E2E_Predicate) with
   | .error e => (toString e).contains "Str.Ascii"
   | .ok _ => false
+
+-- A rejected operation is reported with the source names of its operands.
+def E2E_SymbolicLoopBound :=
+#strata
+program Core;
+procedure test(m : int) {
+  var n : int;
+  assert str.in.re("ab", re.loop(re.range("a", "z"), m, n));
+};
+#end
+
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_SymbolicLoopBound) with
+  | .error e => (toString e).endsWith "to translate to CBMC, got m and n"
+  | .ok _ => false
+
+-- The command preceding the rejected operation fails expression translation
+-- for an unrelated reason; the rejection is still reported, as a known
+-- limitation.
+def E2E_RejectionAfterInternalError :=
+#strata
+program Core;
+procedure test() {
+  var n : int;
+  assert (fun s : string => s)("a") == "b";
+  assert str.in.re("ab", re.loop(re.range("a", "z"), 1, n));
+};
+#end
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_RejectionAfterInternalError with
+  | .error (.knownLimitation message) =>
+    unless message.endsWith "to translate to CBMC, got 1 and n" do
+      Lean.IO.throwServerError s!"rejection names renamed or missing: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"rejection was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "symbolic Re.Loop bound unexpectedly translated"
 -- A string with a lone surrogate, which a Core literal spells as `\u{d800}`, has no CBMC string
 -- constant, and is refused rather than sent as the spelling of its literal.
 def E2E_Surrogate :=

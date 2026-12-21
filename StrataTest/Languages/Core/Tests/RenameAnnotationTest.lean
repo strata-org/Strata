@@ -18,16 +18,16 @@ The generic rename machinery (`substFvarManyExpr`) renames a free variable by
 NAME, so on `Core.Expression` it must keep the variable's type annotation: a
 type-annotated `x : int` renamed to `y` becomes `y : int`, not a bare `y`.
 (Replacing the node with a freshly built `mkFvar` free variable would drop the
-annotation, since `Core`'s `mkFvar` is `.fvar Core.valueLoc · none`.) -/
+annotation, since `Core`'s `mkFvar` is `.read Core.valueLoc · none`.) -/
 
 namespace CoreRenameAnnotationTest
 open Imperative Lambda
 
 /-- A `Core.Expression` free variable `x` annotated with type `int`. -/
-def xInt : Core.Expression.Expr := .fvar Core.valueLoc ⟨"x", ()⟩ (some .int)
+def xInt : Core.Expression.Expr := .read Core.valueLoc ⟨"x", ()⟩ (some .int)
 
 /-- The same variable renamed to `y`, still annotated with `int`. -/
-def yInt : Core.Expression.Expr := .fvar Core.valueLoc ⟨"y", ()⟩ (some .int)
+def yInt : Core.Expression.Expr := .read Core.valueLoc ⟨"y", ()⟩ (some .int)
 
 -- Renaming `x ↦ y` on `x : int` yields `y : int`: the annotation is preserved,
 -- NOT dropped to a bare `y`.
@@ -35,11 +35,11 @@ def yInt : Core.Expression.Expr := .fvar Core.valueLoc ⟨"y", ()⟩ (some .int)
 
 -- Complementary check: the result differs from the bare, unannotated `y`.
 #guard (substFvarManyExpr (P := Core.Expression) [(⟨"x", ()⟩, ⟨"y", ()⟩)] xInt
-          == (.fvar Core.valueLoc ⟨"y", ()⟩ none : Core.Expression.Expr)) == false
+          == (.read Core.valueLoc ⟨"y", ()⟩ none : Core.Expression.Expr)) == false
 
 -- An unrelated annotated variable is left untouched (name and annotation both).
 #guard substFvarManyExpr (P := Core.Expression) [(⟨"x", ()⟩, ⟨"y", ()⟩)]
-         (.fvar Core.valueLoc ⟨"w", ()⟩ (some .int)) == (.fvar Core.valueLoc ⟨"w", ()⟩ (some .int) : Core.Expression.Expr)
+         (.read Core.valueLoc ⟨"w", ()⟩ (some .int)) == (.read Core.valueLoc ⟨"w", ()⟩ (some .int) : Core.Expression.Expr)
 
 /-! ## Multi-pair renames on the real `Core.Expression` instance
 
@@ -50,9 +50,9 @@ multi-pair list, so pin them directly on `Core.Expression` (not on the
 `RenameTest` fixture's own `substAll`). -/
 
 /-- `x : int`, `y : int`, `z : int` and an equality node `x == y` over `Core.Expression`. -/
-def xI : Core.Expression.Expr := .fvar Core.valueLoc ⟨"x", ()⟩ (some .int)
-def yI : Core.Expression.Expr := .fvar Core.valueLoc ⟨"y", ()⟩ (some .int)
-def zI : Core.Expression.Expr := .fvar Core.valueLoc ⟨"z", ()⟩ (some .int)
+def xI : Core.Expression.Expr := .read Core.valueLoc ⟨"x", ()⟩ (some .int)
+def yI : Core.Expression.Expr := .read Core.valueLoc ⟨"y", ()⟩ (some .int)
+def zI : Core.Expression.Expr := .read Core.valueLoc ⟨"z", ()⟩ (some .int)
 
 -- Simultaneous, non-cascading: renaming `[(x, y), (y, z)]` in `x == y` gives
 -- `y == z`, NOT `z == z` — the `y` introduced by the first pair is not itself
@@ -84,7 +84,7 @@ open Imperative (Cmd ExprOrNondet)
          [(⟨"x", ()⟩, ⟨"x'", ()⟩), (⟨"y", ()⟩, ⟨"y'", ()⟩)]
          (.init ⟨"w", ()⟩ (.forAll [] .int) (.det (.eq Core.valueLoc xI yI)) #[])
        == (Cmd.init ⟨"w", ()⟩ (.forAll [] .int)
-             (.det (.eq Core.valueLoc (.fvar Core.valueLoc ⟨"x'", ()⟩ (some .int)) (.fvar Core.valueLoc ⟨"y'", ()⟩ (some .int)))) #[]
+             (.det (.eq Core.valueLoc (.read Core.valueLoc ⟨"x'", ()⟩ (some .int)) (.read Core.valueLoc ⟨"y'", ()⟩ (some .int)))) #[]
             : Cmd Core.Expression)
 
 -- `set x := y` under `[x ↦ x', y ↦ y']` rewrites BOTH the `set` binder target
@@ -92,7 +92,7 @@ open Imperative (Cmd ExprOrNondet)
 #guard Cmd.substIdentMany (P := Core.Expression)
          [(⟨"x", ()⟩, ⟨"x'", ()⟩), (⟨"y", ()⟩, ⟨"y'", ()⟩)]
          (.set ⟨"x", ()⟩ (.det yI) #[])
-       == (Cmd.set ⟨"x'", ()⟩ (.det (.fvar Core.valueLoc ⟨"y'", ()⟩ (some .int))) #[]
+       == (Cmd.set ⟨"x'", ()⟩ (.det (.read Core.valueLoc ⟨"y'", ()⟩ (some .int))) #[]
             : Cmd Core.Expression)
 
 -- `assert "l" (x == y)` under `[x ↦ x', y ↦ y']` rewrites the asserted body's
@@ -101,7 +101,7 @@ open Imperative (Cmd ExprOrNondet)
          [(⟨"x", ()⟩, ⟨"x'", ()⟩), (⟨"y", ()⟩, ⟨"y'", ()⟩)]
          (.assert "l" (.eq Core.valueLoc xI yI) #[])
        == (Cmd.assert "l"
-             (.eq Core.valueLoc (.fvar Core.valueLoc ⟨"x'", ()⟩ (some .int)) (.fvar Core.valueLoc ⟨"y'", ()⟩ (some .int))) #[]
+             (.eq Core.valueLoc (.read Core.valueLoc ⟨"x'", ()⟩ (some .int)) (.read Core.valueLoc ⟨"y'", ()⟩ (some .int))) #[]
             : Cmd Core.Expression)
 
 /-! ## Nested terms: the rename descends through every compound constructor
@@ -113,8 +113,8 @@ occurrence of `x`/`y` is renamed with its `int` annotation kept, the off-source
 quantifier kind is carried through unchanged. -/
 
 /-- `x' : int` and `y' : int`, the renamed counterparts of `xI` and `yI`. -/
-def xI' : Core.Expression.Expr := .fvar Core.valueLoc ⟨"x'", ()⟩ (some .int)
-def yI' : Core.Expression.Expr := .fvar Core.valueLoc ⟨"y'", ()⟩ (some .int)
+def xI' : Core.Expression.Expr := .read Core.valueLoc ⟨"x'", ()⟩ (some .int)
+def yI' : Core.Expression.Expr := .read Core.valueLoc ⟨"y'", ()⟩ (some .int)
 
 /-- `∀ q : int {x}. (λ f : int. if (#0 x) then y else (x == z))`, built from the
 fvars `x`, `y`, `z`. -/
@@ -139,7 +139,7 @@ def nestedTerm (x y z : Core.Expression.Expr) : Core.Expression.Expr :=
 Annotation preservation and structural recursion across every constructor hold
 *by construction*: `Expression.renameFvars e subst` is defined as
 `Expression.mapFvarNames (renameLookup subst) e`, and `mapFvarNames` rewrites
-only each `.fvar m x ty`'s name (to `.fvar m (g x) ty`) while reconstructing
+only each `.read m x ty`'s name (to `.read m (g x) ty`) while reconstructing
 every other node unchanged — so each occurrence's metadata and type annotation
 are carried through and every subterm is visited.  The `#guard`s above are
 concrete illustrations; the definition is the coverage.  The two are

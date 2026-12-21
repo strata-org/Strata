@@ -1417,29 +1417,6 @@ session 0: 2 checks, 1 contexts
 #guard_msgs in
 #eval report withCover 1
 
-/-! ### A statement-level type declaration is refused
-
-The tree reads exactly the programs `extractObligations` reads, and that path refuses a type
-declared inside a body, so the tree refuses it too. -/
-
-private def withLocalDecls :=
-#strata
-program Core;
-
-procedure P()
-{
-  var x : int;
-  assume [pos]: int.gt(x, 0);
-  type Widget;
-  assert [a1]: int.ge(x, 1);
-  assert [a2]: int.ge(int.mul(x, 2), 2);
-};
-#end
-
-/-- info: error: IncrementalSolve: unsupported statement in a passive body -/
-#guard_msgs in
-#eval report withLocalDecls 1
-
 /-! ### Proving `false` decides everything below it
 
 `pos` and `neg` contradict each other, so `contradiction` is valid, and its validity is the
@@ -2492,7 +2469,7 @@ private def sameObligations (programs : List (String × StrataDDM.Program)) : IO
     | _, .error e => IO.println s!"{name}: only extraction fails: {e}"
   IO.println s!"{programs.length} programs agree"
 
-/-- info: 30 programs agree -/
+/-- info: 29 programs agree -/
 #guard_msgs in
 #eval sameObligations [("chainOfThree", chainOfThree), ("goalOnlySymbols", goalOnlySymbols),
   ("datatypeOverSort", datatypeOverSort), ("oneGoalBetweenTwo", oneGoalBetweenTwo),
@@ -2501,7 +2478,7 @@ private def sameObligations (programs : List (String × StrataDDM.Program)) : IO
   ("trivialGoal", trivialGoal), ("failsFirst", failsFirst), ("deadCoverStops", deadCoverStops),
   ("lonelyAssertion", lonelyAssertion), ("refutable", refutable),
   ("goalOnlySymbol", goalOnlySymbol), ("assumeAfterAssert", assumeAfterAssert),
-  ("afterBranch", afterBranch), ("withCover", withCover), ("withLocalDecls", withLocalDecls),
+  ("afterBranch", afterBranch), ("withCover", withCover),
   ("contradictoryFacts", contradictoryFacts), ("contradictionInOneArm", contradictionInOneArm),
   ("twoAxioms", twoAxioms), ("pigeonhole", pigeonhole), ("twoArms", twoArms),
   ("failsBeforeLone", failsBeforeLone), ("twoGoals", twoGoals),
@@ -2709,7 +2686,7 @@ nosuch: wrong 🚨 SMT Solver Crash, lo1 🚨 SMT Solver Crash, hi1 🚨 SMT Sol
     if seen[0]! == seen[1]! then IO.println s!"{head}: {", ".intercalate seen[0]!.toList}"
     else IO.println s!"{head} differs:\n  per-obligation: {seen[0]!}\n  incremental: {seen[1]!}"
 
-private def cParam : Core.Expression.Expr := .fvar Core.coreLoc "c" (some .int)
+private def cParam : Core.Expression.Expr := .read Core.coreLoc "c" (some .int)
 
 /-- `function c() : int`, `axiom [ax]: c() == 5`, and a procedure `P` whose
     parameter `c` is named like the function and which asserts `c == 5` twice,
@@ -3568,9 +3545,9 @@ spec {
 
 /-- The constructors and variables a counterexample value is built from, each with what it was
     read as, since a constructor and a variable of the same name print alike. -/
-private def headsOf : Lambda.LExpr Core.CoreLParams.mono → List String
+private def headsOf : Core.CoreExpr → List String
   | .op _ o _ => [s!"constructor {o.name}"]
-  | .fvar _ v _ => [s!"variable {v.name}"]
+  | .read _ v _ => [s!"variable {v.name}"]
   | .app _ f a => headsOf f ++ headsOf a
   | _ => []
 
@@ -3761,6 +3738,81 @@ one-shot goals: 2 -/
     let same := if a.obligation == w.obligation then "same obligation as walked" else "differs"
     IO.println s!"{a.obligation.label}: {same}"
   IO.println s!"one-shot goals: {stats.get "incremental.sentAlone"}"
+
+/-! ### An assumption of another path never reaches a goal
+
+The two arms assume opposite facts and assert the same thing. One solver walks both, so the
+second goal must be checked without the first arm's assumption, or it would pass on a fact that
+does not hold on its path. It is refuted under either pruning mode. -/
+
+private def disjointAssumptions :=
+#strata
+program Core;
+procedure P()
+{
+  var x : int;
+  if * {
+    assume [pos]: int.gt(x, 0);
+    assert [onPos]: int.gt(x, 0);
+  } else {
+    assume [nonPos]: int.le(x, 0);
+    assert [onNonPos]: int.gt(x, 0);
+  }
+};
+#end
+
+/--
+info: exact: onPos proved, onNonPos REFUTED
+lazy: onPos proved, onNonPos REFUTED
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (name, exactPruning) in [("exact", true), ("lazy", false)] do
+    match ← Core.IncrementalSolve.verifyProgram (parse disjointAssumptions) 1
+        { VerifyOptions.quiet with exactPruning, minSessions := some 1 } with
+    | .ok (results, _, _) =>
+      IO.println s!"{name}: {", ".intercalate (results.toList.map fun r =>
+        s!"{r.obligation.label} {Core.IncrementalSolve.verdictOf r}")}"
+    | .error e => IO.println s!"{name}: error: {e}"
+
+/-! ### A definition never reaches a goal declared before it
+
+A recursive definition need not be a conservative extension: `g` below says `g(n) = g(n) + 1`, so
+`late`, declared after it, passes on that contradiction, as without `--incremental` (and its
+termination check is left unknown). A goal declared before `g` must never be checked with it, or
+it could pass the same way. `early` mentions a constant, so the solver decides it, not the
+evaluator. The walk goes forward in declaration order on the one session, so
+`early` is checked before `g` reaches the solver and fails under either pruning mode, as without
+`--incremental`. -/
+
+private def definitionAfterGoal :=
+#strata
+program Core;
+const c : int;
+lemma [early]: int.lt(c, c);
+datatype Nat0 { Z(), S(p: Nat0) };
+rec function g(@[cases] n : Nat0) : int
+{
+  int.add(g(n), 1)
+};
+lemma [late]: g(Z()) == int.add(g(Z()), 1);
+#end
+
+/--
+info: per-obligation: early ❌ fail, g_terminates_0 ❓ unknown, late ✅ pass
+exact: early ❌ fail, g_terminates_0 ❓ unknown, late ✅ pass
+lazy: early ❌ fail, g_terminates_0 ❓ unknown, late ✅ pass
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let base := VerifyOptions.quiet
+  for (name, options) in [("per-obligation", base),
+      ("exact", { base with incremental := true, minSessions := some 1, exactPruning := true }),
+      ("lazy", { base with incremental := true, minSessions := some 1 })] do
+    match ← (Strata.Core.verifyProgram (parse definitionAfterGoal) options).toBaseIO with
+    | .ok rs => IO.println s!"{name}: {", ".intercalate (rs.toList.map fun r =>
+        s!"{r.obligation.label} {r.formatOutcome}")}"
+    | .error e => IO.println s!"{name}: error: {e}"
 
 end Core.IncrementalSolve.Tests
 end

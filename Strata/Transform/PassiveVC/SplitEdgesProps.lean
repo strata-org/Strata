@@ -24,7 +24,7 @@ import Strata.Util.ExceptProps
 edge from a block with several successors to a block with several predecessors; passification
 (`passifyWith`) then orders, dominates and passifies the split CFG. This file proves the graph
 facts the soundness of the definitional obligations rests on: the split CFG keeps the labels
-and commands of its input and adds only edge blocks `mkBlock [] [t]`, it is acyclic when the
+and commands of its input and adds only edge blocks `mkBlock [] t t`, it is acyclic when the
 input is, and the order, predecessor map and dominator tree of a successful passification are
 those `defObligations_claim` asks for.
 
@@ -36,6 +36,7 @@ Key theorems:
 * `predMapWith_mem`, `predMap_iff`: the predecessor map holds exactly the edges.
 * `splitCriticalEdges_eq`, `split_outerInv`, `split_labels`: the split CFG's structure.
 * `split_acyclic`: splitting keeps acyclicity.
+* `split_allGuardFree`: splitting keeps a passification CFG well formed (`PCFG.AllGuardFree`).
 * `bfs_complete`: the breadth-first search of `reachableSetFromSuccsWith` finds every node
   reachable from its start.
 * `nodup_of_repeatedLabel`, `passifyWith_ok`: what the checks of `passifyWith` establish.
@@ -104,7 +105,7 @@ theorem predMapWith_mem {B : Type} (f : B → List String) (blocks : List (Strin
   if (p.predMap.getD s []).length > 1 then
     let e := Strata.Name.freshName st.1
         (toString "$edge$" ++ toString l ++ toString "$" ++ toString s)
-    (st.1.insert e, st.2.1.push e, st.2.2.push (e, mkBlock [] [s]))
+    (st.1.insert e, st.2.1.push e, st.2.2.push (e, mkBlock [] s s))
   else (st.1, st.2.1.push s, st.2.2)
 
 /-- One block of `splitCriticalEdges`. -/
@@ -115,7 +116,7 @@ theorem predMapWith_mem {B : Type} (f : B → List String) (blocks : List (Strin
   else
     let r := x.2.succs.foldl (splitSucc p x.1) (st.1, #[], #[])
     (r.1, st.2.push (x.1,
-      { cmds := x.2.cmds, transfer := .goto r.2.1.toList x.2.2.2, md := x.2.md })
+      { cmds := x.2.cmds, transfer := x.2.transfer.withTargets r.2.1.toList, md := x.2.md })
       ++ r.2.2)
 
 /-- `splitCriticalEdges` is the left fold of `splitBlock` over the blocks, from the taken set of
@@ -135,6 +136,54 @@ theorem splitCriticalEdges_eq {P : PureExpr} (p : PCFG P) :
       rfl)]
   rfl
 
+/-- The edge blocks the successor loop of `splitBlock` adds are nondeterministic. -/
+private theorem splitSucc_fold_nondet {P : PureExpr} (p : PCFG P) (l : String) :
+    ∀ (S : List String) (st : Std.HashSet String × Array String × Array (String × PBlock P)),
+      (∀ x ∈ st.2.2.toList, x.2.isGuardFree) →
+        ∀ x ∈ (S.foldl (splitSucc p l) st).2.2.toList, x.2.isGuardFree
+  | [], _, h => h
+  | s :: S, st, h => by
+    rw [List.foldl_cons]
+    refine splitSucc_fold_nondet p l S _ ?_
+    unfold splitSucc
+    split
+    · intro x hx
+      simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hx
+      rcases hx with hx | rfl
+      · exact h x hx
+      · rfl
+    · exact h
+
+/-- **Splitting critical edges keeps a passification CFG well formed** (`PCFG.AllGuardFree`). -/
+theorem split_allGuardFree {P : PureExpr} {p : PCFG P} (hp : p.AllGuardFree) :
+    (splitCriticalEdges p).AllGuardFree := by
+  rw [splitCriticalEdges_eq]
+  suffices h : ∀ (rest : List (String × PBlock P)) (st : Std.HashSet String × Array (String × PBlock P)),
+      (∀ x ∈ rest, x.2.isGuardFree) → (∀ x ∈ st.2.toList, x.2.isGuardFree) →
+        ∀ x ∈ (rest.foldl (splitBlock p) st).2.toList, x.2.isGuardFree from
+    h p.blocks _ hp (by simp)
+  intro rest
+  induction rest with
+  | nil => exact fun _ _ h => h
+  | cons x rest ih =>
+    intro st hr h
+    rw [List.foldl_cons]
+    refine ih _ (fun y hy => hr y (List.mem_cons_of_mem _ hy)) ?_
+    have hx := hr x List.mem_cons_self
+    unfold splitBlock
+    split
+    · intro y hy
+      simp only [Array.toList_push, List.mem_append, List.mem_singleton] at hy
+      rcases hy with hy | rfl
+      · exact h y hy
+      · exact hx
+    · intro y hy
+      simp only [Array.toList_append, Array.toList_push, List.mem_append, List.mem_singleton] at hy
+      rcases hy with (hy | rfl) | hy
+      · exact h y hy
+      · simpa [BasicBlock.isGuardFree] using hx
+      · exact splitSucc_fold_nondet p x.1 _ _ (by simp) y hy
+
 end
 end Core.PassiveVC
 
@@ -148,12 +197,12 @@ public section
     (st : Std.HashSet String × Array String × Array (String × PBlock P)) : Prop :=
   (∀ x, T0.contains x = true → st.1.contains x = true) ∧
   (∀ lb ∈ st.2.2.toList, T0.contains lb.1 = false ∧ st.1.contains lb.1 = true ∧
-    ∃ t ∈ S, lb.2 = mkBlock [] [t]) ∧
+    ∃ t ∈ S, lb.2 = mkBlock [] t t) ∧
   (st.2.2.toList.map (·.1)).Nodup ∧
   (∀ s ∈ S, s ∈ st.2.1.toList ∨
-    ∃ e ∈ st.2.1.toList, T0.contains e = false ∧ (e, mkBlock [] [s]) ∈ st.2.2.toList) ∧
+    ∃ e ∈ st.2.1.toList, T0.contains e = false ∧ (e, mkBlock [] s s) ∈ st.2.2.toList) ∧
   (∀ s ∈ st.2.1.toList, s ∈ S ∨
-    T0.contains s = false ∧ ∃ t ∈ S, (s, mkBlock [] [t]) ∈ st.2.2.toList)
+    T0.contains s = false ∧ ∃ t ∈ S, (s, mkBlock [] t t) ∈ st.2.2.toList)
 
 /-- The successor loop of `splitBlock` over the successors `S` keeps `InnerInv`, extending the
     successors processed by `S`. -/
@@ -198,11 +247,20 @@ theorem innerInv_fold {P : PureExpr} (p : PCFG P) (l : String) (T0 : Std.HashSet
         · exact .inr ⟨he0, s, by simp, by simp⟩
     · refine ⟨h1, fun lb hlb => ?_, h3, fun t ht => ?_, fun t ht => ?_⟩ <;> grind
 
+/-- The successor loop of `splitBlock` adds one new successor per successor. -/
+theorem splitSucc_fold_size {P : PureExpr} (p : PCFG P) (l : String) :
+    ∀ (S : List String) (st : Std.HashSet String × Array String × Array (String × PBlock P)),
+      (S.foldl (splitSucc p l) st).2.1.size = st.2.1.size + S.length
+  | [], _ => rfl
+  | s :: S, st => by
+    rw [List.foldl_cons, splitSucc_fold_size p l S]
+    unfold splitSucc; split <;> simp <;> omega
+
 /-- The invariant of the block loop of `splitCriticalEdges` after the blocks `X` of `p`: the taken
     set holds every label of `p` and of the output; the output labels are unique and those of `p`
     among them are labels of `X`; each block of `X` has an image in the output with the same
     commands, each of its successors kept or reached through an edge block; and each output
-    block is such an image or an edge block `mkBlock [] [t]` for a successor `t` of a block of
+    block is such an image or an edge block `mkBlock [] t t` for a successor `t` of a block of
     `p`, labelled outside `p`. -/
 @[expose] def OuterInv {P : PureExpr} (p : PCFG P) (X : List (String × PBlock P))
     (st : Std.HashSet String × Array (String × PBlock P)) : Prop :=
@@ -211,11 +269,11 @@ theorem innerInv_fold {P : PureExpr} (p : PCFG P) (l : String) (T0 : Std.HashSet
   (st.2.toList.map (·.1)).Nodup ∧
   (∀ lb ∈ st.2.toList, lb.1 ∈ p.blocks.map (·.1) → lb.1 ∈ X.map (·.1)) ∧
   (∀ lb ∈ X, ∃ b', (lb.1, b') ∈ st.2.toList ∧ b'.cmds = lb.2.cmds ∧ ∀ s ∈ lb.2.succs,
-    s ∈ b'.succs ∨ ∃ e ∈ b'.succs, e ∉ p.blocks.map (·.1) ∧ (e, mkBlock [] [s]) ∈ st.2.toList) ∧
+    s ∈ b'.succs ∨ ∃ e ∈ b'.succs, e ∉ p.blocks.map (·.1) ∧ (e, mkBlock [] s s) ∈ st.2.toList) ∧
   (∀ lb ∈ st.2.toList,
     (∃ b, (lb.1, b) ∈ p.blocks ∧ lb.2.cmds = b.cmds ∧ ∀ s ∈ lb.2.succs, s ∈ b.succs ∨
-      (s ∉ p.blocks.map (·.1) ∧ ∃ t ∈ b.succs, (s, mkBlock [] [t]) ∈ st.2.toList)) ∨
-    (lb.1 ∉ p.blocks.map (·.1) ∧ ∃ b ∈ p.blocks, ∃ t ∈ b.2.succs, lb.2 = mkBlock [] [t]))
+      (s ∉ p.blocks.map (·.1) ∧ ∃ t ∈ b.succs, (s, mkBlock [] t t) ∈ st.2.toList)) ∨
+    (lb.1 ∉ p.blocks.map (·.1) ∧ ∃ b ∈ p.blocks, ∃ t ∈ b.2.succs, lb.2 = mkBlock [] t t))
 
 /-- The block loop of `splitCriticalEdges` over the remaining blocks keeps `OuterInv`, for a
     CFG with distinct labels. -/
@@ -264,7 +322,11 @@ private theorem outerInv_fold {P : PureExpr} (p : PCFG P) (hnd : (p.blocks.map (
     · have hI := innerInv_fold p x.1 T x.2.succs [] (T, #[], #[])
         ⟨fun _ h => h, by simp, by simp, by simp, by simp⟩
       simp only [List.nil_append] at hI
-      generalize x.2.succs.foldl (splitSucc p x.1) (T, #[], #[]) = r at hI ⊢
+      have hlen := splitSucc_fold_size p x.1 x.2.succs (T, #[], #[])
+      generalize x.2.succs.foldl (splitSucc p x.1) (T, #[], #[]) = r at hI hlen ⊢
+      have hmem : ∀ s, s ∈ (x.2.transfer.withTargets r.2.1.toList).targets ↔ s ∈ r.2.1 := by
+        intro s
+        rw [TransferCmd.mem_targets_withTargets _ _ (by simp [hlen]; rfl), Array.mem_toList_iff]
       obtain ⟨i1, i2, i3, i4, i5⟩ := hI
       have hnO : ∀ e, T.contains e = false → e ∉ p.blocks.map (·.1) := fun e he hO => by
         rw [h1 e hO] at he; cases he
@@ -301,12 +363,11 @@ private theorem outerInv_fold {P : PureExpr} (p : PCFG P) (hnd : (p.blocks.map (
         · obtain ⟨b', hb, hc, hs⟩ := h5 lb hlb
           exact ⟨b', by simp [hb], hc, fun s hs' => (hs s hs').imp_right
             fun ⟨e, he, he', he''⟩ => ⟨e, he, he', by simp [he'']⟩⟩
-        · refine ⟨{ cmds := lb.2.cmds, transfer := .goto r.2.1.toList lb.2.2.2, md := lb.2.md },
+        · refine ⟨{ cmds := lb.2.cmds, transfer := lb.2.transfer.withTargets r.2.1.toList, md := lb.2.md },
             by simp, rfl, fun s hs => ?_⟩
           rcases i4 s hs with h | ⟨e, he, he', he''⟩
-          · exact .inl (by simpa [PBlock.succs, NondetTransferCmd.targets] using h)
-          · exact .inr ⟨e, by simpa [PBlock.succs, NondetTransferCmd.targets] using he,
-              hnO e he', by simp [he'']⟩
+          · exact .inl ((hmem s).2 (by simpa using h))
+          · exact .inr ⟨e, (hmem e).2 (by simpa using he), hnO e he', by simp [he'']⟩
       · simp only [Array.toList_append, Array.toList_push, List.mem_append, List.mem_singleton]
           at hlb
         rcases hlb with (hlb | rfl) | hlb
@@ -315,7 +376,7 @@ private theorem outerInv_fold {P : PureExpr} (p : PCFG P) (hnd : (p.blocks.map (
               fun ⟨a, t, ht, h⟩ => ⟨a, t, ht, by simp [h]⟩⟩
           · exact .inr hr
         · refine .inl ⟨x.2, hxp, rfl, fun s hs => ?_⟩
-          rcases i5 s (by simpa [PBlock.succs, NondetTransferCmd.targets] using hs) with
+          rcases i5 s (by simpa using (hmem s).1 hs) with
             h | ⟨h, t, ht, h'⟩
           · exact .inl h
           · exact .inr ⟨hnO s h, t, ht, by simp [h']⟩
@@ -397,13 +458,13 @@ theorem contains_succMap_iff {P : PureExpr} {q : PCFG P} {u : String} :
     block to its target. -/
 @[expose] def Proj {P : PureExpr} (p : PCFG P) (R : List (String × PBlock P)) (v w : String) :
     Prop :=
-  (v ∈ p.blocks.map (·.1) ∧ w = v) ∨ (v ∉ p.blocks.map (·.1) ∧ (v, mkBlock [] [w]) ∈ R)
+  (v ∈ p.blocks.map (·.1) ∧ w = v) ∨ (v ∉ p.blocks.map (·.1) ∧ (v, mkBlock [] w w) ∈ R)
 
-/-- Two edge blocks `mkBlock [] [t]` are equal only for the same target. -/
+/-- Two edge blocks `mkBlock [] t t` are equal only for the same target. -/
 private theorem mkBlock_succ_inj {P : PureExpr} {a b : String}
-    (h : (mkBlock [] [a] : PBlock P) = mkBlock [] [b]) : a = b := by
+    (h : (mkBlock [] a a : PBlock P) = mkBlock [] b b) : a = b := by
   have hfact := congrArg PBlock.succs h
-  simpa [mkBlock, PBlock.succs, NondetTransferCmd.targets] using hfact
+  simpa [mkBlock, PBlock.succs, TransferCmd.targets] using hfact
 
 section split
 variable {P : PureExpr} {p : PCFG P}
@@ -428,7 +489,7 @@ private theorem proj_step (hnd : (p.blocks.map (·.1)).Nodup)
     rcases hs v hv with h | ⟨hvO, t, ht, hR⟩
     · exact ⟨v, .inl ⟨hcl _ hb v h, rfl⟩, .tail (.refl _) (hpE b hb h), fun _ => hpE b hb h⟩
     · exact ⟨t, .inr ⟨hvO, hR⟩, .tail (.refl _) (hpE b hb ht), fun _ => hpE b hb ht⟩
-  · have hv' : v = t := by simpa [mkBlock, PBlock.succs, NondetTransferCmd.targets] using hv
+  · have hv' : v = t := by simpa [mkBlock, PBlock.succs, TransferCmd.targets] using hv
     subst hv'
     obtain rfl : u' = v := by
       rcases hu with ⟨h, -⟩ | ⟨-, h⟩
@@ -489,7 +550,7 @@ theorem split_acyclic (hnd : (p.blocks.map (·.1)).Nodup)
     rw [hb] at hb'
     rcases h6 _ hb' with ⟨b, hbp, -⟩ | ⟨-, b0, hb0, t, ht, rfl⟩
     · exact hx (List.mem_map_of_mem (f := (·.1)) hbp)
-    · have hv' : y = t := by simpa [mkBlock, PBlock.succs, NondetTransferCmd.targets] using hv
+    · have hv' : y = t := by simpa [mkBlock, PBlock.succs, TransferCmd.targets] using hv
       subst hv'
       rcases CFG.Reaches.head h3 with rfl | ⟨c, hc, hr⟩
       · exact hx (hcl _ hb0 _ ht)
@@ -959,7 +1020,7 @@ theorem passifyWith_ok {p : PCFG P} {inline : P.Ty → Bool} {sameDef : P.Expr �
       { cfg := { entry := q.entry,
                  blocks := order.filterMap fun l => (blocks.get? l).map fun b =>
                    (l, { b with cmds := body l }) },
-        order, preds, idom }) := by
+        order, preds, idom, choices := st.choices }) := by
   unfold passifyWith at h
   split at h
   · cases h
@@ -1164,7 +1225,7 @@ theorem split_labels {p : PCFG P} {T : Std.HashSet String}
     · exact hO s (hcl _ hb s h)
     · exact List.mem_map_of_mem (f := (·.1)) hR
   · rw [he] at hs
-    have hfact : s = t := by simpa [mkBlock, PBlock.succs, NondetTransferCmd.targets] using hs
+    have hfact : s = t := by simpa [mkBlock, PBlock.succs, TransferCmd.targets] using hs
     exact hO s (hfact ▸ hcl _ hb0 t ht)
 
 end dag

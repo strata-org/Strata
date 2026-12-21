@@ -9,6 +9,7 @@ import Strata.Languages.Core.ProcedureProps
 import Strata.Languages.Core.ProgramProps
 import Strata.Languages.Core
 import Strata.Languages.Core.InstWellFormedSemanticsEval
+import Strata.Transform.CoreSpecificationProps
 import Strata.Transform.LoopElimCoreCorrect
 import Strata.Transform.DeadDefElimProps
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
@@ -45,7 +46,7 @@ type-checked program, which the phase `Core.loopElimPipelinePhase` turns into th
 The steps that inspect the type-checked procedure, or the output of running the phase on it, use
 `native_decide`: `count_body_eq`, `count_inner_eq`, `count_run`, `count_out_find`,
 `count_post_expr`, the procedure lookup, factory, `noCalls` and `contractChecksTyped` premises of
-`countOut_meets_contract` and `count_meets_contract`, and `count_wellTyped`, `count_labels` and
+`countOut_meets_contract` and `count_meets_contract`, and `count_wellTyped` and
 `count_phase_runs`.  The procedure's statements, expressions and contract come
 from `translateStmt`, `translateExpr` and `translateSpec`, which are `partial`, so the kernel
 cannot reduce them and `decide +kernel` gets stuck on these steps.  The other side conditions
@@ -328,16 +329,16 @@ private theorem countOut_meets_contract :
 theorem count_meets_contract :
     Core.Logic.Hoare.Procedure.contractTriple countPgmAST testParams "Count" := by
   obtain ⟨σ', hrun⟩ := count_run
-  exact Core.LoopElim.loopElimPipelinePhase_preservesContractTriple testParams _ _ _ _ _ _ _
-    Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_wellTyped
-    Strata.HoareUtils.defaultScopes_find?
+  exact Core.LoopElim.loopElimPipelinePhase_preservesContractTriple testParams _ _ _ _ _ _
+    Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+    (Lambda.KnownTypesExtends.refl _)
     ⟨fun proc hf => by
       obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
       exact ⟨_, false, count_body_eq⟩,
      show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide⟩
-    hrun
-    countOut_meets_contract
+    count_wellTyped hrun
+    (by rw [Core.LoopElim.loopElimPipelinePhase_factory Core.CoreGenState.wf_emp hrun]
+        exact countOut_meets_contract)
 
 /-! ## A loop left by an `exit`
 
@@ -492,32 +493,21 @@ theorem exitLoop_output_not_triple (Post : Env Core.Expression → Prop) (ss' : 
 
 `Core.LoopElim.loopElimPipelinePhase_preservesWellTyped` applies to `Count`: the type checker
 accepts it in `Core.initTyContext`, which holds the functions of `Core.Factory` and the types of
-`Core.KnownTypes`, and no block label of its body starts with `Core.loopElimPrefix`. -/
-
-/-- No block label of a structured body of `Count` starts with `Core.loopElimPrefix`. -/
-private theorem count_labels : ∀ proc md ss opq, Core.Decl.proc proc md ∈ countPgmAST.decls →
-    proc.body = .structured ss opq → ∀ l ∈ Imperative.Block.getBlockLabels ss,
-      l.startsWith Core.loopElimPrefix = Bool.false := by
-  have h : countPgmAST.decls.all (fun d => match d with
-      | .proc q _ => match q.body with
-        | .structured ss _ =>
-          (Imperative.Block.getBlockLabels ss).all (!·.startsWith Core.loopElimPrefix)
-        | _ => Bool.true
-      | _ => Bool.true) = Bool.true := by native_decide
-  intro proc md ss opq hd hb l hl
-  have hp := List.all_eq_true.1 h _ hd
-  simp only [hb, List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hp
-  exact hp l hl
+`Core.KnownTypes`. -/
 
 /-- **Every run of the loop-elimination phase on `Count` from `initState` returns a
     well-typed program**, and ends with a well-formed generator state. -/
 theorem count_phase_wellTyped {s' : Core.Transform.CoreTransformState} {p' : Core.Program}
     (h : Core.loopElimPipelinePhase.Runs initState countPgmAST s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
-      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
-  (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ _ _ _ _ Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_labels
-    count_wellTyped h).imp_right And.left
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
+  have h' :=
+    (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ _ _ _ Core.CoreGenState.wf_emp
+      Core.Specification.StateFactoryWF.core rfl
+      (Lambda.KnownTypesExtends.refl _)
+      trivial count_wellTyped h).imp_right And.left
+  rw [Core.LoopElim.loopElimPipelinePhase_factory Core.CoreGenState.wf_emp h] at h'
+  exact h'
 
 /-- The loop-elimination phase runs on `Count` from `initState`, so
     `count_phase_wellTyped` is about an actual run. -/
@@ -533,19 +523,20 @@ theorem count_phase_runs :
 
 /-- **The loop-elimination phase keeps every type-checked program well typed.** For any program
     the type checker accepts, the output `q` meets every premise of
-    `Core.LoopElim.loopElimPipelinePhase_preservesWellTyped` but the one on `loopElimPrefix`
-    (`Core.typeCheck_sound_output`), so a run of the phase on `q` from `initState` returns a
-    well-typed program. -/
+    `Core.LoopElim.loopElimPipelinePhase_preservesWellTyped` (`Core.typeCheck_sound_output`), so
+    a run of the phase on `q` from `initState` returns a well-typed program. -/
 theorem loopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions) (p q p' : Core.Program)
     (s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
-    (hlab : ∀ proc md ss opq, Core.Decl.proc proc md ∈ q.decls → proc.body = .structured ss opq →
-      ∀ l ∈ Imperative.Block.getBlockLabels ss, l.startsWith Core.loopElimPrefix = Bool.false)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hrun : Core.loopElimPipelinePhase.Runs initState q s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
-      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
-  (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ _ q _ p' s' Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) hlab
-    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
+  have h' :=
+    (Core.LoopElim.loopElimPipelinePhase_preservesWellTyped _ q _ p' s' Core.CoreGenState.wf_emp
+      Core.Specification.StateFactoryWF.core rfl
+      (Lambda.KnownTypesExtends.refl _)
+      trivial (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
+  rw [Core.LoopElim.loopElimPipelinePhase_factory Core.CoreGenState.wf_emp hrun] at h'
+  exact h'
 
 end Strata.HoareAfterLoopElimTest

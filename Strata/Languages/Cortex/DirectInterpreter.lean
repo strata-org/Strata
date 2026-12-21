@@ -24,7 +24,10 @@ witness writes of constrained fields (`withWitnessWrites`) and LowerCTE, to comp
 interpreter does not. These passes differ from the interpreter route's in that `LowerGlobals` runs
 before `FieldCasts`, LowerCTE is `runWith true` instead of `runTests`, there is no `noObjectPass`
 (this interpreter's reference to no object is the integer `-1`), and no shared pass runs beyond the
-cleanup and LowerDispatch.
+cleanup and LowerDispatch. `LowerGlobals` passes each global as an in-out parameter named like the
+global, so the run takes the names of the globals before `LowerGlobals` (`lowered`): after a call
+that raises, the caller gets back the in-out results of those parameters, as a raised call copies
+the globals back in the relation (`CallProc.raised`), and keeps every other target.
 -/
 
 namespace Cortex.DirectInterp
@@ -36,11 +39,13 @@ public section
 
 abbrev LFactory := Lambda.Factory Core.CoreLParams
 
-abbrev Store := Core.Expression.Ident → Option Expr
+abbrev Val := LocExpr
+
+abbrev Store := Core.Expression.Ident → Option Val
 
 @[expose] def Store.empty : Store := fun _ => none
 
-@[expose] def Store.update (σ : Store) (x : Core.Expression.Ident) (v : Expr) : Store :=
+@[expose] def Store.update (σ : Store) (x : Core.Expression.Ident) (v : Val) : Store :=
   fun y => if y = x then some v else σ y
 
 structure EventArg where
@@ -57,7 +62,7 @@ inductive Event where
 
 abbrev Trace := List Event
 
-@[expose] def emittedEvents : Cmd Core.Expression → LFactory → Store → Trace
+@[expose] def emittedEvents : Cmd CortexExpression → LFactory → Store → Trace
   | .assert label expr metadata, f, σ => [.assert { factory := f, store := σ, label, expr, metadata }]
   | .assume label expr metadata, f, σ => [.assume { factory := f, store := σ, label, expr, metadata }]
   | .cover label expr metadata, f, σ => [.cover { factory := f, store := σ, label, expr, metadata }]
@@ -65,10 +70,13 @@ abbrev Trace := List Event
 
 @[expose] def exprFuel : Nat := 1000
 
-@[expose] def evalPure (f : LFactory) (σ : Store) (e : Expr) : Option Expr :=
-  match LExpr.eval exprFuel f σ e with
-  | (v, .value true) => some v
-  | _ => none
+@[expose] def evalPure (f : LFactory) (σ : Store) (e : Expr) : Option Val :=
+  match LocExpr.toCore? e with
+  | some c =>
+    match LExpr.eval exprFuel f (fun x => (σ x).bind LocExpr.toCore?) c with
+    | (v, .value true) => some (LocExpr.ofCore v)
+    | _ => none
+  | none => none
 
 inductive StopReason where
   | fuelExhausted
@@ -81,6 +89,7 @@ inductive StopReason where
   | unknownComposite (name : TypeName)
   | unknownField (field : FieldRef)
   | notAReference
+  | unsupportedLocation
   | danglingReference
   | missingObjectField (field : FieldRef)
   | illTypedValue
@@ -113,15 +122,25 @@ keeps the callee's command. -/
 
 class Effects (m : Type → Type) where
   emit : Trace → m Unit
-  choose : LFactory → Core.Expression.Ty → m Expr
+  choose : LFactory → Core.Expression.Ty → m Val
 
-@[expose] def isValue (f : LFactory) (v : Expr) : Bool :=
+@[expose] def isValueC (f : LFactory) (v : Core.Expression.Expr) : Bool :=
   LExpr.isValue f v
 
-@[expose] def isRefExpr (e : Expr) : Bool :=
+@[expose] def isValue (f : LFactory) (v : Val) : Bool :=
+  match LocExpr.toCore? v with
+  | some c => isValueC f c
+  | none => false
+
+@[expose] def isRefExprC (e : Core.Expression.Expr) : Bool :=
   match e with
   | .const _ (.intConst _) => true
   | _ => false
+
+@[expose] def isRefExpr (e : Val) : Bool :=
+  match LocExpr.toCore? e with
+  | some c => isRefExprC c
+  | none => false
 
 /-- Whether the values of type `ty` are references: an `$Any` type, a composite or an array
 type. -/
@@ -139,28 +158,39 @@ or an array type. -/
   | .forAll [] t => if (arrayElem? t).isSome then some t else none
   | _ => none
 
-@[expose] def coreHasType (f : LFactory) (v : Expr) (ty : Core.Expression.Ty) : Bool :=
-  isValue f v &&
+@[expose] def coreHasTypeC (f : LFactory) (v : Core.Expression.Expr) (ty : Core.Expression.Ty) : Bool :=
+  isValueC f v &&
     match LTy.toMonoType? (ty : LTy), LExpr.typeCheck [] v with
     | some a, some b => a == b
     | _, _ => false
 
-@[expose] def hasType (prog : UnorderedProgram) (f : LFactory) (v : Expr) (ty : Core.Expression.Ty) : Bool :=
-  coreHasType f v ty || (isRefTy prog ty && isRefExpr v && isValue f v) ||
-    (isValue f v &&
-      match _h : Factory.callOfLFunc f v true, (ty : LTy) with
+@[expose] def hasTypeC (prog : UnorderedProgram) (f : LFactory) (v : Core.Expression.Expr)
+    (ty : Core.Expression.Ty) : Bool :=
+  coreHasTypeC f v ty || (isRefTy prog ty && isRefExprC v && isValueC f v) ||
+    (isValueC f v &&
+      match _h : FactoryG.callOfLFunc f v true, (ty : LTy) with
       | some (_, args, fn), .forAll [] (.tcons n []) =>
         fn.isConstr && fn.typeArgs.isEmpty && fn.output == .tcons n [] &&
           args.length == fn.inputs.length &&
           ((args.attach.zip fn.inputs.values).all fun (⟨a, _ha⟩, aty) =>
-            hasType prog f a (.forAll [] aty))
+            hasTypeC prog f a (.forAll [] aty))
       | _, _ => false)
 termination_by v.sizeOf
-decreasing_by exact Factory.callOfLFunc_smaller (T := Core.CoreLParams.mono) _h a _ha
+decreasing_by exact FactoryG.callOfLFunc_smaller (T := Core.CoreLParams) _h a _ha
 
-@[expose] def typeOf? (f : LFactory) (v : Expr) : Option Core.Expression.Ty :=
+@[expose] def coreHasType (f : LFactory) (v : Val) (ty : Core.Expression.Ty) : Bool :=
+  match LocExpr.toCore? v with
+  | some c => coreHasTypeC f c ty
+  | none => false
+
+@[expose] def hasType (prog : UnorderedProgram) (f : LFactory) (v : Val) (ty : Core.Expression.Ty) : Bool :=
+  match LocExpr.toCore? v with
+  | some c => hasTypeC prog f c ty
+  | none => false
+
+@[expose] def typeOf? (f : LFactory) (v : Val) : Option Core.Expression.Ty :=
   if isValue f v then
-    match LExpr.typeCheck [] v with
+    match (LocExpr.toCore? v).bind (LExpr.typeCheck []) with
     | some t => if LTy.toMonoType? (LTy.forAll [] t) == some t then some (LTy.forAll [] t) else none
     | none => none
   else none
@@ -174,9 +204,9 @@ structure IEnv where
 
 inductive IConfig where
   | atBlock : Body → Label → IEnv → IConfig
-  | inBlock : Body → Label → List IRCmd → DetTransferCmd Label Core.Expression → IEnv → IConfig
+  | inBlock : Body → Label → List IRCmd → TransferCmd Label CortexExpression → IEnv → IConfig
   | terminal : IEnv → IConfig
-  | raised : IEnv → Expr → MD → IConfig
+  | raised : IEnv → Val → MD → IConfig
 
 structure CmdResult where
   store : Store
@@ -186,22 +216,22 @@ structure CmdResult where
 
 variable {m : Type → Type} [Monad m] [Effects m] [MonadExcept StopReason m]
 
-@[expose] def evalExpr (f : LFactory) (σ : Store) (e : Expr) : m Expr :=
+@[expose] def evalExpr (f : LFactory) (σ : Store) (e : Expr) : m Val :=
   match evalPure f σ e with
   | some v => pure v
   | none => throw .expressionDidNotEvaluate
 
-@[expose] def initVar (σ : Store) (x : Core.Expression.Ident) (v : Expr) : m (Store) :=
+@[expose] def initVar (σ : Store) (x : Core.Expression.Ident) (v : Val) : m (Store) :=
   if (σ x).isNone then pure (σ.update x v) else throw .variableAlreadyDefined
 
-@[expose] def setVar (σ : Store) (x : Core.Expression.Ident) (v : Expr) : m (Store) :=
+@[expose] def setVar (σ : Store) (x : Core.Expression.Ident) (v : Val) : m (Store) :=
   if (σ x).isSome then pure (σ.update x v) else throw .variableNotDefined
 
-@[expose] def chooseTyped (prog : UnorderedProgram) (f : LFactory) (ty : Core.Expression.Ty) : m Expr := do
+@[expose] def chooseTyped (prog : UnorderedProgram) (f : LFactory) (ty : Core.Expression.Ty) : m Val := do
   let v ← Effects.choose f ty
   if hasType prog f v ty then pure v else throw .illTypedValue
 
-@[expose] def storedTyOk (prog : UnorderedProgram) (f : LFactory) (σ : Store) (x : Core.Expression.Ident) (v : Expr) : Bool :=
+@[expose] def storedTyOk (prog : UnorderedProgram) (f : LFactory) (σ : Store) (x : Core.Expression.Ident) (v : Val) : Bool :=
   match σ x with
   | some prev =>
     match typeOf? f prev with
@@ -210,17 +240,18 @@ variable {m : Type → Type} [Monad m] [Effects m] [MonadExcept StopReason m]
   | none => false
 
 @[expose] def evalBaseCmd (prog : UnorderedProgram) (f : LFactory) (σ : Store) (tys : Core.Expression.Ident → Option Core.Expression.Ty) :
-    Cmd Core.Expression → m (Store)
+    Cmd CortexExpression → m (Store)
   | .init x ty (.det e) _ => do
     let v ← evalExpr f σ e
     if hasType prog f v ty then initVar σ x v else throw .illTypedValue
   | .init x ty .nondet _ => do
     let v ← chooseTyped prog f ty
     initVar σ x v
-  | .set x (.det e) _ => do
+  | .set (.var x) (.det e) _ => do
     let v ← evalExpr f σ e
     if storedTyOk prog f σ x v then setVar σ x v else throw .illTypedValue
-  | .set x .nondet _ => do
+  | .set (.field ..) _ _ | .set (.elem ..) _ _ => throw .unsupportedLocation
+  | .set (.var x) .nondet _ => do
     match (tys x).orElse fun _ => (σ x).bind (typeOf? f) with
     | some ty =>
       let v ← chooseTyped prog f ty
@@ -230,7 +261,7 @@ variable {m : Type → Type} [Monad m] [Effects m] [MonadExcept StopReason m]
     Effects.emit (emittedEvents c f σ)
     pure σ
 
-@[expose] def deref (h : Heap) (v : Expr) : m (Nat × Obj) :=
+@[expose] def deref (h : Heap) (v : Val) : m (Nat × Obj) :=
   match getRef? v with
   | none => throw .notAReference
   | some a =>
@@ -246,8 +277,8 @@ variable {m : Type → Type} [Monad m] [Effects m] [MonadExcept StopReason m]
 
 /-- The elements of the array that `v` refers to, with the object and its address. The run
 stops when the object is not an array, or when its type is not a subtype of `Array elemTy`. -/
-@[expose] def derefArray (prog : UnorderedProgram) (h : Heap) (v : Expr) (elemTy : Option Core.Expression.Ty) :
-    m (Nat × Obj × Array Expr) := do
+@[expose] def derefArray (prog : UnorderedProgram) (h : Heap) (v : Val) (elemTy : Option Core.Expression.Ty) :
+    m (Nat × Obj × Array Val) := do
   let (a, o) ← deref h v
   match o.elems with
   | some elts =>
@@ -259,7 +290,7 @@ stops when the object is not an array, or when its type is not a subtype of `Arr
   | none => throw .notAnArray
 
 /-- The `int` that `v` is, as an array index or length. -/
-@[expose] def intValue (v : Expr) : m Int :=
+@[expose] def intValue (v : Val) : m Int :=
   match v with
   | .const _ (.intConst k) => pure k
   | _ => throw .illTypedValue
@@ -270,7 +301,7 @@ stops when the object is not an array, or when its type is not a subtype of `Arr
     if prog.isSubtypeTy ty (tcon c.name) then c.fields.map fun fd => ⟨c.name, fd.name⟩ else []
 
 @[expose] def chooseFields (prog : UnorderedProgram) (f : LFactory) :
-    List FieldRef → m (List (FieldRef × Expr))
+    List FieldRef → m (List (FieldRef × Val))
   | [] => pure []
   | r :: rs => do
     match prog.findField? r with
@@ -286,16 +317,16 @@ stops when the object is not an array, or when its type is not a subtype of `Arr
          fields := fun r =>
            if prog.isSubtypeTy ty (tcon r.owner) && (prog.findField? r).isSome then vals.lookup r else none }
 
-@[expose] def evalArgs (f : LFactory) (σ : Store) : List Expr → m (List Expr)
+@[expose] def evalArgs (f : LFactory) (σ : Store) : List Expr → m (List Val)
   | [] => pure []
   | e :: es => do
-    if (HasFvars.getFvars (P := Core.Expression) e).all (fun x => (σ x).isSome) then
+    if (HasFvars.getFvars (P := CortexExpression) e).all (fun x => (σ x).isSome) then
       let v ← evalExpr f σ e
       let vs ← evalArgs f σ es
       pure (v :: vs)
     else throw .undefinedVariable
 
-@[expose] def readValues (f : LFactory) (σ : Store) : List Core.Expression.Ident → m (List Expr)
+@[expose] def readValues (f : LFactory) (σ : Store) : List Core.Expression.Ident → m (List Val)
   | [] => pure []
   | x :: xs =>
     match σ x with
@@ -306,21 +337,21 @@ stops when the object is not an array, or when its type is not a subtype of `Arr
       else throw .notAValue
     | none => throw .variableNotDefined
 
-@[expose] def initStates (σ : Store) : List Core.Expression.Ident → List Expr → m (Store)
+@[expose] def initStates (σ : Store) : List Core.Expression.Ident → List Val → m (Store)
   | [], [] => pure σ
   | x :: xs, v :: vs => do
     let σ' ← initVar σ x v
     initStates σ' xs vs
   | _, _ => throw .arityMismatch
 
-@[expose] def updateStates (σ : Store) : List Core.Expression.Ident → List Expr → m (Store)
+@[expose] def updateStates (σ : Store) : List Core.Expression.Ident → List Val → m (Store)
   | [], [] => pure σ
   | x :: xs, v :: vs => do
     let σ' ← setVar σ x v
     updateStates σ' xs vs
   | _, _ => throw .arityMismatch
 
-@[expose] def chooseValues (prog : UnorderedProgram) (f : LFactory) : List Core.Expression.Ty → m (List Expr)
+@[expose] def chooseValues (prog : UnorderedProgram) (f : LFactory) : List Core.Expression.Ty → m (List Val)
   | [] => pure []
   | ty :: tys => do
     let v ← chooseTyped prog f ty
@@ -360,7 +391,7 @@ stops when the object is not an array, or when its type is not a subtype of `Arr
   | .inBlock b t (c :: cs) tr ρ => locatedAt (IRCmd.md c) do
     let r ← evalCmd ρ c
     let tys := match c with
-      | .cmd (.init x ty _ _) => fun y => if y = x then some ty else ρ.tys y
+      | .cmd (.init x ty _ _) => fun y => @ite _ (y = x) (Core.CoreIdentDec y x) (some ty) (ρ.tys y)
       | _ => ρ.tys
     let ρ' : IEnv := { ρ with store := r.store, heap := r.heap, next := r.next, tys }
     match r.outcome with
@@ -375,10 +406,15 @@ stops when the object is not an array, or when its type is not a subtype of `Arr
   | .inBlock b _ [] (.condGoto e lt lf md) ρ => locatedAt md do
     match evalPure ρ.factory ρ.store e with
     | some v =>
-      if Core.eraseLocs v = HasBool.tt (P := Core.Expression) then pure (.atBlock b lt ρ)
-      else if Core.eraseLocs v = HasBool.ff (P := Core.Expression) then pure (.atBlock b lf ρ)
+      if (LocExpr.toCore? v).map Core.eraseLocs = some (HasBool.tt (P := Core.Expression)) then pure (.atBlock b lt ρ)
+      else if (LocExpr.toCore? v).map Core.eraseLocs = some (HasBool.ff (P := Core.Expression)) then pure (.atBlock b lf ρ)
       else throw .expressionWasNotBoolean
     | none => throw .expressionDidNotEvaluate
+  | .inBlock b _ [] (.nondetGoto lt lf md) ρ => locatedAt md do
+    let v ← chooseTyped prog ρ.factory (HasBool.boolTy (P := Core.Expression))
+    if (LocExpr.toCore? v).map Core.eraseLocs = some (HasBool.tt (P := Core.Expression)) then pure (.atBlock b lt ρ)
+    else if (LocExpr.toCore? v).map Core.eraseLocs = some (HasBool.ff (P := Core.Expression)) then pure (.atBlock b lf ρ)
+    else throw .expressionWasNotBoolean
   | .inBlock _ _ [] (.finish _) ρ => pure (.terminal ρ)
   | .terminal ρ => pure (.terminal ρ)
   | .raised ρ v md => pure (.raised ρ v md)
@@ -425,7 +461,7 @@ This is one of the behaviours such a procedure can have, not all of them: a
 real callee could return other values, write the heap or throw, so what the
 caller computes from the results can differ from a run against the real
 callee. -/
-@[expose] def callProc (prog : UnorderedProgram) (runBody : IConfig → m (IConfig)) (ρ : IEnv)
+@[expose] def callProc (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (runBody : IConfig → m (IConfig)) (ρ : IEnv)
     (lhs : List Core.Expression.Ident) (n : ProcName) (args : List Expr) (callMd : MD) : m CmdResult := do
   match prog.findProcedure? n with
   | none => throw (.unknownProcedure n)
@@ -447,77 +483,50 @@ callee. -/
     | .terminal ρE =>
       if lhs.Nodup then
         let outs ← readValues ρ.factory ρE.store (p.outputs.map Prod.fst)
-        let σL ← updateStates ρ.store lhs outs
-        let σ' ← globalsBack prog ρ.factory σL ρE.store
+        let σG ← globalsBack prog ρ.factory ρ.store ρE.store
+        let σ' ← updateStates σG lhs outs
         pure ⟨σ', ρE.heap, ρE.next, .normal⟩
       else throw .aliasedResults
     | .raised ρE v _ =>
       unless lhs.Nodup do throw .aliasedResults
       let σ' ← globalsBack prog ρ.factory ρ.store ρE.store
-      let inouts := (lhs.zip (p.outputs.map Prod.fst)).filter fun (_, o) => p.inputs.any (·.1 == o)
+      let inouts := (lhs.zip (p.outputs.map Prod.fst)).filter fun (_, o) =>
+        lowered.contains o && p.inputs.any (·.1 == o)
       let vals ← readValues ρ.factory ρE.store (inouts.map Prod.snd)
       let σ' ← updateStates σ' (inouts.map Prod.fst) vals
       pure ⟨σ', ρE.heap, ρE.next, .exn v⟩
     | _ => throw (.calleeDidNotTerminate n)
 
-def datatypeDefault (prog : UnorderedProgram) (n : String) : Option Expr :=
+def datatypeDefault (prog : UnorderedProgram) (n : String) : Option Val :=
   prog.datatypes.find? (·.name == n) >>= fun d =>
     if d.typeArgs.isEmpty then
-      (d.constrs.find? (·.args.isEmpty)).map fun c => (constrFunc (T := Core.CoreLParams) c d).opExpr
+      (d.constrs.find? (·.args.isEmpty)).map fun c => LocExpr.ofCore (constrFunc (T := Core.CoreLParams) c d).opExpr
     else none
 
-def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression.Ty) (_n : Nat) : Option Expr :=
+def defaultValue (prog : UnorderedProgram) (_f : LFactory) (ty : Core.Expression.Ty) (_n : Nat) : Option Val :=
   match (ty : LTy) with
-  | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : Core.Expression.Expr)
-  | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : Core.Expression.Expr)
+  | .forAll [] (.tcons "int" []) => some (.const Core.valueLoc (.intConst 0) : Val)
+  | .forAll [] (.tcons "bool" []) => some (.const Core.valueLoc (.boolConst false) : Val)
   | .forAll [] (.tcons "string" []) =>
-    some (.const Core.valueLoc (.strConst .smt Strata.SmtStr.empty) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .smt Strata.SmtStr.empty) : Val)
   | .forAll [] (.tcons "cpString" []) =>
-    some (.const Core.valueLoc (.strConst .codePoints (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .codePoints (Strata.Str.StrOf.empty _)) : Val)
   | .forAll [] (.tcons "u16String" []) =>
-    some (.const Core.valueLoc (.strConst .units (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .units (Strata.Str.StrOf.empty _)) : Val)
   | .forAll [] (.tcons "u8String" []) =>
-    some (.const Core.valueLoc (.strConst .bytes (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .bytes (Strata.Str.StrOf.empty _)) : Val)
   | .forAll [] (.tcons "u32String" []) =>
-    some (.const Core.valueLoc (.strConst .units32 (Strata.Str.StrOf.empty _)) : Core.Expression.Expr)
-  | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Core.Expression.Expr)
-  | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Core.Expression.Expr)
+    some (.const Core.valueLoc (.strConst .units32 (Strata.Str.StrOf.empty _)) : Val)
+  | .forAll [] (.tcons "real" []) => some (.const Core.valueLoc (.rationalConst 0) : Val)
+  | .forAll [] (.bitvec n) => some (.const Core.valueLoc (.bitvecConst n 0) : Val)
   | t@(.forAll [] (.tcons n [])) =>
-    if isRefTy prog t then some (.const Core.valueLoc (.intConst (-1)) : Core.Expression.Expr)
+    if isRefTy prog t then some (.const Core.valueLoc (.intConst (-1)) : Val)
     else datatypeDefault prog n
-  | t => if isRefTy prog t then some (.const Core.valueLoc (.intConst (-1)) : Core.Expression.Expr) else none
+  | t => if isRefTy prog t then some (.const Core.valueLoc (.intConst (-1)) : Val) else none
 
 mutual
 
-@[expose] def evalCmd (prog : UnorderedProgram) : Nat → IEnv → IRCmd → m CmdResult
-  | _, ρ, .cmd c => do
-    let σ' ← evalBaseCmd prog ρ.factory ρ.store ρ.tys c
-    pure ⟨σ', ρ.heap, ρ.next, .normal⟩
-  | _, ρ, .cast x t e mode md => do
-    let v ← evalExpr ρ.factory ρ.store e
-    let σ' ← setVar ρ.store x v
-    match pred prog.constrained t (mkFvar x.name) (checkedOnly := mode == .check) with
-    | some p =>
-      let c : Cmd Core.Expression := match mode with
-        | .check => .assert s!"constraint_{t}" p md
-        | .assume => .assume s!"constraint_{t}" p md
-      Effects.emit (emittedEvents c ρ.factory σ')
-    | none => pure ()
-    pure ⟨σ', ρ.heap, ρ.next, .normal⟩
-  | _, ρ, .new x ty _ => do
-    if (prog.findComposite? ty).isSome then
-      let o ← freshObject prog ρ.factory (tcon ty)
-      let σ' ← setVar ρ.store x (mkRef ρ.next)
-      pure ⟨σ', ρ.heap.update ρ.next o, ρ.next + 1, .normal⟩
-    else throw (.unknownComposite ty)
-  | _, ρ, .readField x obj r _ => do
-    let v ← evalExpr ρ.factory ρ.store obj
-    let (_, o) ← deref ρ.heap v
-    match o.fields r with
-    | some w =>
-      let σ' ← setVar ρ.store x w
-      pure ⟨σ', ρ.heap, ρ.next, .normal⟩
-    | none => throw (.missingObjectField r)
+@[expose] def evalCmd (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) : Nat → IEnv → IRCmd → m CmdResult
   | _, ρ, .writeField obj r rhs _ => do
     let v ← evalExpr ρ.factory ρ.store obj
     let (a, o) ← deref ρ.heap v
@@ -530,11 +539,40 @@ mutual
         else throw .illTypedValue
       | none => throw (.unknownField r)
     else throw (.missingObjectField r)
+  | _, ρ, .cmd (.set (.var x) (.det (.read _ (.field obj r) _)) _) => do
+    let v ← evalExpr ρ.factory ρ.store obj
+    let (_, o) ← deref ρ.heap v
+    match o.fields r with
+    | some w =>
+      let σ' ← setVar ρ.store x w
+      pure ⟨σ', ρ.heap, ρ.next, .normal⟩
+    | none => throw (.missingObjectField r)
+  | _, ρ, .cmd c => do
+    let σ' ← evalBaseCmd prog ρ.factory ρ.store ρ.tys c
+    pure ⟨σ', ρ.heap, ρ.next, .normal⟩
+  | _, ρ, .cast x t e mode md => do
+    let v ← evalExpr ρ.factory ρ.store e
+    let σ' ← setVar ρ.store x v
+    match pred prog.constrained t (mkFvar x.name) (checkedOnly := mode == .check) with
+    | some p =>
+      let c : Cmd CortexExpression := match mode with
+        | .check => .assert s!"constraint_{t}" p md
+        | .assume => .assume s!"constraint_{t}" p md
+      Effects.emit (emittedEvents c ρ.factory σ')
+    | none => pure ()
+    pure ⟨σ', ρ.heap, ρ.next, .normal⟩
+  | _, _, .new _ _ (_ :: _) _ => throw (.unsupported "new with initializers")
+  | _, ρ, .new x ty [] _ => do
+    if (prog.findComposite? ty).isSome then
+      let o ← freshObject prog ρ.factory (tcon ty)
+      let σ' ← setVar ρ.store x (mkRef ρ.next)
+      pure ⟨σ', ρ.heap.update ρ.next o, ρ.next + 1, .normal⟩
+    else throw (.unknownComposite ty)
   | _, ρ, .instanceOf x obj ty _ => do
     let t ← monoTy ty
     let v ← evalExpr ρ.factory ρ.store obj
     let (_, o) ← deref ρ.heap v
-    let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type t then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression))
+    let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type t then HasBool.tt (P := CortexExpression) else HasBool.ff (P := CortexExpression))
     pure ⟨σ', ρ.heap, ρ.next, .normal⟩
   | _, ρ, .newArray x ety len _ => do
     let et ← monoTy ety
@@ -578,7 +616,7 @@ mutual
       let ct := prog.componentOf et
       if isRefTy prog (mono ct) then
         let (_, o) ← deref ρ.heap (← evalExpr ρ.factory ρ.store obj)
-        let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type ct then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression))
+        let σ' ← setVar ρ.store x (if prog.isSubtypeTy o.type ct then HasBool.tt (P := CortexExpression) else HasBool.ff (P := CortexExpression))
         pure ⟨σ', ρ.heap, ρ.next, .normal⟩
       else throw (.elementNotAReference a.type)
   | _, ρ, .throw e _ => do
@@ -586,26 +624,26 @@ mutual
     pure ⟨ρ.store, ρ.heap, ρ.next, .exn v⟩
   | _, _, .opaque .. => throw (.unsupported "opaque")
   | 0, _, .call _ _ _ _ | 0, _, .virtualCall _ _ _ _ _ => throw .fuelExhausted
-  | fuel + 1, ρ, .call lhs n args md => callProc prog (run prog fuel) ρ lhs n args md
+  | fuel + 1, ρ, .call lhs n args md => callProc prog lowered (run prog lowered fuel) ρ lhs n args md
   | fuel + 1, ρ, .virtualCall lhs owner meth args md => do
     let recv ← match args with
       | r :: _ => evalExpr ρ.factory ρ.store r
       | [] => throw .arityMismatch
     let (_, o) ← deref ρ.heap recv
-    callProc prog (run prog fuel) ρ lhs (prog.dispatch owner meth o.type) args md
+    callProc prog lowered (run prog lowered fuel) ρ lhs (prog.dispatch owner meth o.type) args md
 
-@[expose] def run (prog : UnorderedProgram) : Nat → IConfig → m (IConfig)
+@[expose] def run (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) : Nat → IConfig → m (IConfig)
   | _, .terminal ρ => pure (.terminal ρ)
   | _, .raised ρ v md => pure (.raised ρ v md)
   | 0, _ => throw .fuelExhausted
   | fuel + 1, c => do
-    let c' ← stepWith prog (fun ρ cmd => evalCmd prog fuel ρ cmd) c
-    run prog fuel c'
+    let c' ← stepWith prog (fun ρ cmd => evalCmd prog lowered fuel ρ cmd) c
+    run prog lowered fuel c'
 
 end
 
 abbrev HostM :=
-  ReaderT (LFactory → Core.Expression.Ty → Nat → Option Expr) (StateT (Trace × Nat) (Except StopReason))
+  ReaderT (LFactory → Core.Expression.Ty → Nat → Option Val) (StateT (Trace × Nat) (Except StopReason))
 
 instance : Effects HostM where
   emit es := modify fun (t, n) => (t ++ es, n)
@@ -617,9 +655,9 @@ instance : Effects HostM where
     | some v => pure v
     | none => throw .noChoice
 
-@[expose] def runHost (prog : UnorderedProgram) (fuel : Nat) (oracle : LFactory → Core.Expression.Ty → Nat → Option Expr)
+@[expose] def runHost (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (fuel : Nat) (oracle : LFactory → Core.Expression.Ty → Nat → Option Val)
     (c : IConfig) : Except StopReason (IConfig × Trace) :=
-  match ((run prog fuel c : HostM IConfig).run oracle).run ([], 0) with
+  match ((run prog lowered fuel c : HostM IConfig).run oracle).run ([], 0) with
   | .ok (c', (t, _)) => .ok (c', t)
   | .error e => .error e
 
@@ -627,10 +665,10 @@ instance : Effects HostM where
 (`Ordering.checkedDatatypeGroups`), as `TypeCheck.context` registers them, over Core's functions
 and the floating-point ones. A datatype name declared twice is refused. -/
 def programFactory (prog : UnorderedProgram) : Except Strata.Message LFactory := do
-  let F ← Lambda.Factory.addFactory Core.Factory FloatFactory.factory
+  let F ← Lambda.FactoryG.addFactory Core.Factory FloatFactory.factory
   let gs ← (Ordering.checkedDatatypeGroups prog.datatypes).mapError Strata.Message.fromString
   gs.foldlM (init := F) fun F g => do
-    Lambda.Factory.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
+    Lambda.FactoryG.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
 
 
 def isEntry (p : Procedure) : Bool :=
@@ -640,31 +678,31 @@ def isEntry (p : Procedure) : Bool :=
 
 /-- Start `p` as the program's entry: its frame has no caller to take the globals from, so
 the globals are defined by running `globalInit` first, in a block in front of the body. -/
-def startProc (prog : UnorderedProgram) (f : LFactory) (fuel : Nat) (p : Procedure) : HostM IConfig := do
+def startProc (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (f : LFactory) (fuel : Nat) (p : Procedure) : HostM IConfig := do
   match p.body with
   | none => throw (.procedureWithoutBody p.name)
   | some body =>
     let outs ← chooseValues prog f (p.outputs.map Prod.snd)
     let σ₀ ← initStates Store.empty (p.outputs.map Prod.fst) outs
     let entry := freshLabel "$globalsEntry" (body.cfg.blocks.map (·.1))
-    let initBlock : Cortex.LBlock := { cmds := prog.globalInit.map .cmd, transfer := .goto body.cfg.entry }
+    let initBlock : Cortex.LBlock := { cmds := prog.globalInit.map .cmd, transfer := .jump body.cfg.entry }
     let body := if prog.globalInit.isEmpty then body else
       { body with cfg := { entry := entry, blocks := (entry, initBlock) :: body.cfg.blocks } }
-    run prog fuel (.atBlock body body.cfg.entry
+    run prog lowered fuel (.atBlock body body.cfg.entry
       { store := σ₀, heap := fun _ => none, factory := f, next := 0, tys := paramTys p })
 
-def runEntry (prog : UnorderedProgram) (fuel : Nat) (p : Procedure) :
+def runEntry (prog : UnorderedProgram) (lowered : List Core.Expression.Ident) (fuel : Nat) (p : Procedure) :
     Except StopReason (IConfig × Trace) :=
   match programFactory prog with
   | .error e => .error (.invalidDatatypes e.message)
   | .ok f =>
-    match ((startProc prog f fuel p).run (defaultValue prog)).run ([], 0) with
+    match ((startProc prog lowered f fuel p).run (defaultValue prog)).run ([], 0) with
     | .ok (c, (t, _)) => .ok (c, t)
     | .error e => .error e
 
 def evalsTo (a : EventArg) (b : Bool) : Bool :=
   match evalPure a.factory a.store a.expr with
-  | some v => decide (Core.eraseLocs v = if b then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression))
+  | some v => decide ((LocExpr.toCore? v).map Core.eraseLocs = some (if b then HasBool.tt (P := Core.Expression) else HasBool.ff (P := Core.Expression)))
   | none => false
 
 def unevaluated : Trace → Nat

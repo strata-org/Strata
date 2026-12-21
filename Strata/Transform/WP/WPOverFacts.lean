@@ -1212,9 +1212,18 @@ private theorem BackNew.keepN {s0 s s' : WSt P} (hb : BackNew s s') {n : P.Ident
 macro_rules | `(tactic| gclose) => `(tactic| rfl)
 
 /-- The name a `set x` walk assigns is a renaming recorded after the walk, or `x`. -/
-private theorem wpStmt_set_A {x : P.Ident} {e : ExprOrNondet P} {md : MetaData P}
-    (h : (wpStmt κ d f (.cmd (.cmd (.set x e md)))).run st = .ok (a, st')) (hw : WFSt st) :
-    ∀ n, a.A.contains n = true → (∃ y, st'.back[n]? = some y) ∨ n = x := by
+private theorem wpStmt_set_A {loc : P.Location} {e : ExprOrNondet P} {md : MetaData P}
+    (h : (wpStmt κ d f (.cmd (.cmd (.set loc e md)))).run st = .ok (a, st')) (hw : WFSt st) :
+    ∀ n, a.A.contains n = true → (∃ y, st'.back[n]? = some y) ∨ n ∈ P.locVars loc := by
+  cases hl : P.toIdent? loc with
+  | none =>
+    cases e <;> unfold wpStmt at h <;>
+      rcases wm_run_ite h with ⟨-, h⟩ | ⟨-, h⟩ <;> try (cases h; simp; done)
+    all_goals simp only [hl] at h
+    all_goals nomatch h
+  | some x =>
+  obtain rfl := P.ofIdent_of_toIdent? _ _ hl
+  simp only [PureExpr.locVars_ofIdent, List.mem_singleton]
   have key : ∀ {s1 s2 : WSt P} {n : P.Ident}, WFSt s1 → (wName x).run s1 = .ok (n, s2) →
       ∀ {s3 : WSt P}, BackNew s2 s3 → (∃ y, s3.back[n]? = some y) ∨ n = x := by
     intro s1 s2 n hw1 h2 s3 hb
@@ -1226,6 +1235,7 @@ private theorem wpStmt_set_A {x : P.Ident} {e : ExprOrNondet P} {md : MetaData P
       exact .inl ⟨x, by rw [hb.keep ⟨_, k, hn, by omega⟩, hbk]⟩
   cases e <;> unfold wpStmt at h <;>
     rcases wm_run_ite h with ⟨-, h⟩ | ⟨-, h⟩ <;> try (cases h; simp; done)
+  all_goals simp only [P.toIdent?_ofIdent] at h
   all_goals try head_whnf_at h
   case' det.inr =>
     obtain ⟨⟨we, rd⟩, s1, h1, h⟩ := wm_run_bind_ok h
@@ -1840,7 +1850,7 @@ private theorem wpStmt_wf [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) : 
     · have W := wpIteLaid_wf κ d c tss ess IT IE st a st' h
       exact ⟨{ W.toWF with ni := fun D hw hav hD => W.ni D hw hav fun x hx => hD x (hI x hx) },
         fun hD => W.ax hD md⟩
-  | .cmd c | .typeDecl .. | .loop .. | .ite .nondet .. => fun st a st' h => by
+  | .cmd c | .loop .. | .ite .nondet .. => fun st a st' h => by
     obtain ⟨hx, ⟨-, hp⟩, hc, -, hrg, -, hax, hob, htg, hA⟩ :=
       good_use h (wpStmt_cmd_good κ d f _ nofun nofun nofun)
     have hr0 : ∀ e, e ∈ a.regs.toList → False := fun e he => by simp [hrg, Rope.toList_nil] at he
@@ -1852,7 +1862,7 @@ private theorem wpStmt_wf [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) : 
       fun _ => ⟨fun F σ tr t _ hr hc => ?_, fun _ F X σ evs o hr => ?_⟩⟩
     · obtain ⟨x, e, md, ⟨⟩⟩ := hA n hn
       all_goals
-        exact (wpStmt_set_A h hw n hn).imp_right fun | rfl => hI _ (by cases e <;> exact .head _)
+        exact (wpStmt_set_A h hw n hn).imp_right fun hn' => hI _ (by cases e <;> simp [Stmt.idents, PureExpr.locUses, hn'])
     · cases hr <;> exact cmd_claim_hasObl ‹_› hc h
     · cases hr <;> exact ⟨fun _ _ => hax, fun _ _ h => (nomatch h), fun _ _ _ h => (nomatch h)⟩
   termination_by structural s => s

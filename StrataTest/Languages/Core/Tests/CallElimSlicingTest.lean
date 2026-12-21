@@ -9,6 +9,7 @@ meta import StrataTest.Languages.Core.Tests.CounterexampleTestUtils
 meta import Strata.Languages.Core.Counterexample.BackLinkPhases
 meta import Strata.Languages.Core
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -27,6 +28,8 @@ must choose the downstream output. -/
 meta section
 
 namespace CallElimSlicingTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Core Lambda Imperative
 open Core.CexTestUtils
@@ -52,7 +55,7 @@ private def calleeProc (withPre : Bool := false) : Procedure := {
               else [],
             postconditions := [] }
   body := .structured
-    [ .cmd (.cmd (.set (id "r") (.det (.fvar default (id "x") (some .int))) md)) ] false }
+    [ .cmd (.cmd (.set (id "r") (.det (.read default (id "x") (some .int))) md)) ] false }
 
 /-- `nondetCallee(x : int, out r : int) { var t : int := *; r := x; }`: draws one value,
     then is deterministic. -/
@@ -63,7 +66,7 @@ private def nondetCalleeProc : Procedure := {
   spec := { preconditions := [], postconditions := [] }
   body := .structured
     [ .cmd (.cmd (.init (id "t") (.forAll [] .int) .nondet md)),
-      .cmd (.cmd (.set (id "r") (.det (.fvar default (id "x") (some .int))) md)) ] false }
+      .cmd (.cmd (.set (id "r") (.det (.read default (id "x") (some .int))) md)) ] false }
 
 /-- The procedure table resolving `callee` to `p`. -/
 private def piOf (p : Procedure) : String → Option Procedure :=
@@ -179,10 +182,16 @@ private def summary (slices : List (CexA Expression Command))
   (slices.map (shape ·.cfg), claim.map fun (c, f) => (shape c.cfg, valueOf c.cfg "y", f, c.oracle))
 
 /-- The `summary` of a slicing result. -/
-private def sliceSummary (r : SliceResult) := summary r.slices r.claim
+private def sliceSummary (r : Nat → SliceResult × Nat) :=
+  summary (r liftWorkBudget).1.slices (r liftWorkBudget).1.claim
 
-/-- The `summary` of a back-link outcome. -/
-private def outSummary (o : BackLinkOutcome Expression Command) := summary o.slices o.claim
+/-- The `summary` of the outcome a metered back-link run gives from the whole share
+    (`liftWorkBudget` steps), its steps left dropped. -/
+private def outSummary (o : Nat → BackLinkOutcome Expression Command × Nat) :=
+  summary (o liftWorkBudget).1.slices (o liftWorkBudget).1.claim.get?
+
+/-- The `summary` of an unmetered back-link outcome. -/
+private def linkSummary (o : BackLinkOutcome Expression Command) := summary o.slices o.claim.get?
 
 -- One eliminated call whose callee does not return the downstream output (`r = a = 1`, the
 -- output `5`): cut into two slices; the second starts right after the call with the lhs set
@@ -212,7 +221,8 @@ private def ff : Expression.Expr := HasBool.ff (P := Expression)
 -- A failing precondition: claimed at the call entry, before any cut.
 #guard sliceSummary (callElimSlice (piOf (calleeProc true)) preId origins (top 1 [int 5])) ==
   ([], some ("stmts 2", some (int 0), replayFuelGuess, []))
-#guard match (callElimSlice (piOf (calleeProc true)) preId origins (top 1 [int 5])).claim with
+#guard match (callElimSlice (piOf (calleeProc true)) preId origins (top 1 [int 5])
+    liftWorkBudget).1.claim with
   | some (c, _) => isTopLevelAtB [callS, tgtY] c.cfg
   | none => false
 -- A passing precondition (`a = 3`): no claim for it, the call is cut.
@@ -223,7 +233,7 @@ private def ff : Expression.Expr := HasBool.ff (P := Expression)
 -- fires the target on the top slice, with no cut.
 #guard sliceSummary (callElimSlice (piOf (calleeProc)) tgtIdY [] (top 1 [])) ==
   ([], some ("stmts 2", some (int 0), replayFuelGuess, []))
-#guard match (callElimSlice (piOf (calleeProc)) tgtIdY [] (top 1 [])).claim with
+#guard match (callElimSlice (piOf (calleeProc)) tgtIdY [] (top 1 []) liftWorkBudget).1.claim with
   | some (c, _) => isTopLevelAtB [callS, tgtY] c.cfg
   | none => false
 
@@ -246,30 +256,31 @@ private def dsMid : CexA Expression Command :=
 
 /-- The downstream outcome: the top of the downstream unit with the havoc drawing `y`. -/
 private def incoming (a y : Int) : BackLinkOutcome Expression Command :=
-  ⟨[{ cfg := .stmts (expansion ++ [tgtY]) (env a 0), oracle := [int y] }], none⟩
+  ⟨[{ cfg := .stmts (expansion ++ [tgtY]) (env a 0), oracle := [int y] }], .unconfirmed .notGenuine⟩
 
 -- Deterministic callee, downstream output = the real output (`y = a = 3`): the slicer runs
 -- the real call, no gap opens, and the claim is at the top (`Fail`).
 #guard sliceSummary (callElimSlice (piOf (calleeProc)) tgtIdY origins (top 3 [int 3])) ==
   ([], some ("stmts 2", some (int 0), replayFuelGuess, []))
-#guard outSummary ((callElimBackLink (piOf (calleeProc)) tgtIdY origins).lift [callS, tgtY]
+#guard linkSummary ((callElimBackLink (piOf (calleeProc)) tgtIdY origins).lift [callS, tgtY]
           (incoming 3 3)) == ([], some ("stmts 2", some (int 0), replayFuelGuess, []))
 -- Downstream output ≠ real output, target `y == 3` (fails downstream at `y = 5`, holds
 -- upstream at the real `y = 3`): the gap stays open, the claim is inner, not `Fail`.
 private def tgtY3 : Statement := .cmd (.cmd (.assert "tgtY3" (.eq default (v "y") (int 3)) md))
 private def tgtIdY3 : AssertId Expression := { label := "tgtY3", md := md }
 private def incoming3 (a y : Int) : BackLinkOutcome Expression Command :=
-  ⟨[{ cfg := .stmts (expansion ++ [tgtY3]) (env a 0), oracle := [int y] }], none⟩
-#guard outSummary ((callElimBackLink (piOf (calleeProc)) tgtIdY3 origins).lift [callS, tgtY3]
+  ⟨[{ cfg := .stmts (expansion ++ [tgtY3]) (env a 0), oracle := [int y] }],
+      .unconfirmed .notGenuine⟩
+#guard linkSummary ((callElimBackLink (piOf (calleeProc)) tgtIdY3 origins).lift [callS, tgtY3]
           (incoming3 3 5)) ==
   (["stmts 2"], some ("seq terminal 1", some (int 5), replayFuelGuess, []))
 -- A failing callee precondition is a `Fail` for the upstream precondition id.
-#guard outSummary ((callElimBackLink (piOf (calleeProc true)) preId origins).lift [callS, tgtY]
+#guard linkSummary ((callElimBackLink (piOf (calleeProc true)) preId origins).lift [callS, tgtY]
           (incoming 1 5)) == ([], some ("stmts 2", some (int 0), replayFuelGuess, []))
 
 -- A callee with internal nondeterminism: its draw takes the downstream output (`3`, an
 -- `int`), the real call returns `r := x = 3`, and the claim at the top records the draw.
-#guard outSummary ((callElimBackLink (piOf nondetCalleeProc) tgtIdY origins).lift [callS, tgtY]
+#guard linkSummary ((callElimBackLink (piOf nondetCalleeProc) tgtIdY origins).lift [callS, tgtY]
           (incoming 3 3)) ==
   ([], some ("stmts 2", some (int 0), replayFuelGuess, [int 3]))
 

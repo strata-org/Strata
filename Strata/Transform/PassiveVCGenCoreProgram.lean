@@ -56,7 +56,7 @@ def vcModeToMethod : VCGenMode → PassiveVCGen.VcMethod
   | _    => .wp
 
 /-- Does a block contain `assume false`? No execution gets past it. -/
-def endsPath (blk : Imperative.DetBlock String Command Expression) : Bool :=
+def endsPath (blk : Imperative.BasicBlock String Command Expression) : Bool :=
   blk.cmds.any fun c => match c with
     | .cmd (.assume _ (.const _ (.boolConst Bool.false)) _) => true
     | _ => false
@@ -77,7 +77,7 @@ def endsPath (blk : Imperative.DetBlock String Command Expression) : Bool :=
     it, where it holds vacuously. -/
 def bracketCfgSpec (cfg : Imperative.DetCFG Core.Expression Command)
     (reqs ens : List Command) : Imperative.DetCFG Core.Expression Command :=
-  let returns (blk : Imperative.DetBlock String Command Core.Expression) : Bool :=
+  let returns (blk : Imperative.BasicBlock String Command Core.Expression) : Bool :=
     match blk.transfer with
     | .finish _ => !endsPath blk
     | _         => false
@@ -90,7 +90,7 @@ def bracketCfgSpec (cfg : Imperative.DetCFG Core.Expression Command)
     let pre := if isEntry then reqs else []
     if returns blk then
       match exitLbl with
-      | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .goto x blk.transfer.md })
+      | some x => (lbl, { blk with cmds := pre ++ blk.cmds, transfer := .jump x blk.transfer.md })
       | none => (lbl, { blk with cmds := pre ++ blk.cmds ++ ens })
     else (lbl, { blk with cmds := pre ++ blk.cmds }))
   { cfg with blocks := match exitLbl with
@@ -130,7 +130,7 @@ abbrev Renames := Std.HashMap String (Expression.Ident × Option Lambda.LMonoTy)
 def Renames.expr (env : Renames) (e : Expression.Expr) : Expression.Expr :=
   if env.isEmpty then e else
   Lambda.LExpr.substFvarsBy e fun x =>
-    (env.get? x.name).map fun (x', ty) => Lambda.LExpr.fvar passiveVCLoc x' ty
+    (env.get? x.name).map fun (x', ty) => Lambda.LExpr.read passiveVCLoc x' ty
 
 /-- A written variable of `env`, renamed. -/
 def Renames.ident (env : Renames) (x : Expression.Ident) : Expression.Ident :=
@@ -298,6 +298,19 @@ def isFunctionTy (ty : Lambda.LTy) : Bool :=
     source of an obligation (CFG loop elimination's replay). -/
 def sourceProcKey : String := "passiveVCSourceProc"
 
+/-- Is `e` an entry the passive VC phase adds to a check's metadata for counterexamples: the
+    incarnation of a variable (`PassiveVCGen.varAtPrefix`) or the source procedure
+    (`sourceProcKey`)? -/
+def isCexMdEntry (e : Imperative.MetaDataElem Expression) : Bool :=
+  match e.fld with
+  | .label l => l.startsWith Imperative.PassiveVCGen.varAtPrefix || l == sourceProcKey
+  | .var _ => false
+
+/-- The metadata of a check of the passive VC phase's input, read off the check in the phase's
+    output: without the entries the phase adds for counterexamples (`isCexMdEntry`). -/
+def inputMd (md : Imperative.MetaData Expression) : Imperative.MetaData Expression :=
+  md.filter (!isCexMdEntry ·)
+
 /-- The procedure a check's metadata names as its source (`sourceProcKey`). -/
 def sourceProcOf (md : Imperative.MetaData Expression) : Option String :=
   md.toList.findSome? fun e => match e.fld, e.value with
@@ -329,8 +342,9 @@ def checkEntryScope (name : String) (spec : Procedure.Spec) (declNames : List Ex
     throw s!"internal error: procedure '{name}' has a contract reading '{x.name}', which is \
              not a parameter or an `old` snapshot"
 
-/-- Lower one procedure to a passification CFG and generate its obligations in
-    the chosen calculus; an abstract procedure has none. Fails, with an error a type-checked
+/-- Lower one procedure to a passification CFG, with the naming its obligations use (none for
+    an abstract procedure), as `procObligations` and the passive VC phase's back-link
+    (`PassiveVC.seedPlan`) need it. Fails, with an error a type-checked
     program can reach, if a parameter name of a structured body starts with the lowering's
     reserved prefix `s2uPrefix` (`$__s2u_`). Fails, with an internal error that no
     type-checked program reaches after call elimination, if a parameter or snapshot name is
@@ -341,9 +355,8 @@ def checkEntryScope (name : String) (spec : Procedure.Spec) (declNames : List Ex
     such a body), on a cycle, or on a failed shape check. The names the obligations introduce
     avoid `avoid` (`programNames`) and the procedure's variables
     (`PassiveVCGen.Naming.avoiding`). -/
-def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
-    (proc : Procedure) (avoid : List String := []) :
-    Except String (PassiveVCGen.DefVC Core.Expression) := do
+def procPassiveCFG (proc : Procedure) (avoid : List String := []) :
+    Except String (Option (PassiveVCGen.PCFG Core.Expression × PassiveVCGen.Naming)) := do
   let name := proc.header.name.name
   -- The check against the contract declares, at the entry, the parameters and the snapshots
   -- `old g` of the in-out parameters, which a postcondition reads.
@@ -352,7 +365,7 @@ def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
   -- A renamed local takes no name the entry declares.
   let entryNames := declNames.map (·.name)
   let detCfg ← match proc.body with
-    | .abstract => return { defs := [], obligations := [] }
+    | .abstract => return none
     | .structured ss _ =>
       -- The lowering names the variables it generates under `s2uPrefix` and checks that the
       -- body's declarations avoid it (`shapeError?`); the parameters, which the check against
@@ -393,18 +406,29 @@ def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
   checkInitTypes name bracketed
   let inProc := fun (e : String) => s!"procedure '{name}': {e}"
   let pcfg ← (StructuredToPassiveCFG.convert (P := Core.Expression) bracketed).mapError inProc
+  let vars := pcfg.blocks.flatMap fun (_, b) =>
+    b.cmds.flatMap fun c => (c.definedVars ++ c.getVars).map (·.name)
+  pure (some (pcfg, PassiveVCGen.Naming.avoiding (avoid ++ vars)))
+
+/-- Two inlined definitions agree when equal up to source locations, which say where each was
+    written and not what it is. -/
+def sameInlinedDef (a b : Expression.Expr) : Bool := a.beqIgnoringMetadata b
+
+/-- Lower one procedure to a passification CFG (`procPassiveCFG`, which says when it fails)
+    and generate its obligations in the chosen calculus; an abstract procedure has none. -/
+def procObligations (method : PassiveVCGen.VcMethod) (prefixes : List String)
+    (proc : Procedure) (avoid : List String := []) :
+    Except String (PassiveVCGen.DefVC Core.Expression) := do
+  let name := proc.header.name.name
+  let some (pcfg, naming) ← procPassiveCFG proc avoid
+    | return { defs := [], obligations := [] }
+  let inProc := fun (e : String) => s!"procedure '{name}': {e}"
   -- The procedure's own assumptions are not marked (`labelKey`).
   let reqLabels : Std.HashSet String :=
     Std.HashSet.ofList proc.spec.preconditions.keys
   let unmarked := fun (l : String) => isAutoAssumeLabel l || reqLabels.contains l
-  let vars := pcfg.blocks.flatMap fun (_, b) =>
-    b.cmds.flatMap fun c => (c.definedVars ++ c.getVars).map (·.name)
-  let naming := PassiveVCGen.Naming.avoiding (avoid ++ vars)
   (PassiveVCGen.defObligations (P := Core.Expression) method pcfg (labelKey prefixes unmarked)
-    -- Two inlined definitions agree when equal up to source locations, which
-    -- say where each was written and not what it is.
-    isFunctionTy (fun a b => a.beqIgnoringMetadata b)
-    (declaredBeforeUse := true) naming).mapError inProc
+    isFunctionTy sameInlinedDef (declaredBeforeUse := true) naming).mapError inProc
 
 /-- The free variables of `exprs`, other than `defined`, each with its type, in
     first-use order. Each is an incarnation of a typed variable (a parameter's,
@@ -423,6 +447,11 @@ def obligationVars (procName : String) (defined : List Expression.Ident)
       | some ty => out := out.push (x, ty)
       | none => throw s!"procedure '{procName}': variable '{x.name}' has no type annotation"
   return out.toList
+
+/-- The unconstrained declaration of an obligation variable at its type (`init x : ty := *`),
+    as an obligation procedure's body declares the variables its obligations read. -/
+@[expose] def obVarDecl (xt : Expression.Ident × Lambda.LMonoTy) : Statement :=
+  Statement.init xt.1 (Lambda.LTy.forAll [] xt.2) .nondet .empty
 
 /-- The obligation procedure of a procedure: the same name and metadata, no
     parameters and no contract, and a body that declares every variable the
@@ -453,8 +482,7 @@ def obligationProc (method : PassiveVCGen.VcMethod) (prefixes : List String)
     (vc.defs.map (·.1) ++ obs.flatMap (·.goalDefs.map (·.1)))
     (vc.defs.map (·.2) ++
       obs.flatMap fun o => o.goalDefs.map (·.2) ++ [o.facts, o.pre, o.goal])
-  let decls : List Statement := vars.map fun (x, ty) =>
-    Statement.init x (Lambda.LTy.forAll [] ty) .nondet .empty
+  let decls : List Statement := vars.map obVarDecl
   let defStmt := fun ((x, e) : Expression.Ident × Expression.Expr) =>
     Statement.init x (Lambda.LTy.forAll [] .bool) (.det e) .empty
   let defIdx : Std.HashMap String Nat :=

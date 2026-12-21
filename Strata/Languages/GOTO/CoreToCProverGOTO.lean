@@ -36,14 +36,18 @@ abbrev CoreParams : Lambda.LExprParams := ⟨Unit, Unit⟩
     The translation never evaluates expressions, so the evaluator is a stub. -/
 abbrev Core.ExprStr : Imperative.PureExpr :=
    { Ident := CoreParams.Identifier,
-     Expr := Lambda.LExpr CoreParams.mono,
+     Expr := Lambda.LExprM CoreParams,
      Ty := Lambda.LTy,
      ExprMetadata := CoreParams.Metadata,
      TyEnv := @Lambda.TEnv CoreParams.IDMeta inferInstance inferInstance,
      TyContext := @Lambda.LContext CoreParams,
      EqIdent := inferInstanceAs (DecidableEq CoreParams.Identifier),
+     Location := CoreParams.Identifier,
+     ofIdent := fun x => x,
+     toIdent? := some,
+     renameLoc := fun f x => f x,
      Factory := Lambda.Factory CoreParams,
-     Val := Lambda.LExpr CoreParams.mono,
+     Val := Lambda.LExprM CoreParams,
      eval := fun _ _ _ => none }
 
 namespace CoreToGOTO
@@ -92,14 +96,14 @@ instance : Imperative.ToGoto Core.ExprStr where
 
 open Lambda in
 def substVarNames {Metadata IDMeta: Type} [DecidableEq IDMeta]
-    (e : LExpr ⟨⟨Metadata, IDMeta⟩, LMonoTy⟩) (frto : Map String String) : (LExpr ⟨⟨Unit, Unit⟩, LMonoTy⟩) :=
+    (e : LExprId ⟨⟨Metadata, IDMeta⟩, LMonoTy⟩) (frto : Map String String) : (LExprId ⟨⟨Unit, Unit⟩, LMonoTy⟩) :=
   match e with
   | .const _ c => .const () c
   | .bvar _ b => .bvar () b
   | .op _ o ty => .op () (Lambda.Identifier.mk o.name ()) ty
-  | .fvar _ name ty =>
+  | .read _ name ty =>
     let name_alt := frto.find? name.name
-    .fvar () (Lambda.Identifier.mk (name_alt.getD name.name) ()) ty
+    .read () (Lambda.Identifier.mk (name_alt.getD name.name) ()) ty
   | .abs _ name ty e' => .abs () name ty (substVarNames e' frto)
   | .quant _ qk name ty tr' e' => .quant () qk name ty (substVarNames tr' frto) (substVarNames e' frto)
   | .app _ f e' => .app () (substVarNames f frto) (substVarNames e' frto)
@@ -149,6 +153,76 @@ def Core.Cmds.renameVars (frto : Map String String)
   match cs with
   | [] => []
   | c :: crest => [(Core.Cmd.renameVars frto c)] ++ (renameVars frto crest)
+
+/-- The first operation in `exprs` that the CBMC translation rejects
+(`Lambda.LExpr.findCbmcRejected?`), with its message prefixed by `posPrefix`. -/
+private def firstCbmcRejection? (posPrefix : String)
+    (exprs : List Core.Expression.Expr) : Option Format :=
+  exprs.findSome? fun e =>
+    (Lambda.LExpr.findCbmcRejected? e).map fun (_, rejection) =>
+      f!"{posPrefix}{rejection}"
+
+mutual
+/-- `coreStatementsCbmcRejection?` for one statement. An `if` condition and a
+loop's guard, measure and invariants are located at their statement and
+searched before its nested statements. -/
+private def coreStmtCbmcRejection? (sourceText : Option String)
+    (statement : Core.Statement) : Option Format :=
+  let posPrefix := Imperative.sourcePosPrefix statement.getMetaData sourceText
+  match statement with
+  | .block _ body _ => coreStatementsCbmcRejection? sourceText body
+  | .ite cond thenBody elseBody md =>
+    firstCbmcRejection? posPrefix (Core.Statement.collectExprs (.ite cond [] [] md)) <|>
+      coreStatementsCbmcRejection? sourceText thenBody <|>
+      coreStatementsCbmcRejection? sourceText elseBody
+  | .loop guard measure invariants body md =>
+    firstCbmcRejection? posPrefix
+        (Core.Statement.collectExprs (.loop guard measure invariants [] md)) <|>
+      coreStatementsCbmcRejection? sourceText body
+  | .cmd _ | .exit _ _ =>
+    firstCbmcRejection? posPrefix (Core.Statement.collectExprs statement)
+
+/-- The refusal for the first operation in `statements`, searched in source
+order, that the CBMC translation rejects (`Lambda.LExpr.findCbmcRejected?`):
+its message on the source expression, before any renaming, prefixed with the
+source position of the statement whose translation would report it (as
+`Imperative.withSourcePos` does); `none` when there is no such operation. -/
+def coreStatementsCbmcRejection? (sourceText : Option String) :
+    Core.Statements → Option Format
+  | [] => none
+  | statement :: rest =>
+    coreStmtCbmcRejection? sourceText statement <|>
+      coreStatementsCbmcRejection? sourceText rest
+end
+
+/-- The refusal `transformToGoto` reports for `cmds`, the commands of the
+procedure body, before renaming (`coreStatementsCbmcRejection?`). -/
+def directCbmcRejection? (cmds : Imperative.Cmds Core.Expression) : Option Format :=
+  coreStatementsCbmcRejection? none (cmds.map fun c => .cmd (.cmd c))
+
+mutual
+/-- The source-position prefixes that expression translation can prepend
+while walking one Core statement. -/
+private def coreStmtGotoSourcePrefixes (sourceText : Option String)
+    (statement : Core.Statement) : List String :=
+  Imperative.sourcePosPrefix statement.getMetaData sourceText ::
+    match statement with
+    | .block _ body _ | .loop _ _ _ body _ =>
+      coreStatementGotoSourcePrefixes sourceText body
+    | .ite _ thenBody elseBody _ =>
+      coreStatementGotoSourcePrefixes sourceText thenBody ++
+        coreStatementGotoSourcePrefixes sourceText elseBody
+    | .cmd _ | .exit _ _ => []
+
+/-- The source-position prefixes that expression translation can prepend
+while walking a list of Core statements. -/
+def coreStatementGotoSourcePrefixes (sourceText : Option String) :
+    Core.Statements → List String
+  | [] => []
+  | statement :: rest =>
+    coreStmtGotoSourcePrefixes sourceText statement ++
+      coreStatementGotoSourcePrefixes sourceText rest
+end
 
 -------------------------------------------------------------------------------
 
@@ -209,6 +283,9 @@ def transformToGoto (cprog : Core.Program) : Except Format CProverGOTO.Context :
       let new_locals := locals.map (fun l => CProverGOTO.mkLocalSymbol pname l)
       let locals_renamed := locals.zip new_locals
 
+      -- Header types are translated above; local declaration types are translated
+      -- with the commands below, so a rejected operation is reported before them.
+      if let some refusal := directCbmcRejection? cmds then throw refusal
       let args_renamed := formals_renamed ++ locals_renamed
       let cmds := Core.Cmds.renameVars args_renamed cmds
 

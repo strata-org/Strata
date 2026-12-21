@@ -120,7 +120,7 @@ private abbrev NStmtsTraceSpec
     (continuation : String) (statements : List (Stmt P (Cmd P))) : Prop :=
   ∀ (exitConts : List (Option String × String))
     (accum : List (Cmd P)) (gen gen' : StringGenState)
-    (entry : String) (blocks : DetBlocks String (Cmd P) P),
+    (entry : String) (blocks : BasicBlocks String (Cmd P) P),
     stmtsToBlocks continuation statements exitConts accum gen = ((entry, blocks), gen') →
     StringGenState.WF gen →
     Block.noLoops statements = true →
@@ -136,7 +136,7 @@ private abbrev NStmtsTraceSpec
       ∀ (source target : Env P),
         EnvRel (pendingInits accum statements ++ keep ++ (genRange gen gen' ++ gkeep))
           source target →
-        ∀ (cfg : CFG String (DetBlock String (Cmd P) P)),
+        ∀ (cfg : CFG String (BasicBlock String (Cmd P) P)),
           (∀ block ∈ blocks, block ∈ cfg.blocks) →
           (cfg.blocks.map Prod.fst).Nodup →
           TraceSim (EnvRel (keep ++ gkeep))
@@ -167,7 +167,7 @@ private theorem noLoops_head {s : Stmt P (Cmd P)} {ss : List (Stmt P (Cmd P))}
 /-- `deterministicIteSim` with a target condition `condition'` that takes, in the target
     environment, every value `condition` takes in the source one. -/
 private theorem iteSimWith [HasFvar P] [HasFvars P] [HasBoolOps P]
-    (cfg : CFG String (DetBlock String (Cmd P) P))
+    (cfg : CFG String (BasicBlock String (Cmd P) P))
     (current thenLabel elseLabel : String) (condition condition' : P.Expr)
     (thenBranch elseBranch : List (Stmt P (Cmd P))) (metadata : MetaData P)
     (source target : Env P)
@@ -194,7 +194,7 @@ private theorem iteSimWith [HasFvar P] [HasFvars P] [HasBoolOps P]
     anonymousBlockSim
       (targetStart :=
         .inBlock cfg current [] (.condGoto condition' thenLabel elseLabel .empty) target)
-      (.step _ [] _ [] _ (StepCFGStateE.goto_true
+      (.step _ [] _ [] _ (StepCFGGeneric.goto_true
       (by have h := htransfer _ hguard; rw [← hfactory] at h; exact h)) (.refl _))
       thenSim thenProject
   have elseBlock (hguard : P.eval source.factory source.store condition = some
@@ -202,7 +202,7 @@ private theorem iteSimWith [HasFvar P] [HasFvars P] [HasBoolOps P]
     anonymousBlockSim
       (targetStart :=
         .inBlock cfg current [] (.condGoto condition' thenLabel elseLabel .empty) target)
-      (.step _ [] _ [] _ (StepCFGStateE.goto_false
+      (.step _ [] _ [] _ (StepCFGGeneric.goto_false
       (by have h := htransfer _ hguard; rw [← hfactory] at h; exact h)) (.refl _))
       elseSim elseProject
   refine ⟨?_, ?_, ?_⟩
@@ -357,24 +357,6 @@ private theorem nstmtsTraceCmd (command : Cmd P) (rest : List (Stmt P (Cmd P)))
       · exact hmodA c hc y hy)
     (fun y hy => hmod y (by simp [hy])) hg hgr source target (hpend ▸ hrel) cfg hblocks hnd
   simpa [sourceCode, List.reverse_cons, List.append_assoc] using hsim
-
-/-- `NStmtsTraceSpec` holds of a list headed by a type declaration when it holds of the
-    rest. -/
-private theorem nstmtsTraceTypeDecl (constructor : TypeConstructor) (metadata : MetaData P)
-    (rest : List (Stmt P (Cmd P))) (continuation : String)
-    (sim : NStmtsTraceSpec (P := P) continuation rest) :
-    NStmtsTraceSpec (P := P) continuation (.typeDecl constructor metadata :: rest) := by
-  intro exitConts accum gen gen' entry blocks hgen hwf hnl hunique hcov keep gkeep hnodup hns
-    hmodA hmod hg hgr source target hrel cfg hblocks hnd
-  unfold stmtsToBlocks at hgen
-  have hpend :
-      pendingInits accum rest = pendingInits accum (.typeDecl constructor metadata :: rest) := by
-    simp [pendingInits, Block.initVars]
-  have hsim := sim exitConts accum gen gen' entry blocks hgen hwf (noLoops_tail hnl)
-    (Block.uniqueInits.tail hunique) hcov.2 keep gkeep (hpend ▸ hnodup) (hpend ▸ hns) hmodA
-    (fun y hy => hmod y (by simp [hy])) hg hgr source target (hpend ▸ hrel) cfg hblocks hnd
-  simpa [sourceCode] using
-    (TraceSim.eraseTypeDecl accum.reverse constructor metadata rest source hsim)
 
 /-- `NStmtsTraceSpec` holds of every list headed by an `exit`. -/
 private theorem nstmtsTraceExit (label : String) (metadata : MetaData P)
@@ -573,7 +555,7 @@ private theorem iteTail (condition condition' : P.Expr)
     (continuation next thenEntry elseEntry current : String)
     (exitConts : List (Option String × String))
     (gen genRest genCurrent genThen genElse genFlush : StringGenState)
-    (restBlocks thenBlocks elseBlocks : DetBlocks String (Cmd P) P)
+    (restBlocks thenBlocks elseBlocks : BasicBlocks String (Cmd P) P)
     (simThen : NStmtsTraceSpec (P := P) next thenBranch)
     (simElse : NStmtsTraceSpec (P := P) next elseBranch)
     (simRest : NStmtsTraceSpec (P := P) continuation rest)
@@ -606,7 +588,7 @@ private theorem iteTail (condition condition' : P.Expr)
     (hG : ∀ y, y ∈ (genRange gen genRest : List P.Ident) ∨
       y ∈ (genRange genCurrent genThen : List P.Ident) ∨
       y ∈ (genRange genThen genElse : List P.Ident) ∨ y ∈ gkeep → y ∈ G)
-    (cfg : CFG String (DetBlock String (Cmd P) P))
+    (cfg : CFG String (BasicBlock String (Cmd P) P))
     (hcfgThen : ∀ block ∈ thenBlocks, block ∈ cfg.blocks)
     (hcfgElse : ∀ block ∈ elseBlocks, block ∈ cfg.blocks)
     (hcfgRest : ∀ block ∈ restBlocks, block ∈ cfg.blocks)
@@ -811,9 +793,9 @@ omit [HasInt P] [HasIntOps P] [HasOps P] [LawfulHasFvar P] [LawfulHasIdent P] [L
 /-- `commandBlockSim` from the commands of a fetched block (no fetch step), keeping the value
     of a name `x` no command declares or writes. -/
 private theorem commandsInBlockSim
-    (cfg : CFG String (DetBlock String (Cmd P) P))
+    (cfg : CFG String (BasicBlock String (Cmd P) P))
     (label : String) (commands : List (Cmd P))
-    (transfer : DetTransferCmd String P)
+    (transfer : TransferCmd String P)
     (keep : List P.Ident) (x : P.Ident)
     (hx : ∀ c ∈ commands, x ∉ Cmd.definedVars c ∧ x ∉ Cmd.modifiedVars c)
     (source target : Env P)
@@ -912,14 +894,14 @@ omit [DecidableEq P.Ident] [HasOps P] [LawfulHasFvar P] [LawfulHasIdent P]
     fresh guard name, and a block running the guard's declaration and the pending commands and
     branching on the guard. -/
 private theorem iteNondetDecompose (continuation : String) (gen gen' : StringGenState)
-    (entry : String) (blocks : DetBlocks String (Cmd P) P)
+    (entry : String) (blocks : BasicBlocks String (Cmd P) P)
     (accum : List (Cmd P)) (thenBranch elseBranch : List (Stmt P (Cmd P)))
     (metadata : MetaData P) (exitConts : List (Option String × String))
     (rest : List (Stmt P (Cmd P)))
     (hgen : stmtsToBlocks continuation (.ite .nondet thenBranch elseBranch metadata :: rest)
       exitConts accum gen = ((entry, blocks), gen')) :
     ∃ (next current thenEntry elseEntry : String)
-      (restBlocks thenBlocks elseBlocks accumBlocks : DetBlocks String (Cmd P) P)
+      (restBlocks thenBlocks elseBlocks accumBlocks : BasicBlocks String (Cmd P) P)
       (genRest genCurrent genThen genElse : StringGenState),
       stmtsToBlocks continuation rest exitConts [] gen = ((next, restBlocks), genRest) ∧
       StringGenState.gen iteLabelPrefix genRest = (current, genCurrent) ∧
@@ -1015,7 +997,7 @@ private theorem nstmtsTraceIteNondet (hvar : ∀ f : P.Factory, WellFormedSemant
       have := hrel.store x (by simp [SemanticStore.varsDefined, h])
       rw [h, hxtarget] at this; cases this
   let initx : Cmd P := HasInit.init (P := P) x HasBool.boolTy .nondet synthesizedMd
-  let tr : DetTransferCmd String P :=
+  let tr : TransferCmd String P :=
     .condGoto (HasFvar.mkFvar x) thenEntry elseEntry .empty
   have hlookup : cfg.blocks.lookup entry =
       some { cmds := initx :: accum.reverse, transfer := tr } := by
@@ -1104,8 +1086,8 @@ private theorem nstmtsTraceIteNondet (hvar : ∀ f : P.Factory, WellFormedSemant
     · exact (HasBool.boolIsValOfTy _).1
   have hpre : ∀ b, StepCFGStarE P (EvalCmdE P) (.atBlock cfg entry target) []
       (.inBlock cfg entry accum.reverse tr (t1 b)) := fun b =>
-    .step _ [] _ [] _ (StepCFGStateE.fetch (b := ⟨_, tr, _⟩) hlookup)
-      (.step _ [] _ [] _ (StepCFGStateE.step_cmd (EvalCmdE.eval_init_unconstrained
+    .step _ [] _ [] _ (StepCFGGeneric.fetch hlookup)
+      (.step _ [] _ [] _ (StepCFGGeneric.step_cmd (EvalCmdE.eval_init_unconstrained
         (InitState.init hxtarget (by simp) fun y hne => by simp [Ne.symm hne]) (hvb b)
         (hvar _))) (.refl _))
   let exitT := fun label env => CFGConfig.atBlock cfg (exitDest continuation exitConts label) env
@@ -1200,9 +1182,6 @@ private theorem nstmtsToBlocksTraceSim (hvar : ∀ f : P.Factory, WellFormedSema
   | [] => exact nstmtsTraceNil continuation
   | .cmd command :: rest =>
       exact nstmtsTraceCmd command rest continuation
-        (nstmtsToBlocksTraceSim hvar continuation rest)
-  | .typeDecl constructor metadata :: rest =>
-      exact nstmtsTraceTypeDecl constructor metadata rest continuation
         (nstmtsToBlocksTraceSim hvar continuation rest)
   | .exit label metadata :: rest =>
       exact nstmtsTraceExit label metadata rest continuation

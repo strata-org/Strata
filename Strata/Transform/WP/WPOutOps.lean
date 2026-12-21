@@ -446,9 +446,8 @@ private theorem opsWalk_other {O : List P.Ident} (κ : RE P) (d : Nat) (f : Bool
   intro st a st' hC h
   obtain ⟨h1, h2, h3, h4⟩ := hs
   unfold wpStmt at h
-  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ | _ <;>
+  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ <;>
     first | exact absurd rfl (h4 _ _ _ _) | cases h | simp at h1 h2 h3
-  exact ⟨hC, by simp [Rope.toList_nil]⟩
 
 /-- The walk of a block whose body walks have `OpsWalk O` has it. -/
 private theorem opsWalk_block {O : List P.Ident} {κ : RE P} {d : Nat} {f : Bool} {l : String}
@@ -507,8 +506,13 @@ private theorem wName_carries {x n : P.Ident} {st st' : WSt P}
 private theorem opsWalk_cmd {O : List P.Ident} (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P)
     (hc : ∀ o ∈ Stmt.getOps (.cmd c : PStmt P), o ∈ O) : OpsWalk O (wpStmt κ d f (.cmd c)) := by
   intro st a st' hC h
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
+  all_goals try
+    rcases P.loc_cases x with ⟨x, rfl⟩ | hnone
+    rotate_left
+    obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+    exact ⟨hC, by simp [Rope.toList_nil]⟩
   all_goals try
     rw [wpStmt_init_run] at h
     split at h
@@ -517,6 +521,7 @@ private theorem opsWalk_cmd {O : List P.Ident} (κ : RE P) (d : Nat) (f : Bool) 
       exact ⟨hC, by simp [Rope.toList_nil]⟩
     simp only [wpStmt, keepInit, pure_bind] at h
   all_goals try unfold wpStmt at h
+  all_goals try simp only [P.toIdent?_ofIdent] at h
   all_goals try first | cases h | (cases f; cases h; exact ⟨hC, by simp [Rope.toList_nil]⟩)
   all_goals wp_inv h
   · split at h <;> wp_inv h <;> obtain ⟨⟨⟨we, rd⟩, s1⟩, h1, ⟨n, s2⟩, h2, rfl, rfl⟩ := h
@@ -654,7 +659,7 @@ private theorem opsWalk_list (O : List P.Ident) (ss : PStmts P) :
       · exact opsWalk_iteReal hc (hT .top false) (hE .top false)
       · exact opsWalk_iteLaid hc (hT · true) (hE · true)
     · exact opsWalk_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
-  | loop | typeDecl =>
+  | loop =>
     rename_i κ d f _
     exact opsWalk_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
   | nil =>

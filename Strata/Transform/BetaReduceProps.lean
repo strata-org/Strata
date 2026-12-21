@@ -116,7 +116,7 @@ private theorem reduceStmt_defUse (D df : Expression.Ident → Bool) : ∀ (s : 
         Option.getD_some, List.all_nil, Bool.and_true, Bool.true_and, Bool.and_self,
         List.all_flatMap, Bool.and_eq_true, List.all_eq_true, Prod.forall, reduceStmt, List.all_map,
         Function.comp_apply, reduceExpr] at h hb ⊢ <;> grind
-  | .exit .., _ | .typeDecl .., _ => by simp [reduceStmt, Stmt.defUseWellFormed]
+  | .exit .., _ => by simp [reduceStmt, Stmt.defUseWellFormed]
 
 /-- Reducing a statement list keeps its def-use well-formedness. -/
 private theorem reduceBlock_defUse (D df : Expression.Ident → Bool) : ∀ (ss : Statements),

@@ -24,6 +24,11 @@ variable {α : Type u} {β : Type v} [BEq α] [Hashable α]
 public theorem isEmpty_iff_eq_nil {ms : HMaps α β} : ms.isEmpty = true ↔ ms = [] := by
   cases ms <;> simp only [isEmpty, reduceCtorEq]
 
+/-- The empty stack of scopes binds nothing. -/
+public theorem find?_nil [EquivBEq α] [LawfulHashable α] (x : α) :
+    find? ([] : HMaps α β) x = none := by
+  simp only [find?]
+
 /-- Lookup after a push checks the new scope first. -/
 public theorem find?_push [EquivBEq α] [LawfulHashable α]
     (ts : HMaps α β) (m : HMap α β) (x : α) :

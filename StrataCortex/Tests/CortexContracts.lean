@@ -232,8 +232,8 @@ spec {
   requires [requires_1]: if int.le(1, align) then int.le(align, 4096) else false;
   ensures [ensures_0]: if int.le(value, res) then !(align == 0) else true;
   ensures [ensures_1]: if if int.le(value, res) then !(align == 0) else true then if int.le(value, res) then if int.safeMod(res, align) == 0 then int.lt(int.sub(res, value), align) else false else false else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -288,8 +288,8 @@ spec {
   ensures [ensures_6]: if if int.le(0, r) then int.ge(int.mul(r, r), int.neg(9223372036854775808)) else true then if if int.le(0, r) then int.le(int.mul(r, r), 9223372036854775807) else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), int.neg(9223372036854775808)) else true else true else true else true else true else true else true else true;
   ensures [ensures_7]: if if int.le(0, r) then int.ge(int.mul(r, r), int.neg(9223372036854775808)) else true then if if int.le(0, r) then int.le(int.mul(r, r), 9223372036854775807) else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), int.neg(9223372036854775808)) else true else true then if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), 9223372036854775807) else true else true else true else true else true else true else true else true else true;
   ensures [ensures_8]: if if int.le(0, r) then int.ge(int.mul(r, r), int.neg(9223372036854775808)) else true then if if int.le(0, r) then int.le(int.mul(r, r), 9223372036854775807) else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.add(r, 1), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.add(r, 1), 9223372036854775807) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.ge(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), int.neg(9223372036854775808)) else true else true then if if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.le(int.mul(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1)), 9223372036854775807) else true else true then if int.le(0, r) then if int.le(java?mul_int64$asFunction(r, r), n) then int.lt(n, java?mul_int64$asFunction(java?add_int64$asFunction(r, 1), java?add_int64$asFunction(r, 1))) else false else false else true else true else true else true else true else true else true else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -348,8 +348,8 @@ spec {
   requires [requires_0]: int.ge(n, 0);
   ensures [ensures_0]: !(2 == 0);
   ensures [ensures_1]: if !(2 == 0) then res == (int.safeMod(n, 2) == 0) else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -389,8 +389,8 @@ spec {
   requires [requires_0]: int.ge(n, 0);
   ensures [ensures_0]: !(2 == 0);
   ensures [ensures_1]: if !(2 == 0) then res == (int.safeMod(n, 2) == 1) else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -438,8 +438,8 @@ spec {
   ensures [ensures_0]: int.ge(int.mul(a, b), int.neg(2147483648));
   ensures [ensures_1]: if int.ge(int.mul(a, b), int.neg(2147483648)) then int.le(int.mul(a, b), 2147483647) else true;
   ensures [ensures_2]: if int.ge(int.mul(a, b), int.neg(2147483648)) then if int.le(int.mul(a, b), 2147483647) then res == java?mul_int32$asFunction(a, b) else true else true;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -486,8 +486,8 @@ info: procedure ack (m : int, n : int, out res : int)
 spec {
   requires [requires_0]: if int.ge(m, 0) then int.ge(n, 0) else false;
   ensures [ensures_0]: int.gt(res, 0);
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -552,8 +552,8 @@ type check: ok
 info: procedure mc91 (n : int, out res : int)
 spec {
   ensures [ensures_0]: res == (if int.gt(n, 100) then int.sub(n, 10) else 91);
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -767,11 +767,13 @@ procedure run() entry
 info: procedure t (b : bool, out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
 spec {
   ensures [ensures_0]: $thrown || int.gt(r, 0);
+  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
   } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -787,7 +789,6 @@ spec {
   }
   $entry: {
     var $c3 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c3) == Exn$TypeTag;
     goto $start;
   }
   $start: {
@@ -855,8 +856,8 @@ procedure f(n: int) returns (r: int)
 info: procedure f (n : int, out r : int)
 spec {
   requires [requires_0]: forall i : int :: (if i == n then forall i : int :: i == n else true);
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -894,8 +895,8 @@ procedure f(n: int) returns (r: int)
 info: procedure f (n : int, out r : int)
 spec {
   ensures [ensures_0]: if forall i : int :: (if int.gt(i, n) then int.gt(int.add(i, r), n) else true) then forall i : int :: (if int.lt(i, r) then int.lt(i, int.add(r, 1)) else true) else false;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -1060,6 +1061,111 @@ info: ensures_0: ❌ fail
 #guard_msgs in
 #eval verified failingPostcondition
 
+/-- `source` translated to Core through Cortex for the verifier (`Cortex.translate`), with the
+procedures `procs` printed when it is not empty, and the verdict of each goal that does not pass,
+or the number of goals when all pass. -/
+private def translatedVerified (source : String) (procs : List String := []) : IO Unit := do
+  let program ← (Strata.parseLaurelText "<cortex-contracts>" source : IO LaurelProgram)
+  let core ← match Cortex.translate {} program with
+    | (some c, _) => pure c
+    | (none, ms) => throw (IO.userError s!"{ms.map (·.message)}")
+  let mut keep := false
+  for line in (toString (Std.format core)).splitOn "\n" do
+    if procs.any (fun p => line.startsWith s!"procedure {p} (") then keep := true
+    if keep then IO.println line
+    if line == "};" then keep := false
+  let options : Core.VerifyOptions :=
+    { Core.VerifyOptions.default with vcgen := .symexec .default, verbose := .quiet }
+  let results ← IO.FS.withTempDir fun dir => do
+    match ← (Core.verify core dir options).toBaseIO with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"{e}")
+  let failed := results.filter (!·.isSuccess)
+  if failed.isEmpty then IO.println s!"all {results.size} goals passed"
+  for r in failed do IO.println s!"{r.obligation.label}: {r.formatOutcome}"
+
+/-- A loop that assigns its input `n` and whose invariant reads `n`. `CopyAssignedInputs` renames
+`n` to its copy `$copy$n` in the invariant as in the loop body, so the invariant constrains the
+variable that the loop updates: `n := n - 3` does not maintain `n >= 0`, and the assertion after
+the loop follows from the invariant and the exit condition. -/
+private def invariantOverAssignedInput := "
+procedure f(n: int) returns (r: int)
+  requires n >= 0
+  opaque
+{
+  r := 0;
+  {
+    {
+      if n <= 0
+        then {
+          exit done
+        }
+        else {
+          n := n - 3;
+          goto lp
+        }
+    }lp
+      invariant n >= 0
+  }done;
+  assert n == 0;
+  return r
+};
+"
+
+/--
+info: procedure f (n : int, out r : int)
+spec {
+  requires [requires_0]: int.ge(n, 0);
+  } cfg $heap$entry {
+  $heap$entry: {
+    var $copy$n : int := n;
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto $entry;
+  }
+  $entry: {
+    goto $start;
+  }
+  $start: {
+    r := 0;
+    goto done$start$0;
+  }
+  done$start$0: {
+    goto lp$start$2;
+  }
+  @[loopInvariant = ((int.ge($copy$n, 0)))] lp$start$2: {
+    branch (int.le($copy$n, 0)) goto $then$4 else goto $else$5;
+  }
+  $then$4: {
+    goto $region$7;
+  }
+  $region$7: {
+    goto done$end$1;
+  }
+  $else$5: {
+    $copy$n := int.sub($copy$n, 3);
+    goto $region$10;
+  }
+  $region$10: {
+    goto lp$start$2;
+  }
+  done$end$1: {
+    assert [assert_12]: $copy$n == 0;
+    goto $region$13;
+  }
+  $region$13: {
+    goto $return;
+  }
+  $return: {
+    return;
+  }
+};
+$__cfgLoopElimAssert_maintain_lp$start$2_$region$10_0: ❓ unknown
+-/
+#guard_msgs in
+#eval translatedVerified invariantOverAssignedInput ["f"]
+
 private def quantifierBinderSharesParameterName := "
 procedure f(i: int) returns (r: int)
   requires i > 0 && (forall(i: int) => i * i >= 0)
@@ -1073,8 +1179,8 @@ procedure f(i: int) returns (r: int)
 info: procedure f (i : int, out r : int)
 spec {
   requires [requires_0]: if int.gt(i, 0) then forall i : int :: int.ge(int.mul(i, i), 0) else false;
-  } cfg $heapEntry {
-  $heapEntry: {
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -1487,10 +1593,10 @@ procedure caller() returns (r: int) opaque ensures r == 0 { var t: int := lib(0)
 /--
 info:
 
-Obligation $__callElimAssert_requires_0_4: failed!
+Obligation $__callElimAssert_requires_0_5: failed!
 
 Result obtained during evaluation.
-$__callElimAssert_requires_0_4: ❌ fail located
+$__callElimAssert_requires_0_5: ❌ fail located
 -/
 #guard_msgs in
 #eval verifiedLocated callsBodilessWrongly (reachableOnly := false)

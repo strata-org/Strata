@@ -162,9 +162,8 @@ private def onlyKeepSideEffectStmtsAndLast (stmts : List StmtExprMd) : LiftM (Li
 
       /-
       Any other impure StmtExpr, like .Assign, .Goto or .Return,
-      should already have been processed by translateExpr,
-      so we can assume this StmtExpr is pure and can be dropped.
-      TODO: currently .Goto and .Return are not processed by translateExpr, this is a bug
+      has already been lifted by transformExpr,
+      so this StmtExpr is pure and can be dropped.
       -/
       | _ => pure []
     )
@@ -174,6 +173,74 @@ private def takePrepends : LiftM (List StmtExprMd) := do
   let stmts := (← get).prependedStmts
   modify fun s => { s with prependedStmts := [] }
   return stmts
+
+/-- The statements `stmts` up to the first jump (`exit`, `goto` or `return`) among them: what
+    follows the jump never runs, and is what is left of the statement or expression the jump was
+    lifted out of. -/
+private def untilJump (stmts : List StmtExprMd) : List StmtExprMd :=
+  match stmts.findIdx? (·.val matches .Goto .. | .Return ..) with
+  | some i => stmts.take (i + 1)
+  | none => stmts
+
+/-- The statements `stmts`, lifted out of a loop condition to run before the loop, as statements
+    that run them again at the end of an iteration, where the variables they declare are in
+    scope already: each declaration with a value becomes an assignment of the value to the
+    declared variable, and each declaration without one becomes an assignment of a fresh
+    variable declared without a value, so that the declared variable takes an arbitrary value
+    again. Other statements are kept. -/
+private def reevaluateLifted (stmts : List StmtExprMd) : LiftM (List StmtExprMd) :=
+  stmts.flatMapM fun s => match s.val with
+    | .Assign targets value =>
+      let targets := targets.map fun t => match t.val with
+        | .Declare p => ⟨.Local p.name, t.source⟩
+        | _ => t
+      pure [⟨.Assign targets value, s.source⟩]
+    | .Var (.Declare p) => do
+      let fresh ← freshTempVar
+      pure [⟨.Var (.Declare ⟨fresh, p.type⟩), s.source⟩,
+        ⟨.Assign [⟨.Local p.name, s.source⟩] ⟨.Var (.Local fresh), s.source⟩, s.source⟩]
+    | _ => pure [s]
+
+/-- Whether the expression `e` evaluates nothing but expressions, declarations of one variable
+    with a value and assertions, as the block into which the contract pass rewrites a call of a
+    procedure with a precondition does, such as the `$div` wrapper behind `/`. Every other node
+    that `transformExpr` lifts has an effect. -/
+private def liftsOnlyChecks (imperativeCallees : List String) (e : StmtExprMd) : Bool :=
+  !anyStmtExpr (fun n => match n.val with
+    | .Assign [⟨.Declare _, _⟩] _ => false
+    | .Assign .. | .IncrDecr .. | .CompoundAssign .. | .While .. | .Goto .. | .Return .. | .Assume ..
+    | .Hole .. | .Var (.Declare _) | .New .. | .NewArray .. | .Throw .. | .Try ..
+    | .Call (some _) .. => true
+    | .Call none name _ _ => imperativeCallees.contains name.text
+    | _ => false) e
+
+/-- The assertions among `stmts`, which a loop condition that lifts only checks
+    (`liftsOnlyChecks`) lifts, with each variable that a declaration before them declares
+    replaced by its value: they check again what the condition's evaluation checks, assigning no
+    variable. `none` when a statement of `stmts` is neither a declaration with a value nor an
+    assertion. -/
+private def checksAgain (stmts : List StmtExprMd) : Option (List StmtExprMd) :=
+  let subst (σ : Std.HashMap Nat StmtExprMd) : StmtExprMd → StmtExprMd :=
+    mapStmtExpr fun n => match n.val with
+      | .Var (.Local x) => (x.uniqueId.bind σ.get?).getD n
+      | _ => n
+  (·.2) <$> stmts.foldlM (init := (({} : Std.HashMap Nat StmtExprMd), ([] : List StmtExprMd)))
+    fun (σ, out) s => match s.val with
+      | .Assign [⟨.Declare p, _⟩] v => p.name.uniqueId.map fun uid => (σ.insert uid (subst σ v), out)
+      | .Assert c summary => some (σ, out ++ [⟨.Assert (subst σ c) summary, s.source⟩])
+      | _ => none
+
+/-- The expression `e`, which evaluates nothing but expressions, declarations with a value and
+    assertions (`liftsOnlyChecks`), without its assertions and without each item of a block
+    before the block's last item that is not a declaration: such an item has no effect, and Core
+    has no block of an expression that is not the block's value. -/
+private def eraseAsserts (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Block stmts label invs dec =>
+      let before := stmts.dropLast.filter (·.val matches .Assign [⟨.Declare _, _⟩] _)
+      let last := stmts.getLast?.toList.filter fun s => !(s.val matches .Assert ..)
+      ⟨.Block (before ++ last) label invs dec, n.source⟩
+    | _ => n) e
 
 /-- Run `body` in a fresh statement-local substitution scope.
 
@@ -234,13 +301,13 @@ statement guarded by the condition.
 
 Recursion is delegated to the generic `anyStmtExpr` traversal; this predicate only
 classifies a single node. `imperativeCallees`/`liftsAssertsAssumes` are constant for a
-call, so the closure captures them. A `while` always counts: the expression-position
-`.While` arm lifts the loop whole, so an if-then-else holding one must itself be
-lifted, or the loop would be hoisted out of its guard. -/
+call, so the closure captures them. A `while` and a jump (`exit`, `goto` or `return`)
+always count: `transformExpr` lifts them out of expression position, so an if-then-else
+holding one must itself be lifted, or the loop or jump would be hoisted out of its guard. -/
 def containsAssignmentOrImperativeCall (imperativeCallees : List String) (expr : StmtExprMd)
     (liftsAssertsAssumes : Bool := false) : Bool :=
   anyStmtExpr (fun e => match e.val with
-    | .Assign .. | .IncrDecr .. | .CompoundAssign .. | .While .. => true
+    | .Assign .. | .IncrDecr .. | .CompoundAssign .. | .While .. | .Goto .. | .Return .. => true
     | .Call none name _ _ => imperativeCallees.contains name.text
     | .Assert .. | .Assume .. => liftsAssertsAssumes
     | _ => false) expr
@@ -335,12 +402,12 @@ def transformExpr (expr : StmtExprMd) (discard : Bool := false) : LiftM StmtExpr
         let (condPrepends, seqCond) ← inFreshScope (transformExpr cond)
         let (thenPrepends, seqThen) ← inFreshScope (transformExpr thenBranch)
         let assignStmts := if needsCondVar then [⟨.Assign [⟨ .Local condVar, source⟩] seqThen, source⟩] else [seqThen]
-        let thenBlock := ⟨.Block (thenPrepends ++ assignStmts) none [] none, source ⟩
+        let thenBlock := ⟨.Block (untilJump (thenPrepends ++ assignStmts)) none [] none, source ⟩
         let seqElse ← match elseBranch with
           | some e => do
               let (elsePrepends, se) ← inFreshScope (transformExpr e)
               let assignStmts: List StmtExprMd := if needsCondVar then [⟨.Assign [⟨ .Local condVar, source⟩] se, source⟩] else [se];
-              pure (some (⟨.Block (elsePrepends ++ assignStmts) none [] none, source ⟩))
+              pure (some (⟨.Block (untilJump (elsePrepends ++ assignStmts)) none [] none, source ⟩))
           | none => pure none
         -- IfThenElse added first (cons puts it deeper), then declaration (cons puts it on top)
         -- Output order: declaration, then if-then-else
@@ -370,8 +437,31 @@ def transformExpr (expr : StmtExprMd) (discard : Bool := false) : LiftM StmtExpr
   | .Block stmts labelOption invs dec =>
       if discard && labelOption.isSome then
         let (_, seqStmts) ← inFreshScope (stmts.attach.mapM fun ⟨s, _⟩ => transformStmt s)
-        prepend ⟨.Block seqStmts.flatten labelOption invs dec, source⟩
+        prepend ⟨.Block (untilJump seqStmts.flatten) labelOption invs dec, source⟩
         return ⟨.Hole, source⟩
+      -- A labelled block whose value is used and that holds a jump to its own label is lifted
+      -- whole, its value going into a fresh variable, so that the jump, lifted out of one of its
+      -- statements, stays inside it. A block whose jumps all target other labels is treated as
+      -- an unlabelled one: its jumps are lifted out of it, and it keeps its value.
+      let jumpsToSelf := match labelOption with
+        | some l => stmts.any (anyStmtExpr fun n => match n.val with
+          | .Goto t _ => t == l
+          | _ => false)
+        | none => false
+      if jumpsToSelf then
+        let resultType ← computeType expr
+        let resultVar ← freshTempVar
+        let last := stmts.length - 1
+        let needsVar := !resultType.val matches .TVoid
+        let (_, seqStmts) ← inFreshScope (stmts.attach.mapIdxM fun i ⟨s, _⟩ =>
+          if needsVar && i == last then do
+            let (prepends, value) ← inFreshScope (transformExpr s)
+            pure (prepends ++ [⟨.Assign [⟨.Local resultVar, source⟩] value, source⟩])
+          else transformStmt s)
+        prepend ⟨.Block (untilJump seqStmts.flatten) labelOption invs dec, source⟩
+        if !needsVar then return ⟨.Hole, source⟩
+        prepend ⟨.Var (.Declare ⟨resultVar, some resultType⟩), source⟩
+        return ⟨.Var (.Local resultVar), source⟩
       -- Only the last element's value is the block's.
       let newStmts := (← stmts.attach.reverse.mapIdxM fun i ⟨s, _⟩ =>
         transformExpr s (discard := discard || i != 0)).reverse
@@ -403,8 +493,15 @@ def transformExpr (expr : StmtExprMd) (discard : Bool := false) : LiftM StmtExpr
       pure default
 
   | .Return retExprs =>
-      let seqRets ← retExprs.attach.mapM fun ⟨e, _⟩ => transformExpr e
-      return ⟨.Return seqRets, source⟩
+      -- A jump only occurs as a statement; lift it, after what its values lift.
+      let (retPrepends, seqRets) ← inFreshScope (retExprs.attach.mapM fun ⟨e, _⟩ => transformExpr e)
+      prepend ⟨.Return seqRets, source⟩
+      prependList retPrepends
+      return ⟨.Hole, source⟩
+
+  | .Goto .. =>
+      prepend expr
+      return ⟨.Hole, source⟩
 
   | .While .. =>
       -- A loop only occurs as a statement of a block; lift it whole, as a statement.
@@ -547,7 +644,7 @@ def transformStmt (stmt : StmtExprMd) : LiftM (List StmtExprMd) := withStatement
 
   | .Block stmts metadata invs dec =>
       let seqStmts ← stmts.mapM transformStmt
-      return [⟨.Block seqStmts.flatten metadata invs dec, source⟩]
+      return [⟨.Block (untilJump seqStmts.flatten) metadata invs dec, source⟩]
 
   | .Var (.Declare _) =>
       return [stmt]
@@ -576,11 +673,11 @@ def transformStmt (stmt : StmtExprMd) : LiftM (List StmtExprMd) := withStatement
       let condPrepends ← takePrepends
       let seqThen ← do
         let stmts ← transformStmt thenBranch
-        pure ⟨ .Block stmts none [] none, source ⟩
+        pure ⟨ .Block (untilJump stmts) none [] none, source ⟩
       let seqElse ← match elseBranch with
         | some e => do
             let se ← transformStmt e
-            pure (some (⟨.Block se none [] none, source ⟩))
+            pure (some (⟨.Block (untilJump se) none [] none, source ⟩))
         | none => pure none
       return condPrepends ++ [⟨.IfThenElse seqCond seqThen seqElse, source⟩]
 
@@ -608,9 +705,29 @@ def transformStmt (stmt : StmtExprMd) : LiftM (List StmtExprMd) := withStatement
       --
       -- Leaving them alone also means an invariant cannot inherit a snapshot the
       -- condition took, because no substitution is applied to it at all.
+      --
+      -- The condition is evaluated again before every iteration after the first, so what
+      -- it lifts runs before the loop and again at the end of the body
+      -- (`reevaluateLifted`); a jump the body takes to its end, as a `continue` does, still
+      -- reaches it. The loop is a pre-test one: `EliminateDoWhile` runs earlier.
+      --
+      -- A condition that lifts statements, all of them checks (`liftsOnlyChecks`), stays the
+      -- loop's condition without its assertions, which the lifted statements check at the
+      -- same points; its declarations are folded back in by `InlineLocalVariables`. So the
+      -- condition reads the current state where the loop's iterations are summarized by its
+      -- invariants, as a condition reading the lifted variables would not. At the end of the
+      -- body, when the lifted statements are only declarations with a value and assertions, only
+      -- the assertions run again, over the declared values (`checksAgain`); when they hold
+      -- anything else, such as the `if` into which a guarded operand of `&&` is lifted, they run
+      -- again whole (`reevaluateLifted`): the condition does not read the variables they assign.
+      let onlyChecks := !condPrepends.isEmpty && liftsOnlyChecks (← get).imperativeCallees cond
+      let again ← match onlyChecks, checksAgain condPrepends with
+        | true, some checks => pure checks
+        | _, _ => reevaluateLifted condPrepends
+      let seqCond := if onlyChecks then eraseAsserts cond else seqCond
       let seqBody ← do
         let stmts ← transformStmt body
-        pure ⟨.Block stmts none [] none, source⟩
+        pure ⟨.Block (untilJump (stmts ++ again)) none [] none, source⟩
       return condPrepends ++
         [⟨.While seqCond invs dec seqBody postTest, source⟩]
 
@@ -656,7 +773,7 @@ def transformProcedureBody (source: FileRange) (body : StmtExprMd) : LiftM StmtE
   let stmts ← transformStmt body
   match stmts with
   | [single] => pure single
-  | multiple => pure ⟨.Block multiple none [] none, source ⟩
+  | multiple => pure ⟨.Block (untilJump multiple) none [] none, source ⟩
 
 def transformProcedure (proc : Procedure) : LiftM Procedure := do
   modify fun s => { s with subst := {}, dirty := {}, prependedStmts := [], varCounters := [], liftedVarRefs := {} }

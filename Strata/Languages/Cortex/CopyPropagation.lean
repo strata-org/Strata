@@ -45,7 +45,7 @@ private def isLiteral : Expr → Bool
 
 private def substFacts (facts : Facts) (e : Expr) : Expr :=
   mapExpr (fun
-    | .fvar _ n _ => facts.get? n.name
+    | .read _ (.var n) _ => facts.get? n.name
     | _ => none) e
 
 private def reads (facts : Facts) (uses : List String) : Bool :=
@@ -54,24 +54,24 @@ private def reads (facts : Facts) (uses : List String) : Bool :=
 private def substCmd (facts : Facts) (c : IRCmd) : IRCmd × Bool :=
   if reads facts (cmdUses c) then (mapCmdExprs (substFacts facts) id c, true) else (c, false)
 
-private def substTransfer (facts : Facts) (t : DetTransferCmd Label Core.Expression) :
-    DetTransferCmd Label Core.Expression × Bool :=
-  if reads facts (transferUses t) then (mapTransfer (substFacts facts) t, true) else (t, false)
+private def substTransfer (facts : Facts) (t : TransferCmd Label CortexExpression) :
+    TransferCmd Label CortexExpression × Bool :=
+  if reads facts (transferUses t) then (t.mapGuard (substFacts facts), true) else (t, false)
 
 /-- `facts` without what an assignment to `x` invalidates: the replacement of
 `x`, and every replacement by `x`. -/
 private def forget (facts : Facts) (x : String) : Facts :=
   (facts.erase x).filter fun _ e => match e with
-    | .fvar _ n _ => n.name != x
+    | .read _ (.var n) _ => n.name != x
     | _ => true
 
 /-- The fact that `c` establishes, if it copies a variable or a literal into a
 different local. -/
 private def copyOf (vs : Vars) : IRCmd → Option (String × Expr)
-  | .cmd (.init x _ (.det e) _) | .cmd (.set x (.det e) _) =>
+  | .cmd (.init x _ (.det e) _) | .cmd (.set (.var x) (.det e) _) =>
     if !vs.isLocal x.name then none else
     match e with
-    | .fvar _ y _ => if y.name != x.name && vs.isLocal y.name then some (x.name, e) else none
+    | .read _ (.var y) _ => if y.name != x.name && vs.isLocal y.name then some (x.name, e) else none
     | e => if isLiteral e then some (x.name, e) else none
   | _ => none
 
@@ -107,7 +107,7 @@ private def parameterCopies (vs : Vars) (p : Procedure) (b : Body) : Facts :=
     let outputs := p.outputs.map (·.1.name)
     let candidate := fun (x : String) (e : Expr) (assignments : Nat) =>
       match e with
-      | .fvar _ a _ =>
+      | .read _ (.var a) _ =>
         vs.inputs.contains a.name && counts.getD a.name 0 == 0 &&
           vs.isLocal x && !vs.inputs.contains x && !outputs.contains x &&
           counts.getD x 0 == assignments
@@ -123,7 +123,7 @@ private def parameterCopies (vs : Vars) (p : Procedure) (b : Body) : Facts :=
           if candidate x.name e 1 then (facts.insert x.name e, declared, false)
           else (facts, declared.insert x.name, false)
         | .cmd (.init x _ .nondet _) => (facts, declared.insert x.name, false)
-        | .cmd (.set x (.det e) _) =>
+        | .cmd (.set (.var x) (.det e) _) =>
           if declared.contains x.name && candidate x.name e 2 then (facts.insert x.name e, declared, false)
           else (facts, declared.erase x.name, false)
         | c => (facts, (assignedNames c).foldl (·.erase ·) declared, false)

@@ -52,9 +52,12 @@ private theorem CmdGoalReplaced.cmdSame {c c' : Command} (h : CmdGoalReplaced c 
   cases h with
   | same => exact ⟨fun _ => rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h, rfl, rfl⟩
   | assert =>
-    have h1 : HasFvars.getFvars (P := Expression) (.true valueLoc) = [] := rfl
-    have h2 : HasOps.getOps (P := Expression) (.true valueLoc) = [] := rfl
-    have h3 : HasFvars.getTypedFvars (P := Expression) (.true valueLoc) = [] := rfl
+    have h1 : HasFvars.getFvars (P := Expression) (.true valueLoc) = [] := by
+      simp [HasFvars.getFvars, Lambda.LExpr.true, Lambda.LExpr.boolConst]
+    have h2 : HasOps.getOps (P := Expression) (.true valueLoc) = [] := by
+      simp [HasOps.getOps, Lambda.LExpr.true, Lambda.LExpr.boolConst]
+    have h3 : HasFvars.getTypedFvars (P := Expression) (.true valueLoc) = [] := by
+      simp [HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.true, Lambda.LExpr.boolConst]
     refine ⟨fun _ => rfl, rfl, fun x hx => ?_, fun o ho => ?_, fun p hp => ?_, rfl, rfl⟩ <;>
       simp_all [HasVarsImp.readVars, HasOpsImp.getOps, HasTypedVarsImp.typedReadVars,
         CmdExt.readVars, CmdExt.getOps, CmdExt.typedReadVars, Cmd.getVars, Cmd.getOps,
@@ -152,8 +155,6 @@ private theorem StmtGoalsReplaced.stmtSame : ∀ {s s' : Statement}, StmtGoalsRe
       exact ⟨hd.1, h.defUse V fs hd.2⟩
   | _, _, .exit => ⟨fun _ => rfl, rfl, fun _ h => h, rfl, rfl, rfl, rfl, fun _ h => h,
       fun _ _ h => h⟩
-  | _, _, .typeDecl => ⟨fun _ => rfl, rfl, fun _ h => h, rfl, rfl, rfl, rfl, fun _ h => h,
-      fun _ _ h => h⟩
 
 /-- A statement list whose goals are replaced by `true` declares, writes and reads no more. -/
 private theorem StmtsGoalsReplaced.stmtsSame : ∀ {ss ss' : Statements}, StmtsGoalsReplaced ss ss' →
@@ -224,7 +225,7 @@ theorem cfgInitEnvWF_of_goalsReplaced {params : InitEnvWFParams} {cfg cfg' : Det
   obtain ⟨-, hb⟩ := hr
   have hcmds : ∀ {γ : Type} (f : Command → List γ),
       (∀ c c', CmdGoalReplaced c c' → f c = f c') →
-      ∀ lb lb' : String × DetBlock String Command Expression, (lb'.1 = lb.1 ∧
+      ∀ lb lb' : String × BasicBlock String Command Expression, (lb'.1 = lb.1 ∧
         lb'.2.transfer = lb.2.transfer ∧ List.Rel₂ CmdGoalReplaced lb.2.cmds lb'.2.cmds ∧
         lb'.2.md = lb.2.md) →
       lb.2.cmds.flatMap f = lb'.2.cmds.flatMap f :=

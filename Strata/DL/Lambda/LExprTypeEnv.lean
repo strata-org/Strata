@@ -154,7 +154,7 @@ aliases.
 -/
 structure TContext (IDMeta : Type) [DecidableEq IDMeta] [Hashable IDMeta] where
 
-  /-- A map from free variables in expressions (i.e., `LExpr.fvar`s) to their
+  /-- A map from free variables in expressions (i.e., `LExpr.read`s) to their
   type schemes. This is essentially a stack to account for variable scopes.  -/
   types   : HMaps (Identifier IDMeta) LTy := []
 
@@ -206,7 +206,7 @@ instance [ToFormat IDMeta] : ToFormat (TContext IDMeta) where
     f!"types:   {TContext.formatTypes ctx.types}\n\
        aliases: {ctx.aliases}"
 
-/-- All known variables (`LExpr.fvar`s) in the typing context. -/
+/-- All known variables (`LExpr.read`s) in the typing context. -/
 def TContext.knownVars (ctx : TContext IDMeta) : List (Identifier IDMeta) :=
   ctx.types.keys
 
@@ -400,8 +400,8 @@ Context data for type checking: a factory of user-specified functions and
 data structures for ensuring unique names of types and functions.
 
 This context is typically constant during expression type checking, but may
-be extended during statement type checking (for example, a `typeDecl` statement
-adds a new type).
+be extended during program type checking (for example, a type declaration adds
+a new type).
 
 Invariant: all functions defined in `TypeFactory.genFactory`
 for `datatypes` should be in `functions`.
@@ -613,9 +613,9 @@ def TEnv.eraseFromContextImpl (Env : TEnv T.IDMeta) (x : T.Identifier) : TEnv T.
 
 /-- Reject `e` if it has a free variable `Env` does not bind; `msg` is the error-message prefix,
     built only on failure. -/
-def TEnv.freeVarCheck [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExpr T.mono)
+def TEnv.freeVarCheck [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExprM T)
     (msg : Unit → Format) : Except Format Unit :=
-  let efv := (@LExpr.freeVars T LMonoTy e).map Prod.fst
+  let efv := (LExpr.freeVars e).map Prod.fst
   let freeVars := efv.filter (fun v => (Env.context.types.find? v).isNone)
   match freeVars with
   | [] => .ok ()
@@ -624,7 +624,7 @@ def TEnv.freeVarCheck [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (e : LExpr T.
               {Format.line}\
               Free Variables: {freeVars}"
 
-def TEnv.freeVarChecks [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (es : List (LExpr T.mono)) :
+def TEnv.freeVarChecks [DecidableEq T.IDMeta] (Env : TEnv T.IDMeta) (es : List (LExprM T)) :
     Except Format Unit :=
   es.forM (fun e => Env.freeVarCheck e (fun _ => f!"[{e}]"))
 
@@ -713,7 +713,7 @@ private theorem TState.genExprSymAvoiding_orElse {taken : Identifier Unit → Bo
     exact ⟨TState.genExprSymAvoiding_not_taken h, TState.genExprSymAvoiding_tyGen h⟩
 
 /--
-Generate a fresh variable (`LExpr.fvar`). This is needed to open the body of an
+Generate a fresh variable (`LExpr.read`). This is needed to open the body of an
 `LExpr.abs` expression -- i.e., turn the bound variable into a fresh free
 variable using `LExpr.varOpen` -- during type inference.
 
@@ -1120,7 +1120,7 @@ def TContext.resolveSig {IDMeta : Type} [DecidableEq IDMeta] [Hashable IDMeta]
   sig.keys.zip (sig.values.map Γ.resolveTy)
 
 /-- `f` with its input and output types alias-resolved against `Γ`. -/
-def LFunc.resolveSig {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
+def LFuncG.resolveSig {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [ToFormat T.IDMeta] (Γ : TContext T.IDMeta) (f : LFunc T) : LFunc T :=
   { f with inputs := Γ.resolveSig f.inputs, output := Γ.resolveTy f.output }
 
@@ -1128,7 +1128,7 @@ def LFunc.resolveSig {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta
 def LContext.resolveTable {T : LExprParams} [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [ToFormat T.IDMeta] (aliases : List TypeAlias) (C : LContext T) : LContext T :=
   let Γ : TContext T.IDMeta := { aliases := aliases }
-  { C with functions := C.functions.map (LFunc.resolveSig Γ) (fun _ => rfl) }
+  { C with functions := C.functions.map (LFuncG.resolveSig Γ) (fun _ => rfl) }
 
 /-- A policy deciding which free type-variable names are permitted in a type position. -/
 public abbrev TyVarAdmissibility : Type := TyIdentifier → Bool

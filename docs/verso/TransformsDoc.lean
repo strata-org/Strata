@@ -63,11 +63,20 @@ Every transform that generates `$__` names adds their prefixes to the list of it
 list keeps covering the program's names through the pipeline (a test runs the shipped examples
 and random programs through each pipeline and checks this after every phase).
 
-A transform that already generates names avoiding the program's, such as call elimination,
-procedure inlining, `genOpaqueTypeParams`, lambda lifting, termination checking (for the type
-variables of its lemmas), precondition elimination (for the type variables of its instantiated
-preconditions), nondeterminism elimination, common subexpression elimination, loop elimination
-and the insertion of loop invariant checks, compares its prefixes with the recorded ones first:
+Four transforms choose their prefix per run, from the names of their input: nondeterminism
+elimination (guard base `$__ndelim`), the insertion of loop invariant checks (measure snapshots,
+`$__loop_measure_`), loop elimination (block labels, `$__loopElim`) and call elimination
+(temporaries, `$__callElim`, and opaque types, `$__cety`). Each takes its base prefix when no
+internal name of the input starts with it, and otherwise the shortest extension of the base by
+underscores that no internal name starts with (`Program.freshPrefix`): with the label
+`$__loopElim_havoc_loop_0` in the program, loop elimination labels its blocks under
+`$__loopElim__`. The chosen prefix is fresh by construction, so these transforms neither compare
+it with the recorded prefixes nor warn; they record it when they generate a name with it.
+
+A transform that already generates names avoiding the program's, such as procedure inlining,
+`genOpaqueTypeParams`, lambda lifting, termination checking (for the type variables of its
+lemmas), precondition elimination (for the type variables of its instantiated preconditions) and
+common subexpression elimination, compares its prefixes with the recorded ones first:
 
 * When no recorded prefix is a prefix of one of the transform's prefixes, or the other way
   round, the program has no name starting with the transform's prefix, and the transform skips
@@ -100,7 +109,8 @@ variables in scope in their lemma.
 The reserved prefix is a performance device, not a restriction on the input. A program that
 already uses names starting with a transform's prefix must still be transformed correctly, only
 more slowly. A transform must never assume that its prefix is unused unless the recorded
-prefixes say so, since that would silently capture a name of the program.
+prefixes or a walk of the program's names say so, since that would silently capture a name of
+the program.
 
 ## Procedure Inlining (`inlineProcedures`)
 
@@ -137,9 +147,8 @@ every edge into `h` that is not a back edge goes through it. Each back edge
 maintained) and ends the path. The invariants move from the header's metadata
 into these commands. A cycle without a dominating header (irreducible control
 flow) is rejected, as are a `loopInvariant` on a reachable block that is not a
-loop header and a local declared inside a loop. The choice a nondeterministic
-`goto l1, l2;` branches on is not such a local: it is declared once, before the
-loops, and havocked where the `goto` is (`hoistNondetChoices`, before type checking).
+loop header and a local declared inside a loop. A nondeterministic `goto l1, l2;`
+declares nothing: it is a transfer of its own (`nondetGoto`), not a branch on a variable.
 Precondition elimination runs after the cut, and checks the preconditions of its
 `assert`s and `assume`s like those of any other command. A failure resting on the cut
 is reported `unknown` unless replaying the model through the program before the cut
@@ -215,6 +224,66 @@ exits with an unknown-option error, and `--phases` names the whole order rather 
 one phase. Start from `--display-phases` and edit that list. On `stratainternal` an
 unregistered `--phases` list is refused, so a caller of a registered pipeline uses
 `--pipeline <name>` instead.
+
+## The Core heap API
+%%%
+tag := "core_heap_api"
+%%%
+
+Frontends can use Cortex’s implicit heap or emit Core with an explicit `Heap`.
+On the explicit route, a procedure threads one heap through field reads, writes
+and allocation. Contracts can use `old h` and a `Locs` footprint, a set of
+object–field pairs, to specify what a call may change. For example,
+`Locs.unallocatedAt(old h, k)` permits changes to field `k` on objects that
+were dead on entry. Previously live objects keep their values in that field.
+
+Pass `--heap-api=on` to use the Core heap API. The flag reserves the heap
+vocabulary for the API and installs its concrete definitions before
+verification: the declared fields become the slots of a generated Core row
+datatype. A program that never mentions the vocabulary passes through
+unchanged. Omitting the flag or setting it to `off` lets a program declare the
+names itself: `Heap` and `Ref` as ordinary type names, `Null` as an ordinary
+identifier, and the dotted operation spellings quoted (`|Ref.null|`,
+`|Heap.allocated|`) at the grammar's signatures. The dotted spellings stay
+grammar tokens in every mode, so an unquoted `Ref.null` in a declaration, or a
+`|Heap.read|` at another arity, is a parse error.
+
+The source `Heap` contains allocation state and a function from references to
+rows. A row contains one typed slot per named field and a table for other field
+identities. `Heap.read(h,o,f)` selects a slot. `Heap.write(h,o,f,v)` replaces
+that slot in the row at `o` and preserves every other cell and the allocation
+state. Both operations are total. A frontend that requires a live object can
+express that requirement with `Heap.allocated(h,o)`.
+
+`Heap.new` chooses a non-null, currently dead reference of the requested tag
+and makes it live. `Heap.allocatesExactly(before,after,r)` says that `r` became
+live and every other reference kept its allocation status. `Heap.onlyModifies`
+compares field values outside a footprint. A `Locs` value is a set represented
+by its Boolean membership function on reference and field identity. Two
+footprints containing exactly the same locations are equal.
+
+Clients thread the heap in place and can observe `old h` through the public API
+in contracts. The checker requires literal declared fields for reads and writes
+and rejects whole-heap equality, heap-typed locals and quantification over
+footprints. The implementation reserves `$__heap` for generated declarations.
+Declare a field's payload datatype before any procedure that calls forward
+across that declaration. Core executes a call in the caller's factory, so the
+datatype's constructor laws must already be in scope there.
+
+The standard verification pipelines operate on the concrete source with their
+ordinary phases. One difference in reporting: a genuinely failing assertion on
+a path through `Heap.new` is reported as unknown rather than as a
+counterexample, because call elimination does not certify model preservation
+across the allocator call. The optional `perFieldModel` transformation is
+experimental: it gives each named field a separately threaded table, and its
+lowering carries no soundness theorem yet. To try it in a custom pipeline, prepend
+`perFieldModel` to the order printed by `--heap-api=on --display-phases`. The
+transformation checks its admission conditions against the source program. Some
+quantified client assumptions must be omitted in the split representation.
+Counterexamples that need a source witness remain inconclusive. The general
+proof that the split preserves source failures is open; passing verdicts of a
+split run are marked `(outside the proved fragment)` in the output and the
+SARIF report to say exactly that.
 
 # Analysis Modes
 %%%
@@ -342,9 +411,7 @@ elimination), then no run falsifies the assertion.
   structured bodies of well-typed programs (`Strata/Transform/CallElimCorrect.lean`), under the
   callees' contracts, but not for CFG bodies;
 - precondition elimination on CFG bodies (`transformCFG` in
-  `Strata/Transform/PrecondElim.lean`);
-- `hoistNondetChoices` (`Strata/Transform/CFGLoopElim.lean`), which is declared
-  model-preserving.
+  `Strata/Transform/PrecondElim.lean`).
 
 Two other pieces they rely on are unproved too:
 
@@ -410,38 +477,34 @@ several. (`invariant` cannot be used as a key, being a keyword.)
 The phases run in this order (`strata verify --vcgen usp --display-phases`
 prints them):
 
-1. *Hoisting of loop choices* (`hoistNondetChoices`): in a CFG body with a loop, the
-   choice a nondeterministic `goto` branches on, which the translator declares in its
-   block, is declared once at the entry and havocked in place, since type checking
-   rejects a declaration in a block on a cycle.
-2. *Type checking, and procedure filtering* (`typeCheck`, `filterProcedures`) when
+1. *Type checking, and procedure filtering* (`typeCheck`, `filterProcedures`) when
    `--procedures` is given, as in the default order. Type checking also checks the
    expressions of block annotations, and a `loopInvariant` must be boolean.
-3. *CFG loop elimination* (`cfgLoopElim`): see
+2. *CFG loop elimination* (`cfgLoopElim`): see
    [CFG Loop Elimination](#cfg_loop_elim). It comes before call elimination, so
    that the program a counterexample is replayed through still has its calls.
-4. *Call elimination* (`callElim`): each call becomes its callee's contract,
+3. *Call elimination* (`callElim`): each call becomes its callee's contract,
    in structured bodies and CFG blocks alike.
-5. *Termination and precondition checks* (`termCheck`, `precondElim`): a call to
+4. *Termination and precondition checks* (`termCheck`, `precondElim`): a call to
    a partial function gets an assertion of its precondition before the command
    that makes it (at the end of the block, for a branch guard), and contract
    and function well-formedness lemmas are generated, as in the default order.
    With `--procedures`, a second `filterProcedures` then keeps only the
    procedures generated from those named.
-6. *Structured loop elimination* (`insertLoopInvariantAsserts`, `loopElim`): the
+5. *Structured loop elimination* (`insertLoopInvariantAsserts`, `loopElim`): the
    invariant and measure assertions of each structured loop, and its replacement
    by an acyclic encoding, as in the default order. A CFG body is left as it is.
-7. *Opaque type parameters, function monomorphization and simplification*
+6. *Opaque type parameters, function monomorphization and simplification*
    (`simplify`), as in the default order: a call of a recursive function on values
    is unfolded, in a structured body.
-8. *Declaration obligations* (`declObligations`): each lemma becomes an
+7. *Declaration obligations* (`declObligations`): each lemma becomes an
    obligation unit, as for `--vcgen wp`.
-9. *Passive VC generation* (`passiveVC`): each procedure becomes an obligation
+8. *Passive VC generation* (`passiveVC`): each procedure becomes an obligation
    procedure (below). It requires every CFG body to be acyclic (the fact
    `noCFGCycles`, which only `cfgLoopElim` establishes) and no structured loop
    (`noLoops`), so a `--phases` order without the phases that eliminate loops is
    refused when the order is checked.
-10. *Beta reduction*.
+9. *Beta reduction*.
 
 The program's functions, axioms and datatypes reach the back end unchanged, so
 they are encoded as in [SMT Analysis](#smt_analysis).
@@ -467,7 +530,8 @@ For each procedure:
 2. The CFG becomes nondeterministic: a branch `branch (e) goto l1 else goto l2`
    becomes a choice between two fresh blocks, one that does `assume e` and goes
    to `l1`, the other `assume !e` and goes to `l2`. Dropping these guards would
-   be unsound.
+   be unsound. A nondeterministic `goto l1, l2` becomes a choice between `l1` and
+   `l2` directly.
 3. The CFG is *passified*: every assignment `x := e` gets a fresh incarnation
    `x@k` constrained by `assume x@k == e`, a havoc a fresh unconstrained one, and
    at each join the incarnations of the branches are reconciled, on edges split

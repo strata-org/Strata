@@ -24,21 +24,21 @@ public section
 
 /-- `divZeroEval` succeeds only on two arguments, with a result without free variables. -/
 private theorem divZeroEval_some {name : String} {md : CoreExprMetadata} {ty : Option LMonoTy}
-    {args : List (LExpr CoreLParams.mono)} {r : LExpr CoreLParams.mono}
+    {args : List (Core.CoreExpr)} {r : Core.CoreExpr}
     (h : divZeroEval name md ty args = some r) :
     args.length = 2 ∧ LExpr.LExpr.getVars r = [] := by
   unfold divZeroEval at h
   split at h
   · split at h
-    · obtain ⟨v, -, rfl⟩ := Option.map_eq_some_iff.1 h; exact ⟨rfl, rfl⟩
+    · obtain ⟨v, -, rfl⟩ := Option.map_eq_some_iff.1 h; exact ⟨rfl, by simp⟩
     · cases h
   · cases h
 
 /-- `divZeroEval` gives metadata-equivalent results on metadata-equivalent arguments, whatever
     the metadata parameter. -/
 private theorem divZeroEval_eraseMetadata {name : String} {md1 md2 : CoreExprMetadata}
-    {ty : Option LMonoTy} {args1 args2 : List (LExpr CoreLParams.mono)}
-    {r1 : LExpr CoreLParams.mono}
+    {ty : Option LMonoTy} {args1 args2 : List (Core.CoreExpr)}
+    {r1 : Core.CoreExpr}
     (he : args1.map LExpr.eraseMetadata = args2.map LExpr.eraseMetadata)
     (h : divZeroEval name md1 ty args1 = some r1) :
     ∃ r2, divZeroEval name md2 ty args2 = some r2 ∧
@@ -122,7 +122,7 @@ theorem divZeroFunc_wf {f : LFunc CoreLParams} (h : LFuncWF f) : LFuncWF (divZer
 theorem extendDivZero_wf {F : @Lambda.Factory CoreLParams} (h : FactoryWF F) :
     FactoryWF (extendDivZero F) :=
   ⟨fun lf hlf => by
-    simp only [extendDivZero, Factory.map] at hlf
+    simp only [extendDivZero, FactoryG.map] at hlf
     obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hlf
     exact divZeroFunc_wf (h.lfuncs_wf g hg)⟩
 
@@ -131,7 +131,7 @@ theorem extendDivZero_wf {F : @Lambda.Factory CoreLParams} (h : FactoryWF F) :
 theorem extendDivZero_constrsNotBool {F : @Lambda.Factory CoreLParams}
     (h : F.ConstrsNotBool) : (extendDivZero F).ConstrsNotBool := by
   intro fn hfn hc S
-  simp only [extendDivZero, Factory.map] at hfn
+  simp only [extendDivZero, FactoryG.map] at hfn
   obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hfn
   have hgc : g.isConstr = true ∧ (divZeroFunc g).output = g.output := by
     unfold divZeroFunc at hc ⊢; split at hc <;> (try split at hc) <;> simp_all

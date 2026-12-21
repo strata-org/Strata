@@ -314,7 +314,7 @@ coinductive CFGCallRunsForever (π : String → Option Procedure) :
   /-- The callee has a structured body. -/
   | call {g : DetCFG} {t : String} {n : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression} {cs : List Command}
-      {tr : Imperative.DetTransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
+      {tr : Imperative.TransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
       {σAO : CoreStore} {ss : List Statement} :
       Calls.typeInstantiatedCallee π n tyArgs = some p →
       CallEntry ρ.factory ρ.store p args σAO →
@@ -325,7 +325,7 @@ coinductive CFGCallRunsForever (π : String → Option Procedure) :
   /-- The callee has a control-flow graph body. -/
   | callCFG {g : DetCFG} {t : String} {n : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression} {cs : List Command}
-      {tr : Imperative.DetTransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
+      {tr : Imperative.TransferCmd String Expression} {ρ : Env Expression} {p : Procedure}
       {σAO : CoreStore} {g' : DetCFG} :
       Calls.typeInstantiatedCallee π n tyArgs = some p →
       CallEntry ρ.factory ρ.store p args σAO →
@@ -377,26 +377,17 @@ abbrev EvalCommandContractE (π : String → Option Procedure) :
     Expression.Factory → CoreStore → Command → CoreStore → Trace Expression → Prop :=
   EvalCmdExtContractE π
 
-/-! ## The commands and stores of a configuration -/
+/-! ## The command a configuration is about to run -/
 
-/-- The commands a configuration may still run. -/
-@[expose] def cfgCmds : CoreConfig → List Command
-  | .stmt s _ => stmtCmds s
-  | .stmts ss _ => stmtsCmds ss
-  | .terminal _ => []
-  | .exiting _ _ => []
-  | .block _ _ inner => cfgCmds inner
-  | .seq inner ss => cfgCmds inner ++ stmtsCmds ss
-
-/-- Every store of a configuration, the operative one and the saved parent store of every
-    enclosing block, satisfies `Q`. -/
-@[expose] def cfgStores (Q : CoreStore → Prop) : CoreConfig → Prop
-  | .stmt _ ρ => Q ρ.store
-  | .stmts _ ρ => Q ρ.store
-  | .terminal ρ => Q ρ.store
-  | .exiting _ ρ => Q ρ.store
-  | .block _ σp inner => Q σp ∧ cfgStores Q inner
-  | .seq inner _ => cfgStores Q inner
+/-- `NextCmd cfg c σ`: the configuration `cfg` is about to run the command `c` from the store
+    `σ`, inside any sequence and block frames. -/
+inductive NextCmd : CoreConfig → Command → CoreStore → Prop where
+  | here {c : Command} {σ : CoreStore} {fac : Expression.Factory} :
+      NextCmd (.stmt (.cmd c) ⟨σ, fac⟩) c σ
+  | seq {inner : CoreConfig} {rest : Statements} {c : Command} {σ : CoreStore} :
+      NextCmd inner c σ → NextCmd (.seq inner rest) c σ
+  | block {l : Option String} {σp : CoreStore} {inner : CoreConfig} {c : Command}
+      {σ : CoreStore} : NextCmd inner c σ → NextCmd (.block l σp inner) c σ
 
 /-! ## Stores conforming to a monotype typing -/
 

@@ -40,16 +40,16 @@ info: "; x\n(declare-const x Int)\n(assert (exists ((i Int)) (= i x)))\n"
 #guard_msgs in
 #eval toSMTCommandsWithAssert
    (.quant testLoc .exist "i" (.some .int) (LExpr.noTrigger testLoc)
-   (.eq testLoc (.bvar testLoc 0) (.fvar testLoc "x" (.some .int))))
+   (.eq testLoc (.bvar testLoc 0) (.read testLoc "x" (.some .int))))
 
 /--
 info: "; f\n(declare-const f (Array Int Int))\n; x\n(declare-const x Int)\n(assert (exists ((i Int)) (! (= i x) :pattern ((select f i)))))\n"
 -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-   (.quant testLoc  .exist "i" (.some .int) (.app testLoc (.fvar testLoc "f" (.some
+   (.quant testLoc  .exist "i" (.some .int) (.app testLoc (.read testLoc "f" (.some
        (.arrow .int .int))) (.bvar testLoc 0))
-   (.eq testLoc (.bvar testLoc 0) (.fvar testLoc "x" (.some .int))))
+   (.eq testLoc (.bvar testLoc 0) (.read testLoc "x" (.some .int))))
 
 
 /--
@@ -57,18 +57,18 @@ info: "; f\n(declare-const f (Array Int Int))\n; x\n(declare-const x Int)\n(asse
 -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-   (.quant testLoc .exist "i" (.some .int) (.app testLoc (.fvar testLoc "f" (.some
+   (.quant testLoc .exist "i" (.some .int) (.app testLoc (.read testLoc "f" (.some
        (.arrow .int .int))) (.bvar testLoc 0))
-   (.eq testLoc (.app testLoc (.fvar testLoc "f" (.some (.arrow .int .int))) (.bvar testLoc 0))
-       (.fvar testLoc "x" (.some .int))))
+   (.eq testLoc (.app testLoc (.read testLoc "f" (.some (.arrow .int .int))) (.bvar testLoc 0))
+       (.read testLoc "x" (.some .int))))
 
 /-- info: "Cannot encode .app expression f(bvar!0)\n-- Errors: Unsupported construct in lexprToExpr: bvar index out of bounds: 0\nContext: Global scope:\n  freeVars: [f]" -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-   (.quant testLoc .exist "i" (.some .int) (.app testLoc (.fvar testLoc "f" (.none)) (.bvar testLoc
+   (.quant testLoc .exist "i" (.some .int) (.app testLoc (.read testLoc "f" (.none)) (.bvar testLoc
        0))
-   (.eq testLoc (.app testLoc (.fvar testLoc "f" (.some (.arrow .int .int))) (.bvar testLoc 0))
-       (.fvar testLoc "x" (.some .int))))
+   (.eq testLoc (.app testLoc (.read testLoc "f" (.some (.arrow .int .int))) (.bvar testLoc 0))
+       (.read testLoc "x" (.some .int))))
 
 /--
 info: "; f\n(declare-const f (Array Int Int))\n; x\n(declare-const x Int)\n(assert (exists ((i Int)) (! (= (select f i) x) :pattern (f))))\n"
@@ -76,9 +76,9 @@ info: "; f\n(declare-const f (Array Int Int))\n; x\n(declare-const x Int)\n(asse
 #guard_msgs in
 #eval toSMTCommandsWithAssert
    (.quant testLoc .exist "i" (.some .int)
-   (mkTriggerExpr [[.fvar testLoc "f" (.some (.arrow .int .int))]])
-   (.eq testLoc (.app testLoc (.fvar testLoc "f" (.some (.arrow .int .int))) (.bvar testLoc 0))
-       (.fvar testLoc "x" (.some .int))))
+   (mkTriggerExpr [[.read testLoc "f" (.some (.arrow .int .int))]])
+   (.eq testLoc (.app testLoc (.read testLoc "f" (.some (.arrow .int .int))) (.bvar testLoc 0))
+       (.read testLoc "x" (.some .int))))
    (ctx := SMT.Context.default)
    (factory := Core.Factory)
 
@@ -91,11 +91,11 @@ info: "; f\n(declare-fun f (Int Int) Int)\n; x\n(declare-const x Int)\n(assert (
        (.app testLoc (.app testLoc (.op testLoc "f" (.some (.arrow .int (.arrow .int .int))))
        (.bvar testLoc 0)) (.bvar testLoc 1))
    (.eq testLoc (.app testLoc (.app testLoc (.op testLoc "f" (.some (.arrow .int
-       (.arrow .int .int)))) (.bvar testLoc 0)) (.bvar testLoc 1)) (.fvar testLoc "x"
+       (.arrow .int .int)))) (.bvar testLoc 0)) (.bvar testLoc 1)) (.read testLoc "x"
        (.some .int)))))
    (ctx := { ufs := .ofArray #[UF.mk "f" (TermType.int :: TermType.int :: []) TermType.int] })
    (factory := Core.Factory.pushIfNew $
-          LFunc.mk "f" [] false false [("m", LMonoTy.int), ("n", LMonoTy.int)] LMonoTy.int .none #[] .none [] [])
+          LFuncG.mk "f" [] false false [("m", LMonoTy.int), ("n", LMonoTy.int)] LMonoTy.int .none #[] .none [] [])
 
 
 /--
@@ -106,11 +106,11 @@ info: "; f\n(declare-fun f (Int Int) Int)\n; x\n(declare-const x Int)\n(assert (
    (.quant testLoc .all "m" (.some .int) (.bvar testLoc 0) (.quant testLoc .all "n" (.some .int)
        (.bvar testLoc 0)
    (.eq testLoc (.app testLoc (.app testLoc (.op testLoc "f" (.some (.arrow .int
-       (.arrow .int .int)))) (.bvar testLoc 0)) (.bvar testLoc 1)) (.fvar testLoc "x"
+       (.arrow .int .int)))) (.bvar testLoc 0)) (.bvar testLoc 1)) (.read testLoc "x"
        (.some .int)))))
    (ctx := { ufs := .ofArray #[UF.mk "f" (TermType.int :: TermType.int :: []) TermType.int] })
    (factory := Core.Factory.pushIfNew $
-          LFunc.mk "f" [] false false [("m", LMonoTy.int), ("n", LMonoTy.int)] LMonoTy.int .none #[] .none [] [])
+          LFuncG.mk "f" [] false false [("m", LMonoTy.int), ("n", LMonoTy.int)] LMonoTy.int .none #[] .none [] [])
 
 /-! ## Datatype values
 
@@ -118,8 +118,8 @@ A datatype value (`LConst.dataConst`) is encoded as its operator applied to its 
 pipeline phase sends one to the solver; the encoding exists for totality and printing. -/
 
 /-- `x == BoxInt(5)`, with `BoxInt` a function of the factory. -/
-private def boxIntEq : LExpr CoreLParams.mono :=
-  .eq testLoc (.fvar testLoc "x" (.some (.tcons "Box" [])))
+private def boxIntEq : LExprM CoreLParams :=
+  .eq testLoc (.read testLoc "x" (.some (.tcons "Box" [])))
     (.const Core.valueLoc (.dataConst "BoxInt" [.int] (.tcons "Box" []) #[.intConst 5]))
 
 /--
@@ -128,14 +128,14 @@ info: "; x\n(declare-const x Box)\n; BoxInt\n(declare-fun BoxInt (Int) Box)\n(as
 #guard_msgs in
 #eval toSMTCommandsWithAssert boxIntEq
    (factory := Core.Factory.pushIfNew $
-          LFunc.mk "BoxInt" [] false false [("i", LMonoTy.int)] (.tcons "Box" []) .none #[] .none [] [])
+          LFuncG.mk "BoxInt" [] false false [("i", LMonoTy.int)] (.tcons "Box" []) .none #[] .none [] [])
 
 /-! ## Tests for Array Theory Support -/
 
 section MapLiterals
 
 /-- `select({1 ↦ 2, 1 ↦ 3, _ ↦ 0}, 1)`: the map literal repeats key `1`. -/
-private def selectRepeatedKey : LExpr CoreLParams.mono :=
+private def selectRepeatedKey : Core.CoreExpr :=
   .app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc "select" (.some (.arrow (mapTy .int .int) (.arrow .int .int))))
     (.const Core.valueLoc (.mapConst .int .int (.intConst 0)
       #[(.intConst 1, .intConst 2), (.intConst 1, .intConst 3)])))
@@ -162,7 +162,7 @@ info: "; mapConst\n(declare-fun mapConst (Int) (Array Int Int))\n(assert (select
 /-- info: "Cannot encode the ill-typed literal Sequence.build(Sequence.empty<bool>(), 1)." -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-  (.const Core.valueLoc (.sequenceConst .bool #[.intConst 1]) : LExpr CoreLParams.mono)
+  (.const Core.valueLoc (.sequenceConst .bool #[.intConst 1]) : Core.CoreExpr)
   (factory := Core.Factory)
 
 end MapLiterals
@@ -177,8 +177,8 @@ info: "; m\n(declare-const m (Array Int Int))\n; i\n(declare-const i Int)\n(asse
 #eval toSMTCommandsWithAssert
   (.app testLoc (.app testLoc (.op testLoc "select" (.some (.arrow (mapTy .int .int)
       (.arrow .int .int))))
-    (.fvar testLoc "m" (.some (mapTy .int .int))))
-    (.fvar testLoc "i" (.some .int)))
+    (.read testLoc "m" (.some (mapTy .int .int))))
+    (.read testLoc "i" (.some .int)))
   (ctx := { SMT.Context.default with useArrayTheory := true })
   (factory := Core.Factory)
 
@@ -190,9 +190,9 @@ info: "; m\n(declare-const m (Array Int Int))\n; i\n(declare-const i Int)\n; v\n
 #eval toSMTCommandsWithAssert
   (.app testLoc (.app testLoc (.app testLoc (.op testLoc "update" (.some (.arrow (mapTy .int .int)
       (.arrow .int (.arrow .int (mapTy .int .int))))))
-    (.fvar testLoc "m" (.some (mapTy .int .int))))
-    (.fvar testLoc "i" (.some .int)))
-    (.fvar testLoc "v" (.some .int)))
+    (.read testLoc "m" (.some (mapTy .int .int))))
+    (.read testLoc "i" (.some .int)))
+    (.read testLoc "v" (.some .int)))
   (ctx := { SMT.Context.default with useArrayTheory := true })
   (factory := Core.Factory)
 
@@ -206,10 +206,10 @@ info: "; m\n(declare-const m (Array Int Int))\n; i\n(declare-const i Int)\n; v\n
       (.arrow .int .int))))
     (.app testLoc (.app testLoc (.app testLoc (.op testLoc "update" (.some (.arrow
         (mapTy .int .int) (.arrow .int (.arrow .int (mapTy .int .int))))))
-      (.fvar testLoc "m" (.some (mapTy .int .int))))
-      (.fvar testLoc "i" (.some .int)))
-      (.fvar testLoc "v" (.some .int))))
-    (.fvar testLoc "j" (.some .int)))
+      (.read testLoc "m" (.some (mapTy .int .int))))
+      (.read testLoc "i" (.some .int)))
+      (.read testLoc "v" (.some .int))))
+    (.read testLoc "j" (.some .int)))
   (ctx := { SMT.Context.default with useArrayTheory := true })
   (factory := Core.Factory)
 
@@ -220,10 +220,10 @@ info: "; m\n(declare-const m (Array Int Int))\n; getFirst\n(declare-fun getFirst
 #guard_msgs in
 #eval toSMTCommandsWithAssert
   (.app testLoc (.op testLoc (⟨"getFirst", ()⟩) (.some (.arrow (mapTy .int .int) .int)))
-           (.fvar testLoc (⟨"m", ()⟩) (.some (mapTy .int .int))))
+           (.read testLoc (⟨"m", ()⟩) (.some (mapTy .int .int))))
   (ctx := { SMT.Context.default with useArrayTheory := true })
   (factory := Core.Factory.pushIfNew $
-          LFunc.mk (⟨"getFirst", ()⟩) [] false false
+          LFuncG.mk (⟨"getFirst", ()⟩) [] false false
             [(⟨"m", ()⟩, mapTy .int .int)] .int .none #[] .none [] [])
 
 -- Nested empty-named binders get distinct generated names by de Bruijn depth: outer at depth 0
@@ -276,14 +276,14 @@ info: "; x\n(declare-const x Int)\n(assert (forall ((x@1 Int)) (= x@1 x)))\n"
 #guard_msgs in
 #eval toSMTCommandsWithAssert
   (.quant testLoc .all "x" (.some .int) (LExpr.noTrigger testLoc)
-   (.eq testLoc (.bvar testLoc 0) (.fvar testLoc "x" (.some .int))))
+   (.eq testLoc (.bvar testLoc 0) (.read testLoc "x" (.some .int))))
 
 -- Empty-named quantifier binders are named by de Bruijn depth (`$__bv{depth}`). Each term encoded
 -- via toSMTTerms starts from an empty binder stack, so two independent top-level foralls each get
 -- depth 0 → both `$__bv0`. This is sound because the two binders are never simultaneously in scope
 -- (distinct depths only arise for nested binders within one term).
 #guard
-  match toSMTTerms Lambda.Factory.default [
+  match toSMTTerms Lambda.FactoryG.default [
     -- Term 1: ∀ x:Int. x = x
     (.quant testLoc .all "" (.some .int) (LExpr.noTrigger testLoc)
      (.eq testLoc (.bvar testLoc 0) (.bvar testLoc 0))),
@@ -307,7 +307,7 @@ info: "; x\n(declare-const x String)\n(assert (= x \"{\\u{22}key\\u{22}:\\u{22}v
 -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-  (.eq testLoc (.fvar testLoc "x" (.some .string)) (.strConst! testLoc "{\"key\":\"val\"}"))
+  (.eq testLoc (.read testLoc "x" (.some .string)) (.strConst! testLoc "{\"key\":\"val\"}"))
 
 -- Test that negative integer constants are lowered to (- N) form
 /-- info: Except.ok "(- 1)" -/
@@ -323,8 +323,8 @@ info: "; x\n(declare-const x Real)\n; y\n(declare-const y Real)\n(assert (|/| x 
   (.app testLoc
     (.app testLoc
       (.op testLoc "Real.Div" (.some (.arrow .real (.arrow .real .real))))
-      (.fvar testLoc "x" (.some .real)))
-    (.fvar testLoc "y" (.some .real)))
+      (.read testLoc "x" (.some .real)))
+    (.read testLoc "y" (.some .real)))
   (factory := Core.Factory)
 
 -- A `rationalConst` whose value has no terminating decimal expansion (e.g. `1/3`,
@@ -377,7 +377,7 @@ private def negUF (arg : Strata.SMT.Term) : Strata.SMT.Term :=
 
 -- A non-constant operand (here a variable) is not a real literal ⇒ defaults to `Int.Neg`.
 #guard (smtTermToLExpr (negUF (.var { id := "x", ty := .constr "_placeholder" [] }))).eqModuloMeta
-  (.app testLoc (.op testLoc "Int.Neg" none) (.fvar testLoc "x" none))
+  (.app testLoc (.op testLoc "Int.Neg" none) (.read testLoc "x" none))
 
 /-- Build a binary `(- a b)` UF application (two operands). -/
 private def binMinusUF (a b : Strata.SMT.Term) : Strata.SMT.Term :=
@@ -386,7 +386,7 @@ private def binMinusUF (a b : Strata.SMT.Term) : Strata.SMT.Term :=
 
 -- Binary `-` (two args) is NOT rewritten to Int.Neg; it falls through to a plain UF.
 #guard (smtTermToLExpr (binMinusUF (.prim (.int 3)) (.prim (.int 1)))).eqModuloMeta
-  (.app testLoc (.app testLoc (.fvar testLoc "-" none) (.intConst testLoc 3)) (.intConst testLoc 1))
+  (.app testLoc (.app testLoc (.read testLoc "-" none) (.intConst testLoc 3)) (.intConst testLoc 1))
 
 -- Nested negation `-(-(1))` decodes recursively to `int.neg(int.neg(1))`.
 #guard (smtTermToLExpr (negUF (negUF (.prim (.int 1))))).eqModuloMeta
@@ -607,16 +607,16 @@ info: "; s1\n(declare-const s1 String)\n; s2\n(declare-const s2 String)\n(assert
 -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-  (.app testLoc (.app testLoc strPrefixOfOp (.fvar testLoc "s1" (.some .string)))
-    (.fvar testLoc "s2" (.some .string)))
+  (.app testLoc (.app testLoc strPrefixOfOp (.read testLoc "s1" (.some .string)))
+    (.read testLoc "s2" (.some .string)))
 
 /--
 info: "; s1\n(declare-const s1 String)\n; s2\n(declare-const s2 String)\n(assert (str.suffixof s1 s2))\n"
 -/
 #guard_msgs in
 #eval toSMTCommandsWithAssert
-  (.app testLoc (.app testLoc strSuffixOfOp (.fvar testLoc "s1" (.some .string)))
-    (.fvar testLoc "s2" (.some .string)))
+  (.app testLoc (.app testLoc strSuffixOfOp (.read testLoc "s1" (.some .string)))
+    (.read testLoc "s2" (.some .string)))
 
 /-! ## Obligation encoding preserves the input datatype factory
 
@@ -635,7 +635,7 @@ private def intListDatatypeRT : Lambda.LDatatype Unit :=
     ], constrs_ne := rfl }
 
 /-- A minimal assertion obligation for `obligation`. -/
-private def assertOb (obligation : LExpr CoreLParams.mono) :
+private def assertOb (obligation : Core.CoreExpr) :
     Imperative.ProofObligation Expression :=
   { label := "test", property := .assert, assumptions := [],
     obligation := obligation, metadata := {} }
@@ -656,7 +656,7 @@ private def typeFactoryPreserved (blocks : List (List (Lambda.LDatatype Unit)))
 /-- info: ok: true -/
 #guard_msgs in
 #eval show Except Std.Format Bool from
-  let nil : LExpr CoreLParams.mono := .op testLoc ⟨"Nil", ()⟩ (.some (.tcons "IntList" []))
+  let nil : Core.CoreExpr := .op testLoc ⟨"Nil", ()⟩ (.some (.tcons "IntList" []))
   typeFactoryPreserved [[intListDatatypeRT]] (assertOb (.eq testLoc nil nil))
 
 -- Obligation that does not reference the datatype at all: unused datatypes are
@@ -684,13 +684,13 @@ private def typeFactoryPreserved (blocks : List (List (Lambda.LDatatype Unit)))
 
 /-- `(fun _ : string => true)("v1")` — a constant-lambda redex, the shape
     an argument-value constraint lowers to. -/
-private def constLambdaRedex : LExpr CoreLParams.mono :=
+private def constLambdaRedex : Core.CoreExpr :=
   .app testLoc
     (.abs testLoc "ignored" (.some (.tcons "string" [])) (.boolConst testLoc true))
     (.strConst! testLoc "v1")
 
 /-- A second constant-lambda redex reducing to `false`, for the distinctness test. -/
-private def constLambdaRedexFalse : LExpr CoreLParams.mono :=
+private def constLambdaRedexFalse : Core.CoreExpr :=
   .app testLoc
     (.abs testLoc "ignored" (.some (.tcons "string" [])) (.boolConst testLoc false))
     (.strConst! testLoc "x")

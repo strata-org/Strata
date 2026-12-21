@@ -300,7 +300,7 @@ procedure CallerNoOld ()
   let (inits, subst) :=
     snapshotOldInout "P" [(⟨"T", ()⟩, ⟨"RT", ()⟩, (.forAll [] .bool : Expression.Ty))] #[]
   let initStr := match inits with
-    | [Statement.init s _ (.det (.fvar _ r _)) _] => s!"init {s.name} := {r.name}"
+    | [Statement.init s _ (.det (.read _ r _)) _] => s!"init {s.name} := {r.name}"
     | _ => "<unexpected inits>"
   let substStr := String.intercalate ", "
     (subst.map (fun (ab : Expression.Ident × Expression.Ident) => s!"{ab.1.name} -> {ab.2.name}"))

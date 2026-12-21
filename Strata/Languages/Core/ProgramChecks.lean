@@ -19,18 +19,18 @@ namespace Core.ProgramChecks
 open Lambda
 
 /-- Whether every type annotation of `e` is ground, so that no type substitution changes `e`. -/
-@[expose] def groundAnnotsB (e : LExpr CoreLParams.mono) : Bool :=
+@[expose] def groundAnnotsB (e : LExprM CoreLParams) : Bool :=
   LExpr.allUserProvidedTypes e (fun t => (LMonoTy.freeVars t).isEmpty)
 
 /-- Whether every free variable of `e` is annotated, with the type `tyMap` gives it if it
     gives one. -/
 @[expose] def fvarsAnnotatedB (tyMap : Map CoreLParams.Identifier LMonoTy) :
-    LExpr CoreLParams.mono → Bool
-  | .fvar _ name (some ty) =>
+    LExprM CoreLParams → Bool
+  | .read _ name (some ty) =>
     match Map.find? tyMap name with
     | some ty' => decide (ty = ty')
     | none => true
-  | .fvar _ _ none => false
+  | .read _ _ none => false
   | .app _ f a => fvarsAnnotatedB tyMap f && fvarsAnnotatedB tyMap a
   | .abs _ _ _ b => fvarsAnnotatedB tyMap b
   | .ite _ c t f => fvarsAnnotatedB tyMap c && fvarsAnnotatedB tyMap t && fvarsAnnotatedB tyMap f
@@ -39,12 +39,12 @@ open Lambda
   | _ => true
 
 /-- Whether every operator of `e` that names a function `look` finds is annotated with the
-    instance of the function's type that `LFunc.opTypeSubst` computes. -/
-@[expose] def opsAgreeB (look : String → Option (LFunc CoreLParams)) : LExpr CoreLParams.mono → Bool
+    instance of the function's type that `LFuncG.opTypeSubst` computes. -/
+@[expose] def opsAgreeB (look : String → Option (LFunc CoreLParams)) : LExprM CoreLParams → Bool
   | e@(.op _ name ty) =>
     match look name.name with
     | some fn =>
-      match LFunc.opTypeSubst fn e, ty with
+      match LFuncG.opTypeSubst fn e, ty with
       | some S, some ty_op =>
         decide (ty_op = (LMonoTy.mkArrow' fn.output (fn.inputs.map Prod.snd)).subst S)
       | _, _ => false

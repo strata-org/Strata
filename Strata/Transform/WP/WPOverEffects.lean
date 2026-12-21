@@ -142,7 +142,10 @@ private theorem run_var_head (hF : WellFormedSemanticEvalBase F) {it : WItem P} 
     cases hm with | plain hc hm => ?_
     refine ⟨_, _, _, hr, hm, ?_⟩
     unfold EvalE at hc
-    cases hc <;> grind [cases InitState, cases UpdateState]
+    first
+      | (obtain ⟨v, hev, -, hx, hoth, -⟩ := EvalCmdE.set_det_inv hc
+         exact ⟨hx.trans (hev.symm.trans hv), hoth⟩)
+      | (cases hc <;> grind [cases InitState, cases UpdateState])
 
 omit iBE iHF iSF iHa iHFs iWL in
 /-- A store that changes one name to the value of another name of a value-valued store stays
@@ -388,7 +391,7 @@ private theorem wpStmt_keep [LawfulHasFvar P] [LawfulHasFvars P] {κ : RE P} (h�
       (wpStmt κ d true s).run st = .ok (r, st') → WFSt st →
       (∀ x ∈ Stmt.idents s, ∀ b j, x = freshName b j → st.avoid.contains x = true) →
       Keeps F κ st st' r
-  | .cmd _, _, _, _, h, _, _ | .exit .., _, _, _, h, _, _ | .typeDecl .., _, _, _, h, _, _ =>
+  | .cmd _, _, _, _, h, _, _ | .exit .., _, _, _, h, _, _ =>
     KeepL.frame fun it hit y hy ⟨hA, hI, hv, _⟩ => (cmd_tgt hκ (by simp) h it hit y hy).elim
       (fun h' => nomatch hA.symm.trans h') fun h' => h'.elim hI hv
   | .loop .., _, _, _, h, _, _ | .ite .nondet .., _, _, _, h, _, _ => by

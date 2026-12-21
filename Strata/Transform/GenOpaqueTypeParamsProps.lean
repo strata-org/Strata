@@ -8,7 +8,7 @@ module
 public import Strata.Transform.GenOpaqueTypeParams
 import all Strata.Transform.GenOpaqueTypeParams
 public import Strata.Transform.GenOpaqueTypeParamsPreconditions
-import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
+public import Strata.Languages.Core.Typing.Props.FactoryBeforeProcedureProps
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.LTyUnify
 import all Strata.DL.Lambda.FactoryProps
@@ -65,6 +65,7 @@ import Strata.Languages.Core.Logic.TraceInterpUsingDenoteProps
 import Strata.Languages.Core.StmtExtendCallBridgeProps
 public import Strata.Languages.Core.Logic.Hoare
 public import Strata.Languages.Core.Logic.ContractToHoareTriple
+import Strata.Languages.Core.Logic.ContractToHoareTripleProps
 public import Strata.Languages.Core.Typing.Props.TypingSpecSubstProps
 public import Strata.Languages.Core.Typing.Props.TypingSpecExtraTypesProps
 import all Strata.DL.Lambda.LExprTypeEnv
@@ -106,12 +107,14 @@ procedure's body (`Core.Statement.Statement.subst S`).
 - `Core.GenOpaqueTypeParams.factoryHasNoOpaquePrefix_core` — `Core.Factory` meets
   `FactoryHasNoOpaquePrefix`. A well-typed program's factory before a procedure that meets
   `FactoryHasNoOpaquePrefix` meets the conditions under which a model read through a
-  substitution of opaque types is a model (`Lambda.Factory.SubstOpaqueOK`;
+  substitution of opaque types is a model (`Lambda.FactoryG.SubstOpaqueOK`;
   `Core.TypeSpec.factoryBeforeProcedure_constr` and its companions)
 - `Core.GenOpaqueTypeParams.pipelinePhase_wellTyped` — a run of the pipeline phase keeps
   programs well typed (section *`GenOpaqueTypeParams` keeps programs well typed*), from what
   `runAvoiding` makes of each declaration (the private `runAvoiding_postWT`, `BlockWT`,
   `DeclsWT`), from which `DeclsOf` also follows
+- `Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_factory` — a run of the pipeline
+  phase keeps the factory of the state
 
 The generic facts these rest on live with their definitions: the shape of `Statement.subst` and
 what it keeps (`Core.Statement_subst_*`, `Core.Statements_subst_*` in `StatementTypeProps`),
@@ -319,8 +322,6 @@ private theorem sim_runS {F : Expression.Factory} (hQ : ReadsAsOpaque S F) :
         (BigStep.brun_storeHasTyping hrun hwf hσ)⟩
   | _, _, _, _, .exit, _, _, hσ, _, _ => by
     rw [Statement_subst_exit]; exact ⟨[], .exit, .nil, fun _ ho => by cases ho⟩
-  | _, _, _, _, .typeDecl, _, _, hσ, _, _ => by
-    rw [Statement_subst_typeDecl]; exact ⟨[], .typeDecl, .nil, fun _ ho => by cases ho; exact hσ⟩
   | _, _, _, _, .loop_exit hg, _, _, hσ, _, _ => by
     rw [Statement_subst_loop]
     exact ⟨[], .loop_exit ((guard_sim hQ).2 hg), .nil, fun _ ho => by cases ho; exact hσ⟩
@@ -686,8 +687,9 @@ private theorem cmd_psim (hP : PB hσ S_t S_s Ft Fs) (hTyp : ∀ e ty, Typ e ty 
       simp only [Core.Statement.Cmd.subst, Core.Statement.substExprOrNondet,
         ExprOrNondet.map] at h ⊢
       cases h with
-      | eval_set hev hupd hstored _ =>
-        obtain ⟨T₀, hΓx, hT₀⟩ := hr
+      | eval_set hev hupd hstored hvarx =>
+        rename_i x
+        obtain ⟨T₀, hΓx, hT₀⟩ := hr x (by simp)
         obtain ⟨w, hw, hwty, hwv⟩ := eval_sim hP hst hwft hσt hσs hA (hTyp _ _ hT₀) hev
         obtain ⟨h1, -, -⟩ := id hupd
         obtain ⟨w₀, hw₀, -⟩ := hst.of_some h1
@@ -699,7 +701,8 @@ private theorem cmd_psim (hP : PB hσ S_t S_s Ft Fs) (hTyp : ∀ e ty, Typ e ty 
       simp only [Core.Statement.Cmd.subst, Core.Statement.substExprOrNondet,
         ExprOrNondet.map] at h ⊢
       cases h with
-      | eval_set_nondet hupd hstored _ =>
+      | eval_set_nondet hupd hstored hvarx =>
+        rename_i x _
         obtain ⟨h1, -, -⟩ := id hupd
         obtain ⟨w₀, hw₀, hw₀v₀⟩ := hst.of_some h1
         obtain ⟨p, ty, hp, hpty, hvty⟩ := id hstored
@@ -749,7 +752,6 @@ private theorem subst_inv_cmd {s : Statement} {c' : Command}
   | ite => rw [Statement_subst_ite] at h; cases h
   | loop => rw [Statement_subst_loop] at h; cases h
   | exit => rw [Statement_subst_exit] at h; cases h
-  | typeDecl => rw [Statement_subst_typeDecl] at h; cases h
 
 /-- A statement whose substitution is a block is a block with the same label and metadata, whose
     body substitutes to the block's body. -/
@@ -766,7 +768,6 @@ private theorem subst_inv_block {s : Statement} {l : String} {ss' : List Stateme
   | ite => rw [Statement_subst_ite] at h; cases h
   | loop => rw [Statement_subst_loop] at h; cases h
   | exit => rw [Statement_subst_exit] at h; cases h
-  | typeDecl => rw [Statement_subst_typeDecl] at h; cases h
 
 /-- A statement whose substitution is an `ite` is an `ite` whose guard and branches substitute to
     the `ite`'s. -/
@@ -785,7 +786,6 @@ private theorem subst_inv_ite {s : Statement} {g' : ExprOrNondet Expression}
   | block => rw [Statement_subst_block] at h; cases h
   | loop => rw [Statement_subst_loop] at h; cases h
   | exit => rw [Statement_subst_exit] at h; cases h
-  | typeDecl => rw [Statement_subst_typeDecl] at h; cases h
 
 /-- A statement whose substitution is a loop is a loop whose guard, measure, invariants and body
     substitute to the loop's. -/
@@ -806,7 +806,6 @@ private theorem subst_inv_loop {s : Statement} {g' : ExprOrNondet Expression}
   | block => rw [Statement_subst_block] at h; cases h
   | ite => rw [Statement_subst_ite] at h; cases h
   | exit => rw [Statement_subst_exit] at h; cases h
-  | typeDecl => rw [Statement_subst_typeDecl] at h; cases h
 
 /-- A statement whose substitution is an `exit` is that `exit`. -/
 private theorem subst_inv_exit {s : Statement} {l : String} {md : MetaData Expression}
@@ -817,19 +816,6 @@ private theorem subst_inv_exit {s : Statement} {l : String} {md : MetaData Expre
   | block => rw [Statement_subst_block] at h; cases h
   | ite => rw [Statement_subst_ite] at h; cases h
   | loop => rw [Statement_subst_loop] at h; cases h
-  | typeDecl => rw [Statement_subst_typeDecl] at h; cases h
-
-/-- A statement whose substitution is a type declaration is that type declaration. -/
-private theorem subst_inv_typeDecl {s : Statement} {tc : TypeConstructor}
-    {md : MetaData Expression}
-    (h : Core.Statement.Statement.subst S s = .typeDecl tc md) : s = .typeDecl tc md := by
-  cases s with
-  | typeDecl => rw [Statement_subst_typeDecl] at h; exact h
-  | cmd => rw [Statement_subst_cmd] at h; cases h
-  | block => rw [Statement_subst_block] at h; cases h
-  | ite => rw [Statement_subst_ite] at h; cases h
-  | loop => rw [Statement_subst_loop] at h; cases h
-  | exit => rw [Statement_subst_exit] at h; cases h
 
 /-- A list whose image under `f` is a cons is a cons whose head and tail map to the cons's. -/
 private theorem map_inv_cons {f : Statement → Statement} {ss : List Statement}
@@ -1083,11 +1069,6 @@ private theorem psim_runS (hP : PB hσ S_t S_s Ft Fs) (hTyp : ∀ e ty, Typ e ty
     obtain rfl := subst_inv_exit hss.symm
     rw [Statement_subst_exit]
     exact ⟨[], _, .exit, ⟨rfl, hst⟩, .nil, fun _ _ ha _ => by cases ha⟩
-  | _, _, _, _, .typeDecl, s, hss, Γ, _, hst, _, _, hσt, hσs, _, _, _, _ => by
-    obtain rfl := subst_inv_typeDecl hss.symm
-    rw [Statement_subst_typeDecl]
-    exact ⟨[], _, .typeDecl, hst, .nil, fun _ _ ha hb => by
-      cases ha; cases hb; exact ⟨hσt, hσs⟩⟩
   | _, _, _, _, .loop_exit hg, s, hss, Γ, _, hst, hwft, hwfs, hσt, hσs, hA, hc, _, _ => by
     obtain ⟨g, m, i, body, rfl, rfl, -, -⟩ := subst_inv_loop hss.symm
     rw [Statement_subst_loop]
@@ -1319,7 +1300,7 @@ private noncomputable def typedSort (Γ : VarTyping Expression) (S : Subst) (vt 
   | _ => none
 
 /-- **A corresponding entry of the first world.**  For an entry of the second world over a
-    factory meeting `Lambda.Factory.SubstOpaqueOK` at every substitution of opaque-prefixed
+    factory meeting `Lambda.FactoryG.SubstOpaqueOK` at every substitution of opaque-prefixed
     names, whose store conforms to the instance by `S_s` of a typing `Γ`
     giving monotypes without opaque-prefixed names, there is an entry of the first world over the
     same factory, with a model read through a substitution of opaque-prefixed names, and a
@@ -1494,7 +1475,7 @@ private theorem OTyped.pTyped {σ : OpaqueTypeSubst} (hσq : ∀ n s, σ n = som
 
 open Strata.Logic in
 /-- **A Hoare triple carried from the first instance of a statement list to the second.**
-    A triple for the first instance over a factory meeting `Lambda.Factory.SubstOpaqueOK` at
+    A triple for the first instance over a factory meeting `Lambda.FactoryG.SubstOpaqueOK` at
     every substitution of opaque-prefixed names gives the triple for the
     second, for preconditions whose entries conform to the instance by `S_s` of a typing `Γ`
     the list's annotations agree with, when the first precondition holds at the corresponding
@@ -1780,7 +1761,7 @@ open Core.Logic.Hoare in
 /-- **A contract triple carried to an instance of a procedure.**  For a procedure `proc₀` with a
     structured body `ss`, the contract triple of `substProc S_o proc₀` (its body `ss` with each
     type parameter replaced by an opaque type) gives the contract triple of its instance
-    `proc₀.mapTys (LMonoTy.subst S_T) []`, over a factory meeting `Lambda.Factory.SubstOpaqueOK`
+    `proc₀.mapTys (LMonoTy.subst S_T) []`, over a factory meeting `Lambda.FactoryG.SubstOpaqueOK`
     at every substitution of opaque-prefixed names. -/
 private theorem contract_pullBack {πt πs : String → Option Procedure}
     {params : Core.Logic.InitEnvWFParams} {F : Lambda.Factory CoreLParams}
@@ -1849,7 +1830,7 @@ private theorem contract_pullBack {πt πs : String → Option Procedure}
   have hσs : ∀ ρ : Imperative.Env Expression,
       Procedure.contractPre F (proc₀.mapTys (LMonoTy.subst S_T) []) ρ ∧ Ax_s ρ →
       WellFormedStore ρ.store ρ.factory → StoreHasTyping ρ.factory ρ.store (substTyping S_T Γ) := by
-    rintro ρ ⟨⟨-, -, holdS, hinS, houtS⟩, -⟩ hwf x ty hx
+    rintro ρ ⟨⟨-, -, holdS, hinS, houtS, -⟩, -⟩ hwf x ty hx
     simp only [substTyping, Option.map_eq_some_iff] at hx
     obtain ⟨ty₀, hΓx, rfl⟩ := hx
     obtain ⟨τ, rfl, -⟩ := hΓ x ty₀ hΓx
@@ -1889,10 +1870,10 @@ private theorem contract_pullBack {πt πs : String → Option Procedure}
     ⟨hr, trivial⟩ (fun p hp => hD p (by simpa [Block.declaredTypes, Stmt.declaredTypes] using hp))
     (fun m hm => hmeas m (by simpa [Block.measures, Stmt.measures] using hm))
     (fun ρ h => h.1.2.1) hσs ?_ ?_ ht
-  · rintro σ hσ ⟨σs, Fs⟩ ⟨σt, Ft⟩ hσq ⟨⟨hpreS, hFs, holdS, -, -⟩, haxS⟩ hP hP0 hFt hst hwft hwfs
-      hσt hσs'
+  · rintro σ hσ ⟨σs, Fs⟩ ⟨σt, Ft⟩ hσq ⟨⟨hpreS, hFs, holdS, -, -, hscS⟩, haxS⟩ hP hP0 hFt hst
+      hwft hwfs hσt hσs'
     simp only at hFs hFt hst hwft hwfs hσt hσs' hP hP0
-    refine ⟨⟨?_, hFt, ?_, ?_, ?_⟩, hAxt _ (axioms_pullBack hP0 hσq hst hwft hwfs n p hax
+    refine ⟨⟨?_, hFt, ?_, ?_, ?_, ?_⟩, hAxt _ (axioms_pullBack hP0 hσq hst hwft hwfs n p hax
       (hAxs _ haxS))⟩
     · intro l c hmem
       obtain ⟨c₀, hm, rfl⟩ := mem_substProc_pre hmem
@@ -1936,6 +1917,13 @@ private theorem contract_pullBack {πt πs : String → Option Procedure}
       refine ⟨w, hw, ?_⟩
       simp only [LTy.subst, LTy.subst.go, LTy.toMonoType?, Option.some.injEq] at hws
       exact hws.symm
+    · intro x hx
+      obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hx
+      obtain ⟨v, hv, -⟩ := hst.of_some' hw
+      have h := hscS x (by simp only; rw [hv]; rfl)
+      rwa [Core.Procedure.entryScope_eq_of_keys (q := proc₀.mapTys (LMonoTy.subst S_T) [])
+        (by simp [substProc, Procedure.mapTys, ListMap.keys_map_values])
+        (by simp [substProc, Procedure.mapTys, ListMap.keys_map_values]) (hkt.trans hks.symm)]
   · rintro σ hσ ⟨σs, Fs⟩ ⟨σt, Ft⟩ hσq hP hP0 hFt hFs hst hwft hwfs hσt hσs' hpostT l c hmem
       hattr
     simp only at hFs hFt hst hwft hwfs hσt hσs' hP hP0
@@ -2628,7 +2616,8 @@ private theorem pipelinePhase_declsOf {p out : Program} {s s' : Transform.CoreTr
 
 /-- **The output's factory before a procedure is the input's.** -/
 private theorem factoryBefore_eq {p out : Program} (h : DeclsOf p.decls out.decls)
-    (f : String) : out.factoryBeforeProcedure f = p.factoryBeforeProcedure f := by
+    (f : String) (base : Lambda.Factory CoreLParams) :
+    out.factoryBeforeProcedure f base = p.factoryBeforeProcedure f base := by
   obtain ⟨blks, hr, he⟩ := h
   unfold Program.factoryBeforeProcedure Program.declsBeforeProcedure
   rw [he]
@@ -2774,7 +2763,7 @@ private theorem cmdWT_typed {C : LContext CoreLParams} {ts ts' : TypeScopes}
   | set_det x mty e md _ hx he heq =>
     have ho := (exprWT_oTyped he (hsimp e (by simp [Statement.cmdExprs, Cmd.readExprs,
       ExprOrNondet.toList])) hΓ).1
-    exact ⟨⟨_, hΓ _ _ hx, ho⟩, trivial, hnodecl _ rfl, hsame heq⟩
+    exact ⟨fun z hz => by simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz; subst hz; exact ⟨_, hΓ _ _ hx, ho⟩, trivial, hnodecl _ rfl, hsame heq⟩
   | set_nondet x mty md _ hx heq =>
     exact ⟨trivial, trivial, hnodecl _ rfl, hsame heq⟩
   | assert l e md _ he heq | assume l e md _ he heq | cover l e md _ he heq =>
@@ -2794,8 +2783,8 @@ mutual
 /-- A well-typed call-free statement mentioning no opaque-prefixed type name has typed
     right-hand sides and conditions under a typing `Γ` that agrees with the scopes, and declares
     monomorphic types mentioning no such name. -/
-private theorem stmtWT_typed {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
-    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s C' ts')
+private theorem stmtWT_typed {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
+    {L : List String} {s : Statement} (h : StatementWellTyped P C ts L s ts')
     (hnc : Statement.noCalls s = true) (hn : NoOpq s) {Γ : VarTyping Expression}
     (hΓ : ∀ x ty, ts.find? x = some ty → Γ x = some ty) :
     (Stmt.rhsTyped OTyped Γ s ∧ Stmt.condsTyped OTyped s ∧
@@ -2844,7 +2833,7 @@ private theorem stmtWT_typed {P : Program} {C C' : LContext CoreLParams} {ts ts'
       (fun b h => hn b (.inr (.inr h))) hΓ
     exact ⟨⟨⟨trivial, t1, e1⟩, ⟨t2, e2⟩, fun q hq => hq.elim (t3 q) (e3 q)⟩, hsame heq⟩
   | loop =>
-    rename_i _ _ gd ms invs body md hg hm hinv hb heq
+    rename_i _ gd ms invs body md hg hm hinv hb heq
     simp only [NoOpq, stmtCollect, stmtOwnCollect, List.mem_append, List.mem_flatMap,
       List.mem_singleton] at hn
     simp only [Stmt.rhsTyped, Stmt.condsTyped, Stmt.declaredTypes, Stmt.typedDefinedVars]
@@ -2865,13 +2854,10 @@ private theorem stmtWT_typed {P : Program} {C C' : LContext CoreLParams} {ts ts'
   | exit =>
     rename_i heq
     exact ⟨⟨trivial, trivial, fun _ h => by simp [Stmt.declaredTypes] at h⟩, hsame heq⟩
-  | typeDecl =>
-    rename_i heq
-    exact ⟨⟨trivial, trivial, fun _ h => by simp [Stmt.declaredTypes] at h⟩, hsame heq⟩
 
 /-- `stmtWT_typed` for a statement list. -/
-private theorem stmtsWT_typed {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
-    {L : List String} {ss : List Statement} (h : StatementsWellTyped P C ts L ss C' ts')
+private theorem stmtsWT_typed {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
+    {L : List String} {ss : List Statement} (h : StatementsWellTyped P C ts L ss ts')
     (hnc : Statements.noCalls ss = true) (hn : NoOpqs ss) {Γ : VarTyping Expression}
     (hΓ : ∀ x ty, ts.find? x = some ty → Γ x = some ty) :
     BlockFacts Γ ss ∧ True := by
@@ -2935,7 +2921,7 @@ private theorem scopes_old {ts : TypeScopes} {proc : Procedure}
   simp only at hid'
   subst id
   rw [scopes_input hin hm]
-  have hnot := hfresh _ hid
+  have hnot := hfresh.inout _ hid
   have hmo : (id', τ) ∈ proc.header.getInoutParams.toList :=
     List.mem_filter.mpr ⟨hm, List.contains_iff_mem.mpr hk.2⟩
   have hGnd : (proc.header.getInoutParams.toList.map Prod.fst).Nodup := by
@@ -3017,7 +3003,11 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
     {params : Core.Logic.InitEnvWFParams} {f : String} {proc₀ : Procedure}
     (hf : p.findProcByString? f = some proc₀) {ss : List Statement}
     {o : Bool} (hbody : proc₀.body = .structured ss o)
-    (hF : FactoryHasNoOpaquePrefix (p.factoryBeforeProcedure f))
+    {base : Lambda.Factory CoreLParams} (hbase : Core.TypeSpec.BuiltinLikeFactory base)
+    (hbnc : ∀ f ∈ base.toArray, f.isConstr = false)
+    (hcore : ∀ (nm : String) (fn : Lambda.LFunc CoreLParams), Core.Factory[nm]? = some fn →
+      base[nm]? = some fn)
+    (hF : FactoryHasNoOpaquePrefix (p.factoryBeforeProcedure f base))
     {C : Lambda.LContext CoreLParams} {ts : Core.TypeSpec.TypeScopes}
     (hW : Core.TypeSpec.ProgramWellTyped C ts p) (hts : ∀ x, ts.find? x = none)
     (hK : Lambda.KnownTypesExtends Core.KnownTypes C.knownTypes)
@@ -3030,10 +3020,12 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
       a.e.allTyNames (!IsOpq ·) = true)
     (hdistn : ∀ l es md, Decl.distinct l es md ∈ p.declsBeforeProcedure f → ∀ e ∈ es,
       e.allTyNames (!IsOpq ·) = true)
-    (h : Procedure.contractTriple out params f) : Procedure.contractTriple p params f := by
+    (h : Procedure.contractTriple out params f base) :
+    Procedure.contractTriple p params f base := by
   have hax : AxTyped (p.declsBeforeProcedure f) :=
     axTyped_of_wellTyped hW hts (fun _ hd => (List.takeWhile_sublist _).subset hd) haxn hdistn
-  have hBN := Program.factoryBeforeProcedure_getElem?_of_core p f Core.coreFactory_boolNot
+  have hBN := Program.factoryBeforeProcedure_getElem?_of_base p f
+    (hcore _ _ Core.coreFactory_boolNot)
   -- what type checking gives the procedure
   obtain ⟨C₁, hPW⟩ :=
     hW.procWellTyped_of_find? (Program.Procedure.find?_iff_findProcByString?.mpr hf)
@@ -3043,10 +3035,10 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
   have hio := hPW.inoutTypesEqual
   have hbw := hPW.bodyTyped
   rw [hbody] at hbw
-  obtain ⟨C', ts', hss⟩ : ∃ C' ts', Core.TypeSpec.StatementsWellTyped p C₁
-      (Core.TypeSpec.procBodyScopes ts proc₀) [] ss C' ts' := by
+  obtain ⟨ts', hss⟩ : ∃ ts', Core.TypeSpec.StatementsWellTyped p C₁
+      (Core.TypeSpec.procBodyScopes ts proc₀) [] ss ts' := by
     cases hbw with
-    | structured _ C' ts' _ h => exact ⟨C', ts', h⟩
+    | structured _ ts' _ h => exact ⟨ts', h⟩
   have hcolB : NoOpqs ss := fun b hb => hcol b (by
     simp only [procCollect, bodyCollect, hbody, List.mem_append]; exact .inr hb)
   obtain ⟨⟨hr, hc, hD⟩, -⟩ := stmtsWT_typed hss hnc hcolB
@@ -3118,7 +3110,7 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
   rw [hf'] at hq
   have hqe : q = proc' := (Option.some.inj hq).symm
   subst q
-  have hFeq := factoryBefore_eq hDO f
+  have hFeq := factoryBefore_eq hDO f base
   refine ⟨proc₀, hf, fun tys inst hinst => ?_⟩
   have hAx : ∀ ρ, Core.Specification.AxiomsBeforeProcedureDecl f p ρ →
       Core.Specification.AxiomsBeforeProcedureDecl f out ρ := fun ρ h =>
@@ -3206,7 +3198,8 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
         obtain ⟨⟨a, b⟩, hab, rfl⟩ := List.mem_map.mp hk
         exact hScov a (List.of_mem_zip hab).1 hx
     exact contract_pullBack (fun _ hσq => Core.TypeSpec.factoryBeforeProcedure_substOpaqueOK hW hts
-      (Core.TypeSpec.containsName_arrow_of_extends hK) (notOpq_of_dom hσq) hF.sig hF.body hF.ax) hBN
+      (Core.TypeSpec.containsName_arrow_of_extends hK) hbase hbnc (notOpq_of_dom hσq) hF.sig hF.body
+      hF.ax) hBN
       hopq hSo hinj hdom hΓ hin hout hold hΓdom hnc hdecl hE
       hD hmeas hpre hpost hax (fun _ h => h) hAx ht
 
@@ -3214,7 +3207,7 @@ private theorem contractTriple_of_declsOf {p out : Program} (hDO : DeclsOf p.dec
 private theorem coreFactory_mem {f : Lambda.LFunc CoreLParams} (hf : f ∈ Core.Factory.toArray) :
     ∃ wf ∈ Core.WFFactoryArray.toList, f = wf.func := by
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp
-    (Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf)
+    (Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf)
   exact ⟨wf, Array.mem_def.mp hwf, rfl⟩
 
 /-- **`Core.Factory` has no opaque-prefixed type name** (`FactoryHasNoOpaquePrefix`), when its
@@ -3393,13 +3386,10 @@ private theorem procInputScopes_substProc_find? {ts : TypeScopes} (hts : ∀ x, 
 
 /-- The CFG `substProc` builds is `DetCFG.mapCmdsGuards` at the substitution. -/
 private theorem substProc_cfg (g : DetCFG) :
-    { g with blocks := g.blocks.map fun (l, b) => (l, Core.Statement.DetBlock.subst S b) } =
+    { g with blocks := g.blocks.map fun (l, b) => (l, Core.Statement.BasicBlock.subst S b) } =
       DetCFG.mapCmdsGuards g (Core.Statement.Command.subst S) (LExpr.applyTypeSubst · S) := by
   unfold DetCFG.mapCmdsGuards
   congr 1
-  refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
-  simp only [Core.Statement.DetBlock.subst]
-  cases b.transfer <;> rfl
 
 /-- **`substProc S` is `Procedure.mapTys` at `S`** on a procedure whose structured body and CFG
     commands declare monotypes and call at monotypes. -/
@@ -3481,18 +3471,14 @@ variable {S proc}
 /-- **A well-typed procedure without calls stays well typed with its type parameters
     substituted** (`substProc`), when the global scopes declare nothing, `S` is defined on every
     type parameter, and every value of `S` is a nullary type registered in the context. The
-    program may change, as long as every type it declares is declared by the old program or
-    named in `Y`, and no type the body declares is named in `Y`. -/
+    program may change. -/
 private theorem ProcWellTyped.substProc {P P' : Program} {C : LContext CoreLParams}
     {ts : TypeScopes}
     (h : ProcWellTyped P C ts proc) (hts : ∀ x, ts.find? x = none)
     (hS : Subst.RangeKnown S C.knownTypes) (hval : ∀ v ∈ S.values, ∃ n, v = .tcons n [])
     (hdom : ∀ a ∈ proc.header.typeArgs, (S.find? a).isSome)
     (hncs : ∀ ss o, proc.body = .structured ss o → Statements.noCalls ss = true)
-    (hncg : ∀ g o, proc.body = .cfg g o → ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c')
-    {Y : String → Prop}
-    (hP : ∀ n ∈ programNamesOfKind P' .type, n ∈ programNamesOfKind P .type ∨ Y n.name)
-    (hY : ∀ ss o, proc.body = .structured ss o → ∀ tc ∈ Block.localTypeDecls ss, ¬ Y tc.name) :
+    (hncg : ∀ g o, proc.body = .cfg g o → ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c') :
     ProcWellTyped P' C ts (GenOpaqueTypeParams.substProc S proc) := by
   have hclosed : ∀ t, (∀ v ∈ LMonoTy.freeVars t, v ∈ proc.header.typeArgs) →
       LMonoTy.freeVars (LMonoTy.subst S t) = [] :=
@@ -3526,12 +3512,13 @@ private theorem ProcWellTyped.substProc {P P' : Program} {C : LContext CoreLPara
       have hbt := h.bodyTyped
       rw [hb] at hbt
       cases hbt with
-      | structured _ _ _ _ hss => exact hss.allDeclTys_mono))
+      | structured _ _ _ hss => exact hss.allDeclTys_mono))
     hcfgDecl
   refine
     { inputsNodup := hkin ▸ h.inputsNodup
       outputsNodup := hkout ▸ h.outputsNodup
-      oldNamesFresh := ?_
+      oldNamesFresh := by
+        unfold Procedure.Header.oldNamesFresh; rw [hkin, hkout]; exact h.oldNamesFresh
       inoutTypesEqual := ?_
       typeArgsNodup := by rw [substProc_typeArgs]; exact List.nodup_nil
       noUndeclaredVars := ?_
@@ -3541,10 +3528,6 @@ private theorem ProcWellTyped.substProc {P P' : Program} {C : LContext CoreLPara
       preconditionsTyped := ?_
       postconditionsTyped := ?_
       bodyTyped := ?_ }
-  · intro g hg
-    rw [Procedure.Header.mem_keys_getInoutParams, hkin, hkout] at hg
-    rw [hkin, hkout]
-    exact h.oldNamesFresh g ((Procedure.Header.mem_keys_getInoutParams _ g).mpr hg)
   · intro x ty ty' hx hy
     rw [substProc_inputs] at hx
     rw [substProc_outputs, ListMap.find?_map_snd] at hy
@@ -3636,10 +3619,10 @@ private theorem ProcWellTyped.substProc {P P' : Program} {C : LContext CoreLPara
         simp only [GenOpaqueTypeParams.substProc, hb]
       rw [hbody]
       cases hbt with
-      | structured _ C' ts' _ hss =>
+      | structured _ ts' _ hss =>
         obtain ⟨tsOut, hss', -⟩ :=
-          (hss.subst S hS (hncs ss o hb) hP (hY ss o hb)).of_findEq hfind
-        exact .structured _ _ _ _ hss'
+          (hss.subst S hS (hncs ss o hb)).of_findEq hfind
+        exact .structured _ _ _ hss'
     | cfg g o =>
       rw [hb] at hbt
       have hbody : (GenOpaqueTypeParams.substProc S proc).body =
@@ -3734,24 +3717,20 @@ private theorem opaqueTypes_typed {P' : Program} {ts : TypeScopes} :
 
 /-! ### Facts the induction over the declarations reads -/
 
-/-- A substitution sending each annotation type variable of an expression to a nullary type
-    leaves none. -/
-private theorem annotTyVars_applyTypeSubst_eq_nil {S : Subst} {e : Expression.Expr}
-    (hval : ∀ v ∈ S.values, ∃ n, v = .tcons n []) (hdom : ∀ a ∈ annotTyVars e, (S.find? a).isSome) :
-    annotTyVars (e.applyTypeSubst S) = [] := by
-  rw [← mapExprTys_subst]
-  unfold annotTyVars
-  rw [exprAnnotTys_mapExprTys, List.flatMap_map]
-  refine List.flatMap_eq_nil_iff.mpr fun t ht =>
-    LMonoTy.freeVars_subst_eq_nil hval hdom fun v hv => ?_
-  exact List.mem_flatMap.mpr ⟨t, ht, hv⟩
-
 /-- The range of the substitution of `opaqueTypes ns` holds nullary types. -/
 private theorem opaqueTypes_values {ns : List (TyIdentifier × String)} :
     ∀ v ∈ (opaqueTypes ns).2.values, ∃ n, v = .tcons n [] := by
   intro v hv
   obtain ⟨q, -, rfl⟩ := Subst.mem_values_ofNullaryConsts hv
   exact ⟨q.2, rfl⟩
+
+/-- The range of the substitution of `opaqueTypes ns` is ground. -/
+private theorem opaqueTypes_ground {ns : List (TyIdentifier × String)} :
+    Subst.freeVars (opaqueTypes ns).2 = [] := by
+  unfold Subst.freeVars
+  refine List.flatMap_eq_nil_iff.mpr fun v hv => ?_
+  obtain ⟨n, rfl⟩ := opaqueTypes_values v hv
+  rfl
 
 /-- The substitution of `opaqueTypes ns` sends every name `ns` pairs. -/
 private theorem opaqueTypes_find? {ns : List (TyIdentifier × String)} {a : TyIdentifier}
@@ -3778,16 +3757,12 @@ private theorem opaqueTypes_rangeKnown {ns : List (TyIdentifier × String)} {ks 
 /-- **The declarations the pass makes of well-typed declarations are well typed** (`DeclsWT`),
     each block from the context the output's earlier blocks leave: the input's context with the
     opaque types drawn so far registered (`OutCtx`). The input's procedures make no call, its
-    type names and those of its procedure bodies have no opaque prefix, nor do the known types of
-    its context, and the global scopes declare nothing. -/
+    type names have no opaque prefix, nor do the known types of its context, and the global
+    scopes declare nothing. -/
 private theorem declsWT_typed {p p' : Program} {ts : TypeScopes} (hts : ∀ x, ts.find? x = none)
     (htn : ∀ n ∈ programNamesOfKind p .type, IsOpq n.name = false)
     (hnc : ∀ proc md, Decl.proc proc md ∈ p.decls →
-      proc.body.allStatements Statements.noCalls = true)
-    (hlt : ∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
-      ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false)
-    (hP : ∀ n ∈ programNamesOfKind p' .type,
-      n ∈ programNamesOfKind p .type ∨ IsOpq n.name = true) :
+      proc.body.allStatements Statements.noCalls = true) :
     ∀ (ds : List Decl) (blks : List (List Decl × List (TyIdentifier × String))),
       (∀ d ∈ ds, d ∈ p.decls) → List.Rel₂ (fun d b => BlockWT d b.1 b.2) ds blks →
       (∀ q ∈ (blks.map (·.2)).flatten, IsOpq q.2 = true) →
@@ -3815,7 +3790,7 @@ private theorem declsWT_typed {p p' : Program} {ts : TypeScopes} (hts : ∀ x, t
     dsimp only at hb
     rcases hb with ⟨rfl, rfl, -, -⟩ | ⟨proc, md, rfl, hfst, rfl⟩ | ⟨l, md, rfl, hfst, rfl⟩
     · -- The declaration is kept.
-      obtain ⟨D1, hd', hD1⟩ := hd.extra hout.ctx (Y := fun n => IsOpq n = true) hP
+      obtain ⟨D1, hd', hD1⟩ := hd.extra (P' := p') hout.ctx
         (fun tc md' h => hnotE _ (hnames (by subst h; rfl) ⟨tc.name, ()⟩ (by
           subst h; simp [Decl.names, TypeDecl.names])))
         (fun syn md' h => hnotE _ (hnames (by subst h; rfl) syn.name (by
@@ -3824,14 +3799,12 @@ private theorem declsWT_typed {p p' : Program} {ts : TypeScopes} (hts : ∀ x, t
           subst h; simp only [Decl.names, TypeDecl.names, List.mem_map]; exact ⟨dt, hdt, rfl⟩)))
         (fun proc md' h => by
           subst h
-          refine ⟨fun ss o hb => ⟨Procedure.noCalls_structured (hnc proc md' hdp) ss o hb,
-            fun tc htc => hnotE _ (hlt proc md' ss o hdp hb tc htc),
-            fun tc htc h' => by rw [hlt proc md' ss o hdp hb tc htc] at h'; cases h'⟩,
+          refine ⟨fun ss o hb => Procedure.noCalls_structured (hnc proc md' hdp) ss o hb,
             fun g o hb t b hlk c hc => Procedure.noCalls_cfg (hnc proc md' hdp) g o hb (t, b)
               (List.mem_of_lookup_eq_some hlk) c hc⟩)
       have hout1 : OutCtx E C1 D1 :=
         ⟨hD1, fun n hn => hd'.contextExtends.knownTypes n 0 (hout.registered n hn)⟩
-      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc hlt hP ds blks hmem' hr hopq' hnd' E C1
+      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc ds blks hmem' hr hopq' hnd' E C1
         D1 Cend hout1 hC1 hE (fun q hq => hfresh q (.inr hq)) hds
       exact ⟨Dend, .cons _ _ _ _ _ _ hd' (by simpa using hds')⟩
     · -- A procedure with type parameters: its opaque types, then it substituted.
@@ -3842,26 +3815,18 @@ private theorem declsWT_typed {p p' : Program} {ts : TypeScopes} (hts : ∀ x, t
         (List.nodup_append.mp hnd).1
       have hreg : ∀ q ∈ ns, Dk.knownTypes[q.2]? = some 0 := fun q hq =>
         houtk.registered _ (List.mem_append_right _ (List.mem_map_of_mem hq))
-      have hp' := hp.extra houtk.ctx (P' := p') (Y := fun n => IsOpq n = true)
+      have hp' := hp.extra houtk.ctx (P' := p')
         (Procedure.noCalls_structured (hnc proc md hdp))
         (fun g o hb t b hlk c hc => Procedure.noCalls_cfg (hnc proc md hdp) g o hb (t, b)
           (List.mem_of_lookup_eq_some hlk) c hc)
-        (fun ss o hb tc htc hm => by
-          rcases List.mem_append.mp hm with hm | hm
-          · exact hnotE _ (hlt proc md ss o hdp hb tc htc) hm
-          · obtain ⟨q, hq, he⟩ := List.mem_map.mp hm
-            have := hopq q (.inl hq)
-            rw [he, hlt proc md ss o hdp hb tc htc] at this
-            cases this)
-        hP (fun ss o hb tc htc h' => by rw [hlt proc md ss o hdp hb tc htc] at h'; cases h')
       have hsub := GenOpaqueTypeParams.ProcWellTyped.substProc hp' (S := (opaqueTypes ns).2)
-        (P' := p') (Y := fun _ => False) hts
+        (P' := p') hts
         (opaqueTypes_rangeKnown hreg) opaqueTypes_values
         (fun a ha => opaqueTypes_find? (by rw [hfst]; exact List.mem_of_mem_dedup _ _ ha))
         (Procedure.noCalls_structured (hnc proc md hdp))
-        (Procedure.noCalls_cfg (hnc proc md hdp)) (fun n hn => .inl hn) (fun _ _ _ _ _ h => h)
+        (Procedure.noCalls_cfg (hnc proc md hdp))
       have houtk' : OutCtx (E ++ ns.map (·.2)) C Dk := houtk
-      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc hlt hP ds blks hmem' hr hopq' hnd'
+      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc ds blks hmem' hr hopq' hnd'
         (E ++ ns.map (·.2)) C Dk Cend houtk' hC
         (fun n hn => by
           rcases List.mem_append.mp hn with hn | hn
@@ -3887,9 +3852,10 @@ private theorem declsWT_typed {p p' : Program} {ts : TypeScopes} (hts : ∀ x, t
           (opaqueTypes_rangeKnown hreg)).of_scopeExtends fun x ty hx => by
             rw [TypeScopes.find?_substTys, hts x] at hx; cases hx
       have hclosed : annotTyVars (l.e.applyTypeSubst (opaqueTypes ns).2) = [] :=
-        annotTyVars_applyTypeSubst_eq_nil opaqueTypes_values
+        TypeSpec.annotTyVars_applyTypeSubst_eq_nil opaqueTypes_ground
           (fun a ha => opaqueTypes_find? (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv a ha)))
-      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc hlt hP ds blks hmem' hr hopq' hnd'
+          fun _ h => h
+      obtain ⟨Dend, hds'⟩ := declsWT_typed hts htn hnc ds blks hmem' hr hopq' hnd'
         (E ++ ns.map (·.2)) C Dk Cend houtk hC
         (fun n hn => by
           rcases List.mem_append.mp hn with hn | hn
@@ -4029,9 +3995,26 @@ private theorem declsWT_closed :
       · rcases List.mem_append.mp hm with hm | hm
         · exact absurd hm hopq
         · rcases List.mem_singleton.mp hm with ⟨⟩
-          exact annotTyVars_applyTypeSubst_eq_nil opaqueTypes_values fun a ha => opaqueTypes_find?
-            (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv l' _ List.mem_cons_self a ha))
+          exact TypeSpec.annotTyVars_applyTypeSubst_eq_nil opaqueTypes_ground
+            (fun a ha => opaqueTypes_find?
+              (by rw [hfst]; exact List.mem_of_mem_dedup _ _ (hv l' _ List.mem_cons_self a ha)))
+            fun _ h => h
     · exact declsWT_closed hr (fun l' md' h => hv l' md' (List.mem_cons_of_mem _ h)) l md hm
+
+/-- **The pipeline phase keeps the factory of the state.** -/
+theorem genOpaqueTypeParamsPipelinePhase_factory {p out : Program}
+    {s s' : Transform.CoreTransformState} (hwf : s.genState.WF)
+    (h : genOpaqueTypeParamsPipelinePhase.Runs s p s' out) : s'.factory = s.factory := by
+  obtain ⟨c, h⟩ := h
+  replace h : (genOpaqueTypeParamsPipelinePhase.transform p).run s = (.ok (c, out), s') := h
+  have hgood := Transform.Good.withClaimedPrefixes (I := fun σ => σ.genState.WF ∧
+      σ.factory = s.factory) (fun _ h _ => h) (pass := "genOpaqueTypeParams")
+    (pfxs := [opaqueTypePrefix, freeTyPrefix]) (p := p)
+    (recorded := fun _ out => [opaqueTypePrefix, freeTyPrefix].filter
+      (Transform.declaresWithPrefix out))
+    (fun free => genOpaqueTypeParams_good s.factory p (!free) (factoryNames s.factory))
+  rw [genOpaqueTypeParamsPipelinePhase_ok] at h
+  exact (hgood s _ s' ⟨hwf, rfl⟩ h).1.2
 
 /-- **What a run of the pipeline phase makes of the declarations** (`DeclsWT`), when the
     annotation type variables of each lemma are among its type parameters, with the factory it
@@ -4074,14 +4057,11 @@ private theorem opaqueNames_nodup {k : DeclKind} {ns : List (TyIdentifier × Str
   · exact .nil
 
 /-- **The names the output of a run declares**: of each kind, distinct when those of the input
-    are and its type names have no opaque prefix; of types, those of the input or opaque-prefixed
-    ones. -/
+    are and its type names have no opaque prefix. -/
 private theorem declsWT_names {p out : Program} (h : DeclsWT p.decls out.decls)
     (hnd : ∀ k, (programNamesOfKind p k).Nodup)
     (htn : ∀ n ∈ programNamesOfKind p .type, IsOpq n.name = false) :
-    (∀ k, (programNamesOfKind out k).Nodup) ∧
-      ∀ n ∈ programNamesOfKind out .type,
-        n ∈ programNamesOfKind p .type ∨ IsOpq n.name = true := by
+    ∀ k, (programNamesOfKind out k).Nodup := by
   obtain ⟨blks, hr, he, hq, hndd⟩ := h
   have hperm : ∀ k, (programNamesOfKind out k).Perm
       (programNamesOfKind p k ++ opaqueNames k (blks.map (·.2)).flatten) := fun k => by
@@ -4095,32 +4075,28 @@ private theorem declsWT_names {p out : Program} (h : DeclsWT p.decls out.decls)
       · obtain ⟨q, hqm, rfl⟩ := List.mem_map.mp hn
         exact hq q hqm
       · cases hn
-  refine ⟨fun k => (hperm k).nodup_iff.mpr ?_, fun n hn => ?_⟩
-  · refine List.nodup_append.mpr ⟨hnd k, opaqueNames_nodup hndd, fun a ha b hb hab => ?_⟩
-    subst hab
-    have h1 := hopqN k a hb
-    unfold opaqueNames at hb
-    split at hb
-    · rename_i hk
-      subst hk
-      rw [htn a ha] at h1
-      cases h1
-    · cases hb
-  · rcases List.mem_append.mp ((hperm .type).mem_iff.mp hn) with h | h
-    · exact .inl h
-    · exact .inr (hopqN _ n h)
+  intro k
+  refine (hperm k).nodup_iff.mpr ?_
+  refine List.nodup_append.mpr ⟨hnd k, opaqueNames_nodup hndd, fun a ha b hb hab => ?_⟩
+  subst hab
+  have h1 := hopqN k a hb
+  unfold opaqueNames at hb
+  split at hb
+  · rename_i hk
+    subst hk
+    rw [htn a ha] at h1
+    cases h1
+  · cases hb
 
 /-- **A run of the pipeline phase keeps programs well typed**, in the same context, variable
     scopes and factory, when the scopes declare nothing, no procedure makes a call, and no type
-    name of the input, of its procedure bodies or of the context has the opaque prefix. It ends
+    name of the input or of the context has the opaque prefix. It ends
     with a well-formed generator state and the factory it started with. -/
 theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeScopes} {p out : Program}
     {s s' : Transform.CoreTransformState} {changed : Bool} (hwf : s.genState.WF)
     (hts : ∀ x, ts.find? x = none)
     (hnc : Program.allStatements Statements.noCalls p = true)
     (htn : ∀ n ∈ programNamesOfKind p .type, IsOpq n.name = false)
-    (hlt : ∀ proc md ss o, Decl.proc proc md ∈ p.decls → proc.body = .structured ss o →
-      ∀ tc ∈ Block.localTypeDecls ss, IsOpq tc.name = false)
     (hC : LContext.KnownTypesAll (fun n => IsOpq n = false) C)
     (hwt : ProgramWellTyped C ts p)
     (h : (genOpaqueTypeParamsPipelinePhase.transform p).run s = (.ok (changed, out), s')) :
@@ -4132,12 +4108,12 @@ theorem pipelinePhase_wellTyped {C : LContext CoreLParams} {ts : TypeScopes} {p 
     cases hdl with
     | lemma _ _ _ _ _ hv => exact hv
   obtain ⟨hd, hwf', hfac⟩ := pipelinePhase_declsWT hwf hlv h
-  obtain ⟨hnd', hP⟩ := declsWT_names hd hnd htn
+  have hnd' := declsWT_names hd hnd htn
   obtain ⟨blks, hr, he, hq, hndd⟩ := hd
   have hnc' : ∀ proc md, Decl.proc proc md ∈ p.decls →
       proc.body.allStatements Statements.noCalls = true := fun proc md hd => by
     simpa [Program.allStatements, Decl.allStatements] using List.all_eq_true.mp hnc _ hd
-  obtain ⟨Dend, hds'⟩ := declsWT_typed (p' := out) hts htn hnc' hlt hP p.decls blks
+  obtain ⟨Dend, hds'⟩ := declsWT_typed (p' := out) hts htn hnc' p.decls blks
     (fun _ h => h) hr hq hndd [] C C Cend ⟨ContextExtra.refl _ C, fun _ h => by cases h⟩ hC
     (fun _ h => by cases h) (fun _ _ h => by cases h) hds
   exact ⟨⟨hnd', Dend, he ▸ hds'⟩, hwf', hfac⟩

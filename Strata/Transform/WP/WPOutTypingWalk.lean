@@ -654,8 +654,14 @@ private theorem typSpec_initNondet (κ : RE P) (d : Nat) (f : Bool)
 theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : Bool)
     (c : CmdExt P) : StmtTypSpec Typ Ground Lc N κ d f (.cmd c) := by
   intro st a st' hwf h T Y hfin S hwfs Γ hty hng hav hκ hD
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
+  all_goals try
+    rcases P.loc_cases x with ⟨x, rfl⟩ | hnone
+    rotate_left
+    obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+    exact ⟨hD, fun _ _ h => .inl h, by simp [Rope.toList_nil], fun _ _ =>
+      ⟨fun _ _ h => .inl h, by simp [Rope.toList_nil, LOK], nofun⟩⟩
   all_goals try
     rw [wpStmt_init_run] at h
     split at h
@@ -667,13 +673,14 @@ theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : 
       | exact typSpec_initDet hL κ d f _ _ _ _ st a st' hwf h T Y hfin S hwfs Γ hty hng hav hκ hD
       | exact typSpec_initNondet κ d f _ _ _ st a st' hwf h T Y hfin S hwfs Γ hty hng hav hκ hD
   all_goals try unfold wpStmt at h
+  all_goals try simp only [P.toIdent?_ofIdent] at h
   all_goals try cases h
   all_goals cases f <;> ty_inv h
   all_goals try (obtain ⟨rfl, rfl⟩ := h
                  exact ⟨hD, fun _ _ h => .inl h, by simp [Rope.toList_nil], fun _ _ =>
                    ⟨fun _ _ h => .inl h, by simp [Rope.toList_nil, LOK], nofun⟩⟩)
-  case cmd.set.det.true =>
-    obtain ⟨⟨τ, hΓx, hwt⟩, -⟩ := hty.1
+  case cmd.set.det.inl.true =>
+    obtain ⟨τ, hΓx, hwt⟩ := hty.1.1 x (by simp)
     obtain ⟨-, -, hann, -⟩ := hty
     obtain ⟨hxS, hrS⟩ := hwfs
     obtain ⟨⟨⟨we, rd⟩, s0⟩, h0, ⟨n, s1⟩, h1, h⟩ := h
@@ -685,7 +692,7 @@ theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : 
     have hg : Ground τ := hL.ground hwt
     have hwok : ∀ {s' : WSt P}, s'.nm = s1.nm → s'.taken = s1.taken → TyCtx T Y s' S Γ →
         tyOfName T Y n = .ok τ ∧ WOK Typ T Y we τ := fun hn ht hT =>
-      ⟨hT x hxS τ hΓx n (curName_eq_of_nm_taken hn ht x ▸ hc1),
+      ⟨hT x (hxS x (by simp)) τ hΓx n (curName_eq_of_nm_taken hn ht x ▸ hc1),
         wRen_wok hL h0 hrS (fun y _ m hm => curName_eq_of_nm_taken hn ht y ▸ hk1 y m hm) hT hann
           hwt⟩
     have hA : ∀ m, (Std.HashSet.ofList [n]).contains m = true → m = n := fun m hm => by
@@ -716,8 +723,8 @@ theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : 
       exact ⟨τ, hn, hg, fun w hw' => by
         cases hw'
         exact WOK.kIte hL hκ hw (WOK.var hL hg fun τ' h => Except.ok.inj (h.symm.trans hn))⟩
-  case cmd.set.nondet.true =>
-    obtain ⟨τ, hΓx, hg⟩ := hng.1.2 (hng.1.1 trivial)
+  case cmd.set.nondet.inl.true =>
+    obtain ⟨τ, hΓx, hg⟩ := hng.1.2 x (by simp) (hng.1.1 trivial x (by simp))
     obtain ⟨⟨n, s1⟩, h1, ⟨c, s2⟩, h2, h⟩ := h
     simp only at h2
     obtain ⟨-, hs1⟩ := wName_state h1
@@ -737,7 +744,7 @@ theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : 
         tyOfName T Y n = .ok τ ∧
           ∀ τ', tyOfName T Y (freshName (baseOf n) k) = .ok τ' → τ' = τ :=
       fun hf hY hn ht hc hT =>
-        have hn' := hT x hwfs τ hΓx n (curName_eq_of_nm_taken hn ht x ▸ hc1)
+        have hn' := hT x (hwfs x (by simp)) τ hΓx n (curName_eq_of_nm_taken hn ht x ▸ hc1)
         ⟨hn', fun τ' h => Except.ok.inj ((tyOfName_copy (hY _ _ hc) (hf.2.1 _ _ hc) h).symm.trans
           hn')⟩
     have hA : ∀ m, (Std.HashSet.ofList [n]).contains m = true → m = n := fun m hm => by
@@ -773,7 +780,7 @@ theorem stmtTypSpec_cmd (hL : TypingLaws Typ Ground) (κ : RE P) (d : Nat) (f : 
           cases hw
           exact WOK.kIte hL hκ (WOK.var hL hg hc)
             (WOK.var hL hg fun τ' h => Except.ok.inj (h.symm.trans hn))⟩
-  case cmd.assume.true =>
+  case cmd.event.assume.true =>
     obtain ⟨-, ⟨hwt, -⟩, hann, -⟩ := hty
     obtain ⟨⟨⟨wa, rd⟩, s0⟩, h0, ⟨u, s1⟩, h1, rfl, rfl⟩ := h
     obtain ⟨-, -, hs0, -⟩ := wRen_run h0
@@ -831,10 +838,8 @@ theorem stmtTypSpec_other (κ : RE P) (d : Nat) (f : Bool) (s : PStmt P)
   intro st a st' _ h _ _ _ _ _ _ _ _ _ _ hD
   obtain ⟨h1, h2, h3, h4⟩ := hs
   unfold wpStmt at h
-  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ | _ <;>
+  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ <;>
     first | exact absurd rfl (h4 _ _ _ _) | cases h | simp at h1 h2 h3
-  exact plain_close hD (car_of_eq rfl) (pend_of_eq rfl) (by simp [Rope.toList_nil]) fun _ _ =>
-    ⟨by simp [Rope.toList_nil], fun _ m hm => by simp at hm⟩
 
 omit iDE iBE iLB iHB iHF iHS iHI iL iHa iHV iW iLF in
 /-- The items of a fold of `set` items are those of its start and the `set`s of the elements. -/
@@ -1996,7 +2001,7 @@ theorem wpStmt_typSpec [LawfulHasFvars P] (hL : TypingLaws Typ Ground) :
         (wpList_typSpec hL ess .top d false)
     · exact typSpec_iteLaid hL md (fun κ' => wpList_typSpec hL tss κ' d true)
         (fun κ' => wpList_typSpec hL ess κ' d true)
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f =>
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f =>
     stmtTypSpec_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
 end
 end

@@ -12,7 +12,7 @@ import Strata.DL.Imperative.CFGSemanticsProps
 /-! # Properties of the call-aware command semantics
 
 `EvalCmdViewE` is mutually inductive with `BigStepViewE` and `EvalCmdStepE`, which nest through
-traced closures of `StepStmtE` and of `StepCFGStateE` over `Env P × G`. Its generated recursor
+traced closures of `StepStmtE` and of `StepCFGGeneric` over `Env P × G`. Its generated recursor
 therefore has seven motives and ordinary `induction` cannot use it directly.
 `EvalCmdViewE.induct` exposes a
 single command motive; in its call cases the induction hypothesis covers the callee run
@@ -171,7 +171,6 @@ theorem EvalCmdViewE.induct
     .step_loop_nondet_enter
     .step_loop_nondet_exit
     .step_exit
-    .step_typeDecl
     .step_stmts_nil
     .step_stmts_cons
     (fun _ ih => .step_seq_inner ih)
@@ -185,6 +184,8 @@ theorem EvalCmdViewE.induct
     (fun h ih => .step_cmd ⟨h, ih⟩)
     (fun h => .goto_true h)
     (fun h => .goto_false h)
+    .nondet_true
+    .nondet_false
     .finish
     h
 
@@ -220,6 +221,8 @@ theorem Calls.stepCFGGRun_unit [HasVal P]
   | step_cmd h => exact .step_cmd h
   | goto_true h => exact .goto_true h
   | goto_false h => exact .goto_false h
+  | nondet_true => exact .nondet_true
+  | nondet_false => exact .nondet_false
   | finish => exact .finish
 
 end ViewInduct
@@ -626,6 +629,8 @@ theorem StepCFGGE.globInv {P : PureExpr} [HasBool P] {l CmdT G : Type} [BEq l] (
   | fetch => exact ha
   | goto_true => exact ha
   | goto_false => exact ha
+  | nondet_true => exact ha
+  | nondet_false => exact ha
   | finish => exact ha
 
 /-- A CFG run over `Env P × G` keeps an invariant `I` of the global value that every command step

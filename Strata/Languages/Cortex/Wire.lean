@@ -56,6 +56,9 @@ inductive Expr where
   | op (name : String) (args : List Expr)
   | ite (cond thenExpr elseExpr : Expr)
   | eq (lhs rhs : Expr)
+  /-- The field `field` of the class `owner` of the object that `obj` refers to: a read of the
+  location `obj.field` of the heap. -/
+  | field (obj : Expr) (owner field : String)
   deriving Repr, Inhabited
 
 /-- A key of an `opaque` value, with its type. -/
@@ -274,6 +277,7 @@ partial def Expr.vars : Expr → List String
   | .op _ args => args.flatMap Expr.vars
   | .ite c t e => c.vars ++ t.vars ++ e.vars
   | .eq a b => a.vars ++ b.vars
+  | .field o _ _ => o.vars
   | .int _ | .bool _ | .str _ | .u16str _ | .bv .. => []
 
 /-- The Core expression of a wire expression. -/
@@ -294,6 +298,14 @@ partial def Expr.toCore : Expr → Except String Cortex.Expr
   | .op n args => return mkCall n (← args.mapM Expr.toCore)
   | .ite c t e => return .ite Core.coreLoc (← c.toCore) (← t.toCore) (← e.toCore)
   | .eq a b => return .eq Core.coreLoc (← a.toCore) (← b.toCore)
+  | .field _ owner f => throw s!"a read of the field {owner}.{f} that is not the whole right-hand \
+      side of an assignment is not supported; assign it to a variable first"
+
+/-- The Core expression of the right-hand side of an assignment: a field read is a location
+read only as the whole right-hand side, with a receiver that reads no field. -/
+def Expr.toCoreRhs : Expr → Except String Cortex.Expr
+  | .field o owner f => return .read Core.coreLoc (.field (← o.toCore) { owner, field := f }) none
+  | e => e.toCore
 
 /-- A range whose file path is empty stands for no location. -/
 def mdOf (source : Strata.FileRange) : Cortex.MD :=
@@ -332,13 +344,18 @@ def MetaEntry.pushAll (owner : String) (entries : List MetaEntry) (md : Cortex.M
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
 /-- The Core expression of an optional initializer or right-hand side. -/
-def exprOrNondet : Option Expr → Except String (ExprOrNondet Core.Expression)
+def exprOrNondet : Option Expr → Except String (ExprOrNondet CortexExpression)
   | some e => return .det (← e.toCore)
+  | none => pure .nondet
+
+/-- The right-hand side of an assignment, which may be a field read. -/
+def rhsOrNondet : Option Expr → Except String (ExprOrNondet CortexExpression)
+  | some e => return .det (← e.toCoreRhs)
   | none => pure .nondet
 
 def Cmd.toCortex : Cmd → Except String IRCmd
   | .init x ty v src => return .cmd (.init (ident x) ty.toLTy (← exprOrNondet v) (mdOf src))
-  | .set x v src => return .cmd (.set (ident x) (← exprOrNondet v) (mdOf src))
+  | .set x v src => return .cmd (.set (.var (ident x)) (← rhsOrNondet v) (mdOf src))
   | .assert l c summary src => do
     let md := mdOf src
     let md := match summary with
@@ -346,7 +363,7 @@ def Cmd.toCortex : Cmd → Except String IRCmd
       | none => md
     return .cmd (.assert l (← c.toCore) md)
   | .assume l c src => return .cmd (.assume l (← c.toCore) (mdOf src))
-  | .new x ty src => pure (.new (ident x) ty (mdOf src))
+  | .new x ty src => pure (.new (ident x) ty [] (mdOf src))
   | .readField x o owner f src =>
     return .readField (ident x) (← o.toCore) { owner, field := f } (mdOf src)
   | .writeField o owner f v src =>
@@ -372,8 +389,8 @@ def Cmd.toCortex : Cmd → Except String IRCmd
     let keys ← keys.mapM fun k => return (← k.value.toCore, k.ty.toLTy)
     return .opaque (ident x) ty.toLTy tag keys (mdOf src)
 
-def Transfer.toCortex : Transfer → Except String (DetTransferCmd Cortex.Label Core.Expression)
-  | .goto l src => pure (.goto l (mdOf src))
+def Transfer.toCortex : Transfer → Except String (TransferCmd Cortex.Label CortexExpression)
+  | .goto l src => pure (.jump l (mdOf src))
   | .condGoto c lt lf src => return .condGoto (← c.toCore) lt lf (mdOf src)
   | .finish src => pure (.finish (mdOf src))
 
@@ -561,7 +578,7 @@ def Program.toCortex (p : Program) : Except String Cortex.UnorderedProgram := do
         throw s!"global '{g.name}': initializer refers to '{v}', which is not a global declared before it"
     earlier := earlier ++ [g.name]
   let globals := p.globals.map fun g => (ident g.name, g.ty.toLTy)
-  let globalInit : List (Imperative.Cmd Core.Expression) ← p.globals.mapM fun g => do
+  let globalInit : List (Imperative.Cmd CortexExpression) ← p.globals.mapM fun g => do
     return .init (ident g.name) g.ty.toLTy (← exprOrNondet g.init) (mdOf g.source)
   let program : Cortex.UnorderedProgram :=
     { composites, covariantArrays := p.covariantArrays, arrayParents := p.arrayParents, constrained, procedures,

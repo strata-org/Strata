@@ -95,6 +95,11 @@ assertion false. -/
   unless 2 * s.same ≥ s.assertions && s.failing > 0 do
     throw (IO.userError s!"vacuous: {s.same} of {s.assertions} same, {s.failing} failing runs")
 
+/-! `VCGenAgreementTest.reaches` runs CFG bodies, so the comparison of the two modes reports an
+assertion of a CFG body that a run reaches and a mode gives no obligation. On seed 15, a run
+reaches `a0`. -/
+#guard VCGenAgreementTest.reaches (generateCFG 15) "a0"
+
 /-! Seed 56 is a regression check: its program has a local declared in two blocks that merge,
 the shape that `twoDecls` in `SymExecCFGTest.lean` pins in its smallest form. -/
 

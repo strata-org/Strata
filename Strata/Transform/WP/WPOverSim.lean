@@ -69,7 +69,7 @@ theorem stmtSpec_all [WPIteLang P] {F : P.Factory} (hF : WellFormedSemanticEvalB
   | .block _ b md, _, d, f => stmtSpec_block hF md (listSpec_all hF Lc b · (d + 1) f)
   | .ite (.det _) t e md, _, d, _ =>
     stmtSpec_ite hF md (listSpec_all hF Lc t · d) (listSpec_all hF Lc e · d)
-  | .ite .nondet .., κ, d, f | .loop .., κ, d, f | .typeDecl .., κ, d, f =>
+  | .ite .nondet .., κ, d, f | .loop .., κ, d, f =>
     stmtSpec_other Lc κ d f _ ⟨nofun, nofun, nofun, nofun⟩
 end
 

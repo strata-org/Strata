@@ -8,6 +8,8 @@ module
 public import Strata.Languages.Core.Statement
 public import Strata.DL.Imperative.StmtProps
 import Strata.DL.Imperative.CmdProps
+import Strata.Util.StateMProps
+import Strata.Util.ListUtilsProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
@@ -31,7 +33,8 @@ call type arguments makes it ground.
 
 Key theorems: `Statements.calledProcedureNames_cons`, `Statement.calledProcedureNames_ite`,
 `CallArg.getInputExprs_cons_*` and `CallArg.getLhs_cons_*`. `Statement.AllDeclTys.and_imp`
-combines two properties of every declared type; `Statement.AllDeclTys.of_mem_initTypes` carries
+combines two properties of every declared type; `Statements.AllDeclTys.append` holds of a
+concatenation; `Statement.AllDeclTys.of_mem_initTypes` carries
 a property of every declared type to the list `initTypes`, and
 `Statement.AllDeclTys.of_declaredTypes` derives one for a statement without calls from the types
 it declares variables at. `Statement.AllDeclTys.of_stmtCollect`
@@ -48,9 +51,22 @@ equations (`stmtsCmds_cons`, `stmtCmds_ite`, ...), and what a command of a list 
 the list reads or writes (`mem_vars_of_mem_stmtsCmds`), and what a statement or list defines at
 any depth is what its commands define (`Statement.definedVars_eq_flatMap_stmtCmds`,
 `Statements.definedVars_eq_flatMap_stmtsCmds`). The type arguments of a call of a ground body
-are determined (`Statements.Ground.undetermined`), and the typed definitions of a statement
-whose `init`s declare their variables at their types under a monotype typing are typed by it
-(`Statement.typedDefinedVars_uniform`). -/
+are determined (`Statements.Ground.undetermined`).
+
+The expressions `collectExprs` gathers have one equation per statement form
+(`Statement.collectExprs_ite`, `Statements.collectExprs_cons`, …) and are mapped with the list
+(`Statements.collectExprs_mapExpr`, `Statements.mapExprs_eq_block`); the collector forms are
+`cmdCollect_mapExpr` and `stmtsCollect_mapExprs`, and the collector reads every expression a
+statement or list holds (`stmtCollect_of_mem_collectExprs`, `stmtsCollect_of_mem_collectExprs`).
+`Statement.mapExprs` has one equation per statement form (`Statement.mapExprs_cmd`,
+`Statement.mapExprs_block`, `Statement.mapExprs_ite`, `Statement.mapExprs_loop`,
+`Statement.mapExprs_exit`).
+Running the monadic expression maps of a command, statement or list with a map whose runs return
+a pure image gives that image
+(`Command.mapExprM_run`, `Statement.mapExprM_run`, `Block.mapExprM_run`,
+`Statements.mapExprsM_run`). Erasing annotations keeps the procedures a command and a statement
+list call (`Command.calledProcedureNames_eraseAnnots`,
+`Statements.calledProcedureNames_eraseAnnots`). -/
 
 namespace Core
 
@@ -97,15 +113,29 @@ public section
       = Statements.calledProcedureNames b := by
   simp only [Statement.calledProcedureNames, Statements.calledProcedureNames, Statement.callSites]
 
+/-- Erasing a command's annotations keeps the procedure it calls. -/
+theorem Command.calledProcedureNames_eraseAnnots (c : Command) :
+    (Command.eraseAnnots c).callSites.map (·.procName) = c.callSites.map (·.procName) := by
+  rcases c with c | _
+  · cases c <;> rename_i e _ <;> try cases e
+    all_goals rfl
+  · rfl
+
+/-- Erasing the annotations of statements keeps the procedures they call. -/
+theorem Statements.calledProcedureNames_eraseAnnots (ss : List Statement) :
+    Statements.calledProcedureNames (Statements.eraseAnnots ss) =
+      Statements.calledProcedureNames ss := by
+  unfold Statements.eraseAnnots
+  induction ss using Block.mapExpr.induct (motive1 := fun s =>
+      Statement.calledProcedureNames (Stmt.mapExpr Lambda.LExpr.eraseTypes Command.eraseAnnots s) =
+        Statement.calledProcedureNames s)
+  all_goals simp_all only [Stmt.mapExpr, Block.mapExpr, Statement.calledProcedureNames,
+    Statements.calledProcedureNames, Statement.callSites, Statements.callSites, List.map_append,
+    Command.calledProcedureNames_eraseAnnots]
+
 /-- An exit statement calls no procedure. -/
 @[simp] theorem Statement.calledProcedureNames_exit (label : String) (md : MetaData Expression) :
     Statement.calledProcedureNames (.exit label md) = [] := by
-  simp only [Statement.calledProcedureNames, Statement.callSites, List.map_nil]
-
-/-- A local type declaration calls no procedure. -/
-@[simp] theorem Statement.calledProcedureNames_typeDecl (tc : TypeConstructor)
-    (md : MetaData Expression) :
-    Statement.calledProcedureNames (.typeDecl tc md) = [] := by
   simp only [Statement.calledProcedureNames, Statement.callSites, List.map_nil]
 
 /-- An empty statement list calls no procedure. -/
@@ -139,7 +169,7 @@ theorem CallArg.getInputExprs_cons_inArg (e : Expression.Expr)
 theorem CallArg.getInputExprs_cons_inoutArg (id : Expression.Ident)
     (rest : List (CallArg Expression)) :
     CallArg.getInputExprs (.inoutArg id :: rest)
-      = LExpr.fvar Core.coreLoc id none :: CallArg.getInputExprs rest := by
+      = LExpr.read Core.coreLoc id none :: CallArg.getInputExprs rest := by
   rfl
 
 /-- An output argument contributes no expression to the call inputs. -/
@@ -198,7 +228,7 @@ theorem CallArg.mem_getInputExprs_replaceInArgs :
     ∀ (args : List (CallArg Expression)) (es : List Expression.Expr),
       (CallArg.getInputExprs args).length ≤ es.length →
       ∀ e ∈ CallArg.getInputExprs (CallArg.replaceInArgs args es),
-        e ∈ es ∨ ∃ id ∈ CallArg.getLhs args, e = LExpr.fvar Core.coreLoc id none := by
+        e ∈ es ∨ ∃ id ∈ CallArg.getLhs args, e = LExpr.read Core.coreLoc id none := by
   intro args
   simp only [CallArg.replaceInArgs]
   induction args with
@@ -248,9 +278,9 @@ theorem CallArg.getInputExprs_replaceInArgs_getElem? :
       newExprs.length = (CallArg.getInputExprs args).length →
       ∀ i : Nat, (CallArg.getInputExprs (CallArg.replaceInArgs args newExprs))[i]? = newExprs[i]? ∨
         ∃ id, (CallArg.getInputExprs args)[i]? = some
-            (LExpr.fvar Core.coreLoc id none : Expression.Expr) ∧
+            (LExpr.read Core.coreLoc id none : Expression.Expr) ∧
           (CallArg.getInputExprs (CallArg.replaceInArgs args newExprs))[i]?
-            = some (LExpr.fvar Core.coreLoc id none : Expression.Expr) := by
+            = some (LExpr.read Core.coreLoc id none : Expression.Expr) := by
   intro args
   simp only [CallArg.replaceInArgs]
   induction args with
@@ -425,12 +455,6 @@ theorem mapStmtTys_exit (f : LMonoTy → LMonoTy) (l : String)
     mapStmtTys f (.exit l md) = .exit l md := by
   simp only [mapStmtTys, Stmt.mapExpr]
 
-/-- Mapping type annotations leaves a type declaration unchanged. -/
-theorem mapStmtTys_typeDecl (f : LMonoTy → LMonoTy) (t : TypeConstructor)
-    (md : MetaData Expression) :
-    mapStmtTys f (.typeDecl t md) = .typeDecl t md := by
-  simp only [mapStmtTys, Stmt.mapExpr]
-
 /-- Mapping type annotations over the empty statement list gives the empty
     list. -/
 theorem mapStmtsTys_nil (f : LMonoTy → LMonoTy) : mapStmtsTys f [] = [] := by
@@ -494,7 +518,7 @@ theorem mapStmtsTys_id (ss : List Statement) : mapStmtsTys id ss = ss := by
   | case1 c => rw [mapStmtTys_cmd, mapCmdTys_id]
   | _ =>
     simp_all [mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop, mapStmtTys_exit,
-      mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, ExprOrNondet.map]
+      mapStmtsTys_nil, mapStmtsTys_cons, ExprOrNondet.map]
 
 /-- Mapping the type annotations of a list of statements by the empty substitution leaves it
     unchanged. -/
@@ -505,6 +529,20 @@ theorem Statements.mapStmtsTys_subst_empty (ss : List Statement) :
     exact LMonoTy.subst_nil m
   rw [hid]
   exact mapStmtsTys_id ss
+
+/-- Mapping a type scheme by the identity leaves it unchanged. -/
+theorem mapLTyTys_id (ty : Expression.Ty) : mapLTyTys id ty = ty := by
+  cases ty; rfl
+
+/-- Mapping the type annotations of a statement by the identity leaves it unchanged. -/
+theorem mapStmtTys_id (s : Statement) : mapStmtTys id s = s := by
+  simpa [mapStmtsTys_cons, mapStmtsTys_nil] using mapStmtsTys_id [s]
+
+/-- Mapping the type annotations of a statement by the empty substitution leaves it
+    unchanged. -/
+theorem Statement.mapStmtTys_subst_empty (s : Statement) :
+    mapStmtTys (LMonoTy.subst Subst.empty) s = s := by
+  simpa [mapStmtsTys_cons, mapStmtsTys_nil] using Statements.mapStmtsTys_subst_empty [s]
 
 mutual
 
@@ -551,8 +589,6 @@ theorem Statement.ground_mapStmtTys {S : Subst} {as : List TyIdentifier}
     exact Statements.ground_mapStmtsTys hS body hs
   | .exit l md, _ => by
     rw [mapStmtTys_exit]; trivial
-  | .typeDecl t md, _ => by
-    rw [mapStmtTys_typeDecl]; trivial
 
 /-- Substituting ground monotypes for the type parameters `as` in a list of statements whose
     declared types and call type arguments are monotypes over `as` leaves it ground. -/
@@ -584,7 +620,6 @@ theorem mapStmtTys_eq_cmd {f : LMonoTy → LMonoTy} {s0 : Statement} {c : Comman
   | ite => rw [mapStmtTys_ite] at h; cases h
   | loop => rw [mapStmtTys_loop] at h; cases h
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- A block statement that is the type-annotation image of a statement comes from a block
     statement with the same label, by the image of its body. -/
@@ -601,7 +636,6 @@ theorem mapStmtTys_eq_block {f : LMonoTy → LMonoTy} {s0 : Statement} {l : Stri
   | ite => rw [mapStmtTys_ite] at h; cases h
   | loop => rw [mapStmtTys_loop] at h; cases h
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- A conditional statement that is the type-annotation image of a statement comes from a
     conditional statement, by the image of its condition and both branches. -/
@@ -619,7 +653,6 @@ theorem mapStmtTys_eq_ite {f : LMonoTy → LMonoTy} {s0 : Statement}
     exact ⟨c0, tss0, ess0, rfl, hc, htss, hess⟩
   | loop => rw [mapStmtTys_loop] at h; cases h
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- A loop statement that is the type-annotation image of a statement comes from a loop
     statement, by the image of its guard, measure, invariants and body. -/
@@ -639,7 +672,6 @@ theorem mapStmtTys_eq_loop {f : LMonoTy → LMonoTy} {s0 : Statement}
     obtain ⟨hg, hm, hi, hbss, rfl⟩ := Stmt.loop.inj h
     exact ⟨g0, m0, i0, bss0, rfl, hg, hm, hi, hbss⟩
   | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
 
 /-- An exit statement that is the type-annotation image of a statement comes from the same
     exit statement. -/
@@ -654,23 +686,6 @@ theorem mapStmtTys_eq_exit {f : LMonoTy → LMonoTy} {s0 : Statement} {l : Strin
   | exit l0 md0 =>
     rw [mapStmtTys_exit] at h
     obtain ⟨rfl, rfl⟩ := Stmt.exit.inj h
-    rfl
-  | typeDecl => rw [mapStmtTys_typeDecl] at h; cases h
-
-/-- A type declaration statement that is the type-annotation image of a statement comes from
-    the same type declaration statement. -/
-theorem mapStmtTys_eq_typeDecl {f : LMonoTy → LMonoTy} {s0 : Statement} {t : TypeConstructor}
-    {md : MetaData Expression} (h : (.typeDecl t md : Statement) = mapStmtTys f s0) :
-    s0 = .typeDecl t md := by
-  cases s0 with
-  | cmd => rw [mapStmtTys_cmd] at h; cases h
-  | block => rw [mapStmtTys_block] at h; cases h
-  | ite => rw [mapStmtTys_ite] at h; cases h
-  | loop => rw [mapStmtTys_loop] at h; cases h
-  | exit => rw [mapStmtTys_exit] at h; cases h
-  | typeDecl t0 md0 =>
-    rw [mapStmtTys_typeDecl] at h
-    obtain ⟨rfl, rfl⟩ := Stmt.typeDecl.inj h
     rfl
 
 /-- The type-annotation image of a statement list is empty exactly when the list is. -/
@@ -714,7 +729,6 @@ theorem Statement.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty �
       Statements.AllDeclTys.and_imp h elseb hp.2 hq.2⟩
   | .loop _ _ _ body _, hp, hq => Statements.AllDeclTys.and_imp h body hp hq
   | .exit _ _, _, _ => trivial
-  | .typeDecl _ _, _, _ => trivial
 
 /-- The list version of `Statement.AllDeclTys.and_imp`. -/
 theorem Statements.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty → q ty → r ty) :
@@ -725,6 +739,13 @@ theorem Statements.AllDeclTys.and_imp {p q r : LTy → Prop} (h : ∀ ty, p ty �
     ⟨Statement.AllDeclTys.and_imp h s hp.1 hq.1, Statements.AllDeclTys.and_imp h ss hp.2 hq.2⟩
 
 end
+
+/-- Every declared type of a concatenation satisfies `p` when every one of each part does. -/
+theorem Statements.AllDeclTys.append {p : LTy → Prop} :
+    ∀ (a b : List Statement), Statements.AllDeclTys p a → Statements.AllDeclTys p b →
+      Statements.AllDeclTys p (a ++ b)
+  | [], _, _, hb => hb
+  | _ :: a, b, ha, hb => ⟨ha.1, Statements.AllDeclTys.append a b ha.2 hb⟩
 
 mutual
 
@@ -753,7 +774,7 @@ theorem Statement.AllDeclTys.of_mem_initTypes {p : LTy → Prop} :
   | .loop _ _ _ body _, hp, ty, hty => by
     simp only [Imperative.Stmt.initTypes] at hty
     exact Statements.AllDeclTys.of_mem_initTypes body hp ty hty
-  | .exit _ _, _, ty, hty | .typeDecl _ _, _, ty, hty => by
+  | .exit _ _, _, ty, hty => by
     simp only [Imperative.Stmt.initTypes, List.not_mem_nil] at hty
 
 /-- The list version of `Statement.AllDeclTys.of_mem_initTypes`. -/
@@ -843,12 +864,12 @@ theorem noCalls_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
     (motive1 := fun s => Statement.noCalls (mapStmtTys f s) = Statement.noCalls s) with
   | case1 c =>
     rw [mapStmtTys_cmd]
-    rcases c with (_ | _ | _ | _ | _) | _ <;>
+    rcases c with (_ | _ | ⟨_ | _ | _⟩) | _ <;>
       simp only [Statement.noCalls, Imperative.Stmt.allSubstmts_cmd, mapCmdTys, mapCmdWith] <;>
       rfl
   | _ =>
     simp_all only [mapStmtTys_block, mapStmtTys_ite, mapStmtTys_loop, mapStmtTys_exit,
-      mapStmtTys_typeDecl, mapStmtsTys_nil, mapStmtsTys_cons, noCalls_eq_block, noCalls_eq_ite,
+      mapStmtsTys_nil, mapStmtsTys_cons, noCalls_eq_block, noCalls_eq_ite,
       noCalls_eq_loop, noCalls_eq_cons]
 
 /-- A command statement without calls carries a base command. -/
@@ -881,7 +902,7 @@ theorem Statement.AllDeclTys.of_declaredTypes {p : LTy → Prop} :
       fun q hq => h q (List.mem_append_right _ hq)⟩
   | .loop _ _ _ body _, hnc, h =>
     Statements.AllDeclTys.of_declaredTypes body (noCalls_loop hnc) h
-  | .exit _ _, _, _ | .typeDecl _ _, _, _ => trivial
+  | .exit _ _, _, _ => trivial
 
 /-- A call-free statement list meets `Statements.AllDeclTys p` when every type it declares a
     variable at satisfies `p`. -/
@@ -918,7 +939,7 @@ theorem CallArg.getInputExprs_map_types (f : LMonoTy → LMonoTy)
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inArg, ih]
     | inoutArg id =>
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inoutArg, ih]
-      rw [mapExprTys, LExpr.replaceUserProvidedType, Option.map_none]
+      simp [mapExprTys, LocShape.mapChildren_identifier]
     | outArg id =>
       simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_outArg, ih]
 
@@ -991,7 +1012,7 @@ theorem CallArg.getInputExprs_annotations {A : LMonoTy → Bool}
       | .inoutArg _ => true
       | .outArg _ => true) :
     ∀ e ∈ CallArg.getInputExprs args,
-      (∃ m x, e = LExpr.fvar m x none) ∨ allExprTys A e = true := by
+      (∃ m x, e = LExpr.read m x none) ∨ allExprTys A e = true := by
   induction args with
   | nil =>
     intro e he
@@ -1267,7 +1288,7 @@ theorem stmtCollect_flatMap {γ : Type} (h : β → List γ) (s : Statement) :
   | .loop g m i bss _ =>
     simp only [stmtCollect, stmtOwnCollect, stmtsCollect_flatMap h bss, List.flatMap_append,
       List.flatMap_assoc]
-  | .exit _ _ | .typeDecl _ _ => simp only [stmtCollect, stmtOwnCollect, List.flatMap_nil,
+  | .exit _ _ => simp only [stmtCollect, stmtOwnCollect, List.flatMap_nil,
       List.append_nil]
 /-- Collecting with collectors followed by `h` collects what the collectors collect, followed
     by `h`, from a statement list. -/
@@ -1309,7 +1330,7 @@ theorem stmtCollect_noExprs_eq_cmds (s : Statement) :
   | .loop _ _ _ body _ =>
     simp only [stmtCollect_loop, stmtCmds, stmtsCollect_noExprs_eq_cmds body,
       flatMap_const_nil, List.nil_append]
-  | .exit _ _ | .typeDecl _ _ =>
+  | .exit _ _ =>
     simp only [stmtCollect, stmtOwnCollect, stmtCmds, List.flatMap_nil, List.append_nil]
 /-- When the expression collector returns nothing, a statement list collects exactly what its
     commands collect. -/
@@ -1366,7 +1387,7 @@ theorem Statement.AllDeclTys.of_stmtCollect
     rw [stmtCollect_loop] at h
     exact Statements.AllDeclTys.of_stmtCollect hp body
       (fun v hv => h v (List.mem_append_right _ hv))
-  | .exit _ _, _ | .typeDecl _ _, _ => trivial
+  | .exit _ _, _ => trivial
 
 /-- The list version of `Statement.AllDeclTys.of_stmtCollect`. -/
 theorem Statements.AllDeclTys.of_stmtCollect
@@ -1443,7 +1464,7 @@ theorem Stmt.definedVars_true_eq_typed (s : Statement) :
     simp [Stmt.definedVars, Stmt.typedDefinedVars, HasVarsImp.definedVars,
       HasTypedVarsImp.typedDefinedVars, CmdExt.definedVars, CmdExt.typedDefinedVars,
       Cmd.definedVars, Cmd.typedDefinedVars]
-  | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+  | .block .. | .ite .. | .loop .. | .exit .. =>
     simp [Stmt.definedVars, Stmt.typedDefinedVars]
 
 /-- An assertion or assumption reading defined names and referring to declared operators is
@@ -1611,10 +1632,6 @@ where
 @[simp] theorem stmtCmds_exit {l : String} {md : MetaData Expression} :
     stmtCmds (.exit l md) = [] := rfl
 
-/-- A type declaration has no commands. -/
-@[simp] theorem stmtCmds_typeDecl {tc : TypeConstructor} {md : MetaData Expression} :
-    stmtCmds (.typeDecl tc md) = [] := rfl
-
 /-- The commands of a list of command statements are those commands. -/
 @[simp] theorem stmtsCmds_map_cmd (cs : List Command) : stmtsCmds (cs.map .cmd) = cs := by
   induction cs with
@@ -1648,7 +1665,6 @@ private theorem mem_vars_of_mem_stmtCmds : ∀ {s : Statement} {c : Command}, c 
     simp only [Stmt.modifiedVars, Stmt.getVars, List.mem_append] at h ⊢
     grind
   | .exit _ _, _, hc, _, _ => by simp at hc
-  | .typeDecl _ _, _, hc, _, _ => by simp at hc
 
 /-- What a command of a list reads or writes, the list reads or writes. -/
 theorem mem_vars_of_mem_stmtsCmds : ∀ {ss : Statements} {c : Command}, c ∈ stmtsCmds ss →
@@ -1684,7 +1700,6 @@ theorem Statement.AllDeclTys.of_mem_stmtCmds {p : LTy → Prop} :
     · exact Statements.AllDeclTys.of_mem_stmtsCmds h.2 hc
   | .loop _ _ _ b _, _, h, hc => Statements.AllDeclTys.of_mem_stmtsCmds (ss := b) h hc
   | .exit _ _, _, _, hc => by simp at hc
-  | .typeDecl _ _, _, _, hc => by simp at hc
 
 /-- A command of a list of statements meets the list's `AllDeclTys p`. -/
 theorem Statements.AllDeclTys.of_mem_stmtsCmds {p : LTy → Prop} :
@@ -1698,34 +1713,6 @@ theorem Statements.AllDeclTys.of_mem_stmtsCmds {p : LTy → Prop} :
     · exact Statements.AllDeclTys.of_mem_stmtsCmds h.2 hc
 end
 
-/-- The typed definitions of an `init` declaring its variable at its `TyOf` type are typed as
-    `TyOf` types them. -/
-theorem Statement.typedDefinedVars_uniform {TyOf : Expression.Ident → Option Lambda.LMonoTy}
-    {s : Statement} (hs : ∀ c ∈ stmtCmds s, Command.InitUniform TyOf c) :
-    ∀ p ∈ Stmt.typedDefinedVars (P := Expression) (C := Command) s,
-      Expression.liftTy TyOf p.1 = some p.2 := by
-  intro p hp
-  cases s with
-  | cmd c =>
-    cases c with
-    | cmd c =>
-      cases c with
-      | init x ty e md =>
-        simp only [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
-          CmdExt.typedDefinedVars, Cmd.typedDefinedVars, List.mem_singleton] at hp
-        subst hp
-        have h := hs (CmdExt.cmd (Cmd.init x ty e md)) (by simp [stmtCmds])
-        simp only [Command.InitUniform] at h
-        obtain ⟨T, rfl, hT⟩ := h
-        simp [Expression.liftTy, hT]
-      | _ =>
-        simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
-          CmdExt.typedDefinedVars, Cmd.typedDefinedVars] at hp
-    | call =>
-      simp [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
-        CmdExt.typedDefinedVars] at hp
-  | _ => simp [Stmt.typedDefinedVars] at hp
-
 mutual
 
 /-- The variables a statement defines at any depth are those its commands define. -/
@@ -1738,7 +1725,6 @@ theorem Statement.definedVars_eq_flatMap_stmtCmds : ∀ s : Statement,
       Statements.definedVars_eq_flatMap_stmtsCmds e]
   | .loop _ _ _ b _ => by simp [Stmt.definedVars, Statements.definedVars_eq_flatMap_stmtsCmds b]
   | .exit _ _ => by simp [Stmt.definedVars]
-  | .typeDecl _ _ => by simp [Stmt.definedVars]
 
 /-- The variables a list defines at any depth are those its commands define. -/
 theorem Statements.definedVars_eq_flatMap_stmtsCmds : ∀ ss : Statements,
@@ -1782,5 +1768,527 @@ theorem cmdsInitTy_cons_of_mem {x : Expression.Ident} {c : Command} {cs : List C
   | .call _ _ _ _ => simp [Command.definedVars, CmdExt.definedVars] at hx
 
 end
+
+public section
+
+/-! ## The expressions of statements
+
+`Statement.collectExprs` and `Statements.collectExprs` push onto an accumulator
+(`collectExprsInto`); the equations below give them one clause per statement form. -/
+
+mutual
+/-- `collectExprsInto` appends `collectExprs`. -/
+private theorem Statement.collectExprsInto_toList (acc : Array Expression.Expr) (s : Statement) :
+    (Statement.collectExprsInto acc s).toList = acc.toList ++ Statement.collectExprs s := by
+  unfold Statement.collectExprs
+  match s with
+  | .cmd (.cmd (.assert _ e _)) => simp [Statement.collectExprsInto]
+  | .cmd (.cmd (.assume _ e _)) => simp [Statement.collectExprsInto]
+  | .cmd (.cmd (.cover _ e _)) => simp [Statement.collectExprsInto]
+  | .cmd (.cmd (.init _ _ e _)) => cases e <;> simp [Statement.collectExprsInto, pushExprOrNondet]
+  | .cmd (.cmd (.set _ e _)) => cases e <;> simp [Statement.collectExprsInto, pushExprOrNondet]
+  | .cmd (.call _ _ args _) =>
+    simp only [Statement.collectExprsInto]
+    rw [List.foldl_toList_eq_filterMap (fun | .inArg e => some e | _ => none) ?hg,
+      List.foldl_toList_eq_filterMap (fun | .inArg e => some e | _ => none) ?hg]
+    · simp
+    · intro acc a; cases a <;> simp
+  | .block _ ss _ =>
+    simp only [Statement.collectExprsInto]
+    rw [Statements.collectExprsInto_toList acc ss, Statements.collectExprsInto_toList #[] ss]
+    simp
+  | .ite c tss ess _ =>
+    simp only [Statement.collectExprsInto]
+    rw [Statements.collectExprsInto_toList _ ess, Statements.collectExprsInto_toList _ ess,
+      Statements.collectExprsInto_toList _ tss, Statements.collectExprsInto_toList _ tss]
+    cases c <;> simp [pushExprOrNondet]
+  | .loop g m inv body _ =>
+    simp only [Statement.collectExprsInto]
+    rw [Statements.collectExprsInto_toList _ body, Statements.collectExprsInto_toList _ body,
+      List.foldl_push_map, List.foldl_push_map]
+    cases g <;> cases m <;> simp [pushExprOrNondet]
+  | .exit _ _ => simp [Statement.collectExprsInto]
+  termination_by sizeOf s
+/-- `collectExprsInto` appends `collectExprs`. -/
+private theorem Statements.collectExprsInto_toList (acc : Array Expression.Expr)
+    (ss : List Statement) :
+    (Statements.collectExprsInto acc ss).toList = acc.toList ++ Statements.collectExprs ss := by
+  unfold Statements.collectExprs
+  match ss with
+  | [] => simp [Statements.collectExprsInto]
+  | s :: rest =>
+    simp only [Statements.collectExprsInto]
+    rw [Statements.collectExprsInto_toList _ rest, Statements.collectExprsInto_toList _ rest,
+      Statement.collectExprsInto_toList acc s, Statement.collectExprsInto_toList #[] s]
+    simp
+  termination_by sizeOf ss
+end
+
+/-- The expressions of an `assert` are its condition. -/
+@[simp] theorem Statement.collectExprs_assert (l : String) (e : Expression.Expr) (md) :
+    Statement.collectExprs (.cmd (.cmd (.assert l e md))) = [e] := by
+  simp [Statement.collectExprs, Statement.collectExprsInto]
+
+/-- The expressions of an `assume` are its condition. -/
+@[simp] theorem Statement.collectExprs_assume (l : String) (e : Expression.Expr) (md) :
+    Statement.collectExprs (.cmd (.cmd (.assume l e md))) = [e] := by
+  simp [Statement.collectExprs, Statement.collectExprsInto]
+
+/-- The expressions of a `cover` are its condition. -/
+@[simp] theorem Statement.collectExprs_cover (l : String) (e : Expression.Expr) (md) :
+    Statement.collectExprs (.cmd (.cmd (.cover l e md))) = [e] := by
+  simp [Statement.collectExprs, Statement.collectExprsInto]
+
+/-- The expressions of an `init` are its initial value, if it has one. -/
+@[simp] theorem Statement.collectExprs_init (x : Expression.Ident) (ty : Expression.Ty)
+    (e : ExprOrNondet Expression) (md) :
+    Statement.collectExprs (.cmd (.cmd (.init x ty e md))) = ExprOrNondet.toList e := by
+  cases e <;> simp [Statement.collectExprs, Statement.collectExprsInto, pushExprOrNondet,
+    ExprOrNondet.toList]
+
+/-- The expressions of a `set` are its value, if it is deterministic. -/
+@[simp] theorem Statement.collectExprs_set (x : Expression.Ident) (e : ExprOrNondet Expression)
+    (md) : Statement.collectExprs (.cmd (.cmd (.set x e md))) = ExprOrNondet.toList e := by
+  cases e <;> simp [Statement.collectExprs, Statement.collectExprsInto, pushExprOrNondet,
+    ExprOrNondet.toList]
+
+/-- The expressions of a call are its input arguments, in order. -/
+@[simp] theorem Statement.collectExprs_call (pn : String) (tys) (args : List (CallArg Expression))
+    (md) : Statement.collectExprs (.cmd (.call pn tys args md)) =
+      args.filterMap (fun | .inArg e => some e | _ => none) := by
+  simp only [Statement.collectExprs, Statement.collectExprsInto]
+  rw [List.foldl_toList_eq_filterMap (fun | .inArg e => some e | _ => none) ?hg]
+  · simp only [List.nil_append]
+    congr 1
+  · intro acc a; cases a <;> simp
+
+/-- The expressions of a block are those of its body. -/
+@[simp] theorem Statement.collectExprs_block (l : String) (ss : List Statement) (md) :
+    Statement.collectExprs (.block l ss md) = Statements.collectExprs ss := by
+  simp [Statement.collectExprs, Statement.collectExprsInto, Statements.collectExprs]
+
+/-- The expressions of an `ite` are its guard, if deterministic, then those of its branches. -/
+@[simp] theorem Statement.collectExprs_ite (c : ExprOrNondet Expression) (tss ess : List Statement)
+    (md) : Statement.collectExprs (.ite c tss ess md) =
+      ExprOrNondet.toList c ++ Statements.collectExprs tss ++ Statements.collectExprs ess := by
+  have h := Statement.collectExprsInto_toList #[] (.ite c tss ess md)
+  simp only [Statement.collectExprsInto, List.nil_append, ] at h
+  rw [← h, Statements.collectExprsInto_toList, Statements.collectExprsInto_toList]
+  cases c <;> simp [pushExprOrNondet, ExprOrNondet.toList]
+
+/-- The expressions of a loop are its guard, if deterministic, its measure, its invariants,
+    then those of its body. -/
+@[simp] theorem Statement.collectExprs_loop (g : ExprOrNondet Expression)
+    (m : Option Expression.Expr) (inv : List (String × Expression.Expr)) (body : List Statement)
+    (md) : Statement.collectExprs (.loop g m inv body md) =
+      ExprOrNondet.toList g ++ m.toList ++ inv.map (·.2) ++ Statements.collectExprs body := by
+  have h := Statement.collectExprsInto_toList #[] (.loop g m inv body md)
+  simp only [Statement.collectExprsInto, List.nil_append, ] at h
+  rw [← h, Statements.collectExprsInto_toList, List.foldl_push_map]
+  cases g <;> cases m <;> simp [pushExprOrNondet, ExprOrNondet.toList]
+
+/-- An `exit` has no expression. -/
+@[simp] theorem Statement.collectExprs_exit (l : String) (md) :
+    Statement.collectExprs (.exit l md) = [] := by
+  simp [Statement.collectExprs, Statement.collectExprsInto]
+
+/-- The empty list has no expression. -/
+@[simp] theorem Statements.collectExprs_nil : Statements.collectExprs [] = [] := by
+  simp [Statements.collectExprs, Statements.collectExprsInto]
+
+/-- The expressions of a list are those of its head, then those of its tail. -/
+@[simp] theorem Statements.collectExprs_cons (s : Statement) (ss : List Statement) :
+    Statements.collectExprs (s :: ss) = Statement.collectExprs s ++ Statements.collectExprs ss := by
+  show (Statements.collectExprsInto (Statement.collectExprsInto #[] s) ss).toList = _
+  rw [Statements.collectExprsInto_toList]; rfl
+
+/-- The expressions of an appended list are those of each part, in order. -/
+@[simp] theorem Statements.collectExprs_append (l₁ l₂ : List Statement) :
+    Statements.collectExprs (l₁ ++ l₂) =
+      Statements.collectExprs l₁ ++ Statements.collectExprs l₂ := by
+  induction l₁ with
+  | nil => simp
+  | cons s ss ih => simp [ih]
+
+mutual
+/-- Mapping a statement's expressions maps its expression list. -/
+theorem Statement.collectExprs_mapExpr (f : Expression.Expr → Expression.Expr) (s : Statement) :
+    Statement.collectExprs (Stmt.mapExpr f (Command.mapExpr f) s) =
+      (Statement.collectExprs s).map f := by
+  match s with
+  | .cmd (.cmd (.assert _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.assume _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.cover _ e _)) => simp [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.init _ _ e _)) =>
+    cases e <;> simp [Stmt.mapExpr, Command.mapExpr, ExprOrNondet.toList]
+  | .cmd (.cmd (.set _ e _)) =>
+    cases e <;> simp [Stmt.mapExpr, Command.mapExpr, ExprOrNondet.toList]
+  | .cmd (.call _ _ args _) =>
+    simp only [Stmt.mapExpr, Command.mapExpr, Statement.collectExprs_call]
+    induction args with
+    | nil => rfl
+    | cons a as ih => cases a <;> simp [CallArg.mapInput, ih]
+  | .block _ ss _ =>
+    simp only [Stmt.mapExpr, Statement.collectExprs_block]
+    exact Statements.collectExprs_mapExpr f ss
+  | .ite c tss ess _ =>
+    have h1 := Statements.collectExprs_mapExpr f tss
+    have h2 := Statements.collectExprs_mapExpr f ess
+    cases c <;> simp [Stmt.mapExpr, h1, h2, List.map_append, ExprOrNondet.toList]
+  | .loop g m inv body _ =>
+    have h1 := Statements.collectExprs_mapExpr f body
+    cases g <;> cases m <;>
+      simp [Stmt.mapExpr, h1, List.map_append, ExprOrNondet.toList]
+  | .exit _ _ => simp [Stmt.mapExpr]
+  termination_by sizeOf s
+/-- Mapping a block's expressions maps its expression list. -/
+theorem Statements.collectExprs_mapExpr (f : Expression.Expr → Expression.Expr)
+    (ss : List Statement) :
+    Statements.collectExprs (Block.mapExpr f (Command.mapExpr f) ss) =
+      (Statements.collectExprs ss).map f := by
+  match ss with
+  | [] => simp [Block.mapExpr]
+  | s :: rest =>
+    simp only [Block.mapExpr, Statements.collectExprs_cons, List.map_append]
+    rw [Statement.collectExprs_mapExpr, Statements.collectExprs_mapExpr]
+  termination_by sizeOf ss
+end
+
+/-- `Statements.mapExprs` is `Block.mapExpr`. -/
+theorem Statements.mapExprs_eq_block (f : Expression.Expr → Expression.Expr) (ss : Statements) :
+    Statements.mapExprs f ss = Block.mapExpr f (Command.mapExpr f) ss := by
+  induction ss with
+  | nil => simp [Statements.mapExprs, Block.mapExpr]
+  | cons s ss ih =>
+    simp only [Statements.mapExprs, List.map_cons, Block.mapExpr] at ih ⊢
+    rw [← ih]; rfl
+
+/-- `Command.mapExpr fe` is `mapCmdWith fe` with the identity on types. -/
+theorem Command.mapExpr_eq_mapCmdWith (fe : Expression.Expr → Expression.Expr) (c : Command) :
+    Command.mapExpr fe c = mapCmdWith fe id c := by
+  cases c with
+  | cmd cc =>
+    cases cc with
+    | init x ty e md =>
+      cases ty
+      cases e <;> simp [Command.mapExpr, mapCmdWith, mapLTyTys, ExprOrNondet.map]
+    | set x e md => cases e <;> simp [Command.mapExpr, mapCmdWith, ExprOrNondet.map]
+    | _ => simp [Command.mapExpr, mapCmdWith]
+  | call pname tyArgs args md =>
+    simp only [Command.mapExpr, mapCmdWith]
+    congr 1
+    cases tyArgs with
+    | none => rfl
+    | some tys =>
+      simp only [Option.map_some, Option.some.injEq]
+      exact (List.map_id'' (fun t => by cases t; simp [mapLTyTys]) tys).symm
+
+section CollectMapExprs
+
+variable {β : Type} {fe : Expression.Expr → List β} {ft : LMonoTy → List β}
+  {E : Expression.Expr → Expression.Expr}
+
+/-- Mapping the expressions of a command by `E` keeps what `cmdCollect` lists, when `fe` collects
+    the same from `E e` as from `e`. -/
+theorem cmdCollect_mapExpr (hE : ∀ e, fe (E e) = fe e) (c : Command) :
+    cmdCollect fe ft (Command.mapExpr E c) = cmdCollect fe ft c := by
+  cases c with
+  | cmd cc =>
+    cases cc with
+    | init _ ty e _ =>
+      cases e <;> simp [Command.mapExpr, cmdCollect, CmdExt.initTypes, Cmd.initTypes,
+        Statement.cmdTyArgs, Statement.cmdExprs, Cmd.readExprs, ExprOrNondet.toList, hE]
+    | set _ e _ =>
+      cases e <;> simp [Command.mapExpr, cmdCollect, CmdExt.initTypes, Cmd.initTypes,
+        Statement.cmdTyArgs, Statement.cmdExprs, Cmd.readExprs, ExprOrNondet.toList, hE]
+    | _ =>
+      simp [Command.mapExpr, cmdCollect, CmdExt.initTypes, Cmd.initTypes, Statement.cmdTyArgs,
+        Statement.cmdExprs, Cmd.readExprs, hE]
+  | call _ tyArgs args _ =>
+    have hargs : (CallArg.getInputExprs (args.map (CallArg.mapInput E))).flatMap fe =
+        (CallArg.getInputExprs args).flatMap fe := by
+      induction args with
+      | nil => rfl
+      | cons a rest ih =>
+        cases a with
+        | inArg e =>
+          simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inArg,
+            List.flatMap_cons, hE, ih]
+        | inoutArg id =>
+          simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_inoutArg,
+            List.flatMap_cons, ih]
+        | outArg id =>
+          simp only [List.map_cons, CallArg.mapInput, CallArg.getInputExprs_cons_outArg, ih]
+    simp only [Command.mapExpr, cmdCollect, CmdExt.initTypes, Statement.cmdTyArgs,
+      Statement.cmdExprs, hargs]
+
+/-- Mapping the expressions of a statement list by `E` keeps what `stmtsCollect` lists, when `fe`
+    collects the same from `E e` as from `e`. -/
+theorem stmtsCollect_mapExprs (hE : ∀ e, fe (E e) = fe e) (ss : List Statement) :
+    stmtsCollect fe ft (Statements.mapExprs E ss) = stmtsCollect fe ft ss := by
+  rw [Statements.mapExprs_eq_block]
+  induction ss using Block.mapExpr.induct
+    (motive1 := fun s => stmtCollect fe ft (Stmt.mapExpr E (Command.mapExpr E) s) =
+      stmtCollect fe ft s) <;>
+    simp_all [Stmt.mapExpr, Block.mapExpr, stmtCollect, stmtsCollect,
+      stmtOwnCollect, ExprOrNondet.toList, Statement.loopExprs, cmdCollect_mapExpr hE,
+      List.flatMap_map, Option.toList_map]
+
+end CollectMapExprs
+
+section MapExprsMRun
+
+variable {σ : Type} {h : Expression.Expr → StateM σ Expression.Expr}
+  {k : Expression.Expr → Expression.Expr}
+
+/-- A command whose expressions `h` maps to `k` of them, whatever the state, is mapped by
+    `Command.mapExprM h` to `Command.mapExpr k`. -/
+theorem Command.mapExprM_run (hk : ∀ e s, ∃ s', (h e).run s = (k e, s')) (c : Command)
+    (s : σ) : ∃ s', (Command.mapExprM h c).run s = (Command.mapExpr k c, s') := by
+  cases c with
+  | cmd c =>
+    cases c with
+    | init n ty e md =>
+      cases e with
+      | det e =>
+        obtain ⟨s1, h1⟩ := hk e s
+        simp only [StateT.run] at h1
+        exact ⟨s1, by simp only [Command.mapExprM, Command.mapExpr, StateT.run, bind, StateT.bind,
+          h1, pure, StateT.pure]⟩
+      | nondet => exact ⟨s, rfl⟩
+    | set n e md =>
+      cases e with
+      | det e =>
+        obtain ⟨s1, h1⟩ := hk e s
+        simp only [StateT.run] at h1
+        exact ⟨s1, by simp only [Command.mapExprM, Command.mapExpr, StateT.run, bind, StateT.bind,
+          h1, pure, StateT.pure]⟩
+      | nondet => exact ⟨s, rfl⟩
+    | assert l e md | assume l e md | cover l e md =>
+      obtain ⟨s1, h1⟩ := hk e s
+      simp only [StateT.run] at h1
+      exact ⟨s1, by simp only [Command.mapExprM, Command.mapExpr, StateT.run, bind, StateT.bind,
+        h1, pure, StateT.pure]⟩
+  | call pn tys args md =>
+    obtain ⟨s', hs'⟩ := mapM_run_fst (fun (a : CallArg Expression) => match a with
+        | .inArg e => do return CallArg.inArg (← h e)
+        | a => pure a) (CallArg.mapInput k) args (fun a _ s => by
+          cases a with
+          | inArg e =>
+            obtain ⟨s1, h1⟩ := hk e s
+            simp only [StateT.run] at h1
+            exact ⟨s1, by simp only [StateT.run, bind, StateT.bind, h1, pure, StateT.pure,
+              CallArg.mapInput]⟩
+          | inoutArg x => exact ⟨s, rfl⟩
+          | outArg x => exact ⟨s, rfl⟩) s
+    simp only [StateT.run, bind, pure] at hs'
+    refine ⟨s', ?_⟩
+    simp only [Command.mapExprM, Command.mapExpr, StateT.run, bind, StateT.bind, pure,
+      StateT.pure]
+    erw [hs']
+
+mutual
+/-- A statement whose expressions `h` maps to `k` of them, whatever the state, is mapped by
+    `Stmt.mapExprM` to `Stmt.mapExpr`. -/
+theorem Statement.mapExprM_run (hk : ∀ e s, ∃ s', (h e).run s = (k e, s')) (st : Statement)
+    (s : σ) : ∃ s', (Stmt.mapExprM h (Command.mapExprM h) st).run s =
+      (Stmt.mapExpr k (Command.mapExpr k) st, s') := by
+  have hm : ∀ (m : Option Expression.Expr) s, ∃ s', (m.mapM h).run s = (m.map k, s') :=
+    fun m s => optionMapM_run_fst h k m (fun e _ s => hk e s) s
+  have hi : ∀ (inv : List (String × Expression.Expr)) s, ∃ s',
+      (inv.mapM (fun (p : String × Expression.Expr) => match p with
+        | (l, e) => do return (l, ← h e))).run s = (inv.map fun (l, e) => (l, k e), s') :=
+    fun inv s => mapM_run_fst _ (fun (p : String × Expression.Expr) => match p with
+      | (l, e) => (l, k e)) inv (fun ⟨l, e⟩ _ s => by
+        obtain ⟨s1, h1⟩ := hk e s
+        simp only [StateT.run] at h1
+        exact ⟨s1, by simp only [StateT.run, bind, StateT.bind, h1, pure, StateT.pure]⟩) s
+  match st with
+  | .cmd c =>
+    obtain ⟨s', hs'⟩ := Command.mapExprM_run hk c s
+    simp only [StateT.run] at hs'
+    exact ⟨s', by simp only [Stmt.mapExprM, Stmt.mapExpr, StateT.run, bind, StateT.bind, hs',
+      pure, StateT.pure]⟩
+  | .block l ss md =>
+    obtain ⟨s', hs'⟩ := Block.mapExprM_run hk ss s
+    simp only [StateT.run] at hs'
+    exact ⟨s', by simp only [Stmt.mapExprM, Stmt.mapExpr, StateT.run, bind, StateT.bind, hs',
+      pure, StateT.pure]⟩
+  | .ite (.det c) tss ess md =>
+    obtain ⟨s0, h0⟩ := hk c s
+    obtain ⟨s1, h1⟩ := Block.mapExprM_run hk tss s0
+    obtain ⟨s2, h2⟩ := Block.mapExprM_run hk ess s1
+    simp only [StateT.run] at h0 h1 h2
+    exact ⟨s2, by simp only [Stmt.mapExprM, Stmt.mapExpr, StateT.run, bind, StateT.bind, h0,
+      h1, h2, pure, StateT.pure]⟩
+  | .ite .nondet tss ess md =>
+    obtain ⟨s1, h1⟩ := Block.mapExprM_run hk tss s
+    obtain ⟨s2, h2⟩ := Block.mapExprM_run hk ess s1
+    simp only [StateT.run] at h1 h2
+    exact ⟨s2, by simp only [Stmt.mapExprM, Stmt.mapExpr, StateT.run, bind, StateT.bind, h1, h2,
+      pure, StateT.pure]⟩
+  | .loop (.det gd) m inv body md =>
+    obtain ⟨s0, h0⟩ := hk gd s
+    obtain ⟨s1, h1⟩ := hm m s0
+    obtain ⟨s2, h2⟩ := hi inv s1
+    obtain ⟨s3, h3⟩ := Block.mapExprM_run hk body s2
+    simp only [StateT.run, bind, pure] at h0 h1 h2 h3
+    exact ⟨s3, by simp only [Stmt.mapExprM, Stmt.mapExpr, StateT.run, bind, StateT.bind, h0,
+      h1, h2, h3, pure, StateT.pure]⟩
+  | .loop .nondet m inv body md =>
+    obtain ⟨s1, h1⟩ := hm m s
+    obtain ⟨s2, h2⟩ := hi inv s1
+    obtain ⟨s3, h3⟩ := Block.mapExprM_run hk body s2
+    simp only [StateT.run, bind, pure] at h1 h2 h3
+    exact ⟨s3, by simp only [Stmt.mapExprM, Stmt.mapExpr, StateT.run, bind, StateT.bind, h1, h2,
+      h3, pure, StateT.pure]⟩
+  | .exit l md => exact ⟨s, by simp [Stmt.mapExprM, Stmt.mapExpr, StateT.run, pure, StateT.pure]⟩
+  termination_by sizeOf st
+
+/-- A statement list whose expressions `h` maps to `k` of them, whatever the state, is mapped
+    by `Block.mapExprM` to `Block.mapExpr`. -/
+theorem Block.mapExprM_run (hk : ∀ e s, ∃ s', (h e).run s = (k e, s'))
+    (ss : List Statement) (s : σ) : ∃ s', (Block.mapExprM h (Command.mapExprM h) ss).run s =
+      (Block.mapExpr k (Command.mapExpr k) ss, s') := by
+  match ss with
+  | [] => exact ⟨s, by simp [Block.mapExprM, Block.mapExpr, StateT.run, pure, StateT.pure]⟩
+  | st :: rest =>
+    obtain ⟨s1, h1⟩ := Statement.mapExprM_run hk st s
+    obtain ⟨s2, h2⟩ := Block.mapExprM_run hk rest s1
+    simp only [StateT.run] at h1 h2
+    exact ⟨s2, by simp only [Block.mapExprM, Block.mapExpr, StateT.run, bind, StateT.bind, h1,
+      h2, pure, StateT.pure]⟩
+  termination_by sizeOf ss
+end
+
+/-- A statement list whose expressions `h` maps to `k` of them, whatever the state, is mapped
+    by `Statements.mapExprsM h` to `Statements.mapExprs k`. -/
+theorem Statements.mapExprsM_run (hk : ∀ e s, ∃ s', (h e).run s = (k e, s'))
+    (ss : Statements) (s : σ) :
+    ∃ s', (Statements.mapExprsM h ss).run s = (Statements.mapExprs k ss, s') :=
+  mapM_run_fst _ _ ss (fun st _ s => Statement.mapExprM_run hk st s) s
+
+end MapExprsMRun
+
+section CollectOfExprs
+
+variable {β : Type} (fe : Expression.Expr → List β) (ft : LMonoTy → List β)
+
+mutual
+/-- **What a collector collects from an expression of a statement without calls, it collects from
+    the statement.** -/
+theorem stmtCollect_of_mem_collectExprs (s : Statement) (hnc : Statement.noCalls s = true)
+    {e : Expression.Expr} (he : e ∈ Statement.collectExprs s) :
+    ∀ b ∈ fe e, b ∈ stmtCollect fe ft s := by
+  intro b hb
+  match s, hnc, he with
+  | .cmd c, hnc, he =>
+    obtain ⟨c', rfl⟩ := exists_baseCmd_of_noCalls hnc
+    rw [stmtCollect_cmd]
+    refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨e, ?_, hb⟩)
+    cases c' with
+    | init x ty e' md =>
+      simp only [Statement.collectExprs_init] at he
+      simpa [Statement.cmdExprs, Cmd.readExprs] using he
+    | set x e' md =>
+      simp only [Statement.collectExprs_set] at he
+      simpa [Statement.cmdExprs, Cmd.readExprs] using he
+    | assert l e' md =>
+      simp only [Statement.collectExprs_assert, List.mem_singleton] at he
+      simp [Statement.cmdExprs, Cmd.readExprs, he]
+    | assume l e' md =>
+      simp only [Statement.collectExprs_assume, List.mem_singleton] at he
+      simp [Statement.cmdExprs, Cmd.readExprs, he]
+    | cover l e' md =>
+      simp only [Statement.collectExprs_cover, List.mem_singleton] at he
+      simp [Statement.cmdExprs, Cmd.readExprs, he]
+  | .block l bss md, hnc, he =>
+    rw [stmtCollect_block]
+    rw [Statement.collectExprs_block] at he
+    exact stmtsCollect_of_mem_collectExprs bss (noCalls_block hnc) he b hb
+  | .ite c tss ess md, hnc, he =>
+    rw [stmtCollect_ite]
+    rw [Statement.collectExprs_ite] at he
+    obtain ⟨hnt, hne⟩ := noCalls_ite hnc
+    rcases List.mem_append.mp he with he | he
+    · rcases List.mem_append.mp he with he | he
+      · exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨e, he, hb⟩)
+      · exact List.mem_append_right _ (List.mem_append_left _
+          (stmtsCollect_of_mem_collectExprs tss hnt he b hb))
+    · exact List.mem_append_right _ (List.mem_append_right _
+        (stmtsCollect_of_mem_collectExprs ess hne he b hb))
+  | .loop g m i body md, hnc, he =>
+    rw [stmtCollect_loop]
+    rw [Statement.collectExprs_loop] at he
+    rcases List.mem_append.mp he with he | he
+    · refine List.mem_append_left _ (List.mem_flatMap.mpr ⟨e, ?_, hb⟩)
+      simpa [Statement.loopExprs, List.append_assoc] using he
+    · exact List.mem_append_right _
+        (stmtsCollect_of_mem_collectExprs body (noCalls_loop hnc) he b hb)
+  | .exit l md, _, he => simp at he
+  termination_by sizeOf s
+
+/-- **What a collector collects from an expression of a statement list without calls, it collects
+    from the list.** -/
+theorem stmtsCollect_of_mem_collectExprs (ss : List Statement)
+    (hnc : Statements.noCalls ss = true) {e : Expression.Expr}
+    (he : e ∈ Statements.collectExprs ss) : ∀ b ∈ fe e, b ∈ stmtsCollect fe ft ss := by
+  intro b hb
+  match ss, hnc, he with
+  | [], _, he => simp at he
+  | s :: rest, hnc, he =>
+    obtain ⟨h1, h2⟩ := noCalls_cons hnc
+    rw [stmtsCollect_cons]
+    rw [Statements.collectExprs_cons] at he
+    rcases List.mem_append.mp he with he | he
+    · exact List.mem_append_left _ (stmtCollect_of_mem_collectExprs s h1 he b hb)
+    · exact List.mem_append_right _ (stmtsCollect_of_mem_collectExprs rest h2 he b hb)
+  termination_by sizeOf ss
+end
+
+end CollectOfExprs
+
+/-! ## Mapping the expressions of statements -/
+
+section MapExprs
+
+variable {r : Expression.Expr → Expression.Expr}
+
+/-- Mapping the expressions of a command statement maps those of the command. -/
+theorem Statement.mapExprs_cmd (c : Command) :
+    Statement.mapExprs r (.cmd c) = .cmd (Command.mapExpr r c) := by
+  simp [Statement.mapExprs, Stmt.mapExpr]
+
+/-- Mapping the expressions of a block maps those of its statements. -/
+theorem Statement.mapExprs_block (l : String) (ss : List Statement) (md : MetaData Expression) :
+    Statement.mapExprs r (.block l ss md) = .block l (Statements.mapExprs r ss) md := by
+  simp [Statement.mapExprs, Stmt.mapExpr, Statements.mapExprs_eq_block]
+
+/-- Mapping the expressions of a conditional maps its guard and those of its branches. -/
+theorem Statement.mapExprs_ite (c : ExprOrNondet Expression) (tss ess : List Statement)
+    (md : MetaData Expression) :
+    Statement.mapExprs r (.ite c tss ess md) =
+      .ite (c.map r) (Statements.mapExprs r tss) (Statements.mapExprs r ess) md := by
+  cases c <;> simp [Statement.mapExprs, Stmt.mapExpr, Statements.mapExprs_eq_block,
+    ExprOrNondet.map]
+
+/-- Mapping the expressions of a loop maps its guard, measure and invariants and those of
+    its body. -/
+theorem Statement.mapExprs_loop (g : ExprOrNondet Expression) (m : Option Expression.Expr)
+    (inv : List (String × Expression.Expr)) (body : List Statement) (md : MetaData Expression) :
+    Statement.mapExprs r (.loop g m inv body md) =
+      .loop (g.map r) (m.map r) (inv.map fun (l, e) => (l, r e)) (Statements.mapExprs r body)
+        md := by
+  cases g <;> simp [Statement.mapExprs, Stmt.mapExpr, Statements.mapExprs_eq_block,
+    ExprOrNondet.map]
+
+/-- Mapping the expressions of an exit leaves it unchanged. -/
+theorem Statement.mapExprs_exit (l : String) (md : MetaData Expression) :
+    Statement.mapExprs r (.exit l md) = .exit l md := by
+  simp [Statement.mapExprs, Stmt.mapExpr]
+
+end MapExprs
+
+end -- public section
 
 end Core

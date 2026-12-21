@@ -439,6 +439,15 @@ private def mkFunctionCopy (asFunctionNames : Std.HashSet String) (proc : Proced
     | x => x
   { proc with name := funcName, body := body }
 
+/-- The procedure without its implementation, for a procedure marked `unverified`. A caller of a
+    transparent one reads its `$asFunction` twin, and a caller of an opaque one reads its contract,
+    so what is left is a declaration that nothing checks. -/
+private def withoutImplementation (proc : Procedure) : Procedure :=
+  match proc.body with
+  | .Transparent _ => { proc with body := .Opaque [] none [] }
+  | .Opaque postconds _ modif => { proc with body := .Opaque postconds none modif }
+  | _ => proc
+
 /-- Append a free postcondition to a procedure's body postconditions.
     For Opaque and Abstract bodies, the free condition is appended to the
     existing postcondition list. For Transparent bodies, the body is promoted
@@ -555,9 +564,11 @@ def createFunctionsForTransparentBodies (program : LaurelProgram) (options : Lau
         -- axiom mentions get no bridge, since injecting the uninterpreted twin
         -- equation only weakens the solver (turning refutable goals into unknown).
         let proc := redirectCallsInProc redirectNames proc
-        if axiomTwinNames.contains proc.name.text && !redirectNames.contains proc.name.text then
-          addFreePostcondition proc (mkFreePostcondition proc)
-        else proc
+        let proc :=
+          if axiomTwinNames.contains proc.name.text && !redirectNames.contains proc.name.text then
+            addFreePostcondition proc (mkFreePostcondition proc)
+          else proc
+        if proc.isUnverified then withoutImplementation proc else proc
       | _ =>
         -- `BothSuboptimally`: keep calls as-is and tie each procedure to its
         -- twin via a free postcondition, at the cost of fresh symbolic outputs.

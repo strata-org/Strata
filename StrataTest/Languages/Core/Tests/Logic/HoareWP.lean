@@ -713,17 +713,10 @@ error: gen_hoare_vcs: procedure 'Abs' has no body
 example : ContractAfterTransforms pgm "Abs" := by
   gen_hoare_vcs
 
-/-- A type declaration in a body, and a name that a block declares and a statement after the
-    block declares again. -/
+/-- A name that a block declares and a statement after the block declares again. -/
 private def pgmOutside : StrataDDM.Program :=
 #strata
 program Core;
-
-procedure Typed()
-{
-  type T;
-  var a : T;
-};
 
 procedure BlockReuse(out r : int)
 {
@@ -735,13 +728,6 @@ procedure BlockReuse(out r : int)
   r := t;
 };
 #end
-
-/--
-error: gen_hoare_vcs: the transformed body of 'Typed' has a type declaration
--/
-#guard_msgs in
-example : ContractAfterTransforms pgmOutside "Typed" := by
-  gen_hoare_vcs
 
 /--
 error: gen_hoare_vcs: the transformed body of 'BlockReuse' has a name that a block declares and a

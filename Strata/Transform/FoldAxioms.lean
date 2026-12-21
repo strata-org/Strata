@@ -54,7 +54,9 @@ end Core.FoldAxioms
     a precondition, since folding can expand a function body, which is only right where
     its precondition holds. It changes only axioms, so it preserves every fact about
     procedure bodies, and `noBetaRedexes` because a fold that leaves a redex is
-    discarded.
+    discarded. A folded axiom's annotations are the axiom's and those of the function bodies it
+    expands, at the instances the axiom's annotations give, so the types it writes stay well
+    kinded (`typesWellKinded`).
 
     Its contract is declared, not proved. Every fact but `noBetaRedexes` and `typeAnnotated`
     follows from the phase keeping procedures (`ProgramFact.holds_of_procs_eq`), but those two
@@ -65,12 +67,20 @@ def Core.foldAxiomsPhase : Core.PipelinePhase :=
   Core.modelPreservingPipelinePhase "foldAxioms" (maintainsIdentPrefixes := true)
       Core.FoldAxioms.runFoldAxioms
     (requires := factSet![.noPrecondsFromFuncs, .typeAnnotated])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers`, which `stringsToSmt` requires after it,
+    -- are declared, not proved, like every fact of this phase. Believed true: a folded axiom
+    -- takes its annotations from the axiom and the function bodies it expands, at the instances
+    -- the axiom's annotations give, and a fold discards nothing but steps of the evaluator, which
+    -- keeps a trigger where it is; procedures and function bodies are unchanged.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
-                         .armsHaveObligations, .noCFGCycles])
+                         .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
 
 end

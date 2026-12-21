@@ -24,12 +24,13 @@ public import Strata.DL.Lambda.FactoryWF
 import all Strata.DL.Lambda.FactoryProps
 import Strata.Util.HEqProps
 import Strata.Util.HListProps
+import Strata.DL.Lambda.LExprCtorsInProps
 
 /-! # Models read through an opaque-type substitution
 
 A model of a factory `F` read through `σ` (`Interp.substOpaque`) is a model of `F`, when `σ`
 leaves `F` alone and `F`'s functions are well-formed enough to survive the reading
-(`Factory.SubstOpaqueOK`): its sorts are read through `σ` (`TyConstrInterp.substOpaque`), and
+(`FactoryG.SubstOpaqueOK`): its sorts are read through `σ` (`TyConstrInterp.substOpaque`), and
 so are the meanings of its operators (`OpInterp.substOpaque`).
 
 - `LConst.ctorsIn_substOpaque` — constants keep their datatype values naming constructors.
@@ -59,8 +60,8 @@ variable {T : LExprParams}
 section Ctors
 variable {T : LExprParams}
 
-/-- `σ` leaves alone the signature of every function of `F` (`LFunc.SigFixedBy`). -/
-@[expose] def Factory.SigsFixedBy (σ : OpaqueTypeSubst) (F : Factory T) : Prop :=
+/-- `σ` leaves alone the signature of every function of `F` (`LFuncG.SigFixedBy`). -/
+@[expose] def FactoryG.SigsFixedBy (σ : OpaqueTypeSubst) (F : Factory T) : Prop :=
   ∀ f ∈ F.toArray, f.SigFixedBy σ
 
 /-- A sort whose type `σ` leaves alone is a sort `σ` leaves alone. -/
@@ -74,23 +75,18 @@ private theorem isGroundConstr_fixed {F : Factory T}
     (hF : F.SigsFixedBy σ) {n : String} {as : List LSort} {s : LSort}
     (h : F.isGroundConstr n as s = true) :
     s.substOpaque σ = s ∧ LSort.substOpaque.map σ as = as := by
-  unfold Factory.isGroundConstr at h
-  split at h
-  · rename_i f hf
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨-, hout⟩, hin⟩ := h
-    have hfix := hF f (Factory.getElem?_is_some_implies_mem hf)
-    refine ⟨LSort.substOpaque_eq_of_toMonoTy (hout ▸ hfix _ List.mem_cons_self), ?_⟩
-    have hall : ∀ a ∈ as, a.substOpaque σ = a := fun a ha =>
-      LSort.substOpaque_eq_of_toMonoTy (hfix _ (List.mem_cons_of_mem _ (by
-        rw [hin]; exact List.mem_map_of_mem ha)))
-    clear hin hout hfix
-    induction as with
-    | nil => rfl
-    | cons a as ih =>
-      simp only [LSort.substOpaque.map, hall a List.mem_cons_self,
-        ih fun b hb => hall b (List.mem_cons_of_mem _ hb)]
-  · cases h
+  obtain ⟨f, hf, -, hout, hin⟩ := FactoryG.exists_of_isGroundConstr h
+  have hfix := hF f (FactoryG.getElem?_is_some_implies_mem hf)
+  refine ⟨LSort.substOpaque_eq_of_toMonoTy (hout ▸ hfix _ List.mem_cons_self), ?_⟩
+  have hall : ∀ a ∈ as, a.substOpaque σ = a := fun a ha =>
+    LSort.substOpaque_eq_of_toMonoTy (hfix _ (List.mem_cons_of_mem _ (by
+      rw [hin]; exact List.mem_map_of_mem ha)))
+  clear hin hout hfix h
+  induction as with
+  | nil => rfl
+  | cons a as ih =>
+    simp only [LSort.substOpaque.map, hall a List.mem_cons_self,
+      ih fun b hb => hall b (List.mem_cons_of_mem _ hb)]
 
 mutual
 /-- **A well-typed constant whose datatype values name constructors of `F`, whose signatures `σ`
@@ -288,13 +284,13 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
     datatype sorts, the body reads each free variable at its parameter's type, and the parameters
     have distinct names. -/
 theorem interpConsistentBody_substOpaque [hinh : TyConstrInterp.AllInhabited tc]
-    {f : LFunc T} {body : LExpr T.mono}
+    {f : LFunc T} {body : LExprM T}
     (hsig : f.SigFixedBy σ)
     (hbody : body.substOpaque σ = body) (hk : ∀ c ∈ body.getConsts, c.dataSortsKept σ = true)
     (hann : ∀ x ty, (x, some ty) ∈ body.freeVars → (x, ty) ∈ f.inputs.toList)
     (hnd : (f.inputs.toList.map (·.1)).Nodup)
-    (h : LFunc.InterpConsistentBody tc op f body) :
-    LFunc.InterpConsistentBody (tc.substOpaque σ) (op.substOpaque hσ) f body := by
+    (h : LFuncG.InterpConsistentBody tc op f body) :
+    LFuncG.InterpConsistentBody (tc.substOpaque σ) (op.substOpaque hσ) f body := by
   intro vt fv'
   dsimp only
   intro hb args'
@@ -360,9 +356,9 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 
 omit [DecidableEq T.IDMeta] in
 /-- The constants of a substituted expression are the substituted constants. -/
-theorem LExpr.getConsts_substOpaque (e : LExpr T.mono) :
+theorem LExpr.getConsts_substOpaque (e : LExprM T) :
     (e.substOpaque σ).getConsts = e.getConsts.map (LConst.substOpaque σ) := by
-  induction e <;> simp_all [LExpr.substOpaque, LExpr.getConsts]
+  induction e <;> simp_all [LExpr.substOpaque]
 
 omit [DecidableEq T.IDMeta] in
 /-- Substituting after a type substitution on types `σ` leaves alone is a type substitution. -/
@@ -380,7 +376,7 @@ theorem exists_subst_substOpaque (S : Subst) (tys : List LMonoTy)
 omit [DecidableEq T.IDMeta] in
 /-- Related lists of values of expressions at equal lists of types. -/
 theorem denoteArgs_heq_congr {tc : TyConstrInterp} {op : OpInterp tc} {fv : FreeVarVal T tc}
-    {vt : TyVarVal} {args : List (LExpr T.mono)} {tys tys' : List LMonoTy} (h : tys = tys')
+    {vt : TyVarVal} {args : List (LExprM T)} {tys tys' : List LMonoTy} (h : tys = tys')
     (hA : List.Rel₂ (LExpr.HasTypeA []) args tys)
     (hA' : List.Rel₂ (LExpr.HasTypeA []) args tys') :
     HList.ArgsHEq (denoteArgs tc op fv vt .nil args tys hA)
@@ -402,7 +398,7 @@ variable {T : LExprParams}
 /-- `denote_substOpaque` for a closed-context expression whose free variables the substituted
     valuation of `fv₀` values as `fv'` does. -/
 theorem denote_substOpaque_of_agree (fv' : FreeVarVal T (tc.substOpaque σ)) (fv₀ : FreeVarVal T tc)
-    (vt : TyVarVal) {e : LExpr T.mono} {τ : LMonoTy} (h : LExpr.HasTypeA [] e τ)
+    (vt : TyVarVal) {e : LExprM T} {τ : LMonoTy} (h : LExpr.HasTypeA [] e τ)
     (h' : LExpr.HasTypeA [] (e.substOpaque σ) (τ.substOpaque σ))
     (hk : ∀ c ∈ e.getConsts, c.dataSortsKept σ = true)
     (hfv : ∀ x ty, (x, some ty) ∈ e.freeVars →
@@ -416,7 +412,7 @@ theorem denote_substOpaque_of_agree (fv' : FreeVarVal T (tc.substOpaque σ)) (fv
 /-- `denote_substOpaque_of_agree` for lists of arguments. -/
 theorem denoteArgs_substOpaque (fv' : FreeVarVal T (tc.substOpaque σ)) (fv₀ : FreeVarVal T tc)
     (vt : TyVarVal) :
-    ∀ (args : List (LExpr T.mono)) (tys : List LMonoTy)
+    ∀ (args : List (LExprM T)) (tys : List LMonoTy)
       (hA : List.Rel₂ (LExpr.HasTypeA []) args tys)
       (hA' : List.Rel₂ (LExpr.HasTypeA []) (args.map (LExpr.substOpaque σ))
         (tys.map (LMonoTy.substOpaque σ))),
@@ -441,7 +437,7 @@ section Eval3
 variable {T : LExprParams}
 
 /-- The free-variable occurrences of a call's result and arguments. -/
-@[expose] def callOccs (res : LExpr T.mono) (args : List (LExpr T.mono)) :
+@[expose] def callOccs (res : LExprM T) (args : List (LExprM T)) :
     List (Identifier T.IDMeta × Option LMonoTy) :=
   (res :: args).flatMap LExpr.freeVars
 
@@ -503,7 +499,7 @@ omit [DecidableEq T.IDMeta] in
 /-- Substitution keeps the typing of a list of closed expressions whose constants keep their
     datatype values at datatype sorts. -/
 private theorem rel₂_substOpaque (hσ : σ.AvoidsBuiltins) :
-    ∀ {args : List (LExpr T.mono)} {tys : List LMonoTy},
+    ∀ {args : List (LExprM T)} {tys : List LMonoTy},
       List.Rel₂ (LExpr.HasTypeA []) args tys →
       (∀ a ∈ args, ∀ c ∈ a.getConsts, c.dataSortsKept σ = true) →
       List.Rel₂ (LExpr.HasTypeA []) (args.map (LExpr.substOpaque σ))
@@ -543,9 +539,9 @@ theorem interpConsistentEval_call_substOpaque [hinh : TyConstrInterp.AllInhabite
     {F : Factory T} (hF : F.SigsFixedBy σ) {f : LFunc T} {ceval : ConcreteEval T}
     (hsig : f.SigFixedBy σ)
     (hce : f.concreteEval = some ceval) (hnat : f.ConcreteEvalNatural)
-    (hkeep : f.EvalKeepsCtorsIn) (h : LFunc.InterpConsistentEval tc op F f ceval)
+    (hkeep : f.EvalKeepsCtorsIn) (h : LFuncG.InterpConsistentEval tc op F f ceval)
     (vt : TyVarVal) (fv' : FreeVarVal T (tc.substOpaque σ)) (md : T.Metadata) (S : Subst)
-    (args : List (LExpr T.mono)) (res : LExpr T.mono)
+    (args : List (LExprM T)) (res : LExprM T)
     (heval : ceval md (some (f.instTy S)) args = some res)
     (hgA : ∀ a ∈ args, a.CtorsIn F) (hgR : res.CtorsIn F)
     (hU : ∀ x t₁ t₂, (x, some t₁) ∈ callOccs res args → (x, some t₂) ∈ callOccs res args →
@@ -585,7 +581,7 @@ theorem interpConsistentEval_call_substOpaque [hinh : TyConstrInterp.AllInhabite
       (f.inputs.map Prod.snd).map (LMonoTy.subst R) := by
     rw [List.map_map]; exact List.map_congr_left fun ty hty => hin ty hty
   have hinst : (f.instTy S).substOpaque σ = f.instTy R := by
-    simp only [LFunc.instTy, LMonoTy.mkArrow'_substOpaque, hout, hinsR]
+    simp only [LFuncG.instTy, LMonoTy.mkArrow'_substOpaque, hout, hinsR]
   rw [Option.map_some, hinst] at heval'
   have hAso : List.Rel₂ (LExpr.HasTypeA []) (args.map (LExpr.substOpaque σ))
       (((f.inputs.map Prod.snd).map (LMonoTy.subst S)).map (LMonoTy.substOpaque σ)) := by
@@ -636,9 +632,9 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 omit [DecidableEq T.IDMeta] in
 /-- The free-variable occurrences of a renamed expression are the renamed occurrences. -/
 theorem LExpr.freeVars_relabelFvars (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
-    (e : LExpr T.mono) :
+    (e : LExprM T) :
     (e.relabelFvars ρ).freeVars = e.freeVars.map fun p => (ρ p.1 p.2, p.2) := by
-  induction e <;> simp_all [LExpr.relabelFvars, LExpr.freeVars]
+  induction e <;> simp_all [LExpr.relabelFvars]
 
 /-- A renaming that gives the occurrences of `occ` distinct names, one per name and type: the
     `i`-th occurrence is renamed to a name of `i + 1` letters. -/
@@ -668,8 +664,8 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 omit [DecidableEq T.IDMeta] in
 /-- An occurrence in a renamed call is the renaming of an occurrence in the call. -/
 private theorem mem_callOccs_rename
-    {ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta} {res : LExpr T.mono}
-    {args : List (LExpr T.mono)} {y : Identifier T.IDMeta} {oty : Option LMonoTy}
+    {ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta} {res : LExprM T}
+    {args : List (LExprM T)} {y : Identifier T.IDMeta} {oty : Option LMonoTy}
     (h : (y, oty) ∈ callOccs (res.relabelFvars ρ) (args.map (LExpr.relabelFvars ρ))) :
     ∃ x, (x, oty) ∈ callOccs res args ∧ ρ x oty = y := by
   simp only [callOccs, ← List.map_cons, List.flatMap_map, LExpr.freeVars_relabelFvars] at h
@@ -685,7 +681,7 @@ omit [DecidableEq T.IDMeta] in
 private theorem denoteArgs_relabelFvars {tc : TyConstrInterp} {op : OpInterp tc}
     (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) {fv fv₀ : FreeVarVal T tc}
     {vt : TyVarVal} :
-    ∀ (args : List (LExpr T.mono)) (tys : List LMonoTy)
+    ∀ (args : List (LExprM T)) (tys : List LMonoTy)
       (hA : List.Rel₂ (LExpr.HasTypeA []) args tys)
       (hA' : List.Rel₂ (LExpr.HasTypeA []) (args.map (LExpr.relabelFvars ρ)) tys),
       (∀ a ∈ args, ∀ x ty, (x, some ty) ∈ a.freeVars →
@@ -710,8 +706,8 @@ theorem interpConsistentEval_substOpaque [TyConstrInterp.AllInhabited tc] {F : F
     (hsig : f.SigFixedBy σ)
     (hce : f.concreteEval = some ceval) (hnat : f.ConcreteEvalNatural)
     (hren : f.ConcreteEvalRenames) (hkeep : f.EvalKeepsCtorsIn)
-    (h : LFunc.InterpConsistentEval tc op F f ceval) :
-    LFunc.InterpConsistentEval (tc.substOpaque σ) (op.substOpaque hσ) F f ceval := by
+    (h : LFuncG.InterpConsistentEval tc op F f ceval) :
+    LFuncG.InterpConsistentEval (tc.substOpaque σ) (op.substOpaque hσ) F f ceval := by
   intro vt fv' md S args res
   dsimp only
   intro heval hgA hgR hA hR
@@ -772,8 +768,8 @@ theorem axiomsSatisfied_substOpaque [TyConstrInterp.AllInhabited tc] {F : Factor
     (hax : ∀ (f : String) (hf : f ∈ F), ∀ ax ∈ (F[f]).axioms, ax.substOpaque σ = ax ∧
       (∀ c ∈ ax.getConsts, c.dataSortsKept σ = true) ∧
       ∀ x t₁ t₂, (x, some t₁) ∈ ax.freeVars → (x, some t₂) ∈ ax.freeVars → t₁ = t₂)
-    (h : Factory.AxiomsSatisfied tc op F) :
-    Factory.AxiomsSatisfied (tc.substOpaque σ) (op.substOpaque hσ) F := by
+    (h : FactoryG.AxiomsSatisfied tc op F) :
+    FactoryG.AxiomsSatisfied (tc.substOpaque σ) (op.substOpaque hσ) F := by
   intro f hf ax hmem vt fv' hty
   obtain ⟨hfix, hk, hU⟩ := hax f hf ax hmem
   let fv₀ := pullbackFv hσ tc fv' vt ax.freeVars
@@ -994,7 +990,7 @@ private theorem All_of_argsHEq {tc₁ tc₂ : TyConstrInterp}
 
 /-- A sort `σ` sends a datatype sort to is a datatype sort, when `σ` leaves the constructors'
     signatures alone. -/
-theorem Factory.IsDatatypeSort.substOpaque {F : Factory T}
+theorem FactoryG.IsDatatypeSort.substOpaque {F : Factory T}
     (hsig : F.SigsFixedBy σ)
     {s : LSort} (h : F.IsDatatypeSort s) : F.IsDatatypeSort (s.substOpaque σ) := by
   obtain ⟨g, hg, hc, vt, rfl⟩ := h
@@ -1098,7 +1094,7 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 /-- **The premises under which a model of `F` read through `σ` is a model of `F`**
     (`Interp.substOpaque`): `σ` leaves `F` alone, and `F`'s functions are well-formed enough to
     survive the reading. -/
-structure Factory.SubstOpaqueOK (σ : OpaqueTypeSubst) (F : Factory T) : Prop where
+structure FactoryG.SubstOpaqueOK (σ : OpaqueTypeSubst) (F : Factory T) : Prop where
   /-- `σ` leaves alone the signature of every function of `F`. -/
   sig : F.SigsFixedBy σ
   /-- Every constructor returns its type constructor applied to its type arguments. -/
@@ -1122,13 +1118,13 @@ structure Factory.SubstOpaqueOK (σ : OpaqueTypeSubst) (F : Factory T) : Prop wh
 
 /-- **A model of `F` read through `σ` is a model of `F`**: the sorts of the model are read through
     `σ` (`TyConstrInterp.substOpaque`), and so are the meanings of the operators
-    (`OpInterp.substOpaque`). The premises are `Factory.SubstOpaqueOK`. -/
+    (`OpInterp.substOpaque`). The premises are `FactoryG.SubstOpaqueOK`. -/
 noncomputable def Interp.substOpaque {F : Factory T} (hσ : σ.AvoidsBuiltins)
     (h : F.SubstOpaqueOK σ)
     (I : Interp F) : Interp F :=
   haveI := I.allInhabited
   have hmem : ∀ (f : String) (hf : f ∈ F), F[f] ∈ F.toArray :=
-    fun f hf => Factory.getElem_mem_toArray F f hf
+    fun f hf => FactoryG.getElem_mem_toArray F f hf
   { tcInterp := I.tcInterp.substOpaque σ
     opInterp := I.opInterp.substOpaque hσ
     allInhabited := ⟨fun _ _ => SortDenote.inhabited I.tcInterp I.allInhabited.inhabited _⟩

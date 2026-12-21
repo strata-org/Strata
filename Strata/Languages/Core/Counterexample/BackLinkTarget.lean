@@ -74,23 +74,113 @@ of its derived unit), by `directAssertionBackLink`. -/
         let top : CexA Expression Command :=
           { cfg := .stmts st inTop.cfg.getEnv,
             oracle := inTop.oracle }
-        if check replayFuelGuess top then ⟨[], some (top, replayFuelGuess)⟩
-        else ⟨[top], none⟩
+        if check replayFuelGuess top then ⟨[], .confirmed top replayFuelGuess⟩
+        else ⟨[top], .unconfirmed incoming.reason⟩
+
+/-! ### Back-links that share a stage's work in sequence
+
+A linked phase's back-link may run more than one metered replay for one outcome: a primary
+run, then a fallback where the primary claims nothing. All of them draw on the phase's one
+share of the work budget (`LiftWorkBudget`), in sequence: each run starts from the steps the
+runs before it left. `WorkCheck` and `WorkLink` are a check and a back-link run from a given
+number of steps, which also return the steps they leave; `WorkLink.at w` is the back-link
+that runs from `w` steps. -/
+
+/-- A check run from a number of steps of work: from a fuel, a counterexample and `w` steps,
+    whether it accepts the counterexample, and the steps it leaves. -/
+abbrev WorkCheck := Nat → CexA Expression Command → Nat → Bool × Nat
+
+/-- A back-link run from a number of steps of work: from the input unit, the outcome at the
+    phase's output and `w` steps, the outcome at the input unit and the steps it leaves. -/
+structure WorkLink where
+  /-- The name the link reports under. -/
+  name : String
+  /-- The outcome at the input unit and the steps left, from `w` steps. -/
+  liftW : List (Stmt Expression Command) → BackLinkOutcome Expression Command → Nat →
+    BackLinkOutcome Expression Command × Nat
+
+/-- The back-link that runs `l` from `w` steps of work. -/
+@[expose] def WorkLink.at (l : WorkLink) (w : Nat) : BackLink Expression Command Command where
+  name := l.name
+  lift st o := (l.liftW st o w).1
+
+/-- A back-link that runs no metered work, as a `WorkLink`: it leaves every step. -/
+@[expose] def WorkLink.ofLink (l : BackLink Expression Command Command) : WorkLink where
+  name := l.name
+  liftW st o w := (l.lift st o, w)
+
+/-- `l`, lifting nothing (and spending nothing) at an empty unit. -/
+@[expose] def WorkLink.guardEmptyUnit (l : WorkLink) : WorkLink where
+  name := l.name
+  liftW st o w := if st.isEmpty then (.empty, w) else l.liftW st o w
+
+/-- `fallback` where `primary` translates nothing of a non-empty chain, from the steps
+    `primary` leaves. -/
+@[expose] def WorkLink.orElseIfEmpty (primary fallback : WorkLink) : WorkLink where
+  name := primary.name
+  liftW st o w :=
+    let r := primary.liftW st o w
+    if r.1.chain.isEmpty && !o.chain.isEmpty then fallback.liftW st o r.2 else r
+
+/-- `fallback`'s outcome where `primary` claims nothing and `fallback`, run from the steps
+    `primary` leaves, does; where neither does, `primary`'s outcome with `fallback`'s reason
+    above `primary`'s (`UnconfirmedReason.above`). -/
+@[expose] def WorkLink.preferClaim (primary fallback : WorkLink) : WorkLink where
+  name := primary.name
+  liftW st o w :=
+    let r := primary.liftW st o w
+    if r.1.claim.isNone then
+      let r' := fallback.liftW st o r.2
+      if r'.1.claim.isSome then r'
+      else (⟨r.1.slices, .unconfirmed (r.1.reason.above r'.1.reason)⟩, r'.2)
+    else r
+
+/-- `directCheckedBackLink` with a check run from the steps of work it is given: the rebuilt
+    top claims the target when `check` accepts it at the shared replay fuel. -/
+@[expose] def directCheckedWorkLink (name : String) (check : WorkCheck) : WorkLink where
+  name := name
+  liftW := fun st incoming w =>
+    match incoming.chain.head? with
+    | none => (.empty, w)
+    | some inTop =>
+      if st.isEmpty then (.empty, w) else
+        let top : CexA Expression Command :=
+          { cfg := .stmts st inTop.cfg.getEnv,
+            oracle := inTop.oracle }
+        let d := check replayFuelGuess top w
+        (if d.1 then ⟨[], .confirmed top replayFuelGuess⟩
+         else ⟨[top], .unconfirmed (incoming.reason.above (.ofLeft d.2))⟩, d.2)
+
+/-- The loop-VC walk of `id` as a check from the steps it is given (`targetWalkWork`): it
+    accepts when the walk decides `true`. -/
+@[expose] def loopVCWorkCheck (π : String → Option Procedure) (id : LoopVCId) : WorkCheck :=
+  fun f c w =>
+    let r := targetWalkWork π (loopVCFire id f) f c w
+    (r.1 == some true, r.2)
+
+/-- The point-check walk of `id` as a check from the steps it is given (`targetWalkWork`): it
+    accepts when the walk decides `true`. -/
+@[expose] def pointWorkCheck (π : String → Option Procedure) (id : PointCheckId) : WorkCheck :=
+  fun f c w =>
+    let r := targetWalkWork π (pointFire id f) f c w
+    (r.1 == some true, r.2)
 
 /-- Direct back-link for a loop-VC target. -/
-@[expose] def directLoopVCBackLink (π : String → Option Procedure) (id : LoopVCId)
+@[expose] def directLoopVCBackLink [LiftWorkBudget] (π : String → Option Procedure) (id : LoopVCId)
     (name : String) : BackLink Expression Command Command :=
-  directCheckedBackLink name (loopVCRun π id)
+  directCheckedBackLink name fun f c => loopVCRunW π id f c == some true
 
 /-- Direct back-link for a point-check target. -/
-@[expose] def directPointBackLink (π : String → Option Procedure) (id : PointCheckId)
+@[expose] def directPointBackLink [LiftWorkBudget] (π : String → Option Procedure)
+    (id : PointCheckId)
     (name : String) : BackLink Expression Command Command :=
-  directCheckedBackLink name (pointRun π id)
+  directCheckedBackLink name fun f c => pointRunW π id f c == some true
 
 /-- **The direct back-link of a target**: `directAssertionBackLink` for an assertion and
     for a declaration check (at its assertion), the checked direct back-link deciding by
     `loopVCRun` for a loop VC and by `pointRun` for a point check. -/
-@[expose] def directTargetBackLink (π : String → Option Procedure) (name : String) :
+@[expose] def directTargetBackLink [LiftWorkBudget] (π : String → Option Procedure)
+    (name : String) :
     Target → BackLink Expression Command Command
   | .assert a => directAssertionBackLink π a name
   | .loopVC id => directLoopVCBackLink π id name
@@ -127,7 +217,7 @@ abbrev ForwardChainT.inputUnits {π} {links Ts} {st st' : List (Stmt Expression 
 
 /-- The call-elimination back-link over `Target`: `callElimBackLink` for an assertion
     target, the direct back-link of the target otherwise. -/
-@[expose] def callElimBackLinkT (π : String → Option Procedure)
+@[expose] def callElimBackLinkT [LiftWorkBudget] (π : String → Option Procedure)
     (origins : List CallElim.CallOrigin) : Target → BackLink Expression Command Command
   | .assert a => callElimBackLink π a origins
   | t => directTargetBackLink π "callElim" t

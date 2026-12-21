@@ -12,10 +12,10 @@ meta import Strata.Languages.Cortex.LangDef
 `exprSafeOps` admits an operator when it is `Null`, a constructor of the factory annotated at
 an instance of its declaration, a destructor of a datatype with one constructor, or an operator
 whose results hold no reference. It reads the factory's declarations, here the constructor
-`Holder.mk : Ref → Holder` and the destructor `Holder..n : Holder → Ref` of a datatype `Holder`
-whose field `n` holds a `Box`, and the constructors and the destructor `Opt..r : Opt → Ref` of a
-datatype `Opt = None | Some(r : Ref)` with two constructors.
--/
+`Holder.mk : Composite → Holder` and the destructor `Holder..n : Holder → Composite` of a datatype
+`Holder` whose field `n` holds a `Box`, and the constructors and the destructor
+`Opt..r : Opt → NullableRef<$Composite>` of a datatype `Opt = None | Some(r : NullableRef<Box>)`
+with two constructors. -/
 
 namespace Cortex.SafeOpsExamplesTest
 
@@ -24,14 +24,18 @@ open Imperative Lambda Cortex Cortex.Sem
 /-- The type `Holder`. -/
 meta def holderTy : LMonoTy := .tcons "Holder" []
 
+/-- The nullable reference type `NullableRef<$Composite>`, the erasure of `NullableRef<C>` at a
+class `C`. -/
+meta def nullTy : LMonoTy := .tcons nullableName [compositeTy]
+
 /-- The composite type `Box`. -/
 meta def boxTy : LMonoTy := .tcons "Box" []
 
-/-- `Holder.mk` and `Holder..n`, at the types the relation reads them, `Box` read as `Ref`. -/
+/-- `Holder.mk` and `Holder..n`, at the types the relation reads them, `Box` read as `Composite`. -/
 meta def holderFuncs : Array (LFunc Core.CoreLParams) :=
-  #[LFunc.mk ⟨"Holder.mk", ()⟩ (isConstr := true) (inputs := [(⟨"n", ()⟩, refTy)])
+  #[LFuncG.mk ⟨"Holder.mk", ()⟩ (isConstr := true) (inputs := [(⟨"n", ()⟩, compositeTy)])
       (output := holderTy),
-    LFunc.mk ⟨"Holder..n", ()⟩ (inputs := [(⟨"x", ()⟩, holderTy)]) (output := refTy)]
+    LFuncG.mk ⟨"Holder..n", ()⟩ (inputs := [(⟨"x", ()⟩, holderTy)]) (output := compositeTy)]
 
 /-- The variable `n`. -/
 meta def var (n : String) : Core.Expression.Ident := ⟨n, ()⟩
@@ -64,14 +68,16 @@ meta def holderProg : UnorderedProgram :=
 -- The check accepts the program that builds a `Holder` and reads its reference back.
 #guard holderProg.safeOps holderFuncs
 
--- `Obj(5, Box$Tag)` builds a reference out of nothing: refused.
+-- `NullableRef..value!(n)` has no object that the model fixes when `n` is null: refused.
 #guard !(prog [.cmd (.init (var "x") (.forAll [] boxTy) .nondet .empty),
-    .cmd (.set (var "x") (.det (objT (.intConst Core.coreLoc 5) (tagConst "Box"))) .empty)]).safeOps
+    .cmd (.init (var "n") (.forAll [] (.tcons nullableName [boxTy])) .nondet .empty),
+    .cmd (.set (.var (var "x"))
+      (.det (nullableValueT (.tcons nullableName [boxTy]) (mkFvar "n"))) .empty)]).safeOps
   holderFuncs
 
 -- `mkRef(5)`, with `mkRef` annotated `int → Box` and no constructor or destructor: refused.
 #guard !(prog [.cmd (.init (var "x") (.forAll [] boxTy) .nondet .empty),
-    .cmd (.set (var "x")
+    .cmd (.set (.var (var "x"))
       (.det (apiCall "mkRef" [.int] boxTy [.intConst Core.coreLoc 5])) .empty)]).safeOps
   holderFuncs
 
@@ -87,21 +93,23 @@ meta def holderProg : UnorderedProgram :=
         [mkFvar "m", .intConst Core.coreLoc 1])) .empty)]).safeOps holderFuncs
 
 -- The check reads the annotation and the declarations.
-#guard !safeOp holderFuncs "Obj" (.arrow .int (.arrow tagTy refTy))
+#guard !safeOp holderFuncs "NullableRef..value!" (.arrow nullTy compositeTy)
 #guard !safeOp holderFuncs "f" (.arrow (.ftvar "a") (.ftvar "a"))
-#guard !safeOp holderFuncs "mkRef" (.arrow .int refTy)
+#guard !safeOp holderFuncs "mkRef" (.arrow .int nullTy)
+#guard !safeOp holderFuncs "mkRef" (.arrow .int compositeTy)
 #guard !safeOp holderFuncs "Holder.mk" (.arrow .int holderTy)
+#guard !safeOp holderFuncs "Holder.mk" (.arrow nullTy holderTy)
 #guard safeOp holderFuncs "mkRef" (.arrow .int .int)
-#guard safeOp holderFuncs "Holder.mk" (.arrow refTy holderTy)
-#guard safeOp holderFuncs "Holder..n" (.arrow holderTy refTy)
+#guard safeOp holderFuncs "Holder.mk" (.arrow compositeTy holderTy)
+#guard safeOp holderFuncs "Holder..n" (.arrow holderTy compositeTy)
 -- A destructor is admitted only at the type of a field of the constructor. At `Holder → int`
 -- `Holder..n` is no admitted destructor; `safeOp` still admits it, since an `int` holds no
 -- reference.
 #guard !destrAnn holderFuncs "Holder..n" (.arrow holderTy .int)
 #guard safeOp holderFuncs "Holder..n" (.arrow holderTy .int)
-#guard !safeOp holderFuncs "Holder..m" (.arrow holderTy refTy)
-#guard !safeOp holderFuncs "Holder..n" (.arrow (.tcons "Holder" [.int]) refTy)
-#guard safeOp holderFuncs "Null" refTy
+#guard !safeOp holderFuncs "Holder..m" (.arrow holderTy compositeTy)
+#guard !safeOp holderFuncs "Holder..n" (.arrow (.tcons "Holder" [.int]) compositeTy)
+#guard safeOp holderFuncs "Ref.null" refTy
 
 -- A literal of a sort that holds no reference: accepted.
 #guard exprSafeOps holderFuncs (.intConst Core.coreLoc 5)
@@ -114,21 +122,23 @@ meta def holderProg : UnorderedProgram :=
 /-- The type `Opt`. -/
 meta def optTy : LMonoTy := .tcons "Opt" []
 
-/-- The constructors of `Opt = None | Some(r : Ref)` and the destructor `Opt..r : Opt → Ref`. -/
+/-- The constructors of `Opt = None | Some(r : NullableRef<Box>)` and the destructor `Opt..r`, at
+the types the relation reads them. -/
 meta def optFuncs : Array (LFunc Core.CoreLParams) :=
-  #[LFunc.mk ⟨"Opt.None", ()⟩ (isConstr := true) (inputs := []) (output := optTy),
-    LFunc.mk ⟨"Opt.Some", ()⟩ (isConstr := true) (inputs := [(⟨"r", ()⟩, refTy)])
+  #[LFuncG.mk ⟨"Opt.None", ()⟩ (isConstr := true) (inputs := []) (output := optTy),
+    LFuncG.mk ⟨"Opt.Some", ()⟩ (isConstr := true) (inputs := [(⟨"r", ()⟩, nullTy)])
       (output := optTy),
-    LFunc.mk ⟨"Opt..r", ()⟩ (inputs := [(⟨"x", ()⟩, optTy)]) (output := refTy)]
+    LFuncG.mk ⟨"Opt..r", ()⟩ (inputs := [(⟨"x", ()⟩, optTy)]) (output := nullTy)]
 
 -- The destructor of a datatype with two constructors: refused, since `Opt..r(None)` has no value
 -- that the model fixes.
-#guard !destrAnn optFuncs "Opt..r" (.arrow optTy refTy)
-#guard !safeOp optFuncs "Opt..r" (.arrow optTy refTy)
-#guard safeOp optFuncs "Opt.Some" (.arrow refTy optTy)
+#guard !destrAnn optFuncs "Opt..r" (.arrow optTy nullTy)
+#guard !safeOp optFuncs "Opt..r" (.arrow optTy nullTy)
+#guard safeOp optFuncs "Opt.Some" (.arrow nullTy optTy)
 
 -- `select` over `Map int Box` returns a `Box`, which no constructor builds: refused.
-#guard !safeOp holderFuncs "select" (.arrow (.tcons "Map" [.int, refTy]) (.arrow .int refTy))
+#guard !safeOp holderFuncs "select"
+  (.arrow (.tcons "Map" [.int, compositeTy]) (.arrow .int compositeTy))
 #guard !(prog [.cmd (.init (var "m") (.forAll [] (.tcons "Map" [.int, boxTy])) .nondet .empty),
     .cmd (.init (var "y") (.forAll [] boxTy)
       (.det (apiCall "select" [.tcons "Map" [.int, boxTy], .int] boxTy

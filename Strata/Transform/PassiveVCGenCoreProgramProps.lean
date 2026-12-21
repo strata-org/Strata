@@ -31,11 +31,6 @@ open Imperative Imperative.BigStep
 
 public section
 
-/-- The unconstrained declaration of an obligation variable at its type (the declarations
-    `obligationProc` puts first). -/
-def obVarDecl (xt : Expression.Ident × Lambda.LMonoTy) : Statement :=
-  Statement.init xt.1 (Lambda.LTy.forAll [] xt.2) .nondet .empty
-
 /-- The Boolean declaration of a definition of the verification conditions. -/
 def obDefStmt (d : Expression.Ident × Expression.Expr) : Statement :=
   Statement.init d.1 (Lambda.LTy.forAll [] .bool) (.det d.2) .empty

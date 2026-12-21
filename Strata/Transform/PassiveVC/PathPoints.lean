@@ -113,10 +113,10 @@ private theorem predMapWith_length {B : Type} (f : B → List String) (blocks : 
     (st.2.1.toList ++ allSuccs st.2.2.toList).count e ≤
       if st.1.contains e = true ∧ T.contains e = false then 1 else 0)
 
-/-- An edge block `mkBlock [] [s]` adds the one successor `s`. -/
+/-- An edge block `mkBlock [] s s` adds the one successor `s`. -/
 private theorem allSuccs_push_edge {P : PureExpr} (L : List (String × PBlock P)) (e s : String) :
-    allSuccs (L ++ [(e, mkBlock [] [s])]) = allSuccs L ++ [s] := by
-  simp [allSuccs, mkBlock, PBlock.succs, NondetTransferCmd.targets]
+    allSuccs (L ++ [(e, mkBlock [] s s)]) = allSuccs L ++ [s] := by
+  simp [allSuccs, mkBlock, PBlock.succs, TransferCmd.targets]
 
 /-- The inner loop of `splitBlock` keeps `CritInner`. -/
 private theorem critInner_fold {P : PureExpr} (p : PCFG P) (l : String) (T : Std.HashSet String)
@@ -236,30 +236,37 @@ private theorem critOuter_fold {P : PureExpr} (p : PCFG P) :
       have hC := critInner_fold p x.1 T h1 x.2.succs [] (T, #[], #[]) hS
         ⟨fun _ h => h, by simp, by simp [allSuccs], by simp [allSuccs]⟩
       simp only [List.nil_append] at hI hC
-      generalize x.2.succs.foldl (splitSucc p x.1) (T, #[], #[]) = r at hI hC ⊢
+      have hlen := splitSucc_fold_size p x.1 x.2.succs (T, #[], #[])
+      generalize x.2.succs.foldl (splitSucc p x.1) (T, #[], #[]) = r at hI hC hlen ⊢
       obtain ⟨-, i2, -, -, -⟩ := hI
       obtain ⟨c1, c2, c3, c4⟩ := hC
-      have hO : allSuccs (out.push (x.1,
-          { cmds := x.2.cmds, transfer := .goto r.2.1.toList x.2.2.2, md := x.2.md }) ++
-            r.2.2).toList =
-          allSuccs out.toList ++ (r.2.1.toList ++ allSuccs r.2.2.toList) := by
-        simp [allSuccs, PBlock.succs, NondetTransferCmd.targets]
+      have hsub := TransferCmd.targets_withTargets_sublist x.2.transfer r.2.1.toList
+        (by simp [hlen]; rfl)
+      have hO : (allSuccs (out.push (x.1,
+          { cmds := x.2.cmds, transfer := x.2.transfer.withTargets r.2.1.toList, md := x.2.md }) ++
+            r.2.2).toList).Sublist
+          (allSuccs out.toList ++ (r.2.1.toList ++ allSuccs r.2.2.toList)) := by
+        simp only [allSuccs, Array.toList_append, Array.toList_push, List.flatMap_append,
+          List.flatMap_cons, List.flatMap_nil, List.append_nil, List.append_assoc]
+        exact (List.Sublist.refl _).append (hsub.append (.refl _))
       refine ⟨fun y hy => c1 y (h1 y hy), fun lb hlb h2le => ?_, fun s hs0 hs1 => ?_,
         fun e he0 => ?_⟩
       · simp only [Array.toList_append, Array.toList_push, List.mem_append, List.mem_singleton]
           at hlb
         rcases hlb with (hlb | rfl) | hlb
         · exact h2 lb hlb h2le
-        · exact fun s hs => c2 s (by simpa [PBlock.succs, NondetTransferCmd.targets] using hs)
+        · exact fun s hs => c2 s (by simpa using hsub.subset hs)
         · obtain ⟨-, -, t, -, ht⟩ := i2 lb hlb
           rw [ht] at h2le
-          simp [mkBlock, PBlock.succs, NondetTransferCmd.targets] at h2le
+          simp [mkBlock, PBlock.succs, TransferCmd.targets] at h2le
       · have ho := h3 s hs0 hs1
         have hi := c3 s hs0 hs1
-        rw [hO, hX']
+        refine Nat.le_trans (hO.count_le s) ?_
+        rw [hX']
         simp only [List.count_append] at hi ⊢
         omega
-      · rw [hO, List.count_append]
+      · refine Nat.le_trans (hO.count_le e) ?_
+        rw [List.count_append]
         have ho := h4 e he0
         have hi := c4 e he0
         by_cases hT : T.contains e = true
@@ -393,12 +400,12 @@ theorem EvalCmdE.written {F : Expression.Factory} {σs σs' : SemanticStore Expr
   | eval_set _ hu _ _ =>
     obtain ⟨-, hs, -⟩ := hu
     simp only [cmdWrites, Cmd.definedVars, Cmd.modifiedVars, List.nil_append,
-      List.mem_singleton] at hx
+      Expression.locVars_eq, List.mem_singleton] at hx
     rw [hx, hs]; rfl
   | eval_set_nondet hu _ _ =>
     obtain ⟨-, hs, -⟩ := hu
     simp only [cmdWrites, Cmd.definedVars, Cmd.modifiedVars, List.nil_append,
-      List.mem_singleton] at hx
+      Expression.locVars_eq, List.mem_singleton] at hx
     rw [hx, hs]; rfl
   | eval_assert | eval_assume | eval_cover => simp [cmdWrites, Cmd.definedVars,
       Cmd.modifiedVars] at hx

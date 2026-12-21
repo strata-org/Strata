@@ -37,17 +37,11 @@ abbrev VarSet := Std.HashSet String
 
 /-- The free variables of `e`. -/
 def exprVars (e : Expr) : List String :=
-  (HasFvars.getFvars (P := Core.Expression) e).map (·.name)
+  (LocExpr.fvs e).map (·.name)
 
 /-- The operators that occur in `e`. -/
-def exprOps : Expr → List String
-  | .op _ o _ => [o.name]
-  | .app _ f a => exprOps f ++ exprOps a
-  | .ite _ c t e => exprOps c ++ exprOps t ++ exprOps e
-  | .eq _ a b => exprOps a ++ exprOps b
-  | .abs _ _ _ b => exprOps b
-  | .quant _ _ _ _ tr b => exprOps tr ++ exprOps b
-  | _ => []
+def exprOps (e : Expr) : List String :=
+  (LocExpr.ops e).map (·.name)
 
 /-- Whether evaluating `e` always succeeds and carries no proof obligation:
 every operator in `e` is a function of Core's factory that has no
@@ -57,26 +51,27 @@ stops the interpreter when it does not hold. An operator that Core's factory
 does not have, such as a function of one of the program's datatypes, counts as
 having one. -/
 def isTotal (e : Expr) : Bool :=
-  (exprOps e).all fun o => match Core.Factory.get? o with
+  !e.hasRead && (exprOps e).all fun o => match Core.Factory.get? o with
     | some f => f.preconditions.isEmpty
     | none => false
 
 /-- Whether the right-hand side of a `set` or an `init` is total: a havoc, or
 a total expression. Only an assignment with a total right-hand side may be
 deleted. -/
-def rhsIsTotal : ExprOrNondet Core.Expression → Bool
+def rhsIsTotal : ExprOrNondet CortexExpression → Bool
   | .det e => isTotal e
   | .nondet => true
 
 /-- The expressions that a command evaluates. -/
 def cmdExprs : IRCmd → List Expr
-  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
-  | .cmd (.init _ _ .nondet _) | .cmd (.set _ .nondet _) => []
+  | .cmd (.init _ _ (.det e) _) => [e]
+  | .cmd (.set l (.det e) _) => l.exprs ++ [e]
+  | .cmd (.init _ _ .nondet _) => []
+  | .cmd (.set l .nondet _) => l.exprs
   | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
   | .cast _ _ e _ _ => [e]
-  | .new .. => []
-  | .readField _ o _ _ | .instanceOf _ o _ _ => [o]
-  | .writeField o _ v _ => [o, v]
+  | .new _ _ is _ => is.map Prod.snd
+  | .instanceOf _ o _ _ => [o]
   | .newArray _ _ len _ => [len]
   | .readElem _ a i _ _ => [a, i]
   | .writeElem a i v _ _ => [a, i, v]
@@ -94,9 +89,8 @@ def invariantUses (b : Body) (l : Label) : List String :=
     if inv.header == l then inv.invariants.flatMap fun (_, e) => exprVars e else []
 
 /-- The variables that a transfer reads. -/
-def transferUses : DetTransferCmd Label Core.Expression → List String
-  | .condGoto c _ _ _ => exprVars c
-  | .finish _ => []
+def transferUses (tr : TransferCmd Label CortexExpression) : List String :=
+  tr.guards.flatMap exprVars
 
 /-- Whether a command can leave its block through an exception handler. -/
 def mayThrow : IRCmd → Bool
@@ -134,7 +128,8 @@ private def sweep (outputs : List String) (b : Body) (info : Info) : Info × Boo
   b.cfg.blocks.reverse.foldl (init := (info, false)) fun (info, grew) (l, blk) =>
     let out : VarSet := match blk.transfer with
       | .finish _ => Std.HashSet.ofList outputs
-      | .condGoto _ lt lf _ => (info.liveInOf lt).insertMany (info.liveInOf lf)
+      | .condGoto _ lt lf _ | .nondetGoto lt lf _ =>
+        (info.liveInOf lt).insertMany (info.liveInOf lf)
     let hl : VarSet := b.handlers.foldl (init := {}) fun acc h =>
       if h.covered.contains l then acc.insertMany ((info.liveInOf h.target).erase h.binder.name) else acc
     let live := (blk.cmds.foldr (liveBeforeCmd hl) (liveBeforeTransfer out blk)).insertMany

@@ -20,11 +20,11 @@ split CFG has no cycle. -/
 namespace Imperative.PassiveVCGen.DanglingTest
 open Imperative Imperative.PassiveVCGen
 
-/-- `a: goto [b, f]; f: goto [b]; b: goto [d]; d: goto ["$edge$a$b"]`, the last target
-    labelling no block. -/
+/-- `a: goto b, f; f: goto b; b: goto d; d: goto "$edge$a$b"`, the last target labelling no
+    block. -/
 def danglingCfg : PCFG Core.Expression := { entry := "a", blocks := [
-  ("a", mkBlock [] ["b", "f"]), ("f", mkBlock [] ["b"]), ("b", mkBlock [] ["d"]),
-  ("d", mkBlock [] ["$edge$a$b"])] }
+  ("a", mkBlock [] "b" "f"), ("f", mkBlock [] "b" "b"), ("b", mkBlock [] "d" "d"),
+  ("d", mkBlock [] "$edge$a$b" "$edge$a$b")] }
 
 #guard reachableCycleLabels danglingCfg == []
 

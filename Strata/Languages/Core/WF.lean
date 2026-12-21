@@ -84,7 +84,6 @@ def WFStatementProp (p : Program) (stmt : Statement) : Prop := match stmt with
            (invariant : List (String × Expression.Expr)) (body : Block) _ =>
      WFloopProp (CmdExt Expression) p guard measure invariant body
   | .exit (label : String) _ => WFexitProp p label
-  | .typeDecl _ _ => True  -- Type declarations are always well-formed
 
 abbrev WFStatementsProp (p : Program) := Forall (WFStatementProp p)
 
@@ -100,14 +99,6 @@ structure WFPrePostProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedu
 
 structure WFPreProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.Check)
   : Prop extends WFPrePostProp p d pp where
-  /-- A precondition carries no `old `-prefixed free variable. Unlike a
-      postcondition, a precondition is evaluated in the pre-state, where an
-      `old p` reference has no meaning; type checking rejects it because the
-      `old` bindings for inout parameters are only introduced when checking
-      postconditions and the body, not preconditions. This is the pre-state
-      counterpart of `WFPostProp.oldOnlyInout`. -/
-  noOldFvars : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
-    ¬ CoreIdent.isOldIdent id
   /-- Every free variable of a precondition is a formal of the procedure: an input or an output.
       A precondition is checked at a call on the callee's entry frame, which binds the formals.
       Call elimination asserts the precondition in the caller with each formal replaced by the
@@ -118,10 +109,6 @@ structure WFPreProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.C
 
 structure WFPostProp (p : Program) (d : Procedure) (pp : CoreLabel × Procedure.Check)
   : Prop extends WFPrePostProp p d pp where
-  /-- An `old`-prefixed free variable of a postcondition is `old x` for an in-out formal `x`. -/
-  oldOnlyInout : ∀ id ∈ Imperative.HasFvars.getFvars (P := Expression) pp.2.expr,
-    CoreIdent.isOldIdent id → id ∈ ListMap.keys (d.header.getInoutParams.map
-      (fun (x, ty) => (CoreIdent.mkOld x.name, ty)))
   /-- Every free variable of a postcondition is a formal of the procedure, or `old x` for an
       in-out formal `x`.  A postcondition is read on the callee's frame at the end of its body,
       which binds the formals and the `old` values of the in-out formals.  Call elimination
@@ -172,8 +159,10 @@ the same block, since a block dominates itself. The per-block type check rejects
 such a read (the local is not yet in scope), but that is not part of this
 structure. Nor does it rule out two `init`s of one local on a single path through
 dominance-incomparable blocks (`entry → D → E` plus `entry → E`): `CFG.typeCheck`
-rejects that with `checkInitsNotReachable`, whose result is not yet proved to
-match a reachability property and so is not a conjunct here. The header-collision
+rejects that with `checkInitsNotReachable`. That check is not a conjunct here;
+what is proved of its search `initsNotReachableB` is soundness: when it accepts,
+no reachable declarer of a local reaches another reachable declarer of the same local
+(`Procedure.initsNotReachableSound_holds`). The header-collision
 and type-agreement checks (`checkInitsNotHeader`, `checkInitTypesAgree`) are not
 part of it either, nor is a collision with a global name (rejected by the
 per-block check). `WFCFGProp` is about scoping and shape only; it makes no
@@ -181,7 +170,7 @@ typing claim. -/
 
 /-- The `init` targets declared by a basic block, in order. `Command.definedVars`
 yields `[x]` for `init x` and `[]` for every other command. -/
-@[expose] def blockInitVars (blk : DetBlock String Command Expression) : List Expression.Ident :=
+@[expose] def blockInitVars (blk : BasicBlock String Command Expression) : List Expression.Ident :=
   blk.cmds.flatMap Command.definedVars
 
 /-- Every `init` target declared anywhere in a CFG. -/
@@ -191,12 +180,12 @@ yields `[x]` for `init x` and `[]` for every other command. -/
 /-- Every variable a block *reads*: the fvars of its commands (`Command.readVars`
 covers init/set right-hand sides, assert/assume/cover expressions, and call
 `inArg`/`inoutArg` reads) plus its transfer guard's fvars. -/
-@[expose] def blockReadVars (blk : DetBlock String Command Expression) : List Expression.Ident :=
+@[expose] def blockReadVars (blk : BasicBlock String Command Expression) : List Expression.Ident :=
   (blk.cmds.flatMap Command.readVars) ++ blk.transfer.guardFvars
 
 /-- Every variable a block *assigns*. `Command.modifiedVars` covers `set` targets
 and call `outArg`/`inoutArg` write targets. -/
-@[expose] def blockSetTargets (blk : DetBlock String Command Expression) : List Expression.Ident :=
+@[expose] def blockSetTargets (blk : BasicBlock String Command Expression) : List Expression.Ident :=
   blk.cmds.flatMap Command.modifiedVars
 
 /-- Well-formedness of a `DetCFG` procedure body. -/
@@ -240,8 +229,8 @@ structure WFProcedureProp (p : Program) (d : Procedure) : Prop where
       false).Nodup
   inputsNodup : (ListMap.keys d.header.inputs).Nodup
   outputsNodup : (ListMap.keys d.header.outputs).Nodup
-  ioNotOld : ∀ id ∈ ListMap.keys d.header.inputs ++ ListMap.keys d.header.outputs,
-      ∀ x, id ≠ CoreIdent.mkOld x
+  /-- No formal is the `old` name of an input or in-out formal. -/
+  oldNamesFresh : d.header.oldNamesFresh
   wfspec : WFSpecProp p d.spec d
   bodyExitsCovered : ∀ ss opq, d.body = .structured ss opq →
     Block.exitsCoveredByBlocks [] ss

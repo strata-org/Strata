@@ -352,6 +352,46 @@ private def gotoEdges : List (String × List String) :=
 #guard_msgs in
 #eval gotoEdges
 
+/-! ## The passification input has no guard
+
+The passive VC phase's lowering of a CFG body (`bracketCfgSpec`, then
+`StructuredToPassiveCFG.convert`), with its critical edges split,
+has only guard-free blocks (`PCFG.AllGuardFree`): a branch's guard moves into the `assume`s of its
+bridge blocks, and a nondeterministic jump keeps its two successors. -/
+
+def guardsPgm :=
+#strata
+program Core;
+procedure P(x : int, out y : int)
+spec { ensures [post]: int.ge(y, 0); }
+cfg entry {
+  entry: { branch (int.gt(x, 0)) goto pos else goto other; }
+  pos: { y := x; goto join; }
+  other: { goto zero, join; }
+  zero: { y := 0; goto join; }
+  join: { return; }
+};
+#end
+
+/-- info: (true, 8) -/
+#guard_msgs in
+#eval
+  let p := (TransM.run Inhabited.default (translateProgram guardsPgm.program)).fst
+  match p.decls.findSome? fun d => match d with
+      | .proc proc _ => match proc.body with
+        | .cfg g _ => some (proc, g)
+        | _ => none
+      | _ => none with
+  | some (proc, g) =>
+    let bracketed := _root_.Core.PassiveVC.bracketCfgSpec g
+      (_root_.Core.PassiveVC.requiresAssumes proc.spec) (_root_.Core.PassiveVC.ensuresCmds proc.spec)
+    match Imperative.StructuredToPassiveCFG.convert (P := Core.Expression) bracketed with
+    | .ok pcfg =>
+      let split := Imperative.PassiveVCGen.splitCriticalEdges pcfg
+      (split.blocks.all (·.2.isGuardFree), split.blocks.length)
+    | .error _ => (false, 0)
+  | none => (false, 0)
+
 /-! ## An explicit pipeline is run as given
 
 Under `--vcgen symbolic`, the default order refuses a CFG body. An explicit pipeline
@@ -1381,7 +1421,7 @@ one it validates, and the phases that declare prefixes are the ones listed. -/
       obligation := Lambda.LExpr.boolConst default true, metadata := {} }
   let validates (ph : _root_.Core.PipelinePhase) (l : String) : Bool :=
     match ph.phase.getValidation (obligationWith l) with
-    | .modelToValidate _ | .markersOnPath _ => true
+    | .modelToValidate _ | .markersOnPath _ | .unknownFinal | .demoteOnly => true
     | .modelPreserving => false
   IO.println ((Strata.Core.nameablePhases).filterMap fun ph =>
     if ph.phase.validationPrefixes.isEmpty then none
@@ -1863,9 +1903,9 @@ info: [(s_pos3, fail), (s_v, fail), (x_int, fail)]
 
 /-! ## A call's temporaries do not take a name the procedure declares
 
-Call elimination names a call's temporaries `$__callElimTmp_arg_N`,
-`$__callElimTmp_<out>_N`, … with `N` past every number the program's names end in, so none
-is a name the program uses.
+Call elimination names a call's temporaries `<pfx>Tmp_arg_N`, `<pfx>Tmp_<out>_N`, … under the
+prefix `<pfx>` = `CallElim.chosenPrefix`, which no internal name of the program starts with: here
+`$__callElim_`, so none is a name the program uses.
 `C` declares `$__callElimTmp_arg_0` itself, and `D` has a parameter of that name, so the
 program's variable keeps its value across the call. `c_bad` and `d_bad` do not pass,
 under symbolic execution or under `usp`; they are `unknown` rather than `fail`, as is
@@ -1911,8 +1951,8 @@ info: [(c_bad, other), (d_bad, other), (e_ok, pass)]
 /-! ## A structured body's locals named like temporaries keep their values
 
 The structured twins of `C`: `SI` declares `$__callElimTmp_s_1` and `$__callElimOld_s_2` next
-to a call with an `inout` argument, whose temporaries are named `$__callElimTmp_s_<n>` and
-`$__callElimOld_s_<n>` (here they would be `$__callElimTmp_s_1` and `$__callElimOld_s_2`), and
+to a call with an `inout` argument, whose temporaries are named `<pfx>Tmp_s_<n>` and
+`<pfx>Old_s_<n>` under `<pfx>` = `CallElim.chosenPrefix` (here `$__callElim_`), and
 `SC` declares `$__callElimTmp_arg_0`. None of these is a temporary's name, so `sc_bad` and
 `si_bad` do not pass, under symbolic execution or `usp`/`uwp`. -/
 
@@ -1996,11 +2036,14 @@ procedure SG(n : int, out r : int)
 #end
 
 /--
-info: [($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_pre_7, pass), (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
-[($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_pre_7, pass), (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
-[($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_pre_7, pass), (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
+info: [($__callElimAssert_g2_pre_2, pass), (h_ok, pass), ($__callElimAssert_g2_pre_6, pass),
+  (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
+[($__callElimAssert_g2_pre_2, pass), (h_ok, pass), ($__callElimAssert_g2_pre_6, pass), (sh_ok,
+  pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
+[($__callElimAssert_g2_pre_2, pass), (h_ok, pass), ($__callElimAssert_g2_pre_6, pass), (sh_ok,
+  pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
     [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
@@ -2070,8 +2113,9 @@ info: [(p_post, other), (p2_post, other), (unreach, other)]
 
 /-! ## A call's temporaries do not take a function's name
 
-The function `$__callElimTmp_arg_0` is named like a call's temporary, and the temporaries avoid
-it too: none of the variables call elimination declares in `K` is named `$__callElimTmp_arg_0`. -/
+The function `$__callElimTmp_arg_0` is named like a call's temporary under `$__callElim`; the
+temporaries are named under `CallElim.chosenPrefix`, here `$__callElim_`, so none of the variables
+call elimination declares in `K` is named `$__callElimTmp_arg_0`. -/
 
 def funClash :=
 #strata
@@ -2085,7 +2129,7 @@ cfg entry {
 #end
 
 /--
-info: [$__callElimTmp_arg_1, $__callElimTmp_r_2]
+info: [$__callElim_Tmp_arg_0, $__callElim_Tmp_r_1]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -2217,9 +2261,7 @@ cfgLoopElim: parses back -/
   let p := (TransM.run Inhabited.default (translateProgram entryNotFirst.program)).fst
   let passes : List (String × _root_.Core.Transform.CoreTransformM (Bool × _root_.Core.Program)) :=
     [("callElim", _root_.Core.CallElim.callElim' p),
-     ("cfgLoopElim", do
-        let (_, p) ← _root_.Core.CFGLoopElim.hoistNondetChoicesInLoops p
-        _root_.Core.CFGLoopElim.cfgLoopElim p)]
+     ("cfgLoopElim", _root_.Core.CFGLoopElim.cfgLoopElim p)]
   for (name, pass) in passes do
     match _root_.Core.Transform.run p (fun _ => pass) with
     | .ok (_, p') =>
@@ -2259,7 +2301,7 @@ procedure P(out y : int) { y := 3; assert [bad]: (y == 4); };
   let p : _root_.Core.Program := { decls := p.decls.filter fun d => match d with
     | .func .. => false
     | _ => true }
-  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.Factory.default
+  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.FactoryG.default
   for m in [Core.VCGenMode.usp, .uwp] do
     match ← (Strata.Core.verifyProgram p { Core.VerifyOptions.quiet with vcgen := m }
         (moreFns := moreFns)).toBaseIO with
@@ -2342,7 +2384,7 @@ built by hand, without them, still gives `moreFnsClash`'s `bad` a failure. -/
   let p : _root_.Core.Program := { decls := p.decls.filter fun d => match d with
     | .func .. => false
     | _ => true }
-  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.Factory.default
+  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.FactoryG.default
   for m in [Core.VCGenMode.usp, .uwp] do
     let options := { Core.VerifyOptions.quiet with vcgen := m }
     -- `passiveVCGenPhases` with its passive VC phase rebuilt by hand, which takes no
@@ -2546,7 +2588,7 @@ take another name. The names have spaces, which the parser rejects, so the proce
 built as an AST. Each block sets `y$u` to an arbitrary value, so `post` fails; were the
 renamed local read as the snapshot, `post` would hold. -/
 
-private def snapInt (x : String) : Core.Expression.Expr := .fvar Core.coreLoc ⟨x, ()⟩ (some .int)
+private def snapInt (x : String) : Core.Expression.Expr := .read Core.coreLoc ⟨x, ()⟩ (some .int)
 
 /-- `{ var old y : int; y$u := old y; }` under the label `l`. -/
 private def snapshotBlock (l : String) : Core.Statement :=

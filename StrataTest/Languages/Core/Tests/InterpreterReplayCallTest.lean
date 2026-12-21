@@ -21,7 +21,7 @@ open Core Lambda Imperative
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst default n
 private def md : MetaData Expression := #[]
-private def yVar : Expression.Expr := .fvar default (id "y") (some .int)
+private def yVar : Expression.Expr := .read default (id "y") (some .int)
 
 /-- Callee `Double(n : int, out result : int) { result := n; }`. -/
 private def doubleProc : Procedure := {
@@ -30,7 +30,7 @@ private def doubleProc : Procedure := {
               outputs := [(id "result", (.int : Lambda.LMonoTy))] }
   spec := { preconditions := [], postconditions := [] }
   body := .structured
-    [ .cmd (.cmd (.set (id "result") (.det (.fvar default (id "n") (some .int))) md)) ] false }
+    [ .cmd (.cmd (.set (id "result") (.det (.read default (id "n") (some .int))) md)) ] false }
 
 /-- Procedure environment resolving `Double`. -/
 private def piEnv : String → Option Procedure :=

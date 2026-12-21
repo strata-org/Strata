@@ -116,7 +116,7 @@ theorem runCoreInterpCFG_completeE {m : Type → Type} [Monad m] [LawfulMonad m]
     (hemit : EmitTotal obs cfgr) (hchoose : ChooseResolves obs cfgr F R)
     (start : ICFGConfig String Command Expression) (final : CFGConfig String Command Expression)
     (evs : List (Event Expression)) (hden : start.Denoting F)
-    (hstar : StepCFGEngStarE Expression (Calls.EvalCommandEngAtE π R n) (start.abs F)
+    (hstar : StepCFGEngStarE Expression R (Calls.EvalCommandEngAtE π R n) (start.abs F)
       evs final)
     (hdone : final.Done) (st : obs.St) :
     ∃ (f0 : Nat) (final' : ICFGConfig String Command Expression) (st' : obs.St),
@@ -150,7 +150,7 @@ theorem runCoreInterpCFG_complete_follows {m : Type → Type} [Monad m] [LawfulM
     (n : Nat) {start : ICFGConfig String Command Expression} {o : List Expression.Val}
     {y : CFGConfig String Command Expression × List Expression.Val}
     {evs : List (Event Expression)} (hden : start.Denoting F)
-    (hrun : ReflTransTrace (OracleCFGStepE (Calls.OracleCmdAt π n)) (start.abs F, o) evs y)
+    (hrun : ReflTransTrace (OracleCFGStepE (Imperative.ChoiceRecord.top _) (Calls.OracleCmdAt π n)) (start.abs F, o) evs y)
     (hdone : y.1.Done) (hq : ∀ ev ∈ evs, Q ev) (st : obs.St) (hst : Pending st o) :
     ∃ f0 st', ∃ y1 : ICFGConfig String Command Expression, y1.Denotes F y.1 ∧
       (∀ fuel d, f0 ≤ fuel → f0 ≤ d →
@@ -173,7 +173,7 @@ theorem runCoreInterpCFG_replayComplete (π : String → Option Procedure)
     (hcfg : cfg.interruptOn = fun _ => none) (n : Nat)
     {start : ICFGConfig String Command Expression} {final : CFGConfig String Command Expression}
     {evs : List (Event Expression)} {cs : List Expression.Val} (hden : start.Denoting F)
-    (hrun : ReflTransTrace (OracleCFGStepE (Calls.OracleCmdAt π n)) (start.abs F, cs) evs
+    (hrun : ReflTransTrace (OracleCFGStepE (Imperative.ChoiceRecord.top _) (Calls.OracleCmdAt π n)) (start.abs F, cs) evs
       (final, []))
     (hdone : final.Done) (st : ReplayState Expression) (rs : List Expression.Expr)
     (hpre : rs <+: st.remaining) (hrs : OracleWitness F rs cs)

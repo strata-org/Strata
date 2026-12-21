@@ -20,8 +20,8 @@ open Strata
 -- Straight-line code, a branch that merges, and a loop.
 /--
 info: procedure branchAndLoop (n : int, out r : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -100,8 +100,8 @@ procedure branchAndLoop(n: int) returns (r: int)
 -- A local declared in a loop body, and nested loops left by `exit`.
 /--
 info: procedure nested (n : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -164,12 +164,13 @@ procedure nested(n: int)
 };
 #end
 
--- An assigned input is copied from `x$in` at the start of the entry block.
+-- An assigned input is copied into `$copy$x` at the start of the entry block, and the body
+-- works on the copy.
 /--
-info: procedure assignInput (x$in : int, out r : int)
-cfg $heapEntry {
-  $heapEntry: {
-    var x : int := x$in;
+info: procedure assignInput (x : int, out r : int)
+cfg $heap$entry {
+  $heap$entry: {
+    var $copy$x : int := x;
     goto $exnEntry;
   }
   $exnEntry: {
@@ -179,8 +180,8 @@ cfg $heapEntry {
     goto $start;
   }
   $start: {
-    x := int.add(x, 1);
-    r := x;
+    $copy$x := int.add($copy$x, 1);
+    r := $copy$x;
     goto $return;
   }
   $return: {
@@ -204,12 +205,13 @@ procedure assignInput(x: int) returns (r: int)
 -- A call, after `LowerHeap` and `LowerGlobals`, and field accesses.
 /--
 info: procedure callAndHeap (inout $heap : $Heap)
-cfg $cteEntry {
+spec {
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $fieldValue5 : int;
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -217,7 +219,6 @@ cfg $cteEntry {
   }
   $entry: {
     var $c1 : $Composite;
-    assume [constraint_Node_0]: $Composite..typeTag!($c1) == Node$TypeTag;
     var $c2 : int;
     var $c3 : int;
     goto $start;
@@ -226,8 +227,7 @@ cfg $cteEntry {
     $c1 := $MkComposite($Heap..nextReference!($heap), Node$TypeTag);
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
     call inc(3, out $c2);
-    $fieldValue5 := $c2;
-    $heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!($c1) := (($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value := $Box$int($fieldValue5)]], $Heap..nextReference!($heap));
+    $heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!($c1) := (($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value := $Box$int($c2)]], $Heap..nextReference!($heap));
     $c3 := $Box..$val$int!((($Heap..data!($heap))[$Composite..ref!($c1)])[$field$Node.value]);
     assert [assert_4]: $c3 == 4;
     goto $return;
@@ -262,11 +262,13 @@ procedure callAndHeap()
 -- handler of the `finally` region, which no `throw` reaches.
 /--
 info: procedure handlers (inout $heap : $Heap)
-cfg $cteEntry {
+spec {
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -280,7 +282,6 @@ cfg $cteEntry {
     var caught : int;
     var $c0 : $Composite;
     var $c6 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c6) == Exn$TypeTag;
     var f : int;
     var $c12 : $Composite;
     var $c14 : $Composite;
@@ -349,13 +350,14 @@ procedure handlers()
 -- A dynamically dispatched call after `LowerDispatch`.
 /--
 info: procedure dispatch (a : $Composite, $heap : $Heap, out r : int)
-cfg $cteEntry {
+spec {
+  free requires [requires_0]: int.lt($Composite..ref!(a), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_A_0]: $Composite..typeTag!(a) == A$TypeTag || $Composite..typeTag!(a) == B$TypeTag;
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    assume [allocated]: int.lt($Composite..ref!(a), $Heap..nextReference!($heap));
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -413,11 +415,13 @@ procedure dispatch(a: A) returns (r: int)
 -- falls through to the next clause when it does not match.
 /--
 info: procedure typedCatch (out r : int, inout $heap : $Heap)
-cfg $cteEntry {
+spec {
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -430,7 +434,6 @@ cfg $cteEntry {
   $entry: {
     var $c0 : $Composite;
     var $c6 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c6) == Exn$TypeTag || $Composite..typeTag!($c6) == Special$TypeTag;
     var $c10 : bool;
     goto $start;
   }
@@ -493,11 +496,14 @@ procedure typedCatch() returns (r: int)
 -- exit block. The caller propagates an exception that it does not catch.
 /--
 info: procedure thrower (out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
-cfg $cteEntry {
+spec {
+  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -513,7 +519,6 @@ cfg $cteEntry {
   }
   $entry: {
     var $c0 : $Composite;
-    assume [constraint_Exn_0]: $Composite..typeTag!($c0) == Exn$TypeTag;
     goto $start;
   }
   $uncaught$exn0: {
@@ -529,12 +534,14 @@ cfg $cteEntry {
   }
 };
 procedure propagates (out r : int, out $thrown : bool, out $exc : $Composite, inout $heap : $Heap)
-cfg $cteEntry {
+spec {
+  free ensures [Heap.safe_$exc]: int.lt($Composite..ref!($exc), $Heap..nextReference!($heap));
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $heapNextSnap : int;
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -561,10 +568,7 @@ cfg $cteEntry {
     goto $uncaught$exn0;
   }
   $start: {
-    $heapNextSnap := $Heap..nextReference!($heap);
     call thrower(out $callThrown, out $callExc, inout $heap);
-    assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
-    assume [allocated]: int.lt($Composite..ref!($callExc), $Heap..nextReference!($heap));
     branch ($callThrown) goto $raise$exn1 else goto $noThrow$exn2;
   }
   $noThrow$exn2: {
@@ -604,12 +608,13 @@ procedure propagates() returns (r: int)
 -- local is declared before the loop.
 /--
 info: procedure catchInLoop (out r : int, inout $heap : $Heap)
-cfg $cteEntry {
+spec {
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $heapNextSnap : int;
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -645,10 +650,7 @@ cfg $cteEntry {
     goto $catch$exn0;
   }
   $region$11: {
-    $heapNextSnap := $Heap..nextReference!($heap);
     call thrower(out $callThrown, out $callExc, inout $heap);
-    assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
-    assume [allocated]: int.lt($Composite..ref!($callExc), $Heap..nextReference!($heap));
     branch ($callThrown) goto $raise$exn1 else goto $noThrow$exn2;
   }
   $noThrow$exn2: {
@@ -706,12 +708,13 @@ procedure catchInLoop() returns (r: int)
 -- the route to Core: the call of `q` keeps its uncaught-exception obligation.
 /--
 info: procedure p (inout $heap : $Heap)
-cfg $cteEntry {
+spec {
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $cteEntry {
   $cteEntry: {
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $heapNextSnap : int;
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -734,10 +737,7 @@ cfg $cteEntry {
     goto $uncaught$exn0;
   }
   $start: {
-    $heapNextSnap := $Heap..nextReference!($heap);
     call q(out $callThrown, out $callExc, inout $heap);
-    assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
-    assume [allocated]: int.lt($Composite..ref!($callExc), $Heap..nextReference!($heap));
     branch ($callThrown) goto $raise$exn1 else goto $noThrow$exn2;
   }
   $noThrow$exn2: {
@@ -781,11 +781,14 @@ procedure main()
 -- procedure with a CFG body that calls it.
 /--
 info: procedure declared (x : int, out r : int, inout $heap : $Heap)
-;
+spec {
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } ;
 procedure callsDeclared (x : int, out r : int, inout $heap : $Heap)
-cfg $heapEntry {
-  $heapEntry: {
-    var $heapNextSnap : int;
+spec {
+  free ensures [|Heap.grows|]: int.le($Heap..nextReference!(old $heap), $Heap..nextReference!($heap));
+  } cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -795,9 +798,7 @@ cfg $heapEntry {
     goto $start;
   }
   $start: {
-    $heapNextSnap := $Heap..nextReference!($heap);
     call declared(x, out r, inout $heap);
-    assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
     goto $return;
   }
   $return: {
@@ -825,12 +826,10 @@ cfg $cteEntry {
     goto $globalsEntry;
   }
   $globalsEntry: {
-    var $heapData$init : (Map int (Map $Field $Box));
-    var $heap : $Heap := $MkHeap($heapData$init, 0);
-    goto $heapEntry;
+    var $heap : $Heap;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $heapNextSnap : int;
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -838,10 +837,10 @@ cfg $cteEntry {
     var $callThrown : bool;
     var $callExc : $Composite;
     var $exnTest : bool;
+    var $callResult0 : int;
     goto $entry;
   }
   $entry: {
-    var $inoutArg : int;
     var y : int;
     var $c10 : $Composite;
     goto $start;
@@ -865,15 +864,12 @@ cfg $cteEntry {
     goto $catch$exn0;
   }
   $region$15: {
-    $inoutArg := y;
-    $heapNextSnap := $Heap..nextReference!($heap);
-    call inc(inout $inoutArg, out $callThrown, out $callExc, inout $heap);
-    assume [heapMonotone]: int.le($heapNextSnap, $Heap..nextReference!($heap));
-    assume [allocated]: int.lt($Composite..ref!($callExc), $Heap..nextReference!($heap));
+    $callResult0 := y;
+    call inc(inout $callResult0, out $callThrown, out $callExc, inout $heap);
     branch ($callThrown) goto $raise$exn1 else goto $noThrow$exn2;
   }
   $noThrow$exn2: {
-    y := $inoutArg;
+    y := $callResult0;
     goto $region$16;
   }
   $region$16: {
@@ -919,5 +915,64 @@ procedure main() entry
     };
     assert y == 3;
     assert y == 4
+};
+#end
+
+-- An in-out argument that is not its target is written to the target before the call, which
+-- passes the target in place: the checks of the call's targets come after the call, so `x`'s
+-- constraint is checked on `x`'s result, and before `y`'s, as after a call that writes them.
+/--
+info: procedure main ()
+cfg $cteEntry {
+  $cteEntry: {
+    goto $heap$entry;
+  }
+  $heap$entry: {
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto $entry;
+  }
+  $entry: {
+    var x : int;
+    var y : int;
+    goto $start;
+  }
+  $start: {
+    x := 1;
+    assert [constraint_X_0]: int.gt(x, 0);
+    y := 2;
+    assert [constraint_Y_1]: int.gt(y, 1);
+    x := 1;
+    call q(inout x, out y);
+    assert [constraint_X_2]: int.gt(x, 0);
+    assert [constraint_Y_3]: int.gt(y, 1);
+    goto $return;
+  }
+  $return: {
+    return;
+  }
+};
+type check: ok
+-/
+#guard_msgs in
+#eval printCortexCoreCFG (procs := ["main"]) <|
+#strata
+program Laurel;
+constrained X = v: int where v > 0 witness 1
+constrained Y = v: int where v > 1 witness 2
+procedure q(a: int) returns (a: int, b: int)
+  opaque
+{
+    a := 3;
+    b := 4
+};
+procedure main()
+  opaque
+{
+    var z: int := 1;
+    var x: X := 1;
+    var y: Y := 2;
+    assign x, y := q(z)
 };
 #end

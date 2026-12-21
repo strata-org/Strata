@@ -233,7 +233,7 @@ private theorem go_declTyRel
       FactorySigWF C.functions → Env.context.types ≠ [] →
       ∃ X, blockTys out = blockTys acc.reverse ++ X ∧
         List.Rel₂ (DeclTyRel Env.context.aliases) (blockTys ss) X)
-    ?nil ?cmd ?block ?ite ?loop ?exit ?typeDecl ?blockScope ?blockFlat C Env ss acc labels ss'
+    ?nil ?cmd ?block ?ite ?loop ?exit ?blockScope ?blockFlat C Env ss acc labels ss'
     Env' C' h he hf h_ne
   case nil =>
     intro _ _ _ _ _ _ _ _ _
@@ -313,10 +313,6 @@ private theorem go_declTyRel
   case exit =>
     intro C Env acc labels m st srest l md ss' Env' C' st' _ _ _ ih he hf h_ne
     obtain ⟨X, hX, hrel⟩ := ih he hf h_ne
-    exact ⟨X, by simpa only [Stmt.initTypes, List.nil_append] using blockTys_emit hX, hrel⟩
-  case typeDecl =>
-    intro C Env acc labels m st srest tc md Cnew ss' Env' C' st' htc _ ih he hf h_ne
-    obtain ⟨X, hX, hrel⟩ := ih he (TypeConstructor.typeCheck_functions_eq htc ▸ hf) h_ne
     exact ⟨X, by simpa only [Stmt.initTypes, List.nil_append] using blockTys_emit hX, hrel⟩
   case blockScope =>
     intro C Env bss acc labels m st ss' Ego Cgo st' _ ih he hf _

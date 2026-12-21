@@ -5,6 +5,7 @@
 -/
 
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
+import Strata.Transform.CoreSpecificationProps
 import Strata.Transform.GenOpaqueTypeParamsCorrect
 import Strata.Languages.Core.Typing.Soundness.Core
 
@@ -233,7 +234,7 @@ private def idOutMd : MetaData Core.Expression :=
 /-- The output's `Id` has the body `y := x`, at the opaque type. -/
 private theorem idOut_body :
     idOutProc.body =
-      .structured [Core.Statement.set yId (.fvar Core.valueLoc xId (some idOpq)) idOutMd] false :=
+      .structured [Core.Statement.set yId (.read Core.valueLoc xId (some idOpq)) idOutMd] false :=
   by native_decide
 
 /-- The output's `Id` has the input `x` at the opaque type. -/
@@ -241,8 +242,8 @@ private theorem idOut_x : (xId, idOpq) ∈ idOutProc.header.inputs.toList := by 
 
 /-- The postcondition of the output's `Id` is `y == x` at the opaque type. -/
 private theorem idOut_post : ∀ lc ∈ idOutProc.spec.postconditions.toList, lc.2.expr =
-    .eq Core.valueLoc (.fvar Core.valueLoc yId (some idOpq))
-      (.fvar Core.valueLoc xId (some idOpq)) :=
+    .eq Core.valueLoc (.read Core.valueLoc yId (some idOpq))
+      (.read Core.valueLoc xId (some idOpq)) :=
   List.forall_of_all_decide (by native_decide)
 
 /-- **The output's `Id` meets its contract**: `y := x` ends with `y == x`. -/
@@ -311,12 +312,17 @@ theorem keep_triple :
   have hfactory : keepPgmAST.factoryBeforeProcedure "Keep" = Core.Factory :=
     Core.Program.factoryBeforeProcedure_eq_core_of_noFunctions (by native_decide)
   refine Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple
-    testParams _ _ _ _ _ _ "Keep"
-    Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _)
-    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 (fun _ => rfl)
+    testParams _ _ _ _ _ "Keep"
+    Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+    (Lambda.KnownTypesExtends.refl _)
     ⟨keepProc, keepBody, false, by native_decide, keep_body_eq,
+      Core.TypeSpec.BuiltinLikeFactory.core,
       hfactory ▸ Core.GenOpaqueTypeParams.factoryHasNoOpaquePrefix_core (by native_decide),
-      by native_decide, by native_decide, ?_, ?_, ?_⟩ ⟨c, hrun⟩ keepOut_contract
+      by native_decide, by native_decide, ?_, ?_, ?_⟩
+    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 ⟨c, hrun⟩
+    (by rw [Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_factory
+          Core.CoreGenState.wf_emp ⟨c, hrun⟩]
+        exact keepOut_contract)
   · intro a md hd
     rw [keep_declsBefore] at hd
     cases hd
@@ -337,7 +343,7 @@ private def idMd : MetaData Core.Expression :=
 /-- The translated body of `Id` is `y := x`, at the type parameter. -/
 private theorem id_body_eq :
     idProc.body =
-      .structured [Core.Statement.set yId (.fvar Core.valueLoc xId (some (.ftvar "a"))) idMd]
+      .structured [Core.Statement.set yId (.read Core.valueLoc xId (some (.ftvar "a"))) idMd]
         false := by native_decide
 
 /-- **`Id` meets its contract at every instance of `a`**, from the contract of the output's
@@ -351,12 +357,17 @@ theorem id_triple :
   have hbefore : (keepPgmAST.declsBeforeProcedure "Id").all
       (fun d => match d with | .proc _ _ => true | _ => false) = true := by native_decide
   refine Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesContractTriple
-    testParams _ _ _ _ _ _ "Id"
-    Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _)
-    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 (fun _ => rfl)
+    testParams _ _ _ _ _ "Id"
+    Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+    (Lambda.KnownTypesExtends.refl _)
     ⟨idProc, _, false, by native_decide, id_body_eq,
+      Core.TypeSpec.BuiltinLikeFactory.core,
       hfactory ▸ Core.GenOpaqueTypeParams.factoryHasNoOpaquePrefix_core (by native_decide),
-      by native_decide, by native_decide, ?_, ?_, ?_⟩ ⟨c, hrun⟩ idOut_contract
+      by native_decide, by native_decide, ?_, ?_, ?_⟩
+    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 ⟨c, hrun⟩
+    (by rw [Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_factory
+          Core.CoreGenState.wf_emp ⟨c, hrun⟩]
+        exact idOut_contract)
   · intro a md hd
     simpa using List.all_eq_true.mp hbefore _ hd
   · intro l es md hd
@@ -375,37 +386,26 @@ private theorem initTyContext_noOpq :
   simpa using List.all_eq_true.mp h n (Std.HashMap.mem_keys.mpr hn)
 
 /-- **The output of the phase is well typed**, in the context and scopes the type checker uses
-    (`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped`): it declares
-    the opaque types of `Keep` and `Id` and the procedures with them substituted. -/
+    (`Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped`), since the
+    phase keeps the factory: it declares the opaque types of `Keep` and `Id` and the procedures
+    with them substituted. -/
 theorem keepOut_wellTyped : Core.TypeSpec.ProgramWellTyped Core.initTyContext
     (Lambda.TEnv.default (IDMeta := Unit)).context.types keepOut := by
   obtain ⟨c, σ', hrun⟩ := keep_run
   have hnc : Core.Program.allStatements Core.Statements.noCalls keepPgmAST = true := keep_noCalls
-  have hlt : keepPgmAST.decls.all (fun d => match d with
-      | .proc q _ => (match q.body with
-        | .structured ss _ => (Block.localTypeDecls ss).all
-          (fun tc => !Core.GenOpaqueTypeParams.IsOpq tc.name)
-        | _ => true)
-      | _ => true) = true := by native_decide
   have htn : Core.TypeSpec.programNamesOfKind keepPgmAST .type = [] := by native_decide
-  have hlt' : ∀ proc md ss o, Core.Decl.proc proc md ∈ keepPgmAST.decls →
-      proc.body = .structured ss o →
-      ∀ tc ∈ Block.localTypeDecls ss, Core.GenOpaqueTypeParams.IsOpq tc.name = false := by
-    intro proc md ss o hd hb tc htc
-    have hall := List.all_eq_true.mp hlt _ hd
-    simp only [hb, List.all_eq_true] at hall
-    simpa using hall tc htc
   have htn' : ∀ n ∈ Core.TypeSpec.programNamesOfKind keepPgmAST .type,
       Core.GenOpaqueTypeParams.IsOpq n.name = false := by
     intro n hn
     rw [htn] at hn
     cases hn
+  have hwt := (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1
   obtain ⟨h, -⟩ := Core.GenOpaqueTypeParams.genOpaqueTypeParamsPipelinePhase_preservesWellTyped
-    _ _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h)
-    (Lambda.KnownTypesExtends.refl _)
-    ⟨defaultScopes_find?, hnc, htn', hlt',
-      initTyContext_noOpq⟩
-    (Core.typeCheck_sound_output _ _ _ keep_typeCheck keep_cfgAnalysesCorrect).1 ⟨c, hrun⟩
+    _ _ _ _ _ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
+    (Lambda.KnownTypesExtends.refl _) ⟨hnc, htn', initTyContext_noOpq⟩ hwt ⟨c, hrun⟩
+  obtain ⟨-, -, hfac⟩ := Core.GenOpaqueTypeParams.pipelinePhase_wellTyped Core.CoreGenState.wf_emp
+    defaultScopes_find? hnc htn' initTyContext_noOpq hwt hrun
+  rw [hfac] at h
   exact h
 
 /-- **The output of the phase makes progress** (`Core.Program.Progresses`), since it is well typed

@@ -21,18 +21,18 @@ def composites : List CompositeDecl :=
       fields := [{ name := "code", ty := .forAll [] .int }] },
     { name := "Other", extending := [], fields := [] } ]
 
-def e : Core.Expression.Expr := .fvar Core.coreLoc "e" none
+def e : LocExpr := .read Core.coreLoc (.var "e") none
 
 def body : Body :=
   { cfg :=
       { entry := "try",
         blocks :=
           [ ("try",
-              { cmds := [.new "e" "IOExn" .empty, .throw e .empty],
-                transfer := .goto "done" }),
+              { cmds := [.new "e" "IOExn" [] .empty, .throw e .empty],
+                transfer := .jump "done" }),
             ("handler",
               { cmds := [.readField "c" e ⟨"IOExn", "code"⟩ .empty],
-                transfer := .goto "done" }),
+                transfer := .jump "done" }),
             ("done", { cmds := [], transfer := .finish .empty }) ] },
     handlers :=
       [ { covered := ["try"], catchType := some "Exn", binder := "e",
@@ -71,15 +71,15 @@ def interpBody : Body :=
           [ ("start",
               { cmds := [.cmd (.init (cid "e") (.forAll [] (.tcons "IOExn" [])) .nondet .empty),
                          .cmd (.init (cid "c") (.forAll [] .int) .nondet .empty)],
-                transfer := .goto "try" }),
+                transfer := .jump "try" }),
             ("try",
-              { cmds := [.new (cid "e") "IOExn" .empty,
+              { cmds := [.new (cid "e") "IOExn" [] .empty,
                          .writeField e ⟨"IOExn", "code"⟩ (.const Core.valueLoc (.intConst 7)) .empty,
                          .throw e .empty],
-                transfer := .goto "done" }),
+                transfer := .jump "done" }),
             ("handler",
               { cmds := [.readField (cid "c") e ⟨"IOExn", "code"⟩ .empty],
-                transfer := .goto "done" }),
+                transfer := .jump "done" }),
             ("done", { cmds := [], transfer := .finish .empty }) ] },
     handlers :=
       [ { covered := ["try"], catchType := some "Exn", binder := cid "e",
@@ -89,7 +89,7 @@ def interpProgram : UnorderedProgram :=
   { composites, procedures :=
       [{ name := "main", inputs := [], outputs := [], throws := none, body := some interpBody }] }
 
-def interpResult : Option Core.Expression.Expr :=
+def interpResult : Option LocExpr :=
   match interpProgram.procedures with
   | p :: _ =>
     match Interp.runEntry interpProgram 100 p with
@@ -101,11 +101,11 @@ def interpResult : Option Core.Expression.Expr :=
 
 def refTy (n : String) : Lambda.LTy := .forAll [] (.tcons n [])
 def intTy : Lambda.LTy := .forAll [] .int
-def intC (i : Int) : Core.Expression.Expr := .const Core.valueLoc (.intConst i)
-def fv (n : String) : Core.Expression.Expr := .fvar Core.coreLoc (cid n) none
+def intC (i : Int) : LocExpr := .const Core.valueLoc (.intConst i)
+def fv (n : String) : LocExpr := .read Core.coreLoc (.var (cid n)) none
 
 def getBody (v : Int) : Body :=
-  { cfg := { entry := "b", blocks := [("b", { cmds := [.cmd (.set (cid "r") (.det (intC v)) .empty)],
+  { cfg := { entry := "b", blocks := [("b", { cmds := [.cmd (.set (.var (cid "r")) (.det (intC v)) .empty)],
                                                 transfer := .finish .empty })] },
     handlers := [] }
 
@@ -120,7 +120,7 @@ def vcallBody (ty : String) : Body :=
           [ ("start",
               { cmds := [.cmd (.init (cid "o") (refTy ty) .nondet .empty),
                          .cmd (.init (cid "r") intTy .nondet .empty),
-                         .new (cid "o") ty .empty,
+                         .new (cid "o") ty [] .empty,
                          .virtualCall [cid "r"] "Base" "get" [fv "o"] .empty],
                 transfer := .finish .empty }) ] },
     handlers := [] }
@@ -132,7 +132,7 @@ def vcallProgram (ty : String) : UnorderedProgram :=
       [ { name := "main", inputs := [], outputs := [], throws := none, body := some (vcallBody ty) },
         getProc "Base" 1, getProc "Sub" 2 ] }
 
-def runMain (m : UnorderedProgram) : Option Core.Expression.Expr :=
+def runMain (m : UnorderedProgram) : Option LocExpr :=
   match m.procedures with
   | p :: _ =>
     match Interp.runEntry m 100 p with
@@ -193,7 +193,7 @@ def castProgram (v : Int) (mode : CastMode) : UnorderedProgram :=
                 transfer := .finish .empty })] },
             handlers := [] } }] }
 
-def castRun (v : Int) (mode : CastMode) : Option (Option Core.Expression.Expr × Interp.Trace) :=
+def castRun (v : Int) (mode : CastMode) : Option (Option LocExpr × Interp.Trace) :=
   match (castProgram v mode).procedures with
   | p :: _ =>
     match Interp.runEntry (castProgram v mode) 100 p with
@@ -216,6 +216,34 @@ def castEvents (v : Int) (mode : CastMode) : Option (List String) :=
 #guard castEvents 0 .check == some ["assert constraint_pos_0"]
 #guard castFailures 0 .assume == some 0
 #guard castEvents 0 .assume == some ["assume constraint_pos_0"]
+
+/-! A read of a field of a constrained type nested in an expression is assumed to hold a value
+of that type when its receiver is allocated (`LowerCTE.readAssumes`); the read a cast assigns
+is not, as the cast assumes it. -/
+
+def heapRead (o : LocExpr) (f : String) : LocExpr :=
+  mkApp (.op Core.coreLoc ⟨"Heap.read", ()⟩ none) [fv "$heap", o, .op Core.coreLoc ⟨f, ()⟩ none]
+
+def readCtx : LowerCTE.Ctx :=
+  { cs := [posDecl], vars := ∅, procs := ∅, fields := (∅ : Std.HashMap _ _).insert "C.f" "pos" }
+
+def readAssumed (c : IRCmd) : List String :=
+  (LowerCTE.readAssumes readCtx c).map fun
+    | .cmd (.assume l e _) => s!"{l}: {Std.format e}"
+    | _ => "?"
+
+/--
+info: ["constraint_pos: !(|Heap.allocated|($heap, |Heap.read|($heap, x, C.f))) || int.gt(|Heap.read|($heap, |Heap.read|($heap, x, C.f), C.f), 0)",
+  "constraint_pos: !(|Heap.allocated|($heap, x)) || int.gt(|Heap.read|($heap, x, C.f), 0)"]
+-/
+#guard_msgs in
+#eval readAssumed (.cmd (.assert "a" (heapRead (heapRead (fv "x") "C.f") "C.f") .empty))
+
+/--
+info: ["constraint_pos: !(|Heap.allocated|($heap, x)) || int.gt(|Heap.read|($heap, x, C.f), 0)"]
+-/
+#guard_msgs in
+#eval readAssumed (.cast (cid "y") "pos" (heapRead (heapRead (fv "x") "C.f") "C.f") .assume .empty)
 
 end Cortex.Test
 

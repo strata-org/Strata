@@ -62,6 +62,24 @@ class InterpEffects (P : PureExpr) [InterpLang P] (m : Type → Type) where
   branch [MonadExcept StopReason m] (factory : InterpLang.RFactory P) (store : RStore P)
       (value : P.Expr) : m Bool := throw .expressionWasNotBoolean
 
+/-- How a run spends work, as capabilities of `m`, apart from `InterpEffects` so that the engine's
+    run of every monad without its own instance is the unmetered one (`InterpMeter.unmetered`).
+    A metered instance charges a work budget kept in its state for each capability, and stops
+    when it runs out. -/
+class InterpMeter (P : PureExpr) [InterpLang P] (m : Type → Type) where
+  /-- `tick x` runs one step `x` of the engine. -/
+  tick : {α : Type} → m α → m α
+  /-- `evalE fuel factory store e k` evaluates `e` with the language's bounded evaluator at fuel
+      `fuel` and continues with the result `k`. -/
+  evalE : {α : Type} → Nat → InterpLang.RFactory P → RStore P → P.Expr →
+    (Option P.Expr → m α) → m α
+
+/-- The meter that spends nothing: `tick` is the step itself and `evalE` continues with
+    `InterpLang.boundedEval`'s result. Every monad has it, at low priority. -/
+@[reducible] instance (priority := low) InterpMeter.unmetered [InterpLang P] : InterpMeter P m where
+  tick x := x
+  evalE fuel factory store e k := k (InterpLang.boundedEval (P := P) fuel factory store e)
+
 /-- A monadic per-command stepper: given a fuel and an `Env`, it produces the
     configuration the command *becomes*, emitting events and signalling "cannot
     continue" through the monad's error channel (no result `Option`).  Returning an
@@ -72,7 +90,7 @@ abbrev StepCmdM (P : PureExpr) [InterpLang P] (CmdT : Type) (m : Type → Type) 
   Nat → IEnv P → CmdT → m (IConfig P CmdT)
 
 /-- Generic base-command stepper for `Cmd P`.  Deterministic `.init`/`.set`
-    reduce their RHS through `InterpLang.boundedEval`; nondeterministic `.init` draws a typed
+    reduce their RHS through `InterpMeter.evalE`; nondeterministic `.init` draws a typed
     value through `choose`; `.assert`/`.assume`/`.cover` emit their captured
     condition (via `Cmd.rEmittedEvents`) and leave the store unchanged, exactly
     as `EvalCmdE`.
@@ -83,7 +101,7 @@ abbrev StepCmdM (P : PureExpr) [InterpLang P] (CmdT : Type) (m : Type → Type) 
     value of that type through `choose`, and applies the same `isValue`/`sameType`
     checks as a deterministic `.set` (`illTypedValue` otherwise). -/
 def stepBaseCmdStore [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
-    [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+    [Monad m] [InterpEffects P m] [MonadExcept StopReason m] [InterpMeter P m]
     (fuel : Nat) (factory : InterpLang.RFactory P)
     (store : IStore P) (cmd : Cmd P) : m (IStore P) := do
     let ops := InterpLang.ops (P := P)
@@ -91,7 +109,7 @@ def stepBaseCmdStore [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [Int
     | .init name ty (.det e) _ =>
       if (store.get name).isSome then
         throw .programInitTargetAlreadyDefined
-      match InterpLang.boundedEval (P := P) fuel factory store.get e with
+      InterpMeter.evalE (P := P) fuel factory store.get e fun r => match r with
       | none => throw .expressionDidNotEvaluate
       | some v =>
         if ops.isValue factory v && ops.hasType factory v ty then
@@ -102,17 +120,19 @@ def stepBaseCmdStore [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [Int
         throw .programInitTargetAlreadyDefined
       let v ← InterpEffects.choose (P := P) factory store.get ty
       return store.update name v
-    | .set name (.det e) _ =>
+    | .set loc (.det e) _ =>
+      let some name := P.toIdent? loc | throw .programSetTargetUndefined
       match store.get name with
       | none => throw .programSetTargetUndefined
       | some old =>
-        match InterpLang.boundedEval (P := P) fuel factory store.get e with
+        InterpMeter.evalE (P := P) fuel factory store.get e fun r => match r with
         | none => throw .expressionDidNotEvaluate
         | some v =>
           if ops.isValue factory v && ops.sameType factory old v then
             return store.update name v
           else throw .illTypedValue
-    | .set name .nondet _ =>
+    | .set loc .nondet _ =>
+      let some name := P.toIdent? loc | throw .programSetTargetUndefined
       match store.get name with
       | none => throw .programSetTargetUndefined
       | some old =>
@@ -131,22 +151,23 @@ def stepBaseCmdStore [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [Int
     base command via `stepBaseCmdStore` and present the result as a `.terminal`
     configuration. -/
 def baseStepCmd [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
-    [Monad m] [InterpEffects P m] [MonadExcept StopReason m] :
+    [Monad m] [InterpEffects P m] [MonadExcept StopReason m] [InterpMeter P m] :
     StepCmdM P (Cmd P) m :=
   fun fuel env cmd => do
     let store ← stepBaseCmdStore fuel env.factory env.store cmd
     return .terminal { env with store }
 
 /-- Resolve a guard to a branch: `true` takes the then-branch (loop entry), `false` the
-    else-branch (loop exit).  A deterministic guard is evaluated with `InterpLang.boundedEval`, a
+    else-branch (loop exit).  A deterministic guard is evaluated with `InterpMeter.evalE`, a
     nondeterministic one draws a value of the Boolean type through `choose`.  The value must be
     `HasBool.tt` or `HasBool.ff` up to metadata (`InterpLang.boolLit?`); any other evaluated value
     is handed to `InterpEffects.branch` (concrete instances throw `expressionWasNotBoolean` there),
     any other chosen value is an error (`expectedBooleanChoice`). -/
 def resolveGuard [HasBool P] [DecidableEq P.Ident] [InterpLang P] [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (fuel : Nat) (env : IEnv P) : ExprOrNondet P → m Bool
+    [MonadExcept StopReason m] [InterpMeter P m] (fuel : Nat) (env : IEnv P) :
+    ExprOrNondet P → m Bool
   | .det condition =>
-    match InterpLang.boundedEval (P := P) fuel env.factory env.store.get condition with
+    InterpMeter.evalE (P := P) fuel env.factory env.store.get condition fun r => match r with
     | some value =>
       match InterpLang.boolLit? value with
       | some true => pure true
@@ -163,7 +184,7 @@ def resolveGuard [HasBool P] [DecidableEq P.Ident] [InterpLang P] [Monad m] [Int
 
 /-- One small step over `IConfig`, monadic and event-emitting: it resolves
     nondeterminism and events through `InterpEffects`, evaluates expressions with
-    `InterpLang.boundedEval`, and delegates commands to `stepCmd`.  Guards are resolved by
+    `InterpMeter.evalE`, and delegates commands to `stepCmd`.  Guards are resolved by
     `resolveGuard`.
 
     A block opens with the frame `ScopeFrame.opened` of the current store; a step of a block's
@@ -174,7 +195,7 @@ def resolveGuard [HasBool P] [DecidableEq P.Ident] [InterpLang P] [Monad m] [Int
     itself (a no-op) — the driver `runInterp` detects those and stops, so there
     is no result `Option`; can't-continue is the monad's error channel. -/
 def stepInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
-    [CmdDefs P CmdT] [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+    [CmdDefs P CmdT] [Monad m] [InterpEffects P m] [MonadExcept StopReason m] [InterpMeter P m]
     (stepCmd : StepCmdM P CmdT m) (fuel : Nat) :
     IConfig P CmdT → m (IConfig P CmdT)
   | .stmt stmt env => do
@@ -193,7 +214,6 @@ def stepInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLan
             [.loop guard measure invariants body metadata]
         else .terminal env
     | .exit label _ => return .exiting label env
-    | .typeDecl _ _ => return .terminal env
   | .stmts stmts env => do
     match stmts with
     | [] => return .terminal env
@@ -235,11 +255,12 @@ def stepInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLan
       let inner' ← stepInterp stepCmd fuel inner
       return .block label (frame.record inner.levelCmd?) inner'
 
-/-- Fuel-bounded driver: iterate `stepInterp`, each step at `fuel`, until a terminal/exiting
+/-- Fuel-bounded driver: iterate `stepInterp` (each step one `InterpMeter.tick`), each step at
+    `fuel`, until a terminal/exiting
     configuration or `fuel` runs out.  Out of fuel with a non-terminal configuration
     throws `replayFuelExhausted`. -/
 abbrev runInterp [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
-    [CmdDefs P CmdT] [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
+    [CmdDefs P CmdT] [Monad m] [InterpEffects P m] [MonadExcept StopReason m] [InterpMeter P m]
     (stepCmd : StepCmdM P CmdT m) (fuel : Nat) (cfg : IConfig P CmdT) : m (IConfig P CmdT) :=
   go fuel cfg
 where
@@ -252,7 +273,7 @@ where
         match n with
         | 0 => throw .replayFuelExhausted
         | n + 1 => do
-          let next ← stepInterp stepCmd fuel cfg
+          let next ← InterpMeter.tick (P := P) (stepInterp stepCmd fuel cfg)
           go n next
 
 end -- public section

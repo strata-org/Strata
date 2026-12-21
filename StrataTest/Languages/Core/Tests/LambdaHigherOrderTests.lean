@@ -1270,6 +1270,51 @@ Result: ✅ pass
 #guard_msgs in
 #eval Strata.Core.verify treeThroughFunctionPgm (options := .quiet)
 
+-- Under `--incremental` a goal whose query needs the datatype gets that as its encoding error,
+-- both when the program's one goal is sent alone and when goals share a session, and the other
+-- goals keep their verdicts. Contextual rewriting is left out, as above, so the goal reaches the
+-- encoder.
+/--
+info:
+Obligation: node
+Property: assert
+Result: 🚨 SMT Encoding Error! Cannot encode datatype 'Tree' to SMT: constructor 'Node' has field 'kids' of type '(arrow int Tree)', which recurses through a function type.
+-/
+#guard_msgs in
+#eval do
+  let options := { Core.VerifyOptions.quiet with incremental := true }
+  Strata.Core.verify treeThroughFunctionPgm (options := options)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)))
+
+def treeThroughFunctionTwoGoalsPgm :=
+#strata
+program Core;
+
+datatype Tree { Leaf(), Node(kids: int -> Tree) };
+
+procedure Test(t : Tree, y : int)
+{
+  assert [other]: int.lt(y, int.add(y, 1));
+  assert [node]: Tree..isNode(t) || Tree..isLeaf(t);
+};
+#end
+
+/--
+info:
+Obligation: other
+Property: assert
+Result: ✅ pass
+
+Obligation: node
+Property: assert
+Result: 🚨 SMT Encoding Error! Cannot encode datatype 'Tree' to SMT: constructor 'Node' has field 'kids' of type '(arrow int Tree)', which recurses through a function type.
+-/
+#guard_msgs in
+#eval do
+  let options := { Core.VerifyOptions.quiet with incremental := true }
+  Strata.Core.verify treeThroughFunctionTwoGoalsPgm (options := options)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)))
+
 -- A datatype in the argument of a function type recurses through it as well. The type
 -- checker already refuses it as a non-strictly positive occurrence, before the encoder's
 -- own check, which covers it too.
@@ -1767,7 +1812,7 @@ Result: ✅ pass
 -- `lambdaLift` is rejected when it is assembled. The order also leaves out contextual
 -- rewriting, as the test of the back end it is.
 /--
-info: phase #20 `the verification back end` requires `noLambdas` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`
+info: phase #21 `the verification back end` requires `noLambdas` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, triggerOpsInTriggers`
 -/
 #guard_msgs in
 #eval match Strata.Core.validatePipeline ((_root_.Core.corePipelinePhases .quiet).filter

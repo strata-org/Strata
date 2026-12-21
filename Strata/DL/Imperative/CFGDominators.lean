@@ -12,7 +12,7 @@ import Std.Data.HashSet
 
 /-! # CFG dominator analysis (generic)
 
-Dominator computation over a `CFG String (DetBlock String CmdT P)`, generic in
+Dominator computation over a `CFG String (BasicBlock String CmdT P)`, generic in
 the command type `CmdT`. The analysis reads only `blk.transfer`, so it is
 command-agnostic; `CmdT` only shapes the input `CFG`. The generic graph
 traversal it builds on (`predMap`, `succMap`, `reversePostorderFrom`) lives in
@@ -247,7 +247,7 @@ def computeIdomsDag (order : List String) (preds : Std.HashMap String (List Stri
 edges). Returns the reachable labels in reverse postorder (entry first) and a map from each
 reachable label to its immediate dominator (the entry maps to itself). Unreachable labels are
 absent from both. -/
-def computeIdoms (cfg : CFG String (DetBlock String CmdT P)) :
+def computeIdoms (cfg : CFG String (BasicBlock String CmdT P)) :
     List String × Std.HashMap String String :=
   idomsFrom cfg.succMap cfg.predMap cfg.entry
 
@@ -258,7 +258,7 @@ dominates another exactly when its interval contains the other's (`Dom.dominates
 an unreachable block maps to `(n, 0)` for `n` above every pre-number, so every
 block dominates it. The map takes linear time and space, and answers a query in
 constant time. -/
-def dominatorsOfIdoms (cfg : CFG String (DetBlock String CmdT P))
+def dominatorsOfIdoms (cfg : CFG String (BasicBlock String CmdT P))
     (idoms : List String × Std.HashMap String String) : Dom.DomMap := Id.run do
   let (rpo, idom) := idoms
   let mut kids : Std.HashMap String (Array String) := {}
@@ -302,7 +302,7 @@ algorithm. Returns the dominator tree's interval map (`dominatorsOfIdoms`), whos
     so every block dominates it. This is the faithful reading of the dominance
     definition (for an unreachable `b` the set of entry-to-`b` paths is empty, so
     "on every such path" holds vacuously for every candidate). -/
-def computeDominators (cfg : CFG String (DetBlock String CmdT P)) : Dom.DomMap :=
+def computeDominators (cfg : CFG String (BasicBlock String CmdT P)) : Dom.DomMap :=
   cfg.dominatorsOfIdoms cfg.computeIdoms
 
 /-- The immediate post-dominator of each block of `cfg` from which a `finish` block is
@@ -319,7 +319,7 @@ Like `computeDominators`, this is not proved to compute true post-dominance: no 
 that every path from a block to a `finish` passes through its immediate post-dominator. The
 evidence is a differential test against the textbook set-dataflow fixpoint
 (`StrataTest/Languages/Core/Tests/SymExecCFGTest.lean`). -/
-def computePostIdoms (cfg : CFG String (DetBlock String CmdT P)) :
+def computePostIdoms (cfg : CFG String (BasicBlock String CmdT P)) :
     Std.HashMap String (Option String) := Id.run do
   let preds := cfg.predMap
   -- The keys of `preds` are every block label and every branch target.
@@ -327,7 +327,7 @@ def computePostIdoms (cfg : CFG String (DetBlock String CmdT P)) :
   let finishes := cfg.blocks.filterMap fun (l, b) =>
     match b.transfer with
     | .finish _ => some l
-    | .condGoto .. => none
+    | .condGoto .. | .nondetGoto .. => none
   -- Reversed edges: a block's successors are its predecessors, and the end's are the
   -- `finish` blocks.
   let rsuccs := preds.insert exit finishes
@@ -347,7 +347,7 @@ to a block `h` that dominates it (`dom`, from `computeDominators`) makes `h` a l
 The headers come in the order of their first back edge in block order, each with the sources
 of its back edges in block order. -/
 def backEdges (dom : Dom.DomMap) (reachable : Std.HashSet String)
-    (cfg : CFG String (DetBlock String CmdT P)) : Array (String × Array String) := Id.run do
+    (cfg : CFG String (BasicBlock String CmdT P)) : Array (String × Array String) := Id.run do
   let mut headers : Array String := #[]
   let mut srcs : Std.HashMap String (Array String) := {}
   for (b, blk) in cfg.blocks do
@@ -387,7 +387,7 @@ def naturalLoop (preds : Std.HashMap String (List String)) (reachable : Std.Hash
 /-- The blocks in `reachable` that carry a `loopInvariant` but are not loop headers
 (`backEdges`), in block order. A loop invariant means something only on a header. -/
 def misplacedInvariants (dom : Dom.DomMap)
-    (reachable : Std.HashSet String) (cfg : CFG String (DetBlock String CmdT P)) :
+    (reachable : Std.HashSet String) (cfg : CFG String (BasicBlock String CmdT P)) :
     List String :=
   let headers : Std.HashSet String := .ofList ((backEdges dom reachable cfg).toList.map (·.1))
   cfg.blocks.filterMap fun (l, blk) =>
@@ -398,7 +398,7 @@ def misplacedInvariants (dom : Dom.DomMap)
 /-- The dominators `computeDominators` computes for `cfg` are sound: when they say that `h`
 dominates `b`, every walk from the entry to `b` passes through `h`. This is the direction of
 dominance that the analysis is to be proved to compute. -/
-@[expose] def DomSound (cfg : CFG String (DetBlock String CmdT P)) : Prop :=
+@[expose] def DomSound (cfg : CFG String (BasicBlock String CmdT P)) : Prop :=
   ∀ h b ls, Walk (Edge cfg.succMap) cfg.entry b ls →
     Dom.dominates cfg.computeDominators h b = true → h ∈ ls
 

@@ -25,7 +25,7 @@ open Core Lambda Imperative
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst default n
 private def md : MetaData Expression := #[]
-private def xVar : Expression.Expr := .fvar default (id "x") (some .int)
+private def xVar : Expression.Expr := .read default (id "x") (some .int)
 
 /-- A `CmdExt`-wrapped base command. -/
 private def setX (v : Int) : Command := .cmd (.set (id "x") (.det (int v)) md)
@@ -42,7 +42,7 @@ private def π : String → Option Procedure := fun _ => none
 The call-aware command type `Command = CmdExt Expression` lets a `.call` sit in a CFG
 block, and the driver dispatches it through the procedure table `π`.  `π` resolves no
 procedure, so the run halts at the call with `unsupportedCalleeNotFound`. -/
-private def callCfg : CFG String (DetBlock String Command Expression) :=
+private def callCfg : CFG String (BasicBlock String Command Expression) :=
   { entry := "b0",
     blocks := [("b0", ⟨[CmdExt.call "callee" none [] md], .finish md, .empty⟩)] }
 
@@ -58,7 +58,7 @@ private def env0 : IEnv Expression := { store := .ofStore store0, factory := Cor
 
 The run of `cfg` takes the `true` branch of the conditional transfer, emits the cover
 event of `b1`, and halts at `.terminal` with `x = 2`. -/
-private def cfg : CFG String (DetBlock String Command Expression) :=
+private def cfg : CFG String (BasicBlock String Command Expression) :=
   { entry := "b0",
     blocks :=
       [("b0", ⟨[setX 2], .condGoto (.eq default xVar (int 2)) "b1" "b2" md, .empty⟩),
@@ -94,7 +94,7 @@ private def runCFGEvalCovers (fuel : Nat) (c : ICFGConfig String Command Express
 `count` counts `x` up from 1 while `x < 1000000`, longer than the runs' fuel lasts. At every
 fuel from 1 to 60 its run ends out of fuel (`replayFuelExhausted`), also where the loop condition
 or the increment is reached with less fuel left than evaluating it takes. -/
-private def count : CFG String (DetBlock String Command Expression) :=
+private def count : CFG String (BasicBlock String Command Expression) :=
   { entry := "b0",
     blocks :=
       [("b0", ⟨[], .condGoto (.app default (.app default intLtOp xVar) (int 1000000)) "b1" "b2"
@@ -126,7 +126,7 @@ private def countS : Procedure :=
 
 private def πS : String → Option Procedure := fun n => if n == "countS" then some countS else none
 
-private def caller : CFG String (DetBlock String Command Expression) :=
+private def caller : CFG String (BasicBlock String Command Expression) :=
   { entry := "b0",
     blocks := [("b0", ⟨[CmdExt.call "countS" none [.outArg (id "x")] md], .finish md, .empty⟩)] }
 

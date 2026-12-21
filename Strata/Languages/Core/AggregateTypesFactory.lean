@@ -64,7 +64,8 @@ def seqTy (elemTy : LMonoTy) : LMonoTy :=
       through the witness `Set#diff`. The encoder sends that axiom where it can change
       the answer; what this means for verdicts is described at `useArrayTheory`.
     - With `--use-array-theory`, `Set elemTy` encodes as `Array elemTy bool`.
-      `Set.contains`, `Set.insert` and `Set.remove` map to `select` and `store`;
+      `Set.contains`, `Set.insert` and `Set.remove`, marked as SMT-LIB's array operations
+      (`FuncAttr.smtArrayOp`), map to `select` and `store`;
       `Set.empty`, `Set.union`, `Set.intersect` and `Set.difference` stay declared
       functions with their membership axioms. The theory of arrays is extensional
       itself, so `Set.contains`, being `select`, emits no axiom, and `Set#diff` is never
@@ -90,14 +91,17 @@ constant. -/
     `inputs.length` arguments are all constants, it returns the constant `eval`
     computes from the operator's type annotation and the argument literals, if
     any, provided it is well typed (`LConst.wt`) at the output type of the
-    operator's type annotation and has at most `maxLitSize` constants. -/
+    operator's type annotation and has at most `maxLitSize` constants. Its attributes are
+    `attr`, which may not make it short-circuiting. -/
 @[inline]
 def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
     (inputs : List (CoreLParams.Identifier × LMonoTy)) (output : LMonoTy)
     (eval : Option LMonoTy → List LConst → Option LConst)
-    (axioms : List (LExpr CoreLParams.mono) := [])
+    (axioms : List (Core.CoreExpr) := [])
     (preconditions :
-      List (FuncPrecondition (LExpr CoreLParams.mono) CoreLParams.Metadata) := [])
+      List (FuncPrecondition (Core.CoreExpr) CoreLParams.Metadata) := [])
+    (attr : Array Strata.DL.Util.FuncAttr := #[])
+    (h_attr : Strata.DL.Util.FuncAttr.hasShortCircuit attr = false := by decide)
     (h_nodup : List.Nodup (inputs.map (·.1.name)) := by first | decide | grind)
     (h_ta_nodup : List.Nodup typeArgs := by grind)
     (h_inputs : ∀ ty, ty ∈ ListMap.values inputs →
@@ -110,7 +114,7 @@ def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
     (h_ta_no_gen : ∀ ta, ta ∈ typeArgs → ¬ (genTyPrefix.toList.isPrefixOf ta.toList = true)
       := by first | decide | grind) : WFLFunc CoreLParams :=
   ⟨{ name := n, typeArgs := typeArgs, inputs := inputs, output := output,
-     axioms := axioms, preconditions := preconditions,
+     axioms := axioms, preconditions := preconditions, attr := attr,
      concreteEval := some (fun md opTy args =>
        if args.length = inputs.length then
          ((LExpr.constArgs? args).bind (eval opTy)).bind fun r =>
@@ -161,10 +165,19 @@ def polyLitOp (n : CoreLParams.Identifier) (typeArgs : List String)
       · obtain ⟨r, _, hres⟩ := Option.bind_eq_some_iff.mp heval
         split at hres
         · simp only [Option.some.injEq] at hres; subst hres
-          simp [LExpr.LExpr.getVars] at hz
+          simp at hz
         · cases hres
       · cases heval
+    shortCircuit_substFvars := by intro h; simp [h_attr] at h
   }⟩
+
+/-! ## SMT-LIB array operations
+
+Under the array theory, a `Map k v` encodes as SMT-LIB's `Array k v` and a `Set a` as
+`Array a Bool`, and the operations that read or change one entry are exactly SMT-LIB's
+`select` and `store` on that array: `select` and `Set.contains` are `select`, `update` is
+`store`, and `Set.insert` and `Set.remove` are `store` of `true` and of `false`. Each carries
+the mark `FuncAttr.smtArrayOp` saying so. -/
 
 /-! ## Concrete evaluation of `Map` and `Sequence` operations
 
@@ -315,12 +328,12 @@ private theorem selectChain_eraseMetadata (md₁ md₂ : CoreExprMetadata) (key 
 /-- `selectChain` has no free variables. -/
 private theorem selectChain_getVars (md : CoreExprMetadata) (key d : LConst) :
     ∀ es, LExpr.LExpr.getVars (selectChain md key d es) = []
-  | [] => rfl
+  | [] => by simp [selectChain]
   | (k, v) :: rest => by
     simp only [selectChain]
     split
-    · rfl
-    · simp [LExpr.LExpr.getVars, selectChain_getVars md key d rest]
+    · simp
+    · simp [selectChain_getVars md key d rest]
 
 /-- Arguments that are all constants are as many as their constants. -/
 private theorem constArgs?_length : ∀ {args : List Expression.Expr} {cs : List LConst},
@@ -397,6 +410,15 @@ def litElemsToOpExpr (et : LMonoTy) (acc : Expression.Expr) : List LConst → Ex
       rest
 end
 
+/-- `acc` with the elements `ys` appended in order by `Sequence.build` at the element type `et`,
+    each node with the metadata `m`. -/
+def seqBuildExpr (m : ExprSourceLoc) (et : LMonoTy) (acc : Expression.Expr) :
+    List Expression.Expr → Expression.Expr
+  | [] => acc
+  | y :: rest =>
+    let buildTy := LMonoTy.arrow (seqTy et) (.arrow et (seqTy et))
+    seqBuildExpr m et (.app m (.app m (.op m "Sequence.build" (some buildTy)) acc) y) rest
+
 
 /- A constant `Map` constructor with type `∀k, v. v → Map k v`.
    `mapConst(d)` returns a map where every key maps to the value `d`.
@@ -423,6 +445,7 @@ def mapSelectLitFunc : WFLFunc CoreLParams :=
   polyLitOp "select" ["k", "v"]
     [("m", mapTy mty[%k] mty[%v]), ("i", mty[%k])] mty[%v]
     AggregateLitEval.mapSelect
+    (attr := #[.smtArrayOp .select])
 
 /-- The concrete evaluator of `select`: the literal of `mapSelectLitFunc`, else the chain of
     `AggregateLitEval.selectChainEval`. -/
@@ -503,6 +526,7 @@ def mapUpdateFunc : WFLFunc CoreLParams :=
     [("m", mapTy mty[%k] mty[%v]), ("i", mty[%k]), ("x", mty[%v])]
     (mapTy mty[%k] mty[%v])
     AggregateLitEval.mapUpdate
+    (attr := #[.smtArrayOp .store])
     (axioms := [
       -- updateSelect: forall m: Map k v, kk: k, vv: v :: m[kk := vv][kk] == vv
       eb[∀(Map %k %v):
@@ -570,6 +594,7 @@ def setEmptyFunc : WFLFunc CoreLParams :=
 def setContainsFunc : WFLFunc CoreLParams :=
   polyUneval "Set.contains" ["a"]
     [("s", setTy mty[%a]), ("x", mty[%a])] mty[bool]
+    (attr := #[.smtArrayOp .select])
     (axioms := [
       -- forall s, t :: {diff(s, t)}
       --   contains(s, diff(s, t)) == contains(t, diff(s, t)) ==> s == t
@@ -598,6 +623,7 @@ def setDiffFunc : WFLFunc CoreLParams :=
 def setInsertFunc : WFLFunc CoreLParams :=
   polyUneval "Set.insert" ["a"]
     [("s", setTy mty[%a]), ("x", mty[%a])] (setTy mty[%a])
+    (attr := #[.smtArrayOp (.storeBool true)])
     (axioms := [
       -- forall s, x, y :: contains(insert(s, x), y) == (y == x || contains(s, y))
       eb[∀ (Set %a): -- %2 s
@@ -618,6 +644,7 @@ def setInsertFunc : WFLFunc CoreLParams :=
 def setRemoveFunc : WFLFunc CoreLParams :=
   polyUneval "Set.remove" ["a"]
     [("s", setTy mty[%a]), ("x", mty[%a])] (setTy mty[%a])
+    (attr := #[.smtArrayOp (.storeBool false)])
     (axioms := [
       -- forall s, x, y :: contains(remove(s, x), y) == (!(y == x) && contains(s, y))
       eb[∀ (Set %a): -- %2 s
@@ -809,7 +836,7 @@ private inductive SeqBoundKind where | Lt | Le
     method characterises only the upper comparison. A future partial
     Sequence op requiring a non-`int` comparison (e.g. a bitvector variant)
     should introduce a separate helper rather than extend this enum. -/
-private def SeqBoundKind.upperOpExpr : SeqBoundKind → LExpr CoreLParams.mono
+private def SeqBoundKind.upperOpExpr : SeqBoundKind → Core.CoreExpr
   | .Lt => (intLtFunc (T := CoreLParams)).opExpr
   | .Le => (intLeFunc (T := CoreLParams)).opExpr
 
@@ -824,14 +851,14 @@ private def SeqBoundKind.upperOpExpr : SeqBoundKind → LExpr CoreLParams.mono
     `polyUneval`'s `h_precond` free-vars check. -/
 private def mkSeqBoundsPrecond
     (varName : String) (k : SeqBoundKind) (seqName : String := "s") :
-    Strata.DL.Util.FuncPrecondition (LExpr CoreLParams.mono) CoreLParams.Metadata :=
-  let sVar  : LExpr CoreLParams.mono := .fvar default seqName (some (seqTy mty[%a]))
-  let xVar  : LExpr CoreLParams.mono := .fvar default varName (some mty[int])
-  let zero  : LExpr CoreLParams.mono := .intConst default 0
-  let lenS  : LExpr CoreLParams.mono := .app default seqLengthFunc.opExpr sVar
-  let lower : LExpr CoreLParams.mono :=
+    Strata.DL.Util.FuncPrecondition (Core.CoreExpr) CoreLParams.Metadata :=
+  let sVar  : Core.CoreExpr := .read default seqName (some (seqTy mty[%a]))
+  let xVar  : Core.CoreExpr := .read default varName (some mty[int])
+  let zero  : Core.CoreExpr := .intConst default 0
+  let lenS  : Core.CoreExpr := .app default seqLengthFunc.opExpr sVar
+  let lower : Core.CoreExpr :=
     .app default (.app default (intLeFunc (T := CoreLParams)).opExpr zero) xVar
-  let upper : LExpr CoreLParams.mono :=
+  let upper : Core.CoreExpr :=
     .app default (.app default k.upperOpExpr xVar) lenS
   ⟨.app default (.app default (boolAndFunc (T := CoreLParams)).opExpr lower) upper,
    default⟩
@@ -866,6 +893,12 @@ def seqSelectFunc : WFLFunc CoreLParams :=
             (((~Sequence.select : (Sequence %a) → int → %a) %1) %0))]
     ])
     (preconditions := [mkSeqBoundsPrecond "i" .Lt])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- The total twins (`select!`, `update!`, `take!`, `drop!`) share the axioms of
    their checked forms, renamed: `withSelectBang` states every select axiom in
@@ -1005,6 +1038,12 @@ def seqUpdateFunc : WFLFunc CoreLParams :=
               ==
               ((((~Sequence.update : (Sequence %a) → int → %a → (Sequence %a)) %2) %1) %0)))] ])
     (preconditions := [mkSeqBoundsPrecond "i" .Lt])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- An *unsafe* total variant of `Sequence.update`: no bounds precondition, so no
    out-of-bounds obligation per call site. The length axiom holds for any index, and
@@ -1088,6 +1127,12 @@ def seqTakeFunc : WFLFunc CoreLParams :=
             ==
             (((~Sequence.take : (Sequence %a) → int → (Sequence %a)) %1) %0))] ])
     (preconditions := [mkSeqBoundsPrecond "n" .Le])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- An *unsafe* total variant of `Sequence.take`. Its length axiom keeps
    `Sequence.take`'s `0 <= n <= length(s)` guard: `Sequence.length` is axiomatised
@@ -1158,6 +1203,12 @@ def seqDropFunc : WFLFunc CoreLParams :=
             ==
             (((~Sequence.drop : (Sequence %a) → int → (Sequence %a)) %1) %0))] ])
     (preconditions := [mkSeqBoundsPrecond "n" .Le])
+    (h_precond := by
+      intro p hp
+      simp only [List.mem_singleton] at hp
+      subst hp
+      simp [mkSeqBoundsPrecond, SeqBoundKind.upperOpExpr, WFLFunc.opExpr, LFuncG.opExpr,
+        LFuncDefined.opExpr, LExpr.intConst])
 
 /- An *unsafe* total variant of `Sequence.drop`, keeping `Sequence.drop`'s bounds
    guard on the length axiom for the reason given on `seqTakeUnsafeFunc`. -/

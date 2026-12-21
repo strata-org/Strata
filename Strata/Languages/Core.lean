@@ -21,11 +21,14 @@ import Strata.Transform.TerminationCheckPhase
 import Strata.Transform.UnrollBoundedQuantifiers
 import Strata.Transform.RecursiveFunctionAxiomsPhase
 import Strata.Transform.IrrelevantAxiomsPhase
+import Strata.Transform.HeapLowering.Hosted
+import Strata.Transform.HeapLowering.ConcretePerField
 import Strata.Transform.FunctionInlining
 import Strata.Transform.PrecondElim
 import Strata.Transform.SeqTotalize
 import Strata.Transform.GenOpaqueTypeParams
 import Strata.Transform.MonomorphizeFunctions
+import Strata.Transform.StringsToSmt
 import Strata.Transform.NondetElim
 import Strata.Transform.BetaReduce
 import Strata.Transform.LambdaLift
@@ -86,17 +89,21 @@ def coreToStrataProgram (p : Core.Program) : StrataDDM.Program :=
 /--
 Translate a program in the generic AST for Strata into the dialect-specific AST
 for Core. This can fail with an error message if the input is not a
-well-structured instance of the Core dialect. The optional `ictx` is used to
-attach source-range metadata (file name) to the translated program.
+well-structured instance of the Core dialect. With `heapApi` the opt-in heap is
+also elaborated, so the error can then carry a heap admission diagnostic;
+`moreFns` extends the type-checking factory. The optional `ictx` attaches
+source-range metadata (file name) to the translated program and positions the
+diagnostics — with the default empty context, reported positions are
+meaningless, so callers with real source should pass theirs.
 -/
 def strataProgramToCore (p : StrataDDM.Program)
-    (ictx : Lean.Parser.InputContext := Inhabited.default)
-    : Except String Core.Program :=
-  let (program, errors) := Core.getProgram p ictx
-  if errors.isEmpty then
-    .ok program
-  else
-    .error s!"Core DDM translation errors:\n{String.intercalate "\n" errors.toList}"
+    (ictx : Lean.Parser.InputContext := Inhabited.default) (heapApi : Bool := false)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
+    Except String Core.Program :=
+  let (_, source) := Core.translateSource p ictx heapApi moreFns
+  source.mapError fun
+    | .inl errors => s!"Core DDM translation errors:\n{String.intercalate "\n" errors.toList}"
+    | .inr msg => toString (msg.format (some ictx.fileMap))
 
 /-! ### Default Core factory
 
@@ -111,33 +118,43 @@ def Core.defaultFactory : Lambda.Factory Core.CoreLParams := Core.Factory
 
 /-! ### Type checking and obligation building -/
 
+private def elaborateSource (options : Core.VerifyOptions) (program : Core.Program)
+    (moreFns : Lambda.Factory Core.CoreLParams) : Except Message Core.Program :=
+  if options.heapApi then Core.Heap.Concrete.elaborate program moreFns
+  else pure program
+
 /--
 Type-check a Core program. Returns the annotated program on success, or a
-`Message` describing the error on failure.
+`Message` describing the error on failure. Under `options.heapApi` the program is
+first elaborated (`elaborateSource`), so the result is the elaborated program, not
+an annotation of the input.
 -/
 def Core.typeCheck (options : Core.VerifyOptions) (program : Core.Program)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-    Except Message Core.Program :=
-  _root_.Core.typeCheck options program (moreFns := moreFns)
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
+    Except Message Core.Program := do
+  _root_.Core.typeCheck options (← elaborateSource options program moreFns) (moreFns := moreFns)
 
 /--
 Type-check a Core program, then run symbolic evaluation. Returns the list of
-post-evaluation environments and accumulated statistics.
+post-evaluation environments and accumulated statistics. Under `options.heapApi`
+the program is first elaborated (`elaborateSource`).
 -/
 def Core.typeCheckAndEval (options : Core.VerifyOptions) (program : Core.Program)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-    Except Message ((List Core.Env) × Statistics) :=
-  _root_.Core.typeCheckAndEval options program moreFns
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
+    Except Message ((List Core.Env) × Statistics) := do
+  _root_.Core.typeCheckAndEval options (← elaborateSource options program moreFns) moreFns
 
 /--
 Type-check a Core program, then build the proof-obligation program suitable for
-downstream phases (Common subexpression elimination, SMT encoding).
+downstream phases (Common subexpression elimination, SMT encoding). Under
+`options.heapApi` the program is first elaborated (`elaborateSource`).
 -/
 def Core.typeCheckAndBuildObligationProgram
     (options : Core.VerifyOptions) (program : Core.Program)
-    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
-    Except Message (Core.Program × Statistics) :=
-  _root_.Core.typeCheckAndBuildObligationProgram options program moreFns
+    (moreFns : Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
+    Except Message (Core.Program × Statistics) := do
+  _root_.Core.typeCheckAndBuildObligationProgram options
+    (← elaborateSource options program moreFns) moreFns
 
 /-! ### Transformation of Core programs
 
@@ -200,12 +217,6 @@ def Core.passCallElim : Core.PipelinePhase :=
 def Core.passCFGLoopElim : Core.PipelinePhase :=
   _root_.Core.unchangedLabelCexLink Core.cfgLoopElimPipelinePhase
 
-/-- Declare the choices of nondeterministic `goto`s in CFG loops at the entry
-    (`hoistNondetChoicesPipelinePhase`). Its counterexample link carries a unit the phase
-    leaves unchanged (`unchangedLabelCexLink`), as in the default order of `--vcgen symexec`. -/
-def Core.passHoistNondetChoices : Core.PipelinePhase :=
-  _root_.Core.unchangedLabelCexLink _root_.Core.hoistNondetChoicesPipelinePhase
-
 /-- Keep only the named procedures and their transitive callees. -/
 def Core.passFilterProcedures (procs : List String) : Core.PipelinePhase :=
   Core.filterProceduresCexLink (Core.filterProceduresPipelinePhase procs)
@@ -243,6 +254,23 @@ def Core.passGenOpaqueTypeParams : Core.PipelinePhase :=
 /-- Replace polymorphic functions with instances at the types used. -/
 def Core.passMonomorphizeFunctions : Core.PipelinePhase :=
   Core.segmentInnerCexLink _root_.Core.monomorphizeFunctionsPipelinePhase
+
+/-- Write every string of a carrier other than SMT-LIB's as an SMT-LIB string
+    (`Core.stringsToSmtPipelinePhase`), the last phase of every default order. Its soundness
+    theorem, that a pass with the phase implies the source obligation holds, is not proved yet,
+    and the facts it requires are declared, not checked, by the phases before it. -/
+def Core.passStringsToSmt : Core.PipelinePhase :=
+  Core.stringsToSmtCexLink Core.stringsToSmtPipelinePhase
+
+/-- `phases` with `passStringsToSmt` appended: it runs last, right before the verification back
+    end, so that no phase rewrites the SMT-LIB strings it writes or the uninterpreted functions
+    it reads terms through (`validatePipelineFromRepairing` moves it last in any order).
+    Refused when `phases` has no `monomorphizeFunctions`, whose facts the phase requires. -/
+def Core.withStringsToSmt (phases : List Core.PipelinePhase) :
+    Except String (List Core.PipelinePhase) :=
+  if phases.any (·.phase.name == Core.passMonomorphizeFunctions.phase.name) then
+    .ok (phases.filter (·.phase.name != Core.passStringsToSmt.phase.name) ++ [Core.passStringsToSmt])
+  else .error "withStringsToSmt: the phases have no monomorphizeFunctions, whose facts stringsToSmt requires"
 
 /-- Partially evaluate the program: fold constants, substitute known values, expand calls
     whose expansion cannot compound, and drop definitions nothing reads. -/
@@ -285,14 +313,14 @@ def Core.passBetaReduce : Core.PipelinePhase :=
 
 /-- Replace every abstraction by a function applied to what it captures, the lifted functions
     named apart from the functions of `moreFns`, the caller's factory extension. -/
-def Core.passLambdaLift (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passLambdaLift (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.headOnlyCexLink (Core.lambdaLiftPipelinePhase moreFns)
 
 /-- `passLambdaLift`, run only on a program it has work to do on; every other program is
     returned unchanged. -/
 def Core.passLambdaLiftIfNeeded
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.headOnlyCexLink (Core.lambdaLiftIfNeededPipelinePhase moreFns)
 
@@ -311,37 +339,32 @@ def Core.passTypeCheck (options : Core.VerifyOptions := Core.VerifyOptions.defau
 def Core.passEraseAscriptions : Core.PipelinePhase :=
   Core.unchangedLabelCexLink _root_.Core.eraseAscriptionsPipelinePhase
 
-/-- The phases to run before the transform passes named `passNames`: type checking, which
-    every pass relies on, preceded by `hoistNondetChoices` when `cfgLoopElim` is among them,
-    since type checking rejects the declaration of a nondeterministic `goto`'s choice in a
-    loop. -/
-def Core.transformPrefix (passNames : List String) : List Core.PipelinePhase :=
-  (if passNames.contains Core.passCFGLoopElim.phase.name then
-    [Core.passHoistNondetChoices] else []) ++
+/-- The phases to run before the transform passes: type checking, which every pass relies on. -/
+def Core.transformPrefix : List Core.PipelinePhase :=
   [Core.passTypeCheck Core.VerifyOptions.quiet]
 
 /-- Partially evaluate the program into the passive form obligation extraction consumes. -/
 def Core.passSymbolicEval (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.symbolicEvalCexLink (_root_.Core.symbolicEvalPipelinePhase options moreFns)
 
 /-- Build the program-level declarations and the lemmas' obligation units, keeping every
     procedure, the first phase that `--vcgen wp` runs in place of `passSymbolicEval`. -/
 def Core.passDeclObligations (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.declObligationsCexLink (_root_.Core.declObligationsPipelinePhase options moreFns)
 
 /-- Build the guarded program of the WP phase, the phase that `--vcgen wp` runs after
     `passDeclObligations`. -/
-def Core.passWP (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passWP (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.wpCexLink (_root_.Core.wpPipelinePhase moreFns) (_root_.Core.wpReserved moreFns)
 
 /-- Build the obligation program of the SSA phase from a guarded program, the phase that
     `--vcgen wp` runs after `passWP`. -/
-def Core.passSSA (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passSSA (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.ssaCexLink (_root_.Core.ssaPipelinePhase moreFns) moreFns
 
@@ -364,14 +387,14 @@ def Core.passDeadDefElim : Core.PipelinePhase :=
     `passSymbolicEval`, merging where `policy` says (default: the preset `options.symExecMode`
     names), with the explorer's back-link (`Core.symExecCexLink`). -/
 def Core.passSymExec (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     (policy : Option _root_.Core.SymExec.MergePolicy := none) : Core.PipelinePhase :=
   Core.symExecCexLink options moreFns policy
 
 /-- Repeat beta reduction, guard forwarding, the inlining of single-use definitions, the erasure
     of unread definitions, guard propagation and the constructor fold on an obligation program
     until a round changes nothing, the phase that `--vcgen wp` runs after `passSSA`. -/
-def Core.passWPLoop (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passWPLoop (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.initErasureCexLink (_root_.Core.wpRewriteLoopPipelinePhase moreFns)
 
@@ -384,7 +407,7 @@ def Core.passGuardProp : Core.PipelinePhase :=
 /-- Collapse a chain of conditionals over the testers of a name an obligation program defines as
     a constructor application, so the arms the chain does not take, and the functions only they
     name, are gone before axiom pruning reads the obligation; a component of `passWPLoop`. -/
-def Core.passCtorFold (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+def Core.passCtorFold (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Core.PipelinePhase :=
   Core.ctorFoldPipelinePhase moreFns
 
@@ -404,6 +427,27 @@ def Core.passFunctionInlining : Core.PipelinePhase :=
 def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
   Core.withDirectCexLink _root_.Core.unrollBoundedQuantifiersPipelinePhase
 
+/-- Optional layout that splits the concrete source heap into separately threaded
+    typed field maps. Select it before `typeCheck` while the source definitions and
+    client calls still have their canonical form. -/
+def Core.passPerFieldModel : Core.PipelinePhase :=
+  Core.Heap.Concrete.perFieldModelPhase
+
+/-- The extra phases `--heap-api` makes nameable: just the optional per-field split.
+    The default heap layout needs no phase of its own — source elaboration and
+    ordinary Core type checking provide it. -/
+def Core.heapApiPhases : List Core.PipelinePhase := [Core.passPerFieldModel]
+
+/-- The passive VC phase `p` with the back-links of the default orders of `--vcgen usp` and
+    `uwp` (`coreLinkedPhases`): its statement back-link (`passiveVCGenLink`, which gives it
+    `passiveVCCexLink`) and its CFG back-link (`withSymExecCFGLink`), so a phase list that
+    names it under those modes, with either generator, lifts its counterexamples. The run
+    re-wires it with the reserved names of the functions it is given (`verifyPipeline`). Under
+    another mode the phases around it have that mode's links, and `--cel-mode gating` is
+    refused (`VerifyOptions.celGatingIssue?`). -/
+def Core.passiveVCWired (p : Core.PipelinePhase) : Core.PipelinePhase :=
+  _root_.Core.withSymExecCFGLink (_root_.Core.passiveVCGenLink Lambda.FactoryG.default p)
+
 /-- Every phase a caller may name: the default order, plus the phases outside it that a caller
     may still ask for. A vocabulary rather than an order, so where a phase sits here says
     nothing about where it runs — procedure inlining is last in this list and belongs early in
@@ -415,12 +459,13 @@ def Core.passUnrollBoundedQuantifiers : Core.PipelinePhase :=
 
     The same phases are nameable in every mode (`options.vcgen`): the
     default order, then each phase in `others` it leaves out, each name once. Among these are
-    `assertNoCFGBodies`, which `--vcgen symexec` drops, the CFG loop phases
-    (`hoistNondetChoices`, `cfgLoopElim`), which only `--vcgen symexec` and `--vcgen usp/uwp`
+    `assertNoCFGBodies`, which `--vcgen symexec` drops, the CFG loop phase
+    (`cfgLoopElim`), which only `--vcgen symexec` and `--vcgen usp/uwp`
     run, the VC generation phases outside the mode's order, the passive one (`--vcgen usp/uwp`)
     included, and the components of `passWPLoop` other than beta reduction (`passGuardFwd`,
     `passDefInline`, `passDeadDefElim`, `passGuardProp`, `passCtorFold`), which are in no
-    default order. -/
+    default order. The Lean modes run no VC generation phase; they name the same phases.
+    `heapApi` makes the optional `perFieldModel` pass available by name. -/
 def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.default) :
     List Core.PipelinePhase :=
   let defaults := Core.corePipelinePhases options
@@ -431,14 +476,16 @@ def Core.nameablePhases (options : Core.VerifyOptions := Core.VerifyOptions.defa
       Core.passWP, Core.passSSA, Core.passGuardFwd, Core.passDefInline, Core.passDeadDefElim,
       Core.passWPLoop, Core.passGuardProp, Core.passCtorFold, Core.passSymbolicEval options,
       Core.passSymExec options, Core.passCommonSubexprElim,
-      Core.passHoistNondetChoices, Core.passCFGLoopElim,
+      Core.passCFGLoopElim,
       -- In the default orders of symbolic evaluation and WP, but not of `usp`/`uwp`.
       Core.passNondetElim] ++
+    (if options.heapApi then Core.heapApiPhases else []) ++
     -- The passive VC phase, from the order of `--vcgen usp` (`uwp` when that is the mode),
-    -- which knows the validation prefixes of the phases before it.
-    ((Core.passiveVCGenPhases
+    -- which knows the validation prefixes of the phases before it, with the back-links that
+    -- order wires it with.
+    (((Core.passiveVCGenPhases
         { options with vcgen := if options.vcgen == .uwp then .uwp else .usp }).filter
-      fun p => p.phase.name == "passiveVC") ++
+      fun p => p.phase.name == "passiveVC").map Core.passiveVCWired) ++
     [Core.passLambdaLiftIfNeeded]
   defaults ++ others.filter fun p => !defaults.any (·.phase.name == p.phase.name)
 
@@ -453,7 +500,7 @@ only the abstracted view (names and assertion descriptions) used for diagnostics
 /-- The program-to-program transform phases that start the verification pipeline, from type
     checking through loop elimination. See the underlying definition for ordering rationale. -/
 def Core.transformPipelinePhases (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     : List Core.PipelinePhase :=
   _root_.Core.transformPipelinePhases options moreFns
 
@@ -461,14 +508,14 @@ def Core.transformPipelinePhases (options : Core.VerifyOptions := Core.VerifyOpt
     type checking, symbolic evaluation, and common subexpression elim. -/
 def Core.corePipelinePhases
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     : List Core.PipelinePhase :=
   _root_.Core.corePipelinePhases options moreFns
 
 /-- The abstracted phases derived from the Core pipeline phases. -/
 def Core.coreAbstractedPhases
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     : List Core.AbstractedPhase :=
   _root_.Core.coreAbstractedPhases options moreFns
 
@@ -510,13 +557,31 @@ def Core.remonomorphizeAfterTermCheck (entryFacts : Core.ProgramFactSet)
         (names[j - 1]!, phases.take j ++ Core.passMonomorphizeFunctions :: phases.drop j)
     else []
 
-/-- Like `validatePipelineFromExact`, but where `phases` does not validate because
-    `noPolymorphicFunctions` holds before `termCheck` and nothing establishes it again after,
+/-- `phases` with `stringsToSmt` moved last when a phase follows it, and a warning saying so.
+    The phase runs right before the verification back end: a later phase could rewrite the
+    SMT-LIB strings it writes, or the applications of the uninterpreted functions it reads terms
+    through (simplification folding two of them into one equality, say). The order is repaired
+    rather than refused. -/
+def Core.stringsToSmtLast (phases : List Core.PipelinePhase) :
+    List Core.PipelinePhase × List String :=
+  let isS (p : Core.PipelinePhase) := p.phase.name == Core.passStringsToSmt.phase.name
+  match phases.find? isS with
+  | some s =>
+    if (phases.getLast?.map isS) == some true && phases.countP isS == 1 then (phases, [])
+    else
+      let rest := phases.filter (!isS ·)
+      (rest ++ [s], [s!"Warning: moved phase `{Core.phaseName s}` to the end of the order, after \
+        `{(rest.getLast?.map Core.phaseName).getD ""}`: it runs right before the verification back end, \
+        so that no phase rewrites the SMT-LIB strings it writes."])
+  | none => (phases, [])
+
+/-- `validatePipelineFromExact`, repairing an order that does not validate because
+    `noPolymorphicFunctions` holds before `termCheck` and nothing establishes it again after:
     validate it with `monomorphizeFunctions` run at the earliest position after `termCheck`
     where it validates (`remonomorphizeAfterTermCheck`), and return a warning saying so. The
     order is repaired rather than refused because it relied only on `termCheck` keeping
     `noPolymorphicFunctions`, which `monomorphizeFunctions` restores. -/
-def Core.validatePipelineFromRepairing (entryFacts : Core.ProgramFactSet)
+def Core.validatePipelineFromRepairingMono (entryFacts : Core.ProgramFactSet)
     (phases : List Core.PipelinePhase) :
     Except String (Core.ValidatedPipeline entryFacts × List String) :=
   match Core.validatePipelineFromExact entryFacts phases with
@@ -535,6 +600,30 @@ def Core.validatePipelineFromRepairing (entryFacts : Core.ProgramFactSet)
         `{Core.phaseName Core.passTermCheck}` declares polymorphic rank functions, which a \
         later phase needs specialized."])
 
+/-- Like `validatePipelineFromExact`, but repairing three kinds of order it refuses, with a
+    warning for each repair: `stringsToSmt` is moved last when a phase follows it
+    (`stringsToSmtLast`), `monomorphizeFunctions` is inserted after `termCheck` when a later phase
+    needs it (`validatePipelineFromRepairingMono`), and `stringsToSmt` is removed when the other
+    phases do not keep what it requires (the order then validates as without it). -/
+def Core.validatePipelineFromRepairing (entryFacts : Core.ProgramFactSet)
+    (phases : List Core.PipelinePhase) :
+    Except String (Core.ValidatedPipeline entryFacts × List String) := do
+  let (phases, moved) := Core.stringsToSmtLast phases
+  match Core.validatePipelineFromRepairingMono entryFacts phases with
+  | .ok (vp, ws) => return (vp, moved ++ ws)
+  | .error e =>
+    -- An order whose other phases do not keep what `stringsToSmt` requires runs without it, with
+    -- a warning: the SMT encoder then refuses each obligation over a string of another carrier,
+    -- as when no order ran the phase, and every other obligation keeps its verdict.
+    let isS (p : Core.PipelinePhase) := p.phase.name == Core.passStringsToSmt.phase.name
+    if !phases.any isS then throw e
+    let rest := phases.filter (!isS ·)
+    match Core.validatePipelineFromRepairingMono entryFacts rest with
+    | .ok (vp, ws) =>
+      return (vp, moved ++ ws ++ [s!"Warning: removed phase `{Core.phaseName Core.passStringsToSmt}`: \
+        {e}. Obligations over a string type other than SMT-LIB's get an SMT encoding error."])
+    | .error _ => throw e
+
 /-- `validatePipelineFromRepairing` for a phase list that assumes nothing about its input. -/
 def Core.validatePipelineRepairing (phases : List Core.PipelinePhase) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty × List String) :=
@@ -543,8 +632,8 @@ def Core.validatePipelineRepairing (phases : List Core.PipelinePhase) :
 /-- Validate a phase list against facts `entryFacts` assumed to hold on the input program,
     both that its phases compose and that what they establish covers what the verification
     back end requires of the program they produce. It may insert `monomorphizeFunctions` after
-    `termCheck`, as `validatePipelineFromRepairing` does, without a warning; the pipeline's
-    `phases` show the phase inserted. Use `validatePipelineFromExact` to validate the order
+    `termCheck` and move `stringsToSmt` last, as `validatePipelineFromRepairing` does, without a
+    warning; the pipeline's `phases` show the order run. Use `validatePipelineFromExact` to validate the order
     exactly as given, or `validatePipelineFromRepairing` to get the warning. The
     result is indexed by `entryFacts`, so `verifyProgram` will require a proof that they hold
     of the program verified. This is the API-only path a Lean front end uses to skip phases
@@ -579,7 +668,7 @@ def Core.splicePhasesAfter (after : String) (extra : List Core.PipelinePhase)
     goal reaches what it tests as the VC generator writes it. -/
 def Core.pipelineWithoutContextualRewrite
     (options : Core.VerifyOptions := Core.VerifyOptions.default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default) :
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default) :
     Except String (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
   Core.validatePipeline ((Core.corePipelinePhases options moreFns).filter
     (Core.phaseName · != "contextualRewrite"))
@@ -633,10 +722,12 @@ def Core.cseOptionNames : String :=
 def Core.passiveVCGenNames : String := "usp (strongest postconditions) or uwp (weakest preconditions)"
 
 /-- The passive VC phase of `--vcgen usp` or `--vcgen uwp` (`vcgen`), as that order builds it
-    from `options`, with the validation prefixes of the phases before it. -/
+    from `options`, with the validation prefixes of the phases before it, and with the
+    back-links that order wires it with (`passiveVCWired`). -/
 def Core.passPassiveVC (vcgen : Core.VCGenMode)
     (options : Core.VerifyOptions := Core.VerifyOptions.default) : Option Core.PipelinePhase :=
-  (Core.passiveVCGenPhases { options with vcgen }).find? (·.phase.name == "passiveVC")
+  ((Core.passiveVCGenPhases { options with vcgen }).find? (·.phase.name == "passiveVC")).map
+    Core.passiveVCWired
 
 /-- Resolve a list of phase spellings against the phases `available`: a phase is found by its
     `spelling`, which is its name unless it was built with options. Also accepted are
@@ -726,6 +817,17 @@ def frontEndPhase : Core.AbstractedPhase where
 
 /-! ### Analysis of Core programs -/
 
+/-- The verifier of the Lean modes (`--vcgen lean-comp`, `--vcgen lean-step`): verifies
+    `program` in the mode `options.vcgen` over the factory of the program, and reports a type
+    error with the file map. -/
+abbrev Core.LeanVerifier : Type :=
+  Core.Program → Core.VerifyOptions → Option Lean.FileMap → EIO String Core.VCResults
+
+/-- The verifier of the Lean modes that `Core.verifyProgram` calls, `none` until the module
+    `Strata.Cli.LeanVCGen` installs it when it is initialized. That module imports the Lean modes'
+    driver, which this module does not. -/
+initialize Core.leanVerifier : IO.Ref (Option Core.LeanVerifier) ← IO.mkRef none
+
 /--
 Verify a Core program, including any external solver invocation that is
 necessary.
@@ -738,11 +840,17 @@ which targets the procedures generated from those named. `options.proceduresToVe
 puts those phases into the phase list, so a caller supplying its own `pipeline`
 gets the same filtering by building that pipeline from the options it verifies
 with.
+
+In a Lean mode of `options.vcgen`, no pipeline phase and no solver runs: a non-default
+`moreFns`, `pipeline`, `externalPhases`, `entryFacts`, `mkDischarge`, `solver`, `mkSession` or
+`options.vcDirectory` is refused, as are the options this mode does not apply: a check mode
+other than deductive, a check level other than minimal, `checkOnly` and a path cap. The
+verification is timed as the phase `leanVerification` of `pipelineCtx`.
 -/
 def Core.verifyProgram
     (program : Core.Program)
     (options : Core.VerifyOptions := .default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List Core.AbstractedPhase := [])
     (entryFacts : Core.ProgramFactSet := Core.ProgramFactSet.empty)
     (pipeline : Option (Core.ValidatedPipeline entryFacts) := none)
@@ -757,8 +865,43 @@ def Core.verifyProgram
   -- `--vcgen` dispatch: `Core.corePipelinePhases` returns the phases of the
   -- chosen generator, and all generators reach the same back end.
 
+  if options.vcgen.isLean then
+    let ignored := (if moreFns.toArray.isEmpty then [] else ["moreFns"]) ++
+      (if pipeline.isSome then ["pipeline"] else []) ++
+      (if externalPhases.isEmpty then [] else ["externalPhases"]) ++
+      (if mkDischarge.isSome then ["mkDischarge"] else []) ++
+      (if solver.isSome then ["solver"] else []) ++
+      (if mkSession.isSome then ["mkSession"] else []) ++
+      (if (Strata.Pipeline.factsOf entryFacts).isEmpty then [] else ["entryFacts"]) ++
+      (if options.vcDirectory.isSome then ["options.vcDirectory"] else []) ++
+      (if options.leanExport.isSome then ["options.leanExport"] else [])
+    unless ignored.isEmpty do
+      throw s!"--vcgen {options.vcgen.flagName}: {", ".intercalate ignored} \
+        cannot be used with a Lean verification mode, which runs no pipeline phase and no solver \
+        and states its certificates over the factory of the program"
+    let unsupported :=
+      (if options.checkMode = .deductive then [] else ["options.checkMode other than deductive"])
+      ++ (if options.checkLevel = .minimal then [] else ["options.checkLevel other than minimal"])
+      ++ (if options.checkOnly then ["options.checkOnly"] else [])
+      ++ (if options.pathCap.isSome then ["options.pathCap other than none"] else [])
+      ++ (if options.contractWF = .lemmas then [] else ["options.contractWF other than lemmas"])
+      ++ (if options.stopOnFirstError then ["options.stopOnFirstError"] else [])
+    unless unsupported.isEmpty do
+      throw s!"--vcgen {options.vcgen.flagName}: {", ".intercalate unsupported} \
+        cannot be used with a Lean verification mode, which checks validity only, by \
+        certificates, finds no bugs, has no step before checking them to stop at, and runs no \
+        symbolic evaluation"
+    let some verifyInLean ← (Core.leanVerifier.get : BaseIO _) |
+      throw s!"--vcgen {options.vcgen.flagName} is not available: the module \
+        Strata.Cli.LeanVCGen, which installs it, is not imported"
+    let run := verifyInLean program options fileMap
+    return ← match pipelineCtx with
+      | some pctx => pctx.withPhase "leanVerification" run
+      | none => run
   let runVerification (tempDir : System.FilePath) : IO Core.VCResults :=
-    EIO.toIO (fun dm => IO.Error.userError (toString (dm.format fileMap)))
+    EIO.toIO (fun dm =>
+        let dm := if options.heapApi then dm else Core.Heap.Hosting.withHostedHint program dm
+        IO.Error.userError (toString (dm.format fileMap)))
       (_root_.Core.verify program tempDir options moreFns externalPhases
         (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
         (solver := solver) (mkDischarge := mkDischarge) (mkSession := mkSession)
@@ -778,7 +921,7 @@ def Core.verify
     (env : StrataDDM.Program)
     (ictx : Lean.Parser.InputContext := Inhabited.default)
     (options : Core.VerifyOptions := .default)
-    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory Core.CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List Core.AbstractedPhase := [])
     (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none)
     (mkDischarge : Option Core.MkDischargeFn := none)
@@ -789,8 +932,9 @@ def Core.verify
   -- Run the translation within a pure phase so that we can capture the timing
   -- properly, and unwrap the error outside of it.
   let translated ← show BaseIO _ from match pipelineCtx with
-    | some pctx => pctx.withPhasePure "ddmToCore" fun _ => strataProgramToCore env ictx
-    | none => pure (strataProgramToCore env ictx)
+    | some pctx => pctx.withPhasePure "ddmToCore" fun _ =>
+        strataProgramToCore env ictx options.heapApi moreFns
+    | none => pure (strataProgramToCore env ictx options.heapApi moreFns)
   let program ← match translated with
     | .ok p => pure p
     | .error msg => throw (IO.userError msg)

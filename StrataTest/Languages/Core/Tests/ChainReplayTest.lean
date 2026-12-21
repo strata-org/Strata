@@ -7,6 +7,7 @@ module
 
 meta import StrataTest.Languages.Core.Tests.CounterexampleTestUtils
 meta import Strata.Languages.Core.Counterexample.BackLinkChainReplay
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 
@@ -20,7 +21,11 @@ the final re-validation rejects. -/
 
 meta section
 
+set_option synthInstance.maxSize 512
+
 namespace ChainReplayTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open Core Lambda Imperative
 open Core.CexTestUtils
@@ -41,10 +46,10 @@ private def env (a b c : Int) (y : Int := 0) : IEnv Expression :=
       else if n == id "c" then some (int c) else if n == id "y" then some (int y) else none)
       Core.Factory
 
-/-- A chain walk's result as a back-link outcome. -/
+/-- A chain walk's result as a back-link outcome, the walk run from the file's share. -/
 private def walkOut
-    (w : List (CexA Expression Command) × Option (CexA Expression Command × Nat)) :
-    BackLinkOutcome Expression Command := ⟨w.1, w.2⟩
+    (w : Nat → (List (CexA Expression Command) × Option (CexA Expression Command × Nat)) × Nat) :
+    BackLinkOutcome Expression Command := outcomeOf (w liftWorkBudget).1.1 (w liftWorkBudget).1.2
 
 /-- The program `c := 7; b := 2; assert tgt (a == rhs)`, and its tail after the
     first statement. -/
@@ -138,7 +143,7 @@ private def calleeProc : Procedure := {
               outputs := [(id "r", (.int : Lambda.LMonoTy))] }
   spec := { preconditions := [], postconditions := [] }
   body := .structured
-    [ .cmd (.cmd (.set (id "r") (.det (.fvar default (id "x") (some .int))) md)) ] false }
+    [ .cmd (.cmd (.set (id "r") (.det (.read default (id "x") (some .int))) md)) ] false }
 
 private def piCallee : String → Option Procedure :=
   fun n => if n == "callee" then some calleeProc else none
@@ -177,10 +182,10 @@ private def bogusClaim : CexA Expression Command :=
           (some (bogusClaim, replayFuelGuess)))) ==
   ([], some (some (prog 1), 2 * replayFuelGuess, []))
 #guard (chainReplayClaim noPi tgtId noDefaults []
-          ⟨[s0 1], some (bogusClaim, replayFuelGuess)⟩).isNone
+          ⟨[s0 1], .confirmed bogusClaim replayFuelGuess⟩ liftWorkBudget).1.isNone
 -- Contrast: a real failing claim re-validates.
-#guard summary ⟨[], chainReplayClaim noPi tgtId noDefaults []
-          ⟨[s0 0], some (s1Same 0, replayFuelGuess)⟩⟩ ==
+#guard summary (outcomeOf [] (chainReplayClaim noPi tgtId noDefaults []
+          ⟨[s0 0], .confirmed (s1Same 0) replayFuelGuess⟩ liftWorkBudget).1) ==
   ([], some (some (prog 0), 2 * replayFuelGuess, []))
 
 end ChainReplayTest

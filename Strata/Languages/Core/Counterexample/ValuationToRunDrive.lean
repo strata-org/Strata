@@ -21,9 +21,13 @@ import all Strata.Languages.Core.Counterexample.ValuationToRunDriveA
 import Strata.DL.Imperative.Counterexample.Tactics
 import all Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.Languages.Core.ObligationExtractionProps
+import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
 
 open Imperative.StmtLift hiding CexValidity
 open Core.StmtLift
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
 
 /-! # ValuationToRunDrive, continued from `ValuationToRunDriveA`
 
@@ -38,10 +42,10 @@ Key definitions:
 
 Key theorems:
 - `eventsAreThePathResolved_holds`: `EventsAreThePathResolved` holds for every obligation.
-- `reconstructAssertionFromCexValuation_satisfies_valid_full`: the `(b)→(a)` producer
-  `reconstructAssertionFromCexValuation` satisfies the all-counterexample contract
+- `reconstructAssertionFromCexValuationW_satisfies_valid_full`: the `(b)→(a)` producer
+  `reconstructAssertionFromCexValuationW` satisfies the all-counterexample contract
   `ValuationToRunBackLinkValid`.
-- `reconstructAssertionFromCexValuation_valid_of_cex`: the producer's outcome is valid for one
+- `reconstructAssertionFromCexValuationW_valid_of_cex`: the producer's outcome is valid for one
   counterexample whose model binds the obligation's reads.
 -/
 
@@ -87,10 +91,12 @@ private theorem run_block_traceRev_eq (π : String → Option Procedure) (l : Op
   case succ F ih =>
     cases inner
     case terminal | exiting =>
-      cases F <;> simp only [runInterp.go, stepInterp] <;> (try split) <;> rfl
+      cases F <;> simp only [runInterp.go, InterpMeter.tick_unmetered,
+            stepInterp] <;> (try split) <;> rfl
     all_goals
       rw [runInterp.go_succ_block, stepInterp_block_reduce π _ _ _ _ (by simp) (by simp)]
-      simp only [runInterp.go, rrun, bind_assoc, pure_bind, replayM_run_bind]
+      simp only [runInterp.go, InterpMeter.tick_unmetered, rrun, bind_assoc, pure_bind,
+            replayM_run_bind]
       split <;> simp only [ih, rrun]
 
 /-- **`init` fold witness.**  For a det-`init` `name := ev0` at `pre ++ · :: suf` in the
@@ -167,10 +173,12 @@ private theorem driveRecords_ite_lift_pred (Q : List (IEvent Expression) → Pro
       cases inner
       case terminal e =>
         cases k <;> simp only [stepInterp, pure_bind, ih, runInterp.go_terminal] <;>
-          cases F <;> simp only [runInterp.go, stepInterp, pure_bind] <;> rfl
+          cases F <;> simp only [runInterp.go, InterpMeter.tick_unmetered, stepInterp,
+                pure_bind] <;> rfl
       case exiting l e =>
         cases k <;> simp only [stepInterp, pure_bind, ih, runInterp.go_exiting] <;>
-          cases F <;> simp only [runInterp.go, stepInterp, pure_bind] <;> rfl
+          cases F <;> simp only [runInterp.go, InterpMeter.tick_unmetered, stepInterp,
+                pure_bind] <;> rfl
       all_goals
         rw [runInterp.go_succ_nonterminal (P := Expression) _ _ _ _ (by simp) (by simp)]
         conv => lhs; rw [stepInterp.eq_def (P := Expression)]
@@ -235,7 +243,8 @@ private theorem drive_walk
     ∀ (acc arr : Array ObligationExtraction.LinkedObligation)
       (env' : IEnv Expression) (cfg : ReplayCfg Expression) (st : ReplayState Expression)
       (F : Nat) (evFuture : List ObligationExtraction.ExtractReplayEvent),
-      ObligationExtraction.extractGoLinked link.entryStatements pc events ss acc = .ok arr →
+      ObligationExtraction.extractGoLinked link.procName link.entryStatements pc events ss acc =
+        .ok arr →
       (obligation, link) ∈ arr.toList →
       (obligation, link) ∉ acc.toList →
       events ++ evFuture = link.events →
@@ -263,7 +272,7 @@ private theorem drive_walk
         ∧ RWellFormedStore σRun factory := by
   have hfv : ∀ {e : Expression.Expr} {y}, y ∈ HasFvars.getFvars e →
       y ∈ (Lambda.LExpr.freeVars e).unzip.fst := by
-    simp [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents]
+    simp [HasFvars.getFvars, Core.getVars_core_eq]
   have hprepend : ∀ pc e y, y ∈ allVarNames (RevPathConditions.prepend pc e).consume ↔
       y ∈ allEntry e ∨ y ∈ allVarNames pc.consume := fun pc e y => by
     rw [show (pc.prepend e).consume = _ from consume_foldl_prepend [e] pc]
@@ -273,7 +282,7 @@ private theorem drive_walk
     fun h => List.mem_flatMap.2 ⟨_, h, by simp [allEntry]⟩
   intro pc events ss acc
   induction pc, events, ss, acc using
-      ObligationExtraction.extractGoLinked_induct link.entryStatements <;>
+      ObligationExtraction.extractGoLinked_induct link.procName link.entryStatements <;>
     intro arr env cfg st F evFuture hext hmem hnotin hevents horacle hagree hwf hscoped rfl
       hbranch hassert hpc hdom hbudget hcfg
   all_goals try simp only [ObligationExtraction.extractGoLinked_nil,
@@ -311,15 +320,15 @@ private theorem drive_walk
         (fun x hx => (hdom x hx).imp_right fun h => (hprepend _ _ _).2 (.inr h)) (by omega) hcfg
     refine ⟨σRun, pre, hsuf, fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨?_, hF⟩), hrest⟩
     rintro _ ⟨⟩
-    obtain ⟨v, hv, htt⟩ := hA label e md (extractGoLinked_pc_entries_subset _ _ _ _ _ _ _ _ hext
+    obtain ⟨v, hv, htt⟩ := hA label e md (extractGoLinked_pc_entries_subset _ _ _ _ _ _ _ _ _ hext
       hmem hnotin _ (by rw [consume_flatten_prepend_single _ _ hpc]; simp))
     have he := cel_agreeEval hWF hFtop hwf (fun x h w hw => hagree x w hw (hscoped.1 x (hfv h))) hv
     simp only [he, Option.bind_some, InterpLang.boolLit?, htt, ↓reduceIte]
   case case5 pc events rest acc thenSs elseSs md ihThen ihElse _ =>
     obtain ⟨⟨rfl, hbrThen⟩, hbrElse⟩ := hbranch
     obtain ⟨b, sub, hsub, hmemSub, evTail, hevTail⟩ :=
-      extractGoLinked_events_branch_head link.entryStatements pc events thenSs elseSs obligation
-        link (by
+      extractGoLinked_events_branch_head link.procName link.entryStatements pc events thenSs
+        elseSs obligation link (by
           simp only [bind, Except.bind, List.append_assoc, List.cons_append, List.nil_append,
             Array.append_assoc, ObligationExtraction.extractGoLinked_ite,
             ObligationExtraction.extractGoLinked_nil] at hext
@@ -335,7 +344,7 @@ private theorem drive_walk
     cases b <;> first | apply ihElse | apply ihThen
     all_goals first | assumption | rfl | omega | exact hscoped.1 | exact hscoped.2 | simp
   case case6 pc events rest acc name ty value md events' ih =>
-    obtain ⟨sufAssm, hpre⟩ := extractGoLinked_pc_prefix _ _ _ _ _ _ _ _
+    obtain ⟨sufAssm, hpre⟩ := extractGoLinked_pc_prefix _ _ _ _ _ _ _ _ _
       (prepend_scopes_length_le_one _ _ hpc) hext hmem hnotin
     rw [consume_flatten_prepend_single _ _ hpc] at hpre
     simp only [allVarNames, ← hpre, List.flatMap_append, List.nodup_append] at hssaNodup hssaDisj
@@ -355,8 +364,8 @@ private theorem drive_walk
       have hscopedRest := hscoped.2.2
       have hvalV := (Bool.and_eq_true _ _ ▸ hvalTy).1
     case' nondet =>
-      obtain ⟨fresh, hfresh, harr⟩ := extractGoLinked_acc_append _ _ _ _ _ _ hext
-      obtain ⟨evTail, hevTail⟩ := extractGoLinked_events_prefix _ _ _ _ _ _
+      obtain ⟨fresh, hfresh, harr⟩ := extractGoLinked_acc_append _ _ _ _ _ _ _ hext
+      obtain ⟨evTail, hevTail⟩ := extractGoLinked_events_prefix _ _ _ _ _ _ _
         (EventsPrefixOK_empty _) hfresh obligation link (by simpa [harr, hnotin] using hmem)
       obtain rfl : evFuture = .nondetWrite name (some ty) :: evTail := by
         simpa [events', ← hevTail] using hevents
@@ -408,7 +417,8 @@ private theorem driveRecordsResolved_holds_strong
       (pc0 : Imperative.RevPathConditions Expression)
       (arr : Array ObligationExtraction.LinkedObligation),
       RootPc pc0 →
-      ObligationExtraction.extractLinkedFromStatements pc0 link.entryStatements = .ok arr →
+      ObligationExtraction.extractLinkedFromStatements link.procName pc0 link.entryStatements =
+        .ok arr →
       (obligation, link) ∈ arr.toList →
       valuationToEnv factory (PassiveUnit.forObligation link obligation) obligation link store
         = .ok (env, oracle) →
@@ -456,7 +466,7 @@ private theorem driveRecordsResolved_holds_strong
   refine ⟨σRun, pre, by rwa [runCoreInterp_eq],
     fun hassm => hfeas (assumesHold_of_assumptionsHold _ _ _ _ hassm) (pathFeasible_nil _), hwfRun,
     storeAgreesThreaded_pointwise _ _ _ hagreeRun (fun x hx => ?_) hdefRun⟩
-  simp only [HasFvars.getFvars, Lambda.getVars_eq_freeVars_idents, List.mem_map, Prod.exists,
+  simp only [HasFvars.getFvars, Core.getVars_core_eq, List.mem_map, Prod.exists,
     exists_and_right, exists_eq_right] at hx
   obtain ⟨_, hfvMem⟩ := hx
   exact extendWithVarDecls'_foldlM_domain_mono _ _ _ _ _ _ hthread
@@ -478,7 +488,8 @@ def EventsAreThePathResolved
     (pc0 : Imperative.RevPathConditions Expression)
     (arr : Array ObligationExtraction.LinkedObligation),
     RootPc pc0 →
-    ObligationExtraction.extractLinkedFromStatements pc0 link.entryStatements = .ok arr →
+    ObligationExtraction.extractLinkedFromStatements link.procName pc0 link.entryStatements =
+      .ok arr →
     (obligation, link) ∈ arr.toList →
     (if obligation.property = Imperative.PropertyType.cover
       then IsValuationObligationCovBounded factory store obligation fb
@@ -562,7 +573,8 @@ private theorem eventsAreThePathResolved_feasible
     (oracle : List Expression.Expr) (f fb : Nat)
     (pc0 : Imperative.RevPathConditions Expression) (hpc0 : RootPc pc0)
     (arr : Array ObligationExtraction.LinkedObligation)
-    (hok : ObligationExtraction.extractLinkedFromStatements pc0 link.entryStatements = .ok arr)
+    (hok : ObligationExtraction.extractLinkedFromStatements link.procName pc0
+      link.entryStatements = .ok arr)
     (hmem : (obligation, link) ∈ arr.toList)
     (hcexb : if obligation.property = Imperative.PropertyType.cover
       then IsValuationObligationCovBounded factory store obligation fb
@@ -597,7 +609,8 @@ private theorem eventsAreThePathResolved_feasible
 
 /-- **The `(b)→(a)` CexValuation producer is valid on one counterexample.**  For a
     `CexValuation` satisfying `CexValuationValid`, the outcome of
-    `reconstructAssertionFromCexValuation` is a `ValidOutcome`:
+    `reconstructAssertionFromCexValuationW` from any number `work` of work steps is a
+    `ValidOutcome`:
 
     * `cex.fuel = some fb`: with a good-shape `predictedFuel = some f` the producer claims the
       top-level slice at fuel `f + fb` without replaying; running the slice at that fuel reaches
@@ -609,12 +622,12 @@ private theorem eventsAreThePathResolved_feasible
     The bridge hypotheses `H_modelBinds`/`H_scoped` (model adequacy and scoping, required only
     at `cex.fuel = some fb`) and `H_H2` (extraction provenance) are the facts the drive
     needs. -/
-theorem reconstructAssertionFromCexValuation_valid_of_cex
+theorem reconstructAssertionFromCexValuationW_valid_of_cex
     (factory : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression)
-    (link : ObligationExtraction.ExtractBackLink) (defaultFuel : Nat)
+    (link : ObligationExtraction.ExtractBackLink) (defaultFuel work : Nat)
     (hWF : Lambda.FactoryWF factory)
-    (hCB : Lambda.Factory.ConstrsNotBool factory)
+    (hCB : Lambda.FactoryG.ConstrsNotBool factory)
     (cex : CexValuation) (hcexb : CexValuationValid factory obligation cex)
     (H_modelBinds : ∀ fb, cex.fuel = some fb → ModelBinds link obligation factory cex.valuation)
     (H_scoped : ∀ fb env oracle, cex.fuel = some fb →
@@ -622,23 +635,24 @@ theorem reconstructAssertionFromCexValuation_valid_of_cex
           cex.valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements)
     (H_H2 : ∃ pc0 arr,
-        RootPc pc0 ∧ ObligationExtraction.extractLinkedFromStatements pc0 link.entryStatements = .ok
-        arr
+        RootPc pc0 ∧
+          ObligationExtraction.extractLinkedFromStatements link.procName pc0 link.entryStatements =
+            .ok arr
       ∧ (obligation, link) ∈ arr.toList)
     :
     ValidOutcome (fun _ => none) { label := obligation.label, md := obligation.metadata }
       link.entryStatements
-      (reconstructAssertionFromCexValuation factory (PassiveUnit.forObligation link obligation)
-        obligation link (fun _ => none) defaultFuel cex) := by
+      (reconstructAssertionFromCexValuationW factory (PassiveUnit.forObligation link obligation)
+        obligation link (fun _ => none) defaultFuel cex work).1 := by
   obtain ⟨pc0, arr, hroot, hok, hmem⟩ := H_H2
-  unfold reconstructAssertionFromCexValuation
+  rw [reconstructAssertionFromCexValuationW_eq]
   split
-  · simp [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty]
+  · simp [CexLift.Valid, CexLift.Outcome.chain, CexLift.Outcome.empty, CexLift.Claim.get?]
   rename_i env oracle henv
   have hEnvWF : EnvWF env :=
     let ⟨hfac, hwf⟩ := valuationToEnv_env_facts _ _ _ _ _ _ _ henv
     ⟨hfac ▸ ⟨hWF, hCB⟩, fun _ _ h => Lambda.isValue_getVars_nil _ _ (hwf _ _ h)⟩
-  simp only [ObligationExtraction.ExtractBackLink.liftCexValuation]
+  rw [ObligationExtraction.ExtractBackLink.liftCexValuationW_eq]
   split
   · rename_i f fb hprog hfuel
     simp only [CexValuationValid, hfuel] at hcexb
@@ -653,27 +667,29 @@ theorem reconstructAssertionFromCexValuation_valid_of_cex
         (eventsAreThePathResolved_feasible _ _ _ _ _ _ _ _ _ hroot _ hok hmem hcexb henv hprog
           hmb hws hWF)
   · split
-    · rename_i top hrep
+    · rename_i top _ hrep
       obtain ⟨c, fuel'⟩ := top
-      simp [CexLift.Valid, CexLift.Outcome.chain, isTopLevelAt, CexWF,
-        replayCandidate_cfg _ _ _ _ _ _ _ hrep,
-        hEnvWF, replayCandidate_genuineFeasible _ _ _ _ _ _ _ hrep]
-    · simp [CexLift.Valid, CexLift.Outcome.chain, isTopLevelAt, CexWF, hEnvWF]
+      obtain ⟨hrep, -⟩ := Prod.ext_iff.1 hrep
+      simp [CexLift.Valid, CexLift.Outcome.chain, CexLift.Claim.get?, isTopLevelAt, CexWF,
+        replayCandidate_cfg _ _ _ _ _ _ _ _ hrep,
+        hEnvWF, replayCandidate_genuineFeasible _ _ _ _ _ _ _ _ hrep]
+    · simp [CexLift.Valid, CexLift.Outcome.chain, CexLift.Claim.get?, isTopLevelAt, CexWF, hEnvWF]
 
 /-- **The `(b)→(a)` CexValuation producer is valid for every counterexample.** Under a well-formed
     factory none of whose constructors produces a `Bool`, and the bridge hypotheses
     (`H_modelBinds`/`H_scoped`, here quantified over every `CexValuation` satisfying
     `CexValuationValid` with `cex.fuel = some fb`, and the extraction provenance `H_H2`), the
-    producer `reconstructAssertionFromCexValuation` satisfies `ValuationToRunBackLinkValid`: for
+    producer `reconstructAssertionFromCexValuationW`, from any number `work` of work steps,
+    satisfies `ValuationToRunBackLinkValid`: for
     every `CexValuation` satisfying `CexValuationValid`, the outcome it returns is a `ValidOutcome`
     for the target assertion (the obligation's label and metadata) over `link.entryStatements`, with
     no callee procedures. -/
-theorem reconstructAssertionFromCexValuation_satisfies_valid_full
+theorem reconstructAssertionFromCexValuationW_satisfies_valid_full
     (factory : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression)
-    (link : ObligationExtraction.ExtractBackLink) (defaultFuel : Nat)
+    (link : ObligationExtraction.ExtractBackLink) (defaultFuel work : Nat)
     (hWF : Lambda.FactoryWF factory)
-    (hCB : Lambda.Factory.ConstrsNotBool factory)
+    (hCB : Lambda.FactoryG.ConstrsNotBool factory)
     (H_modelBinds : ∀ (cex : CexValuation) fb, cex.fuel = some fb →
       CexValuationValid factory obligation cex →
       ModelBinds link obligation factory cex.valuation)
@@ -683,17 +699,18 @@ theorem reconstructAssertionFromCexValuation_satisfies_valid_full
           cex.valuation = .ok (env, oracle) →
       WellScopedObl env.store.get link.entryStatements)
     (H_H2 : ∃ pc0 arr,
-        RootPc pc0 ∧ ObligationExtraction.extractLinkedFromStatements pc0 link.entryStatements = .ok
-        arr
+        RootPc pc0 ∧
+          ObligationExtraction.extractLinkedFromStatements link.procName pc0 link.entryStatements =
+            .ok arr
       ∧ (obligation, link) ∈ arr.toList)
     :
     ValuationToRunBackLinkValid (fun _ => none)
       { label := obligation.label, md := obligation.metadata }
       factory obligation link.entryStatements
-      (reconstructAssertionFromCexValuation factory (PassiveUnit.forObligation link obligation)
-        obligation link (fun _ =>
-            none) defaultFuel) :=
-  fun cex hcex => reconstructAssertionFromCexValuation_valid_of_cex _ _ _ _ hWF hCB cex hcex
+      (fun cex => (reconstructAssertionFromCexValuationW factory
+        (PassiveUnit.forObligation link obligation) obligation link (fun _ => none) defaultFuel
+        cex work).1) :=
+  fun cex hcex => reconstructAssertionFromCexValuationW_valid_of_cex _ _ _ _ _ hWF hCB cex hcex
     (H_modelBinds cex · · hcex) (H_scoped cex · · · · hcex) H_H2
 
 end -- public section

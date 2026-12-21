@@ -342,10 +342,10 @@ theorem addKnownTypeWithErrorIdents {C: Expression.TyContext}: C.addKnownTypeWit
   case ok k'=> simp only [Except.bind, Except.ok.injEq]; intros T'; subst T'; rfl
 
 /-- Checking an opaque type declaration leaves the known identifiers unchanged. -/
-private theorem typeConstructorTypeCheckIdents {C: Expression.TyContext} {tc site Env}:
-    TypeConstructor.typeCheck tc site C Env = .ok C' → C.idents = C'.idents :=
+private theorem typeConstructorTypeCheckIdents {C: Expression.TyContext} {tc}:
+    TypeConstructor.typeCheck tc C = .ok C' → C.idents = C'.idents :=
   fun h => addKnownTypeWithErrorIdents
-    ((TypeConstructor.typeCheck_decompose tc site C C' Env h).2.2 default)
+    (TypeConstructor.typeCheck_decompose tc C C' h default)
 
 theorem addMutualBlockIdents {C: Expression.TyContext} {m}: C.addMutualBlock m = .ok C' → C.idents = C'.idents := by
   unfold LContext.addMutualBlock;

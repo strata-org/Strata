@@ -50,7 +50,10 @@ Finally each polymorphic declaration is replaced by its specialized copies with
 references rewritten (a function used at no ground instantiation simply vanishes —
 dead polymorphic functions are removed). A copy goes after the declaration it
 specializes and after the declarations of the types its type arguments name
-(`copySlot`), so it never names a type declared after it.
+(`copySlot`), so it never names a type declared after it. The factory keeps every function
+it had, the polymorphic ones unchanged, and gains the specialized copies of its polymorphic
+functions (`updateFactory`): a later pass can still write a polymorphic built-in, such as a
+`Map` operation, since the factory still has it.
 
 Recursive polymorphic functions are specialized in a way that each specialization
 whose slot is the block is added to the existing mutual block; the copies at a type declared
@@ -386,7 +389,7 @@ def setContainsSpecializations (pfunDecls : PolymorphicFuncDecls)
     (factory : Lambda.Factory CoreLParams) (e : Expression.Expr) : List FuncSpecialization :=
   let annots := Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
     (fun (e : Expression.Expr) => match e with
-      | .op _ _ (some ty) | .fvar _ _ (some ty) | .abs _ _ (some ty) _
+      | .op _ _ (some ty) | .read _ _ (some ty) | .abs _ _ (some ty) _
       | .quant _ _ _ (some ty) _ _ => [ty]
       | _ => [])
     e
@@ -431,7 +434,7 @@ def collectFromProcedure (polyfunDecls : PolymorphicFuncDecls)
     | .structured ss _ => Statements.collectExprs ss
     | .cfg cfg _ => cfg.blocks.flatMap fun (_, b) =>
         b.md.exprs ++ b.cmds.flatMap collectFromCommand ++
-        (match b.transfer with | .condGoto pp _ _ _ => [pp] | .finish _ => [])
+        (match b.transfer with | .condGoto pp _ _ _ => [pp] | .finish _ | .nondetGoto .. => [])
     | .abstract => []
   (specExprs ++ bodyExprs).flatMap (collectFuncSpecializations polyfunDecls factory)
 
@@ -456,8 +459,9 @@ def rewriteProcedure (polyfunDecls : PolymorphicFuncDecls)
       let blocks ← cfg.blocks.mapM (fun (l, b) => do
         let cmds ← b.cmds.mapM (Command.mapExprM rw)
         let transfer ← match b.transfer with
-          | .condGoto pp lt lf md => (fun p => DetTransferCmd.condGoto p lt lf md) <$> rw pp
+          | .condGoto pp lt lf md => (fun p => TransferCmd.condGoto p lt lf md) <$> rw pp
           | .finish md => pure (.finish md)
+          | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
         let md ← b.md.mapExprsM rw
         pure (l, { b with cmds := cmds, transfer := transfer, md := md }))
       pure (Procedure.Body.cfg { cfg with blocks := blocks } o)
@@ -829,21 +833,23 @@ def updateFunctionsInProgram
 @[expose] def markCopyOf (base : String) (f : Function) : Function :=
   { f with attr := f.attr.push (.monoCopyOf base) }
 
-/-- Rebuild `factory`, dropping every polymorphic entry and appending the
-    specialized copies produced by the worklist.  Rewrites op references inside
-    each specialized body (so factory-internal references become their specialized
-    names, and any surviving monomorphic factory entries also see the renames). -/
+/-- Rebuild `factory`, keeping every entry and appending the specialized copies produced by
+    the worklist.  Rewrites op references inside each specialized body (so factory-internal
+    references become their specialized names) and inside every monomorphic entry and every
+    polymorphic entry not indexed for monomorphization (the trigger meta-operators). Every
+    indexed polymorphic entry is kept unchanged, whether or not the program uses it, so the new
+    factory still holds every function of the old one under its name; no operator of the output
+    names a specialized one. -/
 def updateFactory (polyfuncDecls : PolymorphicFuncDecls) (factory : Lambda.Factory CoreLParams)
     (specializedFnsInFactory : Array (FuncSpecialization × Function)) :
     StateM (PtrCache mangleTy) (Lambda.Factory CoreLParams) := do
-  -- Keep every non-polymorphic entry from the original factory, plus any
-  -- polymorphic entry that isn't indexed for monomorphization (e.g. the
-  -- SMT-trigger meta-ops).
   let mut kept : Array (Lambda.LFunc CoreLParams) := #[]
   for lfunc in factory.toArray do
     if lfunc.typeArgs.isEmpty ∨ !polyfuncDecls.polyFactoryNames.contains lfunc.name.name then
       let rewrittenFunc ← mangleOpsInFunctionDecl polyfuncDecls factory lfunc.toFunc
       kept := kept.push { lfunc with toFunc := rewrittenFunc }
+    else
+      kept := kept.push lfunc
 
   -- Append specialized copies (their bodies also rewritten), each marked as a copy of the
   -- function it specializes.
@@ -851,7 +857,7 @@ def updateFactory (polyfuncDecls : PolymorphicFuncDecls) (factory : Lambda.Facto
     let rewritten ← mangleOpsInFunctionDecl polyfuncDecls factory tf
     let concreteEval := (factory.get? fs.name).bind (·.concreteEval)
     kept := kept.push { toFunc := markCopyOf fs.name rewritten, concreteEval }
-  return Lambda.Factory.ofArray kept
+  return Lambda.FactoryG.ofArray kept
 
 
 /-! ### The top-level transformation -/
@@ -902,7 +908,7 @@ def run (p : Program) (cap : Nat := maxSpecializations) : CoreTransformM Program
   -- Monomorphize every function.
   let (out, cache) :=
     (updateFunctionsInProgram polyfuncDecls factory p endState.specializedFnsInProg).run cache
-  -- Rebuild the Factory: drop poly entries and add specialized copies.
+  -- Rebuild the Factory: keep every entry and add specialized copies.
   let (factory', _) :=
     (updateFactory polyfuncDecls factory endState.specializedFnsInFactory).run cache
 
@@ -930,12 +936,22 @@ def monomorphizeFunctionsPipelinePhase : PipelinePhase :=
     -- that declaration's type parameter, which is not a concrete type to specialize at,
     -- so the procedures and lemmas must be monomorphic first.
     (requires := factSet![.noPolymorphicProcedures, .noPolymorphicLemmas, .typeAnnotated])
-    (establishes := factSet![.noPolymorphicFunctions])
+    -- Each copy is the function under one ground substitution of its type parameters, applied
+    -- to its inputs, output, body and axioms alike, so the bodies stay closed and become ground.
+    -- Type checking gives each user function one declared type, and monomorphization gives each
+    -- instance its own name, so every operator occurrence is then an instance of a
+    -- `Core.Factory` signature, or of a function a datatype generates, or its name occurs at
+    -- one annotation (`opsCoreOrMonotyped`, declared).
+    (establishes := factSet![.noPolymorphicFunctions, .groundFunctionBodies,
+                             .opsCoreOrMonotyped])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles])
+                         .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles,
+                         .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     -- The copies' prefix extends `monoPrefix` away from every name the copies could meet
     -- (`avoidNames`), including the display names of binders, which the recorded prefixes do
     -- not cover, so the pass cannot skip collecting them; it only records the prefix.

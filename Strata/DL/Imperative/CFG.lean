@@ -11,7 +11,7 @@ import Std.Data.HashSet
 /-! # CFG traversal and reachability (generic)
 
 Successor/predecessor construction, reachability, depth-first ordering, and cycle
-detection over a `CFG String (DetBlock String CmdT P)`, generic in the command
+detection over a `CFG String (BasicBlock String CmdT P)`, generic in the command
 type `CmdT`. These read only `blk.transfer`, so they are command-agnostic; `CmdT`
 only shapes the input `CFG`. They do not depend on dominance, so any CFG analysis
 that needs plain graph traversal can use them. Names are in the `Imperative.CFG`
@@ -47,19 +47,19 @@ def succMapWith {B : Type} (succs : B → List String) (blocks : List (String ×
 /-- Predecessor map: for each label, the labels that jump to it. Every block
 label and every transfer target is a key, so the keys are exactly the labels
 only when every target names a block. -/
-def predMap (cfg : CFG String (DetBlock String CmdT P)) :
+def predMap (cfg : CFG String (BasicBlock String CmdT P)) :
     Std.HashMap String (List String) :=
   predMapWith (·.transfer.targets) cfg.blocks
 
 /-- Successor map: each label ↦ its transfer successors. Assumes unique labels:
 for a repeated label, the last block wins. -/
-def succMap (cfg : CFG String (DetBlock String CmdT P)) :
+def succMap (cfg : CFG String (BasicBlock String CmdT P)) :
     Std.HashMap String (List String) :=
   succMapWith (·.transfer.targets) cfg.blocks
 
 /-- A run of `g` can jump from the block labeled `u` to the label `v`: `v` is a branch target of
 the block `u` names. -/
-@[expose] def Jump (g : CFG String (DetBlock String CmdT P)) (u v : String) : Prop :=
+@[expose] def Jump (g : CFG String (BasicBlock String CmdT P)) (u v : String) : Prop :=
   ∃ b, g.blocks.lookup u = some b ∧ v ∈ b.transfer.targets
 
 /-- The labels reachable in one or more steps from `start`, using a successor map
@@ -82,11 +82,11 @@ def reachableSetFromSuccsWith (succs : Std.HashMap String (List String))
 
 /-- Labels reachable from `cfg.entry` by following transfer successors, the
 entry included. -/
-def reachableLabels (cfg : CFG String (DetBlock String CmdT P)) : Std.HashSet String :=
+def reachableLabels (cfg : CFG String (BasicBlock String CmdT P)) : Std.HashSet String :=
   (reachableSetFromSuccsWith cfg.succMap cfg.blocks.length cfg.entry).insert cfg.entry
 
 /-- Is `l` reachable from `cfg.entry`? -/
-def isReachable (cfg : CFG String (DetBlock String CmdT P)) (l : String) : Bool :=
+def isReachable (cfg : CFG String (BasicBlock String CmdT P)) (l : String) : Bool :=
   cfg.reachableLabels.contains l
 
 /-- Number of nodes plus twice the number of edges of the successor map `succs`.
@@ -124,8 +124,9 @@ The search also orders components: if `w` and `r` are both listed, `w` reaches
 `r`, and `r` does not reach `w`, then some node that reaches `w` and that `w`
 reaches comes before `r`; so on a graph without cycles every listed node comes
 before its successors.
-`Strata.DL.Imperative.CFGProps` proves the first two facts for a single root;
-the case of several roots and the order are not proved. -/
+`Strata.DL.Imperative.CFGProps` proves the first two facts for a single root, and
+`Strata.DL.Imperative.CFGCyclesProps` proves them for several roots, with the order
+(`reversePostorderFrom_nodup_mem`, `reversePostorderFrom_order`). -/
 def reversePostorderFrom (succs : Std.HashMap String (List String))
     (roots : List String) : List String :=
   reversePostorderGo succs (roots.length + succMapSize succs + 1)
@@ -138,47 +139,66 @@ def reachableFrom (succs : Std.HashMap String (List String)) (start : String) :
     Std.HashSet String :=
   (Std.HashSet.ofList (reversePostorderFrom succs [start])).insert start
 
-/-- The labels that lie on a cycle: those reachable from the roots `labels` that
-can leave and return to themselves. Computed for all labels at once, in time
-linear in the size of `succs`, with Kosaraju's algorithm: a reverse postorder
-(`reversePostorderFrom`), then a pass over the reversed edges, in that order,
-collecting each strongly connected component. A label lies on a cycle iff its
-component has at least two labels or it has a self-loop. -/
+namespace Kosaraju
+
+/-- The reversed edges of `succs` out of the nodes of `rpo`: `l` is a predecessor of `s` in the
+result when `l ∈ rpo` and `s` is a successor of `l`. -/
+@[expose] def predsOf (succs : Std.HashMap String (List String)) (rpo : List String) :
+    Std.HashMap String (List String) :=
+  rpo.foldl (fun m l => (succs.getD l []).foldl (fun m s => m.insert s (l :: m.getD s [])) m) ∅
+
+/-- One push of the flood: assign `p` and put it on the work list, unless it is assigned
+already. The state is the assigned set and the work list. -/
+@[expose] def pushStep (st : Std.HashSet String × List String) (p : String) :
+    Std.HashSet String × List String :=
+  if (!st.1.contains p) = true then (st.1.insert p, p :: st.2) else (st.1, st.2)
+
+/-- The flood of one component over the reversed edges `preds`, for at most `fuel` steps: pop a
+node off the work list, add it to the component, and push its unassigned predecessors. The
+state is the assigned set, the component so far, and the work list. -/
+@[expose] def floodGo (preds : Std.HashMap String (List String)) :
+    Nat → Std.HashSet String × List String × List String →
+      Std.HashSet String × List String × List String
+  | 0, st => st
+  | _ + 1, (a, c, []) => (a, c, [])
+  | n + 1, (a, c, u :: rest) =>
+    let r := (preds.getD u []).foldl pushStep (a, rest)
+    floodGo preds n (r.1, u :: c, r.2)
+
+/-- Mark the node `u` of the component `comp` when it lies on a cycle: when the component has
+at least two nodes, or `u` has a self-loop. -/
+@[expose] def markStep (succs : Std.HashMap String (List String)) (comp : List String)
+    (oc : Std.HashSet String) (u : String) : Std.HashSet String :=
+  if ((match comp with | _ :: _ :: _ => true | _ => false) || (succs.getD u []).contains u) = true
+  then oc.insert u else oc
+
+/-- One step of the outer loop, at `root`: unless `root` is assigned, flood its component and
+mark the component's nodes that lie on a cycle. The state is the assigned set and the marked
+set. -/
+@[expose] def rootStep (succs preds : Std.HashMap String (List String)) (fuel : Nat)
+    (st : Std.HashSet String × Std.HashSet String) (root : String) :
+    Std.HashSet String × Std.HashSet String :=
+  if st.1.contains root = true then st
+  else
+    let f := floodGo preds fuel (st.1.insert root, [], [root])
+    (f.1, f.2.1.foldl (markStep succs f.2.1) st.2)
+
+end Kosaraju
+
+/-- The labels that lie on a cycle: the nodes reached from the roots `labels` that lie on a
+cycle of two or more nodes or have a self-loop. Computed for all of them at once, in time
+linear in the size of `succs`, with Kosaraju's algorithm: a reverse postorder `rpo` of the
+search from `labels` (`reversePostorderFrom`); the reversed edges out of the nodes of `rpo`
+(`Kosaraju.predsOf`); then, for each node of `rpo` in order that no earlier flood assigned, a
+flood over the reversed edges that collects its strongly connected component
+(`Kosaraju.rootStep`), whose nodes are on a cycle iff the component has two or more nodes or
+the node has a self-loop. Each flood pops each node at most once, so
+`labels.length + succMapSize succs + 1` steps are enough. -/
 def cycleLabelsWith (succs : Std.HashMap String (List String)) (labels : List String) :
-    Std.HashSet String := Id.run do
+    Std.HashSet String :=
   let fuel := labels.length + succMapSize succs + 1
   let rpo := reversePostorderFrom succs labels
-  -- Reversed edges between visited nodes.
-  let mut preds : Std.HashMap String (List String) := {}
-  for l in rpo do
-    for s in succs.getD l [] do
-      preds := preds.insert s (l :: preds.getD s [])
-  -- In reverse postorder, flood each unassigned node's component over the
-  -- reversed edges.
-  let mut assigned : Std.HashSet String := {}
-  let mut onCyc : Std.HashSet String := {}
-  for root in rpo do
-    if assigned.contains root then continue
-    assigned := assigned.insert root
-    let mut comp : List String := []
-    let mut work : List String := [root]
-    for _ in [0:fuel] do
-      match work with
-      | [] => break
-      | u :: rest =>
-        work := rest
-        comp := u :: comp
-        for p in preds.getD u [] do
-          if !assigned.contains p then
-            assigned := assigned.insert p
-            work := p :: work
-    let multi := match comp with
-      | _ :: _ :: _ => true
-      | _ => false
-    for u in comp do
-      if multi || (succs.getD u []).contains u then
-        onCyc := onCyc.insert u
-  return onCyc
+  (rpo.foldl (Kosaraju.rootStep succs (Kosaraju.predsOf succs rpo) fuel) (∅, ∅)).2
 
 end -- public section
 

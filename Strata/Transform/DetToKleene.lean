@@ -10,8 +10,8 @@ public import Strata.DL.Imperative.KleeneStmt
 
 /-! # Deterministic-to-Kleene Transformation
 
-Returns `none` if the input contains `.exit` or `.typeDecl`
-statements, which have no Kleene counterpart. -/
+Returns `none` if the input contains `.exit` statements, which have no Kleene
+counterpart. -/
 
 public section
 
@@ -46,7 +46,6 @@ def StmtToKleeneStmt {P : PureExpr} [Imperative.HasBool P] [HasBoolOps P]
       match guard with
       | .det g => return .loop (.seq (.assume "guard" g md) b)
       | .nondet => return .loop b
-  | .typeDecl _ _ => none
   | .exit _ _ => none
 
 /-- Deterministic-to-Kleene transformation for a block.

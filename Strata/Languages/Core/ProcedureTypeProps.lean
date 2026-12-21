@@ -47,17 +47,17 @@ holds whatever those analyses return. That they agree with path-based dominance,
 cycles and reachability is not proved here (see the
 `Strata.DL.Imperative.CFGDominators` module header).
 
-`Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (definitions, unproved
-here): when `initsNotReachableB` accepts, no declaring block reaches another one that declares the
-same local.
+`Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (propositions, proved for
+every input in `InitsNotReachableProps.lean`): when `initsNotReachableB` accepts, no declaring
+block reaches another one that declares the same local.
 
 Renaming a procedure's reserved type parameters and skolemizing its body keep the variables a CFG
 body reads, writes and declares.
 
 `Procedure.typeCheckIn_inputsNodup`: a procedure that passes `Procedure.typeCheckIn` has
 distinct input names; `Procedure.typeCheckIn_oldNamesFresh`: it satisfies
-`Procedure.Header.oldNamesFresh`, since none of its parameters is named `old x` (the proposition
-of `WF.WFProcedureProp.ioNotOld`). The `Procedure.typeCheck` forms of the latter two follow.
+`Procedure.Header.oldNamesFresh`, since none of its parameters is named `old x`
+(`Procedure.typeCheck_ioNotOld`). The `Procedure.typeCheck` forms of the latter two follow.
 -/
 
 public section
@@ -126,7 +126,7 @@ private theorem checkTargetLabels_sound
 /-- A local declared by a block's `init`s appears in `cfgInitDeclBlocks` paired
 with that block's label. -/
 private theorem mem_cfgInitDeclBlocks_of_blockInitVars
-    {cfg : DetCFG} {lbl : String} {blk : Imperative.DetBlock String Command Expression}
+    {cfg : DetCFG} {lbl : String} {blk : Imperative.BasicBlock String Command Expression}
     {x : Expression.Ident}
     (hmem : (lbl, blk) ∈ cfg.blocks) (hx : x ∈ WF.blockInitVars blk) :
     (x, lbl) ∈ cfgInitDeclBlocks cfg :=
@@ -255,7 +255,8 @@ private theorem checkNoLoopInits_sound
 
 /-- When `initsNotReachableB` accepts, no reachable block that declares a local reaches, in one or
 more steps, another reachable block that declares the same local. `ds` pairs each local with a
-block that declares it. Unproved; theorems that need it take it as a hypothesis. -/
+block that declares it. `initsNotReachableSound_holds` (`InitsNotReachableProps.lean`) proves it for
+every input. -/
 @[expose] def InitsNotReachableSound (ds : List (Expression.Ident × String))
     (reachable : Std.HashSet String) (succs : Std.HashMap String (List String)) : Prop :=
   initsNotReachableB ds reachable succs = true →
@@ -317,12 +318,12 @@ theorem typeCheckCore_ioNotOld
   elim_err h with _ hold
   exact checkParamNames_ioNotOld hold
 
-/-- A procedure that passes the checker proper (`typeCheckCore`) has no parameter named
-    `old g` for an in-out parameter `g`. -/
+/-- No parameter of a procedure that passes the checker proper (`typeCheckCore`) is the `old`
+    name of an input or in-out parameter. -/
 theorem typeCheckCore_oldNamesFresh
     (h : typeCheckCore scope progSigs C Env p proc md tyNames = .ok r) :
     proc.header.oldNamesFresh :=
-  fun g _ hmem => typeCheckCore_ioNotOld h _ hmem g.name rfl
+  fun g _ hm => typeCheckCore_ioNotOld h _ hm g.name rfl
 
 /-- A procedure `typeCheckIn` accepts passes the checker proper (`typeCheckCore`) after its
     reserved type parameters are renamed, with rigid constants avoiding the type names the
@@ -360,22 +361,21 @@ private theorem typeCheckIn_ioNotOld (h : typeCheckIn scope progSigs C Env p pro
   rw [← (renameReservedTypeArgs_keys _ proc _).1, ← (renameReservedTypeArgs_keys _ proc _).2]
   exact typeCheckCore_ioNotOld (typeCheckIn_core_ok h)
 
-/-- A procedure `typeCheckIn` accepts has no parameter named `old g` for an in-out
-    parameter `g`. -/
+/-- No parameter of a procedure `typeCheckIn` accepts is the `old` name of an input or in-out
+    parameter. -/
 theorem typeCheckIn_oldNamesFresh (h : typeCheckIn scope progSigs C Env p proc md = .ok r) :
     proc.header.oldNamesFresh :=
-  fun g _ hmem => typeCheckIn_ioNotOld h _ hmem g.name rfl
+  fun g _ hm => typeCheckIn_ioNotOld h _ hm g.name rfl
 
-/-- No parameter of a procedure that passes type checking is named `old x`
-    (`WF.WFProcedureProp.ioNotOld`). -/
+/-- No parameter of a procedure that passes type checking is named `old x`. -/
 theorem typeCheck_ioNotOld
     (h : typeCheck C Env p proc md = .ok r) :
     ∀ id ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
       ∀ x, id ≠ CoreIdent.mkOld x :=
   typeCheckIn_ioNotOld h
 
-/-- A procedure that passes type checking has no parameter named `old g` for an in-out
-    parameter `g`. -/
+/-- No parameter of a procedure that passes type checking is the `old` name of an input or
+    in-out parameter. -/
 theorem typeCheck_oldNamesFresh
     (h : typeCheck C Env p proc md = .ok r) : proc.header.oldNamesFresh :=
   typeCheckIn_oldNamesFresh h
@@ -403,7 +403,7 @@ private theorem SourceExpr.resolve_getFvars_known {C : Expression.TyContext}
     ∀ x ∈ HasFvars.getFvars e, x ∈ E.context.knownVars := by
   intro x hx
   have hx' : x ∈ (LExpr.freeVars e).map Prod.fst := by
-    rw [← Lambda.getVars_eq_freeVars_idents]
+    rw [← Core.getVars_core_eq]
     exact hx
   obtain ⟨⟨y, ann⟩, hmem, rfl⟩ := List.mem_map.mp hx'
   exact SourceExpr.resolve_WellScoped C E E' e et h _ hmem
@@ -566,8 +566,9 @@ theorem DetCFG.vars_mapCmdsGuards_mapCmdWith (c : DetCFG) {fe : Expression.Expr 
       HasVarsImp.definedVars (P := Expression) x false := Command.definedVars_mapCmdWith fe ft
   refine ⟨?_, ?_, ?_⟩ <;> congr 1 <;> funext lb <;> obtain ⟨l, ⟨cmds, tr, md⟩⟩ := lb
   · simp only [HasVarsImp.readVars] at hr
-    cases tr <;> simp only [hr, DetTransferCmd.mapGuard_condGoto, hfe, List.append_assoc,
-      List.append_cancel_left_eq, DetTransferCmd.mapGuard_finish, List.append_nil] <;>
+    cases tr <;> simp only [hr, TransferCmd.mapGuard_condGoto, hfe, List.append_assoc,
+      List.append_cancel_left_eq, TransferCmd.mapGuard_finish,
+      TransferCmd.mapGuard_nondetGoto, List.append_nil] <;>
     · rw [MetaData.loopInvariantValues_mapExprs, List.flatMap_map]
       congr 1
       funext v

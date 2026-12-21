@@ -356,23 +356,23 @@ private theorem PrefixStepsOK_det_init_cons
     (h_id_eq_old : (prefixInitEnv rest ρ).store id = (prefixInitEnv rest ρ).store oldG)
     (h_ne : oldG ≠ id) :
     PrefixStepsOK π
-      (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ := by
+      (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ := by
   constructor
   · exact h_rest
   · refine ⟨_, rfl, (prefixInitEnv rest ρ).store, [], ?_, rfl, by simp⟩
     simp only [prefixInitEnv_factory]
-    have h_none : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store oldG = none :=
+    have h_none : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store oldG = none :=
       prefixInitEnv_store_init _ _ _ _ rfl
-    have h_id_val : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store id =
+    have h_id_val : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store id =
         (prefixInitEnv rest ρ).store id := by
       rw [prefixInitEnv_store_other _ _ _ id oldG rfl h_ne]
     obtain ⟨v, hv, hvty⟩ := h_ty
-    have h_getFvar : HasFvar.getFvar (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none : Expression.Expr) = some id := by
+    have h_getFvar : HasFvar.getFvar (LExpr.read (ExprSourceLoc.synthesized "transform") id none : Expression.Expr) = some id := by
       simp [HasFvar.getFvar]
-    have h_eval : Expression.eval ρ.factory (prefixInitEnv (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store
-        (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none) = some v := by
+    have h_eval : Expression.eval ρ.factory (prefixInitEnv (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store
+        (LExpr.read (ExprSourceLoc.synthesized "transform") id none) = some v := by
       have h_wfStore' := prefixInitEnv_store_wf
-        (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ ρ.factory h_wfStore
+        (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ ρ.factory h_wfStore
       rw [h_wfVar _ _ _ h_wfStore' h_getFvar, h_id_val, h_id_eq_old, hv]
     exact EvalCmdExtE.cmd_sem (EvalCmdE.eval_init h_eval
       (InitState.init h_none hv (fun y hne => by
@@ -395,12 +395,13 @@ private theorem PrefixStepsOK_det_init_map
     (h_old_match : ∀ id ∈ entries.map Prod.fst,
       ρ.store id = ρ.store (CoreIdent.mkOld id.name))
     (h_nodup : (entries.map Prod.fst).Nodup)
-    (h_not_old : ∀ id ∈ entries.map Prod.fst, ∀ x, id ≠ CoreIdent.mkOld x)
+    (h_not_old : ∀ id ∈ entries.map Prod.fst, ∀ id' ∈ entries.map Prod.fst,
+      id ≠ CoreIdent.mkOld id'.name)
     (h_nodup_old : ((entries.map Prod.fst).map (fun id => CoreIdent.mkOld id.name)).Nodup)
     : PrefixStepsOK π
         (entries.map fun (id, ty) =>
           Statement.init (CoreIdent.mkOld id.name) (Lambda.LTy.forAll [] ty)
-            (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[]) ρ := by
+            (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[]) ρ := by
   induction entries with
   | nil => exact trivial
   | cons e rest ih =>
@@ -413,7 +414,8 @@ private theorem PrefixStepsOK_det_init_map
               (fun i t hi => h_old_typed i t (List.mem_cons_of_mem _ hi))
               (fun i hi => h_old_match i (List.mem_cons_of_mem _ hi))
               h_nodup.2
-              (fun i hi => h_not_old i (List.mem_cons_of_mem _ hi))
+              (fun i hi j hj =>
+                h_not_old i (List.mem_cons_of_mem _ hi) j (List.mem_cons_of_mem _ hj))
               h_nodup_old.2
     · -- typed old snapshot for mkOld id.name, transported across rest's old inits
       obtain ⟨v, hv, hvty⟩ := h_old_typed id ty List.mem_cons_self
@@ -445,7 +447,8 @@ private theorem PrefixStepsOK_det_init_map
         simp only [List.mem_map] at hs
         obtain ⟨⟨id', ty'⟩, hmem, rfl⟩ := hs
         simp only [stmtInitVar, ne_eq, Option.some.injEq]
-        exact (h_not_old id List.mem_cons_self id'.name).symm
+        exact (h_not_old id List.mem_cons_self id' (List.mem_cons_of_mem _
+          (List.mem_map.mpr ⟨(id', ty'), hmem, rfl⟩))).symm
     · exact (CoreIdent.ne_mkOld id).symm
 
 /-- If the original ids are Nodup, so are their mkOld images (since mkOld is injective). -/
@@ -519,7 +522,7 @@ theorem procToVerifyStmt_structure
     Statement.init id (Lambda.LTy.forAll [] ty) .nondet #[]
   let oldInoutInits := proc.header.getInoutParams.toList.map fun (id, ty) =>
     Statement.init (CoreIdent.mkOld id.name) (Lambda.LTy.forAll [] ty)
-      (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[]
+      (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[]
   let assumes : List Statement := (Check.assumes proc.spec.preconditions).map Stmt.cmd
   let prefixStmts := inputInits ++ outputOnlyInits ++ oldInoutInits ++ assumes
   rw [h_body_eq]
@@ -583,8 +586,10 @@ theorem procToVerifyStmt_structure
       intro x hx s hs hsx
       simp only [oldInoutInits, List.mem_map] at hs
       obtain ⟨⟨id, ty⟩, hmem, rfl⟩ := hs
-      simp [stmtInitVar] at hsx
-      exact absurd hsx.symm (h_wf_proc.ioNotOld x hx id.name)
+      simp only [stmtInitVar, Option.some.injEq] at hsx
+      exact h_wf_proc.oldNamesFresh id
+        (ListMap.mem_keys_of_mem_toList (getInoutParams_subset_inputs proc.header _ hmem))
+        (hsx ▸ hx)
     constructor
     · -- PrefixStepsOK for oldInoutInits at ρ₀
       apply PrefixStepsOK_det_init_map π _ _ h_wf.storeValues h_wf.var
@@ -603,11 +608,12 @@ theorem procToVerifyStmt_structure
       · -- keys of getInoutParams are nodup
         rw [← ListMap.keys_eq_map_fst (ListMap.toList _)]
         exact getInoutParams_nodup proc.header h_wf_proc.inputsNodup
-      · -- inout params are not old-prefixed (they are inputs)
-        intro id hid
-        rw [← ListMap.keys_eq_map_fst (ListMap.toList _)] at hid
+      · -- no inout param is the `old` name of another (they are inputs)
+        intro id hid id' hid' heq
+        rw [← ListMap.keys_eq_map_fst (ListMap.toList _)] at hid hid'
         have h_in_io := getInoutParams_keys_in_io proc.header id hid
-        exact h_wf_proc.ioNotOld id h_in_io
+        exact h_wf_proc.oldNamesFresh id' (getInoutParams_keys_subset_inputs proc.header id' hid')
+          (heq ▸ h_in_io)
       · -- mkOld images of inout params are nodup
         exact nodup_mkOld_map _ (by
           rw [← ListMap.keys_eq_map_fst (ListMap.toList _)]

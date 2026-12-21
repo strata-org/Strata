@@ -13,7 +13,7 @@ import StrataDDM.Integration.Lean.HashCommands
 
 The verifier runs the phases up to type checking without back-link carriers, so the lift's chain
 ends at the program type checking returns (`splitAfterTypeCheck`). The split applies when type
-checking leads, or comes second after `hoistNondetChoices`. Any other phase list is linked
+checking leads. Any other phase list is linked
 whole, so every phase keeps its back-link and a counterexample is confirmed on the program the
 list starts from. -/
 
@@ -36,26 +36,21 @@ private def optionsUnderTest : List _root_.Core.VerifyOptions :=
    { base with vcgen := .wp, proceduresToVerify := some ["P"] },
    { base with vcgen := .symexec .default, proceduresToVerify := some ["P"] }]
 
--- The default order splits after type checking, which comes first, or second after
--- `hoistNondetChoices` (`--vcgen symexec`, `usp`, `uwp`).
+-- The default order splits after type checking, which comes first.
 #guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .symbolic }).1 ==
   ["typeCheck"]
 #guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .wp }).1 == ["typeCheck"]
 #guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .symexec .default }).1 ==
-  ["hoistNondetChoices", "typeCheck"]
+  ["typeCheck"]
 #guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .usp }).1 ==
-  ["hoistNondetChoices", "typeCheck"]
+  ["typeCheck"]
 #guard (splitNames { _root_.Core.VerifyOptions.quiet with vcgen := .uwp }).1 ==
-  ["hoistNondetChoices", "typeCheck"]
+  ["typeCheck"]
 -- The split gives the linked phases the soundness theorems are stated over
 -- (`splitAfterTypeCheck_corePipelinePhases`), here by name for each of `optionsUnderTest`.
 #guard optionsUnderTest.all fun o =>
   splitNames o == ((_root_.Core.coreTypeCheckPhases o).map (·.phase.name),
     (_root_.Core.coreLinkedPhases o).map (·.phase.name))
--- `hoistNondetChoices` not followed by type checking: linked whole.
-#guard (_root_.Core.splitAfterTypeCheck
-    (_root_.Core.hoistNondetChoicesPipelinePhase :: Core.passSeparateVarNames ::
-      _root_.Core.corePipelinePhases)).1.isEmpty
 -- A transform before type checking: linked whole.
 #guard (_root_.Core.splitAfterTypeCheck
     (Core.passSeparateVarNames :: _root_.Core.corePipelinePhases)).1.isEmpty

@@ -23,7 +23,7 @@ open Lambda Cortex
 meta def reference (prog : UnorderedProgram) : List String :=
   let step (fs : List String) : List String :=
     (fs ++ (prog.functions.filter (fs.contains ·.name.name)).flatMap fun f =>
-      f.toFunc.exprs.flatMap ProgramNames.opsOfExpr).eraseDups
+      (f.toFunc.exprs.map LocExpr.ofCore).flatMap ProgramNames.opsOfExpr).eraseDups
   (List.range prog.functions.length).foldl (fun fs _ => step fs)
     (ProgramNames.usedOps { prog with functions := [] }).eraseDups
 

@@ -159,7 +159,7 @@ def inlineLocalVariablesInFunction (proc : Procedure) : Procedure × Array Messa
 
 /-- Inline local variables inside the spec positions of a procedure — its loop
     invariants and `decreases` clauses, and its quantifier bodies and triggers —
-    leaving the rest of its body alone.
+    and inside its loop conditions, leaving the rest of its body alone.
 
     A procedure body may legitimately declare locals, so unlike a function it is not
     inlined wholesale. Its spec positions, however, are pure expressions that reach
@@ -201,9 +201,13 @@ def inlineLocalVariablesInProcedureSpecs (proc : Procedure)
     mapStmtExprM (m := StateM (Array Message)) (fun e => do
       match e.val with
       | .While cond invs dec whileBody postTest =>
+        -- A condition keeps the declarations of a check's operands
+        -- (`LiftImperativeExpressions`), which are folded back in like an invariant's.
+        let cond' ← if anyStmtExpr (·.val matches .Assign [⟨.Declare _, _⟩] _) cond
+          then inlineSpec cond else pure cond
         let invs' ← invs.mapM inlineSpec
         let dec' ← dec.mapM inlineSpec
-        return ⟨.While cond invs' dec' whileBody postTest, e.source⟩
+        return ⟨.While cond' invs' dec' whileBody postTest, e.source⟩
       -- The traversal is bottom-up, so a nested quantifier has already been
       -- inlined by the time its enclosing one is rewritten; `inlineSpec` on the
       -- outer body is then a no-op over the inner, already-clean subtree.
@@ -227,7 +231,7 @@ def inlineLocalVariablesInProcedureSpecs (proc : Procedure)
   | _ => (proc, #[])
 
 /-- Inline local variables in every static function, and in the loop invariants
-    of every static procedure. -/
+    and conditions of every static procedure. -/
 def inlineLocalVariablesInFunctions (uc : LaurelProgram)
     : LaurelProgram × List Message :=
   let results := uc.staticFunctions.map inlineLocalVariablesInFunction

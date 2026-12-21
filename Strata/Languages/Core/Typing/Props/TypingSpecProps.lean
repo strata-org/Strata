@@ -46,6 +46,7 @@ public import Strata.Languages.Core.StatementSemantics
 import Strata.DL.Imperative.StmtCFGCallSemanticsProps
 import all Strata.DL.Imperative.StmtCFGCallSemantics
 import Strata.Util.ListUtilsProps
+import Strata.Util.ListMapProps
 import Strata.Languages.Core.FactoryProps
 
 /-! ## Properties of the typechecker spec and of well-typedness
@@ -62,12 +63,15 @@ Further key results:
 * The `scopeExtends` theorems (for base and extended commands, statements and statement lists)
   say well-typed code ends in scopes that keep every declaration it started with.
 * `ProgramWellTyped.procWellTyped`: a procedure declared in a well-typed program is well typed.
-  `ProgramWellTyped.procWellTyped_functions`: from a context whose functions are Core's
-  built-ins, the functions of the context it is typed in are among those of the factory visible
-  at its entry (`Program.factoryBeforeProcedure`), as each declaration adds to the context only
-  functions it adds to that factory (`DeclWellTyped.functions_mem`).
+  `ProgramWellTyped.procWellTyped_functions`: the functions of the context such a procedure is
+  typed in are among those of the factory visible at its entry
+  (`Program.factoryBeforeProcedure`) built from the functions of the program's context, as each
+  declaration adds to the context only functions it adds to that factory
+  (`DeclWellTyped.functions_mem`).
+* `CFGWellTypedWith.block_typed`: every block of a typed graph has typed commands and guard.
 * `CFGWellTypedWith.map`: a typed control-flow graph stays typed in a context and program that
-  keep the typing of its commands and guards.
+  keep the typing of its commands and guards, the types the original context registers and its
+  constructors.
 * `DetCFG.jump_congr`, `CFGInitsOnce.transfer`: a graph's jumps depend only on its labels and
   branch targets, and where its locals are declared carries over to a graph with the same jumps
   and declared locals.
@@ -91,7 +95,16 @@ Further key results:
   known annotations stay known in a context with more (or the same) registered types, and after
   rewriting the annotations by a map that keeps known instances known.
 * `storeHasTyping_of_equiv`, `storeFresh_of_equiv`: stores conform to equivalent scopes alike.
-  `callEntry_storeFresh`: the frame a call builds is fresh for the scopes of its callee's body.
+  `storeHasTyping_procBodyScopes`, `storeFresh_procBodyScopes`: an entry store binding the
+  formals at their types conforms to the scopes of the procedure's body, and a store
+  binding only a procedure's entry scope is fresh for them, so the frame a call builds is
+  (`callEntry_storeFresh`).
+* `ScopesMono.of_storeHasTyping`, `ScopesMono.agree`, `StatementWellTyped.scopesMono`: scopes a
+  store conforms to declare monotypes, agree with `TypeScopes.monoType?`, and stay so after a
+  typed statement. `StatementWellTyped.block_body`, `.ite_branches`, `.loop_body`: the parts of
+  a typed statement are typed.
+* `ProcWellTyped.wf_withAbstractBody`: a well-typed procedure with its body dropped is well
+  formed (`WF.WFProcedureProp`) over global scopes that bind no variable.
   `TypeScopes.storeFresh_instVarTyping`: instantiating the scopes does not change which
   variables are declared.
 * `Expression.hasType_annotationTyping_of_hasTypeA`, `ExprWellTyped.hasType_annotationTyping`
@@ -108,15 +121,15 @@ Further key results:
   types of `ts`, defines only variables outside `ts`, and has loop measures typed as integers.
 
 For passes that rewrite procedure bodies:
-* `ContextExtends` lemmas: a statement ends in a context extending its start
-  (`StatementWellTyped.contextExtends`, `StatementsWellTyped.contextExtends`).
-  `StatementsWellTyped.of_labels` types a list with more enclosing labels.
+* `StatementsWellTyped.of_labels` types a list with more enclosing labels.
 * `StatementsWellTyped.addFresh` types a list from scopes with one more variable it does not
   declare (`ScopesAddFresh`).
   `StatementsWellTyped.find?_of_not_defined`: a list keeps the declaration of a variable it does
   not declare, and a variable it writes is declared at a monotype.
 * `ExprWellTyped.of_scopeExtends`, `ExprWellTyped.of_contextExtends`: typing in larger scopes and
-  contexts; `ExprWellTyped.tt`, `.zero`, `.intFvar`, `.not` and `.lt` type the expressions passes
+  contexts; `ExprWellTyped.freeVars_eq_nil`: typed in scopes that bind nothing, an expression
+  has no free variables; `ExprWellTyped.tt`, `.zero`, `.intFvar`, `.not` and `.lt` type the
+  expressions passes
   build. -/
 
 namespace Core
@@ -309,46 +322,43 @@ mutual
 /-- Statement typing does not read the rigid type variables of the context:
     replacing them in the input context replaces them in the output
     context. -/
-theorem StatementWellTyped.withRigid {P : Program} {C C' : LContext CoreLParams}
+theorem StatementWellTyped.withRigid {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (r : List TyIdentifier) (h : StatementWellTyped P C ts L s C' ts') :
+    (r : List TyIdentifier) (h : StatementWellTyped P C ts L s ts') :
     StatementWellTyped P { C with rigidTypeVars := r } ts L s
-      { C' with rigidTypeVars := r } ts' :=
+      ts' :=
   match h with
   | .cmd _ _ _ _ _ hc => .cmd _ _ _ _ _ (hc.withRigid r)
-  | .block _ _ _ _ _ _ _ _ _ hl hb heq =>
-      .block _ _ _ _ _ _ _ _ _ hl (StatementsWellTyped.withRigid r hb) heq
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
-      .ite_det _ _ _ _ _ _ _ _ _ _ _ _ (exprWellTyped_withRigid C r ▸ hc)
+  | .block _ _ _ _ _ _ _ _ hl hb heq =>
+      .block _ _ _ _ _ _ _ _ hl (StatementsWellTyped.withRigid r hb) heq
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
+      .ite_det _ _ _ _ _ _ _ _ _ _ (exprWellTyped_withRigid C r ▸ hc)
         (StatementsWellTyped.withRigid r ht)
         (StatementsWellTyped.withRigid r he) heq
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq =>
-      .ite_nondet _ _ _ _ _ _ _ _ _ _ _ (StatementsWellTyped.withRigid r ht)
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq =>
+      .ite_nondet _ _ _ _ _ _ _ _ _ (StatementsWellTyped.withRigid r ht)
         (StatementsWellTyped.withRigid r he) heq
-  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
-      .loop _ _ _ _ _ _ _ _ _ _ _
+  | .loop _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
+      .loop _ _ _ _ _ _ _ _ _ _
         (fun g hgd => exprWellTyped_withRigid C r ▸ hg g hgd)
         (fun m hmd => exprWellTyped_withRigid C r ▸ hm m hmd)
         (fun p hp => exprWellTyped_withRigid C r ▸ hi p hp)
         (StatementsWellTyped.withRigid r hb) heq
   | .exit _ _ _ _ _ _ hl heq => .exit _ _ _ _ _ _ hl heq
-  | .typeDecl _ _ _ _ _ _ _ hn hadd heq =>
-      .typeDecl _ _ _ _ _ _ _ hn
-        (addKnownTypeWithError_setRigidTypeVars r hadd) heq
 
 /-- Statement-list typing does not read the rigid type variables of the
     context: replacing them in the input context replaces them in the output
     context. -/
 theorem StatementsWellTyped.withRigid {P : Program}
-    {C C' : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
+    {C : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
     {ss : List Statement} (r : List TyIdentifier)
-    (h : StatementsWellTyped P C ts L ss C' ts') :
+    (h : StatementsWellTyped P C ts L ss ts') :
     StatementsWellTyped P { C with rigidTypeVars := r } ts L ss
-      { C' with rigidTypeVars := r } ts' :=
+      ts' :=
   match h with
   | .nil _ _ _ _ heq => .nil _ _ _ _ heq
-  | .cons _ _ _ _ _ _ _ _ _ hs ht =>
-      .cons _ _ _ _ _ _ _ _ _ (StatementWellTyped.withRigid r hs)
+  | .cons _ _ _ _ _ _ _ hs ht =>
+      .cons _ _ _ _ _ _ _ (StatementWellTyped.withRigid r hs)
         (StatementsWellTyped.withRigid r ht)
 
 end
@@ -366,12 +376,16 @@ private theorem CmdExtsWellTyped.map {P P' : Program} {C C' : LContext CoreLPara
       (ih fun c' hc' => hcmd c' (List.mem_cons_of_mem _ hc'))
 
 /-- A typed control-flow graph stays typed in any context and program that keep the typing of
-    its blocks' commands and of boolean expressions. -/
+    its blocks' commands and of boolean expressions, the types `C` registers and its datatype
+    values' constructors. -/
 theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts : TypeScopes}
     {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
     (hcmd : ∀ t b, g.blocks.lookup t = some b →
       ∀ c ∈ b.cmds, ∀ ts ts', CmdExtWellTyped C P ts c ts' → CmdExtWellTyped C' P' ts c ts')
     (hexpr : ∀ ts e, ExprWellTyped C ts e .bool → ExprWellTyped C' ts e .bool)
+    (hkt : KnownTypesExtends C.knownTypes C'.knownTypes)
+    (hctor : ∀ n as s, C.functions.isGroundConstr n as s = true →
+      C'.functions.isGroundConstr n as s = true)
     (h : CFGWellTypedWith P C ts g R Γ) : CFGWellTypedWith P' C' ts g R Γ where
   entryReachable := h.entryReachable
   entryScope := h.entryScope
@@ -386,6 +400,10 @@ theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts 
       cases htr with
       | condGoto _ _ _ _ hp hlt hlf hextT hextF =>
         exact .condGoto p lt lf md (hexpr _ _ hp) hlt hlf hextT hextF
+    | nondetGoto lt lf md =>
+      rw [hbt] at htr
+      cases htr with
+      | nondetGoto _ _ _ hlt hlf hextT hextF => exact .nondetGoto lt lf md hlt hlf hextT hextF
   labelsNodup := h.labelsNodup
   scopesBounded := h.scopesBounded
   othersTyped t b ht hb := by
@@ -394,6 +412,9 @@ theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts 
   invariantsTyped t b hb e he :=
     ⟨fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).1 ht),
       fun ht => hexpr _ _ ((h.invariantsTyped t b hb e he).2 ht)⟩
+  metadataKnown t b hb e he :=
+    ⟨(h.metadataKnown t b hb e he).1.mono hkt,
+      LExpr.ctorsIn_mono hctor (h.metadataKnown t b hb e he).2⟩
   blocksExist := h.blocksExist
   initsOnce := h.initsOnce
 
@@ -406,7 +427,7 @@ theorem DetCFG.jump_congr {g g' : DetCFG}
       (h.blocks.map (fun lb => (lb.1, lb.2.transfer.targets))).lookup u = some ts ∧ v ∈ ts := by
     intro h u v
     rw [List.lookup_map_snd_map
-      (fun _ (b : Imperative.DetBlock String Command Expression) => b.transfer.targets)]
+      (fun _ (b : Imperative.BasicBlock String Command Expression) => b.transfer.targets)]
     unfold Imperative.CFG.Jump
     constructor
     · rintro ⟨b, hb, hv⟩
@@ -444,11 +465,12 @@ theorem ProcBodyWellTyped.withRigid {P : Program} {C : LContext CoreLParams}
     (h : ProcBodyWellTyped P C ts body) :
     ProcBodyWellTyped P { C with rigidTypeVars := r } ts body :=
   match h with
-  | .structured _ _ _ _ hss =>
-    .structured _ _ _ _ (StatementsWellTyped.withRigid r hss)
+  | .structured _ _ _ hss =>
+    .structured _ _ _ (StatementsWellTyped.withRigid r hss)
   | .cfg c R Γ o hg =>
     .cfg c R Γ o (hg.map (fun _ _ _ _ _ _ _ hc => hc.withRigid r)
-      (fun _ _ he => exprWellTyped_withRigid C r ▸ he))
+      (fun _ _ he => exprWellTyped_withRigid C r ▸ he) (KnownTypesExtends.refl _)
+      (fun _ _ _ h => h))
   | .abstract => .abstract
 
 /-! ### Well-typed programs have well-formed calls -/
@@ -456,9 +478,9 @@ theorem ProcBodyWellTyped.withRigid {P : Program} {C : LContext CoreLParams}
 mutual
 
 /-- Every call in a well-typed statement is well-formed in `P`. -/
-private theorem StatementWellTyped.callsWF {P : Program} {C C' : LContext CoreLParams}
+private theorem StatementWellTyped.callsWF {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') :
+    (h : StatementWellTyped P C ts L s ts') :
     ∀ c ∈ Statement.callSites s, WF.WFcallProp P c.procName c.args :=
   match h with
   | .cmd _ _ _ _ _ hc =>
@@ -469,29 +491,28 @@ private theorem StatementWellTyped.callsWF {P : Program} {C C' : LContext CoreLP
       simp only [Statement.callSites, Command.callSites, List.mem_singleton] at hc
       subst hc
       exact hwf
-  | .block _ _ _ _ _ _ _ _ _ _ hb _ => by
+  | .block _ _ _ _ _ _ _ _ _ hb _ => by
     simpa only [Statement.callSites] using StatementsWellTyped.callsWF hb
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ ht he _ => by
+  | .ite_det _ _ _ _ _ _ _ _ _ _ _ ht he _ => by
     intro c hc
     simp only [Statement.callSites, List.mem_append] at hc
     exact hc.elim (StatementsWellTyped.callsWF ht c) (StatementsWellTyped.callsWF he c)
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he _ => by
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he _ => by
     intro c hc
     simp only [Statement.callSites, List.mem_append] at hc
     exact hc.elim (StatementsWellTyped.callsWF ht c) (StatementsWellTyped.callsWF he c)
-  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => by
+  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => by
     simpa only [Statement.callSites] using StatementsWellTyped.callsWF hb
   | .exit _ _ _ _ _ _ _ _ => by simp [Statement.callSites]
-  | .typeDecl _ _ _ _ _ _ _ _ _ _ => by simp [Statement.callSites]
 
 /-- Every call in a well-typed statement list is well-formed in `P`. -/
-private theorem StatementsWellTyped.callsWF {P : Program} {C C' : LContext CoreLParams}
+private theorem StatementsWellTyped.callsWF {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P C ts L ss C' ts') :
+    (h : StatementsWellTyped P C ts L ss ts') :
     ∀ c ∈ Statements.callSites ss, WF.WFcallProp P c.procName c.args :=
   match h with
   | .nil _ _ _ _ _ => by simp [Statements.callSites]
-  | .cons _ _ _ _ _ _ _ _ _ hs hss => by
+  | .cons _ _ _ _ _ _ _ hs hss => by
     intro c hc
     simp only [Statements.callSites, List.mem_append] at hc
     exact hc.elim (StatementWellTyped.callsWF hs c) (StatementsWellTyped.callsWF hss c)
@@ -524,7 +545,7 @@ private theorem DeclsWellTyped.callsWF {P : Program} {C C' : LContext CoreLParam
         have hbt := hp.bodyTyped
         rw [hbody] at hbt
         cases hbt with
-        | structured _ _ _ _ hss => exact StatementsWellTyped.callsWF hss c hc
+        | structured _ _ _ hss => exact StatementsWellTyped.callsWF hss c hc
     | _ => simp [Decl.callSites] at hc
 
 /-- A well-typed program has only well-formed calls, given that every call of its CFG bodies is
@@ -551,7 +572,7 @@ theorem CmdExtWellTyped.call_inv {C : LContext CoreLParams} {P : Program} {ts ts
       (∀ i (hi : i < (CallArg.getInputExprs callArgs).length)
            (hj : i < proc.header.inputs.values.length),
         match (CallArg.getInputExprs callArgs)[i] with
-        | .fvar _ x none => ts.find? x =
+        | .read _ x none => ts.find? x =
             some (.forAll [] (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ])
               (proc.header.inputs.values[i])))
         | e => ExprWellTyped C ts e
@@ -633,9 +654,9 @@ theorem CmdExtWellTyped.scopeExtends {C : LContext CoreLParams} {P : Program}
   | call => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
 
 /-- A well-typed statement ends in scopes that keep every declaration it started with. -/
-theorem StatementWellTyped.scopeExtends {P : Program} {C C' : LContext CoreLParams}
+theorem StatementWellTyped.scopeExtends {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') : ScopeExtends ts ts' := by
+    (h : StatementWellTyped P C ts L s ts') : ScopeExtends ts ts' := by
   cases h with
   | cmd => rename_i hcmd; exact CmdExtWellTyped.scopeExtends hcmd
   | block => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
@@ -643,12 +664,11 @@ theorem StatementWellTyped.scopeExtends {P : Program} {C C' : LContext CoreLPara
   | ite_nondet => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
   | loop => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
   | exit => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
-  | typeDecl => rename_i hequiv; exact ScopeExtends.of_equiv hequiv
 
 /-- A well-typed statement list ends in scopes that keep every declaration it started with. -/
-theorem StatementsWellTyped.scopeExtends {P : Program} {C C' : LContext CoreLParams}
+theorem StatementsWellTyped.scopeExtends {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P C ts L ss C' ts') : ScopeExtends ts ts' := by
+    (h : StatementsWellTyped P C ts L ss ts') : ScopeExtends ts ts' := by
   induction ss generalizing C ts with
   | nil =>
     cases h with
@@ -696,10 +716,10 @@ theorem ProgramWellTyped.procWellTyped_of_find? {C0 : LContext CoreLParams} {ts0
     the list. -/
 private theorem mem_foldl_pushIfNew_of {F : Lambda.Factory CoreLParams}
     {L : List (LFunc CoreLParams)} {nm : String} (h : nm ∈ F ∨ nm ∈ L.map (·.name.name)) :
-    nm ∈ L.foldl Lambda.Factory.pushIfNew F := by
-  rw [Lambda.Factory.mem_iff_getElem?_isSome, Lambda.Factory.getElem?_foldl_pushIfNew]
+    nm ∈ L.foldl Lambda.FactoryG.pushIfNew F := by
+  rw [Lambda.FactoryG.mem_iff_getElem?_isSome, Lambda.FactoryG.getElem?_foldl_pushIfNew]
   rcases h with h | h
-  · rw [Lambda.Factory.mem_iff_getElem?_isSome] at h
+  · rw [Lambda.FactoryG.mem_iff_getElem?_isSome] at h
     obtain ⟨g, hg⟩ := Option.isSome_iff_exists.1 h
     rw [hg]; rfl
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
@@ -724,23 +744,23 @@ theorem DeclWellTyped.functions_mem {P : Program} {C C' : LContext CoreLParams}
   | type_syn => exact hF nm hnm
   | type_data _ _ _ _ hadd =>
     obtain ⟨fgen, hfgen, hlist⟩ := LContext.addMutualBlock_functions_toList hadd
-    simp only [Decl.addToRuntimeFactory, hfgen, Lambda.Factory.append, ← Array.foldl_toList]
+    simp only [Decl.addToRuntimeFactory, hfgen, Lambda.FactoryG.append, ← Array.foldl_toList]
     refine mem_foldl_pushIfNew_of ?_
-    rw [Lambda.Factory.mem_iff_mem_names] at hnm
+    rw [Lambda.FactoryG.mem_iff_mem_names] at hnm
     obtain ⟨g, hg, rfl⟩ := Array.mem_map.1 hnm
     rw [Array.mem_def, hlist] at hg
     rcases List.mem_append.1 hg with hg | hg
-    · exact .inl (hF _ ((Lambda.Factory.mem_iff_mem_names _ _).2
+    · exact .inl (hF _ ((Lambda.FactoryG.mem_iff_mem_names _ _).2
         (Array.mem_map.2 ⟨g, Array.mem_def.2 hg, rfl⟩)))
     · exact .inr (List.mem_map.2 ⟨g, hg, rfl⟩)
   | ax | lemma | distinct | proc => exact hF nm hnm
   | func _ _ f _ _ _ _ hext =>
-    show nm ∈ [f.toLFunc].foldl Lambda.Factory.pushIfNew F
+    show nm ∈ [f.toLFunc].foldl Lambda.FactoryG.pushIfNew F
     exact mem_foldl_pushIfNew_of ((hext.no_other nm hnm).imp_left (hF nm))
   | recFuncBlock _ _ _ funcs _ _ _ _ _ _ _ hfull _ hext _ _ =>
     subst hfull
     simp only [Decl.addToRuntimeFactory, Decl.addFunctionsToFactory]
-    rw [← List.foldl_map (f := LFuncDefined.toLFunc) (g := Lambda.Factory.pushIfNew)]
+    rw [← List.foldl_map (f := LFuncDefined.toLFunc) (g := Lambda.FactoryG.pushIfNew)]
     exact mem_foldl_pushIfNew_of ((hext.no_other nm hnm).imp_left (hF nm))
 
 /-- The first procedure named `n` of a well-typed declaration list is typed in a context whose
@@ -783,17 +803,17 @@ private theorem DeclsWellTyped.procWellTyped_functions {P : Program}
         | _ => rfl
 
 /-- **A procedure of a well-typed program is typed in a context of functions it sees.**  In a
-    program well typed from a context `C0` whose functions are Core's built-ins, a procedure
-    found under the name `n` is typed in a context whose every function is one of the factory
-    visible at its entry (`Program.factoryBeforeProcedure`). -/
+    program well typed from a context `C0`, a procedure found under the name `n` is typed in a
+    context whose every function is one of the factory visible at its entry
+    (`Program.factoryBeforeProcedure`) built from the functions of `C0`. -/
 theorem ProgramWellTyped.procWellTyped_functions {C0 : LContext CoreLParams} {ts0 : TypeScopes}
     {P : Program} {n : String} {proc : Procedure} (h : ProgramWellTyped C0 ts0 P)
-    (hC0 : ∀ nm ∈ C0.functions, nm ∈ Core.Factory)
     (hfind : Program.Procedure.find? P ⟨n, ()⟩ = some proc) :
-    ∃ C, ProcWellTyped P C ts0 proc ∧ ∀ nm ∈ C.functions, nm ∈ P.factoryBeforeProcedure n := by
+    ∃ C, ProcWellTyped P C ts0 proc ∧
+      ∀ nm ∈ C.functions, nm ∈ P.factoryBeforeProcedure n C0.functions := by
   obtain ⟨_, _, hds⟩ := h
   rw [Program.Procedure.find?_eq_go] at hfind
-  exact DeclsWellTyped.procWellTyped_functions hds hC0 hfind
+  exact DeclsWellTyped.procWellTyped_functions hds (fun _ h => h) hfind
 
 /-! ### Well-typed bodies declare variables only at monotypes -/
 
@@ -846,39 +866,38 @@ private theorem CmdExtWellTyped.allDeclTys_mono {C : LContext CoreLParams} {P : 
 mutual
 
 /-- A well-typed statement declares variables, and instantiates calls, only at monotypes. -/
-theorem StatementWellTyped.allDeclTys_mono {P : Program} {C C' : LContext CoreLParams}
+theorem StatementWellTyped.allDeclTys_mono {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') :
+    (h : StatementWellTyped P C ts L s ts') :
     Statement.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ) s :=
   match h with
   | .cmd _ _ _ _ _ hc => CmdExtWellTyped.allDeclTys_mono hc
-  | .block _ _ _ _ _ _ _ _ _ _ hb _ => StatementsWellTyped.allDeclTys_mono hb
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ ht he _ =>
+  | .block _ _ _ _ _ _ _ _ _ hb _ => StatementsWellTyped.allDeclTys_mono hb
+  | .ite_det _ _ _ _ _ _ _ _ _ _ _ ht he _ =>
     ⟨StatementsWellTyped.allDeclTys_mono ht, StatementsWellTyped.allDeclTys_mono he⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he _ =>
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he _ =>
     ⟨StatementsWellTyped.allDeclTys_mono ht, StatementsWellTyped.allDeclTys_mono he⟩
-  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => StatementsWellTyped.allDeclTys_mono hb
+  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ hb _ => StatementsWellTyped.allDeclTys_mono hb
   | .exit _ _ _ _ _ _ _ _ => trivial
-  | .typeDecl _ _ _ _ _ _ _ _ _ _ => trivial
 
 /-- A well-typed statement list declares variables, and instantiates calls, only at
     monotypes. -/
-theorem StatementsWellTyped.allDeclTys_mono {P : Program} {C C' : LContext CoreLParams}
+theorem StatementsWellTyped.allDeclTys_mono {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P C ts L ss C' ts') :
+    (h : StatementsWellTyped P C ts L ss ts') :
     Statements.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ) ss :=
   match h with
   | .nil _ _ _ _ _ => trivial
-  | .cons _ _ _ _ _ _ _ _ _ hs hss =>
+  | .cons _ _ _ _ _ _ _ hs hss =>
     ⟨StatementWellTyped.allDeclTys_mono hs, StatementsWellTyped.allDeclTys_mono hss⟩
 
 end
 
 /-- Every variable declared anywhere in a well-typed statement list is declared at a
     monotype. -/
-theorem StatementsWellTyped.initTypes_mono {P : Program} {C C' : LContext CoreLParams}
+theorem StatementsWellTyped.initTypes_mono {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P C ts L ss C' ts') :
+    (h : StatementsWellTyped P C ts L ss ts') :
     ∀ ty ∈ Imperative.Block.initTypes ss, ty.isMonoType = true := by
   intro ty hty
   obtain ⟨τ, rfl⟩ := Statements.AllDeclTys.of_mem_initTypes ss
@@ -1277,9 +1296,9 @@ theorem fvar_evaluable {ts : TypeScopes} {m : ExpressionMetadata} {x : Expressio
     (he : ts.find? x = some (.forAll [] mty)) (hs : StoreHasTyping f σ (ts.instVarTyping S)) :
     SemanticStore.varsDefined
         (· ∈ HasFvars.getFvars (P := Expression)
-          (mapExprTys (LMonoTy.subst S) (LExpr.fvar m x none : Expression.Expr))) σ ∧
+          (mapExprTys (LMonoTy.subst S) (LExpr.read m x none : Expression.Expr))) σ ∧
       ∃ v, Expression.eval f σ
-          (mapExprTys (LMonoTy.subst S) (LExpr.fvar m x none : Expression.Expr)) = some v ∧
+          (mapExprTys (LMonoTy.subst S) (LExpr.read m x none : Expression.Expr)) = some v ∧
         HasVal.valueOfTy f v (.forAll [] (LMonoTy.subst S mty)) := by
   rw [mapExprTys_fvar_none]
   obtain ⟨v, hv, hvty⟩ := hs x _ (TypeScopes.instVarTyping_of_find? he)
@@ -1287,8 +1306,8 @@ theorem fvar_evaluable {ts : TypeScopes} {m : ExpressionMetadata} {x : Expressio
   refine ⟨?_, v, Lambda.LExpr.denoteEval_fvar hv hval, hvty⟩
   intro y hy
   have hyx : y = x := by
-    have hy' : y ∈ LExpr.LExpr.getVars (LExpr.fvar m x none : Expression.Expr) := hy
-    simpa only [LExpr.LExpr.getVars, List.mem_singleton] using hy'
+    have hy' : y ∈ LExpr.LExpr.getVars (LExpr.read m x none : Expression.Expr) := hy
+    simpa only [LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] using hy'
   subst hyx
   simp only [hv, Option.isSome_some]
 
@@ -1432,6 +1451,23 @@ theorem CmdExtsWellTyped.mem_typed {C : LContext CoreLParams} {P : Program}
     · exact ⟨_, _, hc⟩
     · exact ih c' h
 
+/-- Every block of a typed control-flow graph, in `R` or not, has its commands typed from some
+    scopes and its guard a boolean in the scopes they end in. -/
+theorem CFGWellTypedWith.block_typed {P : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {g : DetCFG} {R : String → Prop} {Γ : String → TypeScopes}
+    (h : CFGWellTypedWith P C ts g R Γ) {t : String}
+    {b : Imperative.BasicBlock String Command Expression} (hb : g.blocks.lookup t = some b) :
+    ∃ ta tb, CmdExtsWellTyped C P ta b.cmds tb ∧
+      ∀ p lt lf md, b.transfer = .condGoto p lt lf md → ExprWellTyped C tb p .bool := by
+  by_cases ht : R t
+  · obtain ⟨tb, hcs, htr⟩ := h.blocksTyped t b ht hb
+    refine ⟨_, tb, hcs, fun p lt lf md hbt => ?_⟩
+    rw [hbt] at htr
+    cases htr with
+    | condGoto _ _ _ _ hp => exact hp
+  · obtain ⟨tb, hcs, hg⟩ := h.othersTyped t b ht hb
+    exact ⟨_, tb, hcs, hg⟩
+
 /-! ### The variables of a typed control-flow graph -/
 
 /-- Every free variable of a well-typed expression is in scope. -/
@@ -1446,6 +1482,51 @@ private theorem ExprWellTyped.getFvars_inScope {C : LContext CoreLParams} {ts : 
   obtain ⟨τ, rfl⟩ := Option.isSome_iff_exists.mp hsome
   rw [he.2.2.fvarsDeclared x' τ hfree]
   rfl
+
+/-! ### What a typed contract reads -/
+
+/-- **A well-typed procedure with its body dropped is well formed** (`WF.WFProcedureProp`),
+    over global scopes that bind no variable: its preconditions read only inputs, and its
+    postconditions only formals and `old` copies of in-out formals, as they are typed in the
+    scopes of these names. -/
+theorem ProcWellTyped.wf_withAbstractBody {P P' : Program} {C : LContext CoreLParams}
+    {ts : TypeScopes} {proc : Procedure} (h : ProcWellTyped P C ts proc)
+    (hts : ∀ x, ts.find? x = none) : WF.WFProcedureProp P' { proc with body := .abstract } := by
+  have hval : ∀ (l : ListMap CoreLabel Procedure.Check) c, c ∈ l.toList → c.2 ∈ l.values :=
+    fun l c hc => by rw [ListMap.values_eq_map_snd]; exact List.mem_map_of_mem hc
+  have hpre : ∀ c ∈ proc.spec.preconditions.toList,
+      ∀ x ∈ HasFvars.getFvars (P := Expression) c.2.expr, x ∈ proc.header.inputs.keys := by
+    intro c hc x hx
+    have hsome := ExprWellTyped.getFvars_inScope
+      (h.preconditionsTyped c.2 (hval _ c hc)) x hx
+    simp only [procInputScopes, HMaps.find?_push, hts, Option.or_none] at hsome
+    refine Classical.byContradiction fun hni => ?_
+    rw [formalsScope_find?_of_not_mem _ hni] at hsome
+    exact Bool.false_ne_true hsome
+  have hpost : ∀ c ∈ proc.spec.postconditions.toList,
+      ∀ x ∈ HasFvars.getFvars (P := Expression) c.2.expr,
+        x ∈ proc.header.inputs.keys ++ proc.header.outputs.keys ∨
+          ∃ g ∈ proc.header.getInoutParams.keys, x = CoreIdent.mkOld g.name := by
+    intro c hc x hx
+    obtain ⟨ty, hty⟩ := Option.isSome_iff_exists.1 (ExprWellTyped.getFvars_inScope
+      (h.postconditionsTyped c.2 (hval _ c hc)) x hx)
+    rcases procBodyScopes_find?_some (hts x) h.inputsNodup h.outputsNodup hty with
+      ⟨t, hm, -⟩ | ⟨-, t, hm, -⟩ | ⟨-, -, g, t, hm, rfl, -⟩
+    · exact .inl (List.mem_append_left _ (ListMap.mem_keys_of_mem_toList hm))
+    · exact .inl (List.mem_append_right _ (ListMap.mem_keys_of_mem_toList hm))
+    · exact .inr ⟨g, ListMap.mem_keys_of_mem_toList hm, rfl⟩
+  refine
+    { wfstmts := fun _ _ h' => nomatch h'
+      wfloclnd := fun _ _ h' => nomatch h'
+      inputsNodup := h.inputsNodup
+      outputsNodup := h.outputsNodup
+      oldNamesFresh := h.oldNamesFresh
+      wfspec := ⟨List.Forall_mem_iff.2 fun c hc => ?_, List.Forall_mem_iff.2 fun c hc => ?_⟩
+      bodyExitsCovered := fun _ _ h' => nomatch h'
+      wfcfg := fun _ _ h' => nomatch h'
+      writesAllowed := fun _ h' => absurd h' List.not_mem_nil }
+  · exact { fvarsFormals := fun x hx => List.mem_append_left _ (hpre c hc x hx) }
+  · exact { fvarsFormalsOrOld := hpost c hc }
 
 /-- A well-typed command reads and writes only variables in scope and declares only variables out
     of scope; its end scopes hold exactly the variables of its start scopes and those it
@@ -1498,7 +1579,8 @@ theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : 
       refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
       · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
           CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars,
-          List.mem_append, List.mem_singleton] at hy
+          List.mem_append, Expression.locVars_eq, List.not_mem_nil,
+          false_or, List.mem_singleton] at hy
         rcases hy with hy | rfl
         · exact he.getFvars_inScope y hy
         · rw [hx]; rfl
@@ -1508,7 +1590,7 @@ theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : 
       refine ⟨fun y hy => ?_, fun y hy => ?_, fun y => ?_⟩
       · simp only [HasVarsImp.readVars, HasVarsImp.modifiedVars, CmdExt.readVars,
           CmdExt.modifiedVars, Cmd.getVars, Cmd.modifiedVars, ExprOrNondet.getVars,
-          List.nil_append, List.mem_singleton] at hy
+          List.nil_append, Expression.locVars_eq, List.mem_singleton] at hy
         subst hy
         rw [hx]; rfl
       · simp [HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars] at hy
@@ -1548,7 +1630,7 @@ theorem CmdExtWellTyped.vars {C : LContext CoreLParams} {P : Program} {ts ts' : 
         split at hin
         · rename_i m z heq
           rw [heq] at hye
-          simp only [HasFvars.getFvars, LExpr.LExpr.getVars, List.mem_singleton] at hye
+          simp only [HasFvars.getFvars, LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hye
           subst hye
           rw [hin]; rfl
         · exact hin.getFvars_inScope y hye
@@ -1598,7 +1680,7 @@ theorem CmdExtsWellTyped.vars {C : LContext CoreLParams} {P : Program} :
 
 /-- A labeled block of a graph with distinct labels is the block its label looks up. -/
 private theorem lookup_of_mem {g : DetCFG} (hnd : (g.blocks.map (·.1)).Nodup)
-    {lb : String × DetBlock String Command Expression} (hlb : lb ∈ g.blocks) :
+    {lb : String × BasicBlock String Command Expression} (hlb : lb ∈ g.blocks) :
     g.blocks.lookup lb.1 = some lb.2 :=
   List.lookup_of_mem_nodup _ hnd _ _ hlb
 
@@ -1686,6 +1768,7 @@ theorem CFGWellTypedWith.vars_in_scope {P : Program} {C : LContext CoreLParams}
       · -- A variable the guard reads.
         cases htr : lb.2.transfer with
         | finish md => rw [htr] at hguardx; simp at hguardx
+        | nondetGoto lt lf md => rw [htr] at hguardx; simp at hguardx
         | condGoto p lt lf md =>
           rw [htr] at hguardx
           exact hend x ((hguard p lt lf md htr).getFvars_inScope x hguardx) hnd
@@ -1782,7 +1865,7 @@ theorem ProcWellTyped.initTypesMono {P : Program} {C : LContext CoreLParams} {ts
   simp only [Procedure.initTypesMono]
   generalize proc.body = b at hbody
   cases hbody with
-  | structured _ _ _ _ hstmts =>
+  | structured _ _ _ hstmts =>
     simp only [List.all_eq_true]
     exact StatementsWellTyped.initTypes_mono hstmts
   | cfg _ _ _ _ hw =>
@@ -1942,7 +2025,8 @@ private theorem CmdWellTyped.entry_wf {C : LContext CoreLParams} {ts ts' : TypeS
       HasVarsImp.definedVars, HasOpsImp.getOps, CmdExt.readVars, CmdExt.modifiedVars,
       CmdExt.definedVars, CmdExt.getOps, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
       Cmd.getOps, ExprOrNondet.map, ExprOrNondet.getVars, hrd he, hop he, List.all_nil,
-      List.all_cons, hD x, hfind, Option.isSome_some, Bool.and_true]
+      List.all_cons, hD x, hfind, Option.isSome_some, Bool.and_true, Expression.locVars_eq,
+      List.nil_append]
   | set_nondet x mty md _ hfind heq =>
     rw [mapStmtTys_cmd, mapCmdTys_set]
     obtain ⟨h4, h5⟩ := hsame heq
@@ -1955,7 +2039,7 @@ private theorem CmdWellTyped.entry_wf {C : LContext CoreLParams} {ts ts' : TypeS
       HasVarsImp.definedVars, HasOpsImp.getOps, CmdExt.readVars, CmdExt.modifiedVars,
       CmdExt.definedVars, CmdExt.getOps, Cmd.getVars, Cmd.modifiedVars, Cmd.definedVars,
       Cmd.getOps, ExprOrNondet.map, ExprOrNondet.getVars, List.all_nil, List.all_cons, hD x,
-      hfind, Option.isSome_some, Bool.and_true]
+      hfind, Option.isSome_some, Bool.and_true, Expression.locVars_eq, List.nil_append]
   | assert l e md _ he heq | assume l e md _ he heq | cover l e md _ he heq =>
     first
       | rw [mapStmtTys_cmd, mapCmdTys_assert]
@@ -1976,7 +2060,7 @@ private theorem CmdWellTyped.entry_wf {C : LContext CoreLParams} {ts ts' : TypeS
 private theorem inputExpr_entry_wf {C : LContext CoreLParams} {ts : TypeScopes}
     {e : Expression.Expr} {T : LMonoTy} (f : LMonoTy → LMonoTy) {Γ : VarTyping Expression}
     (h : match e with
-      | .fvar _ x none => ts.find? x = some (.forAll [] T)
+      | .read _ x none => ts.find? x = some (.forAll [] T)
       | e => ExprWellTyped C ts e T)
     (hΓ : ∀ x ty, ts.find? x = some ty → Γ x = some (mapLTyTys f ty)) :
     (∀ x ∈ HasFvars.getFvars (P := Expression) (mapExprTys f e), (ts.find? x).isSome) ∧
@@ -1986,10 +2070,10 @@ private theorem inputExpr_entry_wf {C : LContext CoreLParams} {ts : TypeScopes}
   split at h
   · rw [mapExprTys_fvar_none]
     refine ⟨fun y hy => ?_, fun o ho => ?_, fun y ty hy => ?_⟩
-    · simp only [HasFvars.getFvars, LExpr.LExpr.getVars, List.mem_singleton] at hy
+    · simp only [HasFvars.getFvars, LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy
       simp only [hy, h, Option.isSome_some]
-    · simp [HasOps.getOps, LExpr.getOps] at ho
-    · simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars] at hy
+    · simp [HasOps.getOps] at ho
+    · simp [HasFvars.getTypedFvars, Expression.typedFvars] at hy
   · exact ⟨h.fvars_declared f, h.ops_known f, h.annotates_map f hΓ⟩
 
 /-- `CmdWellTyped.entry_wf` for a typed call. -/
@@ -2048,26 +2132,14 @@ private theorem CmdExtWellTyped.call_entry_wf {C : LContext CoreLParams} {P : Pr
     obtain ⟨_, ⟨e, he, rfl⟩, hx⟩ := hx
     exact (hE e he).2.2 x ty hx
 
-/-- Adding a known type keeps the functions of a context. -/
-private theorem addKnownTypeWithError_functions {C C' : LContext CoreLParams} {k : KnownType}
-    {m : Strata.Message} (h : C.addKnownTypeWithError k m = .ok C') :
-    C'.functions = C.functions := by
-  unfold LContext.addKnownTypeWithError at h
-  cases hk : C.knownTypes.addWithError k m with
-  | error e => simp [hk, bind, Except.bind] at h
-  | ok ks =>
-    simp only [hk, bind, Except.bind, Except.ok.injEq] at h
-    subst h
-    rfl
-
 mutual
 
 /-- `StatementsWellTyped.entry_wf` for one statement; also, the scopes it ends in bind the
     variables of `ts` and those it defines in them, at the types `Γ` extended by its definitions
-    gives, and its context has the functions of `C`. -/
-private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreLParams}
+    gives. -/
+theorem StatementWellTyped.entry_wf {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') (f : LMonoTy → LMonoTy)
+    (h : StatementWellTyped P C ts L s ts') (f : LMonoTy → LMonoTy)
     {D df : Expression.Ident → Bool} {Γ : VarTyping Expression}
     (hD : ∀ x, D x = (ts.find? x).isSome)
     (hdf : ∀ o : Expression.Ident, (C.functions[o.name]?).isSome → df o = Bool.true)
@@ -2080,8 +2152,7 @@ private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreL
       (∀ x, (ts'.find? x).isSome = ((ts.find? x).isSome ||
         decide (x ∈ Stmt.definedVars (mapStmtTys f s) Bool.true))) ∧
       (∀ x ty, ts'.find? x = some ty →
-        Γ.extend (Stmt.typedDefinedVars (mapStmtTys f s)) x = some (mapLTyTys f ty)) ∧
-      C'.functions = C.functions :=
+        Γ.extend (Stmt.typedDefinedVars (mapStmtTys f s)) x = some (mapLTyTys f ty)) :=
   have hsame : ∀ {ts''} (s' : Statement), Stmt.definedVars s' Bool.true = [] →
       Stmt.typedDefinedVars s' = [] → HMaps.Equiv ts'' ts →
       (∀ y, (ts''.find? y).isSome = ((ts.find? y).isSome ||
@@ -2099,27 +2170,27 @@ private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreL
       cases hc with
       | cmd _ _ hc0 =>
         obtain ⟨h1, h2, h3, h5, h6⟩ := CmdWellTyped.entry_wf hc0 f hD hdf hΓ
-        refine ⟨h1, h2, h3, fun m hm => ?_, h5, h6, rfl⟩
+        refine ⟨h1, h2, h3, fun m hm => ?_, h5, h6⟩
         rw [mapStmtTys_cmd] at hm
         simp [Stmt.measures] at hm
     | call n tyArgs args md =>
       obtain ⟨h1, h2, h3, h5, h6⟩ := CmdExtWellTyped.call_entry_wf hc f hD hdf hΓ
-      refine ⟨h1, h2, h3, fun m hm => ?_, h5, h6, rfl⟩
+      refine ⟨h1, h2, h3, fun m hm => ?_, h5, h6⟩
       rw [mapStmtTys_cmd] at hm
       simp [Stmt.measures] at hm
-  | .block _ _ _ _ _ label body md _ _ hb heq => by
+  | .block _ _ _ _ label body md _ _ hb heq => by
     obtain ⟨h1, h2, h3, h4⟩ := StatementsWellTyped.entry_wf hb f hD hdf hΓ
     rw [mapStmtTys_block]
     obtain ⟨h5, h6⟩ := hsame (.block label (mapStmtsTys f body) md) (by simp [Stmt.definedVars])
       rfl heq
-    exact ⟨h1, h2, h3, h4, h5, h6, rfl⟩
-  | .ite_det _ _ _ _ _ _ _ cond thenb elseb md _ hcond ht he heq => by
+    exact ⟨h1, h2, h3, h4, h5, h6⟩
+  | .ite_det _ _ _ _ _ cond thenb elseb md _ hcond ht he heq => by
     obtain ⟨t1, t2, t3, t4⟩ := StatementsWellTyped.entry_wf ht f hD hdf hΓ
     obtain ⟨e1, e2, e3, e4⟩ := StatementsWellTyped.entry_wf he f hD hdf hΓ
     rw [mapStmtTys_ite]
     obtain ⟨h5, h6⟩ := hsame (.ite ((ExprOrNondet.det cond).map (mapExprTys f ·))
       (mapStmtsTys f thenb) (mapStmtsTys f elseb) md) (by simp [Stmt.definedVars]) rfl heq
-    refine ⟨?_, ⟨hcond.annotates_map f hΓ, t2, e2⟩, ?_, ?_, h5, h6, rfl⟩
+    refine ⟨?_, ⟨hcond.annotates_map f hΓ, t2, e2⟩, ?_, ?_, h5, h6⟩
     · simp only [Stmt.defUseWellFormed, ExprOrNondet.map, ExprOrNondet.getVars,
         ExprOrNondet.getOps, t1, e1, Bool.and_true, Bool.and_eq_true, List.all_eq_true]
       exact ⟨fun x hx => (hD x).trans (hcond.fvars_declared f x hx),
@@ -2130,7 +2201,7 @@ private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreL
     · intro m hm
       simp only [Stmt.measures, List.mem_append] at hm
       exact hm.elim (t4 m) (e4 m)
-  | .ite_nondet _ _ _ _ _ _ _ thenb elseb md _ ht he heq => by
+  | .ite_nondet _ _ _ _ _ thenb elseb md _ ht he heq => by
     obtain ⟨t1, t2, t3, t4⟩ := StatementsWellTyped.entry_wf ht f hD hdf hΓ
     obtain ⟨e1, e2, e3, e4⟩ := StatementsWellTyped.entry_wf he f hD hdf hΓ
     rw [mapStmtTys_ite]
@@ -2138,7 +2209,7 @@ private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreL
       (.ite ((ExprOrNondet.nondet : ExprOrNondet Expression).map (mapExprTys f ·))
         (mapStmtsTys f thenb) (mapStmtsTys f elseb) md) (by simp [Stmt.definedVars]) rfl heq
     refine ⟨?_, ⟨fun x ty hx => by simp [ExprOrNondet.map, ExprOrNondet.getTypedVars] at hx,
-      t2, e2⟩, ?_, ?_, h5, h6, rfl⟩
+      t2, e2⟩, ?_, ?_, h5, h6⟩
     · simp only [Stmt.defUseWellFormed, ExprOrNondet.map, ExprOrNondet.getVars,
         ExprOrNondet.getOps, t1, e1, List.all_nil, Bool.and_self]
     · intro x hx
@@ -2147,13 +2218,13 @@ private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreL
     · intro m hm
       simp only [Stmt.measures, List.mem_append] at hm
       exact hm.elim (t4 m) (e4 m)
-  | .loop _ _ _ _ _ guard measure invariants body md _ hg hm hinv hb heq => by
+  | .loop _ _ _ _ guard measure invariants body md _ hg hm hinv hb heq => by
     obtain ⟨b1, b2, b3, b4⟩ := StatementsWellTyped.entry_wf hb f hD hdf hΓ
     rw [mapStmtTys_loop]
     obtain ⟨h5, h6⟩ := hsame (.loop (guard.map (mapExprTys f ·)) (measure.map (mapExprTys f ·))
       (invariants.map (fun (l, e) => (l, mapExprTys f e))) (mapStmtsTys f body) md)
       (by simp [Stmt.definedVars]) rfl heq
-    refine ⟨?_, ⟨?_, ?_, ?_, b2⟩, b3, ?_, h5, h6, rfl⟩
+    refine ⟨?_, ⟨?_, ?_, ?_, b2⟩, b3, ?_, h5, h6⟩
     · simp only [Stmt.defUseWellFormed, b1, Bool.and_true, Bool.and_eq_true, List.all_eq_true]
       refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
       · intro x hx
@@ -2203,12 +2274,7 @@ private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreL
     rw [mapStmtTys_exit]
     obtain ⟨h5, h6⟩ := hsame (.exit label md) (by simp [Stmt.definedVars]) rfl heq
     exact ⟨rfl, trivial, fun x hx => by simp [Stmt.definedVars] at hx,
-      fun m hm => by simp [Stmt.measures] at hm, h5, h6, rfl⟩
-  | .typeDecl _ _ _ _ tc md _ _ hadd heq => by
-    rw [mapStmtTys_typeDecl]
-    obtain ⟨h5, h6⟩ := hsame (.typeDecl tc md) (by simp [Stmt.definedVars]) rfl heq
-    exact ⟨rfl, trivial, fun x hx => by simp [Stmt.definedVars] at hx,
-      fun m hm => by simp [Stmt.measures] at hm, h5, h6, addKnownTypeWithError_functions hadd⟩
+      fun m hm => by simp [Stmt.measures] at hm, h5, h6⟩
 
 /-- **A typed statement list is well formed to run from its scopes.**  A list typed from scopes
     `ts`, with its annotations mapped by `f`, is def-use well formed from the variables of `ts`
@@ -2216,9 +2282,9 @@ private theorem StatementWellTyped.entry_wf {P : Program} {C C' : LContext CoreL
     typing `Γ` that gives each variable of `ts` its type mapped by `f`, defines only variables
     outside `ts`, and has loop measures that are integer expressions typed by the typing
     relation, mapped by `f`. -/
-theorem StatementsWellTyped.entry_wf {P : Program} {C C' : LContext CoreLParams}
+theorem StatementsWellTyped.entry_wf {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P C ts L ss C' ts') (f : LMonoTy → LMonoTy)
+    (h : StatementsWellTyped P C ts L ss ts') (f : LMonoTy → LMonoTy)
     {D df : Expression.Ident → Bool} {Γ : VarTyping Expression}
     (hD : ∀ x, D x = (ts.find? x).isSome)
     (hdf : ∀ o : Expression.Ident, (C.functions[o.name]?).isSome → df o = Bool.true)
@@ -2232,11 +2298,11 @@ theorem StatementsWellTyped.entry_wf {P : Program} {C C' : LContext CoreLParams}
   | .nil _ _ _ _ _ => by
     rw [mapStmtsTys_nil]
     exact ⟨rfl, trivial, fun x hx => by simp at hx, fun m hm => by simp [Block.measures] at hm⟩
-  | .cons _ _ _ _ _ _ _ s rest hs hrest => by
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := StatementWellTyped.entry_wf hs f hD hdf hΓ
+  | .cons _ _ _ _ _ s rest hs hrest => by
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := StatementWellTyped.entry_wf hs f hD hdf hΓ
     obtain ⟨r1, r2, r3, r4⟩ := StatementsWellTyped.entry_wf hrest f
       (D := fun n => D n || decide (n ∈ Stmt.definedVars (mapStmtTys f s) Bool.true))
-      (fun x => by rw [h5 x, hD x]) (h7 ▸ hdf) h6
+      (fun x => by rw [h5 x, hD x]) hdf h6
     rw [mapStmtsTys_cons]
     refine ⟨?_, ⟨h2, r2⟩, ?_, ?_⟩
     · simp only [Block.defUseWellFormed, h1, r1, Bool.and_self]
@@ -2319,34 +2385,147 @@ theorem ScopesAnnotAgree.annotates {C : LContext CoreLParams} {ts : TypeScopes}
     obtain ⟨rfl, rfl⟩ := hya
     exact hag _ _ (h.fvarsDeclared _ _ hy)
 
-/-- The frame a call builds binds only the formals of its callee and the `old` copies of its
-    in-out formals: it is fresh for the scopes of the callee's body over global scopes. -/
+/-- An entry store of values that binds each formal of `proc` to a value of its type and the
+    `old` copy of each in-out formal to the formal's value conforms to the scopes of the body of
+    `proc` over global scopes that bind nothing. The three premises are the input, output and
+    `old` conditions of `Procedure.contractPre` (`inputAsPredicate`, `outputAsPredicate`,
+    `oldInoutAsPredicate`), unfolded so that this file does not depend on the Hoare layer. -/
+theorem storeHasTyping_procBodyScopes {ts0 : TypeScopes} {proc : Procedure}
+    {ρ : Imperative.Env Expression} (hts0 : ∀ x, ts0.find? x = none)
+    (hin : proc.header.inputs.keys.Nodup) (hout : proc.header.outputs.keys.Nodup)
+    (hwfs : WellFormedStore ρ.store ρ.factory)
+    (hI : ∀ id ty, (id, ty) ∈ proc.header.inputs.toList →
+      ∃ v, ρ.store id = some v ∧ v.sort.toMonoTy = ty)
+    (hO : ∀ id ty, (id, ty) ∈ proc.header.outputs.toList →
+      ∃ v, ρ.store id = some v ∧ v.sort.toMonoTy = ty)
+    (hOld : ∀ id ∈ ListMap.keys proc.header.getInoutParams,
+      ρ.store (CoreIdent.mkOld id.name) = ρ.store id) :
+    StoreHasTyping ρ.factory ρ.store (procBodyScopes ts0 proc).find? := by
+  intro x ty hx
+  have hval : ∀ (y : Expression.Ident) t, ρ.store x = ρ.store y →
+      (∃ v, ρ.store y = some v ∧ v.sort.toMonoTy = t) →
+      ∃ v, ρ.store x = some v ∧ HasVal.valueOfTy ρ.factory v (.forAll [] t) := by
+    rintro y t hxy ⟨v, hv, hvt⟩
+    rw [← hxy] at hv
+    refine ⟨v, hv, hwfs x v hv, ?_⟩
+    simp only [Lambda.LTy.toMonoType?_forAll_nil, Option.some.injEq]
+    exact hvt.symm
+  rcases procBodyScopes_find?_some (hts0 x) hin hout hx with
+    ⟨t, hm, rfl⟩ | ⟨-, t, hm, rfl⟩ | ⟨-, -, g, t, hg, rfl, rfl⟩
+  · exact hval x t rfl (hI x t hm)
+  · exact hval x t rfl (hO x t hm)
+  · -- The `old` copy of an in-out formal holds the formal's value.
+    have hgin : (g, t) ∈ proc.header.inputs.toList :=
+      (List.filter_sublist (l := proc.header.inputs.toList)).subset hg
+    have hgk : g ∈ ListMap.keys proc.header.getInoutParams := by
+      rw [ListMap.keys_eq_map_fst]
+      exact List.mem_map_of_mem hg
+    exact hval g t (hOld g hgk) (hI g t hgin)
+
+/-- A store that binds only the entry scope of `proc` (its formals and the `old` copies of its
+    in-out formals) binds nothing outside the scopes of the body of `proc`. -/
+theorem storeFresh_procBodyScopes {σ : CoreStore} {proc : Procedure} (ts0 : TypeScopes)
+    (hD : σ.DomIn proc.entryScope) : StoreFresh σ (TypeSpec.procBodyScopes ts0 proc).find? := by
+  intro x hx
+  obtain ⟨hI, hO, hOld⟩ := TypeSpec.procBodyScopes_find?_none hx
+  cases hs : σ x with
+  | none => rfl
+  | some _ =>
+    have hm := hD x (by simp [hs])
+    rw [Procedure.entryScope_eq] at hm
+    simp only [List.mem_append, List.mem_map] at hm
+    rcases hm with (h | h) | ⟨g, hg, hgx⟩
+    · exact absurd h hI
+    · exact absurd h hO
+    · exact absurd hgx.symm (hOld g hg)
+
+/-- The frame a call builds is fresh for the scopes of the callee's body over global scopes. -/
 theorem callEntry_storeFresh {fac : Expression.Factory} {σ σAO : CoreStore} {q : Procedure}
     {args : List (CallArg Expression)} (ts0 : TypeScopes)
     (hent : CallEntry fac σ q args σAO) :
-    StoreFresh σAO (TypeSpec.procBodyScopes ts0 q).find? := by
-  obtain ⟨inputVals, outOnlyVals, -, -, σA, σIO, hinitA, hinitIO, hAO⟩ := hent
-  have hinitA' : InitStates emptyStore q.header.inputs.keys inputVals σA := hinitA
-  have hinitIO' : InitStates σA (q.header.outputs.keys.filter
-      (fun x => !q.header.inputs.keys.contains x)) outOnlyVals σIO := hinitIO
-  have hG : Calls.inoutParams (P := Expression) q.header = q.header.getInoutParams.keys :=
-    (Procedure.Header.keys_getInoutParams q.header).symm
-  intro x hx
-  obtain ⟨hxI, hxO, hxold⟩ := TypeSpec.procBodyScopes_find?_none hx
-  rw [hAO]
-  unfold Calls.withOldSnapshots
-  cases hf : (Calls.inoutParams (P := Expression) q.header).find?
-      (fun g => HasOldIdent.mkOld g == x) with
-  | some g =>
-    exfalso
-    have hp0 := List.find?_some hf
-    exact hxold g (hG ▸ List.mem_of_find?_eq_some hf) (beq_iff_eq.1 hp0).symm
-  | none =>
-    have hIO : σIO x = σA x :=
-      InitStates.eq_of_not_mem hinitIO' (fun hm => hxO (List.mem_filter.1 hm).1)
-    show σIO x = none
-    rw [hIO, InitStates.eq_of_not_mem hinitA' hxI]
-    rfl
+    StoreFresh σAO (TypeSpec.procBodyScopes ts0 q).find? :=
+  storeFresh_procBodyScopes ts0 hent.domIn_entryScope
+
+/-! ### Scopes of monotypes, and the parts of typed statements -/
+
+/-- Every type the scopes `ts` declare is a monotype. -/
+@[expose] def ScopesMono (ts : TypeScopes) : Prop :=
+  ∀ x ty, ts.find? x = some ty → ∃ T, ty = .forAll [] T
+
+/-- Scopes of monotypes agree with their monotypes. -/
+theorem ScopesMono.agree {ts : TypeScopes} (hm : ScopesMono ts) :
+    ∀ x ty, ts.find? x = some ty → Expression.liftTy ts.monoType? x = some ty := by
+  intro x ty hf
+  obtain ⟨T, rfl⟩ := hm x ty hf
+  simp [Expression.liftTy, TypeScopes.monoType?, hf, LTy.toMonoType?]
+
+/-- Scopes equivalent to scopes of monotypes declare monotypes. -/
+theorem ScopesMono.of_equiv {ts ts' : TypeScopes}
+    (heq : Strata.Util.HMaps.Equiv ts' ts) (hm : ScopesMono ts) : ScopesMono ts' :=
+  fun x ty h => hm x ty ((Strata.Util.HMaps.Equiv.find? heq x).symm.trans h)
+
+/-- Scopes that a store conforms to declare monotypes, as no value has a polymorphic type. -/
+theorem ScopesMono.of_storeHasTyping {F : Expression.Factory} {σ : CoreStore} {ts : TypeScopes}
+    (h : StoreHasTyping F σ ts.find?) : ScopesMono ts := fun x ty hf => by
+  obtain ⟨v, -, -, hmono⟩ := h x ty hf
+  match ty, hmono with
+  | .forAll [] T, _ => exact ⟨T, rfl⟩
+  | .forAll (_ :: _) T, hmono => simp [LTy.toMonoType?] at hmono
+
+/-- A statement typed in scopes of monotypes ends in scopes of monotypes. -/
+theorem StatementWellTyped.scopesMono {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {s : Statement}
+    (h : StatementWellTyped P C ts L s ts') (hm : ScopesMono ts) : ScopesMono ts' := by
+  cases h with
+  | cmd _ _ c _ hc =>
+    cases hc with
+    | cmd _ _ hc0 =>
+      cases hc0 with
+      | init_det x _ _ mty _ _ _ _ _ _ _ heq | init_nondet x _ mty _ _ _ _ _ heq =>
+        refine ScopesMono.of_equiv heq fun y ty hy => ?_
+        by_cases hyx : y = x
+        · subst hyx
+          rw [Strata.Util.HMaps.find?_insert_self] at hy
+          cases hy
+          exact ⟨_, rfl⟩
+        · rw [Strata.Util.HMaps.find?_insert_ne _ _ _ _ hyx] at hy
+          exact hm y ty hy
+      | set_det _ _ _ _ _ _ _ heq | set_nondet _ _ _ _ _ heq | assert _ _ _ _ _ heq
+      | assume _ _ _ _ _ heq | cover _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
+    | call _ _ _ _ _ _ _ _ _ _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
+  | block _ _ _ _ _ _ _ _ _ heq | ite_det _ _ _ _ _ _ _ _ _ _ _ _ heq
+  | ite_nondet _ _ _ _ _ _ _ _ _ _ heq | loop _ _ _ _ _ _ _ _ _ _ _ _ _ heq
+  | exit _ _ _ _ _ _ heq => exact ScopesMono.of_equiv heq hm
+
+/-- The body of a typed block is typed with its label enclosing. -/
+theorem StatementWellTyped.block_body {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {l : String} {b : Statements}
+    {md : MetaData Expression}
+    (h : StatementWellTyped P C ts L (.block l b md) ts') :
+    ∃ ts_b, StatementsWellTyped P C ts (l :: L) b ts_b := by
+  cases h with
+  | block _ _ _ _ _ _ _ _ hb _ => exact ⟨_, hb⟩
+
+/-- The branches of a typed conditional are typed. -/
+theorem StatementWellTyped.ite_branches {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {g : ExprOrNondet Expression}
+    {t e : Statements} {md : MetaData Expression}
+    (h : StatementWellTyped P C ts L (.ite g t e md) ts') :
+    (∃ ts_t, StatementsWellTyped P C ts L t ts_t) ∧
+      ∃ ts_e, StatementsWellTyped P C ts L e ts_e := by
+  cases h with
+  | ite_det _ _ _ _ _ _ _ _ _ _ ht he _ => exact ⟨⟨_, ht⟩, _, he⟩
+  | ite_nondet _ _ _ _ _ _ _ _ ht he _ => exact ⟨⟨_, ht⟩, _, he⟩
+
+/-- The body of a typed loop is typed. -/
+theorem StatementWellTyped.loop_body {P : Program} {C : LContext CoreLParams}
+    {ts ts' : TypeScopes} {L : List String} {g : ExprOrNondet Expression}
+    {m : Option Expression.Expr} {inv : List (String × Expression.Expr)} {b : Statements}
+    {md : MetaData Expression}
+    (h : StatementWellTyped P C ts L (.loop g m inv b md) ts') :
+    ∃ ts_b, StatementsWellTyped P C ts L b ts_b := by
+  cases h with
+  | loop _ _ _ _ _ _ _ _ _ _ _ _ hb _ => exact ⟨_, hb⟩
 
 section
 
@@ -2372,21 +2551,36 @@ theorem ExprWellTyped.of_contextExtends {C C' : LContext CoreLParams} {ts : Type
      fun o ho => by
       obtain ⟨f, hf⟩ := Option.isSome_iff_exists.1 (h.2.2.opsKnown o ho)
       rw [hext.functions _ _ hf]; rfl,
-     LExpr.ctorsIn_mono (Factory.isGroundConstr_mono hext.functions) h.2.2.ctorsKnown⟩⟩
+     LExpr.ctorsIn_mono (FactoryG.isGroundConstr_mono hext.functions) h.2.2.ctorsKnown⟩⟩
+
+/-- An expression typed in scopes that bind nothing has no free variables. -/
+theorem ExprWellTyped.freeVars_eq_nil {C : LContext CoreLParams} {ts : TypeScopes}
+    (hts : ∀ x, ts.find? x = none) {e : Expression.Expr} {mty : LMonoTy}
+    (he : ExprWellTyped C ts e mty) : LExpr.freeVars e = [] := by
+  cases hfv : LExpr.freeVars e with
+  | nil => rfl
+  | cons xt _ =>
+    exfalso
+    obtain ⟨x, ty⟩ := xt
+    have hx : (x, ty) ∈ LExpr.freeVars e := by rw [hfv]; exact List.mem_cons_self
+    obtain ⟨s, rfl⟩ := Option.isSome_iff_exists.1 (he.1.freeVars_annotated x ty hx)
+    have := he.2.2.fvarsDeclared x s hx
+    rw [hts x] at this
+    cases this
 
 mutual
 
 /-- A statement typed with enclosing labels `L` is typed with enclosing labels `L'` that contain
     `L` and add only labels of no block of the statement. -/
 theorem StatementWellTyped.of_labels {P : Program}
-    {C C' : LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String} {s : Statement}
+    {C : LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String} {s : Statement}
     (hL : ∀ l ∈ L, l ∈ L')
     (hL' : ∀ l ∈ L', l ∉ L → l ∉ Block.getBlockLabels.stmtGetBlockLabels s)
-    (h : StatementWellTyped P C ts L s C' ts') : StatementWellTyped P C ts L' s C' ts' :=
+    (h : StatementWellTyped P C ts L s ts') : StatementWellTyped P C ts L' s ts' :=
   match h with
   | .cmd _ _ _ _ _ hc => .cmd _ _ _ _ _ hc
-  | .block _ _ _ _ _ label _ _ _ hl hb heq =>
-    .block _ _ _ _ _ _ _ _ _
+  | .block _ _ _ _ label _ _ _ hl hb heq =>
+    .block _ _ _ _ _ _ _ _
       (fun hm => by
         by_cases hmL : label ∈ L
         · exact hl hmL
@@ -2403,37 +2597,35 @@ theorem StatementWellTyped.of_labels {P : Program}
           intro hm
           exact hL' l hl' hnL (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm]))
         hb) heq
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
-    .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
+    .ite_det _ _ _ _ _ _ _ _ _ _ hc
       (StatementsWellTyped.of_labels hL (fun l hl hnl hm =>
         hL' l hl hnl (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm])) ht)
       (StatementsWellTyped.of_labels hL (fun l hl hnl hm =>
         hL' l hl hnl (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm])) he) heq
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq =>
-    .ite_nondet _ _ _ _ _ _ _ _ _ _ _
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq =>
+    .ite_nondet _ _ _ _ _ _ _ _ _
       (StatementsWellTyped.of_labels hL (fun l hl hnl hm =>
         hL' l hl hnl (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm])) ht)
       (StatementsWellTyped.of_labels hL (fun l hl hnl hm =>
         hL' l hl hnl (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm])) he) heq
-  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
-    .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi
+  | .loop _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
+    .loop _ _ _ _ _ _ _ _ _ _ hg hm hi
       (StatementsWellTyped.of_labels hL (fun l hl hnl hm =>
         hL' l hl hnl (by simp [Block.getBlockLabels.stmtGetBlockLabels, hm])) hb) heq
   | .exit _ _ _ _ _ _ hl heq => .exit _ _ _ _ _ _ (hL _ hl) heq
-  | .typeDecl _ _ _ _ _ _ _ hn hadd heq =>
-    .typeDecl _ _ _ _ _ _ _ hn hadd heq
 
 /-- A statement list typed with enclosing labels `L` is typed with enclosing labels `L'` that
     contain `L` and add only labels of no block of the list. -/
 theorem StatementsWellTyped.of_labels {P : Program}
-    {C C' : LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
+    {C : LContext CoreLParams} {ts ts' : TypeScopes} {L L' : List String}
     {ss : List Statement}
     (hL : ∀ l ∈ L, l ∈ L') (hL' : ∀ l ∈ L', l ∉ L → l ∉ Block.getBlockLabels ss)
-    (h : StatementsWellTyped P C ts L ss C' ts') : StatementsWellTyped P C ts L' ss C' ts' :=
+    (h : StatementsWellTyped P C ts L ss ts') : StatementsWellTyped P C ts L' ss ts' :=
   match h with
   | .nil _ _ _ _ heq => .nil _ _ _ _ heq
-  | .cons _ _ _ _ _ _ _ _ _ hs hr =>
-    .cons _ _ _ _ _ _ _ _ _
+  | .cons _ _ _ _ _ _ _ hs hr =>
+    .cons _ _ _ _ _ _ _
       (StatementWellTyped.of_labels hL (fun l hl hnl hm =>
         hL' l hl hnl (by simp [Block.getBlockLabels, hm])) hs)
       (StatementsWellTyped.of_labels hL (fun l hl hnl hm =>
@@ -2461,7 +2653,7 @@ theorem ContextExtends.of_addMutualBlock {C C' : LContext CoreLParams}
     {block : MutualDatatype Unit} (h : C.addMutualBlock block = .ok C') : ContextExtends C C' := by
   refine ⟨fun nm f hf => ?_, KnownTypesExtends.of_addMutualBlock C C' block h⟩
   obtain ⟨-, _, fgen, fs, _, -, -, hfs, -, rfl⟩ := LContext.addMutualBlock_ok_eq C C' block h
-  rw [Lambda.Factory.getElem?_addFactory hfs, hf]
+  rw [Lambda.FactoryG.getElem?_addFactory hfs, hf]
   rfl
 
 /-- Adding functions to the factory extends a context. -/
@@ -2471,56 +2663,38 @@ theorem ContextExtends.of_factoryExtendedBy
     (h : FactoryExtendedBy agrees C C' fs) : ContextExtends C C' :=
   ⟨h.preserves_old, KnownTypesExtends.of_knownTypes_eq C C' h.knownTypes_eq⟩
 
-/-- A statement ends in a context that extends the one it starts in. -/
-theorem StatementWellTyped.contextExtends {P : Program} {C C' : LContext CoreLParams}
-    {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') : ContextExtends C C' := by
-  cases h with
-  | typeDecl _ _ _ _ _ _ _ _ hadd _ => exact .of_addKnownTypeWithError hadd
-  | _ => exact .refl _
-
-/-- A statement list ends in a context that extends the one it starts in. -/
-theorem StatementsWellTyped.contextExtends {P : Program}
-    {C C' : LContext CoreLParams} {ts ts' : TypeScopes} {L : List String}
-    {ss : List Statement} (h : StatementsWellTyped P C ts L ss C' ts') : ContextExtends C C' := by
-  induction ss generalizing C ts with
-  | nil => cases h; exact .refl _
-  | cons s rest ih =>
-    cases h with
-    | cons _ _ _ _ _ _ _ _ _ hs hr => exact hs.contextExtends.trans (ih hr)
-
 /-! ### The expressions passes build -/
 
 /-- The Boolean literal `true` is a boolean. -/
 theorem ExprWellTyped.tt (C : LContext CoreLParams) (ts : TypeScopes) :
     ExprWellTyped C ts (HasBool.tt (P := Expression)) .bool :=
-  ⟨.const rfl, ⟨by simp [HasBool.tt, Core.true, LExpr.binderAnnotations],
-    by simp [HasBool.tt, Core.true, LExpr.opAnnots]⟩,
-    ⟨by simp [HasBool.tt, Core.true, LExpr.freeVars], by simp [HasBool.tt, Core.true,
-      LExpr.opAnnots], by simp [HasBool.tt, Core.true, LExpr.getOps],
+  ⟨.const rfl, ⟨by simp [HasBool.tt, Core.true, LExpr.boolConst],
+    by simp [HasBool.tt, Core.true, LExpr.boolConst]⟩,
+    ⟨by simp [HasBool.tt, Core.true, LExpr.boolConst], by simp [HasBool.tt, Core.true,
+      LExpr.boolConst], by simp [HasBool.tt, Core.true, LExpr.boolConst],
       LExpr.ctorsIn_const.2 rfl⟩⟩
 
 /-- The integer literal `0` is an integer. -/
 theorem ExprWellTyped.zero (C : LContext CoreLParams) (ts : TypeScopes) :
     ExprWellTyped C ts (HasInt.zero (P := Expression)) .int :=
-  ⟨.const rfl, ⟨by simp [HasInt.zero, LExpr.binderAnnotations],
-    by simp [HasInt.zero, LExpr.opAnnots]⟩,
-    ⟨by simp [HasInt.zero, LExpr.freeVars], by simp [HasInt.zero, LExpr.opAnnots],
-      by simp [HasInt.zero, LExpr.getOps], LExpr.ctorsIn_const.2 rfl⟩⟩
+  ⟨.const rfl, ⟨by simp [HasInt.zero, LExpr.intConst],
+    by simp [HasInt.zero, LExpr.intConst]⟩,
+    ⟨by simp [HasInt.zero, LExpr.intConst], by simp [HasInt.zero, LExpr.intConst],
+      by simp [HasInt.zero, LExpr.intConst], LExpr.ctorsIn_const.2 rfl⟩⟩
 
 /-- A variable declared at `int`, annotated with the integer type, is an integer. -/
 theorem ExprWellTyped.intFvar {C : LContext CoreLParams} {ts : TypeScopes}
     {x : Expression.Ident} (hx : ts.find? x = some (.forAll [] .int)) :
     ExprWellTyped C ts (HasFvar.mkTypedFvar (P := Expression) x HasInt.intTy) .int :=
-  ⟨.fvar, ⟨by simp [HasFvar.mkTypedFvar, LExpr.binderAnnotations],
-    by simp [HasFvar.mkTypedFvar, LExpr.opAnnots]⟩,
+  ⟨.read (fun c hc => by simp at hc), ⟨by simp [HasFvar.mkTypedFvar],
+    by simp [HasFvar.mkTypedFvar]⟩,
     ⟨fun y ann hy => by
-      simp only [HasFvar.mkTypedFvar, LTy.toMonoType?, HasInt.intTy, LExpr.freeVars,
+      simp only [HasFvar.mkTypedFvar, LTy.toMonoType?, HasInt.intTy, LExpr.freeVars_read_identifier,
         List.mem_cons, Prod.mk.injEq, Option.some.injEq, List.not_mem_nil, or_false] at hy
       obtain ⟨rfl, rfl⟩ := hy
       exact hx,
-     by simp [HasFvar.mkTypedFvar, LExpr.opAnnots], by simp [HasFvar.mkTypedFvar, LExpr.getOps],
-     LExpr.ctorsIn_fvar⟩⟩
+     by simp [HasFvar.mkTypedFvar], by simp [HasFvar.mkTypedFvar],
+     LExpr.ctorsIn_readVar⟩⟩
 
 /-- The negation of a boolean is a boolean, in a context whose `Bool.Not` is Core's and that
     registers Core's types. -/
@@ -2530,8 +2704,8 @@ theorem ExprWellTyped.not {C : LContext CoreLParams} {ts : TypeScopes} {g : Expr
     (h : ExprWellTyped C ts g .bool) : ExprWellTyped C ts (HasBoolOps.not g) .bool := by
   simp only [HasBoolOps.not]
   split
-  · exact ⟨.const rfl, ⟨by simp [LExpr.binderAnnotations], by simp [LExpr.opAnnots]⟩,
-      ⟨by simp [LExpr.freeVars], by simp [LExpr.opAnnots], by simp [LExpr.getOps],
+  · exact ⟨.const rfl, ⟨by simp [LExpr.boolConst], by simp [LExpr.boolConst]⟩,
+      ⟨by simp [LExpr.boolConst], by simp [LExpr.boolConst], by simp [LExpr.boolConst],
         LExpr.ctorsIn_const.2 rfl⟩⟩
   · have hop : (Lambda.boolNotFunc (T := CoreLParams)).opExpr =
         (.op default ⟨"Bool.Not", ()⟩ (some (.arrow .bool .bool)) : Expression.Expr) := rfl
@@ -2601,7 +2775,7 @@ theorem ExprWellTyped.lt {C : LContext CoreLParams} {ts : TypeScopes} {a b : Exp
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj ho
       have hty : (Lambda.intLtFunc (T := CoreLParams)).func.type =
           .ok (.forAll [] (.arrow .int (.arrow .int .bool))) := by
-        simp [LFunc.type, LFuncDefined.type, Lambda.intLtFunc, Lambda.binaryOp, ListMap.keys,
+        simp [LFuncG.type, LFuncDefined.type, Lambda.intLtFunc, Lambda.binaryOp, ListMap.keys,
           ListMap.values, LMonoTy.destructArrow, LMonoTy.mkArrow, binaryParam1Name,
           binaryParam2Name, LMonoTy.bool, LMonoTy.int, LMonoTy.arrow]
       exact ⟨_, [], _, hlt, hty, [], (LMonoTy.subst_nil _).symm⟩
@@ -2634,7 +2808,7 @@ private theorem CmdExtWellTyped.find?_of_not_defined {C : LContext CoreLParams} 
     | set_det y mty _ _ _ hy _ hEqv | set_nondet y mty _ _ hy hEqv =>
       refine ⟨hEqv.find? x, fun hm => ?_⟩
       simp only [HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
-        List.mem_singleton] at hm
+        Expression.locVars_eq, List.mem_singleton] at hm
       subst hm
       exact ⟨mty, hy⟩
     | assert _ _ _ _ _ hEqv | assume _ _ _ _ _ hEqv | cover _ _ _ _ _ hEqv =>
@@ -2653,18 +2827,18 @@ mutual
 
 /-- A statement keeps the declaration of a variable it does not declare at any depth, and a
     variable it writes but does not declare is declared at a monotype where it starts. -/
-theorem StatementWellTyped.find?_of_not_defined {P : Program} {C C' : LContext CoreLParams}
+theorem StatementWellTyped.find?_of_not_defined {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {s : Statement}
-    (h : StatementWellTyped P C ts L s C' ts') {x : Expression.Ident}
+    (h : StatementWellTyped P C ts L s ts') {x : Expression.Ident}
     (hx : x ∉ Stmt.definedVars s false) :
     ts'.find? x = ts.find? x ∧
       (x ∈ Stmt.modifiedVars s → ∃ mty, ts.find? x = some (.forAll [] mty)) :=
   match h with
   | .cmd _ _ _ _ _ hc => hc.find?_of_not_defined hx
-  | .block _ _ _ _ _ _ _ _ _ _ hb heq =>
+  | .block _ _ _ _ _ _ _ _ _ hb heq =>
     ⟨heq.find? x, fun hm => (StatementsWellTyped.find?_of_not_defined hb
       (by simpa [Stmt.definedVars] using hx)).2 (by simpa [Stmt.modifiedVars] using hm)⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ ht he heq | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq =>
+  | .ite_det _ _ _ _ _ _ _ _ _ _ _ ht he heq | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq =>
     ⟨heq.find? x, fun hm => by
       simp only [Stmt.definedVars, Bool.false_eq_true, ↓reduceIte, List.mem_append,
         not_or] at hx
@@ -2672,23 +2846,22 @@ theorem StatementWellTyped.find?_of_not_defined {P : Program} {C C' : LContext C
       rcases hm with hm | hm
       · exact (StatementsWellTyped.find?_of_not_defined ht hx.1).2 hm
       · exact (StatementsWellTyped.find?_of_not_defined he hx.2).2 hm⟩
-  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb heq =>
+  | .loop _ _ _ _ _ _ _ _ _ _ _ _ _ hb heq =>
     ⟨heq.find? x, fun hm => (StatementsWellTyped.find?_of_not_defined hb
       (by simpa [Stmt.definedVars] using hx)).2 (by simpa [Stmt.modifiedVars] using hm)⟩
   | .exit _ _ _ _ _ _ _ heq => ⟨heq.find? x, by simp [Stmt.modifiedVars]⟩
-  | .typeDecl _ _ _ _ _ _ _ _ _ heq => ⟨heq.find? x, by simp [Stmt.modifiedVars]⟩
 
 /-- A statement list keeps the declaration of a variable it does not declare at any depth, and a
     variable it writes but does not declare is declared at a monotype where it starts. -/
-theorem StatementsWellTyped.find?_of_not_defined {P : Program} {C C' : LContext CoreLParams}
+theorem StatementsWellTyped.find?_of_not_defined {P : Program} {C : LContext CoreLParams}
     {ts ts' : TypeScopes} {L : List String} {ss : List Statement}
-    (h : StatementsWellTyped P C ts L ss C' ts') {x : Expression.Ident}
+    (h : StatementsWellTyped P C ts L ss ts') {x : Expression.Ident}
     (hx : x ∉ Block.definedVars ss false) :
     ts'.find? x = ts.find? x ∧
       (x ∈ Block.modifiedVars ss → ∃ mty, ts.find? x = some (.forAll [] mty)) :=
   match h with
   | .nil _ _ _ _ heq => ⟨heq.find? x, by simp [Block.modifiedVars]⟩
-  | .cons _ _ _ _ _ _ _ _ _ hs hr => by
+  | .cons _ _ _ _ _ _ _ hs hr => by
     simp only [Block.definedVars, List.mem_append, not_or] at hx
     have h1 := StatementWellTyped.find?_of_not_defined hs hx.1
     have h2 := StatementsWellTyped.find?_of_not_defined hr hx.2
@@ -2782,60 +2955,58 @@ mutual
 
 /-- A statement typed from scopes is typed from the scopes with one more variable it does not
     declare at any depth, ending in its end scopes with that variable. -/
-theorem StatementWellTyped.addFresh {P : Program} {C C' : LContext CoreLParams}
+theorem StatementWellTyped.addFresh {P : Program} {C : LContext CoreLParams}
     {ts₁ ts₁' ts₂ : TypeScopes} {L : List String} {s : Statement} {x : Expression.Ident}
-    {ty : LTy} (h : StatementWellTyped P C ts₁ L s C' ts₁')
+    {ty : LTy} (h : StatementWellTyped P C ts₁ L s ts₁')
     (hadd : ScopesAddFresh ts₁ ts₂ x ty) (hx : x ∉ Stmt.definedVars s false) :
-    ∃ ts₂', StatementWellTyped P C ts₂ L s C' ts₂' ∧ ScopesAddFresh ts₁' ts₂' x ty :=
+    ∃ ts₂', StatementWellTyped P C ts₂ L s ts₂' ∧ ScopesAddFresh ts₁' ts₂' x ty :=
   have hext := hadd.scopeExtends
   have hrefl := Strata.Util.HMaps.Equiv.refl ts₂
   match h with
   | .cmd _ _ _ _ _ hc =>
     have ⟨ts₂', hc', hadd'⟩ := hc.addFresh hadd hx
     ⟨ts₂', .cmd _ _ _ _ _ hc', hadd'⟩
-  | .block _ _ _ _ _ _ _ _ _ hl hb heq =>
+  | .block _ _ _ _ _ _ _ _ hl hb heq =>
     have ⟨_, hb', _⟩ := StatementsWellTyped.addFresh hb hadd
       (by simpa [Stmt.definedVars] using hx)
-    ⟨ts₂, .block _ _ _ _ _ _ _ _ _ hl hb' hrefl, hadd.of_equiv heq⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
+    ⟨ts₂, .block _ _ _ _ _ _ _ _ hl hb' hrefl, hadd.of_equiv heq⟩
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he heq =>
     have hx' : x ∉ Block.definedVars _ false ∧ x ∉ Block.definedVars _ false := by
       simpa [Stmt.definedVars, not_or] using hx
     have ⟨_, ht', _⟩ := StatementsWellTyped.addFresh ht hadd hx'.1
     have ⟨_, he', _⟩ := StatementsWellTyped.addFresh he hadd hx'.2
-    ⟨ts₂, .ite_det _ _ _ _ _ _ _ _ _ _ _ _ (hc.of_scopeExtends hext) ht' he' hrefl,
+    ⟨ts₂, .ite_det _ _ _ _ _ _ _ _ _ _ (hc.of_scopeExtends hext) ht' he' hrefl,
       hadd.of_equiv heq⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq =>
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq =>
     have hx' : x ∉ Block.definedVars _ false ∧ x ∉ Block.definedVars _ false := by
       simpa [Stmt.definedVars, not_or] using hx
     have ⟨_, ht', _⟩ := StatementsWellTyped.addFresh ht hadd hx'.1
     have ⟨_, he', _⟩ := StatementsWellTyped.addFresh he hadd hx'.2
-    ⟨ts₂, .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht' he' hrefl, hadd.of_equiv heq⟩
-  | .loop _ _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
+    ⟨ts₂, .ite_nondet _ _ _ _ _ _ _ _ _ ht' he' hrefl, hadd.of_equiv heq⟩
+  | .loop _ _ _ _ _ _ _ _ _ _ hg hm hi hb heq =>
     have ⟨_, hb', _⟩ := StatementsWellTyped.addFresh hb hadd
       (by simpa [Stmt.definedVars] using hx)
-    ⟨ts₂, .loop _ _ _ _ _ _ _ _ _ _ _ (fun g h => (hg g h).of_scopeExtends hext)
+    ⟨ts₂, .loop _ _ _ _ _ _ _ _ _ _ (fun g h => (hg g h).of_scopeExtends hext)
       (fun m h => (hm m h).of_scopeExtends hext) (fun p h => (hi p h).of_scopeExtends hext)
       hb' hrefl, hadd.of_equiv heq⟩
   | .exit _ _ _ _ _ _ hl heq => ⟨ts₂, .exit _ _ _ _ _ _ hl hrefl, hadd.of_equiv heq⟩
-  | .typeDecl _ _ _ _ _ _ _ hn hadd' heq =>
-    ⟨ts₂, .typeDecl _ _ _ _ _ _ _ hn hadd' hrefl, hadd.of_equiv heq⟩
 
 /-- A statement list typed from scopes is typed from the scopes with one more variable it does
     not declare at any depth, ending in its end scopes with that variable. -/
-theorem StatementsWellTyped.addFresh {P : Program} {C C' : LContext CoreLParams}
+theorem StatementsWellTyped.addFresh {P : Program} {C : LContext CoreLParams}
     {ts₁ ts₁' ts₂ : TypeScopes} {L : List String} {ss : List Statement} {x : Expression.Ident}
-    {ty : LTy} (h : StatementsWellTyped P C ts₁ L ss C' ts₁')
+    {ty : LTy} (h : StatementsWellTyped P C ts₁ L ss ts₁')
     (hadd : ScopesAddFresh ts₁ ts₂ x ty) (hx : x ∉ Block.definedVars ss false) :
-    ∃ ts₂', StatementsWellTyped P C ts₂ L ss C' ts₂' ∧ ScopesAddFresh ts₁' ts₂' x ty :=
+    ∃ ts₂', StatementsWellTyped P C ts₂ L ss ts₂' ∧ ScopesAddFresh ts₁' ts₂' x ty :=
   match h with
   | .nil _ _ _ _ heq =>
     ⟨ts₂, .nil _ _ _ _ (Strata.Util.HMaps.Equiv.refl _), hadd.of_equiv heq⟩
-  | .cons _ _ _ _ _ _ _ _ _ hs hr =>
+  | .cons _ _ _ _ _ _ _ hs hr =>
     have hx' : x ∉ Stmt.definedVars _ false ∧ x ∉ Block.definedVars _ false := by
       simpa [Block.definedVars, not_or] using hx
     have ⟨_, hs', hadd₁⟩ := StatementWellTyped.addFresh hs hadd hx'.1
     have ⟨ts₂', hr', hadd₂⟩ := StatementsWellTyped.addFresh hr hadd₁ hx'.2
-    ⟨ts₂', .cons _ _ _ _ _ _ _ _ _ hs' hr', hadd₂⟩
+    ⟨ts₂', .cons _ _ _ _ _ _ _ hs' hr', hadd₂⟩
 
 end
 

@@ -393,7 +393,8 @@ theorem obs_stepBaseCmdStore_sound [InterpLangTyped P] (obs : InterpObs P m)
   rcases cmd with ⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _ <;>
     (repeat' (first
       | split at h
-      | simp only [stepBaseCmdStore, Bool.and_eq_true, List.forM_eq_forM,
+      | simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered, Bool.and_eq_true,
+            List.forM_eq_forM,
           InterpObs.run_bind, InterpObs.run_pure, InterpObs.run_throw, Prod.mk.injEq,
           Except.ok.injEq, reduceCtorEq, false_and] at h))
   all_goals obtain ⟨rfl, rfl⟩ := h
@@ -417,6 +418,7 @@ theorem obs_stepBaseCmdStore_sound [InterpLangTyped P] (obs : InterpObs P m)
     cases Option.some.inj (hdw'.symm.trans hdw)
     refine ⟨[], ?_, by rw [IStore.get_update]; exact hd.update _ hdw, by simp⟩
     rw [IStore.get_update, InterpLang.absStore_update _ _ hdw]
+    obtain rfl := P.ofIdent_of_toIdent? _ _ ‹P.toIdent? _ = some _›
     exact .eval_set hw (UpdateState.of_update habs) hst hwfVar
   · rename_i _ old hold _ _ _ _ r _ hc hchk
     obtain ⟨vo, habs, hdo⟩ := hsome _ _ hold
@@ -424,6 +426,7 @@ theorem obs_stepBaseCmdStore_sound [InterpLangTyped P] (obs : InterpObs P m)
     obtain ⟨w, hdw, hst⟩ := hTyped.storedTy hσ habs hdo hchk.1 hchk.2
     refine ⟨[], ?_, by rw [IStore.get_update]; exact hd.update _ hdw, by simpa using htr⟩
     rw [IStore.get_update, InterpLang.absStore_update _ _ hdw]
+    obtain rfl := P.ofIdent_of_toIdent? _ _ ‹P.toIdent? _ = some _›
     exact .eval_set_nondet (UpdateState.of_update habs) hst hwfVar
   all_goals rename_i hrun
   all_goals refine ⟨_, ?_, hd, obs_forM_emit _ _ _ _ _ _ hrun⟩
@@ -448,13 +451,6 @@ The statement-level arms of a `stepInterp` step are sound for an arbitrary stepp
 relation and carried invariant `Inv`, given the command arm `hcmdarm`. `Inv` is only a
 precondition; re-establishing it on the
 successor is left to each instance. -/
-
-omit [HasBool P] [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident]
-  [InterpLang P] in
-/-- `j` sequence contexts with no remaining statements under `k` more are `k + j` of them. -/
-private theorem Config.wrapSeqs_add (c : Config P CmdT) (j k : Nat) :
-    (c.wrapSeqs j).wrapSeqs k = c.wrapSeqs (k + j) := by
-  induction k <;> simp_all [Config.wrapSeqs, Nat.succ_add]
 
 omit [HasBoolOps P] [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident] in
 /-- On a denoting runtime store, a runtime guard value the bounded evaluator commits that is the
@@ -485,7 +481,7 @@ private theorem obs_resolveGuard_sound [InterpLangBool P] (obs : InterpObs P m) 
         some (if b then HasBool.ttVal F else HasBool.ffVal F) := by
   cases g with
   | det c =>
-    simp only [resolveGuard] at h
+    simp only [resolveGuard, InterpMeter.evalE_unmetered] at h
     split at h
     · rename_i r hr
       have hg := hEval.guard hds (hfac ▸ hr)

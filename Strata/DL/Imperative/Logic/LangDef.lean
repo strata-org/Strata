@@ -187,9 +187,9 @@ CFG and every configuration carries its environment, so the one-step relation is
 abbrev EventLang.cfgE (P : PureExpr) [HasBool P] [HasBoolOps P] [HasVal P]
     [HasFvars P] (CmdT : Type) {EventT : Type _}
     (evalCmd : EvalCmdParamE P CmdT EventT)
-    (initEnvWF : InitEnvWFParams P → CFG String (DetBlock String CmdT P) → Env P → Prop) :
+    (initEnvWF : InitEnvWFParams P → CFG String (BasicBlock String CmdT P) → Env P → Prop) :
     EventLang P EventT where
-  StmtT := CFG String (DetBlock String CmdT P)
+  StmtT := CFG String (BasicBlock String CmdT P)
   CfgT := CFGConfig String CmdT P
   step := StepCFGE P evalCmd
   stmtCfg := fun cfg ρ => .atBlock cfg cfg.entry ρ
@@ -291,7 +291,7 @@ structure CFGInitEnvWF {P : PureExpr} [HasBool P] [HasBoolOps P]
     {CmdT : Type} [HasVarsImp P CmdT] [HasOpsImp P CmdT]
     [HasInitTypesImp P CmdT]
     (params : InitEnvWFParams P)
-    (cfg : CFG String (DetBlock String CmdT P)) (ρ : Env P) : Prop
+    (cfg : CFG String (BasicBlock String CmdT P)) (ρ : Env P) : Prop
     extends WellFormedSemanticEval (P := P) ρ.factory where
   storeWellDefined : WellFormedStore ρ.store ρ.factory
   readWritesDefined : ∀ ident ∈

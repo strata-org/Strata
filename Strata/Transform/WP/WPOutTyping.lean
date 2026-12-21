@@ -83,7 +83,8 @@ structure TypingLaws (Typ : P.Expr → P.Ty → Prop) (Ground : P.Ty → Prop) :
     CmdExt P → Prop
   | .cmd (.init x ty e _) => (∀ τ, Θ x = some τ → τ = ty) ∧ Ground ty ∧
     ∀ v, e = .det v → ExprOK Typ Θ v ty
-  | .cmd (.set x e _) => ∃ τ, Θ x = some τ ∧ Ground τ ∧ ∀ v, e = .det v → ExprOK Typ Θ v τ
+  | .cmd (.set loc e _) => ∃ x τ, P.toIdent? loc = some x ∧ Θ x = some τ ∧ Ground τ ∧
+    ∀ v, e = .det v → ExprOK Typ Θ v τ
   | .cmd (.assume _ e _) | .cmd (.assert _ e _) | .cmd (.cover _ e _) =>
     ExprOK Typ Θ e HasBool.boolTy
   | .call _ _ _ _ => False
@@ -124,13 +125,15 @@ section
 omit [DecidableEq P.Ident] [HasBool P] [HasFvar P] [WPOps P] [LawfulHasFvars P]
 
 /-- The target of a `set` is one of its free variables. -/
-private theorem fv_set_tgt {x : P.Ident} {e : ExprOrNondet P} {md : MetaData P} :
-    x ∈ Stmt.freeVars (.cmd (.cmd (.set x e md)) : Stmt P (CmdExt P)) := by
-  cases e <;> simp [Stmt.freeVars]
+private theorem fv_set_tgt {loc : P.Location} {e : ExprOrNondet P} {md : MetaData P} {x : P.Ident}
+    (hx : x ∈ P.locVars loc) :
+    x ∈ Stmt.freeVars (.cmd (.cmd (.set loc e md)) : Stmt P (CmdExt P)) := by
+  cases e <;> simp [Stmt.freeVars, PureExpr.locUses, hx]
 
 /-- A free variable of the right-hand side of a `set` is one of its free variables. -/
-private theorem fv_set_rhs {x y : P.Ident} {v : P.Expr} {md : MetaData P} (h : y ∈ exprFV v) :
-    y ∈ Stmt.freeVars (.cmd (.cmd (.set x (.det v) md)) : Stmt P (CmdExt P)) := by
+private theorem fv_set_rhs {loc : P.Location} {y : P.Ident} {v : P.Expr} {md : MetaData P}
+    (h : y ∈ exprFV v) :
+    y ∈ Stmt.freeVars (.cmd (.cmd (.set loc (.det v) md)) : Stmt P (CmdExt P)) := by
   simp [Stmt.freeVars, h]
 
 /-- A free variable of an arm of a nondeterministic `ite` is one of its free variables. -/
@@ -201,13 +204,20 @@ theorem Stmt.wellTyped_of_tyOK [LawfulHasFvars P] (hL : TypingLaws Typ Ground) :
     ⟨(h.2.2 v rfl).1, trivial, (h.2.2 v rfl).2.annotates hΓ, fun _ => trivial, fun _ => h.2.1⟩
   | .cmd (.cmd (.init _ _ .nondet _)), _, h, _ =>
     ⟨trivial, trivial, fun _ _ h => (nomatch h), fun _ => trivial, fun _ => h.2.1⟩
-  | .cmd (.cmd (.set x (.det v) _)), _, ⟨τ, hτ, hg, he⟩, hΓ =>
-    ⟨⟨τ, hΓ x fv_set_tgt τ hτ, (he v rfl).1⟩, trivial,
-      (he v rfl).2.annotates fun y hy => hΓ y (fv_set_rhs hy), fun _ => trivial,
-      fun _ => ⟨τ, hΓ x fv_set_tgt τ hτ, hg⟩⟩
-  | .cmd (.cmd (.set x .nondet _)), _, ⟨τ, hτ, hg, _⟩, hΓ =>
-    ⟨trivial, trivial, fun _ _ h => (nomatch h), fun _ => trivial,
-      fun _ => ⟨τ, hΓ x fv_set_tgt τ hτ, hg⟩⟩
+  | .cmd (.cmd (.set loc (.det v) _)), _, ⟨x, τ, hx, hτ, hg, he⟩, hΓ =>
+    ⟨fun y hy => by
+        simp only [PureExpr.locVars, hx, Option.toList_some, List.mem_singleton] at hy
+        exact hy ▸ ⟨τ, hΓ _ (fv_set_tgt (loc := loc) (by simp [PureExpr.locVars, hx])) τ hτ,
+          (he v rfl).1⟩, trivial,
+      (he v rfl).2.annotates fun y hy => hΓ y (fv_set_rhs hy), fun _ _ _ => trivial,
+      fun y hy _ => by
+        simp only [PureExpr.locVars, hx, Option.toList_some, List.mem_singleton] at hy
+        exact hy ▸ ⟨τ, hΓ _ (fv_set_tgt (loc := loc) (by simp [PureExpr.locVars, hx])) τ hτ, hg⟩⟩
+  | .cmd (.cmd (.set loc .nondet _)), _, ⟨x, τ, hx, hτ, hg, _⟩, hΓ =>
+    ⟨trivial, trivial, fun _ _ h => (nomatch h), fun _ _ _ => trivial,
+      fun y hy _ => by
+        simp only [PureExpr.locVars, hx, Option.toList_some, List.mem_singleton] at hy
+        exact hy ▸ ⟨τ, hΓ _ (fv_set_tgt (loc := loc) (by simp [PureExpr.locVars, hx])) τ hτ, hg⟩⟩
   | .cmd (.cmd (.assume _ _ _)), _, h, hΓ | .cmd (.cmd (.assert _ _ _)), _, h, hΓ
   | .cmd (.cmd (.cover _ _ _)), _, h, hΓ => ⟨trivial, h.1, h.2.annotates hΓ, trivial⟩
   | .cmd (.call _ _ _ _), _, h, _ => h.elim
@@ -219,8 +229,7 @@ theorem Stmt.wellTyped_of_tyOK [LawfulHasFvars P] (hL : TypingLaws Typ Ground) :
     (Block.wellTyped_of_tyOK hL e Γ he fun x hx => hΓ x (fv_ite_arm (.inr hx))).elim
       fun ⟨e1, e2, e3⟩ e4 =>
     ⟨⟨trivial, t1, e1⟩, ⟨t2, e2⟩, ⟨fun _ _ h => (nomatch h), t3, e3⟩, t4, e4⟩
-  | .ite (.det _) _ _ _, _, h, _ | .loop _ _ _ _ _, _, h, _ | .exit _ _, _, h, _
-  | .typeDecl _ _, _, h, _ => h.elim
+  | .ite (.det _) _ _ _, _, h, _ | .loop _ _ _ _ _, _, h, _ | .exit _ _, _, h, _ => h.elim
 
 /-- **A statement list typed against `Θ` is well typed** under every typing `Γ` agreeing with `Θ`
     on its free variables: its expressions are typed (`Block.ExprsTyped`) and every variable it
@@ -348,7 +357,7 @@ private theorem resolveItem_plain {it : WItem P} {i : Item P} (hb : it.isBranchi
   · simp only [resolveItem, Except.bind_is_ok, Except.pure_is_ok] at h
     obtain ⟨e', he', rfl⟩ := h
     obtain ⟨τ, h1, h2, h3⟩ := hok
-    exact ⟨_, rfl, τ, tyOpt_eq.2 h1, h2, resolveOE_ok he' h3⟩
+    exact ⟨_, rfl, _, τ, P.toIdent?_ofIdent _, tyOpt_eq.2 h1, h2, resolveOE_ok he' h3⟩
   · simp only [resolveItem, Except.bind_is_ok, Except.pure_is_ok] at h
     obtain ⟨e', he', rfl⟩ := h
     exact ⟨_, rfl, hok e' he'⟩

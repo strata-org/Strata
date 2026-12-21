@@ -9,8 +9,11 @@ meta import Strata.Languages.Core.CFGSymExecLink
 meta import Strata.Languages.Core.Verifier
 meta import StrataTest.Languages.Core.Tests.SymExecTestSupport
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 meta section
+
+local instance : _root_.Core.LiftWorkBudget := _root_.Core.testLiftWorkBudget
 
 /-! # From symbolic execution's model to a CFG run
 
@@ -39,8 +42,11 @@ private def opts : VerifyOptions :=
     under. -/
 private def runsOf (prog : Program) : Option (Lambda.Factory CoreLParams × CFGSymExecLink.Runs) :=
   match symExecRuns opts prog with
-  | .ok (F, rs) => some (F, rs.map fun _ r =>
-      Thunk.mk fun _ => (r.get, SymExec.checkIndex (symExecInputMd ·.md) r.get))
+  | .ok (F, rs) =>
+    let ix := symExecInputIndex prog
+    some (F, rs.map fun _ r =>
+      Thunk.mk fun _ => (r.get, SymExec.checkIndex
+        (fun o => (symExecInputId ix ⟨o.label, o.md⟩).md) r.get))
   | .error _ => none
 
 /-- What finding a check's holder reads about `prog`, with the checks of the structured
@@ -81,7 +87,7 @@ private def pathOf (prog : Option Program) (a : Program → AssertId E) (isCover
     (bs : List (String × Int)) : Option (String × SymExec.OblKind × List String) :=
   prog.bind fun p => (runsOf p).bind fun (F, rs) =>
     (CFGSymExecLink.holder? (holdersOf p) (Thunk.pure rs) (a p)).bind fun (_, _, trie) =>
-      (CFGSymExecLink.path? isCover trie (envOf F bs)).map fun (ob, _) =>
+      ((CFGSymExecLink.path? isCover trie (envOf F bs)).run' liftWorkBudget).map fun (ob, _) =>
         (ob.label, ob.kind, ob.pc.reverse.map (·.1))
 
 /-- The seed the model `bs` gives along the path it picks for the check `a`, in Core's text. -/
@@ -90,19 +96,20 @@ private def seedOf (prog : Option Program) (a : Program → AssertId E) (isCover
   prog.bind fun p => (runsOf p).bind fun (F, rs) =>
     (CFGSymExecLink.holder? (holdersOf p) (Thunk.pure rs) (a p)).bind fun (_, r, trie) =>
       let env := envOf F bs
-      (CFGSymExecLink.path? isCover trie env).bind fun (ob, cm) =>
-        (CFGSymExecLink.seed? env.factory r ob cm).map fun s =>
+      ((CFGSymExecLink.path? isCover trie env).run' liftWorkBudget).bind fun (ob, cm) =>
+        ((CFGSymExecLink.seed? env.factory r ob cm).run' liftWorkBudget).map fun s =>
           (s.entry.map fun (x, v) => (x, toString (Std.format v)),
            s.oracle.map (toString <| Std.format ·))
 
-/-- Whether the model `bs` gives a claim for the check `a`, and the reason when not. -/
+/-- Whether the model `bs` gives a claim for the check `a`, and the text of why not that its
+    reason (`CexLift.UnconfirmedReason`) does not say. -/
 private def decisionOf (prog : Option Program) (a : Program → AssertId E) (isCover : Bool)
     (bs : List (String × Int)) : Option (Bool × Option String) :=
   prog.bind fun p => (runsOf p).map fun (F, rs) =>
     let π := CFGSourceReplay.tableOf (CFGSourceReplay.procsOf p)
     let d := CFGSymExecLink.decideModel π (CFGSourceReplay.factoryFor p "P") (holdersOf p)
       (Thunk.pure rs) isCover (a p) (envOf F bs)
-    (d.1.isSome, d.2)
+    (d.1.isSome, d.2.2)
 
 /-! ## An assertion that fails on one path
 
@@ -239,10 +246,10 @@ info: some (false, some "the solver's model describes no path of the path explor
 /-! ## The cross back-link
 
 The cross back-link at the explorer's phase, wired as the verifier wires it (a check's id at the
-input is `symExecInputMd` of its metadata), lifts a statement outcome whose head's store is the
-model. Each test shows whether the link applies to the check, the procedure it names, and the
-lifted outcome's unconfirmed slices and claim, with the entry label of the CFG the claim starts
-at. -/
+input is `symExecInputId` of its id at the output), lifts a statement outcome whose head's store
+is the model. Each test shows whether the link applies to the check, the procedure it names, and
+the lifted outcome's unconfirmed slices and claim, with the entry label of the CFG the claim
+starts at. -/
 
 /-- The cross back-link's reading of the check `a` (a cover when `isCover`) with the model `bs`:
     whether it applies, the procedure it names, and, lifted at its unit, the number of
@@ -251,15 +258,15 @@ private def crossOf (prog : Option Program) (a : Program → AssertId E)
     (bs : List (String × Int)) (isCover : Bool := false) :
     Option (Bool × Option String × Nat × Option String) :=
   prog.bind fun p => (runsOf p).map fun (F, rs) =>
-    let x := CFGSymExecLink.crossLink "symExec" (fun a => { a with md := symExecInputMd a.md })
-      (Thunk.pure (holdersOf p)) (Thunk.pure rs) isCover
+    let x := CFGSymExecLink.crossLink "symExec" (symExecInputId (symExecInputIndex p))
+      (Thunk.pure (holdersOf p)) (Thunk.pure rs) symExecHeadEnv isCover
     let t : Target := .assert (a p)
     let π := CFGSourceReplay.tableOf (CFGSourceReplay.procsOf p)
     let o : BackLinkOutcome E Command :=
-      ⟨[{ cfg := .stmts [] (envOf F bs), oracle := [] }], none⟩
+      ⟨[{ cfg := .stmts [] (envOf F bs), oracle := [] }], .unconfirmed .notGenuine⟩
     let r := (x.build (x.upstreamTarget t none) none π).lift (x.sourceUnit t none) o
     (x.applies t none, x.rename t none, r.slices.length,
-     r.claim.map fun (c, _) => match c.cfg with | .atBlock _ l _ => l | _ => "?")
+     r.claim.get?.map fun (c, _) => match c.cfg with | .atBlock _ l _ => l | _ => "?")
 
 -- The failing model gives a claim at the top of `P`'s bracketed CFG.
 /-- info: some (true, some "P", 0, some "$entry") -/

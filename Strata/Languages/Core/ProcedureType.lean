@@ -37,11 +37,6 @@ open Lambda
 def reformatMessage (known : Lambda.KnownTypes) (σ : RigidNames) (m : Message) : Message :=
   { m with message := toString (reformatError known σ m.message) }
 
-/-- The registered types `known` with the types that the statements `ss` declare, so that a
-    message from `ss` shows their names. -/
-def withLocalTypes (known : Lambda.KnownTypes) (ss : List Statement) : Lambda.KnownTypes :=
-  (Imperative.Block.localTypeDecls ss).foldl (fun ks tc => ks.insert tc.name tc.numargs) known
-
 /-- The type names in the procedure signatures of `program`, computed on first use. -/
 def procSigTyNameThunk (program : Program) : Thunk (Std.HashSet String) :=
   Thunk.mk fun _ => .ofList program.procSigTyNames
@@ -206,10 +201,7 @@ A local declared in a block that can run more than once would be re-initialized
 on re-entry, which the Imperative `init` semantics cannot step (it requires the
 variable to be unset). The structured pipeline hoists such declarations out of
 the loop (`hoistLoopPrefixInits`); for a CFG body, a loop-carried `init` is
-rejected. The translator's `init $__nondet_N` for a nondeterministic `goto` in a
-loop is the exception: `CFGLoopElim.hoistNondetChoices` moves it to the entry
-before type checking, so it reaches this check only in a phase order without that
-hoist. -/
+rejected. -/
 def checkNoLoopInits (procName : CoreIdent) (reachable : Std.HashSet String)
     (onCyc : Std.HashSet String) (cfg : DetCFG) (sourceLoc : FileRange) :
     Except Message Unit :=
@@ -217,6 +209,63 @@ def checkNoLoopInits (procName : CoreIdent) (reachable : Std.HashSet String)
   else .error <| Message.withRange sourceLoc
     f!"[{procName}]: a CFG-local is declared in a block that lies on a cycle; \
        a loop-carried declaration would be re-initialized on re-entry."
+
+namespace InitsNotReachable
+
+/-- The state of one search of `initsNotReachableB`: each node's tags, and the work list of
+(node, tag) pairs. -/
+abbrev SearchState := Std.HashMap String (List String) × List (String × String)
+
+/-- One push: give node `t` the tag `s`, unless it carries `s` already or carries two tags; a new
+tag goes on the work list too. -/
+private def push (s t : String) (st : SearchState) : Id (ForInStep SearchState) :=
+  if (decide ((st.fst.getD t []).length < 2) && !(st.fst.getD t []).contains s) = true then
+    pure (ForInStep.yield (st.fst.insert t (s :: st.fst.getD t []), (t, s) :: st.snd))
+  else pure (ForInStep.yield (st.fst, st.snd))
+
+/-- One round of the work loop: stop on an empty work list; else pop `(u, s)` and push `s` to
+each successor of `u`. -/
+private def round (succs : Std.HashMap String (List String)) (_ : Nat) (st : SearchState) :
+    Id (ForInStep SearchState) :=
+  match st.snd with
+  | [] => pure (ForInStep.done (st.fst, st.snd))
+  | (u, s) :: rest => do
+    let st ← forIn (succs.getD u []) (st.fst, rest) (push s)
+    pure (ForInStep.yield (st.fst, st.snd))
+
+/-- Seeding the search from the declarer `s`: push `s` to each of its successors. -/
+private def seed (succs : Std.HashMap String (List String)) (s : String) (st : SearchState) :
+    Id (ForInStep SearchState) := do
+  let st ← forIn (succs.getD s []) (st.fst, st.snd) (push s)
+  pure (ForInStep.yield (st.fst, st.snd))
+
+/-- The final check of one declarer `t`: reject when `t` carries a tag other than its own. -/
+private def check (tags : Std.HashMap String (List String)) (t : String) (_ : Option Bool × Unit) :
+    Id (ForInStep (Option Bool × Unit)) :=
+  if ((tags.getD t []).any fun x => x != t) = true then pure (ForInStep.done (some false, ()))
+  else pure (ForInStep.yield (none, ()))
+
+/-- One local's search from its declarers `srcs`: seed from each, then run the work loop for at
+most `fuel` rounds. The result is the tag map. -/
+private def search (succs : Std.HashMap String (List String)) (fuel : Nat) (srcs : List String) :
+    Std.HashMap String (List String) := Id.run do
+  let st ← forIn srcs ((∅, []) : SearchState) (seed succs)
+  let st ← forIn [0:fuel] (st.fst, st.snd) (round succs)
+  pure st.fst
+
+/-- One local's group of reachable declarers: skip it if it has fewer than two; else search from
+its declarers and check each of them. A rejection (`some false`) stops the loop over groups. -/
+private def group (succs : Std.HashMap String (List String)) (fuel : Nat)
+    (x : Expression.Ident × List String) (_ : Option Bool × Unit) :
+    Id (ForInStep (Option Bool × Unit)) :=
+  if x.snd.length < 2 then pure (ForInStep.yield (none, ()))
+  else do
+    let r ← forIn x.snd (none, ()) (check (search succs fuel x.snd))
+    match r.fst with
+    | some r => pure (ForInStep.done (some r, ()))
+    | none => pure (ForInStep.yield (none, ()))
+
+end InitsNotReachable
 
 /-- No two *reachable* blocks declaring the same local are reach-comparable —
 i.e. one does not lie on a path from the other. `ds` is the shared
@@ -232,32 +281,13 @@ it collects two, at least one differs from `t`. Each node gains at most two
 labels, so each search is linear in the size of `succs`. -/
 def initsNotReachableB (ds : List (Expression.Ident × String)) (reachable : Std.HashSet String)
     (succs : Std.HashMap String (List String)) : Bool := Id.run do
-  let groups := ds.groupValuesByKey reachable.contains
   -- Each push adds a label to a node, at most two per node.
   let fuel := 2 * succMapSize succs + 1
-  for (_, srcs) in groups.toList do
-    if srcs.length < 2 then continue
-    let mut tags : Std.HashMap String (List String) := {}
-    let mut work : List (String × String) := []
-    for s in srcs do
-      for t in succs.getD s [] do
-        let cur := tags.getD t []
-        if cur.length < 2 && !cur.contains s then
-          tags := tags.insert t (s :: cur)
-          work := (t, s) :: work
-    for _ in [0:fuel] do
-      match work with
-      | [] => break
-      | (u, s) :: rest =>
-        work := rest
-        for t in succs.getD u [] do
-          let cur := tags.getD t []
-          if cur.length < 2 && !cur.contains s then
-            tags := tags.insert t (s :: cur)
-            work := (t, s) :: work
-    for t in srcs do
-      if (tags.getD t []).any (· != t) then return false
-  return true
+  let r ← forIn (ds.groupValuesByKey reachable.contains).toList (none, ())
+    (InitsNotReachable.group succs fuel)
+  match r.fst with
+  | some r => pure r
+  | none => pure true
 
 /-- Error unless no two reachable same-local declarers are reach-comparable.
 
@@ -463,7 +493,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         | ds => { parentCtx with
                   types := parentCtx.types.addInNewest (Strata.Util.HMap.ofList ds) }
     scopeCtx := scopeCtx.insert lbl ctx
-  let mut annotated : Std.HashMap String (Imperative.DetBlock String Command Expression) := {}
+  let mut annotated : Std.HashMap String (Imperative.BasicBlock String Command Expression) := {}
   -- Carries the type substitution and the fresh-name generator state across
   -- blocks (not the variable scope): a written type variable of a local solved in
   -- one block must stay solved for the others, and fresh `$__tyN` names must not be
@@ -472,7 +502,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
   let mut carryEnv := resolveEnv.updateContext Env.context
   -- Apply a substitution to a block's annotated commands and branch guard.
   let substBlock := fun (S : type_of% Env.stateSubstInfo.subst)
-      (blk' : Imperative.DetBlock String Command Expression) => Statement.DetBlock.subst S blk'
+      (blk' : Imperative.BasicBlock String Command Expression) => Statement.BasicBlock.subst S blk'
   -- A reachable block's annotated body is stored unsubstituted; the final
   -- whole-body substitution is applied to it after the per-block loop. A block
   -- with a polymorphic op, constructor, `init`, or `call` whose type variables
@@ -540,9 +570,10 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
             f!"[{proc.header.name}]: Branch condition in block \"{lbl}\" \
                is not of type bool, got {pa.toLMonoTy}"
         currentEnv := newEnv.updateSubst boolS
-        pure (Imperative.DetTransferCmd.condGoto pa.unresolved lt lf md)
+        pure (Imperative.TransferCmd.condGoto pa.unresolved lt lf md)
       | .finish md => pure (.finish md)
-    let blk' : Imperative.DetBlock String Command Expression :=
+      | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
+    let blk' : Imperative.BasicBlock String Command Expression :=
       { cmds := cmds', transfer := transfer', md := md' }
     if blockReachable then
       annotated := annotated.insert lbl blk'
@@ -556,7 +587,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         { carryEnv.genEnv with genState := currentEnv.genEnv.genState } }
   let S := carryEnv.stateSubstInfo.subst
   let annotatedSubst := annotated.fold
-    (init := ({} : Std.HashMap String (Imperative.DetBlock String Command Expression)))
+    (init := ({} : Std.HashMap String (Imperative.BasicBlock String Command Expression)))
     fun acc lbl blk' =>
       acc.insert lbl (if reachable.contains lbl then substBlock S blk' else blk')
   -- Re-emit blocks in the original source order, with their annotated bodies.
@@ -702,7 +733,7 @@ def stmtAnnotSites (s : Statement) : List AnnotSite :=
     (md, "a branch guard", c.toList) :: (stmtsAnnotSites tss ++ stmtsAnnotSites ess)
   | .loop g m i body md =>
     (md, "a loop guard, measure or invariant", Statement.loopExprs g m i) :: stmtsAnnotSites body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 /-- The places of a list of statements, in order. -/
 def stmtsAnnotSites (ss : List Statement) : List AnnotSite :=
   match ss with
@@ -720,7 +751,7 @@ def bodyAnnotSites (body : Procedure.Body) : List AnnotSite :=
         (blk.md, s!"the metadata of block '{l}'", blk.md.exprs) ::
         match blk.transfer with
         | .condGoto g _ _ md => [(md, s!"the branch guard of block '{l}'", [g])]
-        | .finish _ => []
+        | .finish _ | .nondetGoto .. => []
   | .abstract => []
 
 /-- Error unless every type variable that `proc` mentions, in its conditions and statements,
@@ -831,7 +862,7 @@ def typeCheckCore (scope progSigs : Thunk (Std.HashSet String))
     | .structured ss o => do
       let ssSk := if sk.isEmpty then ss else skolemizeStmts none sk ss
       let (ssOut, bodyEnv') ← (Statement.typeCheck C' bodyEnv p (some proc) ssSk).mapError
-        (bodyErrorMessage (withLocalTypes C'.knownTypes ss) name sk)
+        (bodyErrorMessage C'.knownTypes name sk)
       let _ ← ensureAmbientRigidVarsFixed name C'.rigidTypeVars bodyEnv'.stateSubstInfo.subst
       .ok (Procedure.Body.structured
         (if sk.isEmpty then ssOut else mapStmtsTys (deskolemizeTy sk) ssOut) o)

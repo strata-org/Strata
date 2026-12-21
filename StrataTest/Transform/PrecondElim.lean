@@ -13,6 +13,7 @@ meta import all Strata.Transform.PrecondElim
 meta import Strata.Transform.FilterProcedures
 meta import Strata.Transform.GenOpaqueTypeParams
 meta import StrataTest.Languages.Core.Tests.TestUtil
+import Strata.Transform.PrecondElimProps
 
 meta section
 
@@ -542,11 +543,11 @@ section SeqBoundsObligations
 open Strata Core Lambda Core.PrecondElim Imperative
 
 /-- Shared fvar fixtures so each per-op case below is a one-liner. -/
-private def fxS : Core.Expression.Expr := .fvar Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy .int))
-private def fxI : Core.Expression.Expr := .fvar Core.coreLoc ⟨"i", ()⟩ (some .int)
-private def fxV : Core.Expression.Expr := .fvar Core.coreLoc ⟨"v", ()⟩ (some .int)
-private def fxN : Core.Expression.Expr := .fvar Core.coreLoc ⟨"n", ()⟩ (some .int)
-private def fxJ : Core.Expression.Expr := .fvar Core.coreLoc ⟨"j", ()⟩ (some .int)
+private def fxS : Core.Expression.Expr := .read Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy .int))
+private def fxI : Core.Expression.Expr := .read Core.coreLoc ⟨"i", ()⟩ (some .int)
+private def fxV : Core.Expression.Expr := .read Core.coreLoc ⟨"v", ()⟩ (some .int)
+private def fxN : Core.Expression.Expr := .read Core.coreLoc ⟨"n", ()⟩ (some .int)
+private def fxJ : Core.Expression.Expr := .read Core.coreLoc ⟨"j", ()⟩ (some .int)
 
 /-- Check that `collectPrecondAsserts` produces exactly `expectedCount`
     obligations from `expr`, each tagged with `outOfBoundsAccess`. -/
@@ -752,21 +753,21 @@ private def gFunc : Core.Function :=
     inputs := [(⟨"x", ()⟩, .ftvar "a"), (⟨"y", ()⟩, .ftvar "b")]
     output := .bool
     preconditions :=
-      [⟨.eq Core.coreLoc (.fvar Core.coreLoc ⟨"y", ()⟩ none) (.fvar Core.coreLoc ⟨"y", ()⟩ none),
+      [⟨.eq Core.coreLoc (.read Core.coreLoc ⟨"y", ()⟩ none) (.read Core.coreLoc ⟨"y", ()⟩ none),
         Core.coreLoc⟩] }
 
 /-- `assert g(true, x)` with `x : tv`. -/
 private def callG (tv : String) : Core.Statement :=
   Core.Statement.assert "callG"
     (LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"g", ()⟩ none)
-      [.boolConst Core.coreLoc true, .fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar tv))]) .empty
+      [.boolConst Core.coreLoc true, .read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar tv))]) .empty
 
 /-- `var t : Sequence tv := Sequence.select(s, 0)` with
     `s : Sequence (Sequence tv)`. -/
 private def selectHead (tv : String) : Core.Statement :=
   Core.Statement.init ⟨"t", ()⟩ (.forAll [] (Core.seqTy (.ftvar tv)))
     (.det (LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
-      [.fvar Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy (Core.seqTy (.ftvar tv)))),
+      [.read Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy (Core.seqTy (.ftvar tv)))),
        .intConst Core.coreLoc 0])) .empty
 
 /-- `g` and `procedure P<tv>(s : Sequence (Sequence tv), x : tv)` with body
@@ -870,13 +871,13 @@ private def hFunc : Core.Function :=
     output := .bool
     preconditions :=
       [⟨.app Core.coreLoc (.op Core.coreLoc ⟨"k", ()⟩ (some (.arrow (LMonoTy.ftvar "b") .bool)))
-          (.fvar Core.coreLoc ⟨"y", ()⟩ none), Core.coreLoc⟩] }
+          (.read Core.coreLoc ⟨"y", ()⟩ none), Core.coreLoc⟩] }
 
 /-- `k`, `h` and `procedure P<tv>(x : tv)` with body
     `assert forall y : int :: h(x, y)`, where `y` carries no annotation. -/
 private def forallHPgm (tv : String) : Core.Program :=
   let callH := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"h", ()⟩ none)
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv)), .bvar Core.coreLoc 0]
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv)), .bvar Core.coreLoc 0]
   { decls := [
     .func kFunc .empty,
     .func hFunc .empty,
@@ -952,7 +953,7 @@ private def phFunc : Core.Function :=
 private def phantomPrecondPgm : Core.Program :=
   let tv := "$__precond_1"
   let callPh := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"ph", ()⟩ none)
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
   { decls := [
     .func kFunc .empty,
     .func phFunc .empty,
@@ -1217,6 +1218,190 @@ function g<b> (@[cases] ys : MyList b, k : int) : int
 -/
 #guard_msgs in
 #eval (Std.format (transformProgram guardedRecBlockPgm))
+
+/-! ### A precondition that calls a function of its own block
+
+`headOr`'s precondition `0 <= len(l)` calls `len`, a function of `headOr`'s block, but `len`
+unfolds only at smaller arguments, so the guard is the plain precondition. `f`'s precondition
+`f(l) == 0` calls `f` at its own argument, which the partial evaluator would unfold again at
+each unfolding of `f`, so `f`'s guard is `PrecondElim.lazyGuard`'s
+`forall _ : bool :: f(l) == 0`, whose binder keeps the evaluator out. `g`'s precondition calls
+`g` only at `L..tl(l)`, a strict subterm of a constructor argument, so its guard is plain.
+`h`'s precondition calls `h` at `L..tl(Cons(0, l))`, which evaluates to `l`, and `k`'s at
+`tl2(l)`, which is smaller but not a selector chain applied to `l`, so both guards are lazy. -/
+
+def blockCallInPrePgm :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+function tl2 (l : L) : L { if L..isNil(l) then l else L..tl(l) }
+
+rec function len (@[cases] l : L) : int
+{
+  if L..isNil(l) then 0 else int.add(1, len(L..tl(l)))
+}
+function headOr (@[cases] l : L, d : int) : int
+  requires [headOr_pre]: int.le(0, len(l));
+{
+  if L..isNil(l) then d else L..hd(l)
+};
+
+rec function f (@[cases] l : L) : int
+  requires [f_pre]: f(l) == 0;
+{
+  int.add(f(l), 1)
+};
+
+rec function g (@[cases] l : L) : int
+  requires [g_pre]: if L..isNil(l) then true else int.le(0, g(L..tl(l)));
+{
+  if L..isNil(l) then 0 else g(L..tl(l))
+};
+
+rec function h (@[cases] l : L) : int
+  requires [h_pre]: int.le(0, h(L..tl(Cons(0, l))));
+{
+  if L..isNil(l) then 0 else h(L..tl(l))
+};
+
+rec function k (@[cases] l : L) : int
+  requires [k_pre]: if L..isNil(l) then true else int.le(0, k(tl2(l)));
+{
+  if L..isNil(l) then 0 else k(L..tl(l))
+};
+
+#end
+
+/-- info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype L {
+  Nil(),
+  Cons(hd : int, tl : L)
+};
+lemma [tl2_body_calls_L..tl_0] (l : L): !(L..isNil(l)) ==> L..isCons(l);
+function tl2 (l : L) : L {
+  if L..isNil(l) then l else L..tl(l)
+}
+lemma [len_body_calls_L..tl_0] (l : L): !(L..isNil(l)) ==> L..isCons(l);
+lemma [headOr_body_calls_L..hd_0] (l : L, d : int, len_fn : (L -> int)): int.le(0, len_fn(l)) ==> !(L..isNil(l)) ==> L..isCons(l);
+function headOr$unguarded (l : L, d : int) : int;
+rec function len (@[cases] l : L) : int
+{
+  if L..isNil(l) then 0 else int.add(1, len(L..tl(l)))
+}
+function headOr (@[cases] l : L, d : int) : int
+{
+  if int.le(0, len(l)) then if L..isNil(l) then d else L..hd(l) else headOr$unguarded(l, d)
+};
+lemma [f_precond_calls_f_0] (l : L, f_fn : (L -> int)): f_fn(l) == 0;
+lemma [f_body_calls_f_0] (l : L, f_fn : (L -> int)): f_fn(l) == 0 ==> f_fn(l) == 0;
+function f$unguarded (l : L) : int;
+rec function f (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: f(l) == 0 then int.add(f(l), 1) else f$unguarded(l)
+};
+lemma [g_precond_calls_L..tl_0] (l : L): !(L..isNil(l)) ==> L..isCons(l);
+lemma [g_precond_calls_g_1] (l : L, g_fn : (L -> int)): !(L..isNil(l)) ==> (if L..isNil(L..tl(l)) then true else int.le(0, g_fn(L..tl(L..tl(l)))));
+lemma [g_body_calls_L..tl_0] (l : L, g_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, g_fn(L..tl(l)))) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [g_body_calls_g_1] (l : L, g_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, g_fn(L..tl(l)))) ==> !(L..isNil(l)) ==> (if L..isNil(L..tl(l)) then true else int.le(0, g_fn(L..tl(L..tl(l)))));
+function g$unguarded (l : L) : int;
+rec function g (@[cases] l : L) : int
+{
+  if if L..isNil(l) then true else int.le(0, g(L..tl(l))) then if L..isNil(l) then 0 else g(L..tl(l)) else g$unguarded(l)
+};
+lemma [h_precond_calls_L..tl_0] (l : L): L..isCons(Cons(0, l));
+lemma [h_precond_calls_h_1] (l : L, h_fn : (L -> int)): int.le(0, h_fn(L..tl(Cons(0, L..tl(Cons(0, l))))));
+lemma [h_body_calls_L..tl_0] (l : L, h_fn : (L -> int)): int.le(0, h_fn(L..tl(Cons(0, l)))) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [h_body_calls_h_1] (l : L, h_fn : (L -> int)): int.le(0, h_fn(L..tl(Cons(0, l)))) ==> !(L..isNil(l)) ==> int.le(0, h_fn(L..tl(Cons(0, L..tl(l)))));
+function h$unguarded (l : L) : int;
+rec function h (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: int.le(0, h(L..tl(Cons(0, l)))) then if L..isNil(l) then 0 else h(L..tl(l)) else h$unguarded(l)
+};
+lemma [k_precond_calls_k_0] (l : L, k_fn : (L -> int)): !(L..isNil(l)) ==> (if L..isNil(tl2(l)) then true else int.le(0, k_fn(tl2(tl2(l)))));
+lemma [k_body_calls_L..tl_0] (l : L, k_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, k_fn(tl2(l)))) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [k_body_calls_k_1] (l : L, k_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, k_fn(tl2(l)))) ==> !(L..isNil(l)) ==> (if L..isNil(L..tl(l)) then true else int.le(0, k_fn(tl2(L..tl(l)))));
+function k$unguarded (l : L) : int;
+rec function k (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: (if L..isNil(l) then true else int.le(0, k(tl2(l)))) then if L..isNil(l) then 0 else k(L..tl(l)) else k$unguarded(l)
+};-/
+#guard_msgs in
+#eval (Std.format (transformProgram blockCallInPrePgm))
+
+/-! ### Chains through preconditions
+
+Only the calls of bodies are bounded by the termination check and the `decreases` measures.
+`a`'s precondition calls `a` at `n + 1`; a call of a function without a `@[cases]` parameter
+is not shrinking in a precondition, so `a`'s guard is lazy. `f`'s precondition calls `g` at
+`L..tl(l)`, which shrinks, and `g`'s calls `f` at `Cons(0, m)`, which does not; a shrinking
+call in a precondition continues the chain, so both guards are lazy. -/
+
+def preChainPgm :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+rec function a (n : int) : int
+  requires [a_pre]: int.le(0, a(int.add(n, 1)));
+  decreases n
+{
+  if int.le(n, 0) then 0 else int.add(1, a(int.sub(n, 1)))
+};
+
+rec function f (@[cases] l : L) : int
+  requires [f_pre]: int.le(0, g(L..tl(l)));
+{
+  g(L..tl(l))
+}
+function g (@[cases] m : L) : int
+  requires [g_pre]: int.le(0, f(Cons(0, m)));
+{
+  0
+};
+
+#end
+
+/-- info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype L {
+  Nil(),
+  Cons(hd : int, tl : L)
+};
+lemma [a_precond_calls_a_0] (n : int, a_fn : (int -> int)): int.le(0, a_fn(int.add(int.add(n, 1), 1)));
+lemma [a_body_calls_a_0] (n : int, a_fn : (int -> int)): int.le(0, a_fn(int.add(n, 1))) ==> !(int.le(n, 0)) ==> int.le(0, a_fn(int.add(int.sub(n, 1), 1)));
+function a$unguarded (n : int) : int;
+rec function a (n : int) : int
+decreases n
+  {
+  if forall $__lazyGuard : bool :: int.le(0, a(int.add(n, 1))) then if int.le(n, 0) then 0 else int.add(1, a(int.sub(n, 1))) else a$unguarded(n)
+};
+lemma [f_precond_calls_L..tl_0] (l : L): L..isCons(l);
+lemma [f_precond_calls_g_1] (l : L, f_fn : (L -> int)): int.le(0, f_fn(Cons(0, L..tl(l))));
+lemma [f_body_calls_L..tl_0] (l : L, g_fn : (L -> int)): int.le(0, g_fn(L..tl(l))) ==> L..isCons(l);
+lemma [f_body_calls_g_1] (l : L, g_fn : (L -> int), f_fn : (L -> int)): int.le(0, g_fn(L..tl(l))) ==> int.le(0, f_fn(Cons(0, L..tl(l))));
+lemma [g_precond_calls_f_0] (m : L, g_fn : (L -> int)): int.le(0, g_fn(L..tl(Cons(0, m))));
+function f$unguarded (l : L) : int;
+function g$unguarded (m : L) : int;
+rec function f (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: int.le(0, g(L..tl(l))) then g(L..tl(l)) else f$unguarded(l)
+}
+function g (@[cases] m : L) : int
+{
+  if forall $__lazyGuard : bool :: int.le(0, f(Cons(0, m))) then 0 else g$unguarded(m)
+};-/
+#guard_msgs in
+#eval (Std.format (transformProgram preChainPgm))
 
 /-! ### Partial functions in a CFG body
 
@@ -1912,8 +2097,8 @@ private def translateInheritedCfg (onCall onBranch : Bool) (t : StrataDDM.Progra
     | .call f tys args md => .call f tys args (if onCall then suffixed md else md)
     | .cmd (.assert l e md) => .cmd (.assert l e (md.pushElem base (.switch true)))
     | c => c
-  let tagTransfer : Imperative.DetTransferCmd String Expression →
-      Imperative.DetTransferCmd String Expression
+  let tagTransfer : Imperative.TransferCmd String Expression →
+      Imperative.TransferCmd String Expression
     | .condGoto e lt lf md => .condGoto e lt lf (if onBranch then suffixed md else md)
     | t => t
   { decls := (translate t).decls.map fun
@@ -2140,7 +2325,7 @@ private def unannotatedSelectPgm : Core.Program :=
             body := .structured
               [Core.Statement.set ⟨"r", ()⟩
                 (Lambda.LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
-                  [.fvar Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
+                  [.read Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
       .empty] }
 
 /-- info: names $__precond_0_1: true, asserted: true -/
@@ -2162,7 +2347,7 @@ private def selOn (tv : String) : Core.Expression.Expr :=
   Lambda.LExpr.mkApp Core.coreLoc
     (.op Core.coreLoc ⟨"Sequence.select", ()⟩
       (some (Lambda.LMonoTy.mkArrow' (.ftvar tv) [Core.seqTy (.ftvar tv), .int])))
-    [.fvar Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
+    [.read Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
 
 /-- The asserts of the obligations of `selOn a`, then `r := selOn b`, in a procedure with the
     type parameters `a` and `b`: does the fact hold? -/
@@ -2192,7 +2377,7 @@ private def assertedFor (a b : String) : Bool :=
       let body : Core.Procedure.Body := match pr.body with
         | .structured (_ :: ss) o => .structured ss o
         | .cfg g o => .cfg { g with blocks := g.blocks.map fun
-            ((l, b) : String × Imperative.DetBlock String Core.Command Core.Expression) =>
+            ((l, b) : String × Imperative.BasicBlock String Core.Command Core.Expression) =>
               (l, { b with cmds := b.cmds.drop 1 }) } o
         | b => b
       { decls := [Core.Decl.proc { pr with body := body } md] }
@@ -3271,6 +3456,60 @@ Result: ✅ pass
     !(names Core.VerifyOptions.default).contains "pop$$wf" &&
     !(names { Core.VerifyOptions.default with contractWF := .procedure,
                                               checkMode := .bugFinding }).contains "pop$$wf"
+
+/-! The lemma that a lazy guard denotes its precondition depends only on the standard
+axioms. -/
+
+/--
+info: 'Core.PrecondElim.lazyGuard_denote' depends on axioms: [propext, Classical.choice,
+Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Core.PrecondElim.lazyGuard_denote
+
+/-! ### A datatype constructor named like the bodiless copy
+
+`D`, declared after `g`, has a constructor named `g$unguarded`, the name `g`'s bodiless copy
+would get. The copy is named apart from the functions the program's datatypes generate, so it
+is `g$unguarded_1`. -/
+
+def unguardedClashPgm :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+rec function g (@[cases] l : L, n : int) : int
+  requires [g_pre]: int.ge(n, 0);
+{
+  if L..isNil(l) then n else g(L..tl(l), n)
+};
+
+datatype D { g$unguarded() };
+
+#end
+
+/-- info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype L {
+  Nil(),
+  Cons(hd : int, tl : L)
+};
+lemma [g_body_calls_L..tl_0] (l : L, n : int): int.ge(n, 0) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [g_body_calls_g_1] (l : L, n : int): int.ge(n, 0) ==> !(L..isNil(l)) ==> int.ge(n, 0);
+function g$unguarded_1 (l : L, n : int) : int;
+rec function g (@[cases] l : L, n : int) : int
+{
+  if int.ge(n, 0) then if L..isNil(l) then n else g(L..tl(l), n) else g$unguarded_1(l, n)
+};
+datatype D {
+  g$unguarded()
+};-/
+#guard_msgs in
+#eval (Std.format (transformProgram unguardedClashPgm))
 
 end PrecondElimTests
 end

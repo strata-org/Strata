@@ -11,6 +11,8 @@ import StrataDDM.Integration.Lean.HashCommands
 
 /-! # Symbolic execution (`--vcgen symexec`) in the verification pipeline
 
+* Counterexamples in the program's variables, in a program's first procedure and in a later
+  one.
 * End to end: `Strata.Core.verifyProgram` with `vcgen := .symexec mode`, once per merge mode,
   on a program with two branches, an assert that fails on one of them and a cover. The default
   order picks `symExecPipelinePhase` in place of symbolic evaluation; under `per-path`, common
@@ -173,6 +175,73 @@ Model:
 #guard_msgs in
 #eval modelsIn unmappedModelPgm .always
 
+/-- Two procedures; the second fails at a check reading a havocked local and an input. -/
+private def secondProcModelPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  r := int.add(x, 1);
+  assert [p]: int.gt(r, x);
+};
+procedure Q(y : int) {
+  var b : int;
+  assert [q]: int.gt(int.add(b, y), 100);
+};
+#end
+
+-- The second procedure's obligation procedure declares its own symbols; the model of its failing
+-- check names `b` and `y`, read through those declarations.
+/--
+info: Obligation: p
+Property: assert
+Result: ✅ pass
+Obligation: q
+Property: assert
+Result: ❌ fail
+Model:
+(b, 7) (y, 8)
+-/
+#guard_msgs in
+#eval modelsIn secondProcModelPgm .never
+-- Merged, the same: neither procedure has a branch.
+/--
+info: Obligation: p
+Property: assert
+Result: ✅ pass
+Obligation: q
+Property: assert
+Result: ❌ fail
+Model:
+(b, 7) (y, 8)
+-/
+#guard_msgs in
+#eval modelsIn secondProcModelPgm .always
+
+/-- A dead branch next to a live check: the obligation procedure declares the symbols, then has
+    the tree and the dead branch's block as branches of an `if *`. -/
+private def deadAndLiveModelPgm :=
+#strata
+program Core;
+procedure P(x : int) {
+  if (false) { assert [d]: false; }
+  assert [a]: int.gt(x, 0);
+};
+#end
+
+-- The model of the live check's failure names `x`, read through the declarations.
+/--
+info: Obligation: a
+Property: assert
+Result: ❌ fail
+Model:
+(x, 7)
+Obligation: d
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval modelsIn deadAndLiveModelPgm .never
+
 /-! ## End to end -/
 
 /-- The phases the default order of `mode` runs after nondeterminism elimination. -/
@@ -180,11 +249,11 @@ private def vcPhases (mode : Core.MergeMode) : List String :=
   ((Core.corePipelinePhases (symOpts mode)).map Core.phaseName).dropWhile (· != "symExec")
 
 #guard vcPhases .never == ["symExec", "betaReduce", "contextualRewrite",
-  "lambdaLift", "separateVarNames"]
+  "lambdaLift", "separateVarNames", "stringsToSmt"]
 #guard vcPhases (.pathsAbove 2) ==
-  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames", "stringsToSmt"]
 #guard vcPhases .always ==
-  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames", "stringsToSmt"]
 
 /-- Two branches; `pos` fails on the else branch; `big` is reachable. -/
 private def branchPgm :=
@@ -567,13 +636,16 @@ Result: ✅ pass
 #guard_msgs in
 #eval verifyPgmIn selfCopyPgm .always
 
-/-- The numbers of common-subexpression definitions and of declared symbols (`init`s of names
-    starting with `SymExec.defaultSymPrefix`) in the program the default order of `mode` hands
-    the back end. -/
-private def namedDefs (pgm : StrataDDM.Program) (mode : Core.MergeMode) : Except String (Nat × Nat) :=
+/-- The numbers of common-subexpression definitions and of defined symbols (`init`s with a value
+    of names starting with `SymExec.defaultSymPrefix`) in the program the default order of `mode`
+    hands the back end. -/
+private def namedDefs (pgm : StrataDDM.Program) (mode : Core.MergeMode) :
+    Except String (Nat × Nat) :=
   (runPhases (parse pgm) (Core.corePipelinePhases (symOpts mode))).map fun p =>
     let s := toString (Std.format p)
-    ((s.splitOn "var $__cse.").length - 1, (s.splitOn "var $__sym").length - 1)
+    ((s.splitOn "var $__cse.").length - 1,
+      ((s.splitOn "\n").filter fun l => (l.splitOn "var $__sym").length > 1 &&
+        (l.splitOn ":=").length > 1).length)
 
 -- Every third doubling passes the threshold (5 and 13 nodes stay, 29 are named): 5 of 17.
 /-- info: Except.ok (0, 5) -/
@@ -608,7 +680,7 @@ private abbrev testLoc : _root_.ExprSourceLoc := _root_.ExprSourceLoc.synthesize
 
 open _root_.Core Lambda Imperative in
 /-- The integer variable `n`. -/
-private def rv (n : String) : Expression.Expr := .fvar testLoc ⟨n, ()⟩ (some .int)
+private def rv (n : String) : Expression.Expr := .read testLoc ⟨n, ()⟩ (some .int)
 
 open _root_.Core Lambda Imperative in
 /-- The integer literal `k`. -/
@@ -804,6 +876,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -832,6 +910,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -860,6 +944,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -921,8 +1011,7 @@ procedure Q(x : int, out s : int) {
 #end
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -940,13 +1029,13 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .never
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -964,13 +1053,13 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .always
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -988,6 +1077,7 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) (.pathsAbove 2)

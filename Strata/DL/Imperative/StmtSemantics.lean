@@ -373,12 +373,6 @@ inductive StepStmtE
         (.stmt (.exit label _) ρ) []
         (.exiting label ρ)
 
-  /-- A type declaration is a no-op at runtime. -/
-  | step_typeDecl :
-      StepStmtE EvalCmd
-        (.stmt (.typeDecl _tc _md) ρ) []
-        (.terminal ρ)
-
   /-- An empty list of statements steps to `.terminal` with no state changes. -/
   | step_stmts_nil :
       StepStmtE EvalCmd

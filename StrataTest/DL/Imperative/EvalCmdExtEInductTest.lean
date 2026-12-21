@@ -47,7 +47,7 @@ example {π π' : String → Option (Procedure P (CmdExt P) Hdr)}
 
 example {l CmdT : Type} {EventT : Type _} [BEq l] [HasVal P]
     {EvalCmd : EvalCmdParamE P CmdT EventT}
-    {cfg : CFG l (DetBlock l CmdT P)} {t : l} {ρ : Env P}
+    {cfg : CFG l (BasicBlock l CmdT P)} {t : l} {ρ : Env P}
     {tr : List EventT} {c' : CFGConfig l CmdT P}
     (h : StepCFGE P EvalCmd (.atBlock cfg t ρ) tr c') : tr = [] := by
   generalize hc : CFGConfig.atBlock cfg t ρ = c at h

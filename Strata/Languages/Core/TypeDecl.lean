@@ -57,40 +57,10 @@ def TypeSynonym.typeCheck (ts : TypeSynonym) (C : Expression.TyContext)
     { typeArgs := ts.typeArgs, name := ts.name, type := ts.type } C Env
   return (ts.withStoredBody Env'.context.aliases, Env')
 
-/-- Where an opaque type declaration was written. -/
-inductive TypeConstructor.Site where
-  /-- A declaration among a program's top-level declarations. -/
-  | program
-  /-- A declaration inside a procedure or function body, carrying the program-level
-      declaration names it may not reuse. -/
-  | bodyLocal (programNames : List Expression.Ident)
-
-/-- The program-level declaration names a declaration at this site may not
-    reuse. -/
-def TypeConstructor.Site.programNames :
-    TypeConstructor.Site → List Expression.Ident
-  | .program => []
-  | .bodyLocal ns => ns
-
-/-- Whether the site is inside a procedure or function body. -/
-def TypeConstructor.Site.isBodyLocal : TypeConstructor.Site → Bool
-  | .program => false
-  | .bodyLocal _ => true
-
-/-- The word a reported message uses for a declaration at this site. -/
-def TypeConstructor.Site.what : TypeConstructor.Site → Format
-  | .program => f!"Type"
-  | .bodyLocal _ => f!"Local type"
-
-/-- Check an opaque type declaration and register it as a known type. Its name is not a
-    forbidden program-level name, a known type at any arity, or, inside a body, a type
-    synonym. -/
-def TypeConstructor.typeCheck (tc : TypeConstructor) (site : TypeConstructor.Site)
-    (C : Expression.TyContext) (Env : Expression.TyEnv) : Except Message Expression.TyContext := do
-  if site.programNames.any (fun n => n.name == tc.name) then
-    throw <| Message.fromFormat f!"Type '{tc.name}' is already declared at the program level"
-  if site.isBodyLocal && Env.context.aliases.any (fun al => al.name == tc.name) then
-    throw <| Message.fromFormat f!"{site.what} '{tc.name}' is already a type synonym"
+/-- Check an opaque type declaration and register it as a known type. Its name is not a known
+    type at any arity. -/
+def TypeConstructor.typeCheck (tc : TypeConstructor)
+    (C : Expression.TyContext) : Except Message Expression.TyContext :=
   C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs }
     (Message.fromFormat f!"Type '{tc.name}' is already declared")
 

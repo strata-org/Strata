@@ -380,6 +380,20 @@ theorem ListMap.find?_eq_lookup {α β : Type} [DecidableEq α] [BEq α] [Lawful
     · rw [ite_eq_right_iff.mpr (fun h' => absurd h' h), beq_false_of_ne (Ne.symm h)]
       exact ListMap.find?_eq_lookup m a
 
+/-- A binding found by `ListMap.findWithIdx?` is in the map. -/
+theorem ListMap.mem_of_findWithIdx? [DecidableEq α] {m : ListMap α β} {a : α} {j : Nat} {b : β}
+    (h : m.findWithIdx? a = some (j, b)) : (a, b) ∈ m.toList := by
+  unfold ListMap.findWithIdx? at h
+  generalize 0 = i at h
+  induction m generalizing i with
+  | nil => cases h
+  | cons p m ih =>
+    obtain ⟨a', c⟩ := p
+    simp only [ListMap.findWithIdx?.go] at h
+    split at h
+    · cases h; subst_vars; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih _ h)
+
 end
 
 public section

@@ -80,15 +80,17 @@ def showResults (lhs : List Core.Expression.Ident) : String :=
 def showCmd : IRCmd → String
   | .cmd (.init x ty (.det e) md) => s!"var {x.name}: {Std.format ty} := {Std.format e}{offset md}"
   | .cmd (.init x ty .nondet md) => s!"var {x.name}: {Std.format ty}{offset md}"
-  | .cmd (.set x (.det e) md) => s!"{x.name} := {Std.format e}{offset md}"
-  | .cmd (.set x .nondet md) => s!"havoc {x.name}{offset md}"
+  | .cmd (.set (.var x) (.det (.read _ (.field o f) _)) md) =>
+    s!"{x.name} := {Std.format o}.{f.owner}.{f.field}{offset md}"
+  | .cmd (.set (.var x) (.det e) md) => s!"{x.name} := {Std.format e}{offset md}"
+  | .cmd (.set (.var x) .nondet md) => s!"havoc {x.name}{offset md}"
+  | .writeField o f e md => s!"{Std.format o}.{f.owner}.{f.field} := {Std.format e}{offset md}"
+  | .cmd (.set _ _ md) => s!"set a location{offset md}"
   | .cmd (.assert l e md) => s!"assert {l}: {Std.format e}{offset md}"
   | .cmd (.assume l e md) => s!"assume {l}: {Std.format e}{offset md}"
   | .cmd (.cover l e md) => s!"cover {l}: {Std.format e}{offset md}"
   | .cast x ty e mode md => s!"{x.name} := cast {ty} {Std.format e} {repr mode}{offset md}"
-  | .new x ty md => s!"{x.name} := new {ty}{offset md}"
-  | .readField x o f md => s!"{x.name} := {Std.format o}.{f.owner}.{f.field}{offset md}"
-  | .writeField o f e md => s!"{Std.format o}.{f.owner}.{f.field} := {Std.format e}{offset md}"
+  | .new x ty _ md => s!"{x.name} := new {ty}{offset md}"
   | .instanceOf x o ty md => s!"{x.name} := {Std.format o} instanceof {Std.format ty}{offset md}"
   | .newArray x ty len md => s!"{x.name} := newArray {Std.format ty}[{Std.format len}]{offset md}"
   | .readElem x a i ty md => s!"{x.name} := {Std.format a}[{Std.format i}] : {Std.format ty}{offset md}"
@@ -101,10 +103,11 @@ def showCmd : IRCmd → String
   | .opaque x ty tag keys md =>
     s!"{x.name} := opaque {tag}({showExprs (keys.map (·.1))}) : {Std.format ty}{offset md}"
 
-def showTransfer : DetTransferCmd Label Core.Expression → String
+def showTransfer : TransferCmd Label CortexExpression → String
   | .finish md => s!"finish{offset md}"
   | .condGoto c lt lf md =>
     if lt == lf then s!"goto {lt}{offset md}" else s!"if {Std.format c} goto {lt} else {lf}{offset md}"
+  | .nondetGoto lt lf md => s!"goto {lt}, {lf}{offset md}"
 
 def showProcedure (p : Procedure) : String :=
   let params := fun (ps : List (Core.Expression.Ident × Core.Expression.Ty)) =>

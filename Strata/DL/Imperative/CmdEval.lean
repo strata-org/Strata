@@ -40,25 +40,28 @@ def Cmd.eval [BEq P.Ident] [EC : EvalContext P S] (σ : S) (c : Cmd P) : Cmd P �
           (c', σ)
       | some (xv, xty) => (c, EC.updateError σ (.InitVarExists (x, xty) xv))
 
-    | .set x e md =>
-      match EC.lookup σ x with
-      | none =>
-        match e with
-        | .det expr => (c, EC.updateError σ (.AssignVarNotExists x expr))
-        | .nondet => (c, EC.updateError σ (.HavocVarNotExists x))
-      | some (_xv, xty) =>
-        match e with
-        | .det expr =>
-          let (expr, σ) := EC.preprocess σ c expr
-          let expr := EC.eval σ expr
-          let σ := EC.update σ x xty expr
-          let c' := .set x (.det expr) md
-          (c', σ)
-        | .nondet =>
-          let (expr, σ) := EC.genFreeVar σ x xty
-          let σ := EC.update σ x xty expr
-          let c' := .set x .nondet (md.pushElem (.var x) (.expr expr))
-          (c', σ)
+    | .set loc e md =>
+      match P.toIdent? loc with
+      | none => (c, EC.updateError σ (.Misc "assignment to a location that is not a variable"))
+      | some x =>
+          match EC.lookup σ x with
+          | none =>
+            match e with
+            | .det expr => (c, EC.updateError σ (.AssignVarNotExists x expr))
+            | .nondet => (c, EC.updateError σ (.HavocVarNotExists x))
+          | some (_xv, xty) =>
+            match e with
+            | .det expr =>
+              let (expr, σ) := EC.preprocess σ c expr
+              let expr := EC.eval σ expr
+              let σ := EC.update σ x xty expr
+              let c' := .set loc (.det expr) md
+              (c', σ)
+            | .nondet =>
+              let (expr, σ) := EC.genFreeVar σ x xty
+              let σ := EC.update σ x xty expr
+              let c' := .set loc .nondet (md.pushElem (.var x) (.expr expr))
+              (c', σ)
 
     | .assert label e md =>
       let (e, σ) := EC.preprocess σ c e
@@ -150,22 +153,25 @@ def Cmd.run {P S} [BEq P.Ident] [EC : EvalContext P S] (σ : S) (c : Cmd P) : S 
           EC.update σ x ty expr
       | some (xv, xty) => EC.updateError σ (.InitVarExists (x, xty) xv)
 
-    | .set x e _ =>
-      match EC.lookup σ x with
-      | none =>
-        match e with
-        | .det expr => EC.updateError σ (.AssignVarNotExists x expr)
-        | .nondet => EC.updateError σ (.HavocVarNotExists x)
-      | some (_xv, xty) =>
-        match e with
-        | .det expr =>
-          let (expr, σ) := EC.preprocess σ c expr
-          let expr := EC.eval σ expr
-          EC.update σ x xty expr
-        | .nondet =>
-          -- See .init comment above
-          let (expr, σ) := EC.genFreeVar σ x xty
-          EC.update σ x xty expr
+    | .set loc e _ =>
+      match P.toIdent? loc with
+      | none => EC.updateError σ (.Misc "assignment to a location that is not a variable")
+      | some x =>
+          match EC.lookup σ x with
+          | none =>
+            match e with
+            | .det expr => EC.updateError σ (.AssignVarNotExists x expr)
+            | .nondet => EC.updateError σ (.HavocVarNotExists x)
+          | some (_xv, xty) =>
+            match e with
+            | .det expr =>
+              let (expr, σ) := EC.preprocess σ c expr
+              let expr := EC.eval σ expr
+              EC.update σ x xty expr
+            | .nondet =>
+              -- See .init comment above
+              let (expr, σ) := EC.genFreeVar σ x xty
+              EC.update σ x xty expr
 
     | .assert label e md =>
       let (e, σ) := EC.preprocess σ c e

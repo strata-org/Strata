@@ -200,13 +200,6 @@ theorem uniquifyLabels_keeps (env : List (String × String)) (ss : Statements)
       rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
     rw [heq]
     exact (uniquifyLabels_keeps env rest st1).cons _
-  | .typeDecl t md :: rest =>
-    obtain ⟨st1, heq⟩ : ∃ st1, (uniquifyLabels env (.typeDecl t md :: rest)).run st =
-        (.typeDecl t md :: ((uniquifyLabels env rest).run st1).1,
-         ((uniquifyLabels env rest).run st1).2) := by
-      rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
-    rw [heq]
-    exact (uniquifyLabels_keeps env rest st1).cons _
 termination_by sizeOf ss
 
 mutual
@@ -234,9 +227,6 @@ private theorem StmtRelI.shape {F : String → Prop} {R R' : Renames} {st st' : 
   | exit =>
     exact ⟨by simp [Statement.noCalls, Stmt.allSubstmts, Statement.isNotCall],
       Stmt.noLoops_exit _ _, fun x hx => .inl hx⟩
-  | typeDecl =>
-    exact ⟨by simp [Statement.noCalls, Stmt.allSubstmts, Statement.isNotCall],
-      Stmt.noLoops_typeDecl _ _, fun x hx => .inl hx⟩
   | block hb =>
     obtain ⟨h1, h2, h3⟩ := ListRelI.shape hb hwf
     refine ⟨by rw [noCalls_eq_block]; exact h1, by rw [Stmt.noLoops_block]; exact h2,
@@ -304,7 +294,7 @@ private theorem exitB_fresh {cfg : DetCFG} {ens : List Command} {x : String}
 /-- A block of the bracketed CFG is the bracketed block of a block of `cfg`, or the exit
     block. -/
 private theorem mem_bracket {cfg : DetCFG} {reqs ens : List Command}
-    {lb : String × DetBlock String Command Expression}
+    {lb : String × BasicBlock String Command Expression}
     (h : lb ∈ (bracketCfgSpec cfg reqs ens).blocks) :
     (∃ lb0 ∈ cfg.blocks, lb = (lb0.1, bblk cfg reqs ens lb0.1 lb0.2)) ∨
       ∃ x, exitB cfg ens = some x ∧ lb = (x, { cmds := ens, transfer := .finish .empty }) := by
@@ -320,7 +310,7 @@ private theorem mem_bracket {cfg : DetCFG} {reqs ens : List Command}
 
 /-- The bracketed block of a block of `cfg` is a block of the bracketed CFG. -/
 private theorem bracket_mem {cfg : DetCFG} {reqs ens : List Command}
-    {lb : String × DetBlock String Command Expression} (h : lb ∈ cfg.blocks) :
+    {lb : String × BasicBlock String Command Expression} (h : lb ∈ cfg.blocks) :
     (lb.1, bblk cfg reqs ens lb.1 lb.2) ∈ (bracketCfgSpec cfg reqs ens).blocks := by
   rw [bracket_eq]
   cases exitB cfg ens <;> simp [List.mem_map_of_mem (f := fun lb => (lb.1, bblk cfg reqs ens lb.1
@@ -347,7 +337,7 @@ private theorem bracket_nodup {cfg : DetCFG} {reqs ens : List Command}
 
 /-- A target of a bracketed block is one of the block's targets or the exit block's label. -/
 private theorem bblk_targets {cfg : DetCFG} {reqs ens : List Command} {l v : String}
-    {b : DetBlock String Command Expression}
+    {b : BasicBlock String Command Expression}
     (h : v ∈ (bblk cfg reqs ens l b).transfer.targets) :
     v ∈ b.transfer.targets ∨ exitB cfg ens = some v := by
   simp only [bblk, tailB] at h
@@ -357,7 +347,7 @@ private theorem bblk_targets {cfg : DetCFG} {reqs ens : List Command} {l v : Str
     | none => exact .inl
     | some x =>
       intro h
-      simp only [DetTransferCmd.targets, DetTransferCmd.goto, BEq.rfl, ↓reduceIte, List.mem_cons,
+      simp only [TransferCmd.targets, TransferCmd.jump, BEq.rfl, ↓reduceIte, List.mem_cons,
         List.not_mem_nil, or_false] at h
       exact .inr (h ▸ rfl)
   · exact .inl h
@@ -467,7 +457,7 @@ private theorem getElem?_append3 {α : Type} {a b c : List α} {i : Nat} {x : α
 
 /-- The transfer of a bracketed block is the block's, or a `goto` the exit block. -/
 private theorem bblk_condGoto {cfg : DetCFG} {reqs ens : List Command} {l : String}
-    {b : DetBlock String Command Expression} {gd : Expression.Expr} {lt lf : String}
+    {b : BasicBlock String Command Expression} {gd : Expression.Expr} {lt lf : String}
     {md : MetaData Expression}
     (h : (bblk cfg reqs ens l b).transfer = .condGoto gd lt lf md) :
     b.transfer = .condGoto gd lt lf md ∨ gd = HasBool.tt := by
@@ -478,20 +468,20 @@ private theorem bblk_condGoto {cfg : DetCFG} {reqs ens : List Command} {l : Stri
     | none => exact .inl
     | some x =>
       intro h
-      simp only [DetTransferCmd.goto_eq_condGoto, DetTransferCmd.condGoto.injEq] at h
+      simp only [TransferCmd.jump_eq_condGoto, TransferCmd.condGoto.injEq] at h
       exact .inr h.1.symm
   · exact .inl h
 
 /-- The commands of a bracketed block. -/
 private theorem bblk_cmds (cfg : DetCFG) (reqs ens : List Command) (l : String)
-    (b : DetBlock String Command Expression) :
+    (b : BasicBlock String Command Expression) :
     (bblk cfg reqs ens l b).cmds =
       (if l == cfg.entry then reqs else []) ++ b.cmds ++ (tailB cfg ens b).1 := rfl
 
 /-- The commands the bracket appends to a block declare nothing, when `ens` declares
     nothing. -/
 private theorem tailB_defs {cfg : DetCFG} {ens : List Command}
-    (hed : ∀ c ∈ ens, Command.definedVars c = []) (b : DetBlock String Command Expression) :
+    (hed : ∀ c ∈ ens, Command.definedVars c = []) (b : BasicBlock String Command Expression) :
     ∀ c ∈ (tailB cfg ens b).1, Command.definedVars c = [] := fun c hc => by
   rcases tailB_cmds cfg ens b with h | h <;> rw [h] at hc
   · cases hc
@@ -526,10 +516,10 @@ theorem bracket_ddr {g : DetCFG} {reqs ens : List Command} {D : List Expression.
   have hEd : ∀ b x, (∃ c ∈ reqs, x ∈ Command.definedVars c) →
       BlockDeclares (bblk g reqs ens g.entry b) x := fun b x ⟨c, hc, hx⟩ =>
     ⟨c, by rw [bblk_cmds]; simp [hc], hx⟩
-  have hlift : ∀ (b : DetBlock String Command Expression) l x, BlockDeclares b x →
+  have hlift : ∀ (b : BasicBlock String Command Expression) l x, BlockDeclares b x →
       BlockDeclares (bblk g reqs ens l b) x := fun b l x ⟨c, hc, hx⟩ =>
     ⟨c, by rw [bblk_cmds]; simp [hc], hx⟩
-  have hdown : ∀ (b : DetBlock String Command Expression) l x, l ≠ g.entry →
+  have hdown : ∀ (b : BasicBlock String Command Expression) l x, l ≠ g.entry →
       BlockDeclares (bblk g reqs ens l b) x → BlockDeclares b x := fun b l x hl ⟨c, hc, hx⟩ => by
     rw [bblk_cmds] at hc
     simp only [beq_iff_eq, hl, ite_false, List.nil_append, List.mem_append] at hc
@@ -612,7 +602,7 @@ theorem bracket_ddr {g : DetCFG} {reqs ens : List Command} {D : List Expression.
           · exact .inr (hentD l y hle (hDr y hD))
         · exact .inl (hlift _ _ _ hb)
         · exact .inr (hdom' l y hl hd)
-      · simp [HasFvars.getFvars, HasBool.tt, Lambda.LExpr.LExpr.getVars] at hy
+      · simp [HasFvars.getFvars, HasBool.tt, Core.true, Lambda.LExpr.boolConst] at hy
     · have hN : ((bblk g reqs ens l b).cmds.flatMap Command.definedVars).Nodup := by
         have htl : (tailB g ens b).1.flatMap Command.definedVars = [] :=
           List.flatMap_eq_nil_iff.2 (tailB_defs hed b)
@@ -679,7 +669,7 @@ private theorem bracket_targets {cfg : DetCFG} {reqs ens : List Command}
   · rcases bblk_targets ht with ht | ht
     · exact List.mem_append_left _ (hcl lb0 h0 t ht)
     · exact List.mem_append_right _ (by simp [ht])
-  · simp [DetTransferCmd.targets] at ht
+  · simp [TransferCmd.targets] at ht
 
 /-- The entry of the bracketed CFG is a label when that of `cfg` is. -/
 private theorem bracket_entry {cfg : DetCFG} {reqs ens : List Command}
@@ -819,7 +809,6 @@ theorem Stmt.NoShadow.initVars : ∀ {D : List Expression.Ident} (s : Statement)
   | _, .loop _ _ _ b _, h => fun x hx => Block.NoShadow.initVars b h x (by
       simpa [Stmt.definedVars, Block.initVars] using hx)
   | _, .exit _ _, _ => fun x hx => by simp [Stmt.definedVars] at hx
-  | _, .typeDecl _ _, _ => fun x hx => by simp [Stmt.definedVars] at hx
 
 /-- A list redeclaring no name in scope declares no name in scope. -/
 theorem Block.NoShadow.initVars : ∀ {D : List Expression.Ident} (ss : Statements),
@@ -924,7 +913,7 @@ theorem lower_facts (ss : Statements) (hnc : Statements.noCalls ss = Bool.true)
     simpa [embedCFG, List.map_map, Function.comp_def] using he
   · simp only [embedCFG, List.mem_map] at hlb
     obtain ⟨lb0, h0, rfl⟩ := hlb
-    simp only [embedDetBlock, List.mem_map] at hc
+    simp only [embedBasicBlock, List.mem_map] at hc
     obtain ⟨c0, hc0, rfl⟩ := hc
     have hd : x ∈ blockDefs (Imperative.stmtsToCFG bs).blocks :=
       List.mem_flatMap.2 ⟨lb0, h0, mem_cmds_definedVars' hc0 hx⟩
@@ -953,20 +942,20 @@ private theorem checkEntryScope_ok {name : String} {p : Procedure} {u : Unit}
   refine ⟨by simpa [BracketDeclsNodup] using hbn, fun x hx => ?_⟩
   simpa using List.find?_eq_none.1 (Option.eq_none_iff_forall_ne_some.2 fun m hm => hcr m hm) x hx
 
-/-- **The structured branch of a successful `procObligations`**: no parameter or snapshot name
+/-- **The structured branch of a successful `procPassiveCFG`**: no parameter or snapshot name
     is under `s2uPrefix`, those names are distinct (`BracketDeclsNodup`), the contract reads
     only them (`ContractReadsDeclared`), the body has no call and no loop, it lowers to a CFG
     `g0`, and the bracketed `g0` converts. -/
-theorem procObligations_structured {method : PassiveVCGen.VcMethod} {prefixes : List String}
-    {p : Procedure} {avoid : List String} {vc : PassiveVCGen.DefVC Expression}
+private theorem procPassiveCFG_structured {p : Procedure} {avoid : List String}
+    {r : Option (PassiveVCGen.PCFG Expression × PassiveVCGen.Naming)}
     {body : Statements} {o : Bool}
-    (hb : p.body = .structured body o) (h : procObligations method prefixes p avoid = .ok vc) :
+    (hb : p.body = .structured body o) (h : procPassiveCFG p avoid = .ok r) :
     (structuredParams p).find? (·.startsWith Imperative.StructuredToUnstructured.s2uPrefix) =
       none ∧ BracketDeclsNodup p.header ∧ ContractReadsDeclared p ∧
     Statements.noCalls body = true ∧ Block.noLoops body = true ∧
     ∃ g0 pcfg, lowerStructured p.header.name.name (structuredParams p) body = .ok g0 ∧
       StructuredToPassiveCFG.convert (P := Expression) (verifyCFG p g0) = .ok pcfg := by
-  unfold procObligations at h
+  unfold procPassiveCFG at h
   simp only [hb, bind, Except.bind] at h
   split at h
   · simp [throw, throwThe, MonadExceptOf.throw] at h
@@ -996,6 +985,27 @@ theorem procObligations_structured {method : PassiveVCGen.VcMethod} {prefixes : 
     (ensuresCmds p.spec)) = .ok pcfg
   revert hpc
   cases StructuredToPassiveCFG.convert (P := Core.Expression) _ <;> simp [Except.mapError]
+
+/-- **The structured branch of a successful `procObligations`**: when the procedure's body is
+    structured and `procObligations` succeeds, no parameter or old-value snapshot starts with
+    `s2uPrefix`, the bracket's declared names are distinct, the contract reads only declared
+    names, the body has no calls and no loops, the body lowers to a CFG `g0`, and the bracketed
+    CFG `verifyCFG p g0` converts to a passive CFG. -/
+theorem procObligations_structured {method : PassiveVCGen.VcMethod} {prefixes : List String}
+    {p : Procedure} {avoid : List String} {vc : PassiveVCGen.DefVC Expression}
+    {body : Statements} {o : Bool}
+    (hb : p.body = .structured body o) (h : procObligations method prefixes p avoid = .ok vc) :
+    (structuredParams p).find? (·.startsWith Imperative.StructuredToUnstructured.s2uPrefix) =
+      none ∧ BracketDeclsNodup p.header ∧ ContractReadsDeclared p ∧
+    Statements.noCalls body = true ∧ Block.noLoops body = true ∧
+    ∃ g0 pcfg, lowerStructured p.header.name.name (structuredParams p) body = .ok g0 ∧
+      StructuredToPassiveCFG.convert (P := Expression) (verifyCFG p g0) = .ok pcfg := by
+  unfold procObligations at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · rename_i hr
+    exact procPassiveCFG_structured hb hr
 
 /-- **A successful `lowerStructured`** lowers the body after `uniquifyLabels` and
     `uniquifyInits`, which passes the lowering's shape checks. -/

@@ -23,8 +23,9 @@ are the CFG counterparts of `TripleWith` and `Triple` in
 `Hoare.TripleUnstructured.of_blocks` is the block rule
 (`Strata.DL.Imperative.Logic.HoareUnstructuredTemplate`): a precondition for every block, and
 for every block an obligation (`Imperative.Logic.Hoare.BlockTriple`) about its commands, built
-one command at a time from `Hoare.CmdTriple.set`, `Hoare.CmdTriple.init_nondet` and
-`Hoare.CmdTriple.assert`. The total-correctness triple has no block rule yet.
+one command at a time from `Hoare.CmdTriple.set`, `Hoare.CmdTriple.init_nondet`,
+`Hoare.CmdTriple.assert` and `Hoare.CmdTriple.assume_eval`. The total-correctness triple has no
+block rule yet.
 -/
 
 public section
@@ -57,9 +58,10 @@ variable (π : String → Option Procedure)
 
 `TripleUnstructured.of_blocks` is `Imperative.Logic.Hoare.cfg_of_blocks` for Core: a precondition
 for every block, and for every block a `BlockTriple` from its precondition to what its transfer
-owes (`Imperative.DetTransferCmd.Post`). `BlockTriple.nil` and `BlockTriple.cons` build a
-block's obligation one command at a time, and `CmdTriple.set`, `CmdTriple.init_nondet` and
-`CmdTriple.assert` are the obligations of Core's assignments, declarations and assertions. -/
+owes (`Imperative.TransferCmd.Post`). `BlockTriple.nil` and `BlockTriple.cons` build a
+block's obligation one command at a time, and `CmdTriple.set`, `CmdTriple.init_nondet`,
+`CmdTriple.assert` and `CmdTriple.assume_eval` are the obligations of Core's assignments,
+declarations, assertions and assumptions. -/
 
 /-- **Keeping a variable.**  A CFG none of whose commands modifies `y` keeps its value: a triple
     also takes the value `y` holds at entry to the exit; see `Core.Logic.Hoare.keep_var`. -/
@@ -135,7 +137,7 @@ theorem TripleUnstructured.of_blocks (params : InitEnvWFParams)
     (hentry : ∀ ρ, Pre ρ → CFGInitEnvWF params cfg ρ → I cfg.entry ρ)
     (hblock : ∀ l b, cfg.blocks.lookup l = some b →
       Imperative.Logic.Hoare.BlockTriple (EvalCommandE π) (DenoteBasedInterp factory) (I l)
-        b.cmds (Imperative.DetTransferCmd.Post I Post b.transfer)) :
+        b.cmds (Imperative.TransferCmd.Post I Post b.transfer)) :
     TripleUnstructured π params Pre cfg Post (factory := factory) :=
   Imperative.Logic.Hoare.cfg_of_blocks hentry hblock
 
@@ -191,6 +193,27 @@ theorem CmdTriple.assert {factory : Lambda.Factory CoreLParams}
     cases hbase with
     | eval_assert =>
       exact ⟨⟨fun _ _ _ => .inl ⟨hfac ρ₀ hpre, hvalid ρ₀ hpre⟩, True.intro⟩, fun _ => hpre⟩
+
+/-- The obligation of an assumption `assume e` in a block, where the precondition fixes the
+    runtime factory to be over `factory`: the postcondition is owed where `e` evaluates to
+    `true`, as `Core.Logic.Hoare.assume_eval`. -/
+theorem CmdTriple.assume_eval {factory : Lambda.Factory CoreLParams}
+    (label : String) (e : Expression.Expr) (md : Imperative.MetaData Expression)
+    {Pre Post : Imperative.Env Expression → Prop}
+    (hfac : ∀ (ρ₀ : Imperative.Env Expression), Pre ρ₀ → ρ₀.factory.factory = factory)
+    (hpost : ∀ (ρ₀ : Imperative.Env Expression), Pre ρ₀ →
+      Expression.eval ρ₀.factory ρ₀.store e = some (HasBool.ttVal ρ₀.factory) → Post ρ₀) :
+    Imperative.Logic.Hoare.CmdTriple (EvalCommandE π) (DenoteBasedInterp factory) Pre
+      (.cmd (.assume label e md)) Post := by
+  intro ρ₀ hpre σ' evs hstep
+  cases hstep with
+  | cmd_sem hbase =>
+    cases hbase with
+    | eval_assume =>
+      refine ⟨True.intro, fun ⟨world, hassum⟩ => ?_⟩
+      rcases hassum _ List.mem_cons_self with ⟨_, heval⟩ | ⟨hne, _⟩
+      · exact hpost ρ₀ hpre heval
+      · exact absurd (hfac ρ₀ hpre) hne
 
 end Hoare
 

@@ -255,11 +255,10 @@ def CfgThenStructured : Core.Program := translate CfgThenStructuredSrc
 
 /-! ## A program variable named like a temporary
 
-The pass draws its temporaries with `CoreGenState.genAvoiding`, which skips a name of the
-program: here the parameter `$__callElimTmp_arg_0`, so the argument's temporary is
-`$__callElimTmp_arg_1`. The generator still logs the skipped draw (`passGeneratedNames`); the
-extractor records only the names the pass used, so the call-elimination back-link keeps
-`$__callElimTmp_arg_0` in a lifted store (`RStore.dropVars`). -/
+The parameter `$__callElimTmp_arg_0` starts with call elimination's base prefix `$__callElim`, so
+the pass names its temporaries under the fresh prefix `$__callElim_` (`chosenPrefix`): the
+argument's temporary is `$__callElim_Tmp_arg_0`. The extractor records the same names, so the
+call-elimination back-link keeps `$__callElimTmp_arg_0` in a lifted store (`RStore.dropVars`). -/
 
 /-- A procedure whose parameter is named like the pass's first argument temporary. -/
 def ClashSrc :=
@@ -283,27 +282,67 @@ procedure P($__callElimTmp_arg_0 : int, out y : int) {
 def Clash : Core.Program := translate ClashSrc
 
 #guard passGeneratedNames Clash ==
-  ["$__callElimTmp_arg_0", "$__callElimTmp_arg_1", "$__callElimTmp_y_2",
-   "$__callElimAssume_inc_post_3"]
-#guard extractorFreshNames Clash ==
-  ["$__callElimTmp_arg_1", "$__callElimTmp_y_2", "$__callElimAssume_inc_post_3"]
+  ["$__callElim_Tmp_arg_0", "$__callElim_Tmp_y_1", "$__callElimAssume_inc_post_2"]
+#guard extractorFreshNames Clash == passGeneratedNames Clash
 
-/-- Whether a store binding `$__callElimTmp_arg_0` and `$__callElimTmp_arg_1` keeps each of them
+/-- Whether a store binding `$__callElimTmp_arg_0` and `$__callElim_Tmp_arg_0` keeps each of them
     once the fresh variables the extractor records for `Clash` are dropped (`RStore.dropVars`). -/
 def clashStoreKept : Bool × Bool :=
   match (runWith Clash callElimOrigin' CoreTransformState.emp).1 with
   | .ok origins =>
     let σ : Imperative.RStore Expression := fun (x : Expression.Ident) =>
-      if x.name == "$__callElimTmp_arg_0" || x.name == "$__callElimTmp_arg_1" then
+      if x.name == "$__callElimTmp_arg_0" || x.name == "$__callElim_Tmp_arg_0" then
         some Imperative.HasBool.tt
       else none
     let σ' := Imperative.RStore.dropVars (callElimFreshVars origins) σ
-    ((σ' ⟨"$__callElimTmp_arg_0", ()⟩).isSome, (σ' ⟨"$__callElimTmp_arg_1", ()⟩).isSome)
+    ((σ' ⟨"$__callElimTmp_arg_0", ()⟩).isSome, (σ' ⟨"$__callElim_Tmp_arg_0", ()⟩).isSome)
   | .error _ => (false, true)
 
--- The program's `$__callElimTmp_arg_0` survives; the pass's temporary `$__callElimTmp_arg_1` is
--- dropped.
+-- The program's `$__callElimTmp_arg_0` survives; the pass's temporary `$__callElim_Tmp_arg_0`
+-- is dropped.
 #guard clashStoreKept == (true, false)
+
+/-! ## A program variable named like a generated label
+
+The procedure `Q` declares `$__callElimAssert_pre_2`, the label the first precondition check
+would get. It is an internal name under call elimination's prefix, so the labels avoid it
+(`CallElim.takenLabels`): the phase draws `$__callElimAssert_pre_2`, rejects it and labels the
+first check `$__callElimAssert_pre_3`. The extractor avoids the names the phase avoids, so its
+names are the phase's apart from that rejected draw, and the labels of the precondition checks
+it records are the phase's. -/
+
+/-- Two calls of `g`, whose precondition is labeled `pre`, after a variable named like the
+    label of the first precondition check. -/
+def LabelClashSrc :=
+#strata
+program Core;
+
+procedure g(x : int, out y : int)
+spec {
+  requires [pre]: int.gt(x, 0);
+  ensures [post]: (y == x);
+}
+{
+  y := x;
+};
+
+procedure Q(out r : int) {
+  var $__callElimAssert_pre_2 : int := 5;
+  call g(7, out r);
+  call g(8, out r);
+};
+#end
+
+def LabelClash : Core.Program := translate LabelClashSrc
+
+#guard extractorFreshNames LabelClash ==
+  (phaseGeneratedNames LabelClash false).erase "$__callElimAssert_pre_2"
+#guard extractorFreshNames LabelClash ==
+  (phaseGeneratedNames (withPrefixes LabelClash []) true).erase "$__callElimAssert_pre_2"
+/--
+info: [("$__callElimAssert_pre_3", "pre"), ("$__callElimAssert_pre_7", "pre")]
+-/
+#guard_msgs in #eval extractorPreTargets LabelClash
 
 /-! ## Per-site expansions
 

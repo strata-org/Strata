@@ -79,7 +79,6 @@ private theorem Pass.stmt_noLoops (π : Pass P D) : ∀ (s : PStmt P) (d : D),
     exact ⟨π.stmts_noLoops ts d h.1, π.stmts_noLoops es d h.2⟩
   | .loop .., _, h => by simp [Stmt.noLoops, Stmt.allSubstmts, Stmt.isNotLoop] at h
   | .exit .., _, _ => by simp [Pass.stmt, Stmt.noLoops, Stmt.allSubstmts, Stmt.isNotLoop]
-  | .typeDecl .., _, _ => by simp [Pass.stmt, Stmt.noLoops, Stmt.allSubstmts, Stmt.isNotLoop]
 
 end
 
@@ -237,9 +236,6 @@ private theorem Pass.runS_fwd (hS : Sound F π γ ok) : ∀ (s : PStmt P) {d : D
   | .exit .., _, _, _, _, _, h, _, hok, hss => by
     cases h
     exact ⟨[], .exit, .nil, fun _ h => by cases h⟩
-  | .typeDecl .., _, _, _, _, hγ, h, _, hok, hss => by
-    cases h
-    exact ⟨[], .typeDecl, .nil, fun _ h => by cases h; exact hγ⟩
 
 end
 
@@ -321,10 +317,6 @@ private theorem Pass.runS_bwd (hS : Sound F π γ ok) : ∀ (s : PStmt P) {d : D
     simp only [Pass.stmt] at h ⊢
     cases h
     exact ⟨[], .exit, .nil, fun _ h => by cases h⟩
-  | .typeDecl .., _, _, _, _, hγ, h, _, hok, hss => by
-    simp only [Pass.stmt] at h ⊢
-    cases h
-    exact ⟨[], .typeDecl, .nil, fun _ h => by cases h; exact hγ⟩
 
 end
 
@@ -391,7 +383,6 @@ private theorem Pass.reachS_fwd (hS : Sound F π γ ok) :
       exact ⟨e, .ite_nondet_false r, m⟩
   | .loop .., _, _, _, _, _, _, _, hss => by simp [Stmt.noLoops_loop] at hss
   | .exit .., _, _, _, _, h, _, hok, hss => by cases h
-  | .typeDecl .., _, _, _, _, h, _, hok, hss => by cases h
 
 end
 
@@ -461,9 +452,6 @@ private theorem Pass.reachS_bwd (hS : Sound F π γ ok) :
       exact ⟨e, .ite_nondet_false r, m⟩
   | .loop .., _, _, _, _, _, _, _, hss => by simp [Stmt.noLoops_loop] at hss
   | .exit .., _, _, _, _, h, _, hok, hss => by
-    simp only [Pass.stmt] at h
-    cases h
-  | .typeDecl .., _, _, _, _, h, _, hok, hss => by
     simp only [Pass.stmt] at h
     cases h
 

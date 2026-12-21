@@ -49,18 +49,19 @@ def hierarchy : UnorderedProgram :=
 /-- Every operator introduced in a generated class constraint or reference axiom is typed. -/
 def generatedReferenceOpsTyped (p : UnorderedProgram) : Bool :=
   (p.constrained.all fun c => allOpsTyped c.constraint && c.witness.all allOpsTyped) &&
-  (p.functions.all fun fn => fn.body.all allOpsTyped && fn.axioms.all allOpsTyped)
+  (p.functions.all fun fn =>
+    (fn.body.map LocExpr.ofCore).all allOpsTyped && (fn.axioms.map LocExpr.ofCore).all allOpsTyped)
 
 #guard match tagOf "A" with
   | .op _ n (some ty) => n.name == tagName "A" && ty == tcon tagTy
   | _ => false
 
-#guard match refTagOf (mkFvar "o") with
+#guard match compositeTagOf (mkFvar "o") with
   | .app _ (.op _ n (some ty)) _ =>
-      n.name == refTagName && ty == .arrow (tcon refTy) (tcon tagTy)
+      n.name == compositeTagName && ty == .arrow (tcon compositeTy) (tcon tagTy)
   | _ => false
 
-#guard allOpsTyped (tagConstraint hierarchy [] "A")
+#guard allOpsTyped (tagConstraint hierarchy [] (subclassesRev hierarchy) "A")
 #guard (distinctTags ["A", "B", "C"]).all allOpsTyped
 
 #guard match LowerCompositesRef.run hierarchy with
@@ -71,7 +72,7 @@ def generatedReferenceOpsTyped (p : UnorderedProgram) : Bool :=
   | .ok p => generatedReferenceOpsTyped p
   | .error _ => false
 
-#guard match concreteOp [(tagName "A", "A$TypeTag")] refTagName with
+#guard match concreteOp [(tagName "A", "A$TypeTag")] compositeTagName with
   | some (.op _ n (some ty)) =>
       n.name == tagAccessor && ty == .arrow (tcon compositeTy) (tcon typeTagTy)
   | _ => false

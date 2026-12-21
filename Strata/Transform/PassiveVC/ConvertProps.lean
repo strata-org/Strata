@@ -16,6 +16,7 @@ public import Strata.Transform.PassiveVC.PathPoints
 public import Strata.Transform.PassiveVC.SplitEdgesProps
 public import Strata.Util.NameProofs
 import Strata.Util.RelationsProps
+import Strata.DL.Imperative.PassiveVCGenProps
 
 /-! # Properties of `convert` (Core CFG to passive CFG)
 
@@ -25,7 +26,8 @@ or its negation. This module proves:
 
 * the shape of the output: `convert_ok` (every output block is the image of a source block or
   a bridge, `ImgIn`), `convert_pieces` (the output is the concatenation of one piece per source
-  block, `Pieces`), `piece_cases`, `pieces_nodup`;
+  block, `Pieces`), `piece_cases`, `pieces_nodup`, and `convert_allGuardFree` (the output
+  is a well-formed passification CFG, `PCFG.AllGuardFree`);
 * the run lifting: a run of the source CFG lifts to a path of the passive CFG after
   edge splitting (`RPath` over `PCtx.ofSplit`), whose trace extends the source's by assumptions
   that hold (`AssumeExt`): `convert_lift_atBlock`, `convert_lift_inBlock`,
@@ -44,13 +46,13 @@ public section
 /-- One block of `convert`. -/
 @[expose] def convStep {P : PureExpr} [HasBool P] [HasBoolOps P]
     (st : Std.HashSet String × Array (String × PBlock P))
-    (lb : String × DetBlock String (CmdExt P) P) :
+    (lb : String × BasicBlock String (CmdExt P) P) :
     Except String (Std.HashSet String × Array (String × PBlock P)) :=
   (fun r => (r.2, st.2 ++ r.1.toArray)) <$> convertBlock st.1 lb.1 lb.2
 
 /-- `convert` is a fold of `convStep` over the source blocks, from the source labels taken. -/
 private theorem convert_eq {P : PureExpr} [HasBool P] [HasBoolOps P]
-    (g : CFG String (DetBlock String (CmdExt P) P)) :
+    (g : CFG String (BasicBlock String (CmdExt P) P)) :
     convert g = (g.blocks.foldlM convStep (Std.HashSet.ofList (g.blocks.map (·.1)), #[])).map
       fun st => { entry := g.entry, blocks := st.2.toList } := by
   unfold convert
@@ -59,30 +61,32 @@ private theorem convert_eq {P : PureExpr} [HasBool P] [HasBoolOps P]
 
 /-- The true bridge of a branch on `g` to `lt`. -/
 @[expose] def bridgeT {P : PureExpr} (g : P.Expr) (lt : String) : PBlock P :=
-  mkBlock [HasPassiveCmds.assume (P := P) (CmdT := Cmd P) "" g .empty] [lt]
+  mkBlock [HasPassiveCmds.assume (P := P) (CmdT := Cmd P) "" g .empty] lt lt
 
 /-- The false bridge of a branch on `g` to `lf`. -/
 @[expose] def bridgeF {P : PureExpr} [HasBoolOps P] (g : P.Expr) (lf : String) : PBlock P :=
   mkBlock [HasPassiveCmds.assume (P := P) (CmdT := Cmd P) "" (HasBoolOps.not (P := P) g) .empty]
-    [lf]
+    lf lf
 
 /-- **One block of `convert`**: its commands translate, and its output is the image block at
     its label (successors none for `finish`, the target for `lt = lf`), or, for a branch with
     `lt ≠ lf`, the image block with two successors fresh for `taken`, each labelling the bridge
     to its target. -/
 private theorem convertBlock_ok {P : PureExpr} [HasBool P] [HasBoolOps P]
-    {taken : Std.HashSet String} {l : String} {b : DetBlock String (CmdExt P) P}
+    {taken : Std.HashSet String} {l : String} {b : BasicBlock String (CmdExt P) P}
     {bs : List (String × PBlock P)} {t' : Std.HashSet String}
     (h : convertBlock taken l b = .ok (bs, t')) :
     ∃ cmds, cmdExtsToCmds b.cmds = .ok cmds ∧
       ((∃ md, b.transfer = .finish md ∧ t' = taken ∧
-          bs = [(l, { mkBlock cmds [] md with md := b.md })]) ∨
+          bs = [(l, { mkRetBlock cmds md with md := b.md })]) ∨
         (∃ g lt md, b.transfer = .condGoto g lt lt md ∧ t' = taken ∧
-          bs = [(l, { mkBlock cmds [lt] md with md := b.md })]) ∨
+          bs = [(l, { mkBlock cmds lt lt md with md := b.md })]) ∨
         (∃ g lt lf md tl fl, b.transfer = .condGoto g lt lf md ∧ lt ≠ lf ∧ tl ∉ taken ∧
           fl ∉ taken.insert tl ∧ t' = (taken.insert tl).insert fl ∧
-          bs = [(l, { mkBlock cmds [tl, fl] md with md := b.md }), (tl, bridgeT g lt),
-            (fl, bridgeF g lf)])) := by
+          bs = [(l, { mkBlock cmds tl fl md with md := b.md }), (tl, bridgeT g lt),
+            (fl, bridgeF g lf)]) ∨
+        (∃ lt lf md, b.transfer = .nondetGoto lt lf md ∧ t' = taken ∧
+          bs = [(l, { mkBlock cmds lt lf md with md := b.md })])) := by
   unfold convertBlock at h
   cases hc : cmdExtsToCmds b.cmds with
   | error e => rw [hc] at h; cases h
@@ -92,6 +96,8 @@ private theorem convertBlock_ok {P : PureExpr} [HasBool P] [HasBoolOps P]
     simp only [bind, Except.bind] at h
     cases ht : b.transfer with
     | finish md => rw [ht] at h; cases h; exact .inl ⟨md, rfl, rfl, rfl⟩
+    | nondetGoto lt lf md =>
+      rw [ht] at h; cases h; exact .inr (.inr (.inr ⟨lt, lf, md, rfl, rfl, rfl⟩))
     | condGoto g lt lf md =>
       rw [ht] at h
       by_cases he : lt = lf
@@ -100,34 +106,36 @@ private theorem convertBlock_ok {P : PureExpr} [HasBool P] [HasBoolOps P]
         cases h; exact .inr (.inl ⟨g, lt, md, rfl, rfl, rfl⟩)
       · simp only [beq_iff_eq, he, ↓reduceIte] at h
         cases h
-        exact .inr (.inr ⟨g, lt, lf, md, _, _, rfl, he, Strata.Name.freshName_not_mem _ _,
-          Strata.Name.freshName_not_mem _ _, rfl, rfl⟩)
+        exact .inr (.inr (.inl ⟨g, lt, lf, md, _, _, rfl, he, Strata.Name.freshName_not_mem _ _,
+          Strata.Name.freshName_not_mem _ _, rfl, rfl⟩))
 
 /-- **The image of the source block `lb` among the blocks `L`**: its commands translate to
-    those of a block of `L` at its label, which returns where `lb` finishes and, where `lb`
-    branches, has each target as a successor or a successor labelling the bridge to it. -/
+    those of a block of `L` at its label, which returns where `lb` finishes, where `lb`
+    branches, has each target as a successor or a successor labelling the bridge to it, and,
+    where `lb` jumps nondeterministically, has both targets as successors. -/
 @[expose] def ImgIn {P : PureExpr} [HasBool P] [HasBoolOps P] (L : List (String × PBlock P))
-    (lb : String × DetBlock String (CmdExt P) P) : Prop :=
+    (lb : String × BasicBlock String (CmdExt P) P) : Prop :=
   ∃ cmds, cmdExtsToCmds lb.2.cmds = .ok cmds ∧ ∃ b', (lb.1, b') ∈ L ∧ b'.cmds = cmds ∧
     (∀ md, lb.2.transfer = .finish md → b'.succs = []) ∧
-    ∀ g lt lf md, lb.2.transfer = .condGoto g lt lf md →
+    (∀ g lt lf md, lb.2.transfer = .condGoto g lt lf md →
       (lt ∈ b'.succs ∨ ∃ tl ∈ b'.succs, (tl, bridgeT g lt) ∈ L) ∧
-      (lf ∈ b'.succs ∨ ∃ fl ∈ b'.succs, (fl, bridgeF g lf) ∈ L)
+      (lf ∈ b'.succs ∨ ∃ fl ∈ b'.succs, (fl, bridgeF g lf) ∈ L)) ∧
+    ∀ lt lf md, lb.2.transfer = .nondetGoto lt lf md → lt ∈ b'.succs ∧ lf ∈ b'.succs
 
 /-- An image among `L` is an image among any list containing `L`. -/
 private theorem ImgIn.mono {P : PureExpr} [HasBool P] [HasBoolOps P] {L L' : List (String × PBlock P)}
-    (hL : ∀ x ∈ L, x ∈ L') {lb : String × DetBlock String (CmdExt P) P} (h : ImgIn L lb) :
+    (hL : ∀ x ∈ L, x ∈ L') {lb : String × BasicBlock String (CmdExt P) P} (h : ImgIn L lb) :
     ImgIn L' lb := by
-  obtain ⟨cmds, hc, b', hb', hcm, hfin, hcg⟩ := h
-  refine ⟨cmds, hc, b', hL _ hb', hcm, hfin, fun g lt lf md ht => ?_⟩
+  obtain ⟨cmds, hc, b', hb', hcm, hfin, hcg, hnj⟩ := h
+  refine ⟨cmds, hc, b', hL _ hb', hcm, hfin, fun g lt lf md ht => ?_, hnj⟩
   obtain ⟨h1, h2⟩ := hcg g lt lf md ht
   exact ⟨h1.imp_right fun ⟨tl, h, h'⟩ => ⟨tl, h, hL _ h'⟩,
     h2.imp_right fun ⟨fl, h, h'⟩ => ⟨fl, h, hL _ h'⟩⟩
 
 /-- The invariant of the `convert` fold after the source blocks `X`, at the state `st`. -/
 @[expose] def ConvInv {P : PureExpr} [HasBool P] [HasBoolOps P]
-    (g : CFG String (DetBlock String (CmdExt P) P))
-    (X : List (String × DetBlock String (CmdExt P) P))
+    (g : CFG String (BasicBlock String (CmdExt P) P))
+    (X : List (String × BasicBlock String (CmdExt P) P))
     (st : Std.HashSet String × Array (String × PBlock P)) : Prop :=
   (∀ x ∈ g.blocks.map (·.1), x ∈ st.1) ∧ (∀ lb ∈ st.2.toList, lb.1 ∈ st.1) ∧
   (st.2.toList.map (·.1)).Nodup ∧
@@ -138,8 +146,8 @@ private theorem ImgIn.mono {P : PureExpr} [HasBool P] [HasBoolOps P] {L L' : Lis
 
 /-- The `convert` fold keeps `ConvInv` from a prefix of the source blocks to all of them. -/
 private theorem convInv_fold {P : PureExpr} [HasBool P] [HasBoolOps P]
-    (g : CFG String (DetBlock String (CmdExt P) P)) (hnd : (g.blocks.map (·.1)).Nodup) :
-    ∀ (rest X : List (String × DetBlock String (CmdExt P) P)) st st',
+    (g : CFG String (BasicBlock String (CmdExt P) P)) (hnd : (g.blocks.map (·.1)).Nodup) :
+    ∀ (rest X : List (String × BasicBlock String (CmdExt P) P)) st st',
       X ++ rest = g.blocks → ConvInv g X st → rest.foldlM convStep st = .ok st' →
       ConvInv g g.blocks st'
   | [], X, st, st', hX, h, hf => by
@@ -183,35 +191,38 @@ private theorem convInv_fold {P : PureExpr} [HasBool P] [HasBoolOps P]
             · exact .inl (h4 lb h ‹_›)
             · simp
         rcases hcase with ⟨md, ht, rfl, rfl⟩ | ⟨g', lt, md, ht, rfl, rfl⟩ |
-          ⟨g', lt, lf, md, tl, fl, ht, hne, htl, hfl, rfl, rfl⟩
+          ⟨g', lt, lf, md, tl, fl, ht, hne, htl, hfl, rfl, rfl⟩ | ⟨lt, lf, md, ht, rfl, rfl⟩
         · refine ⟨h1, (hone _).1, (hone _).2.1, (hone _).2.2, hX5 _ (by simp +contextual)
-            ⟨cmds, hc, { mkBlock cmds [] md with md := x.2.md }, by simp, rfl,
-            fun _ _ => rfl, fun _ _ _ _ h => by simp [ht] at h⟩, ?_⟩
+            ⟨cmds, hc, { mkRetBlock cmds md with md := x.2.md }, by simp, rfl,
+            fun _ _ => rfl, fun _ _ _ _ h => by simp [ht] at h, fun _ _ _ h => by simp [ht] at h⟩,
+            ?_⟩
           · simp only [Array.toList_append, List.mem_append, List.mem_singleton,
               List.map_append, List.map_cons, List.map_nil]
             rintro lb (h | rfl) s hs
             · exact (h6 lb h s hs).imp (fun ⟨y, hy, h⟩ => ⟨y, by simp [hy], h⟩) .inl
-            · simp [PBlock.succs, mkBlock, NondetTransferCmd.targets] at hs
+            · simp [PBlock.succs, mkRetBlock] at hs
         · refine ⟨h1, (hone _).1, (hone _).2.1, (hone _).2.2, hX5 _ (by simp +contextual)
-            ⟨cmds, hc, { mkBlock cmds [lt] md with md := x.2.md }, by simp, rfl,
-            fun _ h => by simp [ht] at h, fun _ a b _ h => ?_⟩, ?_⟩
+            ⟨cmds, hc, { mkBlock cmds lt lt md with md := x.2.md }, by simp, rfl,
+            fun _ h => by simp [ht] at h, fun _ a b _ h => ?_, fun _ _ _ h => by simp [ht] at h⟩,
+            ?_⟩
           · rw [ht] at h
             cases h
-            simp [PBlock.succs, mkBlock, NondetTransferCmd.targets]
+            simp [PBlock.succs, mkBlock]
           · simp only [Array.toList_append, List.mem_append, List.mem_singleton,
               List.map_append, List.map_cons, List.map_nil]
             rintro lb (h | rfl) s hs
             · exact (h6 lb h s hs).imp (fun ⟨y, hy, h⟩ => ⟨y, by simp [hy], h⟩) .inl
-            · simp only [PBlock.succs, mkBlock, NondetTransferCmd.targets, List.mem_singleton] at hs
+            · simp only [PBlock.succs, mkBlock, TransferCmd.targets_nondetGoto_self, List.mem_singleton] at hs
               subst hs
-              exact .inl ⟨x, by simp, by simp [ht, DetTransferCmd.targets]⟩
+              exact .inl ⟨x, by simp, by simp [ht, TransferCmd.targets]⟩
         · have hT : ∀ y ∈ T, y ≠ tl ∧ y ≠ fl := fun y hy =>
             ⟨fun h => htl (h ▸ hy), fun h => hfl (h ▸ Std.HashSet.mem_insert.2 (.inr hy))⟩
           have htf : tl ≠ fl := fun h => hfl (h ▸ Std.HashSet.mem_insert.2 (.inl (by simp)))
           refine ⟨fun y hy => Std.HashSet.mem_insert.2 (.inr (Std.HashSet.mem_insert.2
             (.inr (h1 y hy)))), ?_, ?_, ?_, hX5 _ (by simp +contextual) ⟨cmds, hc,
-            { mkBlock cmds [tl, fl] md with md := x.2.md }, by simp, rfl,
-            fun _ h => by simp [ht] at h, fun _ a b _ h => ?_⟩, ?_⟩
+            { mkBlock cmds tl fl md with md := x.2.md }, by simp, rfl,
+            fun _ h => by simp [ht] at h, fun _ a b _ h => ?_, fun _ _ _ h => by simp [ht] at h⟩,
+            ?_⟩
           · simp only [Array.toList_append, List.mem_append, List.mem_cons, List.mem_nil_iff,
               or_false, Std.HashSet.mem_insert]
             rintro lb (h | rfl | rfl | rfl)
@@ -239,30 +250,45 @@ private theorem convInv_fold {P : PureExpr} [HasBool P] [HasBoolOps P]
             · exact absurd (Std.HashSet.mem_insert.2 (.inr (h1 _ hl))) hfl
           · rw [ht] at h
             cases h
-            simp [PBlock.succs, mkBlock, NondetTransferCmd.targets]
+            simp [PBlock.succs, mkBlock]
           · simp only [Array.toList_append, List.mem_append, List.mem_cons, List.mem_nil_iff,
               or_false, List.map_append, List.map_cons, List.map_nil]
             rintro lb (h | rfl | rfl | rfl) s hs
             · exact (h6 lb h s hs).imp (fun ⟨y, hy, h⟩ => ⟨y, by simp [hy], h⟩)
                 (by simp +contextual)
-            · simp only [PBlock.succs, mkBlock, NondetTransferCmd.targets, List.mem_cons,
-                List.mem_nil_iff, or_false] at hs
+            · simp only [PBlock.succs, mkBlock, TransferCmd.mem_targets_nondetGoto] at hs
               rcases hs with rfl | rfl <;> simp
-            · simp only [PBlock.succs, bridgeT, mkBlock, NondetTransferCmd.targets,
+            · simp only [PBlock.succs, bridgeT, mkBlock, TransferCmd.targets_nondetGoto_self,
                 List.mem_singleton] at hs
               subst hs
-              exact .inl ⟨x, .inr rfl, by simp [ht, DetTransferCmd.targets, hne]⟩
-            · simp only [PBlock.succs, bridgeF, mkBlock, NondetTransferCmd.targets,
+              exact .inl ⟨x, .inr rfl, by simp [ht, TransferCmd.targets, hne]⟩
+            · simp only [PBlock.succs, bridgeF, mkBlock, TransferCmd.targets_nondetGoto_self,
                 List.mem_singleton] at hs
               subst hs
-              exact .inl ⟨x, .inr rfl, by simp [ht, DetTransferCmd.targets, hne]⟩
+              exact .inl ⟨x, .inr rfl, by simp [ht, TransferCmd.targets, hne]⟩
+        · refine ⟨h1, (hone _).1, (hone _).2.1, (hone _).2.2, hX5 _ (by simp +contextual)
+            ⟨cmds, hc, { mkBlock cmds lt lf md with md := x.2.md },
+            by simp, rfl, fun _ h => by simp [ht] at h, fun _ _ _ _ h => by simp [ht] at h,
+            fun a b _ h => ?_⟩, ?_⟩
+          · rw [ht] at h
+            obtain ⟨rfl, rfl, -⟩ := TransferCmd.nondetGoto.inj h
+            simp only [PBlock.succs, mkBlock, TransferCmd.targets]
+            split <;> simp_all
+          · simp only [Array.toList_append, List.mem_append, List.mem_singleton,
+              List.map_append, List.map_cons, List.map_nil]
+            rintro lb (h | rfl) s hs
+            · exact (h6 lb h s hs).imp (fun ⟨y, hy, h⟩ => ⟨y, by simp [hy], h⟩) .inl
+            · refine .inl ⟨x, by simp, ?_⟩
+              simp only [PBlock.succs, mkBlock, TransferCmd.targets] at hs
+              rw [ht, TransferCmd.targets]
+              exact hs
 
 /-- **The output of a successful `convert`**, for a source with distinct labels: it has the
     source's entry and distinct labels, every source block has its image (`ImgIn`), every source
     label labels a block, and when every branch target of the source labels a block, every
     successor of the output labels a block. -/
 theorem convert_ok {P : PureExpr} [HasBool P] [HasBoolOps P]
-    {g : CFG String (DetBlock String (CmdExt P) P)} {p' : PCFG P} (h : convert g = .ok p')
+    {g : CFG String (BasicBlock String (CmdExt P) P)} {p' : PCFG P} (h : convert g = .ok p')
     (hnd : (g.blocks.map (·.1)).Nodup) :
     p'.entry = g.entry ∧ (p'.blocks.map (·.1)).Nodup ∧ (∀ lb ∈ g.blocks, ImgIn p'.blocks lb) ∧
       (∀ x ∈ g.blocks.map (·.1), x ∈ p'.blocks.map (·.1)) ∧
@@ -295,7 +321,7 @@ public section
 /-- `s` follows the block `b` of the passification context `c`: as a successor, or through an
     edge block of `splitCriticalEdges` that jumps to it. -/
 @[expose] def QEdge (c : PCtx) (b : PBlock Expression) (s : String) : Prop :=
-  s ∈ b.succs ∨ ∃ e ∈ b.succs, c.blocks.get? e = some (mkBlock [] [s])
+  s ∈ b.succs ∨ ∃ e ∈ b.succs, c.blocks.get? e = some (mkBlock [] s s)
 
 section
 variable {p' : PCFG Expression} (inline : Expression.Ty → Bool)
@@ -335,29 +361,32 @@ end
 /-- **The block `b` of `c` stands for the source block `b0` at `l` of `g`**: `b0` is a block of
     `g` at `l`, `b` the block of `c` at `l`, `b0`'s commands translate to `b`'s, `b` returns
     where `b0` finishes, and where `b0` branches on `gd`, its true target follows `b` with
-    `assume gd` on the way, and its false target with `assume (¬ gd)`. -/
-@[expose] def QTo (c : PCtx) (g : DetCFG) (l : String) (b0 : DetBlock String Command Expression)
+    `assume gd` on the way, and its false target with `assume (¬ gd)`; where `b0` jumps
+    nondeterministically, both its targets follow `b`. -/
+@[expose] def QTo (c : PCtx) (g : DetCFG) (l : String) (b0 : BasicBlock String Command Expression)
     (b : PBlock Expression) : Prop :=
   (l, b0) ∈ g.blocks ∧ c.blocks.get? l = some b ∧ cmdExtsToCmds b0.cmds = .ok b.cmds ∧
     (∀ md, b0.transfer = .finish md → b.succs = []) ∧
-    ∀ gd lt lf md, b0.transfer = .condGoto gd lt lf md →
-      BrTo c b gd lt ∧ BrTo c b (HasBoolOps.not gd) lf
+    (∀ gd lt lf md, b0.transfer = .condGoto gd lt lf md →
+      BrTo c b gd lt ∧ BrTo c b (HasBoolOps.not gd) lf) ∧
+    ∀ lt lf md, b0.transfer = .nondetGoto lt lf md → QEdge c b lt ∧ QEdge c b lf
 
 /-- **Every block of a source with distinct labels has its block in the passification context
     of its conversion** (`QTo`). -/
 private theorem qTo_of_mem {g : DetCFG} {p' : PCFG Expression} (hconv : convert g = .ok p')
     (hnd : (g.blocks.map (·.1)).Nodup) (inline : Expression.Ty → Bool)
     (sameDef : Expression.Expr → Expression.Expr → Bool) (dbu : Bool) (nm : Naming)
-    {l : String} {b0 : DetBlock String Command Expression} (h : (l, b0) ∈ g.blocks) :
+    {l : String} {b0 : BasicBlock String Command Expression} (h : (l, b0) ∈ g.blocks) :
     ∃ b, QTo (PCtx.ofSplit p' inline sameDef dbu nm) g l b0 b := by
   obtain ⟨-, hp, himg, -⟩ := convert_ok hconv hnd
-  obtain ⟨cmds, hc, b', hb', hcm, hfin, hcg⟩ := himg _ h
+  obtain ⟨cmds, hc, b', hb', hcm, hfin, hcg, hnj⟩ := himg _ h
   obtain ⟨b, hget, hcm2, hsucc, hnil⟩ := split_img inline sameDef dbu nm hp hb'
-  have hbr : ∀ e t tl, (tl, mkBlock [.assume "" e .empty] [t]) ∈ p'.blocks → tl ∈ b'.succs →
+  have hbr : ∀ e t tl, (tl, mkBlock [.assume "" e .empty] t t) ∈ p'.blocks → tl ∈ b'.succs →
       BrTo (PCtx.ofSplit p' inline sameDef dbu nm) b e t := fun e t tl hm hs => by
     obtain ⟨bT, hT, hTc, hTs, -⟩ := split_img inline sameDef dbu nm hp hm
-    exact .inr ⟨tl, bT, hsucc tl hs, hT, hTc, hTs t (List.mem_singleton_self t)⟩
-  refine ⟨b, h, hget, hcm2 ▸ hcm ▸ hc, fun md hf => hnil (hfin md hf), fun gd lt lf md ht => ?_⟩
+    exact .inr ⟨tl, bT, hsucc tl hs, hT, hTc, hTs t (by simp)⟩
+  refine ⟨b, h, hget, hcm2 ▸ hcm ▸ hc, fun md hf => hnil (hfin md hf), fun gd lt lf md ht => ?_,
+    fun lt lf md ht => ⟨hsucc lt (hnj lt lf md ht).1, hsucc lf (hnj lt lf md ht).2⟩⟩
   obtain ⟨h1, h2⟩ := hcg gd lt lf md ht
   exact ⟨h1.elim (fun h => .inl (hsucc lt h)) fun ⟨tl, hs, hm⟩ => hbr _ _ tl hm hs,
     h2.elim (fun h => .inl (hsucc lf h)) fun ⟨fl, hs, hm⟩ => hbr _ _ fl hm hs⟩
@@ -373,7 +402,7 @@ private theorem RPath.qedge (h : RPath c F σ0 π u σ1 tr pts) (hb : c.blocks.g
     (he : QEdge c b s) : ∃ π' pts', RPath c F σ0 π' s σ2 (tr ++ tr2) pts' := by
   rcases he with hs | ⟨e, hs, he⟩
   · exact ⟨_, _, .snoc h hb hr hs⟩
-  · have hp := RPath.snoc (.snoc h hb hr hs) he .nil (List.mem_singleton_self s)
+  · have hp := RPath.snoc (.snoc h hb hr hs) he .nil (by simp; rfl)
     rw [List.append_nil] at hp
     exact ⟨_, _, hp⟩
 
@@ -474,6 +503,15 @@ private theorem assumeExt_brTo {t1 t2 trq : List (Imperative.Event Expression)}
     · cases h
     · exact .inr ⟨_, List.mem_singleton.1 h, he⟩
 
+/-- The events of a lifted path step along a direct edge add nothing. -/
+private theorem assumeExt_nil {t1 t2 trq : List (Imperative.Event Expression)}
+    (ht : AssumeExt t1 trq) : AssumeExt (t1 ++ t2 ++ []) (trq ++ t2) := by
+  intro ev hev
+  simp only [List.append_nil, List.mem_append] at hev ⊢
+  rcases hev with h | h
+  · exact (ht ev h).imp_left .inl
+  · exact .inl (.inr h)
+
 section lift
 variable {g : DetCFG} {p' : PCFG Expression} (hconv : convert g = .ok p')
   (hnd : (g.blocks.map (·.1)).Nodup) (inline : Expression.Ty → Bool)
@@ -489,42 +527,63 @@ private theorem liftInv_step {x y : CFGConfig String Command Expression}
     (hs : StepCFGE Expression (EvalCommandE π) x ev y) :
     LiftInv (PCtx.ofSplit p' inline sameDef dbu nm) g F σ0 y (t ++ ev) := by
   cases hs with
-  | @fetch fr l s b0 hl =>
+  | @fetch fr l f m b0 hl =>
     obtain ⟨rfl, hF, πq, trq, pts, hp, hA⟩ := hI
     obtain ⟨l₁, l₂, hsplit, -⟩ := List.lookup_eq_some_iff.1 hl
     obtain ⟨b, hQ⟩ := qTo_of_mem hconv hnd inline sameDef dbu nm
       (hsplit ▸ List.mem_append_right _ (List.mem_cons_self ..) : (l, b0) ∈ fr.blocks)
-    exact ⟨rfl, hF, πq, s.store, t, trq, pts, b0, b, [], b.cmds, [], _, rfl, hp, hA, hQ, rfl,
+    exact ⟨rfl, hF, πq, m, t, trq, pts, b0, b, [], b.cmds, [], _, rfl, hp, hA, hQ, rfl,
       rfl, hQ.2.2.1, .nil⟩
   | step_cmd hc =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     obtain ⟨c', post', rfl, rfl, hcs'⟩ := cmdExtsToCmds_cons hcs
     have hc' := evalCommandE_cmd hc rfl
+    dsimp only at hF
     rw [hF] at hc'
     obtain ⟨pts', hr'⟩ := hr.snoc hc'
     exact ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre ++ [c'], post', _, pts',
       List.append_assoc .., hp, hA, hQ, htf, by simp [hcm], hcs', hr'⟩
-  | @goto_true fr l cnd lt lf md s he =>
+  | @goto_true fr l cnd lt lf md f m he =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     cases hcs
     rw [List.reverse_nil, List.append_nil] at hcm
     subst hcm
-    obtain ⟨hbr, -⟩ := hQ.2.2.2.2 cnd lt lf md htf.symm
+    obtain ⟨hbr, -⟩ := hQ.2.2.2.2.1 cnd lt lf md htf.symm
     obtain ⟨π', pts', extra, hx, hp'⟩ := hp.brTo hQ.2.1 hr hbr
+    dsimp only at hF
+    unfold CFGBranchCond at he
     exact ⟨rfl, hF, π', _, pts', hp', assumeExt_brTo hA hx (hF ▸ he)⟩
-  | @goto_false fr l cnd lt lf md s he =>
+  | @goto_false fr l cnd lt lf md f m he =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     cases hcs
     rw [List.reverse_nil, List.append_nil] at hcm
     subst hcm
-    obtain ⟨-, hbr⟩ := hQ.2.2.2.2 cnd lt lf md htf.symm
+    obtain ⟨-, hbr⟩ := hQ.2.2.2.2.1 cnd lt lf md htf.symm
     obtain ⟨π', pts', extra, hx, hp'⟩ := hp.brTo hQ.2.1 hr hbr
+    dsimp only at hF
+    unfold CFGBranchCond at he
     exact ⟨rfl, hF, π', _, pts', hp', assumeExt_brTo hA hx
-      ((hB s.store cnd).2.1 (hF ▸ he))⟩
-  | @finish fr l md s =>
+      ((hB m cnd).2.1 (hF ▸ he))⟩
+  | @nondet_true fr l lt lf md f m =>
+    obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
+      hcm, hcs, hr⟩ := hI
+    cases hcs
+    rw [List.reverse_nil, List.append_nil] at hcm
+    subst hcm
+    obtain ⟨π', pts', hp'⟩ := hp.qedge hQ.2.1 hr (hQ.2.2.2.2.2 lt lf md htf.symm).1
+    exact ⟨rfl, hF, π', _, pts', by simpa using hp', assumeExt_nil hA⟩
+  | @nondet_false fr l lt lf md f m =>
+    obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
+      hcm, hcs, hr⟩ := hI
+    cases hcs
+    rw [List.reverse_nil, List.append_nil] at hcm
+    subst hcm
+    obtain ⟨π', pts', hp'⟩ := hp.qedge hQ.2.1 hr (hQ.2.2.2.2.2 lt lf md htf.symm).2
+    exact ⟨rfl, hF, π', _, pts', by simpa using hp', assumeExt_nil hA⟩
+  | @finish fr l md f m =>
     obtain ⟨rfl, hF, πq, σ1, t1, trq, pts, b0, b, pre, post, t2, pts2, rfl, hp, hA, hQ, htf,
       hcm, hcs, hr⟩ := hI
     cases hcs
@@ -593,7 +652,7 @@ theorem convert_lift_atBlock {g' : DetCFG} {l : String}
     translation of the residual commands `cs`, and no successor when the transfer `tf` is
     `finish`. -/
 theorem convert_lift_inBlock {g' : DetCFG} {l : String} {cs : List Command}
-    {tf : DetTransferCmd String Expression}
+    {tf : TransferCmd String Expression}
     (h : StepCFGStarE Expression (EvalCommandE π) (.atBlock g g.entry ρ) tr
       (.inBlock g' l cs tf ρ')) :
     let c := PCtx.ofSplit p' inline sameDef dbu nm
@@ -639,19 +698,30 @@ From `DeclsDominateReads g` for a DetCFG `g` and `convert g = .ok p'`, the decla
 
 /-- The output `bs` of `convert` for the source block `lb`. -/
 @[expose] def ConvPiece {P : PureExpr} [HasBool P] [HasBoolOps P]
-    (lb : String × DetBlock String (CmdExt P) P) (bs : List (String × PBlock P)) : Prop :=
+    (lb : String × BasicBlock String (CmdExt P) P) (bs : List (String × PBlock P)) : Prop :=
   ∃ T T', convertBlock T lb.1 lb.2 = .ok (bs, T')
+
+/-- Every block `convertBlock` returns is nondeterministic: it returns, or jumps on no
+    condition (a branch's guard moves to the `assume`s of its bridges). -/
+theorem convertBlock_nondet {P : PureExpr} [HasBool P] [HasBoolOps P]
+    {taken : Std.HashSet String} {l : String} {b : BasicBlock String (CmdExt P) P}
+    {bs : List (String × PBlock P)} {t' : Std.HashSet String}
+    (h : convertBlock taken l b = .ok (bs, t')) : ∀ x ∈ bs, x.2.isGuardFree := by
+  obtain ⟨cmds, -, ⟨_, -, -, rfl⟩ | ⟨_, _, _, -, -, rfl⟩ | ⟨_, _, _, _, _, _, -, -, -, -, -, rfl⟩ |
+    ⟨_, _, _, -, -, rfl⟩⟩ := convertBlock_ok h <;>
+    simp +contextual [BasicBlock.isGuardFree, mkBlock, mkRetBlock, bridgeT, bridgeF,
+      TransferCmd.isGuardFree, ExprOrNondet.isDet]
 
 /-- `outs` lists one piece (`ConvPiece`) per block of `L`, in order. -/
 @[expose] def Pieces {P : PureExpr} [HasBool P] [HasBoolOps P]
-    (L : List (String × DetBlock String (CmdExt P) P)) (outs : List (List (String × PBlock P))) :
+    (L : List (String × BasicBlock String (CmdExt P) P)) (outs : List (List (String × PBlock P))) :
     Prop :=
   ∃ h : outs.length = L.length, ∀ i (hi : i < L.length), ConvPiece L[i] (outs[i]'(h ▸ hi))
 
 /-- A successful run of `convert`'s block loop over `L` appends one piece (`Pieces`) per block of
     `L` to the blocks it started with. -/
 private theorem foldlM_convStep_pieces {P : PureExpr} [HasBool P] [HasBoolOps P] :
-    ∀ (L : List (String × DetBlock String (CmdExt P) P)) st st', L.foldlM convStep st = .ok st' →
+    ∀ (L : List (String × BasicBlock String (CmdExt P) P)) st st', L.foldlM convStep st = .ok st' →
       ∃ outs, Pieces L outs ∧ st'.2.toList = st.2.toList ++ outs.flatten
   | [], st, st', h => by cases h; exact ⟨[], ⟨rfl, fun _ h => absurd h (by simp)⟩, by simp⟩
   | x :: L, st, st', h => by
@@ -668,7 +738,7 @@ private theorem foldlM_convStep_pieces {P : PureExpr} [HasBool P] [HasBoolOps P]
 
 /-- **`convert` is the concatenation of one piece per source block.** -/
 theorem convert_pieces {P : PureExpr} [HasBool P] [HasBoolOps P]
-    {g : CFG String (DetBlock String (CmdExt P) P)} {p' : PCFG P} (h : convert g = .ok p') :
+    {g : CFG String (BasicBlock String (CmdExt P) P)} {p' : PCFG P} (h : convert g = .ok p') :
     ∃ outs, Pieces g.blocks outs ∧ p'.blocks = outs.flatten := by
   rw [convert_eq] at h
   cases hf : g.blocks.foldlM convStep (Std.HashSet.ofList (g.blocks.map (·.1)), #[]) with
@@ -678,25 +748,40 @@ theorem convert_pieces {P : PureExpr} [HasBool P] [HasBoolOps P]
     obtain ⟨outs, h1, h2⟩ := foldlM_convStep_pieces _ _ _ hf
     exact ⟨outs, h1, by simpa using h2⟩
 
+/-- **`convert` returns a well-formed passification CFG**: every block is nondeterministic
+    (`PCFG.AllGuardFree`). -/
+theorem convert_allGuardFree {P : PureExpr} [HasBool P] [HasBoolOps P]
+    {g : CFG String (BasicBlock String (CmdExt P) P)} {p' : PCFG P} (h : convert g = .ok p') :
+    p'.AllGuardFree := by
+  obtain ⟨outs, ⟨hlen, hpc⟩, hpe⟩ := convert_pieces h
+  intro x hx
+  rw [hpe, List.mem_flatten] at hx
+  obtain ⟨_, hl, hx⟩ := hx
+  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.1 hl
+  obtain ⟨_, _, hc⟩ := hpc i (hlen ▸ hi)
+  exact convertBlock_nondet hc x hx
+
 /-- **The shape of one piece**: the commands translate, and the piece is the image block alone,
     with successors among the source's targets, or, for a branch, the image block with two
     successors labelling the bridges to the targets. -/
-theorem piece_cases {lb : String × DetBlock String Command Expression}
+theorem piece_cases {lb : String × BasicBlock String Command Expression}
     {bs : List (String × PBlock Expression)} (h : ConvPiece lb bs) :
     ∃ cmds, cmdExtsToCmds lb.2.cmds = .ok cmds ∧
-      ((∃ ss md, (∀ s ∈ ss, s ∈ lb.2.transfer.targets) ∧
-          bs = [(lb.1, { mkBlock cmds ss md with md := lb.2.md })]) ∨
+      ((∃ tr : TransferCmd String Expression, (∀ s ∈ tr.targets, s ∈ lb.2.transfer.targets) ∧
+          bs = [(lb.1, { cmds, transfer := tr, md := lb.2.md })]) ∨
         ∃ gd lt lf md tl fl, lb.2.transfer = .condGoto gd lt lf md ∧
-          bs = [(lb.1, { mkBlock cmds [tl, fl] md with md := lb.2.md }), (tl, bridgeT gd lt),
+          bs = [(lb.1, { mkBlock cmds tl fl md with md := lb.2.md }), (tl, bridgeT gd lt),
             (fl, bridgeF gd lf)]) := by
   obtain ⟨T, T', hc⟩ := h
-  obtain ⟨cmds, hcm, h1 | h2 | h3⟩ := convertBlock_ok hc
+  obtain ⟨cmds, hcm, h1 | h2 | h3 | h4⟩ := convertBlock_ok hc
   · obtain ⟨md, -, -, rfl⟩ := h1
-    exact ⟨cmds, hcm, .inl ⟨[], md, by simp, rfl⟩⟩
+    exact ⟨cmds, hcm, .inl ⟨.finish md, by simp, rfl⟩⟩
   · obtain ⟨gd, lt, md, ht, -, rfl⟩ := h2
-    exact ⟨cmds, hcm, .inl ⟨[lt], md, by simp [ht, DetTransferCmd.targets], rfl⟩⟩
+    exact ⟨cmds, hcm, .inl ⟨.nondetGoto lt lt md, by simp [ht], rfl⟩⟩
   · obtain ⟨gd, lt, lf, md, tl, fl, ht, -, -, -, -, rfl⟩ := h3
     exact ⟨cmds, hcm, .inr ⟨gd, lt, lf, md, tl, fl, ht, rfl⟩⟩
+  · obtain ⟨lt, lf, md, ht, -, rfl⟩ := h4
+    exact ⟨cmds, hcm, .inl ⟨.nondetGoto lt lf md, fun s hs => by rw [ht]; exact hs, rfl⟩⟩
 
 section shape
 variable {g : DetCFG} {p' : PCFG Expression} {outs : List (List (String × PBlock Expression))}
@@ -765,7 +850,7 @@ include hF
 /-- The piece of a source block contains a block under the source block's label. -/
 private theorem piece_label (j : Nat) (hj : j < g.blocks.length) :
     g.blocks[j].1 ∈ (outs[j]'(hF.1 ▸ hj)).map (·.1) := by
-  obtain ⟨cmds, -, ⟨ss, md, -, h⟩ | ⟨gd, lt, lf, md, tl, fl, -, h⟩⟩ := piece_cases (hF.2 j hj) <;>
+  obtain ⟨cmds, -, ⟨tr, -, h⟩ | ⟨gd, lt, lf, md, tl, fl, -, h⟩⟩ := piece_cases (hF.2 j hj) <;>
     simp [h]
 
 /-- A successor of a block of a piece is a target of the piece's source block, or a label of the
@@ -775,23 +860,22 @@ private theorem piece_succ (k : Nat) (hk : k < g.blocks.length)
     {s : String} (hs : s ∈ bx.succs) :
     s ∈ g.blocks[k].2.transfer.targets ∨
       (s ∈ (outs[k]'(hF.1 ▸ hk)).map (·.1) ∧ x = g.blocks[k].1) := by
-  obtain ⟨cmds, -, ⟨ss, md, hss, h⟩ | ⟨gd, lt, lf, md, tl, fl, ht, h⟩⟩ := piece_cases (hF.2 k hk)
+  obtain ⟨cmds, -, ⟨tr, hss, h⟩ | ⟨gd, lt, lf, md, tl, fl, ht, h⟩⟩ := piece_cases (hF.2 k hk)
   · rw [h, List.mem_singleton] at hx
     cases hx
     exact .inl (hss s hs)
   · have htg : lt ∈ g.blocks[k].2.transfer.targets ∧ lf ∈ g.blocks[k].2.transfer.targets :=
-      ht ▸ DetTransferCmd.condGoto_targets
+      ht ▸ TransferCmd.mem_targets_goto
     rw [h] at hx ⊢
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hx
     rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · refine .inr ⟨?_, rfl⟩
-      simp only [PBlock.succs, mkBlock, NondetTransferCmd.targets, List.mem_cons,
-        List.not_mem_nil, or_false] at hs
+      simp only [PBlock.succs, mkBlock, TransferCmd.mem_targets_nondetGoto] at hs
       rcases hs with rfl | rfl <;> simp
-    · simp only [PBlock.succs, bridgeT, mkBlock, NondetTransferCmd.targets,
+    · simp only [PBlock.succs, bridgeT, mkBlock, TransferCmd.targets_nondetGoto_self,
         List.mem_singleton] at hs
       exact .inl (hs ▸ htg.1)
-    · simp only [PBlock.succs, bridgeF, mkBlock, NondetTransferCmd.targets,
+    · simp only [PBlock.succs, bridgeF, mkBlock, TransferCmd.targets_nondetGoto_self,
         List.mem_singleton] at hs
       exact .inl (hs ▸ htg.2)
 
@@ -801,7 +885,7 @@ include hpe hp hcl
 private theorem piece_brOf (i : Nat) (hi : i < g.blocks.length) {cmds : List (Cmd Expression)}
     {gd : Expression.Expr} {lt lf : String} {md : MetaData Expression} {tl fl : String}
     (ht : g.blocks[i].2.transfer = .condGoto gd lt lf md)
-    (h : outs[i]'(hF.1 ▸ hi) = [(g.blocks[i].1, { mkBlock cmds [tl, fl] md with
+    (h : outs[i]'(hF.1 ▸ hi) = [(g.blocks[i].1, { mkBlock cmds tl fl md with
       md := g.blocks[i].2.md }), (tl, bridgeT gd lt), (fl, bridgeF gd lf)]) :
     BrOf g p' g.blocks[i].1 tl ∧ BrOf g p' g.blocks[i].1 fl := by
   rw [hpe] at hp
@@ -830,11 +914,9 @@ private theorem piece_brOf (i : Nat) (hi : i < g.blocks.length) {cmds : List (Cm
   have hl : ∀ a, a = tl ∨ a = fl → a ∈ (outs[i]'(hF.1 ▸ hi)).map (·.1) := by
     rintro a (rfl | rfl) <;> rw [h] <;> simp
   have hb0 : (g.blocks[i].1, g.blocks[i].2) ∈ g.blocks := List.getElem_mem hi
-  refine ⟨⟨hnot _ (hl _ (.inl rfl)) (Ne.symm hnd.1.1), ⟨_, hmain, by simp [PBlock.succs, mkBlock,
-      NondetTransferCmd.targets]⟩, hone _ (hl _ (.inl rfl)) (Ne.symm hnd.1.1),
+  refine ⟨⟨hnot _ (hl _ (.inl rfl)) (Ne.symm hnd.1.1), ⟨_, hmain, by simp [PBlock.succs, mkBlock]⟩, hone _ (hl _ (.inl rfl)) (Ne.symm hnd.1.1),
       _, gd, lt, lf, md, hb0, ht, .inl hT⟩,
-    ⟨hnot _ (hl _ (.inr rfl)) (Ne.symm hnd.1.2), ⟨_, hmain, by simp [PBlock.succs, mkBlock,
-      NondetTransferCmd.targets]⟩, hone _ (hl _ (.inr rfl)) (Ne.symm hnd.1.2),
+    ⟨hnot _ (hl _ (.inr rfl)) (Ne.symm hnd.1.2), ⟨_, hmain, by simp [PBlock.succs, mkBlock]⟩, hone _ (hl _ (.inr rfl)) (Ne.symm hnd.1.2),
       _, gd, lt, lf, md, hb0, ht, .inr hFb⟩⟩
 
 /-- **The shape of the blocks of `convert`'s output**: a block at a label of `g` translates the
@@ -847,7 +929,7 @@ private theorem p_shape {x : String} {bx : PBlock Expression} (hx : (x, bx) ∈ 
   obtain ⟨i, hi, hxi⟩ := mem_piece hF (hpe ▸ hx)
   have hb0 : (g.blocks[i].1, g.blocks[i].2) ∈ g.blocks := List.getElem_mem hi
   have hgl : g.blocks[i].1 ∈ g.blocks.map (·.1) := List.mem_map_of_mem hb0
-  obtain ⟨cmds, hc, ⟨ss, md, hss, h⟩ | ⟨gd, lt, lf, md, tl, fl, ht, h⟩⟩ := piece_cases (hF.2 i hi)
+  obtain ⟨cmds, hc, ⟨tr, hss, h⟩ | ⟨gd, lt, lf, md, tl, fl, ht, h⟩⟩ := piece_cases (hF.2 i hi)
   · rw [h] at hxi
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.1 hxi)
     exact .inl ⟨hgl, _, hb0, hc, fun s hs => .inl (hss s hs)⟩
@@ -856,8 +938,7 @@ private theorem p_shape {x : String} {bx : PBlock Expression} (hx : (x, bx) ∈ 
     simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hxi
     rcases hxi with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · refine .inl ⟨hgl, _, hb0, hc, fun s hs => .inr ?_⟩
-      simp only [PBlock.succs, mkBlock, NondetTransferCmd.targets, List.mem_cons,
-        List.not_mem_nil, or_false] at hs
+      simp only [PBlock.succs, mkBlock, TransferCmd.mem_targets_nondetGoto] at hs
       rcases hs with rfl | rfl
       · exact hbT
       · exact hbF
@@ -874,7 +955,7 @@ end shape2
     of `w` (`BrOf`), or an edge block of `q` jumping to a target or a bridge of `w`. -/
 @[expose] def After (g : DetCFG) (p' q : PCFG Expression) (w v : String) : Prop :=
   v = w ∨ BrOf g p' w v ∨
-  (v ∉ p'.blocks.map (·.1) ∧ ∃ t, (v, mkBlock [] [t]) ∈ q.blocks ∧ (GTarget g w t ∨ BrOf g p' w t))
+  (v ∉ p'.blocks.map (·.1) ∧ ∃ t, (v, mkBlock [] t t) ∈ q.blocks ∧ (GTarget g w t ∨ BrOf g p' w t))
 
 /-- In a list with distinct keys, two entries with the same key have the same value. -/
 private theorem lookup_unique {B : Type} {L : List (String × B)} (hnd : (L.map (·.1)).Nodup)
@@ -915,19 +996,19 @@ private theorem after_step {w v v' : String} (hw : w ∈ g.blocks.map (·.1))
     · exact absurd hw hno
   · obtain ⟨-, -, -, b0, gd, lt, lf, md, hb0, ht, hbr'⟩ := hbr
     have htg : GTarget g w lt ∧ GTarget g w lf :=
-      ⟨⟨b0, hb0, ht ▸ DetTransferCmd.condGoto_targets.1⟩,
-        ⟨b0, hb0, ht ▸ DetTransferCmd.condGoto_targets.2⟩⟩
+      ⟨⟨b0, hb0, ht ▸ TransferCmd.mem_targets_goto.1⟩,
+        ⟨b0, hb0, ht ▸ TransferCmd.mem_targets_goto.2⟩⟩
     rcases hbr' with hb | hb
     · refine hedge hb fun s hs' => .inl ?_
-      simp only [PBlock.succs, bridgeT, mkBlock, NondetTransferCmd.targets,
+      simp only [PBlock.succs, bridgeT, mkBlock, TransferCmd.targets_nondetGoto_self,
         List.mem_singleton] at hs'
       exact hs' ▸ htg.1
     · refine hedge hb fun s hs' => .inl ?_
-      simp only [PBlock.succs, bridgeF, mkBlock, NondetTransferCmd.targets,
+      simp only [PBlock.succs, bridgeF, mkBlock, TransferCmd.targets_nondetGoto_self,
         List.mem_singleton] at hs'
       exact hs' ▸ htg.2
   · obtain rfl := lookup_unique hqn hv ht
-    simp only [PBlock.succs, mkBlock, NondetTransferCmd.targets, List.mem_singleton] at hs
+    simp only [PBlock.succs, mkBlock, TransferCmd.targets_nondetGoto_self, List.mem_singleton] at hs
     subst hs
     exact hgt.elim .inr fun h => .inl (.inr (.inl h))
 
@@ -1042,7 +1123,7 @@ end transport
 
 /-- A block whose commands translate to those of `bd` and that declares `y` makes `bd` declare
     the key of `y`. -/
-private theorem declaresKey_of {b0 : DetBlock String Command Expression} {bd : PBlock Expression}
+private theorem declaresKey_of {b0 : BasicBlock String Command Expression} {bd : PBlock Expression}
     {y : Expression.Ident} (hcm : b0.cmds = bd.cmds.map .cmd) (h : BlockDeclares b0 y) :
     DeclaresKey bd (toString y) := by
   obtain ⟨c, hc, hy⟩ := h

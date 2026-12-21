@@ -119,30 +119,35 @@ local macro "cmd_unfold " h:ident hκ:ident : tactic => do
          | (right; right; simp only [RE.vars, List.mem_cons, true_or, or_true]; done))))
 
 include iWL in
-/-- The output of the walk of a command, an `exit` or a type declaration under a variable
+/-- The output of the walk of a command or an `exit` under a variable
     context with an obligation following it only assigns names the walk assigns, names it
     declares and variables of the context. -/
 private theorem cmd_tgt (hκ : κ ≠ .top) {s : PStmt P}
-    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md) ∨ (∃ t md, s = .typeDecl t md))
+    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md))
     {st st' : WSt P} (h : (wpStmt κ d true s).run st = .ok (r, st')) :
     ∀ it ∈ r.out.toList, ∀ y, it.tgt = some y →
       r.A.contains y = true ∨ InitIn r.out.toList y ∨ y ∈ RE.vars κ := by
-  rcases hs with ⟨c, rfl⟩ | ⟨l, md, rfl⟩ | ⟨t, md, rfl⟩
+  rcases hs with ⟨c, rfl⟩ | ⟨l, md, rfl⟩
   · cases c with
     | call => simp only [wpStmt] at h; cases h
     | cmd c =>
       cases c with
-      | init _ _ e _ | set _ e _ =>
+      | init _ _ e _ =>
         cases e <;>
-          simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h <;>
+          simp only [wpStmt, pure_bind] at h <;>
           cases κ <;> cmd_unfold h hκ
+      | set loc e _ =>
+        rcases P.loc_cases loc with ⟨x, rfl⟩ | hnone
+        · cases e <;>
+            simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind,
+              P.toIdent?_ofIdent] at h <;>
+            cases κ <;> cmd_unfold h hκ
+        · nomatch (wpStmt_set_none hnone h).1
       | _ =>
         simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
         cmd_unfold h hκ
   · unfold wpStmt at h
     cases κ <;> cmd_unfold h hκ
-  · simp only [wpStmt] at h
-    cmd_unfold h hκ
 
 /-- The scope facts of the walk of a fragment reading `V` well scoped from `S`, from `s` to `s'`
     with result `r`: the names its output declares are no renamings after it; an assigned name,
@@ -173,10 +178,10 @@ structure ArmX (κ : RE P) (S V : List P.Ident) (s s' : WSt P) (r : WRes P) : Pr
     InitIn r.out.toList y ∨ y ∈ RE.vars κ ∨ ∃ z ∈ S, curName s' z = some y
 
 include iWL in
-/-- The walk of a command, an `exit` or a type declaration under a variable context with an
+/-- The walk of a command or an `exit` under a variable context with an
     obligation following it has the facts of `ArmX` when it has those of `ArmScope`. -/
 private theorem ArmX.of_cmd (hκ : κ ≠ .top) {s : PStmt P}
-    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md) ∨ (∃ t md, s = .typeDecl t md))
+    (hs : (∃ c, s = .cmd c) ∨ (∃ l md, s = .exit l md))
     {S V : List P.Ident} {st st' : WSt P} (h : (wpStmt κ d true s).run st = .ok (r, st'))
     (X : ArmScope S V st st' r) :
     ArmX κ S V st st' r :=
@@ -366,10 +371,11 @@ theorem liveAdd_keepC {u : Unit} (h : (liveAdd xs).run s = .ok (u, s')) (y : P.I
 
 /-- The scope facts of the walk of a deterministic `set` with an obligation following it. -/
 private theorem set_det_x (hκ : κ ≠ .top) {e : P.Expr} {md : MetaData P} {Lc S : List P.Ident}
-    (h : (wpStmt κ d true (.cmd (.cmd (.set x (.det e) md)))).run s = .ok (r, s'))
-    (hS : Stmt.WellScoped Lc S (.cmd (.cmd (.set x (.det e) md)))) :
-    ArmScope S (Block.freeVars [.cmd (.cmd (.set x (.det e) md))]) s s' r := by
-  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h
+    (h : (wpStmt κ d true (.cmd (.cmd (.set (P.ofIdent x) (.det e) md)))).run s = .ok (r, s'))
+    (hS : Stmt.WellScoped Lc S (.cmd (.cmd (.set (P.ofIdent x) (.det e) md)))) :
+    ArmScope S (Block.freeVars [.cmd (.cmd (.set (P.ofIdent x) (.det e) md))]) s s' r := by
+  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind,
+    P.toIdent?_ofIdent] at h
   peel h ⟨⟨we, rd⟩, s1, h1⟩ ⟨n, s2, h2⟩ ⟨_, s3, h3⟩ ⟨_, s4, h4⟩ rfl
   obtain ⟨hl1, hc1, hrd⟩ := wRen_live h1
   obtain ⟨hl2, hc2, -⟩ := wName_nmx h2
@@ -381,7 +387,7 @@ private theorem set_det_x (hκ : κ ≠ .top) {e : P.Expr} {md : MetaData P} {Lc
     (((liveAdd_ls h3).1.trans (liveAdd_ls h4).1).mono fun _ h => h.elim id id).pre
       (hl2.trans hl1) (hc2.trans hc1), fun n ty v hit => (by cases Rope.mem_one hit)⟩
   · cases contains_one hm
-    exact .inl ⟨x, hS.1, by simp [Block.freeVars, Stmt.freeVars], hcur x _ (wName_curName h2),
+    exact .inl ⟨x, hS.1 x (by simp), by simp [Block.freeVars, Stmt.freeVars], hcur x _ (wName_curName h2),
       liveAdd_keepC h4 _ ((liveAdd_ls (E := fun _ => False) h3).2 _ (List.mem_singleton_self _))⟩
   · have hm' : m ∈ rd := by simpa using hm
     obtain ⟨y, hy, hcy⟩ := hrd m hm'
@@ -391,11 +397,13 @@ private theorem set_det_x (hκ : κ ≠ .top) {e : P.Expr} {md : MetaData P} {Lc
 
 /-- The scope facts of the walk of a nondeterministic `set` with an obligation following it. -/
 private theorem set_nondet_x (hκ : κ ≠ .top) {md : MetaData P} {Lc S : List P.Ident}
-    (h : (wpStmt κ d true (.cmd (.cmd (.set x .nondet md)))).run s = .ok (r, s')) (hwf : WFSt s)
+    (h : (wpStmt κ d true (.cmd (.cmd (.set (P.ofIdent x) .nondet md)))).run s = .ok (r, s'))
+    (hwf : WFSt s)
     (hx : ∀ b j, x = freshName b j → s.avoid.contains x = true)
-    (hS : Stmt.WellScoped Lc S (.cmd (.cmd (.set x .nondet md)))) :
-    ArmScope S (Block.freeVars [.cmd (.cmd (.set x .nondet md))]) s s' r := by
-  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind] at h
+    (hS : Stmt.WellScoped Lc S (.cmd (.cmd (.set (P.ofIdent x) .nondet md)))) :
+    ArmScope S (Block.freeVars [.cmd (.cmd (.set (P.ofIdent x) .nondet md))]) s s' r := by
+  simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, pure_bind,
+    P.toIdent?_ofIdent] at h
   peel h ⟨n, s2, h2⟩ ⟨xh, s3, h3⟩ ⟨_, s4, h4⟩ rfl
   obtain ⟨hl2, hc2, -⟩ := wName_nmx h2
   obtain ⟨-, n3, t3, hl3, hc3, -, c3, -⟩ := wFreshLike_laidSame h3
@@ -417,7 +425,7 @@ private theorem set_nondet_x (hκ : κ ≠ .top) {md : MetaData P} {Lc S : List 
       · simp [hx b j he, m2.avoid] at ha
     · exact hwf.nm_ne_new hy he (Nat.le_trans m2.next hj)
   · cases contains_one hm
-    refine .inl ⟨x, hS, by simp [Block.freeVars, Stmt.freeVars], ?_,
+    refine .inl ⟨x, hS x (by simp), by simp [Block.freeVars, Stmt.freeVars], ?_,
       (liveAdd_ls (E := fun _ => False) h4).2 _
       (List.mem_cons_self ..)⟩
     rw [liveAdd_cur h4, curName_eq_of_nm_taken n3 t3]
@@ -918,14 +926,16 @@ theorem wpStmt_scope [LawfulHasFvar P] [LawfulHasFvars P] {κ : RE P} (hκ : κ 
   | .cmd (.cmd (.init x ty .nondet md)), _, _, _, S, h, hwf, hav, hS, _ =>
     .of_cmd hκ (by simp) h <| init_nondet_x h hwf (hav x (by simp [Stmt.idents]))
       (fun z hz => hav z (by simp [hz])) hS.1
-  | .cmd (.cmd (.set x (.det e) md)), _, _, _, _, h, _, _, hS, _ =>
-    .of_cmd hκ (by simp) h (set_det_x hκ h hS)
-  | .cmd (.cmd (.set x .nondet md)), _, _, _, _, h, hwf, hav, hS, _ =>
-    .of_cmd hκ (by simp) h (set_nondet_x hκ h hwf (hav x (by simp [Stmt.idents])) hS)
+  | .cmd (.cmd (.set loc rhs md)), _, _, _, _, h, hwf, hav, hS, _ => by
+    rcases P.loc_cases loc with ⟨x, rfl⟩ | hnone
+    · cases rhs
+      · exact .of_cmd hκ (by simp) h (set_det_x hκ h hS)
+      · exact .of_cmd hκ (by simp) h (set_nondet_x hκ h hwf (hav x (by simp [Stmt.idents])) hS)
+    · nomatch (wpStmt_set_none hnone h).1
   | .cmd (.cmd (.assume ..)), _, _, _, _, h, _, _, hS, _
   | .cmd (.cmd (.assert ..)), _, _, _, _, h, _, _, hS, _
   | .cmd (.cmd (.cover ..)), _, _, _, _, h, _, _, hS, _
-  | .cmd (.call ..), _, _, _, _, h, _, _, hS, _ | .typeDecl .., _, _, _, _, h, _, _, hS, _ => by
+  | .cmd (.call ..), _, _, _, _, h, _, _, hS, _ => by
     refine .of_cmd hκ (by simp) h ?_
     simp only [wpStmt, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
     first
@@ -1216,8 +1226,7 @@ theorem wpStmt_exitMin [LawfulHasIdent P] {κ : RE P} (hκ : κ ≠ .top) (d : N
       obtain ⟨σ', rfl⟩ := outcome_proj_exit ho
       obtain ⟨t, ht, htl⟩ := wpList_exitMin hκE d ess hE hD4 (hl4 ▸ hL) hr l σ' rfl
       exact hm ▸ minOpt_le (.inr ⟨t, ht, hl4 ▸ htl⟩)
-  | .cmd _, _, _, _, _, _, _, _, _, _, _, hr, _, _, ho
-  | .typeDecl .., _, _, _, _, _, _, _, _, _, _, hr, _, _, ho => by
+  | .cmd _, _, _, _, _, _, _, _, _, _, _, hr, _, _, ho => by
     cases hr <;> cases ho
   | .loop .., _, _, _, h, _, _, _, _, _, _, _, _, _, _
   | .ite .nondet .., _, _, _, h, _, _, _, _, _, _, _, _, _, _ => by

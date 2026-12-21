@@ -122,14 +122,14 @@ def perFieldOpsTyped : Bool :=
     let typeTag := tcon LowerComposites.typeTagTy
     let refTy := Lambda.LMonoTy.arrow composite Lambda.LMonoTy.int
     let readOk := match ops.readField { owner := "Account", field := "balance" }
-        (.fvar default ⟨"o", ()⟩ none) with
+        (.read default (.var ⟨"o", ()⟩) none) with
       | .ok e =>
           headOpHasType "select" (Lambda.LMonoTy.arrow mapInt
             (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.int)) e &&
           containsOpWithType LowerComposites.refAccessor refTy e
       | .error _ => false
     let writeOk := match ops.writeField { owner := "Account", field := "balance" }
-        (.fvar default ⟨"o", ()⟩ none) (.fvar default ⟨"v", ()⟩ none) .empty with
+        (.read default (.var ⟨"o", ()⟩) none) (.read default (.var ⟨"v", ()⟩) none) .empty with
       | .ok [.cmd (.set _ (.det e) _)] =>
           headOpHasType "update" (Lambda.LMonoTy.arrow mapInt
             (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
@@ -145,14 +145,14 @@ def perFieldOpsTyped : Bool :=
           headOpHasType "Int.Add" (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
             (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.int)) next
       | _ => false
-    let allocated := ops.allocated (.fvar default ⟨"o", ()⟩ none)
+    let allocated := ops.allocated (.read default (.var ⟨"o", ()⟩) none)
     readOk && writeOk && allocOk &&
       headOpHasType "Int.Lt" (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
         (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.bool)) allocated &&
       containsOpWithType LowerComposites.refAccessor refTy allocated &&
       headOpHasType "Int.Le" (Lambda.LMonoTy.arrow Lambda.LMonoTy.int
         (Lambda.LMonoTy.arrow Lambda.LMonoTy.int Lambda.LMonoTy.bool))
-        (ops.monotone (.fvar default ⟨"n0", ()⟩ none) (.fvar default ⟨"n1", ()⟩ none))
+        (ops.monotone (.read default (.var ⟨"n0", ()⟩) none) (.read default (.var ⟨"n1", ()⟩) none))
 
 #guard perFieldOpsTyped
 
@@ -170,14 +170,15 @@ datatype $Composite {
   $MkComposite(ref : int, typeTag : $TypeTag)
 };
 procedure deposit (a : $Composite, v : int, $heapNext : int, inout $heap$Account.balance : Map int int)
-cfg $cteEntry {
+spec {
+  free requires [requires_0]: int.lt($Composite..ref!(a), $heapNext);
+  free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
+  } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag;
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    var $fieldValue2 : int;
-    assume [allocated]: int.lt($Composite..ref!(a), $heapNext);
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -186,21 +187,22 @@ cfg $cteEntry {
   b0: {
     var b : int;
     b := $heap$Account.balance[$Composite..ref!(a)];
-    $fieldValue2 := int.add(b, v);
-    $heap$Account.balance[$Composite..ref!(a)] := $fieldValue2;
+    $heap$Account.balance[$Composite..ref!(a)] := int.add(b, v);
     return;
   }
 };
 procedure client (a : $Composite, b : $Composite, $heapNext : int, inout $heap$Account.balance : Map int int, $heap$Account.count : Map int int)
-cfg $cteEntry {
+spec {
+  free requires [requires_0]: int.lt($Composite..ref!(a), $heapNext);
+  free requires [requires_1]: int.lt($Composite..ref!(b), $heapNext);
+  free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
+  } cfg $cteEntry {
   $cteEntry: {
     assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag;
     assume [constraint_Account_1]: $Composite..typeTag!(b) == Account$TypeTag;
-    goto $heapEntry;
+    goto $heap$entry;
   }
-  $heapEntry: {
-    assume [allocated]: int.lt($Composite..ref!(a), $heapNext);
-    assume [allocated]: int.lt($Composite..ref!(b), $heapNext);
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -366,9 +368,11 @@ allocKeptFalse: ❓ unknown
 /-! ## Allocators, bodiless callees and the Java prelude
 
 - `transKept`: `allocTwice` allocates through `alloc`, so it is an allocator by the fixpoint; the
-  snapshot and `heapMonotone` are emitted around the call, and `x.balance` is kept.
-- `dispatchKept`: `Base$m` does nothing and `Sub$m` allocates; the virtual call becomes a
-  dispatch over both, and `x.balance` is kept across it.
+  snapshot and `heapMonotone` are emitted around the call. The program has the prelude `java`,
+  so each `new Account` initializes `balance` and `count` to `0` (the JVM's defaults), a write
+  of the `balance` map, and `x.balance` is not known after the call.
+- `dispatchKept`: `Base$m` does nothing and `Sub$m` allocates, initializing `balance` as above;
+  the virtual call becomes a dispatch over both, and `x.balance` is not known after it.
 - `stubUnknown`: `libAll` has no body, so it writes every map, and `x.count` is not kept.
 - `stubModifiesNone`: `libNone` has no body and an empty `modifies` clause. The heap is not a
   global the clause can name, so the lowering adds its globals to every clause, and `x.count` is
@@ -465,8 +469,8 @@ def allocators : Wire.Program :=
       divKept] }
 
 /--
-info: transKept: ✅ pass
-dispatchKept: ✅ pass
+info: transKept: ❓ unknown
+dispatchKept: ❓ unknown
 stubUnknown: ❌ fail
 stubModifiesNone: ❌ fail
 opaqueKept: ❌ fail
@@ -637,8 +641,9 @@ freshIsZero: ❓ unknown
 
 /-! ## Refusals
 
-A program whose names would clash with the lowering's is refused under `perField`: a parameter
-or assignment target with the prefix `$heap`, and two fields whose maps would get the same name. -/
+A program whose names would clash with the lowering's is refused: a parameter or assignment
+target with the prefix `$heap`, which every route refuses first (`reservedNamesPass`), and, under
+`perField`, two fields whose maps would get the same name. -/
 
 def reservedName : Wire.Program :=
   program [proc "p" [{ name := "$heapNext", ty := .int }] []]
@@ -650,7 +655,9 @@ def reservedAssignedName : Wire.Program :=
     .init "c" account none (at_ 1), .new "c" "Account" (at_ 1),
     .set "$heapNext" (some (.int 0)) (at_ 2)]]
 
-/-- `A.b` has a field `c` and `A` a field `b.c`: both maps would be `$heap$A.b.c`. -/
+/-- `A.b` has a field `c` and `A` a field `b.c`: both maps would be `$heap$A.b.c`. The translation
+renames the field `b.c` to `b_c` (`renameDottedFields`), since `HeapExplicit` refuses a field name
+with a `.`, so the two maps are `$heap$A.b.c` and `$heap$A.b_c`. -/
 def sharedMap : Wire.Program :=
   { composites := [{ name := "A.b", extending := [], fields := [{ name := "c", ty := .int }] },
                    { name := "A", extending := [], fields := [{ name := "b.c", ty := .int }] }],
@@ -661,17 +668,49 @@ def sharedMap : Wire.Program :=
       .init "v" .int none (at_ 2), .readField "v" (.var "y") "A" "b.c" (at_ 2)]] }
 
 /--
-info: error: LowerHeapPerField: the program uses '$heapNext', a name reserved for the heap lowering
+info: error: ReservedNames: the program names '$heapNext': names starting with '$heap' are reserved for the names that the lowering to Core generates
 -/
 #guard_msgs in
 #eval showCore reservedName .perField
 /--
-info: error: LowerHeapPerField: the program uses '$heapNext', a name reserved for the heap lowering
+info: error: ReservedNames: the program names '$heapNext': names starting with '$heap' are reserved for the names that the lowering to Core generates
 -/
 #guard_msgs in
 #eval showCore reservedAssignedName .perField
 /--
-info: error: LowerHeapPerField: field b.c of A and field c of A.b would share the map $heap$A.b.c
+info: program Core;
+
+datatype $TypeTag {
+  A.b$TypeTag(),
+  A$TypeTag()
+};
+datatype $Composite {
+  $MkComposite(ref : int, typeTag : $TypeTag)
+};
+procedure p (x : $Composite, y : $Composite, $heapNext : int, $heap$A.b.c : Map int int, $heap$A.b_c : Map int int)
+spec {
+  free requires [requires_0]: int.lt($Composite..ref!(x), $heapNext);
+  free requires [requires_1]: int.lt($Composite..ref!(y), $heapNext);
+  } cfg $cteEntry {
+  $cteEntry: {
+    assume [constraint_A.b_0]: $Composite..typeTag!(x) == A.b$TypeTag;
+    assume [constraint_A_1]: $Composite..typeTag!(y) == A$TypeTag;
+    goto $heap$entry;
+  }
+  $heap$entry: {
+    goto $exnEntry;
+  }
+  $exnEntry: {
+    goto b0;
+  }
+  b0: {
+    var u : int;
+    u := $heap$A.b.c[$Composite..ref!(x)];
+    var v : int;
+    v := $heap$A.b_c[$Composite..ref!(y)];
+    return;
+  }
+};
 -/
 #guard_msgs in
 #eval showCore sharedMap .perField

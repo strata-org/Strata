@@ -200,7 +200,7 @@ abbrev RInfo := Option Lambda.LConst × Bool
     (g : Expression.Ident → Option (Expression.Expr × RInfo)) (e : Expression.Expr) :
     Expression.Expr × RInfo :=
   match e with
-  | .fvar _ x _ => (g x).getD (DefInline.rwRoot fac e, rinfo (DefInline.rwRoot fac e))
+  | .read _ x _ => (g x).getD (DefInline.rwRoot fac e, rinfo (DefInline.rwRoot fac e))
   | _ =>
     let r := DefInline.rwRoot fac (e.substFvarsBy fun y => (g y).map (·.1))
     (r, rinfo r)
@@ -232,6 +232,8 @@ abbrev Flags := Bool × RInfo
     expressions; the other components are unused placeholders. -/
 abbrev FlagExpr : PureExpr :=
   { Ident := CoreIdent, EqIdent := inferInstanceAs (DecidableEq (Lambda.Identifier Unit)),
+    Location := CoreIdent, ofIdent := fun x => x, toIdent? := some,
+    renameLoc := fun f x => f x,
     Expr := Expression.Expr × Flags, Ty := Unit, ExprMetadata := Unit, TyEnv := Unit,
     TyContext := Unit, Factory := Unit, Val := Unit, eval := fun _ _ _ => none }
 

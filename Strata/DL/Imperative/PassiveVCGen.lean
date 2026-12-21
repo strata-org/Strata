@@ -23,7 +23,14 @@ Expressions are built through the `PureExpr` typeclasses (`HasBoolOps`,
 language that instantiates them.
 
 The input is an acyclic CFG (loops are cut beforehand) of nondeterministic
-blocks: `goto ls` chooses among the successors `ls`, and `goto []` returns.
+blocks: `nondetGoto lt lf` chooses between `lt` and `lf` (a single successor when they are
+equal), and `finish` returns. Passification reads a block's successors off its transfer
+(`PBlock.succs`) and ignores any condition. A conditional jump would keep both successors with
+its guard dropped: sound, but the VCs could report failures on paths the guard rules out. So
+having no guard (`PCFG.AllGuardFree`) is a precision invariant, which no soundness theorem
+needs; `StructuredToPassiveCFG.convert` establishes it (`convert_allGuardFree`, its guards
+moved into the `assume`s of bridge blocks) and `splitCriticalEdges` keeps it
+(`split_allGuardFree`).
 
 1. *Passification* (`passify`): critical edges are split, then every write gets
    a fresh incarnation `x@n` (`x := e` becomes `assume x@n == e`, a havoc
@@ -48,21 +55,31 @@ variable {P : PureExpr}
 
 /-! ## Program shape -/
 
-/-- A passification block: a nondeterministic basic block over `Cmd P`. -/
-abbrev PBlock (P : PureExpr) := NondetBlock String (Cmd P) P
+/-- A passification block: a basic block over `Cmd P`. -/
+abbrev PBlock (P : PureExpr) := BasicBlock String (Cmd P) P
 
-/-- A passification CFG: `String`-labelled nondeterministic basic blocks, with
-    unique labels (`defObligations` rejects a repeated one). -/
+/-- A passification CFG: `String`-labelled basic blocks, with unique labels
+    (`defObligations` rejects a repeated one). It is as precise as its VCs claim when no transfer
+    has a guard (`PCFG.AllGuardFree`). -/
 abbrev PCFG (P : PureExpr) := CFG String (PBlock P)
+
+/-- No block of `p` has a guard (`BasicBlock.isGuardFree`): each returns or jumps
+    nondeterministically, so its successors are those passification reads. -/
+@[expose] def PCFG.AllGuardFree (p : PCFG P) : Prop := ∀ lb ∈ p.blocks, lb.2.isGuardFree
 
 /-- Successor labels of a block (`[]` denotes return). -/
 def PBlock.succs (b : PBlock P) : List String :=
   b.transfer.targets
 
-/-- Build a block from body commands and an explicit successor list. -/
-def mkBlock (cmds : List (Cmd P)) (succs : List String)
+/-- A block of the body commands `cmds` that jumps nondeterministically to `lt` or `lf`
+    (to `lt` alone when they are equal). -/
+def mkBlock (cmds : List (Cmd P)) (lt lf : String)
     (md : MetaData P := .empty) : PBlock P :=
-  { cmds := cmds, transfer := .goto succs md }
+  { cmds := cmds, transfer := .nondetGoto lt lf md }
+
+/-- A block of the body commands `cmds` that returns. -/
+def mkRetBlock (cmds : List (Cmd P)) (md : MetaData P := .empty) : PBlock P :=
+  { cmds := cmds, transfer := .finish md }
 
 /-! ## Graph structure -/
 
@@ -130,12 +147,12 @@ def splitCriticalEdges (p : PCFG P) : PCFG P := Id.run do
         if (preds.getD s []).length > 1 then
           let e := Strata.Name.freshName taken s!"$edge${l}${s}"
           taken := taken.insert e
-          extra := extra.push (e, mkBlock [] [s])
+          extra := extra.push (e, mkBlock [] s s)
           newSuccs := newSuccs.push e
         else
           newSuccs := newSuccs.push s
-      let md := match b.transfer with | .goto _ md => md
-      blocks := (blocks.push (l, { b with transfer := .goto newSuccs.toList md })) ++ extra
+      blocks := (blocks.push (l, { b with transfer := b.transfer.withTargets newSuccs.toList }))
+        ++ extra
   return { p with blocks := blocks.toList }
 
 /-! ## Incarnations
@@ -313,7 +330,10 @@ def processCmd [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubs
   | .init x _ty rhs md =>
     let (counter', m', cs, ds) := processWrite nm tys inline counter m x rhs md
     (counter', { m' with declAt := m'.declAt.insert (toString x) (incGet m' x) }, cs, ds)
-  | .set  x rhs md     => processWrite nm tys inline counter m x rhs md
+  | .set  loc rhs md   =>
+    match P.toIdent? loc with
+    | some x => processWrite nm tys inline counter m x rhs md
+    | none => (counter, m, [], #[])
 
 def processCmds [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubstFvar P]
     [HasBool P] [HasInt P] [HasIntOps P]
@@ -403,6 +423,29 @@ structure PState (P : PureExpr) where
   /-- The inlined definitions, in order, and by the name of their incarnation. -/
   inlined  : Inlined P := #[]
   inlinedDefs : Std.HashMap String P.Expr := {}
+  /-- Each processed block's nondeterministic writes (`blockChoices`). -/
+  choices  : Std.HashMap String (Array (P.Ident × Nat)) := {}
+
+/-- The nondeterministic writes of a block's commands (`init x := *`, `x := *`), in order, each
+    with the incarnation passification allocates it when the block starts at incarnation
+    counter `counter`: every write allocates one (`processWrite`), and nothing else does. A havoc
+    emits no passive command, so this is the only record of which incarnation holds the value a
+    run chooses there, which a counterexample of the passive program needs to be replayed on
+    the program before passification. -/
+def blockChoices (counter : Nat) (cmds : List (Cmd P)) : Array (P.Ident × Nat) :=
+  (cmds.foldl (init := (counter, (#[] : Array (P.Ident × Nat)))) fun (c, acc) cmd =>
+    match cmd with
+    | .init x _ .nondet _ => (c + 1, acc.push (x, c))
+    | .set loc .nondet _ =>
+      match P.toIdent? loc with
+      | some x => (c + 1, acc.push (x, c))
+      | none => (c, acc)
+    | .init .. => (c + 1, acc)
+    | .set loc _ _ =>
+      match P.toIdent? loc with
+      | some _ => (c + 1, acc)
+      | none => (c, acc)
+    | _ => (c, acc)).2
 
 /-- Passify one block (`label`), given the state of the blocks before it: take its
     entry map from its predecessors (joining several as described above, and
@@ -490,7 +533,8 @@ def passifyLabel [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSu
       counters := st.counters.insert label counter'
       bodies   := bodies.insert label ((bodies.getD label #[]) ++ marks ++ body.toArray)
       inlined  := st.inlined ++ defs
-      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs }
+      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs
+      choices  := st.choices.insert label (blockChoices counter b.cmds) }
 
 /-- What `passifyWith` returns: the passive CFG and the graph structure computed on the
     way, which `defObligations` reads again. -/
@@ -504,6 +548,9 @@ structure Passified (P : PureExpr) where
   preds : Std.HashMap String (List String)
   /-- The immediate dominator of each block of `cfg`. -/
   idom : Std.HashMap String String
+  /-- The nondeterministic writes of each block of `cfg`, in order, with the incarnation each
+      allocates (`blockChoices`). -/
+  choices : Std.HashMap String (Array (P.Ident × Nat)) := {}
 
 /-- `passifyWith` without its checks: on a CFG with a cycle or a repeated label
     the order is not topological and the result is wrong, so only `passifyWith`
@@ -530,7 +577,7 @@ private def passifyUnchecked [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFva
   { cfg := { entry := p.entry,
              blocks := order.filterMap fun l => (blocks.get? l).map fun b =>
                (l, { b with cmds := body l }) },
-    order, preds, idom }
+    order, preds, idom, choices := st.choices }
 
 /-- `passify`, also returning the graph structure it computed, for a caller that
     needs it again (`defObligations`). Fails if two blocks share a label, or if a

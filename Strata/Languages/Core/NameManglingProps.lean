@@ -580,6 +580,12 @@ theorem copyName_inj {pfx f g : String} {ts us : List Lambda.LMonoTy} (hts : ts 
   simp only [Option.some.injEq, Prod.mk.injEq] at h1
   exact ⟨h1.1.symm, mangleTyArgs_inj hts hus h1.2.symm⟩
 
+/-- A copy's name at a nonempty instantiation starts with the prefix followed by `monoDelim`. -/
+theorem copyName_prefix (pfx f : String) {ts : List Lambda.LMonoTy} (hts : ts ≠ []) :
+    (pfx ++ monoDelim).toList <+: (copyName pfx f ts).toList := by
+  have hne : ts.isEmpty = false := by cases ts <;> simp_all
+  simp [copyName, hne, String.toList_append]
+
 /-- **Copies are named apart from every name the prefix avoids**: no name of `N` starts with
     `choosePrefix N`, so none is the name of a copy at a nonempty instantiation. -/
 theorem copyName_ne_of_mem {N : List String} {n f : String} {ts : List Lambda.LMonoTy}
@@ -587,8 +593,7 @@ theorem copyName_ne_of_mem {N : List String} {n f : String} {ts : List Lambda.LM
   intro he
   apply choosePrefix_fresh N n hn
   rw [← he]
-  have hne : ts.isEmpty = false := by cases ts <;> simp_all
-  simp [copyName, hne, String.toList_append]
+  exact copyName_prefix _ f hts
 
 end
 

@@ -20,10 +20,10 @@ namespace Core
 public section
 
 /-- The records of a run of `phases` from `p` that has reached program `cur` with carriers
-    `links`: one record per executed phase, chained from `p` to `cur`, each a successful run of
-    its phase. -/
-@[expose] def RunRecords (p : Program) (phases : List PipelinePhase) (cur : Program)
-    (links : List RuntimeBackLink) (records : List PhaseRecord) : Prop :=
+    `links`, built under the share the `LiftWorkBudget` instance gives: one record per executed
+    phase, chained from `p` to `cur`, each a successful run of its phase. -/
+@[expose] def RunRecords [LiftWorkBudget] (p : Program) (phases : List PipelinePhase)
+    (cur : Program) (links : List RuntimeBackLink) (records : List PhaseRecord) : Prop :=
   links = records.map PhaseRecord.link ∧ PhaseRecord.Chained records ∧
     (∀ r ∈ records.head?, r.input = p) ∧ (records.getLast?.map (·.output)).getD p = cur ∧
     ∀ r ∈ records, r.phase ∈ phases ∧ r.phase.Produces r.input r.output

@@ -47,7 +47,7 @@ theorem ProcEntryEnv.contractPre {params : InitEnvWFParams} {entryProcName : Str
     Hoare.Procedure.contractPre (p.factoryBeforeProcedure entryProcName) proc ρ₀ ∧
       AxiomsBeforeProcedureDecl entryProcName p ρ₀ := by
   obtain ⟨hwf, hax, hfac⟩ := h
-  refine ⟨⟨?_, hfac, ?_, ?_, ?_⟩, hax⟩
+  refine ⟨⟨?_, hfac, ?_, ?_, ?_, hwf.storeOnlyEntryScope⟩, hax⟩
   · intro label check hmem world
     exact Or.inl ⟨hfac, hwf.preconditionsHold label check hmem⟩
   · intro id hid

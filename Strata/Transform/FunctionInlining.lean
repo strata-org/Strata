@@ -19,8 +19,8 @@ namespace Strata
 
 Core-to-Core transforms that replace function calls with their bodies.
 
-Uses the same inlining logic as `LExprEval.eval`: `Factory.callOfLFunc`
-to decompose applications and `LFunc.instantiateBody?` for polymorphic type
+Uses the same inlining logic as `LExprEval.eval`: `FactoryG.callOfLFunc`
+to decompose applications and `LFuncG.instantiateBody?` for polymorphic type
 instantiation and capture-safe substitution under binders.
 
 Unlike the attribute-gated inlining inside `LExprEval.eval` (which inlines
@@ -39,8 +39,8 @@ public section
     the inlining path in `LExprEval.eval`. -/
 private def tryInlineCall
     (factory : Lambda.Factory Core.CoreLParams)
-    (e : Lambda.LExpr Core.CoreLParams.mono)
-    : Option (Lambda.LExpr Core.CoreLParams.mono) :=
+    (e : Core.CoreExpr)
+    : Option (Core.CoreExpr) :=
   match factory.callOfLFunc e with
   | some (op_expr, args, lfunc) => inlineCallBody lfunc op_expr args
   | none => none
@@ -70,12 +70,12 @@ subexpression** after its inlining attempt — both to a freshly inlined body
 restricted to inlined bodies. It defaults to `id`. -/
 def inlineFuncDefs
     (factory : Lambda.Factory Core.CoreLParams)
-    (postProcess : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono := id)
-    (e : Lambda.LExpr Core.CoreLParams.mono)
-    (fuel : Nat := 1000000) : Lambda.LExpr Core.CoreLParams.mono :=
+    (postProcess : Core.CoreExpr → Core.CoreExpr := id)
+    (e : Core.CoreExpr)
+    (fuel : Nat := 1000000) : Core.CoreExpr :=
   go fuel e
 where
-  go (fuel : Nat) (e : Lambda.LExpr Core.CoreLParams.mono) : Lambda.LExpr Core.CoreLParams.mono :=
+  go (fuel : Nat) (e : Core.CoreExpr) : Core.CoreExpr :=
     -- First recurse into subexpressions
     let e' := match e with
       | .app m f a => .app m (go fuel f) (go fuel a)
@@ -108,9 +108,9 @@ where
 def inlineFuncDefsBounded
     (factory : Lambda.Factory Core.CoreLParams)
     (maxDepth : Nat)
-    (e : Lambda.LExpr Core.CoreLParams.mono)
-    (postProcess : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono := id)
-    : Lambda.LExpr Core.CoreLParams.mono :=
+    (e : Core.CoreExpr)
+    (postProcess : Core.CoreExpr → Core.CoreExpr := id)
+    : Core.CoreExpr :=
   match maxDepth with
   | 0 => e
   | depth + 1 => inlineFuncDefs.go factory postProcess depth e
@@ -120,8 +120,8 @@ def inlineFuncDefsBounded
     the input. `inlineFuncDefs` keeps its own traversal, since the proofs about inlining
     unfold it. -/
 def inlineFuncDefsC (factory : Lambda.Factory Core.CoreLParams) (fuel : Nat)
-    (e : Lambda.LExpr Core.CoreLParams.mono) : Lambda.LExpr Core.CoreLParams.mono × Bool :=
-  let r : Lambda.LExpr Core.CoreLParams.mono × Bool := match e with
+    (e : Core.CoreExpr) : Core.CoreExpr × Bool :=
+  let r : Core.CoreExpr × Bool := match e with
     | .app m f a =>
       let rf := inlineFuncDefsC factory fuel f
       let ra := inlineFuncDefsC factory fuel a
@@ -173,7 +173,7 @@ open Strata (inlineFuncDefs inlineFuncDefsBounded)
     would fold definitions into each other), and `.distinct` declares
     pairwise-distinct names rather than evaluable expressions. -/
 @[expose] def mapProgramExprs
-    (f : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono)
+    (f : Core.CoreExpr → Core.CoreExpr)
     (pgm : Core.Program) : Core.Program :=
   { pgm with decls := pgm.decls.map fun d =>
     match d with
@@ -185,7 +185,7 @@ open Strata (inlineFuncDefs inlineFuncDefsBounded)
 /-- `mapProgramExprs` with a transform that also says whether it changed its input: the
     flag is whether some expression changed. -/
 @[expose] def mapProgramExprsC
-    (f : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono × Bool)
+    (f : Core.CoreExpr → Core.CoreExpr × Bool)
     (pgm : Core.Program) : Core.Program × Bool :=
   let r := pgm.decls.foldr (fun d (acc : List Decl × Bool) =>
     match d with
@@ -232,7 +232,7 @@ open Strata (inlineFuncDefs inlineFuncDefsBounded)
 def run (prog : Program) (maxDepth : Option Nat := none) :
     Transform.CoreTransformM (Bool × Program) := do
   let factory ← Transform.getFactory
-  let inline : Lambda.LExpr Core.CoreLParams.mono → Lambda.LExpr Core.CoreLParams.mono × Bool :=
+  let inline : Core.CoreExpr → Core.CoreExpr × Bool :=
     match maxDepth with
     | none => fun e => Strata.inlineFuncDefsC factory 1000000 e
     | some 0 => fun e => (e, false)
@@ -250,12 +250,21 @@ end FunctionInlining
 def functionInliningPipelinePhase (maxDepth : Option Nat := none) : PipelinePhase :=
   modelPreservingPipelinePhase "functionInlining" (maintainsIdentPrefixes := true)
     (requires := factSet![.noPrecondsFromFuncs, .typeAnnotated])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped`, `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are
+    -- declared, not proved, like every fact of this phase. Believed true: it replaces a call of
+    -- a monomorphic function (`noPolymorphicFunctions`) by the function's body with the
+    -- arguments substituted for its parameters, so a body it writes is closed, ground and well
+    -- kinded where the inlined one was, at the types the call already had, and carries the
+    -- operators it did at their annotations; it adds no trigger and moves none.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noPrecondsFromFuncs,
                          .noNondetGuards, .hasObligationForm, .noProcedureContracts,
-                         .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated,
-                         .noInits, .treeForm, .exitsCovered, .armsHaveObligations, .noCFGCycles])
+                         .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions, .typeAnnotated,
+                         .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
+                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                         .triggerOpsInTriggers])
     fun prog => do
       -- The program's functions are in the factory for this pass alone: the encoder
       -- environment registers every `.func` itself and rejects a redefinition.

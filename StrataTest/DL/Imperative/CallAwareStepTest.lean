@@ -118,7 +118,7 @@ private theorem callCmd_semCore
     using h
 
 /-- A one-block CFG whose block `"entry"` runs `callCmd` and then finishes. -/
-private def callCFG : CFG String (DetBlock String Command Expression) :=
+private def callCFG : CFG String (BasicBlock String Command Expression) :=
   { entry := "entry"
     blocks := [("entry", { cmds := [callCmd], transfer := .finish .empty })] }
 

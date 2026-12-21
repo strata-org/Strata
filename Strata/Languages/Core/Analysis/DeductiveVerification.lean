@@ -365,10 +365,11 @@ every model of the program's functions and axioms. -/
     Lambda.Factory CoreLParams :=
   decls.foldl Decl.addToRuntimeFactory base
 
-/-- The factory visible at a procedure's entry is the runtime factory over Core's
-    built-ins of the declarations before it. -/
-theorem factoryBeforeProcedure_eq_runtimeFactoryOf (p : Program) (n : String) :
-    p.factoryBeforeProcedure n = runtimeFactoryOf Core.Factory (p.declsBeforeProcedure n) :=
+/-- The factory visible at a procedure's entry is the runtime factory over `base` (by default
+    Core's built-ins) of the declarations before it. -/
+theorem factoryBeforeProcedure_eq_runtimeFactoryOf (p : Program) (n : String)
+    (base : Lambda.Factory CoreLParams := Core.Factory) :
+    p.factoryBeforeProcedure n base = runtimeFactoryOf base (p.declsBeforeProcedure n) :=
   rfl
 
 /-! #### The declarations entry

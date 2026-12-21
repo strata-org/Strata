@@ -76,7 +76,7 @@ decreasing_by have := List.sizeOf_lt_of_mem ha; simp_wf; omega
     expression. -/
 private theorem mem_exprAnnotTys_of_freeVars {e : Expression.Expr} {x : Expression.Ident}
     {τ : LMonoTy} (h : (x, some τ) ∈ LExpr.freeVars e) : τ ∈ exprAnnotTys e := by
-  induction e <;> simp_all [LExpr.freeVars, exprAnnotTys] <;> grind
+  induction e <;> simp_all <;> grind
 
 /-- A well-typed expression without type variables in its annotations, at a ground type, is
     typed at that type. -/
@@ -163,12 +163,13 @@ private theorem cmd_wt {C : LContext CoreLParams} {P : Program} {ts ts' : TypeSc
       have hΓ := hI.1 x _ hx
       obtain ⟨τ, hτ, hg⟩ := hI.2 x _ hΓ
       cases hτ
-      exact ⟨⟨⟨_, hΓ, typed_of_wt hwt hA hg⟩, trivial, annot_of_wt hwt hI.1, fun _ => trivial,
-        fun _ => ⟨_, hΓ, _, rfl, hg⟩⟩, inv_of_equiv heq hI⟩
+      exact ⟨⟨fun z hz => by simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz; subst hz; exact ⟨_, hΓ, typed_of_wt hwt hA hg⟩, trivial,
+        annot_of_wt hwt hI.1, fun _ _ _ => trivial,
+        fun z hz _ => by simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz; subst hz; exact ⟨_, hΓ, _, rfl, hg⟩⟩, inv_of_equiv heq hI⟩
     | set_nondet =>
       rename_i x mty md hx heq
-      exact ⟨⟨trivial, trivial, (fun _ _ h => nomatch h : Γ.annotates []), fun _ => trivial,
-        fun _ => ⟨_, hI.1 x _ hx, hI.2 x _ (hI.1 x _ hx)⟩⟩, inv_of_equiv heq hI⟩
+      exact ⟨⟨trivial, trivial, (fun _ _ h => nomatch h : Γ.annotates []), fun _ _ _ => trivial,
+        fun z hz _ => by simp only [Expression.locVars_eq, List.mem_cons, List.not_mem_nil, or_false] at hz; subst hz; exact ⟨_, hI.1 z _ hx, hI.2 z _ (hI.1 z _ hx)⟩⟩, inv_of_equiv heq hI⟩
     | assert | assume | cover =>
       rename_i _ e md hwt heq
       simp only [cmdCollect, CmdExt.initTypes, Cmd.initTypes, Statement.cmdTyArgs,
@@ -191,7 +192,7 @@ private theorem cmd_wt {C : LContext CoreLParams} {P : Program} {ts ts' : TypeSc
     split at hi'
     · rename_i heqe
       rw [heqe] at hx
-      simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars] at hx
+      simp [HasFvars.getTypedFvars, Expression.typedFvars] at hx
     · exact annot_of_wt hi' hI.1 x ty hx
 
 mutual
@@ -199,19 +200,19 @@ mutual
 /-- **A well-typed statement** without type variables in its annotations meets the parts of
     `Statements.WellTyped` under a typing agreeing with its entry scopes, and the typing extended
     with its declarations agrees with its exit scopes. -/
-private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
+private theorem stmt_wt {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
     {L : List String} {s : Statement} {Γ : VarTyping Expression}
-    (h : StatementWellTyped P C ts L s C' ts') (hI : Inv ts Γ)
+    (h : StatementWellTyped P C ts L s ts') (hI : Inv ts Γ)
     (hA : stmtCollect annotTyVars LMonoTy.freeVars s = []) :
     SWT Γ s ∧ Inv ts' (Γ.extend (Stmt.typedDefinedVars s)) :=
   match h with
   | .cmd _ _ _ _ _ hc => cmd_wt hc hI (by simpa [stmtCollect, stmtOwnCollect] using hA)
-  | .block _ _ _ _ _ _ _ _ _ _ hb heq => by
+  | .block _ _ _ _ _ _ _ _ _ hb heq => by
     have hb := stmts_wt hb hI (by simpa [stmtCollect, stmtOwnCollect] using hA)
       (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
     simp only [List.append_nil] at hb
     exact ⟨hb, inv_of_equiv heq hI⟩
-  | .ite_det _ _ _ _ _ _ _ _ _ _ _ _ hc ht he heq => by
+  | .ite_det _ _ _ _ _ _ _ _ _ _ hc ht he heq => by
     simp only [stmtCollect, stmtOwnCollect, ExprOrNondet.toList, List.flatMap_cons,
       List.flatMap_nil, List.append_nil, List.append_eq_nil_iff] at hA
     have ht := stmts_wt ht hI hA.2.1 (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
@@ -219,7 +220,7 @@ private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : Ty
     simp only [List.append_nil] at ht he
     exact ⟨⟨⟨typed_of_wt hc hA.1 rfl, ht.1, he.1⟩, ⟨ht.2.1, he.2.1⟩,
       ⟨annot_of_wt hc hI.1, ht.2.2.1, he.2.2.1⟩, ⟨ht.2.2.2, he.2.2.2⟩⟩, inv_of_equiv heq hI⟩
-  | .ite_nondet _ _ _ _ _ _ _ _ _ _ _ ht he heq => by
+  | .ite_nondet _ _ _ _ _ _ _ _ _ ht he heq => by
     simp only [stmtCollect, stmtOwnCollect, ExprOrNondet.toList, List.flatMap_nil,
       List.nil_append, List.append_eq_nil_iff] at hA
     have ht := stmts_wt ht hI hA.1 (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
@@ -228,7 +229,7 @@ private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : Ty
     exact ⟨⟨⟨trivial, ht.1, he.1⟩, ⟨ht.2.1, he.2.1⟩,
       ⟨(fun _ _ h => nomatch h : Γ.annotates []), ht.2.2.1, he.2.2.1⟩, ⟨ht.2.2.2, he.2.2.2⟩⟩,
       inv_of_equiv heq hI⟩
-  | .loop _ _ _ _ _ g m invs _ _ _ hg hm hinv hb heq => by
+  | .loop _ _ _ _ g m invs _ _ _ hg hm hinv hb heq => by
     simp only [stmtCollect, stmtOwnCollect, Statement.loopExprs, List.flatMap_append,
       List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at hA
     have hb := stmts_wt hb hI hA.2 (rest := []) fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
@@ -249,20 +250,19 @@ private theorem stmt_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : Ty
       obtain ⟨lp, hlp, hx⟩ := List.mem_flatMap.1 hx
       exact annot_of_wt (hinv lp hlp) hI.1 x ty hx
   | .exit _ _ _ _ _ _ _ heq => ⟨⟨trivial, trivial, trivial, trivial⟩, inv_of_equiv heq hI⟩
-  | .typeDecl _ _ _ _ _ _ _ _ _ heq => ⟨⟨trivial, trivial, trivial, trivial⟩, inv_of_equiv heq hI⟩
 
 /-- **A well-typed statement list** followed by `rest`: when the list has no type variables in
     its annotations, `Γ` agrees with its entry scopes, and `rest` meets the parts of
     `Statements.WellTyped` under every typing agreeing with the list's exit scopes, the
     concatenation meets them under `Γ`. -/
-private theorem stmts_wt {P : Program} {C C' : LContext CoreLParams} {ts ts' : TypeScopes}
+private theorem stmts_wt {P : Program} {C : LContext CoreLParams} {ts ts' : TypeScopes}
     {L : List String} {ss rest : Statements} {Γ : VarTyping Expression}
-    (h : StatementsWellTyped P C ts L ss C' ts') (hI : Inv ts Γ)
+    (h : StatementsWellTyped P C ts L ss ts') (hI : Inv ts Γ)
     (hA : stmtsCollect annotTyVars LMonoTy.freeVars ss = [])
     (hk : ∀ Γ', Inv ts' Γ' → WT Γ' rest) : WT Γ (ss ++ rest) :=
   match h with
   | .nil _ _ _ _ heq => hk Γ (inv_of_equiv heq hI)
-  | .cons _ _ _ _ _ _ _ _ _ hs hss => by
+  | .cons _ _ _ _ _ _ _ hs hss => by
     simp only [stmtsCollect, List.append_eq_nil_iff] at hA
     have h1 := stmt_wt hs hI hA.1
     have h2 := stmts_wt hss h1.2 hA.2 hk
@@ -379,20 +379,21 @@ private theorem checks_wt {Γ : VarTyping Expression} {cs : List Command} {rest 
     obtain ⟨l, e, md, hce | hce, ht, ha⟩ := hc c List.mem_cons_self <;> subst hce <;>
       exact ⟨⟨trivial, ih.1⟩, ⟨ht, ih.2.1⟩, ⟨ha, ih.2.2.1⟩, ⟨trivial, ih.2.2.2⟩⟩
 
-/-- **The contract-wrapped body of a well-typed procedure** without type parameters meets the
-    parts of `Statements.WellTyped` under every typing `Γ` agreeing with the scopes of its body. -/
-private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {p : Procedure}
-    {body : Statements} {opq : Bool} {Γ : VarTyping Expression}
-    (hproc : ProcWellTyped P C0 (Lambda.TEnv.default (IDMeta := Unit)).context.types p)
+/-- **The contract-wrapped body of a well-typed procedure** without type parameters, in global
+    scopes `ts` that bind nothing, meets the parts of `Statements.WellTyped` under every typing
+    `Γ` agreeing with the scopes of its body. -/
+private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {ts : TypeScopes}
+    {p : Procedure} {body : Statements} {opq : Bool} {Γ : VarTyping Expression}
+    (hproc : ProcWellTyped P C0 ts p) (hts : ∀ x, ts.find? x = none)
     (hta : p.header.typeArgs = []) (hb : p.body = .structured body opq)
-    (hI0 : Inv (procBodyScopes (Lambda.TEnv.default (IDMeta := Unit)).context.types p) Γ) :
+    (hI0 : Inv (procBodyScopes ts p) Γ) :
     WT Γ (p.contractWrapped body) := by
   have hA : ∀ v ∈ procCollect annotTyVars LMonoTy.freeVars p, False := fun v hv => by
     simpa [hta] using hproc.annotTyVarsBound v hv
   have hbody := hproc.bodyTyped
   rw [hb] at hbody
   cases hbody with
-  | structured _ C' ts' _ hss =>
+  | structured _ ts' _ hss =>
   have hcl : ∀ (checks : ListMap String (Imperative.Check Expression)) l chk,
       (l, chk) ∈ checks.toList → chk ∈ checks.values := fun checks l chk hm => by
     rw [ListMap.values_eq_map_snd]
@@ -405,7 +406,7 @@ private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {p 
       have hv := hcl _ l chk hm
       have hwe := hproc.preconditionsTyped chk hv
       refine ⟨l, chk.expr, chk.md, .inl rfl, typed_of_wt hwe ?_ rfl, annot_of_wt hwe
-        fun x T h => hI0.1 x T (procBodyScopes_of_procInputScopes default_types_find? h)⟩
+        fun x T h => hI0.1 x T (procBodyScopes_of_procInputScopes hts h)⟩
       exact List.eq_nil_iff_forall_not_mem.2 fun v hv' => hA v (by
         simp only [procCollect, List.mem_append, List.mem_flatMap]
         exact .inl (.inl ⟨chk, hv, hv'⟩))
@@ -419,8 +420,8 @@ private theorem contractWrapped_wt {P : Program} {C0 : LContext CoreLParams} {p 
       cases attr with
       | Free =>
         refine ⟨l, HasBool.tt, _, .inl rfl, Expression.Typed_tt, fun _ _ h => ?_⟩
-        simp [HasFvars.getTypedFvars, Expression.typedFvars, LExpr.freeVars, HasBool.tt,
-          Core.true] at h
+        simp [HasFvars.getTypedFvars, Expression.typedFvars, HasBool.tt,
+          Core.true, LExpr.boolConst] at h
       | Default =>
         have hv := hcl _ l _ hm
         have hwe := hproc.postconditionsTyped _ hv
@@ -452,7 +453,7 @@ theorem typeCheck_wpWellTyped (options : VerifyOptions) (program program' : Prog
     typeCheck_sound_output_extraFunctions options program program' factory moreFns h hana
   obtain ⟨C0, hproc⟩ := hwt.procWellTyped hp
   have hta : p.header.typeArgs = [] := by simpa using List.all_eq_true.1 hmono _ hp
-  have hW := contractWrapped_wt hproc hta hb
+  have hW := contractWrapped_wt hproc default_types_find? hta hb
     ⟨fun _ _ h => paramTys_of_procBodyScopes hproc default_types_find? h,
       fun _ _ h => ground_paramTys hproc hta h⟩
   exact ⟨⟨hW.1, hW.2.1, hW.2.2.1⟩, _, hW.2.2.2⟩

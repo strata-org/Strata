@@ -103,13 +103,13 @@ def replaceAnonValues : Expression.Expr → StateM AnonValues Expression.Expr
     if !isSolverElementName o.name then return .op m o (some ty)
     let st ← get
     match st.vars[o.name]? with
-    | some x => return .fvar m x (some ty)
+    | some x => return .read m x (some ty)
     | none =>
       let name := Strata.Name.freshName st.taken s!"$__cel_anon_{st.vars.size}"
       let x : Expression.Ident := ⟨name, ()⟩
       set { anons := (o.name, x, ty) :: st.anons, vars := st.vars.insert o.name x,
             taken := st.taken.insert name : AnonValues }
-      return .fvar m x (some ty)
+      return .read m x (some ty)
   | .app m f a => return .app m (← replaceAnonValues f) (← replaceAnonValues a)
   | .ite m c t e => do
     return .ite m (← replaceAnonValues c) (← replaceAnonValues t) (← replaceAnonValues e)
@@ -127,7 +127,7 @@ def ProbeEntry.application (e : ProbeEntry) : Expression.Expr :=
 /-- The names of the functions the expressions of the obligation `d` apply, each once, each
     expression walked with its shared subterms visited once (`Expression.opNames`). -/
 private def obligationOpNames (d : ProofObligation Expression) : List String :=
-  ((d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)).foldl
+  ((Core.ProofObligation.exprs d).foldl
     (fun acc e => (Expression.opNames e).fold (init := acc) fun s n => s.insert n)
     ({} : Std.HashSet String)).toList
 
@@ -149,7 +149,7 @@ def factRecheckObligation (lob : ProofObligation Expression)
   let ((eqs, probeEqs), st) := (do
       let eqs ← fixes.mapM fun (x, ty, v) => do
         let v ← replaceAnonValues v
-        pure (Lambda.LExpr.eq md (.fvar md x (some ty)) v : Expression.Expr)
+        pure (Lambda.LExpr.eq md (.read md x (some ty)) v : Expression.Expr)
       let probeEqs ← probes.mapM fun e => do
         let a ← replaceAnonValues e.application
         let v ← replaceAnonValues e.value
@@ -162,7 +162,7 @@ def factRecheckObligation (lob : ProofObligation Expression)
     match anons.filter (fun (_, _, t) => t == ty) with
     | xs@(_ :: _ :: _) => some (.distinct s!"cel_fact_recheck_distinct_{Std.format ty}"
         (xs.map fun (_, x, _) =>
-          (.fvar (default : ExpressionMetadata) x (some ty) : Expression.Expr)))
+          (.read (default : ExpressionMetadata) x (some ty) : Expression.Expr)))
     | _ => none
   let assumes : List (PathConditionEntry Expression) :=
     eqs.zipIdx.map (fun (e, i) => .assumption s!"cel_fact_recheck_{i}" e #[]) ++

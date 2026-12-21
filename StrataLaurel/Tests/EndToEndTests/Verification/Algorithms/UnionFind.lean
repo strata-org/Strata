@@ -57,7 +57,11 @@ procedure find(parent: Sequence<int>, rank: Sequence<int>, x: int) returns (root
     invariant 0 <= cur
     invariant cur < seqLength(p)
     invariant ranked(p, rank)
+//            ^^^^^^^^^^^^^^^ error: assertion could not be proved (maintenance)
+// desired: verifies
     invariant sameRoots(p, parent)
+//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved (maintenance)
+// desired: verifies
     invariant rootOf(p, cur) == r
 //            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 // desired: verifies
@@ -121,7 +125,7 @@ procedure find(parent: Sequence<int>, rank: Sequence<int>, x: int) returns (root
     invariant cur < seqLength(p)
     invariant ranked(p, rank)
     invariant sameRoots(p, parent)
-// desired: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved (maintenance)
     invariant rootOf(p, cur) == r
 //            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   {

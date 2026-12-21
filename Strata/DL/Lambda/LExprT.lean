@@ -31,14 +31,19 @@ public section
 variable {T : LExprParams} [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta] [ToFormat T.IDMeta] [HasGen T.IDMeta] [ToFormat (LFunc T)]
 
 abbrev LExprT (T : LExprParamsT) :=
-  LExpr (LExprParamsT.typed T)
+  LExprId (LExprParamsT.typed T)
+
+/-- Typed expressions of Core-style parameters, with the identifier type written without
+projections through the parameter structure. -/
+abbrev LExprTM (T : LExprParams) : Type :=
+  LExpr (LExprParamsT.typed T.mono) (Identifier T.IDMeta)
 
 partial def LExprT.format {T : LExprParamsT} [ToFormat T.base.IDMeta] (et : LExprT T) : Std.Format :=
   match et with
   | .const m c => f!"(#{c} : {m.type})"
   | .op m o _ => f!"(~{o} : {m.type})"
   | .bvar m i => f!"(%{i} : {m.type})"
-  | .fvar m x _ => f!"({x} : {m.type})"
+  | .read m x _ => f!"({x} : {m.type})"
   | .abs m _ _ e => f!"((λ {LExprT.format e}) : {m.type})"
   | .quant m .all _ _ _ e => f!"(∀({m.type}) {LExprT.format e})"
   | .quant m .exist _ _ _ e => f!"(∃({m.type}) {LExprT.format e})"
@@ -52,7 +57,7 @@ instance (priority := high) {T : LExprParamsT} [ToFormat T.base.IDMeta] : ToForm
   format := LExprT.format
 
 -- More specific instance that matches when the metadata is explicitly Typed
-instance (priority := high) {M : Type} {IDMeta : Type} [ToFormat IDMeta] : ToFormat (LExpr ⟨⟨Typed M, IDMeta⟩, LMonoTy⟩) where
+instance (priority := high) {M : Type} {IDMeta : Type} [ToFormat IDMeta] : ToFormat (LExprId ⟨⟨Typed M, IDMeta⟩, LMonoTy⟩) where
   format e := LExprT.format (T := ⟨⟨M, IDMeta⟩, LMonoTy⟩) e
 
 ---------------------------------------------------------------------
@@ -62,9 +67,9 @@ namespace LExpr
 /--
 Obtain the monotype from `LExprT e`.
 -/
-def toLMonoTy {T : LExprParamsT} (e : LExprT T) : LMonoTy :=
+def toLMonoTy {T : LExprParamsT} {L : Type} (e : LExpr (LExprParamsT.typed T) L) : LMonoTy :=
   match e with
-  | .const m _ | .op m _ _ | .bvar m _ | .fvar m _ _
+  | .const m _ | .op m _ _ | .bvar m _ | .read m _ _
   | .app m _ _ | .abs m _ _ _ | .ite m _ _ _ | .eq m _ _ => m.type
   | .quant _ _ _ _ _ _ => LMonoTy.bool
 
@@ -72,15 +77,15 @@ def toLMonoTy {T : LExprParamsT} (e : LExprT T) : LMonoTy :=
 Convert a typed `LExprT` back to an `LExpr`:
 - Strip the type annotation from metadata for all sub-expressions.
 - Set the optional type annotation field (not in metadata) to the type
-  previously stored in metadata for `.op`, `.fvar`, `.abs`, and `.quant`.
+  previously stored in metadata for `.op`, `.read`, `.abs`, and `.quant`.
   Any pre-existing optional annotation is overwritten unconditionally.
 -/
-@[expose] def unresolved {T : LExprParamsT} (e : LExprT T) : LExpr T.base.mono :=
+@[expose] def unresolved {T : LExprParamsT} {L : Type} (e : LExpr (LExprParamsT.typed T) L) : LExpr T.base.mono L :=
   match e with
   | .const m c => .const m.underlying c
   | .op m o _ => .op m.underlying o (some m.type)
   | .bvar m b => .bvar m.underlying b
-  | .fvar m f _ => .fvar m.underlying f (some m.type)
+  | .read m f _ => .read m.underlying f (some m.type)
   | .app m e1 e2 =>
     .app m.underlying e1.unresolved e2.unresolved
   | .abs m name t e =>
@@ -99,7 +104,7 @@ Apply type substitution `S` to `LExpr e`.
 This is for metadata-stored types.
 To change user-defined types, use applyTypeSubst
 -/
-def applySubstT (e : LExprT T.mono) (S : Subst) : LExprT T.mono :=
+def applySubstT (e : LExprTM T) (S : Subst) : LExprTM T :=
   LExpr.replaceMetadata (T:=T.mono.typed) (NewMetadata:=T.mono.typed.base.Metadata) e <|
     fun ⟨m, ty⟩ =>
       let ty := LMonoTy.subst S ty
@@ -109,18 +114,18 @@ def applySubstT (e : LExprT T.mono) (S : Subst) : LExprT T.mono :=
 /--
 This function turns some free variables into bound variables to build an
 abstraction, given its body. `varCloseT k x e` keeps track of the number `k`
-of abstractions that have passed by; it replaces all `(.fvar x)` with
+of abstractions that have passed by; it replaces all `(.read x)` with
 `(.bvar k)` in an `LExprT e`.
 
 Also see `LExpr.varClose` for an analogous function for `LExpr`s.
 -/
-protected def varCloseT (k : Nat) (x : T.Identifier) (e : (LExprT T.mono)) : (LExprT T.mono) :=
+protected def varCloseT (k : Nat) (x : T.Identifier) (e : (LExprTM T)) : (LExprTM T) :=
   match e with
   | .const m c => .const m c
   | .op m o ty => .op m o ty
   | .bvar m i => .bvar m i
-  | .fvar m y yty => if (x == y) then (.bvar m k)
-                                else (.fvar m y yty)
+  | .read m y yty => if (x == y) then (.bvar m k)
+                                else (.read m y yty)
   | .abs m name ty e' => .abs m name ty (.varCloseT (k + 1) x e')
   | .quant m qk name ty tr' e' => .quant m qk name ty (.varCloseT (k + 1) x tr') (.varCloseT (k + 1) x e')
   | .app m e1 e2 => .app m (.varCloseT k x e1) (.varCloseT k x e2)
@@ -152,7 +157,7 @@ def typeBoundVar (C: LContext T) (Env : TEnv T.IDMeta) (ty : Option LMonoTy)
   let Env := Env.addInNewestContext (HMap.single xv (.forAll [] xty))
   return (xv, xty, Env)
 
-/-- Infer the type of `.fvar x fty`. -/
+/-- Infer the type of `.read x fty`. -/
 def inferFVar (C: LContext T) (Env : TEnv T.IDMeta) (x : T.Identifier) (fty : Option LMonoTy) :
   Except Format (LMonoTy × (TEnv T.IDMeta)) :=
   match Env.context.types.find? x with
@@ -202,8 +207,8 @@ def inferConst (C: LContext T) (Env : TEnv T.IDMeta) (c : LConst) :
                 {c}\n\
                 Known Types: {C.knownTypes}")
 
-def resolveAux (C: LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) :
-    Except Format (LExprT T.mono × TEnv T.IDMeta) :=
+def resolveAux (C: LContext T) (Env : TEnv T.IDMeta) (e : LExprM T) :
+    Except Format (LExprTM T × TEnv T.IDMeta) :=
   open LTy.Syntax in do
   match e with
   | .const m c =>
@@ -218,7 +223,7 @@ def resolveAux (C: LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) :
         .error f!"Function names: {toString $ C.functions.getFunctionNames} Cannot infer the type of this operation: \
                   `{o}`"
       | some func => do
-          -- `LFunc.type` below will also catch any ill-formed functions (e.g.,
+          -- `LFuncG.type` below will also catch any ill-formed functions (e.g.,
           -- where there are duplicates in the formals, etc.).
           let type ← func.type
           let (ty, Env) ← LTy.instantiateWithCheck type C Env
@@ -231,9 +236,9 @@ def resolveAux (C: LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) :
     .ok (.op ⟨m, ty⟩ o (.some ty), Env)
 
   | .bvar _ _ => .error f!"Cannot infer the type of this bvar: {e}"
-  | .fvar m x fty =>
+  | .read m x fty =>
     let (ty, Env) ← inferFVar C Env x fty
-    .ok (.fvar ⟨m, ty⟩ x ty, Env)
+    .ok (.read ⟨m, ty⟩ x ty, Env)
 
   | .app m e1 e2   =>
     let (e1t, Env) ← resolveAux C Env e1
@@ -332,8 +337,8 @@ def resolveAux (C: LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) :
 def checkContextTypesClosed (Env : TEnv T.IDMeta) : Bool :=
   Env.context.types.all (·.all (fun _ ty => ty.freeVars == []))
 
-protected def resolve (C: LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) :
-    Except Format (LExprT T.mono × TEnv T.IDMeta) := do
+protected def resolve (C: LContext T) (Env : TEnv T.IDMeta) (e : LExprM T) :
+    Except Format (LExprTM T × TEnv T.IDMeta) := do
   -- Ensure the context has at least one scope for type bindings.
   -- This is required by resolveAux for the abs/quant cases, where
   -- addInNewestContext/eraseFromContext round-trip correctly only
@@ -348,18 +353,18 @@ protected def resolve (C: LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) :
     required by the soundness theorem `resolve_HasType`. All context types must
     be closed (no free type variables), as `resolve` assumes, but it has
     an explicit check. -/
-protected def resolveChecked (C: LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono) :
-    Except Format (LExprT T.mono × TEnv T.IDMeta) := do
+protected def resolveChecked (C: LContext T) (Env : TEnv T.IDMeta) (e : LExprM T) :
+    Except Format (LExprTM T × TEnv T.IDMeta) := do
   if !checkContextTypesClosed Env then
     throw f!"resolveChecked: context has non-closed types — all context types must have empty freeVars"
   LExpr.resolve C Env e
 
-protected def resolves (C: LContext T) (Env : TEnv T.IDMeta) (es : List (LExpr T.mono)) :
-    Except Format (List (LExprT T.mono) × TEnv T.IDMeta) := do
+protected def resolves (C: LContext T) (Env : TEnv T.IDMeta) (es : List (LExprM T)) :
+    Except Format (List (LExprTM T) × TEnv T.IDMeta) := do
   go Env es []
   where
-    go (Env : TEnv T.IDMeta) (rest : List (LExpr T.mono))
-        (acc : List (LExprT T.mono)) := do
+    go (Env : TEnv T.IDMeta) (rest : List (LExprM T))
+        (acc : List (LExprTM T)) := do
       match rest with
       | [] => .ok (acc.reverse, Env)
       | e :: erest =>
@@ -373,8 +378,8 @@ end LExpr
 /--
 Annotate an `LExpr e` with inferred monotypes.
 -/
-def LExpr.annotate (C: LContext T) (Env : TEnv T.IDMeta) (e : (LExpr T.mono)) :
-    Except Format (LExpr T.mono × TEnv T.IDMeta) := do
+def LExpr.annotate (C: LContext T) (Env : TEnv T.IDMeta) (e : (LExprM T)) :
+    Except Format (LExprM T × TEnv T.IDMeta) := do
   let (e_a, Env) ← LExpr.resolve C Env e
   return (unresolved e_a, Env)
 

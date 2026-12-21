@@ -3088,6 +3088,25 @@ private theorem Subst.find?_renameAfter (S ρ : Subst) (x : TyIdentifier) :
   | none => simp only [Option.map_none]
   | some t => simp only [Option.map_some]
 
+/-- Every free type variable of the image of a free type variable of `t` is free in the image
+    of `t`. -/
+theorem LMonoTy.freeVars_subst_ftvar_subset (S : Subst) (t : LMonoTy) (v : TyIdentifier)
+    (hv : v ∈ LMonoTy.freeVars t) :
+    ∀ x ∈ LMonoTy.freeVars (LMonoTy.subst S (.ftvar v)),
+      x ∈ LMonoTy.freeVars (LMonoTy.subst S t) := by
+  induction t with
+  | ftvar y =>
+    simp only [LMonoTy.freeVars, List.mem_singleton] at hv
+    subst hv
+    exact fun x hx => hx
+  | bitvec n => simp only [LMonoTy.freeVars, List.not_mem_nil] at hv
+  | tcons name args ih =>
+    intro x hx
+    rw [LMonoTy.subst_tcons, LMonoTys.subst_eq_map, LMonoTy.freeVars]
+    simp only [LMonoTy.freeVars] at hv
+    obtain ⟨a, ha, hva⟩ := LMonoTys.freeVars_exists hv
+    exact LMonoTys.freeVars_mem_subset (List.mem_map_of_mem ha) (ih a ha hva x hx)
+
 /-- A free variable of `subst ρ t` is in a value of `ρ`, or free in `t` and unmapped by `ρ`. -/
 theorem LMonoTy.mem_freeVars_subst (ρ : Subst) (t : LMonoTy) (x : TyIdentifier)
     (hx : x ∈ LMonoTy.freeVars (LMonoTy.subst ρ t)) :

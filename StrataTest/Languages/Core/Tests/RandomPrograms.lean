@@ -75,7 +75,6 @@ structure GenState where
   uniqueLocals : Bool := false
   /-- The local names the current procedure has declared. -/
   declared : List String := []
-  choices : Nat := 0
 
 /-- Generators. -/
 abbrev GenM := StateM GenState
@@ -157,7 +156,7 @@ def freshNames (pool : List String) (n : Nat) : GenM (List String) := do
 def loc : ExprSourceLoc := .synthesized "random-program"
 
 /-- The variable `x` of type `ty`. -/
-def var (x : String) (ty : LMonoTy) : Expression.Expr := .fvar loc ⟨x, ()⟩ (some ty)
+def var (x : String) (ty : LMonoTy) : Expression.Expr := .read loc ⟨x, ()⟩ (some ty)
 
 /-- The operator `op` applied to `a` and `b`. -/
 def app2 (op a b : Expression.Expr) : Expression.Expr := .app loc (.app loc op a) b
@@ -283,7 +282,7 @@ def declare (x : String) : GenM String := do
 /-- Defaults for `weighted`, which returns them only for a list without a case of positive
     weight; every list it is given has one. -/
 private instance : Inhabited Command := ⟨.cmd default⟩
-private instance : Inhabited (Imperative.DetTransferCmd String Expression) := ⟨.finish #[]⟩
+private instance : Inhabited (Imperative.TransferCmd String Expression) := ⟨.finish #[]⟩
 
 /-- A label of a `kind` of statement (`assert`, `assume`, `cover` or `block`): one from
     `labelPool` in a `full` program, else `freshLabel kind`. -/
@@ -353,9 +352,7 @@ def stmts (s : Scope) : (depth : Nat) → GenM (List Statement)
 
 /-- A control-flow graph in scope `s`: one to four blocks with distinct labels from `labelPool`,
     each of up to four commands in the scope the block before it leaves, as the grammar scopes them.
-    A block ends in `return`, `goto l`, a conditional `goto`, or `goto a, b`, which is, as the
-    translation has it, a choice variable declared without a value at the end of the block, and
-    a conditional `goto` on it; the choice variables of a program are numbered in order. -/
+    A block ends in `return`, `goto l`, a conditional `goto`, or `goto a, b` (`nondetGoto`). -/
 def cfg (s : Scope) : GenM DetCFG := do
   let labels ← freshNames labelPool ((← below 4) + 1)
   let (blocks, _) ← sequence s labels.length fun s => do
@@ -364,12 +361,8 @@ def cfg (s : Scope) : GenM DetCFG := do
       (2, return ([], .finish #[])),
       (3, do let l ← pick labels; return ([], .condGoto (.boolConst loc true) l l #[])),
       (3, return ([], .condGoto (← expr s .bool 2) (← pick labels) (← pick labels) #[])),
-      (2, do
-        let k ← modifyGet fun st => (st.choices, { st with choices := st.choices + 1 })
-        let x := s!"{nondetChoicePrefix}{k}"
-        return ([.cmd (.init ⟨x, ()⟩ (.forAll [] .bool) .nondet #[])],
-          .condGoto (var x .bool) (← pick labels) (← pick labels) #[]))]
-    let block : Imperative.DetBlock String Command Expression :=
+      (2, return ([], .nondetGoto (← pick labels) (← pick labels) #[]))]
+    let block : Imperative.BasicBlock String Command Expression :=
       { cmds := cmds ++ choice, transfer }
     return (block, s)
   return { entry := ← pick labels, blocks := labels.zip blocks }

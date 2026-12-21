@@ -29,6 +29,7 @@ Key theorems:
 * `typeCheck_sound`: an accepted program satisfies the typechecker spec.
 * `typeCheck_sound_output`: the output is well typed with valid names.
 * `typeCheck_callsWellFormed`: the calls of the output are well formed.
+* `typeCheck_output_ioNotOld`: no parameter of an output procedure is named `old x`.
 
 The input theorems and `typeCheck_callsWellFormed` have no hypotheses. The other output theorems
 assume `Program.CFGAnalysesCorrect` of the input: the graph analyses the checker runs on each
@@ -145,6 +146,12 @@ private theorem allLiteralTysKnown_init :
 
 /-! ### Invariants of the initial context and environment -/
 
+/-- The functions of the initial context are Core's built-ins, the factory the contracts and
+    the factories before procedures are read over by default (`Procedure.contractTriple`,
+    `Program.factoryBeforeProcedure`). -/
+theorem initTyContext_functions : initTyContext.functions = Core.Factory := by
+  simp only [initTyContext]
+
 /-- A Boolean check that holds on every input and output type of every entry of the built-in
     function array holds on every input and output type of every function of the initial context. -/
 private theorem initFunctions_sigs_of_all (p : LMonoTy → Bool)
@@ -169,7 +176,7 @@ private theorem factorySigsKnown_init :
     (wellKinded_of_knownArityOkB 10 ty (initFunctions_sigs_of_all _ hall f hf ty hty))
 
 /-- Every datatype of the initial context, with any function table, is registered. -/
-private theorem datatypesKnown_init (functions : Lambda.Factory CoreLParams) :
+theorem datatypesKnown_init (functions : Lambda.Factory CoreLParams) :
     ({ initTyContext with functions } : Expression.TyContext).DatatypesKnown := by
   intro d hd
   simp [initTyContext, Lambda.LContext.default, Lambda.TypeFactory.allDatatypes] at hd
@@ -184,7 +191,7 @@ private theorem not_mem_default_aliases (al : TypeAlias) :
   simp only [default_aliases, List.not_mem_nil, not_false_eq_true]
 
 /-- The initial environment binds no variable. -/
-private theorem default_types_find? (x : Expression.Ident) :
+theorem default_types_find? (x : Expression.Ident) :
     (Lambda.TEnv.default (IDMeta := Unit)).context.types.find? x = none := by
   simp [Lambda.TEnv.default, Lambda.TEnv.context, Strata.Util.HMaps.find?]
 
@@ -230,7 +237,7 @@ private theorem default_dealias_FindEq :
 private theorem addFactoryFunction_of_tryPush {C : Expression.TyContext}
     {f : LFunc CoreLParams} {F : Lambda.Factory CoreLParams}
     (h : C.functions.tryPush f = .ok F) : C.addFactoryFunction f = { C with functions := F } := by
-  unfold Lambda.Factory.tryPush at h
+  unfold Lambda.FactoryG.tryPush at h
   unfold LContext.addFactoryFunction
   split at h
   · nomatch h
@@ -423,10 +430,10 @@ private theorem checkThenAddIn_init_sound (base : Lambda.Factory CoreLParams)
     intro C scope func F' renamed f' ⟨F, hC, hWF, hKn⟩ htc hpush
     subst hC
     refine ⟨F', rfl, ⟨fun lf hlf => ?_⟩, hKn.1, fun lf hlf => ?_⟩
-    · rcases Lambda.Factory.mem_tryPush hpush lf hlf with hold | rfl
+    · rcases Lambda.FactoryG.mem_tryPush hpush lf hlf with hold | rfl
       · exact hWF.lfuncs_wf lf hold
       · exact lfuncSigWF_typeCheckIn _ _ func renamed f' htc
-    · rcases Lambda.Factory.mem_tryPush hpush lf hlf with hold | rfl
+    · rcases Lambda.FactoryG.mem_tryPush hpush lf hlf with hold | rfl
       · exact hKn.2 lf hold
       · have hknown := Function.typeCheckIn_declaredSigKnown_of_aliases_nil _ _ _ _ htc rfl
         exact hknown
@@ -595,9 +602,9 @@ The output typing theorems assume `Program.CFGAnalysesCorrect` of the input. -/
 
 /-- With no extra functions, the check-then-add fold returns the context it starts from. -/
 private theorem checkThenAdd_default (C : Expression.TyContext) (Env : Expression.TyEnv) :
-    Factory.checkThenAdd C Env (Lambda.Factory.default : Lambda.Factory CoreLParams).toArray
+    Factory.checkThenAdd C Env (Lambda.FactoryG.default : Lambda.Factory CoreLParams).toArray
       = .ok C := by
-  rw [show (Lambda.Factory.default : Lambda.Factory CoreLParams).toArray = #[] from rfl]
+  rw [show (Lambda.FactoryG.default : Lambda.Factory CoreLParams).toArray = #[] from rfl]
   rfl
 
 /-- Input soundness: a program `Core.typeCheck` accepts satisfies the typechecker spec
@@ -607,7 +614,7 @@ theorem typeCheck_sound
     (h : Core.typeCheck options program = .ok program') :
     ProgramHasType initTyContext (Lambda.TEnv.default (IDMeta := Unit)).context program := by
   obtain ⟨C, hC, hprog, -⟩ :=
-    typeCheck_sound_extraFunctions options program program' none Lambda.Factory.default h
+    typeCheck_sound_extraFunctions options program program' none Lambda.FactoryG.default h
   obtain rfl : C = initTyContext := Except.ok.inj (hC.symm.trans (checkThenAdd_default _ _))
   exact hprog
 
@@ -624,9 +631,20 @@ theorem typeCheck_sound_output
     ProgramNamesWF initTyContext program' := by
   obtain ⟨C, hC, -, hprog, -⟩ :=
     typeCheck_sound_output_extraFunctions options program program' none
-      Lambda.Factory.default h hana
+      Lambda.FactoryG.default h hana
   obtain rfl : C = initTyContext := Except.ok.inj (hC.symm.trans (checkThenAdd_default _ _))
   exact hprog
+
+/-- No parameter of a procedure of a program that `Core.typeCheck` returns is named `old x`. -/
+theorem typeCheck_output_ioNotOld
+    (options : VerifyOptions) (program program' : Program)
+    (factory : Option (Lambda.Factory CoreLParams)) (moreFns : Lambda.Factory CoreLParams)
+    (h : Core.typeCheck options program factory moreFns = .ok program') :
+    ∀ q md, Decl.proc q md ∈ program'.decls →
+      ∀ id ∈ q.header.inputs.keys ++ q.header.outputs.keys, ∀ x, id ≠ CoreIdent.mkOld x := by
+  obtain ⟨_, _, -, ⟨_, hprog⟩, -⟩ :=
+    typeCheck_extraFunctions_reduces options program program' factory moreFns h
+  exact Program.typeCheckIn_output_ioNotOld hprog
 
 /-- Every call in a program that `Core.typeCheck` returns is well formed
     (`Program.callsWellFormed`): it names a declared procedure, matches its signature, and has

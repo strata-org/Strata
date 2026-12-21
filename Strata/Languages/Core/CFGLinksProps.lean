@@ -39,7 +39,7 @@ public section
     output target `t` to the target `t'` it is built at: what it returns is a rerun at the unit
     it lifts at (`CFGSymExecLink.decideOutcome_valid`), at the factory of the incoming head,
     which is well-formed when the incoming outcome is. -/
-theorem directLink_preserves (name : String) (π : String → Option Procedure)
+theorem directLink_preserves [LiftWorkBudget] (name : String) (π : String → Option Procedure)
     (t t' : CFGTarget) (T : DetCFG → Option DetCFG) :
     CFGLift.BackLinkPreservesOf (CFGTarget.validity π) t t' T (directLink name π t') := by
   intro u _ _ o ⟨_, _, hwf⟩
@@ -52,7 +52,7 @@ theorem directLink_preserves (name : String) (π : String → Option Procedure)
 
 /-- **The direct carrier is valid at every unit pair** `(a, b)`, for every target `t` and
     procedure name `n` at the phase's output. -/
-theorem directCexLink_preserves (name : String) (input : Program)
+theorem directCexLink_preserves [LiftWorkBudget] (name : String) (input : Program)
     (π : String → Option Procedure) (t : CFGTarget) (n : Option String) (a b : DetCFG) :
     CexLift.LinkPreservesAtT Imperative.CFGLift.isTopLevelAt CFGLift.CexWF
       (CFGTarget.validity π) π (directCexLink name input) t n a b :=
@@ -63,7 +63,7 @@ theorem directCexLink_preserves (name : String) (input : Program)
     extension `ext` keeps a factory well formed (`FactoryOK`): what it returns is a rerun at the
     unit it lifts at (`CFGSymExecLink.decideOutcome_valid`), at `ext` of the incoming head's
     factory. -/
-theorem directLinkWith_preserves
+theorem directLinkWith_preserves [LiftWorkBudget]
     {ext : Lambda.Factory CoreLParams → Lambda.Factory CoreLParams}
     (hext : ∀ F, FactoryOK F → FactoryOK (ext F)) (name : String)
     (π : String → Option Procedure) (t t' : CFGTarget) (T : DetCFG → Option DetCFG) :
@@ -79,7 +79,7 @@ theorem directLinkWith_preserves
 /-- **The carrier of the direct link with an extended factory is valid at every unit pair**
     `(a, b)`, for every target `t` and procedure name `n`, when the extension keeps a factory
     well formed. -/
-theorem directCexLinkWith_preserves
+theorem directCexLinkWith_preserves [LiftWorkBudget]
     {ext : Lambda.Factory CoreLParams → Lambda.Factory CoreLParams}
     (hext : ∀ F, FactoryOK F → FactoryOK (ext F)) (name : String) (input : Program)
     (π : String → Option Procedure) (t : CFGTarget) (n : Option String) (a b : DetCFG) :
@@ -91,7 +91,7 @@ theorem directCexLinkWith_preserves
     and procedure name `n` at the phase's output, when `b = a` wherever the phase left the
     bracketed CFG of `n` unchanged (`unitOf`). Where it did not, the carrier is the direct
     link, valid at every pair. -/
-theorem unchangedOrDirectCexLink_preserves (name : String) (input output : Program)
+theorem unchangedOrDirectCexLink_preserves [LiftWorkBudget] (name : String) (input output : Program)
     (π : String → Option Procedure) (t : CFGTarget) (n : Option String) (a b : DetCFG)
     (hab : unitOf input n = unitOf output n → b = a) :
     CexLift.LinkPreservesAtT Imperative.CFGLift.isTopLevelAt CFGLift.CexWF
@@ -108,7 +108,7 @@ theorem unchangedOrDirectCexLink_preserves (name : String) (input output : Progr
 /-- **Precondition elimination's CFG carrier is valid at every unit pair** `(a, b)`, for every
     target `t` and procedure name `n` at the phase's output: its link is the direct link at
     the target it maps `t` to (`precondElimCFGTarget`). -/
-theorem precondElimCexLink_preserves (name : String) (input output : Program)
+theorem precondElimCexLink_preserves [LiftWorkBudget] (name : String) (input output : Program)
     (π : String → Option Procedure) (t : CFGTarget) (n : Option String) (a b : DetCFG) :
     CexLift.LinkPreservesAtT Imperative.CFGLift.isTopLevelAt CFGLift.CexWF
       (CFGTarget.validity π) π (precondElimCexLink name input output) t n a b :=
@@ -117,7 +117,7 @@ theorem precondElimCexLink_preserves (name : String) (input output : Program)
 /-- **CFG loop elimination's CFG carrier is valid at every unit pair** `(a, b)`, for every
     target `t` and procedure name `n` at the phase's output: its link is the direct link at the
     target it maps `t` to (`loopElimCFGTarget`). -/
-theorem loopElimCexLink_preserves (name : String) (input output : Program)
+theorem loopElimCexLink_preserves [LiftWorkBudget] (name : String) (input output : Program)
     (π : String → Option Procedure) (t : CFGTarget) (n : Option String) (a b : DetCFG) :
     CexLift.LinkPreservesAtT Imperative.CFGLift.isTopLevelAt CFGLift.CexWF
       (CFGTarget.validity π) π (loopElimCexLink name input output) t n a b :=
@@ -126,7 +126,7 @@ theorem loopElimCexLink_preserves (name : String) (input output : Program)
 /-- **Call elimination's CFG carrier is valid at every unit pair** `(a, b)`, for every target
     `t` and procedure name `n` at the phase's output: its link is the direct link at the target
     it maps `t` to (`callElimCFGTarget`). -/
-theorem callElimCexLink_preserves (name : String) (input output : Program)
+theorem callElimCexLink_preserves [LiftWorkBudget] (name : String) (input output : Program)
     (π : String → Option Procedure) (t : CFGTarget) (n : Option String) (a b : DetCFG) :
     CexLift.LinkPreservesAtT Imperative.CFGLift.isTopLevelAt CFGLift.CexWF
       (CFGTarget.validity π) π (callElimCexLink name input output) t n a b :=

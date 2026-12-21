@@ -16,7 +16,7 @@ bottom-up fold of a nested term. -/
 
 namespace Core.FoldConnectives.Tests
 
-private def p : Expression.Expr := .fvar Core.coreLoc ⟨"p", ()⟩ none
+private def p : Expression.Expr := .read Core.coreLoc ⟨"p", ()⟩ none
 private def lit (b : Bool) : Expression.Expr := .const Core.coreLoc (.boolConst b)
 private def bin (op a b : Expression.Expr) : Expression.Expr :=
   .app Core.coreLoc (.app Core.coreLoc op a) b

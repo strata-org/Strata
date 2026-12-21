@@ -59,7 +59,7 @@ example (Γ : TContext TP.IDMeta) (hΓ : Γ.aliases = []) (ty : LTy) :
   intro h
   generalize he :
     (LExpr.abs () "x" (some (.tcons "Map" [.int])) (.bvar () 0) :
-      LExpr TP.mono) = e at h
+      LExprM TP) = e at h
   induction h
   case tabs h_valid _ =>
     cases he
@@ -81,8 +81,8 @@ example (Γ : TContext TP.IDMeta) (hΓ : Γ.aliases = []) :
     LExpr.HasType C Γ (.abs () "x" (some mapAB) (.bvar () 0))
       (.forAll [] (.tcons "arrow" [mapAB, mapAB])) := by
   have h_fresh : LExpr.fresh (("x" : Identifier Unit), some mapAB)
-      (.bvar () 0 : LExpr TP.mono) := by
-    simp [LExpr.fresh, LExpr.freeVars]
+      (.bvar () 0 : LExprM TP) := by
+    simp [LExpr.fresh]
   have h_open : LTy.openFull (.forAll [] mapAB) [] = mapAB := by
     simp only [LTy.openFull, LTy.boundVars, LTy.toMonoTypeUnsafe]
     rw [LExpr.subst_ofScopes_zip_eq_openVars _ _ _ rfl (by simp)]
@@ -93,7 +93,7 @@ example (Γ : TContext TP.IDMeta) (hΓ : Γ.aliases = []) :
   refine LExpr.HasType.tabs Γ () "x" (("x" : Identifier Unit), some mapAB)
     (.forAll [] mapAB) (.bvar () 0) (.forAll [] mapAB) (some mapAB)
     h_fresh rfl rfl ?_ (.inr ⟨mapAB, rfl, LExpr.AnnotCompat.of_eq⟩) ?_
-  · simp only [LExpr.varOpen, LExpr.substK, beq_self_eq_true, ite_true]
+  · simp only [LExpr.varOpen, LExpr.substK]
     exact LExpr.HasType.tvar_annotated (T := TP) _ () _ (.forAll [] mapAB)
       mapAB [] mapAB (Strata.Util.HMaps.find?_insert_self ..) rfl h_open
       LExpr.AnnotCompat.of_eq

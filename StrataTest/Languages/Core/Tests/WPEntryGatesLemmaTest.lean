@@ -23,7 +23,7 @@ namespace WPEntryGatesLemmaTest
 open Core Imperative
 
 /-- The free variable `x@1 : int` of the obligation. -/
-def xv : Expression.Expr := .fvar Core.valueLoc ⟨"x@1", ()⟩ (some .int)
+def xv : Expression.Expr := .read Core.valueLoc ⟨"x@1", ()⟩ (some .int)
 
 /-- The obligation of the lemma, `x@1 == x@1`. -/
 def obl : Expression.Expr := .eq Core.valueLoc xv xv
@@ -40,8 +40,7 @@ def unit : Procedure :=
 /-- `x@1` is a free variable of the body. -/
 theorem mem_freeVars_body : (⟨"x@1", ()⟩ : Expression.Ident) ∈ Block.freeVars body := by
   simp only [body, Block.freeVars, Stmt.freeVars, List.append_nil]
-  exact (mem_exprFV (P := Expression)).2 (by simp [obl, xv, HasFvars.getFvars,
-    Lambda.LExpr.LExpr.getVars])
+  exact (mem_exprFV (P := Expression)).2 (by simp [obl, xv, HasFvars.getFvars])
 
 /-- `unit` is an obligation unit. -/
 example : WP.isObligationUnit unit = true := by simp [WP.isObligationUnit, unit, body]
@@ -72,24 +71,24 @@ example : ∃ Γ, Statements.WellTyped Γ (unit.contractWrapped body) := by
   refine ⟨⟨⟨trivial, trivial⟩, ⟨?_, trivial⟩, ⟨fun x ty h => ?_, trivial⟩⟩,
     ⟨fun _ => False, by simp [Stmt.nondetGround, CmdExt.nondetGround], trivial⟩⟩
   · refine ⟨.bool, rfl, Lambda.LConst.ty_isGround (.boolConst true), fun x τ h => ?_,
-      .eq .fvar .fvar⟩
-    simp only [obl, xv, Lambda.LExpr.freeVars, List.mem_append, List.mem_singleton, or_self,
+      .eq (.read (fun c hc => by simp at hc)) (.read (fun c hc => by simp at hc))⟩
+    simp only [Option.toList_some, List.map_cons, List.map_nil, List.append_nil, List.mem_cons, List.not_mem_nil, or_false, Lambda.LocShape.children_identifier, Lambda.LocShape.toVar?_identifier, List.flatMap_nil, List.append_nil, obl, xv, Lambda.LExpr.freeVars_read, Lambda.LExpr.freeVars_eq, List.mem_append, or_self,
       Prod.mk.injEq] at h
     exact ⟨.int, h.2, Lambda.LConst.ty_isGround (.intConst 0)⟩
-  · simp only [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
-      HasFvars.getTypedFvars, Expression.typedFvars, obl, xv, Lambda.LExpr.freeVars,
+  · simp only [Option.toList_some, List.map_cons, List.map_nil, List.append_nil, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, Lambda.LocShape.children_identifier, Lambda.LocShape.toVar?_identifier, List.flatMap_nil, List.append_nil, HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
+      HasFvars.getTypedFvars, Expression.typedFvars, obl, xv, Lambda.LExpr.freeVars_read, Lambda.LExpr.freeVars_eq,
       List.cons_append, List.nil_append, Option.map_some, Option.some.injEq,
       List.filterMap_cons_some, List.filterMap_nil, List.mem_cons, Prod.mk.injEq,
       List.not_mem_nil, or_false, or_self] at h
     obtain ⟨rfl, rfl⟩ := h
-    simp [Expression.annotationTyping, obl, xv, Lambda.LExpr.freeVars]
+    simp [Expression.annotationTyping, obl, xv]
 
 /-- The body of the unit is not well typed under the unit's (empty) parameter types. -/
 example : ¬ Statements.WellTyped (fun x => WP.Tys.get? unit.paramTys x) body := by
   rintro ⟨⟨-, -, hW⟩, -⟩
   have h := hW.1 ⟨"x@1", ()⟩ (.forAll [] .int) (by
     simp [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars, obl, xv,
-      HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.freeVars])
+      HasFvars.getTypedFvars, Expression.typedFvars])
   simp only [unit, Procedure.paramTys, Procedure.Header.getInoutParams, getInoutParams,
     WP.Tys.get?, List.filter_nil, List.map_nil, List.append_nil, Option.map_eq_some_iff] at h
   obtain ⟨_, hf, -⟩ := h

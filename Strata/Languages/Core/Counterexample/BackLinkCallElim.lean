@@ -138,7 +138,6 @@ def uncallElimStmt (origins : List CallOrigin) : Statement → Statement
     .loop guard measure invariants (uncallElimStmts origins 0 body) md
   | .cmd c => .cmd c
   | .exit label md => .exit label md
-  | .typeDecl tc md => .typeDecl tc md
 
 /-- A statement list with every recognized expansion replaced by its original call.
     `skip` statements are dropped first (the rest of an expansion just replaced). -/
@@ -270,7 +269,7 @@ def expansionFreeStmt (origins : List CallOrigin) : Statement → Prop
   | .block _ body _ => expansionFreeStmts origins body
   | .ite _ thenB elseB _ => expansionFreeStmts origins thenB ∧ expansionFreeStmts origins elseB
   | .loop _ _ _ body _ => expansionFreeStmts origins body
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => True
+  | .cmd _ | .exit _ _ => True
 
 /-- No suffix of `ss`, and no statement list nested in it, starts an expansion. -/
 def expansionFreeStmts (origins : List CallOrigin) : List Statement → Prop
@@ -308,8 +307,6 @@ inductive CallElimImageStmt (origins : List CallOrigin) : Statement → Statemen
   | cmd (c : Command) : CallElimImageStmt origins (.cmd c) (.cmd c)
   | exit (label : String) (md : Imperative.MetaData Expression) :
       CallElimImageStmt origins (.exit label md) (.exit label md)
-  | typeDecl (tc : TypeConstructor) (md : Imperative.MetaData Expression) :
-      CallElimImageStmt origins (.typeDecl tc md) (.typeDecl tc md)
 
 /-- `ss'` is the call-elimination image of the source statement list `ss`. -/
 inductive CallElimImageStmts (origins : List CallOrigin) :
@@ -344,27 +341,27 @@ def eliminatedCallOrigin? (origins : List CallOrigin) (procName : String)
   origins.find? fun o => decide (o.source = .cmd (.call procName tyArgs args md))
 
 /-- The entry part of a `.call` step, as `Calls.stepCmd`'s `.call` arm runs it: evaluate the
-    input actuals (bounded, at `fuel`) and check their arity against the callee's inputs, read
-    the out-only actuals and check their arity, build the callee's entry frame
-    (`Calls.callEntryStore`), and emit the callee's precondition events at that frame
-    (`Calls.rPreconditionEvents`): its non-`free` preconditions as assert events, with the call
-    metadata `md` as their site (`Imperative.Calls.checksAtCall`), then all of them as assume
-    events. -/
+    input actuals (bounded, at `fuel`, through the meter `InterpMeter.evalE`) and check their
+    arity against the callee's inputs, read the out-only actuals and check their arity, build
+    the callee's entry frame (`Calls.callEntryStore`), and emit the callee's precondition events
+    at that frame (`Calls.rPreconditionEvents`): its non-`free` preconditions as assert events,
+    with the call metadata `md` as their site (`Imperative.Calls.checksAtCall`), then all of
+    them as assume events. -/
 def callElimEntry {m : Type → Type} [Monad m] [InterpEffects Expression m]
-    [MonadExcept StopReason m] (procName : String) (p : Procedure) (fuel : Nat)
-    (env : IEnv Expression) (args : List (CallArg Expression))
-    (md : Imperative.MetaData Expression) : m Unit := do
-  let some inputVals :=
-      evalBoundedList fuel env.factory env.store.get (Calls.getInputExprs args)
-    | throw .expressionDidNotEvaluate
-  if inputVals.length ≠ (ProcedureHeader.inputParams (P := Expression) p.header).length
-  then throw (.programCallInputArityMismatch procName)
-  let some outOnlyVals := Calls.readVarList env.store.get (Imperative.CallArg.getOutArgs args)
-    | throw (.programCallLhsUndefined procName)
-  if outOnlyVals.length ≠ (Calls.outputOnlyParams (P := Expression) p.header).length then
-    throw (.programCallOutputArityMismatch procName)
-  (Calls.rPreconditionEvents env.factory (Calls.callEntryStore p inputVals outOnlyVals) md
-      p.spec.preconditions).forM (InterpEffects.emit (P := Expression))
+    [InterpMeter Expression m] [MonadExcept StopReason m] (procName : String) (p : Procedure)
+    (fuel : Nat) (env : IEnv Expression) (args : List (CallArg Expression))
+    (md : Imperative.MetaData Expression) : m Unit :=
+  Calls.evalListE fuel env.factory env.store.get (Calls.getInputExprs args) fun
+  | none => throw .expressionDidNotEvaluate
+  | some inputVals => do
+    if inputVals.length ≠ (ProcedureHeader.inputParams (P := Expression) p.header).length
+    then throw (.programCallInputArityMismatch procName)
+    let some outOnlyVals := Calls.readVarList env.store.get (Imperative.CallArg.getOutArgs args)
+      | throw (.programCallLhsUndefined procName)
+    if outOnlyVals.length ≠ (Calls.outputOnlyParams (P := Expression) p.header).length then
+      throw (.programCallOutputArityMismatch procName)
+    (Calls.rPreconditionEvents env.factory (Calls.callEntryStore p inputVals outOnlyVals) md
+        p.spec.preconditions).forM (InterpEffects.emit (P := Expression))
 
 /-- The choices of a callee run that aims at the call's outputs `values` (the values the
     downstream run gives the call's targets): a choice of a type some value of `values` has
@@ -379,20 +376,22 @@ def callOutputDefaults (values : List Expression.Expr) (F : @Lambda.Factory Core
     configuration after the call and the state, the oracle `remaining` restored, when the run
     succeeds without firing the target and binds each target `lhs` to its value of `values`
     (up to metadata). The values the callee drew are recorded in the state's `usedRev`, so a
-    replay of the recorded oracle runs the callee as here. -/
-def callTowardOutputs (π : String → Option Procedure) (target : AssertId Expression)
+    replay of the recorded oracle runs the callee as here. The run is metered (`replayStepW`)
+    from `work` steps; one that runs out of work is `none`. Also returns the work left. -/
+def callTowardOutputs (π : String → Option Procedure)
+    (target : AssertId Expression)
     (fuel : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
-    (lhs : List Expression.Ident) (values remaining : List Expression.Expr) :
-    Option (IConfig Expression Command × ReplayState Expression) :=
-  match replayRun (stepInterp (replayStepCmd π defaultMaxCallDepth) fuel c)
-      { oracleConfig := .withDefaults (callOutputDefaults values),
-        interruptOn := targetInterrupt target fuel } { st with remaining := [] } with
-  | (.ok c', st') =>
+    (lhs : List Expression.Ident) (values remaining : List Expression.Expr) (work : Nat) :
+    Option (IConfig Expression Command × ReplayState Expression) × Nat :=
+  match replayStepW π target fuel (.withDefaults (callOutputDefaults values)) c
+      { st with remaining := [] } work with
+  | some (.ok c', st', w) =>
     if (lhs.zip values).all (fun (x, v) =>
         (c'.getEnv.store.get x).any (InterpLang.eqModuloMeta · v)) then
-      some (c', { st' with remaining := remaining })
-    else none
-  | (.error _, _) => none
+      (some (c', { st' with remaining := remaining }), w)
+    else (none, w)
+  | some (.error _, _, w) => (none, w)
+  | none => (none, 0)
 
 /-- The callElim cut rule, consulted before every replay step:
 
@@ -406,53 +405,60 @@ def callTowardOutputs (π : String → Option Procedure) (target : AssertId Expr
       the expansion's havocs), the postconditions assumed;
     * it is an eliminated call to any other callee — first the **precondition check**: the
       call's entry (`callElimEntry`, the code `replayStepCmd`'s `.call` arm runs: evaluate the
-      arguments, build the callee's entry frame, emit its precondition events); if the
-      target fires there, that is the claim.  Otherwise the call's `|lhs|` outputs are the
+      arguments, build the callee's entry frame, emit its precondition events), metered
+      (`ReplayWM`) from the work the slicing replay has left; if the target fires there,
+      that is the claim.  Otherwise the call's `|lhs|` outputs are the
       next values of the oracle, and the **real call** is tried first: the callee runs with
       its choices aimed at those outputs (`callTowardOutputs`); when it returns them, the
       replay moves past the call without cutting, the oracle past the outputs.  Otherwise
       the **cut**: pop the outputs from the oracle, bind them to the lhs targets (out and
       inout alike, as the call's write-back does), and continue from the configuration right
-      after the call. -/
-def callElimCutHandler (π : String → Option Procedure) (target : AssertId Expression)
-    (origins : List CallOrigin) : CutHandler Unit := fun _ fuel c st =>
+      after the call.  The entry check and the real call run from the work `w` the slicing
+      replay has left, the call from the steps the check left; the handler returns the work
+      left. -/
+def callElimCutHandler (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (origins : List CallOrigin) : CutHandler Unit := fun _ fuel c st w =>
   match IConfig.nextCmd? c with
   | some (.call procName tyArgs args md, env) =>
     match eliminatedCallOrigin? origins procName tyArgs args md with
-    | none => .step
+    | none => (.step, w)
     | some _ =>
       match π procName with
-      | none => .stop
+      | none => (.stop, w)
       | some p =>
-        if p.body.isOpaque then .step else
-        match replayRun (callElimEntry procName p fuel env args md)
-            { oracleConfig := .strict, interruptOn := targetInterrupt target fuel } st with
-        | (.error _, st') => if targetFired target fuel st' then .fire st' else .stop
-        | (.ok (), st') =>
-          if targetFired target fuel st' then .fire st'
+        if p.body.isOpaque then (.step, w) else
+        match replayRunW (callElimEntry (m := ReplayWM Expression) procName p fuel env args md)
+            { base := { oracleConfig := .strict, interruptOn := targetInterrupt target fuel },
+              hook := Calls.targetInterruptW target fuel } st w with
+        | (.error .outOfWork, _, _) => (.stop, 0)
+        | (.error _, st', w') => (if targetFired target fuel st' then .fire st' else .stop, w')
+        | (.ok (), st', w') =>
+          if targetFired target fuel st' then (.fire st', w')
           else
             let lhs := Imperative.CallArg.getLhs args
-            if st.remaining.length < lhs.length then .stop
+            if st.remaining.length < lhs.length then (.stop, w')
             -- the drawn values must be closed for the new slice's store to be (`CfgWF`)
-            else if !allClosed (st.remaining.take lhs.length) then .stop
+            else if !allClosed (st.remaining.take lhs.length) then (.stop, w')
             else
               let values := st.remaining.take lhs.length
               match callTowardOutputs π target fuel c st lhs values
-                  (st.remaining.drop lhs.length) with
-              | some (c', st'') => .moved c' st'' ()
-              | none =>
+                  (st.remaining.drop lhs.length) w' with
+              | (some (c', st''), w'') => (.moved c' st'' (), w'')
+              | (none, w'') =>
                 let env' : IEnv Expression :=
                   { env with store := env.store.bindPositional lhs values }
-                .cut (IConfig.replaceNextStmt (.terminal env') c) st.usedRev.reverse
-                  (st.remaining.drop lhs.length) ()
-  | _ => .step
+                (.cut (IConfig.replaceNextStmt (.terminal env') c) st.usedRev.reverse
+                  (st.remaining.drop lhs.length) (), w'')
+  | _ => (.step, w)
 
 /-- **The call-elimination slicer**: the slicing replay of the source from `start`
     (a configuration of the source unit and an oracle), cutting at eliminated calls,
-    at fuel `replayFuelGuess`. -/
+    at fuel `replayFuelGuess`, from `work` steps; also returns the work left. -/
 def callElimSlice (π : String → Option Procedure) (target : AssertId Expression)
-    (origins : List CallOrigin) (start : CexA Expression Command) : SliceResult :=
-  sliceRun π target replayFuelGuess (callElimCutHandler π target origins) () start
+    (origins : List CallOrigin) (start : CexA Expression Command) (work : Nat) :
+    SliceResult × Nat :=
+  sliceRun π target replayFuelGuess (callElimCutHandler π target origins) () start work
 
 end -- public section
 

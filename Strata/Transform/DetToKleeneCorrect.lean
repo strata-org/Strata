@@ -287,8 +287,7 @@ private theorem detToKleene_stmt_step
   | step_loop_nondet_exit =>
       obtain ⟨rfl, _, _, rfl⟩ := loop_transform_some_nondet _ _ _ _ _ ht
       exact ⟨.terminal ρ, [], kleene_loop_zero_traceE _ _, .terminal, .nil⟩
-  | step_exit => simp [StmtToKleeneStmt.eq_6] at ht
-  | step_typeDecl => simp [StmtToKleeneStmt.eq_5] at ht
+  | step_exit => simp [StmtToKleeneStmt.eq_5] at ht
 
 omit [HasOps P] [HasInt P] [HasIntOps P] [HasSubstFvar P] [HasFvars P] in
 /-- The structural configuration invariant is a forward simulation: one source

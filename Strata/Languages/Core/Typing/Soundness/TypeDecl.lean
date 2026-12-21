@@ -58,45 +58,13 @@ theorem TypeSynonym.typeCheck_sourceTyWF_withIdents (ts ts' : TypeSynonym)
   exact ⟨storedTy, SourceTyWF.of_knownTypes_eq (C := { C with idents := idents }) rfl hsrc,
     haliases, hts'⟩
 
-/-- An opaque type declaration the checker accepted has a name its site does not forbid and,
-    inside a body, no synonym binds, and registering it at its arity, with any diagnostic,
-    yields the returned context. -/
-theorem TypeConstructor.typeCheck_decompose (tc : TypeConstructor) (site : TypeConstructor.Site)
-    (C C' : Expression.TyContext) (Env : Expression.TyEnv)
-    (h : TypeConstructor.typeCheck tc site C Env = .ok C') :
-    (∀ n ∈ site.programNames, n.name ≠ tc.name)
-      ∧ (site.isBodyLocal = true → ∀ al ∈ Env.context.aliases, al.name ≠ tc.name)
-      ∧ ∀ msg, C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } msg
-          = .ok C' := by
-  unfold TypeConstructor.typeCheck at h
-  simp only [bind, Except.bind] at h
-  have hpname : ¬ ((site.programNames.any fun n => n.name == tc.name) = true) := by
-    intro hcollide
-    rw [ite_eq_left hcollide] at h
-    exact absurd h (by simp)
-  rw [ite_eq_right hpname] at h
-  have hprog : ∀ n ∈ site.programNames, n.name ≠ tc.name :=
-    List.names_ne_of_not_any hpname
-  have haliasAny : ¬ ((site.isBodyLocal && Env.context.aliases.any fun al => al.name == tc.name)
-      = true) := by
-    intro hcollide
-    rw [ite_eq_left hcollide] at h
-    exact absurd h (by simp)
-  rw [ite_eq_right haliasAny] at h
-  have halias : site.isBodyLocal = true → ∀ al ∈ Env.context.aliases, al.name ≠ tc.name := by
-    intro hlocal
-    rw [hlocal, Bool.true_and] at haliasAny
-    exact List.names_ne_of_not_any haliasAny
-  refine ⟨hprog, halias, ?_⟩
-  · intro msg
-    exact Lambda.addKnownTypeWithError_message_irrel (g := msg) (h := h)
-
-/-- An accepted opaque type declaration leaves the function table unchanged. -/
-theorem TypeConstructor.typeCheck_functions_eq {tc : TypeConstructor} {site : TypeConstructor.Site}
-    {C C' : Expression.TyContext} {Env : Expression.TyEnv}
-    (h : TypeConstructor.typeCheck tc site C Env = .ok C') : C'.functions = C.functions :=
-  addKnownTypeWithError_functions_eq C C' _ _
-    ((TypeConstructor.typeCheck_decompose tc site C C' Env h).2.2 default)
+/-- Registering an accepted opaque type declaration at its arity, with any diagnostic, yields
+    the returned context. -/
+theorem TypeConstructor.typeCheck_decompose (tc : TypeConstructor)
+    (C C' : Expression.TyContext)
+    (h : TypeConstructor.typeCheck tc C = .ok C') :
+    ∀ msg, C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } msg = .ok C' :=
+  fun msg => Lambda.addKnownTypeWithError_message_irrel (g := msg) (h := h)
 
 end -- public section
 end Core

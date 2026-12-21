@@ -8,6 +8,7 @@ import Strata.Languages.Core.Verifier
 import Strata.Languages.Core.SarifOutput
 import Strata.Languages.Core
 import Strata.MetaVerifier
+import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # A counterexample `gating` does not confirm
 
@@ -21,7 +22,10 @@ lift's reason when it gives one (`VCResult.notConfirmedText`), and so does its S
 * `mapRead`, confirmed: a failing assertion after a read of a map input the counterexample leaves
   unbound, which gets a constant map as its default, so the replay reads it and fails the
   assertion;
-* `fib26`: a lift over the work budget (`VCResult.overWorkBudget`), whose reason is the budget;
+* `fib12`: a replay that runs out of its share of the work budget, whose reason is the budget.
+  At a budget of 30,000 steps the lift of `t` replays at 11 linked phases under `wp` and at 8
+  under `symbolic`, so each stage gets 30,000 / 12 = 2,500 and 30,000 / 9 = 3,333 steps; the
+  reason gives what the lift's own stage starts from after its VC check;
 * `noLink`: a phase order with a phase that has no counterexample link (`foldAxioms`), whose
   reason names that phase;
 * `noLink` under `emptiedOrder`: the same `foldAxioms` order with `contextualRewrite`, which runs
@@ -32,6 +36,8 @@ lift's reason when it gives one (`VCResult.notConfirmedText`), and so does its S
   satisfiability check shows, which the gate does not lift, so it carries no suffix. -/
 
 namespace Strata.CounterexampleNotConfirmedTest
+
+local instance : _root_.Core.LiftWorkBudget := _root_.Core.testLiftWorkBudget
 
 private def uninterp :=
 #strata
@@ -46,14 +52,14 @@ program Core;
 procedure P(m : Map int int, x : int) { var y : int := m[0]; assert [t]: x != 7; };
 #end
 
-private def fib26 :=
+private def fib12 :=
 #strata
 program Core;
 rec function fib (k : int) : int
 decreases k
 { if int.lt(k, 2) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
 procedure F(x : int, j : int) {
-  assume [jj]: j == 26;
+  assume [jj]: j == 12;
   var r : int := fib(j);
   assert [t]: int.gt(x, 0);
 };
@@ -61,12 +67,15 @@ procedure F(x : int, j : int) {
 
 /-- For `--cel-mode off` and `gating` and each VC generator, with z3, the verdict line of the
     obligation labelled `label` and, from the run with SARIF output, its SARIF
-    `counterexampleStatus` (`-` when it reports none) and message. -/
-private def run (pgm : StrataDDM.Program) (label : String) : IO Unit := do
+    `counterexampleStatus` (`-` when it reports none) and message, under the work budget `budget`
+    (`VerifyOptions.liftWorkBudget`, in steps). -/
+private def run (pgm : StrataDDM.Program) (label : String)
+    (budget : Nat := Core.defaultLiftWorkBudget) : IO Unit := do
   for cel in [Core.CELMode.off, .gating] do
     for vcgen in [Core.VCGenMode.symbolic, .wp] do
       let opts : Core.VerifyOptions :=
-        { Core.VerifyOptions.quiet with vcgen, celMode := cel, solver := "z3" }
+        { Core.VerifyOptions.quiet with
+          vcgen, celMode := cel, solver := "z3", liftWorkBudget := budget }
       let text ← Core.verify pgm (options := opts)
       let sarif ← Core.verify pgm (options := { opts with outputSarif := true })
       for (r, s) in text.toList.zip sarif.toList do
@@ -94,13 +103,13 @@ Core.CELMode.gating Core.VCGenMode.wp t: ❌ fail | genuine | Can be false and i
 #eval run mapRead "t"
 
 /--
-info: Core.CELMode.off Core.VCGenMode.symbolic t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 0) (j@1, 26)
-Core.CELMode.off Core.VCGenMode.wp t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@0, 0) (j@1, 26)
-Core.CELMode.gating Core.VCGenMode.symbolic t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) | unknown | Unknown (counterexample not confirmed: the lift needs more than 1000000 steps)
-Core.CELMode.gating Core.VCGenMode.wp t: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps) | unknown | Unknown (counterexample not confirmed: the lift needs more than 1000000 steps)
+info: Core.CELMode.off Core.VCGenMode.symbolic t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@1, 0) (j@1, 12)
+Core.CELMode.off Core.VCGenMode.wp t: ❌ fail | - | Can be false and is reachable, unknown if always false with counterexample: (x@0, 0) (j@1, 12)
+Core.CELMode.gating Core.VCGenMode.symbolic t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3333 steps)) | unknown | Unknown (counterexample not confirmed: the replay ran out of its work budget (3333 steps))
+Core.CELMode.gating Core.VCGenMode.wp t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) | unknown | Unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps))
 -/
 #guard_msgs in
-#eval run fib26 "t"
+#eval run fib12 "t" (budget := 30000)
 
 private def noLink :=
 #strata

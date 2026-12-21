@@ -146,10 +146,10 @@ private abbrev lEnd : String := "$__s2u_end$_0"
 private abbrev drainCFG : Core.DetCFG :=
   { entry := lEntry
     blocks :=
-      [(lEntry, { cmds := [setR0, initStep, initG], transfer := .goto lLoop }),
+      [(lEntry, { cmds := [setR0, initStep, initG], transfer := .jump lLoop }),
        (lLoop, { cmds := [], transfer := .condGoto gtE lIte lEnd .empty }),
        (lIte, { cmds := [setStep, havocG], transfer := .condGoto gE lStep lLoop .empty }),
-       (lStep, { cmds := [setSub], transfer := .goto lLoop }),
+       (lStep, { cmds := [setSub], transfer := .jump lLoop }),
        (lEnd, { cmds := [], transfer := .finish .empty })] }
 
 /-- The pipeline turns the body into `drainCFG`.  The lowering builds its labels by appending
@@ -162,7 +162,7 @@ private theorem drain_cfg :
 /-- The entry block runs `r := n` and declares `step` and the fresh guard, then jumps to the
     loop header. -/
 private theorem entry_lookup : drainCFG.blocks.lookup lEntry =
-    some { cmds := [setR0, initStep, initG], transfer := .goto lLoop } := by decide +kernel
+    some { cmds := [setR0, initStep, initG], transfer := .jump lLoop } := by decide +kernel
 /-- The loop header has no command and branches on the loop guard to the body or the end. -/
 private theorem loop_lookup : drainCFG.blocks.lookup lLoop =
     some { cmds := [], transfer := .condGoto gtE lIte lEnd .empty } := by decide +kernel
@@ -173,7 +173,7 @@ private theorem ite_lookup : drainCFG.blocks.lookup lIte =
   decide +kernel
 /-- The step block takes `step` off `r` and jumps back to the loop header. -/
 private theorem step_lookup : drainCFG.blocks.lookup lStep =
-    some { cmds := [setSub], transfer := .goto lLoop } := by decide +kernel
+    some { cmds := [setSub], transfer := .jump lLoop } := by decide +kernel
 /-- The end block has no command and finishes. -/
 private theorem end_lookup : drainCFG.blocks.lookup lEnd =
     some { cmds := [], transfer := .finish .empty } := by decide +kernel
@@ -214,13 +214,13 @@ private inductive RunInv : CFGConfig String Core.Command Core.Expression → Pro
   | atEntry (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : NIs F ρ) :
       RunInv (.atBlock drainCFG lEntry ρ)
   | entryPreR (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : NIs F ρ) :
-      RunInv (.inBlock drainCFG lEntry [setR0, initStep, initG] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [setR0, initStep, initG] (.jump lLoop) ρ)
   | entryPreStep (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lEntry [initStep, initG] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [initStep, initG] (.jump lLoop) ρ)
   | entryPreG (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lEntry [initG] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [initG] (.jump lLoop) ρ)
   | entryAtGoto (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lEntry [] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lEntry [] (.jump lLoop) ρ)
   | atLoop (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
       RunInv (.atBlock drainCFG lLoop ρ)
   | loopAtBranch (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
@@ -237,9 +237,9 @@ private inductive RunInv : CFGConfig String Core.Command Core.Expression → Pro
   | atStep (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : Stepping F ρ) :
       RunInv (.atBlock drainCFG lStep ρ)
   | stepPreSub (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : Stepping F ρ) :
-      RunInv (.inBlock drainCFG lStep [setSub] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lStep [setSub] (.jump lLoop) ρ)
   | stepAtGoto (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
-      RunInv (.inBlock drainCFG lStep [] (.goto lLoop) ρ)
+      RunInv (.inBlock drainCFG lStep [] (.jump lLoop) ρ)
   | atEnd (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
       RunInv (.atBlock drainCFG lEnd ρ)
   | endAtFinish (ρ : Env Core.Expression) (hf : ρ.factory = F) (h : RIs F (fun _ => True) ρ) :
@@ -267,13 +267,14 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans entry_lookup)]
-      exact ⟨.entryPreR ρ hf h, rfl⟩
+      exact ⟨.entryPreR _ hf h, rfl⟩
   | entryPreR ρ hf h =>
     obtain ⟨k, hn, hk⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, _, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf hn
       rw [hf, Core.eval_fvar_int F hn] at heval
       cases heval
       exact ⟨.entryPreStep _ hf ⟨k, hres, hk, trivial⟩, rfl⟩
@@ -291,13 +292,13 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
       exact ⟨.entryAtGoto _ hf ⟨k, (hoth _ g_ne_r).trans hr, hk, trivial⟩, rfl⟩
   | entryAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨.atLoop _ hf h, rfl⟩
   | atLoop ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans loop_lookup)]
-      exact ⟨.loopAtBranch ρ hf h, rfl⟩
+      exact ⟨.loopAtBranch _ hf h, rfl⟩
   | loopAtBranch ρ hf h =>
     obtain ⟨k, hr, hk, _⟩ := h
     have hg : Core.Expression.eval ρ.factory ρ.store gtE =
@@ -308,21 +309,23 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
     cases hstep with
     | goto_true hguard =>
       have h := Option.some.inj (hguard.symm.trans hg)
+      dsimp only at hf
       rw [hf] at h
-      exact ⟨.atIte ρ hf ⟨k, hr, hk,
+      exact ⟨.atIte _ hf ⟨k, hr, hk,
         of_decide_eq_true (Lambda.SemValue.ofBool_injective h).symm⟩, rfl⟩
-    | goto_false _ => exact ⟨.atEnd ρ hf ⟨k, hr, hk, trivial⟩, rfl⟩
+    | goto_false _ => exact ⟨.atEnd _ hf ⟨k, hr, hk, trivial⟩, rfl⟩
   | atIte ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans ite_lookup)]
-      exact ⟨.itePreStep ρ hf h, rfl⟩
+      exact ⟨.itePreStep _ hf h, rfl⟩
   | itePreStep ρ hf h =>
     obtain ⟨k, hr, hk, hpos⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, hoth, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf
       rw [hf, Core.eval_intConst] at heval
       cases heval
       exact ⟨.itePreG _ hf ⟨⟨k, (hoth _ step_ne_r).trans hr, hk, hpos⟩, hres⟩, rfl⟩
@@ -335,37 +338,38 @@ private theorem step_preserves {before after : CFGConfig String Core.Command Cor
         (hoth _ g_ne_step).trans hs⟩, rfl⟩
   | iteAtBranch ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atStep ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atStep _ hf h, rfl⟩
     | goto_false _ =>
       obtain ⟨⟨k, hr, hk, _⟩, _⟩ := h
-      exact ⟨.atLoop ρ hf ⟨k, hr, hk, trivial⟩, rfl⟩
+      exact ⟨.atLoop _ hf ⟨k, hr, hk, trivial⟩, rfl⟩
   | atStep ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans step_lookup)]
-      exact ⟨.stepPreSub ρ hf h, rfl⟩
+      exact ⟨.stepPreSub _ hf h, rfl⟩
   | stepPreSub ρ hf h =>
     obtain ⟨⟨k, hr, _, hpos⟩, hs⟩ := h
     cases hstep with
     | step_cmd hcmd =>
       obtain ⟨w, heval, -, hres, _, rfl⟩ :=
         EvalCmdE.set_det_inv (evalCmdExtE_cmd_iff.mp hcmd)
+      dsimp only at hf hr hs
       rw [hf, Core.eval_intSub (hF ▸ Core.coreFactory_intSub)
         (Core.eval_fvar_int F hr) (Core.eval_fvar_int F hs)] at heval
       cases heval
       exact ⟨.stepAtGoto _ hf ⟨k - 1, hres, by omega, trivial⟩, rfl⟩
   | stepAtGoto ρ hf h =>
     cases hstep with
-    | goto_true _ => exact ⟨.atLoop ρ hf h, rfl⟩
-    | goto_false _ => exact ⟨.atLoop ρ hf h, rfl⟩
+    | goto_true _ => exact ⟨.atLoop _ hf h, rfl⟩
+    | goto_false _ => exact ⟨.atLoop _ hf h, rfl⟩
   | atEnd ρ hf h =>
     cases hstep with
     | fetch hlookup =>
       rw [Option.some.inj (hlookup.symm.trans end_lookup)]
-      exact ⟨.endAtFinish ρ hf h, rfl⟩
+      exact ⟨.endAtFinish _ hf h, rfl⟩
   | endAtFinish ρ hf h =>
     cases hstep with
-    | finish => exact ⟨.terminal ρ hf h, rfl⟩
+    | finish => exact ⟨.terminal _ hf h, rfl⟩
   | terminal ρ hf h =>
     cases hstep
 

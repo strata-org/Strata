@@ -42,20 +42,18 @@ theorem typingLaws : TypingLaws (P := Expression) Expression.Typed
     (fun ty => ∃ τ, ty.toMonoType? = some τ ∧ τ.IsGround) where
   toTypedLaws := typedLaws
   tt := ⟨.bool, boolTy_toMonoType, rfl, fun _ _ h => by
-    simp [Imperative.WP.tt, HasBool.tt, Core.true, Lambda.LExpr.boolConst,
-      Lambda.LExpr.freeVars] at h, .const rfl⟩
+    simp [Imperative.WP.tt, HasBool.tt, Core.true, Lambda.LExpr.boolConst] at h, .const rfl⟩
   ff := ⟨.bool, boolTy_toMonoType, rfl, fun _ _ h => by
-    simp [Imperative.WP.ff, HasBool.ff, Core.false, Lambda.LExpr.boolConst,
-      Lambda.LExpr.freeVars] at h, .const rfl⟩
+    simp [Imperative.WP.ff, HasBool.ff, Core.false, Lambda.LExpr.boolConst] at h, .const rfl⟩
   ground h := let ⟨τ, h1, h2, _⟩ := h; ⟨τ, h1, h2⟩
   mkVar x ty h := by
     obtain ⟨τ, h1, h2⟩ := h
     refine ⟨τ, h1, h2, fun z τz hz => ?_, ?_⟩
-    · simp only [HasFvar.mkVar, HasFvar.mkTypedFvar, h1, Lambda.LExpr.freeVars,
+    · simp only [HasFvar.mkVar, HasFvar.mkTypedFvar, h1, Lambda.LExpr.freeVars_read_identifier,
         List.mem_singleton, Prod.mk.injEq] at hz
       exact ⟨τ, hz.2, h2⟩
     · simp only [HasFvar.mkVar, HasFvar.mkTypedFvar, h1]
-      exact .fvar
+      exact .read (fun c hc => by simp at hc)
 
 /-- **The WP phase keeps a statement list well typed.**  For a Core statement list `ss` meeting
     the syntactic precondition `WPPre tys ss`, well typed under the types `tys` of its free

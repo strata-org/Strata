@@ -26,7 +26,7 @@ instance : ToFormat ExpressionMetadata :=
 
 -- ToFormat instance for Expression.Expr
 instance : ToFormat Expression.Expr := by
-  show ToFormat (Lambda.LExpr CoreLParams.mono)
+  show ToFormat (Core.CoreExpr)
   infer_instance
 
 -- Custom ToFormat instance for our specific Scope type to get the desired formatting
@@ -47,8 +47,8 @@ instance : ToFormat (Map CoreIdent (Option Lambda.LMonoTy × Expression.Expr)) w
 instance : Inhabited ExpressionMetadata :=
   show Inhabited ExprSourceLoc from inferInstance
 
-instance : Inhabited (Lambda.LExpr ⟨⟨ExpressionMetadata, CoreIdent⟩, LMonoTy⟩) :=
-  show Inhabited (Lambda.LExpr ⟨⟨ExprSourceLoc, CoreIdent⟩, LMonoTy⟩) from inferInstance
+instance : Inhabited (Lambda.LExprId ⟨⟨ExpressionMetadata, CoreIdent⟩, LMonoTy⟩) :=
+  show Inhabited (Lambda.LExprId ⟨⟨ExprSourceLoc, CoreIdent⟩, LMonoTy⟩) from inferInstance
 
 ---------------------------------------------------------------------
 
@@ -88,10 +88,14 @@ def PathConditions.getVars (ps : PathConditions Expression)
   let exprs := ps.flatMap (fun p => p.flatMap entryExprs)
   OrderedSet.eraseDups (exprs.flatMap Lambda.LExpr.freeVars)
 
+/-- The expressions the obligation `d` reads: its goal, then those of the entries of its path
+    condition (`entryExprs`). -/
+@[expose] def ProofObligation.exprs (d : ProofObligation Expression) : List Expression.Expr :=
+  d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)
+
 def ProofObligation.getVars (d : ProofObligation Expression)
     : List (Lambda.IdentT Lambda.LMonoTy Unit) :=
-  let exprs := d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)
-  OrderedSet.eraseDups (exprs.flatMap Lambda.LExpr.freeVars)
+  OrderedSet.eraseDups ((ProofObligation.exprs d).flatMap Lambda.LExpr.freeVars)
 
 def ProofObligation.eraseTypes (d : ProofObligation Expression) : ProofObligation Expression :=
   { label := d.label,
@@ -258,18 +262,20 @@ def validateCasesTypes (funcs : List Function) (tf : @Lambda.TypeFactory Unit) :
 /-- Add a function to the environment. For recursive functions, checks that
     the `@[cases]` attribute was provided (which sets `inlineIfConstr`), and
     rejects cases not yet supported for SMT verification (polymorphic recursive
-    functions, missing `@[cases]` attribute). -/
+    functions, missing `@[cases]` attribute). An `unverified` function needs
+    no `@[cases]` attribute or measure, since its termination is trusted. -/
 def Env.addFactoryFunc (E : Env) (func : (Lambda.LFunc CoreLParams)) : Except Message Env := do
   if func.isRecursive && !func.typeArgs.isEmpty then
     .error (.fromFormat f!"Polymorphic recursive functions are not yet supported for SMT \
       verification: '{func.name}'. SMT solvers require monomorphic axioms.")
   if func.isRecursive && (Strata.DL.Util.FuncAttr.findInlineIfConstr func.attr).isNone
-      && func.measure.isNone then
+      && func.measure.isNone && !Strata.DL.Util.FuncAttr.hasUnverified func.attr then
     .error (.fromFormat f!"Recursive function '{func.name}' requires a @[cases] parameter or 'decreases' clause")
   -- A function the program declares is never a copy `MonomorphizeFunctions` made of a factory
-  -- function (those it adds to the factory), so a copy mark on it, which only a program built
-  -- through the API could carry, is dropped: the encoder reads it from its own declaration.
-  let func := { func with attr := Strata.DL.Util.FuncAttr.withoutMonoCopyOf func.attr }
+  -- function (those it adds to the factory), nor one of Core's SMT array functions, so the
+  -- marks of those (`monoCopyOf`, `smtArrayOp`), which only a program built through the API
+  -- could carry, are dropped: the encoder reads it from its own declaration.
+  let func := { func with attr := Strata.DL.Util.FuncAttr.withoutFactoryMarks func.attr }
   E.updateExprEnvM (·.addFactoryFunc func)
 
 def Env.insertInContext (xt : (Lambda.IdentT Lambda.LMonoTy Unit)) (e : Expression.Expr) (E : Env) : Env :=
@@ -318,8 +324,8 @@ def Env.genFVar (E : Env) (xt : (Lambda.IdentT Lambda.LMonoTy Unit)) :
   Expression.Expr × Env :=
   let (xid, E) := E.genVar xt.ident
   let xe := match xt.ty? with
-            | none => .fvar envLoc xid none
-            | some xty => .fvar envLoc xid (some xty)
+            | none => .read envLoc xid none
+            | some xty => .read envLoc xid (some xty)
   (xe, E)
 
 /--

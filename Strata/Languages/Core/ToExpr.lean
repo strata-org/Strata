@@ -17,8 +17,8 @@ a program it has computed into a goal, as `gen_hoare_vcs` does (`HoareWPTactic`)
 The instances are derived where Lean's deriving accepts the type, and written by hand, one
 constructor per case, where it does not: the types over a `PureExpr` or an `LExprParamsT` (their
 parameter is a value, not a type), `Procedure` (its type takes instance arguments), `LDatatype`
-and `Str.StrOf` (they have a proof field), and `ListMap` and `DetBlock` (definitions, which
-instance search does not see through).
+and `Str.StrOf` (they have a proof field), and `ListMap` (a definition, which instance search
+does not see through) and `BasicBlock` (its parameter `P` is a `PureExpr`).
 
 Nothing here is proved about the terms. `gen_hoare_vcs` does not trust them: its acceptance
 check compares the written program with the program it was written from.
@@ -66,29 +66,33 @@ instance {α β : Type} [ToExpr α] [ToExpr β] : ToExpr (ListMap α β) where
 /-- `CoreLParams.mono`, the parameters of Core's expressions. -/
 private def coreParamsE : Expr := mkApp (mkConst ``LExprParams.mono) (mkConst ``Core.CoreLParams)
 
+/-- `Identifier Unit`, the location type of Core's expressions. -/
+private def coreLocE : Expr := mkApp (mkConst ``Lambda.Identifier) (mkConst ``Unit)
+
 /-- A Core expression as a Lean term, constructor by constructor, metadata included. -/
-private def exprToExpr : LExpr Core.CoreLParams.mono → Expr
-  | .const m c => mkApp3 (mkConst ``LExpr.const) coreParamsE (toExpr m) (toExpr c)
-  | .op m o ty => mkApp4 (mkConst ``LExpr.op) coreParamsE (toExpr m) (toExpr o) (toExpr ty)
-  | .bvar m i => mkApp3 (mkConst ``LExpr.bvar) coreParamsE (toExpr m) (toExpr i)
-  | .fvar m x ty => mkApp4 (mkConst ``LExpr.fvar) coreParamsE (toExpr m) (toExpr x) (toExpr ty)
+private def exprToExpr : Core.CoreExpr → Expr
+  | .const m c => mkApp4 (mkConst ``LExpr.const) coreParamsE coreLocE (toExpr m) (toExpr c)
+  | .op m o ty => mkApp5 (mkConst ``LExpr.op) coreParamsE coreLocE (toExpr m) (toExpr o) (toExpr ty)
+  | .bvar m i => mkApp4 (mkConst ``LExpr.bvar) coreParamsE coreLocE (toExpr m) (toExpr i)
+  | .read m x ty => mkApp5 (mkConst ``LExpr.read) coreParamsE coreLocE (toExpr m) (toExpr x) (toExpr ty)
   | .abs m n ty e =>
-    mkApp5 (mkConst ``LExpr.abs) coreParamsE (toExpr m) (toExpr n) (toExpr ty) (exprToExpr e)
+    mkApp6 (mkConst ``LExpr.abs) coreParamsE coreLocE (toExpr m) (toExpr n) (toExpr ty) (exprToExpr e)
   | .quant m k n ty tr e =>
-    mkApp7 (mkConst ``LExpr.quant) coreParamsE (toExpr m) (toExpr k) (toExpr n) (toExpr ty)
+    mkApp8 (mkConst ``LExpr.quant) coreParamsE coreLocE (toExpr m) (toExpr k) (toExpr n) (toExpr ty)
       (exprToExpr tr) (exprToExpr e)
   | .app m f a =>
-    mkApp4 (mkConst ``LExpr.app) coreParamsE (toExpr m) (exprToExpr f) (exprToExpr a)
+    mkApp5 (mkConst ``LExpr.app) coreParamsE coreLocE (toExpr m) (exprToExpr f) (exprToExpr a)
   | .ite m c t e =>
-    mkApp5 (mkConst ``LExpr.ite) coreParamsE (toExpr m) (exprToExpr c) (exprToExpr t)
+    mkApp6 (mkConst ``LExpr.ite) coreParamsE coreLocE (toExpr m) (exprToExpr c) (exprToExpr t)
       (exprToExpr e)
   | .eq m a b =>
-    mkApp4 (mkConst ``LExpr.eq) coreParamsE (toExpr m) (exprToExpr a) (exprToExpr b)
+    mkApp5 (mkConst ``LExpr.eq) coreParamsE coreLocE (toExpr m) (exprToExpr a) (exprToExpr b)
 
-instance : ToExpr (LExpr Core.CoreLParams.mono) where
-  toTypeExpr := private mkApp (mkConst ``LExpr) coreParamsE
+instance : ToExpr (Core.CoreExpr) where
+  toTypeExpr := private mkApp2 (mkConst ``LExpr) coreParamsE coreLocE
   toExpr := private exprToExpr
 
+deriving instance ToExpr for Strata.DL.Util.SmtArrayOp
 deriving instance ToExpr for Strata.DL.Util.FuncAttr
 deriving instance ToExpr for Strata.DL.Util.FuncPrecondition
 deriving instance ToExpr for Strata.DL.Util.Func
@@ -188,7 +192,6 @@ private def stmtToExpr : Core.Statement → Expr
     mkApp7 (pConst ``Imperative.Stmt.loop) pureE cmdE (toExpr g) (toExpr ms) (toExpr invs)
       (stmtsToExpr body) (toExpr m)
   | .exit l m => mkApp4 (pConst ``Imperative.Stmt.exit) pureE cmdE (toExpr l) (toExpr m)
-  | .typeDecl tc m => mkApp4 (pConst ``Imperative.Stmt.typeDecl) pureE cmdE (toExpr tc) (toExpr m)
 
 /-- A list of Core statements as a Lean term. -/
 private def stmtsToExpr : List Core.Statement → Expr
@@ -212,19 +215,21 @@ instance : ToExpr Core.Procedure.Spec where
   toExpr s := private mkApp3 (pConst ``Imperative.Spec.mk) pureE (toExpr s.preconditions)
     (toExpr s.postconditions)
 
-instance : ToExpr (DetTransferCmd String Core.Expression) where
-  toTypeExpr := private mkApp2 (pConst ``Imperative.DetTransferCmd) (mkConst ``String) pureE
+instance : ToExpr (TransferCmd String Core.Expression) where
+  toTypeExpr := private mkApp2 (pConst ``Imperative.TransferCmd) (mkConst ``String) pureE
   toExpr private
     | .condGoto p lt lf m =>
-      mkApp6 (pConst ``Imperative.DetTransferCmd.condGoto) (mkConst ``String) pureE (toExpr p)
+      mkApp6 (pConst ``Imperative.TransferCmd.condGoto) (mkConst ``String) pureE (toExpr p)
         (toExpr lt) (toExpr lf) (toExpr m)
-    | .finish m => mkApp3 (pConst ``Imperative.DetTransferCmd.finish) (mkConst ``String) pureE
+    | .finish m => mkApp3 (pConst ``Imperative.TransferCmd.finish) (mkConst ``String) pureE
         (toExpr m)
+    | .nondetGoto lt lf m =>
+      mkApp5 (pConst ``Imperative.TransferCmd.nondetGoto) (mkConst ``String) pureE
+        (toExpr lt) (toExpr lf) (toExpr m)
 
-instance : ToExpr (DetBlock String Core.Command Core.Expression) where
-  toTypeExpr := private mkApp3 (pConst ``Imperative.DetBlock) (mkConst ``String) cmdE pureE
-  toExpr b := private mkApp6 (pConst ``Imperative.BasicBlock.mk)
-    (mkApp2 (pConst ``Imperative.DetTransferCmd) (mkConst ``String) pureE) cmdE pureE
+instance : ToExpr (BasicBlock String Core.Command Core.Expression) where
+  toTypeExpr := private mkApp3 (pConst ``Imperative.BasicBlock) (mkConst ``String) cmdE pureE
+  toExpr b := private mkApp6 (pConst ``Imperative.BasicBlock.mk) (mkConst ``String) cmdE pureE
     (toExpr b.cmds) (toExpr b.transfer) (toExpr b.md)
 
 deriving instance ToExpr for Imperative.CFG

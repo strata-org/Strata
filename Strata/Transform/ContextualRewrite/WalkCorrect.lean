@@ -117,7 +117,7 @@ mutual
   | .block _ ss _ => StmtsExprsOk ok ss
   | .ite c ts es _ => CondExprOk ok c ∧ StmtsExprsOk ok ts ∧ StmtsExprsOk ok es
   | .loop g _ _ body _ => CondExprOk ok g ∧ StmtsExprsOk ok body
-  | .exit .. | .typeDecl .. => True
+  | .exit .. => True
 
 /-- The expressions of each statement of `ss` that the walk reads satisfy `ok`. -/
 @[expose] def StmtsExprsOk (ok : Expression.Expr → Prop) : Statements → Prop
@@ -161,7 +161,6 @@ inductive StmtGoalsReplaced : Statement → Statement → Prop where
       StmtGoalsReplaced (.ite c ts es md) (.ite c ts' es' md)
   | loop : StmtsGoalsReplaced b b' → StmtGoalsReplaced (.loop g m i b md) (.loop g m i b' md)
   | exit : StmtGoalsReplaced (.exit l md) (.exit l md)
-  | typeDecl : StmtGoalsReplaced (.typeDecl t md) (.typeDecl t md)
 
 /-- The statement list `ss'` is `ss` with the goals of some `assert`s replaced by `true`. -/
 inductive StmtsGoalsReplaced : Statements → Statements → Prop where
@@ -195,7 +194,7 @@ private def factP (env : Env Theories) (fs : Facts) (e : Expression.Expr) : Fact
 private def defP (env : Env Theories) (fs : Facts) (x : CoreIdent) (ty : Expression.Ty)
     (e : Expression.Expr) : Facts :=
   if e.hasBVar || (HasFvars.getFvars (P := Expression) e).contains x then fs
-  else factP env fs (.eq valueLoc (.fvar valueLoc x ty.toMonoType?) e)
+  else factP env fs (.eq valueLoc (.read valueLoc x ty.toMonoType?) e)
 
 /-- The command after the walk and the facts after it. -/
 private def cmdP (env : Env Theories) (fs : Facts) : Command → Command × Facts
@@ -237,7 +236,6 @@ private def walkS (env : Env Theories) (fs : Facts) (s : Statement) (w : Option 
     let rb := closeScope body true (walkSs env (condP env entry g true) body (some wb))
     (.loop g m invs rb.1 md, condP env entry g false, rb.2.2)
   | .exit l md => (.exit l md, Facts.unreachable, [(l, fs)])
-  | .typeDecl t md => (.typeDecl t md, fs, [])
   termination_by sizeOf s
 
 /-- The walk of `ss` from the facts `fs`, without its counts. -/
@@ -274,7 +272,6 @@ private def walkSL (env : Env Theories) (fs : Facts) (s : Statement) (w : Option
     let rb := closeScope body false (walkSsL env (condP env entry g true) body (some wb) false)
     (.loop g m invs rb.1 md, condP env entry g false, rb.2.2)
   | .exit l md => (.exit l md, Facts.unreachable, [(l, fs)])
-  | .typeDecl t md => (.typeDecl t md, fs, [])
   termination_by sizeOf s
 
 /-- The walk of `ss` from the facts `fs` as the phase runs it, without its counts. -/
@@ -336,7 +333,6 @@ private theorem walkSL_agree (env : Env Theories) (fs : Facts) (s : Statement)
         g true) body (some ((Writes.part w 0).getD (Writes.ofStmts body))) false)
     exact ⟨by simp only [b1], b2, fun _ => rfl⟩
   | .exit l md => rw [walkSL, walkS]; exact ⟨rfl, rfl, fun _ => rfl⟩
-  | .typeDecl t md => rw [walkSL, walkS]; exact ⟨rfl, rfl, fun _ => rfl⟩
   termination_by sizeOf s
 
 /-- The walk of a list as the phase runs it agrees with `walkSs`. -/
@@ -438,7 +434,6 @@ private theorem stepStmt_run_fst (env : Env Theories) (fs : Facts) (s : Statemen
     simp only [WalkM.run_bind, StateT.run_pure, assumeCond_run_fst]
     rw [stepStmts_run_fst' env _ body]; rfl
   | .exit l md => rw [stepStmt, walkSL]; rfl
-  | .typeDecl t md => rw [stepStmt, walkSL]; rfl
   termination_by sizeOf s
 
 /-- What `stepStmts` gives is `walkSsL`, from any counts. -/
@@ -480,7 +475,7 @@ private theorem closeScope_fst (ss : List Statement) (live : Bool)
 /-- The walk changes a command only by replacing the goal of an `assert` by `true`. -/
 private theorem cmdP_goalReplaced (env : Env Theories) (fs : Facts) (c : Command) :
     CmdGoalReplaced c (cmdP env fs c).1 := by
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩) <;>
     try exact .same
   simp only [cmdP, goalP]
@@ -506,7 +501,6 @@ private theorem walkS_goalsReplaced (env : Env Theories) (fs : Facts) (s : State
   | .loop g m invs body md =>
     rw [walkS]; simp only [closeScope_fst]; exact .loop (walkSs_goalsReplaced env _ body _)
   | .exit l md => rw [walkS]; exact .exit
-  | .typeDecl t md => rw [walkS]; exact .typeDecl
   termination_by sizeOf s
 
 /-- The walk of a list replaces only goals. -/
@@ -529,7 +523,6 @@ private theorem StmtGoalsReplaced.cmdRel : ∀ {s s' : Statement}, StmtGoalsRepl
   | _, _, .ite h1 h2 => .ite (StmtsGoalsReplaced.cmdRel h1) (StmtsGoalsReplaced.cmdRel h2)
   | _, _, .loop h => .loop (StmtsGoalsReplaced.cmdRel h)
   | _, _, .exit => .exit
-  | _, _, .typeDecl => .typeDecl
 
 /-- A list with goals replaced differs from it only in commands. -/
 private theorem StmtsGoalsReplaced.cmdRel : ∀ {ss ss' : Statements}, StmtsGoalsReplaced ss ss' →
@@ -558,7 +551,6 @@ theorem StmtGoalsReplaced.noCalls : ∀ {s s' : Statement}, StmtGoalsReplaced s 
     simp only [Statement.noCalls, Statements.noCalls] at hnc ⊢
     simp only [Stmt.allSubstmts, Statement.isNotCall, hnc]
   | _, _, .exit => rfl
-  | _, _, .typeDecl => rfl
 
 /-- A list with goals replaced makes the calls it makes. -/
 theorem StmtsGoalsReplaced.noCalls : ∀ {ss ss' : Statements}, StmtsGoalsReplaced ss ss' →
@@ -623,7 +615,7 @@ theorem cmdAgree_of_typing {M : Expression.Factory} {σ : SemanticStore Expressi
     (hann : Stmt.fvarTypesWellAnnotated Γ (.cmd c)) : CmdExprsOk (AnnotationsAgree σ) c := by
   simp only [Stmt.fvarTypesWellAnnotated, HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars]
     at hann
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩) <;>
     simp only [CmdExprsOk] <;>
     exact annotationsAgree_of_typing hσ (by simpa [Cmd.getTypedVars, ExprOrNondet.getTypedVars]
@@ -784,12 +776,12 @@ private theorem cmdP_wf {env : Env Theories} {M : Expression.Factory}
     (hE : env.Sound M.model.tcInterp M.model.opInterp) {fs : Facts} {c : Command}
     (hwf : fs.WF env.functions) (hok : CmdExprsOk (WalkExprOk env.functions) c) :
     (cmdP env fs c).2.WF env.functions := by
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩)
   · simp only [cmdP, defP]
     split
     · exact hwf
-    · exact factP_wf hE hwf (fun _ => .eq .fvar hok.1)
+    · exact factP_wf hE hwf (fun _ => .eq .read hok.1)
   · exact hwf
   · simp only [cmdP]; exact Facts.forget_wf hwf _
   · exact hwf
@@ -816,7 +808,7 @@ private theorem cmdP_post {env : Env Theories} {M : Expression.Factory}
   have hforget : ∀ xs, (∀ y, y ∉ xs → y ∉ Command.modifiedOrDefinedVars c) →
       (fs.forget xs).Holds M σ' := fun xs h =>
     Facts.forget_sound hfs xs (fun y hy => hfr y (h y hy))
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩)
   · cases hrun with
     | cmd_sem h =>
@@ -832,15 +824,16 @@ private theorem cmdP_post {env : Env Theories} {M : Expression.Factory}
           have hterm := termOk_of_eval hok hag hv
           have hagree : ∀ y t, (y, t) ∈ LExpr.freeVars e → σ y = σ' y := fun y t hy =>
             (hfrx y (fun h => hxe (h ▸ LExpr.mem_getVars_of_mem_freeVars hy))).symm
-          refine (factP_holds hE hfs' hwf (fun _ => ⟨⟨.eq .fvar hok.1,
+          refine (factP_holds hE hfs' hwf (fun _ => ⟨⟨.eq .read hok.1,
             fun y t hy => ?_⟩, ?_⟩)).1
-          · simp only [LExpr.freeVars, List.mem_append, List.mem_singleton] at hy
+          · simp only [LExpr.freeVars_eq, LExpr.freeVars_read_identifier, List.mem_append,
+              List.mem_singleton] at hy
             rcases hy with hy | hy
             · cases hy
               exact ⟨_, hx', hty.2⟩
             · obtain ⟨w, hw, ht⟩ := hterm.ann y t hy
               exact ⟨w, (hagree y t hy) ▸ hw, ht⟩
-          · show (LExpr.eq valueLoc (.fvar valueLoc x ty.toMonoType?) e).denoteEval M σ' =
+          · show (LExpr.eq valueLoc (.read valueLoc x ty.toMonoType?) e).denoteEval M σ' =
               some (SemValue.ofBool _ true)
             refine LExpr.denoteEval_eq_true (LExpr.denoteEval_fvar hx' hty.1) ?_
             rw [← LExpr.denoteEval_congr e hagree]
@@ -874,7 +867,7 @@ private theorem cmdP_goal {env : Env Theories} {M : Expression.Factory}
         (cmdP env fs c).1 = .cmd (.assert l (.true valueLoc) md) ∧
         ∀ σ, fs.Holds M σ → TermOk env.functions σ e → ∀ v, Expression.eval M σ e = some v →
           v = HasBool.ttVal M := by
-  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨n, tys, args, md⟩) <;>
     try exact .inl rfl
   simp only [cmdP, goalP]
@@ -1089,7 +1082,6 @@ private theorem walkS_wf {env : Env Theories} {M : Expression.Factory}
     refine ⟨Facts.wf_unreachable _, fun lf hlf => ?_⟩
     simp only [List.mem_singleton] at hlf
     subst hlf; exact hwf
-  | .typeDecl t md => rw [walkS]; exact ⟨hwf, fun _ h => by cases h⟩
   termination_by sizeOf s
 
 /-- The walk of a list keeps facts well formed. -/
@@ -1153,7 +1145,6 @@ private theorem runS_frame : ∀ {s : Statement} {σ : SemanticStore Expression}
     rw [BigStep.Outcome.block_store]
     exact projectStore_of_eq (ih x (vars_ofStmt_block hx))
   | _, _, _, _, .exit => fun _ _ => rfl
-  | _, _, _, _, .typeDecl => fun _ _ => rfl
   | _, _, _, _, .loop_exit _ => fun _ _ => rfl
   | _, _, _, _, .loop_iter _ h1 h2 => fun x hx => by
     have ih1 := run_frame h1
@@ -1195,7 +1186,6 @@ private theorem runS_typed : ∀ {s : Statement} {σ : SemanticStore Expression}
   | _, _, _, _, .block h => fun hσ => by
     rw [BigStep.Outcome.block_store]; exact typing_proj hσ (run_typed h hσ)
   | _, _, _, _, .exit => fun h => h
-  | _, _, _, _, .typeDecl => fun h => h
   | _, _, _, _, .loop_exit _ => fun h => h
   | _, _, _, _, .loop_iter _ h1 h2 => fun hσ => runS_typed h2 (typing_proj hσ (run_typed h1 hσ))
   | _, _, _, _, .loop_break _ h => fun hσ => typing_proj hσ (run_typed h hσ)
@@ -1220,7 +1210,7 @@ private theorem runS_typed_extend {s : Statement} {σ σ1 : SemanticStore Expres
       | .cmd (.cmd (.init x ty e md)) => exact absurd ⟨x, ty, e, md, rfl⟩ hinit
       | .cmd (.cmd (.set ..)) | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..))
       | .cmd (.cmd (.cover ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop ..
-      | .exit .. | .typeDecl .. => rfl
+      | .exit .. => rfl
     rw [hnil, VarTyping.extend_nil]
     exact runS_typed h hσ
 
@@ -1288,7 +1278,6 @@ private theorem runS_undef : ∀ {s : Statement} {σ : SemanticStore Expression}
   | _, _, _, _, .block _ => fun _ hx _ => by
     rw [BigStep.Outcome.block_store]; exact projectStore_none hx
   | _, _, _, _, .exit => fun _ hx _ => hx
-  | _, _, _, _, .typeDecl => fun _ hx _ => hx
   | _, _, _, _, .loop_exit _ => fun _ hx _ => hx
   | _, _, _, _, .loop_iter _ _ h2 => fun x hx hn => by
     have ih2 := runS_undef h2
@@ -1836,10 +1825,6 @@ private theorem prunS_sound (hE : env.Sound M.model.tcInterp M.model.opInterp) :
     intro fs w _ _ _ _ Γ _ _ G hG
     rw [walkS]
     exact ⟨fun _ => upTo_nil, fun g _ => ⟨fs, List.mem_singleton_self _, pre_holds hG g⟩⟩
-  | _, _, _, _, _, _, .typeDecl => by
-    intro fs w _ _ _ _ Γ _ _ G hG
-    rw [walkS]
-    exact ⟨fun _ => upTo_nil, fun g _ => pre_holds hG g⟩
   | _, _, _, _, _, _, .loop_exit hg => by
     intro fs w _ hw hwf hok Γ hσ hann G hG
     simp only [StmtExprsOk] at hok

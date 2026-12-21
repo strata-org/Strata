@@ -43,6 +43,8 @@ pair.  Kept separate because none of it is part of the logic proper.
 - `Procedure.valueHasType` / `Procedure.inputAsPredicate` /
   `Procedure.outputAsPredicate` — connect runtime parameter values to the types declared
   by the procedure signature.
+- `Procedure.entryScopeAsPredicate` — the entry store binds only the formals and the `old`
+  copies of the in-out formals, as the frame a call builds does.
 - `Procedure.contractTriple` — "the procedure named `procName` in `p` meets its
   contract", as a single judgement, at every instance of its type parameters
   (`Procedure.instantiateTypes`).  It names the procedure rather than taking it, so
@@ -173,11 +175,29 @@ precondition, body trace interpretation, and postcondition. -/
   ∀ id ty, (id, ty) ∈ proc.header.outputs.toList →
     ∃ v, ρ.store id = some v ∧ Procedure.valueHasType ty v
 
+/-- The entry store binds only the formals and the `old` copies of the inout formals
+    (`Procedure.entryScope`), as the frame a call builds does (`CallEntry.domIn_entryScope`).
+    This loses no call: Core has no global variables, so a call frame binds nothing else. If
+    globals are added, they must be admitted here and in `ProcEnvWF.storeOnlyEntryScope`. -/
+@[expose] def Procedure.entryScopeAsPredicate (proc : Procedure)
+    (ρ : Imperative.Env Expression) : Prop :=
+  ρ.store.DomIn proc.entryScope
+
 /-- Entry condition shared by structured and CFG readings of a procedure contract: the
     preconditions hold, the runtime factory is over `factory`, the inout formals match their
-    `old` snapshots, and the input, inout and output formals hold values of their declared
-    types. -/
+    `old` snapshots, the input, inout and output formals hold values of their declared
+    types, and the store binds nothing else, as the frame a call builds does. -/
 @[expose] def Procedure.contractPre (factory : Lambda.Factory CoreLParams)
+    (proc : Procedure) (ρ : Imperative.Env Expression) : Prop :=
+  Procedure.preAsPredicate factory proc ρ ∧ ρ.factory.factory = factory ∧
+    Procedure.oldInoutAsPredicate proc ρ ∧ Procedure.inputAsPredicate proc ρ ∧
+    Procedure.outputAsPredicate proc ρ ∧ Procedure.entryScopeAsPredicate proc ρ
+
+/-- **The entry condition of a contract, without a condition on which names the entry store
+    binds**: `Procedure.contractPre` without its conjunct `Procedure.entryScopeAsPredicate`
+    (`Procedure.contractPre_iff_unscoped`). It leaves the names the entry store binds free, since
+    a procedure may read an entry name it does not declare. -/
+@[expose] def Procedure.contractPreUnscoped (factory : Lambda.Factory CoreLParams)
     (proc : Procedure) (ρ : Imperative.Env Expression) : Prop :=
   Procedure.preAsPredicate factory proc ρ ∧ ρ.factory.factory = factory ∧
     Procedure.oldInoutAsPredicate proc ρ ∧ Procedure.inputAsPredicate proc ρ ∧
@@ -224,19 +244,55 @@ precondition, body trace interpretation, and postcondition. -/
     hypothesis here.
 
     The precondition pins the initial environment's runtime factory to one over
-    `p.factoryBeforeProcedure procName` (with any model of it), carries the entry
+    `p.factoryBeforeProcedure procName base` (with any model of it), carries the entry
     snapshots of inout parameters, and requires every input and output value to match its
     declared type, as the entries of deductive verification do (`ProcEnvWF`). It also
     assumes the axioms and `distinct` declarations that precede the procedure in `p`
     (`Core.Specification.AxiomsBeforeProcedureDecl`), the entry assumption of
     `Core.Specification.ProcEntryEnv`, so a body proof may use them and the triple
     quantifies over the models that satisfy them.
-    On a well-formed program, the factory contains Core's built-ins and exactly
+    The factory the program's declarations extend, `base`, is Core's built-ins by default; a
+    pipeline phase that keeps functions in the factory of its state reads its programs over
+    that factory.
+    On a well-formed program, the factory contains `base` and exactly
     the user-defined functions declared before the procedure and the functions
     generated for the datatypes declared before it. Partial correctness
     means a diverging body satisfies any postcondition, though its assertions must still
     hold on every finite execution, finished or not. -/
 @[expose] def Procedure.contractTriple (p : Core.Program) (params : InitEnvWFParams)
+    (procName : String) (base : Lambda.Factory CoreLParams := Core.Factory) : Prop :=
+  ∃ proc₀, p.findProcByString? procName = some proc₀ ∧
+    ∀ tys proc, proc₀.instantiateTypes tys = some proc →
+    Procedure.contractChecksTyped proc ∧
+      match proc.body with
+      | .structured bss _ =>
+          Triple p.findProcByString? params
+            (fun ρ => Procedure.contractPre (p.factoryBeforeProcedure procName base) proc ρ ∧
+              Core.Specification.AxiomsBeforeProcedureDecl procName p ρ)
+            [Imperative.Stmt.block "" bss #[]]
+            (Procedure.contractPost (p.factoryBeforeProcedure procName base) proc)
+            (factory := p.factoryBeforeProcedure procName base)
+      | .cfg cfg _ =>
+          ∀ ρEntry, TripleUnstructured p.findProcByString? params
+            (fun ρ => (Procedure.contractPre (p.factoryBeforeProcedure procName base) proc ρ ∧
+              Core.Specification.AxiomsBeforeProcedureDecl procName p ρ) ∧
+              ρ = ρEntry) cfg
+            (fun ρ' => Procedure.contractPost (p.factoryBeforeProcedure procName base) proc
+              { ρ' with store := Imperative.projectStore ρEntry.store ρ'.store })
+            (factory := p.factoryBeforeProcedure procName base)
+      | .abstract => True
+
+/-- **The Hoare triple a procedure's contract asserts about its body, over the factory `base`,
+    from the entry environments `E` admits.** `Procedure.contractTriple` reads the procedure's
+    conditions and runs over `p.factoryBeforeProcedure procName`, Core's built-ins extended with
+    the declarations before the procedure; this reads them over `base` extended with the same
+    declarations, and asks the triple only from entry environments `E` admits. Its entries meet
+    `Procedure.contractPreUnscoped`, which constrains no name the entry store binds beyond the
+    formals; `E` adds any such condition. From every entry environment, it gives
+    `Procedure.contractTriple` over `base`, whose entries also meet
+    `Procedure.entryScopeAsPredicate` (`Procedure.contractTripleOver_coreFactory`). -/
+@[expose] def Procedure.contractTripleOverWhen (E : Imperative.Env Expression → Prop)
+    (base : Lambda.Factory CoreLParams) (p : Core.Program) (params : InitEnvWFParams)
     (procName : String) : Prop :=
   ∃ proc₀, p.findProcByString? procName = some proc₀ ∧
     ∀ tys proc, proc₀.instantiateTypes tys = some proc →
@@ -244,20 +300,30 @@ precondition, body trace interpretation, and postcondition. -/
       match proc.body with
       | .structured bss _ =>
           Triple p.findProcByString? params
-            (fun ρ => Procedure.contractPre (p.factoryBeforeProcedure procName) proc ρ ∧
-              Core.Specification.AxiomsBeforeProcedureDecl procName p ρ)
+            (fun ρ => Procedure.contractPreUnscoped
+                ((p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base) proc ρ ∧
+              Core.Specification.AxiomsBeforeProcedureDecl procName p ρ ∧ E ρ)
             [Imperative.Stmt.block "" bss #[]]
-            (Procedure.contractPost (p.factoryBeforeProcedure procName) proc)
-            (factory := p.factoryBeforeProcedure procName)
+            (Procedure.contractPost
+              ((p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base) proc)
+            (factory := (p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base)
       | .cfg cfg _ =>
           ∀ ρEntry, TripleUnstructured p.findProcByString? params
-            (fun ρ => (Procedure.contractPre (p.factoryBeforeProcedure procName) proc ρ ∧
-              Core.Specification.AxiomsBeforeProcedureDecl procName p ρ) ∧
+            (fun ρ => (Procedure.contractPreUnscoped
+                ((p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base) proc ρ ∧
+              Core.Specification.AxiomsBeforeProcedureDecl procName p ρ ∧ E ρ) ∧
               ρ = ρEntry) cfg
-            (fun ρ' => Procedure.contractPost (p.factoryBeforeProcedure procName) proc
+            (fun ρ' => Procedure.contractPost
+              ((p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base) proc
               { ρ' with store := Imperative.projectStore ρEntry.store ρ'.store })
-            (factory := p.factoryBeforeProcedure procName)
+            (factory := (p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base)
       | .abstract => True
+
+/-- **The Hoare triple a procedure's contract asserts about its body, over the factory `base`**,
+    from every entry environment (`Procedure.contractTripleOverWhen`). -/
+abbrev Procedure.contractTripleOver : Lambda.Factory CoreLParams → Core.Program →
+    InitEnvWFParams → String → Prop :=
+  Procedure.contractTripleOverWhen fun _ => True
 
 /-- **The total-correctness Hoare triple a procedure's contract asserts about its body.**
 

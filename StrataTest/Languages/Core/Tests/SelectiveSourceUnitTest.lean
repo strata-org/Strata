@@ -68,11 +68,13 @@ private def levelUnits (vcgen : Core.VCGenMode) : IO Unit := do
   let (pk, _, links) ← EIO.toIO (fun _ => IO.Error.userError "transform failed")
     (Core.runTransformsWithBackLinks corePgm phases
       (initState := { Core.Transform.CoreTransformState.emp with factory := Core.Factory }))
+  -- The links under the default budget: this test reads their units only.
+  let links := links ⟨Core.defaultLiftWorkBudget⟩
   match Core.ObligationExtraction.extractLinkedObligations pk with
   | .error _ => IO.println "extraction failed"
   | .ok arr =>
     for (obl, link) in arr.toList do
-      let n := pk.procNameOfBody? link.entryStatements
+      let n := some link.procName
       let tgt : Core.Target := .assert { label := obl.label, md := obl.metadata }
       let units := (Core.runtimeUnits tgt n links).take 7
       let erased := Core.Statements.eraseTypes (units.headD [])

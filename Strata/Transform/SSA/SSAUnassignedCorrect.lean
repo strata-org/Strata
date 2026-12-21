@@ -244,7 +244,7 @@ private theorem ssaList_fvarTypesWellAnnotatedU
       · exact hc p.1 hu p.2 (hW p.1 p.2 hp)
   intro s s' out h
   refine no_implicit_lambda% (ssaList_ind (fun _ => by intros; trivial)
-    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ ?_ h)
+    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ h)
   case' initDet => intro x ty e _ rest s _ _ _ _ _ h1 ih Γ Γs Dd U hN hΓ hDd hUA hUm hid hWs hc hA
   case' setDet =>
     intro x e _ rest s ty _ _ _ _ _ _ h1 ih Γ Γs Dd U hN hΓ hDd hUA hUm hid hWs hc hA
@@ -392,11 +392,6 @@ private theorem ssaList_fvarTypesWellAnnotatedU
         simpa only [SAnn, hρ y] using hA y (by simp [Block.freeVars, Stmt.freeVars, hy])
     exact if ht : t = [] then h1 ht ▸ rE else if he : e = [] then h2 ht he ▸ rT
       else h3 ht he ▸ ⟨⟨fun _ _ hz => by simp [ExprOrNondet.getTypedVars] at hz, rT, rE⟩, trivial⟩
-  · intro tc md rest s out s' ih Γ Γs Dd U hN hΓ hDd hUA hUm hid hWs hc hA
-    exact ih hN hΓ hDd hUA (fun u hu => not_mem_modOrDef_tail (hUm u hu))
-      (fun z hz => hid z (by simp [Block.idents, hz])) hWs.2
-      (ext_agree hc (fun _ _ => by simp [Stmt.typedDefinedVars]) fun _ _ => rfl)
-      fun y hy => hA y (by simp [Block.freeVars, Stmt.freeVars, hy])
 
 /-! ## The entry renaming on every free variable -/
 

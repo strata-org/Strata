@@ -20,8 +20,8 @@ Runs `Imperative.stepInterp` symbolically. In reading order:
   the entry points for a procedure and a program (`exploreProc`, `symExecProgram`);
 * `SymExecTree`: the path tree as an obligation program (`Result.treeStmts`);
 * `SymExecReplay`: the path a counterexample describes and the start of its replay
-  (`PcTrie.pick?`, `CompletedModel.seed`), which the explorer's counterexample back-link reads
-  (`Core.symExecCexLink`), and a replay of one obligation (`replayObl`).
+  (`PcTrie.pickW`, `CompletedModel.seedW`), which the explorer's counterexample back-link reads
+  (`Core.symExecCexLink`).
 
 The proofs are in `SymExecProps` (this file: symbols, the evaluator, the forking monad and the
 stepper) and `PathExplorerProps` (the explorer's merge).
@@ -53,7 +53,7 @@ def defaultNameAbove : Nat := 16
 structure ExploreCfg where
   /-- Fuel for `LExpr.eval` (the simplification fuel, independent of the run fuel); by default
       the default of `Lambda.EvalConfig.fuel`. -/
-  simpFuel : Nat := ({ factory := Lambda.Factory.default } : Lambda.EvalConfig CoreLParams).fuel
+  simpFuel : Nat := ({ factory := Lambda.FactoryG.default } : Lambda.EvalConfig CoreLParams).fuel
   /-- The symbol prefix: a name that starts with it is a symbol the run created, for an input,
       a havoc, or a value it named (`PathState.defs`); no program name starts with it
       (`exploreProc`, `choosePrefix_fresh`). -/
@@ -80,7 +80,7 @@ def isSymName (pre : String) (x : CoreIdent) : Bool := x.name.startsWith pre
     `_` when there is a name, and is all of it otherwise), and the explorer never creates the same
     `k` twice. -/
 def mkSym (pre : String) (k : Nat) (ty : LMonoTy) (name : String := "") : Expression.Expr :=
-  .fvar symExecLoc
+  .read symExecLoc
     ⟨if name.isEmpty then pre ++ toString k else pre ++ name ++ "_" ++ toString k, ()⟩ (some ty)
 
 /-- The shortest extension of `base` (by default `defaultSymPrefix`) by underscores that no name
@@ -160,6 +160,12 @@ structure Def where
       made after another has a larger one. -/
   idx : Nat
 
+/-- The name a definition's symbol binds, when the symbol is an annotated free variable. -/
+def Def.symName? (d : Def) : Option CoreIdent :=
+  match d.sym with
+  | .read _ x (some _) => some x
+  | _ => none
+
 /-- The path's named values, for reuse (`nameValue`): by `LExpr.hashExpr` of the value (which
     ignores metadata), the type, value and symbol of each definition with that hash. -/
 abbrev Memo : Type :=
@@ -180,7 +186,7 @@ def Memo.insert (m : Memo) (ty : LMonoTy) (v t : Expression.Expr) : Memo :=
     `mkSym` builds does). -/
 def Memo.insertDef (m : Memo) (d : Def) : Memo :=
   match d.sym with
-  | .fvar _ _ (some ty) => m.insert ty d.value d.sym
+  | .read _ _ (some ty) => m.insert ty d.value d.sym
   | _ => m
 
 /-- The symbol `m` records for a value equal to `v` up to metadata among the entries with hash
@@ -357,7 +363,7 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
   fun cfg st =>
     let varsAt := if !cfg.recordVarsAt then [] else
       st.types.keys.filterMap fun x => match arg.store x with
-        | some (.fvar _ s _) => if isSymName cfg.pre s then some (x, s) else none
+        | some (.read _ s _) => if isSymName cfg.pre s then some (x, s) else none
         | _ => none
     [(.ok (), { st with segment := { kind, label := arg.label, pc := st.pc, cond := c,
                                      md := arg.metadata, choices := st.choices,

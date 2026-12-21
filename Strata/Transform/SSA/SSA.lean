@@ -300,12 +300,14 @@ abbrev SM (P : PureExpr) [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
       bind x v
       modify fun st => { st with defs := st.defs.insert x v }
       pure (mkInit x' ty .nondet :: (← ssaList oe rest))
-    | .cmd (.cmd (.set x (.det e) _)) => do
+    | .cmd (.cmd (.set loc (.det e) _)) => do
+      let some x := P.toIdent? loc | throw "SSA: assignment to a non-variable location"
       let ty ← curTy x
       let (out, v) ← assignVal oe x ty e
       bind x v
       pure (out ++ (← ssaList oe rest))
-    | .cmd (.cmd (.set x .nondet _)) => do
+    | .cmd (.cmd (.set loc .nondet _)) => do
+      let some x := P.toIdent? loc | throw "SSA: assignment to a non-variable location"
       let ty ← curTy x
       let x' ← sFresh x
       bind x (.name x' (some ty))
@@ -333,7 +335,6 @@ abbrev SM (P : PureExpr) [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
       | [], e => pure e
       | t, [] => pure t
       | t, e => pure [.ite .nondet t e md]
-    | .typeDecl _ _ => ssaList oe rest
     | .ite (.det _) _ _ _ => throw "SSA: deterministic `ite` (the input is not in tree form)"
     | .block _ _ _ => throw "SSA: `block` (the input is not in tree form)"
     | .exit _ _ => throw "SSA: `exit` (the input is not in tree form)"

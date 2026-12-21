@@ -17,7 +17,15 @@ import Strata.DL.Imperative
 import Strata.DL.Str
 import Strata.DL.Util.StringGenProps
 import Strata.Languages.Core.NameManglingProps
+import Strata.Languages.Core.MarkerLabelsProps
 import Strata.DL.Util.SmtStrProps
+import Strata.DL.Semantics.Monadic
+import Strata.DL.Semantics.Monadic.VCGen.Tactic
+import Strata.DL.Semantics.Monadic.VCGen.Stutter
+import Strata.DL.Semantics.Monadic.Layered.Sym
+import Strata.DL.Semantics.Monadic.Layered.M
+import Strata.DL.Semantics.Monadic.Layered.Tactic
+import Strata.DL.Imperative.Monadic
 
 /- Utilities -/
 import Strata.Util.NameProofs
@@ -43,11 +51,38 @@ import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.InstExprTyping
 import Strata.Languages.Core.FactoryWF
 import Strata.Languages.Core.FactoryInterp
+import Strata.Languages.Core.FactoryInterpSmtlib
 import Strata.Languages.Core.SeqModel
+import Strata.Languages.Core.ModelSearch.SeqRecordNames
+import Strata.Languages.Core.ModelSearch.SeqRecordRewriteModel
+import Strata.Languages.Core.ModelSearch.SeqRecordRewriteProps
 import Strata.Languages.Core.SMTEncoderProps
 import Strata.Languages.Core.SMTEmitter
 import Strata.Languages.Core.StatementProps
 import Strata.Languages.Core.StatementSemantics
+import Strata.Languages.Core.Monadic
+import Strata.Languages.Core.Monadic.LeanVCGen.EvalReading
+import Strata.Languages.Core.Monadic.LeanVCGen.Claims
+import Strata.Languages.Core.Monadic.LeanVCGen.Env
+import Strata.Languages.Core.Monadic.LeanVCGen.Runtime
+import Strata.Languages.Core.Monadic.LeanVCGen.Quote
+import Strata.Languages.Core.Monadic.DenoteEquivTactic
+import Strata.Languages.Core.Monadic.LeanVCGen.EvalLemmas
+import Strata.Languages.Core.Monadic.LeanVCGen.EntryFacts
+import Strata.Languages.Core.Monadic.LeanVCGen.CheckLemmas
+import Strata.Languages.Core.Monadic.LeanVCGen.SimpAttr
+import Strata.Languages.Core.Monadic.LeanVCGen.Closers
+import Strata.Languages.Core.Monadic.LeanVCGen.OpaqueCalls
+import Strata.Languages.Core.Monadic.LeanVCGen.Instantiate
+import Strata.Languages.Core.Monadic.LeanVCGen.Annotations
+import Strata.Languages.Core.Monadic.LeanVCGen.StepLoops
+import Strata.Languages.Core.Monadic.LeanVCGen.StepCalls
+import Strata.Languages.Core.Monadic.LeanVCGen.CompWP
+import Strata.Languages.Core.Monadic.LeanVCGen.StepWP
+import Strata.Languages.Core.Monadic.LeanVCGen.Layered
+import Strata.Languages.Core.Monadic.LeanVCGen.Obligations
+import Strata.Languages.Core.Monadic.LeanVCGen.ObligationsProps
+import Strata.Languages.Core.Monadic.LeanVCGen.Driver
 import Strata.Languages.Core.SarifOutput
 import Strata.Languages.Core.ToExpr
 import Strata.Languages.Core.WFProps
@@ -59,6 +94,9 @@ import Strata.Transform.CFGLoopElimCorrect
 import Strata.Transform.CallElimProps
 import Strata.Transform.CallElimCorrect
 import Strata.Transform.CallElimPhase
+import Strata.Transform.CallElimTraces.Trace
+import Strata.Transform.CallElimTraces.Sim
+import Strata.Transform.CallElimTraces.Frame
 import Strata.Transform.CommonSubexprElimCorrect
 import Strata.Transform.CommonSubexprElimProps
 import Strata.Transform.PrecondElimProps
@@ -70,6 +108,21 @@ import Strata.Languages.Core.Analysis.ProcedureCorrectnessHoareConnection
 import Strata.Languages.Core.Analysis.DeductiveVerification
 import Strata.Languages.Core.Analysis.DeductiveVerificationProps
 import Strata.Languages.Core.Analysis.FragmentFactory
+import Strata.Languages.Core.Analysis.WPPipelineSoundness
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.RoutedSpecsCompose
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.ProcedureWiseLift
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.Assembly
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.FiltersSeqTotalize
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.ObligationsTyped
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypedOverStatePhases
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypedOverStateLate
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.StandardModelExists
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.SeparateVarNamesTyping
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.SimplifyTyping
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.SSATypingProgram
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypeCheckTyping
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.EraseAscriptionsTyping
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps
 import Strata.DL.Lambda.Denote.LConstDataProps
@@ -116,6 +169,9 @@ import Strata.Transform.Simplify.OutputGate
 import Strata.Transform.Simplify.EvalSoundFold
 import Strata.Transform.SimplifyCorrect
 import Strata.Transform.RecursiveFunctionAxioms
+import Strata.Transform.StringsToSmt
+import Strata.Transform.StringsToSmtNames
+import Strata.Transform.StringsToSmtProps
 import Strata.Transform.SpecHoareConnection
 import Strata.Transform.CoreSpecHoareConnection
 import Strata.Transform.StructuredToUnstructured
@@ -140,6 +196,7 @@ import Strata.Languages.Core.Logic.Hoare
 import Strata.Languages.Core.Logic.HoareTotal
 import Strata.Languages.Core.Logic.HoareCall
 import Strata.Languages.Core.Logic.HoareCallAssign
+import Strata.Languages.Core.Logic.HoareEvalAgree
 import Strata.Languages.Core.Logic.Separation
 import Strata.Languages.Core.Logic.SeparationTotal
 import Strata.Languages.Core.Logic.SeparationUnstructured
@@ -181,6 +238,7 @@ import Strata.Languages.Core.ProgramFactProps
 import Strata.Languages.Core.ProgramFactSet
 import Strata.Languages.Core.ProgramFactSetProps
 import Strata.Languages.Core.PipelinePhaseProps
+import Strata.Languages.Core.StatementEqMemoProps
 import Strata.Languages.Core.VerifierProofs
 import Strata.Languages.Core.EvaluatorResultsProps
 import Strata.Languages.Core.CoreGenProps
@@ -200,6 +258,7 @@ import Strata.Backends.CBMC
 import Strata.Languages.SMT.Denote
 import Strata.Languages.SMT.DenoteDatatypes
 import Strata.Languages.SMT.DenoteProps
+import Strata.Languages.SMT.EncoderProps
 import Strata.Languages.SMT.FactoryCorrect
 import Strata.Languages.SMT.Translate
 import Strata.Languages.SMT.DenoteTyped
@@ -230,6 +289,7 @@ import Strata.SimpleAPI
 import Strata.Cli.CoreCommands
 import Strata.Cli.DialectCommands
 import Strata.Cli.Framework
+import Strata.Cli.LeanVCGen
 import Strata.Cli.VerifyOptions
 
 -- Dead-definition elimination: its over-approximation proofs.
@@ -252,6 +312,7 @@ import Strata.Transform.DefInlineCoreCorrect
 import Strata.Transform.NormLawTyped
 import Strata.Transform.DefInlineRewrite
 import Strata.Transform.DefInlineRewriteCorrect
+import Strata.Transform.DefinedFunctionInline
 import Strata.Transform.WPLoop
 import Strata.Transform.WPRewriteLoop
 import Strata.Transform.WPLoopCorrect
@@ -301,6 +362,7 @@ import Strata.Transform.Passive.Over
 import Strata.Transform.PassiveVCGenCoreProgramProps
 import Strata.DL.Imperative.CFGDominatorsDagProps
 import Strata.DL.Imperative.CFGOrderProps
+import Strata.DL.Imperative.CFGCyclesProps
 import Strata.Transform.StructuredToUnstructuredScopes
 import Strata.Transform.StructuredToUnstructuredNondetCorrect
 import Strata.Transform.StructuredToUnstructuredNondetCoreCorrect
@@ -432,10 +494,36 @@ import Strata.Languages.Core.PathExplorerComplete
 import Strata.Languages.Core.PathExplorerObligations
 import Strata.Languages.Core.PathExplorerCollect
 import Strata.Languages.Core.PathExplorerFresh
+import Strata.Languages.Core.PathExplorerMerging
+import Strata.Languages.Core.PathExplorer.RefSimStructured
+import Strata.Languages.Core.PathExplorer.RefSimCmd
+import Strata.Languages.Core.PathExplorer.RefSimStart
+import Strata.Languages.Core.PathExplorer.RefSim
+import Strata.Languages.Core.PathExplorer.RefSemTyping
+import Strata.Languages.Core.PathExplorer.RefSemWellTyped
+import Strata.Languages.Core.PathExplorer.RefSemWellTypedAnn
+import Strata.Languages.Core.PathExplorer.RefSemEntry
+import Strata.Languages.Core.PathExplorer.Triple
+import Strata.Languages.Core.PathExplorer.TreeRun
+import Strata.Languages.Core.PathExplorer.OblDecls
+import Strata.Languages.Core.PathExplorer.OblDefUse
+import Strata.Languages.Core.PathExplorer.Overapprox
+import Strata.Languages.Core.PathExplorer.OverapproxProc
+import Strata.Languages.Core.PathExplorer.Typing
+import Strata.Languages.Core.PathExplorer.OblEnd
+import Strata.Languages.Core.PathExplorer.ProcStart
+import Strata.Languages.Core.PathExplorerOverapproxCorrect
+import Strata.Languages.Core.PathExplorer.OblRun
+import Strata.Languages.Core.PathExplorer.OblProc
+import Strata.Languages.Core.PathExplorer.FactorySwap
+import Strata.Languages.Core.PathExplorer.FactoryOK
+import Strata.Languages.Core.PathExplorer.OpsTyped
+import Strata.Languages.Core.PathExplorer.PhaseRun
 import Strata.Languages.Core.SymExecProps
 import Strata.Languages.Core.SymExecReplay
 import Strata.Languages.Core.SymExecReplayProps
 import Strata.Languages.Core.SymExecTree
+import Strata.Languages.Core.SymExecTreeProps
 import Strata.Languages.Core.StmtCallFree
 import Strata.Languages.Core.InterpreterCallFree
 
@@ -446,6 +534,7 @@ import Strata.Languages.Core.DefinitionSlicingProps
 import Strata.Languages.Core.Counterexample.ValuationToRunProducerProps
 import Strata.Languages.Core.PipelineUnitChainProps
 import Strata.Languages.Core.PipelinePhaseUnitsProps
+import Strata.Languages.Core.PipelinePhaseNamesProps
 import Strata.Languages.Core.PipelineRunRecordsProps
 import Strata.Languages.Core.VerifierProps
 import Strata.Languages.Core.Counterexample.ValuationToRunDriveA
@@ -455,6 +544,10 @@ import Strata.Languages.Core.Counterexample.BackLinkTargetLinks
 import Strata.Languages.Core.Counterexample.RunTargetSound
 import Strata.Languages.Core.ObligationIds
 import Strata.Languages.Core.WPBackLink
+import Strata.Languages.Core.PassiveVCBackLink
+import Strata.Languages.Core.PassiveVCCrossLink
+import Strata.Languages.Core.PassiveVCCrossLinkProps
+import Strata.Languages.Core.VerifierPassiveCFGProps
 import Strata.Languages.Core.PipelineRunRecords
 import Strata.Languages.Core.Counterexample.BackLinkCallElimProps
 import Strata.Languages.Core.Counterexample.BackLinkExactFilterProps
@@ -489,13 +582,17 @@ import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCongr
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCall
+import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalResolve
 import Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprDenoteSubst
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import Strata.DL.Lambda.Denote.LExprDenoteSubstOpaque
 import Strata.DL.Lambda.Denote.InterpSubstOpaque
+import Strata.DL.Lambda.Denote.LExprDenoteTyRename
 import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import Strata.DL.Lambda.LExprTEraseProps
+import Strata.DL.Lambda.FactorySigCheck
+import Strata.DL.Lambda.LExprTGroundProps
 import Strata.DL.Lambda.LExprTProps
 import Strata.DL.Lambda.LExprTypeSpec
 import Strata.DL.Lambda.LExprTraversal
@@ -523,6 +620,7 @@ import Strata.Languages.Core.TypeSkolem
 import Strata.Languages.Core.WrittenTyVarScope
 import Strata.Languages.Core.Typing.Spec.ProcedureTypeSpec
 import Strata.Languages.Core.ProcedureTypeProps
+import Strata.Languages.Core.InitsNotReachableProps
 import Strata.Transform.CFGLoopElimProps
 import Strata.Transform.CFGLoopElimReplay
 import Strata.Languages.Core.CFGSourceReplay
@@ -564,6 +662,7 @@ import Strata.Languages.Core.Typing.Preservation.ProgressForever
 import Strata.Languages.Core.Typing.TypeCheckProgress
 import Strata.Languages.Core.Typing.Preservation.Progress
 import Strata.Languages.Core.Typing.Soundness
+import Strata.Transform.TerminationCheckCorrect
 import Strata.Util.Random
 
 import Strata.Examples.Embedded
@@ -576,3 +675,4 @@ import Strata.Languages.Core.InterpreterReplayTactics
 -- noimport: Strata.Java.Gen (meta module, used by laurelJavaGen executable)
 -- noimport: Strata.Go.Gen (meta module, used by laurelGoGen executable)
 -- noimport: Strata.Go.GoIonRuntime (embedded Go support templates, used by Strata.Go.Gen)
+-- noimport: Strata.Languages.Core.Monadic.LeanVCGen.EnvClosure (non-module, for the fingerprint)

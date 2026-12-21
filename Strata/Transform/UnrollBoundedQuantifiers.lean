@@ -87,10 +87,10 @@ def normIterCap : Nat := 64
 An equation pinning a term to an integer literal. A quantifier's bound is looked
 up here: `length(s) == 3` in scope is what makes `i < length(s)` countable. -/
 
-abbrev IntFactEnv := List (LExpr CoreLParams.mono × Nat)
+abbrev IntFactEnv := List (Core.CoreExpr × Nat)
 
 /-- `(t, N)` if `e` equates the term `t` with the non-negative integer literal `N`. -/
-def intFactOf? : LExpr CoreLParams.mono → Option (LExpr CoreLParams.mono × Nat)
+def intFactOf? : Core.CoreExpr → Option (Core.CoreExpr × Nat)
   | .eq _ lhs (.const _ (.intConst n)) => if n ≥ 0 then some (lhs, n.toNat) else none
   | .eq _ (.const _ (.intConst n)) rhs => if n ≥ 0 then some (rhs, n.toNat) else none
   | _ => none
@@ -106,7 +106,6 @@ def collectAssumeIntFacts (s : Statement) : IntFactEnv :=
   | .ite _ _ _ _ => []
   | .loop _ _ _ _ _ => []
   | .exit _ _ => []
-  | .typeDecl _ _ => []
   termination_by structural s
 
 def collectAssumeIntFactsBlock (ss : List Statement) : IntFactEnv :=
@@ -118,15 +117,17 @@ end
 
 /-- The value facts the factory's axioms state, such as the `length(empty()) == 0`
     that `Sequence.empty` carries. Monomorphization has already instantiated these
-    axioms at their concrete types, so their subjects are the terms a program's own
-    occurrences compare equal to. -/
+    axioms at their concrete types in the copies it adds, so their subjects are the terms a
+    program's own occurrences compare equal to. The axioms of the polymorphic originals it
+    keeps hold at every instance, and match a program term only when a later pass writes the
+    built-in itself. -/
 def factoryIntFactEnv (F : @Lambda.Factory CoreLParams) : IntFactEnv :=
   F.toArray.toList.flatMap (fun f => f.axioms.filterMap intFactOf?)
 
 /-- The value an assumption in scope pins for `t`, if one does. Terms are compared
     as written, ignoring source locations, so a term that only names its value
     after reduction has to be normalized first. -/
-def resolveIntFact (env : IntFactEnv) (t : LExpr CoreLParams.mono) : Option Nat :=
+def resolveIntFact (env : IntFactEnv) (t : Core.CoreExpr) : Option Nat :=
   (env.find? (fun (t', _) => t'.beqIgnoringMetadata t)).map Prod.snd
 
 /-! ## Element facts (`select!(s,k) == elem`)
@@ -137,10 +138,10 @@ stated of a nested sequence: `length(select!(s,k))` names no value until
 `select!(s,k)` is replaced by the element it is pinned to. -/
 
 /-- Element facts: a selector term at a literal index and the element it equals. -/
-abbrev SelectEnv := List (LExpr CoreLParams.mono × LExpr CoreLParams.mono)
+abbrev SelectEnv := List (Core.CoreExpr × Core.CoreExpr)
 
 /-- Is `e` `select(s, literal k)` or `select!(s, literal k)` with `k ≥ 0`? -/
-def isLiteralSelect (F : @Lambda.Factory CoreLParams) : LExpr CoreLParams.mono → Bool
+def isLiteralSelect (F : @Lambda.Factory CoreLParams) : Core.CoreExpr → Bool
   | .app _ (.app _ (.op _ o _) _) (.const _ (.intConst k)) =>
     let bn := baseName F o.name
     (bn == selectName || bn == selectBangName) && k ≥ 0
@@ -148,8 +149,8 @@ def isLiteralSelect (F : @Lambda.Factory CoreLParams) : LExpr CoreLParams.mono �
 
 /-- `(t, elem)` if `e` states that the selector term `t` equals `elem`, with either
     side of the equation carrying the selector. -/
-def selectFactOf? (F : @Lambda.Factory CoreLParams) : LExpr CoreLParams.mono →
-    Option (LExpr CoreLParams.mono × LExpr CoreLParams.mono)
+def selectFactOf? (F : @Lambda.Factory CoreLParams) : Core.CoreExpr →
+    Option (Core.CoreExpr × Core.CoreExpr)
   | .eq _ lhs rhs =>
     if isLiteralSelect F lhs then some (lhs, rhs)
     else if isLiteralSelect F rhs then some (rhs, lhs)
@@ -166,7 +167,6 @@ def collectAssumeSelectFacts (F : @Lambda.Factory CoreLParams) (s : Statement) :
   | .ite _ _ _ _ => []
   | .loop _ _ _ _ _ => []
   | .exit _ _ => []
-  | .typeDecl _ _ => []
   termination_by structural s
 
 def collectAssumeSelectFactsBlock (F : @Lambda.Factory CoreLParams) (ss : List Statement) :
@@ -181,15 +181,15 @@ end
     Terms are compared ignoring source locations, but otherwise as written —
     operator and annotation included, so a fact about `select` does not resolve
     `select!`, nor the reverse. -/
-def resolveSelect (env : SelectEnv) (t : LExpr CoreLParams.mono) :
-    Option (LExpr CoreLParams.mono) :=
+def resolveSelect (env : SelectEnv) (t : Core.CoreExpr) :
+    Option (Core.CoreExpr) :=
   (env.find? (fun (t', _) => t'.beqIgnoringMetadata t)).map Prod.snd
 
 /-- Replace pinned `select[!](s, literal k)` by its element, top-down. The element
     substituted in is not rescanned, so a fact stating an element in terms of a
     selector on the same sequence cannot substitute without end. -/
-def normalizeSelects (F : @Lambda.Factory CoreLParams) (env : SelectEnv) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+def normalizeSelects (F : @Lambda.Factory CoreLParams) (env : SelectEnv) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   if isLiteralSelect F e then
     match resolveSelect env e with
     | some elem => elem
@@ -221,8 +221,8 @@ def emptyEnv : Lambda.Env CoreLParams := Lambda.Env.mk (fun _ => none)
 
 /-- Definitional reduction of `e`. Equivalence-preserving, so running out of fuel
     leaves a partly reduced term equal to `e` rather than a wrong one. -/
-def evalTerm (F : @Lambda.Factory CoreLParams) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+def evalTerm (F : @Lambda.Factory CoreLParams) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   foldConnectives (Lambda.LExpr.eval evalFuel F emptyEnv e).fst
 
 /-- The facts a goal may be rewritten with, and the factory reduction runs in. -/
@@ -243,8 +243,8 @@ def extendUEnv (env : UEnv) (s : Statement) : UEnv :=
 
 /-- Normalize a term for lookup: alternate element substitution with definitional
     reduction to a fixpoint. -/
-def normTerm (env : UEnv) (fuel : Nat) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+def normTerm (env : UEnv) (fuel : Nat) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   let e1 := evalTerm env.F (normalizeSelects env.F env.sel e)
   if e1.beqIgnoringMetadata e || fuel == 0 then e1 else normTerm env (fuel - 1) e1
   termination_by fuel
@@ -346,8 +346,8 @@ def unzipCounts {α : Type} (rs : List (α × Counts)) : List α × Counts :=
     states of it, each tried on `t` as written and on its normal form. A term that
     mentions a bound variable has none: the facts are closed, and `eval` contracts a
     redex with `subst`, which does not lift bound variables. -/
-def resolveIntValue (env : UEnv) (t : LExpr CoreLParams.mono) : Option Int :=
-  let valueOf : LExpr CoreLParams.mono → Option Int := fun u =>
+def resolveIntValue (env : UEnv) (t : Core.CoreExpr) : Option Int :=
+  let valueOf : Core.CoreExpr → Option Int := fun u =>
     match u with
     | .const _ (.intConst n) => some n
     | _ => (resolveIntFact env.ints u).map Int.ofNat
@@ -364,8 +364,8 @@ every index outside `[0, n)` already makes the body true, and dually false for
 `∃`. A guard conjunct `0 ≤ i` beside a conjunct `i < ub` establishes that. -/
 
 /-- Operands of `e` when it applies the binary op named `name`. -/
-def binOpArgs? (name : String) : LExpr CoreLParams.mono →
-    Option (LExpr CoreLParams.mono × LExpr CoreLParams.mono)
+def binOpArgs? (name : String) : Core.CoreExpr →
+    Option (Core.CoreExpr × Core.CoreExpr)
   | .app _ (.app _ (.op _ o _) x) y =>
     if o.name == name then some (x, y) else none
   | _ => none
@@ -373,7 +373,7 @@ def binOpArgs? (name : String) : LExpr CoreLParams.mono →
 /-- Conjuncts of the antecedents along `e`'s implication chain, empty if `e` is
     not an implication. `G₁ → G₂ → R` restricts an index exactly as
     `G₁ ∧ G₂ → R` does. -/
-def antecedentConjuncts : LExpr CoreLParams.mono → List (LExpr CoreLParams.mono)
+def antecedentConjuncts : Core.CoreExpr → List (Core.CoreExpr)
   | .app _ (.app _ (.op _ o _) g) r =>
     if boolOpOf? o.name == some .Implies then
       conjuncts g ++ antecedentConjuncts r
@@ -384,16 +384,16 @@ def antecedentConjuncts : LExpr CoreLParams.mono → List (LExpr CoreLParams.mon
     the antecedents of the body's implication chain, for `∃` the body's own
     conjuncts. Nothing here descends through `.quant` or `.abs`, so `.bvar 0` in a
     conjunct returned is the quantifier's own binder. -/
-def guardConjuncts (qk : QuantifierKind) (body : LExpr CoreLParams.mono) :
-    List (LExpr CoreLParams.mono) :=
+def guardConjuncts (qk : QuantifierKind) (body : Core.CoreExpr) :
+    List (Core.CoreExpr) :=
   match qk with
   | .all => antecedentConjuncts body
   | .exist => conjuncts body
 
 /-- The term bounding the binder above, if `e` is such a bound, and whether the
     bound is strict: `binder < ub` is, `binder ≤ ub` is not. -/
-def upperBound? (e : LExpr CoreLParams.mono) :
-    Option (LExpr CoreLParams.mono × Bool) :=
+def upperBound? (e : Core.CoreExpr) :
+    Option (Core.CoreExpr × Bool) :=
   match binOpArgs? ltName e with
   | some (.bvar _ 0, ub) => some (ub, true)
   | _ =>
@@ -403,7 +403,7 @@ def upperBound? (e : LExpr CoreLParams.mono) :
 
 /-- The integer `e` denotes, if it is a literal. A negative one is written
     `Int.Neg` of a literal, there being no negative literal in the surface syntax. -/
-def intLiteral? : LExpr CoreLParams.mono → Option Int
+def intLiteral? : Core.CoreExpr → Option Int
   | .const _ (.intConst c) => some c
   | .app _ (.op _ o _) (.const _ (.intConst c)) =>
     if o.name == negName then some (-c) else none
@@ -412,7 +412,7 @@ def intLiteral? : LExpr CoreLParams.mono → Option Int
 /-- Does `e` bound the binder below by a literal, admitting no negative index? The
     binder must be the subject: `0 ≤ length(s)` constrains no index, yet has the same
     shape. A strict bound admits from `c + 1`, so `-1` is the least literal it takes. -/
-def isLowerBounded (e : LExpr CoreLParams.mono) : Bool :=
+def isLowerBounded (e : Core.CoreExpr) : Bool :=
   match binOpArgs? leName e, binOpArgs? geName e,
         binOpArgs? ltName e, binOpArgs? gtName e with
   | some (lo, .bvar _ 0), _, _, _ => (intLiteral? lo).any (fun c => decide (0 ≤ c))
@@ -424,13 +424,13 @@ def isLowerBounded (e : LExpr CoreLParams.mono) : Bool :=
 /-- The upper bounds a quantifier's guard places on its binder, in the order the
     guard states them, for a guard that also bounds the binder below by a
     non-negative literal; empty otherwise. -/
-def rangeUBs (qk : QuantifierKind) (body : LExpr CoreLParams.mono) :
-    List (LExpr CoreLParams.mono × Bool) :=
+def rangeUBs (qk : QuantifierKind) (body : Core.CoreExpr) :
+    List (Core.CoreExpr × Bool) :=
   let gs := guardConjuncts qk body
   if gs.any isLowerBounded then gs.filterMap upperBound? else []
 
 /-- Does the pass attempt a fold on a quantifier of this kind and body? -/
-def attemptsFold (qk : QuantifierKind) (body : LExpr CoreLParams.mono) : Bool :=
+def attemptsFold (qk : QuantifierKind) (body : Core.CoreExpr) : Bool :=
   !(rangeUBs qk body).isEmpty
 
 /-- How many indices, counting from zero, a bound of this strictness admits:
@@ -446,12 +446,12 @@ def indexCount (ub : Int) (strict : Bool) : Nat :=
     guard and so an instance outside the range holds vacuously. An undercount would
     instead drop instances and weaken the goal, so a count is only ever read off a
     bound whose value a fact states outright. -/
-def resolveCount (env : UEnv) (ub : LExpr CoreLParams.mono) (strict : Bool) :
+def resolveCount (env : UEnv) (ub : Core.CoreExpr) (strict : Bool) :
     Option Nat :=
   (resolveIntValue env ub).map (indexCount · strict)
 
 /-- Whether `e` holds a quantifier anywhere, of any kind. -/
-def containsQuant : LExpr CoreLParams.mono → Bool
+def containsQuant : Core.CoreExpr → Bool
   | .quant _ _ _ _ _ _ => true
   | .app _ f a => containsQuant f || containsQuant a
   | .abs _ _ _ b => containsQuant b
@@ -460,14 +460,14 @@ def containsQuant : LExpr CoreLParams.mono → Bool
   | _ => false
 
 /-- Does `e` reference any of the `depth` binders enclosing it? -/
-def refsEnclosing (depth : Nat) (e : LExpr CoreLParams.mono) : Bool :=
+def refsEnclosing (depth : Nat) (e : Core.CoreExpr) : Bool :=
   (List.range depth).any (fun i => LExpr.bvarUsed i e)
 
 /-- Reduce the maximal subterms `eval` can act on: quantifier-free, and closed with
     respect to the enclosing binders, since `eval` contracts a redex with `subst`,
     which does not lift bound variables and would capture such a subterm. -/
-def reduceUnderBinders (env : UEnv) (depth : Nat) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+def reduceUnderBinders (env : UEnv) (depth : Nat) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   if !containsQuant e && !refsEnclosing depth e then evalTerm env.F e
   else
     match e with
@@ -481,14 +481,14 @@ def reduceUnderBinders (env : UEnv) (depth : Nat) (e : LExpr CoreLParams.mono) :
     | other => other
 
 /-- Resolve the elements a literal index pins, then reduce. -/
-def reduceInstance (env : UEnv) (depth : Nat) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+def reduceInstance (env : UEnv) (depth : Nat) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   foldConnectives (reduceUnderBinders env depth (normalizeSelects env.F env.sel e))
 
 /-- Conjoin (`.all`) or disjoin (`.exist`) the instances. No instances leaves the
     connective's unit, which is the quantifier's value over an empty range. -/
-def combineFold (qk : QuantifierKind) (ts : List (LExpr CoreLParams.mono)) :
-    LExpr CoreLParams.mono :=
+def combineFold (qk : QuantifierKind) (ts : List (Core.CoreExpr)) :
+    Core.CoreExpr :=
   match qk with
   | .all => ts.foldr (fun t acc =>
       .app coreLoc (.app coreLoc (boolAndFunc (T := CoreLParams)).opExpr t) acc)
@@ -509,10 +509,10 @@ def combineFold (qk : QuantifierKind) (ts : List (LExpr CoreLParams.mono)) :
     and one that is unrolled takes its trigger with it; a trigger is a pattern for
     instantiation, not part of what the formula says. -/
 def unrollExpr (env : UEnv) (fuel : Nat) (prod : Nat) (depth : Nat)
-    (e : LExpr CoreLParams.mono) : LExpr CoreLParams.mono × Counts :=
+    (e : Core.CoreExpr) : Core.CoreExpr × Counts :=
   match e with
   | .quant m qk n t tr body =>
-    let keep : Unit → LExpr CoreLParams.mono × Counts := fun _ =>
+    let keep : Unit → Core.CoreExpr × Counts := fun _ =>
       let (tr', ctr) := unrollExpr env fuel prod (depth + 1) tr
       let (body', cbody) := unrollExpr env fuel prod (depth + 1) body
       (.quant m qk n t tr' body', ctr + cbody)
@@ -564,7 +564,7 @@ def unrollExpr (env : UEnv) (fuel : Nat) (prod : Nat) (depth : Nat)
 
 /-- Is any quantifier the pass attempts a fold on still standing? This also covers
     the ones a cap declined, whose counts do resolve. -/
-def hasBoundedQuant : LExpr CoreLParams.mono → Bool
+def hasBoundedQuant : Core.CoreExpr → Bool
   | .quant _ qk _ _ tr body =>
     attemptsFold qk body || hasBoundedQuant tr || hasBoundedQuant body
   | .app _ f a => hasBoundedQuant f || hasBoundedQuant a
@@ -577,8 +577,8 @@ def hasBoundedQuant : LExpr CoreLParams.mono → Bool
     one that arrived. A quantifier the pass never attempted is no obstacle. Part fold
     and part quantifier can be harder to refute than either whole form, at the price
     of the folds of a resolvable quantifier beside an unresolvable one. -/
-def processExpr (env : UEnv) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono × Counts :=
+def processExpr (env : UEnv) (e : Core.CoreExpr) :
+    Core.CoreExpr × Counts :=
   let (e', counts) := unrollExpr env unrollDepthCap 1 0 e
   if hasBoundedQuant e' then (e, counts.discardFolds) else (e', counts)
 
@@ -619,7 +619,6 @@ def unrollStmt (env : UEnv) (s : Statement) : Statement × Counts :=
   -- `noCFGBodies`, so neither shape reaches this traversal.
   | .loop g measure inv body md => (.loop g measure inv body md, {})
   | .exit l md => (.exit l md, {})
-  | .typeDecl tc md => (.typeDecl tc md, {})
   termination_by Imperative.Stmt.sizeOf s
 
 def unrollBlock (env : UEnv) (ss : List Statement) : List Statement × Counts :=
@@ -729,7 +728,16 @@ def Core.unrollBoundedQuantifiersPipelinePhase : Core.PipelinePhase :=
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .noInits, .noCFGCycles])
+                         .noPolymorphicFunctions, .typeAnnotated, .noInits,
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
+                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                         .triggerOpsInTriggers])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers`, which `stringsToSmt` requires after it,
+    -- are declared, not proved, like every fact of this phase. Believed true: an instance is the
+    -- quantifier's body with an integer constant for its bound variable, and the fold applies
+    -- the Boolean connectives, so the types and operators are those of the body; a quantifier
+    -- unrolled takes its trigger with it, and one kept keeps it in place.
     fun prog => do
       let F ← Core.Transform.getFactory
       let (prog', counts) := Core.UnrollBoundedQuantifiers.unrollBoundedQuantifiersProgram F prog

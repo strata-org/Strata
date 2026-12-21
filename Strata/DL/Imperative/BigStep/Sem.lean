@@ -99,7 +99,6 @@ inductive BRunS (F : P.Factory) : (PStmt P) → SemanticStore P →
   | ite_nondet_false : BRun F ess σ evs o → BRunS F (.ite .nondet tss ess md) σ evs (o.proj σ)
   | block : BRun F ss σ evs o → BRunS F (.block l ss md) σ evs (o.block l σ)
   | exit : BRunS F (.exit l md) σ [] (.exit l σ)
-  | typeDecl : BRunS F (.typeDecl tc md) σ [] (.normal σ)
   /-- The guard lets the loop stop: it ends normally, unchanged. -/
   | loop_exit : guardExits F σ g → BRunS F (.loop g m inv body md) σ [] (.normal σ)
   /-- The guard lets the loop enter its body, which ends normally; the loop runs again from

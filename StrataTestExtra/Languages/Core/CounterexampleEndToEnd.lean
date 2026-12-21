@@ -31,10 +31,10 @@ procedure P() {
 /-- The outcome's shape: a lone claim (`Fail`), unconfirmed slices followed by a
     claim, unconfirmed slices alone, or the empty outcome. -/
 private def verdictName : BackLinkOutcome Core.Expression Core.Command → String
-  | ⟨[], some _⟩ => "genuine"
-  | ⟨_ :: _, some _⟩ => "slicesWithClaim"
-  | ⟨_ :: _, none⟩ => "slicesOnly"
-  | ⟨[], none⟩ => "empty"
+  | ⟨[], .confirmed _ _⟩ => "genuine"
+  | ⟨_ :: _, .confirmed _ _⟩ => "slicesWithClaim"
+  | ⟨_ :: _, .unconfirmed _⟩ => "slicesOnly"
+  | ⟨[], .unconfirmed _⟩ => "empty"
 
 #eval do
   let availability ← IO.Process.output {

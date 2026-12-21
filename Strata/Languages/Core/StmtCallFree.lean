@@ -26,7 +26,6 @@ mutual
   | .ite _ t e _ => StmtsCallFree t && StmtsCallFree e
   | .loop _ _ _ body _ => StmtsCallFree body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 /-- `StmtCallFree` over a statement list. -/
 @[expose] def StmtsCallFree : List Statement → Bool
   | [] => true

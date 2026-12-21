@@ -148,15 +148,16 @@ kernel cannot reduce it.
 /-! ## The program -/
 
 /-- `tr` with its condition's source locations erased. -/
-private def eraseTransfer (tr : DetTransferCmd String Core.Expression) :
-    DetTransferCmd String Core.Expression :=
+private def eraseTransfer (tr : TransferCmd String Core.Expression) :
+    TransferCmd String Core.Expression :=
   match tr with
   | .condGoto p lt lf md => .condGoto (Core.eraseLocs p) lt lf md
+  | .nondetGoto lt lf md => .nondetGoto lt lf md
   | .finish md => .finish md
 
 /-- `blk` with its expressions' source locations erased. -/
-private def eraseBlk (blk : DetBlock String Core.Command Core.Expression) :
-    DetBlock String Core.Command Core.Expression :=
+private def eraseBlk (blk : BasicBlock String Core.Command Core.Expression) :
+    BasicBlock String Core.Command Core.Expression :=
   { blk with
       cmds := blk.cmds.map (Core.Command.mapExpr Core.eraseLocs),
       transfer := eraseTransfer blk.transfer }
@@ -238,36 +239,36 @@ private def trMd (l : String) : MetaData Core.Expression :=
   | _ => #[]
 
 /-- The block `entry`. -/
-private def entryB : DetBlock String Core.Command Core.Expression :=
+private def entryB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [.cmd (.init pId intLTy .nondet (cmdMd "entry" 0)),
       .cmd (.init cId (.forAll [] ocTy) .nondet (cmdMd "entry" 1)),
       .cmd (.set pId (.det (v rootId)) (cmdMd "entry" 2)),
       .cmd (.set foundId (.det ffE) (cmdMd "entry" 3))],
     transfer := .condGoto ttE "loop" "loop" (trMd "entry") }
 /-- The block `loop`. -/
-private def loopB : DetBlock String Core.Command Core.Expression :=
+private def loopB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [], transfer := .condGoto guardE "body" "done" (trMd "loop") }
 /-- The block `body`. -/
-private def bodyB : DetBlock String Core.Command Core.Expression :=
+private def bodyB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [.cmd (.assert "allocated" allocE (cmdMd "body" 0)),
       .cmd (.set cId (.det readE) (cmdMd "body" 1))],
     transfer := .condGoto hitE "hit" "next" (trMd "body") }
 /-- The block `next`. -/
-private def nextB : DetBlock String Core.Command Core.Expression :=
+private def nextB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [], transfer := .condGoto ltE "left" "right" (trMd "next") }
 /-- The block `left`. -/
-private def leftB : DetBlock String Core.Command Core.Expression :=
+private def leftB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [.cmd (.set pId (.det (fieldE "Node..left" nodeOfC)) (cmdMd "left" 0))],
     transfer := .condGoto ttE "loop" "loop" (trMd "left") }
 /-- The block `right`. -/
-private def rightB : DetBlock String Core.Command Core.Expression :=
+private def rightB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [.cmd (.set pId (.det (fieldE "Node..right" nodeOfC)) (cmdMd "right" 0))],
     transfer := .condGoto ttE "loop" "loop" (trMd "right") }
 /-- The block `hit`. -/
-private def hitB : DetBlock String Core.Command Core.Expression :=
+private def hitB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [.cmd (.set foundId (.det ttE) (cmdMd "hit" 0))], transfer := .finish (trMd "hit") }
 /-- The block `done`. -/
-private def doneB : DetBlock String Core.Command Core.Expression :=
+private def doneB : BasicBlock String Core.Command Core.Expression :=
   { cmds := [], transfer := .finish (trMd "done") }
 
 /-- `Search`'s CFG, spelled out. -/
@@ -609,7 +610,7 @@ private theorem isBST_of_bst {f : Core.Expression.Factory} (hF : f.factory = dtF
 /-- `Search`'s procedure. -/
 private abbrev searchProc : Core.Procedure := procOf bstAST "Search"
 /-- `found`, annotated with its type. -/
-private abbrev foundE : Core.Expression.Expr := .fvar Core.valueLoc foundId (some .bool)
+private abbrev foundE : Core.Expression.Expr := .read Core.valueLoc foundId (some .bool)
 /-- The fragment reading of `found`: `found == keys[k]`. -/
 private abbrev foundEqE : Core.Expression.Expr :=
   .eq Core.valueLoc foundE (kselE (kv keysId) (v kId))
@@ -743,8 +744,8 @@ private abbrev HoldsR (R : Heap Int Lambda.SemValue → Prop) (A : HAssn Int)
 /-- What a block's transfer owes, with the frame `R`: the contract's promise on finishing. -/
 private abbrev TPost (E : Env Core.Expression) (H₀ : Heap Int Lambda.SemValue)
     (R : Heap Int Lambda.SemValue → Prop) :
-    DetTransferCmd String Core.Expression → Env Core.Expression → Prop :=
-  Imperative.DetTransferCmd.Post (fun l => HoldsR R (I E H₀ l)) (HoldsR R (SearchQ E H₀))
+    TransferCmd String Core.Expression → Env Core.Expression → Prop :=
+  Imperative.TransferCmd.Post (fun l => HoldsR R (I E H₀ l)) (HoldsR R (SearchQ E H₀))
 
 /-- A block obligation of `Search`. -/
 private abbrev BT (R : Heap Int Lambda.SemValue → Prop) (A : HAssn Int) (cs : List Core.Command)
@@ -828,7 +829,7 @@ private theorem search_entry (E : Env Core.Expression) (H₀ : Heap Int Lambda.S
     (ρ : Env Core.Expression) (H : Heap Int Lambda.SemValue)
     (hwf : Imperative.WellFormedStore ρ.store ρ.factory) (h : SearchP E H₀ ρ H) :
     SearchPre E H₀ ρ H := by
-  obtain ⟨⟨⟨m, hmH, hpre, hfac, -, hin, hout⟩, rfl, -⟩, rfl⟩ := h
+  obtain ⟨⟨⟨m, hmH, hpre, hfac, -, hin, hout, -⟩, rfl, -⟩, rfl⟩ := h
   have hfac' : ρ.factory.factory = dtF := hfac
   obtain ⟨⟨l, c⟩, hmem, hce⟩ := search_has_pre
   have hev : Core.Expression.eval ρ.factory (withHeapMaps κ hId ρ m m).store

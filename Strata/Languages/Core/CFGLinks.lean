@@ -16,7 +16,7 @@ back-links, as runtime carriers at the procedure table (`Core.CFGLift.RuntimeBac
 
 * the direct link (`directLink`, carrier `directCexLink`): it reruns the CFG it lifts at from
   its entry block, with the factory and oracle of the incoming outcome's head, and decides the
-  target there (`CFGSourceReplay.decideAt`);
+  target there (`CFGSourceReplay.decideAtW`);
 * the direct link with the head's factory extended (`directLinkWith`, carrier
   `directCexLinkWith`), for a phase whose input calls functions the factory below it lacks;
 * the identity where the phase left the procedure's bracketed CFG unchanged, and the direct
@@ -68,7 +68,7 @@ def unitOf (p : Program) : Option String → DetCFG
     (`CFGSymExecLink.decideOutcome`): the claim when that run is valid for `t`, otherwise the
     run's start as an unconfirmed slice. An outcome with no slice and no claim lifts to the
     empty one. -/
-def directLink (name : String) (π : String → Option Procedure) (t : CFGTarget) :
+def directLink [LiftWorkBudget] (name : String) (π : String → Option Procedure) (t : CFGTarget) :
     Imperative.CFGLift.BackLink Expression Command Command where
   name
   lift g o :=
@@ -79,12 +79,13 @@ def directLink (name : String) (π : String → Option Procedure) (t : CFGTarget
 /-- The carrier of a phase run on `input` whose CFG back-link is the direct link
     (`directLink`), at the bracketed CFG of the obligation's procedure in `input` (`unitOf`).
     The target passes up unchanged. -/
-def directCexLink (name : String) (input : Program) : Core.CFGLift.RuntimeBackLink CFGTarget :=
+def directCexLink [LiftWorkBudget] (name : String)
+    (input : Program) : Core.CFGLift.RuntimeBackLink CFGTarget :=
   .linked (fun t _ π => directLink name π t) (fun _ n => unitOf input n)
 
 /-- The direct link (`directLink`) with the incoming head's factory `F` replaced by `ext F`
     before the rerun. -/
-def directLinkWith (ext : Lambda.Factory CoreLParams → Lambda.Factory CoreLParams)
+def directLinkWith [LiftWorkBudget] (ext : Lambda.Factory CoreLParams → Lambda.Factory CoreLParams)
     (name : String) (π : String → Option Procedure) (t : CFGTarget) :
     Imperative.CFGLift.BackLink Expression Command Command where
   name
@@ -96,7 +97,8 @@ def directLinkWith (ext : Lambda.Factory CoreLParams → Lambda.Factory CoreLPar
 /-- The carrier of a phase run on `input` whose CFG back-link is the direct link with the
     head's factory extended by `ext` (`directLinkWith`), at the bracketed CFG of the
     obligation's procedure in `input` (`unitOf`). The target passes up unchanged. -/
-def directCexLinkWith (ext : Lambda.Factory CoreLParams → Lambda.Factory CoreLParams)
+def directCexLinkWith [LiftWorkBudget]
+    (ext : Lambda.Factory CoreLParams → Lambda.Factory CoreLParams)
     (name : String) (input : Program) : Core.CFGLift.RuntimeBackLink CFGTarget :=
   .linked (fun t _ π => directLinkWith ext name π t) (fun _ n => unitOf input n)
 
@@ -107,7 +109,7 @@ def directCexLinkWith (ext : Lambda.Factory CoreLParams → Lambda.Factory CoreL
     the same in `input` and `output`, the direct link (`directLink`) for any other. It lifts at
     the bracketed CFG of the obligation's procedure in `input`; the target passes up
     unchanged. -/
-def unchangedOrDirectCexLink (name : String) (input output : Program) :
+def unchangedOrDirectCexLink [LiftWorkBudget] (name : String) (input output : Program) :
     Core.CFGLift.RuntimeBackLink CFGTarget :=
   .linked
     (fun t n π => if unitOf input n = unitOf output n then CexLift.BackLink.id name
@@ -134,7 +136,7 @@ def pointInCFG (isInput : AssertId Expression → Bool) (a : AssertId Expression
   cfg.blocks.findSome? fun (_, b) => go b.transfer b.cmds
 where
   /-- The point check of `a` among the commands `cs` of a block with the transfer `tr`. -/
-  go (tr : DetTransferCmd String Expression) : List Command → Option CFGTarget
+  go (tr : TransferCmd String Expression) : List Command → Option CFGTarget
     | [] => none
     | c :: rest =>
       match c with
@@ -144,7 +146,7 @@ where
           | some c' => some (.point (CFGSourceReplay.cmdMd c') false e)
           | none => match tr with
             | .condGoto _ _ _ tmd => some (.point tmd true e)
-            | .finish _ => none
+            | .finish _ | .nondetGoto .. => none
         else go tr rest
       | _ => go tr rest
 
@@ -177,7 +179,7 @@ def precondElimCFGTarget (input output : Program) : CFGTarget → Option String 
 /-- The carrier of precondition elimination, run from `input` to `output`, for CFG bodies: the
     direct link (`directLink`) at the target it maps the obligation's target to
     (`precondElimCFGTarget`), at the bracketed CFG of the obligation's procedure in `input`. -/
-def precondElimCexLink (name : String) (input output : Program) :
+def precondElimCexLink [LiftWorkBudget] (name : String) (input output : Program) :
     Core.CFGLift.RuntimeBackLink CFGTarget :=
   .linked (fun t _ π => directLink name π t) (fun _ n => unitOf input n)
     (precondElimCFGTarget input output)
@@ -193,9 +195,9 @@ def loopBackEdge (cfg out : DetCFG) (bl : String) : Option (String × String) :=
   out.blocks.findSome? fun (src, bo) => do
     let bi ← cfg.blocks.lookup src
     match bo.transfer, bi.transfer with
-    | .condGoto _ lt lf _, .condGoto _ lt' lf' _ =>
+    | .condGoto _ lt lf _, .condGoto _ lt' lf' _ | .nondetGoto lt lf _, .nondetGoto lt' lf' _ =>
       if lt == bl then some (src, lt') else if lf == bl then some (src, lf') else none
-    | .condGoto .., .finish _ | .finish _, _ => none
+    | _, _ => none
 
 /-- **The loop check of an assertion CFG loop elimination inserted.** The phase puts its
     checks in blocks of its own, whose labels are not blocks of the body `cfg` it was given: a
@@ -217,6 +219,7 @@ def loopCheckIn (cfg out : DetCFG) (a : AssertId Expression) :
       | .cmd _ | .call .. => none
     e?.bind fun e => match b.transfer with
       | .condGoto _ h h' _ => if h == h' then some (.loopEntry h e) else none
+      | .nondetGoto .. => none
       | .finish _ => (loopBackEdge cfg out l).map fun (src, h) => .loopMaintain h src e
 
 /-- **The CFG target rewrite of CFG loop elimination**, for the phase run from `input` to
@@ -237,7 +240,7 @@ def loopElimCFGTarget (input output : Program) : CFGTarget → Option String →
 /-- The carrier of CFG loop elimination, run from `input` to `output`, for CFG bodies: the
     direct link (`directLink`) at the target it maps the obligation's target to
     (`loopElimCFGTarget`), at the bracketed CFG of the obligation's procedure in `input`. -/
-def loopElimCexLink (name : String) (input output : Program) :
+def loopElimCexLink [LiftWorkBudget] (name : String) (input output : Program) :
     Core.CFGLift.RuntimeBackLink CFGTarget :=
   .linked (fun t _ π => directLink name π t) (fun _ n => unitOf input n)
     (loopElimCFGTarget input output)
@@ -289,7 +292,7 @@ def callElimCFGTarget (input output : Program) : CFGTarget → Option String →
 /-- The carrier of call elimination, run from `input` to `output`, for CFG bodies: the direct
     link (`directLink`) at the target it maps the obligation's target to (`callElimCFGTarget`),
     at the bracketed CFG of the obligation's procedure in `input`. -/
-def callElimCexLink (name : String) (input output : Program) :
+def callElimCexLink [LiftWorkBudget] (name : String) (input output : Program) :
     Core.CFGLift.RuntimeBackLink CFGTarget :=
   .linked (fun t _ π => directLink name π t) (fun _ n => unitOf input n)
     (callElimCFGTarget input output)

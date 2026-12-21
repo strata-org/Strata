@@ -127,7 +127,7 @@ private theorem inputArg_evaluable_typed {C : LContext CoreLParams} {ts : TypeSc
     {e : Expression.Expr}
     {mty : LMonoTy} {f : Expression.Factory} {σ : CoreStore} (S : Subst)
     (he : match e with
-      | .fvar _ x none => ts.find? x = some (.forAll [] mty)
+      | .read _ x none => ts.find? x = some (.forAll [] mty)
       | e => ExprWellTyped C ts e mty)
     (hground : (LMonoTy.subst S mty).IsGround) (hs : StoreHasTyping f σ (ts.instVarTyping S)) :
     SemanticStore.varsDefined
@@ -173,7 +173,7 @@ private theorem CmdExtWellTyped.call_inv_inst {C : LContext CoreLParams} {P : Pr
            (hj : i < proc.header.inputs.values.length),
         ∃ e0, (CallArg.getInputExprs callArgs')[i] = mapExprTys (LMonoTy.subst S) e0 ∧
           match e0 with
-          | .fvar _ x none => ts.find? x =
+          | .read _ x none => ts.find? x =
               some (.forAll [] (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ])
                 (proc.header.inputs.values[i])))
           | e => ExprWellTyped C ts e
@@ -341,11 +341,11 @@ theorem ProgramWellTyped.calleesTyVarsScoped {C0 : LContext CoreLParams} {ts0 : 
     a ground type applied, is ground: its declarations are at monotypes whose type variables are
     type parameters. -/
 private theorem body_ground {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Program}
-    {C C' : LContext CoreLParams} {ts ts' : TypeScopes} {n : String} {proc : Procedure}
+    {C : LContext CoreLParams} {ts ts' : TypeScopes} {n : String} {proc : Procedure}
     {ss : List Statement} {S1 : Subst} (hP : ProgramWellTyped C0 ts0 P)
     (hfind : Program.Procedure.find? P n = some proc) {opq : Bool}
     (hbody : proc.body = .structured ss opq)
-    (hss : StatementsWellTyped P C ts [] ss C' ts')
+    (hss : StatementsWellTyped P C ts [] ss ts')
     (hS1 : ∀ a ∈ proc.header.typeArgs, (LMonoTy.subst S1 (.ftvar a)).IsGround) :
     Statements.Ground (mapStmtsTys (LMonoTy.subst S1) ss) := by
   have hscopedTys : Statements.AllDeclTys (fun ty => ∃ τ, ty = .forAll [] τ ∧
@@ -466,7 +466,7 @@ private theorem callEntry_conforms {C : LContext CoreLParams} {ts0 ts : TypeScop
       ∃ e0 τ, (CallArg.getInputExprs callArgs)[i] = mapExprTys (LMonoTy.subst S) e0 ∧
         LMonoTy.subst S τ = p.header.inputs.values[i] ∧
         match e0 with
-        | .fvar _ x none => ts.find? x = some (.forAll [] τ)
+        | .read _ x none => ts.find? x = some (.forAll [] τ)
         | e => ExprWellTyped C ts e τ)
     (hout : ∀ i (hi : i < (CallArg.getLhs callArgs).length)
         (hj : i < p.header.outputs.values.length),
@@ -1053,7 +1053,7 @@ private theorem call_callee_reachable {C0 : LContext CoreLParams} {ts0 : TypeSco
       ∃ e0 τ, (CallArg.getInputExprs callArgs)[i] = mapExprTys (LMonoTy.subst S) e0 ∧
         LMonoTy.subst S τ = p.header.inputs.values[i] ∧
         match e0 with
-        | .fvar _ x none => ts.find? x = some (.forAll [] τ)
+        | .read _ x none => ts.find? x = some (.forAll [] τ)
         | e => ExprWellTyped C ts e τ := by
     intro i hi hj
     obtain ⟨hj', hv⟩ := List.getElem_of_eq_map hinV hj
@@ -1091,7 +1091,7 @@ private theorem call_callee_reachable {C0 : LContext CoreLParams} {ts0 : TypeSco
     | false =>
       rw [hpb] at hbt
       cases hbt with
-      | structured _ C2 ts2 _ hss =>
+      | structured _ ts2 _ hss =>
         exact .inl ⟨mapStmtsTys (LMonoTy.subst S1) ss, C1, S1, procBodyScopes ts0 proc,
           hpbody, reachable_configs_wellTyped_of_typed S1 hss rfl
             (body_ground hP hfind hpb hss hS1ground) hstoreR hfreshR⟩
@@ -1124,7 +1124,7 @@ theorem coreStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Pr
   induction hty with
   | terminal => exact .inl ⟨_, rfl⟩
   | exiting => exact .inr (.inl ⟨_, _, rfl⟩)
-  | @stmts L ss ss0 ρ C ts C' ts' tsf hfac hmap hstore hfresh hfloor hgr hss =>
+  | @stmts L ss ss0 ρ C ts ts' tsf hfac hmap hstore hfresh hfloor hgr hss =>
     cases ss with
     | nil => exact .inr (.inr (.inl ⟨_, _, .step_stmts_nil⟩))
     | cons s rest => exact .inr (.inr (.inl ⟨_, _, .step_stmts_cons⟩))
@@ -1134,7 +1134,7 @@ theorem coreStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Pr
     · exact .inr (.inr (.inl ⟨_, _, .step_seq_exit⟩))
     · exact .inr (.inr (.inl ⟨_, _, .step_seq_inner hstep⟩))
     · exact .inr (.inr (.inr (.seq hcall)))
-  | @block L Lin label σp inner tsp Cb tsb C ts' tsf hlabels hstore hfresh hfloor hext hinner
+  | @block L Lin label σp inner tsp tsb C ts' tsf hlabels hstore hfresh hfloor hext hinner
       hequiv ih =>
     rcases ih with ⟨ρ', rfl⟩ | ⟨l, ρ', rfl⟩ | ⟨evs, cfg', hstep⟩ | hcall
     · exact .inr (.inr (.inl ⟨_, _, .step_block_done⟩))
@@ -1143,7 +1143,7 @@ theorem coreStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Pr
       · exact .inr (.inr (.inl ⟨_, _, .step_block_exit_mismatch hlab⟩))
     · exact .inr (.inr (.inl ⟨_, _, .step_block_body hstep⟩))
     · exact .inr (.inr (.inr (.block hcall)))
-  | @stmt L s s0 ρ C ts C' ts' tsf hfac hmap hstore hfresh hfloor hgr hstmt =>
+  | @stmt L s s0 ρ C ts ts' tsf hfac hmap hstore hfresh hfloor hgr hstmt =>
     subst hfac
     cases s with
     | cmd c =>
@@ -1208,7 +1208,6 @@ theorem coreStep_progress {C0 : LContext CoreLParams} {ts0 : TypeScopes} {P : Pr
           subst hg
           exact .inr (.inr (.inl ⟨_, _, .step_loop_nondet_enter⟩))
     | exit label md => exact .inr (.inr (.inl ⟨_, _, .step_exit⟩))
-    | typeDecl tc md => exact .inr (.inr (.inl ⟨_, _, .step_typeDecl⟩))
 
 end -- public section
 

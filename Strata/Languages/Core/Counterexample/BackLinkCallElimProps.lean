@@ -39,7 +39,7 @@ private theorem uncallElimStmt_of_free (origins : List CallOrigin) :
   | .block _ _ _, h | .loop _ _ _ _ _, h => by simp [uncallElimStmt, uncallElimStmts_of_free _ _ h]
   | .ite _ _ _ _, h => by
     simp [uncallElimStmt, uncallElimStmts_of_free _ _ h.1, uncallElimStmts_of_free _ _ h.2]
-  | .cmd _, _ | .exit .., _ | .typeDecl .., _ => rfl
+  | .cmd _, _ | .exit .., _ => rfl
 
 /-- `uncallElimStmts` is the identity on an expansion-free statement list
     (`expansionFreeStmts`: no suffix of it, and no statement list nested in it, starts an
@@ -95,7 +95,7 @@ private theorem uncallElimStmt_of_image (origins : List CallOrigin) :
     simp [uncallElimStmt, uncallElimStmts_of_image _ h]
   | _, _, .ite _ _ _ _ _ _ ht he => by
     simp [uncallElimStmt, uncallElimStmts_of_image _ ht, uncallElimStmts_of_image _ he]
-  | _, _, .cmd _ | _, _, .exit .. | _, _, .typeDecl .. => rfl
+  | _, _, .cmd _ | _, _, .exit .. => rfl
 
 /-- `uncallElimStmts` recovers a source statement list from its call-elimination image. -/
 private theorem uncallElimStmts_of_image (origins : List CallOrigin) :

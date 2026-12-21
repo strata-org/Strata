@@ -349,7 +349,7 @@ procedure Unrelated()
 info:
 Obligation: cp_unsupported
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❌ fail
 
 Obligation: cp_unrelated
 Property: assert
@@ -362,7 +362,7 @@ Result: ✅ pass
 info:
 Obligation: cp_unsupported
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❌ fail
 
 Obligation: cp_unrelated
 Property: assert
@@ -376,7 +376,7 @@ Result: ✅ pass
 info:
 Obligation: cp_unsupported
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❌ fail
 
 Obligation: cp_unrelated
 Property: assert

@@ -37,15 +37,17 @@ Key results:
     environment's init conditions to the output.
   * Trace simulation — `NondetElim.Internal.overapproximates_upto_base`: every
     finite source trace prefix is matched under
-    `Trace.WithWF (EventArg.ExtendsEnv NdExtra)`, where `NdExtra` classifies
+    `Trace.WithWF (EventArg.ExtendsEnv (NdExtra gb))`, where `NdExtra gb` classifies
     the generated guard registers, because generated
     guard commands are event-silent and source commands replay one-for-one.
     Terminal and exiting environments extend the source only with generated
-    guard registers. The proof uses the configuration simulation `NdSim`. -/
+    guard registers. The proof uses the configuration simulation `NdSim gb`. -/
 
 public section
 
 namespace Imperative
+
+variable {gb : String}
 
 /-! ## Structural postcondition: the pass output has no nondeterministic control
 
@@ -60,7 +62,7 @@ type) in `NondetElimProps`; the corollary below specialises them. -/
 `containsNondetLoop = false` (via the `noNondetGuards` postcondition). -/
 theorem nondetElim_containsNondetLoop {P : PureExpr} [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
-    Block.containsNondetLoop (Block.nondetElim ss start) = false :=
+    Block.containsNondetLoop (Block.nondetElim ss start gb) = false :=
   Block.not_containsNondetLoop_of_noNondetGuards _ (nondetElim_noNondetGuards ss start)
 
 /-! ### `initVars` classification of the `nondetElim` output
@@ -68,7 +70,8 @@ theorem nondetElim_containsNondetLoop {P : PureExpr} [HasIdent P] [HasFvar P] [H
 Every init target of the rewritten output is either an original source init
 target or a freshly-generated `Q`-guard (the `.ite .nondet`/`.loop .nondet` arms
 emit `init $g := *` for a `Q`-kind `g`).  This is the `Q`-generic analogue of the
-`NondetElim.isGeneratedName`-keyed `nondetElimM_initVars_classified` below (proved here so the
+`NondetElim.isGeneratedName · gb`-keyed `nondetElimM_initVars_classified` below (proved here so
+    the
 cons-arm tail premise can be re-established without a forward import). -/
 
 section InitVarsClassified
@@ -77,10 +80,10 @@ mutual
 private theorem Stmt.nondetElimM_initVars_classified_Q {P : PureExpr}
     [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     {Q : String → Prop}
-    (hQgen : (∀ sg, Q (StringGenState.gen NondetElim.prefixIte sg).1)
-            ∧ (∀ sg, Q (StringGenState.gen NondetElim.prefixLoop sg).1))
+    (hQgen : (∀ sg, Q (StringGenState.gen (NondetElim.prefixIte gb) sg).1)
+            ∧ (∀ sg, Q (StringGenState.gen (NondetElim.prefixLoop gb) sg).1))
     (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    ∀ x ∈ Block.initVars (P := P) (Stmt.nondetElimM s σ).1,
+    ∀ x ∈ Block.initVars (P := P) (Stmt.nondetElimM gb s σ).1,
       x ∈ Stmt.initVars s ∨
       (∃ str : String, x = HasIdent.ident (P := P) str ∧ Q str) := by
   match s with
@@ -113,7 +116,7 @@ private theorem Stmt.nondetElimM_initVars_classified_Q {P : PureExpr}
         Cmd.definedVars, Bool.false_eq_true, ↓reduceIte, List.append_nil, List.cons_append,
         List.nil_append, List.mem_cons, List.mem_append] at hx ⊢
       rcases hx with h_g | h_t | h_e
-      · exact Or.inr ⟨(StringGenState.gen NondetElim.prefixIte σ).1, h_g, hQgen.1 σ⟩
+      · exact Or.inr ⟨(StringGenState.gen (NondetElim.prefixIte gb) σ).1, h_g, hQgen.1 σ⟩
       · rcases Block.nondetElimM_initVars_classified_Q hQgen tss _ x h_t with h' | h'
         · exact Or.inl (Or.inl h')
         · exact Or.inr h'
@@ -134,15 +137,11 @@ private theorem Stmt.nondetElimM_initVars_classified_Q {P : PureExpr}
         Block.initVars_append, List.append_nil, List.cons_append, List.nil_append,
         List.mem_cons] at hx ⊢
       rcases hx with h_g | h_body
-      · exact Or.inr ⟨(StringGenState.gen NondetElim.prefixLoop σ).1, h_g, hQgen.2 σ⟩
+      · exact Or.inr ⟨(StringGenState.gen (NondetElim.prefixLoop gb) σ).1, h_g, hQgen.2 σ⟩
       · rcases Block.nondetElimM_initVars_classified_Q hQgen body _ x h_body with h' | h'
         · exact Or.inl h'
         · exact Or.inr h'
   | .exit lbl md =>
-      intro x hx
-      simp only [Stmt.nondetElimM, Block.definedVars, Stmt.definedVars, List.append_nil,
-        List.not_mem_nil] at hx
-  | .typeDecl t md =>
       intro x hx
       simp only [Stmt.nondetElimM, Block.definedVars, Stmt.definedVars, List.append_nil,
         List.not_mem_nil] at hx
@@ -151,10 +150,10 @@ private theorem Stmt.nondetElimM_initVars_classified_Q {P : PureExpr}
 private theorem Block.nondetElimM_initVars_classified_Q {P : PureExpr}
     [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     {Q : String → Prop}
-    (hQgen : (∀ sg, Q (StringGenState.gen NondetElim.prefixIte sg).1)
-            ∧ (∀ sg, Q (StringGenState.gen NondetElim.prefixLoop sg).1))
+    (hQgen : (∀ sg, Q (StringGenState.gen (NondetElim.prefixIte gb) sg).1)
+            ∧ (∀ sg, Q (StringGenState.gen (NondetElim.prefixLoop gb) sg).1))
     (ss : List (Stmt P (Cmd P))) (σ : StringGenState) :
-    ∀ x ∈ Block.initVars (P := P) (Block.nondetElimM ss σ).1,
+    ∀ x ∈ Block.initVars (P := P) (Block.nondetElimM gb ss σ).1,
       x ∈ Block.initVars ss ∨
       (∃ str : String, x = HasIdent.ident (P := P) str ∧ Q str) := by
   match ss with
@@ -198,7 +197,7 @@ statement comes from the source statement or has a name fresh for that state. -/
 private theorem Stmt.nondetElimM_modVars_fresh {P : PureExpr}
     [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     (s : Stmt P (Cmd P)) (σ : StringGenState) (hwf : StringGenState.WF σ) :
-    ∀ x ∈ Block.modifiedVars (P := P) (Stmt.nondetElimM s σ).1,
+    ∀ x ∈ Block.modifiedVars (P := P) (Stmt.nondetElimM gb s σ).1,
       x ∈ Stmt.modifiedVars s ∨
       (∃ str : String, x = HasIdent.ident (P := P) str ∧ str ∉ σ.stringGens) := by
   match s with
@@ -215,12 +214,14 @@ private theorem Stmt.nondetElimM_modVars_fresh {P : PureExpr}
       intro x hx
       rw [Stmt.nondetElimM_ite_det_out] at hx
       simp only [Block.modifiedVars, Stmt.modifiedVars, List.append_nil, List.mem_append] at hx ⊢
-      have hstep : StringGenState.GenStep σ (Block.nondetElimM tss σ).2 := Block.nondetElimM_genStep tss σ
+      have hstep : StringGenState.GenStep σ (Block.nondetElimM gb tss
+          σ).2 := Block.nondetElimM_genStep tss σ
       rcases hx with h | h
       · rcases Block.nondetElimM_modVars_fresh tss σ hwf x h with h' | h'
         · exact Or.inl (Or.inl h')
         · exact Or.inr h'
-      · rcases Block.nondetElimM_modVars_fresh ess (Block.nondetElimM tss σ).2 (hstep.wf_mono hwf) x h with h' | ⟨str, heq, hfr⟩
+      · rcases Block.nondetElimM_modVars_fresh ess (Block.nondetElimM gb tss σ).2 (hstep.wf_mono
+          hwf) x h with h' | ⟨str, heq, hfr⟩
         · exact Or.inl (Or.inr h')
         · exact Or.inr ⟨str, heq, fun hc => hfr (hstep.subset hc)⟩
   | .ite .nondet tss ess md =>
@@ -228,23 +229,23 @@ private theorem Stmt.nondetElimM_modVars_fresh {P : PureExpr}
       rw [Stmt.nondetElimM_ite_nondet_out] at hx
       simp only [Block.modifiedVars, Stmt.modifiedVars, init_modVars, List.nil_append,
         List.append_nil, List.mem_append] at hx ⊢
-      have hstep0 : StringGenState.GenStep σ (StringGenState.gen NondetElim.prefixIte σ).2 :=
-        StringGenState.GenStep.of_gen NondetElim.prefixIte σ
+      have hstep0 : StringGenState.GenStep σ (StringGenState.gen (NondetElim.prefixIte gb) σ).2 :=
+        StringGenState.GenStep.of_gen (NondetElim.prefixIte gb) σ
       have hwf1 : StringGenState.WF
-          (StringGenState.gen NondetElim.prefixIte σ).2 :=
+          (StringGenState.gen (NondetElim.prefixIte gb) σ).2 :=
         hstep0.wf_mono hwf
-      have hstep1 : StringGenState.GenStep (StringGenState.gen NondetElim.prefixIte σ).2
-          (Block.nondetElimM tss (StringGenState.gen NondetElim.prefixIte σ).2).2 :=
+      have hstep1 : StringGenState.GenStep (StringGenState.gen (NondetElim.prefixIte gb) σ).2
+          (Block.nondetElimM gb tss (StringGenState.gen (NondetElim.prefixIte gb) σ).2).2 :=
         Block.nondetElimM_genStep tss _
       rcases hx with h | h
       · rcases Block.nondetElimM_modVars_fresh tss
-          (StringGenState.gen NondetElim.prefixIte σ).2 hwf1 x h with
+          (StringGenState.gen (NondetElim.prefixIte gb) σ).2 hwf1 x h with
           h' | ⟨str, heq, hfr⟩
         · exact Or.inl (Or.inl h')
         · exact Or.inr ⟨str, heq, fun hc => hfr (hstep0.subset hc)⟩
       · rcases Block.nondetElimM_modVars_fresh ess
-          (Block.nondetElimM tss
-            (StringGenState.gen NondetElim.prefixIte σ).2).2
+          (Block.nondetElimM gb tss
+            (StringGenState.gen (NondetElim.prefixIte gb) σ).2).2
           (hstep1.wf_mono hwf1) x h with h' | ⟨str, heq, hfr⟩
         · exact Or.inl (Or.inr h')
         · exact Or.inr ⟨str, heq, fun hc => hfr (hstep1.subset (hstep0.subset hc))⟩
@@ -261,21 +262,18 @@ private theorem Stmt.nondetElimM_modVars_fresh {P : PureExpr}
       rw [Block.modifiedVars_append] at hx
       simp only [Block.modifiedVars, Stmt.modifiedVars, havoc_modVars, List.append_nil,
         List.mem_append, List.mem_singleton] at hx ⊢
-      have hstep0 : StringGenState.GenStep σ (StringGenState.gen NondetElim.prefixLoop σ).2 :=
-        StringGenState.GenStep.of_gen NondetElim.prefixLoop σ
+      have hstep0 : StringGenState.GenStep σ (StringGenState.gen (NondetElim.prefixLoop gb)
+          σ).2 :=
+        StringGenState.GenStep.of_gen (NondetElim.prefixLoop gb) σ
       rcases hx with h | h_g
       · rcases Block.nondetElimM_modVars_fresh body
-          (StringGenState.gen NondetElim.prefixLoop σ).2
+          (StringGenState.gen (NondetElim.prefixLoop gb) σ).2
           (hstep0.wf_mono hwf) x h with h' | ⟨str, heq, hfr⟩
         · exact Or.inl h'
         · exact Or.inr ⟨str, heq, fun hc => hfr (hstep0.subset hc)⟩
-      · exact Or.inr ⟨(StringGenState.gen NondetElim.prefixLoop σ).1, h_g,
-          StringGenState.stringGens_gen_not_in NondetElim.prefixLoop σ hwf⟩
+      · exact Or.inr ⟨(StringGenState.gen (NondetElim.prefixLoop gb) σ).1, h_g,
+          StringGenState.stringGens_gen_not_in (NondetElim.prefixLoop gb) σ hwf⟩
   | .exit lbl md =>
-      intro x hx
-      simp only [Stmt.nondetElimM, Block.modifiedVars, Stmt.modifiedVars, List.append_nil] at hx
-      exact absurd hx List.not_mem_nil
-  | .typeDecl t md =>
       intro x hx
       simp only [Stmt.nondetElimM, Block.modifiedVars, Stmt.modifiedVars, List.append_nil] at hx
       exact absurd hx List.not_mem_nil
@@ -286,7 +284,7 @@ block comes from the source block or has a name fresh for that state. -/
 private theorem Block.nondetElimM_modVars_fresh {P : PureExpr}
     [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (σ : StringGenState) (hwf : StringGenState.WF σ) :
-    ∀ x ∈ Block.modifiedVars (P := P) (Block.nondetElimM ss σ).1,
+    ∀ x ∈ Block.modifiedVars (P := P) (Block.nondetElimM gb ss σ).1,
       x ∈ Block.modifiedVars ss ∨
       (∃ str : String, x = HasIdent.ident (P := P) str ∧ str ∉ σ.stringGens) := by
   match ss with
@@ -299,12 +297,14 @@ private theorem Block.nondetElimM_modVars_fresh {P : PureExpr}
       rw [Block.nondetElimM_cons_out, Block.modifiedVars_append] at hx
       simp only [List.mem_append] at hx
       simp only [Block.modifiedVars, List.mem_append]
-      have hstep : StringGenState.GenStep σ (Stmt.nondetElimM s σ).2 := Stmt.nondetElimM_genStep s σ
+      have hstep : StringGenState.GenStep σ (Stmt.nondetElimM gb s
+          σ).2 := Stmt.nondetElimM_genStep s σ
       rcases hx with h | h
       · rcases Stmt.nondetElimM_modVars_fresh s σ hwf x h with h' | h'
         · exact Or.inl (Or.inl h')
         · exact Or.inr h'
-      · rcases Block.nondetElimM_modVars_fresh rest (Stmt.nondetElimM s σ).2 (hstep.wf_mono hwf) x h with h' | ⟨str, heq, hfr⟩
+      · rcases Block.nondetElimM_modVars_fresh rest (Stmt.nondetElimM gb s σ).2 (hstep.wf_mono
+          hwf) x h with h' | ⟨str, heq, hfr⟩
         · exact Or.inl (Or.inr h')
         · exact Or.inr ⟨str, heq, fun hc => hfr (hstep.subset hc)⟩
   termination_by sizeOf ss
@@ -314,8 +314,8 @@ end WriteVarsFresh
 
 /-! ### The nondetElim label *kind*
 
-`nondetElim` generates labels under exactly two prefixes: `NondetElim.prefixIte` and
-`NondetElim.prefixLoop`. `NondetElim.isGeneratedName s` is the precise predicate
+`nondetElim` generates labels under exactly two prefixes: `NondetElim.prefixIte gb` and
+`NondetElim.prefixLoop gb`. `NondetElim.isGeneratedName s gb` is the precise predicate
 "`s` is a name this pass could have generated": it equals a `gen` output for one
 of those prefixes. This is the per-kind `Q` to instantiate the kind-generalized
 simulation at, replacing the blanket `HasUnderscoreDigitSuffix` (which would
@@ -326,12 +326,13 @@ variable {P : PureExpr}
 
 /-- Every `initVars` element of the `nondetElim` output of a block is either an
 original source `initVars` element or a freshly-generated
-`NondetElim.isGeneratedName` guard. -/
+`NondetElim.isGeneratedName · gb` guard. -/
 theorem Block.nondetElimM_initVars_classified [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (σ : StringGenState) :
-    ∀ x ∈ Block.initVars (P := P) (Block.nondetElimM ss σ).1,
+    ∀ x ∈ Block.initVars (P := P) (Block.nondetElimM gb ss σ).1,
       x ∈ Block.initVars ss ∨
-      (∃ str : String, x = HasIdent.ident (P := P) str ∧ NondetElim.isGeneratedName str) :=
+      (∃ str : String, x = HasIdent.ident (P := P) str ∧
+        (NondetElim.isGeneratedName (gb := gb)) str) :=
   Block.nondetElimM_initVars_classified_Q NondetElim.isGeneratedName_gen ss σ
 
 mutual
@@ -340,7 +341,7 @@ an original source `initTypes` element or the Boolean type of a freshly-generate
 guard havoc. -/
 theorem Stmt.nondetElimM_initTypes_classified [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    ∀ ty ∈ Block.initTypes (P := P) (Stmt.nondetElimM s σ).1,
+    ∀ ty ∈ Block.initTypes (P := P) (Stmt.nondetElimM gb s σ).1,
       ty ∈ Stmt.initTypes s ∨ ty = HasBool.boolTy := by
   match s with
   | .cmd c =>
@@ -395,16 +396,12 @@ theorem Stmt.nondetElimM_initTypes_classified [HasIdent P] [HasFvar P] [HasFvars
       intro ty hty
       simp only [Stmt.nondetElimM, Block.initTypes, Stmt.initTypes, List.append_nil,
         List.not_mem_nil] at hty
-  | .typeDecl t md =>
-      intro ty hty
-      simp only [Stmt.nondetElimM, Block.initTypes, Stmt.initTypes, List.append_nil,
-        List.not_mem_nil] at hty
   termination_by sizeOf s
 
 /-- Block-level `initTypes` classification of the `nondetElim` output. -/
 theorem Block.nondetElimM_initTypes_classified [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (σ : StringGenState) :
-    ∀ ty ∈ Block.initTypes (P := P) (Block.nondetElimM ss σ).1,
+    ∀ ty ∈ Block.initTypes (P := P) (Block.nondetElimM gb ss σ).1,
       ty ∈ Block.initTypes ss ∨ ty = HasBool.boolTy := by
   match ss with
   | [] =>
@@ -431,10 +428,10 @@ theorem Block.nondetElim_initsUndefinedAndInhabited
     {P : PureExpr} [HasIdent P] [HasFvar P] [HasFvars P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (ρ : Env P)
     (hdefs : ∀ x ∈ Block.initVars ss, ρ.store x = none)
-    (hgens : Env.varsUndefined (P := P) NondetElim.isGeneratedName ρ)
+    (hgens : Env.varsUndefined (P := P) (NondetElim.isGeneratedName (gb := gb)) ρ)
     (hinhab : Block.InitTypesInhabited (P := P) ρ.factory ss) (start : Nat := 0) :
-    (∀ x ∈ Block.initVars (Block.nondetElim ss start), ρ.store x = none)
-    ∧ Block.InitTypesInhabited (P := P) ρ.factory (Block.nondetElim ss start) := by
+    (∀ x ∈ Block.initVars (Block.nondetElim ss start gb), ρ.store x = none)
+    ∧ Block.InitTypesInhabited (P := P) ρ.factory (Block.nondetElim ss start gb) := by
   constructor
   · intro x hx
     rcases Block.nondetElimM_initVars_classified ss (NondetElim.startState start) x hx with
@@ -459,7 +456,7 @@ theorem Stmt.nondetElimM_exitsCoveredByBlocks
     (labels : List String) (s : Stmt P (Cmd P)) (σ : StringGenState)
     (h : Stmt.exitsCoveredByBlocks labels s) :
     Block.exitsCoveredByBlocks labels
-      (Stmt.nondetElimM s σ).1 := by
+      (Stmt.nondetElimM gb s σ).1 := by
   match s with
   | .cmd c => simp only [Stmt.nondetElimM]; exact coveredBlock_singleton labels (.cmd c) trivial
   | .block lbl bss md =>
@@ -493,13 +490,10 @@ theorem Stmt.nondetElimM_exitsCoveredByBlocks
       (⟨trivial, trivial⟩ :
         Block.exitsCoveredByBlocks labels
           [Stmt.cmd (HasHavoc.havoc (HasIdent.ident (P := P)
-            (StringGenState.gen NondetElim.prefixLoop σ).1) md)])
+            (StringGenState.gen (NondetElim.prefixLoop gb) σ).1) md)])
   | .exit lbl md =>
     simp only [Stmt.nondetElimM]
     exact coveredBlock_singleton labels (.exit lbl md) h
-  | .typeDecl t md =>
-    simp only [Stmt.nondetElimM]
-    exact coveredBlock_singleton labels (.typeDecl t md) trivial
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` preserves exit coverage. -/
@@ -507,7 +501,7 @@ theorem Block.nondetElimM_exitsCoveredByBlocks
     (labels : List String) (ss : List (Stmt P (Cmd P))) (σ : StringGenState)
     (h : Block.exitsCoveredByBlocks labels ss) :
     Block.exitsCoveredByBlocks labels
-      (Block.nondetElimM ss σ).1 := by
+      (Block.nondetElimM gb ss σ).1 := by
   match ss with
   | [] => simp only [Block.nondetElimM]; exact trivial
   | s :: rest =>
@@ -522,7 +516,7 @@ end
 theorem Block.nondetElim_exitsCoveredByBlocks
     (ss : List (Stmt P (Cmd P)))
     (h : Block.exitsCoveredByBlocks [] ss) (start : Nat := 0) :
-    Block.exitsCoveredByBlocks [] (Block.nondetElim ss start) :=
+    Block.exitsCoveredByBlocks [] (Block.nondetElim ss start gb) :=
   Block.nondetElimM_exitsCoveredByBlocks [] ss (NondetElim.startState start) h
 
 end NondetElimCoverage
@@ -540,14 +534,14 @@ mutual
 /-- `Stmt.nondetElimM` preserves `getBlockLabels` at any threaded state. -/
 theorem Stmt.nondetElimM_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    Block.getBlockLabels (Stmt.nondetElimM s σ).1 = Block.getBlockLabels [s] := by
+    Block.getBlockLabels (Stmt.nondetElimM gb s σ).1 = Block.getBlockLabels [s] := by
   match s with
   | .cmd c =>
       rw [Stmt.nondetElimM]
   | .block lbl bss md =>
       rw [Stmt.nondetElimM_block_out,
-          show ([Stmt.block lbl (Block.nondetElimM bss σ).1 md] : List (Stmt P (Cmd P)))
-            = Stmt.block lbl (Block.nondetElimM bss σ).1 md :: [] from rfl,
+          show ([Stmt.block lbl (Block.nondetElimM gb bss σ).1 md] : List (Stmt P (Cmd P)))
+            = Stmt.block lbl (Block.nondetElimM gb bss σ).1 md :: [] from rfl,
           Block.getBlockLabels_block_cons,
           show ([Stmt.block lbl bss md] : List (Stmt P (Cmd P)))
             = Stmt.block lbl bss md :: [] from rfl,
@@ -555,11 +549,11 @@ theorem Stmt.nondetElimM_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] 
           Block.nondetElimM_getBlockLabels bss σ]
   | .ite (.det e) tss ess md =>
       rw [Stmt.nondetElimM_ite_det_out,
-          show ([Stmt.ite (.det e) (Block.nondetElimM tss σ).1
-                  (Block.nondetElimM ess (Block.nondetElimM tss σ).2).1 md]
+          show ([Stmt.ite (.det e) (Block.nondetElimM gb tss σ).1
+                  (Block.nondetElimM gb ess (Block.nondetElimM gb tss σ).2).1 md]
               : List (Stmt P (Cmd P)))
-            = Stmt.ite (.det e) (Block.nondetElimM tss σ).1
-                (Block.nondetElimM ess (Block.nondetElimM tss σ).2).1 md :: [] from rfl,
+            = Stmt.ite (.det e) (Block.nondetElimM gb tss σ).1
+                (Block.nondetElimM gb ess (Block.nondetElimM gb tss σ).2).1 md :: [] from rfl,
           Block.getBlockLabels_ite_cons,
           show ([Stmt.ite (.det e) tss ess md] : List (Stmt P (Cmd P)))
             = Stmt.ite (.det e) tss ess md :: [] from rfl,
@@ -577,9 +571,9 @@ theorem Stmt.nondetElimM_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] 
                  Block.getBlockLabels_ite_cons]
   | .loop (.det e) m inv body md =>
       rw [Stmt.nondetElimM_loop_det_out,
-          show ([Stmt.loop (.det e) m inv (Block.nondetElimM body σ).1 md]
+          show ([Stmt.loop (.det e) m inv (Block.nondetElimM gb body σ).1 md]
               : List (Stmt P (Cmd P)))
-            = Stmt.loop (.det e) m inv (Block.nondetElimM body σ).1 md :: [] from rfl,
+            = Stmt.loop (.det e) m inv (Block.nondetElimM gb body σ).1 md :: [] from rfl,
           Block.getBlockLabels_loop_cons,
           show ([Stmt.loop (.det e) m inv body md] : List (Stmt P (Cmd P)))
             = Stmt.loop (.det e) m inv body md :: [] from rfl,
@@ -596,14 +590,12 @@ theorem Stmt.nondetElimM_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] 
                  Block.getBlockLabels_loop_cons, List.append_nil]
   | .exit lbl md =>
       rw [Stmt.nondetElimM]
-  | .typeDecl t md =>
-      rw [Stmt.nondetElimM]
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` preserves `getBlockLabels` at any threaded state. -/
 theorem Block.nondetElimM_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (σ : StringGenState) :
-    Block.getBlockLabels (Block.nondetElimM ss σ).1 = Block.getBlockLabels ss := by
+    Block.getBlockLabels (Block.nondetElimM gb ss σ).1 = Block.getBlockLabels ss := by
   match ss with
   | [] => simp [Block.nondetElimM, Block.getBlockLabels]
   | s :: rest =>
@@ -617,14 +609,14 @@ end
 /-- Pure-wrapper corollary: `Block.nondetElim` preserves `getBlockLabels`. -/
 theorem Block.nondetElim_getBlockLabels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
-    Block.getBlockLabels (Block.nondetElim ss start) = Block.getBlockLabels ss := by
+    Block.getBlockLabels (Block.nondetElim ss start gb) = Block.getBlockLabels ss := by
   rw [Block.nondetElim, Block.nondetElimM_getBlockLabels]
 
 mutual
 /-- `Stmt.nondetElimM` keeps the `exit` targets at any threaded state. -/
 theorem Stmt.nondetElimM_labels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    Block.labels (Stmt.nondetElimM s σ).1 = Stmt.labels s := by
+    Block.labels (Stmt.nondetElimM gb s σ).1 = Stmt.labels s := by
   match s with
   | .cmd c => simp [Stmt.nondetElimM, Block.labels, Stmt.labels]
   | .block lbl bss md =>
@@ -643,13 +635,12 @@ theorem Stmt.nondetElimM_labels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool
       simp [Stmt.nondetElimM_loop_nondet_out, Block.labels, Stmt.labels, Block.labels_append,
         Block.nondetElimM_labels body]
   | .exit lbl md => simp [Stmt.nondetElimM, Block.labels, Stmt.labels]
-  | .typeDecl t md => simp [Stmt.nondetElimM, Block.labels, Stmt.labels]
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` keeps the `exit` targets at any threaded state. -/
 theorem Block.nondetElimM_labels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (σ : StringGenState) :
-    Block.labels (Block.nondetElimM ss σ).1 = Block.labels ss := by
+    Block.labels (Block.nondetElimM gb ss σ).1 = Block.labels ss := by
   match ss with
   | [] => simp [Block.nondetElimM, Block.labels]
   | s :: rest =>
@@ -661,14 +652,14 @@ end
 /-- Pure-wrapper corollary: `Block.nondetElim` keeps the `exit` targets. -/
 theorem Block.nondetElim_labels {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
-    Block.labels (Block.nondetElim ss start) = Block.labels ss := by
+    Block.labels (Block.nondetElim ss start gb) = Block.labels ss := by
   rw [Block.nondetElim, Block.nondetElimM_labels]
 
 mutual
 /-- `Stmt.nondetElimM` keeps the loop measures at any threaded state. -/
 theorem Stmt.nondetElimM_measures {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    Block.measures (Stmt.nondetElimM s σ).1 = Stmt.measures s := by
+    Block.measures (Stmt.nondetElimM gb s σ).1 = Stmt.measures s := by
   match s with
   | .cmd c => simp [Stmt.nondetElimM, Block.measures, Stmt.measures]
   | .block lbl bss md =>
@@ -687,13 +678,12 @@ theorem Stmt.nondetElimM_measures {P : PureExpr} [HasIdent P] [HasFvar P] [HasBo
       simp [Stmt.nondetElimM_loop_nondet_out, Block.measures, Stmt.measures,
         Block.measures_append, Block.nondetElimM_measures body]
   | .exit lbl md => simp [Stmt.nondetElimM, Block.measures, Stmt.measures]
-  | .typeDecl t md => simp [Stmt.nondetElimM, Block.measures, Stmt.measures]
   termination_by sizeOf s
 
 /-- `Block.nondetElimM` keeps the loop measures at any threaded state. -/
 theorem Block.nondetElimM_measures {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (σ : StringGenState) :
-    Block.measures (Block.nondetElimM ss σ).1 = Block.measures ss := by
+    Block.measures (Block.nondetElimM gb ss σ).1 = Block.measures ss := by
   match ss with
   | [] => simp [Block.nondetElimM, Block.measures]
   | s :: rest =>
@@ -705,14 +695,14 @@ end
 /-- Pure-wrapper corollary: `Block.nondetElim` keeps the loop measures. -/
 theorem Block.nondetElim_measures {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (ss : List (Stmt P (Cmd P))) (start : Nat := 0) :
-    Block.measures (Block.nondetElim ss start) = Block.measures ss := by
+    Block.measures (Block.nondetElim ss start gb) = Block.measures ss := by
   rw [Block.nondetElim, Block.nondetElimM_measures]
 
 /-! ## `nondetElim` per-pass event-trace overapproximation instance
 
 The pass's `OverapproximatesTracesUptoWhen` instance uses the event-trace block
 language with `EvalCmdE P`. Target-only registers are generated guards;
-`Trace.WithWF (EventArg.ExtendsEnv NdExtra)` relates same-kind event snapshots
+`Trace.WithWF (EventArg.ExtendsEnv (NdExtra gb))` relates same-kind event snapshots
 with environment extension, free-variable store agreement, and evaluator
 well-formedness. Its
 `toExtendsEnv` theorem recovers the weaker `TraceExtendsEnv` relation.
@@ -728,20 +718,20 @@ namespace NondetElimTrace
 
 /-- Target-only registers introduced by `nondetElim`: the identifiers of the
 generated guard names. -/
-abbrev NdExtra {P : PureExpr} [HasIdent P] : P.Ident → Prop :=
-  IdentOfStringKind (P := P) NondetElim.isGeneratedName
+abbrev NdExtra (gb : String) {P : PureExpr} [HasIdent P] : P.Ident → Prop :=
+  IdentOfStringKind (P := P) (NondetElim.isGeneratedName (gb := gb))
 
 /-- Leaf invariant relating a source environment to its target counterpart at
 generator position `σ`: the target extends the source with generated guards
 only, the source holds no generated guard, every generated name not yet
 produced by `σ` is undefined in the target, and every generated guard bound in
 the target holds a Boolean value. -/
-structure NdLeaf {P : PureExpr} [HasBool P] [HasIdent P]
+structure NdLeaf (gb : String) {P : PureExpr} [HasBool P] [HasIdent P]
     (σ : StringGenState) (ρs ρt : Env P) : Prop where
-  ext : Env.ExtendsWith (NdExtra (P := P)) ρs ρt
-  srcFresh : ∀ x, NdExtra (P := P) x → ρs.store x = none
-  fresh : SemanticStore.isReserved (P := P) NondetElim.isGeneratedName σ ρt.store
-  typed : ∀ x v, NdExtra (P := P) x → ρt.store x = some v →
+  ext : Env.ExtendsWith (NdExtra gb (P := P)) ρs ρt
+  srcFresh : ∀ x, NdExtra gb (P := P) x → ρs.store x = none
+  fresh : SemanticStore.isReserved (P := P) (NondetElim.isGeneratedName (gb := gb)) σ ρt.store
+  typed : ∀ x v, NdExtra gb (P := P) x → ρt.store x = some v →
     HasVal.valueOfTy ρt.factory v HasBool.boolTy
 
 /-- The trailing target statements of a statement list: none, or the pending
@@ -762,186 +752,194 @@ configuration (operative store and every enclosing parent store). -/
   ∀ g md, tail = some (g, md) → Config.varsDefined (· = g) c
 
 /-- Guard generated for a nondeterministic `ite` at generator state `σ`. -/
-abbrev ndIteGuard {P : PureExpr} [HasIdent P] (σ : StringGenState) : P.Ident :=
-  HasIdent.ident (P := P) (StringGenState.gen NondetElim.prefixIte σ).1
+abbrev ndIteGuard (gb : String) {P : PureExpr} [HasIdent P] (σ : StringGenState) : P.Ident :=
+  HasIdent.ident (P := P) (StringGenState.gen (NondetElim.prefixIte gb) σ).1
 
 /-- Guard generated for a nondeterministic loop at generator state `σ`. -/
-abbrev ndLoopGuard {P : PureExpr} [HasIdent P] (σ : StringGenState) : P.Ident :=
-  HasIdent.ident (P := P) (StringGenState.gen NondetElim.prefixLoop σ).1
+abbrev ndLoopGuard (gb : String) {P : PureExpr} [HasIdent P] (σ : StringGenState) : P.Ident :=
+  HasIdent.ident (P := P) (StringGenState.gen (NondetElim.prefixLoop gb) σ).1
 
 /-- The rewritten deterministic `ite` emitted for a nondeterministic `ite`. -/
-abbrev ndIteTgt {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
+abbrev ndIteTgt (gb : String) {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (tss ess : List (Stmt P (Cmd P))) (md : MetaData P) (σ : StringGenState) :
     Stmt P (Cmd P) :=
-  .ite (.det (HasFvar.mkTypedFvar (ndIteGuard (P := P) σ) HasBool.boolTy))
-    (Block.nondetElimM tss (StringGenState.gen NondetElim.prefixIte σ).2).1
-    (Block.nondetElimM ess
-      (Block.nondetElimM tss (StringGenState.gen NondetElim.prefixIte σ).2).2).1 md
+  .ite (.det (HasFvar.mkTypedFvar (ndIteGuard gb (P := P) σ) HasBool.boolTy))
+    (Block.nondetElimM gb tss (StringGenState.gen (NondetElim.prefixIte gb) σ).2).1
+    (Block.nondetElimM gb ess
+      (Block.nondetElimM gb tss (StringGenState.gen (NondetElim.prefixIte gb) σ).2).2).1 md
 
 /-- The rewritten deterministic loop emitted for a nondeterministic loop: its
 body is the rewritten source body followed by the latch havoc. -/
-abbrev ndLoopTgt {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
+abbrev ndLoopTgt (gb : String) {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (m : Option P.Expr) (inv : List (String × P.Expr)) (body : List (Stmt P (Cmd P)))
     (md : MetaData P) (σ : StringGenState) : Stmt P (Cmd P) :=
-  .loop (.det (HasFvar.mkTypedFvar (ndLoopGuard (P := P) σ) HasBool.boolTy)) m inv
-    ((Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2).1 ++
-      [.cmd (HasHavoc.havoc (ndLoopGuard (P := P) σ) md)]) md
+  .loop (.det (HasFvar.mkTypedFvar (ndLoopGuard gb (P := P) σ) HasBool.boolTy)) m inv
+    ((Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb) σ).2).1 ++
+      [.cmd (HasHavoc.havoc (ndLoopGuard gb (P := P) σ) md)]) md
 
 /-- Shared invariant of the nondeterministic-loop head states: the source has
 finished one body iteration (and possibly left its scope), while the target
 sits before its latch havoc inside the iteration scope. -/
-structure NdHeadInv {P : PureExpr} [HasFvars P] [HasBool P] [HasIdent P]
+structure NdHeadInv (gb : String) {P : PureExpr} [HasFvars P] [HasBool P] [HasIdent P]
     (σ σb : StringGenState) (body : List (Stmt P (Cmd P)))
     (σps σpt : SemanticStore P) (ρsb ρtb : Env P) : Prop where
-  wf : StringGenState.WF (StringGenState.gen NondetElim.prefixLoop σ).2
-  noGen : SrcNoGenWrites (P := P) NondetElim.isGeneratedName body
-  noRead : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName body
-  parent : StoreExtendsWith (NdExtra (P := P)) σps σpt
+  wf : StringGenState.WF (StringGenState.gen (NondetElim.prefixLoop gb) σ).2
+  noGen : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) body
+  noRead : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) body
+  parent : StoreExtendsWith (NdExtra gb (P := P)) σps σpt
   parentFresh : SemanticStore.isReserved (P := P)
-    NondetElim.isGeneratedName
-    (StringGenState.gen NondetElim.prefixLoop σ).2 σpt
-  parentGuard : (σpt (ndLoopGuard (P := P) σ)).isSome = true
-  leaf : NdLeaf σb ρsb ρtb
-  guard : (ρtb.store (ndLoopGuard (P := P) σ)).isSome = true
+    (NondetElim.isGeneratedName (gb := gb))
+    (StringGenState.gen (NondetElim.prefixLoop gb) σ).2 σpt
+  parentGuard : (σpt (ndLoopGuard gb (P := P) σ)).isSome = true
+  leaf : NdLeaf gb σb ρsb ρtb
+  guard : (ρtb.store (ndLoopGuard gb (P := P) σ)).isSome = true
 
 /-! ### Generator-indexed configuration simulation
 
-`NdSim tail σe cs ct` relates an in-flight source configuration `cs` to a
+`NdSim gb tail σe cs ct` relates an in-flight source configuration `cs` to a
 target configuration `ct` of the rewritten program.  `σe` is the generator
 state reached once the source configuration's pending code has been
 rewritten; the continuation of an enclosing sequence was generated from it.
 `tail` records whether the enclosing statement list is the body of a rewritten
 nondeterministic loop, whose target list carries the trailing latch havoc. -/
-inductive NdSim {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P] :
+inductive NdSim (gb : String) {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P] :
     Option (P.Ident × MetaData P) → StringGenState →
     Config P (Cmd P) → Config P (Cmd P) → Prop where
   /-- A source statement list and its rewrite (plus the tail). -/
   | stmts {tail : Option (P.Ident × MetaData P)} {σ : StringGenState}
       {ss : List (Stmt P (Cmd P))} {ρs ρt : Env P} :
-      StringGenState.WF σ → NdLeaf σ ρs ρt →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName ss →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName ss →
+      StringGenState.WF σ → NdLeaf gb σ ρs ρt →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) ss →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) ss →
       NdTailDef tail ρt.store →
-      NdSim tail (Block.nondetElimM ss σ).2 (.stmts ss ρs)
-        (.stmts ((Block.nondetElimM ss σ).1 ++ ndTail tail) ρt)
+      NdSim gb tail (Block.nondetElimM gb ss σ).2 (.stmts ss ρs)
+        (.stmts ((Block.nondetElimM gb ss σ).1 ++ ndTail tail) ρt)
   /-- A source statement whose rewrite is a single statement. -/
   | stmt {σ : StringGenState} {s s' : Stmt P (Cmd P)} {ρs ρt : Env P} :
-      StringGenState.WF σ → NdLeaf σ ρs ρt →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName [s] →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName [s] →
-      (Stmt.nondetElimM s σ).1 = [s'] →
-      NdSim none (Stmt.nondetElimM s σ).2 (.stmt s ρs) (.stmt s' ρt)
+      StringGenState.WF σ → NdLeaf gb σ ρs ρt →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) [s] →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) [s] →
+      (Stmt.nondetElimM gb s σ).1 = [s'] →
+      NdSim gb none (Stmt.nondetElimM gb s σ).2 (.stmt s ρs) (.stmt s' ρt)
   /-- Terminated configurations. -/
   | terminal {σe : StringGenState} {ρs ρt : Env P} :
-      NdLeaf σe ρs ρt → NdSim none σe (.terminal ρs) (.terminal ρt)
+      NdLeaf gb σe ρs ρt → NdSim gb none σe (.terminal ρs) (.terminal ρt)
   /-- A finished loop body: the target still has to run the latch havoc. -/
   | pendingHavoc {σe : StringGenState} {g : P.Ident} {md : MetaData P} {ρs ρt : Env P} :
-      NdLeaf σe ρs ρt → (ρt.store g).isSome = true →
-      NdSim (some (g, md)) σe (.terminal ρs) (.stmts [.cmd (HasHavoc.havoc g md)] ρt)
+      NdLeaf gb σe ρs ρt → (ρt.store g).isSome = true →
+      NdSim gb (some (g, md)) σe (.terminal ρs) (.stmts [.cmd (HasHavoc.havoc g md)] ρt)
   /-- Exiting configurations. -/
   | exiting {tail : Option (P.Ident × MetaData P)} {σe : StringGenState} {l : String}
       {ρs ρt : Env P} :
-      NdLeaf σe ρs ρt → NdSim tail σe (.exiting l ρs) (.exiting l ρt)
+      NdLeaf gb σe ρs ρt → NdSim gb tail σe (.exiting l ρs) (.exiting l ρt)
   /-- A sequence frame whose continuation was rewritten from `σr`. -/
   | seq {tail : Option (P.Ident × MetaData P)} {σr : StringGenState}
       {inner inner' : Config P (Cmd P)} {rest : List (Stmt P (Cmd P))} :
-      NdSim none σr inner inner' → StringGenState.WF σr →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName rest →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName rest →
+      NdSim gb none σr inner inner' → StringGenState.WF σr →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) rest →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) rest →
       NdTailCfg tail inner' →
-      NdSim tail (Block.nondetElimM rest σr).2 (.seq inner rest)
-        (.seq inner' ((Block.nondetElimM rest σr).1 ++ ndTail tail))
+      NdSim gb tail (Block.nondetElimM gb rest σr).2 (.seq inner rest)
+        (.seq inner' ((Block.nondetElimM gb rest σr).1 ++ ndTail tail))
   /-- A block frame; projection through the parents restores freshness at `σe`. -/
   | block {σi σe : StringGenState} {l : Option String} {σps σpt : SemanticStore P}
       {inner inner' : Config P (Cmd P)} :
-      NdSim none σi inner inner' → StoreExtendsWith (NdExtra (P := P)) σps σpt →
-      SemanticStore.isReserved (P := P) NondetElim.isGeneratedName σe σpt →
-      NdSim none σe (.block l σps inner) (.block l σpt inner')
+      NdSim gb none σi inner inner' → StoreExtendsWith (NdExtra gb (P := P)) σps σpt →
+      SemanticStore.isReserved (P := P) (NondetElim.isGeneratedName (gb := gb)) σe σpt →
+      NdSim gb none σe (.block l σps inner) (.block l σpt inner')
   /-- Preheader of a nondeterministic `ite`: the target has not yet chosen its
   guard; the source's branch choice will drive the guard's initial value. -/
   | seqIte {tail : Option (P.Ident × MetaData P)} {σ : StringGenState}
       {tss ess : List (Stmt P (Cmd P))} {md : MetaData P}
       {rest : List (Stmt P (Cmd P))} {ρs ρt : Env P} :
-      StringGenState.WF σ → NdLeaf σ ρs ρt →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName [.ite .nondet tss ess md] →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName
+      StringGenState.WF σ → NdLeaf gb σ ρs ρt →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) [.ite .nondet tss ess md] →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb))
         [.ite .nondet tss ess md] →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName rest →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName rest →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) rest →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) rest →
       NdTailDef tail ρt.store →
-      NdSim tail (Block.nondetElimM rest (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2).2
+      NdSim gb tail (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.ite .nondet tss ess md)
+          σ).2).2
         (.seq (.stmt (.ite .nondet tss ess md) ρs) rest)
-        (.seq (.stmt (.cmd (HasInit.init (ndIteGuard (P := P) σ) HasBool.boolTy .nondet md)) ρt)
-          (ndIteTgt tss ess md σ ::
-            ((Block.nondetElimM rest (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2).1 ++
+        (.seq (.stmt (.cmd (HasInit.init (ndIteGuard gb (P := P) σ) HasBool.boolTy .nondet md)) ρt)
+          (ndIteTgt gb tss ess md σ ::
+            ((Block.nondetElimM gb rest (Stmt.nondetElimM gb (.ite .nondet tss ess md) σ).2).1 ++
               ndTail tail)))
   /-- Preheader of a nondeterministic loop: the source's first enter/exit choice
   will drive the guard's initial value. -/
   | seqLoop {tail : Option (P.Ident × MetaData P)} {σ : StringGenState}
       {m : Option P.Expr} {inv : List (String × P.Expr)} {body : List (Stmt P (Cmd P))}
       {md : MetaData P} {rest : List (Stmt P (Cmd P))} {ρs ρt : Env P} :
-      StringGenState.WF σ → NdLeaf σ ρs ρt →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName [.loop .nondet m inv body md] →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName
+      StringGenState.WF σ → NdLeaf gb σ ρs ρt →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb))
         [.loop .nondet m inv body md] →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName rest →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName rest →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb))
+        [.loop .nondet m inv body md] →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) rest →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) rest →
       NdTailDef tail ρt.store →
-      NdSim tail (Block.nondetElimM rest (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2).2
+      NdSim gb tail (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.loop .nondet m inv body md)
+          σ).2).2
         (.seq (.stmt (.loop .nondet m inv body md) ρs) rest)
-        (.seq (.stmt (.cmd (HasInit.init (ndLoopGuard (P := P) σ) HasBool.boolTy .nondet md)) ρt)
-          (ndLoopTgt m inv body md σ ::
-            ((Block.nondetElimM rest (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2).1 ++
+        (.seq (.stmt (.cmd (HasInit.init (ndLoopGuard gb (P := P) σ) HasBool.boolTy .nondet md)) ρt)
+          (ndLoopTgt gb m inv body md σ ::
+            ((Block.nondetElimM gb rest (Stmt.nondetElimM gb (.loop .nondet m inv body md) σ).2).1
+                ++
               ndTail tail)))
   /-- One running iteration of a nondeterministic loop: the body runs under the
   latch-havoc tail. -/
   | iter {σ σb : StringGenState} {m : Option P.Expr} {inv : List (String × P.Expr)}
       {body : List (Stmt P (Cmd P))} {md : MetaData P} {σps σpt : SemanticStore P}
       {cs ct : Config P (Cmd P)} :
-      StringGenState.WF (StringGenState.gen NondetElim.prefixLoop σ).2 →
-      SrcNoGenWrites (P := P) NondetElim.isGeneratedName body →
-      Block.exprsShapeFree (P := P) NondetElim.isGeneratedName body →
-      StoreExtendsWith (NdExtra (P := P)) σps σpt →
-      SemanticStore.isReserved (P := P) NondetElim.isGeneratedName
-        (StringGenState.gen NondetElim.prefixLoop σ).2 σpt →
-      (σpt (ndLoopGuard (P := P) σ)).isSome = true →
-      NdSim (some (ndLoopGuard (P := P) σ, md)) σb cs ct →
-      NdSim none (Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2).2
+      StringGenState.WF (StringGenState.gen (NondetElim.prefixLoop gb) σ).2 →
+      SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) body →
+      Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) body →
+      StoreExtendsWith (NdExtra gb (P := P)) σps σpt →
+      SemanticStore.isReserved (P := P) (NondetElim.isGeneratedName (gb := gb))
+        (StringGenState.gen (NondetElim.prefixLoop gb) σ).2 σpt →
+      (σpt (ndLoopGuard gb (P := P) σ)).isSome = true →
+      NdSim gb (some (ndLoopGuard gb (P := P) σ, md)) σb cs ct →
+      NdSim gb none (Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb)
+          σ).2).2
         (.seq (.block none σps cs) [.loop .nondet m inv body md])
-        (.seq (.block none σpt ct) [ndLoopTgt m inv body md σ])
+        (.seq (.block none σpt ct) [ndLoopTgt gb m inv body md σ])
   /-- Loop head, source left the iteration scope. -/
   | headTerm {σ σb : StringGenState} {m : Option P.Expr} {inv : List (String × P.Expr)}
       {body : List (Stmt P (Cmd P))} {md : MetaData P} {σps σpt : SemanticStore P}
       {ρsb ρtb : Env P} :
-      NdHeadInv σ σb body σps σpt ρsb ρtb →
-      NdSim none (Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2).2
+      NdHeadInv gb σ σb body σps σpt ρsb ρtb →
+      NdSim gb none (Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb)
+          σ).2).2
         (.seq (.terminal { ρsb with store := projectStore σps ρsb.store })
           [.loop .nondet m inv body md])
-        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard (P := P) σ) md)] ρtb))
-          [ndLoopTgt m inv body md σ])
+        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard gb (P := P) σ) md)] ρtb))
+          [ndLoopTgt gb m inv body md σ])
   /-- Loop head, source resumed its loop continuation. -/
   | headStmts {σ σb : StringGenState} {m : Option P.Expr} {inv : List (String × P.Expr)}
       {body : List (Stmt P (Cmd P))} {md : MetaData P} {σps σpt : SemanticStore P}
       {ρsb ρtb : Env P} :
-      NdHeadInv σ σb body σps σpt ρsb ρtb →
-      NdSim none (Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2).2
+      NdHeadInv gb σ σb body σps σpt ρsb ρtb →
+      NdSim gb none (Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb)
+          σ).2).2
         (.stmts [.loop .nondet m inv body md] { ρsb with store := projectStore σps ρsb.store })
-        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard (P := P) σ) md)] ρtb))
-          [ndLoopTgt m inv body md σ])
+        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard gb (P := P) σ) md)] ρtb))
+          [ndLoopTgt gb m inv body md σ])
   /-- Loop head, source about to choose enter/exit. -/
   | headStmt {σ σb : StringGenState} {m : Option P.Expr} {inv : List (String × P.Expr)}
       {body : List (Stmt P (Cmd P))} {md : MetaData P} {σps σpt : SemanticStore P}
       {ρsb ρtb : Env P} :
-      NdHeadInv σ σb body σps σpt ρsb ρtb →
-      NdSim none (Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2).2
+      NdHeadInv gb σ σb body σps σpt ρsb ρtb →
+      NdSim gb none (Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb)
+          σ).2).2
         (.seq (.stmt (.loop .nondet m inv body md)
           { ρsb with store := projectStore σps ρsb.store }) [])
-        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard (P := P) σ) md)] ρtb))
-          [ndLoopTgt m inv body md σ])
+        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard gb (P := P) σ) md)] ρtb))
+          [ndLoopTgt gb m inv body md σ])
   /-- An exit escaping a loop iteration scope, before the sequence propagates it. -/
   | seqExit {σe : StringGenState} {l : String} {ρs ρt : Env P}
       {ss ss' : List (Stmt P (Cmd P))} :
-      NdLeaf σe ρs ρt → NdSim none σe (.seq (.exiting l ρs) ss) (.seq (.exiting l ρt) ss')
+      NdLeaf gb σe ρs ρt → NdSim gb none σe (.seq (.exiting l ρs) ss) (.seq (.exiting l ρt) ss')
 
 /-! ### Source write-set decomposition -/
 
@@ -1043,13 +1041,13 @@ NondetElim argument relation. -/
 private theorem cmd_emitted_neTraceRel {P : PureExpr} [HasFvar P] [HasFvars P]
     [HasBool P] [HasVal P] [HasIdent P]
     {c : Cmd P} {fs ft : P.Factory} {σs σt : SemanticStore P}
-    (hread : ∀ name, NondetElim.isGeneratedName name →
+    (hread : ∀ name, (NondetElim.isGeneratedName (gb := gb)) name →
       HasIdent.ident (P := P) name ∉ Cmd.getVars c)
     (hfactory : fs = ft)
-    (hext : StoreExtendsWith (NdExtra (P := P)) σs σt)
+    (hext : StoreExtendsWith (NdExtra gb (P := P)) σs σt)
     (hsourceWF : WellFormedStore σs fs) (htargetWF : WellFormedStore σt ft)
     (hcongr : WellFormedSemanticEvalExprCongr fs) :
-    Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra)
+    Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb))
       (Cmd.emittedEvents P c fs σs) (Cmd.emittedEvents P c ft σt) := by
   have hfv : ∀ x ∈ Cmd.getVars c, σs x = σt x := by
     intro x hx
@@ -1131,7 +1129,7 @@ private theorem evalCmdE_defined_none {P : PureExpr} [HasFvar P] [HasBool P]
 generation step; only the freshness component weakens. -/
 private theorem NdLeaf.mono {P : PureExpr} [HasBool P] [HasIdent P]
     {σ σ' : StringGenState} {ρs ρt : Env P}
-    (hstep : StringGenState.GenStep σ σ') (h : NdLeaf σ ρs ρt) : NdLeaf σ' ρs ρt :=
+    (hstep : StringGenState.GenStep σ σ') (h : NdLeaf gb σ ρs ρt) : NdLeaf gb σ' ρs ρt :=
   { h with fresh := SemanticStore.isReserved.mono hstep h.fresh }
 
 /-- Replaying a user command keeps the leaf invariant and relates the emitted
@@ -1140,9 +1138,9 @@ private theorem NdLeaf.cmd_step {P : PureExpr} [HasFvar P] [HasFvars P]
     [HasBoolOps P] [HasVal P] [HasIdent P] [DecidableEq P.Ident]
     {σ : StringGenState} {ρs ρt : Env P} {c : Cmd P} {σs' : SemanticStore P}
     {e : Trace P}
-    (hl : NdLeaf σ ρs ρt)
-    (hng : SrcNoGenWrites (P := P) NondetElim.isGeneratedName [.cmd c])
-    (hread : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName [.cmd c])
+    (hl : NdLeaf gb σ ρs ρt)
+    (hng : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) [.cmd c])
+    (hread : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) [.cmd c])
     (hsourceWF : WellFormedStore ρs.store ρs.factory)
     (htargetWF : WellFormedStore ρt.store ρt.factory)
     (hcongr : WellFormedSemanticEvalExprCongr ρs.factory)
@@ -1150,11 +1148,11 @@ private theorem NdLeaf.cmd_step {P : PureExpr} [HasFvar P] [HasFvars P]
     (heval : EvalCmdE P ρs.factory ρs.store c σs' e) :
     ∃ σt', EvalCmdE P ρt.factory ρt.store c σt'
         (Cmd.emittedEvents P c ρt.factory ρt.store) ∧
-      Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e
+      Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb)) e
         (Cmd.emittedEvents P c ρt.factory ρt.store) ∧
-      NdLeaf σ { ρs with store := σs' } { ρt with store := σt' } := by
+      NdLeaf gb σ { ρs with store := σs' } { ρt with store := σt' } := by
   obtain ⟨hfac, hstore⟩ := hl.ext
-  have htrace : Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e
+  have htrace : Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb)) e
       (Cmd.emittedEvents P c ρt.factory ρt.store) := by
     rw [heval.emitted_eq]
     exact cmd_emitted_neTraceRel
@@ -1171,7 +1169,7 @@ private theorem NdLeaf.cmd_step {P : PureExpr} [HasFvar P] [HasFvars P]
       · simp [hsrc] at hs
       · exact (noGen_cmd hng hextra).1 hx
   obtain ⟨σt', hevt, hext', _⟩ :=
-    evalCmdE_replay_extends (NdExtra (P := P)) ρs.factory ρs.store ρt.store σs' c e
+    evalCmdE_replay_extends (NdExtra gb (P := P)) ρs.factory ρs.store ρt.store σs' c e
       hstore heval hmono hinit
   rw [hfac] at hevt
   refine ⟨σt', hevt, htrace, ⟨⟨hfac, hext'⟩, ?_, ?_, ?_⟩⟩
@@ -1180,7 +1178,7 @@ private theorem NdLeaf.cmd_step {P : PureExpr} [HasFvar P] [HasFvars P]
     rw [evalCmdE_eq_of_not_written heval (noGen_cmd hng hx).1 (noGen_cmd hng hx).2]
     exact hl.srcFresh x hx
   · intro s hs hnin
-    have hx : NdExtra (P := P) (HasIdent.ident s) := ⟨s, hs, rfl⟩
+    have hx : NdExtra gb (P := P) (HasIdent.ident s) := ⟨s, hs, rfl⟩
     show σt' (HasIdent.ident s) = none
     rw [evalCmdE_eq_of_not_written hevt (noGen_cmd hng hx).1 (noGen_cmd hng hx).2]
     exact hl.fresh s hs hnin
@@ -1193,13 +1191,13 @@ private theorem NdLeaf.cmd_step {P : PureExpr} [HasFvar P] [HasFvars P]
 /-- Leaving a block scope projects both sides through related parent stores. -/
 private theorem ndLeaf_project {P : PureExpr} [HasBool P] [HasIdent P]
     {σe : StringGenState} {ρs ρt : Env P} {σps σpt : SemanticStore P}
-    (hext : Env.ExtendsWith (NdExtra (P := P)) ρs ρt)
-    (hsrc : ∀ x, NdExtra (P := P) x → ρs.store x = none)
-    (htyped : ∀ x v, NdExtra (P := P) x → ρt.store x = some v →
+    (hext : Env.ExtendsWith (NdExtra gb (P := P)) ρs ρt)
+    (hsrc : ∀ x, NdExtra gb (P := P) x → ρs.store x = none)
+    (htyped : ∀ x v, NdExtra gb (P := P) x → ρt.store x = some v →
       HasVal.valueOfTy ρt.factory v HasBool.boolTy)
-    (hp : StoreExtendsWith (NdExtra (P := P)) σps σpt)
-    (hf : SemanticStore.isReserved (P := P) NondetElim.isGeneratedName σe σpt) :
-    NdLeaf σe { ρs with store := projectStore σps ρs.store }
+    (hp : StoreExtendsWith (NdExtra gb (P := P)) σps σpt)
+    (hf : SemanticStore.isReserved (P := P) (NondetElim.isGeneratedName (gb := gb)) σe σpt) :
+    NdLeaf gb σe { ρs with store := projectStore σps ρs.store }
       { ρt with store := projectStore σpt ρt.store } := by
   refine ⟨⟨hext.1, StoreExtendsWith.projectStore hp hext.2⟩, ?_, ?_, ?_⟩
   · intro x hx
@@ -1222,9 +1220,9 @@ and target stores through related parent stores, with the exit generator state
 fresh for the projected target store. -/
 private theorem NdLeaf.project {P : PureExpr} [HasBool P] [HasIdent P]
     {σi σe : StringGenState} {ρs ρt : Env P} {σps σpt : SemanticStore P}
-    (hl : NdLeaf σi ρs ρt) (hp : StoreExtendsWith (NdExtra (P := P)) σps σpt)
-    (hf : SemanticStore.isReserved (P := P) NondetElim.isGeneratedName σe σpt) :
-    NdLeaf σe { ρs with store := projectStore σps ρs.store }
+    (hl : NdLeaf gb σi ρs ρt) (hp : StoreExtendsWith (NdExtra gb (P := P)) σps σpt)
+    (hf : SemanticStore.isReserved (P := P) (NondetElim.isGeneratedName (gb := gb)) σe σpt) :
+    NdLeaf gb σe { ρs with store := projectStore σps ρs.store }
       { ρt with store := projectStore σpt ρt.store } :=
   ndLeaf_project hl.ext hl.srcFresh hl.typed hp hf
 
@@ -1232,14 +1230,15 @@ private theorem NdLeaf.project {P : PureExpr} [HasBool P] [HasIdent P]
 private theorem NdLeaf.init_guard {P : PureExpr} [HasBool P] [HasIdent P] [DecidableEq P.Ident]
     [LawfulHasIdent P]
     {σ : StringGenState} {ρs ρt : Env P} {pf : String}
-    (hwf : StringGenState.WF σ) (hQ : NondetElim.isGeneratedName (StringGenState.gen pf σ).1)
-    (hl : NdLeaf σ ρs ρt) {v : P.Val} (hv : HasVal.valueOfTy ρt.factory v HasBool.boolTy) :
+    (hwf : StringGenState.WF σ)
+    (hQ : (NondetElim.isGeneratedName (gb := gb)) (StringGenState.gen pf σ).1)
+    (hl : NdLeaf gb σ ρs ρt) {v : P.Val} (hv : HasVal.valueOfTy ρt.factory v HasBool.boolTy) :
     ρt.store (HasIdent.ident (StringGenState.gen pf σ).1) = none ∧
-    NdLeaf (StringGenState.gen pf σ).2 ρs
+    NdLeaf gb (StringGenState.gen pf σ).2 ρs
       { ρt with
         store := SemanticStore.update ρt.store
           (HasIdent.ident (StringGenState.gen pf σ).1) v } := by
-  have hg : NdExtra (P := P) (HasIdent.ident (StringGenState.gen pf σ).1) := ⟨_, hQ, rfl⟩
+  have hg : NdExtra gb (P := P) (HasIdent.ident (StringGenState.gen pf σ).1) := ⟨_, hQ, rfl⟩
   have hnone := SemanticStore.isReserved.gen_slot_none pf hl.fresh hwf hQ
   refine ⟨hnone, ⟨⟨hl.ext.1,
     StoreExtendsWith.update_target hl.ext.2 (hl.srcFresh _ hg) hg⟩,
@@ -1258,13 +1257,13 @@ private theorem NdLeaf.init_guard {P : PureExpr} [HasBool P] [HasIdent P] [Decid
 private theorem NdLeaf.latch {P : PureExpr} [HasBool P] [HasIdent P] [DecidableEq P.Ident]
     {σb σe : StringGenState} {ρsb ρtb : Env P} {σps σpt : SemanticStore P}
     {g : P.Ident} {v : P.Val}
-    (hl : NdLeaf σb ρsb ρtb) (hg : NdExtra (P := P) g)
+    (hl : NdLeaf gb σb ρsb ρtb) (hg : NdExtra gb (P := P) g)
     (hv : HasVal.valueOfTy ρtb.factory v HasBool.boolTy)
-    (hp : StoreExtendsWith (NdExtra (P := P)) σps σpt)
-    (hf : SemanticStore.isReserved (P := P) NondetElim.isGeneratedName σe σpt) :
-    NdLeaf σe { ρsb with store := projectStore σps ρsb.store }
+    (hp : StoreExtendsWith (NdExtra gb (P := P)) σps σpt)
+    (hf : SemanticStore.isReserved (P := P) (NondetElim.isGeneratedName (gb := gb)) σe σpt) :
+    NdLeaf gb σe { ρsb with store := projectStore σps ρsb.store }
       { ρtb with store := projectStore σpt (SemanticStore.update ρtb.store g v) } := by
-  have htyped : ∀ x w, NdExtra (P := P) x → SemanticStore.update ρtb.store g v x = some w →
+  have htyped : ∀ x w, NdExtra gb (P := P) x → SemanticStore.update ρtb.store g v x = some w →
       HasVal.valueOfTy ρtb.factory w HasBool.boolTy := by
     intro x w hx hw
     by_cases hxg : x = g
@@ -1414,49 +1413,42 @@ private theorem stepE_stmt_admin {P : PureExpr} [HasFvar P] [HasBoolOps P]
 generator state unchanged. -/
 private theorem nondetElimM_nil {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (σ : StringGenState) :
-    Block.nondetElimM (P := P) (CmdT := Cmd P) [] σ = ([], σ) := by
+    Block.nondetElimM gb (P := P) (CmdT := Cmd P) [] σ = ([], σ) := by
   simp [Block.nondetElimM]
 
 /-- Normal form: a singleton block rewrites to the same output statements as its
 single statement. -/
 private theorem nondetElimM_singleton_out {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    (Block.nondetElimM [s] σ).1 = (Stmt.nondetElimM s σ).1 := by
+    (Block.nondetElimM gb [s] σ).1 = (Stmt.nondetElimM gb s σ).1 := by
   rw [Block.nondetElimM_cons_out, nondetElimM_nil, List.append_nil]
 
 /-- Normal form: a singleton block advances the generator state exactly as its
 single statement does. -/
 private theorem nondetElimM_singleton_state {P : PureExpr} [HasIdent P] [HasFvar P] [HasFvars P]
     [HasBool P] (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    (Block.nondetElimM [s] σ).2 = (Stmt.nondetElimM s σ).2 := by
+    (Block.nondetElimM gb [s] σ).2 = (Stmt.nondetElimM gb s σ).2 := by
   rw [Block.nondetElimM_cons_state, nondetElimM_nil]
 
 /-- Normal form: the pass leaves a command statement and the generator state
 unchanged. -/
 private theorem nondetElimM_cmd {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (c : Cmd P) (σ : StringGenState) :
-    Stmt.nondetElimM (P := P) (.cmd c) σ = ([.cmd c], σ) := by
+    Stmt.nondetElimM gb (P := P) (.cmd c) σ = ([.cmd c], σ) := by
   simp [Stmt.nondetElimM]
 
 /-- Normal form: the pass leaves an `.exit` statement and the generator state
 unchanged. -/
 private theorem nondetElimM_exit {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (l : String) (md : MetaData P) (σ : StringGenState) :
-    Stmt.nondetElimM (P := P) (CmdT := Cmd P) (.exit l md) σ = ([.exit l md], σ) := by
-  simp [Stmt.nondetElimM]
-
-/-- Normal form: the pass leaves a `.typeDecl` statement and the generator state
-unchanged. -/
-private theorem nondetElimM_typeDecl {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
-    (t : TypeConstructor) (md : MetaData P) (σ : StringGenState) :
-    Stmt.nondetElimM (P := P) (CmdT := Cmd P) (.typeDecl t md) σ = ([.typeDecl t md], σ) := by
+    Stmt.nondetElimM gb (P := P) (CmdT := Cmd P) (.exit l md) σ = ([.exit l md], σ) := by
   simp [Stmt.nondetElimM]
 
 /-- Every statement rewrites to a single statement, except nondeterministic
 conditionals and loops, which gain a guard preheader. -/
 private theorem stmt_nondetElimM_shape {P : PureExpr} [HasIdent P] [HasFvar P] [HasBool P]
     (s : Stmt P (Cmd P)) (σ : StringGenState) :
-    (∃ s', (Stmt.nondetElimM s σ).1 = [s']) ∨
+    (∃ s', (Stmt.nondetElimM gb s σ).1 = [s']) ∨
     (∃ tss ess md, s = .ite .nondet tss ess md) ∨
     (∃ m inv body md, s = .loop .nondet m inv body md) := by
   cases s with
@@ -1471,7 +1463,6 @@ private theorem stmt_nondetElimM_shape {P : PureExpr} [HasIdent P] [HasFvar P] [
     | det e => exact .inl ⟨_, Stmt.nondetElimM_loop_det_out e m inv body md σ⟩
     | nondet => exact .inr (.inr ⟨m, inv, body, md, rfl⟩)
   | exit l md => exact .inl ⟨.exit l md, by rw [nondetElimM_exit]⟩
-  | typeDecl t md => exact .inl ⟨.typeDecl t md, by rw [nondetElimM_typeDecl]⟩
 
 /-! ### Tail-guard definedness transport -/
 
@@ -1527,11 +1518,11 @@ private theorem NdTailCfg.none' {P : PureExpr} (c : Config P (Cmd P)) :
 state, a rewritten statement list simulates its source list. -/
 private theorem NdSim.stmts_none {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P]
     {σ : StringGenState} {ss : List (Stmt P (Cmd P))} {ρs ρt : Env P}
-    (hwf : StringGenState.WF σ) (hl : NdLeaf σ ρs ρt)
-    (hng : SrcNoGenWrites (P := P) NondetElim.isGeneratedName ss)
-    (hread : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName ss) :
-    NdSim none (Block.nondetElimM ss σ).2 (.stmts ss ρs)
-      (.stmts (Block.nondetElimM ss σ).1 ρt) := by
+    (hwf : StringGenState.WF σ) (hl : NdLeaf gb σ ρs ρt)
+    (hng : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) ss)
+    (hread : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) ss) :
+    NdSim gb none (Block.nondetElimM gb ss σ).2 (.stmts ss ρs)
+      (.stmts (Block.nondetElimM gb ss σ).1 ρt) := by
   have h := NdSim.stmts (tail := none) hwf hl hng hread (NdTailDef.none' _)
   simpa [ndTail] using h
 
@@ -1539,8 +1530,8 @@ private theorem NdSim.stmts_none {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoo
 simulation of the two `.seq`s that have an empty continuation. -/
 private theorem NdSim.seq_nil {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P]
     {σe : StringGenState} {inner inner' : Config P (Cmd P)}
-    (h : NdSim none σe inner inner') (hwf : StringGenState.WF σe) :
-    NdSim none σe (.seq inner []) (.seq inner' []) := by
+    (h : NdSim gb none σe inner inner') (hwf : StringGenState.WF σe) :
+    NdSim gb none σe (.seq inner []) (.seq inner' []) := by
   have h' := NdSim.seq (tail := none) (rest := []) h hwf noGen_nil
     Block.exprsShapeFree_nil (NdTailCfg.none' _)
   rw [nondetElimM_nil] at h'
@@ -1553,18 +1544,18 @@ private theorem step_stmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P]
     [DecidableEq P.Ident]
     {σ : StringGenState} {s s' : Stmt P (Cmd P)} {ρs ρt : Env P} {e : Trace P}
     {cs' : Config P (Cmd P)}
-    (hwf : StringGenState.WF σ) (hl : NdLeaf σ ρs ρt)
-    (hng : SrcNoGenWrites (P := P) NondetElim.isGeneratedName [s])
-    (hread : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName [s])
-    (hout : (Stmt.nondetElimM s σ).1 = [s'])
+    (hwf : StringGenState.WF σ) (hl : NdLeaf gb σ ρs ρt)
+    (hng : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) [s])
+    (hread : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) [s])
+    (hout : (Stmt.nondetElimM gb s σ).1 = [s'])
     (hsourceWF : WellFormedStore ρs.store ρs.factory)
     (htargetWF : WellFormedStore ρt.store ρt.factory)
     (hcongr : WellFormedSemanticEvalExprCongr ρs.factory)
     (hmono : WellFormedSemanticEvalMono ρs.factory)
     (hstep : StepStmtE P (EvalCmdE P) (.stmt s ρs) e cs') :
     ∃ ct' e', StepStmtStarE P (EvalCmdE P) (.stmt s' ρt) e' ct' ∧
-      Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e e' ∧
-      NdSim none (Stmt.nondetElimM s σ).2 cs' ct' := by
+      Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb)) e e' ∧
+      NdSim gb none (Stmt.nondetElimM gb s σ).2 cs' ct' := by
   have hfac : ρs.factory = ρt.factory := hl.ext.1
   have hguard : ∀ {c : P.Expr} {b : P.Val}, P.eval ρs.factory ρs.store c = some b →
       P.eval ρt.factory ρt.store c = some b := by
@@ -1573,7 +1564,7 @@ private theorem step_stmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P]
     exact hmono c b ρs.store ρt.store
       (storeAgreement_supplies_mono_premise _ _ hl.ext.2.1) hc
   have hreadStmt : Stmt.exprsShapeFree (P := P)
-      NondetElim.isGeneratedName s :=
+      (NondetElim.isGeneratedName (gb := gb)) s :=
     Block.exprsShapeFree_singleton.mp hread
   cases s with
   | cmd c =>
@@ -1601,7 +1592,7 @@ private theorem step_stmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P]
       obtain ⟨rfl, hadmin⟩ := stepE_stmt_admin (fun _ h => by cases h) hstep
       rw [Stmt.nondetElimM_ite_det_state]
       have hstepT : StringGenState.GenStep σ
-          (Block.nondetElimM ess (Block.nondetElimM tss σ).2).2 :=
+          (Block.nondetElimM gb ess (Block.nondetElimM gb tss σ).2).2 :=
         (Block.nondetElimM_genStep tss σ).trans (Block.nondetElimM_genStep ess _)
       have hfresh := SemanticStore.isReserved.mono hstepT hl.fresh
       cases hadmin with
@@ -1610,7 +1601,7 @@ private theorem step_stmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P]
           .block (NdSim.stmts_none hwf hl (noGen_ite_then hng)
             (Stmt.exprsShapeFree_ite.mp hreadStmt).2.1) hl.ext.2 hfresh⟩
       | step_ite_false hc =>
-        have hstep₁ := Block.nondetElimM_genStep tss σ
+        have hstep₁ := Block.nondetElimM_genStep (gb := gb) tss σ
         exact ⟨_, [], StepStmtStarE.single (.step_ite_false (hfac ▸ hguard hc)), .nil,
           .block (NdSim.stmts_none (hstep₁.wf_mono hwf) (hl.mono hstep₁)
             (noGen_ite_else hng) (Stmt.exprsShapeFree_ite.mp hreadStmt).2.2) hl.ext.2 hfresh⟩
@@ -1626,8 +1617,8 @@ private theorem step_stmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P]
       cases hadmin with
       | step_loop_enter hc =>
         refine ⟨_, [], StepStmtStarE.single (.step_loop_enter (hfac ▸ hguard hc)), .nil, ?_⟩
-        have hinner : NdSim none σ (.block none ρs.store (.stmts body ρs))
-            (.block none ρt.store (.stmts (Block.nondetElimM body σ).1 ρt)) :=
+        have hinner : NdSim gb none σ (.block none ρs.store (.stmts body ρs))
+            (.block none ρt.store (.stmts (Block.nondetElimM gb body σ).1 ρt)) :=
           .block (NdSim.stmts_none hwf hl (noGen_loop hng)
             (Stmt.exprsShapeFree_loop.mp hreadStmt).2.2.2) hl.ext.2 hl.fresh
         have h := NdSim.seq (tail := none) (rest := [.loop (.det c) m inv body md])
@@ -1647,27 +1638,21 @@ private theorem step_stmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P]
     obtain ⟨rfl, hadmin⟩ := stepE_stmt_admin (fun _ h => by cases h) hstep
     cases hadmin
     exact ⟨_, [], StepStmtStarE.single .step_exit, .nil, .exiting hl⟩
-  | typeDecl t md =>
-    simp only [nondetElimM_typeDecl] at hout ⊢
-    obtain rfl := (List.singleton_inj.mp hout).symm
-    obtain ⟨rfl, hadmin⟩ := stepE_stmt_admin (fun _ h => by cases h) hstep
-    cases hadmin
-    exact ⟨_, [], StepStmtStarE.single .step_typeDecl, .nil, .terminal hl⟩
 
 /-- A statement-list leaf simulates one source step; a nondeterministic head
 statement moves to its preheader state without consuming a target command. -/
 private theorem step_stmts {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P]
     {tail : Option (P.Ident × MetaData P)} {σ : StringGenState}
     {ss : List (Stmt P (Cmd P))} {ρs ρt : Env P} {e : Trace P} {cs' : Config P (Cmd P)}
-    (hwf : StringGenState.WF σ) (hl : NdLeaf σ ρs ρt)
-    (hng : SrcNoGenWrites (P := P) NondetElim.isGeneratedName ss)
-    (hread : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName ss)
+    (hwf : StringGenState.WF σ) (hl : NdLeaf gb σ ρs ρt)
+    (hng : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) ss)
+    (hread : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) ss)
     (htail : NdTailDef tail ρt.store)
     (hstep : StepStmtE P (EvalCmdE P) (.stmts ss ρs) e cs') :
     ∃ ct' e', StepStmtStarE P (EvalCmdE P)
-        (.stmts ((Block.nondetElimM ss σ).1 ++ ndTail tail) ρt) e' ct' ∧
-      Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e e' ∧
-      NdSim tail (Block.nondetElimM ss σ).2 cs' ct' := by
+        (.stmts ((Block.nondetElimM gb ss σ).1 ++ ndTail tail) ρt) e' ct' ∧
+      Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb)) e e' ∧
+      NdSim gb tail (Block.nondetElimM gb ss σ).2 cs' ct' := by
   obtain ⟨rfl, hcases⟩ := stepE_stmts_cases hstep
   rcases hcases with ⟨rfl, rfl⟩ | ⟨s, rest, rfl, rfl⟩
   · simp only [nondetElimM_nil, List.nil_append]
@@ -1680,9 +1665,9 @@ private theorem step_stmts {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P
     have hngr := noGen_tail hng
     have ⟨hread₁, hreadr⟩ := Block.exprsShapeFree_cons_iff.mp hread
     have hreadHead : Block.exprsShapeFree (P := P)
-        NondetElim.isGeneratedName [s] :=
+        (NondetElim.isGeneratedName (gb := gb)) [s] :=
       Block.exprsShapeFree_singleton.mpr hread₁
-    have hwf₁ : StringGenState.WF (Stmt.nondetElimM s σ).2 :=
+    have hwf₁ : StringGenState.WF (Stmt.nondetElimM gb s σ).2 :=
       (Stmt.nondetElimM_genStep s σ).wf_mono hwf
     rw [Block.nondetElimM_cons_out, Block.nondetElimM_cons_state]
     rcases stmt_nondetElimM_shape s σ with
@@ -1710,38 +1695,40 @@ private theorem step_seqIte {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps 
     {tail : Option (P.Ident × MetaData P)} {σ : StringGenState}
     {tss ess : List (Stmt P (Cmd P))} {md : MetaData P} {rest : List (Stmt P (Cmd P))}
     {ρs ρt : Env P} {e : Trace P} {cs' : Config P (Cmd P)}
-    (hwf : StringGenState.WF σ) (hl : NdLeaf σ ρs ρt)
-    (hng : SrcNoGenWrites (P := P) NondetElim.isGeneratedName [.ite .nondet tss ess md])
-    (hread : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName
+    (hwf : StringGenState.WF σ) (hl : NdLeaf gb σ ρs ρt)
+    (hng : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb))
       [.ite .nondet tss ess md])
-    (hngr : SrcNoGenWrites (P := P) NondetElim.isGeneratedName rest)
-    (hreadr : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName rest)
+    (hread : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb))
+      [.ite .nondet tss ess md])
+    (hngr : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) rest)
+    (hreadr : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) rest)
     (htail : NdTailDef tail ρt.store)
     (hvar : WellFormedSemanticEvalVar ρs.factory) (hmono : WellFormedSemanticEvalMono ρs.factory)
     (hstep : StepStmtE P (EvalCmdE P) (.seq (.stmt (.ite .nondet tss ess md) ρs) rest) e cs') :
     ∃ ct' e', StepStmtStarE P (EvalCmdE P)
-        (.seq (.stmt (.cmd (HasInit.init (ndIteGuard (P := P) σ) HasBool.boolTy .nondet md)) ρt)
-          (ndIteTgt tss ess md σ ::
-            ((Block.nondetElimM rest (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2).1 ++
+        (.seq (.stmt (.cmd (HasInit.init (ndIteGuard gb (P := P) σ) HasBool.boolTy .nondet md)) ρt)
+          (ndIteTgt gb tss ess md σ ::
+            ((Block.nondetElimM gb rest (Stmt.nondetElimM gb (.ite .nondet tss ess md) σ).2).1 ++
               ndTail tail))) e' ct' ∧
-      Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e e' ∧
-      NdSim tail (Block.nondetElimM rest (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2).2
+      Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb)) e e' ∧
+      NdSim gb tail (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.ite .nondet tss ess md)
+          σ).2).2
         cs' ct' := by
   have hfac : ρs.factory = ρt.factory := hl.ext.1
   have hvarT : WellFormedSemanticEvalVar ρt.factory := hfac ▸ hvar
   have hmonoT : WellFormedSemanticEvalMono ρt.factory := hfac ▸ hmono
-  have hstep₁ := StringGenState.GenStep.of_gen NondetElim.prefixIte σ
+  have hstep₁ := StringGenState.GenStep.of_gen (NondetElim.prefixIte gb) σ
   have hwf₁ := hstep₁.wf_mono hwf
-  have hstepR : StringGenState.GenStep (StringGenState.gen NondetElim.prefixIte σ).2
-      (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2 := by
+  have hstepR : StringGenState.GenStep (StringGenState.gen (NondetElim.prefixIte gb) σ).2
+      (Stmt.nondetElimM gb (.ite .nondet tss ess md) σ).2 := by
     rw [Stmt.nondetElimM_ite_nondet_state]
     exact (Block.nondetElimM_genStep tss _).trans (Block.nondetElimM_genStep ess _)
-  have hwfR : StringGenState.WF (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2 :=
+  have hwfR : StringGenState.WF (Stmt.nondetElimM gb (.ite .nondet tss ess md) σ).2 :=
     (Stmt.nondetElimM_genStep _ σ).wf_mono hwf
   have htc : NdTailCfg tail
-      (.seq (.stmt (.cmd (HasInit.init (ndIteGuard (P := P) σ) HasBool.boolTy .nondet md)) ρt)
-        (ndIteTgt tss ess md σ ::
-          ((Block.nondetElimM rest (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2).1 ++
+      (.seq (.stmt (.cmd (HasInit.init (ndIteGuard gb (P := P) σ) HasBool.boolTy .nondet md)) ρt)
+        (ndIteTgt gb tss ess md σ ::
+          ((Block.nondetElimM gb rest (Stmt.nondetElimM gb (.ite .nondet tss ess md) σ).2).1 ++
             ndTail tail))) :=
     NdTailCfg.seq_of (NdTailCfg.of_def _ htail)
   have hreadIte := Stmt.exprsShapeFree_ite.mp
@@ -1752,9 +1739,9 @@ private theorem step_seqIte {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps 
     | step_ite_nondet_true =>
       have hv := (HasBool.boolIsValOfTy ρt.factory).1
       obtain ⟨hnone, hl₁⟩ := hl.init_guard hwf (NondetElim.isGeneratedName_gen.1 σ) hv
-      have hg := eval_guard_update (σ := ρt.store) (g := ndIteGuard (P := P) σ) hv hvarT hmonoT
-      have hrun := ReflTransTrace.trans _ (tgt_init_then (md := md) (X := ndIteTgt tss ess md σ)
-          (R := (Block.nondetElimM rest (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2).1 ++
+      have hg := eval_guard_update (σ := ρt.store) (g := ndIteGuard gb (P := P) σ) hv hvarT hmonoT
+      have hrun := ReflTransTrace.trans _ (tgt_init_then (md := md) (X := ndIteTgt gb tss ess md σ)
+          (R := (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.ite .nondet tss ess md) σ).2).1 ++
             ndTail tail) hnone hv hvarT)
         (StepStmtStarE.single (.step_seq_inner (.step_ite_true hg)))
       exact ⟨_, _, hrun, .nil,
@@ -1765,12 +1752,13 @@ private theorem step_seqIte {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps 
     | step_ite_nondet_false =>
       have hv := (HasBool.boolIsValOfTy ρt.factory).2
       obtain ⟨hnone, hl₁⟩ := hl.init_guard hwf (NondetElim.isGeneratedName_gen.1 σ) hv
-      have hg := eval_guard_update (σ := ρt.store) (g := ndIteGuard (P := P) σ) hv hvarT hmonoT
-      have hrun := ReflTransTrace.trans _ (tgt_init_then (md := md) (X := ndIteTgt tss ess md σ)
-          (R := (Block.nondetElimM rest (Stmt.nondetElimM (.ite .nondet tss ess md) σ).2).1 ++
+      have hg := eval_guard_update (σ := ρt.store) (g := ndIteGuard gb (P := P) σ) hv hvarT hmonoT
+      have hrun := ReflTransTrace.trans _ (tgt_init_then (md := md) (X := ndIteTgt gb tss ess md σ)
+          (R := (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.ite .nondet tss ess md) σ).2).1 ++
             ndTail tail) hnone hv hvarT)
         (StepStmtStarE.single (.step_seq_inner (.step_ite_false hg)))
-      have hstep₂ := Block.nondetElimM_genStep tss (StringGenState.gen NondetElim.prefixIte σ).2
+      have hstep₂ := Block.nondetElimM_genStep (gb := gb) tss (StringGenState.gen
+          (NondetElim.prefixIte gb) σ).2
       exact ⟨_, _, hrun, .nil,
         .seq (.block (NdSim.stmts_none (hstep₂.wf_mono hwf₁) (hl₁.mono hstep₂)
             (noGen_ite_else hng) hreadIte.2.2) hl₁.ext.2
@@ -1788,42 +1776,45 @@ private theorem step_seqLoop {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps
     {m : Option P.Expr} {inv : List (String × P.Expr)} {body : List (Stmt P (Cmd P))}
     {md : MetaData P} {rest : List (Stmt P (Cmd P))}
     {ρs ρt : Env P} {e : Trace P} {cs' : Config P (Cmd P)}
-    (hwf : StringGenState.WF σ) (hl : NdLeaf σ ρs ρt)
-    (hng : SrcNoGenWrites (P := P) NondetElim.isGeneratedName [.loop .nondet m inv body md])
-    (hread : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName
+    (hwf : StringGenState.WF σ) (hl : NdLeaf gb σ ρs ρt)
+    (hng : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb))
       [.loop .nondet m inv body md])
-    (hngr : SrcNoGenWrites (P := P) NondetElim.isGeneratedName rest)
-    (hreadr : Block.exprsShapeFree (P := P) NondetElim.isGeneratedName rest)
+    (hread : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb))
+      [.loop .nondet m inv body md])
+    (hngr : SrcNoGenWrites (P := P) (NondetElim.isGeneratedName (gb := gb)) rest)
+    (hreadr : Block.exprsShapeFree (P := P) (NondetElim.isGeneratedName (gb := gb)) rest)
     (htail : NdTailDef tail ρt.store)
     (hvar : WellFormedSemanticEvalVar ρs.factory) (hmono : WellFormedSemanticEvalMono ρs.factory)
     (hstep : StepStmtE P (EvalCmdE P)
       (.seq (.stmt (.loop .nondet m inv body md) ρs) rest) e cs') :
     ∃ ct' e', StepStmtStarE P (EvalCmdE P)
-        (.seq (.stmt (.cmd (HasInit.init (ndLoopGuard (P := P) σ) HasBool.boolTy .nondet md)) ρt)
-          (ndLoopTgt m inv body md σ ::
-            ((Block.nondetElimM rest (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2).1 ++
+        (.seq (.stmt (.cmd (HasInit.init (ndLoopGuard gb (P := P) σ) HasBool.boolTy .nondet md)) ρt)
+          (ndLoopTgt gb m inv body md σ ::
+            ((Block.nondetElimM gb rest (Stmt.nondetElimM gb (.loop .nondet m inv body md) σ).2).1
+                ++
               ndTail tail))) e' ct' ∧
-      Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e e' ∧
-      NdSim tail (Block.nondetElimM rest (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2).2
+      Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb)) e e' ∧
+      NdSim gb tail (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.loop .nondet m inv body md)
+          σ).2).2
         cs' ct' := by
   have hfac : ρs.factory = ρt.factory := hl.ext.1
   have hvarT : WellFormedSemanticEvalVar ρt.factory := hfac ▸ hvar
   have hmonoT : WellFormedSemanticEvalMono ρt.factory := hfac ▸ hmono
-  have hstep₁ := StringGenState.GenStep.of_gen NondetElim.prefixLoop σ
+  have hstep₁ := StringGenState.GenStep.of_gen (NondetElim.prefixLoop gb) σ
   have hwf₁ := hstep₁.wf_mono hwf
-  have hσr : (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2 =
-      (Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2).2 :=
+  have hσr : (Stmt.nondetElimM gb (.loop .nondet m inv body md) σ).2 =
+      (Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb) σ).2).2 :=
     Stmt.nondetElimM_loop_nondet_state m inv body md σ
-  have hstepR : StringGenState.GenStep (StringGenState.gen NondetElim.prefixLoop σ).2
-      (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2 := by
+  have hstepR : StringGenState.GenStep (StringGenState.gen (NondetElim.prefixLoop gb) σ).2
+      (Stmt.nondetElimM gb (.loop .nondet m inv body md) σ).2 := by
     rw [hσr]
     exact Block.nondetElimM_genStep body _
-  have hwfR : StringGenState.WF (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2 :=
+  have hwfR : StringGenState.WF (Stmt.nondetElimM gb (.loop .nondet m inv body md) σ).2 :=
     (Stmt.nondetElimM_genStep _ σ).wf_mono hwf
   have htc : NdTailCfg tail
-      (.seq (.stmt (.cmd (HasInit.init (ndLoopGuard (P := P) σ) HasBool.boolTy .nondet md)) ρt)
-        (ndLoopTgt m inv body md σ ::
-          ((Block.nondetElimM rest (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2).1 ++
+      (.seq (.stmt (.cmd (HasInit.init (ndLoopGuard gb (P := P) σ) HasBool.boolTy .nondet md)) ρt)
+        (ndLoopTgt gb m inv body md σ ::
+          ((Block.nondetElimM gb rest (Stmt.nondetElimM gb (.loop .nondet m inv body md) σ).2).1 ++
             ndTail tail))) :=
     NdTailCfg.seq_of (NdTailCfg.of_def _ htail)
   have hreadLoop := Stmt.exprsShapeFree_loop.mp
@@ -1834,16 +1825,17 @@ private theorem step_seqLoop {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps
     | step_loop_nondet_enter =>
       have hv := (HasBool.boolIsValOfTy ρt.factory).1
       obtain ⟨hnone, hl₁⟩ := hl.init_guard hwf (NondetElim.isGeneratedName_gen.2 σ) hv
-      have hg := eval_guard_update (σ := ρt.store) (g := ndLoopGuard (P := P) σ) hv hvarT hmonoT
+      have hg := eval_guard_update (σ := ρt.store) (g := ndLoopGuard gb (P := P) σ) hv hvarT hmonoT
       have hrun := ReflTransTrace.trans _
-        (tgt_init_then (md := md) (X := ndLoopTgt m inv body md σ)
-          (R := (Block.nondetElimM rest (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2).1 ++
+        (tgt_init_then (md := md) (X := ndLoopTgt gb m inv body md σ)
+          (R := (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.loop .nondet m inv body md)
+              σ).2).1 ++
             ndTail tail) hnone hv hvarT)
         (StepStmtStarE.single (.step_seq_inner (.step_loop_enter hg)))
-      have hgdef : (SemanticStore.update ρt.store (ndLoopGuard (P := P) σ)
-          (HasBool.ttVal ρt.factory) (ndLoopGuard (P := P) σ)).isSome = true := by
+      have hgdef : (SemanticStore.update ρt.store (ndLoopGuard gb (P := P) σ)
+          (HasBool.ttVal ρt.factory) (ndLoopGuard gb (P := P) σ)).isSome = true := by
         simp [SemanticStore.update]
-      have hbody := NdSim.stmts (tail := some (ndLoopGuard (P := P) σ, md)) hwf₁ hl₁
+      have hbody := NdSim.stmts (tail := some (ndLoopGuard gb (P := P) σ, md)) hwf₁ hl₁
         (noGen_loop hng) hreadLoop.2.2.2 (fun g' md' h => by cases h; exact hgdef)
       have hiter := NdSim.iter (m := m) (inv := inv) hwf₁ (noGen_loop hng)
         hreadLoop.2.2.2 hl₁.ext.2 hl₁.fresh hgdef hbody
@@ -1853,10 +1845,11 @@ private theorem step_seqLoop {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps
     | step_loop_nondet_exit =>
       have hv := (HasBool.boolIsValOfTy ρt.factory).2
       obtain ⟨hnone, hl₁⟩ := hl.init_guard hwf (NondetElim.isGeneratedName_gen.2 σ) hv
-      have hg := eval_guard_update (σ := ρt.store) (g := ndLoopGuard (P := P) σ) hv hvarT hmonoT
+      have hg := eval_guard_update (σ := ρt.store) (g := ndLoopGuard gb (P := P) σ) hv hvarT hmonoT
       have hrun := ReflTransTrace.trans _
-        (tgt_init_then (md := md) (X := ndLoopTgt m inv body md σ)
-          (R := (Block.nondetElimM rest (Stmt.nondetElimM (.loop .nondet m inv body md) σ).2).1 ++
+        (tgt_init_then (md := md) (X := ndLoopTgt gb m inv body md σ)
+          (R := (Block.nondetElimM gb rest (Stmt.nondetElimM gb (.loop .nondet m inv body md)
+              σ).2).1 ++
             ndTail tail) hnone hv hvarT)
         (StepStmtStarE.single (.step_seq_inner (.step_loop_exit hg)))
       exact ⟨_, _, hrun, .nil,
@@ -1873,27 +1866,27 @@ private theorem step_headStmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOp
     {σ σb : StringGenState} {m : Option P.Expr} {inv : List (String × P.Expr)}
     {body : List (Stmt P (Cmd P))} {md : MetaData P} {σps σpt : SemanticStore P}
     {ρsb ρtb : Env P} {e : Trace P} {cs' : Config P (Cmd P)}
-    (hinv : NdHeadInv σ σb body σps σpt ρsb ρtb)
+    (hinv : NdHeadInv gb σ σb body σps σpt ρsb ρtb)
     (hvar : WellFormedSemanticEvalVar ρsb.factory) (hmono : WellFormedSemanticEvalMono ρsb.factory)
     (hstep : StepStmtE P (EvalCmdE P)
       (.seq (.stmt (.loop .nondet m inv body md)
         { ρsb with store := projectStore σps ρsb.store }) []) e cs') :
     ∃ ct' e', StepStmtStarE P (EvalCmdE P)
-        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard (P := P) σ) md)] ρtb))
-          [ndLoopTgt m inv body md σ]) e' ct' ∧
-      Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e e' ∧
-      NdSim none
-        (Block.nondetElimM body
-          (StringGenState.gen NondetElim.prefixLoop σ).2).2 cs' ct' := by
+        (.seq (.block none σpt (.stmts [.cmd (HasHavoc.havoc (ndLoopGuard gb (P := P) σ) md)] ρtb))
+          [ndLoopTgt gb m inv body md σ]) e' ct' ∧
+      Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra gb)) e e' ∧
+      NdSim gb none
+        (Block.nondetElimM gb body
+          (StringGenState.gen (NondetElim.prefixLoop gb) σ).2).2 cs' ct' := by
   have hfac : ρsb.factory = ρtb.factory := hinv.leaf.ext.1
   have hvarT : WellFormedSemanticEvalVar ρtb.factory := hfac ▸ hvar
   have hmonoT : WellFormedSemanticEvalMono ρtb.factory := hfac ▸ hmono
-  have hgx : NdExtra (P := P) (ndLoopGuard (P := P) σ) :=
+  have hgx : NdExtra gb (P := P) (ndLoopGuard gb (P := P) σ) :=
     ⟨_, NondetElim.isGeneratedName_gen.2 σ, rfl⟩
   obtain ⟨prev, hprev⟩ := Option.isSome_iff_exists.mp hinv.guard
   have hprevTy := hinv.leaf.typed _ prev hgx hprev
   have hwfE : StringGenState.WF
-      (Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2).2 :=
+      (Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb) σ).2).2 :=
     (Block.nondetElimM_genStep body _).wf_mono hinv.wf
   rcases stepE_seq_cases hstep with ⟨inner', hinner, rfl⟩ | ⟨_, h, _, _⟩ | ⟨_, _, h, _, _⟩
   · obtain ⟨rfl, hadmin⟩ := stepE_stmt_admin (fun _ h => by cases h) hinner
@@ -1903,12 +1896,13 @@ private theorem step_headStmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOp
       have hl' := hinv.leaf.latch hgx hv hinv.parent hinv.parentFresh
       have hg := eval_guard_latch (σ := ρtb.store) hinv.parentGuard hv hvarT hmonoT
       have hrun := ReflTransTrace.trans _
-        (tgt_latch (md := md) (σpt := σpt) (L' := ndLoopTgt m inv body md σ) hprev hprevTy hv hvarT)
+        (tgt_latch (md := md) (σpt := σpt) (L' := ndLoopTgt gb m inv body md σ) hprev hprevTy hv
+            hvarT)
         (StepStmtStarE.single (.step_seq_inner (.step_loop_enter hg)))
-      have hgdef : (projectStore σpt (SemanticStore.update ρtb.store (ndLoopGuard (P := P) σ)
-          (HasBool.ttVal ρtb.factory)) (ndLoopGuard (P := P) σ)).isSome = true := by
+      have hgdef : (projectStore σpt (SemanticStore.update ρtb.store (ndLoopGuard gb (P := P) σ)
+          (HasBool.ttVal ρtb.factory)) (ndLoopGuard gb (P := P) σ)).isSome = true := by
         simp [projectStore, hinv.parentGuard, SemanticStore.update]
-      have hbody := NdSim.stmts (tail := some (ndLoopGuard (P := P) σ, md)) hinv.wf hl'
+      have hbody := NdSim.stmts (tail := some (ndLoopGuard gb (P := P) σ, md)) hinv.wf hl'
         hinv.noGen hinv.noRead (fun g' md' h => by cases h; exact hgdef)
       have hiter := NdSim.iter (m := m) (inv := inv) hinv.wf hinv.noGen hinv.noRead
         hl'.ext.2 hl'.fresh hgdef hbody
@@ -1918,7 +1912,8 @@ private theorem step_headStmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOp
       have hl' := hinv.leaf.latch hgx hv hinv.parent hinv.parentFresh
       have hg := eval_guard_latch (σ := ρtb.store) hinv.parentGuard hv hvarT hmonoT
       have hrun := ReflTransTrace.trans _
-        (tgt_latch (md := md) (σpt := σpt) (L' := ndLoopTgt m inv body md σ) hprev hprevTy hv hvarT)
+        (tgt_latch (md := md) (σpt := σpt) (L' := ndLoopTgt gb m inv body md σ) hprev hprevTy hv
+            hvarT)
         (StepStmtStarE.single (.step_seq_inner (.step_loop_exit hg)))
       exact ⟨_, _, hrun, .nil,
         NdSim.seq_nil (.terminal (hl'.mono (Block.nondetElimM_genStep body _))) hwfE⟩
@@ -1928,12 +1923,12 @@ private theorem step_headStmt {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOp
 /-! ### Forward simulation -/
 
 /-- One source event step is matched by a finite target run under
-`Trace.WithWF (EventArg.ExtendsEnv NdExtra)`; user commands replay in lockstep
+`Trace.WithWF (EventArg.ExtendsEnv (NdExtra gb))`; user commands replay in lockstep
 and all generated guard steps are silent. -/
 private theorem NdSim.step {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P] [HasIdent P]
     [DecidableEq P.Ident] [LawfulHasIdent P] [HasOps P] [LawfulHasFvar P] [LawfulHasVal P]
     {tail : Option (P.Ident × MetaData P)} {σe : StringGenState}
-    {cs ct : Config P (Cmd P)} (h : NdSim tail σe cs ct) :
+    {cs ct : Config P (Cmd P)} (h : NdSim gb tail σe cs ct) :
     ∀ {e : Trace P} {cs' : Config P (Cmd P)},
       Config.storeWellDefined cs →
       Config.storeWellDefined ct →
@@ -1942,7 +1937,8 @@ private theorem NdSim.step {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps P
       WellFormedSemanticEvalMono cs.getEnv.factory →
       StepStmtE P (EvalCmdE P) cs e cs' →
       ∃ ct' e', StepStmtStarE P (EvalCmdE P) ct e' ct' ∧
-        Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) e e' ∧ NdSim tail σe cs' ct' := by
+        Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra
+            gb)) e e' ∧ NdSim gb tail σe cs' ct' := by
   induction h with
   | stmts hwf hl hng hread htail =>
     intro e cs' _ _ _ _ _ hstep
@@ -2056,7 +2052,7 @@ private theorem NdSim.trace {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps 
     [DecidableEq P.Ident] [LawfulHasIdent P] [HasOps P] [LawfulHasFvar P] [LawfulHasVal P]
     {tail : Option (P.Ident × MetaData P)} {σe : StringGenState}
     {cs ct cs' : Config P (Cmd P)} {tr : Trace P}
-    (h : NdSim tail σe cs ct)
+    (h : NdSim gb tail σe cs ct)
     (hcongr : WellFormedSemanticEvalExprCongr cs.getEnv.factory)
     (hsourceWF : Config.storeWellDefined cs)
     (htargetWF : Config.storeWellDefined ct)
@@ -2066,7 +2062,8 @@ private theorem NdSim.trace {P : PureExpr} [HasFvar P] [HasFvars P] [HasBoolOps 
     (hmono : WellFormedSemanticEvalMono cs.getEnv.factory)
     (hrun : StepStmtStarE P (EvalCmdE P) cs tr cs') :
     ∃ ct' tr', StepStmtStarE P (EvalCmdE P) ct tr' ct' ∧
-      Trace.WithWF (P := P) (EventArg.ExtendsEnv NdExtra) tr tr' ∧ NdSim tail σe cs' ct' := by
+      Trace.WithWF (P := P) (EventArg.ExtendsEnv (NdExtra
+          gb)) tr tr' ∧ NdSim gb tail σe cs' ct' := by
   induction hrun generalizing ct with
   | refl => exact ⟨ct, [], .refl _, .nil, h⟩
   | step c e c₁ rest c₂ hstep _ ih =>
@@ -2108,30 +2105,30 @@ omit [HasFvar P] [HasFvars P] in
 /-- Extending a typing at a generated name keeps it agreeing with another typing on every
     name that is not generated. -/
 private theorem extend_generated {Γs Γt : VarTyping P} {g : P.Ident}
-    (hg : IdentOfStringKind NondetElim.isGeneratedName g)
-    (hN : ∀ y, ¬ IdentOfStringKind NondetElim.isGeneratedName y → Γt y = Γs y) :
-    ∀ y, ¬ IdentOfStringKind NondetElim.isGeneratedName y →
+    (hg : IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) g)
+    (hN : ∀ y, ¬ IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) y → Γt y = Γs y) :
+    ∀ y, ¬ IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) y →
       Γt.extend [(g, HasBool.boolTy)] y = Γs y := by
   intro y hy
   have hgy : g ≠ y := fun h => hy (h ▸ hg)
   simp [VarTyping.extend, hgy, hN y hy]
 
 mutual
-/-- The output of `Stmt.nondetElimM s`, followed by `ys`, passes the annotation check against
+/-- The output of `Stmt.nondetElimM gb s`, followed by `ys`, passes the annotation check against
     a typing `Γt` that agrees with the source's typing `Γs` on every name that is not
     generated, given that `s` reads no generated name and that `ys` passes it against every
     such typing extended with the definitions of `s`. -/
 private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P))
     (σ : StringGenState)
     (Γs Γt : VarTyping P)
-    (hN : ∀ y, ¬ IdentOfStringKind NondetElim.isGeneratedName y → Γt y = Γs y)
-    (hreads : ∀ y ∈ Stmt.getVars s, ¬ IdentOfStringKind NondetElim.isGeneratedName y)
+    (hN : ∀ y, ¬ IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) y → Γt y = Γs y)
+    (hreads : ∀ y ∈ Stmt.getVars s, ¬ IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) y)
     (hs : Stmt.fvarTypesWellAnnotated Γs s) (ys : List (Stmt P (Cmd P)))
     (hys : ∀ Γt' : VarTyping P,
-      (∀ y, ¬ IdentOfStringKind NondetElim.isGeneratedName y →
+      (∀ y, ¬ IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) y →
         Γt' y = Γs.extend (Stmt.typedDefinedVars s) y) →
       Block.fvarTypesWellAnnotated Γt' ys) :
-    Block.fvarTypesWellAnnotated Γt ((Stmt.nondetElimM s σ).1 ++ ys) := by
+    Block.fvarTypesWellAnnotated Γt ((Stmt.nondetElimM gb s σ).1 ++ ys) := by
   match s with
   | .cmd c =>
     simp only [Stmt.nondetElimM, List.singleton_append, Block.fvarTypesWellAnnotated,
@@ -2142,7 +2139,7 @@ private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P
       hys _ fun y hy => VarTyping.extend_congr _ (hN y hy)⟩
     simpa [HasTypedVarsImp.typedReadVars] using hm
   | .block l bss md =>
-    rcases hB : Block.nondetElimM bss σ with ⟨bss', σ'⟩
+    rcases hB : Block.nondetElimM gb bss σ with ⟨bss', σ'⟩
     simp only [Stmt.nondetElimM, hB, List.singleton_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated] at hs ⊢
     simp only [Stmt.getVars] at hreads
@@ -2150,8 +2147,8 @@ private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P
     rw [hB, List.append_nil] at hb
     exact ⟨hb, hys Γt hN⟩
   | .ite (.det e) tss ess md =>
-    rcases hT : Block.nondetElimM tss σ with ⟨tss', σ₁⟩
-    rcases hE : Block.nondetElimM ess σ₁ with ⟨ess', σ₂⟩
+    rcases hT : Block.nondetElimM gb tss σ with ⟨tss', σ₁⟩
+    rcases hE : Block.nondetElimM gb ess σ₁ with ⟨ess', σ₂⟩
     simp only [Stmt.nondetElimM, hT, hE, List.singleton_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated] at hs ⊢
     simp only [Stmt.getVars, List.mem_append] at hreads
@@ -2165,18 +2162,18 @@ private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P
     exact ⟨⟨VarTyping.annotates_congr hc fun x _ hm =>
       hN x (hreads x (.inl (.inl (ExprOrNondet.mem_getVars_of_typed _ hm)))), ht', he'⟩, hys Γt hN⟩
   | .ite .nondet tss ess md =>
-    rcases hT : Block.nondetElimM tss (StringGenState.gen NondetElim.prefixIte σ).2
+    rcases hT : Block.nondetElimM gb tss (StringGenState.gen (NondetElim.prefixIte gb) σ).2
       with ⟨tss', σ₂⟩
-    rcases hE : Block.nondetElimM ess σ₂ with ⟨ess', σ₃⟩
+    rcases hE : Block.nondetElimM gb ess σ₂ with ⟨ess', σ₃⟩
     simp only [Stmt.nondetElimM, hT, hE, List.cons_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated] at hs ⊢
     simp only [Stmt.getVars, List.mem_append] at hreads
     obtain ⟨-, ht, he⟩ := hs
-    have hg : IdentOfStringKind NondetElim.isGeneratedName
-        (HasIdent.ident (P := P) (StringGenState.gen NondetElim.prefixIte σ).1) :=
+    have hg : IdentOfStringKind (NondetElim.isGeneratedName (gb := gb))
+        (HasIdent.ident (P := P) (StringGenState.gen (NondetElim.prefixIte gb) σ).1) :=
       ⟨_, NondetElim.isGeneratedName_gen.1 σ, rfl⟩
     have hN₁ := extend_generated (Γt := Γt) hg hN
-    have ht' := Block.nondetElimM_fvarTypes tss (StringGenState.gen NondetElim.prefixIte σ).2
+    have ht' := Block.nondetElimM_fvarTypes tss (StringGenState.gen (NondetElim.prefixIte gb) σ).2
       Γs _ hN₁ (fun y hy => hreads y (.inl (.inr hy))) ht [] fun _ => trivial
     have he' := Block.nondetElimM_fvarTypes ess σ₂ Γs _ hN₁
       (fun y hy => hreads y (.inr hy)) he [] fun _ => trivial
@@ -2187,7 +2184,7 @@ private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P
     simp [HasTypedVarsImp.typedReadVars, HasInit.init, Cmd.getTypedVars,
       ExprOrNondet.getTypedVars] at hm
   | .loop (.det e) m inv body md =>
-    rcases hB : Block.nondetElimM body σ with ⟨body', σ'⟩
+    rcases hB : Block.nondetElimM gb body σ with ⟨body', σ'⟩
     simp only [Stmt.nondetElimM, hB, List.singleton_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated] at hs ⊢
     simp only [Stmt.getVars, List.mem_append] at hreads
@@ -2205,20 +2202,21 @@ private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P
     · obtain ⟨lp, hlp, hx⟩ := List.mem_flatMap.1 hx
       exact List.mem_flatMap.2 ⟨lp, hlp, LawfulHasFvars.mem_getFvars_of_typed _ _ _ hx⟩
   | .loop .nondet m inv body md =>
-    rcases hB : Block.nondetElimM body (StringGenState.gen NondetElim.prefixLoop σ).2
+    rcases hB : Block.nondetElimM gb body (StringGenState.gen (NondetElim.prefixLoop gb) σ).2
       with ⟨body', σ'⟩
     simp only [Stmt.nondetElimM, hB, List.cons_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated] at hs ⊢
     simp only [Stmt.getVars, List.mem_append] at hreads
     obtain ⟨-, hm, hi, hb⟩ := hs
-    have hg : IdentOfStringKind NondetElim.isGeneratedName
-        (HasIdent.ident (P := P) (StringGenState.gen NondetElim.prefixLoop σ).1) :=
+    have hg : IdentOfStringKind (NondetElim.isGeneratedName (gb := gb))
+        (HasIdent.ident (P := P) (StringGenState.gen (NondetElim.prefixLoop gb) σ).1) :=
       ⟨_, NondetElim.isGeneratedName_gen.2 σ, rfl⟩
     have hN₁ := extend_generated (Γt := Γt) hg hN
-    have hb' := Block.nondetElimM_fvarTypes body (StringGenState.gen NondetElim.prefixLoop σ).2
+    have hb' := Block.nondetElimM_fvarTypes body (StringGenState.gen (NondetElim.prefixLoop gb)
+        σ).2
       Γs _ hN₁ (fun y hy => hreads y (.inr hy)) hb
       [.cmd (HasHavoc.havoc (HasIdent.ident (P := P)
-        (StringGenState.gen NondetElim.prefixLoop σ).1) md)]
+        (StringGenState.gen (NondetElim.prefixLoop gb) σ).1) md)]
       fun _ => ⟨fun x ty hx => by
         simp [HasTypedVarsImp.typedReadVars, HasHavoc.havoc, Cmd.getTypedVars,
           ExprOrNondet.getTypedVars] at hx, trivial⟩
@@ -2235,31 +2233,31 @@ private theorem Stmt.nondetElimM_fvarTypes [LawfulHasFvars P] (s : Stmt P (Cmd P
       | some m => exact LawfulHasFvars.mem_getFvars_of_typed _ _ _ hx
     · obtain ⟨lp, hlp, hx⟩ := List.mem_flatMap.1 hx
       exact List.mem_flatMap.2 ⟨lp, hlp, LawfulHasFvars.mem_getFvars_of_typed _ _ _ hx⟩
-  | .exit l md | .typeDecl t md =>
+  | .exit l md =>
     simp only [Stmt.nondetElimM, List.singleton_append, Block.fvarTypesWellAnnotated,
       Stmt.fvarTypesWellAnnotated, true_and]
     exact hys Γt hN
   termination_by sizeOf s
 
-/-- The output of `Block.nondetElimM ss σ`, followed by `ys`, passes the annotation check
+/-- The output of `Block.nondetElimM gb ss σ`, followed by `ys`, passes the annotation check
     against a typing `Γt` that agrees with `Γs` on every name `nondetElim` does not generate,
     when `ss` passes it against `Γs`, reads no generated name, and `ys` passes it against
     every typing. -/
 private theorem Block.nondetElimM_fvarTypes [LawfulHasFvars P] (ss : List (Stmt P (Cmd P)))
     (σ : StringGenState)
     (Γs Γt : VarTyping P)
-    (hN : ∀ y, ¬ IdentOfStringKind NondetElim.isGeneratedName y → Γt y = Γs y)
-    (hreads : ∀ y ∈ Block.getVars ss, ¬ IdentOfStringKind NondetElim.isGeneratedName y)
+    (hN : ∀ y, ¬ IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) y → Γt y = Γs y)
+    (hreads : ∀ y ∈ Block.getVars ss, ¬ IdentOfStringKind (NondetElim.isGeneratedName (gb := gb)) y)
     (hss : Block.fvarTypesWellAnnotated Γs ss) (ys : List (Stmt P (Cmd P)))
     (hys : ∀ Γ : VarTyping P, Block.fvarTypesWellAnnotated Γ ys) :
-    Block.fvarTypesWellAnnotated Γt ((Block.nondetElimM ss σ).1 ++ ys) := by
+    Block.fvarTypesWellAnnotated Γt ((Block.nondetElimM gb ss σ).1 ++ ys) := by
   match ss with
   | [] =>
     simp only [Block.nondetElimM, List.nil_append]
     exact hys Γt
   | s :: rest =>
-    rcases hS : Stmt.nondetElimM s σ with ⟨out, σ₁⟩
-    rcases hR : Block.nondetElimM rest σ₁ with ⟨out', σ₂⟩
+    rcases hS : Stmt.nondetElimM gb s σ with ⟨out, σ₁⟩
+    rcases hR : Block.nondetElimM gb rest σ₁ with ⟨out', σ₂⟩
     simp only [Block.nondetElimM, hS, hR, List.append_assoc]
     simp only [Block.getVars, List.mem_append] at hreads
     simp only [Block.fvarTypesWellAnnotated] at hss
@@ -2276,9 +2274,9 @@ end NondetElimAnnotations
 
 open NondetElimTrace in
 /-- `Block.nondetElim` overapproximates its source on event traces. For a
-block that never writes or reads an `NondetElim.isGeneratedName` name, every
+block that never writes or reads an `NondetElim.isGeneratedName · gb` name, every
 finite source trace prefix is matched by a target prefix under
-`Trace.WithWF (EventArg.ExtendsEnv NdExtra)`.
+`Trace.WithWF (EventArg.ExtendsEnv (NdExtra gb))`.
 Generated guard commands are event-silent and the source commands replay
 one-for-one, so no event is inserted or dropped on either side.
 Terminating and exiting runs preserve their outcome shape and end in an
@@ -2290,27 +2288,27 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
     [HasSubstFvar P]
     (params : InitEnvWFParams P)
     (hprefixes : prefixesDisjoint params.prefixIdents
-      NondetElim.isGeneratedName) {start : Nat} :
+      (NondetElim.isGeneratedName (gb := gb))) {start : Nat} :
     Specification.Transform.OverapproximatesTracesUptoWhen
-      (Trace.WithWF (P := P) (EventArg.ExtendsEnv NondetElimTrace.NdExtra))
+      (Trace.WithWF (P := P) (EventArg.ExtendsEnv (NondetElimTrace.NdExtra gb)))
       (fun x y => x = y)
-      (Env.ExtendsWith (IdentOfStringKind NondetElim.isGeneratedName))
+      (Env.ExtendsWith (IdentOfStringKind (NondetElim.isGeneratedName (gb := gb))))
       (EventLang.imperativeBlockE P (Cmd P) (EvalCmdE P)
         BlockInitEnvWF)
       (EventLang.imperativeBlockE P (Cmd P) (EvalCmdE P)
         BlockInitEnvWF)
-      (fun ss => some (Block.nondetElim ss start))
-      (fun ss => SrcNoGenWrites NondetElim.isGeneratedName ss
-        ∧ Block.exprsShapeFree NondetElim.isGeneratedName ss)
-      (params.extend NondetElim.prefixesReserved) params := by
+      (fun ss => some (Block.nondetElim ss start gb))
+      (fun ss => SrcNoGenWrites (NondetElim.isGeneratedName (gb := gb)) ss
+        ∧ Block.exprsShapeFree (NondetElim.isGeneratedName (gb := gb)) ss)
+      (params.extend (NondetElim.prefixesReserved gb)) params := by
   intro ss ss' ht hpre ρ₀ ρ₀' hEq hwf
   subst hEq
   simp only [Option.some.injEq] at ht
   subst ht
   obtain ⟨hng, hread⟩ := hpre
-  change BlockInitEnvWF (params.extend NondetElim.prefixesReserved)
+  change BlockInitEnvWF (params.extend (NondetElim.prefixesReserved gb))
     ss ρ₀ at hwf
-  have hsrc : ∀ x, NdExtra (P := P) x → ρ₀.store x = none := by
+  have hsrc : ∀ x, NdExtra gb (P := P) x → ρ₀.store x = none := by
     intro ident hident
     obtain ⟨name, hname, heq⟩ := hident
     subst ident
@@ -2318,20 +2316,20 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
     refine ⟨name, ?_, rfl⟩
     rw [NondetElim.isGeneratedName_iff] at hname
     rcases hname with ⟨state, rfl⟩ | ⟨state, rfl⟩
-    · exact ⟨NondetElim.prefixIte, by
+    · exact ⟨(NondetElim.prefixIte gb), by
         simp [InitEnvWFParams.extend, NondetElim.prefixesReserved],
         String.HasGenPrefix.bare_isPrefixOf
-          (StringGenState.gen_hasGenPrefix NondetElim.prefixIte state)⟩
-    · exact ⟨NondetElim.prefixLoop, by
+          (StringGenState.gen_hasGenPrefix (NondetElim.prefixIte gb) state)⟩
+    · exact ⟨(NondetElim.prefixLoop gb), by
         simp [InitEnvWFParams.extend, NondetElim.prefixesReserved],
         String.HasGenPrefix.bare_isPrefixOf
-          (StringGenState.gen_hasGenPrefix NondetElim.prefixLoop state)⟩
-  have hleaf : NdLeaf (NondetElim.startState start) ρ₀ ρ₀ :=
+          (StringGenState.gen_hasGenPrefix (NondetElim.prefixLoop gb) state)⟩
+  have hleaf : NdLeaf gb (NondetElim.startState start) ρ₀ ρ₀ :=
     ⟨Env.ExtendsWith.refl _ _, hsrc,
       fun s hs _ => hsrc (HasIdent.ident (P := P) s) ⟨s, hs, rfl⟩,
       fun x v hx hv => by rw [hsrc x hx] at hv; cases hv⟩
   obtain ⟨σe, hsim₀⟩ :
-      ∃ σe, NdSim none σe (.stmts ss ρ₀) (.stmts (Block.nondetElim ss start) ρ₀) :=
+      ∃ σe, NdSim gb none σe (.stmts ss ρ₀) (.stmts (Block.nondetElim ss start gb) ρ₀) :=
     ⟨_, NdSim.stmts_none (NondetElim.startState_wf start) hleaf hng hread⟩
   have hvar : WellFormedSemanticEvalVar (Config.stmts ss ρ₀).getEnv.factory := hwf.var
   have hmono : WellFormedSemanticEvalMono (Config.stmts ss ρ₀).getEnv.factory := hwf.mono
@@ -2353,7 +2351,7 @@ theorem NondetElim.Internal.overapproximates_upto_base {P : PureExpr}
       hstoreWF hwf.val hwf.val hvar hmono hrun
     cases hsim with
     | exiting hl => exact ⟨_, tr', hrun', hl.ext, htr⟩
-  · change BlockInitEnvWF params (Block.nondetElim ss start) ρ₀
+  · change BlockInitEnvWF params (Block.nondetElim ss start gb) ρ₀
     have hinits := Block.nondetElim_initsUndefinedAndInhabited ss ρ₀
       (fun ident hident =>
         Option.isNone_iff_eq_none.mp (hwf.defsUndefined ident hident))

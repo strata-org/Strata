@@ -180,7 +180,7 @@ theorem brunS_breach : ∀ {s : PStmt P} {σ : SemanticStore P}
   | _, _, _, _, .ite_nondet_true h, he => .ite_nondet_true (brun_breach h he)
   | _, _, _, _, .ite_nondet_false h, he => .ite_nondet_false (brun_breach h he)
   | _, _, _, _, .block h, he => .block (brun_breach h he)
-  | _, _, _, _, .exit, he | _, _, _, _, .typeDecl, he | _, _, _, _, .loop_exit _, he =>
+  | _, _, _, _, .exit, he | _, _, _, _, .loop_exit _, he =>
     absurd rfl he
   | _, _, _, _, .loop_iter (evs2 := evs2) hg h1 h2, he => by
     by_cases h2e : evs2 = []
@@ -311,7 +311,7 @@ private theorem brunS_fv : ∀ {s : PStmt P} {σ : SemanticStore P}
     simp [Stmt.idents, brun_fv h ev hev y hy, ExprOrNondet.getVars_det,
       ExprOrNondet.getVars_nondet, getFvars_mem_exprFV]
   | _, _, _, _, .block h => brun_fv h
-  | _, _, _, _, .exit | _, _, _, _, .typeDecl | _, _, _, _, .loop_exit _ => nofun
+  | _, _, _, _, .exit | _, _, _, _, .loop_exit _ => nofun
   | _, _, _, _, .loop_iter _ h1 h2 => fun ev hev y hy =>
     (List.mem_append.1 hev).elim
       (fun hev => by simp [Stmt.idents, brun_fv h1 ev hev y hy])
@@ -599,7 +599,7 @@ private theorem brunS_runStore : ∀ {s : PStmt P} {σ : SemanticStore P}
   | _, _, _, _, .block h => by
     rw [Outcome.block_store]
     exact (brun_runStore h).proj.mono (fun _ hx => by simp [Stmt.modifiedVars, hx]) (by simp)
-  | _, _, _, _, .exit | _, _, _, _, .typeDecl | _, _, _, _, .loop_exit _ => .refl _ _ _
+  | _, _, _, _, .exit | _, _, _, _, .loop_exit _ => .refl _ _ _
   | _, _, _, _, .loop_iter _ h1 h2 =>
     ((brun_runStore h1).proj.mono (fun _ hx => by simp [Stmt.modifiedVars, hx])
       (by simp)).trans (brunS_runStore h2)
@@ -756,7 +756,7 @@ theorem brunS_exit_label : ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List 
   | _, _, _, _, .exit, l, σ', h => by
     simp only [Outcome.exit.injEq] at h
     simp [Stmt.labels, h.1]
-  | _, _, _, _, .typeDecl, _, _, h | _, _, _, _, .loop_exit _, _, _, h => by cases h
+  | _, _, _, _, .loop_exit _, _, _, h => by cases h
   | _, _, _, _, .loop_iter _ _ h2, l, σ', h => brunS_exit_label h2 l σ' h
   | _, _, _, _, .loop_break _ h, l, σ', ho => by
     have ih := brun_exit_label h
@@ -814,7 +814,7 @@ theorem brunS_exit_covered : ∀ {s : PStmt P} {σ : SemanticStore P} {evs : Lis
   | _, _, _, _, .exit, _, hc, l, σ', h => by
     simp only [Outcome.exit.injEq] at h
     exact h.1 ▸ hc
-  | _, _, _, _, .typeDecl, _, _, _, _, h | _, _, _, _, .loop_exit _, _, _, _, _, h => by cases h
+  | _, _, _, _, .loop_exit _, _, _, _, _, h => by cases h
   | _, _, _, _, .loop_iter _ _ h2, _, hc, l, σ', h => brunS_exit_covered h2 hc l σ' h
   | _, _, _, _, .loop_break _ h, _, hc, l, σ', ho => by
     have ih := brun_exit_covered h hc

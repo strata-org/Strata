@@ -45,7 +45,6 @@ def Statement.labelsOfBlocksAndAssertAssumes (s : Core.Statement) : List String 
   | .exit _ _ => []
   -- No other labeled commands.
   | .cmd _ => []
-  | .typeDecl _ _ => []
 end
 
 mutual
@@ -70,7 +69,6 @@ def Statement.replaceLabelsOfBlocksAndAssertAssumes
   | .assert lbl e m => .assert (app lbl) e m
   | .cover lbl e m => .cover (app lbl) e m
   | .cmd _ => s
-  | .typeDecl _ _ => s
 end
 
 
@@ -431,7 +429,10 @@ def procedureInliningPipelinePhase
                          .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered])
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
+                         .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     -- The opaque types avoid the program's names with `inlineTyPrefix`, type parameters and type
     -- variables included, and the variables
     -- and labels the program's names with `inlineNamesPrefix`; neither needs the program's names

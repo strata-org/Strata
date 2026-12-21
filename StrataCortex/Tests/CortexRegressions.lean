@@ -843,3 +843,95 @@ it: that holds, as every assumption of the run does. -/
 /-- info: some 0 -/
 #guard_msgs in
 #eval falseAssumptions noObjects "noObjects"
+
+/-! A call of a throwing callee assigns its targets only on a normal return: when `P` raises, the
+handler sees `y` and `z` with their values before the call, on the Cortex interpreter as on the
+Laurel and Core interpreters. The second call passes `w` at an in-out position whose target is
+`z`. -/
+
+#guard_msgs in
+#eval testLaurelExecution { skipVerification := true, skipCortexInterpreter := false } <|
+#strata
+program Laurel;
+composite E { var code: int }
+
+procedure P(x: int) returns (x: int)
+  throws (e: E)
+  opaque
+{
+    x := 1;
+    var ex: E := new E;
+    throw ex
+};
+
+procedure main() entry
+  opaque
+  modifies *
+{
+    var y: int := 0;
+    try { y := P(y) } catch err { assert y == 0 };
+    var w: int := 7;
+    var z: int := 5;
+    try { z := P(w) } catch err { assert z == 5 && w == 7 }
+};
+#end
+
+/-! An in-out argument whose target is a global goes through a temporary: the callee reads the
+global's value before the call, and the global takes the callee's in-out result after it, on the
+Cortex interpreter as on the Laurel and Core interpreters. -/
+
+#guard_msgs in
+#eval testLaurelExecution { skipVerification := true, skipCortexInterpreter := false } <|
+#strata
+program Laurel;
+var g: int := 10
+procedure P(x: int) returns (x: int)
+  opaque
+{
+    x := g + 1
+};
+procedure main() entry
+  opaque
+  modifies *
+{
+    var five: int := 5;
+    g := P(five);
+    assert g == 11
+};
+#end
+
+/-! The constraint of an in-out target's type is checked on the callee's result, not on the
+argument; when the callee raises, the target keeps its value and no check of it runs. -/
+
+#guard_msgs in
+#eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := false } <|
+#strata
+program Laurel;
+composite E { var code: int }
+constrained pos = x: int where x > 0 witness 1
+procedure P(x: int) returns (x: int)
+  opaque
+{
+    x := 5
+};
+procedure Q(x: int) returns (x: int)
+  throws (e: E)
+  opaque
+{
+    x := 0 - 5;
+    var ex: E := new E;
+    throw ex
+};
+procedure main() entry
+  opaque
+  modifies *
+{
+    var w: int := 0;
+    var z: pos := 1;
+    z := P(w);
+    assert z == 5;
+    try { z := Q(w) } catch err { };
+    try { z := Q(z) } catch err { };
+    assert z == 5
+};
+#end

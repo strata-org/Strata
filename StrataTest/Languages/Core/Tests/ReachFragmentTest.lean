@@ -41,9 +41,9 @@ private def intTy : LMonoTy := .int
 private def boolTy : LMonoTy := .bool
 
 /-- The variable `x : int`. -/
-private def xE : Expression.Expr := .fvar default ⟨"x", ()⟩ (some intTy)
+private def xE : Expression.Expr := .read default ⟨"x", ()⟩ (some intTy)
 /-- The variable `y : int`. -/
-private def yE : Expression.Expr := .fvar default ⟨"y", ()⟩ (some intTy)
+private def yE : Expression.Expr := .read default ⟨"y", ()⟩ (some intTy)
 /-- An integer literal. -/
 private def lit (i : Int) : Expression.Expr := .intConst default i
 
@@ -100,7 +100,7 @@ private def e7 : Expression.Expr := .ite Core.coreLoc (bin "Int.Lt" intTy boolTy
 private def e8 : Expression.Expr :=
   .app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨"select", ()⟩
     (some (.arrow (.tcons "Map" [intTy, realTy]) (.arrow intTy realTy))))
-    (.fvar Core.coreLoc ⟨"m", ()⟩ (some (.tcons "Map" [intTy, realTy])))) xE
+    (.read Core.coreLoc ⟨"m", ()⟩ (some (.tcons "Map" [intTy, realTy])))) xE
 
 /-- `x + 1` with the operator unannotated. -/
 private def e9 : Expression.Expr :=
@@ -295,7 +295,11 @@ theorem wcGenuine_of_fragment :
       · cases hp₀
         obtain ⟨-, rfl⟩ := (Procedure.instantiateTypes_of_typeArgs_nil rfl).1 hinst
         cases hg
-        exact CFG.allCmds_of_mem (by simp [Calls.CmdExtDeterministic, CmdDeterministic])
+        refine ⟨CFG.allCmds_of_mem (by simp [Calls.CmdExtDeterministic, CmdDeterministic]), ?_⟩
+        intro t b hb
+        simp only [List.lookup] at hb
+        repeat' split at hb
+        all_goals (cases hb; try simp)
       · cases hp₀
     · obtain ⟨p₀, hp₀, hinst⟩ := Option.bind_eq_some_iff.1 hp
       unfold wcPi at hp₀

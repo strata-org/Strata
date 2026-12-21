@@ -163,7 +163,7 @@ private theorem max_ensures_shape :
     ∀ lc ∈ maxProc.spec.postconditions.toList,
       (Prod.snd lc).attr = Core.Procedure.CheckAttr.Default →
       (Prod.snd lc).expr =
-        Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc resultId bv16Ty) maxSpecExpr := by
+        Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc resultId bv16Ty) maxSpecExpr := by
   native_decide
 
 /-! ## Min16 body/ensures projections -/
@@ -195,7 +195,7 @@ private theorem min_ensures_shape :
     ∀ lc ∈ minProc.spec.postconditions.toList,
       (Prod.snd lc).attr = Core.Procedure.CheckAttr.Default →
       (Prod.snd lc).expr =
-        Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc resultId bv16Ty) minSpecExpr := by
+        Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc resultId bv16Ty) minSpecExpr := by
   native_decide
 
 
@@ -225,20 +225,20 @@ private def bv16AndApp (x y : Core.Expression.Expr) : Core.Expression.Expr :=
 
 private def bitHackMaskExpr : Core.Expression.Expr :=
   Lambda.LExpr.ite Core.valueLoc
-    (bv16ULeApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty))
+    (bv16ULeApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty))
     (Lambda.LExpr.bitvecConst Core.valueLoc 16 (BitVec.ofNat 16 65535))
     (Lambda.LExpr.bitvecConst Core.valueLoc 16 (BitVec.ofNat 16 0))
 
 private def maxBitHackExpr : Core.Expression.Expr :=
-  bv16XorApp (.fvar Core.valueLoc xId bv16Ty)
+  bv16XorApp (.read Core.valueLoc xId bv16Ty)
     (bv16AndApp
-      (bv16XorApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty))
+      (bv16XorApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty))
       bitHackMaskExpr)
 
 private def minBitHackExpr : Core.Expression.Expr :=
-  bv16XorApp (.fvar Core.valueLoc yId bv16Ty)
+  bv16XorApp (.read Core.valueLoc yId bv16Ty)
     (bv16AndApp
-      (bv16XorApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty))
+      (bv16XorApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty))
       bitHackMaskExpr)
 
 private def maxABInitTy : Core.Expression.Ty :=
@@ -366,7 +366,7 @@ private theorem bvc_eval (F : Core.Expression.Factory) (σ : Core.CoreStore) (w 
 /-- A variable bound to a 16-bit value of the factory evaluates to it. -/
 private theorem bv_fvar_eval {F : Core.Expression.Factory} {σ : Core.CoreStore}
     {id : Core.Expression.Ident} {w : BitVec 16} (h : σ id = some (bvV F w)) :
-    Core.Expression.eval F σ (.fvar Core.valueLoc id bv16Ty) = some (bvV F w) :=
+    Core.Expression.eval F σ (.read Core.valueLoc id bv16Ty) = some (bvV F w) :=
   Core.eval_fvar F h rfl
 
 /-- The test helper for unsigned comparison is the generated `Bv16.ULe` operator. -/
@@ -472,9 +472,8 @@ private theorem bv16_callexit_facts
     cases hUpd with
     | update_some hub hUpd2 =>
       cases hUpd2
-      cases hub with
-      | update _hold hnew hother =>
-        exact ⟨_, hres, hrcanon, hnew, fun k hk => hother k (fun hc => hk hc.symm)⟩
+      obtain ⟨⟨_, _hold⟩, hnew, hother⟩ := Imperative.UpdateState.inv _ hub
+      exact ⟨_, hres, hrcanon, hnew, fun k hk => hother k (fun hc => hk hc.symm)⟩
 
 /-- The conditional `if Bv16.ULe x y then t else e`, with the variables bound to 16-bit
     values of `F`, evaluates to the selected value. -/
@@ -484,10 +483,10 @@ private theorem ite_bv16ULe_eval (F : Core.Expression.Factory) (hF : F.factory =
     (hcx : σ cxId = some (bvV F va)) (hcy : σ cyId = some (bvV F vb))
     (ht : σ tId = some (bvV F vt)) (he : σ eId = some (bvV F ve)) :
     Core.Expression.eval F σ
-      (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.fvar Core.valueLoc cxId bv16Ty) (.fvar Core.valueLoc cyId bv16Ty))
-        (.fvar Core.valueLoc tId bv16Ty) (.fvar Core.valueLoc eId bv16Ty)) =
+      (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.read Core.valueLoc cxId bv16Ty) (.read Core.valueLoc cyId bv16Ty))
+        (.read Core.valueLoc tId bv16Ty) (.read Core.valueLoc eId bv16Ty)) =
       some (bvV F (if BitVec.ule va vb then vt else ve)) := by
-  have hcond : Core.Expression.eval F σ (bv16ULeApp (.fvar Core.valueLoc cxId bv16Ty) (.fvar Core.valueLoc cyId bv16Ty)) =
+  have hcond : Core.Expression.eval F σ (bv16ULeApp (.read Core.valueLoc cxId bv16Ty) (.read Core.valueLoc cyId bv16Ty)) =
       some (Lambda.SemValue.ofBool F.model.tcInterp (BitVec.ule va vb)) := by
     rw [bv16ULeApp_eq]
     exact Core.eval_bv16ULe hF (bv_fvar_eval hcx) (bv_fvar_eval hcy)
@@ -506,9 +505,9 @@ private theorem bv16_result_value
     (hOutList : (resultId, Lambda.LMonoTy.bitvec 16) ∈ proc.header.outputs.toList)
     (hens1 : ∃ lbl chk, (lbl, chk) ∈ proc.spec.postconditions.toList ∧
         chk.attr = Core.Procedure.CheckAttr.Default ∧
-        chk.expr = Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc resultId bv16Ty)
-          (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.fvar Core.valueLoc cxId bv16Ty) (.fvar Core.valueLoc cyId bv16Ty))
-            (.fvar Core.valueLoc tId bv16Ty) (.fvar Core.valueLoc eId bv16Ty)))
+        chk.expr = Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc resultId bv16Ty)
+          (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.read Core.valueLoc cxId bv16Ty) (.read Core.valueLoc cyId bv16Ty))
+            (.read Core.valueLoc tId bv16Ty) (.read Core.valueLoc eId bv16Ty)))
     (hcx : ρ'.store cxId = some (bvV F va)) (hcy : ρ'.store cyId = some (bvV F vb))
     (ht : ρ'.store tId = some (bvV F vt)) (he : ρ'.store eId = some (bvV F ve)) :
     ρ'.store resultId = some (bvV F (if BitVec.ule va vb then vt else ve)) := by
@@ -519,7 +518,7 @@ private theorem bv16_result_value
       some (HasBool.ttVal ρ'.factory) at hex
     rw [hexpr, hρ] at hex
     obtain ⟨w, hw, hwtc⟩ := Lambda.LExpr.denoteEval_defines hex resultId
-      (by simp [Lambda.LExpr.LExpr.getVars])
+      (by simp)
     rw [hres] at hw
     cases hw
     rw [hres]
@@ -617,7 +616,8 @@ private theorem bv16_call_triple
     have hvy : vy = bvV ρ₀.factory vb := Option.some.inj (hEEy.symm.trans hExb)
     rw [hbody]
     simp only [Imperative.Body.isOpaque, Bool.false_eq_true, ↓reduceIte]
-    refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_⟩, ?_⟩
+    refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_,
+      Core.CallEntry.domIn_entryScope hce⟩, ?_⟩
     · intro label check hmem; rw [hNoPre] at hmem; simp at hmem
     · intro id hid; rw [hInout] at hid; simp at hid
     · intro id ty hmem
@@ -692,15 +692,15 @@ private theorem min_setE_eq : minSetExpr = minBitHackExpr := by native_decide
 /-- The unchanged Max16 specification uses the unsigned conditional maximum. -/
 private theorem max_specE_eq :
     maxSpecExpr = Lambda.LExpr.ite Core.valueLoc
-      (bv16ULeApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty))
-      (.fvar Core.valueLoc yId bv16Ty) (.fvar Core.valueLoc xId bv16Ty) := by
+      (bv16ULeApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty))
+      (.read Core.valueLoc yId bv16Ty) (.read Core.valueLoc xId bv16Ty) := by
   native_decide
 
 /-- The unchanged Min16 specification uses the unsigned conditional minimum. -/
 private theorem min_specE_eq :
     minSpecExpr = Lambda.LExpr.ite Core.valueLoc
-      (bv16ULeApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty))
-      (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty) := by
+      (bv16ULeApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty))
+      (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty) := by
   native_decide
 
 private def vMask (a b : BitVec 16) : BitVec 16 :=
@@ -712,7 +712,7 @@ private theorem hEval_mask (F : Core.Expression.Factory) (hF : F.factory = Core.
     (hx : σ xId = some (bvV F va)) (hy : σ yId = some (bvV F vb)) :
     Core.Expression.eval F σ bitHackMaskExpr = some (bvV F (vMask va vb)) := by
   have hcond : Core.Expression.eval F σ
-      (bv16ULeApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty)) =
+      (bv16ULeApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty)) =
       some (Lambda.SemValue.ofBool F.model.tcInterp (BitVec.ule va vb)) := by
     rw [bv16ULeApp_eq]
     exact Core.eval_bv16ULe (m := Core.valueLoc) (m' := Core.valueLoc) hF (bv_fvar_eval hx) (bv_fvar_eval hy)
@@ -750,11 +750,11 @@ private theorem hEval_max (F : Core.Expression.Factory) (hF : F.factory = Core.F
     Core.Expression.eval F σ maxSetExpr = some (bvV F (vMax va vb)) := by
   rw [max_setE_eq]
   have hxy : Core.Expression.eval F σ
-      (bv16XorApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty)) =
+      (bv16XorApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty)) =
       some (bvV F (BitVec.xor va vb)) :=
     Core.eval_bv16Xor hF (bv_fvar_eval hx) (bv_fvar_eval hy)
   have hand : Core.Expression.eval F σ
-      (bv16AndApp (bv16XorApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty)) bitHackMaskExpr) =
+      (bv16AndApp (bv16XorApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty)) bitHackMaskExpr) =
       some (bvV F (BitVec.and (BitVec.xor va vb) (vMask va vb))) :=
     Core.eval_bv16And hF hxy (hEval_mask F hF σ va vb hx hy)
   have hout : Core.Expression.eval F σ maxBitHackExpr =
@@ -770,11 +770,11 @@ private theorem hEval_min (F : Core.Expression.Factory) (hF : F.factory = Core.F
     Core.Expression.eval F σ minSetExpr = some (bvV F (vMin va vb)) := by
   rw [min_setE_eq]
   have hxy : Core.Expression.eval F σ
-      (bv16XorApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty)) =
+      (bv16XorApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty)) =
       some (bvV F (BitVec.xor va vb)) :=
     Core.eval_bv16Xor hF (bv_fvar_eval hx) (bv_fvar_eval hy)
   have hand : Core.Expression.eval F σ
-      (bv16AndApp (bv16XorApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty)) bitHackMaskExpr) =
+      (bv16AndApp (bv16XorApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty)) bitHackMaskExpr) =
       some (bvV F (BitVec.and (BitVec.xor va vb) (vMask va vb))) :=
     Core.eval_bv16And hF hxy (hEval_mask F hF σ va vb hx hy)
   have hout : Core.Expression.eval F σ minBitHackExpr =
@@ -797,9 +797,9 @@ private theorem post_eq_ite_holds
     (hval : vr = if BitVec.ule va vb then vt else ve) :
     (Core.Logic.DenoteBasedInterp Core.Factory).holds world
       { factory := F, store := σ, label := label,
-        expr := Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc rId bv16Ty)
-          (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.fvar Core.valueLoc cxId bv16Ty) (.fvar Core.valueLoc cyId bv16Ty))
-            (.fvar Core.valueLoc tId bv16Ty) (.fvar Core.valueLoc eId bv16Ty)),
+        expr := Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc rId bv16Ty)
+          (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.read Core.valueLoc cxId bv16Ty) (.read Core.valueLoc cyId bv16Ty))
+            (.read Core.valueLoc tId bv16Ty) (.read Core.valueLoc eId bv16Ty)),
         metadata := md } := by
   refine Or.inl ⟨hF, ?_⟩
   have hite := ite_bv16ULe_eval F hF σ va vb vt ve cxId cyId tId eId hcx hcy ht he
@@ -861,13 +861,12 @@ private theorem bv16_set_contract
       rw [hvb, htcb] at hy
       have hbodyEval := hBodyEval ρ₀.factory hfac ρ₀.store a b hx hy
       have hv : _ = bvV ρ₀.factory (fval a b) := Option.some.inj (heval.symm.trans hbodyEval)
-      cases hupd with
-      | update _ hnew hother =>
-        rw [hv] at hnew
-        have hx' : σ' xId = some (bvV ρ₀.factory a) := (hother xId (by decide)).trans hx
-        have hy' : σ' yId = some (bvV ρ₀.factory b) := (hother yId (by decide)).trans hy
-        exact ⟨True.intro, fun _ =>
-          hPostDenote ρ₀.factory { ρ₀ with store := σ' } a b hfac rfl hx' hy' hnew⟩
+      obtain ⟨⟨_, _⟩, hnew, hother⟩ := Imperative.UpdateState.inv _ hupd
+      rw [hv] at hnew
+      have hx' : σ' xId = some (bvV ρ₀.factory a) := (hother xId (by decide)).trans hx
+      have hy' : σ' yId = some (bvV ρ₀.factory b) := (hother yId (by decide)).trans hy
+      exact ⟨True.intro, fun _ =>
+        hPostDenote ρ₀.factory { ρ₀ with store := σ' } a b hfac rfl hx' hy' hnew⟩
 
 /-- Max16 has `x` and `y` as its input formals. -/
 private theorem max_inKeys : ListMap.keys maxProc.header.inputs = [xId, yId] := by native_decide
@@ -949,13 +948,13 @@ private theorem min_typedSub : ∀ p ∈ Imperative.HasTypedVarsImp.typedReadVar
 /-- Max16 has the expected non-free functional postcondition. -/
 private theorem max_hens1 : ∃ lbl chk, (lbl, chk) ∈ maxProc.spec.postconditions.toList ∧
     chk.attr = Core.Procedure.CheckAttr.Default ∧
-    chk.expr = Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc resultId bv16Ty) maxSpecExpr :=
+    chk.expr = Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc resultId bv16Ty) maxSpecExpr :=
   ⟨(maxProc.spec.postconditions.toList.head!).1, (maxProc.spec.postconditions.toList.head!).2,
     by native_decide, by native_decide, by native_decide⟩
 /-- Min16 has the expected non-free functional postcondition. -/
 private theorem min_hens1 : ∃ lbl chk, (lbl, chk) ∈ minProc.spec.postconditions.toList ∧
     chk.attr = Core.Procedure.CheckAttr.Default ∧
-    chk.expr = Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc resultId bv16Ty) minSpecExpr :=
+    chk.expr = Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc resultId bv16Ty) minSpecExpr :=
   ⟨(minProc.spec.postconditions.toList.head!).1, (minProc.spec.postconditions.toList.head!).2,
     by native_decide, by native_decide, by native_decide⟩
 
@@ -998,9 +997,8 @@ private theorem set_cmd_value
   | cmd_sem hbase =>
     cases hbase with
     | eval_set heval hupd _htyped _hwfvar =>
-      cases hupd with
-      | update hprev hnew _hother =>
-        exact ⟨_, heval, by rw [hprev]; rfl, hnew⟩
+      obtain ⟨⟨_, hprev⟩, hnew, _hother⟩ := Imperative.UpdateState.inv _ hupd
+      exact ⟨_, heval, by rw [hprev]; rfl, hnew⟩
 
 /-- Every Max16 body run binds `result` to a 16-bit literal. -/
 private theorem max_body_outputs :
@@ -1085,9 +1083,9 @@ private theorem max_result_val (F : Core.Expression.Factory)
     ρ'.store resultId = some (bvV F (vMax va vb)) := by
   have hens : ∃ lbl chk, (lbl, chk) ∈ maxProc.spec.postconditions.toList ∧
       chk.attr = Core.Procedure.CheckAttr.Default ∧
-      chk.expr = Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc resultId bv16Ty)
-        (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty))
-          (.fvar Core.valueLoc yId bv16Ty) (.fvar Core.valueLoc xId bv16Ty)) := by
+      chk.expr = Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc resultId bv16Ty)
+        (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty))
+          (.read Core.valueLoc yId bv16Ty) (.read Core.valueLoc xId bv16Ty)) := by
     obtain ⟨lbl, chk, hmem, hattr, hexpr⟩ := max_hens1
     exact ⟨lbl, chk, hmem, hattr, by rw [hexpr, max_specE_eq]⟩
   exact bv16_result_value F hF maxProc ρ' hρ va vb vb va xId yId yId xId
@@ -1104,9 +1102,9 @@ private theorem min_result_val (F : Core.Expression.Factory)
     ρ'.store resultId = some (bvV F (vMin va vb)) := by
   have hens : ∃ lbl chk, (lbl, chk) ∈ minProc.spec.postconditions.toList ∧
       chk.attr = Core.Procedure.CheckAttr.Default ∧
-      chk.expr = Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc resultId bv16Ty)
-        (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty))
-          (.fvar Core.valueLoc xId bv16Ty) (.fvar Core.valueLoc yId bv16Ty)) := by
+      chk.expr = Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc resultId bv16Ty)
+        (Lambda.LExpr.ite Core.valueLoc (bv16ULeApp (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty))
+          (.read Core.valueLoc xId bv16Ty) (.read Core.valueLoc yId bv16Ty)) := by
     obtain ⟨lbl, chk, hmem, hattr, hexpr⟩ := min_hens1
     exact ⟨lbl, chk, hmem, hattr, by rw [hexpr, min_specE_eq]⟩
   exact bv16_result_value F hF minProc ρ' hρ va vb va vb xId yId xId yId
@@ -1178,28 +1176,28 @@ private theorem BvHeld.of_agree {ρ : Imperative.Env Core.Expression} {σ' : Cor
 
 /-- The first call passes `a` and `b` as inputs. -/
 private theorem cArgs1_in : Core.CallArg.getInputExprs cArgs1 =
-    [.fvar Core.valueLoc aId bv16Ty, .fvar Core.valueLoc bId bv16Ty] := by native_decide
+    [.read Core.valueLoc aId bv16Ty, .read Core.valueLoc bId bv16Ty] := by native_decide
 /-- The first call reads the initialized `maxAB` output slot. -/
 private theorem cArgs1_out : Imperative.CallArg.getOutArgs cArgs1 = [maxABId] := by native_decide
 /-- The first call writes its result to `maxAB`. -/
 private theorem cArgs1_lhs : Imperative.CallArg.getLhs cArgs1 = [maxABId] := by native_decide
 /-- The second call passes `maxAB` and `a` as inputs. -/
 private theorem cArgs2_in : Core.CallArg.getInputExprs cArgs2 =
-    [.fvar Core.valueLoc maxABId bv16Ty, .fvar Core.valueLoc aId bv16Ty] := by native_decide
+    [.read Core.valueLoc maxABId bv16Ty, .read Core.valueLoc aId bv16Ty] := by native_decide
 /-- The second call reads the initialized `minMaxA` output slot. -/
 private theorem cArgs2_out : Imperative.CallArg.getOutArgs cArgs2 = [minMaxAId] := by native_decide
 /-- The second call writes its result to `minMaxA`. -/
 private theorem cArgs2_lhs : Imperative.CallArg.getLhs cArgs2 = [minMaxAId] := by native_decide
 /-- The third call passes `a` and `b` as inputs. -/
 private theorem cArgs3_in : Core.CallArg.getInputExprs cArgs3 =
-    [.fvar Core.valueLoc aId bv16Ty, .fvar Core.valueLoc bId bv16Ty] := by native_decide
+    [.read Core.valueLoc aId bv16Ty, .read Core.valueLoc bId bv16Ty] := by native_decide
 /-- The third call reads the initialized `minAB` output slot. -/
 private theorem cArgs3_out : Imperative.CallArg.getOutArgs cArgs3 = [minABId] := by native_decide
 /-- The third call writes its result to `minAB`. -/
 private theorem cArgs3_lhs : Imperative.CallArg.getLhs cArgs3 = [minABId] := by native_decide
 /-- The fourth call passes `minAB` and `a` as inputs. -/
 private theorem cArgs4_in : Core.CallArg.getInputExprs cArgs4 =
-    [.fvar Core.valueLoc minABId bv16Ty, .fvar Core.valueLoc aId bv16Ty] := by native_decide
+    [.read Core.valueLoc minABId bv16Ty, .read Core.valueLoc aId bv16Ty] := by native_decide
 /-- The fourth call reads the initialized `maxMinA` output slot. -/
 private theorem cArgs4_out : Imperative.CallArg.getOutArgs cArgs4 = [maxMinAId] := by native_decide
 /-- The fourth call writes its result to `maxMinA`. -/
@@ -1212,7 +1210,7 @@ private theorem mm_run_ensures_shape :
     ∀ lc ∈ mmRunProc.spec.postconditions.toList,
       (Prod.snd lc).attr = Core.Procedure.CheckAttr.Default →
       (Prod.snd lc).expr =
-        Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc maxMinAId bv16Ty) (.fvar Core.valueLoc minMaxAId bv16Ty) := by
+        Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc maxMinAId bv16Ty) (.read Core.valueLoc minMaxAId bv16Ty) := by
   native_decide
 
 /-! ### The four call triples -/
@@ -1222,7 +1220,7 @@ private theorem call1_triple :
     Core.Logic.Hoare.Triple mmAST.findProcByString? testParams PA0m
       [Core.Statement.call "Max16" none cArgs1 cMd1] PA1 := by
   refine bv16_call_triple "Max16" maxProc cArgs1 cMd1 maxSetMd maxSetExpr
-    (.fvar Core.valueLoc aId bv16Ty) (.fvar Core.valueLoc bId bv16Ty) maxABId vMax PA0m PA1
+    (.read Core.valueLoc aId bv16Ty) (.read Core.valueLoc bId bv16Ty) maxABId vMax PA0m PA1
     max16_meets_contract (max_body_frame) (max_body_outputs) (by native_decide) max_body_eq
     cArgs1_in cArgs1_out cArgs1_lhs max_inKeys max_inList max_outOnly max_inout max_outKeys
     max_outList max_noPre max_readsSub max_typedSub max_result_val ?_
@@ -1248,7 +1246,7 @@ private theorem call2_triple :
     Core.Logic.Hoare.Triple mmAST.findProcByString? testParams PA1
       [Core.Statement.call "Min16" none cArgs2 cMd2] PA2 := by
   refine bv16_call_triple "Min16" minProc cArgs2 cMd2 minSetMd minSetExpr
-    (.fvar Core.valueLoc maxABId bv16Ty) (.fvar Core.valueLoc aId bv16Ty) minMaxAId vMin PA1 PA2
+    (.read Core.valueLoc maxABId bv16Ty) (.read Core.valueLoc aId bv16Ty) minMaxAId vMin PA1 PA2
     min16_meets_contract (min_body_frame) (min_body_outputs) (by native_decide) min_body_eq
     cArgs2_in cArgs2_out cArgs2_lhs min_inKeys min_inList min_outOnly min_inout min_outKeys
     min_outList min_noPre min_readsSub min_typedSub min_result_val ?_
@@ -1265,7 +1263,7 @@ private theorem call3_triple :
     Core.Logic.Hoare.Triple mmAST.findProcByString? testParams PA2m
       [Core.Statement.call "Min16" none cArgs3 cMd3] PA3 := by
   refine bv16_call_triple "Min16" minProc cArgs3 cMd3 minSetMd minSetExpr
-    (.fvar Core.valueLoc aId bv16Ty) (.fvar Core.valueLoc bId bv16Ty) minABId vMin PA2m PA3
+    (.read Core.valueLoc aId bv16Ty) (.read Core.valueLoc bId bv16Ty) minABId vMin PA2m PA3
     min16_meets_contract (min_body_frame) (min_body_outputs) (by native_decide) min_body_eq
     cArgs3_in cArgs3_out cArgs3_lhs min_inKeys min_inList min_outOnly min_inout min_outKeys
     min_outList min_noPre min_readsSub min_typedSub min_result_val ?_
@@ -1282,7 +1280,7 @@ private theorem call4_triple :
     Core.Logic.Hoare.Triple mmAST.findProcByString? testParams PA3
       [Core.Statement.call "Max16" none cArgs4 cMd4] PA4 := by
   refine bv16_call_triple "Max16" maxProc cArgs4 cMd4 maxSetMd maxSetExpr
-    (.fvar Core.valueLoc minABId bv16Ty) (.fvar Core.valueLoc aId bv16Ty) maxMinAId vMax PA3 PA4
+    (.read Core.valueLoc minABId bv16Ty) (.read Core.valueLoc aId bv16Ty) maxMinAId vMax PA3 PA4
     max16_meets_contract (max_body_frame) (max_body_outputs) (by native_decide) max_body_eq
     cArgs4_in cArgs4_out cArgs4_lhs max_inKeys max_inList max_outOnly max_inout max_outKeys
     max_outList max_noPre max_readsSub max_typedSub max_result_val ?_
@@ -1402,7 +1400,7 @@ private theorem eq_fvars_holds
     (h1 : σ id1 = some (bvV F w)) (h2 : σ id2 = some (bvV F w)) :
     (Core.Logic.DenoteBasedInterp Core.Factory).holds world
       { factory := F, store := σ, label := label,
-        expr := Lambda.LExpr.eq Core.valueLoc (.fvar Core.valueLoc id1 bv16Ty) (.fvar Core.valueLoc id2 bv16Ty),
+        expr := Lambda.LExpr.eq Core.valueLoc (.read Core.valueLoc id1 bv16Ty) (.read Core.valueLoc id2 bv16Ty),
         metadata := md } :=
   Or.inl ⟨hF, Core.eval_eq_true F (bv_fvar_eval h1) (bv_fvar_eval h2)⟩
 
@@ -1437,7 +1435,7 @@ theorem mm_run_meets_contract :
       native_decide
     have held : ∀ x, (x, Lambda.LMonoTy.bitvec 16) ∈ mmRunProc.header.outputs.toList →
         BvHeld ρ x := fun x hx => by
-      obtain ⟨v, hv, hty⟩ := hc.2.2.2.2 x _ hx
+      obtain ⟨v, hv, hty⟩ := hc.2.2.2.2.1 x _ hx
       obtain ⟨w, hw⟩ := Lambda.SemValue.exists_ofBitVec hty
       exact ⟨w, by rw [hv, hw, hwf x v hv]⟩
     exact ⟨⟨hc.2.1, hc.2.2.1, hc.2.2.2.1⟩, held _ (by rw [houtputs]; simp),

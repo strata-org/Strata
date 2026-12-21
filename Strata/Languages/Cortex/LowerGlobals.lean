@@ -13,25 +13,19 @@ open Imperative Lambda
 
 public section
 
-partial def fvarsOf (e : Expr) : List String :=
-  match e with
-  | .fvar _ n _ => [n.name]
-  | .app _ a b | .eq _ a b => fvarsOf a ++ fvarsOf b
-  | .ite _ c t f => fvarsOf c ++ fvarsOf t ++ fvarsOf f
-  | .abs _ _ _ b => fvarsOf b
-  | .quant _ _ _ _ tr b => fvarsOf tr ++ fvarsOf b
-  | _ => []
+@[expose] def fvarsOf (e : Expr) : List String :=
+  (LocExpr.fvs e).map (·.name)
 
-def eOrN : ExprOrNondet Core.Expression → List Expr
+def eOrN : ExprOrNondet CortexExpression → List Expr
   | .det e => [e]
   | .nondet => []
 
 def cmdExprs : IRCmd → List Expr
-  | .cmd (.init _ _ e _) | .cmd (.set _ e _) => eOrN e
+  | .cmd (.init _ _ e _) => eOrN e
+  | .cmd (.set l e _) => l.exprs ++ eOrN e
   | .cast _ _ e _ _ => [e]
   | .cmd (.assert _ b _) | .cmd (.assume _ b _) | .cmd (.cover _ b _) => [b]
-  | .readField _ o _ _ | .instanceOf _ o _ _ => [o]
-  | .writeField o _ v _ => [o, v]
+  | .instanceOf _ o _ _ => [o]
   | .newArray _ _ len _ => [len]
   | .readElem _ a i _ _ => [a, i]
   | .writeElem a i v _ _ => [a, i, v]
@@ -39,46 +33,54 @@ def cmdExprs : IRCmd → List Expr
   | .instanceOfComponent _ o a _ => [o, a]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .throw e _ => [e]
-  | .new .. => []
+  | .new _ _ is _ => is.map Prod.snd
   | .opaque _ _ _ keys _ => keys.map (·.1)
 
 def cmdWrites : IRCmd → List String
-  | .cmd (.init x ..) | .cmd (.set x ..) | .cast x .. | .new x .. | .readField x .. | .instanceOf x .. => [x.name]
+  | .cmd (.set x ..) => x.assigned.map (·.name)
+  | .cmd (.init x ..) | .cast x .. | .new x .. | .instanceOf x .. => [x.name]
   | .newArray x .. | .readElem x .. | .arrayLength x .. | .instanceOfComponent x .. | .opaque x .. => [x.name]
   | .call lhs .. | .virtualCall lhs .. => lhs.map (·.name)
   | _ => []
 
-def transferExprs : DetTransferCmd Label Core.Expression → List Expr
-  | .condGoto c _ _ _ => [c]
-  | .finish _ => []
-
 structure Eff where
-  reads : List String := []
-  writes : List String := []
+  reads : Std.HashSet String := {}
+  writes : Std.HashSet String := {}
 
-def addUniq (xs ys : List String) : List String := ys.foldl (fun acc y => if acc.contains y then acc else acc ++ [y]) xs
+@[expose] def fvarsInto (s : Std.HashSet String) (e : Expr) : Std.HashSet String :=
+  match e with
+  | .read .. => (LocExpr.fvs e).foldl (fun s x => s.insert x.name) s
+  | .app _ a b | .eq _ a b => fvarsInto (fvarsInto s a) b
+  | .ite _ c t f => fvarsInto (fvarsInto (fvarsInto s c) t) f
+  | .abs _ _ _ b => fvarsInto s b
+  | .quant _ _ _ _ tr b => fvarsInto (fvarsInto s tr) b
+  | _ => s
 
 /-- The globals that the procedure without a body `p` reads and writes: every global without a
 `modifies` clause; with one, the globals its contract reads, and those of the clause, which it
 writes. -/
 def abstractEff (gs : List String) (p : Procedure) : Eff :=
   match p.modifies with
-  | none => { reads := gs, writes := gs }
-  | some _ => { reads := p.contractReads gs, writes := p.modifiesOf gs }
+  | none => { reads := Std.HashSet.ofList gs, writes := Std.HashSet.ofList gs }
+  | some _ =>
+    { reads := Std.HashSet.ofList (p.contractReads gs)
+      writes := Std.HashSet.ofList (p.modifiesOf gs) }
 
 /-- The globals that the body `b` of `p` reads and writes. -/
 def bodyEff (gs : List String) (p : Procedure) (b : Body) : Eff :=
   let cmds := b.cfg.blocks.flatMap fun (_, blk) => blk.cmds
   -- A precondition is checked at each call and assumed on entry, so the globals it mentions
   -- must reach the procedure like the ones its body reads.
-  let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => transferExprs blk.transfer)
+  let exprs := cmds.flatMap cmdExprs ++ b.cfg.blocks.flatMap (fun (_, blk) => blk.transfer.guards)
     ++ p.requires.map (·.cond)
     ++ b.invariants.flatMap fun inv => inv.invariants.map (·.2)
-  let ensures := p.ensures.map (·.cond)
-  let reads := gs.filter fun g => exprs.any (fvarsOf · |>.contains g) ||
-    ensures.any fun e =>
-      (fvarsOf e).contains g || (fvarsOf e).contains (Core.CoreIdent.mkOld g).name
-  let writes := gs.filter fun g => cmds.any fun c => (cmdWrites c).contains g
+  let directReads := exprs.foldl fvarsInto {}
+  let postReads := p.ensures.foldl (fun s post => fvarsInto s post.cond) {}
+  let assigned := Std.HashSet.ofList (cmds.flatMap cmdWrites)
+  let reads := gs.foldl (init := {}) fun s g =>
+    if directReads.contains g || postReads.contains g ||
+        postReads.contains (Core.CoreIdent.mkOld g).name then s.insert g else s
+  let writes := gs.foldl (init := {}) fun s g => if assigned.contains g then s.insert g else s
   { reads, writes }
 
 /-- The globals that `p` itself reads and writes. A caller of an opaque body relies on its
@@ -90,7 +92,7 @@ def directEff (gs : List String) (p : Procedure) : Eff :=
     let e := bodyEff gs p b
     if b.isOpaque then
       let a := abstractEff gs p
-      { reads := addUniq e.reads a.reads, writes := addUniq e.writes a.writes }
+      { reads := e.reads.insertMany a.reads, writes := e.writes.insertMany a.writes }
     else e
   | none => abstractEff gs p
 
@@ -113,9 +115,9 @@ def effects (prog : UnorderedProgram) : Std.HashMap String Eff := Id.run do
       let mut w := e.writes
       for q in calleesOf prog p do
         let qe := eff.getD q {}
-        r := addUniq r (qe.reads ++ qe.writes)
-        w := addUniq w qe.writes
-      if r.length != e.reads.length || w.length != e.writes.length then
+        r := (r.insertMany qe.reads).insertMany qe.writes
+        w := w.insertMany qe.writes
+      if r.size != e.reads.size || w.size != e.writes.size then
         eff := eff.insert p.name { reads := r, writes := w }
         changed := true
   return eff
@@ -132,8 +134,10 @@ globals it or its callees read or write, or its postconditions read, and as outp
 globals they write, a global that is both an input and an output being one variable. In a
 postcondition, `old g` becomes `g` for a global `g` that the procedure reads and does not
 write. The entry procedure initializes the globals it uses, and its postconditions may not
-read `old g`. -/
-def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
+read `old g`. A global of `entryParams` is instead an in-out parameter of the entry procedure,
+whose global initialization drops the declaration of it and keeps the rest. -/
+def run (prog : UnorderedProgram) (entryParams : List String := []) :
+    Except String UnorderedProgram :=
   if prog.globals.isEmpty then .ok prog else do
   prog.refuseVirtualCalls "LowerGlobals"
   let eff := effects prog
@@ -168,7 +172,7 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
               tmps := tmps ++ [.cmd (.init (ident tmp) (outTy q i) .nondet .empty)]
               lhs' := lhs' ++ [ident tmp]
               let v : Expr := if thrown then .ite Core.coreLoc (mkFvar "$callThrown") (mkFvar x.name) (mkFvar tmp) else mkFvar tmp
-              post := post ++ [.cmd (.set x (.det v) md)]
+              post := post ++ [.cmd (.set (.var x) (.det v) md)]
             else
               lhs' := lhs' ++ [x]
           cmds := cmds ++ [.call (lhs' ++ outs.map ident) q (args ++ (insOf q).map mkFvar) md] ++ post
@@ -178,7 +182,7 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
     let pre := entryCmds ++ tmps
     if pre.isEmpty then return { b with cfg := { b.cfg with blocks } }
     let entry := freshLabel "$globalsEntry" (blocks.map (·.1))
-    return { b with cfg := { entry, blocks := (entry, { cmds := pre, transfer := .goto b.cfg.entry }) :: blocks } }
+    return { b with cfg := { entry, blocks := (entry, { cmds := pre, transfer := .jump b.cfg.entry }) :: blocks } }
   let olds := order.map fun g => (Core.CoreIdent.mkOld g).name
   -- The entry procedure's globals are locals of its body, out of scope in its postconditions.
   let gsAndOlds := order ++ olds
@@ -188,9 +192,18 @@ def run (prog : UnorderedProgram) : Except String UnorderedProgram :=
   let readOnlyOlds := fun (n : String) =>
     ((insOf n).filter (!(outsOf n).contains ·)).map fun g =>
       ((Core.CoreIdent.mkOld g).name, mkFvar g)
+  let entryGs := order.filter entryParams.contains
+  let entryInit := prog.globalInit.filter fun
+    | .init x .. => !entryGs.contains x.name
+    | _ => true
   let procs := prog.procedures.map fun p =>
     if isEntry p then
-      { p with body := p.body.map (lowerBody ((p.inputs ++ p.outputs).map (·.1.name)) (prog.globalInit.map .cmd)) }
+      let gs := entryGs.map fun g => (ident g, gty g)
+      { p with
+        inputs := p.inputs ++ gs
+        outputs := p.outputs ++ gs
+        body := p.body.map (lowerBody ((p.inputs ++ p.outputs).map (·.1.name) ++ entryGs)
+          (entryInit.map .cmd)) }
     else
     { p with
       inputs := p.inputs ++ (insOf p.name).map fun g => (ident g, gty g)

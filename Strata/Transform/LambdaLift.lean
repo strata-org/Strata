@@ -37,6 +37,9 @@ The phase works in two steps on every expression of the program.
    occurrence. The function is declared without a body and carries one axiom,
    `forall k₁ … kₙ, x :: { $__lam_N(k₁, …, kₙ)(x) } $__lam_N(k₁, …, kₙ)(x) == e`,
    where `e` is the body with `x` and the captures bound by the quantifier.
+   A function lifted from a recursive function block is declared before the block,
+   and its axiom follows the block as a program axiom, since the axiom may call the
+   block's functions.
    The same abstraction, up to the names of what it captures, lifts to the same
    function, so two occurrences of one closure are equal.
 
@@ -146,7 +149,7 @@ end
     its index outside the abstraction, or a free variable. -/
 inductive Capture where
   | bvar (i : Nat)
-  | fvar (x : Expression.Ident)
+  | read (x : Expression.Ident)
   deriving DecidableEq
 
 /-- The captures of `e` under `depth` binders of its own, in order of first
@@ -154,7 +157,7 @@ inductive Capture where
     binders, and its free variables with their types. -/
 def captures (depth : Nat) : Expression.Expr → List (Capture × Option LMonoTy)
   | .bvar _ j => if j ≥ depth then [(.bvar (j - depth), none)] else []
-  | .fvar _ x ty => [(.fvar x, ty)]
+  | .read _ x ty => [(.read x, ty)]
   | .abs _ _ _ b => captures (depth + 1) b
   | .quant _ _ _ _ tr b => captures (depth + 1) tr ++ captures (depth + 1) b
   | .app _ f a => captures depth f ++ captures depth a
@@ -172,10 +175,10 @@ def bindCaptures (caps : List Capture) (depth : Nat) : Expression.Expr → Expre
     else match caps.idxOf? (.bvar (j - depth)) with
       | some p => .bvar m (depth + caps.length - 1 - p)
       | none => .bvar m j
-  | .fvar m x ty =>
-    match caps.idxOf? (.fvar x) with
+  | .read m x ty =>
+    match caps.idxOf? (.read x) with
     | some p => .bvar m (depth + caps.length - 1 - p)
-    | none => .fvar m x ty
+    | none => .read m x ty
   | .abs m n ty b => .abs m n ty (bindCaptures caps (depth + 1) b)
   | .quant m k n ty tr b =>
     .quant m k n ty (bindCaptures caps (depth + 1) tr) (bindCaptures caps (depth + 1) b)
@@ -225,7 +228,7 @@ def liftAbs (m : ExpressionMetadata) (ctx : List LMonoTy) (argTy : LMonoTy)
       | some t => pure t
       | none => throw (Strata.Message.fromFormat
           f!"❌ Lambda lifting: bound variable {i} is out of scope.")
-    | .fvar x => match (all.find? (·.1 == c)).bind (·.2) with
+    | .read x => match (all.find? (·.1 == c)).bind (·.2) with
       | some t => pure t
       | none => throw (Strata.Message.fromFormat
           f!"❌ Lambda lifting: free variable {x.name} has no type annotation.")
@@ -248,7 +251,7 @@ def liftAbs (m : ExpressionMetadata) (ctx : List LMonoTy) (argTy : LMonoTy)
   let fnTy := LMonoTy.mkArrow' (.arrow argTy resTy) capTys
   let args := caps.map fun c => match c with
     | .bvar i => (.bvar m i : Expression.Expr)
-    | .fvar x => .fvar m x (capTys[caps.idxOf c]?)
+    | .read x => .read m x (capTys[caps.idxOf c]?)
   return LExpr.mkApp m (.op m func.name (some fnTy)) args
 
 /-- Lift every abstraction of `e`, innermost first, where the binders enclosing
@@ -301,11 +304,7 @@ def binderMarks (dts : Std.HashSet String) (ty : Option LMonoTy) : Bool :=
 /-- Does `e` quantify over a type that contains a function type? It visits each
     physically distinct subterm once. -/
 def quantifiesOverFunctions (dts : Std.HashSet String) (e : Expression.Expr) : Bool :=
-  (Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
-    (fun (e : Expression.Expr) => match e with
-      | .quant _ _ _ ty _ _ => (⟨binderMarks dts ty⟩ : AnyFlag)
-      | _ => ⟨false⟩)
-    e).flag
+  Lambda.LExpr.Traversal.quantifiesOver (binderMarks dts) e
 
 /-- Does `e` quantify over a type containing a function type, among the named types
     `dts` that do, or apply a function among `funcs`? -/
@@ -347,7 +346,7 @@ def marksPtrCache (dts funcs : Std.HashSet String) :
   | .op m o ty => pure ⟨marks dts funcs (.op m o ty), rfl⟩
   | .const m c => pure ⟨marks dts funcs (.const m c), rfl⟩
   | .bvar m i => pure ⟨marks dts funcs (.bvar m i), rfl⟩
-  | .fvar m x ty => pure ⟨marks dts funcs (.fvar m x ty), rfl⟩
+  | .read m x ty => pure ⟨marks dts funcs (.read m x ty), rfl⟩
 
 mutual
 /-- `s` with `marker` placed just before every statement of it, at any depth, whose
@@ -370,7 +369,7 @@ def markStmt (marks : Expression.Expr → Bool) (marker : Statement) (s : Statem
     let ownMarks := (match g with | .det c => marks c | .nondet => false) ||
       (m.map marks).getD false || inv.any (fun (_, e) => marks e)
     if ownMarks then [marker, s'] else [s']
-  | .exit _ _ | .typeDecl _ _ => [s]
+  | .exit _ _ => [s]
 
 /-- `markStmt` on each statement of `ss`. -/
 def markStmts (marks : Expression.Expr → Bool) (marker : Statement) (ss : Statements) :
@@ -482,7 +481,7 @@ def liftSummary (arity : String → Option Nat) : Expression.Expr → LiftSummar
   | .op _ o (some _) => ⟨false, (arity o.name).getD 0⟩
   -- A free variable needs no expansion: the encoder applies one, however many arguments
   -- it is given, with `select`, and uses one given none as its array.
-  | .fvar _ _ (some _) => ⟨false, 0⟩
+  | .read _ _ (some _) => ⟨false, 0⟩
   | .app _ f a =>
     let sf := liftSummary arity f
     let sa := liftSummary arity a
@@ -508,7 +507,7 @@ def liftSummaryPtrCache (arity : String → Option Nat) :
     (e : Expression.Expr) → PtrCacheM (liftSummary arity) e
   | .abs m n ty b => pure ⟨⟨true, 0⟩, by simp only [liftSummary]⟩
   | .op m o ty => pure ⟨liftSummary arity (.op m o ty), rfl⟩
-  | .fvar m x ty => pure ⟨liftSummary arity (.fvar m x ty), rfl⟩
+  | .read m x ty => pure ⟨liftSummary arity (.read m x ty), rfl⟩
   | .const m c => pure ⟨liftSummary arity (.const m c), rfl⟩
   | .bvar m i => pure ⟨liftSummary arity (.bvar m i), rfl⟩
   | .app _ f a => do
@@ -590,8 +589,14 @@ def transformDecl (arity : String → Option Nat)
   | d => pure d
 
 /-- Lift every abstraction of `p`. The functions lifted from a declaration are
-    declared just before it, in the order they were lifted, so each precedes
-    the functions lifted after it that use it. -/
+    declared in the order they were lifted, so each precedes the functions lifted
+    after it that use it. Those lifted from any declaration other than a recursive
+    function block are declared just before it, with their axioms. Those lifted from a
+    recursive function block are declared just before it without their axioms, which
+    follow the block as program axioms named `<function>_axiom_<i>`, made fresh against the
+    names of `p` and `taken` (`Decl.funcAndAxioms`): the block's
+    functions call the lifted functions, and the axioms of the lifted functions may call
+    the block's functions. -/
 def run (p : Program) (taken : Std.HashSet String := {}) :
     Transform.CoreTransformM (Bool × Program) := do
   -- The table is built once here: a lookup closing over it reads it, where one
@@ -602,6 +607,10 @@ def run (p : Program) (taken : Std.HashSet String := {}) :
   let mut decls : Array Decl := #[]
   let mut lifted : List Lifted := []
   let mut changed := false
+  -- The names the axioms lifted from a recursive function block must avoid: those of `p`,
+  -- those in `taken`, and the axiom names picked so far.
+  let mut axTaken : Std.HashSet String :=
+    taken.insertMany ((p.decls.flatMap (·.names)).map (·.name))
   for d in p.decls do
     -- A declaration whose expressions `transformExpr` cannot change is kept as it is,
     -- without a walk that would rebuild, and compare, its shared subterms.
@@ -610,9 +619,17 @@ def run (p : Program) (taken : Std.HashSet String := {}) :
       continue
     let before := lifted.length
     let (d', lifted') ← (transformDecl arity taken d).run lifted
-    let fresh := (lifted'.take (lifted'.length - before)).reverse
-    decls := decls ++ (fresh.map fun l => Decl.func l.func .empty).toArray
-    decls := decls.push d'
+    let fresh := (lifted'.take (lifted'.length - before)).reverse.map (·.func)
+    match d' with
+    | .recFuncBlock .. =>
+      let mut axs : Array Decl := #[]
+      for f in fresh do
+        let (fd, fAxs, t) := Decl.funcAndAxioms f axTaken
+        axTaken := t
+        decls := decls.push fd
+        axs := axs ++ fAxs.toArray
+      decls := decls.push d' ++ axs
+    | _ => decls := (decls ++ (fresh.map (Decl.func · .empty)).toArray).push d'
     changed := true
     lifted := lifted'
   -- A program with nothing to lift or mark is returned as it is, the same object.
@@ -695,7 +712,7 @@ end Core.LambdaLift
     checks each one that has an executable check on every program of that file. `moreFns` is
     the factory the caller supplies to the back end. -/
 def Core.lambdaLiftPipelinePhase
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Core.PipelinePhase where
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) : Core.PipelinePhase where
   -- The lifted functions are named with `liftedLambdaPrefix`. The generator skips the functions
   -- with it of the state's factory and of `moreFns` and, when the program may use it, the
   -- program's names (`LambdaLift.liftTaken`), so a lifted function never clashes with a function
@@ -712,12 +729,21 @@ def Core.lambdaLiftPipelinePhase
   requires := factSet![.noCFGBodies, .noBetaRedexes, .noPolymorphicProcedures,
                        .noPolymorphicFunctions, .typeAnnotated]
   establishes := factSet![.noLambdas]
+  -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+  -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are declared, not proved,
+  -- like every fact of this phase (`unproved` is all of them). Believed true: a lifted
+  -- function has no body, and its one axiom quantifies its captures and its argument at their
+  -- annotated types, which the lambda's are, so its free variables are annotated and its types
+  -- ground and well kinded; its name is fresh and used at one type; the trigger of its axiom is
+  -- in trigger position, and a lambda in a function body becomes a call of that function.
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                        .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                       .exitsCovered, .armsHaveObligations]
+                       .exitsCovered, .armsHaveObligations, .closedFunctionBodies,
+                       .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                       .triggerOpsInTriggers]
 
 /-- `lambdaLift`, run only on a program it has work to do on: a lambda or a partial
     application the back end would read, or an obligation whose models may be spurious
@@ -728,7 +754,7 @@ def Core.lambdaLiftPipelinePhase
     `noLambdas` it is the identity, which establishes and preserves the same facts. `moreFns` is
     the factory the caller supplies to the back end. -/
 def Core.lambdaLiftIfNeededPipelinePhase
-    (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default) : Core.PipelinePhase :=
+    (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) : Core.PipelinePhase :=
   { Core.lambdaLiftPipelinePhase moreFns with
     transform p := Transform.withClaimedPrefixes "lambdaLift"
       [Core.NameMangling.liftedLambdaPrefix] p

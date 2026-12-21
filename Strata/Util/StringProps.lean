@@ -20,7 +20,9 @@ import all Init.Data.Repr
 * `isPrefixOf_append_self` — a list is a prefix of itself appended with any suffix
 * `String.startsWith_append_self`, `String.startsWith_append_of_startsWith` — appending keeps
   the prefixes a string starts with; `String.length_le_of_startsWith` — a prefix is no longer
-  than the string; `String.startsWith_eq_isPrefixOf` — `startsWith` on character lists
+  than the string; `String.startsWith_eq_isPrefixOf` — `startsWith` on character lists;
+  `String.startsWith_false_of_prefix` — a string that does not start with `q` does not start
+  with any string that starts with `q`
 * `hexVal_hexDigit` — reading back a hex digit recovers the value it names
 * `isHexDigit_hexDigit` — every character `hexDigit` produces is a hex digit
 * `char_toNat_lt` — every code point is below `0x110000`
@@ -143,6 +145,14 @@ theorem String.length_le_of_startsWith {s p : String} (h : s.startsWith p = true
   rw [String.startsWith_string_iff] at h
   have := h.length_le
   simpa [String.length] using this
+
+/-- A string that does not start with `q` starts with no string that starts with `q`. -/
+theorem String.startsWith_false_of_prefix {q p s : String} (hq : p.startsWith q = true)
+    (h : s.startsWith q = false) : s.startsWith p = false := by
+  rw [Bool.eq_false_iff] at h ⊢
+  rw [String.startsWith_string_iff] at hq
+  exact fun h' =>
+    h ((String.startsWith_string_iff).2 (hq.trans ((String.startsWith_string_iff).1 h')))
 
 /-! ### `listCharToNat?` roundtrip -/
 

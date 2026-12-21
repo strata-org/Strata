@@ -251,7 +251,7 @@ under a second: without the bound, converting and printing walk the whole tree. 
     `modelValueNodeLimit`): the value printed, or the number of `Cons` nodes it prints, and its
     value flag. -/
 private def convertedSummary (model : Imperative.SMT.Model Core.Expression.Ident) : String :=
-  let entry (x : Core.Expression.Ident × Lambda.LExpr Core.CoreLParams.mono × Bool) : String :=
+  let entry (x : Core.Expression.Ident × Core.CoreExpr × Bool) : String :=
     let shown := toString (Std.format x.2.1)
     let conses := (shown.splitOn "Cons").length - 1
     let body := if conses == 0 then shown else s!"{conses} Cons nodes"

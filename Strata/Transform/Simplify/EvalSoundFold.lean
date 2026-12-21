@@ -9,6 +9,7 @@ public import Strata.Transform.Simplify.Precondition
 public import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 public import Strata.DL.Lambda.OperationalSemanticsProps
 public import Strata.Transform.Simplify.FoldFactory
+public import Strata.DL.Lambda.LExprEvalAnnotateProps
 import all Strata.Transform.Simplify.Precondition
 import all Strata.Transform.Simplify.FoldFactory
 import all Strata.Transform.Simplify.Expr
@@ -20,11 +21,12 @@ import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 /-! # The conditions of evaluator soundness hold of the fold factory
 
 Simplify folds with the factory whose `inline` attributes it weakened (`withoutInline`). The
-conditions of evaluator soundness (`Lambda.Factory.EvalSoundWF`) read no attribute but one,
+conditions of evaluator soundness (`Lambda.FactoryG.EvalSoundWF`) read no attribute but one,
 `shortCircuit`, which the weakening keeps, so they hold of the fold factory when they hold of
 the factory (`evalSoundWF_withoutInline`). The weakening keeps every function's body,
 evaluator and name, so the fold factory brings in only its own operators when the factory
-does (`opsClosed_withoutInline`).
+does (`opsClosed_withoutInline`), and its evaluators do not read free-variable annotations
+when the factory's do not (`evalAnnotates_withoutInline`).
 -/
 
 namespace Core.Simplify
@@ -85,14 +87,14 @@ private theorem stripInline_constrFunc (c : List String) (k : LConstr CoreLParam
   rw [ite_eq_left (by simp [constrFunc])]
 
 /-- The fold factory of a well-formed factory is well-formed. -/
-private theorem factoryWF_withoutInline (h : FactoryWF F) : FactoryWF (withoutInline c F) :=
+theorem factoryWF_withoutInline (h : FactoryWF F) : FactoryWF (withoutInline c F) :=
   ⟨fun lf hlf => by
     obtain ⟨g, hg, rfl⟩ := withoutInline_mem_toArray hlf
     exact lfuncWF_stripInline (h.lfuncs_wf g hg)⟩
 
 /-- The fold factory's constructors are well-formed when the factory's are. -/
 private theorem constrWellFormed_withoutInline {tf : @TypeFactory CoreLParams.IDMeta}
-    (h : Factory.ConstrWellFormed F tf) : Factory.ConstrWellFormed (withoutInline c F) tf := by
+    (h : FactoryG.ConstrWellFormed F tf) : FactoryG.ConstrWellFormed (withoutInline c F) tf := by
   intro f hf hc
   obtain ⟨g, hg, rfl⟩ := withoutInline_mem_toArray hf
   rw [stripInline_isConstr] at hc
@@ -102,7 +104,7 @@ private theorem constrWellFormed_withoutInline {tf : @TypeFactory CoreLParams.ID
 /-- The step conditions of evaluator soundness hold of the fold factory when they hold of the
     factory. -/
 private theorem stepWFOn_withoutInline {tyMap : Map CoreIdent LMonoTy}
-    (h : Factory.StepWFOn F tyMap) : Factory.StepWFOn (withoutInline c F) tyMap where
+    (h : FactoryG.StepWFOn F tyMap) : FactoryG.StepWFOn (withoutInline c F) tyMap where
   wt := fun f hf body hb => by
     obtain ⟨a, he⟩ := getElem_strip_eq c F f hf
     rw [he] at hb ⊢
@@ -131,17 +133,26 @@ private theorem stepWFOn_withoutInline {tyMap : Map CoreIdent LMonoTy}
 
 /-- **The conditions of evaluator soundness hold of the fold factory** when they hold of the
     factory. -/
-theorem evalSoundWF_withoutInline (h : Factory.EvalSoundWF F) :
-    Factory.EvalSoundWF (withoutInline c F) := by
+theorem evalSoundWF_withoutInline (h : FactoryG.EvalSoundWF F) :
+    FactoryG.EvalSoundWF (withoutInline c F) := by
   obtain ⟨⟨tf, hwf⟩, hstep⟩ := h
   exact ⟨⟨tf, ⟨factoryWF_withoutInline hwf.factoryWF,
       constrWellFormed_withoutInline hwf.constrWF, hwf.tfWF⟩⟩,
     fun tyMap => stepWFOn_withoutInline (hstep tyMap)⟩
 
+/-- **The fold factory's evaluators do not read free-variable annotations** when the factory's
+    do not: weakening `inline` keeps every function's concrete evaluator. -/
+theorem evalAnnotates_withoutInline (h : FactoryG.EvalAnnotates F) :
+    FactoryG.EvalAnnotates (withoutInline c F) := by
+  intro lf hlf ceval hce md opTy args r A hr
+  obtain ⟨fn, hfn, rfl⟩ := withoutInline_mem_toArray hlf
+  rw [stripInline_concreteEval] at hce
+  exact h fn hfn ceval hce md opTy args r A hr
+
 /-- **The fold factory brings in only its own operators** when the factory does: weakening
     `inline` keeps every function's body, concrete evaluator and name. -/
-theorem opsClosed_withoutInline (h : Factory.OpsClosed F) :
-    Factory.OpsClosed (withoutInline c F) := by
+theorem opsClosed_withoutInline (h : FactoryG.OpsClosed F) :
+    FactoryG.OpsClosed (withoutInline c F) := by
   have hname : ∀ o : CoreIdent, o.name ∈ F → o.name ∈ withoutInline c F :=
     fun o ho => (withoutInline_mem c F _).mpr ho
   refine ⟨fun lf hlf body hb => ?_, fun lf hlf ceval hce md opTy args r hr => ?_⟩

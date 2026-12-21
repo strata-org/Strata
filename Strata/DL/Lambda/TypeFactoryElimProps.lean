@@ -30,7 +30,7 @@ import Strata.Util.ListUtilsProps
 The evaluator of a generated eliminator (`elimConcreteEval`) annotates the recursive calls it
 builds with their eliminator's type at the instance of the evaluated call. This file proves
 that its results are then well typed, so the soundness obligation on the evaluator
-(`LFunc.InterpConsistentEval`) determines the eliminator's interpretation at every
+(`LFuncG.InterpConsistentEval`) determines the eliminator's interpretation at every
 constructor, fields of a datatype of the block included, and with it the meaning of the
 generated testers.
 
@@ -118,7 +118,7 @@ private theorem getArrowArgs_dataDefault {d : LDatatype IDMeta} (h : d.name ≠ 
   · rfl
 
 /-- A datatype of the block has a first position with its type. -/
-private theorem findIdx?_dataDefault_self {block : MutualDatatype IDMeta} {d : LDatatype IDMeta}
+theorem findIdx?_dataDefault_self {block : MutualDatatype IDMeta} {d : LDatatype IDMeta}
     (hmem : d ∈ block) :
     ∃ j, block.findIdx? (dataDefault d == dataDefault ·) = some j := by
   apply Option.isSome_iff_exists.mp
@@ -128,7 +128,7 @@ private theorem findIdx?_dataDefault_self {block : MutualDatatype IDMeta} {d : L
 /-- **The shape of a recursive field type**: a field type that `findRecTy` resolves to the
     datatype `d` is `d` under arrows from its argument types, and `genRecTy` replaces `d` by
     the result type variable of `d`'s position in the block. -/
-private theorem findRecTy_spec {block : MutualDatatype IDMeta} (hna : NoArrowDatatype block) :
+theorem findRecTy_spec {block : MutualDatatype IDMeta} (hna : NoArrowDatatype block) :
     ∀ (ty : LMonoTy) (d : LDatatype IDMeta), findRecTy block ty = some d →
       d ∈ block ∧ ty = LMonoTy.mkArrow' (dataDefault d) ty.getArrowArgs ∧
       ∀ retTyVars, genRecTy block retTyVars ty =
@@ -276,7 +276,7 @@ private theorem elimCaseTypes_length (block : MutualDatatype IDMeta) :
   rw [elimCaseTypes, List.length_map, length_blockConstrs]
 
 /-- Each datatype of the block has a result type variable. -/
-private theorem lt_length_elimRetTyVars {block : MutualDatatype IDMeta} {i : Nat}
+theorem lt_length_elimRetTyVars {block : MutualDatatype IDMeta} {i : Nat}
     (h : i < block.length) :
     i < (elimRetTyVars block).length := by
   rw [elimRetTyVars_length]; exact h
@@ -284,7 +284,7 @@ private theorem lt_length_elimRetTyVars {block : MutualDatatype IDMeta} {i : Nat
 /-- The type of the case function of a constructor: from the constructor's field types and
     the recursive argument types of its recursive fields to the result type variable of its
     datatype. -/
-private theorem elimTy_eq (block : MutualDatatype IDMeta) (retTyVars : List TyIdentifier) (i : Nat)
+theorem elimTy_eq (block : MutualDatatype IDMeta) (retTyVars : List TyIdentifier) (i : Nat)
     (c : LConstr IDMeta) :
     elimTy block retTyVars i c =
       LMonoTy.mkArrow' (.ftvar (retTyVars[i]?.getD ""))
@@ -299,7 +299,7 @@ private theorem elimTy_eq (block : MutualDatatype IDMeta) (retTyVars : List TyId
 
 /-- The substitution of an eliminator call annotated with an instance of its type gives the
     eliminator's type the same instance. -/
-private theorem elimCallSubst_instance {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
+theorem elimCallSubst_instance {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
     (hi : block[i]? = some d) (σ : Subst) :
     ∃ S, elimCallSubst block (some ((elimFuncTy block i d).subst σ)) i = some S ∧
       (elimFuncTy block i d).subst S = (elimFuncTy block i d).subst σ := by
@@ -308,7 +308,7 @@ private theorem elimCallSubst_instance {block : MutualDatatype IDMeta} {i : Nat}
 
 /-- Two substitutions giving the eliminator's type the same instance agree on its result type
     and on every case type. -/
-private theorem elimFuncTy_subst_eq {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
+theorem elimFuncTy_subst_eq {block : MutualDatatype IDMeta} {i : Nat} {d : LDatatype IDMeta}
     {S σ : Subst} (h : (elimFuncTy block i d).subst S = (elimFuncTy block i d).subst σ) :
     (LMonoTy.ftvar ((elimRetTyVars block)[i]?.getD "")).subst S =
         (LMonoTy.ftvar ((elimRetTyVars block)[i]?.getD "")).subst σ ∧
@@ -332,7 +332,7 @@ private theorem mem_zip_range_iff {α : Type} {l : List α} {a : α} {j : Nat} :
 
 /-- When the search for the first constructor of `l` whose name `x` applies finds `(c, i, a)`,
     `(c, i)` is in `l` and `x` is `c` applied to `a`. -/
-private theorem foldr_matchOp_spec [BEq T.Identifier] (x : LExpr T.mono)
+theorem foldr_matchOp_spec [BEq T.Identifier] (x : LExprM T)
     (l : List (LConstr T.IDMeta × Nat)) :
     ∀ c i a, List.foldr (fun (c, i) acc =>
         match LExpr.matchOp x c.name with
@@ -374,9 +374,9 @@ private theorem findSome?_eq_of {α β : Type} {f : α → Option β} {v : β} :
 
 /-- What `matchConstr` returns: the position of the constructor in the block, the constructor,
     the arguments of the application, and those of them whose field type is recursive. -/
-private theorem matchConstr_spec [BEq T.Identifier] {block : MutualDatatype T.IDMeta}
-    {x : LExpr T.mono} {i ci : Nat} {c : LConstr T.IDMeta} {as : List (LExpr T.mono)}
-    {recs : List (LExpr T.mono × LMonoTy)}
+theorem matchConstr_spec [BEq T.Identifier] {block : MutualDatatype T.IDMeta}
+    {x : LExprM T} {i ci : Nat} {c : LConstr T.IDMeta} {as : List (LExprM T)}
+    {recs : List (LExprM T × LMonoTy)}
     (h : matchConstr block x = some (i, ci, c, as, recs)) :
     ∃ d, block[i]? = some d ∧ d.constrs[ci]? = some c ∧
       recs = (as.zip (c.args.map Prod.snd)).filter (fun p => isRecTy block p.2) ∧
@@ -397,11 +397,11 @@ private theorem matchConstr_spec [BEq T.Identifier] {block : MutualDatatype T.ID
     function per constructor of the block. -/
 private theorem elimConcreteEval_isSome [BEq T.Identifier] [Inhabited T.IDMeta]
     {block : MutualDatatype T.IDMeta} (m md : T.Metadata) (opTy : Option LMonoTy)
-    {x : LExpr T.mono} {cases : List (LExpr T.mono)} {i ci : Nat} {c : LConstr T.IDMeta}
-    {as : List (LExpr T.mono)} {recs : List (LExpr T.mono × LMonoTy)}
+    {x : LExprM T} {cases : List (LExprM T)} {i ci : Nat} {c : LConstr T.IDMeta}
+    {as : List (LExprM T)} {recs : List (LExprM T × LMonoTy)}
     (hmc : matchConstr block x = some (i, ci, c, as, recs))
     (hlen : cases.length = blockConstrCount block)
-    {f : LExpr T.mono} (hf : cases[blockConstrIdx block i ci]? = some f) :
+    {f : LExprM T} (hf : cases[blockConstrIdx block i ci]? = some f) :
     elimConcreteEval block i m md opTy (x :: cases) =
       some (f.mkApp m (as ++ recs.filterMap (fun (r, rty) =>
         elimRecCall block r rty cases (elimCallSubst block opTy i) m))) := by
@@ -417,7 +417,7 @@ private theorem elimConcreteEval_isSome [BEq T.Identifier] [Inhabited T.IDMeta]
 
 /-- When the search for the first constructor of `l` whose name `x` applies finds none, `x` is
     an application of no constructor of `l`. -/
-private theorem foldr_matchOp_none [BEq T.Identifier] (x : LExpr T.mono)
+private theorem foldr_matchOp_none [BEq T.Identifier] (x : LExprM T)
     (l : List (LConstr T.IDMeta × Nat)) :
     List.foldr (fun (c, i) acc =>
         match LExpr.matchOp x c.name with
@@ -440,7 +440,7 @@ private theorem foldr_matchOp_none [BEq T.Identifier] (x : LExpr T.mono)
 
 /-- `matchOp` on an operator application recognizes the operator's name. -/
 private theorem matchOp_mkApp_op [DecidableEq T.IDMeta] (mo mc : T.Metadata) (n : T.Identifier)
-    (τ : Option LMonoTy) (ys : List (LExpr T.mono)) (n' : T.Identifier) :
+    (τ : Option LMonoTy) (ys : List (LExprM T)) (n' : T.Identifier) :
     LExpr.matchOp ((LExpr.op mo n τ).mkApp mc ys) n' = if n' = n then some ys else none := by
   simp only [LExpr.matchOp, getLFuncCall_mkApp_op, beq_iff_eq]
 
@@ -449,7 +449,7 @@ private theorem matchOp_mkApp_op [DecidableEq T.IDMeta] (mo mc : T.Metadata) (n 
 private theorem matchConstr_ctorApp [DecidableEq T.IDMeta] {block : MutualDatatype T.IDMeta}
     (hu : ConstrNamesUnique block) {i ci : Nat} {d : LDatatype T.IDMeta} {c : LConstr T.IDMeta}
     (hi : block[i]? = some d) (hci : d.constrs[ci]? = some c) (mo mc : T.Metadata)
-    (τ : Option LMonoTy) (ys : List (LExpr T.mono)) :
+    (τ : Option LMonoTy) (ys : List (LExprM T)) :
     matchConstr block ((LExpr.op mo c.name τ).mkApp mc ys) =
       some (i, ci, c, ys, (ys.zip (c.args.map Prod.snd)).filter (fun p => isRecTy block p.2)) := by
   let x := (LExpr.op mo c.name τ).mkApp mc ys
@@ -504,7 +504,7 @@ variable {T : LExprParams}
 /-- An application of a function to arguments typed at its argument types has its result
     type. -/
 theorem HasTypeA_mkApp {Δ : List LMonoTy} (m : T.Metadata) :
-    ∀ {f : LExpr T.mono} {args : List (LExpr T.mono)} {tys : List LMonoTy} {τ : LMonoTy},
+    ∀ {f : LExprM T} {args : List (LExprM T)} {tys : List LMonoTy} {τ : LMonoTy},
       LExpr.HasTypeA Δ f (LMonoTy.mkArrow' τ tys) → List.Rel₂ (LExpr.HasTypeA Δ) args tys →
       LExpr.HasTypeA Δ (f.mkApp m args) τ
   | _, [], [], _, hf, .nil => by simpa [LExpr.mkApp] using hf
@@ -515,7 +515,7 @@ theorem HasTypeA_mkApp {Δ : List LMonoTy} (m : T.Metadata) :
 /-- An iterated abstraction over `tys` of a body typed under them has the arrow type from
     `tys`. -/
 private theorem HasTypeA_absMulti (m : T.Metadata) :
-    ∀ {tys : List LMonoTy} {Δ : List LMonoTy} {body : LExpr T.mono} {τ : LMonoTy},
+    ∀ {tys : List LMonoTy} {Δ : List LMonoTy} {body : LExprM T} {τ : LMonoTy},
       LExpr.HasTypeA (tys.reverse ++ Δ) body τ →
       LExpr.HasTypeA Δ (LExpr.absMulti m tys body) (LMonoTy.mkArrow' τ tys)
   | [], _, _, _, h => by simpa [LExpr.absMulti] using h
@@ -542,7 +542,7 @@ private theorem getBVars_hasType (m : T.Metadata) :
     · simpa [List.reverse_cons, List.append_assoc] using getBVars_hasType m ts (t :: Δ)
 
 /-- Closed typed expressions keep their types under any binders. -/
-private theorem HasTypeA_rel₂_weaken {Δ : List LMonoTy} {es : List (LExpr T.mono)} {tys : List LMonoTy}
+private theorem HasTypeA_rel₂_weaken {Δ : List LMonoTy} {es : List (LExprM T)} {tys : List LMonoTy}
     (h : List.Rel₂ (LExpr.HasTypeA []) es tys) : List.Rel₂ (LExpr.HasTypeA Δ) es tys :=
   h.imp fun _ _ he => HasTypeA_weaken he (HasTypeA_nil_lcAt he)
 
@@ -552,10 +552,10 @@ private theorem HasTypeA_rel₂_weaken {Δ : List LMonoTy} {es : List (LExpr T.m
     recursive argument type in the cases (`genRecTy`) under `S`: the inner eliminator is
     annotated with its type under `S`. -/
 theorem elimRecCall_hasType [Inhabited T.IDMeta] {block : MutualDatatype T.IDMeta}
-    (hna : NoArrowDatatype block) {S : Subst} (m : T.Metadata) {cases : List (LExpr T.mono)}
+    (hna : NoArrowDatatype block) {S : Subst} (m : T.Metadata) {cases : List (LExprM T)}
     (hcases : List.Rel₂ (LExpr.HasTypeA []) cases ((elimCaseTypes block).map (LMonoTy.subst S)))
     {ty : LMonoTy} {d : LDatatype T.IDMeta} (hf : findRecTy block ty = some d)
-    {r : LExpr T.mono} (hr : LExpr.HasTypeA [] r (ty.subst S)) :
+    {r : LExprM T} (hr : LExpr.HasTypeA [] r (ty.subst S)) :
     ∃ gty, genRecTy block (elimRetTyVars block) ty = some gty ∧
       ∃ e, elimRecCall block r ty cases (some S) m = some e ∧
         LExpr.HasTypeA [] e (gty.subst S) := by
@@ -570,7 +570,7 @@ theorem elimRecCall_hasType [Inhabited T.IDMeta] {block : MutualDatatype T.IDMet
         ((dataDefault d).subst S :: (elimCaseTypes block).map (LMonoTy.subst S))) := by
     simp only [elimInstTy, hj, Option.map_some, elimFuncTy, hβ, Option.getD_some,
       subst_mkArrow', List.map_cons]
-  have hop : LExpr.HasTypeA [] (LExpr.op m (elimFuncName d) (elimInstTy block S d))
+  have hop : LExpr.HasTypeA (L := Identifier T.IDMeta) (I := T.IDMeta) [] (LExpr.op m (elimFuncName d) (elimInstTy block S d))
       (LMonoTy.mkArrow' (LMonoTy.subst S (.ftvar β))
         ((dataDefault d).subst S :: (elimCaseTypes block).map (LMonoTy.subst S))) := by
     rw [hinst]; exact .op
@@ -609,9 +609,9 @@ private theorem rel₂_of_map_right {α β γ : Type} {R : α → γ → Prop} {
 /-- The recursive calls the evaluator builds for the fields of a constructor are typed at the
     recursive argument types of the case function. -/
 private theorem recCalls_hasType [Inhabited T.IDMeta] {block : MutualDatatype T.IDMeta}
-    (hna : NoArrowDatatype block) {S : Subst} (m : T.Metadata) {cases : List (LExpr T.mono)}
+    (hna : NoArrowDatatype block) {S : Subst} (m : T.Metadata) {cases : List (LExprM T)}
     (hcases : List.Rel₂ (LExpr.HasTypeA []) cases ((elimCaseTypes block).map (LMonoTy.subst S))) :
-    ∀ {as : List (LExpr T.mono)} {args : List (Identifier T.IDMeta × LMonoTy)},
+    ∀ {as : List (LExprM T)} {args : List (Identifier T.IDMeta × LMonoTy)},
       List.Rel₂ (fun a f => LExpr.HasTypeA [] a (f.2.subst S)) as args →
       List.Rel₂ (LExpr.HasTypeA [])
         (((as.zip (args.map Prod.snd)).filter (fun p => isRecTy block p.2)).filterMap
@@ -639,17 +639,17 @@ private theorem recCalls_hasType [Inhabited T.IDMeta] {block : MutualDatatype T.
     whose arguments are typed at the constructor's field types and on case functions typed at
     the case types, all under `σ`, the evaluator returns the constructor's case function `f`
     applied to the arguments and the recursive calls (`elimConcreteEval_isSome`). That result
-    has the eliminator's result type under `σ`, which is what `LFunc.InterpConsistentEval`
+    has the eliminator's result type under `σ`, which is what `LFuncG.InterpConsistentEval`
     needs to constrain the eliminator at the constructor. -/
 theorem elimConcreteEval_hasType [BEq T.Identifier] [Inhabited T.IDMeta]
     {block : MutualDatatype T.IDMeta} (hna : NoArrowDatatype block) (m : T.Metadata)
     {i : Nat} {d : LDatatype T.IDMeta} (hi : block[i]? = some d) (σ : Subst)
-    {x : LExpr T.mono} {cases : List (LExpr T.mono)} {ci : Nat} {c : LConstr T.IDMeta}
-    {as : List (LExpr T.mono)} {recs : List (LExpr T.mono × LMonoTy)}
+    {x : LExprM T} {cases : List (LExprM T)} {ci : Nat} {c : LConstr T.IDMeta}
+    {as : List (LExprM T)} {recs : List (LExprM T × LMonoTy)}
     (hmc : matchConstr block x = some (i, ci, c, as, recs))
     (has : List.Rel₂ (fun a f => LExpr.HasTypeA [] a (f.2.subst σ)) as c.args)
     (hcases : List.Rel₂ (LExpr.HasTypeA []) cases ((elimCaseTypes block).map (LMonoTy.subst σ)))
-    {f : LExpr T.mono} (hf : cases[blockConstrIdx block i ci]? = some f) :
+    {f : LExprM T} (hf : cases[blockConstrIdx block i ci]? = some f) :
     LExpr.HasTypeA [] (f.mkApp m (as ++ recs.filterMap (fun (r, rty) =>
         elimRecCall block r rty cases (elimCallSubst block (some ((elimFuncTy block i d).subst σ)) i)
           m)))
@@ -726,7 +726,7 @@ private theorem elimFuncs_instTy [Inhabited T.IDMeta] [BEq T.Identifier]
     fe.instTy σ = (elimFuncTy block i d).subst σ := by
   obtain ⟨d', hd', _, _, hout, hins⟩ := getElem?_elimFuncs h
   rw [hi] at hd'; cases hd'
-  simp only [LFunc.instTy, hout, hins, elimFuncTy, subst_mkArrow', List.map_cons]
+  simp only [LFuncG.instTy, hout, hins, elimFuncTy, subst_mkArrow', List.map_cons]
 
 end ElimFuncs
 
@@ -798,11 +798,11 @@ variable {T : LExprParams}
     variables holds of the result of the eliminator's evaluator at a constructor: the case `f`
     applied to the constructor's arguments `ys` and to the recursive calls (`elimRecCall`), when
     it holds of `ys` and of the case functions `cases`. -/
-private theorem elimResult_closed [Inhabited T.IDMeta] (P : LExpr T.mono → Prop)
+private theorem elimResult_closed [Inhabited T.IDMeta] (P : LExprM T → Prop)
     (happ : ∀ m a b, P a → P b → P (.app m a b)) (habs : ∀ m n t b, P b → P (.abs m n t b))
     (hop : ∀ m n t, P (.op m n t)) (hbv : ∀ m i, P (.bvar m i))
-    {block : MutualDatatype T.IDMeta} {ys cases : List (LExpr T.mono)} {L : List LMonoTy}
-    {S : Option Subst} {m : T.Metadata} {f : LExpr T.mono} {g : Nat}
+    {block : MutualDatatype T.IDMeta} {ys cases : List (LExprM T)} {L : List LMonoTy}
+    {S : Option Subst} {m : T.Metadata} {f : LExprM T} {g : Nat}
     (hys : ∀ y ∈ ys, P y) (hcases : ∀ a ∈ cases, P a) (hf : cases[g]? = some f) :
     P (f.mkApp m (ys ++ ((ys.zip L).filter (fun p => isRecTy block p.2)).filterMap
       (fun (r, rty) => elimRecCall block r rty cases S m))) := by
@@ -823,15 +823,15 @@ private theorem elimResult_closed [Inhabited T.IDMeta] (P : LExpr T.mono → Pro
 /-- Free-variable substitution (`LExpr.substFvars`) distributes over the result of the
     eliminator's evaluator at a constructor. -/
 private theorem substFvars_elimResult [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
-    (B : Map T.Identifier (LExpr T.mono)) {block : MutualDatatype T.IDMeta}
-    {ys cases : List (LExpr T.mono)} {L : List LMonoTy} {S : Option Subst} {m : T.Metadata}
-    {f : LExpr T.mono} :
+    (B : Map T.Identifier (LExprM T)) {block : MutualDatatype T.IDMeta}
+    {ys cases : List (LExprM T)} {L : List LMonoTy} {S : Option Subst} {m : T.Metadata}
+    {f : LExprM T} :
     (f.mkApp m (ys ++ ((ys.zip L).filter (fun p => isRecTy block p.2)).filterMap
       (fun (r, rty) => elimRecCall block r rty cases S m))).substFvars B =
     (f.substFvars B).mkApp m (ys.map (·.substFvars B) ++
       (((ys.map (·.substFvars B)).zip L).filter (fun p => isRecTy block p.2)).filterMap
         (fun (r, rty) => elimRecCall block r rty (cases.map (·.substFvars B)) S m)) := by
-  have habs : ∀ (tys : List LMonoTy) (b : LExpr T.mono),
+  have habs : ∀ (tys : List LMonoTy) (b : LExprM T),
       (LExpr.absMulti m tys b).substFvars B = LExpr.absMulti m tys (b.substFvars B) := by
     intro tys b
     induction tys with
@@ -901,32 +901,32 @@ private theorem find?_argBinds [DecidableEq T.IDMeta] [Inhabited T.IDMeta] {α :
 
 /-- Free variables `argName k, argName (k + 1), …` standing for the expressions `zs`, each with
     the metadata of its expression and annotated with its type in `tys`. -/
-private def freeFor [Inhabited T.IDMeta] : Nat → List (LExpr T.mono) → List LMonoTy →
-    List (LExpr T.mono)
-  | k, z :: zs, t :: ts => .fvar z.metadata (argName k) (some t) :: freeFor (k + 1) zs ts
+private def freeFor [Inhabited T.IDMeta] : Nat → List (LExprM T) → List LMonoTy →
+    List (LExprM T)
+  | k, z :: zs, t :: ts => .read z.metadata (argName k) (some t) :: freeFor (k + 1) zs ts
   | _, _, _ => []
 
 /-- The free variables standing for expressions typed by `g` have the same types. -/
 private theorem freeFor_ty [Inhabited T.IDMeta] {α : Type} {g : α → LMonoTy} :
-    ∀ (k : Nat) {zs : List (LExpr T.mono)} {as : List α},
+    ∀ (k : Nat) {zs : List (LExprM T)} {as : List α},
       List.Rel₂ (fun z a => LExpr.HasTypeA [] z (g a)) zs as →
       List.Rel₂ (fun v a => LExpr.HasTypeA [] v (g a)) (freeFor k zs (as.map g)) as
   | _, _, _, .nil => .nil
-  | k, _, _, .cons _ h => .cons .fvar (freeFor_ty (k + 1) h)
+  | k, _, _, .cons _ h => .cons (.read (fun c hc => by simp at hc)) (freeFor_ty (k + 1) h)
 
 /-- The free variables hold no constant, so they are `ctorsIn` in every factory. -/
 private theorem freeFor_ctorsIn [Inhabited T.IDMeta] {F : Factory T} :
-    ∀ (k : Nat) (zs : List (LExpr T.mono)) (ts : List LMonoTy),
+    ∀ (k : Nat) (zs : List (LExprM T)) (ts : List LMonoTy),
       ∀ v ∈ freeFor k zs ts, v.CtorsIn F
   | k, _ :: zs, _ :: ts, v, h => by
     rcases List.mem_cons.1 h with rfl | h
-    · exact LExpr.ctorsIn_fvar
+    · exact LExpr.ctorsIn_readVar
     · exact freeFor_ctorsIn (k + 1) zs ts v h
   | _, [], _, _, h | _, _ :: _, [], _, h => by simp [freeFor] at h
 
 /-- The free variables are annotated as `tyMap` binds their names. -/
 private theorem freeFor_annotated [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
-    {tyMap : Map T.Identifier LMonoTy} : ∀ (k : Nat) (zs : List (LExpr T.mono))
+    {tyMap : Map T.Identifier LMonoTy} : ∀ (k : Nat) (zs : List (LExprM T))
       (ts : List LMonoTy), (∀ j t, ts[j]? = some t → tyMap.find? (argName (k + j)) = some t) →
       ∀ v ∈ freeFor k zs ts, fvars_annotated_by tyMap v
   | k, _ :: zs, t :: ts, h, v, hv => by
@@ -943,7 +943,7 @@ private theorem freeFor_annotated [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
 
 /-- Substituting the expressions for their free variables gives back the expressions. -/
 private theorem freeFor_substFvars [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
-    {B : Map T.Identifier (LExpr T.mono)} : ∀ (k : Nat) {zs : List (LExpr T.mono)}
+    {B : Map T.Identifier (LExprM T)} : ∀ (k : Nat) {zs : List (LExprM T)}
       {ts : List LMonoTy}, zs.length = ts.length →
       (∀ j < zs.length, B.find? (argName (k + j)) = zs[j]?) →
       (freeFor k zs ts).map (·.substFvars B) = zs
@@ -965,7 +965,7 @@ private theorem freeFor_substFvars [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     substituted variables take the values of their replacements (`substFvars_denote`). -/
 private theorem denoteArgs_substFvars [DecidableEq T.IDMeta] {tc : TyConstrInterp}
     {op : OpInterp tc} {fvarVal : FreeVarVal T tc} {vt : TyVarVal}
-    {B : List (T.Identifier × LExpr T.mono)} {sB : List (Identifier T.IDMeta × LSort)}
+    {B : List (T.Identifier × LExprM T)} {sB : List (Identifier T.IDMeta × LSort)}
     {tys : List LMonoTy} (hA : HList (SortDenote tc) (sB.map Prod.snd))
     (h_keys : B.map Prod.fst = sB.map Prod.fst) (h_len : B.length = sB.length)
     (h_tys_len : tys.length = B.length)
@@ -973,8 +973,8 @@ private theorem denoteArgs_substFvars [DecidableEq T.IDMeta] {tc : TyConstrInter
     (h_wt : List.Rel₂ (LExpr.HasTypeA []) (B.map Prod.snd) tys)
     (h_denotes : hA = HList.cast h_sorts.symm
       (denoteArgs tc op fvarVal vt .nil (B.map Prod.snd) tys h_wt))
-    (h_lc : ∀ (k : T.Identifier) (v : LExpr T.mono), Map.find? B k = some v → v.lcAt 0 = true) :
-    ∀ {es : List (LExpr T.mono)} {ts : List LMonoTy} (h : List.Rel₂ (LExpr.HasTypeA []) es ts)
+    (h_lc : ∀ (k : T.Identifier) (v : LExprM T), Map.find? B k = some v → v.lcAt 0 = true) :
+    ∀ {es : List (LExprM T)} {ts : List LMonoTy} (h : List.Rel₂ (LExpr.HasTypeA []) es ts)
       (h' : List.Rel₂ (LExpr.HasTypeA []) (es.map (·.substFvars B)) ts),
       (∀ e ∈ es, fvars_annotated_by ((B.map Prod.fst).zip tys) e) →
       denoteArgs tc op fvarVal vt .nil (es.map (·.substFvars B)) ts h' =
@@ -997,11 +997,11 @@ private theorem elimConcreteEval_ctor_typed [DecidableEq T.IDMeta] [Inhabited T.
     {m : T.Metadata} {i : Nat} {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe)
     {d : LDatatype T.IDMeta} (hi : block[i]? = some d) {ci : Nat} {c : LConstr T.IDMeta}
     (hci : d.constrs[ci]? = some c) (σ : Subst) (mo mc md : T.Metadata)
-    {ys : List (LExpr T.mono)}
+    {ys : List (LExprM T)}
     (hys : List.Rel₂ (fun y a => LExpr.HasTypeA [] y (a.2.subst σ)) ys c.args)
-    {cases : List (LExpr T.mono)}
+    {cases : List (LExprM T)}
     (hcases : List.Rel₂ (LExpr.HasTypeA []) cases ((elimCaseTypes block).map (LMonoTy.subst σ)))
-    {f : LExpr T.mono} (hf : cases[blockConstrIdx block i ci]? = some f) :
+    {f : LExprM T} (hf : cases[blockConstrIdx block i ci]? = some f) :
     let x := (LExpr.op mo c.name
       (some ((LMonoTy.mkArrow' (dataDefault d) (c.args.map Prod.snd)).subst σ))).mkApp mc ys
     let r := f.mkApp m (ys ++ ((ys.zip (c.args.map Prod.snd)).filter
@@ -1035,7 +1035,7 @@ private theorem elimConcreteEval_ctor_typed [DecidableEq T.IDMeta] [Inhabited T.
     datatype) applied to arguments `ys` typed at its field types under `σ` and annotated at its
     type under `σ`, and case functions `cases` typed at the case types under `σ`. The evaluator
     returns `c`'s case `f` applied to `ys` and to the recursive calls `rs`; the call and the
-    result are well typed; so `LFunc.InterpConsistentEval` equates the interpretation of `fe` on
+    result are well typed; so `LFuncG.InterpConsistentEval` equates the interpretation of `fe` on
     the denotations of the arguments with the denotation of the result. This holds for every
     constructor, including those with fields of a datatype of the block, and for all arguments
     `ys` and `cases`, whatever datatype values they hold. -/
@@ -1043,14 +1043,14 @@ theorem elimConcreteEval_ctor_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     {tc : TyConstrInterp} {op : OpInterp tc} {block : MutualDatatype T.IDMeta}
     (hna : NoArrowDatatype block) (hu : ConstrNamesUnique block) {m : T.Metadata} {i : Nat}
     {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe) {F : Factory T}
-    (hIC : LFunc.InterpConsistentEval tc op F fe (elimConcreteEval block i m))
+    (hIC : LFuncG.InterpConsistentEval tc op F fe (elimConcreteEval block i m))
     {d : LDatatype T.IDMeta} (hi : block[i]? = some d) {ci : Nat} {c : LConstr T.IDMeta}
     (hci : d.constrs[ci]? = some c) (σ : Subst) (mo mc md : T.Metadata)
-    {ys : List (LExpr T.mono)}
+    {ys : List (LExprM T)}
     (hys : List.Rel₂ (fun y a => LExpr.HasTypeA [] y (a.2.subst σ)) ys c.args)
-    {cases : List (LExpr T.mono)}
+    {cases : List (LExprM T)}
     (hcases : List.Rel₂ (LExpr.HasTypeA []) cases ((elimCaseTypes block).map (LMonoTy.subst σ)))
-    {f : LExpr T.mono} (hf : cases[blockConstrIdx block i ci]? = some f) :
+    {f : LExprM T} (hf : cases[blockConstrIdx block i ci]? = some f) :
     let x := (LExpr.op mo c.name
       (some ((LMonoTy.mkArrow' (dataDefault d) (c.args.map Prod.snd)).subst σ))).mkApp mc ys
     let inTys := (fe.inputs.map Prod.snd).map (LMonoTy.subst σ)
@@ -1076,7 +1076,7 @@ theorem elimConcreteEval_ctor_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
   let n := ys.length
   let ys' := freeFor 0 ys yTys
   let cases' := freeFor n cases cTys
-  let B : Map T.Identifier (LExpr T.mono) := argBinds (T := T) 0 (ys ++ cases)
+  let B : Map T.Identifier (LExprM T) := argBinds (T := T) 0 (ys ++ cases)
   let tysB := yTys ++ cTys
   have hyl : ys.length = yTys.length := by simpa [yTys] using hys.length_eq
   have hcl : cases.length = cTys.length := hcases.length_eq
@@ -1148,7 +1148,7 @@ theorem elimConcreteEval_ctor_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
     (freeFor_ctorsIn n cases cTys) hf'
   have hxG : x'.CtorsIn F :=
     LExpr.ctorsIn_mkApp mc LExpr.ctorsIn_op (freeFor_ctorsIn 0 ys yTys)
-  unfold LFunc.InterpConsistentEval at hIC
+  unfold LFuncG.InterpConsistentEval at hIC
   have hden := hIC vt (fvarVal.withArgs sB hA) md σ (x' :: cases') _ heval'
     (List.forall_mem_cons.2 ⟨hxG, freeFor_ctorsIn n cases cTys⟩) hrG h_args' h_res'
   -- Substituting `ys` and `cases` back gives the call and the result.
@@ -1173,7 +1173,7 @@ theorem elimConcreteEval_ctor_interp [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
 /-- A typed application of a function to arguments types the function at an arrow from types
     of the arguments. -/
 private theorem HasTypeA_mkApp_inv {Δ : List LMonoTy} (m : T.Metadata) :
-    ∀ {f : LExpr T.mono} {args : List (LExpr T.mono)} {τ : LMonoTy},
+    ∀ {f : LExprM T} {args : List (LExprM T)} {τ : LMonoTy},
       LExpr.HasTypeA Δ (f.mkApp m args) τ →
       ∃ tys, LExpr.HasTypeA Δ f (LMonoTy.mkArrow' τ tys) ∧ List.Rel₂ (LExpr.HasTypeA Δ) args tys
   | _, [], _, h => ⟨[], by simpa [LExpr.mkApp] using h, .nil⟩
@@ -1188,7 +1188,7 @@ private theorem HasTypeA_mkApp_inv {Δ : List LMonoTy} (m : T.Metadata) :
 private theorem denote_mkApp_const {tc : TyConstrInterp} {op : OpInterp tc}
     {fvarVal : FreeVarVal T tc} {vt : TyVarVal} {b : Bool} {mb m' m2 : T.Metadata} :
     ∀ (ts : List LMonoTy) {Δ Δ' : List LMonoTy} (bv : BVarVal tc vt Δ) (bv' : BVarVal tc vt Δ')
-      (g : LExpr T.mono) (as : List (LExpr T.mono))
+      (g : LExprM T) (as : List (LExprM T))
       (hg : LExpr.HasTypeA Δ g (LMonoTy.mkArrow' .bool ts))
       (hA : LExpr.HasTypeA Δ' (LExpr.absMulti m' ts (.const mb (.boolConst b)))
         (LMonoTy.mkArrow' .bool ts)),
@@ -1230,12 +1230,12 @@ theorem elimConcreteEval_ctor_interp_const [DecidableEq T.IDMeta] [Inhabited T.I
     {tc : TyConstrInterp} {op : OpInterp tc} {block : MutualDatatype T.IDMeta}
     (hna : NoArrowDatatype block) (hu : ConstrNamesUnique block) {m : T.Metadata} {i : Nat}
     {fe : LFunc T} (hfe : (elimFuncs block m)[i]? = some fe) {F : Factory T}
-    (hIC : LFunc.InterpConsistentEval tc op F fe (elimConcreteEval block i m))
+    (hIC : LFuncG.InterpConsistentEval tc op F fe (elimConcreteEval block i m))
     {d : LDatatype T.IDMeta} (hi : block[i]? = some d) {ci : Nat} {c : LConstr T.IDMeta}
     (hci : d.constrs[ci]? = some c) (σ : Subst) (mo mc : T.Metadata)
-    {ys : List (LExpr T.mono)}
+    {ys : List (LExprM T)}
     (hys : List.Rel₂ (fun y a => LExpr.HasTypeA [] y (a.2.subst σ)) ys c.args)
-    {cases : List (LExpr T.mono)}
+    {cases : List (LExprM T)}
     (hcases : List.Rel₂ (LExpr.HasTypeA []) cases ((elimCaseTypes block).map (LMonoTy.subst σ)))
     {m' mb : T.Metadata} {tys : List LMonoTy} {b : Bool}
     (hf : cases[blockConstrIdx block i ci]? = some (LExpr.absMulti m' tys (.const mb (.boolConst b))))
@@ -1273,7 +1273,7 @@ theorem elimConcreteEval_ctor_interp_const [DecidableEq T.IDMeta] [Inhabited T.I
     order, the constant function that is `true` exactly at `c`, over the argument types of the
     constructor's case type under `elimBoolSubst`. -/
 @[expose] def testerCases (block : MutualDatatype T.IDMeta) (c : LConstr T.IDMeta)
-    (m : T.Metadata) : List (LExpr T.mono) :=
+    (m : T.Metadata) : List (LExprM T) :=
   (blockConstrs block).map fun p =>
     LExpr.absMulti m
       ((p.2.args.map Prod.snd ++
@@ -1285,7 +1285,7 @@ theorem elimConcreteEval_ctor_interp_const [DecidableEq T.IDMeta] [Inhabited T.I
     its type (`elimInstTy_elimBoolSubst`), applied to the input and to the tester's case
     functions. -/
 theorem testerFuncBody_eq [Inhabited T.IDMeta] (block : MutualDatatype T.IDMeta)
-    (d : LDatatype T.IDMeta) (c : LConstr T.IDMeta) (input : LExpr T.mono) (m : T.Metadata) :
+    (d : LDatatype T.IDMeta) (c : LConstr T.IDMeta) (input : LExprM T) (m : T.Metadata) :
     testerFuncBody block d c input m =
       (LExpr.op m (elimFuncName d) (elimInstTy block (elimBoolSubst block) d)).mkApp
         m (input :: testerCases block c m) := by rfl
@@ -1297,7 +1297,7 @@ theorem testerCases_hasType (block : MutualDatatype T.IDMeta) (c : LConstr T.IDM
       ((elimCaseTypes block).map (LMonoTy.subst (elimBoolSubst block))) := by
   rw [elimCaseTypes, List.map_map, testerCases]
   have : ∀ (l : List (Nat × LConstr T.IDMeta)), (∀ p ∈ l, p ∈ blockConstrs block) →
-      List.Rel₂ (LExpr.HasTypeA [])
+      List.Rel₂ (LExpr.HasTypeA (L := Identifier T.IDMeta) (I := T.IDMeta) [])
         (l.map fun p => LExpr.absMulti m
           ((p.2.args.map Prod.snd ++
             p.2.args.filterMap fun a => genRecTy block (elimRetTyVars block) a.2).map

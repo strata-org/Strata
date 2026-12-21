@@ -12,6 +12,7 @@ public import Strata.Languages.Core.TypeDecl
 public import Strata.Languages.Core.Axiom
 import Strata.Languages.Core.NameMangling
 import Strata.Util.DecidableEq
+import Strata.Util.Name
 public import Strata.DL.Lambda.LExprTraversal
 public import Strata.Languages.Core.DDMTransform.FormatCore
 
@@ -179,6 +180,18 @@ def Decl.const (name : Expression.Ident) (ty : Lambda.LMonoTy)
     (md : MetaData Expression := .empty) : Decl :=
   .func (Function.const name ty value attr) md
 
+/-- The declarations of `f` with its axioms moved out of it, for a place where the axioms
+must come after other declarations: the function declaration of `f` without axioms, and a
+program axiom for each axiom of `f`, in order. The `i`-th axiom is named `<f>_axiom_<i>`,
+made fresh against `taken` and the names picked before it (`Strata.Name.freshNames`), so
+`taken` must hold every name of the program. Also returns `taken` with the new names. -/
+def Decl.funcAndAxioms (f : Function) (taken : Std.HashSet String) :
+    Decl × List Decl × Std.HashSet String :=
+  let (names, taken') := Strata.Name.freshNames taken
+    (f.axioms.zipIdx.map fun (_, i) => s!"{f.name.name}_axiom_{i}")
+  (.func { f with axioms := [] } .empty,
+    (f.axioms.zip names).map fun (e, n) => .ax { name := n, e } .empty, taken')
+
 /-- The declaration of the opaque type `name`, which takes no type parameters. -/
 def Decl.opaqueType (name : String) : Decl :=
   .type (.con { name := name, params := [] }) .empty
@@ -259,15 +272,10 @@ def Program.init : Program :=
 instance : Inhabited Program where
   default := .init
 
-/-- The names of the types the program declares, at the top level or inside a structured
-    procedure body. -/
+/-- The names of the types the program declares. -/
 def Program.typeNames (p : Program) : List String :=
   p.decls.flatMap fun
     | .type td _ => td.names.map (·.name)
-    | .proc proc _ =>
-      match proc.body with
-      | .structured ss _ => (Imperative.Block.localTypeDecls ss).map (·.name)
-      | .cfg _ _ | .abstract => []
     | _ => []
 
 /-- The type names in the signatures of the procedures of `P`. -/
@@ -329,14 +337,17 @@ def numberAfter (names pfxs : List String) : Nat :=
   | _ => decl.addFunctionsToFactory factory
 
 /-- The initial expression factory visible at entry to the procedure named
-    `procName`: Core's built-ins extended with the functions declared before that
-    procedure, and with the constructors, testers, destructors and eliminators of the
-    datatypes declared before it (`Decl.addToRuntimeFactory`). Later declarations are
-    intentionally excluded. `pushIfNew` makes this total on malformed programs; program
-    type checking rejects the name collisions that it would otherwise ignore. -/
+    `procName`: the factory `base` (by default Core's built-ins) extended with the functions
+    declared before that procedure, and with the constructors, testers, destructors and
+    eliminators of the datatypes declared before it (`Decl.addToRuntimeFactory`). Later
+    declarations are intentionally excluded. `pushIfNew` makes this total on malformed
+    programs; program type checking rejects the name collisions that it would otherwise
+    ignore. A pipeline phase that stores functions in the factory of its state, outside the
+    program, reads its output over that factory as `base`. -/
 @[expose] def Program.factoryBeforeProcedure
-    (p : Program) (procName : String) : Lambda.Factory CoreLParams :=
-  (p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory Core.Factory
+    (p : Program) (procName : String) (base : Lambda.Factory CoreLParams := Core.Factory) :
+    Lambda.Factory CoreLParams :=
+  (p.declsBeforeProcedure procName).foldl Decl.addToRuntimeFactory base
 
 def Program.eraseTypes (p : Program) : Program :=
   { p with decls := p.decls.map Decl.eraseTypes }
@@ -478,9 +489,24 @@ def _root_.Imperative.MetaData.terminationObligation? (md : MetaData Expression)
   let i :: n :: f := s.splitOn "/" | none
   pure ("/".intercalate f, ← i.toNat?, ← n.toNat?)
 
+/-- The metadata field of `terminationRefusalMark`. -/
+def terminationRefusalField : MetaDataElem.Field Expression := .label "terminationRefusal"
+
+/-- Marks a lemma `false` that termination checking generates for a use of a recursive function
+    that its measure cannot check, so that the function's termination check fails there. Every
+    procedure filter keeps such a lemma (`FilterProcedures.run`), so that selective verification
+    still refuses the function. Only Lean code sets it: the Core parser refuses it as an
+    annotation (`reservedMetaDataKeys`). -/
+def terminationRefusalMark : MetaDataElem Expression :=
+  { fld := terminationRefusalField, value := .switch true }
+
+/-- Whether `md` carries a termination refusal mark (`terminationRefusalMark`). -/
+def _root_.Imperative.MetaData.isTerminationRefusal (md : MetaData Expression) : Bool :=
+  (md.findElem terminationRefusalField).isSome
+
 /-- The annotation keys the Core parser refuses: the marks only Lean code sets
-    (`terminationMark`). -/
-def reservedMetaDataKeys : List String := ["terminationObligation"]
+    (`terminationMark`, `terminationRefusalMark`). -/
+def reservedMetaDataKeys : List String := ["terminationObligation", "terminationRefusal"]
 
 /-- The names of the program-level facts a program declares, which every obligation extracted
     from it assumes under these labels: its axioms and its `distinct` declarations. -/
@@ -616,7 +642,7 @@ statement. -/
          blk.md.exprs ++
          match blk.transfer with
          | .condGoto p _ _ _ => [p]
-         | .finish _ => []
+         | .finish _ | .nondetGoto .. => []
      | .abstract => [])
   | Core.Decl.func f _md => f.exprs
   | Core.Decl.recFuncBlock fs _md => fs.flatMap (·.exprs)
@@ -637,12 +663,6 @@ structure NameUnion where
 instance : Append NameUnion :=
   ⟨fun a b => ⟨b.names.fold (init := a.names) fun s n => s.insert n⟩⟩
 
-/-- A flag, joined by `||`: an accumulator for a fold over subterms. -/
-structure AnyFlag where
-  flag : Bool := false
-
-instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
-
 /-- The names of the operators `e` applies, visiting each physically distinct subterm once,
     so a term whose subterms are shared, as after symbolic evaluation, costs one walk of
     its graph rather than of its tree. -/
@@ -655,11 +675,7 @@ instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
 
 /-- Whether `e` contains an abstraction, visiting each physically distinct subterm once. -/
 @[expose] def Expression.hasAbsShared (e : Expression.Expr) : Bool :=
-  (Lambda.LExpr.Traversal.visitDFSPtrCached .preorder
-    (fun (e : Expression.Expr) => match e with
-      | .abs .. => (⟨true⟩ : AnyFlag)
-      | _ => ⟨false⟩)
-    e).flag
+  Lambda.LExpr.Traversal.anySubterm (· matches .abs ..) e
 
 /-- The expressions of `p` the SMT back end can read: every expression of a procedure,
     an axiom, a lemma and a `distinct` declaration, which make the obligations and
@@ -729,15 +745,10 @@ def Program.arityIn (arities : Std.HashMap String Nat) (F : @Lambda.Factory Core
   lookup name <|> lookup (Core.NameMangling.demangledBaseNameAnyPrefix name)
 
 /-- `f` applied to every expression of a declaration. A procedure's CFG body is covered: its
-    commands, transfer guards and block metadata, which `Procedure.mapExprs` leaves unchanged. -/
+    commands, transfer guards and block metadata (`Procedure.mapAllExprs`). -/
 def Decl.mapExprs (f : Expression.Expr → Expression.Expr) (d : Decl) : Decl :=
   match d with
-  | .proc q md =>
-    let q := Procedure.mapExprs f q
-    let body := match q.body with
-      | .cfg g o => .cfg (DetCFG.mapCmdsGuards g (Command.mapExpr f) f) o
-      | b => b
-    .proc { q with body } md
+  | .proc q md => .proc (q.mapAllExprs f) md
   | .func fn md => .func (fn.mapExprs f) md
   | .recFuncBlock fs md => .recFuncBlock (fs.map (·.mapExprs f)) md
   | .ax a md => .ax { a with e := f a.e } md

@@ -40,9 +40,10 @@ def irrelevantAxiomsPipelinePhase (functions : List String) : PipelinePhase wher
   unproved := ProgramFactSet.empty
   preserves_ok := by
     intro f hf _ p _ _ hp _ _ _ hrun
-    refine irrelevantAxioms_keeps ?_ hrun hp
-    rintro rfl
-    exact absurd hf (by decide)
+    refine irrelevantAxioms_keeps ?_ ?_ hrun hp
+    · rintro rfl
+      exact absurd hf (by decide)
+    · revert hf; cases f <;> decide
 
 end -- public section
 

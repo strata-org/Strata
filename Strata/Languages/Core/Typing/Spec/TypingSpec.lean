@@ -125,7 +125,7 @@ inductive CmdExtWellTyped (C : LContext CoreLParams) (P : Program) :
       (∀ i (hi : i < (CallArg.getInputExprs callArgs).length)
            (hj : i < proc.header.inputs.values.length),
         match (CallArg.getInputExprs callArgs)[i] with
-        | .fvar _ x none => ts.find? x =
+        | .read _ x none => ts.find? x =
             some (.forAll [] (LMonoTy.subst (HMaps.ofScopes [σ]) (proc.header.inputs.values[i])))
         | e => ExprWellTyped C ts e
             (LMonoTy.subst (HMaps.ofScopes [σ]) (proc.header.inputs.values[i]))) →
@@ -151,70 +151,62 @@ inductive CmdExtWellTyped (C : LContext CoreLParams) (P : Program) :
 
 mutual
 
-/-- Well-typedness of statements: under program `P`, from context `C`, variable scopes
-    `ts` and enclosing block labels `L`, to `C'` and `ts'`. -/
+/-- Well-typedness of statements: under program `P`, in context `C`, from variable scopes
+    `ts` and enclosing block labels `L`, to `ts'`. Statements declare no types, so `C` is the
+    same for every statement. -/
 inductive StatementWellTyped (P : Program) :
-    LContext CoreLParams → TypeScopes → List String → Statement →
-    LContext CoreLParams → TypeScopes → Prop where
+    LContext CoreLParams → TypeScopes → List String → Statement → TypeScopes → Prop where
   /-- An extended command typed by `CmdExtWellTyped`. -/
   | cmd : ∀ C ts L c ts',
       CmdExtWellTyped C P ts c ts' →
-      StatementWellTyped P C ts L (.cmd c) C ts'
+      StatementWellTyped P C ts L (.cmd c) ts'
   /-- A block whose label is not an enclosing one and whose body is typed with its label
       enclosing; its declarations end with it. -/
-  | block : ∀ C ts C_body ts_body L label body md ts',
+  | block : ∀ C ts ts_body L label body md ts',
       label ∉ L →
-      StatementsWellTyped P C ts (label :: L) body C_body ts_body →
+      StatementsWellTyped P C ts (label :: L) body ts_body →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.block label body md) C ts'
+      StatementWellTyped P C ts L (.block label body md) ts'
   /-- A conditional on a boolean with typed branches. -/
-  | ite_det : ∀ C ts C_t ts_t C_e ts_e L cond thenb elseb md ts',
+  | ite_det : ∀ C ts ts_t ts_e L cond thenb elseb md ts',
       ExprWellTyped C ts cond .bool →
-      StatementsWellTyped P C ts L thenb C_t ts_t →
-      StatementsWellTyped P C ts L elseb C_e ts_e →
+      StatementsWellTyped P C ts L thenb ts_t →
+      StatementsWellTyped P C ts L elseb ts_e →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.ite (.det cond) thenb elseb md) C ts'
+      StatementWellTyped P C ts L (.ite (.det cond) thenb elseb md) ts'
   /-- A nondeterministic choice between typed branches. -/
-  | ite_nondet : ∀ C ts C_t ts_t C_e ts_e L thenb elseb md ts',
-      StatementsWellTyped P C ts L thenb C_t ts_t →
-      StatementsWellTyped P C ts L elseb C_e ts_e →
+  | ite_nondet : ∀ C ts ts_t ts_e L thenb elseb md ts',
+      StatementsWellTyped P C ts L thenb ts_t →
+      StatementsWellTyped P C ts L elseb ts_e →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.ite .nondet thenb elseb md) C ts'
+      StatementWellTyped P C ts L (.ite .nondet thenb elseb md) ts'
   /-- A loop with a boolean guard if deterministic, an integer measure if any, boolean invariants
       and a typed body. -/
-  | loop : ∀ C ts C_body ts_body L guard measure invariants body md ts',
+  | loop : ∀ C ts ts_body L guard measure invariants body md ts',
       (∀ g, guard = .det g → ExprWellTyped C ts g .bool) →
       (∀ m, measure = some m → ExprWellTyped C ts m .int) →
       (∀ p, p ∈ invariants → ExprWellTyped C ts p.2 .bool) →
-      StatementsWellTyped P C ts L body C_body ts_body →
+      StatementsWellTyped P C ts L body ts_body →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.loop guard measure invariants body md) C ts'
+      StatementWellTyped P C ts L (.loop guard measure invariants body md) ts'
   /-- An exit to an enclosing block. -/
   | exit : ∀ C ts L label md ts',
       label ∈ L →
       HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.exit label md) C ts'
-  /-- A type declaration, not named like a type declared in `P`, that adds a new known type to
-      `C`. -/
-  | typeDecl : ∀ C C' ts L tc md ts',
-      (∀ n ∈ programNamesOfKind P .type, n.name ≠ tc.name) →
-      C.addKnownTypeWithError { name := tc.name, metadata := tc.numargs } default = .ok C' →
-      HMaps.Equiv ts' ts →
-      StatementWellTyped P C ts L (.typeDecl tc md) C' ts'
+      StatementWellTyped P C ts L (.exit label md) ts'
 
-/-- Well-typedness of statement lists, threading known types and variable scopes. -/
+/-- Well-typedness of statement lists in context `C`, threading variable scopes. -/
 inductive StatementsWellTyped (P : Program) :
-    LContext CoreLParams → TypeScopes → List String → List Statement →
-    LContext CoreLParams → TypeScopes → Prop where
+    LContext CoreLParams → TypeScopes → List String → List Statement → TypeScopes → Prop where
   /-- The empty list keeps the scopes. -/
   | nil : ∀ C ts L ts',
       HMaps.Equiv ts' ts →
-      StatementsWellTyped P C ts L [] C ts'
+      StatementsWellTyped P C ts L [] ts'
   /-- The first statement is typed, then the rest from its output. -/
-  | cons : ∀ C C' C'' ts ts' ts'' L s ss,
-      StatementWellTyped P C ts L s C' ts' →
-      StatementsWellTyped P C' ts' L ss C'' ts'' →
-      StatementsWellTyped P C ts L (s :: ss) C'' ts''
+  | cons : ∀ C ts ts' ts'' L s ss,
+      StatementWellTyped P C ts L s ts' →
+      StatementsWellTyped P C ts' L ss ts'' →
+      StatementsWellTyped P C ts L (s :: ss) ts''
 
 end
 
@@ -237,7 +229,7 @@ inductive CmdExtsWellTyped (C : LContext CoreLParams) (P : Program) :
     the block's commands end in, `R` is the set of labels a run can reach, and `Γ t` are the scopes
     a run is in when it enters the block labeled `t`. -/
 inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
-    (Γ : String → TypeScopes) (ts : TypeScopes) : DetTransferCmd String Expression → Prop where
+    (Γ : String → TypeScopes) (ts : TypeScopes) : TransferCmd String Expression → Prop where
   /-- A conditional jump has a boolean guard, and both targets are in `R`. Every variable in
       scope at a target is in scope at the jump, at the same type (`ScopeExtends (Γ lt) ts`), so
       the store, which matches the scopes at the jump, also matches the target's scopes. -/
@@ -248,6 +240,12 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
       TransferWellTyped C R Γ ts (.condGoto p lt lf md)
   /-- `finish` ends the run, so nothing about it needs typing. -/
   | finish : ∀ md, TransferWellTyped C R Γ ts (.finish md)
+  /-- A nondeterministic jump has no guard; both targets are in `R`, and their scopes extend the
+      scopes at the jump, as for a conditional jump. -/
+  | nondetGoto : ∀ lt lf md,
+      R lt → R lf →
+      ScopeExtends (Γ lt) ts → ScopeExtends (Γ lf) ts →
+      TransferWellTyped C R Γ ts (.nondetGoto lt lf md)
 
 /-- No block of `g` with a label in `R` that declares a local reaches, along `g`'s jumps and in one
     or more steps, a block with a label in `R`, itself included, that declares the same local. -/
@@ -262,7 +260,7 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
 
     `R` contains the entry, and every jump from a block in `R` targets a label in `R`
     (`TransferWellTyped`). A run starts at the entry and moves only by these jumps, so it never
-    leaves `R`, so the run conditions are stated only for blocks in `R`. Four fields constrain the
+    leaves `R`, so the run conditions are stated only for blocks in `R`. Five fields constrain the
     whole graph, for facts about every block such as the variables it reads. `initsOnce` lets a
     run declare each local at most once.
 
@@ -300,6 +298,11 @@ structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeSc
   invariantsTyped : ∀ t b, g.blocks.lookup t = some b →
     ∀ e, .expr e ∈ b.md.loopInvariantValues →
       (R t → ExprWellTyped C (Γ t) e .bool) ∧ (¬ R t → ExprWellTyped C ts e .bool)
+  /-- Every expression in the metadata of a block has registered binder and operator annotations,
+      and its datatype values name ground constructors of `C`: the checker resolves each of
+      them, though only a loop invariant must be a boolean. -/
+  metadataKnown : ∀ t b, g.blocks.lookup t = some b → ∀ e ∈ b.md.exprs,
+    AnnotsKnown C e ∧ LExpr.CtorsIn C.functions e
   /-- Every label in `R` names a block, so a run never jumps to a missing block. -/
   blocksExist : ∀ t, R t → ∃ b, g.blocks.lookup t = some b
   /-- No block in `R` that declares a local reaches a block in `R`, itself included, that declares
@@ -310,8 +313,8 @@ structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeSc
 inductive ProcBodyWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScopes) :
     Procedure.Body → Prop where
   /-- A structured body is a statement list typed with no enclosing block. -/
-  | structured : ∀ ss C' ts' opq,
-      StatementsWellTyped P C ts [] ss C' ts' →
+  | structured : ∀ ss ts' opq,
+      StatementsWellTyped P C ts [] ss ts' →
       ProcBodyWellTyped P C ts (.structured ss opq)
   /-- A control-flow graph body is typed by `CFGWellTypedWith`, for some set of labels `R` and
       block scopes `Γ`. -/
@@ -324,7 +327,8 @@ structure ProcWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScope
     (proc : Procedure) : Prop where
   inputsNodup : proc.header.inputs.keys.Nodup
   outputsNodup : proc.header.outputs.keys.Nodup
-  /-- No parameter is named like the saved starting value of an in-out parameter. -/
+  /-- No parameter is the `old` name of an input or in-out parameter
+      (`Procedure.Header.oldNamesFresh`). -/
   oldNamesFresh : proc.header.oldNamesFresh
   /-- An in-out parameter has one type: its output type is its input type. -/
   inoutTypesEqual : proc.header.inoutTypesEqual
@@ -377,7 +381,7 @@ structure FuncWellTyped (C : LContext CoreLParams) (ts : TypeScopes) (func : Fun
       measure has type `int`. -/
   measureTyped : ∀ m, func.measure = some m →
     match m with
-    | .fvar _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
+    | .read _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
         (ExprWellTyped C (funcScopes ts func) m .int ∨
           ∃ n args, ty = .tcons n args ∧ (C.datatypes.getType n).isSome ∧
             ExprWellTyped C (funcScopes ts func) m (.tcons n args))

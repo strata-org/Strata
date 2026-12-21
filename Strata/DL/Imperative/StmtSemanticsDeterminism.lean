@@ -48,11 +48,6 @@ variable {P : PureExpr}
 
 /-! ## The syntactic determinism predicate -/
 
-/-- A right-hand side / guard is deterministic when it is `.det`, not `.nondet`. -/
-@[expose] def ExprOrNondet.isDet : ExprOrNondet P → Bool
-  | .det _ => true
-  | .nondet => false
-
 /-- A base command is deterministic when it has no `.nondet` `init`/`set`
 right-hand side.  `assert`, `assume` and `cover` are store-neutral event
 emitters and are always deterministic. -/
@@ -75,7 +70,6 @@ inside it is `.nondet`. -/
       ExprOrNondet.isDet cond && StmtsDeterministic t && StmtsDeterministic e
   | .loop g _ _ body _ => ExprOrNondet.isDet g && StmtsDeterministic body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- `StmtDeterministic` for every statement of a list. -/
 @[expose] def StmtsDeterministic {P : PureExpr} (ss : List (Stmt P (Cmd P))) : Bool :=
@@ -157,11 +151,6 @@ inductive StepDetE
   | step_exit :
       StepDetE EvalCmd
         (.stmt (.exit label md) ρ) [] (.exiting label ρ)
-
-  /-- A type declaration is a runtime no-op. -/
-  | step_typeDecl :
-      StepDetE EvalCmd
-        (.stmt (.typeDecl tc md) ρ) [] (.terminal ρ)
 
   /-- The empty statement list is terminal. -/
   | step_stmts_nil :

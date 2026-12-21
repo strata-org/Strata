@@ -1734,8 +1734,8 @@ procedure declarations()
 ```
 
 One current restriction is worth knowing: a block used *as a value* should not contain a
-non-final loop, `return`, or `exit`. Keep control-flow constructs in blocks that are used in
-statement position.
+non-final loop, nor an `exit` to its own label, which leaves the block without a value. Keep
+such control flow in blocks that are used in statement position.
 
 ### Evaluation order
 
@@ -1985,10 +1985,13 @@ procedure whileLoop(n: int) returns (i: int)
 Invariants are optional as far as the grammar is concerned; they are what verification needs, and
 are covered under {ref "loop-invariants"}[*Loop invariants*].
 
-Keep the loop condition pure. An effectful condition is currently evaluated once before the loop
-rather than at every iteration, and a field access in it may evaluate its receiver more than once,
-or, when it stores, after the stored value, so that a check depending on the receiver's effect can
-verify wrongly. Hoist the effect yourself and update a plain variable in the body.
+Keep the loop condition pure. An effectful condition is evaluated before every test, but at the
+loop head and after the loop the verifier keeps only what the loop's invariants state about the
+variables the condition assigns, and nothing about the intermediate values it computes, which no
+invariant can name; an assertion that depends on them is not proved. A field access in it may
+evaluate its receiver more than once, or, when it stores, after the stored value, so that a check
+depending on the receiver's effect can verify wrongly. Hoist the effect yourself and update a plain
+variable in the body.
 
 ### For
 
@@ -4157,9 +4160,10 @@ These parse and resolve, so nothing warns you early, and they fail or misbehave 
   shapes; `opaque` is the robust choice for imperative code.
 - Passing too *few* arguments to a procedure is not currently diagnosed, while passing too many
   is. Always pass exactly the declared number.
-- Effects in a loop condition, control flow in a block used as a value, and `assert`/`assume` in
-  the right-hand side of a short-circuit operator all misbehave; each is described where the
-  construct itself is, under {ref "execution"}[*Execution*].
+- Effects in a loop condition are verified imprecisely; a non-final loop or an `exit` to its own
+  label in a block used as a value, and `assert`/`assume` in the right-hand side of a
+  short-circuit operator, misbehave. Each is described where the construct itself is, under
+  {ref "execution"}[*Execution*].
 - Do not shadow a procedure input or output name inside a contract quantifier: the passes that
   rewrite `old` and outputs match on identifier text, so shadowing can silently change the
   formula.

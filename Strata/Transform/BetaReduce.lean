@@ -73,7 +73,6 @@ private def reduceStmt (s : Statement) : Statement :=
     .loop .nondet (measure.map reduceExpr)
       (inv.map fun (l, e) => (l, reduceExpr e)) (reduceBlock body) md
   | .exit l md => .exit l md
-  | .typeDecl tc md => .typeDecl tc md
   termination_by Imperative.Stmt.sizeOf s
 
 /-- Beta-reduce all expressions in a block of statements. -/
@@ -90,15 +89,12 @@ end
 def betaReduceBlock (ss : List Statement) : List Statement :=
   reduceBlock ss
 
-/-- Beta-reduce all expressions in a deterministic basic block: its commands,
-    its transfer guard and its metadata. -/
-private def reduceDetBlock (blk : Imperative.DetBlock String Command Expression) :
-    Imperative.DetBlock String Command Expression :=
+/-- Beta-reduce all expressions in a basic block: its commands, its transfer guard and its
+    metadata. -/
+private def reduceBasicBlock (blk : Imperative.BasicBlock String Command Expression) :
+    Imperative.BasicBlock String Command Expression :=
   { cmds := blk.cmds.map (Command.mapExpr reduceExpr)
-    transfer :=
-      match blk.transfer with
-      | .condGoto p lt lf md => .condGoto (reduceExpr p) lt lf md
-      | .finish md => .finish md
+    transfer := blk.transfer.mapGuard reduceExpr
     md := blk.md.mapExprs reduceExpr }
 
 /-- Beta-reduce all lambda redexes in every expression of the program. -/
@@ -113,7 +109,7 @@ def betaReduceProgram (p : Program) : Program :=
             fun (n, c) => (n, { c with expr := reduceExpr c.expr }) }
         let body := match proc.body with
           | .structured ss o => .structured (reduceBlock ss) o
-          | .cfg g o => .cfg { g with blocks := g.blocks.map fun (l, b) => (l, reduceDetBlock b) } o
+          | .cfg g o => .cfg { g with blocks := g.blocks.map fun (l, b) => (l, reduceBasicBlock b) } o
           | .abstract => .abstract
         .proc { proc with spec := spec, body := body } md
       | .func f md => .func (reduceFunction f) md
@@ -133,7 +129,14 @@ def Core.betaReducePipelinePhase : Core.PipelinePhase :=
   -- Contracting every redex is the phase's whole purpose, hence
   -- `noBetaRedexes`. `betaReduceRedexesWith` is fuel-bounded, so a term no budget
   -- normalizes, such as an ill-typed self-application, comes back with a
-  -- redex intact: that is the one way the claim can fail.
+  -- redex intact: that is the one way the claim can fail. Contracting `(λx. b) a` to `b[a/x]`
+  -- leaves every free-variable occurrence of the redex as it is, and adds none: a function's
+  -- body stays closed and its axioms annotated (`closedFunctionBodies`). Its annotations are
+  -- among the redex's, so the types it writes stay well kinded (`typesWellKinded`,
+  -- `typesWellKindedAtDeclared`) and ground
+  -- (`groundFunctionBodies`), and its operators are the redex's at their annotations
+  -- (`opsCoreOrMonotyped`). These, which `stringsToSmt` requires after it, are declared, not
+  -- proved, like every fact of this phase (`unproved` is all of them).
   Core.modelPreservingPipelinePhase "betaReduce" (maintainsIdentPrefixes := true)
     (requires := factSet![.typeAnnotated])
     (establishes := factSet![.noBetaRedexes])
@@ -142,7 +145,9 @@ def Core.betaReducePipelinePhase : Core.PipelinePhase :=
                          .hasObligationForm, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                         .exitsCovered, .armsHaveObligations, .noCFGCycles])
+                         .exitsCovered, .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers])
     fun prog => do
       return (true, Core.BetaReduce.betaReduceProgram prog)
 

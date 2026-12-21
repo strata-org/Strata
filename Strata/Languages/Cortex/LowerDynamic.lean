@@ -34,25 +34,34 @@ def dynamicOp? : Expr → Option (Bool × LMonoTy)
     else none
   | _ => none
 
-partial def boxedTys (e : Expr) : List LMonoTy :=
+mutual
+@[expose] def boxedTys (e : Expr) : List LMonoTy :=
   match dynamicOp? e with
   | some (_, t) => [t]
   | none => match e with
     | .app _ a b | .eq _ a b => boxedTys a ++ boxedTys b
     | .ite _ c t f => boxedTys c ++ boxedTys t ++ boxedTys f
+    | .read _ l _ => boxedTysLoc l
     | .abs _ _ _ b => boxedTys b
     | .quant _ _ _ _ tr b => boxedTys tr ++ boxedTys b
     | _ => []
 
+/-- The types `boxedTys` finds in the receiver, array and index of the location `l`. -/
+@[expose] def boxedTysLoc : Location → List LMonoTy
+  | .var _ => []
+  | .field o _ => boxedTys o
+  | .elem a i => boxedTys a ++ boxedTys i
+end
+
 def lowerExpr : Expr → Expr :=
   mapExpr fun e => (dynamicOp? e).map fun
-    | (true, t) => mkOp (boxCtor t)
-    | (false, t) => mkOp s!"$Box..{boxField t}!"
+    | (true, t) => mkOpAt (boxCtor t) (.arrow t (tcon boxTy))
+    | (false, t) => mkOpAt s!"$Box..{boxField t}!" (.arrow (tcon boxTy) t)
 
 def programExprs (p : UnorderedProgram) : List Expr :=
   p.procedures.flatMap fun pr => match pr.body with
     | some b => b.cfg.blocks.flatMap fun (_, blk) =>
-        blk.cmds.flatMap LowerGlobals.cmdExprs ++ LowerGlobals.transferExprs blk.transfer
+        blk.cmds.flatMap LowerGlobals.cmdExprs ++ blk.transfer.guards
     | none => []
 
 def mkDatatype (name : String) (ctors : List (LConstr Unit)) (dflt : String) : LDatatype Unit :=

@@ -92,9 +92,19 @@ end OkPost
 private theorem evalBounded_closed {fuel : Nat} {F : Lambda.Factory CoreLParams}
     {σ : RStore Expression} {e v : Expression.Expr}
     (h : evalBounded fuel F σ e = some v) : Lambda.LExpr.LExpr.getVars v = [] := by
-  revert h
-  unfold evalBounded
-  split <;> grind [Lambda.isValue_getVars_nil, Lambda.eval_value_isValue]
+  unfold evalBounded at h
+  split at h
+  · split at h
+    · rename_i v' hev
+      split at h
+      · have hv := Option.some.inj h
+        subst hv
+        have hiv := Lambda.eval_value_isValue fuel F σ e (b := true) (by rw [hev])
+        rw [hev] at hiv
+        exact Lambda.isValue_getVars_nil F _ hiv
+      · simp at h
+    · simp at h
+  · simp at h
 
 /-- Every value `evalBoundedList` returns is closed. -/
 private theorem evalBoundedList_closed {fuel : Nat} {F : Lambda.Factory CoreLParams}
@@ -179,7 +189,7 @@ theorem OkPost.choose (factory : Lambda.Factory CoreLParams) (store : RStore Exp
 private theorem stepBaseCmdStore_closed (k : Nat) (factory : Lambda.Factory CoreLParams)
     {store : IStore Expression} (hσ : StoreClosed store.get) (c : Cmd Expression) :
     OkPost (stepBaseCmdStore (m := ReplayM Expression) k factory store c) (StoreClosed ·.get) := by
-  simp only [stepBaseCmdStore]
+  simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered]
   repeat' first
     | with_reducible exact .pure hσ
     | with_reducible refine .bind (.choose _ _ _) fun _ h => ?_
@@ -270,10 +280,12 @@ private theorem stepInterpCFG_closed {l CmdT : Type} [BEq l]
   fun_cases stepInterpCFG <;>
     simp only [ICFGConfig.env] at h ⊢ <;>
     repeat' first
+      | simp only [InterpMeter.evalE_unmetered]
       | exact .pure h
       | exact .bind (hsc _ _ _ _ h) fun _ h => .pure h
       | exact .throw _
       | split
+      | refine .bind (OkPost.true _) fun _ _ => ?_
 
 /-- A successful CFG run from a configuration whose store is closed, over a command stepper that
     keeps stores closed, ends in a configuration whose store is closed. -/
@@ -363,7 +375,7 @@ private theorem replayStepCmd_closed (π : String → Option Procedure) :
         exact .throw _
       | succ d =>
         unfold replayStepCmd Calls.stepCmd Calls.stepCmdWith
-        simp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody]
+        simp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody, Calls.evalListE_unmetered]
         (try dsimp +zetaDelta only)
         repeat' first
           | split

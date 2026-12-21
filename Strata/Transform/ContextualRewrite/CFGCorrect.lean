@@ -83,7 +83,7 @@ private theorem reflTrans_snoc {α : Type} {r : α → α → Prop} {a b c : α}
   ReflTrans_Transitive r a b c h (.step b c c hbc (.refl c))
 
 /-- A block that a lookup finds is one of the graph's blocks. -/
-private theorem lookup_mem {cfg : DetCFG} {a : String} {blk : DetBlock String Command Expression}
+private theorem lookup_mem {cfg : DetCFG} {a : String} {blk : BasicBlock String Command Expression}
     (h : cfg.blocks.lookup a = some blk) : (a, blk) ∈ cfg.blocks := by
   obtain ⟨l₁, l₂, he, -⟩ := List.lookup_eq_some_iff.mp h
   rw [he]
@@ -248,7 +248,7 @@ private theorem typedBy_mono {M : Expression.Factory} {Γ Γ' : VarTyping Expres
     in the typing after the commands before it, and in the condition of the jump, in the typing
     after all its commands; that typing contains the typing at the start of each target. -/
 @[expose] def BlockTyped (Γ : String → VarTyping Expression) (l : String)
-    (blk : DetBlock String Command Expression) : Prop :=
+    (blk : BasicBlock String Command Expression) : Prop :=
   (∀ pre c post, blk.cmds = pre ++ c :: post →
     (typingAfter (Γ l) pre).annotates (HasTypedVarsImp.typedReadVars (P := Expression) c)) ∧
   (∀ c t f md, blk.transfer = .condGoto c t f md →
@@ -463,6 +463,13 @@ private theorem edgeOut_finish (env : Env Theories) (F : Facts) (md : MetaData E
   simp only [edgeOut, edgeFacts]
   rfl
 
+/-- The edges out of a nondeterministic jump carry the facts at the end of the block. -/
+private theorem edgeOut_nondetGoto (env : Env Theories) (F : Facts) (t f : String)
+    (md : MetaData Expression) :
+    edgeOut env F (.nondetGoto t f md) = if t == f then [(t, F)] else [(t, F), (f, F)] := by
+  simp only [edgeOut, edgeFacts]
+  split <;> rfl
+
 /-- Assuming a well-formed expression keeps the facts well formed. -/
 private theorem assumeFact_wf {env : Env Theories} {M : Expression.Factory}
     (hE : env.Sound M.model.tcInterp M.model.opInterp) {F : Facts} (hF : F.WF env.functions)
@@ -479,11 +486,17 @@ private theorem assumeFact_wf {env : Env Theories} {M : Expression.Factory}
     condition are. -/
 private theorem edgeOut_wf {env : Env Theories} {M : Expression.Factory}
     (hE : env.Sound M.model.tcInterp M.model.opInterp) {F : Facts}
-    {tr : DetTransferCmd String Expression} (hF : F.WF env.functions)
+    {tr : TransferCmd String Expression} (hF : F.WF env.functions)
     (hok : ∀ c t f md, tr = .condGoto c t f md → WalkExprOk env.functions c) :
     ∀ p ∈ edgeOut env F tr, p.2.WF env.functions := by
   cases tr with
   | finish md => simp [edgeOut_finish]
+  | nondetGoto t f md =>
+    rw [edgeOut_nondetGoto]
+    split
+    · simp only [List.mem_singleton]; rintro p rfl; exact hF
+    · simp only [List.mem_cons, List.not_mem_nil, or_false]
+      rintro p (rfl | rfl) <;> exact hF
   | condGoto c t f md =>
     have hc := (hok c t f md rfl).1
     rw [edgeOut_condGoto]
@@ -541,7 +554,7 @@ private theorem lookup_map_fst {β γ : Type} (xs : List (String × β)) (g : St
 /-- For distinct labels, the driver's write map gives each block the variables its commands
     modify or declare. -/
 private theorem cfgWrites_getD {cfg : DetCFG} (hlab : (cfg.blocks.map (·.1)).Nodup) {l : String}
-    {blk : DetBlock String Command Expression} (h : cfg.blocks.lookup l = some blk) :
+    {blk : BasicBlock String Command Expression} (h : cfg.blocks.lookup l = some blk) :
     (cfgWrites cfg).getD l [] = blk.cmds.flatMap Command.modifiedOrDefinedVars := by
   rw [Std.HashMap.getD_eq_getD_getElem?, cfgWrites_eq, ofList_getElem?_eq_lookup,
     lookup_map_fst _ _ ?hg, h]
@@ -551,7 +564,7 @@ private theorem cfgWrites_getD {cfg : DetCFG} (hlab : (cfg.blocks.map (·.1)).No
 
 /-- A command of a block of a loop writes only variables the loop writes. -/
 private theorem writes_sub_loopWrites {cfg : DetCFG} (hlab : (cfg.blocks.map (·.1)).Nodup) {h l : String}
-    {blk : DetBlock String Command Expression} (hb : cfg.blocks.lookup l = some blk)
+    {blk : BasicBlock String Command Expression} (hb : cfg.blocks.lookup l = some blk)
     (hl : l ∈ loopOf (CFGMaps.of cfg) h) {c : Command} (hc : c ∈ blk.cmds) {x : CoreIdent}
     (hx : x ∈ Command.modifiedOrDefinedVars c) : x ∈ loopWrites (CFGMaps.of cfg) h := by
   unfold loopWrites
@@ -561,7 +574,7 @@ private theorem writes_sub_loopWrites {cfg : DetCFG} (hlab : (cfg.blocks.map (·
 
 /-- Every block reachable from the entry is visited. -/
 private theorem mem_rpo {cfg : DetCFG} (hlab : (cfg.blocks.map (·.1)).Nodup) {l : String}
-    (hr : ReflTrans (CFGEdge cfg) cfg.entry l) {blk : DetBlock String Command Expression}
+    (hr : ReflTrans (CFGEdge cfg) cfg.entry l) {blk : BasicBlock String Command Expression}
     (hb : cfg.blocks.lookup l = some blk) : l ∈ cfgRpo cfg :=
   reversePostorder_complete hlab hr ⟨blk, hb⟩
 
@@ -739,7 +752,7 @@ private theorem cfgOrder_getD {cfg : DetCFG} (hnd : (cfgRpo cfg).Nodup) {l : Str
     `t` itself, is in the loops of `t`, whose invariant then gives the entry facts. -/
 private theorem enter_block {env : Env Theories} {fs : Facts} {cfg : DetCFG} {M : Expression.Factory}
     {σ : SemanticStore Expression} (hlab : (cfg.blocks.map (·.1)).Nodup) {l t : String}
-    {blk : DetBlock String Command Expression} (hl : l ∈ cfgRpo cfg)
+    {blk : BasicBlock String Command Expression} (hl : l ∈ cfgRpo cfg)
     (hb : cfg.blocks.lookup l = some blk) (hedge : CFGEdge cfg l t) {F : Facts}
     (hF : (t, F) ∈ edgeOut env (exitOf env fs cfg l blk) blk.transfer) (hh : F.Holds M σ)
     (hinv : LoopInv env fs cfg M σ l) :
@@ -862,13 +875,13 @@ private theorem driverOut_entry (env : Env Theories) (fs : Facts) (cfg : DetCFG)
   unfold driverOut
   split <;> rfl
 
-/-- A conditional jump gives an edge to each of its targets. -/
-private theorem edge_of_goto {cfg : DetCFG} {l : String} {blk : DetBlock String Command Expression}
-    (hb : cfg.blocks.lookup l = some blk) {c : Expression.Expr} {t f : String}
-    {md : MetaData Expression} (htr : blk.transfer = .condGoto c t f md) (b : Bool) :
+/-- A jump, conditional or nondeterministic, gives an edge to each of its labels. -/
+private theorem edge_of_goto {cfg : DetCFG} {l : String} {blk : BasicBlock String Command Expression}
+    (hb : cfg.blocks.lookup l = some blk) {c : ExprOrNondet Expression} {t f : String}
+    {md : MetaData Expression} (htr : blk.transfer = .goto c t f md) (b : Bool) :
     CFGEdge cfg l (if b then t else f) := by
   refine ⟨blk, hb, ?_⟩
-  rw [htr, DetTransferCmd.targets]
+  rw [htr, TransferCmd.targets]
   split <;> rename_i h
   · have : t = f := by simpa using h
     subst this; cases b <;> simp
@@ -881,7 +894,7 @@ private theorem edge_of_goto {cfg : DetCFG} {l : String} {blk : DetBlock String 
 private theorem sem_goto {env : Env Theories} {M : Expression.Factory} {fs : Facts} {cfg : DetCFG}
     {Γ : String → VarTyping Expression} (H : DriverOk env M fs cfg Γ) {l : String}
     {ρ1 : Imperative.Env Expression} (hl : ReflTrans (CFGEdge cfg) cfg.entry l)
-    {blk : DetBlock String Command Expression} (hb : cfg.blocks.lookup l = some blk)
+    {blk : BasicBlock String Command Expression} (hb : cfg.blocks.lookup l = some blk)
     {c : Expression.Expr} {t f : String} {md : MetaData Expression}
     (htr : blk.transfer = .condGoto c t f md) (b : Bool)
     (hc : Expression.eval M ρ1.store c = some (boolVal M b))
@@ -904,6 +917,35 @@ private theorem sem_goto {env : Env Theories} {M : Expression.Factory} {fs : Fac
   cases hb'
   exact ⟨typedBy_mono ((H.typed _ hmem).2.2 _ ht) htyX,
     enter_block H.lab hlr hb (edge_of_goto hb htr b) hFm hFh hinv⟩
+
+/-- **A nondeterministic jump keeps the invariant**, as a conditional jump does (`sem_goto`):
+    the facts at the end of the block are those on both of its edges. -/
+private theorem sem_nondet {env : Env Theories} {M : Expression.Factory} {fs : Facts}
+    {cfg : DetCFG} {Γ : String → VarTyping Expression} (H : DriverOk env M fs cfg Γ) {l : String}
+    {ρ1 : Imperative.Env Expression} (hl : ReflTrans (CFGEdge cfg) cfg.entry l)
+    {blk : BasicBlock String Command Expression} (hb : cfg.blocks.lookup l = some blk)
+    {t f : String} {md : MetaData Expression}
+    (htr : blk.transfer = .nondetGoto t f md) (b : Bool)
+    (hs : SimSem env fs cfg M Γ (.inBlock cfg l [] blk.transfer ρ1)) :
+    SimSem env fs cfg M Γ (.atBlock cfg (if b then t else f) ρ1) := by
+  obtain ⟨hty, hinv, hF⟩ := hs
+  have hmem := lookup_mem hb
+  have hlr := mem_rpo H.lab hl hb
+  have hX := hF blk blk.cmds hb (by simp)
+  have htyX := hty blk blk.cmds hb (by simp)
+  have hFm : ((if b then t else f), (walkCmds env (entryOf env fs cfg l) blk.cmds).2) ∈
+      edgeOut env (walkCmds env (entryOf env fs cfg l) blk.cmds).2 blk.transfer := by
+    rw [htr, edgeOut_nondetGoto]
+    split <;> rename_i h
+    · have : t = f := by simpa using h
+      subst this; cases b <;> simp
+    · cases b <;> simp
+  have hedge := edge_of_goto hb htr b
+  obtain ⟨blk', hb', ht⟩ := hedge
+  rw [hb] at hb'
+  cases hb'
+  exact ⟨typedBy_mono ((H.typed _ hmem).2.2 _ ht) htyX,
+    enter_block H.lab hlr hb (edge_of_goto hb htr b) hFm hX hinv⟩
 
 /-- A walked command is the original, or an `assert` with its goal replaced by `true`. -/
 private theorem cmdOut_cases (env : Env Theories) (F : Facts) (c : Command) :
@@ -940,7 +982,7 @@ private theorem goal_true {env : Env Theories} {M : Expression.Factory}
 private theorem sem_cmd {env : Env Theories} {M : Expression.Factory} {fs : Facts} {cfg : DetCFG}
     {Γ : String → VarTyping Expression} (H : DriverOk env M fs cfg Γ) {π : String → Option Procedure}
     {l : String} {ρ1 : Imperative.Env Expression} {c : Command} {cs : List Command}
-    {tr : DetTransferCmd String Expression} {blk : DetBlock String Command Expression}
+    {tr : TransferCmd String Expression} {blk : BasicBlock String Command Expression}
     {pre : List Command} (hb : cfg.blocks.lookup l = some blk)
     (hcmds : blk.cmds = pre ++ c :: cs) {σ' : SemanticStore Expression}
     {evs : List (Event Expression)} (hrun : EvalCommandE π M ρ1.store c σ' evs)
@@ -1033,7 +1075,7 @@ private theorem step_fwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
       evs.length = evs'.length ∧ (SimSem env fs cfg M Γ a →
         List.Rel₂ EvRel evs evs' ∧ (AssumeOk evs → SimSem env fs cfg M Γ a')) := by
   cases hs with
-  | @fetch g _ _ blk hlk =>
+  | @fetch g _ _ _ blk hlk =>
     cases b with
     | atBlock g' l' ρ1' =>
       obtain ⟨rfl, rfl, rfl, rfl, hfac, hr⟩ := hab
@@ -1048,21 +1090,23 @@ private theorem step_fwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
         refine ⟨fun blk2 pre hb2 hc => ?_, hinv, fun blk2 pre hb2 hc => ?_⟩ <;>
         · rw [hlk] at hb2
           cases hb2
+          change blk.cmds = pre ++ blk.cmds at hc
           have : pre = [] := by simpa using hc
           subst this
           first | exact hty | exact hE hl
     | _ => cases hab
-  | @step_cmd g _ c cs _ _ σ' _ hrun =>
+  | @step_cmd g _ c cs _ f m σ' _ hrun =>
     cases b with
     | inBlock g' l' cs' tr' ρ1' =>
       obtain ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre, hb, htr, hcmds, rfl⟩ := hab
+      dsimp only at hfac
       have hmem := lookup_mem hb
       have hc : c ∈ blk.cmds := by rw [hcmds]; exact List.mem_append_right _ (.head _)
       have hrunM := hfac ▸ hrun
-      have hrel : SimRel env fs g M (.inBlock g l' cs tr' { ρ1' with store := σ' })
+      have hrel : SimRel env fs g M (.inBlock g l' cs tr' { store := σ', factory := f })
           (.inBlock (driverOut env fs g) l'
             (walkCmds env (cmdOut env (walkCmds env (entryOf env fs g l') pre).2 c).2 cs).1 tr'
-            { ρ1' with store := σ' }) :=
+            { store := σ', factory := f }) :=
         ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre ++ [c], hb, htr, by simp [hcmds],
           by rw [walkCmds_append]; rfl⟩
       rcases cmdOut_cases env (walkCmds env (entryOf env fs g l') pre).2 c with hsame |
@@ -1070,7 +1114,7 @@ private theorem step_fwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
       · refine ⟨evs, _, .step_cmd (by rw [hsame]; exact hrun), hrel, rfl,
           fun hs => ⟨List.Rel₂.refl evRel_refl _, fun hA => sem_cmd H hb hcmds hrunM hA hs⟩⟩
       · obtain ⟨rfl, rfl⟩ := assert_inv hrun
-        refine ⟨[.assert ⟨ρ1'.factory, ρ1'.store, le, .true valueLoc, md⟩], _,
+        refine ⟨[.assert ⟨f, σ', le, .true valueLoc, md⟩], _,
           .step_cmd (by rw [hrep]; exact .cmd_sem .eval_assert), hrel, rfl,
           fun hs => ⟨?_, fun hA => sem_cmd H hb hcmds hrunM hA hs⟩⟩
         have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok l')
@@ -1085,6 +1129,7 @@ private theorem step_fwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
     cases b with
     | inBlock g' l' cs' tr' ρ1' =>
       obtain ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre, hb, htr, hcmds, rfl⟩ := hab
+      dsimp only at hfac
       refine ⟨[], _, .goto_true (by rw [hfac] at hc ⊢; exact hc), ?_, rfl, fun hs => ⟨.nil, fun _ => ?_⟩⟩
       · exact ⟨rfl, rfl, rfl, rfl, hfac, reflTrans_snoc hr (edge_of_goto hb htr.symm true)⟩
       · have hpre : pre = blk.cmds := by simpa using hcmds.symm
@@ -1096,6 +1141,7 @@ private theorem step_fwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
     cases b with
     | inBlock g' l' cs' tr' ρ1' =>
       obtain ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre, hb, htr, hcmds, rfl⟩ := hab
+      dsimp only at hfac
       refine ⟨[], _, .goto_false (by rw [hfac] at hc ⊢; exact hc), ?_, rfl, fun hs => ⟨.nil, fun _ => ?_⟩⟩
       · exact ⟨rfl, rfl, rfl, rfl, hfac, reflTrans_snoc hr (edge_of_goto hb htr.symm false)⟩
       · have hpre : pre = blk.cmds := by simpa using hcmds.symm
@@ -1103,11 +1149,31 @@ private theorem step_fwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
         rw [hfac] at hc
         exact sem_goto H hr hb htr.symm false hc (by rw [← htr]; exact hs)
     | _ => cases hab
+  | nondet_true =>
+    cases b with
+    | inBlock g' l' cs' tr' ρ1' =>
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre, hb, htr, hcmds, rfl⟩ := hab
+      refine ⟨[], _, .nondet_true, ?_, rfl, fun hs => ⟨.nil, fun _ => ?_⟩⟩
+      · exact ⟨rfl, rfl, rfl, rfl, hfac, reflTrans_snoc hr (edge_of_goto hb htr.symm true)⟩
+      · have hpre : pre = blk.cmds := by simpa using hcmds.symm
+        subst hpre
+        exact sem_nondet H hr hb htr.symm true (by rw [← htr]; exact hs)
+    | _ => cases hab
+  | nondet_false =>
+    cases b with
+    | inBlock g' l' cs' tr' ρ1' =>
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre, hb, htr, hcmds, rfl⟩ := hab
+      refine ⟨[], _, .nondet_false, ?_, rfl, fun hs => ⟨.nil, fun _ => ?_⟩⟩
+      · exact ⟨rfl, rfl, rfl, rfl, hfac, reflTrans_snoc hr (edge_of_goto hb htr.symm false)⟩
+      · have hpre : pre = blk.cmds := by simpa using hcmds.symm
+        subst hpre
+        exact sem_nondet H hr hb htr.symm false (by rw [← htr]; exact hs)
+    | _ => cases hab
   | finish =>
     cases b with
     | inBlock g' l' cs' tr' ρ1' =>
       obtain ⟨rfl, rfl, rfl, rfl, rfl, -, -, blk, pre, -, -, -, rfl⟩ := hab
-      exact ⟨[], .terminal ρ1', .finish, rfl, rfl, fun _ => ⟨.nil, fun _ => trivial⟩⟩
+      exact ⟨[], .terminal _, .finish, rfl, rfl, fun _ => ⟨.nil, fun _ => trivial⟩⟩
     | _ => cases hab
 
 /-- Walking commands gives no command only from no command. -/
@@ -1127,7 +1193,7 @@ private theorem step_bwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
       evs.length = evs'.length ∧ (SimSem env fs cfg M Γ a →
         List.Rel₂ EvRel evs evs' ∧ (AssumeOk evs' → SimSem env fs cfg M Γ a')) := by
   cases hs with
-  | @fetch g0 t ρ0 blk' hlk =>
+  | @fetch g0 t f m blk' hlk =>
     cases a with
     | atBlock g l ρ1 =>
       obtain ⟨hg, hg', hl, hρ, hfac, hr⟩ := hab
@@ -1135,7 +1201,7 @@ private theorem step_bwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
       rw [driverOut_lookup H.lab] at hlk
       obtain ⟨blk, hb, rfl⟩ := Option.map_eq_some_iff.mp hlk
       obtain ⟨evs', b'', hstep, hrel, hlen, hsem⟩ :=
-        step_fwd H π (.atBlock g t ρ0) (.atBlock (driverOut env fs g) t ρ0) [] _
+        step_fwd H π (.atBlock g t ⟨m, f⟩) (.atBlock (driverOut env fs g) t ⟨m, f⟩) [] _
           ⟨rfl, rfl, rfl, rfl, hfac, hr⟩ (.fetch hb)
       cases hstep with
       | fetch hlk2 =>
@@ -1144,11 +1210,12 @@ private theorem step_bwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
         exact ⟨[], _, .fetch hb, hrel, rfl, fun hs => ⟨.nil, fun _ => (hsem hs).2 fun _ h => by
           simp at h⟩⟩
     | _ => cases hab
-  | @step_cmd g0 t c' cs'' tr0 ρ0 σ' evs0 hrun =>
+  | @step_cmd g0 t c' cs'' tr0 f m σ' evs0 hrun =>
     cases a with
     | inBlock g l cs tr ρ1 =>
       obtain ⟨hg, hg', hl, hρ, htr', hfac, hr, blk, pre, hb, htr, hcmds, hcs⟩ := hab
       subst hg hg' hl hρ htr'
+      dsimp only at hfac
       cases cs with
       | nil => cases hcs
       | cons c cs =>
@@ -1156,10 +1223,10 @@ private theorem step_bwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
         obtain ⟨rfl, rfl⟩ := hcs
         have hmem := lookup_mem hb
         have hc : c ∈ blk.cmds := by rw [hcmds]; exact List.mem_append_right _ (.head _)
-        have hrel : SimRel env fs g M (.inBlock g t cs tr0 { ρ0 with store := σ' })
+        have hrel : SimRel env fs g M (.inBlock g t cs tr0 { store := σ', factory := f })
             (.inBlock (driverOut env fs g) t
               (walkCmds env (cmdOut env (walkCmds env (entryOf env fs g t) pre).2 c).2 cs).1 tr0
-              { ρ0 with store := σ' }) :=
+              { store := σ', factory := f }) :=
           ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre ++ [c], hb, htr, by simp [hcmds],
             by rw [walkCmds_append]; rfl⟩
         rcases cmdOut_cases env (walkCmds env (entryOf env fs g t) pre).2 c with hsame |
@@ -1169,8 +1236,8 @@ private theorem step_bwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
             fun hA => sem_cmd H hb hcmds (hfac ▸ hrun) hA hs⟩⟩
         · rw [hrep] at hrun
           obtain ⟨rfl, rfl⟩ := assert_inv hrun
-          have hrunA : EvalCommandE π ρ0.factory ρ0.store (.cmd (.assert le e md)) ρ0.store
-              [.assert ⟨ρ0.factory, ρ0.store, le, e, md⟩] := .cmd_sem .eval_assert
+          have hrunA : EvalCommandE π f σ' (.cmd (.assert le e md)) σ'
+              [.assert ⟨f, σ', le, e, md⟩] := .cmd_sem .eval_assert
           refine ⟨_, _, .step_cmd hrunA, hrel, rfl, fun hs => ⟨?_, fun _ =>
             sem_cmd H hb hcmds (hfac ▸ hrunA) (fun _ h => by simp at h) hs⟩⟩
           have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok t)
@@ -1181,47 +1248,73 @@ private theorem step_bwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
           exact evsMatch_evRel (.inr ⟨_, _, _, rfl, rfl, rfl⟩) fun l e' md' h => by
             cases h; exact hg
     | _ => cases hab
-  | @goto_true g0 t c tl el md ρ0 hc =>
+  | @goto_true g0 t c tl el md f m hc =>
     cases a with
     | inBlock g l cs tr ρ1 =>
       obtain ⟨hg, hg', hl, hρ, htr', hfac, hr, blk, pre, hb, htr, hcmds, hcs⟩ := hab
       subst hg hg' hl hρ htr'
       cases walkCmds_eq_nil hcs.symm
       obtain ⟨evs', b'', hstep, hrel, hlen, hsem⟩ :=
-        step_fwd H π (.inBlock g t [] (.condGoto c tl el md) ρ0)
-          (.inBlock (driverOut env fs g) t [] (.condGoto c tl el md) ρ0) [] _
+        step_fwd H π (.inBlock g t [] (.condGoto c tl el md) ⟨m, f⟩)
+          (.inBlock (driverOut env fs g) t [] (.condGoto c tl el md) ⟨m, f⟩) [] _
           ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre, hb, htr, hcmds, rfl⟩ (.goto_true hc)
       cases hstep with
       | goto_true _ => exact ⟨[], _, .goto_true hc, hrel, rfl, fun hs => ⟨.nil, fun _ =>
           (hsem hs).2 fun _ h => by simp at h⟩⟩
       | goto_false hc' =>
+        unfold CFGBranchCond at hc hc'
         rw [hc] at hc'
         exact absurd (Option.some.inj hc') (HasBool.ttVal_ne_ffVal _)
     | _ => cases hab
-  | @goto_false g0 t c tl el md ρ0 hc =>
+  | @goto_false g0 t c tl el md f m hc =>
     cases a with
     | inBlock g l cs tr ρ1 =>
       obtain ⟨hg, hg', hl, hρ, htr', hfac, hr, blk, pre, hb, htr, hcmds, hcs⟩ := hab
       subst hg hg' hl hρ htr'
       cases walkCmds_eq_nil hcs.symm
       obtain ⟨evs', b'', hstep, hrel, _, hsem⟩ :=
-        step_fwd H π (.inBlock g t [] (.condGoto c tl el md) ρ0)
-          (.inBlock (driverOut env fs g) t [] (.condGoto c tl el md) ρ0) [] _
+        step_fwd H π (.inBlock g t [] (.condGoto c tl el md) ⟨m, f⟩)
+          (.inBlock (driverOut env fs g) t [] (.condGoto c tl el md) ⟨m, f⟩) [] _
           ⟨rfl, rfl, rfl, rfl, rfl, hfac, hr, blk, pre, hb, htr, hcmds, rfl⟩ (.goto_false hc)
       cases hstep with
       | goto_false _ => exact ⟨[], _, .goto_false hc, hrel, rfl, fun hs => ⟨.nil, fun _ =>
           (hsem hs).2 fun _ h => by simp at h⟩⟩
       | goto_true hc' =>
+        unfold CFGBranchCond at hc hc'
         rw [hc] at hc'
         exact absurd (Option.some.inj hc').symm (HasBool.ttVal_ne_ffVal _)
     | _ => cases hab
-  | @finish g0 t md ρ0 =>
+  | @nondet_true g0 t tl el md f m =>
+    cases a with
+    | inBlock g l cs tr ρ1 =>
+      obtain ⟨hg, hg', hl, hρ, htr', hfac, hr, blk, pre, hb, htr, hcmds, hcs⟩ := hab
+      subst hg hg' hl hρ htr'
+      cases walkCmds_eq_nil hcs.symm
+      refine ⟨[], _, .nondet_true, ⟨rfl, rfl, rfl, rfl, hfac, reflTrans_snoc hr
+        (edge_of_goto hb htr.symm true)⟩, rfl, fun hs => ⟨.nil, fun _ => ?_⟩⟩
+      have hpre : pre = blk.cmds := by simpa using hcmds.symm
+      subst hpre
+      exact sem_nondet H hr hb htr.symm true (by rw [← htr]; exact hs)
+    | _ => cases hab
+  | @nondet_false g0 t tl el md f m =>
+    cases a with
+    | inBlock g l cs tr ρ1 =>
+      obtain ⟨hg, hg', hl, hρ, htr', hfac, hr, blk, pre, hb, htr, hcmds, hcs⟩ := hab
+      subst hg hg' hl hρ htr'
+      cases walkCmds_eq_nil hcs.symm
+      refine ⟨[], _, .nondet_false, ⟨rfl, rfl, rfl, rfl, hfac, reflTrans_snoc hr
+        (edge_of_goto hb htr.symm false)⟩, rfl, fun hs => ⟨.nil, fun _ => ?_⟩⟩
+      have hpre : pre = blk.cmds := by simpa using hcmds.symm
+      subst hpre
+      exact sem_nondet H hr hb htr.symm false (by rw [← htr]; exact hs)
+    | _ => cases hab
+  | @finish g0 t md f m =>
     cases a with
     | inBlock g l cs tr ρ1 =>
       obtain ⟨hg, hg', hl, hρ, htr', -, -, blk, pre, -, -, -, hcs⟩ := hab
       subst hg hg' hl hρ htr'
       cases walkCmds_eq_nil hcs.symm
-      exact ⟨[], .terminal ρ0, .finish, rfl, rfl, fun _ => ⟨.nil, fun _ => trivial⟩⟩
+      exact ⟨[], .terminal _, .finish, rfl, rfl, fun _ => ⟨.nil, fun _ => trivial⟩⟩
     | _ => cases hab
 
 /-- The driver keeps the traces of a control-flow graph (`rewriteCFG_correspond`), for the

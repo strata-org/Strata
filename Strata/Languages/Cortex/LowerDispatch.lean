@@ -37,19 +37,19 @@ def chain (origin : Label) (lhs : List Core.Expression.Ident) (owner : TypeName)
     (args : List Expr) (md : MD) (join : Label) : List (TypeName × ProcName) → M Label
   | [] => do
     let l ← freshLabel origin "$dispatch_default"
-    addBlock l { cmds := [.call lhs (implName owner meth) args md], transfer := .goto join }
+    addBlock l { cmds := [.call lhs (implName owner meth) args md], transfer := .jump join }
     return l
   | (d, target) :: ds => do
     let next ← chain origin lhs owner meth args md join ds
     let yes ← freshLabel origin "$dispatch"
-    addBlock yes { cmds := [.call lhs target args md], transfer := .goto join }
+    addBlock yes { cmds := [.call lhs target args md], transfer := .jump join }
     let test ← freshLabel origin "$dispatch_test"
     addBlock test { cmds := [.instanceOf (ident testVar) (args.headD (mkFvar "")) (mono (tcon d)) md],
                     transfer := .condGoto (mkFvar testVar) yes next md }
     return test
 
-partial def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : Array IRCmd) :
-    List IRCmd → DetTransferCmd Label Core.Expression → M Unit
+@[expose] def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : Array IRCmd) :
+    List IRCmd → TransferCmd Label CortexExpression → M Unit
   | [], tr => addBlock label { cmds := pre.toList, transfer := tr }
   | c :: cs, tr =>
     match c with
@@ -63,7 +63,7 @@ partial def splitBlock (prog : UnorderedProgram) (origin label : Label) (pre : A
       | ds => do
         let join ← freshLabel origin "$dispatch_join"
         let first ← chain origin lhs owner meth args md join ds
-        addBlock label { cmds := pre.toList, transfer := .goto first }
+        addBlock label { cmds := pre.toList, transfer := .jump first }
         splitBlock prog origin join #[] cs tr
     | _ => splitBlock prog origin label (pre.push c) cs tr
 
@@ -75,7 +75,7 @@ def lowerBody (prog : UnorderedProgram) (b : Body) : Body :=
   let ((), st) := act.run {}
   let entry := "$dispatchEntry"
   let init : LBlock := { cmds := [.cmd (.init (ident testVar) (mono .bool) .nondet .empty)],
-                         transfer := .goto b.cfg.entry }
+                         transfer := .jump b.cfg.entry }
   let handlers := b.handlers.map fun h =>
     { h with covered := h.covered ++ (st.added.toList.filter fun (o, _) => h.covered.contains o).map (·.2) }
   { b with cfg := { entry, blocks := (entry, init) :: st.blocks.toList }, handlers }

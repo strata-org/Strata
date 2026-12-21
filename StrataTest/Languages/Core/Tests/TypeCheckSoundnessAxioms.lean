@@ -260,11 +260,10 @@ info: Core.Program.typeCheck.go_sound_output : ∀ (program : Core.Program) (C :
                       (∀ (c : Lambda.LConst), c.isPrimitive = true → c.ty.knownInstance C.knownTypes = true) →
                         Core.AmbientTypesKnown C.knownTypes Env →
                           program.CFGAnalysesCorrect →
-                            (∃ C',
-                                Core.TypeSpec.DeclsWellTyped { decls := out }
-                                  (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
-                                  (Lambda.TEnv.context Env).dealias.types out C') ∧
-                              Core.TypeSpec.DeclsNamesWF { decls := out } out
+                            ∃ C',
+                              Core.TypeSpec.DeclsWellTyped { decls := out }
+                                (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
+                                (Lambda.TEnv.context Env).dealias.types out C'
 -/
 #guard_msgs (whitespace := lax) in
 #check @Core.Program.typeCheck.go_sound_output
@@ -287,10 +286,8 @@ info: Core.Procedure.typeCheck_sound_output : ∀ (C : Core.Expression.TyContext
                         Core.AmbientTypesKnown C.knownTypes Env →
                           proc.CFGAnalysesCorrect →
                             Core.TypeSpec.ProcWellTyped (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
-                                (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
-                                (Lambda.TEnv.context Env).dealias.types proc' ∧
-                              Core.TypeSpec.ProcNamesWF (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
-                                proc'
+                              (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
+                              (Lambda.TEnv.context Env).dealias.types proc'
 -/
 #guard_msgs (whitespace := lax) in
 #check @Core.Procedure.typeCheck_sound_output
@@ -316,11 +313,9 @@ info: Core.Procedure.typeCheckIn_sound_output : ∀ (scope progSigs : Thunk (Std
                             Core.AmbientTypesKnown C.knownTypes Env →
                               proc.CFGAnalysesCorrect →
                                 Core.TypeSpec.ProcWellTyped
-                                    (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
-                                    (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
-                                    (Lambda.TEnv.context Env).dealias.types proc' ∧
-                                  Core.TypeSpec.ProcNamesWF
-                                    (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p) proc'
+                                  (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
+                                  (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
+                                  (Lambda.TEnv.context Env).dealias.types proc'
 -/
 #guard_msgs (whitespace := lax) in
 #check @Core.Procedure.typeCheckIn_sound_output

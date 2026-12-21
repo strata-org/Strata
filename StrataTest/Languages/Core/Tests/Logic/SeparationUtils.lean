@@ -20,6 +20,10 @@ import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 import all Strata.DL.Lambda.DenoteEval.LExprDenoteEval
 import all Strata.DL.Lambda.FactoryProps
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # Shared formulas of the separation-logic tests
 
 The formulas of the contracts of the `Separation*.lean` tests, as Core expressions, with the
@@ -157,7 +161,7 @@ abbrev allocEAt (K D : Lambda.LMonoTy) (m k : Core.Expression.Expr) : Core.Expre
 /-- The second formal of `singleton`, the address. -/
 @[expose] def sxId : Core.Expression.Ident := ⟨"x", ()⟩
 /-- The address formal `x` of `singleton` and `pointsTo`, of type `K`. -/
-abbrev sxE : Core.Expression.Expr := .fvar Core.valueLoc sxId (some tvK)
+abbrev sxE : Core.Expression.Expr := .read Core.valueLoc sxId (some tvK)
 /-- The body of `singleton<K, T>(m, x)`, `m[x] != None() && (forall k : K :: k != x ==>
     m[k] == None())`, every metadata replaced by `valueLoc`: `m` allocates exactly `x`. -/
 abbrev singletonBodyE : Core.Expression.Expr :=
@@ -170,10 +174,10 @@ abbrev singletonBodyE : Core.Expression.Expr :=
 /-- The body of `pointsTo<K, T>(m, x, v)`, `v != None() && m[x] == v && (forall k : K ::
     k != x ==> m[k] == None())`, every metadata replaced by `valueLoc`. -/
 abbrev pointsToBodyE : Core.Expression.Expr :=
-  andE (andE (notE (.eq Core.valueLoc (.fvar Core.valueLoc svId (some (cellTyAt tvK tvT)))
+  andE (andE (notE (.eq Core.valueLoc (.read Core.valueLoc svId (some (cellTyAt tvK tvT)))
         (noneEAt tvK tvT)))
       (.eq Core.valueLoc (selEAt tvK tvT (mvAt tvK tvT smId) sxE)
-        (.fvar Core.valueLoc svId (some (cellTyAt tvK tvT)))))
+        (.read Core.valueLoc svId (some (cellTyAt tvK tvT)))))
     (.quant Core.valueLoc .all "k" (some tvK) (bv 0)
       (impE (notE (.eq Core.valueLoc (bv 0) sxE))
         (.eq Core.valueLoc (selEAt tvK tvT (mvAt tvK tvT smId) (bv 0)) (noneEAt tvK tvT))))
@@ -424,8 +428,8 @@ private theorem userFn_interp {f : Core.Expression.Factory} (vt : Lambda.TyVarVa
         vt .nil B .bool hB) := by
   letI := f.model.allInhabited
   obtain ⟨fn, hfn, hname, hin, hout, b, hb, hbe⟩ := hu.fn_eq
-  have hmem := Lambda.Factory.getElem?_some_implies_mem hfn
-  have hget : f.factory[name]'hmem = fn := Lambda.Factory.getElem?_some_getElem hfn
+  have hmem := Lambda.FactoryG.getElem?_some_implies_mem hfn
+  have hget : f.factory[name]'hmem = fn := Lambda.FactoryG.getElem?_some_getElem hfn
   have hc := f.model.interpConsistent.1 name hmem b (by rw [hget]; exact hb)
   rw [hget] at hc
   obtain ⟨⟨nm, targs, ins, out, body, attr, cev, axs, pres, meas, hdl⟩, wf⟩ := fn
@@ -1164,6 +1168,7 @@ theorem ann_eq {f : Core.Expression.Factory} {σ : Core.CoreStore} {x : Core.Exp
   show some (τ.substTyVars f.tyVarVal).toMonoTy = some τ
   rw [hτ.substTyVars_eq f.tyVarVal Lambda.refTyVarVal, hτ]
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `owns` off its evaluation**: `owns_of_denote` for a store holding the heap and the
     addresses. -/
 theorem owns_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1190,13 +1195,14 @@ theorem owns_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
     · exact ⟨_, rfl, haa⟩
     · exact ⟨_, rfl, hab'⟩
   · intro x hx
-    rw [show Lambda.LExpr.LExpr.getVars ownsE = [hId, aId, bId] from rfl] at hx
+    rw [show Lambda.LExpr.LExpr.getVars ownsE = [hId, aId, bId] from by simp [Lambda.LExpr.boolConst, dataTy, cellTy, heapTy, noneE, mv, bv, sepConjE, lamE, trueE, singletonE, twoE, ownsE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl
     · exact ⟨_, hh, rfl⟩
     · exact ⟨_, ha, rfl⟩
     · exact ⟨_, hb, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Establishing `swapped` by evaluation**: `swapped_of` for a store holding the final heap,
     the entry heap at `old h`, and the addresses. -/
 theorem eval_swapped {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1236,12 +1242,13 @@ theorem eval_swapped {f : Core.Expression.Factory} {σ : Core.CoreStore}
         exact ⟨_, rfl, hab'⟩
   · intro x hx
     rw [show Lambda.LExpr.LExpr.getVars swappedE = [hOldId, aId, bId, hId, aId, hOldId, bId, bId,
-      hOldId, aId] from rfl] at hx
+      hOldId, aId] from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, andE, selEAt, selE, sepConjE, lamE, exMap, pointsToE, singletonE, restE, twoE, swappedE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, ho, rfl⟩ | exact ⟨_, ha, rfl⟩ |
         exact ⟨_, hb, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Establishing `owns` by evaluation**: `owns_of` for a store holding the heap and the
     addresses. -/
 theorem eval_owns {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1269,13 +1276,14 @@ theorem eval_owns {f : Core.Expression.Factory} {σ : Core.CoreStore}
     · exact ⟨_, rfl, haa⟩
     · exact ⟨_, rfl, hab'⟩
   · intro x hx
-    rw [show Lambda.LExpr.LExpr.getVars ownsE = [hId, aId, bId] from rfl] at hx
+    rw [show Lambda.LExpr.LExpr.getVars ownsE = [hId, aId, bId] from by simp [Lambda.LExpr.boolConst, dataTy, cellTy, heapTy, noneE, mv, bv, sepConjE, lamE, trueE, singletonE, twoE, ownsE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl
     · exact ⟨_, hh, rfl⟩
     · exact ⟨_, ha, rfl⟩
     · exact ⟨_, hb, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `swapped` off its evaluation**: `of_swapped` for a store holding the final heap,
     the entry heap at `old h`, and the addresses. -/
 theorem swapped_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1308,12 +1316,13 @@ theorem swapped_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
         exact ⟨_, rfl, hab'⟩
   · intro x hx
     rw [show Lambda.LExpr.LExpr.getVars swappedE = [hOldId, aId, bId, hId, aId, hOldId, bId, bId,
-      hOldId, aId] from rfl] at hx
+      hOldId, aId] from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, andE, selEAt, selE, sepConjE, lamE, exMap, pointsToE, singletonE, restE, twoE, swappedE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, ho, rfl⟩ | exact ⟨_, ha, rfl⟩ |
         exact ⟨_, hb, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `ownsAtE x` off its evaluation**: `ownsFrag_of_denote` for a store holding the
     heap at `x` and the addresses. -/
 theorem ownsFrag_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1340,13 +1349,14 @@ theorem ownsFrag_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
     · exact ⟨_, rfl, haa⟩
     · exact ⟨_, rfl, hab'⟩
   · intro y hy
-    rw [show Lambda.LExpr.LExpr.getVars (ownsAtE x) = [x, aId, bId] from rfl] at hy
+    rw [show Lambda.LExpr.LExpr.getVars (ownsAtE x) = [x, aId, bId] from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, sepConjE, lamE, singletonE, ownsAtE]] at hy
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
     rcases hy with rfl | rfl | rfl
     · exact ⟨_, hh, rfl⟩
     · exact ⟨_, ha, rfl⟩
     · exact ⟨_, hb, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Establishing `swappedFragE` by evaluation**: `swappedFrag_of` for a store holding the
     final heap, the entry heap at `old h`, and the addresses. -/
 theorem eval_swappedFrag {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1381,7 +1391,7 @@ theorem eval_swappedFrag {f : Core.Expression.Factory} {σ : Core.CoreStore}
         exact ⟨_, rfl, hab'⟩
   · intro x hx
     rw [show Lambda.LExpr.LExpr.getVars swappedFragE = [hId, aId, hOldId, bId, bId, hOldId, aId]
-      from rfl] at hx
+      from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, selEAt, selE, sepConjE, lamE, pointsToE, swappedFragE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, ho, rfl⟩ | exact ⟨_, ha, rfl⟩ |
@@ -1432,6 +1442,7 @@ theorem split_owned {f : Core.Expression.Factory}
     · subst hkb; exact .inr ⟨habib ▸ hnb, by rw [hhr]; simp, habib.symm⟩
     · exact .inl ⟨habk k hka hkb, by rw [hhr]; simp [hka, hkb]⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Establishing `ownsAtE x` by evaluation**: where the heap at `x` allocates exactly the
     addresses `ia` and `ib`, which differ, the heap is a cell at each. -/
 theorem eval_ownsAt {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1459,7 +1470,7 @@ theorem eval_ownsAt {f : Core.Expression.Factory} {σ : Core.CoreStore}
     · exact ⟨_, rfl, haa⟩
     · exact ⟨_, rfl, hab'⟩
   · intro y hy
-    rw [show Lambda.LExpr.LExpr.getVars (ownsAtE x) = [x, aId, bId] from rfl] at hy
+    rw [show Lambda.LExpr.LExpr.getVars (ownsAtE x) = [x, aId, bId] from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, sepConjE, lamE, singletonE, ownsAtE]] at hy
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
     rcases hy with rfl | rfl | rfl
     · exact ⟨_, hh, rfl⟩
@@ -1488,6 +1499,7 @@ theorem eval_ownsAt {f : Core.Expression.Factory} {σ : Core.CoreStore}
     rw [hfb]
     exact (singleton_iff hops hsg mb ib).mpr ⟨hmb ▸ hnb, hob⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `swappedFragE`.**  Where it evaluates to `true` at a store holding the heap `m`,
     at `old h` the heap `mo`, and the addresses `ia` and `ib`, `m` allocates exactly the two
     addresses, holding at each the cell `mo` holds at the other. -/
@@ -1548,7 +1560,7 @@ theorem swappedFrag_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
         exact ⟨_, rfl, hab'⟩
   · intro x hx
     rw [show Lambda.LExpr.LExpr.getVars swappedFragE = [hId, aId, hOldId, bId, bId, hOldId, aId]
-      from rfl] at hx
+      from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, selEAt, selE, sepConjE, lamE, pointsToE, swappedFragE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, ho, rfl⟩ | exact ⟨_, ha, rfl⟩ |
@@ -1570,11 +1582,30 @@ theorem and_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore} (hops : 
       Core.Expression.eval f σ e₂ = some (HasBool.ttVal f) := by
   letI := f.model.allInhabited
   obtain ⟨hD, hT, hden⟩ := (Lambda.LExpr.denoteEval_eq_ofBool_iff (T := Core.CoreLParams)).mp h
+  have hE : (andE e₁ e₂).annotateFvars (Lambda.ValStore.ann (T := Core.CoreLParams) σ) =
+      (.app Core.valueLoc (.app Core.valueLoc
+      (.op Core.valueLoc ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
+      (e₁.annotateFvars (Lambda.ValStore.ann (T := Core.CoreLParams) σ)))
+      (e₂.annotateFvars (Lambda.ValStore.ann (T := Core.CoreLParams) σ)) : Core.Expression.Expr) := by
+    simp [andE]
+  have key : ∀ {tc : Lambda.TyConstrInterp} {op : Lambda.OpInterp tc}
+      {fv : Lambda.FreeVarVal Core.CoreLParams tc} {vt : Lambda.TyVarVal}
+      {A B : Core.Expression.Expr} (he : A = B)
+      (h₁ : Lambda.LExpr.HasTypeA [] A .bool) (h₂ : Lambda.LExpr.HasTypeA [] B .bool),
+      Lambda.LExpr.denote tc op fv vt .nil A .bool h₁ =
+        Lambda.LExpr.denote tc op fv vt .nil B .bool h₂ := by
+    intro tc op fv vt A B he h₁ h₂
+    subst he
+    rfl
+  have hT2 : Lambda.LExpr.HasTypeA [] (.app Core.valueLoc (.app Core.valueLoc
+      (.op Core.valueLoc ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
+      (e₁.annotateFvars (Lambda.ValStore.ann (T := Core.CoreLParams) σ)))
+      (e₂.annotateFvars (Lambda.ValStore.ann (T := Core.CoreLParams) σ)) : Core.Expression.Expr) .bool := hE ▸ hT
   obtain ⟨h₁, h₂⟩ : Nonempty ((e₁.annotateFvars
       (Lambda.ValStore.ann (T := Core.CoreLParams) σ)).HasTypeA [] .bool) ∧
       Nonempty ((e₂.annotateFvars
         (Lambda.ValStore.ann (T := Core.CoreLParams) σ)).HasTypeA [] .bool) := by
-    have hT' := hT
+    have hT' := hT2
     cases hT' with
     | app hf ha => cases hf with
       | app hop hb =>
@@ -1585,21 +1616,17 @@ theorem and_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore} (hops : 
   have hop : Lambda.LExpr.HasTypeA [] (.op Core.valueLoc ⟨"Bool.And", ()⟩
       (some (.arrow .bool (.arrow .bool .bool))) : Core.Expression.Expr)
       (.arrow .bool (.arrow .bool .bool)) := .op
-  have hden' := hden
-  change Lambda.LExpr.denote _ _ _ _ _ (.app Core.valueLoc (.app Core.valueLoc
-    (.op Core.valueLoc ⟨"Bool.And", ()⟩ (some (.arrow .bool (.arrow .bool .bool))))
-      (e₁.annotateFvars (Lambda.ValStore.ann (T := Core.CoreLParams) σ)))
-      (e₂.annotateFvars (Lambda.ValStore.ann (T := Core.CoreLParams) σ))) .bool hT = _ at hden'
-  rw [Lambda.denote_app .nil (.app hop h₁) h₂ hT, Lambda.denote_app .nil hop h₁ _,
+  have hden' := (key hE hT hT2).symm.trans hden
+  rw [Lambda.denote_app .nil (.app hop h₁) h₂ hT2, Lambda.denote_app .nil hop h₁ _,
     Lambda.denote_op] at hden'
   have hand := Bool.and_eq_true_iff.mp ((hops.and _ _).symm.trans hden')
   refine ⟨?_, ?_⟩
   · show Lambda.LExpr.denoteEval f σ e₁ = _
     exact (Lambda.LExpr.denoteEval_eq_ofBool_iff (T := Core.CoreLParams)).mpr
-      ⟨hD.mono fun x ty hx => ⟨ty, by simp [Lambda.LExpr.freeVars, hx]⟩, h₁, hand.1⟩
+      ⟨hD.mono fun x ty hx => ⟨ty, by simp [ hx]⟩, h₁, hand.1⟩
   · show Lambda.LExpr.denoteEval f σ e₂ = _
     exact (Lambda.LExpr.denoteEval_eq_ofBool_iff (T := Core.CoreLParams)).mpr
-      ⟨hD.mono fun x ty hx => ⟨ty, by simp [Lambda.LExpr.freeVars, hx]⟩, h₂, hand.2⟩
+      ⟨hD.mono fun x ty hx => ⟨ty, by simp [ hx]⟩, h₂, hand.2⟩
 
 /-- **Swapping two cells through a frame.**  Where the final heap `m` splits into `mF` and a rest
     `r`, and the entry heap `mo` into `f0` and the same `r`, `f0` allocating exactly `ia` and
@@ -1676,8 +1703,8 @@ abbrev dataE (e : Core.Expression.Expr) : Core.Expression.Expr :=
 abbrev cellLtBodyE : Core.Expression.Expr :=
   .app Core.valueLoc (.app Core.valueLoc
     (.op Core.valueLoc ⟨"Str.Lt", ()⟩ (some (.arrow dataTy (.arrow dataTy .bool))))
-      (dataE (.fvar Core.valueLoc sxId (some cellTy))))
-    (dataE (.fvar Core.valueLoc cyId (some cellTy)))
+      (dataE (.read Core.valueLoc sxId (some cellTy))))
+    (dataE (.read Core.valueLoc cyId (some cellTy)))
 
 /-- The model's `cellLt`. -/
 noncomputable abbrev cellLtI (f : Core.Expression.Factory) :
@@ -1857,6 +1884,7 @@ private theorem sorted_of {f : Core.Expression.Factory} {σ : Core.CoreStore}
   · simp [hr, hsorted k hr]
   · simp [hr]
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `cellsE` off its evaluation**: `cells_denote_iff` for a store holding the heap
     and the two integers, in a model of a factory resolving the integer operators to Core's. -/
 theorem cells_iff_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1882,11 +1910,12 @@ theorem cells_iff_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
     rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       first | exact ⟨_, rfl, hah⟩ | exact ⟨_, rfl, hal⟩ | exact ⟨_, rfl, han⟩
   · intro x hx
-    rw [show Lambda.LExpr.LExpr.getVars cellsE = [loId, loId, nId, hId] from rfl] at hx
+    rw [show Lambda.LExpr.LExpr.getVars cellsE = [loId, loId, nId, hId] from by simp [dataTy, noneE, mv, bv, andE, impE, notE, selEAt, selE, addE, cmpIntE, inRangeE, cellsE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, hl, rfl⟩ | exact ⟨_, hn, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Establishing `sortedE` by evaluation**: `sorted_of` for a store holding the heap and the
     two integers. -/
 theorem eval_sorted {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -1915,7 +1944,7 @@ theorem eval_sorted {f : Core.Expression.Factory} {σ : Core.CoreStore}
     rcases hx with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       first | exact ⟨_, rfl, hah⟩ | exact ⟨_, rfl, hal⟩ | exact ⟨_, rfl, han⟩
   · intro x hx
-    rw [show Lambda.LExpr.LExpr.getVars sortedE = [loId, loId, nId, hId, hId] from rfl] at hx
+    rw [show Lambda.LExpr.LExpr.getVars sortedE = [loId, loId, nId, hId, hId] from by simp [Lambda.LExpr.intConst, dataTy, cellTy, mv, bv, andE, impE, notE, selEAt, selE, addE, cmpIntE, inRangeE, sortedE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, hl, rfl⟩ | exact ⟨_, hn, rfl⟩
@@ -1965,9 +1994,9 @@ abbrev slTy : Lambda.LMonoTy := .tcons "SList" []
 
 /-- A heap-annotated variable. -/
 abbrev lmv (x : Core.Expression.Ident) : Core.Expression.Expr :=
-  .fvar Core.valueLoc x (some lheapTy)
+  .read Core.valueLoc x (some lheapTy)
 /-- A list-annotated variable. -/
-abbrev slv (x : Core.Expression.Ident) : Core.Expression.Expr := .fvar Core.valueLoc x (some slTy)
+abbrev slv (x : Core.Expression.Ident) : Core.Expression.Expr := .read Core.valueLoc x (some slTy)
 /-- The integer `k`. -/
 abbrev ic (k : Int) : Core.Expression.Expr := .intConst Core.valueLoc k
 /-- `int.sub(x, y)`. -/
@@ -2434,11 +2463,11 @@ theorem someL_ne_none {f : Core.Expression.Factory} {fs fn : Lambda.LFunc Core.C
     (hins : fs.inputs = [(vx, .ftvar "a")]) (hos : fs.output = .tcons "Option" [.ftvar "a"])
     (hinn : fn.inputs = []) (hon : fn.output = .tcons "Option" [.ftvar "a"]) (w : CN f) :
     someL f w ≠ lnone f := by
-  have hns := Lambda.Factory.getElem?_name hs
-  have hnn := Lambda.Factory.getElem?_name hn
+  have hns := Lambda.FactoryG.getElem?_name hs
+  have hnn := Lambda.FactoryG.getElem?_name hn
   have hd := f.model.constrConsistent.constr_disjoint fs fn
-    (Lambda.Factory.getElem?_is_some_implies_mem hs)
-    (Lambda.Factory.getElem?_is_some_implies_mem hn)
+    (Lambda.FactoryG.getElem?_is_some_implies_mem hs)
+    (Lambda.FactoryG.getElem?_is_some_implies_mem hn)
     hcs hcn (by rw [hns, hnn]; decide) (fun _ => cellNTy.substTyVars f.tyVarVal)
   obtain ⟨⟨nmS, _, _, _, insS, outS, _⟩, _⟩ := fs
   obtain ⟨⟨nmN, _, _, _, insN, outN, _⟩, _⟩ := fn
@@ -2452,6 +2481,7 @@ theorem listE_typed : listE.HasTypeA [] .bool := Lambda.LExpr.typeCheck_to_HasTy
 /-- `reversedE` is a formula. -/
 theorem reversedE_typed : reversedE.HasTypeA [] .bool := Lambda.LExpr.typeCheck_to_HasTypeA rfl
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `list` off its evaluation**: where `exists xs :: lseg(h, x, xs, n)` evaluates to
     `true` at a store holding the heap `m`, `x` and `n`, the model's `lseg` holds of them and
     some `xs`. -/
@@ -2489,13 +2519,14 @@ theorem lseg_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore} {m : LM
     · exact ⟨_, rfl, hax⟩
     · exact ⟨_, rfl, han⟩
   · intro y hy
-    rw [show Lambda.LExpr.LExpr.getVars listE = [hId, sxId, nId] from rfl] at hy
+    rw [show Lambda.LExpr.LExpr.getVars listE = [hId, sxId, nId] from by simp [bv, nodeTy, lheapTy, slTy, lmv, lsegE, exE, listE]] at hy
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
     rcases hy with rfl | rfl | rfl
     · exact ⟨_, hh, rfl⟩
     · exact ⟨_, hx, rfl⟩
     · exact ⟨_, hn, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Establishing `reversed` by evaluation**: at a store holding the heap `m` at `h`, the heap
     `m₀` at `old h`, `x`, `r` and `n`, `reversed` evaluates to `true` given witnesses `xs`, of
     which `m₀` is a list of `n` nodes from `x`, and `rs`, the reverse of `xs`, of which `m` is a
@@ -2532,7 +2563,7 @@ theorem eval_reversed {f : Core.Expression.Factory} {σ : Core.CoreStore} (hops 
     · exact ⟨_, rfl, han⟩
   · intro y hy
     rw [show Lambda.LExpr.LExpr.getVars reversedE = [hOldId, sxId, nId, nId, hId, rId, nId]
-      from rfl] at hy
+      from by simp [bv, andE, nodeTy, lheapTy, slTy, lmv, snilE, lsegE, revOntoE, exE, reversedE]] at hy
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
     rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · exact ⟨_, ho, rfl⟩
@@ -2564,9 +2595,9 @@ theorem eval_reversed {f : Core.Expression.Factory} {σ : Core.CoreStore} (hops 
 /-! ### The destructors at a constructor -/
 
 /-- A variable `w` of the type `τ`. -/
-abbrev wE (τ : Lambda.LMonoTy) : Core.Expression.Expr := .fvar Core.valueLoc ⟨"w", ()⟩ (some τ)
+abbrev wE (τ : Lambda.LMonoTy) : Core.Expression.Expr := .read Core.valueLoc ⟨"w", ()⟩ (some τ)
 /-- A variable `z` of the type `τ`. -/
-abbrev zE (τ : Lambda.LMonoTy) : Core.Expression.Expr := .fvar Core.valueLoc ⟨"z", ()⟩ (some τ)
+abbrev zE (τ : Lambda.LMonoTy) : Core.Expression.Expr := .read Core.valueLoc ⟨"z", ()⟩ (some τ)
 
 /-- `Option..val` at `Option (Cell int Node)`. -/
 abbrev valS : Lambda.Subst := Lambda.Subst.ofZip ["a"] [cellNTy]
@@ -2603,16 +2634,16 @@ theorem val_some {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLPara
   have hw : FV ⟨"w", ()⟩ (cellNTy.substTyVars f.tyVarVal) = w :=
     Lambda.IdentInterp.withArgs_cons_self (T := Core.CoreLParams) _ _ _ _ _ _
   have key := Core.opInterp_of_concreteEval_subst f.model hlk
-    (Lambda.Factory.getElem?_name hlk) valS heval f.tyVarVal FV
+    (Lambda.FactoryG.getElem?_name hlk) valS heval f.tyVarVal FV
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
-    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all (by simp [Lambda.LExpr.ctorsIn, someE, wE]))
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 (by simp [Lambda.LExpr.ctorsIn, wE]))
   have hs := Lambda.denote_eq_of_Denotes (tcInterp := f.model.tcInterp)
     (opInterp := f.model.opInterp) (fvarVal := FV) (vt := f.tyVarVal) (bvarVal := .nil)
     (e := someE (wE cellNTy)) (τ := ocTy) (h := Lambda.LExpr.typeCheck_to_HasTypeA rfl)
     (w := someL f w) (by denotes) (by rw [hw])
-  exact (congrArg (valL f) hs.symm).trans (k2.symm.trans hw)
+  exact (congrArg (valL f) hs.symm).trans (k2.symm.trans (by erw [Lambda.denote_fvar]; exact hw))
 
 /-- **`Cell..data(Data(w)) = w`** in every model of a factory whose `Cell..data`, at
     `Cell Node`, evaluates `Cell..data(Data(w))` to `w`. -/
@@ -2629,16 +2660,16 @@ theorem cdata_data {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLPa
   have hw : FV ⟨"w", ()⟩ (nodeS f) = w :=
     Lambda.IdentInterp.withArgs_cons_self (T := Core.CoreLParams) _ _ _ _ _ _
   have key := Core.opInterp_of_concreteEval_subst f.model hlk
-    (Lambda.Factory.getElem?_name hlk) cdataS heval f.tyVarVal FV
+    (Lambda.FactoryG.getElem?_name hlk) cdataS heval f.tyVarVal FV
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
-    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all (by simp [Lambda.LExpr.ctorsIn, wE]))
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 (by simp [Lambda.LExpr.ctorsIn, wE]))
   have hs := Lambda.denote_eq_of_Denotes (tcInterp := f.model.tcInterp)
     (opInterp := f.model.opInterp) (fvarVal := FV) (vt := f.tyVarVal) (bvarVal := .nil)
     (e := dataCE (wE nodeTy)) (τ := cellNTy) (h := Lambda.LExpr.typeCheck_to_HasTypeA rfl)
     (w := dataCL f w) (by denotes) (by rw [hw])
-  exact (congrArg (cdataL f) hs.symm).trans (k2.symm.trans hw)
+  exact (congrArg (cdataL f) hs.symm).trans (k2.symm.trans (by erw [Lambda.denote_fvar]; exact hw))
 
 /-- The free-variable valuation reading `z` and `w`. -/
 private noncomputable abbrev zwFv (f : Core.Expression.Factory) (z : Strata.SmtStr) (w : Int) :
@@ -2675,14 +2706,14 @@ theorem data_mkNode {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLP
     dataL f (mkNodeL f z w) = z := by
   letI := f.model.allInhabited
   have key := Core.opInterp_of_concreteEval_subst f.model hlk
-    (Lambda.Factory.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwFv f z w)
+    (Lambda.FactoryG.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwFv f z w)
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
-    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all (by simp [Lambda.LExpr.ctorsIn, wE, zE]))
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 (by simp [Lambda.LExpr.ctorsIn, zE]))
   have hz : zwFv f z w ⟨"z", ()⟩ (dataTy.substTyVars f.tyVarVal) = z :=
     Lambda.IdentInterp.withArgs_cons_self (T := Core.CoreLParams) _ _ _ _ _ _
-  exact (congrArg (dataL f) (denote_mkNode z w _).symm).trans (k2.symm.trans hz)
+  exact (congrArg (dataL f) (denote_mkNode z w _).symm).trans (k2.symm.trans (by erw [Lambda.denote_fvar]; exact hz))
 
 /-- **`Node..next(MkNode(z, w)) = w`** in every model of a factory whose `Node..next`
     evaluates `Node..next(MkNode(z, w))` to `w`. -/
@@ -2695,15 +2726,15 @@ theorem next_mkNode {f : Core.Expression.Factory} {fn : Lambda.LFunc Core.CoreLP
     nextL f (mkNodeL f z w) = w := by
   letI := f.model.allInhabited
   have key := Core.opInterp_of_concreteEval_subst f.model hlk
-    (Lambda.Factory.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwFv f z w)
+    (Lambda.FactoryG.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwFv f z w)
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
-    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all (by simp [Lambda.LExpr.ctorsIn, wE, zE]))
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 (by simp [Lambda.LExpr.ctorsIn, wE]))
   have hw : zwFv f z w ⟨"w", ()⟩ (Lambda.LMonoTy.int.substTyVars f.tyVarVal) = w :=
     (Lambda.IdentInterp.withArgs_cons_of_ne (T := Core.CoreLParams) _ _ _ _ _
       (by simp)).trans (Lambda.IdentInterp.withArgs_cons_self (T := Core.CoreLParams) _ _ _ _ _ _)
-  exact (congrArg (nextL f) (denote_mkNode z w _).symm).trans (k2.symm.trans hw)
+  exact (congrArg (nextL f) (denote_mkNode z w _).symm).trans (k2.symm.trans (by erw [Lambda.denote_fvar]; exact hw))
 
 /-! ### Nodes with three integer fields
 
@@ -2729,7 +2760,7 @@ abbrev mkNode3E (a b c : Core.Expression.Expr) : Core.Expression.Expr :=
     (some (.arrow .int (.arrow .int (.arrow .int nodeTy))))) a) b) c
 /-- A variable `u` of the type `τ`. -/
 abbrev uE (τ : Lambda.LMonoTy) : Core.Expression.Expr :=
-  .fvar Core.valueLoc ⟨"u", ()⟩ (some τ)
+  .read Core.valueLoc ⟨"u", ()⟩ (some τ)
 
 /-- A free-variable valuation, read only at the variables it is updated at. -/
 private noncomputable def someFv3 (f : Core.Expression.Factory) :
@@ -2778,16 +2809,17 @@ private theorem field_mkNode3 {f : Core.Expression.Factory} {n : String}
     (hout : fn.output.subst Lambda.Subst.empty = .int) (x : String)
     (heval : fn.concreteEval.bind (fun ce => ce Core.coreLoc (some (fn.instTy Lambda.Subst.empty))
       [mkNode3E (zE .int) (wE .int) (uE .int)]) =
-        some (.fvar Core.valueLoc ⟨x, ()⟩ (some .int))) (z w u : Int) :
+        some (.read Core.valueLoc ⟨x, ()⟩ (some .int))) (z w u : Int) :
     fieldL n f (mkNode3L f z w u) =
       zwuFv f z w u ⟨x, ()⟩ (Lambda.LMonoTy.int.substTyVars f.tyVarVal) := by
   letI := f.model.allInhabited
   have key := Core.opInterp_of_concreteEval_subst f.model hlk
-    (Lambda.Factory.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwuFv f z w u)
+    (Lambda.FactoryG.getElem?_name hlk) Lambda.Subst.empty heval f.tyVarVal (zwuFv f z w u)
   rw [hin, hout] at key
   have k2 := key (.cons (Lambda.LExpr.typeCheck_to_HasTypeA rfl) .nil)
-    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all rfl)
-    ((Lambda.LExpr.ctorsIn_iff _ _).1 rfl)
+    (Lambda.LExpr.typeCheck_to_HasTypeA rfl) (Lambda.LExpr.ctorsIn_all (by simp [Lambda.LExpr.ctorsIn, wE, zE]))
+    ((Lambda.LExpr.ctorsIn_iff _ _).1 (by simp [Lambda.LExpr.ctorsIn]))
+  erw [Lambda.denote_fvar] at k2
   exact (congrArg (fieldL n f) (denote_mkNode3 z w u _).symm).trans k2.symm
 
 /-- **The first field of `MkNode(z, w, u)` is `z`** in every model of a factory whose field `n`
@@ -2839,7 +2871,7 @@ reads the precondition off its evaluation.
 /-- The type of a key set, `Map int bool`. -/
 abbrev kmTy : Lambda.LMonoTy := .tcons "Map" [.int, .bool]
 /-- A key-set-annotated variable. -/
-abbrev kv (x : Core.Expression.Ident) : Core.Expression.Expr := .fvar Core.valueLoc x (some kmTy)
+abbrev kv (x : Core.Expression.Ident) : Core.Expression.Expr := .read Core.valueLoc x (some kmTy)
 /-- `m[k]`, of a key set `m`. -/
 abbrev kselE (m k : Core.Expression.Expr) : Core.Expression.Expr :=
   .app Core.valueLoc (.app Core.valueLoc
@@ -3082,6 +3114,7 @@ theorem bstE_typed (x : Core.Expression.Ident) :
     (bstE (lmv hId) (v x) (kv keysId) (v dId)).HasTypeA [] .bool :=
   Lambda.LExpr.typeCheck_to_HasTypeA rfl
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `bst` off its evaluation**: where `bst(h, x, keys, d)` evaluates to `true` at a
     store holding the heap `m`, the root `rx` at `x`, the key set `km` and the depth `dd`, the
     model's `bst` holds of them. -/
@@ -3122,7 +3155,7 @@ theorem bst_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore} {x : Cor
     · exact ⟨_, rfl, had⟩
   · intro y hy
     rw [show Lambda.LExpr.LExpr.getVars (bstE (lmv hId) (v x) (kv keysId) (v dId)) =
-      [hId, x, keysId, dId] from rfl] at hy
+      [hId, x, keysId, dId] from by simp [nodeTy, lheapTy, lmv, kmTy, kv, bstE]] at hy
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
     rcases hy with rfl | rfl | rfl | rfl
     · exact ⟨_, hh, rfl⟩
@@ -3145,7 +3178,7 @@ composed with a cell at `a` holding `v`, satisfies the uninterpreted `good`:
 
 /-- A cell-annotated variable. -/
 abbrev cellV (x : Core.Expression.Ident) : Core.Expression.Expr :=
-  .fvar Core.valueLoc x (some cellTy)
+  .read Core.valueLoc x (some cellTy)
 
 /-- `Map.sepImp(h, P1, P2, None())`. -/
 abbrev sepImpE (h P1 P2 : Core.Expression.Expr) : Core.Expression.Expr :=
@@ -3229,6 +3262,7 @@ private theorem ramified_of_denote {f : Core.Expression.Factory} {σ : Core.Core
     exact (pointsTo_iff hops hpt mA ia w).mpr ⟨hwn, hsa, hoA⟩)
   exact Eq.mp (Lambda.denote_true_iff_of_Denotes (by denotes)) h8
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `ramified` off its evaluation**: `ramified_of_denote` for a store holding the
     heap, the address and the cell. -/
 theorem ramified_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -3261,7 +3295,7 @@ theorem ramified_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
     · exact ⟨_, rfl, haa⟩
     · exact ⟨_, rfl, hav⟩
   · intro x hx
-    rw [show Lambda.LExpr.LExpr.getVars ramifiedE = [hId, aId, aId, svId] from rfl] at hx
+    rw [show Lambda.LExpr.LExpr.getVars ramifiedE = [hId, aId, aId, svId] from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, sepConjE, lamE, pointsToE, singletonE, cellV, sepImpE, goodE, ramifiedE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl
     · exact ⟨_, hh, rfl⟩
@@ -3269,6 +3303,7 @@ theorem ramified_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore}
     · exact ⟨_, ha, rfl⟩
     · exact ⟨_, hv, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Reading `valid` off its evaluation**: where `v != None()` evaluates to `true` at a store
     holding the cell `w` at `v`, `w` is allocated. -/
 theorem ne_none_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore} (hops : BoolOps f)
@@ -3290,11 +3325,12 @@ theorem ne_none_of_eval {f : Core.Expression.Factory} {σ : Core.CoreStore} (hop
     obtain ⟨rfl, rfl⟩ := hx
     exact ⟨_, rfl, hav⟩
   · intro x hx
-    rw [show Lambda.LExpr.LExpr.getVars someVE = [svId] from rfl] at hx
+    rw [show Lambda.LExpr.LExpr.getVars someVE = [svId] from by simp [dataTy, cellTy, noneE, notE, cellV, someVE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
     exact ⟨_, hv, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- **Establishing `good(h)` by evaluation**: at a store holding the heap `m`, of which `good`
     holds, `good(h)` evaluates to `true`. -/
 theorem eval_good {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -3310,7 +3346,7 @@ theorem eval_good {f : Core.Expression.Factory} {σ : Core.CoreStore}
     obtain ⟨rfl, rfl⟩ := hx
     exact ⟨_, rfl, hah⟩
   · intro x hx
-    rw [show Lambda.LExpr.LExpr.getVars goodHE = [hId] from rfl] at hx
+    rw [show Lambda.LExpr.LExpr.getVars goodHE = [hId] from by simp [dataTy, heapTy, mv, goodE, goodHE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     subst hx
     exact ⟨_, hh, rfl⟩
@@ -3411,6 +3447,7 @@ private theorem keptFrag_of {f : Core.Expression.Factory} {σ : Core.CoreStore}
     rw [hfb, hfo]
     exact (pointsTo_iff hops hpt mb ib _).mpr ⟨hmob, hmb.trans h2b, hob⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- The free variables of `keptFragE` carry the annotations of a store holding heaps at `h` and
     `old h` and integers at `a` and `b`, which it binds. -/
 private theorem keptFrag_wf {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -3435,12 +3472,13 @@ private theorem keptFrag_wf {f : Core.Expression.Factory} {σ : Core.CoreStore}
       first | exact ⟨_, rfl, hah⟩ | exact ⟨_, rfl, hao⟩ | exact ⟨_, rfl, haa⟩ |
         exact ⟨_, rfl, hab'⟩
   · rw [show Lambda.LExpr.LExpr.getVars keptFragE = [hId, aId, hOldId, aId, bId, hOldId, bId]
-      from rfl] at hx
+      from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, selEAt, selE, sepConjE, lamE, pointsToE, keptFragE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, ho, rfl⟩ | exact ⟨_, ha, rfl⟩ |
         exact ⟨_, hb, rfl⟩
 
+unseal Lambda.LExpr.freeVars in
 /-- The free variables of `swappedFragE` carry the annotations of a store holding heaps at `h`
     and `old h` and integers at `a` and `b`, which it binds. -/
 private theorem swappedFrag_wf {f : Core.Expression.Factory} {σ : Core.CoreStore}
@@ -3465,7 +3503,7 @@ private theorem swappedFrag_wf {f : Core.Expression.Factory} {σ : Core.CoreStor
       first | exact ⟨_, rfl, hah⟩ | exact ⟨_, rfl, hao⟩ | exact ⟨_, rfl, haa⟩ |
         exact ⟨_, rfl, hab'⟩
   · rw [show Lambda.LExpr.LExpr.getVars swappedFragE = [hId, aId, hOldId, bId, bId, hOldId, aId]
-      from rfl] at hx
+      from by simp [dataTy, cellTy, heapTy, noneE, mv, bv, selEAt, selE, sepConjE, lamE, pointsToE, swappedFragE]] at hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       first | exact ⟨_, hh, rfl⟩ | exact ⟨_, ho, rfl⟩ | exact ⟨_, ha, rfl⟩ |
@@ -3775,7 +3813,7 @@ abbrev Typed (x : Core.Expression.Ident) (ρ : Env Core.Expression) : Prop :=
 @[expose] def cId : Core.Expression.Ident := ⟨"c", ()⟩
 
 /-- The variable `c`, annotated with its type. -/
-abbrev cv : Core.Expression.Expr := .fvar Core.valueLoc cId (some ocTy)
+abbrev cv : Core.Expression.Expr := .read Core.valueLoc cId (some ocTy)
 
 /-- `Option..val(e)`. -/
 abbrev valE (e : Core.Expression.Expr) : Core.Expression.Expr :=

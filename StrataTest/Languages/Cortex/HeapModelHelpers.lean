@@ -41,7 +41,7 @@ open Imperative Lambda
 
 /-- A function without a body, an evaluator or axioms: the model alone interprets it. -/
 noncomputable def uninterp (n : String) : LFunc Core.CoreLParams :=
-  LFunc.mk ⟨n, ()⟩ (inputs := []) (output := .bool)
+  LFuncG.mk ⟨n, ()⟩ (inputs := []) (output := .bool)
 
 /-- The functions of the factory: Core's negation and the functions named `names`. -/
 noncomputable def funcs (names : List String) : Array (LFunc Core.CoreLParams) :=
@@ -49,27 +49,27 @@ noncomputable def funcs (names : List String) : Array (LFunc Core.CoreLParams) :
 
 /-- The factory of `funcs names`. -/
 noncomputable def fns (names : List String) : Factory Core.CoreLParams :=
-  Factory.ofArray (funcs names)
+  FactoryG.ofArray (funcs names)
 
 variable {names : List String}
 
 /-- A function of the factory is one of `funcs`. -/
 theorem mem_funcs {g : LFunc Core.CoreLParams} (h : g ∈ (fns names).toArray) :
     g ∈ funcs names :=
-  Factory.ofArray_mem h
+  FactoryG.ofArray_mem h
 
 /-- Every function of `funcs` is found in the factory under its name, when the names are
 distinct. -/
 theorem get_funcs (hnd : ((funcs names).toList.map (·.name.name)).Nodup)
     {g : LFunc Core.CoreLParams} (h : g ∈ funcs names) : (fns names)[g.name.name]? = some g :=
-  Factory.get?_ofArray_of_mem h hnd
+  FactoryG.get?_ofArray_of_mem h hnd
 
 /-- The function a member name of the factory looks up is one of `funcs`. -/
 theorem getElem_funcs {n : String} (hn : n ∈ fns names) : (fns names)[n] ∈ funcs names := by
   obtain ⟨g, hg⟩ :=
-    Option.isSome_iff_exists.mp ((Factory.mem_iff_getElem?_isSome (fns names) n).mp hn)
-  rw [Factory.getElem?_some_getElem hg]
-  exact mem_funcs (Factory.getElem?_is_some_implies_mem hg)
+    Option.isSome_iff_exists.mp ((FactoryG.mem_iff_getElem?_isSome (fns names) n).mp hn)
+  rw [FactoryG.getElem?_some_getElem hg]
+  exact mem_funcs (FactoryG.getElem?_is_some_implies_mem hg)
 
 /-- No function of `funcs` is a constructor, has a body or has an axiom, and only negation
 has an evaluator. -/
@@ -86,14 +86,14 @@ theorem funcs_shape {g : LFunc Core.CoreLParams} (h : g ∈ funcs names) :
 theorem name_mem (hnd : ((funcs names).toList.map (·.name.name)).Nodup) {n : String}
     (h : n ∈ "Bool.Not" :: names) : n ∈ fns names := by
   rcases List.mem_cons.mp h with rfl | h
-  · exact Factory.getElem?_some_implies_mem
+  · exact FactoryG.getElem?_some_implies_mem
       (get_funcs hnd (g := (boolNotFunc (T := Core.CoreLParams)).func) (by simp [funcs]))
-  · exact Factory.getElem?_some_implies_mem (get_funcs hnd (g := uninterp n)
+  · exact FactoryG.getElem?_some_implies_mem (get_funcs hnd (g := uninterp n)
       (Array.mem_append_right _ (List.mem_toArray.mpr (List.mem_map_of_mem h))))
 
 /-! ## The interpretation -/
 
-variable {carrier : String → List LSort → Type} [TyConstrInterp.AllInhabited carrier]
+variable {carrier : TyConstrInterp} [TyConstrInterp.AllInhabited carrier]
   {opI : OpInterp carrier}
 
 omit [TyConstrInterp.AllInhabited carrier] in
@@ -105,7 +105,7 @@ theorem boolNot_consistent
     {ceval : ConcreteEval Core.CoreLParams}
     (hce : (boolNotFunc (T := Core.CoreLParams)).func.concreteEval = some ceval)
     {F : Factory Core.CoreLParams} :
-    LFunc.InterpConsistentEval carrier opI F (boolNotFunc (T := Core.CoreLParams)).func ceval := by
+    LFuncG.InterpConsistentEval carrier opI F (boolNotFunc (T := Core.CoreLParams)).func ceval := by
   intro vt fv md tySubst args res
   simp only []
   rintro heval - - h_args h_result
@@ -128,7 +128,8 @@ theorem boolNot_consistent
   subst heval
   change _ = (opI "Bool.Not" (.tcons "arrow" [.tcons "bool" [], .tcons "bool" []]) : Bool → Bool) _
   rw [hnot]
-  rfl
+  simp only [LambdaLeanType.mkConst, LExpr.boolConst, denote_const]
+  try rfl
 
 variable (names carrier opI) in
 /-- The model of the factory whose carriers are `carrier` and whose operators are `opI`. -/
@@ -178,7 +179,7 @@ theorem lookup_of_mem {bs : List (String × SemValue)} {k : String}
 
 omit [TyConstrInterp.AllInhabited carrier] in
 /-- A store binding values of the model defines every term whose variables it binds. -/
-theorem defines_of {bs : List (String × SemValue)} {e : Expr}
+theorem defines_of {bs : List (String × SemValue)} {e : CExpr}
     (hb : ∀ p ∈ bs, p.2.tc = carrier)
     (hv : ∀ x ∈ LExpr.LExpr.getVars e, x.name ∈ bs.map Prod.fst) :
     ValStore.Defines (T := Core.CoreLParams) (bindStore bs) carrier e := fun x hx =>
@@ -190,7 +191,7 @@ variable {hnot : opI "Bool.Not" (.tcons "arrow" [.tcons "bool" [], .tcons "bool"
 
 /-- An API term evaluates, at a ground type `τ`, to the value a derivation of its annotated
 form gives it. -/
-theorem apiEval_of_Denotes {bs : List (String × SemValue)} {e : Expr} {τ : LMonoTy}
+theorem apiEval_of_Denotes {bs : List (String × SemValue)} {e : CExpr} {τ : LMonoTy}
     {v : SortDenote carrier (τ.substTyVars fun _ => .bool)}
     (hd : ValStore.Defines (T := Core.CoreLParams) (bindStore bs) carrier e)
     (h : (e.annotateFvars (ValStore.ann (T := Core.CoreLParams) (bindStore bs))).HasTypeA [] τ)
@@ -222,10 +223,10 @@ theorem fvarVal_bind {bs : List (String × SemValue)} {n : String} {s : LSort}
 /-- A variable of an API term denotes the value its store binds it to. -/
 theorem Denotes.fvar_bind {bs : List (String × SemValue)} {n : String} {ty : LMonoTy}
     {s : LSort} {x : SortDenote carrier s} {m : Core.ExpressionMetadata}
-    {h : LExpr.HasTypeA [] (.fvar m ⟨n, ()⟩ (some ty) : Expr) ty}
+    {h : LExpr.HasTypeA [] (.read m ⟨n, ()⟩ (some ty) : CExpr) ty}
     (hl : bs.lookup n = some ⟨carrier, s, x⟩) (hs : s = ty.substTyVars fun _ => .bool) :
-    Denotes carrier opI (ValStore.fvarVal (T := Core.CoreLParams) carrier (bindStore bs))
-      (fun _ => .bool) .nil (.fvar m ⟨n, ()⟩ (some ty)) ty h
+    Denotes (T := Core.CoreLParams) carrier opI (ValStore.fvarVal (T := Core.CoreLParams) carrier (bindStore bs))
+      (fun _ => .bool) .nil (.read m ⟨n, ()⟩ (some ty)) ty h
       (cast (congrArg (SortDenote carrier) hs) x) := by
   subst hs
   have hd := Denotes.fvar_ann (opInterp := opI) (bvarVal := .nil) (h := h)
@@ -233,18 +234,30 @@ theorem Denotes.fvar_bind {bs : List (String × SemValue)} {n : String} {ty : LM
     (vt := fun _ => .bool) (m := m) (x := ⟨n, ()⟩)
   rwa [fvarVal_bind hl] at hd
 
-/-- Evaluate an API term by a derivation of its value, leaving the value's equation. -/
+/-- Evaluate an API term, the array terms of the heap API included, by a derivation of its value,
+leaving the value's equation. -/
 macro "api_eval" : tactic => `(tactic| (
   apply (apiEval_of_Denotes ?hd (LExpr.typeCheck_to_HasTypeA rfl) rfl ?hw).trans
   case hd =>
-    refine defines_of ?_ (by simp only [List.map_cons, List.map_nil]; decide)
+    refine defines_of ?_ (by
+      simp only [List.map_cons, List.map_nil]
+      first
+        | decide
+        | simp [WFLFunc.opExprL, closedT, refOfCompositeT, refCompositeT, tagOfT, compositeTagT,
+            nullRef, locsNoneT, readT, writeT, allocatedT, growsT, onlyModifiesT, locsMemT,
+            locsAtT, locsObjectT, fieldIdT, fieldConst, tagConst, arrayTagT, elemReadT, elemWriteT,
+            elemIdT, elemAtT, elemPutT, selectT, updateT, elemsField, elemMapTy, lengthT,
+            lengthReadT, intLitT, intLeT, apiVar, apiCall, List.foldl, List.foldr, LExpr.mkApp])
     simp only [List.forall_mem_cons, List.not_mem_nil, false_imp_iff, implies_true, and_true]
     try and_intros
     all_goals rfl
   case hw =>
-    dsimp (config := {decide := true}) only [isObjT, objT, tagOfT, nullRef, locsNoneT, readT,
-      writeT, allocatedT, growsT, onlyModifiesT, locsMemT, locsAtT, locsObjectT, fieldIdT,
-      fieldConst, tagConst, apiVar, apiCall, mkApp, mkFvar, List.foldl, List.foldr,
+    dsimp (config := {decide := true}) only [tagOfT,
+      nullRef,
+      locsNoneT, readT, writeT, allocatedT, growsT, onlyModifiesT, locsMemT, locsAtT, locsObjectT,
+      fieldIdT, fieldConst, tagConst, arrayTagT, elemReadT, elemWriteT, elemIdT, elemAtT, elemPutT,
+      selectT, updateT, elemsField, elemMapTy, lengthT, lengthReadT, intLitT, intLeT, apiVar,
+      apiCall, List.foldl, List.foldr,
       LExpr.annotateFvars, ValStore.ann, bindStore, List.lookup, Option.map]
     repeat (any_goals (first | exact LExpr.typeCheck_to_HasTypeA rfl |
       exact Denotes.fvar_bind rfl rfl | denotes_step))))
@@ -266,5 +279,14 @@ theorem holds_iff {b : Bool} :
         some (HasBool.ttVal (P := Core.Expression) (fac names carrier opI hnot))
       ↔ b = true :=
   ⟨bool_inj, fun h => h ▸ rfl⟩
+
+/-- In a program without constrained types, every object meets the constraints of its fields. -/
+theorem objConstrained_of_nil {Γ : UnorderedProgram} (hk : Γ.constrained = []) (f : Fac)
+    (h o : SemValue) : ObjConstrained Γ f h o := fun _ _ _ _ _ _ _ _ _ p hp => by
+  rw [hk] at hp; cases hp
+
+/-- In a program without constrained types, every heap meets the constraints of its fields. -/
+theorem heapConstrained_of_nil {Γ : UnorderedProgram} (hk : Γ.constrained = []) (f : Fac)
+    (h : SemValue) : HeapConstrained Γ f h := fun o _ _ => objConstrained_of_nil hk f h o
 
 end Cortex.Sem.HeapModel

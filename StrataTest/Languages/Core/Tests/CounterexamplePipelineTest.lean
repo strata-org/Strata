@@ -7,6 +7,7 @@ module
 
 meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.RuntimeCompositionProof
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 open Imperative.StmtLift hiding CexValidity
 open Core.StmtLift
@@ -33,6 +34,8 @@ meta section
 
 namespace CounterexamplePipelineTest
 
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
+
 open Core Lambda Imperative
 
 /-- The environment with the empty store and the Core factory. -/
@@ -44,7 +47,7 @@ private def baseCex : CexA Expression Command := {
   cfg := .terminal env
   oracle := [] }
 /-- The outcome claiming `baseCex` at fuel 0, with no unconfirmed slices. -/
-private def baseOutcome : BackLinkOutcome Expression Command := ⟨[], some (baseCex, 0)⟩
+private def baseOutcome : BackLinkOutcome Expression Command := ⟨[], .confirmed baseCex 0⟩
 
 /-- A placeholder assertion target labelled `t`, passed to the back-link builders. -/
 private def tgt : Imperative.AssertId Expression := { label := "t", md := .empty }
@@ -55,8 +58,8 @@ private def piEnv : String → Option Procedure := fun _ => none
 private def markTop (marker : Expression.Expr) :
     BackLinkOutcome Expression Command → BackLinkOutcome Expression Command
   | ⟨t :: ts, c⟩ => ⟨{ t with oracle := t.oracle ++ [marker] } :: ts, c⟩
-  | ⟨[], some (t, f)⟩ => ⟨[], some ({ t with oracle := t.oracle ++ [marker] }, f)⟩
-  | ⟨[], none⟩ => .empty
+  | ⟨[], .confirmed t f⟩ => ⟨[], .confirmed { t with oracle := t.oracle ++ [marker] } f⟩
+  | ⟨[], .unconfirmed _⟩ => .empty
 
 /-- A linked back-link named `name` that appends `marker` to the head's oracle. -/
 private def link (name : String) (marker : Expression.Expr)
@@ -106,7 +109,7 @@ private def isProvedTop (o : BackLinkOutcome Expression Command) : Bool := o.isF
 -- `directAssertionBackLink` replays the unit it is given: on `assertUnit` the target
 -- `t` fails, so the outcome is a lone claim.
 #guard isProvedTop ((directAssertionBackLink piEnv tgt "direct").lift assertUnit
-  ⟨[startCex], none⟩)
+  ⟨[startCex], .unconfirmed .notGenuine⟩)
 /-- The outcome has no claim and exactly one unconfirmed slice. -/
 private def isSlicesOnly (o : BackLinkOutcome Expression Command) : Bool :=
   o.claim.isNone && o.slices.length == 1
@@ -114,9 +117,10 @@ private def isSlicesOnly (o : BackLinkOutcome Expression Command) : Bool :=
 -- unconfirmed.
 #guard isSlicesOnly
   ((directAssertionBackLink piEnv { tgt with label := "missing" } "direct").lift
-    assertUnit ⟨[startCex], none⟩)
+    assertUnit ⟨[startCex], .unconfirmed .notGenuine⟩)
 -- An empty unit (a procedure the phase synthesized) gives the empty outcome.
-#guard isAbsent ((directAssertionBackLink piEnv tgt "direct").lift [] ⟨[startCex], none⟩)
+#guard isAbsent ((directAssertionBackLink piEnv tgt "direct").lift [] ⟨[startCex],
+    .unconfirmed .notGenuine⟩)
 
 /-- The program with no declarations. -/
 private def emptyProgram : Program := { decls := [] }
@@ -136,7 +140,7 @@ private def testObligation : ProofObligation Expression :=
     metadata := #[] }
 /-- An extraction link with no entry statements and no events, targeting `t`. -/
 private def testLink : ObligationExtraction.ExtractBackLink :=
-  { entryStatements := [], targetLabel := "t", events := [] }
+  { procName := "", entryStatements := [], targetLabel := "t", events := [] }
 -- An obligation with no extraction link has no reconstruction inputs; with a link, a
 -- cover and an assert both have inputs (here a can't-validate verdict, as the solver
 -- returned no model).
@@ -170,7 +174,7 @@ private def defaultNames := phaseNames
   "genOpaqueTypeParams", "monomorphizeFunctions", "simplify",
   "nondetElim",
   "declObligations", "wp", "ssa", "wpLoop", "betaReduce", "contextualRewrite", "lambdaLift",
-  "separateVarNames"]
+  "separateVarNames", "stringsToSmt"]
 
 -- Targeted verification contributes both procedure-filter executions.
 #guard (phaseNames { VerifyOptions.default with proceduresToVerify := some ["p"] }).count
@@ -207,7 +211,7 @@ private def linkName : RuntimeBackLink → String
   let (_, _, links) ← EIO.toIO (fun _ => IO.Error.userError "transform failed")
     (runTransformsWithBackLinks emptyProgram
       [ProgramFact.assertPhase .noCFGBodies, explicitLinkedPrefixPhase])
-  return links.map linkName
+  return (links inferInstance).map linkName
 
 -- Every built-in phase builds a link named after the phase.
 #guard (corePipelinePhases).all fun phase =>
@@ -229,7 +233,7 @@ private def runEndToEnd : IO (Program × @Lambda.Factory CoreLParams × List Run
   let (output, state, links) ← EIO.toIO (fun _ => IO.Error.userError "transform failed")
     (runTransformsWithBackLinks endToEndProgram pipeline
       (initState := { Transform.CoreTransformState.emp with factory := Core.Factory }))
-  return (output, state.factory, links)
+  return (output, state.factory, links inferInstance)
 
 /-- The counterexample at the statement `assert [end-to-end]: false` in the empty store with
     factory `F`. -/
@@ -238,14 +242,17 @@ private def endToEndCex (F : @Lambda.Factory CoreLParams) : CexA Expression Comm
     store := .ofStore fun _ => none, factory := F }
   oracle := [] }
 
--- Running the default pipeline on `endToEndProgram` records a link for each of the 20
+-- Running the default pipeline on `endToEndProgram` records a link for each of the 22
 -- phases; composing them for the target `t`, which the destination statement does not
 -- fail, gives the empty outcome.
-/-- info: (21, true) -/
+/--
+info: (22, true)
+-/
 #guard_msgs in
 #eval do
   let (_, F, links) ← runEndToEnd
-  let composed := composeRuntimeBackLinks (.assert tgt) piEnv links ⟨[], some (endToEndCex F, 1)⟩
+  let composed := composeRuntimeBackLinks (.assert tgt) piEnv links
+      ⟨[], .confirmed (endToEndCex F) 1⟩
   return (links.length, isAbsent composed && composed.claim.isNone)
 
 /-- The target `assert [end-to-end]: false` of `endToEndProgram`. -/
@@ -273,8 +280,8 @@ private def failsEndToEnd (π : String → Option Procedure) (cex : CexA Express
 #eval do
   let (output, F, links) ← runEndToEnd
   let composed := composeRuntimeBackLinks (.assert endToEndTarget) (piOf endToEndProgram) links
-    ⟨[], some (endToEndCex F, 1)⟩ (some "P")
-  let (cex, f) ← match composed.claim with
+    ⟨[], .confirmed (endToEndCex F) 1⟩ (some "P")
+  let (cex, f) ← match composed.claim.get? with
     | some claim => pure claim
     | none => throw (IO.userError "no claim")
   let unitLength := match cex.cfg with

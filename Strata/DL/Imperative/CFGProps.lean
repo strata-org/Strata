@@ -6,6 +6,7 @@
 module
 
 public import Strata.DL.Imperative.CFG
+public import Strata.DL.Imperative.BasicBlockProps
 import all Strata.DL.Imperative.CFG
 import Strata.Util.ListUtilsProps
 import Strata.Util.HashMapProps
@@ -35,7 +36,6 @@ Also: the successor and predecessor maps of a CFG have its edges.
 * `succMap_getD`, `succMap_contains`: the successor map gives each block's targets when the
   labels are distinct, and its keys are the labels of the blocks.
 * `predMap_complete'`: the predecessor map has every edge.
-* `DetTransferCmd.condGoto_targets`: both targets of a conditional jump are among its targets.
 * `succMap_getD_of_mem`, `succMap_contains_iff`: the same, by a block's membership and as an iff
   with `labels`; `predMap_iff`: with unique labels, `predMap` is the reverse of `succMap`.
 * `mem_predMap`: `predMap` lists, for each label, the labels of the blocks that jump to it.
@@ -45,6 +45,8 @@ measure that starts below the list's length (`forIn_fuel`). The measures weigh t
 map outside a visited set (`outLen`, `outLen_le`, `outLen_insert`), and a lookup in the entries
 of a map agrees with the map (`lookup_toList`). They bound the fuel of the search of
 `naturalLoop` in `Imperative.CFGDominatorsProps`.
+* `reachableSet_closed`, `reachableLabels_closed`, `entry_mem_reachableLabels`: the breadth-first
+  search of `reachableLabels` reaches the entry and every successor of a node it reaches.
 -/
 
 namespace Imperative
@@ -726,19 +728,19 @@ private theorem foldl_insert_getD {β γ : Type} (g : γ → β) (d : β) :
 
 /-- The successor map gives the targets of the block of each label, when labels are
     distinct. -/
-theorem succMap_getD {cfg : CFG String (DetBlock String CmdT P)}
+theorem succMap_getD {cfg : CFG String (BasicBlock String CmdT P)}
     (hnd : (cfg.blocks.map (·.1)).Nodup) (a : String) :
     (CFG.succMap cfg).getD a [] = ((cfg.blocks.lookup a).map (·.transfer.targets)).getD [] := by
   unfold CFG.succMap CFG.succMapWith
-  refine (foldl_insert_getD (fun blk : DetBlock String CmdT P => blk.transfer.targets) [] _ hnd
+  refine (foldl_insert_getD (fun blk : BasicBlock String CmdT P => blk.transfer.targets) [] _ hnd
     ∅ a).trans ?_
   simp
 
 /-- The keys of the successor map are the labels of the blocks. -/
-theorem succMap_contains (cfg : CFG String (DetBlock String CmdT P)) (a : String) :
+theorem succMap_contains (cfg : CFG String (BasicBlock String CmdT P)) (a : String) :
     (CFG.succMap cfg).contains a = (cfg.blocks.lookup a).isSome := by
   unfold CFG.succMap CFG.succMapWith
-  refine (foldl_insert_contains (fun blk : DetBlock String CmdT P => blk.transfer.targets)
+  refine (foldl_insert_contains (fun blk : BasicBlock String CmdT P => blk.transfer.targets)
     _ ∅ a).trans ?_
   simp only [Std.HashMap.contains_empty, Bool.false_or]
   induction cfg.blocks with
@@ -800,25 +802,12 @@ private theorem predLoop_complete {γ : Type} (tg : γ → List String) :
 
 /-- The predecessor map has every edge of the graph: a block is a predecessor of each target of
     its jump. -/
-theorem predMap_complete' {cfg : CFG String (DetBlock String CmdT P)} {a b : String}
-    {blk : DetBlock String CmdT P} (hmem : (a, blk) ∈ cfg.blocks)
+theorem predMap_complete' {cfg : CFG String (BasicBlock String CmdT P)} {a b : String}
+    {blk : BasicBlock String CmdT P} (hmem : (a, blk) ∈ cfg.blocks)
     (hb : b ∈ blk.transfer.targets) : a ∈ (CFG.predMap cfg).getD b [] := by
   unfold CFG.predMap CFG.predMapWith
   simp only [Id.run, List.forIn_pure_yield_eq_foldl, pure_bind, bind_pure]
-  exact predLoop_complete (fun blk : DetBlock String CmdT P => blk.transfer.targets) _ _ hmem hb
-
-/-- Both targets of a conditional jump are among its targets. -/
-theorem _root_.Imperative.DetTransferCmd.condGoto_targets {p : P.Expr} {lt lf : String}
-    {md : MetaData P} :
-    lt ∈ (DetTransferCmd.condGoto p lt lf md).targets ∧
-      lf ∈ (DetTransferCmd.condGoto p lt lf md).targets := by
-  simp only [DetTransferCmd.targets]
-  split
-  · rename_i h
-    have : lt = lf := by simpa using h
-    subst this
-    simp
-  · simp
+  exact predLoop_complete (fun blk : BasicBlock String CmdT P => blk.transfer.targets) _ _ hmem hb
 
 /-! ## The successor and predecessor maps of a CFG -/
 
@@ -832,7 +821,7 @@ private theorem ite_pure_yield {β : Type} (c : Prop) [Decidable c] (a b : β) :
   split <;> rfl
 
 /-- `predMap` as two folds: every label gets `[]`, then each edge prepends its source. -/
-private theorem predMap_eq (cfg : CFG String (DetBlock String CmdT P)) :
+private theorem predMap_eq (cfg : CFG String (BasicBlock String CmdT P)) :
     cfg.predMap = cfg.blocks.foldl (fun m lb => lb.2.transfer.targets.foldl
         (fun m s => m.insert s (lb.1 :: m.getD s [])) m)
       (cfg.blocks.foldl (fun m lb => if (!m.contains lb.1) = true then m.insert lb.1 [] else m)
@@ -843,7 +832,7 @@ private theorem predMap_eq (cfg : CFG String (DetBlock String CmdT P)) :
   rfl
 
 /-- The first fold of `predMap_eq`, which only adds empty lists, keeps every lookup empty. -/
-private theorem first_getD : ∀ (L : List (String × DetBlock String CmdT P))
+private theorem first_getD : ∀ (L : List (String × BasicBlock String CmdT P))
     (m : Std.HashMap String (List String)), (∀ x, m.getD x [] = []) → ∀ x,
     (L.foldl (fun m lb => if (!m.contains lb.1) = true then m.insert lb.1 [] else m) m).getD x []
       = [] := by
@@ -889,10 +878,10 @@ private theorem targets_mem (l : String) (v p : String) : ∀ (ts : List String)
         · exact .inr ⟨rfl, h⟩
 
 /-- `predMap` lists, for each label, the blocks that jump to it. -/
-theorem mem_predMap (cfg : CFG String (DetBlock String CmdT P)) (p v : String) :
+theorem mem_predMap (cfg : CFG String (BasicBlock String CmdT P)) (p v : String) :
     p ∈ cfg.predMap.getD v [] ↔ ∃ blk, (p, blk) ∈ cfg.blocks ∧ v ∈ blk.transfer.targets := by
   rw [predMap_eq]
-  suffices ∀ (L : List (String × DetBlock String CmdT P)) (m : Std.HashMap String (List String)),
+  suffices ∀ (L : List (String × BasicBlock String CmdT P)) (m : Std.HashMap String (List String)),
       p ∈ (L.foldl (fun m lb => lb.2.transfer.targets.foldl
         (fun m s => m.insert s (lb.1 :: m.getD s [])) m) m).getD v [] ↔
         p ∈ m.getD v [] ∨ ∃ blk, (p, blk) ∈ L ∧ v ∈ blk.transfer.targets by
@@ -917,15 +906,15 @@ theorem mem_predMap (cfg : CFG String (DetBlock String CmdT P)) (p v : String) :
         · exact .inr ⟨blk, hb, hv⟩
 
 /-- With unique labels, `succMap` gives each block's targets. -/
-theorem succMap_getD_of_mem (cfg : CFG String (DetBlock String CmdT P)) (hnd : cfg.labels.Nodup)
-    {l : String} {blk : DetBlock String CmdT P} (h : (l, blk) ∈ cfg.blocks) :
+theorem succMap_getD_of_mem (cfg : CFG String (BasicBlock String CmdT P)) (hnd : cfg.labels.Nodup)
+    {l : String} {blk : BasicBlock String CmdT P} (h : (l, blk) ∈ cfg.blocks) :
     cfg.succMap.getD l [] = blk.transfer.targets := by
   unfold labels at hnd
   rw [succMap_getD hnd, List.lookup_of_mem_nodup _ hnd _ _ h]
   rfl
 
 /-- The keys of `succMap` are the labels. -/
-theorem succMap_contains_iff (cfg : CFG String (DetBlock String CmdT P)) (l : String) :
+theorem succMap_contains_iff (cfg : CFG String (BasicBlock String CmdT P)) (l : String) :
     cfg.succMap.contains l = true ↔ l ∈ cfg.labels := by
   rw [succMap_contains, List.lookup_isSome_iff]
   unfold labels
@@ -934,7 +923,7 @@ theorem succMap_contains_iff (cfg : CFG String (DetBlock String CmdT P)) (l : St
   · intro h; obtain ⟨p, hp, rfl⟩ := List.mem_map.mp h; exact ⟨p, hp, beq_self_eq_true _⟩
 
 /-- With unique labels, `predMap` is the reverse of `succMap`. -/
-theorem predMap_iff (cfg : CFG String (DetBlock String CmdT P)) (hnd : cfg.labels.Nodup)
+theorem predMap_iff (cfg : CFG String (BasicBlock String CmdT P)) (hnd : cfg.labels.Nodup)
     (p v : String) : p ∈ cfg.predMap.getD v [] ↔ Edge cfg.succMap p v := by
   rw [mem_predMap]
   unfold Edge
@@ -949,6 +938,236 @@ theorem predMap_iff (cfg : CFG String (DetBlock String CmdT P)) (hnd : cfg.label
     exact ⟨blk, hb, hv⟩
 
 end maps
+
+/-! ## The breadth-first search of `reachableLabels` is closed under successors
+
+`reachableSetFromSuccsWith` runs `fuel` rounds of a breadth-first search. Every round that leaves a
+key of the successor map in the frontier visits a key not visited before, so with at least as many
+rounds as keys the last frontier has no key, and every successor of a visited node is visited. -/
+
+section Bfs
+
+open Std
+
+variable {P : PureExpr} {CmdT : Type}
+
+/-- One expansion of the breadth-first search of `reachableSetFromSuccsWith` at the node `l`:
+each successor of `l` not yet visited is visited and joins the next frontier. -/
+private abbrev bfsInner (succs : HashMap String (List String)) (p : HashSet String × List String)
+    (l : String) : HashSet String × List String :=
+  (succs.getD l []).foldl (fun p s => if s ∈ p.1 then p else (p.1.insert s, s :: p.2)) p
+
+/-- One round of the breadth-first search: every node of the frontier `p.2` expanded, from the
+visited set `p.1` and an empty next frontier. -/
+private abbrev bfsLayer (succs : HashMap String (List String)) (p : HashSet String × List String) :
+    HashSet String × List String :=
+  p.2.foldl (bfsInner succs) (p.1, [])
+
+/-- `reachableSetFromSuccsWith` is `fuel` rounds of the search from the successors of `start`. -/
+private theorem reachableSet_eq (succs : HashMap String (List String)) (fuel : Nat)
+    (start : String) :
+    reachableSetFromSuccsWith succs fuel start = ((List.range' 0 fuel).foldl
+      (fun p _ => bfsLayer succs p)
+      (HashSet.ofList (succs.getD start []), succs.getD start [])).1 := by
+  have hite : ∀ (c : Prop) [Decidable c] (a b : HashSet String × List String),
+      (if c then (pure (ForInStep.yield a) : Id _) else pure (ForInStep.yield b)) =
+        pure (ForInStep.yield (if c then a else b)) := by
+    intro c _ a b; split <;> rfl
+  simp [reachableSetFromSuccsWith, hite]
+
+/-- The expansion at one node visits exactly its successors, and the next frontier gains those
+not visited before. -/
+private theorem bfsInner_mem (succs : HashMap String (List String)) :
+    ∀ (ss : List String) (p : HashSet String × List String) (x : String),
+      (x ∈ (ss.foldl (fun p s => if s ∈ p.1 then p else (p.1.insert s, s :: p.2)) p).1 ↔
+        x ∈ p.1 ∨ x ∈ ss) ∧
+      (x ∈ (ss.foldl (fun p s => if s ∈ p.1 then p else (p.1.insert s, s :: p.2)) p).2 ↔
+        x ∈ p.2 ∨ x ∈ ss ∧ x ∉ p.1)
+  | [], p, x => by simp
+  | s :: ss, p, x => by
+    by_cases hs : s ∈ p.1
+    · have ih := bfsInner_mem succs ss p x
+      simp only [List.foldl_cons, hs, ite_true, List.mem_cons]
+      refine ⟨by rw [ih.1]; grind, by rw [ih.2]; grind⟩
+    · have ih := bfsInner_mem succs ss (p.1.insert s, s :: p.2) x
+      simp only [List.foldl_cons, hs, ite_false, List.mem_cons]
+      refine ⟨by rw [ih.1, HashSet.mem_insert, beq_iff_eq]; grind,
+        by rw [ih.2, HashSet.mem_insert, beq_iff_eq]; grind⟩
+
+/-- A round visits exactly the successors of its frontier, and the next frontier is those not
+visited before. -/
+private theorem bfsLayer_mem (succs : HashMap String (List String)) :
+    ∀ (F : List String) (p : HashSet String × List String) (x : String),
+      (x ∈ (F.foldl (bfsInner succs) p).1 ↔ x ∈ p.1 ∨ ∃ l ∈ F, x ∈ succs.getD l []) ∧
+      (x ∈ (F.foldl (bfsInner succs) p).2 ↔
+        x ∈ p.2 ∨ (∃ l ∈ F, x ∈ succs.getD l []) ∧ x ∉ p.1)
+  | [], p, x => by simp
+  | l :: F, p, x => by
+    have ih := bfsLayer_mem succs F (bfsInner succs p l) x
+    have hi := bfsInner_mem succs (succs.getD l []) p x
+    simp only [List.foldl_cons, List.mem_cons, exists_eq_or_imp]
+    refine ⟨by rw [ih.1, hi.1]; grind, by rw [ih.2, hi.2, hi.1]; grind⟩
+
+/-- The keys of `succs` that the visited set `V` misses. -/
+private def unvisited (succs : HashMap String (List String)) (V : HashSet String) : Nat :=
+  (succs.keys.filter fun x => !V.contains x).length
+
+/-- Visiting more nodes leaves no more of a list unvisited, and strictly fewer when a node of the
+list not visited before is visited. -/
+private theorem filter_unvisited {V V' : HashSet String} (hsub : ∀ x, x ∈ V → x ∈ V') :
+    ∀ ks : List String,
+      (ks.filter fun x => !V'.contains x).length ≤ (ks.filter fun x => !V.contains x).length ∧
+      ∀ k ∈ ks, k ∉ V → k ∈ V' →
+        (ks.filter fun x => !V'.contains x).length < (ks.filter fun x => !V.contains x).length
+  | [] => ⟨Nat.le_refl _, nofun⟩
+  | a :: ks => by
+    obtain ⟨ih, ih'⟩ := filter_unvisited hsub ks
+    have hV : V.contains a = true → V'.contains a = true := by
+      simpa only [HashSet.mem_iff_contains] using hsub a
+    refine ⟨?_, fun k hk hkV hkV' => ?_⟩
+    · cases ha : V.contains a <;> cases ha' : V'.contains a <;>
+        simp only [List.filter_cons, ha, ha', Bool.not_true, Bool.not_false, ite_true, ite_false,
+          List.length_cons, Bool.false_eq_true] <;> simp_all <;> omega
+    · rcases List.mem_cons.1 hk with rfl | hk
+      · rw [HashSet.mem_iff_contains, Bool.not_eq_true] at hkV
+        rw [HashSet.mem_iff_contains] at hkV'
+        simp only [List.filter_cons, hkV, hkV', Bool.not_true, Bool.not_false, ite_true,
+          ite_false, List.length_cons, Bool.false_eq_true]
+        omega
+      · have hlt := ih' k hk hkV hkV'
+        cases ha : V.contains a <;> cases ha' : V'.contains a <;>
+          simp only [List.filter_cons, ha, ha', Bool.not_true, Bool.not_false, ite_true, ite_false,
+            List.length_cons, Bool.false_eq_true] <;> simp_all <;> omega
+
+/-- The invariant of the search after `i` rounds, at the visited set `p.1` and the frontier `p.2`:
+the frontier is visited; the successors of `start` are visited; every successor of a visited node
+outside the frontier is visited; and when the frontier holds a key of `succs`, at least `i + 1`
+keys are visited (`unvisited succs p.1 + i + 1` is at most the number of keys). -/
+private def BfsInv (succs : HashMap String (List String)) (start : String) (i : Nat)
+    (p : HashSet String × List String) : Prop :=
+  (∀ x ∈ p.2, x ∈ p.1) ∧ (∀ x ∈ succs.getD start [], x ∈ p.1) ∧
+    (∀ x, x ∈ p.1 → x ∉ p.2 → ∀ s ∈ succs.getD x [], s ∈ p.1) ∧
+    ((∃ k ∈ p.2, succs.contains k = true) → unvisited succs p.1 + i + 1 ≤ succs.keys.length)
+
+/-- A node with a successor is a key. -/
+private theorem contains_of_mem_getD {succs : HashMap String (List String)} {l s : String}
+    (h : s ∈ succs.getD l []) : succs.contains l = true := by
+  rw [HashMap.getD_eq_getD_getElem?] at h
+  cases hl : succs[l]? with
+  | none => simp [hl] at h
+  | some _ => rw [HashMap.contains_eq_isSome_getElem?, hl]; rfl
+
+/-- The invariant of the search (`BfsInv`) holds at the start, with the successors of `start` as
+both the visited set and the frontier: the frontier and the successors of `start` are visited, no
+visited node is outside the frontier, and a key in the frontier is a visited key. -/
+private theorem bfsInv_init (succs : HashMap String (List String)) (start : String) :
+    BfsInv succs start 0 (HashSet.ofList (succs.getD start []), succs.getD start []) := by
+  refine ⟨fun x hx => ?_, fun x hx => ?_, fun x hx hF => ?_, fun ⟨k, hk, hc⟩ => ?_⟩
+  · simpa [HashSet.mem_ofList] using hx
+  · simpa [HashSet.mem_ofList] using hx
+  · exact absurd (by simpa [HashSet.mem_ofList] using hx) hF
+  · have hlt : unvisited succs (HashSet.ofList (succs.getD start [])) < succs.keys.length :=
+      List.length_filter_lt_length_iff_exists.2
+        ⟨k, HashMap.mem_keys.2 (HashMap.mem_iff_contains.2 hc), by
+          simpa [← HashSet.mem_iff_contains, HashSet.mem_ofList] using hk⟩
+    show unvisited succs (HashSet.ofList (succs.getD start [])) + 0 + 1 ≤ succs.keys.length
+    omega
+
+/-- Each round keeps the invariant of the search (`BfsInv`), counting one more round: the frontier
+and the successors of `start` stay visited, a visited node outside the new frontier has its
+successors visited, and a key in the new frontier comes with one more visited key. -/
+private theorem bfsInv_step (succs : HashMap String (List String)) (start : String) {i : Nat}
+    {p : HashSet String × List String} (h : BfsInv succs start i p) :
+    BfsInv succs start (i + 1) (bfsLayer succs p) := by
+  obtain ⟨hFV, hseed, hcl, hJ⟩ := h
+  have hm := bfsLayer_mem succs p.2 (p.1, [])
+  simp only [List.not_mem_nil, false_or] at hm
+  refine ⟨fun x hx => ?_, fun x hx => ?_, fun x hx hF s hs => ?_, fun ⟨k, hk, hc⟩ => ?_⟩
+  · exact (hm x).1.2 (.inr ((hm x).2.1 hx).1)
+  · exact (hm x).1.2 (.inl (hseed x hx))
+  · rcases (hm x).1.1 hx with hx | ⟨l, hl, hxl⟩
+    · by_cases hxF : x ∈ p.2
+      · exact (hm s).1.2 (.inr ⟨x, hxF, hs⟩)
+      · exact (hm s).1.2 (.inl (hcl x hx hxF s hs))
+    · by_cases hxV : x ∈ p.1
+      · by_cases hxF : x ∈ p.2
+        · exact (hm s).1.2 (.inr ⟨x, hxF, hs⟩)
+        · exact (hm s).1.2 (.inl (hcl x hxV hxF s hs))
+      · exact absurd ((hm x).2.2 ⟨⟨l, hl, hxl⟩, hxV⟩) hF
+  · obtain ⟨⟨l, hl, hkl⟩, hkV⟩ := (hm k).2.1 hk
+    have hJl := hJ ⟨l, hl, contains_of_mem_getD hkl⟩
+    have hlt := (filter_unvisited (fun x hx => (hm x).1.2 (.inl hx)) succs.keys).2 k
+      (HashMap.mem_keys.2 (HashMap.mem_iff_contains.2 hc)) hkV ((hm k).1.2 (.inr ⟨l, hl, hkl⟩))
+    simp only [unvisited, bfsLayer] at hlt hJl ⊢
+    omega
+
+/-- After `n` rounds the invariant of the search (`BfsInv`) holds: the frontier and the successors
+of `start` are visited, a visited node outside the frontier has its successors visited, and when
+the frontier holds a key, at least `n + 1` keys are visited. -/
+private theorem bfsInv_iter (succs : HashMap String (List String)) (start : String) :
+    ∀ n, BfsInv succs start n ((List.range' 0 n).foldl (fun p _ => bfsLayer succs p)
+      (HashSet.ofList (succs.getD start []), succs.getD start []))
+  | 0 => bfsInv_init succs start
+  | n + 1 => by
+    rw [List.range'_1_concat, List.foldl_append]
+    exact bfsInv_step succs start (bfsInv_iter succs start n)
+
+/-- **The search with enough rounds is closed under successors.** With at least as many rounds as
+`succs` has keys, every successor of `start` and of a visited node is visited. -/
+theorem reachableSet_closed (succs : HashMap String (List String)) {fuel : Nat} (start : String)
+    (hfuel : succs.size ≤ fuel) :
+    (∀ s ∈ succs.getD start [], s ∈ reachableSetFromSuccsWith succs fuel start) ∧
+      ∀ l ∈ reachableSetFromSuccsWith succs fuel start, ∀ s ∈ succs.getD l [],
+        s ∈ reachableSetFromSuccsWith succs fuel start := by
+  rw [reachableSet_eq]
+  obtain ⟨-, hseed, hcl, hJ⟩ := bfsInv_iter succs start fuel
+  refine ⟨hseed, fun l hl s hs => ?_⟩
+  by_cases hF : l ∈ ((List.range' 0 fuel).foldl (fun p _ => bfsLayer succs p)
+      (HashSet.ofList (succs.getD start []), succs.getD start [])).2
+  · have hJl := hJ ⟨l, hF, contains_of_mem_getD hs⟩
+    rw [HashMap.length_keys] at hJl
+    omega
+  · exact hcl l hl hF s hs
+
+
+
+
+/-- Inserting the blocks of a list adds at most one key per block. -/
+private theorem size_foldl_insert {B : Type} (f : B → List String) :
+    ∀ (blocks : List (String × B)) (m : HashMap String (List String)),
+      (blocks.foldl (fun m (lb : String × B) => m.insert lb.1 (f lb.2)) m).size ≤
+        m.size + blocks.length
+  | [], m => by simp
+  | (l, b) :: blocks, m => by
+    have hrec := size_foldl_insert f blocks (m.insert l (f b))
+    have hins := HashMap.size_insert_le (m := m) (k := l) (v := f b)
+    simp only [List.foldl_cons, List.length_cons]
+    omega
+
+/-- **Reachability is closed under successors.** A successor of a label that `reachableLabels`
+reaches is reached. -/
+theorem reachableLabels_closed {cfg : CFG String (DetBlock String CmdT P)} {l s : String}
+    (hl : l ∈ cfg.reachableLabels) (hs : s ∈ cfg.succMap.getD l []) : s ∈ cfg.reachableLabels := by
+  have hsize : cfg.succMap.size ≤ cfg.blocks.length := by
+    have hs := size_foldl_insert (fun b : DetBlock String CmdT P => b.transfer.targets)
+      cfg.blocks {}
+    simp only [HashMap.size_empty, Nat.zero_add] at hs
+    exact hs
+  obtain ⟨hseed, hcl⟩ := reachableSet_closed cfg.succMap cfg.entry hsize
+  unfold reachableLabels at hl ⊢
+  rw [HashSet.mem_insert] at hl ⊢
+  rcases hl with hl | hl
+  · rw [beq_iff_eq] at hl
+    subst hl
+    exact .inr (hseed s hs)
+  · exact .inr (hcl l hl s hs)
+
+/-- The entry is reached. -/
+theorem entry_mem_reachableLabels (cfg : CFG String (DetBlock String CmdT P)) :
+    cfg.entry ∈ cfg.reachableLabels :=
+  HashSet.mem_insert_self
+
+end Bfs
 
 end -- public section
 

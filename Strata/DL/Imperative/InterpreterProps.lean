@@ -15,7 +15,25 @@ without unfolding the driver by hand. Key theorems: `runInterp_terminal`,
 `runInterp_exiting` and `runInterp.go_succ_nonterminal` (the driver at a stopping
 configuration and at successor fuel), `runInterp_zero_stmt` and `runInterp.go_succ_stmt` (the
 driver on a `.stmt` configuration at zero and successor fuel), the `stepInterp_*` equations for each
-configuration shape, and the `stepBaseCmdStore_*` equations for each base command. -/
+configuration shape, the `stepBaseCmdStore_*` equations for each base command, and
+`InterpMeter.tick_unmetered` and `InterpMeter.evalE_unmetered`, which unfold the unmetered meter. -/
+
+namespace Imperative
+public section
+variable {P : PureExpr} {m : Type → Type}
+
+/-- The unmetered `tick` runs the step unchanged. -/
+@[simp] theorem InterpMeter.tick_unmetered [InterpLang P] {α : Type} (x : m α) :
+    InterpMeter.tick (P := P) (self := InterpMeter.unmetered) x = x := rfl
+
+/-- The unmetered `evalE` continues with the bounded evaluator's result. -/
+@[simp] theorem InterpMeter.evalE_unmetered [InterpLang P] {α : Type} (fuel : Nat)
+    (factory : InterpLang.RFactory P) (store : RStore P) (e : P.Expr) (k : Option P.Expr → m α) :
+    InterpMeter.evalE (P := P) (self := InterpMeter.unmetered) fuel factory store e k =
+      k (InterpLang.boundedEval (P := P) fuel factory store e) := rfl
+
+end
+end Imperative
 
 namespace Imperative
 
@@ -148,7 +166,7 @@ theorem stepBaseCmdStore_init_det [LawfulMonad m] (fuel : Nat) (factory : Interp
     (ht : ((InterpLang.ops (P := P)).isValue factory v
             && (InterpLang.ops (P := P)).hasType factory v ty) = true) :
     stepBaseCmdStore (m := m) fuel factory store (.init name ty (.det e) md)
-      = pure (store.update name v) := by grind [stepBaseCmdStore]
+      = pure (store.update name v) := by grind [stepBaseCmdStore, PureExpr.toIdent?_ofIdent]
 
 /-- `stepBaseCmdStore` on a successful deterministic `set` (target defined, RHS
     evaluates to a same-typed value) updates the store at that variable. -/
@@ -158,8 +176,8 @@ theorem stepBaseCmdStore_set_det [LawfulMonad m] (fuel : Nat) (factory : InterpL
     (he : InterpLang.boundedEval (P := P) fuel factory store.get e = some v)
     (ht : ((InterpLang.ops (P := P)).isValue factory v
             && (InterpLang.ops (P := P)).sameType factory old v) = true) :
-    stepBaseCmdStore (m := m) fuel factory store (.set name (.det e) md)
-      = pure (store.update name v) := by grind [stepBaseCmdStore]
+    stepBaseCmdStore (m := m) fuel factory store (.set (P.ofIdent name) (.det e) md)
+      = pure (store.update name v) := by grind [stepBaseCmdStore, PureExpr.toIdent?_ofIdent]
 
 end -- public section
 

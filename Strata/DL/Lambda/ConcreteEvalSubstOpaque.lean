@@ -18,9 +18,11 @@ evaluators must satisfy under them, and reads interpretations through a substitu
 
 `OpaqueTypeSubst.AvoidsBuiltins σ` says `σ` maps no built-in type such as `int` or `bool`.
 Concrete evaluators commute with such a substitution up to `LExpr.DenotesAs`
-(`LFunc.ConcreteEvalNatural`): `e₁.DenotesAs e₂` says that `e₁` has every type `e₂` has, closed,
+(`LFuncG.ConcreteEvalNatural`): `e₁.DenotesAs e₂` says that `e₁` has every type `e₂` has, closed,
 with the same denotation in every interpretation. They commute with renaming free variables
-(`LFunc.ConcreteEvalRenames`).
+(`LFuncG.ConcreteEvalRenames`), and with renaming operators by a renaming that keeps the names the
+evaluators compare (`LFuncG.ConcreteEvalRenamesOps`; for every function of a factory,
+`FactoryG.ConcreteEvalRenamesOps`).
 -/
 
 namespace Lambda
@@ -31,13 +33,13 @@ public section
     interpretation. A substitution need not be injective, so an evaluator may return a
     different expression for the substituted arguments than the substituted result, with the
     same meaning: a map literal without an entry the substitution made shadowed, say. -/
-@[expose] def LExpr.DenotesAs {T : LExprParams} (e₁ e₂ : LExpr T.mono) : Prop :=
+@[expose] def LExpr.DenotesAs {T : LExprParams} (e₁ e₂ : LExprM T) : Prop :=
   ∀ τ (h₂ : LExpr.HasTypeA [] e₂ τ), ∃ h₁ : LExpr.HasTypeA [] e₁ τ,
     ∀ (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal T tc) (vt : TyVarVal),
       LExpr.denote tc op fv vt .nil e₁ τ h₁ = LExpr.denote tc op fv vt .nil e₂ τ h₂
 
 /-- `σ` leaves alone the signature of `f`: its output type and each of its input types. -/
-@[expose] def LFunc.SigFixedBy {T : LExprParams} (σ : OpaqueTypeSubst) (f : LFunc T) : Prop :=
+@[expose] def LFuncG.SigFixedBy {T : LExprParams} (σ : OpaqueTypeSubst) (f : LFunc T) : Prop :=
   ∀ ty ∈ f.output :: f.inputs.values, ty.substOpaque σ = ty
 
 /-- `concreteEval` commutes with substituting sorts for opaque types
@@ -50,11 +52,11 @@ public section
     This is a separate predicate, not a field of `LFuncWF`: evaluators that compare types or
     literals syntactically against fixed data (the counterexample probes, say) do not have
     it. -/
-@[expose] def LFunc.ConcreteEvalNatural {T : LExprParams} (f : LFunc T) : Prop :=
+@[expose] def LFuncG.ConcreteEvalNatural {T : LExprParams} (f : LFunc T) : Prop :=
   ∀ ceval, f.concreteEval = some ceval →
     ∀ (σ : OpaqueTypeSubst), σ.AvoidsBuiltins →
     f.SigFixedBy σ →
-    ∀ md opTy (args : List (LExpr T.mono)) res,
+    ∀ md opTy (args : List (LExprM T)) res,
       (∃ S, opTy = some (f.instTy S) ∧
         List.Rel₂ (LExpr.HasTypeA []) args ((f.inputs.map Prod.snd).map (LMonoTy.subst S))) →
       (∀ a ∈ args, ∀ c ∈ LExpr.getConsts a, c.dataSortsKept σ = true) →
@@ -67,12 +69,39 @@ public section
 /-- `concreteEval` commutes with renaming free variables (`LExpr.relabelFvars`): on renamed
     arguments it gives the renamed result. Evaluators read literals and copy subterms of their
     arguments, so they do not depend on the names of free variables. -/
-@[expose] def LFunc.ConcreteEvalRenames {T : LExprParams} (f : LFunc T) : Prop :=
+@[expose] def LFuncG.ConcreteEvalRenames {T : LExprParams} (f : LFunc T) : Prop :=
   ∀ ceval, f.concreteEval = some ceval →
     ∀ (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) md opTy
-      (args : List (LExpr T.mono)) res,
+      (args : List (LExprM T)) res,
       ceval md opTy args = some res →
       ceval md opTy (args.map (LExpr.relabelFvars ρ)) = some (res.relabelFvars ρ)
+
+/-! ### Renaming operators -/
+
+/-- `concreteEval` commutes with renaming operators: for every renaming `g` that leaves alone
+    each operator whose name `keep` admits, the evaluator gives the renamed result
+    (`LExpr.renameOps g`) on the renamed arguments. This is asked only of arguments and results
+    whose datatype values all name operators `keep` admits: evaluators compare datatype values
+    by the names of their operators, so renaming those names could change their answer. -/
+@[expose] def LFuncG.ConcreteEvalRenamesOps {T : LExprParams} [Inhabited T.IDMeta]
+    (keep : String → Prop) (f : LFunc T) : Prop :=
+  ∀ ceval, f.concreteEval = some ceval →
+    ∀ (g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta),
+    (∀ o ty, keep o.name → g o ty = o) →
+    ∀ md opTy (args : List (LExprM T)) res,
+      (∀ e ∈ res :: args, ∀ c ∈ LExpr.getConsts e, ∀ n ∈ c.dataOps, keep n.1) →
+      ceval md opTy args = some res →
+      ceval md opTy (args.map (LExpr.renameOps g)) = some (res.renameOps g)
+
+/-- **Every concrete evaluator of `F` commutes with renaming operators**
+    (`LFuncG.ConcreteEvalRenamesOps`) for every set `keep` of names that contains the name of
+    each function of `F`, so for every renaming that leaves the functions of `F` alone. An
+    evaluator may return an operator of `F` (an eliminator calls itself on a recursive
+    argument), which a renaming of the functions of `F` would change. -/
+@[expose] def FactoryG.ConcreteEvalRenamesOps {T : LExprParams} [Inhabited T.IDMeta]
+    (F : Factory T) : Prop :=
+  ∀ f ∈ F.toArray, ∀ keep : String → Prop,
+    (∀ c ∈ F.toArray, keep c.name.name) → f.ConcreteEvalRenamesOps keep
 
 /-! ### Interpretations read through a substitution
 

@@ -5,9 +5,9 @@
 -/
 module
 
-import Strata.Languages.Cortex.SafeRefsProps
-import Strata.Languages.Cortex.HeapExplicitCorrect
-import all Strata.Languages.Cortex.HeapExplicit
+import all Strata.Languages.Cortex.SafeRefsProps
+import Strata.Languages.Cortex.HeapExplicit.HeapExplicitCorrect
+import all Strata.Languages.Cortex.HeapExplicit.HeapExplicit
 import Strata.Languages.Core.InstWellFormedSemanticsEval
 import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.DL.Imperative.CmdSemanticsProps
@@ -22,6 +22,24 @@ import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Module
 import all Strata.Languages.Cortex.AST
+import all Strata.Languages.Cortex.Location
+
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
 
 /-! # A lawful heap model in which objects are allocated, and a run that allocates
 
@@ -29,36 +47,39 @@ The heap laws `HeapApiModel` and `RefTagModel` do not say that allocation is pos
 file gives a lawful model of both in which it is, and derives a run of the relation that
 allocates an object and reads its fields.
 
-The model: a reference is `none` (`Null`) or `some a` (`Obj(a, t)`), every tag is the unit
-value, and a heap is an allocation counter `n` with one total map per field. The allocated
-references are the `Obj(a, t)` with `0 ≤ a < n`. A location set is a set of pairs of a
-reference and a field identity; `Heap.onlyModifies` compares the field maps only, so an
-allocation, which changes only the counter, modifies no location.
+The model: an object, of the sort `$Composite`, is an integer `a`, and a nullable reference, of
+the sort `NullableRef<$Composite>`, is `none` (`Null`) or `some a`. A tag is a string: a tag
+constant is its name, so the arrays of distinct element types have distinct tags, and every
+object has the tag `Box$Tag`. A heap is an allocation counter `n` with one total map per field.
+The allocated objects are the `a` with `0 ≤ a < n`. A location set is a set of pairs of an object
+and a field identity; `Heap.onlyModifies` compares the field maps only, so an allocation, which
+changes only the counter, modifies no location. The model declares no `Array$length`, so it
+serves only programs without array types, for which the laws of elements and lengths hold
+vacuously.
 
-The program has one composite, `Box { v : int, next : Box }`, and one procedure, `main`,
-whose body declares `x : Box`, `y : int` and `z : Box`, then runs `x := new Box`,
-`y := x#v` and `z := x#next`.
+The program has one composite, `Box { v : int, next : NullableRef<Box> }`, and one procedure,
+`main`, whose body declares `x : Box`, `y : int` and `z : NullableRef<Box>`, then runs
+`x := new Box(v := 0, next := Null)`, `y := x#v` and `z := x#next`. The heap the runs start from
+holds one object, which the declaration of `x` chooses.
 
 ## Key results
 
-- `heapApi`, `refTag`: the model satisfies the heap laws and the reference laws of every
-  program whose fields are among `Box.v : int` and `Box.next : Box`.
+- `heapApi`, `refTag`: the model satisfies the heap laws and the laws of the tags of every
+  program whose fields are among `Box.v : int` and `Box.next : NullableRef<$Composite>`.
 - `newObj_model`, `newObj_exists`: in every heap of the model, `new Box` can allocate the
-  reference `Obj(n, Box$Tag)` of the counter `n`.
+  object `n` of the counter `n`.
 - `initEnvWF_alloc`: `CortexInitEnvWF` holds for `main`.
-- `alloc_run`: from that environment, the entry body of `main` runs to its end in
+- `alloc_run`: from that environment, the execution of `main` runs to its end in
   `EventLang.cortex`, and ends with `x` the new object, `y = 0` and `z = Null`.
 - `alloc_nonvacuous`: the premise holds and a run through `new` and `readField` reaches the
   end.
-- `safeStart_alloc`: the runs of `main` start with safe references.
+- `safeStart_alloc`: the runs of `main` start with safe values.
 - `heapExplicit_nonvacuous`: the premises of `heapExplicit_overapproximates` hold together on
   `boxProg`, and the theorem gives the output of `HeapExplicit` a run of `main` that reaches the
   end.
 - `heapExplicit_premises_noConstr`: the premises of `heapExplicit_overapproximates` hold
-  together on `holderProg`, whose body reads a reference out of a datatype value, in `fac`,
+  together on `holderProg`, whose body reads an object out of a datatype value, in `fac`,
   whose factory declares no constructor.
-- `boxTest_eval`: the type test `x instanceof Box` that `ExposeRef` builds has a value at
-  every reference.
 -/
 
 namespace Cortex.Sem.AllocModelExamples
@@ -68,34 +89,36 @@ open Imperative Lambda HeapModel
 /-! ## The model -/
 
 /-- A heap of the model: the allocation counter and the values of the fields `v` and `next`
-of every reference. -/
+of every object. -/
 private structure HeapV where
   count : Nat
-  v : Option Int → Int
-  next : Option Int → Option Int
+  v : Int → Int
+  next : Int → Option Int
 
-/-- A reference is allocated in `h` when it is `Obj(a, t)` with `0 ≤ a < h.count`. -/
-private def HeapV.alloc (h : HeapV) : Option Int → Bool
-  | none => false
-  | some a => decide (0 ≤ a ∧ a < h.count)
+/-- An object is allocated in `h` when it is an `a` with `0 ≤ a < h.count`. -/
+private def HeapV.alloc (h : HeapV) (a : Int) : Bool := decide (0 ≤ a ∧ a < h.count)
 
-/-- The carriers of the sorts the model interprets: references, heaps, location sets and
-field identities. -/
+/-- The carriers of the sorts the model interprets: objects, nullable references, heaps,
+location sets and field identities. -/
 private def carrier : String → List LSort → Type
-  | "Ref", [] => Option Int
+  | "$Composite", [] => Int
+  | "NullableRef", [.tcons "$Composite" []] => Option Int
   | "Heap", [] => HeapV
-  | "Locs", [] => Option Int → Bool → Bool
+  | "Locs", [] => Int → Bool → Bool
   | "FieldId", [] => Bool
+  | "Tag", [] => String
   | _, _ => Unit
 
 private instance carrier_inhabited : TyConstrInterp.AllInhabited carrier where
   inhabited name args := by
     unfold carrier
     split
+    · exact ⟨0⟩
     · exact ⟨none⟩
     · exact ⟨⟨0, fun _ => 0, fun _ => none⟩⟩
     · exact ⟨fun _ _ => false⟩
     · exact ⟨false⟩
+    · exact ⟨""⟩
     · exact ⟨()⟩
 
 /-- The interpretation of the operators. The field identity of `Box.v` is `false` and that
@@ -106,64 +129,69 @@ private noncomputable def opI : (name : String) → (s : LSort) → SortDenote c
       .tcons "bool" []]] => fun (a b : Bool) => a || b
   | "Bool.Implies", .tcons "arrow" [.tcons "bool" [], .tcons "arrow" [.tcons "bool" [],
       .tcons "bool" []]] => fun (a b : Bool) => !a || b
-  | "Null", .tcons "Ref" [] => (none : Option Int)
-  | "Obj", .tcons "arrow" [.tcons "int" [], .tcons "arrow" [.tcons "Tag" [], .tcons "Ref" []]] =>
-    fun (a : Int) (_ : Unit) => (some a : Option Int)
-  | "Ref..isObj", .tcons "arrow" [.tcons "Ref" [], .tcons "bool" []] =>
-    fun (o : Option Int) => o.isSome
-  | "Ref.tag", .tcons "arrow" [.tcons "Ref" [], .tcons "Tag" []] => fun (_ : Option Int) => ()
-  | "Locs.none", .tcons "Locs" [] => fun (_ : Option Int) (_ : Bool) => false
-  | "Heap.read", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Ref" [],
+  | "Null", .tcons "NullableRef" [.tcons "$Composite" []] => (none : Option Int)
+  | "NullableRef..isNull", .tcons "arrow" [.tcons "NullableRef" [.tcons "$Composite" []],
+      .tcons "bool" []] => fun (o : Option Int) => o.isNone
+  | "NullableRef..value!", .tcons "arrow" [.tcons "NullableRef" [.tcons "$Composite" []],
+      .tcons "$Composite" []] => fun (o : Option Int) => o.getD 0
+  | "Composite.tag", .tcons "arrow" [.tcons "$Composite" [], .tcons "Tag" []] =>
+    fun (_ : Int) => "Box$Tag"
+  | "Locs.none", .tcons "Locs" [] => fun (_ : Int) (_ : Bool) => false
+  | "Heap.read", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "$Composite" [],
       .tcons "arrow" [.tcons "Field" [.tcons "int" []], .tcons "int" []]]] =>
-    fun (h : HeapV) (o : Option Int) (_ : Unit) => h.v o
-  | "Heap.read", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Ref" [],
-      .tcons "arrow" [.tcons "Field" [.tcons "Ref" []], .tcons "Ref" []]]] =>
-    fun (h : HeapV) (o : Option Int) (_ : Unit) => h.next o
-  | "Heap.write", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Ref" [],
+    fun (h : HeapV) (o : Int) (_ : Unit) => h.v o
+  | "Heap.read", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "$Composite" [],
+      .tcons "arrow" [.tcons "Field" [.tcons "NullableRef" [.tcons "$Composite" []]],
+      .tcons "NullableRef" [.tcons "$Composite" []]]]] =>
+    fun (h : HeapV) (o : Int) (_ : Unit) => h.next o
+  | "Heap.write", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "$Composite" [],
       .tcons "arrow" [.tcons "Field" [.tcons "int" []], .tcons "arrow" [.tcons "int" [],
       .tcons "Heap" []]]]] =>
-    fun (h : HeapV) (o : Option Int) (_ : Unit) (w : Int) =>
+    fun (h : HeapV) (o : Int) (_ : Unit) (w : Int) =>
       ({ h with v := fun p => if p = o then w else h.v p } : HeapV)
-  | "Heap.write", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Ref" [],
-      .tcons "arrow" [.tcons "Field" [.tcons "Ref" []], .tcons "arrow" [.tcons "Ref" [],
-      .tcons "Heap" []]]]] =>
-    fun (h : HeapV) (o : Option Int) (_ : Unit) (w : Option Int) =>
+  | "Heap.write", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "$Composite" [],
+      .tcons "arrow" [.tcons "Field" [.tcons "NullableRef" [.tcons "$Composite" []]],
+      .tcons "arrow" [.tcons "NullableRef" [.tcons "$Composite" []], .tcons "Heap" []]]]] =>
+    fun (h : HeapV) (o : Int) (_ : Unit) (w : Option Int) =>
       ({ h with next := fun p => if p = o then w else h.next p } : HeapV)
-  | "Heap.allocated", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Ref" [],
-      .tcons "bool" []]] => fun (h : HeapV) (o : Option Int) => h.alloc o
-  | "Heap.closed", .tcons "arrow" [.tcons "Heap" [], .tcons "bool" []] => fun (h : HeapV) =>
-    @decide (∀ o, h.next o = none ∨ h.alloc (h.next o) = true) (Classical.propDecidable _)
+  | "Heap.allocated", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "$Composite" [],
+      .tcons "bool" []]] => fun (h : HeapV) (o : Int) => h.alloc o
+  | "$Heap.closed", .tcons "arrow" [.tcons "Heap" [], .tcons "bool" []] => fun (h : HeapV) =>
+    @decide (∀ o, (h.next o).isNone ∨ h.alloc ((h.next o).getD 0) = true)
+      (Classical.propDecidable _)
   | "Heap.grows", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Heap" [],
       .tcons "bool" []]] => fun (h h' : HeapV) =>
     @decide (∀ o, h.alloc o = true → h'.alloc o = true) (Classical.propDecidable _)
   | "Heap.onlyModifies", .tcons "arrow" [.tcons "Heap" [], .tcons "arrow" [.tcons "Heap" [],
       .tcons "arrow" [.tcons "Locs" [], .tcons "bool" []]]] =>
-    fun (h h' : HeapV) (l : Option Int → Bool → Bool) =>
+    fun (h h' : HeapV) (l : Int → Bool → Bool) =>
       @decide (∀ o, (l o false = false → h'.v o = h.v o) ∧
         (l o true = false → h'.next o = h.next o))
         (Classical.propDecidable _)
   | "Field.id", .tcons "arrow" [.tcons "Field" [.tcons "int" []], .tcons "FieldId" []] =>
     fun (_ : Unit) => false
-  | "Field.id", .tcons "arrow" [.tcons "Field" [.tcons "Ref" []], .tcons "FieldId" []] =>
+  | "Field.id", .tcons "arrow" [.tcons "Field" [.tcons "NullableRef" [.tcons "$Composite" []]],
+      .tcons "FieldId" []] =>
     fun (_ : Unit) => true
-  | "Locs.mem", .tcons "arrow" [.tcons "Locs" [], .tcons "arrow" [.tcons "Ref" [],
+  | "Locs.mem", .tcons "arrow" [.tcons "Locs" [], .tcons "arrow" [.tcons "$Composite" [],
       .tcons "arrow" [.tcons "FieldId" [], .tcons "bool" []]]] =>
-    fun (l : Option Int → Bool → Bool) (o : Option Int) (k : Bool) => l o k
-  | "Locs.at", .tcons "arrow" [.tcons "Ref" [], .tcons "arrow" [.tcons "FieldId" [],
+    fun (l : Int → Bool → Bool) (o : Int) (k : Bool) => l o k
+  | "Locs.at", .tcons "arrow" [.tcons "$Composite" [], .tcons "arrow" [.tcons "FieldId" [],
       .tcons "Locs" []]] =>
-    fun (p : Option Int) (j : Bool) (o : Option Int) (k : Bool) => decide (o = p ∧ k = j)
-  | "Locs.object", .tcons "arrow" [.tcons "Ref" [], .tcons "Locs" []] =>
-    fun (p : Option Int) (o : Option Int) (_ : Bool) => decide (o = p)
+    fun (p : Int) (j : Bool) (o : Int) (k : Bool) => decide (o = p ∧ k = j)
+  | "Locs.object", .tcons "arrow" [.tcons "$Composite" [], .tcons "Locs" []] =>
+    fun (p : Int) (o : Int) (_ : Bool) => decide (o = p)
+  | name, .tcons "Tag" [] => name
   | _, s => @default _ (SortDenote.inhabited carrier carrier_inhabited.inhabited s)
 
 
 /-! ## The factory -/
 
-/-- The names of the reference, tag and heap-API functions of the program. -/
+/-- The names of the tag and heap-API functions of the program. -/
 private def apiNames : List String :=
-  ["Null", "Obj", "Ref..isObj", "Ref.tag", "Box$Tag", "Locs.none", "Heap.read", "Heap.write",
-    "Heap.allocated", "Heap.closed", "Heap.grows", "Heap.onlyModifies", "Field.id", "Locs.mem",
-    "Locs.at", "Locs.object", "Box.v", "Box.next"]
+  ["Composite.tag", "Box$Tag", "Locs.none", "Heap.read", "Heap.write", "Heap.allocated",
+    "$Heap.closed", "Heap.grows", "Heap.onlyModifies", "Field.id", "Locs.mem", "Locs.at",
+    "Locs.object", "Box.v", "Box.next"]
 
 /-- The functions of the factory have distinct names. -/
 private theorem funcs_nodup : ((funcs apiNames).toList.map (·.name.name)).Nodup := by decide
@@ -179,41 +207,31 @@ private theorem holds {b : Bool} :
 
 /-! ## The laws -/
 
-/-- The model satisfies the reference laws of a program whose composites are all `Box`. -/
+/-- The tag of the arrays of `t` is the name `arrayTagName t`. -/
+private theorem arrayTag_eval (t : LMonoTy) :
+    apiEval fac [] (arrayTagT t) =
+      some ⟨carrier, tagTy.substTyVars fun _ => .bool, (arrayTagName t : String)⟩ :=
+  apiEval_of_Denotes (fun x hx => by simp [arrayTagT] at hx)
+    (LExpr.typeCheck_to_HasTypeA rfl) rfl Denotes.op_ann
+
+/-- The model satisfies the laws of the tags of a program whose composites are all `Box`. -/
 private theorem refTag {Γ : UnorderedProgram} (hn : ∀ n ∈ refTagNames Γ, n ∈ "Bool.Not" :: apiNames)
-    (hc : ∀ c ∈ Γ.composites, c.name = "Box") : RefTagModel Γ fac where
+    (hc : ∀ c ∈ Γ.composites, c.name = "Box") (ha : arrayTys Γ = []) : RefTagModel Γ fac where
   declared n h := name_mem funcs_nodup (hn n h)
   tagsDistinct c hc' d hd hne := absurd ((hc c hc').trans (hc d hd).symm) hne
-  nullNotObj := by
-    api_eval
-    rfl
-  objIsObj a t ha ht := by
-    obtain ⟨x, rfl⟩ := ofTy ha
-    obtain ⟨y, rfl⟩ := ofTy ht
-    api_eval
-    rfl
-  tagOfObj a t ha ht := by
-    obtain ⟨x, rfl⟩ := ofTy ha
-    obtain ⟨y, rfl⟩ := ofTy ht
-    api_eval
-    exact some_bool (@decide_eq_true _ (Classical.propDecidable _)
-      (Subsingleton.elim (α := Unit) _ _))
-  refCases o ho hf := by
-    obtain ⟨x, rfl⟩ := ofTy ho
-    have he : apiEval fac [("$o", ⟨carrier, _, x⟩)] (isObjT (apiVar "$o")) =
-        some ⟨carrier, .bool, (show Option Int from x).isSome⟩ := by
-      api_eval
-      rfl
-    have hx : (show Option Int from x) = none :=
-      Option.not_isSome_iff_eq_none.mp (by simp [bool_inj (he.symm.trans hf)])
-    api_eval
-    exact some_bool (@decide_eq_true _ (Classical.propDecidable _) hx)
+  arrayTagsDistinct t t' hne := LExpr.denoteEval_eq_false (arrayTag_eval t) (arrayTag_eval t')
+    rfl fun h => hne (arrayTagName_inj (eq_of_heq (SemValue.mk.inj h).2.2))
+  arrayTagsNotClass h := absurd ha h
 
-
-/-- A reference of the model. -/
-private abbrev RefV := Option Int
+/-- An object of the model. -/
+private abbrev ObjV := Int
+/-- A nullable reference of the model. -/
+private abbrev NV := Option Int
 /-- A location set of the model. -/
-private abbrev LocsV := Option Int → Bool → Bool
+private abbrev LocsV := Int → Bool → Bool
+
+/-- The erased nullable type `NullableRef<$Composite>`. -/
+private abbrev nTy : LMonoTy := .tcons nullableName [compositeTy]
 
 /-- A value of the model at the sort of `t`. -/
 private abbrev sv (t : LMonoTy) (x : SortDenote carrier (t.substTyVars fun _ => .bool)) :
@@ -226,28 +244,37 @@ private abbrev bnd (n : String) (t : LMonoTy)
   (n, sv t x)
 
 /-- `Heap.allocated(h, o)` is the allocation of `o` in `h`. -/
-private theorem allocated_eval (x : HeapV) (y : RefV) :
-    apiEval fac [bnd "$h" heapTy x, bnd "$o" refTy y] (allocatedT (apiVar "$h") (apiVar "$o")) =
-      some ⟨carrier, .bool, x.alloc y⟩ := by
+private theorem allocated_eval (x : HeapV) (y : ObjV) :
+    apiEval fac [bnd "$h" heapTy x, bnd "$o" compositeTy y]
+      (allocatedT (apiVar "$h") (apiVar "$o")) = some ⟨carrier, .bool, x.alloc y⟩ := by
   api_eval
   rfl
 
-/-- `Heap.closed(h)` holds when every `next` of `h` is `Null` or allocated in `h`. -/
+/-- `$Heap.closed(h)` holds when every `next` of `h` is `Null` or holds an object allocated in
+`h`. -/
 private theorem closed_eval (x : HeapV) :
     apiEval fac [bnd "$h" heapTy x] (closedT (apiVar "$h")) =
-      some ⟨carrier, .bool,
-        @decide (∀ o, x.next o = none ∨ x.alloc (x.next o) = true) (Classical.propDecidable _)⟩ := by
+      some ⟨carrier, .bool, @decide (∀ o, (x.next o).isNone ∨ x.alloc ((x.next o).getD 0) = true)
+        (Classical.propDecidable _)⟩ := by
   api_eval
   rfl
 
-/-- `o == Null` holds when `o` is `none`. -/
-private theorem null_eval (y : RefV) :
-    apiEval fac [bnd "$o" refTy y] (.eq Core.coreLoc (apiVar "$o") nullRef) =
-      some ⟨carrier, .bool, @decide (y = none) (Classical.propDecidable _)⟩ := by
+/-- `isNull(o)` holds when `o` is `none`. -/
+private theorem isNull_eval (y : NV) :
+    apiEval fac [bnd "$o" nTy y] (isNullT nTy (apiVar "$o")) = some ⟨carrier, .bool, y.isNone⟩ := by
+  unfold isNullT nullableName
   api_eval
   rfl
 
-/-- `Heap.grows(h, h')` holds when every reference allocated in `h` is allocated in `h'`. -/
+/-- `value!(o)` is the object `o` holds, `0` for `Null`. -/
+private theorem value_eval (y : NV) :
+    apiEval fac [bnd "$o" nTy y] (nullableValueT nTy (apiVar "$o")) =
+      some (sv compositeTy (y.getD 0)) := by
+  unfold nullableValueT nullableName
+  api_eval
+  rfl
+
+/-- `Heap.grows(h, h')` holds when every object allocated in `h` is allocated in `h'`. -/
 private theorem grows_eval (x y : HeapV) :
     apiEval fac [bnd "$h" heapTy x, bnd "$h'" heapTy y] (growsT (apiVar "$h") (apiVar "$h'")) =
       some ⟨carrier, .bool,
@@ -266,8 +293,8 @@ private theorem onlyMod_eval (a b : HeapV) (c : LocsV) :
   rfl
 
 /-- `Locs.mem(L, o, k)` is the membership of `(o, k)` in `L`. -/
-private theorem mem_eval (c : LocsV) (o : RefV) (k : Bool) :
-    apiEval fac [bnd "$L" locsTy c, bnd "$o" refTy o, bnd "$k" fieldIdTy k]
+private theorem mem_eval (c : LocsV) (o : ObjV) (k : Bool) :
+    apiEval fac [bnd "$L" locsTy c, bnd "$o" compositeTy o, bnd "$k" fieldIdTy k]
       (locsMemT (apiVar "$L") (apiVar "$o") (apiVar "$k")) = some ⟨carrier, .bool, c o k⟩ := by
   api_eval
   rfl
@@ -278,24 +305,24 @@ private abbrev fv : FieldRef := ⟨"Box", "v"⟩
 private abbrev fn : FieldRef := ⟨"Box", "next"⟩
 
 /-- `Heap.read(h, o, Box.v)` is the value of `v` at `o` in `h`. -/
-private theorem readV_eval (x : HeapV) (y : RefV) :
-    apiEval fac [bnd "$h" heapTy x, bnd "$o" refTy y]
+private theorem readV_eval (x : HeapV) (y : ObjV) :
+    apiEval fac [bnd "$h" heapTy x, bnd "$o" compositeTy y]
       (readT .int (apiVar "$h") (apiVar "$o") (fieldConst fv .int)) =
     some ⟨carrier, LMonoTy.int.substTyVars fun _ => .bool, x.v y⟩ := by
   api_eval
   rfl
 
 /-- `Heap.read(h, o, Box.next)` is the value of `next` at `o` in `h`. -/
-private theorem readN_eval (x : HeapV) (y : RefV) :
-    apiEval fac [bnd "$h" heapTy x, bnd "$o" refTy y]
-      (readT refTy (apiVar "$h") (apiVar "$o") (fieldConst fn refTy)) =
-    some ⟨carrier, refTy.substTyVars fun _ => .bool, x.next y⟩ := by
+private theorem readN_eval (x : HeapV) (y : ObjV) :
+    apiEval fac [bnd "$h" heapTy x, bnd "$o" compositeTy y]
+      (readT nTy (apiVar "$h") (apiVar "$o") (fieldConst fn nTy)) =
+    some ⟨carrier, nTy.substTyVars fun _ => .bool, x.next y⟩ := by
   api_eval
   rfl
 
 /-- `Heap.write(h, o, Box.v, w)` gives `v` the value `w` at `o`. -/
-private theorem writeV_eval (x : HeapV) (y : RefV) (z : Int) :
-    apiEval fac [bnd "$h" heapTy x, bnd "$o" refTy y, bnd "$w" .int z]
+private theorem writeV_eval (x : HeapV) (y : ObjV) (z : Int) :
+    apiEval fac [bnd "$h" heapTy x, bnd "$o" compositeTy y, bnd "$w" .int z]
       (writeT .int (apiVar "$h") (apiVar "$o") (fieldConst fv .int) (apiVar "$w")) =
     some ⟨carrier, heapTy.substTyVars fun _ => .bool,
       ({ x with v := fun p => if p = y then z else x.v p } : HeapV)⟩ := by
@@ -303,49 +330,142 @@ private theorem writeV_eval (x : HeapV) (y : RefV) (z : Int) :
   rfl
 
 /-- `Heap.write(h, o, Box.next, w)` gives `next` the value `w` at `o`. -/
-private theorem writeN_eval (x : HeapV) (y z : RefV) :
-    apiEval fac [bnd "$h" heapTy x, bnd "$o" refTy y, bnd "$w" refTy z]
-      (writeT refTy (apiVar "$h") (apiVar "$o") (fieldConst fn refTy) (apiVar "$w")) =
+private theorem writeN_eval (x : HeapV) (y : ObjV) (z : NV) :
+    apiEval fac [bnd "$h" heapTy x, bnd "$o" compositeTy y, bnd "$w" nTy z]
+      (writeT nTy (apiVar "$h") (apiVar "$o") (fieldConst fn nTy) (apiVar "$w")) =
     some ⟨carrier, heapTy.substTyVars fun _ => .bool,
       ({ x with next := fun p => if p = y then z else x.next p } : HeapV)⟩ := by
   api_eval
   rfl
 
 /-- `Locs.mem(L, o, Field.id(Box.v))` is the membership of `(o, false)` in `L`. -/
-private theorem memV_eval (c : LocsV) (o : RefV) :
-    apiEval fac [bnd "$L" locsTy c, bnd "$o" refTy o]
+private theorem memV_eval (c : LocsV) (o : ObjV) :
+    apiEval fac [bnd "$L" locsTy c, bnd "$o" compositeTy o]
       (locsMemT (apiVar "$L") (apiVar "$o") (fieldIdT .int (fieldConst fv .int))) =
     some ⟨carrier, .bool, c o false⟩ := by
   api_eval
   rfl
 
 /-- `Locs.mem(L, o, Field.id(Box.next))` is the membership of `(o, true)` in `L`. -/
-private theorem memN_eval (c : LocsV) (o : RefV) :
-    apiEval fac [bnd "$L" locsTy c, bnd "$o" refTy o]
-      (locsMemT (apiVar "$L") (apiVar "$o") (fieldIdT refTy (fieldConst fn refTy))) =
+private theorem memN_eval (c : LocsV) (o : ObjV) :
+    apiEval fac [bnd "$L" locsTy c, bnd "$o" compositeTy o]
+      (locsMemT (apiVar "$L") (apiVar "$o") (fieldIdT nTy (fieldConst fn nTy))) =
     some ⟨carrier, .bool, c o true⟩ := by
   api_eval
   rfl
 
-/-- The fields `Box.v : int` and `Box.next : Ref` that the model interprets. -/
+/-- A write of `Box.v` at `o` modifies only the location of `o` and `Box.v`. -/
+private theorem writeOnlyModV_holds (x : HeapV) (y : ObjV) (z : Int) :
+    apiHolds fac [bnd "$h" heapTy x,
+        bnd "$h'" heapTy ({ x with v := fun p => if p = y then z else x.v p } : HeapV),
+        bnd "$o" compositeTy y]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'")
+        (locsAtT (apiVar "$o") (fieldIdT .int (fieldConst fv .int)))) := by
+  api_eval
+  refine some_bool (@decide_eq_true _ (Classical.propDecidable _)
+    fun p => ⟨fun hp => ?_, fun _ => rfl⟩)
+  have hp' : decide (p = y ∧ false = false) = false := hp
+  exact ite_eq_right fun h => by simp [h] at hp'
+
+/-- A write of `Box.next` at `o` modifies only the location of `o` and `Box.next`. -/
+private theorem writeOnlyModN_holds (x : HeapV) (y : ObjV) (z : NV) :
+    apiHolds fac [bnd "$h" heapTy x,
+        bnd "$h'" heapTy ({ x with next := fun p => if p = y then z else x.next p } : HeapV),
+        bnd "$o" compositeTy y]
+      (onlyModifiesT (apiVar "$h") (apiVar "$h'")
+        (locsAtT (apiVar "$o") (fieldIdT nTy (fieldConst fn nTy)))) := by
+  api_eval
+  refine some_bool (@decide_eq_true _ (Classical.propDecidable _)
+    fun p => ⟨fun _ => rfl, fun hp => ?_⟩)
+  have hp' : decide (p = y ∧ true = true) = false := hp
+  exact ite_eq_right fun h => by simp [h] at hp'
+
+/-- The fields `Box.v : int` and `Box.next : NullableRef<$Composite>` that the model
+interprets. -/
 private def ModelFields (Γ : UnorderedProgram) : Prop :=
   ∀ r d, (r, d) ∈ programFields Γ →
-    (r = fv ∧ fieldMonoTy Γ d = .int) ∨ (r = fn ∧ fieldMonoTy Γ d = refTy)
+    (r = fv ∧ fieldMonoTy Γ d = .int) ∨ (r = fn ∧ fieldMonoTy Γ d = nTy)
+
+/-- `Locs.mem(Locs.at(p, j), o, k)` holds exactly when `o == p` and `k == j`. -/
+private theorem memAt_law : ∀ p j o k, IsOfTy fac p compositeTy → IsOfTy fac j fieldIdTy →
+    IsOfTy fac o compositeTy → IsOfTy fac k fieldIdTy →
+    (apiHolds fac [("$p", p), ("$j", j), ("$o", o), ("$k", k)]
+        (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) ↔
+      apiHolds fac [("$p", p), ("$o", o)] (.eq Core.coreLoc (apiVar "$o") (apiVar "$p")) ∧
+        apiHolds fac [("$j", j), ("$k", k)] (.eq Core.coreLoc (apiVar "$k") (apiVar "$j"))) := by
+  intro p j o k hp hj ho hk
+  obtain ⟨yp, rfl⟩ := ofTy hp
+  obtain ⟨yj, rfl⟩ := ofTy hj
+  obtain ⟨yo, rfl⟩ := ofTy ho
+  obtain ⟨yk, rfl⟩ := ofTy hk
+  change ObjV at yp yo
+  change Bool at yj yk
+  have e1 : apiEval fac [bnd "$p" compositeTy yp, bnd "$j" fieldIdTy yj, bnd "$o" compositeTy yo,
+      bnd "$k" fieldIdTy yk]
+      (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) =
+      some ⟨carrier, .bool, decide (yo = yp ∧ yk = yj)⟩ := by
+    api_eval
+    rfl
+  have e2 : apiEval fac [bnd "$p" compositeTy yp, bnd "$o" compositeTy yo]
+      (.eq Core.coreLoc (apiVar "$o") (apiVar "$p")) =
+      some ⟨carrier, .bool, @decide (yo = yp) (Classical.propDecidable _)⟩ := by
+    api_eval
+    rfl
+  have e3 : apiEval fac [bnd "$j" fieldIdTy yj, bnd "$k" fieldIdTy yk]
+      (.eq Core.coreLoc (apiVar "$k") (apiVar "$j")) =
+      some ⟨carrier, .bool, @decide (yk = yj) (Classical.propDecidable _)⟩ := by
+    api_eval
+    rfl
+  simp only [apiHolds, e1, e2, e3]
+  rw [holds, holds, holds]
+  simp only [decide_eq_true_eq]
+
+/-- `Locs.mem(Locs.object(p), o, k)` holds exactly when `o == p`. -/
+private theorem memObject_law : ∀ p o k, IsOfTy fac p compositeTy → IsOfTy fac o compositeTy →
+    IsOfTy fac k fieldIdTy →
+    (apiHolds fac [("$p", p), ("$o", o), ("$k", k)]
+        (locsMemT (locsObjectT (apiVar "$p")) (apiVar "$o") (apiVar "$k")) ↔
+      apiHolds fac [("$p", p), ("$o", o)] (.eq Core.coreLoc (apiVar "$o") (apiVar "$p"))) := by
+  intro p o k hp ho hk
+  obtain ⟨yp, rfl⟩ := ofTy hp
+  obtain ⟨yo, rfl⟩ := ofTy ho
+  obtain ⟨yk, rfl⟩ := ofTy hk
+  change ObjV at yp yo
+  have e1 : apiEval fac [bnd "$p" compositeTy yp, bnd "$o" compositeTy yo, bnd "$k" fieldIdTy yk]
+      (locsMemT (locsObjectT (apiVar "$p")) (apiVar "$o") (apiVar "$k")) =
+      some ⟨carrier, .bool, decide (yo = yp)⟩ := by
+    api_eval
+    rfl
+  have e2 : apiEval fac [bnd "$p" compositeTy yp, bnd "$o" compositeTy yo]
+      (.eq Core.coreLoc (apiVar "$o") (apiVar "$p")) =
+      some ⟨carrier, .bool, @decide (yo = yp) (Classical.propDecidable _)⟩ := by
+    api_eval
+    rfl
+  simp only [apiHolds, e1, e2]
+  rw [holds, holds]
+  simp only [decide_eq_true_eq]
+/-- A program whose heap API names the model declares has no array types: the model declares
+no `Array$length`. -/
+private theorem noArrays {Γ : UnorderedProgram}
+    (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames) : arrayTys Γ = [] :=
+  Classical.byContradiction fun h =>
+    absurd (hn lengthName (by simp [heapApiNames, h])) (by decide)
+
+/-- A program whose heap API names the model declares has no element types. -/
+private theorem noElems {Γ : UnorderedProgram}
+    (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames) {t : LMonoTy} : t ∉ elemTys Γ := by
+  simp [elemTys, noArrays hn]
 
 /-- The model satisfies the heap laws of a program whose fields are among `Box.v : int` and
-`Box.next : Ref`. -/
+`Box.next : NullableRef<$Composite>`. -/
 private theorem heapApi {Γ : UnorderedProgram}
     (hn : ∀ n ∈ heapApiNames Γ, n ∈ "Bool.Not" :: apiNames) (hf : ModelFields Γ)
-    (hnext : ∃ d, Γ.findField? fn = some d ∧ fieldMonoTy Γ d = refTy) :
+    (hnext : ∃ d, Γ.findField? fn = some d ∧ fieldMonoTy Γ d = nTy) :
     HeapApiModel Γ fac where
   declared n h := name_mem funcs_nodup (hn n h)
   memNone o k ho hk := by
     obtain ⟨y, rfl⟩ := ofTy ho
     obtain ⟨z, rfl⟩ := ofTy hk
-    api_eval
-    rfl
-  nullNotAllocated h hh := by
-    obtain ⟨x, rfl⟩ := ofTy hh
     api_eval
     rfl
   grows h0 h1 hh0 hh1 := by
@@ -357,8 +477,8 @@ private theorem heapApi {Γ : UnorderedProgram}
     · obtain ⟨q, rfl⟩ := ofTy ho
       exact (allocated_eval y q).trans (holds_iff.mpr (h q (holds_iff.mp
         ((allocated_eval x q).symm.trans ha))))
-    · exact holds_iff.mp ((allocated_eval y o).symm.trans (h (bnd "$o" refTy o).2 ⟨rfl, rfl⟩
-        ((allocated_eval x o).trans (holds_iff.mpr ha))))
+    · exact holds_iff.mp ((allocated_eval y o).symm.trans (h (bnd "$o" compositeTy o).2
+        ⟨rfl, rfl⟩ ((allocated_eval x o).trans (holds_iff.mpr ha))))
   onlyModifiesRefl h L hh hL := by
     obtain ⟨x, rfl⟩ := ofTy hh
     obtain ⟨l, rfl⟩ := ofTy hL
@@ -375,9 +495,9 @@ private theorem heapApi {Γ : UnorderedProgram}
       (bool_inj ((onlyMod_eval x0 x1 l).symm.trans h01))
     have h12' := @of_decide_eq_true _ (Classical.propDecidable _)
       (bool_inj ((onlyMod_eval x1 x2 m).symm.trans h12))
-    have hsub' (q : RefV) (k : Bool) (hq : (l : LocsV) q k = false) : (m : LocsV) q k = false :=
+    have hsub' (q : ObjV) (k : Bool) (hq : (l : LocsV) q k = false) : (m : LocsV) q k = false :=
       Bool.eq_false_iff.mpr fun hm => by
-        simp [bool_inj ((mem_eval l q k).symm.trans (hsub (bnd "$o" refTy q).2
+        simp [bool_inj ((mem_eval l q k).symm.trans (hsub (bnd "$o" compositeTy q).2
           (bnd "$k" fieldIdTy k).2 ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
           ((mem_eval m q k).trans (holds_iff.mpr hm))))] at hq
     refine (onlyMod_eval x0 x2 l).trans
@@ -385,50 +505,8 @@ private theorem heapApi {Γ : UnorderedProgram}
         fun q => ⟨fun hq => ?_, fun hq => ?_⟩))
     · exact ((h12' q).1 (hsub' q false hq)).trans ((h01' q).1 hq)
     · exact ((h12' q).2 (hsub' q true hq)).trans ((h01' q).2 hq)
-  memAt p j o k hp hj ho hk := by
-    obtain ⟨yp, rfl⟩ := ofTy hp
-    obtain ⟨yj, rfl⟩ := ofTy hj
-    obtain ⟨yo, rfl⟩ := ofTy ho
-    obtain ⟨yk, rfl⟩ := ofTy hk
-    change RefV at yp yo
-    change Bool at yj yk
-    have e1 : apiEval fac [bnd "$p" refTy yp, bnd "$j" fieldIdTy yj, bnd "$o" refTy yo,
-        bnd "$k" fieldIdTy yk]
-        (locsMemT (locsAtT (apiVar "$p") (apiVar "$j")) (apiVar "$o") (apiVar "$k")) =
-        some ⟨carrier, .bool, decide (yo = yp ∧ yk = yj)⟩ := by
-      api_eval
-      rfl
-    have e2 : apiEval fac [bnd "$p" refTy yp, bnd "$o" refTy yo]
-        (.eq Core.coreLoc (apiVar "$o") (apiVar "$p")) =
-        some ⟨carrier, .bool, @decide (yo = yp) (Classical.propDecidable _)⟩ := by
-      api_eval
-      rfl
-    have e3 : apiEval fac [bnd "$j" fieldIdTy yj, bnd "$k" fieldIdTy yk]
-        (.eq Core.coreLoc (apiVar "$k") (apiVar "$j")) =
-        some ⟨carrier, .bool, @decide (yk = yj) (Classical.propDecidable _)⟩ := by
-      api_eval
-      rfl
-    simp only [apiHolds, e1, e2, e3]
-    rw [holds, holds, holds]
-    simp only [decide_eq_true_eq]
-  memObject p o k hp ho hk := by
-    obtain ⟨yp, rfl⟩ := ofTy hp
-    obtain ⟨yo, rfl⟩ := ofTy ho
-    obtain ⟨yk, rfl⟩ := ofTy hk
-    change RefV at yp yo
-    have e1 : apiEval fac [bnd "$p" refTy yp, bnd "$o" refTy yo, bnd "$k" fieldIdTy yk]
-        (locsMemT (locsObjectT (apiVar "$p")) (apiVar "$o") (apiVar "$k")) =
-        some ⟨carrier, .bool, decide (yo = yp)⟩ := by
-      api_eval
-      rfl
-    have e2 : apiEval fac [bnd "$p" refTy yp, bnd "$o" refTy yo]
-        (.eq Core.coreLoc (apiVar "$o") (apiVar "$p")) =
-        some ⟨carrier, .bool, @decide (yo = yp) (Classical.propDecidable _)⟩ := by
-      api_eval
-      rfl
-    simp only [apiHolds, e1, e2]
-    rw [holds, holds]
-    simp only [decide_eq_true_eq]
+  memAt := memAt_law
+  memObject := memObject_law
   fieldIdsDistinct r d hrd r' d' hrd' hne := by
     rcases hf r d hrd with ⟨rfl, hft⟩ | ⟨rfl, hft⟩ <;>
       rcases hf r' d' hrd' with ⟨rfl, hft'⟩ | ⟨rfl, hft'⟩
@@ -459,21 +537,13 @@ private theorem heapApi {Γ : UnorderedProgram}
   writeOnlyModifies r d hrd h o w h' hh ho hw hwr := by
     obtain ⟨x, rfl⟩ := ofTy hh
     obtain ⟨y, rfl⟩ := ofTy ho
-    change RefV at y
+    change ObjV at y
     rcases hf r d hrd with ⟨rfl, hft⟩ | ⟨rfl, hft⟩ <;> rw [hft] at hw hwr ⊢ <;>
       obtain ⟨z, rfl⟩ := ofTy hw
     · cases (writeV_eval x y z).symm.trans hwr
-      api_eval
-      refine some_bool (@decide_eq_true _ (Classical.propDecidable _)
-        fun p => ⟨fun hp => ?_, fun _ => rfl⟩)
-      have hp' : decide (p = y ∧ false = false) = false := hp
-      exact ite_eq_right fun h => by simp [h] at hp'
+      exact writeOnlyModV_holds x y z
     · cases (writeN_eval x y z).symm.trans hwr
-      api_eval
-      refine some_bool (@decide_eq_true _ (Classical.propDecidable _)
-        fun p => ⟨fun _ => rfl, fun hp => ?_⟩)
-      have hp' : decide (p = y ∧ true = true) = false := hp
-      exact ite_eq_right fun h => by simp [h] at hp'
+      exact writeOnlyModN_holds x y z
   writeKeepsAllocated r d hrd h o w h' p hh ho hw hp hwr := by
     obtain ⟨x, rfl⟩ := ofTy hh
     obtain ⟨y, rfl⟩ := ofTy ho
@@ -484,99 +554,72 @@ private theorem heapApi {Γ : UnorderedProgram}
       exact (allocated_eval _ q).trans (allocated_eval x q).symm
     · cases (writeN_eval x y z).symm.trans hwr
       exact (allocated_eval _ q).trans (allocated_eval x q).symm
+  elemFrame t ht := absurd ht (noElems hn)
+  elemReadWriteSame t ht := absurd ht (noElems hn)
+  elemReadWriteOther t ht := absurd ht (noElems hn)
+  elemWriteOnlyModifies t ht := absurd ht (noElems hn)
+  elemWriteKeepsAllocated t ht := absurd ht (noElems hn)
+  elemIdsDistinct t ht := absurd ht (noElems hn)
+  elemFieldIdsDistinct t ht := absurd ht (noElems hn)
   boolNot _ := rfl
   boolOr _ _ := rfl
   boolImplies _ _ := rfl
-  closed h hh := by
+  closed h hh hcl := by
     obtain ⟨x, rfl⟩ := ofTy hh
     obtain ⟨dn, hdn, hdnt⟩ := hnext
-    constructor
-    · intro hc r d hd o w ho hr
-      have hall := @of_decide_eq_true _ (Classical.propDecidable _)
-        (holds_iff.mp ((closed_eval x).symm.trans hc))
-      obtain ⟨y, rfl⟩ := ofTy ho
-      rcases hf r d (findField?_mem hd) with ⟨rfl, hft⟩ | ⟨rfl, hft⟩ <;> rw [hft] at hr
-      · cases (readV_eval x y).symm.trans hr
-        exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)
-      · cases (readN_eval x y).symm.trans hr
-        refine safeRef_of_ref ⟨rfl, rfl⟩ ?_
-        rcases hall y with h0 | h1
-        · exact .inl ((null_eval _).trans
-            (holds_iff.mpr (@decide_eq_true _ (Classical.propDecidable _) h0)))
-        · exact .inr ((allocated_eval x _).trans (holds_iff.mpr h1))
-    · intro hc
-      refine (closed_eval x).trans
-        (holds_iff.mpr (@decide_eq_true _ (Classical.propDecidable _) fun y => ?_))
-      have hr : apiEval fac [bnd "$h" heapTy x, bnd "$o" refTy y]
-          (readT (fieldMonoTy Γ dn) (apiVar "$h") (apiVar "$o") (fieldConst fn (fieldMonoTy Γ dn)))
-          = some (sv refTy (x.next y)) := by
-        rw [hdnt]
-        exact readN_eval x y
-      rcases (hc fn dn hdn (sv refTy y) _ ⟨rfl, rfl⟩ hr).self ⟨rfl, rfl⟩ with h0 | h1
-      · exact .inl (@of_decide_eq_true _ (Classical.propDecidable _)
-          (holds_iff.mp ((null_eval _).symm.trans h0)))
-      · exact .inr (holds_iff.mp ((allocated_eval x _).symm.trans h1))
+    obtain ⟨hc, -⟩ := hcl
+    refine (closed_eval x).trans
+      (holds_iff.mpr (@decide_eq_true _ (Classical.propDecidable _) fun y => ?_))
+    have hr : apiEval fac [bnd "$h" heapTy x, bnd "$o" compositeTy y]
+        (readT (fieldMonoTy Γ dn) (apiVar "$h") (apiVar "$o") (fieldConst fn (fieldMonoTy Γ dn)))
+        = some (sv nTy (x.next y)) := by
+      rw [hdnt]
+      exact readN_eval x y
+    rcases (hc fn dn hdn (sv compositeTy y) _ ⟨rfl, rfl⟩ hr).nullable (t := nTy) rfl ⟨rfl, rfl⟩
+      with h0 | ⟨o, ho, h1⟩
+    · exact .inl (holds_iff.mp ((isNull_eval _).symm.trans h0))
+    · cases (value_eval _).symm.trans ho
+      exact .inr (holds_iff.mp ((allocated_eval x _).symm.trans h1))
 
 /-! ## Allocation -/
 
-/-- Every reference has the tag of `Box`: the model has one tag. -/
-private theorem tag_box (o : SemValue) (ho : IsOfTy fac o refTy) :
+/-- Every object has the tag of `Box`: the model maps every object to `Box$Tag`. -/
+private theorem tag_box (o : SemValue) (ho : IsOfTy fac o compositeTy) :
     apiHolds fac [("$o", o)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst "Box")) := by
   obtain ⟨y, rfl⟩ := ofTy ho
   api_eval
-  exact some_bool (@decide_eq_true _ (Classical.propDecidable _)
-    (Subsingleton.elim (α := Unit) _ _))
+  exact some_bool (@decide_eq_true _ (Classical.propDecidable _) rfl)
 
-/-- `Null` is `Null`: the null reference is a safe reference. -/
-private theorem null_safe (h : SemValue) : SafeRef fac h (sv refTy none) :=
-  safeRef_of_ref ⟨rfl, rfl⟩ (.inl (by
-    api_eval
-    exact some_bool (@decide_eq_true _ (Classical.propDecidable _) rfl)))
+/-- `Null` is safe: it is no constructor application, no object, and `isNull` holds of it. -/
+private theorem null_safe (h : SemValue) : SafeRef fac h (sv nTy none) := by
+  refine .atom (fun as hc => ?_) (fun ho => absurd ho.2 (by decide)) fun t ht hv => .inl ?_
+  · rcases hc with ⟨-, c, hc, hcon, -⟩ | ⟨c, hc, hcon, -⟩ <;>
+      simp [(funcs_shape (mem_funcs hc)).1] at hcon
+  · rcases isNullableTy_cases ht with rfl | rfl
+    · exact absurd hv.2 (by decide)
+    · exact (isNull_eval none).trans (some_bool rfl)
 
-/-- In every heap of the model, `new Box` can allocate `Obj(n, Box$Tag)` for the counter `n`:
-the successor heap only increments the counter. -/
+/-- In every heap of the model, `new Box` can allocate the object `n` of the counter `n`: the
+successor heap only increments the counter. -/
 theorem newObj_model (h : HeapV) :
-    NewObj fac (sv heapTy h) "Box" (sv refTy (some (h.count : Int)))
+    NewObj fac (sv heapTy h) "Box" (sv compositeTy (h.count : Int))
       (sv heapTy { h with count := h.count + 1 }) := by
   refine ⟨(allocated_eval _ _).trans (some_bool (by simp [HeapV.alloc])),
     (allocated_eval _ _).trans (some_bool (by simp [HeapV.alloc, Int.lt_add_one_iff])),
-    tag_box _ ⟨rfl, rfl⟩,
-    fun o ho ha => ?_, ?_, ?_⟩
-  · obtain ⟨q, rfl⟩ := ofTy ho
-    have hq := bool_inj ((allocated_eval _ q).symm.trans ha)
-    rcases q with _ | a
-    · cases hq
-    · simp only [HeapV.alloc, decide_eq_true_eq] at hq
-      rcases Int.lt_or_eq_of_le (Int.lt_add_one_iff.mp (by simpa using hq.2)) with hlt | rfl
-      · exact .inl ((allocated_eval _ _).trans (some_bool (by simp [HeapV.alloc, hq.1, hlt])))
-      · exact .inr rfl
+    tag_box _ ⟨rfl, rfl⟩, fun o ho ha => ?_, ?_, ?_⟩
+  · obtain ⟨a, rfl⟩ := ofTy ho
+    have hq := bool_inj ((allocated_eval _ a).symm.trans ha)
+    simp only [HeapV.alloc, decide_eq_true_eq] at hq
+    rcases Int.lt_or_eq_of_le (Int.lt_add_one_iff.mp (by simpa using hq.2)) with hlt | rfl
+    · exact .inl ((allocated_eval _ _).trans (some_bool (by simp [HeapV.alloc, hq.1, hlt])))
+    · exact .inr rfl
   · refine (grows_eval _ _).trans (some_bool (@decide_eq_true _ (Classical.propDecidable _) ?_))
-    rintro (_ | a) ha
-    · cases ha
-    · simp only [HeapV.alloc, decide_eq_true_eq] at ha ⊢
-      omega
+    intro a ha
+    simp only [HeapV.alloc, decide_eq_true_eq] at ha ⊢
+    omega
   · api_eval
     exact some_bool (@decide_eq_true _ (Classical.propDecidable _)
       fun _ => ⟨fun _ => rfl, fun _ => rfl⟩)
-
-/-! ## The type test -/
-
-/-- The test `x instanceof Box` as `ExposeRef` lowers it (`ExposeRef.typeTest`, pinned in
-`HeapExplicitRefusals.lean`): `x` is not `Null` and its tag is `Box$Tag`. -/
-private def boxTest : Expr :=
-  andT (notT (.eq Core.coreLoc (apiVar "$o") nullRef))
-    (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst "Box"))
-
-/-- The lowered type test has a value at every reference: the relation has a run past the
-command that assigns it. The model leaves `Bool.And` uninterpreted, so the value is the model's
-choice. -/
-theorem boxTest_eval (y : RefV) : ∃ b, apiEval fac [bnd "$o" refTy y] boxTest =
-    some ⟨carrier, .bool, b⟩ := by
-  refine ⟨?w, ?h⟩
-  case h =>
-    unfold boxTest andT notT
-    api_eval
-    rfl
 
 /-! ## The program -/
 
@@ -588,23 +631,33 @@ private def oneBlock (cmds : List IRCmd) : Body :=
 /-- The variable `n`. -/
 private abbrev var (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
-/-- The body of `main`: it declares `x : Box`, `y : int` and `z : Box`, then runs
-`x := new Box`, `y := x#v` and `z := x#next`. -/
+/-- The type `NullableRef<Box>`. -/
+private abbrev boxN : LMonoTy := .tcons nullableName [tcon "Box"]
+
+/-- `Null` at the type `NullableRef<Box>`. -/
+private def nullE : Expr := .op Core.coreLoc ⟨"Null", ()⟩ (some boxN)
+
+/-- The initializers of the `new` of `main`: `v := 0`, `next := Null`. -/
+private def boxInits : List (FieldRef × Expr) :=
+  [(fv, .const Core.coreLoc (.intConst 0)), (fn, nullE)]
+
+/-- The body of `main`: it declares `x : Box`, `y : int` and `z : NullableRef<Box>`, then runs
+`x := new Box(v := 0, next := Null)`, `y := x#v` and `z := x#next`. -/
 private def allocBody : Body :=
   oneBlock [.cmd (.init (var "x") (.forAll [] (tcon "Box")) .nondet .empty),
     .cmd (.init (var "y") (.forAll [] .int) .nondet .empty),
-    .cmd (.init (var "z") (.forAll [] (tcon "Box")) .nondet .empty),
-    .new (var "x") "Box" .empty,
+    .cmd (.init (var "z") (.forAll [] boxN) .nondet .empty),
+    .new (var "x") "Box" boxInits .empty,
     .readField (var "y") (mkFvar "x") fv .empty,
     .readField (var "z") (mkFvar "x") fn .empty]
 
-/-- The program: the composite `Box` with the fields `v : int` and `next : Box`, and the
-procedure `main`. -/
+/-- The program: the composite `Box` with the fields `v : int` and `next : NullableRef<Box>`,
+and the procedure `main`. -/
 private def boxProg : UnorderedProgram :=
   { composites := [
       { name := "Box", extending := [],
         fields := [{ name := "v", ty := .forAll [] .int },
-          { name := "next", ty := .forAll [] (tcon "Box") }] }],
+          { name := "next", ty := .forAll [] boxN }] }],
     procedures := [
       { name := "main", inputs := [], outputs := [], throws := none, body := some allocBody }] }
 
@@ -612,11 +665,14 @@ private def boxProg : UnorderedProgram :=
 private abbrev Γ₀ : UnorderedProgram := (Program.unordered boxProg).ctx
 
 /-- The frame of a run of `main`. -/
-private def allocFrame : Frame := ⟨allocBody, none, [], [], []⟩
+private def allocFrame : Frame := ⟨allocBody, none, [], [], "main"⟩
 
-/-- The heap the runs start from: nothing is allocated, every `v` is 0 and every `next` is
-`Null`. -/
-private def heap₀ : HeapV := ⟨0, fun _ => 0, fun _ => none⟩
+/-- The entry of a run of `main`: its frame, and its postconditions, which are none. -/
+private def allocEntry : Entry := ⟨allocFrame, []⟩
+
+/-- The heap the runs start from: the object `0` is allocated, every `v` is 0 and every `next`
+is `Null`. -/
+private def heap₀ : HeapV := ⟨1, fun _ => 0, fun _ => none⟩
 
 /-- The initial environment: only `$entryHeap` is bound, to `heap₀`, and the factory is the
 model's. -/
@@ -626,27 +682,43 @@ private noncomputable def env₀ : Imperative.Env Core.Expression :=
 /-- The type `int` reads as itself. -/
 private theorem eraseMono_int : eraseMono Γ₀ .int = .int := by
   simp [eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedBase, isRefName,
-    UnorderedProgram.findComposite?, boxProg, Program.ctx, LMonoTy.int]
+    arrayElem?, UnorderedProgram.findComposite?, boxProg, Program.ctx, LMonoTy.int]
 
-/-- The composite type `Box` reads as `Ref`. -/
-private theorem eraseMono_box : eraseMono Γ₀ (tcon "Box") = refTy := by
+/-- The composite type `Box` reads as `$Composite`. -/
+private theorem eraseMono_box : eraseMono Γ₀ (tcon "Box") = compositeTy := by
   simp [eraseMono, eraseRefs, constrainedValueTy, constrainedBase, isRefName,
-    UnorderedProgram.findComposite?, boxProg, Program.ctx, refTy, tcon]
+    arrayElem?, UnorderedProgram.findComposite?, boxProg, Program.ctx, compositeTy, tcon]
+
+/-- The type `NullableRef<Box>` reads as `NullableRef<$Composite>`. -/
+private theorem eraseMono_boxN : eraseMono Γ₀ boxN = nTy := by
+  simp [eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedValueTyList,
+    constrainedBase, isRefName, arrayElem?, UnorderedProgram.findComposite?, boxProg, Program.ctx,
+    compositeTy, tcon, nullableName]
 
 /-- A variable declared `int` holds an integer. -/
 private theorem eraseTy_int : eraseTy Γ₀ (.forAll [] .int) = .forAll [] .int :=
   congrArg _ eraseMono_int
 
-/-- A variable declared `Box` holds a reference. -/
-private theorem eraseTy_box : eraseTy Γ₀ (.forAll [] (tcon "Box")) = .forAll [] refTy :=
+/-- A variable declared `Box` holds an object. -/
+private theorem eraseTy_box : eraseTy Γ₀ (.forAll [] (tcon "Box")) = .forAll [] compositeTy :=
   congrArg _ eraseMono_box
+
+/-- A variable declared `NullableRef<Box>` holds a nullable reference. -/
+private theorem eraseTy_boxN : eraseTy Γ₀ (.forAll [] boxN) = .forAll [] nTy :=
+  congrArg _ eraseMono_boxN
 
 /-- The field `v` of `Box` has type `int`. -/
 private theorem fieldMonoTy_v : fieldMonoTy Γ₀ ⟨"v", .forAll [] .int⟩ = .int := eraseMono_int
 
-/-- The field `next` of `Box` has type `Ref`. -/
-private theorem fieldMonoTy_next : fieldMonoTy Γ₀ ⟨"next", .forAll [] (tcon "Box")⟩ = refTy :=
-  eraseMono_box
+/-- The field `next` of `Box` has type `NullableRef<$Composite>`. -/
+private theorem fieldMonoTy_next : fieldMonoTy Γ₀ ⟨"next", .forAll [] boxN⟩ = nTy :=
+  eraseMono_boxN
+
+/-- The object `0` is allocated in `heap₀`. -/
+private theorem alloc₀ :
+    apiHolds fac [("$h", sv heapTy heap₀), ("$o", sv compositeTy (0 : Int))]
+      (allocatedT (apiVar "$h") (apiVar "$o")) :=
+  (allocated_eval heap₀ 0).trans (some_bool rfl)
 
 /-- The initial-environment well-formedness `CortexInitEnvWF` holds for `main`. -/
 theorem initEnvWF_alloc (params : Core.Logic.InitEnvWFParams) :
@@ -659,7 +731,7 @@ theorem initEnvWF_alloc (params : Core.Logic.InitEnvWFParams) :
     · cases h
       rfl
     · cases h
-  refTag := refTag (by decide) (by decide)
+  refTag := refTag (by decide) (by decide) (by decide)
   heapApi := heapApi (by decide) (hnext := ⟨_, rfl, fieldMonoTy_next⟩) fun r d h => by
     simp only [programFields, boxProg, Program.ctx, List.flatMap_cons, List.flatMap_nil,
       List.map_cons, List.map_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
@@ -674,31 +746,36 @@ theorem initEnvWF_alloc (params : Core.Logic.InitEnvWFParams) :
     exact ⟨.nil, .nil, rfl⟩
   entryHandlers := rfl
   entryReadsDefined x hx hnd := by
-    simp_all [allocFrame, allocBody, oneBlock, Body.used, Body.declared, IRCmd.declared,
-      IRCmd.exprs, IRCmd.updated, HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar]
+    simp_all [allocFrame, allocBody, IRCmd.readField, mkFvar, nullE, oneBlock, LocExpr.hfvs,
+      LocExpr.fvs, Location.exprs, Location.assigned, Body.used, IRCmd.usedVars, Body.declared,
+      IRCmd.declared, IRCmd.exprs, IRCmd.updated, boxInits]
   entryDeclaredUndefined x hx := by
     simp only [env₀]
     split
-    · simp_all [allocFrame, allocBody, oneBlock, Body.declared, IRCmd.declared, entryHeapVar]
+    · simp_all [allocFrame, allocBody, IRCmd.readField, mkFvar, oneBlock, Body.declared,
+        IRCmd.declared, entryHeapVar]
     · rfl
   globalsTyped xt hx := by simp [boxProg, Program.ctx] at hx
-  paramsTyped p hp _ xt hx := by
-    simp only [boxProg, Program.ctx, List.mem_cons, List.not_mem_nil, or_false] at hp
-    subst hp
+  paramsTyped p hp xt hx := by
+    cases hp
     simp at hx
+  inputsBound xt hx := by simp [show (allocFrame.procOf Γ₀).inputs = [] from rfl] at hx
   entryHeap := ⟨sv heapTy heap₀, by simp [env₀], ⟨rfl, rfl⟩,
-    fun o ho _ => ⟨_, List.mem_singleton_self _, tag_box o ho⟩⟩
-  entryRefsBound p _ _ hin x hx := by
+    fun o ho _ => .inl ⟨_, List.mem_singleton_self _, tag_box o ho⟩⟩
+  entryRefsBound p _ hin x hx := by
     simp only [allocFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx
   reservedFresh n hn h := by
     simp [env₀, hn] at h
 
-/-- The runs of `main` from the initial environment start with safe references: the store binds
+/-- The runs of `main` from the initial environment start with safe values: the store binds
 only the heap, the field `v` holds integers and the field `next` holds `Null`. -/
 theorem safeStart_alloc : SafeStart (.unordered boxProg) allocFrame env₀ where
   storeSafe x v hx h := by simp [env₀, hx] at h
-  heapClosed r d hd o w ho hr := by
+  heapConstrained := heapConstrained_of_nil (by decide) _ _
+  heapClosed := by
+    refine ⟨fun r d hd o w ho hr => ?_, fun t ht => by
+      rw [show elemTys (Program.unordered boxProg).ctx = [] by decide] at ht; cases ht⟩
     have he : entryHeap env₀.factory env₀.store = sv heapTy heap₀ := by
       simp [entryHeap, env₀, entryHeapVar]
     rw [he] at hr ⊢
@@ -710,28 +787,35 @@ theorem safeStart_alloc : SafeStart (.unordered boxProg) allocFrame env₀ where
     rcases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · rw [fieldMonoTy_v] at hr
       cases (readV_eval heap₀ y).symm.trans hr
-      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)
+      exact safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide)
     · rw [fieldMonoTy_next] at hr
       cases (readN_eval heap₀ y).symm.trans hr
       exact null_safe _
 
 /-! ## The run -/
 
-/-- The store after `main` declares `x`, `y` and `z` with the values `Null`, 0 and `Null`. -/
+/-- The store after `main` declares `x`, `y` and `z` with the values `0`, 0 and `Null`. -/
 private noncomputable def σ₃ : Store :=
-  ((env₀.store.update (var "x") (sv refTy none)).update (var "y") (sv .int (0 : Int))).update
-    (var "z") (sv refTy none)
+  ((env₀.store.update (var "x") (sv compositeTy (0 : Int))).update (var "y")
+    (sv .int (0 : Int))).update (var "z") (sv nTy none)
 
-/-- The heap after `x := new Box`: the counter is 1. -/
-private def heap₁ : HeapV := { heap₀ with count := 1 }
+/-- The heap after `x := new Box(v := 0, next := Null)`: the counter is 2, and the new object
+`1` has the default values of its fields, `v = 0` and `next = Null`. -/
+private def heap₁ : HeapV :=
+  { count := 2, v := fun p => if p = 1 then 0 else 0,
+    next := fun p => if p = 1 then none else none }
+
+/-- The store after `x := new Box(…)`: `x` is the new object. -/
+private noncomputable def σ₄ : Store := σ₃.update (var "x") (sv compositeTy (1 : Int))
+
+/-- The store after `main` reads `y := x#v`: `x` is the new object and `y` its `v`. -/
+private noncomputable def σ₅ : Store := σ₄.update (var "y") (sv .int (0 : Int))
 
 /-- The store at the end of `main`: `x` is the new object, `y` its `v` and `z` its `next`. -/
-private noncomputable def σ₆ : Store :=
-  ((σ₃.update (var "x") (sv refTy (some 0))).update (var "y") (sv .int (0 : Int))).update
-    (var "z") (sv refTy none)
+private noncomputable def σ₆ : Store := σ₅.update (var "z") (sv nTy none)
 
 /-- A step that emits nothing, followed by a run, is a run with the run's events. -/
-private theorem step_nil {x y z : CConfig} {τ : List CEvent}
+private theorem step_nil {x y z : CConfig} {τ : Trace Core.Expression}
     (h : StepCortex Γ₀ (EvalIRCmd Γ₀) x [] y)
     (t : ReflTransTrace (StepCortex Γ₀ (EvalIRCmd Γ₀)) y τ z) :
     ReflTransTrace (StepCortex Γ₀ (EvalIRCmd Γ₀)) x τ z :=
@@ -740,82 +824,210 @@ private theorem step_nil {x y z : CConfig} {τ : List CEvent}
 /-- The field `v` of `Box` is declared `int`. -/
 private theorem findField_v : Γ₀.findField? fv = some ⟨"v", .forAll [] .int⟩ := rfl
 
-/-- The field `next` of `Box` is declared `Box`. -/
-private theorem findField_n : Γ₀.findField? fn = some ⟨"next", .forAll [] (tcon "Box")⟩ := rfl
+/-- The field `next` of `Box` is declared `NullableRef<Box>`. -/
+private theorem findField_n : Γ₀.findField? fn = some ⟨"next", .forAll [] boxN⟩ := rfl
 
-/-- A step that emits `τ`, followed by a run that emits nothing, is a run that emits `τ`. -/
-private theorem step_last {x y z : CConfig} {τ : List CEvent}
-    (h : StepCortex Γ₀ (EvalIRCmd Γ₀) x τ y)
-    (t : ReflTransTrace (StepCortex Γ₀ (EvalIRCmd Γ₀)) y [] z) :
-    ReflTransTrace (StepCortex Γ₀ (EvalIRCmd Γ₀)) x τ z := by
-  simpa using ReflTransTrace.step _ _ _ _ _ h t
+/-- `Heap.read($heap, x, Box.v)`, with the variables of the erasure of the read `x.v`, is the value
+of `v` at `x` in the heap. -/
+private theorem readV_evalAt (x : HeapV) (y : ObjV) :
+    apiEval fac [bnd "$heap" heapTy x, bnd "x" compositeTy y]
+      (readT .int (apiVar "$heap") (apiVar "x") (fieldConst fv .int)) =
+    some ⟨carrier, LMonoTy.int.substTyVars fun _ => .bool, x.v y⟩ := by
+  api_eval
+  rfl
 
-/-- The events of the reads of `x#v` and `x#next` (`readEvents`): the assumption, for `next`,
-of a reference type, that the value read is `Null` or allocated. -/
-private noncomputable def runEvents : List CEvent :=
-  readEvents Γ₀ fac (sv heapTy heap₁) (sv refTy (some 0)) fv ⟨"v", .forAll [] .int⟩ .empty ++
-    readEvents Γ₀ fac (sv heapTy heap₁) (sv refTy (some 0)) fn
-      ⟨"next", .forAll [] (tcon "Box")⟩ .empty
+/-- `Heap.read($heap, x, Box.next)`, with the variables of the erasure of the read `x.next`, is
+the value of `next` at `x` in the heap. -/
+private theorem readN_evalAt (x : HeapV) (y : ObjV) :
+    apiEval fac [bnd "$heap" heapTy x, bnd "x" compositeTy y]
+      (readT nTy (apiVar "$heap") (apiVar "x") (fieldConst fn nTy)) =
+    some ⟨carrier, nTy.substTyVars fun _ => .bool, x.next y⟩ := by
+  api_eval
+  rfl
 
-/-- From the initial environment, the entry body of `main` runs to its end, emitting only the
-assumption that the value read from the field `next`, of a reference type, is `Null` or
-allocated, and ends with `x` the object `Obj(0, Box$Tag)` allocated by `new Box`, `y` the value
-0 of its field `v` and `z` the value `Null` of its field `next`. -/
+/-- A read `y := x.r` of a field `r` steps by `baseHeap` from a state whose store does not bind
+`$heap`: its erasure `y := Heap.read($heap, x, C.r)` runs in the view of the state, which binds
+`$heap` to the heap, and the store after it gives `y` the value read. -/
+private theorem read_step {s : CState} {y : Core.Expression.Ident} {r : FieldRef} {d : FieldDecl}
+    {o v : SemValue} (hd : Γ₀.findField? r = some d) (hf : s.env.factory = fac)
+    (hy : y ≠ heapIdent) (hh : s.env.store heapIdent = none) (hx : s.env.store (var "x") = some o)
+    (hv : apiEval fac [("$heap", s.heap), ("x", o)] (readT (fieldMonoTy Γ₀ d) (apiVar "$heap")
+      (apiVar "x") (fieldConst r (fieldMonoTy Γ₀ d))) = some v)
+    (hty : HasVal.valueOfStoredTy (P := Core.Expression) s.env.factory s.view y v)
+    (hsafe : SafeRef s.env.factory s.heap v) :
+    EvalIRCmd Γ₀ s (.readField y (mkFvar "x") r .empty)
+      { s with env := { s.env with store := s.env.store.update y v } } [] := by
+  obtain ⟨old, ty, hold, hto, htv⟩ := hty
+  have hu : s.unview (s.view.update y v) = s.env.store.update y v := by
+    funext z
+    by_cases hz : z = heapIdent
+    · subst hz; simp [CState.unview, SemanticStore.update, Ne.symm hy]
+    · simp [CState.unview, CState.view, SemanticStore.update, hz]
+  rw [← hu]
+  refine .baseHeap rfl hh ?_ (fun z u hz hne => ?_) (NoLocWrite.setVar _ _ _) rfl
+  · simp only [eraseCmd, eraseRhs, eraseExpr, LocExpr.lower, Location.lower, hd,
+      mkFvar, Option.map_none]
+    refine EvalCmdE.eval_set ?_ (UpdateState.of_update hold) ⟨old, ty, hold, hto, htv⟩
+      (Core.coreEvaluator_WellFormedSemanticEvalVar _)
+    rw [hf, ← hv]
+    refine LExpr.denoteEval_congr _ fun z ty hz => ?_
+    simp only [readT, apiCall, LExpr.mkApp, List.foldr_cons, List.foldr_nil, fieldConst,
+      LExpr.freeVars_app, LExpr.freeVars_op, LExpr.freeVars_read, LocShape.toVar?_identifier,
+      Option.toList_some, List.map_cons, List.map_nil, LExpr.freeVars,
+      LocShape.children_identifier, List.attach_nil, List.flatMap_nil, List.append_nil,
+      List.append_assoc, List.nil_append, List.cons_append, List.mem_cons, Prod.mk.injEq,
+      List.not_mem_nil, or_false] at hz
+    rcases hz with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    · simp [CState.view, bindStore, heapIdent]
+    · simp [CState.view, bindStore, heapIdent, hx, List.lookup]
+  · by_cases hzy : z = y
+    · subst hzy
+      simp only [SemanticStore.update, ↓reduceIte, Option.some.injEq] at hz
+      exact hz ▸ hsafe
+    · simp only [SemanticStore.update, hzy, ↓reduceIte] at hz
+      exact absurd hz hne
+
+/-- The events of the checks `cs`, each in the store it runs in: the store `σ`, with `$heap`
+bound to the heap `h` where `σ` does not bind it (`heapStore`) for a check whose erasure reads
+`$heap`. -/
+private noncomputable def chkEvents (cs : List (Cmd CortexExpression)) (f : Fac) (σ : Store)
+    (h : SemValue) : Trace Core.Expression :=
+  cs.flatMap fun c => Cmd.emittedEvents (P := Core.Expression) (eraseCmd Γ₀ c) f
+    (if (eraseCmd Γ₀ c).readsHeap then heapStore σ h else σ)
+
+/-- The checks of a constrained type on `e` (`checkOf`) step from every configuration of `main`
+that runs them in a state without exception, emitting their events (`chkEvents`): `boxProg`
+declares no constrained type, so there are none. -/
+private theorem checkOf_steps {cfg : CFG Label IBlock} {l : Label} {cs : List IRCmd}
+    {tr : TransferCmd Label CortexExpression} {s : CState} (t : String) (e : Expr)
+    {τ : Trace Core.Expression} {z : CConfig}
+    (h : ReflTransTrace (StepCortex Γ₀ (EvalIRCmd Γ₀)) (.inBlock cfg l cs tr s) τ z)
+    (_hn : s.exn = none) :
+    ReflTransTrace (StepCortex Γ₀ (EvalIRCmd Γ₀))
+      (.inBlock cfg l ((checkOf Γ₀ false t e .empty).map .cmd ++ cs) tr s)
+      (chkEvents (checkOf Γ₀ false t e .empty) s.env.factory s.env.store s.heap ++ τ) z := by
+  have hc : checkOf Γ₀ false t e .empty = [] := rfl
+  simpa [hc, chkEvents] using h
+
+/-- The fields of a new `Box`: `v`, then `next`. -/
+private theorem newFields_box :
+    newFields Γ₀ "Box" = [(fv, ⟨"v", .forAll [] .int⟩), (fn, ⟨"next", .forAll [] boxN⟩)] :=
+  rfl
+
+/-- The initializer of `v` is `0`. -/
+private theorem initExpr_v : boxInits.lookup fv = some (.const Core.coreLoc (.intConst 0)) := rfl
+
+/-- The initializer of `next` is `Null`. -/
+private theorem initExpr_next : boxInits.lookup fn = some nullE := rfl
+
+/-- The `new` of `main` lists both fields of `Box`. -/
+private theorem listedFields_box : listedFields Γ₀ "Box" boxInits = newFields Γ₀ "Box" := rfl
+
+/-- The writes of `new Box(v := 0, next := Null)` give the new object `1` the values of its
+initializers: `v = 0` and `next = Null`. -/
+private theorem newWrites_box :
+    NewWrites Γ₀ fac σ₃ (sv heapTy heap₀) (sv compositeTy (1 : Int)) boxInits
+      (listedFields Γ₀ "Box" boxInits) (sv heapTy { heap₀ with count := heap₀.count + 1 })
+      (sv heapTy heap₁) := by
+  rw [listedFields_box, newFields_box]
+  refine ⟨.const Core.coreLoc (.intConst 0), sv .int (0 : Int), _, findField_v,
+    initExpr_v,
+    by exact Core.eval_intConst fac σ₃ 0,
+    safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide),
+    by rw [fieldMonoTy_v]; exact ⟨rfl, rfl⟩,
+    (congrArg (fun t => apiEval fac _ (writeT t _ _ (fieldConst fv t) _)) fieldMonoTy_v).trans
+      (writeV_eval _ _ _), nullE, sv nTy none, _, findField_n,
+    initExpr_next,
+    by
+      show Core.Expression.eval fac σ₃ (eraseExpr Γ₀ nullE) = _
+      rw [show eraseExpr Γ₀ nullE = .op Core.coreLoc ⟨"Null", ()⟩ (some nTy) by
+        simp [eraseExpr, nullE, LocExpr.lower, eraseMono_boxN]]
+      exact Core.eval_op (m := Core.coreLoc) (a := nTy) "Null" (by decide) σ₃,
+    null_safe _,
+    by rw [fieldMonoTy_next]; exact ⟨rfl, rfl⟩,
+    (congrArg (fun t => apiEval fac _ (writeT t _ _ (fieldConst fn t) _)) fieldMonoTy_next).trans
+      (writeN_eval _ _ _), rfl⟩
+
+/-- The events of the reads `y := x#v` and `z := x#next`: for each, those of the assumption of
+the constraint of the field's declared type on the value read (`checkOf`), if that type names a
+constrained type; the read itself emits none. -/
+private noncomputable def runEvents : Trace Core.Expression :=
+  chkEvents (checkOf Γ₀ false (mangle .int) (mkFvar "y") .empty) fac σ₅ (sv heapTy heap₁) ++
+    chkEvents (checkOf Γ₀ false (mangle boxN) (mkFvar "z") .empty) fac σ₆ (sv heapTy heap₁)
+
+/-- From the initial environment, the execution of `main` runs to its end, emitting the events
+of its field reads (`runEvents`), and ends with `x` the object `1` that `new Box` allocates, `y`
+the value 0 of its field `v` and `z` the value `Null` of its field `next`. -/
 theorem alloc_run :
     (EventLang.cortex (.unordered boxProg)).traceStar
-      ((EventLang.cortex (.unordered boxProg)).stmtCfg allocFrame env₀) runEvents
-      (.terminal { env₀ with store := σ₆ }) ∧
-    σ₆ (var "x") = some (sv refTy (some 0)) ∧ σ₆ (var "y") = some (sv .int (0 : Int)) ∧
-    σ₆ (var "z") = some (sv refTy none) := by
+      ((EventLang.cortex (.unordered boxProg)).stmtCfg allocEntry env₀) runEvents
+      (.done { env₀ with store := σ₆ }) ∧
+    σ₆ (var "x") = some (sv compositeTy (1 : Int)) ∧ σ₆ (var "y") = some (sv .int (0 : Int)) ∧
+    σ₆ (var "z") = some (sv nTy none) := by
   have hwf := Core.coreEvaluator_WellFormedSemanticEvalVar fac
-  refine ⟨?_, by simp [σ₆, SemanticStore.update], by simp [σ₆, SemanticStore.update],
+  refine ⟨?_, by simp [σ₆, σ₅, σ₄, SemanticStore.update], by simp [σ₆, σ₅, SemanticStore.update],
     by simp [σ₆, SemanticStore.update]⟩
   have he : entryHeap env₀.factory env₀.store = sv heapTy heap₀ := by
     simp [entryHeap, env₀, entryHeapVar]
-  simp only [EventLang.cortex, Strata.Logic.EventLang.traceStar, he]
-  refine step_nil (.base (.fetch rfl)) ?_
-  refine step_nil (.base (.step_cmd (EvalIRCmd.base (evs := [])
+  have hc : entryChecks Γ₀ (allocEntry.frame.procOf Γ₀) = [] := rfl
+  simp only [EventLang.cortex, Strata.Logic.EventLang.traceStar, Frame.entryCfg, he, hc,
+    List.map_nil, StepProc.run_done_iff]
+  refine ⟨⟨{ env₀ with store := σ₆ }, sv heapTy heap₁, none⟩, runEvents, rfl, ?_,
+    by simp [allocEntry, ensuresEvents, postEvents]⟩
+  refine step_nil (stepGoto (b := true)
+    ((Core.coreEvaluator_WellFormedSemanticEvalVal fac).eval_tt _) rfl) ?_
+  refine step_nil (stepFetch rfl rfl) ?_
+  refine step_nil (stepCmd ((EvalIRCmd.base (evs := [])
     (.eval_init_unconstrained
-      (InitState.of_update (v := sv refTy none) (by simp [env₀, entryHeapVar]))
+      (InitState.of_update (v := sv compositeTy (0 : Int)) (by simp [env₀, entryHeapVar]))
       (by rw [eraseTy_box]; exact ⟨rfl, rfl⟩) hwf)
-    (safe_writes_update (v := sv refTy none) (null_safe _))))) ?_
-  refine step_nil (.base (.step_cmd (EvalIRCmd.base (evs := [])
+    (safe_writes_update (v := sv compositeTy (0 : Int)) (safeRef_of_obj ⟨rfl, rfl⟩ alloc₀))
+    (fun _ _ _ h => nomatch h) rfl))
+    rfl rfl) ?_
+  refine step_nil (stepCmd ((EvalIRCmd.base (evs := [])
     (.eval_init_unconstrained (InitState.of_update (v := sv .int (0 : Int))
       (by simp [env₀, entryHeapVar, SemanticStore.update]))
       (by rw [eraseTy_int]; exact ⟨rfl, rfl⟩) hwf)
-    (safe_writes_update (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)))))) ?_
-  refine step_nil (.base (.step_cmd (EvalIRCmd.base (evs := [])
-    (.eval_init_unconstrained (InitState.of_update (v := sv refTy none)
+    (safe_writes_update (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide)
+      (by decide))) (fun _ _ _ h => nomatch h) rfl)) rfl rfl) ?_
+  refine step_nil (stepCmd ((EvalIRCmd.base (evs := [])
+    (.eval_init_unconstrained (InitState.of_update (v := sv nTy none)
       (by simp [env₀, entryHeapVar, SemanticStore.update]))
-      (by rw [eraseTy_box]; exact ⟨rfl, rfl⟩) hwf)
-    (safe_writes_update (v := sv refTy none) (null_safe _))))) ?_
-  refine step_nil (.base (.step_cmd (EvalIRCmd.new rfl (newObj_model heap₀)
-    ⟨sv refTy none, .forAll [] refTy, by simp [SemanticStore.update], ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
-    (UpdateState.of_update (old := sv refTy none) (by simp [SemanticStore.update]))))) ?_
+      (by rw [eraseTy_boxN]; exact ⟨rfl, rfl⟩) hwf)
+    (safe_writes_update (v := sv nTy none) (null_safe _)) (fun _ _ _ h => nomatch h) rfl)) rfl rfl)
+    ?_
+  refine step_nil (stepCmd ((EvalIRCmd.new rfl (newObj_model heap₀) newWrites_box
+    ⟨sv compositeTy (0 : Int), .forAll [] compositeTy, by simp [SemanticStore.update],
+      ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
+    (UpdateState.of_update (old := sv compositeTy (0 : Int))
+      (by simp [SemanticStore.update])) (objConstrained_of_nil (by decide) _ _ _))) rfl rfl) ?_
   simp only [List.map_cons, List.map_nil, List.flatten_cons, List.flatten_nil, List.append_eq,
-    List.nil_append, List.append_nil, checkedCmd, findField_v, findField_n]
-  apply ReflTransTrace.step
-  · exact .base (.step_cmd (EvalIRCmd.readField
-      (Core.eval_fvar fac (by simp [SemanticStore.update, heap₀]) rfl)
-      ((allocated_eval heap₁ (some 0)).trans (some_bool rfl)) rfl
+    List.nil_append, List.append_nil, IRCmd.readField, checkedCmd, findField_v, findField_n,
+    checkVar, fieldDeclTy, List.map_append, List.append_assoc, List.cons_append]
+  refine step_nil (stepCmd (read_step findField_v rfl (by simp [heapIdent])
+      (by simp [SemanticStore.update, env₀, heapIdent, entryHeapVar])
+      (by simp [SemanticStore.update, heap₀])
       ((congrArg (fun t => apiEval fac _ (readT t _ _ (fieldConst fv t))) fieldMonoTy_v).trans
-        (readV_eval heap₁ (some 0)))
-      ⟨sv .int (0 : Int), .forAll [] .int, by simp [SemanticStore.update], ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
-      (UpdateState.of_update (old := sv .int (0 : Int)) (by simp [SemanticStore.update]))))
-  apply step_last
-  · exact .base (.step_cmd (EvalIRCmd.readField
-      (Core.eval_fvar fac (by simp [SemanticStore.update, heap₀]) rfl)
-      ((allocated_eval heap₁ (some 0)).trans (some_bool rfl)) rfl
+        (readV_evalAt heap₁ 1))
+      ⟨sv .int (0 : Int), .forAll [] .int, by simp [CState.view, SemanticStore.update, heapIdent],
+        ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
+      (safeRef_of_isOfTy (t := .int) ⟨rfl, rfl⟩ (by decide) (by decide) (by decide))) rfl rfl)
+      (checkOf_steps _ _ ?_ rfl)
+  refine step_nil (stepCmd (read_step findField_n rfl (by simp [heapIdent])
+      (by simp [SemanticStore.update, env₀, heapIdent, entryHeapVar])
+      (by simp [SemanticStore.update, heap₀])
       ((congrArg (fun t => apiEval fac _ (readT t _ _ (fieldConst fn t))) fieldMonoTy_next).trans
-        (readN_eval heap₁ (some 0)))
-      ⟨sv refTy none, .forAll [] refTy, by simp [SemanticStore.update], ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
-      (UpdateState.of_update (old := sv refTy none) (by simp [SemanticStore.update]))))
-  · exact step_nil (.base .finish) (step_nil .close (.refl _))
+        (readN_evalAt heap₁ 1))
+      ⟨sv nTy none, .forAll [] nTy, by simp [CState.view, SemanticStore.update, heapIdent],
+        ⟨rfl, rfl⟩, ⟨rfl, rfl⟩⟩
+      (null_safe _)) rfl rfl) ?_
+  rw [← List.append_nil (chkEvents _ _ _ _)]
+  exact checkOf_steps _ _ (step_nil (stepFinish rfl) (.refl _)) rfl
 
 /-! ## No vacuous premise for the object commands -/
 
-/-- Allocation is possible in every heap of the model: for every heap `h`, `new Box` has a
-reference and a successor heap that the postconditions of `Heap.new` allow. -/
+/-- Allocation is possible in every heap of the model: for every heap `h`, `new Box` has an
+object and a successor heap that the postconditions of `Heap.new` allow. -/
 theorem newObj_exists (h : SemValue) (hh : IsOfTy fac h heapTy) :
     ∃ v h', NewObj fac h "Box" v h' := by
   obtain ⟨x, rfl⟩ := ofTy hh
@@ -823,11 +1035,11 @@ theorem newObj_exists (h : SemValue) (hh : IsOfTy fac h heapTy) :
 
 /-- The premise `CortexInitEnvWF` of the Cortex trace-inclusion theorems holds for a program
 that allocates an object and reads its fields, and from that environment the run reaches
-the end of the program, through steps of `new` and `readField`. -/
+the end of the program, through steps of `new` and of field reads. -/
 theorem alloc_nonvacuous (params : Core.Logic.InitEnvWFParams) :
-    ∃ ρ ρ' τ, (EventLang.cortex (.unordered boxProg)).initEnvWF params allocFrame ρ ∧
+    ∃ ρ ρ' τ, (EventLang.cortex (.unordered boxProg)).initEnvWF params allocEntry ρ ∧
       (EventLang.cortex (.unordered boxProg)).traceStar
-        ((EventLang.cortex (.unordered boxProg)).stmtCfg allocFrame ρ) τ
+        ((EventLang.cortex (.unordered boxProg)).stmtCfg allocEntry ρ) τ
         ((EventLang.cortex (.unordered boxProg)).terminalCfg ρ') :=
   ⟨env₀, _, _, initEnvWF_alloc params, alloc_run.1⟩
 
@@ -839,46 +1051,95 @@ private theorem heap_off {s : String} (h : "$heap".toList.isPrefixOf s.toList = 
   Bool.eq_false_iff.2 fun h' => Bool.false_ne_true (h.symm.trans (HeapExplicit.pfx_toList h'))
 
 open HeapExplicit in
+/-- The body of `main` lowers, whatever its reference inputs and parameters. -/
+private theorem lowerBody_alloc (ri rp : List (Core.Expression.Ident × LMonoTy)) :
+    ∃ b', lowerBody boxProg ri rp allocBody = .ok b' := by
+  have hf : listedFields boxProg "Box" boxInits =
+      [(fv, ⟨"v", .forAll [] .int⟩), (fn, ⟨"next", .forAll [] boxN⟩)] := rfl
+  have hv : boxProg.findField? fv = some ⟨"v", .forAll [] .int⟩ := rfl
+  have hn : boxProg.findField? fn = some ⟨"next", .forAll [] boxN⟩ := rfl
+  simp only [lowerBody, allocBody, IRCmd.readField, mkFvar, nullE, oneBlock, lowerCmd,
+      List.flatMapM_cons,
+    List.flatMapM_nil, List.mapM_cons, hf, initExpr_v, initExpr_next, hv, hn]
+  simp [boxProg, LMonoTy.int, Bind.bind, Except.bind, Pure.pure, Except.pure]
+
+open HeapExplicit in
+/-- The class `Box` of `boxProg` erases to `$Composite`, and no procedure has an output
+`$thrown`. -/
+private theorem classesRef_box : classesRef boxProg = true := by
+  simp [classesRef, eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedBase,
+    arrayElem?, isRefName, UnorderedProgram.findComposite?, boxProg, compositeTy]
+
+open HeapExplicit in
 /-- `HeapExplicit` accepts `boxProg`. -/
 private theorem heapExplicit_ok : (HeapExplicit.run boxProg).isOk = true := by
+  have ha : arrayFuncs boxProg = [] := by simp [arrayFuncs, show arrayTys boxProg = [] by decide]
+  have hp : arrayProcs boxProg = [] := by
+    simp [arrayProcs, show arrayTys boxProg = [] by decide]
+  have hel : elemTys boxProg = [] := by simp [elemTys, show arrayTys boxProg = [] by decide]
   have hd : (declaredNames boxProg).find? (programNames boxProg).contains = none := by
-    simp [declaredNames, programNames, apiTypes, apiFuncs, fieldConsts, opaqueFunc, programFields,
-      boxProg, fieldConstName, heapNewName, LFunc.mk, toString]
+    simp only [declaredNames, ha, hp]
+    simp [programNames, closedName, apiTypes, apiFuncs, fieldConsts, opaqueFunc, programFields,
+      boxProg, fieldConstName, heapNewName, LFuncG.mk, toString]
   have hr : (programNames boxProg ++ boxProg.procedures.flatMap procVarNames ++
       constraintVarNames boxProg).find? reservedName = none := by
     simp [programNames, procVarNames, constraintVarNames, boxProg, reservedName, heap_off,
-      List.isPrefixOf, pfx, allocBody, oneBlock, Body.used, Body.declared, IRCmd.declared,
-      IRCmd.exprs, IRCmd.updated, HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar, heapVar,
-      readHeapVar, Core.CoreIdent.mkOld, Core.CoreIdent.oldStr]
+      List.isPrefixOf, pfx, allocBody, IRCmd.readField, mkFvar, nullE, oneBlock, LocExpr.hfvs,
+          LocExpr.fvs, Location.exprs,
+      Location.assigned, Body.used, IRCmd.usedVars, Body.declared, IRCmd.declared,
+      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, heapVar,
+      readHeapVar, Core.CoreIdent.mkOld, Core.CoreIdent.oldStr, boxInits]
   have he : erasureStable boxProg = true := by
-    simp [erasureStable, eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedBase,
-      isRefName, UnorderedProgram.findComposite?, boxProg, refTy, tagTy, tcon, fieldMonoTy,
-      LMonoTy.int, LMonoTy.bool]
+    simp only [erasureStable, hel, List.all_nil, Bool.and_true]
+    simp [eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedValueTyList,
+      constrainedBase, arrayElem?, isRefName, UnorderedProgram.findComposite?, boxProg,
+      compositeTy, tagTy, fieldMonoTy, LMonoTy.int, LMonoTy.bool, nullableName, tcon]
   have hb : (boxProg.procedures.all fun p => p.body.all fun b =>
       refVarsTyped boxProg p b && namesTyped boxProg p b && callsTyped boxProg p b) = true := by
     simp [boxProg, refVarsTyped, namesTyped, callsTyped, bodyRefVars, refParams, refLocals,
-      isRefTy, declAgrees, declTyOf, allocBody, oneBlock, eraseTy, eraseMono, eraseRefs,
-      eraseRefsList, constrainedValueTy, constrainedBase, isRefName,
-      UnorderedProgram.findComposite?, refTy, tcon, LMonoTy.int]
+      declAgrees, declTyOf, allocBody, IRCmd.readField, mkFvar, oneBlock, eraseTy, eraseMono,
+          eraseRefs,
+      eraseRefsList, arrayElem?, constrainedValueTy, constrainedValueTyList, constrainedBase,
+      isRefName, UnorderedProgram.findComposite?, compositeTy, LMonoTy.int, safeMono?, hasSafeT,
+      isNullableTy, nullableName, tcon, List.lookup]
+  have hie : inputError? boxProg = none := by
+    simp only [inputError?, show badInit? boxProg = none by decide +kernel]
+    simp +decide [boxProg, allocBody, IRCmd.readField, mkFvar, nullE, oneBlock, heapCmdTyped,
+        newInitsOff, newCanon, canonInits,
+      newFields, List.lookup,
+      programFields, UnorderedProgram.isSubtypeTy, UnorderedProgram.isSubtypeTy.go, arrayDepth,
+      UnorderedProgram.isSubtype, UnorderedProgram.isSubtype.go,
+      refTyped, declAnn, declTyOf, eraseTy, eraseMono, eraseRefs,
+      constrainedValueTy, constrainedBase, arrayElem?, isRefName,
+      UnorderedProgram.findComposite?, compositeTy, tcon, LMonoTy.int, boxInits, eraseExpr,
+      mkFvar, HasFvars.getFvars, LExpr.LExpr.getVars,
+      LTy.toMonoType?, pfx, nullE, fv, fn, LocExpr.lower, Location.lower]
+    simp [show (fn == fv) = false by decide]
   unfold run
   dsimp only
-  rw [hd, hr, he, hb]
-  decide +kernel
+  rw [hd, hr, he, show heapNewClean boxProg = true by decide +kernel, hb,
+    show (paramsOldClean boxProg && paramsDistinct boxProg && fieldsDotFree boxProg &&
+      constraintsClosed boxProg) = true by decide +kernel, classesRef_box, hie]
+  obtain ⟨p, hp, hm⟩ : ∃ p, boxProg.procedures = [p] ∧ p.body = some allocBody := ⟨_, rfl, rfl⟩
+  obtain ⟨b', hl⟩ := lowerBody_alloc (entryRefInputs boxProg p) (refParams boxProg p)
+  rw [hp]
+  simp only [List.mapM_cons, List.mapM_nil, hm, Option.mapM_some, hl]
+  rfl
 
 /-- The premises of `heapExplicit_overapproximates` hold together on `boxProg` and the run of
-`main` from `env₀`: `HeapExplicit` accepts the program, the entry frame lowers, it names nothing
-with the prefix `$heap` and is the body of `main` (`FramePre`), the input's initial environment
-`env₀` and the output's, `env₀` with its entry heap in `$heap`, are related by `heapRin` with the
-input's starting safe (`heapRinSafe`), and `CortexInitEnvWF` holds for `env₀`. The theorem then
-gives the output program a run of the lowered `main` from the output's initial environment that
-reaches the end, the image of the run of `alloc_run`. -/
+`main` from `env₀`: `HeapExplicit` accepts the program, the entry lowers, it names nothing
+with the prefix `$heap` and its frame's body is the body of `main` (`EntryPre`), the input's
+initial environment `env₀` and the output's, `env₀` with its entry heap in `$heap`, are related
+by `heapRin` with the input's starting safe (`heapRinSafe`), and `CortexInitEnvWF` holds for
+`env₀`. The theorem then gives the output program a run of the lowered `main` from the output's
+initial environment that reaches the end, the image of the run of `alloc_run`. -/
 theorem heapExplicit_nonvacuous (params : Core.Logic.InitEnvWFParams)
     (hheap : ∀ p ∈ params.prefixIdents, ¬ p.toList.isPrefixOf HeapExplicit.heapVar.toList) :
     ∃ Γ' st' ρ₀', HeapExplicit.run boxProg = .ok Γ' ∧
-      HeapExplicit.lowerFrame boxProg allocFrame = some st' ∧
-      HeapExplicit.FramePre boxProg allocFrame ∧ HeapExplicit.heapRinSafe boxProg env₀ ρ₀' ∧
+      HeapExplicit.lowerEntry boxProg allocEntry = some st' ∧
+      HeapExplicit.EntryPre boxProg allocEntry ∧ HeapExplicit.heapRinSafe boxProg env₀ ρ₀' ∧
       (EventLang.cortex (.unordered boxProg)).initEnvWF (params.extend [HeapExplicit.pfx])
-        allocFrame env₀ ∧
+        allocEntry env₀ ∧
       ∃ ρ' τ, (EventLang.cortex (.unordered Γ')).traceStar
         ((EventLang.cortex (.unordered Γ')).stmtCfg st' ρ₀') τ
         ((EventLang.cortex (.unordered Γ')).terminalCfg ρ') := by
@@ -888,29 +1149,32 @@ theorem heapExplicit_nonvacuous (params : Core.Logic.InitEnvWFParams)
     cases HeapExplicit.run boxProg with
     | ok Γ' => exact fun _ => ⟨Γ', rfl⟩
     | error e => exact nofun
-  obtain ⟨st', hlow⟩ : ∃ st', HeapExplicit.lowerFrame boxProg allocFrame = some st' := by
-    have hp : HeapExplicit.frameProc boxProg allocFrame = boxProg.procedures.head? := by
-      simp [HeapExplicit.frameProc, boxProg, allocFrame]
-    apply Option.isSome_iff_exists.1
-    simp only [HeapExplicit.lowerFrame, HeapExplicit.frameRefInputs, HeapExplicit.frameRefParams,
-      hp]
-    decide +kernel
-  have hfr : HeapExplicit.FramePre boxProg allocFrame := by
-    refine ⟨⟨?_, nofun⟩, _, List.mem_singleton_self _, rfl⟩
-    simp [allocFrame, allocBody, oneBlock, Body.used, Body.declared, IRCmd.declared, IRCmd.exprs,
-      IRCmd.updated, HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar, HeapExplicit.pfx, heap_off,
-      List.isPrefixOf]
+  obtain ⟨st', hlow⟩ : ∃ st', HeapExplicit.lowerEntry boxProg allocEntry = some st' := by
+    obtain ⟨b', hl⟩ := lowerBody_alloc (HeapExplicit.frameRefInputs boxProg allocFrame)
+      (HeapExplicit.frameRefParams boxProg allocFrame)
+    refine ⟨{ allocEntry with frame := { allocFrame with body := b' } }, ?_⟩
+    unfold HeapExplicit.lowerEntry HeapExplicit.lowerFrame
+    rw [show allocEntry.frame = allocFrame from rfl, show allocFrame.body = allocBody from rfl,
+      hl]
+    rfl
+  have hfr : HeapExplicit.EntryPre boxProg allocEntry := by
+    refine ⟨⟨?_, by simp [allocEntry]⟩, _, rfl, rfl⟩
+    simp [HeapExplicit.FrameFresh, allocEntry, allocFrame, allocBody, IRCmd.readField, mkFvar,
+      nullE, oneBlock, LocExpr.hfvs, LocExpr.fvs, Location.exprs, Location.assigned, Body.used,
+      IRCmd.usedVars, Body.declared, IRCmd.declared, IRCmd.exprs, IRCmd.updated, HeapExplicit.pfx,
+      heap_off, List.isPrefixOf, boxInits]
   have hρ : HeapExplicit.heapRinSafe boxProg env₀
       ⟨env₀.store.update (HeapExplicit.ident HeapExplicit.heapVar) (entryHeap fac env₀.store),
         fac⟩ :=
-    ⟨⟨rfl, rfl⟩, safeStart_alloc.storeSafe, safeStart_alloc.heapClosed⟩
+    ⟨⟨rfl, rfl⟩, safeStart_alloc.storeSafe, safeStart_alloc.heapClosed,
+      safeStart_alloc.heapConstrained⟩
   have hwf := initEnvWF_alloc (params.extend [HeapExplicit.pfx])
   obtain ⟨-, hterm, -⟩ := HeapExplicit.heapExplicit_overapproximates hrun params hheap
-    allocFrame st' hlow hfr env₀ _ hρ hwf
+    allocEntry st' hlow hfr env₀ _ hρ hwf
   obtain ⟨ρ', τ, ht, -⟩ := hterm _ _ alloc_run.1
   exact ⟨Γ', st', _, hrun, hlow, hfr, hρ, hwf, ρ', τ, ht⟩
 
-/-! ## A program that reads a reference out of a datatype value -/
+/-! ## A program that reads an object out of a datatype value -/
 
 /-- The type `Holder`. -/
 private def holderTy : LMonoTy := .tcons "Holder" []
@@ -938,35 +1202,54 @@ private def holderProg : UnorderedProgram :=
       { name := "main", inputs := [], outputs := [], throws := none, body := some holderBody }] }
 
 /-- The frame of a run of the `main` of `holderProg`. -/
-private def holderFrame : Frame := ⟨holderBody, none, [], [], []⟩
+private def holderFrame : Frame := ⟨holderBody, none, [], [], "main"⟩
+
+/-- The entry of a run of `main` of `holderProg`: its frame, and its postconditions, which are
+none. -/
+private def holderEntry : Entry := ⟨holderFrame, []⟩
 
 open HeapExplicit in
 /-- `HeapExplicit` accepts `holderProg`. -/
 private theorem heapExplicit_holder_ok : (HeapExplicit.run holderProg).isOk = true := by
+  have ha : arrayFuncs holderProg = [] := by
+    simp [arrayFuncs, show arrayTys holderProg = [] by decide]
+  have hp : arrayProcs holderProg = [] := by
+    simp [arrayProcs, show arrayTys holderProg = [] by decide]
+  have hel : elemTys holderProg = [] := by simp [elemTys, show arrayTys holderProg = [] by decide]
   have hd : (declaredNames holderProg).find? (programNames holderProg).contains = none := by
-    simp [declaredNames, programNames, apiTypes, apiFuncs, fieldConsts, opaqueFunc, programFields,
-      holderProg, boxProg, holderDt, fieldConstName, heapNewName, LFunc.mk, toString]
+    simp only [declaredNames, ha, hp]
+    simp [programNames, closedName, apiTypes, apiFuncs, fieldConsts, opaqueFunc, programFields,
+      holderProg, boxProg, holderDt, fieldConstName, heapNewName, LFuncG.mk, toString]
   have hr : (programNames holderProg ++ holderProg.procedures.flatMap procVarNames ++
       constraintVarNames holderProg).find? reservedName = none := by
     simp [programNames, procVarNames, constraintVarNames, holderProg, boxProg, holderDt,
       reservedName, heap_off, List.isPrefixOf, pfx, holderBody, oneBlock, Body.used,
-      Body.declared, IRCmd.declared, IRCmd.exprs, IRCmd.updated, HasFvars.getFvars,
-      LExpr.LExpr.getVars, mkFvar, apiCall, mkApp, heapVar, readHeapVar, Core.CoreIdent.mkOld,
+      Body.declared, IRCmd.declared, IRCmd.exprs, IRCmd.usedVars, IRCmd.updated,
+      LExpr.LExpr.getVars, mkFvar, apiCall, Lambda.LExpr.mkApp, heapVar, readHeapVar,
+          Core.CoreIdent.mkOld,
       Core.CoreIdent.oldStr]
   have he : erasureStable holderProg = true := by
-    simp [erasureStable, eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedBase,
-      isRefName, UnorderedProgram.findComposite?, holderProg, boxProg, refTy, tagTy, tcon,
-      fieldMonoTy, LMonoTy.int, LMonoTy.bool]
+    simp only [erasureStable, hel, List.all_nil, Bool.and_true]
+    simp [eraseMono, eraseRefs, eraseRefsList, constrainedValueTy, constrainedValueTyList,
+      constrainedBase, arrayElem?, isRefName, UnorderedProgram.findComposite?, holderProg,
+      boxProg, compositeTy, tagTy, fieldMonoTy, LMonoTy.int, LMonoTy.bool, nullableName, tcon]
   have hb : (holderProg.procedures.all fun p => p.body.all fun b =>
       refVarsTyped holderProg p b && namesTyped holderProg p b &&
         callsTyped holderProg p b) = true := by
     simp [holderProg, refVarsTyped, namesTyped, callsTyped, bodyRefVars, refParams, refLocals,
-      isRefTy, declAgrees, declTyOf, holderBody, oneBlock, eraseTy, eraseMono, eraseRefs,
-      eraseRefsList, constrainedValueTy, constrainedBase, isRefName,
-      UnorderedProgram.findComposite?, boxProg, refTy, tcon, holderTy, LMonoTy.int]
+      declAgrees, declTyOf, holderBody, oneBlock, eraseTy, eraseMono, eraseRefs,
+      eraseRefsList, arrayElem?, constrainedValueTy, constrainedBase, isRefName,
+      UnorderedProgram.findComposite?, boxProg, compositeTy, holderTy, LMonoTy.int, safeMono?,
+      hasSafeT, isNullableTy, nullableName, tcon, List.lookup]
+  have hie : inputError? holderProg = none := by
+    simp only [inputError?, show badInit? holderProg = none by decide +kernel]
+    simp [holderProg, holderBody, oneBlock, heapCmdTyped, newInitsOff, newCanon, boxProg]
   unfold run
   dsimp only
-  rw [hd, hr, he, hb]
+  rw [hd, hr, he, show heapNewClean holderProg = true by decide +kernel, hb,
+    show (paramsOldClean holderProg && paramsDistinct holderProg && fieldsDotFree holderProg &&
+      constraintsClosed holderProg) = true by decide +kernel,
+    show classesRef holderProg = true from classesRef_box, hie]
   decide +kernel
 
 /-- The heap the runs start from is closed in `holderProg`, which has the composites of
@@ -975,14 +1258,14 @@ private theorem heapClosed_holder :
     HeapClosed (Program.unordered holderProg).ctx env₀.factory
       (entryHeap env₀.factory env₀.store) :=
   HeapExplicit.heapClosed_congr (Γ₁ := (Program.unordered boxProg).ctx)
-    (Γ₂ := (Program.unordered holderProg).ctx) rfl rfl safeStart_alloc.heapClosed
+    (Γ₂ := (Program.unordered holderProg).ctx) rfl rfl (by decide) safeStart_alloc.heapClosed
 
 /-- `CortexInitEnvWF` holds for the `main` of `holderProg` from `env₀`. -/
 private theorem initEnvWF_holder (params : Core.Logic.InitEnvWFParams) :
     CortexInitEnvWF (Program.unordered holderProg).ctx params holderFrame env₀ where
   toWellFormedSemanticEval := (initEnvWF_alloc params).toWellFormedSemanticEval
   storeWellDefined := (initEnvWF_alloc params).storeWellDefined
-  refTag := refTag (by decide) (by decide)
+  refTag := refTag (by decide) (by decide) (by decide)
   heapApi := heapApi (by decide) (hnext := ⟨_, rfl, fieldMonoTy_next⟩) fun r d h => by
     simp only [programFields, holderProg, boxProg, Program.ctx, List.flatMap_cons,
       List.flatMap_nil, List.map_cons, List.map_nil, List.append_nil, List.mem_cons,
@@ -998,58 +1281,62 @@ private theorem initEnvWF_holder (params : Core.Logic.InitEnvWFParams) :
   entryHandlers := rfl
   entryReadsDefined x hx hnd := by
     simp_all [holderFrame, holderBody, oneBlock, Body.used, Body.declared, IRCmd.declared,
-      IRCmd.exprs, IRCmd.updated, HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar, apiCall, mkApp]
+      IRCmd.exprs, IRCmd.usedVars, IRCmd.updated, IRCmd.usedVars, LExpr.LExpr.getVars, mkFvar,
+          apiCall, Lambda.LExpr.mkApp]
   entryDeclaredUndefined x hx := by
     simp only [env₀]
     split
     · simp_all [holderFrame, holderBody, oneBlock, Body.declared, IRCmd.declared, entryHeapVar]
     · rfl
   globalsTyped xt hx := by simp [holderProg, boxProg, Program.ctx] at hx
-  paramsTyped p hp _ xt hx := by
-    simp only [holderProg, Program.ctx, List.mem_cons, List.not_mem_nil, or_false] at hp
-    subst hp
+  paramsTyped p hp xt hx := by
+    cases hp
     simp at hx
+  inputsBound xt hx := by
+    simp [show (holderFrame.procOf (Program.unordered holderProg).ctx).inputs = [] from rfl] at hx
   entryHeap := (initEnvWF_alloc params).entryHeap
-  entryRefsBound p _ _ hin x hx := by
+  entryRefsBound p _ hin x hx := by
     simp only [holderFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx
   reservedFresh := (initEnvWF_alloc params).reservedFresh
 
 /-- The premises of `heapExplicit_overapproximates` hold together on `holderProg`, whose body
-reads a reference out of a datatype value with the destructor `Holder..n`, in the model `fac`,
-whose factory declares no constructor: `HeapExplicit` accepts the program, the entry frame
-lowers, it names nothing with the prefix `$heap` and is the body of `main` (`FramePre`), the
+reads an object out of a datatype value with the destructor `Holder..n`, in the model `fac`,
+whose factory declares no constructor: `HeapExplicit` accepts the program, the entry lowers, it
+names nothing with the prefix `$heap` and its frame's body is the body of `main` (`EntryPre`), the
 input's initial environment `env₀` and the output's are related by `heapRin` with the input's
 starting safe (`heapRinSafe`), and `CortexInitEnvWF` holds for `env₀`. In `fac` no value is a
 constructor application, so every `Holder` value is safe by `SafeRef.atom`: the example covers
 the premises only, not the deep case of `SafeRef` nor a run of the output. -/
 theorem heapExplicit_premises_noConstr (params : Core.Logic.InitEnvWFParams) :
     ∃ Γ' st' ρ₀', HeapExplicit.run holderProg = .ok Γ' ∧
-      HeapExplicit.lowerFrame holderProg holderFrame = some st' ∧
-      HeapExplicit.FramePre holderProg holderFrame ∧
+      HeapExplicit.lowerEntry holderProg holderEntry = some st' ∧
+      HeapExplicit.EntryPre holderProg holderEntry ∧
       HeapExplicit.heapRinSafe holderProg env₀ ρ₀' ∧
       (EventLang.cortex (.unordered holderProg)).initEnvWF (params.extend [HeapExplicit.pfx])
-        holderFrame env₀ := by
+        holderEntry env₀ := by
   obtain ⟨Γ', hrun⟩ : ∃ Γ', HeapExplicit.run holderProg = .ok Γ' := by
     have hok := heapExplicit_holder_ok
     revert hok
     cases HeapExplicit.run holderProg with
     | ok Γ' => exact fun _ => ⟨Γ', rfl⟩
     | error e => exact nofun
-  obtain ⟨st', hlow⟩ : ∃ st', HeapExplicit.lowerFrame holderProg holderFrame = some st' := by
+  obtain ⟨st', hlow⟩ : ∃ st', HeapExplicit.lowerEntry holderProg holderEntry = some st' := by
     have hp : HeapExplicit.frameProc holderProg holderFrame = holderProg.procedures.head? := by
-      simp [HeapExplicit.frameProc, holderProg, holderFrame]
+      simp [HeapExplicit.frameProc, UnorderedProgram.findProcedure?, holderProg, holderFrame]
     apply Option.isSome_iff_exists.1
-    simp only [HeapExplicit.lowerFrame, HeapExplicit.frameRefInputs, HeapExplicit.frameRefParams,
-      hp]
+    simp only [HeapExplicit.lowerEntry, holderEntry, HeapExplicit.lowerFrame,
+      HeapExplicit.frameRefInputs, HeapExplicit.frameRefParams, hp]
     decide +kernel
   refine ⟨Γ', st', ⟨env₀.store.update (HeapExplicit.ident HeapExplicit.heapVar)
       (entryHeap fac env₀.store), fac⟩, hrun, hlow,
-    ⟨⟨?_, nofun⟩, _, List.mem_singleton_self _, rfl⟩,
-    ⟨⟨rfl, rfl⟩, safeStart_alloc.storeSafe, heapClosed_holder⟩,
+    ⟨⟨?_, by simp [holderEntry]⟩, _, rfl, rfl⟩,
+    ⟨⟨rfl, rfl⟩, safeStart_alloc.storeSafe, heapClosed_holder,
+      heapConstrained_of_nil (by decide) _ _⟩,
     initEnvWF_holder (params.extend [HeapExplicit.pfx])⟩
-  simp [holderFrame, holderBody, oneBlock, Body.used, Body.declared, IRCmd.declared, IRCmd.exprs,
-    IRCmd.updated, HasFvars.getFvars, LExpr.LExpr.getVars, mkFvar, apiCall, mkApp,
-    HeapExplicit.pfx, heap_off, List.isPrefixOf]
+  simp [HeapExplicit.FrameFresh, holderEntry, holderFrame, holderBody, oneBlock, Body.used,
+      Body.declared,
+    IRCmd.declared, IRCmd.exprs, IRCmd.updated, IRCmd.usedVars, LExpr.LExpr.getVars, mkFvar,
+    apiCall, Lambda.LExpr.mkApp, HeapExplicit.pfx, heap_off, List.isPrefixOf]
 
 end Cortex.Sem.AllocModelExamples

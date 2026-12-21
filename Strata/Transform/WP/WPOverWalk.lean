@@ -929,9 +929,9 @@ private theorem wpStmt_good [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) 
     · exact wpIteLaid_good κ d c tss ess hT hE
     · exact wpIteReal_good κ d c tss ess hT hE
   | .cmd c => by
-    rcases c with ((_ | _ | _ | _ | _) | _) <;> (try cases ‹ExprOrNondet P›) <;> unfold wpStmt <;>
+    rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _) <;> (try cases ‹ExprOrNondet P›) <;> unfold wpStmt <;>
       repeat' walk_step
-  | .ite .nondet .. | .loop .. | .exit .. | .typeDecl .. => by
+  | .ite .nondet .. | .loop .. | .exit .. => by
     unfold wpStmt
     repeat' walk_step
   termination_by structural s => s
@@ -1326,7 +1326,7 @@ private theorem wpStmt_lg [LawfulHasIdent P] (κ : RE P) (hκ : κ ≠ .top) (d 
   | .cmd c => by
     rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;> unfold wpStmt <;>
       repeat' lg_step
-  | .typeDecl _ _ | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
+  | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
     unfold wpStmt
     repeat' lg_step
   | .block l body md => by
@@ -1646,9 +1646,15 @@ mutual
 private theorem wpStmt_kg [LawfulHasIdent P] (κ : RE P) (d : Nat) (f : Bool) (L : List P.Ident)
     (hκ : ∀ y ∈ RE.vars κ, y ∈ L) : ∀ s : PStmt P, KG (Block.idents [s]) L (wpStmt κ d f s)
   | .cmd c => by
-    rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;> unfold wpStmt <;>
-      repeat' kg_step
-  | .typeDecl _ _ | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
+    rcases c with (⟨_, _, _ | _, _⟩ | ⟨loc, _ | _, _⟩ | _ | _ | _) | _
+    all_goals first
+      | (cases hl : P.toIdent? loc with
+          | none => unfold wpStmt; simp only [hl]; repeat' kg_step
+          | some x =>
+            obtain rfl := P.ofIdent_of_toIdent? _ _ hl
+            unfold wpStmt; simp only [P.toIdent?_ofIdent]; repeat' kg_step)
+      | (unfold wpStmt; repeat' kg_step)
+  | .loop _ _ _ _ _ | .ite .nondet _ _ _ | .exit _ _ => by
     unfold wpStmt
     repeat' kg_step
   | .block l body md => by

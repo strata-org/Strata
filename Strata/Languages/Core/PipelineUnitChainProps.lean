@@ -164,23 +164,48 @@ theorem composeRuntimeBackLinks_sound_levels (π : String → Option Procedure)
 /-! ## Links recorded from a run of the phases -/
 
 /-- A recorded carrier (`PhaseRecord.link`) of a linked phase that supplies no unit of
-    its own (`sourceUnit` empty everywhere) is linked with the same builder and target map,
-    and lifts at the unit `Program.sourceUnitFor` picks in the recorded input and output
+    its own (`sourceUnit` empty everywhere) is linked with the same target map, and lifts at
+    the unit `Program.sourceUnitFor` picks in the recorded input and output
     programs for the name from below, passed as no name when the output does not declare it
     (`RuntimeBackLink.withPrograms`).  The hypothesis is there because `withPrograms`
     recomputes the unit from the programs: the recorded carrier lifts at the unit the phase
     meant exactly when the phase supplies no unit of its own, and no phase supplies one. -/
-theorem PhaseRecord.link_linked (r : PhaseRecord)
+theorem PhaseRecord.link_linked [LiftWorkBudget] (r : PhaseRecord)
     (build : Target → Option String → (String → Option Procedure) →
       BackLink Expression Command Command)
     (sourceUnit : Target → Option String → List (Stmt Expression Command))
     (upstreamTarget : Target → Option String → Target)
     (h : r.phase.buildBackLink r.input r.output = .linked build sourceUnit upstreamTarget)
     (hsu : ∀ t below, sourceUnit t below = []) :
-    r.link = .linked build (fun t below =>
+    ∃ build', r.link = .linked build' (fun t below =>
       (r.input.sourceUnitFor r.output t (below.filter r.output.hasProc)).1)
       upstreamTarget := by
-  simp [PhaseRecord.link, h, RuntimeBackLink.withPrograms, hsu]
+  simp only [PhaseRecord.link, h, RuntimeBackLink.withPrograms, CexLift.RuntimeLink.buildWhere, hsu,
+    List.isEmpty_nil, ↓reduceIte]
+  exact ⟨_, rfl⟩
+
+/-- Recording a carrier with its programs (`RuntimeBackLink.withPrograms`) keeps its target
+    map. -/
+private theorem RuntimeBackLink.upstream_withPrograms (link : RuntimeBackLink)
+    (input output : Program) : (link.withPrograms input output).upstream = link.upstream := by
+  cases link <;> rfl
+
+/-- The recorded carrier of a phase `pp` (`PhaseRecord.link`) is valid at `(a, b)` for the
+    target `t` and procedure name `n` when the link of `pp` with the recorded programs is, under
+    every share, and the links of `pp` under the instance's share and under no steps have the
+    same target map. -/
+theorem PhaseRecord.link_preservesAtT [LiftWorkBudget] {π : String → Option Procedure}
+    {r : PhaseRecord} {pp : PipelinePhase} {t : Target} {n : Option String}
+    {a b : List Statement} (hr : r.phase = pp)
+    (hup : (pp.buildBackLink r.input r.output).upstream =
+      (@PipelinePhase.buildBackLink pp ⟨0⟩ r.input r.output).upstream)
+    (h : ∀ w : LiftWorkBudget, LinkPreservesAtT π
+      ((@PipelinePhase.buildBackLink pp w r.input r.output).withPrograms r.input r.output)
+      t n a b) :
+    LinkPreservesAtT π r.link t n a b := by
+  subst hr
+  exact CexLift.linkPreservesAtT_buildWhere
+    (by simp only [RuntimeBackLink.upstream_withPrograms, hup]) (h _) (h ⟨0⟩)
 
 /-- **End-to-end soundness from per-level validity for the lifted target.**  If every
     runtime link is valid at its unit pair for the target and procedure name the fold lifts
@@ -217,16 +242,19 @@ theorem levelsOKT_of_levelsOK (π : String → Option Procedure) (last : List St
   CexLift.levelsOKT_of_levelsOK π last target procName0
 
 /-- If the link of the phase `pp`, recorded with any input and output programs, is valid
-    for every target at every unit pair, the link of a record of `pp` is valid for any
-    target and procedure name at any unit pair. -/
-theorem levelOKT_of_any {π : String → Option Procedure} {r : PhaseRecord} {pp : PipelinePhase}
+    for every target at every unit pair under every share, and its target map does not depend
+    on the share, the link of a record of `pp` is valid for any target and procedure name at any
+    unit pair. -/
+theorem levelOKT_of_any [LiftWorkBudget] {π : String → Option Procedure} {r : PhaseRecord}
+    {pp : PipelinePhase}
     (hr : r.phase = pp)
-    (h : ∀ input output a b,
-      LinkPreservesAt π ((pp.buildBackLink input output).withPrograms input output) a b)
+    (hup : ∀ input output, (pp.buildBackLink input output).upstream =
+      (@PipelinePhase.buildBackLink pp ⟨0⟩ input output).upstream)
+    (h : ∀ (w : LiftWorkBudget) input output a b, LinkPreservesAt π
+      ((@PipelinePhase.buildBackLink pp w input output).withPrograms input output) a b)
     (t : Target) (n : Option String) (a b : List Statement) :
-    LinkPreservesAtT π r.link t n a b := by
-  subst hr
-  exact h _ _ _ _ n t
+    LinkPreservesAtT π r.link t n a b :=
+  PhaseRecord.link_preservesAtT hr (hup _ _) (h · _ _ _ _ n t)
 
 /-- **A unit-mapping level is valid for the lifted target.**  Let the recorded phase `r`
     map the unit of every procedure it keeps by `F`, have a carrier that does not rename
@@ -238,7 +266,7 @@ theorem levelOKT_of_any {π : String → Option Procedure} {r : PhaseRecord} {pp
     no unit of its own (its `sourceUnit` is empty everywhere, as `PhaseRecord.link_linked`
     needs) and its target rewrite keeps a declaration check, `r`'s level is valid for the
     target the runtime fold lifts it for, whatever the levels below. -/
-theorem levelOKT_of_stable (π : String → Option Procedure) (r next : PhaseRecord)
+theorem levelOKT_of_stable [LiftWorkBudget] (π : String → Option Procedure) (r next : PhaseRecord)
     (F : List Statement → List Statement)
     (hunit : ∀ m, r.input.hasProc m = true → r.output.hasProc m = true →
       r.output.decls.findSome? (Decl.unitNamed m) =
@@ -265,14 +293,17 @@ theorem levelOKT_of_stable (π : String → Option Procedure) (r next : PhaseRec
       (runtimeState target procName0 (next.link :: rest)).2
       ((runtimeUnits target procName0 (r.link :: next.link :: rest)).headD [])
       ((runtimeUnits target procName0 (next.link :: rest)).headD last) := by
-  have hrl : r.link = (r.phase.buildBackLink r.input r.output).withPrograms r.input r.output :=
+  have hrl : r.link = ((r.phase.buildBackLink r.input r.output).withPrograms r.input
+      r.output).buildWhere r.replaysAt.test
+      ((@PipelinePhase.buildBackLink r.phase ⟨0⟩ r.input r.output).withPrograms r.input r.output) :=
     rfl
-  rw [PhaseRecord.link_linked next _ _ _ hnext hsu]
+  obtain ⟨build', hb'⟩ := PhaseRecord.link_linked next _ _ _ hnext hsu
+  rw [hb']
   rcases hr : r.phase.buildBackLink r.input r.output with ⟨b0, su0, up0⟩ | ⟨b0, su0, up0, rn0⟩ | ph
   · obtain rfl : su0 = fun _ _ => [] := funext fun t => funext (hrsu _ _ _ hr t)
     rw [hrl, hr]
-    simp only [RuntimeBackLink.withPrograms, CexLift.runtimeUnits, CexLift.runtimeState,
-      List.headD_cons]
+    simp only [RuntimeBackLink.withPrograms, CexLift.RuntimeLink.buildWhere, CexLift.runtimeUnits,
+      CexLift.runtimeState, List.headD_cons]
     generalize CexLift.runtimeState target procName0 rest = st
     obtain ⟨t1, s1⟩ := st
     have h := hlink
@@ -300,7 +331,7 @@ theorem levelOKT_of_stable (π : String → Option Procedure) (r next : PhaseRec
 /-- A record whose phase is linked with no unit of its own (the default empty
     `sourceUnit`), on every pair of programs, has a linked carrier whose `sourceUnit` is
     empty everywhere. -/
-theorem PhaseRecord.sourceUnit_nil_of {next : PhaseRecord} {pp : PipelinePhase}
+theorem PhaseRecord.sourceUnit_nil_of [LiftWorkBudget] {next : PhaseRecord} {pp : PipelinePhase}
     (h : next.phase = pp)
     (hpp : ∀ input output, ∃ build up, pp.buildBackLink input output = .linked build
       (fun _ _ => []) up) :
@@ -314,7 +345,7 @@ theorem PhaseRecord.sourceUnit_nil_of {next : PhaseRecord} {pp : PipelinePhase}
 
 /-- A record whose phase is linked with a target rewrite keeping declaration checks, on
     every pair of programs, keeps declaration checks. -/
-theorem PhaseRecord.KeepsDeclCheck.of {next : PhaseRecord} {pp : PipelinePhase}
+theorem PhaseRecord.KeepsDeclCheck.of [LiftWorkBudget] {next : PhaseRecord} {pp : PipelinePhase}
     (h : next.phase = pp)
     (hpp : ∀ input output, ∃ build sourceUnit up, pp.buildBackLink input output =
       .linked build sourceUnit up ∧ ∀ id n, up (.declCheck id) n = .declCheck id) :

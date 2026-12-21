@@ -44,9 +44,15 @@ def separateVarNamesPipelinePhase : PipelinePhase :=
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
       .noLoopMeasures, .uniqueInits, .loopBodyNoInits, .staticSingleAssignment, .noBetaRedexes,
       .noLambdas, .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm, .noProcedureContracts,
-      .noPolymorphicProcedures, .noPolymorphicLemmas,
-      .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-      .exitsCovered, .armsHaveObligations, .noCFGCycles])
+      .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
+      .exitsCovered, .armsHaveObligations, .noCFGCycles,
+      -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+      -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are declared, not
+      -- proved, like every fact of this phase (`unproved` is all of them). Believed true: it
+      -- renames variables only, a function's formals together with their uses in its body, and
+      -- keeps every type, operator and trigger.
+      .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+      .triggerOpsInTriggers])
     fun prog => do
       let factory ← Core.Transform.getFactory
       return match prog.renameShadowingBinders (fun n => decide (n ∈ factory))

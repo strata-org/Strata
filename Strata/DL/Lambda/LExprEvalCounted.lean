@@ -35,8 +35,8 @@ mutual
 /-- `eval n F env e` with a budget of `b` steps: the value and result `eval` gives, and the steps
     left, or `none` when the evaluation needs more than `b` steps. Each call of the evaluator, on
     `e` or on a subexpression, spends one step. -/
-def evalCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExpr TBase.mono) :
-    Option (LExpr TBase.mono × EvalResult × Nat) :=
+def evalCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExprM TBase) :
+    Option (LExprM TBase × EvalResult × Nat) :=
   match b with
   | 0 => none
   | b + 1 =>
@@ -65,7 +65,7 @@ def evalCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExpr TB
             match idx with
             | some i => (args[i]? |>.map (isValue F)).getD false
             | none => false
-          let rebuilt := @mkApp TBase.mono e.metadata op_expr args
+          let rebuilt := mkApp (T := TBase.mono) e.metadata op_expr args
           if h: lfunc.body.isSome && (lfunc.attr.contains .inline ||
             constrArgAt (FuncAttr.findInlineIfConstr lfunc.attr) ||
             (FuncAttr.hasInlineIfAllValues lfunc.attr && args.all (isInlineArg F))) then
@@ -100,7 +100,7 @@ decreasing_by all_goals (simp_wf; omega)
 /-- The arguments `args` evaluated in order, as `eval n` evaluates each, with the budget `b`
     shared: the value and result of each, and the steps left. -/
 def evalArgsCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) :
-    List (LExpr TBase.mono) → Option (List (LExpr TBase.mono × EvalResult) × Nat)
+    List (LExprM TBase) → Option (List (LExprM TBase × EvalResult) × Nat)
   | [] => some ([], b)
   | a :: rest => do
     let (v, r, b) ← evalCounted n b F env a
@@ -109,13 +109,13 @@ def evalArgsCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) :
 termination_by args => (4 * n + 5, args.length)
 
 /-- `evalCore` with a budget. -/
-def evalCoreCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExpr TBase.mono) :
-    Option (LExpr TBase.mono × EvalResult × Nat) :=
+def evalCoreCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExprM TBase) :
+    Option (LExprM TBase × EvalResult × Nat) :=
   match e with
   | .const _ _ => some (e, .value true, b)
   | .op _ _ _ => some (e, .nonvalue, b)
   | .bvar _ _ => some (e, .nonvalue, b)
-  | .fvar m x _ =>
+  | .read m x _ =>
     match env x with
     | some v =>
       let v := replaceMetadata1 m v
@@ -133,8 +133,8 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- `evalShortCircuit` with a budget. -/
 def evalShortCircuitCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase)
-    (e op_expr a : LExpr TBase.mono) (rest : List (LExpr TBase.mono))
-    (ceval : ConcreteEval TBase) : Option (LExpr TBase.mono × EvalResult × Nat) := do
+    (e op_expr a : LExprM TBase) (rest : List (LExprM TBase))
+    (ceval : ConcreteEval TBase) : Option (LExprM TBase × EvalResult × Nat) := do
   let (v1, r1, b) ← evalCounted n' b F env a
   match (if isValue F v1 then ceval e.metadata op_expr.opTy? (v1 :: rest) else none) with
   | some e' =>
@@ -143,13 +143,13 @@ def evalShortCircuitCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase)
     pure (p.1, p.2, b)
   | none =>
     let (vs, b) ← evalArgsCounted n' b F env rest
-    pure (@mkApp TBase.mono e.metadata op_expr (v1 :: vs.map Prod.fst), .nonvalue, b)
+    pure (mkApp (T := TBase.mono) e.metadata op_expr (v1 :: vs.map Prod.fst), .nonvalue, b)
 termination_by (4 * n' + 6, 0)
 decreasing_by all_goals (simp_wf; omega)
 
 /-- `evalIte` with a budget. -/
 def evalIteCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase) (m : TBase.Metadata)
-    (c t f : LExpr TBase.mono) : Option (LExpr TBase.mono × EvalResult × Nat) := do
+    (c t f : LExprM TBase) : Option (LExprM TBase × EvalResult × Nat) := do
   let (c', cr, b) ← evalCounted n' b F env c
   match c' with
   | .true _ =>
@@ -167,7 +167,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- `evalEq` with a budget. -/
 def evalEqCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase) (m : TBase.Metadata)
-    (e1 e2 : LExpr TBase.mono) : Option (LExpr TBase.mono × EvalResult × Nat) := do
+    (e1 e2 : LExprM TBase) : Option (LExprM TBase × EvalResult × Nat) := do
   let (e1', r1, b) ← evalCounted n' b F env e1
   let (e2', r2, b) ← evalCounted n' b F env e2
   match eql F e1' e2' with
@@ -178,7 +178,7 @@ decreasing_by all_goals (simp_wf; omega)
 
 /-- `evalApp` with a budget. -/
 def evalAppCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase)
-    (e e1 e2 : LExpr TBase.mono) : Option (LExpr TBase.mono × EvalResult × Nat) := do
+    (e e1 e2 : LExprM TBase) : Option (LExprM TBase × EvalResult × Nat) := do
   let (e1', r1, b) ← evalCounted n' b F env e1
   let (e2', r2, b) ← evalCounted n' b F env e2
   let subsFull := r1.isValueTrue && r2.isValueTrue

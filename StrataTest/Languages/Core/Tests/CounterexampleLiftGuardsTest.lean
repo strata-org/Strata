@@ -27,9 +27,8 @@ result is unknown (`❓`).
   (`mapLemmaValuation`): a renamed variable is unbound.
 * **Termination checks:** the termination lemmas `termCheck` generates are lemmas: under each VC
   generator a false decrease or lower bound is confirmed, and true ones are proved.
-* **Premises:** `liftDemotion?` reports a result whose procedure is not found by its body, or
-  whose procedure name is not unique in the obligation program, and a claim made without
-  replay whose valuation leaves a free variable of the goal unbound.
+* **Premises:** `liftDemotion?` reports a claim made without replay whose valuation leaves a
+  free variable of the goal unbound.
 -/
 
 namespace Strata.CounterexampleLiftGuardsTest
@@ -235,7 +234,7 @@ goal unbound, so a claim made without replay from it is demoted. -/
 
 open _root_.Core _root_.Imperative _root_.Lambda in
 /-- The free variable `x`, annotated `int`. -/
-private def xInt : Expression.Expr := .fvar coreLoc "x" (some .int)
+private def xInt : Expression.Expr := .read coreLoc "x" (some .int)
 
 open _root_.Core _root_.Imperative in
 /-- The goal `x == 6`. -/
@@ -248,28 +247,31 @@ private def body : List Statement :=
    Statement.assert "g" goal .empty]
 
 open _root_.Core _root_.Imperative in
-/-- A procedure `P` whose body is `body`. -/
-private def procP : Decl :=
-  .proc { header := { name := "P", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured body false } .empty
+/-- The obligation `x == 6` under the definition `x := 5`. -/
+private def lob : ProofObligation Expression :=
+  { label := "g", property := .assert,
+    assumptions := [[.varDecl "x" (.forAll [] .int) (.det (.intConst coreLoc 5))]],
+    obligation := goal, metadata := .empty }
 
 open _root_.Core _root_.Imperative in
-/-- The result pending with the valuation `σ`, judged genuine, for the obligation `x == 6`
-    under the definition `x := 5`, extracted from `body`. -/
-private def pending (σ : RStore Expression) : VCResult :=
-  let lob : ProofObligation Expression :=
-    { label := "g", property := .assert,
-      assumptions := [[.varDecl "x" (.forAll [] .int) (.det (.intConst coreLoc 5))]],
-      obligation := goal, metadata := .empty }
-  { obligation := lob, outcome := .error (.encoding "unused"),
+/-- The result pending with the valuation `σ`, judged genuine, for the obligation `lob`,
+    extracted from `body`, the body of a procedure `P`, with `work` steps for the lift. -/
+private def pending (σ : RStore Expression) (work : Nat := defaultLiftWorkBudget) : VCResult :=
+  { obligation := lob, outcome := .error (.encoding "unused"), liftStageWorkLeft := work,
     reconstruction := .pending (some (σ, .genuine,
-      { entryStatements := body, targetLabel := "g", events := [] }, lob)) }
+      { procName := "P", entryStatements := body, targetLabel := "g", events := [] }, lob)) }
 
 open _root_.Core _root_.Imperative in
-/-- The reason `liftDemotion?` gives for `pending σ` with the obligation program of decls `ds`. -/
-private def reason (σ : RStore Expression) (ds : List Decl) : Option String :=
-  (pending σ).liftDemotion? Core.Factory [] { decls := ds } LemmaCheck.none
+/-- The reason `liftDemotion?` gives for `pending σ work` from the VC check the lift runs on
+    it (`extractedFuel` from `work` steps), and the steps that check leaves. -/
+private def reasonFrom (σ : RStore Expression) (work : Nat := defaultLiftWorkBudget) :
+    Option String × Nat :=
+  let checked := @extractedFuel ⟨work⟩ Core.Factory σ .genuine lob
+  ((pending σ work).liftDemotion? [] LemmaCheck.none checked, checked.2)
+
+open _root_.Core _root_.Imperative in
+/-- The reason `liftDemotion?` gives for `pending σ`. -/
+private def reason (σ : RStore Expression) : Option String := (reasonFrom σ).1
 
 open _root_.Core _root_.Imperative _root_.Lambda in
 /-- The valuation binding `x` to `5`. -/
@@ -278,19 +280,21 @@ private def bound : RStore Expression := fun n =>
 
 /-- info: none -/
 #guard_msgs in
-#eval reason bound [procP]
+#eval reason bound
 
 /-- info: some "a claim without replay leaves a free variable of the goal unbound" -/
 #guard_msgs in
-#eval reason (fun _ => none) [procP]
+#eval reason (fun _ => none)
 
-/-- info: some "more than one procedure is named P" -/
-#guard_msgs in
-#eval reason bound [procP, procP]
+/-! The check of the no-replay claim with a valuation that leaves `x` unbound needs 4 steps. With
+fewer it runs out, which decides nothing: the result is demoted with the work-budget reason, never
+left undemoted. -/
 
-/-- info: some "the obligation's procedure is not found by its body" -/
+/-- info: [(some "the replay ran out of its work budget (3 steps)", 0),
+  (some "a claim without replay leaves a free variable of the goal unbound", 0),
+  (some "a claim without replay leaves a free variable of the goal unbound", 96)] -/
 #guard_msgs in
-#eval reason bound []
+#eval [3, 4, 100].map fun w => reasonFrom (fun _ => none) w
 
 /-! ## The valuation a declared lemma is evaluated under
 
@@ -305,7 +309,7 @@ open _root_.Core _root_.Imperative _root_.Lambda in
 private def gtZero (v : String) : ProofObligation Expression :=
   { label := "l", property := .assert, assumptions := [],
     obligation := .app coreLoc (.app coreLoc (.op coreLoc "Int.Gt"
-        (some (.arrow .int (.arrow .int .bool)))) (.fvar coreLoc ⟨v, ()⟩ (some .int)))
+        (some (.arrow .int (.arrow .int .bool)))) (.read coreLoc ⟨v, ()⟩ (some .int)))
       (.intConst coreLoc 0),
     metadata := .empty }
 

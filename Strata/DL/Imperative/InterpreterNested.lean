@@ -24,7 +24,8 @@ is updated by every inner step (`ScopeFrame.record`), so the inner run also retu
 `IConfig.samePointN` is computed with its statement lists compared by pointer first
 (`IConfig.samePointNPtr`, `IConfig.samePointN_eq_ptr`).
 
-Key definitions: `runInterpFrame`, `runInterpNested`. Key theorems: `runInterp_eq_nested`,
+Key definitions: `runInterpFrame`, `runInterpNested`, `TickIsCharge`. Key theorems:
+`runInterp_eq_nested`, `runInterp_eq_nested_meter` (under a meter whose `tick` charges first),
 `IConfig.samePointN_eq_ptr`. -/
 
 namespace Imperative
@@ -56,6 +57,14 @@ def IConfig.samePointNPtr [InterpLang P] [DecidableEq CmdT] [DecidableEq P.Expr]
 variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P] [CmdDefs P CmdT]
     [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
 
+section Metered
+
+variable [InterpMeter P m]
+
+/-- The meter's `tick` runs one fixed action, then the step it wraps. -/
+@[expose] def TickIsCharge : Prop :=
+  ∃ charge : m Unit, ∀ {α : Type} (x : m α), InterpMeter.tick (P := P) x = charge >>= fun _ => x
+
 /-- `runInterp`, also returning the fuel left when it stops and the frame `fr` recorded with the
     level command of every step taken (`ScopeFrame.record`): the frame a block context around
     the configuration holds when the configuration stops. -/
@@ -72,7 +81,7 @@ where
         match n with
         | 0 => throw .replayFuelExhausted
         | n + 1 => do
-          let next ← stepInterp stepCmd fuel cfg
+          let next ← InterpMeter.tick (P := P) (stepInterp stepCmd fuel cfg)
           go n next (fr.record cfg.levelCmd?)
 
 /-- Is the configuration a context whose step is the step of one inner configuration `c` that
@@ -124,7 +133,7 @@ where
           match n with
           | 0 => throw .replayFuelExhausted
           | n + 1 => do
-            let next ← stepInterp stepCmd fuel cfg
+            let next ← InterpMeter.tick (P := P) (stepInterp stepCmd fuel cfg)
             go n next (fr.record cfg.levelCmd?)
   termination_by n cfg => (n, sizeOf cfg)
   decreasing_by all_goals first | (apply Prod.Lex.right; simp; omega) | (apply Prod.Lex.left; omega)
@@ -140,9 +149,26 @@ private theorem ScopeFrame.record_none (fr : ScopeFrame P) :
 private theorem runInterpFrame_succ (stepCmd : StepCmdM P CmdT m) (bound fuel : Nat)
     (cfg : IConfig P CmdT) (fr : ScopeFrame P) (hc : ¬ cfg.Done) :
     runInterpFrame.go stepCmd bound (fuel + 1) cfg fr = (do
-      let next ← stepInterp stepCmd bound cfg
+      let next ← InterpMeter.tick (P := P) (stepInterp stepCmd bound cfg)
       runInterpFrame.go stepCmd bound fuel next (fr.record cfg.levelCmd?)) := by
   cases cfg <;> simp_all [runInterpFrame.go, IConfig.Done]
+
+/-- `stepInterp` on a `.seq` whose inner configuration has not stopped steps the inner
+    configuration, keeping the tail. -/
+private theorem stepInterp_seq_notDoneM (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
+    {inner : IConfig P CmdT} (h : ¬ inner.Done) (rest : List (Stmt P CmdT)) :
+    stepInterp stepCmd fuel (.seq inner rest)
+      = (stepInterp stepCmd fuel inner >>= fun i => pure (.seq i rest)) := by
+  cases inner <;> simp_all! [IConfig.Done]
+
+/-- `stepInterp` on a `.block` whose inner configuration has not stopped steps the inner
+    configuration, recording the step in the frame. -/
+private theorem stepInterp_block_notDoneM (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
+    {inner : IConfig P CmdT} (h : ¬ inner.Done) (label : Option String) (frame : ScopeFrame P) :
+    stepInterp stepCmd fuel (.block label frame inner)
+      = (stepInterp stepCmd fuel inner >>= fun i =>
+          pure (.block label (frame.record inner.levelCmd?) i)) := by
+  cases inner <;> simp_all! [IConfig.Done]
 
 variable [LawfulMonad m]
 
@@ -203,12 +229,14 @@ private theorem runInterpFrame_bind_lt {β : Type} (hthrow : ∀ {α β : Type} 
 /-- The run from a sequence context is the run of its inner configuration, then the run from
     the context around the configuration it stops at. -/
 private theorem runInterpFrame_seq (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (f : α → m β), (throw e : m α) >>= f = throw e)
+    (htick : TickIsCharge (P := P) (m := m)) (stepCmd : StepCmdM P CmdT m)
     (bound fuel : Nat) :
     ∀ (c : IConfig P CmdT) (rest : List (Stmt P CmdT)) (fr : ScopeFrame P),
     runInterpFrame.go stepCmd bound fuel (.seq c rest) fr = (do
       let (c', r, fr') ← runInterpFrame.go stepCmd bound fuel c fr
       runInterpFrame.go stepCmd bound r (.seq c' rest) fr') := by
+  obtain ⟨ch, hch⟩ := htick
   induction fuel with
   | zero =>
     intro c rest fr
@@ -218,18 +246,20 @@ private theorem runInterpFrame_seq (hthrow : ∀ {α β : Type} (e : StopReason)
     by_cases hc : c.Done
     · cases c <;> simp_all [IConfig.Done, runInterpFrame.go]
     · rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ _ hc,
-        stepInterp_seq_notDone stepCmd _ hc rest]
-      simp [ih, IConfig.levelCmd?]
+        stepInterp_seq_notDoneM stepCmd _ hc rest]
+      simp [ih, IConfig.levelCmd?, hch]
 
 /-- The run from sequence contexts around a sequence context is the run of its inner
     configuration, then the run from the contexts around the configuration it stops at. -/
 private theorem runInterpFrame_seqs_seq (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (f : α → m β), (throw e : m α) >>= f = throw e)
+    (htick : TickIsCharge (P := P) (m := m)) (stepCmd : StepCmdM P CmdT m)
     (bound fuel : Nat) :
     ∀ (c : IConfig P CmdT) (rest : List (Stmt P CmdT)) (k : Nat) (fr : ScopeFrame P),
     runInterpFrame.go stepCmd bound fuel (.seqs (.seq c rest) k) fr = (do
       let (c', r, fr') ← runInterpFrame.go stepCmd bound fuel c fr
       runInterpFrame.go stepCmd bound r (.seqs (.seq c' rest) k) fr') := by
+  obtain ⟨ch, hch⟩ := htick
   induction fuel with
   | zero =>
     intro c rest k fr
@@ -240,18 +270,20 @@ private theorem runInterpFrame_seqs_seq (hthrow : ∀ {α β : Type} (e : StopRe
     · cases c <;> simp_all [IConfig.Done, runInterpFrame.go]
     · rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ _ hc,
         stepInterp_seqs_seq stepCmd _ c rest k hc]
-      simp [ih, IConfig.levelCmd?]
+      simp [ih, IConfig.levelCmd?, hch]
 
 /-- The run from a block context is the run of its inner configuration from the context's frame,
     then the run from the context around the configuration it stops at, with the frame it
     returns; the outer frame is not changed by the inner run. -/
 private theorem runInterpFrame_block (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (f : α → m β), (throw e : m α) >>= f = throw e)
+    (htick : TickIsCharge (P := P) (m := m)) (stepCmd : StepCmdM P CmdT m)
     (bound fuel : Nat) :
     ∀ (l : Option String) (bfr : ScopeFrame P) (c : IConfig P CmdT) (fr : ScopeFrame P),
     runInterpFrame.go stepCmd bound fuel (.block l bfr c) fr = (do
       let (c', r, bfr') ← runInterpFrame.go stepCmd bound fuel c bfr
       runInterpFrame.go stepCmd bound r (.block l bfr' c') fr) := by
+  obtain ⟨ch, hch⟩ := htick
   induction fuel with
   | zero =>
     intro l bfr c fr
@@ -261,33 +293,37 @@ private theorem runInterpFrame_block (hthrow : ∀ {α β : Type} (e : StopReaso
     by_cases hc : c.Done
     · cases c <;> simp_all [IConfig.Done, runInterpFrame.go]
     · rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), runInterpFrame_succ _ _ _ _ _ hc,
-        stepInterp_block_notDone stepCmd _ hc l bfr]
-      simp [ih, IConfig.levelCmd?, ScopeFrame.record_none]
+        stepInterp_block_notDoneM stepCmd _ hc l bfr]
+      simp [ih, IConfig.levelCmd?, ScopeFrame.record_none, hch]
 
 /-- The run from sequence contexts around a block context is the run of the block context, then
     the run from the sequence contexts around the configuration it stops at. -/
 private theorem runInterpFrame_seqs_blockCtx (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (f : α → m β), (throw e : m α) >>= f = throw e)
+    (htick : TickIsCharge (P := P) (m := m)) (stepCmd : StepCmdM P CmdT m)
     (bound fuel : Nat) :
     ∀ (l : Option String) (bfr : ScopeFrame P) (c : IConfig P CmdT) (k : Nat) (fr : ScopeFrame P),
     runInterpFrame.go stepCmd bound fuel (.seqs (.block l bfr c) k) fr = (do
       let (x', r, fr') ← runInterpFrame.go stepCmd bound fuel (.block l bfr c) fr
       runInterpFrame.go stepCmd bound r (.seqs x' k) fr') := by
+  obtain ⟨ch, hch⟩ := htick
   induction fuel with
   | zero => intro l bfr c k fr; simp [runInterpFrame.go, hthrow]
   | succ fuel ih =>
     intro l bfr c k fr
     rw [runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]),
       runInterpFrame_succ _ _ _ _ _ (by simp [IConfig.Done]), stepInterp_seqs_blockCtx]
+    simp only [hch]
     by_cases hc : c.Done
     · cases c <;> simp_all [IConfig.Done, runInterpFrame.go, stepInterp, IConfig.levelCmd?] <;>
         split <;> simp [runInterpFrame.go]
-    · simp [stepInterp_block_notDone _ _ hc, ih, IConfig.levelCmd?, ScopeFrame.record_none]
+    · simp [stepInterp_block_notDoneM _ _ hc, ih, IConfig.levelCmd?, ScopeFrame.record_none]
 
 /-- The nested run gives the same result as the frame-threaded run `runInterpFrame`, at every
     bound, fuel, configuration and frame. -/
 private theorem runInterpNested_eq (hthrow : ∀ {α β : Type} (e : StopReason)
-    (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m)
+    (f : α → m β), (throw e : m α) >>= f = throw e)
+    (htick : TickIsCharge (P := P) (m := m)) (stepCmd : StepCmdM P CmdT m)
     (bound fuel : Nat) (cfg : IConfig P CmdT) (fr : ScopeFrame P) :
     runInterpNested.go stepCmd bound fuel cfg fr = runInterpFrame.go stepCmd bound fuel cfg fr := by
   induction fuel, cfg, fr using runInterpNested.go.induct with
@@ -295,9 +331,9 @@ private theorem runInterpNested_eq (hthrow : ∀ {α β : Type} (e : StopReason)
     rw [runInterpNested.go.eq_def]
     simp only [hn, ↓reduceDIte, ih]
     first
-      | rw [runInterpFrame_seqs_seq hthrow]
-      | rw [runInterpFrame_seq hthrow]
-      | rw [runInterpFrame_block hthrow]
+      | rw [runInterpFrame_seqs_seq hthrow htick]
+      | rw [runInterpFrame_seq hthrow htick]
+      | rw [runInterpFrame_block hthrow htick]
     exact runInterpFrame_bind_lt hthrow _ _ _ _ _ (by simpa [IConfig.nestedInner] using hn) _ _
       fun ⟨c', r, fr'⟩ hx => by
         simp only at hx ⊢
@@ -308,7 +344,7 @@ private theorem runInterpNested_eq (hthrow : ∀ {α β : Type} (e : StopReason)
     case block l bfr c =>
       rw [runInterpNested.go.eq_def]
       simp only [hn, ↓reduceDIte, ih]
-      rw [runInterpFrame_seqs_blockCtx hthrow]
+      rw [runInterpFrame_seqs_blockCtx hthrow htick]
       exact runInterpFrame_bind_lt hthrow _ _ _ _ _ (by simp [IConfig.Done]) _ _
         fun ⟨x', r, fr'⟩ hx => by
           simp only at hx ⊢
@@ -341,13 +377,27 @@ private theorem runInterp_eq_frame (hthrow : ∀ {α β : Type} (e : StopReason)
       first | exact bind_congr fun _ => ih _ _ | simp
 
 /-- `runInterp` is the configuration `runInterpNested` stops at, from any frame, in a monad whose
+    `throw` ends the computation, under a meter whose `tick` commutes with mapping a step's
+    result (`TickIsCharge`). -/
+theorem runInterp_eq_nested_meter (hthrow : ∀ {α β : Type} (e : StopReason)
+    (f : α → m β), (throw e : m α) >>= f = throw e) (htick : TickIsCharge (P := P) (m := m))
+    (stepCmd : StepCmdM P CmdT m) (fuel : Nat) (cfg : IConfig P CmdT) (fr : ScopeFrame P) :
+    runInterp stepCmd fuel cfg = (·.1) <$> runInterpNested stepCmd fuel cfg fr := by
+  unfold runInterp runInterpNested
+  rw [runInterpNested_eq hthrow htick, runInterp_eq_frame hthrow]
+
+end Metered
+
+variable [LawfulMonad m]
+
+/-- `runInterp` is the configuration `runInterpNested` stops at, from any frame, in a monad whose
     `throw` ends the computation. -/
 theorem runInterp_eq_nested (hthrow : ∀ {α β : Type} (e : StopReason)
     (f : α → m β), (throw e : m α) >>= f = throw e) (stepCmd : StepCmdM P CmdT m) (fuel : Nat)
     (cfg : IConfig P CmdT) (fr : ScopeFrame P) :
-    runInterp stepCmd fuel cfg = (·.1) <$> runInterpNested stepCmd fuel cfg fr := by
-  unfold runInterp runInterpNested
-  rw [runInterpNested_eq hthrow, runInterp_eq_frame hthrow]
+    runInterp stepCmd fuel cfg = (·.1) <$> runInterpNested stepCmd fuel cfg fr :=
+  runInterp_eq_nested_meter hthrow ⟨pure (), fun x => (pure_bind () fun _ => x).symm⟩ stepCmd fuel
+    cfg fr
 
 end
 

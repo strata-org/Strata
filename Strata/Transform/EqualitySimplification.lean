@@ -96,7 +96,7 @@ def addAssumption (fs : Facts) (n : Nat) (e : Expression.Expr) : Facts :=
       let a' := fs.seeThrough defDepth a
       if a'.beqIgnoringMetadata a then fs else fs.insert a' (.false valueLoc)
     else fs.insert e (.true valueLoc)
-  | .fvar _ x _ =>
+  | .read _ x _ =>
     let fs := fs.insert e (.true valueLoc)
     match n, fs.defOf? x with
     | n + 1, some d => addAssumption fs n d
@@ -277,8 +277,8 @@ def substAux (fs : Facts) (fuel : Nat) (depth : Nat) (e : Expression.Expr) :
     match fs.lookupTerm e h.val with
     | some v => pure (v, true, h)
     | none => pure (e, false, h)
-  | .fvar m x ty => do
-    let h : HashOf (.fvar m x ty) :=
+  | .read m x ty => do
+    let h : HashOf (.read m x ty) :=
       ⟨LExpr.hashFVar (hash x.name) (LExpr.hashOptTy ty), by simp only [LExpr.hashExpr]⟩
     match fs.vars.get? x, depth, fs.defOf? x with
     | some (some v), _, _ => pure (v, true, h)
@@ -410,7 +410,7 @@ def stepStmt (fs : Facts) (fuel : Nat) (s : Statement) : Statement × Facts :=
   | .loop guard measure invs body md =>
     let (body, _) := stepStmts (forgetWritten fs body) fuel body
     (.loop guard measure invs body md, forgetWritten fs [s])
-  | .exit .. | .typeDecl .. => (s, fs)
+  | .exit .. => (s, fs)
   termination_by sizeOf s
 
 /-- Rewrite the goals of `ss` in order, threading the facts. -/
@@ -476,7 +476,8 @@ public section
     that contains a redex is discarded, and `armsHaveObligations`, because
     every `assert` and `cover` stays where it is. It requires a type-checked
     program, since the existential rule reads a witness's type from a
-    function's type annotation.
+    function's type annotation. Those annotations and the program's terms are
+    all the types it writes, so it preserves `typesWellKinded`.
 
     Loop bodies are rewritten from the facts before the loop about variables
     the body does not write. The correctness proof
@@ -504,12 +505,20 @@ def Core.equalitySimplificationPhase : Core.PipelinePhase :=
     Core.EqualitySimplification.runEqualitySimplification
     (requires := factSet![.noCFGBodies, .noCalls, .noPrecondsFromFuncs,
                         .typeAnnotated])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
+    -- `opsCoreOrMonotyped` and `triggerOpsInTriggers`, which `stringsToSmt` requires after it,
+    -- are declared, not proved, like every fact of this phase. Believed true: it rewrites the
+    -- expressions of procedure bodies only, substituting a term for one equal to it under the
+    -- path's equalities, which has its type and annotations; functions and their bodies are
+    -- unchanged, and it builds no trigger.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
-                         .armsHaveObligations, .noCFGCycles])
+                         .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
 
 end

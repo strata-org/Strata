@@ -77,23 +77,22 @@ private theorem buildsOk_parts {F : Lambda.Factory CoreLParams} {th : Theories}
 /-- The rules `Env.build` indexes by an operator are among the rules it is built with. -/
 private theorem byOp_mem {σ : Type} {F : Lambda.Factory CoreLParams}
     {cs : Std.HashMap String BoolOpKind} {th : σ} {rules : List (CondRule σ)} {en : Bool} :
-    ∀ (n : String) (l : List (CondRule σ)), (Env.build F cs th rules en).byOp[n]? = some l →
-      ∀ r ∈ l, r ∈ rules := by
+    ∀ (n : String) (l : Thunk (List (CondRule σ))), (Env.build F cs th rules en).byOp[n]? = some l →
+      ∀ r ∈ l.get, r ∈ rules := by
   unfold Env.build
   dsimp only
   rw [← Array.foldl_toList]
-  refine foldl_invariant (fun m : Std.HashMap String (List (CondRule σ)) =>
-      ∀ (n : String) (l : List (CondRule σ)), m[n]? = some l → ∀ r ∈ l, r ∈ rules) ?_ ?_
+  refine foldl_invariant (fun m : Std.HashMap String (Thunk (List (CondRule σ))) =>
+      ∀ (n : String) (l : Thunk (List (CondRule σ))), m[n]? = some l → ∀ r ∈ l.get, r ∈ rules)
+    ?_ ?_
   · intro n l h; simp at h
   · intro m f _ hm n l h
+    rw [Std.HashMap.getElem?_insert] at h
     split at h
+    · simp only [Option.some.injEq] at h
+      subst h
+      exact fun r hr => (List.mem_filter.mp hr).1
     · exact hm n l h
-    · rw [Std.HashMap.getElem?_insert] at h
-      split at h
-      · simp only [Option.some.injEq] at h
-        subst h
-        exact fun r hr => (List.mem_filter.mp hr).1
-      · exact hm n l h
 
 /-- The rules `Env.build` gives a term are among the rules it is built with. -/
 private theorem rulesFor_mem {σ : Type} {F : Lambda.Factory CoreLParams}
@@ -103,12 +102,10 @@ private theorem rulesFor_mem {σ : Type} {F : Lambda.Factory CoreLParams}
   unfold Env.rulesFor at hr
   split at hr
   · rename_i n _
-    rw [Std.HashMap.getD_eq_getD_getElem?] at hr
-    cases hget : (Env.build F cs th rules en).byOp[n]? with
-    | none => simp [hget] at hr
-    | some l =>
-      rw [hget, Option.getD_some] at hr
+    split at hr
+    · rename_i l hget
       exact byOp_mem n l hget r hr
+    · simp at hr
   · exact (List.mem_filter.mp hr).1
   · exact (List.mem_filter.mp hr).1
   · exact (List.mem_filter.mp hr).1

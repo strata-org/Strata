@@ -219,7 +219,8 @@ Core.VCGenMode.wp: [post1 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ 
 
 /-- A lemma declared before the recursive function and labelled like the entry check of a loop
     invariant that a phase generates in `P`: the check belongs to `P`, whose source range
-    contains it, so `f` counts and the check is not confirmed. -/
+    contains it, so `f` counts and the check is not confirmed. The loop numbers avoid those of the
+    program's labels of checks, so the loop is `loop_1`. -/
 private def generatedLabelBefore :=
 #strata
 program Core;
@@ -232,10 +233,16 @@ procedure P(y : int) {
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_0_0 ❓ unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
-Core.VCGenMode.wp: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_0_0 ❓ unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
+info: Core.VCGenMode.symbolic: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass,
+  f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_1_0 ❓
+  unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive
+  definition's termination is not proved in this run)]
+Core.VCGenMode.wp: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail,
+  f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_1_0 ❓ unknown (fail on 1 path, pass
+  on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not
+  proved in this run)]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval gated generatedLabelBefore
 
 /-- `precondBefore` with the function declared after the failing check: `t` is confirmed. -/

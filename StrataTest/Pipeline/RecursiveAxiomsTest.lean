@@ -91,7 +91,9 @@ private def axiomsBeforePrecondElim : String :=
 /-! `recursiveAxioms` requires `noPrecondsFromFuncs`, so it cannot run before `precondElim`,
 which guards each recursive body by its function's preconditions: axioms derived from an
 unguarded body could be inconsistent. -/
-/-- info: "phase #8 `recursiveAxioms` requires `noPrecondsFromFuncs` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, staticSingleAssignment, noNondetGuards, typeAnnotated, exitsCovered` — phase #9 `precondElim` later in this pipeline establishes it, so it may be ordered too late" -/
+/--
+info: "phase #8 `recursiveAxioms` requires `noPrecondsFromFuncs` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, staticSingleAssignment, noNondetGuards, typeAnnotated, exitsCovered, closedFunctionBodies, typesWellKinded, typesWellKindedAtDeclared, triggerOpsInTriggers` — phase #9 `precondElim` later in this pipeline establishes it, so it may be ordered too late"
+-/
 #guard_msgs in
 #eval axiomsBeforePrecondElim
 
@@ -300,7 +302,7 @@ private def axiomCountTwice : Except String Nat :=
     q.decls.foldlM (init := 0) fun n d =>
       match d with
       | .recFuncBlock fs _ => fs.foldlM (init := n) fun n f =>
-          match Core.generateRecursiveAxioms tf id f.toLFunc with
+          match Core.generateRecursiveAxioms tf default id f.toLFunc with
           | .ok lf => .ok (n + lf.axioms.length)
           | .error e => .error (toString e)
       | _ => .ok n

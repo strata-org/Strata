@@ -139,15 +139,22 @@ def outcomePartialModelMarker (outcome : VCOutcome)
     carries and contributes no partial-model marker. A counterexample the reconstruction gate did
     not confirm (`VCResult.counterexampleNotConfirmed`) reads `Unknown (<why>)` when both checks
     are `unknown`, and otherwise has ` (<why>)` appended, `<why>` being
-    `VCResult.notConfirmedText`. -/
+    `VCResult.notConfirmedText`. A passing outcome of a run outside the
+    proved fragment carries the same ` (outside the proved fragment)` note the verdict line
+    does (`VCResult.formatOutcome`), so a SARIF consumer can tell such a pass from a
+    proved-fragment one. -/
 def sarifMessage (vcr : VCResult) (outcome : VCOutcome) : String :=
   let marker := outcomePartialModelMarker outcome vcr.checkModels vcr.checkModelMissing.1
     vcr.checkModelMissing.2
+  let scopeNote := if vcr.outsideProvedFragment
+      && outcome.emoji vcr.obligation.property vcr.checkLevel vcr.checkMode == "✅"
+    then " (outside the proved fragment)" else ""
   if vcr.counterexampleNotConfirmed then
     match outcome.satisfiabilityProperty, outcome.validityProperty with
     | .unknown _, .unknown _ => s!"Unknown ({vcr.notConfirmedText})"
-    | _, _ => s!"{outcomeToMessage outcome vcr.checkModels}{marker} ({vcr.notConfirmedText})"
-  else outcomeToMessage outcome vcr.checkModels ++ marker
+    | _, _ =>
+      s!"{outcomeToMessage outcome vcr.checkModels}{marker}{scopeNote} ({vcr.notConfirmedText})"
+  else outcomeToMessage outcome vcr.checkModels ++ marker ++ scopeNote
 
 /-- Extract location information from metadata -/
 def extractLocation (files : Map Strata.Uri Lean.FileMap) (md : Imperative.MetaData Expression) : Option Location := do

@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Env
 public import Strata.Languages.Core.SeparationSpec
 public import Strata.Languages.Core.DDMTransform.Bindings
+import Strata.Languages.Core.HeapSignatures
 public import Strata.Languages.Core.DDMTransform.FracLit
 open StrataDDM
 
@@ -33,14 +34,23 @@ structure TransState where
   inputCtx : InputContext
   errors : Array String
   globalContext : GlobalContext := {}
+  /-- The program-level declarations of the `type` declarations in the body of the
+      declaration being translated (`hoistTypeDecls`), which `translateCoreDecls` places at the
+      start of the program. -/
+  hoistedTypeDecls : List Core.Decl := []
+  /-- The names of the program-level types: those the program's commands declare, and the
+      hoisted ones so far. -/
+  declaredTypeNames : List String := []
+  heapApi : Bool := false
 
 @[expose]
 def TransM := StateM TransState
   deriving Monad
 
 @[expose]
-def TransM.run (ictx : InputContext) (m : TransM α) (gctx : GlobalContext := {}) : (α × Array String) :=
-  let (v, s) := StateT.run m { inputCtx := ictx, errors := #[], globalContext := gctx }
+def TransM.run (ictx : InputContext) (m : TransM α) (gctx : GlobalContext := {})
+    (heapApi : Bool := false) : (α × Array String) :=
+  let (v, s) := StateT.run m { inputCtx := ictx, errors := #[], globalContext := gctx, heapApi }
   (v, s.errors)
 
 def TransM.error [Inhabited α] (msg : String) : TransM α := do
@@ -344,15 +354,15 @@ structure GenNum where
 /-- A scoped frame of the translator. :) -/
 structure TransBindings where
   boundTypeVars : Array TyIdentifier := #[]
-  boundVars : Array (LExpr Core.CoreLParams.mono) := #[]
+  boundVars : Array (Core.CoreExpr) := #[]
   freeVars  : Array Core.Decl := #[]
   gen : GenNum := (GenNum.mk 0 0 0 0 0)
 
 /-- The variable in scope that the name `x` refers to, the innermost one of that name, as the
     term a plain reference to it is translated to. -/
 def TransBindings.var? (bindings : TransBindings) (x : Core.CoreIdent) :
-    Option (LExpr Core.CoreLParams.mono) :=
-  bindings.boundVars.findRev? fun | .fvar _ y _ => y == x | _ => false
+    Option Core.CoreExpr :=
+  bindings.boundVars.findRev? fun | .read _ y _ => y == x | _ => false
 
 def getGenCount (gen_kind : GenKind) (g : GenNum) : Nat :=
   match gen_kind with
@@ -382,7 +392,7 @@ is fresh among variables already in lexical scope. -/
 private partial def localFunctionBindingName
     (bindings : TransBindings) (sourceName : Core.CoreIdent) : Core.CoreIdent :=
   let used (name : Core.CoreIdent) := bindings.boundVars.any fun
-    | .fvar _ boundName _ => boundName == name
+    | .read _ boundName _ => boundName == name
     | _ => false
   if !used sourceName then sourceName
   else
@@ -1406,18 +1416,26 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   -- Sequence.empty (1 type arg, 0 value args)
   | .fn m q`Core.seq_empty, [atp] =>
      let ety ← translateLMonoTy bindings atp
-     let fn : LExpr Core.CoreLParams.mono :=
+     let fn : Core.CoreExpr :=
        Core.coreOpExpr (.seq .Empty)
          (.some (Core.seqTy ety))
      return locApp (loc m) fn []
   -- Set.empty (1 type arg, 0 value args)
   | .fn m q`Core.set_empty, [atp] =>
      let ety ← translateLMonoTy bindings atp
-     let fn : LExpr Core.CoreLParams.mono :=
+     let fn : Core.CoreExpr :=
        Core.coreOpExpr (.set .Empty)
          (.some (Core.setTy ety))
      return locApp (loc m) fn []
   -- Unary function applications
+  -- Unary heap operators precede the generic unary alternative below.
+  | .fn m q`Core.ref_tag, [oa] =>
+     return locApp (loc m) Core.Heap.refTagFunc.opExpr [← translateExpr p bindings oa]
+  | .fn m q`Core.locs_object, [pa] =>
+     return locApp (loc m) Core.Heap.locsObjectFunc.opExpr [← translateExpr p bindings pa]
+  | .fn m q`Core.locs_unallocated, [ha] =>
+     return locApp (loc m) Core.Heap.locsUnallocatedFunc.opExpr
+       [← translateExpr p bindings ha]
   | .fn m fni, [xa] =>
     match fni with
     | q`Core.not
@@ -1552,8 +1570,11 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   | .fn _ q`Core.old, [_tp, xa] =>
      let x ← translateExpr p bindings xa
      match x with
-     | .fvar m' ident ty => return .fvar m' (Core.CoreIdent.mkOld ident.name) ty
-     | _ => TransM.error s!"old: expected an identifier, got {x}"
+     | .read m' ident ty => return .read m' (Core.CoreIdent.mkOld ident.name) ty
+     | _ =>
+       let hint := if (← StateT.get).heapApi then
+         " (write `Heap.read(old h, o, f)` rather than `old(Heap.read(h, o, f))`)" else ""
+       TransM.recordError s!"old: expected an identifier, got {format x}{hint}" x
   -- Type ascription: `(e : T)` is the identity on `e` at type `T`.
   | .fn m q`Core.ascribe, [tpa, ea] =>
      let ty ← translateLMonoTy bindings tpa
@@ -1564,38 +1585,89 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   -- `resolve` recovers them from the map argument. (map_const below keeps its
   -- annotation — its key type cannot be recovered from the value argument.)
   | .fn m q`Core.map_get, [_ktp, _vtp, ma, ia] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Select)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .Select)
      let mv ← translateExpr p bindings ma
      let i ← translateExpr p bindings ia
      return locApp (loc m) fn [mv, i]
   | .fn m q`Core.map_set, [_ktp, _vtp, ma, ia, xa] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Update)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .Update)
      let mv ← translateExpr p bindings ma
      let i ← translateExpr p bindings ia
      let x ← translateExpr p bindings xa
      return locApp (loc m) fn [mv, i, x]
+  -- The heap API. Like the map operators, the implicit payload type parameter is
+  -- left for Core's `resolve` to fill from the arguments. The operator heads come
+  -- from the API's signatures (`HeapSignatures.lean`), which the source
+  -- elaboration later defines for the program's declared fields.
+  | .fn m q`Core.heap_null, [] =>
+     return Core.Heap.nullFunc.opExpr.replaceMetadata1 (loc m)
+  | .fn m q`Core.locs_none, [] =>
+     return Core.Heap.locsNoneFunc.opExpr.replaceMetadata1 (loc m)
+  | .fn m q`Core.field_id, [_tp, fa] =>
+     return locApp (loc m) Core.Heap.fieldIdFunc.opExpr [← translateExpr p bindings fa]
+  | .fn m q`Core.heap_read, [_tp, ha, oa, fa] =>
+     return locApp (loc m) Core.Heap.readFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings oa,
+        ← translateExpr p bindings fa]
+  | .fn m q`Core.heap_write, [_tp, ha, oa, fa, va] =>
+     return locApp (loc m) Core.Heap.writeFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings oa,
+        ← translateExpr p bindings fa, ← translateExpr p bindings va]
+  | .fn m q`Core.heap_allocated, [ha, oa] =>
+     return locApp (loc m) Core.Heap.allocatedFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings oa]
+  | .fn m q`Core.heap_grows, [h0a, h1a] =>
+     return locApp (loc m) Core.Heap.growsFunc.opExpr
+       [← translateExpr p bindings h0a, ← translateExpr p bindings h1a]
+  | .fn m q`Core.heap_onlyModifies, [h0a, h1a, la] =>
+     return locApp (loc m) Core.Heap.onlyModifiesFunc.opExpr
+       [← translateExpr p bindings h0a, ← translateExpr p bindings h1a,
+        ← translateExpr p bindings la]
+  | .fn m q`Core.heap_allocatesExactly, [h0a, h1a, ra] =>
+     return locApp (loc m) Core.Heap.allocatesExactlyFunc.opExpr
+       [← translateExpr p bindings h0a, ← translateExpr p bindings h1a,
+        ← translateExpr p bindings ra]
+  | .fn m q`Core.locs_mem, [la, oa, ka] =>
+     return locApp (loc m) Core.Heap.locsMemFunc.opExpr
+       [← translateExpr p bindings la, ← translateExpr p bindings oa,
+        ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_at, [pa, ka] =>
+     return locApp (loc m) Core.Heap.locsAtFunc.opExpr
+       [← translateExpr p bindings pa, ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_objs, [sa, ka] =>
+     return locApp (loc m) Core.Heap.locsObjsFunc.opExpr
+       [← translateExpr p bindings sa, ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_unallocatedAt, [ha, ka] =>
+     return locApp (loc m) Core.Heap.locsUnallocatedAtFunc.opExpr
+       [← translateExpr p bindings ha, ← translateExpr p bindings ka]
+  | .fn m q`Core.locs_union, [aa, ba] =>
+     return locApp (loc m) Core.Heap.locsUnionFunc.opExpr
+       [← translateExpr p bindings aa, ← translateExpr p bindings ba]
+  | .fn m q`Core.locs_subset, [aa, ba] =>
+     return locApp (loc m) Core.Heap.locsSubsetFunc.opExpr
+       [← translateExpr p bindings aa, ← translateExpr p bindings ba]
   | .fn m q`Core.map_const, [ktp, vtp, va] =>
      let kty ← translateLMonoTy bindings ktp
      let vty ← translateLMonoTy bindings vtp
-     let fn : LExpr Core.CoreLParams.mono := (Core.coreOpExpr (.map .Const) (.some (LMonoTy.mkArrow vty [Core.mapTy kty vty])))
+     let fn : Core.CoreExpr := (Core.coreOpExpr (.map .Const) (.some (LMonoTy.mkArrow vty [Core.mapTy kty vty])))
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [v]
   | .fn m q`Core.map_split, [_ktp, _vtp, ha, h1a, h2a, da] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .Split)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .Split)
      let h ← translateExpr p bindings ha
      let h1 ← translateExpr p bindings h1a
      let h2 ← translateExpr p bindings h2a
      let d ← translateExpr p bindings da
      return locApp (loc m) fn [h, h1, h2, d]
   | .fn m q`Core.map_sepConj, [_ktp, _vtp, ha, p1a, p2a, da] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepConj)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .SepConj)
      let h ← translateExpr p bindings ha
      let p1 ← translateExpr p bindings p1a
      let p2 ← translateExpr p bindings p2a
      let d ← translateExpr p bindings da
      return locApp (loc m) fn [h, p1, p2, d]
   | .fn m q`Core.map_sepImp, [_ktp, _vtp, ha, p1a, p2a, da] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.map .SepImp)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.map .SepImp)
      let h ← translateExpr p bindings ha
      let p1 ← translateExpr p bindings p1a
      let p2 ← translateExpr p bindings p2a
@@ -1605,27 +1677,27 @@ partial def translateExpr (p : Program) (bindings : TransBindings) (arg : Arg) :
   -- the type argument is left as a placeholder; Core's `resolve` recovers the
   -- element type from the sequence argument.
   | .fn m q`Core.seq_length, [_, sa] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Length)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Length)
      let s ← translateExpr p bindings sa
      return locApp (loc m) fn [s]
   | .fn m q`Core.seq_append, [_, s1a, s2a] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Append)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Append)
      let s1 ← translateExpr p bindings s1a
      let s2 ← translateExpr p bindings s2a
      return locApp (loc m) fn [s1, s2]
   | .fn m q`Core.seq_build, [_, sa, va] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Build)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Build)
      let s ← translateExpr p bindings sa
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [s, v]
   | .fn m q`Core.seq_contains, [_, sa, va] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.seq .Contains)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.seq .Contains)
      let s ← translateExpr p bindings sa
      let v ← translateExpr p bindings va
      return locApp (loc m) fn [s, v]
   -- Set.contains: `resolve` recovers the element type.
   | .fn m q`Core.set_contains, [_, sa, xa] =>
-     let fn : LExpr Core.CoreLParams.mono := Core.coreOpExpr (.set .Contains)
+     let fn : Core.CoreExpr := Core.coreOpExpr (.set .Contains)
      let s ← translateExpr p bindings sa
      let x ← translateExpr p bindings xa
      return locApp (loc m) fn [s, x]
@@ -1801,7 +1873,7 @@ def translateVarStatement (bindings : TransBindings) (annotsArg : Arg) (decls : 
     let (stmts, bindings) ← initVarStmts tpids bindings md
     let newVars ← tpids.mapM (fun (id, ty) =>
                     if h: ty.isMonoType then
-                      return ((LExpr.fvar translateLoc id (ty.toMonoType h)): LExpr
+                      return ((LExpr.read translateLoc id (ty.toMonoType h)): LExprId
                           Core.CoreLParams.mono)
                     else
                       TransM.error s!"translateVarStatement requires {id} to have a monomorphic type, but it has type {ty}")
@@ -1819,7 +1891,7 @@ def translateInitStatement (p : Program) (bindings : TransBindings) (annotsArg :
     let lhs ← translateIdent Core.CoreIdent args[1]!
     let val ← translateExpr p bindings args[2]!
     let ty := (.forAll [] mty)
-    let newBinding: LExpr Core.CoreLParams.mono := LExpr.fvar translateLoc lhs mty
+    let newBinding: Core.CoreExpr := LExpr.read translateLoc lhs mty
     let bbindings := bindings.boundVars ++ [newBinding]
     return ([.init lhs ty (.det val) md], { bindings with boundVars := bbindings })
 
@@ -1864,6 +1936,81 @@ partial def translateLhsParts (p : Program) (bindings : TransBindings) (arg : Ar
     let idx ← translateExpr p bindings idxa
     return (ident, idx :: idxsRev)
   | _, _ => TransM.error s!"translateLhsParts: unimplemented for {repr arg}"
+
+/-! ### Type declarations in bodies
+
+Core statements declare no types. A `type` declaration written in a body becomes a program-level
+declaration placed at the start of the program, so that it precedes every use, including uses
+that procedure inlining copies into an earlier caller. -/
+
+mutual
+/-- The `type` declaration statements in `a`, in order, at any depth. -/
+def argTypeDeclStatements : Arg → List Operation
+  | .op o => opTypeDeclStatements o
+  | .option _ (some a) => argTypeDeclStatements a
+  | .seq _ _ ⟨l⟩ => argsTypeDeclStatements l
+  | _ => []
+termination_by structural a => a
+
+/-- The `type` declaration statements in `o` and its arguments, in order. -/
+def opTypeDeclStatements : Operation → List Operation
+  | ⟨ann, name, ⟨args⟩⟩ =>
+    (if name == q`Core.typeDecl_statement then [⟨ann, name, ⟨args⟩⟩] else []) ++
+      argsTypeDeclStatements args
+termination_by structural o => o
+
+/-- The `type` declaration statements in the arguments `l`, in order. -/
+def argsTypeDeclStatements : List Arg → List Operation
+  | [] => []
+  | a :: l => argTypeDeclStatements a ++ argsTypeDeclStatements l
+termination_by structural l => l
+end
+
+/-- The type constructor and metadata of a `type` declaration statement `op`. -/
+def translateTypeDeclStatement (op : Operation) :
+    TransM (TypeConstructor × Imperative.MetaData Core.Expression) := do
+  let annotsArg := op.args[0]!
+  let namea := op.args[1]!
+  let argsa := op.args[2]!
+  let name ← translateIdent String namea
+  let (typeParams : List String) ← match argsa with
+    | .option _ (.some binds) => do
+      let bargs ← checkOpArg binds q`Core.mkBindings 1
+      match bargs[0]! with
+      | .seq _ .comma args => do
+        args.toList.mapM fun argOp => do
+          let bindArgs ← checkOpArg argOp q`Core.mkBinding 2
+          translateIdent String bindArgs[0]!
+      | _ => TransM.error
+              s!"typeDecl_statement expects a comma separated list: {repr bargs[0]!}"
+    | .option _ .none => pure []
+    | _ => TransM.error s!"Invalid type arguments {repr argsa}"
+  let md ← getMetaDataWithAnn op annotsArg
+  return ({ name := name, params := typeParams }, md)
+
+/-- Record, for `translateCoreDecls`, the program-level declarations of the `type` declaration
+    statements in the body `body` of the declaration `owner` (a procedure name, or empty for a
+    top-level block command). A body type becomes a program-level type, so its name must be new:
+    a name declared at the program level (before or after `owner`), or by an earlier `type`
+    statement of any body, is reported at the statement's position, and the statement is
+    dropped. -/
+def hoistTypeDecls (owner : String) (body : Arg) : TransM Unit := do
+  let mut decls : Array Core.Decl := #[]
+  for op in argTypeDeclStatements body do
+    -- `translateBlock` already translated `op` and recorded its errors; drop the repeats.
+    let errors := (← StateT.get).errors
+    let (tc, md) ← translateTypeDeclStatement op
+    fun s => ((), { s with errors := errors })
+    if (← StateT.get).declaredTypeNames.contains tc.name then
+      let pos := (← StateT.get).inputCtx.fileMap.toPosition op.ann.start
+      let site := if owner.isEmpty then "Block command" else s!"Procedure '{owner}'"
+      TransM.recordError
+        s!"{pos.line}:{pos.column}: {site}: type '{tc.name}' is already declared at the \
+           program level" ()
+    else
+      decls := decls.push (Core.Decl.type (.con tc) md)
+      fun s => ((), { s with declaredTypeNames := tc.name :: s.declaredTypeNames })
+  fun s => ((), { s with hoistedTypeDecls := decls.toList })
 
 mutual
 partial def translateFnPreconds (p : Program) (name : Core.CoreIdent) (bindings : TransBindings) (arg : Arg) :
@@ -1924,7 +2071,7 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
     -- it is, so that `m := m[k := v]`, which prints as `m[k] := v`, reads back as itself.
     let base := match bindings.var? lhs with
       | some e => e.replaceMetadata1 opLoc
-      | none => .fvar opLoc lhs none
+      | none => .read opLoc lhs none
     let rhs := match idxsRev.reverse with
       | [] => val
       | idxs => nestMapUpdate opLoc base idxs val
@@ -2040,38 +2187,21 @@ partial def translateStmt (p : Program) (bindings : TransBindings) (arg : Arg) :
       body
 
     let md ← getMetaDataWithAnn op annotsArg
-    let funcBinding : LExpr Core.CoreLParams.mono :=
-      .fvar fnLoc bindingName (some funcType)
+    let funcBinding : Core.CoreExpr :=
+      .read fnLoc bindingName (some funcType)
     let updatedBindings :=
       { bindings with boundVars := bindings.boundVars.push funcBinding }
     return ([.init bindingName (.forAll [] funcType) (.det lambda) md], updatedBindings)
-  | q`Core.typeDecl_statement, #[annotsArg, namea, argsa] =>
-    let name ← translateIdent String namea
-    let (typeParams : List String) ← match argsa with
-      | .option _ (.some binds) => do
-        let bargs ← checkOpArg binds q`Core.mkBindings 1
-        match bargs[0]! with
-        | .seq _ .comma args => do
-          args.toList.mapM fun argOp => do
-            let bindArgs ← checkOpArg argOp q`Core.mkBinding 2
-            translateIdent String bindArgs[0]!
-        | _ => TransM.error
-                s!"typeDecl_statement expects a comma separated list: {repr bargs[0]!}"
-      | .option _ .none => pure []
-      | _ => TransM.error s!"Invalid type arguments {repr argsa}"
-    let md ← getMetaDataWithAnn op annotsArg
-
-    -- Create a TypeConstructor and add it to freeVars (same as program-level types)
-    let tc : TypeConstructor := { name := name, params := typeParams }
-    let typeDecl : Core.Decl := .type (.con tc) md
-
-    -- Add type parameters (not the type name itself) to boundTypeVars
-    -- This matches what the DDM parser does with declareType
+  | q`Core.typeDecl_statement, #[_, _, _] =>
+    let (tc, md) ← translateTypeDeclStatement op
+    -- Add it to freeVars (same as program-level types), and its type parameters (not the type
+    -- name itself) to boundTypeVars. This matches what the DDM parser does with declareType.
     let updatedBindings := { bindings with
-      freeVars := bindings.freeVars.push typeDecl,
-      boundTypeVars := bindings.boundTypeVars ++ typeParams.toArray }
-
-    return ([.typeDecl tc md], updatedBindings)
+      freeVars := bindings.freeVars.push (.type (.con tc) md),
+      boundTypeVars := bindings.boundTypeVars ++ tc.params.toArray }
+    -- Core has no local type declarations: the declaration becomes a program-level one, which
+    -- `translateCoreDecls` places at the start of the program.
+    return ([], updatedBindings)
   | name, args => TransM.error s!"Unexpected statement {name.fullName} with {args.size} arguments."
 
 partial def translateBlock (p : Program) (bindings : TransBindings) (arg : Arg) :
@@ -2263,7 +2393,7 @@ partial def translateProcSpec (p : Program) (name : Core.CoreIdent)
   -- An output that is not an input has no entry value.
   let olds := ret.toList.filterMap fun (x, ty) =>
     if x == h || (sig.find? x).isNone then none
-    else some (x, match bindings.var? x with | some (.fvar _ _ (some t)) => t | _ => ty)
+    else some (x, match bindings.var? x with | some (.read _ _ (some t)) => t | _ => ty)
   let outs := (ListMap.keys ret).filter fun x => sig.find? x == none
   if let some y := (reqs.flatMap fun (_, c) => c.expr.freeVars.map (·.1)).find?
       outs.contains then
@@ -2295,7 +2425,7 @@ def translateProcBindings (bindings : TransBindings) (bop : Arg) :
   -- body's de Bruijn indices are assigned against that order, not the
   -- input/output partition.
   let param_bindings := params.map (fun (id, ty, _) =>
-    LExpr.fvar translateLoc id ty)
+    LExpr.read translateLoc id ty)
   return (inputs, outputs, { bindings with boundVars := bindings.boundVars ++ param_bindings })
 
 /-- The opaque flag of a procedure body: `true` when the optional `opaque` mark is present. -/
@@ -2326,6 +2456,7 @@ def translateProcedure (p : Program) (bindings : TransBindings) (op : Operation)
   -- A procedure without a body is abstract, and so opaque, with or without the mark.
   let (body, bindings) ← if bodya.isSome then
       let (ss, bindings) ← translateBlock p bindings bodya.get!
+      hoistTypeDecls pname.name bodya.get!
       pure (Imperative.Body.structured ss opq, bindings)
     else pure (.abstract, bindings)
   let origBindings := { origBindings with gen := bindings.gen }
@@ -2349,6 +2480,7 @@ def translateBlockCommand (p : Program) (bindings : TransBindings) (op : Operati
   let _ ← @checkOp (Core.Decl × TransBindings) op q`Core.command_block 1
   -- Same scoping rule as the loop body above.
   let (body, blockBindings) ← translateBlock p bindings op.args[0]!
+  hoistTypeDecls "" op.args[0]!
   let md ← getOpMetaData op
   return (.proc { header := { name := "",
                               typeArgs := [],
@@ -2366,42 +2498,31 @@ def translateBlockCommand (p : Program) (bindings : TransBindings) (op : Operati
 /-- Translate a transfer command from the CFG syntax -/
 
 private instance : Inhabited TransBindings := ⟨{}⟩
-private instance : Inhabited (Imperative.DetTransferCmd String Core.Expression) := ⟨.finish .empty⟩
-private instance : Inhabited (Imperative.BasicBlock (Imperative.DetTransferCmd String Core.Expression)
+private instance : Inhabited (Imperative.TransferCmd String Core.Expression) := ⟨.finish .empty⟩
+private instance : Inhabited (Imperative.BasicBlock String
     Core.Command Core.Expression) := ⟨{ cmds := [], transfer := .finish .empty }⟩
-private instance : Inhabited (Imperative.CFG String (Imperative.DetBlock String Core.Command Core.Expression)) := ⟨⟨"", []⟩⟩
+private instance : Inhabited (Imperative.CFG String (Imperative.BasicBlock String Core.Command Core.Expression)) := ⟨⟨"", []⟩⟩
 
 partial def translateTransfer (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (List Core.Command × Imperative.DetTransferCmd String Core.Expression × TransBindings) := do
+  TransM (Imperative.TransferCmd String Core.Expression) := do
   let .op op := arg
     | TransM.error s!"translateTransfer expected op {repr arg}"
   let md ← getOpMetaData op
   match op.name with
   | q`Core.transfer_goto =>
     let label ← translateIdent String op.args[0]!
-    return ([], .condGoto (Lambda.LExpr.boolConst translateLoc Bool.true) label label md, bindings)
+    return .condGoto (Lambda.LExpr.boolConst translateLoc Bool.true) label label md
   | q`Core.transfer_nondet_goto =>
     let label1 ← translateIdent String op.args[0]!
     let label2 ← translateIdent String op.args[1]!
-    -- Nondeterministic choice: use a fresh boolean variable as the branch
-    -- condition, declared by the `init` command below (prepended to the block in
-    -- `translateCFGBlock`) so the type checker can see it. The symbolic evaluator
-    -- leaves the fvar unchanged, so `evalCFGStep` forks into both paths; the
-    -- concrete interpreter (runCFG) errors on it, as expected.
-    let condName : Core.CoreIdent := ⟨s!"{Core.nondetChoicePrefix}{bindings.gen.var_def}", ()⟩
-    let bindings := incrNum .var_def bindings
-    let boolMono := Lambda.LMonoTy.bool
-    let boolTy : Lambda.LTy := .forAll [] boolMono
-    let initCmd : Core.Command := .cmd (.init condName boolTy .nondet md)
-    let condExpr := Lambda.LExpr.fvar translateLoc condName (some boolMono)
-    return ([initCmd], .condGoto condExpr label1 label2 md, bindings)
+    return .nondetGoto label1 label2 md
   | q`Core.transfer_cond_goto =>
     let cond ← translateExpr p bindings op.args[0]!
     let lt ← translateIdent String op.args[1]!
     let lf ← translateIdent String op.args[2]!
-    return ([], .condGoto cond lt lf md, bindings)
+    return .condGoto cond lt lf md
   | q`Core.transfer_return =>
-    return ([], .finish md, bindings)
+    return .finish md
   | _ => TransM.error s!"translateTransfer: unknown transfer {repr op.name}"
 
 /-- Translate a single CFG block.
@@ -2412,7 +2533,7 @@ partial def translateTransfer (p : Program) (bindings : TransBindings) (arg : Ar
     unannotated block has empty metadata. Expression values are translated in the
     bindings in scope at the start of the block. -/
 partial def translateCFGBlock (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (String × Imperative.BasicBlock (Imperative.DetTransferCmd String Core.Expression)
+  TransM (String × Imperative.BasicBlock String
     Core.Command Core.Expression × TransBindings) := do
   let .op op := arg
     | TransM.error s!"translateCFGBlock expected op {repr arg}"
@@ -2440,14 +2561,12 @@ partial def translateCFGBlock (p : Program) (bindings : TransBindings) (arg : Ar
         match stmt with
         | .cmd c => cmds := cmds.push c
         | _ => TransM.error s!"translateCFGBlock: only commands allowed in CFG blocks, got statement"
-  let (transferCmds, transfer, bindings') ← translateTransfer p bindings op.args[3]!
-  -- Append any commands the transfer needs declared in scope (e.g. the
-  -- `$__nondet_N` declaration for a nondeterministic goto).
-  return (label, { cmds := cmds.toList ++ transferCmds, transfer, md := blockMd }, bindings')
+  let transfer ← translateTransfer p bindings op.args[3]!
+  return (label, { cmds := cmds.toList, transfer, md := blockMd }, bindings)
 
 /-- Translate a list of CFG blocks -/
 partial def translateCFGBlocks (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (List (String × Imperative.BasicBlock (Imperative.DetTransferCmd String Core.Expression)
+  TransM (List (String × Imperative.BasicBlock String
     Core.Command Core.Expression) × TransBindings) := do
   let .op op := arg
     | TransM.error s!"translateCFGBlocks expected op {repr arg}"
@@ -2463,7 +2582,7 @@ partial def translateCFGBlocks (p : Program) (bindings : TransBindings) (arg : A
 
 /-- Translate a CFG body -/
 partial def translateCFGBody (p : Program) (bindings : TransBindings) (arg : Arg) :
-  TransM (Imperative.CFG String (Imperative.DetBlock String Core.Command Core.Expression) × TransBindings) := do
+  TransM (Imperative.CFG String (Imperative.BasicBlock String Core.Command Core.Expression) × TransBindings) := do
   let .op op := arg
     | TransM.error s!"translateCFGBody expected op {repr arg}"
   let entry ← translateIdent String op.args[0]!
@@ -2485,6 +2604,7 @@ def translateCFGProcedure (p : Program) (bindings : TransBindings) (op : Operati
     if speca.isSome then translateProcSpec p pname sig ret bindings speca.get! else pure ([], [])
   let opq ← translateOptionOpaque op.args[5]!
   let (cfg, bindings) ← translateCFGBody p bindings op.args[6]!
+  hoistTypeDecls pname.name op.args[6]!
   let origBindings := { origBindings with gen := bindings.gen }
   let md ← getMetaDataWithAnn op annotsArg
   return (.proc { header := { name := pname,
@@ -2653,7 +2773,7 @@ def translateFunction (status : FnInterp) (p : Program) (bindings : TransBinding
   let sig ← translateBindings bindings op.args[3]!
   let ret ← translateLMonoTy bindings op.args[4]!
   let opLoc := ExprSourceLoc.ofUriRange (← getUri) op.ann
-  let in_bindings := (sig.map (fun (v, ty) => (LExpr.fvar opLoc v ty))).toArray
+  let in_bindings := (sig.map (fun (v, ty) => (LExpr.read opLoc v ty))).toArray
   let orig_bbindings := bindings.boundVars
   let bbindings := bindings.boundVars ++ in_bindings
   let bindings := { bindings with boundVars := bbindings }
@@ -2701,7 +2821,7 @@ partial def translateRecFnDecl (p : Program) (preBindings : TransBindings)
   let (sig, casesIdx) ← translateBindingsWithCases preBindings fnOp.args[2]!
   let ret ← translateLMonoTy preBindings fnOp.args[3]!
   let fnLoc := ExprSourceLoc.ofUriRange (← getUri) fnOp.ann
-  let in_bindings := (sig.map (fun (v, ty) => (LExpr.fvar fnLoc v ty))).toArray
+  let in_bindings := (sig.map (fun (v, ty) => (LExpr.read fnLoc v ty))).toArray
   -- Build boundVars matching the DDM elaborator's typing context.
   -- @[declareFn] accumulates sibling bvars across NewlineSepBy children.
   -- Self-reference goes through fvar (from @[preRegisterFunctions]), not bvar.
@@ -2981,9 +3101,11 @@ def translateDatatypes (p : Program) (bindings : TransBindings) (op : Operation)
 partial def translateCoreDecls (p : Program) (bindings : TransBindings) :
   TransM Core.Decls := do
   let mut acc : Array Core.Decl := #[]
+  let mut hoisted : Array Core.Decl := #[]
   let mut bindings := bindings
   for i in [:p.commands.size] do
     let op := p.commands[i]!
+    (fun s => ((), { s with hoistedTypeDecls := [] }) : TransM Unit)
     let (decl, bindings') ←
       match op.name with
       | q`Core.command_datatypes =>
@@ -3021,12 +3143,34 @@ partial def translateCoreDecls (p : Program) (bindings : TransBindings) :
       | q`Core.command_cfg_procedure =>
         translateCFGProcedure p bindings op
       | _ => TransM.error s!"translateCoreDecls unimplemented for {repr op}"
+    -- The program-level declarations of the `type` declarations in the body of `decl` go at
+    -- the start of the program, so that they precede every use, including uses that
+    -- procedure inlining copies into a caller declared before `decl`.
+    hoisted := hoisted ++ (← StateT.get).hoistedTypeDecls.toArray
     acc := acc.push decl
     bindings := bindings'
-  return acc.toList
+  return (hoisted ++ acc).toList
+
+/-- The names of the types that the commands of `p` declare (`type`, synonym and `datatype`
+    commands), declared before or after any procedure: a body type may reuse none of them. -/
+def programTypeNames (p : Program) : List String :=
+  let ident : Arg → List String
+    | .ident _ n => [n]
+    | _ => []
+  p.commands.toList.flatMap fun op =>
+    if op.name == q`Core.command_typedecl || op.name == q`Core.command_typesynonym then
+      ident op.args[1]!
+    else if op.name == q`Core.command_datatypes then
+      match op.args[1]! with
+      | .seq _ _ ds => ds.toList.flatMap fun
+          | .op d => if d.name == q`Core.datatype_decl then ident d.args[0]! else []
+          | _ => []
+      | _ => []
+    else []
 
 def translateProgram (p : Program) : TransM Core.Program := do
-  fun s => ((), { s with globalContext := p.globalContext })
+  fun s => ((), { s with globalContext := p.globalContext,
+                         declaredTypeNames := programTypeNames p })
   let decls ← translateCoreDecls p {}
   return { decls := decls }
 

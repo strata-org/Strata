@@ -75,7 +75,7 @@ private def substExpr (e1:Expression.Expr) (map:Map String String) :=
       -- created by CoreGenM.
       -- All variables now have Unit metadata; we substitute by name.
       let old_id : Expression.Ident := { name := i1, metadata := () }
-      let new_expr : Expression.Expr := .fvar testLoc { name := i2, metadata := () } .none
+      let new_expr : Expression.Expr := .read testLoc { name := i2, metadata := () } .none
       e.substFvar old_id new_expr)
     e1
 
@@ -1019,25 +1019,6 @@ parameters
 -/
 #guard_msgs (whitespace := lax) in
 #eval match Core.typeCheck .quiet capturedInlineTypePgm with
-  | .ok p => IO.println (toString (runInlineCall p).stripMetaData)
-  | .error e => IO.println e.message
-
-/-- A type declared inside a procedure body is avoided as well. Here the assumption makes the
-    local `$__inlty_0` a singleton, so the inlined assertion must be at another type. -/
-def capturedLocalInlineTypePgm : Program :=
-  capturedLocalTypeProg "$__inlty_0" []
-    [Statement.assert "qa" (singletonAll (tv "a")) .empty]
-
--- As in CallElim.lean, the printed program cannot be shown, so the output is checked directly.
-#guard ((toString (runInlineCall capturedLocalInlineTypePgm).stripMetaData).splitOn
-  "forall x : $__inlty_1 ::").length > 1
-
-/--
-info: Procedure 'P': the call to 'Q' does not determine one of its type
-parameters
--/
-#guard_msgs (whitespace := lax) in
-#eval match Core.typeCheck .quiet capturedLocalInlineTypePgm with
   | .ok p => IO.println (toString (runInlineCall p).stripMetaData)
   | .error e => IO.println e.message
 

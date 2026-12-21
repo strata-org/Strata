@@ -40,7 +40,6 @@ mutual
     `l`; a block's new label is not the new label of an enclosing block. -/
 inductive StmtRel : List (String × String) → Stmt P C → Stmt P C → Prop
   | cmd {E c} : StmtRel E (.cmd c) (.cmd c)
-  | typeDecl {E t md} : StmtRel E (.typeDecl t md) (.typeDecl t md)
   | exit {E l l' md} : E.lookup l = some l' → StmtRel E (.exit l md) (.exit l' md)
   | block {E l l' b b' md} : l' ∉ E.map Prod.snd → ListRel ((l, l') :: E) b b' →
       StmtRel E (.block l b md) (.block l' b' md)
@@ -86,7 +85,6 @@ theorem StmtRel.exitsCovered {E : List (String × String)} {s s' : Stmt P C}
     (h : StmtRel E s s') : Stmt.exitsCoveredByBlocks (E.map Prod.snd) s' := by
   cases h with
   | cmd => trivial
-  | typeDecl => trivial
   | exit hl => exact List.mem_map.2 ⟨_, List.mem_of_lookup_eq_some hl, rfl⟩
   | block _ hb => simpa [Stmt.exitsCoveredByBlocks] using ListRel.exitsCovered hb
   | ite ht hf => exact ⟨ListRel.exitsCovered ht, ListRel.exitsCovered hf⟩
@@ -107,7 +105,7 @@ mutual
 private theorem StmtRel.freeVars {E : List (String × String)} {s s' : Stmt P (CmdExt P)}
     (h : StmtRel E s s') : Stmt.freeVars s' = Stmt.freeVars s := by
   cases h with
-  | cmd | typeDecl | exit => rfl
+  | cmd | exit => rfl
   | block _ hb => simp only [Stmt.freeVars, ListRel.freeVars hb]
   | ite ht hf => simp only [Stmt.freeVars, ListRel.freeVars ht, ListRel.freeVars hf]
   | loop hb => simp only [Stmt.freeVars, ListRel.freeVars hb]
@@ -121,7 +119,7 @@ private theorem ListRel.freeVars {E : List (String × String)} {ss ss' : List (S
     have ih := ListRel.freeVars hr
     cases hs with
     | cmd => simp only [Block.freeVars, ih]
-    | typeDecl | exit => simp only [Block.freeVars, Stmt.freeVars, ih]
+    | exit => simp only [Block.freeVars, Stmt.freeVars, ih]
     | block _ hb => simp only [Block.freeVars, Stmt.freeVars, ListRel.freeVars hb, ih]
     | ite ht hf =>
       simp only [Block.freeVars, Stmt.freeVars, ListRel.freeVars ht, ListRel.freeVars hf, ih]
@@ -176,7 +174,6 @@ private theorem CfgRel.step {E : List (String × String)} {c d c' : Config P C} 
     | stmt hs => cases hs with | loop _ => exact ⟨_, .step_loop_nondet_exit, .terminal⟩
   | step_exit =>
     cases hr with | stmt hs => cases hs with | exit hl => exact ⟨_, .step_exit, .exiting hl⟩
-  | step_typeDecl => cases hr with | stmt hs => cases hs; exact ⟨_, .step_typeDecl, .terminal⟩
   | step_stmts_nil => cases hr with | stmts hs => cases hs; exact ⟨_, .step_stmts_nil, .terminal⟩
   | step_stmts_cons =>
     cases hr with
@@ -331,15 +328,6 @@ theorem uniquifyLabels_listRel (env : List (String × String)) (ss : Statements)
     simp only [Block.getBlockLabels, Block.getBlockLabels.stmtGetBlockLabels,
       List.nil_append] at hnd
     exact .cons .cmd (uniquifyLabels_listRel env rest _ hcov.2 hnd)
-  | .typeDecl t md :: rest =>
-    obtain ⟨st1, heq⟩ : ∃ st1, (uniquifyLabels env (.typeDecl t md :: rest)).run st =
-        (.typeDecl t md :: ((uniquifyLabels env rest).run st1).1,
-         ((uniquifyLabels env rest).run st1).2) := by
-      rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
-    rw [heq] at hnd ⊢
-    simp only [Block.getBlockLabels, Block.getBlockLabels.stmtGetBlockLabels,
-      List.nil_append] at hnd
-    exact .cons .typeDecl (uniquifyLabels_listRel env rest _ hcov.2 hnd)
 termination_by sizeOf ss
 
 variable {EventT : Type _} {EvalCmd : EvalCmdParamE Expression Command EventT}

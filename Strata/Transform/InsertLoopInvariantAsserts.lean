@@ -160,22 +160,24 @@ def maintainAssertLabel (n : String) (i : Nat) (lbl : String) : String :=
 def exitAssumeLabel (n : String) (i : Nat) (lbl : String) : String :=
   s!"{Core.insertLoopInvAssumePrefix}exit_invariant_{n}_{invSuffix i lbl}"
 
-/-- The prefix of the names of the variables recording loop measures. -/
+/-- The base prefix of the names of the variables recording loop measures: every snapshot prefix
+    the phase uses starts with it (`InsertLoopInvAsserts.chosenPrefix`). -/
 @[expose] def measurePrefix : String := s!"{Core.insertLoopInvAssertReservedPrefix}_measure_"
 
-/-- The variable recording the measure of loop `n` before an iteration. -/
-def measureIdent [HasIdent P] (n : String) : P.Ident :=
-  HasIdent.ident (measurePrefix ++ n)
+/-- The variable recording the measure of loop `n` before an iteration, under the snapshot
+    prefix `mp`. -/
+def measureIdent (mp : String) [HasIdent P] (n : String) : P.Ident :=
+  HasIdent.ident (mp ++ n)
 
-/-- The prefixes of the measure snapshot variables, which the source must not use: the only
-    names the checks introduce are snapshot variables (`measureIdent`), which start with
-    `measurePrefix`. -/
-@[expose] def prefixesReserved : List String := [measurePrefix]
+/-- The prefixes of the measure snapshot variables under the snapshot prefix `mp`, which the
+    source must not use: the only names the checks introduce are snapshot variables
+    (`measureIdent mp`), which start with `mp`. -/
+@[expose] def prefixesReserved (mp : String := measurePrefix) : List String := [mp]
 
 /-- The variables the checks of loop `n` with measure `measure` define: the measure snapshot
     when there is a measure. -/
-def measureVars [HasIdent P] (n : String) : Option P.Expr → List P.Ident
-  | some _ => [measureIdent n]
+def measureVars (mp : String) [HasIdent P] (n : String) : Option P.Expr → List P.Ident
+  | some _ => [measureIdent mp n]
   | none => []
 
 /-- The assertions of the invariants `inv` of loop `n` before the loop. -/
@@ -231,37 +233,37 @@ def exitAssumes [BEq P.Ident] [HasIdent P] [HasPassiveCmds P C] [HasBoolOps P] (
 
 /-- At the start of an iteration of loop `n` with measure `m`: the snapshot of the measure and
     the assertion that it is not negative. -/
-def measurePre [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
+def measurePre (mp : String) [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
     [HasIntOps P] [HasInit P C] [HasPassiveCmds P C] (n : String) (measure : Option P.Expr)
     (md : MetaData P) : List (Stmt P C) :=
   match measure with
   | none => []
   | some m =>
-    [Stmt.cmd (HasInit.init (measureIdent n) HasInt.intTy (.det m) md),
+    [Stmt.cmd (HasInit.init (measureIdent mp n) HasInt.intTy (.det m) md),
      Stmt.cmd (HasPassiveCmds.assert s!"{Core.loopInvMeasureLbPrefix}{n}"
-      (HasBoolOps.not (HasIntOps.lt (HasFvar.mkTypedFvar (measureIdent n) HasInt.intTy)
+      (HasBoolOps.not (HasIntOps.lt (HasFvar.mkTypedFvar (measureIdent mp n) HasInt.intTy)
         HasInt.zero)) (md.markGenerated generatedMark))]
 
 /-- At the end of an iteration of loop `n` with measure `m`: the assertion that the measure
     decreased. -/
-def measurePost [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
+def measurePost (mp : String) [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
     [HasIntOps P] [HasPassiveCmds P C] (n : String) (measure : Option P.Expr)
     (md : MetaData P) : List (Stmt P C) :=
   match measure with
   | none => []
   | some m =>
     [Stmt.cmd (HasPassiveCmds.assert s!"{Core.loopInvMeasureDecPrefix}{n}"
-      (HasIntOps.lt m (HasFvar.mkTypedFvar (measureIdent n) HasInt.intTy))
+      (HasIntOps.lt m (HasFvar.mkTypedFvar (measureIdent mp n) HasInt.intTy))
       (md.markGenerated generatedMark))]
 
 /-- The body of the checked loop `n`: the body `body` between the checks of the invariants
     `inv` and of the measure `measure`. -/
-def loopBody [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
+def loopBody (mp : String) [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
     [HasIntOps P] [HasInit P C] [HasPassiveCmds P C] (n : String) (measure : Option P.Expr)
     (inv : List (String × P.Expr)) (body : List (Stmt P C)) (md : MetaData P) :
     List (Stmt P C) :=
-  midAssumes n inv md ++ measurePre n measure md ++ body ++ maintainAsserts n inv md ++
-    measurePost n measure md
+  midAssumes n inv md ++ measurePre mp n measure md ++ body ++ maintainAsserts n inv md ++
+    measurePost mp n measure md
 
 end InsertLoopInvAsserts
 
@@ -269,12 +271,12 @@ open InsertLoopInvAsserts in
 /-- The statements checking the invariants `inv` and the measure `measure` of loop `n` with
     guard `guard`, body `body` and metadata `md`: the loop without invariants and measure
     between the checks before, during and after it (see the module note above). -/
-def Stmt.invChecked [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
+def Stmt.invChecked (mp : String) [HasIdent P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasInt P]
     [HasIntOps P] [HasInit P C] [HasPassiveCmds P C] (n : String) (guard : ExprOrNondet P)
     (measure : Option P.Expr) (inv : List (String × P.Expr)) (body : List (Stmt P C))
     (md : MetaData P) : List (Stmt P C) :=
   entryAsserts n inv md ++ entryAssumes n inv md ++
-    [.loop guard none [] (loopBody n measure inv body md) md] ++ exitAssumes n guard inv md
+    [.loop guard none [] (loopBody mp n measure inv body md) md] ++ exitAssumes n guard inv md
 
 end -- public section
 
@@ -296,7 +298,7 @@ public section
     deterministic one: the measure VCs never mention the guard, and a measure
     that decreases across the body and stays non-negative bounds the number of
     iterations however the guard decides to continue. -/
-def insertInvariantAsserts (taken : Std.HashSet String) (s : Statement)
+def insertInvariantAsserts (mp : String) (taken : Std.HashSet String) (s : Statement)
     : Transform.CoreTransformM (Option (List Statement)) := do
   match s with
   | .loop guard measure invariants bss md => do
@@ -314,7 +316,7 @@ def insertInvariantAsserts (taken : Std.HashSet String) (s : Statement)
       (InsertLoopInvAsserts.exitAssumes (C := Command) loop_num guard invariants md).length +
       (if measure.isSome then 2 else 0)
     Transform.incrementStat s!"{InsertLoopInvariantAsserts.Stats.insertedAssertAssumes}" numAssertAssumes
-    return some (Stmt.invChecked loop_num guard measure invariants bss md)
+    return some (Stmt.invChecked mp loop_num guard measure invariants bss md)
   | _ => return none
 
 /-- Insert loop invariant/measure assertions across all procedures of a Core
@@ -322,17 +324,56 @@ def insertInvariantAsserts (taken : Std.HashSet String) (s : Statement)
     decorated. Each iteration decorates the outermost loops not decorated yet, so
     the iterations are bounded by `numLoops p + 1`, more than the loop nesting
     depth. A CFG procedure body is kept as it is (a block holds no loop). The loops are
-    numbered avoiding `taken` (`InsertLoopInvAsserts.takenLoopNums`). Returns whether anything
-    changed and the transformed program. -/
-def insertLoopInvariantAsserts (p : Program) (taken : Std.HashSet String := {}) :
+    numbered avoiding `taken` (`InsertLoopInvAsserts.takenLoopNums`), and the measure snapshots
+    are named under the snapshot prefix `mp`. Returns whether anything changed and the
+    transformed program. -/
+def insertLoopInvariantAsserts (p : Program) (taken : Std.HashSet String := {})
+    (mp : String := InsertLoopInvAsserts.measurePrefix) :
     Transform.CoreTransformM (Bool × Program) :=
-  Transform.runProgramUntil (insertInvariantAsserts taken) p
+  Transform.runProgramUntil (insertInvariantAsserts mp taken) p
     (maxIters := some (numLoops p + 1)) (cfgCmd := some fun _ => pure none)
 
-/-- The loop numbers whose measure snapshots (`InsertLoopInvAsserts.measureIdent`) are names of
-    `p`: the numbers the insertion of loop invariant checks must not draw. -/
-def InsertLoopInvAsserts.takenLoopNums (p : Program) : Std.HashSet String :=
-  suffixesAfter p.internalNames [InsertLoopInvAsserts.measurePrefix]
+/-- The loop numbers whose measure snapshots under the snapshot prefix `mp`
+    (`InsertLoopInvAsserts.measureIdent mp`) are names of `p`: the numbers the insertion of loop
+    invariant checks must not draw. -/
+def InsertLoopInvAsserts.takenLoopNums (mp : String) (p : Program) : Std.HashSet String :=
+  suffixesAfter p.internalNames [mp]
+
+/-- The loop number `loop_k` that `rest` starts with, if it starts with `loop_` and a digit. -/
+def InsertLoopInvAsserts.loopNumPrefix? (rest : String) : Option String :=
+  let ds := ((rest.drop "loop_".length).toString.toList.takeWhile Char.isDigit)
+  if rest.startsWith "loop_" && !ds.isEmpty then some ("loop_" ++ String.ofList ds) else none
+
+/-- The loop numbers in the labels of `p` that the insertion of loop invariant checks draws: the
+    number `n` of every label `pfx ++ n` or `pfx ++ n ++ "_" ++ suffix` of `p` whose prefix
+    `pfx` is the prefix of one kind of check (`loopInvEntryPrefix`, `loopInvMaintainPrefix`,
+    `loopInvMeasureLbPrefix`, `loopInvMeasureDecPrefix`). -/
+def InsertLoopInvAsserts.labelLoopNums (p : Program) : List String :=
+  (suffixesAfter (Program.labelsWithPrefix insertLoopInvAssertPrefix p)
+    [loopInvEntryPrefix, loopInvMaintainPrefix, loopInvMeasureLbPrefix,
+      loopInvMeasureDecPrefix]).toList.filterMap loopNumPrefix?
+
+/-- The snapshot prefix the insertion of loop invariant checks names the measure snapshots of
+    `p` under: `InsertLoopInvAsserts.measurePrefix`, or its shortest extension by underscores
+    that no internal name of `p` starts with (`Program.freshPrefix`). The snapshots are local
+    variables, which no function of the factory can capture, so the choice reads the program
+    alone. -/
+@[expose] def InsertLoopInvAsserts.chosenPrefix (p : Program) : String :=
+  p.freshPrefix InsertLoopInvAsserts.measurePrefix
+
+/-- The loop numbers the phase inserting loop invariant checks does not draw in `p`, whose
+    internal names are `names` (`Program.internalNames`) and whose snapshot prefix is `sp`
+    (`InsertLoopInvAsserts.chosenPrefix`): those of the measure snapshots under the base prefix
+    among `names` (as `takenLoopNums` reads them), as the output of an earlier run has, and those
+    of the labels of `p` (`labelLoopNums`), so that no label of the checks it inserts is a label
+    of `p`. When `sp` is the base prefix, no internal name of `p` starts with it, so there are no
+    snapshots to read. The phase passes the names it chose `sp` from, so that the program is
+    walked once. -/
+def InsertLoopInvAsserts.avoidedLoopNums (names : List String) (sp : String) (p : Program) :
+    Std.HashSet String :=
+  let snapshots := if sp == InsertLoopInvAsserts.measurePrefix then {}
+    else suffixesAfter names [InsertLoopInvAsserts.measurePrefix]
+  snapshots.insertMany (labelLoopNums p)
 
 /-- **Where the checks of a loop come from** (`AbstractedPhase.origin`): the entry and
     maintenance checks of an invariant (`entryAssertLabel`, `maintainAssertLabel`) are reported
@@ -359,17 +400,22 @@ def insertLoopInvariantAssertsOrigin (a : Imperative.AssertId Expression) : Asse
     conditions (`insertLoopInvariantAsserts`). -/
 def insertLoopInvariantAssertsPipelinePhase : PipelinePhase where
   maintainsIdentPrefixes := true
-  -- A marker label of the program is rejected. When the program may use
-  -- `InsertLoopInvAsserts.measurePrefix`, the loops are numbered apart from the program's names
-  -- (`InsertLoopInvAsserts.takenLoopNums`), so a measure snapshot never captures one of them.
-  -- The prefixes are recorded when the run inserted checks.
-  transform p := Transform.withClaimedPrefixes "insertLoopInvariantAsserts"
-      [InsertLoopInvAsserts.measurePrefix] p
-    (fun free => do
-      rejectMarkerLabels "the insertion of loop invariant checks" insertLoopInvAssumePrefix p
-      insertLoopInvariantAsserts p (if free then {} else InsertLoopInvAsserts.takenLoopNums p))
-    (recorded := fun changed _ =>
-      if changed then [InsertLoopInvAsserts.measurePrefix, insertLoopInvAssumePrefix] else [])
+  -- A marker label of the program is rejected. The measure snapshots are named under the
+  -- snapshot prefix `InsertLoopInvAsserts.chosenPrefix p`, which no name of the program starts
+  -- with, so a measure snapshot never captures one of them. Since the prefix is fresh by
+  -- construction, the phase claims none (`Transform.withClaimedPrefixes` with no prefix). It
+  -- numbers the loops avoiding the numbers of the program's measure snapshots under the base
+  -- prefix and of its labels of checks (`InsertLoopInvAsserts.avoidedLoopNums`), so no label it
+  -- generates is a label of the program. The prefixes are recorded when the run inserted checks.
+  -- The snapshot prefix and the snapshot numbers come from one walk of the program.
+  transform p :=
+    let names := p.internalNames
+    let sp := Strata.Name.freshPrefix names InsertLoopInvAsserts.measurePrefix
+    Transform.withClaimedPrefixes "insertLoopInvariantAsserts" [] p
+      (fun _ => do
+        rejectMarkerLabels "the insertion of loop invariant checks" insertLoopInvAssumePrefix p
+        insertLoopInvariantAsserts p (InsertLoopInvAsserts.avoidedLoopNums names sp p) sp)
+      (recorded := fun changed _ => if changed then [sp, insertLoopInvAssumePrefix] else [])
   phase.name := "insertLoopInvariantAsserts"
   phase.validationPrefixes := [insertLoopInvAssumePrefix]
   phase.origin := some insertLoopInvariantAssertsOrigin
@@ -391,7 +437,10 @@ def insertLoopInvariantAssertsPipelinePhase : PipelinePhase where
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,
                       .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles]
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles,
+                         .opsResolved, .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers]
 
 end -- public section
 

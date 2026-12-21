@@ -15,6 +15,7 @@ public import Strata.DL.Lambda.ConcreteEvalSubstOpaque
 import Strata.DL.Lambda.ConcreteEvalSubstOpaqueProps
 import Strata.DL.Lambda.Denote.LExprAnnotatedProps
 import Strata.DL.Lambda.LTyProps
+import Strata.DL.Lambda.LSortProps
 import Strata.DL.Lambda.Denote.LExprDenoteConsts
 import all Strata.DL.Lambda.ConcreteEvalSubstOpaque
 
@@ -36,7 +37,14 @@ Substituting sorts for opaque types: the evaluators built by `polyLitOp` commute
 their literal evaluator does (`polyLitOp_concreteEvalNatural`), and so does every function over
 the aggregate types (`mapSelectFunc_concreteEvalNatural`, `mapConstFunc_concreteEvalNatural`,
 `mapUpdateFunc_concreteEvalNatural`, `seqAppendFunc_concreteEvalNatural`, ... ); they commute with
-renaming free variables (`polyLitOp_concreteEvalRenames`, `mapSelectFunc_concreteEvalRenames`).
+renaming free variables (`polyLitOp_concreteEvalRenames`, `mapSelectFunc_concreteEvalRenames`)
+and with renaming operators that keep the operators of their datatype values
+(`polyLitOp_concreteEvalRenamesOps`, `mapSelectFunc_concreteEvalRenamesOps`, with
+`polyLitOp_eval_renameOps`).
+
+The operators that build a literal (`litToOpExpr`) are the collection builders
+(`litBuilderNames`) or the constructors of its datatype values (`mem_getOps_litToOpExpr`), and
+are annotated at ground types (`opAnnots_litToOpExpr_ground`).
 -/
 
 namespace Core
@@ -62,12 +70,12 @@ theorem selectChain_ind (P : Expression.Expr → Prop) (hc : ∀ m c, P (.const 
 /-- `selectChain` has no operators. -/
 theorem selectChain_getOps (md : CoreExprMetadata) (key d : LConst) :
     ∀ es, LExpr.getOps (selectChain md key d es) = []
-  | [] => rfl
+  | [] => by simp [selectChain]
   | (k, v) :: rest => by
     simp only [selectChain]
     split
-    · rfl
-    · simp [LExpr.getOps, selectChain_getOps md key d rest]
+    · simp
+    · simp [selectChain_getOps md key d rest]
 
 /-- The `selectChain` of a well-typed key of the key sort and a well-typed map literal has the
     type naming the value sort. -/
@@ -90,9 +98,9 @@ theorem selectChain_hasType (md : CoreExprMetadata) {key d : LConst} {k v : LSor
     simp only [selectChain]
     split
     · exact hv ▸ .const hv'
-    · have h₁ : LExpr.HasTypeA (T := CoreLParams) [] (.const md key) k.toMonoTy :=
+    · have h₁ : LExpr.HasTypeA (T := CoreLParams) (L := Identifier CoreLParams.IDMeta) (I := CoreLParams.IDMeta) [] (.const md key) k.toMonoTy :=
         hk ▸ .const hkw
-      have h₂ : LExpr.HasTypeA (T := CoreLParams) [] (.const md k') k.toMonoTy :=
+      have h₂ : LExpr.HasTypeA (T := CoreLParams) (L := Identifier CoreLParams.IDMeta) (I := CoreLParams.IDMeta) [] (.const md k') k.toMonoTy :=
         hk'' ▸ .const hk'
       exact .ite (.eq h₁ h₂) (hv ▸ .const hv') (selectChain_hasType md hkw hks hrw)
 
@@ -314,7 +322,7 @@ end AggregateLitEval
 /-! ## Substituting sorts for opaque types
 
 The concrete evaluators of the aggregate operations commute with substituting sorts for opaque
-types (`LFunc.ConcreteEvalNatural`).
+types (`LFuncG.ConcreteEvalNatural`).
 -/
 
 /-- The literal evaluator `eval` of a function with input types `inputs` and output type `output`
@@ -337,10 +345,10 @@ types (`LFunc.ConcreteEvalNatural`).
 /-- A `polyLitOp` whose literal evaluator commutes with substituting sorts for opaque types
     (`LitEvalSubstOpaque`) has a natural concrete evaluator. -/
 theorem polyLitOp_concreteEvalNatural {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
     (h_subst : LitEvalSubstOpaque (inputs.map Prod.snd) output eval) :
-    (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.ConcreteEvalNatural := by
+    (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup h_ta_nodup
+      h_inputs h_output h_precond h_ta_no_gen).func.ConcreteEvalNatural := by
   intro ceval h σ hσ _ md opTy args res ⟨S, hop, htyped⟩ hkept heval
   simp only [polyLitOp, Option.some.injEq] at h; subst h
   have hop' : opTy = some (LMonoTy.mkArrow' (LMonoTy.subst S output)
@@ -390,7 +398,7 @@ namespace AggregateLitEval
 
 The literal evaluators commute with substituting sorts for opaque types
 (`LitEvalSubstOpaque`), which `polyLitOp_concreteEvalNatural` turns into
-`LFunc.ConcreteEvalNatural`. -/
+`LFuncG.ConcreteEvalNatural`. -/
 
 /-- A well-typed result whose datatype values keep their sorts is well typed after the
     substitution, and it denotes as itself. -/
@@ -1013,89 +1021,89 @@ private theorem selectChain_substOpaque (σ : OpaqueTypeSubst) (md : CoreExprMet
 end AggregateLitEval
 
 /-- `mapConstFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem mapConstFunc_concreteEvalNatural : mapConstFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.mapConst_substOpaque _ _)
 
 /-- `mapSelectLitFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem mapSelectLitFunc_concreteEvalNatural : mapSelectLitFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.mapSelect_substOpaque)
 
 /-- `mapUpdateFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem mapUpdateFunc_concreteEvalNatural : mapUpdateFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.mapUpdate_substOpaque)
 
 /-- `seqLengthFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqLengthFunc_concreteEvalNatural : seqLengthFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqLength_substOpaque _ _)
 
 /-- `seqEmptyFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqEmptyFunc_concreteEvalNatural : seqEmptyFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqEmpty_substOpaque _ _)
 
 /-- `seqAppendFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqAppendFunc_concreteEvalNatural : seqAppendFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqAppend_substOpaque _ _)
 
 /-- `seqSelectFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqSelectFunc_concreteEvalNatural : seqSelectFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqSelect_substOpaque _ _)
 
 /-- `seqSelectUnsafeFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqSelectUnsafeFunc_concreteEvalNatural : seqSelectUnsafeFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqSelect_substOpaque _ _)
 
 /-- `seqBuildFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqBuildFunc_concreteEvalNatural : seqBuildFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqBuild_substOpaque _ _)
 
 /-- `seqUpdateFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqUpdateFunc_concreteEvalNatural : seqUpdateFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqUpdate_substOpaque _ _)
 
 /-- `seqUpdateUnsafeFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqUpdateUnsafeFunc_concreteEvalNatural : seqUpdateUnsafeFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqUpdate_substOpaque _ _)
 
 /-- `seqContainsFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqContainsFunc_concreteEvalNatural : seqContainsFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqContains_substOpaque)
 
 /-- `seqTakeFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqTakeFunc_concreteEvalNatural : seqTakeFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqTake_substOpaque _ _)
 
 /-- `seqTakeUnsafeFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqTakeUnsafeFunc_concreteEvalNatural : seqTakeUnsafeFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqTake_substOpaque _ _)
 
 /-- `seqDropFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqDropFunc_concreteEvalNatural : seqDropFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqDrop_substOpaque _ _)
 
 /-- `seqDropUnsafeFunc` has a concrete evaluator that commutes with substituting sorts for
-    opaque types (`LFunc.ConcreteEvalNatural`). -/
+    opaque types (`LFuncG.ConcreteEvalNatural`). -/
 theorem seqDropUnsafeFunc_concreteEvalNatural : seqDropUnsafeFunc.func.ConcreteEvalNatural :=
   polyLitOp_concreteEvalNatural (AggregateLitEval.seqDrop_substOpaque _ _)
 
 /-- The concrete evaluator of `select`, the literal evaluator or else the `selectChain`, is
     natural. -/
 theorem mapSelectFunc_concreteEvalNatural : mapSelectFunc.func.ConcreteEvalNatural := by
-  unfold LFunc.ConcreteEvalNatural
+  unfold LFuncG.ConcreteEvalNatural
   simp only [mapSelectFunc]
   intro fn hfn σ hσ hsig md opTy args res hinst hkept hres
   simp only [Option.some.injEq] at hfn; subst hfn
@@ -1152,7 +1160,7 @@ theorem mapSelectFunc_concreteEvalNatural : mapSelectFunc.func.ConcreteEvalNatur
           subst hS
           simp only [Option.map_some, Option.some.injEq] at hop ⊢
           have h2 : (mapSelectLitFunc.func.inputs.map Prod.snd).length = 2 := rfl
-          simp only [LFunc.instTy] at hop ⊢
+          simp only [LFuncG.instTy] at hop ⊢
           rw [← h2, ← List.length_map (f := LMonoTy.subst S), LMonoTy.arrowResult_mkArrow']
             at hop
           rw [LMonoTy.mkArrow'_substOpaque, ← h2, ← List.length_map (f := LMonoTy.subst S),
@@ -1166,24 +1174,26 @@ theorem mapSelectFunc_concreteEvalNatural : mapSelectFunc.func.ConcreteEvalNatur
 /-! ### Renaming free variables
 
 The literal evaluators read only literals and build literals, and `select`'s chain is built from
-literals, so they commute with renaming free variables (`LFunc.ConcreteEvalRenames`). -/
+literals, so they commute with renaming free variables (`LFuncG.ConcreteEvalRenames`). -/
 
 /-- A `polyLitOp` evaluator gives the same answer on renamed arguments. -/
 theorem polyLitOp_eval_relabelFvars {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {ceval : ConcreteEval CoreLParams}
-    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
+    {ceval : ConcreteEval CoreLParams}
+    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
     (ρ : Identifier Unit → Option LMonoTy → Identifier Unit) (md : CoreExprMetadata)
     (opTy : Option LMonoTy) (args : List Expression.Expr) :
     ceval md opTy (args.map (LExpr.relabelFvars ρ)) = ceval md opTy args := by
   simp only [polyLitOp, Option.some.injEq] at h; subst h
-  simp only [List.length_map, LExpr.constArgs?_relabelFvars]
+  simp only [List.length_map, LExpr.constArgs?_relabelFvars (T := CoreLParams)]
 
 /-- A `polyLitOp` evaluator returns a literal. -/
 theorem polyLitOp_eval_const {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {ceval : ConcreteEval CoreLParams}
-    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen}
+    {ceval : ConcreteEval CoreLParams}
+    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
     {md : CoreExprMetadata} {opTy : Option LMonoTy} {args : List Expression.Expr}
     {res : Expression.Expr} (heval : ceval md opTy args = some res) :
     ∃ c, res = .const md c := by
@@ -1198,9 +1208,9 @@ theorem polyLitOp_eval_const {n typeArgs inputs output eval axioms preconditions
 
 /-- A `polyLitOp` evaluator commutes with renaming free variables. -/
 theorem polyLitOp_concreteEvalRenames {n typeArgs inputs output eval axioms preconditions
-    h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} :
-    (polyLitOp n typeArgs inputs output eval axioms preconditions h_nodup h_ta_nodup h_inputs
-      h_output h_precond h_ta_no_gen).func.ConcreteEvalRenames := by
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} :
+    (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup h_ta_nodup
+      h_inputs h_output h_precond h_ta_no_gen).func.ConcreteEvalRenames := by
   intro ceval h ρ md opTy args res heval
   rw [polyLitOp_eval_relabelFvars h, heval]
   obtain ⟨c, rfl⟩ := polyLitOp_eval_const h heval
@@ -1220,7 +1230,7 @@ theorem AggregateLitEval.selectChain_relabelFvars
 
 /-- The concrete evaluator of `select` commutes with renaming free variables. -/
 theorem mapSelectFunc_concreteEvalRenames : mapSelectFunc.func.ConcreteEvalRenames := by
-  unfold LFunc.ConcreteEvalRenames
+  unfold LFuncG.ConcreteEvalRenames
   simp only [mapSelectFunc]
   intro fn hfn ρ md opTy args res hres
   simp only [Option.some.injEq] at hfn; subst hfn
@@ -1243,6 +1253,261 @@ theorem mapSelectFunc_concreteEvalRenames : mapSelectFunc.func.ConcreteEvalRenam
     rw [hchain, hres]
     obtain ⟨k, v, d, es, key, -, -, -, -, -, -, rfl⟩ := AggregateLitEval.selectChainEval_some hres
     rw [AggregateLitEval.selectChain_relabelFvars]
+
+/-! ### Renaming operators
+
+The literal evaluators read the constants of their arguments and return a constant, and
+`select`'s chain is built from constants, so they commute with renaming operators by a
+renaming that keeps the operators of the datatype values in them
+(`LFuncG.ConcreteEvalRenamesOps`). -/
+
+/-- A `polyLitOp` evaluator gives the same answer on arguments with renamed operators, when the
+    renaming keeps the operator of every datatype value in them. -/
+theorem polyLitOp_eval_renameOps {n typeArgs inputs output eval axioms preconditions
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {ceval : ConcreteEval CoreLParams}
+    (h : (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.concreteEval = some ceval)
+    {g : Identifier Unit → Option LMonoTy → Identifier Unit} {keep : String → Prop}
+    (hg : ∀ o ty, keep o.name → g o ty = o) (md : CoreExprMetadata) (opTy : Option LMonoTy)
+    {args : List Expression.Expr}
+    (hargs : ∀ a ∈ args, ∀ c ∈ a.getConsts, ∀ n ∈ c.dataOps, keep n.1) :
+    ceval md opTy (args.map (LExpr.renameOps g)) = ceval md opTy args := by
+  simp only [polyLitOp, Option.some.injEq] at h; subst h
+  simp only [List.length_map, LExpr.constArgs?_renameOps hg args hargs]
+
+/-- A `polyLitOp` evaluator commutes with renaming operators. -/
+theorem polyLitOp_concreteEvalRenamesOps {n typeArgs inputs output eval axioms preconditions
+    attr h_attr h_nodup h_ta_nodup h_inputs h_output h_precond h_ta_no_gen} {keep : String → Prop} :
+    (polyLitOp n typeArgs inputs output eval axioms preconditions attr h_attr h_nodup
+      h_ta_nodup h_inputs h_output h_precond h_ta_no_gen).func.ConcreteEvalRenamesOps keep := by
+  intro ceval h g hg md opTy args res hk heval
+  obtain ⟨c, rfl⟩ := polyLitOp_eval_const h heval
+  rw [polyLitOp_eval_renameOps h hg md opTy fun a ha => hk a (.tail _ ha), heval,
+    LExpr.renameOps_eq_self hg _ (by simp) (hk _ (.head _))]
+
+/-- The concrete evaluator of `select` commutes with renaming operators. -/
+theorem mapSelectFunc_concreteEvalRenamesOps {keep : String → Prop} :
+    mapSelectFunc.func.ConcreteEvalRenamesOps keep := by
+  unfold LFuncG.ConcreteEvalRenamesOps
+  simp only [mapSelectFunc]
+  intro fn hfn g hg md opTy args res hk hres
+  simp only [Option.some.injEq] at hfn; subst hfn
+  have hargs : ∀ a ∈ args, ∀ c ∈ a.getConsts, ∀ n ∈ c.dataOps, keep n.1 :=
+    fun a ha => hk a (.tail _ ha)
+  have hlit : mapSelectLitFunc.func.concreteEval =
+      some (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) := rfl
+  simp only [mapSelectEval] at hres ⊢
+  rw [polyLitOp_eval_renameOps hlit hg md opTy hargs]
+  have hchain : AggregateLitEval.selectChainEval md opTy (args.map (LExpr.renameOps g)) =
+      AggregateLitEval.selectChainEval md opTy args := by
+    unfold AggregateLitEval.selectChainEval
+    rw [LExpr.constArgs?_renameOps hg args hargs]
+  have hself : res.renameOps g = res := by
+    refine LExpr.renameOps_eq_self hg res ?_ (hk res (.head _))
+    cases hr : (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md opTy args with
+    | some r =>
+      simp only [hr, Option.orElse, Option.some.injEq] at hres
+      subst hres
+      obtain ⟨c, rfl⟩ := polyLitOp_eval_const hlit hr
+      simp
+    | none =>
+      simp only [hr, Option.orElse] at hres
+      obtain ⟨k, v, d, es, key, -, -, -, -, -, -, rfl⟩ := AggregateLitEval.selectChainEval_some hres
+      rw [AggregateLitEval.selectChain_getOps]
+      simp
+  rw [hself]
+  cases hr : (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md opTy args with
+  | some r => simp only [hr, Option.orElse] at hres ⊢; exact hres
+  | none => simp only [hr, Option.orElse] at hres ⊢; rw [hchain, hres]
+
+/-! ### The operators that build a literal -/
+
+/-- The names of the operators `litToOpExpr` builds collection literals with. -/
+@[expose] def litBuilderNames : List String :=
+  ["mapConst", "update", "Sequence.empty", "Sequence.build"]
+
+mutual
+/-- **An operator of the expression that builds a constant** is a collection builder or the
+    constructor of a datatype value in the constant. -/
+theorem mem_getOps_litToOpExpr : ∀ (c : LConst) (o : Expression.Ident),
+    o ∈ (litToOpExpr c).getOps → o.name ∈ litBuilderNames ∨ o.name ∈ c.dataOps.map (·.1)
+  | .mapConst k v d ⟨xs⟩, o, h => by
+    simp only [litToOpExpr] at h
+    rcases mem_getOps_litEntriesToOpExpr _ _ _ xs o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_append, List.mem_singleton] at h
+      rcases h with rfl | h
+      · simp [litBuilderNames]
+      · rcases mem_getOps_litToOpExpr d o h with h | h <;> simp [LConst.dataOps, h]
+    · exact .inl h
+    · simp [LConst.dataOps, h]
+  | .sequenceConst a ⟨xs⟩, o, h => by
+    simp only [litToOpExpr] at h
+    rcases mem_getOps_litElemsToOpExpr _ _ xs o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_singleton] at h
+      subst h
+      simp [litBuilderNames]
+    · exact .inl h
+    · simp [LConst.dataOps, h]
+  | .dataConst n as s ⟨xs⟩, o, h => by
+    simp only [litToOpExpr] at h
+    rcases mem_getOps_litArgsToOpExpr _ xs o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_singleton] at h
+      subst h
+      simp [LConst.dataOps]
+    · exact .inl h
+    · simp [LConst.dataOps, h]
+  | .intConst _, o, h | .strConst _ _, o, h | .rationalConst _, o, h | .bitvecConst _ _, o, h
+  | .boolConst _, o, h => by simp [litToOpExpr] at h
+
+/-- An operator of `litEntriesToOpExpr` is one of the base, a builder, or a constructor of a
+    datatype value in the entries. -/
+private theorem mem_getOps_litEntriesToOpExpr : ∀ (kt vt : LMonoTy) (base : Expression.Expr)
+    (xs : List (LConst × LConst)) (o : Expression.Ident),
+    o ∈ (litEntriesToOpExpr kt vt base xs).getOps →
+      o ∈ base.getOps ∨ o.name ∈ litBuilderNames ∨ o.name ∈ (LConst.dataOpsEntries xs).map (·.1)
+  | _, _, _, [], o, h => .inl h
+  | kt, vt, base, (key, x) :: rest, o, h => by
+    simp only [litEntriesToOpExpr, LExpr.getOps, List.mem_append, List.mem_singleton] at h
+    rcases h with ((rfl | h) | h) | h
+    · simp [litBuilderNames]
+    · rcases mem_getOps_litEntriesToOpExpr kt vt base rest o h with h | h | h <;>
+        simp [LConst.dataOpsEntries, h]
+    · rcases mem_getOps_litToOpExpr key o h with h | h <;> simp [LConst.dataOpsEntries, h]
+    · rcases mem_getOps_litToOpExpr x o h with h | h <;> simp [LConst.dataOpsEntries, h]
+
+/-- An operator of `litArgsToOpExpr` is one of the function, a builder, or a constructor of a
+    datatype value in the arguments. -/
+private theorem mem_getOps_litArgsToOpExpr : ∀ (f : Expression.Expr) (xs : List LConst)
+    (o : Expression.Ident), o ∈ (litArgsToOpExpr f xs).getOps →
+      o ∈ f.getOps ∨ o.name ∈ litBuilderNames ∨ o.name ∈ (LConst.dataOpsElems xs).map (·.1)
+  | _, [], o, h => .inl h
+  | f, x :: rest, o, h => by
+    simp only [litArgsToOpExpr] at h
+    rcases mem_getOps_litArgsToOpExpr _ rest o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_append] at h
+      rcases h with h | h
+      · exact .inl h
+      · rcases mem_getOps_litToOpExpr x o h with h | h <;> simp [LConst.dataOpsElems, h]
+    · simp [h]
+    · simp [LConst.dataOpsElems, h]
+
+/-- An operator of `litElemsToOpExpr` is one of the accumulator, a builder, or a constructor of a
+    datatype value in the elements. -/
+private theorem mem_getOps_litElemsToOpExpr : ∀ (et : LMonoTy) (acc : Expression.Expr)
+    (xs : List LConst) (o : Expression.Ident), o ∈ (litElemsToOpExpr et acc xs).getOps →
+      o ∈ acc.getOps ∨ o.name ∈ litBuilderNames ∨ o.name ∈ (LConst.dataOpsElems xs).map (·.1)
+  | _, _, [], o, h => .inl h
+  | et, acc, x :: rest, o, h => by
+    simp only [litElemsToOpExpr] at h
+    rcases mem_getOps_litElemsToOpExpr _ _ rest o h with h | h | h
+    · simp only [LExpr.getOps, List.mem_append, List.mem_singleton] at h
+      rcases h with (rfl | h) | h
+      · simp [litBuilderNames]
+      · exact .inl h
+      · rcases mem_getOps_litToOpExpr x o h with h | h <;> simp [LConst.dataOpsElems, h]
+    · simp [h]
+    · simp [LConst.dataOpsElems, h]
+end
+
+/-- A type built from sorts with arrows has no type variable. -/
+private theorem freeVars_mkArrow'_sorts (s : LSort) (as : List LSort) :
+    LMonoTy.freeVars (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy))) = [] :=
+  List.eq_nil_iff_forall_not_mem.mpr fun v hv => by
+    rcases freeVars_mkArrow'_cases _ v _ hv with h | ⟨t, ht, hvt⟩
+    · simp [LSort.toMonoTy_freeVars] at h
+    · obtain ⟨a, -, rfl⟩ := List.mem_map.mp ht
+      simp [LSort.toMonoTy_freeVars] at hvt
+
+mutual
+/-- **The operators that build a constant are annotated at ground types**: no operator
+    annotation of `litToOpExpr c` has a type variable. -/
+theorem opAnnots_litToOpExpr_ground : ∀ (c : LConst), ∀ ot ∈ (litToOpExpr c).opAnnots,
+    LMonoTy.freeVars ot.2 = []
+  | .mapConst k v d ⟨xs⟩, ot, h => by
+    simp only [litToOpExpr] at h
+    rcases opAnnots_litEntriesToOpExpr_ground _ _ _ xs (LSort.toMonoTy_freeVars k)
+      (LSort.toMonoTy_freeVars v) ot h with h | h
+    · simp only [LExpr.opAnnots, List.mem_append, Option.toList, List.map_cons, List.map_nil,
+        List.mem_singleton] at h
+      rcases h with rfl | h
+      · simp [LMonoTy.freeVars, LMonoTys.freeVars, LSort.toMonoTy_freeVars]
+      · exact opAnnots_litToOpExpr_ground d ot h
+    · exact h
+  | .sequenceConst a ⟨xs⟩, ot, h => by
+    simp only [litToOpExpr] at h
+    rcases opAnnots_litElemsToOpExpr_ground _ _ xs (LSort.toMonoTy_freeVars a) ot h with h | h
+    · simp only [LExpr.opAnnots, Option.toList, List.map_cons, List.map_nil,
+        List.mem_singleton] at h
+      subst h
+      simp [LMonoTy.freeVars, LMonoTys.freeVars, LSort.toMonoTy_freeVars]
+    · exact h
+  | .dataConst n as s ⟨xs⟩, ot, h => by
+    simp only [litToOpExpr] at h
+    rcases opAnnots_litArgsToOpExpr_ground _ xs ot h with h | h
+    · simp only [LExpr.opAnnots, Option.toList, List.map_cons, List.map_nil,
+        List.mem_singleton] at h
+      subst h
+      exact freeVars_mkArrow'_sorts s as
+    · exact h
+  | .intConst _, ot, h | .strConst _ _, ot, h | .rationalConst _, ot, h | .bitvecConst _ _, ot, h
+  | .boolConst _, ot, h => by simp [litToOpExpr] at h
+
+/-- An operator annotation of `litEntriesToOpExpr` is one of the base, or has no type variable
+    when the key and value types have none. -/
+private theorem opAnnots_litEntriesToOpExpr_ground : ∀ (kt vt : LMonoTy) (base : Expression.Expr)
+    (xs : List (LConst × LConst)), LMonoTy.freeVars kt = [] → LMonoTy.freeVars vt = [] →
+    ∀ ot ∈ (litEntriesToOpExpr kt vt base xs).opAnnots,
+      ot ∈ base.opAnnots ∨ LMonoTy.freeVars ot.2 = []
+  | _, _, _, [], _, _, ot, h => .inl h
+  | kt, vt, base, (key, x) :: rest, hk, hv, ot, h => by
+    simp only [litEntriesToOpExpr, LExpr.opAnnots, List.mem_append, Option.toList,
+      List.map_cons, List.map_nil, List.mem_singleton] at h
+    rcases h with ((rfl | h) | h) | h
+    · exact .inr (by simp [LMonoTy.freeVars, LMonoTys.freeVars, hk, hv])
+    · exact opAnnots_litEntriesToOpExpr_ground kt vt base rest hk hv ot h
+    · exact .inr (opAnnots_litToOpExpr_ground key ot h)
+    · exact .inr (opAnnots_litToOpExpr_ground x ot h)
+
+/-- An operator annotation of `litArgsToOpExpr` is one of the function, or has no type
+    variable. -/
+private theorem opAnnots_litArgsToOpExpr_ground : ∀ (f : Expression.Expr) (xs : List LConst),
+    ∀ ot ∈ (litArgsToOpExpr f xs).opAnnots, ot ∈ f.opAnnots ∨ LMonoTy.freeVars ot.2 = []
+  | _, [], ot, h => .inl h
+  | f, x :: rest, ot, h => by
+    simp only [litArgsToOpExpr] at h
+    rcases opAnnots_litArgsToOpExpr_ground _ rest ot h with h | h
+    · simp only [LExpr.opAnnots, List.mem_append] at h
+      rcases h with h | h
+      · exact .inl h
+      · exact .inr (opAnnots_litToOpExpr_ground x ot h)
+    · exact .inr h
+
+/-- An operator annotation of `litElemsToOpExpr` is one of the accumulator, or has no type
+    variable when the element type has none. -/
+private theorem opAnnots_litElemsToOpExpr_ground : ∀ (et : LMonoTy) (acc : Expression.Expr)
+    (xs : List LConst), LMonoTy.freeVars et = [] →
+    ∀ ot ∈ (litElemsToOpExpr et acc xs).opAnnots, ot ∈ acc.opAnnots ∨ LMonoTy.freeVars ot.2 = []
+  | _, _, [], _, ot, h => .inl h
+  | et, acc, x :: rest, he, ot, h => by
+    simp only [litElemsToOpExpr] at h
+    rcases opAnnots_litElemsToOpExpr_ground _ _ rest he ot h with h | h
+    · simp only [LExpr.opAnnots, List.mem_append, Option.toList, List.map_cons, List.map_nil,
+        List.mem_singleton] at h
+      rcases h with (rfl | h) | h
+      · exact .inr (by simp [LMonoTy.freeVars, LMonoTys.freeVars, he])
+      · exact .inl h
+      · exact .inr (opAnnots_litToOpExpr_ground x ot h)
+    · exact .inr h
+end
+
+/-- `litElemsToOpExpr` is `seqBuildExpr` at the default metadata, on the expressions of the
+    constants. -/
+theorem litElemsToOpExpr_eq_seqBuildExpr (et : LMonoTy) (acc : Expression.Expr)
+    (xs : List LConst) :
+    litElemsToOpExpr et acc xs = seqBuildExpr default et acc (xs.map litToOpExpr) := by
+  induction xs generalizing acc with
+  | nil => simp [litElemsToOpExpr, seqBuildExpr]
+  | cons x rest ih => simp only [litElemsToOpExpr, seqBuildExpr, List.map_cons]; exact ih _
 
 end -- public section
 end Core

@@ -194,9 +194,6 @@ leaves the trace alone.  The completeness dual of `InterpObs.choose_sound`. -/
              ∧ (v = HasBool.ffVal f → InterpLang.boolLit? r = some false)
              ∧ obs.trace st' = obs.trace st
 
-/-- The empty choice record. -/
-@[expose] def ChoiceRecord.bot (P : PureExpr) : ChoiceRecord P := fun _ _ _ _ => False
-
 /-- **Choice resolution is free for a choice-free derivation.**  Every observation resolves
 the empty choice record, at every reader config: a record that prescribes no value puts no
 requirement on `choose`. -/
@@ -224,6 +221,16 @@ structure ChooseFollows (obs : InterpObs P m) (cfgr : obs.Cfg) (f : P.Factory) (
     obs.run (InterpEffects.emit (P := P) ev) cfgr st = (.ok u, st') → Pending st cs →
     Pending st' cs
 
+/-- **Choice resolution follows any choice sequence**: `choose` resolving `R` follows `R` with no
+    constraint on the pending choices. -/
+theorem ChooseResolves.toFollows {obs : InterpObs P m} {cfgr : obs.Cfg} {F : P.Factory}
+    {R : ChoiceRecord P} (h : ChooseResolves obs cfgr F R) :
+    ChooseFollows obs cfgr F R (fun _ _ => True) where
+  choose σr σ ty v _ st hσ _ hR := by
+    obtain ⟨r, st', h1, h2, h3, h4, h5⟩ := h σr σ ty v st hσ hR
+    exact ⟨r, st', h1, h2, h3, h4, h5, trivial⟩
+  emit _ _ _ _ _ _ _ := trivial
+
 /-- **No pending choice is free.**  Every observation follows the empty choice sequence. -/
 theorem chooseFollows_nil (obs : InterpObs P m) (cfgr : obs.Cfg) (R : ChoiceRecord P) :
     ChooseFollows obs cfgr F R (fun _ cs => cs = []) := ⟨nofun, fun _ _ _ _ _ _ h => h⟩
@@ -238,6 +245,32 @@ variable {P : PureExpr} {m : Type → Type}
 variable [HasBool P] [HasBoolOps P] [HasFvar P] [DecidableEq P.Expr] [DecidableEq P.Ident]
     [InterpLang P] [Monad m] [LawfulMonad m] [InterpEffects P m]
     [MonadExcept StopReason m]
+
+omit [HasBoolOps P] [HasFvar P] [LawfulMonad m] in
+/-- **A nondeterministic jump follows the pending choices**, when `choose` follows them
+    (`ChooseFollows`): from a state whose next pending choice is the Boolean `b`, which `R`
+    allows at the store, `choose` at the Boolean type gives a runtime Boolean of value `b`,
+    leaves the trace alone and pops the choice. The form `runInterpCFG_follows_fam` takes for a
+    jump. -/
+theorem ChooseFollows.jump {obs : InterpObs P m} {cfgr : obs.Cfg} {F : P.Factory}
+    {R : ChoiceRecord P} {Pending : obs.St → List P.Val → Prop}
+    (hf : ChooseFollows obs cfgr F R Pending) :
+    ∀ (σ : IStore P) (b : Bool) (o : List P.Val) (st : obs.St), RStore.Denoting F σ.get →
+      R F (InterpLang.absStore F σ.get) HasBool.boolTy
+        (if b then HasBool.ttVal F else HasBool.ffVal F) →
+      Pending st ((if b then HasBool.ttVal F else HasBool.ffVal F) :: o) → ∃ r st',
+        obs.run (InterpEffects.choose (P := P) (InterpLang.rfactory F) σ.get HasBool.boolTy)
+          cfgr st = (.ok r, st') ∧ InterpLang.boolLit? r = some b ∧ Pending st' o ∧
+          obs.trace st' = obs.trace st := by
+  intro σ b o st hσ hR hp
+  cases b
+  · obtain ⟨r, st', h1, -, -, hff, htr, hp'⟩ :=
+      hf.choose σ.get _ _ _ o st (storeDenotes_absStore hσ) hp hR
+    exact ⟨r, st', h1, hff rfl, hp', htr⟩
+  · obtain ⟨r, st', h1, -, htt, -, htr, hp'⟩ :=
+      hf.choose σ.get _ _ _ o st (storeDenotes_absStore hσ) hp hR
+    exact ⟨r, st', h1, htt rfl, hp', htr⟩
+
 
 /-- **The per-step completeness obligation**, dual to `StepInterpSoundGeneric`:
 every engine-realizable step out of the abstraction of a tracked configuration `cfg` is
@@ -716,7 +749,7 @@ private theorem IConfig.seqs_peel {CmdT : Type} [CmdDefs P CmdT] (F : P.Factory)
   | zero =>
     refine ⟨c, rfl, rfl, rfl, fun _ _ h => ?_⟩
     have hnd := IConfig.not_done_of_abs h
-    rw [stepInterp.eq_19 _ _ _ _ hnd.1 hnd.2, map_eq_pure_bind]
+    rw [stepInterp.eq_18 _ _ _ _ hnd.1 hnd.2, map_eq_pure_bind]
     congr 1
     funext i
     cases i <;> rfl
@@ -726,7 +759,7 @@ private theorem IConfig.seqs_peel {CmdT : Type} [CmdDefs P CmdT] (F : P.Factory)
     · rcases hd with ⟨e, rfl⟩ | ⟨l, e, rfl⟩ <;> cases k <;> simp [stepInterp, IConfig.seqNil]
     have hnt : ∀ e, c ≠ .terminal e := fun e h => hd (.inl ⟨e, h⟩)
     have hex : ∀ l e, c ≠ .exiting l e := fun l e h => hd (.inr ⟨l, e, h⟩)
-    rw [stepInterp.eq_19 _ _ _ _ hnt hex, stepInterp.eq_19 _ _ _ _ hnt hex, map_bind]
+    rw [stepInterp.eq_18 _ _ _ _ hnt hex, stepInterp.eq_18 _ _ _ _ hnt hex, map_bind]
     congr 1
     funext i
     cases i <;> simp [IConfig.seqNil, Nat.add_assoc]
@@ -812,9 +845,6 @@ private theorem stepInterp_admin_complete {CmdT : Type} [CmdDefs P CmdT] (obs : 
   | step_exit =>
     obtain ⟨ie, rfl, rfl⟩ := (IConfig.abs_eq_stmt ..).1 hx
     exact ⟨0, .exiting _ ie, rfl, hd, trivial, rfl, fun _ _ _ _ _ _ _ => by simp [stepInterp]⟩
-  | step_typeDecl =>
-    obtain ⟨ie, rfl, rfl⟩ := (IConfig.abs_eq_stmt ..).1 hx
-    exact ⟨0, .terminal ie, rfl, hd, trivial, rfl, fun _ _ _ _ _ _ _ => by simp [stepInterp]⟩
   | @step_ite_true g tss ess md ρ hc hok | @step_ite_false g tss ess md ρ hc hok =>
     obtain ⟨ie, rfl, rfl⟩ := (IConfig.abs_eq_stmt ..).1 hx
     obtain ⟨n, r, hb, -⟩ := hok.1 _ _ (storeDenotes_absStore hd.1) hc
@@ -1275,7 +1305,7 @@ theorem runInterp_complete_follows_param {CmdT : Type} [CmdDefs P CmdT] (obs : I
 @[expose] def OracleCmdEngE (R : ChoiceRecord P) : OracleCmdParamRel P (Cmd P) :=
   fun f σ c σ' evs o o' => EvalCmdEngE P R f σ c σ' evs ∧
     ((CmdDeterministic c = true ∧ o' = o) ∨ ∃ x v, o = v :: o' ∧ σ' x = some v ∧
-      ((∃ ty md, c = .init x ty .nondet md) ∨ ∃ md, c = .set x .nondet md))
+      ((∃ ty md, c = .init x ty .nondet md) ∨ ∃ md, c = .set (P.ofIdent x) .nondet md))
 
 omit [HasBoolOps P] in
 /-- An oracle-reading base-command evaluation whose events satisfy `Q` is performed by
@@ -1331,14 +1361,20 @@ theorem oracleCmdEngE_follows (obs : InterpObs P m) (cfgr : obs.Cfg) {F : P.Fact
       refine ⟨0, σ.update x r, s, by simp [InterpLang.absStore_update _ _ hr],
         by simpa using hd.update _ hr, fun _ _ => ?_, h3, traceExt_of_eq h2⟩
       simp [stepBaseCmdStore, hn x hx0, h1]
-    · cases he with | eval_set_nondet hx0 hty hR _ hok =>
-      obtain rfl : _ = v := by simpa [SemanticStore.update] using hx
-      obtain ⟨ro, hro, -⟩ := hs _ _ hx0
-      obtain ⟨r, s, h1, hr, -, -, h2, h3⟩ := hf.choose σ.get _ _ _ _ st hsd hst hR
-      obtain ⟨hv, ht⟩ := hok σ.get ro r hsd hro hr
-      refine ⟨0, σ.update x r, s, by simp [InterpLang.absStore_update _ _ hr],
-        by simpa using hd.update _ hr, fun _ _ => ?_, h3, traceExt_of_eq h2⟩
-      simp [stepBaseCmdStore, hro, hty σ.get ro hsd hro, h1, hv, ht]
+    · generalize hcmd : Cmd.set (P.ofIdent x) ExprOrNondet.nondet md = c at he
+      cases he with
+      | eval_set_nondet hx0 hty hR _ hok =>
+        simp only [Cmd.set.injEq] at hcmd
+        obtain ⟨hl, -, rfl⟩ := hcmd
+        obtain rfl := P.ofIdent_inj hl
+        obtain rfl : _ = v := by simpa [SemanticStore.update] using hx
+        obtain ⟨ro, hro, -⟩ := hs _ _ hx0
+        obtain ⟨r, s, h1, hr, -, -, h2, h3⟩ := hf.choose σ.get _ _ _ _ st hsd hst hR
+        obtain ⟨hv, ht⟩ := hok σ.get ro r hsd hro hr
+        refine ⟨0, σ.update x r, s, by simp [InterpLang.absStore_update _ _ hr],
+          by simpa using hd.update _ hr, fun _ _ => ?_, h3, traceExt_of_eq h2⟩
+        simp [stepBaseCmdStore, hro, hty σ.get ro hsd hro, h1, hv, ht]
+      | _ => simp at hcmd
 
 /-- **Whole-run completeness along a choice sequence, for base commands.**  If an oracle-reading run
     of the base-command semantics from the abstraction of a tracked configuration `start` resolves

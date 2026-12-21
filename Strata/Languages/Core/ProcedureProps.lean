@@ -20,6 +20,7 @@ public import Strata.Languages.Core.WF
 import all Strata.Languages.Core.CallWF
 import Strata.Util.OrderedSetProps
 import Strata.DL.Imperative.MetaDataProps
+import Strata.DL.Imperative.BasicBlockProps
 import Strata.Util.ListMapProps
 import Strata.Languages.Core.StatementProps
 import Strata.DL.Lambda.LExprWFProps
@@ -49,12 +50,15 @@ Key results:
 - `DetCFG.mapCmdsGuards_targets` — mapping a control-flow graph's commands and guards keeps
   each block's label and branch targets; `DetCFG.lookup_mapCmdsGuards` — its block at a label is
   the map of the original's.
+- `Procedure.calledProcedureNames_eraseAnnots` — erasing a procedure's annotations keeps the
+  procedures it calls.
 - `DetCFG.mapCmdsGuards_calledProcedureNames` — mapping its commands by a map that keeps each
   command's callees keeps the procedures the graph calls.
 - `DetCFG.mapCmdsGuards_eq_of_blocksRel` — control-flow graphs with related blocks agree after
   mapping their commands, guards and block metadata expressions by functions that identify
   related ones.
 - `Procedure.oldAliases_mem` — every alias `(old x, x)` has `x` among the parameters.
+- `instantiateTypes_noCalls` — instantiating a call-free procedure keeps it call-free.
 - `Procedure.instantiateTypes_of_typeArgs_nil` — a monomorphic procedure's only instance is
   itself, at `[]`, and `Procedure.instantiateTypes_of_typeArgs_singleton` (with
   `_singleton_inv`) gives the instances of a procedure with one type parameter, and
@@ -83,6 +87,11 @@ Key results:
   `Transform.typedInputExprs_getElem?`, `Transform.typedInputArgExpr_fvars`;
   `callEntry_output_slot` (an output formal holds the value of the result variable at its
   position) and `typedInputExprs_length` (one input expression per input formal).
+  `CallEntry.domIn_entryScope`: the frame binds only the callee's entry scope, whose members
+  `Procedure.mem_entryScope_of_input`, `Procedure.mem_entryScope_of_output` and
+  `Procedure.mkOld_mem_entryScope` name, and which depends only on the header
+  (`Procedure.entryScope_of_header_eq`, `Procedure.entryScope_eq_of_keys`), and which an
+  instance of the procedure keeps (`Procedure.entryScope_of_instantiateTypes`).
 - `Procedure.Spec.updateCheckExprs_map` — replacing the expressions of checks by their images.
 -/
 
@@ -97,6 +106,19 @@ theorem Procedure.Header.keys_getInoutParams (h : Procedure.Header) :
     ListMap.keys h.getInoutParams = Imperative.Calls.inoutParams (P := Expression) h :=
   listMap_keys_filter _ _
 
+/-- A name is an in-out parameter exactly when it is both an input and an output. -/
+theorem Procedure.Header.mem_keys_getInoutParams (h : Procedure.Header) (g : CoreIdent) :
+    g ∈ h.getInoutParams.keys ↔ g ∈ h.inputs.keys ∧ g ∈ h.outputs.keys := by
+  unfold Procedure.Header.getInoutParams Core.getInoutParams
+  rw [listMap_keys_filter _ h.inputs]
+  simp only [List.mem_filter, List.contains_iff_mem]
+
+/-- No input or output of a header whose `old` names are fresh is the `old` name of one of its
+    in-out parameters. -/
+theorem Procedure.Header.oldNamesFresh.inout {h : Procedure.Header} (hf : h.oldNamesFresh) :
+    ∀ g ∈ h.getInoutParams.keys, CoreIdent.mkOld g.name ∉ h.inputs.keys ++ h.outputs.keys :=
+  fun g hg => hf g ((Procedure.Header.mem_keys_getInoutParams h g).1 hg).1
+
 /-- Saving `old` copies of the in-out parameters of a procedure whose inputs and outputs are not
     named like such copies leaves every input and output slot unchanged. -/
 theorem Procedure.withOldSnapshots_inoutParams_eq {p : Procedure}
@@ -110,17 +132,10 @@ theorem Procedure.withOldSnapshots_inoutParams_eq {p : Procedure}
   have hg1 : g ∈ p.header.getInoutParams.keys := by
     rw [Procedure.Header.keys_getInoutParams]
     exact hg
-  refine hold g hg1 ?_
+  refine hold.inout g hg1 ?_
   have hgz' : CoreIdent.mkOld g.name = z := hgz
   rw [hgz']
   exact hz
-
-/-- A name is an in-out parameter exactly when it is both an input and an output. -/
-theorem Procedure.Header.mem_keys_getInoutParams (h : Procedure.Header) (g : CoreIdent) :
-    g ∈ h.getInoutParams.keys ↔ g ∈ h.inputs.keys ∧ g ∈ h.outputs.keys := by
-  unfold Procedure.Header.getInoutParams Core.getInoutParams
-  rw [listMap_keys_filter _ h.inputs]
-  simp only [List.mem_filter, List.contains_iff_mem]
 
 /-- A procedure's entry scope lists its inputs, its outputs, then `old x` for each in-out
     parameter `x`. -/
@@ -141,6 +156,36 @@ theorem Procedure.mem_entryScope (proc : Procedure) (x : CoreIdent) :
         x = CoreIdent.mkOld y.name := by
   rw [Procedure.entryScope_eq, List.mem_append, List.mem_append, List.mem_map]
   simp only [Procedure.Header.mem_keys_getInoutParams, eq_comm (a := x)]
+
+/-- Procedures with the same header have the same entry scope. -/
+theorem Procedure.entryScope_of_header_eq {p q : Procedure} (h : p.header = q.header) :
+    p.entryScope = q.entryScope := by
+  simp [Procedure.entryScope, Procedure.paramTys, h]
+
+/-- Procedures whose inputs, outputs and in-out parameters have the same names have the same
+    entry scope. -/
+theorem Procedure.entryScope_eq_of_keys {p q : Procedure}
+    (hi : ListMap.keys p.header.inputs = ListMap.keys q.header.inputs)
+    (ho : ListMap.keys p.header.outputs = ListMap.keys q.header.outputs)
+    (hio : ListMap.keys p.header.getInoutParams = ListMap.keys q.header.getInoutParams) :
+    p.entryScope = q.entryScope := by
+  rw [Procedure.entryScope_eq, Procedure.entryScope_eq, hi, ho, hio]
+
+/-- An input of a procedure is in its entry scope. -/
+theorem Procedure.mem_entryScope_of_input {p : Procedure} {x : Expression.Ident}
+    (h : x ∈ ListMap.keys p.header.inputs) : x ∈ p.entryScope :=
+  (Procedure.mem_entryScope _ _).2 (.inl (.inl h))
+
+/-- An output of a procedure is in its entry scope. -/
+theorem Procedure.mem_entryScope_of_output {p : Procedure} {x : Expression.Ident}
+    (h : x ∈ ListMap.keys p.header.outputs) : x ∈ p.entryScope :=
+  (Procedure.mem_entryScope _ _).2 (.inl (.inr h))
+
+/-- The `old` copy of an in-out parameter of a procedure is in its entry scope. -/
+theorem Procedure.mkOld_mem_entryScope {p : Procedure} {x : Expression.Ident}
+    (h : x ∈ ListMap.keys p.header.getInoutParams) : CoreIdent.mkOld x.name ∈ p.entryScope :=
+  (Procedure.mem_entryScope _ _).2
+    (.inr ⟨x, (Procedure.Header.mem_keys_getInoutParams _ x).1 h, rfl⟩)
 
 /-- The keys of Core's output-only formals are the generic `Calls.outputOnlyParams`. -/
 theorem Procedure.Header.keys_getOutputOnlyParams (h : Procedure.Header) :
@@ -239,10 +284,7 @@ theorem DetCFG.mapCmdsGuards_targets (g : DetCFG) (fc : Command → Command)
     (DetCFG.mapCmdsGuards g fc fe).blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) =
       g.blocks.map fun lb => (lb.1, lb.2.transfer.targets) := by
   simp only [DetCFG.mapCmdsGuards, List.map_map]
-  refine List.map_congr_left fun ⟨l, b⟩ _ => ?_
-  cases h : b.transfer <;>
-    simp [h, Imperative.DetTransferCmd.mapGuard_condGoto, Imperative.DetTransferCmd.mapGuard_finish,
-      Imperative.DetTransferCmd.targets]
+  exact List.map_congr_left fun ⟨l, b⟩ _ => by simp
 
 /-- The block a graph with its commands, guards and metadata mapped has at a label is the map of
     the original's block there. -/
@@ -254,7 +296,7 @@ theorem DetCFG.lookup_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
   show List.lookup t (g.blocks.map fun p =>
     (p.1, { p.2 with cmds := p.2.cmds.map fc, md := p.2.md.mapExprs fe,
                      transfer := p.2.transfer.mapGuard fe })) = _
-  exact List.lookup_map_snd_map (fun _ (blk : Imperative.DetBlock String Command Expression) =>
+  exact List.lookup_map_snd_map (fun _ (blk : Imperative.BasicBlock String Command Expression) =>
     { blk with cmds := blk.cmds.map fc, md := blk.md.mapExprs fe,
                transfer := blk.transfer.mapGuard fe }) t g.blocks
 
@@ -274,10 +316,19 @@ theorem DetCFG.lookup_mapCmdsGuards_initVars {g : DetCFG} {fc : Command → Comm
     has one at. -/
 theorem DetCFG.lookup_mapCmdsGuards_isSome {g : DetCFG} {fc : Command → Command}
     {fe : Expression.Expr → Expression.Expr} {t : String}
-    {b : Imperative.DetBlock String Command Expression}
+    {b : Imperative.BasicBlock String Command Expression}
     (hb : g.blocks.lookup t = some b) :
     ∃ b', (DetCFG.mapCmdsGuards g fc fe).blocks.lookup t = some b' :=
   ⟨_, by rw [DetCFG.lookup_mapCmdsGuards, hb]; rfl⟩
+
+/-- Erasing a procedure's annotations keeps the procedures it calls. -/
+theorem Procedure.calledProcedureNames_eraseAnnots (q : Procedure) :
+    q.eraseAnnots.calledProcedureNames = q.calledProcedureNames := by
+  rcases q with ⟨h, sp, b⟩
+  cases b <;> simp only [Procedure.eraseAnnots, Procedure.calledProcedureNames,
+    Procedure.Body.calledProcedureNames, DetCFG.eraseAnnots]
+  · exact Statements.calledProcedureNames_eraseAnnots _
+  · exact DetCFG.mapCmdsGuards_calledProcedureNames _ _ _ Command.calledProcedureNames_eraseAnnots
 
 /-- A procedure's callees are exactly the callees of its body. -/
 @[simp] theorem Procedure.calledProcedureNames_eq_body (p : Procedure) :
@@ -293,21 +344,24 @@ def DetCFG.CmdsRel (R : Command → Command → Prop) (c c' : DetCFG) : Prop :=
 
 /-- Two block transfers branch or finish alike: the same targets and metadata, and guards related
     by `G`. -/
-def DetTransferRel (G : Expression.Expr → Expression.Expr → Prop) :
-    Imperative.DetTransferCmd String Expression → Imperative.DetTransferCmd String Expression →
+def DetCFG.TransferRel (G : Expression.Expr → Expression.Expr → Prop) :
+    Imperative.TransferCmd String Expression → Imperative.TransferCmd String Expression →
     Prop
   | .condGoto p lt lf md, .condGoto p' lt' lf' md' => G p p' ∧ lt = lt' ∧ lf = lf' ∧ md = md'
   | .finish md, .finish md' => md = md'
+  | .nondetGoto lt lf md, .nondetGoto lt' lf' md' => lt = lt' ∧ lf = lf' ∧ md = md'
   | _, _ => False
 
 /-- Transfers that branch or finish alike have the same targets. -/
-theorem DetTransferRel.targets_eq {G : Expression.Expr → Expression.Expr → Prop} :
-    ∀ {t t' : Imperative.DetTransferCmd String Expression}, DetTransferRel G t t' →
+theorem DetCFG.TransferRel.targets_eq {G : Expression.Expr → Expression.Expr → Prop} :
+    ∀ {t t' : Imperative.TransferCmd String Expression}, DetCFG.TransferRel G t t' →
       t.targets = t'.targets
   | .condGoto _ _ _ _, .condGoto _ _ _ _, ⟨_, rfl, rfl, _⟩ => rfl
   | .finish _, .finish _, _ => rfl
-  | .condGoto _ _ _ _, .finish _, h => h.elim
-  | .finish _, .condGoto _ _ _ _, h => h.elim
+  | .nondetGoto _ _ _, .nondetGoto _ _ _, ⟨rfl, rfl, _⟩ => rfl
+  | .condGoto _ _ _ _, .finish _, h | .condGoto _ _ _ _, .nondetGoto _ _ _, h
+  | .finish _, .condGoto _ _ _ _, h | .finish _, .nondetGoto _ _ _, h
+  | .nondetGoto _ _ _, .condGoto _ _ _ _, h | .nondetGoto _ _ _, .finish _, h => h.elim
 
 /-- `c'` has the blocks of `c` with the same labels in the same order and the same entry; each
     command of `c'` is related by `R` to the command of `c` at the same position, each transfer
@@ -316,7 +370,7 @@ def DetCFG.BlocksRel (R : Command → Command → Prop)
     (G : Expression.Expr → Expression.Expr → Prop) (c c' : DetCFG) : Prop :=
   c'.entry = c.entry ∧
   List.Rel₂ (fun lb lb' => lb.1 = lb'.1 ∧ List.Rel₂ R lb.2.cmds lb'.2.cmds ∧
-    DetTransferRel G lb.2.transfer lb'.2.transfer ∧ Imperative.MetaData.Rel G lb.2.md lb'.2.md)
+    DetCFG.TransferRel G lb.2.transfer lb'.2.transfer ∧ Imperative.MetaData.Rel G lb.2.md lb'.2.md)
     c.blocks c'.blocks
 
 /-- Control-flow graphs whose blocks are related by `BlocksRel` agree after mapping their
@@ -347,15 +401,24 @@ theorem DetCFG.mapCmdsGuards_eq_of_blocksRel {R : Command → Command → Prop}
     cases tr' with
     | condGoto p' lt' lf' md' =>
       obtain ⟨hguard, rfl, rfl, rfl⟩ := htr
-      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto, hG p p' hguard, hmdEq]
+      simp only [hcmds, Imperative.TransferCmd.mapGuard_condGoto, hG p p' hguard, hmdEq]
     | finish md' => exact htr.elim
+    | nondetGoto _ _ _ => exact htr.elim
   | finish md =>
     cases tr' with
     | condGoto p' lt' lf' md' => exact htr.elim
     | finish md' =>
-      simp only [DetTransferRel] at htr
+      simp only [DetCFG.TransferRel] at htr
       subst htr
-      simp only [hcmds, Imperative.DetTransferCmd.mapGuard_finish, hmdEq]
+      simp only [hcmds, Imperative.TransferCmd.mapGuard_finish, hmdEq]
+    | nondetGoto _ _ _ => exact htr.elim
+  | nondetGoto lt lf md =>
+    cases tr' with
+    | condGoto _ _ _ _ => exact htr.elim
+    | finish _ => exact htr.elim
+    | nondetGoto lt' lf' md' =>
+      obtain ⟨rfl, rfl, rfl⟩ := htr
+      simp only [hcmds, Imperative.TransferCmd.mapGuard_nondetGoto, hmdEq]
 
 /-- Mapping the commands and branch guards of a control-flow graph relates each command to its
     image. -/
@@ -382,8 +445,9 @@ theorem DetCFG.mapCmdsGuards_id {fc : Command → Command}
   have hcmds : cmds.map fc = cmds := List.map_id'' hfc cmds
   have hmd : md.mapExprs fe = md := by
     rw [show fe = id from funext hfe]; exact Imperative.MetaData.mapExprs_id md
-  cases tr <;> simp only [hcmds, Imperative.DetTransferCmd.mapGuard_condGoto,
-    Imperative.DetTransferCmd.mapGuard_finish, hfe, hmd]
+  cases tr <;> simp only [hcmds, Imperative.TransferCmd.mapGuard_condGoto,
+    Imperative.TransferCmd.mapGuard_finish,
+      Imperative.TransferCmd.mapGuard_nondetGoto, hfe, hmd]
 
 /-- A command relation that implies another lifts to control-flow graphs. -/
 theorem DetCFG.CmdsRel.imp {R S : Command → Command → Prop} (hRS : ∀ x y, R x y → S x y)
@@ -411,13 +475,13 @@ theorem DetCFG.CmdsRel.flatMap_eq {α : Type} {R : Command → Command → Prop}
     second. -/
 private theorem blocksRel_lookup_aux {Q : Command → Command → Prop}
     {G : Expression.Expr → Expression.Expr → Prop} :
-    ∀ {bs bs' : List (String × Imperative.DetBlock String Command Expression)},
+    ∀ {bs bs' : List (String × Imperative.BasicBlock String Command Expression)},
       List.Rel₂ (fun lb lb' => lb.1 = lb'.1 ∧ List.Rel₂ Q lb.2.cmds lb'.2.cmds ∧
-        DetTransferRel G lb.2.transfer lb'.2.transfer ∧
+        DetCFG.TransferRel G lb.2.transfer lb'.2.transfer ∧
           Imperative.MetaData.Rel G lb.2.md lb'.2.md) bs bs' →
       ∀ t, ((∀ b', bs'.lookup t = some b' →
           ∃ b, bs.lookup t = some b ∧ List.Rel₂ Q b.cmds b'.cmds ∧
-            DetTransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
+            DetCFG.TransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
         ((bs.lookup t).isSome = true → (bs'.lookup t).isSome = true))
   | _, _, .nil, _ => ⟨fun _ h => by simp at h, fun h => by simp at h⟩
   | (l, b) :: bs, (l', b') :: bs', .cons ⟨hl, hcs, htr, hmd⟩ hrest, t => by
@@ -442,14 +506,14 @@ theorem DetCFG.BlocksRel.lookup {Q : Command → Command → Prop}
     (t : String) :
     (∀ b', c'.blocks.lookup t = some b' →
         ∃ b, c.blocks.lookup t = some b ∧ List.Rel₂ Q b.cmds b'.cmds ∧
-          DetTransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
+          DetCFG.TransferRel G b.transfer b'.transfer ∧ Imperative.MetaData.Rel G b.md b'.md) ∧
       ((c.blocks.lookup t).isSome = true → (c'.blocks.lookup t).isSome = true) :=
   blocksRel_lookup_aux h.2 t
 
 /-- Every command of the second of two control-flow graphs with corresponding commands
     corresponds to a command of the first. -/
 theorem DetCFG.CmdsRel.exists_of_mem {R : Command → Command → Prop} {c c' : DetCFG}
-    (h : DetCFG.CmdsRel R c c') {lb' : String × Imperative.DetBlock String Command Expression}
+    (h : DetCFG.CmdsRel R c c') {lb' : String × Imperative.BasicBlock String Command Expression}
     (hlb : lb' ∈ c'.blocks) {y : Command} (hy : y ∈ lb'.2.cmds) : ∃ x, R x y := by
   obtain ⟨lb, -, -, hcmds⟩ := List.Rel₂.exists_of_mem_right h hlb
   obtain ⟨x, -, hxy⟩ := List.Rel₂.exists_of_mem_right hcmds hy
@@ -573,18 +637,27 @@ theorem Procedure.instantiateTypes_keys {proc inst : Procedure} {tys : List Expr
   obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 h
   exact ⟨ListMap.keys_map_values _ _, ListMap.keys_map_values _ _⟩
 
-/-- No parameter of an instance of a procedure is named like the saved starting value of an
-    in-out parameter when none of the procedure's is. -/
+/-- An instance of a procedure has the procedure's entry scope. -/
+theorem Procedure.entryScope_of_instantiateTypes {proc inst : Procedure}
+    {tys : List Expression.Ty} (h : proc.instantiateTypes tys = some inst) :
+    inst.entryScope = proc.entryScope := by
+  obtain ⟨hin, hout⟩ := Procedure.instantiateTypes_keys h
+  refine Procedure.entryScope_eq_of_keys hin hout ?_
+  have hk : ∀ q : Procedure, ListMap.keys q.header.getInoutParams =
+      (ListMap.keys q.header.inputs).filter fun x => (ListMap.keys q.header.outputs).contains x :=
+    fun q => Procedure.Header.keys_getInoutParams q.header
+  rw [hk, hk, hin, hout]
+
+/-- No parameter of an instance of a procedure is the `old` name of one of its input or in-out
+    parameters when none of the procedure's is. -/
 theorem Procedure.instantiateTypes_oldNamesFresh {proc inst : Procedure}
     {tys : List Expression.Ty} (h : proc.instantiateTypes tys = some inst)
     (hold : proc.header.oldNamesFresh) : inst.header.oldNamesFresh := by
   obtain ⟨hin, hout⟩ := Procedure.instantiateTypes_keys h
   intro g hg
-  have hg' : g ∈ proc.header.getInoutParams.keys := by
-    rw [Procedure.Header.mem_keys_getInoutParams] at hg ⊢
-    rwa [hin, hout] at hg
   rw [hin, hout]
-  exact hold g hg'
+  rw [hin] at hg
+  exact hold g hg
 
 /-- A procedure has an instance at `tys` only if it has no type parameters, or `tys` has as many
     types as the procedure has type parameters. -/
@@ -664,8 +737,9 @@ theorem Procedure.mapTys_id (proc : Procedure) (typeArgs : List Lambda.TyIdentif
       congr 1
       exact List.map_id'' (fun ⟨l, b⟩ => by cases b with
         | mk cmds tr md => cases tr <;>
-            simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
-              Imperative.DetTransferCmd.mapGuard_finish, id_eq] <;>
+            simp only [Imperative.TransferCmd.mapGuard_condGoto,
+              Imperative.TransferCmd.mapGuard_finish,
+      Imperative.TransferCmd.mapGuard_nondetGoto, id_eq] <;>
             rw [Imperative.MetaData.mapExprs_id]) blocks
     simp only [Procedure.mapTys, id_eq, List.map_id_fun', Lambda.mapExprTys_id, hcfg,
       Imperative.Procedure.mk.injEq, and_true]
@@ -897,16 +971,17 @@ theorem Procedure.bodyCollect_noExprs_eq_cmds {β : Type} (ft : LMonoTy → List
   | .structured ss _ =>
     simp only [bodyCollect, bodyCmds, stmtsCollect_noExprs_eq_cmds ft ss]
   | .cfg c _ =>
-    have hblk : ∀ x : String × Imperative.DetBlock String Command Expression,
+    have hblk : ∀ x : String × Imperative.BasicBlock String Command Expression,
         x.2.md.exprs.flatMap (fun _ => ([] : List β)) ++
           x.2.cmds.flatMap (cmdCollect (fun _ => []) ft) ++
           (match x.2.transfer with
             | .condGoto _ _ _ _ => ([] : List β)
-            | .finish _ => []) = x.2.cmds.flatMap (cmdCollect (fun _ => []) ft) := by
+            | .finish _ | .nondetGoto .. => []) =
+            x.2.cmds.flatMap (cmdCollect (fun _ => []) ft) := by
       intro x
       rw [flatMap_const_nil]
       cases x.2.transfer <;> simp only [List.nil_append, List.append_nil]
-    have hsum : ∀ bs : List (String × Imperative.DetBlock String Command Expression),
+    have hsum : ∀ bs : List (String × Imperative.BasicBlock String Command Expression),
         bs.flatMap (fun x => x.2.cmds.flatMap (cmdCollect (fun _ => []) ft)) =
           (bs.flatMap fun x => x.2.cmds).flatMap (cmdCollect (fun _ => []) ft) := by
       intro bs
@@ -943,6 +1018,47 @@ theorem Procedure.procCollect_flatMap {β γ : Type} (fe : Expression.Expr → L
       (procCollect fe ft proc).flatMap h := by
   simp only [procCollect, Procedure.bodyCollect_flatMap, List.flatMap_append,
     List.flatMap_assoc]
+
+/-- Mapping the expressions of a procedure by `E` (`Procedure.mapExprs`) keeps what
+    `procCollect` lists, when `fe` collects the same from `E e` as from `e`. -/
+theorem Procedure.procCollect_mapExprs {β : Type} {fe : Expression.Expr → List β}
+    {ft : LMonoTy → List β} {E : Expression.Expr → Expression.Expr} (hE : ∀ e, fe (E e) = fe e)
+    (proc : Procedure) : procCollect fe ft (proc.mapExprs E) = procCollect fe ft proc := by
+  have hchk : ∀ cs : ListMap CoreLabel Procedure.Check,
+      (ListMap.values (List.map (fun p => (p.1,
+        (⟨E p.2.expr, p.2.attr, p.2.md⟩ : Procedure.Check))) cs)).flatMap
+          (fun chk => fe chk.expr) = cs.values.flatMap fun chk => fe chk.expr := by
+    intro cs
+    rw [ListMap.values_map_snd cs fun c => (⟨E c.expr, c.attr, c.md⟩ : Procedure.Check)]
+    simp only [List.flatMap_map, hE]
+  unfold procCollect Procedure.mapExprs
+  simp only [hchk]
+  cases proc.body with
+  | structured ss o => simp only [bodyCollect, stmtsCollect_mapExprs hE]
+  | cfg c o => rfl
+  | abstract => rfl
+
+/-- Mapping every expression of a procedure by `E` (`Procedure.mapAllExprs`), control-flow graph
+    bodies included, keeps what `procCollect` lists, when `fe` collects the same from `E e` as
+    from `e`. -/
+theorem Procedure.procCollect_mapAllExprs {β : Type} {fe : Expression.Expr → List β}
+    {ft : LMonoTy → List β} {E : Expression.Expr → Expression.Expr} (hE : ∀ e, fe (E e) = fe e)
+    (proc : Procedure) : procCollect fe ft (proc.mapAllExprs E) = procCollect fe ft proc := by
+  rw [← Procedure.procCollect_mapExprs (ft := ft) hE proc]
+  unfold Procedure.mapAllExprs
+  dsimp only
+  generalize Procedure.mapExprs E proc = q
+  unfold procCollect
+  congr 1
+  split
+  · rename_i G o heq
+    rw [heq]
+    simp only [bodyCollect, DetCFG.mapCmdsGuards, List.flatMap_map,
+      Imperative.MetaData.exprs_mapExprs, hE, cmdCollect_mapExpr hE]
+    congr 1
+    funext lb
+    cases lb.2.transfer <;> simp [Imperative.TransferCmd.mapGuard, Imperative.ExprOrNondet.map, hE]
+  · rfl
 
 /-- A list of types that are all monotypes converts to monotypes. -/
 private theorem mapM_toMonoType_of_mono :
@@ -1157,6 +1273,36 @@ open Imperative Transform
 
 /-! ## The callee's entry frame of a call -/
 
+/-- The frame a call builds binds only the entry scope of its callee: its formals and the `old`
+    copies of its in-out formals. -/
+theorem CallEntry.domIn_entryScope {fac : Expression.Factory} {σ σAO : CoreStore}
+    {q : Procedure} {args : List (CallArg Expression)} (hent : CallEntry fac σ q args σAO) :
+    σAO.DomIn q.entryScope := by
+  obtain ⟨inputVals, outOnlyVals, -, -, σA, σIO, hinitA, hinitIO, hAO⟩ := hent
+  have hinitA' : InitStates emptyStore q.header.inputs.keys inputVals σA := hinitA
+  have hinitIO' : InitStates σA (q.header.outputs.keys.filter
+      (fun x => !q.header.inputs.keys.contains x)) outOnlyVals σIO := hinitIO
+  have hG : Calls.inoutParams (P := Expression) q.header = q.header.getInoutParams.keys :=
+    (Procedure.Header.keys_getInoutParams q.header).symm
+  intro x hx
+  refine Classical.byContradiction fun hxs => ?_
+  rw [Procedure.entryScope_eq] at hxs
+  simp only [List.mem_append, List.mem_map, not_or, not_exists, not_and] at hxs
+  obtain ⟨⟨hxI, hxO⟩, hxold⟩ := hxs
+  rw [hAO] at hx
+  unfold Calls.withOldSnapshots at hx
+  cases hf : (Calls.inoutParams (P := Expression) q.header).find?
+      (fun g => HasOldIdent.mkOld g == x) with
+  | some g =>
+    have hp0 := List.find?_some hf
+    exact hxold g (hG ▸ List.mem_of_find?_eq_some hf) (beq_iff_eq.1 hp0)
+  | none =>
+    rw [hf] at hx
+    have hIO : σIO x = σA x :=
+      InitStates.eq_of_not_mem hinitIO' (fun hm => hxO (List.mem_filter.1 hm).1)
+    simp only [hIO, InitStates.eq_of_not_mem hinitA' hxI] at hx
+    cases hx
+
 /-- The parts of a call's entry: the values of its input expressions, and the frame they and the
     caller's `out` variables build. -/
 theorem callEntry_frame {fac : Expression.Factory} {σ σAO : CoreStore} {q : Procedure}
@@ -1202,7 +1348,9 @@ theorem Transform.typedInputArgExpr_fvars {a : CallArg Expression} {ty : Lambda.
       HasFvars.getFvars (P := Expression) e = HasFvars.getFvars (P := Expression) ge := by
   cases a with
   | inArg e' => cases h; exact ⟨_, rfl, rfl⟩
-  | inoutArg x => cases h; exact ⟨_, rfl, rfl⟩
+  | inoutArg x =>
+    cases h
+    exact ⟨_, rfl, by simp [HasFvars.getFvars, HasFvar.mkFvar, createFvar]⟩
   | outArg => cases h
 
 /-- **The input formals in the callee's entry frame.**  The input formal `x` at position `i`, of
@@ -1403,6 +1551,26 @@ theorem Procedure.instantiateTypes_abstract_formalTypes {proc : Procedure} {S : 
         ne_eq, not_true_eq_false, hmono, Bool.not_true, Bool.false_eq_true, hms, Option.map_some]
     · simp only [Procedure.mapTys, ListMap.values_map_snd]
       constructor <;> refine List.map_congr_left fun t ht => ?_ <;> exact hsub t (by simp [ht])
+
+/-- An instance of a procedure whose structured body is call-free has a call-free body. -/
+theorem instantiateTypes_noCalls {q qi : Procedure} {tys : List Expression.Ty}
+    (hq : ∀ ss opq, q.body = .structured ss opq → Statements.noCalls ss = Bool.true)
+    (hi : q.instantiateTypes tys = some qi) {ss : Statements} {opq : Bool}
+    (hb : qi.body = .structured ss opq) : Statements.noCalls ss = Bool.true := by
+  unfold Procedure.instantiateTypes at hi
+  split at hi
+  · split at hi <;> cases hi
+    exact hq _ _ hb
+  split at hi
+  · cases hi
+  split at hi
+  · cases hi
+  obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 hi
+  revert hb
+  simp only [Procedure.mapTys]
+  split <;> intro hb <;> cases hb
+  rename_i ss₀ _ hb₀
+  simpa [noCalls_mapStmtsTys] using hq _ _ hb₀
 
 end Core
 

@@ -38,6 +38,8 @@ table `F` (`Simplify.programFactory` of the program without copy marks, `without
 replaces each procedure body by the one the walk writes from the facts of the ground axioms
 declared before the procedure (`contextualRewritePhase_body`), and each lemma's goal by the
 one the engine writes; everything else is kept, in order (`contextualRewritePhase_decls`).
+On a program without lemmas and without control-flow graph bodies, it only replaces the goals
+of some `assert`s of structured bodies by `true` (`contextualRewritePhase_bodyRel`).
 
 The theorems are about one body at a time, structured or a control-flow graph, over Core's
 event semantics; the phase leaves an abstract body as it is. A structured body is taken to make no call (`StructuredOk`), which the phase's
@@ -117,10 +119,11 @@ proved here.
     original by record updates that keep `isConstr` (a field of `Lambda.Func`), taking the
     original's evaluator by name (`MonomorphizeFunctions.updateFactory`). `instances` relies
     on these marks being unforgeable: a mark on any other function is dropped before the
-    theories read it, with `FuncAttr.withoutMonoCopyOf`: on the functions the program
-    declares, by the phase (`withoutCopyMarks`, which `Env.ofProgram` applies) and by type
-    checking (`Core.Env.addFactoryFunc`); on the functions a caller of `Core.verifyPipeline`
-    supplies (its `moreFns`), by `verifyPipeline` before it adds them to the factory. A
+    theories read it: on the functions the program declares, by the phase
+    (`withoutCopyMarks`, which `Env.ofProgram` applies, with `FuncAttr.withoutMonoCopyOf`) and
+    by type checking (`Core.Env.addFactoryFunc`, with `FuncAttr.withoutFactoryMarks`); on the
+    functions a caller of `Core.verifyPipeline` supplies (its `moreFns`), by `verifyPipeline`
+    before it adds them to the factory, with `FuncAttr.withoutFactoryMarks`. A
     declaration named like a copy, which a pipeline that skips monomorphization can keep, is
     read by its own name. A proof needs that type checking rejects declarations named like
     generated functions and that monomorphization keeps the evaluator and `isConstr` of what
@@ -140,7 +143,7 @@ proved here.
   * its model is a model of `F` (`ModelOf`). Every model's sorts are inhabited
     (`M.model.allInhabited`), as the map and sequence laws, stated for every valuation, need.
     The testers of the program's datatypes then mean what they say in it, by their generated
-    evaluators and `Factory.InterpConsistent` (`testerModeled_of_generated`), so no hypothesis
+    evaluators and `FactoryG.InterpConsistent` (`testerModeled_of_generated`), so no hypothesis
     states it. A model of the table the procedure sees is one of `F` when it interprets the
     functions of `F` beyond that table as their definitions say (`ExtrasModeled`,
     `modelOf_of_extrasModeled`), which holds when that table is `F` (`extrasModeled_self`).
@@ -432,6 +435,43 @@ theorem contextualRewritePhase_decls {program out : Program}
   obtain ⟨F, s1, -, rfl⟩ := contextualRewritePhase_run h
   rw [rewriteProgram_decls]
   exact walkDecls_rewritten _ _ _
+
+/-- `walkDecls` on declarations without lemmas and without control-flow graph bodies keeps each
+    declaration but for the goals of some `assert`s of structured bodies, replaced by `true`. -/
+private theorem walkDecls_bodyRel (env : Env Theories) : ∀ (ds : List Decl) (fs : Facts),
+    (∀ l md, Decl.lemma l md ∉ ds) → (∀ q md, Decl.proc q md ∈ ds → ∀ g o, q.body ≠ .cfg g o) →
+    List.Rel₂ (Decl.BodyRel StmtsGoalsReplaced) ds (walkDecls env fs ds)
+  | [], _, _, _ => .nil
+  | d :: ds, fs, hl, hc => by
+    refine .cons ?_ (walkDecls_bodyRel env ds _ (fun l md h => hl l md (.tail _ h))
+      fun q md h => hc q md (.tail _ h))
+    cases d with
+    | proc q md =>
+      simp only [rewriteDecl]
+      rw [run_bind_pure_fst, rewriteProc_run_fst]
+      rcases q with ⟨header, spec, _ | ⟨g, o⟩ | _⟩
+      · exact ⟨_, stepStmts_goalsReplaced .., rfl⟩
+      · exact (hc _ md (.head _) g o rfl).elim
+      · rfl
+    | lemma l md => exact (hl l md (.head _)).elim
+    | ax a md =>
+      simp only [rewriteDecl]
+      split <;> rfl
+    | _ => rfl
+
+/-- **The phase changes only goals of structured bodies**, on a program without lemmas and
+    without control-flow graph bodies: a successful run writes, in order, one declaration for
+    each of the program's, the same but for the goals of some `assert`s of the structured
+    procedure bodies, replaced by `true`. -/
+theorem contextualRewritePhase_bodyRel {program out : Program}
+    {s s' : Transform.CoreTransformState} {b : Bool}
+    (h : (Core.contextualRewritePhase.transform program).run s = (.ok (b, out), s'))
+    (hl : ∀ l md, Decl.lemma l md ∉ program.decls)
+    (hc : ∀ q md, Decl.proc q md ∈ program.decls → ∀ g o, q.body ≠ .cfg g o) :
+    List.Rel₂ (Decl.BodyRel StmtsGoalsReplaced) program.decls out.decls := by
+  obtain ⟨F, s1, -, rfl⟩ := contextualRewritePhase_run h
+  rw [rewriteProgram_decls]
+  exact walkDecls_bodyRel _ _ _ hl hc
 
 /-! ## The hypotheses -/
 
@@ -988,24 +1028,6 @@ private theorem assumptionsHold_denote_iff {F₀ : Lambda.Factory CoreLParams}
   ⟨fun h c hc => (evalInterp_holds_iff_denoteBasedInterp w c (ht (.assume c) hc)).2 (h c hc),
     fun h c hc => (evalInterp_holds_iff_denoteBasedInterp w c (ht (.assume c) hc)).1 (h c hc)⟩
 
-/-- On a trace whose conditions are captured under runtime factories over `F₀`, assertion
-    validity under `DenoteBasedInterp F₀` is validity under evaluation. -/
-private theorem assertionsValid_denote_iff {F₀ : Lambda.Factory CoreLParams}
-    {t : List (Event Expression)} (ht : ∀ ev ∈ t, ev.condition.factory.factory = F₀) :
-    Trace.AssertionsValid Expression (DenoteBasedInterp F₀) t ↔
-      Trace.AssertionsValid Expression evalInterp t := by
-  rw [Trace.AssertionsValid_iff_occurrences, Trace.AssertionsValid_iff_occurrences]
-  have hpre : ∀ {pre c post}, t = pre ++ .assert c :: post →
-      ∀ ev ∈ pre, ev.condition.factory.factory = F₀ :=
-    fun hp ev hev => ht ev (hp ▸ List.mem_append_left _ hev)
-  have hc : ∀ {pre c post}, t = pre ++ .assert c :: post → c.factory.factory = F₀ :=
-    fun {_ c _} hp => ht (.assert c) (hp ▸ List.mem_append_right _ List.mem_cons_self)
-  refine ⟨fun h pre c post hp _ hA => ?_, fun h pre c post hp w hA => ?_⟩
-  · have hw := h pre c post hp ⟨fun _ => True⟩ ((assumptionsHold_denote_iff (hpre hp) _).2 hA)
-    exact (evalInterp_holds_iff_denoteBasedInterp _ c (hc hp)).2 hw
-  · exact (evalInterp_holds_iff_denoteBasedInterp w c (hc hp)).1
-      (h pre c post hp () ((assumptionsHold_denote_iff (hpre hp) w).1 hA))
-
 /-- Traces that correspond by `EvRel` up to a failed assumption, the first with its
     assumptions holding, correspond event for event, so the second's assumptions hold too. -/
 private theorem assumeOk_of_upTo {t t' : List (Event Expression)}
@@ -1067,8 +1089,8 @@ theorem contextualRewrite_triple (π : String → Option Procedure) (params : In
     (fun ρ₀ hp hg => ⟨ρ₀, ⟨⟨rfl, hentry ρ₀ hp hg⟩, hvalues ρ₀ hp hg⟩, hp⟩) ?_ ?_
     (fun _ _ _ _ _ _ _ hR hp => hR ▸ hp)
   · intro s t hs ht hrel hv
-    exact (assertionsValid_denote_iff hs).2 (upToFailedAssumeValued_assertionsValid hrel
-      ((assertionsValid_denote_iff ht).1 hv))
+    exact (Core.Logic.assertionsValid_denote_iff hs).2 (upToFailedAssumeValued_assertionsValid hrel
+      ((Core.Logic.assertionsValid_denote_iff ht).1 hv))
   · intro s t hs ht hrel _ ⟨w, hw⟩
     exact ⟨w, (assumptionsHold_denote_iff ht w).2
       (assumeOk_of_upTo hrel.1 ((assumptionsHold_denote_iff hs w).1 hw))⟩
@@ -1311,9 +1333,9 @@ private theorem VerifierEntry.of_procEntryEnv {params : InitEnvWFParams} {p : Pr
 @[expose] def FuncModeled (F : Lambda.Factory CoreLParams) (M : Expression.Factory)
     (f : Lambda.LFunc CoreLParams) : Prop :=
   (∀ body, f.body = some body →
-    LFunc.InterpConsistentBody M.model.tcInterp M.model.opInterp f body) ∧
+    LFuncG.InterpConsistentBody M.model.tcInterp M.model.opInterp f body) ∧
   (∀ ceval, f.concreteEval = some ceval →
-    LFunc.InterpConsistentEval M.model.tcInterp M.model.opInterp F f ceval) ∧
+    LFuncG.InterpConsistentEval M.model.tcInterp M.model.opInterp F f ceval) ∧
   (∀ ax ∈ f.axioms, ∀ (vt : TyVarVal) (fvarVal : FreeVarVal CoreLParams M.model.tcInterp)
     (h : LExpr.HasTypeA [] ax .bool),
     (LExpr.denote M.model.tcInterp M.model.opInterp fvarVal vt .nil ax .bool h : Bool) = true)
@@ -1331,15 +1353,15 @@ structure ExtrasModeled (F E : Lambda.Factory CoreLParams) (M : Expression.Facto
   /-- The constructors of `F` are consistent. -/
   constrs : ConstrInterpConsistent M.model.tcInterp M.model.opInterp F
   /-- Every concrete evaluator of `F` is consistent with `M` on the expressions `ctorsIn` in `F`
-      (`LFunc.InterpConsistentEval` at `F`). -/
+      (`LFuncG.InterpConsistentEval` at `F`). -/
   evals : ∀ n (hn : n ∈ F), ∀ ceval, F[n].concreteEval = some ceval →
-    LFunc.InterpConsistentEval M.model.tcInterp M.model.opInterp F F[n] ceval
+    LFuncG.InterpConsistentEval M.model.tcInterp M.model.opInterp F F[n] ceval
 
 /-- The functions of a model's own table beyond it are modeled. -/
 theorem extrasModeled_self {E : Lambda.Factory CoreLParams} {M : Expression.Factory}
     (hM : M.factory = E) : ExtrasModeled E E M := by
   subst hM
-  exact ⟨fun _ hn h => absurd (Lambda.Factory.getElem?_of_mem hn) h, M.model.constrConsistent,
+  exact ⟨fun _ hn h => absurd (Lambda.FactoryG.getElem?_of_mem hn) h, M.model.constrConsistent,
     M.model.interpConsistent.2⟩
 
 /-- Constructors consistent with a table are consistent with every table that has the same
@@ -1364,15 +1386,15 @@ theorem modelOf_of_extrasModeled {F E : Lambda.Factory CoreLParams} {M : Express
   subst hM
   refine ⟨⟨fun n hn body hb => ?_, fun n hn ce hc => ?_⟩, hx.constrs, fun n hn ax hax => ?_⟩
   · by_cases h : M.factory[n]? = some F[n]
-    · have heq := Lambda.Factory.getElem?_some_getElem h
-      have := M.model.interpConsistent.1 n (Lambda.Factory.getElem?_some_implies_mem h) body
+    · have heq := Lambda.FactoryG.getElem?_some_getElem h
+      have := M.model.interpConsistent.1 n (Lambda.FactoryG.getElem?_some_implies_mem h) body
         (by rw [heq]; exact hb)
       rwa [heq] at this
     · exact (hx.funcs n hn h).1 body hb
   · exact hx.evals n hn ce hc
   · by_cases h : M.factory[n]? = some F[n]
-    · have heq := Lambda.Factory.getElem?_some_getElem h
-      exact M.model.axiomsSatisfied n (Lambda.Factory.getElem?_some_implies_mem h) ax
+    · have heq := Lambda.FactoryG.getElem?_some_getElem h
+      exact M.model.axiomsSatisfied n (Lambda.FactoryG.getElem?_some_implies_mem h) ax
         (by rw [heq]; exact hax)
     · exact (hx.funcs n hn h).2.2 ax hax
 

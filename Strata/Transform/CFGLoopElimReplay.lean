@@ -145,7 +145,7 @@ def failsUnder (fuel : Nat) (arg : REventArg Expression (InterpLang.RFactory Exp
 def withEntryBlock (cfg : Imperative.DetCFG Core.Expression Command) (cmds : List Command) :
     Imperative.DetCFG Core.Expression Command :=
   let entry := Strata.Name.freshName (Std.HashSet.ofList (cfg.blocks.map (·.1))) "$entry"
-  { entry, blocks := (entry, { cmds, transfer := .goto cfg.entry .empty }) :: cfg.blocks }
+  { entry, blocks := (entry, { cmds, transfer := .jump cfg.entry .empty }) :: cfg.blocks }
 
 /-- The CFG a procedure's run follows: a fresh entry block declaring the parameters
     (`init x : ty`, unconstrained), taking the `old` snapshots and assuming the

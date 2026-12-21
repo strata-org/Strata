@@ -72,7 +72,7 @@ theorem coreDefInlineSynLaws {norm : SubstNorm Expression}
     DefInlineSynLaws Expression norm where
   ops_substFn e _ o h := LExpr.getOps_substFvarsBy_mem e _ o h
   norm_fvars g e y hy := by
-    simp only [HasFvars.getFvars, getVars_eq_freeVars_idents, List.mem_map] at hy ⊢
+    simp only [HasFvars.getFvars, Core.getVars_core_eq, List.mem_map] at hy ⊢
     exact hy.imp fun p ⟨hp, he⟩ => ⟨hv g e p hp, he⟩
   norm_typed g e p hp := by
     simp only [HasFvars.getTypedFvars, Expression.typedFvars, List.mem_filterMap] at hp ⊢

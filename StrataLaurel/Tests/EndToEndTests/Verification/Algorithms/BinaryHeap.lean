@@ -42,23 +42,15 @@ procedure insert(h: Sequence<int>, size: int, v: int) returns (res: Sequence<int
   var i: int := size;
   while (i > 0 && seqSelect(s, (i - 1) / 2) < seqSelect(s, i))
     invariant 0 <= i
-//            ^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant i <= size
     invariant seqLength(s) == seqLength(h)
     invariant heapExcept(s, size + 1, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant i > 0 ==> 2 * i + 1 <= size ==> seqSelect(s, (i - 1) / 2) >= seqSelect(s, 2 * i + 1)
     invariant i > 0 ==> 2 * i + 2 <= size ==> seqSelect(s, (i - 1) / 2) >= seqSelect(s, 2 * i + 2)
   {
     var p: int := (i - 1) / 2;
     var tmp: int := seqSelect(s, p);
-//                  ^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
     s := seqUpdate(s, p, seqSelect(s, i));
-//       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
     s := seqUpdate(s, i, tmp);
     i := p
   };
@@ -102,19 +94,15 @@ procedure insert(h: Sequence<int>, size: int, v: int) returns (res: Sequence<int
   var i: int := size;
   while (i > 1 && seqSelect(s, (i - 1) / 2) < seqSelect(s, i))
     invariant 0 <= i
-//            ^^^^^^ error: assertion could not be proved
     invariant i <= size
     invariant seqLength(s) == seqLength(h)
     invariant heapExcept(s, size + 1, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
     invariant i > 0 ==> 2 * i + 1 <= size ==> seqSelect(s, (i - 1) / 2) >= seqSelect(s, 2 * i + 1)
     invariant i > 0 ==> 2 * i + 2 <= size ==> seqSelect(s, (i - 1) / 2) >= seqSelect(s, 2 * i + 2)
   {
     var p: int := (i - 1) / 2;
     var tmp: int := seqSelect(s, p);
-//                  ^^^^^^^^^^^^^^^ error: precondition could not be proved
     s := seqUpdate(s, p, seqSelect(s, i));
-//       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
     s := seqUpdate(s, i, tmp);
     i := p
   };

@@ -104,14 +104,10 @@ procedure addLeft(parent: Sequence<int>, lf: Sequence<int>, rt: Sequence<int>, s
   var cur: int := p;
   while (cur != -1 && seqSelect(pa, cur) != -1)
     invariant -1 <= cur && cur < seqLength(s)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
     invariant seqLength(s) == seqLength(sz)
   {
     s := seqUpdate(s, cur, seqSelect(s, cur) + 1);
-//       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-//                         ^^^^^^^^^^^^^^^^^ error: precondition could not be proved
     cur := seqSelect(pa, cur)
-//         ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
   };
   par2 := pa;
   lf2 := l;

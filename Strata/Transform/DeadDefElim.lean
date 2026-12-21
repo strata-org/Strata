@@ -86,8 +86,10 @@ variable [Hashable P.Ident]
 
 /-- Insert the identifiers of a kept command (`Stmt.idents` of the command). -/
 @[expose] def insertCmd (h : Std.HashSet P.Ident) : CmdExt P → Std.HashSet P.Ident
-  | .cmd (.init x _ (.det e) _) | .cmd (.set x (.det e) _) => insertFV (h.insert x) e
-  | .cmd (.init x _ .nondet _) | .cmd (.set x .nondet _) => h.insert x
+  | .cmd (.init x _ (.det e) _) => insertFV (h.insert x) e
+  | .cmd (.set loc (.det e) _) => insertFV ((P.locUses loc).foldl (fun h x => h.insert x) h) e
+  | .cmd (.init x _ .nondet _) => h.insert x
+  | .cmd (.set loc .nondet _) => (P.locUses loc).foldl (fun h x => h.insert x) h
   | .cmd (.assume _ e _) | .cmd (.assert _ e _) | .cmd (.cover _ e _) => insertFV h e
   | .call _ _ args _ => args.foldl insertCallArg h
 
@@ -105,7 +107,7 @@ mutual
   | .loop g m inv body _ =>
     let h := (m.map (insertFV (insertGuard h g))).getD (insertGuard h g)
     insertIdents (inv.foldl (fun h p => insertFV h p.2) h) body
-  | .exit _ _ | .typeDecl _ _ => h
+  | .exit _ _ => h
 end
 
 /-- `deadDefElim` in one backward pass: `h` holds the identifiers mentioned after the list;
@@ -131,7 +133,6 @@ end
     | .loop g m inv body md =>
       (.loop g m inv body md :: rest', insertIdent h1 (.loop g m inv body md))
     | .exit l md => (.exit l md :: rest', h1)
-    | .typeDecl tc md => (.typeDecl tc md :: rest', h1)
   termination_by ss => sizeOf ss
 
 /-- `deadDefElim` in one backward pass with one hash set (`deadDefElimHL`). -/
@@ -202,7 +203,9 @@ end DeadDefElim
       `init` takes its unchecked preconditions with it;
     - that is type-checked (`typeAnnotated`, which only `typeCheck` establishes): an erased
       `init` takes its type errors with it.
-    It only deletes `init`s, so it keeps every fact of its input.  No default pipeline runs
+    It only deletes `init`s, so it keeps every fact of its input: `opsCoreOrMonotyped` too, since
+    deleting an operator occurrence leaves the others resolving where they did, and leaves no
+    name with more annotations than it had. Its contract is declared, not proved.  No default pipeline runs
     it; a pipeline names it (`Core.nameablePhases`). -/
 def deadDefElimPipelinePhase : PipelinePhase :=
   modelPreservingPipelinePhase "deadDefElim" (maintainsIdentPrefixes := true)
@@ -214,7 +217,9 @@ def deadDefElimPipelinePhase : PipelinePhase :=
                          .hasObligationForm, .noProcedureContracts, .noPolymorphicProcedures,
                          .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                         .exitsCovered, .armsHaveObligations])
+                         .exitsCovered, .armsHaveObligations, .onlySmtStrings, .opsResolved,
+                         .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
 
 end -- public section
 

@@ -11,6 +11,7 @@ public import StrataLaurel.Implementation.TypeAliasElim
 public import StrataLaurel.Implementation.InferHoleTypes
 public import StrataCortex.Implementation.FromLaurel
 public import Strata.Languages.Cortex.Pipeline
+public import Strata.Languages.Cortex.RenameApiNames
 public import Strata.Languages.Cortex.Wire
 public import Strata.Languages.Cortex.JavaPrelude
 
@@ -89,7 +90,8 @@ def resolveLaurel (options : LaurelTranslateOptions) (program : LaurelProgram) :
 
 /-- Translate a Laurel program to Cortex. There is no Cortex program when the
 Laurel program does not resolve or Cortex does not accept it; the messages say
-why. -/
+why. Its names that are names of the heap API are renamed (`renameApiNames`), or the program is
+refused when they cannot be. -/
 def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
     Option UnorderedProgram × List Message :=
   match resolveLaurel options program with
@@ -99,7 +101,9 @@ def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
     | (none, d) =>
       let all := ds ++ d
       (none, if all.isEmpty then [Message.fromString "Laurel to Cortex translation failed" MessageKind.strataBug] else all)
-    | (some m, d) => (some m, ds ++ d)
+    | (some m, d) => match renameApiNames m with
+      | .ok r => (some r, ds ++ d)
+      | .error e => (none, ds ++ d ++ [Message.fromString e MessageKind.userError])
 
 /-- Translate a Laurel program to Core through Cortex, choosing `route` for references and the
 heap (`monolithic` by default). Procedure bodies are
@@ -120,10 +124,39 @@ def translate (options : LaurelTranslateOptions) (program : LaurelProgram)
     | .ok core => (some core, ds)
     | .error e => (none, ds ++ [Message.fromString s!"Cortex lowering failed: {e}" MessageKind.strataBug])
 
-/-- The Cortex program that a wire program describes, with the preludes it
-names. -/
+/-- The initializers that a `new` of the class `c` gets in a program of a Java front end: each
+field whose type is neither a reference type nor a constrained type, and has a default value
+(`defaultOf`), gets it, as the JVM gives it (`0`, `false`, `Null()` for a `NullableRef`). A field
+of a class type holds an arbitrary object, as Cortex's `new` gives it, and so does a field of a
+constrained type, whose constraint the default may break, even over a class type. -/
+def javaDefaultInits (prog : UnorderedProgram) (c : TypeName) : List (FieldRef × Expr) :=
+  (objectFields prog (tcon c)).filterMap fun (r, t) =>
+    if (Lambda.LTy.toMonoType? t).any (isRefElem prog) ||
+        (conTyName? t).any (fun n => prog.constrained.any (·.name == n)) then none
+    else (defaultOf prog t).toOption.map (r, ·)
+
+/-- The program with each `new` without initializers given `javaDefaultInits`. It stands in for
+the Java front end, which is to emit these initializers itself. -/
+def withJavaDefaults (prog : UnorderedProgram) : UnorderedProgram :=
+  prog.mapProcedures fun p => { p with body := p.body.map (mapBody (fun
+    | .new x c [] md => [.new x c (javaDefaultInits prog c) md]
+    | c => [c]) id) }
+
+/-- The Cortex program that a wire program describes, with the preludes it names. A program
+whose preludes include `java` comes from a Java front end, which relies on the JVM's default
+field values: each of its `new`s initializes the fields that have one (`withJavaDefaults`).
+Every operator and binder that the wire program leaves without a type annotation is annotated
+as the type checker annotates it (`TypeCheck.annotateOps`). The interpreter runs it under the
+program's own names, as `laurelToCortexForRun` gives a Laurel program. -/
+def wireToCortexForRun (program : Wire.Program) : Except String UnorderedProgram := do
+  let m ← program.toCortexWithPreludes
+  return TypeCheck.annotateOps (if program.preludes.contains "java" then withJavaDefaults m else m)
+
+/-- The Cortex program that the routes to Core lower from a wire program: `wireToCortexForRun`
+with its names that are names of the heap API renamed (`renameApiNames`), since every route to
+Core refuses them. -/
 def wireToCortex (program : Wire.Program) : Except String UnorderedProgram :=
-  program.toCortexWithPreludes
+  wireToCortexForRun program >>= renameApiNames
 
 /-- Check a wire program without running it: translate it to Cortex, lower it
 to Core and type-check the Core program. The error names the step that
@@ -134,6 +167,40 @@ def checkWire (program : Wire.Program) : Except String Unit := do
   match _root_.Core.typeCheck .quiet core with
   | .ok _ => pure ()
   | .error e => throw s!"Core type checking failed: {e}"
+
+/-- `options` with the verification condition generator the verification of a wire program
+uses: Core's path explorer (`--vcgen symexec`), in the merge mode `options` names, or the
+default one. -/
+def wireVerifyOptions (options : _root_.Core.VerifyOptions) : _root_.Core.VerifyOptions :=
+  { options with vcgen := match options.vcgen with
+    | .symexec mode => .symexec mode
+    | _ => .symexec .default }
+
+/-- The options to verify the Core program of the route `route` with: `wireVerifyOptions`, and on
+the route over the heap API also Core's heap API (`heapApiVerifyOptions`), as its Core program is a
+client of it. -/
+def wireRouteVerifyOptions (route : HeapRoute) (options : _root_.Core.VerifyOptions) :
+    _root_.Core.VerifyOptions :=
+  if route matches .heapApi then heapApiVerifyOptions (wireVerifyOptions options)
+  else wireVerifyOptions options
+
+/-- Verify a wire program: translate it to Cortex, lower it to Core with the heap encoding
+`route`, and verify the Core program with Core's path explorer (`wireRouteVerifyOptions`), which cuts
+each loop at its header using the loop's invariants. Each procedure with a body is verified on its
+own, and a call is known by the callee's contract. The result is the outcome of each goal; the
+error names the step that rejected the program. -/
+def verifyWireProgram (program : Wire.Program) (options : _root_.Core.VerifyOptions)
+    (route : HeapRoute := .monolithic) : IO (Except String _root_.Core.VCResults) := do
+  let m ← match wireToCortex program with
+    | .ok m => pure m
+    | .error e => return .error s!"invalid Cortex program: {e}"
+  let core ← match toCoreProgram m (route := route) with
+    | .ok c => pure c
+    | .error e => return .error s!"Cortex lowering failed: {e}"
+  IO.FS.withTempDir fun dir => do
+    match ← (_root_.Core.verify core dir (wireRouteVerifyOptions route options)).toBaseIO with
+    | .ok r => pure (.ok r)
+    | .error e => pure (.error s!"Core verification failed: {e}")
 
 end
 

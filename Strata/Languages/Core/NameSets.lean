@@ -15,10 +15,14 @@ set holds what earlier passes generated too. Which set depends on what the pass 
 
 - `Program.declaredNames`: a declaration (an opaque type, a closed lemma's type). The names of
   the declarations, the types procedure bodies declare, and the datatypes' type parameters.
-- `Program.takenNames`: a lemma (termination checking, precondition elimination). The names of
-  `Program.declaredNames` and the labels of every procedure's checks, which name proof obligations
-  too. Precondition elimination also inserts checks into procedure bodies; it renames them after
-  the pass, apart from the declaration names and the other labels of their own procedure.
+- `Program.takenNames`: a lemma (termination checking). The names of `Program.declaredNames`
+  and the labels of every procedure's checks, which name proof obligations too.
+- `Program.takenNamesAndFuncs`: a function or a lemma (precondition elimination), or a variable
+  named apart from functions (`Program.renameShadowingBinders`). The names of
+  `Program.takenNames` and the functions the program's declarations introduce, those its
+  datatypes generate included. Precondition elimination also inserts checks into procedure
+  bodies; it renames them after the pass, apart from the declaration names and the other labels
+  of their own procedure.
 - `Program.internalNames`: every name in the `$__` namespace reserved for generated names, whose
   prefixes a program records (`Program.usedIdentPrefixes`), so that a pass can tell from the
   record alone that no name starts with its own prefix.
@@ -46,7 +50,7 @@ private def Statement.mapChecksM {M : Type → Type} [Monad M] (g : Command → 
   | .loop guard measure inv body md =>
     let md ← fLoop (inv.map (·.1)) md
     return .loop guard measure inv (← Statements.mapChecksM g fLoop body) md
-  | .exit _ _ | .typeDecl _ _ => return s
+  | .exit _ _ => return s
   termination_by structural s
 
 /-- `Statement.mapChecksM` on each statement of `ss`, in order. -/
@@ -136,6 +140,12 @@ def Program.varNames (p : Program) : Std.HashSet String :=
 def Program.takenNames (p : Program) : List String :=
   p.declaredNames ++ p.decls.flatMap Decl.checkLabels
 
+/-- The names a generated function avoids: `Program.takenNames` and the functions the
+    program's declarations introduce (`Program.funcNames`), the constructors, testers,
+    destructors and eliminators of its datatypes included. -/
+def Program.takenNamesAndFuncs (p : Program) : List String :=
+  p.takenNames ++ p.funcNames
+
 /-! ## Names in the namespace reserved for generated names
 
 Names starting with `$__` (`Strata.Name.internalMarker`) are reserved for the names Strata
@@ -214,7 +224,7 @@ def exprNames : Expression.Expr → Acc
   | .const _ c => const {} c
   | .bvar _ _ => {}
   | .op _ o t => optTy (add {} o.name) t
-  | .fvar _ x t => optTy (add {} x.name) t
+  | .read _ x t => optTy (add {} x.name) t
   | .abs _ _ t e => optTy {} t ∪ exprNames e
   | .quant _ _ _ t tr e => optTy {} t ∪ exprNames tr ∪ exprNames e
   | .app _ f a => exprNames f ∪ exprNames a
@@ -230,7 +240,7 @@ def exprNamesPtrCache : (e : Expression.Expr) → PtrCacheM exprNames e
   | .const _ c => pure ⟨const {} c, by simp only [exprNames]⟩
   | .bvar _ _ => pure ⟨{}, by simp only [exprNames]⟩
   | .op _ o t => pure ⟨optTy (add {} o.name) t, by simp only [exprNames]⟩
-  | .fvar _ x t => pure ⟨optTy (add {} x.name) t, by simp only [exprNames]⟩
+  | .read _ x t => pure ⟨optTy (add {} x.name) t, by simp only [exprNames]⟩
   | .abs _ _ t e => do
     let r ← evalPtrCache e (exprNamesPtrCache e)
     pure ⟨optTy {} t ∪ r.output, by simp only [exprNames, r.h]⟩
@@ -260,7 +270,7 @@ def exprTree (acc : Acc) (fuel : Nat) : Expression.Expr → Option (Acc × Nat)
   | .const _ c => step (const acc c)
   | .bvar _ _ => step acc
   | .op _ o t => step (optTy (add acc o.name) t)
-  | .fvar _ x t => step (optTy (add acc x.name) t)
+  | .read _ x t => step (optTy (add acc x.name) t)
   | .abs _ _ t e => do let (acc, fuel) ← step (optTy acc t); exprTree acc fuel e
   | .quant _ _ _ t tr e => do
     let (acc, fuel) ← step (optTy acc t)
@@ -341,7 +351,6 @@ def stmt (acc : Acc) : Statement → Acc
     let acc := invs.foldl (fun acc (l, e) => expr (add acc l) e) acc
     block acc body
   | .exit l _ => add acc l
-  | .typeDecl tc _ => typeConstructor acc tc
 /-- `stmt` for each statement of a list. -/
 def block (acc : Acc) : List Statement → Acc
   | [] => acc
@@ -358,6 +367,7 @@ def body (acc : Acc) : Procedure.Body → Acc
       match b.transfer with
       | .condGoto p lt lf _ => add (add (expr acc p) lt) lf
       | .finish _ => acc
+      | .nondetGoto lt lf _ => add (add acc lt) lf
   | .abstract => acc
 
 /-- The internal names of the labelled clauses of a contract. -/
@@ -417,6 +427,12 @@ end Program.InternalNames
 @[expose] def Program.internalNames (p : Program) : List String :=
   -- The traversal adds internal names only; the filter states it where proofs can read it.
   (p.decls.foldl Program.InternalNames.decl {}).toList.filter Strata.Name.isInternal
+
+/-- The prefix under which a pass with the base prefix `B` generates its names in `p`: the shortest
+    extension of `B` by underscores that no internal name of `p` starts with
+    (`Strata.Name.freshPrefix` over `Program.internalNames`). -/
+@[expose] def Program.freshPrefix (p : Program) (B : String) : String :=
+  Strata.Name.freshPrefix p.internalNames B
 
 /-- The internal names a factory mentions (`Program.InternalNames.factory`): the names of its
     functions, their parameters, type parameters and lemmas, the type names of their signatures

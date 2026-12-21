@@ -205,7 +205,10 @@ def cortexToCoreCommand : Command where
     | none => return
     | some coreProgram =>
       IO.println (prettyPrintCore coreProgram)
-      match _root_.Core.typeCheck .quiet coreProgram with
+      let checked := if route matches .heapApi then
+          (Cortex.typeCheckHeapApi coreProgram).map (fun _ => ())
+        else ((_root_.Core.typeCheck .quiet coreProgram).map fun _ => ()).mapError toString
+      match checked with
       | .ok _ => IO.println "Core type checking succeeded."
       | .error e => exitFailure s!"Core type checking failed: {e}"
 
@@ -225,7 +228,7 @@ def cortexToCoreBinaryCommand : Command where
         match selectLaurelEntry combinedProgram name with
         | .ok (program, _) => pure program
         | .error msg => exitFailure msg
-    let m ← match Cortex.laurelToCortexForRun combinedProgram options.translateOptions with
+    let m ← match Cortex.laurelToCortexForCore combinedProgram options.translateOptions with
       | .ok m => pure m
       | .error msg => exitFailure msg
     match toCoreProgram m with
@@ -254,7 +257,7 @@ def cortexVerifyBinaryCommand : Command where
         match selectLaurelEntry combinedProgram name with
         | .ok (program, _) => pure program
         | .error msg => exitFailure msg
-    let m ← match Cortex.laurelToCortexForRun combinedProgram options.translateOptions (reachableOnly := false) with
+    let m ← match Cortex.laurelToCortexForCore combinedProgram options.translateOptions (reachableOnly := false) with
       | .ok m => pure m
       | .error msg => exitFailure msg
     let coreProgram ← match toCoreProgram m with
@@ -280,6 +283,28 @@ def cortexWireInterpretBinaryCommand : Command where
            on the Cortex interpreter, and print diagnostics. " ++ exitHelp
   callback := fun _ pflags => do
     runWireInterpret (← (← IO.getStdin).readBinToEnd) pflags
+
+def cortexWireVerifyBinaryCommand : Command where
+  name := "cortexWireVerifyBinary"
+  args := []
+  flags := heapEncodingFlag :: verifyOptionsFlags
+  help := "Verify a Cortex program in the Cortex wire format, read as Ion from stdin: lower it to \
+           Core and verify it with Core's path explorer (`--vcgen symexec`, or `--vcgen symexec:MODE` \
+           for one of its modes), which cuts each loop at its header using the loop's invariants. \
+           Each procedure with a body is verified on its own, and a call is known by the callee's \
+           contract. Print the outcome of each goal under `VCs:` and then the diagnostics."
+  callback := fun _ pflags => do
+    let program ← readWireProgram (← (← IO.getStdin).readBinToEnd)
+    let route ← parseHeapRoute pflags
+    let options ← parseVerifyOptions pflags
+    let results ← match ← Cortex.verifyWireProgram program options route with
+      | .ok r => pure r
+      | .error e => exitFailure e
+    IO.println "VCs:"
+    for r in results do
+      IO.println s!"{Imperative.MetaData.formatFileRangeD r.obligation.metadata none} [{r.obligation.label}]: {r.formatOutcome}"
+    let phases := Core.coreAbstractedPhases (options := Cortex.wireRouteVerifyOptions route options)
+    printDiagnostics (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
 
 def cortexWireCheckBinaryCommand : Command where
   name := "cortexWireCheckBinary"
@@ -310,7 +335,7 @@ def cortexFrontend : CliFrontend where
   group := fun _ =>
     { name := "Cortex"
       commands := [cortexInterpretBinaryCommand, cortexToCoreCommand, cortexToCoreBinaryCommand, cortexVerifyBinaryCommand,
-                   cortexWireInterpretBinaryCommand, cortexWireCheckBinaryCommand,
+                   cortexWireInterpretBinaryCommand, cortexWireVerifyBinaryCommand, cortexWireCheckBinaryCommand,
                    cortexWireTypeCheckBinaryCommand] }
 
 end

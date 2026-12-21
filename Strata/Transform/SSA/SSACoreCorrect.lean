@@ -317,7 +317,7 @@ theorem ssaPipelinePhase_ok {m : Lambda.Factory CoreLParams}
     (h : ((ssaPipelinePhase m).transform program).run s = (.ok (b, out), s')) :
     ∃ fac, Core.wpFactory m program = .ok fac ∧
       ssaProgram fac (fac.toArray.toList.map (·.name)) program = .ok out := by
-  simp only [ssaPipelinePhase, modelPreservingPipelinePhase, Transform.liftDiag] at h
+  simp only [ssaPipelinePhase, ssaTransform, liftDiagTransform, Transform.liftDiag] at h
   rcases hw : ssaProgramOf program m with _ | mid <;> rw [hw] at h <;> cases h
   simp only [ssaProgramOf, Bind.bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
   repeat (split at hw <;> try cases hw)

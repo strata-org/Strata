@@ -50,7 +50,7 @@ public section
 /-- The block at label `t` of `g` with `S` applied is the block at `t` of `g`, with `S` applied
     to its commands and its transfer. -/
 private theorem lookup_cfgInstTys {S : Subst} {g : DetCFG} {t : String}
-    {b : DetBlock String Command Expression}
+    {b : BasicBlock String Command Expression}
     (h : (cfgInstTys S g).blocks.lookup t = some b) :
     ∃ b0, g.blocks.lookup t = some b0 ∧
       b.cmds = b0.cmds.map (mapCmdTys (LMonoTy.subst S)) ∧
@@ -68,7 +68,7 @@ private theorem cfgInstTys_entry (S : Subst) (g : DetCFG) : (cfgInstTys S g).ent
 theorem CFGConfigWellTyped.nextCmd {P : Program} {F : Expression.Factory} {S : Subst}
     {C : LContext CoreLParams} {ts : TypeScopes} {g0 : DetCFG} {R : String → Prop}
     {Γ : String → TypeScopes} {g : DetCFG} {t : String} {c : Command} {cs : List Command}
-    {tr : DetTransferCmd String Expression} {ρ : Env Expression}
+    {tr : TransferCmd String Expression} {ρ : Env Expression}
     (h : CFGConfigWellTyped P F S C ts g0 R Γ (.inBlock g t (c :: cs) tr ρ)) :
     ∃ tsc c0 ts1, c = mapCmdTys (LMonoTy.subst S) c0 ∧ CmdExtWellTyped C P tsc c0 ts1 ∧
       StoreHasTyping F ρ.store (tsc.instVarTyping S) ∧ Statement.Ground (.cmd c) := by
@@ -103,14 +103,45 @@ private theorem CFGConfigWellTyped.inv_condGoto {P : Program} {F : Expression.Fa
       cases hcs0 with
       | nil _ _ hequiv =>
         cases tr0 with
-        | finish => simp [transferInstTys, DetTransferCmd.mapGuard_finish] at htr
+        | finish => simp [transferInstTys, TransferCmd.mapGuard_finish] at htr
+        | nondetGoto => simp [transferInstTys, TransferCmd.mapGuard_nondetGoto] at htr
         | condGoto p0 lt0 lf0 md0 =>
-          simp only [transferInstTys, DetTransferCmd.mapGuard_condGoto, DetTransferCmd.condGoto.injEq] at htr
+          simp only [transferInstTys, TransferCmd.mapGuard_condGoto, TransferCmd.condGoto.injEq] at htr
           obtain ⟨hp0, rfl, rfl, rfl⟩ := htr
           cases htr0 with
           | condGoto _ _ _ _ hp hlt hlf hextT hextF =>
             exact ⟨ts', p0, hfac, hmap, hp0, hp, hlt, hlf, hextT, hextF,
               storeHasTyping_of_equiv hequiv hs⟩
+
+/-- A well-typed configuration inside a block with no command left and a nondeterministic jump
+    unpacks into: the factory is `F`, the graph is `g0` with `S` applied, both targets are in
+    `R`, their scopes hold only variables in scope in the scopes `ts'` at the jump, at the same
+    types, and the store matches `ts'`. -/
+private theorem CFGConfigWellTyped.inv_nondetGoto {P : Program} {F : Expression.Factory}
+    {S : Subst} {C : LContext CoreLParams} {ts : TypeScopes} {g0 : DetCFG} {R : String → Prop}
+    {Γ : String → TypeScopes} {g : DetCFG} {t : String} {lt lf : String}
+    {md : MetaData Expression} {ρ : Env Expression}
+    (h : CFGConfigWellTyped P F S C ts g0 R Γ (.inBlock g t [] (.nondetGoto lt lf md) ρ)) :
+    ∃ ts', ρ.factory = F ∧ g = cfgInstTys S g0 ∧ R lt ∧ R lf ∧
+      ScopeExtends (Γ lt) ts' ∧ ScopeExtends (Γ lf) ts' ∧
+      StoreHasTyping F ρ.store (ts'.instVarTyping S) := by
+  cases h with
+  | @inBlock _ _ _ cs0 _ tr0 _ _ ts' hfac hmap hcs htr _ hs _ hcs0 htr0 =>
+    cases cs0 with
+    | cons => simp at hcs
+    | nil =>
+      cases hcs0 with
+      | nil _ _ hequiv =>
+        cases tr0 with
+        | finish => simp [transferInstTys, TransferCmd.mapGuard_finish] at htr
+        | condGoto => simp [transferInstTys, TransferCmd.mapGuard_condGoto] at htr
+        | nondetGoto lt0 lf0 md0 =>
+          simp only [transferInstTys, TransferCmd.mapGuard_nondetGoto,
+            TransferCmd.nondetGoto.injEq] at htr
+          obtain ⟨rfl, rfl, rfl⟩ := htr
+          cases htr0 with
+          | nondetGoto _ _ _ hlt hlf hextT hextF =>
+            exact ⟨ts', hfac, hmap, hlt, hlf, hextT, hextF, storeHasTyping_of_equiv hequiv hs⟩
 
 /-- In a well-typed configuration inside a block with no command left and a conditional jump,
     the guard is an expression `p0`, with `S` applied, that types as a boolean in scopes `tsc` the
@@ -156,6 +187,7 @@ theorem cfgStep_preserves_cfgConfigWellTyped {π : String → Option Procedure} 
         obtain ⟨hc, hrest⟩ := hcs
         cases hcs0 with
         | cons _ ts1 _ _ _ hc0 hrest0 =>
+          dsimp only at hfac
           rw [hfac] at hev
           exact .inBlock hfac hmap hrest htr
             (fun c hc' => hgr c (List.mem_cons_of_mem _ hc'))
@@ -167,6 +199,12 @@ theorem cfgStep_preserves_cfgConfigWellTyped {π : String → Option Procedure} 
     exact .atBlock hfac hmap hlt (storeHasTyping_of_scopeExtends hext hs)
   | goto_false _ =>
     obtain ⟨_, _, hfac, hmap, -, -, -, hlf, -, hext, hs⟩ := hty.inv_condGoto
+    exact .atBlock hfac hmap hlf (storeHasTyping_of_scopeExtends hext hs)
+  | nondet_true =>
+    obtain ⟨_, hfac, hmap, hlt, -, hext, -, hs⟩ := hty.inv_nondetGoto
+    exact .atBlock hfac hmap hlt (storeHasTyping_of_scopeExtends hext hs)
+  | nondet_false =>
+    obtain ⟨_, hfac, hmap, -, hlf, -, hext, hs⟩ := hty.inv_nondetGoto
     exact .atBlock hfac hmap hlf (storeHasTyping_of_scopeExtends hext hs)
   | finish =>
     cases hty with

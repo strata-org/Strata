@@ -94,7 +94,7 @@ public section
   | .app m f a =>
     let gf := goodOcc fac cand f
     match a with
-    | .fvar _ y _ =>
+    | .read _ y _ =>
       match cand[y]? with
       | some d => if foldsAt fac m f d then gf.insert y else gf
       | none => gf
@@ -102,7 +102,7 @@ public section
   | .ite _ c t f =>
     (goodOcc fac cand c).union ((goodOcc fac cand t).union (goodOcc fac cand f))
   | .eq _ a b => (goodOcc fac cand a).union (goodOcc fac cand b)
-  | .const .. | .op .. | .bvar .. | .fvar .. | .abs .. | .quant .. => {}
+  | .const .. | .op .. | .bvar .. | .read .. | .abs .. | .quant .. => {}
 
 mutual
 /-- The candidate names of a statement list: the names its `init`s define with a deterministic
@@ -210,7 +210,7 @@ public section
     other than `noBetaRedexes`: its normalization can turn an applied conditional whose arms are
     functions into an applied arm, a redex. -/
 def ctorFoldPipelinePhase
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   modelPreservingPipelinePhase "ctorFold" (maintainsIdentPrefixes := true)
     (fun program => do
       let fac ← Transform.liftDiag (wpFactory moreFns program)

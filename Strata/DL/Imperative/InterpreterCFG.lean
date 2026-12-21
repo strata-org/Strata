@@ -20,13 +20,13 @@ nondeterminism via `InterpEffects.choose`) — so this module supplies only the
 `ReplayM` and `EvalM` instances both run CFG programs unchanged.
 
 Correspondence to `StepCFGE` (`CFGSemantics.lean`):
-* `.atBlock` fetch  ↔ `StepCFGStateE.fetch` (`List.lookup t cfg.blocks`).
-* `.inBlock (c::cs)` ↔ `StepCFGStateE.step_cmd` (one command via `stepCmd`).
-* `.inBlock []` transfer ↔ `StepCFGStateE.goto_true`/`goto_false`/`finish`.
+* `.atBlock` fetch  ↔ `StepCFGGeneric.fetch` (`List.lookup t cfg.blocks`).
+* `.inBlock (c::cs)` ↔ `StepCFGGeneric.step_cmd` (one command via `stepCmd`).
+* `.inBlock []` transfer ↔ `StepCFGGeneric.goto_true`/`goto_false`/`nondet_true`/`nondet_false`/`finish`.
 
 As in the structured monad-generic engine (`runInterp`), condition evaluation is
 bounded: `StepCFGE` evaluates a `condGoto` guard with the unbounded `P.eval`; here the
-guard is evaluated with `InterpLang.boundedEval`, the same bounded evaluator
+guard is evaluated with `InterpMeter.evalE`, the same bounded evaluator
 `stepBaseCmdStore` uses, so production never invokes `evalFully`. A failing assert is
 `emit`-ted (the halt/collect policy lives in each instance's `emit`).
 
@@ -44,7 +44,7 @@ public section
 /-- Every command of every block that a label of the CFG `g` resolves to (`List.lookup`) passes
     the check `q`. -/
 @[expose] def CFG.allCmds {l CmdT : Type} {P : PureExpr} [BEq l] (q : CmdT → Bool)
-    (g : CFG l (DetBlock l CmdT P)) : Prop :=
+    (g : CFG l (BasicBlock l CmdT P)) : Prop :=
   ∀ t b, g.blocks.lookup t = some b → b.cmds.all q = true
 
 /-- The commands a CFG configuration can still run pass the check `q`: `CFG.allCmds q` holds of
@@ -55,6 +55,20 @@ public section
   | .inBlock g _ cs _ _ => g.allCmds q ∧ cs.all q = true
   | .terminal _ => True
 
+/-- No block of the CFG `g` ends in a nondeterministic jump: the CFG analog of a statement list
+    with no `.nondet` guard (`Block.noNondetGuards`). -/
+@[expose] def CFG.noNondetJumps {l CmdT : Type} {P : PureExpr}
+    (g : CFG l (BasicBlock l CmdT P)) [BEq l] : Prop :=
+  ∀ t b, g.blocks.lookup t = some b → ∀ lt lf md, b.transfer ≠ .nondetGoto lt lf md
+
+/-- A CFG configuration can take no nondeterministic jump: its CFG has none
+    (`CFG.noNondetJumps`) and, in the middle of a block, neither does the block's transfer. -/
+@[expose] def CFGConfig.noNondetJumps {l CmdT : Type} {P : PureExpr} [BEq l] :
+    CFGConfig l CmdT P → Prop
+  | .atBlock g _ _ => g.noNondetJumps
+  | .inBlock g _ _ tr _ => g.noNondetJumps ∧ ∀ lt lf md, tr ≠ .nondetGoto lt lf md
+  | .terminal _ => True
+
 variable {P : PureExpr} {l CmdT : Type} {m : Type → Type}
 variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     [Monad m] [InterpEffects P m] [MonadExcept StopReason m] [BEq l]
@@ -63,9 +77,9 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     (`IEnv`). -/
 inductive ICFGConfig (l CmdT : Type) (P : PureExpr) [InterpLang P] : Type where
   /-- About to fetch the block at a label of the CFG. -/
-  | atBlock : CFG l (DetBlock l CmdT P) → l → IEnv P → ICFGConfig l CmdT P
+  | atBlock : CFG l (BasicBlock l CmdT P) → l → IEnv P → ICFGConfig l CmdT P
   /-- Mid-block: residual commands and the block's transfer. -/
-  | inBlock : CFG l (DetBlock l CmdT P) → l → List CmdT → DetTransferCmd l P → IEnv P →
+  | inBlock : CFG l (BasicBlock l CmdT P) → l → List CmdT → TransferCmd l P → IEnv P →
       ICFGConfig l CmdT P
   /-- Execution has finished. -/
   | terminal : IEnv P → ICFGConfig l CmdT P
@@ -112,8 +126,11 @@ abbrev StepCmdM.toStore {P : PureExpr} [InterpLang P] {CmdT : Type} {m : Type �
     and is threaded to `stepCmd`, which runs each command at the environment's factory and
     store.  A `condGoto` guard is read as a Boolean literal up to metadata
     (`InterpLang.boolLit?`); a value that is neither `HasBool.tt` nor `HasBool.ff` is resolved by
-    `InterpEffects.branch`, as `resolveGuard` resolves an `ite` guard. -/
-def stepInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
+    `InterpEffects.branch`, as `resolveGuard` resolves an `ite` guard. A nondeterministic jump
+    draws a Boolean through `InterpEffects.choose` (`true` for its first label), as
+    `resolveGuard` resolves an `if (*)`; a choice that is not a Boolean literal (a symbol) is
+    resolved by `InterpEffects.branch`, as a guard is. -/
+def stepInterpCFG [InterpMeter P m] (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
     ICFGConfig l CmdT P → m (ICFGConfig l CmdT P)
   | .atBlock g t ρ =>
     match List.lookup t g.blocks with
@@ -125,7 +142,7 @@ def stepInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
   | .inBlock g _t [] tr ρ =>
     match tr with
     | .condGoto c tlbl elbl _ =>
-      match InterpLang.boundedEval (P := P) fuel ρ.factory ρ.store.get c with
+      InterpMeter.evalE (P := P) fuel ρ.factory ρ.store.get c fun r => match r with
       | some v =>
         match InterpLang.boolLit? v with
         | some true => pure (.atBlock g tlbl ρ)
@@ -135,11 +152,19 @@ def stepInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) :
           pure (.atBlock g (if b then tlbl else elbl) ρ)
       | none => throw .expressionDidNotEvaluate
     | .finish _ => pure (.terminal ρ)
+    | .nondetGoto tlbl elbl _ => do
+      let v ← InterpEffects.choose (P := P) ρ.factory ρ.store.get (HasBool.boolTy (P := P))
+      match InterpLang.boolLit? v with
+      | some true => pure (.atBlock g tlbl ρ)
+      | some false => pure (.atBlock g elbl ρ)
+      | none => do
+        let b ← InterpEffects.branch (P := P) ρ.factory ρ.store.get v
+        pure (.atBlock g (if b then tlbl else elbl) ρ)
   | .terminal ρ => pure (.terminal ρ)
 
 /-- The CFG driver: step until a `.terminal` config or `fuel` runs out, each step at `fuel`. -/
-abbrev runInterpCFG (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat) (cfgc : ICFGConfig l CmdT P) :
-    m (ICFGConfig l CmdT P) :=
+abbrev runInterpCFG [InterpMeter P m] (stepCmd : StepCmdStoreM P CmdT m) (fuel : Nat)
+    (cfgc : ICFGConfig l CmdT P) : m (ICFGConfig l CmdT P) :=
   go fuel cfgc
 where
   /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
@@ -151,7 +176,7 @@ where
         match n with
         | 0 => throw .replayFuelExhausted
         | n + 1 => do
-          let next ← stepInterpCFG stepCmd fuel cfgc
+          let next ← InterpMeter.tick (P := P) (stepInterpCFG stepCmd fuel cfgc)
           go n next
 
 end -- public section

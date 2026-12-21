@@ -180,7 +180,7 @@ info: refused
 
 /-- The type annotations of the occurrences of the variable `x` in `e`. -/
 private partial def varAnns (x : String) : Cortex.Expr → List String
-  | .fvar _ y ty => if y.name == x then [match ty with | some t => toString (Std.format t) | none => "none"] else []
+  | .read _ (.var y) ty => if y.name == x then [match ty with | some t => toString (Std.format t) | none => "none"] else []
   | .app _ a b | .eq _ a b => varAnns x a ++ varAnns x b
   | .ite _ c t e => varAnns x c ++ varAnns x t ++ varAnns x e
   | .abs _ _ _ b => varAnns x b
@@ -683,7 +683,7 @@ procedure q<T>(x: T) returns (r: bool) opaque { var b: bool := f(Option..isSome(
 
 /-- The operators of the body of the procedure `name` of `m` after the type checker, each with its
 annotation. -/
-private partial def annotatedOps : Lambda.LExpr Core.CoreLParams.mono → List String
+private partial def annotatedOps : LocExpr → List String
   | .op _ o ty => [s!"{o.name} : {(ty.map fun t => toString (Std.format t)).getD "none"}"]
   | .app _ a b | .eq _ a b => annotatedOps a ++ annotatedOps b
   | .ite _ c t e => annotatedOps c ++ annotatedOps t ++ annotatedOps e
@@ -737,5 +737,30 @@ datatype Option<T> { Nothing(), Some(value: T) }
 procedure f<T>(y: T) returns (r: bool) opaque { r := true };
 procedure q<T>(x: T) returns (r: bool) opaque { var b: bool := f(Some(x)); r := b };
 "
+
+/-- A procedure with a variable `x`. -/
+private def tempNamed (x : String) := s!"
+procedure main() entry
+  opaque
+\{
+    var {x}: int := 1;
+    assert {x} == 1
+};
+"
+
+-- A Laurel program cannot name a variable like a temporary of the Cortex translation (`$c1`):
+-- Laurel's resolution refuses every declared name that starts with `$`
+-- (`validateNoDollarNames`). The same program with the variable `y` translates.
+/--
+info: 43: variable name '$c1' may not start with '$': that namespace is reserved for compiler-generated names
+refused
+translated
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for x in ["$c1", "y"] do
+    match Cortex.toCortex {} (← parse (tempNamed x)) with
+    | (some _, _) => IO.println "translated"
+    | (none, ms) => printMessages ms; IO.println "refused"
 
 end Cortex.TranslateTest

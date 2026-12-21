@@ -88,17 +88,17 @@ theorem withoutInline_getElem? (c : List String) (F : Lambda.Factory CoreLParams
     have : (fun x => x.name.name) ∘ stripInline c = (·.name.name) := by
       funext fn; simp
     rw [this]
-    exact Factory.name_nodup F
+    exact FactoryG.name_nodup F
   cases hF : F[f]? with
   | some fn =>
-    have hname : fn.name.name = f := Factory.getElem?_name hF
+    have hname : fn.name.name = f := FactoryG.getElem?_name hF
     have hmem : fn ∈ F.toArray := by
       obtain ⟨g, hg, hgn⟩ := Array.mem_map.mp
-        ((Factory.mem_iff_mem_names F f).mp (Factory.getElem?_some_implies_mem hF))
-      have h1 := Factory.getElem?_of_mem_toArray F g hg
+        ((FactoryG.mem_iff_mem_names F f).mp (FactoryG.getElem?_some_implies_mem hF))
+      have h1 := FactoryG.getElem?_of_mem_toArray F g hg
       rw [hgn, hF] at h1
       cases h1; exact hg
-    have hget := Factory.get?_ofArray_of_mem (Array.mem_map_of_mem (f := stripInline c) hmem) hnodup
+    have hget := FactoryG.get?_ofArray_of_mem (Array.mem_map_of_mem (f := stripInline c) hmem) hnodup
     simp only [stripInline_name, hname] at hget
     simpa [withoutInline] using hget
   | none =>
@@ -106,11 +106,11 @@ theorem withoutInline_getElem? (c : List String) (F : Lambda.Factory CoreLParams
     | none => rfl
     | some g =>
       exfalso
-      have hm := Factory.getElem?_some_implies_mem hW
-      obtain ⟨g', hg', hgn⟩ := Array.mem_map.mp ((Factory.mem_iff_mem_names _ f).mp hm)
-      have hg'' := Factory.ofArray_mem hg'
+      have hm := FactoryG.getElem?_some_implies_mem hW
+      obtain ⟨g', hg', hgn⟩ := Array.mem_map.mp ((FactoryG.mem_iff_mem_names _ f).mp hm)
+      have hg'' := FactoryG.ofArray_mem hg'
       obtain ⟨fn, hfn, rfl⟩ := Array.mem_map.mp hg''
-      have hget := Factory.getElem?_of_mem_toArray F fn hfn
+      have hget := FactoryG.getElem?_of_mem_toArray F fn hfn
       simp only [stripInline_name] at hgn
       rw [hgn, hF] at hget
       cases hget
@@ -119,7 +119,7 @@ theorem withoutInline_getElem? (c : List String) (F : Lambda.Factory CoreLParams
 theorem withoutInline_mem_toArray {c : List String} {F : Lambda.Factory CoreLParams}
     {g : LFunc CoreLParams} (h : g ∈ (withoutInline c F).toArray) :
     ∃ fn ∈ F.toArray, g = stripInline c fn := by
-  obtain ⟨fn, hfn, rfl⟩ := Array.mem_map.mp (Factory.ofArray_mem h)
+  obtain ⟨fn, hfn, rfl⟩ := Array.mem_map.mp (FactoryG.ofArray_mem h)
   exact ⟨fn, hfn, rfl⟩
 
 /-- A function of `F`, stripped, is a function of the fold factory. -/
@@ -127,13 +127,13 @@ theorem stripInline_mem_withoutInline {c : List String} {F : Lambda.Factory Core
     {fn : LFunc CoreLParams} (h : fn ∈ F.toArray) :
     stripInline c fn ∈ (withoutInline c F).toArray := by
   have hget : (withoutInline c F)[fn.name.name]? = some (stripInline c fn) := by
-    rw [withoutInline_getElem?, Factory.getElem?_of_mem_toArray F fn h]; rfl
-  exact Factory.getElem?_is_some_implies_mem hget
+    rw [withoutInline_getElem?, FactoryG.getElem?_of_mem_toArray F fn h]; rfl
+  exact FactoryG.getElem?_is_some_implies_mem hget
 
 /-- The fold factory has the names of `F`. -/
 theorem withoutInline_mem (c : List String) (F : Lambda.Factory CoreLParams) (f : String) :
     f ∈ withoutInline c F ↔ f ∈ F := by
-  rw [Factory.mem_iff_getElem?_isSome, Factory.mem_iff_getElem?_isSome,
+  rw [FactoryG.mem_iff_getElem?_isSome, FactoryG.mem_iff_getElem?_isSome,
     withoutInline_getElem?, Option.isSome_map]
 
 /-- The fold factory's function under a name is `F`'s, stripped. -/
@@ -141,21 +141,24 @@ theorem withoutInline_getElem (c : List String) (F : Lambda.Factory CoreLParams)
     (h : f ∈ withoutInline c F) :
     (withoutInline c F)[f] = stripInline c (F[f]'((withoutInline_mem c F f).mp h)) := by
   obtain ⟨fn, hfn⟩ := Option.isSome_iff_exists.mp
-    ((Factory.mem_iff_getElem?_isSome F f).mp ((withoutInline_mem c F f).mp h))
+    ((FactoryG.mem_iff_getElem?_isSome F f).mp ((withoutInline_mem c F f).mp h))
   have hW : (withoutInline c F)[f]? = some (stripInline c fn) := by
     rw [withoutInline_getElem?, hfn]; rfl
-  rw [Factory.getElem?_some_getElem hW, Factory.getElem?_some_getElem hfn]
+  rw [FactoryG.getElem?_some_getElem hW, FactoryG.getElem?_some_getElem hfn]
 
 /-- A call resolves in the fold factory to the function it resolves to in `F`, stripped. -/
 theorem withoutInline_callOfLFunc (c : List String) (F : Lambda.Factory CoreLParams)
     (e : Expression.Expr) (aPA : Bool) :
     (withoutInline c F).callOfLFunc e aPA =
       (F.callOfLFunc e aPA).map (fun t => (t.1, t.2.1, stripInline c t.2.2)) := by
-  unfold Factory.callOfLFunc
+  unfold FactoryG.callOfLFunc
   obtain ⟨op, args⟩ := getLFuncCall e
   cases op with
   | op m name ty =>
-    simp only [withoutInline_getElem?]
+    dsimp only
+    have h := withoutInline_getElem? c F name.name
+    generalize (withoutInline c F)[name.name]? = x at h ⊢
+    subst h
     cases F[name.name]? with
     | none => rfl
     | some fn =>
@@ -167,7 +170,7 @@ theorem withoutInline_callOfLFunc (c : List String) (F : Lambda.Factory CoreLPar
     `stripInline` keeps every function's constructor flag and type. -/
 private theorem withoutInline_isGroundConstr (c : List String) (F : Lambda.Factory CoreLParams) :
     ∀ n as s, (withoutInline c F).isGroundConstr n as s = F.isGroundConstr n as s := by
-  refine Factory.isGroundConstr_congr fun n => ?_
+  refine FactoryG.isGroundConstr_congr fun n => ?_
   rw [withoutInline_getElem?]
   cases F[n]? with
   | none => rfl
@@ -196,7 +199,7 @@ theorem opsConsistent_withoutInline (c : List String) (F : Lambda.Factory CoreLP
   | eq _ _ _ ih₁ ih₂ => simp only [OpsConsistent, ih₁, ih₂]
   | quant _ _ _ _ _ _ ih₁ ih₂ => simp only [OpsConsistent, ih₁, ih₂]
   | const => simp only [OpsConsistent, LConst.ctorsIn_congr (withoutInline_isGroundConstr c F)]
-  | bvar | fvar => simp only [OpsConsistent]
+  | bvar | read => simp only [OpsConsistent]
 
 section Interp
 
@@ -205,9 +208,9 @@ variable {c : List String} {F : Lambda.Factory CoreLParams}
 
 /-- Every function body and concrete evaluator of the fold factory is consistent with an
     interpretation `F`'s are consistent with. -/
-private theorem interpConsistent_withoutInline (h : Factory.InterpConsistent tc op F) :
-    Factory.InterpConsistent tc op (withoutInline c F) := by
-  unfold Factory.InterpConsistent at h ⊢
+private theorem interpConsistent_withoutInline (h : FactoryG.InterpConsistent tc op F) :
+    FactoryG.InterpConsistent tc op (withoutInline c F) := by
+  unfold FactoryG.InterpConsistent at h ⊢
   refine ⟨fun f hf body hb => ?_, fun f hf ceval hc => ?_⟩
   · rw [withoutInline_getElem c F f hf] at hb ⊢
     rw [stripInline_body] at hb
@@ -218,7 +221,7 @@ private theorem interpConsistent_withoutInline (h : Factory.InterpConsistent tc 
     rw [stripInline_concreteEval] at hc
     obtain ⟨a, he⟩ := stripInline_eq c (F[f]'((withoutInline_mem c F f).mp hf))
     rw [he]
-    exact LFunc.InterpConsistentEval.mono
+    exact LFuncG.InterpConsistentEval.mono
       (fun e => (LExpr.ctorsIn_congr (withoutInline_isGroundConstr c F) e).1)
       (h.2 f _ ceval hc)
 
@@ -255,9 +258,9 @@ private theorem constrInterpConsistent_withoutInline (h : ConstrInterpConsistent
       (HList.All.imp (fun _ _ hx hs' => hx (hsort hs')) hall)
 
 /-- The fold factory's axioms are `F`'s. -/
-private theorem axiomsSatisfied_withoutInline (h : Factory.AxiomsSatisfied tc op F) :
-    Factory.AxiomsSatisfied tc op (withoutInline c F) := by
-  unfold Factory.AxiomsSatisfied at h ⊢
+private theorem axiomsSatisfied_withoutInline (h : FactoryG.AxiomsSatisfied tc op F) :
+    FactoryG.AxiomsSatisfied tc op (withoutInline c F) := by
+  unfold FactoryG.AxiomsSatisfied at h ⊢
   intro f hf ax hax
   rw [withoutInline_getElem c F f hf, stripInline_axioms] at hax
   exact h f _ ax hax

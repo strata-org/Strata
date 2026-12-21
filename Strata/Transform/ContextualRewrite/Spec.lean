@@ -19,8 +19,8 @@ This file defines what the soundness theorems of the contextual rewriting engine
 nothing.
 
 * Models. `ModelOf F M`: the model of the runtime factory `M` interprets the function table
-  `F`, its bodies, evaluators, axioms and constructors (`Factory.InterpConsistent`,
-  `Factory.AxiomsSatisfied`, `ConstrInterpConsistent`).
+  `F`, its bodies, evaluators, axioms and constructors (`FactoryG.InterpConsistent`,
+  `FactoryG.AxiomsSatisfied`, `ConstrInterpConsistent`).
 * Terms. `TermOk F σ e`: the operators of `e` are annotated at instances of their signatures
   in `F` (`OpsConsistentR`), and each free variable of `e` is bound in the store `σ` and
   annotated with the sort of its value (`StoreAnnotated`). Type checking gives the first;
@@ -56,9 +56,9 @@ public section
     verifier checks a goal in every model of the program's declarations, so these are the
     models a goal is checked in. -/
 @[expose] def ModelOf (F : Lambda.Factory CoreLParams) (M : Expression.Factory) : Prop :=
-  Factory.InterpConsistent M.model.tcInterp M.model.opInterp F ∧
+  FactoryG.InterpConsistent M.model.tcInterp M.model.opInterp F ∧
   ConstrInterpConsistent M.model.tcInterp M.model.opInterp F ∧
-  Factory.AxiomsSatisfied M.model.tcInterp M.model.opInterp F
+  FactoryG.AxiomsSatisfied M.model.tcInterp M.model.opInterp F
 
 /-- Every free-variable occurrence of `e` is bound in `σ` and annotated with the sort of its
     value. Evaluation annotates free variables from the store, so it reads such a term as
@@ -403,10 +403,10 @@ structure DatatypeEnv.Model (F : Lambda.Factory CoreLParams) (dt : DatatypeEnv)
 
 /-- **The evaluation theory's model condition**: its function table is `F`, and the model
     interprets each function of `F` with a concrete evaluator as the evaluator computes
-    (`Factory.InterpConsistent`). -/
+    (`FactoryG.InterpConsistent`). -/
 @[expose] def EvalEnv.Model (F : Lambda.Factory CoreLParams) (ev : EvalEnv) (tc : TyConstrInterp)
     (op : OpInterp tc) : Prop :=
-  ev.functions = F ∧ Factory.InterpConsistent tc op F
+  ev.functions = F ∧ FactoryG.InterpConsistent tc op F
 
 /-! ## All theories -/
 
@@ -494,7 +494,7 @@ structure Env.Sound {σ : Type} (env : Env σ) (tc : TyConstrInterp) (op : OpInt
       that function at an instance of its type parameters. A function is read by its own name
       unless it is marked as a copy (`FuncAttr.monoCopyOf`);
     * `constrs`: every constructor of `F` is the constructor function of a constructor of one
-      of the blocks (`Factory.ConstrWellFormed`);
+      of the blocks (`FactoryG.ConstrWellFormed`);
     * `generated`: `genBlockFactory` succeeds on each block;
     * `names`: no two datatypes of the blocks have the same name (`TypeFactoryWF`);
     * `checked`: each block passes the checks `TypeFactory.addMutualBlock` runs when type
@@ -542,7 +542,7 @@ structure DatatypeFuncs (F : Lambda.Factory CoreLParams)
     (blocks : List (List (LDatatype Unit))) : Prop where
   instances : ∀ f ∈ F.toArray, ∀ g ∈ generatedFuncs blocks,
     readName f = g.name.name → IsInstanceOf f g
-  constrs : Factory.ConstrWellFormed F (blocks.toArray : @TypeFactory Unit)
+  constrs : FactoryG.ConstrWellFormed F (blocks.toArray : @TypeFactory Unit)
   generated : ∀ b ∈ blocks, ∃ G, genBlockFactory (T := CoreLParams) b = .ok G
   names : TypeFactoryWF (blocks.toArray : @TypeFactory Unit)
   checked : ∀ b ∈ blocks,

@@ -26,7 +26,7 @@ namespace Core.CallFixtures
 open Lambda Core.TestUtil Core.Transform ProcedureInlining
 
 /-- The variable `x` annotated with type `ty`. -/
-def v (x : String) (ty : LMonoTy) : Expression.Expr := .fvar Core.coreLoc x (some ty)
+def v (x : String) (ty : LMonoTy) : Expression.Expr := .read Core.coreLoc x (some ty)
 
 /-- The integer literal `7`. -/
 def int7 : Expression.Expr := .intConst Core.coreLoc 7
@@ -153,17 +153,6 @@ def capturedTypeProg (tyName : String) (pre : List Expression.Expr)
   .ax { name := "one", e := singletonAll (.tcons tyName []) } .empty,
   mkProc "Q" ["a"] [] [] body pre,
   mkProc "P" [] [] [] [callS "Q" []]] }
-
-/-- A callee `Q<a>()` with preconditions `pre` and body `body`, and `P` calling `Q` after
-    declaring a local type `tyName` and assuming it is a singleton. `tyName` is the name a
-    transform generates for the type argument that the call does not determine. -/
-def capturedLocalTypeProg (tyName : String) (pre : List Expression.Expr)
-    (body : List Statement) : Program := { decls := [
-  mkProc "Q" ["a"] [] [] body pre,
-  mkProc "P" [] [] [] [
-    .typeDecl { name := tyName, params := [] } .empty,
-    Statement.assume "one" (singletonAll (.tcons tyName [])) .empty,
-    callS "Q" []]] }
 
 end Core.CallFixtures
 

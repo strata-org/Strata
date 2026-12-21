@@ -33,7 +33,7 @@ That lets the explorer
 * record the `assert`s and `cover`s that no path reaches in `Result.unreached`. A check is told
   apart by its label and metadata (`Imperative.AssertId`), and the run records the checks some
   path reaches (`Result.reached`). A check in an `if` branch that no path entered at a decided
-  guard is reported at the `if` (`deadBranchObls`, under the path condition there); when the run
+  guard is reported at the `if` (`deadBranchObls`, under `<dead_branch: g>` alone); when the run
   is complete, `Result.addUnreached` adds every other check of the body no path reached. What an
   unreached check means is up to the client: the verifier reports it as unreachable;
 * bound the work per path (`runFuel`) and in total (`maxSteps`), and the number of paths
@@ -105,8 +105,8 @@ structure Result where
   /-- The checks no path reached. Each is stated as a dead-branch obligation: a path condition
       ending in a `false` entry, with a literal goal (`true` for an assert, `false` for a
       cover). A check in an `if` branch that some path skipped at a
-      decided guard `g` and no path entered is reported under that path's condition at the `if`
-      plus `<dead_branch: g>` (`deadBranchObls`), once per such path. When the run is complete,
+      decided guard `g` and no path entered is reported once, under only `<dead_branch: g>` for
+      the first such guard the run met (`deadBranchObls`). When the run is complete,
       every other check of the body no path reached is reported once, under only
       `<unreachable_block: l>` in a CFG body (`l` the check's block, in block and command order)
       and `<unreachable_check: a>` in a structured body (`a` the check's label, in statement
@@ -288,8 +288,9 @@ def BranchSide.ofBool : Bool → BranchSide
 
 /-- What the explorer tells a client about a branch the step evaluated. -/
 structure BranchInfo where
-  /-- The condition as the program writes it, over program variables. -/
-  source : Expression.Expr
+  /-- The condition as the program writes it, over program variables; `.nondet` for a
+      nondeterministic jump. -/
+  source : ExprOrNondet Expression
   /-- The condition over the path's symbols: at a fork, the guard the then-side's path condition
       adds; otherwise the condition evaluated on the path's store, over the path's named values
       (`Memo.rewrite`), as `branch` records a guard. -/
@@ -325,7 +326,8 @@ structure StepInfo where
   defs : List Def
   /-- Set when the step evaluated a branch condition (`StepView.branchAt`): an `if`'s or a
       loop's guard, or the condition of a CFG jump other than a `goto` (also one whose two
-      targets are the same block: its outcomes still differ in their path conditions). -/
+      targets are the same block: its outcomes still differ in their path conditions),
+      nondeterministic jumps included. -/
   branch? : Option BranchInfo
   /-- The regions (`BranchInfo.region`) whose end this outcome has just reached. -/
   left : List Nat
@@ -470,8 +472,8 @@ structure StepView (C : Type) where
   cmdAt : C → Option Command
   /-- The condition the step at this configuration evaluates to choose between two successors:
       an `if`'s or a loop's guard, or the condition of a CFG jump other than a `goto` (also one
-      whose two targets are the same block). -/
-  branchAt : C → Option Expression.Expr
+      whose two targets are the same block), `.nondet` for a nondeterministic jump. -/
+  branchAt : C → Option (ExprOrNondet Expression)
   /-- Where the region of the branch at this configuration ends: the first point every path
       from it that continues reaches (in a CFG body, a block that assumes literal `false` reaches
       no block, as a path ends there). `none` if no such point is known; the region then lasts to
@@ -498,11 +500,11 @@ structure ProcBodyShape (scfg : ExploreCfg) (C : Type) where
   ended : C → Option NodeStatus
   /-- The environment the step at this configuration reads. -/
   env : C → @IEnv Expression (symLang scfg)
-  /-- The obligations for checks a step at this configuration, with these outcomes and this
-      path condition, skips: a structured body's `if` at a decided guard (`deadBranchObls`). A
+  /-- The obligations for checks a step at this configuration, with these outcomes, skips: a
+      structured body's `if` at a decided guard (`deadBranchObls`). A
       CFG body has none. The other checks no path reached, in either kind of body, are added
       after the run (`Result.addUnreached`). -/
-  skippedObls : C → Outcomes C → List PCEntry → List Obl
+  skippedObls : C → Outcomes C → List Obl
   /-- The variable the next step at this configuration declares, with its declared type, if
       that step runs an `init` with a monotype (`initDecl?`): the explorer records it in the
       path's `PathState.types` before the step (`stepPath`). -/
@@ -547,12 +549,26 @@ private def addCheck (cs : Std.HashMap String (Array (MetaData Expression)))
     (c : AssertId Expression) : Std.HashMap String (Array (MetaData Expression)) :=
   if checkReached cs c then cs else cs.alter c.label fun mds => some ((mds.getD #[]).push c.md)
 
+/-- The tag of `unreachedMark`. -/
+@[expose] def unreachedTag : String := "unreachedCheck"
+
+/-- The metadata of the assumption under which a check no path reached is stated
+    (`unreachedObl`): a `MetaDataElem.Value.generatedBy` mark, a value no program text writes, so
+    the verifier tells that assumption from an `assume false` a program writes. -/
+@[expose] def unreachedMark : MetaData Expression :=
+  MetaData.markGenerated #[] unreachedTag
+
+/-- Whether `e` is the assumption `unreachedObl` states a check under: `false`, carrying
+    `unreachedMark`. -/
+@[expose] def isUnreachedAssumption : PathConditionEntry Expression → Bool :=
+  Statement.isMarkedFalseAssumption unreachedTag
+
 /-- The obligation for a check no path reached: the path condition `pcLabel: false` alone, and
     the goal a literal (`true` for an assert, `false` for a cover), stated like the symbolic
-    evaluator's dead-branch obligations. -/
+    evaluator's dead-branch obligations. The assumption carries `unreachedMark`. -/
 private def unreachedObl (kind : OblKind) (pcLabel label : String)
     (md : MetaData Expression) : Obl :=
-  { kind, label, md, pc := [(pcLabel, Core.false, #[])],
+  { kind, label, md, pc := [(pcLabel, Core.false, unreachedMark)],
     cond := if kind == .cover then Core.false else Core.true }
 
 /-- The obligations for the checks of the structured body `ss` when no path reaches them, in
@@ -593,12 +609,12 @@ def deepest {scfg : ExploreCfg} (c : StmtConfig scfg) : StmtConfig scfg :=
 
 /-- The dead-branch obligations of an `if` step: when the step's focus is `if g t e` and some
     outcome continues, every check of a branch no outcome entered (a literal guard, or one the
-    path condition decides) gets a dead-branch obligation: the path condition plus
-    `<dead_branch: g>: false`, a literal goal, the branch's covers before its asserts. A check
-    that an `exit` inside an entered branch skips is not reported here (`Result.addUnreached`
+    path condition decides) gets a dead-branch obligation: under the path condition
+    `[<dead_branch: g>: false]` alone, a literal goal, the branch's covers before its asserts. A
+    check that an `exit` inside an entered branch skips is not reported here (`Result.addUnreached`
     adds it). -/
 private def deadBranchObls {scfg : ExploreCfg} (c : StmtConfig scfg)
-    (outs : Outcomes (StmtConfig scfg)) (pc : List PCEntry) : List Obl :=
+    (outs : Outcomes (StmtConfig scfg)) : List Obl :=
   letI := symLang scfg
   match deepest c with
   | .stmt (.ite (.det g) t e _) _ =>
@@ -609,7 +625,7 @@ private def deadBranchObls {scfg : ExploreCfg} (c : StmtConfig scfg)
     -- A taken branch's statements are normally the `if`'s own list, so `ptrFastEq` usually
     -- decides by pointer identity.
     let dead := [t, e].filter (fun branch => !taken.any (ptrFastEq · branch))
-    let pc := (toString f!"<dead_branch: {g.eraseTypes}>", Core.false, #[]) :: pc
+    let pc := [(toString f!"<dead_branch: {g.eraseTypes}>", Core.false, #[])]
     dead.flatMap fun branch =>
       (Statement.Statements.collectCovers branch).map (fun (label, md) =>
           { kind := .cover, label, md, pc, cond := Core.false : Obl }) ++
@@ -783,8 +799,8 @@ def structuredShape (scfg : ExploreCfg) : ProcBodyShape scfg (StmtConfig scfg) :
           | .stmt (.cmd cmd) _ => some cmd
           | _ => none
         branchAt := fun c => match deepest c with
-          | .stmt (.ite (.det g) _ _ _) _ => some g
-          | .stmt (.loop (.det g) _ _ _ _) _ => some g
+          | .stmt (.ite (.det g) _ _ _) _ => some (.det g)
+          | .stmt (.loop (.det g) _ _ _ _) _ => some (.det g)
           | _ => none
         regionEnd := fun c => match deepest c with
           | .stmt (.ite _ t e _) _ => (region c t e).1.map .depth
@@ -857,7 +873,7 @@ private def nestJoin (reaches : String → String → Bool) (acyclic : Bool) (he
   | some (.block h) => if acyclic && !reaches x h then .block h else .block x
   | _ => .block x
 
-/-- Whether the jump `condGoto g t e` is a `goto` (`DetTransferCmd.goto`): its targets are the
+/-- Whether the jump `condGoto g t e` is a `goto` (`TransferCmd.jump`): its targets are the
     same block and its guard is literal `true`. Any other jump evaluates its guard. -/
 private def isGoto {L : Type} [BEq L] (g : Expression.Expr) (t e : L) : Bool :=
   t == e && LExpr.isTrue _ g
@@ -865,12 +881,8 @@ private def isGoto {L : Type} [BEq L] (g : Expression.Expr) (t e : L) : Bool :=
 /-- The variables the blocks of a CFG (`blocks`, by label; `size` of them) reachable from
     `starts` without entering block `stop` write, each once. -/
 private def blocksWrites
-    (blocks : Std.HashMap String (Imperative.DetBlock String Command Expression)) (size : Nat)
+    (blocks : Std.HashMap String (Imperative.BasicBlock String Command Expression)) (size : Nat)
     (stop : Option String) (starts : List String) : List CoreIdent :=
-  let succs (b : Imperative.DetBlock String Command Expression) : List String :=
-    match b.transfer with
-    | .condGoto _ t e _ => [t, e]
-    | .finish _ => []
   -- Each block is expanded once; each expansion adds at most two labels.
   let rec go : Nat → List String → Std.HashSet String → Array CoreIdent → Array CoreIdent
     | 0, _, _, acc => acc
@@ -878,7 +890,7 @@ private def blocksWrites
     | n + 1, l :: ls, seen, acc =>
       if seen.contains l || stop == some l then go n ls seen acc else
       match blocks.get? l with
-      | some b => go n (succs b ++ ls) (seen.insert l)
+      | some b => go n (b.transfer.targets ++ ls) (seen.insert l)
           (acc ++ (b.cmds.flatMap Command.modifiedOrDefinedVars).toArray)
       | none => go n ls (seen.insert l) acc
   firstOccurrences (go (starts.length + 2 * size + 1) starts {} #[]).toList
@@ -889,7 +901,7 @@ private def blocksWrites
 private def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
   { g with blocks := g.blocks.map fun (l, b) =>
       if b.cmds.any (fun | .cmd (.assume _ e _) => LExpr.isFalse _ e | _ => false) then
-        (l, { b with transfer := .goto l })
+        (l, { b with transfer := .jump l })
       else (l, b) }
 
 /-- CFG configurations of the CFG `g`: `stepInterpCFG` steps. Where a fork at the end of block
@@ -920,7 +932,7 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
   -- literal `false`. Joins keep `g`'s own (`ipdoms`).
   let cut := cutAssumeFalse g
   let regionIpdoms := cut.computePostIdoms
-  let cutBlocks : Std.HashMap String (Imperative.DetBlock String Command Expression) :=
+  let cutBlocks : Std.HashMap String (Imperative.BasicBlock String Command Expression) :=
     .ofList cut.blocks
   let dom := g.computeDominators
   let decls := (g.blocks.map fun (d, b) => (d, WF.blockInitVars b)).filter (!·.2.isEmpty)
@@ -934,7 +946,7 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
   -- Per forking block, the join its fork opens before nesting, computed at its first fork.
   let joinAt : Std.HashMap String (Thunk (Option String)) := g.blocks.foldl
     (fun m (b, blk) => match blk.transfer with
-      | .condGoto _ t e _ => m.insert b (Thunk.mk fun _ =>
+      | .condGoto _ t e _ | .nondetGoto t e _ => m.insert b (Thunk.mk fun _ =>
           if acyclic then
             match firstCommonBlock succs preds t e with
             | some x => some x
@@ -948,13 +960,13 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
       | .terminal _ => some .finished
       | _ => none
     env := ICFGConfig.env
-    skippedObls := fun _ _ _ => []
+    skippedObls := fun _ _ => []
     declares := fun
       | .inBlock _ _ (cmd :: _) _ _ => initDecl? cmd
       | _ => none
     merging :=
       { joinSite := fun
-          | head, .inBlock _ l [] (.condGoto ..) _ =>
+          | head, .inBlock _ l [] (.condGoto ..) _ | head, .inBlock _ l [] (.nondetGoto ..) _ =>
             (joinAt[l]?.map (·.get)).join.map (nestJoin reaches acyclic head)
           | _, _ => none
         atJoin := fun
@@ -982,15 +994,19 @@ def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockCo
           | .inBlock _ _ (cmd :: _) _ _ => some cmd
           | _ => none
         branchAt := fun
-          | .inBlock _ _ [] (.condGoto g t e _) _ => if isGoto g t e then none else some g
+          | .inBlock _ _ [] (.condGoto g t e _) _ => if isGoto g t e then none else some (.det g)
+          | .inBlock _ _ [] (.nondetGoto ..) _ => some .nondet
           | _ => none
         regionEnd := fun
           | .inBlock _ l [] (.condGoto g t e _) _ =>
             if isGoto g t e then none else (regionIpdoms.get? l).join.map .block
+          | .inBlock _ l [] (.nondetGoto ..) _ => (regionIpdoms.get? l).join.map .block
           | _ => none
         regionWrites := fun
           | .inBlock _ l [] (.condGoto c t e _) _ =>
             if isGoto c t e then [] else
+            blocksWrites cutBlocks cut.blocks.length (regionIpdoms.get? l).join [t, e]
+          | .inBlock _ l [] (.nondetGoto t e _) _ =>
             blocksWrites cutBlocks cut.blocks.length (regionIpdoms.get? l).join [t, e]
           | _ => []
         atRegionEnd := fun
@@ -1081,7 +1097,9 @@ def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang 
   then none else
   let wa : StoreWrites := ea.store.writes
   let wb : StoreWrites := eb.store.writes
-  let keys := (wa.keys ++ wb.keys).eraseDups
+  -- The keys of either map, each once: `wa`'s, then those only `wb` has (a map's keys are
+  -- distinct).
+  let keys := wa.keys ++ wb.keys.filter (!wa.contains ·)
   let diffs? : Option (List (CoreIdent × Expression.Expr)) := keys.foldlM (fun acc k =>
     match ea.store.get k, eb.store.get k with
     | some va, some vb =>
@@ -1105,7 +1123,7 @@ def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang 
 
 /-- The type annotation of a symbol, if `e` is an annotated free variable. -/
 def symType? : Expression.Expr → Option LMonoTy
-  | .fvar _ _ ty => ty
+  | .read _ _ ty => ty
   | _ => none
 
 /-- The state `nameJoinValues` threads through a join's merged values: the store, the
@@ -1352,12 +1370,20 @@ private def endPath {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : D
     joinBranchesF R (e.joins.length + 1)
       { s with inBranches := s.inBranches.modify j.fork (· - 1) } j.fork) s
 
+/-- The obligations `os` whose check is not among `seen` nor the check of an earlier one, in
+    order. A loop over `os` that builds the list in reverse, so its depth does not grow with
+    `os`. -/
+private def firstPerCheck (seen : Std.HashMap String (Array (MetaData Expression)))
+    (os : List Obl) : List Obl :=
+  (os.foldl (init := (seen, ([] : List Obl))) fun p o =>
+    if checkReached p.1 (checkOf o) then p else (addCheck p.1 (checkOf o), o :: p.2)).2.reverse
+
 /-- The run's result from the explorer's state. `unreached` holds the obligations of the checks
-    skipped at a decided guard (`ProcBodyShape.skippedObls`) that no path reached; the checks of
-    the body no path reached at all are added by `Result.addUnreached`. -/
+    skipped at a decided guard (`ProcBodyShape.skippedObls`) that no path reached, one per check
+    (`firstPerCheck`); the checks of the body no path reached at all are added by
+    `Result.addUnreached`. -/
 private def done {C σ : Type} (s : DState C σ) : Result :=
-  let notReached (o : Obl) := !checkReached s.reached (checkOf o)
-  { nodes := s.nodes, steps := s.steps, unreached := s.dead.toList.filter notReached,
+  { nodes := s.nodes, steps := s.steps, unreached := firstPerCheck s.reached s.dead.toList,
     reached := s.reached, merges := s.merges, joinValuesUnnamed := s.joinValuesUnnamed,
     joinsNotOpened := s.joinsNotOpened, mergesRefused := s.mergesRefused }
 
@@ -1481,13 +1507,19 @@ private def branchInfo {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scf
   letI := symLang scfg
   (sh.view.branchAt e.cfg).bind fun g =>
   let env := sh.env e.cfg
-  -- Evaluated only where the fork's own guard is not available.
-  let evaluated (_ : Unit) := symEval scfg env.factory env.store.get g
+  -- Evaluated only where the fork's own guard is not available; a nondeterministic jump has no
+  -- condition to evaluate.
+  let evaluated (_ : Unit) : Option Expression.Expr := match g with
+    | .det g => symEval scfg env.factory env.store.get g
+    | .nondet => none
   let okCount := outs.countP fun (o, _) => match o with | .ok _ => true | _ => false
   if okCount ≥ 2 then
-    let guard := match forkGuard? e.st.pc outs with
-      | some fg => fg
-      | none => e.st.memo.rewrite ((evaluated ()).getD g)
+    let guard := match forkGuard? e.st.pc outs, g with
+      | some fg, _ => fg
+      | none, .det g => e.st.memo.rewrite ((evaluated ()).getD g)
+      -- A nondeterministic fork's guard is the choice its then-side's path condition adds.
+      | none, .nondet =>
+        ((outs.head?.bind fun (_, st) => st.pc.head?.map (·.2.1)).getD HasBool.tt)
     some { source := g, guard, forked := true, side := .ofBool first, region,
            writes := sh.view.regionWrites e.cfg }
   else
@@ -1556,7 +1588,7 @@ private def recordStep {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s 
     | some _ => if (R.sh.view.branchAt e.cfg).isSome then s.nextRegion + 1 else s.nextRegion
     | none => s.nextRegion
   { s with next, steps := s.steps + 1, reached, nextRegion,
-           dead := s.dead ++ R.sh.skippedObls e.cfg outs e.st.pc }
+           dead := s.dead ++ R.sh.skippedObls e.cfg outs }
 
 /-- Continue the outcome `o` (path state `st`, node `i`, side `side`) of `e`'s step, whose
     outcomes are `outs`, with step budget `b` and the joins `mkJoin side`. For a client that
@@ -1627,12 +1659,13 @@ private def stepPath {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : 
       targets.foldr (placeTarget R e b outs mkJoin rid) { s with nodes }
 
 /-- Explore depth-first with the client `cl`: step the first path on the worklist (`stepPath`) until
-    none is left, merging a fork's branches at its join when `pol` agrees. After `maxSteps` rounds
-    (each pops one path or releases the waiting ones), or once more paths exist than `scfg.maxPaths`
-    allows, the paths still pending end as `outOfWork` or `overPathLimit`. Fresh symbols come from
-    one counter for the whole run. Returns the tree, the ended paths and the obligations with their
-    client states (if `collect`; the tree does not depend on it, `exploreWith_collect_result`), and
-    the next unused symbol index; `Result.addUnreached` adds the checks no path reached. -/
+    none is left, merging a fork's branches at its join when `pol` agrees. The start's path is at
+    the tree's root, whatever its `node`. After `maxSteps` rounds (each pops one path or releases
+    the waiting ones), or once more paths exist than `scfg.maxPaths` allows, the paths still
+    pending end as `outOfWork` or `overPathLimit`. Fresh symbols come from one counter for the
+    whole run. Returns the tree, the ended paths and the obligations with their client states (if
+    `collect`; the tree does not depend on it, `exploreWith_collect_result`), and the next unused
+    symbol index; `Result.addUnreached` adds the checks no path reached. -/
 def exploreWith {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) (maxSteps : Nat)
     (start : Entry C σ) (cl : ExplorerClient σ) (pol : MergePolicy := .never)
     (proc : String := "") (collect : Bool := true) : Explored σ :=
@@ -1648,7 +1681,7 @@ def exploreWith {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) (m
       match s.work with
       | []        => if noneWaiting s then finish s else go fuel (releaseWaiting s)
       | e :: rest => go fuel (stepPath R { s with work := rest } e)
-  go maxSteps { work := [start], nodes := #[{ parent := none, cond := none }],
+  go maxSteps { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
                 next := start.st.next }
 
 /-- `exploreWith` with the client that keeps no state, returning only the path tree; it does not
@@ -1679,12 +1712,12 @@ def wrapCFG (g : Core.DetCFG) (pre post : List Command) : Core.DetCFG :=
   let used : Std.HashSet String := (Std.HashSet.ofList g.predMap.keys).insert g.entry
   let entry := Strata.Name.freshName used "$__symexec_entry"
   let exit := Strata.Name.freshName (used.insert entry) "$__symexec_exit"
-  let blocks : List (String × DetBlock String Command Expression) := g.blocks.map fun (l, b) =>
+  let blocks : List (String × BasicBlock String Command Expression) := g.blocks.map fun (l, b) =>
     (l, match b.transfer with
-      | .finish md => { b with transfer := .goto exit md }
-      | .condGoto .. => b)
+      | .finish md => { b with transfer := .jump exit md }
+      | .condGoto .. | .nondetGoto .. => b)
   { entry,
-    blocks := (entry, { cmds := pre, transfer := .goto g.entry }) :: blocks ++
+    blocks := (entry, { cmds := pre, transfer := .jump g.entry }) :: blocks ++
       [(exit, { cmds := post, transfer := .finish #[] })] }
 
 /-- The configuration a run of `p` explores under: `cfg` with the prefix of its fresh symbols

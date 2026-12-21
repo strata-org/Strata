@@ -57,7 +57,7 @@ Hypotheses follow "if"; the engine discharges them by rewriting (`CondRule`).
   `c`, `d` and `x` itself read as `x + 0`;
   `lo ≤ x ∧ x < hi → false if hi ≤ lo` and `lo ≤ x ∧ x ≤ hi → false if ¬(lo ≤ hi)`, for
   literals `lo`, `hi`.
-* Evaluation: `f(a₁, …, aₙ) → r` when the evaluator of the function `f` (`LFunc.concreteEval`)
+* Evaluation: `f(a₁, …, aₙ) → r` when the evaluator of the function `f` (`LFuncG.concreteEval`)
   gives `r` on the arguments (values, or where `f`'s attributes say so, a constructor
   application or a value at one position), `r` type checks (`LExpr.typeCheckWith`) with the
   type of the application, and `r` mentions only variables of the arguments. This covers
@@ -120,8 +120,10 @@ def sigOf (f : LFunc CoreLParams) : LMonoTy :=
     (`FuncAttr.monoCopyOf b`), and its name, read as a copy's under the prefix it carries
     (`NameMangling.demangledBaseNameAnyPrefix`), is `b`. -/
 def isMonoCopy (f : LFunc CoreLParams) : Bool :=
-  Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr ==
-    some (NameMangling.demangledBaseNameAnyPrefix f.name.name)
+  -- The mark is read first, so an unmarked function's name is not demangled.
+  match Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr with
+  | some b => b == NameMangling.demangledBaseNameAnyPrefix f.name.name
+  | none => false
 
 /-- The name the theories read `f` by: for a copy monomorphization made (`isMonoCopy`), the
     name of the function it copies; for any other function, its own name. For example, the
@@ -150,7 +152,7 @@ def opConsistent (F : Lambda.Factory CoreLParams) (e : Expression.Expr) : Bool :
   | .op _ name (some ty) =>
     match F[name.name]? with
     | some fn =>
-      match LFunc.opTypeSubst fn e with
+      match LFuncG.opTypeSubst fn e with
       | some S => ty == (sigOf fn).subst S
       | none => false
     | none => false
@@ -636,7 +638,7 @@ def hasAxiom (f : LFunc CoreLParams) (S : Subst) (l : List (String × String))
     (ax : Expression.Expr) : Bool :=
   haveI : DecidableEq CoreLParams.mono.base.Metadata :=
     show DecidableEq ExprSourceLoc from inferInstance
-  haveI : DecidableEq (LExpr CoreLParams.mono) := inferInstance
+  haveI : DecidableEq (Core.CoreExpr) := inferInstance
   f.axioms.any fun a => Decidable.decide (a = instAx S l ax)
 
 /-- The map operator `f` is by the name it is read by (`readName`) and its signature: a read

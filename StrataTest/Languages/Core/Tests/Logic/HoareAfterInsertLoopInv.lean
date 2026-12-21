@@ -56,7 +56,7 @@ reserving the prefix of the measure snapshot variables (`InsertLoopInvAsserts.pr
 The steps that inspect the type-checked procedure, or the output of running the phase on it, use
 `native_decide`: `count_body_eq`, `countRun_ok`, `count_out_find`, the four `*_shape` theorems,
 `count_post_expr`, the procedure lookup, factory, `noCalls` and `contractChecksTyped` premises of
-`countOut_meets_contract` and `count_meets_contract`, and `count_wellTyped`, `count_names` and
+`countOut_meets_contract` and `count_meets_contract`, and `count_wellTyped` and
 `count_phase_runs`.  The procedure's statements, expressions and contract come
 from `translateStmt`, `translateExpr` and `translateSpec`, which are `partial`, so the kernel
 cannot reduce them and `decide +kernel` gets stuck on these steps.  The other side conditions
@@ -158,7 +158,8 @@ private theorem count_body_eq :
 
 /-- The measure snapshot variable. -/
 private abbrev mId : Core.Expression.Ident :=
-  InsertLoopInvAsserts.measureIdent (P := Core.Expression) "loop_0"
+  InsertLoopInvAsserts.measureIdent (P := Core.Expression) InsertLoopInvAsserts.measurePrefix
+      "loop_0"
 
 /-- The metadata of the invariant's checks. -/
 private abbrev imd : MetaData Core.Expression := parts.md1.invariantMd 0
@@ -184,11 +185,12 @@ private abbrev mamd : MetaData Core.Expression :=
 
 /-- The non-negativity check of the measure snapshot. -/
 private abbrev lbExpr : Core.Expression.Expr :=
-  InsertLoopInvAsserts.lbExpr (P := Core.Expression) "loop_0"
+  InsertLoopInvAsserts.lbExpr (P := Core.Expression) InsertLoopInvAsserts.measurePrefix "loop_0"
 
 /-- The decrease check of the measure. -/
 private abbrev decExpr : Core.Expression.Expr :=
-  InsertLoopInvAsserts.decExpr (P := Core.Expression) "loop_0" parts.measure
+  InsertLoopInvAsserts.decExpr (P := Core.Expression) InsertLoopInvAsserts.measurePrefix "loop_0"
+    parts.measure
 
 /-- The body of the checked loop. -/
 private def tgtBody : Core.Statements :=
@@ -249,22 +251,22 @@ private abbrev intMono : Lambda.LMonoTy := .tcons "int" []
 
 /-- The guard is `int.le(y, 9)` in `Core.Factory`'s operator form. -/
 private theorem guard_shape :
-    parts.guard = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.fvar Core.valueLoc countY (some intMono)))
+    parts.guard = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.read Core.valueLoc countY (some intMono)))
       (.intConst Core.valueLoc 9) := by native_decide
 
 /-- The invariant is `int.le(y, 10)` in `Core.Factory`'s operator form. -/
 private theorem inv_shape :
-    parts.inv = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.fvar Core.valueLoc countY (some intMono)))
+    parts.inv = .app Core.valueLoc (.app Core.valueLoc Core.intLeOp (.read Core.valueLoc countY (some intMono)))
       (.intConst Core.valueLoc 10) := by native_decide
 
 /-- The measure is `int.sub(10, y)` in `Core.Factory`'s operator form. -/
 private theorem measure_shape :
     parts.measure = .app Core.valueLoc (.app Core.valueLoc Core.intSubOp (.intConst Core.valueLoc 10))
-      (.fvar Core.valueLoc countY (some intMono)) := by native_decide
+      (.read Core.valueLoc countY (some intMono)) := by native_decide
 
 /-- The increment is `int.add(y, 1)` in `Core.Factory`'s operator form. -/
 private theorem rhs_shape :
-    parts.rhs = .app Core.valueLoc (.app Core.valueLoc Core.intAddOp (.fvar Core.valueLoc countY (some intMono)))
+    parts.rhs = .app Core.valueLoc (.app Core.valueLoc Core.intAddOp (.read Core.valueLoc countY (some intMono)))
       (.intConst Core.valueLoc 1) := by native_decide
 
 /-- The runtime factory's functions are those of `Core.Factory`. -/
@@ -526,78 +528,57 @@ private theorem countOut_meets_contract :
 theorem count_meets_contract :
     Core.Logic.Hoare.Procedure.contractTriple countPgmAST srcParams "Count" := by
   obtain ⟨σ', hrun⟩ := countRun_ok
+  refine Core.Logic.Hoare.Procedure.contractTriple_extend InsertLoopInvAsserts.prefixesReserved ?_
   exact Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple
-    testParams (fun _ h => by simp [testParams] at h) _ _ _ _ _ _ _ Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _) count_wellTyped
-    Strata.HoareUtils.defaultScopes_find?
+    testParams (fun _ h => by simp [testParams] at h) _ _ _ _ _ _ Core.CoreGenState.wf_emp
+    Core.Specification.StateFactoryWF.core rfl (Lambda.KnownTypesExtends.refl _)
     ⟨fun proc hf => by
       obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
       exact ⟨_, false, count_body_eq⟩,
      show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide⟩
-    hrun
-    countOut_meets_contract
+    count_wellTyped hrun
+    (by rw [Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_factory
+          Core.CoreGenState.wf_emp hrun]
+        exact countOut_meets_contract)
 
 /-! ## The phase keeps programs well typed -/
 
 /-- **The phase inserting loop invariant checks keeps every type-checked program well typed.**
     For any program the type checker accepts, the output `q` meets every premise of
-    `Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped` but the
-    ones on `measurePrefix` for formals and body variables (`Core.typeCheck_sound_output`; the
-    default scopes bind no variable), so a run of the phase on `q` from `initState` returns
-    a well-typed program. -/
+    `Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`
+    (`Core.typeCheck_sound_output`; the default scopes bind no variable), so a run of the phase on
+    `q` from `initState` returns a well-typed program. -/
 theorem insertLoopInvariantAsserts_wellTyped_of_typeCheck (opts : Core.VerifyOptions)
     (p q p' : Core.Program) (s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
-    (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
-      (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
-      ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hrun : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState q s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
-      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
-  (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
-    _ _ q _ p' s' Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h)
-    (Lambda.KnownTypesExtends.refl _)
-    ⟨fun y h => (by rw [Strata.HoareUtils.defaultScopes_find? y] at h; cases h), hnames⟩
-    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
-
-/-- No formal and no variable a structured body of `Count` declares starts with
-    `measurePrefix`. -/
-private theorem count_names : ∀ proc md, Core.Decl.proc proc md ∈ countPgmAST.decls →
-    (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-      y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
-    ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
-      y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false := by
-  have h : countPgmAST.decls.all (fun d => match d with
-      | .proc q _ =>
-        (q.header.inputs.keys ++ q.header.outputs.keys).all
-          (!·.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix) &&
-        match q.body with
-        | .structured ss _ => (Imperative.Block.definedVars ss false).all
-            (!·.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix)
-        | _ => Bool.true
-      | _ => Bool.true) = Bool.true := by native_decide
-  intro proc md hd
-  have hp := List.all_eq_true.1 h _ hd
-  simp only [Bool.and_eq_true] at hp
-  obtain ⟨h1, h2⟩ := hp
-  refine ⟨fun y hy => ?_, fun ss opq hb y hy => ?_⟩
-  · simpa using List.all_eq_true.1 h1 y hy
-  · rw [hb] at h2
-    simpa using List.all_eq_true.1 h2 y hy
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
+  have h' :=
+    (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
+      _ q _ p' s' Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core
+      rfl (Lambda.KnownTypesExtends.refl _)
+      trivial
+      (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun).imp_right And.left
+  rw [Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_factory
+    Core.CoreGenState.wf_emp hrun] at h'
+  exact h'
 
 /-- **Every run of the phase on `Count` from `initState` returns a well-typed program**,
     and ends with a well-formed generator state. -/
 theorem count_phase_wellTyped {s' : Core.Transform.CoreTransformState} {p' : Core.Program}
     (h : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState countPgmAST s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
-      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
-  (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
-    _ _ _ _ _ _ Core.CoreGenState.wf_emp (fun _ _ h => h) (fun _ _ h => h)
-    (Lambda.KnownTypesExtends.refl _)
-    ⟨fun y h => (by rw [Strata.HoareUtils.defaultScopes_find? y] at h; cases h), count_names⟩
-    count_wellTyped h).imp_right And.left
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
+  have h' :=
+    (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
+      _ _ _ _ _ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core
+      rfl (Lambda.KnownTypesExtends.refl _)
+      trivial
+      count_wellTyped h).imp_right And.left
+  rw [Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_factory
+    Core.CoreGenState.wf_emp h] at h'
+  exact h'
 
 /-- The phase runs on `Count` from `initState`, so `count_phase_wellTyped` is about an
     actual run. -/
@@ -623,50 +604,43 @@ theorem count_phase_progress {s' : Core.Transform.CoreTransformState} {p' : Core
 
 /-- **Inserting the loop invariant checks and then eliminating loops keeps every type-checked
     program well typed**, by `Core.Specification.PhasePreservesWellTypedWhen.comp`: the second
-    phase's generator and factory premises come from the first phase's result, and its label
-    premise is taken on the intermediate program. -/
+    phase's generator and factory premises come from the first phase's result. -/
 theorem insertThenLoopElim_wellTyped_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
-    (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
-      (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
-      ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hrun₁ : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState q s₁ p₁)
-    (hlab : ∀ proc md ss opq, Core.Decl.proc proc md ∈ p₁.decls →
-      proc.body = .structured ss opq → ∀ l ∈ Imperative.Block.getBlockLabels ss,
-        l.startsWith Core.loopElimPrefix = Bool.false)
     (hrun₂ : Core.loopElimPipelinePhase.Runs s₁ p₁ s' p') :
     Core.TypeSpec.ProgramWellTyped Core.initTyContext
-      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF :=
-  (Core.Specification.PhasePreservesWellTypedWhen.comp
-    Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
-    Core.LoopElim.loopElimPipelinePhase_preservesWellTyped Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _)
-    ⟨fun y h => (by rw [Strata.HoareUtils.defaultScopes_find? y] at h; cases h), hnames⟩
-    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun₁ hlab hrun₂).imp_right
-    And.left
+      (Lambda.TEnv.default (IDMeta := Unit)).context.types p' ∧ s'.genState.WF := by
+  have h' :=
+    (Core.Specification.PhasePreservesWellTypedWhen.comp
+      Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
+      Core.LoopElim.loopElimPipelinePhase_preservesWellTyped Core.CoreGenState.wf_emp
+      Core.Specification.StateFactoryWF.core rfl
+      (Lambda.KnownTypesExtends.refl _)
+      trivial
+      (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun₁ trivial hrun₂).imp_right
+      And.left
+  have hwf₁ := (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
+    _ q _ p₁ s₁ Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core
+    rfl (Lambda.KnownTypesExtends.refl _) trivial
+    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hrun₁).2.1
+  rw [Core.LoopElim.loopElimPipelinePhase_factory hwf₁ hrun₂,
+    Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_factory
+      Core.CoreGenState.wf_emp hrun₁] at h'
+  exact h'
 
 /-- **Inserting the loop invariant checks and then eliminating loops returns, from a type-checked
     program, a program that makes progress** (`Core.Program.Progresses`). -/
 theorem insertThenLoopElim_progress_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
-    (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
-      (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
-      ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hrun₁ : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState q s₁ p₁)
-    (hlab : ∀ proc md ss opq, Core.Decl.proc proc md ∈ p₁.decls →
-      proc.body = .structured ss opq → ∀ l ∈ Imperative.Block.getBlockLabels ss,
-        l.startsWith Core.loopElimPrefix = Bool.false)
     (hrun₂ : Core.loopElimPipelinePhase.Runs s₁ p₁ s' p') :
     p'.Progresses Lambda.TEnv.default.context.types :=
   Core.TypeSpec.ProgramWellTyped.progress
-    (insertThenLoopElim_wellTyped_of_typeCheck opts p q p₁ p' s₁ s' htc hdom hnames hrun₁ hlab
-      hrun₂).1 Strata.HoareUtils.defaultScopes_find?
+    (insertThenLoopElim_wellTyped_of_typeCheck opts p q p₁ p' s₁ s' htc hdom hrun₁ hrun₂).1
+    Strata.HoareUtils.defaultScopes_find?
 
 /-- **Inserting the loop invariant checks and then eliminating loops carries contract triples
     back**, by `Core.Specification.PhasePreservesContractTripleWhen.comp`: a procedure `f` with a
@@ -677,29 +651,47 @@ theorem insertThenLoopElim_progress_of_typeCheck (opts : Core.VerifyOptions)
     (`insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`). -/
 theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState) (f : String)
-    (htc : Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
-    (hnames : ∀ proc md, Core.Decl.proc proc md ∈ q.decls →
-      (∀ y ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false) ∧
-      ∀ ss opq, proc.body = .structured ss opq → ∀ y ∈ Imperative.Block.definedVars ss false,
-        y.name.startsWith Imperative.InsertLoopInvAsserts.measurePrefix = Bool.false)
+    (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hpre₁ : (∀ proc, q.findProcByString? f = some proc → ∃ ss opq,
       proc.body = .structured ss opq) ∧ Core.ProgramFact.noCalls.holds q)
     (hrun₁ : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState q s₁ p₁)
     (hpre₂ : (∀ proc, p₁.findProcByString? f = some proc → ∃ ss opq,
       proc.body = .structured ss opq) ∧ Core.ProgramFact.noCalls.holds p₁)
     (hrun₂ : Core.loopElimPipelinePhase.Runs s₁ p₁ s' p')
-    (h : Core.Logic.Hoare.Procedure.contractTriple p' testParams f) :
+    (h : Core.Logic.Hoare.Procedure.contractTriple p' testParams f s'.factory) :
     Core.Logic.Hoare.Procedure.contractTriple q srcParams f :=
+  Core.Logic.Hoare.Procedure.contractTriple_extend InsertLoopInvAsserts.prefixesReserved <|
   Core.Specification.PhasePreservesContractTripleWhen.comp
     (Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple
       testParams (fun _ h => by simp [testParams] at h))
     Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesWellTyped
     (Core.LoopElim.loopElimPipelinePhase_preservesContractTriple testParams)
     Core.CoreGenState.wf_emp
-    (fun _ _ h => h) (fun _ _ h => h) (Lambda.KnownTypesExtends.refl _)
-    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 Strata.HoareUtils.defaultScopes_find?
-    hpre₁ ⟨fun y h => (by rw [Strata.HoareUtils.defaultScopes_find? y] at h; cases h), hnames⟩
+    Core.Specification.StateFactoryWF.core rfl (Lambda.KnownTypesExtends.refl _)
+    (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hpre₁ trivial
     hrun₁ hpre₂ hrun₂ h
+
+/-! ## Axioms of the contract results -/
+
+/-- info:
+'Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple'
+depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms
+  Core.InsertLoopInvAsserts.insertLoopInvariantAssertsPipelinePhase_preservesContractTriple
+
+/-- info:
+'Core.Logic.Hoare.Procedure.contractTriple_of_bodyRel_entryScope'
+depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms
+  Core.Logic.Hoare.Procedure.contractTriple_of_bodyRel_entryScope
+
+/-- info:
+'Core.Logic.Hoare.Procedure.contractTriple_extend'
+depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms
+  Core.Logic.Hoare.Procedure.contractTriple_extend
 
 end Strata.HoareAfterInsertLoopInvTest

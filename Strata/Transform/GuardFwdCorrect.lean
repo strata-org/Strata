@@ -372,7 +372,7 @@ omit [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident] [HasFvars P] [Hasha
     passive form. -/
 theorem passive_cons {s : PStmt P} {rest : PStmts P} (h : Block.passiveForm (s :: rest) = true) :
     Block.passiveForm [s] = true ∧ Block.passiveForm rest = true := by
-  rcases s with ((_ | _ | _ | _ | _) | _) | _ | ⟨_ | _⟩ | _ | _ | _
+  rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _
   all_goals simp_all [Block.passiveForm]
 
 omit [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident] [Hashable P.Ident]
@@ -419,7 +419,7 @@ private theorem passive_runS : ∀ {s : PStmt P} {σ : SemanticStore P} {evs : L
     obtain ⟨σ1, rfl, hk⟩ := passive_run h hp.1.2
     exact ⟨_, rfl, fun x _ => congrFun (projectStore_keep hk) x⟩
   | _, _, _, _, .ite_true _ _, hp | _, _, _, _, .ite_false _ _, hp | _, _, _, _, .block _, hp
-  | _, _, _, _, .exit, hp | _, _, _, _, .typeDecl, hp | _, _, _, _, .loop_exit _, hp
+  | _, _, _, _, .exit, hp | _, _, _, _, .loop_exit _, hp
   | _, _, _, _, .loop_iter _ _ _, hp | _, _, _, _, .loop_break _ _, hp => by
     simp [Block.passiveForm] at hp
 end
@@ -561,7 +561,7 @@ private theorem gf_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
   | _, _, _, _, .cmd (c := .cmd (.set _ _ _)) _, _, hp, _, _, _
   | _, _, _, _, .ite_true _ _, _, hp, _, _, _ | _, _, _, _, .ite_false _ _, _, hp, _, _, _
   | _, _, _, _, .block _, _, hp, _, _, _ | _, _, _, _, .exit, _, hp, _, _, _
-  | _, _, _, _, .typeDecl, _, hp, _, _, _ | _, _, _, _, .loop_exit _, _, hp, _, _, _
+  | _, _, _, _, .loop_exit _, _, hp, _, _, _
   | _, _, _, _, .loop_iter _ _ _, _, hp, _, _, _ | _, _, _, _, .loop_break _ _, _, hp, _, _, _ => by
     simp [Block.passiveForm] at hp
 end
@@ -597,7 +597,7 @@ private theorem gf_reachS (hL : GuardFwdLaws F) (cx : Ctx P) :
   | _, _, _, .cmd (c := c) h hne, st, hp, hini, hC, hI => by
     obtain ⟨evs', h', hr, -⟩ := gf_runS hL cx (.cmd h) hp hini hC hI
     obtain ⟨c', hc'⟩ : ∃ c', (walkS cx st (.cmd c)).1 = .cmd c' := by
-      rcases c with ((_ | _ | _ | _ | _) | _)
+      rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _)
       all_goals first | exact ⟨_, rfl⟩ | (rename_i e _; cases e <;> exact ⟨_, rfl⟩)
     rw [hc'] at h' ⊢
     cases h' with

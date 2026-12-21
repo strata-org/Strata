@@ -52,10 +52,24 @@ procedure P(x : int, out r : int) {
   assert [pos]: int.gt(r, 0);
 };"
 
-/-- The programs checked: the shipped examples, lemmas with `$__` binders, and 40 random
-    programs. -/
+/-- A program whose only lambda is in a recursive function block, so lambda lifting declares
+    the lifted function before the block and its axiom after it. -/
+private def recBlockLambdaText : String := "program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+function gi(f : int -> int) : int;
+rec function foo(@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else gi(fun x : int => int.add(x, foo(MyNat..pred(n))))
+};
+procedure Test() {
+  assert [t]: foo(Zero()) == foo(Zero());
+};"
+
+/-- The programs checked: the shipped examples, lemmas with `$__` binders, a lambda in a
+    recursive function block, and 40 random programs. -/
 private def programs : IO (List (String × _root_.Core.Program)) := do
-  return (← examples) ++ [("lemma binders", ← parseText "lemmaBinders" lemmaBindersText)] ++
+  return (← examples) ++ [("lemma binders", ← parseText "lemmaBinders" lemmaBindersText),
+    ("rec block lambda", ← parseText "recBlockLambda" recBlockLambdaText)] ++
     (List.range 40).map fun seed => (s!"random {seed}", _root_.Core.RandomPrograms.generate seed)
 
 /-- Run `phases` on `p` one by one, as `runTransformsRecording` does, and return a line for each

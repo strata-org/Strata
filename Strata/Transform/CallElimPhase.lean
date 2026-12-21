@@ -26,28 +26,35 @@ public section
     (`markerGuards`), a counterexample that falsifies that condition does not pass the call; a
     postcondition assumption is a marker on every path that keeps it. The `init`s that replace a
     call in a CFG block on a cycle are rejected by `CFG.typeCheck` (`checkNoLoopInits`) if the
-    body is checked again. It claims the prefixes of its names (`Transform.withClaimedPrefixes`):
-    only when the program may use them do its temporaries avoid the program's variable names
-    and its opaque types the program's type names. It records `callElimPrefix` only when it
-    eliminated a call, and `callElimTyPrefix` only when it declared an opaque type, so that
-    running it again on its output does not find its own prefixes recorded and warn. A program
-    with a label that has the prefix of a marker, or of a precondition assumption
-    (`callElimPrePrefix`), is rejected in any case. -/
+    body is checked again. It names its temporaries under `CallElim.chosenPrefix p` and its opaque
+    types under `CallElim.chosenTyPrefix p`, prefixes that no internal name of the program starts
+    with (`Program.freshPrefix`), so no temporary or opaque type is a name of the program.
+    The labels of the assertions and assumptions it generates avoid the program's labels under
+    its prefix (`CallElim.takenLabels`). Since the prefixes are fresh by construction, it claims
+    none (`Transform.withClaimedPrefixes` with no prefix), whose check could only report a
+    conflict no name has. It records
+    `CallElim.callElimPrefix`, which its temporaries' prefix and its labels start with, only when
+    it eliminated a call, and the opaque types' prefix only when it declared an opaque type. A
+    program with a label that has the prefix of a marker, or of a
+    precondition assumption (`callElimPrePrefix`), is rejected in any case. -/
 def callElimPipelinePhase : PipelinePhase where
   maintainsIdentPrefixes := true
   transform p :=
-    Transform.withClaimedPrefixes "callElim" [CallElim.callElimTyPrefix, CallElim.callElimPrefix]
-      p
-      (fun free => do
+    -- `CallElim.chosenPrefix p`, `CallElim.chosenTyPrefix p` and `CallElim.takenLabels p`, from
+    -- one walk of the program.
+    let names := p.internalNames
+    let tp := Strata.Name.freshPrefix names CallElim.callElimPrefix
+    let ty := Strata.Name.freshPrefix names CallElim.callElimTyPrefix
+    Transform.withClaimedPrefixes "callElim" [] p
+      (fun _ => do
         rejectMarkerLabels "call elimination" CallElim.callElimAssumePrefix p
         rejectMarkerLabels "call elimination" CallElim.callElimHavocPrefix p
         rejectMarkerLabels "call elimination" CallElim.callElimPrePrefix p
           (what := "precondition assumptions")
-        CallElim.callElim' p (avoid := !free))
+        CallElim.callElim' p tp ty (namesWithPrefix names CallElim.callElimPrefix).toList)
       (recorded := fun changed out =>
         (if changed then [CallElim.callElimPrefix] else []) ++
-        (if Transform.declaresWithPrefix out CallElim.callElimTyPrefix then
-          [CallElim.callElimTyPrefix] else []))
+        (if Transform.declaresWithPrefix out ty then [ty] else []))
   phase.name := "callElim"
   phase.validationPrefixes := [CallElim.callElimAssumePrefix]
   -- A call to a callee without postconditions becomes a bare `havoc` of its outputs.
@@ -84,7 +91,10 @@ def callElimPipelinePhase : PipelinePhase where
   preserves := factSet![.wellFormedCalls, .noCFGBodies, .noLoops, .noLoopInvariants,
                       .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
-                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles]
+                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles,
+                         .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers]
 
 end -- public section
 

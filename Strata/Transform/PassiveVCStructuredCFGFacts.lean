@@ -72,9 +72,9 @@ private theorem mem_succMapWith {B : Type} (succs : B → List String) :
 
 /-- In a CFG with distinct labels, the successors of a block are its transfer's targets. -/
 private theorem succMap_getD_of_mem {g : Core.DetCFG} (hnd : (g.blocks.map Prod.fst).Nodup)
-    {lb : String × DetBlock String Command Expression} (hlb : lb ∈ g.blocks) {v : String}
+    {lb : String × BasicBlock String Command Expression} (hlb : lb ∈ g.blocks) {v : String}
     (hv : v ∈ g.succMap.getD lb.1 []) : v ∈ lb.2.transfer.targets := by
-  rcases mem_succMapWith (fun b : DetBlock String Command Expression => b.transfer.targets)
+  rcases mem_succMapWith (fun b : BasicBlock String Command Expression => b.transfer.targets)
     g.blocks {} lb.1 v (by simpa [CFG.succMap, CFG.succMapWith] using hv) with h | ⟨b, hb, hv'⟩
   · simp at h
   · have hlk := List.lookup_of_mem_nodup g.blocks hnd _ _ hb
@@ -85,7 +85,7 @@ private theorem succMap_getD_of_mem {g : Core.DetCFG} (hnd : (g.blocks.map Prod.
 /-- A successor of a label is a target of a block with that label. -/
 private theorem succMap_getD_block {g : Core.DetCFG} {u v : String}
     (hv : v ∈ g.succMap.getD u []) : ∃ b, (u, b) ∈ g.blocks ∧ v ∈ b.transfer.targets := by
-  rcases mem_succMapWith (fun b : DetBlock String Command Expression => b.transfer.targets)
+  rcases mem_succMapWith (fun b : BasicBlock String Command Expression => b.transfer.targets)
     g.blocks {} u v (by simpa [CFG.succMap, CFG.succMapWith] using hv) with h | h
   · simp at h
   · exact h
@@ -243,23 +243,18 @@ private theorem scopedReads_of_freeVars (sc : Expression.Ident → Prop) :
   | .loop .. :: _, hnl, _ => by
     rw [Block.noLoops_cons, Stmt.noLoops_loop] at hnl; cases hnl
   | .exit _ _ :: _, _, _ => by unfold ScopedReads; trivial
-  | .typeDecl _ _ :: rest, hnl, h => by
-    unfold ScopedReads
-    rw [Block.noLoops_cons, Bool.and_eq_true] at hnl
-    simp only [embedStmts, embedStmt, Block.freeVars, Stmt.freeVars, List.nil_append] at h
-    exact scopedReads_of_freeVars _ rest hnl.2 h
 termination_by ss => sizeOf ss
 
 /-- **A CFG whose every edge goes to a later block is acyclic**: with distinct labels, no walk
     leads from a successor of a block back to it. -/
 private theorem acyclic_of_forward (g : Core.DetCFG) (hnd : (g.blocks.map Prod.fst).Nodup)
-    (hfwd : ∀ (i : Nat) (lb : String × DetBlock String Command Expression), g.blocks[i]? = some lb →
-      ∀ t ∈ lb.2.transfer.targets, ∃ (j : Nat) (lb' : String × DetBlock String Command Expression),
+    (hfwd : ∀ (i : Nat) (lb : String × BasicBlock String Command Expression), g.blocks[i]? = some lb →
+      ∀ t ∈ lb.2.transfer.targets, ∃ (j : Nat) (lb' : String × BasicBlock String Command Expression),
         i < j ∧ g.blocks[j]? = some lb' ∧ lb'.1 = t) :
     ∀ lb ∈ g.blocks, ∀ v ∈ g.succMap.getD lb.1 [],
       ¬ ReflTrans (fun u w => w ∈ g.succMap.getD u []) v lb.1 := by
   let idx : String → Nat := fun l => (g.blocks.map Prod.fst).idxOf l
-  have hidx : ∀ (i : Nat) (lb : String × DetBlock String Command Expression),
+  have hidx : ∀ (i : Nat) (lb : String × BasicBlock String Command Expression),
       g.blocks[i]? = some lb → idx lb.1 = i := fun i lb hi => by
     obtain ⟨hlt, rfl⟩ := List.getElem?_eq_some_iff.1 hi
     have := List.Nodup.idxOf_getElem hnd i (by simpa using hlt)
@@ -281,9 +276,9 @@ private theorem acyclic_of_forward (g : Core.DetCFG) (hnd : (g.blocks.map Prod.f
   exact absurd (hwalk _ _ hw) (Nat.not_le.2 (hedge _ _ hv).1)
 
 /-- Embedding keeps the successors. -/
-private theorem succMap_embedCFG (gb : CFG String (DetBlock String (Cmd Expression) Expression)) :
+private theorem succMap_embedCFG (gb : CFG String (BasicBlock String (Cmd Expression) Expression)) :
     CFG.succMap (embedCFG gb) = CFG.succMap gb := by
-  simp [CFG.succMap, CFG.succMapWith, embedCFG, List.foldl_map, embedDetBlock]
+  simp [CFG.succMap, CFG.succMapWith, embedCFG, List.foldl_map, embedBasicBlock]
 
 /-- An element of the image lists of a list with no duplicates in their concatenation is in the
     image of one element only. -/
@@ -384,30 +379,30 @@ theorem stmtsToCFG_cfgFacts (ss : Statements) (hnc : Statements.noCalls ss = Boo
     rw [← hemb]; exact Imperative.stmtsToCFG_embed bs hnlB
   rw [hg]
   generalize Imperative.stmtsToCFG bs = gb at hnd hent hok hfwd hdefs ⊢
-  have hblocks : (embedCFG gb).blocks = gb.blocks.map fun lb => (lb.1, embedDetBlock lb.2) := rfl
+  have hblocks : (embedCFG gb).blocks = gb.blocks.map fun lb => (lb.1, embedBasicBlock lb.2) := rfl
   have hndC : ((embedCFG gb).blocks.map Prod.fst).Nodup := by
     rw [hblocks, List.map_map]; exact hnd
   have hmem : ∀ lb ∈ (embedCFG gb).blocks, ∃ lb0 ∈ gb.blocks,
-      lb = (lb0.1, embedDetBlock lb0.2) := fun lb hlb => by
+      lb = (lb0.1, embedBasicBlock lb0.2) := fun lb hlb => by
     rw [hblocks] at hlb
     obtain ⟨lb0, h0, rfl⟩ := List.mem_map.1 hlb
     exact ⟨lb0, h0, rfl⟩
-  have hfwdC : ∀ (i : Nat) (lb : String × DetBlock String Command Expression),
+  have hfwdC : ∀ (i : Nat) (lb : String × BasicBlock String Command Expression),
       (embedCFG gb).blocks[i]? = some lb → ∀ t ∈ lb.2.transfer.targets,
-        ∃ (j : Nat) (lb' : String × DetBlock String Command Expression),
+        ∃ (j : Nat) (lb' : String × BasicBlock String Command Expression),
           i < j ∧ (embedCFG gb).blocks[j]? = some lb' ∧ lb'.1 = t := fun i lb hi t ht => by
     rw [hblocks, List.getElem?_map] at hi
     obtain ⟨lb0, h0, rfl⟩ := Option.map_eq_some_iff.1 hi
     rcases hfwd i lb0 h0 t ht with ⟨j, lb0', hij, hj, he⟩ | h
-    · exact ⟨j, (lb0'.1, embedDetBlock lb0'.2), hij, by
+    · exact ⟨j, (lb0'.1, embedBasicBlock lb0'.2), hij, by
         rw [hblocks, List.getElem?_map, hj]; rfl, he⟩
     · cases h
   have hacyc := acyclic_of_forward _ hndC hfwdC
-  have hdeclares : ∀ (b : DetBlock String (Cmd Expression) Expression) x,
-      (∃ c ∈ b.cmds, x ∈ Cmd.definedVars c) → BlockDeclares (embedDetBlock b) x :=
+  have hdeclares : ∀ (b : BasicBlock String (Cmd Expression) Expression) x,
+      (∃ c ∈ b.cmds, x ∈ Cmd.definedVars c) → BlockDeclares (embedBasicBlock b) x :=
     fun b x ⟨c, hc, hx⟩ => ⟨embedCommand c, List.mem_map_of_mem hc, hx⟩
-  have hdeclares' : ∀ (b : DetBlock String (Cmd Expression) Expression) x,
-      BlockDeclares (embedDetBlock b) x → x ∈ Cmds.definedVars b.cmds :=
+  have hdeclares' : ∀ (b : BasicBlock String (Cmd Expression) Expression) x,
+      BlockDeclares (embedBasicBlock b) x → x ∈ Cmds.definedVars b.cmds :=
     fun b x ⟨c, hc, hx⟩ => by
       obtain ⟨c0, h0, rfl⟩ := List.mem_map.1 hc
       exact mem_cmds_definedVars' h0 hx
@@ -420,12 +415,12 @@ theorem stmtsToCFG_cfgFacts (ss : Statements) (hnc : Statements.noCalls ss = Boo
       have ht' := succMap_getD_of_mem hndC hlb ht
       exact ((hok lb0 h0).edge t ht' x hx).imp_right (hdeclares lb0.2 x)
     · obtain ⟨lb0, h0, rfl⟩ := hmem lb hlb
-      simp only [embedDetBlock, List.getElem?_map] at hc
+      simp only [embedBasicBlock, List.getElem?_map] at hc
       obtain ⟨c0, hc0, rfl⟩ := Option.map_eq_some_iff.1 hc
       rcases (hok lb0 h0).reads i c0 hc0 x hx with h | ⟨j, c0', hj, hj', hx'⟩
       · exact .inr (.inl h)
       · exact .inr (.inr ⟨j, embedCommand c0', hj, by
-          simp only [embedDetBlock, List.getElem?_map, hj', Option.map_some], hx'⟩)
+          simp only [embedBasicBlock, List.getElem?_map, hj', Option.map_some], hx'⟩)
     · obtain ⟨lb0, h0, rfl⟩ := hmem lb hlb
       exact .inr (((hok lb0 h0).guard gd lt lf md htr x hx).imp_right (hdeclares lb0.2 x))
     · obtain ⟨lb0, h0, rfl⟩ := hmem lb hlb
@@ -433,7 +428,7 @@ theorem stmtsToCFG_cfgFacts (ss : Statements) (hnc : Statements.noCalls ss = Boo
       have he := eq_of_mem_flatMap_nodup hdefs h0 h0' (hdeclares' _ x hx) (hdeclares' _ x hx')
       rw [he]
     · obtain ⟨lb0, h0, rfl⟩ := hmem lb hlb
-      simp only [embedDetBlock, List.getElem?_map] at hi hj
+      simp only [embedBasicBlock, List.getElem?_map] at hi hj
       obtain ⟨c0, hc0, rfl⟩ := Option.map_eq_some_iff.1 hi
       obtain ⟨c0', hc0', rfl⟩ := Option.map_eq_some_iff.1 hj
       exact defs_positions (nodup_of_mem_flatMap hdefs h0) hij hc0 hc0' hx

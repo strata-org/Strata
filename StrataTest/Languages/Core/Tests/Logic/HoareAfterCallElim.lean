@@ -15,6 +15,10 @@ import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 import StrataTest.Languages.Core.Tests.Logic.HoareAfterCallElimUtils
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # A caller's contract, proved on its call-eliminated form
 
 ```
@@ -48,8 +52,8 @@ The facts that inspect the type-checked program use `native_decide`: its procedu
 contracts, headers and declarations come from `translateProgram` and `Core.typeCheck`, and the
 output program `out` from running `callElim'` on it, none of which the kernel can reduce (see
 `HoareAfterLoopElim`).  The facts about terms spelled out here are checked by the kernel with
-`decide +kernel`: the variables `Inc`'s assignment reads, the variables the source body and
-`tgt` define, and the distinct locals of the bodies.
+`decide +kernel`: the variables `Inc`'s assignment reads and the variables the source body and
+`tgt` define.
 -/
 
 open Imperative
@@ -57,11 +61,11 @@ open StrataDDM (Program)
 
 namespace Strata.HoareAfterCallElimTest
 
-open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
+open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck
   procOf testParams Pinned intOf ge0 ge0_eval nonneg_of_pre
-  v intMono intLTy wfCall_of_find wfProcedure_of_structured wfProgram_of_procs)
+  v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
-  call_of_mem_singleton calleeInstance_of_typeArgs_nil
+  call_of_mem_singleton calleeFormalsNotReserved_of_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
   calleeNamesNotReserved_testParams axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre
   intVar_of_extendsWith gtE gt_eval_of_core_lookups add_one_eval int_of_storedTy)
@@ -152,7 +156,9 @@ private theorem test_decl : ast.decls[1]? = some (.proc testProc testMd) := by n
 /-! ## The pass -/
 
 /-- A run of call elimination on the program. -/
-private def run := Core.CallElim.callElim' ast true Core.Transform.CoreTransformState.emp
+private def run :=
+  Core.CallElim.callElim' ast Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
+    (Core.CallElim.takenLabels ast) Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def out : Core.Program := runProgram run
@@ -249,17 +255,16 @@ private theorem inc_meets_contract :
     | cmd_sem hbase =>
       cases hbase with
       | eval_set heval hupd _ _ =>
-        cases hupd with
-        | update _ hnew hother =>
-          rw [add_one_eval hp hx] at heval
-          cases heval
-          have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
-          change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
-          rw [inc_post_expr _ hmem,
-            gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
-            decide_eq_true (by omega)]
-          rfl
+        obtain ⟨_, hnew, hother⟩ := Imperative.UpdateState.inv _ hupd
+        rw [add_one_eval hp hx] at heval
+        cases heval
+        have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
+        change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
+        rw [inc_post_expr _ hmem,
+          gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
+          decide_eq_true (by omega)]
+        rfl
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars])
@@ -325,7 +330,7 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     refine Core.Logic.Hoare.init π' params _ _ _ _ _ _ fun ρ₀ σ' w ⟨hpre, hwf⟩ he hi => ?_
     obtain ⟨k, hx, hk⟩ := nonneg_of_pre hpre hwf (by simp [test_inputs]) test_pre_expr
       (by native_decide)
-    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rI
+    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rI
       (by simp [test_outputs])
     rw [Core.eval_fvar_int ρ₀.factory hx] at he
     cases he
@@ -395,35 +400,6 @@ theorem tgt_meets_contract :
 
 /-! ## Back to the call -/
 
-/-- `Inc` is well formed. -/
-private theorem inc_wf : Core.WF.WFProcedureProp ast incProc :=
-  wfProcedure_of_structured inc_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact ⟨⟩)
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- `Test` is well formed: in particular, its call matches the signature of `Inc`. -/
-private theorem test_wf : Core.WF.WFProcedureProp ast testProc :=
-  wfProcedure_of_structured test_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact wfCall_of_find inc_find
-        ⟨by native_decide, by native_decide, by native_decide, by native_decide⟩
-        (by decide +kernel))
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- The program is well formed. -/
-private theorem ast_wf : Core.WF.WFProgramProp ast :=
-  wfProgram_of_procs (qs := [incProc, testProc]) (by native_decide) (by native_decide)
-    (by native_decide) fun q hq => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-      rcases hq with rfl | rfl
-      · exact inc_wf
-      · exact test_wf
-
 /-- No axiom or `distinct` declaration precedes any procedure. -/
 private theorem ast_axioms (n : String) (ρ : Env Core.Expression) :
     Core.Specification.AxiomsBeforeProcedureDecl n ast ρ :=
@@ -452,16 +428,18 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wf ast_wellTyped (fun _ h => h) defaultScopes_find?
-    -- The run sets `avoid`.
-    (fun h => nomatch h)
+    ast_wellTyped
+    -- No formal of `Inc` starts with `callElimPrefix`.
+    (calleeFormalsNotReserved_of_singleton inc_find (by
+      rw [show incProc.header.inputs = [(xI, .int)] from inc_inputs,
+        show incProc.header.outputs = [(yI, .int)] from inc_outputs]; decide))
     -- `testParams` declares every function and reserves no prefix.
     (fun _ _ _ _ _ _ _ => rfl) (calleeNamesNotReserved_testParams _ _)
     -- The body.
     test_decl test_body_eq src_ground
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, rfl, rfl, rfl⟩ := call_of_mem_singleton hc
-      refine ⟨by rw [inc_factory]; exact .refl _, fun proc S hf => ?_⟩
+      refine ⟨by rw [Core.initTyContext_functions, inc_factory]; exact .refl _, fun proc S hf => ?_⟩
       change Core.Procedure.ContractEmbeddable _ (Core.CallElim.calleeInstance proc [] S)
       rw [calleeInstance_of_typeArgs_nil inc_find (by native_decide) S hf]
       exact contractEmbeddable_of_int_formals (by native_decide) (by native_decide))
@@ -518,11 +496,10 @@ also checked by the kernel.
 namespace Strata.HoareAfterCallElimFuncTest
 
 
-open Strata.HoareUtils (cstToAST programWellTyped_of_typeCheck defaultScopes_find? procOf
-  testParams intOf ge0 v intMono intLTy wfCall_of_find wfProcedure_of_structured
-  wfProgram_of_procs)
+open Strata.HoareUtils (cstToAST programWellTyped_of_typeCheck procOf
+  testParams intOf ge0 v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
-  call_of_mem_singleton calleeInstance_of_typeArgs_nil
+  call_of_mem_singleton calleeFormalsNotReserved_of_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
   calleeNamesNotReserved_testParams axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre
   intVar_of_extendsWith gtE gt_eval_of_core_lookups ge0_eval_of_core_lookups
@@ -639,8 +616,8 @@ private theorem fv_inc1 : Fv["inc1"]? = some incFn.toLFunc := by
   have hnew : incFn.toLFunc.name.name ∉ Core.Factory := by
     rw [hname]
     native_decide
-  simp only [Lambda.Factory.pushIfNew, hnew, ↓reduceDIte]
-  rw [Lambda.Factory.push_mem_match]
+  simp only [Lambda.FactoryG.pushIfNew, hnew, ↓reduceDIte]
+  rw [Lambda.FactoryG.push_mem_match]
   simp only [hname.symm, ↓reduceIte]
 
 /-- `Fv` finds Core's functions. -/
@@ -651,21 +628,21 @@ private theorem fv_core {n : String} {fn : Lambda.LFunc Core.CoreLParams}
 /-- Every model of `Fv` interprets `inc1` as `a ↦ a + 1`. -/
 private theorem inc1_opInterp (model : Lambda.Interp Fv) (a : Int) :
     (model.opInterp "inc1" (Lambda.LSort.mkArrow .int [.int]) a : Int) = a + 1 := by
-  have hmem : "inc1" ∈ Fv := Lambda.Factory.getElem?_some_implies_mem fv_inc1
-  have hget : Fv["inc1"]'hmem = incFn.toLFunc := Lambda.Factory.getElem?_some_getElem fv_inc1
+  have hmem : "inc1" ∈ Fv := Lambda.FactoryG.getElem?_some_implies_mem fv_inc1
+  have hget : Fv["inc1"]'hmem = incFn.toLFunc := Lambda.FactoryG.getElem?_some_getElem fv_inc1
   have hbody : (Fv["inc1"]'hmem).body = some addE := by
     rw [hget, incFn_shape]
     rfl
-  have hc : Lambda.LFunc.InterpConsistentBody model.tcInterp model.opInterp incFn.toLFunc
+  have hc : Lambda.LFuncG.InterpConsistentBody model.tcInterp model.opInterp incFn.toLFunc
       addE := by
     rw [← hget]
     exact model.interpConsistent.1 "inc1" hmem addE hbody
   rw [incFn_shape] at hc
   simp only [Lambda.LFuncDefined.toLFunc] at hc
-  have hbodyTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] addE .int :=
+  have hbodyTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) [] addE .int :=
     Lambda.LExpr.typeCheck_to_HasTypeA (by decide +kernel)
-  have hxTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] (v xI) .int := .fvar
-  have h1Ty : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) []
+  have hxTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) [] (v xI) .int := .read (fun c hc => by simp at hc)
+  have h1Ty : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) []
       (.intConst Core.valueLoc 1) .int := Lambda.LExpr.typeCheck_to_HasTypeA (by decide +kernel)
   let fv : Lambda.FreeVarVal Core.CoreLParams model.tcInterp := fun _ s =>
     @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s)
@@ -676,7 +653,7 @@ private theorem inc1_opInterp (model : Lambda.Interp Fv) (a : Int) :
       (Lambda.IdentInterp.withArgs fv [(xI, .int)] (.cons a .nil)) vt .nil addE .int hbodyTy
     at heq
   refine heq.trans (Core.denote_intAdd_of_lookup model (fv_core Core.coreFactory_intAdd) _ vt
-    .nil hbodyTy hxTy h1Ty (Lambda.IdentInterp.withArgs_cons_self fv xI .int [] a .nil)
+    .nil hbodyTy hxTy h1Ty (by erw [Lambda.denote_fvar]; exact Lambda.IdentInterp.withArgs_cons_self fv xI .int [] a .nil)
     (Lambda.denote_intConst _ _ _ vt .nil h1Ty))
 
 /-! ## Value facts over `Fv` -/
@@ -753,17 +730,16 @@ private theorem inc_meets_contract :
     | cmd_sem hbase =>
       cases hbase with
       | eval_set heval hupd _ _ =>
-        cases hupd with
-        | update _ hnew hother =>
-          rw [callE_eval hp hx] at heval
-          cases heval
-          have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
-          change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
-          rw [inc_post_expr _ hmem,
-            gt_eval_of_core_lookups fv_core hp hnew (Core.eval_fvar_int _ hx'),
-            decide_eq_true (by omega)]
-          rfl
+        obtain ⟨_, hnew, hother⟩ := Imperative.UpdateState.inv _ hupd
+        rw [callE_eval hp hx] at heval
+        cases heval
+        have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
+        change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
+        rw [inc_post_expr _ hmem,
+          gt_eval_of_core_lookups fv_core hp hnew (Core.eval_fvar_int _ hx'),
+          decide_eq_true (by omega)]
+        rfl
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars])
@@ -797,7 +773,9 @@ private theorem test_decl : ast.decls[2]? = some (.proc testProc testMd) := by n
 /-! ## The pass -/
 
 /-- A run of call elimination on the program. -/
-private def run := Core.CallElim.callElim' ast true Core.Transform.CoreTransformState.emp
+private def run :=
+  Core.CallElim.callElim' ast Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
+    (Core.CallElim.takenLabels ast) Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def out : Core.Program := runProgram run
@@ -907,7 +885,7 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     refine Core.Logic.Hoare.init π' params _ _ _ _ _ _ fun ρ₀ σ' w ⟨hpre, hwf⟩ he hi => ?_
     obtain ⟨k, hx, hk⟩ := nonneg_of_pre_of_core_lookups fv_core hpre hwf (by simp [test_inputs])
       test_pre_expr (by native_decide)
-    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rI
+    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rI
       (by simp [test_outputs])
     rw [Core.eval_fvar_int ρ₀.factory hx] at he
     cases he
@@ -954,35 +932,6 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
 
 /-! ## Back to the call -/
 
-/-- `Inc` is well formed. -/
-private theorem inc_wf : Core.WF.WFProcedureProp ast incProc :=
-  wfProcedure_of_structured inc_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact ⟨⟩)
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- `Test` is well formed: in particular, its call matches the signature of `Inc`. -/
-private theorem test_wf : Core.WF.WFProcedureProp ast testProc :=
-  wfProcedure_of_structured test_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact wfCall_of_find inc_find
-        ⟨by native_decide, by native_decide, by native_decide, by native_decide⟩
-        (by decide +kernel))
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- The program is well formed. -/
-private theorem ast_wf : Core.WF.WFProgramProp ast :=
-  wfProgram_of_procs (qs := [incProc, testProc]) (by native_decide) (by native_decide)
-    (by native_decide) fun q hq => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-      rcases hq with rfl | rfl
-      · exact inc_wf
-      · exact test_wf
-
 /-- No axiom or `distinct` declaration precedes any procedure: the function declaration
     contributes no axiom. -/
 private theorem ast_axioms (n : String) (ρ : Env Core.Expression) :
@@ -1012,16 +961,18 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wf ast_wellTyped (fun _ h => h) defaultScopes_find?
-    -- The run sets `avoid`.
-    (fun h => nomatch h)
+    ast_wellTyped
+    -- No formal of `Inc` starts with `callElimPrefix`.
+    (calleeFormalsNotReserved_of_singleton inc_find (by
+      rw [show incProc.header.inputs = [(xI, .int)] from inc_inputs,
+        show incProc.header.outputs = [(yI, .int)] from inc_outputs]; decide))
     -- `testParams` declares every function and reserves no prefix.
     (fun _ _ _ _ _ _ _ => rfl) (calleeNamesNotReserved_testParams _ _)
     -- The body.
     test_decl test_body_eq src_ground
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, rfl, rfl, rfl⟩ := call_of_mem_singleton hc
-      refine ⟨by rw [inc_factory]; exact .refl _, fun proc S hf => ?_⟩
+      refine ⟨by rw [Core.initTyContext_functions, inc_factory]; exact .refl _, fun proc S hf => ?_⟩
       change Core.Procedure.ContractEmbeddable _ (Core.CallElim.calleeInstance proc [] S)
       rw [calleeInstance_of_typeArgs_nil inc_find (by native_decide) S hf]
       exact contractEmbeddable_of_int_formals (by native_decide) (by native_decide))
@@ -1070,11 +1021,10 @@ at the caller's runtime factory restricted to `Core.Factory`.
 
 namespace Strata.HoareAfterCallElimBetweenTest
 
-open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck defaultScopes_find?
-  procOf testParams Pinned intOf ge0 v intMono intLTy
-  wfCall_of_find wfProcedure_of_structured wfProgram_of_procs)
+open Strata.HoareUtils (typeCheckedAST cstToAST programWellTyped_of_typeCheck
+  procOf testParams Pinned intOf ge0 v intMono intLTy)
 open Strata.HoareAfterCallElimUtils (runProgram callElimRun_ok body_eq_of_decl_at
-  call_of_mem_singleton calleeInstance_of_typeArgs_nil
+  call_of_mem_singleton calleeFormalsNotReserved_of_singleton calleeInstance_of_typeArgs_nil
   contractEmbeddable_of_int_formals
   calleeNamesNotReserved_testParams axiomsBeforeProcedureDecl_of_decls_all entry_of_contractPre
   intVar_of_extendsWith gtE gt_eval_of_core_lookups ge0_eval_of_core_lookups
@@ -1224,17 +1174,16 @@ private theorem inc_meets_contract :
     | cmd_sem hbase =>
       cases hbase with
       | eval_set heval hupd _ _ =>
-        cases hupd with
-        | update _ hnew hother =>
-          rw [add_one_eval hp hx] at heval
-          cases heval
-          have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
-          change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
-          rw [inc_post_expr _ hmem,
-            gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
-            decide_eq_true (by omega)]
-          rfl
+        obtain ⟨_, hnew, hother⟩ := Imperative.UpdateState.inv _ hupd
+        rw [add_one_eval hp hx] at heval
+        cases heval
+        have hx' : σ' xI = some (intOf ρ₀.factory k) := (hother xI (by decide)).trans hx
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hp, ?_⟩⟩
+        change Core.Expression.eval ρ₀.factory σ' check.expr = some (HasBool.ttVal ρ₀.factory)
+        rw [inc_post_expr _ hmem,
+          gt_eval_of_core_lookups (fun h => h) hp hnew (Core.eval_fvar_int _ hx'),
+          decide_eq_true (by omega)]
+        rfl
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [Block.definedVars, Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars])
@@ -1273,7 +1222,9 @@ private theorem test_decl : ast.decls[2]? = some (.proc testProc testMd) := by n
 /-! ## The pass -/
 
 /-- A run of call elimination on the program. -/
-private def run := Core.CallElim.callElim' ast true Core.Transform.CoreTransformState.emp
+private def run :=
+  Core.CallElim.callElim' ast Core.CallElim.callElimPrefix Core.CallElim.callElimTyPrefix
+    (Core.CallElim.takenLabels ast) Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
 private def out : Core.Program := runProgram run
@@ -1383,7 +1334,7 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
     refine Core.Logic.Hoare.init π' params _ _ _ _ _ _ fun ρ₀ σ' w ⟨hpre, hwf⟩ he hi => ?_
     obtain ⟨k, hx, hk⟩ := nonneg_of_pre_of_core_lookups fv_core hpre hwf (by simp [test_inputs])
       test_pre_expr (by native_decide)
-    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rI
+    obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rI
       (by simp [test_outputs])
     rw [Core.eval_fvar_int ρ₀.factory hx] at he
     cases he
@@ -1430,35 +1381,6 @@ private theorem tgt_triple (params : Core.Logic.InitEnvWFParams) :
 
 /-! ## Back to the call -/
 
-/-- `Inc` is well formed. -/
-private theorem inc_wf : Core.WF.WFProcedureProp ast incProc :=
-  wfProcedure_of_structured inc_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact ⟨⟩)
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- `Test` is well formed: in particular, its call matches the signature of `Inc`. -/
-private theorem test_wf : Core.WF.WFProcedureProp ast testProc :=
-  wfProcedure_of_structured test_body_eq (List.Forall_mem_iff.2 fun s hs => by
-      simp only [List.mem_singleton] at hs
-      subst hs
-      exact wfCall_of_find inc_find
-        ⟨by native_decide, by native_decide, by native_decide, by native_decide⟩
-        (by decide +kernel))
-    (by decide +kernel) (by native_decide) (by native_decide) (by native_decide)
-    (by native_decide) (by native_decide) ⟨trivial, trivial⟩ (by native_decide)
-
-/-- The program is well formed. -/
-private theorem ast_wf : Core.WF.WFProgramProp ast :=
-  wfProgram_of_procs (qs := [incProc, testProc]) (by native_decide) (by native_decide)
-    (by native_decide) fun q hq => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-      rcases hq with rfl | rfl
-      · exact inc_wf
-      · exact test_wf
-
 /-- No axiom or `distinct` declaration precedes any procedure. -/
 private theorem ast_axioms (n : String) (ρ : Env Core.Expression) :
     Core.Specification.AxiomsBeforeProcedureDecl n ast ρ :=
@@ -1487,16 +1409,18 @@ private theorem src_triple :
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, -, -, -⟩ := call_of_mem_singleton hc
       exact inc_meets_contract)
-    ast_wf ast_wellTyped (fun _ h => h) defaultScopes_find?
-    -- The run sets `avoid`.
-    (fun h => nomatch h)
+    ast_wellTyped
+    -- No formal of `Inc` starts with `callElimPrefix`.
+    (calleeFormalsNotReserved_of_singleton inc_find (by
+      rw [show incProc.header.inputs = [(xI, .int)] from inc_inputs,
+        show incProc.header.outputs = [(yI, .int)] from inc_outputs]; decide))
     -- `testParams` declares every function and reserves no prefix.
     (fun _ _ _ _ _ _ _ => rfl) (calleeNamesNotReserved_testParams _ _)
     -- The body.
     test_decl test_body_eq src_ground
     (fun n tyArgs args md hc => by
       obtain ⟨rfl, rfl, rfl, rfl⟩ := call_of_mem_singleton hc
-      refine ⟨inc_extends, fun proc S hf => ?_⟩
+      refine ⟨Core.initTyContext_functions ▸ inc_extends, fun proc S hf => ?_⟩
       change Core.Procedure.ContractEmbeddable _ (Core.CallElim.calleeInstance proc [] S)
       rw [calleeInstance_of_typeArgs_nil inc_find (by native_decide) S hf]
       exact contractEmbeddable_of_int_formals (by native_decide) (by native_decide))

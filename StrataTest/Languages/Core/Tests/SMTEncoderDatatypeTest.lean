@@ -87,7 +87,7 @@ def treeDatatype : LDatatype Unit :=
 Convert an expression to full SMT string including datatype declarations.
 `blocks` is a list of mutual blocks (each block is a list of mutually recursive datatypes).
 -/
-def toSMTStringWithDatatypeBlocks (e : LExpr CoreLParams.mono) (blocks : List (List (LDatatype Unit))) (useArrayTheory : Bool := false): IO String := do
+def toSMTStringWithDatatypeBlocks (e : Core.CoreExpr) (blocks : List (List (LDatatype Unit))) (useArrayTheory : Bool := false): IO String := do
   match Env.init.addDatatypes blocks with
   | .error msg => return s!"Error creating environment: {msg}"
   | .ok env =>
@@ -119,7 +119,7 @@ def toSMTStringWithDatatypeBlocks (e : LExpr CoreLParams.mono) (blocks : List (L
 Convert an expression to full SMT string including datatype declarations.
 Each datatype is treated as its own (non-mutual) block.
 -/
-def toSMTStringWithDatatypes (e : LExpr CoreLParams.mono) (datatypes : List (LDatatype Unit)) (useArrayTheory : Bool := false): IO String :=
+def toSMTStringWithDatatypes (e : Core.CoreExpr) (datatypes : List (LDatatype Unit)) (useArrayTheory : Bool := false): IO String :=
   toSMTStringWithDatatypeBlocks e (datatypes.map (fun d => [d])) useArrayTheory
 
 /-! ## Test Cases with Guard Messages -/
@@ -134,7 +134,7 @@ info: (declare-datatype TestOption (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"x", ()⟩) (.some (.tcons "TestOption" [.int])))
+  (.read testLoc (⟨"x", ()⟩) (.some (.tcons "TestOption" [.int])))
   [optionDatatype]
 
 -- Test 2: Recursive datatype (List) - using List type
@@ -147,7 +147,7 @@ info: (declare-datatype TestList (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int])))
+  (.read testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int])))
   [listDatatype]
 
 -- Test 3: Multiple constructors - Tree with Leaf and Node
@@ -160,7 +160,7 @@ info: (declare-datatype TestTree (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"tree", ()⟩) (.some (.tcons "TestTree" [.bool])))
+  (.read testLoc (⟨"tree", ()⟩) (.some (.tcons "TestTree" [.bool])))
   [treeDatatype]
 
 -- Test 4: Parametric datatype instantiation - List Int
@@ -173,7 +173,7 @@ info: (declare-datatype TestList (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"intList", ()⟩) (.some (.tcons "TestList" [.int])))
+  (.read testLoc (⟨"intList", ()⟩) (.some (.tcons "TestList" [.int])))
   [listDatatype]
 
 -- Test 5: Parametric datatype instantiation - List Bool (should reuse same datatype)
@@ -186,7 +186,7 @@ info: (declare-datatype TestList (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"boolList", ()⟩) (.some (.tcons "TestList" [.bool])))
+  (.read testLoc (⟨"boolList", ()⟩) (.some (.tcons "TestList" [.bool])))
   [listDatatype]
 
 -- Test 6: Multi-field constructor - Tree with 3 fields
@@ -199,7 +199,7 @@ info: (declare-datatype TestTree (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"intTree", ()⟩) (.some (.tcons "TestTree" [.int])))
+  (.read testLoc (⟨"intTree", ()⟩) (.some (.tcons "TestTree" [.int])))
   [treeDatatype]
 
 -- Test 7: Nested parametric types - List of Option (should declare both datatypes)
@@ -215,7 +215,7 @@ info: (declare-datatype TestOption (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"listOfOption", ()⟩) (.some (.tcons "TestList" [.tcons "TestOption" [.int]])))
+  (.read testLoc (⟨"listOfOption", ()⟩) (.some (.tcons "TestList" [.tcons "TestOption" [.int]])))
   [optionDatatype, listDatatype]
 
 /-! ## Constructor Application Tests -/
@@ -272,7 +272,7 @@ info: (declare-datatype TestOption (par (|α|) (
 #eval format <$> toSMTStringWithDatatypes
   (.app testLoc (.op testLoc (⟨"TestOption..isNone",
       ()⟩) (.some (.arrow (.tcons "TestOption" [.int]) .bool)))
-    (.fvar testLoc (⟨"x", ()⟩) (.some (.tcons "TestOption" [.int]))))
+    (.read testLoc (⟨"x", ()⟩) (.some (.tcons "TestOption" [.int]))))
   [optionDatatype]
 
 -- Test 12: isCons tester
@@ -287,7 +287,7 @@ info: (declare-datatype TestList (par (|α|) (
 #eval format <$> toSMTStringWithDatatypes
   (.app testLoc (.op testLoc (⟨"TestList..isCons",
       ()⟩) (.some (.arrow (.tcons "TestList" [.int]) .bool)))
-    (.fvar testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int]))))
+    (.read testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int]))))
   [listDatatype]
 
 /-! ## Destructor Function Tests -/
@@ -304,7 +304,7 @@ info: (declare-datatype TestOption (par (|α|) (
 #eval format <$> toSMTStringWithDatatypes
   (.app testLoc (.op testLoc (⟨"TestOption..val",
       ()⟩) (.some (.arrow (.tcons "TestOption" [.int]) .int)))
-    (.fvar testLoc (⟨"x", ()⟩) (.some (.tcons "TestOption" [.int]))))
+    (.read testLoc (⟨"x", ()⟩) (.some (.tcons "TestOption" [.int]))))
   [optionDatatype]
 
 -- Test 14: Cons head destructor
@@ -319,7 +319,7 @@ info: (declare-datatype TestList (par (|α|) (
 #eval format <$> toSMTStringWithDatatypes
   (.app testLoc (.op testLoc (⟨"TestList..head",
       ()⟩) (.some (.arrow (.tcons "TestList" [.int]) .int)))
-    (.fvar testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int]))))
+    (.read testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int]))))
   [listDatatype]
 
 -- Test 15: Cons tail destructor
@@ -334,7 +334,7 @@ info: (declare-datatype TestList (par (|α|) (
 #eval format <$> toSMTStringWithDatatypes
   (.app testLoc (.op testLoc (⟨"TestList..tail",
       ()⟩) (.some (.arrow (.tcons "TestList" [.int]) (.tcons "TestList" [.int]))))
-    (.fvar testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int]))))
+    (.read testLoc (⟨"xs", ()⟩) (.some (.tcons "TestList" [.int]))))
   [listDatatype]
 
 /-! ## Dependency Order Tests -/
@@ -397,7 +397,7 @@ info: (declare-datatype Root (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"diamondVar", ()⟩) (.some (.tcons "Diamond" [])))
+  (.read testLoc (⟨"diamondVar", ()⟩) (.some (.tcons "Diamond" [])))
   [rootDatatype, rightDatatype, leftDatatype, diamondDatatype]
 
 -- Test 17: Mutually recursive datatypes (RoseTree/Forest)
@@ -437,7 +437,7 @@ info: (declare-datatypes ((RoseTree 1) (Forest 1))
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypeBlocks
-  (.fvar testLoc (⟨"tree", ()⟩) (.some (.tcons "RoseTree" [.int])))
+  (.read testLoc (⟨"tree", ()⟩) (.some (.tcons "RoseTree" [.int])))
   [[roseTreeDatatype, forestDatatype]]
 
 -- Test 19: Mix of mutual and non-mutual datatypes
@@ -454,7 +454,7 @@ info: (declare-datatype TestOption (par (|α|) (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypeBlocks
-  (.fvar testLoc (⟨"optionTree", ()⟩) (.some (.tcons "TestOption" [.tcons "RoseTree" [.int]])))
+  (.read testLoc (⟨"optionTree", ()⟩) (.some (.tcons "TestOption" [.tcons "RoseTree" [.int]])))
   [[optionDatatype], [roseTreeDatatype, forestDatatype]]
 
 /-! ## Recursive Function Axiom Tests -/
@@ -471,8 +471,8 @@ def intListDatatype : LDatatype Unit :=
 
 private def intListTy := LMonoTy.tcons "IntList" []
 
-private def listLenBody : LExpr CoreLParams.mono :=
-  let xs := LExpr.fvar testLoc ⟨"xs", ()⟩ (.some intListTy)
+private def listLenBody : Core.CoreExpr :=
+  let xs := LExpr.read testLoc ⟨"xs", ()⟩ (.some intListTy)
   let isNil_xs := LExpr.app testLoc (LExpr.op testLoc ⟨"isNil",
       ()⟩ (.some (LMonoTy.arrow intListTy .bool))) xs
   let tl_xs := LExpr.app testLoc (LExpr.op testLoc ⟨"IntList..tl",
@@ -493,7 +493,7 @@ private def listLenFunc : Lambda.LFunc CoreLParams :=
     attr := #[.inlineIfConstr 0] }
 
 /-- Encode an expression in an environment with the given datatypes and recursive function. -/
-def toSMTStringWithRecFunc (e : LExpr CoreLParams.mono) (blocks : List (List (LDatatype Unit)))
+def toSMTStringWithRecFunc (e : Core.CoreExpr) (blocks : List (List (LDatatype Unit)))
     (func : Lambda.LFunc CoreLParams) : IO String := do
   match Env.init.addDatatypes blocks with
   | .error msg => return s!"Error creating environment: {msg}"
@@ -507,7 +507,8 @@ def toSMTStringWithRecFunc (e : LExpr CoreLParams.mono) (blocks : List (List (LD
       -- evaluator can inline it; the resulting axioms travel in `func.axioms`. We
       -- then register the axiom-carrying function in a fresh env, mirroring how the
       -- pipeline rebuilds the env from the obligation program's function decls.
-      match Core.generateRecursiveAxioms envWithFunc.datatypes envWithFunc.exprEval func with
+      match Core.generateRecursiveAxioms envWithFunc.datatypes
+        envWithFunc.exprEnv.config.factory envWithFunc.exprEval func with
       | .error msg => return s!"Error generating recursive axioms: {msg}"
       | .ok funcWithAxioms =>
       match baseEnv.addFactoryFunc funcWithAxioms with
@@ -579,7 +580,7 @@ info: (declare-datatype Container (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"c", ()⟩) (.some (.tcons "Container" [])))
+  (.read testLoc (⟨"c", ()⟩) (.some (.tcons "Container" [])))
   [containerWithMapDatatype] true
 
 -- Test: Same datatype without useArrayTheory should keep Map
@@ -591,7 +592,7 @@ info: (declare-datatype Container (
 -/
 #guard_msgs in
 #eval format <$> toSMTStringWithDatatypes
-  (.fvar testLoc (⟨"c", ()⟩) (.some (.tcons "Container" [])))
+  (.read testLoc (⟨"c", ()⟩) (.some (.tcons "Container" [])))
   [containerWithMapDatatype]
 
 -- Test: ADT testers with Map type should emit Array when useArrayTheory=true
@@ -605,7 +606,7 @@ info: (declare-datatype Container (
 #eval format <$> toSMTStringWithDatatypes
   (.app testLoc (.op testLoc (⟨"Container..isMkContainer",
       ()⟩) (.some (.arrow (.tcons "Container" []) .bool)))
-    (.fvar testLoc (⟨"xs", ()⟩) (.some (.tcons "Container" []))))
+    (.read testLoc (⟨"xs", ()⟩) (.some (.tcons "Container" []))))
   [containerWithMapDatatype] true
 
 -- Test: ADT destructors with Map type should emit Array when useArrayTheory=true
@@ -619,7 +620,7 @@ info: (declare-datatype Container (
 #eval format <$> toSMTStringWithDatatypes
   (.app testLoc (.op testLoc (⟨"Container..data",
       ()⟩) (.some (.arrow (.tcons "Container" []) (.tcons "Map" [.int, .int]))))
-    (.fvar testLoc (⟨"xs", ()⟩) (.some (.tcons "Container" []))))
+    (.read testLoc (⟨"xs", ()⟩) (.some (.tcons "Container" []))))
   [containerWithMapDatatype] true
 
 

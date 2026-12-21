@@ -21,3 +21,5 @@ public import Strata.DL.Str.Utf8
 public import Strata.DL.Str.Utf8Props
 public import Strata.DL.Str.Convert
 public import Strata.DL.Str.ConvertProps
+public import Strata.DL.Str.PairEncoding
+public import Strata.DL.Str.PairEncodingProps

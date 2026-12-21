@@ -36,6 +36,8 @@ in `targetProcs`. So is the well-formedness procedure of a procedure's contract
 (`PrecondElim.mkContractWFProc`) that the procedure lists in its `lemmas`: a procedure
 marked as generated (`Procedure.isMarkedWFProc`) under a name `Procedure.isWFProcName`
 recognizes. Another procedure listed there is kept only when it is needed anyway.
+A lemma marked as a termination refusal (`Imperative.MetaData.isTerminationRefusal`) is
+always kept, so that a recursive function that fails its termination check is still refused.
 Any other lemma, such as one the user wrote, is kept only when `keepUnlistedLemmas` is
 true. Selective verification therefore checks only the requested procedures and
 functions and their lemmas: its second pass, which sets `keepUnlistedLemmas` to false,
@@ -76,7 +78,8 @@ def run (prog : Program) (targetProcs : List String)
   let prunedDecls := prog.decls.filter (fun decl =>
     match decl with
     | .proc p md => keepProc p md
-    | .lemma l _ => keptLemmas.contains l.name || (keepUnlistedLemmas && !procLemmas.contains l.name)
+    | .lemma l md => keptLemmas.contains l.name || md.isTerminationRefusal ||
+        (keepUnlistedLemmas && !procLemmas.contains l.name)
     | _ => true) -- Keep all other declarations
   let numProcsAfter := prunedDecls.countP (fun | .proc _ _ => true | _ => false)
   incrementStat s!"{Stats.visitedProcedures}" numProcsBefore
@@ -127,7 +130,9 @@ def filterProceduresPipelinePhase (procs : List String)
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
-                         .noCFGCycles])
+                         .noCFGCycles, .opsResolved, .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     fun prog => do
       let (changed, filtered) ← FilterProcedures.run prog procs (keepUnlistedLemmas := keepUnlistedLemmas)
       return (changed, filtered)

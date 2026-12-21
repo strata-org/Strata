@@ -329,6 +329,21 @@ private noncomputable def xIs1Env (model : Lambda.Interp Core.Factory) :
       some (Lambda.SemValue.ofConst model.tcInterp model.opInterp (.intConst 1)) else none
     factory := boolFactory model }
 
+/-- `xIs1Env` binds only `x`, so it binds only the entry scope of a procedure whose entry scope
+    has `x`. -/
+private theorem xIs1Env_entryScope (model : Lambda.Interp Core.Factory) (proc : Core.Procedure)
+    (h : (⟨"x", ()⟩ : Core.Expression.Ident) ∈ proc.entryScope) :
+    Core.Logic.Hoare.Procedure.entryScopeAsPredicate proc (xIs1Env model) := by
+  intro n hn
+  simp only [xIs1Env] at hn
+  split at hn
+  · rename_i hx
+    obtain ⟨nm, ⟨⟩⟩ := n
+    simp only at hx
+    subst hx
+    exact h
+  · cases hn
+
 /-- `xIs1Env` holds only values of its factory.  The well-formedness conditions require
     this of any environment a run starts from. -/
 private theorem xIs1Env_storeWellDefined (model : Lambda.Interp Core.Factory) :
@@ -358,7 +373,7 @@ private theorem inputAsPredicate_xIs1 (model : Lambda.Interp Core.Factory)
 private theorem xIs1_eval_eq_false (model : Lambda.Interp Core.Factory) (n : Int)
     (hn : n ≠ 1) :
     Core.Expression.eval (xIs1Env model).factory (xIs1Env model).store
-      (Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
+      (Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
         (Lambda.LExpr.intConst Core.valueLoc n)) =
       some (HasBool.ffVal (xIs1Env model).factory) :=
   Core.eval_eq_false _
@@ -384,7 +399,7 @@ private theorem checkAsPredicate_eqConst (factory : Lambda.Factory Core.CoreLPar
     (hstore : ρ.store x = some (cval ρ κ))
     (label : Core.CoreLabel) (check : Core.Procedure.Check)
     (hexpr : check.expr =
-      Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc x ty) (Lambda.LExpr.const Core.valueLoc κ))
+      Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc x ty) (Lambda.LExpr.const Core.valueLoc κ))
     (hκ : κ.wt = true := by rfl) :
     Core.Logic.Hoare.Procedure.checkAsPredicate factory ρ label check := by
   intro world
@@ -401,7 +416,7 @@ private theorem preAsPredicate_of_binds (factory : Lambda.Factory Core.CoreLPara
     (hfac : ρ.factory.factory = factory)
     (hsyn : (proc.spec.preconditions.toList.all fun lc =>
       binds.any fun b => decide (lc.2.expr =
-        Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc b.1 b.2.1)
+        Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc b.1 b.2.1)
           (Lambda.LExpr.const Core.valueLoc b.2.2)) && b.2.2.wt) = Bool.true)
     (hstore : ∀ b ∈ binds, ρ.store b.1 = some (cval ρ b.2.2)) :
     Core.Logic.Hoare.Procedure.preAsPredicate factory proc ρ := by
@@ -512,7 +527,7 @@ private theorem freeOk_free_clause :
     ∃ lc ∈ freeOkProc.spec.postconditions.toList,
       lc.2.attr = Core.Procedure.CheckAttr.Free ∧
       lc.2.expr = Lambda.LExpr.eq Core.valueLoc
-        (Lambda.LExpr.fvar Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
+        (Lambda.LExpr.read Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
         (Lambda.LExpr.intConst Core.valueLoc 99) := by
   native_decide
 
@@ -565,7 +580,7 @@ private theorem noReq_post_clause :
     ∃ lc ∈ noReqProc.spec.postconditions.toList,
       (Prod.snd lc).attr = Core.Procedure.CheckAttr.Default ∧
       (Prod.snd lc).expr = Lambda.LExpr.eq Core.valueLoc
-        (Lambda.LExpr.fvar Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
+        (Lambda.LExpr.read Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
         (Lambda.LExpr.intConst Core.valueLoc 2) := by
   native_decide
 
@@ -593,7 +608,8 @@ theorem noReq_violates_contract :
     ⟨⟨preAsPredicate_of_no_pre _ noReqProc (xIs1Env model) (by native_decide), rfl,
       oldInoutAsPredicate_of_no_inout noReqProc (xIs1Env model) (by native_decide),
       inputAsPredicate_xIs1 model noReqProc (by native_decide),
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide)⟩,
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide),
+      xIs1Env_entryScope model _ (by native_decide)⟩,
       Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by decide +kernel) _⟩
     (blockWF_nil (xIs1Env model) rfl (xIs1Env_storeWellDefined model))
     (.inl (run_procBlock_nil _ (xIs1Env model) "" #[]))
@@ -637,7 +653,7 @@ private theorem offByOne_post_clause :
     ∃ lc ∈ offByOneProc.spec.postconditions.toList,
       (Prod.snd lc).attr = Core.Procedure.CheckAttr.Default ∧
       (Prod.snd lc).expr = Lambda.LExpr.eq Core.valueLoc
-        (Lambda.LExpr.fvar Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
+        (Lambda.LExpr.read Core.valueLoc ⟨"x", ()⟩ (some (Lambda.LMonoTy.tcons "int" [])))
         (Lambda.LExpr.intConst Core.valueLoc 2) := by
   native_decide
 
@@ -667,7 +683,8 @@ theorem offByOne_violates_contract :
         (fun b hb => by simp only [List.mem_singleton] at hb; subst hb; simp [xIs1Env]), rfl,
       oldInoutAsPredicate_of_no_inout offByOneProc (xIs1Env model) (by native_decide),
       inputAsPredicate_xIs1 model offByOneProc (by native_decide),
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide)⟩,
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide),
+      xIs1Env_entryScope model _ (by native_decide)⟩,
       Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by decide +kernel) _⟩
     (blockWF_nil (xIs1Env model) rfl (xIs1Env_storeWellDefined model))
     (.inl (run_procBlock_nil _ (xIs1Env model) "" #[]))
@@ -695,9 +712,9 @@ private def mapSelectClause : Core.Procedure.Check :=
   { expr := .eq Core.valueLoc
       (.app Core.valueLoc
         (.app Core.valueLoc (.op Core.valueLoc ⟨"select", ()⟩ none)
-          (Lambda.LExpr.fvar Core.valueLoc ⟨"m", ()⟩
+          (Lambda.LExpr.read Core.valueLoc ⟨"m", ()⟩
             (some (.tcons "Map" [.int, .int]))))
-        (Lambda.LExpr.fvar Core.valueLoc ⟨"k", ()⟩ (some .int)))
+        (Lambda.LExpr.read Core.valueLoc ⟨"k", ()⟩ (some .int)))
       (Lambda.LExpr.intConst Core.valueLoc 1) }
 
 /-- The unannotated map selection prevents the clause from type-checking as `bool`. -/
@@ -797,7 +814,7 @@ private theorem set_fvar {factory : Lambda.Factory Core.CoreLParams}
       σ' x = some (cval ρ₀ κ) → (∀ w, x ≠ w → σ' w = ρ₀.store w) →
       Post { ρ₀ with store := σ' }) :
     Core.Logic.Hoare.Triple π params Pre
-      [Core.Statement.set x (Lambda.LExpr.fvar Core.valueLoc src ty) md] Post (factory := factory) :=
+      [Core.Statement.set x (Lambda.LExpr.read Core.valueLoc src ty) md] Post (factory := factory) :=
   Core.Logic.Hoare.set (factory := factory) π params x _ md Pre Post
     (fun ρ₀ σ' v hpre hev hup => by
       have hv : v = cval ρ₀ κ := (Option.some.injEq _ _).mp
@@ -822,7 +839,7 @@ private def ensuresAllEqConst (proc : Core.Procedure)
   proc.spec.postconditions.toList.all fun lc =>
     decide (lc.2.attr ≠ Core.Procedure.CheckAttr.Default) ||
       binds.any fun b =>
-        decide (lc.2.expr = Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc b.1 b.2.1)
+        decide (lc.2.expr = Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc b.1 b.2.1)
           (Lambda.LExpr.const Core.valueLoc b.2.2)) && b.2.2.wt
 
 /-- If every non-`free` `ensures` is `x == κ` for a listed `(x, κ)` bound by
@@ -1112,14 +1129,14 @@ private def initVarParts :
   match initVarProc.body with
   | .structured [Imperative.Stmt.cmd (Imperative.CmdExt.cmd (Imperative.Cmd.init _ ty _ md0)),
                  Imperative.Stmt.cmd (Imperative.CmdExt.cmd
-                   (Imperative.Cmd.set _ (.det (Lambda.LExpr.fvar _ _ sty)) md1))] _ =>
+                   (Imperative.Cmd.set _ (.det (Lambda.LExpr.read _ _ sty)) md1))] _ =>
       (ty, md0, sty, md1)
   | _ => default
 
 private def initVarBody : Core.Statements :=
   [Core.Statement.init initVarT initVarParts.1 (.det (Lambda.LExpr.const Core.valueLoc (.intConst 3)))
      initVarParts.2.1] ++
-  [Core.Statement.set initVarY (Lambda.LExpr.fvar Core.valueLoc initVarT initVarParts.2.2.1)
+  [Core.Statement.set initVarY (Lambda.LExpr.read Core.valueLoc initVarT initVarParts.2.2.1)
      initVarParts.2.2.2]
 
 /-- The translated body really is the declaration followed by the assignment. -/
@@ -1558,7 +1575,7 @@ private def chkX : Core.Expression.Ident := ⟨"x", ()⟩
 
 /-- The condition used by `Chk` is `x == 1`. -/
 private theorem chk_expr_shape :
-    chkParts.1 = Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.fvar Core.valueLoc chkX intTy)
+    chkParts.1 = Lambda.LExpr.eq Core.valueLoc (Lambda.LExpr.read Core.valueLoc chkX intTy)
       (Lambda.LExpr.intConst Core.valueLoc 1) := by
   native_decide
 
@@ -1863,14 +1880,14 @@ private theorem loopTermInner_eq :
 private theorem loopTermGuard_shape :
     loopTermParts.2.1 =
       Lambda.LExpr.app Core.valueLoc (Lambda.LExpr.app Core.valueLoc Core.coreIntLeOpExpr
-        (Lambda.LExpr.fvar Core.valueLoc loopTermY intTy)) (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 9)) := by
+        (Lambda.LExpr.read Core.valueLoc loopTermY intTy)) (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 9)) := by
   native_decide
 
 /-- The loop body's assigned expression `int.add(y, 1)` in operator form. -/
 private theorem loopTermRhs_shape :
     loopTermInnerParts.1 =
       Lambda.LExpr.app Core.valueLoc (Lambda.LExpr.app Core.valueLoc Core.coreIntAddOpExpr
-        (Lambda.LExpr.fvar Core.valueLoc loopTermY intTy)) (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 1)) := by
+        (Lambda.LExpr.read Core.valueLoc loopTermY intTy)) (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 1)) := by
   native_decide
 
 /-- With `y ↦ n`, the guard evaluates to `n ≤ 9` on a runtime factory over
@@ -2232,7 +2249,8 @@ theorem spin_violates_contract :
       (fun id ty hmem => by
         rw [show spinProc.header.inputs.toList = [] from by native_decide] at hmem
         cases hmem),
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide)⟩,
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs _ (by native_decide),
+      fun _ hn => by simp [spinEnv] at hn⟩,
       Core.Specification.axiomsBeforeProcedureDecl_of_noAxioms (by decide +kernel) _⟩
     (spinEnv_blockWF model)).1 _ _ (spin_prefix model spinPgmAST.findProcByString?)
   rcases hvalid.1 trivial (someValuation _) (fun _ hc => by simp at hc) with

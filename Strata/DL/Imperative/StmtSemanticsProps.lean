@@ -50,7 +50,9 @@ Key results for `StepStmtE` / `StepStmtStarE`:
 - `seq_run_decomposeE`, `seq_reaches_terminalE`, and
   `seq_reaches_exitingE` split traced sequence runs chronologically;
   `stmtRun_to_singletonE` lifts a completed statement run to its singleton-list run, and
-  `singletonRun_to_stmtRunE` recovers a statement run from a completed singleton-list run.
+  `singletonRun_to_stmtRunE` recovers a statement run from a completed singleton-list run;
+  `stmts_single_terminalE` / `stmts_single_exitingE` relate a one-statement list's
+  finished runs to its statement's.
 - `stepStmtStarE_from_terminal` / `stepStmtStarE_from_exiting`, `cmdRun_invE`,
   `block_reaches_doneE`, and `stmt_block_reaches_doneE` characterize completed
   traced runs.
@@ -85,6 +87,9 @@ Key results for `StepStmtE` / `StepStmtStarE`:
 - `stmts_prefix_terminal_appendE`, `stmts_prefix_exiting_appendE`, and
   `stmts_prefix_appendE` extend a traced run of a statement-list prefix to the
   whole list.
+- `wrap_prefixE` and `wrap_doneE`: a finite or finished run of a statement list is one of the
+  list wrapped in a block, with the same trace; a finished one ends with its store projected
+  through the entry store.
 
 ## Event snapshots
 
@@ -548,6 +553,39 @@ theorem singletonRun_to_stmtRunE
       · obtain ⟨_, hcfg⟩ := stmts_nil_runE EvalCmd htail
         rcases hcfg with hcfg | hcfg <;> simp at hcfg
 
+/-- A one-statement list's traced run ends normally exactly when its statement's does, with the
+same trace. -/
+theorem stmts_single_terminalE
+    {s : Stmt P CmdT} {ρ ρ' : Env P} {tr : List EventT} :
+    StepStmtStarE P EvalCmd (.stmts [s] ρ) tr (.terminal ρ') ↔
+      StepStmtStarE P EvalCmd (.stmt s ρ) tr (.terminal ρ') := by
+  refine ⟨fun h => ?_, stmtRun_to_singletonE EvalCmd⟩
+  rcases stmts_cons_headE EvalCmd h with ⟨h, -⟩ | h
+  · cases h
+  obtain ⟨ρ₁, tr₁, tr₂, rfl, h₁, h₂⟩ := seq_reaches_terminalE EvalCmd h
+  obtain ⟨rfl, h₃ | h₃⟩ := stmts_nil_runE EvalCmd h₂
+  · cases h₃
+  · cases h₃
+    simpa using h₁
+
+/-- A one-statement list's traced run exits exactly when its statement's does, with the same
+trace. -/
+theorem stmts_single_exitingE
+    {s : Stmt P CmdT} {l : String} {ρ ρ' : Env P} {tr : List EventT} :
+    StepStmtStarE P EvalCmd (.stmts [s] ρ) tr (.exiting l ρ') ↔
+      StepStmtStarE P EvalCmd (.stmt s ρ) tr (.exiting l ρ') := by
+  constructor
+  · intro h
+    rcases stmts_cons_headE EvalCmd h with ⟨h, -⟩ | h
+    · cases h
+    rcases seq_reaches_exitingE EvalCmd h with h | ⟨ρ₁, tr₁, tr₂, rfl, -, h₂⟩
+    · exact h
+    · obtain ⟨-, h₃ | h₃⟩ := stmts_nil_runE EvalCmd h₂ <;> cases h₃
+  · intro h
+    simpa using ReflTransTrace.step _ _ _ _ _ .step_stmts_cons
+      (ReflTransTrace.trans _ (seq_inner_starE EvalCmd (ss := []) h)
+        (ReflTransTrace.step _ _ _ _ _ .step_seq_exit (.refl _)))
+
 omit [HasBool P] in
 /-- Helper: when the inner of a block reaches `.exiting l` and the
     block's label (if some) doesn't match `l`, then `l` must be in the outer
@@ -587,7 +625,7 @@ theorem stepStmtE_preserves_exitsCoveredByBlocks
     -- The anonymous body block does not extend the label list.
     simp only [Config.exitsCoveredByBlocks, Stmt.exitsCoveredByBlocks] at hwp ⊢
     exact ⟨hwp, hwp, True.intro⟩
-  | step_loop_exit | step_loop_nondet_exit | step_typeDecl | step_stmts_nil
+  | step_loop_exit | step_loop_nondet_exit | step_stmts_nil
   | step_block_done | step_block_exit_match =>
     intro _ _; trivial
   | step_exit => intro _ hwp; exact hwp
@@ -1189,6 +1227,52 @@ theorem projectStore_eq_dropVarsE [HasBoolOps P]
 
 end EventBlockScope
 
+/-! ### A statement list wrapped in a block -/
+
+section Wrap
+
+variable {P : PureExpr} {CmdT : Type} {EventT : Type _} [HasBool P]
+  {E : EvalCmdParamE P CmdT EventT} {ss : List (Stmt P CmdT)} {l : String}
+  {md : Imperative.MetaData P}
+  {ρ : Imperative.Env P} {tr : List EventT}
+
+/-- A finite run of a statement list is a finite run of the list wrapped in a block, with the
+    same trace. -/
+theorem wrap_prefixE {cfg : Config P CmdT} (h : StepStmtStarE P E (.stmts ss ρ) tr cfg) :
+    ∃ cfg', StepStmtStarE P E (.stmts [.block l ss md] ρ) tr cfg' :=
+  ⟨_, .step _ [] _ _ _ .step_stmts_cons (by
+    simpa using seq_inner_starE E (ss := [])
+      (.step _ [] _ _ _ .step_block (block_inner_starE (label := some l) h)))⟩
+
+/-- A finished run of a statement list gives a finished run of the list wrapped in a block, with
+    the same trace, ending in the final environment with its store projected through the entry
+    store. -/
+theorem wrap_doneE {ρ' : Imperative.Env P}
+    (h : StepStmtStarE P E (.stmts ss ρ) tr (.terminal ρ') ∨
+      ∃ lbl, StepStmtStarE P E (.stmts ss ρ) tr (.exiting lbl ρ')) :
+    StepStmtStarE P E (.stmts [.block l ss md] ρ) tr
+        (.terminal { ρ' with store := projectStore ρ.store ρ'.store }) ∨
+      ∃ lbl, StepStmtStarE P E (.stmts [.block l ss md] ρ) tr
+        (.exiting lbl { ρ' with store := projectStore ρ.store ρ'.store }) := by
+  have hfin : ∀ X Y, StepStmtStarE P E (.stmts ss ρ) tr X →
+      StepStmtE P E (.block (some l) ρ.store X) [] Y →
+      StepStmtStarE P E (.stmt (.block l ss md) ρ) tr Y := fun X Y hX hs => by
+    simpa using ReflTransTrace.step _ [] _ _ _ .step_block
+      (ReflTransTrace.trans _ (block_inner_starE (label := some l) hX)
+        (.step _ [] _ [] _ hs (.refl _)))
+  rcases h with h | ⟨lbl, h⟩
+  · exact .inl (stmtRun_to_singletonE E (hfin _ _ h .step_block_done))
+  by_cases hl : lbl = l
+  · subst hl
+    exact .inl (stmtRun_to_singletonE E (hfin _ _ h (.step_block_exit_match rfl)))
+  refine .inr ⟨lbl, .step _ [] _ _ _ .step_stmts_cons ?_⟩
+  simpa using ReflTransTrace.trans _
+    (seq_inner_starE E (ss := [])
+      (hfin _ _ h (.step_block_exit_mismatch (by simpa [eq_comm] using hl))))
+    (.step _ [] _ [] _ .step_seq_exit (.refl _))
+
+end Wrap
+
 /-! ## Type-valued traced completion inversion for the loop rule
 
 `Type`-valued (`ReflTransTraceT`) completion inversions for `.seq` and
@@ -1736,7 +1820,7 @@ theorem stmt_run_terminal_store_isSome_eqE
           subst hρ
           simp only [Stmt.definedVars] at hd
           exact evalCmdE_definedVars_isSome h_eval hd
-    | .block .. | .ite .. | .loop .. | .exit .. | .typeDecl .. =>
+    | .block .. | .ite .. | .loop .. | .exit .. =>
       simp [Stmt.definedVars] at hd
   · simp only [hd, decide_false, Bool.or_false]
     by_cases hs : (ρ.store n).isSome = true
@@ -1956,7 +2040,7 @@ theorem Config.defUseReady_stepE {declared : P.Ident → Bool}
       · intro ρ' tr hrun x hx
         exact run_terminal_isSome_of_varDefined hrun
           ⟨fun _ hz => hz ▸ hdefined x hx, fun _ hz => hz ▸ hdefined x hx⟩
-  | step_loop_exit _ | step_loop_nondet_exit | step_exit | step_typeDecl
+  | step_loop_exit _ | step_loop_nondet_exit | step_exit
   | step_stmts_nil | step_seq_exit | step_block_done
   | step_block_exit_match _ | step_block_exit_mismatch _ =>
       simp [Trace.readsDefined, Config.defUseReady]
@@ -2056,7 +2140,6 @@ theorem StepStmtE.mapFactory (hφ : FactoryMapPreservesSemantics φ)
   | step_loop_nondet_enter => exact .step_loop_nondet_enter
   | step_loop_nondet_exit => exact .step_loop_nondet_exit
   | step_exit => exact .step_exit
-  | step_typeDecl => exact .step_typeDecl
   | step_stmts_nil => exact .step_stmts_nil
   | step_stmts_cons => exact .step_stmts_cons
   | step_seq_inner _ ih => exact .step_seq_inner ih

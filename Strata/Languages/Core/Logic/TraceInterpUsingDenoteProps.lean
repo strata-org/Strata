@@ -39,7 +39,9 @@ Key theorems: `evalInterp_holds_iff_denoteBasedInterp`, `denoteBasedInterp_stabl
 `impliesReachabilityAndAssertValidityPerWorld_of_sameEval`; `rel₂_sameEval_assumes` relates
 lists of assumptions of the same values by `Event.SameEval`;
 `denoteBasedInterp_holds_restrictTo_iff` reads a condition over a factory extending `Fn` as its
-restriction to `Fn`. -/
+restriction to `Fn`; `assertionsValid_denote_iff` and `reachable_denote_iff` read assertion
+validity and reachability of a trace captured over `G` under `DenoteBasedInterp G` as validity
+and reachability by evaluation. -/
 
 public section
 
@@ -258,6 +260,44 @@ theorem rel₂_sameEval_assumes {F : Lambda.Factory CoreLParams} {fac : Expressi
     obtain ⟨l, rfl⟩ := he
     exact .cons ⟨hF, rfl, heq _ List.mem_cons_self⟩
       (ih fun b hb => heq b (List.mem_cons_of_mem _ hb))
+
+/-- On a trace whose events are captured under runtime factories over `G`, assertion validity
+    under `DenoteBasedInterp G` is assertion validity by evaluation. -/
+theorem assertionsValid_denote_iff {G : Lambda.Factory CoreLParams}
+    {evs : Trace Expression} (h : ∀ ev ∈ evs, ev.condition.factory.factory = G) :
+    Trace.AssertionsValid Expression (Core.Logic.DenoteBasedInterp G) evs ↔
+      Trace.AssertionsValid Expression BigStep.evalInterp evs := by
+  have hid : evs.map (Event.mapFactory id) = evs := by
+    conv => rhs; rw [← List.map_id evs]
+    exact List.map_congr_left fun e _ => by cases e <;> rfl
+  let w : (Core.Logic.DenoteBasedInterp G).World := ⟨fun _ => True⟩
+  rw [Trace.AssertionsValid_iff_assertionsHoldIn, Trace.AssertionsValid_iff_assertionsHoldIn]
+  have key : ∀ w' : (Core.Logic.DenoteBasedInterp G).World,
+      Trace.AssertionsHoldIn Expression (Core.Logic.DenoteBasedInterp G) w' evs ↔
+        Trace.AssertionsHoldIn Expression BigStep.evalInterp () evs := fun w' => by
+    have := Trace.AssertionsHoldIn.mapFactory_iff (I := Core.Logic.DenoteBasedInterp G)
+      (I' := BigStep.evalInterp) (world := w') (world' := ()) (φ := id) (trace := evs)
+      fun e he => (Core.Logic.evalInterp_holds_iff_denoteBasedInterp w' _ (h e he)).symm
+    rwa [hid] at this
+  exact ⟨fun hv _ => (key w).1 (hv w), fun hv w' => (key w').2 (hv ())⟩
+
+/-- On a trace whose events are captured under runtime factories over `G`, reachability under
+    `DenoteBasedInterp G` is reachability by evaluation. -/
+theorem reachable_denote_iff {G : Lambda.Factory CoreLParams} {evs : Trace Expression}
+    (h : ∀ ev ∈ evs, ev.condition.factory.factory = G) :
+    Trace.Reachable Expression (Core.Logic.DenoteBasedInterp G) evs ↔
+      Trace.Reachable Expression BigStep.evalInterp evs := by
+  have hid : evs.map (Event.mapFactory id) = evs := by
+    conv => rhs; rw [← List.map_id evs]
+    exact List.map_congr_left fun e _ => by cases e <;> rfl
+  have key : ∀ w' : (Core.Logic.DenoteBasedInterp G).World,
+      Trace.AssumptionsHold Expression (Core.Logic.DenoteBasedInterp G) w' evs ↔
+        Trace.AssumptionsHold Expression BigStep.evalInterp () evs := fun w' => by
+    have := Trace.AssumptionsHold.mapFactory_iff (I := Core.Logic.DenoteBasedInterp G)
+      (I' := BigStep.evalInterp) (world := w') (world' := ()) (φ := id) (trace := evs)
+      fun e he => (Core.Logic.evalInterp_holds_iff_denoteBasedInterp w' _ (h e he)).symm
+    rwa [hid] at this
+  exact ⟨fun ⟨w, hw⟩ => ⟨(), (key w).1 hw⟩, fun ⟨_, hw⟩ => ⟨⟨fun _ => True⟩, (key _).2 hw⟩⟩
 
 end Core.Logic
 

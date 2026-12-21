@@ -15,6 +15,7 @@ public import Strata.Util.Name
 public import Strata.Util.OrderedSet
 public import Strata.Util.Statistics
 public import Strata.Languages.Core.NameMangling
+public import Strata.Languages.Core.OnlySmtStrings
 public import Strata.Languages.SMT.DDMTransform.Translate -- shake: keep
 public import Strata.Util.PtrCache
 import Strata.Util.Worklist
@@ -874,25 +875,23 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
       match predefined with
       | some (op, retty, ctx) => .ok (op, retty, ctx, pending)
       | none => do
-      if (baseName == "select" || baseName == "update") && ctx.useArrayTheory then
-        .ok (.app (if baseName == "select" then Op.select else Op.store), smt_outty, ctx, pending)
-      -- The three membership-level set operations are exactly array operations on the
-      -- characteristic function, so they go straight to the theory instead of being declared
-      -- and axiomatized. `insert`/`remove` take two arguments where `store` takes three, so
-      -- the stored boolean is appended here.
+      -- Under the array theory, a function marked as SMT-LIB's array operation
+      -- (`FuncAttr.smtArrayOp`) is that operation on the array its map or set argument encodes
+      -- as, so it goes to the theory instead of being declared and axiomatized. `storeBool b`
+      -- takes two arguments where `store` takes three, so the stored Boolean is appended here.
+      -- Only Core's factory sets the mark, on the five map and set operations of
+      -- `AggregateTypesFactory`, and a monomorphized copy keeps it; the name of the function is
+      -- not read.
       --
-      -- The axioms for `Set.empty` and the binary operations reference `Set.contains`, which
-      -- also routes here, so they remain consistent with the native encoding.
-      else if baseName == "Set.contains" && ctx.useArrayTheory then
-        .ok (.app Op.select, smt_outty, ctx, pending)
-      else if (baseName == "Set.insert" || baseName == "Set.remove") && ctx.useArrayTheory then
-        let stored := Term.bool (baseName == "Set.insert")
-        .ok ((fun args ty => .app Op.store (args ++ [stored]) ty), smt_outty, ctx, pending)
-      -- A validity predicate or a conversion has no SMT encoding yet. Its arguments may all be
-      -- SMT-LIB strings (`str.ascii(s)`), so the type check above does not catch it, and
-      -- declaring it as an uninterpreted function without axioms would let the solver give it
-      -- any meaning: refuse it.
-      else if strExtraFuncNames.contains baseName then
+      -- The axioms for `Set.empty` and the binary set operations reference `Set.contains`,
+      -- which is marked, so they remain consistent with the array encoding.
+      match ctx.useArrayTheory, Strata.DL.Util.FuncAttr.findSmtArrayOp func.attr with
+      | true, some .select => .ok (.app Op.select, smt_outty, ctx, pending)
+      | true, some .store => .ok (.app Op.store, smt_outty, ctx, pending)
+      | true, some (.storeBool b) =>
+        .ok ((fun args ty => .app Op.store (args ++ [Term.bool b]) ty), smt_outty, ctx, pending)
+      | _, _ =>
+      if strExtraFuncNames.contains baseName then
         .error f!"SMT encoding: the string function {baseName} has no SMT encoding yet"
       else
         let formals := func.inputs.keys
@@ -925,7 +924,7 @@ def toSMTOp (factory : @Lambda.Factory CoreLParams) (fn : CoreIdent) (fnty : LMo
     `Triggers.addGroup` spine, or `LExpr.noTrigger`)? If not, the trigger is a bare
     pattern term supplied directly and forms a single `:pattern` group. The trigger operators
     are matched by name: `MonomorphizeFunctions` never copies them (`isTriggerMetaOp`). -/
-def isCoreTriggerListExpr (tr : LExpr CoreLParams.mono) : Bool :=
+def isCoreTriggerListExpr (tr : Core.CoreExpr) : Bool :=
   match tr with
   | .bvar _ _ => true  -- LExpr.noTrigger
   | .op _ opId _ =>
@@ -939,29 +938,30 @@ def isCoreTriggerListExpr (tr : LExpr CoreLParams.mono) : Bool :=
   | _ => false
 
 /-- The function of `factory` that implements the built-in collection operator `base` at type
-    instantiation `tys`: `base` itself, or, once functions are monomorphized, its specialized
-    copy. Fails if neither is in the factory: the literal's operator has no copy at `tys`. -/
+    instantiation `tys`: its specialized copy at `tys` once functions are monomorphized, and
+    `base` itself when the factory has no such copy. Monomorphization keeps `base` in the
+    factory, so the copy is looked for first. Fails if neither is in the factory. -/
 def collectionOpIdent (factory : @Lambda.Factory CoreLParams) (base : String)
     (tys : List LMonoTy) : Except Format CoreIdent :=
-  if (factory[base]?).isSome then .ok ⟨base, ()⟩
-  else
-    -- The mark (`FuncAttr.monoCopyOf`) decides that a function is `base`'s copy; it does not
-    -- record the instantiation, so the copy at `tys` is picked out by the name monomorphization
-    -- built for it (`copyName`), under the prefix it chose. No name is decoded here.
-    let isCopy (f : Lambda.LFunc CoreLParams) :=
-      Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr == some base
-    let plain := Core.NameMangling.copyName Core.NameMangling.monoPrefix base tys
-    -- Under a padded prefix: the marked copy whose name is the copy's name at `tys` under
-    -- its own prefix.
-    let scan (_ : Unit) : Except Format CoreIdent :=
-      let atTys (n : String) := (Core.NameMangling.copyPrefixOf? n).any fun pfx =>
-        n == Core.NameMangling.copyName pfx base tys
-      match factory.toArray.find? fun f => isCopy f && atTys f.name.name with
-      | some f => .ok f.name
-      | none => .error f!"collection literal: the factory has no copy of {base} marked at {tys}"
-    match factory[plain]? with
-    | some f => if isCopy f then .ok f.name else scan ()
-    | none => scan ()
+  -- The mark (`FuncAttr.monoCopyOf`) decides that a function is `base`'s copy; it does not
+  -- record the instantiation, so the copy at `tys` is picked out by the name monomorphization
+  -- built for it (`copyName`), under the prefix it chose. No name is decoded here.
+  let isCopy (f : Lambda.LFunc CoreLParams) :=
+    Strata.DL.Util.FuncAttr.findMonoCopyOf f.attr == some base
+  let plain := Core.NameMangling.copyName Core.NameMangling.monoPrefix base tys
+  -- Under a padded prefix: the marked copy whose name is the copy's name at `tys` under
+  -- its own prefix; failing that, `base` itself.
+  let scan (_ : Unit) : Except Format CoreIdent :=
+    let atTys (n : String) := (Core.NameMangling.copyPrefixOf? n).any fun pfx =>
+      n == Core.NameMangling.copyName pfx base tys
+    match factory.toArray.find? fun f => isCopy f && atTys f.name.name with
+    | some f => .ok f.name
+    | none =>
+      if (factory[base]?).isSome then .ok ⟨base, ()⟩
+      else .error f!"collection literal: the factory has no copy of {base} marked at {tys}"
+  match factory[plain]? with
+  | some f => if isCopy f then .ok f.name else scan ()
+  | none => scan ()
 
 /-- Apply the function value `f` (an SMT array) to `args`, one `select` each. -/
 def selectAll (f : Term) (args : List Term) : Term :=
@@ -992,8 +992,8 @@ def fvarToUF (f : CoreIdent) (ty : LMonoTy) (ctx : SMT.Context) :
 
 /-- Is `e` a free variable whose function value is an opaque constant (`fvarToUF`), or a
     conditional with such a branch? Decided from the types, without encoding `e`. -/
-def hasOpaqueFunctionValue (useArrayTheory : Bool) : LExpr CoreLParams.mono → Bool
-  | .fvar _ _ (some ty) => isFunctionType ty && hasArrayIndexedByArray useArrayTheory ty
+def hasOpaqueFunctionValue (useArrayTheory : Bool) : Core.CoreExpr → Bool
+  | .read _ _ (some ty) => isFunctionType ty && hasArrayIndexedByArray useArrayTheory ty
   | .ite _ _ t f => hasOpaqueFunctionValue useArrayTheory t ||
       hasOpaqueFunctionValue useArrayTheory f
   | _ => false
@@ -1047,12 +1047,20 @@ def litToSMTTerm (factory : @Lambda.Factory CoreLParams) (c : LConst) (ctx : SMT
     let (mk, mty, ctx, pending) ←
       toSMTOp factory (← collectionOpIdent factory "mapConst" [kt, vt])
         (.arrow vt (mapTy kt vt)) ctx pending
-    litEntriesToSMTTerm factory kt vt (mk [dT] mty) xs ctx pending
+    -- The `update` operator depends only on the literal's types: resolve it once, and only
+    -- when there is an entry.
+    if xs.isEmpty then .ok (mk [dT] mty, ctx, pending) else
+    litEntriesToSMTTerm factory kt vt (collectionOpIdent factory "update" [kt, vt]) (mk [dT] mty)
+      xs ctx pending
   | .sequenceConst a ⟨xs⟩ => do
     let et := a.toMonoTy
     let (mk, sty, ctx, pending) ←
       toSMTOp factory (← collectionOpIdent factory "Sequence.empty" [et]) (seqTy et) ctx pending
-    litElemsToSMTTerm factory et (mk [] sty) xs ctx pending
+    -- The `Sequence.build` operator depends only on the literal's types: resolve it once, and
+    -- only when there is an element.
+    if xs.isEmpty then .ok (mk [] sty, ctx, pending) else
+    litElemsToSMTTerm factory et (collectionOpIdent factory "Sequence.build" [et]) (mk [] sty) xs
+      ctx pending
   | .dataConst n as s ⟨xs⟩ => do
     let (argTs, ctx, pending) ← litArgsToSMTTerms factory xs ctx pending
     let (mk, rty, ctx, pending) ←
@@ -1067,36 +1075,40 @@ def litArgsToSMTTerms (factory : @Lambda.Factory CoreLParams) :
     let (xT, ctx, pending) ← litToSMTTerm factory x ctx pending
     let (restTs, ctx, pending) ← litArgsToSMTTerms factory rest ctx pending
     .ok (xT :: restTs, ctx, pending)
-/-- Encode `base` updated with map entries, the first one outermost. -/
-def litEntriesToSMTTerm (factory : @Lambda.Factory CoreLParams) (kt vt : LMonoTy) (base : Term) :
+/-- Encode `base` updated with map entries, the first one outermost, with the `update`
+    operator `upd` (`collectionOpIdent`), which fails only if an entry needs it. -/
+def litEntriesToSMTTerm (factory : @Lambda.Factory CoreLParams) (kt vt : LMonoTy)
+    (upd : Except Format CoreIdent) (base : Term) :
     List (LConst × LConst) → SMT.Context → SMT.PendingFnQueue →
     Except Format (Term × SMT.Context × SMT.PendingFnQueue)
   | [], ctx, pending => .ok (base, ctx, pending)
   | (key, x) :: rest, ctx, pending => do
-    let (restT, ctx, pending) ← litEntriesToSMTTerm factory kt vt base rest ctx pending
+    let (restT, ctx, pending) ← litEntriesToSMTTerm factory kt vt upd base rest ctx pending
     let (keyT, ctx, pending) ← litToSMTTerm factory key ctx pending
     let (xT, ctx, pending) ← litToSMTTerm factory x ctx pending
-    let (upd, uty, ctx, pending) ←
-      toSMTOp factory (← collectionOpIdent factory "update" [kt, vt])
+    let (updT, uty, ctx, pending) ←
+      toSMTOp factory (← upd)
         (.arrow (mapTy kt vt) (.arrow kt (.arrow vt (mapTy kt vt)))) ctx pending
-    .ok (upd [restT, keyT, xT] uty, ctx, pending)
-/-- Encode `acc` with sequence elements appended in order. -/
-def litElemsToSMTTerm (factory : @Lambda.Factory CoreLParams) (et : LMonoTy) (acc : Term) :
+    .ok (updT [restT, keyT, xT] uty, ctx, pending)
+/-- Encode `acc` with sequence elements appended in order, with the `Sequence.build` operator
+    `bld` (`collectionOpIdent`), which fails only if an element needs it. -/
+def litElemsToSMTTerm (factory : @Lambda.Factory CoreLParams) (et : LMonoTy)
+    (bld : Except Format CoreIdent) (acc : Term) :
     List LConst → SMT.Context → SMT.PendingFnQueue →
     Except Format (Term × SMT.Context × SMT.PendingFnQueue)
   | [], ctx, pending => .ok (acc, ctx, pending)
   | x :: rest, ctx, pending => do
     let (xT, ctx, pending) ← litToSMTTerm factory x ctx pending
-    let (bld, bty, ctx, pending) ←
-      toSMTOp factory (← collectionOpIdent factory "Sequence.build" [et])
+    let (bldT, bty, ctx, pending) ←
+      toSMTOp factory (← bld)
         (.arrow (seqTy et) (.arrow et (seqTy et))) ctx pending
-    litElemsToSMTTerm factory et (bld [acc, xT] bty) rest ctx pending
+    litElemsToSMTTerm factory et bld (bldT [acc, xT] bty) rest ctx pending
 end
 
 mutual
 
 @[expose]
-def toSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (e : LExpr CoreLParams.mono) (ctx : SMT.Context)
+def toSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (e : Core.CoreExpr) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue)
   : Except Format (Term × SMT.Context × SMT.PendingFnQueue) := do
   match e with
@@ -1127,7 +1139,7 @@ def toSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (e : LEx
       .ok ((TermVar.mk var.fst var.snd), ctx, pending)
     else .error f!"Bound variable index is out of bounds: {i}"
 
-  | .fvar _ f ty =>
+  | .read _ f ty =>
     match ty with
     | none => .error f!"Cannot encode unannotated free variable {e}"
     | some ty =>
@@ -1209,7 +1221,7 @@ decreasing_by
     is no "not an application" fallthrough to handle. The head of the spine is
     reached by recursing on `fn`; `acc` accumulates the encoded arguments from
     right to left as the spine is peeled. -/
-def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn arg : LExpr CoreLParams.mono)
+def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn arg : Core.CoreExpr)
   (acc : List Term) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue) :
   Except Format (Term × SMT.Context × SMT.PendingFnQueue) := do
@@ -1253,7 +1265,7 @@ def appToSMTTerm (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars) (fn a
       else
         let (direct, extra) := args.splitAt arity
         .ok (selectAll (op direct retty) extra, ctx, pending)
-  | .fvar _ fn (.some fnty), e1 => do
+  | .read _ fn (.some fnty), e1 => do
     let (uf, ctx) ← fvarToUF fn fnty ctx
     let (e1t, ctx, pending) ← toSMTTerm factory bvs e1 ctx pending
     let allArgs := e1t :: acc
@@ -1302,7 +1314,7 @@ decreasing_by
     in `TriggerGroup.empty` (as produced by `Core.Factory.mkTriggerGroup`) — into
     the list of encoded SMT pattern terms it holds, in source order. -/
 def encodeTriggerGroup (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars)
-  (g : LExpr CoreLParams.mono) (acc : List Term) (ctx : SMT.Context)
+  (g : Core.CoreExpr) (acc : List Term) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue)
   : Except Format (List Term × SMT.Context × SMT.PendingFnQueue) := do
   match g with
@@ -1327,7 +1339,7 @@ decreasing_by
     source order. Direct (unstructured) pattern-term triggers are handled by the
     caller, not here. -/
 def encodeTriggerGroups (factory : @Lambda.Factory CoreLParams) (bvs : BoundVars)
-  (tr : LExpr CoreLParams.mono) (acc : List (List Term)) (ctx : SMT.Context)
+  (tr : Core.CoreExpr) (acc : List (List Term)) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue)
   : Except Format (List (List Term) × SMT.Context × SMT.PendingFnQueue) := do
   match tr with
@@ -1409,7 +1421,7 @@ def resolveOnePendingFnDef (factory : @Lambda.Factory CoreLParams)
   -- substitution is needed to encode them.
   let (axiomTermsRev, ctx, pending) ← func.axioms.foldlM
     (init := (([] : List Term), ctx, pending))
-    (fun (axs, ctx, pending) (ax : LExpr CoreLParams.mono) => do
+    (fun (axs, ctx, pending) (ax : Core.CoreExpr) => do
       let (axiom_term, ctx, pending) ← toSMTTerm factory [] ax ctx pending
       .ok (axiom_term :: axs, ctx, pending))
   .ok ({ id := p.uf.id, args, out := p.uf.out, body?, axioms := axiomTermsRev.reverse,
@@ -1459,13 +1471,13 @@ def processPendingFnDefs (factory : @Lambda.Factory CoreLParams)
   ctx.checkMonomorphic
   processPendingFnDefsAux factory (factory.toArray.size + pending.size) ctx {} pending.toList
 
-def toSMTTerms (factory : @Lambda.Factory CoreLParams) (es : List (LExpr CoreLParams.mono)) (ctx : SMT.Context)
+def toSMTTerms (factory : @Lambda.Factory CoreLParams) (es : List (Core.CoreExpr)) (ctx : SMT.Context)
   (pending : SMT.PendingFnQueue) :
   Except Format ((List Term) × SMT.Context × SMT.PendingFnQueue) := do
   ctx.checkMonomorphic
   go es ctx pending #[]
 where
-  go (es : List (LExpr CoreLParams.mono)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue)
+  go (es : List (Core.CoreExpr)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue)
      (acc : Array Term) :
      Except Format ((List Term) × SMT.Context × SMT.PendingFnQueue) := do
     match es with
@@ -1499,7 +1511,7 @@ structure VarDeclaration where
     pipeline phase; a redex reaching `appToSMTTerm`'s catch-all here would
     fail with "Cannot encode .app expression". -/
 def SMT.encodeAssumptionItem (factory : @Lambda.Factory CoreLParams)
-    (e : LExpr CoreLParams.mono) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
+    (e : Core.CoreExpr) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
     Except Format (Term × SMT.Context × SMT.PendingFnQueue) :=
   Core.toSMTTerm factory [] e ctx pending
 
@@ -1507,7 +1519,7 @@ def SMT.encodeAssumptionItem (factory : @Lambda.Factory CoreLParams)
     `distinct` takes two or more terms, so a group of fewer expressions, which holds
     trivially, is encoded as `true`. -/
 def SMT.encodeDistinctItem (factory : @Lambda.Factory CoreLParams)
-    (es : List (LExpr CoreLParams.mono)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
+    (es : List (Core.CoreExpr)) (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
     Except Format (Term × SMT.Context × SMT.PendingFnQueue) := do
   let (ts, ctx, pending) ← Core.toSMTTerms factory es ctx pending
   match ts with
@@ -1517,7 +1529,7 @@ def SMT.encodeDistinctItem (factory : @Lambda.Factory CoreLParams)
 /-- Encode one variable-definition entry (`init name ty (.det e)`), emitted by
     callers as `define-fun`. -/
 def SMT.encodeVarDefItem (factory : @Lambda.Factory CoreLParams)
-    (item : CoreIdent × Expression.Ty × LExpr CoreLParams.mono)
+    (item : CoreIdent × Expression.Ty × Core.CoreExpr)
     (ctx : SMT.Context) (pending : SMT.PendingFnQueue) :
     Except Format (VarDefinition × SMT.Context × SMT.PendingFnQueue) := do
   let (name, ty, rhs) := item
@@ -1544,7 +1556,7 @@ def SMT.encodeVarDeclItem (item : CoreIdent × Expression.Ty) (ctx : SMT.Context
 
 /-- Convert an expression of type LExpr to a String representation in SMT-Lib syntax, for testing.
     Outputs variable declarations followed by the assertion of the encoded term. -/
-def toSMTCommandsWithAssert (e : LExpr CoreLParams.mono)
+def toSMTCommandsWithAssert (e : Core.CoreExpr)
   (factory : @Lambda.Factory CoreLParams := Core.Factory) (ctx : SMT.Context := SMT.Context.default)
   : IO String := do
   let smtctx := toSMTTerm factory [] e ctx {}
@@ -1602,12 +1614,12 @@ for any unsupported term shape.
 
 `constructorNames` is the set of known datatype constructor names.  When a
 bare `SMT.Term.var` matches a constructor name (zero-argument constructor
-such as `Nil`), the result uses `.op` instead of `.fvar` so that the
+such as `Nil`), the result uses `.op` instead of `.read` so that the
 counterexample formatter can distinguish constructors from plain variables
 and render them with the correct Core data structure.
 -/
 def smtTermToLExpr (t : Strata.SMT.Term)
-    (constructorNames : Std.HashSet String := {}) : LExpr CoreLParams.mono :=
+    (constructorNames : Std.HashSet String := {}) : Core.CoreExpr :=
   match t with
   | .prim (.bool b)       => .boolConst smtModelLoc b
   | .prim (.int i)        => .intConst smtModelLoc i
@@ -1620,19 +1632,19 @@ def smtTermToLExpr (t : Strata.SMT.Term)
     if constructorNames.contains v.id then
       .op smtModelLoc v.id none
     else
-      .fvar smtModelLoc (coreValueName v.id) none
+      .read smtModelLoc (coreValueName v.id) none
   | .app (.core (.uf uf)) args _retTy =>
     match smtTermRational? t with
     | some r => .rationalConst smtModelLoc r
     | none =>
     -- Constructor names use `.op` so the formatter can distinguish them
-    -- from plain variables (e.g., `Nil` constructor must not be .fvar).
+    -- from plain variables (e.g., `Nil` constructor must not be .read).
     --
     -- The model parser folds `(- <literal>)` into a negative literal, so a
     -- unary `-` reaches here only over a non-literal argument. Core has no `-`
     -- production, so map it to `Int.Neg`/`Real.Neg` to keep models
     -- re-parseable; such a term is not a value (see `smtTermIsValue`).
-    let fnExpr : LExpr CoreLParams.mono :=
+    let fnExpr : Core.CoreExpr :=
       match uf.id, args with
       | "-", [arg] => .op smtModelLoc (if smtTermIsReal arg then "Real.Neg" else "Int.Neg") none
       | _, _ =>
@@ -1640,15 +1652,15 @@ def smtTermToLExpr (t : Strata.SMT.Term)
           .op smtModelLoc uf.id none
         else
           -- An abstract value arrives as a zero-argument UF named after its sort.
-          .fvar smtModelLoc (coreValueName uf.id) none
+          .read smtModelLoc (coreValueName uf.id) none
     args.foldl (fun acc arg => .app smtModelLoc acc (smtTermToLExpr arg constructorNames)) fnExpr
   | .app (.datatype_op _kind name) args _retTy =>
-    let fnExpr : LExpr CoreLParams.mono := .op smtModelLoc name none
+    let fnExpr : Core.CoreExpr := .op smtModelLoc name none
     args.foldl (fun acc arg => .app smtModelLoc acc (smtTermToLExpr arg constructorNames)) fnExpr
   | .app op args _ =>
     -- Generic fallback for other ops: render as op name applied to args
     let opName := op.mkName
-    let fnExpr : LExpr CoreLParams.mono := .op smtModelLoc opName none
+    let fnExpr : Core.CoreExpr := .op smtModelLoc opName none
     args.foldl (fun acc arg => .app smtModelLoc acc (smtTermToLExpr arg constructorNames)) fnExpr
   | .none _ty             => .op smtModelLoc "none" none
   | .some inner           => .app smtModelLoc (.op smtModelLoc "some" none) (smtTermToLExpr inner
@@ -1657,7 +1669,7 @@ def smtTermToLExpr (t : Strata.SMT.Term)
     -- Quantifiers in model values are unusual; fall back to string repr
     let s := match Strata.SMTDDM.termToString t with
              | .ok s => s | .error _ => repr t |>.pretty
-    .fvar smtModelLoc s none
+    .read smtModelLoc s none
 
 /--
 Extract the set of datatype constructor names from an `SMT.Context`.
@@ -1739,26 +1751,26 @@ named `modelValueTooLarge`, flagged as no value. The `Bool` is `true` iff the so
 is a recognized value, and is computed in the same traversal.
 
 `constructorNames` allows zero-argument constructors (which the SMT solver
-returns as plain variables) to be distinguished from ordinary variables (.fvar)
+returns as plain variables) to be distinguished from ordinary variables (.read)
 -/
 def convertModelWithValues (model : Imperative.SMT.Model Expression.Ident)
     (constructorNames : Std.HashSet String := {}) (limit : Option Nat := none)
-    : List (Expression.Ident × LExpr CoreLParams.mono × Bool) :=
+    : List (Expression.Ident × Core.CoreExpr × Bool) :=
   model.map fun (id, t) =>
     if limit.all (smtTermFitsIn · t) then
       (id, smtTermToLExpr t constructorNames, smtTermIsValue t constructorNames)
-    else (id, .fvar smtModelLoc ⟨modelValueTooLarge, ()⟩ none, false)
+    else (id, .read smtModelLoc ⟨modelValueTooLarge, ()⟩ none, false)
 
 /--
 Convert a model map from `SMT.Term` values to `LExpr` values,
 so that model values can be displayed using Core's expression formatter.
 
 `constructorNames` allows zero-argument constructors (which the SMT solver
-returns as plain variables) to be distinguished from ordinary variables (.fvar)
+returns as plain variables) to be distinguished from ordinary variables (.read)
 -/
 def convertModel (model : Imperative.SMT.Model Expression.Ident)
     (constructorNames : Std.HashSet String := {})
-    : List (Expression.Ident × LExpr CoreLParams.mono) :=
+    : List (Expression.Ident × Core.CoreExpr) :=
   model.map fun (id, t) => (id, smtTermToLExpr t constructorNames)
 
 /-- The names the SMT context `ctx` declares as uninterpreted constants (functions with no

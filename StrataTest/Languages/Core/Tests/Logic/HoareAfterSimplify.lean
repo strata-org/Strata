@@ -101,8 +101,7 @@ private def testIteProc : Core.Procedure := (π "TestIte").get!
 /-- The metadata of a statement. -/
 private def stmtMd : Core.Statement → MetaData Core.Expression
   | .cmd (.cmd c) => c.getMetaData
-  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md
-  | .typeDecl _ md => md
+  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md => md
 
 /-- The metadata of the statement at position `i` of `ss`. -/
 private def mdAt (ss : Core.Statements) (i : Nat) : MetaData Core.Expression :=
@@ -176,32 +175,32 @@ private abbrev Γk : VarTyping Core.Expression := Γ.extend [(kId, intLTy)]
 /-- `Core.Factory` resolves `Int.Add` at its annotation with the empty substitution. -/
 private theorem intAddOp_consistent : Lambda.OpsConsistent Core.Factory Core.intAddOp :=
   .op_in (tySubst := Lambda.Subst.empty) Core.coreFactory_intAdd
-    (by simp [Lambda.LFunc.opTypeSubst, Lambda.intAddFunc, Lambda.binaryOp])
+    (by simp [Lambda.LFuncG.opTypeSubst, Lambda.intAddFunc, Lambda.binaryOp])
     (by simp [Lambda.intAddFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
 
 /-- `Core.Factory` resolves `Int.Lt` at its annotation with the empty substitution. -/
 private theorem intLtOp_consistent : Lambda.OpsConsistent Core.Factory Core.intLtOp :=
   .op_in (tySubst := Lambda.Subst.empty) Core.coreFactory_intLt
-    (by simp [Lambda.LFunc.opTypeSubst, Lambda.intLtFunc, Lambda.binaryOp])
+    (by simp [Lambda.LFuncG.opTypeSubst, Lambda.intLtFunc, Lambda.binaryOp])
     (by simp [Lambda.intLtFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
 
 /-- `int.add(1, 2)` is a well-typed `int` under `Γ`. -/
 private theorem k_ok : Core.Simplify.ExprOK Core.Factory Γ (addE (cI 1) (cI 2)) intLTy :=
-  ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+  ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
     .app (.app intAddOp_consistent (.const rfl)) (.const rfl), by native_decide⟩
 
 /-- **The body of `Test` meets the precondition of the Simplify theorem.** -/
 private theorem test_wf : Core.Simplify.BodyWF Core.Factory Γ testBody := by
   refine ⟨⟨by native_decide, by native_decide⟩, ?_⟩
   have hd : Core.Simplify.ExprOK Core.Factory Γk (addE (v aId) (cI 1)) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intAddOp_consistent .fvar) (.const rfl), by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intAddOp_consistent .read) (.const rfl), by native_decide⟩
   have hm : Core.Simplify.ExprOK Core.Factory (Γk.extend [(dId, intLTy)])
       (addE (v dId) (v kId)) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intAddOp_consistent .fvar) .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intAddOp_consistent .read) .read, by native_decide⟩
   simp only [Core.Simplify.Block.exprsOKIn, Core.Simplify.Stmt.exprsOKIn,
     Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars, CmdExt.typedDefinedVars,
     Cmd.typedDefinedVars, and_true]
@@ -212,14 +211,14 @@ private theorem testIte_wf : Core.Simplify.BodyWF Core.Factory Γ testIteBody :=
   refine ⟨⟨by native_decide, by native_decide⟩, ?_⟩
   have hg : Core.Simplify.ExprOK Core.Factory Γk (ltE (cI 0) (v kId))
       (HasBool.boolTy (P := Core.Expression)) :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intLtOp_consistent (.const rfl)) .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intLtOp_consistent (.const rfl)) .read, by native_decide⟩
   have ht : Core.Simplify.ExprOK Core.Factory Γk (addE (v aId) (v kId)) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .app (.app intAddOp_consistent .fvar) .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .app (.app intAddOp_consistent .read) .read, by native_decide⟩
   have he : Core.Simplify.ExprOK Core.Factory Γk (v aId) intLTy :=
-    ⟨⟨_, rfl, by decide, by decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
-      .fvar, by native_decide⟩
+    ⟨⟨_, rfl, by decide, by native_decide, Lambda.LExpr.typeCheck_to_HasTypeA (by native_decide)⟩,
+      .read, by native_decide⟩
   simp only [Core.Simplify.Block.exprsOKIn, Core.Simplify.Stmt.exprsOKIn,
     Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars, CmdExt.typedDefinedVars,
     Cmd.typedDefinedVars, and_true]
@@ -397,7 +396,7 @@ private theorem meets_contract {name : String} {proc : Core.Procedure} {ss : Cor
     (fun _ h => post_of_exit hpost h)
   refine Core.Logic.Hoare.of_storeWF_pre π testParams
     (Core.Logic.Hoare.consequence π testParams h ?_ (fun _ h => h))
-  intro ρ ⟨⟨_, hp, _, hin, hout⟩, hwf⟩
+  intro ρ ⟨⟨_, hp, _, hin, hout, _⟩, hwf⟩
   obtain ⟨p, hpa⟩ := Core.Logic.Hoare.Procedure.inputAsPredicate_int hwf hin aId ha
   obtain ⟨q, hqm⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hout mId hm
   exact ⟨hp, p, q, hpa, hqm⟩

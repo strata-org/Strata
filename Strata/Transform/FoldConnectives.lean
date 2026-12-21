@@ -36,7 +36,7 @@ def boolOpOf? (name : String) : Option BoolOpKind :=
 /-- Top-level conjuncts of `e`, splitting `Bool.And` and nothing else. A
     disjunction, a negation or a binder comes back whole, since a comparison inside
     one need not hold of every index. -/
-def conjuncts : LExpr CoreLParams.mono → List (LExpr CoreLParams.mono)
+def conjuncts : Core.CoreExpr → List (Core.CoreExpr)
   | e@(.app _ (.app _ (.op _ o _) x) y) =>
     if boolOpOf? o.name == some .And then conjuncts x ++ conjuncts y else [e]
   | e => [e]
@@ -44,8 +44,8 @@ def conjuncts : LExpr CoreLParams.mono → List (LExpr CoreLParams.mono)
 /-- The value of `e` when it is an `and`, `or` or `==>` with a literal
     argument. `a ==> false` is left as is: its value `!a` is neither a literal
     nor an operand. -/
-def connectiveValue? (e : LExpr CoreLParams.mono) :
-    Option (LExpr CoreLParams.mono) :=
+def connectiveValue? (e : Core.CoreExpr) :
+    Option (Core.CoreExpr) :=
   match e with
   | .app _ (.app _ (.op _ o _) x) y =>
     match boolOpOf? o.name, x.denoteBool, y.denoteBool with
@@ -65,7 +65,7 @@ def connectiveValue? (e : LExpr CoreLParams.mono) :
 
 /-- Applies `connectiveValue?` bottom up, under binders but not in
     triggers. -/
-def foldConnectives (e : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+def foldConnectives (e : Core.CoreExpr) : Core.CoreExpr :=
   (Simplify.rewriteUp [connectiveValue?] none e).fst
 
 end -- public section

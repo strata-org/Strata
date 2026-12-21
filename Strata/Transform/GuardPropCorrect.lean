@@ -657,7 +657,7 @@ private theorem gp_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
     · simp only [Outcome.proj, arm_store h hp.1.2, Outcome.normal.injEq] at ho
       exact ho ▸ ⟨hW, fun _ hK _ => hK⟩
   | _, _, _, _, .block _, _, _, hp, _, _, _ | _, _, _, _, .exit, _, _, hp, _, _, _
-  | _, _, _, _, .typeDecl, _, _, hp, _, _, _ | _, _, _, _, .loop_exit _, _, _, hp, _, _, _
+  | _, _, _, _, .loop_exit _, _, _, hp, _, _, _
   | _, _, _, _, .loop_iter _ _ _, _, _, hp, _, _, _
   | _, _, _, _, .loop_break _ _, _, _, hp, _, _, _ => by
     simp [Block.passiveForm] at hp
@@ -704,7 +704,7 @@ private theorem gp_reachS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaw
       · simp [Block.passiveForm] at hp
       all_goals first | exact h.elim | (rcases h' with ⟨⟨⟩⟩)
     obtain ⟨c', hc'⟩ : ∃ c', (walkS ini st (.cmd c)).1 = .cmd c' := by
-      rcases c with ((_ | _ | _ | _ | _) | _)
+      rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _)
       all_goals first | exact ⟨_, rfl⟩ | (rename_i e _; cases e <;> exact ⟨_, rfl⟩)
     rw [hc'] at h' ⊢
     cases h' with

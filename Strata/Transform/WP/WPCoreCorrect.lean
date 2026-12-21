@@ -145,7 +145,7 @@ theorem wpPipelinePhase_ok {m : Lambda.Factory CoreLParams}
     (h : ((wpPipelinePhase m).transform program).run s = (.ok (b, out), s')) :
     ∃ fac, Core.Factory.addFactory m = .ok fac ∧
       wpProcsProgram (fac.toArray.toList.map (·.name)) program = .ok out := by
-  simp only [wpPipelinePhase, modelPreservingPipelinePhase, Transform.liftDiag] at h
+  simp only [wpPipelinePhase, wpTransform, liftDiagTransform, Transform.liftDiag] at h
   rcases hw : wpProgram program m with _ | mid <;> rw [hw] at h <;> cases h
   simp only [wpProgram, Bind.bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
   repeat (split at hw <;> try cases hw)

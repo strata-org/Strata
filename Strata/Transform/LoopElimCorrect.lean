@@ -51,6 +51,7 @@ open BigStep
 public section
 
 variable {P : PureExpr} [HasBool P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasOps P]
+variable {lp : String}
   [LawfulHasVal P]
 
 /-- How a trace of the encoding relates to a trace of the source: some source events dropped,
@@ -59,18 +60,18 @@ private abbrev DropsInserts (allowed : P.Factory → Prop) : Trace P → Trace P
   RComp Trace.MayDropEvents (Trace.InsertsTrueAssumes allowed)
 
 /-- The first branch of the passive encoding of a loop. -/
-private abbrev thenB (n : String) (g : ExprOrNondet P) (M : List P.Ident)
+private abbrev thenB (lp : String) (n : String) (g : ExprOrNondet P) (M : List P.Ident)
     (body' : PStmts P) (md : MetaData P) : PStmts P :=
-  .block (arbitraryIterLabel n)
-    ([havocBlock n M md] ++ enterAssume n g md ++ body') {} ::
-    ([havocBlock n M md] ++ exitAssume n g md)
+  .block (arbitraryIterLabel lp n)
+    ([havocBlock lp n M md] ++ enterAssume n g md ++ body') {} ::
+    ([havocBlock lp n M md] ++ exitAssume n g md)
 
 omit [HasBool P] [HasFvar P] [HasFvars P] [HasOps P] [LawfulHasVal P] in
 /-- The passive encoding of a loop is an `ite` on its guard whose first branch is `thenB` and
     whose second branch is empty. -/
 private theorem loopPassive_eq (n : String) (g : ExprOrNondet P) (M : List P.Ident)
     (body' : PStmts P) (md : MetaData P) :
-    Stmt.loopPassive n g M body' md = .ite g (thenB n g M body' md) [] {} :=
+    Stmt.loopPassive lp n g M body' md = .ite g (thenB lp n g M body' md) [] {} :=
   rfl
 
 omit [HasBool P] [HasFvar P] [HasFvars P] [HasBoolOps P] [HasOps P] [LawfulHasVal P] in
@@ -110,7 +111,7 @@ private theorem havocs_run (hvar : WellFormedSemanticEvalVar (P := P) F) (md : M
     let τ' : SemanticStore P := fun y => if y = x then σ y else τ y
     have hup : UpdateState P τ x v τ' :=
       .update hp (by simp [τ', hv]) fun y hxy => by simp [τ', Ne.symm hxy]
-    have hE : EvalE F τ (.cmd (.set x .nondet md)) τ' [] :=
+    have hE : EvalE F τ (.cmd (.set (P.ofIdent x) .nondet md)) τ' [] :=
       EvalCmdE.eval_set_nondet hup ⟨p, ty, hp, hpty, hvty⟩ hvar
     have hrest := havocs_run hvar md M τ' σ
       (fun y hy => by
@@ -131,8 +132,8 @@ private theorem havocBlock_run (hvar : WellFormedSemanticEvalVar (P := P) F) (n 
     (hM : ∀ x ∈ M, ∃ p v ty, τ x = some p ∧ σ x = some v ∧ HasVal.valueOfTy F p ty ∧
       HasVal.valueOfTy F v ty)
     (hfr : ∀ x, x ∉ M → τ x = σ x) :
-    BRunS F (havocBlock (C := CmdExt P) n M md) τ [] (.normal σ) := by
-  have h := BRunS.block (l := s!"{Core.loopElimBlockPrefix}havoc_{n}") (md := {})
+    BRunS F (havocBlock lp (C := CmdExt P) n M md) τ [] (.normal σ) := by
+  have h := BRunS.block (l := s!"{Core.loopElimBlockPrefix lp}havoc_{n}") (md := {})
     (havocs_run hvar md M τ σ hM hfr)
   have hdom : ∀ x, σ x ≠ none → τ x ≠ none := fun x hx => by
     by_cases hxM : x ∈ M
@@ -264,21 +265,21 @@ private theorem Compat.step {body : PStmts P} {σ₀ σ σ1 : SemanticStore P}
     where the guard admits stopping), or the guard admits entering at `σ` and the first branch
     of the encoding runs from `σ₀` to `o`, emitting a trace related to `evs` by `DropsInserts`,
     to a store defining only variables of `σ₀`. -/
-private def LoopRunRes (F : P.Factory) (allowed : P.Factory → Prop) (n : String)
+private def LoopRunRes (lp : String) (F : P.Factory) (allowed : P.Factory → Prop) (n : String)
     (g : ExprOrNondet P) (body body' : PStmts P) (md : MetaData P) (σ₀ σ : SemanticStore P)
     (evs : List (Event P)) (o : Outcome P) : Prop :=
   (evs = [] ∧ o = .normal σ ∧ guardExits F σ g) ∨
-  (guardEnters F σ g ∧ ∃ evs', BRun F (thenB n g (Block.carriedVars body) body' md) σ₀ evs' o ∧
+  (guardEnters F σ g ∧ ∃ evs', BRun F (thenB lp n g (Block.carriedVars body) body' md) σ₀ evs' o ∧
     DropsInserts allowed evs evs' ∧ ∀ x, (o.store x).isSome → (σ₀ x).isSome)
 
 /-- The replay of a loop entered from `σ₀`, of which a reach from the store `σ` of the start
     of an iteration emits `evs`: the guard admits entering at `σ` and the first branch of the
     encoding reaches from `σ₀`, emitting a trace ending with the same event
     (`Trace.PreservesLastEvent`). -/
-private def LoopReachRes (F : P.Factory) (allowed : P.Factory → Prop) (n : String)
+private def LoopReachRes (lp : String) (F : P.Factory) (allowed : P.Factory → Prop) (n : String)
     (g : ExprOrNondet P) (body body' : PStmts P) (md : MetaData P) (σ₀ σ : SemanticStore P)
     (evs : List (Event P)) : Prop :=
-  guardEnters F σ g ∧ ∃ evs', BReach F (thenB n g (Block.carriedVars body) body' md) σ₀ evs' ∧
+  guardEnters F σ g ∧ ∃ evs', BReach F (thenB lp n g (Block.carriedVars body) body' md) σ₀ evs' ∧
     Trace.PreservesLastEvent (DropsInserts allowed) evs evs'
 
 omit [LawfulHasVal P] in
@@ -292,10 +293,10 @@ private theorem prelude_run (hvar : WellFormedSemanticEvalVar (P := P) F)
     {σ₀ σ : SemanticStore P} (hc : Compat F (Block.carriedVars body) σ₀ σ)
     (hdu : Block.defUseWellFormed (fun x => (σ₀ x).isSome) df body = true)
     (hg : guardEnters F σ g) :
-    ∃ ee, BRun F ([havocBlock n (Block.carriedVars body) md] ++ enterAssume n g md) σ₀ ee
+    ∃ ee, BRun F ([havocBlock lp n (Block.carriedVars body) md] ++ enterAssume n g md) σ₀ ee
       (.normal σ) ∧ DropsInserts allowed [] ee := by
   obtain ⟨ee, he, hae⟩ := enter_run (allowed := allowed) htt hF n md hg
-  have hh := havocBlock_run hvar n md (hc.havoc hdu).1 (hc.havoc hdu).2
+  have hh := havocBlock_run (lp := lp) hvar n md (hc.havoc hdu).1 (hc.havoc hdu).2
   exact ⟨[] ++ ee, .cons_normal hh he, by simpa using hae⟩
 
 /-- **A run of a loop body, replayed in the encoding.**  If the loop entered from `σ₀` runs an
@@ -312,18 +313,18 @@ private theorem LoopRunRes.iter (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hdu : Block.defUseWellFormed (fun x => (σ₀ x).isSome) df body = true)
     (h1 : BRun F body σ evs1 (.normal σ1)) (h1' : BRun F body' σ evs1' (.normal σ1))
     (habs : DropsInserts allowed evs1 evs1')
-    (hres : LoopRunRes F allowed n g body body' md σ₀ (projectStore σ σ1) evs2 o) :
-    LoopRunRes F allowed n g body body' md σ₀ σ (evs1 ++ evs2) o := by
+    (hres : LoopRunRes lp F allowed n g body body' md σ₀ (projectStore σ σ1) evs2 o) :
+    LoopRunRes lp F allowed n g body body' md σ₀ σ (evs1 ++ evs2) o := by
   rcases hres with ⟨rfl, rfl, hx⟩ | ⟨-, evs2', h2', habs2, hdom2⟩
   · refine .inr ⟨hg, ?_⟩
     have hc' := hc.step hdu h1
     obtain ⟨ee, hpre, hae⟩ := prelude_run (allowed := allowed) hvar htt hF n md hc hdu hg
     obtain ⟨ex, hex, hax⟩ := exit_run (allowed := allowed) hbool htt hF n md hx
-    have harb := BRunS.block (l := s!"{Core.loopElimBlockPrefix}arbitrary_iter_facts_{n}")
+    have harb := BRunS.block (l := s!"{Core.loopElimBlockPrefix lp}arbitrary_iter_facts_{n}")
       (md := {}) (brun_append hpre h1')
     have hσ : projectStore σ₀ σ1 = projectStore σ σ1 := projectStore_congr_parent hc.dom
     simp only [Outcome.block, hσ] at harb
-    have hh := havocBlock_run hvar n md (hc'.havoc_self hdu) (fun _ _ => rfl)
+    have hh := havocBlock_run (lp := lp) hvar n md (hc'.havoc_self hdu) (fun _ _ => rfl)
     refine ⟨_, .cons_normal harb (.cons_normal hh hex), ?_, fun x hx => ?_⟩
     · simpa using Trace.mayDropEvents_insertsTrueAssumes_append hae
         (Trace.mayDropEvents_insertsTrueAssumes_append habs hax)
@@ -342,15 +343,15 @@ private theorem LoopRunRes.break (hvar : WellFormedSemanticEvalVar (P := P) F)
     {σ₀ σ σ1 : SemanticStore P} {evs evs' : List (Event P)} {l : String}
     (hg : guardEnters F σ g) (hc : Compat F (Block.carriedVars body) σ₀ σ)
     (hdu : Block.defUseWellFormed (fun x => (σ₀ x).isSome) df body = true)
-    (hl : ∀ l ∈ Block.labels body, l.startsWith Core.loopElimPrefix = Bool.false)
+    (hl : ∀ l ∈ Block.labels body, l.startsWith lp = Bool.false)
     (h1 : BRun F body σ evs (.exit l σ1)) (h1' : BRun F body' σ evs' (.exit l σ1))
     (habs : DropsInserts allowed evs evs') :
-    LoopRunRes F allowed n g body body' md σ₀ σ evs (.exit l (projectStore σ σ1)) := by
+    LoopRunRes lp F allowed n g body body' md σ₀ σ evs (.exit l (projectStore σ σ1)) := by
   refine .inr ⟨hg, ?_⟩
   obtain ⟨ee, hpre, hae⟩ := prelude_run (allowed := allowed) hvar htt hF n md hc hdu hg
-  have harb := BRunS.block (l := s!"{Core.loopElimBlockPrefix}arbitrary_iter_facts_{n}")
+  have harb := BRunS.block (l := s!"{Core.loopElimBlockPrefix lp}arbitrary_iter_facts_{n}")
     (md := {}) (brun_append hpre h1')
-  have hlb : l ≠ s!"{Core.loopElimBlockPrefix}arbitrary_iter_facts_{n}" := by
+  have hlb : l ≠ s!"{Core.loopElimBlockPrefix lp}arbitrary_iter_facts_{n}" := by
     intro h
     have hfalse := hl l (brun_exit_label h1 l σ1 rfl)
     rw [h, arbitraryIterLabel_startsWith] at hfalse
@@ -369,8 +370,8 @@ omit [HasOps P] [LawfulHasVal P] in
     of its encoding. -/
 private theorem LoopRunRes.ite {n : String} {g : ExprOrNondet P} {body body' : PStmts P}
     {md : MetaData P} {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P}
-    (h : LoopRunRes F allowed n g body body' md σ σ evs o) :
-    ∃ evs', BRunS F (Stmt.loopPassive n g (Block.carriedVars body) body' md) σ evs' o ∧
+    (h : LoopRunRes lp F allowed n g body body' md σ σ evs o) :
+    ∃ evs', BRunS F (Stmt.loopPassive lp n g (Block.carriedVars body) body' md) σ evs' o ∧
       DropsInserts allowed evs evs' := by
   rw [loopPassive_eq]
   rcases h with ⟨rfl, rfl, hx⟩ | ⟨hg, evs', h', habs, hdom⟩
@@ -399,7 +400,7 @@ private theorem LoopReachRes.here (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hdu : Block.defUseWellFormed (fun x => (σ₀ x).isSome) df body = true)
     (h' : BReach F body' σ evs')
     (habs : Trace.PreservesLastEvent (DropsInserts allowed) evs evs') :
-    LoopReachRes F allowed n g body body' md σ₀ σ evs := by
+    LoopReachRes lp F allowed n g body body' md σ₀ σ evs := by
   obtain ⟨ee, hpre, hae⟩ := prelude_run (allowed := allowed) hvar htt hF n md hc hdu hg
   exact ⟨hg, _, .here (.block (breach_append_run hpre h')), by
     simpa using Trace.PreservesLastEvent.append_left
@@ -410,8 +411,8 @@ omit [HasOps P] [LawfulHasVal P] in
     from an earlier iteration, dropping that iteration's events. -/
 private theorem LoopReachRes.later {n : String} {g : ExprOrNondet P} {body body' : PStmts P}
     {md : MetaData P} {σ₀ σ σ' : SemanticStore P} {evs1 evs2 : List (Event P)}
-    (hg : guardEnters F σ g) (hres : LoopReachRes F allowed n g body body' md σ₀ σ' evs2) :
-    LoopReachRes F allowed n g body body' md σ₀ σ (evs1 ++ evs2) :=
+    (hg : guardEnters F σ g) (hres : LoopReachRes lp F allowed n g body body' md σ₀ σ' evs2) :
+    LoopReachRes lp F allowed n g body body' md σ₀ σ (evs1 ++ evs2) :=
   ⟨hg, hres.2.choose, hres.2.choose_spec.1, by
     simpa using Trace.PreservesLastEvent.append_left Trace.mayDropEvents_insertsTrueAssumes_append
       (Trace.mayDropEvents_insertsTrueAssumes_drop_left evs1
@@ -423,8 +424,8 @@ omit [HasOps P] [LawfulHasVal P] in
     `σ₀ = σ`) is a reach of its encoding. -/
 private theorem LoopReachRes.ite {n : String} {g : ExprOrNondet P} {body body' : PStmts P}
     {md : MetaData P} {σ : SemanticStore P} {evs : List (Event P)}
-    (h : LoopReachRes F allowed n g body body' md σ σ evs) :
-    ∃ evs', BReachS F (Stmt.loopPassive n g (Block.carriedVars body) body' md) σ evs' ∧
+    (h : LoopReachRes lp F allowed n g body body' md σ σ evs) :
+    ∃ evs', BReachS F (Stmt.loopPassive lp n g (Block.carriedVars body) body' md) σ evs' ∧
       Trace.PreservesLastEvent (DropsInserts allowed) evs evs' := by
   rw [loopPassive_eq]
   obtain ⟨hg, evs', h', habs⟩ := h
@@ -477,7 +478,7 @@ private theorem run_sim' (hvar : WellFormedSemanticEvalVar (P := P) F)
     (htt : ∀ σ, P.eval F σ (@HasBool.tt P HasBoolOps.toHasBool) = some (HasBool.ttVal F))
     (hF : allowed F) :
     ∀ {ss : PStmts P} {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P},
-    BRun F ss σ evs o → ∀ {ss' : PStmts P}, BlockRel ss ss' →
+    BRun F ss σ evs o → ∀ {ss' : PStmts P}, BlockRel lp ss ss' →
     Block.defUseWellFormed (fun x => (σ x).isSome) df ss = true → WellFormedStore σ F →
     ∃ evs', BRun F ss' σ evs' o ∧ DropsInserts allowed evs evs'
   | _, _, _, _, .nil, _, hr, _, _ => by
@@ -504,7 +505,7 @@ private theorem runS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (htt : ∀ σ, P.eval F σ (@HasBool.tt P HasBoolOps.toHasBool) = some (HasBool.ttVal F))
     (hF : allowed F) :
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P},
-    BRunS F s σ evs o → ∀ {s' : PStmt P}, StmtRel s s' →
+    BRunS F s σ evs o → ∀ {s' : PStmt P}, StmtRel lp s s' →
     Stmt.defUseWellFormed (fun x => (σ x).isSome) df s = true → WellFormedStore σ F →
     ∃ evs', BRunS F s' σ evs' o ∧ DropsInserts allowed evs evs'
   | _, _, evs, _, .cmd h, _, hr, _, _ => by
@@ -543,9 +544,6 @@ private theorem runS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
   | _, _, _, _, .exit, _, hr, _, _ => by
     cases hr
     exact ⟨[], .exit, [], .slnil, .nil⟩
-  | _, _, _, _, .typeDecl, _, hr, _, _ => by
-    cases hr
-    exact ⟨[], .typeDecl, [], .slnil, .nil⟩
   | _, σ, _, _, .loop_exit hg, _, hr, _, _ => by
     obtain ⟨n, body', -, -, rfl⟩ := hr.loop_inv
     exact LoopRunRes.ite (allowed := allowed) (body' := body') (.inl ⟨rfl, rfl, hg⟩)
@@ -573,11 +571,11 @@ private theorem loopRun_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P},
     BRunS F s σ evs o → ∀ {g : ExprOrNondet P} {m : Option P.Expr}
     {inv : List (String × P.Expr)} {body : PStmts P} {md : MetaData P},
-    s = .loop g m inv body md → ∀ {n : String} {body' : PStmts P}, BlockRel body body' →
-    (∀ l ∈ Block.labels body, l.startsWith Core.loopElimPrefix = Bool.false) →
+    s = .loop g m inv body md → ∀ {n : String} {body' : PStmts P}, BlockRel lp body body' →
+    (∀ l ∈ Block.labels body, l.startsWith lp = Bool.false) →
     ∀ σ₀, Compat F (Block.carriedVars body) σ₀ σ →
     Block.defUseWellFormed (fun x => (σ₀ x).isSome) df body = true →
-    LoopRunRes F allowed n g body body' md σ₀ σ evs o
+    LoopRunRes lp F allowed n g body body' md σ₀ σ evs o
   | _, _, _, _, .loop_exit hg, _, _, _, _, _, hs, _, _, _, _, _, _, _ => by
     obtain ⟨rfl, -, -, rfl, rfl⟩ := Stmt.loop.inj hs
     exact .inl ⟨rfl, rfl, hg⟩
@@ -601,7 +599,7 @@ private theorem reach_sim' (hvar : WellFormedSemanticEvalVar (P := P) F)
     (htt : ∀ σ, P.eval F σ (@HasBool.tt P HasBoolOps.toHasBool) = some (HasBool.ttVal F))
     (hF : allowed F) :
     ∀ {ss : PStmts P} {σ : SemanticStore P} {evs : List (Event P)},
-    BReach F ss σ evs → ∀ {ss' : PStmts P}, BlockRel ss ss' →
+    BReach F ss σ evs → ∀ {ss' : PStmts P}, BlockRel lp ss ss' →
     Block.defUseWellFormed (fun x => (σ x).isSome) df ss = true → WellFormedStore σ F →
     ∃ evs', BReach F ss' σ evs' ∧ Trace.PreservesLastEvent (DropsInserts allowed) evs evs'
   | _, _, _, .here h, _, hr, hdu, hT => by
@@ -626,7 +624,7 @@ private theorem reachS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (htt : ∀ σ, P.eval F σ (@HasBool.tt P HasBoolOps.toHasBool) = some (HasBool.ttVal F))
     (hF : allowed F) :
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)},
-    BReachS F s σ evs → ∀ {s' : PStmt P}, StmtRel s s' →
+    BReachS F s σ evs → ∀ {s' : PStmt P}, StmtRel lp s s' →
     Stmt.defUseWellFormed (fun x => (σ x).isSome) df s = true → WellFormedStore σ F →
     ∃ evs', BReachS F s' σ evs' ∧ Trace.PreservesLastEvent (DropsInserts allowed) evs evs'
   | _, _, evs, .cmd h hne, _, hr, _, _ => by
@@ -689,11 +687,11 @@ private theorem loopReach_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)},
     BReachS F s σ evs → ∀ {g : ExprOrNondet P} {m : Option P.Expr}
     {inv : List (String × P.Expr)} {body : PStmts P} {md : MetaData P},
-    s = .loop g m inv body md → ∀ {n : String} {body' : PStmts P}, BlockRel body body' →
-    (∀ l ∈ Block.labels body, l.startsWith Core.loopElimPrefix = Bool.false) →
+    s = .loop g m inv body md → ∀ {n : String} {body' : PStmts P}, BlockRel lp body body' →
+    (∀ l ∈ Block.labels body, l.startsWith lp = Bool.false) →
     ∀ σ₀, Compat F (Block.carriedVars body) σ₀ σ →
     Block.defUseWellFormed (fun x => (σ₀ x).isSome) df body = true →
-    LoopReachRes F allowed n g body body' md σ₀ σ evs
+    LoopReachRes lp F allowed n g body body' md σ₀ σ evs
   | _, _, _, .loop_here hg h, _, _, _, _, _, hs, _, _, hb, _, σ₀, hc, hdu => by
     obtain ⟨rfl, -, -, rfl, rfl⟩ := Stmt.loop.inj hs
     obtain ⟨e, h', ha⟩ := reach_sim' hvar hbool htt hF h hb (defUse_congr hc.dom hdu) hc.storeWF
@@ -715,7 +713,7 @@ theorem run_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (htt : ∀ σ, P.eval F σ (@HasBool.tt P HasBoolOps.toHasBool) = some (HasBool.ttVal F))
     (hF : allowed F)
-    {ss ss' : PStmts P} (hr : BlockRel ss ss') {σ : SemanticStore P}
+    {ss ss' : PStmts P} (hr : BlockRel lp ss ss') {σ : SemanticStore P}
     (hdu : Block.defUseWellFormed (fun x => (σ x).isSome) df ss = true) (hT : WellFormedStore σ F)
     {evs : List (Event P)} {o : Outcome P} (h : BRun F ss σ evs o) :
     ∃ evs', BRun F ss' σ evs' o ∧
@@ -730,7 +728,7 @@ theorem reach_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (htt : ∀ σ, P.eval F σ (@HasBool.tt P HasBoolOps.toHasBool) = some (HasBool.ttVal F))
     (hF : allowed F)
-    {ss ss' : PStmts P} (hr : BlockRel ss ss') {σ : SemanticStore P}
+    {ss ss' : PStmts P} (hr : BlockRel lp ss ss') {σ : SemanticStore P}
     (hdu : Block.defUseWellFormed (fun x => (σ x).isSome) df ss = true) (hT : WellFormedStore σ F)
     {evs : List (Event P)} (h : BReach F ss σ evs) :
     ∃ evs', BReach F ss' σ evs' ∧

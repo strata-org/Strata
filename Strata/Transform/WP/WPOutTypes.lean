@@ -359,8 +359,13 @@ local macro "ty_inv " h:ident : tactic => `(tactic| simp only [Bool.not_true, Bo
 theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     TySpec K V Θ T0 (wpStmt κ d f (.cmd c)) [.cmd c] := by
   intro st a st' h hi hΘ hV hK
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩)
+  all_goals try
+    rcases P.loc_cases x with ⟨x, rfl⟩ | hnone
+    rotate_left
+    obtain ⟨rfl, rfl, rfl⟩ := wpStmt_set_none hnone h
+    exact ⟨hi, tyOut_nil rfl rfl⟩
   all_goals try
     rw [wpStmt_init_run] at h
     split at h
@@ -371,6 +376,7 @@ theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     clear hc f
     simp only [wpStmt, keepInit, pure_bind] at h
   all_goals try unfold wpStmt at h
+  all_goals try simp only [P.toIdent?_ofIdent] at h
   all_goals try cases h
   all_goals (try cases f) <;> ty_inv h
   all_goals try (obtain ⟨rfl, rfl⟩ := h; exact ⟨hi, tyOut_nil rfl rfl⟩)
@@ -392,7 +398,7 @@ theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     obtain ⟨⟨n, s1⟩, h1, rfl, rfl⟩ := h
     exact ⟨TyInv.tys_live _ (wDecl_ty h1 hi) (getElem?_insert_or hθ), tyOut_noA (by
       simp [Rope.toList_one, wTyRefs, RefOK, hθ]) rfl⟩
-  case' set.det.true =>
+  case' set.det.inl.true =>
     obtain ⟨⟨⟨we, rd⟩, s1⟩, h1, ⟨n, s2⟩, h2, h⟩ := h
     obtain ⟨i2, hn⟩ := wName_ty h2 (wRen_ty h1 hi)
     have hx : n ∈ K → n ∈ V :=
@@ -403,7 +409,7 @@ theorem tySpec_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
         ⟨by simp [Rope.toList_one, wTyRefs], single_ok hx⟩⟩
     · obtain ⟨⟨u, s3⟩, h3, ⟨u', s4⟩, h4, rfl, rfl⟩ := h
       exact ⟨liveAdd_ty h4 (liveAdd_ty h3 i2), ⟨by simp [Rope.toList_one, wTyRefs], single_ok hx⟩⟩
-  case' set.nondet.true =>
+  case' set.nondet.inl.true =>
     obtain ⟨⟨n, s1⟩, h1, ⟨y, s2⟩, h2, h⟩ := h
     obtain ⟨i1, hn⟩ := wName_ty h1 hi
     have hx : n ∈ K → n ∈ V :=
@@ -455,9 +461,8 @@ theorem tySpec_other (κ : RE P) (d : Nat) (f : Bool) (s : PStmt P)
   intro st a st' h hi _ _ _
   obtain ⟨h1, h2, h3, h4⟩ := hs
   unfold wpStmt at h
-  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ | _ <;>
+  rcases s with _ | _ | ⟨_ | c, t, e, md⟩ | _ | _ <;>
     first | exact absurd rfl (h4 _ _ _ _) | cases h | simp at h1 h2 h3
-  exact ⟨hi, tyOut_nil rfl rfl⟩
 
 omit iL in
 /-- The walk of the empty list has the type property. -/
@@ -479,7 +484,7 @@ theorem tySpec_cons {κ : RE P} {d : Nat} {fEnd : Bool} {s : PStmt P} {rest : PS
   have hKs : ∀ x ∈ K, x ∉ stmtsInits [s] ∧ x ∉ stmtsInits rest := fun x hx => by
     simpa [stmtsInits_cons_eq s rest] using hK x hx
   have hTs : ∀ x ∈ K, x ∉ Stmt.topInits s := fun x hx ht => (hKs x hx).1 (by
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _ <;>
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _ <;>
       simp_all [Stmt.topInits, stmtsInits])
   obtain ⟨i1, o1⟩ := hr st r st1 h1 hi (fun ty h => hΘ ty (by simp [Block.initTypes, h]))
     (fun x hx hk => hV x (fv_tail hx (hTs x hk)) hk) (fun x hx => (hKs x hx).2)
@@ -729,7 +734,7 @@ theorem wpStmt_tySpec [LawfulHasIdent P] :
     · exact tySpec_iteReal md (wpList_tySpec tss .top d false) (wpList_tySpec ess .top d false)
     · exact tySpec_iteLaid md (fun κ' => wpList_tySpec tss κ' d true)
         (fun κ' => wpList_tySpec ess κ' d true)
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f =>
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f =>
     tySpec_other κ d f _ ⟨nofun, nofun, nofun, nofun⟩
 end
 

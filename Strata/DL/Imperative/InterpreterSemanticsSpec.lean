@@ -132,6 +132,12 @@ relative to the derivation. -/
 @[expose] def ChoiceRecord (P : PureExpr.{u}) : Type u :=
   P.Factory → SemanticStore P → P.Ty → P.Val → Prop
 
+/-- The empty choice record: it allows no choice. -/
+@[expose] def ChoiceRecord.bot (P : PureExpr.{u}) : ChoiceRecord P := fun _ _ _ _ => False
+
+/-- The full choice record: it allows every choice. -/
+@[expose] def ChoiceRecord.top (P : PureExpr.{u}) : ChoiceRecord P := fun _ _ _ _ => True
+
 /-- Every engine evaluation of `e`, at any fuel, from a runtime store denoting `σ` under `f`, that
 commits a runtime value `r` satisfies `ok σr r`.  The engine's executable checks act on runtime
 values, which a semantic derivation does not name, so the engine-realizable relations state them
@@ -207,7 +213,7 @@ inductive EvalCmdEngE (R : ChoiceRecord P) :
       (InterpLang.ops (P := P)).sameType (InterpLang.rfactory f) ro r = true) →
     HasVal.valueOfStoredTy (P := P) f σ x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdEngE R f σ (.set x (.det e) md) (SemanticStore.update σ x v) []
+    EvalCmdEngE R f σ (.set (P.ofIdent x) (.det e) md) (SemanticStore.update σ x v) []
   /-- Nondeterministic assignment: the value is resolved by the choice record at
       the type of the current value, with the deterministic `.set`'s checks. -/
   | eval_set_nondet :
@@ -221,7 +227,7 @@ inductive EvalCmdEngE (R : ChoiceRecord P) :
       (InterpLang.ops (P := P)).isValue (InterpLang.rfactory f) r = true ∧
       (InterpLang.ops (P := P)).sameType (InterpLang.rfactory f) ro r = true) →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdEngE R f σ (.set x .nondet md) (SemanticStore.update σ x v) []
+    EvalCmdEngE R f σ (.set (P.ofIdent x) .nondet md) (SemanticStore.update σ x v) []
   /-- Emit the captured assertion condition. -/
   | eval_assert :
     EvalCmdEngE R f σ (.assert label e md) σ
@@ -324,9 +330,6 @@ inductive StepEngParamE {CmdT : Type} (R : ChoiceRecord P)
   /-- An exit statement produces an exiting configuration. -/
   | step_exit :
       StepEngParamE R EvalCmd (.stmt (.exit label md) ρ) [] (.exiting label ρ)
-  /-- A type declaration is a runtime no-op. -/
-  | step_typeDecl :
-      StepEngParamE R EvalCmd (.stmt (.typeDecl tc md) ρ) [] (.terminal ρ)
   /-- The empty statement list is terminal. -/
   | step_stmts_nil :
       StepEngParamE R EvalCmd (.stmts [] ρ) [] (.terminal ρ)
@@ -488,7 +491,6 @@ mutual
   | .ite _ t e _ => StmtsStoreFree t && StmtsStoreFree e
   | .loop _ _ _ body _ => StmtsStoreFree body
   | .exit _ _ => true
-  | .typeDecl _ _ => true
 
 /-- `StmtStoreFree` for every statement of a list. -/
 @[expose] def StmtsStoreFree {P : PureExpr} (ss : List (Stmt P (Cmd P))) : Bool :=

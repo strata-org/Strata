@@ -25,7 +25,7 @@ namespace GuardPropTest
 
 open Core Lambda Imperative Imperative.GuardProp ObligationProgramTestUtils
 
-def bv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .bool)
+def bv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .bool)
 def ite (c t f : Expression.Expr) : Expression.Expr := .ite Core.valueLoc c t f
 def initT (x : String) (ty : LMonoTy) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] ty) (.det e) md))
@@ -98,8 +98,8 @@ assertion reads `d`; a fact about a variable of a type other than `bool` is not 
     "}"]
 
 #guard gp [havocT "n" .int, havocT "x" .int, havocT "y" .int,
-    initT "m" .int (ite (.fvar Core.valueLoc (id' "n") (some .int)) (iv "x") (iv "y")),
-    assume' "r" (.fvar Core.valueLoc (id' "n") (some .int)),
+    initT "m" .int (ite (.read Core.valueLoc (id' "n") (some .int)) (iv "x") (iv "y")),
+    assume' "r" (.read Core.valueLoc (id' "n") (some .int)),
     assert' "a" (gt (iv "m") (int 0))] == lines [
     "{",
     "  var n : int;",
@@ -155,7 +155,7 @@ A fact of the `then` arm of an `ite *` is unknown in the `else` arm and after th
 
 `--vcgen wp` runs guard propagation as a pass of the rewrite loop (`wpLoop`), which follows the
 SSA phase; beta reduction follows the loop and contextual rewriting follows it, then lambda
-lifting and the renaming of variables named like a function end the order. -/
+lifting, the renaming of variables named like a function and `stringsToSmt` end the order. -/
 
 /-- info: true -/
 #guard_msgs in
@@ -163,7 +163,8 @@ lifting and the renaming of variables named like a function end the order. -/
   let opts : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen := .wp }
   let names := (Strata.Core.corePipelinePhases opts).map Strata.Core.phaseName
   IO.println (names.dropWhile (· != "ssa") ==
-    ["ssa", "wpLoop", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"])
+    ["ssa", "wpLoop", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames",
+      "stringsToSmt"])
 
 /-! ## The mutual-summary example
 

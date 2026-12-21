@@ -8,6 +8,7 @@ module
 import all Strata.DL.Lambda.Denote.LExprDenote
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import all Strata.DL.Lambda.IntBoolFactory
+meta import Strata.DL.Lambda.Identifiers
 
 /-!
 ## Tautologies in the Lambda Denotational Semantics
@@ -31,31 +32,31 @@ private abbrev boolTy : LMonoTy := .bool
 private abbrev intTy : LMonoTy := .int
 
 -- Dummy trigger (required by quant constructor but unused semantically)
-private abbrev trg : LExpr TP.mono := .const m (.boolConst true)
+private abbrev trg : LExprM TP := .const m (.boolConst true)
 
 -- Operator type annotations
 private abbrev boolBinTy : LMonoTy := .arrow boolTy (.arrow boolTy boolTy)
 private abbrev boolUnTy : LMonoTy := .arrow boolTy boolTy
 
 -- Operator nodes
-private abbrev andOp : LExpr TP.mono := .op m ⟨"Bool.And", ()⟩ (some boolBinTy)
-private abbrev orOp : LExpr TP.mono := .op m ⟨"Bool.Or", ()⟩ (some boolBinTy)
-private abbrev implOp : LExpr TP.mono := .op m ⟨"Bool.Implies", ()⟩ (some boolBinTy)
-private abbrev notOp : LExpr TP.mono := .op m ⟨"Bool.Not", ()⟩ (some boolUnTy)
+private abbrev andOp : LExprM TP := .op m ⟨"Bool.And", ()⟩ (some boolBinTy)
+private abbrev orOp : LExprM TP := .op m ⟨"Bool.Or", ()⟩ (some boolBinTy)
+private abbrev implOp : LExprM TP := .op m ⟨"Bool.Implies", ()⟩ (some boolBinTy)
+private abbrev notOp : LExprM TP := .op m ⟨"Bool.Not", ()⟩ (some boolUnTy)
 
 -- Smart constructors for applying operators
-private abbrev mkAnd (a b : LExpr TP.mono) : LExpr TP.mono :=
+private abbrev mkAnd (a b : LExprM TP) : LExprM TP :=
   .app m (.app m andOp a) b
-private abbrev mkOr (a b : LExpr TP.mono) : LExpr TP.mono :=
+private abbrev mkOr (a b : LExprM TP) : LExprM TP :=
   .app m (.app m orOp a) b
-private abbrev mkImpl (a b : LExpr TP.mono) : LExpr TP.mono :=
+private abbrev mkImpl (a b : LExprM TP) : LExprM TP :=
   .app m (.app m implOp a) b
-private abbrev mkNot (a : LExpr TP.mono) : LExpr TP.mono :=
+private abbrev mkNot (a : LExprM TP) : LExprM TP :=
   .app m notOp a
 
 -- Bound variable shorthands (de Bruijn)
-private abbrev bv0 : LExpr TP.mono := .bvar m 0
-private abbrev bv1 : LExpr TP.mono := .bvar m 1
+private abbrev bv0 : LExprM TP := .bvar m 0
+private abbrev bv1 : LExprM TP := .bvar m 1
 
 -- Typing helpers for operators
 private abbrev andOp_ty : LExpr.HasTypeA Δ andOp boolBinTy := .op
@@ -81,7 +82,7 @@ private abbrev mkNot_ty (ha : LExpr.HasTypeA Δ a boolTy) :
 
 /-! ### 1. True is valid -/
 
-private def trueExpr : LExpr TP.mono := .const m (.boolConst true)
+private def trueExpr : LExprM TP := .const m (.boolConst true)
 private theorem trueExpr_ty : LExpr.HasTypeA [] trueExpr boolTy := (.const rfl)
 
 theorem valid_true : Valid F trueExpr trueExpr_ty := by
@@ -92,7 +93,7 @@ theorem valid_true : Valid F trueExpr trueExpr_ty := by
 
 /-! ### 2. Equality is reflexive (bool): ∀ p : bool, p = p -/
 
-private def eq_refl_bool : LExpr TP.mono :=
+private def eq_refl_bool : LExprM TP :=
   .quant m .all "p" (some boolTy) trg (.eq m bv0 bv0)
 
 private theorem eq_refl_bool_ty : LExpr.HasTypeA [] eq_refl_bool boolTy :=
@@ -111,7 +112,7 @@ theorem valid_eq_refl_bool : Valid F eq_refl_bool eq_refl_bool_ty := by
 
 /-! ### 3. Equality is reflexive (polymorphic): ∀ T, ∀ x : T, x = x -/
 
-private def eq_refl_poly : LExpr TP.mono :=
+private def eq_refl_poly : LExprM TP :=
   .quant m .all "x" (some (.ftvar "T")) trg (.eq m bv0 bv0)
 
 private theorem eq_refl_poly_ty : LExpr.HasTypeA [] eq_refl_poly boolTy :=
@@ -171,7 +172,7 @@ private theorem bool_and_interp (I : Interp F) :
     = fun (p : Bool) (q : Bool) => Bool.and p q := by
   obtain ⟨ceval, h_ceval_eq⟩ := Option.isSome_iff_exists.mp bool_and_has_ceval
   have h_ic := I.interpConsistent.2 "Bool.And" bool_and_mem ceval h_ceval_eq
-  unfold LFunc.InterpConsistentEval LFunc.instTy at h_ic
+  unfold LFuncG.InterpConsistentEval LFuncG.instTy at h_ic
   rw [bool_and_input_tys, bool_and_output, bool_and_name] at h_ic
   funext p q
   have h_eval : ceval () binOpTy [.boolConst () p, .boolConst () q]
@@ -192,14 +193,19 @@ private theorem bool_and_interp (I : Interp F) :
       [.boolConst () p, .boolConst () q]
       (.boolConst () (p && q))
       h_eval
-  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) [])
+  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [])
       [.boolConst () p, .boolConst () q]
       [.tcons "bool" [], .tcons "bool" []] :=
     .cons (.const rfl) (.cons (.const rfl) .nil)
-  have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (p && q)) (.tcons "bool" []) :=
+  have h_result : LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [] (.boolConst () (p && q)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+  have h_eq := h_inst (fun a ha => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl <;> exact LExpr.ctorsIn_const.2 rfl)
     (LExpr.ctorsIn_const.2 rfl) h_args h_result
+  simp only [LExpr.boolConst, denote_const] at h_eq
+  repeat erw [denoteArgs] at h_eq
+  simp only [denote_const] at h_eq
   change (p && q) = I.opInterp "Bool.And" boolBinSort p q at h_eq
   exact h_eq.symm
 
@@ -214,7 +220,7 @@ private theorem bool_implies_interp (I : Interp F) :
     = fun (p : Bool) (q : Bool) => (!p || q) := by
   obtain ⟨ceval, h_ceval_eq⟩ := Option.isSome_iff_exists.mp bool_implies_has_ceval
   have h_ic := I.interpConsistent.2 "Bool.Implies" bool_implies_mem ceval h_ceval_eq
-  unfold LFunc.InterpConsistentEval LFunc.instTy at h_ic
+  unfold LFuncG.InterpConsistentEval LFuncG.instTy at h_ic
   rw [bool_implies_input_tys, bool_implies_output, bool_implies_name] at h_ic
   funext p q
   have h_eval : ceval () binOpTy [.boolConst () p, .boolConst () q]
@@ -235,14 +241,19 @@ private theorem bool_implies_interp (I : Interp F) :
       [.boolConst () p, .boolConst () q]
       (.boolConst () (!p || q))
       h_eval
-  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) [])
+  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [])
       [.boolConst () p, .boolConst () q]
       [.tcons "bool" [], .tcons "bool" []] :=
     .cons (.const rfl) (.cons (.const rfl) .nil)
-  have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (!p || q)) (.tcons "bool" []) :=
+  have h_result : LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [] (.boolConst () (!p || q)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+  have h_eq := h_inst (fun a ha => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl <;> exact LExpr.ctorsIn_const.2 rfl)
     (LExpr.ctorsIn_const.2 rfl) h_args h_result
+  simp only [LExpr.boolConst, denote_const] at h_eq
+  repeat erw [denoteArgs] at h_eq
+  simp only [denote_const] at h_eq
   change (!p || q) = I.opInterp "Bool.Implies" boolBinSort p q at h_eq
   exact h_eq.symm
 
@@ -257,7 +268,7 @@ private theorem bool_or_interp (I : Interp F) :
     = fun (p : Bool) (q : Bool) => Bool.or p q := by
   obtain ⟨ceval, h_ceval_eq⟩ := Option.isSome_iff_exists.mp bool_or_has_ceval
   have h_ic := I.interpConsistent.2 "Bool.Or" bool_or_mem ceval h_ceval_eq
-  unfold LFunc.InterpConsistentEval LFunc.instTy at h_ic
+  unfold LFuncG.InterpConsistentEval LFuncG.instTy at h_ic
   rw [bool_or_input_tys, bool_or_output, bool_or_name] at h_ic
   funext p q
   have h_eval : ceval () binOpTy [.boolConst () p, .boolConst () q]
@@ -278,14 +289,19 @@ private theorem bool_or_interp (I : Interp F) :
       [.boolConst () p, .boolConst () q]
       (.boolConst () (p || q))
       h_eval
-  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) [])
+  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [])
       [.boolConst () p, .boolConst () q]
       [.tcons "bool" [], .tcons "bool" []] :=
     .cons (.const rfl) (.cons (.const rfl) .nil)
-  have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (p || q)) (.tcons "bool" []) :=
+  have h_result : LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [] (.boolConst () (p || q)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+  have h_eq := h_inst (fun a ha => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl <;> exact LExpr.ctorsIn_const.2 rfl)
     (LExpr.ctorsIn_const.2 rfl) h_args h_result
+  simp only [LExpr.boolConst, denote_const] at h_eq
+  repeat erw [denoteArgs] at h_eq
+  simp only [denote_const] at h_eq
   change (p || q) = I.opInterp "Bool.Or" boolBinSort p q at h_eq
   exact h_eq.symm
 
@@ -300,7 +316,7 @@ private theorem bool_not_interp (I : Interp F) :
     = fun (p : Bool) => Bool.not p := by
   obtain ⟨ceval, h_ceval_eq⟩ := Option.isSome_iff_exists.mp bool_not_has_ceval
   have h_ic := I.interpConsistent.2 "Bool.Not" bool_not_mem ceval h_ceval_eq
-  unfold LFunc.InterpConsistentEval LFunc.instTy at h_ic
+  unfold LFuncG.InterpConsistentEval LFuncG.instTy at h_ic
   rw [bool_not_input_tys, bool_not_output, bool_not_name] at h_ic
   funext p
   have h_eval : ceval () unOpTy [.boolConst () p]
@@ -321,14 +337,19 @@ private theorem bool_not_interp (I : Interp F) :
       [.boolConst () p]
       (.boolConst () (!p))
       h_eval
-  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) [])
+  have h_args : List.Rel₂ (LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [])
       [.boolConst () p]
       [.tcons "bool" []] :=
     .cons (.const rfl) .nil
-  have h_result : LExpr.HasTypeA (T := TP) [] (.boolConst () (!p)) (.tcons "bool" []) :=
+  have h_result : LExpr.HasTypeA (T := TP) (L := Identifier TP.IDMeta) (I := TP.IDMeta) [] (.boolConst () (!p)) (.tcons "bool" []) :=
     (.const rfl)
-  have h_eq := h_inst (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
+  have h_eq := h_inst (fun a ha => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl <;> exact LExpr.ctorsIn_const.2 rfl)
     (LExpr.ctorsIn_const.2 rfl) h_args h_result
+  simp only [LExpr.boolConst, denote_const] at h_eq
+  repeat erw [denoteArgs] at h_eq
+  simp only [denote_const] at h_eq
   change (!p) = I.opInterp "Bool.Not" boolUnSort p at h_eq
   exact h_eq.symm
 
@@ -345,7 +366,7 @@ TODO: this should be automated
 
 /-! ### 4. p ∧ q → p (and-elimination left): ∀ p q, (p ∧ q) → p -/
 
-private def and_elim_left : LExpr TP.mono :=
+private def and_elim_left : LExprM TP :=
   .quant m .all "p" (some boolTy) trg
     (.quant m .all "q" (some boolTy) trg
       (mkImpl (mkAnd bv1 bv0) bv1))
@@ -407,7 +428,7 @@ theorem valid_and_elim_left : Valid F and_elim_left and_elim_left_ty := by
 
 /-! ### 5. p → p ∨ q (or-introduction left): ∀ p q, p → (p ∨ q) -/
 
-private def or_intro_left : LExpr TP.mono :=
+private def or_intro_left : LExprM TP :=
   .quant m .all "p" (some boolTy) trg
     (.quant m .all "q" (some boolTy) trg
       (mkImpl bv1 (mkOr bv1 bv0)))
@@ -461,7 +482,7 @@ theorem valid_or_intro_left : Valid F or_intro_left or_intro_left_ty := by
 
 /-! ### 6. Excluded middle: ∀ p, p ∨ ¬p -/
 
-private def excluded_middle : LExpr TP.mono :=
+private def excluded_middle : LExprM TP :=
   .quant m .all "p" (some boolTy) trg
     (mkOr bv0 (mkNot bv0))
 
@@ -504,7 +525,7 @@ theorem valid_excluded_middle : Valid F excluded_middle excluded_middle_ty := by
 
 /-! ### 7. Modus ponens: ∀ p q, p → (p → q) → q -/
 
-private def modus_ponens : LExpr TP.mono :=
+private def modus_ponens : LExprM TP :=
   .quant m .all "p" (some boolTy) trg
     (.quant m .all "q" (some boolTy) trg
       (mkImpl bv1 (mkImpl (mkImpl bv1 bv0) bv0)))
@@ -567,7 +588,7 @@ theorem valid_modus_ponens : Valid F modus_ponens modus_ponens_ty := by
 
 /-! ### 8. Non-contradiction: ∀ p, ¬(p ∧ ¬p) -/
 
-private def non_contradiction : LExpr TP.mono :=
+private def non_contradiction : LExprM TP :=
   .quant m .all "p" (some boolTy) trg
     (mkNot (mkAnd bv0 (mkNot bv0)))
 
@@ -615,7 +636,7 @@ theorem valid_non_contradiction : Valid F non_contradiction non_contradiction_ty
 
 /-! ### 9. Double negation: ∀ p, ¬¬p = p -/
 
-private def double_negation : LExpr TP.mono :=
+private def double_negation : LExprM TP :=
   .quant m .all "p" (some boolTy) trg
     (.eq m (mkNot (mkNot bv0)) bv0)
 
@@ -665,7 +686,7 @@ theorem valid_double_negation : Valid F double_negation double_negation_ty := by
 
 /-! ### 10. Existential witness: ∀ x : int, ∃ y : int, y = x -/
 
-private def exist_witness : LExpr TP.mono :=
+private def exist_witness : LExprM TP :=
   .quant m .all "x" (some intTy) trg
     (.quant m .exist "y" (some intTy) trg
       (.eq m bv0 bv1))
@@ -690,15 +711,16 @@ theorem valid_exist_witness : Valid F exist_witness exist_witness_ty := by
   -- Witness: y = x
   apply denote_quant_exist_true (.cons x .nil) h_body h_exist x
   apply denote_eq_true (.cons x (.cons x .nil)) (.bvar (by rfl)) (.bvar (by rfl))
-  rfl
+  simp only [denote_bvar]
+  try rfl
 
 /-! ### 11. Non-tautology: ∀ p, p is not valid (over the empty factory) -/
 
 -- We use the empty factory to avoid constructing consistent interpretations
 
-private abbrev emptyF : @Factory TP := Factory.default
+private abbrev emptyF : @Factory TP := FactoryG.default
 
-private def all_p : LExpr TP.mono :=
+private def all_p : LExprM TP :=
   .quant m .all "p" (some boolTy) trg bv0
 
 private theorem all_p_ty : LExpr.HasTypeA [] all_p boolTy :=
@@ -709,9 +731,9 @@ private def trivialInterp : Interp emptyF where
   opInterp := fun _ s => @default _ (SortDenote.inhabited (fun _ _ => Bool)
     (fun _ _ => by constructor; exact true) s)
   allInhabited := ⟨fun _ _ => by constructor; exact true⟩
-  interpConsistent := ⟨fun _ hf => absurd hf (Factory.default_empty _),
-                       fun _ hf => absurd hf (Factory.default_empty _)⟩
-  axiomsSatisfied := fun _ hf => absurd hf (Factory.default_empty _)
+  interpConsistent := ⟨fun _ hf => absurd hf (FactoryG.default_empty _),
+                       fun _ hf => absurd hf (FactoryG.default_empty _)⟩
+  axiomsSatisfied := fun _ hf => absurd hf (FactoryG.default_empty _)
   constrConsistent :=
     ⟨fun _ _ hf => absurd hf (by simp [emptyF]),
      fun _ hf => absurd hf (by simp [emptyF]),
@@ -727,7 +749,7 @@ theorem not_valid_all_p : ¬ Valid emptyF all_p all_p_ty := by
   have h_false := denote_quant_all_false (T := TP)
     (tcInterp := trivialInterp.tcInterp) (opInterp := trivialInterp.opInterp)
     (fvarVal := h_fv) (vt := fun _ => .tcons "bool" [])
-    .nil h_body all_p_ty (w := false) rfl
+    .nil h_body all_p_ty (w := false) (by unfold bv0; erw [denote_bvar]; rfl)
   simp only [all_p] at h_eq
   unfold boolTy at h_eq
   unfold LMonoTy.bool at *

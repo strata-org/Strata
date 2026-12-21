@@ -330,7 +330,7 @@ private def tyArgsCfgPgm : Program := { decls :=
            [.cmd (.init "n" (.forAll [] .int) (.det eb[#42]) .empty),
             .cmd (.init "b" (.forAll [] .bool) (.det eb[#true]) .empty),
             .call "Identity" none [.inArg eb[n], .outArg "m"] .empty],
-         transfer := .goto "next" .empty }),
+         transfer := .jump "next" .empty }),
       ("next",
        { cmds := [.call "Identity" none [.inArg eb[b], .outArg "c"] .empty],
          transfer := .finish .empty })]] }
@@ -863,7 +863,7 @@ decreases n
 private def polyRecFunc : Function :=
   { name := ⟨"r", ()⟩, typeArgs := ["a"], isRecursive := true,
     inputs := [(⟨"x", ()⟩, .ftvar "a")], output := .int,
-    measure := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))),
+    measure := some (.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))),
     body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"r", ()⟩ (some (.arrow (.ftvar "a") .int)))
       (.intConst Core.coreLoc 42)),
     attr := #[.inlineIfAllValues] }
@@ -1330,7 +1330,7 @@ private def preBinderCapturesFvarProg : Program :=
   let generatedBinderName : CoreIdent := ⟨"$__var0", ()⟩
   let cond : Expression.Expr :=
     .quant Core.coreLoc .all "q" (some .int) (LExpr.noTrigger Core.coreLoc)
-      (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.fvar Core.coreLoc generatedBinderName none))
+      (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.read Core.coreLoc generatedBinderName none))
   { decls := [
       .proc { header := { name := "PreBinderCapture", typeArgs := [],
                           inputs := [("x", mty[int])], outputs := [] },
@@ -1734,7 +1734,7 @@ private def callerOfReservedSignature : Procedure :=
     spec := { preconditions := [], postconditions := [] },
     body := .structured [
       Statement.call "reservedCallee" none
-        [.inArg (LExpr.fvar Core.coreLoc "x" none)] .empty
+        [.inArg (LExpr.read Core.coreLoc "x" none)] .empty
     ] false }
 
 -- The caller checked alone against a program declaring the callee is rejected at the call: the
@@ -1781,7 +1781,7 @@ section AnnotationHygiene
 open Imperative
 open Core.TestUtil (rigidA firstLineOf procedureVerdict xId)
 
-private def xAtRigid : Expression.Expr := .fvar Core.coreLoc xId (some rigidA)
+private def xAtRigid : Expression.Expr := .read Core.coreLoc xId (some rigidA)
 
 private def rigidEq : Expression.Expr := .eq Core.coreLoc xAtRigid xAtRigid
 
@@ -1904,7 +1904,7 @@ private def callAtUnboundWrittenPgm : Program := { decls :=
   [Core.CallFixtures.qArgDecl,
    mkProc "Caller" [] [] []
      [declNondet "x" (.ftvar "b"),
-      Statement.call "q" none [.inArg (.fvar Core.coreLoc ⟨"x", ()⟩ none)] .empty]] }
+      Statement.call "q" none [.inArg (.read Core.coreLoc ⟨"x", ()⟩ none)] .empty]] }
 
 /--
 info: REJECTED: Procedure 'Caller': local 'x' is declared at type variable 'b', which is not a type
@@ -1918,7 +1918,7 @@ type parameter of the procedure
 private def solvedLocalPgm : Program := { decls :=
   [mkProc "p" [] [] []
     [declNondet "x" (.ftvar "b"),
-     Statement.init "y" (.forAll [] .int) (.det (.fvar Core.coreLoc ⟨"x", ()⟩ none)) .empty]] }
+     Statement.init "y" (.forAll [] .int) (.det (.read Core.coreLoc ⟨"x", ()⟩ none)) .empty]] }
 
 /-- info: ACCEPTED -/
 #guard_msgs in
@@ -2204,7 +2204,7 @@ private def inferredBinderPgm : Program := { decls :=
   [mkProc "p" [] [("x", .bool)] []
     [Statement.assert "a"
       (.quant Core.coreLoc .all "z" none (.bvar Core.coreLoc 0)
-        (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.fvar Core.coreLoc ⟨"x", ()⟩ none))) .empty]] }
+        (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.read Core.coreLoc ⟨"x", ()⟩ none))) .empty]] }
 
 /-- info: ACCEPTED -/
 #guard_msgs in

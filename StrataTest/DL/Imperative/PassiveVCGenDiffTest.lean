@@ -79,6 +79,10 @@ def BExpr.subst (m : List (String × BExpr)) : BExpr → BExpr
 
 abbrev BPure : PureExpr :=
   { Ident := String,
+    Location := String,
+    ofIdent := fun x => x,
+    toIdent? := some,
+    renameLoc := fun f x => f x,
     EqIdent := instDecidableEqString,
     Expr := BExpr,
     -- Values are the closed expressions the truth-table evaluator returns.
@@ -168,9 +172,13 @@ def equiv (e1 e2 : BExpr) : Bool :=
 
 /-! ## CFG builders (metadata-free convenience) -/
 
-/-- A block with body `cmds` transferring (non-deterministically) to `succs`. -/
-def blk (cmds : List (Cmd BPure)) (succs : List String) : PBlock BPure :=
-  mkBlock cmds succs
+/-- A block with body `cmds` transferring (non-deterministically) to `succs`, of which there are
+    at most two; none returns. More than two is an error: a block has at most two successors. -/
+def blk (cmds : List (Cmd BPure)) : List String → PBlock BPure
+  | [] => mkRetBlock cmds
+  | [a] => mkBlock cmds a a
+  | [a, b] => mkBlock cmds a b
+  | _ => @panic _ ⟨mkRetBlock cmds⟩ "blk: a block has at most two successors"
 
 /-- `assume` / `assert` with an empty label and empty metadata. -/
 def bassume (e : BExpr) : Cmd BPure := .assume "" e .empty

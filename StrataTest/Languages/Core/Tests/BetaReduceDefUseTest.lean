@@ -21,7 +21,7 @@ open Core Lambda Imperative
 def id' (n : String) : CoreIdent := ⟨n, ()⟩
 
 /-- The integer variable `n`. -/
-def iv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .int)
+def iv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .int)
 
 /-- The application of a lambda with body `b` to `a`. -/
 def redex (b a : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.abs Core.valueLoc "y" (some .int) b) a

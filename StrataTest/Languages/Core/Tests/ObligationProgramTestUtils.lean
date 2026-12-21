@@ -22,7 +22,7 @@ open Core Lambda Imperative Imperative.WP Core.WP
 def id' (name : String) : CoreIdent := ⟨name, ()⟩
 def int (n : Int) : Expression.Expr := .intConst Core.valueLoc n
 def md : MetaData Expression := #[]
-def iv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .int)
+def iv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .int)
 def gt (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intGtOp a) b
 def add (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intAddOp a) b
 /-- `init x : int := e`. -/
@@ -51,7 +51,7 @@ def proc (params : List String) (ss : Statements) : Procedure := {
 def obligations (params : List String) (ss : Statements) : Statements :=
   match (do
       let w ← wpEntry (P := Expression) (IdSet.ofList []) (proc params ss).paramTys ss
-      let (_, so) ← ssaLoopFree Lambda.Factory.default (IdSet.ofList []) (proc params ss) w.lay
+      let (_, so) ← ssaLoopFree Lambda.FactoryG.default (IdSet.ofList []) (proc params ss) w.lay
       pure so.out : Except String Statements) with
   | .ok o => o
   | .error _ => []

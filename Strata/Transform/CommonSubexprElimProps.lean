@@ -7,9 +7,12 @@ module
 
 public import Strata.Transform.CommonSubexprElim
 public import Strata.Util.PtrCacheProps
+import all Strata.DL.Imperative.Cmd
+public import Strata.Util.StateMProps
 import all Strata.Transform.CommonSubexprElim
 import all Strata.DL.Lambda.LExpr
 import all Strata.Languages.Core.Statement
+import Strata.Languages.Core.StatementProps
 import all Strata.DL.Imperative.Stmt
 import all Init.ShareCommon
 import all Init.Data.List.Sort.Basic
@@ -55,7 +58,7 @@ abbrev E (e : Expression.Expr) : Expression.Expr := Core.eraseLocs e
     E (.bvar m i) = .bvar valueLoc i := rfl
 /-- Erasing a free variable. -/
 @[simp] theorem E_fvar (m : ExpressionMetadata) x ty :
-    E (.fvar m x ty) = .fvar valueLoc x ty := rfl
+    E (.read m x ty) = .read valueLoc x ty := rfl
 /-- Erasing an application. -/
 @[simp] theorem E_app (m : ExpressionMetadata) (f a : Expression.Expr) :
     E (.app m f a) = .app valueLoc (E f) (E a) := rfl
@@ -88,7 +91,7 @@ theorem exprEq_iff (a b : Expression.Expr) : exprEq a b = true ↔ E a = E b := 
   | const m c => cases b <;> simp [LExpr.beqIgnoringMetadata]
   | op m o ty => cases b <;> simp [LExpr.beqIgnoringMetadata]
   | bvar m i => cases b <;> simp [LExpr.beqIgnoringMetadata]
-  | fvar m x ty => cases b <;> simp [LExpr.beqIgnoringMetadata]
+  | read m x ty => cases b <;> simp [LExpr.beqIgnoringMetadata]
   | abs m n ty body ih =>
     cases b <;> simp [LExpr.beqIgnoringMetadata, ih, and_assoc]
   | quant m k n ty tr body ih1 ih2 =>
@@ -110,15 +113,15 @@ theorem hx_eq_of_E {a b : Expression.Expr} (h : E a = E b) : hx a = hx b := by
 @[simp] theorem typeCheck_E (ctx : List LMonoTy) (e : Expression.Expr) :
     LExpr.typeCheck ctx (E e) = LExpr.typeCheck ctx e := by
   induction e generalizing ctx with
-  | op m o ty => cases ty <;> rfl
-  | fvar m x ty => cases ty <;> rfl
-  | abs m n ty b ih => cases ty <;> simp_all [LExpr.typeCheck]
-  | quant m k n ty tr b ih1 ih2 => cases ty <;> simp_all [LExpr.typeCheck]
-  | _ => simp_all [LExpr.typeCheck]
+  | op m o ty => cases ty <;> simp
+  | read m x ty => cases ty <;> simp
+  | abs m n ty b ih => cases ty <;> simp_all
+  | quant m k n ty tr b ih1 ih2 => cases ty <;> simp_all
+  | _ => simp_all
 
 /-- Bound variables are not locations. -/
 @[simp] theorem hasBVar_E (e : Expression.Expr) : LExpr.hasBVar (E e) = LExpr.hasBVar e := by
-  induction e <;> simp_all [LExpr.hasBVar]
+  induction e <;> simp_all
 
 end Core.CSE
 
@@ -134,7 +137,7 @@ def rwE (ρ : Expression.Expr → Option Expression.Expr) : Expression.Expr → 
   | .const m c => (ρ (.const m c)).getD (.const m c)
   | .op m o ty => (ρ (.op m o ty)).getD (.op m o ty)
   | .bvar m i => (ρ (.bvar m i)).getD (.bvar m i)
-  | .fvar m x ty => (ρ (.fvar m x ty)).getD (.fvar m x ty)
+  | .read m x ty => (ρ (.read m x ty)).getD (.read m x ty)
   | .app m f a => (ρ (.app m f a)).getD (.app m (rwE ρ f) (rwE ρ a))
   | .ite m c t f => (ρ (.ite m c t f)).getD (.ite m (rwE ρ c) (rwE ρ t) (rwE ρ f))
   | .eq m a b => (ρ (.eq m a b)).getD (.eq m (rwE ρ a) (rwE ρ b))
@@ -191,13 +194,7 @@ def RwInv (ρ : Expression.Expr → Option Expression.Expr) (s : RwState) : Prop
     (eraseCached c e).1 = E e :=
   ((evalPtrCache e (eraseLocsPtrCache e)).run c).1.h
 
-/-- `bind` in the state monad over `Id`, as a function of the state. -/
-@[simp] theorem stateT_bind_apply {σ α β : Type} (x : StateT σ Id α) (f : α → StateT σ Id β)
-    (s : σ) : (StateT.bind x f) s = f (x s).1 (x s).2 := rfl
-
-/-- `pure` in the state monad over `Id`, as a function of the state. -/
-@[simp] theorem stateT_pure_apply {σ α : Type} (a : α) (s : σ) :
-    (StateT.pure a : StateT σ Id α) s = (a, s) := rfl
+attribute [simp] _root_.stateT_bind_apply _root_.stateT_pure_apply
 
 /-- `pure` in `Id`. -/
 @[simp] theorem id_pure_eq {α : Type} (a : α) : (pure a : Id α) = a := rfl
@@ -223,7 +220,7 @@ theorem RwState.eraseM_apply (e : Expression.Expr) (s : RwState) :
 def rsKids (repl : Std.HashMap UInt64 (List (Expression.Expr × Expression.Expr)))
     (e : Expression.Expr) : StateM RwState (Expression.Expr × Bool) :=
   match e with
-  | .const _ _ | .bvar _ _ | .fvar _ _ _ | .op _ _ _ => pure (e, false)
+  | .const _ _ | .bvar _ _ | .read _ _ _ | .op _ _ _ => pure (e, false)
   | .app m fn arg => do
     let (fn', c1) ← replaceSubexprs repl fn
     let (arg', c2) ← replaceSubexprs repl arg
@@ -413,8 +410,8 @@ theorem replaceSubexprs_spec
   | bvar m i =>
     refine replaceSubexprs_spec_of_kids repl _ (E (.bvar m i)) ?_ (by simp [rwE])
     intro s hs; exact ⟨hs, rfl, fun _ => rfl⟩
-  | fvar m x ty =>
-    refine replaceSubexprs_spec_of_kids repl _ (E (.fvar m x ty)) ?_ (by simp [rwE])
+  | read m x ty =>
+    refine replaceSubexprs_spec_of_kids repl _ (E (.read m x ty)) ?_ (by simp [rwE])
     intro s hs; exact ⟨hs, rfl, fun _ => rfl⟩
   | app m f a ihf iha =>
     refine replaceSubexprs_spec_of_kids repl _
@@ -597,7 +594,7 @@ theorem cseName_inj {i j : Nat} (h : cseName i = cseName j) : i = j := by
 
 /-- The `k`-th generated variable at type `ty`, as the passes build it. -/
 def cseVar (k : Nat) (ty : LMonoTy) : Expression.Expr :=
-  .fvar valueLoc (cseName k) (some ty)
+  .read valueLoc (cseName k) (some ty)
 
 /-! ## Subterms -/
 
@@ -812,15 +809,22 @@ theorem replaceMetadata1_valueLoc_E (e : Expression.Expr) :
 theorem E_substFvar_E (a : Expression.Expr) (x : CoreIdent) (to : Expression.Expr) :
     E (LExpr.substFvar (E a) x to) = E (LExpr.substFvar a x to) := by
   induction a with
-  | fvar m y ty =>
-    simp only [E_fvar, LExpr.substFvar]
+  | read m y ty =>
+    simp only [E_fvar, LExpr.substFvar_read_identifier,
+      ]
     split <;> simp
-  | app m f b ihf ihb => simp only [E_app, LExpr.substFvar, ihf, ihb]
-  | ite m c t f ihc iht ihf => simp only [E_ite, LExpr.substFvar, ihc, iht, ihf]
-  | eq m f b ihf ihb => simp only [E_eq, LExpr.substFvar, ihf, ihb]
-  | abs m n ty b ih => simp only [E_abs, LExpr.substFvar, ih]
-  | quant m k n ty tr b ihtr ihb => simp only [E_quant, LExpr.substFvar, ihtr, ihb]
-  | _ => simp [LExpr.substFvar]
+  | app m f b ihf ihb => simp only [E_app,
+      LExpr.substFvar_app, ihf, ihb]
+  | ite m c t f ihc iht ihf => simp only [E_ite,
+      LExpr.substFvar_ite, ihc, iht, ihf]
+  | eq m f b ihf ihb => simp only [E_eq,
+      LExpr.substFvar_eq, ihf, ihb]
+  | abs m n ty b ih => simp only [E_abs,
+      LExpr.substFvar_abs, ih]
+  | quant m k n ty tr b ihtr ihb => simp only [E_quant,
+      LExpr.substFvar_quant, ihtr, ihb]
+  | _ => simp [LExpr.substFvar_const, LExpr.substFvar_op, LExpr.substFvar_bvar,
+      ]
 
 /-- The erasure of an unfolding depends only on the erasure of its subject. -/
 theorem E_unfold_E (ds : List Decl) (a : Expression.Expr) :
@@ -844,31 +848,37 @@ theorem substFvar_of_not_mem (x : CoreIdent) (r : Expression.Expr) :
     ∀ e : Expression.Expr, x ∉ vars e → LExpr.substFvar e x r = e := by
   intro e
   induction e with
-  | fvar m y ty =>
+  | read m y ty =>
     intro h
-    have : y ≠ x := fun he => h (by simp [vars, LExpr.LExpr.getVars, he])
-    simp [LExpr.substFvar, this]
+    have : y ≠ x := fun he => h (by simp [vars, he])
+    simp [LExpr.substFvar_read_identifier,
+      this]
   | app m f a ihf iha =>
     intro h
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at h
-    simp only [LExpr.substFvar, ihf h.1, iha h.2]
+    simp only [
+      LExpr.substFvar_app, ihf h.1, iha h.2]
   | ite m c t f ihc iht ihf =>
     intro h
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at h
-    simp only [LExpr.substFvar, ihc h.1.1, iht h.1.2, ihf h.2]
+    simp only [
+      LExpr.substFvar_ite, ihc h.1.1, iht h.1.2, ihf h.2]
   | eq m a b iha ihb =>
     intro h
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at h
-    simp only [LExpr.substFvar, iha h.1, ihb h.2]
+    simp only [
+      LExpr.substFvar_eq, iha h.1, ihb h.2]
   | abs m n ty b ih =>
     intro h
     simp only [vars, LExpr.LExpr.getVars] at h
-    simp only [LExpr.substFvar, ih h]
+    simp only [
+      LExpr.substFvar_abs, ih h]
   | quant m k n ty tr b ihtr ihb =>
     intro h
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at h
-    simp only [LExpr.substFvar, ihtr h.1, ihb h.2]
-  | _ => intro _; rfl
+    simp only [
+      LExpr.substFvar_quant, ihtr h.1, ihb h.2]
+  | _ => intro _; simp
 
 /-- Unfolding declarations whose names do not occur changes nothing. -/
 theorem unfold_of_fresh (ds : List Decl) (e : Expression.Expr)
@@ -885,35 +895,35 @@ theorem unfold_app (ds : List Decl) (m : ExpressionMetadata) (f a : Expression.E
     unfold ds (.app m f a) = .app m (unfold ds f) (unfold ds a) := by
   induction ds with
   | nil => rfl
-  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; rfl
+  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; simp
 
 /-- Unfolding goes through an `ite`. -/
 theorem unfold_ite (ds : List Decl) (m : ExpressionMetadata) (c t f : Expression.Expr) :
     unfold ds (.ite m c t f) = .ite m (unfold ds c) (unfold ds t) (unfold ds f) := by
   induction ds with
   | nil => rfl
-  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; rfl
+  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; simp
 
 /-- Unfolding goes through an equality. -/
 theorem unfold_eq (ds : List Decl) (m : ExpressionMetadata) (a b : Expression.Expr) :
     unfold ds (.eq m a b) = .eq m (unfold ds a) (unfold ds b) := by
   induction ds with
   | nil => rfl
-  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; rfl
+  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; simp
 
 /-- Unfolding goes through an abstraction. -/
 theorem unfold_abs (ds : List Decl) (m : ExpressionMetadata) n ty (b : Expression.Expr) :
     unfold ds (.abs m n ty b) = .abs m n ty (unfold ds b) := by
   induction ds with
   | nil => rfl
-  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; rfl
+  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; simp
 
 /-- Unfolding goes through a quantifier. -/
 theorem unfold_quant (ds : List Decl) (m : ExpressionMetadata) k n ty (tr b : Expression.Expr) :
     unfold ds (.quant m k n ty tr b) = .quant m k n ty (unfold ds tr) (unfold ds b) := by
   induction ds with
   | nil => rfl
-  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; rfl
+  | cons d ds ih => simp only [unfold, List.foldr_cons] at ih ⊢; rw [ih]; simp
 
 /-- Unfolding a node whose children's rewrites unfold back gives the node back, up to
     locations, when the node is erased and its own variable is not declared. -/
@@ -1000,7 +1010,8 @@ theorem subst_rwE_node (P : List NTarget) (n : Expression.Expr) (k : Nat) (ty : 
     have hne : cseName t.2.1 ≠ cseName k := fun h =>
       hk (List.mem_map.mpr ⟨t, ht, cseName_inj h⟩)
     rw [hρ]
-    simp only [Option.getD_some, cseVar, LExpr.substFvar]
+    simp only [Option.getD_some, cseVar, LExpr.substFvar_read_identifier,
+      ]
     have : (cseName t.2.1 == cseName k) = false := by simpa using hne
     rw [this]; rfl
   · rw [ρL_append_of_not_mem hP, ρL_eq_none hP]
@@ -1008,7 +1019,8 @@ theorem subst_rwE_node (P : List NTarget) (n : Expression.Expr) (k : Nat) (ty : 
     · subst hen
       have : ρL [(e, k, ty)] e = some (cseVar k ty) := by simp [ρL]
       rw [this]
-      simp only [Option.getD_some, Option.getD_none, cseVar, LExpr.substFvar, beq_self_eq_true,
+      simp only [Option.getD_some, Option.getD_none, cseVar, LExpr.substFvar_read_identifier,
+      beq_self_eq_true,
         ite_true, E_replaceMetadata1]
       exact hrhs
     · have : ρL [(n, k, ty)] e = none := ρL_eq_none (by simpa using hen)
@@ -1030,51 +1042,60 @@ theorem subst_rwE_step (P : List NTarget) (n : Expression.Expr) (k : Nat) (ty : 
     refine subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => ?_
     obtain ⟨rfl, hf, ha⟩ := E_eq_self_app he
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at hv
-    simp only [rwKids, LExpr.substFvar, E_app, ihf hf hv.1, iha ha hv.2]
+    simp only [rwKids,
+      LExpr.substFvar_app, E_app, ihf hf hv.1, iha ha hv.2]
   | ite m c t f ihc iht ihf =>
     intro he hv
     refine subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => ?_
     simp only [E_ite, LExpr.ite.injEq] at he
     obtain ⟨rfl, hc, ht, hf⟩ := he
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at hv
-    simp only [rwKids, LExpr.substFvar, E_ite, ihc hc hv.1.1, iht ht hv.1.2, ihf hf hv.2]
+    simp only [rwKids,
+      LExpr.substFvar_ite, E_ite, ihc hc hv.1.1, iht ht hv.1.2, ihf hf hv.2]
   | eq m a b iha ihb =>
     intro he hv
     refine subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => ?_
     simp only [E_eq, LExpr.eq.injEq] at he
     obtain ⟨rfl, ha, hb⟩ := he
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at hv
-    simp only [rwKids, LExpr.substFvar, E_eq, iha ha hv.1, ihb hb hv.2]
+    simp only [rwKids,
+      LExpr.substFvar_eq, E_eq, iha ha hv.1, ihb hb hv.2]
   | abs m nm ty' b ih =>
     intro he hv
     refine subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => ?_
     simp only [E_abs, LExpr.abs.injEq] at he
     obtain ⟨rfl, -, -, hb⟩ := he
     simp only [vars, LExpr.LExpr.getVars] at hv
-    simp only [rwKids, LExpr.substFvar, E_abs, ih hb hv]
+    simp only [rwKids,
+      LExpr.substFvar_abs, E_abs, ih hb hv]
   | quant m qk nm ty' tr b ihtr ihb =>
     intro he hv
     refine subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => ?_
     simp only [E_quant, LExpr.quant.injEq] at he
     obtain ⟨rfl, -, -, -, htr, hb⟩ := he
     simp only [vars, LExpr.LExpr.getVars, List.mem_append, not_or] at hv
-    simp only [rwKids, LExpr.substFvar, E_quant, ihtr htr hv.1, ihb hb hv.2]
-  | fvar m x ty' =>
+    simp only [rwKids,
+      LExpr.substFvar_quant, E_quant, ihtr htr hv.1, ihb hb hv.2]
+  | read m x ty' =>
     intro he hv
     refine subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => ?_
-    simp only [vars, LExpr.LExpr.getVars, List.mem_singleton] at hv
+    simp only [vars, LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hv
     have : (x == cseName k) = false := by simpa using fun h => hv h.symm
-    simp only [rwKids, LExpr.substFvar, this]
+    simp only [rwKids, LExpr.substFvar_read_identifier,
+      this]
     exact he
   | const m c =>
     intro he hv
-    exact subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => he
+    exact subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => by
+      simp only [rwKids, LExpr.substFvar_const]; exact he
   | op m o ty' =>
     intro he hv
-    exact subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => he
+    exact subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => by
+      simp only [rwKids, LExpr.substFvar_op]; exact he
   | bvar m i =>
     intro he hv
-    exact subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => he
+    exact subst_rwE_node P n k ty rhs hn hk hrhs _ fun _ _ => by
+      simp only [rwKids, LExpr.substFvar_bvar]; exact he
 
 /-- Unfolding a last declaration first substitutes it. -/
 theorem unfold_append_singleton (ds : List Decl) (d : Decl) (x : Expression.Expr) :
@@ -1418,7 +1439,7 @@ theorem walk_spec : ∀ e : Expression.Expr,
       simp only at o1 o2 i2 g2 g1 ⊢
       have hg : Grows st₁ st3 (.app m f a) :=
         Grows.trans' g1 g2 (IsSub.app_fn m f a) (IsSub.app_arg m f a)
-      refine walk_finish i2 trivial _ (by simp [LExpr.hasBVar, o1, o2]) (hg.of_eq_left hh2 hh3) ?_
+      refine walk_finish i2 trivial _ (by simp [o1, o2]) (hg.of_eq_left hh2 hh3) ?_
       exact not_mem_of_grows g2 (by simp [esize]; omega)
         (not_mem_of_grows g1 (by simp [esize]; omega) hany)
     · rw [collectSubexprs.walkSpine]; try dsimp only
@@ -1429,7 +1450,7 @@ theorem walk_spec : ∀ e : Expression.Expr,
       generalize collectSubexprs st2 a = w at *
       obtain ⟨argOk, st3⟩ := w
       simp only at o1 o2 i2 g2 g1 ⊢
-      exact ⟨i2, by simp [LExpr.hasBVar, o1, o2],
+      exact ⟨i2, by simp [o1, o2],
         Grows.trans' g1 g2 (IsSub.app_fn m f a) (IsSub.app_arg m f a)⟩
   | ite m c t f ihc iht ihf =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
@@ -1447,7 +1468,7 @@ theorem walk_spec : ∀ e : Expression.Expr,
       have hg : Grows st₁ st4 (.ite m c t f) :=
         Grows.trans' (Grows.trans' g1 g2 (.ite₁ _ _ _ _ (.refl _)) (.ite₂ _ _ _ _ (.refl _))) g3
           (.refl _) (.ite₃ _ _ _ _ (.refl _))
-      refine walk_finish i3 trivial _ (by simp [LExpr.hasBVar, o1, o2, o3])
+      refine walk_finish i3 trivial _ (by simp [o1, o2, o3])
         (hg.of_eq_left hh2 hh3) ?_
       exact not_mem_of_grows g3 (by simp [esize]; omega)
         (not_mem_of_grows g2 (by simp [esize]; omega)
@@ -1455,7 +1476,7 @@ theorem walk_spec : ∀ e : Expression.Expr,
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVarCached_eq], Grows.rfl' _⟩
+      exact ⟨hs, congrArg (fun b => !b) (LExpr.hasBVarCached_eq _), Grows.rfl' _⟩
   | eq m a b iha ihb =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
     · walk_prefix st (LExpr.eq m a b)
@@ -1468,22 +1489,25 @@ theorem walk_spec : ∀ e : Expression.Expr,
       simp only at o1 o2 i2 g2 g1 ⊢
       have hg : Grows st₁ st3 (.eq m a b) :=
         Grows.trans' g1 g2 (.eq₁ _ _ _ (.refl _)) (.eq₂ _ _ _ (.refl _))
-      refine walk_finish i2 trivial _ (by simp [LExpr.hasBVar, o1, o2]) (hg.of_eq_left hh2 hh3) ?_
+      refine walk_finish i2 trivial _ (by simp [o1, o2]) (hg.of_eq_left hh2 hh3) ?_
       exact not_mem_of_grows g2 (by simp [esize]; omega)
         (not_mem_of_grows g1 (by simp [esize]; omega) hany)
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVarCached_eq], Grows.rfl' _⟩
+      exact ⟨hs, congrArg (fun b => !b) (LExpr.hasBVarCached_eq _), Grows.rfl' _⟩
   | abs m n ty b ih =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
     · walk_prefix st (LExpr.abs m n ty b)
-      exact ⟨hs₁, by simp [LExpr.hasBVarCached_eq, LExpr.hasBVar],
+      exact ⟨hs₁, by
+          show (!b.hasBVarCached) = _
+          rw [LExpr.hasBVarCached_eq]
+          try simp,
         (Grows.rfl' _).of_eq_left hh2 hh3⟩
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVarCached_eq], Grows.rfl' _⟩
+      exact ⟨hs, congrArg (fun b => !b) (LExpr.hasBVarCached_eq _), Grows.rfl' _⟩
   | quant m k n ty tr b ihtr ihb =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
     · walk_prefix st (LExpr.quant m k n ty tr b)
@@ -1494,43 +1518,43 @@ theorem walk_spec : ∀ e : Expression.Expr,
       generalize collectSubexprs { st₁ with memoHash := st2.memoHash } b = w at *
       obtain ⟨ok2, st3⟩ := w
       simp only at o1 o2 ⊢
-      exact ⟨hs₁, by simp [LExpr.hasBVar, o1, o2], (Grows.rfl' _).of_eq_left hh2 hh3⟩
+      exact ⟨hs₁, by simp [o1, o2], (Grows.rfl' _).of_eq_left hh2 hh3⟩
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVarCached_eq], Grows.rfl' _⟩
+      exact ⟨hs, congrArg (fun b => !b) (LExpr.hasBVarCached_eq _), Grows.rfl' _⟩
   | const m c =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
     · walk_prefix st (LExpr.const m c)
-      exact ⟨hs₁, by simp [LExpr.hasBVar], (Grows.rfl' _).of_eq_left hh2 hh3⟩
+      exact ⟨hs₁, by simp, (Grows.rfl' _).of_eq_left hh2 hh3⟩
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVar], Grows.rfl' _⟩
+      exact ⟨hs, by simp, Grows.rfl' _⟩
   | op m o ty =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
     · walk_prefix st (LExpr.op m o ty)
-      exact ⟨hs₁, by simp [LExpr.hasBVar], (Grows.rfl' _).of_eq_left hh2 hh3⟩
+      exact ⟨hs₁, by simp, (Grows.rfl' _).of_eq_left hh2 hh3⟩
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVar], Grows.rfl' _⟩
-  | fvar m x ty =>
+      exact ⟨hs, by simp, Grows.rfl' _⟩
+  | read m x ty =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
-    · walk_prefix st (LExpr.fvar m x ty)
-      exact ⟨hs₁, by simp [LExpr.hasBVar], (Grows.rfl' _).of_eq_left hh2 hh3⟩
+    · walk_prefix st (LExpr.read m x ty)
+      exact ⟨hs₁, by simp, (Grows.rfl' _).of_eq_left hh2 hh3⟩
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVar], Grows.rfl' _⟩
+      exact ⟨hs, by simp, Grows.rfl' _⟩
   | bvar m i =>
     refine ⟨fun st hs => ?_, fun st hs => ?_⟩
     · walk_prefix st (LExpr.bvar m i)
-      exact ⟨hs₁, by simp [LExpr.hasBVar], (Grows.rfl' _).of_eq_left hh2 hh3⟩
+      exact ⟨hs₁, by simp, (Grows.rfl' _).of_eq_left hh2 hh3⟩
     · rw [collectSubexprs.walkSpine]
       rotate_left
       all_goals (try (intros; simp_all; done))
-      exact ⟨hs, by simp [LExpr.hasBVar], Grows.rfl' _⟩
+      exact ⟨hs, by simp, Grows.rfl' _⟩
 
 /-- Walking a list of expressions keeps the invariant and only adds subterms of the
     expressions to `dups`. -/
@@ -1674,7 +1698,7 @@ theorem Dag.find?_spec {g : Dag} (hg : DInv g) (e : Expression.Expr) :
 /-- The children step of `dagNode` on a miss. -/
 def dagKids (e : Expression.Expr) : StateM Dag (List Nat) :=
   match e with
-  | .const _ _ | .bvar _ _ | .fvar _ _ _ | .op _ _ _ => pure []
+  | .const _ _ | .bvar _ _ | .read _ _ _ | .op _ _ _ => pure []
   | .app _ fn arg => do
     let i₁ ← dagNode fn
     let i₂ ← dagNode arg
@@ -2242,163 +2266,36 @@ theorem up_psub {g : Dag} (hg : DInv g) (marked : Array Bool) (up : Array Nat)
 
 /-! ## Statements -/
 
-/-- The expression of an `ExprOrNondet`, if any. -/
-def eonExprs : ExprOrNondet Expression → List Expression.Expr
-  | .det e => [e]
-  | .nondet => []
-
-mutual
-/-- The user-facing expressions of a statement, in program order (`collectExprs` as a list). -/
-def sExprs : Statement → List Expression.Expr
-  | .cmd (.cmd (.assert _ e _)) => [e]
-  | .cmd (.cmd (.assume _ e _)) => [e]
-  | .cmd (.cmd (.cover _ e _)) => [e]
-  | .cmd (.cmd (.init _ _ e _)) => eonExprs e
-  | .cmd (.cmd (.set _ e _)) => eonExprs e
-  | .cmd (.call _ _ args _) => args.filterMap fun | .inArg e => some e | _ => none
-  | .block _ ss _ => bExprs ss
-  | .ite c tss ess _ => eonExprs c ++ bExprs tss ++ bExprs ess
-  | .loop g m inv body _ => eonExprs g ++ m.toList ++ inv.map (·.2) ++ bExprs body
-  | .exit _ _ => []
-  | .typeDecl _ _ => []
-/-- The user-facing expressions of a list of statements, in order. -/
-def bExprs : List Statement → List Expression.Expr
-  | [] => []
-  | s :: ss => sExprs s ++ bExprs ss
-end
-
-/-- Pushing the call arguments. -/
-theorem foldl_push_args (args : List (CallArg Expression)) (acc : Array Expression.Expr) :
-    (args.foldl (fun acc a => match a with | .inArg e => acc.push e | _ => acc) acc).toList =
-      acc.toList ++ args.filterMap (fun | .inArg e => some e | _ => none) := by
-  induction args generalizing acc with
-  | nil => simp
-  | cons a as ih =>
-    cases a <;> simp [ih]
-
-/-- Pushing the invariants. -/
-theorem foldl_push_inv (inv : List (String × Expression.Expr)) (acc : Array Expression.Expr) :
-    (inv.foldl (fun acc p => acc.push p.2) acc).toList = acc.toList ++ inv.map (·.2) := by
-  induction inv generalizing acc with
-  | nil => simp
-  | cons a as ih => simp []
-
-mutual
-/-- `collectExprsInto` appends `sExprs`. -/
-theorem collectExprsInto_stmt (acc : Array Expression.Expr) (s : Statement) :
-    (Statement.collectExprsInto acc s).toList = acc.toList ++ sExprs s := by
-  match s with
-  | .cmd (.cmd (.assert _ e _)) => simp [Statement.collectExprsInto, sExprs]
-  | .cmd (.cmd (.assume _ e _)) => simp [Statement.collectExprsInto, sExprs]
-  | .cmd (.cmd (.cover _ e _)) => simp [Statement.collectExprsInto, sExprs]
-  | .cmd (.cmd (.init _ _ e _)) =>
-    cases e <;> simp [Statement.collectExprsInto, sExprs, pushExprOrNondet, eonExprs]
-  | .cmd (.cmd (.set _ e _)) =>
-    cases e <;> simp [Statement.collectExprsInto, sExprs, pushExprOrNondet, eonExprs]
-  | .cmd (.call _ _ args _) =>
-    simp only [Statement.collectExprsInto, sExprs]; exact foldl_push_args args acc
-  | .block _ ss _ =>
-    simp only [Statement.collectExprsInto, sExprs]; exact collectExprsInto_block acc ss
-  | .ite c tss ess _ =>
-    simp only [Statement.collectExprsInto, sExprs]
-    rw [collectExprsInto_block, collectExprsInto_block]
-    cases c <;> simp [pushExprOrNondet, eonExprs]
-  | .loop g m inv body _ =>
-    simp only [Statement.collectExprsInto, sExprs]
-    rw [collectExprsInto_block, foldl_push_inv]
-    cases g <;> cases m <;> simp [pushExprOrNondet, eonExprs]
-  | .exit _ _ => simp [Statement.collectExprsInto, sExprs]
-  | .typeDecl _ _ => simp [Statement.collectExprsInto, sExprs]
-  termination_by sizeOf s
-/-- `collectExprsInto` appends `bExprs`. -/
-theorem collectExprsInto_block (acc : Array Expression.Expr) (ss : List Statement) :
-    (Statements.collectExprsInto acc ss).toList = acc.toList ++ bExprs ss := by
-  match ss with
-  | [] => simp [Statements.collectExprsInto, bExprs]
-  | s :: rest =>
-    simp only [Statements.collectExprsInto, bExprs]
-    rw [collectExprsInto_block, collectExprsInto_stmt, List.append_assoc]
-  termination_by sizeOf ss
-end
-
-/-- `collectExprs` is `bExprs`. -/
-theorem collectExprs_eq (ss : Statements) : Statements.collectExprs ss = bExprs ss := by
-  simp [Statements.collectExprs, collectExprsInto_block]
-
-/-- The expressions of a mapped `ExprOrNondet`. -/
-theorem eonExprs_map (f : Expression.Expr → Expression.Expr) (c : ExprOrNondet Expression) :
-    eonExprs (match c with | .det e => .det (f e) | .nondet => .nondet) = (eonExprs c).map f := by
-  cases c <;> rfl
-
-mutual
-/-- Mapping a statement's expressions maps its expression list. -/
-theorem sExprs_mapExpr (f : Expression.Expr → Expression.Expr) (s : Statement) :
-    sExprs (Stmt.mapExpr f (Command.mapExpr f) s) = (sExprs s).map f := by
-  match s with
-  | .cmd (.cmd (.assert _ e _)) => simp [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.assume _ e _)) => simp [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.cover _ e _)) => simp [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.init _ _ e _)) => cases e <;> simp [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
-  | .cmd (.cmd (.set _ e _)) => cases e <;> simp [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
-  | .cmd (.call _ _ args _) =>
-    simp only [Stmt.mapExpr, Command.mapExpr, sExprs]
-    induction args with
-    | nil => rfl
-    | cons a as ih => cases a <;> simp [CallArg.mapInput, ih]
-  | .block _ ss _ =>
-    simp only [Stmt.mapExpr, sExprs]; exact bExprs_mapExpr f ss
-  | .ite c tss ess _ =>
-    have h1 := bExprs_mapExpr f tss
-    have h2 := bExprs_mapExpr f ess
-    cases c <;> simp [Stmt.mapExpr, sExprs, h1, h2, List.map_append, eonExprs]
-  | .loop g m inv body _ =>
-    have h1 := bExprs_mapExpr f body
-    cases g <;> cases m <;>
-      simp [Stmt.mapExpr, sExprs, h1, List.map_append, eonExprs]
-  | .exit _ _ => simp [Stmt.mapExpr, sExprs]
-  | .typeDecl _ _ => simp [Stmt.mapExpr, sExprs]
-  termination_by sizeOf s
-/-- Mapping a block's expressions maps its expression list. -/
-theorem bExprs_mapExpr (f : Expression.Expr → Expression.Expr) (ss : List Statement) :
-    bExprs (Block.mapExpr f (Command.mapExpr f) ss) = (bExprs ss).map f := by
-  match ss with
-  | [] => simp [Block.mapExpr, bExprs]
-  | s :: rest =>
-    simp only [Block.mapExpr, bExprs, List.map_append]
-    rw [sExprs_mapExpr, bExprs_mapExpr]
-  termination_by sizeOf ss
-end
-
 mutual
 /-- Mapping depends only on the function at the statement's expressions. -/
 theorem stmt_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (s : Statement)
-    (h : ∀ e ∈ sExprs s, f e = g e) :
+    (h : ∀ e ∈ Statement.collectExprs s, f e = g e) :
     Stmt.mapExpr f (Command.mapExpr f) s = Stmt.mapExpr g (Command.mapExpr g) s := by
   match s with
-  | .cmd (.cmd (.assert _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.assume _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr, sExprs]
-  | .cmd (.cmd (.cover _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr, sExprs]
+  | .cmd (.cmd (.assert _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.assume _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
+  | .cmd (.cmd (.cover _ e _)) => simp_all [Stmt.mapExpr, Command.mapExpr]
   | .cmd (.cmd (.init _ _ e _)) =>
-    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
+    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, ExprOrNondet.toList]
   | .cmd (.cmd (.set _ e _)) =>
-    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, sExprs, eonExprs]
+    cases e <;> simp_all [Stmt.mapExpr, Command.mapExpr, ExprOrNondet.toList]
   | .cmd (.call _ _ args _) =>
-    simp only [Stmt.mapExpr, Command.mapExpr, sExprs] at h ⊢
+    simp only [Stmt.mapExpr, Command.mapExpr, Statement.collectExprs_call] at h ⊢
     congr 2
     induction args with
     | nil => rfl
     | cons a as ih =>
       cases a <;> simp_all [CallArg.mapInput]
   | .block _ ss _ =>
-    simp only [Stmt.mapExpr, sExprs] at h ⊢
+    simp only [Stmt.mapExpr, Statement.collectExprs_block] at h ⊢
     rw [block_mapExpr_congr ss h]
   | .ite c tss ess _ =>
-    simp only [sExprs, List.mem_append] at h
+    simp only [Statement.collectExprs_ite, List.mem_append] at h
     have h1 := block_mapExpr_congr tss (fun e he => h e (Or.inl (Or.inr he)))
     have h2 := block_mapExpr_congr ess (fun e he => h e (Or.inr he))
-    cases c <;> simp_all [Stmt.mapExpr, eonExprs]
+    cases c <;> simp_all [Stmt.mapExpr, ExprOrNondet.toList]
   | .loop gd m inv body _ =>
-    simp only [sExprs, List.mem_append] at h
+    simp only [Statement.collectExprs_loop, List.mem_append] at h
     have h1 := block_mapExpr_congr body (fun e he => h e (Or.inr he))
     have h2 : (inv.map fun (l, e) => (l, f e)) = inv.map fun (l, e) => (l, g e) := by
       apply List.map_congr_left
@@ -2411,19 +2308,19 @@ theorem stmt_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (s : Stat
       | some x => simp only [Option.map_some]; rw [h x (Or.inl (Or.inl (Or.inr (by simp))))]
     cases gd with
     | det e =>
-      simp only [Stmt.mapExpr, h1, h2, hm, h e (Or.inl (Or.inl (Or.inl (by simp [eonExprs]))))]
+      simp only [Stmt.mapExpr, h1, h2, hm,
+        h e (Or.inl (Or.inl (Or.inl (by simp [ExprOrNondet.toList]))))]
     | nondet => simp only [Stmt.mapExpr, h1, h2, hm]
   | .exit _ _ => simp [Stmt.mapExpr]
-  | .typeDecl _ _ => simp [Stmt.mapExpr]
   termination_by sizeOf s
 /-- Mapping depends only on the function at the block's expressions. -/
 theorem block_mapExpr_congr {f g : Expression.Expr → Expression.Expr} (ss : List Statement)
-    (h : ∀ e ∈ bExprs ss, f e = g e) :
+    (h : ∀ e ∈ Statements.collectExprs ss, f e = g e) :
     Block.mapExpr f (Command.mapExpr f) ss = Block.mapExpr g (Command.mapExpr g) ss := by
   match ss with
   | [] => simp [Block.mapExpr]
   | s :: rest =>
-    simp only [bExprs, List.mem_append] at h
+    simp only [Statements.collectExprs_cons, List.mem_append] at h
     simp only [Block.mapExpr]
     rw [stmt_mapExpr_congr s (fun e he => h e (Or.inl he)),
       block_mapExpr_congr rest (fun e he => h e (Or.inr he))]
@@ -2458,7 +2355,6 @@ theorem stmt_mapExpr_comp (f g : Expression.Expr → Expression.Expr) (s : State
     have h1 := block_mapExpr_comp f g body
     cases gd <;> cases m <;> simp_all [Stmt.mapExpr]
   | .exit _ _ => simp [Stmt.mapExpr]
-  | .typeDecl _ _ => simp [Stmt.mapExpr]
   termination_by sizeOf s
 /-- Mapping twice is mapping the composition. -/
 theorem block_mapExpr_comp (f g : Expression.Expr → Expression.Expr) (ss : List Statement) :
@@ -2471,15 +2367,6 @@ theorem block_mapExpr_comp (f g : Expression.Expr → Expression.Expr) (ss : Lis
     rw [stmt_mapExpr_comp f g s, block_mapExpr_comp f g rest]
   termination_by sizeOf ss
 end
-
-/-- `Statements.mapExprs` is `Block.mapExpr`. -/
-theorem mapExprs_eq_block (f : Expression.Expr → Expression.Expr) (ss : Statements) :
-    Statements.mapExprs f ss = Block.mapExpr f (Command.mapExpr f) ss := by
-  induction ss with
-  | nil => simp [Statements.mapExprs, Block.mapExpr]
-  | cons s ss ih =>
-    simp only [Statements.mapExprs, List.map_cons, Block.mapExpr] at ih ⊢
-    rw [← ih]; rfl
 
 section MapM
 set_option linter.unusedSectionVars false
@@ -2626,8 +2513,6 @@ theorem stmt_mapExprM_spec (s : Statement) (st : σ) (hs : I st) :
     exact ⟨h7, by rw [h4, h8]; congr 1⟩
   | .exit l md =>
     simp only [Stmt.mapExprM, pure, stateT_pure_apply, Stmt.mapExpr]; exact ⟨hs, trivial⟩
-  | .typeDecl tc md =>
-    simp only [Stmt.mapExprM, pure, stateT_pure_apply, Stmt.mapExpr]; exact ⟨hs, trivial⟩
   termination_by sizeOf s
 /-- A block: mapping its expressions monadically computes `g` up to locations. -/
 theorem block_mapExprM_spec (ss : List Statement) (st : σ) (hs : I st) :
@@ -2668,29 +2553,29 @@ theorem typeCheck_ctx_of_noBVar : ∀ (e : Expression.Expr) (ctx : List LMonoTy)
     LExpr.hasBVar e = false → LExpr.typeCheck ctx e = LExpr.typeCheck [] e := by
   intro e
   induction e with
-  | bvar m i => intro ctx h; simp [LExpr.hasBVar] at h
+  | bvar m i => intro ctx h; simp at h
   | app m f a ihf iha =>
     intro ctx h; simp only [LExpr.hasBVar, Bool.or_eq_false_iff] at h
-    simp only [LExpr.typeCheck, ihf ctx h.1, iha ctx h.2]
+    simp only [LExpr.typeCheck_app_eqn, ihf ctx h.1, iha ctx h.2]
   | ite m c t f ihc iht ihf =>
     intro ctx h; simp only [LExpr.hasBVar, Bool.or_eq_false_iff] at h
-    simp only [LExpr.typeCheck, ihc ctx h.1.1, iht ctx h.1.2, ihf ctx h.2]
+    simp only [LExpr.typeCheck_ite_eqn, ihc ctx h.1.1, iht ctx h.1.2, ihf ctx h.2]
   | eq m a b iha ihb =>
     intro ctx h; simp only [LExpr.hasBVar, Bool.or_eq_false_iff] at h
-    simp only [LExpr.typeCheck, iha ctx h.1, ihb ctx h.2]
+    simp only [LExpr.typeCheck_eq_eqn, iha ctx h.1, ihb ctx h.2]
   | abs m n ty b ih =>
     intro ctx h; simp only [LExpr.hasBVar] at h
     cases ty with
-    | none => rfl
-    | some ty => simp only [LExpr.typeCheck, ih _ h]
+    | none => simp
+    | some ty => simp only [LExpr.typeCheck_abs_some, ih _ h]
   | quant m k n ty tr b ihtr ihb =>
     intro ctx h; simp only [LExpr.hasBVar, Bool.or_eq_false_iff] at h
     cases ty with
-    | none => rfl
-    | some ty => simp only [LExpr.typeCheck, ihtr _ h.1, ihb _ h.2]
-  | op m o ty => intro ctx _; cases ty <;> rfl
-  | fvar m x ty => intro ctx _; cases ty <;> rfl
-  | const m c => intro ctx _; rfl
+    | none => simp
+    | some ty => simp only [LExpr.typeCheck_quant_some, ihtr _ h.1, ihb _ h.2]
+  | op m o ty => intro ctx _; cases ty <;> simp
+  | read m x ty => intro ctx _; cases ty <;> simp
+  | const m c => intro ctx _; simp
 
 /-- `ρL` names a class with the variable of its entry in the list. -/
 theorem ρL_eq_some {L : List NTarget} {c v : Expression.Expr} (h : ρL L c = some v) :
@@ -2716,18 +2601,18 @@ theorem typeCheck_rwE (L : List NTarget)
     | some v =>
       obtain ⟨t, ht, rfl, rfl⟩ := ρL_eq_some hρ
       obtain ⟨h1, h2⟩ := hL t ht
-      simp only [Option.getD_some, cseVar, LExpr.typeCheck]
+      simp only [Option.getD_some, cseVar, LExpr.typeCheck_read_some_identifier]
       rw [typeCheck_ctx_of_noBVar _ _ h2, h1]
   intro e
   induction e with
-  | app m f a ihf iha => intro ctx; exact hnode _ ctx (by simp only [rwKids, LExpr.typeCheck, ihf, iha])
+  | app m f a ihf iha => intro ctx; exact hnode _ ctx (by simp only [rwKids, LExpr.typeCheck_app_eqn, ihf, iha])
   | ite m c t f ihc iht ihf =>
-    intro ctx; exact hnode _ ctx (by simp only [rwKids, LExpr.typeCheck, ihc, iht, ihf])
-  | eq m a b iha ihb => intro ctx; exact hnode _ ctx (by simp only [rwKids, LExpr.typeCheck, iha, ihb])
+    intro ctx; exact hnode _ ctx (by simp only [rwKids, LExpr.typeCheck_ite_eqn, ihc, iht, ihf])
+  | eq m a b iha ihb => intro ctx; exact hnode _ ctx (by simp only [rwKids, LExpr.typeCheck_eq_eqn, iha, ihb])
   | abs m n ty b ih =>
-    intro ctx; exact hnode _ ctx (by cases ty <;> simp only [rwKids, LExpr.typeCheck, ih])
+    intro ctx; exact hnode _ ctx (by cases ty <;> simp only [rwKids, LExpr.typeCheck_abs_some, LExpr.typeCheck_abs_none, ih])
   | quant m k n ty tr b ihtr ihb =>
-    intro ctx; exact hnode _ ctx (by cases ty <;> simp only [rwKids, LExpr.typeCheck, ihtr, ihb])
+    intro ctx; exact hnode _ ctx (by cases ty <;> simp only [rwKids, LExpr.typeCheck_quant_some, LExpr.typeCheck_quant_none, ihtr, ihb])
   | _ => intro ctx; exact hnode _ ctx rfl
 
 /-- `rwKids` keeps the type too. -/
@@ -2736,11 +2621,11 @@ theorem typeCheck_rwKids (L : List NTarget)
     (e : Expression.Expr) (ctx : List LMonoTy) :
     LExpr.typeCheck ctx (rwKids (ρL L) e) = LExpr.typeCheck ctx e := by
   cases e with
-  | app m f a => simp only [rwKids, LExpr.typeCheck, typeCheck_rwE L hL]
-  | ite m c t f => simp only [rwKids, LExpr.typeCheck, typeCheck_rwE L hL]
-  | eq m a b => simp only [rwKids, LExpr.typeCheck, typeCheck_rwE L hL]
-  | abs m n ty b => cases ty <;> simp only [rwKids, LExpr.typeCheck, typeCheck_rwE L hL]
-  | quant m k n ty tr b => cases ty <;> simp only [rwKids, LExpr.typeCheck, typeCheck_rwE L hL]
+  | app m f a => simp only [rwKids, LExpr.typeCheck_app_eqn, typeCheck_rwE L hL]
+  | ite m c t f => simp only [rwKids, LExpr.typeCheck_ite_eqn, typeCheck_rwE L hL]
+  | eq m a b => simp only [rwKids, LExpr.typeCheck_eq_eqn, typeCheck_rwE L hL]
+  | abs m n ty b => cases ty <;> simp only [rwKids, LExpr.typeCheck_abs_some, LExpr.typeCheck_abs_none, typeCheck_rwE L hL]
+  | quant m k n ty tr b => cases ty <;> simp only [rwKids, LExpr.typeCheck_quant_some, LExpr.typeCheck_quant_none, typeCheck_rwE L hL]
   | _ => rfl
 
 /-- The variables of a rewritten expression: its own, or the names of the subterms it
@@ -2757,7 +2642,7 @@ theorem vars_rwE (L : List NTarget) : ∀ (e : Expression.Expr), ∀ x ∈ vars 
     | some v =>
       rw [hρ] at hx
       obtain ⟨t, ht, rfl, rfl⟩ := ρL_eq_some hρ
-      simp only [vars, cseVar, Option.getD_some, LExpr.LExpr.getVars, List.mem_cons, List.not_mem_nil, or_false] at hx
+      simp only [vars, cseVar, Option.getD_some, LExpr.LExpr.getVars, LocShape.children_identifier, LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_cons, List.not_mem_nil, or_false] at hx
       exact Or.inr ⟨t, ht, hx, .refl _⟩
   intro e
   induction e with
@@ -2814,11 +2699,11 @@ theorem vars_rwE (L : List NTarget) : ∀ (e : Expression.Expr), ∀ x ∈ vars 
 
 /-- Erasing keeps the variables. -/
 @[simp] theorem vars_E (e : Expression.Expr) : vars (E e) = vars e := by
-  induction e <;> simp_all [vars, LExpr.LExpr.getVars]
+  induction e <;> simp_all [vars]
 
 /-- A subterm's variables are variables of the term. -/
 theorem IsSub.vars_subset {c e : Expression.Expr} (h : IsSub c e) : ∀ x ∈ vars c, x ∈ vars e := by
-  induction h <;> intro x hx <;> simp_all [vars, LExpr.LExpr.getVars]
+  induction h <;> intro x hx <;> simp_all [vars]
 
 /-- The variables of a node with rewritten children: its own, or the names of proper subterms. -/
 theorem vars_rwKids (L : List NTarget) (e : Expression.Expr) : ∀ x ∈ vars (rwKids (ρL L) e),
@@ -3028,9 +2913,9 @@ theorem wf_of_named (body body' : Statements) (idx : Nat)
   have hexprs : (Statements.collectExprs body').map E =
       (Statements.collectExprs body).map (fun e => rwE (ρL Lc) (E e)) := by
     have := congrArg Statements.collectExprs hbody
-    rw [mapExprs_eq_block, mapExprs_eq_block, collectExprs_eq, collectExprs_eq,
-      bExprs_mapExpr, bExprs_mapExpr] at this
-    rw [collectExprs_eq, collectExprs_eq]; exact this
+    rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+      Statements.collectExprs_mapExpr, Statements.collectExprs_mapExpr] at this
+    exact this
   -- Unfolding undoes the naming.
   have hds : Zt.map (fun z => (z.1.2.1, z.1.2.2, z.2)) = Z.map fun z => (z.1.1, z.1.2.2.1, z.2) := by
     simp [Zt, List.map_map]
@@ -3148,17 +3033,19 @@ theorem wf_of_named (body body' : Statements) (idx : Nat)
     show Statements.mapExprs (fun e => E (unfold ds e)) body' = Statements.mapExprs E body
     calc Statements.mapExprs (fun e => E (unfold ds e)) body'
         = Statements.mapExprs (fun e => E (unfold ds e)) (Statements.mapExprs E body') := by
-          rw [mapExprs_eq_block, mapExprs_eq_block, mapExprs_eq_block, block_mapExpr_comp]
+          rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+            Statements.mapExprs_eq_block, block_mapExpr_comp]
           apply block_mapExpr_congr
           intro e _
           exact (E_unfold_E _ _).symm
       _ = Statements.mapExprs (fun e => E (unfold ds e))
             (Statements.mapExprs (fun e => rwE (ρL Lc) (E e)) body) := by rw [hbody]
       _ = Statements.mapExprs E body := by
-          rw [mapExprs_eq_block, mapExprs_eq_block, mapExprs_eq_block, block_mapExpr_comp]
+          rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+            Statements.mapExprs_eq_block, block_mapExpr_comp]
           apply block_mapExpr_congr
           intro r hr
-          exact hpt r (by rw [collectExprs_eq]; exact hr)
+          exact hpt r hr
 
 end Core.CSE
 
@@ -3455,7 +3342,7 @@ def spRepl (body : Statements) (startIdx : Nat) :
   (spByRound body).foldl
       (fun (repMap, idx) (h, dup, ty, _) =>
         let freshVar : Expression.Expr :=
-          .fvar valueLoc ⟨s!"{cseVarPrefix}{idx}", ()⟩ (some ty)
+          .read valueLoc ⟨s!"{cseVarPrefix}{idx}", ()⟩ (some ty)
         (repMap.insert h ((dup, freshVar) :: repMap.getD h []), idx + 1))
       (({} : Std.HashMap UInt64 (List (Expression.Expr × Expression.Expr))), startIdx)
 
@@ -3730,7 +3617,7 @@ public theorem stmtRunCSESinglePass_wellFormed_or_fallback (body : Statements) (
   have hbody2 : Statements.mapExprs (fun e => rwE (ρOf (spRepl body idx).1) (E e)) body =
       Statements.mapExprs (fun e => rwE (ρL (named.map fun t => (E t.2.1, t.1, t.2.2.1))) (E e))
         body := by
-    rw [mapExprs_eq_block, mapExprs_eq_block]
+    rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block]
     apply block_mapExpr_congr
     intro e _
     exact rwE_congr_E hρ' (E e) (E_E e)
@@ -3851,11 +3738,11 @@ theorem occ_E : ∀ e : Expression.Expr, occ (E e) = occ e
   | .eq m a b => by
     have h : elig (.eq valueLoc (E a) (E b)) = elig (.eq m a b) := elig_E (.eq m a b)
     simp only [E_eq, occ, h, occ_E a, occ_E b, E_E]
-  | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ | .abs _ _ _ _ | .quant _ _ _ _ _ _ => rfl
+  | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ | .abs _ _ _ _ | .quant _ _ _ _ _ _ => rfl
 /-- `spOcc` ignores locations. -/
 theorem spOcc_E : ∀ e : Expression.Expr, spOcc (E e) = spOcc e
   | .app m f a => by simp only [E_app, spOcc, spOcc_E f, occ_E a]
-  | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ | .abs _ _ _ _ | .quant _ _ _ _ _ _
+  | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ | .abs _ _ _ _ | .quant _ _ _ _ _ _
   | .ite _ _ _ _ | .eq _ _ _ => rfl
 end
 
@@ -3881,14 +3768,14 @@ def cnt (c : Expression.Expr) (l : List Expression.Expr) : Nat :=
   l.countP (fun x => decide (x = c))
 
 /-- No occurrence in the empty list. -/
-@[simp] theorem cnt_nil (c : LExpr ⟨⟨ExpressionMetadata, Unit⟩, LMonoTy⟩) : cnt c [] = 0 := rfl
+@[simp] theorem cnt_nil (c : Core.CoreExpr) : cnt c [] = 0 := rfl
 /-- Occurrences in a concatenation add up. -/
-@[simp] theorem cnt_append (c : LExpr ⟨⟨ExpressionMetadata, Unit⟩, LMonoTy⟩)
-    (l₁ l₂ : List (LExpr ⟨⟨ExpressionMetadata, Unit⟩, LMonoTy⟩)) :
+@[simp] theorem cnt_append (c : Core.CoreExpr)
+    (l₁ l₂ : List (Core.CoreExpr)) :
     cnt c (l₁ ++ l₂) = cnt c l₁ + cnt c l₂ := List.countP_append ..
 /-- Occurrences in a list with a head. -/
-@[simp] theorem cnt_cons (c x : LExpr ⟨⟨ExpressionMetadata, Unit⟩, LMonoTy⟩)
-    (l : List (LExpr ⟨⟨ExpressionMetadata, Unit⟩, LMonoTy⟩)) :
+@[simp] theorem cnt_cons (c x : Core.CoreExpr)
+    (l : List (Core.CoreExpr)) :
     cnt c (x :: l) = cnt c l + (if x = c then 1 else 0) := by
   simp [cnt, List.countP_cons]
 /-- `c` occurs in `l` exactly when it is a member. -/
@@ -4361,9 +4248,9 @@ theorem walk_count : ∀ e : Expression.Expr,
     · count_prefix st (LExpr.op m o ty)
       exact (WC.nil st₁).congr hsC hdC (fun _ => Iff.rfl) (fun _ => Iff.rfl)
     · rw [collectSubexprs.walkSpine]; exact WC.nil st
-  | fvar m x ty =>
+  | read m x ty =>
     refine ⟨fun st hs hds => ?_, fun st hs hds => ?_⟩
-    · count_prefix st (LExpr.fvar m x ty)
+    · count_prefix st (LExpr.read m x ty)
       exact (WC.nil st₁).congr hsC hdC (fun _ => Iff.rfl) (fun _ => Iff.rfl)
     · rw [collectSubexprs.walkSpine]; exact WC.nil st
   | bvar m i =>
@@ -4726,28 +4613,28 @@ theorem hasBVar_rwE (hb : ∀ t ∈ TL, LExpr.hasBVar t.1 = false) :
   induction e with
   | app m f a ihf iha =>
     rcases rwE_cases TL (.app m f a) with ⟨t, ht, h1, h2⟩ | ⟨-, h2⟩
-    · rw [h2, ← h1, hb t ht]; rfl
+    · rw [h2, ← h1, hb t ht]; simp [cseVar]
     · rw [h2]; simp only [rwKids, LExpr.hasBVar, ihf, iha]
   | ite m c t f ihc iht ihf =>
     rcases rwE_cases TL (.ite m c t f) with ⟨t', ht, h1, h2⟩ | ⟨-, h2⟩
-    · rw [h2, ← h1, hb t' ht]; rfl
+    · rw [h2, ← h1, hb t' ht]; simp [cseVar]
     · rw [h2]; simp only [rwKids, LExpr.hasBVar, ihc, iht, ihf]
   | eq m a b iha ihb =>
     rcases rwE_cases TL (.eq m a b) with ⟨t, ht, h1, h2⟩ | ⟨-, h2⟩
-    · rw [h2, ← h1, hb t ht]; rfl
+    · rw [h2, ← h1, hb t ht]; simp [cseVar]
     · rw [h2]; simp only [rwKids, LExpr.hasBVar, iha, ihb]
   | abs m n ty b ih =>
     rcases rwE_cases TL (.abs m n ty b) with ⟨t, ht, h1, h2⟩ | ⟨-, h2⟩
-    · rw [h2, ← h1, hb t ht]; rfl
+    · rw [h2, ← h1, hb t ht]; simp [cseVar]
     · rw [h2]; simp only [rwKids, LExpr.hasBVar, ih]
   | quant m k n ty tr b ihtr ihb =>
     rcases rwE_cases TL (.quant m k n ty tr b) with ⟨t, ht, h1, h2⟩ | ⟨-, h2⟩
-    · rw [h2, ← h1, hb t ht]; rfl
+    · rw [h2, ← h1, hb t ht]; simp [cseVar]
     · rw [h2]; simp only [rwKids, LExpr.hasBVar, ihtr, ihb]
   | _ =>
     rename_i e0
     rcases rwE_cases TL _ with ⟨t, ht, h1, h2⟩ | ⟨-, h2⟩
-    · rw [h2, ← h1, hb t ht]; rfl
+    · rw [h2, ← h1, hb t ht]; simp [cseVar]
     · rw [h2]; rfl
 
 /-- A named node inside `e` leaves a generated name in the rewrite of `e`. -/
@@ -4757,58 +4644,58 @@ theorem vars_rwE_of_sub : ∀ (e : Expression.Expr) (t : NTarget), t ∈ TL → 
   induction hs with
   | refl =>
     rcases rwE_cases TL t.1 with ⟨t', ht', -, h2⟩ | ⟨h1, -⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · exact absurd (List.mem_map.mpr ⟨t, ht, rfl⟩) h1
   | app₁ m f x _ ih =>
     rcases rwE_cases TL (.app m f x) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.mem_append] at hv ⊢; exact Or.inl hv⟩
   | app₂ m f x _ ih =>
     rcases rwE_cases TL (.app m f x) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.mem_append] at hv ⊢; exact Or.inr hv⟩
   | ite₁ m c u f _ ih =>
     rcases rwE_cases TL (.ite m c u f) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.append_assoc, List.mem_append] at hv ⊢; exact Or.inl hv⟩
   | ite₂ m c u f _ ih =>
     rcases rwE_cases TL (.ite m c u f) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.append_assoc, List.mem_append] at hv ⊢
                          exact Or.inr (Or.inl hv)⟩
   | ite₃ m c u f _ ih =>
     rcases rwE_cases TL (.ite m c u f) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.append_assoc, List.mem_append] at hv ⊢
                          exact Or.inr (Or.inr hv)⟩
   | eq₁ m x y _ ih =>
     rcases rwE_cases TL (.eq m x y) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.mem_append] at hv ⊢; exact Or.inl hv⟩
   | eq₂ m x y _ ih =>
     rcases rwE_cases TL (.eq m x y) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.mem_append] at hv ⊢; exact Or.inr hv⟩
   | abs m n ty b _ ih =>
     rcases rwE_cases TL (.abs m n ty b) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars] at hv ⊢; exact hv⟩
   | quant₁ m k n ty tr b _ ih =>
     rcases rwE_cases TL (.quant m k n ty tr b) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.mem_append] at hv ⊢; exact Or.inl hv⟩
   | quant₂ m k n ty tr b _ ih =>
     rcases rwE_cases TL (.quant m k n ty tr b) with ⟨t', ht', -, h2⟩ | ⟨-, h2⟩
-    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars, LExpr.LExpr.getVars]⟩
+    · exact ⟨t', ht', by rw [h2]; simp [cseVar, vars]⟩
     · obtain ⟨t', ht', hv⟩ := ih
       exact ⟨t', ht', by rw [h2]; simp only [vars, rwKids, LExpr.LExpr.getVars, List.mem_append] at hv ⊢; exact Or.inr hv⟩
 
@@ -4817,9 +4704,9 @@ theorem vars_rwE_of_sub : ∀ (e : Expression.Expr) (t : NTarget), t ∈ TL → 
 theorem cseVar_ne_rwKids {e : Expression.Expr} (hf : FreshIn TL e) {t : NTarget} (ht : t ∈ TL)
     (h : cseVar t.2.1 t.2.2 = rwKids (ρL TL) e) : False := by
   cases e with
-  | fvar m y ty =>
-    simp only [rwKids, cseVar, LExpr.fvar.injEq] at h
-    exact hf t ht (by rw [← h.2.1]; simp [vars, LExpr.LExpr.getVars])
+  | read m y ty =>
+    simp only [rwKids, cseVar, LExpr.read.injEq] at h
+    exact hf t ht (by rw [← h.2.1]; simp [vars])
   | _ => simp [rwKids, cseVar] at h
 
 /-- Rewriting the children with no replacement changes nothing. -/
@@ -4885,7 +4772,7 @@ noncomputable def gT (c : Expression.Expr) : Option Expression.Expr :=
 /-- Rewriting keeps eligibility away from the named classes. -/
 theorem elig_rwKids (hb : ∀ t ∈ TL, LExpr.hasBVar t.1 = false) (e : Expression.Expr) :
     elig (rwKids (ρL TL) e) = elig e := by
-  cases e <;> simp [rwKids, elig, LExpr.hasBVar, hasBVar_rwE TL hb]
+  cases e <;> simp [rwKids, elig, hasBVar_rwE TL hb]
 
 set_option hygiene false in
 /-- The visits of a rewritten node other than an `app`, `ite` or `eq`: none. -/
@@ -4975,7 +4862,7 @@ theorem occ_rwE (hel : ∀ t ∈ TL, elig t.1 = true) (hb : ∀ t ∈ TL, LExpr.
   | const m c => leaf_rw (LExpr.const m c)
   | op m o ty => leaf_rw (LExpr.op m o ty)
   | bvar m i => leaf_rw (LExpr.bvar m i)
-  | fvar m x ty => leaf_rw (LExpr.fvar m x ty)
+  | read m x ty => leaf_rw (LExpr.read m x ty)
   | abs m n ty b _ => leaf_rw (LExpr.abs m n ty b)
   | quant m k n ty tr b _ _ => leaf_rw (LExpr.quant m k n ty tr b)
 
@@ -5023,20 +4910,6 @@ theorem reach_sub {F : List Expression.Expr} {c : Expression.Expr} (h : Reach (F
     obtain ⟨s', h2, -, h3⟩ := occK_sub _ _ hc
     obtain ⟨s'', h4, h5⟩ := h2.transport (E_E s)
     exact ⟨r, hr, s'', h4.trans h1, h3.trans h5⟩
-
-/-- Mapping a list without duplicates by a function injective on it. -/
-theorem nodup_map_of_inj_on {α β : Type} {f : α → β} :
-    ∀ {l : List α}, l.Nodup → (∀ x ∈ l, ∀ y ∈ l, f x = f y → x = y) → (l.map f).Nodup := by
-  intro l
-  induction l with
-  | nil => intro _ _; exact List.nodup_nil
-  | cons x xs ih =>
-    intro hn hinj
-    rw [List.nodup_cons] at hn
-    rw [List.map_cons, List.nodup_cons]
-    refine ⟨fun hm => ?_, ih hn.2 (fun a ha b hb h => hinj a (by simp [ha]) b (by simp [hb]) h)⟩
-    obtain ⟨y, hy, hyx⟩ := List.mem_map.mp hm
-    exact hn.1 (hinj y (by simp [hy]) x (by simp) hyx ▸ hy)
 
 /-- `flatMap` depends only on the function at the list's entries. -/
 theorem flatMap_congr' {α β : Type} {f g : α → List β} :
@@ -5207,7 +5080,7 @@ theorem one_step (TL : List NTarget) (F R : List Expression.Expr)
   refine ⟨⟨?_, fun c => ?_, fun d hd => ?_⟩, hL⟩
   · -- distinct
     refine List.nodup_append.mpr ⟨hcls, ?_, ?_⟩
-    · refine nodup_map_of_inj_on (hR.1.filter _) ?_
+    · refine List.nodup_map_of_injOn (hR.1.filter _) ?_
       intro x hx y hy hxy
       have hx' := (List.mem_filter.mp hx).1
       have hy' := (List.mem_filter.mp hy).1
@@ -5298,7 +5171,7 @@ variable (U : Expression.Expr → Prop)
 def cshKids (acc : Std.HashSet UInt64) (e : Expression.Expr) :
     StateM (PtrCache hx) (Std.HashSet UInt64) :=
   match e with
-  | .const _ _ | .bvar _ _ | .fvar _ _ _ | .op _ _ _ => pure acc
+  | .const _ _ | .bvar _ _ | .read _ _ _ | .op _ _ _ => pure acc
   | .app _ fn arg => do
     let acc ← collectSubexprHashes acc false fn
     collectSubexprHashes acc false arg
@@ -5594,7 +5467,7 @@ def itFold (body : Statements) (startIdx : Nat) :
   (itTargets body).foldl
       (fun (decls, repMap, idx) (h, dup, freshTy) =>
     let freshName : CoreIdent := ⟨s!"{cseVarPrefix}{idx}", ()⟩
-    let freshVar : Expression.Expr := .fvar valueLoc freshName (some freshTy)
+    let freshVar : Expression.Expr := .read valueLoc freshName (some freshTy)
     let ty : Expression.Ty := LTy.forAll [] freshTy
     let varDecl := Statement.init freshName ty (.det dup) .empty
     let pairs := repMap.getD h []
@@ -5794,24 +5667,24 @@ theorem vars_rwKids_child (ρ : Expression.Expr → Option Expression.Expr) (e :
   cases e with
   | app m f a =>
     match j, hj with
-    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
-    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
+    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, hx]
+    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, hx]
   | ite m c t f =>
     match j, hj with
-    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
-    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
-    | 2, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
+    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, hx]
+    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, hx]
+    | 2, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, hx]
   | eq m a b =>
     match j, hj with
-    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
-    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
+    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, hx]
+    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, hx]
   | abs m n ty b =>
     match j, hj with
-    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
+    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, hx]
   | quant m k n ty tr b =>
     match j, hj with
-    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
-    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, LExpr.LExpr.getVars, hx]
+    | 0, _ => simp only [childList, List.getElem_cons_zero, vars] at hx; simp [rwKids, vars, hx]
+    | 1, _ => simp only [childList, List.getElem_cons_zero, List.getElem_cons_succ, vars] at hx; simp [rwKids, vars, hx]
   | _ => simp [childList] at hj
 
 /-- A node whose children are rewritten by `M` is not a node of `T`, when it is not one
@@ -7245,24 +7118,19 @@ namespace Core.CSE
 
 open Lambda Imperative Strata.PtrCache
 
-/-- The expressions of a concatenation. -/
-theorem bExprs_append (l₁ l₂ : List Statement) : bExprs (l₁ ++ l₂) = bExprs l₁ ++ bExprs l₂ := by
-  induction l₁ with
-  | nil => simp [bExprs]
-  | cons s ss ih => simp [bExprs, ih]
-
 /-- The expressions of a list of `init`s. -/
-theorem bExprs_inits {α : Type} (D : List α) (name : α → CoreIdent) (ty : α → Expression.Ty)
-    (rhs : α → Expression.Expr) :
-    bExprs (D.map fun t => Statement.init (name t) (ty t) (.det (rhs t)) .empty) = D.map rhs := by
+theorem collectExprs_inits {α : Type} (D : List α) (name : α → CoreIdent)
+    (ty : α → Expression.Ty) (rhs : α → Expression.Expr) :
+    Statements.collectExprs (D.map fun t => Statement.init (name t) (ty t) (.det (rhs t)) .empty) =
+      D.map rhs := by
   induction D with
-  | nil => simp [bExprs]
-  | cons t ts ih => simp only [List.map_cons, bExprs, ih]; simp [sExprs, eonExprs]
+  | nil => simp
+  | cons t ts ih => simp [ih, ExprOrNondet.toList]
 
 /-- The expressions of a mapped body. -/
 theorem collectExprs_mapExprs (f : Expression.Expr → Expression.Expr) (ss : Statements) :
     Statements.collectExprs (Statements.mapExprs f ss) = (Statements.collectExprs ss).map f := by
-  rw [collectExprs_eq, collectExprs_eq, mapExprs_eq_block, bExprs_mapExpr]
+  rw [Statements.mapExprs_eq_block, Statements.collectExprs_mapExpr]
 
 section Rounds3
 variable (body0 : Statements) (idx0 : Nat)
@@ -7273,13 +7141,11 @@ theorem collectExprs_of_RInv {r : Nat} {body : Statements} {idx : Nat}
     (Statements.collectExprs body).map E = Fr body0 idx0 r := by
   have := congrArg Statements.collectExprs h.1
   have h2 : ∀ A B : Statements, Statements.collectExprs (A ++ B) =
-      Statements.collectExprs A ++ Statements.collectExprs B := fun A B => by
-    rw [collectExprs_eq, collectExprs_eq, collectExprs_eq, bExprs_append]
+      Statements.collectExprs A ++ Statements.collectExprs B := Statements.collectExprs_append
   rw [collectExprs_mapExprs, h2, collectExprs_mapExprs] at this
   rw [this, Fr, F0, List.map_map]
   congr 1
-  rw [collectExprs_eq]
-  exact bExprs_inits _ _ _ _
+  exact collectExprs_inits _ _ _ _
 
 end Rounds3
 
@@ -7594,14 +7460,15 @@ theorem mapExprs_inits {α : Type} (f : Expression.Expr → Expression.Expr) (D 
 /-- Mapping twice, at the statement-list level. -/
 theorem mapExprs_comp (f g : Expression.Expr → Expression.Expr) (ss : Statements) :
     Statements.mapExprs f (Statements.mapExprs g ss) = Statements.mapExprs (f ∘ g) ss := by
-  rw [mapExprs_eq_block, mapExprs_eq_block, mapExprs_eq_block, block_mapExpr_comp]
+  rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block, Statements.mapExprs_eq_block,
+    block_mapExpr_comp]
 
 /-- Mapping depends only on the function at the expressions. -/
 theorem mapExprs_congr {f g : Expression.Expr → Expression.Expr} (ss : Statements)
     (h : ∀ e ∈ Statements.collectExprs ss, f e = g e) :
     Statements.mapExprs f ss = Statements.mapExprs g ss := by
-  rw [mapExprs_eq_block, mapExprs_eq_block]
-  exact block_mapExpr_congr ss (by rw [← collectExprs_eq]; exact h)
+  rw [Statements.mapExprs_eq_block, Statements.mapExprs_eq_block]
+  exact block_mapExpr_congr ss h
 
 /-- The numbered list of a list depends only on the parts of the entries it keeps. -/
 theorem zip_map_congr {α β γ : Type} (f₁ : α → γ) (f₂ : β → γ) (g : Nat × γ → NTarget) :
@@ -8748,7 +8615,7 @@ theorem occ_rwE_sub (hel : ∀ t ∈ TL, elig t.1 = true) (hb : ∀ t ∈ TL, LE
   | const m c => leaf_rw (LExpr.const m c)
   | op m o ty => leaf_rw (LExpr.op m o ty)
   | bvar m i => leaf_rw (LExpr.bvar m i)
-  | fvar m x ty => leaf_rw (LExpr.fvar m x ty)
+  | read m x ty => leaf_rw (LExpr.read m x ty)
   | abs m n ty b _ => leaf_rw (LExpr.abs m n ty b)
   | quant m k n ty tr b _ _ => leaf_rw (LExpr.quant m k n ty tr b)
 
@@ -8866,7 +8733,7 @@ theorem one_step_le (TL : List NTarget) (F R : List Expression.Expr)
   have hLnd : L.Nodup := by
     rw [hLdef, hRf]
     refine List.nodup_append.mpr ⟨hcls, ?_, ?_⟩
-    · refine nodup_map_of_inj_on (hR.1.filter _) ?_
+    · refine List.nodup_map_of_injOn (hR.1.filter _) ?_
       intro x hx y hy hxy
       have hx' := (List.mem_filter.mp hx).1
       have hy' := (List.mem_filter.mp hy).1
@@ -9145,13 +9012,11 @@ theorem collectExprs_of_GInv {r : Nat} {cur : Statements} {idx : Nat} {N D : Lis
     (Statements.collectExprs cur).map E = Fg body0 N D := by
   have := congrArg Statements.collectExprs h.stmts
   have h2 : ∀ A B : Statements, Statements.collectExprs (A ++ B) =
-      Statements.collectExprs A ++ Statements.collectExprs B := fun A B => by
-    rw [collectExprs_eq, collectExprs_eq, collectExprs_eq, bExprs_append]
+      Statements.collectExprs A ++ Statements.collectExprs B := Statements.collectExprs_append
   rw [collectExprs_mapExprs, h2, collectExprs_mapExprs] at this
   rw [this, Fg, F0, List.map_map]
   congr 1
-  rw [collectExprs_eq]
-  exact bExprs_inits _ _ _ _
+  exact collectExprs_inits _ _ _ _
 
 /-- The forest before round 1 is the input's. -/
 theorem Fg_nil : Fg body0 [] [] = F0 body0 := by
@@ -9666,7 +9531,6 @@ theorem stmt_mapExprs_eq_init {f : Expression.Expr → Expression.Expr} {s : Sta
   | ite c => cases c <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | loop g => cases g <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | exit => simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | typeDecl => simp [Statement.mapExprs, Stmt.mapExpr] at h
 
 /-- Statements whose mapped form starts with `init`s start with `init`s. -/
 theorem mapExprs_split {α : Type} (f : Expression.Expr → Expression.Expr) (name : α → CoreIdent)

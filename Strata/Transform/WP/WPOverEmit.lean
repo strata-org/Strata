@@ -81,7 +81,7 @@ theorem resolveItems_cons_ok {a : WItem P} {l : List (WItem P)} {items : List (I
 /-- A resolved `set` item is the `set` of the resolved value. -/
 theorem resolveItem_set {x : P.Ident} {e : WExpr P} {i : Item P}
     (h : resolveItem T Y (.set x (some e)) = .ok i) :
-    ∃ e', resolveE T Y e = .ok e' ∧ i = .plain (.cmd (.cmd (.set x (.det e') .empty))) := by
+    ∃ e', resolveE T Y e = .ok e' ∧ i = .plain (.cmd (.cmd (.set (P.ofIdent x) (.det e') .empty))) := by
   grind [resolveItem, resolveOE, Except.bind_is_ok, Except.pure_is_ok]
 
 /-- A resolved deterministic `init` item of known type is the `init` of the resolved value. -/
@@ -121,7 +121,7 @@ theorem set_run (hF : WellFormedSemanticEvalBase F) {σ : SemanticStore P} {v : 
     (hev : P.eval F σ e' = some w)
     (h0 : σ v = some (HasBool.ttVal F) ∨ σ v = some (HasBool.ffVal F))
     (hb : w = HasBool.ttVal F ∨ w = HasBool.ffVal F) :
-    MainRun F [.plain (.cmd (.cmd (.set v (.det e') .empty)))] σ [] (σ.update v w) := by
+    MainRun F [.plain (.cmd (.cmd (.set (P.ofIdent v) (.det e') .empty)))] σ [] (σ.update v w) := by
   rcases h0 with h0 | h0 <;>
     exact .plain (evs1 := []) (evs2 := []) (.eval_set hev (.update h0 (update_facts σ v w).1
       (update_facts σ v w).2) ⟨_, _, h0, bool_valueOfTy (by simp), bool_valueOfTy hb⟩ hF.var) .nil
@@ -145,7 +145,7 @@ private theorem brun_obls : ∀ {cs : PStmts P}, (∀ c ∈ cs, Stmt.isCheck c =
   | [], _, σ => ⟨[], .nil, nofun⟩
   | c :: cs, h, σ => by
     obtain ⟨evs, hr, hf⟩ := brun_obls (fun c hc => h c (.tail _ hc)) σ
-    rcases c with ((_ | _ | _ | _ | _) | _) | _ <;> cases h _ (.head _) <;>
+    rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ <;> cases h _ (.head _) <;>
       exact ⟨_, .cons_normal (.cmd (by constructor)) hr,
         Trace.AssumptionsHold.append (fun _ => by simp) hf⟩
 
@@ -170,7 +170,7 @@ theorem hit_mergeOblsK {F : P.Factory} {t : AssertId P} {e : P.Expr} {k : Bool} 
     have hne {cs σ tr} (hc : ∀ c ∈ cs, Stmt.isCheck c) (h : BReach F cs σ tr) : tr ≠ [] := by
       rcases cs with _ | ⟨c, _⟩
       · cases h
-      rcases c with ((_ | _ | _ | _ | _) | _) | _ <;> cases hc _ (.head _) <;>
+      rcases c with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ <;> cases hc _ (.head _) <;>
         rcases h with ⟨⟨⟨⟩⟩⟩ | ⟨⟨⟨⟩⟩, -⟩ <;> exact List.cons_ne_nil _ _
     obtain ⟨tr', hh', hc'⟩ := hit_mergeOblsK hok hh pre hc
     have hm := oblItemsOK_mergeObls hok

@@ -35,7 +35,7 @@ public section
   ReflTrans (fun u v => v ∈ g.succMap.getD u []) g.entry l
 
 /-- The block `b` declares `x` (`init x`) among its commands. -/
-@[expose] def BlockDeclares (b : DetBlock String Command Expression) (x : Expression.Ident) :
+@[expose] def BlockDeclares (b : BasicBlock String Command Expression) (x : Expression.Ident) :
     Prop :=
   ∃ c ∈ b.cmds, x ∈ Command.definedVars c
 

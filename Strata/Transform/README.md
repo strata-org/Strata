@@ -27,8 +27,10 @@ Identifiers") describes this in more detail.
   monad `CoreTransformM := ExceptT Err (StateM CoreTransformState)`. The state records the
   fresh-name generator (`genState`), the cached analyses such as the call graph
   (`cachedAnalyses`), the factory of functions a pass may use besides the program's own
-  (`factory`), and per-pass counters for fresh prefixes. It also has the drivers that lift a
-  statement-level rewrite to a whole program (`runStmtsRec`, `runProgram`, `runProgramUntil`).
+  (`factory`), and per-pass counters for fresh prefixes. `unchangedSteps` records the indices of
+  phases that report no change and preserve both the program and factory. A phase whose
+  validator only checks abstractions it introduces can skip validation there. The drivers
+  `runStmtsRec`, `runProgram`, and `runProgramUntil` lift a statement rewrite to a whole program.
   `CoreTransformProps.lean` holds their properties.
 - `Specification.lean` — the trace-based correctness statements shared by passes: the
   `OverapproximatesTraces` family and `AssertValidityPreservedWhen`. `SpecificationProps.lean`
@@ -46,6 +48,36 @@ The other program-level statements used for whole pipelines (`PhaseOverapproxima
 `PhaseReflectsLemmas`, `PhasePreservesDeductiveVerificationFrom`) are not here. They are in
 `Strata/Languages/Core/Analysis/DeductiveVerification.lean`, with their properties in
 `DeductiveVerificationProps.lean`.
+
+## Core heap allocation
+
+`Heap.new(inout h, t, out r)` havocs `r`, assumes `r != Null`, `Ref.tag(r) == t`
+and `!Heap.allocated(h, r)`, then adds `r` to the allocated set and keeps the
+field rows. The allocated set is one stored table read and written directly:
+`Heap.allocated` tests one reference's membership, and allocation is a point
+update. No validity predicate accompanies the table in queries. The freshness of
+the chosen reference is an assumption of the havoc, never a proof obligation,
+exactly as in Dafny's and Viper's allocation encodings.
+[Concrete definitions](../Languages/Core/ConcreteHeapSupport.lean)
+
+The justification is meta-level and proved once in Lean, outside every query:
+the admissible allocation tables keep infinitely many non-null references of
+each tag free, every admissible table satisfies the havoc's assumption even
+after any finite list of prior choices, and allocating preserves admissibility.
+Quantifying over all tables therefore over-approximates the admissible entry
+states, so a proof over arbitrary tables is a proof about every admissible run.
+[Allocation proofs](../../StrataTest/HeapProofs/ConcreteAllocation.lean)
+
+One class of client claims is true of admissible tables but not of arbitrary
+ones: comparing an unallocated footprint (`Locs.unallocated`,
+`Locs.unallocatedAt`) for equality or containment against a finite footprint
+built from `Locs.none`, `Locs.at`, `Locs.object` and their unions. On an
+admissible table the free set has no finite description, so such comparisons are
+always false, while an arbitrary table can satisfy them vacuously. The front end
+rejects them up front (`heapWellFormed`, reserve comparisons), as Dafny cannot
+express them at all. Observing single locations with `Locs.mem` and bounding
+writes with `Heap.onlyModifies` remain the supported idioms.
+[Runnable examples](../../StrataTest/Transform/CounterFixtures/AllocationReserve.core.st)
 
 ## The files of a pass
 
@@ -147,16 +179,17 @@ accepts `ss'` makes every assertion of `ss` valid.
 ### `PhasePreservesContractTripleWhen` (`CoreSpecification.lean`)
 
 `PhasePreservesContractTripleWhen Pre params params' phase` says that every successful run of
-`phase` on a well-typed program `p` with `Pre C ts p f`, from a state as in
+`phase` on a well-typed program `p` with `Pre C p f`, under the premises of
 `PhasePreservesWellTypedWhen`, returns a program in which the contract triple
-(`Procedure.contractTriple`) of `f` at `params'` gives the one of `f` in `p` at `params`, at every
-instance of its type parameters. Loop elimination, the insertion of loop invariant checks and
-`GenOpaqueTypeParams` state it, and the `HoareAfter<Pass>` tests compose their statements. A
-condition of `Pre` that a program fact names is stated as that fact (`ProgramFact.*.holds p`), here
-and in `PhasePreservesWellTypedWhen`, so that the facts the pipeline tracks can discharge it. This
-predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` are meant to
-converge on one "a phase keeps `P` when `Q`" form, against which a new phase property should be
-written.
+(`Procedure.contractTriple`) of `f` at `params'`, over the factory the run leaves, gives the one of
+`f` in `p` at `params`, over the factory it starts from, at every instance of its type parameters.
+Loop elimination, the insertion of loop invariant checks, `GenOpaqueTypeParams` and
+`MonomorphizeFunctions` state it, and the `HoareAfter<Pass>` tests compose their statements. A
+condition of `Pre` that a program fact names is stated as that fact (`ProgramFact.*.holds p`),
+here and in `PhasePreservesWellTypedWhen`, so that the facts the pipeline tracks can discharge it.
+This predicate, `PhasePreservesWellTypedWhen` and `PhasePreservesDeductiveVerificationFrom` are
+meant to converge on one "a phase keeps `P` when `Q`" form, against which a new phase property
+should be written.
 
 ### The phase contract (`Languages/Core/PipelinePhase.lean`)
 
@@ -169,15 +202,19 @@ the proofs.
 ### Keeping programs well typed (`PhasePreservesWellTypedWhen`, `CoreSpecification.lean`)
 
 `PhasePreservesWellTypedWhen Pre phase` says that every successful run of the phase on a program
-that `TypeSpec.ProgramWellTyped` accepts in a context `C` and scopes `ts` with `Pre C ts p`, from a
-state with a well-formed generator and a factory that holds `Core.Factory` and that `C` holds,
-returns a program accepted in the same `C` and `ts` and ends in a state of the same kind, so the
-statements of consecutive phases compose. Keeping `C` and `ts` fixed fits phases that add local
-variables and labels, or declarations that `ProgramWellTyped` types itself, such as opaque types.
+that `TypeSpec.ProgramWellTyped` accepts in a context `C` with no variable in scope, with
+`Pre C p`, from a state with a well-formed generator and a well-formed factory
+(`StateFactoryWF`: its functions are well formed, it holds `Core.Factory`, it is closed, its
+evaluators commute with renaming operators, its type parameters scope its annotations, and its
+functions are no constructors and have well-typed bodies and axioms without datatype values)
+that is the function table of `C`, returns a program accepted, with no variable in scope, in `C`
+with its functions replaced by the factory the run leaves, and ends in a state of the same kind,
+so the statements of consecutive phases compose. Declarations a phase adds, such as opaque types,
+are typed by `ProgramWellTyped` itself.
 A pass states it as `<pass>PipelinePhase_preservesWellTyped` in `<Pass>CoreCorrect.lean`, or in
-`<Pass>Correct.lean` when there is no Core-level file. A program well typed in empty scopes makes
-progress (`TypeSpec.ProgramWellTyped.progress`), so what such a phase returns does too; a run about
-to call a callee that runs forever counts as making progress.
+`<Pass>Correct.lean` when there is no Core-level file. A program well typed with no variable in
+scope makes progress (`TypeSpec.ProgramWellTyped.progress`), so what such a phase returns does
+too; a run about to call a callee that runs forever counts as making progress.
 
 ### `PhaseOverapproximatesFrom` (`DeductiveVerification.lean`)
 
@@ -218,7 +255,7 @@ havocs of the results, assumptions of the postconditions), so the target over-ap
 source only when every callee meets its contract. Its statements therefore take each callee's
 contract triple as a premise, as the Hoare rule for calls does, and relate traces by a relation
 under which the target's assumptions hold where the source's do and the source's assertions hold
-where the target's do. They cover structured bodies of well-typed, well-formed programs whose
-bodies are ground. Not covered yet: calls in CFG bodies, recursive procedures, polymorphic
+where the target's do. They cover structured bodies of well-typed programs whose bodies are
+ground. Not covered yet: calls in CFG bodies, recursive procedures, polymorphic
 callers beyond each instance, and keeping programs well typed, since a copied contract may
 mention a function declared after the caller.

@@ -92,21 +92,21 @@ open StructuredToUnstructured
 and no explicit transfer is provided, propagate the continuation `k`.
 Otherwise emit a block: when `tr?` is `some tr`, use `tr` as the transfer
 (this is required for `condGoto` so the conditional is materialized even
-with empty accum); when `tr?` is `none`, use `.goto k`. -/
+with empty accum); when `tr?` is `none`, use `.jump k`. -/
 def flushCmds
   [HasBool P]
   (pfx : String)
   (accum : List CmdT)
-  (tr? : Option (DetTransferCmd String P))
+  (tr? : Option (TransferCmd String P))
   (k : String) :
-  StringGenM (String × DetBlocks String CmdT P) := do
+  StringGenM (String × BasicBlocks String CmdT P) := do
   match tr? with
   | none =>
     if accum.isEmpty then
       pure (k, [])
     else
       let l ← StringGenState.gen pfx
-      let b := (l, { cmds := accum.reverse, transfer := .goto k })
+      let b := (l, { cmds := accum.reverse, transfer := .jump k })
       pure (l, [b])
   | some tr =>
     let l ← StringGenState.gen pfx
@@ -124,7 +124,7 @@ def stmtsToBlocks
   (ss : List (Stmt P CmdT))
   (exitConts : List (Option String × String))
   (accum : List CmdT) :
-  StringGenM (String × DetBlocks String CmdT P) :=
+  StringGenM (String × BasicBlocks String CmdT P) :=
 match ss with
 | [] =>
   -- Flush accumulated commands
@@ -132,9 +132,6 @@ match ss with
 | .cmd c :: rest =>
   -- Accumulate this command to be emitted at the next block end.
   stmtsToBlocks k rest exitConts (c :: accum)
-| .typeDecl _ _ :: rest => do
-  -- Not yet supported, so just continue with `rest`.
-  stmtsToBlocks k rest exitConts accum
 | .block l bss _md :: rest => do
   -- Process rest first
   let (kNext, bsNext) ← stmtsToBlocks k rest exitConts []
@@ -147,7 +144,7 @@ match ss with
     -- Empty accumulated block
     pure (accumEntry, accumBlocks ++ bbs ++ bsNext)
   else
-    let b := (l, { cmds := [], transfer := .goto bl })
+    let b := (l, { cmds := [], transfer := .jump bl })
     pure (accumEntry, accumBlocks ++ [b] ++ bbs ++ bsNext)
 | .ite c tss fss _md :: rest => do
   -- Process rest first
@@ -189,7 +186,7 @@ match ss with
       let decCmd   := HasPassiveCmds.assert s!"measure_decrease_{mLabel}"
                          (HasIntOps.lt mExpr mOldExpr) synthesizedMd
       let ldec ← StringGenState.gen measureDecreasePrefix
-      let decBlock := (ldec, { cmds := [decCmd], transfer := .goto lentry })
+      let decBlock := (ldec, { cmds := [decCmd], transfer := .jump lentry })
       pure ([initCmd, assumeCmd, lbCmd], ldec, [decBlock])
   -- Body jumps to bodyK (either directly to lentry, or through the decrease block).
   let (bl, bbs) ← stmtsToBlocks bodyK bss ((.none, kNext) :: exitConts) []
@@ -233,7 +230,7 @@ def stmtsToCFGM
   [HasBool P] [HasPassiveCmds P CmdT] [HasInit P CmdT]
   [HasIdent P] [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] [HasBoolOps P]
   (ss : List (Stmt P CmdT)) :
-  StringGenM (CFG String (DetBlock String CmdT P)) := do
+  StringGenM (CFG String (BasicBlock String CmdT P)) := do
   let lend ← StringGenState.gen endPrefix
   let bend := (lend, { cmds := [], transfer := .finish .empty })
   let (l, bs) ← stmtsToBlocks lend ss [] []
@@ -243,7 +240,7 @@ def stmtsToCFG
   [HasBool P] [HasPassiveCmds P CmdT] [HasInit P CmdT]
   [HasIdent P] [HasFvar P] [HasFvars P] [HasInt P] [HasIntOps P] [HasBoolOps P]
   (ss : List (Stmt P CmdT)) :
-  CFG String (DetBlock String CmdT P) :=
+  CFG String (BasicBlock String CmdT P) :=
   (stmtsToCFGM ss StringGenState.emp).fst
 
 end Imperative
@@ -259,7 +256,7 @@ open Imperative
 /-- Core-facing structured-to-CFG lowering: `none` on a call, otherwise project →
 lower → embed. -/
 def stmtsToCFG (ss : Statements) :
-    Option (CFG String (DetBlock String Command Expression)) :=
+    Option (CFG String (BasicBlock String Command Expression)) :=
   match projectStmts ss with
   | some bs => some (embedCFG (Imperative.stmtsToCFG bs))
   | none => none

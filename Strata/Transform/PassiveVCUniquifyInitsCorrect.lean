@@ -145,7 +145,6 @@ inductive StmtRelI (F : String → Prop) :
   | assume {R st l e md} : StmtRelI F R st (.assume l e md) (.assume l (R.expr e) md) R st
   | cover {R st l e md} : StmtRelI F R st (.cover l e md) (.cover l (R.expr e) md) R st
   | exit {R st l md} : StmtRelI F R st (.exit l md) (.exit l md) R st
-  | typeDecl {R st t md} : StmtRelI F R st (.typeDecl t md) (.typeDecl t md) R st
   | block {R Rb st st' l b b' md} : ListRelI F R st b b' Rb st' →
       StmtRelI F R st (.block l b md) (.block l b' md) R st'
   | ite {R Rt Rf st st₁ st₂ c t t' f f' md} : ListRelI F R st t t' Rt st₁ →
@@ -257,12 +256,6 @@ theorem uniquifyInits_listRelI (F : String → Prop) (R : Renames) (ss : Stateme
         (fun y hy => hF y (by simp [Block.initVars, Block.definedVars, hy]))).elim
         fun R' h => ⟨R', .cons .exit h⟩
     all_goals nofun
-  | .typeDecl t md :: rest =>
-    rw [uniquifyInits]
-    · exact (uniquifyInits_listRelI F R rest _ (noLoops_tail hnl) (noCalls_tail hnc)
-        (fun y hy => hF y (by simp [Block.initVars, Block.definedVars, hy]))).elim
-        fun R' h => ⟨R', .cons .typeDecl h⟩
-    all_goals nofun
   | .block l b md :: rest =>
     have hb : Block.noLoops b = Bool.true := by
       have h := noLoops_head hnl; rwa [Stmt.noLoops_block] at h
@@ -354,7 +347,7 @@ private theorem StmtRelI.inits {F : String → Prop} {R R' : Renames} {st st' : 
       exact ⟨Std.HashSet.mem_insert.2 (.inl (by simp)), fun h => by
         rw [Std.HashSet.mem_iff_contains, hc] at h; cases h⟩
     · simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars]
-  | set | havoc | assert | assume | cover | exit | typeDecl =>
+  | set | havoc | assert | assume | cover | exit =>
     exact ⟨hwf, fun _ h => h, fun _ h => h, by
       simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars],
       by simp [Stmt.definedVars, HasVarsImp.definedVars, CmdExt.definedVars, Cmd.definedVars]⟩
@@ -414,7 +407,7 @@ private theorem StmtRelI.exitsCovered {F : String → Prop} {R R' : Renames} {st
     {s s' : Statement} (h : StmtRelI F R st s s' R' st') {labels : List String}
     (hc : Stmt.exitsCoveredByBlocks labels s) : Stmt.exitsCoveredByBlocks labels s' := by
   cases h with
-  | initRen | initKeep | set | havoc | assert | assume | cover | exit | typeDecl => exact hc
+  | initRen | initKeep | set | havoc | assert | assume | cover | exit => exact hc
   | block hb => exact ListRelI.exitsCovered hb hc
   | ite ht hf => exact ⟨ListRelI.exitsCovered ht hc.1, ListRelI.exitsCovered hf hc.2⟩
 
@@ -718,6 +711,7 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
     | cmd_sem h =>
       cases h with
       | eval_set hv hupd hty hvar =>
+        rename_i x
         obtain ⟨hupd', hrel'⟩ := hleaf.store.update hleaf.ren hupd hxS
         have hv' : Expression.eval ρ'.factory ρ'.store (R.expr e) = some _ :=
           (hevalS e fun y hy => hnames y (by simp [Stmt.getVars, HasVarsImp.readVars,
@@ -725,7 +719,8 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
         obtain ⟨prev, ty, hp, hpty, hvty⟩ := hty
         refine ⟨_, _, _, rfl, .cmd_sem (.eval_set hv' hupd' ⟨prev, ty, ?_, hfac ▸ hpty, hfac ▸ hvty⟩
           (hfac ▸ hvar)), .nil, ⟨hfac, hrel', fun y hy => ?_, hleaf.ren, hleaf.sinv, ?_⟩⟩
-        · rw [hleaf.store.1 x hxS]; exact hp
+        · show ρ'.store (R.ident x) = some prev
+          rw [hleaf.store.1 x hxS]; exact hp
         · by_cases hyx : y = R.ident x
           · subst hyx
             exact hleaf.tb _ (by rw [hleaf.store.1 x hxS, hp]; rfl)
@@ -741,12 +736,14 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
     | cmd_sem h =>
       cases h with
       | eval_set_nondet hupd hty hvar =>
+        rename_i x _
         obtain ⟨hupd', hrel'⟩ := hleaf.store.update hleaf.ren hupd hxS
         obtain ⟨prev, ty, hp, hpty, hvty⟩ := hty
         refine ⟨_, _, _, rfl,
           .cmd_sem (.eval_set_nondet hupd' ⟨prev, ty, ?_, hfac ▸ hpty, hfac ▸ hvty⟩
           (hfac ▸ hvar)), .nil, ⟨hfac, hrel', fun y hy => ?_, hleaf.ren, hleaf.sinv, ?_⟩⟩
-        · rw [hleaf.store.1 x hxS]; exact hp
+        · show ρ'.store (R.ident x) = some prev
+          rw [hleaf.store.1 x hxS]; exact hp
         · by_cases hyx : y = R.ident x
           · subst hyx
             exact hleaf.tb _ (by rw [hleaf.store.1 x hxS, hp]; rfl)
@@ -926,7 +923,7 @@ private theorem StmtRelI.mono {F : String → Prop} {R R' : Renames} {st st' : U
   cases h with
   | initRen | initKeep => exact ⟨fun _ h => Std.HashSet.mem_insert.2 (.inr h),
       fun _ h => Std.HashSet.mem_insert.2 (.inr h)⟩
-  | set | havoc | assert | assume | cover | exit | typeDecl => exact ⟨fun _ h => h, fun _ h => h⟩
+  | set | havoc | assert | assume | cover | exit => exact ⟨fun _ h => h, fun _ h => h⟩
   | block hb => exact ListRelI.mono hb
   | ite ht hf =>
     exact ⟨fun n h => (ListRelI.mono hf).1 n ((ListRelI.mono ht).1 n h),
@@ -1052,11 +1049,6 @@ theorem CfgRelI.step {S F : String → Prop} {stack : List (Renames × CoreStore
     | stmt hs hn hl =>
       cases hs with
       | exit => exact ⟨_, [], .step_exit, .nil, .exiting hl⟩
-  | step_typeDecl =>
-    cases hr with
-    | stmt hs hn hl =>
-      cases hs with
-      | typeDecl => exact ⟨_, [], .step_typeDecl, .nil, .terminal hl⟩
   | step_stmts_nil =>
     cases hr with
     | stmts hs hn hl =>
@@ -1247,7 +1239,7 @@ private theorem exprFV_renames (R : Renames) (e : Expression.Expr) :
     · exact ⟨x, ty, hx', (Renames.ident_of_none (by
         simpa [Std.HashMap.get?_eq_getElem?] using hn)).symm⟩
     · obtain ⟨⟨x', tx⟩, hget, rfl⟩ := Option.map_eq_some_iff.1 hr
-      simp only [Lambda.LExpr.freeVars, List.mem_singleton, Prod.mk.injEq] at hxr
+      simp only [Lambda.LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hxr
       refine ⟨y, tyy, hy, ?_⟩
       rw [hxr.1, Renames.ident_of_some (p := (x', tx)) (by
         simpa [Std.HashMap.get?_eq_getElem?] using hget)]
@@ -1287,14 +1279,15 @@ private theorem StmtRelI.freeVars {F : String → Prop} {R R' : Renames} {st st'
     | nondet => exact fun _ hx => by simp [Stmt.freeVars, ExprOrNondet.map] at hx
   | set =>
     intro x hx
-    simp only [Stmt.freeVars, List.mem_cons] at hx ⊢
+    simp only [Stmt.freeVars, Expression.locUses_eq,
+      List.singleton_append, List.mem_cons] at hx ⊢
     rcases hx with rfl | hx
     · exact ⟨_, .inl rfl, rfl⟩
     · obtain ⟨y, hy, rfl⟩ := exprFV_renames R _ x hx
       exact ⟨y, .inr hy, rfl⟩
   | havoc => exact fun x hx => ⟨_, List.mem_singleton_self _, List.eq_of_mem_singleton hx⟩
   | assert | assume | cover => exact exprFV_renames R _
-  | exit | typeDecl => exact fun _ hx => by simp [Stmt.freeVars] at hx
+  | exit => exact fun _ hx => by simp [Stmt.freeVars] at hx
   | block hb => exact ListRelI.freeVars hb hk
   | ite ht hf =>
     rename_i Rt Rf st₁ c t t' f f' md
@@ -1382,9 +1375,6 @@ private theorem ListRelI.freeVars {F : String → Prop} {R R' : Renames} {st st'
     exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
       (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
   | .cons (hs@StmtRelI.exit) hr =>
-    exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
-      (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
-  | .cons (hs@StmtRelI.typeDecl) hr =>
     exact fvCons (StmtRelI.freeVars hs hk) (ListRelI.freeVars hr hk)
       (by simp only [Block.freeVars]) (by simp only [Block.freeVars])
   | .cons (hs@(StmtRelI.block _)) hr =>

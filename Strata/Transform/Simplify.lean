@@ -113,11 +113,6 @@ apart — is dropped from the map rather than kept stale. -/
 def insertNames (names : Std.HashSet String) (vs : List CoreIdent) : Std.HashSet String :=
   vs.foldl (fun n y => n.insert y.name) names
 
-/-- `names` with the names of the types that the statements of `ss` declare added. Only the
-    statements of `ss` themselves are read, not those nested in them. -/
-def insertTypeDecls (names : Std.HashSet String) (ss : List Statement) : Std.HashSet String :=
-  ss.foldl (fun n s => match s with | .typeDecl tc _ => n.insert tc.name | _ => n) names
-
 def forgetAssigned (ctx : Ctx) (ss : List Statement) : Ctx :=
   let names := ss.foldl (fun n s => insertNames n (Stmt.modifiedOrDefinedVars s false)) {}
   ctx.invalidate names
@@ -176,16 +171,15 @@ def simpStmt (ctx : Ctx) (s : Statement) : List Statement × Ctx × (Writes → 
     let cond := match cond with
       | .det c => ExprOrNondet.det (simplifyExpr ctx c)
       | .nondet => .nondet
-    let types := insertTypeDecls (insertTypeDecls {} ts) es
     let (ts, thenCtx, wt) := simpStmts ctx ts
     let (es, elseCtx, we) := simpStmts ctx es
     let w := wt.union we
     -- What is known after the branch is what every arm that can run agrees on. An
     -- arm whose guard has folded against it cannot run, so a decided branch carries
     -- the live arm's values forward, as evaluating the program would. Neither the
-    -- variable nor its value may be arm-local, and the value may not use a type an arm
-    -- declares, since all of them leave scope at the join.
-    let ctx := ctx.join (liveArms cond [thenCtx, elseCtx]) w.vars w.defined types
+    -- variable nor its value may be arm-local, since arm-local names leave scope at the
+    -- join.
+    let ctx := ctx.join (liveArms cond [thenCtx, elseCtx]) w.vars w.defined
     ([.ite cond ts es md], ctx, w.union)
   | .loop guard measure invs body md =>
     -- A body that runs an unknown number of times invalidates what it writes, so
@@ -201,7 +195,6 @@ def simpStmt (ctx : Ctx) (s : Statement) : List Statement × Ctx × (Writes → 
     let (body, _, w) := simpStmts inner body
     ([.loop guard measure invs body md], ctx.invalidate w.vars, w.union)
   | .exit label md => ([.exit label md], ctx, id)
-  | .typeDecl tc md => ([Statement.typeDecl tc md], ctx, id)
   termination_by sizeOf s
 
 /-- `simpStmt` over a list, threading the context, and returning what the list writes. -/
@@ -256,7 +249,7 @@ def Defined.ofParams (inputs : @LMonoTySignature Unit) (ss : List Statement) : D
 
 /-- `e` is a variable that `D` records at type `ty`. -/
 def isDefinedCopy (D : Defined) (ty : Expression.Ty) : Expression.Expr → Bool
-  | .fvar _ y _ => D[y.name]? == some ty
+  | .read _ y _ => D[y.name]? == some ty
   | _ => false
 
 /-- **The right-hand side of `init x : ty := e` surely evaluates** where `D` holds:
@@ -435,10 +428,10 @@ def dropDeadDefs (F : Lambda.Factory CoreLParams) (D : Defined) (liveOnExit : St
     program declares.
 
     The accumulated factory rather than the pristine `Core.Factory`, because
-    earlier phases change it: monomorphization drops polymorphic entries, adds
-    specializations under mangled names, and rewrites the program's references to
-    match, so a factory rebuilt from scratch would fail to resolve them and fold
-    nothing. It is also where a caller's extra functions arrive.
+    earlier phases change it: monomorphization adds specializations under mangled
+    names and rewrites the program's references to match, so a factory rebuilt from
+    scratch would fail to resolve them and fold nothing. It is also where a caller's extra
+    functions arrive.
 
     The datatype-generated functions are what let this phase fold a destructor or
     tester applied to a constructor (`List..head(Cons(x, xs))` to `x`), since those
@@ -464,8 +457,8 @@ def programFactory (p : Program) : Transform.CoreTransformM (Lambda.Factory Core
     | _ => []
   let override (fn : Lambda.LFunc CoreLParams) : Lambda.LFunc CoreLParams :=
     (declared.find? (·.name.name == fn.name.name)).getD fn
-  F := Lambda.Factory.ofArray (F.toArray.map override)
-  return declared.foldl Lambda.Factory.pushIfNew F
+  F := Lambda.FactoryG.ofArray (F.toArray.map override)
+  return declared.foldl Lambda.FactoryG.pushIfNew F
 
 /-- The live set of a procedure's final sweep: its outputs and the free variables of its
     contract. -/
@@ -615,9 +608,17 @@ def Core.simplifyPhase : Core.PipelinePhase :=
   Core.modelPreservingPipelinePhase "simplify" (maintainsIdentPrefixes := true)
       Core.Simplify.runSimplify
     (requires := factSet![.noCalls, .noPrecondsFromFuncs, .typeAnnotated])
+    -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,
+    -- `triggerOpsInTriggers`, which `stringsToSmt` requires after it, are declared, not proved,
+    -- like every fact of this phase (`unproved` is all of them). Believed true: what it writes
+    -- are subterms of its input, a function body substituted for a call at the instance the
+    -- call has and constants it folds, so a body keeps its variables among its inputs and its
+    -- annotations ground, and no type, operator instance or trigger operator is new.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
                          .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
-                         .typeAnnotated, .noInits, .treeForm, .exitsCovered, .noCFGCycles])
+                         .typeAnnotated, .noInits, .treeForm, .exitsCovered,
+                         .noCFGCycles, .onlySmtStrings, .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared,
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers])

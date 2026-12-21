@@ -220,14 +220,15 @@ private theorem Stmt.exprsOKIn_congr {F : Lambda.Factory CoreLParams} {fs : Core
     simp only [Stmt.exprsOKIn] at h ⊢
     simp only [Stmt.defUseWellFormed, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
       ExprOrNondet.getVars, HasVarsImp.modifiedVars, CmdExt.modifiedVars, Cmd.modifiedVars,
-      Bool.and_eq_true, List.all_eq_true, List.mem_singleton, forall_eq] at hdu
+      PureExpr.locVars, Option.toList_some, Core.Expression, Bool.and_eq_true, List.all_eq_true, List.mem_singleton,
+      forall_eq] at hdu
     obtain ⟨ty, hty, hok⟩ := h
     exact ⟨ty, (hag x hdu.1.1.2 (by simp [Stmt.idents])).trans hty,
       ExprOK.congr hok fun y hy => hag y (hdu.1.1.1 y hy) (List.mem_cons_of_mem _ hy)⟩
   | .cmd (.cmd (.set x .nondet md)) =>
     simp only [Stmt.defUseWellFormed, HasVarsImp.modifiedVars, CmdExt.modifiedVars,
-      Cmd.modifiedVars, Bool.and_eq_true, List.all_eq_true, List.mem_singleton,
-      forall_eq] at hdu
+      Cmd.modifiedVars, PureExpr.locVars, Option.toList_some, Core.Expression, Bool.and_eq_true, List.all_eq_true,
+      List.mem_singleton, forall_eq] at hdu
     simp only [Stmt.exprsOKIn] at h ⊢
     rw [hag x hdu.1.1.2 (by simp [Stmt.idents])]; exact h
   | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.assume l e md))
@@ -262,7 +263,6 @@ private theorem Stmt.exprsOKIn_congr {F : Lambda.Factory CoreLParams} {fs : Core
     simp only [Stmt.defUseWellFormed, Bool.and_eq_true] at hdu
     exact Block.exprsOKIn_congr body hdu.2 (fun y hy hm => hag y hy (by simp [Stmt.idents, hm])) h
   | .exit l md => simp [Stmt.exprsOKIn]
-  | .typeDecl tc md => simp [Stmt.exprsOKIn]
   termination_by sizeOf s
 
 /-- **The typing of a list depends only on its defined names.** Two typings that agree on the

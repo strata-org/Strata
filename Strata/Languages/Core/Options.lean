@@ -205,6 +205,27 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       | some n => if n == 0 then none else some (.pathsAbove n)
       | none => none
     else none
+/-- Whether a check the solver leaves undecided is asked again in a search for a model
+    (`--model-search`).
+    * `off` — no second query.
+    * `afterUnknown` — a check whose query the solver answers `unknown`, or does not answer
+      within its time limit, is asked again on its own, on its obligation under the model-search
+      encoding: sequences as records of a length and an element map (`Core.SeqRecordRewrite`),
+      with every axiom, the array theory and the solver's model finding on
+      (`modelSearchSolverOptions`). The encoding is for finding models only: its `sat` counts when
+      the model, read back as sequences, makes the obligation's assumptions true and its goal
+      false (the VC check); any other answer leaves the first one. -/
+inductive ModelSearchMode where
+  | off
+  | afterUnknown
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The modes by name: `off`, `after-unknown`. -/
+def ModelSearchMode.ofString? : String → Option ModelSearchMode
+  | "off" => some .off
+  | "after-unknown" => some .afterUnknown
+  | _ => none
+
 /-- How counterexample lifting (CEL) affects verification verdicts.
     * `off` — no VC check and no counterexample reconstruction; a solver `sat` is
       adjusted only by the pipeline phases' model validation
@@ -222,9 +243,7 @@ def MergeMode.ofString? (s : String) : Option MergeMode :=
       declared before its check) gets one bounded solver call (`VCResult.factRecheck`); the
       end-to-end theorems cover the replay, and that those facts hold for the replayed values
       is checked by the solver, not proved, and
-      relies on the facts being encoded exactly.  A run that combines
-      it with passive VC generation (`--vcgen usp`, `--vcgen uwp`), which has no proved
-      back-link, is refused (`celModeGatingNoBackLinkMessage`). -/
+      relies on the facts being encoded exactly. -/
 inductive CELMode where
   | off
   | advisory
@@ -274,14 +293,59 @@ def ContractWFMode.ofString? : String → Option ContractWFMode
     bodies to CFGs, after eliminating their loops, and also accept CFG bodies, which the legacy
     symbolic evaluator and `wp` reject. `uwp` and `usp` are not yet proved sound (see the
     transforms documentation), so they run only when selected. Symbolic execution also handles
-    a CFG body, whose loops it cuts at their headers (`cfgLoopElim`). `wp` comes first, so it is the `Inhabited` default. -/
+    a CFG body, whose loops it cuts at their headers (`cfgLoopElim`). With no VC generation
+    phase, from the type-checked program inside Lean, one kernel-checked certificate per goal (an
+    assertion or another obligation the SMT pipelines report) and entry procedure: `leanComp` (the
+    compositional semantics) or `leanStep` (the machine semantics, stepped symbolically). `wp`
+    comes first, so it is the `Inhabited` default. -/
 inductive VCGenMode where
   | wp
   | symbolic
   | symexec (mode : MergeMode)
   | uwp
   | usp
+  | leanComp
+  | leanStep
   deriving Repr, DecidableEq, Inhabited
+
+/-- Whether the mode verifies inside Lean (`leanComp`, `leanStep`), running no pipeline phase. -/
+def VCGenMode.isLean : VCGenMode → Bool
+  | .leanComp | .leanStep => true
+  | .wp | .symbolic | .symexec _ | .uwp | .usp => false
+
+/-- The `--vcgen` argument naming the mode, for `symexec` without its merge mode. -/
+def VCGenMode.flagName : VCGenMode → String
+  | .wp => "wp"
+  | .symbolic => "symbolic"
+  | .symexec _ => "symexec"
+  | .uwp => "uwp"
+  | .usp => "usp"
+  | .leanComp => "lean-comp"
+  | .leanStep => "lean-step"
+
+/-- The default heartbeat limit of one Lean certificate, in thousands, the unit of Lean's
+    `maxHeartbeats` (`--lean-max-heartbeats`). -/
+def leanDefaultMaxHeartbeats : Nat := 400000
+
+/-- The default wall-clock limit of one Lean certificate, in seconds (`--lean-timeout`): `0`,
+    none, so that a default run depends only on the deterministic heartbeat limit. -/
+def leanDefaultTimeout : Nat := 0
+
+/-- The VC generator of the Lean verification modes (`--lean-generator`): Strata's
+    weakest-precondition tactic `wp_vcgen` (`wp`), or Lean's built-in `vcgen` over `Std.WP`
+    (`vcgen`). Both prove the same certificate statements. -/
+inductive LeanGenerator where
+  | wp
+  | vcgen
+  deriving Repr, DecidableEq, Inhabited
+
+/-- The `--lean-generator` value of a generator. -/
+def LeanGenerator.flagName : LeanGenerator → String
+  | .wp => "wp"
+  | .vcgen => "vcgen"
+
+/-- The default of `VerifyOptions.liftWorkBudget`, in steps. -/
+def defaultLiftWorkBudget : Nat := 7000000
 
 /-- Options controlling the verification pipeline.
     When adding or removing fields, keep `verifyOptionsFlags` and
@@ -319,7 +383,8 @@ structure VerifyOptions where
   solverWallClockLimit : Nat := 0
   /-- Directory to store generated SMT-Lib (`.smt2`) files. Concurrent runs may share it: each
       verdict answers its own run's query, and a file name both runs use holds the query of the
-      run that wrote it last. -/
+      run that wrote it last. A model-search query (`modelSearchQuery`) is written as
+      `<label>_<n>.model-search.smt2`, numbered with the run's other files. -/
   vcDirectory : Option System.FilePath
   /-- Always generate SMT-Lib files, even if the verification
       condition is trivial (i.e. resolved by symbolic evaluation
@@ -343,7 +408,11 @@ structure VerifyOptions where
       without the axiom could hold two different sets with the same members. This option,
       or z3's `smt.mbqi`, gives the counterexample or the reaching state.
       `Core.verify` defaults to `false`;
-      `MetaVerifier.Options` (for `gen_smt_vcs`) defaults to `true`. -/
+      `MetaVerifier.Options` (for `gen_smt_vcs`) defaults to `true`.
+      The heap API's generated tables are Core `Map`s and follow this encoding
+      like any other `Map`: a decisive heap counterexample, and the per-field
+      frame equalities, need this option; without it those verdicts degrade to
+      `unknown`. -/
   useArrayTheory : Bool
   /-- With cvc5, fall back to enumerative quantifier instantiation once E-matching saturates
       (`--full-saturate-quant`). cvc5 then proves some goals whose quantifiers have no usable
@@ -408,6 +477,44 @@ structure VerifyOptions where
   contractWF : ContractWFMode := .lemmas
   /-- How counterexample lifting affects verdicts (`--cel-mode`); see `CELMode`. -/
   celMode : CELMode := .off
+  /-- With a Lean mode of `vcgen`, how many certificates run at once (`--lean-jobs`). -/
+  leanJobs : Nat := 1
+  /-- With a Lean mode of `vcgen`, the wall-clock limit of one certificate, in seconds, `0` for
+      none (`--lean-timeout none`, the default). Wall-clock time depends on the load of the
+      machine and on `leanJobs`, so a tight limit can turn a valid certificate into `unknown`;
+      the heartbeat limit `leanMaxHeartbeats` is the deterministic one. -/
+  leanTimeout : Nat := leanDefaultTimeout
+  /-- With a Lean mode of `vcgen`, the heartbeat limit of one certificate, in thousands, the unit
+      of Lean's `maxHeartbeats` (`--lean-max-heartbeats`). -/
+  leanMaxHeartbeats : Nat := leanDefaultMaxHeartbeats
+  /-- With a Lean mode of `vcgen`, where to write the JSON certificate report (`--lean-report`). -/
+  leanReport : Option System.FilePath := none
+  /-- With a Lean mode of `vcgen`, whether the JSON certificate report lists the closer of each
+      leaf goal of an accepted certificate (`--lean-closer-report`). -/
+  leanCloserReport : Bool := false
+  /-- With a Lean mode of `vcgen`, the VC generator of the certificates (`--lean-generator`). -/
+  leanGenerator : LeanGenerator := .wp
+  /-- Whether undecided checks are asked again in a search for a model (`--model-search`); see
+      `ModelSearchMode`. -/
+  modelSearch : ModelSearchMode := .off
+  /-- The time limit, in seconds, of each query of the model search (`--model-search-timeout`);
+      `none` for `solverTimeout`. -/
+  modelSearchTimeout : Option Nat := none
+  /-- Whether the obligations being discharged are the model search's encoded obligations
+      (`Core.modelSearchEncodings`). Set by the model search for its own queries only. -/
+  modelSearchQuery : Bool := false
+  /-- The total work budget `B`, in steps of the evaluator and the interpreter, of one
+      obligation's counterexample lift (`--lift-work-budget`): each of its `k + 1` stages, one per
+      linked phase whose back-link replays for the obligation's target and one for the lift's own
+      runs (the VC check of the model among them), gets `B / (k + 1)` steps (`LiftWorkBudget`).
+      A check or replay that needs more steps than it has left supports no claim, so its result
+      is unknown. See `defaultLiftWorkBudget`. -/
+  liftWorkBudget : Nat := defaultLiftWorkBudget
+  /-- For each obligation label, the number `k` of linked phases the lift of a counterexample of
+      that obligation replays at (the largest, for a label several obligations share), from which
+      the VC check of its model starts the lift's own stage of `B / (k + 1)` steps
+      (`VerifyOptions.vcCheckWork`): set by the verifier once the pipeline has run. -/
+  liftStageCounts : Option (Thunk (Std.HashMap String (Thunk Nat))) := none
   -- Output
   /-- Output results in SARIF format. -/
   outputSarif : Bool
@@ -479,6 +586,8 @@ structure VerifyOptions where
       yet).
       Requires solver backend support for `define-fun-rec`. -/
   recursiveFnsAsDefineFunRec : Bool := false
+  /-- Elaborate the heap API to its concrete Core source definitions. -/
+  heapApi : Bool := false
 
 def VerifyOptions.default : VerifyOptions := {
   verbose := .normal,
@@ -541,31 +650,6 @@ def VerifyOptions.freshRetrySplit (o : VerifyOptions) (pct : Nat) : Nat × Nat :
   if pct == 0 || t ≤ 1 then (t, 0) else
   let retry := max 1 (min ((t * pct + 50) / 100) (t - 1))
   (t - retry, retry)
-
-/-- The error a run reports when it combines `CELMode.gating` with a pipeline that runs a VC
-    generation phase without a proved counterexample back-link: passive VC generation
-    (`--vcgen usp`, `--vcgen uwp`). -/
-def celModeGatingNoBackLinkMessage : String :=
-  "--cel-mode gating cannot be used with --vcgen usp or uwp: gating reports a failure \
-    only for a counterexample lifted back to the source program, and passive VC generation \
-    has no proved counterexample back-link, so every result would be reported unknown. Use \
-    --cel-mode advisory or off with these VC generators, or --cel-mode gating with --vcgen \
-    symbolic, symexec or wp."
-
-/-- Whether the default phase order of `o`'s VC generator runs passive VC generation
-    (`--vcgen usp`, `--vcgen uwp`). -/
-def VerifyOptions.defaultRunsPassiveVC (o : VerifyOptions) : Bool :=
-  o.vcgen == .usp || o.vcgen == .uwp
-
-/-- Whether `o` asks for `CELMode.gating` on a pipeline that runs a VC generation phase without
-    a proved counterexample back-link, given whether the pipeline runs passive VC generation
-    (`runsPassiveVC`); such a run is refused with `celModeGatingNoBackLinkMessage`. -/
-def VerifyOptions.celGatingNoBackLink (o : VerifyOptions) (runsPassiveVC : Bool) : Bool :=
-  o.celMode == .gating && runsPassiveVC
-
-/-- `VerifyOptions.celGatingNoBackLink` for the default phase order of `o`'s VC generator. -/
-def VerifyOptions.celGatingUnsupported (o : VerifyOptions) : Bool :=
-  o.celGatingNoBackLink o.defaultRunsPassiveVC
 
 def VerifyOptions.quiet : VerifyOptions :=
   { VerifyOptions.default with verbose := .quiet }

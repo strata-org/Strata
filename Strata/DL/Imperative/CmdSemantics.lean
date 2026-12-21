@@ -244,6 +244,13 @@ inductive UpdateState : SemanticStore P → P.Ident → P.Val → SemanticStore 
     ----
     UpdateState σ x v σ'
 
+/-- The facts an update records: `x` was bound, is bound to `v` after, and nothing else changes. -/
+theorem UpdateState.inv {σ σ' : SemanticStore P} {x : P.Ident} {v : P.Val}
+    (h : UpdateState P σ x v σ') :
+    (∃ v', σ x = some v') ∧ σ' x = some v ∧ ∀ y, x ≠ y → σ' y = σ y :=
+  match h with
+  | .update h1 h2 h3 => ⟨⟨_, h1⟩, h2, h3⟩
+
 /--
 Abtract variable initialization.
 
@@ -362,14 +369,14 @@ inductive EvalCmdStateE [HasFvar P] [HasBool P] {S : Type _} (store : S → Sema
     Update σ x v σ' →
     HasVal.valueOfStoredTy (P := P) f (store σ) x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdStateE store eval Init Update f σ (.set x (.det e) md) σ' []
+    EvalCmdStateE store eval Init Update f σ (.set (P.ofIdent x) (.det e) md) σ' []
 
   /-- Assign an arbitrary value and emit no observation. -/
   | eval_set_nondet :
     Update σ x v σ' →
     HasVal.valueOfStoredTy (P := P) f (store σ) x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdStateE store eval Init Update f σ (.set x .nondet md) σ' []
+    EvalCmdStateE store eval Init Update f σ (.set (P.ofIdent x) .nondet md) σ' []
 
   /-- Preserve the state and emit the captured assertion condition. -/
   | eval_assert :
@@ -392,6 +399,58 @@ by `InitState` and `UpdateState`. -/
 abbrev EvalCmdE [HasFvar P] [HasBool P] :
     P.Factory → SemanticStore P → Cmd P → SemanticStore P → Trace P → Prop :=
   EvalCmdStateE P (fun σ => σ) P.eval (InitState P) (UpdateState P)
+
+/-- Event-producing semantics of the base commands over an abstract state `S` that also
+writes locations that are not variables, such as the fields of objects and the elements of
+arrays. A variable-location command is `EvalCmdStateE`; a `set` to any other location is a
+`Write` of the state, which may read the state to resolve the location (a receiver, an index).
+A state with no such writes, such as a variable store, never uses the two location rules. -/
+inductive EvalCmdLocStateE [HasFvar P] [HasBool P] {S : Type _} (store : S → SemanticStore P)
+    (eval : P.Factory → S → P.Expr → Option P.Val)
+    (Init Update : S → P.Ident → P.Val → S → Prop)
+    (Write : P.Factory → S → P.Location → P.Val → S → Prop) :
+    P.Factory → S → Cmd P → S → Trace P → Prop where
+  /-- A command whose writes are to variables. -/
+  | base :
+    EvalCmdStateE P store eval Init Update f σ c σ' evs →
+    EvalCmdLocStateE store eval Init Update Write f σ c σ' evs
+  /-- Evaluate a deterministic assignment to a location that is not a variable, write it with
+  the state's `Write`, and emit no observation. -/
+  | eval_set_loc :
+    P.toIdent? loc = none →
+    eval f σ e = .some v →
+    Write f σ loc v σ' →
+    WellFormedSemanticEvalVar (P := P) f →
+    EvalCmdLocStateE store eval Init Update Write f σ (.set loc (.det e) md) σ' []
+  /-- Write an arbitrary value to a location that is not a variable, and emit no
+  observation. -/
+  | eval_set_loc_nondet :
+    P.toIdent? loc = none →
+    Write f σ loc v σ' →
+    WellFormedSemanticEvalVar (P := P) f →
+    EvalCmdLocStateE store eval Init Update Write f σ (.set loc .nondet md) σ' []
+
+/-- A command whose variable writes are all impossible leaves the state unchanged. -/
+theorem EvalCmdStateE.noWrite_state {P : PureExpr} [HasFvar P] [HasBool P] {S : Type _}
+    {store : S → SemanticStore P} {eval : P.Factory → S → P.Expr → Option P.Val}
+    {f : P.Factory} {σ σ' : S} {c : Cmd P} {evs : Trace P}
+    (h : EvalCmdStateE P store eval (fun _ _ _ _ => False) (fun _ _ _ _ => False) f σ c σ' evs) :
+    σ' = σ := by
+  cases h
+  all_goals first | rfl | (exfalso; assumption)
+
+/-- No base command rule of `EvalCmdStateE` assigns a location that is not a variable. -/
+theorem EvalCmdStateE.not_set_loc {P : PureExpr} [HasFvar P] [HasBool P] {S : Type _}
+    {store : S → SemanticStore P} {eval : P.Factory → S → P.Expr → Option P.Val}
+    {Init Update : S → P.Ident → P.Val → S → Prop} {f : P.Factory} {σ σ' : S}
+    {loc : P.Location} {rhs : ExprOrNondet P} {md : MetaData P} {evs : Trace P}
+    (hn : P.toIdent? loc = none)
+    (h : EvalCmdStateE P store eval Init Update f σ (.set loc rhs md) σ' evs) : False := by
+  generalize hc : Cmd.set loc rhs md = c at h
+  cases h
+  all_goals first
+    | (simp only [Cmd.set.injEq] at hc; obtain ⟨rfl, -, -⟩ := hc; simp [P.toIdent?_ofIdent] at hn)
+    | (simp at hc)
 
 /-! The rules of `EvalCmdE`: `EvalCmdStateE`'s rules with their premises stated on the store.
 
@@ -434,7 +493,7 @@ abbrev EvalCmdE.eval_set {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
     UpdateState P σ x v σ' →
     HasVal.valueOfStoredTy (P := P) f σ x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdE P f σ (.set x (.det e) md) σ' [] :=
+    EvalCmdE P f σ (.set (P.ofIdent x) (.det e) md) σ' [] :=
   EvalCmdStateE.eval_set (store := fun σ => σ)
 
 /-- Assign an arbitrary value and emit no observation. -/
@@ -444,7 +503,7 @@ abbrev EvalCmdE.eval_set_nondet {P : PureExpr} [HasFvar P] [HasBool P] {σ : Sem
     UpdateState P σ x v σ' →
     HasVal.valueOfStoredTy (P := P) f σ x v →
     WellFormedSemanticEvalVar (P := P) f →
-    EvalCmdE P f σ (.set x .nondet md) σ' [] :=
+    EvalCmdE P f σ (.set (P.ofIdent x) .nondet md) σ' [] :=
   EvalCmdStateE.eval_set_nondet (store := fun σ => σ)
 
 /-- Preserve the store and emit the captured assertion condition. -/

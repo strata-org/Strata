@@ -77,19 +77,19 @@ private theorem succMapWith_getD {B : Type} (succs : B → List String) :
 
 /-- The successors the successor map gives a label are the targets of its block, in a CFG with
     unique labels. -/
-theorem succMap_getD_lookup {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nodup)
+theorem succMap_getD_lookup {g : CFG String (BasicBlock String CmdT P)} (hnd : g.labels.Nodup)
     (l : String) :
     g.succMap.getD l [] = match g.blocks.lookup l with
       | some b => b.transfer.targets
       | none => [] := by
-  have h := succMapWith_getD (fun (b : DetBlock String CmdT P) => b.transfer.targets) g.blocks {}
+  have h := succMapWith_getD (fun (b : BasicBlock String CmdT P) => b.transfer.targets) g.blocks {}
     l hnd
   unfold CFG.succMap CFG.succMapWith
   rw [h]
   cases g.blocks.lookup l <;> simp
 
 /-- Every predecessor the predecessor map lists jumps to the label. -/
-theorem of_mem_predMap {g : CFG String (DetBlock String CmdT P)} {x y : String}
+theorem of_mem_predMap {g : CFG String (BasicBlock String CmdT P)} {x y : String}
     (h : x ∈ g.predMap.getD y []) :
     ∃ blk, (x, blk) ∈ g.blocks ∧ y ∈ blk.transfer.targets := by
   unfold CFG.predMap CFG.predMapWith at h
@@ -102,7 +102,7 @@ theorem of_mem_predMap {g : CFG String (DetBlock String CmdT P)} {x y : String}
     refine ⟨_, ?_, h⟩
     have hempty := forIn_id_inv (fun _ (m : Std.HashMap String (List String)) =>
       ∀ y, m.getD y [] = [])
-      (fun (x : String × DetBlock String CmdT P) (st : Std.HashMap String (List String)) =>
+      (fun (x : String × BasicBlock String CmdT P) (st : Std.HashMap String (List String)) =>
         (if x.fst ∈ st then pure (ForInStep.yield st) else pure (ForInStep.yield (st.insert x.fst
             [])) :
           Id _)) g.blocks [] ∅ (by simp) ?_
@@ -112,7 +112,7 @@ theorem of_mem_predMap {g : CFG String (DetBlock String CmdT P)} {x y : String}
       · exact ⟨m, by simp [ha], hm⟩
       · refine ⟨m.insert a.1 [], by simp [ha], fun y => ?_⟩
         rw [Std.HashMap.getD_insert]; split <;> simp [hm]
-  have hinv : ∀ (bs : List (String × DetBlock String CmdT P))
+  have hinv : ∀ (bs : List (String × BasicBlock String CmdT P))
       (m : Std.HashMap String (List String)),
       (∀ y z, z ∈ m.getD y [] → ∃ blk, (z, blk) ∈ g.blocks ∧ y ∈ blk.transfer.targets) →
       (∀ lb ∈ bs, lb ∈ g.blocks) →
@@ -356,7 +356,7 @@ private theorem bfs_complete (succs : Std.HashMap String (List String)) (e : Str
   exact key e (.inl rfl) v hv
 
 /-- A label with a successor is the label of a block. -/
-private theorem succMap_live {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nodup) :
+private theorem succMap_live {g : CFG String (BasicBlock String CmdT P)} (hnd : g.labels.Nodup) :
     ∀ u, g.succMap.getD u [] ≠ [] → u ∈ g.labels := by
   intro u hu
   rw [succMap_getD_lookup hnd] at hu
@@ -365,7 +365,7 @@ private theorem succMap_live {g : CFG String (DetBlock String CmdT P)} (hnd : g.
   · exact absurd rfl hu
 
 /-- The labels a walk from the entry reaches are reachable. -/
-theorem reachableLabels_contains_of_reflTrans {g : CFG String (DetBlock String CmdT P)} {v : String}
+theorem reachableLabels_contains_of_reflTrans {g : CFG String (BasicBlock String CmdT P)} {v : String}
     (hnd : g.labels.Nodup)
     (h : ReflTrans (Edge g.succMap) g.entry v) : g.reachableLabels.contains v = Bool.true := by
   have hL := succMap_live hnd
@@ -377,7 +377,7 @@ theorem reachableLabels_contains_of_reflTrans {g : CFG String (DetBlock String C
   · simp [hc]
 
 /-- A reachable label is reached by a walk from the entry. -/
-theorem reflTrans_of_reachableLabels_contains {g : CFG String (DetBlock String CmdT P)} {v : String}
+theorem reflTrans_of_reachableLabels_contains {g : CFG String (BasicBlock String CmdT P)} {v : String}
     (hnd : g.labels.Nodup)
     (h : g.reachableLabels.contains v = Bool.true) : ReflTrans (Edge g.succMap) g.entry v := by
   unfold CFG.reachableLabels at h
@@ -431,7 +431,7 @@ theorem Walk.extend_avoid {succs : Std.HashMap String (List String)} {e h : Stri
     · exact hx u hu
 
 /-- An edge from `u` comes from the block of `u`. -/
-theorem Edge.block {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nodup) {u v : String}
+theorem Edge.block {g : CFG String (BasicBlock String CmdT P)} (hnd : g.labels.Nodup) {u v : String}
     (h : Edge g.succMap u v) : ∃ blk, g.blocks.lookup u = some blk ∧ v ∈ blk.transfer.targets := by
   unfold Edge at h
   rw [succMap_getD_lookup hnd] at h
@@ -440,7 +440,7 @@ theorem Edge.block {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nod
   · cases h
 
 /-- In a CFG with distinct labels, the edges of the successor map are the jumps of the graph. -/
-theorem edge_iff_jump {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nodup)
+theorem edge_iff_jump {g : CFG String (BasicBlock String CmdT P)} (hnd : g.labels.Nodup)
     {u v : String} : Edge g.succMap u v ↔ Jump g u v := by
   refine ⟨Edge.block hnd, fun ⟨b, hb, hv⟩ => ?_⟩
   unfold Edge
@@ -449,7 +449,7 @@ theorem edge_iff_jump {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.
 
 /-- In a CFG with distinct labels, a label reached along jumps is reached along the successor
     map. -/
-theorem Reaches.of_jumps {g : CFG String (DetBlock String CmdT P)} (hnd : g.labels.Nodup)
+theorem Reaches.of_jumps {g : CFG String (BasicBlock String CmdT P)} (hnd : g.labels.Nodup)
     {a b : String} (h : ReflTrans (Jump g) a b) : Reaches g.succMap a b := by
   have hE : ReflTrans (Edge g.succMap) a b := by
     induction h with
@@ -465,7 +465,7 @@ variable {P : PureExpr} {CmdT : Type}
 
 /-- The back edges `backEdges` finds run from a reachable block to a target dominating it. -/
 theorem mem_backEdges {dom : Dom.DomMap} {reach : Std.HashSet String}
-    {g : CFG String (DetBlock String CmdT P)}
+    {g : CFG String (BasicBlock String CmdT P)}
     {t : String} {srcs : Array String} {b : String}
     (h : (t, srcs) ∈ (backEdges dom reach g).toList) (hb : b ∈ srcs.toList) :
     reach.contains b = Bool.true ∧ Dom.dominates dom t b = Bool.true ∧

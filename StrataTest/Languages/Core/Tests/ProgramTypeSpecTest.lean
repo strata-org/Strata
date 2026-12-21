@@ -93,7 +93,7 @@ private theorem subst_ren0 :
 
 /-- `x` annotated with the type variable `t`. -/
 private def xAt (t : String) : Expression.Expr :=
-  .fvar Core.valueLoc ⟨"x", ()⟩ (some (.ftvar t))
+  .read Core.valueLoc ⟨"x", ()⟩ (some (.ftvar t))
 
 /-- The procedure `p<t>(x : t) returns (r : t)` with precondition and
     postcondition `(x : t) == (x : t)` and body `var y : t := *`. -/
@@ -113,12 +113,12 @@ private def procAt (t : String) : Procedure :=
 example : (procAt "$__ty0").renameTypeArgs ren0 = procAt "a" := by
   simp [Procedure.renameTypeArgs, Procedure.mapTys, procAt, xAt, ren0, renameTyArgList,
     mapExprTys, mapStmtsTys_cons, mapStmtsTys_nil, mapStmtTys_cmd, mapCmdTys, mapCmdWith,
-    mapLTyTys, ExprOrNondet.map, LExpr.replaceUserProvidedType, subst_ren0]
+    mapLTyTys, ExprOrNondet.map, subst_ren0]
 
 /-- The function `f<t>(x : t) : t := x`. -/
 private def idAt (t : String) : Function :=
   { name := ⟨"f", ()⟩, typeArgs := [t], inputs := [(⟨"x", ()⟩, .ftvar t)],
-    output := .ftvar t, body := some (.fvar Core.valueLoc ⟨"x", ()⟩ none) }
+    output := .ftvar t, body := some (.read Core.valueLoc ⟨"x", ()⟩ none) }
 
 /-- Renaming `$__ty0` to `a` turns `f<$__ty0>` into `f<a>`. -/
 private theorem idAt_rename :
@@ -128,7 +128,7 @@ private theorem idAt_rename :
   simp only [idAt, Option.map_some]
   split
   · simp [ren0, renameTyArgList, subst_ren0]
-  · simp [ren0, renameTyArgList, subst_ren0, LExpr.replaceUserProvidedType]
+  · simp [ren0, renameTyArgList, subst_ren0]
 
 /-- `f<a>(x : a) : a := x` satisfies the typechecker spec for functions in the
     empty type scope. -/
@@ -138,7 +138,7 @@ private theorem idAt_a_hasType {C : LContext CoreLParams} : FuncHasTypeExact C {
         ["a", "a"] := by rfl
   have hvalid : ValidWrittenTy C [] (.ftvar "a") :=
     ⟨.ftvar "a", ⟨.ftvar, .ftvar rfl⟩⟩
-  have hexprs : (idAt "a").exprs = [.fvar Core.valueLoc ⟨"x", ()⟩ none] := by rfl
+  have hexprs : (idAt "a").exprs = [.read Core.valueLoc ⟨"x", ()⟩ none] := by rfl
   have hkeys : (idAt "a").inputs.keys = [⟨"x", ()⟩] := rfl
   have hnodup : (idAt "a").inputs.keys.Nodup := by
     rw [hkeys]
@@ -153,7 +153,7 @@ private theorem idAt_a_hasType {C : LContext CoreLParams} : FuncHasTypeExact C {
     intro e he
     rw [hexprs, List.mem_singleton] at he
     subst he
-    exact ⟨rfl, rfl⟩
+    constructor <;> simp
   refine
     { inputsNodup := hnodup
       typeArgsNodup := by decide
@@ -201,6 +201,7 @@ private theorem idAt_a_hasType {C : LContext CoreLParams} : FuncHasTypeExact C {
     · rw [hb] at ht
       nomatch ht
 
+unseal Lambda.exprAnnotTys in
 /-- The function `f<$__ty0>(x : $__ty0) : $__ty0 := x`, whose type parameter
     has a reserved prefix, satisfies `DeclHasType.func` through its renaming to
     `f<a>`, whenever `f<a>` can be registered, `f` is not a function of `C`, and

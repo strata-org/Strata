@@ -47,16 +47,16 @@ for some `k < n`.
 * `structured_stepKeeps_below`, `cfg_stepKeeps_below`: the same, the memo invariant included,
   as a property every step at a fresh seed keeps (`StepKeeps`), with the path's own counter as
   the bound, to add to a property for `exploreWith_covers_obls` (`StepClosedObls.and`).
-* `exploreWith_fresh`, with `structured_exploreWith_fresh` and `cfg_exploreWith_fresh`: in a run
-  that never merges, every ended path's store and path condition,
-  every recorded obligation and every obligation in the tree mention only symbols below the
-  final counter `Explored.next` (`ExploredBelow`). The explorer seeds each step with its own
-  counter `DState.next`, and raises it past every outcome's counter (`recordStep`); every path
-  still to run has its data below it.
-* `exploreProcWith_fresh`: the same for a procedure's run. Its contract and body mention no
-  name with the prefix the run picks (`procNoSym`: the prefix avoids every name the procedure
-  reads or declares); the start binds each formal to the symbol whose index is its position,
-  below the start counter, the number of formals.
+* `ExploredBelow`: every ended path's store and path condition, every recorded obligation and
+  every obligation in the tree mention only symbols below a counter. The explorer seeds each
+  step with its own counter `DState.next`, and raises it past every outcome's counter
+  (`recordStep`); the paths still to run have their data below it (`InvAt`). That a run's result
+  is `ExploredBelow` its final counter (`exploreWith_fresh`, `exploreProcWith_fresh`) is proved
+  in `PathExplorerMerging`, for every merge policy.
+* `procNoSym`, `procStart_structured_below`, `procStart_cfg_below`: a procedure's contract and
+  body mention no name with the prefix its run picks (the prefix avoids every name the procedure
+  reads or declares), and its run's start binds each formal to the symbol whose index is its
+  position, below the start counter, the number of formals.
 * `denoteEval_agree_below`: two value stores that agree on the symbols below `n` give a term
   below `n` the same denotation.
 
@@ -134,7 +134,7 @@ private theorem symsBelow_iff_getVars {pre : String} {n : Nat} {e : Expression.E
 theorem symsBelow_mkSym (pre : String) {k n : Nat} (ty : LMonoTy) (name : String)
     (hk : k < n) : SymsBelow pre n (mkSym pre k ty name) := by
   intro p hp
-  simp only [mkSym_eq, LExpr.freeVars, List.mem_singleton] at hp
+  simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp
   subst hp
   exact ⟨k, hk, name, rfl⟩
 
@@ -375,8 +375,25 @@ private theorem fr_forM {α : Type} {Pre : Nat → Prop} (f : α → ForkM PUnit
 private theorem symsBelow_negate {pre : String} {n : Nat} {g : Expression.Expr}
     (h : SymsBelow pre n g) : SymsBelow pre n (negate g) := by
   intro p hp
-  simp only [negate, LExpr.freeVars, Core.false, Core.true, List.append_nil] at hp
+  simp only [negate, Core.false, Core.true, LExpr.boolConst, LExpr.freeVars_ite,
+    LExpr.freeVars_const, List.append_nil] at hp
   exact h p hp
+
+/-- An `if` mentions only symbols below `n` when its parts do. -/
+private theorem symsBelow_ite {pre : String} {n : Nat} {m : ExpressionMetadata}
+    {c t e : Expression.Expr} (hc : SymsBelow pre n c) (ht : SymsBelow pre n t)
+    (he : SymsBelow pre n e) : SymsBelow pre n (LExpr.ite m c t e) := by
+  intro p hp
+  simp only [LExpr.freeVars, List.mem_append] at hp
+  rcases hp with (hp | hp) | hp
+  · exact hc p hp
+  · exact ht p hp
+  · exact he p hp
+
+/-- `true` mentions no symbol. -/
+private theorem symsBelow_true {pre : String} {n : Nat} : SymsBelow pre n Core.true := by
+  intro p hp
+  simp [Core.true, LExpr.boolConst] at hp
 
 /-- `choose` gives the symbol at the counter and moves the counter past it. -/
 private theorem fr_choose {Pre : Nat → Prop} (hPre : MonoN Pre) (name : String)
@@ -384,13 +401,7 @@ private theorem fr_choose {Pre : Nat → Prop} (hPre : MonoN Pre) (name : String
     Fr c Pre (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty)
       (fun a n => SymsBelow c.pre n a ∧ Pre n) := by
   intro st hp hs o ho
-  have he : @InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty c
-      st =
-      match ty.toMonoType? with
-      | some mty => [(.ok (mkSym c.pre st.next mty name),
-          { st with next := st.next + 1,
-                    choices := .sym (mkSym c.pre st.next mty name) :: st.choices })]
-      | none => [(.stop .illTypedValue, st)] := rfl
+  have he := choose_eq c name F σ ty c st
   rw [he] at ho
   split at ho
   · rename_i mty _
@@ -445,21 +456,21 @@ private theorem Replaced.symsBelow {pre : String} {n : Nat} {defs : List Def}
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with hp | hp
-    · exact ihf (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact iha (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihf (fun q hq => he q (by simp [hq])) p hp
+    · exact iha (fun q hq => he q (by simp [hq])) p hp
   | ite _ _ _ ihc iht ihf =>
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with (hp | hp) | hp
-    · exact ihc (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact iht (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ihf (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihc (fun q hq => he q (by simp [hq])) p hp
+    · exact iht (fun q hq => he q (by simp [hq])) p hp
+    · exact ihf (fun q hq => he q (by simp [hq])) p hp
   | eq _ _ ihx ihy =>
     intro he p hp
     simp only [LExpr.freeVars, List.mem_append] at hp
     rcases hp with hp | hp
-    · exact ihx (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
-    · exact ihy (fun q hq => he q (by simp [LExpr.freeVars, hq])) p hp
+    · exact ihx (fun q hq => he q (by simp [hq])) p hp
+    · exact ihy (fun q hq => he q (by simp [hq])) p hp
 
 /-- The rewrite over a path's named values (`Memo.rewrite`) keeps a term below the counter. -/
 private theorem PathBelow.rewrite {pre : String} {n : Nat} {st : PathState}
@@ -524,15 +535,8 @@ private theorem fr_branch {Pre : Nat → Prop} (F : Lambda.Factory CoreLParams)
     Fr c Pre (@InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g)
       (fun _ => Pre) := by
   intro st hp hs o ho
-  have he : @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g c st =
-      let g := st.memo.rewrite g
-      if pcContains (pcExprs st.pc) g then [(.ok true, st)]
-      else if pcRefutes (pcExprs st.pc) g then [(.ok false, st)]
-      else
-        [(.ok true,
-          { st with pc := (toString f!"<label_ite_cond_true: {g.eraseTypes}>", g, #[]) :: st.pc }),
-         (.ok false, { st with pc := (toString f!"<label_ite_cond_false: !({g.eraseTypes})>",
-            negate g, #[]) :: st.pc })] := rfl
+  have he : @InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g c st = _ :=
+      forkBranch_eq c F σ g c st
   rw [he] at ho
   dsimp only at ho
   have hg' : SymsBelow c.pre st.next (st.memo.rewrite g) := hs.rewrite (hg _ hp)
@@ -638,7 +642,7 @@ private theorem fr_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
       cases e with
       | det e =>
         simp only [guardNoSym] at hb
-        dsimp only
+        dsimp only [InterpMeter.evalE_unmetered]
         split
         · exact fr_throw _
         · split
@@ -659,7 +663,7 @@ private theorem fr_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
       cases e with
       | det e =>
         simp only [guardNoSym] at hb
-        dsimp only
+        dsimp only [InterpMeter.evalE_unmetered]
         split
         · exact fr_throw _
         · rename_i old hold
@@ -814,13 +818,13 @@ private theorem record_parent (fr : @ScopeFrame Expression (symLang c)) (cmd? : 
 private theorem fr_resolveGuard {Pre : Nat → Prop} (hPre : MonoN Pre) (fuel : Nat)
     (env : @IEnv Expression (symLang c)) (g : ExprOrNondet Expression)
     (hg : guardNoSym c.pre g = true) (hPE : ∀ n, Pre n → EnvBelow c n env) :
-    Fr c Pre (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ fuel env g)
+    Fr c Pre (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ _ fuel env g)
       (fun _ => Pre) := by
   cases g with
   | det e =>
     simp only [guardNoSym] at hg
     unfold resolveGuard
-    dsimp only
+    dsimp only [InterpMeter.evalE_unmetered]
     split
     · rename_i v hv
       split
@@ -831,7 +835,7 @@ private theorem fr_resolveGuard {Pre : Nat → Prop} (hPre : MonoN Pre) (fuel : 
     · exact fr_throw _
   | nondet =>
     unfold resolveGuard
-    dsimp only
+    dsimp only [InterpMeter.evalE_unmetered]
     refine fr_bind (fr_choose hPre _ _ _ _) fun v => ?_
     split
     · exact fr_pure _ fun _ h => h.2
@@ -842,7 +846,7 @@ private theorem fr_resolveGuard {Pre : Nat → Prop} (hPre : MonoN Pre) (fuel : 
     `CfgBelow` theirs. -/
 private theorem fr_stepInterp (fuel : Nat) (k : StmtConfig c) :
     Fr c (fun n => CfgBelow c n k)
-      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
         (symStepCmd c) fuel k)
       (fun k' n => CfgBelow c n k') := by
   induction k with
@@ -879,7 +883,6 @@ private theorem fr_stepInterp (fuel : Nat) (k : StmtConfig c) :
           Block.allSubstmts_nil]⟩
       · exact h.2
     | exit l md => exact fr_pure _ fun _ h => h.2
-    | typeDecl _ _ => exact fr_pure _ fun _ h => h.2
   | stmts ss env =>
     match ss with
     | [] => exact fr_pure _ fun _ h => h.2
@@ -928,9 +931,9 @@ private theorem fr_stepInterp (fuel : Nat) (k : StmtConfig c) :
 /-! ## CFG configurations -/
 
 /-- A block's transfer mentions no name with the symbol prefix. -/
-def transferNoSym (pre : String) : DetTransferCmd String Expression → Bool
+def transferNoSym (pre : String) : TransferCmd String Expression → Bool
   | .condGoto p _ _ _ => exprNoSym pre p
-  | .finish _ => true
+  | .finish _ | .nondetGoto .. => true
 
 /-- No command or transfer of a block of `g` mentions a name with the symbol prefix. -/
 def CFGNoSym (pre : String) (g : Core.DetCFG) : Prop :=
@@ -958,7 +961,7 @@ theorem BlockCfgBelow.mono {n m : Nat} (hnm : n ≤ m) {k : BlockConfig c}
     configurations `BlockCfgBelow` theirs. -/
 private theorem fr_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
     Fr c (fun n => BlockCfgBelow c n k)
-      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _
+      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
         (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k)
       (fun k' n => BlockCfgBelow c n k') := by
   cases k with
@@ -988,7 +991,7 @@ private theorem fr_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
     | nil =>
       cases tr with
       | condGoto p lt lf md =>
-        simp only [stepInterpCFG]
+        simp only [stepInterpCFG, InterpMeter.evalE_unmetered]
         split
         · rename_i v hv
           split
@@ -998,6 +1001,15 @@ private theorem fr_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
               fr_pure _ fun n h => ⟨h.1, h.2.2.2⟩
             exact symEval_symsBelow h.2.2.2.2 h.2.2.2.1 h.2.2.1 hv
         · exact fr_throw _
+      | nondetGoto lt lf md =>
+        simp only [stepInterpCFG]
+        refine fr_bind (fr_choose (fun _ _ hnm h => BlockCfgBelow.mono hnm h) _ _ _ _)
+          fun v => ?_
+        split
+        · exact fr_pure _ fun n h => ⟨h.2.1, h.2.2.2.2⟩
+        · exact fr_pure _ fun n h => ⟨h.2.1, h.2.2.2.2⟩
+        · exact fr_bind (fr_branch _ _ _ fun n h => h.1) fun _ =>
+            fr_pure _ fun n h => ⟨h.2.1, h.2.2.2.2⟩
       | finish md => exact fr_pure _ fun _ h => h.2.2.2
   | terminal ρ => exact fr_pure _ fun _ h => h
 
@@ -1388,119 +1400,6 @@ private theorem foldr_fresh {R : Run scfg C σ} (hpol : R.pol = MergePolicy.neve
         · exact Or.inr ⟨t', List.mem_cons_of_mem _ ht', h'⟩
       · exact Or.inr ⟨t, List.mem_cons_self .., h⟩
 
-/-! ### A step -/
-
-/-- Under the policy that never merges, ending a path that has
-    `P` and a path condition below the counter keeps `InvAt`. -/
-private theorem endPath_fresh {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) {P : C → Nat → Prop}
-    (henv : ∀ k n, P k n → StoreBelow scfg.pre n (IEnv.ofSym (R.sh.env k)).store.get)
-    (s : DState C σ) (e : Entry C σ) (status : NodeStatus) (hs : s.WF)
-    (hI : InvAt (scfg := scfg) P s.next s) (hE : P e.cfg s.next ∧ StateBelow scfg.pre s.next e.st) :
-    InvAt (scfg := scfg) P (endPath R s e status).next (endPath R s e status) := by
-  obtain ⟨hn, hen, hl⟩ := endPath_keys hpol hcol s e status hs
-  obtain ⟨ho, hnx⟩ := endPath_frame (R := R) hpol s e status
-  rw [hnx]
-  refine ⟨fun k hk => hI.1 k (hl.mem_iff.1 hk), fun en h => ?_, fun co h => hI.2.2.1 co (ho ▸ h),
-    hn ▸ nodesBelow_setStatus _ _ hI.2.2.2⟩
-  rw [hen] at h
-  rcases Array.mem_push.1 h with h | rfl
-  · exact hI.2.1 en h
-  · exact ⟨henv _ _ hE.1, hE.2.1⟩
-
-/-- Under the policy that never merges, advancing a path that
-    has `P` and a path condition below the counter keeps `InvAt` at the new counter, when steps
-    keep `P` (`StepFresh`) and `P` gives a store below the counter. -/
-private theorem stepPath_fresh {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) {P : C → Nat → Prop}
-    (hPm : ∀ k n m, n ≤ m → P k n → P k m) (hstep : StepFresh R.sh P)
-    (henv : ∀ k n, P k n → StoreBelow scfg.pre n (IEnv.ofSym (R.sh.env k)).store.get)
-    (s : DState C σ) (e : Entry C σ) (hs : s.WF) (he : ∀ j ∈ e.joins, j.fork < s.waiting.size)
-    (hI : InvAt (scfg := scfg) P s.next s) (hE : P e.cfg s.next ∧ StateBelow scfg.pre s.next e.st) :
-    s.next ≤ (stepPath R s e).next ∧
-      InvAt (scfg := scfg) P (stepPath R s e).next (stepPath R s e) := by
-  unfold stepPath
-  split
-  · rename_i status _
-    exact ⟨Nat.le_of_eq (endPath_frame (R := R) hpol s e status).2.symm,
-      endPath_fresh hpol hcol henv s e status hs hI hE⟩
-  · split
-    · exact ⟨Nat.le_of_eq (endPath_frame (R := R) hpol s e _).2.symm,
-        endPath_fresh hpol hcol henv s e _ hs hI hE⟩
-    · rename_i b _
-      dsimp only
-      generalize houts : R.sh.step (b + 1) e.cfg scfg (stepInput R.sh e.cfg e.st s.next)
-        = outs
-      split
-      · exact ⟨Nat.le_of_eq (endPath_frame (R := R) hpol s e _).2.symm,
-          endPath_fresh hpol hcol henv s e _ hs hI hE⟩
-      have hout : ∀ x ∈ outs, s.next ≤ x.2.next ∧ PathBelow scfg.pre x.2.next x.2 ∧
-          ∀ k', x.1 = .ok k' → P k' x.2.next := by
-        rw [← houts]; exact hstep (b + 1) s.next e.cfg e.st hE.1 hE.2
-      have hN : s.next ≤ (recordStep R s e outs).next ∧
-          ∀ x ∈ outs, x.2.next ≤ (recordStep R s e outs).next := by
-        unfold recordStep
-        exact foldl_max_le _ (fun n x => ⟨Nat.le_max_left _ _, Nat.le_max_right _ _⟩) outs _
-      have hw2 : (recordStep R s e outs).WF := hs
-      obtain ⟨_, hw3, _, hj3⟩ := openJoin_ok R.sh (recordStep R s e outs) e outs hw2 he
-      obtain ⟨hn3, he3, hk3⟩ := openJoin_tree R.sh (recordStep R s e outs) e outs
-      have hf3 := openJoin_frame R.sh (recordStep R s e outs) e outs
-      generalize (recordStep R s e outs).next = N at hN hf3
-      generalize hoj : openJoin R.sh (recordStep R s e outs) e outs = oj at hw3 hj3 hn3 he3 hk3 hf3
-      obtain ⟨s3, mkJoin⟩ := oj
-      dsimp only at hw3 hj3 hn3 he3 hk3 hf3 ⊢
-      have hn3' : s3.nodes = s.nodes := hn3
-      have he3' : s3.ended = s.ended := he3
-      have hk3' : s3.liveKeys = s.liveKeys := by unfold DState.liveKeys; rw [hk3]; rfl
-      have ho3' : s3.obls = s.obls := hf3.1
-      have hx3' : s3.next = N := hf3.2
-      have hI' := hI.mono hPm hN.1
-      have hseg : ∀ x ∈ outs, ∀ o ∈ x.2.segment, OblBelow scfg.pre N o := fun x hx o ho =>
-        ((hout x hx).2.1.2 o ho).mono (hN.2 x hx)
-      have hpt := placeInTree_fresh (pre := scfg.pre) s3.nodes e outs (hn3' ▸ hI'.2.2.2) hseg
-      generalize placeInTree s3.nodes e outs = pt at hpt
-      obtain ⟨nodes, targets⟩ := pt
-      dsimp only at hpt ⊢
-      have hw4 : ({ s3 with nodes } : DState C σ).WF := hw3
-      obtain ⟨f1, _, _, f4⟩ := foldr_keys hpol hcol e b outs mkJoin s.nextRegion
-        s3.waiting.size hj3 targets { s3 with nodes } hw4 rfl
-      obtain ⟨g1, g2, g3⟩ := foldr_fresh hpol hcol e b outs mkJoin s.nextRegion
-        s3.waiting.size hj3 targets { s3 with nodes } hw4 rfl
-      generalize targets.foldr (placeTarget R e b outs mkJoin s.nextRegion) { s3 with nodes } = u
-        at f1 f4 g1 g2 g3 ⊢
-      have hu : u.next = N := g1.trans hx3'
-      rw [hu]
-      refine ⟨hN.1, fun k hk => ?_, fun en hen => ?_, fun co hco => ?_,
-        nodesBelow_of_po f1 hpt.1⟩
-      · rcases List.mem_append.1 (f4.mem_iff.1 hk) with hk | hk
-        · obtain ⟨t, ht, hkt⟩ := List.mem_flatMap.1 hk
-          have hto := hpt.2 t ht
-          obtain ⟨_, h2, h3⟩ := hout _ hto
-          obtain ⟨o, st, i, side⟩ := t
-          cases o with
-          | ok c' =>
-            simp only [outKeys] at hkt
-            split at hkt
-            · simp only [List.mem_singleton] at hkt
-              subst hkt
-              exact ⟨hPm _ _ _ (hN.2 _ hto) (h3 c' rfl), h2.stateBelow.mono (hN.2 _ hto)⟩
-            · simp at hkt
-          | stop r => simp [outKeys] at hkt
-        · have hk' : k ∈ s.liveKeys := by rw [← hk3']; exact hk
-          exact hI'.1 k hk'
-      · rcases g3 en hen with h | ⟨t, ht, h2, h1⟩
-        · exact hI'.2.1 en (he3' ▸ h)
-        · have hto := hpt.2 t ht
-          refine ⟨?_, ?_⟩
-          · rcases h1 with h1 | ⟨c', hc', h1⟩
-            · exact h1 ▸ (henv _ _ hE.1).mono hN.1
-            · exact h1 ▸ (henv _ _ ((hout _ hto).2.2 c' hc')).mono (hN.2 _ hto)
-          rw [h2]
-          exact PcBelow.mono (hout _ hto).2.1.pc (hN.2 _ hto)
-      · rcases g2 co hco with h | ⟨t, ht, h⟩
-        · exact hI'.2.2.1 co (ho3' ▸ h)
-        · exact hseg _ (hpt.2 t ht) _ h
-
 /-! ### The run -/
 
 /-- Recording the paths still to run when the run stops early keeps `InvAt` and the counter. -/
@@ -1558,107 +1457,6 @@ private theorem exploredBelow_finish {P : C → Nat → Prop} {s : DState C σ}
     (h : InvAt (scfg := scfg) P s.next s) : ExploredBelow scfg.pre s.next (finishF s) :=
   ⟨h.2.1, h.2.2.1, h.2.2.2⟩
 
-/-- Under the policy that never merges, the explorer's loop
-    from a state `InvAt` its counter ends with a result `ExploredBelow` its counter, which is at
-    least the start's. -/
-private theorem go_fresh {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) {P : C → Nat → Prop}
-    (hPm : ∀ k n m, n ≤ m → P k n → P k m) (hstep : StepFresh R.sh P)
-    (henv : ∀ k n, P k n → StoreBelow scfg.pre n (IEnv.ofSym (R.sh.env k)).store.get) :
-    ∀ (fuel : Nat) (s : DState C σ), s.WF → InvAt (scfg := scfg) P s.next s →
-      s.next ≤ (exploreWith.go R.sh R finishF fuel s).next ∧
-      ExploredBelow scfg.pre (exploreWith.go R.sh R finishF fuel s).next
-        (exploreWith.go R.sh R finishF fuel s) := by
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro s _ hI
-    simp only [exploreWith.go, hcol]
-    obtain ⟨h1, h2⟩ := markUnfinished_fresh R.sh henv s .outOfWork hI
-    refine ⟨Nat.le_of_eq h2.symm, ?_⟩
-    rw [← h2] at h1
-    exact exploredBelow_finish h1
-  | succ fuel ih =>
-    intro s hs hI
-    simp only [exploreWith.go, hcol]
-    split
-    · obtain ⟨h1, h2⟩ := markUnfinished_fresh R.sh henv s .overPathLimit hI
-      refine ⟨Nat.le_of_eq h2.symm, ?_⟩
-      rw [← h2] at h1
-      exact exploredBelow_finish h1
-    · split
-      · split
-        · exact ⟨Nat.le_refl _, exploredBelow_finish hI⟩
-        · obtain ⟨hn, he, hl⟩ := releaseWaiting_live (·.key) (fun _ _ => rfl) s hs
-          obtain ⟨ho, hx⟩ := releaseWaiting_frame s
-          have hI' : InvAt (scfg := scfg) P (releaseWaiting s).next (releaseWaiting s) := by
-            rw [hx]
-            exact ⟨fun k hk => hI.1 k (hl.mem_iff.1 hk), he ▸ hI.2.1,
-              fun co hco => hI.2.2.1 co (ho ▸ hco), hn ▸ hI.2.2.2⟩
-          obtain ⟨h1, h2⟩ := ih _ (releaseWaiting_ok s hs).2 hI'
-          exact ⟨hx ▸ h1, h2⟩
-      · rename_i e rest hwork
-        let s0 : DState C σ := { s with work := rest }
-        have hkeys : s.liveKeys = e.key :: s0.liveKeys := by
-          simp [DState.liveKeys, DState.live, hwork, s0]
-        have hs0 : s0.WF := ⟨hs.1, fun x hx => hs.2 x (by
-          simp only [DState.live, hwork, List.mem_append, List.mem_cons, s0] at hx ⊢
-          rcases hx with h | h
-          · exact Or.inl (Or.inr h)
-          · exact Or.inr h)⟩
-        have he : ∀ j ∈ e.joins, j.fork < s0.waiting.size :=
-          hs.2 e (by simp [DState.live, hwork])
-        have hI0 : InvAt (scfg := scfg) P s0.next s0 :=
-          ⟨fun k hk => hI.1 k (hkeys ▸ List.mem_cons_of_mem _ hk), hI.2.1, hI.2.2.1, hI.2.2.2⟩
-        have hE := hI.1 e.key (hkeys ▸ List.mem_cons_self ..)
-        have hcl : StepClosed R.sh (fun _ _ => False) (fun _ _ => False) :=
-          fun _ _ h => h.elim
-        obtain ⟨_, hw1, _⟩ := stepPath_ok hpol hcol hcl s0 e hs0 he
-        obtain ⟨g1, g2⟩ := stepPath_fresh hpol hcol hPm hstep henv s0 e hs0 he hI0 hE
-        obtain ⟨h1, h2⟩ := ih _ hw1 g2
-        exact ⟨Nat.le_trans g1 h1, h2⟩
-
-/-- **Freshness of the explorer, under `per-path`.** The final counter is at least the start's,
-    and every ended path's store and path condition, every recorded obligation and every
-    obligation in the tree mention only symbols below it (`ExploredBelow`; not
-    `Result.unreached`). Given, for a run that never merges:
-    * the start has no open joins (`hj`);
-    * `P` is monotone in the counter (`hPm`), steps keep it (`hstep`, `StepFresh`), and it gives
-      a store below the counter (`henv`);
-    * the start's configuration has `P`, and its path condition and definitions are below its
-      counter, with a memo that records only definitions (`hstart`, `hst`, `StateBelow`).
-
-    This bounds the symbols; it does not say that different paths' symbols differ. -/
-theorem exploreWith_fresh {sh : ProcBodyShape scfg C} {maxSteps : Nat} {start : Entry C σ}
-    {cl : ExplorerClient σ} {proc : String}
-    (hj : start.joins = []) {P : C → Nat → Prop} (hPm : ∀ k n m, n ≤ m → P k n → P k m)
-    (hstep : StepFresh sh P)
-    (henv : ∀ k n, P k n → StoreBelow scfg.pre n (IEnv.ofSym (sh.env k)).store.get)
-    (hstart : P start.cfg start.st.next) (hst : StateBelow scfg.pre start.st.next start.st) :
-    start.st.next ≤ (exploreWith sh maxSteps start cl .never proc).next ∧
-      ExploredBelow scfg.pre (exploreWith sh maxSteps start cl .never proc).next
-        (exploreWith sh maxSteps start cl .never proc) := by
-  have h := go_fresh (R := { sh, cl, pol := .never, proc }) rfl rfl hPm hstep henv maxSteps
-    { work := [start], nodes := #[{ parent := none, cond := none }], next := start.st.next }
-    ⟨rfl, fun x hx j hjx => by
-      simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
-        or_false] at hx
-      subst hx; simp [hj] at hjx⟩
-    ⟨fun k hk => by
-      simp only [DState.liveKeys, DState.live, List.flatten_nil, List.append_nil,
-        List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hk
-      subst hk; exact ⟨hstart, hst⟩,
-     fun en hen => by simp at hen,
-     fun co hco => by simp at hco,
-     fun k nd hk o ho => by
-      cases k with
-      | zero =>
-        simp only [List.getElem?_toArray, List.getElem?_cons_zero, Option.some.injEq] at hk
-        subst hk; simp at ho
-      | succ k => simp at hk⟩
-  unfold exploreWith
-  exact h
-
 /-! ### Structured and CFG bodies -/
 
 /-- The leaf environment of a configuration `CfgBelow` the counter is `EnvBelow` it. -/
@@ -1674,6 +1472,30 @@ private theorem CfgBelow.getEnv {c : ExploreCfg} {n : Nat} :
   | seq _ _ ih => exact fun h => ih h.1
   | seqs _ _ ih => exact fun h => ih h
 
+/-- The innermost configuration of one `CfgBelow` the counter is `CfgBelow` it. -/
+private theorem CfgBelow.deepest {scfg : ExploreCfg} {n : Nat} :
+    ∀ {k : StmtConfig scfg}, CfgBelow scfg n k → CfgBelow scfg n (deepest k) := by
+  intro k
+  induction k with
+  | block _ _ _ ih => exact fun h => ih h.2
+  | seq _ _ ih => exact fun h => ih h.1
+  | seqs _ _ ih => exact fun h => ih h
+  | _ => exact fun h => h
+
+/-- Replacing the innermost configuration by a terminal one with an environment below the
+    counter keeps `CfgBelow`. -/
+private theorem CfgBelow.replaceDeepest {scfg : ExploreCfg} {n : Nat}
+    {e : @IEnv Expression (symLang scfg)}
+    (he : EnvBelow scfg n e) :
+    ∀ {k : StmtConfig scfg}, CfgBelow scfg n k →
+      CfgBelow scfg n (replaceDeepest k (@IConfig.terminal _ (symLang scfg) _ e)) := by
+  intro k
+  induction k with
+  | block _ _ _ ih => exact fun h => ⟨h.1, ih h.2⟩
+  | seq _ _ ih => exact fun h => ⟨ih h.1, h.2⟩
+  | seqs _ _ ih => exact fun h => ih h
+  | _ => exact fun _ => he
+
 /-- The environment of a configuration `BlockCfgBelow` the counter is `EnvBelow` it. -/
 private theorem BlockCfgBelow.env {c : ExploreCfg} {n : Nat} {k : BlockConfig c}
     (h : BlockCfgBelow c n k) : EnvBelow c n (@ICFGConfig.env _ _ _ (symLang c) k) := by
@@ -1681,43 +1503,6 @@ private theorem BlockCfgBelow.env {c : ExploreCfg} {n : Nat} {k : BlockConfig c}
   | atBlock => exact h.2
   | inBlock => exact h.2.2.2
   | terminal => exact h
-
-/-- **Freshness of the explorer on a structured body, under `per-path`.** The conclusion of
-    `exploreWith_fresh`. Given a start with no open joins (`hj`), a start configuration below
-    the start's counter (`hstart`, `CfgBelow`: also, its statements name no symbol and its
-    factory is well formed) and a path condition and definitions below it, with a memo that
-    records only definitions (`hst`, `StateBelow`). -/
-theorem structured_exploreWith_fresh {maxSteps : Nat} {start : Entry (StmtConfig scfg) σ}
-    {cl : ExplorerClient σ} {proc : String}
-    (hj : start.joins = []) (hstart : CfgBelow scfg start.st.next start.cfg)
-    (hst : StateBelow scfg.pre start.st.next start.st) :
-    start.st.next ≤ (exploreWith (structuredShape scfg) maxSteps start cl .never proc).next ∧
-      ExploredBelow scfg.pre
-        (exploreWith (structuredShape scfg) maxSteps start cl .never proc).next
-        (exploreWith (structuredShape scfg) maxSteps start cl .never proc) :=
-  exploreWith_fresh (P := fun k n => CfgBelow scfg n k) hj
-    (fun _ _ _ h hk => CfgBelow.mono h hk)
-    (fun fuel seed k st hk hpc o ho =>
-      let h := structured_step_seed_fresh fuel seed k st hk hpc.1 hpc.2.1 hpc.2.2 o ho
-      ⟨h.1, h.2.1, h.2.2.1⟩)
-    (fun _ _ hk => (CfgBelow.getEnv hk).1) hstart hst
-
-/-- **Freshness of the explorer on a CFG body, under `per-path`.** As
-    `structured_exploreWith_fresh`, for a start configuration `BlockCfgBelow`. -/
-theorem cfg_exploreWith_fresh {g : Core.DetCFG} {maxSteps : Nat}
-    {start : Entry (BlockConfig scfg) σ} {cl : ExplorerClient σ} {proc : String}
-    (hj : start.joins = [])
-    (hstart : BlockCfgBelow scfg start.st.next start.cfg)
-    (hst : StateBelow scfg.pre start.st.next start.st) :
-    start.st.next ≤ (exploreWith (cfgShape scfg g) maxSteps start cl .never proc).next ∧
-      ExploredBelow scfg.pre (exploreWith (cfgShape scfg g) maxSteps start cl .never proc).next
-        (exploreWith (cfgShape scfg g) maxSteps start cl .never proc) :=
-  exploreWith_fresh (P := fun k n => BlockCfgBelow scfg n k) hj
-    (fun _ _ _ h hk => BlockCfgBelow.mono h hk)
-    (fun fuel seed k st hk hpc o ho =>
-      let h := cfg_step_seed_fresh g fuel seed k st hk hpc.1 hpc.2.1 hpc.2.2 o ho
-      ⟨h.1, h.2.1, h.2.2.1⟩)
-    (fun _ _ hk => (BlockCfgBelow.env hk).1) hstart hst
 
 end Explorer
 
@@ -1853,7 +1638,6 @@ private theorem stmt_noSym {pre : String} :
     exact block_noSym b fun x hx => h x (by
         simp only [List.mem_append] at hx ⊢; rcases hx with hx | hx <;> simp [hx])
   | .exit l md, _ => by rw [Stmt.allSubstmts_exit]; rfl
-  | .typeDecl tc md, _ => by rw [Stmt.allSubstmts_typeDecl]; rfl
 
 /-- A block none of whose read or declared variables is a symbol name mentions none
     (`BlockNoSym`). -/
@@ -1900,13 +1684,6 @@ private theorem mem_getVars_or_input {p : Procedure} {x : CoreIdent} {ws : List 
       subst this
       exact hf)
 
-/-- The variables of a block are those of its statements. -/
-private theorem block_getVars_eq (ss : List Statement) :
-    Block.getVars ss = ss.flatMap Stmt.getVars := by
-  induction ss with
-  | nil => rfl
-  | cons s ss ih => simp [Block.getVars, ih]
-
 /-- The contract and the body of `p` mention no name with the prefix its run picks
     (`procSymPrefix`): `choosePrefix` avoids every name of `procNames p`, which holds the
     formals, their `old` names, and every variable the contract reads and the body reads or
@@ -1943,7 +1720,7 @@ theorem procNoSym (p : Procedure) (extraNames : List String) (tag : String)
       · exact hread x (List.mem_append_right _ (by
           rw [hb]; simp only [Imperative.Body.readVars]
           show x ∈ List.flatMap Stmt.getVars body
-          rw [← block_getVars_eq]; exact hx))
+          rw [← Block.getVars_eq_flatMap]; exact hx))
       · exact hdef x (by rw [hb]; exact hx)
     | cfg g o =>
       intro lb hlb
@@ -1963,6 +1740,7 @@ theorem procNoSym (p : Procedure) (extraNames : List String) (tag : String)
             exact List.mem_flatMap.2 ⟨lb, hlb,
               List.mem_append_left _ (List.mem_append_right _ (by rw [ht]; exact hx))⟩))
         | finish md => rfl
+        | nondetGoto lt lf md => rfl
     | abstract => trivial
 
 /-- Binding each formal in turn to the next symbol of its type keeps `StoreBelow` at the
@@ -2034,7 +1812,8 @@ private theorem posts_noSym {pre : String} {p : Procedure}
   intro c hc
   obtain ⟨⟨l, ch⟩, hx, rfl⟩ := List.mem_map.1 hc
   cases h : ch.attr with
-  | Free => simp only [h]; rfl
+  | Free =>
+    simp [h, cmdNoSym, exprNoSym, HasPassiveCmds.assume, HasBool.tt, Core.true, LExpr.boolConst]
   | Default => simp only [h]; exact hpost _ hx
 
 /-- No formal of `p`, nor its `old` name, is a symbol of its run. -/
@@ -2070,7 +1849,8 @@ private theorem wrapCFG_noSym {pre : String} {g : Core.DetCFG} {pres posts : Lis
     (hg : CFGNoSym pre g) (hpres : ∀ c ∈ pres, cmdNoSym pre c = true)
     (hposts : ∀ c ∈ posts, cmdNoSym pre c = true) : CFGNoSym pre (wrapCFG g pres posts) := by
   have hgoto : ∀ (l : String) (md : MetaData Expression),
-      transferNoSym pre (DetTransferCmd.goto (P := Expression) l md) = true := fun _ _ => rfl
+      transferNoSym pre (TransferCmd.jump (P := Expression) l md) = true := fun _ _ => by
+    simp [transferNoSym, TransferCmd.jump, exprNoSym, HasBool.tt, Core.true, LExpr.boolConst]
   intro lb hlb
   unfold wrapCFG at hlb
   simp only [List.cons_append, List.mem_cons, List.mem_append, List.mem_map,
@@ -2081,7 +1861,7 @@ private theorem wrapCFG_noSym {pre : String} {g : Core.DetCFG} {pres posts : Lis
     dsimp only
     split
     · exact ⟨h1, hgoto _ _⟩
-    · exact ⟨h1, h2⟩
+    all_goals exact ⟨h1, h2⟩
   · exact ⟨List.all_eq_true.2 hposts, rfl⟩
 
 /-- The store a run of `p` starts from (`procStartStore`, under the configuration the run
@@ -2157,35 +1937,6 @@ theorem procStart_cfg_below (cfg : ExploreCfg) (F : Lambda.Factory CoreLParams)
     exact pres_noSym hpre d hd
   · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hc
     exact posts_noSym hpost d hd
-
-/-- **Freshness of `exploreProcWith`, under `per-path`.** Every ended path's store and path
-    condition, every recorded obligation and every obligation in the tree mention only symbols
-    below the run's final counter (`ExploredBelow`), for a run that never merges, given a
-    well-formed factory (`hF`, `FactoryWF`). The procedure's contract and body mention no name
-    with the prefix its run picks (`procNoSym`). -/
-theorem exploreProcWith_fresh {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel : Nat)
-    (F : Lambda.Factory CoreLParams) (p : Procedure) (cl : ExplorerClient σ)
-    (start? : Option σ) (extraNames : List String) (tag : String)
-    (hF : FactoryWF F) (free : Bool := false)
-    (hfree : ProcNamesFree free p := by simp [ProcNamesFree]) :
-    ExploredBelow (procSymPrefix p extraNames tag free)
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag (pol := .never)
-        (procNamesFree := free)).next
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag (pol := .never)
-        (procNamesFree := free)) := by
-  unfold exploreProcWith
-  dsimp only
-  split
-  · rename_i body _ hb
-    exact exploredBelow_result (Result.addUnreached_nodes _ _)
-      (structured_exploreWith_fresh rfl
-        (procStart_structured_below cfg F p extraNames tag hb hF free hfree)
-        ⟨(fun _ h => by cases h), (fun _ h => by cases h), MemoSound.empty _⟩).2
-  · rename_i g _ hb
-    exact exploredBelow_result (Result.addUnreached_nodes _ _)
-      (cfg_exploreWith_fresh rfl (procStart_cfg_below cfg F p extraNames tag hb hF free hfree)
-        ⟨(fun _ h => by cases h), (fun _ h => by cases h), MemoSound.empty _⟩).2
-  · exact ⟨fun _ h => by simp at h, fun _ h => by simp at h, fun _ _ h => by simp at h⟩
 
 end
 

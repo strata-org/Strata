@@ -95,7 +95,7 @@ def stripInline (carriers : List String) (fn : LFunc CoreLParams) : LFunc CoreLP
 
 def withoutInline (carriers : List String) (F : Lambda.Factory CoreLParams) :
     Lambda.Factory CoreLParams :=
-  Factory.ofArray (F.toArray.map (stripInline carriers))
+  FactoryG.ofArray (F.toArray.map (stripInline carriers))
 
 /-! ## The evaluation environments the phase folds in -/
 
@@ -182,7 +182,9 @@ def underBinder (ty : Option LMonoTy) (body : Expression.Expr)
 abbrev NodeRule := Expression.Expr → Option Expression.Expr
 
 /-- Rewrites each node of `e` with the first of `rules` that applies, bottom
-    up, under binders but not in triggers. With `body`, each binder body is
+    up, under binders but not in triggers, and not in a quantifier that binds
+    `LExpr.lazyGuardBinder`, so that evaluating under binders does not unfold the function
+    that `PrecondElim.lazyGuard` guards inside its guard. With `body`, each binder body is
     opened onto a fresh variable, rewritten, and passed through `body`;
     without it, a binder body is rewritten in place, which suits rules that do
     not need closed terms and avoids opening. Also returns whether anything
@@ -190,6 +192,9 @@ abbrev NodeRule := Expression.Expr → Option Expression.Expr
 def rewriteUp (rules : List NodeRule)
     (body : Option (Expression.Expr → Expression.Expr)) (e : Expression.Expr) :
     Expression.Expr × Bool :=
+  if (match e with
+      | .quant _ _ name _ _ _ => name == Lambda.LExpr.lazyGuardBinder | _ => false) then
+    (e, false) else
   let (e', changed) : Expression.Expr × Bool := match e with
     | .quant m k name ty tr b =>
       let (b', c) := match body with
@@ -216,7 +221,7 @@ def rewriteUp (rules : List NodeRule)
       let (e1', c1) := rewriteUp rules body e1
       let (e2', c2) := rewriteUp rules body e2
       if c1 || c2 then (.eq m e1' e2', true) else (e, false)
-    | .const .. | .op .. | .bvar .. | .fvar .. => (e, false)
+    | .const .. | .op .. | .bvar .. | .read .. => (e, false)
   match rules.findSome? (· e') with
   | some v => (v, true)
   | none => (e', changed)
@@ -445,7 +450,7 @@ def trySubstWide (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
     level, closed, on the second expansion pass of `simplifyExpr`. -/
 def tryExpandRecursively (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
   let rebuilt := match e with
-    | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ => e
+    | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ => e
     | .abs _ _ _ _ | .quant _ _ _ _ _ _ => e
     | .app m f a => .app m (tryExpandRecursively ctx f) (tryExpandRecursively ctx a)
     | .eq m a b => .eq m (tryExpandRecursively ctx a) (tryExpandRecursively ctx b)
@@ -498,23 +503,14 @@ def Ctx.record (ctx : Ctx) (x : CoreIdent) (v : Expression.Expr) : Ctx :=
     then ctx
     else { ctx with values := ctx.values.insert x v }
 
-/-- `v` uses a type constructor named in `types`: in a type annotation (`exprAnnotTys`) or in a
-    sort a constant of `v` carries (`LConst.tyRefs`). An empty `types` is checked without walking
-    `v`. -/
-def usesTypes (types : Std.HashSet String) (v : Expression.Expr) : Bool :=
-  !types.isEmpty &&
-    ((exprAnnotTys v).any (fun t => (getTypeRefs t).any types.contains) ||
-      (LExpr.getConsts v).any (fun c => c.tyRefs.any types.contains))
-
 /-- The definitions a set of predecessor contexts agree on: for each variable named in
     `assigned` and not in `scopedNames`, the value every context in `live` records for
-    it, provided they all record the same one, it mentions none of `scopedNames`, and its
-    type annotations use none of the types named in `scopedTypes`.
+    it, provided they all record the same one and it mentions none of `scopedNames`.
 
     Such a value is one the first context records, so the candidates are read off its
     `values`, which bounds the work by what is known rather than by what is written. A
     single written name is looked up in those values instead. -/
-def agreedDefs (live : List Ctx) (assigned scopedNames scopedTypes : Std.HashSet String) :
+def agreedDefs (live : List Ctx) (assigned scopedNames : Std.HashSet String) :
     List (CoreIdent × Expression.Expr) :=
   match live with
   | [] => []
@@ -523,8 +519,7 @@ def agreedDefs (live : List Ctx) (assigned scopedNames scopedTypes : Std.HashSet
       !scopedNames.contains x.name &&
         rest.all (fun (c : Ctx) => match Map.find? c.values x with
                                  | some v' => v'.beqIgnoringMetadata v | none => false) &&
-        !(HasFvars.getFvars (P := Core.Expression) v).any (fun f => scopedNames.contains f.name) &&
-        !usesTypes scopedTypes v
+        !(HasFvars.getFvars (P := Core.Expression) v).any (fun f => scopedNames.contains f.name)
     if assigned.size == 1 then
       assigned.toList.filterMap fun n =>
         let x : CoreIdent := ⟨n, ()⟩
@@ -545,9 +540,9 @@ def recordAgreed (base : Ctx) (agreed : List (CoreIdent × Expression.Expr)) : C
     an `ite` over the path taken, but that would enlarge every later use of the name.
     When nothing was written, nothing is forgotten and nothing can be agreed on. -/
 def Ctx.join (base : Ctx) (live : List Ctx)
-    (assigned scopedNames scopedTypes : Std.HashSet String) : Ctx :=
+    (assigned scopedNames : Std.HashSet String) : Ctx :=
   if assigned.isEmpty then base
-  else recordAgreed (base.invalidate assigned) (agreedDefs live assigned scopedNames scopedTypes)
+  else recordAgreed (base.invalidate assigned) (agreedDefs live assigned scopedNames)
 
 /-- **One base command.** Simplify its expressions in `ctx`, and return the context
     that follows it: a deterministic write records its simplified value, a

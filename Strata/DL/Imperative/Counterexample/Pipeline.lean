@@ -20,9 +20,9 @@ proofs are in `PipelineProps`.
 
 Key definitions: `TargetedPreserves`, `ForwardChainT`, `unitStep`, `levelMaps`,
 `RuntimeLink`, `composeRuntime.step`, `composeRuntime`, `RuntimeLink.toTargeted`,
-`runtimeState`, `runtimeTargeted`, `runtimeUnits`, `LinkPreservesAt`, `LevelsOK`,
-`LinkPreservesAtT`, `LevelsOKT`, `levelChain`, `RuntimeCrossLink`, `composeAcrossRuntime`,
-`CrossPreservesAt`.
+`RuntimeLink.buildWhere`, `runtimeState`, `runtimeTargeted`, `runtimeUnits`, `LinkPreservesAt`,
+`LevelsOK`, `LinkPreservesAtT`, `LevelsOKT`, `levelChain`, `RuntimeCrossLink`,
+`composeAcrossRuntime`, `CrossPreservesAt`.
 -/
 
 namespace Imperative.CexLift
@@ -94,18 +94,19 @@ inductive RuntimeLink (Env U C Tgt : Type) where
 variable {Env : Type}
 
 /-- One step of the runtime fold over a carrier: the state is the outcome lifted so far, the
-    target and the procedure name.  An empty outcome stays empty; an unavailable carrier
-    empties it; a linked carrier lifts at its unit with its link built at the upstream target. -/
+    target and the procedure name.  An empty outcome stays empty, with its reason; an unavailable
+    carrier empties it, for lack of a back-link; a linked carrier lifts at its unit with its link
+    built at the upstream target. -/
 @[expose] def composeRuntime.step [LiftUnit U] (env : Env)
     (st : Outcome C × Tgt × Option String) (runtimeLink : RuntimeLink Env U C Tgt) :
     Outcome C × Tgt × Option String :=
   match st with
   | (outcome, tgt, procName) =>
     match outcome with
-    | ⟨[], none⟩ => (.empty, tgt, procName)
+    | ⟨[], .unconfirmed r⟩ => (⟨[], .unconfirmed r⟩, tgt, procName)
     | _ =>
       match runtimeLink with
-      | .unavailable _ => (.empty, tgt, procName)
+      | .unavailable p => (⟨[], .unconfirmed (.noBackLink p)⟩, tgt, procName)
       | .linked build sourceUnit upstreamTarget =>
         let tgt' := upstreamTarget tgt procName
         let unit := sourceUnit tgt procName
@@ -130,6 +131,33 @@ variable {Env : Type}
   | .linked build _ upstreamTarget | .linkedRenaming build _ upstreamTarget _ =>
     { build := fun t => build t procName env, upstream := fun t => upstreamTarget t procName }
   | .unavailable phase => { build := fun _ => BackLink.empty phase, upstream := fun t => t }
+
+/-- The deferred builder of a carrier; for an unavailable one, the empty back-link it lifts
+    with. -/
+@[expose] def RuntimeLink.builder :
+    RuntimeLink Env U C Tgt → Tgt → Option String → Env → BackLink U C C
+  | .linked build _ _ | .linkedRenaming build _ _ _ => build
+  | .unavailable phase => fun _ _ _ => BackLink.empty phase
+
+/-- The target map of a carrier; the identity for an unavailable one. -/
+@[expose] def RuntimeLink.upstream : RuntimeLink Env U C Tgt → Tgt → Option String → Tgt
+  | .linked _ _ upstreamTarget | .linkedRenaming _ _ upstreamTarget _ => upstreamTarget
+  | .unavailable _ => fun t _ => t
+
+/-- `link` with its builder replaced by the builder of `other` (`RuntimeLink.builder`) at every
+    upstream target and procedure name where `test` is false; its units, target map and renaming
+    are `link`'s. -/
+@[expose] def RuntimeLink.buildWhere (link : RuntimeLink Env U C Tgt)
+    (test : Tgt → Option String → Bool) (other : RuntimeLink Env U C Tgt) :
+    RuntimeLink Env U C Tgt :=
+  match link with
+  | .linked build sourceUnit upstreamTarget =>
+    .linked (fun t n env => if test t n then build t n env else other.builder t n env)
+      sourceUnit upstreamTarget
+  | .linkedRenaming build sourceUnit upstreamTarget rename =>
+    .linkedRenaming (fun t n env => if test t n then build t n env else other.builder t n env)
+      sourceUnit upstreamTarget rename
+  | .unavailable phase => .unavailable phase
 
 /-- The target and procedure name the runtime fold holds when it reaches the carrier just
     upstream of `links`, starting from `(target, procName0)` after the last one. -/
