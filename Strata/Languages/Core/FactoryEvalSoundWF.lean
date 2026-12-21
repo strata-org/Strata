@@ -24,6 +24,8 @@ import all Strata.DL.Lambda.LExprWF
 import all Strata.DL.Lambda.Factory
 import Strata.Util.ListMapProps
 import Strata.DL.Lambda.LExprProps
+public import Strata.DL.Lambda.Denote.EvalParametric
+import Strata.DL.Lambda.DatatypeFactoryParametric
 
 /-! # Program factories meet the conditions of evaluator soundness
 
@@ -37,13 +39,16 @@ factory. When the user functions' bodies call only functions of the factory, the
 brings in only its own operators (`Lambda.FactoryG.OpsClosed`), since `Core.Factory`'s concrete
 evaluators return a constant or one of their arguments. Its evaluators do not read the
 annotations of free variables (`Lambda.FactoryG.EvalAnnotates`), since they read their arguments
-only through constants and literals.
+only through constants and literals. Its evaluators read only literals, or a
+literal first operand of a short-circuit connective, so they are parametric in every name
+(`Lambda.FactoryG.EvalParametric`).
 
 Key definitions: `Core.UserFuncWF`. Key theorems: `Core.programFactory_evalSoundWF`,
 `Core.programFactory_shortCircuitAnnotates`, `Core.programFactory_opsClosed`,
 `Core.factory_evalSoundWF`, `Core.factory_shortCircuitAnnotates`, `Core.factory_opsClosed`,
 `Core.Factory_evalKeepsCtorsIn`, `Core.programFactory_evalAnnotates`, `Core.factory_evalAnnotates`,
-`Core.ConnNames`, `Core.connNames_coreFactory`.
+`Core.ConnNames`, `Core.connNames_coreFactory`,
+`Core.factory_evalParametric`, `Core.programFactory_evalParametric`.
 -/
 
 namespace Core
@@ -74,39 +79,210 @@ private def SCShape (fn : Lambda.LFunc CoreLParams) : Prop :=
         (ceval md opTy (a :: rest)).map (Lambda.LExpr.annotateFvars A)
 
 open Lambda in
+/-- **A factory function's concrete evaluator is parametric** in every name: each successful
+    evaluation on locally closed arguments is an instance, by substituting locally closed
+    expressions for fresh annotated free variables, of one on arguments with no operator. -/
+private def PShape (fn : Lambda.LFunc CoreLParams) : Prop :=
+  ∀ ceval, fn.concreteEval = some ceval → ∀ md opTy args r, ceval md opTy args = some r →
+    (∀ a ∈ args, LExpr.lcAt 0 a = true) →
+    ∃ (look : CoreLParams.Identifier → Option (LExprM CoreLParams))
+      (args₀ : List (LExprM CoreLParams)) (r₀ : LExprM CoreLParams),
+      ceval md opTy args₀ = some r₀ ∧ args = args₀.map (·.substFvarsBy look) ∧
+      r = r₀.substFvarsBy look ∧
+      ∀ e ∈ r₀ :: args₀, e.opAnnots = [] ∧ ∀ x tyo q, (x, tyo) ∈ e.freeVars → look x = some q →
+        LExpr.lcAt 0 q = true ∧ ∀ Δ', LExpr.typeCheck Δ' q = tyo
+
+open Lambda in
+/-- The literal decoder of a type reads only literals. -/
+private class CevalConst (ty : LMonoTy) (V : Type) [LambdaLeanType ty V] : Prop where
+  const : ∀ (e : LExprM CoreLParams) (v : V),
+    LambdaLeanType.cevalTy (ty := ty) CoreLParams e = some v → ∃ m c, e = .const m c
+
+open Lambda in
+private instance : CevalConst .int Int :=
+  ⟨by intro e v h; cases e <;> simp_all [LambdaLeanType.cevalTy, LExpr.denoteInt]⟩
+open Lambda in
+private instance : CevalConst .bool Bool :=
+  ⟨by intro e v h; cases e <;> simp_all [LambdaLeanType.cevalTy, LExpr.denoteBool]⟩
+open Lambda in
+private instance : CevalConst .string Strata.SmtStr :=
+  ⟨by intro e v h; cases e <;> simp_all [LambdaLeanType.cevalTy, LExpr.denoteString]⟩
+open Lambda in
+private instance (n : Nat) : CevalConst (.bitvec n) (BitVec n) :=
+  ⟨by intro e v h; cases e <;> simp_all [LambdaLeanType.cevalTy, LExpr.denoteBitVec]⟩
+open Lambda in
+private instance (c : Strata.Str.Carrier) (ty : LMonoTy) :
+    @CevalConst ty (Strata.Str.StrOf c) (strOfLeanType c ty) :=
+  @CevalConst.mk ty _ (strOfLeanType c ty)
+    (by intro e v h; cases e <;> simp_all [LambdaLeanType.cevalTy, LExpr.denoteStrOf])
+
+open Lambda in
+/-- Arguments that `constArgs?` reads are literals. -/
+private theorem constArgs_const : ∀ {args : List (LExprM CoreLParams)} {cs},
+    LExpr.constArgs? args = some cs → ∀ a ∈ args, ∃ m c, a = (.const m c : LExprM CoreLParams)
+  | [], _, _, _, ha => by cases ha
+  | .const m c :: rest, cs, h, a, ha => by
+    simp only [LExpr.constArgs?, Option.map_eq_some_iff] at h
+    obtain ⟨cs', hcs', -⟩ := h
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact ⟨m, c, rfl⟩
+    · exact constArgs_const hcs' a ha
+  | .op .. :: _, _, h, _, _ | .bvar .. :: _, _, h, _, _ | .read .. :: _, _, h, _, _
+  | .abs .. :: _, _, h, _, _ | .quant .. :: _, _, h, _, _ | .app .. :: _, _, h, _, _
+  | .ite .. :: _, _, h, _, _ | .eq .. :: _, _, h, _, _ => by cases h
+
+open Lambda in
+/-- An evaluation on literals that returns an expression with no operator and no free variable is
+    its own instance. -/
+private theorem pshape_closed {ceval : ConcreteEval CoreLParams} {md opTy args r}
+    (h : ceval md opTy args = some r)
+    (hargs : ∀ a ∈ args, ∃ m c, a = (.const m c : LExprM CoreLParams))
+    (hr : r.opAnnots = [] ∧ r.freeVars = []) :
+    ∃ (look : CoreLParams.Identifier → Option (LExprM CoreLParams))
+      (args₀ : List (LExprM CoreLParams)) (r₀ : LExprM CoreLParams),
+      ceval md opTy args₀ = some r₀ ∧ args = args₀.map (·.substFvarsBy look) ∧
+      r = r₀.substFvarsBy look ∧
+      ∀ e ∈ r₀ :: args₀, e.opAnnots = [] ∧ ∀ x tyo q, (x, tyo) ∈ e.freeVars → look x = some q →
+        LExpr.lcAt 0 q = true ∧ ∀ Δ', LExpr.typeCheck Δ' q = tyo := by
+  refine ⟨fun _ => none, args, r, h,
+    (List.map_congr_left (fun a _ => LExpr.substFvarsBy_none a)).trans (List.map_id' args) |>.symm,
+    (LExpr.substFvarsBy_none r).symm, fun e he => ⟨?_, fun _ _ _ _ hq => by cases hq⟩⟩
+  rcases List.mem_cons.1 he with rfl | he
+  · exact hr.1
+  · obtain ⟨m, c, rfl⟩ := hargs e he; simp
+
+open Lambda in
+/-- A constant has no operator and no free variable. -/
+private theorem closed_of_const {r : LExprM CoreLParams}
+    (h : ∃ m c, r = (.const m c : LExprM CoreLParams)) : r.opAnnots = [] ∧ r.freeVars = [] := by
+  obtain ⟨m, c, rfl⟩ := h; simp
+
+open Lambda in
+/-- **An evaluation on a literal and any second operand**, that returns the operand or a
+    literal and fires whatever the operand, is an instance of one on the literal and a fresh
+    free variable at the operand's type. -/
+private theorem pshape_sc {ceval : ConcreteEval CoreLParams} {md opTy}
+    {x y r : LExprM CoreLParams} (hx : ∃ m c, x = (.const m c : LExprM CoreLParams))
+    (hy : LExpr.lcAt 0 y = true)
+    (hr : (r = y ∧ ∀ y', ceval md opTy [x, y'] = some y') ∨
+      ((∃ m c, r = (.const m c : LExprM CoreLParams)) ∧
+        ∀ y', ceval md opTy [x, y'] = some r)) :
+    ∃ (look : CoreLParams.Identifier → Option (LExprM CoreLParams))
+      (args₀ : List (LExprM CoreLParams)) (r₀ : LExprM CoreLParams),
+      ceval md opTy args₀ = some r₀ ∧ [x, y] = args₀.map (·.substFvarsBy look) ∧
+      r = r₀.substFvarsBy look ∧
+      ∀ e ∈ r₀ :: args₀, e.opAnnots = [] ∧ ∀ z tyo q, (z, tyo) ∈ e.freeVars → look z = some q →
+        LExpr.lcAt 0 q = true ∧ ∀ Δ', LExpr.typeCheck Δ' q = tyo := by
+  obtain ⟨m, c, rfl⟩ := hx
+  let y₀ : CoreLParams.Identifier := ⟨"y", ()⟩
+  let v : LExprM CoreLParams := .read y.metadata y₀ (LExpr.typeCheck [] y)
+  let look : CoreLParams.Identifier → Option (LExprM CoreLParams) :=
+    fun z => if z = y₀ then some y else none
+  have hv : v.substFvarsBy look = y := by
+    simp only [v, look, LExpr.substFvarsBy_read_identifier, ↓reduceIte]
+    exact LExpr.replaceMetadata1_self y
+  have hfv : ∀ z tyo q, (z, tyo) ∈ v.freeVars → look z = some q →
+      LExpr.lcAt 0 q = true ∧ ∀ Δ', LExpr.typeCheck Δ' q = tyo := by
+    intro z tyo q hz hq
+    simp only [v, LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hz
+    obtain ⟨rfl, rfl⟩ := hz
+    simp only [look, ↓reduceIte, Option.some.injEq] at hq
+    subst hq
+    exact ⟨hy, fun Δ' => typeCheck_of_lcAt hy⟩
+  have hc : ∀ z tyo q, (z, tyo) ∈ (LExpr.const m c : LExprM CoreLParams).freeVars →
+      look z = some q → LExpr.lcAt 0 q = true ∧ ∀ Δ', LExpr.typeCheck Δ' q = tyo := by
+    intro z tyo q hz; simp at hz
+  rcases hr with ⟨rfl, hall⟩ | ⟨⟨m', c', rfl⟩, hall⟩
+  · refine ⟨look, [.const m c, v], v, hall v, by simp [hv], hv.symm, ?_⟩
+    intro e he
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+    rcases he with rfl | rfl | rfl
+    · exact ⟨by simp [v], hfv⟩
+    · exact ⟨by simp, hc⟩
+    · exact ⟨by simp [v], hfv⟩
+  · refine ⟨look, [.const m c, v], .const m' c', hall v, by simp [hv], by simp, ?_⟩
+    intro e he
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+    rcases he with rfl | rfl | rfl
+    · exact ⟨by simp, fun z tyo q hz => by simp at hz⟩
+    · exact ⟨by simp, hc⟩
+    · exact ⟨by simp [v], hfv⟩
+
+open Lambda in
 /-- A `unaryOp` evaluator returns a constant of its output type, provided the literal builder
-    of the output type builds constants of that type; it is not a short-circuit function. -/
+    of the output type builds constants of that type; it is not a short-circuit function; and it
+    is parametric: each evaluation on literals is its own instance (`PShape`). -/
 private theorem unaryOp_shape {inTy outTy : LMonoTy} {InV OutV : Type} [ToString OutV]
     [LambdaLeanType inTy InV] [LambdaLeanType outTy OutV]
     {n : CoreLParams.Identifier} {f : InV → OutV} {guard pre hI hO hp}
     (hmk : ∀ md (v : OutV), ∃ m c, LambdaLeanType.mkConst (ty := outTy) CoreLParams md v =
-      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩) :
+      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩)
+    [hcv : CevalConst inTy InV] :
     EvalShape (unaryOp n f guard pre hI hO hp).func ∧
-      SCShape (unaryOp n f guard pre hI hO hp).func := by
-  refine ⟨fun ceval hce md opTy args r h => .inl ?_, fun h => nomatch h⟩
-  cases hce
-  simp only at h
-  split at h
-  · split at h
+      SCShape (unaryOp n f guard pre hI hO hp).func ∧
+      PShape (unaryOp n f guard pre hI hO hp).func := by
+  refine ⟨fun ceval hce md opTy args r h => .inl ?_, (fun h => nomatch h),
+    fun ceval hce md opTy args r h _ => ?_⟩
+  · cases hce
+    simp only at h
+    split at h
     · split at h
-      · cases h
-        obtain ⟨m, c, h1, h2, h3⟩ := hmk md (f _)
-        exact ⟨m, c, h1, h2, .inl h3⟩
+      · split at h
+        · cases h
+          obtain ⟨m, c, h1, h2, h3⟩ := hmk md (f _)
+          exact ⟨m, c, h1, h2, .inl h3⟩
+        · cases h
       · cases h
     · cases h
-  · cases h
+  · refine pshape_closed h ?_ (closed_of_const ?_) <;> (cases hce; simp only at h; split at h)
+    all_goals
+      first
+        | (rename_i x
+           split at h
+           · rename_i a ha
+             split at h
+             · cases h
+               first
+                 | (intro e he
+                    simp only [List.mem_singleton] at he
+                    subst he
+                    exact CevalConst.const (ty := inTy) _ _ ha)
+                 | (obtain ⟨m, c, h1, -⟩ := hmk md (f a); exact ⟨m, c, h1⟩)
+             · cases h
+           · cases h)
+        | cases h
 
 open Lambda in
 /-- A `binaryOp` evaluator returns a constant of its output type, provided the literal builder
-    of the output type builds constants of that type; it is not a short-circuit function. -/
+    of the output type builds constants of that type; it is not a short-circuit function; and it
+    is parametric: each evaluation on literals is its own instance (`PShape`). -/
 private theorem binaryOp_shape {inTy outTy : LMonoTy} {InV OutV : Type} [ToString OutV]
     [LambdaLeanType inTy InV] [LambdaLeanType outTy OutV]
     {n : CoreLParams.Identifier} {g : InV → InV → OutV} {guard pre hI hO hp}
     (hmk : ∀ md (v : OutV), ∃ m c, LambdaLeanType.mkConst (ty := outTy) CoreLParams md v =
-      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩) :
+      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩)
+    [hcv : CevalConst inTy InV] :
     EvalShape (binaryOp n g guard pre hI hO hp).func ∧
-      SCShape (binaryOp n g guard pre hI hO hp).func := by
-  refine ⟨fun ceval hce md opTy args r h => .inl ?_, fun h => nomatch h⟩
+      SCShape (binaryOp n g guard pre hI hO hp).func ∧
+      PShape (binaryOp n g guard pre hI hO hp).func := by
+  refine ⟨fun ceval hce md opTy args r h => .inl ?_, (fun h => nomatch h),
+    fun ceval hce md opTy args r h _ => ?_⟩
+  rotate_left
+  · refine pshape_closed h ?_ (closed_of_const ?_) <;> (cases hce; simp only at h; split at h)
+    all_goals
+      first
+        | (split at h
+           · split at h
+             · cases h
+               first
+                 | (intro e he
+                    simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+                    rcases he with rfl | rfl <;>
+                      exact CevalConst.const (ty := inTy) _ _ (by assumption))
+                 | (obtain ⟨m, c, h1, -⟩ := hmk md (g _ _); exact ⟨m, c, h1⟩)
+             · cases h
+           · cases h)
+        | cases h
   cases hce
   simp only at h
   split at h
@@ -120,17 +296,39 @@ private theorem binaryOp_shape {inTy outTy : LMonoTy} {InV OutV : Type} [ToStrin
   · cases h
 
 open Lambda in
-/-- A `heteroBinaryOp` evaluator returns a constant of its output type, provided the literal builder
-    of the output type builds constants of that type; it is not a short-circuit function. -/
+/-- A `heteroBinaryOp` evaluator returns a constant of its output type, provided the literal
+    builder of the output type builds constants of that type; it is not a short-circuit function;
+    and it is parametric: each evaluation on literals is its own instance (`PShape`). -/
 private theorem heteroBinaryOp_shape {inTy1 inTy2 outTy : LMonoTy} {InV1 InV2 OutV : Type}
     [ToString OutV] [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2]
     [LambdaLeanType outTy OutV]
     {n : CoreLParams.Identifier} {g : InV1 → InV2 → OutV} {guard pre hI1 hI2 hO hp}
     (hmk : ∀ md (v : OutV), ∃ m c, LambdaLeanType.mkConst (ty := outTy) CoreLParams md v =
-      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩) :
+      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩)
+    [hcv1 : CevalConst inTy1 InV1]
+    [hcv2 : CevalConst inTy2 InV2] :
     EvalShape (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func ∧
-      SCShape (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func := by
-  refine ⟨fun ceval hce md opTy args r h => .inl ?_, fun h => nomatch h⟩
+      SCShape (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func ∧
+      PShape (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func := by
+  refine ⟨fun ceval hce md opTy args r h => .inl ?_, (fun h => nomatch h),
+    fun ceval hce md opTy args r h _ => ?_⟩
+  rotate_left
+  · refine pshape_closed h ?_ (closed_of_const ?_) <;> (cases hce; simp only at h; split at h)
+    all_goals
+      first
+        | (split at h
+           · split at h
+             · cases h
+               first
+                 | (intro e he
+                    simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+                    rcases he with rfl | rfl
+                    · exact CevalConst.const (ty := inTy1) (V := InV1) _ _ (by assumption)
+                    · exact CevalConst.const (ty := inTy2) (V := InV2) _ _ (by assumption))
+                 | (obtain ⟨m, c, h1, -⟩ := hmk md (g _ _); exact ⟨m, c, h1⟩)
+             · cases h
+           · cases h)
+        | cases h
   cases hce
   simp only at h
   split at h
@@ -145,16 +343,38 @@ private theorem heteroBinaryOp_shape {inTy1 inTy2 outTy : LMonoTy} {InV1 InV2 Ou
 
 open Lambda in
 /-- A `ternaryOp` evaluator returns a constant of its output type, provided the literal builder
-    of the output type builds constants of that type; it is not a short-circuit function. -/
+    of the output type builds constants of that type; it is not a short-circuit function; and it
+    is parametric: each evaluation on literals is its own instance (`PShape`). -/
 private theorem ternaryOp_shape {inTy1 inTy2 inTy3 outTy : LMonoTy} {InV1 InV2 InV3 OutV : Type}
     [ToString OutV] [LambdaLeanType inTy1 InV1] [LambdaLeanType inTy2 InV2]
     [LambdaLeanType inTy3 InV3] [LambdaLeanType outTy OutV]
     {n : CoreLParams.Identifier} {g : InV1 → InV2 → InV3 → OutV} {hI1 hI2 hI3 hO nm hnm}
     (hmk : ∀ md (v : OutV), ∃ m c, LambdaLeanType.mkConst (ty := outTy) CoreLParams md v =
-      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩) :
+      .const m c ∧ c.wt = true ∧ c.ty = outTy := by intro md v; exact ⟨_, _, rfl, rfl, rfl⟩)
+    [hcv1 : CevalConst inTy1 InV1]
+    [hcv2 : CevalConst inTy2 InV2]
+    [hcv3 : CevalConst inTy3 InV3] :
     EvalShape (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func ∧
-      SCShape (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func := by
-  refine ⟨fun ceval hce md opTy args r h => .inl ?_, fun h => nomatch h⟩
+      SCShape (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func ∧
+      PShape (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func := by
+  refine ⟨fun ceval hce md opTy args r h => .inl ?_, (fun h => nomatch h),
+    fun ceval hce md opTy args r h _ => ?_⟩
+  rotate_left
+  · refine pshape_closed h ?_ (closed_of_const ?_) <;> (cases hce; simp only at h; split at h)
+    all_goals
+      first
+        | (split at h
+           · cases h
+             first
+               | (intro e he
+                  simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+                  rcases he with rfl | rfl | rfl
+                  · exact CevalConst.const (ty := inTy1) (V := InV1) _ _ (by assumption)
+                  · exact CevalConst.const (ty := inTy2) (V := InV2) _ _ (by assumption)
+                  · exact CevalConst.const (ty := inTy3) (V := InV3) _ _ (by assumption))
+               | (obtain ⟨m, c, h1, -⟩ := hmk md _; exact ⟨m, c, h1⟩)
+           · cases h)
+        | cases h
   cases hce
   simp only at h
   split at h
@@ -166,12 +386,40 @@ private theorem ternaryOp_shape {inTy1 inTy2 inTy3 outTy : LMonoTy} {InV1 InV2 I
   · cases h
 
 open Lambda in
-/-- A `shortCircuitOp` evaluator returns a Boolean constant or its second argument, and commutes
-    with re-annotating the free variables of the arguments after the first. -/
+/-- A `shortCircuitOp` evaluator returns a Boolean constant or its second argument, commutes
+    with re-annotating the free variables of the arguments after the first, and is parametric:
+    each evaluation is an instance of one on the literal and a fresh variable. -/
 private theorem shortCircuitOp_shape {n : CoreLParams.Identifier} {absorb decided : Bool} :
     EvalShape (shortCircuitOp n absorb decided).func ∧
-      SCShape (shortCircuitOp n absorb decided).func := by
-  refine ⟨fun ceval hce md opTy args r h => ?_, fun _ ceval hce md opTy a rest A => ?_⟩
+      SCShape (shortCircuitOp n absorb decided).func ∧
+      PShape (shortCircuitOp n absorb decided).func := by
+  refine ⟨fun ceval hce md opTy args r h => ?_, (fun _ ceval hce md opTy a rest A => ?_),
+    fun ceval hce md opTy args r h hlc => ?_⟩
+  rotate_left 2
+  · obtain ⟨x, y, rfl, hx, hr⟩ : ∃ x y, args = [x, y] ∧
+        (∃ m c, x = (.const m c : LExprM CoreLParams)) ∧
+        ((r = y ∧ ∀ y', ceval md opTy [x, y'] = some y') ∨
+          ((∃ m c, r = (.const m c : LExprM CoreLParams)) ∧
+            ∀ y', ceval md opTy [x, y'] = some r)) := by
+      cases hce
+      simp only at h
+      split at h
+      · rename_i x y
+        split at h
+        · rename_i a ha
+          have hx : ∃ m c, x = (.const m c : LExprM CoreLParams) := by
+            cases x <;> simp_all [LambdaLeanType.cevalTy, LExpr.denoteBool]
+          refine ⟨x, y, rfl, hx, ?_⟩
+          split at h
+          · rename_i hab
+            cases h
+            exact .inr ⟨⟨_, _, rfl⟩, fun y' => by simp only [ha, hab, ↓reduceIte]⟩
+          · rename_i hab
+            cases h
+            exact .inl ⟨rfl, fun y' => by simp only [ha, hab, Bool.false_eq_true, ↓reduceIte]⟩
+        · cases h
+      · cases h
+    exact pshape_sc hx (hlc y (by simp)) hr
   · cases hce
     simp only at h
     split at h
@@ -192,14 +440,30 @@ private theorem shortCircuitOp_shape {n : CoreLParams.Identifier} {absorb decide
 
 open Lambda in
 /-- A `polyLitOp` evaluator returns a well-typed constant of the result type of the operator's
-    type annotation; it is not a short-circuit function. -/
+    type annotation; it is not a short-circuit function; and it is parametric: each evaluation on
+    literals is its own instance (`PShape`). -/
 private theorem polyLitOp_shape {n : CoreLParams.Identifier}
     {ta inputs output ev axs pre atr hat}
     {h1 h2 h3 h4 h5 h6} :
     EvalShape (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func ∧
-      SCShape (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func := by
-  refine ⟨fun ceval hce md opTy args r h => .inl ?_, fun h => by
-    simp [polyLitOp, hat] at h⟩
+      SCShape (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func ∧
+      PShape (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func := by
+  refine ⟨fun ceval hce md opTy args r h => .inl ?_, (fun h => by
+    simp [polyLitOp, hat] at h),
+    fun ceval hce md opTy args r h _ => ?_⟩
+  rotate_left
+  · refine pshape_closed h ?_ (closed_of_const ?_) <;> (cases hce; simp only at h; split at h)
+    all_goals
+      first
+        | (obtain ⟨c₀, hc₀, hres⟩ := Option.bind_eq_some_iff.mp h
+           obtain ⟨cs, hcs, -⟩ := Option.bind_eq_some_iff.mp hc₀
+           split at hres
+           · simp only [Option.some.injEq] at hres
+             first
+               | exact constArgs_const hcs
+               | exact ⟨md, _, hres.symm⟩
+           · cases hres)
+        | cases h
   cases hce
   simp only at h
   split at h
@@ -236,10 +500,52 @@ private theorem mapSelect_shape : EvalShape mapSelectFunc.func ∧ SCShape mapSe
       AggregateLitEval.selectChainEval_some h
     exact .inr (.inr ⟨md, key, d, es, k, v, rfl, hkw, hks, hw, hty⟩)
 
+open Lambda in
+/-- The `ite` chain of a map literal has no operator and no free variable. -/
+private theorem selectChain_closed (md : CoreExprMetadata) (key d : LConst) :
+    ∀ es, (AggregateLitEval.selectChain md key d es).opAnnots = [] ∧
+      (AggregateLitEval.selectChain md key d es).freeVars = []
+  | [] => by simp [AggregateLitEval.selectChain]
+  | (k, v) :: rest => by
+    simp only [AggregateLitEval.selectChain]
+    split
+    · simp
+    · obtain ⟨h1, h2⟩ := selectChain_closed md key d rest
+      simp [h1, h2]
+
+open Lambda in
+/-- **The evaluator of `select` is parametric**: on a literal key it is the literal evaluator's
+    instance, and its `ite` chain over a map literal reads only constants. -/
+private theorem mapSelect_pshape : PShape mapSelectFunc.func := by
+  intro ceval hce md opTy args r h hlc
+  cases hce
+  simp only [mapSelectEval] at h
+  cases hr : (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md opTy args with
+  | some r' =>
+    rw [hr] at h
+    simp only [Option.orElse, Option.some.injEq] at h
+    subst h
+    have hP : PShape mapSelectLitFunc.func := by unfold mapSelectLitFunc; exact polyLitOp_shape.2.2
+    have hce' : mapSelectLitFunc.func.concreteEval =
+        some (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) := by
+      unfold mapSelectLitFunc; rfl
+    obtain ⟨look, args₀, r₀, h₀, ha, hrr, hok⟩ := hP _ hce' md opTy args r' hr hlc
+    refine ⟨look, args₀, r₀, ?_, ha, hrr, hok⟩
+    show ((mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) md opTy args₀).orElse _ = _
+    rw [h₀]; rfl
+  | none =>
+    rw [hr] at h
+    simp only [Option.orElse] at h
+    obtain ⟨k, v, d, es, key, hc, -, -, -, -, -, rfl⟩ := AggregateLitEval.selectChainEval_some h
+    refine pshape_closed (ceval := mapSelectEval) ?_ (constArgs_const hc) (selectChain_closed _ _ _ _)
+    simp only [mapSelectEval, hr, Option.orElse]
+    exact h
+
 /-- Every function of `Core.Factory`'s underlying array has an evaluator of the shape
-    `EvalShape` and, if it is a short-circuit function, one that commutes with re-annotation. -/
+    `EvalShape`, one that commutes with re-annotation if it is a short-circuit function, and one
+    that is parametric (`PShape`). -/
 private theorem all_shape :
-    ∀ wf ∈ Core.WFFactoryArray.toList, EvalShape wf.func ∧ SCShape wf.func := by
+    ∀ wf ∈ Core.WFFactoryArray.toList, EvalShape wf.func ∧ SCShape wf.func ∧ PShape wf.func := by
   unfold Core.WFFactoryArray
   simp only [Array.toList_appendList, List.forall_mem_append]
   repeat' apply And.intro
@@ -254,17 +560,18 @@ private theorem all_shape :
     | exact ternaryOp_shape
     | exact shortCircuitOp_shape
     | exact polyLitOp_shape
-    | exact mapSelect_shape
+    | exact ⟨mapSelect_shape.1, mapSelect_shape.2, mapSelect_pshape⟩
     | exact unaryOp_shape (inTy := .bitvec _) (outTy := .int) (pre := []) (hI := rfl)
         (hO := rfl) (hp := nofun)
     | exact unaryOp_shape (inTy := .int) (outTy := .bitvec _) (pre := []) (hI := rfl)
         (hO := rfl) (hp := nofun)
-    | exact ⟨fun _ hce => (nomatch hce), fun _ _ hce => (nomatch hce)⟩
+    | (refine ⟨fun _ hce => ?_, fun _ _ hce => ?_, fun _ hce => ?_⟩ <;> (cases hce; done))
 
-/-- Every function of `Core.Factory` has an evaluator of the shape `EvalShape` and, if it is a
-    short-circuit function, one that commutes with re-annotation. -/
+/-- Every function of `Core.Factory` has an evaluator of the shape `EvalShape`, one that commutes
+    with re-annotation if it is a short-circuit function, and one that is parametric
+    (`PShape`). -/
 private theorem shape_of_mem {fn : Lambda.LFunc CoreLParams} (h : fn ∈ Core.Factory.toArray) :
-    EvalShape fn ∧ SCShape fn := by
+    EvalShape fn ∧ SCShape fn ∧ PShape fn := by
   obtain ⟨wf, hwf, rfl⟩ :=
     Array.mem_map.mp (Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) h)
   exact all_shape wf (Array.mem_def.mp hwf)
@@ -689,7 +996,7 @@ theorem programFactory_evalSoundWF (F : Lambda.Factory CoreLParams) (hWF : Lambd
 theorem programFactory_shortCircuitAnnotates (F : Lambda.Factory CoreLParams)
     (hfns : ∀ fn ∈ F.toArray, fn ∈ Core.Factory.toArray ∨ UserFuncWF F fn) :
     Lambda.FactoryG.ShortCircuitAnnotates F :=
-  fun lf hlf hsc ceval hce => (hfns lf hlf).elim (fun h => (shape_of_mem h).2 hsc ceval hce)
+  fun lf hlf hsc ceval hce => (hfns lf hlf).elim (fun h => (shape_of_mem h).2.1 hsc ceval hce)
     fun h => nomatch h.1.symm.trans hce
 
 /-- `Core.Factory` meets the conditions of `Lambda.eval_denote_soundAt`: it is well formed with
@@ -1000,6 +1307,36 @@ theorem factory_evalAnnotates : Lambda.FactoryG.EvalAnnotates Core.Factory :=
 theorem connNames_coreFactory : ConnNames Core.Factory :=
   ⟨coreFactory_boolAnd, coreFactory_boolOr, coreFactory_boolImplies, coreFactory_boolNot⟩
 
+
+/-- **`Core.Factory`'s concrete evaluators are parametric in every name**: each successful
+    evaluation on locally closed arguments is an instance of one on arguments with no operator,
+    so a model of `Core.Factory` stays consistent with its evaluators under any reinterpretation
+    of other names (`Lambda.FactoryG.interpConsistentEval_of_agree`). -/
+theorem factory_fn_evalParametric (S : String → Prop) :
+    ∀ fn ∈ Core.Factory.toArray, fn.EvalParametric S := by
+  intro fn hfn ceval hce md opTy args r h hlc
+  obtain ⟨look, args₀, r₀, h₀, ha, hr, hok⟩ := (shape_of_mem hfn).2.2 ceval hce md opTy args r h hlc
+  exact ⟨look, args₀, r₀, h₀, ha, hr, fun e he =>
+    ⟨fun p hp => by simp [(hok e he).1] at hp, (hok e he).2⟩⟩
+
+/-- `Core.Factory`'s concrete evaluators are parametric in every name
+    (`factory_fn_evalParametric`). -/
+theorem factory_evalParametric (S : String → Prop) : Core.Factory.EvalParametric S :=
+  fun _ hf => factory_fn_evalParametric S _ (getElem_mem_toArray hf)
+
+/-- **A program's factory has parametric concrete evaluators** when each of its functions is a
+    function of `Core.Factory`, a function with no evaluator, or a function with a parametric
+    one (as the functions a datatype block generates are,
+    `Lambda.genBlockFactory_evalParametric`). -/
+theorem programFactory_evalParametric (F : Lambda.Factory CoreLParams) (S : String → Prop)
+    (hfns : ∀ fn ∈ F.toArray, fn ∈ Core.Factory.toArray ∨ fn.concreteEval = none ∨
+      fn.EvalParametric S) :
+    F.EvalParametric S := by
+  intro f hf
+  rcases hfns _ (getElem_mem_toArray hf) with h | h | h
+  · exact factory_fn_evalParametric S _ h
+  · intro ceval hce; rw [h] at hce; cases hce
+  · exact h
 
 end -- public section
 

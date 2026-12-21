@@ -52,6 +52,7 @@ import Strata.Languages.Core.InstExprTyping
 import Strata.Languages.Core.FactoryWF
 import Strata.Languages.Core.FactoryInterp
 import Strata.Languages.Core.FactoryInterpSmtlib
+import Strata.Languages.Core.FactoryAxiomOps
 import Strata.Languages.Core.SeqModel
 import Strata.Languages.Core.ModelSearch.SeqRecordNames
 import Strata.Languages.Core.ModelSearch.SeqRecordRewriteModel
@@ -133,6 +134,7 @@ import Strata.Transform.MonomorphizeFunctionsProps
 import Strata.Transform.MonomorphizeFunctionsCorrect
 import Strata.Languages.Core.ProcedureProps
 import Strata.Languages.Core.ProgramProps
+import Strata.Languages.Core.RuntimeFactoryProps
 import Strata.Languages.Core.NameSetsProps
 import Strata.Transform.CoreTransformProps
 import Strata.Transform.DetToKleeneCorrect
@@ -178,6 +180,14 @@ import Strata.Transform.RecursiveFunctionAxioms
 import Strata.Transform.StringsToSmt
 import Strata.Transform.StringsToSmtNames
 import Strata.Transform.StringsToSmtProps
+import Strata.Transform.StringsToSmtTermProps
+import Strata.Transform.StringsToSmtFactoryModel
+import Strata.Transform.StringsToSmtValues
+import Strata.Transform.StringsToSmtModel
+import Strata.Transform.StringsToSmtModelOps
+import Strata.Transform.StringsToSmtDatatypes
+import Strata.Transform.StringsToSmtSeqOffs
+import Strata.Transform.StringsToSmtTargetModel
 import Strata.Transform.SpecHoareConnection
 import Strata.Transform.CoreSpecHoareConnection
 import Strata.Transform.StructuredToUnstructured
