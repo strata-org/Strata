@@ -327,17 +327,30 @@ def checkInitsNotHeader (procName : CoreIdent) (headerNames : List Expression.Id
     f!"[{procName}]: a CFG-local shadows a procedure formal, output, or \
        `old` binding."
 
+/-- The first local that `decls` declares twice at two different types, with the first type and
+its block's label, then the second type and its block's label. Only declarations whose type
+`keep` accepts are compared; `declared` holds each local seen so far, with its type and its
+block's label. -/
+def initTypeConflictFrom (keep : Expression.Ty → Bool)
+    (declared : Std.HashMap Expression.Ident (Expression.Ty × String)) :
+    List (Expression.Ident × Expression.Ty × String) →
+    Option (Expression.Ident × Expression.Ty × String × Expression.Ty × String)
+  | [] => none
+  | (x, ty, lbl) :: rest =>
+    if keep ty then
+      match declared.get? x with
+      | some (ty0, lbl0) =>
+        if ty0 != ty then some (x, ty0, lbl0, ty, lbl)
+        else initTypeConflictFrom keep declared rest
+      | none => initTypeConflictFrom keep (declared.insert x (ty, lbl)) rest
+    else initTypeConflictFrom keep declared rest
+
 /-- A local declared by two blocks at different types, if any. `decls` holds each
 `init` target with its resolved type (aliases expanded) and the label of its
 block. -/
 def initTypeConflict? (decls : List (Expression.Ident × Expression.Ty × String)) :
-    Option Expression.Ident := Id.run do
-  let mut declared : Std.HashMap Expression.Ident Expression.Ty := {}
-  for (x, ty, _) in decls do
-    match declared.get? x with
-    | some ty0 => if ty0 != ty then return some x
-    | none => declared := declared.insert x ty
-  return none
+    Option Expression.Ident :=
+  (initTypeConflictFrom (fun _ => true) {} decls).map (·.1)
 
 /-- Error unless every block that declares a local declares it at the same
 type. Unreachable blocks count too, since translation can resolve a use to a
@@ -357,6 +370,68 @@ def checkInitTypesAgree (procName : CoreIdent)
   | none => .ok ()
   | some x => .error <| Message.withRange sourceLoc
     f!"[{procName}]: CFG-local `{x}` is declared at different types in different blocks."
+
+/-- The type variables, outside `typeArgs`, in the declared type of the local that the command `c`
+    declares or in the type arguments of the call that it makes. -/
+def cmdUnboundTyVars (typeArgs : List TyIdentifier) (c : Command) : List TyIdentifier :=
+  (cmdCollect (fun _ => []) LMonoTy.freeVars c).filter (· ∉ typeArgs) |>.eraseDups
+
+/-- The part of an error message that names the unbound type variables `vs`. A generated variable
+    that unification left unsolved is reported without its name. -/
+def unboundTyVarsPhrase (vs : List TyIdentifier) : String :=
+  match vs.filter isAllowedName with
+  | [] => "an unresolved type variable, which is not a type parameter of the procedure"
+  | [v] => s!"type variable '{v}', which is not a type parameter of the procedure"
+  | written =>
+    s!"type variables {", ".intercalate (written.map fun v => s!"'{v}'")}, which are not type \
+      parameters of the procedure"
+
+/-- What is wrong with the command `c` when it mentions a type variable outside `typeArgs`: its
+    metadata and an error text, and `none` when it does not. A local is reported with its name
+    unless the name is reserved, and a call with its callee. -/
+def cmdUnboundMsg? (typeArgs : List TyIdentifier) (c : Command) :
+    Option (MetaData Expression × String) :=
+  match cmdUnboundTyVars typeArgs c with
+  | [] => none
+  | vs =>
+    -- Only `init` and `call` collect types. A call's type arguments are recomputed by the
+    -- checker, so an unbound variable in one is either a generated variable that nothing solved
+    -- or a written variable that an argument's type carried in.
+    some (match c with
+      | .cmd (.init x _ _ md) =>
+        let who := if isAllowedName x.name then s!"local '{x.name}'" else "a local"
+        (md, s!"{who} is declared at {unboundTyVarsPhrase vs}")
+      | .call callee _ _ md =>
+        match vs.filter isAllowedName with
+        | [] => (md, s!"the call to '{callee}' does not determine one of its type parameters")
+        | _ => (md, s!"the call to '{callee}' is instantiated at {unboundTyVarsPhrase vs}")
+      | _ => (.empty, "a command mentions a type variable that is not a type parameter of the \
+          procedure"))
+
+/-- Error if a command of `cfg` stores a type with a type variable: a local's declared type or a
+call's type argument. The error reports every such command, in order and without repeats, and is
+located at the first, or at `sourceLoc` when that command has no source location.
+
+On the graph `CFG.typeCheck` returns this rejects nothing that `checkDeclTyVarsBound` accepts:
+the procedure's type parameters are rigid constants there (`Procedure.typeCheckCore` skolemizes
+the body before the call), so a type variable left in a stored type is never a type parameter. -/
+def checkStoredTyVarsSolved (cfg : DetCFG) (sourceLoc : FileRange) : Except Message Unit :=
+  match (cfg.blocks.flatMap (·.2.cmds)).filterMap (cmdUnboundMsg? []) with
+  | [] => .ok ()
+  | (cmdMd, m) :: rest =>
+    .error <| Message.withRange ((Imperative.getFileRange cmdMd).getD sourceLoc)
+      f!"{"; ".intercalate (m :: rest.map (·.2)).eraseDups}"
+
+/-- Error if a local of `decls` (each `init` target with its solved type and the label of its
+block) is declared at two different types; the error names both types and their blocks. -/
+def checkSolvedInitTypesAgree (procName : CoreIdent)
+    (decls : List (Expression.Ident × Expression.Ty × String))
+    (sourceLoc : FileRange) : Except Message Unit :=
+  match initTypeConflictFrom (fun _ => true) {} decls with
+  | none => .ok ()
+  | some (x, ty0, lbl0, ty, lbl) => .error <| Message.withRange sourceLoc
+    f!"[{procName}]: CFG-local `{x}` is declared at a type that is solved to `{ty0}` in block \
+      \"{lbl0}\" and to `{ty}` in block \"{lbl}\"."
 
 end Procedure
 
@@ -394,7 +469,9 @@ Steps, in order:
      (`checkInitsNotReachable`);
    * no local named like a formal, output, or `old` binding
      (`checkInitsNotHeader`);
-   * no local declared at two different types (`checkInitTypesAgree`).
+   * no local declared at two different types (`checkInitTypesAgree`), and
+     again after step 4 at the solved types (`checkSolvedInitTypesAgree`), once
+     no stored type has a type variable left (`checkStoredTyVarsSolved`).
 4. Each reachable block is type-checked against the base environment plus the
    locals declared by its strict dominators. Expression-valued block metadata
    is checked first, in that start-of-block scope, at any type. Type information
@@ -404,7 +481,8 @@ Steps, in order:
    annotated with that substitution; only its fresh-name state is carried
    forward. So an unreachable block is checked only in isolation: it may use a
    written type variable of its own local at a type that conflicts with the
-   reachable blocks' use of that variable, it may not read a local declared in
+   reachable blocks' use of that variable (if another block also declares that
+   local, step 3 rejects the conflict at the solved types), it may not read a local declared in
    any other block (even another unreachable one), and the returned body is
    well-typed as a whole only on its reachable blocks.
 
@@ -594,6 +672,11 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
   let annotatedBlocks := cfg.blocks.filterMap fun (lbl, _) =>
     (annotatedSubst.get? lbl).map fun blk' => (lbl, blk')
   let annotatedCFG : DetCFG := { entry := cfg.entry, blocks := annotatedBlocks }
+  -- The reachable blocks share `S`, but each unreachable block solves its own type variables,
+  -- so the declarations are compared again at their solved types, after every stored type is
+  -- checked to have none left. Every local of the returned graph then has one type.
+  checkStoredTyVarsSolved annotatedCFG sourceLoc
+  checkSolvedInitTypesAgree proc.header.name (cfgInitDeclTypes annotatedCFG) sourceLoc
   -- Return the base context, without any block's locals, with its type
   -- variables resolved by the final substitution, as the structured path does
   -- before returning its env.
@@ -653,43 +736,6 @@ private def checkCondition (C : Core.Expression.TyContext) (Env : Core.Expressio
   unless ambientRigidVarsFixed C.rigidTypeVars EnvR.stateSubstInfo.subst do
     throw (conditionErrorMessage C.knownTypes procName σ label chk.md ambientRigidRefinedMsg)
   .ok { chk with expr := expr }
-
-/-- The type variables, outside `typeArgs`, in the declared type of the local that the command `c`
-    declares or in the type arguments of the call that it makes. -/
-def cmdUnboundTyVars (typeArgs : List TyIdentifier) (c : Command) : List TyIdentifier :=
-  (cmdCollect (fun _ => []) LMonoTy.freeVars c).filter (· ∉ typeArgs) |>.eraseDups
-
-/-- The part of an error message that names the unbound type variables `vs`. A generated variable
-    that unification left unsolved is reported without its name. -/
-def unboundTyVarsPhrase (vs : List TyIdentifier) : String :=
-  match vs.filter isAllowedName with
-  | [] => "an unresolved type variable, which is not a type parameter of the procedure"
-  | [v] => s!"type variable '{v}', which is not a type parameter of the procedure"
-  | written =>
-    s!"type variables {", ".intercalate (written.map fun v => s!"'{v}'")}, which are not type \
-      parameters of the procedure"
-
-/-- What is wrong with the command `c` when it mentions a type variable outside `typeArgs`: its
-    metadata and an error text, and `none` when it does not. A local is reported with its name
-    unless the name is reserved, and a call with its callee. -/
-def cmdUnboundMsg? (typeArgs : List TyIdentifier) (c : Command) :
-    Option (MetaData Expression × String) :=
-  match cmdUnboundTyVars typeArgs c with
-  | [] => none
-  | vs =>
-    -- Only `init` and `call` collect types. A call's type arguments are recomputed by the
-    -- checker, so an unbound variable in one is either a generated variable that nothing solved
-    -- or a written variable that an argument's type carried in.
-    some (match c with
-      | .cmd (.init x _ _ md) =>
-        let who := if isAllowedName x.name then s!"local '{x.name}'" else "a local"
-        (md, s!"{who} is declared at {unboundTyVarsPhrase vs}")
-      | .call callee _ _ md =>
-        match vs.filter isAllowedName with
-        | [] => (md, s!"the call to '{callee}' does not determine one of its type parameters")
-        | _ => (md, s!"the call to '{callee}' is instantiated at {unboundTyVarsPhrase vs}")
-      | _ => (.empty, "a command mentions a type variable that is not a type parameter of the \
-          procedure"))
 
 /-- Error unless every type variable in a local's declared type or in a call type argument of
     `body` is one of the type parameters `typeArgs`. The error reports every offending command, in

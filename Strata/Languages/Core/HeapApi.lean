@@ -409,11 +409,11 @@ def HeapInfo.heapCall? (i : HeapInfo) (e : Expr) : Option (String × List (Expr 
 
 /-- The heap variables a CFG body declares: every block-level `init` at type `Heap`,
     across all blocks. The flat set recognizes the body's heap uses exactly: a CFG
-    local has one type across the body (the CFG type checker's `checkInitTypesAgree`),
-    and `heapWellFormed` rule 6 keeps a heap variable's name at type `Heap` in every
-    declaration of the procedure. Defensive for admitted clients: rule 9 refuses
-    every heap local, CFG ones included, so the consumers (`currentHeapWF`, the
-    per-field lowering) see an empty list on programs that pass admission. -/
+    local has one type across the body (the CFG type checker's `checkInitTypesAgree` and
+    `checkSolvedInitTypesAgree`), and `heapWellFormed` rule 6 keeps a heap variable's name
+    at type `Heap` in every declaration of the procedure. Defensive for admitted clients:
+    rule 9 refuses every heap local, CFG ones included, so the consumers (`currentHeapWF`,
+    the per-field lowering) see an empty list on programs that pass admission. -/
 def cfgHeapLocals (g : DetCFG) : List String :=
   g.blocks.flatMap fun (_, blk) => blk.cmds.filterMap fun c => match c with
     | .cmd (.init v ty _ _) => if ty.toMonoType?.any isHeapTy then some v.name else none

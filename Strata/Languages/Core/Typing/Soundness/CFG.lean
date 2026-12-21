@@ -65,6 +65,8 @@ Key results:
   is a local of the graph or bound in `Env`. `CFG.typeCheck_initsNotHeader`: no local is named
   like a name of the procedure's entry scope. `CFG.typeCheck_initsNotReachableB`: the run passed
   `initsNotReachableB`.
+* `CFG.typeCheck_initTypesAgree`: every local of the returned graph has one type, from
+  `Procedure.initTypeConflictFrom_eq_none`.
 * `CFG.typeCheck_eraseAnnots_eq`: the returned graph erases to the erasure of the input.
   `CFG.typeCheck_initTys`: its declared types are instances of the written ones.
 -/
@@ -297,6 +299,7 @@ private theorem typeCheck_blocksRel_inv {C : Core.Expression.TyContext}
       exact hI
   rw [Except.bind_is_ok] at hrun
   obtain ⟨r4, hloop, hrun⟩ := hrun
+  iterate 2 (obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun)
   simp only [pure, Except.pure, Except.ok.injEq] at hrun
   subst hrun
   have hsubstRel : ∀ (S : Lambda.Subst) {xs ys : List Command}, List.Rel₂ Q xs ys →
@@ -557,6 +560,127 @@ theorem typeCheck_initsNotReachableB {C : Core.Expression.TyContext} {Env : Core
   obtain ⟨hnr, -⟩ := Except.seq_guard_ok_iff.mp hrun
   unfold checkInitsNotReachable at hnr
   exact (Except.ite_error_else_eq_ok.mp hnr).1
+
+/-- When `initTypeConflictFrom keep declared decls` finds no conflict, every kept entry of `decls`
+    has the type `declared` holds for its local, and any two kept entries of one local have one
+    type. -/
+theorem _root_.Core.Procedure.initTypeConflictFrom_eq_none {keep : Expression.Ty → Bool} :
+    ∀ {decls : List (Expression.Ident × Expression.Ty × String)}
+      {declared : Std.HashMap Expression.Ident (Expression.Ty × String)},
+      initTypeConflictFrom keep declared decls = none →
+      (∀ x ty lbl, (x, ty, lbl) ∈ decls → keep ty = true →
+        ∀ p, declared.get? x = some p → p.1 = ty) ∧
+      (∀ x ty₁ l₁ ty₂ l₂, (x, ty₁, l₁) ∈ decls → (x, ty₂, l₂) ∈ decls →
+        keep ty₁ = true → keep ty₂ = true → ty₁ = ty₂)
+  | [], _, _ =>
+    ⟨fun _ _ _ h => absurd h List.not_mem_nil, fun _ _ _ _ _ h => absurd h List.not_mem_nil⟩
+  | (y, ty, lbl) :: rest, declared, h => by
+    simp only [initTypeConflictFrom] at h
+    by_cases hk : keep ty = true
+    · simp only [hk, ↓reduceIte] at h
+      cases hg : declared.get? y with
+      | some q =>
+        obtain ⟨ty0, lbl0⟩ := q
+        rw [hg] at h
+        simp only at h
+        by_cases hne : (ty0 != ty) = true
+        · simp only [hne, ↓reduceIte] at h; cases h
+        · simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+          have h0 : ty0 = ty := by simpa using hne
+          obtain ⟨ih1, ih2⟩ := initTypeConflictFrom_eq_none h
+          refine ⟨fun x t l hm hkt p hp => ?_, fun x t1 l1 t2 l2 h1 h2 hk1 hk2 => ?_⟩
+          · rcases List.mem_cons.1 hm with he | hm
+            · obtain ⟨rfl, rfl, rfl⟩ := by simpa using he
+              rw [hg] at hp; cases hp; exact h0
+            · exact ih1 x t l hm hkt p hp
+          · rcases List.mem_cons.1 h1 with he1 | hr1 <;> rcases List.mem_cons.1 h2 with he2 | hr2
+            · simp only [Prod.mk.injEq] at he1 he2; rw [he1.2.1, he2.2.1]
+            · simp only [Prod.mk.injEq] at he1; obtain ⟨rfl, rfl, -⟩ := he1
+              rw [← h0]; exact ih1 x t2 l2 hr2 hk2 _ hg
+            · simp only [Prod.mk.injEq] at he2; obtain ⟨rfl, rfl, -⟩ := he2
+              rw [← h0]; exact (ih1 x t1 l1 hr1 hk1 _ hg).symm
+            · exact ih2 x t1 l1 t2 l2 hr1 hr2 hk1 hk2
+      | none =>
+        rw [hg] at h
+        obtain ⟨ih1, ih2⟩ := initTypeConflictFrom_eq_none h
+        have hins : ∀ x, (declared.insert y (ty, lbl)).get? x =
+            if y = x then some (ty, lbl) else declared.get? x := by
+          intro x
+          simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert, beq_iff_eq]
+        refine ⟨fun x t l hm hkt p hp => ?_, fun x t1 l1 t2 l2 h1 h2 hk1 hk2 => ?_⟩
+        · rcases List.mem_cons.1 hm with he | hm
+          · obtain ⟨rfl, rfl, rfl⟩ := by simpa using he
+            rw [hg] at hp; cases hp
+          · by_cases hyx : y = x
+            · subst hyx; rw [hg] at hp; cases hp
+            · exact ih1 x t l hm hkt p (by simpa only [hins, hyx, ↓reduceIte] using hp)
+        · have hy : ∀ t' l', (y, t', l') ∈ rest → keep t' = true → ty = t' := fun t' l' hm hk' =>
+            ih1 y t' l' hm hk' (ty, lbl) (by simp only [hins, ↓reduceIte])
+          rcases List.mem_cons.1 h1 with he1 | hr1 <;> rcases List.mem_cons.1 h2 with he2 | hr2
+          · simp only [Prod.mk.injEq] at he1 he2; rw [he1.2.1, he2.2.1]
+          · simp only [Prod.mk.injEq] at he1; obtain ⟨rfl, rfl, -⟩ := he1
+            exact hy t2 l2 hr2 hk2
+          · simp only [Prod.mk.injEq] at he2; obtain ⟨rfl, rfl, -⟩ := he2
+            exact (hy t1 l1 hr1 hk1).symm
+          · exact ih2 x t1 l1 t2 l2 hr1 hr2 hk1 hk2
+    · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨ih1, ih2⟩ := initTypeConflictFrom_eq_none h
+      refine ⟨fun x t l hm hkt p hp => ?_, fun x t1 l1 t2 l2 h1 h2 hk1 hk2 => ?_⟩
+      · rcases List.mem_cons.1 hm with he | hm
+        · obtain ⟨rfl, rfl, rfl⟩ := by simpa using he
+          exact absurd hkt hk
+        · exact ih1 x t l hm hkt p hp
+      · rcases List.mem_cons.1 h1 with he1 | h1
+        · simp only [Prod.mk.injEq] at he1; rw [he1.2.1] at hk1; exact absurd hk1 hk
+        rcases List.mem_cons.1 h2 with he2 | h2
+        · simp only [Prod.mk.injEq] at he2; rw [he2.2.1] at hk2; exact absurd hk2 hk
+        exact ih2 x t1 l1 t2 l2 h1 h2 hk1 hk2
+
+/-- An `init` of a block of `cfg` is an entry of `cfgInitDeclTypes cfg`. -/
+private theorem initDeclTypes_of_mem {cfg : DetCFG} {lbl : String}
+    {blk : Imperative.BasicBlock String Command Expression} {x : Expression.Ident}
+    {ty : Expression.Ty} {e : Imperative.ExprOrNondet Expression}
+    {md : Imperative.MetaData Expression} (hb : (lbl, blk) ∈ cfg.blocks)
+    (hc : Imperative.CmdExt.cmd (Imperative.Cmd.init x ty e md) ∈ blk.cmds) :
+    (x, ty, lbl) ∈ cfgInitDeclTypes cfg := by
+  simp only [cfgInitDeclTypes, List.mem_flatMap, List.mem_filterMap]
+  exact ⟨(lbl, blk), hb, _, hc, rfl⟩
+
+/-- Every local of the graph a successful `CFG.typeCheck` run returns has one type: any two of its
+    `init`s, in any blocks, declare it at the same type. -/
+theorem typeCheck_initTypesAgree {C : Core.Expression.TyContext} {Env : Core.Expression.TyEnv}
+    {P : Program} {proc : Procedure} {cfg : DetCFG} {sourceLoc : Strata.FileRange}
+    {res : DetCFG × Core.Expression.TyEnv}
+    (hrun : CFG.typeCheck C Env P proc cfg sourceLoc = .ok res) :
+    ∀ lb₁ ∈ res.1.blocks, ∀ lb₂ ∈ res.1.blocks, ∀ x ty₁ e₁ md₁ ty₂ e₂ md₂,
+      Imperative.CmdExt.cmd (Imperative.Cmd.init x ty₁ e₁ md₁) ∈ lb₁.2.cmds →
+      Imperative.CmdExt.cmd (Imperative.Cmd.init x ty₂ e₂ md₂) ∈ lb₂.2.cmds → ty₁ = ty₂ := by
+  have hg : ∃ g E, res = (g, E) ∧
+      checkSolvedInitTypesAgree proc.header.name (cfgInitDeclTypes g) sourceLoc = .ok () := by
+    unfold CFG.typeCheck at hrun
+    iterate 10 (obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun)
+    rw [Except.bind_is_ok] at hrun
+    obtain ⟨r1, -, hrun⟩ := hrun
+    obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun
+    rw [Except.bind_is_ok] at hrun
+    obtain ⟨r2, -, hrun⟩ := hrun
+    rw [Except.bind_is_ok] at hrun
+    obtain ⟨r3, -, hrun⟩ := hrun
+    rw [Except.bind_is_ok] at hrun
+    obtain ⟨r4, -, hrun⟩ := hrun
+    obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun
+    obtain ⟨hc, hrun⟩ := Except.seq_guard_ok_iff.mp hrun
+    simp only [pure, Except.pure, Except.ok.injEq] at hrun
+    exact ⟨_, _, hrun.symm, hc⟩
+  obtain ⟨g, E, rfl, hc⟩ := hg
+  have hnone : initTypeConflictFrom (fun _ => true) {} (cfgInitDeclTypes g) = none := by
+    unfold checkSolvedInitTypesAgree at hc
+    split at hc
+    · assumption
+    · cases hc
+  intro ⟨l₁, b₁⟩ h₁ ⟨l₂, b₂⟩ h₂ x ty₁ e₁ md₁ ty₂ e₂ md₂ hc₁ hc₂
+  exact (Procedure.initTypeConflictFrom_eq_none hnone).2 x ty₁ l₁ ty₂ l₂
+    (initDeclTypes_of_mem h₁ hc₁) (initDeclTypes_of_mem h₂ hc₂) rfl rfl
 
 /-- The CFG returned by a successful `CFG.typeCheck` run has the input's blocks, with the same
     labels in the same order, and each of its commands is related by `Q` to the input command at
@@ -2245,6 +2369,7 @@ private theorem typeCheck_reachable_blocks_sound {C : Expression.TyContext} {Env
       · intro k g hk
         simp at hk
   obtain ⟨-, -, hent, hin, hEabs, hRfin, hknfin, hunrFin⟩ := hmain
+  iterate 2 (obtain ⟨-, hrun⟩ := Except.seq_guard_ok_iff.mp hrun)
   simp only [pure, Except.pure, Except.ok.injEq] at hrun
   subst hrun
   -- The final substitution's range is registered, so every reachable block stores only
