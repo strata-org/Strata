@@ -9,6 +9,7 @@ public import Strata.Languages.Core.Function
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Imperative.Cmd
 public import Strata.DL.Lambda.LExprEval
+public import Strata.DL.Lambda.LExprEvalShared
 public import Strata.Transform.FunctionInlining.CallBody
 import all Strata.DL.Lambda.LExprWFProps
 
@@ -145,6 +146,39 @@ def foldWith (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (x : CoreIdent
     (v : Expression.Expr)
     (e : Expression.Expr) : Expression.Expr :=
   (LExpr.eval fuel stripped (Env.oneValue x v) e).fst
+
+/-- `LExpr.eval` against `stripped` at `fuel` in the environment `env`, keeping the expression. -/
+def foldIn (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (env : Lambda.Env CoreLParams)
+    (e : Expression.Expr) : Expression.Expr :=
+  (LExpr.eval fuel stripped env e).fst
+
+/-- `foldIn`, evaluating through `LExpr.evalShared`. -/
+def foldInShared (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (env : Lambda.Env CoreLParams)
+    (e : Expression.Expr) : Expression.Expr :=
+  (LExpr.evalShared fuel stripped env e).fst
+
+/-- The compiled code of `foldIn` is `foldInShared`. -/
+@[csimp] theorem foldIn_eq_foldInShared : @foldIn = @foldInShared := by
+  funext stripped fuel env e; simp only [foldIn, foldInShared, LExpr.evalShared_eq]
+
+/-- `fold`, through `foldInShared` with no values. -/
+def foldShared (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (e : Expression.Expr) :
+    Expression.Expr :=
+  foldInShared stripped fuel Env.noValues e
+
+/-- `foldWith`, through `foldInShared` with the one value. -/
+def foldWithShared (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (x : CoreIdent)
+    (v : Expression.Expr) (e : Expression.Expr) : Expression.Expr :=
+  foldInShared stripped fuel (Env.oneValue x v) e
+
+/-- The compiled code of `fold` is `foldShared`. -/
+@[csimp] theorem fold_eq_foldShared : @fold = @foldShared := by
+  funext stripped fuel e; simp only [fold, foldShared, foldInShared, LExpr.evalShared_eq]
+
+/-- The compiled code of `foldWith` is `foldWithShared`. -/
+@[csimp] theorem foldWith_eq_foldWithShared : @foldWith = @foldWithShared := by
+  funext stripped fuel x v e
+  simp only [foldWith, foldWithShared, foldInShared, LExpr.evalShared_eq]
 
 /-! ## Opening a binder -/
 
@@ -467,6 +501,69 @@ def tryExpandRecursively (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
       | (apply Prod.Lex.left; assumption)
       | (apply Prod.Lex.right; simp_wf; omega)
 
+/-- The expansion of a call's body that `tryExpandRecursively ctx` passes to `tryExpand`. -/
+private def expandBody (ctx c : Ctx) (x : Expression.Expr) : Expression.Expr :=
+  if _h : c.expandFuel < ctx.expandFuel then tryExpandRecursively c x else x
+
+open Strata.PtrCache in
+mutual
+/-- `tryExpandRecursively ctx e`, visiting each distinct subterm once, returning a node whose
+    children come back unchanged as the node itself, and expanding the body of each inlined
+    call the same way. -/
+private def expandShared (ctx : Ctx) (e : Expression.Expr) :
+    {r // r = tryExpandRecursively ctx e} :=
+  let r := (expandSharedGo ctx e).run' PtrCache.empty
+  ⟨r.output, r.h⟩
+termination_by (ctx.expandFuel, sizeOf e, 1)
+
+/-- The memoized traversal of `expandShared`. -/
+private def expandSharedGo (ctx : Ctx) (e : Expression.Expr) :
+    StateM (PtrCache (tryExpandRecursively ctx)) (Result (tryExpandRecursively ctx) e) :=
+  let body : Ctx → Expression.Expr → Expression.Expr := fun c x =>
+    if h : c.expandFuel < ctx.expandFuel then (expandShared c x).1 else x
+  have hbody : body = expandBody ctx := by
+    funext c x
+    simp only [body, expandBody]
+    split
+    · next h => exact (expandShared c x).2
+    · rfl
+  match he : e with
+  | .app m f a => do
+    let rf ← evalPtrCache f (expandSharedGo ctx f)
+    let ra ← evalPtrCache a (expandSharedGo ctx a)
+    let n := reuse2 e (LExpr.app m) f rf.output a ra.output (by rw [he])
+    pure ⟨tryExpand ctx body n.1, by rw [hbody, n.2, rf.h, ra.h, tryExpandRecursively]; rfl⟩
+  | .eq m a b => do
+    let ra ← evalPtrCache a (expandSharedGo ctx a)
+    let rb ← evalPtrCache b (expandSharedGo ctx b)
+    let n := reuse2 e (LExpr.eq m) a ra.output b rb.output (by rw [he])
+    pure ⟨tryExpand ctx body n.1, by rw [hbody, n.2, ra.h, rb.h, tryExpandRecursively]; rfl⟩
+  | .ite m c t f => do
+    let rc ← evalPtrCache c (expandSharedGo ctx c)
+    let rt ← evalPtrCache t (expandSharedGo ctx t)
+    let rf ← evalPtrCache f (expandSharedGo ctx f)
+    let n := reuse3 e (LExpr.ite m) c rc.output t rt.output f rf.output (by rw [he])
+    pure ⟨tryExpand ctx body n.1, by rw [hbody, n.2, rc.h, rt.h, rf.h, tryExpandRecursively]; rfl⟩
+  | .op m o ty => pure ⟨tryExpand ctx body e, by subst he; rw [hbody, tryExpandRecursively]; rfl⟩
+  | _ => pure ⟨tryExpandRecursively ctx e, by rw [he]⟩
+termination_by (ctx.expandFuel, sizeOf e, 0)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; assumption)
+    | (subst he; apply Prod.Lex.right; apply Prod.Lex.left; simp_wf; omega)
+end
+
+/-- `tryExpandRecursively ctx e`, visiting each distinct subterm once and expanding the body of
+    each inlined call the same way. -/
+def tryExpandRecursivelyShared (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
+  (expandShared ctx e).1
+
+/-- The compiled code of `tryExpandRecursively` is `tryExpandRecursivelyShared`. -/
+@[csimp] theorem tryExpandRecursively_eq_shared :
+    @tryExpandRecursively = @tryExpandRecursivelyShared := by
+  funext ctx e
+  exact (expandShared ctx e).2.symm
+
 def simplifyExpr (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
   -- Substitution and folding happen in one traversal: `eval` receives every known
   -- value at once rather than a whole-expression pass per variable.
@@ -479,8 +576,7 @@ def simplifyExpr (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
   -- dominate the pipeline.
   let expanded := tryExpandRecursively ctx e
   let substituted :=
-    (LExpr.eval ctx.evalFuel ctx.foldFactory
-      (Env.smallValues ctx.foldFactory ctx.values) expanded).fst
+    foldIn ctx.foldFactory ctx.evalFuel (Env.smallValues ctx.foldFactory ctx.values) expanded
   -- A multi-node value has to earn its place, so it gets the per-variable check --
   -- but only once, and only for those values. That is a handful of passes over the
   -- expression rather than one per variable per round.

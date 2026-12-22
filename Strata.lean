@@ -620,6 +620,7 @@ import Strata.DL.Lambda.DenoteEval.LExprDenoteBeta
 import Strata.DL.Lambda.LExprEvalFully
 import Strata.DL.Lambda.LExprEvalCounted
 import Strata.DL.Lambda.LExprEvalCountedProps
+import Strata.DL.Lambda.LExprEvalShared
 import Strata.DL.Lambda.LExprEvalFuelProps
 import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst

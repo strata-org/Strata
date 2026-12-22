@@ -9,6 +9,8 @@ public import Strata.Languages.Core.AbstractionMarkers
 public import Strata.Languages.Core.Interpreter
 public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.ProgramFact
+public import Strata.DL.Lambda.LExprEvalShared
+import all Strata.DL.Lambda.LExprProps
 
 /-! # Symbolic execution on the monadic interpreter
 
@@ -110,6 +112,17 @@ def symEval (cfg : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore Exp
     some (LExpr.eval cfg.simpFuel F σ e).1
   else none
 
+/-- `symEval`, evaluating through `LExpr.evalShared`. -/
+def symEvalShared (cfg : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
+    (e : Expression.Expr) : Option Expression.Expr :=
+  if (LExpr.freeVars e).all (fun p => isSymName cfg.pre p.1 || (σ p.1).isSome) then
+    some (LExpr.evalShared cfg.simpFuel F σ e).1
+  else none
+
+/-- The compiled code of `symEval` is `symEvalShared`. -/
+@[csimp] theorem symEval_eq_symEvalShared : @symEval = @symEvalShared := by
+  funext cfg F σ e; simp only [symEval, symEvalShared, LExpr.evalShared_eq]
+
 /-- The message for a `symEval` failure: the program variables of `e` that are neither symbols
     nor bound in the store. -/
 def symEvalFailure (pre : String) (σ : RStore Expression) (e : Expression.Expr) : String :=
@@ -181,6 +194,24 @@ def Memo.find? (m : Memo) (ty : LMonoTy) (v : Expression.Expr) : Option Expressi
 def Memo.insert (m : Memo) (ty : LMonoTy) (v t : Expression.Expr) : Memo :=
   let h := LExpr.hashExpr v
   Std.TreeMap.insert m h ((ty, v, t) :: m.getD h [])
+
+/-- `Memo.find?`, hashing with the pointer-memoized `LExpr.hashExprCached`. -/
+def Memo.findShared (m : Memo) (ty : LMonoTy) (v : Expression.Expr) : Option Expression.Expr :=
+  ((m.getD (LExpr.hashExprCached v) []).find? fun (ty', v', _) =>
+    ty' == ty && v'.beqIgnoringMetadataFast v).map (·.2.2)
+
+/-- `Memo.insert`, hashing with the pointer-memoized `LExpr.hashExprCached`. -/
+def Memo.insertShared (m : Memo) (ty : LMonoTy) (v t : Expression.Expr) : Memo :=
+  let h := LExpr.hashExprCached v
+  Std.TreeMap.insert m h ((ty, v, t) :: m.getD h [])
+
+/-- The compiled code of `Memo.find?` is `Memo.findShared`. -/
+@[csimp] theorem Memo.find?_eq_findShared : @Memo.find? = @Memo.findShared := by
+  funext m ty v; simp only [Memo.find?, Memo.findShared, LExpr.hashExprCached_eq]
+
+/-- The compiled code of `Memo.insert` is `Memo.insertShared`. -/
+@[csimp] theorem Memo.insert_eq_insertShared : @Memo.insert = @Memo.insertShared := by
+  funext m ty v t; simp only [Memo.insert, Memo.insertShared, LExpr.hashExprCached_eq]
 
 /-- `m` recording the definition `d`, if its symbol carries a type annotation (as every symbol
     `mkSym` builds does). -/

@@ -843,6 +843,8 @@ instance : Lambda.LawfulLocShape Core.CoreLParams.mono Location Unit where
       simp [Lambda.LocShape.locRank, Location.rank0, LocExpr.rank_eq]
   children_mapChildren l f := by
     cases l <;> rfl
+  mapChildren_id l := by
+    cases l <;> rfl
   toVar?_ofVar _ := rfl
   ofVar_toVar? l x h := by
     cases l with

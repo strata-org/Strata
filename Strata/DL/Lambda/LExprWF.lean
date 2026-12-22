@@ -22,8 +22,10 @@ Key theorems:
   linear-time implementation `freeVarsFast` agree; the compiler emits
   `freeVarsFast` wherever compiled code calls `freeVars`.
 - `LExpr.getVars_eq_getVarsFast` (`@[csimp]`) — the same for `LExpr.getVars`.
+- `LExpr.liftBVars_eq_liftBVarsFast` (`@[csimp]`) — compiled `liftBVars` returns its
+  argument itself when lifting by `0`.
 
-This theorem lives here rather than in `LExprWFProps.lean` because `@[csimp]`
+These theorems live here rather than in `LExprWFProps.lean` because `@[csimp]`
 substitution only applies in modules that import the file containing the
 theorem.
 -/
@@ -331,6 +333,32 @@ def liftBVars {L I : Type} [LocShape ⟨T, GenericTy⟩ L I] [LawfulLocShape ⟨
   | .eq m e1 e2 => .eq m (liftBVars (I := I) n e1 cutoff) (liftBVars (I := I) n e2 cutoff)
 termination_by LExpr.rank (I := I) e
 decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+omit [DecidableEq T.IDMeta] in
+/-- Lifting by `0` changes nothing. -/
+private theorem liftBVars_zero {L I : Type} [LocShape ⟨T, GenericTy⟩ L I] [LawfulLocShape ⟨T, GenericTy⟩ L I]
+    (e : LExpr ⟨T, GenericTy⟩ L) (cutoff : Nat) : liftBVars (I := I) 0 e cutoff = e := by
+  fun_induction liftBVars (I := I) 0 e cutoff with
+  | case3 c m y ty ih =>
+    simp only [read.injEq, and_true, true_and]
+    conv => rhs; rw [← LawfulLocShape.mapChildren_id (T := ⟨T, GenericTy⟩) (I := I) y]
+    congr 1
+    funext x hx
+    exact ih x hx
+  | _ => simp_all
+
+/-- `liftBVars n e cutoff`, returning `e` itself when `n` is `0`. -/
+def liftBVarsFast {L I : Type} [LocShape ⟨T, GenericTy⟩ L I] [LawfulLocShape ⟨T, GenericTy⟩ L I]
+    (n : Nat) (e : LExpr ⟨T, GenericTy⟩ L) (cutoff : Nat := 0) : LExpr ⟨T, GenericTy⟩ L :=
+  if n = 0 then e else liftBVars (I := I) n e cutoff
+
+/-- The compiled code of `liftBVars` is `liftBVarsFast`. -/
+@[csimp] theorem liftBVars_eq_liftBVarsFast : @liftBVars = @liftBVarsFast := by
+  funext
+  simp only [liftBVarsFast]
+  split
+  · next h => subst h; exact liftBVars_zero _ _
+  · rfl
 
 /--
 Worker for `betaReduceWith`/`betaReduce` at binder depth `k` (mirrors `substK`):

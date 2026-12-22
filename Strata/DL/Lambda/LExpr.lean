@@ -12,6 +12,8 @@ public import Strata.DL.Util.SmtStr
 public import Lean.Meta.Basic
 public import Strata.Util.PtrCache
 import Strata.Util.DecidableEq
+-- `withPtrEq`'s body, so `LExpr.beqPtr`'s equation with `LExpr.beq` can unfold it.
+import all Init.Util
 
 /-! ## Lambda Expressions with Quantifiers
 
@@ -303,8 +305,8 @@ of a location it reads. -/
   | .eq _ a b => a.rank + b.rank + 1
 
 /-- The laws of `LocShape`: the children of a location have a smaller measure than the location,
-rebuilding a location with replaced children replaces exactly its children, and the variables of
-a location are the variable it is, if it is one. -/
+rebuilding a location with replaced children replaces exactly its children, rebuilding it with its
+own children gives it back, and the variables of a location are the variable it is, if it is one. -/
 class LawfulLocShape (T : LExprParamsT) (L : Type) (I : outParam Type) [LocShape T L I] : Prop where
   rank_child : ∀ (l : L), ∀ c ∈ LocShape.children (T := T) (I := I) l,
     LExpr.rank c < LocShape.locRank (T := T) (I := I) l
@@ -317,6 +319,7 @@ class LawfulLocShape (T : LExprParamsT) (L : Type) (I : outParam Type) [LocShape
   children_ofVar : ∀ (x : Identifier I), LocShape.children (T := T) (LocShape.ofVar (T := T) x : L) = []
   vars_ofVar : ∀ (x : Identifier I), LocShape.vars (T := T) (LocShape.ofVar (T := T) x : L) = [x]
   vars_of_toVar?_none : ∀ (l : L), LocShape.toVar? (T := T) l = none → ∀ x ∈ LocShape.vars (T := T) l, False
+  mapChildren_id : ∀ (l : L), LocShape.mapChildren (T := T) (I := I) l (fun c _ => c) = l
 
 /-- Locations that are variables have no children. -/
 @[default_instance] instance {T : LExprParamsT} {I : Type} : LocShape T (Identifier I) I where
@@ -330,6 +333,7 @@ class LawfulLocShape (T : LExprParamsT) (L : Type) (I : outParam Type) [LocShape
 @[default_instance] instance {T : LExprParamsT} {I : Type} : LawfulLocShape T (Identifier I) I where
   rank_child _ c h := by simp [LocShape.children] at h
   children_mapChildren _ _ := rfl
+  mapChildren_id _ := rfl
   toVar?_ofVar _ := rfl
   ofVar_toVar? _ _ h := by simpa [LocShape.toVar?, LocShape.ofVar] using h
   children_ofVar _ := rfl
@@ -442,12 +446,58 @@ theorem LExpr.beq_eq {T : LExprParamsT} [DecidableEq T.base.Metadata] [Decidable
   solve_beq e1 e2
 
 -- Now use this theorem in DecidableEq
-instance {T: LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType] [DecidableEq T.base.IDMeta] [DecidableEq L] : DecidableEq (LExpr T L) :=
+instance instDecidableEqLExpr {T: LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType] [DecidableEq T.base.IDMeta] [DecidableEq L] : DecidableEq (LExpr T L) :=
   fun e1 e2 =>
     if h : LExpr.beq e1 e2 then
       isTrue (LExpr.beq_eq e1 e2 |>.mp h)
     else
       isFalse (fun heq => h (LExpr.beq_eq e1 e2 |>.mpr heq))
+
+/-- `LExpr.beq a b`, settling pointer-equal subterms at once through Lean core's `withPtrEq`.
+    Its equation with `LExpr.beq` is checked by the kernel; a proof that runs it through
+    `native_decide` trusts core's pointer test (`withPtrEqUnsafe`). -/
+def LExpr.beqPtr {T : LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType]
+    [DecidableEq T.base.IDMeta] [DecidableEq L] (a b : LExpr T L) : {r : Bool // r = LExpr.beq a b} :=
+  let body : Unit → {r : Bool // r = LExpr.beq a b} := fun _ =>
+    -- The recursive calls sit inside `&&`, so a mismatch stops the comparison.
+    match a, b with
+    | .app m1 f1 x1, .app m2 f2 x2 =>
+      ⟨m1 == m2 && (LExpr.beqPtr f1 f2).1 && (LExpr.beqPtr x1 x2).1, by
+        rw [(LExpr.beqPtr f1 f2).2, (LExpr.beqPtr x1 x2).2]; rfl⟩
+    | .eq m1 x1 y1, .eq m2 x2 y2 =>
+      ⟨m1 == m2 && (LExpr.beqPtr x1 x2).1 && (LExpr.beqPtr y1 y2).1, by
+        rw [(LExpr.beqPtr x1 x2).2, (LExpr.beqPtr y1 y2).2]; rfl⟩
+    | .ite m1 c1 t1 f1, .ite m2 c2 t2 f2 =>
+      ⟨m1 == m2 && (LExpr.beqPtr c1 c2).1 && (LExpr.beqPtr t1 t2).1 && (LExpr.beqPtr f1 f2).1, by
+        rw [(LExpr.beqPtr c1 c2).2, (LExpr.beqPtr t1 t2).2, (LExpr.beqPtr f1 f2).2]; rfl⟩
+    | .abs m1 n1 ty1 b1, .abs m2 n2 ty2 b2 =>
+      ⟨m1 == m2 && n1 == n2 && ty1 == ty2 && (LExpr.beqPtr b1 b2).1, by
+        rw [(LExpr.beqPtr b1 b2).2]; rfl⟩
+    | .quant m1 k1 n1 ty1 tr1 b1, .quant m2 k2 n2 ty2 tr2 b2 =>
+      ⟨m1 == m2 && k1 == k2 && n1 == n2 && ty1 == ty2 && (LExpr.beqPtr tr1 tr2).1 &&
+          (LExpr.beqPtr b1 b2).1, by
+        rw [(LExpr.beqPtr tr1 tr2).2, (LExpr.beqPtr b1 b2).2]; rfl⟩
+    | a, b => ⟨LExpr.beq a b, rfl⟩
+  ⟨withPtrEq a b (fun u => (body u).1)
+      (fun h => by rw [(body ()).2, h]; exact (LExpr.beq_eq b b).mpr rfl),
+   (body ()).2⟩
+
+/-- `DecidableEq (LExpr T L)` through `LExpr.beqPtr`; the compiled code of `instDecidableEqLExpr`,
+    so `native_decide` on an `LExpr` equality trusts core's `withPtrEqUnsafe`. -/
+def LExpr.decEqPtr {T : LExprParamsT} [DecidableEq T.base.Metadata] [DecidableEq T.TypeType]
+    [DecidableEq T.base.IDMeta] [DecidableEq L] : DecidableEq (LExpr T L) :=
+  fun e1 e2 =>
+    let r := LExpr.beqPtr e1 e2
+    if h : r.1 then
+      isTrue (LExpr.beq_eq e1 e2 |>.mp (by rw [← r.2]; exact h))
+    else
+      isFalse (fun heq => h (by rw [r.2]; exact LExpr.beq_eq e1 e2 |>.mpr heq))
+
+/-- The compiled code of `instDecidableEqLExpr` is `LExpr.decEqPtr`. -/
+@[csimp] theorem instDecidableEqLExpr_eq_decEqPtr :
+    @instDecidableEqLExpr = @LExpr.decEqPtr := by
+  funext T L _ _ _ _ a b
+  exact Subsingleton.elim _ _
 
 /-- Expressions whose locations are identifiers, as in Core. -/
 abbrev LExprId (T : LExprParamsT) : Type := LExpr T (Identifier T.base.IDMeta)
@@ -467,10 +517,9 @@ abbrev LExprG (T : LExprParams) (G : Type) : Type := LExpr ⟨T, G⟩ (Identifie
     `LawfulBEq` instances this definition carries). The fast path settles in
     `O(DAG)` the common case where two occurrences of a subterm differ only in a
     root metadata node and share every child, where the plain structural compare
-    would recurse the whole shared DAG as a `2^n` logical tree. This is the one
-    kernel-unchecked `@[implemented_by]` step; no Strata proof reduces
-    `beqIgnoringMetadataFast` by `native_decide` or `ofReduceBool`, so it never
-    enters the trust base. -/
+    would recurse the whole shared DAG as a `2^n` logical tree. It is not checked by
+    the kernel: a proof that runs it through `native_decide` or `ofReduceBool` trusts
+    it. -/
 unsafe def LExpr.beqIgnoringMetadataUnsafe [BEq T.TypeType] [LawfulBEq T.TypeType]
     [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] [BEq L] [LawfulBEq L] :
     LExpr T L → LExpr T L → Bool

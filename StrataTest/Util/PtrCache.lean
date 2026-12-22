@@ -66,6 +66,41 @@ def tower : Nat → Term
 -- never finish, but `countCached` returns instantly.
 #guard countCached (tower 50) = 2 ^ 51 - 1
 
+/-! ## Indexed cache with colliding keys
+
+`CIdx` hashes every index to `0`, so the queries `(⟨0⟩, x)` and `(⟨1⟩, x)` have the same key
+in a `PtrCacheI`. `countI` asks for each child at both indices, twice; it finishes on
+`tower 50` only if both entries stay cached under the shared key. -/
+
+/-- An index whose hash is constant. -/
+structure CIdx where
+  n : Nat
+  deriving DecidableEq
+
+instance : Hashable CIdx := ⟨fun _ => 0⟩
+
+/-- The node count, as a family indexed by `CIdx` that ignores its index. -/
+def countAt (_ : CIdx) (t : Term) : Nat := countNaive t
+
+/-- `countAt i t`, memoized in a `PtrCacheI`, querying each child at indices `0` and `1`
+    twice. -/
+def countIPC (i : CIdx) : (t : Term) → StateM (PtrCacheI countAt) (Result (countAt i) t)
+  | .leaf => pure ⟨1, by simp [countAt, countNaive]⟩
+  | .node l r => do
+    let q (j : Nat) (c : Term) (_ : sizeOf c < sizeOf (Term.node l r)) :=
+      evalPtrCacheIWith id (fun c g => g c) ⟨j⟩ c (countIPC ⟨j⟩ c)
+    let rl ← q 0 l (by simp; omega)
+    let _ ← q 1 l (by simp; omega)
+    let rr ← q 0 r (by simp; omega)
+    let _ ← q 1 r (by simp; omega)
+    pure ⟨1 + rl.output + rr.output, by simp [countAt, countNaive, rl.h, rr.h]⟩
+
+/-- Run `countIPC` from an empty cache. -/
+def countICached (t : Term) : Nat := ((countIPC ⟨0⟩ t).run' PtrCacheI.empty).output
+
+#guard countICached (tower 4) = 31
+#guard countICached (tower 50) = 2 ^ 51 - 1
+
 end Strata.PtrCache.Test
 
 end
