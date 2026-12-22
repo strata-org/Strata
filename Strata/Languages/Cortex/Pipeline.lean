@@ -429,9 +429,8 @@ reaches included. -/
 /-- The labels the entry of a body reaches: through the jumps of its blocks, and from a block to
 the target of each handler that covers it. -/
 def _root_.Cortex.Body.reachedLabels (b : Body) : Std.HashSet Label :=
-  let succs := CFG.succMapWith id (b.cfg.blocks.map fun (l, blk) =>
-    (l, blk.transfer.targets ++ (b.handlers.filter (·.covered.contains l)).map (·.target)))
-  (CFG.reachableSetFromSuccsWith succs b.cfg.blocks.length b.cfg.entry).insert b.cfg.entry
+  (CFG.reachableSetFromSuccsWith b.succsWithHandlers b.cfg.blocks.length b.cfg.entry).insert
+    b.cfg.entry
 
 /-- The variables that an `init` declares only in blocks the entry of their body does not reach
 (`Body.reachedLabels`). -/

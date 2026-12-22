@@ -121,6 +121,52 @@ b0:
    blk "h" [.set "r" (some (.op "Int.Add" [v "a", v "b"])) (at_ 14)] (.finish (at_ 15))]
   [handler ["b1"] "e" "h"], throwProc]
 
+/-! The same body with the handler's block, which no transfer reaches, listed
+first: the stores that the handler may observe, `a := 1` and `b := 1`, still
+stay, and `c := 1` still goes. -/
+
+/-- The body of `covered` with `h` listed first and the entry `b0`. -/
+def coveredFirst : List Wire.Procedure :=
+  let p := proc "coveredFirst" [] [("r", int)]
+    [blk "h" [.set "r" (some (.op "Int.Add" [v "a", v "b"])) (at_ 14)] (.finish (at_ 15)),
+     blk "b0" [decl "a" 1, decl "b" 2, decl "c" 3, .init "e" (.named "Exn") none (at_ 4)] (.goto "b1" (at_ 5)),
+     blk "b1" [.set "a" (some (.int 1)) (at_ 6), .set "b" (some (.int 1)) (at_ 7), .set "c" (some (.int 1)) (at_ 8),
+               .call [] "fail" [] (at_ 9), .set "a" (some (.int 2)) (at_ 10)] (.goto "b2" (at_ 11)),
+     blk "b2" [.set "r" (some (v "a")) (at_ 12)] (.finish (at_ 13))]
+    [handler ["b1"] "e" "h"]
+  [{ p with body := p.body.map fun bd => { bd with entry := "b0" } }, throwProc]
+
+/--
+info: procedure coveredFirst() returns (r: int)
+h:
+  r := int.add(a, b)  @14
+  finish  @15
+b0:
+  var a: int := 0  @1
+  var b: int := 0  @2
+  var c: int := 0  @3
+  var e: Exn  @4
+  goto b1  @5
+b1:
+  a := 1  @6
+  b := 1  @7
+  call fail()  @9
+  a := 2  @10
+  goto b2  @11
+b2:
+  r := a  @12
+  finish  @13
+handler [b1] catch * as e goto h
+procedure fail() returns ()
+b0:
+  var x: Exn  @80
+  x := new Exn  @81
+  throw x  @82
+  finish  @83
+-/
+#guard_msgs in
+#eval show_ coveredFirst
+
 /-! The same block without a command that may throw between the two stores:
 the handler cannot observe `a := 1`, so it goes. Without a handler, the call
 does not keep it either. -/
