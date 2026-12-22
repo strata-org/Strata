@@ -49,8 +49,7 @@ A successful run of the pipeline phase `wpPipelinePhase`, the second of the pipe
 
 The over-approximation theorems take the typing premise `Statements.WellTyped`;
 `TypeCheckWPWellTyped` states that type checking establishes it, which
-`Core.WP.typeCheckWPWellTyped` proves when the type checker's cycle search and same-local
-reachability search are correct for every CFG.
+`Core.WP.typeCheckWPWellTyped` proves.
 
 TODO: prove the terminal clause, and state the soundness of `wpPipelinePhase` as that
 `OverapproximatesTracesUptoWhen` on each procedure body it rewrites.
@@ -121,9 +120,7 @@ theorem wpLoopFree_runsOverapproximate (π : String → Option Procedure)
     statement: for a monomorphic program `Core.typeCheck` accepts, the contract-wrapped
     structured body of each of its procedures meets that premise, whether `Core.typeCheck` is
     given a factory or not and whatever extra functions it adds; `Core.WP.typeCheckWPWellTyped`
-    proves it when the type checker's cycle search and same-local reachability search are
-    correct (`CycleLabelsCorrect`, `InitsNotReachableCorrect`; both are proved, by
-    `Imperative.CFG.cycleLabelsCorrect_holds` and `Procedure.initsNotReachableCorrect_holds`).
+    proves it.
     `Specification.Analysis.TypeCheckWellTypes` and `TypeCheckAnnotates` do not imply it: they
     type each expression under its own annotations, and say nothing of ground types, of the
     agreement of the annotations with the parameter types and the declarations, or

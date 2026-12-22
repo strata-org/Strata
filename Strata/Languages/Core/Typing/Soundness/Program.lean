@@ -61,9 +61,9 @@ Key theorems:
   typechecker spec.
 * `Program.typeCheckIn_sound_output`, `Program.typeCheck_sound_output`: the returned program is
   well typed with valid names, assuming `Program.CFGAnalysesCorrect` (the graph analyses are
-  correct for the input's CFG bodies). It follows from the analyses' correctness for every input
-  (`Program.CFGAnalysesCorrect.of_correct`) or from having no CFG bodies
-  (`Program.CFGAnalysesCorrect.of_no_cfg`).
+  correct for the input's CFG bodies). It holds for every program, since the analyses are correct
+  for every input (`Program.CFGAnalysesCorrect.of_correct`), and more simply for a program with no
+  CFG bodies (`Program.CFGAnalysesCorrect.of_no_cfg`).
 * `Program.typeCheck.go_sound`, `go_sound_output`: the same for the declaration walk.
 * `Program.typeCheckIn_callsWellFormed`, `Program.typeCheckIn_procCallsWellFormed`: every call of
   the returned program is well formed in it. -/
@@ -4249,13 +4249,10 @@ private theorem Program.typeCheck.goWith_procSigsDeclared {program : Program}
 @[expose] def Program.CFGAnalysesCorrect (p : Program) : Prop :=
   ∀ proc md, Decl.proc proc md ∈ p.decls → proc.CFGAnalysesCorrect
 
-/-- If the cycle search and the same-local reachability search are correct for every input, every
-    program meets `Program.CFGAnalysesCorrect` (`computeIdoms` is correct for every input:
-    `Imperative.CFG.computeIdomsCorrect_holds`). -/
-theorem Program.CFGAnalysesCorrect.of_correct
-    (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
-    (p : Program) : p.CFGAnalysesCorrect :=
-  fun proc _ _ => Procedure.CFGAnalysesCorrect.of_correct hcyc hinit proc
+/-- Every program meets `Program.CFGAnalysesCorrect`, since the analyses are correct for every
+    input (`Procedure.CFGAnalysesCorrect.of_correct`). -/
+theorem Program.CFGAnalysesCorrect.of_correct (p : Program) : p.CFGAnalysesCorrect :=
+  fun proc _ _ => Procedure.CFGAnalysesCorrect.of_correct proc
 
 /-- A program with no control-flow graph bodies meets `Program.CFGAnalysesCorrect`. -/
 theorem Program.CFGAnalysesCorrect.of_no_cfg {p : Program}

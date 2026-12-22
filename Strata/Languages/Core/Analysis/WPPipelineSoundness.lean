@@ -3150,8 +3150,9 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     calls (`MarkedProcsCallFree`), which it cannot derive, and when no body is a CFG: of the
     output without `--procedures`, where `assertNoCFGBodies` checks it right after type checking,
     and of the written program under `--procedures`, where the first procedure filter runs before
-    that check and may drop such bodies. Type checking needs the fact to discharge the
-    correctness of its graph analyses (`Program.CFGAnalysesCorrect`). -/
+    that check and may drop such bodies. The correctness of type checking's graph analyses
+    (`Program.CFGAnalysesCorrect`) needs no such fact (`Program.CFGAnalysesCorrect.of_correct`);
+    whether the rest of the obligation does is open until it is proved. -/
 @[expose] def TypeCheckSound (o : VerifyOptions) : Prop :=
   ∀ p s' p', ProgramNamesNotGenerated p → MarkedProcsCallFree p →
     (typeCheckPipelinePhase o (moreFns := Lambda.FactoryG.default)).Runs

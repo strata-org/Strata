@@ -11,9 +11,9 @@ import Strata.Transform.PassiveVC.SplitEdgesProps
 
 `cycleLabelsWith_correct` (the nodes `cycleLabelsWith` lists are those the search from the
 labels reaches that lie on a cycle), `cycleLabelsComplete` and `cycleLabelsCorrect_holds` (the
-type checker's hypothesis `CycleLabelsCorrect`), `Kosaraju.acyclic_of_cycleLabelsWith` (a graph
-is acyclic from a root when the analysis marks nothing), `AnalysesCorrectFor.of_idoms` (the
-analyses are correct for every CFG) and `acyclic_of_cycleLabelsWith_keys`
+fact `CycleLabelsCorrect` the type checker relies on), `Kosaraju.acyclic_of_cycleLabelsWith`
+(a graph is acyclic from a root when the analysis marks nothing), `AnalysesCorrectFor.of_idoms`
+(the analyses are correct for every CFG) and `acyclic_of_cycleLabelsWith_keys`
 (the passive VC generator's form of acyclicity) use only Lean's standard axioms. -/
 
 /-- info: 'Imperative.CFG.cycleLabelsWith_correct' depends on axioms: [propext,

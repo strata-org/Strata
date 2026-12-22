@@ -17,8 +17,8 @@ more steps, another reachable block that declares the same local (`checkInitsNot
 The guard runs `initsNotReachableB`: for each local with two or more reachable declarers, one
 search from all of them at once tags each node with the declarers that reach it, keeping at most
 two tags per node. This file proves the search sound for every input
-(`InitsNotReachableSound`), which discharges the type checker's hypothesis
-`InitsNotReachableCorrect`.
+(`InitsNotReachableSound`), which gives `InitsNotReachableCorrect`, the fact about the search
+that the type checker's soundness relies on.
 
 The proof has three steps.
 
@@ -38,7 +38,7 @@ The proof has three steps.
 ## Main results
 
 * `initsNotReachableSound_holds`: `initsNotReachableB` is sound for every input.
-* `initsNotReachableCorrect_holds`: the type checker's hypothesis `InitsNotReachableCorrect`.
+* `initsNotReachableCorrect_holds`: `InitsNotReachableCorrect`, which the type checker relies on.
 -/
 
 namespace Core
@@ -558,7 +558,7 @@ theorem initsNotReachableSound_holds (ds : List (Expression.Ident × String))
       have eb := hall b (by rw [hd2]; exact List.mem_cons_of_mem _ List.mem_cons_self)
       exact (List.nodup_cons.mp hn).1 (by rw [ea, ← eb]; exact List.mem_cons_self)
 
-/-- The type checker's hypothesis `InitsNotReachableCorrect` holds. -/
+/-- `InitsNotReachableCorrect`, which the type checker's soundness relies on, holds. -/
 theorem initsNotReachableCorrect_holds : InitsNotReachableCorrect :=
   initsNotReachableSound_holds
 

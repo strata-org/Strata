@@ -26,7 +26,8 @@ The over-approximation theorems of the WP phase take the typing premise `Stateme
 of the contract-wrapped body of a procedure under the types of its parameters.  For a
 monomorphic program that `Core.typeCheck` accepts, every procedure of the returned program with
 a structured body meets it, when the type checker's graph analyses are correct for the CFG bodies
-of the input (`Core.WP.typeCheck_wpWellTyped`) or for every CFG (`Core.WP.typeCheckWPWellTyped`).
+of the input (`Core.WP.typeCheck_wpWellTyped`); they are correct for every CFG, so it holds
+unconditionally (`Core.WP.typeCheckWPWellTyped`).
 The returned program is well typed
 (`Core.TypeSpec.ProgramWellTyped`, `Core.typeCheck_sound_output_extraFunctions`); a walk over the
 typing derivation of the body keeps every declaration of the scopes it checks a variable in a
@@ -453,16 +454,12 @@ theorem typeCheck_wpWellTyped (options : VerifyOptions) (program program' : Prog
     (`TypeCheckWPWellTyped`): for a monomorphic program that `Core.typeCheck` accepts, given a
     factory or not and whatever extra functions it adds, the contract-wrapped structured body of
     each procedure of the returned program is well typed (`Statements.WellTyped`) under the types
-    of the procedure's parameters, when the type checker's cycle search and same-local
-    reachability search are correct for every CFG (`CycleLabelsCorrect`,
-    `InitsNotReachableCorrect`). Both are proved (`Imperative.CFG.cycleLabelsCorrect_holds`,
-    `Procedure.initsNotReachableCorrect_holds`), and so is the third analysis, `computeIdoms`
-    (`Imperative.CFG.computeIdomsCorrect_holds`). -/
-theorem typeCheckWPWellTyped
-    (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect) :
-    TypeCheckWPWellTyped := fun options program program' factory moreFns h =>
-  typeCheck_wpWellTyped options program program' factory moreFns h
-    (Program.CFGAnalysesCorrect.of_correct hcyc hinit program)
+    of the procedure's parameters. The type checker's three graph analyses, which its soundness
+    relies on, are correct for every CFG (`Program.CFGAnalysesCorrect.of_correct`). -/
+theorem typeCheckWPWellTyped : TypeCheckWPWellTyped :=
+  fun options program program' factory moreFns h =>
+    typeCheck_wpWellTyped options program program' factory moreFns h
+      (Program.CFGAnalysesCorrect.of_correct program)
 
 end -- public section
 

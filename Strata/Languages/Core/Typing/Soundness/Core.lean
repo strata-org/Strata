@@ -33,8 +33,9 @@ Key theorems:
 
 The input theorems and `typeCheck_callsWellFormed` have no hypotheses. The other output theorems
 assume `Program.CFGAnalysesCorrect` of the input: the graph analyses the checker runs on each
-control-flow graph body are correct (`CFG.AnalysesCorrectFor`). A program without such bodies
-meets it (`Program.CFGAnalysesCorrect.of_no_cfg`).
+control-flow graph body are correct (`CFG.AnalysesCorrectFor`). Every program meets it
+(`Program.CFGAnalysesCorrect.of_correct`), and a program without such bodies more simply
+(`Program.CFGAnalysesCorrect.of_no_cfg`).
 
 The `_extraFunctions` variants allow extra factory functions. -/
 
@@ -598,7 +599,8 @@ theorem typeCheck_sound_output_extraFunctions
 
 /-! ### Top-level soundness (default factory)
 
-The output typing theorems assume `Program.CFGAnalysesCorrect` of the input. -/
+The output typing theorems assume `Program.CFGAnalysesCorrect` of the input, which every
+program meets (`Program.CFGAnalysesCorrect.of_correct`). -/
 
 /-- With no extra functions, the check-then-add fold returns the context it starts from. -/
 private theorem checkThenAdd_default (C : Expression.TyContext) (Env : Expression.TyEnv) :

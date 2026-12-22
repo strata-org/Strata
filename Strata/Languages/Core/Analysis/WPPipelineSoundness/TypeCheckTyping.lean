@@ -25,9 +25,10 @@ checker's initial context (`initTyContext`): its known types are Core's, none of
 like an opaque type (`initTyContext_noOpq`), it has no datatype, and its functions are Core's,
 a well-formed factory. The phase records name prefixes only, so the program it returns has the
 declarations `Core.typeCheck` returns (`ProgramWellTyped.of_decls_eq`). The type checker's
-output typing result needs its graph analyses correct on the input's CFG bodies, which holds
-when the input has none; when only the output is known to have none, the input has none either,
-since the output erases to the input (`allStructured_of_typeCheck`).
+output typing result needs its graph analyses correct on the input's CFG bodies, which they are
+for every program (`Program.CFGAnalysesCorrect.of_correct`). When the output has no CFG body,
+the input has none either, since the output erases to the input (`allStructured_of_typeCheck`);
+a proof of the obligation `TypeCheckSound`, whose premises speak of the output, may need it.
 
 Key theorems: `typeCheck_typedOverState`, `initTyContext_noOpq`, `ProgramWellTyped.of_decls_eq`,
 `allStructured_of_typeCheck`. -/
@@ -87,31 +88,19 @@ theorem allStructured_of_typeCheck {o : VerifyOptions} {p p' : Program}
 
 /-- **Type checking makes the program well typed over the state**: a run of the type-checking
     phase from the start state over Core's factory (`wpStart Core.Factory p`) ends in a program
-    well typed over the state it ends in (`TypedOverState`), when no body is a CFG: of the output
-    without `--procedures` and of the written program under `--procedures`. Under
-    `--procedures` the output alone does not show that the input has none: the procedure filter
-    can drop a procedure with a CFG body, and `typeCheck_sound_output` needs the input to have
-    none. -/
+    well typed over the state it ends in (`TypedOverState`). -/
 theorem typeCheck_typedOverState {o : VerifyOptions} {p p' : Program}
     {s' : Transform.CoreTransformState}
     (hr : (typeCheckPipelinePhase o (moreFns := Lambda.FactoryG.default)).Runs
-      (wpStart Core.Factory p) p s' p')
-    (hn : o.proceduresToVerify = none → ProgramFact.noCFGBodies.holds p')
-    (hn' : o.proceduresToVerify ≠ none → ProgramFact.noCFGBodies.holds p) :
+      (wpStart Core.Factory p) p s' p') :
     TypedOverState s' p' := by
   obtain ⟨_, h⟩ := hr
   simp only [typeCheckPipelinePhase, modelPreservingPipelinePhase] at h
   split at h
   · cases h
     rename_i prog' hp
-    have hs : p.allStructured := by
-      by_cases ho : o.proceduresToVerify = none
-      · exact allStructured_of_typeCheck hp (hn ho)
-      · exact hn' ho
-    have hana : p.CFGAnalysesCorrect := .of_no_cfg fun proc md hm c o hc => by
-      simpa [Decl.isStructuredOrNonProc, hc, Imperative.Body.isCfg, Imperative.Body.getCfg,
-        Except.isOk, Except.toBool] using List.all_eq_true.1 hs _ hm
-    obtain ⟨hW, -⟩ := typeCheck_sound_output o p prog' hp hana
+    obtain ⟨hW, -⟩ :=
+      typeCheck_sound_output o p prog' hp (Program.CFGAnalysesCorrect.of_correct p)
     exact ⟨⟨initTyContext, fun _ _ h => h, initTyContext_noOpq, datatypesKnown_init _,
       ProgramWellTyped.of_decls_eq (p := prog') rfl hW⟩, StateFactoryWF.core⟩
   · cases h

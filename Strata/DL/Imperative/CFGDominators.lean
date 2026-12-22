@@ -31,7 +31,8 @@ random graphs.
 `computeDominators` is not proved to compute true dominance; callers, including
 `WFCFGProp`, treat it as the definition of dominance.
 
-Proof debt. The direction the CFG type checker relies on is unproved: for a
+Proof debt. The checks `checkDomScoped` and `checkInitsIncomparable` query
+`computeDominators`, and that it computes true dominance is unproved: for a
 block `b` reachable from the entry, `dominates computeDominators a b = true`
 implies that every path from the entry to `b` passes through `a`. CFG type
 checker soundness uses `ComputeIdomsCorrectFor`, which

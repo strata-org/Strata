@@ -58,7 +58,8 @@ The checker renames reserved type parameters (`Procedure.renameReservedTypeArgs`
 Key theorems:
 * `Procedure.typeCheck_sound`: an accepted procedure satisfies `ProcHasType`.
 * `Procedure.typeCheck_sound_output`: the returned procedure is well typed,
-  assuming `Procedure.CFGAnalysesCorrect` (the graph analyses are correct for a CFG body).
+  assuming `Procedure.CFGAnalysesCorrect` (the graph analyses are correct for a CFG body), which
+  every procedure meets (`Procedure.CFGAnalysesCorrect.of_correct`).
 * `Procedure.typeCheckIn_sound`, `Procedure.typeCheckIn_sound_output`: the same for the checker
   run against given sets of type names that cover those in scope and in the procedure
   signatures of the program.
@@ -1421,13 +1422,10 @@ private theorem formalsEnv_AmbientTypesKnown (C : Expression.TyContext) (Env : E
 @[expose] def Procedure.CFGAnalysesCorrect (proc : Procedure) : Prop :=
   ∀ c o, proc.body = .cfg c o → Core.CFG.AnalysesCorrectFor c
 
-/-- If the cycle search and the same-local reachability search are correct for every input, every
-    procedure meets `Procedure.CFGAnalysesCorrect` (`computeIdoms` is correct for every input:
-    `Imperative.CFG.computeIdomsCorrect_holds`). -/
-theorem Procedure.CFGAnalysesCorrect.of_correct
-    (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
-    (proc : Procedure) : proc.CFGAnalysesCorrect :=
-  fun c _ _ => Core.CFG.AnalysesCorrectFor.of_correct hcyc hinit c
+/-- Every procedure meets `Procedure.CFGAnalysesCorrect`, since the analyses are correct for
+    every input (`Core.CFG.AnalysesCorrectFor.of_correct`). -/
+theorem Procedure.CFGAnalysesCorrect.of_correct (proc : Procedure) : proc.CFGAnalysesCorrect :=
+  fun c _ _ => Core.CFG.AnalysesCorrectFor.of_correct c
 
 /-- A procedure whose body is not a control-flow graph meets `Procedure.CFGAnalysesCorrect`. -/
 theorem Procedure.CFGAnalysesCorrect.of_not_cfg {proc : Procedure}

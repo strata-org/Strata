@@ -761,24 +761,23 @@ private theorem typeCheck_initTys {C : Expression.TyContext} {Env : Expression.T
 same-local reachability search `initsNotReachableB` (`InitsNotReachableSound`). Each is
 proved: the first by `Imperative.CFG.computeIdomsCorrect_holds`, the second by
 `Imperative.CFG.cycleLabelsComplete` and the third by `Procedure.initsNotReachableSound_holds`,
-so `of_idoms` gives it for every `cfg`. -/
+so `of_correct` gives it for every `cfg`. -/
 @[expose] def AnalysesCorrectFor (cfg : DetCFG) : Prop :=
   Imperative.CFG.ComputeIdomsCorrectFor cfg ∧
     Imperative.CFG.CycleLabelsComplete cfg.succMap cfg.labels ∧
     Procedure.InitsNotReachableSound (Procedure.cfgInitDeclBlocks cfg) cfg.reachableLabels
       cfg.succMap
 
-/-- The analyses are correct for `cfg` when the cycle search and the same-local reachability
-search are correct for every input; `computeIdoms` is
-(`Imperative.CFG.computeIdomsCorrect_holds`). -/
-theorem AnalysesCorrectFor.of_correct
-    (hcyc : Imperative.CFG.CycleLabelsCorrect) (hinit : Procedure.InitsNotReachableCorrect)
-    (cfg : DetCFG) : AnalysesCorrectFor cfg :=
-  ⟨Imperative.CFG.computeIdomsCorrect_holds Expression Command cfg, hcyc _ _, hinit _ _ _⟩
+/-- The analyses are correct for every `cfg`: each is correct for every input
+(`Imperative.CFG.computeIdomsCorrect_holds`, `Imperative.CFG.cycleLabelsCorrect_holds`,
+`Procedure.initsNotReachableCorrect_holds`). -/
+theorem AnalysesCorrectFor.of_correct (cfg : DetCFG) : AnalysesCorrectFor cfg :=
+  ⟨Imperative.CFG.computeIdomsCorrect_holds Expression Command cfg,
+    Imperative.CFG.cycleLabelsCorrect_holds _ _, Procedure.initsNotReachableCorrect_holds _ _ _⟩
 
-/-- The analyses are correct for every `cfg`: all three are proved. -/
+/-- The analyses are correct for every `cfg` (`of_correct`). -/
 theorem AnalysesCorrectFor.of_idoms (cfg : DetCFG) : AnalysesCorrectFor cfg :=
-  of_correct Imperative.CFG.cycleLabelsCorrect_holds Procedure.initsNotReachableCorrect_holds cfg
+  of_correct cfg
 
 /-- `AnalysesCorrectFor` carries over between two graphs with the same entry, the same block
     labels and branch targets, and the same declared locals in each block. -/
