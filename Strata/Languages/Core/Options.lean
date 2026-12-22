@@ -436,7 +436,12 @@ structure VerifyOptions where
       stop the run (`VCResult.stopsRun`). -/
   stopOnFirstError : Bool
   /-- Fail the run when the verification back end returns no result for a check on a reachable
-      path, instead of reporting that check as not checked (which the CLI exits on with code 3). -/
+      path, instead of reporting that check as not checked (which the CLI exits on with code 3).
+      A check here is an assertion or cover the program writes, or a front end's copy of one; a
+      check a Core phase generates (a loop invariant's maintenance, a call site's precondition) or
+      copies (the Core pipeline's inlining) is not compared with the results yet, and a check
+      written twice with the same label and metadata, both copies reached, is answered by one
+      result for either copy. -/
   strictCoverage : Bool := false
   /-- How aggressively to prune irrelevant axioms from proof
       obligations. See `IrrelevantAxiomsMode` for details. -/

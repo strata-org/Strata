@@ -1399,6 +1399,13 @@ private def countChecksBy (key : Imperative.AssertId Expression → Imperative.A
     Std.HashMap (Imperative.AssertId Expression) Nat :=
   ids.foldl (init := {}) fun m a => m.insert (key a) (m.getD (key a) 0 + 1)
 
+/-- `as` with only the first element of each image under `key`, in order. -/
+private def firstPerKey (key : Imperative.AssertId Expression → Imperative.AssertId Expression)
+    (as : List (Imperative.AssertId Expression)) : List (Imperative.AssertId Expression) :=
+  let noneSeen : Std.HashSet (Imperative.AssertId Expression) := {}
+  (as.foldl (init := ([], noneSeen)) fun (acc, seen) a =>
+    if seen.contains (key a) then (acc, seen) else (a :: acc, seen.insert (key a))).1.reverse
+
 /-- The checks of `program` (`programCheckIds`), with how many share each label and
     metadata, up to message-only fields (`AssertId.sameCheck`): a check marked as the only one
     (`markOnlyMd`) is then the only one its results can be matched to. The checks no execution
@@ -2807,7 +2814,8 @@ where
              liftUnconfirmed := selected.liftUnconfirmed,
              externalRejects := selected.externalRejects,
              -- The line keeps the reason a piece was not checked when that is why it is
-             -- undecided: every other piece passed.
+             -- undecided: every other piece passed. A piece with no result is undecided, so a
+             -- line that includes one never passes.
              notChecked :=
                let explained (r : VCResult) (o : VCOutcome) :=
                  r.notChecked.isSome || o.validityProperty == .unsat
@@ -2843,6 +2851,22 @@ where
       | .same => .ok b
       | .of c => .ok c
       | .generated c => .error c
+
+/-- `a` and each id that `originalAssert phases a` passes through on its way back to the check
+    it comes from. A phase may map a check of its input to another check: Core's inlining maps any
+    check carrying the inlining mark to the callee's check, a front end's inlined copy included,
+    so the copy is only on the way to the check `originalAssert` returns. -/
+def tracedIds (phases : List AbstractedPhase) (a : Imperative.AssertId Expression) :
+    List (Imperative.AssertId Expression) :=
+  (phases.foldr (init := ([a], some a)) fun p (acc, cur) =>
+    match cur, p.origin with
+    | none, _ => (acc, none)
+    | some b, none => (acc, some b)
+    | some b, some o =>
+      match o b with
+      | .same => (acc, some b)
+      | .of c => (c :: acc, some c)
+      | .generated _ => (acc, none)).1
 
 /-- The assertion a result is for: its obligation's label and metadata, without the entries
     that name model keys (`MetaData.withoutVarsAt`), which differ between one check's paths. -/
@@ -10149,8 +10173,7 @@ def verifyPipeline (program : Program)
     let (prog, state, links, inputs, dropped, lemmaRecord) ←
       runTransformsRecording options.liftsCounterexamples tcProg linkedPhases
         (initState := { tcState with
-          deadAt := if options.checkMode.isDeductive then none
-            else vcPhase?.map fun name => (name, deadCheckKeys) })
+          deadAt := vcPhase?.map fun name => (name, deadCheckKeys) })
         (pipelineCtx := some pctx)
         (keepAllFilesPrefix := options.keepAllFilesPrefix) (firstStep := tcPhases.length)
         (lemmaRecord := lemmaRecord)
@@ -10349,17 +10372,18 @@ def verifyPipeline (program : Program)
         | .ok b => if keys.contains (symExecCheckKey b) then some b else none
         | .error _ => none
   let deadAtVC (r : VCResult) : Bool := (deadAtVCInput r).isSome
-  -- The key (`symExecCheckKey`) of the check of the input program that a check of the input of the
-  -- first phase that states obligations comes from: its id traced back through the phases before
-  -- that one.
-  let toInput : Imperative.AssertId Expression → Option (Imperative.AssertId Expression) :=
+  -- The keys (`symExecCheckKey`) of the checks of the input program that a check of the input of
+  -- the first phase that states obligations comes from: its id traced back through the phases
+  -- before that one, with each id on the way (`tracedIds`), so a front end's inlined copy that
+  -- Core's inlining maps to its callee's check is among them.
+  let toInput : Imperative.AssertId Expression → List (Imperative.AssertId Expression) :=
     match deadChecksAt with
-    | none => fun _ => none
+    | none => fun _ => []
     | some (k, _) =>
       let before := (pipelinePhases.take k).map (·.phase)
       fun a => match originalAssert before a with
-        | .ok b => some (symExecCheckKey b)
-        | .error _ => none
+        | .ok _ => (tracedIds before a).map symExecCheckKey
+        | .error _ => []
   let results := if reportsDead then results
     else results.filter fun r =>
       -- A result's id is traced back through the Core phases' origin maps, which undo what a
@@ -10401,15 +10425,22 @@ def verifyPipeline (program : Program)
   -- may reach in the input of the first phase that states obligations comes from (`toInput`).
   let liveAtVCChecks : Std.HashSet (Imperative.AssertId Expression) := match deadChecksAt with
     | none => {}
-    | some (_, _, live) => .ofList (live.filterMap toInput)
+    | some (_, _, live) => .ofList (live.flatMap toInput)
   -- The keys (`symExecCheckKey`) of the checks of the input program whose results `deadAtVC`
   -- dropped and no copy of which some execution may reach in the input of the first phase that
   -- states obligations: like a check after an `exit` of the input program, they are not gaps of
   -- the back end. A copy that execution may reach (an inlined call's assertion at a call no `exit`
   -- skips) keeps the check a gap when it has no result.
   let deadAtVCChecks : Std.HashSet (Imperative.AssertId Expression) := if reportsDead then {}
-    else .ofList <| (VCss.flatMap (·.fst.toList)).filterMap fun r =>
-      ((deadAtVCInput r).bind toInput).filter (!liveAtVCChecks.contains ·)
+    else .ofList <| (VCss.flatMap (·.fst.toList)).flatMap fun r =>
+      (((deadAtVCInput r).map toInput).getD []).filter (!liveAtVCChecks.contains ·)
+  -- The keys (`symExecCheckKey`) of the checks of the input program that the first phase that
+  -- states obligations finds reached by no execution (`deadChecksAt`), whether or not a result
+  -- came back for them, without those a copy that some execution may reach shares
+  -- (`liveAtVCChecks`).
+  let deadCopyKeys : Std.HashSet (Imperative.AssertId Expression) := match deadChecksAt with
+    | none => {}
+    | some (_, keys, _) => .ofList ((keys.flatMap toInput).filter (!liveAtVCChecks.contains ·))
   -- Every check of the input program gets a result, so `coversOrigins` holds of what is
   -- reported. This is skipped where some checks are expected to have none: `checkOnly` and
   -- filtered obligations or procedures. A run stopped at its first error reports the checks it
@@ -10419,35 +10450,94 @@ def verifyPipeline (program : Program)
         !filtersProcedures (externalPhases ++ phases) then
       -- A check a front end's phase copied from another (an inlined copy) is reported on the
       -- line of the check it comes from, so it asks no line of its own.
-      let ids := (reportedCheckIds program).filter fun a =>
+      let isWritten (a : Imperative.AssertId Expression) : Bool :=
         match originalAssert externalPhases a with
         | .ok b => b == a
         | .error _ => true
+      let ids := (reportedCheckIds program).filter isWritten
       let missing := VCResults.missingChecks (externalPhases ++ phases) ids results
+      -- Every check of `program`, a front end's copy included, asks a result of its own, traced
+      -- back through the Core phases and matched by the key a check and its results share
+      -- (`symExecCheckKey`). A check that some execution reaches and no result answers adds a
+      -- not-checked result to its line, which `reportedCheck` files on the line of the check it
+      -- comes from, so a pass of another copy, or of an unreachable copy after an `exit`, never
+      -- stands for it (`VCResult.merge`). That covers a check written more than once, which
+      -- `missingChecks` does not list. A key is unreachable only when every check of `program`
+      -- with it is after a statement that never ends normally.
+      -- A result answers the first check of `program` on its way back through the Core phases
+      -- (`tracedIds`, read from the result's end): a front end's copy, when Core's inlining maps
+      -- the copy on to its callee's check, whatever a later phase adds to the copy's metadata,
+      -- and never that callee's check, which asks a result of its own. A copy a Core phase makes
+      -- is no check of `program`, so its result answers the check it comes from.
+      let checks := reportedCheckIds program
+      let checkKeys : Std.HashSet (Imperative.AssertId Expression) :=
+        .ofList (checks.map symExecCheckKey)
+      let answered : Std.HashSet (Imperative.AssertId Expression) :=
+        results.foldl (init := {}) fun s r =>
+          let onWay := (tracedIds phases r.assertId).reverse.map symExecCheckKey
+          s.insert ((onWay.find? checkKeys.contains).getD (symExecCheckKey r.assertId))
+      let checkCounts := countChecksBy symExecCheckKey checks
+      let unreachedCounts := countChecksBy symExecCheckKey (unreached.map (·.1))
       -- A check no execution reaches gets no result under `--vcgen wp`; it is not a gap of the
       -- back end.
-      let gaps := missing.filter fun a =>
+      let missingGaps := missing.filter fun a =>
         !unreached.any (·.1 == a) && !deadAtVCChecks.contains (symExecCheckKey a)
+      let listed : Std.HashSet (Imperative.AssertId Expression) :=
+        .ofList (missingGaps.map symExecCheckKey)
+      -- A front end's copy that no execution reaches where obligations are stated
+      -- (`deadCopyKeys`) is no gap, whether or not it got a result, in either check mode.
+      let unanswered := firstPerKey symExecCheckKey (checks.filter fun c =>
+        let k := symExecCheckKey c
+        !answered.contains k && !listed.contains k &&
+          unreachedCounts.getD k 0 < checkCounts.getD k 0 && !deadAtVCChecks.contains k &&
+          !(deadCopyKeys.contains k && !isWritten c))
+      -- A written check every copy of which no execution reaches, and that `missingChecks` does
+      -- not list (one written more than once), gets the result of a check no execution reaches, as a
+      -- listed one does, so it keeps a line in deductive mode.
+      let listedAll : Std.HashSet (Imperative.AssertId Expression) :=
+        .ofList (missing.map symExecCheckKey)
+      let unansweredDead := firstPerKey symExecCheckKey (ids.filter fun c =>
+        let k := symExecCheckKey c
+        !answered.contains k && !listedAll.contains k &&
+          checkCounts.getD k 0 ≤ unreachedCounts.getD k 0 && !deadAtVCChecks.contains k)
+      let gaps := missingGaps ++ unanswered
+      -- A front end's copy is named with the check it comes from.
+      let gapName (a : Imperative.AssertId Expression) : String :=
+        match originalAssert externalPhases a with
+        | .ok b => if b != a then s!"{a.label} (a copy of {b.label})" else a.label
+        | .error _ => a.label
       -- Under `strictCoverage`, a check with no result that some execution reaches fails the run.
       if options.strictCoverage && !gaps.isEmpty then
         throw (Message.fromFormat f!"❌ The verification back end did not return a result for \
           each check of the program: \
-          {"; ".intercalate ((gaps.take 5).map (s!"no result for {·.label}"))}")
+          {"; ".intercalate ((gaps.take 5).map (s!"no result for {gapName ·}"))}")
       -- Otherwise each such check gets a result after the back end's, which keep their own: a
       -- check no execution reaches reads as symbolic evaluation reports a dead branch, and any
       -- other is not checked (`VCResult.ofNoResult`), so no written check reads as a pass without
       -- a result.
       let covers := programCoverIds program
       let stoppedAt := results.toList.find? (·.stopsRun) |>.map (·.obligation.label)
+      -- The result of a check no execution reaches, in deductive mode only, and of a check the
+      -- back end gave none.
+      let unreachedResult? (c : Imperative.AssertId Expression) (property : Imperative.PropertyType) :
+          Option VCResult :=
+        if !reportsDead then none else
+        let (satisfiabilityCheck, validityCheck) := checksFor property c.md options
+        some (ofRun (unreachableResultFor c property satisfiabilityCheck validityCheck))
+      let noResult (c : Imperative.AssertId Expression) : VCResult :=
+        VCResult.ofNoResult c (if covers.contains c then .cover else .assert) options stoppedAt
       pure (results ++ (missing.filterMap fun a =>
         if deadAtVCChecks.contains (symExecCheckKey a) then none else
         match unreached.find? (·.1 == a) with
-        | some (_, property) =>
-          if !reportsDead then none else
-          let (satisfiabilityCheck, validityCheck) := checksFor property a.md options
-          some (ofRun (unreachableResultFor a property satisfiabilityCheck validityCheck))
-        | none => some (VCResult.ofNoResult a (if covers.contains a then .cover else .assert)
-            options stoppedAt)).toArray)
+        | some (_, property) => unreachedResult? a property
+        | none => some (noResult a)).toArray ++
+        -- A check of `unansweredDead` has every check with its key in `unreached`, so the lookup
+        -- by key finds one; a check it would not find gets a not-checked result, never no line.
+        (unansweredDead.filterMap fun c =>
+          match unreached.find? (symExecCheckKey ·.1 == symExecCheckKey c) with
+          | some (_, property) => unreachedResult? c property
+          | none => some (noResult c)).toArray ++
+        (unanswered.map noResult).toArray)
     else pure results
   -- `π` resolves callees for `.call` replay from the type-checked program, the one the lift's
   -- chain ends at, whose procedures survive `callElim` and whose bodies are annotated.

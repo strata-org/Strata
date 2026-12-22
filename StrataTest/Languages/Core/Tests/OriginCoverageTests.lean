@@ -136,9 +136,10 @@ private def corePipeline (options : Core.VerifyOptions) :
 private def runShow (p : Core.Program) (options : Core.VerifyOptions)
     (fmt : Core.VCResults → String)
     (pipeline : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) := none)
-    (solver : Option Core.CoreSMTSolver := none) : IO Unit := do
+    (solver : Option Core.CoreSMTSolver := none)
+    (externalPhases : List Core.AbstractedPhase := []) : IO Unit := do
   match ← (Core.verifyPipeline p "/tmp" options (pipeline := pipeline)
-      (solver := solver)).toBaseIO with
+      (solver := solver) (externalPhases := externalPhases)).toBaseIO with
   | .ok rs => IO.println (fmt rs)
   | .error e => IO.println s!"error: {e.message}"
 
@@ -319,6 +320,238 @@ private def varAtDeadLine (vcgen : Core.VCGenMode) : IO Unit :=
 /-- info: [] -/
 #guard_msgs in
 #eval varAtDeadLine .usp
+
+/-! ### A check written twice exactly, one copy reached
+
+A program built through the API can write a check twice with the same label and metadata. Such
+an id gets one line. When no result covers it, it reads not checked, and is a gap under
+`strictCoverage`, unless every copy of it is after an `exit`: a copy that some execution reaches
+keeps it a check the back end gave no result. -/
+
+private def reachedTwiceText :=
+#strata
+program Core;
+procedure P() {
+  b: {
+    assert [live]: true;
+    assert [dead]: true;
+    exit b;
+  }
+};
+#end
+
+/-- `p` with each `exit` of a top-level block followed by `extra` applied to the block's last
+    check before it. -/
+private def afterExitCopies (extra : Core.Statement → List Core.Statement) (p : Core.Program) :
+    Core.Program :=
+  let onBlock (ss : List Core.Statement) : List Core.Statement :=
+    let last := ss.foldl (init := none) fun c s => match s with
+      | .cmd (.cmd (.event ..)) => some s
+      | _ => c
+    ss.flatMap fun s => match s, last with
+      | .exit .., some c => s :: extra c
+      | s, _ => [s]
+  let onStmt (s : Core.Statement) : Core.Statement := match s with
+    | .block l ss md => .block l (onBlock ss) md
+    | s => s
+  let onBody (b : Core.Procedure.Body) : Core.Procedure.Body := match b with
+    | .structured ss opq => .structured (ss.map onStmt) opq
+    | b => b
+  { p with decls := p.decls.map fun d => match d with
+    | .proc q pmd => .proc { q with body := onBody q.body } pmd
+    | d => d }
+
+/-- `reachedTwiceText` with an exact copy of `dead` after the `exit`. -/
+private def reachedTwice : Core.Program :=
+  afterExitCopies (fun c => [c]) (translate reachedTwiceText)
+
+/-- `reachedTwice` with also a copy of `dead` after the `exit` whose metadata names a model key. -/
+private def reachedTwiceWithTwin : Core.Program :=
+  afterExitCopies (fun c => match c with
+      | .cmd (.cmd (.event k l e md)) =>
+        [c, .cmd (.cmd (.event k l e
+          (md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}x") (.msg "x@1"))))]
+      | c => [c])
+    (translate reachedTwiceText)
+
+/-- `reachedTwiceText` with only a copy of `dead` after the `exit` whose metadata names a model
+    key: the two copies differ only in that entry. -/
+private def reachedWithTwin : Core.Program :=
+  afterExitCopies (fun c => match c with
+      | .cmd (.cmd (.event k l e md)) =>
+        [.cmd (.cmd (.event k l e
+          (md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}x") (.msg "x@1"))))]
+      | c => [c])
+    (translate reachedTwiceText)
+
+/-- A back end that passes every assertion it is given except `dead` and its copies. -/
+private def allButDead : Core.CoreSMTSolver := fun _ q =>
+  pure (((Core.reportedCheckIds q).filter (·.label != "dead")).toArray.map pass, {})
+
+private def withoutDead (p : Core.Program) (strict : Bool) : IO Unit :=
+  let o := { Core.VerifyOptions.quiet with strictCoverage := strict }
+  runShow p o lines (pipeline := corePipeline o) (solver := some allButDead)
+
+/-- info: live: ✅ pass, dead: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval withoutDead reachedTwice false
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for dead -/
+#guard_msgs in
+#eval withoutDead reachedTwice true
+-- The same with a copy after the `exit` whose metadata names a model key: its result's id leaves
+-- that entry out, so it is reported on the line of the reached copy, which reads not checked.
+/-- info: live: ✅ pass, dead: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval withoutDead reachedTwiceWithTwin false
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for dead -/
+#guard_msgs in
+#eval withoutDead reachedTwiceWithTwin true
+
+-- A line that merges a passing result with one for a check the back end gave no result reads
+-- not checked, in either order: no pass stands for the check that has no result.
+private def noResultFor (a : Imperative.AssertId Core.Expression) : Core.VCResult :=
+  Core.VCResult.ofNoResult a .assert .quiet none
+#guard ((pass ⟨"dead", {}⟩).merge (noResultFor ⟨"dead", {}⟩)).formatOutcome ==
+  "❓ not checked: the verification back end returned no result"
+#guard ((noResultFor ⟨"dead", {}⟩).merge (pass ⟨"dead", {}⟩)).formatOutcome ==
+  "❓ not checked: the verification back end returned no result"
+
+-- Two copies that differ only in an entry naming a model key are one check by the key results are
+-- matched by, so the copy after the `exit` does not make it unreachable: the reached copy, with no
+-- result, reads not checked.
+/-- info: live: ✅ pass, dead: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval withoutDead reachedWithTwin false
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for dead -/
+#guard_msgs in
+#eval withoutDead reachedWithTwin true
+
+/-! A front end's copy of a check (an inlined call's assertion) is reported on the line of the
+check it comes from. A copy some execution reaches and the back end gave no result makes that line
+read not checked, also when another copy of the same check has a result. -/
+
+private def copiesText :=
+#strata
+program Core;
+procedure P() {
+  assert [live]: true;
+  assert [d1]: true;
+  assert [d2]: true;
+};
+#end
+
+/-- A front end's phase that calls the checks labeled in `copies` copies of `live`. -/
+private def copying (p : Core.Program) (copies : List String) : Core.AbstractedPhase :=
+  let liveId := (Core.reportedCheckIds p).find? (·.label == "live") |>.getD ⟨"live", {}⟩
+  { name := "copying", origin := some fun b =>
+      if copies.contains b.label then .of liveId else .same }
+
+/-- A back end that passes every assertion it is given except those labeled in `skip`. -/
+private def allBut (skip : List String) : Core.CoreSMTSolver := fun _ q =>
+  pure (((Core.reportedCheckIds q).filter (!skip.contains ·.label)).toArray.map pass, {})
+
+private def copiesRun (copies skip : List String) (strict : Bool)
+    (vcgen : Core.VCGenMode := .wp) : IO Unit :=
+  let p := translate copiesText
+  let o := { Core.VerifyOptions.quiet with strictCoverage := strict, vcgen }
+  runShow p o lines (pipeline := corePipeline o) (solver := some (allBut skip))
+    (externalPhases := [copying p copies])
+
+-- `d1` is a copy of `live` with no result: `live`'s line reads not checked.
+/-- info: live: ❓ not checked: the verification back end returned no result, d2: ✅ pass -/
+#guard_msgs in
+#eval copiesRun ["d1"] ["d1"] false
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for d1 (a copy of live) -/
+#guard_msgs in
+#eval copiesRun ["d1"] ["d1"] true
+-- Two copies of `live`, one with a result and one without: the line still reads not checked.
+/-- info: live: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval copiesRun ["d1", "d2"] ["d2"] false
+-- The checked copies answered, but `live`'s own obligation has none: the line reads not checked.
+/-- info: live: ❓ not checked: the verification back end returned no result, d2: ✅ pass -/
+#guard_msgs in
+#eval copiesRun ["d1"] ["live"] false
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for live -/
+#guard_msgs in
+#eval copiesRun ["d1"] ["live"] true
+-- Every copy with a result: the line passes.
+/-- info: live: ✅ pass -/
+#guard_msgs in
+#eval copiesRun ["d1", "d2"] [] false
+
+-- Every copy answered, under symbolic execution too, whose results carry a message-only mark the
+-- written copies do not (`MetaData.onlyCheck`): the line passes.
+/-- info: live: ✅ pass -/
+#guard_msgs in
+#eval copiesRun ["d1", "d2"] [] false (.symexec default)
+
+-- With the real back end, a reached check whose copy after the `exit` names a model key keeps its
+-- pass: the unreachable copy's result joins the reached one's line.
+/-- info: live: ✅ pass, dead: ✅ pass -/
+#guard_msgs in
+#eval runShow reachedWithTwin .quiet lines (pipeline := corePipeline .quiet)
+/-- info: live: ✅ pass, dead: ✅ pass -/
+#guard_msgs in
+#eval runShow reachedTwiceWithTwin .quiet lines (pipeline := corePipeline .quiet)
+
+/-! In deductive mode a check no execution reaches reads as passing. A check written more than
+once, every copy after an `exit`, keeps that line too. -/
+
+private def deadTwiceText :=
+#strata
+program Core;
+procedure P() {
+  b: {
+    assert [live]: true;
+    exit b;
+    assert [dead]: true;
+  }
+};
+#end
+
+/-- `p` with each check labeled `dead` inside a top-level block followed by the copies `extra`
+    makes of it. -/
+private def deadCopies (extra : Imperative.MetaData Core.Expression →
+    List (Imperative.MetaData Core.Expression)) (p : Core.Program) : Core.Program :=
+  let onCheck (s : Core.Statement) : List Core.Statement := match s with
+    | .cmd (.cmd (.event k l e md)) =>
+      if l == "dead" then s :: (extra md).map fun m => .cmd (.cmd (.event k l e m)) else [s]
+    | s => [s]
+  let onStmt (s : Core.Statement) : Core.Statement := match s with
+    | .block l ss md => .block l (ss.flatMap onCheck) md
+    | s => s
+  let onBody (b : Core.Procedure.Body) : Core.Procedure.Body := match b with
+    | .structured ss opq => .structured (ss.map onStmt) opq
+    | b => b
+  { p with decls := p.decls.map fun d => match d with
+    | .proc q pmd => .proc { q with body := onBody q.body } pmd
+    | d => d }
+
+private def withKey (md : Imperative.MetaData Core.Expression) :=
+  md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}x") (.msg "x@1")
+
+/-- info: live: ✅ pass, dead: ✅ pass -/
+#guard_msgs in
+#eval runShow (translate deadTwiceText) .quiet lines (pipeline := corePipeline .quiet)
+/-- info: live: ✅ pass, dead: ✅ pass -/
+#guard_msgs in
+#eval runShow (deadCopies (fun md => [md]) (translate deadTwiceText)) .quiet lines
+  (pipeline := corePipeline .quiet)
+/-- info: live: ✅ pass, dead: ✅ pass -/
+#guard_msgs in
+#eval runShow (deadCopies (fun md => [md, withKey md]) (translate deadTwiceText)) .quiet lines
+  (pipeline := corePipeline .quiet)
+/-- info: live: ✅ pass, dead: ✅ pass -/
+#guard_msgs in
+#eval runShow (deadCopies (fun md => [md]) (translate deadTwiceText))
+  { Core.VerifyOptions.quiet with strictCoverage := true } lines
+  (pipeline := corePipeline { Core.VerifyOptions.quiet with strictCoverage := true })
+
+-- With a result, the id written twice gets one line, which passes.
+/-- info: live: ✅ pass, dead: ✅ pass -/
+#guard_msgs in
+#eval runShow reachedTwice .quiet lines (pipeline := corePipeline .quiet)
 
 /-! ### Bug-finding mode drops no reachable check
 
@@ -1382,6 +1615,357 @@ procedure C() {
     (r.obligation.label, if r.obligation.property == .cover then "cover" else "assert")))
   (pipeline := corePipeline .quiet) (solver := some noResults)
 
-end Strata.OriginCoverageTests
+/-! A front end that inlines every call, and Core's pipeline inlining again before call
+elimination: every check answered reads as before, and an inlined cover copy after an `exit`
+gets no line of its own. -/
 
-end
+private def callerCalleeText :=
+#strata
+program Core;
+procedure callee(x : int) {
+  assert [pos]: int.gt(x, 0);
+};
+procedure caller() {
+  call callee(1);
+  call callee(2);
+};
+#end
+
+private def deadCoverCallText :=
+#strata
+program Core;
+procedure Q(x : int) {
+  assert [qa]: int.gt(x, 0);
+  cover [qc]: int.gt(x, 0);
+};
+procedure P() {
+  call Q(1);
+  l: {
+    exit l;
+    call Q(0);
+  }
+};
+#end
+
+/-- `t` with every call inlined by the front end (`passInlineAll`), verified under `vcgen` and
+    `strict` with Core's inlining again before call elimination when `coreInline`, and a back
+    end that answers every obligation but those labeled in `drop`. -/
+private def frontInlined (t : StrataDDM.Program) (vcgen : Core.VCGenMode) (strict : Bool)
+    (coreInline : Bool) (drop : List String := []) (checkMode : Core.VerificationMode := .deductive) :
+    IO Unit := do
+  let p ← match ← (Strata.Core.runTransforms (translate t) [Strata.Core.passInlineAll]).toBaseIO with
+    | .ok (p, _) => pure p
+    | .error e => throw (IO.userError s!"transform failed: {e}")
+  let options := { Core.VerifyOptions.quiet with vcgen, strictCoverage := strict, checkMode }
+  let base := Core.corePipelinePhases options
+  let first := [Core.cfgLoopElimPipelinePhase.phase.name, Core.callElimPipelinePhase.phase.name]
+  let phases := if !coreInline then base else match base.findIdx? (first.contains ·.phase.name) with
+    | some i => base.take i ++ [Core.ProgramFact.assertPhase .noCFGBodies,
+        Core.withDirectCexLink (Core.procedureInliningPipelinePhase {})] ++ base.drop i
+    | none => base
+  match Core.ValidatedPipeline.ofList phases with
+  | .error e => IO.println s!"no pipeline: {e}"
+  | .ok vp =>
+    runShow p options lines (pipeline := some vp) (solver := some (dropping drop))
+      (externalPhases := [Strata.Core.passInlineAll.phase])
+
+/-- info: pos: ✅ pass -/
+#guard_msgs in
+#eval frontInlined callerCalleeText .wp false true
+/-- info: pos: ✅ pass -/
+#guard_msgs in
+#eval frontInlined callerCalleeText .wp true true
+/-- info: pos: ✅ pass -/
+#guard_msgs in
+#eval frontInlined callerCalleeText (.symexec default) true true
+/-- info: qa: ✅ pass, qc: ✅ pass -/
+#guard_msgs in
+#eval frontInlined deadCoverCallText .wp false false
+/-- info: qa: ✅ pass, qc: ✅ pass -/
+#guard_msgs in
+#eval frontInlined deadCoverCallText .uwp false false
+
+-- With real inlining, the callee's own obligation with no result, its two inlined copies
+-- answered: the line reads not checked, and `--strict-coverage` fails.
+/-- info: pos: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval frontInlined callerCalleeText .wp false false ["pos"]
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for pos -/
+#guard_msgs in
+#eval frontInlined callerCalleeText .wp true false ["pos"]
+/-- info: pos: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval frontInlined callerCalleeText (.symexec default) false false ["pos"]
+
+/-- `frontInlined t` with Core's inlining again, under each VC generator in `gens`, with and
+    without `strictCoverage`, in `checkMode`. -/
+private def frontInlinedLines (t : StrataDDM.Program) (gens : List (String × Core.VCGenMode))
+    (checkMode : Core.VerificationMode := .deductive) : IO Unit := do
+  for (name, vcgen) in gens do
+    for strict in [false, true] do
+      IO.print s!"{name}{if strict then " strict" else ""}: "
+      frontInlined t vcgen strict true (checkMode := checkMode)
+
+-- Under `uwp` and `usp` the passive VC phase adds an entry to each inlined copy's obligation, and
+-- Core's inlining maps the copy to its callee's check: each copy is answered by its own result.
+/--
+info: uwp: pos: ✅ pass
+uwp strict: pos: ✅ pass
+usp: pos: ✅ pass
+usp strict: pos: ✅ pass
+-/
+#guard_msgs in
+#eval frontInlinedLines callerCalleeText [("uwp", .uwp), ("usp", .usp)]
+/--
+info: uwp: qa: ✅ pass, qc: ✅ pass
+uwp strict: qa: ✅ pass, qc: ✅ pass
+usp: qa: ✅ pass, qc: ✅ pass
+usp strict: qa: ✅ pass, qc: ✅ pass
+-/
+#guard_msgs in
+#eval frontInlinedLines deadCoverCallText [("uwp", .uwp), ("usp", .usp)]
+
+-- In bug-finding mode the copy at the call after the folded `exit` is dead code where obligations
+-- are stated, and its result is dropped: it is no gap, and `qa` reads as its live copy's result.
+/--
+info: symbolic: qa: ✅ pass
+symbolic strict: qa: ✅ pass
+wp: qa: ✅ pass
+wp strict: qa: ✅ pass
+symexec: qa: ✅ pass
+symexec strict: qa: ✅ pass
+symexec:per-path: qa: ✅ pass
+symexec:per-path strict: qa: ✅ pass
+uwp: qa: ✅ pass
+uwp strict: qa: ✅ pass
+usp: qa: ✅ pass
+usp strict: qa: ✅ pass
+-/
+#guard_msgs in
+#eval frontInlinedLines inlinedAfterFoldedExitText [("symbolic", .symbolic), ("wp", .wp),
+  ("symexec", .symexec .always), ("symexec:per-path", .symexec .never), ("uwp", .uwp),
+  ("usp", .usp)] (checkMode := .bugFinding)
+
+-- A reached copy with no result is still a gap under `uwp` and `usp`: its callee's check, answered
+-- by the other copy, does not stand for it.
+/-- info: pos: ❓ not checked: the verification back end returned no result -/
+#guard_msgs in
+#eval frontInlined callerCalleeText .uwp false true ["$__inline1_pos"]
+/-- info: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline1_pos (a copy of pos) -/
+#guard_msgs in
+#eval frontInlined callerCalleeText .usp true true ["$__inline1_pos"]
+
+/-- `inlinedAfterFoldedExitText` with a second live call before the `exit`. -/
+private def twoLiveAndDeadText :=
+#strata
+program Core;
+procedure Q(x : int) {
+  check [qa]: int.gt(x, 0);
+};
+procedure P() {
+  call Q(1);
+  call Q(2);
+  l: {
+    if (int.lt(1, 2)) { exit l; }
+    call Q(0);
+  }
+};
+#end
+
+/-- `frontInlined t` with Core's inlining again and a back end that gives the checks labeled in
+    `drop` no result, under `wp`, `symexec` and `uwp`, in both check modes, with and without
+    `strictCoverage`. -/
+private def droppedCopyLines (t : StrataDDM.Program) (drop : List String) : IO Unit := do
+  for (n, vcgen) in [("wp", Core.VCGenMode.wp), ("symexec", .symexec .always), ("uwp", .uwp)] do
+    for checkMode in [Core.VerificationMode.bugFinding, .deductive] do
+      for strict in [false, true] do
+        let mode := if checkMode == .bugFinding then "bug-finding" else "deductive"
+        IO.print s!"{n} {mode}{if strict then " strict" else ""}: "
+        frontInlined t vcgen strict true drop (checkMode := checkMode)
+
+-- The copy at the call after the folded `exit` gets no result: no execution reaches it, so it is
+-- no gap in either check mode, and `qa` reads as its live copy's result.
+/--
+info: wp bug-finding: qa: ✅ pass
+wp bug-finding strict: qa: ✅ pass
+wp deductive: qa: ✅ pass
+wp deductive strict: qa: ✅ pass
+symexec bug-finding: qa: ✅ pass
+symexec bug-finding strict: qa: ✅ pass
+symexec deductive: qa: ✅ pass
+symexec deductive strict: qa: ✅ pass
+uwp bug-finding: qa: ✅ pass
+uwp bug-finding strict: qa: ✅ pass
+uwp deductive: qa: ✅ pass
+uwp deductive strict: qa: ✅ pass
+-/
+#guard_msgs in
+#eval droppedCopyLines inlinedAfterFoldedExitText ["$__inline2_qa"]
+
+-- Only the dead copy is answered: its result answers that copy, never the callee's own `qa`, which
+-- reads not checked.
+/--
+info: wp bug-finding: qa: ❓ not checked: the verification back end returned no result
+wp bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for qa; no result for $__inline1_qa (a copy of qa)
+wp deductive: qa: ❓ not checked: the verification back end returned no result
+wp deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for qa; no result for $__inline1_qa (a copy of qa)
+symexec bug-finding: qa: ❓ not checked: the verification back end returned no result
+symexec bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for qa; no result for $__inline1_qa (a copy of qa)
+symexec deductive: qa: ❓ not checked: the verification back end returned no result
+symexec deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for qa; no result for $__inline1_qa (a copy of qa)
+uwp bug-finding: qa: ❓ not checked: the verification back end returned no result
+uwp bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for qa; no result for $__inline1_qa (a copy of qa)
+uwp deductive: qa: ❓ not checked: the verification back end returned no result
+uwp deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for qa; no result for $__inline1_qa (a copy of qa)
+-/
+#guard_msgs in
+#eval droppedCopyLines inlinedAfterFoldedExitText ["qa", "$__inline1_qa"]
+
+-- Two live calls and a dead one: either live copy with no result is a gap.
+/--
+info: wp bug-finding: qa: ❓ not checked: the verification back end returned no result
+wp bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline1_qa (a copy of qa)
+wp deductive: qa: ❓ not checked: the verification back end returned no result
+wp deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline1_qa (a copy of qa)
+symexec bug-finding: qa: ❓ not checked: the verification back end returned no result
+symexec bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline1_qa (a copy of qa)
+symexec deductive: qa: ❓ not checked: the verification back end returned no result
+symexec deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline1_qa (a copy of qa)
+uwp bug-finding: qa: ❓ not checked: the verification back end returned no result
+uwp bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline1_qa (a copy of qa)
+uwp deductive: qa: ❓ not checked: the verification back end returned no result
+uwp deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline1_qa (a copy of qa)
+-/
+#guard_msgs in
+#eval droppedCopyLines twoLiveAndDeadText ["$__inline1_qa"]
+/--
+info: wp bug-finding: qa: ❓ not checked: the verification back end returned no result
+wp bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline2_qa (a copy of qa)
+wp deductive: qa: ❓ not checked: the verification back end returned no result
+wp deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline2_qa (a copy of qa)
+symexec bug-finding: qa: ❓ not checked: the verification back end returned no result
+symexec bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline2_qa (a copy of qa)
+symexec deductive: qa: ❓ not checked: the verification back end returned no result
+symexec deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline2_qa (a copy of qa)
+uwp bug-finding: qa: ❓ not checked: the verification back end returned no result
+uwp bug-finding strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline2_qa (a copy of qa)
+uwp deductive: qa: ❓ not checked: the verification back end returned no result
+uwp deductive strict: error: ❌ The verification back end did not return a result for each check of the program: no result for $__inline2_qa (a copy of qa)
+-/
+#guard_msgs in
+#eval droppedCopyLines twoLiveAndDeadText ["$__inline2_qa"]
+
+/-- A loop whose invariant's maintenance is not provable. -/
+private def loopInvText :=
+#strata
+program Core;
+procedure L(n : int) {
+  var i : int := 0;
+  while (int.lt(i, n))
+    invariant int.ge(i, 0)
+  {
+    i := int.add(i, 2);
+    i := int.sub(i, 3);
+  }
+};
+#end
+
+/-- A precondition that holds at the first call site and fails at the second. -/
+private def callSitePreText :=
+#strata
+program Core;
+procedure G(x : int)
+spec {
+  requires [gpre]: int.gt(x, 0);
+}
+{ };
+procedure H() {
+  call G(1);
+  call G(0);
+};
+#end
+
+/-- `t` verified under `vcgen` and `strict`, with the Core pipeline inlining every call before the
+    loops of CFG bodies are cut and calls are eliminated, and a back end that gives the checks
+    labeled in `drop` no result (`none`: the real back end). -/
+private def coreInlineOnly (t : StrataDDM.Program) (vcgen : Core.VCGenMode) (strict : Bool)
+    (drop : Option (List String)) : IO Unit := do
+  let options := { Core.VerifyOptions.quiet with vcgen, strictCoverage := strict }
+  let base := Core.corePipelinePhases options
+  let first := [Core.cfgLoopElimPipelinePhase.phase.name, Core.callElimPipelinePhase.phase.name]
+  let phases := match base.findIdx? (first.contains ·.phase.name) with
+    | some i => base.take i ++ [Core.ProgramFact.assertPhase .noCFGBodies,
+        Core.withDirectCexLink (Core.procedureInliningPipelinePhase {})] ++ base.drop i
+    | none => base
+  match Core.ValidatedPipeline.ofList phases with
+  | .error e => IO.println s!"no pipeline: {e}"
+  | .ok vp => runShow (translate t) options lines (pipeline := some vp) (solver := drop.map dropping)
+
+/-- `reachedTwiceText` with `dead` written twice exactly before the `exit`: both copies reached. -/
+private def deadTwiceReached : Core.Program :=
+  let p := translate reachedTwiceText
+  let onBlock (ss : List Core.Statement) : List Core.Statement :=
+    ss.flatMap fun s => match s with
+      | .cmd (.cmd (.event _ "dead" _ _)) => [s, s]
+      | s => [s]
+  { p with decls := p.decls.map fun d => match d with
+    | .proc q pmd => .proc { q with body := match q.body with
+        | .structured ss opq => .structured (ss.map fun
+            | .block l bs md => .block l (onBlock bs) md
+            | s => s) opq
+        | b => b } pmd
+    | d => d }
+
+/-- A back end that passes only the first obligation of each label. -/
+private def firstPerLabel : Core.CoreSMTSolver := fun factory oblProgram =>
+  match Core.obligationsOf oblProgram factory with
+  | .ok obs =>
+    let kept := obs.toList.foldl (init := ([], [])) fun (acc, seen) o =>
+      if seen.contains o.label then (acc, seen) else (o :: acc, o.label :: seen)
+    pure ((kept.1.reverse.map fun o => pass ⟨o.label, o.metadata⟩).toArray, {})
+  | .error e => throw e
+
+-- Not covered: a check written twice exactly, both copies reached, the back end answering one of
+-- the two obligations. A result cannot tell the two copies apart, so the line reads the answered
+-- copy's pass, also under `--strict-coverage`. That reading hides the missing result, so it is not
+-- asserted here: the program stays for a change that covers this case.
+#eval
+  let o := { Core.VerifyOptions.quiet with strictCoverage := true }
+  runShow deadTwiceReached o
+    (fun rs => s!"{lines rs} ({(rs.toList.filter (·.obligation.label == "dead")).length} result(s) for dead)")
+    (pipeline := corePipeline o) (solver := some firstPerLabel)
+
+/-! ### Checks the Core pipeline generates or copies
+
+Coverage compares the results with the assertions and covers the program writes and a front end's
+copies of them. A check the Core pipeline generates (a loop invariant's maintenance, a call site's
+precondition) or copies (the Core pipeline's inlining) is not compared, so with a back end that
+returns no result for its obligation it still reads as passing under `--strict-coverage`. Those
+readings are wrong passes, so they are not asserted: each program stays, with the real back end's
+verdict in a comment, for a change that covers it. -/
+
+-- The real back end: `insertLoopInvAssert_invariant_loop_0_0: ❓ unknown (pass on 1 path,
+-- unknown on 1 path): maintenance`. With no result for the maintenance obligation it reads pass
+-- today, a wrong pass.
+#eval
+  let o := { Core.VerifyOptions.quiet with vcgen := .wp, strictCoverage := true }
+  runShow (translate loopInvText) o lines (pipeline := corePipeline o)
+    (solver := some (dropping ["insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0"]))
+
+-- `G`'s precondition fails at `call G(0)` (`$__callElimAssert_gpre_3`). With no result for that
+-- call site, only the other one's pass is left today, a wrong pass.
+#eval
+  let o := { Core.VerifyOptions.quiet with vcgen := .wp, strictCoverage := true }
+  runShow (translate callSitePreText) o lines (pipeline := corePipeline o)
+    (solver := some (dropping ["$__callElimAssert_gpre_3"]))
+
+-- `callerCalleeText` inlined by the Core pipeline only. The real back end:
+/-- info: pos: ❌ fail (fail on 1 path, pass on 2 paths) -/
+#guard_msgs in
+#eval coreInlineOnly callerCalleeText .wp false none
+
+-- With no result for the callee's own `pos`, its Core-made copies' passes answer it: it reads pass
+-- today, a wrong pass.
+#eval coreInlineOnly callerCalleeText .wp true (some ["pos"])
+
+end Strata.OriginCoverageTests
