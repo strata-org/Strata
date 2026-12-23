@@ -848,11 +848,18 @@ structure TimeFacts where
   snaps : List (String × List String)
   deriving BEq, Inhabited
 
-/-- The facts that hold on two paths. -/
+/-- The facts that hold on two paths: the declared names that both have, and the labels that
+both have, each with the names that both its lists have; names and labels in `a`'s order.
+Each list of `b` is put in a hash set first, so a meet takes time linear in the lengths of the
+lists (expected), not their product; `TimeFacts.meet_eq` (in `TypeCheckProps`) states the
+meet by list membership. -/
 def TimeFacts.meet (a b : TimeFacts) : TimeFacts :=
-  { decl := a.decl.filter (· ∈ b.decl),
+  let keep (vs ws : List String) : List String :=
+    let s := Std.HashSet.ofList ws
+    vs.filter s.contains
+  { decl := keep a.decl b.decl,
     snaps := a.snaps.filterMap fun (l, vs) =>
-      (b.snaps.lookup l).map fun ws => (l, vs.filter (· ∈ ws)) }
+      (b.snaps.lookup l).map fun ws => (l, keep vs ws) }
 
 /-- The facts after the command `c`. -/
 def TimeFacts.step (st : TimeFacts) (c : IRCmd) : TimeFacts :=
