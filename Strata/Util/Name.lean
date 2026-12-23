@@ -6,6 +6,7 @@
 module
 public import Strata.Init
 public import Std.Data.HashSet.Basic
+import Std.Data.HashSet.Lemmas
 
 /-! # Name disambiguation utilities
 
@@ -107,6 +108,39 @@ def freshNamesBy (taken : String → Bool) (fuel : Nat) : List String → List S
   | b :: rest =>
     let n := freshNameBy taken fuel b
     n :: freshNamesBy (fun m => taken m || m == n) (fuel + 1) rest
+
+/-- `freshNamesBy` with the names picked before kept in the hash set `picked` instead of a chain
+    of tests: each test of a candidate then costs one lookup, not one
+    comparison per name picked before. -/
+def freshNamesByFastGo (taken : String → Bool) (picked : Std.HashSet String) (fuel : Nat) :
+    List String → List String
+  | [] => []
+  | b :: rest =>
+    let n := freshNameBy (fun m => taken m || picked.contains m) fuel b
+    n :: freshNamesByFastGo taken (picked.insert n) (fuel + 1) rest
+
+/-- `freshNamesBy` computed with the names picked before in a hash set, starting from none; the
+    compiler runs it in place of `freshNamesBy`. -/
+def freshNamesByFast (taken : String → Bool) (fuel : Nat) (bases : List String) : List String :=
+  freshNamesByFastGo taken {} fuel bases
+
+/-- Picking the names with the names `picked` already in the hash set gives the names that
+    `freshNamesBy` picks when it also treats every name of `picked` as taken. -/
+private theorem freshNamesByFastGo_eq (taken : String → Bool) (bases : List String) :
+    ∀ (picked : Std.HashSet String) (fuel : Nat), freshNamesByFastGo taken picked fuel bases =
+      freshNamesBy (fun m => taken m || picked.contains m) fuel bases := by
+  induction bases with
+  | nil => intros; rfl
+  | cons b rest ih =>
+    intro picked fuel
+    simp only [freshNamesByFastGo, freshNamesBy, ih, Std.HashSet.contains_insert, Bool.or_assoc]
+    congr; funext m; rw [BEq.comm, Bool.or_comm (m == _)]
+
+/-- `freshNamesBy` and its hash-set version `freshNamesByFast` are the same function, so the
+    compiler runs the hash-set version. -/
+@[csimp] theorem freshNamesBy_eq_fast : @freshNamesBy = @freshNamesByFast := by
+  funext taken fuel bases
+  simp only [freshNamesByFast, freshNamesByFastGo_eq, Std.HashSet.contains_empty, Bool.or_false]
 
 /-- `base`, or `base_k` for the smallest `k ≥ 1` that makes it differ from
 every name in `taken`. Generated lemmas, abstracted calls
