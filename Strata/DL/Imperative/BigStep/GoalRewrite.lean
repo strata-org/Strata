@@ -88,11 +88,11 @@ mutual
 
 end
 
-/-- The command `c'` is `c`, or `c` with the expression `e` of its `assert`, `check` or `cover`
-    replaced by an `e'` with `R e e'`. -/
+/-- The command `c'` is `c`, or `c` with the expression `e` of its `check` or `cover` replaced
+    by an `e'` with `R e e'`. An `assert` is kept as it is: its condition is also assumed after
+    it is checked, and an assumption is kept exactly. -/
 inductive CmdRel (R : P.Expr → P.Expr → Prop) : Cmd P → Cmd P → Prop where
   | same : CmdRel R c c
-  | assert : R e e' → CmdRel R (.assert l e md) (.assert l e' md)
   | check : R e e' → CmdRel R (.check l e md) (.check l e' md)
   | cover : R e e' → CmdRel R (.cover l e md) (.cover l e' md)
 

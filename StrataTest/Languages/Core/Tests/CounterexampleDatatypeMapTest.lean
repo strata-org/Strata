@@ -53,10 +53,10 @@ private def fieldUpdate :=
 program Core;
 datatype Field { F1(), F2() };
 procedure fieldUpd(m : Map Field int) {
-  assert [fieldUpdBad]: m[F1() := 1][F2()] != 3;
+  check [fieldUpdBad]: m[F1() := 1][F2()] != 3;
 };
 procedure fieldUpdSame(m : Map Field int) {
-  assert [fieldUpdSameBad]: m[F1() := 1][F2() := 2][F1()] != 1;
+  check [fieldUpdSameBad]: m[F1() := 1][F2() := 2][F1()] != 1;
 };
 #end
 

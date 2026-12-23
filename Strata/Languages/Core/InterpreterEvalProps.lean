@@ -40,21 +40,28 @@ theorem evalM_run_read_bind {α : Type} (f : EvalOpts → EvalM α) (opts : Eval
     ReaderT.read]
   rfl
 
-/-- `EvalM.emit` on an `assume`: `.ignore` records and continues; `.enforce` evaluates the
-    condition and stops unless it is the true literal up to metadata. -/
+/-- `EvalM.emit` on an `assume`: `.ignore` records and continues, unless the assertion policy is
+    `.collect` and the assume assumes the condition of the check the run just failed
+    (`EvalState.assumesFailedCheck`); `.enforce`, and `.ignore` in that case, evaluate the
+    condition and stop unless it is the true literal up to metadata. -/
 theorem evalM_emit_assume (arg : REventArg Expression (Lambda.Factory CoreLParams)) :
     (InterpEffects.emit (m := EvalM) (.assume arg))
       = (do let opts ← (read : EvalM EvalOpts)
-            match opts.assumePolicy with
-            | .ignore =>
+            let st ← (get : EvalM EvalState)
+            let enforce := match opts.assumePolicy with
+              | .ignore => opts.assertPolicy == .collect && st.assumesFailedCheck arg
+              | .enforce => true
+            if !enforce then
               modify (fun st => { st with traceRev := (REvent.assume arg) :: st.traceRev })
-            | .enforce =>
+            else
               match evalBounded opts.fuel arg.factory arg.store arg.expr with
               | some v =>
                 match InterpLang.boolLit? (P := Expression) v with
                 | some true =>
                   modify (fun st => { st with traceRev := (REvent.assume arg) :: st.traceRev })
-                | some false =>
+                | some false => do
+                  if st.assumesFailedCheck arg then
+                    modify (fun st => { st with stoppedAtFailedCheck := true })
                   throw (StopReason.assumptionFalseUnderReplay arg.label)
                 | none =>
                   throwThe EvalHalt (EvalHalt.assumeDidNotReduceToBool arg.label)

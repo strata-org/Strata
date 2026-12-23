@@ -32,7 +32,7 @@ as `ev`'s.
   point is matched by a step of the configuration `Ext` relates to it, with events observed
   alike, `Event.obs`, and `Ext` kept; `Ext` carries `NextOK` back), with escape
   `RefSim.TracksEscapeUpTo` (the run ended, or the configuration's next step runs an `assume`
-  whose condition is not true).
+  or an `assert` whose condition is not true).
 * `RefSim.tracksUpTo_cover`: hence, by `exploreWith_covers_obls`, some path finishes with the
   tracking property up to `Ext` for the obligations on the way to its node, or some
   configuration has it and its escape.
@@ -53,7 +53,7 @@ as `ev`'s.
 What an instance proves (`RefSim.Sound`): the shape's ended configurations are allowed
 (`EndsAllowed`); steps keep the configuration and path state below the counter (`keepsBelow`,
 `below_mono`, `seedFresh`); a finished configuration stands for one without reference steps
-(`finished_final`); a reference step at `AssumeFails` emits one assumption, which fails
+(`finished_final`); a reference step at `AssumeFails` ends with an assumption, which fails
 (`assumeFails_step`); and the step lemma (`step`): a reference step from a kept configuration
 is matched by some outcome of the explorer's step from its step input, or `AssumeFails` holds.
 The per-command part of a step lemma is shape-independent and public (`PathExplorer/RefSimCmd`:
@@ -182,7 +182,8 @@ structure RefSim (scfg : ExploreCfg) {C : Type} (sh : ProcBodyShape scfg C)
   Below : Nat → C → Prop
   /-- What the explorer needs of the next step of a reference configuration. -/
   NextOK : R → Prop
-  /-- The next step of a reference configuration runs an `assume` whose condition is not true. -/
+  /-- The next step of a reference configuration runs an `assume` or an `assert` whose condition
+      is not true. -/
   AssumeFails : R → Prop
 
 namespace RefSim
@@ -239,10 +240,11 @@ structure Sound (S : RefSim scfg sh M R refStep) : Prop where
   /-- A finished explorer configuration stands for a reference configuration without steps. -/
   finished_final : ∀ (V : ValStore CoreLParams) (c : C), sh.ended c = some .finished →
     ∀ evs r, ¬ refStep (S.absV V c) evs r
-  /-- A reference step at `AssumeFails` emits one assumption, which does not hold. -/
+  /-- A reference step at `AssumeFails` emits events ending with an assumption, which does not
+      hold (an `assert` emits its check first). -/
   assumeFails_step : ∀ (V : ValStore CoreLParams) (c : C) {evs : Trace Expression} {r : R},
     S.AssumeFails (S.absV V c) → refStep (S.absV V c) evs r →
-    ∃ a, evs = [.assume a] ∧ ¬ (BigStep.evalInterp (P := Expression)).holds () a
+    ∃ pre a, evs = pre ++ [.assume a] ∧ ¬ (BigStep.evalInterp (P := Expression)).holds () a
   /-- A reference step from a kept configuration is matched by the explorer's step from its
       step input at any seed at least the counter, unless `AssumeFails` holds. -/
   step : ∀ (fuel : Nat) (c : C) (st : PathState) (V : ValStore CoreLParams)
@@ -312,8 +314,8 @@ theorem extFrame_eq (S : RefSim scfg sh M R refStep) : S.ExtFrame (· = ·) wher
     and the definitions true, the configuration stands for a configuration `Ext` relates to a
     point `r` of the run reached from `r₀` with events `evsDone` that the path's obligations
     match, from which the rest of the run, with events `evsRest`, reaches `rEnd`; and either `r`
-    is the run's end with all its events, or the configuration's next step runs an `assume`
-    whose condition is not true. -/
+    is the run's end with all its events, or the configuration's next step runs an `assume` or
+    an `assert` whose condition is not true. -/
 @[expose] def TracksEscapeUpTo (S : RefSim scfg sh M R refStep) (Ext : R → R → Prop)
     (r₀ rEnd : R) (evsT : Trace Expression) (c : C) (st : PathState) (os : List Obl) : Prop :=
   ∃ V evsDone evsRest r, PCTrue M V st.pc ∧ DefsTrue M V st.defs ∧ Ext (S.absV V c) r ∧
@@ -427,7 +429,8 @@ theorem tracksEscapeUpTo_matched {S : RefSim scfg sh M R refStep} {Ext : R → R
     (hev : ∀ a, ev ≠ .assume a) :
     ∃ o ∈ os, ∃ V, ObMatches M V o ev := by
   obtain ⟨V, evsDone, evsRest, r, -, -, hext, -, hrest, happ, hm, hend⟩ := h
-  -- The run's rest is empty: the failing assumption its first step would emit comes before `ev`.
+  -- The run's rest is empty: the failing assumption its first step would end with comes before
+  -- `ev`.
   have hnil : evsRest = [] := by
     rcases hend with ⟨-, hd⟩ | hfail
     · rw [hd] at happ; simpa using happ
@@ -436,9 +439,14 @@ theorem tracksEscapeUpTo_matched {S : RefSim scfg sh M R refStep} {Ext : R → R
       | step _ e y rest _ hs _ =>
         exfalso
         obtain ⟨e', y', hs', -, hobs⟩ := hE.step hext hs
-        obtain ⟨a', rfl, ha'⟩ := hS.assumeFails_step V c hfail hs'
-        obtain ⟨ev1, rfl⟩ : ∃ ev1, e = [ev1] := by
-          rcases e with _ | ⟨ev1, _ | ⟨_, _⟩⟩ <;> simp at hobs ⊢
+        obtain ⟨pre, a', rfl, ha'⟩ := hS.assumeFails_step V c hfail hs'
+        obtain ⟨e0, ev1, rfl⟩ : ∃ e0 ev1, e = e0 ++ [ev1] := by
+          rcases List.eq_nil_or_concat e with rfl | ⟨e0, ev1, rfl⟩
+          · simp at hobs
+          · exact ⟨e0, ev1, List.concat_eq_append ..⟩
+        rw [List.map_append, List.map_append] at hobs
+        have hobs : [Event.assume a'].map Event.obs = [ev1].map Event.obs :=
+          (List.append_inj' hobs (by simp)).2
         have hmem : ev1 ∈ evs0 ++ [ev] := by
           rw [← htr, ← happ]; simp
         cases ev1 with

@@ -381,14 +381,16 @@ end GuardFwd
     passes rewrite the obligation procedures' expressions with subterms of their input,
     constants they fold and constructor applications at the instances the program uses, and
     the inlining of single-use definitions and erasure of unread ones keep each function as it
-    is; no pass builds a trigger. -/
+    is; no pass builds a trigger. `noAssertOnlyCheckAssume` is declared too: each pass rewrites
+    the condition of an `assert` into an `assert` and of a `check` into a `check`, and writes no
+    other assertion. -/
 @[expose] def obligationRewritePreserves : ProgramFactSet :=
   factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
     .staticSingleAssignment, .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
     .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions, .typeAnnotated,
     .noInits, .treeForm, .exitsCovered, .armsHaveObligations, .onlySmtStrings,
     .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-    .triggerOpsInTriggers]
+    .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 /-- The guard-forwarding pipeline phase: rewrites the `init` right-hand sides and the `assume`
     conditions of each procedure body under the guards known at each position, and the

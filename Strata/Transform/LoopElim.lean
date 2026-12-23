@@ -301,6 +301,9 @@ def loopElimPipelinePhase : PipelinePhase where
   -- `staticSingleAssignment` is not claimed.
   requires := factSet![.noLoopInvariants, .noLoopMeasures, .typeAnnotated]
   establishes := factSet![.noLoops]
+  -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: the loop's invariants
+  -- become `check`s and `assume`s. Proved outside the contract (`loopElim_keeps_noAsserts`,
+  -- `Strata/Transform/PhaseTransportNoAsserts.lean`).
   preserves := factSet![.noCFGBodies, .noCalls, .noLoopInvariants,
                       .noLoopMeasures, .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
                       .noProcedureContracts,
@@ -308,7 +311,7 @@ def loopElimPipelinePhase : PipelinePhase where
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles,
                          .opsResolved, .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers]
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 end -- public section
 

@@ -134,18 +134,18 @@ open _root_.Core _root_.Imperative _root_.Lambda
     `ufBranch`'s and the budget sweep's sets (`VerifyOptions.liftWorkBudget`), in steps. -/
 private def testBudget : Nat := 35000
 
-/-! The linked phases of the default orders: 21 under `wp`, 18 under `symbolic` and `symexec`, 17
+/-! The linked phases of the default orders: 22 under `wp`, 19 under `symbolic` and `symexec`, 18
 under `usp`. The VC check of a model of the obligation labelled `t` starts from the share of its
 lift's own stage (`VerifyOptions.vcCheckWork`): with `k = 11`, 35,000 / 12 = 2,916 steps. Options
 without stage counts (`VerifyOptions.liftStageCounts`), those of a back end built before the
 verifier runs the pipeline, and a label the counts miss give the share of a lift that replays
-at every linked phase of the default order: 35,000 / 22 = 1,590 steps under `wp`, 35,000 / 19 =
-1,842 under `symbolic`. -/
+at every linked phase of the default order: 35,000 / 23 = 1,521 steps under `wp`, 35,000 / 20 =
+1,750 under `symbolic`. -/
 
-#guard (coreLinkedPhases VerifyOptions.default).length = 21
-#guard (coreLinkedPhases { VerifyOptions.default with vcgen := .symbolic }).length = 18
-#guard (coreLinkedPhases { VerifyOptions.default with vcgen := .symexec .always }).length = 18
-#guard (coreLinkedPhases { VerifyOptions.default with vcgen := .usp }).length = 17
+#guard (coreLinkedPhases VerifyOptions.default).length = 22
+#guard (coreLinkedPhases { VerifyOptions.default with vcgen := .symbolic }).length = 19
+#guard (coreLinkedPhases { VerifyOptions.default with vcgen := .symexec .always }).length = 19
+#guard (coreLinkedPhases { VerifyOptions.default with vcgen := .usp }).length = 18
 
 /-- The stage counts of a run whose lift of `t` replays at 11 linked phases. -/
 private def tCounts : Thunk (Std.HashMap String (Thunk Nat)) :=
@@ -154,10 +154,10 @@ private def tCounts : Thunk (Std.HashMap String (Thunk Nat)) :=
 #guard ({ VerifyOptions.default with
   liftWorkBudget := testBudget, liftStageCounts := some tCounts }.vcCheckWork "t").steps = 2916
 #guard ({ VerifyOptions.default with
-  liftWorkBudget := testBudget, liftStageCounts := some tCounts }.vcCheckWork "u").steps = 1590
-#guard ({ VerifyOptions.default with liftWorkBudget := testBudget }.vcCheckWork "t").steps = 1590
+  liftWorkBudget := testBudget, liftStageCounts := some tCounts }.vcCheckWork "u").steps = 1521
+#guard ({ VerifyOptions.default with liftWorkBudget := testBudget }.vcCheckWork "t").steps = 1521
 #guard ({ VerifyOptions.default with
-  vcgen := .symbolic, liftWorkBudget := testBudget }.vcCheckWork "t").steps = 1842
+  vcgen := .symbolic, liftWorkBudget := testBudget }.vcCheckWork "t").steps = 1750
 
 /-! The linked phases that do not replay at an assertion of a procedure the phase left unchanged
 (`ReplaysAt.test` is `false`) under `wp`: the phases whose back-link replays only a
@@ -167,7 +167,8 @@ the VC-generation tail after its first phase, and `stringsToSmt`. -/
 
 #guard ((coreLinkedPhases VerifyOptions.default).filter fun p =>
     !(p.replaysAt Program.init Program.init).test (.assert { label := "t", md := default })
-      (some "P")).map (·.phase.name) = ["eraseAscriptions", "assertNoCFGBodies", "seqTotalize",
+      (some "P")).map (·.phase.name) = ["desugarAsserts", "eraseAscriptions", "assertNoCFGBodies",
+    "seqTotalize",
     "monomorphizeFunctions", "simplify", "betaReduce", "contextualRewrite", "lambdaLift",
     "separateVarNames", "stringsToSmt"]
 
@@ -285,10 +286,10 @@ termination obligations at 14: the passive VC phase and the phase after it, whic
 model off the obligation's `init`s (`passiveModelCexLink`), each replay at every target. -/
 
 /--
-info: [(fib_terminates_0, 16), (fib_terminates_1, 16), (fib_terminates_2, 16), (fib_terminates_3, 16), (t, 11)]
-[(fib_terminates_0, 13), (fib_terminates_1, 13), (fib_terminates_2, 13), (fib_terminates_3, 13), (t, 8)]
-[(fib_terminates_0, 14), (fib_terminates_1, 14), (fib_terminates_2, 14), (fib_terminates_3, 14), (t, 9)]
-[(fib_terminates_0, 14), (fib_terminates_1, 14), (fib_terminates_2, 14), (fib_terminates_3, 14), (t, 9)]
+info: [(fib_terminates_0, 17), (fib_terminates_1, 17), (fib_terminates_2, 17), (fib_terminates_3, 17), (t, 11)]
+[(fib_terminates_0, 14), (fib_terminates_1, 14), (fib_terminates_2, 14), (fib_terminates_3, 14), (t, 8)]
+[(fib_terminates_0, 15), (fib_terminates_1, 15), (fib_terminates_2, 15), (fib_terminates_3, 15), (t, 9)]
+[(fib_terminates_0, 15), (fib_terminates_1, 15), (fib_terminates_2, 15), (fib_terminates_3, 15), (t, 9)]
 -/
 #guard_msgs in
 #eval do
@@ -866,12 +867,12 @@ private def runCFGFib : IO Unit := do
 /--
 info: Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: a: ❓ unknown none
 Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.off: t: ❌ fail none
-Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
-Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
+Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2333 steps)) (some (the replay ran out of its work budget (2333 steps)))
+Core.VCGenMode.symexec (Core.MergeMode.never) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2333 steps)) (some (the replay ran out of its work budget (2333 steps)))
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: a: ❓ unknown none
 Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.off: t: ❌ fail none
-Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
-Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
+Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: a: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2333 steps)) (some (the replay ran out of its work budget (2333 steps)))
+Core.VCGenMode.symexec (Core.MergeMode.always) Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2333 steps)) (some (the replay ran out of its work budget (2333 steps)))
 -/
 #guard_msgs in
 #eval runCFGFib
@@ -903,7 +904,7 @@ private def runCFGBranchFib : IO Unit := do
 
 /--
 info: Core.CELMode.off: t: ❌ fail none
-Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2500 steps)) (some (the replay ran out of its work budget (2500 steps)))
+Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (2333 steps)) (some (the replay ran out of its work budget (2333 steps)))
 -/
 #guard_msgs in
 #eval runCFGBranchFib
@@ -937,12 +938,12 @@ private def runCFGUfCall : IO Unit := do
 
 /--
 info: Core.VCGenMode.symexec (Core.MergeMode.never) 50: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
-Core.VCGenMode.symexec (Core.MergeMode.never) 200: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (14 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
-Core.VCGenMode.symexec (Core.MergeMode.never) 1000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (71 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.never) 200: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (13 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.never) 1000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (66 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
 Core.VCGenMode.symexec (Core.MergeMode.never) 35000: ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr)
 Core.VCGenMode.symexec (Core.MergeMode.always) 50: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
-Core.VCGenMode.symexec (Core.MergeMode.always) 200: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (14 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
-Core.VCGenMode.symexec (Core.MergeMode.always) 1000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (71 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.always) 200: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (13 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.always) 1000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (66 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
 Core.VCGenMode.symexec (Core.MergeMode.always) 35000: ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr)
 -/
 #guard_msgs in

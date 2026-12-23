@@ -417,8 +417,8 @@ theorem append {P : PureExpr} {allowedVarName : P.Ident → Prop}
 /-- The same command observed in classified extending stores emits
 lockstep-related traces.  Each command emits a fixed number of events whose kind
 depends only on the command, not on the store, so the source and target traces
-have equal length and their single (assert/assume/cover) event corresponds by
-`Event.ExtendsEnv`. -/
+have equal length and their events (an assert's check and assumption, or a single
+check/assume/cover event) correspond by `Event.ExtendsEnv`. -/
 theorem Cmd.emittedEvents_extendsEnv {P : PureExpr} [HasBool P]
     (allowedVarName : P.Ident → Prop) (command : Cmd P) (factory : P.Factory)
     {sourceStore targetStore : SemanticStore P}
@@ -428,7 +428,9 @@ theorem Cmd.emittedEvents_extendsEnv {P : PureExpr} [HasBool P]
       (Cmd.emittedEvents P command factory targetStore) := by
   cases command with
   | init | set => exact .nil
-  | assert | check | assume | cover =>
+  | assert =>
+      exact .cons ⟨rfl, hstore, rfl, rfl, rfl⟩ (.cons ⟨rfl, hstore, rfl, rfl, rfl⟩ .nil)
+  | check | assume | cover =>
       exact .cons ⟨rfl, hstore, rfl, rfl, rfl⟩ .nil
 
 /-- Consecutive lockstep correspondences compose, unioning the accepted

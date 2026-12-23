@@ -14,6 +14,7 @@ import all Strata.Languages.Core.Statement
 import all Strata.DL.Imperative.Stmt
 import all Strata.Languages.Core.Procedure
 import Strata.Languages.Core.ProcedureProps
+import Strata.Languages.Core.ProgramFactProps
 import Strata.DL.Imperative.StmtSemanticsProps
 
 /-! # Phases that rewrite each procedure on its own carry specifications back
@@ -131,13 +132,15 @@ open Classical in
     `Rfull` keeps reachability, every entry meeting `Pre` has an `Rin`-related one meeting `Pre'`,
     `Rout` survives the exit of a block, and `Rout` carries `Post'` back to `Post`: a triple
     `{Pre'} [block ss'] {Post'}` over `π'` and `I'` gives `{Pre} [block ss] {Post}` over `π` and
-    `I`. -/
+    `I`. The source body has no `assert` (`Imperative.Block.noAsserts`), so a run of it is cut
+    at each of its assertions (`star_prefix_noAsserts`). -/
 theorem triple_wrap_of_overapprox {π π' : String → Option Procedure} {params : InitEnvWFParams}
     {I I' : Imperative.ConditionInterp Expression} {ss ss' : Statements}
     {Rtrace Rfull : List (Imperative.Event Expression) → List (Imperative.Event Expression) → Prop}
     {Rin Rout : Imperative.Env Expression → Imperative.Env Expression → Prop}
     {bodyPre : Statements → Prop} {Pre Pre' Post Post' : Imperative.Env Expression → Prop}
     (hnc : Statements.noCalls ss = Bool.true) (hnc' : Statements.noCalls ss' = Bool.true)
+    (hna : Imperative.Block.noAsserts ss = Bool.true)
     (hov : Imperative.Specification.Transform.OverapproximatesTraces2UptoWhen Rtrace Rfull Rin
       Rout (EventLang.coreBlock π) (EventLang.coreBlock π)
       (fun x => if x = ss then some ss' else none) bodyPre params params)
@@ -168,7 +171,8 @@ theorem triple_wrap_of_overapprox {π π' : String → Option Procedure} {params
       · exact ⟨_, Or.inr rfl, h⟩
     obtain ⟨_, hs⟩ := singleton_prefixE (Core.Logic.star_evalE hrun (callFree_wrap hnc))
     obtain ⟨_, hb⟩ := stmt_block_prefixE hs
-    obtain ⟨_, hp⟩ := star_prefix hb rfl
+    obtain ⟨_, hp⟩ := star_prefix_noAsserts hb
+      (by simpa [Config.allCmds, Imperative.Block.noAsserts] using hna) rfl
     obtain ⟨_, t', ht', hR⟩ := hpf _ _ (Core.Logic.star_core π hp)
     obtain ⟨_, hw'⟩ := wrap_prefixE (l := "") (md := #[]) (Core.Logic.star_evalE ht' hnc')
     exact hlast _ _ hR (hval' _ _ (Core.Logic.star_core π' hw')) t₀ c
@@ -320,12 +324,14 @@ open Classical in
 
 open Classical in
 /-- **A per-body trace overapproximation carries the contract triple back at the same gate**: for
-    procedures with call-free bodies, `ProcedureContractReflectedStd` gives
-    `ProcedureContractReflectedShift` with the identity shift. -/
+    procedures whose bodies are call-free, the source body also free of `assert`,
+    `ProcedureContractReflectedStd` gives `ProcedureContractReflectedShift` with the identity
+    shift. -/
 private theorem ProcedureContractReflectedStd.shift_id {base : Lambda.Factory CoreLParams}
     {p p' : Program} {q q' : Procedure}
     (hq : ∀ ss opq, q.body = .structured ss opq → Statements.noCalls ss = Bool.true)
     (hq' : ∀ ss opq, q'.body = .structured ss opq → Statements.noCalls ss = Bool.true)
+    (hqa : ∀ ss opq, q.body = .structured ss opq → Imperative.Block.noAsserts ss = Bool.true)
     (h : ProcedureContractReflectedStd base p p' q q') :
     ProcedureContractReflectedShift id base p p' q q' := by
   intro tys qi hi
@@ -336,7 +342,8 @@ private theorem ProcedureContractReflectedStd.shift_id {base : Lambda.Factory Co
     rw [hb] at hbody
     obtain ⟨ss', Rtrace, Rfull, Rin, Rout, hb', hov, hlast, hreach, hin, hproj, hpost⟩ := hbody
     exact ⟨ss', hb', fun params htr => triple_wrap_of_overapprox
-      (instantiateTypes_noCalls hq hi hb) (instantiateTypes_noCalls hq' hi' hb') (hov params) rfl
+      (instantiateTypes_noCalls hq hi hb) (instantiateTypes_noCalls hq' hi' hb')
+      (instantiateTypes_noAsserts hqa hi hb) (hov params) rfl
       hlast hreach (fun ρ ⟨h₁, h₂, h₃⟩ => hin ρ h₁ h₂ h₃) hproj hpost htr⟩
   · rename_i hb
     rw [hb] at hbody
@@ -353,18 +360,21 @@ private theorem rel₂_mem₂ {α β : Type} {R : α → β → Prop} :
         ⟨List.mem_cons_of_mem _ hm, List.mem_cons_of_mem _ hm', hr⟩)
 
 /-- **The bridge from per-body trace overapproximations to the lift**: between call-free
-    programs, rewriting each procedure on its own by rewrites meeting
+    programs, from one without `assert` (`Program.noAsserts`), rewriting each procedure on its
+    own by rewrites meeting
     `ProcedureContractReflectedStd` is rewriting it by rewrites meeting
     `ProcedureContractReflectedShift` with the identity shift. -/
 theorem ProcedureWise.shift_id_of_std {base : Lambda.Factory CoreLParams} {p p' : Program}
     (hnc : ProgramFact.noCalls.holds p) (hnc' : ProgramFact.noCalls.holds p')
+    (hna : p.noAsserts)
     (h : ProcedureWise (ProcedureContractReflectedStd base p p') p p') :
     ProcedureWise (ProcedureContractReflectedShift id base p p') p p' := by
   refine (rel₂_mem₂ h).imp fun d d' ⟨hm, hm', hr⟩ => ?_
   cases d <;> cases d' <;> try exact hr
   obtain ⟨h₁, h₂, hC⟩ := hr
   exact ⟨h₁, h₂, hC.shift_id (fun _ _ => ProgramFact.noCalls_of_program hnc hm)
-    (fun _ _ => ProgramFact.noCalls_of_program hnc' hm')⟩
+    (fun _ _ => ProgramFact.noCalls_of_program hnc' hm')
+    (fun _ _ => Program.allStatements_of_proc hna hm)⟩
 
 /-- **A phase that rewrites each procedure on its own carries specifications back to the entry
     with each name**: when every run from what `pre` admits keeps the state's factory and

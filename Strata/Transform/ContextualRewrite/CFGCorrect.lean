@@ -313,7 +313,7 @@ theorem CFGTyped.of_uniform {M : Expression.Factory} {σ : SemanticStore Express
   · rw [hafter _ hdefs]
     exact hx
 
-/-- The graph `cfg'` is `cfg` with the goals of some `assert`s replaced by `true`: the same
+/-- The graph `cfg'` is `cfg` with the goals of some `check`s replaced by `true`: the same
     entry, and the same blocks in the same order, with the same jumps, related commands and the
     same metadata (so the same loop invariants). -/
 @[expose] def CFGGoalsReplaced (cfg cfg' : DetCFG) : Prop :=
@@ -328,17 +328,12 @@ private theorem replaceGoal_value (env : Env Theories) (fs : Facts) (e : Express
   repeat' split
   all_goals first | exact .inl rfl | exact .inr rfl
 
-/-- The command the walk writes is the command, or the same `assert` or `check` with the goal
-    `true`. -/
+/-- The command the walk writes is the command, or the same `check` with the goal `true`. -/
 private theorem cmdOut_goalReplaced (env : Env Theories) (fs : Facts) (x : Command) :
     CmdGoalReplaced x (cmdOut env fs x).1 := by
   unfold cmdOut stepCmd
   split
-  · rename_i l e md
-    show CmdGoalReplaced _ (.cmd (.assert l ((replaceGoal env fs e).run {}).1 md))
-    rcases replaceGoal_value env fs e {} with h | h <;> rw [h]
-    · exact .same
-    · exact .assert
+  · exact .same
   · rename_i l e md
     show CmdGoalReplaced _ (.cmd (.check l ((replaceGoal env fs e).run {}).1 md))
     rcases replaceGoal_value env fs e {} with h | h <;> rw [h]
@@ -362,7 +357,7 @@ private theorem labels_nodup_of_not_dup {cfg : DetCFG} (h : hasDupLabels cfg = f
   simpa [hasDupLabels] using h
 
 /-- **The driver changes only goals**: the graph `rewriteCFG` writes is the original with, at
-    most, some `assert` goals replaced by `true`; every block, label, jump and other command is
+    most, some `check` goals replaced by `true`; every block, label, jump and other command is
     kept, in order. -/
 theorem rewriteCFG_goalsReplaced (env : Env Theories) (fs : Facts) (cfg : DetCFG)
     (c : Counts) : CFGGoalsReplaced cfg ((rewriteCFG env fs cfg).run c).1 := by
@@ -659,15 +654,6 @@ private theorem entryOf_holds {env : Env Theories} {fs : Facts} {cfg : DetCFG} {
 
 /-! ### Commands of the rewritten graph -/
 
-/-- An `assert` keeps the store and emits one assertion event. -/
-private theorem assert_inv {π : String → Option Procedure} {M : Expression.Factory}
-    {σ σ' : SemanticStore Expression} {l : String} {e : Expression.Expr}
-    {md : MetaData Expression} {evs : List (Event Expression)}
-    (h : EvalCommandE π M σ (.cmd (.assert l e md)) σ' evs) :
-    σ' = σ ∧ evs = [.assert { factory := M, store := σ, label := l, expr := e, metadata := md }] := by
-  cases h with
-  | cmd_sem hc => cases hc; exact ⟨rfl, rfl⟩
-
 /-- A `check` keeps the store and emits one check event. -/
 private theorem check_inv {π : String → Option Procedure} {M : Expression.Factory}
     {σ σ' : SemanticStore Expression} {l : String} {e : Expression.Expr}
@@ -678,15 +664,11 @@ private theorem check_inv {π : String → Option Procedure} {M : Expression.Fac
   cases h with
   | cmd_sem hc => cases hc; exact ⟨rfl, rfl⟩
 
-/-- The events of a command and of its rewrite: the same, or the same assertion or check with the
-    goal `true`. -/
+/-- The events of a command and of its rewrite: the same, or the same check with the goal
+    `true`. -/
 @[expose] def EvsMatch (M : Expression.Factory) (σ : SemanticStore Expression) (c : Command)
     (evs evs' : List (Event Expression)) : Prop :=
   evs' = evs ∨
-  (∃ l e md, c = .cmd (.assert l e md) ∧
-    evs = [.assert { factory := M, store := σ, label := l, expr := e, metadata := md }] ∧
-    evs' = [.assert
-      { factory := M, store := σ, label := l, expr := .true valueLoc, metadata := md }]) ∨
   ∃ l e md, c = .cmd (.check l e md) ∧
     evs = [.check { factory := M, store := σ, label := l, expr := e, metadata := md }] ∧
     evs' = [.check { factory := M, store := σ, label := l, expr := .true valueLoc, metadata := md }]
@@ -699,12 +681,9 @@ private theorem cmd_fwd {π : String → Option Procedure} {M : Expression.Facto
     ∃ evs', EvalCommandE π M σ c' σ' evs' ∧ EvsMatch M σ c evs evs' := by
   cases hr with
   | same => exact ⟨evs, h, .inl rfl⟩
-  | assert =>
-    obtain ⟨rfl, rfl⟩ := assert_inv h
-    exact ⟨_, .cmd_sem .eval_assert, .inr (.inl ⟨_, _, _, rfl, rfl, rfl⟩)⟩
   | check =>
     obtain ⟨rfl, rfl⟩ := check_inv h
-    exact ⟨_, .cmd_sem .eval_check, .inr (.inr ⟨_, _, _, rfl, rfl, rfl⟩)⟩
+    exact ⟨_, .cmd_sem .eval_check, .inr ⟨_, _, _, rfl, rfl, rfl⟩⟩
 
 /-- A step of a command with its goal replaced is matched by a step of the original command, to
     the same store. -/
@@ -714,27 +693,23 @@ private theorem cmd_bwd {π : String → Option Procedure} {M : Expression.Facto
     ∃ evs, EvalCommandE π M σ c σ' evs ∧ EvsMatch M σ c evs evs' := by
   cases hr with
   | same => exact ⟨evs', h, .inl rfl⟩
-  | assert =>
-    obtain ⟨rfl, rfl⟩ := assert_inv h
-    exact ⟨_, .cmd_sem .eval_assert, .inr (.inl ⟨_, _, _, rfl, rfl, rfl⟩)⟩
   | check =>
     obtain ⟨rfl, rfl⟩ := check_inv h
-    exact ⟨_, .cmd_sem .eval_check, .inr (.inr ⟨_, _, _, rfl, rfl, rfl⟩)⟩
+    exact ⟨_, .cmd_sem .eval_check, .inr ⟨_, _, _, rfl, rfl, rfl⟩⟩
 
 /-- Matching events lists have the same length. -/
 private theorem evsMatch_length {M : Expression.Factory} {σ : SemanticStore Expression} {c : Command}
     {evs evs' : List (Event Expression)} (h : EvsMatch M σ c evs evs') :
     evs.length = evs'.length := by
-  rcases h with rfl | ⟨_, _, _, _, rfl, rfl⟩ | ⟨_, _, _, _, rfl, rfl⟩ <;> rfl
+  rcases h with rfl | ⟨_, _, _, _, rfl, rfl⟩ <;> rfl
 
 /-- The assumptions of matching events hold together: those of the original do when those of
     the rewrite do. -/
 private theorem evsMatch_assumeOk {M : Expression.Factory} {σ : SemanticStore Expression} {c : Command}
     {evs evs' : List (Event Expression)} (h : EvsMatch M σ c evs evs') (h' : AssumeOk evs') :
     AssumeOk evs := by
-  rcases h with rfl | ⟨_, _, _, _, rfl, rfl⟩ | ⟨_, _, _, _, rfl, rfl⟩
+  rcases h with rfl | ⟨_, _, _, _, rfl, rfl⟩
   · exact h'
-  · intro a ha; simp at ha
   · intro a ha; simp at ha
 
 /-- The events correspond by `EvRel` when the goal of a replaced assertion or check is `true`
@@ -743,11 +718,8 @@ private theorem evsMatch_evRel {M : Expression.Factory} {σ : SemanticStore Expr
     {evs evs' : List (Event Expression)} (h : EvsMatch M σ c evs evs')
     (hg : ∀ l e md, (c = .cmd (.assert l e md) ∨ c = .cmd (.check l e md)) →
       ∀ v, Expression.eval M σ e = some v → v = HasBool.ttVal M) : List.Rel₂ EvRel evs evs' := by
-  rcases h with rfl | ⟨l, e, md, rfl, rfl, rfl⟩ | ⟨l, e, md, rfl, rfl, rfl⟩
+  rcases h with rfl | ⟨l, e, md, rfl, rfl, rfl⟩
   · exact List.Rel₂.refl evRel_refl _
-  · refine .cons ⟨rfl, rfl, rfl, rfl, fun v hv => ?_⟩ .nil
-    rw [hg l e md (.inl rfl) v hv]
-    exact eval_true M σ
   · refine .cons ⟨rfl, rfl, rfl, rfl, fun v hv => ?_⟩ .nil
     rw [hg l e md (.inr rfl) v hv]
     exact eval_true M σ
@@ -978,20 +950,18 @@ private theorem sem_nondet {env : Env Theories} {M : Expression.Factory} {fs : F
   exact ⟨typedBy_mono ((H.typed _ hmem).2.2 _ ht) htyX,
     enter_block H.lab hlr hb (edge_of_goto hb htr b) hFm hX hinv⟩
 
-/-- A walked command is the original, or an `assert` or a `check` with its goal replaced by
-    `true`. -/
+/-- A walked command is the original, or a `check` with its goal replaced by `true`. -/
 private theorem cmdOut_cases (env : Env Theories) (F : Facts) (c : Command) :
     (cmdOut env F c).1 = c ∨
       ∃ (mk : String → Expression.Expr → MetaData Expression → Imperative.Cmd Expression)
         (l : String) (e : Expression.Expr) (md : MetaData Expression),
-        (mk = .assert ∨ mk = .check) ∧ c = .cmd (mk l e md) ∧
+        mk = .check ∧ c = .cmd (mk l e md) ∧
         (cmdOut env F c).1 = .cmd (mk l (.true valueLoc) md) := by
   have h := cmdOut_goalReplaced env F c
   generalize (cmdOut env F c).1 = c' at h ⊢
   cases h with
   | same => exact .inl rfl
-  | assert => exact .inr ⟨_, _, _, _, .inl rfl, rfl, rfl⟩
-  | check => exact .inr ⟨_, _, _, _, .inr rfl, rfl, rfl⟩
+  | check => exact .inr ⟨_, _, _, _, rfl, rfl, rfl⟩
 
 /-- **A goal the driver replaces is `true` wherever it has a value**, in a store where the
     facts it was rewritten under hold. -/
@@ -1149,31 +1119,19 @@ private theorem step_fwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
         ⟨mk, le, e, md, hmk, rfl, hrep⟩
       · refine ⟨evs, _, .step_cmd (by rw [hsame]; exact hrun), hrel, rfl,
           fun hs => ⟨List.Rel₂.refl evRel_refl _, fun hA => sem_cmd H hb hcmds hrunM hA hs⟩⟩
-      rcases hmk with rfl | rfl
-      · obtain ⟨rfl, rfl⟩ := assert_inv hrun
-        refine ⟨[.assert ⟨f, σ', le, .true valueLoc, md⟩], _,
-          .step_cmd (by rw [hrep]; exact .cmd_sem .eval_assert), hrel, rfl,
-          fun hs => ⟨?_, fun hA => sem_cmd H hb hcmds hrunM hA hs⟩⟩
-        have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok l')
-          (cs := pre) fun c' hc' => (H.ok _ hmem).1 c' (by rw [hcmds]; simp [hc'])
-        have hg := goal_true H.sound hFwf (hs.2.2 blk pre hb hcmds) (.inl rfl)
-          ((H.ok _ hmem).1 _ hc)
-          (cmdAgree_of_typing (hs.1 blk pre hb hcmds) ((H.typed _ hmem).1 pre _ _ hcmds)) hrep
-        rw [hfac]
-        exact evsMatch_evRel (.inr (.inl ⟨_, _, _, rfl, rfl, rfl⟩)) fun l e' md' h => by
-          rcases h with h | h <;> cases h <;> exact hg
-      · obtain ⟨rfl, rfl⟩ := check_inv hrun
-        refine ⟨[.check ⟨f, σ', le, .true valueLoc, md⟩], _,
-          .step_cmd (by rw [hrep]; exact .cmd_sem .eval_check), hrel, rfl,
-          fun hs => ⟨?_, fun hA => sem_cmd H hb hcmds hrunM hA hs⟩⟩
-        have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok l')
-          (cs := pre) fun c' hc' => (H.ok _ hmem).1 c' (by rw [hcmds]; simp [hc'])
-        have hg := goal_true H.sound hFwf (hs.2.2 blk pre hb hcmds) (.inr rfl)
-          ((H.ok _ hmem).1 _ hc)
-          (cmdAgree_of_typing (hs.1 blk pre hb hcmds) ((H.typed _ hmem).1 pre _ _ hcmds)) hrep
-        rw [hfac]
-        exact evsMatch_evRel (.inr (.inr ⟨_, _, _, rfl, rfl, rfl⟩)) fun l e' md' h => by
-          rcases h with h | h <;> cases h <;> exact hg
+      subst hmk
+      obtain ⟨rfl, rfl⟩ := check_inv hrun
+      refine ⟨[.check ⟨f, σ', le, .true valueLoc, md⟩], _,
+        .step_cmd (by rw [hrep]; exact .cmd_sem .eval_check), hrel, rfl,
+        fun hs => ⟨?_, fun hA => sem_cmd H hb hcmds hrunM hA hs⟩⟩
+      have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok l')
+        (cs := pre) fun c' hc' => (H.ok _ hmem).1 c' (by rw [hcmds]; simp [hc'])
+      have hg := goal_true H.sound hFwf (hs.2.2 blk pre hb hcmds) (.inr rfl)
+        ((H.ok _ hmem).1 _ hc)
+        (cmdAgree_of_typing (hs.1 blk pre hb hcmds) ((H.typed _ hmem).1 pre _ _ hcmds)) hrep
+      rw [hfac]
+      exact evsMatch_evRel (.inr ⟨_, _, _, rfl, rfl, rfl⟩) fun l e' md' h => by
+        rcases h with h | h <;> cases h <;> exact hg
     | _ => cases hab
   | goto_true hc =>
     cases b with
@@ -1284,35 +1242,21 @@ private theorem step_bwd {env : Env Theories} {M : Expression.Factory} {fs : Fac
         · rw [hsame] at hrun
           exact ⟨_, _, .step_cmd hrun, hrel, rfl, fun hs => ⟨List.Rel₂.refl evRel_refl _,
             fun hA => sem_cmd H hb hcmds (hfac ▸ hrun) hA hs⟩⟩
-        rcases hmk with rfl | rfl
-        · rw [hrep] at hrun
-          obtain ⟨rfl, rfl⟩ := assert_inv hrun
-          have hrunA : EvalCommandE π f σ' (.cmd (.assert le e md)) σ'
-              [.assert ⟨f, σ', le, e, md⟩] := .cmd_sem .eval_assert
-          refine ⟨_, _, .step_cmd hrunA, hrel, rfl, fun hs => ⟨?_, fun _ =>
-            sem_cmd H hb hcmds (hfac ▸ hrunA) (fun _ h => by simp at h) hs⟩⟩
-          have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok t)
-            (cs := pre) fun c' hc' => (H.ok _ hmem).1 c' (by rw [hcmds]; simp [hc'])
-          have hg := goal_true H.sound hFwf (hs.2.2 blk pre hb hcmds) (.inl rfl)
-            ((H.ok _ hmem).1 _ hc)
-            (cmdAgree_of_typing (hs.1 blk pre hb hcmds) ((H.typed _ hmem).1 pre _ _ hcmds)) hrep
-          rw [hfac]
-          exact evsMatch_evRel (.inr (.inl ⟨_, _, _, rfl, rfl, rfl⟩)) fun l e' md' h => by
-            rcases h with h | h <;> cases h <;> exact hg
-        · rw [hrep] at hrun
-          obtain ⟨rfl, rfl⟩ := check_inv hrun
-          have hrunA : EvalCommandE π f σ' (.cmd (.check le e md)) σ'
-              [.check ⟨f, σ', le, e, md⟩] := .cmd_sem .eval_check
-          refine ⟨_, _, .step_cmd hrunA, hrel, rfl, fun hs => ⟨?_, fun _ =>
-            sem_cmd H hb hcmds (hfac ▸ hrunA) (fun _ h => by simp at h) hs⟩⟩
-          have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok t)
-            (cs := pre) fun c' hc' => (H.ok _ hmem).1 c' (by rw [hcmds]; simp [hc'])
-          have hg := goal_true H.sound hFwf (hs.2.2 blk pre hb hcmds) (.inr rfl)
-            ((H.ok _ hmem).1 _ hc)
-            (cmdAgree_of_typing (hs.1 blk pre hb hcmds) ((H.typed _ hmem).1 pre _ _ hcmds)) hrep
-          rw [hfac]
-          exact evsMatch_evRel (.inr (.inr ⟨_, _, _, rfl, rfl, rfl⟩)) fun l e' md' h => by
-            rcases h with h | h <;> cases h <;> exact hg
+        subst hmk
+        rw [hrep] at hrun
+        obtain ⟨rfl, rfl⟩ := check_inv hrun
+        have hrunA : EvalCommandE π f σ' (.cmd (.check le e md)) σ'
+            [.check ⟨f, σ', le, e, md⟩] := .cmd_sem .eval_check
+        refine ⟨_, _, .step_cmd hrunA, hrel, rfl, fun hs => ⟨?_, fun _ =>
+          sem_cmd H hb hcmds (hfac ▸ hrunA) (fun _ h => by simp at h) hs⟩⟩
+        have hFwf := walkCmds_wf H.sound (entryOf_wf H.sound H.wf H.lab H.ok t)
+          (cs := pre) fun c' hc' => (H.ok _ hmem).1 c' (by rw [hcmds]; simp [hc'])
+        have hg := goal_true H.sound hFwf (hs.2.2 blk pre hb hcmds) (.inr rfl)
+          ((H.ok _ hmem).1 _ hc)
+          (cmdAgree_of_typing (hs.1 blk pre hb hcmds) ((H.typed _ hmem).1 pre _ _ hcmds)) hrep
+        rw [hfac]
+        exact evsMatch_evRel (.inr ⟨_, _, _, rfl, rfl, rfl⟩) fun l e' md' h => by
+          rcases h with h | h <;> cases h <;> exact hg
     | _ => cases hab
   | @goto_true g0 t c tl el md f m hc =>
     cases a with

@@ -252,9 +252,17 @@ private theorem stuttersRel_extra {K : RelCtx} (hK : K.Compat) {ext : String →
     intro s' s hs
     simp only [rrun_emit_bind]
     split
-    · exact ⟨fun _ _ h => by cases h; exact ⟨⟨hs.1, hs.2.1, .extra (hX _ hc) hs.2.2⟩, .xdone hds⟩,
+  -- an assertion emits its check, then its assumption: both are inserted events
+  · split
+    · exact ⟨fun _ _ h => by
+        cases h; exact ⟨⟨hs.1, hs.2.1, .extra (hX _ hc) (.extra (hX _ hc) hs.2.2)⟩, .xdone hds⟩,
         nofun⟩
     · exact ⟨nofun, fun _ _ h => by
+        cases h; exact StRel.fired hK ⟨hs.1, hs.2.1, .extra (hX _ hc) (.extra (hX _ hc) hs.2.2)⟩⟩
+  all_goals first
+    | exact ⟨fun _ _ h => by cases h; exact ⟨⟨hs.1, hs.2.1, .extra (hX _ hc) hs.2.2⟩, .xdone hds⟩,
+        nofun⟩
+    | exact ⟨nofun, fun _ _ h => by
         cases h; exact StRel.fired hK ⟨hs.1, hs.2.1, .extra (hX _ hc) hs.2.2⟩⟩
 
 /-- **The per-step obligation of an insertion phase.**  One downstream step from
@@ -555,7 +563,11 @@ private theorem stutRel_extraCmd {K : RelCtx} (hK : K.Compat) {ext : String → 
       (.stmt (.cmd (.cmd c)) env')) P := by
   cases c <;> simp_all! only [Bool.false_eq_true, replayStepCmd_cmd, stepBaseCmdStore_assert,
     stepBaseCmdStore_check, stepBaseCmdStore_assume, bind_pure_comp, Functor.map_map] <;>
-    exact .bind (.emit_extra hK (hX _ hc)) fun _ _ => .pure hP
+    first
+    | exact .bind (.emit_extra hK (hX _ hc)) fun _ _ => .pure hP
+    | (simp only [map_bind, Functor.map_map]
+       exact .bind (.emit_extra hK (hX _ hc)) fun _ _ =>
+        .bind (.emit_extra hK (hX _ hc)) fun _ _ => .pure hP)
 
 /-- The downstream step of a measure draw `init x := *` (`x` a reserved name) stutters
     (`StutRel`) when the oracle cursors need not agree, ending terminal in an environment

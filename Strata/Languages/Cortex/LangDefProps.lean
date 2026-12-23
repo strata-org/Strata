@@ -544,7 +544,8 @@ theorem evalCmdE_check_congr {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expr
     σ₁ = σ ∧ ∃ evs', EvalCmdE Core.Expression f σ' c σ' evs' ∧
       List.Rel₂ (Event.SameValue (fun _ => True)) evs evs' := by
   cases c <;> simp only [Cmd.readsHeap, Bool.false_eq_true] at hr <;> cases h
-  · exact ⟨rfl, _, .eval_assert, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inl rfl)⟩ .nil⟩
+  · exact ⟨rfl, _, .eval_assert, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inl rfl)⟩
+      (.cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inl rfl)⟩ .nil)⟩
   · exact ⟨rfl, _, .eval_check, .cons ⟨rfl, rfl, trivial, rfl, rfl, he _ _ _ (.inr (.inl rfl))⟩
       .nil⟩
   · exact ⟨rfl, _, .eval_assume, .cons ⟨rfl, rfl, trivial, rfl, rfl,

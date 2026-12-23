@@ -383,16 +383,18 @@ private theorem condTypedAt_tt {ts : TypeSpec.TypeScopes} :
 
 /-- The postcondition checks' `assume`s, those of free postconditions, assume `true`. -/
 private theorem posts_untyped (q : Procedure) {ts : TypeSpec.TypeScopes} :
-    ∀ c ∈ (procPosts q).map CmdExt.cmd, ∀ l e md, c = .cmd (.assume l e md) →
-      CondTypedAt ts e := by
+    ∀ c ∈ (procPosts q).map CmdExt.cmd, ∀ l e md,
+      c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md) → CondTypedAt ts e := by
   intro c hc l e md hce
   simp only [procPosts, Check.asserts, List.map_map, List.mem_map] at hc
   obtain ⟨⟨l', chk⟩, -, rfl⟩ := hc
   dsimp only [Function.comp] at hce
   cases h : chk.attr <;> simp only [h] at hce
-  · simp only [HasPassiveCmds.assume, CmdExt.cmd.injEq, Cmd.assume.injEq] at hce
-    rw [← hce.2.1]
-    exact condTypedAt_tt
+  · rcases hce with hce | hce
+    · simp only [HasPassiveCmds.assume, CmdExt.cmd.injEq, Cmd.assume.injEq] at hce
+      rw [← hce.2.1]
+      exact condTypedAt_tt
+    · simp [HasPassiveCmds.assume] at hce
   · simp [HasPassiveCmds.check] at hce
 
 /-- The precondition assumes of `q`, whose preconditions are typed (`ProcSpecTyped`), are
@@ -401,12 +403,13 @@ private theorem pres_typed {q : Procedure} (hspec : ProcSpecTyped q) {P : Progra
     {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes} {g : Core.DetCFG} {R : String → Prop}
     {Γs : String → TypeSpec.TypeScopes} (hts : ∀ x, ts.find? x = none)
     (hW : TypeSpec.CFGWellTypedWith P C (TypeSpec.procBodyScopes ts q) g R Γs) :
-    ∀ c ∈ (procPres q).map CmdExt.cmd, ∀ l e md, c = .cmd (.assume l e md) →
-      CondTypedAt (Γs g.entry) e := by
+    ∀ c ∈ (procPres q).map CmdExt.cmd, ∀ l e md,
+      c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md) → CondTypedAt (Γs g.entry) e := by
   obtain ⟨C', ts0, hts0, hpre, -⟩ := hspec
   intro c hc l e md hce
   rw [procPres_eq, PassiveVC.requiresAssumes_eq, List.mem_map] at hc
   obtain ⟨pr, hpr, rfl⟩ := hc
+  replace hce := hce.resolve_right (by simp)
   simp only [CmdExt.cmd.injEq, Cmd.assume.injEq] at hce
   obtain ⟨-, rfl, -⟩ := hce
   have hv : pr.2 ∈ q.spec.preconditions.values := by

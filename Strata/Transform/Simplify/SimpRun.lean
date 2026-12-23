@@ -333,7 +333,8 @@ theorem simp_cmd {base ctx : Ctx} {M : Expression.Factory} {T : List CoreIdent}
     obtain ⟨-, hpres⟩ := simp_expr S I hok hTe hd
     obtain ⟨v, hv, -⟩ := eval_of_ok (c := base.carriers) hok I.typed hTe hd
     rw [simpCmd_assert]
-    refine ⟨_, .eval_assert, .cons ⟨rfl, rfl, check_rel fun u => ?_⟩ .nil, I⟩
+    refine ⟨_, .eval_assert, .cons ⟨rfl, rfl, check_rel fun u => ?_⟩
+      (.cons ⟨rfl, rfl, fun w h => ((check_rel fun u => ?_) w).1 h⟩ .nil), I⟩
     all_goals rw [hv, hpres v hv]
   | .check l e md, .eval_check =>
     have hTe : e.NamesIn (fun y : CoreIdent => y ∈ T) := namesIn_of_getFvars hT

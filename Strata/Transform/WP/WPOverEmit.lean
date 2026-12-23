@@ -49,12 +49,18 @@ theorem Rope.toList_ofList {α : Type} (l : List α) : (Rope.ofList l).toList = 
 
 /-! ## Resolution -/
 
+/-- A check-only assertion or a cover: an obligation whose run emits its event and no
+    assumption (an `assert` also assumes its condition). -/
+@[expose] def oblStmt : PStmt P → Bool
+  | .cmd (.cmd (.check ..)) | .cmd (.cmd (.cover ..)) => true
+  | _ => false
+
 mutual
 /-- The side branches of an item, and of the items of the arms of a real branch, consist of
-    obligations (`assert`, `check` or `cover`). -/
+    obligations (`check` or `cover`). -/
 @[expose] def OblItemOK : Item P → Prop
   | .plain _ => True
-  | .obls _ cs => ∀ c ∈ cs, Stmt.isCheck c = true
+  | .obls _ cs => ∀ c ∈ cs, oblStmt c = true
   | .branch t e => OblItemsOK t ∧ OblItemsOK e
 /-- The side branches of the items of a list, at every depth, consist of obligations. -/
 @[expose] def OblItemsOK : List (Item P) → Prop
@@ -140,7 +146,7 @@ theorem HitIn.append_right :
 
 omit iDE iSu iFs iW in
 /-- A list of obligations runs from any store to itself, with no assumption event. -/
-private theorem brun_obls : ∀ {cs : PStmts P}, (∀ c ∈ cs, Stmt.isCheck c = true) →
+private theorem brun_obls : ∀ {cs : PStmts P}, (∀ c ∈ cs, oblStmt c = true) →
     ∀ σ, ∃ evs, BRun F cs σ evs (.normal σ) ∧ Trace.AssumptionsHold P evalInterp () evs
   | [], _, σ => ⟨[], .nil, nofun⟩
   | c :: cs, h, σ => by
@@ -167,7 +173,7 @@ theorem hit_mergeOblsK {F : P.Factory} {t : AssertId P} {e : P.Expr} {k : Bool} 
     have hst {r σ1 σ tr} (h : BRun F (reachPre r) σ tr (.normal σ1)) : σ1 = σ := by
       rcases r with _ | (_ | _ | _ | _) <;> simp only [reachPre] at h <;>
         rcases h with _ | ⟨⟨⟨⟩⟩, ⟨⟩⟩ <;> rfl
-    have hne {cs σ tr} (hc : ∀ c ∈ cs, Stmt.isCheck c) (h : BReach F cs σ tr) : tr ≠ [] := by
+    have hne {cs σ tr} (hc : ∀ c ∈ cs, oblStmt c) (h : BReach F cs σ tr) : tr ≠ [] := by
       rcases cs with _ | ⟨c, _⟩
       · cases h
       rcases c with ((_ | _ | ⟨_ | _ | _ | _⟩) | _) | _ <;> cases hc _ (.head _) <;>
@@ -235,7 +241,7 @@ theorem fails_of_emitK {s : Rope (WItem P)} {lay : PStmts P} (h : emit tys tyOf 
     induction l using resolveItems.induct (tys := tys) (tyOf := tyOf)
       (motive_2 := fun it => ∀ i, resolveItem tys tyOf it = .ok i → OblItemOK i) <;>
       grind [resolveItems, resolveItem, OblItemsOK, OblItemOK, Except.bind_is_ok,
-        Except.pure_is_ok, → mapM_except_mem_right, Stmt.isCheck]
+        Except.pure_is_ok, → mapM_except_mem_right, oblStmt]
   simp only [emit, hr, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
   obtain ⟨tr', hh', hc'⟩ := hit_mergeOblsK (hok hr) hh [] hc
   exact ⟨tr', h ▸ hit_nest hh', hc'⟩

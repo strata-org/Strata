@@ -377,10 +377,12 @@ cannot drift on the evaluator configuration below.
 
 Two `Env` flags define what "interpret" means here:
 
-* `collectAllAssertFailures` — an assertion failure records itself and execution
-  continues, so one run reports every independent violation instead of halting
-  on the first. Assertions don't mutate the store, so the rest of the procedure
-  still executes faithfully.
+* `collectAllAssertFailures` — an assertion failure records itself. Execution
+  continues after a failed check-only assertion (`.check`), so one run reports
+  every such violation. A failed `.assert` ends the run: its condition is assumed
+  after it is checked, so the run is cut as a false `assume` would cut it. The
+  `AssertFail` error that ends it is not one of the outcome's `errors`, since the
+  failure is already among the diagnostics or the unmapped failures.
 * `ignoreAssumes` — `assume`s are no-ops, matching Laurel's language-level
   semantics: an assume constrains the verifier's symbolic state but has no
   runtime effect. Callers reach here having translated with
@@ -419,8 +421,15 @@ def interpretEntries (mode : Imperative.CallMode) (prog : Program) (entries : Li
           diagnostics := diagnostics.push dm
           seen := seen.insert dm
       | none => unmapped := unmapped.push (procName, label)
+    -- An `AssertFail` error is a failed `.assert` ending the run. It is not an error when that
+    -- failure was recorded above, as a diagnostic or an unmapped failure: same label and metadata.
     if let some e := resultEnv.error then
-      errors := errors.push (procName, e)
+      let recorded := match e with
+        | .AssertFail l _ md =>
+            resultEnv.assertFailures.any fun (l', _, md') => l' == l && md' == md
+        | _ => false
+      unless recorded do
+        errors := errors.push (procName, e)
   return { diagnostics, unmapped, errors }
 
 end -- public section

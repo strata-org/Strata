@@ -260,7 +260,7 @@ procedure manyBoxes()
   b10#v := 10;
   var b11: Box := new Box;
   b11#v := 11;
-  assert b0#v == 0;
-  assert b11#v == 11
+  check b0#v == 0;
+  check b11#v == 11
 };
 #end

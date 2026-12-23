@@ -451,6 +451,15 @@ inductive ProgramFact where
       (`Strata.Core.withStringsToSmt`), none of which builds a trigger operator outside a
       trigger. -/
   | triggerOpsInTriggers
+  /-- No procedure body, structured or a CFG, contains an `assert` (`Program.noAsserts`): each
+      checked condition is a `check`, assumed by what follows it only through an `assume`.
+      `desugarAsserts` establishes it by rewriting each `assert` into a `check` followed by an
+      `assume` of its condition, and the later phases keep it, since none emits an `assert`.
+      The VC generators require it: they are given a program in which every assumption is
+      explicit, so a pipeline that runs one on a program an `assert` may reach is rejected. The
+      VC generators do not keep it, and the back end, which reads their output, does not
+      require it. -/
+  | noAssertOnlyCheckAssume
   deriving DecidableEq, Repr
 
 /-! ### Adding a fact
@@ -831,6 +840,7 @@ def ProgramFact.name : ProgramFact → String
   | .typesWellKindedAtDeclared => "typesWellKindedAtDeclared"
   | .opsCoreOrMonotyped => "opsCoreOrMonotyped"
   | .triggerOpsInTriggers => "triggerOpsInTriggers"
+  | .noAssertOnlyCheckAssume => "noAssertOnlyCheckAssume"
 
 /-- All known facts, in the order that defines canonical form. Verified
     complete by `ProgramFact.all_complete` and duplicate-free by
@@ -848,7 +858,7 @@ def ProgramFact.name : ProgramFact → String
    .typeAnnotated, .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
    .noCFGCycles, .varsNotFunctions, .onlySmtStrings, .opsResolved, .closedFunctionBodies,
    .groundFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-   .triggerOpsInTriggers]
+   .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 /-- `ProgramFact` is a fact vocabulary: a closed enumeration with names, which
     is all the language-neutral pipeline machinery needs of it. Completeness and
@@ -935,7 +945,7 @@ def ProgramFact.noLambdasOffender (p : Program) : Option String :=
   | .uniqueInits | .loopBodyNoInits | .staticSingleAssignment | .noNondetGuards
   | .hasObligationForm | .noProcedureContracts | .noPolymorphicProcedures | .noInits
   | .treeForm | .exitsCovered | .armsHaveObligations | .noCFGCycles
-  | .precondObligationsEmitted => true
+  | .precondObligationsEmitted | .noAssertOnlyCheckAssume => true
 
 /-! ### Built-in precondition obligations
 
@@ -1144,6 +1154,7 @@ end
   | .typesWellKindedAtDeclared => none
   | .opsCoreOrMonotyped => none
   | .triggerOpsInTriggers => none
+  | .noAssertOnlyCheckAssume => some (Program.allStatements Imperative.Block.noAsserts)
 
 /-- What a fact asserts about a program: the `Prop` that a phase claiming
     the fact will have to prove of its output. -/
@@ -1195,6 +1206,8 @@ end
   | .typesWellKindedAtDeclared => Program.TypesWellKindedAtDeclared
   | .opsCoreOrMonotyped => Program.OpsCoreOrMonotyped
   | .triggerOpsInTriggers => Program.TriggerOpsInTriggers
+  | .noAssertOnlyCheckAssume =>
+    fun p => Program.allStatements Imperative.Block.noAsserts p = true
 
 end -- public section
 

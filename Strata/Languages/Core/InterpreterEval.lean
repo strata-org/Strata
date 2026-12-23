@@ -205,6 +205,9 @@ instance : ToString EvalHalt where
 structure EvalState where
   traceRev : List (IEvent Expression) := []
   assertFailures : List (String × Expression.Expr × Imperative.MetaData Expression) := []
+  /-- Whether the run stopped at the assumption of the condition of the `check` it had just
+      failed (`EvalState.assumesFailedCheck`), as a failed `assert` stops it. -/
+  stoppedAtFailedCheck : Bool := false
 
 /-- The concrete-execution monad: it reads the run options `EvalOpts`, may stop early with an
     `EvalHalt`, and threads an `EvalState` that is kept when the run halts. -/
@@ -230,6 +233,20 @@ instance : MonadExceptOf StopReason EvalM where
     (InterpLang.ops (P := Expression)).isValue fac v
       && (InterpLang.ops (P := Expression)).hasType fac v ty
 
+/-- Whether an `assume` with event argument `arg` assumes the condition of the `check` that the
+    run just failed: the newest event of `st` is a `check` with the label and condition of `arg`,
+    and the newest collected failure has that label. The engine emits an `assert` as such a
+    `check` and `assume` pair, and a call each non-free contract clause, so under
+    `AssertPolicy.collect` this is the assumption of a failed `assert` or of a failed clause.
+    The metadata is not compared: a call's check of a clause carries the call site's range and
+    its assumption the clause's, and both end the run alike. -/
+@[expose] def EvalState.assumesFailedCheck (st : EvalState)
+    (arg : REventArg Expression (Lambda.Factory CoreLParams)) : Bool :=
+  match st.traceRev, st.assertFailures with
+  | .check a :: _, (l, _, _) :: _ =>
+    a.label == arg.label && decide (a.expr = arg.expr) && l == arg.label
+  | _, _ => false
+
 /-- `EvalM`'s effects, with `evalB opts` evaluating the conditions of `emit`.  `choose` resolves
     to `evalDefaultChoice` under `ChoicePolicy.pickDefault`, and throws `nondetChoiceUnsupported`
     otherwise.  `emit` of an `assert` or a `check` evaluates its condition and reads it as a
@@ -237,7 +254,10 @@ instance : MonadExceptOf StopReason EvalM where
     records and halts (`.halt`) or is collected (`.collect`), anything else halts with
     `assertDidNotReduceToBool` and the assertion's label.  An
     `assume` is recorded under `.ignore`, and under `.enforce` only when its condition is `true`,
-    stopping otherwise.  A `cover` is recorded. -/
+    stopping otherwise.  Under `.ignore` and `.collect`, an `assume` of the condition of the
+    `check` the run just failed (`EvalState.assumesFailedCheck`), as the assumption of a failed
+    `assert` is, is enforced: a failed `assert` ends the run as it would under `.halt`, after its
+    failure is collected, while a failed `check` lets the run go on.  A `cover` is recorded. -/
 @[expose, reducible] def evalEffectsWith (evalB : EvalOpts → Lambda.Factory CoreLParams →
     RStore Expression → Expression.Expr → Option Expression.Expr) :
     InterpEffects Expression EvalM where
@@ -268,15 +288,20 @@ instance : MonadExceptOf StopReason EvalM where
       | none =>
         throwThe EvalHalt (EvalHalt.assertDidNotReduceToBool arg.label .expressionDidNotEvaluate)
     | .assume arg =>
-      match opts.assumePolicy with
-      | .ignore => modify fun st => { st with traceRev := ev :: st.traceRev }
-      | .enforce =>
+      let st ← get
+      let enforce := match opts.assumePolicy with
+        | .ignore => opts.assertPolicy == .collect && st.assumesFailedCheck arg
+        | .enforce => true
+      if !enforce then modify fun st => { st with traceRev := ev :: st.traceRev }
+      else
         match evalB opts arg.factory arg.store arg.expr with
         | some v =>
           match InterpLang.boolLit? (P := Expression) v with
           | some true =>
             modify fun st => { st with traceRev := ev :: st.traceRev }
           | some false =>
+            if st.assumesFailedCheck arg then
+              modify fun st => { st with stoppedAtFailedCheck := true }
             throw (StopReason.assumptionFalseUnderReplay arg.label)
           | none =>
             throwThe EvalHalt (EvalHalt.assumeDidNotReduceToBool arg.label)

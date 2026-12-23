@@ -356,6 +356,11 @@ def Core.passTypeCheck (options : Core.VerifyOptions := Core.VerifyOptions.defau
 def Core.passEraseAscriptions : Core.PipelinePhase :=
   Core.unchangedLabelCexLink _root_.Core.eraseAscriptionsPipelinePhase
 
+/-- Rewrite each `assert` of a type-checked program into a `check` followed by an `assume` of
+    its condition; the verification pipelines run it right after type checking. -/
+def Core.passDesugarAsserts : Core.PipelinePhase :=
+  Core.unchangedLabelCexLink _root_.Core.desugarAssertsPipelinePhase
+
 /-- The phases to run before the transform passes: type checking, which every pass relies on. -/
 def Core.transformPrefix : List Core.PipelinePhase :=
   [Core.passTypeCheck Core.VerifyOptions.quiet]

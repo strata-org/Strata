@@ -575,7 +575,7 @@ theorem pass_sound {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory} {f
     Sound Fs (pass F fuel) (FactsInv F Fs) (CmdOps F) where
   cmd_rel fs c hok := by
     cases c with
-    | assert l e md => exact .assert (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
+    | assert l e md => exact .same
     | check l e md => exact .check (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
     | cover l e md => exact .cover (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
     | init x ty e md =>

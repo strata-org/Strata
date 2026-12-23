@@ -132,11 +132,8 @@ private theorem cmd_fwd {F : P.Factory} {R : P.Expr → P.Expr → Prop} {c c' :
   | same =>
     refine ⟨evs, h, ?_⟩
     clear hR
-    cases h <;> repeat first | exact .nil | refine .cons ?_ .nil
+    cases h <;> repeat' first | exact .nil | refine List.Rel₂.cons ?_ ?_
     all_goals simp [EvRel, ArgRel]
-  | assert he =>
-    cases h
-    exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
   | check he =>
     cases h
     exact ⟨_, .eval_check, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
@@ -154,11 +151,8 @@ private theorem cmd_bwd {F : P.Factory} {R : P.Expr → P.Expr → Prop} {c c' :
   | same =>
     refine ⟨evs', h, ?_⟩
     clear hR
-    cases h <;> repeat first | exact .nil | refine .cons ?_ .nil
+    cases h <;> repeat' first | exact .nil | refine List.Rel₂.cons ?_ ?_
     all_goals simp [EvRel, ArgRel]
-  | assert he =>
-    cases h
-    exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩
   | check he =>
     cases h
     exact ⟨_, .eval_check, .cons ⟨rfl, rfl, rfl, rfl, hR _ _ he⟩ .nil⟩

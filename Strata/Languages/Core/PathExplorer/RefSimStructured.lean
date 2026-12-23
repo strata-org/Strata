@@ -66,10 +66,10 @@ them). `PathExplorer/RefSemWellTyped` states the link publicly for the merge pol
 * `CfgOK`, `NextOK`, `AssumeFails`, `DeclOK`, `StmtStepConcl`, `structured_step_tracks`: one
   reference step of a structured body is matched by an outcome of the explorer's step (via
   `out_tracks`, `seq_lift`, `seqs_lift`, `block_lift`), or the path stops, or the next
-  statement is an `assume` whose condition is not true.
+  statement is an `assume` or an `assert` whose condition is not true.
 * `cfgOK_mono`, `structured_step_tracks_input`: the same from the explorer's step input, at any
   seed at least the path's counter.
-* `assumeFails_step`: a reference step at `AssumeFails` emits one assumption, which fails.
+* `assumeFails_step`: a reference step at `AssumeFails` ends with an assumption, which fails.
 * `structuredRefSim`, `structuredRefSim_sound`: the instance and its soundness.
 * `structuredEntryConfig`, `structured_start_tracks`: the reference configuration a run of a
   structured procedure starts from, and the tracking property (`RefSim.Tracks`) of the
@@ -128,10 +128,11 @@ public section
   | .seq inner _ | .block _ _ inner => NextOK pre M inner
   | _ => True
 
-/-- The next statement a reference configuration runs is an `assume` whose condition does not
-    evaluate to `true` under `M` in its store: the escape case of the simulation. -/
+/-- The next statement a reference configuration runs is an `assume` or an `assert` whose
+    condition does not evaluate to `true` under `M` in its store: the escape case of the
+    simulation. -/
 @[expose] def AssumeFails (M : ModeledFactory CoreLParams) : Config Expression Command → Prop
-  | .stmt (.cmd (.cmd (.assume _ e _))) ρ =>
+  | .stmt (.cmd (.cmd (.assume _ e _))) ρ | .stmt (.cmd (.cmd (.assert _ e _))) ρ =>
     e.denoteEval M ρ.store ≠ some (SemValue.ofBool M.model.tcInterp true)
   | .seq inner _ | .block _ _ inner => AssumeFails M inner
   | _ => False
@@ -401,11 +402,11 @@ private theorem wrapSeqs_next {pre : String} {M : ModeledFactory CoreLParams} {s
     `V` at the path's counter (`CfgOK`, exact frames, data below the counter), with the path
     condition, definitions and recorded types true under `V`, and the next statement as the
     explorer needs it. Then for each reference step from the configuration it stands for, either
-    the next statement is an `assume` whose condition is not true, or some outcome of the
-    explorer's step stops, or it continues at a configuration tracked under a model `V'` that
-    agrees with `V` below the counter and stands for the reference's next configuration, with the
-    path condition and definitions true, the types kept, and new obligations that match the
-    step's events. -/
+    the next statement is an `assume` or an `assert` whose condition is not true, or some
+    outcome of the explorer's step stops, or it continues at a configuration tracked under a
+    model `V'` that agrees with `V` below the counter and stands for the reference's next
+    configuration, with the path condition and definitions true, the types kept, and new
+    obligations that match the step's events. -/
 private theorem structured_step_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     {π : String → Option Procedure} (fuel : Nat) (hF : ExplorerFactoryOK M.factory) :
     ∀ (ic : StmtConfig c) (st : PathState) (V : ValStore CoreLParams) (evs : Trace Expression)
@@ -429,7 +430,8 @@ private theorem structured_step_tracks {c : ExploreCfg} {M : ModeledFactory Core
       | step_cmd hc =>
         rcases cmd_tracks fuel e cmd st hF hcfg.1 hcfg.2 hnext
             (fun x ty ex md hx mty hm => by subst hx; exact hdecl mty hm) htok hV hpc hdefs hwf
-            hb hc with ⟨l, ex, md, rfl, hne⟩ | ⟨o, ho, h⟩
+            hb hc with ⟨l, ex, md, rfl | rfl, hne⟩ | ⟨o, ho, h⟩
+        · exact Or.inl hne
         · exact Or.inl hne
         · refine Or.inr ⟨o, ho, ?_⟩
           rcases h with ⟨env', V', os, hos, hfe, hok, habs, hag, hVb, hpc', hdefs', hwf', hle,
@@ -905,14 +907,14 @@ private theorem structured_step_tracks_input {c : ExploreCfg} {M : ModeledFactor
 /-! ## Valid obligations, no failing assertion -/
 
 /-- A reference step from the configuration an explorer configuration stands for, whose next
-    statement is an `assume` whose condition is not true, emits that assumption, which does not
-    hold under `evalInterp`. -/
+    statement is an `assume` or an `assert` whose condition is not true, emits events ending with
+    the assumption of that condition, which does not hold under `evalInterp`. -/
 private theorem assumeFails_step {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     {V : ValStore CoreLParams} {π : String → Option Procedure} :
     ∀ (ic : StmtConfig c) {evs : Trace Expression} {c' : Config Expression Command},
       AssumeFails M (IConfig.absV M V ic) →
       StepStmtE Expression (EvalCommandE π) (IConfig.absV M V ic) evs c' →
-      ∃ a, evs = [.assume a] ∧
+      ∃ pre a, evs = pre ++ [.assume a] ∧
         ¬ (BigStep.evalInterp (P := Expression)).holds () a := by
   letI := symLang c
   intro ic
@@ -928,7 +930,12 @@ private theorem assumeFails_step {c : ExploreCfg} {M : ModeledFactory CoreLParam
           cases h with
           | step_cmd hc =>
             obtain ⟨-, rfl⟩ := EvalCmdE.assume_inv (evalCommandE_cmd_inv hc)
-            exact ⟨_, rfl, hf⟩
+            exact ⟨[], _, rfl, hf⟩
+        | assert l ex md =>
+          cases h with
+          | step_cmd hc =>
+            obtain ⟨-, rfl⟩ := EvalCmdE.assert_inv (evalCommandE_cmd_inv hc)
+            exact ⟨[_], _, rfl, hf⟩
         | _ => exact hf.elim
       | call => exact hf.elim
     | _ => exact hf.elim

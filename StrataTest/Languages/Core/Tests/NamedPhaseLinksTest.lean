@@ -32,7 +32,7 @@ procedure P(x : int) {
 
 /-- The phases the default order runs before VC generation, as named phases. -/
 private def front (o : _root_.Core.VerifyOptions) : List _root_.Core.PipelinePhase :=
-  [Core.passTypeCheck o,
+  [Core.passTypeCheck o, _root_.Core.unchangedLabelCexLink _root_.Core.desugarAssertsPipelinePhase,
    _root_.Core.unchangedLabelCexLink (_root_.Core.ProgramFact.assertPhase .noCFGBodies),
    Core.passCallElim, Core.passTermCheck, Core.passPrecondElim o, Core.passSeqTotalize,
    Core.passInsertLoopInvariantAsserts, Core.passLoopElim, Core.passGenOpaqueTypeParams,

@@ -859,11 +859,12 @@ theorem EvalCmdE.assume_inv {l : String} {e : P.Expr}
       evs = [.assume { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
   match h with | .eval_assume => ⟨rfl, rfl⟩
 
-/-- An `assert` step keeps the store and emits its assertion event. -/
+/-- An `assert` step keeps the store and emits its check event, then its assumption event. -/
 theorem EvalCmdE.assert_inv {l : String} {e : P.Expr}
     (h : EvalCmdE P F σ (.assert l e md) σ' evs) :
     σ' = σ ∧
-      evs = [.assert { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
+      evs = [.check { factory := F, store := σ, label := l, expr := e, metadata := md },
+             .assume { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
   match h with | .eval_assert => ⟨rfl, rfl⟩
 
 /-- A `check` step keeps the store and emits its check-only assertion event. -/

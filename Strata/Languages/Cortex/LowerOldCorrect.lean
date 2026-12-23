@@ -829,7 +829,7 @@ private theorem event_rel {Γ Γ' : UnorderedProgram} {k : EventKind} {l : Strin
       EvRel evs evs' := by
   cases k
   · obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
-    exact ⟨rfl, _, .eval_assert, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
+    exact ⟨rfl, _, .eval_assert, .cons ⟨rfl, rfl, rfl, he⟩ (.cons ⟨rfl, rfl, rfl, he⟩ .nil)⟩
   · obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv h
     exact ⟨rfl, _, .eval_check, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
   · obtain ⟨rfl, rfl⟩ := EvalCmdE.assume_inv h

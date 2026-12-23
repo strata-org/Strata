@@ -951,9 +951,10 @@ def StepForks (sh : ProcBodyShape scfg C) (holds : Expression.Expr → Prop) : P
   ∀ fuel c st, (sh.step fuel c scfg st).length ≤ 1 ∨
     ∃ x ∈ sh.step fuel c scfg st, ∀ p, x.2.pc.head? = some p → holds p.2.1
 
-/-- Whether a command is an `assume`. -/
+/-- Whether a command assumes a condition: an `assume`, or an `assert`, which assumes its
+    condition after checking it. -/
 def isAssumeCmd : Command → Bool
-  | .cmd (.assume ..) => true
+  | .cmd (.assume ..) | .cmd (.assert ..) => true
   | _ => false
 
 /-- Whether the step at a structured configuration runs an `assume`. -/
@@ -978,7 +979,7 @@ def cmdAssumeEntry (cfg : ExploreCfg) (env : @IEnv Expression (symLang cfg)) (st
     (cmd : Command) : Option (PCEntry) :=
   letI := symLang cfg
   match cmd with
-  | .cmd (.assume l e md) =>
+  | .cmd (.assume l e md) | .cmd (.assert l e md) =>
     (symEval cfg env.factory env.store.get e).map fun v => (l, st.memo.rewrite v, md)
   | _ => none
 
@@ -1628,8 +1629,8 @@ private theorem total_symStepCmd (c : ExploreCfg) (fuel : Nat)
     have hstore : Total holds
         (stepBaseCmdStore (m := ForkM) fuel env.factory env.store base) := by
       cases base with
-      | assume => simp [isAssumeCmd] at hcmd
-      | assert l e md | check l e md =>
+      | assume | assert => simp [isAssumeCmd] at hcmd
+      | check l e md =>
         unfold stepBaseCmdStore
         exact total_bind (total_forM _ _ fun ev hev => total_emit c _ ev (by
           intro arg h
@@ -1807,6 +1808,65 @@ private theorem addsOnly_bind_keep {α β : Type} {cfg : ExploreCfg}
   | stop r =>
     simp only [bindCont, List.mem_singleton] at h2; subst h2; exact hp1
 
+/-- A computation that keeps the path condition and the named values, followed by ones that
+    add at most `g`'s entry, adds at most that entry, when `g` reads only the named values. -/
+private theorem addsOnly_bind_after {α β : Type} {cfg : ExploreCfg}
+    {g : PathState → Option (PCEntry)} {x : ForkM α} {f : α → ForkM β}
+    (hx : ∀ st, ∀ o ∈ x cfg st, o.2.pc = st.pc ∧ o.2.memo = st.memo)
+    (hg : ∀ st st' : PathState, st.memo = st'.memo → g st = g st')
+    (hf : ∀ a, AddsOnly cfg g (f a)) : AddsOnly cfg g (x >>= f) := by
+  intro st o ho
+  rw [forkM_bind_apply] at ho
+  obtain ⟨⟨o1, s1⟩, h1, h2⟩ := List.mem_flatMap.1 ho
+  obtain ⟨hpc, hmemo⟩ := hx st _ h1
+  cases o1 with
+  | ok a =>
+    simp only [bindCont] at h2
+    rcases hf a s1 o h2 with h | ⟨en, hen, h⟩
+    · exact .inl (h.trans hpc)
+    · exact .inr ⟨en, (hg st s1 hmemo.symm).trans hen, by rw [h, hpc]⟩
+  | stop r =>
+    simp only [bindCont, List.mem_singleton] at h2; subst h2; exact .inl hpc
+
+/-- Emitting an assumption evaluates its condition and adds at most its entry: its label, its
+    condition evaluated over the path's named values, and its metadata. -/
+private theorem addsOnly_emitAssume (c : ExploreCfg)
+    (arg : REventArg Expression (Lambda.Factory CoreLParams)) :
+    AddsOnly c (fun st => (symEval c arg.factory arg.store arg.expr).map
+        fun v => (arg.label, st.memo.rewrite v, arg.metadata))
+      (evalCond arg >>= fun v => assumeCond arg.label v arg.metadata) := by
+  intro st o ho
+  rw [forkM_bind_apply] at ho
+  obtain ⟨⟨o1, s1⟩, h1, h2⟩ := List.mem_flatMap.1 ho
+  simp only [evalCond] at h1
+  cases hv : symEval c arg.factory arg.store arg.expr with
+  | none =>
+    simp only [hv, List.mem_singleton] at h1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1
+    simp only [bindCont, List.mem_singleton] at h2; subst h2; exact Or.inl rfl
+  | some v =>
+    simp only [hv, List.mem_singleton] at h1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1
+    simp only [bindCont, assumeCond] at h2
+    split at h2
+    · simp only [List.mem_singleton] at h2; subst h2; exact Or.inl rfl
+    · simp only [List.mem_singleton] at h2; subst h2
+      exact Or.inr ⟨_, rfl, rfl⟩
+
+/-- Emitting a check evaluates its condition and records an obligation, keeping the path
+    condition and the named values. -/
+private theorem emitCheck_keepsPC (c : ExploreCfg)
+    (arg : REventArg Expression (Lambda.Factory CoreLParams)) :
+    ∀ st, ∀ o ∈ (evalCond arg >>= fun v => record .assert arg v) c st,
+      o.2.pc = st.pc ∧ o.2.memo = st.memo := by
+  intro st o ho
+  rw [forkM_bind_apply] at ho
+  obtain ⟨⟨o1, s1⟩, h1, h2⟩ := List.mem_flatMap.1 ho
+  simp only [evalCond] at h1
+  split at h1 <;> simp only [List.mem_singleton] at h1 <;> obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1
+  · simp only [bindCont, record, List.mem_singleton] at h2; subst h2; exact ⟨rfl, rfl⟩
+  · simp only [bindCont, List.mem_singleton] at h2; subst h2; exact ⟨rfl, rfl⟩
+
 /-- An `assume` command step keeps the path condition or adds exactly its entry
     (`cmdAssumeEntry`). -/
 private theorem addsOnly_assume (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expression (symLang c))
@@ -1816,26 +1876,8 @@ private theorem addsOnly_assume (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expre
   letI := symLang c
   have hemit : AddsOnly c (fun st => cmdAssumeEntry c env st (.cmd (.assume l e md)))
       (evalCond { factory := env.factory, store := env.store.get, label := l, expr := e,
-                  metadata := md } >>= fun v => assumeCond l v md) := by
-    intro st o ho
-    rw [forkM_bind_apply] at ho
-    obtain ⟨⟨o1, s1⟩, h1, h2⟩ := List.mem_flatMap.1 ho
-    simp only [evalCond] at h1
-    cases hv : symEval c env.factory env.store.get e with
-    | none =>
-      simp only [hv, List.mem_singleton] at h1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1
-      simp only [bindCont, List.mem_singleton] at h2; subst h2; exact Or.inl rfl
-    | some v =>
-      simp only [hv, List.mem_singleton] at h1
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1
-      simp only [bindCont, assumeCond] at h2
-      split at h2
-      · simp only [List.mem_singleton] at h2; subst h2; exact Or.inl rfl
-      · simp only [List.mem_singleton] at h2; subst h2
-        refine Or.inr ⟨_, ?_, rfl⟩
-        show (symEval c env.factory env.store.get e).map _ = _
-        rw [hv]; rfl
+                  metadata := md } >>= fun v => assumeCond l v md) :=
+    addsOnly_emitAssume c _
   show AddsOnly c _ (stepBase c fuel env (.assume l e md) >>= fun store => pure _)
   refine addsOnly_bind_keep ?_ fun _ => keep_pure _
   letI := forkEffects c (havocName (.assume l e md))
@@ -1846,6 +1888,27 @@ private theorem addsOnly_assume (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expre
   refine addsOnly_bind_keep ?_ fun _ => keep_pure _
   show AddsOnly c _ ((evalCond _ >>= fun v => assumeCond l v md) >>= fun _ => List.forM [] _)
   exact addsOnly_bind_keep hemit fun _ => keep_pure _
+
+/-- An `assert` command step keeps the path condition or adds exactly the entry of its
+    assumption (`cmdAssumeEntry`): its check, emitted first, records an obligation and keeps
+    the path condition, and its assumption follows as an `assume`'s does. -/
+private theorem addsOnly_assert (c : ExploreCfg) (fuel : Nat) (env : @IEnv Expression (symLang c))
+    (l : String) (e : Expression.Expr) (md : Imperative.MetaData Expression) :
+    AddsOnly c (fun st => cmdAssumeEntry c env st (.cmd (.assert l e md)))
+      (symStepCmd c fuel env (.cmd (.assert l e md))) := by
+  letI := symLang c
+  show AddsOnly c _ (stepBase c fuel env (.assert l e md) >>= fun store => pure _)
+  refine addsOnly_bind_keep ?_ fun _ => keep_pure _
+  letI := forkEffects c (havocName (.assert l e md))
+  unfold stepBase
+  refine addsOnly_bind_keep ?_ fun _ => keep_pure _
+  unfold stepBaseCmdStore
+  dsimp only [InterpMeter.evalE_unmetered, Cmd.rEmittedEvents]
+  refine addsOnly_bind_keep ?_ fun _ => keep_pure _
+  show AddsOnly c _ ((evalCond _ >>= fun v => record .assert _ v) >>= fun _ =>
+    ((evalCond _ >>= fun v => assumeCond l v md) >>= fun _ => List.forM [] _))
+  exact addsOnly_bind_after (emitCheck_keepsPC c _) (fun st st' h => by simp [cmdAssumeEntry, h])
+    fun _ => addsOnly_bind_keep (addsOnly_emitAssume c _) fun _ => keep_pure _
 
 /-- A structured step that runs an `assume` keeps the path condition or adds exactly its entry
     (`stmtAssumeEntry`). -/
@@ -1862,6 +1925,7 @@ private theorem addsOnly_stepInterp (c : ExploreCfg) (fuel : Nat)
       | cmd base =>
         cases base with
         | assume l e md => exact addsOnly_assume c fuel env l e md
+        | assert l e md => exact addsOnly_assert c fuel env l e md
         | _ => simp [stmtAtAssume, deepest, isAssumeCmd] at hk
       | call => simp [stmtAtAssume, deepest, isAssumeCmd] at hk
     | _ => simp [stmtAtAssume, deepest] at hk
@@ -1907,6 +1971,9 @@ private theorem addsOnly_stepInterpCFG (c : ExploreCfg) (fuel : Nat)
         cases base with
         | assume l e md =>
           exact addsOnly_bind_keep (addsOnly_bind_keep (addsOnly_assume c fuel _ l e md)
+            fun _ => keep_pure _) fun _ => keep_pure _
+        | assert l e md =>
+          exact addsOnly_bind_keep (addsOnly_bind_keep (addsOnly_assert c fuel _ l e md)
             fun _ => keep_pure _) fun _ => keep_pure _
         | _ => simp [blockAtAssume, isAssumeCmd] at hk
       | call => simp [blockAtAssume, isAssumeCmd] at hk

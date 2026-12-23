@@ -1006,7 +1006,9 @@ theorem evRel_event (k : EventKind) (l : String) {E E' : Core.Expression.Expr}
     (h : Core.Expression.eval f σ' E' = Core.Expression.eval f σ E) :
     EvRel (Cmd.emittedEvents (P := Core.Expression) (.event k l E md) f σ)
       (Cmd.emittedEvents (P := Core.Expression) (.event k l E' md) f σ') := by
-  cases k <;> exact .cons ⟨rfl, rfl, rfl, h⟩ .nil
+  cases k
+  · exact .cons ⟨rfl, rfl, rfl, h⟩ (.cons ⟨rfl, rfl, rfl, h⟩ .nil)
+  all_goals exact .cons ⟨rfl, rfl, rfl, h⟩ .nil
 
 /-- **A check of a body with snapshots is simulated by its renaming**: it keeps the state, and the
 renamed check runs in the simulating state with an event of the same value. -/

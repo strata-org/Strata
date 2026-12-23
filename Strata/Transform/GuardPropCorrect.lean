@@ -483,13 +483,12 @@ omit [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [HasSubstFvar P] [WPLang P] 
   [BEq P.Ident] [LawfulBEq P.Ident] [Hashable P.Ident] [LawfulHasVal P] in
 /-- An event of a single statement corresponds to its rewrite. -/
 private theorem keeps_single {mk : EventArg P → Event P} {l : String} {md : MetaData P}
-    {e e' : P.Expr} (hmk : mk = .assume ∨ mk = .assert ∨ mk = .check ∨ mk = .cover)
+    {e e' : P.Expr} (hmk : mk = .assume ∨ mk = .check ∨ mk = .cover)
     (h : P.eval F σ e' = P.eval F σ e) :
     Trace.KeepsWhileAssumed [mk ⟨F, σ, l, e, md⟩] [mk ⟨F, σ, l, e', md⟩] := by
   have hh : Held (⟨F, σ, l, e', md⟩ : EventArg P) ↔ Held ⟨F, σ, l, e, md⟩ := by simp only [Held, h]
-  rcases hmk with rfl | rfl | rfl | rfl
+  rcases hmk with rfl | rfl | rfl
   · exact .assume rfl rfl hh fun _ => .nil
-  · exact .assert rfl rfl hh .nil
   · exact .check rfl rfl hh .nil
   · exact .cover rfl rfl hh .nil
 
@@ -637,19 +636,21 @@ private theorem gp_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
     refine ⟨_, _, .cmd .eval_assert, ⟨_, τ, rfl, rfl, hD⟩, fun hτ hK => ?_,
       fun σ' ho => by cases ho; exact ⟨hW, fun _ hK _ => hK⟩⟩
     subst hτ
-    exact ⟨keeps_single (.inr (.inl rfl)) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
+    have hh : Held (⟨F, τ, l, rwAt st e, md⟩ : EventArg P) ↔ Held ⟨F, τ, l, e, md⟩ := by
+      simp only [Held, (rwAt_sem hL hW e).2 hK]
+    exact ⟨.check rfl rfl hh (.assume rfl rfl hh fun _ => .nil), fun _ => rfl⟩
   | _, σ, _, _, .cmd (c := .cmd (.check l e md)) h, st, τ, _, _, hW, hD => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv h
     refine ⟨_, _, .cmd .eval_check, ⟨_, τ, rfl, rfl, hD⟩, fun hτ hK => ?_,
       fun σ' ho => by cases ho; exact ⟨hW, fun _ hK _ => hK⟩⟩
     subst hτ
-    exact ⟨keeps_single (.inr (.inr (.inl rfl))) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
+    exact ⟨keeps_single (.inr (.inl rfl)) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
   | _, σ, _, _, .cmd (c := .cmd (.cover l e md)) h, st, τ, _, _, hW, hD => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.cover_inv h
     refine ⟨_, _, .cmd .eval_cover, ⟨_, τ, rfl, rfl, hD⟩, fun hτ hK => ?_,
       fun σ' ho => by cases ho; exact ⟨hW, fun _ hK _ => hK⟩⟩
     subst hτ
-    exact ⟨keeps_single (.inr (.inr (.inr rfl))) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
+    exact ⟨keeps_single (.inr (.inr rfl)) ((rwAt_sem hL hW e).2 hK), fun _ => rfl⟩
   | _, _, _, _, .cmd (c := .call _ _ _ _) h, _, _, _, _, _, _ => h.elim
   | _, _, _, _, .ite_true _ _, _, _, hp, _, _, _ | _, _, _, _, .ite_false _ _, _, _, hp, _, _, _ =>
     by simp [Block.passiveForm] at hp

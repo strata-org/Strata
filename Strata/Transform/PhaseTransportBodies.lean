@@ -61,15 +61,18 @@ open Imperative
 
 public section
 
-/-- The body `b'` that `runProgramTyped` gives the procedure `q`: a structured body for a
-    structured one, an abstract body for an abstract one, and for a CFG body the result of a
-    successful run of `cfgBody` on it when given, else of `runCFGCmdsTyped` with `cfgCmd`. -/
+/-- The body `b'` that `runProgramTyped` with the statement rewrite `f` gives the procedure `q`:
+    for a structured body, the result of a successful run of `runStmtsRecTyped f` on it, an
+    abstract body for an abstract one, and for a CFG body the result of a successful run of
+    `cfgBody` on it when given, else of `runCFGCmdsTyped` with `cfgCmd`. -/
 @[expose] def BodyFrom
+    (f : TypeSpec.TypeScopes → Statement → Transform.CoreTransformM (Option (List Statement)))
     (cfgCmd : Option (TypeSpec.TypeScopes → Command → Transform.CoreTransformM
       (Option (List Command))))
     (cfgBody : Option (Procedure → DetCFG → Transform.CoreTransformM (Bool × DetCFG)))
     (q : Procedure) (b' : Procedure.Body) : Prop :=
-  (∃ ss o ss', q.body = .structured ss o ∧ b' = .structured ss' o) ∨
+  (∃ ss o ss', q.body = .structured ss o ∧ b' = .structured ss' o ∧
+    ∃ vt s c s', (Transform.runStmtsRecTyped f vt ss).run s = (.ok (c, ss'), s')) ∨
   (∃ g o g', q.body = .cfg g o ∧ b' = .cfg g' o ∧
     ((∃ k s c s', cfgBody = some k ∧ (k q g).run s = (.ok (c, g'), s')) ∨
      (∃ h vt s c s', cfgBody = none ∧ cfgCmd = some h ∧
@@ -88,7 +91,7 @@ theorem runProgramTyped_decls
     {s s' : Transform.CoreTransformState} {r : Bool × Program}
     (h : (Transform.runProgramTyped f p tl cfgCmd cfgBody).run s = (.ok r, s')) :
     ∀ d' ∈ r.2.decls, d' ∈ p.decls ∨ ∃ q md b', Decl.proc q md ∈ p.decls ∧
-      d' = .proc { q with body := b' } md ∧ BodyFrom cfgCmd cfgBody q b' := by
+      d' = .proc { q with body := b' } md ∧ BodyFrom f cfgCmd cfgBody q b' := by
   unfold Transform.runProgramTyped at h
   obtain ⟨_, s1, -, h⟩ := Transform.bind_ok_inv _ _ h
   obtain ⟨acc, s2, hl, h⟩ := Transform.bind_ok_inv _ _ h
@@ -96,7 +99,7 @@ theorem runProgramTyped_decls
   cases (Transform.ok_pair_inj h).1
   refine Transform.Post.forIn_list _ (fun acc : Bool × Decls => ∀ d' ∈ acc.2, d' ∈ p.decls ∨
       ∃ q md b', Decl.proc q md ∈ p.decls ∧ d' = .proc { q with body := b' } md ∧
-        BodyFrom cfgCmd cfgBody q b') (fun d' h => .inl h) ?_ s1 acc s2 hl
+        BodyFrom f cfgCmd cfgBody q b') (fun d' h => .inl h) ?_ s1 acc s2 hl
   rintro ⟨decl, i⟩ hmem acc hI s r s' hrun
   have hdecl : decl ∈ p.decls := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.1 hmem)
   dsimp only at hrun
@@ -108,10 +111,10 @@ theorem runProgramTyped_decls
   cases decl with
   | proc proc md =>
       dsimp only at hrun
-      have key : ∀ b', BodyFrom cfgCmd cfgBody proc b' → ∀ d' ∈ acc.2.set i
+      have key : ∀ b', BodyFrom f cfgCmd cfgBody proc b' → ∀ d' ∈ acc.2.set i
           (.proc { header := proc.header, spec := proc.spec, body := b' } md),
           d' ∈ p.decls ∨ ∃ q md b', Decl.proc q md ∈ p.decls ∧ d' = .proc { q with body := b' } md ∧
-            BodyFrom cfgCmd cfgBody q b' := fun b' hB d' hd' =>
+            BodyFrom f cfgCmd cfgBody q b' := fun b' hB d' hd' =>
         (List.mem_or_eq_of_mem_set hd').elim (hI d') fun h => .inr ⟨proc, md, b', hdecl, h, hB⟩
       split at hrun
       case' h_1 => simp only [↓reduceIte] at hrun
@@ -125,7 +128,7 @@ theorem runProgramTyped_decls
         obtain ⟨_, _, -, hrun⟩ := Transform.bind_ok_inv _ _ hrun
         have tail : ∀ {b' : Procedure.Body} {c : Bool} {s0 : Transform.CoreTransformState}
             {F : Transform.CoreTransformState → Transform.CoreTransformState},
-            BodyFrom cfgCmd cfgBody proc b' →
+            BodyFrom f cfgCmd cfgBody proc b' →
             (if c = true then (do
                 modify F
                 pure (ForInStep.yield (true, acc.2.set i (.proc (Procedure.mk proc.header proc.spec
@@ -134,7 +137,7 @@ theorem runProgramTyped_decls
                 Transform.CoreTransformM (ForInStep (Bool × Decls)))).run s0 = (.ok r, s') →
             ∀ d' ∈ r.value.2, d' ∈ p.decls ∨ ∃ q md b',
               Decl.proc q md ∈ p.decls ∧ d' = .proc { q with body := b' } md ∧
-                BodyFrom cfgCmd cfgBody q b' := fun hB h => by
+                BodyFrom f cfgCmd cfgBody q b' := fun hB h => by
           split at h
           · obtain ⟨_, _, -, h⟩ := Transform.bind_ok_inv _ _ h
             cases (Transform.ok_pair_inj h).1.symm
@@ -145,7 +148,7 @@ theorem runProgramTyped_decls
         · obtain ⟨⟨c, ss'⟩, _, hk, hrun⟩ := Transform.bind_ok_inv _ _ hrun
           obtain ⟨_, _, hp, hrun⟩ := Transform.bind_ok_inv _ _ hrun
           cases (Transform.ok_pair_inj hp).1.symm
-          exact tail (.inl ⟨ss, o, ss', hb, rfl⟩) hrun
+          exact tail (.inl ⟨ss, o, ss', hb, rfl, _, _, c, _, hk⟩) hrun
         · rcases cfgBody with _ | k <;> rcases cfgCmd with _ | hc <;> simp only at hrun
           · obtain ⟨_, _, he, -⟩ := Transform.bind_ok_inv _ _ hrun
             simp only [throw, throwThe, MonadExceptOf.throw, ExceptT.mk, pure, StateT.pure] at he
@@ -232,7 +235,7 @@ theorem runProgramTyped_keeps_bracketPre
   cases he
   obtain ⟨h1, h2, h3⟩ := hP q0 _ hq0
   refine ⟨h1, h2, fun g' o hg' => ?_⟩
-  rcases hB with ⟨_, _, _, -, hb'⟩ | ⟨g, o', g'', hg, hb', hk' | hk'⟩ | ⟨-, hb'⟩
+  rcases hB with ⟨_, _, _, -, hb', -⟩ | ⟨g, o', g'', hg, hb', hk' | hk'⟩ | ⟨-, hb'⟩
   · simp only at hg'
     rw [hb'] at hg'
     cases hg'

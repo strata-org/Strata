@@ -942,7 +942,12 @@ def Command.runCallIn (P : Program.EvalPrep) (lhs : List Expression.Ident)
     let r := Program.callEvalIn P E procName tgts args fuel
     let E := { E with assertFailures := r.failures.reverse ++ E.assertFailures }
     match r.halt with
-    | some h => { E with error := some (evalHaltError h) }
+    | some h =>
+      -- A run that a failed `assert` ended reports that failure.
+      let e := match r.failedAssertEnd? with
+        | some (l, md) => .AssertFail l HasBool.ff md
+        | none => evalHaltError h
+      { E with error := some e }
     | none => (lhs.zip r.outputs).foldl (fun E (x, (_, v)) =>
         v.elim E (E.insertInContext (x, none))) E
 
@@ -958,7 +963,9 @@ an integer division or remainder by zero, a destructor of another constructor, a
 body of a recursive function); with it, such a value is the default of its type
 (`ChoicePolicy.pickDefault`). The outputs are computed into fresh targets
 (`Env.genVars`), an output that is also an input starting from that input, and copied into `lhs`.
-A run that stops sets `error` (`evalHaltError`), and leaves `lhs` unset.
+A run that stops sets `error` (`evalHaltError`), and leaves `lhs` unset. A run that a failed
+`assert` ends, at the assumption of its condition (`EvalCallResult.failedAssertEnd?`), sets the
+`AssertFail` of that assertion.
 -/
 def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
     (procName : String) (args : List Expression.Expr) (fuel : Nat) (E : Env) : Env :=

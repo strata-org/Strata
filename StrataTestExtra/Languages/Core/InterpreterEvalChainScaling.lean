@@ -43,7 +43,7 @@ procedure P(out r : int)
 {
   var y : int := 0;
   r := int.div(10, y);
-  assert [a]: g3(1) == g3(1);
+  check [a]: g3(1) == g3(1);
 };
 #end
 
@@ -94,7 +94,7 @@ procedure P(out r : int)
 {
   var y : int := 0;
   r := int.div(10, y);
-  assert [a]: g3(1) == g3(1);
+  check [a]: g3(1) == g3(1);
 };
 #end
 
@@ -132,7 +132,7 @@ procedure P(out r : int)
   var y : int := 1;
   r := ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, y
     ))))))))));
-  assert [n]: r == 1024;
+  check [n]: r == 1024;
 };
 #end
 
@@ -148,7 +148,7 @@ procedure P(out r : int)
     ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true,
     ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, y
     ))))))))))))))))))))))))))))))))))))))));
-  assert [n]: r == 1099511627776;
+  check [n]: r == 1099511627776;
 };
 #end
 
@@ -177,7 +177,7 @@ procedure P(out r : int)
   var y : int := 1;
   r := nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
     y))))))))));
-  assert [n]: r == 1024;
+  check [n]: r == 1024;
 };
 #end
 
@@ -193,7 +193,7 @@ procedure P(out r : int)
     nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
     nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
     y))))))))))))))))))))))))))))))))))))))));
-  assert [n]: r == 1099511627776;
+  check [n]: r == 1099511627776;
 };
 #end
 
@@ -206,7 +206,7 @@ procedure P(out r : int)
 {
   var y : int := 1;
   r := n2(true, n2(true, n2(true, n2(true, n2(true, y)))));
-  assert [n]: r == 1024;
+  check [n]: r == 1024;
 };
 #end
 
@@ -221,7 +221,7 @@ procedure P(out r : int)
   r := n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true,
     n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true,
     y))))))))))))))))))));
-  assert [n]: r == 1099511627776;
+  check [n]: r == 1099511627776;
 };
 #end
 

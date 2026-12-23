@@ -491,8 +491,8 @@ Core.VCGenMode.wp: init_calls_g_0: ❓ unknown (counterexample not confirmed: it
 #eval notPassing pointCheckUnevaluated
 
 /--
-info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: the replay ran out of its work budget (5833 steps), and its replay stops at the assumption 'fe', which the counterexample breaks)
-Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: the replay ran out of its work budget (4666 steps), and its replay stops at the assumption 'fe', which the counterexample breaks)
+info: Core.VCGenMode.symbolic: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: the replay ran out of its work budget (5384 steps), and its replay stops at the assumption 'fe', which the counterexample breaks)
+Core.VCGenMode.wp: insertLoopInvAssert_invariant_loop_3_0: ❓ unknown (pass on 1 path, unknown on 1 path): entry (counterexample not confirmed: the replay ran out of its work budget (4375 steps), and its replay stops at the assumption 'fe', which the counterexample breaks)
 -/
 #guard_msgs in
 #eval notPassing loopEntryCostly 70000

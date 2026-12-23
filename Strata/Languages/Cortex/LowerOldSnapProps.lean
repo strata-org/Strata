@@ -264,7 +264,8 @@ theorem baseCmd_off {G : Core.CoreIdent → Prop} {Γ Γ' : UnorderedProgram}
             (CopyAssignedInputs.storedTy_at hst (hσ _ hx)) hvar, .nil, .inr ⟨_, _, hx, rfl, rfl⟩⟩
   | assert l e md =>
     cases h
-    exact ⟨σ', _, .eval_assert, evRel_check hσ (hexp e (by simp [IRCmd.exprs])) _ _ _ (.inl rfl),
+    have hv := eval_off (f := f) hσ (hexp e (by simp [IRCmd.exprs]))
+    exact ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, rfl, hv⟩ (.cons ⟨rfl, rfl, rfl, hv⟩ .nil),
       .inl ⟨rfl, rfl⟩⟩
   | check l e md =>
     cases h

@@ -296,6 +296,7 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
       hl ▸ List.mem_append_right l' (.head _)
     obtain ⟨σ1, evs, hE, hc | ⟨tr', hR', hf, hc⟩⟩ := reach_cmd_claim hR hC
     · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE
+      all_goals try exact absurd hc (Claim.not_assume_last (evs := [_]))
       all_goals
         have hA' : ∀ x ∈ HasFvars.getFvars e, SAgree F s.ρ σL σS x :=
           fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, mem_exprFV, hx])
@@ -313,7 +314,12 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
     · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE <;>
         exact (ih hav hn (fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, hx]))
             hCL hCS hD hR' hc).mono
-          ⟨[], rfl⟩ fun hb => reach_after_stmt (.cmd (by constructor)) (fun _ h => by simp at h) hb
+          ⟨[], rfl⟩ fun hb => reach_after_stmt (.cmd (by constructor)) (fun _ h => by
+            simp only [List.mem_cons, List.not_mem_nil, or_false, reduceCtorEq, false_or,
+              Event.assume.injEq] at h <;> subst h <;>
+            exact (evalsTo_oblCond hF hCL hCS (fun x hx =>
+              hA x (by simp [Block.freeVars, Stmt.freeVars, mem_exprFV, hx]))).2
+              (hf _ (List.mem_cons_of_mem _ (List.mem_singleton_self _)))) hb
   case ite =>
     intro tss ess md s t' sT sU e' out' s' hT ihT hU hE ihE ho1 ho2 ho3 σL σS tr hav hn hA hCL hCS
       hD hR hC
@@ -449,16 +455,28 @@ private theorem ssaList_sim (hF : SSALaws F oe) (A : AvoidSet P) (D : List P.Ide
         (fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, mem_exprFV, hx]))
       refine ⟨fun {tr} hR => ?_, fun harm {tr o} hR => ?_⟩
       · rcases hR with ⟨⟨⟨⟩, -⟩⟩ | ⟨⟨⟨⟩⟩, hR'⟩
-        · exact ⟨_, .cons (Event.WeakensAssume.check (by simp) hev) .nil,
-            .inr (.here (.cmd (by constructor) (by simp)))⟩
+        · first
+          | exact ⟨_, .cons (Event.WeakensAssume.check (by simp) hev) .nil,
+              .inr (.here (.cmd (by constructor) (by simp)))⟩
+          | exact ⟨_, .cons (Event.WeakensAssume.check (by simp) hev)
+              (.cons (Event.WeakensAssume.assume (hev _).2) .nil),
+              .inr (.here (.cmd (by constructor) (by simp)))⟩
         · obtain ⟨tr', h1, h2⟩ := hI.1 hR'
-          exact ⟨_, .cons (Event.WeakensAssume.check (by simp) hev) h1,
-            .inr (breach_cmd_cons (evs := [_]) (by constructor) (by simp) h2)⟩
+          first
+          | exact ⟨_, .cons (Event.WeakensAssume.check (by simp) hev) h1,
+              .inr (breach_cmd_cons (evs := [_]) (by constructor) (by simp) h2)⟩
+          | exact ⟨_, .cons (Event.WeakensAssume.check (by simp) hev)
+              (.cons (Event.WeakensAssume.assume (hev _).2) h1),
+              .inr (breach_cmd_cons (evs := [_, _]) (by constructor) (by simp) h2)⟩
       · rcases hR with _ | ⟨⟨⟨⟩⟩, hR'⟩ | ⟨⟨⟩⟩
         obtain ⟨σL', rfl, tr', σS', h1, h2⟩ :=
           hI.2 (by simpa [Block.armsHaveChecks, Stmt.armsHaveChecks] using harm) hR'
-        exact ⟨σL', rfl, _, σS', .cons_normal (evs1 := [_]) (.cmd (by constructor)) h1,
-          .cons (Event.WeakensAssume.check (by simp) hev) h2⟩
+        first
+        | exact ⟨σL', rfl, _, σS', .cons_normal (evs1 := [_]) (.cmd (by constructor)) h1,
+            .cons (Event.WeakensAssume.check (by simp) hev) h2⟩
+        | exact ⟨σL', rfl, _, σS', .cons_normal (evs1 := [_, _]) (.cmd (by constructor)) h1,
+            .cons (Event.WeakensAssume.check (by simp) hev)
+              (.cons (Event.WeakensAssume.assume (hev _).2) h2)⟩
   case ite =>
     intro tss ess md s t' sT sU e' out' s' hT ihT hU hE ihE ho1 ho2 ho3 σL σS hav hn hA hCL hCS
       hD

@@ -205,6 +205,21 @@ structure EvalCallResult where
   halt : Option EvalHalt
   failures : List (String × Expression.Expr × MetaData Expression)
   outputs : List (Expression.Ident × Option Expression.Expr)
+  /-- Whether the run stopped at the assumption of the condition of the `check` it had just
+      failed (`EvalState.stoppedAtFailedCheck`). -/
+  stopsAfterFailedCheck : Bool := false
+
+/-- The label and metadata of the failed `assert` that ended the run `r`: `r` stopped at a false
+    assumption (`StopReason.assumptionFalseUnderReplay`) of the condition of the `check` it had
+    just failed (`stopsAfterFailedCheck`), the newest failure it collected. An `assert` is checked and
+    then assumed, so under `AssertPolicy.collect` a failed `assert` ends the run at the assumption
+    of its condition (`EvalState.assumesFailedCheck`), whatever the assume policy, while a failed
+    `check` lets it go on. A false `assume` elsewhere that reuses the label is no such end. -/
+def EvalCallResult.failedAssertEnd? (r : EvalCallResult) : Option (String × MetaData Expression) :=
+  match r.halt, r.failures.getLast? with
+  | some (.stuck (.assumptionFalseUnderReplay l)), some (l', _, md) =>
+    if l == l' && r.stopsAfterFailedCheck then some (l, md) else none
+  | _, _ => none
 
 /-- What a run of a call by `callEvalIn` builds from the options `opts` and the environment `E`
     whatever the call: the options with the operators an axiom of `E.program` may constrain
@@ -274,7 +289,9 @@ def callResultOf {inst : InterpLang Expression} (lhs : List Expression.Ident)
   let failures := st.assertFailures.reverse
   (match res with
   | .ok cfg => { halt := none, failures, outputs := lhs.map fun x => (x, cfg.getEnv.store.get x) }
-  | .error h => { halt := some h, failures, outputs := lhs.map (·, none) },
+  | .error h =>
+    { halt := some h, failures, outputs := lhs.map (·, none),
+      stopsAfterFailedCheck := st.stoppedAtFailedCheck },
    st.traceRev.length, markCount st.traceRev)
 
 /-- Whether the run `r` stopped because its run fuel ran out. -/

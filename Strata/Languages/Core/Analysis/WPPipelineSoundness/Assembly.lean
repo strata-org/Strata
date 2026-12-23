@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.Analysis.WPPipelineSoundness.RoutedSpecsCompose
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies
+public import Strata.Languages.Core.Analysis.WPPipelineSoundness.NoAssertsKept
 import Strata.Languages.Core.FactoryProps
 import Strata.Languages.Core.PipelinePhaseUnitsProps
 import all Strata.Languages.Core.ProgramProps
@@ -15,6 +16,8 @@ import all Strata.Languages.Core.Verifier
 import all Strata.Transform.CoreTransform
 import all Strata.Transform.Simplify
 import all Strata.Transform.CoreTypeCheck
+import all Strata.Transform.DesugarAsserts
+import Strata.Transform.DesugarAssertsCorrect
 import all Strata.Languages.Core.Program
 import all Strata.Languages.Core.Procedure
 import all Strata.DL.Imperative.Procedure
@@ -61,6 +64,7 @@ conditions across `stringsToSmt`.
 - `typeCheckPhase_calleesDeclaredBefore`: type checking keeps `CalleesDeclaredBefore`.
 - `calleesDeclaredBefore_eraseAnnots`: a program meets `CalleesDeclaredBefore` exactly when its
   erasure does.
+- `wpVCGenInput_noAsserts`: no `assert` reaches the VC generator (`noAssertOnlyCheckAssume`).
 - `wpPipelineSoundness_of_obligations`: `WPPipelineSoundnessObligation` from the obligations.
 -/
 
@@ -334,36 +338,42 @@ private abbrev OutputsPlaceCopies (l : List PipelinePhase) (t : Transform.CoreTr
     with the pre- and
     postconditions of their obligations; the preconditions up to `monomorphizeFunctions` carry
     that the standard models of its output expand and that the copies its input names are placed
-    before the declarations naming them. -/
+    before the declarations naming them, and those up to the WP phase that the program has no
+    `assert` (`Program.noAsserts`). -/
 private def wpTailSpecs (o : VerifyOptions) : List PhaseSpec :=
   [{ phase := insertLoopInvariantAssertsPipelinePhase,
-     pre := fun t q => wpI .totalized t q ∧ OutputsExpand [insertLoopInvariantAssertsPipelinePhase,
+     pre := fun t q => (wpI .totalized t q ∧ OutputsExpand [insertLoopInvariantAssertsPipelinePhase,
        loopElimPipelinePhase, genOpaqueTypeParamsPipelinePhase,
        monomorphizeFunctionsPipelinePhase] t q ∧ OutputsPlaceCopies
        [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
-         genOpaqueTypeParamsPipelinePhase] t q,
+         genOpaqueTypeParamsPipelinePhase] t q) ∧ q.noAsserts,
      post := wpI .totalized },
    { phase := loopElimPipelinePhase,
-     pre := fun t q => wpI .totalized t q ∧ OutputsExpand [loopElimPipelinePhase,
+     pre := fun t q => (wpI .totalized t q ∧ OutputsExpand [loopElimPipelinePhase,
        genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase] t q ∧
-       OutputsPlaceCopies [loopElimPipelinePhase, genOpaqueTypeParamsPipelinePhase] t q,
+       OutputsPlaceCopies [loopElimPipelinePhase, genOpaqueTypeParamsPipelinePhase] t q) ∧
+       q.noAsserts,
      post := wpI .loopFree },
    { phase := genOpaqueTypeParamsPipelinePhase,
-     pre := fun t q => wpI .loopFree t q ∧ OutputsExpand [genOpaqueTypeParamsPipelinePhase,
+     pre := fun t q => (wpI .loopFree t q ∧ OutputsExpand [genOpaqueTypeParamsPipelinePhase,
        monomorphizeFunctionsPipelinePhase] t q ∧
-       OutputsPlaceCopies [genOpaqueTypeParamsPipelinePhase] t q,
+       OutputsPlaceCopies [genOpaqueTypeParamsPipelinePhase] t q) ∧ q.noAsserts,
      post := wpI .monomorphic },
    { phase := monomorphizeFunctionsPipelinePhase,
-     pre := fun t q => wpI .monomorphic t q ∧
-       OutputsExpand [monomorphizeFunctionsPipelinePhase] t q ∧ OutputsPlaceCopies [] t q,
+     pre := fun t q => (wpI .monomorphic t q ∧
+       OutputsExpand [monomorphizeFunctionsPipelinePhase] t q ∧ OutputsPlaceCopies [] t q) ∧
+       q.noAsserts,
      post := wpI .specialized },
-   { phase := simplifyPhase, pre := wpI .specialized, post := wpI .specialized },
-   { phase := NondetElim.nondetElimPipelinePhase, pre := wpI .specialized,
-     post := wpI .simplified },
-   { phase := declObligationsPipelinePhase o Lambda.FactoryG.default, pre := wpI .simplified,
+   { phase := simplifyPhase, pre := fun t q => wpI .specialized t q ∧ q.noAsserts,
+     post := wpI .specialized },
+   { phase := NondetElim.nondetElimPipelinePhase,
+     pre := fun t q => wpI .specialized t q ∧ q.noAsserts, post := wpI .simplified },
+   { phase := declObligationsPipelinePhase o Lambda.FactoryG.default,
+     pre := fun t q => wpI .simplified t q ∧ q.noAsserts,
      post := wpI .lemmaFree, route := declObligationsRoute },
-   { phase := wpPipelinePhase Lambda.FactoryG.default, pre := wpI .lemmaFree,
-     post := wpI .contractFree },
+   -- No `assert` reaches the VC generator.
+   { phase := wpPipelinePhase Lambda.FactoryG.default,
+     pre := fun t q => wpI .lemmaFree t q ∧ q.noAsserts, post := wpI .contractFree },
    { phase := ssaPipelinePhase Lambda.FactoryG.default, pre := wpI .contractFree,
      post := wpI .passive },
    { phase := wpRewriteLoopPipelinePhase Lambda.FactoryG.default, pre := wpI .passive,
@@ -379,18 +389,43 @@ private def wpTailSpecs (o : VerifyOptions) : List PhaseSpec :=
     standard models of the output of `precondElim` expand. -/
 private def callFreeSpecs (o : VerifyOptions) : List PhaseSpec :=
   [{ phase := termCheckPipelinePhase,
-     pre := fun t q => wpI .callFree t q ∧ ∀ t₂ q₂, PhasesRunRecording [termCheckPipelinePhase,
+     pre := fun t q => (wpI .callFree t q ∧ ∀ t₂ q₂, PhasesRunRecording [termCheckPipelinePhase,
        precondElimPipelinePhase o.effectiveContractWF] t q t₂ q₂ →
-       ProcModelsExpand t₂.factory q₂,
+       ProcModelsExpand t₂.factory q₂) ∧ q.noAsserts,
      post := wpI .callFree },
    { phase := precondElimPipelinePhase o.effectiveContractWF,
-     pre := fun t q => wpI .callFree t q ∧ ∀ t₂ q₂, PhasesRunRecording
+     pre := fun t q => (wpI .callFree t q ∧ ∀ t₂ q₂, PhasesRunRecording
        [precondElimPipelinePhase o.effectiveContractWF] t q t₂ q₂ →
-       ProcModelsExpand t₂.factory q₂,
+       ProcModelsExpand t₂.factory q₂) ∧ q.noAsserts,
      post := wpI .callFree },
    { phase := seqTotalizePipelinePhase,
-     pre := fun t q => wpI .callFree t q ∧ ProcModelsExpand t.factory q,
+     pre := fun t q => (wpI .callFree t q ∧ ProcModelsExpand t.factory q) ∧ q.noAsserts,
      post := wpI .totalized }]
+
+/-- **A run of phases that keep a program without `assert` keeps it** (`Program.noAsserts`),
+    given that the phases of `wpNoAssertPhases` keep it (`NoAssertsKeptObligation`). -/
+private theorem PhasesRunRecording.noAsserts (hNA : NoAssertsKeptObligation) {o : VerifyOptions} :
+    ∀ {l : List PipelinePhase} {s s' : Transform.CoreTransformState} {p p' : Program},
+      (∀ φ ∈ l, φ ∈ wpNoAssertPhases o) → PhasesRunRecording l s p s' p' → p.noAsserts →
+        p'.noAsserts
+  | _, _, _, _, _, _, .nil, h => h
+  | _, _, _, _, _, hl, .cons hr rest, h =>
+    PhasesRunRecording.noAsserts hNA (fun φ hφ => hl φ (List.mem_cons_of_mem _ hφ)) rest
+      (hNA o _ (hl _ List.mem_cons_self) _ _ _ _ h hr)
+
+/-- **No `assert` reaches the VC generator**: a run of `desugarAsserts` followed by the phases
+    from `eraseAscriptions` to `declObligations` (`wpNoAssertPhases`), as the default
+    `--vcgen wp` order runs them, ends in a program with the fact `noAssertOnlyCheckAssume`, the
+    one the WP phase requires (`Program.noAsserts`): the desugaring leaves no `assert`
+    (`desugarAssertsPhase_noAsserts`), and those phases keep the fact (`noAssertsKept`). -/
+theorem wpVCGenInput_noAsserts {o : VerifyOptions}
+    {s s' : Transform.CoreTransformState} {p p' : Program}
+    (h : PhasesRunRecording (desugarAssertsPipelinePhase :: wpNoAssertPhases o) s p s' p') :
+    ProgramFact.noAssertOnlyCheckAssume.holds p' := by
+  cases h with
+  | cons hr rest =>
+    exact PhasesRunRecording.noAsserts noAssertsKept (fun _ h => h) rest
+      (desugarAssertsPhase_noAsserts hr)
 
 /-- **The phases after the second procedure filter carry every specification back from the
     verification conditions**: from what `Inv .totalized` admits, a run of `wpTailPhases` to
@@ -408,7 +443,8 @@ private theorem wpTailPhases_back {o : VerifyOptions} (hK : TrustFlagKeptObligat
     (hLL : LambdaLiftSound) (hSV : SeparateVarNamesSound) (hSS : StringsToSmtObligationsSound)
     (hEx : ObligationExtractionRuntimeSound) (hWT : ExtractedObligationsWellTypedObligation)
     {s s' : Transform.CoreTransformState} {p q : Program}
-    (hi : Inv Lambda.FactoryG.default .totalized s p)
+    (hNA : NoAssertsKeptObligation)
+    (hi : Inv Lambda.FactoryG.default .totalized s p) (hna : p.noAsserts)
     (hMO : OutputsExpand [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
       genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase] s p)
     (hMP : OutputsPlaceCopies [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
@@ -421,7 +457,7 @@ private theorem wpTailPhases_back {o : VerifyOptions} (hK : TrustFlagKeptObligat
   have hm : ∀ φ ∈ wpTailPhases o Lambda.FactoryG.default,
       φ ∈ wpPhaseListWith o Lambda.FactoryG.default := fun φ h => by
     simp only [wpPhaseListWith, wpLinkedPhases, List.mem_cons, List.mem_append]
-    exact .inr (.inr (.inr h))
+    exact .inr (.inr (.inr (.inr h)))
   obtain ⟨s₁, p₁, hb, hl⟩ := PhasesRunRecording.append_inv
     (l₁ := (wpTailSpecs o).map PhaseSpec.phase) (l₂ := [stringsToSmtPipelinePhase]) h
   obtain ⟨s₂, p₂, hss, hl⟩ := hl.cons_inv
@@ -430,20 +466,25 @@ private theorem wpTailPhases_back {o : VerifyOptions} (hK : TrustFlagKeptObligat
   obtain ⟨hfin, hRS⟩ := routedSpecsCompose_holds (wpI .final) (wpTailSpecs o)
     (by
       simp only [wpTailSpecs, List.forall_mem_cons]
-      exact ⟨hIL.of_pre fun _ _ => And.left, hLE.of_pre fun _ _ => And.left,
-        hGO.1.of_pre fun _ _ => And.left,
-        ⟨fun _ _ _ _ h => hMF.1 _ _ _ _ ⟨h.1, h.2.2 _ _ .nil⟩,
-          fun _ _ _ _ h hr => hMF.2 _ _ _ _ ⟨h.1, h.2.2 _ _ .nil⟩ hr (by
-            have hx := h.2.1 _ _ (PhasesRunRecording.cons hr .nil); exact hx)⟩,
-        hSi, hND, hDO, hWP, hSSA, hWL, hBR, hCR, hLL, hSV, nofun⟩)
+      exact ⟨hIL.of_pre fun _ _ h => h.1.1, hLE.of_pre fun _ _ h => ⟨h.1.1, h.2⟩,
+        hGO.1.of_pre fun _ _ h => h.1.1,
+        ⟨fun _ _ _ _ h => hMF.1 _ _ _ _ ⟨h.1.1, h.1.2.2 _ _ .nil⟩,
+          fun _ _ _ _ h hr => hMF.2 _ _ _ _ ⟨h.1.1, h.1.2.2 _ _ .nil⟩ hr (by
+            have hx := h.1.2.1 _ _ (PhasesRunRecording.cons hr .nil); exact hx)⟩,
+        hSi.of_pre fun _ _ => And.left, hND.of_pre fun _ _ => And.left,
+        hDO.of_pre fun _ _ => And.left, hWP.of_pre fun _ _ => And.left,
+        hSSA, hWL, hBR, hCR, hLL, hSV, nofun⟩)
     (by
       simp only [wpTailSpecs, PhaseSpecsLinked, PhaseSpec.entry, and_true]
       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
       all_goals first
+        | exact fun _ _ _ _ hp hr hi => ⟨⟨Inv.next hK (hm _ (by simp [wpTailPhases])) hr hi,
+            fun _ _ h => hp.1.2.1 _ _ (.cons hr h), fun _ _ h => hp.1.2.2 _ _ (.cons hr h)⟩,
+            hNA o _ (by simp [wpNoAssertPhases]) _ _ _ _ hp.2 hr⟩
         | exact fun _ _ _ _ hp hr hi => ⟨Inv.next hK (hm _ (by simp [wpTailPhases])) hr hi,
-            fun _ _ h => hp.2.1 _ _ (.cons hr h), fun _ _ h => hp.2.2 _ _ (.cons hr h)⟩
+            hNA o _ (by simp [wpNoAssertPhases]) _ _ _ _ hp.2 hr⟩
         | exact fun _ _ _ _ _ hr hi => Inv.next hK (hm _ (by simp [wpTailPhases])) hr hi)
-    _ _ _ _ _ _ ⟨hi, hMO, hMP⟩ hr
+    _ _ _ _ _ _ ⟨⟨hi, hMO, hMP⟩, hna⟩ hr
   obtain ⟨ts, hts, hK⟩ := hr.total
     (by
       simp only [wpTailSpecs, List.forall_mem_cons]
@@ -462,34 +503,37 @@ private theorem wpTailPhases_back {o : VerifyOptions} (hK : TrustFlagKeptObligat
     `precondElim` expand, ends in what `Inv .totalized` admits, and the specification of each
     entry of its output gives that of its input. -/
 private theorem callFreeSegment {o : VerifyOptions} (hK : TrustFlagKeptObligation)
+    (hNA : NoAssertsKeptObligation)
     (hTm : TermCheckSound) (hPE : PrecondElimSound o) (hST : SeqTotalizeSound)
     {s s' : Transform.CoreTransformState} {p p' : Program}
-    (hi : Inv Lambda.FactoryG.default .callFree s p)
+    (hi : Inv Lambda.FactoryG.default .callFree s p) (hna : p.noAsserts)
     (hME : ∀ s₂ p₂, PhasesRunRecording [termCheckPipelinePhase,
       precondElimPipelinePhase o.effectiveContractWF] s p s₂ p₂ → ProcModelsExpand s₂.factory p₂)
     (h : PhasesRunRecording [termCheckPipelinePhase,
       precondElimPipelinePhase o.effectiveContractWF, seqTotalizePipelinePhase] s p s' p') :
-    Inv Lambda.FactoryG.default .totalized s' p' ∧ ∀ keep n, EntrySpecHolds keep s'.factory p' n →
-      EntrySpecHolds keep s.factory p n := by
+    Inv Lambda.FactoryG.default .totalized s' p' ∧ p'.noAsserts ∧
+      ∀ keep n, EntrySpecHolds keep s'.factory p' n → EntrySpecHolds keep s.factory p n := by
+  have hna' := PhasesRunRecording.noAsserts hNA (o := o) (by simp [wpNoAssertPhases]) h hna
   obtain ⟨R, K, hr⟩ := PhasesRunRecording.routed (specs := callFreeSpecs o) h
   obtain ⟨rfl, rfl⟩ := hr.eq_id (by simp [callFreeSpecs])
   have hm : ∀ φ ∈ wpCallSegment o, φ ∈ wpPhaseListWith o Lambda.FactoryG.default := fun _ h => by
     simp only [wpPhaseListWith, wpLinkedPhases, List.mem_cons, List.mem_append]
-    exact .inr (.inr (.inl (.inl (.inr h))))
+    exact .inr (.inr (.inr (.inl (.inl (.inr h)))))
   obtain ⟨hexit, hRS⟩ := routedSpecsCompose_holds (wpI .totalized) (callFreeSpecs o)
     (by
       simp only [callFreeSpecs, List.forall_mem_cons]
-      exact ⟨hTm.of_pre fun _ _ => And.left, hPE.of_pre fun _ _ => And.left, hST, nofun⟩)
-    ⟨fun _ _ _ _ ⟨_, hME⟩ hr hi =>
-        ⟨Inv.next (k := .callFree) hK (hm _ (by simp [wpCallSegment])) hr hi,
+      exact ⟨hTm.of_pre fun _ _ h => h.1.1, hPE.of_pre fun _ _ h => h.1.1, hST, nofun⟩)
+    ⟨fun _ _ _ _ ⟨⟨_, hME⟩, hn⟩ hr hi =>
+        ⟨⟨Inv.next (k := .callFree) hK (hm _ (by simp [wpCallSegment])) hr hi,
           fun _ _ h => hME _ _ (.cons hr h)⟩,
-      fun _ _ _ _ ⟨_, hME⟩ hr hi =>
-        ⟨Inv.next (k := .callFree) hK (hm _ (by simp [wpCallSegment])) hr hi,
-          hME _ _ (.cons hr .nil)⟩,
+          hNA o _ (by simp [wpNoAssertPhases]) _ _ _ _ hn hr⟩,
+      fun _ _ _ _ ⟨⟨_, hME⟩, hn⟩ hr hi =>
+        ⟨⟨Inv.next (k := .callFree) hK (hm _ (by simp [wpCallSegment])) hr hi,
+          hME _ _ (.cons hr .nil)⟩, hNA o _ (by simp [wpNoAssertPhases]) _ _ _ _ hn hr⟩,
       fun _ _ _ _ _ hr hi =>
         Inv.next (k := .totalized) hK (hm _ (by simp [wpCallSegment])) hr hi, trivial⟩
-    _ _ _ _ _ _ ⟨hi, hME⟩ hr
-  exact ⟨hexit, fun _ _ hs => hRS.id_back hs⟩
+    _ _ _ _ _ _ ⟨⟨hi, hME⟩, hna⟩ hr
+  exact ⟨hexit, hna', fun _ _ hs => hRS.id_back hs⟩
 
 /-- **`eraseAscriptions` keeps every CFG body**: it rewrites expressions only, so its input has no
     CFG body when its output has none. -/
@@ -513,6 +557,29 @@ private theorem eraseAscriptions_noCFGBodies {s s' : Transform.CoreTransformStat
         simp_all [Decl.mapExprs, Procedure.mapAllExprs, Procedure.mapExprs,
           Decl.isStructuredOrNonProc, Imperative.Body.isCfg, Imperative.Body.getCfg, Except.isOk,
           Except.toBool]
+    | _ => rfl
+
+/-- **`desugarAsserts` keeps every CFG body**: it rewrites the commands of a body only, so its
+    input has no CFG body when its output has none. -/
+private theorem desugarAsserts_noCFGBodies {s s' : Transform.CoreTransformState}
+    {p p' : Program} (h : desugarAssertsPipelinePhase.Runs s p s' p')
+    (hn : ProgramFact.noCFGBodies.holds p') : ProgramFact.noCFGBodies.holds p := by
+  obtain ⟨_, h⟩ := h
+  simp only [desugarAssertsPipelinePhase, desugarAssertsTransform] at h
+  split at h
+  · cases h
+    exact hn
+  · cases h
+    simp only [ProgramFact.holds, Program.allStructured, Program.desugarAsserts, List.all_map,
+      List.all_eq_true, Function.comp_apply] at hn ⊢
+    intro d hd
+    cases d with
+    | proc q md =>
+      have hd' := hn _ hd
+      revert hd'
+      cases hq : q.body <;>
+        simp_all [Body.desugarAsserts, Decl.isStructuredOrNonProc, Imperative.Body.isCfg,
+          Imperative.Body.getCfg, Except.isOk, Except.toBool]
     | _ => rfl
 
 /-! ## The top-level theorem -/
@@ -625,9 +692,12 @@ theorem typeCheckPhase_calleesDeclaredBefore_input {options : VerifyOptions}
     program meets it (`typeCheckPhase_calleesDeclaredBefore_input`), type checking keeps it
     (`typeCheckPhase_calleesDeclaredBefore`) and the phases before `callElim` keep it
     (`CalleesDeclaredBeforeKeptObligation`). Monomorphization reads the copies its input names
-    placed before the declarations naming them (`MonoCopiesPlacedObligation`). -/
+    placed before the declarations naming them (`MonoCopiesPlacedObligation`). The phases from
+    `termCheck` to the WP phase read programs without `assert`: `desugarAsserts` leaves none
+    (`desugarAssertsPhase_noAsserts`), and the phases after it keep that (`noAssertsKept`). -/
 theorem wpPipelineSoundness_of_obligations
-    (hTC : ∀ o, TypeCheckSound o) (hE : EraseAscriptionsSound)
+    (hTC : ∀ o, TypeCheckSound o) (hD : DesugarAssertsTypedSound)
+    (hE : EraseAscriptionsSound)
     (hF1 : ∀ ps, FilterProceduresFirstSound ps) (hA : AssertNoCFGBodiesSound)
     (hCE : CallElimModularSound) (hTm : TermCheckSound)
     (hPE : ∀ o, PrecondElimSound o) (hST : SeqTotalizeSound)
@@ -647,6 +717,7 @@ theorem wpPipelineSoundness_of_obligations
     (hCK : CalleesDeclaredBeforeKeptObligation) (hMC : MonoCopiesPlacedObligation) :
     WPPipelineSoundnessObligation := by
   intro o ho p hng hmcf hncW s₁ p₁ s' q htc hrun hME hMO obs hobs hval hfree hrest eps heps
+  have hNA := noAssertsKept
   have hMP := hMC o ho p hng hmcf hncW s₁ p₁ htc
   have htrust := callerFunctionsTrusted_default hBF
   have hF₀ := addFactory_default
@@ -658,6 +729,9 @@ theorem wpPipelineSoundness_of_obligations
   obtain ⟨s₀, p₀, rtc, htc⟩ := htc.cons_inv
   obtain ⟨rfl, rfl⟩ := htc.nil_inv
   rw [wpLinkedPhases] at hrun
+  obtain ⟨sD, pD, rd, hrun⟩ := hrun.cons_inv
+  have rdR := rd
+  have hnaD := desugarAssertsPhase_noAsserts rd
   obtain ⟨sE, pE, re, hrun⟩ := hrun.cons_inv
   have reR := re
   obtain ⟨s₆, p₆, hrun, hT⟩ := hrun.append_inv
@@ -666,37 +740,46 @@ theorem wpPipelineSoundness_of_obligations
   have hMR := hM
   have hf₁R := hf₁
   have hf₂R := hf₂
+  have hna₂ : p₂.noAsserts := PhasesRunRecording.noAsserts hNA (o := o)
+    (fun _ h => List.mem_cons_of_mem _ (by simp [h])) hf₁
+    (hNA o _ (by simp [wpNoAssertPhases]) _ _ _ _ hnaD re)
   obtain ⟨sc, pc, ra, hM₁⟩ := hM.cons_inv
   have hnc : o.proceduresToVerify = none → ProgramFact.noCFGBodies.holds p₀ := fun hp => by
     simp only [procedureFilterPhases, hp] at hf₁
     obtain ⟨-, rfl⟩ := hf₁.nil_inv
-    exact eraseAscriptions_noCFGBodies re (assertPhase_runs ra).2.2
+    exact desugarAsserts_noCFGBodies rd (eraseAscriptions_noCFGBodies re (assertPhase_runs ra).2.2)
   obtain ⟨i₀, hfac⟩ := hTC o p _ _ hng hmcf rtc hnc hncW
   have hn₀ : ProgramFact.noCFGBodies.holds p₀ := by
     cases hp : o.proceduresToVerify with
     | none => exact hnc hp
     | some _ => exact typeCheckPhase_noCFGBodies rtc (hncW (by simp [hp]))
   have i₁ := i₀.setTrust Bool.false (some p₀) nofun
+  have hmD : desugarAssertsPipelinePhase ∈ wpPhaseListWith o Lambda.FactoryG.default := by
+    simp [wpPhaseListWith, wpLinkedPhases]
+  have iD := Inv.next hK hmD rd (hD.1.2 _ _ _ _ ⟨i₁, hn₀⟩ rd).1
+  have hnD := (hD.1.2 _ _ _ _ ⟨i₁, hn₀⟩ rd).2
+  obtain ⟨hdFree, hdSpec⟩ := hD.2 _ _ _ _ ⟨i₁, hn₀⟩ rd
   have hmE : eraseAscriptionsPipelinePhase ∈ wpPhaseListWith o Lambda.FactoryG.default := by
     simp [wpPhaseListWith, wpLinkedPhases]
-  have iE := Inv.next hK hmE re (hE.1.2 _ _ _ _ ⟨i₁, hn₀⟩ re).1
-  obtain ⟨heFree, heSpec⟩ := hE.2 _ _ _ _ ⟨i₁, hn₀⟩ re
+  have iE := Inv.next hK hmE re (hE.1.2 _ _ _ _ ⟨iD, hnD⟩ re).1
+  obtain ⟨heFree, heSpec⟩ := hE.2 _ _ _ _ ⟨iD, hnD⟩ re
   obtain ⟨rfl, rfl, -⟩ := assertPhase_runs ra
   obtain ⟨s₃, p₃, rce, hM₂⟩ := hM₁.cons_inv
+  have hna₃ : p₃.noAsserts := hNA o _ (by simp [wpNoAssertPhases]) _ _ _ _ hna₂ rce
   have hMEc : ∀ s₄ p₄, PhasesRunRecording [termCheckPipelinePhase,
       precondElimPipelinePhase o.effectiveContractWF] _ p₃ s₄ p₄ →
       ProcModelsExpand s₄.factory p₄ :=
-    fun _ _ h => hME _ _ (.cons re (hf₁R.append (.cons ra (.cons rce h))))
+    fun _ _ h => hME _ _ (.cons rd (.cons re (hf₁R.append (.cons ra (.cons rce h)))))
   have hCDc : CalleesDeclaredBefore pc :=
     hCK o _ _ _ _ i₁ (typeCheckPhase_calleesDeclaredBefore rtc
       (typeCheckPhase_calleesDeclaredBefore_input rtc (Base.procNames i₀.1)))
-      (.cons re (hf₁R.append (.cons ra .nil)))
+      (.cons rd (.cons re (hf₁R.append (.cons ra .nil))))
   have hMOc : OutputsExpand [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
       genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase] s₆ p₆ :=
-    fun _ _ h => hMO _ _ (.cons re (((hf₁R.append hMR).append hf₂R).append h))
+    fun _ _ h => hMO _ _ (.cons rd (.cons re (((hf₁R.append hMR).append hf₂R).append h)))
   have hMPc : OutputsPlaceCopies [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
       genOpaqueTypeParamsPipelinePhase] s₆ p₆ :=
-    fun _ _ h => hMP _ _ (.cons re (((hf₁R.append hMR).append hf₂R).append h))
+    fun _ _ h => hMP _ _ (.cons rd (.cons re (((hf₁R.append hMR).append hf₂R).append h)))
   rw [← hfac] at hfree hrest ⊢
   have hmA : ProgramFact.assertPhase .noCFGBodies ∈ wpPhaseListWith o Lambda.FactoryG.default := by
     simp [wpPhaseListWith, wpLinkedPhases, wpCallSegment]
@@ -708,17 +791,17 @@ theorem wpPipelineSoundness_of_obligations
     obtain ⟨rfl, rfl⟩ := hf₁.nil_inv
     obtain ⟨rfl, rfl⟩ := hf₂.nil_inv
     have i₂ := Inv.next hK hmA ra (hA.2 _ _ _ _ iE ra)
-    obtain ⟨i₅, hback⟩ := callFreeSegment hK hTm (hPE o) hST
-      (Inv.next hK hmC rce (hCEinv _ _ _ _ i₂ hCDc rce)) hMEc hM₂
+    have i₃ := Inv.next hK hmC rce (hCEinv _ _ _ _ i₂ hCDc rce)
+    obtain ⟨i₅, hna₅, hback⟩ := callFreeSegment hK hNA hTm (hPE o) hST i₃ hna₃ hMEc hM₂
     have hp₃ : ∀ keep n, EntrySpecHolds keep s₃.factory p₃ n := fun _ n =>
       hback _ n ((wpTailPhases_back hK hIL hLE hGO hMF hSi hND (hDO o) hWP
-        hSSA hWL hBR hCR hLL hSV hSS hEx hWT i₅ hMOc hMPc hT hobs hval n).of_keep_imp
+        hSSA hWL hBR hCR hLL hSV hSS hEx hWT hNA i₅ hna₅ hMOc hMPc hT hobs hval n).of_keep_imp
         fun _ _ => trivial)
-    have hce := hCE _ _ _ _ i₂ hCDc rce (heFree hfree)
-    refine ⟨fun n hn => hE.1.back ⟨i₁, hn₀⟩ re <| hA.back iE ra <| hce.1
-      (eps ++ (pE.decls.filterMap Decl.getProc?).map (·.header.name.name))
+    have hce := hCE _ _ _ _ i₂ hCDc rce (heFree (hdFree hfree))
+    refine ⟨fun n hn => hD.1.back ⟨i₁, hn₀⟩ rd <| hE.1.back ⟨iD, hnD⟩ re <| hA.back iE ra <|
+      hce.1 (eps ++ (pE.decls.filterMap Decl.getProc?).map (·.header.name.name))
       (fun n _ => hp₃ _ _) (fun m hm q hq => ?_) n (List.mem_append_left _ hn),
-      hE.1.back ⟨i₁, hn₀⟩ re (hA.back iE ra (hce.2 _ (hp₃ _ _)))⟩
+      hD.1.back ⟨i₁, hn₀⟩ rd (hE.1.back ⟨iD, hnD⟩ re (hA.back iE ra (hce.2 _ (hp₃ _ _))))⟩
     obtain ⟨md, hmem, rfl⟩ := findProcByString?_mem hq
     exact (hm (List.mem_append_right _ (List.mem_map.2 ⟨q, List.mem_filterMap.2
       ⟨_, hmem, rfl⟩, rfl⟩))).elim
@@ -735,25 +818,27 @@ theorem wpPipelineSoundness_of_obligations
     obtain ⟨rfl, rfl⟩ := hf₂.nil_inv
     have iB := Inv.next hK hmF1 rf₁ ((hF1 ps).1.2 _ _ _ _ iE rf₁)
     have i₂ := Inv.next hK hmA ra (hA.2 _ _ _ _ iB ra)
-    obtain ⟨i₅, hback⟩ := callFreeSegment hK hTm (hPE o) hST
-      (Inv.next hK hmC rce (hCEinv _ _ _ _ i₂ hCDc rce)) hMEc hM₂
+    have i₃ := Inv.next hK hmC rce (hCEinv _ _ _ _ i₂ hCDc rce)
+    obtain ⟨i₅, hna₅, hback⟩ := callFreeSegment hK hNA hTm (hPE o) hST i₃ hna₃ hMEc hM₂
     have i₆ := Inv.next hK hmF2 rf₂ ((hF2 ps).1.2 _ _ _ _ i₅ rf₂)
+    have hna₆ := hNA o _ (by simp [wpNoAssertPhases, procedureFilterPhases, hp]) _ _ _ _ hna₅ rf₂
     obtain ⟨hfwdFree, hfwdSpec⟩ := (hF1 ps).2.2 _ _ _ _ iE rf₁
-    have hce := hCE _ _ _ _ i₂ hCDc rce (hfwdFree (heFree hfree))
+    have hce := hCE _ _ _ _ i₂ hCDc rce (hfwdFree (heFree (hdFree hfree)))
     have hall := wpTailPhases_back hK hIL hLE hGO hMF hSi hND (hDO o) hWP
-      hSSA hWL hBR hCR hLL hSV hSS hEx hWT i₆ hMOc hMPc hT hobs hval
+      hSSA hWL hBR hCR hLL hSV hSS hEx hWT hNA i₆ hna₆ hMOc hMPc hT hobs hval
     have hproc : ∀ n ∈ ps, EntrySpecHolds (fun _ => True) s₃.factory p₃ (.proc n) := fun n hn =>
-      hback _ _ (filter_back_proc (hF2 ps).1 i₅ rf₂ ((hF2 ps).2 _ _ _ _ rf₂ n hn)
-        (hall _))
-    refine ⟨fun n hn => hE.1.back ⟨i₁, hn₀⟩ re <| filter_back_proc (hF1 ps).1 iE rf₁
+      hback _ _ (filter_back_proc (hF2 ps).1 i₅ rf₂ ((hF2 ps).2 _ _ _ _ rf₂ n hn) (hall _))
+    refine ⟨fun n hn => hD.1.back ⟨i₁, hn₀⟩ rd <| hE.1.back ⟨iD, hnD⟩ re <|
+      filter_back_proc (hF1 ps).1 iE rf₁
       ((hF1 ps).2.1 _ _ _ _ rf₁ n (heps ps hp n hn)) <| hA.back iB ra <|
-        hce.1 ps hproc (fun m hm => hfwdSpec _ (heSpec _ (hrest ps hp m hm))) n
+        hce.1 ps hproc (fun m hm => hfwdSpec _ (heSpec _ (hdSpec _ (hrest ps hp m hm)))) n
           (heps ps hp n hn), ?_⟩
-    have hd := hE.1.back ⟨i₁, hn₀⟩ re <| filter_back_decls (hF1 ps).1 iE rf₁ <| hA.back iB ra <|
+    have hd := hD.1.back ⟨i₁, hn₀⟩ rd <| hE.1.back ⟨iD, hnD⟩ re <|
+      filter_back_decls (hF1 ps).1 iE rf₁ <| hA.back iB ra <|
       hce.2 _ <| hback _ _ <| filter_back_decls (hF2 ps).1 i₅ rf₂
         ((hall .decls).of_keep_imp (keep := claimedAssertions o p₀ .decls) fun _ _ => trivial)
     refine hd.of_keep_imp fun a ha => ?_
-    exact (hKeep o ps hp Core.Factory p _ _ _ _ _ _ _ _ _ _ htcR (.cons reR .nil)
+    exact (hKeep o ps hp Core.Factory p _ _ _ _ _ _ _ _ _ _ htcR (.cons rdR (.cons reR .nil))
       hf₁R hMR hf₂R a ha).imp_right (⟨·, ha⟩)
 
 end Core.Specification.Analysis.WPPipeline

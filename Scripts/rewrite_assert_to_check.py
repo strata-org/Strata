@@ -72,6 +72,11 @@ KEEP = {
     "StrataTest/Languages/Core/Tests/BugFindingQualifierTest.lean",
     "StrataTest/Languages/Core/Tests/CounterexampleAssumedAssertTest.lean",
     "StrataTest/Languages/Core/Tests/ReaskWithoutAssumedAssertsTest.lean",
+    "StrataTest/Languages/Core/Tests/CheckMeaningTest.lean",
+    "StrataTest/Languages/Core/Tests/InterpreterEvalTest.lean",
+    "StrataTestExtra/Languages/Core/testdata/LeanVCGen/LeanVCGenCheckMeaning.core.st",
+    # A message string that says `assert` in prose, not program text.
+    "StrataTestExtra/Languages/Go/TestGen.lean",
 }
 
 OLD, NEW = "assert", "check"

@@ -239,8 +239,9 @@ private def runLaurelInterpret (ionBytes : ByteArray) (pflags : ParsedFlags)
 
   -- Run the entries under `EvalM`. `interpretEntriesEval` is shared with the Laurel execute
   -- tests, so the evaluator configuration this command depends on — `assume`s
-  -- treated as no-ops, every assertion failure collected rather than halting on
-  -- the first, and a value the program leaves unspecified given the default of its
+  -- treated as no-ops, the failure of every check-only assertion collected rather than
+  -- halting on the first, a failed `assert` ending the entry's run (what follows it assumes
+  -- its condition), and a value the program leaves unspecified given the default of its
   -- type — is defined and regression-tested in one place.
   let outcome ← match Core.Program.interpretEntriesEval .execute .ignore core entries fuel
       (precondChecks := false) (choicePolicy := .pickDefault) with

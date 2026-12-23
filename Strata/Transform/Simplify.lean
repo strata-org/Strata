@@ -614,6 +614,9 @@ def Core.simplifyPhase : Core.PipelinePhase :=
     -- are subterms of its input, a function body substituted for a call at the instance the
     -- call has and constants it folds, so a body keeps its variables among its inputs and its
     -- annotations ground, and no type, operator instance or trigger operator is new.
+    -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: it keeps every
+    -- statement's kind. Proved outside the contract (`simplify_keeps_noAsserts`,
+    -- `Strata/Transform/PhaseTransportNoAsserts.lean`).
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
@@ -621,4 +624,4 @@ def Core.simplifyPhase : Core.PipelinePhase :=
                          .noPolymorphicProcedures, .noPolymorphicLemmas, .noPolymorphicFunctions,
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
                          .noCFGCycles, .onlySmtStrings, .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared,
-                         .opsCoreOrMonotyped, .triggerOpsInTriggers])
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers, .noAssertOnlyCheckAssume])

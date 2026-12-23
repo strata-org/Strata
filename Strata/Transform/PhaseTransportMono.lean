@@ -19,9 +19,11 @@ The pass renames the operators of each procedure's contract and body
 (`MonomorphizeFunctions.rewriteProcedure`), which keeps its header, the variables of its
 contract and its CFG labels, and changes only functions otherwise, so it keeps
 `Core.Transport.BracketPre` of every procedure
-(`Core.Transport.monomorphizeFunctions_keeps_bracketPre`).
+(`Core.Transport.monomorphizeFunctions_keeps_bracketPre`); it keeps every property of every
+procedure that renaming operators keeps (`Core.Transport.monomorphizeFunctions_keeps_everyProc`).
 
 Key theorems: `Core.Transport.rewriteProcedure_bracketPre`,
+`Core.Transport.monomorphizeFunctions_keeps_everyProc`,
 `Core.Transport.monomorphizeFunctions_keeps_bracketPre`. -/
 
 namespace Core
@@ -80,29 +82,38 @@ theorem rewriteProcedure_bracketPre (P : PolymorphicFuncDecls) (F : Lambda.Facto
     cases tr <;> rfl
   · exact hq _ fun _ _ h => nomatch h
 
-/-- Every procedure of `ds` meets `BracketPre`. -/
-private abbrev ProcsOK (ds : List Decl) : Prop := ∀ p md, Decl.proc p md ∈ ds → BracketPre p
+/-- Every procedure of `ds` meets `Q`. -/
+private abbrev ProcsOK (Q : Procedure → Prop) (ds : List Decl) : Prop :=
+  ∀ p md, Decl.proc p md ∈ ds → Q p
 
-/-- The rewriting of the always-live declarations keeps `BracketPre` of every procedure. -/
+/-- A property of procedures that renaming their polymorphic operators keeps
+    (`MonomorphizeFunctions.rewriteProcedure`). -/
+@[expose] def RewriteKeeps (Q : Procedure → Prop) : Prop :=
+  ∀ (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLParams) (q : Procedure)
+    (c : PtrCache mangleTy), Q q → Q ((rewriteProcedure P F q).run c).1
+
+/-- The rewriting of the always-live declarations keeps every property of every procedure that
+    renaming operators keeps. -/
 private theorem processTopDecls_procs (P : PolymorphicFuncDecls) (F : Lambda.Factory CoreLParams)
-    {p : Program} (hP : EveryProc BracketPre p) (c : PtrCache mangleTy) :
-    EveryProc BracketPre ((processTopDecls P F p).run c).1.1 := by
+    {Q : Procedure → Prop} (hQ : RewriteKeeps Q)
+    {p : Program} (hP : EveryProc Q p) (c : PtrCache mangleTy) :
+    EveryProc Q ((processTopDecls P F p).run c).1.1 := by
   unfold processTopDecls
   simp only [StateT.run, bind, StateT.bind, pure, StateT.pure]
   split
   rename_i a s heq
-  have hpush : ∀ (acc : Array Decl) (d : Decl), ProcsOK acc.toList →
-      (∀ q md, d = .proc q md → BracketPre q) → ProcsOK (acc.push d).toList :=
+  have hpush : ∀ (acc : Array Decl) (d : Decl), ProcsOK Q acc.toList →
+      (∀ q md, d = .proc q md → Q q) → ProcsOK Q (acc.push d).toList :=
     fun acc d ha hd q md h => by
       have h' : Decl.proc q md ∈ acc.toList ∨ Decl.proc q md = d := by simpa using h
       exact h'.elim (ha q md) fun h => hd q md h.symm
   have H : ∀ f : Decl → Array Decl × Array FuncSpecialization →
       StateM (PtrCache mangleTy) (ForInStep (Array Decl × Array FuncSpecialization)),
-      (∀ d ∈ p.decls, ∀ b s, ProcsOK b.1.toList →
-        ∃ b', ((f d b).run s).1 = ForInStep.yield b' ∧ ProcsOK b'.1.toList) →
-      forIn p.decls (#[], #[]) f c = (a, s) → ProcsOK a.1.toList := fun f hf h => by
+      (∀ d ∈ p.decls, ∀ b s, ProcsOK Q b.1.toList →
+        ∃ b', ((f d b).run s).1 = ForInStep.yield b' ∧ ProcsOK Q b'.1.toList) →
+      forIn p.decls (#[], #[]) f c = (a, s) → ProcsOK Q a.1.toList := fun f hf h => by
     have key := forIn_acc_inv (fun b : Array Decl × Array FuncSpecialization =>
-      ProcsOK b.1.toList) p.decls f hf (#[], #[]) c nofun
+      ProcsOK Q b.1.toList) p.decls f hf (#[], #[]) c nofun
     simp only [StateT.run] at key
     rw [h] at key
     exact key
@@ -110,7 +121,7 @@ private theorem processTopDecls_procs (P : PolymorphicFuncDecls) (F : Lambda.Fac
   · intro d hd b s hb
     cases d with
     | proc q md => exact ⟨_, rfl, hpush _ _ hb fun q' md' h => by
-        cases h; exact rewriteProcedure_bracketPre P F (hP q md hd) s⟩
+        cases h; exact hQ P F q s (hP q md hd)⟩
     | func f md =>
       dsimp only
       split
@@ -142,14 +153,16 @@ private theorem mem_of_mem_updDecl {g : CoreIdent → Option LMonoTy → CoreIde
     split at hq <;> simp at hq
   | _ => simp only [ownDecl, List.mem_singleton] at hq; exact hq ▸ hd'
 
-/-- A successful run of `MonomorphizeFunctions.run` keeps `BracketPre` of every procedure. -/
+/-- A successful run of `MonomorphizeFunctions.run` keeps every property of every procedure
+    that renaming operators keeps. -/
 private theorem run_procs {p p' : Program} {cap : Nat} {s s' : Transform.CoreTransformState}
+    {Q : Procedure → Prop} (hQ : RewriteKeeps Q)
     (h : (MonomorphizeFunctions.run p cap).run.run s = (.ok p', s'))
-    (hP : EveryProc BracketPre p) : EveryProc BracketPre p' := by
+    (hP : EveryProc Q p) : EveryProc Q p' := by
   rw [run_eq] at h
   unfold runSt at h
   simp only [StateT.run] at h
-  have hp1 := processTopDecls_procs (collectPolymorphicFuncDecls p s.factory) s.factory hP
+  have hp1 := processTopDecls_procs (collectPolymorphicFuncDecls p s.factory) s.factory hQ hP
     PtrCache.empty
   simp only [StateT.run] at hp1
   generalize processTopDecls (collectPolymorphicFuncDecls p s.factory) s.factory p
@@ -176,21 +189,28 @@ private theorem run_procs {p p' : Program} {cap : Nat} {s s' : Transform.CoreTra
   rw [hu] at hq
   exact hp1 q md (mem_of_mem_updDecl hq)
 
-/-- **Monomorphizing functions keeps `BracketPre` of every procedure**: the pass renames the
-    operators of procedures, which keeps their headers, the variables of their contracts and
-    their CFG labels, and adds or replaces only functions. -/
-theorem monomorphizeFunctions_keeps_bracketPre :
-    PhaseKeeps monomorphizeFunctionsPipelinePhase (EveryProc BracketPre) := by
+/-- **Monomorphizing functions keeps every property of every procedure that renaming operators
+    keeps** (`RewriteKeeps`): the pass renames the operators of procedures and adds or replaces
+    only functions. -/
+theorem monomorphizeFunctions_keeps_everyProc (Q : Procedure → Prop) (hQ : RewriteKeeps Q) :
+    PhaseKeeps monomorphizeFunctionsPipelinePhase (EveryProc Q) := by
   intro prog out hr hP
   obtain ⟨s, s', b, h⟩ := hr
   change (Transform.recordIdentPrefixes [NameMangling.monoPrefix] prog
     (monomorphizeFunctions prog)).run s = _ at h
   obtain ⟨out₀, h₀, hout⟩ := recordIdentPrefixes_run h
-  have hpost : Post (monomorphizeFunctions prog) fun r => EveryProc BracketPre r.2 :=
-    .bind (fun _ _ _ hm => run_procs hm hP) fun _ hp => .pure hp
+  have hpost : Post (monomorphizeFunctions prog) fun r => EveryProc Q r.2 :=
+    .bind (fun _ _ _ hm => run_procs hQ hm hP) fun _ hp => .pure hp
   intro q md hq
   rw [hout] at hq
   exact hpost _ _ _ h₀ q md hq
+
+/-- **Monomorphizing functions keeps `BracketPre` of every procedure**: the pass renames the
+    operators of procedures, which keeps their headers, the variables of their contracts and
+    their CFG labels, and adds or replaces only functions. -/
+theorem monomorphizeFunctions_keeps_bracketPre :
+    PhaseKeeps monomorphizeFunctionsPipelinePhase (EveryProc BracketPre) :=
+  monomorphizeFunctions_keeps_everyProc _ fun P F _ c hp => rewriteProcedure_bracketPre P F hp c
 
 end -- public section
 

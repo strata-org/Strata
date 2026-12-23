@@ -13,6 +13,7 @@ public import Strata.Languages.Core.LeanExport
 public import Strata.DL.Lambda.RecursiveAxioms
 public import Strata.Languages.Core.PipelinePhase
 public import Strata.Transform.CoreTypeCheck
+public import Strata.Transform.DesugarAsserts
 public import Strata.Languages.Core.Counterexample.Model
 public import Strata.Languages.Core.ModelSearch.SeqRecordRewrite
 public import Strata.Languages.Core.ModelSearch.ObligationEncoding
@@ -5037,8 +5038,11 @@ def transformLinkedPhases (options : VerifyOptions := VerifyOptions.default) :
   -- elimination, so every later phase sees acyclic CFG bodies. The cut rewrites only CFG
   -- bodies, so a structured procedure's unit passes it unchanged.
   let cutCFGLoops := if symExecCFG then [unchangedLabelCexLink cfgLoopElimPipelinePhase] else []
-  -- Type checking keeps the type ascriptions, which every later phase sees erased.
-  [unchangedLabelCexLink eraseAscriptionsPipelinePhase] ++ filterPhases ++
+  -- Type checking keeps the type ascriptions, which every later phase sees erased. Every
+  -- `assert` is desugared into a `check` and an `assume` right after type checking; no later
+  -- phase emits one, so no later phase sees one.
+  [unchangedLabelCexLink desugarAssertsPipelinePhase,
+    unchangedLabelCexLink eraseAscriptionsPipelinePhase] ++ filterPhases ++
     cfgCheck.map unchangedLabelCexLink ++ cutCFGLoops ++
     [callElimCexLink callElimPipelinePhase,
       termCheckCexLink termCheckPipelinePhase,
@@ -5066,7 +5070,8 @@ def transformPipelinePhases (options : VerifyOptions := VerifyOptions.default)
     `Core.Statement.eval` rejects a surviving nondeterministic guard. Requires
     `noPrecondsFromFuncs`, so it runs after `precondElim`: it derives the per-constructor axioms
     of recursive functions from their bodies (`generateRecursiveAxioms`), which only
-    `precondElim` guards by the functions' preconditions (`PrecondElim.guardRecBody`). -/
+    `precondElim` guards by the functions' preconditions (`PrecondElim.guardRecBody`). Requires
+    `noAssertOnlyCheckAssume`, as every VC generator does, so it runs after `desugarAsserts`. -/
 def symbolicEvalPipelinePhase
     (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
@@ -5077,7 +5082,7 @@ def symbolicEvalPipelinePhase
   -- obligations with `ite *`.
   modelPreservingPipelinePhase "symbolicEval" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCFGBodies, .noLoops, .noPrecondsFromFuncs, .noNondetGuards,
-                          .typeAnnotated])
+                          .typeAnnotated, .noAssertOnlyCheckAssume])
     (establishes := factSet![.noCalls, .staticSingleAssignment, .hasObligationForm,
                              .noProcedureContracts, .noInits])
     -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
@@ -5120,13 +5125,16 @@ def declObligationsPipelinePhase
     -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
     -- `opsCoreOrMonotyped` and `triggerOpsInTriggers` are declared for the reason given at
     -- `symbolicEvalPipelinePhase`, whose functions this phase emits the same way; not
-    -- `typesWellKinded`, for the same reason.
+    -- `typesWellKinded`, for the same reason. `noAssertOnlyCheckAssume` is declared too: it
+    -- keeps every procedure, and each obligation unit it adds is one `check` or `cover`; proved
+    -- outside the contract (`declObligations_keeps_noAsserts`).
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs, .noNondetGuards,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                          .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
-                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
+                         .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     -- The output keeps the input's record and adds the prefixes of the lemmas' obligation
     -- units and `Lambda.callTyVarPrefix`, the type variables evaluation gives a type parameter a
     -- call does not determine when it unfolds a function's body (`LFuncG.instanceSubst`), as in
@@ -5152,7 +5160,8 @@ def wpVCGenPhases (options : VerifyOptions := VerifyOptions.default)
     symbolic execution on the monadic interpreter (`toSymExecObligationProgram`). Requires the
     facts `SymExec.symExecRequires` lists (built from that list, so the two cannot drift) and,
     as `symbolicEvalPipelinePhase` does, `noPrecondsFromFuncs`, since it derives recursive
-    functions' axioms from their bodies (`symExecRuns`).
+    functions' axioms from their bodies (`symExecRuns`), and `noAssertOnlyCheckAssume`, as every
+    VC generator does.
     A `policy` (any Lean merge policy) replaces the preset `options.symExecMode` names.
 
     Its output declares by `init`s the symbols it names merged and assigned values with
@@ -5170,7 +5179,8 @@ def symExecPipelinePhase
     | none, .symexec (.pathsAbove k) => s!"symExec:merge-above:{k}"
     | _, _ => "symExec"
   let p := modelPreservingPipelinePhase "symExec" (maintainsIdentPrefixes := true)
-    (requires := ProgramFactSet.ofList (.noPrecondsFromFuncs :: SymExec.symExecRequires))
+    (requires := ProgramFactSet.ofList
+      (.noPrecondsFromFuncs :: .noAssertOnlyCheckAssume :: SymExec.symExecRequires))
     (establishes := factSet![.noCFGBodies, .staticSingleAssignment, .hasObligationForm,
                              .noProcedureContracts])
     -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
@@ -5334,7 +5344,8 @@ def passiveVCPipelinePhase (vcMode : VCGenMode) (prefixes : List String) : Pipel
     if obligationHasLabelPrefix obligation PassiveVCGen.joinResetLabel then
       .modelToValidate (fun _ _ => /- TODO -/ none)
     else .modelPreserving
-  requires := factSet![.noCalls, .noLoops, .typeAnnotated, .noCFGCycles]
+  -- `noAssertOnlyCheckAssume`, as every VC generator.
+  requires := factSet![.noCalls, .noLoops, .typeAnnotated, .noCFGCycles, .noAssertOnlyCheckAssume]
   establishes := factSet![.noCFGBodies, .noLoops, .staticSingleAssignment,
                           .hasObligationForm, .noProcedureContracts]
   -- The obligation procedures declare variables at the types of the program's variables and
@@ -5522,7 +5533,9 @@ def passiveModelCexLink (phase : PipelinePhase) : PipelinePhase :=
 def passiveVCGenMiddle (options : VerifyOptions := VerifyOptions.default)
     (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : List PipelinePhase :=
   let (filterPhases, postFilterPhases) := procedureFilterPhases options
-  [eraseAscriptionsPipelinePhase] ++ filterPhases ++
+  -- Every `assert` is desugared into a `check` and an `assume` right after type checking, as in
+  -- the default order (`transformLinkedPhases`).
+  [desugarAssertsPipelinePhase, eraseAscriptionsPipelinePhase] ++ filterPhases ++
     -- CFG loop elimination comes before call elimination, so that the program its
     -- validation replays a model through still has its calls, whose callees replay runs.
     [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
@@ -5535,7 +5548,8 @@ def passiveVCGenMiddle (options : VerifyOptions := VerifyOptions.default)
      declObligationsPipelinePhase options moreFns]
 
 /-- The phases `--vcgen uwp/usp` runs, in place of the whole default order: type
-    checking and the procedure filters of `transformPipelinePhases` (the second filter
+    checking, the desugaring of `assert`s and the procedure filters of `transformPipelinePhases`
+    (the second filter
     after precondition elimination); CFG loop elimination, which cuts the loops of CFG
     bodies at their headers; call elimination; the termination check,
     precondition elimination and the rewrite of checked sequence operations to their
@@ -5577,17 +5591,20 @@ def wpVCGenLink (moreFns : @Lambda.Factory CoreLParams)
     that insert or rewrite checks map an inserted check back to what it checks
     (`callElimCexLink`, a callee's precondition at a call; `precondElimCexLink`, an operator's
     precondition; `insertLoopInvCexLink` and `loopElimCexLink`, a loop invariant);
-    `unchangedLabelCexLink` for ascription erasure, CFG loop elimination and the rewrite to
-    total sequence operations; `segmentTopCexLink` for opaque type parameters, which replays
-    at the input with its generic functions, and `segmentInnerCexLink` for monomorphization and
-    simplification, which pass the head up to it. The procedure filters and the termination
+    `unchangedLabelCexLink` for the desugaring of `assert`s, ascription erasure, CFG loop
+    elimination and the rewrite to total sequence operations; `segmentTopCexLink` for opaque
+    type parameters, which replays at the input with its generic functions, and
+    `segmentInnerCexLink` for monomorphization and simplification, which pass the head up to
+    it. The procedure filters and the termination
     check have the direct link (`withDirectCexLink`), not their certificates'
     (`filterProceduresCexLink`, `termCheckCexLink`): those are valid only at a level whose
     phase keeps the unit (`level_filter`, `level_termCheck`), and the direct link is valid at
     every unit pair, which is what the proof of this order uses (`levelsOKT_ofAny`). -/
 def passiveVCGenLink (moreFns : @Lambda.Factory CoreLParams) (phase : PipelinePhase) :
     PipelinePhase :=
-  if phase.phase.name == eraseAscriptionsPipelinePhase.phase.name then unchangedLabelCexLink phase
+  if phase.phase.name == desugarAssertsPipelinePhase.phase.name then unchangedLabelCexLink phase
+  else if phase.phase.name == eraseAscriptionsPipelinePhase.phase.name then
+    unchangedLabelCexLink phase
   else if phase.phase.name == cfgLoopElimPipelinePhase.phase.name then unchangedLabelCexLink phase
   else if phase.phase.name == seqTotalizePipelinePhase.phase.name then unchangedLabelCexLink phase
   else if phase.phase.name == genOpaqueTypeParamsPipelinePhase.phase.name then

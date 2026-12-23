@@ -386,38 +386,38 @@ procedure RecMapSet(out r : bool)
   var k : int := int.neg(1);
   var m : Map int (Set int) := mapsOf(Nil(), k);
   r := Set.contains(m[0], k);
-  assert [recmapset_after]: r;
+  check [recmapset_after]: r;
 };
 procedure RecDtSet(out r : bool)
 {
   var k : int := int.neg(1);
   r := Set.contains(W..ws(wOf(Nil(), k)), k);
-  assert [recdtset_after]: r;
+  check [recdtset_after]: r;
 };
 procedure HavocInt(out r : int)
 {
   r := 1;
   havoc r;
-  assert [havoc0]: r == 0;
+  check [havoc0]: r == 0;
 };
 procedure InitOnly(out r : int)
 {
   var x : int;
   r := 1;
-  assert [init0]: x == 0;
+  check [init0]: x == 0;
 };
 procedure Seven(out r : int)
 spec { ensures [seven]: r == 7; };
 procedure UseSeven(out r : int)
 {
   call Seven(out r);
-  assert [is0]: r == 0;
+  check [is0]: r == 0;
 };
 procedure Mask(out r : int)
 {
   var y : int := 0;
   r := int.safeDiv(10, y);
-  assert [maskafter]: r == 1;
+  check [maskafter]: r == 1;
 };
 procedure DiffFirst(out r : int)
 {
@@ -435,7 +435,7 @@ procedure DeadChoices(out r : int)
   call Hole(out x);
   x := 2;
   r := x;
-  assert [dead2]: r == 2;
+  check [dead2]: r == 2;
 };
 procedure DeadHolePre(out r : int)
 {
@@ -449,15 +449,15 @@ procedure LiveHole(out r : int)
   var x : int;
   call Hole(out x);
   r := x;
-  assert [livehole]: r == 0;
+  check [livehole]: r == 0;
 };
 procedure ReadAfterFail(out r : int)
 {
   var x : int;
   havoc x;
   r := 0;
-  assert [first]: false;
-  assert [second]: x == 0;
+  check [first]: false;
+  check [second]: x == 0;
 };
 procedure DeadInLoop(out r : int)
 {
@@ -470,20 +470,20 @@ procedure DeadInLoop(out r : int)
     r := int.add(r, t);
     i := int.add(i, 1);
   }
-  assert [loop1]: r == 1;
+  check [loop1]: r == 1;
 };
 procedure DivRead(out r : int)
 {
   var y : int := 0;
   r := int.safeDiv(10, y);
-  assert [dr]: r == 0;
+  check [dr]: r == 0;
 };
 procedure DivDead(out r : int)
 {
   var y : int := 0;
   var z : int := int.safeDiv(10, y);
   r := 1;
-  assert [dd]: r == 1;
+  check [dd]: r == 1;
 };
 procedure RetPick(out r : int)
 {
@@ -493,7 +493,7 @@ procedure RetPick(out r : int)
 procedure CallCopy(out r : int)
 {
   call RetPick(out r);
-  assert [cc]: r == 0;
+  check [cc]: r == 0;
 };
 procedure MapKeyKnown(out r : int)
 {
@@ -502,7 +502,7 @@ procedure MapKeyKnown(out r : int)
   m := m[1 := 5];
   m := m[2 := t];
   r := 0;
-  assert [mk1]: m[1] == 0;
+  check [mk1]: m[1] == 0;
 };
 procedure MapSelfUpd(out r : int)
 {
@@ -510,7 +510,7 @@ procedure MapSelfUpd(out r : int)
   m := m[0 := 0];
   m := m[0 := int.add(m[0], 1)];
   r := 0;
-  assert [ms1]: m[0] == 2;
+  check [ms1]: m[0] == 2;
 };
 procedure IncAt0(inout m : Map int int)
 {
@@ -522,7 +522,7 @@ procedure MapSelfInout(out r : int)
   m := m[0 := 0];
   call IncAt0(inout m);
   r := 0;
-  assert [ms2]: m[0] == 2;
+  check [ms2]: m[0] == 2;
 };
 procedure MapRecSelf(out r : int)
 {
@@ -531,7 +531,7 @@ procedure MapRecSelf(out r : int)
   var x : R2 := MkR2(m, m);
   x := MkR2(R2..ra(x)[0 := int.add(R2..ra(x)[0], 1)], R2..rb(x));
   r := 0;
-  assert [mr1]: R2..ra(x)[0] == 2;
+  check [mr1]: R2..ra(x)[0] == 2;
 };
 procedure MapRecSwap(out r : int)
 {
@@ -541,8 +541,8 @@ procedure MapRecSwap(out r : int)
   var x : R2 := MkR2(m, n);
   x := MkR2(R2..rb(x), R2..ra(x));
   r := 0;
-  assert [mr2]: R2..rb(x)[0] == 1;
-  assert [mr3]: R2..ra(x)[0] == 1;
+  check [mr2]: R2..rb(x)[0] == 1;
+  check [mr3]: R2..ra(x)[0] == 1;
 };
 procedure MapSelfIdx(out r : int)
 {
@@ -550,14 +550,14 @@ procedure MapSelfIdx(out r : int)
   m := m[0 := 0];
   m := m[m[0] := int.add(m[0], 1)];
   r := 0;
-  assert [mi1]: m[0] == 2;
+  check [mi1]: m[0] == 2;
 };
 procedure MapSelfIdxPicked(out r : int)
 {
   var m : Map int int;
   m := m[m[0] := 5];
   r := 0;
-  assert [mi2]: m[0] == 6;
+  check [mi2]: m[0] == 6;
 };
 procedure MapShadow(out r : int)
 {
@@ -566,10 +566,10 @@ procedure MapShadow(out r : int)
   var k : int := 0;
   if (k == 0) {
     var x : Map int int := m;
-    assert [sh1]: x[0] == 1;
+    check [sh1]: x[0] == 1;
   } else {
     var x : R2 := MkR2(m, m);
-    assert [sh2]: R2..ra(x)[0] == 1;
+    check [sh2]: R2..ra(x)[0] == 1;
   }
   r := 0;
 };
@@ -580,10 +580,10 @@ procedure MapShadowRev(out r : int)
   var k : int := 0;
   if (k == 0) {
     var x : R2 := MkR2(m, m);
-    assert [sh3]: R2..ra(x)[0] == 1;
+    check [sh3]: R2..ra(x)[0] == 1;
   } else {
     var x : Map int int := m;
-    assert [sh4]: x[0] == 1;
+    check [sh4]: x[0] == 1;
   }
   r := 0;
 };
@@ -596,11 +596,11 @@ procedure MapShadowFresh(out r : int)
   if (k == 0) {
     var x : Map int int := m;
     var x$d1 : int := 5;
-    assert [sf1]: x$d0 == 7;
-    assert [sf2]: x[0] == 1;
+    check [sf1]: x$d0 == 7;
+    check [sf2]: x[0] == 1;
   } else {
     var x : R2 := MkR2(m, m);
-    assert [sf3]: R2..ra(x)[0] == 1;
+    check [sf3]: R2..ra(x)[0] == 1;
   }
   r := 0;
 };
@@ -612,10 +612,10 @@ procedure MapShadowInt(out r : int)
   var k : int := 1;
   if (k == 0) {
     var x : int := 3;
-    assert [si1]: x == 4;
+    check [si1]: x == 4;
   } else {
     var x : Map int int := m;
-    assert [si2]: x[0] == 4;
+    check [si2]: x[0] == 4;
     r := x[0];
   }
 };
@@ -627,11 +627,11 @@ procedure MapShadowPicked(out r : int)
   var k : int := 0;
   if (k == 0) {
     var x : Map int int;
-    assert [sp0]: m[0] == 1;
-    assert [sp1]: x[0] == 1;
+    check [sp0]: m[0] == 1;
+    check [sp1]: x[0] == 1;
   } else {
     var x : R2 := MkR2(m, m);
-    assert [sp2]: R2..ra(x)[0] == 1;
+    check [sp2]: R2..ra(x)[0] == 1;
   }
 };
 procedure MapShadowSeq(out r : int)
@@ -640,11 +640,11 @@ procedure MapShadowSeq(out r : int)
   m := m[0 := 0];
   b1: {
     var x : Map int int := m;
-    assert [sq1]: x[0] == 1;
+    check [sq1]: x[0] == 1;
   }
   b2: {
     var x : R2 := MkR2(m, m[0 := 2]);
-    assert [sq2]: R2..rb(x)[0] == 1;
+    check [sq2]: R2..rb(x)[0] == 1;
     r := R2..rb(x)[0];
   }
 };
@@ -661,7 +661,7 @@ procedure MapShadowLoop(out r : int)
   }
   b: {
     var x : R2 := MkR2(m, m);
-    assert [lp1]: R2..ra(x)[0] == 1;
+    check [lp1]: R2..ra(x)[0] == 1;
   }
 };
 procedure MapShadowCall(out r : int)
@@ -673,11 +673,11 @@ procedure MapShadowCall(out r : int)
   if (k == 0) {
     var x : int := 0;
     call Inc(x, out x);
-    assert [sc1]: x == 2;
+    check [sc1]: x == 2;
     r := x;
   } else {
     var x : Map int int := m;
-    assert [sc2]: x[0] == 1;
+    check [sc2]: x[0] == 1;
   }
 };
 procedure MapSelfPicked(out r : int)
@@ -685,7 +685,7 @@ procedure MapSelfPicked(out r : int)
   var m : Map int int;
   call IncAt0(inout m);
   r := 0;
-  assert [ms3]: m[0] == 1;
+  check [ms3]: m[0] == 1;
 };
 procedure MapKeyPicked(out r : int)
 {
@@ -694,14 +694,14 @@ procedure MapKeyPicked(out r : int)
   m := m[1 := 5];
   m := m[2 := t];
   r := 0;
-  assert [mk2]: m[2] == 0;
+  check [mk2]: m[2] == 0;
 };
 procedure CopySame(out r : int)
 {
   var x : int;
   var y : int := x;
   r := 0;
-  assert [same]: x == y;
+  check [same]: x == y;
 };
 procedure CopyOver(out r : int)
 {
@@ -709,28 +709,28 @@ procedure CopyOver(out r : int)
   var y : int := x;
   x := 1;
   r := 0;
-  assert [over]: y == 0;
+  check [over]: y == 0;
 };
 procedure RecDivDeep(out r : int)
 {
   r := rd(Cons(1, Cons(2, Nil())));
-  assert [recDeep]: r == 0;
+  check [recDeep]: r == 0;
 };
 procedure GgUu(out r : int)
 {
   r := gg(0);
-  assert [gg7]: r == 7;
+  check [gg7]: r == 7;
 };
 procedure ImpAssert(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [impAssert]: imp(!(y == 0), int.div(5, y) == 1);
+  check [impAssert]: imp(!(y == 0), int.div(5, y) == 1);
 };
 procedure Nest40(out r : int)
 {
   r := hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(hh(1))))))))))))))))))))))))))))))))))))))));
-  assert [n40]: r == 1099511627776;
+  check [n40]: r == 1099511627776;
 };
 procedure MixCfg(out r : int)
 cfg entry {
@@ -769,13 +769,13 @@ procedure BigGuard(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [bigGuard]: imp(!(y == 0), int.div(5, y) == int.add(w5(1), w5(1)));
+  check [bigGuard]: imp(!(y == 0), int.div(5, y) == int.add(w5(1), w5(1)));
 };
 procedure SmallGuard(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [smallGuard]: imp(!(y == 0), int.div(5, y) == int.add(1, 1));
+  check [smallGuard]: imp(!(y == 0), int.div(5, y) == int.add(1, 1));
 };
 procedure LoopBack(out r : int)
 {
@@ -815,161 +815,161 @@ procedure NLBig(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [nlBig]: ng(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
+  check [nlBig]: ng(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
 };
 procedure NLSmall(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [nlSmall]: ng(!(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [nlSmall]: ng(!(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure NCBig(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [ncBig]: ngc(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
+  check [ncBig]: ngc(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
 };
 procedure H3Big(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [h3Big]: !(h3(y == 0, int.add(w5(1), w5(1)), int.div(5, y)) == 0);
+  check [h3Big]: !(h3(y == 0, int.add(w5(1), w5(1)), int.div(5, y)) == 0);
 };
 procedure H3Small(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [h3Small]: !(h3(y == 0, 1, int.div(5, y)) == 0);
+  check [h3Small]: !(h3(y == 0, 1, int.div(5, y)) == 0);
 };
 procedure F2Big(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [f2Big]: f2(true, !(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
+  check [f2Big]: f2(true, !(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
 };
 procedure F2Small(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [f2Small]: f2(true, !(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [f2Small]: f2(true, !(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure G4Big(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [g4Big]: g4(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
+  check [g4Big]: g4(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
 };
 procedure G4Small(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [g4Small]: g4(!(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [g4Small]: g4(!(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure DImpBig(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [dImpBig]: dimp(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1))));
+  check [dImpBig]: dimp(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1))));
 };
 procedure DImpSmall(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [dImpSmall]: dimp(!(y == 0), int.add(int.div(5, y), 1));
+  check [dImpSmall]: dimp(!(y == 0), int.add(int.div(5, y), 1));
 };
 procedure DDeepBig(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [dDeepBig]: dd(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 1;
+  check [dDeepBig]: dd(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 1;
 };
 procedure DDeepSmall(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [dDeepSmall]: dd(!(y == 0), int.add(int.div(5, y), 1)) == 1;
+  check [dDeepSmall]: dd(!(y == 0), int.add(int.div(5, y), 1)) == 1;
 };
 procedure SVBig(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [sVBig]: !(sv(int.add(w5(1), w5(1)), int.div(5, y)) == 0);
+  check [sVBig]: !(sv(int.add(w5(1), w5(1)), int.div(5, y)) == 0);
 };
 procedure SVSmall(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [sVSmall]: !(sv(1, int.div(5, y)) == 0);
+  check [sVSmall]: !(sv(1, int.div(5, y)) == 0);
 };
 procedure K2Big(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [k2Big]: k2(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
+  check [k2Big]: k2(!(y == 0), int.add(int.div(5, y), int.add(w5(1), w5(1)))) == 0;
 };
 procedure K2Small(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [k2Small]: k2(!(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [k2Small]: k2(!(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure GbDirect(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [gbDirect]: gbig(!(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [gbDirect]: gbig(!(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure K4Small(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [k4Small]: k4(!(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [k4Small]: k4(!(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure K8Small(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [k8Small]: k8(!(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [k8Small]: k8(!(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure K16Small(out r : int)
 {
   var y : int := 0;
   r := 0;
-  assert [k16Small]: k16(!(y == 0), int.add(int.div(5, y), 1)) == 0;
+  check [k16Small]: k16(!(y == 0), int.add(int.div(5, y), 1)) == 0;
 };
 procedure CapPw(out r : int)
 {
   r := pw(true, 1);
-  assert [capPw]: r == 49540;
+  check [capPw]: r == 49540;
 };
 procedure CapSameType(out r : int)
 {
   r := gs(true, 1);
-  assert [capSameType]: r == 24770;
+  check [capSameType]: r == 24770;
 };
 procedure NhNest(out r : int)
 {
   var y : int := 1;
   r := nh(true, nh(true, nh(true, nh(true, y))));
-  assert [nhNest]: r == 16;
+  check [nhNest]: r == 16;
 };
 procedure N2Nest(out r : int)
 {
   var y : int := 1;
   r := n2(true, n2(true, n2(true, y)));
-  assert [n2Nest]: r == 64;
+  check [n2Nest]: r == 64;
 };
 procedure LazyUnread(out r : int)
 {
   var y : int := 0;
   r := ng(false, int.div(5, y));
-  assert [lazyUnread]: r == 0;
+  check [lazyUnread]: r == 0;
 };
 procedure LazyRead(out r : int)
 {
   var y : int := 0;
   r := ng(true, int.div(5, y));
-  assert [lazyRead]: r == 0;
+  check [lazyRead]: r == 0;
 };
 procedure MixStuck(out r : int)
 {
@@ -980,59 +980,59 @@ procedure MixStuck(out r : int)
 procedure RdUu(out r : int)
 {
   r := rd(Nil());
-  assert [rdUu]: r == 0;
+  check [rdUu]: r == 0;
   r := uu(r);
 };
 procedure SumNeg1(out r : int)
 {
   r := 0;
-  assert [a1]: sumFrom(Nil(), int.sub(0, 1)) == int.sub(0, 1);
+  check [a1]: sumFrom(Nil(), int.sub(0, 1)) == int.sub(0, 1);
 };
 procedure SumNeg3(out r : int)
 {
   r := sumFrom(Cons(2, Nil()), int.sub(0, 1));
-  assert [a3]: r == 1;
+  check [a3]: r == 1;
 };
 procedure DivIndep(out r : int)
 {
   var y : int := 0;
   r := int.div(10, y);
-  assert [indep]: 1 == 2;
+  check [indep]: 1 == 2;
 };
 procedure Wide(out r : int)
 {
   r := w5(1);
-  assert [wide]: r == 4294967296;
+  check [wide]: r == 4294967296;
 };
 procedure ImpGuard(out r : int)
 {
   r := 0;
-  assert [impGuard]: divOne(5, 0);
+  check [impGuard]: divOne(5, 0);
 };
 procedure Len(out r : int)
 {
   r := len(Cons(1, Cons(2, Nil())));
-  assert [lenOk]: r == 2;
+  check [lenOk]: r == 2;
 };
 procedure LenBad(out r : int)
 {
   r := len(Cons(1, Cons(2, Nil())));
-  assert [lenBad]: r == 3;
+  check [lenBad]: r == 3;
 };
 procedure RecOk(out r : int)
 {
   r := sumFrom(Cons(1, Nil()), 0);
-  assert [recOk]: r == 1;
+  check [recOk]: r == 1;
 };
 procedure RecOkBad(out r : int)
 {
   r := sumFrom(Cons(1, Nil()), 0);
-  assert [recOkBad]: r == 2;
+  check [recOkBad]: r == 2;
 };
 procedure HvBad(out r : int)
 {
   r := hv(Cons(4, Cons(6, Nil())));
-  assert [hvBad]: r == 0;
+  check [hvBad]: r == 0;
 };
 procedure PruneIgn(out r : int)
 {
@@ -1044,7 +1044,7 @@ procedure PruneIgn(out r : int)
     assume [blocked]: false;
   }
   r := 0;
-  assert [pruned]: x == 0;
+  check [pruned]: x == 0;
 };
 procedure PruneInert(out r : int)
 {
@@ -1056,13 +1056,13 @@ procedure PruneInert(out r : int)
     assume [blocked2]: false;
   }
   r := 0;
-  assert [inert]: x == 0;
+  check [inert]: x == 0;
 };
 procedure PruneCfg(out r : int, out c : bool)
 cfg entry {
   entry: { r := 0; havoc c; branch (c) goto blk else goto done; }
   blk: { assume [blocked3]: false; goto done; }
-  done: { assert [prunedCfg]: r == 0; return; }
+  done: { check [prunedCfg]: r == 0; return; }
 };
 procedure QCK(inout k : int)
 cfg entry {
@@ -1097,7 +1097,7 @@ procedure BigMap(out r : int)
     i := int.add(i, 1);
   }
   r := m[33];
-  assert [big]: r == 4;
+  check [big]: r == 4;
 };
 procedure BigDtMap(out r : int)
 {
@@ -1118,13 +1118,13 @@ procedure GuardDes(out r : int)
 {
   var e : E int := Ab();
   r := if E..isPr(e) then E..pv(e) else 0;
-  assert [g1]: r == 0;
+  check [g1]: r == 0;
 };
 procedure PolyDesOther(out r : int)
 {
   var e : E int := Ab();
   r := E..pv(e);
-  assert [p1]: r == 0;
+  check [p1]: r == 0;
 };
 procedure BvDiv(out r : bv W8)
 {
@@ -1162,7 +1162,7 @@ procedure DeepLit(out r : int)
     int.add(95, int.add(96, int.add(97, int.add(98, int.add(99,
     100)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
     )))))))))))))))))))))));
-  assert [deepLit]: r == 10101;
+  check [deepLit]: r == 10101;
 };
 procedure DeepLit1000(out r : int)
 {
@@ -1320,7 +1320,7 @@ procedure DeepLit1000(out r : int)
     ))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
     ))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
     )))))))))))))))))))))))))))))))))))))))))));
-  assert [deepLit1000]: r == 500500;
+  check [deepLit1000]: r == 500500;
 };
 procedure SumLong(out r : int)
 {
@@ -1332,7 +1332,7 @@ procedure SumLong(out r : int)
     Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1,
     Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1, Cons(1,
     Nil())))))))))))))))))))))))))))))))))))))))))))))))))))))))))))), 0);
-  assert [sumLong]: r == 60;
+  check [sumLong]: r == 60;
 };
 procedure Str20(out r : int)
 {
@@ -1357,7 +1357,7 @@ procedure Str20(out r : int)
   r := int.add(r, 1);
   r := int.add(r, 1);
   r := int.add(r, 1);
-  assert [st20]: r == 0;
+  check [st20]: r == 0;
 };
 procedure Str40(out r : int)
 {
@@ -1402,55 +1402,55 @@ procedure Str40(out r : int)
   r := int.add(r, 1);
   r := int.add(r, 1);
   r := int.add(r, 1);
-  assert [st40]: r == 0;
+  check [st40]: r == 0;
 };
 procedure LoopC10(out r : int)
 {
   var i : int := 0;
   r := 0;
   while (int.lt(i, 10)) { call Inc(r, out r); i := int.add(i, 1); }
-  assert [lc10]: r == 0;
+  check [lc10]: r == 0;
 };
 procedure LoopE(out r : int)
 {
   var i : int := 0;
   r := 0;
   while (int.lt(i, 20)) { i := int.add(i, 1); }
-  assert [le]: r == 1;
+  check [le]: r == 1;
 };
 procedure SDivIndep(out r : int)
 {
   var y : int := 0;
   var z : int := int.div(10, y);
-  assert [indep]: 1 == 2;
+  check [indep]: 1 == 2;
   r := 0;
 };
 procedure UnreadNonval(out r : int)
 {
   r := ngb(false, uu(1) == uu(2));
-  assert [unreadNonval]: r == 1;
+  check [unreadNonval]: r == 1;
 };
 procedure ReadNonval(out r : int)
 {
   r := ngb(true, uu(1) == uu(2));
-  assert [readNonval]: r == 1;
+  check [readNonval]: r == 1;
 };
 procedure ReadDivZero(out r : int)
 {
   var y : int := 0;
   r := ngb(true, int.div(5, y) == 1);
-  assert [readDivZero]: r == 1;
+  check [readDivZero]: r == 1;
 };
 procedure UnreadDivZero(out r : int)
 {
   var y : int := 0;
   r := ngb(false, int.div(5, y) == 1);
-  assert [unreadDivZero]: r == 0;
+  check [unreadDivZero]: r == 0;
 };
 procedure ScEq(out r : int)
 {
   r := 0;
-  assert [scEq]: (ub(1) && ub(2)) == (ub(1) && ub(2));
+  check [scEq]: (ub(1) && ub(2)) == (ub(1) && ub(2));
 };
 procedure QOld(inout c : int)
 spec { ensures [qOld]: old c == 0; }
@@ -1462,7 +1462,7 @@ procedure QOldBody(inout c : int)
 {
   var y : int := old c;
   c := 0;
-  assert [qOldBody]: y == 0;
+  check [qOldBody]: y == 0;
 };
 procedure OldBodyPicked(out r : int)
 {
@@ -1511,7 +1511,7 @@ axiom [d1]: forall x : int :: int.div(x, 0) == 1;
 procedure AxDiv(out r : int)
 {
   r := int.div(10, 0);
-  assert [a1]: r == 1;
+  check [a1]: r == 1;
 };
 #end
 
@@ -2301,13 +2301,14 @@ private def contractRun (n : String) : String :=
 #guard_msgs in
 #eval (modes "OldBodyPicked", modes "OldBodyPicked" .enforce)
 -- The argument not picked: a verdict, that the postcondition holds at `d = 0` and fails at
--- `d = 5` (with assumes enforced the run stops at the postcondition's assumption after it).
+-- `d = 5`, where the run stops at the postcondition's assumption after it, with assumes
+-- enforced or ignored: the call checks the postcondition, then assumes it. That stop is the
+-- postcondition's failure, not an error.
 /-- info: ("#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none", "#[] 0 #[]") -/
 #guard_msgs in
 #eval (modes "OldHolds", modes "OldHolds" .enforce, contractRun "OldHolds")
-/-- info: ("#[] 1 #[] | 1 none",
-  "#[] 1 #[assumption (qOld) is false under replay environment] | 1 (some (assumption (qOld) is false under replay environment))",
-  "#[] 1 #[assumption (qOld) is false under replay environment]") -/
+/-- info: ("#[] 1 #[] | 1 (some (assumption (qOld) is false under replay environment))",
+  "#[] 1 #[] | 1 (some (assumption (qOld) is false under replay environment))", "#[] 1 #[]") -/
 #guard_msgs in
 #eval (modes "OldFails", modes "OldFails" .enforce, contractRun "OldFails")
 

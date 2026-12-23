@@ -73,6 +73,7 @@ def Core.foldAxiomsPhase : Core.PipelinePhase :=
     -- takes its annotations from the axiom and the function bodies it expands, at the instances
     -- the axiom's annotations give, and a fold discards nothing but steps of the evaluator, which
     -- keeps a trigger where it is; procedures and function bodies are unchanged.
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites expressions only.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
@@ -81,6 +82,7 @@ def Core.foldAxiomsPhase : Core.PipelinePhase :=
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
                          .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
                          .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
-                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers,
+                         .noAssertOnlyCheckAssume])
 
 end

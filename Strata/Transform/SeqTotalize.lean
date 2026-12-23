@@ -113,6 +113,9 @@ def Core.seqTotalizePipelinePhase : Core.PipelinePhase :=
   -- Renaming an operator introduces no `$__` name, so the recorded prefixes stay accurate.
   Core.modelPreservingPipelinePhase "seqTotalize" (maintainsIdentPrefixes := true)
     (requires := factSet![.noPrecondsFromFuncs, .precondObligationsEmitted])
+    -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: it rewrites expressions
+    -- only. Proved outside the contract (`seqTotalize_keeps_noAsserts`,
+    -- `Strata/Transform/PhaseTransportNoAsserts.lean`).
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                          .noLoopInvariants, .noLoopMeasures, .uniqueInits, .loopBodyNoInits,
                          .staticSingleAssignment, .noBetaRedexes, .noLambdas,
@@ -122,7 +125,7 @@ def Core.seqTotalizePipelinePhase : Core.PipelinePhase :=
                          .noPolymorphicFunctions, .typeAnnotated,
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
                          .noCFGCycles, .closedFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     Core.SeqTotalize.totalizeProgram
 
 end -- public section

@@ -26,6 +26,7 @@ import all Strata.Languages.Core.LemmaType
 import Strata.Transform.PrecondElimProps
 import all Strata.Languages.Core.NameSets
 import all Strata.Languages.Core.PipelinePhase
+import all Strata.Transform.DesugarAsserts
 import all Strata.Languages.Core.PipelinePhaseUnitsProps
 import all Strata.Languages.Core.ProgramWF
 import all Strata.Languages.Core.ShadowingBinders
@@ -357,6 +358,18 @@ theorem eraseAscriptionsPhase_procLemmaNamesUnique {p p' : Program}
   · refine .pure (names_sublist_of_map rfl fun d => ?_)
     cases d <;> simp [Decl.mapExprs, Decl.procOrLemmaName?, Procedure.mapAllExprs,
       Procedure.mapExprs]
+
+/-- The desugaring of `assert`s keeps procedure and lemma names unique: it rewrites procedure
+    bodies only. -/
+theorem desugarAssertsPhase_procLemmaNamesUnique {p p' : Program}
+    (hp : desugarAssertsPipelinePhase.Produces p p') (hu : p.ProcLemmaNamesUnique) :
+    p'.ProcLemmaNamesUnique := by
+  refine procLemmaNamesUnique_of_post ?_ hp hu
+  simp only [desugarAssertsPipelinePhase, desugarAssertsTransform]
+  split
+  · exact .pure (List.Sublist.refl _)
+  · refine .pure (names_sublist_of_map rfl fun d => ?_)
+    cases d <;> rfl
 
 /-- The procedure filter keeps procedure and lemma names unique: it drops declarations and
     adds none. -/

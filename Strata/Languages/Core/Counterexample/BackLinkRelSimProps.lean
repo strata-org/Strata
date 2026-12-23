@@ -355,7 +355,11 @@ private theorem emittedEvents_agree {fresh : Expression.Ident → Prop}
     (hag : StoreAgreeOutside fresh σ'.get σ.get) (c : Cmd Expression) (hc : CmdAvoids fresh c) :
     List.Rel₂ (EvAgree fresh) (Cmd.rEmittedEvents (P := Expression) c F σ'.get)
       (Cmd.rEmittedEvents (P := Expression) c F σ.get) := by
-  cases c <;> first | exact .nil | exact .cons ⟨rfl, rfl, rfl, rfl, hag, hc, hF, hσ⟩ .nil
+  cases c <;> first
+    | exact .nil
+    | exact .cons ⟨rfl, rfl, rfl, rfl, hag, hc, hF, hσ⟩ .nil
+    | exact .cons ⟨rfl, rfl, rfl, rfl, hag, hc, hF, hσ⟩
+        (.cons ⟨rfl, rfl, rfl, rfl, hag, hc, hF, hσ⟩ .nil)
 
 set_option hygiene false in
 /-- Closes a relational base-command step after its emit prefix (`hK`, `hkm`, `hO` from the

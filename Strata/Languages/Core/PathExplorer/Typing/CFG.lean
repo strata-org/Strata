@@ -73,10 +73,11 @@ inductive CmdsScoped (C : LContext CoreLParams) (P : Program) :
   /-- A typed command, then the rest from the scopes it ends in. -/
   | typed : ∀ {ts ts1 ts' c cs}, TypeSpec.CmdExtWellTyped C P ts c ts1 →
       CmdsScoped C P ts1 cs ts' → CmdsScoped C P ts (c :: cs) ts'
-  /-- A check whose `assume` condition is `CondTypedAt` the scopes, then the rest from the same
-      scopes. -/
+  /-- A check whose `assume` or `assert` condition is `CondTypedAt` the scopes, then the rest
+      from the same scopes. -/
   | check : ∀ {ts ts' c cs}, CmdKeepsScopes c →
-      (∀ l e md, c = .cmd (.assume l e md) → CondTypedAt ts e) → CmdsScoped C P ts cs ts' →
+      (∀ l e md, c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md) → CondTypedAt ts e) →
+      CmdsScoped C P ts cs ts' →
       CmdsScoped C P ts (c :: cs) ts'
 
 /-- Commands the type checker types are `CmdsScoped`. -/
@@ -87,11 +88,12 @@ theorem CmdsScoped.of_wellTyped {C : LContext CoreLParams} {P : Program}
   | nil _ _ he => exact .nil fun x ty hx => by rw [← HMaps.Equiv.find? he]; exact hx
   | cons _ _ _ _ _ hc _ ih => exact .typed hc ih
 
-/-- Checks whose `assume` conditions are `CondTypedAt` the scopes are `CmdsScoped`, keeping the
-    scopes. -/
+/-- Checks whose `assume` and `assert` conditions are `CondTypedAt` the scopes are `CmdsScoped`,
+    keeping the scopes. -/
 theorem CmdsScoped.of_checks {C : LContext CoreLParams} {P : Program}
     {ts : TypeSpec.TypeScopes} : ∀ {cs : List Command}, (∀ c ∈ cs, CmdKeepsScopes c) →
-      (∀ c ∈ cs, ∀ l e md, c = .cmd (.assume l e md) → CondTypedAt ts e) →
+      (∀ c ∈ cs, ∀ l e md, c = .cmd (.assume l e md) ∨ c = .cmd (.assert l e md) →
+        CondTypedAt ts e) →
       CmdsScoped C P ts cs ts
   | [], _, _ => .nil fun _ _ h => h
   | c :: _, h, ht => .check (h c List.mem_cons_self) (ht c List.mem_cons_self)
@@ -236,8 +238,8 @@ private theorem scopeT_insert {ts ts1 : TypeSpec.TypeScopes}
     exact hsc y τ hy
 
 /-- The head command of `CmdsScoped` commands from scopes `ts` with `ScopeT ts T0` keeps the
-    store typed at the types after its declaration (`CmdStoreTyped`), has an `assume` condition
-    that is Boolean with typed annotations at those types (`CmdCondTyped`), and `ScopeT` holds of
+    store typed at the types after its declaration (`CmdStoreTyped`), has an `assume` or `assert`
+    condition that is Boolean with typed annotations at those types (`CmdCondTyped`), and `ScopeT` holds of
     the scopes `ts1` the rest runs from and those types. -/
 private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
     {ts ts' : TypeSpec.TypeScopes} {cmd : Command} {cs : List Command}
@@ -254,7 +256,10 @@ private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
     · subst hbase
       cases base with
       | assume l e md =>
-        have ht := hty l e md rfl
+        have ht := hty l e md (.inl rfl)
+        exact ⟨ht.1, ht.annT hsc⟩
+      | assert l e md =>
+        have ht := hty l e md (.inr rfl)
         exact ⟨ht.1, ht.annT hsc⟩
       | _ => trivial
     · cases cmd with
@@ -298,8 +303,9 @@ private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
         exact ⟨mty, hsc x mty hfind, hewt.1, annT_of_scoped hsc hewt fun _ _ => rfl⟩
       | set_nondet _ _ _ _ _ heq =>
         exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
-      | assert _ _ _ _ _ heq =>
-        exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
+      | assert _ _ _ _ hewt heq =>
+        exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by
+          cases h; exact ⟨hewt.1, annT_of_scoped hsc hewt fun _ _ => rfl⟩, hsc.equiv heq, hr⟩
       | check _ _ _ _ _ heq =>
         exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
       | assume _ _ _ _ hewt heq =>

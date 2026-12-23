@@ -369,7 +369,7 @@ theorem cmd_simI {Tmp : CoreIdent → Bool} {fac : Expression.Factory} {σ σ' �
     obtain ⟨hu', hty', hs', hk⟩ := hs.updateState hc.1 hu hty
     exact ⟨_, _, .eval_set_nondet hu' hty' hwf, hs', .nil, hk⟩
   | eval_assert =>
-    exact ⟨σT, _, .eval_assert, hs, .cons ⟨hsame hc, rfl⟩ .nil,
+    exact ⟨σT, _, .eval_assert, hs, .cons ⟨hsame hc, rfl⟩ (.cons ⟨hsame hc, rfl⟩ .nil),
       fun _ _ => rfl⟩
   | eval_check => exact ⟨σT, _, .eval_check, hs, .cons ⟨hsame hc, rfl⟩ .nil, fun _ _ => rfl⟩
   | eval_assume => exact ⟨σT, _, .eval_assume, hs, .cons ⟨hsame hc, rfl⟩ .nil, fun _ _ => rfl⟩
@@ -476,7 +476,7 @@ private theorem cmdsE_assertIds {fac : Expression.Factory} {σ σ' : CoreStore}
   | nil => exact fun _ h => nomatch h
   | cons hc _ ih =>
     cases hc <;> simp only [assertIds, List.mem_append, List.mem_cons, List.mem_nil_iff,
-      Event.assert.injEq, Event.check.injEq, reduceCtorEq, false_or, or_false] <;>
+      Event.check.injEq, reduceCtorEq, false_or, or_false] <;>
       intro a ha <;> grind
 
 /-- Projections of related stores through related parents are related. -/

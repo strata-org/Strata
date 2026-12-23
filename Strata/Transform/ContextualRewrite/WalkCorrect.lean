@@ -148,16 +148,15 @@ end
 
 /-! ## What the walk changes -/
 
-/-- The command `c'` is `c`, or `c` is an `assert` or a `check` and `c'` the same command with
-    the goal `true`. -/
+/-- The command `c'` is `c`, or `c` is a `check` and `c'` the same command with the goal
+    `true`. -/
 inductive CmdGoalReplaced : Command → Command → Prop where
   | same : CmdGoalReplaced c c
-  | assert : CmdGoalReplaced (.cmd (.assert l e md)) (.cmd (.assert l (.true valueLoc) md))
   | check : CmdGoalReplaced (.cmd (.check l e md)) (.cmd (.check l (.true valueLoc) md))
 
 mutual
 
-/-- The statement `s'` is `s` with the goals of some `assert`s replaced by `true`. -/
+/-- The statement `s'` is `s` with the goals of some `check`s replaced by `true`. -/
 inductive StmtGoalsReplaced : Statement → Statement → Prop where
   | cmd : CmdGoalReplaced c c' → StmtGoalsReplaced (.cmd c) (.cmd c')
   | block : StmtsGoalsReplaced ss ss' → StmtGoalsReplaced (.block l ss md) (.block l ss' md)
@@ -166,7 +165,7 @@ inductive StmtGoalsReplaced : Statement → Statement → Prop where
   | loop : StmtsGoalsReplaced b b' → StmtGoalsReplaced (.loop g m i b md) (.loop g m i b' md)
   | exit : StmtGoalsReplaced (.exit l md) (.exit l md)
 
-/-- The statement list `ss'` is `ss` with the goals of some `assert`s replaced by `true`. -/
+/-- The statement list `ss'` is `ss` with the goals of some `check`s replaced by `true`. -/
 inductive StmtsGoalsReplaced : Statements → Statements → Prop where
   | nil : StmtsGoalsReplaced [] []
   | cons : StmtGoalsReplaced s s' → StmtsGoalsReplaced ss ss' →
@@ -202,7 +201,7 @@ private def defP (env : Env Theories) (fs : Facts) (x : CoreIdent) (ty : Express
 
 /-- The command after the walk and the facts after it. -/
 private def cmdP (env : Env Theories) (fs : Facts) : Command → Command × Facts
-  | .cmd (.assert l e md) => (.cmd (.assert l (goalP env fs e) md), fs)
+  | .cmd (.assert l e md) => (.cmd (.assert l e md), fs)
   | .cmd (.check l e md) => (.cmd (.check l (goalP env fs e) md), fs)
   | .cmd (.cover l e md) => (.cmd (.cover l e md), fs)
   | .cmd (.assume l e md) => (.cmd (.assume l e md), factP env fs e)
@@ -404,8 +403,7 @@ private theorem stepCmd_run_fst (env : Env Theories) (fs : Facts) (c : Command) 
         · simp only [WalkM.run_bind]; rw [assumeFact_run_fst]; rfl
       | nondet => rfl
     | set => rfl
-    | assert l e md =>
-      simp only [stepCmd, cmdP, WalkM.run_bind]; rw [replaceGoal_run_fst]; rfl
+    | assert => rfl
     | check l e md =>
       simp only [stepCmd, cmdP, WalkM.run_bind]; rw [replaceGoal_run_fst]; rfl
     | assume l e md =>
@@ -479,8 +477,7 @@ private theorem closeScope_fst (ss : List Statement) (live : Bool)
     (r : List Statement × Facts × Exits) : (closeScope ss live r).1 = r.1 := by
   dsimp only [closeScope]; split <;> rfl
 
-/-- The walk changes a command only by replacing the goal of an `assert` or a `check` by
-    `true`. -/
+/-- The walk changes a command only by replacing the goal of a `check` by `true`. -/
 private theorem cmdP_goalReplaced (env : Env Theories) (fs : Facts) (c : Command) :
     CmdGoalReplaced c (cmdP env fs c).1 := by
   rcases c with ((⟨x, ty, (e | _), md⟩ | ⟨x, e, md⟩ | ⟨(_ | _ | _ | _), l, e, md⟩) |
@@ -491,9 +488,9 @@ private theorem cmdP_goalReplaced (env : Env Theories) (fs : Facts) (c : Command
     split
     · exact .same
     · split
-      · first | exact .assert | exact .check
+      · exact .check
       · split
-        · first | exact .assert | exact .check
+        · exact .check
         · exact .same
 
 mutual
@@ -1341,12 +1338,15 @@ private theorem breachS_goal : ∀ {s : Statement} {σ : SemanticStore Expressio
     rcases c with (c | ⟨n, tys, args, md⟩)
     · change EvalCmdE _ _ _ _ _ _ at h
       cases h with
-      | eval_assert | eval_check =>
+      | eval_assert =>
+        exfalso
+        rcases he with he | he <;> (have := congrArg List.getLast? he; simp at this)
+      | eval_check =>
         cases pre with
         | cons _ _ => simp at he
         | nil =>
-          simp only [List.nil_append, List.cons.injEq, Event.assert.injEq, Event.check.injEq,
-            reduceCtorEq, and_true, or_false, false_or] at he
+          simp only [List.nil_append, List.cons.injEq, Event.check.injEq, reduceCtorEq,
+            and_true, false_or] at he
           subst he
           simp only [Stmt.fvarTypesWellAnnotated, HasTypedVarsImp.typedReadVars,
             CmdExt.typedReadVars, Cmd.getTypedVars] at hann
@@ -1371,6 +1371,77 @@ private theorem breachS_goal : ∀ {s : Statement} {σ : SemanticStore Expressio
       exact breachS_goal h2 (typing_proj hσ (run_typed h1 hσ)) hann hty pre' a (.inr he')
 end
 
+/-- The last two of two traces that end alike, after a nonempty second one: they end the second,
+    or the second is the last alone and the first ends with the one before it. -/
+private theorem append_eq_concat2 {α : Type _} {a b pre : List α} {x y : α} (hb : b ≠ [])
+    (h : a ++ b = pre ++ [x, y]) : (∃ pre', b = pre' ++ [x, y]) ∨ (b = [y] ∧ a = pre ++ [x]) := by
+  obtain ⟨b', z, rfl⟩ := (List.eq_nil_or_concat b).resolve_left hb
+  obtain ⟨h1, h2⟩ := List.append_inj' (s₁ := a ++ b') (t₁ := [z]) (s₂ := pre ++ [x]) (t₂ := [y])
+    (by simpa using h) rfl
+  obtain rfl : z = y := by simpa using h2
+  by_cases hb' : b' = []
+  · subst hb'; exact .inr ⟨rfl, by simpa using h1⟩
+  · obtain ⟨pre', h'⟩ := append_eq_concat hb' h1
+    exact .inl ⟨pre', by simp [h']⟩
+
+mutual
+/-- A reach of a list from a store typed by `Γ`, whose annotations agree with `Γ` and whose
+    goals are typed, that ends with a check and then the assumption of the same condition, ends
+    with one whose goal has a value: the step of an `assert`, or a check whose run ends there. -/
+private theorem breach_goal2 : ∀ {ss : List Statement} {σ : SemanticStore Expression}
+    {tr : List (Event Expression)}, BigStep.BReach M ss σ tr →
+    ∀ {Γ : VarTyping Expression}, StoreHasTyping M σ Γ → Block.fvarTypesWellAnnotated Γ ss →
+      CmdsOk CmdGoalTyped ss → ∀ pre a, tr = pre ++ [.check a, .assume a] →
+        ∃ v, Expression.eval a.factory a.store a.expr = some v
+  | _, _, _, .here h => fun hσ hann hty => breachS_goal2 h hσ hann.1 hty.1
+  | _, _, _, .later h1 h2 => fun hσ hann hty pre a he => by
+    rcases append_eq_concat2 (BigStep.breach_ne_nil h2) he with ⟨pre', he'⟩ | ⟨-, he'⟩
+    · exact breach_goal2 h2 (runS_typed_extend h1 hσ) hann.2 hty.2 pre' a he'
+    · exact breachS_goal (BigStep.brunS_breach h1 (by simp [he'])) hσ hann.1 hty.1 pre a
+        (.inr he')
+
+/-- A reach of a statement from a store typed by `Γ`, whose annotations agree with `Γ` and
+    whose goals are typed, that ends with a check and then the assumption of the same condition,
+    ends with one whose goal has a value. -/
+private theorem breachS_goal2 : ∀ {s : Statement} {σ : SemanticStore Expression}
+    {tr : List (Event Expression)}, BigStep.BReachS M s σ tr →
+    ∀ {Γ : VarTyping Expression}, StoreHasTyping M σ Γ → Stmt.fvarTypesWellAnnotated Γ s →
+      StmtCmdsOk CmdGoalTyped s → ∀ pre a, tr = pre ++ [.check a, .assume a] →
+        ∃ v, Expression.eval a.factory a.store a.expr = some v
+  | _, _, _, .cmd h _ => fun hσ hann hty pre a he => by
+    rename_i c _ _
+    rcases c with (c | ⟨n, tys, args, md⟩)
+    · change EvalCmdE _ _ _ _ _ _ at h
+      cases h with
+      | eval_assert =>
+        cases pre with
+        | cons _ pre => cases pre <;> simp at he
+        | nil =>
+          simp only [List.nil_append, List.cons.injEq, Event.check.injEq, Event.assume.injEq,
+            and_true] at he
+          obtain ⟨rfl, -⟩ := he
+          simp only [Stmt.fvarTypesWellAnnotated, HasTypedVarsImp.typedReadVars,
+            CmdExt.typedReadVars, Cmd.getTypedVars] at hann
+          obtain ⟨ty, hte⟩ := hty
+          obtain ⟨v, hv, -⟩ := Core.eval_of_annotates M _ _ _ ty hσ hann hte
+          exact ⟨v, hv⟩
+      | _ => have := congrArg List.length he; simp at this <;> omega
+    · exact absurd h id
+  | _, _, _, .ite_true _ h | _, _, _, .ite_false _ h => fun hσ hann hty => by
+    first
+    | exact breach_goal2 h hσ hann.2.1 hty.1
+    | exact breach_goal2 h hσ hann.2.2 hty.2
+  | _, _, _, .ite_nondet_true h => fun hσ hann hty => breach_goal2 h hσ hann.2.1 hty.1
+  | _, _, _, .ite_nondet_false h => fun hσ hann hty => breach_goal2 h hσ hann.2.2 hty.2
+  | _, _, _, .block h => fun hσ hann hty => breach_goal2 h hσ hann hty
+  | _, _, _, .loop_here _ h => fun hσ hann hty => breach_goal2 h hσ hann.2.2.2 hty
+  | _, _, _, .loop_later _ h1 h2 => fun hσ hann hty pre a he => by
+    rcases append_eq_concat2 (BigStep.breachS_ne_nil h2) he with ⟨pre', he'⟩ | ⟨-, he'⟩
+    · exact breachS_goal2 h2 (typing_proj hσ (run_typed h1 hσ)) hann hty pre' a he'
+    · exact breach_goal (BigStep.brun_breach h1 (by simp [he'])) hσ hann.2.2.2 hty pre a
+        (.inr he')
+end
+
 end Runs
 
 /-- **The typed goals of a call-free list have values** wherever a run reaches them: from an
@@ -1388,11 +1459,16 @@ theorem assertHasValues_of_typed (π : String → Option Procedure) {ss : Statem
   have h' : StepStmtStarE Expression BigStep.EvalE
       (.stmts ss { store := ρ.store, factory := ρ.factory }) tr cfg :=
     Core.Logic.star_evalE (π := π) h hnc
-  rcases htr with htr | htr
-  · obtain ⟨_, hp⟩ := BigStep.star_prefix h' htr
-    exact breach_goal (BigStep.star_breach hp (by simp)) hσ hann hty pre a (.inl rfl)
-  · obtain ⟨_, hp⟩ := BigStep.star_prefix h' htr
-    exact breach_goal (BigStep.star_breach hp (by simp)) hσ hann hty pre a (.inr rfl)
+  obtain ⟨e, he, htr⟩ : ∃ e, (e = .assert a ∨ e = .check a) ∧ tr = pre ++ e :: post := by
+    rcases htr with htr | htr
+    · exact ⟨_, .inl rfl, htr⟩
+    · exact ⟨_, .inr rfl, htr⟩
+  obtain ⟨_, post', hp, hpost⟩ := BigStep.star_prefix h' htr
+  rcases hpost with rfl | ⟨a', rfl, rfl⟩
+  · exact breach_goal (BigStep.star_breach hp (by simp)) hσ hann hty pre a
+      (by rcases he with rfl | rfl <;> simp)
+  · obtain rfl : a' = a := by rcases he with he | he <;> simp_all
+    exact breach_goal2 (BigStep.star_breach hp (by simp)) hσ hann hty pre _ rfl
 
 /-! ### The walk's results -/
 
@@ -1500,23 +1576,12 @@ private theorem upTo_flip {a b : List (Event Expression)} (hu : UpToFailedAssume
 private def WalkPC : BigStep.PairedCmdRel Expression :=
   fun F σ c c' σ' evs evs' =>
     (c' = c ∧ evs' = evs ∧ BigStep.EvalE F σ c σ' evs) ∨
-    (∃ l e md, c = .cmd (.assert l e md) ∧ c' = .cmd (.assert l (.true valueLoc) md) ∧ σ' = σ ∧
-      evs = [.assert { factory := F, store := σ, label := l, expr := e, metadata := md }] ∧
-      evs' = [.assert
-        { factory := F, store := σ, label := l, expr := (.true valueLoc), metadata := md }]) ∨
     (∃ l e md, c = .cmd (.check l e md) ∧ c' = .cmd (.check l (.true valueLoc) md) ∧ σ' = σ ∧
       evs = [.check { factory := F, store := σ, label := l, expr := e, metadata := md }] ∧
       evs' = [.check
         { factory := F, store := σ, label := l, expr := (.true valueLoc), metadata := md }])
 
 section Paired
-
-/-- An `assert` steps under `EvalE`, emitting its check. -/
-private theorem evalE_assert {F : Expression.Factory} {σ : SemanticStore Expression} {l : String}
-    {e : Expression.Expr} {md : MetaData Expression} :
-    BigStep.EvalE F σ (.cmd (.assert l e md)) σ
-      [.assert { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
-  EvalCmdE.eval_assert
 
 /-- A `check` steps under `EvalE`, emitting its check. -/
 private theorem evalE_check {F : Expression.Factory} {σ : SemanticStore Expression} {l : String}
@@ -1529,18 +1594,16 @@ private theorem evalE_check {F : Expression.Factory} {σ : SemanticStore Express
 private theorem walkPC_left {F : Expression.Factory} {σ σ' : SemanticStore Expression}
     {c c' : Command} {evs evs' : List (Event Expression)} :
     WalkPC F σ c c' σ' evs evs' → BigStep.EvalE F σ c σ' evs := by
-  rintro (⟨_, _, h⟩ | ⟨_, _, _, rfl, _, rfl, rfl, _⟩ | ⟨_, _, _, rfl, _, rfl, rfl, _⟩)
+  rintro (⟨_, _, h⟩ | ⟨_, _, _, rfl, _, rfl, rfl, _⟩)
   · exact h
-  · exact evalE_assert
   · exact evalE_check
 
 /-- A paired step steps the second command. -/
 private theorem walkPC_right {F : Expression.Factory} {σ σ' : SemanticStore Expression}
     {c c' : Command} {evs evs' : List (Event Expression)} :
     WalkPC F σ c c' σ' evs evs' → BigStep.EvalE F σ c' σ' evs' := by
-  rintro (⟨rfl, rfl, h⟩ | ⟨_, _, _, _, rfl, rfl, _, rfl⟩ | ⟨_, _, _, _, rfl, rfl, _, rfl⟩)
+  rintro (⟨rfl, rfl, h⟩ | ⟨_, _, _, _, rfl, rfl, _, rfl⟩)
   · exact h
-  · exact evalE_assert
   · exact evalE_check
 
 /-- A step of a command pairs with a step of the command with its goal replaced. -/
@@ -1549,12 +1612,9 @@ private theorem walkPC_of_left {F : Expression.Factory} {σ σ' : SemanticStore 
     (h : BigStep.EvalE F σ c σ' evs) : ∃ evs', WalkPC F σ c c' σ' evs evs' := by
   cases hc with
   | same => exact ⟨evs, .inl ⟨rfl, rfl, h⟩⟩
-  | assert =>
-    change EvalCmdE _ _ _ _ _ _ at h
-    cases h; exact ⟨_, .inr (.inl ⟨_, _, _, rfl, rfl, rfl, rfl, rfl⟩)⟩
   | check =>
     change EvalCmdE _ _ _ _ _ _ at h
-    cases h; exact ⟨_, .inr (.inr ⟨_, _, _, rfl, rfl, rfl, rfl, rfl⟩)⟩
+    cases h; exact ⟨_, .inr ⟨_, _, _, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- A step of a command with its goal replaced pairs with a step of the command. -/
 private theorem walkPC_of_right {F : Expression.Factory} {σ σ' : SemanticStore Expression}
@@ -1562,20 +1622,16 @@ private theorem walkPC_of_right {F : Expression.Factory} {σ σ' : SemanticStore
     (h : BigStep.EvalE F σ c' σ' evs') : ∃ evs, WalkPC F σ c c' σ' evs evs' := by
   cases hc with
   | same => exact ⟨evs', .inl ⟨rfl, rfl, h⟩⟩
-  | assert =>
-    change EvalCmdE _ _ _ _ _ _ at h
-    cases h; exact ⟨_, .inr (.inl ⟨_, _, _, rfl, rfl, rfl, rfl, rfl⟩)⟩
   | check =>
     change EvalCmdE _ _ _ _ _ _ at h
-    cases h; exact ⟨_, .inr (.inr ⟨_, _, _, rfl, rfl, rfl, rfl, rfl⟩)⟩
+    cases h; exact ⟨_, .inr ⟨_, _, _, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- The events of a paired step agree except for goals. -/
 private theorem walkPC_agree {F : Expression.Factory} {σ σ' : SemanticStore Expression}
     {c c' : Command} {evs evs' : List (Event Expression)} :
     WalkPC F σ c c' σ' evs evs' → List.Rel₂ EvAgree evs evs' := by
-  rintro (⟨_, rfl, _⟩ | ⟨_, _, _, _, _, _, rfl, rfl⟩ | ⟨_, _, _, _, _, _, rfl, rfl⟩)
+  rintro (⟨_, rfl, _⟩ | ⟨_, _, _, _, _, _, rfl, rfl⟩)
   · exact List.Rel₂.refl (fun _ => .inl rfl) _
-  · exact .cons (.inr ⟨_, .inl ⟨rfl, rfl⟩⟩) .nil
   · exact .cons (.inr ⟨_, .inr ⟨rfl, rfl⟩⟩) .nil
 
 /-- The traces of a paired run agree except for goals. -/
@@ -1708,7 +1764,7 @@ theorem eval_true (M : Expression.Factory) (σ : SemanticStore Expression) :
   LExpr.denoteEval_boolConst
 
 /-- A paired command step corresponds event for event, where the facts before the command
-    hold: an `assert` whose goal the walk replaces has a goal that is `true` wherever it has
+    hold: a `check` whose goal the walk replaces has a goal that is `true` wherever it has
     a value. -/
 private theorem cmd_upTo {env : Env Theories} {M : Expression.Factory}
     (hE : env.Sound M.model.tcInterp M.model.opInterp)
@@ -1717,17 +1773,15 @@ private theorem cmd_upTo {env : Env Theories} {M : Expression.Factory}
     (hok : CmdExprsOk (WalkExprOk env.functions) c) (hag : CmdExprsOk (AnnotationsAgree σ) c)
     (hpc : WalkPC M σ c c' σ' evs evs') (hc' : c' = (cmdP env fs c).1) :
     UpToFailedAssume EvRel evs evs' := by
-  rcases hpc with ⟨rfl, rfl, _⟩ | ⟨l, e, md, rfl, rfl, rfl, rfl, rfl⟩ |
-    ⟨l, e, md, rfl, rfl, rfl, rfl, rfl⟩
+  rcases hpc with ⟨rfl, rfl, _⟩ | ⟨l, e, md, rfl, rfl, rfl, rfl, rfl⟩
   · exact upTo_of_rel₂ (List.Rel₂.refl evRel_refl _)
-  all_goals
-    refine upTo_of_rel₂ (.cons ⟨rfl, rfl, rfl, rfl, fun v hv => ?_⟩ .nil)
+  · refine upTo_of_rel₂ (.cons ⟨rfl, rfl, rfl, rfl, fun v hv => ?_⟩ .nil)
     rcases cmdP_goal hE fs hwf _ with h | ⟨mk, l', e', md', hmk, heq, _, hgoal⟩
     · rw [← hc'] at h
-      simp only [CmdExt.cmd.injEq, Cmd.assert.injEq, Cmd.check.injEq] at h
+      simp only [CmdExt.cmd.injEq, Cmd.check.injEq] at h
       rw [h.2.1]; exact hv
     · rcases hmk with rfl | rfl <;>
-        simp only [CmdExt.cmd.injEq, Cmd.assert.injEq, Cmd.check.injEq] at heq <;>
+        simp only [CmdExt.cmd.injEq, Cmd.check.injEq] at heq <;>
         obtain ⟨-, rfl, -⟩ := heq <;>
         have := hgoal _ hfs (termOk_of_eval hok hag hv) v hv <;>
         subst this <;> exact eval_true _ _

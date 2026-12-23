@@ -283,7 +283,8 @@ def defineAdded (names : Std.HashSet String) (E : Env) : Env :=
 /-- What an `EvalM` interpretation of a program's entry points found: failures mapped to a source
     range (deduplicated, in discovery order), failures with no source range as
     `(procedure name, assert label)`, the runs that stopped for another reason than a
-    collected assertion failure, with the entry that stopped, and, under
+    collected assertion failure or a failed `assert` (`EvalCallResult.failedAssertEnd?`), with the
+    entry that stopped, and, under
     `ChoicePolicy.pickDefault`, the entries whose outcome may rest on a value the run picked by
     default (`mayRestOnPicked`). -/
 structure EvalInterpretOutcome where
@@ -327,7 +328,14 @@ def evalEntriesEnv (prog : Program) (precondChecks : Bool := true) :
     environment without the default bodies of `defineAdded`); an entry whose reruns ran out of
     run fuel before they could tell is recorded as one that may rest on such a value, unless the
     entry ran out of run fuel itself with no assertion failure, which its stop already reports
-    (`markedOf`). -/
+    (`markedOf`). A failed `check` lets the run go on, and a failed `assert` ends it, under each
+    assume policy (`EvalState.assumesFailedCheck`). That end is not one of the outcome's
+    `errors`, since the failure is already among the diagnostics, or among the unmapped failures
+    when it has no source range (`EvalCallResult.failedAssertEnd?`). Under `CallMode.execute` a
+    call runs the callee's body, so a failed `assert` there ends the whole run, the caller's
+    rest included: the run is the one execution of the program, which the assumption cuts. The
+    verifier is modular and checks the caller against the callee's contract instead, so it can
+    still report a later failure of the caller. -/
 def interpretEntriesEval (mode : CallMode) (assumePolicy : AssumePolicy) (prog : Program)
     (entries : List Procedure) (fuel : Nat) (precondChecks : Bool := true)
     (choicePolicy : ChoicePolicy := .halt) :
@@ -362,8 +370,10 @@ def interpretEntriesEval (mode : CallMode) (assumePolicy : AssumePolicy) (prog :
           diagnostics := diagnostics.push dm
           seen := seen.insert dm
       | none => unmapped := unmapped.push (procName, label)
+    -- A failed `assert` that ends the run is not an error: its failure was recorded above.
     if let some h := r.halt then
-      errors := errors.push (procName, h)
+      unless r.failedAssertEnd?.isSome do
+        errors := errors.push (procName, h)
   return { diagnostics, unmapped, errors, picked }
 
 end -- public section

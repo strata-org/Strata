@@ -368,11 +368,13 @@ def assumeFact (fs : Facts) (fuel : Nat) (e : Expression.Expr) : Facts :=
   let dead := fs.dead || (rewriteGoal F fs fuel e).isFalse
   { addAssumption F fs defDepth e with dead }
 
-/-- The facts after the command `c`, and `c` with its goal rewritten if it is an
-    `assert`, a `check` or a `cover`. -/
+/-- The facts after the command `c`, and `c` with its goal rewritten if it is a `check`
+    or a `cover`. An `assert` is kept as it is, since its condition is also assumed after it
+    is checked; the pipeline rewrites every `assert` into a `check` and an `assume` before
+    this phase. -/
 def stepCmd (fs : Facts) (fuel : Nat) :
     Imperative.Cmd Expression → Imperative.Cmd Expression × Facts
-  | .assert l e md => (.assert l (rewriteGoal F fs fuel e) md, fs)
+  | c@(.assert ..) => (c, fs)
   | .check l e md => (.check l (rewriteGoal F fs fuel e) md, fs)
   | .cover l e md => (.cover l (rewriteGoal F fs fuel e) md, fs)
   | c@(.assume _ e _) => (c, assumeFact F fs fuel e)
@@ -512,6 +514,8 @@ def Core.equalitySimplificationPhase : Core.PipelinePhase :=
     -- expressions of procedure bodies only, substituting a term for one equal to it under the
     -- path's equalities, which has its type and annotations; functions and their bodies are
     -- unchanged, and it builds no trigger.
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites conditions, and an
+    -- `assert` stays an `assert` and a `check` a `check`.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
@@ -520,6 +524,7 @@ def Core.equalitySimplificationPhase : Core.PipelinePhase :=
                          .typeAnnotated, .noInits, .treeForm, .exitsCovered,
                          .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
                          .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
-                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers,
+                         .noAssertOnlyCheckAssume])
 
 end

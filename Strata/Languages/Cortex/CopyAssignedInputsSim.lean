@@ -309,8 +309,9 @@ private theorem baseCmd_sim {Γ Γ' : UnorderedProgram} (he : eraseExpr Γ' = er
             (storedTy_at hst (hσ.read hx)) hvar
   | assert l e md =>
     cases h
-    refine ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, rfl, ?_⟩ List.Rel₂.nil, .inl ⟨rfl, rfl⟩⟩
-    exact hev e (by simp [IRCmd.exprs]) (hfvs_not_label_of_noOld hrh)
+    have hv := hev e (by simp [IRCmd.exprs]) (hfvs_not_label_of_noOld hrh)
+    exact ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, rfl, hv⟩ (.cons ⟨rfl, rfl, rfl, hv⟩ .nil),
+      .inl ⟨rfl, rfl⟩⟩
   | check l e md =>
     cases h
     refine ⟨σ', _, .eval_check, .cons ⟨rfl, rfl, rfl, ?_⟩ List.Rel₂.nil, .inl ⟨rfl, rfl⟩⟩
@@ -1287,7 +1288,8 @@ private theorem cmdGoal_check {prog prog' : Program} (hc : SimCtx prog prog') {s
   | assert l e md =>
     cases h
     refine ⟨_, _, .check hr' .eval_assert, ?_, hst⟩
-    exact .cons ⟨rfl, rfl, hst.factory, hev e (.head _)⟩ .nil
+    exact .cons ⟨rfl, rfl, hst.factory, hev e (.head _)⟩
+      (.cons ⟨rfl, rfl, hst.factory, hev e (.head _)⟩ .nil)
   | check l e md =>
     cases h
     refine ⟨_, _, .check hr' .eval_check, ?_, hst⟩

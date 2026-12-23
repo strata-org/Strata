@@ -173,15 +173,17 @@ theorem overapproximatesTraces_over_of_blockRel (params : InitEnvWFParams)
 
 /-- **Assertion validity transported back through loop elimination.**  For an interpretation `I`
     under which every condition that evaluates to `true` under a factory satisfying
-    `WellFormedSemanticEval` holds, and a call-free Core statement list `ss` with its loops
-    eliminated into `ss'` (`BlockRel`) from every entry satisfying `BlockInitEnvWF` at `params`
+    `WellFormedSemanticEval` holds, and a call-free Core statement list `ss` without `assert`
+    (`Block.noAsserts`, as the pipeline gives loop elimination) with its loops eliminated into `ss'`
+    (`BlockRel`) from every entry satisfying `BlockInitEnvWF` at `params`
     with `L` reserved: validity of the assertion `aid` on `ss'` from every environment satisfying
     `BlockInitEnvWF params ss'` gives its validity on `ss` from every environment satisfying the
     gate of `ss` at `params` with `L` reserved. -/
 theorem assertValid_of_blockRel (params : InitEnvWFParams) (L : List String)
     {ss ss' : Statements}
     (hrel : ∀ ρ, BlockInitEnvWF (params.extendBlockLabels L) ss ρ → BlockRel lp ss ss')
-    (hnc : Statements.noCalls ss = Bool.true) {I : ConditionInterp Expression}
+    (hnc : Statements.noCalls ss = Bool.true) (hna : Block.noAsserts ss = Bool.true)
+    {I : ConditionInterp Expression}
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {aid : AssertId Expression}
     (hvalid : AssertValidOnTracesWhen (EventLang.coreBlock π) I
@@ -195,11 +197,13 @@ theorem assertValid_of_blockRel (params : InitEnvWFParams) (L : List String)
     (EventLang.coreBlock π) _ _ _ params
     (overapproximatesTraces_of_blockRel π params L (single_blockRel hrel))
     (ite_eq_left_iff.mpr fun h => absurd rfl h) hnc
-    (fun _ _ _ _ _ h => have ⟨_, hp⟩ := star_prefix (star_evalE h hnc) rfl; ⟨_, star_core π hp⟩)
+    (fun _ _ _ _ _ h =>
+      have ⟨_, hp⟩ := star_prefix_noAsserts (star_evalE h hnc) hna rfl; ⟨_, star_core π hp⟩)
     hvalid
 
 /-- **A Hoare triple transported back through loop elimination.**  For a call-free Core
-    statement list `ss` with its loops eliminated into `ss'` (`BlockRel`) from every entry
+    statement list `ss` without `assert` (`Block.noAsserts`) with its loops eliminated into `ss'`
+    (`BlockRel`) from every entry
     satisfying `BlockInitEnvWF` at `params` with `L` reserved, and a precondition admitting only
     entry environments over `F`: a Core triple `{Pre} ss' {Post}` over `F` at `params` gives the
     triple `{Pre} ss {Post}` at `params` with `L` reserved.  Each assertion of a finite
@@ -209,7 +213,7 @@ theorem assertValid_of_blockRel (params : InitEnvWFParams) (L : List String)
 theorem triple_of_blockRel (params : InitEnvWFParams) (L : List String)
     {ss ss' : Statements}
     (hrel : ∀ ρ, BlockInitEnvWF (params.extendBlockLabels L) ss ρ → BlockRel lp ss ss')
-    (hnc : Statements.noCalls ss = Bool.true)
+    (hnc : Statements.noCalls ss = Bool.true) (hna : Block.noAsserts ss = Bool.true)
     {F : Lambda.Factory CoreLParams} {Pre Post : Imperative.Env Expression → Prop}
     (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
     (h : Core.Logic.Hoare.Triple π params Pre ss' Post F) :
@@ -225,7 +229,8 @@ theorem triple_of_blockRel (params : InitEnvWFParams) (L : List String)
     (ite_eq_left_iff.mpr fun h => absurd rfl h)
     (overapproximatesTraces_over_of_blockRel π params L (single_blockRel hrel) F)
     h hnc
-    (fun _ _ _ _ _ h => have ⟨_, hp⟩ := star_prefix (star_evalE h hnc) rfl; ⟨_, star_core π hp⟩)
+    (fun _ _ _ _ _ h =>
+      have ⟨_, hp⟩ := star_prefix_noAsserts (star_evalE h hnc) hna rfl; ⟨_, star_core π hp⟩)
     (fun ρ₀ hpre _ => ⟨ρ₀, ⟨rfl, hpin ρ₀ hpre⟩, hpre⟩)
     (fun _ _ h _ ⟨w, hw⟩ => ⟨w, Trace.mayDropEvents_insertsTrueAssumes_assumptionsHold htr h hw⟩)
     (fun _ _ _ _ _ _ _ h hp => h ▸ hp)
@@ -236,8 +241,8 @@ theorem triple_of_blockRel (params : InitEnvWFParams) (L : List String)
     evaluates to `true` under a factory satisfying `WellFormedSemanticEval` holds, and a
     verifier `analyze` that passes only lists whose traces from entries satisfying
     `BlockInitEnvWF params` have every assertion valid under `I`: running `T` and then `analyze`
-    passes only call-free lists whose traces, from entries satisfying the gate at `params` with
-    `L` reserved, have every assertion valid. -/
+    passes only call-free lists without `assert` whose traces, from entries satisfying the gate at
+    `params` with `L` reserved, have every assertion valid. -/
 theorem validOnTracesVerifier_of_blockRel (params : InitEnvWFParams) (L : List String)
     {T : Statements → Option Statements}
     (hT : ∀ ss ss' ρ, T ss = some ss' → BlockInitEnvWF (params.extendBlockLabels L) ss ρ →
@@ -248,24 +253,28 @@ theorem validOnTracesVerifier_of_blockRel (params : InitEnvWFParams) (L : List S
     (hsound : Analysis.ValidOnTracesVerifier (EventLang.coreBlock π) I (BlockInitEnvWF params)
       analyze) :
     Analysis.ValidOnTracesVerifier (EventLang.coreBlock π) I
-      (fun ss ρ₀ => Statements.noCalls ss = Bool.true ∧
+      (fun ss ρ₀ => (Statements.noCalls ss = Bool.true ∧ Block.noAsserts ss = Bool.true) ∧
         BlockInitEnvWF (params.extendBlockLabels L) ss ρ₀)
       (Analysis.thenVerify (L₁ := EventLang.coreBlock π) (L₂ := EventLang.coreBlock π) T
         analyze) :=
   Analysis.ValidOnTracesVerifier.of_overapproximatesTraces2UptoWhen_of_reflectsLastAssertion
     (Trace.PreservesLastEvent.reflectsLastAssertion fun h hw =>
       Trace.mayDropEvents_insertsTrueAssumes_assumptionsHold htrue h hw)
-    (overapproximatesTraces_of_blockRel π params L hT)
+    (pre := fun ss => Statements.noCalls ss = Bool.true ∧ Block.noAsserts ss = Bool.true)
+    (fun st st' h hp => overapproximatesTraces_of_blockRel π params L hT st st' h hp.1)
     (fun _ hnc _ _ _ _ _ h =>
-      have ⟨_, hp⟩ := star_prefix (star_evalE h hnc) rfl; ⟨_, star_core π hp⟩)
+      have ⟨_, hp⟩ := star_prefix_noAsserts (star_evalE h (by exact hnc.1)) (by exact hnc.2) rfl
+      ⟨_, star_core π hp⟩)
     hsound
 
 /-- **A triple carried back through `BlockRel`, at every instance of the types.**  For a
-    call-free `ss` and `BlockRel ss ss'`, a triple on `ss'` with its types mapped by `S` and
+    call-free `ss` without `assert` and `BlockRel ss ss'`, a triple on `ss'` with its types mapped
+    by `S` and
     wrapped in the procedure block, with calls resolved against `π'`, gives the triple on `ss`
     alike, with calls resolved against any `π`. -/
 theorem triple_procBlock_of_blockRel (params : InitEnvWFParams) {ss ss' : Statements}
-    (hrel : BlockRel lp ss ss') (hnc : Statements.noCalls ss = Bool.true) (S : Lambda.Subst)
+    (hrel : BlockRel lp ss ss') (hnc : Statements.noCalls ss = Bool.true)
+    (hna : Block.noAsserts ss = Bool.true) (S : Lambda.Subst)
     {π' : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {Pre Post : Imperative.Env Expression → Prop} (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
     (h : Core.Logic.Hoare.Triple π' params Pre
@@ -277,7 +286,8 @@ theorem triple_procBlock_of_blockRel (params : InitEnvWFParams) {ss ss' : Statem
     noCalls_singleton (by rw [noCalls_eq_block, noCalls_mapStmtsTys, hnc])
   exact Core.Logic.Hoare.Triple.of_noCalls hncS
     (triple_of_blockRel _ params [] (fun _ _ => .cons (.block (hrel.mapStmtsTys_subst S)) .nil)
-      hncS hpin h)
+      hncS (by simpa [Block.noAsserts, Block.allCmds, Stmt.allCmds] using
+        (noAsserts_mapStmtsTys (Lambda.LMonoTy.subst S) ss).trans hna) hpin h)
 
 end -- public section
 

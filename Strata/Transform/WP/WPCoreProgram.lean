@@ -210,8 +210,10 @@ private theorem wpProgram_funcs {program p' : Program} {moreFns : Lambda.Factory
 def wpPipelinePhase
     (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   { modelPreservingPipelinePhase "wp" (maintainsIdentPrefixes := true)
+    -- `noAssertOnlyCheckAssume`: the soundness theorem of the `--vcgen wp` order reads the
+    -- WP phase's input as a program without `assert` (`wpVCGenInput_noAsserts`).
     (requires := factSet![.noCFGBodies, .noCalls, .noLoops, .noNondetGuards, .typeAnnotated,
-      .exitsCovered])
+      .exitsCovered, .noAssertOnlyCheckAssume])
     (establishes := factSet![.noProcedureContracts, .treeForm, .armsHaveObligations])
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants, .noLoopMeasures,
                          .noPrecondsFromFuncs,

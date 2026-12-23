@@ -44,7 +44,7 @@ they apply to `EvalE` on a base command, which unfolds to `EvalCmdE`.
 
 Key theorems: `update_facts`, `evalInterp_stableUnder` (evaluation to `true` is stable
 under the shared semantic event relation `EventArg.WithWF`), `brun_append`, `brun_append_exit`,
-`breach_append_left`, `breach_append_run`,
+`breach_append_left`, `breach_append_run`, `brun_single`,
 `fails_iff_claim`, `claim_prepend`, `claim_split`, `reach_cmd_claim`, `failsAt_transfer`,
 `brun_fv`, `breach_fv`, `fails_fv`, `brun_dom`, `brun_sub`, `brun_frame`,
 `brun_frame_modifiedOrDefined`, `brun_undef`, `brun_breach`,
@@ -96,6 +96,13 @@ theorem evalInterp_stableUnder {Extra : P.Ident → Prop} [HasFvars P] :
 
 section Sequencing
 variable {F : P.Factory}
+
+/-- A run of a statement is a run of the list of it alone. -/
+theorem brun_single {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)}
+    {o : Outcome P} (h : BRunS F s σ evs o) : BRun F [s] σ evs o := by
+  cases o with
+  | normal σ' => simpa using BRun.cons_normal h .nil
+  | exit l σ' => exact .cons_exit h
 
 /-- A run of `a` ending normally followed by a run of `b` is a run of `a ++ b`. -/
 theorem brun_append : ∀ {a b : PStmts P} {σ σ1 : SemanticStore P}
@@ -230,6 +237,16 @@ omit [HasFvar P] in
 /-- No trace claims a failure without events. -/
 theorem Claim.not_nil {t : AssertId P} {cond : P.Expr} : ¬ Claim t cond [] :=
   fun ⟨_, _, h, _⟩ => by simp at h
+
+omit [HasFvar P] in
+/-- No trace ending in an assumption claims a failure: the events of an `assert`, its check
+    followed by the assumption of its condition, claim none. -/
+theorem Claim.not_assume_last {t : AssertId P} {cond : P.Expr} {evs : List (Event P)}
+    {a : EventArg P} : ¬ Claim t cond (evs ++ [.assume a]) :=
+  fun ⟨_, _, h, _, hf⟩ => by
+    obtain ⟨-, h⟩ := List.append_inj' h rfl
+    cases h
+    exact hf
 
 /-- A reach of a list from a store some statements lead to without events is a reach of the
     statements followed by the list. -/

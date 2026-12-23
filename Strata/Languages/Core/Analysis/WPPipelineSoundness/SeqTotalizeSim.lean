@@ -271,7 +271,7 @@ private theorem evalE_cmdTot (hagr : TotAgree F) {σ σ' : SemanticStore Express
   cases hr with
   | assert ha =>
     cases hc
-    exact ⟨_, .eval_assert, .cons ⟨rfl, ha⟩ .nil⟩
+    exact ⟨_, .eval_assert, .cons ⟨rfl, ha⟩ (.cons ⟨rfl, ha⟩ .nil)⟩
   | check ha =>
     cases hc
     exact ⟨_, .eval_check, .cons ⟨rfl, ha⟩ .nil⟩

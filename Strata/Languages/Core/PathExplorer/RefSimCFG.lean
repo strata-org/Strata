@@ -37,8 +37,9 @@ other lemmas are private (`import all` reaches them).
 
 * `ICFGConfig.absV`: the reference configuration an explorer CFG configuration stands for.
 * `cfg_step_tracks_input`: one reference step is matched by an outcome of the explorer's step
-  from its step input, or the path stops, or the next command is an `assume` whose condition is
-  not true. A command goes through `cmd_tracks`; a conditional jump resolves its guard as
+  from its step input, or the path stops, or the next command is an `assume` or an `assert`
+  whose condition is not true. A command goes through `cmd_tracks`; a conditional jump resolves its
+  guard as
   `resolveGuard` does (`condGoto_mem`), through `resolveGuard_tracks`; a nondeterministic jump
   branches on a fresh Boolean symbol, which the model sets to the reference's choice
   (`nondet_tracks`, through `forkBranch_tracks`).
@@ -88,11 +89,13 @@ public section
   | .inBlock _ _ [] (.condGoto p _ _ _) ρ => exprNoSym pre p = true ∧ ExprOK M ρ.store p
   | _ => True
 
-/-- The next command of a reference CFG configuration is an `assume` whose condition does not
-    evaluate to `true` under `M` in its store: the escape case of the simulation. -/
+/-- The next command of a reference CFG configuration is an `assume` or an `assert` whose
+    condition does not evaluate to `true` under `M` in its store: the escape case of the
+    simulation. -/
 @[expose] def CFGAssumeFails (M : ModeledFactory CoreLParams) :
     CFGConfig String Command Expression → Prop
-  | .inBlock _ _ (.cmd (.assume _ e _) :: _) _ ρ =>
+  | .inBlock _ _ (.cmd (.assume _ e _) :: _) _ ρ
+  | .inBlock _ _ (.cmd (.assert _ e _) :: _) _ ρ =>
     e.denoteEval M ρ.store ≠ some (SemValue.ofBool M.model.tcInterp true)
   | _ => False
 
@@ -383,7 +386,8 @@ private theorem cfg_step_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams
             (fun x ty e md hx mty hm => hdecl x mty (by
               subst hx; show initDecl? (CmdExt.cmd (Cmd.init x ty e md)) = _
               simp [initDecl?, hm]))
-            htok hV hpc hdefs hwf hb hc with ⟨l', ex, md, rfl, hne⟩ | ⟨o, ho, h⟩
+            htok hV hpc hdefs hwf hb hc with ⟨l', ex, md, rfl | rfl, hne⟩ | ⟨o, ho, h⟩
+        · exact Or.inl hne
         · exact Or.inl hne
         · obtain ⟨o1, o2⟩ := o
           rcases h with ⟨env', V', os, hos, -, hσ', habs, hrest⟩ | ⟨r, hr⟩
@@ -479,14 +483,15 @@ private theorem cfg_step_tracks_input {c : ExploreCfg} {M : ModeledFactory CoreL
 /-! ## Valid obligations, no failing assertion -/
 
 /-- A reference step from the configuration an explorer configuration stands for, whose next
-    command is an `assume` whose condition is not true, emits that assumption, which does not
-    hold under `evalInterp`. -/
+    command is an `assume` or an `assert` whose condition is not true, emits events ending with
+    the assumption of that condition, which does not hold under `evalInterp`. -/
 private theorem cfg_assumeFails_step {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     {V : ValStore CoreLParams} {π : String → Option Procedure} :
     ∀ (k : BlockConfig c) {evs : Trace Expression} {r' : CFGConfig String Command Expression},
       CFGAssumeFails M (ICFGConfig.absV M V k) →
       StepCFGE Expression (EvalCommandE π) (ICFGConfig.absV M V k) evs r' →
-      ∃ a, evs = [.assume a] ∧ ¬ (BigStep.evalInterp (P := Expression)).holds () a := by
+      ∃ pre a, evs = pre ++ [.assume a] ∧
+        ¬ (BigStep.evalInterp (P := Expression)).holds () a := by
   letI := symLang c
   intro k evs r' hf h
   cases k with
@@ -501,7 +506,12 @@ private theorem cfg_assumeFails_step {c : ExploreCfg} {M : ModeledFactory CoreLP
           cases h with
           | step_cmd hc =>
             obtain ⟨-, rfl⟩ := EvalCmdE.assume_inv (evalCommandE_cmd_inv hc)
-            exact ⟨_, rfl, hf⟩
+            exact ⟨[], _, rfl, hf⟩
+        | assert l' e md =>
+          cases h with
+          | step_cmd hc =>
+            obtain ⟨-, rfl⟩ := EvalCmdE.assert_inv (evalCommandE_cmd_inv hc)
+            exact ⟨[_], _, rfl, hf⟩
         | _ => exact hf.elim
       | call => exact hf.elim
   | atBlock => exact hf.elim

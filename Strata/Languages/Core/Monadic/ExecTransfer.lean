@@ -814,7 +814,7 @@ private theorem baseStep_sim (scope : String) (c : Cmd Expression)
       exact Sim.bind (pick_sim (Q := InterpLang.Denotes (P := Expression) f) _ fun w hw =>
         havocPick_agree hp hw) (Local.pick _ _ _) fun w w' hw => Sim.pure ⟨hσ.update hw x, .nil⟩
   | assert l e md =>
-    exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
+    exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) (.cons (event_agree hF hσ _ _ _ _) .nil)⟩
   | check l e md => exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
   | assume l e md => exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩
   | cover l e md => exact Sim.pure ⟨hσ, .cons (event_agree hF hσ _ _ _ _) .nil⟩

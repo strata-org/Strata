@@ -24,33 +24,41 @@ open Imperative
 public section
 
 /-- **Soundness**: if replaying `cex` at fuel `fuel` and call-depth limit `maxCallDepth` reaches a
-    failure of the target assertion (`genuine`), then a reference run from `cex.cfg` emits an event
-    on which the target fails (`assertFailureHalt target fuel`: the event matches the target id and
-    its condition evaluates to false for an assert, or to true for a cover). -/
+    failure of the target assertion (`genuine`), then a reference run from `cex.cfg` emits the
+    images of runtime events `evs`, one of which the target fails on (`assertFailureHalt target
+    fuel`: the event matches the target id and its condition evaluates to false for an assert,
+    or to true for a cover), followed by the events `post` that the step of the last of them
+    emits after it (an assertion's assumption, when the replay stops on its check). -/
 def ReplaySound
     (π : String → Option Procedure)
     (target : AssertId Expression) (fuel : Nat) (F : Expression.Factory)
     (cex : CexA Expression Command)
     (maxCallDepth : Nat := defaultMaxCallDepth) : Prop :=
   genuine π target fuel cex maxCallDepth →
-    ∃ (evs : List (IEvent Expression)) (final : Config Expression Command),
+    ∃ (evs : List (IEvent Expression)) (post : Trace Expression)
+      (final : Config Expression Command),
       StepStmtStarE (P := Expression) (EvalCommandE π)
-        (cex.cfg.abs F) (evs.map (REvent.abs F)) final ∧
+        (cex.cfg.abs F) (evs.map (REvent.abs F) ++ post) final ∧
+      Imperative.AfterLast (evs.map (REvent.abs F)) post ∧
       ∃ ev ∈ evs, assertFailureHalt target fuel ev = true
 
 /-- **Feasibility-aware soundness**: if the replay of `cex` that also enforces assumptions
     reaches a failure of the target assertion (`genuineEnforced`), then a reference run from
-    `cex.cfg` emits events `evs` among which the target fails (`assertFailureHalt target fuel`),
-    and every assume event of `evs` evaluates to true at fuel `fuel` (`PathFeasible`). -/
+    `cex.cfg` emits the images of runtime events `evs` among which the target fails
+    (`assertFailureHalt target fuel`), every assume event of which evaluates to true at fuel `fuel`
+    (`PathFeasible`), followed by the events `post` that the step of the last of them emits
+    after it. -/
 def ReplaySoundFeasible
     (π : String → Option Procedure)
     (target : AssertId Expression) (fuel : Nat) (F : Expression.Factory)
     (cex : CexA Expression Command)
     (maxCallDepth : Nat := defaultMaxCallDepth) : Prop :=
   genuineEnforced π target fuel cex maxCallDepth →
-    ∃ (evs : List (IEvent Expression)) (final : Config Expression Command),
+    ∃ (evs : List (IEvent Expression)) (post : Trace Expression)
+      (final : Config Expression Command),
       StepStmtStarE (P := Expression) (EvalCommandE π)
-        (cex.cfg.abs F) (evs.map (REvent.abs F)) final ∧
+        (cex.cfg.abs F) (evs.map (REvent.abs F) ++ post) final ∧
+      Imperative.AfterLast (evs.map (REvent.abs F)) post ∧
       (∃ ev ∈ evs, assertFailureHalt target fuel ev = true) ∧
       PathFeasible fuel evs
 

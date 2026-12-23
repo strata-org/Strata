@@ -165,6 +165,9 @@ def filterProceduresPipelinePhase (procs : List String)
   -- in the input names a declared procedure, so the callee closure is complete.
   modelPreservingPipelinePhase "filterProcedures" (maintainsIdentPrefixes := true)
     (requires := factSet![.typeAnnotated])
+    -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: it keeps a sublist of
+    -- the procedures, so it adds no `assert`. Proved outside the contract
+    -- (`filter_keeps_everyProc`, in `noAssertsKept`).
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
@@ -173,7 +176,7 @@ def filterProceduresPipelinePhase (procs : List String)
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
                          .noCFGCycles, .opsResolved, .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     fun prog => do
       let (changed, filtered) ← FilterProcedures.run prog procs (keepUnlistedLemmas := keepUnlistedLemmas)
       return (changed, filtered)

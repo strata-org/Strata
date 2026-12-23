@@ -896,6 +896,15 @@ theorem noCalls_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
       mapStmtsTys_nil, mapStmtsTys_cons, noCalls_eq_block, noCalls_eq_ite,
       noCalls_eq_loop, noCalls_eq_cons]
 
+/-- Mapping type annotations keeps a list without `assert` without `assert`. -/
+theorem noAsserts_mapStmtsTys (f : LMonoTy → LMonoTy) (ss : List Statement) :
+    Block.noAsserts (mapStmtsTys f ss) = Block.noAsserts ss := by
+  unfold Block.noAsserts mapStmtsTys
+  rw [Block.allCmds_mapExpr]
+  congr 1
+  funext c
+  rcases c with ((_ | _ | ⟨k, _, _, _⟩) | _) <;> (try cases k) <;> rfl
+
 /-- A command statement without calls carries a base command. -/
 theorem exists_baseCmd_of_noCalls {c : Command} (h : Statement.noCalls (.cmd c) = true) :
     ∃ c' : Imperative.Cmd Expression, c = .cmd c' := by

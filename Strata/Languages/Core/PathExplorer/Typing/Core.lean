@@ -365,11 +365,12 @@ private theorem typeOf_typed {F : Lambda.Factory CoreLParams} {u : Expression.Ex
   | .set x (.det e) _ => ∃ τ, T[x]? = some τ ∧ LExpr.HasTypeA [] e τ ∧ ExprAnnTyped T e
   | _ => True
 
-/-- What an `assume` needs of its condition to keep the path condition typed: it is Boolean, with
-    `ExprAnnTyped` annotations. Other commands impose nothing. -/
+/-- What an `assume` or an `assert` (which assumes its condition after checking it) needs of its
+    condition to keep the path condition typed: it is Boolean, with `ExprAnnTyped` annotations.
+    Other commands impose nothing. -/
 @[expose] def CmdCondTyped (T : Std.TreeMap CoreIdent LMonoTy identCmp) :
     Imperative.Cmd Expression → Prop
-  | .assume _ e _ => LExpr.HasTypeA [] e .bool ∧ ExprAnnTyped T e
+  | .assume _ e _ | .assert _ e _ => LExpr.HasTypeA [] e .bool ∧ ExprAnnTyped T e
   | _ => True
 
 /-- An `init` declares its variable at a monotype that is its declared type in `T`. -/
@@ -503,13 +504,25 @@ private theorem ft_stepBaseCmdStore {n : NameSet} (fuel : Nat) (env : @IEnv Expr
             exact storeT_update hσT (fun τ' h => by
               rw [hTx] at h; cases h; exact hvt) ⟨τx, hTx⟩
           · exact Triple.throw _
-  | assert l e md | check l e md | cover l e md =>
+  | check l e md | cover l e md =>
     have hσT : StoreT T env.store.get := fun y t hy => hσ y t hy (by simp [initVar?])
     dsimp only
     exact Triple.bindV
         (Triple.forM _ _ fun ev hev => ft_emit _ ev fun arg harg => by
           simp only [Cmd.rEmittedEvents, List.mem_singleton] at hev
           subst hev; cases harg) fun _ _ => Triple.pure _ fun _ _ => ⟨hσT, trivial⟩
+  | assert l e md =>
+    have hσT : StoreT T env.store.get := fun y t hy => hσ y t hy (by simp [initVar?])
+    simp only [cmdOKA] at hb
+    dsimp only
+    exact Triple.bindV
+        (Triple.forM _ _ fun ev hev => ft_emit _ ev fun arg harg v hv => by
+          simp only [Cmd.rEmittedEvents, List.mem_cons, List.not_mem_nil, or_false] at hev
+          rcases hev with rfl | rfl
+          · cases harg
+          · cases harg
+            exact heval hσT hb hcond.1 hcond.2 hv) fun _ _ => Triple.pure _ fun _ _ =>
+        ⟨hσT, trivial⟩
   | assume l e md =>
     have hσT : StoreT T env.store.get := fun y t hy => hσ y t hy (by simp [initVar?])
     simp only [cmdOKA] at hb
@@ -791,12 +804,12 @@ private theorem ft_cmdLeaf {n : NameSet} {T0 : Std.TreeMap CoreIdent LMonoTy ide
           obtain ⟨τy, h, -⟩ := hann y τ? hy; exact ⟨τy, h⟩⟩
       | nondet => trivial
     | _ => trivial
-  -- An `assume`'s condition is Boolean at `T`.
+  -- An `assume`'s or an `assert`'s condition is Boolean at `T`.
   have hcond : ∀ base, cmd = .cmd base → CmdCondTyped T base := by
     intro base hbase
     subst hbase
     cases base with
-    | assume l e md =>
+    | assume l e md | assert l e md =>
       simp only [Block.condsTyped, Stmt.condsTyped, CmdExt.condsTyped, and_true] at hcd
       obtain ⟨τ, hτ, -, hann, h1⟩ := hcd
       have hτb : τ = .bool := by

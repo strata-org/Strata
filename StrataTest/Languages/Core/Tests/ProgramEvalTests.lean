@@ -1173,9 +1173,9 @@ rec function modR(@[cases] l : Lst) : int
 { if Lst..isE(l) then int.mod(10, 0) else modR(Lst..t(l)) };
 rec function desR(@[cases] l : Lst) : int
 { if Lst..isE(l) then Lst..h(l) else desR(Lst..t(l)) };
-procedure PDivR0(out r : int) { r := divR(C(1, E())); assert [divR0]: r == 0; };
-procedure PModR0(out r : int) { r := modR(C(1, E())); assert [modR0]: r == 10; };
-procedure PDesR0(out r : int) { r := desR(C(1, E())); assert [desR0]: r == 0; };
+procedure PDivR0(out r : int) { r := divR(C(1, E())); check [divR0]: r == 0; };
+procedure PModR0(out r : int) { r := modR(C(1, E())); check [modR0]: r == 10; };
+procedure PDesR0(out r : int) { r := desR(C(1, E())); check [desR0]: r == 0; };
 #end
 
 /-- The run of the entry `procName` of `pgm` through `Program.runEntry` in mode `.execute`, with
@@ -1241,10 +1241,10 @@ program Core;
 datatype Opt { None(), Some(v : int) };
 procedure Val(n : Opt, out r : int) { r := Opt..v(n); };
 procedure Quot(d : int, out r : int) { r := int.div(5, d); };
-procedure DesUnread() { var u : int; call Val(None(), out u); assert [one]: 1 == 1; };
-procedure DesRead() { var u : int; call Val(None(), out u); assert [u0]: u == 0; };
-procedure DivUnread() { var q : int; call Quot(0, out q); assert [one]: 1 == 1; };
-procedure DivRead() { var q : int; call Quot(0, out q); assert [q0]: q == 0; };
+procedure DesUnread() { var u : int; call Val(None(), out u); check [one]: 1 == 1; };
+procedure DesRead() { var u : int; call Val(None(), out u); check [u0]: u == 0; };
+procedure DivUnread() { var q : int; call Quot(0, out q); check [one]: 1 == 1; };
+procedure DivRead() { var q : int; call Quot(0, out q); check [q0]: q == 0; };
 #end
 
 /-- info: "picked=#[DesRead, DivRead]" -/
@@ -1262,7 +1262,7 @@ procedure Loop1300(out r : int)
   var i : int := 0;
   r := 0;
   while (int.lt(i, 1300)) { r := int.add(r, 1); i := int.add(i, 1); }
-  assert [r1300]: r == 1300;
+  check [r1300]: r == 1300;
 };
 #end
 
@@ -1296,7 +1296,7 @@ private def bodiedPgm : StrataDDM.Program :=
 #strata
 program Core;
 function inc(x : int) : int { int.add(x, 1) }
-procedure UseInc(out r : int) { r := inc(1); assert [r2]: r == 2; };
+procedure UseInc(out r : int) { r := inc(1); check [r2]: r == 2; };
 #end
 
 /-- The halt of the entry `UseInc` of `bodiedPgm` run by `Program.runEntryEval` from the
@@ -1358,12 +1358,12 @@ private def fuelAfterFailPgm : StrataDDM.Program :=
 program Core;
 procedure FailUnset(out r : int) {
   var d : int; var i : int := 0; r := 0;
-  assert [a]: d == 1;
+  check [a]: d == 1;
   while (int.lt(i, 30)) { i := int.add(i, 1); }
 };
 procedure FailDiv(out r : int) {
   var z : int := 0; var d : int := int.div(5, z); var i : int := 0; r := 0;
-  assert [a]: d == 1;
+  check [a]: d == 1;
   while (int.lt(i, 30)) { i := int.add(i, 1); }
 };
 #end
@@ -1438,7 +1438,7 @@ private def failThenLoopPgm : StrataDDM.Program :=
 program Core;
 procedure P(out r : int) {
   var j : int := 0; r := 0;
-  assert [uf]: r == 1;
+  check [uf]: r == 1;
   while (int.lt(j, 1000)) { j := int.add(j, 1); }
 };
 #end

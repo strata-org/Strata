@@ -112,16 +112,19 @@ theorem mkContractWFProc_bracketPre {F : @Lambda.Factory CoreLParams}
     simp only [List.contains_eq_mem, decide_eq_true_eq, List.mem_append, List.mem_map]
     exact .inl ⟨y, List.mem_append.1 hy, he⟩
 
-/-- Every procedure of `ds` meets `BracketPre`. -/
-private abbrev ProcsOK (ds : List Decl) : Prop := ∀ p md, Decl.proc p md ∈ ds → BracketPre p
+/-- Every procedure of `ds` meets `Q`, `BracketPre` unless given. -/
+private abbrev ProcsOK (ds : List Decl) (Q : Procedure → Prop := BracketPre) : Prop :=
+  ∀ p md, Decl.proc p md ∈ ds → Q p
 
 /-- The well-formedness lemmas `mkWFLemmas` builds are lemmas. -/
 private theorem mkWFLemmas_procsOK (taken : Std.HashSet String) (fns : List Function)
     (typeArgs : List TyIdentifier) (binders : List (Expression.Ident × Lambda.LMonoTy))
-    (stmts : List Statement) : ProcsOK (mkWFLemmas taken fns typeArgs binders stmts) := by
+    (stmts : List Statement) {Q : Procedure → Prop} :
+    ProcsOK (mkWFLemmas taken fns typeArgs binders stmts) Q := by
   unfold mkWFLemmas
   refine fun q md h => List.foldlRecOn (motive := fun (b : List Expression.Expr ×
-    Std.HashSet String × List Decl) => ProcsOK b.2.2) _ _ (fun _ _ h => absurd h List.not_mem_nil)
+    Std.HashSet String × List Decl) => ProcsOK b.2.2 Q) _ _
+    (fun _ _ h => absurd h List.not_mem_nil)
     (fun ⟨hyps, names, lemmas⟩ hb s _ => ?_) q md (List.mem_reverse.1 h)
   simp only [mkWFLemmasStep]
   split
@@ -192,41 +195,45 @@ private theorem freshenCheckLabels_procsOK (mark : MetaDataElem.Field Expression
 /-- The well-formedness lemmas of a function are lemmas. -/
 private theorem mkFuncWFLemmas_procsOK (F : @Lambda.Factory CoreLParams)
     (tyTaken taken : Std.HashSet String) (block : List Function) (func : Function)
-    (md : MetaData Expression) : ProcsOK (mkFuncWFLemmas F tyTaken taken block func md) := by
+    (md : MetaData Expression) {Q : Procedure → Prop} :
+    ProcsOK (mkFuncWFLemmas F tyTaken taken block func md) Q := by
   unfold mkFuncWFLemmas
   split
   · exact mkWFLemmas_procsOK _ _ _ _ _
   · exact nofun
 
-/-- Appending declarations that meet `BracketPre` keeps an array meeting it. -/
-private theorem procsOK_app {acc : Array Decl} {ds : List Decl} (ha : ProcsOK acc.toList)
-    (hd : ProcsOK ds) : ProcsOK (acc ++ ds.toArray).toList := fun q md h => by
+/-- Appending declarations that meet `Q` keeps an array meeting it. -/
+private theorem procsOK_app {Q : Procedure → Prop} {acc : Array Decl} {ds : List Decl}
+    (ha : ProcsOK acc.toList Q) (hd : ProcsOK ds Q) : ProcsOK (acc ++ ds.toArray).toList Q :=
+  fun q md h => by
   have h' : Decl.proc q md ∈ acc.toList ∨ Decl.proc q md ∈ ds := by simpa using h
   exact h'.elim (ha q md) (hd q md)
 
-/-- Pushing a declaration that meets `BracketPre` keeps an array meeting it. -/
-private theorem procsOK_push {acc : Array Decl} {d : Decl} (ha : ProcsOK acc.toList)
-    (hd : ProcsOK [d]) : ProcsOK (acc.push d).toList := by
+/-- Pushing a declaration that meets `Q` keeps an array meeting it. -/
+private theorem procsOK_push {Q : Procedure → Prop} {acc : Array Decl} {d : Decl}
+    (ha : ProcsOK acc.toList Q) (hd : ProcsOK [d] Q) : ProcsOK (acc.push d).toList Q := by
   simpa only [Array.push_eq_append] using procsOK_app ha hd
 
 /-- `insertBeforeRun acc tag ds` satisfies `ProcsOK` when `acc` and `ds` do. -/
-private theorem procsOK_insertBeforeRun {acc : Array Decl} {tag : Option String} {ds : List Decl}
-    (ha : ProcsOK acc.toList) (hd : ProcsOK ds) : ProcsOK (insertBeforeRun acc tag ds).toList :=
+private theorem procsOK_insertBeforeRun {Q : Procedure → Prop} {acc : Array Decl}
+    {tag : Option String} {ds : List Decl} (ha : ProcsOK acc.toList Q) (hd : ProcsOK ds Q) :
+    ProcsOK (insertBeforeRun acc tag ds).toList Q :=
   fun q md h => (PrecondElim.mem_insertBeforeRun h).elim (ha q md) (hd q md)
 
 /-- The well-formedness lemmas of the functions of a block, folded in turn, are lemmas. -/
 private theorem procsOK_foldl_flatten (F : @Lambda.Factory CoreLParams)
     (tyTaken : Std.HashSet String) (block : List Function)
-    (md : MetaData Expression) (fs : List Function) (tk : Std.HashSet String) :
+    (md : MetaData Expression) (fs : List Function) (tk : Std.HashSet String)
+    {Q : Procedure → Prop} :
     ProcsOK ((fs.foldl (init := (([] : List (List Decl)), tk)) fun x func =>
       (mkFuncWFLemmas F tyTaken x.2 block func md :: x.1,
         x.2.insertMany ((mkFuncWFLemmas F tyTaken x.2 block func md).map (·.name.name)))).1.reverse
-          |>.flatten) := by
+          |>.flatten) Q := by
   have key : ∀ (l : List Function) (init : List (List Decl) × Std.HashSet String),
-      (∀ ds ∈ init.1, ProcsOK ds) → ∀ ds ∈ (l.foldl (init := init) fun x func =>
+      (∀ ds ∈ init.1, ProcsOK ds Q) → ∀ ds ∈ (l.foldl (init := init) fun x func =>
         (mkFuncWFLemmas F tyTaken x.2 block func md :: x.1,
           x.2.insertMany ((mkFuncWFLemmas F tyTaken x.2 block func md).map (·.name.name)))).1,
-        ProcsOK ds := by
+        ProcsOK ds Q := by
     intro l
     induction l with
     | nil => exact fun _ h => h

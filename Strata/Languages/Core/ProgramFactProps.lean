@@ -31,6 +31,8 @@ Key results:
   evaluate.
 * `Program.allStatements_of_proc` — a check accepted by
   `Program.allStatements` holds of every structured procedure body.
+* `ProgramFact.noAssertOnlyCheckAssume_holds` — the fact `noAssertOnlyCheckAssume` is
+  `Program.noAsserts`; `ProgramFact.noAssertOnlyCheckAssume_of_program` reads it of a body.
 * `ProgramFact.noCalls_of_program`, `ProgramFact.uniqueInits_of_program`,
   `ProgramFact.loopBodyNoInits_of_program`,
   `ProgramFact.noNondetGuards_of_program`,
@@ -132,6 +134,29 @@ theorem ProgramFact.noCalls_of_findProcByString?
   obtain ⟨d, hd, hdp⟩ := Option.bind_eq_some_iff.mp hf
   cases d <;> cases hdp
   exact ProgramFact.noCalls_of_program h (Program.find?_mem hd) hb
+
+/-- The structured body of the procedure a name finds in a program without `assert`
+    (`Program.noAsserts`) has no `assert`. -/
+theorem Program.noAsserts_of_findProcByString?
+    {program : Program} {f : String} {q : Procedure} {ss : Statements}
+    (h : program.noAsserts) (hf : program.findProcByString? f = some q)
+    (hb : q.body = .structured ss opq) : Imperative.Block.noAsserts ss = Bool.true := by
+  obtain ⟨d, hd, hdp⟩ := Option.bind_eq_some_iff.mp hf
+  cases d <;> cases hdp
+  exact Program.allStatements_of_proc h (Program.find?_mem hd) hb
+
+/-- **`noAssertOnlyCheckAssume` is `Program.noAsserts`**, by definition. -/
+theorem ProgramFact.noAssertOnlyCheckAssume_holds (p : Program) :
+    ProgramFact.noAssertOnlyCheckAssume.holds p = p.noAsserts := rfl
+
+/-- Every structured procedure body in a program satisfying
+    `ProgramFact.noAssertOnlyCheckAssume` has no `assert`. -/
+theorem ProgramFact.noAssertOnlyCheckAssume_of_program
+    {program : Program} {q : Procedure} {md : Imperative.MetaData Expression}
+    {ss : Statements} (h : ProgramFact.noAssertOnlyCheckAssume.holds program)
+    (hq : Decl.proc q md ∈ program.decls) (hb : q.body = .structured ss opq) :
+    Imperative.Block.noAsserts ss = Bool.true :=
+  Program.allStatements_of_proc h hq hb
 
 /-- Every structured procedure body in a program satisfying
     `ProgramFact.uniqueInits` has globally unique initializer names. -/
@@ -253,6 +278,7 @@ private theorem ProgramFact.decls_all_of_readsOnlyProcedures {f : ProgramFact}
         | simp [Decl.allStatements, Imperative.Block.loopBodyNoInits,
             Imperative.Block.loopHasNoInvariants, Imperative.Block.noLoops,
             Imperative.Block.noMeasureLoops, Imperative.Block.noNondetGuards,
+            Imperative.Block.noAsserts, Imperative.Block.allCmds,
             Statements.hasObligationForm, Statements.noCalls, Statements.noInits,
             Statements.staticSingleAssignment, Statements.treeForm, Imperative.Block.allSubstmts,
             Imperative.Block.nondetIteLast]

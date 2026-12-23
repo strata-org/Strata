@@ -16,6 +16,8 @@ import all Strata.DL.Lambda.LExprWF
 import all Strata.Languages.Core.Statement
 import all Strata.DL.Imperative.Cmd
 import Strata.Languages.Core.StatementProps
+import Strata.Languages.Core.ProcedureProps
+import Strata.Languages.Core.ProgramFactProps
 import Strata.DL.Lambda.LTyUnify
 import Strata.DL.Imperative.StmtProps
 import Strata.Util.ListMapProps
@@ -672,9 +674,10 @@ theorem axiomsBefore_eq (n : String) (p : Program) (ρ : Imperative.Env Expressi
     Core.Specification.AxiomsBeforeProcedureDecl n p ρ = AxFold ρ (p.declsBeforeProcedure n) :=
   rfl
 
-/-- **Totalization carries each procedure's contract back.** -/
+/-- **Totalization carries each procedure's contract back**, from a program without `assert`
+    (`Program.noAsserts`). -/
 theorem tot_procSpec {s : Transform.CoreTransformState} {p : Program} (hR : TotReady s p)
-    (n : String) (k k' : AssertId Expression → Prop) :
+    (hna : p.noAsserts) (n : String) (k k' : AssertId Expression → Prop) :
     EntrySpecHolds k' (totalizeFactory s.factory) { p with decls := p.decls.map totDecl } (.proc n) →
       EntrySpecHolds k s.factory p (.proc n) := by
   intro hT q hq params
@@ -700,6 +703,8 @@ theorem tot_procSpec {s : Transform.CoreTransformState} {p : Program} (hR : TotR
     have hnc' := (BlockTot.noCalls hr).2
     rw [declsBefore_tot] at hT''
     refine triple_wrap_of_overapprox hnc hnc'
+      (instantiateTypes_noAsserts (fun _ _ hb => Program.allStatements_of_proc hna hmem hb)
+        hinst hqb)
       (tot_overapproximatesTraces p.findProcByString? params
         (seqBuiltins_runtimeFactoryOf hR.builtins _) hr hnc) rfl
       (totTrace_lastAssertReflected _ _) (fun _ _ h => totTrace_reachable h) ?_ ?_ ?_ hT''
@@ -840,15 +845,17 @@ theorem tot_declsSpec {s : Transform.CoreTransformState} {p : Program} (hR : Tot
   exact (Trace.WeakensAssumes.of_rel₂ hw).assertionValid a
     (hT a { ρ₀ with factory := ρ₀.factory.reframeAt h } ⟨rfl, hst⟩ hstd (hk a ha) m t' ⟨cfg', hr'⟩)
 
-/-- **Totalization carries specifications back along `idRoute`**, keeping every lemma. -/
-theorem tot_routesSpecs {s : Transform.CoreTransformState} {p : Program} (hR : TotReady s p) :
+/-- **Totalization carries specifications back along `idRoute`**, keeping every lemma, from a
+    program without `assert` (`Program.noAsserts`). -/
+theorem tot_routesSpecs {s : Transform.CoreTransformState} {p : Program} (hR : TotReady s p)
+    (hna : p.noAsserts) :
     RoutesSpecs s.factory p (totalizeFactory s.factory) { p with decls := p.decls.map totDecl }
       idRoute (fun _ _ => True) := by
   intro n targets hn keep' hspec
   cases hn
   have ht := hspec n List.mem_cons_self
   cases n with
-  | proc n => exact tot_procSpec hR n _ _ ht
+  | proc n => exact tot_procSpec hR hna n _ _ ht
   | decls => exact tot_declsSpec hR _ _ (fun a h => h.2 _ List.mem_cons_self) ht
 
 end Core.SeqTotalize

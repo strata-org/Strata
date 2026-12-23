@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.VerifierCFGProps
 public import Strata.Languages.Core.PassiveVCCrossLinkProps
+import all Strata.Transform.DesugarAsserts
 import all Strata.Languages.Core.VerifierCFGProps
 import all Strata.Languages.Core.Verifier
 import all Strata.Languages.Core.PipelinePhase
@@ -163,7 +164,8 @@ private theorem passiveMiddle_facts (options : VerifyOptions)
     simp only [passiveVCGenMiddle, procedureFilterPhases, hp, List.nil_append, List.append_nil,
       List.cons_append, List.mem_cons, List.not_mem_nil, or_false] at hq0
   all_goals
-    rcases hq0 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hq0 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+      rfl | rfl
     all_goals exact ⟨rfl, by first | decide | rfl⟩
 
 /-- **Under `--vcgen usp` and `uwp` the carriers split at the passive VC phase.** The records of

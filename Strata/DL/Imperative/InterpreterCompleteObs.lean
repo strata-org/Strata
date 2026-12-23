@@ -209,7 +209,8 @@ theorem evalCmdEngE_complete_replay {R : ChoiceRecord P} (cfg : ReplayCfg P)
         r rest rfl hv ht]
   | _ =>
     first
-      | refine ⟨0, [], σ, [.assert ⟨InterpLang.rfactory f, σ.get, _, _, _⟩], rfl, hd, rfl,
+      | refine ⟨0, [], σ, [.check ⟨InterpLang.rfactory f, σ.get, _, _, _⟩,
+            .assume ⟨InterpLang.rfactory f, σ.get, _, _, _⟩], rfl, hd, rfl,
           fun _ _ rest u t => ?_⟩
       | refine ⟨0, [], σ, [.assume ⟨InterpLang.rfactory f, σ.get, _, _, _⟩], rfl, hd, rfl,
           fun _ _ rest u t => ?_⟩

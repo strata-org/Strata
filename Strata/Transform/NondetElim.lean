@@ -274,6 +274,9 @@ def nondetElimPipelinePhase : PipelinePhase :=
     nondetElimTransform
     (requires := factSet![.noCalls, .typeAnnotated])
     (establishes := factSet![.noNondetGuards])
+    -- `noAssertOnlyCheckAssume` is declared, as every fact here that reads more than functions
+    -- (`funcsOnlyProved`): it adds only `init`s, `havoc`s and `ite`s. Proved outside the contract
+    -- (`nondetElim_keeps_noAsserts`, `Strata/Transform/PhaseTransportNoAsserts.lean`).
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .noBetaRedexes, .noPrecondsFromFuncs,
                          .noProcedureContracts,
@@ -281,7 +284,7 @@ def nondetElimPipelinePhase : PipelinePhase :=
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                          .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
                          .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
   with
   -- `closedFunctionBodies`, `groundFunctionBodies`: proved, since the phase rewrites only
   -- procedure bodies (`nondetElimPhase_funcs`). `typesWellKindedAtDeclared`, `opsCoreOrMonotyped`,

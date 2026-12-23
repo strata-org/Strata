@@ -97,6 +97,10 @@ import Strata.Transform.CallElimCorrect
 import Strata.Transform.CallElimPhase
 import Strata.Transform.ContractElim
 import Strata.Transform.ContractElimCorrect
+import Strata.Transform.DesugarAsserts
+import Strata.Transform.DesugarAssertsCorrect
+import Strata.DL.Imperative.BigStep.DesugarAsserts
+import Strata.DL.Imperative.BigStep.DesugarAssertsProps
 import Strata.Transform.CallElimTraces.Trace
 import Strata.Transform.CallElimTraces.Sim
 import Strata.Transform.CallElimTraces.Frame
@@ -117,6 +121,7 @@ import Strata.Languages.Core.Analysis.WPPipelineSoundness.RoutedSpecsCompose
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.ProcedureWiseLift
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.AssertNoCFGBodies
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.Assembly
+import Strata.Languages.Core.Analysis.WPPipelineSoundness.NoAssertsKept
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.FiltersSeqTotalize
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.ObligationsTyped
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypedOverStatePhases
@@ -374,6 +379,8 @@ import Strata.Transform.PhaseTransportPrecondElim
 import Strata.Transform.PhaseTransportSimplify
 import Strata.Transform.PhaseTransportTransfer
 import Strata.Transform.PhaseTransportBodies
+import Strata.Transform.PhaseTransportNoAsserts
+import Strata.Transform.PhaseTransportNoAssertsPrecondElim
 import Strata.Transform.PassiveVCBracketTypeCheck
 import Strata.Transform.PhaseTransportPassiveVC
 import Strata.Transform.SSA.SSACoreProgram

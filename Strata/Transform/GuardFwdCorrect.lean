@@ -534,7 +534,8 @@ private theorem gf_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : GuardFwdLaws 
     exact (hx GCons.empty) ▸ hev'
   | _, _, _, _, .cmd (c := .cmd (.assert l e md)) h, st, _, _, hC, hI => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
-    exact ⟨_, .cmd .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, rwExact_sem hL hC hI e⟩ .nil,
+    exact ⟨_, .cmd .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, rwExact_sem hL hC hI e⟩
+        (.cons ⟨rfl, rfl, rfl, rfl, fun h => (rwExact_sem hL hC hI e).trans h⟩ .nil),
       fun σ' ho => by cases ho; exact ⟨hC, hI⟩⟩
   | _, _, _, _, .cmd (c := .cmd (.check l e md)) h, st, _, _, hC, hI => by
     cases h

@@ -23,9 +23,11 @@ contract triple
 The pass substitutes types in a procedure (`GenOpaqueTypeParams.substProc`), which keeps the
 names of its parameters, the variables of its contract and its CFG labels, and adds type
 declarations and lemmas, so it keeps `Core.Transport.BracketPre` of every procedure
-(`Core.Transport.genOpaqueTypeParams_keeps_bracketPre`).
+(`Core.Transport.genOpaqueTypeParams_keeps_bracketPre`); it keeps every property of every
+procedure that substituting types keeps (`Core.Transport.genOpaqueTypeParams_keeps_everyProc`).
 
 Key theorems: `Core.Transport.substProc_bracketPre`,
+`Core.Transport.genOpaqueTypeParams_keeps_everyProc`,
 `Core.Transport.genOpaqueTypeParams_keeps_bracketPre`. -/
 
 namespace Core
@@ -64,58 +66,64 @@ theorem substProc_bracketPre (S : Subst) {p : Procedure} (hp : BracketPre p) :
   split at hg <;> cases hg
   exact ⟨_, _, ‹_›, by simp [Imperative.CFG.labels]⟩
 
-/-- Every procedure of `ds` meets `BracketPre`. -/
-private abbrev ProcsOK (ds : List Decl) : Prop := ∀ p md, Decl.proc p md ∈ ds → BracketPre p
+/-- Every procedure of `ds` meets `Q`. -/
+private abbrev ProcsOK (Q : Procedure → Prop) (ds : List Decl) : Prop :=
+  ∀ p md, Decl.proc p md ∈ ds → Q p
 
 /-- The opaque type declarations `mkOpaqueSubst` returns are not procedures. -/
 private theorem mkOpaqueSubst_post (taken : Std.HashSet String) (name : String)
-    (tyVars : List TyIdentifier) :
-    Post (GenOpaqueTypeParams.mkOpaqueSubst taken name tyVars) fun r => ProcsOK r.1 := by
+    (tyVars : List TyIdentifier) {Q : Procedure → Prop} :
+    Post (GenOpaqueTypeParams.mkOpaqueSubst taken name tyVars) fun r => ProcsOK Q r.1 := by
   unfold GenOpaqueTypeParams.mkOpaqueSubst
   exact .bind (Post.true _) fun _ _ => .pure fun p md h => by
     simp [GenOpaqueTypeParams.opaqueTypes, Decl.opaqueType] at h
 
-/-- Replacing the type parameters of a procedure meeting `BracketPre` gives declarations whose
-    procedures meet it. -/
+/-- Replacing the type parameters of a procedure meeting `Q`, a property substituting types in
+    a procedure keeps, gives declarations whose procedures meet it. -/
 private theorem genOpaqueProc_post (taken : Std.HashSet String) {proc : Procedure}
-    (md : MetaData Expression) (hp : BracketPre proc) :
-    Post (GenOpaqueTypeParams.genOpaqueProc taken proc md) ProcsOK := by
+    {Q : Procedure → Prop} (hQ : ∀ S p, Q p → Q (GenOpaqueTypeParams.substProc S p))
+    (md : MetaData Expression) (hp : Q proc) :
+    Post (GenOpaqueTypeParams.genOpaqueProc taken proc md) (ProcsOK Q) := by
   unfold GenOpaqueTypeParams.genOpaqueProc
   dsimp only
   split
   · exact .pure fun q _ h => by simp only [List.mem_singleton, Decl.proc.injEq] at h; exact h.1 ▸ hp
-  · refine .bind (mkOpaqueSubst_post _ _ _) fun r hr => .pure fun q md' h => ?_
+  · refine .bind (mkOpaqueSubst_post (Q := Q) _ _ _) fun r hr => .pure fun q md' h => ?_
     rcases List.mem_append.1 h with h | h
     · exact hr q md' h
     · simp only [List.mem_singleton, Decl.proc.injEq] at h
-      exact h.1 ▸ substProc_bracketPre _ hp
+      exact h.1 ▸ hQ _ _ hp
 
-/-- Appending declarations whose procedures meet `BracketPre` keeps them meeting it. -/
-private theorem procsOK_append {acc : Array Decl} {ds : List Decl} (ha : ProcsOK acc.toList)
-    (hd : ProcsOK ds) : ProcsOK (acc ++ ds.toArray).toList := fun q md h => by
+/-- Appending declarations whose procedures meet `Q` keeps them meeting it. -/
+private theorem procsOK_append {Q : Procedure → Prop} {acc : Array Decl} {ds : List Decl}
+    (ha : ProcsOK Q acc.toList) (hd : ProcsOK Q ds) : ProcsOK Q (acc ++ ds.toArray).toList :=
+  fun q md h => by
   have h' : Decl.proc q md ∈ acc.toList ∨ Decl.proc q md ∈ ds := by simpa using h
   exact h'.elim (ha q md) (hd q md)
 
 /-- Replacing the type parameters of a lemma gives no procedure. -/
 private theorem genOpaqueLemma_post (taken : Std.HashSet String) (l : Lemma)
-    (md : MetaData Expression) : Post (GenOpaqueTypeParams.genOpaqueLemma taken l md) ProcsOK := by
+    (md : MetaData Expression) {Q : Procedure → Prop} :
+    Post (GenOpaqueTypeParams.genOpaqueLemma taken l md) (ProcsOK Q) := by
   unfold GenOpaqueTypeParams.genOpaqueLemma
   dsimp only
   split
   · exact .pure fun q _ h => by simp at h
-  · exact .bind (mkOpaqueSubst_post _ _ _) fun r hr => .pure fun q md' h => by
+  · exact .bind (mkOpaqueSubst_post (Q := Q) _ _ _) fun r hr => .pure fun q md' h => by
       rcases List.mem_append.1 h with h | h
       · exact hr q md' h
       · simp at h
 
-/-- `runAvoiding` returns a program whose procedures meet `BracketPre` when the input's do. -/
+/-- `runAvoiding` returns a program whose procedures meet `Q`, a property substituting types in
+    a procedure keeps, when the input's do. -/
 private theorem runAvoiding_post (taken : Std.HashSet String) {p : Program}
-    (hP : EveryProc BracketPre p) :
-    Post (GenOpaqueTypeParams.runAvoiding taken p) (EveryProc BracketPre) := by
+    {Q : Procedure → Prop} (hQ : ∀ S p, Q p → Q (GenOpaqueTypeParams.substProc S p))
+    (hP : EveryProc Q p) :
+    Post (GenOpaqueTypeParams.runAvoiding taken p) (EveryProc Q) := by
   unfold GenOpaqueTypeParams.runAvoiding
-  refine .bind (Post.foldlM (fun acc : Array Decl => ProcsOK acc.toList) _ (fun acc d hd ha => ?_)
-    #[] nofun) fun out hout => .pure hout
-  have hpush : ProcsOK (acc.push d).toList := by
+  refine .bind (Post.foldlM (fun acc : Array Decl => ProcsOK Q acc.toList) _
+    (fun acc d hd ha => ?_) #[] nofun) fun out hout => .pure hout
+  have hpush : ProcsOK Q (acc.push d).toList := by
     simpa only [Array.push_eq_append] using
       procsOK_append (ds := [d]) ha fun q md h => hP q md (List.mem_singleton.1 h ▸ hd)
   split
@@ -123,17 +131,18 @@ private theorem runAvoiding_post (taken : Std.HashSet String) {p : Program}
     · exact .pure hpush
     · split
       · exact .throw
-      · exact .bind (genOpaqueProc_post _ _ (hP _ _ hd)) fun _ hc => .pure (procsOK_append ha hc)
+      · exact .bind (genOpaqueProc_post _ hQ _ (hP _ _ hd)) fun _ hc =>
+          .pure (procsOK_append ha hc)
   · exact .bind (genOpaqueLemma_post _ _ _) fun _ hc => .pure (procsOK_append ha hc)
   · exact .pure hpush
 
 /-- Closing the type variables of lemmas keeps every procedure. -/
 private theorem closeLemmaTypeVarsAvoiding_procs (taken : Std.HashSet String) {p : Program}
-    (hP : EveryProc BracketPre p) :
-    EveryProc BracketPre (GenOpaqueTypeParams.closeLemmaTypeVarsAvoiding taken p) := by
+    {Q : Procedure → Prop} (hP : EveryProc Q p) :
+    EveryProc Q (GenOpaqueTypeParams.closeLemmaTypeVarsAvoiding taken p) := by
   unfold GenOpaqueTypeParams.closeLemmaTypeVarsAvoiding
-  have key : ∀ (l : List Decl) (acc : Array Decl) (t : Std.HashSet String), ProcsOK l →
-      ProcsOK acc.toList → ProcsOK (l.foldl (init := (acc, t)) fun (acc, taken) d =>
+  have key : ∀ (l : List Decl) (acc : Array Decl) (t : Std.HashSet String), ProcsOK Q l →
+      ProcsOK Q acc.toList → ProcsOK Q (l.foldl (init := (acc, t)) fun (acc, taken) d =>
         match d with
         | .lemma l md =>
           let (ds, taken) := (match (annotTyVars l.e).eraseDups with
@@ -152,7 +161,7 @@ private theorem closeLemmaTypeVarsAvoiding_procs (taken : Std.HashSet String) {p
     | nil => exact fun _ _ _ h => h
     | cons d l ih =>
       intro acc t hl ha
-      have hl' : ProcsOK l := fun q md h => hl q md (List.mem_cons_of_mem _ h)
+      have hl' : ProcsOK Q l := fun q md h => hl q md (List.mem_cons_of_mem _ h)
       rw [List.foldl_cons]
       refine ih _ _ hl' ?_
       cases d with
@@ -170,11 +179,12 @@ private theorem closeLemmaTypeVarsAvoiding_procs (taken : Std.HashSet String) {p
 private theorem run_get_bind {α : Type} (f : CoreTransformState → CoreTransformM α)
     (s : CoreTransformState) : (get >>= f).run s = (f s).run s := rfl
 
-/-- **Replacing type parameters by opaque types keeps `BracketPre` of every procedure**: the
-    pass substitutes types in procedures, which keeps their parameter names, the variables of
-    their contracts and their CFG labels, and adds only type declarations and lemmas. -/
-theorem genOpaqueTypeParams_keeps_bracketPre :
-    PhaseKeeps genOpaqueTypeParamsPipelinePhase (EveryProc BracketPre) := by
+/-- **Replacing type parameters by opaque types keeps every property of every procedure that
+    substituting types in a procedure keeps** (`GenOpaqueTypeParams.substProc`): the pass
+    substitutes types in procedures and adds only type declarations and lemmas. -/
+theorem genOpaqueTypeParams_keeps_everyProc (Q : Procedure → Prop)
+    (hQ : ∀ S p, Q p → Q (GenOpaqueTypeParams.substProc S p)) :
+    PhaseKeeps genOpaqueTypeParamsPipelinePhase (EveryProc Q) := by
   intro prog out hr hP q md hq
   obtain ⟨s, s', b, h⟩ := hr
   have e : genOpaqueTypeParamsPipelinePhase.transform prog = get >>= fun st =>
@@ -187,11 +197,18 @@ theorem genOpaqueTypeParams_keeps_bracketPre :
   rw [e, run_get_bind] at h
   obtain ⟨_, _, _, out₀, h₀, -, hout⟩ := withClaimedPrefixes_run h
   have hpost : ∀ avoid extra,
-      Post (genOpaqueTypeParams prog avoid extra) fun r => EveryProc BracketPre r.2 :=
-    fun _ _ => .bind (runAvoiding_post _ hP) fun _ hw =>
+      Post (genOpaqueTypeParams prog avoid extra) fun r => EveryProc Q r.2 :=
+    fun _ _ => .bind (runAvoiding_post _ hQ hP) fun _ hw =>
       .pure (closeLemmaTypeVarsAvoiding_procs _ hw)
   rw [hout] at hq
   exact hpost _ _ _ _ _ h₀ q md hq
+
+/-- **Replacing type parameters by opaque types keeps `BracketPre` of every procedure**: the
+    pass substitutes types in procedures, which keeps their parameter names, the variables of
+    their contracts and their CFG labels, and adds only type declarations and lemmas. -/
+theorem genOpaqueTypeParams_keeps_bracketPre :
+    PhaseKeeps genOpaqueTypeParamsPipelinePhase (EveryProc BracketPre) :=
+  genOpaqueTypeParams_keeps_everyProc _ fun S _ hp => substProc_bracketPre S hp
 
 end -- public section
 

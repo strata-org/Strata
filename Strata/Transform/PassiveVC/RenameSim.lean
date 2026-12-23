@@ -370,14 +370,9 @@ theorem SimRun.claim {σs : SemanticStore Expression} {m : IncMap Expression}
       simp only [List.append_nil] at he
       cases hc with
       | eval_assert =>
-        obtain ⟨e', rfl, hev⟩ := himg
-        rcases evs with _ | ⟨_, evs⟩
-        rotate_left
-        · simp at he
-        simp only [List.nil_append, List.cons.injEq, and_true] at he
-        subst he
-        refine ⟨[], _, out, m, rfl, (fun _ _ _ h => nomatch h), ?_, ⟨e', rfl⟩⟩
-        exact hev.trans hf
+        obtain ⟨-, h2⟩ := List.append_inj' (he.symm.trans List.singleton_append.symm) rfl
+        cases h2
+        exact hf.elim
       | eval_check | eval_cover =>
         obtain ⟨e', rfl, hev⟩ := himg
         rcases evs with _ | ⟨_, evs⟩

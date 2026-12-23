@@ -287,6 +287,14 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
   | clean {start : CoreConfig} {evs : Trace Expression} {mid : CoreConfig} :
       StepStmtStarE Expression (EvalCommandE π) start evs mid →
       CoreInterruptedSound π start evs
+  /-- A run that stops inside a step, on its check `.check a`, before the assumption of the same
+      condition that the step emits after it: an assertion's step emits its check and then its
+      assumption, and a run may stop on the check. -/
+  | inStep {start : CoreConfig} {outerEvs : Trace Expression} {C C' : CoreConfig}
+      {pre : Trace Expression} {a : EventArg Expression} :
+      StepStmtStarE Expression (EvalCommandE π) start outerEvs C →
+      StepStmtE Expression (EvalCommandE π) C (pre ++ [.check a, .assume a]) C' →
+      CoreInterruptedSound π start (outerEvs ++ pre ++ [.check a])
   | inCall {start : CoreConfig} {outerEvs : Trace Expression} {C : CoreConfig}
       {env : Imperative.Env Expression} {pn : String} {tyArgs : Option (List Expression.Ty)}
       {args : List (Imperative.CallArg Expression)} {md : Imperative.MetaData Expression}
@@ -441,6 +449,7 @@ private theorem coreInterruptedSound_of_generic {start : CoreConfig} {evs : Trac
     CoreInterruptedSound π start evs := by
   induction h with
   | clean h => exact .clean h
+  | inStep a b => exact .inStep a b
   | inCall a b c d e _ ih =>
     exact .inCall a b c d ((callEntry_iff ..).2 e) ih
   | inCallCfg a b c d e f =>
@@ -460,6 +469,7 @@ private theorem coreInterruptedSound_toGeneric {start : CoreConfig} {evs : Trace
     Calls.InterruptedSound π start evs := by
   induction h with
   | clean h => exact .clean h
+  | inStep a b => exact .inStep a b
   | inCall a b c d e _ ih =>
     exact .inCall a b c d ((callEntry_iff ..).1 e) ih
   | inCallCfg a b c d e f =>
@@ -832,8 +842,8 @@ theorem coreInterruptedSound_flatPrefix_of_targetReached
     {start : CoreConfig} {evs : Trace Expression}
     (h : CoreInterruptedSound π start evs)
     {ev : Event Expression} (hmem : ev ∈ evs) (hreach : Calls.targetReachedE target ev = true) :
-    ∃ evs' final, StepStmtStarE Expression (EvalCommandE π)
-        start evs' final ∧ ev ∈ evs' ∧ evs' <+: evs := by
+    ∃ evs' post final, StepStmtStarE Expression (EvalCommandE π)
+        start (evs' ++ post) final ∧ Imperative.AfterLast evs' post ∧ ev ∈ evs' ∧ evs' <+: evs := by
   apply Calls.interruptedSound_flatPrefix_of_targetReached _ target <;>
       simp_all [coreInterruptedSound_iff]
 
@@ -847,7 +857,10 @@ theorem coreInterruptedSound_flat_of_targetReached
     (h : CoreInterruptedSound π start evs)
     {ev : Event Expression} (hmem : ev ∈ evs) (hreach : Calls.targetReachedE target ev = true) :
     ∃ evs' final, StepStmtStarE Expression (EvalCommandE π)
-        start evs' final ∧ ev ∈ evs' := by grind [coreInterruptedSound_flatPrefix_of_targetReached]
+        start evs' final ∧ ev ∈ evs' := by
+  obtain ⟨evs', post, final, R, -, hm, -⟩ :=
+    coreInterruptedSound_flatPrefix_of_targetReached π target hπ h hmem hreach
+  exact ⟨_, final, R, List.mem_append_left _ hm⟩
 
 /-- **`ReplaySound` for Core**: a genuine counterexample reaches the target failure under the
     reference relation, provided every procedure of `π` passes Core's call checks (`ProcsOk`),

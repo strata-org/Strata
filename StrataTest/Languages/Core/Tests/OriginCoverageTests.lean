@@ -333,8 +333,8 @@ private def reachedTwiceText :=
 program Core;
 procedure P() {
   b: {
-    assert [live]: true;
-    assert [dead]: true;
+    check [live]: true;
+    check [dead]: true;
     exit b;
   }
 };
@@ -434,9 +434,9 @@ private def copiesText :=
 #strata
 program Core;
 procedure P() {
-  assert [live]: true;
-  assert [d1]: true;
-  assert [d2]: true;
+  check [live]: true;
+  check [d1]: true;
+  check [d2]: true;
 };
 #end
 
@@ -503,9 +503,9 @@ private def deadTwiceText :=
 program Core;
 procedure P() {
   b: {
-    assert [live]: true;
+    check [live]: true;
     exit b;
-    assert [dead]: true;
+    check [dead]: true;
   }
 };
 #end
@@ -847,7 +847,7 @@ private def deadPlainLiveKeyed : Core.Program :=
   let md : Imperative.MetaData Core.Expression := #[]
   let marked := md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}x") (.msg "x@1")
   procOf [.block "L" [.exit "L" md, assertFalse "t" md] md,
-    .cmd (.cmd (.assert "t" (.boolConst Core.valueLoc true) marked))]
+    .cmd (.cmd (.check "t" (.boolConst Core.valueLoc true) marked))]
 
 -- The dead `t`'s failure is not reported on the reachable `t`'s line, in any VC generator. The
 -- unknown path is the reachable `t`'s own result, which the written-check matching does not tie to
@@ -1623,7 +1623,7 @@ private def callerCalleeText :=
 #strata
 program Core;
 procedure callee(x : int) {
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 procedure caller() {
   call callee(1);
@@ -1635,7 +1635,7 @@ private def deadCoverCallText :=
 #strata
 program Core;
 procedure Q(x : int) {
-  assert [qa]: int.gt(x, 0);
+  check [qa]: int.gt(x, 0);
   cover [qc]: int.gt(x, 0);
 };
 procedure P() {

@@ -1858,7 +1858,12 @@ theorem Cmd.emittedEvents_readsDefined {P : PureExpr}
   rw [List.all_eq_true] at hreads
   cases command with
   | init | set => simp [Cmd.emittedEvents, Trace.readsDefined]
-  | assert label expr metadata | check label expr metadata | assume label expr metadata
+  | assert label expr metadata =>
+      intro event hevent
+      simp only [Cmd.emittedEvents, List.mem_cons, List.not_mem_nil, or_false] at hevent
+      rcases hevent with rfl | rfl <;>
+      exact fun ident hident => hreads ident (by simpa [Cmd.getVars] using hident)
+  | check label expr metadata | assume label expr metadata
   | cover label expr metadata =>
       intro event hevent
       simp only [Cmd.emittedEvents, List.mem_singleton] at hevent
@@ -1919,7 +1924,11 @@ theorem Cmd.emittedEvents_semanticWF {P : PureExpr}
     Trace.semanticWF (Cmd.emittedEvents P command factory store) := by
   cases command with
   | init | set => simp [Cmd.emittedEvents, Trace.semanticWF]
-  | assert label expr metadata | check label expr metadata | assume label expr metadata
+  | assert label expr metadata =>
+      intro event hevent
+      simp only [Cmd.emittedEvents, List.mem_cons, List.not_mem_nil, or_false] at hevent
+      rcases hevent with rfl | rfl <;> exact ⟨hstore, hcongr⟩
+  | check label expr metadata | assume label expr metadata
   | cover label expr metadata =>
       intro event hevent
       simp only [Cmd.emittedEvents, List.mem_singleton] at hevent

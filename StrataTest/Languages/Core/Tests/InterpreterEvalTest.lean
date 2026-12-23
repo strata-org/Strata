@@ -7,6 +7,7 @@ module
 
 meta import Strata.Languages.Core.InterpreterEval
 meta import Strata.Languages.Core.InterpreterReplay
+meta import Strata.DL.Imperative.BigStep.DesugarAsserts
 
 /-! # Behavioral tests of `EvalM` (`runCoreEval`, `runCoreEvalWith`) at each assert/assume policy,
     of the call-depth limit, and of runs that run out of fuel -/
@@ -171,6 +172,47 @@ private def countLoop : Statement :=
   match (runCoreEval π fuel (.stmt countLoop env0)).1 with
   | .error (.stuck .replayFuelExhausted) => false
   | _ => true
+
+/-! ## An `assert` is checked, then assumed
+
+`assertA` is the `assert` of `x == rhs`. Its run emits the check and then the assumption of the
+condition. Collecting failures with assumptions enforced, a failing `check` is recorded and the
+run goes on, while a failing `assert` is recorded and its assumption stops the run before
+emitting it. A list and
+its desugaring (`Block.desugarAsserts`, each `assert` a `check` and an `assume`) have the same
+trace, failures and stop. -/
+
+private def assertA (label : String) (rhs : Int) : Statement :=
+  .cmd (.cmd (.assert label (.eq default xVar (int rhs)) md))
+
+/-- The kinds and labels of the events of a run at the given policies, in order. -/
+private def traceWith (ap : AssertPolicy) (sp : AssumePolicy) (stmts : List Statement) :
+    List String :=
+  (runCoreEvalWith π (opts ap sp) 100 (.stmts stmts env0)).2.traceRev.reverse.map fun
+    | .assert a => s!"assert {a.label}" | .check a => s!"check {a.label}"
+    | .assume a => s!"assume {a.label}" | .cover a => s!"cover {a.label}"
+
+/-- A failing `assert`, then a `set` and a failing `check`. -/
+private def failThenCheck : List Statement := [assertA "af" 2, setX 3, assertX "c" 5]
+
+-- The default run stops at the failing assertion.
+#guard runCoreEvalFailedLabel π 100 (.stmts failThenCheck env0) == some "af"
+-- Collecting failures with assumptions enforced: the assumption of `af` stops the run.
+#guard traceWith .collect .enforce failThenCheck == ["check af"]
+#guard collectedWith .collect .enforce failThenCheck == ["af"]
+#guard stuckWith .collect .enforce failThenCheck == some (.assumptionFalseUnderReplay "af")
+-- A failing `check` in its place does not stop it: the later failing `check` is recorded too,
+-- the newest first.
+#guard collectedWith .collect .enforce [assertX "cf" 2, setX 3, assertX "c" 5] == ["c", "cf"]
+-- The desugared list runs alike under every policy.
+#guard [(AssertPolicy.halt, AssumePolicy.ignore), (.halt, .enforce), (.collect, .ignore),
+    (.collect, .enforce)].all fun (ap, sp) =>
+  traceWith ap sp (Imperative.Block.desugarAsserts failThenCheck) ==
+      traceWith ap sp failThenCheck &&
+    collectedWith ap sp (Imperative.Block.desugarAsserts failThenCheck) ==
+      collectedWith ap sp failThenCheck &&
+    stuckWith ap sp (Imperative.Block.desugarAsserts failThenCheck) ==
+      stuckWith ap sp failThenCheck
 
 end InterpreterEvalTest
 

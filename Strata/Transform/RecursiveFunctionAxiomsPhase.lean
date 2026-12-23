@@ -41,6 +41,8 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
   maintainsIdentPrefixes := true
   phase.name := "recursiveAxioms"
   requires := factSet![.noPrecondsFromFuncs, .typeAnnotated]
+  -- `noAssertOnlyCheckAssume` is proved, as every fact that reads only procedures: the phase
+  -- changes functions only (`Core.recursiveAxioms_keeps`).
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
@@ -48,7 +50,7 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                        .exitsCovered, .armsHaveObligations, .closedFunctionBodies,
                        .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-                       .triggerOpsInTriggers]
+                       .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
   -- `typeAnnotated`: each generated axiom is a function's body applied to a constructor and
   -- folded by the partial evaluator, so its proof needs the evaluator to keep annotations,
   -- which nothing proves yet. Believed true: the axioms are built from annotated bodies and

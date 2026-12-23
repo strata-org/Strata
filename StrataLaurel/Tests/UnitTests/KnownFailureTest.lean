@@ -26,8 +26,8 @@ meta def cortexInterpretOnly : MultiplePathTestOptions :=
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
-//^^^^^^^^^^^ error: assertion does not hold
+  check true
+//^^^^^^^^^^ error: assertion does not hold
 };
 // current cortex-interpret: missing L3 error: assertion does not hold
 #end
@@ -37,7 +37,7 @@ procedure main() entry opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert false
+  check false
 };
 // current cortex-interpret: extra L3 error: assertion does not hold
 #end
@@ -56,8 +56,8 @@ Occurring but not recorded:
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
-//^^^^^^^^^^^ error: assertion does not hold
+  check true
+//^^^^^^^^^^ error: assertion does not hold
 };
 // current cortex-interpret: extra L3 error: assertion does not hold
 #end
@@ -67,10 +67,10 @@ procedure main() entry opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true;
+  check true;
+//^^^^^^^^^^ error: assertion does not hold
+  check false
 //^^^^^^^^^^^ error: assertion does not hold
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
 };
 // current cortex-interpret: missing L3 error: assertion does not hold
 #end
@@ -89,10 +89,10 @@ Occurring but not recorded:
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true;
+  check true;
+//^^^^^^^^^^ error: assertion does not hold
+  check false
 //^^^^^^^^^^^ error: assertion does not hold
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
 };
 // current cortex-interpret: missing L5 error: assertion does not hold
 #end
@@ -102,10 +102,10 @@ procedure main() entry opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true;
-//^^^^^^^^^^^ error: assertion does not hold
-  assert true
-//^^^^^^^^^^^ error: assertion does not hold
+  check true;
+//^^^^^^^^^^ error: assertion does not hold
+  check true
+//^^^^^^^^^^ error: assertion does not hold
 };
 // current cortex-interpret: missing L5 error: assertion does not hold
 // current cortex-interpret: missing L3 error: assertion does not hold
@@ -125,8 +125,8 @@ Occurring but not recorded:
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
-//^^^^^^^^^^^ error: assertion does not hold
+  check true
+//^^^^^^^^^^ error: assertion does not hold
 };
 // current cortex-interpret: missing L3 e
 #end
@@ -142,10 +142,10 @@ Occurring but not recorded:
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true;
-//^^^^^^^^^^^ error: assertion does not hold
-  assert true
-//^^^^^^^^^^^ error: assertion does not hold
+  check true;
+//^^^^^^^^^^ error: assertion does not hold
+  check true
+//^^^^^^^^^^ error: assertion does not hold
 };
 // current cortex-interpret: missing L3 error: assertion does not hold
 #end
@@ -156,7 +156,7 @@ procedure main() entry opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
+  check true
 };
 // current cortex-interpret: extra L3 error: assertion does not hold
 #end
@@ -168,7 +168,7 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure main() entry opaque modifies * {
   var b: Box<int> := new Box<int>;
-  assert true
+  check true
 };
 // current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation]
 #end
@@ -189,7 +189,7 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure main() entry opaque modifies * {
   var b: Box<int> := new Box<int>;
-  assert true
+  check true
 };
 // current cortex-interpret: fails Cortex does not support arrays
 #end
@@ -210,7 +210,7 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure main() entry opaque modifies * {
   var b: Box<int> := new Box<int>;
-  assert true
+  check true
 };
 // current cortex-interpret: fails cortex-interpret:
 #end
@@ -231,7 +231,7 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure main() entry opaque modifies * {
   var b: Box<int> := new Box<int>;
-  assert true
+  check true
 };
 // current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types
 #end
@@ -250,8 +250,8 @@ Occurring but not recorded:
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
-//^^^^^^^^^^^ error: assertion 1 does not hold
+  check true
+//^^^^^^^^^^ error: assertion 1 does not hold
 };
 // current cortex-interpret: missing L3 error: assertion 2 does not hold
 #end
@@ -262,7 +262,7 @@ procedure main() entry opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
+  check true
 };
 // current interpret: fails out of fuel
 #end
@@ -273,7 +273,7 @@ procedure main() entry opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
+  check true
 };
 // current cortex-interpret: out of fuel
 #end
@@ -284,7 +284,7 @@ procedure main() entry opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
+  check true
 };
 // current cortex-interpret: fails Cortex does not support generic composite
 #end
@@ -296,7 +296,7 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure main() opaque modifies * {
   var b: Box<int> := new Box<int>;
-  assert true
+  check true
 };
 // current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types]
 #end
@@ -307,7 +307,7 @@ procedure main() opaque modifies * {
 #strata
 program Laurel;
 procedure main() opaque {
-  assert true
+  check true
 };
 // current cortex-verify: fails Cortex does not support generic composite
 #end
@@ -318,7 +318,7 @@ procedure main() opaque {
 #strata
 program Laurel;
 procedure main() opaque {
-  assert true
+  check true
 };
 // current cortex-interpret: fails Cortex does not support generic composite
 #end
@@ -329,7 +329,7 @@ procedure main() opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
+  check true
 };
 // current cortex-verify: fails Cortex does not support generic composite
 #end
@@ -341,7 +341,7 @@ program Laurel;
 composite Box<T> { var v: T }
 procedure main() opaque modifies * {
   var b: Box<int> := new Box<int>;
-  assert true
+  check true
 };
 #end
 
@@ -351,7 +351,7 @@ procedure main() opaque modifies * {
 #strata
 program Laurel;
 procedure main() opaque {
-  assert true
+  check true
 };
 // current cortex-verify: fails Cortex does not support generic composite
 #end
@@ -361,7 +361,7 @@ procedure main() opaque {
 #strata
 program Laurel;
 procedure main() opaque {
-  assert true
+  check true
 };
 #end
 
@@ -371,7 +371,7 @@ procedure main() opaque {
 #strata
 program Laurel;
 procedure main() opaque {
-  assert true
+  check true
 };
 // current cortex-resolve: fails Cortex does not support generic composite
 #end
@@ -382,7 +382,7 @@ procedure main() opaque {
 #strata
 program Laurel;
 procedure main() opaque {
-  assert true
+  check true
 };
 // current cortex-resolve: fails Cortex does not support generic composite
 #end
@@ -393,7 +393,7 @@ procedure main() opaque {
 #strata
 program Laurel;
 procedure main() opaque {
-  assert true
+  check true
 };
 // current cortex-verify: fails Cortex does not support generic composite
 #end
@@ -404,7 +404,7 @@ procedure main() opaque {
 #strata
 program Laurel;
 procedure main() entry opaque {
-  assert true
+  check true
 };
 // current cortex-resolve: fails Cortex does not support generic composite
 #end

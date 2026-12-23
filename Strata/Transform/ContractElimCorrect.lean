@@ -608,16 +608,18 @@ private theorem checkCmds_run {π : String → Option Procedure} {fac : Expressi
       CmdsRun (EvalCommandE π) fac σ (checkCmds l) σ (Calls.assertThenAssumeEvents fac σ id id l)
   | [] => .nil
   | (label, check) :: l => by
-    have ha : CmdsRun (EvalCommandE π) fac σ [.cmd (.assume label check.expr check.md)] σ _ :=
-      .cons (EvalCmdExtE.cmd_sem EvalCmdE.eval_assume) .nil
-    have h := ha.append (checkCmds_run (π := π) (fac := fac) (σ := σ) l)
-    simp only [checkCmds, Calls.assertThenAssumeEvents, ListMap.toList, List.flatMap_cons] at h ⊢
+    have h := checkCmds_run (π := π) (fac := fac) (σ := σ) l
+    simp only [checkCmds, Calls.assertThenAssumeEvents, ListMap.toList, List.map_cons,
+      List.flatMap_cons] at h ⊢
     by_cases hd : check.attr = .Default
-    · have hs := (CmdsRun.cons (E := EvalCommandE π) (fac := fac) (σ := σ) (cs := [])
-        (EvalCmdExtE.cmd_sem (EvalCmdE.eval_check (label := label) (e := check.expr)
-          (md := check.md))) .nil).append h
+    · have hs := CmdsRun.cons (E := EvalCommandE π) (fac := fac) (σ := σ)
+        (EvalCmdExtE.cmd_sem (EvalCmdE.eval_assert (label := label) (e := check.expr)
+          (md := check.md))) h
       simpa [hd] using hs
-    · simpa [hd] using h
+    · have hs := CmdsRun.cons (E := EvalCommandE π) (fac := fac) (σ := σ)
+        (EvalCmdExtE.cmd_sem (EvalCmdE.eval_assume (label := label) (e := check.expr)
+          (md := check.md))) h
+      simpa [hd] using hs
 
 /-- The assumptions of the clauses `l` run from `σ`, emitting their assumption events. -/
 private theorem assumeCmds_run {π : String → Option Procedure} {fac : Expression.Factory} {σ : CoreStore} :
@@ -631,15 +633,17 @@ private theorem assumeCmds_run {π : String → Option Procedure} {fac : Express
     simpa [assumeCmds, Check.assumes, HasPassiveCmds.assume, Calls.assumeEvents,
       ListMap.toList] using h
 
-/-- A check or an assumption command keeps the store and emits its event. -/
+/-- An assertion, a check or an assumption command keeps the store and emits its events. -/
 private theorem passive_inv {π : String → Option Procedure} {fac : Expression.Factory}
     {σ σ' : CoreStore} {c : Cmd Expression} {t : Trace Expression}
-    (hc : (∃ l e md, c = .check l e md) ∨ ∃ l e md, c = .assume l e md)
+    (hc : (∃ l e md, c = .assert l e md) ∨ (∃ l e md, c = .check l e md) ∨
+      ∃ l e md, c = .assume l e md)
     (h : EvalCommandE π fac σ (.cmd c) σ' t) :
     σ' = σ ∧ EvalCmdE (P := Expression) fac σ c σ t := by
   cases h with
   | cmd_sem h =>
-    rcases hc with ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ <;> cases h <;> exact ⟨rfl, by constructor⟩
+    rcases hc with ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ <;> cases h <;>
+      exact ⟨rfl, by constructor⟩
 
 /-- A run of the checks of the clauses `l` keeps the store and emits their events. -/
 theorem checkCmds_inv {π : String → Option Procedure} {fac : Expression.Factory} :
@@ -648,29 +652,25 @@ theorem checkCmds_inv {π : String → Option Procedure} {fac : Expression.Facto
       σ' = σ ∧ t = Calls.assertThenAssumeEvents fac σ id id l
   | [], σ, σ', t, h => by cases h; exact ⟨rfl, rfl⟩
   | (label, check) :: l, σ, σ', t, h => by
-    simp only [checkCmds, ListMap.toList, List.flatMap_cons] at h
-    obtain ⟨σ₁, e₁, e₂, rfl, h₁, h₂⟩ := CmdsRun.append_inv h
-    have hfirst : σ₁ = σ ∧ e₁ = (if check.attr = .Default then
-        [Event.check ⟨fac, σ, label, check.expr, check.md⟩] else []) ++
-        [Event.assume ⟨fac, σ, label, check.expr, check.md⟩] := by
-      by_cases hd : check.attr = .Default
-      · simp only [hd, ite_true, List.cons_append, List.nil_append] at h₁ ⊢
-        cases h₁ with
-        | cons ha hr =>
+    simp only [checkCmds, ListMap.toList, List.map_cons] at h
+    cases h with
+    | cons ha hr =>
+      rename_i σ₁ e₁ e₂
+      have hfirst : σ₁ = σ ∧ e₁ = (if check.attr = .Default then
+          [Event.check ⟨fac, σ, label, check.expr, check.md⟩] else []) ++
+          [Event.assume ⟨fac, σ, label, check.expr, check.md⟩] := by
+        by_cases hd : check.attr = .Default
+        · simp only [hd, ite_true] at ha
           obtain ⟨rfl, ha'⟩ := passive_inv (.inl ⟨_, _, _, rfl⟩) ha
-          cases hr with
-          | cons hb hr' =>
-            obtain ⟨rfl, hb'⟩ := passive_inv (.inr ⟨_, _, _, rfl⟩) hb
-            cases hr'; cases ha'; cases hb'; exact ⟨rfl, rfl⟩
-      · simp only [hd, ite_false, List.nil_append] at h₁ ⊢
-        cases h₁ with
-        | cons hb hr' =>
-          obtain ⟨rfl, hb'⟩ := passive_inv (.inr ⟨_, _, _, rfl⟩) hb
-          cases hr'; cases hb'; exact ⟨rfl, rfl⟩
-    obtain ⟨rfl, rfl⟩ := hfirst
-    obtain ⟨rfl, rfl⟩ := checkCmds_inv l h₂
-    refine ⟨rfl, ?_⟩
-    simp [Calls.assertThenAssumeEvents, ListMap.toList]
+          cases ha'; simp [hd]
+        · simp only [hd, ite_false] at ha
+          obtain ⟨rfl, ha'⟩ := passive_inv (.inr (.inr ⟨_, _, _, rfl⟩)) ha
+          cases ha'; simp [hd]
+      obtain ⟨rfl, hev⟩ := hfirst
+      obtain ⟨rfl, rfl⟩ := checkCmds_inv l hr
+      refine ⟨rfl, ?_⟩
+      rw [hev]
+      simp [Calls.assertThenAssumeEvents, ListMap.toList]
 
 /-- A run of the assumptions of the clauses `l` keeps the store and emits their events. -/
 private theorem assumeCmds_inv {π : String → Option Procedure} {fac : Expression.Factory} :
@@ -682,7 +682,7 @@ private theorem assumeCmds_inv {π : String → Option Procedure} {fac : Express
       List.map_cons] at h
     cases h with
     | cons hb hr =>
-      obtain ⟨rfl, hb'⟩ := passive_inv (.inr ⟨_, _, _, rfl⟩) hb
+      obtain ⟨rfl, hb'⟩ := passive_inv (.inr (.inr ⟨_, _, _, rfl⟩)) hb
       cases hb'
       obtain ⟨rfl, rfl⟩ := assumeCmds_inv l hr
       exact ⟨rfl, by simp [Calls.assumeEvents, ListMap.toList]⟩

@@ -257,6 +257,7 @@ def functionInliningPipelinePhase (maxDepth : Option Nat := none) : PipelinePhas
     -- arguments substituted for its parameters, so a body it writes is closed, ground and well
     -- kinded where the inlined one was, at the types the call already had, and carries the
     -- operators it did at their annotations; it adds no trigger and moves none.
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites expressions only.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noPrecondsFromFuncs,
                          .noNondetGuards, .hasObligationForm, .noProcedureContracts,
@@ -264,7 +265,7 @@ def functionInliningPipelinePhase (maxDepth : Option Nat := none) : PipelinePhas
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
                          .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
                          .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     fun prog => do
       -- The program's functions are in the factory for this pass alone: the encoder
       -- environment registers every `.func` itself and rejects a redefinition.

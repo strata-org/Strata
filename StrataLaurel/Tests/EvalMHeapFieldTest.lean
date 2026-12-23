@@ -35,7 +35,7 @@ procedure Unwritten()
   modifies *
 {
   var d: D := new D;
-  assert d#b
+  check d#b
 };
 procedure Written()
   entry
@@ -44,7 +44,7 @@ procedure Written()
 {
   var d: D := new D;
   d#b := true;
-  assert d#b
+  check d#b
 };
 procedure setI(d: D)
   opaque
@@ -61,7 +61,7 @@ procedure ByCall()
   var e: D := new D;
   setI(d);
   e#i := e#i + 1;
-  assert d#i == 3
+  check d#i == 3
 };
 procedure UseBool() returns (r: bool)
   entry

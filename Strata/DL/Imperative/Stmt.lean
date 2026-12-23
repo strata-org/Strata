@@ -212,6 +212,15 @@ mutual
   termination_by (Block.sizeOf ss)
 end
 
+/-- A command other than an `assert`. -/
+@[expose] def CmdExt.isNotAssert {Q : PureExpr} : CmdExt Q → Bool
+  | .cmd (.assert ..) => false
+  | _ => true
+
+/-- No command of the list, at any depth, is an `assert` (`CmdExt.isNotAssert`). -/
+@[expose] def Block.noAsserts {Q : PureExpr} (ss : List (Stmt Q (CmdExt Q))) : Bool :=
+  Block.allCmds CmdExt.isNotAssert ss
+
 ---------------------------------------------------------------------
 
 /-! ### MapExpr

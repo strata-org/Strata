@@ -121,7 +121,7 @@ private theorem br_runS {F : Expression.Factory} :
     simp only [reduceStmt, Command.mapExpr]
     have hr := reduceExpr_eval_typed hΓ hA hc
     exact ⟨_, .cmd .eval_assert,
-      .cons ⟨rfl, rfl, rfl, rfl, hr⟩ .nil,
+      .cons ⟨rfl, rfl, rfl, rfl, hr⟩ (.cons ⟨rfl, rfl, rfl, rfl, reduceExpr_eval⟩ .nil),
       fun σ' ho => by cases ho; exact hΓ⟩
   | _, _, _, _, .cmd (c := .cmd (.check l e md)) h, _, _, hc, hΓ, hA => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv h

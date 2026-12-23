@@ -227,7 +227,7 @@ private theorem gk_stepBase {n : NameSet} (fuel : Nat) (env : @IEnv Expression (
     refine ⟨fun ev hev => gk_emit _ ev ?_, fun _ _ => trivial⟩
     cases k <;> simp only [cmdOKA] at hb <;>
       simp only [Cmd.rEmittedEvents, List.mem_cons, List.not_mem_nil, or_false] at hev <;>
-      subst hev <;> exact ⟨hn.2.2.2.2, hn.2.2.2.1 ▸ hb, hn.2.1, hn.2.2.2.1⟩
+      rcases hev with rfl | rfl <;> exact ⟨hn.2.2.2.2, hn.2.2.2.1 ▸ hb, hn.2.1, hn.2.2.2.1⟩
   unfold stepBase
   refine ForkM.Triple.bind hstore fun σ' => ?_
   dsimp only

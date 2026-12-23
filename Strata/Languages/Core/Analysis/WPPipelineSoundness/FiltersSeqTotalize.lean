@@ -256,12 +256,13 @@ theorem seqTotalize_coverage {moreFns : Lambda.Factory CoreLParams}
     (internalNames_totDecls (totReady_of_inv hinv).noCfg) hcov
 
 /-- **`seqTotalize` meets its obligation** (`SeqTotalizeSound`), with no hypothesis: from
-    `.callFree` with expanding standard models it carries every specification back to the entry
-    with its name, keeping every lemma, and ends in `.totalized`. -/
+    `.callFree` with expanding standard models, on a program without `assert`, it carries every
+    specification back to the entry with its name, keeping every lemma, and ends in
+    `.totalized`. -/
 theorem seqTotalize_obligation : SeqTotalizeSound := by
-  refine ⟨fun s p s' p' ⟨hinv, _⟩ hrun => ?_, fun s p s' p' ⟨hinv, hme⟩ hrun => ?_⟩
+  refine ⟨fun s p s' p' ⟨⟨hinv, _⟩, hna⟩ hrun => ?_, fun s p s' p' ⟨⟨hinv, hme⟩, _⟩ hrun => ?_⟩
   · obtain ⟨rfl, rfl⟩ := seqTotalize_runs hrun
-    exact tot_routesSpecs (totReady_of_inv hinv)
+    exact tot_routesSpecs (totReady_of_inv hinv) hna
   · have hM := seqTotalize_modelsExpand _ s s' p p' hinv hme hrun
     have hC := fun ht => seqTotalize_coverage hinv (hinv.1.prefixesCovered ht) hrun
     obtain ⟨rfl, rfl⟩ := seqTotalize_runs hrun

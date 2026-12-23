@@ -26,6 +26,7 @@ Key definitions:
 * `obsEval`: the `InterpObs` observation of `EvalM`.
 
 Key theorems: the `evalRun` run lemmas `evalRun_pure`, `evalRun_throw`, `evalRun_read_bind`,
+`evalRun_get_bind`,
 and `evalRun_emit_trace` (a successful `emit` prepends its event to the trace).
 
 Whole-run soundness of Core's `EvalM` and `ReplayM` runs (`runInterpEval_sound`,
@@ -60,6 +61,11 @@ theorem evalRun_read_bind {α : Type} (f : EvalOpts → EvalM α) (opts : EvalOp
     (st : EvalState) :
     evalRun ((read : EvalM EvalOpts) >>= f) opts st = evalRun (f opts) opts st := (rfl)
 
+/-- `evalRun` of `get >>= f` runs `f` at the current state. -/
+theorem evalRun_get_bind {α : Type} (f : EvalState → EvalM α) (opts : EvalOpts)
+    (st : EvalState) :
+    evalRun ((get : EvalM EvalState) >>= f) opts st = evalRun (f st) opts st := (rfl)
+
 /-- `evalRun` of an engine `throw r` fails with `r`, state unchanged. -/
 theorem evalRun_throw {α : Type} (r : StopReason) (opts : EvalOpts) (st : EvalState) :
     evalRun (throw r : EvalM α) opts st = (.error r, st) := (rfl)
@@ -84,8 +90,8 @@ theorem evalRun_emit_trace (ev : IEvent Expression) (opts : EvalOpts) (st st' : 
     (u : Unit) (h : evalRun (InterpEffects.emit (P := Expression) (m := EvalM) ev) opts st
         = (.ok u, st')) :
     st'.traceRev = ev :: st.traceRev := by
-  simp only [InterpEffects.emit, evalRun_read_bind] at h
-  (repeat' split at h) <;> cases h <;> rfl
+  cases ev <;> simp only [InterpEffects.emit, evalRun_read_bind, evalRun_get_bind] at h <;>
+    (repeat' split at h) <;> cases h <;> rfl
 
 /-- `EvalM`'s `choose` returns `evalDefaultChoice` under `ChoicePolicy.pickDefault` if defined,
     else fails; the state is unchanged. -/

@@ -230,7 +230,7 @@ private theorem cmd_sim {F : Expression.Factory} {σ σ' : SemanticStore Express
     have heq := eval_subst_eq (S := S) hQ hσ hA hc
     exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, fun _ => by
       show _ = _ ↔ _ = _
-      rw [heq]⟩ .nil, hσ⟩
+      rw [heq]⟩ (.cons ⟨rfl, rfl, fun _ => LExpr.denoteEval_applyTypeSubst hQ⟩ .nil), hσ⟩
   | eval_check =>
     have heq := eval_subst_eq (S := S) hQ hσ hA hc
     exact ⟨_, .eval_check, .cons ⟨rfl, rfl, fun _ => by
@@ -723,8 +723,10 @@ private theorem cmd_psim (hP : PB hσ S_t S_s Ft Fs) (hTyp : ∀ e ty, Typ e ty 
     simp only [Core.Statement.Cmd.subst, Cmd.typedDefinedVars] at h ⊢
     cases h with
     | eval_assert =>
-      refine ⟨σt, _, .eval_assert, hst, .cons ⟨rfl, rfl, fun _ => ?_⟩ .nil, ?_, ?_⟩
+      refine ⟨σt, _, .eval_assert, hst, .cons ⟨rfl, rfl, fun _ => ?_⟩
+        (.cons ⟨rfl, rfl, fun _ => ?_⟩ .nil), ?_, ?_⟩
       · exact (cond_iff hP hst hwft hwfs hσt hσs hA (hTyp _ _ hc) true).symm
+      · exact (cond_iff hP hst hwft hwfs hσt hσs hA (hTyp _ _ hc) true).mpr
       · exact hσt
       · exact hσs
   | check l e md =>
