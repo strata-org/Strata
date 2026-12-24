@@ -167,6 +167,39 @@ def order (procedures : List Wire.Procedure) : List String :=
 #guard (facts [chain 200 true]).map (·.2) == some 2
 #guard (facts [chain 200 false]).map (·.2) == some 2
 
+/-! A fact that travels along a loop's back edge. In the loop `b1 → b2 → b1`,
+`b1` branches on `c` and `b2` reads `y`, and no command assigns either, so both
+are live on entry to `b2`: `y` because `b2` reads it, and `c` only because `b2`
+jumps back to `b1`. The postorder visits `b2` before `b1`, so `c` reaches `b2`
+in the second sweep, and a third confirms the sets. The sets printed are the
+least fixpoint, which every order that visits every block reaches; listing the
+blocks in the other order changes neither the sets nor the number of sweeps. -/
+
+/-- The loop body above, entered at `b0`, listed in control-flow order or
+reversed. -/
+def backEdge (reversed : Bool) : Wire.Procedure :=
+  let blocks := [
+    blk "b0" [decl "x" 0] (.goto "b1" (at_ 1)),
+    blk "b1" [] (.condGoto (v "c") "b2" "b3" (at_ 2)),
+    blk "b2" [.set "x" (some (v "y")) (at_ 3)] (.goto "b1" (at_ 4)),
+    blk "b3" [.set "r" (some (v "x")) (at_ 5)] (.finish (at_ 6))]
+  let p := proc "backEdge" [] [("r", int)] (if reversed then blocks.reverse else blocks)
+  { p with body := p.body.map fun bd => { bd with entry := "b0" } }
+
+/--
+info: b0: in [c, y] out [c, x, y] handlers []
+b1: in [c, x, y] out [c, x, y] handlers []
+b2: in [c, y] out [c, x, y] handlers []
+b3: in [x] out [r] handlers []
+-/
+#guard_msgs in
+#eval showLive [backEdge false]
+
+#guard (facts [backEdge false]).isSome
+#guard (facts [backEdge true]).map (·.1) == (facts [backEdge false]).map (·.1)
+#guard (facts [backEdge false]).map (·.2) == some 3
+#guard (facts [backEdge true]).map (·.2) == some 3
+
 /-! The order on a small body entered at `b0`, with a loop `b1 → b2 → b1`, a
 handler `h` that covers `b2` and that no transfer reaches, and a block `u`,
 listed first, that no run reaches and that jumps to `b4`. Each block comes
