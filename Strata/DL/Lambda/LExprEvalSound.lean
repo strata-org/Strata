@@ -269,7 +269,7 @@ theorem eval_StepStar
     · exact ⟨_, StepStar_to_substFvarsFromEnv F env e, rfl⟩
   | succ fuel ih =>
     simp only [LExpr.eval, LExpr.List_map_fst_map_eval,
-      LExpr.List_all_snd_isValueTrue_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
+      LExpr.List_all_snd_isFull_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
     split
     · -- A value (`isValue`): eval returns e
       rename_i h_value

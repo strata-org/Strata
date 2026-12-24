@@ -256,21 +256,32 @@ Classification of partial evaluation outcome.
 - `outOfFuel`: ran out of fuel before reaching a normal form.
 - `value`: the result is a value (satisfies `isValue`).
   The Boolean flag `everyStepFullyReduced` records whether every recursive
-  invocation of `eval` performed by the current call itself returned
-  `.value true` — i.e. whether the entire evaluation was fully reduced end
-  to end, with no `.nonvalue`/`.outOfFuel`/`.value false` subterm masked.
+  invocation of `eval` performed by the current call itself returned a
+  fuel-stable result (`.value true` or `.stuck`, see `isFull`); when it is
+  `true`, evaluating with more fuel gives the same result.
 - `nonvalue`: evaluation terminated (not out of fuel) but the result is not a
   value.
+- `stuck`: evaluation terminated at a result that is not a value, and every
+  recursive invocation of `eval` it depends on returned `.value true` or `.stuck`,
+  so evaluating with more fuel gives the same result (e.g. a call of a function
+  with neither a body nor a concrete evaluator on values).
 -/
 inductive EvalResult where
   | outOfFuel
   | value (everyStepFullyReduced : Bool)
   | nonvalue
+  | stuck
 
-/-- Was `r` produced by an evaluation whose every recursive `eval` call itself
-    returned `.value true`? -/
+/-- Is `r` the result `.value true`? -/
 def EvalResult.isValueTrue : EvalResult → Bool
   | .value true => true
+  | _ => false
+
+/-- Is `r` a fuel-stable result, `.value true` or `.stuck`: one that evaluating with
+    more fuel does not change? -/
+def EvalResult.isFull : EvalResult → Bool
+  | .value true => true
+  | .stuck => true
   | _ => false
 
 /-- Is `r` a `.value _`? -/
@@ -278,9 +289,12 @@ def EvalResult.isValue : EvalResult → Bool
   | .value _ => true
   | _ => false
 
+/-- `r` when `b` holds; otherwise `r` with its fuel stability dropped: `.value _`
+    becomes `.value false` and `.stuck` becomes `.nonvalue`. -/
 def EvalResult.combineValueFlag (r : EvalResult) (b : Bool) : EvalResult :=
   match r with
   | .value b' => .value (b' && b)
+  | .stuck => if b then .stuck else .nonvalue
   | _ => r
 
 @[expose] def combineEvalResValueFlag {α : Type} (b : Bool) (p : α × EvalResult) : α × EvalResult :=
@@ -299,6 +313,16 @@ def EvalResult.combineValueFlag (r : EvalResult) (b : Bool) : EvalResult :=
     (g : α → β × EvalResult) :
     (List.map g args).all (fun r => r.snd.isValueTrue) =
     args.all (fun a => (g a).snd.isValueTrue) := by
+  induction args with
+  | nil => rfl
+  | cons a as ih => simp [ih]
+
+/-- All results of `args.map g` are fuel-stable (`isFull`) iff `(g a).snd` is for every
+    `a ∈ args`. -/
+@[simp] theorem List_all_snd_isFull_map_eval {α β : Type} (args : List α)
+    (g : α → β × EvalResult) :
+    (List.map g args).all (fun r => r.snd.isFull) =
+    args.all (fun a => (g a).snd.isFull) := by
   induction args with
   | nil => rfl
   | cons a as ih => simp [ih]
@@ -346,7 +370,7 @@ def eval (n : Nat) (F : FactoryG TBase L) (env : S) (e : (LExpr TBase.mono L))
         | some (a, rest, ceval) => evalShortCircuit n' F env e op_expr a rest ceval
         | none =>
           let argResults := args.map (fun a => eval n' F env a)
-          let argsAllFull := argResults.all (fun r => r.snd.isValueTrue)
+          let argsAllFull := argResults.all (fun r => r.snd.isFull)
           let args := argResults.map Prod.fst
           let constrArgAt (idx : Option Nat) :=
             match idx with
@@ -383,17 +407,20 @@ def eval (n : Nat) (F : FactoryG TBase L) (env : S) (e : (LExpr TBase.mono L))
                 -- applications) of value arguments are values (e.g.
                 -- `Cons (1+1) nil` rebuilds to `Cons 2 nil`, which is a value).
                 -- `isValue` alone decides value-hood; `argsAllFull` tempers
-                -- the every-step-fully-reduced bit as everywhere else.
+                -- the every-step-fully-reduced bit as everywhere else. A
+                -- rebuilt call that is not a value is `.stuck` when its
+                -- arguments are fuel-stable.
                 combineEvalResValueFlag argsAllFull
-                  (rebuilt, if isValue F rebuilt then .value true else .nonvalue)
+                  (rebuilt, if isValue F rebuilt then .value true else .stuck)
               | some ceval =>
                 match ceval rebuilt.metadata op_expr.opTy? args with
                 | .some e' =>
                   combineEvalResValueFlag argsAllFull (eval n' F env e')
                 | .none => (rebuilt, .nonvalue)
             else
-              -- At least one argument in the function call is symbolic.
-              (rebuilt, .nonvalue)
+              -- At least one argument in the function call is symbolic; the
+              -- call is `.stuck` when its arguments are fuel-stable.
+              combineEvalResValueFlag argsAllFull (rebuilt, .stuck)
       | none =>
         -- Not a call of a factory function - go through evalCore
         evalCore n' F env e
@@ -443,7 +470,7 @@ def evalShortCircuit (n' : Nat) (F : FactoryG TBase L) (env : S)
     : LExpr TBase.mono L × EvalResult :=
   let r1 := eval n' F env a
   match (if isValue F r1.fst then ceval e.metadata op_expr.opTy? (r1.fst :: rest) else none) with
-  | some e' => combineEvalResValueFlag r1.snd.isValueTrue (eval n' F env e')
+  | some e' => combineEvalResValueFlag r1.snd.isFull (eval n' F env e')
   | none =>
     (mkApp (T := TBase.mono) e.metadata op_expr (r1.fst :: rest.map (fun x => (eval n' F env x).fst)),
       .nonvalue)
@@ -455,14 +482,16 @@ def evalIte (n' : Nat) (F : FactoryG TBase L) (env : S) (m: TBase.Metadata)
   match c' with
   | .true _ =>
     let (e_out, res_out) := eval n' F env t
-    (e_out, res_out.combineValueFlag cRes.snd.isValueTrue)
+    (e_out, res_out.combineValueFlag cRes.snd.isFull)
   | .false _ =>
     let (e_out, res_out) := eval n' F env f
-    (e_out, res_out.combineValueFlag cRes.snd.isValueTrue)
+    (e_out, res_out.combineValueFlag cRes.snd.isFull)
   | _ =>
-    let t' := (eval n' F env t).fst
-    let f' := (eval n' F env f).fst
-    (.ite m c' t' f', .nonvalue)
+    let tRes := eval n' F env t
+    let fRes := eval n' F env f
+    (.ite m c' tRes.fst fRes.fst,
+      EvalResult.stuck.combineValueFlag
+        (cRes.snd.isFull && tRes.snd.isFull && fRes.snd.isFull))
 
 def evalEq (n' : Nat) (F : FactoryG TBase L) (env : S) (m: TBase.Metadata)
     (e1 e2 : LExpr TBase.mono L) : LExpr TBase.mono L × EvalResult :=
@@ -473,7 +502,7 @@ def evalEq (n' : Nat) (F : FactoryG TBase L) (env : S) (m: TBase.Metadata)
   let e2' := r2.fst
   match eql F e1' e2' with
   | some b => (.const m (.boolConst b),
-      .value (r1.snd.isValueTrue && r2.snd.isValueTrue))
+      .value (r1.snd.isFull && r2.snd.isFull))
   | none => (.eq m e1' e2', .nonvalue)
 
 def evalApp (n' : Nat) (F : FactoryG TBase L) (env : S) (e e1 e2 : LExpr TBase.mono L)
@@ -482,7 +511,7 @@ def evalApp (n' : Nat) (F : FactoryG TBase L) (env : S) (e e1 e2 : LExpr TBase.m
   let r2 := eval n' F env e2
   let e1' := r1.fst
   let e2' := r2.fst
-  let subsFull := r1.snd.isValueTrue && r2.snd.isValueTrue
+  let subsFull := r1.snd.isFull && r2.snd.isFull
   match e1' with
   | .abs mAbs _ _ e1' =>
     let e' := betaReduceWith (fun metaReplacementVar =>
@@ -554,7 +583,7 @@ def run (σ : LState TBase) (e : (LExprM TBase)) : Except String (LExprM TBase) 
   match result.snd with
   | .value _ => .ok result.fst
   | .outOfFuel => .error "out of fuel"
-  | .nonvalue =>
+  | .nonvalue | .stuck =>
     match findStuckRedex σ.config.factory result.fst with
     | some _ => .error "expression contains stuck redex"
     | none => .ok result.fst

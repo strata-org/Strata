@@ -9,6 +9,7 @@ public import Strata.Pipeline.Messages
 meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.ProcedureEval
 meta import Strata.Languages.Core.StatementEval
+meta import Strata.Languages.Core.InterpCompare
 import StrataDDM.Integration.Lean.HashCommands
 
 meta section
@@ -678,6 +679,8 @@ private def runProc (pgm : StrataDDM.Program) (procName : String)
       | none => IO.println "procedure not found"
       | some p =>
         let lhs := p.header.outputs.keys
+        Core.InterpCompare.compareCallIfRequested "program-eval" mode
+          { E with ignoreAssumes } procName lhs args fuel
         let E := Core.Statement.Command.runCall mode lhs procName args fuel { E with ignoreAssumes }
         match E.error with
         | none =>

@@ -21,6 +21,7 @@ public import StrataLaurel.Implementation
 public import Strata.Languages.Core.ProgramEval
 public import Strata.Languages.Core.Verifier
 public import StrataLaurel.Implementation.Interpreter
+public import Strata.Languages.Core.InterpCompare
 
 open Strata
 open Strata.Laurel
@@ -359,6 +360,8 @@ assume makes the assert unreachable) must set `skipCoreInterpreter := true`. -/
     unmapped labels so neither signal is lost. -/
 private def runLaurelInterpretCore (core : Core.Program) (fuel : Nat := 10000) :
     IO (Array Strata.Message) := do
+  Core.InterpCompare.compareEntriesIfRequested "laurel" .execute core
+    (Core.Program.entryProcedures core) fuel (precondChecks := false)
   let outcome ← match Core.Program.interpretEntries .execute core (Core.Program.entryProcedures
       core) fuel with
     | .error diag => throw <| IO.userError s!"interpreter setup failed: {diag.message}"

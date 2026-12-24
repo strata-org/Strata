@@ -221,3 +221,45 @@ procedure fieldTargetInMultiAssign()
   check z == 3
 };
 #end
+
+-- A heap of twelve objects: its map literal holds more than `Core.maxLitSize` constants, which
+-- the concrete run evaluates all the same (`Core.extendUncapped`).
+#eval testLaurelExecution {} <|
+#strata
+program Laurel;
+composite Box {
+  var v: int
+}
+procedure manyBoxes()
+  entry
+  opaque
+  modifies *
+{
+  var b0: Box := new Box;
+  b0#v := 0;
+  var b1: Box := new Box;
+  b1#v := 1;
+  var b2: Box := new Box;
+  b2#v := 2;
+  var b3: Box := new Box;
+  b3#v := 3;
+  var b4: Box := new Box;
+  b4#v := 4;
+  var b5: Box := new Box;
+  b5#v := 5;
+  var b6: Box := new Box;
+  b6#v := 6;
+  var b7: Box := new Box;
+  b7#v := 7;
+  var b8: Box := new Box;
+  b8#v := 8;
+  var b9: Box := new Box;
+  b9#v := 9;
+  var b10: Box := new Box;
+  b10#v := 10;
+  var b11: Box := new Box;
+  b11#v := 11;
+  assert b0#v == 0;
+  assert b11#v == 11
+};
+#end

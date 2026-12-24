@@ -26,7 +26,8 @@ the factory `F` so that they do:
   evaluate on it;
 - a result that is the `ite` chain `select` returns at a key sort that is not canonical is
   decided, when the factory-aware equality of constants (`LConst.eqlIn`) decides each of its key
-  comparisons;
+  comparisons, whose query keys may be any expressions that stand for constants
+  (`LExpr.toConst? F`), such as constructor applications;
 - the map literal `update` returns at such a key sort keeps only the first of the entries whose
   keys `LConst.eqlIn` decides equal to the updated key.
 
@@ -74,13 +75,14 @@ public section
   | .dataConst .. => if c.wt && c.ctorsIn F then c.toLExpr m else .const m c
   | _ => .const m c
 
-/-- The branch an `ite` chain over constant keys selects: `ite(key == k, t, f)` is `t` when
-    `LConst.eqlIn F` decides the keys equal and the branch `f` selects when it decides them
-    different; a constant closes the chain. `none` when a comparison on the way is undecided. -/
+/-- The branch an `ite` chain over constant keys selects: `ite(q == k, t, f)`, where the query
+    `q` stands for a constant `key` (`LExpr.toConst? F`), is `t` when `LConst.eqlIn F` decides
+    `key` and `k` equal and the branch `f` selects when it decides them different; a constant
+    closes the chain. `none` when a comparison on the way is undecided. -/
 @[expose] def decideChain (F : @Lambda.Factory CoreLParams) :
     LExprM CoreLParams → Option (LExprM CoreLParams)
-  | .ite _ (.eq _ (.const _ key) (.const _ k)) t f =>
-    match LConst.eqlIn F key k with
+  | .ite _ (.eq _ q (.const _ k)) t f =>
+    match (q.toConst? F).bind (LConst.eqlIn F · k) with
     | some true => decideChain F t
     | some false => decideChain F f
     | none => none

@@ -20,7 +20,9 @@ Key theorems:
   `evalM_run_modify_throwH`: `read`, `pure`, `throw` and `modify`-then-`throw` under the run
   projection.
 * `EvalOpts.legacy_fuel`, `EvalOpts.legacy_assertPolicy`, `EvalOpts.legacy_assumePolicy`: the
-  fields of the `EvalOpts.legacy` options. -/
+  fields of the `EvalOpts.legacy` options.
+* `runCoreEvalOn_evalFactory`: `runCoreEvalOn` at `evalFactory G o.axiomOps` is
+  `runCoreEvalWith` at `G`. -/
 
 namespace Core
 
@@ -129,6 +131,15 @@ theorem evalM_emit_assert (arg : REventArg Expression (Lambda.Factory CoreLParam
 /-- `EvalOpts.legacy` ignores assumes. -/
 @[simp] theorem EvalOpts.legacy_assumePolicy (n : Nat) :
     (EvalOpts.legacy n).assumePolicy = .ignore := rfl
+
+/-- `runCoreEvalOn` at `evalFactory G o.axiomOps` is `runCoreEvalWith` from the statements `ss`
+    and the store `σ` at the factory `G`, for every `G`: both run the same configuration. -/
+theorem runCoreEvalOn_evalFactory (π : String → Option Procedure) (o : EvalOpts) (fuel : Nat)
+    (ss : List Statement) (σ : Expression.Ident → Option Expression.Expr)
+    (G : Lambda.Factory CoreLParams) :
+    runCoreEvalOn π o fuel ss σ (evalFactory G o.axiomOps) =
+      runCoreEvalWith π o fuel (.stmts ss (IEnv.ofStore σ G)) := by
+  rfl
 
 end
 end Core

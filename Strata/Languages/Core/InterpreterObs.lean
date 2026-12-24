@@ -85,15 +85,15 @@ theorem evalRun_emit_trace (ev : IEvent Expression) (opts : EvalOpts) (st st' : 
   simp only [InterpEffects.emit, evalRun_read_bind] at h
   (repeat' split at h) <;> cases h <;> rfl
 
-/-- `EvalM`'s `choose` returns `evalDefaultChoice` if defined, else fails; the state is unchanged.
-    -/
+/-- `EvalM`'s `choose` returns `evalDefaultChoice` under `ChoicePolicy.pickDefault` if defined,
+    else fails; the state is unchanged. -/
 private theorem obsEval_choose (f : Lambda.Factory CoreLParams) (store : RStore Expression)
     (ty : Expression.Ty) (opts : EvalOpts) (st : EvalState) :
     evalRun (InterpEffects.choose (P := Expression) (m := EvalM) f store ty) opts st
-      = (match evalDefaultChoice f ty with
-         | some v => .ok v
-         | none => .error (evalHaltReason .nondetChoiceUnsupported), st) := by
-  simp only [InterpEffects.choose]
+      = (match opts.choicePolicy, evalDefaultChoice f ty with
+         | .pickDefault, some v => .ok v
+         | _, _ => .error (evalHaltReason .nondetChoiceUnsupported), st) := by
+  simp only [InterpEffects.choose, evalRun_read_bind]
   split <;> simp only [*] <;> rfl
 
 /-- A choice `EvalM` resolves passes the engine's value and type checks; the state is unchanged. -/

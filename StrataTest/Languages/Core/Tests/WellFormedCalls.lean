@@ -14,6 +14,7 @@ meta import Strata.Transform.CallElimPhase
 meta import Strata.Transform.ProcedureInlining
 meta import Strata.Transform.FilterProcedures
 meta import Strata.Languages.Core.Verifier
+meta import Strata.Languages.Core.InterpCompare
 
 /-! # Well-formed calls
 
@@ -60,6 +61,16 @@ private def symEvalResult (p : StrataDDM.SourcedProgram) : String :=
   match Core.toCoreProofObligationProgram .default (translate p) with
   | .ok _ => "ok"
   | .error e => toString e.message
+
+/-- Compare the two concrete interpreters on `caller` (`Core.InterpCompare`), when
+    `STRATA_COMPARE_ROUTES` is set. -/
+private def compareRoutes (p : StrataDDM.SourcedProgram) : IO Unit :=
+  let prog := translate p
+  match Program.Procedure.find? prog ⟨"caller", ()⟩ with
+  | none => pure ()
+  | some caller =>
+    Core.InterpCompare.compareEntriesIfRequested "well-formed-calls" .execute prog
+      [caller] 1000
 
 /-- The concrete interpreter's errors and assertion failures for `caller`. -/
 private def interpretResult (p : StrataDDM.SourcedProgram) : String :=
@@ -121,6 +132,7 @@ procedure caller() {
 /-- info: "errors=[caller: [ERROR] Ill-formed call: the call to two passes the variable x for more than one out parameter; the results of a call must be distinct variables] failures=0" -/
 #guard_msgs in
 #eval interpretResult twoOuts
+#eval compareRoutes twoOuts
 
 -- An `inout` argument counts as a result too.
 private def inoutAndOut :=
@@ -180,6 +192,7 @@ procedure caller() {
 /-- info: "errors=[caller: [ERROR] Ill-formed call: the call to inc passes an input value for y, which is an inout parameter and must be passed as inout] failures=0" -/
 #guard_msgs in
 #eval interpretResult splitInout
+#eval compareRoutes splitInout
 
 -- Passed as `inout`, the call is accepted, and call elimination snapshots `old y`
 -- from `a`.
@@ -228,6 +241,7 @@ info: procedure caller ()
 /-- info: "errors=[] failures=0" -/
 #guard_msgs in
 #eval interpretResult inoutArg
+#eval compareRoutes inoutArg
 
 /-! ## The other conditions
 

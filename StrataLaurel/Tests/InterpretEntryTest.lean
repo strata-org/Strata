@@ -6,6 +6,7 @@
 
 import StrataLaurel.Implementation
 import Strata.Languages.Core.ProgramEval
+import Strata.Languages.Core.InterpCompare
 import StrataDDM.Integration.Lean.HashCommands
 import StrataLaurel.Tests.Util.TestLaurel
 
@@ -69,6 +70,8 @@ private def runMarkedEntries (laurel : Laurel.LaurelProgram) (fuel : Nat := 1000
         -- counter during translation, so we report `assert failed` rather than
         -- the volatile label; the command itself maps these back to source
         -- ranges instead of printing the raw label.
+        Core.InterpCompare.compareEntryIfRequested "interpret-entry" .execute E p fuel
+          (precondChecks := false)
         match (Core.Program.runEntry .execute E p fuel).error with
         | none => IO.println s!"{name}: ok"
         | some (.AssertFail ..) => IO.println s!"{name}: assert failed"

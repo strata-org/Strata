@@ -7,16 +7,37 @@ module
 
 public import Strata.Languages.Core.Interpreter
 public import Strata.DL.Lambda.LConstData
+public import Strata.Languages.Core.DataLits
+public import Strata.Languages.Core.UnspecifiedValues
+public import Strata.Languages.Core.SetLits
+public import Strata.Languages.Core.UncappedLits
 
 /-! # `EvalM`: concrete execution of `runCoreInterp`, at assert/assume policies (`EvalOpts`)
 
 `EvalM` is the `InterpEffects Expression` instance for concrete execution: `emit` evaluates
 assert/assume conditions and acts on the policy, and `choose` resolves to the type's canonical
-default (`evalDefaultChoice`).  The instance is meant to agree with the ground Core interpreter
-`Imperative.Cmd.run` at each of its policies on deterministic programs; this file states no such
-agreement.
+default (`evalDefaultChoice`, under `ChoicePolicy.pickDefault`, the default) or stops the run
+(`ChoicePolicy.halt`).  The instance is meant to agree with the
+ground Core interpreter `Imperative.Cmd.run` at each of its policies on deterministic programs;
+this file states no such agreement.
 
-Key definitions: `EvalOpts`, `EvalOpts.legacy`, `runCoreEvalWith`, `runCoreEval`. Lemmas about
+`runCoreEvalWith` evaluates with the factory of its configuration extended (`evalFactory`,
+applied by `evalConfig`) to datatype values (`Core.extendDataLits`), so that `Map` and `Sequence`
+operations compute on literals holding datatype values, with evaluators of the `Set` operations
+on set values (`Core.extendSets`), and to the applications whose value Core leaves unspecified:
+division and remainder by zero (`Core.evalDivZero`: SMT-LIB's value for bitvectors, which every
+Core model gives, and Lean's for integers), and a destructor of another constructor
+(`Core.extendUnspecified`), which it resolves to the defaults `defaultValueIn` gives. The
+integer divisions and the destructors that `EvalOpts.axiomOps` names, which an axiom of the
+program may constrain, get no such value. It runs calls in the call mode of its options
+(`EvalOpts.callMode`).
+
+`EvalM` follows Core's reference semantics on programs that pass Core's type check
+(`Core.typeCheck`): its soundness theorems (`runCoreEvalWith_sound`) assume the call checks
+(`ProcsOk`) that the type check establishes, and `EvalM` does not check them itself.
+
+Key definitions: `EvalOpts`, `EvalOpts.legacy`, `evalFactory`, `evalConfig`, `runCoreEvalWith`,
+`runCoreEval`. Lemmas about
 `EvalM`'s effects are in `Core/InterpreterEvalProps.lean`. -/
 
 namespace Core
@@ -112,6 +133,18 @@ inductive AssumePolicy where
   | enforce
   deriving DecidableEq, Repr, Inhabited
 
+/-- What a nondeterministic choice does to an `EvalM` run: an `init` without a value, a `havoc`,
+    a nondeterministic guard, or an output of a call run as its contract. -/
+inductive ChoicePolicy where
+  /-- Resolve the choice to the default of its type (`evalDefaultChoice`) and continue. -/
+  | pickDefault
+  /-- Stop the run (`EvalHalt.nondetChoiceUnsupported`): a run goes on only on values its
+      program determines, so no verdict it reports depends on a value it picked.
+      `Program.callEval` under this policy gives an application whose value Core leaves
+      unspecified no value, and stops there (`Program.unspecOps`). -/
+  | halt
+  deriving DecidableEq, Repr, Inhabited
+
 /-- `EvalM` run options: the eval fuel, the call-depth limit, and one policy per behavioural hook
     of `Cmd.run`. -/
 structure EvalOpts where
@@ -123,6 +156,16 @@ structure EvalOpts where
   assumePolicy : AssumePolicy := .ignore
   /-- The most calls a run may nest (`runCoreEvalWith` passes it to `runCoreInterp`). -/
   maxCallDepth : Nat := defaultMaxCallDepth
+  /-- How a call to an opaque callee runs (`CallMode`): as its contract (`.contract`, as the
+      reference semantics does), or, for a callee with a body, by running the body (`.execute`).
+      A `.execute` run is proved sound only when it reaches no opaque body with an
+      implementation. -/
+  callMode : CallMode := .contract
+  /-- What a nondeterministic choice does (`ChoicePolicy`). -/
+  choicePolicy : ChoicePolicy := .pickDefault
+  /-- The operators an axiom of the program may constrain (`evalFactory`): the run gives them no
+      value where Core leaves theirs unspecified. -/
+  axiomOps : List String := []
   deriving Repr, Inhabited
 
 /-- The options matching `Cmd.run`'s defaults: halt at the first false assertion, ignore assumes. -/
@@ -180,21 +223,25 @@ instance : MonadExceptOf StopReason EvalM where
     (InterpLang.ops (P := Expression)).isValue fac v
       && (InterpLang.ops (P := Expression)).hasType fac v ty
 
-/-- `EvalM`'s effects.  `choose` resolves to `evalDefaultChoice` or throws
-    `nondetChoiceUnsupported`.  `emit` of an `assert` or a `check` evaluates its condition and
-    reads it as a Boolean literal up to metadata (`InterpLang.boolLit?`): `true` records and
-    continues, `false` records and halts (`.halt`) or is collected (`.collect`), anything else is
-    stuck.  An `assume` is recorded under `.ignore`, and under `.enforce` only when its condition
-    is `true`, stopping otherwise.  A `cover` is recorded. -/
-instance : InterpEffects Expression EvalM where
-  choose fac _ ty := match evalDefaultChoice fac ty with
-    | some v => pure v
-    | none => throwThe EvalHalt EvalHalt.nondetChoiceUnsupported
+/-- `EvalM`'s effects, with `evalB opts` evaluating the conditions of `emit`.  `choose` resolves
+    to `evalDefaultChoice` under `ChoicePolicy.pickDefault`, and throws `nondetChoiceUnsupported`
+    otherwise.  `emit` of an `assert` or a `check` evaluates its condition and reads it as a
+    Boolean literal up to metadata (`InterpLang.boolLit?`): `true` records and continues, `false`
+    records and halts (`.halt`) or is collected (`.collect`), anything else is stuck.  An
+    `assume` is recorded under `.ignore`, and under `.enforce` only when its condition is `true`,
+    stopping otherwise.  A `cover` is recorded. -/
+@[expose, reducible] def evalEffectsWith (evalB : EvalOpts → Lambda.Factory CoreLParams →
+    RStore Expression → Expression.Expr → Option Expression.Expr) :
+    InterpEffects Expression EvalM where
+  choose fac _ ty := do
+    match (← read).choicePolicy, evalDefaultChoice fac ty with
+    | .pickDefault, some v => pure v
+    | _, _ => throwThe EvalHalt EvalHalt.nondetChoiceUnsupported
   emit ev := do
     let opts ← read
     match ev with
     | .assert arg | .check arg =>
-      match evalBounded opts.fuel arg.factory arg.store arg.expr with
+      match evalB opts arg.factory arg.store arg.expr with
       | some v =>
         match InterpLang.boolLit? (P := Expression) v with
         | some false =>
@@ -214,7 +261,7 @@ instance : InterpEffects Expression EvalM where
       match opts.assumePolicy with
       | .ignore => modify fun st => { st with traceRev := ev :: st.traceRev }
       | .enforce =>
-        match evalBounded opts.fuel arg.factory arg.store arg.expr with
+        match evalB opts arg.factory arg.store arg.expr with
         | some v =>
           match InterpLang.boolLit? (P := Expression) v with
           | some true =>
@@ -227,12 +274,54 @@ instance : InterpEffects Expression EvalM where
           throwThe EvalHalt (EvalHalt.assumeDidNotReduceToBool arg.label)
     | .cover _ => modify fun st => { st with traceRev := ev :: st.traceRev }
 
-/-- Run `runCoreInterp π` from the embedding of `cfg` under `EvalM` at the given options, with
-    their call-depth limit. -/
+/-- `EvalM`'s effects (`evalEffectsWith`), with `evalBounded` at the fuel of the options. -/
+instance : InterpEffects Expression EvalM := evalEffectsWith fun opts => evalBounded opts.fuel
+
+/-- The factory `EvalM` evaluates with: `F` with its `Map` and `Sequence` operations evaluating
+    to literals of any size (`extendUncapped`), extended to datatype values (`extendDataLits`), with
+    evaluators of the `Set` operations on set values (`extendSets`), which compute when `F` has
+    the constructor of set values (`withSetLit`), then extended to the applications whose value
+    Core leaves unspecified: division and remainder by zero (`evalDivZero`), the integer ones
+    only when `ops` names none of them (`intDivNames`), and the destructors `ops` does not name
+    applied to another constructor (`extendUnspecified`), at the defaults `EvalM` chooses for
+    nondeterministic choices (`defaultValueIn`), as constants. -/
+@[expose] def evalFactory (F : Lambda.Factory CoreLParams) (ops : List String) :
+    Lambda.Factory CoreLParams :=
+  let F' := extendSets (extendDataLits (extendUncapped F))
+  extendUnspecified (fun ty => (defaultValueIn F' ty).bind (·.toConst? F')) ops
+    (evalDivZero (!intDivNames.any ops.contains) F')
+
+/-- The configuration `cfg` with the factory of each of its environments extended by
+    `evalFactory · ops`. -/
+@[expose] def evalConfig (ops : List String) :
+    IConfig Expression Command → IConfig Expression Command
+  | .stmt s env => .stmt s { env with factory := evalFactory env.factory ops }
+  | .stmts ss env => .stmts ss { env with factory := evalFactory env.factory ops }
+  | .terminal env => .terminal { env with factory := evalFactory env.factory ops }
+  | .exiting l env => .exiting l { env with factory := evalFactory env.factory ops }
+  | .block l fr inner => .block l fr (evalConfig ops inner)
+  | .seq inner ss => .seq (evalConfig ops inner) ss
+  | .seqs inner k => .seqs (evalConfig ops inner) k
+
+/-- Run Core's call-aware driver (`Calls.runCallInterp`) in the call mode `opts.callMode` from
+    `cfg` with its factory extended by `evalFactory · opts.axiomOps` (`evalConfig`), under
+    `EvalM` at the given options, with their call-depth limit. In `.contract` mode this is
+    `runCoreInterp π` from `evalConfig opts.axiomOps cfg`. -/
 def runCoreEvalWith (π : String → Option Procedure) (opts : EvalOpts) (fuel : Nat)
     (cfg : IConfig Expression Command) :
     Except EvalHalt (IConfig Expression Command) × EvalState :=
-  (((runCoreInterp (m := EvalM) π fuel cfg opts.maxCallDepth).run opts).run).run {}
+  (((Calls.runCallInterp (m := EvalM) π opts.callMode fuel (evalConfig opts.axiomOps cfg)
+    opts.maxCallDepth).run opts).run).run {}
+
+/-- `runCoreEvalWith π o fuel` from the statements `ss` and the store `σ` at a factory `G`, given
+    `G'`, `evalFactory G o.axiomOps`, the factory `runCoreEvalWith` runs from
+    (`runCoreEvalOn_evalFactory`), so that runs from one factory extend it once. -/
+def runCoreEvalOn (π : String → Option Procedure) (o : EvalOpts) (fuel : Nat)
+    (ss : List Statement) (σ : Expression.Ident → Option Expression.Expr)
+    (G' : Lambda.Factory CoreLParams) :
+    Except EvalHalt (IConfig Expression Command) × EvalState :=
+  (((Calls.runCallInterp (m := EvalM) π o.callMode fuel (.stmts ss (IEnv.ofStore σ G'))
+    o.maxCallDepth).run o).run).run {}
 
 /-- `runCoreEvalWith` at `EvalOpts.legacy fuel`, the run fuel doubling as the eval fuel. -/
 def runCoreEval (π : String → Option Procedure) (fuel : Nat)

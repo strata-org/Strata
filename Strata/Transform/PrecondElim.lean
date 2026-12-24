@@ -39,7 +39,8 @@ in place of its lemmas.
 3. For function declarations, well-formedness lemmas also state the
 preconditions of any partial functions called within the body.
 4. For a recursive function `f` with preconditions `pre`, it declares a fresh
-function `f$unguarded` without a body and guards `f`'s body:
+function `f$unguarded` without a body, its declaration marked with `generatedMark`, and guards
+`f`'s body:
 `if pre(x̄) then body else f$unguarded(x̄)` (`guardRecBody`). When evaluating
 `pre` can unfold `f` again (`guardUnfoldsItself`), the guard is
 `forall _ : bool :: pre(x̄)` (`lazyGuard`), which denotes `pre(x̄)` (`lazyGuard_denote`) and
@@ -181,7 +182,8 @@ private def insertedCheckKey (p : Program) : Imperative.MetaDataElem.Field Expre
   let used := bodyVarKeys p
   .var ⟨Strata.Name.freshNameBy used.contains used.size "precondElim inserted check", ()⟩
 
-/-- The phase name the checks `precondElim` adds are marked with (`MetaData.markGenerated`):
+/-- The phase name the checks `precondElim` adds, and the declarations of the functions
+    `f$unguarded` it adds, are marked with (`MetaData.markGenerated`):
     their origin map reports them on lines of their own (`generatedByMark`). -/
 @[expose] def generatedMark : String := "precondElim"
 
@@ -964,7 +966,8 @@ where
           | some (u, func') => ((some u, func') :: gs, t.insert name)
           | none => ((none, func) :: gs, t)
         taken := taken''
-        let unguarded := revGuarded.reverse.filterMap (·.1) |>.map (Decl.func · md)
+        let unguarded := revGuarded.reverse.filterMap (·.1) |>.map fun u =>
+          Decl.func u (md.markGenerated generatedMark)
         let guarded := revGuarded.reverse.map (·.2)
         let funcs' := (guarded.zip wfDeclss).map fun (func, wfDecls) =>
           { func with preconditions := [],

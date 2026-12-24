@@ -129,9 +129,14 @@ import Strata.Languages.Core.Analysis.WPPipelineSoundness.TypeCheckTyping
 import Strata.Languages.Core.Analysis.WPPipelineSoundness.EraseAscriptionsTyping
 import Strata.DL.Lambda.LFuncEvalSound
 import Strata.DL.Lambda.LExprRenameOps
+import Strata.DL.Lambda.Denote.FactoryMapProps
 import Strata.DL.Lambda.Denote.LConstDataProps
 import Strata.Languages.Core.DataLits
 import Strata.Languages.Core.DataLitsProps
+import Strata.Languages.Core.UnspecifiedValues
+import Strata.Languages.Core.UnspecifiedValuesProps
+import Strata.Languages.Core.SetLits
+import Strata.Languages.Core.SetLitsProps
 import Strata.Transform.MonomorphizeFunctionsProps
 import Strata.Transform.MonomorphizeFunctionsCorrect
 import Strata.Languages.Core.ProcedureProps
@@ -502,6 +507,12 @@ import Strata.Languages.Core.InterpreterCFG
 import Strata.Languages.Core.InterpreterCFGProps
 import Strata.Languages.Core.InterpreterEval
 import Strata.Languages.Core.InterpreterEvalProps
+import Strata.Languages.Core.InterpreterEvalLazy
+import Strata.Languages.Core.InterpreterEvalLazyProps
+import Strata.Languages.Core.InterpreterEvalDataLits
+import Strata.Languages.Core.ProgramEvalM
+import Strata.Languages.Core.ProgramEvalMProps
+import Strata.Languages.Core.InterpCompare
 import Strata.Languages.Core.InterpreterKleene
 import Strata.Languages.Core.InterpreterKleeneProps
 import Strata.Languages.Core.InterpreterReach
@@ -622,6 +633,8 @@ import Strata.DL.Lambda.LExprEvalCounted
 import Strata.DL.Lambda.LExprEvalCountedProps
 import Strata.DL.Lambda.LExprEvalShared
 import Strata.DL.Lambda.LExprEvalFuelProps
+import Strata.DL.Lambda.LExprEvalLazy
+import Strata.DL.Lambda.LExprEvalLazyProps
 import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalSubst
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCongr
