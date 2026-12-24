@@ -6,6 +6,7 @@
 module
 
 public import Strata.Languages.Cortex.Semantics
+public import Strata.Languages.Cortex.SemanticsProps
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalMeta
 public import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalCall
@@ -30,8 +31,10 @@ Key theorems:
 - `ceval_stamp`: a time-pure `e` at the stamp `t` evaluates as `e` in the store read through
   `t.ident`; `ceval_stamp_of` is the general form, for a renaming that agrees with `t.ident` on
   the time-free reads of `e` and fixes the names read under the binders inside `e`;
+  `quantRange_mapFvarNames` renames the range of a quantifier, which reads only the heap;
 - the push laws `push_app`, `push_binop`, `push_eq`, `push_ite`, `push_field`, `push_elem` and
-  `push_stateAt`, and `push_bvar`, `push_abs`, `push_quant` for bound variables;
+  `push_stateAt`, and `push_bvar`, `push_abs`, `push_quant` for bound variables (`push_quant`
+  for a binder without tags whose range is the same at both stamps);
 - `ceval_var_stamp`: a binder on a variable with the same value at both stamps changes nothing;
 - `ceval_elem_eq_readElem`: a read of an element in an expression has the value that the
   `readElem` command reads;
@@ -366,6 +369,69 @@ theorem mapFvarNames_guardObj (g : Core.CoreIdent → Core.CoreIdent) (Γ : Unor
       simp [guardQ, boolOpT, allocatedT, apiCall, LExpr.mkApp, mapFvarNames_tagInT]
   · rfl
 
+/-- Renaming the free names of a constraint part of a closed term (`conAt`) renames its heap. -/
+theorem mapFvarNames_conAt (g : Core.CoreIdent → Core.CoreIdent) {c : CExpr}
+    (hc : c.freeVars = []) (red : Bool) (h : CExpr) :
+    LExpr.mapFvarNames (T := Core.CoreLParams) g (conAt c red h) =
+      conAt c red (LExpr.mapFvarNames (T := Core.CoreLParams) g h) := by
+  have hfix := mapFvarNames_of_fixed g c fun x ty hx => by rw [hc] at hx; cases hx
+  cases red <;> simp [conAt, hfix]
+
+/-- **Renaming a range**: a renaming that sends the heap at the stamp `s` to the heap at `t`,
+when the range reads the heap (`rangeReadsHeap`), sends the range at `s` (`quantRange`) to the
+range at `t`: a range reads only the heap at its stamp. -/
+theorem quantRange_mapFvarNames (g : Core.CoreIdent → Core.CoreIdent) {Γ : UnorderedProgram}
+    {ty : Option LMonoTy} {s t : StateLabel}
+    (hh : rangeReadsHeap Γ ty = true → g (s.ident heapIdent) = t.ident heapIdent) :
+    (quantRange Γ ty s).map (LExpr.mapFvarNames (T := Core.CoreLParams) g) =
+      quantRange Γ ty t := by
+  have hrr : ∀ r, quantRange Γ ty .current = some r → (heapIdent, none) ∈ r.freeVars →
+      g (s.ident heapIdent) = t.ident heapIdent := fun r hr hm =>
+    hh (by simp only [rangeReadsHeap, hr, Option.any_some, List.any_eq_true, beq_iff_eq]
+           exact ⟨_, hm, rfl⟩)
+  cases hs : quantRange Γ ty s with
+  | none =>
+    cases ht : quantRange Γ ty t with
+    | none => rfl
+    | some r =>
+      rcases quantRange_cases ht with ⟨u, hu⟩ | ⟨b, c, red, -, hu⟩ | ⟨c, red, -, hu⟩ <;>
+        rw [hu s] at hs <;> cases hs
+  | some r =>
+    rcases quantRange_cases hs with ⟨u, hu⟩ | ⟨b, c, red, hc, hu⟩ | ⟨c, red, hc, hu⟩
+    · have hg := hrr _ (hu .current) (by rw [freeVars_nullRangeT_bvar]; simp [StateLabel.ident_current])
+      rw [hu s, Option.some.injEq] at hs; subst hs
+      rw [hu t]
+      simp [nullRangeT, boolOpT, isNullT, allocatedT, nullableValueT, apiCall, LExpr.mkApp, hg]
+    · have hg := hrr _ (hu .current) (by
+        simp [boolOpT, freeVars_classRange_bvar, StateLabel.ident_current])
+      rw [hu s, Option.some.injEq] at hs; subst hs
+      rw [hu t]
+      simp [boolOpT, classRange, allocatedT, apiCall, LExpr.mkApp, mapFvarNames_tagInT, hg,
+        mapFvarNames_conAt g hc]
+    · rw [hu s, Option.some.injEq] at hs; subst hs
+      rw [hu t, Option.map_some, mapFvarNames_conAt g hc]
+      cases red with
+      | false => rfl
+      | true =>
+        have hg := hrr _ (hu .current) (by simp [freeVars_conAt hc, StateLabel.ident_current])
+        simp [hg]
+
+/-- A renaming that keeps the heap variable keeps the guard of a range at `current`. -/
+theorem guardRange_mapFix {Γ : UnorderedProgram} {R : Core.CoreIdent → Core.CoreIdent}
+    (hR : R heapIdent = heapIdent) (ty : Option LMonoTy) (k : QuantifierKind) (b : CExpr) :
+    LExpr.mapFvarNames (T := Core.CoreLParams) R (guardRange Γ ty k .current b) =
+      guardRange Γ ty k .current (LExpr.mapFvarNames R b) := by
+  have h := quantRange_mapFvarNames R (Γ := Γ) (ty := ty) (s := .current) (t := .current)
+    (fun _ => by simpa [StateLabel.ident] using hR)
+  rw [mapFvarNames_guardRange]
+  unfold guardRange
+  cases hq : quantRange Γ ty .current with
+  | none => rfl
+  | some r =>
+    rw [hq] at h
+    simp only [Option.map_some, Option.some.injEq] at h
+    simp only [Option.elim, h]
+
 mutual
 /-- Renaming the free names of the erasure of `e`
 at the stamp `s` by `g` gives its erasure at the stamp `t`, when `g` sends the name at `s` of each
@@ -391,13 +457,20 @@ theorem LocExpr.mapFvarNames_lower (Γ : UnorderedProgram)
   | .abs _ _ _ e, s, t, hf, hb => by
     simp only [LocExpr.lower, LExpr.mapFvarNames_abs,
       LocExpr.mapFvarNames_lower Γ g e s t hf hb]
-  | .quant _ _ _ ty tr e, s, t, hf, hb => by
+  | .quant _ k _ ty tr e, s, t, hf, hb => by
     simp only [LocExpr.freeReads, LocExpr.boundNames, List.mem_append] at hf hb
+    have ihe := LocExpr.mapFvarNames_lower Γ g e s t (fun x h => hf x (.inr h))
+      (fun x h => hb x (.inr h))
+    have hrq := quantRange_mapFvarNames g (Γ := Γ) (ty := ty) (s := s) (t := t) fun hrr =>
+      hf heapIdent (.inl (.inr (by simp [UnorderedProgram.sfReads, hrr])))
+    have hr : LExpr.mapFvarNames (T := Core.CoreLParams) g
+        (guardRange Γ ty k s (LocExpr.lower Γ e s)) = guardRange Γ ty k t (LocExpr.lower Γ e t) := by
+      rw [mapFvarNames_guardRange, ihe, guardRange, ← hrq]
+      cases quantRange Γ ty s <;> simp
     simp only [LocExpr.lower, LExpr.mapFvarNames_quant, mapFvarNames_guardObj,
       LocExpr.mapFvarNames_lower Γ g tr s t (fun x h => hf x (.inl (.inl h)))
         (fun x h => hb x (.inl h)),
-      LocExpr.mapFvarNames_lower Γ g e s t (fun x h => hf x (.inr h)) (fun x h => hb x (.inr h)),
-      LExpr.mapFvarNames_bvar, LExpr.mapFvarNames_read]
+      hr, LExpr.mapFvarNames_bvar, LExpr.mapFvarNames_read]
     unfold guardObj
     split
     · rename_i hty
@@ -517,7 +590,13 @@ theorem ceval_var_stamp (Γ : UnorderedProgram)
     (hx : σ (t.ident x) = σ x) :
     ceval Γ f σ (.read m (.stateAt (.read mx (.var x) tx) t) ty) =
       ceval Γ f σ (.read mx (.var x) tx) := by
-  rw [ceval_stamp Γ f σ m ty _ t rfl]
+  have hs : ceval Γ f σ (.read m (.stateAt (.read mx (.var x) tx) t) ty) =
+      ceval Γ f (σ ∘ t.ident) (.read mx (.var x) tx) := by
+    show Core.Expression.eval f σ (LocExpr.lower Γ (.read mx (.var x) tx) t) =
+      Core.Expression.eval f (σ ∘ t.ident) (LocExpr.lower Γ (.read mx (.var x) tx))
+    rw [← ceval_rename]
+    simp [LocExpr.lower, Location.lower]
+  rw [hs]
   refine LExpr.denoteEval_congr _ fun y _ hy => ?_
   simp only [eraseExpr, LocExpr.lower, Location.lower, StateLabel.ident_current,
     LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq] at hy
@@ -600,15 +679,17 @@ theorem push_abs (Γ : UnorderedProgram) (s t : StateLabel) (m ma : Core.Express
   rfl
 
 /-- A time binder on a quantifier whose binder type is not over objects (`binderTags`) binds its
-trigger and its body, whose bound variables it leaves unchanged. A quantifier over objects reads
-the heap at its own stamp, which the time binder sets. -/
+trigger and its body, whose bound variables it leaves unchanged, when the binder ranges over the
+same values at both stamps (`quantRange`). A quantifier over objects reads the heap at its own
+stamp, which the time binder sets, and so does a range that reads the heap. -/
 theorem push_quant (Γ : UnorderedProgram) (s t : StateLabel) (m mq : Core.ExpressionMetadata)
     (ty : Option LMonoTy) (k : QuantifierKind) (n : String) (qty : Option LMonoTy)
-    (tr e : LocExpr) (hq : binderTags Γ qty = none) :
+    (tr e : LocExpr) (hq : binderTags Γ qty = none)
+    (hr : quantRange Γ qty t = quantRange Γ qty s) :
     LocExpr.lower Γ (.read m (.stateAt (.quant mq k n qty tr e) t) ty) s =
       LocExpr.lower Γ (.quant mq k n qty (.read m (.stateAt tr t) ty)
         (.read m (.stateAt e t) ty)) s := by
-  simp [LocExpr.lower, Location.lower, guardObj, hq]
+  simp [LocExpr.lower, Location.lower, guardObj, hq, guardRange, hr]
 
 /-- The substitution of the heap, the array and the index of an element read for the variables
 `$h`, `$o` and `$i` of `elemReadT`. -/

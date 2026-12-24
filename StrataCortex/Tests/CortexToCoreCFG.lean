@@ -225,6 +225,7 @@ spec {
     goto $start;
   }
   $start: {
+    assume [$heapNextNonneg]: int.le(0, $Heap..nextReference!($heap));
     $c1 := $MkComposite($Heap..nextReference!($heap), Node$TypeTag);
     assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Node$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
@@ -298,6 +299,7 @@ spec {
     goto $catch_dispatch$1;
   }
   $region$5: {
+    assume [$heapNextNonneg]: int.le(0, $Heap..nextReference!($heap));
     $c6 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
     assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
@@ -358,7 +360,7 @@ spec {
   free requires [requires_0]: int.le(0, $Composite..ref!(a)) && (int.lt($Composite..ref!(a), $Heap..nextReference!($heap)) && $Composite..typeTag!(a) == $tagOfRef($Composite..ref!(a)));
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_A_0]: $Composite..typeTag!(a) == A$TypeTag || $Composite..typeTag!(a) == B$TypeTag;
+    assume [constraint_A_0]: ($Composite..typeTag!(a) == A$TypeTag || $Composite..typeTag!(a) == B$TypeTag) && (int.le(0, $Composite..ref!(a)) && (int.lt($Composite..ref!(a), $Heap..nextReference!($heap)) && $Composite..typeTag!(a) == $tagOfRef($Composite..ref!(a))));
     goto $heap$entry;
   }
   $heap$entry: {
@@ -451,6 +453,7 @@ spec {
     goto $catch_dispatch$1;
   }
   $region$5: {
+    assume [$heapNextNonneg]: int.le(0, $Heap..nextReference!($heap));
     $c6 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
     assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));
@@ -535,6 +538,7 @@ spec {
     goto $exnExit;
   }
   $start: {
+    assume [$heapNextNonneg]: int.le(0, $Heap..nextReference!($heap));
     $c0 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
     assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));

@@ -545,7 +545,7 @@ theorem cmd_class (hok : SnapOK Γ p b) {lb : Label × LBlock} (hlb : lb ∈ b.c
           List.any_eq_true, beq_iff_eq] at hx
         simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at h
         refine .inr ⟨?_, .inr (.inr ⟨x, t, e, md, rfl, by simpa using hx.1, hx.2, h.1, h.2⟩)⟩
-        cases e <;> simp [ck, checkedCmd, checkedBaseCmd, checkVar, h.1]
+        cases e <;> simp [ck, checkedCmd, checkedBaseCmd, checkVar, havocCheck, h.1]
       · next hx =>
         refine .inl ⟨?_, List.all_eq_true.1 h⟩
         simp only [Bool.and_eq_true, Bool.not_eq_true', not_and,
@@ -1030,7 +1030,7 @@ theorem check_step (hok : SnapOK Γ p b) {s t : CState} (hst : SnapSt Γ p b s t
   have hrd : cmdHasRead (Cmd.event k l (renameLabels (snapReads Γ b (snapLabels b)) e') md)
       (withS Γ).sfReads = false := by
     rw [UnorderedProgram.sfReads_congr (Γ₁ := withS Γ) (Γ₂ := Γ) rfl
-      (binderTags_congr eraseMono_procs rfl)]
+      (binderTags_congr eraseMono_procs rfl) (quantRange_congr eraseMono_procs rfl rfl rfl)]
     cases k <;> simpa [cmdHasRead, hasRead_renameLabels] using hk
   obtain ⟨σS, hσS, rfl, rfl⟩ : ∃ σS, Core.Expression.eval f σS (eraseExpr Γ e') =
       Core.Expression.eval f (BS s) (eraseExpr Γ e') ∧

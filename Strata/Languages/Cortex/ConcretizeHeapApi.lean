@@ -29,9 +29,11 @@ On both variants:
   `next($heap)` first assumes `0 <= next($heap)`, which every heap a run reaches satisfies, so that
   `Heap.grows` is the inclusion of the allocated objects and the object an allocation gives is
   allocated;
-- `call $heap, x := Heap.new($heap, t)` becomes `x := $MkComposite(next($heap), t)`, the assumption
-  `$tagOfRef(next($heap)) == t`, then the increment of `next($heap)`, as `LowerHeap`'s allocation;
-  the procedure `Heap.new` goes;
+- `call $heap, x := Heap.new($heap, t)` becomes the assumption `0 <= next($heap)`, then
+  `x := $MkComposite(next($heap), t)`, the assumption `$tagOfRef(next($heap)) == t`, then the
+  increment of `next($heap)`, as `LowerHeap`'s allocation; the procedure `Heap.new` goes. Without
+  the first assumption a heap with `next($heap) < 0` would allocate an object that is not
+  allocated; every heap of a run has `0 <= next`, as `next` counts the allocated objects;
 - `$Heap.closed(h)` becomes `true`, as the concrete heaps assume no closedness, and its
   assumptions and free postconditions go: the safety facts of the values read stay, as the
   assumptions of the field reads;
@@ -182,14 +184,26 @@ def allocatedTerm (v : Variant) (o next : Expr) : Expr :=
   binOp v "Bool.And" .bool (binOp v "Int.Lt" .int (refOfV v o) next)
     (.eq Core.coreLoc (LowerComposites.typeTagOf o) (tagOfRefT (refOfV v o)))
 
+/-- The object `o` is allocated in the heap whose next reference is `next`:
+`0 <= ref(o) && allocatedTerm v o next`. Without the lower bound every negative reference would
+count as allocated. -/
+def allocatedAt (v : Variant) (o next : Expr) : Expr :=
+  binOp v "Bool.And" .bool (binOp v "Int.Le" .int (intLit 0) (refOfV v o)) (allocatedTerm v o next)
+
+/-- `Heap.allocated($heap, o)` made concrete on the variant `v`, as `apiTerm` makes it
+(`allocatedAt` at the next reference of `$heap`). -/
+def allocTerm (v : Variant) (o : Expr) : Expr :=
+  let next := match v with
+    | .monolithic => heapNext (mkFvar HeapExplicit.heapVar)
+    | .perField => mkFvar LowerHeapPerField.nextVar
+  allocatedAt v o next
+
 /-- The concrete term of the heap API's application of `n` to `args`, whose arguments are
 already concrete, or `none` when the variant has none (`leftover?` then refuses it). An object is
 allocated in `h` when its reference lies in `0 <= ref(o) < next(h)`. -/
 def apiTerm (v : Variant) (en : Env) (n : String) (args : List Expr) : Option Expr :=
   match n, args with
-  | "Heap.allocated", [h, o] => (nextOf v h).map fun next =>
-    binOp v "Bool.And" .bool (binOp v "Int.Le" .int (intLit 0) (refOfV v o))
-      (allocatedTerm v o next)
+  | "Heap.allocated", [h, o] => (nextOf v h).map (allocatedAt v o)
   | "Heap.grows", [h0, h1] => do binOp v "Int.Le" .int (← nextOf v h0) (← nextOf v h1)
   | "$Heap.closed", [_] => some trueE
   | "Heap.read", [h, o, f] => do
@@ -263,7 +277,8 @@ def isClosed (e : Expr) : Bool :=
   | some (n, [_]) => n == Sem.closedName
   | _ => false
 
-/-- The commands of `x := Heap.new(h, t)` on the variant `v`, with `h` and `t` concrete:
+/-- The commands of `x := Heap.new(h, t)` on the variant `v`, with `h` and `t` concrete: the
+assumption `0 <= next(h)`, so that the new object is allocated, then
 `x := $MkComposite(next(h), t)`, the assumption `$tagOfRef(next(h)) == t` (in every run the
 reference is fresh, so reading `$tagOfRef` as the tag each reference was allocated with makes the
 assumption true), then `next(h)` incremented, by
@@ -274,12 +289,15 @@ def allocCmds (v : Variant) (x : Core.Expression.Ident) (h t : Expr) (md : MD) :
   let tagged : IRCmd := .cmd (.assume "Heap.new_tag" (.eq Core.coreLoc (tagOfRefT next) t) md)
   match v with
   | .monolithic =>
-    some [.cmd (.set (.var x) (.det (mkCall compositeCtor [next, t])) md), tagged,
+    some [.cmd (.assume "$heapNextNonneg" (mkCall "Int.Le" [intLit 0, next]) md),
+      .cmd (.set (.var x) (.det (mkCall compositeCtor [next, t])) md), tagged,
       .cmd (.set (.var (ident HeapExplicit.heapVar))
         (.det (mkCall heapCtor [heapData h, mkCall "Int.Add" [next, intLit 1]])) md)]
   | .perField =>
     let int2 : LMonoTy := .arrow .int (.arrow .int .int)
-    some [.cmd (.set (.var x) (.det (LowerHeapPerField.typedCall compositeCtor
+    some [.cmd (.assume "$heapNextNonneg" (LowerHeapPerField.typedCall "Int.Le"
+        (.arrow .int (.arrow .int .bool)) [intLit 0, next]) md),
+      .cmd (.set (.var x) (.det (LowerHeapPerField.typedCall compositeCtor
         (.arrow .int (.arrow (tcon typeTagTy) (tcon LowerComposites.compositeTy))) [next, t])) md),
       tagged,
       .cmd (.set (.var (ident LowerHeapPerField.nextVar))
@@ -465,7 +483,8 @@ def concProc (v : Variant) (en : Env) (writers : Std.HashSet String)
 /-- The heap API of the output of `HeapExplicit` made concrete on the variant `v`. -/
 def run (v : Variant) (Γ : UnorderedProgram) : Except String UnorderedProgram := do
   if Γ.functions.any (·.name.name == Sem.lengthName) then throw LowerHeap.arrayTypeError
-  let fs := namedFields Γ (bodyExprs Γ ++ Γ.contractExprs ++ Γ.funcExprs)
+  let fs := namedFields Γ (bodyExprs Γ ++ Γ.contractExprs ++ Γ.funcExprs ++
+    Γ.constrained.map (·.constraint))
   let hgs := heapGlobals v fs
   let isHeapFn (f : LFunc Core.CoreLParams) : Bool :=
     f.inputs.head?.map (·.1.name == HeapExplicit.heapVar) == some true

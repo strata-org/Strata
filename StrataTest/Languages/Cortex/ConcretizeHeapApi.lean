@@ -113,6 +113,7 @@ meta def render (v : ConcretizeHeapApi.Variant) (Γ : UnorderedProgram)
    "$heap := $MkHeap(($Heap..data!($heap))[$Composite..ref!(o) := (($Heap..data!($heap))[$Composite\
     ..ref!(o)])[$field$C.f := $toDynamic(r)]], $Heap..nextReference!($heap))",
    "init x : C := *",
+   "assume [$heapNextNonneg] int.le(0, $Heap..nextReference!($heap))",
    "x := $MkComposite($Heap..nextReference!($heap), C$TypeTag)",
    "assume [Heap.new_tag] $tagOfRef($Heap..nextReference!($heap)) == C$TypeTag",
    "$heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1))",
@@ -139,6 +140,7 @@ meta def render (v : ConcretizeHeapApi.Variant) (Γ : UnorderedProgram)
    "r := ($heap$C.f[$Composite..ref!(o)] : int)",
    "$heap$C.f := $heap$C.f[$Composite..ref!(o) := r]",
    "init x : C := *",
+   "assume [$heapNextNonneg] int.le(0, $heapNext)",
    "x := $MkComposite($heapNext, C$TypeTag)",
    "assume [Heap.new_tag] $tagOfRef($heapNext) == C$TypeTag",
    "$heapNext := int.add($heapNext, 1)",

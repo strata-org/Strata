@@ -3302,7 +3302,8 @@ procedure uninitialized()
 When a quantifier binds a variable of constrained type, the constraint is
 injected into the body so the bound variable ranges only over values of the
 type. For `forall` the constraint becomes an antecedent; for `exists` it becomes
-a conjunct.
+a conjunct. A constraint that reads the heap is read in the heap at the
+quantifier, so a write can take a value of the type out of the range.
 
 ```laurel
 constrained nat = x: int where x >= 0 witness 0

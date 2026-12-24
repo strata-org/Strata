@@ -1376,7 +1376,11 @@ meta def allRefsAt (t : Lambda.LMonoTy) : IO Unit := do
 #guard_msgs in
 #eval allRefsAt (.tcons "$AnyComposite" [])
 
-/-- info: Core type checking succeeded. -/
+-- A quantifier over an array type is refused: its range would not state the allocation of the
+-- arrays.
+/--
+info: QuantifierRanges: a quantifier over '(Array int)' is not supported: its range, the values of that type, cannot be stated exactly
+-/
 #guard_msgs in
 #eval allRefsAt (.tcons "Array" [.int])
 

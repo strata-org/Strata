@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Cortex.CopyAssignedInputs
 public import Strata.Languages.Cortex.TypedRunProps
+public import Strata.Languages.Cortex.SemanticsProps
 import all Strata.Languages.Cortex.CopyAssignedInputs
 import all Strata.Languages.Cortex.Semantics
 import all Strata.Languages.Cortex.Module
@@ -281,14 +282,23 @@ theorem lower_renameExpr (Γ : UnorderedProgram)
   | .abs _ _ _ e, s, hl, hs, hn => by
     simp [renameExpr, LocExpr.lower, lower_renameExpr Γ hS hh e s hl hs fun y hy => hn y (by
       simpa using hy)]
-  | .quant _ _ _ _ a b, s, hl, hs, hn => by
+  | .quant _ k _ ty a b, s, hl, hs, hn => by
     simp only [labelsClean, Bool.and_eq_true] at hl
     have hr : (LExpr.read Core.coreLoc (s.ident heapIdent) none : CExpr).substFvarsBy
         (renameLook xs) = .read Core.coreLoc (s.ident heapIdent) none := by
       simp [renameLook_heap hh hs]
-    simp [renameExpr, LocExpr.lower, substFvarsBy_guardObj, hr,
-      lower_renameExpr Γ hS hh a s hl.1 hs fun y hy => hn y (by simp [hy]),
-      lower_renameExpr Γ hS hh b s hl.2 hs fun y hy => hn y (by simp [hy])]
+    cases hq : quantRange Γ ty s with
+    | none =>
+      simp [renameExpr, LocExpr.lower, substFvarsBy_guardObj, hr, guardRange, hq,
+        lower_renameExpr Γ hS hh a s hl.1 hs fun y hy => hn y (by simp [hy]),
+        lower_renameExpr Γ hS hh b s hl.2 hs fun y hy => hn y (by simp [hy])]
+    | some g =>
+      have hg : g.substFvarsBy (renameLook xs) = g := substFvarsBy_of_none _ g fun x xty hx => by
+        rw [quantRange_freeVars hq hx]; exact renameLook_heap hh hs
+      cases k <;>
+      simp [renameExpr, LocExpr.lower, substFvarsBy_guardObj, hr, guardRange, hq, hg, guardQ,
+        boolOpT, lower_renameExpr Γ hS hh a s hl.1 hs fun y hy => hn y (by simp [hy]),
+        lower_renameExpr Γ hS hh b s hl.2 hs fun y hy => hn y (by simp [hy])]
   | .app _ a b, s, hl, hs, hn | .eq _ a b, s, hl, hs, hn => by
     simp only [labelsClean, Bool.and_eq_true] at hl
     simp [renameExpr, LocExpr.lower,
@@ -636,6 +646,12 @@ theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IR
   have hsem : ∀ n (e : Expr) b, pred (semConstrained Γ) n e b = none := by
     intro n e b
     simp [pred, semConstrained, h, atomsFuel, conjoin]
+  have hread : ∀ t (e : Expr) md, readCheckOf Γ t e md = [] := by
+    intro t e md
+    simp [readCheckOf, readTy, readTyOf, h, chainFuel, firstOkTy]
+  have hcast : ∀ m t (e : Expr) md, castCheckOf Γ m t e md = [] := by
+    intro m t e md
+    cases m <;> simp [castCheckOf, checkOf, hsem, hread]
   cases c with
   | cmd c =>
     suffices ∀ cb, cb = IRCmd.cmd c → checkedCmd Γ [] cb = [chk cb] from this _ rfl
@@ -643,8 +659,8 @@ theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IR
     unfold checkedCmd
     split <;> (try (cases hcb; done))
     all_goals first
-      | (split <;> simp [checkOf, checkVar, hsem, chk]; done)
-      | (unfold checkedBaseCmd; split <;> simp [checkVar, chk]; done)
+      | (split <;> simp [checkOf, checkVar, hsem, hread, chk]; done)
+      | (unfold checkedBaseCmd; split <;> simp [checkVar, havocCheck, chk]; done)
       | (subst hcb; rfl)
   | instanceOf x o t md =>
     simp only [checkedCmd, chk]
@@ -656,10 +672,10 @@ theorem checkedCmd_nil {Γ : UnorderedProgram} (h : Γ.constrained = []) (c : IR
     · rfl
   | call lhs q args md => simp [checkedCmd, chk, hpre, hpc]
   | virtualCall lhs o m args md => simp [checkedCmd, chk, hpc]
-  | cast x t e m md => simp [checkedCmd, chk, checkOf, checkVar, hsem]
+  | cast x t e m md => simp [checkedCmd, chk, hcast, checkVar]
   | readElem x a i ety md =>
     obtain ⟨vs, m⟩ := ety
-    simp [checkedCmd, chk, checkOf, checkVar, hsem]
+    simp [checkedCmd, chk, hread, checkVar]
   | arrayLength | instanceOfComponent => simp [checkedCmd, chk, checkVar]
   | new x k inits md =>
     have hn : newChecks Γ k inits md = [] := List.flatMap_eq_nil_iff.2 fun ⟨r, _⟩ _ => by

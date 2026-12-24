@@ -116,7 +116,7 @@ theorem temps_init_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f
     have hck : checkedCmd (Program.unordered Γ').ctx vars
         (.cmd (.init (ident x) (mono t) .nondet .empty)) =
         [.cmd (.init (ident x) (mono t) .nondet .empty)] := by
-      simp [checkedCmd, checkedBaseCmd, checkVar, ident, hv _ (.head _)]
+      simp [checkedCmd, checkedBaseCmd, havocCheck, ident, hv _ (.head _)]
     have he : EvalIRCmd (Program.unordered Γ').ctx ⟨⟨σ, f⟩, hp, none, T⟩
         (.cmd (.init (ident x) (mono t) .nondet .empty))
         ⟨⟨bind σ (ident x) u, f⟩, hp, none, T⟩ [] :=

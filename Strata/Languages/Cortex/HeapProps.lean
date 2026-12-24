@@ -29,6 +29,8 @@ that interprets each tag by its name.
 - `not_holds_of_fails`: an API term that fails does not hold.
 - `entryHeap_spec`: the heap a run starts from is a well-tagged heap.
 - `wellTagged_newObj`, `wellTagged_newArr`: an allocation keeps a heap well tagged.
+- `entryHeap_finite`, `finiteAlloc_newObj`, `finiteAlloc_newArr`: the heap a run starts from
+  allocates finitely many objects, and an allocation keeps it so (`FiniteAlloc`).
 - `wellTagged_write`: a field write keeps a heap well tagged.
 - `tyCode_inj`, `arrayTagName_inj`, `elemsName_inj`: a type is read back from its code, and
   distinct element types have distinct array tag names and element field names.
@@ -54,9 +56,47 @@ theorem entryHeap_spec {Γ : UnorderedProgram} {params : Core.Logic.InitEnvWFPar
     {ρ : Imperative.Env Core.Expression} (h : CortexInitEnvWF Γ params fr ρ) :
     IsOfTy ρ.factory (entryHeap ρ.factory ρ.store) heapTy ∧
       WellTagged Γ ρ.factory (entryHeap ρ.factory ρ.store) := by
-  obtain ⟨v, hv, hty, hwt⟩ := h.entryHeap
+  obtain ⟨v, hv, hty, hwt, -⟩ := h.entryHeap
   simp only [entryHeap, hv, Option.getD_some]
   exact ⟨hty, hwt⟩
+
+/-- The heap a run starts from allocates finitely many objects. -/
+theorem entryHeap_finite {Γ : UnorderedProgram} {params : Core.Logic.InitEnvWFParams}
+    {fr : Frame} {ρ : Imperative.Env Core.Expression} (h : CortexInitEnvWF Γ params fr ρ) :
+    FiniteAlloc ρ.factory (entryHeap ρ.factory ρ.store) := by
+  obtain ⟨v, hv, -, -, hfin⟩ := h.entryHeap
+  simp only [entryHeap, hv, Option.getD_some]
+  exact hfin
+
+/-- An allocation keeps a heap's allocated objects finitely many: it adds one. -/
+theorem finiteAlloc_newObj {f : Fac} {h h' v : SemValue} {ty : TypeName}
+    (hfin : FiniteAlloc f h) (hn : NewObj f h ty v h') : FiniteAlloc f h' := by
+  obtain ⟨os, hos⟩ := hfin
+  obtain ⟨-, -, -, hex, -, -⟩ := hn
+  refine ⟨v :: os, fun o ho ha => ?_⟩
+  rcases hex o ho ha with hold | rfl
+  · exact List.mem_cons_of_mem _ (hos o ho hold)
+  · exact List.mem_cons_self ..
+
+/-- An allocation of an array keeps a heap's allocated objects finitely many: it adds one. -/
+theorem finiteAlloc_newArr {Γ : UnorderedProgram} {f : Fac} {h n v h' : SemValue} {t : LMonoTy}
+    (hfin : FiniteAlloc f h) (hn : NewArr Γ f h t n v h') : FiniteAlloc f h' := by
+  obtain ⟨os, hos⟩ := hfin
+  obtain ⟨-, -, -, hex, -⟩ := hn
+  refine ⟨v :: os, fun o ho ha => ?_⟩
+  rcases hex o ho ha with hold | rfl
+  · exact List.mem_cons_of_mem _ (hos o ho hold)
+  · exact List.mem_cons_self ..
+
+/-- A heap whose allocated objects are allocated in a heap that allocates finitely many objects
+allocates finitely many objects. -/
+theorem FiniteAlloc.of_sub {f : Fac} {h h' : SemValue} (hfin : FiniteAlloc f h)
+    (hsub : ∀ o, IsOfTy f o compositeTy →
+      apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
+      apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))) :
+    FiniteAlloc f h' := by
+  obtain ⟨os, hos⟩ := hfin
+  exact ⟨os, fun o ho ha => hos o ho (hsub o ho ha)⟩
 
 /-- An allocation of a composite of `Γ` keeps a heap well tagged: the only new object has the
 composite's tag. -/

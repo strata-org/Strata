@@ -410,6 +410,9 @@ theorem lowerCmd_init {Γ : UnorderedProgram} {rv : List (String × LMonoTy)} {c
           IRCmd.cmd.injEq, reduceCtorEq] at hx <;>
         (try split at hx) <;>
         simp_all
+  | instanceOf x o t md =>
+    obtain rfl := lowerCmd_instanceOf h
+    simp at hx
   | _ =>
     simp only [lowerCmd, Except.ok.injEq] at h
     first

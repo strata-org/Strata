@@ -48,23 +48,6 @@ The relation runs a program as the part it reads (`Program.ctx`), with the compo
 constrained types of the program: a base command, field reads and writes included, runs in the
 context as in the program. -/
 
-/-- The erasure reads only the composites and the constrained types. -/
-theorem eraseMono_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites = Γ₂.composites)
-    (hk : Γ₁.constrained = Γ₂.constrained) : eraseMono Γ₁ = eraseMono Γ₂ := by
-  funext t; simp only [eraseMono, hk, eraseRefs_congr hc]
-
-/-- The lookup of fields reads only the composites. -/
-theorem findField_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites = Γ₂.composites)
-    (r : FieldRef) : Γ₁.findField? r = Γ₂.findField? r := by
-  simp only [UnorderedProgram.findField?, UnorderedProgram.findComposite?, hc]
-
-/-- The erasure of expressions reads only the composites, the constrained types and the
-state-reading functions. -/
-theorem eraseExpr_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites = Γ₂.composites)
-    (hk : Γ₁.constrained = Γ₂.constrained) (hs : Γ₁.stateFunctions = Γ₂.stateFunctions) :
-    eraseExpr Γ₁ = eraseExpr Γ₂ :=
-  funext (LocExpr.lower_congr (eraseMono_congr hc hk) (findField_congr hc) hs hc)
-
 /-- A base command, a field read or a field write runs the same way in two programs with the
 same composites, constrained types and state-reading functions. -/
 theorem evalIRCmd_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites = Γ₂.composites)
@@ -79,10 +62,11 @@ theorem evalIRCmd_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites 
   have hce : ceval Γ₁ = ceval Γ₂ := by funext f σ e; simp only [ceval, he]
   have hfm : fieldMonoTy Γ₁ = fieldMonoTy Γ₂ := by funext d; simp only [fieldMonoTy, hm]
   have hcc : CheckedConstraint Γ₁ = CheckedConstraint Γ₂ := by
-    funext f t w; simp only [CheckedConstraint, hk, he]
+    funext f t w; simp only [CheckedConstraint, hk, he, readTy_congr hc hk he]
   have hb (b : Cmd CortexExpression) : eraseCmd Γ₁ b = eraseCmd Γ₂ b :=
-    eraseCmd_congr hm (fun r => congrFun hf r) hs hc b
+    eraseCmd_congr hm (fun r => congrFun hf r) hs hc (quantRange_congr hm hc hk hs) b
   have hrs := UnorderedProgram.sfReads_congr hs (binderTags_congr hm hc)
+    (quantRange_congr hm hc hk hs)
   cases h with
   | @baseState _ b _ _ hbs hs hrh hn hr =>
     exact .baseState (hb b ▸ hbs) hs (hb b ▸ hrh) hn (hrs ▸ hr)
@@ -538,6 +522,7 @@ private theorem ctx_eraseMono (Γ : UnorderedProgram) :
 /-- The read sets of the operators and binders in the context of a program are the program's. -/
 theorem ctx_sfReads (Γ : UnorderedProgram) : (Program.unordered Γ).ctx.sfReads = Γ.sfReads :=
   UnorderedProgram.sfReads_congr rfl (binderTags_congr (eraseMono_congr rfl rfl) rfl)
+    (quantRange_congr (eraseMono_congr rfl rfl) rfl rfl rfl)
 
 /-- The erasure of expressions in the context of a program is the program's. -/
 theorem ctx_eraseExpr (Γ : UnorderedProgram) :
@@ -672,7 +657,8 @@ private theorem cmd_case {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   rw [hr] at hck
   obtain ⟨rfl, rfl⟩ := List.cons.inj hck
   have hsame := checkedCmd_base (Γ := (Program.unordered Γ).ctx)
-    (Γ' := (Program.unordered Γ').ctx) hc hk hv hoff.assigned
+    (Γ' := (Program.unordered Γ').ctx) hc hk (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun) hv
+    hoff.assigned
   obtain ⟨ho, hf, hh, σ₁', evs', hr₁, ht₁, hs₁⟩ := base_head hrun hpfx hoff hnw h hn hs
   have hh₁ : σ₁' (ident heapVar) = some s.heap := hs₁.heap.trans (by rw [hh])
   have hval : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name → σ₁' x = s₁.env.store x :=
@@ -771,7 +757,7 @@ private theorem read_case {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   have hx : ¬ pfx.isPrefixOf x.name := hoff.assigned _ (by simp [assignedNames, Location.assigned])
   have hcast := checkedCmd_cast_read (Γ := (Program.unordered Γ).ctx)
     (Γ' := (Program.unordered Γ').ctx) (vars := vars) (vars' := vars') (m := m) (o := o) (ty := ty)
-    (md := md) hc hk hd (hv x.name hx)
+    (md := md) hc hk (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun) hd (hv x.name hx)
   obtain ⟨rest, hr⟩ := checkedCmd_cmd_head (Program.unordered Γ).ctx vars
     (NoLocWrite.setVar x (.det (.read m (.field o r) ty)) md)
   rw [hr] at hck
@@ -802,8 +788,11 @@ private theorem cast_case {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   have hx : ¬ pfx.isPrefixOf x.name := hoff.assigned _ (by simp [assignedNames])
   have hsame : checkedCmd (Program.unordered Γ').ctx vars' (.cast x t e m md) =
       checkedCmd (Program.unordered Γ).ctx vars (.cast x t e m md) := by
-    simp only [checkedCmd, checkOf_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hc hk, checkVar_congr (Γ := (Program.unordered Γ).ctx)
+    simp only [checkedCmd, castCheckOf, checkOf_congr (Γ := (Program.unordered Γ).ctx)
+      (Γ' := (Program.unordered Γ').ctx) hc hk, readCheckOf_congr (Γ := (Program.unordered Γ).ctx)
+      (Γ' := (Program.unordered Γ').ctx) hc hk
+      (eraseExpr_congr hc hk (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun)),
+      checkVar_congr (Γ := (Program.unordered Γ).ctx)
       (Γ' := (Program.unordered Γ').ctx) hc hk hv hx, hv x.name hx]
   have hck' := hck
   simp only [checkedCmd] at hck'
@@ -1348,13 +1337,14 @@ private theorem readElem_case {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok �
   have e1 : checkedCmd (Program.unordered Γ').ctx vars'
       (.cast x (mangle t) (elemAtT (eraseMono Γ t) (mkFvar heapVar) a ie) .assume md) =
       .cmd (.set (.var x) (.det RD) md) ::
-        (checkOf (Program.unordered Γ).ctx false (mangle t) (mkFvar x.name) md ++
+        (readCheckOf (Program.unordered Γ).ctx (mangle t) (mkFvar x.name) md ++
           (if vars.lookup x.name == some (mangle t) then [] else
             checkVar (Program.unordered Γ).ctx vars true x md)).map .cmd := by
-    simp [checkedCmd, RD, checkOf_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hc hk, checkVar_congr (Γ := (Program.unordered Γ).ctx)
-      (Γ' := (Program.unordered Γ').ctx) hc hk hv hx, hv x.name hx,
-      show (CastMode.assume == CastMode.check) = false from rfl]
+    simp [checkedCmd, RD, castCheckOf, readCheckOf_congr (Γ := (Program.unordered Γ).ctx)
+      (Γ' := (Program.unordered Γ').ctx) hc hk
+      (eraseExpr_congr hc hk (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun)),
+      checkVar_congr (Γ := (Program.unordered Γ).ctx)
+      (Γ' := (Program.unordered Γ').ctx) hc hk hv hx, hv x.name hx]
   have hb : ∀ c ∈ [IRCmd.cmd (.assume (elemLabel t) trueT md)] ++
       ([IRCmd.cmd (.check "index-out-of-range" (inBoundsT a ie) md)] ++
       ((if hasSafeT (eraseMono Γ t) then [IRCmd.cmd (.assume "allocated"
@@ -1756,7 +1746,7 @@ theorem lowered_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     cases hcs
     exact cast_case hrun hv hpfx hoff hcoff hck h hn hs
   | instanceOf x e t md =>
-    cases hcs
+    obtain rfl := lowerCmd_instanceOf hcs
     exact instanceOf_case hrun hv hpfx hoff hcoff hck h hn hs
   | new | call | virtualCall | throw | newArray => exact hk.elim
   | readElem x a ie ety md => exact readElem_case hrun hv hoff hcs hck h hwf hha hcl hn hs

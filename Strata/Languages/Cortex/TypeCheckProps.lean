@@ -49,6 +49,8 @@ named like a type the checker writes.
 - `constrainedTypesPass_ok`, `constrainedTypesPass_overapproximates`: a program the pass
   `constrainedTypesPass` accepts is its input, which the check accepts, and the pass
   trace-overapproximates its input.
+- `quantRangesPass_ok`, `quantRangesPass_overapproximates`: a program the pass `quantRangesPass`
+  accepts is its input, and the pass trace-overapproximates its input.
 - `annotateIn_rel`: the checker's annotation of an expression is the expression up to the
   annotations of its free variables, as the relation reads both.
 
@@ -408,6 +410,25 @@ theorem constrainedTypesPass_overapproximates {Γ : UnorderedProgram} {q : Progr
       params params :=
   (constrainedTypesPass_ok h).1 ▸ cortex_overapproximates_self _ params
 
+/-- A program that `quantRangesPass` accepts is its input. -/
+theorem quantRangesPass_ok {Γ : UnorderedProgram} {q : Program}
+    (h : quantRangesPass.run (.unordered Γ) = .ok q) : q = .unordered Γ := by
+  simp only [quantRangesPass, Pass.onUnordered] at h
+  split at h
+  · cases h
+  · cases h; rfl
+
+/-- `quantRangesPass` trace-overapproximates its input: the program it accepts is its input,
+so every finite run, terminal run and exiting run of the input from an entry frame is a run of
+the output from that frame, with the same trace and the same final environment, and the initial
+environment is well formed for the output. -/
+theorem quantRangesPass_overapproximates {Γ : UnorderedProgram} {q : Program}
+    (h : quantRangesPass.run (.unordered Γ) = .ok q) (params : Core.Logic.InitEnvWFParams) :
+    Imperative.Specification.Transform.OverapproximatesTracesUptoWhen (· = ·) (· = ·) (· = ·)
+      (EventLang.cortex (.unordered Γ)) (EventLang.cortex q) some (fun _ => True)
+      params params :=
+  (quantRangesPass_ok h) ▸ cortex_overapproximates_self _ params
+
 /-- A program that `groundAnnotsPass` accepts is its input, and every expression the checker
 annotates has operator and binder annotations without type variables once the checker reads
 them (`programAnnotsGround`). -/
@@ -715,6 +736,17 @@ theorem eraseFvarTys_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy)
       guardObj Γ ty k h.eraseFvarTys o.eraseFvarTys b.eraseFvarTys :=
   guardObj_map LExpr.eraseFvarTys (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
     (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ ty k h o b
+
+/-- Bodies whose free variables erase alike are guarded by the range of a binder (`guardRange`)
+into bodies whose free variables erase alike. -/
+theorem eraseFvarTys_guardRange_congr {Γ : UnorderedProgram} {ty : Option LMonoTy}
+    {k : Lambda.QuantifierKind} {s : StateLabel} {b b' : Core.CoreExpr}
+    (h : b.eraseFvarTys = b'.eraseFvarTys) :
+    (guardRange Γ ty k s b).eraseFvarTys = (guardRange Γ ty k s b').eraseFvarTys := by
+  unfold guardRange
+  cases quantRange Γ ty s with
+  | none => exact h
+  | some g => cases k <;> simp [Option.elim, guardQ, boolOpT, LExpr.eraseFvarTys, h]
 
 mutual
 /-- `sem_eraseExpr_source` by recursion on the expression. -/
@@ -1062,7 +1094,7 @@ private theorem enc_rel {Γ : UnorderedProgram} {tys : Tys} {tbl : String → Op
     have lb := iub _ hUb
     exact fun s => by
       simp [LocExpr.ofCore, decodeLocs, restoreBinders, LocExpr.lower, LExpr.eraseFvarTys,
-        eraseFvarTys_guardObj, lt s, lb s]
+        eraseFvarTys_guardObj, lt s, eraseFvarTys_guardRange_congr (lb s)]
   | .app m a b, e1, V, hok, hT, he, hv => by
     simp only [encodeLocs, Except.bind_is_ok, Except.pure_is_ok] at he
     obtain ⟨a1, ha1, b1, hb1, rfl⟩ := he

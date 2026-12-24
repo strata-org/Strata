@@ -43,9 +43,10 @@ theorem LocExpr.lower_renameStamps (Γ : UnorderedProgram) : ∀ (e : LocExpr) (
     obtain ⟨⟨hs, htr⟩, he⟩ := h
     simp only [LocExpr.renameStamps, LocExpr.lower, LocExpr.lower_renameStamps Γ tr s htr,
       LocExpr.lower_renameStamps Γ e s he]
-    rcases hs with rfl | hs
+    rcases hs with rfl | ⟨hs, hq⟩
     · rfl
-    · simp only [guardObj, hs]
+    · simp only [decide_eq_true_eq] at hq
+      simp only [guardObj, hs, guardRange, hq]
   | .app m f e, s, h => by
     simp only [LocExpr.stampsRenamable, Bool.and_eq_true] at h
     simp only [LocExpr.renameStamps, LocExpr.lower, LocExpr.lower_renameStamps Γ f s h.1,

@@ -8,6 +8,8 @@ module
 public import Strata.Languages.Cortex.Semantics
 public import Strata.DL.Imperative.CFGSemanticsProps
 import all Strata.DL.Lambda.LExpr
+import all Strata.DL.Lambda.LExprWFProps
+import all Strata.Languages.Cortex.Module
 import Strata.Languages.Core.IdentifiersProps
 
 /-! # Properties of the Cortex relational semantics
@@ -26,6 +28,13 @@ import Strata.Languages.Core.IdentifiersProps
 - `StepProc.run_running`, `StepProc.run_done`, `StepProc.run_cases`: the runs of the execution
   of a procedure are the runs of its body, followed, after a normal return, by the assertions of
   its postconditions.
+- `quantRange_cases`: the range of a quantifier binder (`quantRange`) at every stamp, given one
+  at a stamp: a nullable range, the allocated objects of a class with a constraint, or a
+  constraint that reads no variable.
+- `quantRange_freeVars`: a range at the stamp `s` reads only the heap at `s`;
+  `rangeReadsHeap_of_freeVars`: such a range reads the heap as `rangeReadsHeap` reports.
+- `mapFvarNames_guardRange`, `guardRange_congr`: renaming the free names of a guarded body renames
+  its range and its body, and the guard depends on the stamp only through the range.
 -/
 
 namespace Cortex.Sem
@@ -361,6 +370,159 @@ theorem freeVars_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : Qua
   · simp [hb]
 
 
+/-- A free variable of a quantifier body is one of the body guarded by its range
+(`guardRange`). -/
+private theorem mem_freeVars_guardRange {Γ : UnorderedProgram} {ty : Option LMonoTy}
+    {k : QuantifierKind} {s : StateLabel} {b : CExpr} {x} (h : x ∈ b.freeVars) :
+    x ∈ (guardRange Γ ty k s b).freeVars := by
+  unfold guardRange
+  cases quantRange Γ ty s with
+  | none => exact h
+  | some g => cases k <;> simp [guardQ, boolOpT, h]
+
+/-- Each atom of the range of a binder of a constrained type (`rangeAtoms`) is the constraint of
+a constrained type of the program with its binder replaced by the variable `quantRangeVar`. -/
+theorem rangeAtoms_mem {Γ : UnorderedProgram} {c : String} {p : Expr} (hp : p ∈ rangeAtoms Γ c) :
+    ∃ k ∈ Γ.constrained, p = substFvars [(k.binder.name, mkFvar quantRangeVar)] k.constraint := by
+  obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hp
+  clear hp
+  generalize Γ.constrained.length + 1 = fuel at ha
+  induction fuel generalizing c with
+  | zero => simp [atomsFuel] at ha
+  | succ k ih =>
+    simp only [atomsFuel] at ha
+    split at ha
+    · cases ha
+    · rename_i d hd
+      rcases List.mem_append.mp ha with ha | ha
+      · cases hb : conTyName? d.base with
+        | none => simp [hb] at ha
+        | some b => simp only [hb, Option.map_some, Option.getD_some] at ha; exact ih ha
+      · simp only [List.mem_singleton] at ha
+        exact ⟨d, List.mem_of_find?_eq_some hd, by rw [ha]⟩
+
+/-- The range of a binder (`quantRange`) at every stamp `s'`, given one at a stamp: the safety
+fact of a nullable reference in the heap at `s'` (`nullRangeT`), the objects of a class allocated
+in the heap at `s'` conjoined with a constraint part, or a constraint part. A constraint part in
+the heap at `s'` (`conAt`) is a closed term, applied to the heap at `s'` when the constraint reads
+the heap. -/
+theorem quantRange_cases {Γ : UnorderedProgram} {ty : Option LMonoTy} {s : StateLabel}
+    {g : CExpr} (h : quantRange Γ ty s = some g) :
+    (∃ t, ∀ s', quantRange Γ ty s' =
+      some (nullRangeT t (.read Core.coreLoc (s'.ident heapIdent) none) (.bvar Core.coreLoc 0))) ∨
+    (∃ (b : TypeName) (c : CExpr) (red : Bool), c.freeVars = [] ∧ ∀ s', quantRange Γ ty s' =
+      some (boolOpT "Bool.And" (classRange Γ b (.bvar Core.coreLoc 0) s')
+        (conAt c red (.read Core.coreLoc (s'.ident heapIdent) none)))) ∨
+    (∃ (c : CExpr) (red : Bool), c.freeVars = [] ∧ ∀ s', quantRange Γ ty s' =
+      some (conAt c red (.read Core.coreLoc (s'.ident heapIdent) none))) := by
+  unfold quantRange at h ⊢
+  by_cases hb : (binderTags Γ ty).isSome
+  · simp [hb] at h
+  simp only [hb, Bool.false_eq_true, ↓reduceIte] at h ⊢
+  cases ty with
+  | none => simp at h
+  | some t =>
+  cases t with
+  | ftvar => simp at h
+  | bitvec => simp at h
+  | tcons c args =>
+  dsimp only at h ⊢
+  by_cases hn : (c == nullableName && decide (args.length ≤ 1)) = true
+  · exact .inl ⟨if args.isEmpty then .tcons nullableName [] else .tcons nullableName [compositeTy],
+      fun s' => by simp only [hn, ↓reduceIte]⟩
+  simp only [hn, Bool.false_eq_true, ↓reduceIte] at h ⊢
+  by_cases hk : (args.isEmpty && Γ.constrained.any (·.name == c)) = true
+  · simp only [hk, ↓reduceIte] at h ⊢
+    cases hc : predRange Γ c with
+    | none => simp [hc] at h
+    | some q =>
+      simp only [hc, bind, Option.bind] at h ⊢
+      cases hp : conPart q (.read Core.coreLoc (s.ident heapIdent) none) with
+      | none => simp [hp] at h
+      | some r =>
+        obtain ⟨c', red, hok, -, hall⟩ := conPart_cases hp
+        have hfv : c'.freeVars = [] :=
+          List.isEmpty_iff.mp (by simp only [rangeOk, Bool.and_eq_true] at hok; exact hok.1.1)
+        simp only [hall]
+        cases hcb : classBase? (Γ.composites.map (·.name)) Γ.constrained c
+            (Γ.constrained.length + 1) with
+        | some b => exact .inr (.inl ⟨b, c', red, hfv, fun _ => rfl⟩)
+        | none => exact .inr (.inr ⟨c', red, hfv, fun _ => rfl⟩)
+  · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h; cases h
+
+/-- The free variables of the range of a nullable binder in a heap variable `x` are `x`. -/
+theorem freeVars_nullRangeT_bvar (t : LMonoTy) (x : Core.CoreIdent) :
+    (nullRangeT t (.read Core.coreLoc x none : CExpr) (.bvar Core.coreLoc 0)).freeVars =
+      [(x, none)] := by
+  simp [nullRangeT, boolOpT, isNullT, allocatedT, nullableValueT, apiCall, LExpr.mkApp]
+
+/-- The free variables of the objects of a class allocated in the heap at the stamp `s`, as a
+condition on the bound variable, are the heap at `s`. -/
+theorem freeVars_classRange_bvar (Γ : UnorderedProgram) (b : TypeName) (s : StateLabel) :
+    (classRange Γ b (.bvar Core.coreLoc 0) s).freeVars = [(s.ident heapIdent, none)] := by
+  simp [classRange, boolOpT, allocatedT, apiCall, freeVars_mkApp_cexpr, freeVars_tagInT_bvar]
+
+/-- The free variables of a constraint part in the heap `h` (`conAt`) of a closed term are those
+of `h` when it is applied to the heap, and none otherwise. -/
+theorem freeVars_conAt {c : CExpr} (hc : c.freeVars = []) (red : Bool) (h : CExpr) :
+    (conAt c red h).freeVars = if red then h.freeVars else [] := by
+  cases red <;> simp [conAt, hc]
+
+/-- The free variables of a constraint part in the heap variable at the stamp `s` are the heap at
+`s`, or none. -/
+theorem mem_freeVars_conAt {c : CExpr} (hc : c.freeVars = []) {red : Bool} {s : StateLabel}
+    {y : Core.CoreIdent} {t : Option LMonoTy}
+    (hy : (y, t) ∈ (conAt c red (.read Core.coreLoc (s.ident heapIdent) none)).freeVars) :
+    y = s.ident heapIdent ∧ red = true := by
+  rw [freeVars_conAt hc] at hy
+  cases red <;> simp_all
+
+/-- The free variables of a range (`quantRange`) at the stamp `s` are the heap at `s`. -/
+theorem quantRange_freeVars {Γ : UnorderedProgram} {ty : Option LMonoTy} {s : StateLabel}
+    {g : CExpr} (h : quantRange Γ ty s = some g) {y : Core.CoreIdent} {t : Option LMonoTy}
+    (hy : (y, t) ∈ g.freeVars) : y = s.ident heapIdent := by
+  rcases quantRange_cases h with ⟨u, hu⟩ | ⟨b, c, red, hc, hu⟩ | ⟨c, red, hc, hu⟩
+  · rw [hu s, Option.some.injEq] at h; subst h
+    rw [freeVars_nullRangeT_bvar] at hy
+    simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hy; exact hy.1
+  · rw [hu s, Option.some.injEq] at h; subst h
+    simp only [boolOpT, LExpr.freeVars_app, LExpr.freeVars_op, List.nil_append,
+      List.mem_append, freeVars_classRange_bvar, List.mem_singleton, Prod.mk.injEq] at hy
+    rcases hy with hy | hy
+    · exact hy.1
+    · exact (mem_freeVars_conAt hc hy).1
+  · rw [hu s, Option.some.injEq] at h; subst h
+    exact (mem_freeVars_conAt hc hy).1
+
+/-- A binder whose range (`quantRange`) at the stamp `s` reads the heap at `s` has a range that
+reads the heap (`rangeReadsHeap`). -/
+theorem rangeReadsHeap_of_freeVars {Γ : UnorderedProgram}
+    {ty : Option LMonoTy} {s : StateLabel} {g : CExpr} {t : Option LMonoTy}
+    (hq : quantRange Γ ty s = some g) (h : (s.ident heapIdent, t) ∈ LExpr.freeVars g) :
+    rangeReadsHeap Γ ty = true := by
+  have hany : ∀ g₀, quantRange Γ ty .current = some g₀ → ∀ t₀,
+      (heapIdent, t₀) ∈ LExpr.freeVars g₀ → rangeReadsHeap Γ ty = true := by
+    intro g₀ hg₀ t₀ ht₀
+    simp only [rangeReadsHeap, hg₀, Option.any_some, List.any_eq_true, beq_iff_eq]
+    exact ⟨_, ht₀, rfl⟩
+  rcases quantRange_cases hq with ⟨u, hu⟩ | ⟨b, c, red, -, hu⟩ | ⟨c, red, hc, hu⟩
+  · refine hany _ (hu .current) none ?_
+    rw [freeVars_nullRangeT_bvar]; exact List.mem_singleton_self _
+  · refine hany _ (hu .current) none ?_
+    simp only [boolOpT, LExpr.freeVars_app, LExpr.freeVars_op, List.nil_append, List.mem_append,
+      freeVars_classRange_bvar]
+    exact .inl (List.mem_singleton_self _)
+  · rw [hu s, Option.some.injEq] at hq; subst hq
+    obtain ⟨-, rfl⟩ := mem_freeVars_conAt hc h
+    refine hany _ (hu .current) none ?_
+    simp [freeVars_conAt hc]
+
+/-- The free variables of a body guarded by a range (`guardQ`) are those of the range and of the
+body. -/
+theorem freeVars_guardQ (k : QuantifierKind) (g b : CExpr) :
+    (guardQ k g b).freeVars = g.freeVars ++ b.freeVars := by
+  cases k <;> simp [guardQ, boolOpT]
+
 mutual
 /-- A variable the erasure of an expression reads is a free variable of the erasure. -/
 theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
@@ -385,7 +547,7 @@ theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
   | .abs _ _ _ e, _, x, h => by
     simpa [LocExpr.lower] using LocExpr.hfvs_freeVars_lower Γ e x
       (by simpa [LocExpr.hfvs] using h)
-  | .quant _ _ _ ty tr e, s, x, h => by
+  | .quant _ k _ ty tr e, s, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
     simp only [LocExpr.lower, LExpr.freeVars_quant, freeVars_guardObj, List.mem_append]
     rcases h with (h | h) | h
@@ -393,12 +555,37 @@ theorem LocExpr.hfvs_freeVars_lower (Γ : UnorderedProgram) :
       exact ⟨t, .inl ht⟩
     · simp only [UnorderedProgram.sfReads] at h
       split at h
-      · rename_i hb
-        obtain rfl : x = s.ident heapIdent := by simpa using h
-        exact ⟨none, .inr (.inl (by simp [hb]))⟩
+      · obtain rfl : x = s.ident heapIdent := by simpa using h
+        by_cases hb : (binderTags Γ ty).isSome
+        · exact ⟨none, .inr (.inl (by simp [hb]))⟩
+        · rename_i hc
+          have hr : rangeReadsHeap Γ ty = true := by simpa [hb] using hc
+          obtain ⟨g₀, hg₀, t₀, ht₀⟩ : ∃ g₀, quantRange Γ ty .current = some g₀ ∧
+              ∃ t, (heapIdent, t) ∈ LExpr.freeVars g₀ := by
+            unfold rangeReadsHeap at hr
+            cases hq : quantRange Γ ty .current with
+            | none => simp [hq] at hr
+            | some g₀ =>
+              simp only [hq, Option.any_some, List.any_eq_true, beq_iff_eq] at hr
+              obtain ⟨⟨y, t⟩, hm, hy⟩ := hr
+              exact ⟨g₀, rfl, t, hy ▸ hm⟩
+          obtain ⟨g, hg, t, ht⟩ : ∃ g, quantRange Γ ty s = some g ∧
+              ∃ t, (s.ident heapIdent, t) ∈ LExpr.freeVars g := by
+            rcases quantRange_cases hg₀ with ⟨u, hu⟩ | ⟨b, c, red, -, hu⟩ | ⟨c, red, hc, hu⟩
+            · exact ⟨_, hu s, none, by rw [freeVars_nullRangeT_bvar]; exact List.mem_singleton_self _⟩
+            · refine ⟨_, hu s, none, ?_⟩
+              simp only [boolOpT, LExpr.freeVars_app, LExpr.freeVars_op, List.nil_append,
+                List.mem_append, freeVars_classRange_bvar]
+              exact .inl (List.mem_singleton_self _)
+            · rw [hu .current, Option.some.injEq] at hg₀; subst hg₀
+              obtain ⟨-, rfl⟩ := mem_freeVars_conAt (s := .current) hc ht₀
+              exact ⟨_, hu s, none, by simp [freeVars_conAt hc]⟩
+          refine ⟨t, .inr (.inr ?_)⟩
+          simp only [guardRange, hg, Option.elim, freeVars_guardQ, List.mem_append]
+          exact .inl ht
       · simp at h
     · obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x h
-      exact ⟨t, .inr (.inr ht)⟩
+      exact ⟨t, .inr (.inr (mem_freeVars_guardRange ht))⟩
   | .app _ f e, _, x, h => by
     simp only [LocExpr.hfvs, List.mem_append] at h
     simp only [LocExpr.lower, LExpr.freeVars_app,
@@ -482,6 +669,7 @@ theorem Location.hfvs_freeVars_lower (Γ : UnorderedProgram) (m : Core.Expressio
     simpa [Location.lower] using
       LocExpr.hfvs_freeVars_lower Γ e x (by simpa [Location.hfvs] using h)
 end
+
 
 
 /-- A state name (`StateName`: the heap variable or the name of a variable at a stamp other than
@@ -657,6 +845,64 @@ theorem Stamps.bind_agreeOn {P : Core.Expression.Ident → Prop} {T T' : Stamps}
     T'.bind σ' y = T.bind σ y :=
   Stamps.bind_rel hT (hσ y hy) fun x h => ⟨hσ x (hx x h), fun _ _ ⟨hh, hs⟩ => by
     simp only [EntryVals.read, hh, hs x (hx x h), hσ x (hx x h)]⟩
+
+/-! ## Renaming the free names of quantifier ranges -/
+
+/-- Renaming the free names of a guarded body renames those of the guard and of the body. -/
+theorem mapFvarNames_guardQ (g : Core.CoreIdent → Core.CoreIdent) (k : QuantifierKind)
+    (a b : CExpr) :
+    LExpr.mapFvarNames (T := Core.CoreLParams) g (guardQ k a b) =
+      guardQ k (LExpr.mapFvarNames g a) (LExpr.mapFvarNames g b) := by
+  cases k <;> simp [guardQ, boolOpT]
+
+/-- Renaming the free names of the guard of a range (`guardRange`) renames those of the range and
+of the body. -/
+theorem mapFvarNames_guardRange (g : Core.CoreIdent → Core.CoreIdent) (Γ : UnorderedProgram)
+    (ty : Option LMonoTy) (k : QuantifierKind) (s : StateLabel) (b : CExpr) :
+    LExpr.mapFvarNames (T := Core.CoreLParams) g (guardRange Γ ty k s b) =
+      (quantRange Γ ty s).elim (LExpr.mapFvarNames g b)
+        fun r => guardQ k (LExpr.mapFvarNames g r) (LExpr.mapFvarNames g b) := by
+  unfold guardRange
+  cases quantRange Γ ty s <;> simp [mapFvarNames_guardQ]
+
+/-- The guard of a range (`guardRange`) depends on the stamp only through the range. -/
+theorem guardRange_congr {Γ : UnorderedProgram} {ty : Option LMonoTy} {s t : StateLabel}
+    (h : quantRange Γ ty s = quantRange Γ ty t) (k : QuantifierKind) (b : CExpr) :
+    guardRange Γ ty k s b = guardRange Γ ty k t b := by
+  simp [guardRange, h]
+
+/-- A renaming that fixes every free name of a term keeps the term. -/
+theorem mapFvarNames_of_fixed (g : Core.CoreIdent → Core.CoreIdent) :
+    ∀ e : CExpr, (∀ x ty, (x, ty) ∈ LExpr.freeVars e → g x = x) →
+      LExpr.mapFvarNames (T := Core.CoreLParams) g e = e := by
+  intro e
+  induction e with
+  | const | op | bvar => intro _; simp
+  | read m x ty => intro h; simp [h x ty (by simp)]
+  | abs m n ty b ih => intro h; simp only [LExpr.mapFvarNames_abs, ih (by simpa using h)]
+  | quant m k n ty tr b iht ihb =>
+    intro h
+    simp only [LExpr.mapFvarNames_quant, iht fun x ty hx => h x ty (by simp [hx]),
+      ihb fun x ty hx => h x ty (by simp [hx])]
+  | app m a b iha ihb | eq m a b iha ihb =>
+    intro h
+    simp only [LExpr.mapFvarNames_app, LExpr.mapFvarNames_eq,
+      iha fun x ty hx => h x ty (by simp [hx]), ihb fun x ty hx => h x ty (by simp [hx])]
+  | ite m c a b ihc iha ihb =>
+    intro h
+    simp only [LExpr.mapFvarNames_ite, ihc fun x ty hx => h x ty (by simp [hx]),
+      iha fun x ty hx => h x ty (by simp [hx]), ihb fun x ty hx => h x ty (by simp [hx])]
+
+/-- A substitution that substitutes no free name of a term keeps the term. -/
+theorem substFvarsBy_of_none (look : Core.CoreIdent → Option CExpr) :
+    ∀ e : CExpr, (∀ x ty, (x, ty) ∈ LExpr.freeVars e → look x = none) →
+      LExpr.substFvarsBy e look = e := by
+  intro e h
+  rw [LExpr.substFvarsBy_congr e look (fun _ => none) fun x hx => by
+    obtain ⟨⟨y, ty⟩, hy, rfl⟩ := List.mem_map.1 hx
+    exact h y ty hy]
+  clear h
+  induction e <;> simp_all
 
 end -- public section
 

@@ -47,7 +47,8 @@ types them (`TypeCheck.annotateOps`); `Wire.Program.toCortex` alone leaves them 
   a field of a nullable type holds a nullable reference. Allocation (`NewObj`)
   picks any object that the API's `Heap.new` postconditions allow. A run starts from the
   heap that the initial store binds to the reserved name `$entryHeap` (`entryHeap`), any heap
-  whose allocated objects have the tag of a class or of arrays (`WellTagged`).
+  that allocates finitely many objects (`FiniteAlloc`), each with the tag of a class or of arrays
+  (`WellTagged`).
 - **Arrays.** An array is an allocated object with the tag of its array type. Its length is
   `Array$length(o)`, a function of the reference alone, which an allocation assumes
   (`NewArr`). The heap holds its elements in the field `Array$elems$…` of sort `Field (Map int
@@ -56,7 +57,9 @@ types them (`TypeCheck.annotateOps`); `Wire.Program.toCortex` alone leaves them 
   read by Core's `select` of that map and written by its `update` (`elemAtT`, `elemPutT`). As a
   field, an element of a class type holds an object and an element of a nullable type a
   reference. A new array's elements are arbitrary values of the erased element type (`NewArr`),
-  and the element constraint, for a class its allocation included, is assumed on each read.
+  and an element read assumes the constraint of the element type as a field read does
+  (`readCheckOf`): for a class its allocation included, and of a constraint that reads the heap
+  only its part that reads no heap (`readTy`).
   The checks of an array command are events, after which the run continues with the value the
   heap gives: an index outside the array (`boundsEvents`), a negative length (`negLenEvents`),
   and the constraint of the element type on a value written.
@@ -641,6 +644,33 @@ as `Composite`. -/
 @[expose] def isObjBinder (Γ : UnorderedProgram) : Option LMonoTy → Bool
   | some t => decide (eraseMono Γ t = compositeTy) && !decide (t = compositeTy)
   | none => false
+/-- `e == Ref.null || Heap.allocated(h, e)`: the reference `e` is null or allocated in `h`. -/
+@[expose] def nullOrAllocatedT {L : Type} (h e : GExpr L) : GExpr L :=
+  orT (.eq Core.coreLoc e nullRef) (allocatedT h e)
+
+/-- The name of the datatype of nullable references. -/
+@[expose] def nullableName : String := "NullableRef"
+
+/-- The erased type `t` is a nullable reference: the monomorphic `NullableRef`, or the generic
+`NullableRef<$Composite>`, the erasure of `NullableRef<C>` at a class `C`. -/
+@[expose] def isNullableTy : LMonoTy → Bool
+  | .tcons n [] => n == nullableName
+  | .tcons n [a] => n == nullableName && a == compositeTy
+  | _ => false
+
+/-- `NullableRef..isNull(e)` at the nullable type `t`. -/
+@[expose] def isNullT {L : Type} (t : LMonoTy) (e : GExpr L) : GExpr L :=
+  apiCall s!"{nullableName}..isNull" [t] .bool [e]
+
+/-- `NullableRef..value!(e)` at the nullable type `t`: the object a non-null `e` holds. -/
+@[expose] def nullableValueT {L : Type} (t : LMonoTy) (e : GExpr L) : GExpr L :=
+  apiCall s!"{nullableName}..value!" [t] compositeTy [e]
+
+/-- The safety fact of the value `e` of the erased type `t` in the heap `h`: for a nullable
+reference (`isNullableTy`), `isNull(e) || Heap.allocated(h, value!(e))`; otherwise, for an
+object, `Heap.allocated(h, e)`. -/
+@[expose] def safeT {L : Type} (t : LMonoTy) (h e : GExpr L) : GExpr L :=
+  if isNullableTy t then orT (isNullT t e) (allocatedT h (nullableValueT t e)) else allocatedT h e
 
 /-- The Core boolean operator `n` (`Bool.And`, `Bool.Or` or `Bool.Implies`) applied to `a` and
 `b`, with the metadata `Core.coreLoc` throughout, which a signature map keeps (`andT`, `orT` and
@@ -692,6 +722,30 @@ in the heap `h` whose tag is among `ns`, `Heap.allocated(h, o) && tagInT o ns`; 
   | some ns => guardQ k (boolOpT "Bool.And" (allocatedT h o) (tagInT o ns)) body
   | none => body
 
+/-- The objects of a subclass of the class `c` of `Γ`, `c` included, allocated in the heap
+`$heap` at the stamp `s`, as a condition on the object `o`: the reading of a slot of type `c`
+(`semConstrained`), the guard that `guardObj` gives a binder of type `c`. -/
+@[expose] def classRange (Γ : UnorderedProgram) (c : TypeName) (o : CExpr)
+    (s : StateLabel) : CExpr :=
+  boolOpT "Bool.And" (allocatedT (.read Core.coreLoc (s.ident heapIdent) none) o)
+    (tagInT o ((Γ.composites.filter (Γ.isSubtype ·.name c)).map fun d => s!"{d.name}$Tag"))
+
+/-- The first class on the chain of bases of the constrained type `n` of `cs`, within `fuel`
+steps: the chain stops at a class of `classes` rather than following it further, as the classes
+are constrained types over `$Composite` once `LowerCompositesRef` declares them. -/
+@[expose] def classBase? (classes : List TypeName) (cs : List ConstrainedDecl) (n : String) :
+    Nat → Option TypeName
+  | 0 => none
+  | fuel + 1 =>
+    match cs.find? (·.name == n) with
+    | some { base := .forAll _ (.tcons b []), .. } =>
+      if classes.contains b then some b else classBase? classes cs b fuel
+    | _ => none
+
+/-- The bound variable of `quantRange`, while the constraint of a constrained type is
+instantiated at it. -/
+@[expose] def quantRangeVar : String := "$quantRange"
+
 /-- The formals of the Core function `f$heap` of the state-reading function `f`: the heap, the
 globals `f` reads and the inputs of `f`, at their erased types. -/
 @[expose] def _root_.Cortex.StateFunc.formals (Γ : UnorderedProgram) (f : StateFunc) :
@@ -711,13 +765,338 @@ each at `s` (`StateLabel.ident`). The call's arguments follow. -/
   LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨f.heapName, ()⟩ (some (f.heapFnTy Γ)))
     ((heapIdent :: f.globals.map (·.1)).map fun g => .read Core.coreLoc (s.ident g) none)
 
+/-- The type of time stamps. -/
+@[expose] def stampTy : LMonoTy := .tcons "$Stamp" []
+
+/-- Whether a term has no abstraction over `$Stamp`. -/
+@[expose] def stampAbsFree : CExpr → Bool
+  | .abs _ _ ty b => decide (ty ≠ some stampTy) && stampAbsFree b
+  | .app _ f a => stampAbsFree f && stampAbsFree a
+  | .quant _ _ _ _ tr b => stampAbsFree tr && stampAbsFree b
+  | .ite _ c t e => stampAbsFree c && stampAbsFree t && stampAbsFree e
+  | .eq _ a b => stampAbsFree a && stampAbsFree b
+  | _ => true
+
+/-- `isNull(e) || Heap.allocated(h, value!(e))` at the nullable type `t` (`safeT`), its
+disjunction Core's at the metadata `Core.coreLoc` (`boolOpT`), which a signature map keeps: the
+range of a binder of a nullable reference type. -/
+@[expose] def nullRangeT {L : Type} (t : LMonoTy) (h e : GExpr L) : GExpr L :=
+  boolOpT "Bool.Or" (isNullT t e) (allocatedT h (nullableValueT t e))
+
+/-- Whether the quantifier binder type `ty` is a nullable reference, as `quantRange` reads it:
+`NullableRef` with at most one argument. -/
+@[expose] def nullBinder : Option LMonoTy → Bool
+  | some (.tcons c args) => c == nullableName && decide (args.length ≤ 1)
+  | _ => false
+
+/-- Whether the quantifier binder type `ty` is a constrained type of `Γ`, whose range
+(`quantRange`) is its constraints. -/
+@[expose] def hasRangeTy (Γ : UnorderedProgram) : Option LMonoTy → Bool
+  | some (.tcons c args) => args.isEmpty && Γ.constrained.any (·.name == c)
+  | _ => false
+
+/-- The heap that the constraints of a range read: the heap variable at the current stamp, which
+the range binds to the heap at the quantifier's stamp (`conPart`). -/
+@[expose] def rangeHeap : CExpr := .read Core.coreLoc heapIdent none
+
+/-- The Core term `body` of the body of a quantifier of kind `k` with binder type `ty` inside a
+constraint, with `R` giving the ranges of binder types, as `LocExpr.lower` guards the body of a
+quantifier: for a binder with tags (`binderTags`), `body` guarded to the objects allocated in the
+heap with those tags (`guardObj`), the heap read as `rangeHeap`; for a constrained type
+(`hasRangeTy`), `body` guarded (`guardQ`) by the range `R ty` (`guardRange`); `body` for a binder
+type that has no range. There is none for a nullable reference (`nullBinder`) and for a
+constrained type when `R` gives no range. -/
+@[expose] def innerGuard (Γ : UnorderedProgram) (R : Option LMonoTy → Option CExpr)
+    (ty : Option LMonoTy) (k : Lambda.QuantifierKind) (body : CExpr) : Option CExpr :=
+  if nullBinder ty then none
+  else if (binderTags Γ ty).isSome then some (guardObj Γ ty k rangeHeap (.bvar Core.coreLoc 0) body)
+  else if hasRangeTy Γ ty then
+    match R ty with
+    | some g => some (guardQ k g body)
+    | none => none
+  else some body
+
+mutual
+/-- The Core term of a Cortex expression that reads only variables and fields (`LocExpr.toCore?`),
+with the annotations of its operators and binders erased by `eraseMono`, as `LocExpr.lower` erases
+them, and those of its free variables dropped. A read of a field is the heap API's `Heap.read` of
+`rangeHeap`, as `LocExpr.lower` reads it at the current stamp. A call of a state-reading function
+is its erasure at the current stamp (`StateFunc.callT`), as `LocExpr.lower` gives it, which reads
+the heap. The body of each quantifier is guarded by the range `R` gives its binder type
+(`innerGuard`). -/
+@[expose] def LocExpr.lowerRangeWith (Γ : UnorderedProgram) (R : Option LMonoTy → Option CExpr) :
+    LocExpr → Option CExpr
+  | .const m c => some (.const m c)
+  | .op m o ty => some (match Γ.findStateFunc? o.name with
+    | some f => f.callT Γ .current
+    | none => .op m o (ty.map (eraseMono Γ)))
+  | .bvar m i => some (.bvar m i)
+  | .read m l _ => Location.lowerRangeWith Γ R m l
+  | .abs m n ty e => (LocExpr.lowerRangeWith Γ R e).map (.abs m n (ty.map (eraseMono Γ)))
+  | .quant m k n ty tr e => do
+    let tr' ← LocExpr.lowerRangeWith Γ R tr
+    let e' ← LocExpr.lowerRangeWith Γ R e
+    let e'' ← innerGuard Γ R ty k e'
+    pure (.quant m k n (ty.map (eraseMono Γ)) tr' e'')
+  | .app m f e => do
+    let f' ← LocExpr.lowerRangeWith Γ R f
+    let e' ← LocExpr.lowerRangeWith Γ R e
+    pure (.app m f' e')
+  | .ite m c t e => do
+    let c' ← LocExpr.lowerRangeWith Γ R c
+    let t' ← LocExpr.lowerRangeWith Γ R t
+    let e' ← LocExpr.lowerRangeWith Γ R e
+    pure (.ite m c' t' e')
+  | .eq m a b => do
+    let a' ← LocExpr.lowerRangeWith Γ R a
+    let b' ← LocExpr.lowerRangeWith Γ R b
+    pure (.eq m a' b')
+/-- `LocExpr.lowerRangeWith` of the read of a location with the metadata `m`: a variable is read
+without its annotation, and a field `f` of the receiver `r` is `Heap.read(rangeHeap, r, C.f)`
+at the field's erased type, as `Location.lower` reads it at the current stamp. A read of an
+element and a time binder have no Core term. -/
+@[expose] def Location.lowerRangeWith (Γ : UnorderedProgram) (R : Option LMonoTy → Option CExpr)
+    (m : Core.ExpressionMetadata) : Location → Option CExpr
+  | .var x => some (.read m x none)
+  | .field r f => do
+    let d ← Γ.findField? f
+    let r' ← LocExpr.lowerRangeWith Γ R r
+    pure (readT (fieldMonoTy Γ d) rangeHeap r' (fieldConst f (fieldMonoTy Γ d)))
+  | .elem _ _ => none
+  | .stateAt _ _ => none
+end
+
+/-- The terms `gs` joined by Core's `Bool.And` at the metadata `Core.coreLoc` (`boolOpT`), from
+the left; `none` for no term. -/
+@[expose] def conjoinT : List CExpr → Option CExpr
+  | [] => none
+  | g :: gs => some (gs.foldl (boolOpT "Bool.And") g)
+
+/-- The constraints of the constrained type `c` of `Γ` and of the constrained types it is built
+on (`atomsFuel`, in the order of `pred`), at the free variable `quantRangeVar`. -/
+@[expose] def rangeAtoms (Γ : UnorderedProgram) (c : String) : List Expr :=
+  (atomsFuel Γ.constrained c (mkFvar quantRangeVar) (Γ.constrained.length + 1)).map (·.2)
+
+/-- `predRange` with the atoms read as `L` reads them. -/
+@[expose] def predRangeWith (Γ : UnorderedProgram) (L : LocExpr → Option CExpr) (c : String) :
+    Option CExpr := do
+  let gs ← (rangeAtoms Γ c).mapM L
+  conjoinT gs
+
+/-- A term that a range may hold as it is: it reads no variable (`LExpr.closed`), has no
+abstraction over `$Stamp` (`stampAbsFree`), which the elaboration of time binders
+(`LocExpr.elabC`) could not keep, and no loose bound variable other than the binder
+(`LExpr.lcAt`). -/
+@[expose] def rangeOk (g : CExpr) : Bool := g.closed && stampAbsFree g && LExpr.lcAt 1 g
+
+/-- The constraint part `g` of a range, its binder the free variable `quantRangeVar` and its heap
+`rangeHeap`, as a function of the heap: `λ ($h : Heap). g`, with the binder of the range the
+bound variable outside the abstraction. -/
+@[expose] def heapAbs (g : CExpr) : CExpr :=
+  .abs Core.coreLoc "$h" (some heapTy)
+    (LExpr.varClose 0 (heapIdent, none) (LExpr.varClose 1 (⟨quantRangeVar, ()⟩, none) g))
+
+/-- The constraint part `g` of a range, its binder the free variable `quantRangeVar`, read in the
+heap `h`: `g` with its binder closed, when it reads no other variable (`rangeOk`); else, when it
+reads only the heap (`rangeHeap`) besides, `g` as a function of the heap (`heapAbs`) applied to
+`h`; none otherwise. -/
+@[expose] def conPart (g h : CExpr) : Option CExpr :=
+  if rangeOk (LExpr.varClose 0 (⟨quantRangeVar, ()⟩, none) g) then
+    some (LExpr.varClose 0 (⟨quantRangeVar, ()⟩, none) g)
+  else if rangeOk (heapAbs g) then some (.app Core.coreLoc (heapAbs g) h)
+  else none
+
+/-- A constraint part (`conPart`) in the heap `h`: the term `c` applied to `h` when `red`, the
+term `c` otherwise. -/
+@[expose] def conAt (c : CExpr) (red : Bool) (h : CExpr) : CExpr :=
+  if red then .app Core.coreLoc c h else c
+
+/-- A constraint part (`conPart`) is a term that `rangeOk` accepts, applied to the heap or not, the
+same in every heap. -/
+theorem conPart_cases {g h r : CExpr} (hc : conPart g h = some r) :
+    ∃ c red, rangeOk c = true ∧ r = conAt c red h ∧ ∀ h', conPart g h' = some (conAt c red h') := by
+  unfold conPart at hc ⊢
+  split at hc
+  · rename_i h1
+    simp only [Option.some.injEq] at hc
+    subst hc
+    exact ⟨_, false, h1, rfl, fun _ => by simp only [h1, ↓reduceIte]; rfl⟩
+  · rename_i h1
+    split at hc
+    · rename_i h2
+      simp only [Option.some.injEq] at hc
+      subst hc
+      exact ⟨_, true, h2, rfl, fun _ => by simp only [h1, h2, ↓reduceIte, Bool.false_eq_true]; rfl⟩
+    · cases hc
+
+/-- Whether a constraint has a constraint part (`conPart`) does not depend on the heap. -/
+theorem conPart_none {g h h' : CExpr} (hc : conPart g h = none) : conPart g h' = none := by
+  unfold conPart at hc ⊢
+  split at hc
+  · cases hc
+  · rename_i h1
+    split at hc
+    · cases hc
+    · rename_i h2
+      simp only [h1, h2, ↓reduceIte, Bool.false_eq_true]
+
+/-- `rangeAt` with the constraint part of the range of a binder of the constrained type `c`
+given by `P c`. -/
+@[expose] def rangeWith (Γ : UnorderedProgram) (P : String → Option CExpr) (ty : Option LMonoTy)
+    (h : CExpr) : Option CExpr :=
+  if (binderTags Γ ty).isSome then none else
+  match ty with
+  | some (.tcons c args) =>
+    let o : CExpr := .bvar Core.coreLoc 0
+    if c == nullableName && args.length ≤ 1 then
+      let t : LMonoTy :=
+        if args.isEmpty then .tcons nullableName [] else .tcons nullableName [compositeTy]
+      some (nullRangeT t h o)
+    else if args.isEmpty && Γ.constrained.any (·.name == c) then do
+      let g ← P c
+      let g ← conPart g h
+      match classBase? (Γ.composites.map (·.name)) Γ.constrained c (Γ.constrained.length + 1) with
+      | some b => some (boolOpT "Bool.And" (boolOpT "Bool.And" (allocatedT h o)
+          (tagInT o ((Γ.composites.filter (Γ.isSubtype ·.name b)).map fun d => s!"{d.name}$Tag")))
+          g)
+      | none => some g
+    else none
+  | _ => none
+
+/-- `LocExpr.lowerRange` with the fuel `fuel` for the quantifiers inside constraints: the body of
+a quantifier is guarded (`innerGuard`) by the range of its binder type at the current stamp, its
+constraints read at one less fuel (`rangeWith`, `predRangeWith`); with no fuel left, a constrained
+type (`hasRangeTy`) gets no range, so a constraint that quantifies over its own type, directly or
+through other constrained types, has no Core term. -/
+@[expose] def LocExpr.lowerRangeF (Γ : UnorderedProgram) : Nat → LocExpr → Option CExpr
+  | 0 => LocExpr.lowerRangeWith Γ fun _ => none
+  | fuel + 1 => LocExpr.lowerRangeWith Γ fun ty =>
+    rangeWith Γ (predRangeWith Γ (LocExpr.lowerRangeF Γ fuel)) ty
+      (.read Core.coreLoc (StateLabel.ident .current heapIdent) none)
+
+/-- The Core term of a Cortex expression that reads only variables and fields as a constraint,
+with the annotations of its operators and binders erased by `eraseMono`, as `LocExpr.lower` erases
+them, and those of its free variables dropped. A read of a field reads the heap `rangeHeap`, and a
+call of a state-reading function is its erasure at the current stamp (`StateFunc.callT`), as
+`LocExpr.lower` gives them. The body of a quantifier is guarded by the range of its binder type,
+as `LocExpr.lower` guards it (`innerGuard`), its constraints read in the same way, to the depth of
+the number of constrained types of `Γ` (`LocExpr.lowerRangeF`). A quantifier over a nullable
+reference, or over a constrained type that has no range, gives no Core term. -/
+@[expose] def LocExpr.lowerRange (Γ : UnorderedProgram) : LocExpr → Option CExpr :=
+  LocExpr.lowerRangeF Γ (Γ.constrained.length + 1)
+
+/-- The constraint part of the range of a binder of the constrained type `c` (`quantRange`),
+before its variable is closed: the constraints of `c` and of the constrained types it is built on
+(`rangeAtoms`), each read as `LocExpr.lowerRange` reads it, joined by Core's `Bool.And`
+(`conjoinT`). The conjunction is built on the Core terms, so its operator has Core's type
+`bool → bool → bool` whatever types the program declares. -/
+@[expose] def predRange (Γ : UnorderedProgram) (c : String) : Option CExpr := do
+  let gs ← (rangeAtoms Γ c).mapM (LocExpr.lowerRange Γ)
+  conjoinT gs
+
+/-- The values a quantifier binder of type `ty` without tags (`binderTags`) ranges over, as a
+condition on the bound variable (`.bvar _ 0`), the values a slot of type `ty` holds, in the heap
+at the stamp `s`. A binder with tags, a class or an array type, ranges over the allocated objects
+with those tags (`guardObj`); for the others:
+- for a constrained type `T` of `Γ`, the values that satisfy the constraints of `T` and of the
+  constrained types it is built on (`predRange`) in the heap at `s`, and, when the chain of `T`
+  reaches a class `C` (`classBase?`), the objects of `classRange` of `C`. The constraints are read
+  as the relation reads them, their type annotations erased and those of their free variables
+  dropped, and each quantifier inside them guarded by the range of its binder type
+  (`LocExpr.lowerRange`), joined by Core's `Bool.And`. They may read the heap, by a read of a field
+  or the guard of a quantifier inside them, and no other variable (`conPart`): a constraint that
+  reads the heap is read in the heap at `s`, as a function of the heap applied to the heap at `s`
+  (`heapAbs`). So a quantifier over a constrained type ranges over the values that satisfy the
+  constraint in the heap at the quantifier, which after a write to the heap can exclude the value
+  of a variable declared with that type. A constraint that reads
+  another variable, as a call of a state-reading function reads globals, gives no range, and so
+  does one with an abstraction over `$Stamp` (`stampAbsFree`) or a loose bound variable other than
+  the binder (`LExpr.lcAt`), which the elaboration of time binders (`LocExpr.elabC`) could not
+  keep, and one with a quantifier whose binder type has a range it cannot state (`innerGuard`);
+- for a nullable reference, `Null()` or a reference to an object allocated in `$heap`
+  (`nullRangeT`);
+- `none`, every value of the erased type, otherwise. -/
+@[expose] def quantRange (Γ : UnorderedProgram) (ty : Option LMonoTy) (s : StateLabel) :
+    Option CExpr :=
+  if (binderTags Γ ty).isSome then none else
+  match ty with
+  | some (.tcons c args) =>
+    let o : CExpr := .bvar Core.coreLoc 0
+    if c == nullableName && args.length ≤ 1 then
+      let t : LMonoTy := if args.isEmpty then .tcons nullableName [] else .tcons nullableName [compositeTy]
+      some (nullRangeT t (.read Core.coreLoc (s.ident heapIdent) none) o)
+    else if args.isEmpty && Γ.constrained.any (·.name == c) then do
+      let g ← predRange Γ c
+      let g ← conPart g (.read Core.coreLoc (s.ident heapIdent) none)
+      match classBase? (Γ.composites.map (·.name)) Γ.constrained c (Γ.constrained.length + 1) with
+      | some b => some (boolOpT "Bool.And" (classRange Γ b o s) g)
+      | none => some g
+    else none
+  | _ => none
+
+/-- `quantRange` with the heap read as the term `h` instead of the heap variable at a stamp:
+`quantRange Γ ty s` is `rangeAt Γ ty` of the heap variable at `s` (`quantRange_eq_rangeAt`). The
+elaboration (`LocExpr.elabC`) reads the heap through the monad's heap function. -/
+@[expose] def rangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy) (h : CExpr) : Option CExpr :=
+  rangeWith Γ (predRange Γ) ty h
+
+/-- `quantRange` at the stamp `s` is `rangeAt` of the heap variable at `s`. -/
+theorem quantRange_eq_rangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy) (s : StateLabel) :
+    quantRange Γ ty s = rangeAt Γ ty (.read Core.coreLoc (s.ident heapIdent) none) := rfl
+
+/-- The body `body` of a quantifier of kind `k` whose binder of type `ty` has a range with the
+heap read as `h` (`rangeAt`) guarded (`guardQ`) by that range; else `body`. -/
+@[expose] def guardRangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : Lambda.QuantifierKind)
+    (h : CExpr) (body : CExpr) : CExpr :=
+  (rangeAt Γ ty h).elim body fun g => guardQ k g body
+
+/-- The body `body` of a quantifier of kind `k` whose binder of type `ty` has a range
+(`quantRange`) at the stamp `s` guarded (`guardQ`) by that range; else `body`. -/
+@[expose] def guardRange (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : Lambda.QuantifierKind)
+    (s : StateLabel) (body : CExpr) : CExpr :=
+  (quantRange Γ ty s).elim body fun g => guardQ k g body
+
+/-- `guardRange` at the stamp `s` is `guardRangeAt` of the heap variable at `s`. -/
+theorem guardRange_eq_guardRangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy)
+    (k : Lambda.QuantifierKind) (s : StateLabel) (body : CExpr) :
+    guardRange Γ ty k s body =
+      guardRangeAt Γ ty k (.read Core.coreLoc (s.ident heapIdent) none) body := rfl
+
+/-- A binder type without a range (`quantRange`) leaves the body unguarded. -/
+theorem guardRange_of_none {Γ : UnorderedProgram} {ty : Option LMonoTy} {s : StateLabel}
+    (h : quantRange Γ ty s = none) (k : Lambda.QuantifierKind) (body : CExpr) :
+    guardRange Γ ty k s body = body := by
+  simp [guardRange, h]
+
+/-- A binder type with tags (`binderTags`) has no range (`quantRange`): `guardObj` guards it. -/
+theorem quantRange_of_binderTags {Γ : UnorderedProgram} {ty : Option LMonoTy} {ns : List String}
+    (h : binderTags Γ ty = some ns) (s : StateLabel) : quantRange Γ ty s = none := by
+  simp [quantRange, h]
+
+/-- The guard of a range (`guardRange`) determines the body. -/
+theorem guardRange_inj {Γ : UnorderedProgram} {ty : Option LMonoTy} {k : Lambda.QuantifierKind}
+    {s : StateLabel} {b b' : CExpr} : guardRange Γ ty k s b = guardRange Γ ty k s b' ↔ b = b' := by
+  unfold guardRange
+  cases quantRange Γ ty s with
+  | none => rfl
+  | some g =>
+    cases k <;> simp only [Option.elim, guardQ, boolOpT] <;>
+      exact ⟨fun h => by cases h; rfl, fun h => h ▸ rfl⟩
+
+/-- The range of the binder type `ty` (`quantRange`) reads the heap: a nullable reference, a
+constrained type over a class, or a constrained type whose constraint reads the heap. -/
+@[expose] def rangeReadsHeap (Γ : UnorderedProgram) (ty : Option LMonoTy) : Bool :=
+  (quantRange Γ ty .current).any fun g => (LExpr.freeVars g).any (·.1 == heapIdent)
+
 /-- The variables that a call of each operator, and a quantifier over each binder type, read at
 the current stamp in `Γ` (`ReadsOf`): the heap and the globals of a state-reading function, which
 its erasure `StateFunc.callT` reads; the heap for a quantifier over objects, whose guard
-(`guardObj`) reads it; none for every other operator and binder type. -/
+(`guardObj`) reads it, and for a quantifier whose range reads it (`rangeReadsHeap`); none for every
+other operator and binder type. -/
 @[expose] def _root_.Cortex.UnorderedProgram.sfReads (Γ : UnorderedProgram) : ReadsOf
   | .op n => ((Γ.findStateFunc? n).map fun f => heapIdent :: f.globals.map (·.1)).getD []
-  | .binder ty => if (binderTags Γ ty).isSome then [heapIdent] else []
+  | .binder ty =>
+    if (binderTags Γ ty).isSome || rangeReadsHeap Γ ty then [heapIdent] else []
 
 /-- A call of a state-reading function, and a quantifier over objects, reads the heap. -/
 theorem _root_.Cortex.UnorderedProgram.sfReads_readsHeap (Γ : UnorderedProgram) :
@@ -824,12 +1203,15 @@ theorem _root_.Cortex.UnorderedProgram.findStateFunc?_tagConst {Γ : UnorderedPr
     exact .inr (by decide)))
 
 /-- What the calls of operators and the quantifiers read depends only on the state-reading
-functions and the tags of binder types. -/
+functions, the tags of binder types and the ranges of binder types (`quantRange`), since a
+quantifier whose range reads the heap reads it (`rangeReadsHeap`). -/
 theorem _root_.Cortex.UnorderedProgram.sfReads_congr {Γ₁ Γ₂ : UnorderedProgram}
-    (h : Γ₁.stateFunctions = Γ₂.stateFunctions) (hb : binderTags Γ₁ = binderTags Γ₂) :
+    (h : Γ₁.stateFunctions = Γ₂.stateFunctions) (hb : binderTags Γ₁ = binderTags Γ₂)
+    (hq : quantRange Γ₁ = quantRange Γ₂) :
     Γ₁.sfReads = Γ₂.sfReads := by
   funext n
-  cases n <;> simp only [UnorderedProgram.sfReads, UnorderedProgram.findStateFunc?, h, hb]
+  cases n <;> simp only [UnorderedProgram.sfReads, UnorderedProgram.findStateFunc?, h, hb,
+    rangeReadsHeap, hq] <;> rfl
 
 /-- A program without state-reading functions has calls that read nothing. -/
 theorem _root_.Cortex.UnorderedProgram.sfReads_op_eq_nil {Γ : UnorderedProgram}
@@ -856,7 +1238,7 @@ array API's read of the element (`elemAtT`) in the heap variable, at `t` erased.
   | .quant m k n ty tr e, s =>
     .quant m k n (ty.map (eraseMono Γ)) (LocExpr.lower Γ tr s)
       (guardObj Γ ty k (.read Core.coreLoc (s.ident heapIdent) none) (.bvar m 0)
-        (LocExpr.lower Γ e s))
+        (guardRange Γ ty k s (LocExpr.lower Γ e s)))
   | .app m f e, s => .app m (LocExpr.lower Γ f s) (LocExpr.lower Γ e s)
   | .ite m c t e, s => .ite m (LocExpr.lower Γ c s) (LocExpr.lower Γ t s) (LocExpr.lower Γ e s)
   | .eq m a b, s => .eq m (LocExpr.lower Γ a s) (LocExpr.lower Γ b s)
@@ -908,12 +1290,349 @@ theorem binderTags_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = erase
     intro a b; simp only [UnorderedProgram.isSubtype, hgo, hc]
   funext ty; simp only [binderTags, isObjBinder, hm, hc, hs]; rfl
 
+/-- A term found by `mapM` in the option monad is the image of an element. -/
+theorem List.mapM_option_mem {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ y ∈ ys, ∃ x ∈ xs, f x = some y
+  | [], ys, h, y, hy => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h; subst h; cases hy
+  | x :: xs, ys, h, y, hy => by
+    simp only [List.mapM_cons, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨z, hz, zs, hzs, rfl⟩ := h
+    rcases List.mem_cons.1 hy with rfl | hy
+    · exact ⟨x, List.mem_cons_self .., hz⟩
+    · obtain ⟨x', hx', h'⟩ := List.mapM_option_mem hzs y hy
+      exact ⟨x', List.mem_cons_of_mem _ hx', h'⟩
+
+/-- `mapM` in the option monad of functions that agree on the list. -/
+theorem List.mapM_option_congr {α β : Type} {f g : α → Option β} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f x = g x) → xs.mapM f = xs.mapM g
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.mapM_cons, h x (List.mem_cons_self ..),
+      List.mapM_option_congr fun y hy => h y (List.mem_cons_of_mem _ hy)]
+
+/-- `mapM` in the option monad of a function that maps the images of `f` by `F`, over a list
+mapped by `φ`. -/
+theorem List.mapM_option_map {α α' β β' : Type} {f : α → Option β} {f' : α' → Option β'}
+    {φ : α → α'} {F : β → β'} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f' (φ x) = (f x).map F) →
+      (xs.map φ).mapM f' = (xs.mapM f).map (List.map F)
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.map_cons, List.mapM_cons, h x (List.mem_cons_self ..),
+      List.mapM_option_map fun y hy => h y (List.mem_cons_of_mem _ hy)]
+    cases f x <;> cases xs.mapM f <;> rfl
+
+/-- `isSubtype` reads the program only through the composites. -/
+theorem UnorderedProgram.isSubtype_congr {Γ Γ' : UnorderedProgram}
+    (hc : Γ'.composites = Γ.composites) : Γ'.isSubtype = Γ.isSubtype := by
+  have hpar : Γ'.parents = Γ.parents := by
+    funext n; simp only [UnorderedProgram.parents, UnorderedProgram.findComposite?, hc]
+  have hgo : ∀ sup n l, UnorderedProgram.isSubtype.go Γ' sup n l =
+      UnorderedProgram.isSubtype.go Γ sup n l := by
+    intro sup n
+    induction n with
+    | zero => intro l; rfl
+    | succ n ih => intro l; cases l <;> simp only [UnorderedProgram.isSubtype.go, ih, hpar]
+  funext a b; simp only [UnorderedProgram.isSubtype, hgo, hc]
+
+/-- `hasRangeTy` reads the program only through the constrained types. -/
+theorem hasRangeTy_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.constrained = Γ.constrained) :
+    hasRangeTy Γ' = hasRangeTy Γ := by
+  funext ty; unfold hasRangeTy; rw [hk]
+
+/-- `rangeWith` reads the program only through the tags of binder types, the composites and the
+constrained types. -/
+theorem rangeWith_congr {Γ Γ' : UnorderedProgram} (hb : binderTags Γ' = binderTags Γ)
+    (hc : Γ'.composites = Γ.composites) (hk : Γ'.constrained = Γ.constrained)
+    {P P' : String → Option CExpr} (hP : P' = P) : rangeWith Γ' P' = rangeWith Γ P := by
+  have hsub := UnorderedProgram.isSubtype_congr hc
+  funext ty h
+  unfold rangeWith
+  rw [hb, hc, hk, hsub, hP]
+
+/-- `guardObj` reads the program only through the tags of binder types. -/
+theorem guardObj_congr {Γ Γ' : UnorderedProgram} (hb : binderTags Γ' = binderTags Γ) :
+    @guardObj Location Γ' = @guardObj Location Γ := by
+  funext ty k h o body; simp only [guardObj, hb]
+
+/-- `guardObj` on Core terms reads the program only through the tags of binder types. -/
+theorem guardObjC_congr {Γ Γ' : UnorderedProgram} (hb : binderTags Γ' = binderTags Γ) :
+    @guardObj Core.CoreLParams.mono.base.Identifier Γ' =
+      @guardObj Core.CoreLParams.mono.base.Identifier Γ := by
+  funext ty k h o body; simp only [guardObj, hb]
+
+mutual
+/-- `LocExpr.lowerRangeWith` reads the program only through the erasure of types, the
+state-reading functions, the fields, the tags of binder types and the binder types that have a
+range. -/
+theorem LocExpr.lowerRangeWith_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) (hf : Γ'.findField? = Γ.findField?)
+    (hb : binderTags Γ' = binderTags Γ)
+    (hh : hasRangeTy Γ' = hasRangeTy Γ) (R : Option LMonoTy → Option CExpr) :
+    ∀ e : LocExpr, LocExpr.lowerRangeWith Γ' R e = LocExpr.lowerRangeWith Γ R e
+  | .const _ _ | .bvar _ _ => rfl
+  | .op _ o _ => by
+    simp only [LocExpr.lowerRangeWith, UnorderedProgram.findStateFunc?, hs]
+    split <;> simp [StateFunc.callT, StateFunc.heapFnTy, StateFunc.formals, hm]
+  | .read m l _ => by
+    simp only [LocExpr.lowerRangeWith]
+    exact Location.lowerRangeWith_congr hm hs hf hb hh R m l
+  | .abs _ _ _ e => by
+    simp only [LocExpr.lowerRangeWith, hm, LocExpr.lowerRangeWith_congr hm hs hf hb hh R e]
+  | .quant _ _ _ _ tr e => by
+    simp only [LocExpr.lowerRangeWith, innerGuard, hm, hb, hh, guardObjC_congr hb,
+      LocExpr.lowerRangeWith_congr hm hs hf hb hh R tr,
+      LocExpr.lowerRangeWith_congr hm hs hf hb hh R e]
+  | .app _ f e | .eq _ f e => by
+    simp only [LocExpr.lowerRangeWith, LocExpr.lowerRangeWith_congr hm hs hf hb hh R f,
+      LocExpr.lowerRangeWith_congr hm hs hf hb hh R e]
+  | .ite _ c t e => by
+    simp only [LocExpr.lowerRangeWith, LocExpr.lowerRangeWith_congr hm hs hf hb hh R c,
+      LocExpr.lowerRangeWith_congr hm hs hf hb hh R t,
+      LocExpr.lowerRangeWith_congr hm hs hf hb hh R e]
+/-- `Location.lowerRangeWith` reads the program as `LocExpr.lowerRangeWith` does. -/
+theorem Location.lowerRangeWith_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) (hf : Γ'.findField? = Γ.findField?)
+    (hb : binderTags Γ' = binderTags Γ)
+    (hh : hasRangeTy Γ' = hasRangeTy Γ) (R : Option LMonoTy → Option CExpr)
+    (m : Core.ExpressionMetadata) :
+    ∀ l : Location, Location.lowerRangeWith Γ' R m l = Location.lowerRangeWith Γ R m l
+  | .var _ | .elem .. | .stateAt .. => rfl
+  | .field r f => by
+    simp only [Location.lowerRangeWith, hf, fieldMonoTy, hm,
+      LocExpr.lowerRangeWith_congr hm hs hf hb hh R r]
+end
+
+/-- `findField?` reads the program only through the composites. -/
+theorem findField?_congr {Γ Γ' : UnorderedProgram} (hc : Γ'.composites = Γ.composites) :
+    Γ'.findField? = Γ.findField? := by
+  funext r; simp only [UnorderedProgram.findField?, UnorderedProgram.findComposite?, hc]
+
+/-- `LocExpr.lowerRangeF` reads the program only through the erasure of types, the
+state-reading functions, the composites and the constrained types. -/
+theorem LocExpr.lowerRangeF_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) (hc : Γ'.composites = Γ.composites)
+    (hk : Γ'.constrained = Γ.constrained) :
+    ∀ fuel, LocExpr.lowerRangeF Γ' fuel = LocExpr.lowerRangeF Γ fuel
+  | 0 =>
+    funext (LocExpr.lowerRangeWith_congr hm hs (findField?_congr hc) (binderTags_congr hm hc)
+      (hasRangeTy_congr hk) _)
+  | fuel + 1 => by
+    have ih := LocExpr.lowerRangeF_congr hm hs hc hk fuel
+    have hP : predRangeWith Γ' (LocExpr.lowerRangeF Γ' fuel) =
+        predRangeWith Γ (LocExpr.lowerRangeF Γ fuel) := by
+      funext c; simp only [predRangeWith, rangeAtoms, hk, ih]
+    funext e
+    simp only [LocExpr.lowerRangeF, rangeWith_congr (binderTags_congr hm hc) hc hk hP]
+    exact LocExpr.lowerRangeWith_congr hm hs (findField?_congr hc) (binderTags_congr hm hc)
+      (hasRangeTy_congr hk) _ e
+
+/-- `LocExpr.lowerRange` reads the program only through the erasure of types, the state-reading
+functions, the composites and the constrained types. -/
+theorem LocExpr.lowerRange_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) (hc : Γ'.composites = Γ.composites)
+    (hk : Γ'.constrained = Γ.constrained) :
+    ∀ e : LocExpr, LocExpr.lowerRange Γ' e = LocExpr.lowerRange Γ e := by
+  intro e
+  simp only [LocExpr.lowerRange, hk, LocExpr.lowerRangeF_congr hm hs hc hk]
+
+/-- `quantRange` reads the program only through the erasure of types, the composites, the
+constrained types and the state-reading functions. -/
+theorem quantRange_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
+    (hc : Γ'.composites = Γ.composites) (hk : Γ'.constrained = Γ.constrained)
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) :
+    quantRange Γ' = quantRange Γ := by
+  have hsub := UnorderedProgram.isSubtype_congr hc
+  have hr : classRange Γ' = classRange Γ := by
+    funext c o s; simp only [classRange, hc, hsub]
+  have hl : LocExpr.lowerRange Γ' = LocExpr.lowerRange Γ := by
+    funext e; exact LocExpr.lowerRange_congr hm hs hc hk e
+  have hp : predRange Γ' = predRange Γ := by
+    funext c; simp only [predRange, rangeAtoms, hk, hl]
+  funext ty s
+  unfold quantRange
+  simp only [binderTags_congr hm hc, hc, hk, hr, hp]
+
+/-- The variables that the calls of the operators of `rd` read, and none for a quantifier: the
+reads of `rd` that are calls (`LocExpr.noCalls` of `opReads rd` says that an expression calls no
+operator `rd` lists variables for). -/
+@[expose] def opReads (rd : ReadsOf) : ReadsOf
+  | .op n => rd (.op n)
+  | .binder _ => []
+
+mutual
+/-- `LocExpr.lowerRangeWith` of an expression that calls no state-reading function
+(`LocExpr.noCalls` of `opReads`) is the same in a program without state-reading functions with
+the same erasure of types, fields, tags of binder types and binder types that have a range. -/
+theorem LocExpr.lowerRangeWith_of_heapFree {Γ Γ₀ : UnorderedProgram}
+    (hm : eraseMono Γ₀ = eraseMono Γ) (h₀ : Γ₀.stateFunctions = [])
+    (hf : Γ₀.findField? = Γ.findField?)
+    (hb : binderTags Γ₀ = binderTags Γ) (hh : hasRangeTy Γ₀ = hasRangeTy Γ)
+    (R : Option LMonoTy → Option CExpr) :
+    ∀ e : LocExpr, LocExpr.noCalls (opReads Γ.sfReads) e = true →
+      LocExpr.lowerRangeWith Γ₀ R e = LocExpr.lowerRangeWith Γ R e
+  | .const _ _, _ | .bvar _ _, _ => rfl
+  | .op _ o _, h => by
+    simp only [LocExpr.lowerRangeWith, UnorderedProgram.findStateFunc?_eq_none h₀]
+    cases hf : Γ.findStateFunc? o.name with
+    | some f => exact absurd h (by simp [LocExpr.noCalls, opReads, UnorderedProgram.sfReads, hf])
+    | none => simp [hm]
+  | .read m l _, h => by
+    simp only [LocExpr.noCalls] at h
+    simp only [LocExpr.lowerRangeWith]
+    exact Location.lowerRangeWith_of_heapFree hm h₀ hf hb hh R m l h
+  | .abs _ _ _ e, h => by
+    simp only [LocExpr.noCalls] at h
+    simp only [LocExpr.lowerRangeWith, hm,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R e h]
+  | .quant _ _ _ _ tr e, h => by
+    simp only [LocExpr.noCalls, Bool.and_eq_true] at h
+    simp only [LocExpr.lowerRangeWith, innerGuard, hm, hb, hh, guardObjC_congr hb,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R tr h.1.1,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R e h.2]
+  | .app _ f e, h | .eq _ f e, h => by
+    simp only [LocExpr.noCalls, Bool.and_eq_true] at h
+    simp only [LocExpr.lowerRangeWith, LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R f h.1,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R e h.2]
+  | .ite _ c t e, h => by
+    simp only [LocExpr.noCalls, Bool.and_eq_true] at h
+    simp only [LocExpr.lowerRangeWith,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R c h.1.1,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R t h.1.2,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R e h.2]
+/-- `Location.lowerRangeWith` of a location that calls no state-reading function is the same in
+a program without state-reading functions, as for `LocExpr.lowerRangeWith_of_heapFree`. -/
+theorem Location.lowerRangeWith_of_heapFree {Γ Γ₀ : UnorderedProgram}
+    (hm : eraseMono Γ₀ = eraseMono Γ) (h₀ : Γ₀.stateFunctions = [])
+    (hf : Γ₀.findField? = Γ.findField?)
+    (hb : binderTags Γ₀ = binderTags Γ) (hh : hasRangeTy Γ₀ = hasRangeTy Γ)
+    (R : Option LMonoTy → Option CExpr) (m : Core.ExpressionMetadata) :
+    ∀ l : Location, Location.noCalls (opReads Γ.sfReads) l = true →
+      Location.lowerRangeWith Γ₀ R m l = Location.lowerRangeWith Γ R m l
+  | .var _, _ | .elem .., _ | .stateAt .., _ => rfl
+  | .field r f, h => by
+    simp only [Location.noCalls] at h
+    simp only [Location.lowerRangeWith, hf, fieldMonoTy, hm,
+      LocExpr.lowerRangeWith_of_heapFree hm h₀ hf hb hh R r h]
+end
+
+/-- `LocExpr.lowerRangeF` of an expression that calls no state-reading function is the same in a
+program without state-reading functions with the same erasure of types, composites and
+constrained types, when the constraints of the constrained types call none either. -/
+theorem LocExpr.lowerRangeF_of_heapFree {Γ Γ₀ : UnorderedProgram}
+    (hm : eraseMono Γ₀ = eraseMono Γ) (hc : Γ₀.composites = Γ.composites)
+    (hk : Γ₀.constrained = Γ.constrained) (h₀ : Γ₀.stateFunctions = [])
+    (hp : ∀ c, ∀ p ∈ rangeAtoms Γ c, LocExpr.noCalls (opReads Γ.sfReads) p = true) :
+    ∀ fuel (e : LocExpr), LocExpr.noCalls (opReads Γ.sfReads) e = true →
+      LocExpr.lowerRangeF Γ₀ fuel e = LocExpr.lowerRangeF Γ fuel e
+  | 0, e, h =>
+    LocExpr.lowerRangeWith_of_heapFree hm h₀ (findField?_congr hc) (binderTags_congr hm hc)
+      (hasRangeTy_congr hk) _ e h
+  | fuel + 1, e, h => by
+    have hP : predRangeWith Γ₀ (LocExpr.lowerRangeF Γ₀ fuel) =
+        predRangeWith Γ (LocExpr.lowerRangeF Γ fuel) := by
+      funext c
+      have ha : rangeAtoms Γ₀ c = rangeAtoms Γ c := by simp only [rangeAtoms, hk]
+      simp only [predRangeWith, ha, List.mapM_option_congr fun p hp' =>
+        LocExpr.lowerRangeF_of_heapFree hm hc hk h₀ hp fuel p (hp c p hp')]
+    simp only [LocExpr.lowerRangeF, rangeWith_congr (binderTags_congr hm hc) hc hk hP]
+    exact LocExpr.lowerRangeWith_of_heapFree hm h₀ (findField?_congr hc) (binderTags_congr hm hc)
+      (hasRangeTy_congr hk) _ e h
+
+/-- The Core term as a constraint (`LocExpr.lowerRange`) of an expression that calls no
+state-reading function (`LocExpr.noCalls` of `opReads`) is the same in a program without
+state-reading functions with the same erasure of types, composites and constrained types, when
+the constraints of the constrained types, which the ranges of its quantifiers read, call none
+either. -/
+theorem LocExpr.lowerRange_of_heapFree {Γ Γ₀ : UnorderedProgram} (hm : eraseMono Γ₀ = eraseMono Γ)
+    (hc : Γ₀.composites = Γ.composites) (hk : Γ₀.constrained = Γ.constrained)
+    (h₀ : Γ₀.stateFunctions = [])
+    (hp : ∀ c, ∀ p ∈ rangeAtoms Γ c, LocExpr.noCalls (opReads Γ.sfReads) p = true) :
+    ∀ e : LocExpr, LocExpr.noCalls (opReads Γ.sfReads) e = true →
+      LocExpr.lowerRange Γ₀ e = LocExpr.lowerRange Γ e := by
+  intro e h
+  simp only [LocExpr.lowerRange, hk]
+  exact LocExpr.lowerRangeF_of_heapFree hm hc hk h₀ hp _ e h
+
+/-- A test of terms that holds of the terms `gs` and of their conjunctions holds of their
+conjunction (`conjoinT`). -/
+theorem conjoinT_all (P : CExpr → Prop) (hand : ∀ a b, P a → P b → P (boolOpT "Bool.And" a b)) :
+    ∀ {gs : List CExpr} {g : CExpr}, (∀ a ∈ gs, P a) → conjoinT gs = some g → P g
+  | [], _, _, h => by cases h
+  | a :: gs, g, ha, h => by
+    simp only [conjoinT, Option.some.injEq] at h
+    subst h
+    have : ∀ (acc : CExpr) (l : List CExpr), P acc → (∀ b ∈ l, P b) →
+        P (l.foldl (boolOpT "Bool.And") acc) := by
+      intro acc l
+      induction l generalizing acc with
+      | nil => exact fun h _ => h
+      | cons b l ih =>
+        exact fun h hl => ih _ (hand _ _ h (hl b (List.mem_cons_self ..)))
+          fun c hc => hl c (List.mem_cons_of_mem _ hc)
+    exact this a gs (ha a (List.mem_cons_self ..)) fun b hb => ha b (List.mem_cons_of_mem _ hb)
+
+/-- A map of terms that commutes with Core's `Bool.And` (`boolOpT`) commutes with conjunctions
+(`conjoinT`). -/
+theorem conjoinT_map (F : CExpr → CExpr)
+    (hand : ∀ a b, F (boolOpT "Bool.And" a b) = boolOpT "Bool.And" (F a) (F b))
+    (gs : List CExpr) : conjoinT (gs.map F) = (conjoinT gs).map F := by
+  cases gs with
+  | nil => rfl
+  | cons a gs =>
+    simp only [List.map_cons, conjoinT, Option.map_some, Option.some.injEq]
+    induction gs generalizing a with
+    | nil => rfl
+    | cons b gs ih => simp only [List.map_cons, List.foldl_cons, ← hand, ih]
+
+/-- The constraint part of a range (`predRange`) is the conjunction of the Core terms of its
+atoms (`rangeAtoms`). -/
+theorem predRange_eq_some {Γ : UnorderedProgram} {c : String} {g : CExpr} :
+    predRange Γ c = some g ↔
+      ∃ gs, (rangeAtoms Γ c).mapM (LocExpr.lowerRange Γ) = some gs ∧ conjoinT gs = some g := by
+  simp only [predRange, bind, Option.bind_eq_some_iff]
+
+/-- A test of terms that holds of the Core term of each atom of a range (`rangeAtoms`) and of
+conjunctions holds of its constraint part (`predRange`). -/
+theorem predRange_all {Γ : UnorderedProgram} {c : String} {g : CExpr} (P : CExpr → Prop)
+    (hand : ∀ a b, P a → P b → P (boolOpT "Bool.And" a b))
+    (hp : ∀ p ∈ rangeAtoms Γ c, ∀ q, LocExpr.lowerRange Γ p = some q → P q)
+    (h : predRange Γ c = some g) : P g := by
+  obtain ⟨gs, hgs, hg⟩ := predRange_eq_some.1 h
+  refine conjoinT_all P hand (fun a ha => ?_) hg
+  obtain ⟨p, hp', hq⟩ := List.mapM_option_mem hgs a ha
+  exact hp p hp' a hq
+
+/-- A program whose constrained types have constraints that call no state-reading function
+(`LocExpr.noCalls` of `opReads`) gives the ranges (`quantRange`) it gives in a program without
+state-reading functions with the same erasure of types, composites and constrained types. -/
+theorem quantRange_of_heapFree {Γ Γ₀ : UnorderedProgram} (hm : eraseMono Γ₀ = eraseMono Γ)
+    (hc : Γ₀.composites = Γ.composites) (hk : Γ₀.constrained = Γ.constrained)
+    (h₀ : Γ₀.stateFunctions = [])
+    (hp : ∀ c, ∀ p ∈ rangeAtoms Γ c, LocExpr.noCalls (opReads Γ.sfReads) p = true) :
+    quantRange Γ₀ = quantRange Γ := by
+  have hsub := UnorderedProgram.isSubtype_congr hc
+  have hr : classRange Γ₀ = classRange Γ := by
+    funext c o s; simp only [classRange, hc, hsub]
+  have ha : ∀ c, rangeAtoms Γ₀ c = rangeAtoms Γ c := fun c => by simp only [rangeAtoms, hk]
+  have key : predRange Γ₀ = predRange Γ := by
+    funext c
+    simp only [predRange, ha, List.mapM_option_congr fun p hp' =>
+      LocExpr.lowerRange_of_heapFree hm hc hk h₀ hp p (hp c p hp')]
+  have hb := binderTags_congr hm hc
+  funext ty s
+  unfold quantRange
+  rw [hb, hc, hk, hr, key]
+
 mutual
 /-- The Core term of an expression depends on the program only through the erasure of types, the
-lookup of fields, the state-reading functions and the composites. -/
+lookup of fields, the state-reading functions, the composites and the ranges of quantifier
+binders. -/
 theorem LocExpr.lower_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
     (hf : ∀ r, Γ'.findField? r = Γ.findField? r)
-    (hs : Γ'.stateFunctions = Γ.stateFunctions) (hc : Γ'.composites = Γ.composites) :
+    (hs : Γ'.stateFunctions = Γ.stateFunctions) (hc : Γ'.composites = Γ.composites)
+    (hq : quantRange Γ' = quantRange Γ) :
     ∀ (e : LocExpr) (s : StateLabel := .current),
     LocExpr.lower Γ' e s = LocExpr.lower Γ e s
   | .const _ _, _ => rfl
@@ -923,39 +1642,41 @@ theorem LocExpr.lower_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = er
   | .bvar _ _, _ => rfl
   | .read m l ty, s => by
     simp only [LocExpr.lower]
-    exact Location.lower_congr hm hf hs hc m ty l s
-  | .abs _ _ _ e, s => by simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf hs hc e s]
+    exact Location.lower_congr hm hf hs hc hq m ty l s
+  | .abs _ _ _ e, s => by simp [LocExpr.lower, hm, LocExpr.lower_congr hm hf hs hc hq e s]
   | .quant _ _ _ _ tr e, s => by
-    simp [LocExpr.lower, hm, guardObj, binderTags_congr hm hc,
-      LocExpr.lower_congr hm hf hs hc tr s,
-      LocExpr.lower_congr hm hf hs hc e s]
+    simp [LocExpr.lower, hm, guardObj, binderTags_congr hm hc, guardRange, hq,
+      LocExpr.lower_congr hm hf hs hc hq tr s,
+      LocExpr.lower_congr hm hf hs hc hq e s]
   | .app _ f e, s => by
-    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs hc f s,
-      LocExpr.lower_congr hm hf hs hc e s]
+    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs hc hq f s,
+      LocExpr.lower_congr hm hf hs hc hq e s]
   | .ite _ c t e, s => by
-    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs hc c s,
-      LocExpr.lower_congr hm hf hs hc t s, LocExpr.lower_congr hm hf hs hc e s]
+    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs hc hq c s,
+      LocExpr.lower_congr hm hf hs hc hq t s, LocExpr.lower_congr hm hf hs hc hq e s]
   | .eq _ a b, s => by
-    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs hc a s,
-      LocExpr.lower_congr hm hf hs hc b s]
+    simp [LocExpr.lower, LocExpr.lower_congr hm hf hs hc hq a s,
+      LocExpr.lower_congr hm hf hs hc hq b s]
 /-- The Core term of a location's read depends on the program only through the erasure of types,
-the lookup of fields, the state-reading functions and the composites. -/
+the lookup of fields, the state-reading functions, the composites and the ranges of quantifier
+binders. -/
 theorem Location.lower_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
     (hf : ∀ r, Γ'.findField? r = Γ.findField? r)
     (hs : Γ'.stateFunctions = Γ.stateFunctions) (hc : Γ'.composites = Γ.composites)
+    (hq : quantRange Γ' = quantRange Γ)
     (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) : ∀ (l : Location) (s : StateLabel := .current),
     Location.lower Γ' m ty l s = Location.lower Γ m ty l s
   | .var _, _ => by simp [Location.lower, hm]
   | .field r f, s => by
-    simp only [Location.lower, hf f, LocExpr.lower_congr hm hf hs hc r s]
+    simp only [Location.lower, hf f, LocExpr.lower_congr hm hf hs hc hq r s]
     cases Γ.findField? f with
     | none => rfl
     | some d => simp [fieldMonoTy, hm]
   | .elem a i, s => by
-    simp only [Location.lower, LocExpr.lower_congr hm hf hs hc a s,
-      LocExpr.lower_congr hm hf hs hc i s, hm]
-  | .stateAt e t, _ => by simp only [Location.lower, LocExpr.lower_congr hm hf hs hc e t]
+    simp only [Location.lower, LocExpr.lower_congr hm hf hs hc hq a s,
+      LocExpr.lower_congr hm hf hs hc hq i s, hm]
+  | .stateAt e t, _ => by simp only [Location.lower, LocExpr.lower_congr hm hf hs hc hq e t]
 end
 
 /-- `e` as a Core term, every type annotation erased by `eraseMono`, and every read of a field the
@@ -980,12 +1701,14 @@ variable has no erasure: its meaning is `EvalIRCmd.setLoc`, and it erases to a f
   | .cover l b md => .cover l (eraseExpr Γ b) (MetaData.toCore md)
 
 /-- The erasure of a base command depends on the program only through the erasure of types, the
-lookup of fields, the state-reading functions and the composites. -/
+lookup of fields, the state-reading functions, the composites and the ranges of quantifier
+binders. -/
 theorem eraseCmd_congr {Γ Γ' : UnorderedProgram} (hm : eraseMono Γ' = eraseMono Γ)
     (hf : ∀ r, Γ'.findField? r = Γ.findField? r) (hs : Γ'.stateFunctions = Γ.stateFunctions)
-    (hc : Γ'.composites = Γ.composites) (c : Cmd CortexExpression) :
+    (hc : Γ'.composites = Γ.composites) (hq : quantRange Γ' = quantRange Γ)
+    (c : Cmd CortexExpression) :
     eraseCmd Γ' c = eraseCmd Γ c := by
-  have he : eraseExpr Γ' = eraseExpr Γ := funext (LocExpr.lower_congr hm hf hs hc)
+  have he : eraseExpr Γ' = eraseExpr Γ := funext (LocExpr.lower_congr hm hf hs hc hq)
   have ht : eraseTy Γ' = eraseTy Γ := by funext t; cases t; simp [eraseTy, hm]
   have hr : eraseRhs Γ' = eraseRhs Γ := by funext r; cases r <;> simp [eraseRhs, he]
   cases c with
@@ -1060,33 +1783,6 @@ theorem NoLocWrite.set_var {l : Location} {r : ExprOrNondet CortexExpression} {m
 @[expose] def notT {L : Type} (e : GExpr L) : GExpr L :=
   .app Core.coreLoc (Lambda.boolNotFunc (T := Core.CoreLParams)).opExprL e
 
-/-- `e == Ref.null || Heap.allocated(h, e)`: the reference `e` is null or allocated in `h`. -/
-@[expose] def nullOrAllocatedT {L : Type} (h e : GExpr L) : GExpr L :=
-  orT (.eq Core.coreLoc e nullRef) (allocatedT h e)
-
-/-- The name of the datatype of nullable references. -/
-@[expose] def nullableName : String := "NullableRef"
-
-/-- The erased type `t` is a nullable reference: the monomorphic `NullableRef`, or the generic
-`NullableRef<$Composite>`, the erasure of `NullableRef<C>` at a class `C`. -/
-@[expose] def isNullableTy : LMonoTy → Bool
-  | .tcons n [] => n == nullableName
-  | .tcons n [a] => n == nullableName && a == compositeTy
-  | _ => false
-
-/-- `NullableRef..isNull(e)` at the nullable type `t`. -/
-@[expose] def isNullT {L : Type} (t : LMonoTy) (e : GExpr L) : GExpr L :=
-  apiCall s!"{nullableName}..isNull" [t] .bool [e]
-
-/-- `NullableRef..value!(e)` at the nullable type `t`: the object a non-null `e` holds. -/
-@[expose] def nullableValueT {L : Type} (t : LMonoTy) (e : GExpr L) : GExpr L :=
-  apiCall s!"{nullableName}..value!" [t] compositeTy [e]
-
-/-- The safety fact of the value `e` of the erased type `t` in the heap `h`: for a nullable
-reference (`isNullableTy`), `isNull(e) || Heap.allocated(h, value!(e))`; otherwise, for an
-object, `Heap.allocated(h, e)`. -/
-@[expose] def safeT {L : Type} (t : LMonoTy) (h e : GExpr L) : GExpr L :=
-  if isNullableTy t then orT (isNullT t e) (allocatedT h (nullableValueT t e)) else allocatedT h e
 
 /-- The erased type `t` holds values with a safety fact (`safeT`): `$Composite` or a nullable
 reference. -/
@@ -1413,6 +2109,15 @@ allocation and field writes keep it. -/
       apiHolds f [("$o", o)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (tagConst c.name))) ∨
     ∃ t, apiHolds f [("$o", o)] (.eq Core.coreLoc (tagOfT (apiVar "$o")) (arrayTagT t))
 
+/-- The heap `h` allocates finitely many objects: every object it allocates is in a list. Every
+heap a run reaches has it, as a run starts from such a heap, an allocation adds one object and a
+callee without a body returns such a heap (`CortexGrows`). A quantifier over a class ranges over
+the allocated objects of the class (`quantRange`), so the law bounds what such a quantifier can
+state. -/
+@[expose] def FiniteAlloc (f : Fac) (h : SemValue) : Prop :=
+  ∃ os : List SemValue, ∀ o, IsOfTy f o compositeTy →
+    apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) → o ∈ os
+
 /-- The reserved name under which the initial store of a run binds the heap the run starts
 from. -/
 @[expose] def entryHeapVar : Core.Expression.Ident := ⟨"$entryHeap", ()⟩
@@ -1657,9 +2362,11 @@ value the allocation gives it (`NewObj`), an arbitrary one. -/
 A variable of a constrained type holds a value of the type's base type (`eraseMono`), and
 the type's constraint is an event at the places where `LowerCTE` puts it: asserted after a
 deterministic write and before a call on the arguments of constrained parameters, assumed
-after a nondeterministic write and on the results of a call, assumed of the inputs at
-procedure entry and asserted of the outputs at a normal return, asserted before a field write on
-the value written and before an allocation on its initializers. -/
+on the results of a call, assumed of the inputs at procedure entry and asserted of the outputs at
+a normal return, asserted before a field write on the value written and before an allocation on
+its initializers. After a nondeterministic write and after a read of a field or an element, where
+no check in the current heap precedes, only the constraint that a write to the heap cannot break
+is assumed (`readTy`). -/
 
 /-- The constrained type of `Γ` that the type `t` names. -/
 @[expose] def constrainedName? (Γ : UnorderedProgram) (t : LTy) : Option String :=
@@ -1698,12 +2405,154 @@ nothing to check. -/
     if assert then [.check s!"constraint_{t}" p (constraintMd Γ.constrained t md)]
     else [.assume s!"constraint_{t}" p md]
 
+/-- The erasure of `e` reads the heap: it names the variable `$heap`, as a read of a field, of an
+element, a quantifier over objects and the allocation conjunct of a class constraint do. -/
+@[expose] def readsHeapE (Γ : UnorderedProgram) (e : Expr) : Bool :=
+  (LExpr.freeVars (eraseExpr Γ e)).any (·.1 == heapIdent)
+
+/-- A constraint a read of a value from a field or an element assumes (`readCheckOf`): one whose
+erasure reads no heap, which a write to the heap cannot break, or the constraint of a class or an
+array type, free, whose tag and allocation stay true of an object once it is allocated. -/
+@[expose] def readOk (Γ : UnorderedProgram) (c : ConstrainedDecl) : Bool :=
+  !readsHeapE Γ c.constraint || (c.free && isCompositeName Γ c.name)
+
+/-- The type whose constraint a read of a value of the constrained type `t` from a field or an
+element assumes (`readTyOf` at `readOk`): `t` when its constraint and those of the types it is
+built on read no heap, otherwise the first type it is built on with that property, such as the
+class of a type constrained over a class. -/
+@[expose] def readTy (Γ : UnorderedProgram) (t : String) : Option String :=
+  readTyOf Γ.constrained (readOk Γ) t
+
+/-- The assumption of the constraint of the constrained type `t` on a value `e` read from a field
+or an element: the assumption of the constraint of `readTy Γ t` (`checkOf`). A write to the heap
+can break a constraint that reads it, so the value read need not meet it in the current heap. The
+heap invariant states the checked parts of the constraint of `readTy Γ t` of the value of every
+field of declared type `t` (`CheckedConstraint`, `HeapConstrained`); the free parts are assumed
+and never checked. Nothing when there is no such type. -/
+@[expose] def readCheckOf (Γ : UnorderedProgram) (t : String) (e : Expr) (md : MD) :
+    List (Cmd CortexExpression) :=
+  match readTy Γ t with
+  | some u => checkOf Γ false u e md
+  | none => []
+
+/-- The check of a cast of `e` to the type `t` in the mode `mode`: the assertion of the checked
+parts of `t`'s constraint for a checking cast (`checkOf`), the assumption a read assumes
+(`readCheckOf`) for an assuming one, which the lowerings put after a read of a field or an
+element. -/
+@[expose] def castCheckOf (Γ : UnorderedProgram) (mode : CastMode) (t : String) (e : Expr)
+    (md : MD) : List (Cmd CortexExpression) :=
+  match mode with
+  | .check => checkOf Γ true t e md
+  | .assume => readCheckOf Γ t e md
+
+/-- A check of a constrained type depends on the program only through its composites and its
+constrained types. -/
+theorem checkOf_congrCK {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
+    (hc : Γ'.constrained = Γ.constrained) : checkOf Γ' = checkOf Γ := by
+  have hn : isCompositeName Γ' = isCompositeName Γ := by
+    funext n; simp only [isCompositeName, isClassName, hk]
+  have hs : semConstrained Γ' = semConstrained Γ := by simp only [semConstrained, hn, hc]
+  funext a t e md; simp only [checkOf, hs, hc]
+
+/-- The type a read assumes depends on the program only through its composites, its constrained
+types and the erasure of expressions. -/
+theorem readTy_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
+    (hc : Γ'.constrained = Γ.constrained) (he : eraseExpr Γ' = eraseExpr Γ) :
+    readTy Γ' = readTy Γ := by
+  have hn : isCompositeName Γ' = isCompositeName Γ := by
+    funext n; simp only [isCompositeName, isClassName, hk]
+  have hr : readsHeapE Γ' = readsHeapE Γ := by funext e; simp only [readsHeapE, he]
+  have ho : readOk Γ' = readOk Γ := by funext c; simp only [readOk, hn, hr]
+  funext t; simp only [readTy, hc, ho]
+
+/-- The types of a chain (`chainFuel`) are constrained types of the list. -/
+theorem chainFuel_subset {cs : List ConstrainedDecl} :
+    ∀ {fuel : Nat} {n : String} {c : ConstrainedDecl}, c ∈ chainFuel cs n fuel → c ∈ cs
+  | 0, _, _, h => by simp [chainFuel] at h
+  | fuel + 1, n, c, h => by
+    simp only [chainFuel] at h
+    split at h
+    · cases h
+    · rename_i k hk
+      rcases List.mem_cons.1 h with rfl | h
+      · exact List.mem_of_find?_eq_some hk
+      · cases hb : conTyName? k.base with
+        | none => simp [hb] at h
+        | some m =>
+          simp only [hb, Option.map_some, Option.getD_some] at h
+          exact chainFuel_subset h
+
+/-- The type `firstOkTy` chooses is the name of a type of the list. -/
+theorem firstOkTy_mem {ok : ConstrainedDecl → Bool} :
+    ∀ {l : List ConstrainedDecl} {u : String}, firstOkTy ok l = some u → ∃ c ∈ l, c.name = u
+  | [], _, h => by simp [firstOkTy] at h
+  | c :: rest, u, h => by
+    simp only [firstOkTy] at h
+    split at h
+    · exact ⟨c, List.mem_cons_self .., Option.some.inj h⟩
+    · obtain ⟨k, hk, hku⟩ := firstOkTy_mem h
+      exact ⟨k, List.mem_cons_of_mem _ hk, hku⟩
+
+/-- The type a read assumes is a constrained type of the program. -/
+theorem readTy_mem {Γ : UnorderedProgram} {t u : String} (h : readTy Γ t = some u) :
+    ∃ k ∈ Γ.constrained, k.name = u := by
+  obtain ⟨k, hk, hku⟩ := firstOkTy_mem h
+  exact ⟨k, chainFuel_subset hk, hku⟩
+
+/-- A read of a value of a name that no constrained type has assumes no type. -/
+theorem readTy_none {Γ : UnorderedProgram} {t : String} (h : ∀ k ∈ Γ.constrained, k.name ≠ t) :
+    readTy Γ t = none := by
+  have hf : Γ.constrained.find? (·.name == t) = none :=
+    List.find?_eq_none.2 fun k hk => by simpa using h k hk
+  simp [readTy, readTyOf, chainFuel, hf, firstOkTy]
+
+/-- The assumption at a read depends on the program only through its composites, its
+constrained types and the erasure of expressions. -/
+theorem readCheckOf_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
+    (hc : Γ'.constrained = Γ.constrained) (he : eraseExpr Γ' = eraseExpr Γ) :
+    readCheckOf Γ' = readCheckOf Γ := by
+  funext t e md
+  simp only [readCheckOf, readTy_congr hk hc he, checkOf_congrCK hk hc]
+
+/-- A command of the assumption at a read is a command of the assumption of the constraint of
+some type (`checkOf`). -/
+theorem mem_readCheckOf {Γ : UnorderedProgram} {t : String} {e : Expr} {md : MD}
+    {c : Cmd CortexExpression} (h : c ∈ readCheckOf Γ t e md) :
+    ∃ u, readTy Γ t = some u ∧ c ∈ checkOf Γ false u e md := by
+  simp only [readCheckOf] at h
+  split at h
+  · exact ⟨_, ‹_›, h⟩
+  · cases h
+
 /-- The check of the constraint of the type that `vars` gives the variable `x`. -/
 @[expose] def checkVar (Γ : UnorderedProgram) (vars : List (String × String)) (assert : Bool)
     (x : Core.Expression.Ident) (md : MD) : List (Cmd CortexExpression) :=
   match vars.lookup x.name with
   | some t => checkOf Γ assert t (mkFvar x.name) md
   | none => []
+
+/-- The assumption after a nondeterministic write of the variable `x`, at the type that `vars`
+gives it: the assumption that a read of a value of that type from a field or an element assumes
+(`readCheckOf`). No check of the constraint in the current heap precedes the write, so only the
+constraints that a write to the heap cannot break are assumed of the arbitrary value. -/
+@[expose] def havocCheck (Γ : UnorderedProgram) (vars : List (String × String))
+    (x : Core.Expression.Ident) (md : MD) : List (Cmd CortexExpression) :=
+  match vars.lookup x.name with
+  | some t => readCheckOf Γ t (mkFvar x.name) md
+  | none => []
+
+/-- A command of the assumption after a nondeterministic write is a command of the assumption of
+the constraint of some type (`checkOf`). -/
+theorem mem_havocCheck {Γ : UnorderedProgram} {vars : List (String × String)}
+    {x : Core.Expression.Ident} {md : MD} {c : Cmd CortexExpression}
+    (h : c ∈ havocCheck Γ vars x md) :
+    ∃ t u, vars.lookup x.name = some t ∧ readTy Γ t = some u ∧
+      c ∈ checkOf Γ false u (mkFvar x.name) md := by
+  simp only [havocCheck] at h
+  split at h
+  · obtain ⟨u, hu, hc⟩ := mem_readCheckOf h
+    exact ⟨_, u, ‹_›, hu, hc⟩
+  · cases h
 
 /-- The constrained types of the inputs and of the outputs of the procedure `q`, the last
 one of that name, as `LowerCTE` reads a callee's signature. -/
@@ -1743,11 +2592,12 @@ guarded by `$callThrown` when the call writes it, as after `LowerExceptions`. -/
   if lhs.any (·.name == "$callThrown") then post.map (guardCheck "$callThrown") else post
 
 /-- A base command followed by its constraint check: an assertion after a deterministic
-write, an assumption after a nondeterministic one. -/
+write, and after a nondeterministic one the assumption that a read of the variable's type assumes
+(`havocCheck`). -/
 @[expose] def checkedBaseCmd (Γ : UnorderedProgram) (vars : List (String × String)) :
     Cmd CortexExpression → List (Cmd CortexExpression)
   | c@(.init x _ (.det _) md) | c@(.set (.var x) (.det _) md) => c :: checkVar Γ vars true x md
-  | c@(.init x _ .nondet md) | c@(.set (.var x) .nondet md) => c :: checkVar Γ vars false x md
+  | c@(.init x _ .nondet md) | c@(.set (.var x) .nondet md) => c :: havocCheck Γ vars x md
   | c => [c]
 
 /-- The checks before an allocation of the class `ty` with the initializers `inits`: an assertion
@@ -1759,30 +2609,29 @@ its initializer. -/
     | some e => checkOf Γ true (mangle (fieldDeclTy d)) e md
     | none => []
 
-/-- A command with the constraint checks `LowerCTE.lowerCmd` puts around it, for the
-constrained variables `vars` of the running procedure. A type test of a constrained type
-is the test of its constraint, and a cast is an assignment followed by the cast's check. A
-field read is followed by the checks of the cast to the field's declared type that
-`FieldCasts` puts after it: the assumption of that type's constraint on the value read. A type
-test of a composite or of an array type is always the test of the reference's type (`TypeTest`),
-even if a constrained type has the composite's name or is the array type's (`conTyName?`).
-A field write is preceded by the assertion of the constraint of the field's declared type on the
-value written, and an allocation by the assertions of the constraints of the fields its
+/-- A command with the constraint checks `LowerCTE.lowerCmd` puts around it, for the constrained
+variables `vars` of the running procedure. A type test of a constrained type is the test of its
+constraint, and a cast is an assignment followed by the cast's check (`castCheckOf`). A field read
+is followed by the checks of the cast to the field's declared type that `FieldCasts` puts after it:
+the assumption of the constraint that a read of that type assumes (`readCheckOf`) on the value read.
+A type test of a composite or of an array type is always the test of the reference's type
+(`TypeTest`), even if a constrained type has the composite's name or is the array type's
+(`conTyName?`). A field write is preceded by the assertion of the constraint of the field's declared
+type on the value written, and an allocation by the assertions of the constraints of the fields its
 initializers list on the initializers (`newChecks`), as `HeapExplicit` checks them; the write and
-the allocation have no step for values outside those constraints.
-An element read is followed by the checks a field read gets, at the element type: the assumption
-of its constraint on the value read, and the assertion of the target's constraint when the target
-has another type. An array length is followed by the assertion of the target's constraint, and a
-component test by its assertion. A virtual call gets only the checks after it: its rule
-(`EvalIRCmd.virtualCall`) checks its arguments once its receiver has a type, as the type tests of
-`LowerDispatch` do. -/
+the allocation have no step for values outside those constraints. An element read is followed by the
+checks a field read gets, at the element type: the assumption that a read assumes (`readCheckOf`) on
+the value read, and the assertion of the target's constraint when the target has another type. An
+array length is followed by the assertion of the target's constraint, and a component test by its
+assertion. A virtual call gets only the checks after it: its rule (`EvalIRCmd.virtualCall`) checks
+its arguments once its receiver has a type, as the type tests of `LowerDispatch` do. -/
 @[expose] def checkedCmd (Γ : UnorderedProgram) (vars : List (String × String)) :
     IRCmd → List IRCmd
   | c@(.cmd (.set (.var x) (.det (.read _ (.field _ r) _)) md)) =>
     match Γ.findField? r with
     | some d =>
       let t := mangle (fieldDeclTy d)
-      c :: (checkOf Γ false t (mkFvar x.name) md ++
+      c :: (readCheckOf Γ t (mkFvar x.name) md ++
         (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
     | none => [c]
   | c@(.cmd (.set (.field _ r) (.det e) md)) =>
@@ -1800,12 +2649,12 @@ component test by its assertion. A virtual call gets only the checks after it: i
   | c@(.virtualCall lhs o meth _ md) =>
     c :: (callPostChecks Γ vars lhs (implName o meth) md).map .cmd
   | .cast x t e mode md =>
-    .cmd (.set (.var x) (.det e) md) :: (checkOf Γ (mode == .check) t (mkFvar x.name) md ++
+    .cmd (.set (.var x) (.det e) md) :: (castCheckOf Γ mode t (mkFvar x.name) md ++
       (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
   | c@(.new _ ty inits md) => (newChecks Γ ty inits md).map .cmd ++ [c]
   | c@(.readElem x _ _ (.forAll _ m) md) =>
     let t := mangle m
-    c :: (checkOf Γ false t (mkFvar x.name) md ++
+    c :: (readCheckOf Γ t (mkFvar x.name) md ++
       (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd
   | c@(.arrayLength x _ md) => c :: (checkVar Γ vars true x md).map .cmd
   | c@(.instanceOfComponent x _ _ md) => c :: (checkVar Γ vars true x md).map .cmd
@@ -2233,16 +3082,23 @@ establishes from the witnesses of the constrained types. -/
 @[expose] def ElemInhabited (Γ : UnorderedProgram) (f : Fac) (t : LMonoTy) : Prop :=
   ∃ w, IsOfTy f w (eraseMono Γ t) ∧ ElemConstraint Γ f t w
 
-/-- The value `w` meets the checked parts of the constraint of the type `t`: the parts that an
-assertion of `t`'s constraint checks (`checkOf`), which read no heap, as the allocation conjunct of
-a class constraint is free. Any value meets it when `t` is no constrained type of `Γ`. -/
+/-- The value `w` meets the checked parts of the constraint that a read of a value of the type `t`
+from a field or an element assumes (`readCheckOf`): the parts of the constraint of
+`readTy Γ (mangle t)` that an assertion of it checks (`checkOf`), as the allocation conjunct of a
+class constraint is free. These read no heap (`readOk`), so a write to the heap cannot break them
+and the fact holds of every heap a run reaches (`HeapConstrained`); the premise that their erasure
+names no `$heap` keeps the fact independent of the heap. Any value meets it when no such type
+exists. The assertion that `checkedCmd` puts before a write checks the whole constraint of `t` in
+the heap of the write. -/
 @[expose] def CheckedConstraint (Γ : UnorderedProgram) (f : Fac) (t : LMonoTy) (w : SemValue) :
     Prop :=
-  ∀ p, pred Γ.constrained (mangle t) (mkFvar "$w") (checkedOnly := true) = some p →
+  ∀ u p, readTy Γ (mangle t) = some u →
+    pred Γ.constrained u (mkFvar "$w") (checkedOnly := true) = some p →
+    (∀ ty, (heapIdent, ty) ∉ (eraseExpr Γ p).freeVars) →
     apiHolds f [("$w", w)] (eraseExpr Γ p)
 
-/-- In the heap `h`, every field of the object `o` meets the checked constraint of its declared
-type (`CheckedConstraint`): every field of each composite of `Γ` whose tag `o` has, its own and
+/-- In the heap `h`, every field of the object `o` meets the checked constraints of `readTy` of
+its declared type (`CheckedConstraint`), the part of its constraint that reads no heap: every field of each composite of `Γ` whose tag `o` has, its own and
 those of its supertypes. -/
 @[expose] def ObjConstrained (Γ : UnorderedProgram) (f : Fac) (h o : SemValue) : Prop :=
   ∀ c ∈ Γ.composites,
@@ -2253,8 +3109,8 @@ those of its supertypes. -/
         some w →
       CheckedConstraint Γ f (fieldDeclTy d) w
 
-/-- Every object allocated in the heap `h` has fields that meet the checked constraints of their
-declared types (`ObjConstrained`). The heap a run starts from has it
+/-- Every object allocated in the heap `h` has fields that meet the checked constraints of
+`readTy` of their declared types (`ObjConstrained`). The heap a run starts from has it
 (`SafeStart.heapConstrained`); a field write of a value that meets the constraint, an allocation
 whose new object has such fields, and a call keep it. -/
 @[expose] def HeapConstrained (Γ : UnorderedProgram) (f : Fac) (h : SemValue) : Prop :=
@@ -2264,13 +3120,13 @@ whose new object has such fields, and a call keep it. -/
 
 /-- The heap `h'` that a callee without a body returns from the caller's heap `h`: it keeps the
 objects `h` allocates, its objects have the tags of composites or arrays (`WellTagged`), it is
-closed (`HeapClosed`), and the fields of its objects meet their constraints
-(`HeapConstrained`). -/
+closed (`HeapClosed`), the fields of its objects meet their constraints (`HeapConstrained`), and
+it allocates finitely many objects (`FiniteAlloc`). -/
 @[expose] def CortexGrows (Γ : UnorderedProgram) (f : Fac) (h h' : SemValue) : Prop :=
   (∀ o, IsOfTy f o compositeTy →
     apiHolds f [("$h", h), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o")) →
     apiHolds f [("$h", h'), ("$o", o)] (allocatedT (apiVar "$h") (apiVar "$o"))) ∧
-  WellTagged Γ f h' ∧ HeapClosed Γ f h' ∧ HeapConstrained Γ f h'
+  WellTagged Γ f h' ∧ HeapClosed Γ f h' ∧ HeapConstrained Γ f h' ∧ FiniteAlloc f h'
 
 /-- Allocation of an array `v` of the element type `t` and of length `n`, turning the heap `h`
 into `h'`: `v` is unallocated in `h` and allocated in `h'`, has the tag `arrayTagT t`, every

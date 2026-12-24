@@ -652,7 +652,7 @@ private theorem lower_oldInputs (Γ : UnorderedProgram) (hS : Γ.stateFunctions 
     simp only [LocExpr.timePure, Bool.and_eq_true] at h
     simp [mapExpr, oldInputRead, LocExpr.lower, LExpr.mapFvarNames_quant,
       lower_oldInputs Γ hS ins tr h.1, lower_oldInputs Γ hS ins e h.2, mapFvarNames_guardObj,
-      StateLabel.ident, insR_heap]
+      guardRange_mapFix (insR_heap ins), StateLabel.ident, insR_heap]
   | .app _ f e, h => by
     simp only [LocExpr.timePure, Bool.and_eq_true] at h
     simp only [mapExpr, oldInputRead, LocExpr.lower, LExpr.mapFvarNames_app,
@@ -996,6 +996,21 @@ private theorem checkOf_assigned {Γ : UnorderedProgram} {a : Bool} {t : String}
   · cases h
   · split at h <;> simp only [List.mem_singleton] at h <;> subst h <;> rfl
 
+/-- The assumption at a read assigns no variable. -/
+private theorem readCheckOf_assigned {Γ : UnorderedProgram} {t : String} {e : Expr}
+    {md : MD} {c : Cmd CortexExpression} (h : c ∈ readCheckOf Γ t e md) :
+    assignedNames (.cmd c) = [] := by
+  obtain ⟨u, -, h⟩ := mem_readCheckOf h
+  exact checkOf_assigned h
+
+/-- The check of a cast assigns no variable. -/
+private theorem castCheckOf_assigned {Γ : UnorderedProgram} {m : CastMode} {t : String}
+    {e : Expr} {md : MD} {c : Cmd CortexExpression} (h : c ∈ castCheckOf Γ m t e md) :
+    assignedNames (.cmd c) = [] := by
+  cases m
+  · exact checkOf_assigned h
+  · exact readCheckOf_assigned h
+
 /-- The check of a variable's constraint assigns no variable. -/
 private theorem checkVar_assigned {Γ : UnorderedProgram} {vars : List (String × String)}
     {a : Bool} {x : Core.Expression.Ident} {md : MD} {c : Cmd CortexExpression}
@@ -1004,6 +1019,13 @@ private theorem checkVar_assigned {Γ : UnorderedProgram} {vars : List (String �
   split at h
   · exact checkOf_assigned h
   · cases h
+
+/-- The assumption after a nondeterministic write assigns no variable. -/
+private theorem havocCheck_assigned {Γ : UnorderedProgram} {vars : List (String × String)}
+    {x : Core.Expression.Ident} {md : MD} {c : Cmd CortexExpression}
+    (h : c ∈ havocCheck Γ vars x md) : assignedNames (.cmd c) = [] := by
+  obtain ⟨_, u, -, -, h⟩ := mem_havocCheck h
+  exact checkOf_assigned h
 
 /-- A guarded check assigns what the check does. -/
 private theorem guardCheck_assigned (v : String) (c : Cmd CortexExpression) :
@@ -1057,7 +1079,10 @@ private theorem checkedBaseCmd_assigned {Γ : UnorderedProgram} {vars : List (St
   unfold checkedBaseCmd at h
   split at h <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at h <;>
     rcases h with rfl | h
-  all_goals first | exact List.Subset.refl _ | (rw [checkVar_assigned h]; exact List.nil_subset _)
+  all_goals first
+    | exact List.Subset.refl _
+    | (rw [checkVar_assigned h]; exact List.nil_subset _)
+    | (rw [havocCheck_assigned h]; exact List.nil_subset _)
 
 /-- The checks around a command assign only what the command does. -/
 private theorem checkedCmd_assigned {Γ : UnorderedProgram} {vars : List (String × String)}
@@ -1096,7 +1121,8 @@ private theorem checkedCmd_assigned {Γ : UnorderedProgram} {vars : List (String
          | (intro _ h₀; exact absurd h₀ List.not_mem_nil)
          | (apply hz; intro c₀ h₀
             first
-              | exact checkOf_assigned h₀ | exact checkVar_assigned h₀ | exact hv h₀
+              | exact checkOf_assigned h₀ | exact readCheckOf_assigned h₀
+              | exact castCheckOf_assigned h₀ | exact checkVar_assigned h₀ | exact hv h₀
               | exact newChecks_assigned h₀ | exact callPreChecks_assigned h₀
               | exact callPostChecks_assigned h₀)
          | exact fun c₀ h₀ => checkedBaseCmd_assigned h₀)

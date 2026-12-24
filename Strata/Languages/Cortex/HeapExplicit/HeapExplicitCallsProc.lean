@@ -469,7 +469,8 @@ theorem ctx_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
   refine ⟨hm, ?_, ?_⟩ <;> funext x
   · cases x; simp only [eraseTy, hm]
   · exact LocExpr.lower_congr hm (fun r => run_findField (Γ := Γ) (Γ' := Γ') hrun r)
-      (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun) hc x
+      (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun) hc
+      (quantRange_congr hm hc hk (run_stateFunctions (Γ := Γ) (Γ' := Γ') hrun)) x
 
 /-- An initialization of other names keeps the value of `z`. -/
 theorem initStates_keep {σ σ₁ : Store} {xs : List Core.Expression.Ident} {vs : List SemValue}

@@ -567,12 +567,13 @@ private theorem newExit_values {T : Stamps} (h t n r h' hb : SemValue) :
 
 /-- The erasure in `Γ` keeps the postconditions of `Heap.new` for the program `Γ₀` when it keeps
 their types: `Heap`, `$Composite`, `Tag`, `bool`, `Locs` and the erased type of each field of
-`Γ₀`. Its state-reading functions have plain names. -/
+`Γ₀`. Its state-reading functions have plain names, and no constrained type is named `$Composite`,
+so the binder of `Heap.new_exactly` has no range (`quantRange`). -/
 private theorem eraseExpr_heapNewEnsures {Γ : UnorderedProgram}
     (hS : Γ.sfNamesPlain = true)
     (hH : eraseMono Γ heapTy = heapTy) (hR : eraseMono Γ compositeTy = compositeTy)
     (hT : eraseMono Γ tagTy = tagTy) (hB : eraseMono Γ .bool = .bool)
-    (hL : eraseMono Γ locsTy = locsTy) :
+    (hL : eraseMono Γ locsTy = locsTy) (hK : ∀ c ∈ Γ.constrained, c.name ≠ "$Composite") :
     ∀ post ∈ heapNewEnsures, eraseExpr Γ post.cond ∈ heapNewEnsuresC := by
   intro post hpost
   have hor : (boolOrFunc (T := Core.CoreLParams)).opExpr =
@@ -581,6 +582,11 @@ private theorem eraseExpr_heapNewEnsures {Γ : UnorderedProgram}
       .op default ⟨"Bool.Implies", default⟩ (some (LMonoTy.arrow .bool (.arrow .bool .bool))) := rfl
   have hnot : (boolNotFunc (T := Core.CoreLParams)).opExpr =
       .op default ⟨"Bool.Not", default⟩ (some (LMonoTy.arrow .bool .bool)) := rfl
+  have hq : ∀ s, quantRange Γ (some compositeTy) s = none := by
+    intro s
+    have hk : Γ.constrained.any (·.name == "$Composite") = false :=
+      List.any_eq_false.mpr fun c hc h => hK c hc (beq_iff_eq.mp h)
+    simp [quantRange, binderTags, isObjBinder, compositeTy, nullableName, hk]
   simp only [heapNewEnsures, List.mem_cons, List.not_mem_nil, or_false] at hpost
   rcases hpost with rfl | rfl | rfl | rfl | rfl | rfl <;>
   simp [UnorderedProgram.findStateFunc?_eq_none_of_not_plain hS, plainName, boolOr_opExprL,
@@ -588,7 +594,19 @@ private theorem eraseExpr_heapNewEnsures {Γ : UnorderedProgram}
       boolNot_opExprL, eraseExpr, LocExpr.lower, Location.lower, heapNewEnsuresC, apiVar,
           List.mem_cons, notT, orT, impliesT, allocatedT, tagOfT, growsT,
     onlyModifiesT, locsNoneT, apiCall, LExpr.mkApp, mkFvar,
-    LExpr.noTrigger, eraseMono_arrow, hR, hH, hT, hB, hL, guardObj, binderTags, isObjBinder]
+    LExpr.noTrigger, eraseMono_arrow, hR, hH, hT, hB, hL, guardObj, binderTags, isObjBinder,
+    guardRange, hq]
+
+/-- No constrained type of the output of `run` is named `$Composite` (`heapNewClean`). -/
+private theorem run_constrained_ne_composite {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    ∀ c ∈ (Program.unordered Γ').ctx.constrained, c.name ≠ "$Composite" := by
+  have hc := run_heapNewClean hrun
+  simp only [heapNewClean, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false,
+    Bool.or_eq_true, beq_iff_eq, not_or] at hc
+  intro c h
+  have h' : c ∈ Γ'.constrained := h
+  rw [(run_keeps hrun).2] at h'
+  exact (hc.1 c h').1.1
 
 /-- `bind` updates a bound name. -/
 private theorem bind_update {σ : Store} {x : Core.Expression.Ident} {u v : SemValue}
@@ -797,7 +815,7 @@ private theorem newEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .
     (hS := run_sfNamesPlain' (Γ' := Γ') hrun)
     (hm' ▸ run_eraseMono_heapTy hrun) (hm' ▸ run_eraseMono_compositeTy hrun)
     (hm' ▸ run_eraseMono_tagTy hrun) (hm' ▸ run_eraseMono_bool hrun)
-    (hm' ▸ run_eraseMono_locsTy hrun)
+    (hm' ▸ run_eraseMono_locsTy hrun) (run_constrained_ne_composite hrun)
   obtain ⟨hXh, hXr⟩ := newExit_values (T := Stamps.init (newEntry h tv n) h₀) h tv n v h' hb
   obtain ⟨h0, h1, hr, ht⟩ := newPost_values (Program.unordered Γ').ctx h tv n hXh hXr
   exact assumes_htrace fun p hp => heapNewEnsures_hold hm h0 h1 hr ht hn htv _ (he p hp)
@@ -821,7 +839,7 @@ theorem heapConstrained_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.compo
   have hfm : fieldMonoTy Γ₁ = fieldMonoTy Γ₂ := by funext d; simp only [fieldMonoTy, hm]
   have he : eraseExpr Γ₁ = eraseExpr Γ₂ := eraseExpr_congr hc hk hs
   have hcc : CheckedConstraint Γ₁ = CheckedConstraint Γ₂ := by
-    funext f t w; simp only [CheckedConstraint, hk, he]
+    funext f t w; simp only [CheckedConstraint, hk, he, readTy_congr hc hk he]
   simp only [HeapConstrained, ObjConstrained, isSubtypeTy_tcon, isSubtype_congr hc, hc, hf, hfm,
     hcc]
 
@@ -950,9 +968,9 @@ private theorem writes_run {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
 
 /-- An allocation of the input is simulated by its lowering, each lowered command with its
 checks for the output's constrained variables `vars'`. The lowering runs from a state related
-to the input's, whose temporaries `ts` have the prefix `$heap` and
-whose heap is closed, in a factory that is a lawful model of the heap API, and
-reaches a state related to the input's after the allocation and the writes of the new object's
+to the input's, whose temporaries `ts` have the prefix `$heap` and whose heap is closed and
+allocates finitely many objects, in a factory that is a lawful model of the heap API, and reaches
+a state related to the input's after the allocation and the writes of the new object's
 fields. The initializers of the `new` read neither the variable it writes
 nor a name with the prefix `$heap`, so that they have, after the allocation, the values the
 input's writes take before it. Its events are the input's with assertions and true assumptions
@@ -974,6 +992,7 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (hha : HeapApiModel (Program.unordered Γ).ctx s.env.factory)
     (hcl : HeapClosed (Program.unordered Γ).ctx s.env.factory s.heap)
     (hcon : HeapConstrained (Program.unordered Γ).ctx s.env.factory s.heap)
+    (hfin : FiniteAlloc s.env.factory s.heap)
     (hsafe : StoreSafe s.env.factory s.heap s.env.store)
     (hs : StateRel Γ ts s s') :
     ∃ s₁' evs', RunsNormally (Program.unordered Γ').ctx s'
@@ -1028,10 +1047,13 @@ theorem new_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       hc.symm hk.symm (run_stateFunctions (Γ' := Γ') hrun).symm).mp
       (heapConstrained_new hha hn hnw hov hcon)
   let σ₃ := bind (bind σ' (ident heapVar) h₁) x r
+  have hfin' : FiniteAlloc s.env.factory h' := by
+    obtain ⟨os, hos⟩ := finiteAlloc_newObj hfin hn
+    exact ⟨os, fun o ho ha => hos o ho ((hiff o ho).1 ha)⟩
   have hcall := newCall_runs (md := md) hrun (σ := σ') (hp := hp) (ex := s.exn) (h' := h') (T := T)
     hs.heap
     (u := uₓ) ((hs.offHeap x hx).trans hold) hxh.symm htv hh0 hvt hh1t hh't
-    ⟨fun o ho ha => hg o ho ((hs.outAlloc o ho).mp ha), hwt, hcl', hcon'⟩ hus hss (by
+    ⟨fun o ho ha => hg o ho ((hs.outAlloc o ho).mp ha), hwt, hcl', hcon', hfin'⟩ hus hss (by
       obtain ⟨w, ty, hw, hwt, hvt'⟩ := hxs
       exact ⟨w, ty, (hs.offHeap x hx).trans hw, hwt, hvt'⟩)
   have hσ₃h : σ₃ (ident heapVar) = some h₁ := by simp [σ₃, bind, Ne.symm hxh]

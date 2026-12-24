@@ -400,6 +400,30 @@ procedure preStateOnly()
 };
 "
 
+/-- `fresh` returns a new `Node` and promises that no `Node` allocated at entry is it: the
+quantifier under `old` ranges over the objects of the entry heap. `EntryReads` keeps the time
+binder (`LocExpr.flatAt`) rather than reading the quantifier over the current heap, where it is
+false; `HeapExplicit` guards the quantifier with `Heap.allocated($heap, o)` and the tag of `Node`,
+and `LowerOld` reads that guard at entry, `old $heap`. Both routes prove the postcondition. -/
+def freshNode : String := "
+composite Node { var v: int }
+procedure fresh() returns (n: Node)
+  opaque
+  ensures old(forall(o: Node) => !(o == n))
+  modifies *
+{
+  n := new Node
+};
+"
+
+/--
+info: translate: core ok
+cli: core ok
+translate: all goals pass
+cli: all goals pass
+-/
+#guard_msgs in
+#eval do routeWarnings freshNode; verifyRoutes freshNode
 /-! ## On the interpreter -/
 
 open StrataTest.Util

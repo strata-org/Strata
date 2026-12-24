@@ -202,7 +202,7 @@ private theorem arrEnsures_htrace {Γ Γ' : UnorderedProgram} (hrun : run Γ = .
     (hS := run_sfNamesPlain' (Γ' := Γ') hrun)
     (hm' ▸ run_eraseMono_heapTy hrun) (hm' ▸ run_eraseMono_compositeTy hrun)
     (hm' ▸ run_eraseMono_tagTy hrun) (hm' ▸ run_eraseMono_bool hrun)
-    (hm' ▸ run_eraseMono_locsTy hrun)
+    (hm' ▸ run_eraseMono_locsTy hrun) (run_constrained_ne_composite hrun)
   obtain ⟨hXh, hXr⟩ := newExit_values (T := Stamps.init (newEntry h tv u) h₀) h tv u v h' hb
   obtain ⟨h0, h1, hr, ht⟩ := newPost_values (Program.unordered Γ').ctx h tv u hXh hXr
   exact assumes_htrace fun p hp => heapNewEnsures_holdArr hm h0 h1 hr ht hn htv _ (he p hp)
@@ -308,13 +308,12 @@ private theorem arrNewCall_runs {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok
 /-- An allocation of an array of the input is simulated by its lowering, each lowered command
 with its checks for the output's constrained variables `vars'`. The lowering runs from a state
 related to the input's, whose temporaries `ts` have the prefix `$heap` and include `$heap$len`,
-in a factory that is a lawful model of the heap API, and reaches a state
-related to the input's after the allocation. The length of the allocation names no variable
-with the prefix `$heap`. Its events are the input's
-with assertions and true assumptions inserted: the assertion that the length is not negative is
-the input's, and the assumptions are `Heap.new`'s postconditions and the assumptions of the
-length and of closedness, which hold of the heap, the array and the length of the input's
-allocation. -/
+whose heap allocates finitely many objects, in a factory that is a lawful model of the heap API,
+and reaches a state related to the input's after the allocation. The length of the allocation
+names no variable with the prefix `$heap`. Its events are the input's with assertions and true
+assumptions inserted: the assertion that the length is not negative is the input's, and the
+assumptions are `Heap.new`'s postconditions and the assumptions of the length and of closedness,
+which hold of the heap, the array and the length of the input's allocation. -/
 theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (vars' : List (String × String)) {ts : List (String × LMonoTy)} (hlt : (lenVar, .int) ∈ ts)
     (hpfx : ∀ p ∈ ts, pfx.isPrefixOf p.1)
@@ -329,6 +328,7 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (hha : HeapApiModel (Program.unordered Γ).ctx s.env.factory)
     (hrt : RefTagModel (Program.unordered Γ).ctx s.env.factory)
     (hcon : HeapConstrained (Program.unordered Γ).ctx s.env.factory s.heap)
+    (hfin : FiniteAlloc s.env.factory s.heap)
     (hsafe : StoreSafe s.env.factory s.heap s.env.store)
     (hs : StateRel Γ ts s s') :
     ∃ s₁' evs', RunsNormally (Program.unordered Γ').ctx s'
@@ -461,7 +461,8 @@ theorem newArray_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   have hcall := arrNewCall_runs (md := md) hrun (σ := σ₁) (hp := hp) (ex := s.exn) (h' := h')
     (T := T)
     hσ₁h hσ₁x hxh.symm htv hh0 hvt hh't
-    ⟨fun o ho ha => hg o ho ((hs.outAlloc o ho).mp ha), hwt, hcl', hcon'⟩ hus hss (by
+    ⟨fun o ho ha => hg o ho ((hs.outAlloc o ho).mp ha), hwt, hcl', hcon',
+      finiteAlloc_newArr hfin hna⟩ hus hss (by
       obtain ⟨w, ty, hw, hwt, hvt'⟩ := hxs
       refine ⟨w, ty, ?_, hwt, hvt'⟩
       rw [hσ₁x]; exact hold.symm.trans hw)

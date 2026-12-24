@@ -20,32 +20,34 @@ open Cortex
 
 example : routeLoweringPasses .monolithic =
     reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
-      boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
-      typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
+      boxNamesPass :: constrainedTypesPass :: quantRangesPass :: groundAnnotsPass ::
+      checkerInputsPass :: typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
       [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst, LowerOld.pass,
-        LowerOld.snapshotsPass,
-        HeapExplicit.dropArrayTypes, ConcretizeHeapApi.monoPass, LowerGlobals.pass, LowerCTE.pass,
+        LowerOld.snapshotsPass, constraintReadsPass,
+        HeapExplicit.dropArrayTypes, ConcretizeHeapApi.monoPass, LowerGlobals.pass,
+        lowerCTEConcrete .monolithic,
         progTypedCheck, InoutArgs.pass, LowerDynamic.pass, Ordering.pass, progTypedCheck,
         CopyAssignedInputs.pass, LowerOld.inputsPass] := by
   rfl
 
 example : routeLoweringPasses .perField =
     reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
-      boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
-      typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
+      boxNamesPass :: constrainedTypesPass :: quantRangesPass :: groundAnnotsPass ::
+      checkerInputsPass :: typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
       [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst, LowerOld.pass,
-        LowerOld.snapshotsPass,
+        LowerOld.snapshotsPass, constraintReadsPass,
         HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass, LowerGlobals.pass,
-        LowerCTE.pass, progTypedCheck, InoutArgs.pass, Ordering.pass, progTypedCheck,
+        lowerCTEConcrete .perField, progTypedCheck, InoutArgs.pass, Ordering.pass, progTypedCheck,
         CopyAssignedInputs.pass, LowerOld.inputsPass] := by
   rfl
 
 example : routeLoweringPasses .heapApi =
     reservedNamesPass :: internalNamesPass :: ExposeRef.apiNamesPass :: copyNamesPass ::
-      boxNamesPass :: constrainedTypesPass :: groundAnnotsPass :: checkerInputsPass ::
-      typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
+      boxNamesPass :: constrainedTypesPass :: quantRangesPass :: groundAnnotsPass ::
+      checkerInputsPass :: typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
       [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst, LowerOld.pass,
-        LowerOld.snapshotsPass, heapApiArrayTagsPass, LowerCompositesRef.nullablePass,
+        LowerOld.snapshotsPass, constraintReadsPass, heapApiArrayTagsPass,
+        LowerCompositesRef.nullablePass,
         ExposeRef.pass, dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses,
         progTypedCheck, InoutArgs.pass, LowerDynamic.pass, Ordering.pass, progTypedCheck,
         CopyAssignedInputs.pass, LowerOld.inputsPass] := by

@@ -219,7 +219,7 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
         assumeEnsuresEvents (Program.unordered Γ).ctx p s.env.factory σ₀ s.heap
           (bindHeap σ₁ h')) := by
   intro ann ts rv s' hs hse hts hlhs hargs hgr' hga hty
-  obtain ⟨hgr, hwt, hcl, hcon⟩ := hgrows
+  obtain ⟨hgr, hwt, hcl, hcon, hfin⟩ := hgrows
   have hf : s.env.factory = f := hs.safe.1
   subst hf
   have hp : p ∈ Γ.procedures := List.mem_of_find?_eq_some hfp
@@ -264,7 +264,7 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
     refine .abstract hfp' (hl.isAbstract.trans habs) hcf' hss' (hf' ▸ hhav') (hf' ▸ hh't) ?_
       (hf' ▸ hss1') hnd ?_ ?_ ?_ hup'
     · rw [hf']
-      exact ⟨fun o ho ha => hgr o ho ((hs.rel.outAlloc o ho).mp ha), hwt', hcl', hcon'⟩
+      exact ⟨fun o ho ha => hgr o ho ((hs.rel.outAlloc o ho).mp ha), hwt', hcl', hcon', hfin⟩
     · rw [hl.outputs, hf']; exact readValues_offHeap hrd hout hσ₁
     · rw [hf']; exact hgb'
     · rw [hf']; exact storedTys_offHeap hrel hlhs hσG
@@ -326,7 +326,7 @@ theorem callAbstract_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
   · have hhh : σ'' (ident heapVar) = some h' := (hk'' _ pfx_heapVar).trans hhG
     rw [hs.rel.exn]
     exact caller_afterRaised hrun hs hts hlhs hgr' hga hgb hrel hup hσ'' hhh
-      (fun y hy hyh => (hk'' y hy).trans (hkG y hy hyh)) hss1 hcl hcon hh't hgr
+      (fun y hy hyh => (hk'' y hy).trans (hkG y hy hyh)) hss1 hcl hcon hfin hh't hgr
       (hss1.readValues hrd) ⟨hh't, hwt⟩ (fun _ _ => .rfl) hEtyped
 
 end -- public section

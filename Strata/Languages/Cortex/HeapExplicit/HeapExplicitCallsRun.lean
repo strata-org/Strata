@@ -172,7 +172,8 @@ theorem body_core {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac
     refine ⟨⟨rfl, fun y hy => (hkeep y (hne y (.inl hy))).trans (he.offHeap y hy),
       (hkeep _ (hne _ (.inr rfl))).trans he.heap, fun q hq => ?_, rfl, he.outHeap, he.outAlloc,
         he.times⟩,
-      he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap, he.constrained⟩
+      he.safe, he.heapTy, he.refs b hb, he.typed b hb, he.noHeap, he.constrained,
+      he.finite⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
     rw [temp_erase hrun hq]; exact hut

@@ -176,7 +176,7 @@ spec {
   free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag;
+    assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag && (int.le(0, $Composite..ref!(a)) && (int.lt($Composite..ref!(a), $heapNext) && $Composite..typeTag!(a) == $tagOfRef($Composite..ref!(a))));
     goto $heap$entry;
   }
   $heap$entry: {
@@ -200,8 +200,8 @@ spec {
   free ensures [|Heap.grows|]: int.le($heapNext, $heapNext);
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag;
-    assume [constraint_Account_1]: $Composite..typeTag!(b) == Account$TypeTag;
+    assume [constraint_Account_0]: $Composite..typeTag!(a) == Account$TypeTag && (int.le(0, $Composite..ref!(a)) && (int.lt($Composite..ref!(a), $heapNext) && $Composite..typeTag!(a) == $tagOfRef($Composite..ref!(a))));
+    assume [constraint_Account_1]: $Composite..typeTag!(b) == Account$TypeTag && (int.le(0, $Composite..ref!(b)) && (int.lt($Composite..ref!(b), $heapNext) && $Composite..typeTag!(b) == $tagOfRef($Composite..ref!(b))));
     goto $heap$entry;
   }
   $heap$entry: {
@@ -697,8 +697,8 @@ spec {
   free requires [requires_1]: int.le(0, $Composite..ref!(y)) && (int.lt($Composite..ref!(y), $heapNext) && $Composite..typeTag!(y) == $tagOfRef($Composite..ref!(y)));
   } cfg $cteEntry {
   $cteEntry: {
-    assume [constraint_A.b_0]: $Composite..typeTag!(x) == A.b$TypeTag;
-    assume [constraint_A_1]: $Composite..typeTag!(y) == A$TypeTag;
+    assume [constraint_A.b_0]: $Composite..typeTag!(x) == A.b$TypeTag && (int.le(0, $Composite..ref!(x)) && (int.lt($Composite..ref!(x), $heapNext) && $Composite..typeTag!(x) == $tagOfRef($Composite..ref!(x))));
+    assume [constraint_A_1]: $Composite..typeTag!(y) == A$TypeTag && (int.le(0, $Composite..ref!(y)) && (int.lt($Composite..ref!(y), $heapNext) && $Composite..typeTag!(y) == $tagOfRef($Composite..ref!(y))));
     goto $heap$entry;
   }
   $heap$entry: {

@@ -790,6 +790,326 @@ private theorem guardObj_ground {Γ : UnorderedProgram} {ty : Option LMonoTy}
     · exact boolOpT_ground hg hb
   · exact hb
 
+/-- Closing a variable keeps a term ground: it turns reads into bound variables. -/
+private theorem annotsGround_varClose (x : Core.CoreIdent × Option LMonoTy) :
+    ∀ (g : CExpr) (k : Nat), g.AnnotsGround [] → (LExpr.varClose k x g).AnnotsGround []
+  | .const .., _, h | .op .., _, h | .bvar .., _, h => by simpa only [LExpr.varClose] using h
+  | .read .., _, _ => by
+    simp only [LExpr.varClose]; split <;> (try split) <;> trivial
+  | .abs _ _ _ b, k, h => by
+    simp only [LExpr.varClose]; exact ⟨h.1, annotsGround_varClose x b (k + 1) h.2⟩
+  | .quant _ _ _ _ tr b, k, h => by
+    simp only [LExpr.varClose]
+    exact ⟨h.1, annotsGround_varClose x tr (k + 1) h.2.1, annotsGround_varClose x b (k + 1) h.2.2⟩
+  | .app _ f a, k, h => by
+    simp only [LExpr.varClose]
+    exact ⟨annotsGround_varClose x f k h.1, annotsGround_varClose x a k h.2⟩
+  | .ite _ c t e, k, h => by
+    simp only [LExpr.varClose]
+    exact ⟨annotsGround_varClose x c k h.1, annotsGround_varClose x t k h.2.1,
+      annotsGround_varClose x e k h.2.2⟩
+  | .eq _ a b, k, h => by
+    simp only [LExpr.varClose]
+    exact ⟨annotsGround_varClose x a k h.1, annotsGround_varClose x b k h.2⟩
+
+/-- **The guard of the body of a quantifier inside a constraint is ground** (`innerGuard`), when
+the body and the ranges `R` are. -/
+private theorem innerGuard_ground {Γ : UnorderedProgram} {R : Option LMonoTy → Option CExpr}
+    (hR : ∀ ty g, R ty = some g → g.AnnotsGround []) {ty : Option LMonoTy}
+    {k : Lambda.QuantifierKind} {body z : CExpr} (hb : body.AnnotsGround [])
+    (h : innerGuard Γ R ty k body = some z) : z.AnnotsGround [] := by
+  unfold innerGuard at h
+  split at h
+  · cases h
+  split at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    exact guardObj_ground trivial trivial hb
+  split at h
+  · split at h
+    · rename_i g hg
+      simp only [Option.some.injEq] at h
+      subst h
+      cases k <;> exact boolOpT_ground (hR _ _ hg) hb
+    · cases h
+  · simp only [Option.some.injEq] at h
+    subst h
+    exact hb
+
+mutual
+/-- **The Core term of a constraint with given ranges is ground** (`LocExpr.lowerRangeWith`),
+with the variables of `σ` replaced by expressions whose Core terms are ground, when its operators
+and binders are annotated (`annotsPresent`) at types the relation reads as closed, in a program
+whose fields (`hfld`) and state-reading functions (`hsf`) have closed types, when the ranges `R`
+are ground. -/
+private theorem lowerRangeWith_substFvars_ground {Γ : UnorderedProgram}
+    (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    {R : Option LMonoTy → Option CExpr} (hR : ∀ ty g, R ty = some g → g.AnnotsGround [])
+    {σ : List (String × Expr)}
+    (hσ : ∀ p ∈ σ, ∀ q, LocExpr.lowerRangeWith Γ R p.2 = some q → q.AnnotsGround []) :
+    ∀ e : Expr, TypeCheck.annotsPresent e = true →
+      (∀ p ∈ e.opAnnots, (eraseMono Γ p.2).freeVars = []) →
+      (∀ t ∈ e.binderAnnotations, (eraseMono Γ t).freeVars = []) →
+      ∀ q, LocExpr.lowerRangeWith Γ R (substFvars σ e) = some q → q.AnnotsGround []
+  | .const _ _, _, _, _, q, h | .bvar _ _, _, _, _, q, h => by
+    simp only [substFvars] at h; rw [mapExpr.eq_def] at h
+    simp only [LocExpr.lowerRangeWith, Option.some.injEq] at h; subst h; trivial
+  | .op m o ty, hp, ho, _, q, h => by
+    simp only [substFvars] at h; rw [mapExpr.eq_def] at h
+    simp only [LocExpr.lowerRangeWith, Option.some.injEq] at h; subst h
+    split
+    · rename_i f hf
+      refine annotsGround_mkApp _ _ (ground_of (hsf f (List.mem_of_find?_eq_some hf))) ?_
+      simp only [List.mem_map]
+      rintro a ⟨g, -, rfl⟩
+      trivial
+    · obtain ⟨t, rfl⟩ := Option.isSome_iff_exists.1 hp
+      exact ground_of (ho (o, t) (by simp))
+  | .read m l ty, hp, ho, hb, q, h =>
+    lowerRangeWith_substFvars_ground_read hfld hsf hR hσ m ty l hp ho hb q h
+  | .abs m n ty b, hp, ho, hb, q, h => by
+    have ih := lowerRangeWith_substFvars_ground hfld hsf hR hσ b
+    simp only [substFvars] at h ih; rw [mapExpr.eq_def] at h
+    simp only [TypeCheck.annotsPresent, Bool.and_eq_true, Option.isSome_iff_exists] at hp
+    obtain ⟨⟨t, rfl⟩, hp⟩ := hp
+    simp only [LExpr.opAnnots_abs] at ho
+    simp only [LExpr.binderAnnotations_abs, Option.toList_some, List.cons_append, List.nil_append,
+      List.mem_cons, forall_eq_or_imp] at hb
+    simp only [LocExpr.lowerRangeWith, Option.map_eq_some_iff] at h
+    obtain ⟨q', hq', rfl⟩ := h
+    exact ⟨ground_of hb.1, ih hp ho hb.2 q' hq'⟩
+  | .quant m k n ty tr b, hp, ho, hb, q, h => by
+    have ih1 := lowerRangeWith_substFvars_ground hfld hsf hR hσ tr
+    have ih2 := lowerRangeWith_substFvars_ground hfld hsf hR hσ b
+    simp only [substFvars] at h ih1 ih2; rw [mapExpr.eq_def] at h
+    simp only [TypeCheck.annotsPresent, Bool.and_eq_true, Option.isSome_iff_exists] at hp
+    obtain ⟨⟨⟨t, rfl⟩, hp1⟩, hp2⟩ := hp
+    simp only [LExpr.opAnnots_quant, List.mem_append, or_imp, forall_and] at ho
+    simp only [LExpr.binderAnnotations_quant, Option.toList_some, List.cons_append,
+      List.nil_append, List.mem_cons, List.mem_append, or_imp, forall_and, forall_eq] at hb
+    simp only [LocExpr.lowerRangeWith, Bind.bind, Pure.pure, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨a, ha, b', hb', z, hz, rfl⟩ := h
+    exact ⟨ground_of hb.1, ih1 hp1 ho.1 hb.2.1 a ha,
+      innerGuard_ground hR (ih2 hp2 ho.2 hb.2.2 b' hb') hz⟩
+  | .app m f x, hp, ho, hb, q, h | .eq m f x, hp, ho, hb, q, h => by
+    have ih1 := lowerRangeWith_substFvars_ground hfld hsf hR hσ f
+    have ih2 := lowerRangeWith_substFvars_ground hfld hsf hR hσ x
+    simp only [substFvars] at h ih1 ih2; rw [mapExpr.eq_def] at h
+    simp only [TypeCheck.annotsPresent, Bool.and_eq_true] at hp
+    simp only [LExpr.opAnnots_app, LExpr.opAnnots_eq, List.mem_append, or_imp,
+      forall_and] at ho
+    simp only [LExpr.binderAnnotations_app, LExpr.binderAnnotations_eq, List.mem_append, or_imp,
+      forall_and] at hb
+    simp only [LocExpr.lowerRangeWith, Bind.bind, Pure.pure, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨a, ha, b', hb', rfl⟩ := h
+    exact ⟨ih1 hp.1 ho.1 hb.1 a ha, ih2 hp.2 ho.2 hb.2 b' hb'⟩
+  | .ite m c x y, hp, ho, hb, q, h => by
+    have ih1 := lowerRangeWith_substFvars_ground hfld hsf hR hσ c
+    have ih2 := lowerRangeWith_substFvars_ground hfld hsf hR hσ x
+    have ih3 := lowerRangeWith_substFvars_ground hfld hsf hR hσ y
+    simp only [substFvars] at h ih1 ih2 ih3; rw [mapExpr.eq_def] at h
+    simp only [TypeCheck.annotsPresent, Bool.and_eq_true] at hp
+    simp only [LExpr.opAnnots_ite, List.mem_append, or_imp, forall_and] at ho
+    simp only [LExpr.binderAnnotations_ite, List.mem_append, or_imp, forall_and] at hb
+    simp only [LocExpr.lowerRangeWith, Bind.bind, Pure.pure, Option.bind_eq_some_iff,
+      Option.some.injEq] at h
+    obtain ⟨a, ha, b', hb', d, hd, rfl⟩ := h
+    exact ⟨ih1 hp.1.1 ho.1.1 hb.1.1 a ha, ih2 hp.1.2 ho.1.2 hb.1.2 b' hb',
+      ih3 hp.2 ho.2 hb.2 d hd⟩
+/-- `lowerRangeWith_substFvars_ground` for a read. -/
+private theorem lowerRangeWith_substFvars_ground_read {Γ : UnorderedProgram}
+    (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    {R : Option LMonoTy → Option CExpr} (hR : ∀ ty g, R ty = some g → g.AnnotsGround [])
+    {σ : List (String × Expr)}
+    (hσ : ∀ p ∈ σ, ∀ q, LocExpr.lowerRangeWith Γ R p.2 = some q → q.AnnotsGround [])
+    (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
+    ∀ l : Location, TypeCheck.annotsPresent (.read m l ty) = true →
+      (∀ p ∈ (LExpr.read m l ty : Expr).opAnnots, (eraseMono Γ p.2).freeVars = []) →
+      (∀ t ∈ (LExpr.read m l ty : Expr).binderAnnotations, (eraseMono Γ t).freeVars = []) →
+      ∀ q, LocExpr.lowerRangeWith Γ R (substFvars σ (.read m l ty)) = some q → q.AnnotsGround []
+  | .var x, _, _, _, q, h => by
+    simp only [substFvars] at h; rw [mapExpr.eq_def] at h
+    cases hl : σ.lookup x.name with
+    | none =>
+      simp only [hl, mapLocExprsIn, LocExpr.lowerRangeWith, Location.lowerRangeWith,
+        Option.some.injEq] at h
+      subst h; trivial
+    | some r =>
+      simp only [hl] at h
+      obtain ⟨l₁, l₂, hl', -⟩ := List.lookup_eq_some_iff.1 hl
+      exact hσ (x.name, r) (by rw [hl']; simp) q h
+  | .field r f, hp, ho, hb, q, h => by
+    have ih := lowerRangeWith_substFvars_ground hfld hsf hR hσ r
+    simp only [substFvars] at h ih; rw [mapExpr.eq_def] at h
+    simp only [TypeCheck.annotsPresent, TypeCheck.annotsPresentLoc] at hp
+    simp only [LExpr.opAnnots_read, LExpr.binderAnnotations_read] at ho hb
+    simp only [mapLocExprsIn, LocExpr.lowerRangeWith, Location.lowerRangeWith, Bind.bind,
+      Pure.pure, Option.bind_eq_some_iff, Option.some.injEq] at h
+    obtain ⟨d, hd, r', hr', rfl⟩ := h
+    have ht := hfld f d hd
+    refine annotsGround_apiCall (by simp [ht, heapTy, compositeTy, fieldTy, LMonoTy.arrow,
+      LMonoTy.freeVars, LMonoTys.freeVars]) ?_
+    simp only [List.mem_cons, List.mem_nil_iff, or_false]
+    rintro a (rfl | rfl | rfl)
+    · trivial
+    · exact ih hp (by simpa [Lambda.LocShape.children, Location.exprs] using ho)
+        (by simpa [Lambda.LocShape.children, Location.exprs] using hb) _ hr'
+    · exact ground_of (by simp [ht, fieldTy, LMonoTy.freeVars, LMonoTys.freeVars])
+  | .elem .., _, _, _, q, h | .stateAt .., _, _, _, q, h => by
+    simp only [substFvars] at h; rw [mapExpr.eq_def] at h
+    simp [mapLocExprsIn, LocExpr.lowerRangeWith, Location.lowerRangeWith] at h
+end
+
+/-- **The Core terms with given ranges of the atoms of the ranges of binders are ground**
+(`rangeAtoms`), in a program whose constraints have ground annotations (`hcg`, a part of
+`TypeCheck.programAnnotsGround`) and whose state-reading functions have closed `f$heap` types,
+when the ranges `R` are ground. -/
+private theorem rangeAtomsWith_ground {Γ : UnorderedProgram}
+    (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true)
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    {R : Option LMonoTy → Option CExpr} (hR : ∀ ty g, R ty = some g → g.AnnotsGround [])
+    {c : String} {p : Expr}
+    (hp : p ∈ rangeAtoms Γ c) {q : CExpr} (hq : LocExpr.lowerRangeWith Γ R p = some q) :
+    q.AnnotsGround [] := by
+  obtain ⟨k, hk, rfl⟩ := rangeAtoms_mem hp
+  have hF : TypeCheck.Form.source.ref.freeVars = [] := rfl
+  have hg := hcg k hk
+  simp only [TypeCheck.annotsGround, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true',
+    List.isEmpty_iff] at hg
+  obtain ⟨⟨⟨hp, ho⟩, hb⟩, -⟩ := hg
+  refine lowerRangeWith_substFvars_ground hfld hsf hR (fun x hx q hq => ?_) _ hp
+    (fun o ho' => by rw [eraseMono_freeVars_form hF]; exact (ho o ho').2)
+    (fun t ht => by rw [eraseMono_freeVars_form hF]; exact hb t ht) q hq
+  simp only [List.mem_singleton] at hx
+  subst hx
+  simp only [mkFvar, LocExpr.lowerRangeWith, Location.lowerRangeWith, Option.some.injEq] at hq
+  subst hq
+  trivial
+
+/-- **The constraint part of a range is ground** (`conPart`), over a ground heap, when the
+constraint is. -/
+private theorem conPart_ground {g h r : CExpr} (hg : g.AnnotsGround []) (hh : h.AnnotsGround [])
+    (hr : conPart g h = some r) : r.AnnotsGround [] := by
+  unfold conPart at hr
+  split at hr
+  · simp only [Option.some.injEq] at hr
+    subst hr
+    exact annotsGround_varClose _ g 0 hg
+  · split at hr
+    · simp only [Option.some.injEq] at hr
+      subst hr
+      exact ⟨⟨ground_of (by simp [heapTy, LMonoTy.freeVars, LMonoTys.freeVars]),
+        annotsGround_varClose _ _ 0 (annotsGround_varClose _ g 1 hg)⟩, hh⟩
+    · cases hr
+
+/-- **The range of a binder with given constraint parts is ground** (`rangeWith`), over a
+ground heap, when the constraint parts `P` are ground. -/
+private theorem rangeWith_ground {Γ : UnorderedProgram} {P : String → Option CExpr}
+    (hP : ∀ c g, P c = some g → g.AnnotsGround [])
+    {ty : Option LMonoTy} {h r : CExpr} (hh : h.AnnotsGround [])
+    (hr : rangeWith Γ P ty h = some r) :
+    r.AnnotsGround [] := by
+  have hal : (allocatedT h (.bvar Core.coreLoc 0)).AnnotsGround [] :=
+    annotsGround_apiCall (n := "Heap.allocated") (args := [heapTy, compositeTy]) (res := .bool)
+      rfl fun a ha => by
+        simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+        rcases ha with rfl | rfl
+        · exact hh
+        · trivial
+  unfold rangeWith at hr
+  split at hr
+  · cases hr
+  split at hr
+  · dsimp only at hr
+    split at hr
+    · simp only [Option.some.injEq] at hr
+      subst hr
+      refine boolOpT_ground (annotsGround_apiCall ?_ fun a ha => ?_)
+        (annotsGround_apiCall (n := "Heap.allocated") (args := [heapTy, compositeTy]) (res := .bool)
+          rfl fun a ha => ?_)
+      · split <;> rfl
+      · simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha; subst ha; trivial
+      · simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha
+        rcases ha with rfl | rfl
+        · exact hh
+        · refine annotsGround_apiCall ?_ fun a ha => ?_
+          · split <;> rfl
+          · simp only [List.mem_cons, List.mem_nil_iff, or_false] at ha; subst ha; trivial
+    · split at hr
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+        obtain ⟨q, hq, hr⟩ := hr
+        obtain ⟨g', hg', hr⟩ := hr
+        have hg := conPart_ground (hP _ q hq) hh hg'
+        split at hr <;> simp only [Option.some.injEq] at hr <;> subst hr
+        · exact boolOpT_ground
+            (boolOpT_ground hal (tagInT_ground (x := .bvar Core.coreLoc 0) trivial _)) hg
+        · exact hg
+      · cases hr
+  · cases hr
+
+/-- **The Core terms at a fuel of the atoms of the ranges of binders are ground**
+(`rangeAtoms`, `LocExpr.lowerRangeF`), in a program as in `rangeAtomsWith_ground`. -/
+private theorem rangeAtomsF_ground {Γ : UnorderedProgram}
+    (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true)
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = []) :
+    ∀ fuel {c : String} {p : Expr}, p ∈ rangeAtoms Γ c → ∀ {q : CExpr},
+      LocExpr.lowerRangeF Γ fuel p = some q → q.AnnotsGround []
+  | 0, _, _, hp, _, hq => rangeAtomsWith_ground hfld hcg hsf (fun _ _ h => by cases h) hp hq
+  | fuel + 1, _, _, hp, _, hq => by
+    simp only [LocExpr.lowerRangeF] at hq
+    refine rangeAtomsWith_ground hfld hcg hsf (fun ty g hg => ?_) hp hq
+    have hh : (LExpr.read Core.coreLoc (StateLabel.ident .current heapIdent) none :
+        CExpr).AnnotsGround [] := trivial
+    refine rangeWith_ground (fun c g' hg' => ?_) hh hg
+    simp only [predRangeWith, Bind.bind, Option.bind_eq_some_iff] at hg'
+    obtain ⟨gs, hgs, hg'⟩ := hg'
+    refine conjoinT_all (fun q : CExpr => q.AnnotsGround []) (fun _ _ => boolOpT_ground)
+      (fun a ha => ?_) hg'
+    obtain ⟨p', hp', hpa⟩ := List.mapM_option_mem hgs a ha
+    exact rangeAtomsF_ground hfld hcg hsf fuel hp' hpa
+
+/-- **The Core terms of the atoms of the ranges of binders are ground** (`rangeAtoms`), in a
+program whose constraints have ground annotations (`hcg`, a part of
+`TypeCheck.programAnnotsGround`) and whose state-reading functions have closed `f$heap` types. -/
+private theorem rangeAtoms_ground {Γ : UnorderedProgram}
+    (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true)
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = []) {c : String} {p : Expr}
+    (hp : p ∈ rangeAtoms Γ c) {q : CExpr} (hq : LocExpr.lowerRange Γ p = some q) :
+    q.AnnotsGround [] :=
+  rangeAtomsF_ground hfld hcg hsf _ hp hq
+
+/-- **The range of a binder is ground** (`rangeAt`), over a ground heap, in a program as in
+`rangeAtoms_ground`. -/
+private theorem rangeAt_ground {Γ : UnorderedProgram}
+    (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true)
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    {ty : Option LMonoTy} {h r : CExpr} (hh : h.AnnotsGround []) (hr : rangeAt Γ ty h = some r) :
+    r.AnnotsGround [] := by
+  unfold rangeAt at hr
+  exact rangeWith_ground (fun _ _ hq => predRange_all (fun q : CExpr => q.AnnotsGround [])
+    (fun _ _ => boolOpT_ground) (fun _ hp _ hq => rangeAtoms_ground hfld hcg hsf hp hq) hq) hh hr
+
+/-- **A body guarded by the range of its binder is ground** (`guardRangeAt`), over a ground heap
+and body, as in `rangeAt_ground`. -/
+private theorem guardRangeAt_ground {Γ : UnorderedProgram}
+    (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true)
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    {ty : Option LMonoTy} {k : Lambda.QuantifierKind} {h b : CExpr} (hh : h.AnnotsGround [])
+    (hb : b.AnnotsGround []) : (guardRangeAt Γ ty k h b).AnnotsGround [] := by
+  unfold guardRangeAt
+  cases hr : rangeAt Γ ty h with
+  | none => exact hb
+  | some g => cases k <;> exact boolOpT_ground (rangeAt_ground hfld hcg hsf hh hr) hb
+
 /-- The facts of a source expression `e` from which its elaboration is ground: its operators and
 binders are annotated, at types the relation reads as closed types; each field it reads is
 declared; it has no read of an array element without an element type (`encodeLocs`); the element
@@ -929,11 +1249,13 @@ private theorem SrcOk.stateAt {Γ : UnorderedProgram} {m ty} {e : LocExpr} {s : 
 mutual
 /-- **The elaboration of an expression is ground** (`AnnotsGround`): every operator and binder of
 `elabC e` is annotated with a closed type, for an expression with the source facts `SrcOk`, in
-a program whose fields have closed types (`hfld`) and whose state-reading functions have closed
-`f$heap` types (`hsf`). -/
+a program whose fields have closed types (`hfld`), whose state-reading functions have closed
+`f$heap` types (`hsf`) and whose constraints have ground annotations (`hcg`), which the ranges of
+binders read (`rangeAtoms_ground`). -/
 private theorem LocExpr.annotsGround_elabC (Γ : UnorderedProgram) (isMut : Core.CoreIdent → Bool)
     (mk : Bool) (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
-    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = []) :
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true) :
     ∀ (e : LocExpr) (c : List Bool) (st : Option StateLabel), SrcOk Γ e →
       (LocExpr.elabC Γ isMut mk e c st).AnnotsGround []
   | .const _ _, _, _, _ => trivial
@@ -949,32 +1271,34 @@ private theorem LocExpr.annotsGround_elabC (Γ : UnorderedProgram) (isMut : Core
       · exact atStamp_ground trivial
     · obtain ⟨t, rfl⟩ := Option.isSome_iff_exists.1 hp
       exact ground_of (ho (o, t) (by simp))
-  | .read m l ty, c, st, h => Location.annotsGround_elabC Γ isMut mk hfld hsf m ty l c st h
+  | .read m l ty, c, st, h => Location.annotsGround_elabC Γ isMut mk hfld hsf hcg m ty l c st h
   | .abs m n ty b, c, st, h => by
     obtain ⟨⟨t, rfl, ht⟩, hb⟩ := h.abs
-    exact ⟨ground_of ht, LocExpr.annotsGround_elabC Γ isMut mk hfld hsf b _ st hb⟩
+    exact ⟨ground_of ht, LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg b _ st hb⟩
   | .quant m k n ty tr b, c, st, h => by
     obtain ⟨⟨t, rfl, ht⟩, htr, hb⟩ := h.quant
-    exact ⟨ground_of ht, LocExpr.annotsGround_elabC Γ isMut mk hfld hsf tr _ st htr,
+    exact ⟨ground_of ht, LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg tr _ st htr,
       guardObj_ground (atStamp_ground (heapAt_ground _)) trivial
-        (LocExpr.annotsGround_elabC Γ isMut mk hfld hsf b _ st hb)⟩
+        (guardRangeAt_ground hfld hcg hsf (atStamp_ground (heapAt_ground _))
+          (LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg b _ st hb))⟩
   | .app m a b, c, st, h => by
     obtain ⟨ha, hb⟩ := h.app
-    exact ⟨LocExpr.annotsGround_elabC Γ isMut mk hfld hsf a c st ha,
-      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf b c st hb⟩
+    exact ⟨LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg a c st ha,
+      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg b c st hb⟩
   | .ite m a b d, c, st, h => by
     obtain ⟨ha, hb, hd⟩ := h.ite
-    exact ⟨LocExpr.annotsGround_elabC Γ isMut mk hfld hsf a c st ha,
-      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf b c st hb,
-      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf d c st hd⟩
+    exact ⟨LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg a c st ha,
+      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg b c st hb,
+      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg d c st hd⟩
   | .eq m a b, c, st, h => by
     obtain ⟨ha, hb⟩ := h.eq
-    exact ⟨LocExpr.annotsGround_elabC Γ isMut mk hfld hsf a c st ha,
-      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf b c st hb⟩
+    exact ⟨LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg a c st ha,
+      LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg b c st hb⟩
 /-- **The elaboration of a read is ground**, as in `LocExpr.annotsGround_elabC`. -/
 private theorem Location.annotsGround_elabC (Γ : UnorderedProgram) (isMut : Core.CoreIdent → Bool)
     (mk : Bool) (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
     (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true)
     (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
     ∀ (l : Location) (c : List Bool) (st : Option StateLabel), SrcOk Γ (.read m l ty) →
       (Location.elabC Γ isMut mk m ty l c st).AnnotsGround []
@@ -992,7 +1316,7 @@ private theorem Location.annotsGround_elabC (Γ : UnorderedProgram) (isMut : Cor
     simp only [List.mem_cons, List.mem_nil_iff, or_false]
     rintro a (rfl | rfl | rfl)
     · exact atStamp_ground (heapAt_ground c)
-    · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf r c st hr
+    · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg r c st hr
     · exact ground_of (by simp [ht, fieldTy, LMonoTy.freeVars, LMonoTys.freeVars])
   | .elem a i, c, st, h => by
     obtain ⟨⟨t, rfl, ht⟩, ha, hi⟩ := h.elem
@@ -1007,18 +1331,18 @@ private theorem Location.annotsGround_elabC (Γ : UnorderedProgram) (isMut : Cor
       simp only [List.mem_cons, List.mem_nil_iff, or_false]
       rintro b (rfl | rfl | rfl)
       · exact atStamp_ground (heapAt_ground c)
-      · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf a c st ha
+      · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg a c st ha
       · exact ground_of (by simp [ht, fieldTy, elemMapTy, LMonoTy.freeVars, LMonoTys.freeVars])
-    · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf i c st hi
+    · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg i c st hi
   | .stateAt e t, c, st, h => by
     have he := h.stateAt
     simp only [Location.elabC]
     split
     · exact ⟨⟨⟨ground_of (by simp [hatTy, heapTy, stampTy, LMonoTy.arrow, LMonoTy.freeVars,
         LMonoTys.freeVars]), ground_of (by simp [stampTy, LMonoTy.freeVars, LMonoTys.freeVars]),
-        LocExpr.annotsGround_elabC Γ isMut mk hfld hsf e _ none he⟩, heapAt_ground c⟩,
+        LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg e _ none he⟩, heapAt_ground c⟩,
         stampLit_ground t⟩
-    · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf e c (some t) he
+    · exact LocExpr.annotsGround_elabC Γ isMut mk hfld hsf hcg e c (some t) he
 end
 
 /-- The checker's annotation of a source expression whose annotations are ground
@@ -1103,14 +1427,23 @@ private theorem run_annot {F : TypeCheck.Form} {Γ q : UnorderedProgram}
   obtain ⟨_, _, hq⟩ := mapM_except_mem_left _ _ _ hprocs p hp
   exact ⟨C, checkProcedure_annot (mapError_ok' hq)⟩
 
+/-- The constraints of a program with ground annotations (`TypeCheck.programAnnotsGround`) have
+ground annotations. -/
+private theorem programAnnotsGround_constraints {Γ : UnorderedProgram}
+    (hg : TypeCheck.programAnnotsGround Γ = true) :
+    ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true := by
+  simp only [TypeCheck.programAnnotsGround, Bool.and_eq_true, List.all_eq_true] at hg
+  exact fun k hk => (hg.1.1.1 k hk).1
+
 /-- The elaboration `elabM` of a source expression with the facts `SrcOk` is ground. -/
 private theorem elabM_annotsGround {Γ : UnorderedProgram} (isMut : Core.CoreIdent → Bool)
     (hfld : ∀ r d, Γ.findField? r = some d → (fieldMonoTy Γ d).freeVars = [])
-    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = []) {e : LocExpr}
-    (he : SrcOk Γ e) : (LocExpr.elabM Γ isMut e).AnnotsGround [] :=
+    (hsf : ∀ f ∈ Γ.stateFunctions, (f.heapFnTy Γ).freeVars = [])
+    (hcg : ∀ k ∈ Γ.constrained, TypeCheck.annotsGround Γ k.constraint = true)
+    {e : LocExpr} (he : SrcOk Γ e) : (LocExpr.elabM Γ isMut e).AnnotsGround [] :=
   ⟨ground_of (by simp [hatTy, heapTy, stampTy, LMonoTy.arrow, LMonoTy.freeVars,
     LMonoTys.freeVars]), ground_of (by simp [stampTy, LMonoTy.freeVars, LMonoTys.freeVars]),
-    LocExpr.annotsGround_elabC Γ isMut true hfld hsf e [false] none he⟩
+    LocExpr.annotsGround_elabC Γ isMut true hfld hsf hcg e [false] none he⟩
 
 /-- **`hg` for a postcondition**: the elaboration of a postcondition of a procedure of a program
 that the source checker accepts (`TypeCheck.run .source`) and whose annotations are ground
@@ -1119,11 +1452,12 @@ theorem run_ensures_annotsGround {Γ q : UnorderedProgram}
     (h : TypeCheck.run .source Γ = .ok q) (hg : TypeCheck.programAnnotsGround Γ = true)
     (isMut : Core.CoreIdent → Bool) {p : Procedure} (hp : p ∈ Γ.procedures) {post}
     (hpost : post ∈ p.ensures) : (LocExpr.elabM Γ isMut post.cond).AnnotsGround [] := by
+  have hcg := programAnnotsGround_constraints hg
   obtain ⟨C, hens, -, -⟩ := run_annot h hp
   obtain ⟨tys, e', he'⟩ := hens post hpost
   simp only [TypeCheck.programAnnotsGround, Bool.and_eq_true, List.all_eq_true] at hg
   exact elabM_annotsGround isMut (timeTypeCheck_fieldsClosed (run_timeTypeCheck h))
-    (timeTypeCheck_stateFuncsClosed (run_timeTypeCheck h))
+    (timeTypeCheck_stateFuncsClosed (run_timeTypeCheck h)) hcg
     (srcOk_of_annotateIn ((hg.2 p hp).1.2 post hpost) he')
 
 /-- **`hg` for a check of a body**: the elaboration of the expression of an `assert`, `assume` or
@@ -1135,6 +1469,7 @@ theorem run_check_annotsGround {Γ q : UnorderedProgram}
     (hb : p.body = some b) {lb} (hlb : lb ∈ b.cfg.blocks) {c : IRCmd} (hc : c ∈ lb.2.cmds)
     {e : LocExpr} (he : TypeCheck.checkOf? c = some e) :
     (LocExpr.elabM Γ isMut e).AnnotsGround [] := by
+  have hcg := programAnnotsGround_constraints hg
   obtain ⟨C, -, hchk, -⟩ := run_annot h hp
   obtain ⟨tys, e', he'⟩ := hchk b hb lb hlb c hc e he
   simp only [TypeCheck.programAnnotsGround, Bool.and_eq_true, List.all_eq_true] at hg
@@ -1144,7 +1479,7 @@ theorem run_check_annotsGround {Γ q : UnorderedProgram}
   have hgb := (hg.2 p hp).2
   simp only [hb, Option.all_some, List.all_eq_true, Bool.and_eq_true] at hgb
   exact elabM_annotsGround isMut (timeTypeCheck_fieldsClosed (run_timeTypeCheck h))
-    (timeTypeCheck_stateFuncsClosed (run_timeTypeCheck h))
+    (timeTypeCheck_stateFuncsClosed (run_timeTypeCheck h)) hcg
     (srcOk_of_annotateIn ((hgb.1 lb hlb).1 c hc e hce) he')
 
 /-- **`hg` for a loop invariant**: the elaboration of a loop invariant of a body of a procedure of
@@ -1155,13 +1490,14 @@ theorem run_invariant_annotsGround {Γ q : UnorderedProgram}
     (hb : p.body = some b) {inv : LoopInvariants} (hinv : inv ∈ b.invariants)
     {ne : String × LocExpr} (hne : ne ∈ inv.invariants) :
     (LocExpr.elabM Γ isMut ne.2).AnnotsGround [] := by
+  have hcg := programAnnotsGround_constraints hg
   obtain ⟨C, -, -, hinvs⟩ := run_annot h hp
   obtain ⟨tys, e', he'⟩ := hinvs b hb inv hinv ne hne
   simp only [TypeCheck.programAnnotsGround, Bool.and_eq_true, List.all_eq_true] at hg
   have hgb := (hg.2 p hp).2
   simp only [hb, Option.all_some, List.all_eq_true, Bool.and_eq_true] at hgb
   exact elabM_annotsGround isMut (timeTypeCheck_fieldsClosed (run_timeTypeCheck h))
-    (timeTypeCheck_stateFuncsClosed (run_timeTypeCheck h))
+    (timeTypeCheck_stateFuncsClosed (run_timeTypeCheck h)) hcg
     (srcOk_of_annotateIn (hgb.2 inv hinv ne hne) he')
 
 mutual

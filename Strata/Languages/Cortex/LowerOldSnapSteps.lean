@@ -132,7 +132,8 @@ theorem plain_cmd {ls : List String} {ent : List Core.CoreIdent}
     fun e he y hy => nameOK_notGH (hex e he y hy)
   have hrd' : cmdHasRead k (withS Γ).sfReads = false := by
     rw [UnorderedProgram.sfReads_congr (Γ₁ := withS Γ) (Γ₂ := Γ) rfl
-      (binderTags_congr eraseMono_procs rfl)]; exact hrd
+      (binderTags_congr eraseMono_procs rfl) (quantRange_congr eraseMono_procs rfl rfl rfl)]
+    exact hrd
   cases h with
   | baseState hev hw hr hn _ =>
     obtain ⟨σ₁, hb, rfl⟩ := evalCState_iff.1 hev

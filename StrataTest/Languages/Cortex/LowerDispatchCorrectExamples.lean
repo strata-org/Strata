@@ -494,7 +494,8 @@ private theorem initEnvWF_of {Γ : UnorderedProgram} (params : Core.Logic.InitEn
     simp [env₀, hfree xt (.inr ⟨p, List.mem_of_find?_eq_some hp, hx⟩)] at h
   inputsBound xt hx := by simp [hin] at hx
   entryHeap := ⟨heap₀, by simp [env₀], ⟨rfl, rfl⟩,
-    fun _ ho ha => absurd ha (not_holds_of_fails (allocated_fails ⟨rfl, rfl⟩ ho))⟩
+    fun _ ho ha => absurd ha (not_holds_of_fails (allocated_fails ⟨rfl, rfl⟩ ho)),
+    [], fun _ ho ha => absurd ha (not_holds_of_fails (allocated_fails ⟨rfl, rfl⟩ ho))⟩
   entryRefsBound p _ hin x hx := by
     simp only [mainFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx

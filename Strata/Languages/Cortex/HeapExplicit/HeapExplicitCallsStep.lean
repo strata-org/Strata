@@ -388,6 +388,22 @@ theorem checkOfVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool}
   have hx' := reservedName_eq_false hx
   checkOf_chk hp (fvar_off (by simp [hx'.1])) rfl (fvar_unres hx'.2.2)
 
+/-- The assumption at a read into a variable that is not reserved (`reservedName`) is a check. -/
+theorem readCheckOfVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {t : String}
+    {x : Core.Expression.Ident} {md : MD} (hx : reservedName x.name = false) :
+    ∀ c ∈ readCheckOf (Program.unordered Γ).ctx t (mkFvar x.name) md, ChkCmd Γ (.cmd c) := by
+  intro c hc
+  obtain ⟨u, -, hc⟩ := mem_readCheckOf hc
+  exact checkOfVar_chk hp hx c hc
+
+/-- The check of a cast into a variable that is not reserved (`reservedName`) is a check. -/
+theorem castCheckOfVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {t : String}
+    {x : Core.Expression.Ident} {md : MD} (hx : reservedName x.name = false) (mode : CastMode) :
+    ∀ c ∈ castCheckOf (Program.unordered Γ).ctx mode t (mkFvar x.name) md, ChkCmd Γ (.cmd c) := by
+  cases mode
+  · exact checkOfVar_chk hp hx
+  · exact readCheckOfVar_chk hp hx
+
 /-- The check of the constrained type of a variable that is not reserved (`reservedName`) is a
 check. -/
 theorem checkVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
@@ -397,6 +413,17 @@ theorem checkVar_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (Str
   simp only [checkVar] at hc
   split at hc
   · exact checkOfVar_chk hp hx c hc
+  · cases hc
+
+/-- The assumption after a nondeterministic write of a variable that is not reserved
+(`reservedName`) is a check. -/
+theorem havocCheck_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {vars : List (String × String)}
+    {x : Core.Expression.Ident} {md : MD} (hx : reservedName x.name = false) :
+    ∀ c ∈ havocCheck (Program.unordered Γ).ctx vars x md, ChkCmd Γ (.cmd c) := by
+  intro c hc
+  simp only [havocCheck] at hc
+  split at hc
+  · exact readCheckOfVar_chk hp hx c hc
   · cases hc
 
 /-- The checked form of a command of a block that stays in it is a base command, a field write, a
@@ -425,8 +452,8 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       have hx : reservedName x.name = false := hoa _ (by simp [assignedNames])
       cases e <;> simp only [checkedCmd, checkedBaseCmd, List.map_cons, List.cons.injEq] at hck <;>
         obtain ⟨rfl, rfl⟩ := hck <;>
-        exact ⟨hoff, hchk _ (checkVar_chk hp hx), .inl ⟨_, rfl, fun _ _ _ h => nomatch h⟩,
-          fun _ _ _ _ _ => rfl⟩
+        exact ⟨hoff, hchk _ (by first | exact checkVar_chk hp hx | exact havocCheck_chk hp hx),
+          .inl ⟨_, rfl, fun _ _ _ h => nomatch h⟩, fun _ _ _ _ _ => rfl⟩
     | set l e md =>
       cases l with
       | var x =>
@@ -435,7 +462,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
         · rw [checkedCmd_cmd_of_fieldRead_none hfr (NoLocWrite.setVar _ _ _)] at hck
           cases e <;> simp only [checkedBaseCmd, List.map_cons, List.cons.injEq] at hck <;>
             obtain ⟨rfl, rfl⟩ := hck <;>
-            exact ⟨hoff, hchk _ (checkVar_chk hp hx),
+            exact ⟨hoff, hchk _ (by first | exact checkVar_chk hp hx | exact havocCheck_chk hp hx),
               .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩, fun _ _ _ _ h => nomatch h⟩
         · cases e with
           | nondet => exact absurd rfl hfr
@@ -449,7 +476,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
               refine ⟨hoff, hchk _ fun c hc => ?_, .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩,
                 fun _ _ _ _ h => nomatch h⟩
               rcases List.mem_append.mp hc with hc | hc
-              · exact checkOfVar_chk hp hx c hc
+              · exact readCheckOfVar_chk hp hx c hc
               · split at hc
                 · cases hc
                 · exact checkVar_chk hp hx c hc
@@ -482,7 +509,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
       hchk _ fun c hc => ?_,
       .inl ⟨_, rfl, NoLocWrite.setVar _ _ _⟩, fun _ _ _ _ h => nomatch h⟩
     rcases List.mem_append.mp hc with hc | hc
-    · exact checkOfVar_chk hp hx c hc
+    · exact castCheckOfVar_chk hp hx m c hc
     · split at hc
       · cases hc
       · exact checkVar_chk hp hx c hc
@@ -493,8 +520,10 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
     · rename_i q hq
       simp only [List.cons.injEq] at hck
       obtain ⟨rfl, rfl⟩ := hck
+      have hqoff : ExprOffHeap (eraseExpr Γ q) := fun y ty hy =>
+        lowerCmd_instanceOf_off hcs hq (y, ty) hy
       obtain ⟨n, -, hq⟩ := Option.bind_eq_some_iff.mp hq
-      have hqo : q.timePure = true := pred_timePure (fun c hc => (hclosed c hc).2.2) hq
+      have hqo : q.timePure = true := pred_timePure (fun c hc => (hclosed c hc).2.2.1) hq
         (hoff.timePure id _ (by simp [IRCmd.exprs]))
       refine ⟨⟨fun e' he' => ?_, fun h => (h trivial).elim,
         fun y hy => hoff.assigned y (by simpa [assignedNames, Location.assigned] using hy),
@@ -506,8 +535,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
         fun _ _ _ _ h => nomatch h⟩
       all_goals simp only [IRCmd.exprs, Location.exprs, List.nil_append, List.mem_singleton] at he'
       all_goals subst he'
-      · exact LocExpr.fvs_off_of_offHeap hqo
-          (hp.2.1 n o false _ hq (hoff.exprOff (by simp [ReadsOK]) (by simp [IRCmd.exprs])))
+      · exact LocExpr.fvs_off_of_offHeap hqo hqoff
       · exact hqo
     · simp only [List.cons.injEq] at hck
       obtain ⟨rfl, rfl⟩ := hck
@@ -520,7 +548,7 @@ theorem checked_local {Γ : UnorderedProgram} (hp : PredOff Γ) (hclosed : Const
     refine ⟨hoff, hchk _ fun c hc => ?_, .inr (.inr (.inr (.inl ⟨_, _, _, _, _, rfl⟩))),
       fun _ _ _ _ h => nomatch h⟩
     rcases List.mem_append.mp hc with hc | hc
-    · exact checkOfVar_chk hp hx c hc
+    · exact readCheckOfVar_chk hp hx c hc
     · split at hc
       · cases hc
       · exact checkVar_chk hp hx c hc
@@ -566,6 +594,18 @@ theorem step_constrained {Γ : UnorderedProgram} {f : Fac}
     (hs : HeapConstrained (Program.unordered Γ).ctx f s.heap) :
     HeapConstrained (Program.unordered Γ).ctx f s₁.heap :=
   trace_constrained hm hrt (.step _ _ _ _ _ (stepCmd (cfg := cfg) (t := t) (cs := []) (tr := tr) h
+    hn hse) (.refl _)) hf hs
+
+/-- A command that ends normally from a state with no exception keeps the heap's allocated objects
+finitely many. -/
+theorem step_finite {Γ : UnorderedProgram} {f : Fac}
+    (hm : HeapApiModel (Program.unordered Γ).ctx f)
+    (cfg : CFG Label IBlock) (t : Label) (tr : TransferCmd Label CortexExpression) {s s₁ : CState}
+    {c : IRCmd} {evs : Trace Core.Expression}
+    (h : EvalIRCmd (Program.unordered Γ).ctx s c s₁ evs) (hn : s₁.exn = s.exn)
+    (hse : s.exn = none) (hf : s.env.factory = f) (hs : FiniteAlloc f s.heap) :
+    FiniteAlloc f s₁.heap :=
+  trace_finite hm (.step _ _ _ _ _ (stepCmd (cfg := cfg) (t := t) (cs := []) (tr := tr) h
     hn hse) (.refl _)) hf hs
 
 /-- A store that keeps the types of `σ`, and binds the declared variables that `σ` does not bind
@@ -742,7 +782,8 @@ theorem local_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (hp : P
       obtain ⟨t, e, md, hc, hvt⟩ := hnew y v hnone hv
       exact valueOfTy_mono hvt (hinitTy y t e md ((hinit' y t e md hc).trans hc) m hm)
   refine ⟨ho, htail, pre, post, s₁', evs', hl, hr, ht, ⟨hs₁, hsafe₁, ?_, ?_, ?_, hn₁,
-    step_constrained hm hrt cfg t tr h ho hse rfl hs.constrained⟩, evp, ?_,
+    step_constrained hm hrt cfg t tr h ho hse rfl hs.constrained,
+    step_finite hm cfg t tr h ho hse rfl hs.finite⟩, evp, ?_,
     htp⟩
   · rw [← hf₁]; exact hsafe₁.1 ▸ hh₁
   · rw [← hf₁]; exact hsafe₁.1 ▸ hr₁
@@ -774,7 +815,9 @@ theorem write_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fa
   obtain ⟨_, _, d', _, -, ha, -, -, hd', hty, hwr, hcc, rfl, -⟩ := EvalIRCmd.writeField_inv h
   have hva := allocated_isRef ha
   exact ⟨rfl, s₁', evs', hr, ht, hs₁, hsafe₁, write_isHeap hwr, hs.refs, hs.typed, hs.noHeap,
-    heapConstrained_write hm hd' hs.heapTy hva.1 hty hwr hcc hs.constrained⟩
+    heapConstrained_write hm hd' hs.heapTy hva.1 hty hwr hcc hs.constrained,
+    hs.finite.of_sub fun o ho ha' => (hm.writeKeepsAllocated _ _ (findField?_mem hd') _ _ _ _ o
+      hs.heapTy hva.1 hty ho hwr).symm.trans ha'⟩
 
 /-- An allocation of the input, after its checks, is simulated by its lowering without them, with
 its checks, from a related state, to a related state, when its initializers read neither the
@@ -804,7 +847,7 @@ theorem new_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
   | @new _ _ _ _ _ cd v h₁ h₂ σin hcd hn hnw hst hu hov =>
   have h' := EvalIRCmd.new (Γ := (Program.unordered Γ).ctx) (md := md) hcd hn hnw hst hu hov
   obtain ⟨s₁', evs', hr, ht, hs₁⟩ := new_simulates hrun vars' hpfx h' hcs hx hinit
-    hwf hm hcl hs.constrained hss hs.rel
+    hwf hm hcl hs.constrained hs.finite hss hs.rel
   have hsafe₁ := step_safe hm cfg t tr h' rfl hse hs.safe
   have hal := allocated_typed hn.2.1
   have hnb : ∀ (y : Core.Expression.Ident) v, s.env.store y = none → σin y = some v → False := by
@@ -817,7 +860,9 @@ theorem new_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f : Fac}
   refine ⟨rfl, s₁', evs', hr, ht, hs₁, hsafe₁, (newWrites_alloc hm hal.2 hal.1 hnw).1,
     RefsHold.keeps hs.refs (updateState_keepsTy hu hst) fun y _ _ hnone v hv => ?_,
     TypedStore.keeps hs.typed (updateState_keepsTy hu hst) fun y v _ hnone hv _ =>
-      (hnb y v hnone hv).elim, fun y hy => ?_, heapConstrained_new hm hn hnw hov hs.constrained⟩
+      (hnb y v hnone hv).elim, fun y hy => ?_, heapConstrained_new hm hn hnw hov hs.constrained,
+    (finiteAlloc_newObj hs.finite hn).of_sub fun o ho ha' =>
+      ((newWrites_alloc hm hal.2 hal.1 hnw).2 o ho).1 ha'⟩
   · cases hu with
     | update hold _ hrest =>
     by_cases hyx : ident y = x
@@ -854,7 +899,7 @@ theorem newArray_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
   have he := EvalIRCmd.newArray (Γ := (Program.unordered Γ).ctx) (md := md) hty hat hinh hlen hnti
     hna hst hu
   obtain ⟨s₁', evs', hr, ht, hs₁⟩ := newArray_simulates hrun vars' hlt hpfx he hcs hx hxo hno
-    hwf hm hrt hs.constrained hss hs.rel
+    hwf hm hrt hs.constrained hs.finite hss hs.rel
   have hsafe₁ := step_safe hm cfg t tr he rfl hse hs.safe
   have hal := allocated_typed hna.2.1
   have hnb : ∀ (y : Core.Expression.Ident) v, s.env.store y = none → σin y = some v → False := by
@@ -868,7 +913,7 @@ theorem newArray_step {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f :
     RefsHold.keeps hs.refs (updateState_keepsTy hu hst) fun y _ _ hnone v hv => ?_,
     TypedStore.keeps hs.typed (updateState_keepsTy hu hst) fun y v _ hnone hv _ =>
       (hnb y v hnone hv).elim, fun y hy => ?_,
-    heapConstrained_newArr hm hrt hat hna hs.constrained⟩
+    heapConstrained_newArr hm hrt hat hna hs.constrained, finiteAlloc_newArr hs.finite hna⟩
   · cases hu with
     | update hold _ hrest =>
     by_cases hyx : ident y = x

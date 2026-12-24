@@ -282,8 +282,8 @@ theorem holds_iff {b : Bool} :
 
 /-- In a program without constrained types, every object meets the constraints of its fields. -/
 theorem objConstrained_of_nil {Γ : UnorderedProgram} (hk : Γ.constrained = []) (f : Fac)
-    (h o : SemValue) : ObjConstrained Γ f h o := fun _ _ _ _ _ _ _ _ _ p hp => by
-  rw [hk] at hp; cases hp
+    (h o : SemValue) : ObjConstrained Γ f h o := fun _ _ _ _ _ _ _ _ _ _ _ hu => by
+  rw [readTy_none (by simp [hk])] at hu; cases hu
 
 /-- In a program without constrained types, every heap meets the constraints of its fields. -/
 theorem heapConstrained_of_nil {Γ : UnorderedProgram} (hk : Γ.constrained = []) (f : Fac)

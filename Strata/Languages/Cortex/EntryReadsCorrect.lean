@@ -64,7 +64,7 @@ at `t` with its names renamed by `R`**, in a program without state-reading funct
 renaming `R` that keeps the heap variable. -/
 theorem LocExpr.flatAt_spec (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
     {R : Core.CoreIdent → Core.CoreIdent} (hR : R heapIdent = heapIdent) :
-    ∀ (e : LocExpr) (t : StateLabel) (e' : LocExpr), LocExpr.flatAt R e t = some e' →
+    ∀ (e : LocExpr) (t : StateLabel) (e' : LocExpr), LocExpr.flatAt Γ R e t = some e' →
       e'.timePure = true ∧
         LocExpr.lower Γ e' = LExpr.mapFvarNames (T := Core.CoreLParams) R (LocExpr.lower Γ e t)
   | .const .., _, _, h | .bvar .., _, _, h => by
@@ -86,8 +86,22 @@ theorem LocExpr.flatAt_spec (Γ : UnorderedProgram) (hS : Γ.stateFunctions = []
     obtain ⟨hpa, hla⟩ := LocExpr.flatAt_spec Γ hS hR tr .current a ha
     obtain ⟨hpb, hlb⟩ := LocExpr.flatAt_spec Γ hS hR e .current b hb
     exact ⟨by simp only [LocExpr.timePure, hpa, hpb, Bool.and_self],
-      by simp [LocExpr.lower, hla, hlb, mapFvarNames_guardObj, StateLabel.ident, hR]⟩
-  | .quant .., .entry, _, h | .quant .., .custom _, _, h => by simp [LocExpr.flatAt] at h
+      by simp [LocExpr.lower, hla, hlb, mapFvarNames_guardObj, guardRange_mapFix hR,
+        StateLabel.ident, hR]⟩
+  | .quant m k n ty tr e, .entry, e', h | .quant m k n ty tr e, .custom _, e', h => by
+    simp only [LocExpr.flatAt] at h
+    split at h
+    next hq =>
+      obtain ⟨hbt, hq⟩ := hq
+      have hbt : binderTags Γ ty = none := Option.isNone_iff_eq_none.1 hbt
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      obtain ⟨a, ha, b, hb, rfl⟩ := h
+      obtain ⟨hpa, hla⟩ := LocExpr.flatAt_spec Γ hS hR tr _ a ha
+      obtain ⟨hpb, hlb⟩ := LocExpr.flatAt_spec Γ hS hR e _ b hb
+      refine ⟨by simp only [LocExpr.timePure, hpa, hpb, Bool.and_self], ?_⟩
+      simp only [LocExpr.lower, LExpr.mapFvarNames_quant, guardObj, hbt,
+        guardRange_congr hq, guardRange_mapFix hR, hla, hlb]
+    · exact nomatch h
   | .app m f e, t, e', h => by
     simp only [LocExpr.flatAt, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h
@@ -117,7 +131,7 @@ theorem LocExpr.flatAt_spec (Γ : UnorderedProgram) (hS : Γ.stateFunctions = []
 theorem Location.flatAt_spec (Γ : UnorderedProgram) (hS : Γ.stateFunctions = [])
     {R : Core.CoreIdent → Core.CoreIdent} (hR : R heapIdent = heapIdent)
     (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
-    ∀ (l : Location) (t : StateLabel) (e' : LocExpr), Location.flatAt R m ty l t = some e' →
+    ∀ (l : Location) (t : StateLabel) (e' : LocExpr), Location.flatAt Γ R m ty l t = some e' →
       e'.timePure = true ∧
         LocExpr.lower Γ e' =
           LExpr.mapFvarNames (T := Core.CoreLParams) R (Location.lower Γ m ty l t)
@@ -717,7 +731,8 @@ theorem callGlobals_flatAll (Γ : UnorderedProgram) (p : Procedure) :
 theorem eraseExpr_ctx (Γ : UnorderedProgram) :
     eraseExpr (Program.unordered Γ).ctx = eraseExpr Γ :=
   funext fun e => LocExpr.lower_congr (Γ := Γ) (Γ' := (Program.unordered Γ).ctx)
-    (HeapExplicit.eraseMono_congr rfl rfl) (fun _ => rfl) rfl rfl e
+    (HeapExplicit.eraseMono_congr rfl rfl) (fun _ => rfl) rfl rfl
+    (quantRange_congr (HeapExplicit.eraseMono_congr rfl rfl) rfl rfl rfl) e
 
 /-- `ensuresEvents` in the part of a program the relation reads is the program's. -/
 theorem ensuresEvents_ctx (Γ : UnorderedProgram) :

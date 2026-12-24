@@ -235,6 +235,67 @@ def groundAnnotsPass : Pass := Pass.onUnordered "GroundAnnots" fun p =>
       .error s!"the expression {(bad.map Std.format).getD "?"} has an operator or binder \
         without a type annotation or annotated with a type that has a type variable"
 
+mutual
+/-- The binder types of the quantifiers of `e`, those inside the locations it reads included. -/
+private def quantBinderTys : Expr → List Lambda.LMonoTy
+  | .quant _ _ _ ty tr b => ty.toList ++ quantBinderTys tr ++ quantBinderTys b
+  | .read _ l _ => locQuantBinderTys l
+  | .abs _ _ _ b => quantBinderTys b
+  | .app _ a b => quantBinderTys a ++ quantBinderTys b
+  | .ite _ c t e => quantBinderTys c ++ quantBinderTys t ++ quantBinderTys e
+  | .eq _ a b => quantBinderTys a ++ quantBinderTys b
+  | _ => []
+
+/-- `quantBinderTys` on the expressions of a location. -/
+private def locQuantBinderTys : Location → List Lambda.LMonoTy
+  | .var _ => []
+  | .field o _ => quantBinderTys o
+  | .elem a i => quantBinderTys a ++ quantBinderTys i
+  | .stateAt e _ => quantBinderTys e
+end
+
+/-- The base `b` of a constrained type is a nullable reference. -/
+private def isNullableBase : Lambda.LMonoTy → Bool
+  | .tcons n _ => n == Sem.nullableName
+  | _ => false
+
+/-- The quantifier binder type `t` has a range that the route to Core does not state exactly: an
+array type, whose quantifier the type checker's elaboration does not type, or a constrained type
+built on an array type or a nullable reference, whose range would lack the allocation of the array
+or the null-or-allocated fact of the reference; a constrained type that
+gets no range at all (`Sem.quantRange`), such as one whose constraint reads a variable other than
+its binder and the heap, reads an element of an array, or has a quantifier over a nullable
+reference or over its own type; or a nullable reference,
+whose range `HeapExplicit` does not guard. A quantifier over a larger range than its
+binder's values makes `assume forall` and `assert exists` too strong, and over a smaller one
+`assert forall` and `assume exists`. -/
+def inexactQuantTy (Γ : UnorderedProgram) : Lambda.LMonoTy → Bool
+  | t@(Lambda.LMonoTy.tcons n _) =>
+    (arrayElem? t).isSome || Sem.isArrayName n || n == Sem.nullableName ||
+      (Γ.constrained.any (·.name == n) &&
+        ((Sem.quantRange Γ (some t) .current).isNone ||
+          match Sem.constrainedBase Γ.constrained n (Γ.constrained.length + 1) with
+          | some b => (arrayElem? b).isSome || isNullableBase b
+          | none => false))
+  | _ => false
+
+/-- The conditions of the loop invariants of the bodies of a program, which `programExprs`
+leaves out. -/
+private def invariantExprs (p : UnorderedProgram) : List Expr :=
+  p.procedures.flatMap fun pr =>
+    (pr.body.map fun b => b.invariants.flatMap fun inv => inv.invariants.map (·.2)).getD []
+
+/-- The refusal of a quantifier whose binder type has no exact range (`inexactQuantTy`), in the
+expressions of a program (`programExprs`), in its loop invariants (`invariantExprs`) or in the
+bodies of its state-reading functions, before the type checker reads the program. The pass
+returns its input otherwise. -/
+def quantRangesPass : Pass := Pass.onUnordered "QuantifierRanges" fun p =>
+  match ((programExprs p ++ invariantExprs p ++ p.stateFunctions.map (·.body)).flatMap
+      quantBinderTys).find? (inexactQuantTy p) with
+  | some t => .error s!"a quantifier over '{Std.format t}' is not supported: its range, the \
+      values of that type, cannot be stated exactly"
+  | none => .ok p
+
 /-- The refusal of the names that `LowerDynamic` reserves: the pass refuses a program that names
 the type of dynamic values `$Dynamic` or its lowering `$Box` (`LowerDynamic.dynamicTy`,
 `LowerDynamic.boxTy`), as a declared composite, constrained, datatype or opaque type, a parent, or
@@ -542,9 +603,34 @@ variables (`LowerOld.lowerSnapshots`). Every route runs these passes; each then 
 types (`HeapExplicit.dropArrayTypes`, `dropArrayTypesToRef`). -/
 private def loweringFrontPasses : List Pass :=
   [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
-    constrainedTypesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass, EntryReads.pass] ++
+    constrainedTypesPass, quantRangesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass,
+    EntryReads.pass] ++
     sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
       HeapExplicit.heapInitFirst, LowerOld.pass, LowerOld.snapshotsPass]
+
+/-- The redex `(λ ($h : Heap). g) h` of the range of a binder whose constraint reads the heap
+(`Sem.heapAbs`), contracted: `g` with the heap `h`, which reads no bound variable. -/
+def contractRange : Expr → Expr
+  | e@(.app _ (.abs _ n (some (.tcons "Heap" [])) b) a) =>
+    if n == "$h" then Lambda.LExpr.betaReduceWith (fun _ => a) b else e
+  | e => e
+
+/-- The constraints of the output of `HeapExplicit` with their reads of fields and elements made
+explicit in `$heap` (`HeapExplicit.readExplicit`, `HeapExplicit.LocExpr.lowerElems`), and their
+quantifiers whose guards read the heap guarded (`HeapExplicit.quantGuard`), as `HeapExplicit` makes
+the expressions of the bodies explicit; and the ranges that read the heap contracted to the heap
+they read (`contractRange`) in every expression. `HeapExplicit` keeps the constraints as the
+relation reads them, a read of a field in a constraint being a read in the heap at the check; the
+route to Core inserts the checks of the constraints in the bodies (`LowerCTE`), where `$heap` is
+the heap at the check. -/
+def constraintReadsPass : Pass := Pass.onUnordered "ConstraintReads" fun Γ =>
+  let g : Expr → Expr := fun e => HeapExplicit.LocExpr.lowerElems Γ
+    (LocExpr.lowerReads (HeapExplicit.readExplicit Γ) (HeapExplicit.quantGuard Γ) e)
+  let Γ' : UnorderedProgram := { Γ with constrained := Γ.constrained.map fun c =>
+    { c with constraint := g c.constraint } }
+  let contract := LowerCTE.bottomUp contractRange
+  let Γ'' := Γ'.mapExprs contract
+  .ok { Γ'' with functions := Γ''.functions.map (mapFunctionExprs (viaLoc contract)) }
 
 /-- On the route over the heap API, the tag of each new array named as the heap API's vocabulary
 names it (`LowerCompositesRef.heapApiVocab`). `HeapExplicit` gives a new array of `e` the tag
@@ -585,6 +671,13 @@ as the relation does. -/
 def lowerCTEKeepingClasses : Pass := Pass.onUnordered "LowerCTE" fun Γ =>
   LowerCTE.runSkippingClasses { Γ with constrained := Sem.semConstrained Γ }
 
+/-- The constrained-type lowering of a route that makes the heap concrete in Cortex: the
+constraint of each class and array type gets the conjunct that its value is allocated in `$heap`,
+made concrete (`ConcretizeHeapApi.allocTerm`), as on the route over the heap API
+(`lowerCTEKeepingClasses`); type tests read the constraints without it. -/
+def lowerCTEConcrete (v : ConcretizeHeapApi.Variant) : Pass := Pass.onUnordered "LowerCTE"
+  (LowerCTE.runWithAlloc (ConcretizeHeapApi.allocTerm v))
+
 /-- The refusal of a program that is not typed (`Sem.ProgTyped`): a body that declares a name at
 two types once erased, makes a call whose arguments or targets do not have the callee's types, or
 throws a value that is not a reference. The pass returns its input otherwise. The phase theorems
@@ -604,16 +697,17 @@ def progTypedCheck : Pass where
       targets do not have the callee's types, or a thrown value that is not a reference"
 
 /-- The route-specific passes for references and the heap, through constrained-type lowering and
-then the in-out arguments passed in place (`InoutArgs`). On every route the classes stay declared,
-and the translation to Core skips them. -/
+then the in-out arguments passed in place (`InoutArgs`), after the reads of the constraints are
+made explicit (`constraintReadsPass`). On every route the classes stay declared, and the
+translation to Core skips them. -/
 private def heapRoutePasses : HeapRoute → List Pass
-  | .monolithic => [HeapExplicit.dropArrayTypes, ConcretizeHeapApi.monoPass, LowerGlobals.pass,
-      LowerCTE.pass, progTypedCheck, InoutArgs.pass]
-  | .perField => [HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass, LowerGlobals.pass,
-      LowerCTE.pass, progTypedCheck, InoutArgs.pass]
-  | .heapApi => [heapApiArrayTagsPass, LowerCompositesRef.nullablePass, ExposeRef.pass,
-      dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses, progTypedCheck,
-      InoutArgs.pass]
+  | .monolithic => [constraintReadsPass, HeapExplicit.dropArrayTypes, ConcretizeHeapApi.monoPass,
+      LowerGlobals.pass, lowerCTEConcrete .monolithic, progTypedCheck, InoutArgs.pass]
+  | .perField => [constraintReadsPass, HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass,
+      LowerGlobals.pass, lowerCTEConcrete .perField, progTypedCheck, InoutArgs.pass]
+  | .heapApi => [constraintReadsPass, heapApiArrayTagsPass, LowerCompositesRef.nullablePass,
+      ExposeRef.pass, dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses,
+      progTypedCheck, InoutArgs.pass]
 
 /-- The dynamic-value lowering needed after each heap route. Per-field maps store values at their
 field types, so that route introduces no dynamic values to lower. -/

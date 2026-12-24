@@ -290,7 +290,8 @@ type that `safeMono?` maps the global's type to. -/
 `s₀` in the factory `f`: the input's store with the input's heap in `$heap` and no other name of
 the heap, the input's state safe, its heap a heap, the variables the body assumes safe holding
 values of their types, every variable typed, every input bound, neither state records an
-exception, and the fields of the objects the input's heap allocates meet their constraints. -/
+exception, the fields of the objects the input's heap allocates meet their constraints, and the
+input's heap allocates finitely many objects. -/
 structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀' : CState) : Prop where
   factory : s₀'.env.factory = s₀.env.factory
   offHeap : OffHeap s₀.env.store s₀'.env.store
@@ -309,6 +310,7 @@ structure EntryRel (Γ : UnorderedProgram) (f : Fac) (p : Procedure) (s₀ s₀'
   inputs : ∀ x ∈ p.inputs.map Prod.fst, (s₀.env.store x).isSome
   exn : s₀.exn = none ∧ s₀'.exn = none
   constrained : HeapConstrained (Program.unordered Γ).ctx f s₀.heap
+  finite : FiniteAlloc f s₀.heap
   times : StampsOff s₀.times s₀'.times
 
 /-- The output's result `r'` of the lowering of the body of `p` is related to the input's `r`: the

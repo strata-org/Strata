@@ -103,9 +103,21 @@ def calleesOf (prog : UnorderedProgram) (p : Procedure) : List String :=
   | none => []
   | some b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.flatMap (IRCmd.callees prog)
 
+/-- The globals that the constraints of the constrained types of `prog` read, as the field maps
+of the per-field heap: every procedure with a body reads them, since the lowering of the
+constrained types (`LowerCTE`), which runs after this pass, checks and assumes the constraints in
+the bodies. The binder of a constraint names its value, not a global. -/
+def constraintReads (prog : UnorderedProgram) : List String :=
+  let reads : Std.HashSet String := prog.constrained.foldl (fun s c =>
+    s.insertMany ((fvarsInto {} c.constraint).erase c.binder.name)) {}
+  (prog.globals.map (·.1.name)).filter reads.contains
+
 def effects (prog : UnorderedProgram) : Std.HashMap String Eff := Id.run do
   let gs := prog.globals.map (·.1.name)
-  let mut eff : Std.HashMap String Eff := prog.procedures.foldl (fun m p => m.insert p.name (directEff gs p)) {}
+  let cr := constraintReads prog
+  let mut eff : Std.HashMap String Eff := prog.procedures.foldl (fun m p =>
+    let e := directEff gs p
+    m.insert p.name (if p.body.isSome then { e with reads := e.reads.insertMany cr } else e)) {}
   let mut changed := true
   let mut fuel := prog.procedures.length * (gs.length + 1) + 2
   while changed && fuel > 0 do

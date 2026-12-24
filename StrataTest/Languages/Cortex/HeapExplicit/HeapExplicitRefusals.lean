@@ -88,8 +88,9 @@ meta def conWith (x : String) (c : Expr) : ConstrainedDecl :=
 #guard_msgs in
 #eval result { composites := [], procedures := [], constrained := [conWith "$heap$x" tt] }
 
--- A constraint that reads a variable with the prefix `$heap` is refused.
-/-- info: "the program uses '$heap', a name reserved for the heap" -/
+-- A constraint that reads the variable `$heap` is refused: a constraint reads the heap only
+-- through a read of a field or the guard of a quantifier over objects.
+/-- info: "the constraint of 'C' reads a variable other than its binder and the heap, or calls a function that reads the state" -/
 #guard_msgs in
 #eval result
   { composites := [], procedures := [], constrained := [conWith "x" (mkFvar "$heap")] }
@@ -325,7 +326,7 @@ meta def withConstraint (y : String) : UnorderedProgram :=
   { composites := [], procedures := [],
     constrained := [{ con "Pos" .int with constraint := .eq Core.coreLoc (mkFvar "x") (mkFvar y) }] }
 
-/-- info: "the constraint of 'Pos' reads a variable other than its binder" -/
+/-- info: "the constraint of 'Pos' reads a variable other than its binder and the heap, or calls a function that reads the state" -/
 #guard_msgs in
 #eval result (withConstraint "z")
 

@@ -344,8 +344,10 @@ private theorem checkVar_congr {Γ : UnorderedProgram} {v v' : List (String × S
 private theorem checkedCmd_congr {Γ : UnorderedProgram} {v v' : List (String × String)}
     (h : ∀ n, v'.lookup n = v.lookup n) : checkedCmd Γ v' = checkedCmd Γ v := by
   have hc := checkVar_congr (Γ := Γ) h
+  have hh : havocCheck Γ v' = havocCheck Γ v := by
+    funext x md; simp only [havocCheck, h]
   have hb : checkedBaseCmd Γ v' = checkedBaseCmd Γ v := by
-    funext c; unfold checkedBaseCmd; split <;> simp only [hc]
+    funext c; unfold checkedBaseCmd; split <;> simp only [hc, hh]
   funext c
   unfold checkedCmd
   split <;> simp [hb, hc, h, callPostChecks]

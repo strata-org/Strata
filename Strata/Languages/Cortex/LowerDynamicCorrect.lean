@@ -515,13 +515,14 @@ theorem initEnvWF_out {p p' : UnorderedProgram} (h : run p = .ok p')
     obtain ⟨v, hv, hr'⟩ := hval _ v' hv'
     exact (hc.valueOfTy_erase hf hr' ((hr.procs pr hpm).1 xt hxt)).1
       (hwf.paramsTyped pr hfp xt hxt v hv)
-  · obtain ⟨h₀, hh, hty, hwt⟩ := hwf.entryHeap
+  · obtain ⟨h₀, hh, hty, hwt, hfin⟩ := hwf.entryHeap
     rcases option_rel_cases (hσ entryHeapVar) with ⟨h1, -⟩ | ⟨v, h', h1, h2, hr'⟩
     · rw [hh] at h1; cases h1
     rw [hh] at h1
     cases h1
     exact ⟨h', h2, (isOfTy_ren hf hr' (t := heapTy) (by decide)).1 (renCon_heapTy ▸ hty),
-      wellTagged_ren hf hc.compNames (fun c h => (hc.boxNames c h).1) hr' hwt⟩
+      wellTagged_ren hf hc.compNames (fun c h => (hc.boxNames c h).1) hr' hwt,
+      CtxRen.finiteAlloc_ren hf hr' hfin⟩
   · intro q hq hin x hx
     obtain rfl := hparams q hq
     rw [hc.refInputs (hr.procs pr hpm).1] at hx

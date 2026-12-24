@@ -20,7 +20,8 @@ variable `x` at `entry` becomes the read of `old x`, or of `x` for an input of `
 `current` the read of `x`, the innermost binder winning. The erasure of the rewritten condition is
 the erasure of the condition with the `old` names of the inputs of `pins` renamed to the inputs
 (`pinR`). A read at a custom label, or of a field or an element at `entry`, stays, and so does the
-postcondition.
+postcondition. So does a quantifier at `entry` whose binder ranges over values that the heap
+determines (`Sem.guardObj`, `quantRange`), as its range reads the heap at `entry`.
 
 A postcondition with a time binder is read in a store that binds the names of the time stamps
 (`postEventsAt`), one without time binders in a store that does not. Read through `pinR`, the two
@@ -57,32 +58,38 @@ public section
 mutual
 /-- The expression `e` at the stamp `t` without time binders, when it has one: each read of a
 variable `x` at `entry` or `current` is the read of `R (t.ident x)`, the innermost binder winning;
-a read of a field or an element, and a quantifier, whose binder may read the heap (`Sem.guardObj`),
-only at `current`; none for a read at a custom label or a read of the heap at
-`entry`. -/
-@[expose] def LocExpr.flatAt (R : Core.CoreIdent → Core.CoreIdent) :
+a read of a field or an element only at `current`; none for a read at a custom label or a read of
+the heap at `entry`. A quantifier reads the heap at its stamp when its binder ranges over values
+that the heap determines: the objects of a class or of an array type (`Sem.guardObj`), nullable
+references and constrained types over a class (`quantRange`). It is rewritten at `current`, and at
+another stamp only when its binder has no tags (`binderTags`) and its range at that stamp is its
+range at `current`. -/
+@[expose] def LocExpr.flatAt (Γ : UnorderedProgram) (R : Core.CoreIdent → Core.CoreIdent) :
     LocExpr → StateLabel → Option LocExpr
   | .const m c, _ => some (.const m c)
   | .op m o ty, _ => some (.op m o ty)
   | .bvar m i, _ => some (.bvar m i)
-  | .read m l ty, t => Location.flatAt R m ty l t
-  | .abs m n ty e, t => (LocExpr.flatAt R e t).map (.abs m n ty ·)
+  | .read m l ty, t => Location.flatAt Γ R m ty l t
+  | .abs m n ty e, t => (LocExpr.flatAt Γ R e t).map (.abs m n ty ·)
   | .quant m k n ty tr e, .current => do
-    some (.quant m k n ty (← LocExpr.flatAt R tr .current) (← LocExpr.flatAt R e .current))
-  | .quant .., _ => none
-  | .app m f e, t => do some (.app m (← LocExpr.flatAt R f t) (← LocExpr.flatAt R e t))
+    some (.quant m k n ty (← LocExpr.flatAt Γ R tr .current) (← LocExpr.flatAt Γ R e .current))
+  | .quant m k n ty tr e, t =>
+    if (binderTags Γ ty).isNone ∧ quantRange Γ ty t = quantRange Γ ty .current then do
+      some (.quant m k n ty (← LocExpr.flatAt Γ R tr t) (← LocExpr.flatAt Γ R e t))
+    else none
+  | .app m f e, t => do some (.app m (← LocExpr.flatAt Γ R f t) (← LocExpr.flatAt Γ R e t))
   | .ite m c a b, t => do
-    some (.ite m (← LocExpr.flatAt R c t) (← LocExpr.flatAt R a t) (← LocExpr.flatAt R b t))
-  | .eq m a b, t => do some (.eq m (← LocExpr.flatAt R a t) (← LocExpr.flatAt R b t))
+    some (.ite m (← LocExpr.flatAt Γ R c t) (← LocExpr.flatAt Γ R a t) (← LocExpr.flatAt Γ R b t))
+  | .eq m a b, t => do some (.eq m (← LocExpr.flatAt Γ R a t) (← LocExpr.flatAt Γ R b t))
 /-- `LocExpr.flatAt` of the read of `l` with the metadata `m` and the annotation `ty`. -/
-@[expose] def Location.flatAt (R : Core.CoreIdent → Core.CoreIdent) (m : Core.ExpressionMetadata)
-    (ty : Option LMonoTy) : Location → StateLabel → Option LocExpr
+@[expose] def Location.flatAt (Γ : UnorderedProgram) (R : Core.CoreIdent → Core.CoreIdent)
+    (m : Core.ExpressionMetadata) (ty : Option LMonoTy) : Location → StateLabel → Option LocExpr
   | .var x, .entry => some (.read m (.var (R (StateLabel.entry.ident x))) ty)
   | .var x, .current => some (.read m (.var (R x)) ty)
-  | .field r f, .current => (LocExpr.flatAt R r .current).map fun r' => .read m (.field r' f) ty
+  | .field r f, .current => (LocExpr.flatAt Γ R r .current).map fun r' => .read m (.field r' f) ty
   | .elem a i, .current => do
-    some (.read m (.elem (← LocExpr.flatAt R a .current) (← LocExpr.flatAt R i .current)) ty)
-  | .stateAt e t', _ => LocExpr.flatAt R e t'
+    some (.read m (.elem (← LocExpr.flatAt Γ R a .current) (← LocExpr.flatAt Γ R i .current)) ty)
+  | .stateAt e t', _ => LocExpr.flatAt Γ R e t'
   | _, _ => none
 end
 
@@ -125,7 +132,7 @@ names `entryNamesOk` admits; `post` otherwise. -/
     Postcondition :=
   if Γ.stateFunctions.isEmpty && !post.cond.timePure &&
       entryNamesOk Γ p (eraseExpr Γ post.cond) then
-    match LocExpr.flatAt (pinR (pins Γ p)) post.cond .current with
+    match LocExpr.flatAt Γ (pinR (pins Γ p)) post.cond .current with
     | some e => { post with cond := e }
     | none => post
   else post
@@ -164,7 +171,7 @@ them. -/
         match oldOf? y with
         | none => true
         | some x => (inOuts Γ p).contains x) then
-    (LocExpr.flatAt id e .current).getD e
+    (LocExpr.flatAt Γ id e .current).getD e
   else e
 
 /-- The body `b` of `p` with the conditions of its loop invariants rewritten (`flatInv`). -/

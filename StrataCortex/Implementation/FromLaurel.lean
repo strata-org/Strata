@@ -342,6 +342,13 @@ def isImpureIgnoringPreconditions (e : StmtExprMd) : CM Bool := do
   let procNames := (← get).procNames
   return anyStmtExpr (headImpure model procNames {}) (markQuantifiedFieldReads model e)
 
+/-- Whether a constraint is impure: it calls a procedure, tests a type or has another impure
+node, but for the reads of fields, which it may make. -/
+def isImpureConstraint (e : StmtExprMd) : CM Bool := do
+  let model := (← getThe TranslateState).model
+  let procNames := (← get).procNames
+  return anyStmtExpr (headImpure model procNames {}) (markFieldReads model e)
+
 def isImpureInContract (e : StmtExprMd) : CM Bool := do
   let model := (← getThe TranslateState).model
   let twins := (← get).twins
@@ -1345,8 +1352,11 @@ def translateConstrained (c : ConstrainedType) : CM Cortex.ConstrainedDecl := do
   if let some id := c.valueName.uniqueId then
     modifyThe TranslateState fun ts => { ts with model := { ts.model with
       refToDef := ts.model.refToDef.insert id (.quantifierVar c.valueName c.base) } }
-  let constraint ← if hasFieldRead c.constraint || (← isImpureIgnoringPreconditions c.constraint) then do
-      unsupported c.constraint.source s!"a constraint of '{c.name.text}' that reads the heap, calls a procedure or tests a type"
+  -- A constraint may read fields: the range of a quantifier over the type reads them in the heap
+  -- at the quantifier (`Sem.quantRange`).
+  let constraint ← if (← isImpureConstraint c.constraint) then do
+      unsupported c.constraint.source
+        s!"a constraint of '{c.name.text}' that calls a procedure or tests a type"
       pure Cortex.tt
     else pureExpr c.constraint
   let witness ← if hasFieldRead c.witness || (← isImpure c.witness) then pure none else some <$> pureExpr c.witness

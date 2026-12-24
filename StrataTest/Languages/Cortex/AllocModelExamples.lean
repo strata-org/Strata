@@ -599,6 +599,21 @@ private theorem null_safe (h : SemValue) : SafeRef fac h (sv nTy none) := by
     · exact absurd hv.2 (by decide)
     · exact (isNull_eval none).trans (some_bool rfl)
 
+/-- An object the heap `h` allocates is one of `0, …, count - 1`. -/
+private theorem model_alloc_mem (h : HeapV) (a : Int) (ha : h.alloc a = true) :
+    sv compositeTy a ∈ (List.range h.count).map fun (i : Nat) => sv compositeTy (i : Int) := by
+  obtain ⟨h0, h1⟩ := of_decide_eq_true ha
+  refine List.mem_map.mpr ⟨a.toNat, List.mem_range.mpr (by omega), ?_⟩
+  rw [Int.toNat_of_nonneg h0]
+
+/-- Every heap of the model allocates finitely many objects (`FiniteAlloc`): the objects
+`0, …, count - 1`. The model allocates by a counter, as the routes to Core that make the heap
+concrete do, so the law excludes none of its heaps. -/
+private theorem finiteAlloc_model (h : HeapV) : FiniteAlloc fac (sv heapTy h) := by
+  refine ⟨(List.range h.count).map fun (i : Nat) => sv compositeTy (i : Int), fun o ho ha => ?_⟩
+  obtain ⟨a, rfl⟩ := ofTy ho
+  exact model_alloc_mem h a (bool_inj ((allocated_eval _ a).symm.trans ha))
+
 /-- In every heap of the model, `new Box` can allocate the object `n` of the counter `n`: the
 successor heap only increments the counter. -/
 theorem newObj_model (h : HeapV) :
@@ -761,7 +776,8 @@ theorem initEnvWF_alloc (params : Core.Logic.InitEnvWFParams) :
     simp at hx
   inputsBound xt hx := by simp [show (allocFrame.procOf Γ₀).inputs = [] from rfl] at hx
   entryHeap := ⟨sv heapTy heap₀, by simp [env₀], ⟨rfl, rfl⟩,
-    fun o ho _ => .inl ⟨_, List.mem_singleton_self _, tag_box o ho⟩⟩
+    fun o ho _ => .inl ⟨_, List.mem_singleton_self _, tag_box o ho⟩,
+    finiteAlloc_model heap₀⟩
   entryRefsBound p _ hin x hx := by
     simp only [allocFrame, List.map_eq_nil_iff] at hin
     simp [refInputs, hin] at hx

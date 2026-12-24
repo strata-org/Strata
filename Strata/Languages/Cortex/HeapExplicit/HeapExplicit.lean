@@ -85,8 +85,11 @@ binds a variable of a body at two types or a call of a body that is not well typ
 (`refVarsTyped`, `namesTyped`, `callsTyped`), that names a parameter or a global with the prefix `old ` (`paramsOldClean`), with a procedure
 with two inputs or two outputs of the same name (`paramsDistinct`), with a field name containing
 `.` (`fieldsDotFree`), so that a field constant `C.f` names one field, or with a constraint that
-reads a variable other than its binder (`constraintsClosed`), so that the constraint checks the
-lowering of a field write inserts read only the value written.
+reads a variable other than its binder and the heap or calls a state-reading function
+(`constraintsClosed`), so that the constraint checks the lowering of a field write inserts read
+only the value written and `$heap` before the write, as the relation checks them (`checkedCmd`). A
+constraint that reads the heap reads it at the check. The pass also refuses a type test against a
+constrained type whose test reads the heap (`lowerCmd`).
 
 The compiler runs `namesTyped`, `callsTyped` and `inputError?` as `namesTypedFast`,
 `callsTypedFast` and `inputErrorFast` (`@[csimp]`), which read the declared types of a body from a
@@ -196,6 +199,14 @@ def lowerCmd (Γ : UnorderedProgram) (refVars : List (String × LMonoTy)) :
       .cmd (.assume "Heap.closed" (closedT (mkFvar heapVar)) md)]
   | .readElem .. | .writeElem .. | .newArray .. => .error "an element type has type variables"
   | .instanceOfComponent .. => .error "array component tests are not lowered onto the heap API"
+  | c@(.instanceOf _ o t _) =>
+    match (conTyName? t).filter (fun n => (Γ.findComposite? n).isNone &&
+        (LTy.toMonoType? t >>= arrayElem?).isNone) >>= fun n => pred Γ.constrained n o with
+    | some q =>
+      if (eraseExpr Γ q).freeVars.all fun x => !pfx.isPrefixOf x.1.name then .ok [c]
+      else .error "a type test against a constrained type whose constraint reads the heap is not \
+        lowered onto the heap API"
+    | none => .ok [c]
   | .cmd (.set (.field _ _) .nondet _) | .cmd (.set (.elem _ _) _ _) =>
     .error "a nondeterministic field write and an element write are not lowered onto the heap API"
   | .cmd (.set (.stateAt _ _) _ _) => .error "a time binder is not written"
@@ -454,7 +465,7 @@ def badStampName? (Γ : UnorderedProgram) : Option String :=
 free variables of their predicates. -/
 def constraintVarNames (Γ : UnorderedProgram) : List String :=
   Γ.constrained.flatMap fun c =>
-    (c.binder :: LocExpr.hfvs c.constraint).map (·.name)
+    (c.binder :: (LocExpr.hfvs c.constraint).filter (· != heapIdent)).map (·.name)
 
 /-- The free variable names of the witnesses of `Γ`'s constrained types, which a `new` and a
 `newArray` evaluate as the defaults of fields and elements. -/
@@ -706,12 +717,14 @@ def dottedField? (Γ : UnorderedProgram) : Option String :=
   Γ.composites.findSome? fun c =>
     (c.fields.find? fun d => d.name.toList.contains '.').map fun d => s!"{c.name}.{d.name}"
 
-/-- A constrained type whose constraint reads a variable other than its binder or has a time
-binder, the offender of `constraintsClosed`. -/
+/-- A constrained type whose constraint reads a variable other than its binder and the heap, has
+a time binder or calls a state-reading function, the offender of `constraintsClosed`. -/
 def openConstraint? (Γ : UnorderedProgram) : Option ConstrainedDecl :=
   Γ.constrained.find? fun c =>
-    !(c.constraint.timePure &&
-      (LocExpr.hfvs c.constraint .current Γ.sfReads).all (·.name == c.binder.name))
+    !(c.constraint.timePure && c.constraint.noCalls (opReads Γ.sfReads) &&
+      (LocExpr.hfvs c.constraint .current Γ.sfReads).all
+        (fun x => x.name == c.binder.name || x == heapIdent) &&
+      (LExpr.freeVars c.constraint).all (·.1.name == c.binder.name))
 
 /-- No parameter of a procedure and no global has the prefix `old `, the prefix of the names under
 which a postcondition reads entry values (`Core.CoreIdent.mkOld`): such a variable would be read as
@@ -729,9 +742,11 @@ composite `C` and the field `f`, and the lowering of a body determines the body.
 contract with the front ends, as for `reservedName`. -/
 def fieldsDotFree (Γ : UnorderedProgram) : Bool := (dottedField? Γ).isNone
 
-/-- The constraint of each constrained type reads no variable but its binder and has no time
-binder, so that a check of the constraint on a value reads only the variables of the value, as
-the lowering of a field write puts such a check into the body. -/
+/-- The constraint of each constrained type reads no variable but its binder and the heap, by a
+read of a field or the guard of a quantifier over objects, has no time binder and calls no
+state-reading function, so that a check of the constraint on a value reads only the variables of
+the value and `$heap`, as the lowering of a field write puts such a check into the body, before the
+write. -/
 def constraintsClosed (Γ : UnorderedProgram) : Bool := (openConstraint? Γ).isNone
 
 /-- Whether the expressions of a command may read the heap: those of an assignment of a variable,
@@ -775,7 +790,8 @@ def declCheckError (Γ : UnorderedProgram) : String :=
   | none, some p, _, _ => s!"'{p.name}': two inputs or two outputs have the same name"
   | none, none, some f, _ => s!"the name of the field '{f}' contains `.`"
   | none, none, none, some c =>
-    s!"the constraint of '{c.name}' reads a variable other than its binder"
+    s!"the constraint of '{c.name}' reads a variable other than its binder and the heap, or \
+      calls a function that reads the state"
   | none, none, none, none =>
     if !classesRef Γ then
       "a class does not erase to `$Composite`, or an output `$thrown` is no `bool`"
@@ -984,14 +1000,29 @@ def readExplicit (Γ : UnorderedProgram) (f : FieldRef) (o : Expr) : Option Expr
   pure (LocExpr.ofCore (readT (fieldMonoTy Γ d) (.read Core.coreLoc heapIdent none) oc
     (fieldConst f (fieldMonoTy Γ d))))
 
-/-- The binder type `$Composite` and the guard of the body of a quantifier over objects of the
-binder type `ty`: the bound object is allocated in `$heap` and has one of the tags
-of `ty` (`binderTags`), the term that the relation's erasure gives the quantifier (`guardObj`). -/
+/-- The binder type and the guard of the body of a quantifier whose guard reads the heap, the
+term that the relation's erasure gives the quantifier: for a binder with tags (`binderTags`), the
+type `$Composite` and the bound object allocated in `$heap` with one of the tags of `ty`
+(`guardObj`); for a constrained type over a class, the type `$Composite` and the range of `ty`
+(`quantRange`, `guardRange`): the allocated objects of the class that satisfy the constraints in
+`$heap`; for another constrained type whose range reads the heap (`rangeReadsHeap`), its erased
+type and its range. The guard reads `$heap`, so a later `LowerOld` reads it at the stamp of the
+quantifier, and the binder no longer has a constrained type, which `LowerCTE` would guard by a
+constraint read at the current heap. -/
 def quantGuard (Γ : UnorderedProgram) (ty : Option LMonoTy) : Option (Option LMonoTy ×
     (Lambda.QuantifierKind → Core.ExpressionMetadata → LocExpr → LocExpr)) :=
-  (binderTags Γ ty).map fun ns => (some compositeTy, fun k m body =>
+  match binderTags Γ ty with
+  | some ns => some (some compositeTy, fun k m body =>
     guardQ k (boolOpT "Bool.And" (allocatedT (.read Core.coreLoc (.var heapIdent) none) (.bvar m 0))
       (tagInT (.bvar m 0) ns)) body)
+  | none =>
+    if isObjBinder Γ ty then
+      (quantRange Γ ty .current).map fun g =>
+        (some compositeTy, fun k _ body => guardQ k (LocExpr.ofCore g) body)
+    else if rangeReadsHeap Γ ty && !nullBinder ty then
+      (quantRange Γ ty .current).map fun g =>
+        (ty.map (eraseMono Γ), fun k _ body => guardQ k (LocExpr.ofCore g) body)
+    else none
 
 /-- Whether the tags `binderTags Γ ty` are the whole type test of the binder type `ty`: no array
 type is below the class `ty`, and arrays are not covariant when `ty` is an array type. -/
@@ -1002,10 +1033,12 @@ def binderTestExact (Γ : UnorderedProgram) : Option LMonoTy → Bool
 
 mutual
 /-- The binder type of a quantifier of `e` over objects whose type test is not its tags
-(`binderTags`, `binderTestExact`). -/
+(`binderTags`, `binderTestExact`) and that has no range either (`quantRange`), as a constrained
+type over a class whose constraints read no heap has. -/
 def LocExpr.untaggedBinder? (Γ : UnorderedProgram) : LocExpr → Option LMonoTy
   | .quant _ _ _ ty tr e =>
-    (if isObjBinder Γ ty && ((binderTags Γ ty).isNone || !binderTestExact Γ ty) then ty
+    (if isObjBinder Γ ty && ((binderTags Γ ty).isNone && (quantRange Γ ty .current).isNone ||
+        (binderTags Γ ty).isSome && !binderTestExact Γ ty) then ty
       else none) <|>
       LocExpr.untaggedBinder? Γ tr <|> LocExpr.untaggedBinder? Γ e
   | .read _ l _ => Location.untaggedBinder? Γ l
@@ -1032,10 +1065,76 @@ def untaggedBinderError? (Γ : UnorderedProgram) : Option String :=
     s!"a quantifier over objects of the type {Std.format ty}, whose type test is not a list of \
       tags (no declared class, arrays below the class, or covariant arrays), is not lowered"
 
+/-- The term reads the heap variable `$heap`. -/
+def readsHeap (e : Core.CoreExpr) : Bool :=
+  (LExpr.freeVars e).any (·.1.name == heapVar)
+
+/-- The functions of `fs` that read the heap: those whose body, axioms, preconditions or measure
+read `$heap` (`readsHeap`), and those that call one of them, to a depth of `fuel`. -/
+def heapFunctions (fs : List (LFunc Core.CoreLParams)) : Nat → List String
+  | 0 => []
+  | fuel + 1 =>
+    let prev := heapFunctions fs fuel
+    (fs.filter fun f =>
+      prev.contains f.name.name ||
+        (f.body.toList ++ f.axioms ++ f.preconditions.map (·.expr) ++ f.measure.toList).any fun e =>
+          readsHeap e || (LExpr.getOps e).any (prev.contains ·.name)).map (·.name.name)
+
+/-- `e` with each operator `g` of `names` applied to `$heap` first: `g(a, …)` becomes
+`g($heap, a, …)`. -/
+def passHeap (names : List String) (e : Expr) : Expr :=
+  mapExpr (fun
+    | .op m g ty =>
+      if names.contains g.name then
+        some (.app m (.op m g (ty.map (.arrow heapTy))) (.read m (.var heapIdent) none))
+      else none
+    | _ => none) e
+
+/-- The functions of `Γ` with the quantifiers of their bodies guarded (`quantGuard`). -/
+def guardedFns (Γ : UnorderedProgram) : List (LFunc Core.CoreLParams) :=
+  Γ.functions.map (mapFunctionExprs (viaLoc (LocExpr.lowerReads (readExplicit Γ) (quantGuard Γ))))
+
+/-- The functions of `Γ` that read the heap once their quantifiers are guarded
+(`heapFunctions`). -/
+def heapFnNames (Γ : UnorderedProgram) : List String :=
+  let fs := guardedFns Γ
+  heapFunctions fs (fs.length + 1)
+
+/-- The functions of `Γ` with their quantifiers guarded, each call of a function of `names`
+passed the heap (`passHeap`), and each function of `names` taking `$heap` as its first input. -/
+def heapFnsWith (Γ : UnorderedProgram) (names : List String) : List (LFunc Core.CoreLParams) :=
+  if names.isEmpty then guardedFns Γ else
+  (guardedFns Γ).map fun f =>
+    let f := mapFunctionExprs (viaLoc (passHeap names)) f
+    if names.contains f.name.name then { f with inputs := (⟨heapVar, ()⟩, heapTy) :: f.inputs } else f
+
+/-- `heapFnsWith` at the functions of `Γ` that read the heap (`heapFnNames`). -/
+def heapFns (Γ : UnorderedProgram) : List (LFunc Core.CoreLParams) :=
+  heapFnsWith Γ (heapFnNames Γ)
+
+/-- The rewrite of an expression of `Γ` that `lowerReads` makes, with `names` the functions that
+read the heap: the explicit reads of the fields and the guards of the quantifiers, then the heap
+passed to each call of a function of `names`. The names are an argument so that a caller computes
+them once for all the expressions it rewrites. -/
+@[expose] def readsMapWith (Γ : UnorderedProgram) (names : List String) : Expr → Expr :=
+  let g := LocExpr.lowerReads (readExplicit Γ) (quantGuard Γ)
+  if names.isEmpty then g else passHeap names ∘ g
+
+/-- `readsMapWith` at the functions of `Γ` that read the heap (`heapFnNames`). -/
+@[expose] def readsMap (Γ : UnorderedProgram) : Expr → Expr :=
+  readsMapWith Γ (heapFnNames Γ)
+
 /-- The program with each read of a field in an expression replaced by its explicit heap read,
-and each quantifier over objects ranging over the allocated objects of its type (`quantGuard`). -/
+and each quantifier over objects ranging over the allocated objects of its type (`quantGuard`).
+A quantifier in a function body is guarded too: a function that then reads the heap
+(`heapFunctions`) takes `$heap` as its first input, and each of its calls passes the heap
+(`passHeap`). The constraints stay as they are: the relation reads a field in a constraint in the
+heap at the check, and the route to Core makes those reads explicit
+(`Cortex.constraintReadsPass`). -/
 def lowerReads (Γ : UnorderedProgram) : UnorderedProgram :=
-  Γ.mapExprs (LocExpr.lowerReads (readExplicit Γ) (quantGuard Γ))
+  let names := heapFnNames Γ
+  { Γ.mapExprs (readsMapWith Γ names) with
+    functions := heapFnsWith Γ names, constrained := Γ.constrained }
 
 mutual
 /-- `e` with each read of an element at the type `t` replaced by its explicit read in `$heap`
@@ -1108,7 +1207,7 @@ reads of the fields, then those of the elements, then the calls of the Core func
 state-reading functions. -/
 @[expose] def passMap (Γ' : UnorderedProgram) : Expr → Expr :=
   sfCallMap ((lowerReads Γ').mapExprs (LocExpr.lowerElems Γ')) ∘ LocExpr.lowerElems Γ' ∘
-    LocExpr.lowerReads (readExplicit Γ') (quantGuard Γ')
+    readsMap Γ'
 
 /-- Every entry frame of a procedure of `Γ` that `run` lowers runs, in the output `Γo` of `pass`,
 as in the output `Γ'` of `run` (`frameAgrees`), its expressions rewritten by `passMap`. The body of
@@ -1121,8 +1220,8 @@ computed once, before the frames, rather than at each expression the rewrite map
 def entryFramesAgree (Γ Γ' Γo : UnorderedProgram) : Bool :=
   let extra := heapIdent :: Γ'.stateFunctions.flatMap (·.globals.map (·.1))
   let Γr := (lowerReads Γ').mapExprs (LocExpr.lowerElems Γ')
-  let pm : Expr → Expr := fun e => LocExpr.lowerSFCalls Γr
-    (LocExpr.lowerElems Γ' (LocExpr.lowerReads (readExplicit Γ') (quantGuard Γ') e))
+  let rm := readsMapWith Γ' (heapFnNames Γ')
+  let pm : Expr → Expr := fun e => LocExpr.lowerSFCalls Γr (LocExpr.lowerElems Γ' (rm e))
   let c' := (Program.unordered Γ').ctx
   let co := (Program.unordered Γo).ctx
   Γ.procedures.all fun p => p.body.all fun b =>

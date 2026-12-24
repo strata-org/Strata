@@ -979,6 +979,7 @@ theorem SimCtx.sfReads_eq {prog prog' : Program} (hc : SimCtx prog prog') :
   rw [hc.ctx']
   exact UnorderedProgram.sfReads_congr rfl
     (binderTags_congr (HeapExplicit.eraseMono_congr rfl rfl) rfl)
+    (quantRange_congr (HeapExplicit.eraseMono_congr rfl rfl) rfl rfl rfl)
 
 /-- A base command of the input is simulated (`CmdGoal`). -/
 private theorem cmdGoal_base {prog prog' : Program} (hc : SimCtx prog prog') {s s₁ : CState}

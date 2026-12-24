@@ -167,6 +167,8 @@ private theorem initEnvWF_input (params : Core.Logic.InitEnvWFParams)
     subst hx
     simp [env, Ne.symm entryHeap_ne_y]
   entryHeap := ⟨InitEnvWFExamples.heap₀, by simp [env], ⟨rfl, rfl⟩, fun _ ho ha =>
+    absurd ha (not_holds_of_fails (InitEnvWFExamples.allocated_fails ⟨rfl, rfl⟩ ho)),
+    [], fun _ ho ha =>
     absurd ha (not_holds_of_fails (InitEnvWFExamples.allocated_fails ⟨rfl, rfl⟩ ho))⟩
   entryRefsBound p hp _ x hx := by
     cases hp

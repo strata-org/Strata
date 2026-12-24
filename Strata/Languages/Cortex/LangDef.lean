@@ -111,9 +111,9 @@ inputs, distinct outputs and a well-formed handler table, the entry body's handl
 well formed, every variable the entry body uses and does not declare is defined, every
 variable it declares is undefined, the store binds each global and each parameter of the entry
 frame's procedure only to a value of its declared type, the store binds every input of that
-procedure, the store binds the heap the run starts from, a well-tagged heap, under
-`$entryHeap`, every reference input of the entry frame holds a reference, and the store binds no
-other name with a reserved prefix. -/
+procedure, the store binds the heap the run starts from, a well-tagged heap that allocates
+finitely many objects (`FiniteAlloc`), under `$entryHeap`, every reference input of the entry
+frame holds a reference, and the store binds no other name with a reserved prefix. -/
 structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWFParams)
     (fr : Frame) (ρ : Imperative.Env Core.Expression) : Prop
     extends WellFormedSemanticEval (P := Core.Expression) ρ.factory where
@@ -147,10 +147,10 @@ structure CortexInitEnvWF (Γ : UnorderedProgram) (params : Core.Logic.InitEnvWF
   /-- The store binds every input of the entry frame's procedure (`Frame.procOf`), as Core's
   entry state binds every input of the procedure it runs. -/
   inputsBound : ∀ xt ∈ (fr.procOf Γ).inputs, (ρ.store xt.1).isSome
-  /-- The store binds the heap the run starts from: any heap whose allocated objects have the
-  tag of a composite. -/
+  /-- The store binds the heap the run starts from: any heap that allocates finitely many
+  objects, each with the tag of a composite. -/
   entryHeap : ∃ h, ρ.store entryHeapVar = some h ∧ IsOfTy ρ.factory h heapTy ∧
-    WellTagged Γ ρ.factory h
+    WellTagged Γ ρ.factory h ∧ FiniteAlloc ρ.factory h
   /-- Every input of the entry frame whose type has a safety fact, an input of the frame's
   procedure of such an erased type `t` when its inputs are the frame's (`refInputs`), holds a value
   of `t`. -/

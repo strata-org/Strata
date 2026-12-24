@@ -274,6 +274,43 @@ def pred (cs : List ConstrainedDecl) (name : String) (e : Expr)
     (checkedOnly : Bool := false) : Option Expr :=
   conjoin ((atomsFuel cs name e (cs.length + 1)).filter (fun a => !checkedOnly || !a.1) |>.map (·.2))
 
+/-- The constrained type `name` of `cs` and the constrained types it is built on, to a depth of
+`fuel`, the type itself first: the types whose constraints `pred cs name` conjoins. -/
+def chainFuel (cs : List ConstrainedDecl) : String → Nat → List ConstrainedDecl
+  | _, 0 => []
+  | n, fuel + 1 =>
+    match cs.find? (·.name == n) with
+    | none => []
+    | some c => c :: ((conTyName? c.base).map (chainFuel cs · fuel)).getD []
+
+/-- The first constrained type of the chain `l` (`chainFuel`) whose constraint and those of the
+types it is built on, the rest of the chain, all meet `ok`. -/
+def firstOkTy (ok : ConstrainedDecl → Bool) : List ConstrainedDecl → Option String
+  | [] => none
+  | c :: rest => if (c :: rest).all ok then some c.name else firstOkTy ok rest
+
+/-- The type whose constraint a read of a value of the constrained type `name` from a field or
+an element assumes: the first of `name` and the constrained types it is built on whose constraint,
+with those of the types it is built on, meets `ok` (`firstOkTy`), the constraints that read no
+heap. For a type constrained over a class whose own constraint reads the heap, it is the class,
+whose tag and allocation stay true of an object once it is allocated. -/
+def readTyOf (cs : List ConstrainedDecl) (ok : ConstrainedDecl → Bool) (name : String) :
+    Option String :=
+  firstOkTy ok (chainFuel cs name (cs.length + 1))
+
+/-- The expression `e` reads the heap, as a lowering sees it: it names a variable that holds the
+heap, whose name starts with `$heap` (`$heap`, or the next reference `$heapNext` and the field maps
+`$heap$C.f` of the per-field heap), or it reads a field or an element. -/
+def readsHeapSyntax (e : Expr) : Bool :=
+  ((LocExpr.fvs e).map (·.name)).any ("$heap".isPrefixOf ·) || e.hasRead
+
+/-- A constraint a read assumes, as a lowering decides it on the syntax (`readsHeapSyntax`): one
+that reads no heap, or the constraint of a class of `classes` or of an array type, which states
+the tag and the allocation of an object, free. -/
+def readOkSyntax (classes : List String) (c : ConstrainedDecl) : Bool :=
+  !readsHeapSyntax c.constraint ||
+    (c.free && (classes.contains c.name || c.name.startsWith "Array$"))
+
 theorem hasRead_mkApp (f : Expr) (args : List Expr) (hf : f.hasRead = false)
     (ha : ∀ a ∈ args, a.hasRead = false) : (mkApp f args).hasRead = false := by
   unfold mkApp

@@ -160,6 +160,9 @@ theorem lower_shape {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
   | newArray x ety n md =>
     obtain ⟨m, rfl, rfl⟩ := lowerCmd_newArray h
     exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨x, m, n, md, rfl, rfl⟩)))))))
+  | instanceOf x o t md =>
+    obtain rfl := lowerCmd_instanceOf h
+    exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, nofun⟩)))))))
   | _ =>
     simp only [lowerCmd, Except.ok.injEq] at h
     first

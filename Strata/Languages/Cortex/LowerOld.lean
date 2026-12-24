@@ -76,15 +76,17 @@ end
 
 mutual
 /-- Whether `e`, at the ambient stamp `s`, reads no field or element, calls no state-reading
-function of `Γ` and has no quantifier over objects (`binderTags`), whose guard reads the heap, at
-a stamp other than `current`: the reads `LocExpr.renameStamps` keeps the meaning of. -/
+function of `Γ` and has no quantifier over objects (`binderTags`), whose guard reads the heap, and
+no quantifier whose range (`Sem.quantRange`) differs from its range at `current`, at a stamp other
+than `current`: the reads `LocExpr.renameStamps` keeps the meaning of. -/
 @[expose] def LocExpr.stampsRenamable (Γ : UnorderedProgram) :
     LocExpr → (s : StateLabel := .current) → Bool
   | .const .., _ | .bvar .., _ => true
   | .op _ o _, s => s == .current || (Γ.findStateFunc? o.name).isNone
   | .read _ l _, s => Location.stampsRenamable Γ l s
   | .abs _ _ _ e, s => LocExpr.stampsRenamable Γ e s
-  | .quant _ _ _ ty tr e, s => (s == .current || (Sem.binderTags Γ ty).isNone) &&
+  | .quant _ _ _ ty tr e, s => (s == .current || (Sem.binderTags Γ ty).isNone &&
+      decide (Sem.quantRange Γ ty s = Sem.quantRange Γ ty .current)) &&
     LocExpr.stampsRenamable Γ tr s && LocExpr.stampsRenamable Γ e s
   | .app _ f e, s | .eq _ f e, s =>
     LocExpr.stampsRenamable Γ f s && LocExpr.stampsRenamable Γ e s

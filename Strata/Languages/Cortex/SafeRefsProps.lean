@@ -1601,7 +1601,7 @@ private theorem trace_constrained (hm : HeapApiModel Γ f) (hrt : RefTagModel Γ
     exact ih rfl hc
   · rintro s lhs n args md p σ₀ evs sE v σG - - - - - - - - ih rfl hc
     exact ih rfl hc
-  · rintro s lhs n args md p σ₀ σ₁ outs σG σ' h' - - - - - - ⟨-, -, -, hcon⟩ - - - - - - rfl -
+  · rintro s lhs n args md p σ₀ σ₁ outs σG σ' h' - - - - - - ⟨-, -, -, hcon, -⟩ - - - - - - rfl -
     exact hcon
   · rintro p b s₀ evs sE - - ih
     exact ih
@@ -1641,6 +1641,98 @@ theorem cortex_reachable_constrained {prog : Program} {params : Core.Logic.InitE
   rcases StepProc.run_cases h with ⟨c', rfl, h'⟩ | ⟨s, _, rfl, h', -⟩
   · exact trace_constrained hwf.heapApi hwf.refTag h' rfl hs.heapConstrained
   · trivial
+
+/-- The heap of the configuration allocates finitely many objects (`FiniteAlloc`). -/
+@[expose] def CConfig.Finite (f : Fac) : CConfig → Prop
+  | .atBlock _ _ s | .inBlock _ _ _ _ s | .returned s | .raised s _ => FiniteAlloc f s.heap
+
+/-- The heap of the state of the result of a body run allocates finitely many objects. -/
+private def RunResult.Finite (f : Fac) : RunResult → Prop
+  | .returned s | .raised s _ => FiniteAlloc f s.heap
+
+/-- Every configuration a run of the relation reaches from a configuration with the factory `f`
+whose heap allocates finitely many objects has such a heap (`CConfig.Finite`): by induction over
+the mutually inductive command, call and body relations, an allocation adds one object, a field
+write, an element write and a command that writes no heap allocate nothing, and a callee without
+a body returns a heap that allocates finitely many objects (`CortexGrows`). -/
+private theorem trace_finite (hm : HeapApiModel Γ f) {c evs c'}
+    (h : ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c evs c') :
+    c.getEnv.factory = f → c.Finite f → c'.Finite f := by
+  refine EvalIRCmd.rec_1
+    (motive_1 := fun s _ s' _ _ => s.env.factory = f → FiniteAlloc f s.heap →
+      FiniteAlloc f s'.heap)
+    (motive_2 := fun s _ _ _ _ s' _ _ => s.env.factory = f → FiniteAlloc f s.heap →
+      FiniteAlloc f s'.heap)
+    (motive_3 := fun _ s₀ _ r _ => s₀.env.factory = f → FiniteAlloc f s₀.heap → r.Finite f)
+    (motive_4 := fun c _ c' _ => c.getEnv.factory = f → c.Finite f → c'.Finite f)
+    (motive_5 := fun c _ c' _ => c.getEnv.factory = f → c.Finite f → c'.Finite f)
+    (motive_6 := fun c _ c' _ => c.getEnv.factory = f → c.Finite f → c'.Finite f)
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_
+    h
+  · rintro s c s' evs hev - - - - - hc
+    obtain ⟨σ', -, rfl⟩ := evalCState_iff.1 hev
+    exact hc
+  · intros; assumption
+  · rintro s c σ' evs - - - - - - - hc
+    exact hc
+  · rintro s loc rhs md s' hn h rfl hc
+    rcases h with hb | ⟨_, _, hw, _⟩ | ⟨_, hw, _⟩
+    · exact (EvalCmdStateE.not_set_loc hn hb).elim
+    all_goals
+      cases hw with
+      | field _ ha hd _ hty hwr _ =>
+        obtain ⟨hh, hv⟩ := allocated_typed ha
+        exact hc.of_sub fun o ho ha' =>
+          (hm.writeKeepsAllocated _ _ (findField?_mem hd) _ _ _ _ o hh hv hty ho hwr).symm.trans ha'
+  · rintro s x ty inits md cd v h₁ h' σ' - hn hws - - - rfl hc
+    obtain ⟨hh₁, hv⟩ := allocated_typed hn.2.1
+    obtain ⟨ha, -⟩ := newWrites_frame hm hv hh₁ hws
+    exact (finiteAlloc_newObj hc hn).of_sub fun o ho ha' => (ha o ho).symm.trans ha'
+  · intros; assumption
+  · rintro s x ety len md t n v h' σ' - - - - - hn - - rfl hc
+    exact finiteAlloc_newArr hc hn
+  · intros; assumption
+  · rintro s arr idx rhs ety md a i w t h' - - - hi - - - hat hw hwr rfl hc
+    obtain ⟨hh, ha, -⟩ := write_typed (elemMapTy_ground (isGround_of_isOfTy hw)) hwr
+    exact hc.of_sub fun o ho ha' =>
+      (hm.elemWriteKeepsAllocated _ (mem_elemTys hat) _ a i w h' o hh ha hi hw ho hwr).symm.trans
+        ha'
+  · intros; assumption
+  · intros; assumption
+  · intros; assumption
+  · intros; assumption
+  · exact fun _ ih => ih
+  · exact fun _ _ _ ih => ih
+  · rintro s lhs n args md p σ₀ evs sE outs σG σ' - - - - - - - - - - - ih rfl hc
+    exact ih rfl hc
+  · rintro s lhs n args md p σ₀ evs sE v σG - - - - - - - - ih rfl hc
+    exact ih rfl hc
+  · rintro s lhs n args md p σ₀ σ₁ outs σG σ' h' - - - - - - ⟨-, -, -, -, hfin⟩ - - - - - - rfl -
+    exact hfin
+  · rintro p b s₀ evs sE - - ih
+    exact ih
+  · rintro p b s₀ evs sE v - - ih
+    exact ih
+  · exact fun _ _ hc => hc
+  · intro _ _ _ _ _ hst _ ih ih' hf hc
+    exact ih' ((hst.factory_eq fun _ _ _ _ h => h.factory_eq).trans hf) (ih hf hc)
+  · exact fun _ ih => ih
+  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hf hc
+    exact ih hf hc
+  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hf hc
+    exact ih hf hc
+  · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih hf hc
+    exact ih hf hc
+  · intros; assumption
+  · intros; assumption
+  · intro _ _ _ _ _ _ _ _ _ _ ih hf hc
+    exact ih hf hc
+  · intros; assumption
+  · intros; assumption
+  · intros; assumption
+  · intros; assumption
+  · intros; assumption
 
 end Invariant
 

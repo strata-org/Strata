@@ -205,7 +205,7 @@ theorem caller_afterRaised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
     (hk'' : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → y ≠ ident heapVar →
       σ'' y = s'.env.store y)
     (hEsafe : StoreSafe f hE σE) (hEcl : HeapClosed (Program.unordered Γ).ctx f hE)
-    (hEcon : HeapConstrained (Program.unordered Γ).ctx f hE)
+    (hEcon : HeapConstrained (Program.unordered Γ).ctx f hE) (hEfin : FiniteAlloc f hE)
     (hEty : IsOfTy f hE heapTy) (hgrow : AllocGrows f s.heap hE)
     (hvalsSafe : ∀ v ∈ vals, WriteSafe f hE v)
     (hEout : IsOfTy f hE' heapTy ∧ WellTagged Γ f hE')
@@ -244,7 +244,7 @@ theorem caller_afterRaised {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   refine ⟨⟨hs.rel.factory, hσ'', hh'', fun q hq => ?_, rfl, hEout, hEalloc, hs.rel.times⟩,
     ⟨rfl, ((hss.mono hgrow).updateStates hu (hEsafe.readValues hr)).updateStates hup hvalsSafe,
       hEcl⟩, hEty, fun y m hy => ⟨(hs.refs y m hy).1, fun v hv => ?_⟩, fun y v m hv hm => ?_,
-      fun y hy => ?_, hEcon⟩
+      fun y hy => ?_, hEcon, hEfin⟩
   · obtain ⟨u, hu', hut⟩ := hs.rel.temps q hq
     exact ⟨u, (hk'' _ (hts q hq).1 (hts q hq).2).trans hu', hut⟩
   · rcases hw _ v hv with ⟨u, hu', hut⟩ | ⟨u, ⟨hyG, hyu⟩, hut⟩
@@ -447,8 +447,9 @@ theorem callNormal_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
     have hhh : σ'' (ident heapVar) = some sE.heap := (hk'' _ pfx_heapVar).trans hhG
     rw [hs.rel.exn]
     exact caller_afterRaised hrun hs hts hlhs hgr hga hgb hrel hup hσ'' hhh
-      (fun y hy hyh => (hk'' y hy).trans (hkG y hy hyh)) hsEsafe hsEcl hsE.constrained hsE.heapTy
-      hgrow (hsEsafe.readValues hrd) (hfE ▸ hsE.rel.outHeap) (hfE ▸ hsE.rel.outAlloc) hEtyped
+      (fun y hy hyh => (hk'' y hy).trans (hkG y hy hyh)) hsEsafe hsEcl hsE.constrained hsE.finite
+      hsE.heapTy hgrow (hsEsafe.readValues hrd) (hfE ▸ hsE.rel.outHeap) (hfE ▸ hsE.rel.outAlloc)
+      hEtyped
 
 /-- A call of the input that runs its callee's body to an exception is simulated by the same
 call in the output, given the simulation of the body (`BodyGoal`). -/
@@ -527,7 +528,7 @@ theorem callRaised_sim {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {f 
       hsE.typed g.1 v m hv ((run_declAnn_params hrun hp hb g (List.mem_append_right _ hg)).trans
         hm)
     exact caller_afterRaised hrun hs hts (xs := []) (fun _ h => nomatch h) hgr hga hgb .nil
-      .update_none hσG hhG hkG hsEsafe hsEcl hsE.constrained hsE.heapTy hgrow
+      .update_none hσG hhG hkG hsEsafe hsEcl hsE.constrained hsE.finite hsE.heapTy hgrow
       (fun _ h => nomatch h) (hfE ▸ hsE.rel.outHeap) (hfE ▸ hsE.rel.outAlloc) hEtyped
   · cases h
     exact hvs

@@ -768,6 +768,24 @@ private theorem eraseRefs_congr {Γ₁ Γ₂ : UnorderedProgram} (h : Γ₁.comp
     simp only [eraseRefs, isRefName, UnorderedProgram.findComposite?, h, eraseRefsList_eq]
     rw [List.map_congr_left ih]
 
+/-- The erasure reads only the composites and the constrained types. -/
+theorem eraseMono_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites = Γ₂.composites)
+    (hk : Γ₁.constrained = Γ₂.constrained) : eraseMono Γ₁ = eraseMono Γ₂ := by
+  funext t; simp only [eraseMono, hk, eraseRefs_congr hc]
+
+/-- The lookup of fields reads only the composites. -/
+theorem findField_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites = Γ₂.composites)
+    (r : FieldRef) : Γ₁.findField? r = Γ₂.findField? r := by
+  simp only [UnorderedProgram.findField?, UnorderedProgram.findComposite?, hc]
+
+/-- The erasure of expressions reads only the composites, the constrained types and the
+state-reading functions. -/
+theorem eraseExpr_congr {Γ₁ Γ₂ : UnorderedProgram} (hc : Γ₁.composites = Γ₂.composites)
+    (hk : Γ₁.constrained = Γ₂.constrained) (hs : Γ₁.stateFunctions = Γ₂.stateFunctions) :
+    eraseExpr Γ₁ = eraseExpr Γ₂ :=
+  funext (LocExpr.lower_congr (eraseMono_congr hc hk) (findField_congr hc) hs hc
+    (quantRange_congr (eraseMono_congr hc hk) hc hk hs))
+
 /-- The pass keeps the lookup of fields. -/
 theorem run_findField {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (r : FieldRef) :
     Γ'.findField? r = Γ.findField? r := by
@@ -782,7 +800,8 @@ theorem run_erase {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     funext t
     simp only [eraseMono, hk, eraseRefs_congr hc]
   refine ⟨hm, ?_, ?_⟩ <;> funext x
-  · exact LocExpr.lower_congr hm (run_findField hrun) (run_stateFunctions hrun) hc x
+  · exact LocExpr.lower_congr hm (run_findField hrun) (run_stateFunctions hrun) hc
+      (quantRange_congr hm hc hk (run_stateFunctions hrun)) x
   · cases x; simp only [eraseTy, hm]
 
 /-- The pass keeps what the calls of operators read. -/
@@ -790,6 +809,8 @@ theorem run_sfReads {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     Γ'.sfReads = Γ.sfReads :=
   UnorderedProgram.sfReads_congr (run_stateFunctions hrun)
     (binderTags_congr (run_erase hrun).1 (run_keeps hrun).1)
+    (quantRange_congr (run_erase hrun).1 (run_keeps hrun).1 (run_keeps hrun).2
+      (run_stateFunctions hrun))
 
 /-! ## The shape of the lowered bodies -/
 
@@ -955,6 +976,34 @@ theorem lowerCmd_writeElem {Γ : UnorderedProgram} {rv : List (String × LMonoTy
   | cons => cases h
 
 /-- A lowered length read: the write of the array's length. -/
+theorem lowerCmd_instanceOf {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
+    {x : Core.Expression.Ident} {o : Expr} {t : LTy} {md : MD} {cs : List IRCmd}
+    (h : lowerCmd Γ rv (.instanceOf x o t md) = .ok cs) : cs = [.instanceOf x o t md] := by
+  simp only [lowerCmd] at h
+  split at h
+  · split at h
+    · simp only [Except.ok.injEq] at h; exact h.symm
+    · cases h
+  · simp only [Except.ok.injEq] at h; exact h.symm
+
+/-- A lowered type test against a constrained type whose test is a predicate of `Γ`: its test
+names no variable with the prefix `$heap` once erased. -/
+theorem lowerCmd_instanceOf_off {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
+    {x : Core.Expression.Ident} {o : Expr} {t : LTy} {md : MD} {cs : List IRCmd} {q : Expr}
+    (h : lowerCmd Γ rv (.instanceOf x o t md) = .ok cs)
+    (hq : ((conTyName? t).filter (fun n => (Γ.findComposite? n).isNone &&
+        (LTy.toMonoType? t >>= arrayElem?).isNone) >>= fun n => pred Γ.constrained n o) =
+      some q) :
+    ∀ y ∈ (eraseExpr Γ q).freeVars, ¬ pfx.isPrefixOf y.1.name := by
+  simp only [lowerCmd, hq] at h
+  split at h
+  · rename_i hall
+    intro y hy
+    have := List.all_eq_true.1 hall y hy
+    simpa using this
+  · cases h
+
+/-- A lowered array length: the assignment of the length of the array to the target. -/
 theorem lowerCmd_arrayLength {Γ : UnorderedProgram} {rv : List (String × LMonoTy)}
     {x : Core.Expression.Ident} {a : Expr} {md : MD} {cs : List IRCmd}
     (h : lowerCmd Γ rv (.arrayLength x a md) = .ok cs) :
@@ -1065,6 +1114,7 @@ theorem lowerCmd_arrayTys {Γ : UnorderedProgram} {rv : List (String × LMonoTy)
     obtain ⟨m, rfl, rfl⟩ := lowerCmd_newArray h
     simp [cmdArrayTys, setTo, baseArrayTys]
   | instanceOfComponent => cases h
+  | instanceOf x o t md => rw [lowerCmd_instanceOf h]; simp
   | _ => cases h; simp
 
 /-- Each temporary of a lowered command is a length at `int`. -/
@@ -1601,7 +1651,7 @@ theorem LocExpr.freeVars_lower (Γ : UnorderedProgram) :
       LExpr.freeVars_eq, LExpr.freeVars_ite, LExpr.freeVars_quant, LExpr.freeVars_abs_gen,
           LocExpr.hfvs] using LocExpr.freeVars_lower Γ e x t
       (by simpa [LocExpr.lower] using h)
-  | .quant _ _ _ ty tr e, s, x, t, h => by
+  | .quant _ k _ ty tr e, s, x, t, h => by
     simp only [LocExpr.lower, LExpr.freeVars_quant, freeVars_guardObj, List.mem_append] at h
     simp only [LocExpr.hfvs, List.mem_append]
     rcases h with h | h | h
@@ -1612,7 +1662,22 @@ theorem LocExpr.freeVars_lower (Γ : UnorderedProgram) :
         obtain ⟨rfl, -⟩ := h
         exact .inl (.inr (by simp [UnorderedProgram.sfReads, hb]))
       · simp at h
-    · exact .inr (LocExpr.freeVars_lower Γ e x t h)
+    · unfold guardRange at h
+      cases hq : quantRange Γ ty s with
+      | none =>
+        simp only [hq, Option.elim] at h
+        exact .inr (LocExpr.freeVars_lower Γ e x t h)
+      | some g =>
+        simp only [hq, Option.elim, freeVars_guardQ, List.mem_append] at h
+        rcases h with h | h
+        · obtain rfl := quantRange_freeVars hq h
+          have hbt : (binderTags Γ ty).isSome = false := by
+            cases hb : binderTags Γ ty with
+            | none => rfl
+            | some ns => rw [quantRange_of_binderTags hb] at hq; cases hq
+          have hrr := rangeReadsHeap_of_freeVars hq h
+          exact .inl (.inr (by simp [UnorderedProgram.sfReads, hbt, hrr]))
+        · exact .inr (LocExpr.freeVars_lower Γ e x t h)
   | .app _ f e, _, x, t, h => by
     simp only [LocExpr.lower, LExpr.freeVars_app,
       List.mem_append] at h
@@ -1632,7 +1697,8 @@ theorem LocExpr.freeVars_lower (Γ : UnorderedProgram) :
     simp only [LocExpr.hfvs, List.mem_append]
     exact h.imp (LocExpr.freeVars_lower Γ a x t) (LocExpr.freeVars_lower Γ b x t)
 /-- A free variable of the erasure of the read of a location is read by the location or is the
-heap or a variable that a call of a state-reading function reads. -/
+heap or a variable that a call of a state-reading function reads, when the range of each binder
+reads no variable but the heap at its stamp. -/
 theorem Location.freeVars_lower (Γ : UnorderedProgram)
     (m : Core.ExpressionMetadata)
     (ty : Option LMonoTy) :
@@ -2206,15 +2272,15 @@ theorem checkOf_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.comp
 after the input's read, when the two programs have the same constrained types and the running
 procedures the same constrained type for the variable read into. -/
 theorem checkedCmd_cast_read {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
-    (hc : Γ'.constrained = Γ.constrained)
+    (hc : Γ'.constrained = Γ.constrained) (hs : Γ'.stateFunctions = Γ.stateFunctions)
     {vars vars' : List (String × String)} {x : Core.Expression.Ident}
     {m : Core.ExpressionMetadata} {o : Expr} {r : FieldRef} {ty : Option LMonoTy} {md : MD}
     {d : FieldDecl} (hd : Γ.findField? r = some d)
     (hl : vars'.lookup x.name = vars.lookup x.name) :
     checkedCmd Γ' vars' (.cast x (mangle (fieldDeclTy d)) (.read m (.field o r) ty) .assume md) =
       checkedCmd Γ vars (.cmd (.set (.var x) (.det (.read m (.field o r) ty)) md)) := by
-  simp [checkedCmd, hd, checkOf_congr hk hc, checkVar, hl,
-    show (CastMode.assume == .check) = false from rfl]
+  simp [checkedCmd, hd, castCheckOf, readCheckOf_congr hk hc (eraseExpr_congr hk hc hs),
+    checkOf_congr hk hc, checkVar, hl]
 
 /-- Traces related event by event with the same values are related by `HTrace`. -/
 private theorem HTrace.of_rel₂ {t t' : Trace Core.Expression}
@@ -2430,6 +2496,7 @@ private theorem lowerCmd_varStep {Γ : UnorderedProgram} {rv : List (String × L
     split
     · simp
     · split <;> (intro hc'; simp only [List.mem_singleton] at hc'; subst hc'; rfl)
+  | instanceOf x o t md => rw [lowerCmd_instanceOf h₀]; rfl
   | _ =>
     simp only [lowerCmd] at h₀ <;> try (cases h₀; rfl)
     all_goals first | cases h₀ | (split at h₀ <;> cases h₀)
@@ -2533,10 +2600,19 @@ private theorem checkVar_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites 
     checkVar Γ' vars' a x md = checkVar Γ vars a x md := by
   simp [checkVar, hv x.name hx, checkOf_congr hk hc]
 
+/-- The assumption after a nondeterministic write of a variable without the prefix `$heap` is the
+same for two lists of constrained variables that agree off the heap's names. -/
+private theorem havocCheck_congr {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
+    (hc : Γ'.constrained = Γ.constrained) (hs : Γ'.stateFunctions = Γ.stateFunctions)
+    {vars vars' : List (String × String)} (hv : VarsAgree vars' vars) {x : Core.Expression.Ident}
+    (hx : ¬ pfx.isPrefixOf x.name) (md : MD) :
+    havocCheck Γ' vars' x md = havocCheck Γ vars x md := by
+  simp [havocCheck, hv x.name hx, readCheckOf_congr hk hc (eraseExpr_congr hk hc hs)]
+
 /-- A base command that assigns no name with the prefix `$heap` gets the same constraint checks
 in the output as in the input. -/
 theorem checkedCmd_base {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.composites)
-    (hc : Γ'.constrained = Γ.constrained)
+    (hc : Γ'.constrained = Γ.constrained) (hs : Γ'.stateFunctions = Γ.stateFunctions)
     {vars vars' : List (String × String)} (hv : VarsAgree vars' vars) {c : Cmd CortexExpression}
     (hx : ∀ y ∈ assignedNames (.cmd c), ¬ pfx.isPrefixOf y) :
     checkedCmd Γ' vars' (.cmd c) = checkedCmd Γ vars (.cmd c) := by
@@ -2544,8 +2620,10 @@ theorem checkedCmd_base {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.co
     simp [UnorderedProgram.findField?, UnorderedProgram.findComposite?, hk]
   cases c with
   | init x t e md =>
-    cases e <;>
-      simp [checkedCmd, checkedBaseCmd, checkVar_congr hk hc hv (hx x.name (by simp [assignedNames]))]
+    have hxx := hx x.name (by simp [assignedNames])
+    cases e with
+    | det e => simp [checkedCmd, checkedBaseCmd, checkVar_congr hk hc hv hxx]
+    | nondet => simp [checkedCmd, checkedBaseCmd, havocCheck_congr hk hc hs hv hxx]
   | set l e md =>
     cases l with
     | var x =>
@@ -2554,13 +2632,14 @@ theorem checkedCmd_base {Γ Γ' : UnorderedProgram} (hk : Γ'.composites = Γ.co
       | nondet =>
         rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
           checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
-        simp [checkedBaseCmd, checkVar_congr hk hc hv hxx]
+        simp [checkedBaseCmd, havocCheck_congr hk hc hs hv hxx]
       | det p =>
         cases p with
         | read m loc ty =>
           cases loc with
           | field o r =>
-            simp [checkedCmd, hf, checkOf_congr hk hc, checkVar_congr hk hc hv hxx, hv x.name hxx]
+            simp [checkedCmd, hf, readCheckOf_congr hk hc (eraseExpr_congr hk hc hs),
+              checkVar_congr hk hc hv hxx, hv x.name hxx]
           | var y =>
             rw [checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _),
               checkedCmd_cmd_of_fieldRead_none rfl (NoLocWrite.setVar _ _ _)]
@@ -2985,7 +3064,8 @@ theorem check_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y := by
   obtain ⟨hm', -, -⟩ := run_erase hrun
   have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun)
-      (run_stateFunctions hrun) (run_keeps hrun).1 c
+      (run_stateFunctions hrun) (run_keeps hrun).1
+      (quantRange_congr hm' (run_keeps hrun).1 (run_keeps hrun).2 (run_stateFunctions hrun)) c
   have hag : HeapAgree (heapStore s.env.store s.heap) σ' := fun x hx => by
     rcases hx with hx | rfl
     · have hn : x.name ≠ readHeapVar := fun e => hx (e ▸ pfx_isPrefixOf "")
@@ -3019,7 +3099,8 @@ theorem base_simulates {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
       ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → σ₁' y = σ' y := by
   obtain ⟨hm', hx, ht⟩ := run_erase hrun
   have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun)
-      (run_stateFunctions hrun) (run_keeps hrun).1 c
+      (run_stateFunctions hrun) (run_keeps hrun).1
+      (quantRange_congr hm' (run_keeps hrun).1 (run_keeps hrun).2 (run_stateFunctions hrun)) c
   cases h with
   | setLoc hn _ => exact (hl.2 _ _ _ rfl hn).elim
   | baseHeap hr _ _ _ => exact absurd hl.1 (by simp [hr])
@@ -3067,7 +3148,8 @@ theorem base_simulates_heap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ'
   | @baseHeap _ _ σ'' _ hr hnone hev hsafe hn' hrf =>
   obtain ⟨hm', hx, ht⟩ := run_erase hrun
   have he : eraseCmd Γ' c = eraseCmd Γ c := eraseCmd_congr hm' (run_findField hrun)
-      (run_stateFunctions hrun) (run_keeps hrun).1 c
+      (run_stateFunctions hrun) (run_keeps hrun).1
+      (quantRange_congr hm' (run_keeps hrun).1 (run_keeps hrun).2 (run_stateFunctions hrun)) c
   have hag : HeapAgree (CState.view s) σ' := fun x hx => by
     rcases hx with hx | rfl
     · have hne : x ≠ heapIdent := fun e => hx (e ▸ pfx_heapVar)
@@ -3810,12 +3892,15 @@ theorem run_progTimePure {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') {
 
 
 
-/-- The constraints of the constrained types of `Γ` read no variable but their binder and no
-time binder, and no binder has a name the pass reserves. -/
+/-- The constraints of the constrained types of `Γ` read no variable but their binder and the
+heap, as a read of a field or the guard of a quantifier over objects reads it, and no time
+binder; they read the heap only so, as no variable they read is not their binder; and no binder
+has a name the pass reserves. -/
 @[expose] def ConstraintsClosed (Γ : UnorderedProgram) : Prop :=
   ∀ c ∈ Γ.constrained, (∀ x ∈ LocExpr.hfvs c.constraint .current Γ.sfReads,
-    x.name = c.binder.name) ∧
-    ¬ pfx.isPrefixOf c.binder.name ∧ c.constraint.timePure = true
+    x.name = c.binder.name ∨ x = heapIdent) ∧
+    ¬ pfx.isPrefixOf c.binder.name ∧ c.constraint.timePure = true ∧
+    ∀ x ∈ LExpr.freeVars c.constraint, x.1.name = c.binder.name
 
 /-- Core's conjunction operator has no time binder. -/
 theorem timePure_boolAndOp :
@@ -3853,7 +3938,7 @@ theorem timePure_semConstrained_of {Γ : UnorderedProgram}
 binder, when the constraints of `Γ` are closed. -/
 theorem timePure_semConstrained {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ)
     {c : ConstrainedDecl} (hc : c ∈ semConstrained Γ) : c.constraint.timePure = true :=
-  timePure_semConstrained_of (fun c h => (hclosed c h).2.2) hc
+  timePure_semConstrained_of (fun c h => (hclosed c h).2.2.1) hc
 
 /-- The predicate of a constrained type on `e`, its constraints closed, reads only the variables
 of `e`. -/
@@ -3866,9 +3951,8 @@ theorem pred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {
   obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
   simp only at hae
   subst hae
-  rcases substFvars_freeVars _ _ (hclosed c hc).2.2 _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
-  · have hq3 := (hclosed c hc).1 x.1 (LocExpr.hfvs_noReads_sub _ _ _ _
-      (LocExpr.mem_hfvs_of_freeVars _ x (hclosed c hc).2.2 hm))
+  rcases substFvars_freeVars _ _ (hclosed c hc).2.2.1 _ hxa with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
+  · have hq3 := (hclosed c hc).2.2.2 x hm
     simp [List.lookup, hq3] at hl
   · simp only [List.mem_singleton] at hq
     subst hq
@@ -3907,8 +3991,7 @@ theorem semPred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ
     ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
     have hcl : x ∈ c₀.constraint.freeVars → x.1.name = c₀.binder.name := fun h =>
-      (hclosed c₀ hc₀).1 x.1 (LocExpr.hfvs_noReads_sub _ _ _ _
-        (LocExpr.mem_hfvs_of_freeVars _ x (hclosed c₀ hc₀).2.2 h))
+      (hclosed c₀ hc₀).2.2.2 x h
     split at hm
     · rename_i hk
       rcases freeVars_classAlloc _ _ _ _ hm with h | h | h
@@ -3922,18 +4005,28 @@ theorem semPred_freeVars {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ
     exact .inl hx'
 
 
-/-- The pass accepts only a program whose constraints read no variable but their binder. -/
+/-- The pass accepts only a program whose constraints read no variable but their binder and the
+heap. -/
 theorem run_constraintsClosed {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
     ConstraintsClosed Γ := by
   have h := (run_refChecks hrun).2.2.2.2
   simp only [constraintsClosed, openConstraint?, Option.isNone_iff_eq_none, List.find?_eq_none,
     Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false, Bool.and_eq_true, List.all_eq_true,
-    beq_iff_eq] at h
+    Bool.or_eq_true, beq_iff_eq] at h
   intro c hc
-  refine ⟨(h c hc).2, ?_, (h c hc).1⟩
+  refine ⟨(h c hc).1.2, ?_, (h c hc).1.1.1, (h c hc).2⟩
   exact run_names_off hrun _ (by
     simp only [List.mem_append]
     exact .inr (List.mem_flatMap.mpr ⟨c, hc, by simp⟩))
+
+/-- The pass accepts only a program whose constraints call no state-reading function. -/
+theorem run_constraintsNoCalls {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') :
+    ∀ c ∈ Γ.constrained, c.constraint.noCalls (opReads Γ.sfReads) = true := by
+  have h := (run_refChecks hrun).2.2.2.2
+  simp only [constraintsClosed, openConstraint?, Option.isNone_iff_eq_none, List.find?_eq_none,
+    Bool.not_eq_eq_eq_not, Bool.not_true, Bool.not_eq_false, Bool.and_eq_true, List.all_eq_true,
+    Bool.or_eq_true, beq_iff_eq] at h
+  exact fun c hc => (h c hc).1.1.2
 
 
 end -- public section

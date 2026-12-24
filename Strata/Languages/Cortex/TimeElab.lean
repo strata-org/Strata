@@ -60,9 +60,6 @@ public section
 
 /-! ## Stamps and the elaboration -/
 
-/-- The type of time stamps. -/
-@[expose] def stampTy : LMonoTy := .tcons "$Stamp" []
-
 /-- The type of the labels of custom stamps: Core's code-point strings. -/
 @[expose] def labelTy : LMonoTy := .tcons "cpString" []
 
@@ -147,7 +144,9 @@ the context: a variable `x` with `isMut x` reads `x̂` at the stamp, any other v
 a field or element read reads the heap function at the stamp; a call of a function that reads
 state passes `f$heap` the heap and the globals at the stamp. A time binder `e@t` is, with `mk`,
 the monad's redex `(λ h s. e h s) H t` of the heap function `H` of the context, and without `mk`
-the elaboration of `e` at the stamp `t`: the redex contracted. -/
+the elaboration of `e` at the stamp `t`: the redex contracted. A quantifier is guarded as the
+erasure guards it: over objects (`guardObj`), and by the range of its binder (`guardRangeAt`),
+both reading the heap function at the stamp. -/
 @[expose] def LocExpr.elabC (Γ : UnorderedProgram) (isMut : Core.CoreIdent → Bool) (mk : Bool) :
     LocExpr → List Bool → Option StateLabel → CExpr
   | .const m k, _, _ => .const m k
@@ -163,7 +162,8 @@ the elaboration of `e` at the stamp `t`: the redex contracted. -/
   | .quant m k n ty tr e, c, st =>
     .quant m k n (ty.map (eraseMono Γ)) (LocExpr.elabC Γ isMut mk tr (true :: c) st)
       (guardObj Γ ty k (atStamp (true :: c) st (heapAt (true :: c))) (.bvar m 0)
-        (LocExpr.elabC Γ isMut mk e (true :: c) st))
+        (guardRangeAt Γ ty k (atStamp (true :: c) st (heapAt (true :: c)))
+          (LocExpr.elabC Γ isMut mk e (true :: c) st)))
   | .app m f e, c, st => .app m (LocExpr.elabC Γ isMut mk f c st) (LocExpr.elabC Γ isMut mk e c st)
   | .ite m b t e, c, st =>
     .ite m (LocExpr.elabC Γ isMut mk b c st) (LocExpr.elabC Γ isMut mk t c st)
@@ -249,15 +249,6 @@ Core name `t.ident x` at the result type of `x̂`'s annotation. -/
   | .eq m a b => .eq m (name a) (name b)
   | e => e
 
-/-- Whether a term has no abstraction over `$Stamp`. -/
-@[expose] def stampAbsFree : CExpr → Bool
-  | .abs _ _ ty b => decide (ty ≠ some stampTy) && stampAbsFree b
-  | .app _ f a => stampAbsFree f && stampAbsFree a
-  | .quant _ _ _ _ tr b => stampAbsFree tr && stampAbsFree b
-  | .ite _ c t e => stampAbsFree c && stampAbsFree t && stampAbsFree e
-  | .eq _ a b => stampAbsFree a && stampAbsFree b
-  | _ => true
-
 mutual
 /-- Whether no abstraction of a Cortex expression has a type that erases to `$Stamp`. -/
 @[expose] def LocExpr.noStampBinder (Γ : UnorderedProgram) : LocExpr → Bool
@@ -279,6 +270,200 @@ mutual
   | .stateAt e _ => LocExpr.noStampBinder Γ e
 end
 
+
+/-! ## Maps of the ranges of binders -/
+
+section RangeMap
+variable (F : CExpr → CExpr)
+  (hop : ∀ m o ty, F (.op m o ty) = .op m o ty)
+  (hc : ∀ m c, F (.const m c) = .const m c)
+  (heq : ∀ m a b, F (.eq m a b) = .eq m (F a) (F b))
+  (h1 : ∀ m m' o ty a, F (.app m (.op m' o ty) a) = .app m (.op m' o ty) (F a))
+  (h2 : ∀ m m' m'' o ty a b,
+    F (.app m (.app m' (.op m'' o ty) a) b) = .app m (.app m' (.op m'' o ty) (F a)) (F b))
+  (hb0 : F (.bvar Core.coreLoc 0) = .bvar Core.coreLoc 0)
+  (hg : ∀ g : CExpr, g.closed = true → stampAbsFree g = true → LExpr.lcAt 1 g = true → F g = g)
+  (happ : ∀ g a : CExpr, g.closed = true → stampAbsFree g = true → LExpr.lcAt 1 g = true →
+    F (.app Core.coreLoc g a) = .app Core.coreLoc g (F a))
+include hop hc heq h1 h2 hb0 hg happ
+
+/-- A map of terms that keeps operators, constants, the bound variable of the binder and the
+constraints of ranges, maps the arguments of equations and of operators applied to one or two
+arguments, and maps the argument of a constraint of a range applied to the heap, maps the range of
+a binder (`rangeAt`) through its heap. -/
+theorem rangeAt_map (Γ : UnorderedProgram) (ty : Option LMonoTy) (h : CExpr) :
+    (rangeAt Γ ty h).map F = rangeAt Γ ty (F h) := by
+  have hor : ∀ (es : List CExpr) (e : CExpr),
+      F (es.foldl (boolOpT "Bool.Or") e) = (es.map F).foldl (boolOpT "Bool.Or") (F e) := by
+    intro es; induction es with
+    | nil => intro e; rfl
+    | cons a es ih =>
+      intro e
+      simp only [List.foldl_cons, List.map_cons, ih]
+      exact congrArg (List.foldl (boolOpT "Bool.Or") · _) (h2 ..)
+  have htag : ∀ ns, F (tagInT (.bvar Core.coreLoc 0) ns) = tagInT (.bvar Core.coreLoc 0) ns := by
+    intro ns; cases ns with
+    | nil => exact hc ..
+    | cons n ns =>
+      simp only [tagInT, List.map_cons, hor, List.map_map]
+      congr 1
+      · simp only [heq, tagOfT, apiCall, LExpr.mkApp, h1, hop, tagNameT, hb0]
+      · apply List.map_congr_left; intro n _
+        simp only [Function.comp_apply, heq, tagOfT, apiCall, LExpr.mkApp, h1, hop, tagNameT, hb0]
+  have hb : ∀ n a b, F (boolOpT n a b) = boolOpT n (F a) (F b) := fun _ _ _ => h2 ..
+  have hal : ∀ a b, F (allocatedT a b) = allocatedT (F a) (F b) := fun _ _ => h2 ..
+  have hnull : ∀ t, F (isNullT t (.bvar Core.coreLoc 0)) = isNullT t (.bvar Core.coreLoc 0) :=
+    fun _ => (h1 ..).trans (by rw [hb0]; rfl)
+  have hval : ∀ t, F (nullableValueT t (.bvar Core.coreLoc 0)) =
+      nullableValueT t (.bvar Core.coreLoc 0) := fun _ => (h1 ..).trans (by rw [hb0]; rfl)
+  unfold rangeAt rangeWith
+  split
+  · rfl
+  cases ty with
+  | none => rfl
+  | some t =>
+  cases t with
+  | ftvar => rfl
+  | bitvec => rfl
+  | tcons c args =>
+    dsimp only
+    split
+    · simp only [Option.map_some, nullRangeT, hb, hnull, hal, hval]
+    · split
+      · cases predRange Γ c with
+        | none => rfl
+        | some q =>
+          simp only [bind, Option.bind_some]
+          cases hp : conPart q h with
+          | none => rw [conPart_none hp]; rfl
+          | some r =>
+            obtain ⟨c', red, hok, rfl, hall⟩ := conPart_cases hp
+            simp only [rangeOk, Bool.and_eq_true] at hok
+            have hcF : F (conAt c' red h) = conAt c' red (F h) := by
+              cases red
+              · exact hg _ hok.1.1 hok.1.2 hok.2
+              · exact happ _ _ hok.1.1 hok.1.2 hok.2
+            rw [hall (F h)]
+            simp only [Option.bind_some]
+            split <;> simp only [Option.map_some, hb, hal, hb0, htag, hcF]
+      · rfl
+
+/-- A map as in `rangeAt_map` maps the guard of a body by the range of its binder
+(`guardRangeAt`) through its heap and its body. -/
+theorem guardRangeAt_map (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h b : CExpr) : F (guardRangeAt Γ ty k h b) = guardRangeAt Γ ty k (F h) (F b) := by
+  unfold guardRangeAt
+  rw [← rangeAt_map F hop hc heq h1 h2 hb0 hg happ]
+  cases rangeAt Γ ty h with
+  | none => rfl
+  | some g => cases k <;> exact h2 ..
+end RangeMap
+
+section RangeAll
+variable (P : CExpr → Bool)
+  (hop : ∀ m o ty, P (.op m o ty) = true)
+  (hc : ∀ m c, P (.const m c) = true)
+  (heq : ∀ m a b, P (.eq m a b) = (P a && P b))
+  (h1 : ∀ m m' o ty a, P (.app m (.op m' o ty) a) = P a)
+  (h2 : ∀ m m' m'' o ty a b, P (.app m (.app m' (.op m'' o ty) a) b) = (P a && P b))
+  (hb0 : P (.bvar Core.coreLoc 0) = true)
+  (hg : ∀ g : CExpr, g.closed = true → stampAbsFree g = true → LExpr.lcAt 1 g = true → P g = true)
+  (happ : ∀ g a : CExpr, g.closed = true → stampAbsFree g = true → LExpr.lcAt 1 g = true →
+    P (.app Core.coreLoc g a) = P a)
+include hop hc heq h1 h2 hb0 hg happ
+
+/-- A test of terms that holds of operators, constants, the bound variable of the binder and the
+constraints of ranges, and of equations and operators applied to one or two arguments when it
+holds of their arguments, holds of the range of a binder (`rangeAt`) when it holds of its heap. -/
+theorem rangeAt_all (Γ : UnorderedProgram) (ty : Option LMonoTy) {h r : CExpr}
+    (hh : P h = true) (hr : rangeAt Γ ty h = some r) : P r = true := by
+  have hor : ∀ (es : List CExpr) (e : CExpr), P e = true → (∀ a ∈ es, P a = true) →
+      P (es.foldl (boolOpT "Bool.Or") e) = true := by
+    intro es; induction es with
+    | nil => intro e he _; exact he
+    | cons a es ih =>
+      intro e he ha
+      exact ih _ ((h2 ..).trans (by simp [he, ha a (.head _)])) fun x hx => ha x (.tail _ hx)
+  have heqt : ∀ n, P (.eq Core.coreLoc (tagOfT (.bvar Core.coreLoc 0)) (tagNameT n)) = true :=
+    fun n => (heq ..).trans (by
+      rw [show P (tagOfT (.bvar Core.coreLoc 0)) = P (.bvar Core.coreLoc 0) from h1 ..,
+        show P (tagNameT n : CExpr) = true from hop ..]
+      simp [hb0])
+  have htag : ∀ ns, P (tagInT (.bvar Core.coreLoc 0) ns) = true := by
+    intro ns; cases ns with
+    | nil => exact hc ..
+    | cons n ns =>
+      simp only [tagInT, List.map_cons]
+      exact hor _ _ (heqt n) fun a ha => by
+        obtain ⟨n', -, rfl⟩ := List.mem_map.1 ha; exact heqt n'
+  have hal : P (allocatedT h (.bvar Core.coreLoc 0)) = true := (h2 ..).trans (by simp [hh, hb0])
+  have hn1 : ∀ t, P (isNullT t (.bvar Core.coreLoc 0)) = true := fun _ => (h1 ..).trans hb0
+  have hv1 : ∀ t, P (nullableValueT t (.bvar Core.coreLoc 0)) = true := fun _ => (h1 ..).trans hb0
+  have hcr : ∀ ns, P (boolOpT "Bool.And" (allocatedT h (.bvar Core.coreLoc 0))
+      (tagInT (.bvar Core.coreLoc 0) ns)) = true := fun ns => (h2 ..).trans (by simp [hal, htag])
+  unfold rangeAt rangeWith at hr
+  split at hr
+  · cases hr
+  split at hr
+  · dsimp only at hr
+    split at hr
+    · simp only [Option.some.injEq] at hr
+      subst hr
+      refine (h2 ..).trans ?_
+      simp only [Bool.and_eq_true]
+      exact ⟨hn1 _, (h2 ..).trans (by simp [hh, hv1])⟩
+    · split at hr
+      · simp only [bind, Option.bind_eq_some_iff] at hr
+        obtain ⟨q, -, g', hp, hr⟩ := hr
+        obtain ⟨c', red, hok, rfl, -⟩ := conPart_cases hp
+        simp only [rangeOk, Bool.and_eq_true] at hok
+        have hgq : P (conAt c' red h) = true := by
+          cases red
+          · exact hg _ hok.1.1 hok.1.2 hok.2
+          · exact (happ _ _ hok.1.1 hok.1.2 hok.2).trans hh
+        split at hr <;> simp only [Option.some.injEq] at hr <;> subst hr
+        · exact (h2 ..).trans (by simp [hcr, hgq])
+        · exact hgq
+      · cases hr
+  · cases hr
+
+/-- A test as in `rangeAt_all` holds of a body guarded by the range of its binder
+(`guardRangeAt`) when it holds of its heap and its body. -/
+theorem guardRangeAt_all (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    {h b : CExpr} (hh : P h = true) (hb : P b = true) : P (guardRangeAt Γ ty k h b) = true := by
+  unfold guardRangeAt
+  cases hr : rangeAt Γ ty h with
+  | none => exact hb
+  | some g =>
+    have := rangeAt_all P hop hc heq h1 h2 hb0 hg happ Γ ty hh hr
+    cases k <;> exact (h2 ..).trans (by simp [this, hb])
+end RangeAll
+
+/-- Substitution at an index `j` keeps a term whose loose bound variables are below `k ≤ j`. -/
+theorem betaReduceK_of_lcAt (sb : Core.ExpressionMetadata → CExpr) :
+    ∀ (g : CExpr) (k j : Nat), LExpr.lcAt k g = true → k ≤ j → LExpr.betaReduceK j sb g = g
+  | .const .., _, _, _, _ | .op .., _, _, _, _ => by simp
+  | .bvar m i, k, j, h, hk => by
+    simp only [LExpr.lcAt, decide_eq_true_eq] at h
+    simp [show i ≠ j by omega, show ¬ j < i by omega]
+  | .read .., _, _, _, _ => by simp
+  | .abs m n ty b, k, j, h, hk => by
+    simp only [LExpr.lcAt] at h
+    simp [betaReduceK_of_lcAt sb b (k + 1) (j + 1) h (by omega)]
+  | .quant m q n ty tr b, k, j, h, hk => by
+    simp only [LExpr.lcAt, Bool.and_eq_true] at h
+    simp [betaReduceK_of_lcAt sb tr (k + 1) (j + 1) h.1 (by omega),
+      betaReduceK_of_lcAt sb b (k + 1) (j + 1) h.2 (by omega)]
+  | .app m f a, k, j, h, hk => by
+    simp only [LExpr.lcAt, Bool.and_eq_true] at h
+    simp [betaReduceK_of_lcAt sb f k j h.1 hk, betaReduceK_of_lcAt sb a k j h.2 hk]
+  | .ite m c t e, k, j, h, hk => by
+    simp only [LExpr.lcAt, Bool.and_eq_true] at h
+    simp [betaReduceK_of_lcAt sb c k j h.1.1 hk,
+      betaReduceK_of_lcAt sb t k j h.1.2 hk, betaReduceK_of_lcAt sb e k j h.2 hk]
+  | .eq m a b, k, j, h, hk => by
+    simp only [LExpr.lcAt, Bool.and_eq_true] at h
+    simp [betaReduceK_of_lcAt sb a k j h.1 hk, betaReduceK_of_lcAt sb b k j h.2 hk]
 
 /-! ## Contracting the monad's redex: the substitution lemma -/
 
@@ -348,6 +533,21 @@ private theorem sub_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : 
     sub t c d (guardObj Γ ty k h o b) = guardObj Γ ty k (sub t c d h) (sub t c d o) (sub t c d b) :=
   guardObj_map (sub t c d) (by simp [sub]) (by simp [sub]) (by simp [sub]) (by simp [sub])
     (by simp [sub]) Γ ty k h o b
+
+/-- `sub` under the binder of a quantifier maps the guard of its body by the range of its binder
+through the heap and the body: a range has no loose bound variable but the binder's. -/
+private theorem sub_guardRangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h b : CExpr) :
+    sub t c (d + 1) (guardRangeAt Γ ty k h b) =
+      guardRangeAt Γ ty k (sub t c (d + 1) h) (sub t c (d + 1) b) :=
+  guardRangeAt_map (sub t c (d + 1)) (by simp [sub]) (by simp [sub]) (by simp [sub])
+    (by simp [sub]) (by simp [sub]) (by simp [sub])
+    (fun g _ _ hl => by
+      simp only [sub, betaReduceK_of_lcAt _ g 1 (d + 1 + 1) hl (by omega),
+        betaReduceK_of_lcAt _ g 1 (d + 1) hl (by omega)])
+    (fun g a _ _ hl => by
+      simp only [sub, LExpr.betaReduceK, betaReduceK_of_lcAt _ g 1 (d + 1 + 1) hl (by omega),
+        betaReduceK_of_lcAt _ g 1 (d + 1) hl (by omega)]) Γ ty k h b
 
 /-- `sub` keeps a free variable. -/
 @[simp] private theorem sub_read (x ty) : sub t c d (.read m x ty) = .read m x ty := by simp [sub]
@@ -421,7 +621,7 @@ private theorem LocExpr.sub_elabC (Γ isMut t c) :
     have h4 := sub_bIdx t c (d + 1) m 0
     rw [sub_heapAt] at h3
     simp only [List.replicate_succ, List.cons_append, bIdx] at h1 h2 h3 h4
-    simp [LocExpr.elabC, h1, h2, sub_guardObj, h3, h4]
+    simp [LocExpr.elabC, h1, h2, sub_guardObj, sub_guardRangeAt, h3, h4]
   | .app _ f e, d, st => by
     simp [LocExpr.elabC, LocExpr.sub_elabC Γ isMut t c f d st,
       LocExpr.sub_elabC Γ isMut t c e d st]
@@ -498,6 +698,15 @@ theorem stampAbsFree_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k :
     (fun _ _ _ _ _ => by simp [stampAbsFree]) (fun _ _ _ _ _ _ _ => by simp [stampAbsFree])
     Γ ty k hh ho hb
 
+/-- A body guarded by the range of its binder (`guardRangeAt`) has no abstraction over `$Stamp`
+when its heap and the body have none. -/
+theorem stampAbsFree_guardRangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    {h b : CExpr} (hh : stampAbsFree h) (hb : stampAbsFree b) :
+    stampAbsFree (guardRangeAt Γ ty k h b) :=
+  guardRangeAt_all stampAbsFree (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => by simp [stampAbsFree]) (fun _ _ _ _ _ _ _ => by simp [stampAbsFree]) rfl
+    (fun _ _ h _ => h) (fun _ _ _ hs _ => by simp [stampAbsFree, hs]) Γ ty k hh hb
+
 mutual
 /-- The elaboration that builds no redex has no abstraction over `$Stamp`, for an expression
 with no binder whose type erases to `$Stamp`. -/
@@ -516,7 +725,8 @@ theorem LocExpr.stampAbsFree_elabC (Γ isMut) :
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
     simp only [LocExpr.elabC, stampAbsFree, LocExpr.stampAbsFree_elabC Γ isMut tr _ st h.1,
       Bool.true_and]
-    exact stampAbsFree_guardObj Γ _ _ (by simp) rfl (LocExpr.stampAbsFree_elabC Γ isMut e _ st h.2)
+    exact stampAbsFree_guardObj Γ _ _ (by simp) rfl (stampAbsFree_guardRangeAt Γ _ _ (by simp)
+      (LocExpr.stampAbsFree_elabC Γ isMut e _ st h.2))
   | .app _ f e, c, st, h => by
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
     simp [LocExpr.elabC, stampAbsFree, LocExpr.stampAbsFree_elabC Γ isMut f c st h.1,
@@ -616,6 +826,14 @@ private theorem norm_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k :
   guardObj_map norm (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
     (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ ty k h o b
 
+/-- Normalization maps the guard of a body by the range of its binder through its parts. -/
+private theorem norm_guardRangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h b : CExpr) :
+    norm (guardRangeAt Γ ty k h b) = guardRangeAt Γ ty k (norm h) (norm b) :=
+  guardRangeAt_map norm (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) rfl (fun g _ hs _ => norm_of g hs)
+    (fun g _ _ hs _ => by rw [norm, norm_of g hs, normApp_of _ _ _ hs]) Γ ty k h b
+
 /-- A value at the ambient stamp is in normal form when the value has no abstraction. -/
 @[simp] private theorem norm_atStamp (c st x) (h : stampAbsFree x) :
     norm (atStamp c st x) = atStamp c st x := norm_of _ (by simpa using h)
@@ -636,8 +854,8 @@ theorem LocExpr.norm_elabC (Γ isMut) : ∀ (e : LocExpr) (c : List Bool) (st : 
     simp [LocExpr.elabC, LocExpr.norm_elabC Γ isMut e _ st h.2]
   | .quant _ _ _ _ tr e, c, st, h => by
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
-    simp [LocExpr.elabC, norm, norm_guardObj, LocExpr.norm_elabC Γ isMut tr _ st h.1,
-      LocExpr.norm_elabC Γ isMut e _ st h.2]
+    simp [LocExpr.elabC, norm, norm_guardObj, norm_guardRangeAt,
+      LocExpr.norm_elabC Γ isMut tr _ st h.1, LocExpr.norm_elabC Γ isMut e _ st h.2]
   | .app _ f e, c, st, h => by
     simp only [LocExpr.noStampBinder, Bool.and_eq_true] at h
     simp [LocExpr.elabC, LocExpr.norm_elabC Γ isMut f c st h.1,
@@ -1043,6 +1261,37 @@ private theorem name_guardObj (Γ : UnorderedProgram) (ty : Option LMonoTy) (k :
   guardObj_map name (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
     (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ ty k h o b
 
+/-- A term with no free variable is its own naming: naming acts only on reads. -/
+private theorem name_of_closed : ∀ g : CExpr, g.freeVars = [] → name g = g
+  | .const .., _ | .op .., _ | .bvar .., _ => rfl
+  | .read .., h => by simp at h
+  | .abs m n ty b, h => by
+    simp only [LExpr.freeVars] at h; simp only [name, name_of_closed b h]
+  | .quant m k n ty tr b, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    simp only [name, name_of_closed tr h.1, name_of_closed b h.2]
+  | .app m f a, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    have hn : NotRead f := fun _ _ _ hf => by subst hf; simp at h
+    rw [name_app_of _ _ _ hn, name_of_closed f h.1, name_of_closed a h.2]
+  | .ite m c t e, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    simp only [name, name_of_closed c h.1.1, name_of_closed t h.1.2, name_of_closed e h.2]
+  | .eq m a b, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    simp only [name, name_of_closed a h.1, name_of_closed b h.2]
+
+/-- Naming maps the guard of a body by the range of its binder through its parts. -/
+private theorem name_guardRangeAt (Γ : UnorderedProgram) (ty : Option LMonoTy) (k : QuantifierKind)
+    (h b : CExpr) :
+    name (guardRangeAt Γ ty k h b) = guardRangeAt Γ ty k (name h) (name b) :=
+  guardRangeAt_map name (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+    (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) rfl
+    (fun g hc _ _ => name_of_closed g (List.isEmpty_iff.mp hc))
+    (fun g a hc _ _ => by
+      have hn : NotRead g := fun _ _ _ hf => by subst hf; simp [LExpr.closed] at hc
+      rw [name_app_of _ _ _ hn, name_of_closed g (List.isEmpty_iff.mp hc)]) Γ ty k h b
+
 /-- Naming `x̂ t`. -/
 private theorem name_atStamp_read (m : Core.ExpressionMetadata) (c : List Bool) (x : Core.CoreIdent)
     (ann : Option LMonoTy) (t : StateLabel) :
@@ -1094,12 +1343,13 @@ theorem LocExpr.name_elabC (Γ : UnorderedProgram) : ∀ (e : LocExpr) (d : Nat)
   | .abs _ _ _ e, d, t => by
     have := LocExpr.name_elabC Γ e (d + 1) t
     simp only [List.replicate_succ] at this; simp [LocExpr.elabC, LocExpr.lower, name, this]
-  | .quant _ _ _ _ tr e, d, t => by
+  | .quant _ k _ ty tr e, d, t => by
     have h1 := LocExpr.name_elabC Γ tr (d + 1) t
     have h2 := LocExpr.name_elabC Γ e (d + 1) t
     have h3 := heapAt_rep (d + 1)
     simp only [List.replicate_succ] at h1 h2 h3
-    simp [LocExpr.elabC, LocExpr.lower, name, name_guardObj, h1, h2, h3, hatHeap, name_atStamp_read]
+    simp [LocExpr.elabC, LocExpr.lower, name, name_guardObj, name_guardRangeAt, h1, h2, h3,
+      hatHeap, name_atStamp_read, guardRange_eq_guardRangeAt]
   | .app _ f e, d, t => by
     simp only [LocExpr.elabC, LocExpr.lower]
     rw [name_app_of _ _ _ (LocExpr.elabC_notRead Γ _ f _), LocExpr.name_elabC Γ f d t,
@@ -1308,6 +1558,30 @@ private theorem stampedReads_app_of (m : Core.ExpressionMetadata) (F a : CExpr) 
     stampedReads (.app m F a) = (stampedReads F && stampedReads a) := by
   cases F <;> first | rfl | exact absurd rfl (h _ _ _)
 
+/-- A term with no free variable has every read stamped: it has none. -/
+private theorem stampedReads_of_closed : ∀ g : CExpr, g.freeVars = [] → stampedReads g = true
+  | .const .., _ | .op .., _ | .bvar .., _ => rfl
+  | .read .., h => by simp at h
+  | .abs m n ty b, h => by
+    simp only [LExpr.freeVars] at h; simp only [stampedReads, stampedReads_of_closed b h]
+  | .quant m k n ty tr b, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    simp only [stampedReads, stampedReads_of_closed tr h.1, stampedReads_of_closed b h.2,
+      Bool.and_self]
+  | .app m f a, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    have hn : NotRead f := fun _ _ _ hf => by subst hf; simp at h
+    rw [stampedReads_app_of _ _ _ hn, stampedReads_of_closed f h.1, stampedReads_of_closed a h.2]
+    rfl
+  | .ite m c t e, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    simp only [stampedReads, stampedReads_of_closed c h.1.1, stampedReads_of_closed t h.1.2,
+      stampedReads_of_closed e h.2, Bool.and_self]
+  | .eq m a b, h => by
+    simp only [LExpr.freeVars, List.append_eq_nil_iff] at h
+    simp only [stampedReads, stampedReads_of_closed a h.1, stampedReads_of_closed b h.2,
+      Bool.and_self]
+
 /-- `stampedReads` of an iterated application of a non-read. -/
 private theorem stampedReads_mkApp (m : Core.ExpressionMetadata) (as : List CExpr) :
     ∀ F : CExpr, NotRead F →
@@ -1348,9 +1622,18 @@ theorem LocExpr.stampedReads_elabC (Γ : UnorderedProgram) :
     have h3 := heapAt_rep (d + 1)
     simp only [List.replicate_succ] at h1 h2 h3
     simp only [LocExpr.elabC, stampedReads, h1, Bool.true_and]
+    have hH : stampedReads (atStamp (true :: List.replicate d true) (some t)
+        (heapAt (true :: List.replicate d true))) = true := by
+      simp [h3, hatHeap, stampedReads_atStamp_read, hatAnnOk]
     exact guardObj_all stampedReads (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
-      (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ _ _
-      (by simp [h3, hatHeap, stampedReads_atStamp_read, hatAnnOk]) rfl h2
+      (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) Γ _ _ hH rfl
+      (guardRangeAt_all stampedReads (fun _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
+        (fun _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ _ => rfl) rfl
+        (fun g hc _ _ => stampedReads_of_closed g (List.isEmpty_iff.mp hc))
+        (fun g a hc _ _ => by
+          have hn : NotRead g := fun _ _ _ hf => by subst hf; simp [LExpr.closed] at hc
+          rw [stampedReads_app_of _ _ _ hn, stampedReads_of_closed g (List.isEmpty_iff.mp hc),
+            Bool.true_and]) Γ _ _ hH h2)
   | .app _ f e, d, t => by
     simp only [LocExpr.elabC]
     rw [stampedReads_app_of _ _ _ (LocExpr.elabC_notRead Γ _ f _),

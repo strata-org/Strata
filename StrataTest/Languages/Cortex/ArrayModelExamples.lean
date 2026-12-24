@@ -914,6 +914,13 @@ private theorem initEnvWF_arrVar (params : Core.Logic.InitEnvWFParams) :
     obtain ⟨a, g, n⟩ := y
     obtain ⟨h0, h1, -⟩ := of_decide_eq_true hy
     have h1' : a < 0 := h1
+    exact absurd h1' (by omega),
+    [], fun o ho ha => by
+    obtain ⟨y, rfl⟩ := ofTy ho
+    have hy := bool_inj ((allocated_eval heap₀ y).symm.trans ha)
+    obtain ⟨a, g, n⟩ := y
+    obtain ⟨h0, h1, -⟩ := of_decide_eq_true hy
+    have h1' : a < 0 := h1
     exact absurd h1' (by omega)⟩
   entryRefsBound p _ hin x hx := by
     simp only [arrVarFrame, List.map_eq_nil_iff] at hin

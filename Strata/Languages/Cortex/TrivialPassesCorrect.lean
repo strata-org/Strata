@@ -169,7 +169,8 @@ theorem eraseMono_procs : eraseMono { Γ with procedures := ps } = eraseMono Γ 
 
 /-- The erasure of expressions reads no procedure. -/
 theorem eraseExpr_procs : eraseExpr { Γ with procedures := ps } = eraseExpr Γ :=
-  funext (LocExpr.lower_congr eraseMono_procs (fun _ => rfl) rfl rfl)
+  funext (LocExpr.lower_congr eraseMono_procs (fun _ => rfl) rfl rfl
+    (quantRange_congr eraseMono_procs rfl rfl rfl))
 
 /-- The erasure of type schemes reads no procedure. -/
 theorem eraseTy_procs : eraseTy { Γ with procedures := ps } = eraseTy Γ := by
@@ -178,6 +179,7 @@ theorem eraseTy_procs : eraseTy { Γ with procedures := ps } = eraseTy Γ := by
 /-- The read sets of the operators and binders read no procedure. -/
 theorem sfReads_procs : ({ Γ with procedures := ps } : UnorderedProgram).sfReads = Γ.sfReads :=
   UnorderedProgram.sfReads_congr rfl (binderTags_congr eraseMono_procs rfl)
+    (quantRange_congr eraseMono_procs rfl rfl rfl)
 
 /-- The erasure of base commands reads no procedure. -/
 theorem eraseCmd_procs : eraseCmd { Γ with procedures := ps } = eraseCmd Γ := by
@@ -309,6 +311,29 @@ theorem checkEvents_procs : checkEvents { Γ with procedures := ps } = checkEven
 /-- The checks of a constraint read no procedure. -/
 theorem checkOf_procs : checkOf { Γ with procedures := ps } = checkOf Γ := rfl
 
+/-- The assumption at a read reads no procedure. -/
+theorem readCheckOf_procs : readCheckOf { Γ with procedures := ps } = readCheckOf Γ :=
+  readCheckOf_congr rfl rfl eraseExpr_procs
+
+/-- The type a read assumes reads no procedure. -/
+theorem readTy_procs : readTy { Γ with procedures := ps } = readTy Γ :=
+  readTy_congr rfl rfl eraseExpr_procs
+
+/-- The assumption after a nondeterministic write reads no procedure. -/
+theorem havocCheck_procs : havocCheck { Γ with procedures := ps } = havocCheck Γ := by
+  funext vars x md; simp only [havocCheck, readCheckOf_procs]
+
+/-- A base command with its check reads no procedure. -/
+theorem checkedBaseCmd_procs : checkedBaseCmd { Γ with procedures := ps } = checkedBaseCmd Γ := by
+  funext vars c
+  unfold checkedBaseCmd
+  simp only [havocCheck_procs]
+  rfl
+
+/-- The check of a cast reads no procedure. -/
+theorem castCheckOf_procs : castCheckOf { Γ with procedures := ps } = castCheckOf Γ := by
+  funext m t e md; cases m <;> simp only [castCheckOf, checkOf_procs, readCheckOf_procs]
+
 /-- The checks before an allocation read no procedure. -/
 theorem newChecks_procs : newChecks { Γ with procedures := ps } = newChecks Γ := by
   funext; simp only [newChecks, listedFields_procs, checkOf_procs]
@@ -316,7 +341,7 @@ theorem newChecks_procs : newChecks { Γ with procedures := ps } = newChecks Γ 
 /-- The checked constraint of a type reads no procedure. -/
 theorem checkedConstraint_procs :
     CheckedConstraint { Γ with procedures := ps } = CheckedConstraint Γ := by
-  funext; simp only [CheckedConstraint, eraseExpr_procs]
+  funext; simp only [CheckedConstraint, eraseExpr_procs, readTy_procs]
 
 /-- That the fields of an object meet their constraints reads no procedure. -/
 theorem objConstrained_procs :
@@ -363,7 +388,8 @@ parameters. -/
 theorem checkedCmd_procs (hpc : procConstrained { Γ with procedures := ps } =
     procConstrained Γ) : checkedCmd { Γ with procedures := ps } = checkedCmd Γ := by
   funext vars c
-  cases c <;> simp only [checkedCmd, callPreChecks, callPostChecks, hpc, newChecks_procs] <;> rfl
+  cases c <;> simp only [checkedCmd, callPreChecks, callPostChecks, hpc, newChecks_procs,
+    readCheckOf_procs, castCheckOf_procs, checkedBaseCmd_procs] <;> rfl
 
 /-- The CFG that runs a frame reads the procedures only through their constrained parameters. -/
 theorem frCfg_procs (hpc : procConstrained { Γ with procedures := ps } = procConstrained Γ) :

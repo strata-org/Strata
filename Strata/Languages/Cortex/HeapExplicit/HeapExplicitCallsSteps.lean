@@ -80,7 +80,7 @@ theorem SRel.setExn {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ide
     (e : Option SemValue) : SRel Γ f ann ts rv { s with exn := e } { s' with exn := e } :=
   ⟨⟨hs.rel.factory, hs.rel.offHeap, hs.rel.heap, hs.rel.temps, rfl, hs.rel.outHeap,
     hs.rel.outAlloc, hs.rel.times⟩, hs.safe, hs.heapTy, hs.refs, hs.typed, hs.noHeap,
-      hs.constrained⟩
+      hs.constrained, hs.finite⟩
 
 /-- Binding a variable without the prefix `$heap`, declared and assumed safe only at
 `$Composite`, to a safe object in both stores keeps related states, which then record no
@@ -100,7 +100,7 @@ theorem SRel.update {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ide
   refine ⟨⟨hs.rel.factory, fun y hy => ?_, ?_, fun p hp => ?_, rfl, hs.rel.outHeap,
     hs.rel.outAlloc, hs.rel.times⟩,
     ⟨hf, hss.update hsv, hcl⟩, hs.heapTy, fun y m hy => ⟨(hs.refs y m hy).1, fun u hu => ?_⟩,
-    fun y u m hu hm => ?_, fun y hy => ?_, hs.constrained⟩
+    fun y u m hu hm => ?_, fun y hy => ?_, hs.constrained, hs.finite⟩
   · simp only [SemanticStore.update]; split
     · rfl
     · exact hs.rel.offHeap y hy
@@ -146,7 +146,8 @@ theorem SRel.write {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Iden
     hs.heapTy, hf ▸ RefsHold.keeps (hf ▸ hs.refs) hkt fun y _ _ hy u hu => by
       simp [hnew _ hy, hy] at hu,
     hf ▸ TypedStore.keeps (hf ▸ hs.typed) hkt fun y u _ hy hu => by simp [hnew _ hy, hy] at hu,
-    fun y hy => (hrest y fun he => hx (he ▸ hy)).trans (hs.noHeap y hy), hs.constrained⟩
+    fun y hy => (hrest y fun he => hx (he ▸ hy)).trans (hs.noHeap y hy), hs.constrained,
+    hs.finite⟩
 
 /-- Related states have final stores that agree on the input's names. -/
 theorem SRel.agree {Γ : UnorderedProgram} {f : Fac} {ann : Core.Expression.Ident → Option LMonoTy}

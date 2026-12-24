@@ -870,12 +870,15 @@ private theorem notTest_of_name {x y : Core.Expression.Ident} (h : x.name = y.na
 /-- No constraint names the test variable. -/
 theorem RunCtx.constraint_ne (hc : RunCtx Γ) {c : ConstrainedDecl} (hcm : c ∈ Γ.constrained)
     {x : Core.Expression.Ident} (hx : x ∈ c.binder :: HasFvars.getFvars (P := CortexExpression)
-      c.constraint) : NotTest x :=
-  notTest_of (hc.names _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _
-    (List.mem_flatMap.2 ⟨c, hcm, List.mem_map_of_mem (by
+      c.constraint) : NotTest x := by
+  by_cases hne : x = heapIdent
+  · rw [hne]; exact notTest_heap
+  exact notTest_of (hc.names _ (List.mem_append_left _ (List.mem_append_left _
+    (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hcm, List.mem_map_of_mem (by
       rcases List.mem_cons.1 hx with rfl | h
       · exact .head _
-      · exact .tail _ (LocExpr.fvs_sub_hfvs _ _ (hc.constrPure c hcm) h))⟩)))))
+      · exact .tail _ (List.mem_filter.2 ⟨LocExpr.fvs_sub_hfvs _ _ (hc.constrPure c hcm) h,
+          by simpa using hne⟩))⟩)))))
 
 /-- A variable of a constraint the relation checks (`semConstrained`) is not the test
 variable. -/
@@ -939,6 +942,25 @@ theorem RunCtx.checkOf_ok (hc : RunCtx Γ) {a : Bool} {t : String} {e : Expr} {m
           simp only [IRCmd.exprs, List.mem_singleton] at he'; subst he'; exact hq')
         nofun nofun (by simpa [IRCmd.exprs] using hqp)
 
+/-- The assumption at a read of an expression that does not name the test variable does not name
+it. -/
+theorem RunCtx.readCheckOf_ok (hc : RunCtx Γ) {t : String} {e : Expr} {md : MD}
+    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, NotTest x)
+    (hp : e.timePure = true) : ∀ c ∈ readCheckOf (Cx Γ) t e md, NoTest (Cx Γ) (.cmd c) := by
+  intro c hcm
+  obtain ⟨u, -, hcm⟩ := mem_readCheckOf hcm
+  exact hc.checkOf_ok he hp c hcm
+
+/-- The check of a cast of an expression that does not name the test variable does not name
+it. -/
+theorem RunCtx.castCheckOf_ok (hc : RunCtx Γ) {t : String} {e : Expr} {md : MD}
+    (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, NotTest x)
+    (hp : e.timePure = true) (m : CastMode) :
+    ∀ c ∈ castCheckOf (Cx Γ) m t e md, NoTest (Cx Γ) (.cmd c) := by
+  cases m
+  · exact hc.checkOf_ok he hp
+  · exact hc.readCheckOf_ok he hp
+
 /-- A variable other than the test variable, as an expression, does not name it. -/
 private theorem mkFvar_ok {x : Core.Expression.Ident} (hx : NotTest x) :
     ∀ y ∈ HasFvars.getFvars (P := CortexExpression) (mkFvar x.name), NotTest y := by
@@ -956,6 +978,15 @@ theorem RunCtx.checkVar_ok (hc : RunCtx Γ) {vars : List (String × String)} {a 
   split at hcm
   · exact hc.checkOf_ok (mkFvar_ok hx) rfl c hcm
   · cases hcm
+
+/-- The assumption after a nondeterministic write of a variable other than the test variable does
+not name it. -/
+theorem RunCtx.havocCheck_ok (hc : RunCtx Γ) {vars : List (String × String)}
+    {x : Core.Expression.Ident} {md : MD} (hx : NotTest x) :
+    ∀ c ∈ havocCheck (Cx Γ) vars x md, NoTest (Cx Γ) (.cmd c) := by
+  intro c hcm
+  obtain ⟨_, u, -, -, hcm⟩ := mem_havocCheck hcm
+  exact hc.checkOf_ok (mkFvar_ok hx) rfl c hcm
 
 /-- A check guarded by a variable other than the test variable does not name it when the check
 does not. -/
@@ -1065,7 +1096,7 @@ theorem RunCtx.checkedCmd_ok (hc : RunCtx Γ) {vars : List (String × String)} {
         · exact ⟨hok, rfl⟩
         · refine hmap _ (fun b hb => ?_) hc'
           rcases List.mem_append.1 hb with hb | hb
-          · exact hc.checkOf_ok (mkFvar_ok hxt) rfl b hb
+          · exact hc.readCheckOf_ok (mkFvar_ok hxt) rfl b hb
           · split at hb
             · cases hb
             · exact hc.checkVar_ok hxt b hb
@@ -1086,7 +1117,10 @@ theorem RunCtx.checkedCmd_ok (hc : RunCtx Γ) {vars : List (String × String)} {
            · exact hok
            · first
              | exact hc.checkVar_ok (hok.2.2.1 _ (.head _)) _ hb'
-             | exact hc.checkVar_ok (hok.2.1 _ (by simp [IRCmd.updated, Location.assigned])) _ hb')
+             | exact hc.checkVar_ok (hok.2.1 _ (by simp [IRCmd.updated, Location.assigned])) _ hb'
+             | exact hc.havocCheck_ok (hok.2.2.1 _ (.head _)) _ hb'
+             | exact hc.havocCheck_ok (hok.2.1 _ (by simp [IRCmd.updated, Location.assigned])) _
+                 hb')
     all_goals (simp only [List.mem_singleton] at hc'; subst hc'; exact ⟨hok, by rw [← hcb]; rfl⟩)
   | instanceOf x o t md =>
     simp only [checkedCmd] at hc'
@@ -1122,7 +1156,7 @@ theorem RunCtx.checkedCmd_ok (hc : RunCtx Γ) {vars : List (String × String)} {
       · simpa [IRCmd.exprs, Location.exprs] using hok.2.2.2.1 rfl
     · refine hmap _ (fun b hb => ?_) hc'
       rcases List.mem_append.1 hb with hb | hb
-      · exact hc.checkOf_ok (mkFvar_ok hxt) rfl b hb
+      · exact hc.castCheckOf_ok (mkFvar_ok hxt) rfl _ b hb
       · split at hb
         · cases hb
         · exact hc.checkVar_ok hxt b hb
@@ -1146,7 +1180,7 @@ theorem RunCtx.checkedCmd_ok (hc : RunCtx Γ) {vars : List (String × String)} {
     · exact ⟨hok, rfl⟩
     · refine hmap _ (fun b hb => ?_) hc'
       rcases List.mem_append.1 hb with hb | hb
-      · exact hc.checkOf_ok (mkFvar_ok hxt) rfl b hb
+      · exact hc.readCheckOf_ok (mkFvar_ok hxt) rfl b hb
       · split at hb
         · cases hb
         · exact hc.checkVar_ok hxt b hb
@@ -1448,7 +1482,7 @@ theorem RunCtx.start (hc : RunCtx Γ) {b : Body} {fr' : Fr} (hfb' : fr'.body = l
     have hcmds : fr'.blockCmds (Cx' Γ) (initBlock b.cfg.entry) =
         [.cmd (.init testId (mono .bool) .nondet .empty)] := by
       rw [blockCmds_eq]
-      simp [initBlock, exitsOf, checkedCmd, checkedBaseCmd, checkVar,
+      simp [initBlock, exitsOf, checkedCmd, checkedBaseCmd, havocCheck,
         show testId.name = testVar from rfl, hvT]
     have hfetch : Step' Γ (.atBlock (fr'.cfg (Cx' Γ)) entryLabel s₀) []
         (.inBlock (fr'.cfg (Cx' Γ)) entryLabel [.cmd (.init testId (mono .bool) .nondet .empty)]

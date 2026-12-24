@@ -218,8 +218,9 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
   subst hf' hσ'
   rcases ρ₀ with ⟨σ₀, f⟩
   have hH := entryHeap_spec hwf
-  simp only at hH hsafe hcl hcon
-  generalize hHdef : entryHeap f σ₀ = H at hH hsafe hcl hcon
+  have hfin := entryHeap_finite hwf
+  simp only at hH hsafe hcl hcon hfin
+  generalize hHdef : entryHeap f σ₀ = H at hH hsafe hcl hcon hfin
   have hne : ∀ x : Core.Expression.Ident, ¬ pfx.isPrefixOf x.name → x ≠ ident heapVar :=
     fun x hx he => hx (he ▸ pfx_heapVar)
   have hOff : OffHeap σ₀ (σ₀.update (ident heapVar) H) := fun x hx => by
@@ -299,7 +300,7 @@ theorem entry_start {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ')
         simp [SemanticStore.update, hne]) (hnoHeap _ (heapIdent_eq ▸ pfx_heapVar))
         (by simp [SemanticStore.update, heapIdent_eq])⟩, ⟨rfl, hss, hcl⟩, hH.1,
       fun y m hy => TypedStore.refs hrun hp hb (initial_typed hwf hfp) y m (hrp y m hy),
-      initial_typed hwf hfp, hnoHeap, hcon⟩
+      initial_typed hwf hfp, hnoHeap, hcon, hfin⟩
     obtain ⟨u, hu, hut⟩ := htemps q hq
     refine ⟨u, hu, ?_⟩
     rw [temp_erase hrun hq]; exact hut

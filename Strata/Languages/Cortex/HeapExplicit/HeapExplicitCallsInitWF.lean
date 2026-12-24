@@ -251,18 +251,22 @@ theorem semPred_hfvs {Γ : UnorderedProgram} (hclosed : ConstraintsClosed Γ) {n
   rcases substFvars_hfvs' _ _ (timePure_semConstrained hclosed hc) x hxa
     with ⟨hm, hl⟩ | ⟨q, hq, hx'⟩
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-    have hcl : x ∈ LocExpr.hfvs c₀.constraint → x.name = c₀.binder.name := fun h =>
-      (hclosed c₀ hc₀).1 x (LocExpr.hfvs_noReads_sub _ _ _ _ h)
+    have hcl : x ∈ LocExpr.hfvs c₀.constraint → x.name = c₀.binder.name ∨ x = heapIdent :=
+      fun h => (hclosed c₀ hc₀).1 x (LocExpr.hfvs_noReads_sub _ _ _ _ h)
     rcases hl with hl | hl
     · exact .inr (hheap hl)
     split at hm
     · rename_i hk
       rcases hfvs_classAlloc _ _ _ _ hm with h | h | h
-      · simp [hk, List.lookup, hcl h] at hl
+      · rcases hcl h with h' | h'
+        · simp [hk, List.lookup, h'] at hl
+        · exact .inr (hheap h')
       · exact .inr h
       · simp [hk, List.lookup, h] at hl
     · rename_i hk
-      simp [hk, List.lookup, hcl hm] at hl
+      rcases hcl hm with h' | h'
+      · simp [hk, List.lookup, h'] at hl
+      · exact .inr (hheap h')
   · simp only [List.mem_singleton] at hq
     subst hq
     exact .inl hx'

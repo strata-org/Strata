@@ -449,22 +449,35 @@ agree. -/
 private theorem checkedConstraint_m (hA : ctxAgrees Γ (ctxMap g Γ) = true) :
     CheckedConstraint (ctxMap g Γ) = CheckedConstraint Γ := by
   funext f t w
-  have hpe : (pred Γ.constrained (mangle t) (mkFvar "$w") (checkedOnly := true)).map
-      (eraseExpr (ctxMap g Γ)) =
-      (pred Γ.constrained (mangle t) (mkFvar "$w") (checkedOnly := true)).map (eraseExpr Γ) := by
+  simp only [ctxAgrees, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hA
+  have hrt : readTy (ctxMap g Γ) (mangle t) = readTy Γ (mangle t) := by
     by_cases hk : ∃ k ∈ Γ.constrained, k.name = mangle t
     · obtain ⟨k, hk, hkt⟩ := hk
-      simp only [ctxAgrees, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hA
       rw [← hkt]
-      exact hA.2 k hk
-    · rw [pred_none' (fun k hk' h => hk ⟨k, hk', h⟩)]; rfl
-  simp only [CheckedConstraint]
-  cases hP : pred Γ.constrained (mangle t) (mkFvar "$w") (checkedOnly := true) with
-  | none => simp
-  | some p =>
-    rw [hP] at hpe
-    simp only [Option.map_some, Option.some.injEq] at hpe
-    simp [hpe]
+      exact (hA.2 k hk).1
+    · have hn : ∀ k ∈ Γ.constrained, k.name ≠ mangle t := fun k hk' h => hk ⟨k, hk', h⟩
+      rw [readTy_none (Γ := ctxMap g Γ) hn, readTy_none hn]
+  have hpe : ∀ u, readTy Γ (mangle t) = some u →
+      (pred Γ.constrained u (mkFvar "$w") (checkedOnly := true)).map (eraseExpr (ctxMap g Γ)) =
+      (pred Γ.constrained u (mkFvar "$w") (checkedOnly := true)).map (eraseExpr Γ) := by
+    intro u hu
+    obtain ⟨k, hk, rfl⟩ := readTy_mem hu
+    exact (hA.2 k hk).2
+  simp only [CheckedConstraint, hrt]
+  apply propext
+  constructor
+  · intro h u p hu hp hfree
+    have he := hpe u hu
+    rw [hp] at he
+    simp only [Option.map_some, Option.some.injEq] at he
+    rw [← he] at hfree ⊢
+    exact h u p hu hp hfree
+  · intro h u p hu hp hfree
+    have he := hpe u hu
+    rw [hp] at he
+    simp only [Option.map_some, Option.some.injEq] at he
+    rw [he] at hfree ⊢
+    exact h u p hu hp hfree
 
 /-- The heap that a callee without a body returns is the same in the rewritten context when the
 contexts agree. -/

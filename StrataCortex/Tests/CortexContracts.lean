@@ -802,6 +802,7 @@ spec {
     goto $exnExit;
   }
   $then$0: {
+    assume [$heapNextNonneg]: int.le(0, $Heap..nextReference!($heap));
     $c3 := $MkComposite($Heap..nextReference!($heap), Exn$TypeTag);
     assume [Heap.new_tag]: $tagOfRef($Heap..nextReference!($heap)) == Exn$TypeTag;
     $heap := $MkHeap($Heap..data!($heap), int.add($Heap..nextReference!($heap), 1));

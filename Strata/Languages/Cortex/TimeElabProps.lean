@@ -483,6 +483,19 @@ private theorem Imm.guardObj {isMut : Core.CoreIdent → Bool} {b b' : CExpr}
       (hs _ _ nofun) (hs _ _ nofun)
   · exact hb
 
+/-- Guarding two bodies alike by the range of their binder (`guardRangeAt`) keeps them in `Imm`. -/
+private theorem Imm.guardRangeAt {isMut : Core.CoreIdent → Bool} {b b' : CExpr}
+    (hb : Imm isMut b b') (Γ : UnorderedProgram) (ty : Option LMonoTy)
+    (k : Lambda.QuantifierKind) (h : CExpr) :
+    Imm isMut (Sem.guardRangeAt Γ ty k h b) (Sem.guardRangeAt Γ ty k h b') := by
+  have hs : ∀ (f a : CExpr), (∀ m x ann, f ≠ .read m x ann) → NameSplits f a := fun _ _ => .inl
+  unfold Sem.guardRangeAt
+  cases Sem.rangeAt Γ ty h with
+  | none => exact hb
+  | some g =>
+    cases k <;> exact .app (.app (.refl _) (.refl _) (hs _ _ nofun) (hs _ _ nofun)) hb
+      (hs _ _ nofun) (hs _ _ nofun)
+
 mutual
 /-- **The elaboration under `isMut` against the all-mutable one**: at a literal stamp, they
 differ only in the values of the variables `x` with `isMut x = false`, which the all-mutable
@@ -497,7 +510,7 @@ theorem LocExpr.imm_elabC (Γ : UnorderedProgram) (isMut : Core.CoreIdent → Bo
   | .quant _ _ _ _ tr e, c, t, h => by
     simp only [LocExpr.noStampOp, Bool.and_eq_true] at h
     exact .quant (LocExpr.imm_elabC Γ isMut tr _ t h.1)
-      ((LocExpr.imm_elabC Γ isMut e _ t h.2).guardObj ..)
+      (((LocExpr.imm_elabC Γ isMut e _ t h.2).guardRangeAt ..).guardObj ..)
   | .app _ f e, c, t, h => by
     simp only [LocExpr.noStampOp, Bool.and_eq_true] at h
     exact .app (LocExpr.imm_elabC Γ isMut f c t h.1) (LocExpr.imm_elabC Γ isMut e c t h.2)

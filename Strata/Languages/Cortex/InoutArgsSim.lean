@@ -590,13 +590,26 @@ private theorem mem_getFvars {e : Expr} {x : Core.Expression.Ident} {ty : Option
     (h : (x, ty) ∈ e.freeVars) : x ∈ HasFvars.getFvars (P := CortexExpression) e :=
   LocExpr.mem_fvs_of_freeVars e (x, ty) h
 
+/-- A variable the erasure of a constraint reads other than the heap is among its variables
+(`HeapExplicit.constraintVarNames`). -/
+private theorem mem_constraintVars {c : ConstrainedDecl} {y : Core.Expression.Ident}
+    (hy : y ∈ LocExpr.hfvs c.constraint) (hne : y ≠ heapIdent) :
+    y ∈ c.binder :: (LocExpr.hfvs c.constraint).filter (· != heapIdent) :=
+  List.mem_cons_of_mem _ (List.mem_filter.2 ⟨hy, by simpa using hne⟩)
+
 /-- A variable of a constraint the relation checks (`semConstrained`) is no temporary. -/
 theorem SimCtx.semConstraint_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ semConstrained (Cx Γ)) {y : Core.Expression.Ident} {ty : Option LMonoTy}
     (hy : (y, ty) ∈ c.constraint.freeVars) : IsTemp y = false := by
   have hn : ∀ c₀ ∈ (Cx Γ).constrained,
-      ∀ y ∈ c₀.binder :: LocExpr.hfvs c₀.constraint, IsTemp y = false := fun c₀ h y hy =>
-    hc.names _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, h, List.mem_map.2 ⟨y, hy, rfl⟩⟩))
+      ∀ y ∈ c₀.binder :: LocExpr.hfvs c₀.constraint, IsTemp y = false := fun c₀ h y hy => by
+    by_cases hne : y = heapIdent
+    · rw [hne]; exact heap_notTemp
+    · refine hc.names _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, h,
+        List.mem_map.2 ⟨y, ?_, rfl⟩⟩))
+      rcases List.mem_cons.1 hy with rfl | hy
+      · exact List.mem_cons_self
+      · exact mem_constraintVars hy hne
   obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.1 hcm
   split at hy
   · rcases HeapExplicit.freeVars_classAlloc _ _ _ _ hy with hy | h | h
@@ -612,18 +625,22 @@ theorem SimCtx.semConstraint_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : Co
 /-- A variable of a constraint of `Γ` is no temporary. -/
 theorem SimCtx.constraint_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ (Cx Γ).constrained) {y : Core.Expression.Ident} {ty : Option LMonoTy}
-    (hy : (y, ty) ∈ c.constraint.freeVars) : IsTemp y = false :=
-  hc.names _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hcm,
-    List.mem_map.2 ⟨y, List.mem_cons_of_mem _
-      (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ (hc.pure c hcm) hy), rfl⟩⟩))
+    (hy : (y, ty) ∈ c.constraint.freeVars) : IsTemp y = false := by
+  by_cases hne : y = heapIdent
+  · rw [hne]; exact heap_notTemp
+  · exact hc.names _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hcm,
+      List.mem_map.2 ⟨y, mem_constraintVars
+        (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ (hc.pure c hcm) hy) hne, rfl⟩⟩))
 
 /-- A variable of a constraint of `Γ` has no temporary at a time stamp. -/
 theorem SimCtx.constraint_stamp {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : ConstrainedDecl}
     (hcm : c ∈ (Cx Γ).constrained) {y : Core.Expression.Ident} {ty : Option LMonoTy}
-    (hy : (y, ty) ∈ c.constraint.freeVars) : StampOk y :=
-  hc.stampOk (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hcm,
-    List.mem_map.2 ⟨y, List.mem_cons_of_mem _
-      (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ (hc.pure c hcm) hy), rfl⟩⟩))
+    (hy : (y, ty) ∈ c.constraint.freeVars) : StampOk y := by
+  by_cases hne : y = heapIdent
+  · rw [hne]; exact stampOk_heap
+  · exact hc.stampOk (List.mem_append_right _ (List.mem_flatMap.2 ⟨c, hcm,
+      List.mem_map.2 ⟨y, mem_constraintVars
+        (HeapExplicit.LocExpr.mem_hfvs_of_freeVars _ _ (hc.pure c hcm) hy) hne, rfl⟩⟩))
 
 /-- The predicate of a constrained type of `L`, whose constraints name only variables `P`
 admits, on an expression that names only such variables names only such variables. -/
@@ -651,8 +668,14 @@ theorem SimCtx.semConstraint_stamp {Γ : UnorderedProgram} (hc : SimCtx Γ) {c :
     (hcm : c ∈ semConstrained (Cx Γ)) {y : Core.Expression.Ident} {ty : Option LMonoTy}
     (hy : (y, ty) ∈ c.constraint.freeVars) : StampOk y := by
   have hn : ∀ c₀ ∈ (Cx Γ).constrained,
-      ∀ y ∈ c₀.binder :: LocExpr.hfvs c₀.constraint, StampOk y := fun c₀ h y hy =>
-    hc.stampOk (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, h, List.mem_map.2 ⟨y, hy, rfl⟩⟩))
+      ∀ y ∈ c₀.binder :: LocExpr.hfvs c₀.constraint, StampOk y := fun c₀ h y hy => by
+    by_cases hne : y = heapIdent
+    · rw [hne]; exact stampOk_heap
+    · refine hc.stampOk (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, h,
+        List.mem_map.2 ⟨y, ?_, rfl⟩⟩))
+      rcases List.mem_cons.1 hy with rfl | hy
+      · exact List.mem_cons_self
+      · exact mem_constraintVars hy hne
   obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.1 hcm
   split at hy
   · rcases HeapExplicit.freeVars_classAlloc _ _ _ _ hy with hy | h | h
@@ -684,6 +707,25 @@ theorem SimCtx.checkOf_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {a : Bool} {t
           simp only [IRCmd.exprs, List.mem_singleton] at he'; subst he'; exact hq',
         nofun, nofun, by simpa [IRCmd.exprs] using hqp, fun e' he' => by
           simp only [IRCmd.exprs, List.mem_singleton] at he'; subst he'; exact hqs, nofun⟩
+
+/-- The assumption at a read of an expression that names no temporary names none. -/
+theorem SimCtx.readCheckOf_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {t : String} {e : Expr}
+    {md : MD} (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false)
+    (hs : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, StampOk x)
+    (hp : e.timePure = true) : ∀ c ∈ readCheckOf (Cx Γ) t e md, COK (.cmd c) := by
+  intro c hcm
+  obtain ⟨u, -, hcm⟩ := mem_readCheckOf hcm
+  exact hc.checkOf_ok he hs hp c hcm
+
+/-- The check of a cast of an expression that names no temporary names none. -/
+theorem SimCtx.castCheckOf_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {t : String} {e : Expr}
+    {md : MD} (he : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, IsTemp x = false)
+    (hs : ∀ x ∈ HasFvars.getFvars (P := CortexExpression) e, StampOk x)
+    (hp : e.timePure = true) (mode : CastMode) :
+    ∀ c ∈ castCheckOf (Cx Γ) mode t e md, COK (.cmd c) := by
+  cases mode
+  · exact hc.checkOf_ok he hs hp
+  · exact hc.readCheckOf_ok he hs hp
 
 /-- An initializer found in a list is one of its expressions. -/
 theorem lookup_mem {r : FieldRef} {e : Expr} :
@@ -718,7 +760,7 @@ theorem SimCtx.checkedCmd_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : IRCmd
         rcases hc' with rfl | ⟨b, hb, rfl⟩
         · exact hok
         · rcases List.mem_append.1 hb with hb | hb
-          · exact hc.checkOf_ok (hx _ (hok.2.1 _ (by simp [IRCmd.updated, Location.assigned])))
+          · exact hc.readCheckOf_ok (hx _ (hok.2.1 _ (by simp [IRCmd.updated, Location.assigned])))
               (hx _ (hok.2.2.2.2.2 _ (by simp [IRCmd.updated, Location.assigned]))) rfl b hb
           · simp at hb
       · simp only [List.mem_singleton] at hc'; subst hc'; exact hok
@@ -775,7 +817,7 @@ theorem SimCtx.checkedCmd_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : IRCmd
         exact hok.2.2.2.2.1 e (by simp [IRCmd.exprs])
       · simp only [IRCmd.updated, Location.assigned, List.mem_singleton] at hy; subst hy; exact hxs
     · rcases List.mem_append.1 hb with hb | hb
-      · exact hc.checkOf_ok (hx x hxt) (hx x hxs) rfl b hb
+      · exact hc.castCheckOf_ok (hx x hxt) (hx x hxs) rfl mode b hb
       · simp at hb
   | readElem x a i ety md =>
     obtain ⟨vs, m⟩ := ety
@@ -785,7 +827,7 @@ theorem SimCtx.checkedCmd_ok {Γ : UnorderedProgram} (hc : SimCtx Γ) {c : IRCmd
     rcases hc' with rfl | ⟨b, hb, rfl⟩
     · exact hok
     · rcases List.mem_append.1 hb with hb | hb
-      · exact hc.checkOf_ok (hx x hxt) (hx x hxs) rfl b hb
+      · exact hc.readCheckOf_ok (hx x hxt) (hx x hxs) rfl b hb
       · simp at hb
   | arrayLength x a md | instanceOfComponent x o a md =>
     simp only [checkedCmd, checkVar, List.lookup, List.map_nil, List.mem_singleton] at hc'

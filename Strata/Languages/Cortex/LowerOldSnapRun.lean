@@ -272,6 +272,7 @@ theorem runs_snap (hH : SnapHyps Γ) (hvar : WellFormedSemanticEvalVar (P := Cor
   have hce := checkEvents_procs (Γ := Γ) (ps := Γ.procedures.map (snapProc Γ))
   have hsf : (withS Γ).sfReads = Γ.sfReads :=
     UnorderedProgram.sfReads_congr rfl (binderTags_congr eraseMono_procs rfl)
+      (quantRange_congr eraseMono_procs rfl rfl rfl)
   have hpre : callPreChecks (withS Γ) = callPreChecks Γ := by
     funext q args md; simp only [callPreChecks]; rw [procConstrained_S]; rfl
   have htrace : ∀ {c evs c'}, ReflTransTrace (StepCortex Γ (EvalIRCmd Γ)) c evs c' →

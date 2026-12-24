@@ -16,8 +16,23 @@ public section
 def ident (n : String) : Core.Expression.Ident := ⟨n, ()⟩
 
 
+/-- The constrained type `c` without the last conjunct `Heap.allocated($heap, _)` of its
+constraint, the allocation conjunct that the route over the heap API conjoins to the
+constraint of a class (`Sem.semConstrained`, `Pipeline.lowerCTEKeepingClasses`). A type test
+reads the constraints without it, as `Sem.checkedCmd` does. -/
+def testDecl (c : ConstrainedDecl) : ConstrainedDecl :=
+  match c.constraint with
+  | .app _ (.app _ (.op _ a _) e) (.app _ (.app _ (.op _ n _) (.read _ (.var h) _)) _) =>
+    if a.name == "Bool.And" && n.name == "Heap.allocated" && h.name == "$heap" then
+      { c with constraint := e }
+    else c
+  | _ => c
+
 structure Ctx where
   cs : List ConstrainedDecl
+  /-- The constrained types a type test reads: `cs` without the allocation conjunct of a class or
+  array constraint (`testDecl`, `withAlloc`). -/
+  testCs : List ConstrainedDecl := cs.map testDecl
   witnessHavoc : Bool := false
   /-- The classes whose type tests stay commands (`runTests`). -/
   nativeTests : List TypeName := []
@@ -30,6 +45,10 @@ structure Ctx where
   /-- The constrained declared type of each field, by the name of its field constant
   (`C.f`). -/
   fields : Std.HashMap String String := {}
+  /-- The classes of the program. A read and a nondeterministic write assume the free constraint
+  of a class, which states the tag and the allocation of an object, though it reads the heap
+  (`readOf`, `Module.readOkSyntax`). -/
+  classes : List String := []
 
 def checkOf (ctx : Ctx) (assert : Bool) (t : String) (e : Expr) (md : MD) : List IRCmd :=
   match pred ctx.cs t e (checkedOnly := assert) with
@@ -38,9 +57,27 @@ def checkOf (ctx : Ctx) (assert : Bool) (t : String) (e : Expr) (md : MD) : List
     if assert then [.cmd (.check s!"constraint_{t}" p (constraintMd ctx.cs t md))]
     else [.cmd (.assume s!"constraint_{t}" p md)]
 
+/-- The assumption of the constraint of the constrained type `t` on a value `e` read from a field
+or an element, as `Sem.readCheckOf` states it: the assumption of the constraint of the first of
+`t` and the types it is built on whose constraints read no heap, or state the tag and the
+allocation of an object (`Module.readTyOf`, `Module.readOkSyntax`). A write to the heap can break
+a constraint that reads it. -/
+def readOf (ctx : Ctx) (t : String) (e : Expr) (md : MD) : List IRCmd :=
+  match readTyOf ctx.testCs (readOkSyntax ctx.classes) t with
+  | some u => checkOf ctx false u e md
+  | none => []
+
 def checkVar (ctx : Ctx) (assert : Bool) (x : String) (md : MD) : List IRCmd :=
   match ctx.vars.get? x with
   | some t => checkOf ctx assert t (mkFvar x) md
+  | none => []
+
+/-- The assumption after a nondeterministic write of the variable `x`, as `Sem.havocCheck` states
+it: the assumption that a read of a value of the variable's type assumes (`readOf`). No check of
+the constraint in the current heap precedes the write. -/
+def havocOf (ctx : Ctx) (x : String) (md : MD) : List IRCmd :=
+  match ctx.vars.get? x with
+  | some t => readOf ctx t (mkFvar x) md
   | none => []
 
 mutual
@@ -63,9 +100,11 @@ def locReads : Location → List (Expr × Expr × String × Expr)
 end
 
 /-- The assumptions of the reads of fields of constrained declared types in the expressions of
-`c`: `Heap.allocated(h, o) ==> constraint(Heap.read(h, o, C.f))`, which the heap invariant (every
-field of an allocated object holds a value of its declared type) makes true before `c`. A read
-that a cast assigns is left out, as the cast assumes its constraint. -/
+`c`: `Heap.allocated(h, o) ==> constraint(Heap.read(h, o, C.f))`, for the constraint that a read
+assumes (`readOf`). The heap invariant states its checked parts of the value of every field of an
+allocated object before `c` (`Sem.CheckedConstraint`, `Sem.HeapConstrained`); its free parts, such
+as the tag and the allocation of an object, are assumed, as at a read. A read that a cast assigns
+is left out, as the cast assumes it. -/
 def readAssumes (ctx : Ctx) (c : IRCmd) : List IRCmd :=
   let es := match c with
     | .cast _ _ e _ _ => match e with
@@ -80,7 +119,8 @@ def readAssumes (ctx : Ctx) (c : IRCmd) : List IRCmd :=
   | none => []
   | some md => (es.flatMap fieldReads).filterMap fun (h, o, f, e) => do
     let t ← ctx.fields.get? f
-    let p ← pred ctx.cs t e
+    let u ← readTyOf ctx.testCs (readOkSyntax ctx.classes) t
+    let p ← pred ctx.cs u e
     let alloc := mkApp (.op Core.coreLoc ⟨"Heap.allocated", ()⟩ none) [h, o]
     pure (.cmd (.assume s!"constraint_{t}" (mkOr (mkNot alloc) p) md))
 
@@ -103,18 +143,6 @@ def callChecks (ctx : Ctx) (c : IRCmd) (lhs : List Core.Expression.Ident) (p : P
     | c => c
   let post := if lhs.any (·.name == thrown) then post.map guard else post
   pre ++ [c] ++ post
-
-/-- The constrained type `c` without the last conjunct `Heap.allocated($heap, _)` of its
-constraint, the allocation conjunct that the route over the heap API conjoins to the
-constraint of a class (`Sem.semConstrained`, `Pipeline.lowerCTEKeepingClasses`). A type test
-reads the constraints without it, as `Sem.checkedCmd` does. -/
-def testDecl (c : ConstrainedDecl) : ConstrainedDecl :=
-  match c.constraint with
-  | .app _ (.app _ (.op _ a _) e) (.app _ (.app _ (.op _ n _) (.read _ (.var h) _)) _) =>
-    if a.name == "Bool.And" && n.name == "Heap.allocated" && h.name == "$heap" then
-      { c with constraint := e }
-    else c
-  | _ => c
 
 /-- The class that the constrained type `n` constrains, through other constrained types, when
 `nativeTests` holds it (`runTests`). -/
@@ -148,7 +176,7 @@ def lowerCmd (ctx : Ctx) : IRCmd → List IRCmd
     match (conTyName? t).filter fun _ => (LTy.toMonoType? t >>= arrayElem?).isNone with
     | some n =>
       if ctx.nativeTests.contains n then c :: checkVar ctx true x.name md else
-      match pred (ctx.cs.map testDecl) n o, nativeClassOf? ctx n with
+      match pred ctx.testCs n o, nativeClassOf? ctx n with
       -- A test against a type constrained over a class tests the class first, as a command
       -- that the interpreter runs on its heap, then the constraint.
       | some test, some cls =>
@@ -172,12 +200,15 @@ def lowerCmd (ctx : Ctx) : IRCmd → List IRCmd
   | c@(.cmd (.init x _ (.det _) md)) | c@(.cmd (.set (.var x) (.det _) md)) => c :: checkVar ctx true x.name md
   | c@(.cmd (.init x _ .nondet md)) | c@(.cmd (.set (.var x) .nondet md)) =>
     match ctx.vars.get? x.name >>= fun t => ctx.cs.find? (·.name == t) >>= (·.witness) with
-    | some w => if ctx.witnessHavoc then [c, .cmd (.set (.var x) (.det w) md)] else c :: checkVar ctx false x.name md
-    | none => c :: checkVar ctx false x.name md
+    | some w =>
+      if ctx.witnessHavoc then [c, .cmd (.set (.var x) (.det w) md)] else c :: havocOf ctx x.name md
+    | none => c :: havocOf ctx x.name md
   | c@(.call lhs p args md) => callChecks ctx c lhs p args md
   | c@(.virtualCall lhs o meth args md) => callChecks ctx c lhs (implName o meth) args md
   | .cast x t e mode md =>
-    let own := checkOf ctx (mode == .check) t (mkFvar x.name) md
+    let own := match mode with
+      | .check => checkOf ctx true t (mkFvar x.name) md
+      | .assume => readOf ctx t (mkFvar x.name) md
     let toVar := if ctx.vars.get? x.name == some t then [] else checkVar ctx true x.name md
     .cmd (.set (.var x) (.det e) md) :: (own ++ toVar)
   | c => [c]
@@ -268,13 +299,15 @@ def numberLabels (blocks : List (Label × LBlock)) : List (Label × LBlock) :=
   out.reverse
 
 def lowerProcedure (witnessHavoc : Bool) (nativeTests : List TypeName) (nativeArrays : Bool)
-    (cs : List ConstrainedDecl) (fields : Std.HashMap String String)
-    (procs : Std.HashMap String (List (Option String) × List (Option String))) (p : Procedure) : Procedure :=
+    (cs testCs : List ConstrainedDecl) (fields : Std.HashMap String String)
+    (procs : Std.HashMap String (List (Option String) × List (Option String)))
+    (classNames : List String) (p : Procedure) : Procedure :=
   let outNames := p.outputs.map (·.1.name)
   let allVars := varTypes cs p
   let ctx : Ctx :=
-    { cs, witnessHavoc, nativeTests, nativeArrays,
-      vars := allVars.filter fun x _ => !outNames.contains x, procs, fields }
+    { cs, testCs, witnessHavoc, nativeTests, nativeArrays,
+      vars := allVars.filter fun x _ => !outNames.contains x, procs, fields,
+      classes := classNames }
   let outCtx : Ctx := { ctx with vars := allVars }
   let body := p.body.map fun b =>
     let b := if witnessHavoc then mapBody (lowerCmdReads ctx) id b else lowerLive ctx p b
@@ -379,6 +412,125 @@ where
       let more := more.filter (!names.contains ·)
       if more.isEmpty then names else go fuel (more.foldl (·.insert ·) names)
 
+mutual
+/-- `e` with `f` applied to each node after its subterms, bottom-up, the expressions of the
+locations it reads included. -/
+def bottomUp (f : Expr → Expr) : Expr → Expr
+  | .read m l ty => f (.read m (bottomUpLoc f l) ty)
+  | .abs m n ty b => f (.abs m n ty (bottomUp f b))
+  | .quant m k n ty tr b => f (.quant m k n ty (bottomUp f tr) (bottomUp f b))
+  | .app m a b => f (.app m (bottomUp f a) (bottomUp f b))
+  | .ite m c t e => f (.ite m (bottomUp f c) (bottomUp f t) (bottomUp f e))
+  | .eq m a b => f (.eq m (bottomUp f a) (bottomUp f b))
+  | e => f e
+/-- `bottomUp` on the receiver, the array and the index of a location. -/
+def bottomUpLoc (f : Expr → Expr) : Location → Location
+  | .var x => .var x
+  | .field r g => .field (bottomUp f r) g
+  | .elem a i => .elem (bottomUp f a) (bottomUp f i)
+  | .stateAt e t => .stateAt (bottomUp f e) t
+end
+
+/-- `a ==> b`. -/
+def mkImplies (a b : Expr) : Expr :=
+  mkApp (.op Core.coreLoc ⟨"Bool.Implies", ()⟩ (some boolOpTy)) [a, b]
+
+/-- `guard ==> body` for `forall` and `guard && body` for `exists`, conjoined with the guard
+that `body` already starts with (`a ==> b` for `forall`, `a && b` for `exists`):
+`guard && a ==> b`, `guard && a && b`. -/
+def guardBody (k : Lambda.QuantifierKind) (guard body : Expr) : Expr :=
+  match k, body with
+  | .all, .app _ (.app _ (.op _ o _) a) b =>
+    if o.name == "Bool.Implies" then mkImplies (mkAnd guard a) b else mkImplies guard body
+  | .all, _ => mkImplies guard body
+  | .exist, .app _ (.app _ (.op _ o _) a) b =>
+    if o.name == "Bool.And" then mkAnd (mkAnd guard a) b else mkAnd guard body
+  | .exist, _ => mkAnd guard body
+
+/-- `e` with each quantifier whose binder has a constrained type `T` of `cs` restricted to the
+values of `T`: `forall x : T :: P` becomes `forall x : T :: constraint_T(x) ==> P` and
+`exists x : T :: P` becomes `exists x : T :: constraint_T(x) && P`, with the constraint as a value
+of `T` is assumed to satisfy it (`pred`), the free parts included. `cs` are the constraints
+without the allocation of a class's value. `HeapExplicit.quantGuard` has already guarded the
+binder of a class, and of a type constrained over a class, to the allocated objects of its type,
+and given it the type `$Composite`. -/
+def guardQuants (cs : List ConstrainedDecl) : Expr → Expr :=
+  bottomUp fun
+    | e@(.quant m k n (some (.tcons t [])) tr b) =>
+      let x := "$quantRange"
+      match pred cs t (mkFvar x) with
+      | none => e
+      | some g =>
+        let g := Lambda.LExpr.varClose 0 (⟨x, ()⟩, none) g
+        .quant m k n (some (.tcons t [])) tr (guardBody k g b)
+    | e => e
+
+mutual
+/-- The names of the binder types `T` of the quantifiers `forall x : T` and `exists x : T` of `e`,
+the expressions of the locations it reads included. -/
+def quantTyNames : Expr → List String
+  | .quant _ _ _ ty tr b =>
+    (match ty with | some (.tcons t []) => [t] | _ => []) ++ quantTyNames tr ++ quantTyNames b
+  | .read _ l _ => quantTyNamesLoc l
+  | .abs _ _ _ b => quantTyNames b
+  | .app _ a b => quantTyNames a ++ quantTyNames b
+  | .eq _ a b => quantTyNames a ++ quantTyNames b
+  | .ite _ c t e => quantTyNames c ++ quantTyNames t ++ quantTyNames e
+  | _ => []
+/-- `quantTyNames` of the expressions of a location. -/
+def quantTyNamesLoc : Location → List String
+  | .var _ => []
+  | .field r _ => quantTyNames r
+  | .elem a i => quantTyNames a ++ quantTyNames i
+  | .stateAt e _ => quantTyNames e
+end
+
+/-- The constrained type `n` of `cs` and the constrained types it is built on, to a depth of
+`fuel`: the types whose constraints `pred cs n` reads. -/
+def chainNames (cs : List ConstrainedDecl) (n : String) : Nat → List String
+  | 0 => []
+  | fuel + 1 =>
+    match cs.find? (·.name == n) with
+    | none => []
+    | some c => n :: ((conTyName? c.base).map (chainNames cs · fuel)).getD []
+
+/-- `cs` with the quantifiers inside the constraints guarded by `guardQuants`, as `Sem.quantRange`
+reads them: a quantifier over a constrained type `T` inside a constraint is guarded by the
+constraint of `T` and of the types it is built on, their own quantifiers guarded in turn. The
+constraints are guarded in the order of the types their quantifiers read, the guards read from
+the constraints `test` gives of the guarded ones. A constraint that quantifies over its own type,
+directly or through other constrained types, stays as it is: `Pipeline.quantRangesPass` refuses
+such a quantifier, which has no range (`Sem.quantRange`). -/
+def guardConstraints (test : List ConstrainedDecl → List ConstrainedDecl)
+    (cs : List ConstrainedDecl) : List ConstrainedDecl :=
+  let done := go (cs.length + 1) [] cs
+  cs.map fun c => (done.find? (·.name == c.name)).getD c
+where
+  /-- The types whose quantifiers read the constraint of a type: those of its quantifiers'
+  binder types and of the types they are built on. -/
+  deps (c : ConstrainedDecl) : List String :=
+    (quantTyNames c.constraint).flatMap fun u => chainNames cs u (cs.length + 1)
+  /-- `done`, the guarded constraints, with those of `rest` whose quantifiers read only
+  constraints of `done` guarded and added, as long as there are such. -/
+  go : Nat → List ConstrainedDecl → List ConstrainedDecl → List ConstrainedDecl
+    | 0, done, _ => done
+    | fuel + 1, done, rest =>
+      let (ready, rest') := rest.partition fun c => (deps c).all fun u => done.any (·.name == u)
+      if ready.isEmpty then done else
+      let gs := test (done ++ rest)
+      go fuel (done ++ ready.map fun c => { c with constraint := guardQuants gs c.constraint })
+        rest'
+
+/-- `cs` with the constraint of each class and array type conjoined with the allocation `alloc`
+of its value, as `Sem.semConstrained` states it over the heap API, on a heap that `alloc`
+makes concrete. -/
+def withAlloc (classes : List TypeName) (alloc : Expr → Expr) (cs : List ConstrainedDecl) :
+    List ConstrainedDecl :=
+  cs.map fun c =>
+    if classes.contains c.name || c.name.startsWith "Array$" then
+      { c with constraint := mkAnd c.constraint (alloc (mkFvar c.binder.name)) }
+    else c
+
 /-- Makes the checks of constrained types explicit and replaces each constrained type by its
 base type. The element type of an array type stays as written, because it identifies the array
 type (`valueTy`), and the constrained types that such element types name stay declared, with
@@ -387,12 +539,26 @@ ends with no constrained type. With `nativeTests`, a type test against a class s
 and keeps the type it states, for the interpreter, which runs it on its heap. A test against a
 type constrained over a class runs the class test first, then the constraint; one against a type
 constrained over an array type runs the array-type test first, only for its check of the tested
-reference (a reference to no object stops the run), and answers the constraint. Unless
-`witnessHavoc`, the assumptions about dead locals are left out (`lowerLive`). -/
-def runTests (witnessHavoc nativeTests : Bool) (p : UnorderedProgram) :
-    Except String UnorderedProgram :=
-  let cs := p.constrained
+reference (a reference to no object stops the run), and answers the constraint. The quantifiers
+inside the constraints are guarded first (`guardConstraints`), with the constraints a type test
+reads, so the checks and the guards of the quantifiers of the program read guarded constraints.
+Unless `witnessHavoc`, the assumptions about dead locals are left out (`lowerLive`). -/
+def runTests (witnessHavoc nativeTests : Bool) (p : UnorderedProgram)
+    (alloc : Option (Expr → Expr) := none) : Except String UnorderedProgram :=
+  let test : List ConstrainedDecl → List ConstrainedDecl := match alloc with
+    | some _ => id
+    | none => List.map testDecl
+  let p : UnorderedProgram := { p with constrained := guardConstraints test p.constrained }
+  let testCs : List ConstrainedDecl := match alloc with
+    | some _ => p.constrained
+    | none => p.constrained.map testDecl
+  let cs : List ConstrainedDecl := match alloc with
+    | some a => withAlloc (p.composites.map fun (c : CompositeDecl) => c.name) a p.constrained
+    | none => p.constrained
   if cs.isEmpty then .ok p else
+  let p : UnorderedProgram := UnorderedProgram.mapExprs (guardQuants testCs) p
+  let p : UnorderedProgram :=
+    { p with functions := p.functions.map (mapFunctionExprs (viaLoc (guardQuants testCs))) }
   let names : Std.HashSet String := Std.HashSet.ofList (cs.map (·.name))
   let isCon := fun (t : LTy) => (conTyName? t).filter names.contains
   let byName : Std.HashMap String ConstrainedDecl := cs.foldr (fun c m => m.insert c.name c) {}
@@ -401,7 +567,8 @@ def runTests (witnessHavoc nativeTests : Bool) (p : UnorderedProgram) :
   let classes := if nativeTests then p.composites.map (·.name) else []
   let fields : Std.HashMap String String := p.composites.foldl (fun m c => c.fields.foldl
     (fun m d => match isCon d.ty with | some n => m.insert s!"{c.name}.{d.name}" n | none => m) m) {}
-  let q := p.mapProcedures (lowerProcedure witnessHavoc classes nativeTests cs fields procs)
+  let q := p.mapProcedures (lowerProcedure witnessHavoc classes nativeTests cs testCs fields procs
+    (p.composites.map (·.name)))
   let q := q.mapMonoTys (valueTyBy byName) (elem := id)
     (test := if nativeTests then id else valueTyBy byName)
   let kept := withComponentElemTys q (Std.HashSet.ofList (arrayElemTyNames q))
@@ -412,6 +579,11 @@ def runWith (witnessHavoc : Bool) (p : UnorderedProgram) : Except String Unorder
   runTests witnessHavoc false p
 
 def run (p : UnorderedProgram) : Except String UnorderedProgram := runWith false p
+
+/-- `run` on a concrete heap, with the constraint of each class and array type conjoined with the
+allocation `alloc` of its value (`withAlloc`). -/
+def runWithAlloc (alloc : Expr → Expr) (p : UnorderedProgram) : Except String UnorderedProgram :=
+  runTests false false p (some alloc)
 
 /-- `run` on a program whose classes the translation to Core skips: the constrained types that
 only the array types of class fields name are dropped too, since no declaration that reaches Core

@@ -65,14 +65,12 @@ theorem ChkCmd.stamp {Γ : UnorderedProgram} {e : Expr} (hh : ExprHeapRead (eras
 
 /-- On an expression whose erasure names no variable with the prefix `$heap`, the predicate of a
 constrained type of the relation (`semConstrained`) names, of those, only `$heap` once erased,
-the predicate of a constrained type of `Γ` names none once erased, and the predicate of a
-constrained type of the relation on an expression without a time binder has none. -/
+and the predicate of a constrained type of the relation on an expression without a time binder
+has none. -/
 @[expose] def PredOff (Γ : UnorderedProgram) : Prop :=
   (∀ (n : String) (e : Expr) (b : Bool) (p : Expr),
     pred (semConstrained (Program.unordered Γ).ctx) n e b = some p →
     ExprOffHeap (eraseExpr Γ e) → ExprHeapRead (eraseExpr Γ p)) ∧
-  (∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
-    ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p)) ∧
   (∀ (n : String) (e : Expr) (b : Bool) (p : Expr),
     pred (semConstrained (Program.unordered Γ).ctx) n e b = some p → e.timePure = true →
     p.timePure = true) ∧
@@ -389,23 +387,6 @@ theorem hfvs_classAlloc (a : Expr) (base : LTy) (b : String) :
 of the names with the prefix `$heap`, only `$heap`, and those of its constrained types none, on an
 expression that names none. -/
 theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : PredOff Γ := by
-  have hraw : ∀ (n : String) (e : Expr) (b : Bool) (p : Expr), pred Γ.constrained n e b = some p →
-      ExprOffHeap (eraseExpr Γ e) → ExprOffHeap (eraseExpr Γ p) := by
-    intro n e b p hp he x ty hx
-    have hxp := LocExpr.freeVars_lower Γ p x ty hx
-    obtain ⟨a, ha, hya⟩ := conjoin_hfvs
-      (UnorderedProgram.sfReads_eq_nil_of_not_plain (run_sfNamesPlain hrun) (by decide)) _ hp x hxp
-    obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp ha
-    obtain ⟨c, hc, hae⟩ := atomsFuel_mem Γ.constrained e _ n _ (List.mem_filter.mp ha').1
-    simp only at hae
-    subst hae
-    rcases substFvars_hfvs _ _ _ hya with h | ⟨q, hq, hx'⟩
-    · have hcc := run_constraintsClosed hrun c hc
-      exact hcc.1 x h ▸ hcc.2.1
-    · simp only [List.mem_singleton] at hq
-      subst hq
-      obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x hx'
-      exact he x t ht
   have hheap : ∀ y : Core.CoreIdent, y = heapIdent →
     (stampVar? y.name).any pfx.isPrefixOf = false := by
     rintro y rfl; rw [stampVar?_of_ne_oldIdent (ne_oldIdent_of_oldOf rfl)]; rfl
@@ -428,9 +409,12 @@ theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : Pred
       with ⟨h, hl⟩ | ⟨q, hq, hx'⟩
     · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
       have hoff : x ∈ LocExpr.hfvs c₀.constraint →
-          (stampVar? x.name).any pfx.isPrefixOf = false := fun h =>
-        (reservedName_eq_false (run_reserved_off hrun _ (List.mem_append_right _
-          (List.mem_flatMap.2 ⟨c₀, hc₀, List.mem_map.2 ⟨x, List.mem_cons_of_mem _ h, rfl⟩⟩)))).2.2
+          (stampVar? x.name).any pfx.isPrefixOf = false := fun h => by
+        by_cases hx : x = heapIdent
+        · exact hheap x hx
+        · exact (reservedName_eq_false (run_reserved_off hrun _ (List.mem_append_right _
+            (List.mem_flatMap.2 ⟨c₀, hc₀, List.mem_map.2 ⟨x, List.mem_cons_of_mem _
+              (List.mem_filter.2 ⟨h, by simpa using hx⟩), rfl⟩⟩)))).2.2
       split at h
       · rename_i hk
         rcases hfvs_classAlloc _ _ _ _ h with h | h | h
@@ -444,7 +428,7 @@ theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : Pred
       subst hq
       obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x (LocExpr.hfvs_noReads_sub _ e _ _ hx')
       exact he x t ht
-  refine ⟨fun n e b p hp he x ty hx => ?_, hraw, fun _ _ _ _ hp he =>
+  refine ⟨fun n e b p hp he x ty hx => ?_, fun _ _ _ _ hp he =>
     pred_timePure (fun _ h => timePure_semConstrained (run_constraintsClosed hrun) h) hp he, hunres⟩
   rcases LocExpr.hfvs_rd_sub Γ.sfReads p _ x (LocExpr.freeVars_lower Γ p x ty hx) with hxp | hxp
   rotate_left
@@ -457,18 +441,22 @@ theorem run_predOff {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') : Pred
   rcases substFvars_hfvs' _ _ (timePure_semConstrained (run_constraintsClosed hrun) hc) _ hya
     with ⟨h, hl⟩ | ⟨q, hq, hx'⟩
   · obtain ⟨c₀, hc₀, rfl⟩ := List.mem_map.mp hc
-    have hoff : x ∈ LocExpr.hfvs c₀.constraint → ¬ pfx.isPrefixOf x.name := fun h =>
-      run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, hc₀,
-        List.mem_map.2 ⟨x, List.mem_cons_of_mem _ h, rfl⟩⟩))
+    have hoff : x ∈ LocExpr.hfvs c₀.constraint →
+        ¬ pfx.isPrefixOf x.name ∨ x = ident heapVar := fun h => by
+      by_cases hx : x = heapIdent
+      · exact .inr (hx.trans (by simp [heapIdent, ident, heapVar, readHeapVar]))
+      · exact .inl (run_names_off hrun _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨c₀, hc₀,
+          List.mem_map.2 ⟨x, List.mem_cons_of_mem _ (List.mem_filter.2 ⟨h, by simpa using hx⟩),
+            rfl⟩⟩)))
     split at h
     · rename_i hk
       rcases hfvs_classAlloc _ _ _ _ h with h | h | h
-      · exact .inl (hoff h)
+      · exact hoff h
       · exact .inr h
       · rcases hl with hl | hl
         · exact .inr (hl.trans (by simp [heapIdent, ident, heapVar, readHeapVar]))
         · simp [hk, List.lookup, h] at hl
-    · exact .inl (hoff h)
+    · exact hoff h
   · simp only [List.mem_singleton] at hq
     subst hq
     obtain ⟨t, ht⟩ := LocExpr.hfvs_freeVars_lower Γ e x (LocExpr.hfvs_noReads_sub _ e _ _ hx')
@@ -488,8 +476,8 @@ theorem checkOf_chk {Γ : UnorderedProgram} (hp : PredOff Γ) {assert : Bool} {t
   · rename_i q hq
     have hq' := hp.1 t e assert q hq he
     split at hc <;> simp only [List.mem_singleton] at hc <;> subst hc
-    · exact ⟨_, _, _, .inl rfl, hq', hp.2.2.2 t e assert q hq hpe hu⟩
-    · exact ⟨_, _, _, .inr rfl, hq', hp.2.2.2 t e assert q hq hpe hu⟩
+    · exact ⟨_, _, _, .inl rfl, hq', hp.2.2 t e assert q hq hpe hu⟩
+    · exact ⟨_, _, _, .inr rfl, hq', hp.2.2 t e assert q hq hpe hu⟩
 
 /-- The temporaries of the lowering of the body `b`, with their types. -/
 @[expose] def bodyTemps (Γ : UnorderedProgram) (b : Body) : List (String × LMonoTy) :=
@@ -527,7 +515,8 @@ variables with safety facts `rv` and declared types `ann`: `StateRel`, the input
 in the factory `f` and its heap is a heap, each variable of `rv` holds a value of the first type
 `rv` gives it, one with a safety fact (`hasSafeT`), every declared variable holds a value of its
 type, the input's store binds no name with the prefix `$heap`, and the fields of the objects of
-the input's heap meet their constraints (`HeapConstrained`). -/
+the input's heap meet their constraints (`HeapConstrained`), and the input's heap allocates
+finitely many objects (`FiniteAlloc`). -/
 structure SRel (Γ : UnorderedProgram) (f : Fac) (ann : Core.Expression.Ident → Option LMonoTy)
     (ts : List (String × LMonoTy)) (rv : List (String × LMonoTy)) (s s' : CState) : Prop where
   rel : StateRel Γ ts s s'
@@ -538,6 +527,7 @@ structure SRel (Γ : UnorderedProgram) (f : Fac) (ann : Core.Expression.Ident �
   typed : TypedStore f ann s.env.store
   noHeap : ∀ y : Core.Expression.Ident, pfx.isPrefixOf y.name → s.env.store y = none
   constrained : HeapConstrained (Program.unordered Γ).ctx f s.heap
+  finite : FiniteAlloc f s.heap
 
 /-- The output's commands `post` run from `s'` back to `s'`, their events assumptions that hold
 and assertions. -/

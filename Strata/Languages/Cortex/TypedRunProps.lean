@@ -227,6 +227,20 @@ private theorem checkOf_noInit {Γ : UnorderedProgram} {a : Bool} {t : String} {
   · cases hc
   · split at hc <;> simp only [List.mem_singleton] at hc <;> subst hc <;> nofun
 
+/-- No assumption at a read is an `init`. -/
+private theorem readCheckOf_noInit {Γ : UnorderedProgram} {t : String} {e : Expr} {md : MD} :
+    ∀ c ∈ readCheckOf Γ t e md, ∀ x ty e' md', c ≠ .init x ty e' md' := by
+  intro c hc
+  obtain ⟨u, -, hc⟩ := mem_readCheckOf hc
+  exact checkOf_noInit c hc
+
+/-- No check of a cast is an `init`. -/
+private theorem castCheckOf_noInit {Γ : UnorderedProgram} {m : CastMode} {t : String} {e : Expr}
+    {md : MD} : ∀ c ∈ castCheckOf Γ m t e md, ∀ x ty e' md', c ≠ .init x ty e' md' := by
+  cases m
+  · exact checkOf_noInit
+  · exact readCheckOf_noInit
+
 /-- No check of a variable's constraint is an `init`. -/
 private theorem checkVar_noInit {Γ : UnorderedProgram} {vars : List (String × String)} {a : Bool}
     {x : Core.Expression.Ident} {md : MD} :
@@ -236,6 +250,14 @@ private theorem checkVar_noInit {Γ : UnorderedProgram} {vars : List (String × 
   split at hc
   · exact checkOf_noInit c hc
   · cases hc
+
+/-- No assumption after a nondeterministic write is an `init`. -/
+private theorem havocCheck_noInit {Γ : UnorderedProgram} {vars : List (String × String)}
+    {x : Core.Expression.Ident} {md : MD} :
+    ∀ c ∈ havocCheck Γ vars x md, ∀ y ty e' md', c ≠ .init y ty e' md' := by
+  intro c hc
+  obtain ⟨_, u, -, -, hc⟩ := mem_havocCheck hc
+  exact checkOf_noInit c hc
 
 /-- A guarded check is an `init` only when the check is. -/
 private theorem guard_noInit {v : String} {c : Cmd CortexExpression}
@@ -307,7 +329,7 @@ private theorem checked_typed {Γ Γ' : UnorderedProgram}
         · exact hc
         · refine hl (fun b hb => ?_) h
           rcases List.mem_append.1 hb with hb | hb
-          · exact checkOf_noInit b hb
+          · exact readCheckOf_noInit b hb
           · split at hb
             · cases hb
             · exact checkVar_noInit b hb
@@ -323,7 +345,9 @@ private theorem checked_typed {Γ Γ' : UnorderedProgram}
         | exact (List.mem_singleton.1 hb') ▸ hc
         | (rcases List.mem_cons.1 hb' with rfl | h
            · exact hc
-           · exact noInit_typed (checkVar_noInit _ h))
+           · first
+             | exact noInit_typed (checkVar_noInit _ h)
+             | exact noInit_typed (havocCheck_noInit _ h))
     · exact ((by assumption : ∀ c, cb = IRCmd.cmd c → False) b hcb.symm).elim
   | instanceOf x o t md =>
     simp only [checkedCmd] at hc'
@@ -349,7 +373,7 @@ private theorem checked_typed {Γ Γ' : UnorderedProgram}
     · exact noInit_typed nofun
     · refine hl (fun b hb => ?_) h
       rcases List.mem_append.1 hb with hb | hb
-      · exact checkOf_noInit b hb
+      · exact castCheckOf_noInit b hb
       · split at hb
         · cases hb
         · exact checkVar_noInit b hb
@@ -369,7 +393,7 @@ private theorem checked_typed {Γ Γ' : UnorderedProgram}
     · exact hc
     · refine hl (fun b hb => ?_) h
       rcases List.mem_append.1 hb with hb | hb
-      · exact checkOf_noInit b hb
+      · exact readCheckOf_noInit b hb
       · split at hb
         · cases hb
         · exact checkVar_noInit b hb

@@ -98,13 +98,15 @@ body of `p` (`frAgrees`), entered in a store that binds the heap variable. -/
     | _, _ => true
 
 /-- The program context `Γ₂` runs as `Γ`: its procedures agree with those of `Γ` position by
-position (`procAgrees`), it has the array types of `Γ` and its constraints, and the checked
-constraint of each constrained type erases alike. -/
+position (`procAgrees`), it has the array types of `Γ` and its constraints, a read of each
+constrained type assumes the same type (`Sem.readTy`), and the checked constraint of each
+constrained type erases alike. -/
 @[expose] def ctxAgrees (Γ Γ₂ : UnorderedProgram) : Bool :=
   listAgrees (procAgrees Γ Γ₂) Γ.procedures Γ₂.procedures &&
     decide (arrayTys Γ₂ = arrayTys Γ) &&
     decide (Γ₂.constrained.map (·.constraint) = Γ.constrained.map (·.constraint)) &&
     Γ.constrained.all fun k =>
+      decide (readTy Γ₂ k.name = readTy Γ k.name) &&
       decide ((pred Γ₂.constrained k.name (mkFvar "$w") (checkedOnly := true)).map (eraseExpr Γ₂) =
         (pred Γ.constrained k.name (mkFvar "$w") (checkedOnly := true)).map (eraseExpr Γ))
 

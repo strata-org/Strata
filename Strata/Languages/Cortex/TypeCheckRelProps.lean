@@ -224,6 +224,20 @@ theorem ExprRel.abs_iff {Γ : UnorderedProgram} {m : Core.ExpressionMetadata} {n
     LExpr.abs.injEq, true_and]
   grind
 
+/-- Bodies guarded by the range of a binder (`guardRange`) whose free variables erase alike have
+free variables that erase alike. -/
+theorem eraseFvarTys_guardRange_inj {Γ : UnorderedProgram} {ty : Option LMonoTy}
+    {k : QuantifierKind} {s : StateLabel} {b b' : Core.CoreExpr}
+    (h : (guardRange Γ ty k s b).eraseFvarTys = (guardRange Γ ty k s b').eraseFvarTys) :
+    b.eraseFvarTys = b'.eraseFvarTys := by
+  unfold guardRange at h
+  revert h
+  cases quantRange Γ ty s with
+  | none => exact id
+  | some g =>
+    cases k <;> simp only [Option.elim, guardQ, boolOpT, LExpr.eraseFvarTys, LExpr.app.injEq,
+      true_and] <;> exact id
+
 /-- Related quantifications have the same binder annotation and related triggers and bodies. -/
 theorem ExprRel.quant_iff {Γ : UnorderedProgram} {m : Core.ExpressionMetadata}
     {k : QuantifierKind} {n : String} {ty ty' : Option LMonoTy} {tr tr' b b' : Expr} :
@@ -235,11 +249,12 @@ theorem ExprRel.quant_iff {Γ : UnorderedProgram} {m : Core.ExpressionMetadata}
     obtain ⟨rfl, h2t, h2b⟩ := h2
     simp only [Sem.eraseExpr, LocExpr.lower, LExpr.eraseFvarTys, LExpr.quant.injEq, true_and,
       eraseFvarTys_guardObj, guardObj_inj] at h1
-    exact ⟨rfl, ⟨h1.1, h2t⟩, ⟨h1.2, h2b⟩⟩
+    exact ⟨rfl, ⟨h1.1, h2t⟩, ⟨eraseFvarTys_guardRange_inj h1.2, h2b⟩⟩
   · rintro ⟨rfl, ⟨h1t, h2t⟩, ⟨h1b, h2b⟩⟩
     refine ⟨?_, by simp only [stripTys, h2t, h2b]⟩
     simp only [Sem.eraseExpr] at h1t h1b
-    simp only [Sem.eraseExpr, LocExpr.lower, LExpr.eraseFvarTys, eraseFvarTys_guardObj, h1t, h1b]
+    simp only [Sem.eraseExpr, LocExpr.lower, LExpr.eraseFvarTys, eraseFvarTys_guardObj, h1t,
+      eraseFvarTys_guardRange_congr h1b]
 
 /-- Related conditionals have related conditions and branches. -/
 theorem ExprRel.ite_iff {Γ : UnorderedProgram} {m : Core.ExpressionMetadata}
@@ -496,6 +511,41 @@ theorem atomsFuel_rel {Γ : UnorderedProgram} {cs cs' : List ConstrainedDecl}
         · exact .nil
         · exact atomsFuel_rel hcs he k _
       · exact hf.2.1.substFvars (.cons ⟨rfl, he⟩ .nil)
+
+/-- The chains of a constrained type in related lists are related. -/
+theorem chainFuel_rel {Γ : UnorderedProgram} {cs cs' : List ConstrainedDecl}
+    (hcs : List.Rel₂ (ConsRel Γ) cs cs') :
+    ∀ k n, List.Rel₂ (ConsRel Γ) (chainFuel cs n k) (chainFuel cs' n k)
+  | 0, _ => .nil
+  | k + 1, n => by
+    have hf := find?_optRel (p := (·.name == n)) (fun _ _ h => by rw [h.same.1]) hcs
+    simp only [chainFuel]
+    revert hf
+    cases cs.find? (·.name == n) <;> cases cs'.find? (·.name == n) <;> simp only [OptRel] <;>
+      intro hf
+    all_goals first | exact .nil | exact hf.elim | skip
+    · rename_i c c'
+      obtain ⟨-, hb, -⟩ := hf.same
+      rw [hb]
+      refine .cons hf ?_
+      cases conTyName? c.base
+      · exact .nil
+      · exact chainFuel_rel hcs k _
+
+/-- The first type of related chains whose constraints meet related tests is the same. -/
+theorem firstOkTy_rel {R : ConstrainedDecl → ConstrainedDecl → Prop}
+    {ok ok' : ConstrainedDecl → Bool} (hR : ∀ c c', R c c' → ok' c' = ok c ∧ c'.name = c.name) :
+    ∀ {l l' : List ConstrainedDecl}, List.Rel₂ R l l' → firstOkTy ok' l' = firstOkTy ok l
+  | _, _, .nil => rfl
+  | c :: l, c' :: l', .cons h hs => by
+    have hall : (c' :: l').all ok' = (c :: l).all ok := by
+      simp only [List.all_cons, (hR c c' h).1]
+      congr 1
+      clear h
+      induction hs with
+      | nil => rfl
+      | cons h _ ih => simp only [List.all_cons, (hR _ _ h).1, ih]
+    simp only [firstOkTy, hall, (hR c c' h).2, firstOkTy_rel hR hs]
 
 /-- Conjunctions of related lists of expressions are related. -/
 theorem conjoin_rel {Γ : UnorderedProgram} {es es' : List Expr}
@@ -1026,6 +1076,141 @@ private theorem fieldRead?_some {c : Cmd CortexExpression} {x : Core.Expression.
     exact ⟨_, _, rfl⟩
   · cases h
 
+mutual
+/-- **Related expressions have the same Core term as constraints with given ranges**
+(`LocExpr.lowerRangeWith`): the relation reads their operators, binders and variables alike. -/
+private theorem lowerRangeWith_rel {Γ : UnorderedProgram} (R : Option LMonoTy → Option CExpr) :
+    ∀ e e' : Expr, ExprRel Γ e e' → LocExpr.lowerRangeWith Γ R e' = LocExpr.lowerRangeWith Γ R e
+  | .const m c, e', h | .bvar m c, e', h => by
+    have hs := h.2
+    cases e' <;> simp only [stripTys, reduceCtorEq] at hs
+    all_goals (obtain ⟨rfl, rfl⟩ := hs; rfl)
+  | .op m o ty, e', h => by
+    cases e' with
+    | op m' o' ty' =>
+      have hs := h.2
+      simp only [stripTys, LExpr.op.injEq, and_true] at hs
+      obtain ⟨rfl, rfl⟩ := hs
+      have h1 := h.1
+      simp only [Sem.eraseExpr, LocExpr.lower] at h1
+      simp only [LocExpr.lowerRangeWith]
+      cases hf : Γ.findStateFunc? o'.name with
+      | some f => rfl
+      | none =>
+        simp only [hf, LExpr.eraseFvarTys, LExpr.op.injEq, true_and] at h1
+        rw [h1]
+    | _ => simp [ExprRel, stripTys] at h
+  | .read m l ty, e', h => by
+    cases e' with
+    | read m' l' ty' =>
+      have hs := h.2
+      simp only [stripTys, LExpr.read.injEq, and_true] at hs
+      obtain ⟨rfl, hl⟩ := hs
+      simp only [LocExpr.lowerRangeWith]
+      exact lowerRangeWith_rel_read R _ ty ty' l l' h hl
+    | _ => simp [ExprRel, stripTys] at h
+  | .abs m n ty b, e', h => by
+    cases e' with
+    | abs m' n' ty' b' =>
+      have hs := h.2
+      simp only [stripTys, LExpr.abs.injEq] at hs
+      obtain ⟨rfl, rfl, -, -⟩ := hs
+      obtain ⟨ht, hb⟩ := ExprRel.abs_iff.1 h
+      simp only [LocExpr.lowerRangeWith, ht, lowerRangeWith_rel R b b' hb]
+    | _ => simp [ExprRel, stripTys] at h
+  | .quant m k n ty tr b, e', h => by
+    cases e' with
+    | quant m' k' n' ty' tr' b' =>
+      have hs := h.2
+      simp only [stripTys, LExpr.quant.injEq] at hs
+      obtain ⟨rfl, rfl, rfl, -, -, -⟩ := hs
+      obtain ⟨rfl, htr, hb⟩ := ExprRel.quant_iff.1 h
+      simp only [LocExpr.lowerRangeWith, lowerRangeWith_rel R tr tr' htr,
+        lowerRangeWith_rel R b b' hb]
+    | _ => simp [ExprRel, stripTys] at h
+  | .app m a b, e', h => by
+    cases e' with
+    | app m' a' b' =>
+      have hs := h.2
+      simp only [stripTys, LExpr.app.injEq] at hs
+      obtain ⟨rfl, -, -⟩ := hs
+      obtain ⟨ha, hb⟩ := ExprRel.app_iff.1 h
+      simp only [LocExpr.lowerRangeWith, lowerRangeWith_rel R a a' ha, lowerRangeWith_rel R b b' hb]
+    | _ => simp [ExprRel, stripTys] at h
+  | .ite m c t u, e', h => by
+    cases e' with
+    | ite m' c' t' u' =>
+      have hs := h.2
+      simp only [stripTys, LExpr.ite.injEq] at hs
+      obtain ⟨rfl, -, -, -⟩ := hs
+      obtain ⟨hc, ht, hu⟩ := ExprRel.ite_iff.1 h
+      simp only [LocExpr.lowerRangeWith, lowerRangeWith_rel R c c' hc, lowerRangeWith_rel R t t' ht,
+        lowerRangeWith_rel R u u' hu]
+    | _ => simp [ExprRel, stripTys] at h
+  | .eq m a b, e', h => by
+    cases e' with
+    | eq m' a' b' =>
+      have hs := h.2
+      simp only [stripTys, LExpr.eq.injEq] at hs
+      obtain ⟨rfl, -, -⟩ := hs
+      obtain ⟨ha, hb⟩ := ExprRel.eq_iff.1 h
+      simp only [LocExpr.lowerRangeWith, lowerRangeWith_rel R a a' ha, lowerRangeWith_rel R b b' hb]
+    | _ => simp [ExprRel, stripTys] at h
+/-- `lowerRangeWith_rel` for the reads of related locations. -/
+private theorem lowerRangeWith_rel_read {Γ : UnorderedProgram} (R : Option LMonoTy → Option CExpr)
+    (m : Core.ExpressionMetadata) (ty ty' : Option LMonoTy) :
+    ∀ l l' : Location, ExprRel Γ (.read m l ty) (.read m l' ty') →
+      stripLocTys l' = stripLocTys l →
+      Location.lowerRangeWith Γ R m l' = Location.lowerRangeWith Γ R m l
+  | .field r f, .field r' f', h, hl => by
+    simp only [stripLocTys, Location.field.injEq] at hl
+    obtain ⟨-, rfl⟩ := hl
+    simp only [Location.lowerRangeWith, lowerRangeWith_rel R r r' (ExprRel.field_iff.1 h)]
+  | .field _ _, .var _, _, hl | .field _ _, .elem .., _, hl | .field _ _, .stateAt .., _, hl => by
+    simp [stripLocTys] at hl
+  | .var _, l', _, hl | .elem .., l', _, hl | .stateAt .., l', _, hl => by
+    cases l' <;> simp_all [stripLocTys, Location.lowerRangeWith]
+end
+
+/-- **Related expressions have the same Core term as constraints at a fuel**
+(`LocExpr.lowerRangeF`). -/
+private theorem lowerRangeF_rel {Γ : UnorderedProgram} (fuel : Nat) (e e' : Expr)
+    (h : ExprRel Γ e e') : LocExpr.lowerRangeF Γ fuel e' = LocExpr.lowerRangeF Γ fuel e := by
+  cases fuel <;> simp only [LocExpr.lowerRangeF] <;> exact lowerRangeWith_rel _ e e' h
+
+/-- **Related expressions have the same Core term as constraints** (`LocExpr.lowerRange`): the
+relation reads their operators, binders and variables alike. -/
+private theorem lowerRange_rel {Γ : UnorderedProgram} :
+    ∀ e e' : Expr, ExprRel Γ e e' → LocExpr.lowerRange Γ e' = LocExpr.lowerRange Γ e :=
+  fun e e' h => lowerRangeF_rel _ e e' h
+
+/-- Related constrained types give the same class at the end of the chain of bases
+(`classBase?`). -/
+private theorem classBase?_rel {Γ : UnorderedProgram} {cs cs' : List ConstrainedDecl}
+    (hcs : List.Rel₂ (ConsRel Γ) cs cs') (classes : List TypeName) :
+    ∀ n k, classBase? classes cs' n k = classBase? classes cs n k
+  | _, 0 => rfl
+  | n, k + 1 => by
+    have hf := find?_optRel (p := (·.name == n)) (fun _ _ h => by rw [h.same.1]) hcs
+    simp only [classBase?]
+    have ih : ∀ n, classBase? classes cs' n k = classBase? classes cs n k :=
+      fun n => classBase?_rel hcs classes n k
+    generalize cs.find? (·.name == n) = o at hf
+    generalize cs'.find? (·.name == n) = o' at hf
+    match o, o', hf with
+    | none, none, _ => rfl
+    | some _, none, hf => exact hf.elim
+    | none, some _, hf => exact hf.elim
+    | some c, some c', hf =>
+      have hb : c'.base = c.base := hf.same.2.1
+      simp only [ih]
+      rcases c with ⟨_, base, _⟩; rcases c' with ⟨_, base', _⟩
+      dsimp only at hb; subst hb
+      obtain ⟨vs, t⟩ := base'
+      cases t <;> try rfl
+      rename_i b args
+      cases args <;> rfl
+
 namespace ProgRel
 
 variable {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ')
@@ -1043,10 +1228,82 @@ theorem eraseMono_eq : Sem.eraseMono Γ' = Sem.eraseMono Γ := by
   simp only [Sem.eraseMono, constrainedValueTy_rel hc.cons,
     HeapExplicit.eraseRefs_congr hc.composites_eq]
 
+/-- Related programs give quantifier binders the same ranges (`quantRange`): related constrained
+types have related constraints, which give the same Core terms (`lowerRange_rel`). -/
+theorem quantRange_eq : quantRange Γ' = quantRange Γ := by
+  have hm := hc.eraseMono_eq
+  have hk := hc.composites_eq
+  have hs : Γ'.stateFunctions = Γ.stateFunctions := congrArg (·.stateFunctions) hc.eq
+  have hb := binderTags_congr hm hk
+  have hsub := UnorderedProgram.isSubtype_congr hk
+  have hr : classRange Γ' = classRange Γ := by
+    funext c o s; simp only [classRange, hk, hsub]
+  have hany : ∀ c, Γ'.constrained.any (·.name == c) = Γ.constrained.any (·.name == c) := by
+    intro c
+    have hcs := hc.cons
+    generalize Γ.constrained = cs at hcs
+    generalize Γ'.constrained = cs' at hcs
+    induction hcs with
+    | nil => rfl
+    | cons h _ ih => simp only [List.any_cons, h.same.1, ih]
+  have hlen : Γ'.constrained.length = Γ.constrained.length := hc.cons.length_eq.symm
+  have hh : hasRangeTy Γ' = hasRangeTy Γ := by
+    funext ty
+    cases ty with
+    | none => rfl
+    | some t => cases t <;> simp only [hasRangeTy, hany]
+  have hrw : ∀ P, rangeWith Γ' P = rangeWith Γ P := by
+    intro P; funext ty h
+    unfold rangeWith
+    simp only [hb, hany, hk, hsub, hlen, classBase?_rel hc.cons]
+  have hpw : ∀ L : Expr → Option CExpr, (∀ e e', ExprRel Γ e e' → L e' = L e) →
+      predRangeWith Γ' L = predRangeWith Γ L := by
+    intro L hL; funext c
+    have ha := atomsFuel_rel hc.cons (ExprRel.refl Γ (mkFvar quantRangeVar))
+      (Γ.constrained.length + 1) c
+    have hm : (rangeAtoms Γ' c).mapM L = (rangeAtoms Γ c).mapM L := by
+      simp only [rangeAtoms, hlen]
+      generalize atomsFuel Γ.constrained c (mkFvar quantRangeVar) (Γ.constrained.length + 1) = l
+        at ha
+      generalize atomsFuel Γ'.constrained c (mkFvar quantRangeVar) (Γ.constrained.length + 1) = l'
+        at ha
+      induction ha with
+      | nil => rfl
+      | cons hab _ ih => simp only [List.map_cons, List.mapM_cons, hL _ _ hab.2, ih]
+    simp only [predRangeWith, hm]
+  have hF : ∀ n, LocExpr.lowerRangeF Γ' n = LocExpr.lowerRangeF Γ n := by
+    intro n
+    induction n with
+    | zero => funext e; exact LocExpr.lowerRangeWith_congr hm hs (findField?_congr hk) hb hh _ e
+    | succ n ih =>
+      funext e
+      simp only [LocExpr.lowerRangeF, ih, hpw _ (lowerRangeF_rel n), hrw]
+      exact LocExpr.lowerRangeWith_congr hm hs (findField?_congr hk) hb hh _ e
+  have hl : LocExpr.lowerRange Γ' = LocExpr.lowerRange Γ := by
+    funext e; simp only [LocExpr.lowerRange, hlen, hF]
+  have hpred : ∀ c, predRange Γ' c = predRange Γ c := by
+    intro c
+    have ha := atomsFuel_rel hc.cons (ExprRel.refl Γ (mkFvar quantRangeVar))
+      (Γ.constrained.length + 1) c
+    have hm : (rangeAtoms Γ' c).mapM (LocExpr.lowerRange Γ) =
+        (rangeAtoms Γ c).mapM (LocExpr.lowerRange Γ) := by
+      simp only [rangeAtoms, hlen]
+      generalize atomsFuel Γ.constrained c (mkFvar quantRangeVar) (Γ.constrained.length + 1) = l
+        at ha
+      generalize atomsFuel Γ'.constrained c (mkFvar quantRangeVar) (Γ.constrained.length + 1) = l'
+        at ha
+      induction ha with
+      | nil => rfl
+      | cons hab _ ih => simp only [List.map_cons, List.mapM_cons, lowerRange_rel _ _ hab.2, ih]
+    simp only [predRange, hl, hm]
+  funext ty s
+  unfold quantRange
+  simp only [hb, hany, hk, hr, hlen, classBase?_rel hc.cons, hpred]
+
 /-- The calls of the output's operators and quantifiers read what those of the input read. -/
 theorem sfReads : Γ'.sfReads = Γ.sfReads :=
   UnorderedProgram.sfReads_congr (congrArg (·.stateFunctions) hc.eq)
-    (binderTags_congr hc.eraseMono_eq hc.composites_eq)
+    (binderTags_congr hc.eraseMono_eq hc.composites_eq) hc.quantRange_eq
 
 /-- Related programs read type schemes alike. -/
 theorem eraseTy_eq : Sem.eraseTy Γ' = Sem.eraseTy Γ := by
@@ -1056,13 +1313,32 @@ theorem eraseTy_eq : Sem.eraseTy Γ' = Sem.eraseTy Γ := by
 theorem eraseExpr_eq : Sem.eraseExpr Γ' = Sem.eraseExpr Γ := by
   funext e
   exact LocExpr.lower_congr hc.eraseMono_eq (fun r => by rw [hc.eq]; rfl)
-    (congrArg (·.stateFunctions) hc.eq) hc.composites_eq e
+    (congrArg (·.stateFunctions) hc.eq) hc.composites_eq hc.quantRange_eq e
+
+/-- Related expressions read the heap alike. -/
+theorem readsHeapE_rel {e e' : Expr} (he : ExprRel Γ e e') : readsHeapE Γ' e' = readsHeapE Γ e := by
+  have hv := congrArg LExpr.LExpr.getVars he.1
+  rw [LExpr.getVars_eraseFvarTys, LExpr.getVars_eraseFvarTys, getVars_eq_freeVars_idents,
+    getVars_eq_freeVars_idents] at hv
+  have hx : ∀ g : Core.Expression.Expr, (LExpr.freeVars g).any (·.1 == heapIdent) =
+      ((LExpr.freeVars g).map Prod.fst).any (· == heapIdent) := fun g => by
+    simp [List.any_map, Function.comp_def]
+  simp only [readsHeapE, hc.eraseExpr_eq, hx, hv]
+
+/-- Related programs read at a field the constraint of the same type. -/
+theorem readTy_eq : readTy Γ' = readTy Γ := by
+  have hn : isCompositeName Γ' = isCompositeName Γ := by
+    funext n; simp only [isCompositeName, isClassName, hc.composites_eq]
+  funext t
+  simp only [readTy, readTyOf, ← hc.cons.length_eq]
+  refine firstOkTy_rel (fun c c' h => ⟨?_, h.same.1⟩) (chainFuel_rel hc.cons _ t)
+  simp only [readOk, hn, hc.readsHeapE_rel h.2.1, h.same.2.2.2.1, h.same.1]
 
 /-- Related programs read base commands alike. -/
 theorem eraseCmd_eq : eraseCmd Γ' = eraseCmd Γ := by
   funext c
   exact eraseCmd_congr hc.eraseMono_eq (fun r => by rw [hc.eq]; rfl) (congrArg (·.stateFunctions)
-      hc.eq) hc.composites_eq c
+      hc.eq) hc.composites_eq hc.quantRange_eq c
 
 /-- Related programs evaluate alike. -/
 theorem ceval_eq : Sem.ceval Γ' = Sem.ceval Γ := by
@@ -1183,12 +1459,29 @@ theorem heapClosed_eq : HeapClosed Γ' = HeapClosed Γ := by
 /-- Related programs check the constraints of values alike. -/
 theorem checkedConstraint_eq : CheckedConstraint Γ' = CheckedConstraint Γ := by
   funext f t w
-  have hr := pred_rel hc.cons (ExprRel.refl Γ (mkFvar "$w")) (mangle t) true
-  simp only [CheckedConstraint, hc.eraseExpr_eq]
-  rcases hr.cases with ⟨h1, h2⟩ | ⟨p, p', h1, h2, hp⟩
-  · simp [h1, h2]
-  · simp only [h1, h2, Option.some.injEq, forall_eq']
-    unfold apiHolds apiEval; rw [hp.eval]
+  have key : ∀ u, (∀ p, pred Γ'.constrained u (mkFvar "$w") true = some p →
+        (∀ ty, (heapIdent, ty) ∉ (Sem.eraseExpr Γ p).freeVars) →
+        apiHolds f [("$w", w)] (Sem.eraseExpr Γ p)) =
+      (∀ p, pred Γ.constrained u (mkFvar "$w") true = some p →
+        (∀ ty, (heapIdent, ty) ∉ (Sem.eraseExpr Γ p).freeVars) →
+        apiHolds f [("$w", w)] (Sem.eraseExpr Γ p)) := fun u => by
+    have hr := pred_rel hc.cons (ExprRel.refl Γ (mkFvar "$w")) u true
+    rcases hr.cases with ⟨h1, h2⟩ | ⟨p, p', h1, h2, hp⟩
+    · simp [h1, h2]
+    · simp only [h1, h2, Option.some.injEq, forall_eq']
+      have hv := congrArg LExpr.LExpr.getVars hp.1
+      rw [LExpr.getVars_eraseFvarTys, LExpr.getVars_eraseFvarTys, getVars_eq_freeVars_idents,
+        getVars_eq_freeVars_idents] at hv
+      have hfr : ∀ e : Expr, (∀ ty, (heapIdent, ty) ∉ (Sem.eraseExpr Γ e).freeVars) ↔
+          heapIdent ∉ (Sem.eraseExpr Γ e).freeVars.map Prod.fst := fun e => by
+        simp only [List.mem_map, Prod.exists, exists_and_right, exists_eq_right, not_exists]
+      rw [hfr p', hfr p, hv]
+      unfold apiHolds apiEval; rw [hp.eval]
+  simp only [CheckedConstraint, hc.eraseExpr_eq, hc.readTy_eq]
+  apply propext
+  constructor
+  · intro h u p hu; exact cast (key u) (h u · hu) p
+  · intro h u p hu; exact cast (key u).symm (h u · hu) p
 
 /-- Related programs constrain the fields of objects alike. -/
 theorem objConstrained_eq : ObjConstrained Γ' = ObjConstrained Γ := by
@@ -1307,12 +1600,35 @@ theorem checkOf_rel {e e' : Expr} (he : ExprRel Γ e e') (a : Bool) (t : String)
   · rw [h1, h2]; exact .nil
   · rw [h1, h2, constraintMd_rel hc.cons]; cases a <;> exact .cons ⟨rfl, rfl, hp⟩ .nil
 
+/-- The assumptions at reads of related expressions are related. -/
+theorem readCheckOf_rel {e e' : Expr} (he : ExprRel Γ e e') (t : String) (md : MD) :
+    List.Rel₂ (BaseRel Γ) (readCheckOf Γ t e md) (readCheckOf Γ' t e' md) := by
+  simp only [readCheckOf, hc.readTy_eq]
+  cases readTy Γ t with
+  | none => exact .nil
+  | some u => exact hc.checkOf_rel he false u md
+
+/-- The checks of related casts are related. -/
+theorem castCheckOf_rel {e e' : Expr} (he : ExprRel Γ e e') (m : CastMode) (t : String)
+    (md : MD) : List.Rel₂ (BaseRel Γ) (castCheckOf Γ m t e md) (castCheckOf Γ' m t e' md) := by
+  cases m
+  · exact hc.checkOf_rel he true t md
+  · exact hc.readCheckOf_rel he t md
+
 /-- The checks of a variable are related. -/
 theorem checkVar_rel (vars : List (String × String)) (a : Bool) (x : Core.Expression.Ident)
     (md : MD) : List.Rel₂ (BaseRel Γ) (checkVar Γ vars a x md) (checkVar Γ' vars a x md) := by
   unfold checkVar
   split
   · exact hc.checkOf_rel (ExprRel.refl _ _) _ _ _
+  · exact .nil
+
+/-- The assumptions after nondeterministic writes of a variable are related. -/
+theorem havocCheck_rel (vars : List (String × String)) (x : Core.Expression.Ident) (md : MD) :
+    List.Rel₂ (BaseRel Γ) (havocCheck Γ vars x md) (havocCheck Γ' vars x md) := by
+  unfold havocCheck
+  split
+  · exact hc.readCheckOf_rel (ExprRel.refl _ _) _ _
   · exact .nil
 
 /-- The checks before calls with related arguments are related. -/
@@ -1358,12 +1674,17 @@ theorem checkedBaseCmd_rel {c c' : Cmd CortexExpression} (h : BaseRel Γ c c')
   case init.init _ _ e _ _ _ e' _ =>
     obtain ⟨rfl, -, rfl, he⟩ := h
     cases e <;> cases e' <;> simp only [RhsRel] at he <;> (try exact he.elim)
-    all_goals exact .cons h0 (hc.checkVar_rel _ _ _ _)
+    all_goals first
+      | exact .cons h0 (hc.checkVar_rel _ _ _ _)
+      | exact .cons h0 (hc.havocCheck_rel _ _ _)
   case set.set l e _ l' e' _ =>
     obtain ⟨hl, rfl, he⟩ := h
     cases e <;> cases e' <;> simp only [RhsRel] at he <;> (try exact he.elim) <;>
       cases l <;> cases l' <;> simp only [LocRel] at hl <;> (try exact hl.elim)
-    all_goals first | (subst hl; exact .cons h0 (hc.checkVar_rel _ _ _ _)) | exact .cons h0 .nil
+    all_goals first
+      | (subst hl; exact .cons h0 (hc.checkVar_rel _ _ _ _))
+      | (subst hl; exact .cons h0 (hc.havocCheck_rel _ _ _))
+      | exact .cons h0 .nil
   all_goals exact .cons h0 .nil
 
 /-- **Related `new`s write the same fields.** -/
@@ -1397,12 +1718,12 @@ theorem checkedCmd_rel {c c' : IRCmd} (h : CmdRel Γ c c') (vars : List (String 
       ((checkVar Γ' vars a x md).map .cmd) := fun a x md =>
     BaseRel.map_cmd (hc.checkVar_rel vars a x md)
   have hk : ∀ x t md, List.Rel₂ (CmdRel Γ)
-      ((checkOf Γ false t (mkFvar x.name) md ++
+      ((readCheckOf Γ t (mkFvar x.name) md ++
         (if vars.lookup x.name == some t then [] else checkVar Γ vars true x md)).map .cmd)
-      ((checkOf Γ' false t (mkFvar x.name) md ++
+      ((readCheckOf Γ' t (mkFvar x.name) md ++
         (if vars.lookup x.name == some t then [] else checkVar Γ' vars true x md)).map .cmd) :=
     fun x t md => BaseRel.map_cmd
-      ((hc.checkOf_rel (ExprRel.refl _ _) _ _ _).append (rel₂_ite .nil (hc.checkVar_rel _ _ _ _)))
+      ((hc.readCheckOf_rel (ExprRel.refl _ _) _ _).append (rel₂_ite .nil (hc.checkVar_rel _ _ _ _)))
   cases c <;> cases c' <;> simp only [CmdRel] at h <;> (try exact h.elim)
   case cmd.cmd c c' =>
     rcases hf : (IRCmd.cmd c).fieldRead? with _ | ⟨x, o, r, md⟩
@@ -1463,7 +1784,8 @@ theorem checkedCmd_rel {c c' : IRCmd} (h : CmdRel Γ c c') (vars : List (String 
   case cast.cast =>
     obtain ⟨rfl, rfl, rfl, rfl, he⟩ := h
     exact .cons ⟨rfl, rfl, he⟩ (BaseRel.map_cmd
-      ((hc.checkOf_rel (ExprRel.refl _ _) _ _ _).append (rel₂_ite .nil (hc.checkVar_rel _ _ _ _))))
+      ((hc.castCheckOf_rel (ExprRel.refl _ _) _ _ _).append
+        (rel₂_ite .nil (hc.checkVar_rel _ _ _ _))))
   case readElem.readElem _ _ _ _ _ x a i t md =>
     obtain ⟨rfl, rfl, rfl, -⟩ := h
     cases t

@@ -216,7 +216,9 @@ private theorem progRel_cx {Γ Γ' : UnorderedProgram} (hc : ProgRel Γ Γ') :
   have he : Sem.eraseExpr (cx Γ) = Sem.eraseExpr Γ := by
     funext e
     exact LocExpr.lower_congr (Γ := Γ) (Γ' := cx Γ) (HeapExplicit.eraseMono_congr rfl rfl)
-      (fun _ => rfl) rfl rfl e
+      (fun _ => rfl) rfl rfl (Sem.quantRange_congr (HeapExplicit.eraseMono_congr rfl rfl) rfl rfl
+        rfl)
+      e
   refine ⟨?_, consRel_congr he ▸ hc.cons, procRel_congr he ▸ hc.procs⟩
   simp only [cx, Program.ctx, hc.composites_eq, hc.globals_eq,
     show Γ'.stateFunctions = Γ.stateFunctions from congrArg (·.stateFunctions) hc.eq]

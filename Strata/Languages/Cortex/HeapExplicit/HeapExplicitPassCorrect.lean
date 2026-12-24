@@ -141,6 +141,7 @@ when the type of the Core function of each state-reading function of `Γ` erases
 private theorem LocExpr.lower_sfCalls {Γ Γb : UnorderedProgram}
     (hm : eraseMono Γb = eraseMono Γ) (hf : ∀ r, Γb.findField? r = Γ.findField? r)
     (hs : Γb.stateFunctions = []) (hc : Γb.composites = Γ.composites)
+    (hq : quantRange Γb = quantRange Γ)
     (hT : heapFnTysStable Γ = true) :
     ∀ (e : LocExpr) (s : StateLabel),
     LocExpr.lower Γb (LocExpr.sfCalls Γ e) s = LocExpr.lower Γ e s
@@ -156,39 +157,40 @@ private theorem LocExpr.lower_sfCalls {Γ Γb : UnorderedProgram}
   | .bvar _ _, _ => rfl
   | .read m l ty, s => by
     simp only [LocExpr.sfCalls, LocExpr.lower]
-    exact Location.lower_sfCalls hm hf hs hc hT m ty l s
+    exact Location.lower_sfCalls hm hf hs hc hq hT m ty l s
   | .abs _ _ _ e, s => by
-    simp [LocExpr.sfCalls, LocExpr.lower, hm, LocExpr.lower_sfCalls hm hf hs hc hT e s]
+    simp [LocExpr.sfCalls, LocExpr.lower, hm, LocExpr.lower_sfCalls hm hf hs hc hq hT e s]
   | .quant _ _ _ _ tr e, s => by
-    simp [LocExpr.sfCalls, LocExpr.lower, hm, guardObj, binderTags_congr hm hc,
-      LocExpr.lower_sfCalls hm hf hs hc hT tr s, LocExpr.lower_sfCalls hm hf hs hc hT e s]
+    simp [LocExpr.sfCalls, LocExpr.lower, hm, guardObj, binderTags_congr hm hc, guardRange, hq,
+      LocExpr.lower_sfCalls hm hf hs hc hq hT tr s, LocExpr.lower_sfCalls hm hf hs hc hq hT e s]
   | .app _ f e, s => by
-    simp [LocExpr.sfCalls, LocExpr.lower, LocExpr.lower_sfCalls hm hf hs hc hT f s,
-      LocExpr.lower_sfCalls hm hf hs hc hT e s]
+    simp [LocExpr.sfCalls, LocExpr.lower, LocExpr.lower_sfCalls hm hf hs hc hq hT f s,
+      LocExpr.lower_sfCalls hm hf hs hc hq hT e s]
   | .ite _ c t e, s => by
-    simp [LocExpr.sfCalls, LocExpr.lower, LocExpr.lower_sfCalls hm hf hs hc hT c s,
-      LocExpr.lower_sfCalls hm hf hs hc hT t s, LocExpr.lower_sfCalls hm hf hs hc hT e s]
+    simp [LocExpr.sfCalls, LocExpr.lower, LocExpr.lower_sfCalls hm hf hs hc hq hT c s,
+      LocExpr.lower_sfCalls hm hf hs hc hq hT t s, LocExpr.lower_sfCalls hm hf hs hc hq hT e s]
   | .eq _ a b, s => by
-    simp [LocExpr.sfCalls, LocExpr.lower, LocExpr.lower_sfCalls hm hf hs hc hT a s,
-      LocExpr.lower_sfCalls hm hf hs hc hT b s]
+    simp [LocExpr.sfCalls, LocExpr.lower, LocExpr.lower_sfCalls hm hf hs hc hq hT a s,
+      LocExpr.lower_sfCalls hm hf hs hc hq hT b s]
 /-- `LocExpr.lower_sfCalls` on the read of a location. -/
 private theorem Location.lower_sfCalls {Γ Γb : UnorderedProgram}
     (hm : eraseMono Γb = eraseMono Γ) (hf : ∀ r, Γb.findField? r = Γ.findField? r)
     (hs : Γb.stateFunctions = []) (hc : Γb.composites = Γ.composites)
+    (hq : quantRange Γb = quantRange Γ)
     (hT : heapFnTysStable Γ = true) (m : Core.ExpressionMetadata) (ty : Option LMonoTy) :
     ∀ (l : Location) (s : StateLabel),
     Location.lower Γb m ty (Location.sfCalls Γ l) s = Location.lower Γ m ty l s
   | .var _, _ => by simp [Location.sfCalls, Location.lower, hm]
   | .field r f, s => by
-    simp only [Location.sfCalls, Location.lower, hf f, LocExpr.lower_sfCalls hm hf hs hc hT r s]
+    simp only [Location.sfCalls, Location.lower, hf f, LocExpr.lower_sfCalls hm hf hs hc hq hT r s]
     cases Γ.findField? f with
     | none => rfl
     | some d => simp [fieldMonoTy, hm]
   | .elem a i, s => by
-    simp only [Location.sfCalls, Location.lower, LocExpr.lower_sfCalls hm hf hs hc hT a s,
-      LocExpr.lower_sfCalls hm hf hs hc hT i s, hm]
+    simp only [Location.sfCalls, Location.lower, LocExpr.lower_sfCalls hm hf hs hc hq hT a s,
+      LocExpr.lower_sfCalls hm hf hs hc hq hT i s, hm]
   | .stateAt e t, _ => by
-    simp only [Location.sfCalls, Location.lower, LocExpr.lower_sfCalls hm hf hs hc hT e t]
+    simp only [Location.sfCalls, Location.lower, LocExpr.lower_sfCalls hm hf hs hc hq hT e t]
 end
 
 /-- The frame check reads a frame only through its body and the name of its procedure. -/
@@ -241,11 +243,113 @@ private theorem frameAgrees_of_check {Γ Γ' Γo : UnorderedProgram}
 
 public section
 
+mutual
+/-- An expression mapped by `f` calls no operator `rd` lists variables for when the expression
+calls none and no replacement `f` produces calls one. -/
+private theorem noCalls_mapExpr {rd : ReadsOf} (f : Expr → Option Expr)
+    (hf : ∀ e r, f e = some r → r.noCalls rd = true) :
+    ∀ e : Expr, e.noCalls rd = true → (mapExpr f e).noCalls rd = true
+  | .read m l ty, h => by
+    cases hfe : f (.read m l ty) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none =>
+      simp only [LocExpr.noCalls] at h
+      simpa [mapExpr, hfe, LocExpr.noCalls] using noCalls_mapLocExprsIn f hf l h
+  | .abs m n ty b, h => by
+    cases hfe : f (.abs m n ty b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none =>
+      simp only [LocExpr.noCalls] at h
+      simpa [mapExpr, hfe, LocExpr.noCalls] using noCalls_mapExpr f hf b h
+  | .quant m k n ty tr b, h => by
+    simp only [LocExpr.noCalls, Bool.and_eq_true] at h
+    cases hfe : f (.quant m k n ty tr b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none =>
+      simp [mapExpr, hfe, LocExpr.noCalls, noCalls_mapExpr f hf tr h.1.1, h.1.2,
+        noCalls_mapExpr f hf b h.2]
+  | .app m a b, h => by
+    simp only [LocExpr.noCalls, Bool.and_eq_true] at h
+    cases hfe : f (.app m a b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.noCalls, noCalls_mapExpr f hf a h.1,
+        noCalls_mapExpr f hf b h.2]
+  | .ite m c t e, h => by
+    simp only [LocExpr.noCalls, Bool.and_eq_true] at h
+    cases hfe : f (.ite m c t e) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.noCalls, noCalls_mapExpr f hf c h.1.1,
+        noCalls_mapExpr f hf t h.1.2, noCalls_mapExpr f hf e h.2]
+  | .eq m a b, h => by
+    simp only [LocExpr.noCalls, Bool.and_eq_true] at h
+    cases hfe : f (.eq m a b) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simp [mapExpr, hfe, LocExpr.noCalls, noCalls_mapExpr f hf a h.1,
+        noCalls_mapExpr f hf b h.2]
+  | .const m c, h => by
+    cases hfe : f (.const m c) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simpa [mapExpr, hfe] using h
+  | .op m o ty, h => by
+    cases hfe : f (.op m o ty) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simpa [mapExpr, hfe] using h
+  | .bvar m i, h => by
+    cases hfe : f (.bvar m i) with
+    | some r => simpa [mapExpr, hfe] using hf _ r hfe
+    | none => simpa [mapExpr, hfe] using h
+/-- `noCalls_mapExpr` for the expressions of a location. -/
+private theorem noCalls_mapLocExprsIn {rd : ReadsOf} (f : Expr → Option Expr)
+    (hf : ∀ e r, f e = some r → r.noCalls rd = true) :
+    ∀ l : Location, l.noCalls rd = true → (mapLocExprsIn f l).noCalls rd = true
+  | .var _, _ => rfl
+  | .field r _, h => by
+    simp only [Location.noCalls] at h
+    simpa [mapLocExprsIn, Location.noCalls] using noCalls_mapExpr f hf r h
+  | .elem a i, h => by
+    simp only [Location.noCalls, Bool.and_eq_true] at h
+    simp [mapLocExprsIn, Location.noCalls, noCalls_mapExpr f hf a h.1,
+      noCalls_mapExpr f hf i h.2]
+  | .stateAt _ _, h => by simpa [mapLocExprsIn] using h
+end
+
+/-- The constraints of the ranges of a program that `run` accepts (`rangeAtoms`) call no
+state-reading function (`LocExpr.noCalls` of `opReads`): no constraint calls one
+(`constraintsClosed`). -/
+private theorem run_rangeAtoms_heapFree {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (c : String)
+    (p : Expr) (hp : p ∈ rangeAtoms Γ c) :
+    LocExpr.noCalls (opReads Γ.sfReads) p = true := by
+  obtain ⟨⟨fr, ae⟩, ha', rfl⟩ := List.mem_map.mp hp
+  obtain ⟨k, hk, hae⟩ := atomsFuel_mem Γ.constrained _ _ c _ ha'
+  simp only at hae
+  subst hae
+  refine noCalls_mapExpr _ (fun e r hr => ?_) _ (run_constraintsNoCalls hrun k hk)
+  split at hr
+  · simp only [List.lookup] at hr
+    split at hr
+    · cases hr; rfl
+    · cases hr
+  · cases hr
+
+/-- The rewrite of the output of `run` keeps the ranges of quantifier binders, though it drops
+the state-reading functions: no constraint calls one (`run_rangeAtoms_heapFree`). -/
+private theorem quantRange_ctxMap {Γ Γ' : UnorderedProgram} (hrun : run Γ = .ok Γ') (g : Expr → Expr) :
+    quantRange (ctxMap g (Program.unordered Γ').ctx) = quantRange (Program.unordered Γ').ctx := by
+  refine quantRange_of_heapFree (eraseMono_congr rfl rfl) rfl rfl rfl fun c p hp => ?_
+  have hk : (Program.unordered Γ').ctx.constrained = Γ.constrained := by
+    obtain ⟨_, -, rfl⟩ := run_ok hrun; rfl
+  have ha : rangeAtoms (Program.unordered Γ').ctx c = rangeAtoms Γ c := by
+    simp only [rangeAtoms, hk]
+  rw [ha] at hp
+  rw [ctx_sfReads, run_sfReads hrun]
+  exact run_rangeAtoms_heapFree hrun c p hp
+
 /-- **The rewrite of the output of `run` over-approximates it**, with equal traces and equal
 environments, from an initial environment whose store binds the variables that the rewrite may
 read where the entry does not (`passExtra`): when the program contexts agree (`ctxAgrees`) and the
 type of the Core function of each state-reading function erases to itself (`heapFnTysStable`),
-every run of `Γ'` from an entry whose frame agrees with its rewrite (`frameAgrees`) has a run of
+and the ranges of the quantifier binders are those of `Γ'`, every run of `Γ'` from an entry whose
+frame agrees with its rewrite (`frameAgrees`) has a run of
 the output from its rewrite (`passEntry`) with the same events, a run that ends has one that ends
 in the same environment, and the initial environment is well formed for the output. -/
 theorem passMap_overapproximates {Γ' Γo : UnorderedProgram}
@@ -253,6 +357,8 @@ theorem passMap_overapproximates {Γ' Γo : UnorderedProgram}
     (hA : ctxAgrees (Program.unordered Γ').ctx
       (ctxMap (passMap Γ') (Program.unordered Γ').ctx) = true)
     (hT : heapFnTysStable (Program.unordered Γ').ctx = true)
+    (hq : quantRange (ctxMap (passMap Γ') (Program.unordered Γ').ctx) =
+      quantRange (Program.unordered Γ').ctx)
     (params : Core.Logic.InitEnvWFParams) :
     OverapproximatesTracesUptoWhen (· = ·)
       (fun ρ ρ' => ρ = ρ' ∧ ∀ x ∈ passExtra Γ', (ρ.store x).isSome = true) (· = ·)
@@ -269,7 +375,8 @@ theorem passMap_overapproximates {Γ' Γo : UnorderedProgram}
         eraseExpr (Program.unordered Γ').ctx post.cond := fun post _ =>
     LocExpr.lower_sfCalls (Γ := (Program.unordered Γ').ctx)
       (Γb := ctxMap (passMap Γ') (Program.unordered Γ').ctx)
-      (eraseMono_congr rfl rfl) (findField_congr rfl) rfl rfl hT post.cond .current
+      (eraseMono_congr rfl rfl) (findField_congr rfl) rfl rfl
+      hq hT post.cond .current
   have hrun : ∀ {τ d}, (EventLang.cortex (.unordered Γ')).traceStar
       ((EventLang.cortex (.unordered Γ')).stmtCfg st ρ₀) τ d →
       ∃ d', (EventLang.cortex (.unordered Γo)).traceStar
@@ -364,7 +471,7 @@ theorem heapExplicitPass_overapproximates {Γ Γ' : UnorderedProgram} {q : Progr
       ∀ x ∈ passExtra Γ', (ρ.store x).isSome = true) ?_
     (fun _ _ hl hpre => frameAgrees_of_check hE0 hpre hl)
     ((heapExplicit_overapproximates hrun params hheap).mono_in fun _ _ h => h.1)
-    (passMap_overapproximates hctx hA hT0 params)
+    (passMap_overapproximates hctx hA hT0 (quantRange_ctxMap hrun _) params)
   rintro ρ ρ' ⟨⟨⟨-, hst⟩, -⟩, hsf⟩ x hx
   rw [hst]
   simp only [SemanticStore.update]

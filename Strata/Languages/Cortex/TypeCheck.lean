@@ -802,11 +802,14 @@ def stampTyped : LExprTM Core.CoreLParams → Bool
   | .eq _ a b => stampTyped a || stampTyped b
 
 /-- The type of the elaborated term `t` of the expression `e` of `prog` by Lambda's type checker,
-in the context `C` (`elabContext`) with the field constants and the element fields `e` reads, the
-variables of `tys` at `T A` and the heap at `T Heap`; or the message of its refusal. -/
+in the context `C` (`elabContext`) with the field constants that `e` and the constraints of
+`prog` read, which the ranges of the quantifiers of `e` read (`Sem.quantRange`), the element fields
+`e` reads, the variables of `tys` at `T A` and the heap at `T Heap`; or the message of its
+refusal. -/
 def typeElab (prog : UnorderedProgram) (C : Ctx) (tys : Tys) (e : Expr) (t : Sem.CExpr) :
     Except String (LExprTM Core.CoreLParams) := do
-  let fs := e.fieldRefs.eraseDups.filterMap fun r => (prog.findField? r).map fun d =>
+  let fs := (e.fieldRefs ++ prog.constrained.flatMap (·.constraint.fieldRefs)).eraseDups.filterMap
+    fun r => (prog.findField? r).map fun d =>
     elabFunc (Sem.fieldConstName r) [] [] (Sem.fieldTy (Sem.fieldMonoTy prog d))
   let es := (elemAnnots e).eraseDups.map fun t =>
     let t := Sem.eraseMono prog t

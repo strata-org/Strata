@@ -556,7 +556,11 @@ mutual
   | _, ρ, .cast x t e mode md => do
     let v ← evalExpr ρ.factory ρ.store e
     let σ' ← setVar ρ.store x v
-    match pred prog.constrained t (mkFvar x.name) (checkedOnly := mode == .check) with
+    let p? := match mode with
+      | .check => pred prog.constrained t (mkFvar x.name) (checkedOnly := true)
+      | .assume => (readTyOf prog.constrained (readOkSyntax (prog.composites.map (·.name))) t).bind
+          fun u => pred prog.constrained u (mkFvar x.name)
+    match p? with
     | some p =>
       let c : Cmd CortexExpression := match mode with
         | .check => .check s!"constraint_{t}" p md
