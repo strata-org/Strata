@@ -8,6 +8,7 @@ public import Strata.Pipeline.Messages
 
 public import Strata.Languages.Core.Env
 public import Strata.Util.Statistics
+public import Strata.Languages.Core.CallEvalM
 import Strata.Languages.Core.ProcedureEval
 import Strata.Languages.Core.StatementEval
 import Strata.DL.Lambda.LExprWF
@@ -182,6 +183,15 @@ def run (prog : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Factory
   let E: Env := { Env.init with exprEnv := σ, program := prog }
   prog.decls.foldlM (fun E d => Decl.run d E) E
 
+/-- `runEntry` from the `EvalPrep` `P` of `Statement.Command.callOpts mode E` and of `E`
+    (`Statement.Command.runCallIn`), so that a caller that runs several entries from `E` builds it
+    once. -/
+def runEntryIn (P : EvalPrep) (E : Env) (proc : Procedure) (fuel : Nat) : Env :=
+  let outputNames := proc.header.outputs.keys.map (·.name)
+  let (lhs, exprEnv) := Env.genVars outputNames E.exprEnv
+  let E := { E with exprEnv }
+  Statement.Command.runCallIn P lhs proc.header.name.name [] fuel E
+
 /--
 Run a single procedure as an entry point in the concrete interpreter.
 
@@ -200,10 +210,7 @@ which is the verifier's target selector (`.main | .roots | .all`) used to
 decide which procedures the SMT verifier targets.
 -/
 def runEntry (mode : Imperative.CallMode) (E : Env) (proc : Procedure) (fuel : Nat) : Env :=
-  let outputNames := proc.header.outputs.keys.map (·.name)
-  let (lhs, exprEnv) := Env.genVars outputNames E.exprEnv
-  let E := { E with exprEnv }
-  Statement.Command.runCall mode lhs proc.header.name.name [] fuel E
+  runEntryIn (EvalPrep.of (Statement.Command.callOpts mode E) E) E proc fuel
 
 /-- Mark every bodied, non-recursive function in the program `inline`, so the
     concrete interpreter unfolds it at every call. Verification keeps these
@@ -397,11 +404,12 @@ def interpretEntries (mode : Imperative.CallMode) (prog : Program) (entries : Li
   let mut seen : Std.HashSet Strata.Message := {}
   let mut unmapped : Array (String × String) := #[]
   let mut errors : Array (String × Imperative.EvalError Core.Expression) := #[]
+  let P := EvalPrep.of (Statement.Command.callOpts mode E) E
   for p in entries do
     let procName := p.header.name.name
     -- Each entry runs from the same freshly-initialized environment, so entries
     -- neither observe nor clobber each other's state.
-    let resultEnv := runEntry mode E p fuel
+    let resultEnv := runEntryIn P E p fuel
     for (label, _e, md) in resultEnv.assertFailures.reverse do
       match Imperative.getFileRange md with
       | some fr =>

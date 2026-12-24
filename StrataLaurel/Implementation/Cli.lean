@@ -21,6 +21,7 @@ public import StrataLaurel.Implementation
 public import StrataLaurel.Implementation.CliOptions
 public import StrataLaurel.Implementation.Interpreter
 public import Strata.Languages.Core.EntryPoint
+public import Strata.Languages.Core.ProgramEvalM
 public import Strata.Transform.ProcedureInlining
 public import StrataDDM.Util.IO
 
@@ -236,13 +237,20 @@ private def runLaurelInterpret (ionBytes : ByteArray) (pflags : ParsedFlags)
                          Laurel source, or pass --entry <proc>"
     | ps => pure ps
 
-  -- Run the entries. `interpretEntries` is shared with the Laurel execute
+  -- Run the entries under `EvalM`. `interpretEntriesEval` is shared with the Laurel execute
   -- tests, so the evaluator configuration this command depends on — `assume`s
-  -- treated as no-ops, and every assertion failure collected rather than
-  -- halting on the first — is defined and regression-tested in one place.
-  let outcome ← match Core.Program.interpretEntries .execute core entries fuel with
+  -- treated as no-ops, every assertion failure collected rather than halting on
+  -- the first, and a value the program leaves unspecified given the default of its
+  -- type — is defined and regression-tested in one place.
+  let outcome ← match Core.Program.interpretEntriesEval .execute .ignore core entries fuel
+      (precondChecks := false) (choicePolicy := .pickDefault) with
     | .ok outcome => pure outcome
     | .error diag => exitFailure s!"interpreter setup failed: {diag}"
+
+  -- The outcome of an entry that may rest on a value the run picked by default is marked on
+  -- stdout, before the diagnostics, so that neither its pass nor its failures read as definite.
+  for procName in outcome.picked do
+    IO.println s!"'{targetName?.getD procName}': picked: the outcome may rest on a value the run picked by default"
 
   IO.println s!"==== DIAGNOSTICS ===="
   -- Assertion failures go to stdout, mapped back to source where possible, so
@@ -252,10 +260,17 @@ private def runLaurelInterpret (ionBytes : ByteArray) (pflags : ParsedFlags)
   for (procName, label) in outcome.unmapped do
     let procName := targetName?.getD procName
     IO.println s!"<no source>: assertion '{label}' in '{procName}' does not hold"
-  -- OutOfFuel, Misc, etc. — these have no source range; surface raw.
+  -- Out of fuel, stuck, etc. — these have no source range; surface raw.
   for (procName, e) in outcome.errors do
     let procName := targetName?.getD procName
-    IO.eprintln s!"'{procName}': {Imperative.EvalError.toFormat (P := Core.Expression) e}"
+    IO.eprintln s!"'{procName}': {e.describe}"
+  -- An entry whose outcome may rest on a value the run picked by default (an uninitialized
+  -- variable, a havoc, an output of a call run as its contract, a division by zero): its
+  -- diagnostics hold for that one choice only. Repeated on stderr, where a caller that reads
+  -- `'<entry>': <reason>` lines as entry errors (the Java front end) finds it.
+  for procName in outcome.picked do
+    let procName := targetName?.getD procName
+    IO.eprintln s!"'{procName}': picked: the outcome may rest on a value the run picked by default"
   -- Assertion failures are reported as diagnostics above; the caller infers
   -- failure by parsing the `==== DIAGNOSTICS ====` output. Opaque failures
   -- (out of fuel / internal errors) carry no diagnostic, so signal those
@@ -272,7 +287,9 @@ def laurelInterpretCommand : Command where
            producer (or, if given, --entry by name); it is run with contracts treated as \
            runtime assertions and `assume`s treated as no-ops. \
            Assertion violations are reported as diagnostics under `==== DIAGNOSTICS ====` on \
-           stdout (the caller detects failures by parsing them); the process still exits 0. A \
+           stdout (the caller detects failures by parsing them); the process still exits 0. An \
+           entry whose outcome may rest on a value the run picked by default is marked \
+           `'<proc>': picked: ...`, on stdout before that header and on stderr. A \
            non-zero exit code is reserved for errors that carry no diagnostic (out of fuel, \
            internal errors, setup failures), and `--interpreter laurel` exits 4, a known \
            limitation, at a call it will not run: one to a procedure with no implementation \

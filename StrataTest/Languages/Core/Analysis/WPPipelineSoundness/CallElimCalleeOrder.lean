@@ -153,7 +153,7 @@ spec {
 #eval haltOf output "f" (output.factoryBeforeProcedure "f")
 
 -- The interpreter stops the input `f` there too: it assumes `g`'s postcondition at the call.
-/-- info: "an expression did not evaluate" -/
+/-- info: "assert (post) condition did not reduce to bool" -/
 #guard_msgs in
 #eval haltOf input "f" (input.factoryBeforeProcedure "f")
 
@@ -179,7 +179,7 @@ private def haltOfStmts (p : Core.Program) (ss : List Statement)
 #guard_msgs in
 #eval haltOfStmts input (postAsserts input)
   (_root_.Core.Specification.Analysis.runtimeFactoryOf Core.Factory input.decls)
-/-- info: "an expression did not evaluate" -/
+/-- info: "assert (post) condition did not reduce to bool" -/
 #guard_msgs in
 #eval haltOfStmts input (postAsserts input) (input.factoryBeforeProcedure "f")
 

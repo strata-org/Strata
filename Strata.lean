@@ -510,9 +510,9 @@ import Strata.Languages.Core.InterpreterEvalProps
 import Strata.Languages.Core.InterpreterEvalLazy
 import Strata.Languages.Core.InterpreterEvalLazyProps
 import Strata.Languages.Core.InterpreterEvalDataLits
+import Strata.Languages.Core.CallEvalM
 import Strata.Languages.Core.ProgramEvalM
 import Strata.Languages.Core.ProgramEvalMProps
-import Strata.Languages.Core.InterpCompare
 import Strata.Languages.Core.InterpreterKleene
 import Strata.Languages.Core.InterpreterKleeneProps
 import Strata.Languages.Core.InterpreterReach

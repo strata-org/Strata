@@ -17,9 +17,7 @@ public import Strata.Languages.Core.UncappedLits
 `EvalM` is the `InterpEffects Expression` instance for concrete execution: `emit` evaluates
 assert/assume conditions and acts on the policy, and `choose` resolves to the type's canonical
 default (`evalDefaultChoice`, under `ChoicePolicy.pickDefault`, the default) or stops the run
-(`ChoicePolicy.halt`).  The instance is meant to agree with the
-ground Core interpreter `Imperative.Cmd.run` at each of its policies on deterministic programs;
-this file states no such agreement.
+(`ChoicePolicy.halt`).
 
 `runCoreEvalWith` evaluates with the factory of its configuration extended (`evalFactory`,
 applied by `evalConfig`) to datatype values (`Core.extendDataLits`), so that `Map` and `Sequence`
@@ -36,7 +34,7 @@ program may constrain, get no such value. It runs calls in the call mode of its 
 (`Core.typeCheck`): its soundness theorems (`runCoreEvalWith_sound`) assume the call checks
 (`ProcsOk`) that the type check establishes, and `EvalM` does not check them itself.
 
-Key definitions: `EvalOpts`, `EvalOpts.legacy`, `evalFactory`, `evalConfig`, `runCoreEvalWith`,
+Key definitions: `EvalOpts`, `EvalOpts.ofFuel`, `evalFactory`, `evalConfig`, `runCoreEvalWith`,
 `runCoreEval`. Lemmas about
 `EvalM`'s effects are in `Core/InterpreterEvalProps.lean`. -/
 
@@ -117,7 +115,7 @@ def defaultValueIn (F : @Lambda.Factory CoreLParams) (ty : Lambda.LMonoTy) :
     (datatypeDefault F datatypeDefaultDepth ty).filter fun v =>
       Lambda.LExpr.isValue F v && valueHasMonoType F v ty
 
-/-- What a false assertion does to an `EvalM` run (`Cmd.run`'s `continuePastAssert` hook). -/
+/-- What a false assertion does to an `EvalM` run. -/
 inductive AssertPolicy where
   /-- Record the failure in `EvalState.assertFailures` and continue. -/
   | collect
@@ -125,7 +123,7 @@ inductive AssertPolicy where
   | halt
   deriving DecidableEq, Repr, Inhabited
 
-/-- What an `assume` does to an `EvalM` run (`Cmd.run`'s `ignoreAssume` hook). -/
+/-- What an `assume` does to an `EvalM` run. -/
 inductive AssumePolicy where
   /-- Record the assume and continue. -/
   | ignore
@@ -145,8 +143,8 @@ inductive ChoicePolicy where
   | halt
   deriving DecidableEq, Repr, Inhabited
 
-/-- `EvalM` run options: the eval fuel, the call-depth limit, and one policy per behavioural hook
-    of `Cmd.run`. -/
+/-- `EvalM` run options: the eval fuel, the assertion, assume and choice policies, the call-depth
+    limit, the call mode and the operators an axiom may constrain. -/
 structure EvalOpts where
   /-- Fuel for `evalBounded` when `emit` evaluates an assert/assume condition. -/
   fuel : Nat
@@ -168,19 +166,25 @@ structure EvalOpts where
   axiomOps : List String := []
   deriving Repr, Inhabited
 
-/-- The options matching `Cmd.run`'s defaults: halt at the first false assertion, ignore assumes. -/
-abbrev EvalOpts.legacy (fuel : Nat) : EvalOpts :=
+/-- The default options at eval fuel `fuel`: halt at the first false assertion, ignore assumes. -/
+abbrev EvalOpts.ofFuel (fuel : Nat) : EvalOpts :=
   { fuel := fuel, assertPolicy := .halt, assumePolicy := .ignore }
+
+/-- `EvalOpts.ofFuel`, under the name its callers outside Strata use. -/
+abbrev EvalOpts.legacy (fuel : Nat) : EvalOpts := EvalOpts.ofFuel fuel
 
 /-- Why an `EvalM` run stopped early: `assertFailed` (a false assertion under
     `AssertPolicy.halt`, carrying the failing assert's event argument), `stuck` (a generic
-    engine `StopReason`), and the two `EvalM`-only failures `assumeDidNotReduceToBool` and
-    `nondetChoiceUnsupported`. -/
+    engine `StopReason`), and the `EvalM`-only failures `assumeDidNotReduceToBool`,
+    `nondetChoiceUnsupported` and `assertDidNotReduceToBool` (an assertion whose condition does
+    not evaluate to a Boolean literal, with its label and the engine reason it stands for:
+    `expressionWasNotBoolean` or `expressionDidNotEvaluate`). -/
 inductive EvalHalt where
   | assertFailed (arg : REventArg Expression (Lambda.Factory CoreLParams))
   | stuck (reason : StopReason)
   | assumeDidNotReduceToBool (label : String)
   | nondetChoiceUnsupported
+  | assertDidNotReduceToBool (label : String) (reason : StopReason)
 
 /-- English rendering of an `EvalHalt`. -/
 def EvalHalt.describe : EvalHalt → String
@@ -189,7 +193,9 @@ def EvalHalt.describe : EvalHalt → String
   | .assumeDidNotReduceToBool label =>
       s!"assume ({label}) condition did not reduce to bool"
   | .nondetChoiceUnsupported =>
-      "nondeterministic choice unsupported in faithful-legacy evaluation"
+      "nondeterministic choice unsupported in concrete evaluation"
+  | .assertDidNotReduceToBool label _ =>
+      s!"assert ({label}) condition did not reduce to bool"
 
 instance : ToString EvalHalt where
   toString := EvalHalt.describe
@@ -214,6 +220,7 @@ instance : MonadExceptOf StopReason EvalM where
     | .assumeDidNotReduceToBool l =>
       throwThe EvalHalt (EvalHalt.assumeDidNotReduceToBool l)
     | .nondetChoiceUnsupported => throwThe EvalHalt EvalHalt.nondetChoiceUnsupported
+    | .assertDidNotReduceToBool _ r => h r
 
 /-- The value `EvalM`'s `choose` resolves a choice of type `ty` to: `defaultValueIn`, kept only
     when it passes the engine's value and type checks. -/
@@ -227,7 +234,8 @@ instance : MonadExceptOf StopReason EvalM where
     to `evalDefaultChoice` under `ChoicePolicy.pickDefault`, and throws `nondetChoiceUnsupported`
     otherwise.  `emit` of an `assert` or a `check` evaluates its condition and reads it as a
     Boolean literal up to metadata (`InterpLang.boolLit?`): `true` records and continues, `false`
-    records and halts (`.halt`) or is collected (`.collect`), anything else is stuck.  An
+    records and halts (`.halt`) or is collected (`.collect`), anything else halts with
+    `assertDidNotReduceToBool` and the assertion's label.  An
     `assume` is recorded under `.ignore`, and under `.enforce` only when its condition is `true`,
     stopping otherwise.  A `cover` is recorded. -/
 @[expose, reducible] def evalEffectsWith (evalB : EvalOpts → Lambda.Factory CoreLParams →
@@ -255,8 +263,10 @@ instance : MonadExceptOf StopReason EvalM where
                         assertFailures := (arg.label, v, arg.metadata) :: st.assertFailures }
         | some true =>
           modify fun st => { st with traceRev := ev :: st.traceRev }
-        | none => throw StopReason.expressionWasNotBoolean
-      | none => throw StopReason.expressionDidNotEvaluate
+        | none =>
+          throwThe EvalHalt (EvalHalt.assertDidNotReduceToBool arg.label .expressionWasNotBoolean)
+      | none =>
+        throwThe EvalHalt (EvalHalt.assertDidNotReduceToBool arg.label .expressionDidNotEvaluate)
     | .assume arg =>
       match opts.assumePolicy with
       | .ignore => modify fun st => { st with traceRev := ev :: st.traceRev }
@@ -323,11 +333,11 @@ def runCoreEvalOn (π : String → Option Procedure) (o : EvalOpts) (fuel : Nat)
   (((Calls.runCallInterp (m := EvalM) π o.callMode fuel (.stmts ss (IEnv.ofStore σ G'))
     o.maxCallDepth).run o).run).run {}
 
-/-- `runCoreEvalWith` at `EvalOpts.legacy fuel`, the run fuel doubling as the eval fuel. -/
+/-- `runCoreEvalWith` at `EvalOpts.ofFuel fuel`, the run fuel doubling as the eval fuel. -/
 def runCoreEval (π : String → Option Procedure) (fuel : Nat)
     (cfg : IConfig Expression Command) :
     Except EvalHalt (IConfig Expression Command) × EvalState :=
-  runCoreEvalWith π (EvalOpts.legacy fuel) fuel cfg
+  runCoreEvalWith π (EvalOpts.ofFuel fuel) fuel cfg
 
 /-- The final store of an `EvalM` run: the terminal store, the frozen store at an assertion
     halt, or `none` otherwise. -/
@@ -339,6 +349,7 @@ def runCoreEvalStore (π : String → Option Procedure) (fuel : Nat)
   | (.error (.stuck _), _) => none
   | (.error (.assumeDidNotReduceToBool _), _) => none
   | (.error .nondetChoiceUnsupported, _) => none
+  | (.error (.assertDidNotReduceToBool _ _), _) => none
 
 /-- The label of the false assertion an `EvalM` run halted on, if any. -/
 def runCoreEvalFailedLabel (π : String → Option Procedure) (fuel : Nat)

@@ -9,7 +9,6 @@ meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.ProgramEval
 meta import Strata.Languages.Core.InterpreterEval
 meta import Strata.Languages.Core.ProgramEvalM
-meta import Strata.Languages.Core.InterpCompare
 import StrataDDM.Integration.Lean.HashCommands
 
 /-! # `EvalM` on maps holding datatype values, on unspecified values, on sets, and on opaque
@@ -74,21 +73,7 @@ that divide by a nonzero constant, inside their domain: the runs compute them an
 verdict. `PruneIgn` branches
 on a havocked `c` into `assume false`: with `assume`s ignored, that branch is a real run, so the
 choice is not pruned (`Program.pruneBlocked`), and the run stops before the assertion that reads
-`x`; `PruneInert`, whose branch holds `assume`s only, does nothing either way and is removed.
-
-The comparison of the two interpreters (`Core.InterpCompare.compareEntries`) records the failed
-precondition check both runs reach after the same failures: past it the statement interpreter
-keeps the unevaluated application (`DivZero`, `RecBad`, `RecSet`) or stops on an assertion it
-cannot decide (`Mask`). At a division by zero (`DivZero`, and `FDiv`, whose division is in a function body) and at the
-function that stands for `sumFrom` or `setsOf` outside its precondition, `EvalM` stops, and both
-runs are cut short (`DiffKind.bothShort`), as where an assertion reads the default (`Mask`).
-At the call to a procedure without a body (`DiffFirst`, `UseSeven`) and at a `havoc`
-(`HavocInt`) both runs stop: the statement interpreter refuses the call or cannot decide the
-assertion that reads the havocked value, and `EvalM` stops at the choice. A program that
-already holds the checks is compared as it is, so each check runs once. Each row records
-whether `EvalM`'s observation may rest on a value it picked by default (`picked`): the value of
-the function that stands for a recursive function outside its precondition (`RecBad`,
-`RecSet`), or of a division by zero (`DivZero`, `FDiv`, `DiffFirst`). -/
+`x`; `PruneInert`, whose branch holds `assume`s only, does nothing either way and is removed. -/
 
 meta section
 
@@ -1318,12 +1303,6 @@ procedure SDivIndep(out r : int)
   assert [indep]: 1 == 2;
   r := 0;
 };
-procedure Loop1300(out r : int)
-{
-  var i : int := 0;
-  r := 0;
-  while (int.lt(i, 1300)) { r := int.add(r, 1); i := int.add(i, 1); }
-};
 procedure UnreadNonval(out r : int)
 {
   r := ngb(false, uu(1) == uu(2));
@@ -1451,27 +1430,22 @@ private def factory : Lambda.Factory CoreLParams :=
 private def r : CoreIdent := ⟨"r", ()⟩
 
 /-- The value of `r` after `EvalM` runs the body of the procedure `n` from the store `r ↦ init`
-    in call mode `mode`, or the halt it stopped with; with `maps`, at the factory whose `select`
-    the legacy interpreter's setup interprets (`Program.interpretMapsInFactory`); with `sets`, at
-    the factory with the constructor of set values (`withSetLit`). -/
+    in call mode `mode`, or the halt it stopped with; with `sets`, at the factory with the
+    constructor of set values (`withSetLit`). -/
 private def run (n : String) (init : Expression.Expr := .intConst default 0)
-    (mode : CallMode := .contract) (maps : Bool := false) (sets : Bool := false) : String :=
+    (mode : CallMode := .contract) (sets : Bool := false) : String :=
   match (π n).map Procedure.body with
   | some (.structured ss _) =>
     let env : IEnv Expression :=
       { store := .ofStore (fun x => if x == r then some init else none),
-        factory := let F := if maps then Program.interpretMapsInFactory factory else factory
-          if sets then withSetLit F else F }
-    match runCoreEvalWith π { EvalOpts.legacy 100 with callMode := mode } 100 (.stmts ss env) with
+        factory := if sets then withSetLit factory else factory }
+    match runCoreEvalWith π { EvalOpts.ofFuel 100 with callMode := mode } 100 (.stmts ss env) with
     | (.ok c, _) => toString ((c.getEnv.store.get r).map (Std.format ·))
     | (.error h, _) => h.describe
   | _ => "no structured body"
 
 /-- info: "(some 5)" -/
 #guard_msgs in #eval run "MapDtKey"
-
-/-- info: "(some 5)" -/
-#guard_msgs in #eval run "MapDtKey" (maps := true)
 
 /-- info: "(some 0)" -/
 #guard_msgs in #eval run "MapDtSel"
@@ -1488,9 +1462,6 @@ private def run (n : String) (init : Expression.Expr := .intConst default 0)
 
 /-- info: "(some 7)" -/
 #guard_msgs in #eval run "Heap"
-
-/-- info: "(some 7)" -/
-#guard_msgs in #eval run "Heap" (maps := true)
 
 /-- info: "(some 0)" -/
 #guard_msgs in #eval run "Opaque"
@@ -1515,13 +1486,13 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 
 -- A division by zero, a destructor of another constructor: each fails its precondition; past it
 -- the run stops when it evaluates the application, though no verdict reads it.
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "DivZero"
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "ModZero"
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MapDtSelOther"
 
 /-- info: "#[] 0 #[]" -/
@@ -1535,7 +1506,7 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 -- A division by zero in a function body (`fdiv`) or a contract clause (`Q`'s `ensures`): its
 -- precondition is a well-formedness lemma, not a check of the run, so the run reaches the division
 -- and stops there (a direct run, which picks defaults, takes the default).
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "FDiv"
 
 /-- info: "(some 0)" -/
@@ -1585,37 +1556,37 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 
 -- A recursive function called outside its precondition: the check fails, and the run stops at
 -- the function that stands for it outside the precondition.
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "RecBad"
 
 -- The same call in a program that already holds the checks: `sumFrom$unguarded` is recognised
 -- the same way (`Program.guardFallbacks`).
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "RecBad" ((Program.withPrecondChecks prog).toOption.getD prog)
 
 -- The same for a recursive function whose output is a set.
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "RecSet"
 
 -- Nested sets in the output of a recursive function called outside its precondition: the
 -- function the checks add gets a closed default body (the constant map of the empty set, the
 -- constructor applied to the empty set), which a run that picks defaults takes; under
 -- `ChoicePolicy.halt` the run stops at the application.
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "RecMapSet"
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "RecDtSet"
 
 -- A `havoc`, an `init` without a value and the output of a call to a procedure without a body
 -- stop the run: no verdict depends on a value the run would pick.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "HavocInt"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "InitOnly"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "UseSeven"
 
 -- A choice whose value no assertion reads does not stop the run: the `init` and the `havoc` of `x`
@@ -1628,10 +1599,10 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 /-- info: "#[] 1 #[]" -/
 #guard_msgs in #eval checked "DeadHolePre"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "LiveHole"
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "ReadAfterFail"
 
 /-- info: "#[] 0 #[]" -/
@@ -1639,17 +1610,17 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 
 -- An application whose value Core leaves unspecified: under `ChoicePolicy.halt` the run stops
 -- when it evaluates it, whether a verdict reads it (`DivRead`) or not (`DivDead`).
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "DivRead"
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "DivDead"
 
 -- The same at a destructor of a polymorphic datatype.
 /-- info: "#[] 0 #[]" -/
 #guard_msgs in #eval checked "PolyDes"
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "PolyDesOther"
 
 -- A destructor in the branch of a conditional that the run does not take reads no picked value.
@@ -1663,13 +1634,13 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 -- value stops (`MapKeyPicked`); an equality of two copies of the same picked value gives a verdict
 -- (`CopySame`, `sameOf`), and a copy whose source is overwritten still holds the picked value
 -- (`CopyOver`).
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "CallCopy"
 
 /-- info: "#[] 1 #[]" -/
 #guard_msgs in #eval checked "MapKeyKnown"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MapKeyPicked"
 
 -- An update of a map at a key from its value at a known key marks that key, in the body
@@ -1681,7 +1652,7 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 /-- info: "#[] 1 #[]" -/
 #guard_msgs in #eval checked "MapSelfInout"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MapSelfPicked"
 
 -- The ghosts of an assignment each take the value computed from those before it: the self-update
@@ -1692,24 +1663,24 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 /-- info: "#[] 1 #[]" -/
 #guard_msgs in #eval checked "MapRecSelf"
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MapRecSwap"
 
 /-- info: "#[] 1 #[]" -/
 #guard_msgs in #eval checked "MapSelfIdx"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MapSelfIdxPicked"
 
 /-- info: "#[] 0 #[]" -/
 #guard_msgs in #eval checked "CopySame"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "CopyOver"
 
 -- A division by zero inside a recursive function, which is not inlined: the run stops when it
 -- evaluates `int.div(10, 0)`.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "RecDivDeep"
 
 -- Recursive functions whose destructors are guarded by a tester, or that divide by a nonzero
@@ -1746,39 +1717,39 @@ private def unchecked (n : String) (p : Program := prog) (fuel : Nat := 100) : S
 -- Without the precondition checks, a recursive function is still guarded by its preconditions
 -- (`Program.checkedProgram`): a call outside them reaches the fallback `sumFrom$unguarded`, and
 -- the run stops there rather than evaluate the body outside its precondition.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval unchecked "SumNeg1"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval unchecked "SumNeg3"
 
 -- With the checks, each reports its failed precondition, then stops.
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "SumNeg3"
 
 -- The stop mode stops where it evaluates a division by zero, so an assertion after it is not
 -- checked, though it reads no picked value.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "DivIndep"
 
 -- A run that stops at a division by zero, where the run that gives it its value stops later, at
 -- the bodiless `uu`, with the same reason: the two stops are told apart by the number of
 -- commands each run reached (`Program.withStepMarks`), so the run stops for a picked value.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MixStuck"
 
 -- The same in a control-flow graph: its blocks are marked too (`Program.withStepMarks`).
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MixCfg"
 
 -- A stop in the transfer of a block with no command: the marks after the last command of each
 -- block (`Program.withStepMarks`) tell the stop at the division in `entry` from the later stop
 -- at `uu` in `a`, so the run stops for a picked value.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "CfgXfer"
 
 -- The same with two conditionals in a structured body.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "IteXfer"
 
 -- A guard `imp` at a large argument guards the division, as at a small argument.
@@ -1793,7 +1764,7 @@ private def unchecked (n : String) (p : Program := prog) (fuel : Nat := 100) : S
 /-- info: "#[] 0 #[]" -/
 #guard_msgs in #eval checked "Nest40"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "RdUu"
 
 -- A function the program declares without a body, applied in the `else` branch of another
@@ -1842,7 +1813,7 @@ private def picked (n : String) : String :=
 
 -- With `assume`s ignored (`checked` runs `.ignore`), the branch into `assume false` is a real
 -- run: the choice is not pruned, and the run stops before the assertion that reads `x`.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "PruneIgn"
 
 -- The shape of a Laurel loop-invariant check, a branch of `assume`s only: with `assume`s ignored
@@ -1875,10 +1846,10 @@ private def partlyChecked : Program :=
 
 -- In a program in which some procedures already hold the checks, the others get theirs, and the
 -- checked ones keep theirs, once.
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "DivZero" partlyChecked
 
-/-- info: "#[] 1 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 1 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "ModZero" partlyChecked
 
 /-- `prog` with its procedure `DivZero` as `Program.withPrecondChecks` gives it, holding its
@@ -1895,23 +1866,23 @@ private def oneChecked : Program :=
 
 -- Without the checks, the recursive functions of such a program are still guarded by their
 -- preconditions: the pass runs declaration by declaration (`Program.checkedProgram`).
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval unchecked "SumNeg1" oneChecked
 
 -- A stop in a loop guard after the last command of the loop body, and in the precondition of a
 -- callee after its arguments: the marks at the end of each loop body and the first precondition
 -- `true` of each procedure (`Program.withStepMarks`) tell the stop at the division from the later
 -- stop at `uu`, so the run stops for a picked value.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "LoopBack"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "CallArg"
 
 -- A stop in the last command of a body and the later stop in a postcondition, at the same number
 -- of marks: a postcondition stops with another kind of halt (`Program.sameHalt`), so the run
 -- stops for a picked value.
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "EndBody"
 
 -- A concrete run does not evaluate loop invariants: `LoopInv` stops at its guard, at the bodiless
@@ -2017,153 +1988,13 @@ private def oneChecked : Program :=
 /-- info: "#[] 0 #[]" -/
 #guard_msgs in #eval unchecked "LazyUnread"
 
-/-- info: "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]" -/
+/-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval unchecked "LazyRead"
 
 -- A program that already went through the checks keeps its declarations: no second copy of a
 -- lemma, such as that of the division in the body of `fdiv`.
 #guard let c := (Program.withPrecondChecks prog).toOption.getD prog
   (Program.checkedProgram c Core.Factory true).toOption.map (·.decls.length) == some c.decls.length
-
-/-- Print the comparison of the two interpreters on the procedure `n` of `p` (by default
-    `prog`): whether they agree, how they differ, and the failed precondition check both
-    reached, then the failures, outputs and stop of each run. -/
-private def compared (n : String) (p : Program := prog) (fuel : Nat := 100) : IO Unit := do
-  match ← InterpCompare.compareEntries .execute p
-      (Program.Procedure.find? p ⟨n, ()⟩).toList fuel with
-  | .ok [r] =>
-    let picked := if r.pickedOutOfFuel then "outOfFuel" else toString r.pickedDefault
-    IO.println s!"agree={r.agree} diff={repr r.diff} cutAt={r.cutAt} picked={picked}"
-    for (side, o) in [("legacy", r.legacy), ("evalM", r.evalM)] do
-      IO.println s!"{side}: {o.failures} {o.outputs} {o.stop}"
-  | _ => IO.println "no comparison"
-
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=(some set_r_calls_Int.SafeDiv_0) picked=true
-legacy: [set_r_calls_Int.SafeDiv_0] [int.safeDiv(10, 0)] none
-evalM: [set_r_calls_Int.SafeDiv_0] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "DivZero"
-
--- A loop of 1300 iterations at run fuel 10000: the statement interpreter takes 8 steps an
--- iteration and runs out of fuel; `EvalM` has `engineStepFactor` times the run fuel and finishes.
--- The runs that replay it to look for picked values replay it once more with more run fuel when
--- they run out of it (`Program.rerunCovering`), and the run does not rest on a picked value.
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.legacyRefused) cutAt=none picked=false
-legacy: [] [] (some [ERROR] failed to terminate)
-evalM: [] [1300] none
--/
-#guard_msgs in #eval compared "Loop1300" prog 10000
-
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=(some set_r_calls_sumFrom_0) picked=true
-legacy: [set_r_calls_sumFrom_0] [sumFrom$unguarded(Nil, int.neg(1))] none
-evalM: [set_r_calls_sumFrom_0] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "RecBad"
-
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=(some set_r_calls_setsOf_0) picked=true
-legacy: [set_r_calls_setsOf_0] [Set.contains(setsOf$unguarded(Nil, int.neg(1)), int.neg(1))] none
-evalM: [set_r_calls_setsOf_0] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "RecSet"
-
--- Past the shared failed check, the statement interpreter stops on an assertion it cannot decide,
--- and `EvalM` stops before it, since the assertion reads the default the division took.
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=(some set_r_calls_Int.SafeDiv_0) picked=true
-legacy: [set_r_calls_Int.SafeDiv_0] [] (some [ERROR] assert (maskafter) condition did not reduce to bool)
-evalM: [set_r_calls_Int.SafeDiv_0] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "Mask"
-
--- A division by zero in a function body: no check of the run, so no shared failed check.
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=none picked=true
-legacy: [] [int.safeDiv(10, 0)] none
-evalM: [] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "FDiv"
-
--- The statement interpreter refuses the call to `Q`; `EvalM` leaves `r` as it is, fails the
--- check of the division that overwrites it and finishes with the default the division takes.
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.legacyRefused) cutAt=none picked=true
-legacy: [] [] (some [ERROR] cannot concretely execute the call to the abstract procedure 'Q': its postcondition constrains the havocked output 'r')
-evalM: [set_r_calls_Int.SafeDiv_0] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "DiffFirst"
-
--- The statement interpreter refuses the call to `Seven`, whose postcondition constrains its
--- output, and stops on the assertion that reads the havocked `r`; `EvalM` stops at the choice:
--- both stop, so the runs do not agree (`bothShort`).
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=none picked=false
-legacy: [] [] (some [ERROR] cannot concretely execute the call to the abstract procedure 'Seven': its postcondition constrains the havocked output 'r')
-evalM: [] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "UseSeven"
-
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=none picked=false
-legacy: [] [] (some [ERROR] assert (havoc0) condition did not reduce to bool)
-evalM: [] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "HavocInt"
-
--- Both stop where the axiom fixes another value than Lean's.
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=none picked=false
-legacy: [] [] (some [ERROR] assert (a1) condition did not reduce to bool)
-evalM: [] [] (some (an expression did not evaluate))
--/
-#guard_msgs in #eval compared "AxDiv" axProg
-
--- A stop of the statement interpreter on a condition or expression it could not reduce is
--- `DiffKind.legacyShort`; another stop, such as a call it cannot concretely execute, is
--- `legacyRefused`.
-private def stopped (msg : String) (refused : Bool) : InterpCompare.Obs :=
-  { failures := [], precondAt := none, assertHalt := none, stop := some msg, refused,
-    outputs := [], outputsAreValues := true }
-
-private def finished : InterpCompare.Obs :=
-  { failures := [], precondAt := none, assertHalt := none, stop := none, outputs := ["0"],
-    outputsAreValues := true }
-
-#guard (stopped "cannot concretely execute" true).diffKind finished
-  == some .legacyRefused
-#guard (stopped "condition did not reduce to bool" false).diffKind finished
-  == some .legacyShort
-
--- Two runs cut short after the same failures do not agree, whatever stopped each.
-#guard (stopped "cannot concretely execute" true).diffKind
-  (stopped "nondeterministic choice unsupported" false) == some .bothShort
-
--- A stop of `EvalM` at a false assumption is `DiffKind.evalMFalseAssume`, another stop
--- `evalMShort`.
-#guard finished.diffKind { stopped "assumption (pre) is false" false with falseAssume := true }
-  == some .evalMFalseAssume
-#guard finished.diffKind (stopped "nondeterministic choice unsupported" false)
-  == some .evalMShort
-
--- A program that already holds the checks: each check runs once.
-/--
-info: agree=false diff=some (Core.InterpCompare.DiffKind.bothShort) cutAt=(some set_r_calls_Int.SafeDiv_0) picked=true
-legacy: [set_r_calls_Int.SafeDiv_0] [int.safeDiv(10, 0)] none
-evalM: [set_r_calls_Int.SafeDiv_0] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation))
--/
-#guard_msgs in #eval compared "DivZero" ((Program.withPrecondChecks prog).toOption.getD prog)
-
-/-- The number of failures and of stops when the statement interpreter runs the procedure `n` of
-    `prog` (`Program.interpretEntries`) at run fuel `fuel`. -/
-private def legacy (n : String) (fuel : Nat := 100) : String :=
-  match Program.Procedure.find? prog ⟨n, ()⟩ with
-  | some q => match Program.interpretEntries .execute prog [q] fuel with
-    | .ok o => s!"{o.diagnostics.size} {o.errors.size}"
-    | .error _ => "no run"
-  | none => "no run"
 
 /-- `checked` and the halt and number of failures of a run of the procedure `n` that picks
     defaults (`picked`), each with the assume policy `assume` and at run fuel `fuel`. -/
@@ -2180,96 +2011,82 @@ private def modes (n : String) (assume : AssumePolicy := .ignore) (fuel : Nat :=
   | _, _ => "no run"
 
 -- Literal chains 100 deep at run fuel 100: `EvalM` evaluates each expression at the evaluation
--- fuel of the environment when the run fuel is lower, as the statement interpreter does, under
--- each choice and assume policy.
-/-- info: ("0 0", "#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none") -/
-#guard_msgs in #eval (legacy "DeepLit", modes "DeepLit", modes "DeepLit" .enforce)
+-- fuel of the environment when the run fuel is lower, under each choice and assume policy.
+/-- info: ("#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none") -/
+#guard_msgs in #eval (modes "DeepLit", modes "DeepLit" .enforce)
 
--- A chain 1000 deep stops both interpreters at the evaluation fuel of the environment, whatever
--- the run fuel: `EvalM` evaluates at twice that fuel, 400, still less than the chain needs.
+-- A chain 1000 deep stops the run at the evaluation fuel of the environment, whatever the run
+-- fuel: `EvalM` evaluates at twice that fuel, 400, still less than the chain needs.
 /--
-info: ("0 1", "#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))", "0 1",
+info: ("#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))",
   "#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))")
 -/
-#guard_msgs in
-#eval (legacy "DeepLit1000", modes "DeepLit1000", legacy "DeepLit1000" 2000,
-  modes "DeepLit1000" .ignore 2000)
+#guard_msgs in #eval (modes "DeepLit1000", modes "DeepLit1000" .ignore 2000)
 
 -- A recursive function with a precondition, 60 calls deep: `EvalM` runs its body guarded by the
--- precondition (`withPrecondChecks`), which takes one more level of evaluation fuel at each call
--- than the unguarded body the statement interpreter runs. At twice the evaluation fuel of the
--- environment `EvalM` evaluates the call at each run fuel, as the statement interpreter does.
-/-- info: ("0 0", "#[] 0 #[] | 0 none", "0 0", "#[] 0 #[] | 0 none") -/
+-- precondition (`withPrecondChecks`), which takes one more level of evaluation fuel at each call.
+-- At twice the evaluation fuel of the environment `EvalM` evaluates the call at each run fuel.
+/-- info: ("#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none") -/
 #guard_msgs in
-#eval (legacy "SumLong", modes "SumLong", legacy "SumLong" 1000, modes "SumLong" .ignore 1000)
+#eval (modes "SumLong", modes "SumLong" .ignore 1000)
 
--- Straight-line code and loops, at run fuels where the statement interpreter just reaches the
+-- Straight-line code and loops, at the run fuels where the statement interpreter just reached the
 -- failing assertion: each policy of `EvalM` reaches it too. The run with marks and resolved
 -- choices of `ChoicePolicy.halt` has more steps to take than the program; when it runs out of run
 -- fuel before it passes as many commands as the program does, it runs once more with
 -- `Program.rerunFactor` times the run fuel.
 /--
-info: ("1 0", "#[] 1 #[] | 1 none", "1 0", "#[] 1 #[] | 1 none", "1 0", "#[] 1 #[] | 1 none")
+info: ("#[] 1 #[] | 1 none", "#[] 1 #[] | 1 none", "#[] 1 #[] | 1 none", "#[] 1 #[] | 1 none", "#[] 1 #[] | 1 none")
 -/
 #guard_msgs in
-#eval (legacy "Str20", modes "Str20", legacy "Str40" 150, modes "Str40" .ignore 150,
-  legacy "Str40" 200, modes "Str40" .ignore 200)
+#eval (modes "Str20", modes "Str40" .ignore 150, modes "Str40" .ignore 200,
+  modes "LoopC10" .ignore 150, modes "LoopE" .ignore 160)
 
-/-- info: ("1 0", "#[] 1 #[] | 1 none", "1 0", "#[] 1 #[] | 1 none") -/
-#guard_msgs in
-#eval (legacy "LoopC10" 150, modes "LoopC10" .ignore 150, legacy "LoopE" 160,
-  modes "LoopE" .ignore 160)
-
--- No run fuel: both interpreters stop at once. Much run fuel: both report the failure.
+-- No run fuel: the run stops at once. Much run fuel: it reports the failure.
 /--
-info: ("0 1", "#[] 0 #[replay fuel was exhausted] | 0 (some (replay fuel was exhausted))", "1 0", "#[] 1 #[] | 1 none")
+info: ("#[] 0 #[replay fuel was exhausted] | 0 (some (replay fuel was exhausted))", "#[] 1 #[] | 1 none")
 -/
-#guard_msgs in
-#eval (legacy "Str20" 0, modes "Str20" .ignore 0, legacy "Str20" 100000,
-  modes "Str20" .ignore 100000)
+#guard_msgs in #eval (modes "Str20" .ignore 0, modes "Str20" .ignore 100000)
 
--- An integer division by zero whose value the program never reads: the statement interpreter
--- evaluates the declaration and reports the later failure, as `EvalM` does when it picks
--- defaults; `EvalM` under `ChoicePolicy.halt` stops at the division, a value Core leaves
--- unspecified, as it stops at each such value it evaluates.
+-- An integer division by zero whose value the program never reads: `EvalM` reports the later
+-- failure when it picks defaults, and under `ChoicePolicy.halt` stops at the division, a value
+-- Core leaves unspecified, as it stops at each such value it evaluates.
 /--
-info: ("1 0", "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 1 none")
+info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 1 none"
 -/
-#guard_msgs in #eval (legacy "SDivIndep", modes "SDivIndep")
+#guard_msgs in #eval modes "SDivIndep"
 
--- An argument with no value that the body does not read: each policy reports the failure, as
--- the statement interpreter does.
-/-- info: ("1 0", "#[] 1 #[] | 1 none", "#[] 1 #[] | 1 none") -/
-#guard_msgs in #eval (legacy "UnreadNonval", modes "UnreadNonval", modes "UnreadNonval" .enforce)
+-- An argument with no value that the body does not read: each policy reports the failure.
+/-- info: ("#[] 1 #[] | 1 none", "#[] 1 #[] | 1 none") -/
+#guard_msgs in #eval (modes "UnreadNonval", modes "UnreadNonval" .enforce)
 
 -- The same argument read: each run stops there.
 /--
-info: ("0 1", "#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))",
+info: ("#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))",
   "#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))")
 -/
-#guard_msgs in #eval (legacy "ReadNonval", modes "ReadNonval", modes "ReadNonval" .enforce)
+#guard_msgs in #eval (modes "ReadNonval", modes "ReadNonval" .enforce)
 
 -- A division by zero read: the stop mode stops for a picked value, the run that picks defaults
 -- reports the failure its default gives.
 /--
-info: ("0 1", "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 1 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 1 none")
+info: ("#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 1 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 1 none")
 -/
-#guard_msgs in #eval (legacy "ReadDivZero", modes "ReadDivZero", modes "ReadDivZero" .enforce)
+#guard_msgs in #eval (modes "ReadDivZero", modes "ReadDivZero" .enforce)
 
 -- Not read: no policy stops.
-/-- info: ("0 0", "#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none") -/
-#guard_msgs in
-#eval (legacy "UnreadDivZero", modes "UnreadDivZero", modes "UnreadDivZero" .enforce)
+/-- info: ("#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none") -/
+#guard_msgs in #eval (modes "UnreadDivZero", modes "UnreadDivZero" .enforce)
 
 -- A short-circuit operator on applications with no value, compared with itself: the equality
 -- does not evaluate (`evalShortCircuit` gives the rebuilt call `.nonvalue`), and each run stops
--- there at once, under each policy; the statement interpreter finishes.
+-- there at once, under each policy.
 /--
-info: ("0 0", "#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))",
-  "#[] 0 #[an expression did not evaluate] | 0 (some (an expression did not evaluate))")
+info: ("#[] 0 #[assert (scEq) condition did not reduce to bool] | 0 (some (assert (scEq) condition did not reduce to bool))",
+  "#[] 0 #[assert (scEq) condition did not reduce to bool] | 0 (some (assert (scEq) condition did not reduce to bool))")
 -/
-#guard_msgs in #eval (legacy "ScEq", modes "ScEq", modes "ScEq" .enforce)
+#guard_msgs in #eval (modes "ScEq", modes "ScEq" .enforce)
 
 /-- `checked` in call mode `.contract`, where a call of a procedure with a body runs as its
     contract, with assumes enforced. -/
@@ -2284,60 +2101,43 @@ private def contractRun (n : String) : String :=
 -- unset, or a division by zero): `old c` reads the ghost `c` had on entry, so every run stops
 -- before the postcondition, in call mode `.execute` (the body runs) and `.contract` (the call
 -- runs as its contract), with assumes ignored and enforced; so does `c == old c` after `c := 0`.
-/--
-info: ("0 0", "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]")
--/
+/-- info: ("#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]") -/
 #guard_msgs in
-#eval (legacy "OldPicked", modes "OldPicked", modes "OldPicked" .enforce, contractRun "OldPicked")
-
-/--
-info: ("0 1", "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]")
--/
+#eval (modes "OldPicked", modes "OldPicked" .enforce, contractRun "OldPicked")
+/-- info: ("#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]") -/
 #guard_msgs in
-#eval (legacy "OldDivZero", modes "OldDivZero", modes "OldDivZero" .enforce,
-  contractRun "OldDivZero")
-
-/--
-info: ("0 0", "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation]")
--/
+#eval (modes "OldDivZero", modes "OldDivZero" .enforce, contractRun "OldDivZero")
+/-- info: ("#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]") -/
 #guard_msgs in
-#eval (legacy "OldSamePicked", modes "OldSamePicked", modes "OldSamePicked" .enforce,
-  contractRun "OldSamePicked")
-
+#eval (modes "OldSamePicked", modes "OldSamePicked" .enforce, contractRun "OldSamePicked")
 -- The same through an assignment from `old c` in the body: the assigned variable gets the ghost.
-/--
-info: ("0 1", "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none")
--/
+/-- info: ("#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none",
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none") -/
 #guard_msgs in
-#eval (legacy "OldBodyPicked", modes "OldBodyPicked", modes "OldBodyPicked" .enforce)
-
+#eval (modes "OldBodyPicked", modes "OldBodyPicked" .enforce)
 -- The argument not picked: a verdict, that the postcondition holds at `d = 0` and fails at
 -- `d = 5` (with assumes enforced the run stops at the postcondition's assumption after it).
-/-- info: ("0 0", "#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none", "#[] 0 #[]") -/
+/-- info: ("#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none", "#[] 0 #[]") -/
 #guard_msgs in
-#eval (legacy "OldHolds", modes "OldHolds", modes "OldHolds" .enforce, contractRun "OldHolds")
-
-/--
-info: ("0 0", "#[] 1 #[] | 1 none",
+#eval (modes "OldHolds", modes "OldHolds" .enforce, contractRun "OldHolds")
+/-- info: ("#[] 1 #[] | 1 none",
   "#[] 1 #[assumption (qOld) is false under replay environment] | 1 (some (assumption (qOld) is false under replay environment))",
-  "#[] 1 #[assumption (qOld) is false under replay environment]")
--/
+  "#[] 1 #[assumption (qOld) is false under replay environment]") -/
 #guard_msgs in
-#eval (legacy "OldFails", modes "OldFails", modes "OldFails" .enforce, contractRun "OldFails")
+#eval (modes "OldFails", modes "OldFails" .enforce, contractRun "OldFails")
 
 -- With assumes enforced, a choice that selects a branch into `assume false` is fixed to the
 -- other branch before the marks of the run with no values are added, in a structured body and a
 -- CFG: the run goes on to the assertion. With assumes ignored, the CFG branch is a real run.
 /--
 info: ("#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none",
-  "#[] 0 #[nondeterministic choice unsupported in faithful-legacy evaluation] | 0 none")
+  "#[] 0 #[nondeterministic choice unsupported in concrete evaluation] | 0 none")
 -/
 #guard_msgs in
 #eval (modes "PruneIgn" .enforce, modes "PruneInert" .enforce, modes "PruneCfg" .enforce,
@@ -2353,18 +2153,10 @@ private def contractIgn (n : String) : String :=
 
 -- A CFG procedure with an inout parameter whose entry block a jump returns to: the ghosts of the
 -- body are declared in a block before the entry, once, so the run finishes, in both call modes
--- and with assumes ignored and enforced, and nothing is picked.
-/-- info: ("0 0", "#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none", "#[] 0 #[]", "0 0") -/
+-- and with assumes ignored and enforced.
+/-- info: ("#[] 0 #[] | 0 none", "#[] 0 #[] | 0 none", "#[] 0 #[]", "0 0") -/
 #guard_msgs in
-#eval (legacy "QckCall", modes "QckCall", modes "QckCall" .enforce, contractRun "QckCall",
-  contractIgn "QckCall")
-
-/--
-info: agree=true diff=none cutAt=none picked=false
-legacy: [] [0] none
-evalM: [] [0] none
--/
-#guard_msgs in #eval compared "QckCall"
+#eval (modes "QckCall", modes "QckCall" .enforce, contractRun "QckCall", contractIgn "QckCall")
 
 -- A replay that runs out of run fuel is compared with the run it replays by the assertion
 -- failures both collected before the first of them stopped.
@@ -2372,20 +2164,9 @@ evalM: [] [0] none
   let f (ls : List String) : Program.EvalCallResult :=
     { halt := some (.stuck .replayFuelExhausted), outputs := [],
       failures := ls.map fun l => (l, Lambda.LExpr.boolConst default true, #[]) }
-  !InterpCompare.failuresDiverge (f ["a"]) (f ["a", "b"]) &&
-    InterpCompare.failuresDiverge (f ["a"]) (f ["b", "a"])
-
--- A run whose replays run out of run fuel, even once more with more of it, before they collect
--- a failure the run did not: they cannot tell whether the run rests on a picked value, and say so
--- (`none`), instead of saying it does not. Here the run is taken as finished at run fuel 1.
-/-- info: none -/
-#guard_msgs in
-#eval match Program.evalEntriesEnv prog with
-  | .ok (_, _, E) =>
-    let opts : EvalOpts := { fuel := E.exprEnv.config.fuel, assertPolicy := .collect,
-                             assumePolicy := .ignore, callMode := .execute, choicePolicy := .halt }
-    InterpCompare.evalMPickedOf opts E E "Loop1300" [⟨"r", ()⟩] [] 1
-      { halt := none, failures := [], outputs := [] }
-  | .error _ => some false
+  !Program.failuresDiverge (f ["a"]) (f ["a", "b"]) &&
+    Program.failuresDiverge (f ["a"]) (f ["b", "a"])
 
 end InterpreterEvalDataLitsTest
+
+end

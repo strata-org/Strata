@@ -325,8 +325,8 @@ theorem runInterpEval_complete_on {F : Expression.Factory} (opts : (obsEval).Cfg
     (fun _ _ _ _ _ _ _ => trivial) hd ht hag hrun hdone hq st (fun _ => trivial)
   exact ⟨f0, c, s, hc, h, htr⟩
 
-/-- **`EvalM` completeness under engine agreement at the legacy options.** At
-    `EvalOpts.legacy n`, if every reference step from a configuration a reference run from `start`
+/-- **`EvalM` completeness under engine agreement at the default options.** At
+    `EvalOpts.ofFuel n`, if every reference step from a configuration a reference run from `start`
     reaches is an engine-realizable step under the empty choice record (`EngineAgreesFrom`), every
     reference run from `start`, ending at a configuration the driver stops at and such that every
     assert and check of every list of well-formed runtime events (`Calls.EvGood`) standing for its
@@ -334,6 +334,37 @@ theorem runInterpEval_complete_on {F : Expression.Factory} (opts : (obsEval).Cfg
     `runInterp baseStepCmd` from every interpreter configuration `istart` denoting `start` to one
     denoting `final` at every sufficiently large fuel, with runtime events denoting exactly the
     run's events prepended to the trace. -/
+theorem runInterpEval_complete_ofFuel {F : Expression.Factory} (n : Nat)
+    (start final : Config Expression (Cmd Expression)) (evs : List (Event Expression))
+    (istart : IConfig Expression (Cmd Expression)) (hstart : istart.Denotes F start)
+    (hag : EngineAgreesFrom (P := Expression) (ChoiceRecord.bot Expression)
+      (@EvalCmdE Expression _ _) (EvalCmdEngE Expression (ChoiceRecord.bot Expression)) start)
+    (st : (obsEval).St)
+    (hrun : StepStmtStarE Expression (@EvalCmdE Expression _ _)
+              start evs final)
+    (hdone : Imperative.Config.Done final)
+    (hasserts : ∀ revs : List (IEvent Expression), (∀ ev ∈ revs, Calls.EvGood F ev) →
+      revs.map (REvent.abs F) = evs → ∀ arg, (REvent.assert arg ∈ revs ∨ REvent.check arg ∈ revs) →
+      evalBounded n arg.factory arg.store arg.expr = some (HasBool.tt (P := Expression))) :
+    ∃ (f0 : Nat) (final' : IConfig Expression (Cmd Expression)) (st' : (obsEval).St),
+      final'.Denotes F final ∧
+      (∀ fuel, f0 ≤ fuel →
+        (obsEval).run
+          (runInterp (baseStepCmd (P := Expression) (m := EvalM)) fuel istart)
+          (EvalOpts.ofFuel n) st = (.ok final', st'))
+      ∧ (obsEval).TraceExt F st st' evs := by
+  refine runInterpEval_complete_on _ start final evs istart hstart hag st hrun hdone
+    fun revs hg hm ev hev => ?_
+  cases ev with
+  | assert arg =>
+    simp [EvalEmitOk, hasserts revs hg hm arg (.inl hev), HasBool.tt, Core.true]
+  | check arg =>
+    simp [EvalEmitOk, hasserts revs hg hm arg (.inr hev), HasBool.tt, Core.true]
+  | assume => exact trivial
+  | cover => exact trivial
+
+/-- **`EvalM` completeness under engine agreement at the legacy options:**
+    `runInterpEval_complete_ofFuel`, stated at `EvalOpts.legacy n` (which is `EvalOpts.ofFuel n`). -/
 theorem runInterpEval_complete_legacy {F : Expression.Factory} (n : Nat)
     (start final : Config Expression (Cmd Expression)) (evs : List (Event Expression))
     (istart : IConfig Expression (Cmd Expression)) (hstart : istart.Denotes F start)
@@ -352,16 +383,8 @@ theorem runInterpEval_complete_legacy {F : Expression.Factory} (n : Nat)
         (obsEval).run
           (runInterp (baseStepCmd (P := Expression) (m := EvalM)) fuel istart)
           (EvalOpts.legacy n) st = (.ok final', st'))
-      ∧ (obsEval).TraceExt F st st' evs := by
-  refine runInterpEval_complete_on _ start final evs istart hstart hag st hrun hdone
-    fun revs hg hm ev hev => ?_
-  cases ev with
-  | assert arg =>
-    simp [EvalEmitOk, hasserts revs hg hm arg (.inl hev), HasBool.tt, Core.true]
-  | check arg =>
-    simp [EvalEmitOk, hasserts revs hg hm arg (.inr hev), HasBool.tt, Core.true]
-  | assume => exact trivial
-  | cover => exact trivial
+      ∧ (obsEval).TraceExt F st st' evs :=
+  runInterpEval_complete_ofFuel n start final evs istart hstart hag st hrun hdone hasserts
 
 /-! ## Discharging the engine-check obligation at Core
 

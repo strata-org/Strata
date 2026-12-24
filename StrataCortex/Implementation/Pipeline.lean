@@ -119,9 +119,9 @@ def toCortex (options : LaurelTranslateOptions) (program : LaurelProgram) :
 
 /-- Translate a Laurel program to Core through Cortex, choosing `route` for references and the
 heap (`monolithic` by default). Procedure bodies are
-Core CFG bodies, which Core can type-check and print. The verifier
-(`Core.verify`) and the evaluator behind `Core.Program.interpretEntries` accept
-only structured bodies, so they do not run the result. -/
+Core CFG bodies, which Core can type-check, print and run
+(`Core.Program.interpretEntriesEval`). The verifier (`Core.verify`) accepts CFG bodies only
+under `--vcgen symexec`. -/
 def translate (options : LaurelTranslateOptions) (program : LaurelProgram)
     (route : HeapRoute := .monolithic) :
     Option Core.Program × List Message :=

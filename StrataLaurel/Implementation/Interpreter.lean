@@ -384,7 +384,7 @@ structure EvalState where
   steps    : Option Nat := none
   /-- Runtime assertion failures accumulated during a run, in evaluation order.
       A failing `assert` records a source-mapped `Message` here and execution
-      continues, mirroring the Core interpreter's `collectAllAssertFailures`
+      continues, mirroring the Core interpreter's `AssertPolicy.collect`
       behavior so the same examples can be checked against both interpreters. -/
   assertFailures : Array Strata.Message := #[]
   /-- Set when `printAsserts` is off; see `Options`. -/

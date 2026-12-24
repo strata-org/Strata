@@ -15,8 +15,7 @@ Failures are pinned with inline `// ^^^` annotations, so a failure's reported RA
 of the expectation and a drift in location fails the build.
 
 Nearly every case marks an `entry`, so it runs through all three paths: the verifier, the
-concrete Core interpreter reading and writing the same fields
-(`Core.Program.interpretMapsInFactory` reduces the heap's `select`/`update`), and the
+concrete Core interpreter (`EvalM`) reading and writing the same fields, and the
 standalone Laurel interpreter allocating and mutating the same objects. A
 monomorphization bug that let one object's write reach another's field would then have to
 survive symbolic proof and two independent concrete executions to go unnoticed. The handful of

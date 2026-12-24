@@ -111,13 +111,127 @@ private def stopsPicked (p : Core.Program) : Bool :=
   | some q => match Program.interpretEntriesEval .execute .ignore p [q] 1000 with
     | .ok o => o.diagnostics.size == 0 &&
         (o.errors.map (·.2.describe)) ==
-          #["nondeterministic choice unsupported in faithful-legacy evaluation"]
+          #["nondeterministic choice unsupported in concrete evaluation"]
     | .error _ => false
   | none => false
 
 /-- info: true -/
 #guard_msgs in
 #eval StrataTest.Scaling.scalesUnder 12 stopsPicked (progOf pgm10) (progOf pgm40)
+
+/-! A guard `ng(c, v) = if c then v + v else 0` nested `d` deep. Each argument is evaluated once,
+so the run is linear in `d`. Evaluated at each read, the run doubles at each level (about 25 s at
+`d = 20`), so the bound of 12 catches it. -/
+
+private def nest10 :=
+#strata
+program Core;
+function ng(c : bool, v : int) : int { if c then int.add(v, v) else 0 }
+procedure P(out r : int)
+{
+  var y : int := 1;
+  r := ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, y
+    ))))))))));
+  assert [n]: r == 1024;
+};
+#end
+
+private def nest40 :=
+#strata
+program Core;
+function ng(c : bool, v : int) : int { if c then int.add(v, v) else 0 }
+procedure P(out r : int)
+{
+  var y : int := 1;
+  r := ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true,
+    ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true,
+    ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true,
+    ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, ng(true, y
+    ))))))))))))))))))))))))))))))))))))))));
+  assert [n]: r == 1099511627776;
+};
+#end
+
+/-- Whether the run of the entry `P` of `p` passes its assertion, with no stop. -/
+private def passes (p : Core.Program) : Bool :=
+  match Program.Procedure.find? p ⟨"P", ()⟩ with
+  | some q => match Program.interpretEntriesEval .execute .ignore p [q] 1000 with
+    | .ok o => o.diagnostics.size == 0 && o.errors.isEmpty && o.unmapped.isEmpty
+    | .error _ => false
+  | none => false
+
+/-- info: true -/
+#guard_msgs in
+#eval StrataTest.Scaling.scalesUnder 12 passes (progOf nest10) (progOf nest40)
+
+/-! A function that reads its parameter in two guarded siblings, `nh(c, v) = (if c then v else 0)
++ (if c then v else 0)`, nested 10 and 40 deep, and a chain of two guards, `n2(c, v) = ng(c, ng(c,
+v))`, nested 5 and 20 deep: each run is linear in the nesting. -/
+
+private def nh10 :=
+#strata
+program Core;
+function nh(c : bool, v : int) : int { int.add(if c then v else 0, if c then v else 0) }
+procedure P(out r : int)
+{
+  var y : int := 1;
+  r := nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
+    y))))))))));
+  assert [n]: r == 1024;
+};
+#end
+
+private def nh40 :=
+#strata
+program Core;
+function nh(c : bool, v : int) : int { int.add(if c then v else 0, if c then v else 0) }
+procedure P(out r : int)
+{
+  var y : int := 1;
+  r := nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
+    nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
+    nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
+    nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true, nh(true,
+    y))))))))))))))))))))))))))))))))))))))));
+  assert [n]: r == 1099511627776;
+};
+#end
+
+private def n2x5 :=
+#strata
+program Core;
+function ng(c : bool, v : int) : int { if c then int.add(v, v) else 0 }
+function n2(c : bool, v : int) : int { ng(c, ng(c, v)) }
+procedure P(out r : int)
+{
+  var y : int := 1;
+  r := n2(true, n2(true, n2(true, n2(true, n2(true, y)))));
+  assert [n]: r == 1024;
+};
+#end
+
+private def n2x20 :=
+#strata
+program Core;
+function ng(c : bool, v : int) : int { if c then int.add(v, v) else 0 }
+function n2(c : bool, v : int) : int { ng(c, ng(c, v)) }
+procedure P(out r : int)
+{
+  var y : int := 1;
+  r := n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true,
+    n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true, n2(true,
+    y))))))))))))))))))));
+  assert [n]: r == 1099511627776;
+};
+#end
+
+/-- info: true -/
+#guard_msgs in
+#eval StrataTest.Scaling.scalesUnder 12 passes (progOf nh10) (progOf nh40)
+
+/-- info: true -/
+#guard_msgs in
+#eval StrataTest.Scaling.scalesUnder 12 passes (progOf n2x5) (progOf n2x20)
 
 end InterpreterEvalChainScaling
 

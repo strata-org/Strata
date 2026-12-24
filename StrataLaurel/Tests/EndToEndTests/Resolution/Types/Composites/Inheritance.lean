@@ -122,8 +122,8 @@ procedure quantifiedDiamondRead(d: D4)
 
 -- Twin: uniquely inherited, same quantifier position.
 -- Verification-only even though this twin is ACCEPTED: the read it pins sits inside a
--- quantifier under an `assume`, and the interpreter paths evaluate neither (the harness sets
--- `ignoreAssumes`, and a quantifier is not evaluated at all), so a driver would execute
+-- quantifier under an `assume`, and the interpreter paths evaluate neither (the harness ignores
+-- assumes, and a quantifier is not evaluated at all), so a driver would execute
 -- nothing of the position under test.
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
 #strata

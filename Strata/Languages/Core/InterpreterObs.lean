@@ -38,12 +38,14 @@ open Imperative
 public section
 
 /-- The `StopReason` an `EvalHalt` reports to the generic engine: a `stuck` halt carries its reason,
-    and every other halt reports `expressionWasNotBoolean`. -/
+    an `assertDidNotReduceToBool` halt its engine reason, and every other halt reports
+    `expressionWasNotBoolean`. -/
 def evalHaltReason : EvalHalt → StopReason
   | .stuck r => r
   | .assertFailed _ => .expressionWasNotBoolean
   | .assumeDidNotReduceToBool _ => .expressionWasNotBoolean
   | .nondetChoiceUnsupported => .expressionWasNotBoolean
+  | .assertDidNotReduceToBool _ r => r
 
 /-- Run an `EvalM` computation under the options `opts` from the state `st`, reporting an `EvalHalt`
     error as its `evalHaltReason`. -/

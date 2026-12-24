@@ -17,9 +17,9 @@ the loop in `runsItThrice` calls on each of the three iterations.
 * The **interpreter** runs the loop concretely, so it enters `alwaysFails` three
   times and records three *identical* assertion failures (same label, range, and
   message). Carrying those failures back out of each call exercises the callee →
-  caller `assertFailures` propagation in `Command.runCall`; collapsing the
+  caller propagation of `EvalState.assertFailures`; collapsing the
   identical diagnostics exercises the exact-duplicate deduplication in
-  `Core.Program.interpretEntries`, which the `laurelInterpret` CLI command shares,
+  `Core.Program.interpretEntriesEval`, which the `laurelInterpret` CLI command shares,
   so this pins the dedup for both. Without it the interpret path would surface
   three diagnostics at one range and fail `checkAgainstAnnotations`.
 * The **verifier** checks `alwaysFails` once (the `assert false` is top-level and

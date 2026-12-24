@@ -10,7 +10,7 @@ meta import Strata.Languages.Core.InterpreterEval
 
 /-! # `runCoreInterpCFG` tests
 
-A concrete executed run of a multi-block CFG under the faithful-legacy `EvalM`
+A concrete executed run of a multi-block CFG under the `EvalM`
 instance that fetches a block, runs a command, follows a conditional transfer,
 and reaches a terminal config; an executed run of a CFG whose block contains a
 `.call`, confirming the driver dispatches the call through the procedure table; and runs
@@ -50,7 +50,7 @@ private def callCfg : CFG String (BasicBlock String Command Expression) :=
 private def env0 : IEnv Expression := { store := .ofStore store0, factory := Core.Factory }
 
 #guard match (((runCoreInterpCFG (m := EvalM) π 100
-    (.atBlock callCfg "b0" env0)).run (EvalOpts.legacy 100)).run).run {} with
+    (.atBlock callCfg "b0" env0)).run (EvalOpts.ofFuel 100)).run).run {} with
   | (.error (.stuck (.unsupportedCalleeNotFound "callee")), _) => true
   | _ => false
 
@@ -65,12 +65,12 @@ private def cfg : CFG String (BasicBlock String Command Expression) :=
        ("b1", ⟨[coverX "reached"], .finish md, .empty⟩),
        ("b2", ⟨[], .finish md, .empty⟩)] }
 
-/-- Final store of a faithful-legacy CFG run that ends in a `.terminal` config; `none` for
+/-- Final store of an `EvalM` CFG run that ends in a `.terminal` config; `none` for
     every other outcome, including an assert halt. -/
 private def runCFGEvalStore (fuel : Nat)
     (c : ICFGConfig String Command Expression) : Option (RStore Expression) :=
   match (((runCoreInterpCFG (m := EvalM) π fuel c).run
-            (EvalOpts.legacy fuel)).run).run {} with
+            (EvalOpts.ofFuel fuel)).run).run {} with
   | (.ok (.terminal ρ), _) => some ρ.store.get
   | _ => none
 
@@ -78,11 +78,11 @@ private def runCFGEvalStore (fuel : Nat)
 #guard (runCFGEvalStore 100 (.atBlock cfg "b0" env0)).bind (fun s => s (id "x"))
   == some (int 2)
 
-/-- Labels of the `cover` events a faithful-legacy CFG run emits, in emission order. -/
+/-- Labels of the `cover` events an `EvalM` CFG run emits, in emission order. -/
 private def runCFGEvalCovers (fuel : Nat) (c : ICFGConfig String Command Expression) :
     List String :=
   ((((runCoreInterpCFG (m := EvalM) π fuel c).run
-      (EvalOpts.legacy fuel)).run).run {}).2.traceRev.reverse.filterMap fun
+      (EvalOpts.ofFuel fuel)).run).run {}).2.traceRev.reverse.filterMap fun
     | .cover a => some a.label
     | _ => none
 
@@ -108,7 +108,7 @@ private def count : CFG String (BasicBlock String Command Expression) :=
 #guard_msgs in
 #eval (List.range' 1 60).filter fun fuel =>
   match (((runCoreInterpCFG (m := EvalM) π fuel (.atBlock count "b0" env0)).run
-      (EvalOpts.legacy fuel)).run).run {} with
+      (EvalOpts.ofFuel fuel)).run).run {} with
   | (.error (.stuck .replayFuelExhausted), _) => false
   | _ => true
 
@@ -135,7 +135,7 @@ private def caller : CFG String (BasicBlock String Command Expression) :=
 #guard_msgs in
 #eval (List.range' 1 60).filter fun fuel =>
   match (((runCoreInterpCFG (m := EvalM) πS fuel (.atBlock caller "b0" env0)).run
-      (EvalOpts.legacy fuel)).run).run {} with
+      (EvalOpts.ofFuel fuel)).run).run {} with
   | (.error (.stuck .replayFuelExhausted), _) => false
   | _ => true
 

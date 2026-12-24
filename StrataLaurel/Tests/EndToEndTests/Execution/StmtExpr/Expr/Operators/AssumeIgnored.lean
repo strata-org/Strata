@@ -8,16 +8,15 @@ import StrataLaurel.Tests.Util.TestLaurel
 open StrataTest.Util
 open Strata
 
-/-! ## `ignoreAssumes` path exercised under concrete execution
+/-! ## The assume policy `.ignore` exercised under concrete execution
 
-The Core interpreter treats `assume false` as a no-op (`ignoreAssumes := true`), so
+The Core interpreter treats `assume false` as a no-op (assume policy `.ignore`), so
 execution proceeds past it and the subsequent `assert true` succeeds. If
-`ignoreAssumes` regressed, the interpret path would throw
-`assume (…) condition is false` as a non-assertion error and the build would
+the policy regressed, the interpret path would stop at the assume and the build would
 fail. The Laurel interpreter does not ignore assumes, so it skips this block; the
 block after it pins what the Laurel interpreter does instead.
 
-Both blocks run through `Core.Program.interpretEntries`, the same entry point the
+Both blocks run through `Core.Program.interpretEntriesEval`, the same entry point the
 `laurelInterpret` CLI command uses, so these also pin the CLI's behaviour. -/
 
 #guard_msgs (drop info) in
@@ -56,7 +55,7 @@ though the Laurel source contains no `assume` at all.
 Both failures below must be reported. That pins two things at once: the inserted
 assume is skipped rather than halting the run, and skipping it does not make the
 rest of the caller vacuous — the `assert` after the call is still evaluated and
-still fails. Were `ignoreAssumes` to regress, the interpreter would stop inside
+still fails. Were the assume policy `.ignore` to regress, the interpreter would stop inside
 `mustNotBeCalled` and the second annotation would never fire. -/
 
 #eval testLaurelExecution {} <|

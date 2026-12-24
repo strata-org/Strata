@@ -68,6 +68,7 @@ private def finalXWith (ap : AssertPolicy) (sp : AssumePolicy)
   | (.error (.stuck _), _) => none
   | (.error (.assumeDidNotReduceToBool _), _) => none
   | (.error .nondetChoiceUnsupported, _) => none
+  | (.error (.assertDidNotReduceToBool _ _), _) => none
 
 /-- The labels of the failures a run collected, most recent first. -/
 private def collectedWith (ap : AssertPolicy) (sp : AssumePolicy)
@@ -104,6 +105,22 @@ private def stuckWith (ap : AssertPolicy) (sp : AssumePolicy)
 #guard finalXWith .collect .enforce [assumeX "as" 99, setX 3] == none
 #guard stuckWith .collect .enforce [assumeX "as" 99, setX 3] ==
   some (.assumptionFalseUnderReplay "as")
+
+/-- The label and engine reason of the `assertDidNotReduceToBool` halt a run at `.halt .ignore`
+    stopped on, or `none` if it did not stop on one. -/
+private def unreducedWith (stmts : List Statement) : Option (String × StopReason) :=
+  match (runCoreEvalWith π (opts .halt .ignore) 100 (.stmts stmts env0)).1 with
+  | .error (.assertDidNotReduceToBool l r) => some (l, r)
+  | _ => none
+
+private def checkE (label : String) (e : Expression.Expr) : Statement :=
+  .cmd (.cmd (.check label e md))
+
+-- An assertion whose condition evaluates to a non-Boolean value (`x = 1`) and one whose condition
+-- does not evaluate (an unbound `y`) halt with their labels and stay distinct engine reasons.
+#guard unreducedWith [checkE "nb" xVar] == some ("nb", .expressionWasNotBoolean)
+#guard unreducedWith [checkE "ub" (.read default (id "y") (some .bool))] ==
+  some ("ub", .expressionDidNotEvaluate)
 
 -- `cover` is recorded and the run continues under every configuration.
 #guard finalXWith .halt .ignore [coverX "c", setX 5] == some (int 5)

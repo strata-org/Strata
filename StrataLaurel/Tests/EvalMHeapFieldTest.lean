@@ -12,12 +12,14 @@ open Strata
 
 A Laurel `new` writes no field, and Laurel's initial heap is a map chosen nondeterministically:
 under `ChoicePolicy.halt`, `EvalM` gives it the default and marks the keys of the map written
-since (`Core.Program.ChoiceCtx.mapDep`). An assertion that reads a field before it is written stops
-(`Unwritten`); one that reads it after a write runs (`Written`). In `ByCall`, a called procedure
-writes `d#i`, and the run reads `e#i`, written nowhere: the field's destructor applied to the
-heap's default is a value Core leaves unspecified, so under `ChoicePolicy.halt` the run stops
-when it evaluates it (`Core.Program.callEval`), though the assertion reads only `d#i`; the row
-records that the run in pick mode picked a value there. An output read from such a field may hold a picked value (`UseBool`). -/
+since (`Core.Program.ChoiceCtx.mapDep`); under `ChoicePolicy.pickDefault` it reads the
+default, and `Core.Program.mayRestOnPicked` says whether the outcome may rest on it. An assertion
+that reads a field before it is written stops (`Unwritten`); one that reads it after a write runs
+(`Written`). In `ByCall`, a called procedure writes `d#i`, and the run reads `e#i`, written
+nowhere: the field's destructor applied to the heap's default is a value Core leaves unspecified,
+so under `ChoicePolicy.halt` the run stops when it evaluates it (`Core.Program.callEval`),
+though the assertion reads only `d#i`; under `ChoicePolicy.pickDefault` the outcome is not
+marked, since no check reads that value. An output read from such a field may hold a picked value (`UseBool`). -/
 
 namespace EvalMHeapFieldTest
 
@@ -71,31 +73,35 @@ procedure UseBool() returns (r: bool)
 };
 #end
 
-/-- Compare the two interpreters on the entry `n` of `program`: whether they agree, whether
-    `EvalM`'s observation may rest on a picked value, then the failures, outputs and stop of
-    `EvalM`. -/
-private def compared (n : String) : IO Unit := do
+/-- Run the entry `n` of `program` as `Core.Program.interpretEntriesEval` does: under
+    `ChoicePolicy.halt`, the failures it collected and why it stopped; under
+    `ChoicePolicy.pickDefault`, whether its outcome may rest on a picked value
+    (`EvalInterpretOutcome.picked`). -/
+private def runs (n : String) : IO Unit := do
   let lp ← StrataTest.Util.translateLaurel program
   let some core := (← Laurel.translate { analysisMode := .Execute } lp).1
     | IO.println "no translation"
   let .ok core := Core.typeCheck Core.VerifyOptions.quiet core | IO.println "no type check"
-  match ← Core.InterpCompare.compareEntries .execute core
-      (Core.Program.Procedure.find? core ⟨n, ()⟩).toList 10000 (precondChecks := false) with
-  | .ok [r] =>
-    let o := r.evalM
-    IO.println s!"agree={r.agree} picked={r.pickedDefault} evalM: {o.failures} {o.outputs} {o.stop}"
-  | _ => IO.println "no comparison"
+  let entry := (Core.Program.Procedure.find? core ⟨n, ()⟩).toList
+  match Core.Program.interpretEntriesEval .execute .ignore core entry 10000
+      (precondChecks := false),
+    Core.Program.interpretEntriesEval .execute .ignore core entry 10000
+      (precondChecks := false) (choicePolicy := .pickDefault) with
+  | .ok h, .ok p =>
+    IO.println s!"halt: {h.diagnostics.size + h.unmapped.size} {h.errors.toList.map (·.2.describe)} \
+                  pick: picked={!p.picked.isEmpty}"
+  | _, _ => IO.println "no run"
 
-/-- info: agree=false picked=false evalM: [] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation)) -/
-#guard_msgs in #eval compared "Unwritten"
+/-- info: halt: 0 [nondeterministic choice unsupported in concrete evaluation] pick: picked=true -/
+#guard_msgs in #eval runs "Unwritten"
 
-/-- info: agree=true picked=false evalM: [] [] none -/
-#guard_msgs in #eval compared "Written"
+/-- info: halt: 0 [] pick: picked=false -/
+#guard_msgs in #eval runs "Written"
 
-/-- info: agree=false picked=true evalM: [] [] (some (nondeterministic choice unsupported in faithful-legacy evaluation)) -/
-#guard_msgs in #eval compared "ByCall"
+/-- info: halt: 0 [nondeterministic choice unsupported in concrete evaluation] pick: picked=false -/
+#guard_msgs in #eval runs "ByCall"
 
-/-- info: agree=false picked=true evalM: [] [false] none -/
-#guard_msgs in #eval compared "UseBool"
+/-- info: halt: 0 [] pick: picked=true -/
+#guard_msgs in #eval runs "UseBool"
 
 end EvalMHeapFieldTest

@@ -21,7 +21,7 @@ public import StrataLaurel.Implementation
 public import Strata.Languages.Core.ProgramEval
 public import Strata.Languages.Core.Verifier
 public import StrataLaurel.Implementation.Interpreter
-public import Strata.Languages.Core.InterpCompare
+public import Strata.Languages.Core.ProgramEvalM
 
 open Strata
 open Strata.Laurel
@@ -315,9 +315,9 @@ default, so a block marks a parameterless procedure `entry` or opts out with
 This shares its implementation with `laurelInterpretCommand` in
 `StrataLaurel.Implementation.Cli`:
 translate to Core and type-check here, then hand off to
-`Core.Program.interpretEntries`, which the CLI command also calls. So the parts
-that define what interpretation means — inlining bodied functions, the evaluator
-flags, mapping an `AssertFail` back to source via the metadata the failure
+`Core.Program.interpretEntriesEval`, which the CLI command also calls. So the parts
+that define what interpretation means — inlining bodied functions, the `EvalM`
+options, mapping a failed assertion back to source via the metadata the failure
 carries — cannot drift between the two.
 
 Only *deterministic* assertion failures reproduce under concrete execution:
@@ -333,8 +333,8 @@ verifier-only negatives must turn the interpreter off with
 during concrete execution — a false assume does not stop execution and following
 asserts run unconstrained. This matches the language-level semantics: `assume`
 constrains the verifier's symbolic state but has no runtime effect. Consequently
-`assume E; assert E` reports one failure (the assert), not two. The harness sets
-`ignoreAssumes := true` to implement this; the verifier treats the same assume as
+`assume E; assert E` reports one failure (the assert), not two. The harness runs with
+the assume policy `.ignore` to implement this; the verifier treats the same assume as
 a hypothesis that makes the assert pass. A test whose annotations rely on the
 assume constraining the interpreter (e.g. expecting zero failures because the
 assume makes the assert unreachable) must set `skipCoreInterpreter := true`. -/
@@ -345,25 +345,24 @@ assume makes the assert unreachable) must set `skipCoreInterpreter := true`. -/
     flow through the same snippet-local rendering and annotation matching as the
     verifier's diagnostics.
 
-    The run itself is `Core.Program.interpretEntries`, the same implementation
+    The run itself is `Core.Program.interpretEntriesEval`, the same implementation
     the `laurelInterpret` CLI command uses, so these tests exercise the CLI's
-    evaluator configuration (notably `collectAllAssertFailures` and
-    `ignoreAssumes`) directly. This function only decides how to *report* what
+    `EvalM` options (notably the assertion policy `.collect`, the assume
+    policy `.ignore` and the choice policy `.pickDefault`) directly. This function only decides how to *report* what
     that run found.
 
-    A non-assertion runtime error (out of fuel, or a `Misc` such as marking a
-    procedure with parameters `entry`), and an assertion failure that maps to no
-    source range, are both test *mis-setup* rather than properties of the program
-    under test, so they are thrown rather than reported as diagnostics. A run can
+    A run that stops for another reason than an assertion (out of fuel, or a
+    stuck evaluation such as marking a procedure with parameters `entry`), and an
+    assertion failure that maps to no source range, are both test *mis-setup* rather
+    than properties of the program under test, so they are thrown rather than reported as diagnostics. A run can
     hit both; the error is reported first because it says the interpreter stopped,
     which subsumes an unmapped label as a diagnosis. The message still counts the
     unmapped labels so neither signal is lost. -/
 private def runLaurelInterpretCore (core : Core.Program) (fuel : Nat := 10000) :
     IO (Array Strata.Message) := do
-  Core.InterpCompare.compareEntriesIfRequested "laurel" .execute core
-    (Core.Program.entryProcedures core) fuel (precondChecks := false)
-  let outcome ← match Core.Program.interpretEntries .execute core (Core.Program.entryProcedures
-      core) fuel with
+  let outcome ← match Core.Program.interpretEntriesEval .execute .ignore core
+      (Core.Program.entryProcedures core) fuel (precondChecks := false)
+      (choicePolicy := .pickDefault) with
     | .error diag => throw <| IO.userError s!"interpreter setup failed: {diag.message}"
     | .ok outcome => pure outcome
   let dms := outcome.diagnostics
@@ -373,7 +372,7 @@ private def runLaurelInterpretCore (core : Core.Program) (fuel : Nat := 10000) :
         String.join (dms.toList.map fun d => s!"\n  {d.message}")
     let alsoUnmapped := if outcome.unmapped.isEmpty then "" else
       s!"\nalso {outcome.unmapped.size} assertion failure(s) with no source range"
-    let formatted := Imperative.EvalError.toFormat (P := Core.Expression) e
+    let formatted := e.describe
     throw <| IO.userError
       s!"interpret: '{procName}' raised a non-assertion error: {formatted}{collected}{alsoUnmapped}"
   if let some (procName, label) := outcome.unmapped[0]? then
@@ -446,7 +445,7 @@ private def runCortexInterpretRaw (program : StrataDDM.Program) (fuel : Nat := 1
     off the parsed Laurel program. `none` means no entry is marked (verify-only,
     skip). Otherwise each `entry` procedure is run once from a fresh evaluator
     (the evaluator itself never iterates), and their failures are concatenated in
-    entry order with repeats dropped, as `Core.Program.interpretEntries` does, so
+    entry order with repeats dropped, as `Core.Program.interpretEntriesEval` does, so
     an assert failing on every loop iteration is reported once. -/
 private def runLaurelEvalRaw (program : StrataDDM.Program) :
     IO (Option (Array Strata.Message)) := do
@@ -781,7 +780,7 @@ private def runVerifyPath (block : SourcedProgram) (options : LaurelVerifyOption
       verify). `false` by default (verification runs); this is what every block
       wants unless it is exercising the interpreter in isolation.
     - `skipCoreInterpreter` — skip the concrete interpret path (Laurel → Core →
-      `Core.Program.interpretEntries`). `false` by default, so a block is
+      `Core.Program.interpretEntriesEval`). `false` by default, so a block is
       interpreted as well as verified and the two modes are checked against each
       other without the block having to ask. That makes marking a parameterless
       procedure `entry` (see `isInterpretEntry`) mandatory: a block with none has

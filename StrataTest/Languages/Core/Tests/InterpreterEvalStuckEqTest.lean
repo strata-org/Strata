@@ -91,7 +91,7 @@ private def run (n : String) : String :=
     let env : IEnv Expression :=
       { store := .ofStore (fun x => if x == r then some (.boolConst default false) else none),
         factory := factory }
-    match runCoreEvalWith π (EvalOpts.legacy 100) 100 (.stmts ss env) with
+    match runCoreEvalWith π (EvalOpts.ofFuel 100) 100 (.stmts ss env) with
     | (.ok c, _) => toString ((c.getEnv.store.get r).map (Std.format ·))
     | (.error h, _) => h.describe
   | _ => "no structured body"

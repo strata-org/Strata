@@ -17,7 +17,8 @@ body, so inlining would make everything after the call trivially provable.
 Now the body assumes the postconditions instead, so `assert false` after
 the inlined call is correctly rejected. -/
 
--- No interpreters: `bodilessProcedure` has no body, so the Laurel interpreter refuses the call, and Core says "condition did not reduce to bool".
+-- No interpreters: `bodilessProcedure` has no body, so the Laurel interpreter refuses the call,
+-- and no procedure is marked `entry`.
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } (options := { verifyOptions := .quiet, translateOptions := { inlineFunctionsWhenPossible := true } }) <|
 #strata
 program Laurel;
@@ -45,16 +46,15 @@ procedure env() opaque modifies *;
 procedure main() entry opaque modifies * { var k: int := 1; env(); check k == 1 };
 #end
 
--- A read of the heap after such a call does not evaluate: the call havocked the heap, and a
--- concrete run chooses no value for it. The error names the call.
-/--
-error: interpret: 'main' raised a non-assertion error: [ERROR] assert (assert(2207)) condition did not reduce to bool: it reads the value of '$heap' that the call to the abstract procedure 'env' havocked, which a concrete run does not choose
--/
-#guard_msgs in
+-- A read of the heap after such a call reads the value the run chose for the havocked heap, the
+-- default of its type, where `c#x` is not 5.
 #eval testLaurelExecution { skipVerification := true, skipLaurelInterpreter := true } <|
 #strata
 program Laurel;
 composite Cell { var x: int }
 procedure env() opaque modifies *;
-procedure main() entry opaque modifies * { var c: Cell := new Cell; c#x := 5; env(); check c#x == 5 };
+procedure main() entry opaque modifies * {
+  var c: Cell := new Cell; c#x := 5; env(); check c#x == 5
+//                                          ^^^^^^^^^^^^^^ error: assertion does not hold
+};
 #end

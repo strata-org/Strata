@@ -20,7 +20,7 @@ namespace Core
     This is the *verifier's* entry-point selector — it decides which
     procedures the SMT verifier targets. It has no relation to the
     concrete-interpreter entry marker (`Procedure.isInterpretEntry` /
-    `Imperative.MetaData.interpretEntry` / `Program.runEntry` /
+    `Imperative.MetaData.interpretEntry` / `Program.runEntryEval` /
     `Program.entryProcedures`), which is a distinct notion introduced for
     `laurelInterpret`. -/
 inductive EntryPoint where

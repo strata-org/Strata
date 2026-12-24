@@ -9,7 +9,7 @@ public import Strata.Pipeline.Messages
 meta import Strata.Languages.Core.Verifier
 meta import Strata.Languages.Core.ProcedureEval
 meta import Strata.Languages.Core.StatementEval
-meta import Strata.Languages.Core.InterpCompare
+meta import Strata.Languages.Core.ProgramEvalM
 import StrataDDM.Integration.Lean.HashCommands
 
 meta section
@@ -679,16 +679,16 @@ private def runProc (pgm : StrataDDM.Program) (procName : String)
       | none => IO.println "procedure not found"
       | some p =>
         let lhs := p.header.outputs.keys
-        Core.InterpCompare.compareCallIfRequested "program-eval" mode
-          { E with ignoreAssumes } procName lhs args fuel
-        let E := Core.Statement.Command.runCall mode lhs procName args fuel { E with ignoreAssumes }
-        match E.error with
+        let assumePolicy : AssumePolicy := if ignoreAssumes then .ignore else .enforce
+        let opts : EvalOpts :=
+          { fuel := E.exprEnv.config.fuel, assertPolicy := .halt, assumePolicy, callMode := mode }
+        let r := Core.Program.callEval opts E procName lhs args fuel
+        match r.halt with
         | none =>
-          let outputs := lhs.map fun name =>
-            let val := (E.exprEnv.state.find? name).map (·.snd)
+          let outputs := r.outputs.map fun (name, val) =>
             s!"{name} = {val.map (fun v => toString (format v))}"
           IO.println (String.intercalate ", " outputs)
-        | some e => IO.println f!"error: {e}"
+        | some h => IO.println s!"error: {h.describe}"
     | .error diag => IO.println s!"error: {diag}"
 
 -- Simple assignment
@@ -843,9 +843,7 @@ procedure Test(out y : int)
 };
 #end
 
-/-- info: error: [ASSERT ERROR] Assertion check failed!
-false
--/
+/-- info: error: assert (check) failed -/
 #guard_msgs in
 #eval runProc assertFailPgm "Test"
 
@@ -935,8 +933,9 @@ New Function:func Int.Add :  ((x : int)) → int;
 #guard_msgs in
 #eval moreFnsFolds (.ofArray #[{ dummyDouble with name := "Int.Add" }])
 
--- An abstract procedure runs its contract. With `x = 5` the non-free precondition holds, the free
--- one (`x > 10`) is not checked, and the postcondition is assumed.
+-- An abstract procedure runs its contract: its non-free preconditions are checked, and its free
+-- preconditions and postconditions are assumed. With `x = 5` the non-free precondition holds and
+-- the free one (`x > 10`) does not, so the run, which enforces assumptions here, stops at it.
 private def abstractPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -948,21 +947,18 @@ spec {
 };
 #end
 
-/-- info:  -/
+/-- info: error: assumption (freePre) is false under replay environment -/
 #guard_msgs in
 #eval runProc abstractPgm "Abs" [.intConst testLoc 5]
 
 -- With `x = 0` the precondition fails at the call.
-/--
-info: error: [ASSERT ERROR] Assertion pre failed!
-false
--/
+/-- info: error: assert (pre) failed -/
 #guard_msgs in
 #eval runProc abstractPgm "Abs" [.intConst testLoc 0]
 
--- An abstract procedure whose postcondition reads its inout parameter stops the run after its
--- preconditions: its contract havocs the parameter, and the concrete evaluator chooses no value
--- for it that satisfies the postcondition.
+-- An abstract procedure whose postcondition reads its inout parameter: its contract gives the
+-- parameter the default of its type, `0`, which does not satisfy the postcondition `X > old X`, so
+-- the assumed postcondition stops the run.
 private def abstractOutPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -973,23 +969,17 @@ spec {
 };
 #end
 
-/--
-info: error: [ERROR] cannot concretely execute the call to the abstract procedure 'AbsOut': its postcondition constrains the havocked output 'X'
--/
+/-- info: error: assumption (post) is false under replay environment -/
 #guard_msgs in
 #eval runProc abstractOutPgm "AbsOut" [.intConst testLoc 5]
 
 -- With `X = 0` the precondition fails first.
-/--
-info: error: [ASSERT ERROR] Assertion pre failed!
-false
--/
+/-- info: error: assert (pre) failed -/
 #guard_msgs in
 #eval runProc abstractOutPgm "AbsOut" [.intConst testLoc 0]
 
--- Each call to an abstract procedure gives each of its output-only parameters a fresh value, so
--- two calls need not return the same value. The postcondition, over the input, reduces and is
--- assumed.
+-- Each call to an abstract procedure gives each of its output-only parameters the default of its
+-- type, `0`. The postcondition, over the input, reduces and is assumed.
 private def abstractFreshPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -1012,13 +1002,13 @@ procedure Distinct()
 };
 #end
 
-/-- info: a = (some r@1), b = (some r@2) -/
+/-- info: a = (some 0), b = (some 0) -/
 #guard_msgs in
 #eval runProc abstractFreshPgm "TwoCalls"
 
 -- A call to an opaque procedure with a body runs its body under `CallMode.execute`, and its
--- contract under `CallMode.contract`, which gives the output a fresh value as for an abstract
--- procedure.
+-- contract under `CallMode.contract`, which gives the output the default of its type as for an
+-- abstract procedure.
 private def opaqueBodyPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -1039,12 +1029,12 @@ procedure Caller(out a : int)
 #guard_msgs in
 #eval runProc opaqueBodyPgm "Caller" (opaqueProcs := ["Inc"])
 
-/-- info: a = (some r@1) -/
+/-- info: a = (some 0) -/
 #guard_msgs in
 #eval runProc opaqueBodyPgm "Caller" (opaqueProcs := ["Inc"]) (mode := .contract)
 
--- An assertion on the output of an opaque procedure run as its contract does not evaluate, and the
--- message names the call whose havocked output it reads.
+-- An assertion on the output of an opaque procedure run as its contract reads the default `0` the
+-- contract gave the output, so it fails.
 private def opaqueAssertPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -1059,9 +1049,7 @@ procedure Caller(out a : int)
 };
 #end
 
-/--
-info: error: [ERROR] assert (aIs2) condition did not reduce to bool: it reads the value of 'r' that the call to the opaque procedure 'Inc' havocked, which a concrete run does not choose
--/
+/-- info: error: assert (aIs2) failed -/
 #guard_msgs in
 #eval runProc opaqueAssertPgm "Caller" (opaqueProcs := ["Inc"]) (mode := .contract)
 
@@ -1071,21 +1059,20 @@ info: error: [ERROR] assert (aIs2) condition did not reduce to bool: it reads th
 #eval runProc opaqueBodyPgm "Caller" (mode := .contract)
 
 -- An abstract procedure runs its contract in both modes.
-/-- info: a = (some r@1), b = (some r@2) -/
+/-- info: a = (some 0), b = (some 0) -/
 #guard_msgs in
 #eval runProc abstractFreshPgm "TwoCalls" (mode := .contract)
 
--- `a != b` holds for some results of the two calls and not for others, so it is not evaluated,
--- and the message names the call whose havocked output it reads.
-/--
-info: error: [ERROR] assert (aNeB) condition did not reduce to bool: it reads the value of 'r' that the call to the abstract procedure 'Any' havocked, which a concrete run does not choose
--/
+-- `a != b` holds for some results of the two calls and not for others. The run gives both outputs
+-- the default `0`, where it fails.
+/-- info: error: assert (aNeB) failed -/
 #guard_msgs in
 #eval runProc abstractFreshPgm "Distinct"
 
 -- `old p` of an input parameter `p` in a postcondition denotes the value of `p` at the call, as in
--- call elimination: the postcondition reduces, and is assumed. Core's type checker rejects `old`
--- of an input-only parameter, so these runs skip it and check the evaluator alone.
+-- call elimination. Core's type checker rejects `old` of an input-only parameter, and `EvalM`
+-- follows the reference semantics only on programs that pass it: these runs skip the check, and
+-- on this program the postcondition does not reduce, so the assumption stops the run.
 private def abstractOldInputPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -1099,22 +1086,24 @@ procedure Caller(x : int, out a : int)
 };
 #end
 
-/-- info: a = (some r@1) -/
+/-- info: error: assume (post) condition did not reduce to bool -/
 #guard_msgs in
 #eval runProc abstractOldInputPgm "Caller" [.intConst testLoc 1] (typeCheck := false)
 
--- With `p = 0` the assumed postcondition is false.
-/-- info: error: [ERROR] assume (post) condition is false -/
+-- The same with `p = 0`.
+/-- info: error: assume (post) condition did not reduce to bool -/
 #guard_msgs in
 #eval runProc abstractOldInputPgm "Caller" [.intConst testLoc 0] (typeCheck := false)
 
 -- The same calls with assumptions ignored, as the Laurel command line runs them.
-/-- info: a = (some r@1), b = (some r@2) -/
+/-- info: a = (some 0), b = (some 0) -/
 #guard_msgs in
 #eval runProc abstractFreshPgm "TwoCalls" (ignoreAssumes := true)
 
--- A postcondition that constrains a havocked output stops the run, whether or not assumptions
--- are ignored: the run chooses no value for the output, and the contract is not dropped.
+-- A postcondition that constrains an output-only parameter: the contract gives the output the
+-- default `0`, so the assumed postcondition `result == 7` stops the run. The run enforces the
+-- assumption: with assumptions ignored it would end with `0`, a value the postcondition rules
+-- out.
 private def abstractPostOutPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -1124,17 +1113,9 @@ spec {
 };
 #end
 
-/--
-info: error: [ERROR] cannot concretely execute the call to the abstract procedure 'Seven': its postcondition constrains the havocked output 'result'
--/
+/-- info: error: assumption (post) is false under replay environment -/
 #guard_msgs in
 #eval runProc abstractPostOutPgm "Seven"
-
-/--
-info: error: [ERROR] cannot concretely execute the call to the abstract procedure 'Seven': its postcondition constrains the havocked output 'result'
--/
-#guard_msgs in
-#eval runProc abstractPostOutPgm "Seven" (ignoreAssumes := true)
 
 -- A procedure with the body `{ }` does nothing: as in the reference call rule
 -- (`Imperative.CallEntry`), its output starts from the caller's current value of the variable it
@@ -1160,7 +1141,8 @@ procedure TwoNops(out a : int, out b : int)
 #eval runProc emptyBodyPgm "TwoNops"
 
 -- An abstract procedure with an inout parameter that no postcondition reads runs: the parameter
--- gets a fresh value, and the postcondition, over the call-time value `old X`, is assumed.
+-- gets the default of its type, `0`, and the postcondition, over the call-time value `old X`, is
+-- assumed.
 private def abstractInoutPgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -1171,9 +1153,315 @@ spec {
 };
 #end
 
-/-- info: X = (some X@1) -/
+/-- info: X = (some 0) -/
 #guard_msgs in
 #eval runProc abstractInoutPgm "Bump" [.intConst testLoc 5]
+
+-- An integer division by zero, a remainder by zero and a destructor of another constructor
+-- inside a recursive function: Core leaves each value unspecified, so the kept wrappers
+-- (`Program.runEntry`, through `Statement.Command.runCall`) stop there, with assertion failures
+-- collected or not, and do not report a verdict on a value they would pick. Under
+-- `ChoicePolicy.pickDefault`, as `laurelInterpret` runs, each entry is reported as one whose
+-- outcome may rest on a picked value (`Program.mayRestOnPicked`).
+private def recUnspecPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype Lst { E(), C(h: int, t: Lst) };
+rec function divR(@[cases] l : Lst) : int
+{ if Lst..isE(l) then int.div(10, 0) else divR(Lst..t(l)) };
+rec function modR(@[cases] l : Lst) : int
+{ if Lst..isE(l) then int.mod(10, 0) else modR(Lst..t(l)) };
+rec function desR(@[cases] l : Lst) : int
+{ if Lst..isE(l) then Lst..h(l) else desR(Lst..t(l)) };
+procedure PDivR0(out r : int) { r := divR(C(1, E())); assert [divR0]: r == 0; };
+procedure PModR0(out r : int) { r := modR(C(1, E())); assert [modR0]: r == 10; };
+procedure PDesR0(out r : int) { r := desR(C(1, E())); assert [desR0]: r == 0; };
+#end
+
+/-- The run of the entry `procName` of `pgm` through `Program.runEntry` in mode `.execute`, with
+    `assume`s ignored and assertion failures collected (`collect`) or not: its error and the
+    labels of the failures it collected. -/
+private def runEntryOf (pgm : StrataDDM.Program) (procName : String) (collect : Bool) :
+    String :=
+  match parseAndTypeCheck pgm with
+  | .error e => s!"type error: {e.message}"
+  | .ok prog => match prog.run, Core.Program.Procedure.find? prog ⟨procName, ()⟩ with
+    | .ok E, some p =>
+      let E := { E with collectAllAssertFailures := collect, ignoreAssumes := true }
+      let r := Core.Program.runEntry .execute E p 10000
+      s!"error={r.error.map (fun e => toString (format e))} failures={r.assertFailures.map (·.1)}"
+    | .error d, _ => s!"error: {d}"
+    | _, none => "procedure not found"
+
+/-- The entries of `pgm` that `interpretEntriesEval` under `ChoicePolicy.pickDefault`, in mode
+    `.execute`, with `assume`s ignored and without precondition checks (the configuration of
+    `laurelInterpret`), reports as resting on a picked value. -/
+private def pickedOf (pgm : StrataDDM.Program)
+    (entries : List String := ["PDivR0", "PModR0", "PDesR0"]) : String :=
+  match parseAndTypeCheck pgm with
+  | .error e => s!"type error: {e.message}"
+  | .ok prog =>
+    match Core.Program.interpretEntriesEval .execute .ignore prog
+        ((entries.filterMap fun n =>
+          Core.Program.Procedure.find? prog ⟨n, ()⟩)) 10000 (precondChecks := false)
+        (choicePolicy := .pickDefault) with
+    | .ok o => s!"picked={o.picked}"
+    | .error d => s!"error: {d.message}"
+
+/-- info: "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]" -/
+#guard_msgs in #eval runEntryOf recUnspecPgm "PDivR0" true
+
+/-- info: "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]" -/
+#guard_msgs in #eval runEntryOf recUnspecPgm "PDivR0" false
+
+/-- info: "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]" -/
+#guard_msgs in #eval runEntryOf recUnspecPgm "PModR0" true
+
+/-- info: "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]" -/
+#guard_msgs in #eval runEntryOf recUnspecPgm "PModR0" false
+
+/-- info: "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]" -/
+#guard_msgs in #eval runEntryOf recUnspecPgm "PDesR0" true
+
+/-- info: "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]" -/
+#guard_msgs in #eval runEntryOf recUnspecPgm "PDesR0" false
+
+/-- info: "picked=#[PDivR0, PModR0, PDesR0]" -/
+#guard_msgs in #eval pickedOf recUnspecPgm
+
+-- A destructor of another constructor and an integer division by zero whose values no check
+-- reads (`DesUnread`, `DivUnread`: the value of `Val` reaches a variable that nothing reads) and
+-- the same values read by an assertion (`DesRead`, `DivRead`). Stop mode stops at each of them,
+-- but only the outcomes of the entries that read them may rest on a picked value: under
+-- `ChoicePolicy.pickDefault` only `DesRead` and `DivRead` are reported (`mayRestOnPickedIn`, whose
+-- rerun tracks such values instead of stopping at them).
+private def unreadUnspecPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype Opt { None(), Some(v : int) };
+procedure Val(n : Opt, out r : int) { r := Opt..v(n); };
+procedure Quot(d : int, out r : int) { r := int.div(5, d); };
+procedure DesUnread() { var u : int; call Val(None(), out u); assert [one]: 1 == 1; };
+procedure DesRead() { var u : int; call Val(None(), out u); assert [u0]: u == 0; };
+procedure DivUnread() { var q : int; call Quot(0, out q); assert [one]: 1 == 1; };
+procedure DivRead() { var q : int; call Quot(0, out q); assert [q0]: q == 0; };
+#end
+
+/-- info: "picked=#[DesRead, DivRead]" -/
+#guard_msgs in
+#eval pickedOf unreadUnspecPgm ["DesUnread", "DesRead", "DivUnread", "DivRead"]
+
+-- A loop of 1300 iterations at run fuel 10000: the reruns that look for picked values replay it
+-- once more with more run fuel when they run out of it (`Program.rerunCovering`), so the entry
+-- does not rest on a picked value.
+private def loop1300Pgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure Loop1300(out r : int)
+{
+  var i : int := 0;
+  r := 0;
+  while (int.lt(i, 1300)) { r := int.add(r, 1); i := int.add(i, 1); }
+  assert [r1300]: r == 1300;
+};
+#end
+
+/-- info: "picked=#[]" -/
+#guard_msgs in #eval pickedOf loop1300Pgm ["Loop1300"]
+
+-- Reruns that run out of run fuel, even once more with more of it, before they tell whether the
+-- run rests on a picked value say so (`none`), and `interpretEntriesEval` marks such an entry
+-- as one that may rest on a picked value when it finished or collected an assertion failure
+-- (`markedOf`). Here the
+-- run is taken as finished at run fuel 1.
+private def loopOpts (E : Core.Env) : Core.EvalOpts :=
+  { fuel := E.exprEnv.config.fuel, assertPolicy := .collect, assumePolicy := .ignore,
+    callMode := .execute, choicePolicy := .pickDefault }
+
+private def loopRest : Option Bool := do
+  let .ok prog := parseAndTypeCheck loop1300Pgm | some false
+  let .ok (_, E₀, E) := Core.Program.evalEntriesEnv prog false | some false
+  Core.Program.mayRestOnPickedOf
+    (Core.Program.EvalPrep.of { loopOpts E with choicePolicy := .halt } E₀) (loopOpts E) E E₀
+    "Loop1300" [⟨"r", ()⟩] [] 1 { halt := none, failures := [], outputs := [] }
+
+/-- info: none -/
+#guard_msgs in
+#eval loopRest
+
+-- A function with a body, not recursive and not `inline`: an entry run from the environment of
+-- the program as it is (`Program.run`, as `pyInterpret` runs) does not unfold its calls and stops
+-- there; `interpretEntriesEval` unfolds them first (`inlineBodiedFunctions`) and finishes.
+private def bodiedPgm : StrataDDM.Program :=
+#strata
+program Core;
+function inc(x : int) : int { int.add(x, 1) }
+procedure UseInc(out r : int) { r := inc(1); assert [r2]: r == 2; };
+#end
+
+/-- The halt of the entry `UseInc` of `bodiedPgm` run by `Program.runEntryEval` from the
+    environment of the program, and the halts `interpretEntriesEval` reports. -/
+private def bodiedRuns : String :=
+  match parseAndTypeCheck bodiedPgm with
+  | .error e => s!"type error: {e.message}"
+  | .ok prog => match prog.run, Core.Program.Procedure.find? prog ⟨"UseInc", ()⟩ with
+    | .ok E, some p =>
+      let opts : Core.EvalOpts := { fuel := E.exprEnv.config.fuel, callMode := .execute }
+      let direct := (Core.Program.runEntryEval opts E p 1000).halt.map (·.describe)
+      let viaInline := match Core.Program.interpretEntriesEval .execute .ignore prog [p] 1000 with
+        | .ok o => s!"{o.errors.map (fun (x : String × Core.EvalHalt) => x.2.describe)}"
+        | .error d => s!"error: {d.message}"
+      s!"direct={direct} inlined={viaInline}"
+    | .error d, _ => s!"error: {d}"
+    | _, none => "procedure not found"
+
+/-- info: "direct=(some (an expression did not evaluate)) inlined=#[]" -/
+#guard_msgs in #eval bodiedRuns
+
+-- A postcondition that reads `old c` of an inout parameter whose argument holds a value Core
+-- leaves unspecified (a division by zero, a destructor of another constructor) or a picked value
+-- (`d` left unset): each outcome may rest on a picked value, as with `ensures c == 0`; with an
+-- argument that holds a value (`OldValue`), it does not.
+private def oldPgm : StrataDDM.Program :=
+#strata
+program Core;
+datatype Opt { None(), Some(v : int) };
+procedure Q(inout c : int) spec { ensures [qpost]: old c == 0; } { };
+procedure OldDiv(out r : int) { var z : int := 0; var d : int := int.div(5, z); r := 0;
+  call Q(inout d); };
+procedure OldDes(out r : int) { var d : int := Opt..v(None()); r := 0; call Q(inout d); };
+procedure OldUnset(out r : int) { var d : int; r := 0; call Q(inout d); };
+procedure OldValue(out r : int) { var d : int := 0; r := 0; call Q(inout d); };
+#end
+
+/-- info: "picked=#[OldDiv, OldDes, OldUnset]" -/
+#guard_msgs in
+#eval pickedOf oldPgm ["OldDiv", "OldDes", "OldUnset", "OldValue"]
+
+-- The same entries through `Program.runEntry` in stop mode: each stops for a picked value, but
+-- `OldValue`, which finishes.
+/-- info: ("error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]",
+  "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]",
+  "error=(some [ERROR] nondeterministic choice unsupported in concrete evaluation) failures=[]",
+  "error=none failures=[]") -/
+#guard_msgs in
+#eval (runEntryOf oldPgm "OldDiv" true, runEntryOf oldPgm "OldDes" true,
+  runEntryOf oldPgm "OldUnset" true, runEntryOf oldPgm "OldValue" true)
+
+-- An entry that runs out of run fuel after an assertion failed on a picked value (`d` unset,
+-- or `5 / 0`): the rerun of `mayRestOnPickedOf` that tracks picked values runs out of run fuel
+-- too before it can tell (`none`), and the entry is marked (`markedOf`): the failure may rest on
+-- the picked value, and the fuel stop is reported as well.
+
+private def fuelAfterFailPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure FailUnset(out r : int) {
+  var d : int; var i : int := 0; r := 0;
+  assert [a]: d == 1;
+  while (int.lt(i, 30)) { i := int.add(i, 1); }
+};
+procedure FailDiv(out r : int) {
+  var z : int := 0; var d : int := int.div(5, z); var i : int := 0; r := 0;
+  assert [a]: d == 1;
+  while (int.lt(i, 30)) { i := int.add(i, 1); }
+};
+#end
+
+/-- The failures, the stops and the marked entries `interpretEntriesEval` reports for the
+    entry `name` of `fuelAfterFailPgm` at run fuel `fuel`, in the configuration of
+    `laurelInterpret`. -/
+private def fuelAfterFail (name : String) (fuel : Nat) : String :=
+  match parseAndTypeCheck fuelAfterFailPgm with
+  | .error e => s!"type error: {e.message}"
+  | .ok prog =>
+    match Core.Program.interpretEntriesEval .execute .ignore prog
+        ((Core.Program.Procedure.find? prog ⟨name, ()⟩).toList) fuel (precondChecks := false)
+        (choicePolicy := .pickDefault) with
+    | .ok o => s!"{name}@{fuel}: failures={o.diagnostics.size + o.unmapped.size} \
+                  stops={o.errors.size} picked={o.picked}"
+    | .error d => s!"error: {d.message}"
+
+/-- info: ["FailUnset@5: failures=1 stops=1 picked=#[FailUnset]", "FailUnset@6: failures=1 stops=1 picked=#[FailUnset]",
+  "FailUnset@7: failures=1 stops=1 picked=#[FailUnset]", "FailUnset@8: failures=1 stops=1 picked=#[FailUnset]",
+  "FailDiv@6: failures=1 stops=1 picked=#[FailDiv]", "FailDiv@8: failures=1 stops=1 picked=#[FailDiv]"] -/
+#guard_msgs in
+#eval [5, 6, 7, 8].map (fuelAfterFail "FailUnset") ++ [6, 8].map (fuelAfterFail "FailDiv")
+
+-- Entries that read no picked value and run out of run fuel at 10000 (a loop of 3000
+-- iterations, with an output or without, and a loop that does not end): each stops for it and
+-- none is marked as one that may rest on a picked value, as in stop mode, where `Det3000`
+-- finishes (`markedOf`).
+private def detFuelPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure Det3000(out r : int) {
+  var i : int := 0; r := 0;
+  while (int.lt(i, 3000)) { i := int.add(i, 1); }
+};
+procedure Det3000NoOut() {
+  var i : int := 0;
+  while (int.lt(i, 3000)) { i := int.add(i, 1); }
+};
+procedure DetInf() {
+  var i : int := 0;
+  while (true) { i := int.add(i, 1); }
+};
+#end
+
+/-- The stops and the marked entries `interpretEntriesEval` reports for the entries of
+    `detFuelPgm` at run fuel 10000, in the configuration of `laurelInterpret`, under
+    `ChoicePolicy.pickDefault` (`pick`) or `ChoicePolicy.halt`. -/
+private def detFuel (pick : Bool) : String :=
+  match parseAndTypeCheck detFuelPgm with
+  | .error e => s!"type error: {e.message}"
+  | .ok prog =>
+    match Core.Program.interpretEntriesEval .execute .ignore prog
+        (["Det3000", "Det3000NoOut", "DetInf"].filterMap fun n =>
+          Core.Program.Procedure.find? prog ⟨n, ()⟩) 10000 (precondChecks := false)
+        (choicePolicy := if pick then .pickDefault else .halt) with
+    | .ok o => s!"stops={o.errors.map (·.1)} picked={o.picked}"
+    | .error d => s!"error: {d.message}"
+
+/-- info: "stops=#[Det3000, Det3000NoOut, DetInf] picked=#[]" -/
+#guard_msgs in #eval detFuel true
+
+/-- info: "stops=#[DetInf] picked=#[]" -/
+#guard_msgs in #eval detFuel false
+
+-- A deterministic entry whose assertion fails on a value it computed, then runs out of run fuel
+-- (`P`): the failure of `uf` and the stop "replay fuel was
+
+-- exhausted" are reported, and the entry is marked (`markedOf`): the rerun that tracks picked
+-- values runs out of run fuel before it can tell whether the failure rests on one.
+private def failThenLoopPgm : StrataDDM.Program :=
+#strata
+program Core;
+procedure P(out r : int) {
+  var j : int := 0; r := 0;
+  assert [uf]: r == 1;
+  while (int.lt(j, 1000)) { j := int.add(j, 1); }
+};
+#end
+
+/-- The failures, the stops and the marked entries `interpretEntriesEval` reports for `P` of
+    `failThenLoopPgm` at run fuel `fuel`, in the configuration of `laurelInterpret`. -/
+private def failThenLoop (fuel : Nat) : String :=
+  match parseAndTypeCheck failThenLoopPgm with
+  | .error e => s!"type error: {e.message}"
+  | .ok prog =>
+    match Core.Program.interpretEntriesEval .execute .ignore prog
+        ((Core.Program.Procedure.find? prog ⟨"P", ()⟩).toList) fuel (precondChecks := false)
+        (choicePolicy := .pickDefault) with
+    | .ok o => s!"P@{fuel}: failures={o.diagnostics.size + o.unmapped.size} \
+                  stops={o.errors.map (·.2.describe)} picked={o.picked}"
+    | .error d => s!"error: {d.message}"
+
+/-- info: ["P@4: failures=1 stops=#[replay fuel was exhausted] picked=#[P]",
+  "P@10: failures=1 stops=#[replay fuel was exhausted] picked=#[P]",
+  "P@100: failures=1 stops=#[replay fuel was exhausted] picked=#[P]"] -/
+
+#guard_msgs in #eval [4, 10, 100].map failThenLoop
 
 end ConcreteInterpretation
 
