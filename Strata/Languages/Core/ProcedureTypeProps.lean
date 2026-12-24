@@ -48,8 +48,10 @@ holds whatever those analyses return. `cycleLabelsWith_correct`
 computes the nodes on a cycle among those the search from `labels` reaches
 (every block, since the type checker passes `cfg.labels`), and
 `Strata.DL.Imperative.CFGReachProps` relates `reachableLabels` to paths when the
-labels are distinct; that `computeDominators` computes path-based dominance is
-not proved (see the `Strata.DL.Imperative.CFGDominators` module header).
+labels are distinct; `computeDominators_correct`
+(`Strata.DL.Imperative.CFGDominatorsCorrect`) proves that `computeDominators`
+computes path-based dominance on the reachable labels when the labels are
+distinct and include the entry.
 
 `Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (propositions, proved for
 every input in `InitsNotReachableProps.lean`): when `initsNotReachableB` accepts, no declaring
@@ -641,7 +643,8 @@ block declares a local twice. Moreover, with "dominates", "on a cycle" and
 "reachable" meaning what `computeDominators`, `cycleLabelsWith` and
 `reachableLabels` compute (`cycleLabelsWith_correct` and `CFGReachProps` relate
 the last two to paths, here, where every block is a root and the labels are
-distinct; dominance is not proved to match): every
+distinct, and `computeDominators_correct` relates the first to paths on the
+reachable blocks): every
 local that some block declares and that a reachable block reads or assigns has
 a declaring block that dominates it (possibly the same block, even if the use
 comes first), two distinct reachable blocks declaring the same local do not

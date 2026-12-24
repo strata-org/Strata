@@ -469,7 +469,12 @@ theorem CFGWellTypedWith.subst {P P' : Program} {C : LContext CoreLParams} {ts :
       invariantsTyped := fun t b' hb' e he => ?_
       metadataKnown := fun t b' hb' e he => ?_
       blocksExist := fun t ht => ?_
-      initsOnce := ?_ }
+      initsOnce := ?_
+      scopesReachable := fun t ht =>
+        by rw [DetCFG.jump_mapCmdsGuards]; exact h.scopesReachable t ht
+      targetsExist := targetsExist_of_targets_eq (DetCFG.mapCmdsGuards_targets _ _ _)
+        h.targetsExist
+      scopesDominated := fun t ht x ty hx => ?_ }
   · rw [hlk] at hb'
     obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp hb'
     obtain ⟨ts', hcs, htr⟩ := h.blocksTyped t b ht hb
@@ -529,5 +534,10 @@ theorem CFGWellTypedWith.subst {P P' : Program} {C : LContext CoreLParams} {ts :
     exact DetCFG.lookup_mapCmdsGuards_isSome hb
   · exact CFGInitsOnce.transfer (DetCFG.jump_mapCmdsGuards _ _ _)
       (DetCFG.lookup_mapCmdsGuards_initVars (Command.definedVars_subst S)) h.initsOnce
+  · rw [TypeScopes.find?_substTys] at hx
+    obtain ⟨ty0, h0, rfl⟩ := Option.map_eq_some_iff.mp hx
+    rcases h.scopesDominated t ht x ty0 h0 with hts | hd
+    · left; rw [TypeScopes.find?_substTys, hts]; rfl
+    · exact .inr (hd.mapCmdsGuards (Command.definedVars_subst S))
 
 end Core.TypeSpec

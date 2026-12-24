@@ -318,7 +318,13 @@ theorem CFGWellTypedWith.renameOpNodes {g : CoreIdent → Option LMonoTy → Cor
       invariantsTyped := fun t b' hb' e he => ?_
       metadataKnown := fun t b' hb' e he => ?_
       blocksExist := fun t ht => ?_
-      initsOnce := ?_ }
+      initsOnce := ?_
+      scopesReachable := fun t ht =>
+        by rw [DetCFG.jump_mapCmdsGuards]; exact h.scopesReachable t ht
+      targetsExist := targetsExist_of_targets_eq (DetCFG.mapCmdsGuards_targets _ _ _)
+        h.targetsExist
+      scopesDominated := fun t ht x ty hx =>
+        (h.scopesDominated t ht x ty hx).imp id (·.mapCmdsGuards hdv) }
   · rw [hlk] at hb'
     obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp hb'
     obtain ⟨ts', hcs, htr⟩ := h.blocksTyped t b ht hb

@@ -25,9 +25,7 @@ output.
 non-negative integer: no command of `g'` writes `x`, and each of its assertions is
 `int.ge(x, 0)` up to source locations (`g'_ok`), so every assertion of every run holds.
 `P_triple` carries it back to the body `g` with `Core.CFGLoopElim.triple_coreProgram`, from
-`g`'s well-formedness (`g_wf`, each field of `WF.WFCFGProp` decided on the concrete body) and the
-soundness of its computed dominators (`Imperative.CFG.DomSound`), which `P_triple` takes as a
-hypothesis.
+`g`'s well-formedness (`g_wf`, each field of `WF.WFCFGProp` decided on the concrete body).
 
 The steps that inspect the translated procedure, or the output of the pass on it, use
 `native_decide`: `hproc`, `hbody`, `run_ok`, `g'_ok` and the fields of `g_wf`.  The procedure
@@ -312,23 +310,21 @@ private theorem g_wf : Core.WF.WFCFGProp ast proc g where
         (CFG.cycleLabelsWith g.succMap g.labels).contains p.1 = false)
       (l, b) h hr hne
 
-/-- **The assertions of the loop are valid, by its cut form.**  Given that the computed
-    dominators of `P`'s body `g` are sound, every assertion of every run of `g` from an entry
-    over `Core.Factory` where `x` is a non-negative integer is valid: the triple of the body `g'`
-    that the run of `cfgLoopElim` on `ast` leaves in its place (`cut_triple`) carries back
-    through `Core.CFGLoopElim.triple_coreProgram`. -/
-private theorem P_triple (hdom : Imperative.CFG.DomSound g) :
+/-- **The assertions of the loop are valid, by its cut form.**  Every assertion of every run
+    of `P`'s body `g` from an entry over `Core.Factory` where `x` is a non-negative integer is
+    valid: the triple of the body `g'` that the run of `cfgLoopElim` on `ast` leaves in its place
+    (`cut_triple`) carries back through `Core.CFGLoopElim.triple_coreProgram`. -/
+private theorem P_triple :
     Core.Logic.Hoare.TripleUnstructured π testParams Pre g Pre Core.Factory := by
   obtain ⟨c, σ', hrun⟩ := run_ok
   obtain ⟨g'', hd, htriple⟩ := Core.CFGLoopElim.triple_coreProgram π testParams hrun hproc hbody
   obtain rfl : g' = g'' := by simp [g', hd]
-  exact htriple g_wf hdom (fun _ h => h.1) cut_triple
+  exact htriple g_wf (fun _ h => h.1) cut_triple
 
-/-- **`P` meets its contract**, given that the computed dominators of its body `g` are sound:
-    from an entry satisfying `requires int.ge(x, 0)`, every assertion of every run of `g` is
-    valid and every completed run ends satisfying `ensures int.ge(x, 0)`
-    (`Core.Logic.Hoare.Procedure.contractTriple`), by `P_triple`. -/
-theorem P_contract (hdom : Imperative.CFG.DomSound g) :
+/-- **`P` meets its contract**: from an entry satisfying `requires int.ge(x, 0)`, every
+    assertion of every run of `g` is valid and every completed run ends satisfying
+    `ensures int.ge(x, 0)` (`Core.Logic.Hoare.Procedure.contractTriple`), by `P_triple`. -/
+theorem P_contract :
     Core.Logic.Hoare.Procedure.contractTriple ast testParams "P" := by
   have hfac : ast.factoryBeforeProcedure "P" = Core.Factory :=
     Core.Program.factoryBeforeProcedure_eq_core_of_noFunctions (by native_decide)
@@ -338,7 +334,7 @@ theorem P_contract (hdom : Imperative.CFG.DomSound g) :
   rintro ρE ρ ⟨⟨hpre, -⟩, rfl⟩ hinit
   obtain ⟨k, hx, hk⟩ := HoareUtils.nonneg_of_pre hpre hinit.storeWellDefined
     (x := xId) (by native_decide) (by native_decide) (by native_decide)
-  refine (P_triple hdom ρ ⟨hpre.2.1, k, hk, hx⟩ hinit).imp id fun h ρ' tr hrun hr => ?_
+  refine (P_triple ρ ⟨hpre.2.1, k, hk, hx⟩ hinit).imp id fun h ρ' tr hrun hr => ?_
   obtain ⟨hf', k', hk', hx'⟩ := h ρ' tr hrun hr
   refine HoareUtils.post_ge0 (x := xId) (by native_decide) hf' (k := k') ?_ hk'
   simp [Imperative.projectStore, hx, hx']

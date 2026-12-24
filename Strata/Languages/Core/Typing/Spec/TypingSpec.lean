@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Core.Typing.Spec.TypeSpecShared
 public import Strata.Languages.Core.Program
 public import Strata.Languages.Core.WF
+public import Strata.DL.Imperative.CFGDominatorsProps
 public import Strata.Util.Relations
 public import Strata.DL.Lambda.Denote.LExprAnnotated
 public import Strata.DL.Lambda.LTyWFSpec
@@ -252,6 +253,12 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
       ScopeExtends (Γ lt) ts → ScopeExtends (Γ lf) ts →
       TransferWellTyped C R Γ ts (.nondetGoto lt lf md)
 
+/-- The local `x` is declared by a block `d` of `g` other than `t` that dominates `t`: every walk
+    along the successor map from the entry to `t` visits `d`. -/
+@[expose] def CFGDeclaredAbove (g : DetCFG) (x : Expression.Ident) (t : String) : Prop :=
+  ∃ d bd, g.blocks.lookup d = some bd ∧ x ∈ WF.blockInitVars bd ∧ d ≠ t ∧
+    Imperative.CFG.WalkDominates g.succMap g.entry d t
+
 /-- No block of `g` with a label in `R` that declares a local reaches, along `g`'s jumps and in one
     or more steps, a block with a label in `R`, itself included, that declares the same local. -/
 @[expose] def CFGInitsOnce (g : DetCFG) (R : String → Prop) : Prop :=
@@ -265,14 +272,16 @@ inductive TransferWellTyped (C : LContext CoreLParams) (R : String → Prop)
 
     `R` contains the entry, and every jump from a block in `R` targets a label in `R`
     (`TransferWellTyped`). A run starts at the entry and moves only by these jumps, so it never
-    leaves `R`, so the run conditions are stated only for blocks in `R`. Five fields constrain the
-    whole graph, for facts about every block such as the variables it reads. `initsOnce` lets a
-    run declare each local at most once.
+    leaves `R`, so the run conditions are stated only for blocks in `R`; every label in `R` is
+    reached from the entry (`scopesReachable`), so `R` is exactly the set of labels a run can
+    reach. Six fields constrain the whole graph, for facts about every block such as the
+    variables it reads and the labels it jumps to. `initsOnce` lets a run declare each local at
+    most once.
 
-    Each condition is about one block or one jump, except `initsOnce`, which is about paths.
-    Dominance is not mentioned: a type checker that scopes locals by dominance meets the jump
-    condition when every variable in scope at a jump's target is also in scope where the jump is
-    made. -/
+    Each condition is about one block or one jump, except `initsOnce`, `scopesReachable` and
+    `scopesDominated`, which are about paths.
+    Locals are scoped by dominance: a local in scope where a block in `R` starts is declared by a
+    block that dominates it (`scopesDominated`). -/
 structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeScopes)
     (g : DetCFG) (R : String → Prop) (Γ : String → TypeScopes) : Prop where
   /-- A run starts at the entry, so the entry is in `R`. -/
@@ -313,6 +322,14 @@ structure CFGWellTypedWith (P : Program) (C : LContext CoreLParams) (ts : TypeSc
   /-- No block in `R` that declares a local reaches a block in `R`, itself included, that declares
       the same local, so a run declares each local at most once. -/
   initsOnce : CFGInitsOnce g R
+  /-- Every label in `R` is reached from the entry along jumps. -/
+  scopesReachable : ∀ t, R t → ReflTrans (Imperative.CFG.Jump g) g.entry t
+  /-- Every branch target of every block labels a block of the graph. -/
+  targetsExist : ∀ lb ∈ g.blocks, ∀ t ∈ lb.2.transfer.targets, t ∈ g.blocks.map (·.1)
+  /-- Every variable in scope where a block in `R` starts is a body variable, at its body type,
+      or a local declared by another block that dominates it. -/
+  scopesDominated : ∀ t, R t → ∀ x ty, (Γ t).find? x = some ty →
+    ts.find? x = some ty ∨ CFGDeclaredAbove g x t
 
 /-- Well-typedness of a procedure body from context `C` and variable scopes `ts`. -/
 inductive ProcBodyWellTyped (P : Program) (C : LContext CoreLParams) (ts : TypeScopes) :

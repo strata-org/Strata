@@ -28,6 +28,7 @@ import Strata.DL.Lambda.LTyProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.DL.Imperative.BasicBlockProps
+import all Strata.DL.Imperative.CFG
 import Strata.DL.Lambda.Denote.LExprAnnotatedProps
 import all Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import Strata.DL.Lambda.LTyUnifyProps
@@ -424,6 +425,9 @@ theorem CFGWellTypedWith.map {P P' : Program} {C C' : LContext CoreLParams} {ts 
       LExpr.ctorsIn_mono hctor (h.metadataKnown t b hb e he).2⟩
   blocksExist := h.blocksExist
   initsOnce := h.initsOnce
+  scopesReachable := h.scopesReachable
+  targetsExist := h.targetsExist
+  scopesDominated := h.scopesDominated
 
 /-- The jumps of a graph depend only on each block's label and branch targets. -/
 theorem DetCFG.jump_congr {g g' : DetCFG}
@@ -452,6 +456,20 @@ theorem DetCFG.jump_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
     Imperative.CFG.Jump (DetCFG.mapCmdsGuards g fc fe) = Imperative.CFG.Jump g :=
   DetCFG.jump_congr (DetCFG.mapCmdsGuards_targets g fc fe)
 
+/-- The successor map of a graph depends only on each block's label and branch targets. -/
+theorem DetCFG.succMap_congr {g g' : DetCFG}
+    (hb : g'.blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) =
+      g.blocks.map (fun lb => (lb.1, lb.2.transfer.targets))) :
+    Imperative.CFG.succMap g' = Imperative.CFG.succMap g := by
+  rw [Imperative.CFG.succMap, Imperative.CFG.succMap, Imperative.CFG.succMapWith_map_targets,
+    Imperative.CFG.succMapWith_map_targets (bs := g.blocks), hb]
+
+/-- Mapping a graph's commands, guards and block metadata keeps its successor map. -/
+theorem DetCFG.succMap_mapCmdsGuards (g : DetCFG) (fc : Command → Command)
+    (fe : Expression.Expr → Expression.Expr) :
+    Imperative.CFG.succMap (DetCFG.mapCmdsGuards g fc fe) = Imperative.CFG.succMap g :=
+  DetCFG.succMap_congr (DetCFG.mapCmdsGuards_targets g fc fe)
+
 /-- `CFGInitsOnce` carries over to a graph with the same jumps whose blocks declare the locals the
     blocks with the same labels declare in the original. -/
 theorem CFGInitsOnce.transfer {g g' : DetCFG} {R : String → Prop}
@@ -464,6 +482,37 @@ theorem CFGInitsOnce.transfer {g g' : DetCFG} {R : String → Prop}
   obtain ⟨bu, hbu, hequ⟩ := hb u bu' hbu'
   rw [hj] at hv ⊢
   exact h t u bt bu x ht hu hbt hbu (heqt ▸ hxt) (hequ ▸ hxu) v hv
+
+/-- Every branch target labels a block in a graph whose labels and branch targets are those of a
+    graph where this holds. -/
+theorem targetsExist_of_targets_eq {g g' : DetCFG}
+    (hb : g'.blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) =
+      g.blocks.map (fun lb => (lb.1, lb.2.transfer.targets)))
+    (h : ∀ lb ∈ g.blocks, ∀ t ∈ lb.2.transfer.targets, t ∈ g.blocks.map (·.1)) :
+    ∀ lb ∈ g'.blocks, ∀ t ∈ lb.2.transfer.targets, t ∈ g'.blocks.map (·.1) := by
+  intro lb hlb t ht
+  have hmem : (lb.1, lb.2.transfer.targets) ∈
+      g.blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) :=
+    hb ▸ List.mem_map_of_mem hlb
+  obtain ⟨lb0, hlb0, heq⟩ := List.mem_map.1 hmem
+  have hl : g'.blocks.map (·.1) = g.blocks.map (·.1) := by
+    simpa [List.map_map, Function.comp_def] using congrArg (List.map Prod.fst) hb
+  rw [hl]
+  have hts : lb0.2.transfer.targets = lb.2.transfer.targets := (Prod.ext_iff.1 heq).2
+  exact h lb0 hlb0 t (hts ▸ ht)
+
+/-- A local declared above a block stays so when the graph's commands, guards and metadata are
+    mapped by functions that keep each command's declared variables. -/
+theorem CFGDeclaredAbove.mapCmdsGuards {g : DetCFG} {fc : Command → Command}
+    {fe : Expression.Expr → Expression.Expr}
+    (hdv : ∀ c, Command.definedVars (fc c) = Command.definedVars c) {x : Expression.Ident}
+    {t : String} (h : CFGDeclaredAbove g x t) :
+    CFGDeclaredAbove (DetCFG.mapCmdsGuards g fc fe) x t := by
+  obtain ⟨d, bd, hbd, hx, hne, hdom⟩ := h
+  refine ⟨d, _, by rw [DetCFG.lookup_mapCmdsGuards, hbd]; rfl, ?_, hne, ?_⟩
+  · simpa only [WF.blockInitVars, List.flatMap_map, Function.comp_def, hdv] using hx
+  · rw [DetCFG.succMap_mapCmdsGuards]
+    exact hdom
 
 /-- Procedure body typing does not read the rigid type variables of the
     context. -/

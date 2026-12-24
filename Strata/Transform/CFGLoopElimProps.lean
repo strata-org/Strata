@@ -13,6 +13,7 @@ public import Strata.Languages.Core.Logic.LangDef
 public import Strata.Transform.Specification
 import Strata.DL.Imperative.CFGProps
 import Strata.DL.Imperative.CFGDominatorsProps
+import Strata.DL.Imperative.CFGDominatorsCorrect
 import Strata.DL.Imperative.CFGReachProps
 import Strata.Util.StringProps
 import Strata.Util.NameProofs
@@ -1757,8 +1758,9 @@ edge into a header, the output instead replays the iteration from the header's l
 another edge: its havoc chooses the store the input has reached, which differs from the one at
 that arrival only in the variables the loop modifies.  That the input cannot reach a back-edge
 source without passing its header, and that the loop's modified variables are defined at the
-header, rest on the computed dominators being sound (`Imperative.CFG.DomSound`), with the CFG
-type checker's scoping of locals (`WF.WFCFGProp.domScoped`).
+header, rest on the computed dominators being sound (`Imperative.CFG.DomSound`, which
+`Imperative.CFG.domSound` proves for a CFG with distinct labels whose entry is a label), with the
+CFG type checker's scoping of locals (`WF.WFCFGProp.domScoped`).
 
 The same simulation, with the assumptions of the intermediate trace holding where those of the
 input's trace do, carries assertion validity back: where the input takes a back edge, the
@@ -2944,17 +2946,15 @@ private theorem ReflTransTrace.split_at {A : Type _} {E : Type _} {r : A → Lis
         exact ⟨[], x', pre ++ x :: c', y, pre, c', .refl _, hst, rfl, by simp⟩
 
 /-- **An assertion of the input holds where the output's do.**  Let `g'` have the shape
-    `CutShape` of a CFG `g` with distinct labels whose computed dominators are sound and whose
-    locals are scoped as `WF.WFCFGProp` says, with each back edge going to a block checking the
-    invariants of its header, and accept every entry of `g`.  For an interpretation that gives
-    conditions with the same value the same truth and under which conditions evaluating to
-    `true` hold, and a world `wd`: if every assertion and check of every run of `g'` from an
-    entry `ρ₀` holds in `wd` where the assumptions before it do, then so does every assertion and
-    check of every run of `g` from `ρ₀`. -/
+    `CutShape` of a CFG `g` satisfying `WF.WFCFGProp`, with each back edge going to a block checking
+    the invariants of its header, and accept every entry of `g`. For an interpretation that gives
+    conditions with the same value the same truth and under which conditions evaluating to `true`
+    hold, and a world `wd`: if every assertion and check of every run of `g'` from an entry `ρ₀`
+    holds in `wd` where the assumptions before it do, then so does every assertion and check of
+    every run of `g` from `ρ₀`. -/
 private theorem assertHolds_of_cutShape {g g' : DetCFG} {d : CutData} (p : Program)
     (proc : Procedure) (params : InitEnvWFParams) (hshape : CutShape g g' d)
-    (hback : BackHyp g g' d) (hwf : WF.WFCFGProp p proc g) (hdom : CFG.DomSound g)
-    {I : ConditionInterp Expression}
+    (hback : BackHyp g g' d) (hwf : WF.WFCFGProp p proc g) {I : ConditionInterp Expression}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {ρ₀ : Imperative.Env Expression} (hinit : CFGInitEnvWF params g ρ₀) (wd : I.World)
@@ -2970,7 +2970,8 @@ private theorem assertHolds_of_cutShape {g g' : DetCFG} {d : CutData} (p : Progr
     rcases hτ with h | h
     · exact ⟨_, .inl rfl, h⟩
     · exact ⟨_, .inr rfl, h⟩
-  have H : SimHyps π params g g' d ρ₀ := ⟨hshape, hwf.uniqueLabels, hdom, hwf.domScoped, hinit⟩
+  have H : SimHyps π params g g' d ρ₀ := ⟨hshape, hwf.uniqueLabels,
+    CFG.domSound g hwf.uniqueLabels hwf.entryExists, hwf.domScoped, hinit⟩
   change ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) τ _ at hrun
   obtain ⟨t₀, b, e, b', e₀, e₁, hr₀, hb, rfl, rfl⟩ := ReflTransTrace.split_at hrun hτ
   obtain ⟨mid, w, hs, hJ⟩ := simJ_run H hback hstable htrue
@@ -2990,8 +2991,7 @@ private theorem assertHolds_of_cutShape {g g' : DetCFG} {d : CutData} (p : Progr
 /-- **Cutting loops into a body of shape `CutShape` over-approximates traces.**  For a
     transformation `T` of CFG bodies whose every output has the shape `CutShape` of its input
     with distinct labels, and accepts every entry environment the input accepts: for a CFG `g`
-    satisfying `WF.WFCFGProp p proc g` whose computed dominators are sound
-    (`Imperative.CFG.DomSound`), sending `g` to `T g` over-approximates traces with the
+    satisfying `WF.WFCFGProp p proc g`, sending `g` to `T g` over-approximates traces with the
     relations of `CFGLoopElimCorrect.overapproximatesTraces`. -/
 private theorem overapproximatesTraces_of_cutShape (T : DetCFG → Option DetCFG) (p : Program)
     (proc : Procedure) (params : InitEnvWFParams)
@@ -3017,13 +3017,14 @@ private theorem overapproximatesTraces_of_cutShape (T : DetCFG → Option DetCFG
       (· = ·)
       (EventLang.coreCFG π) (EventLang.coreCFG π)
       T
-      (fun g => WF.WFCFGProp p proc g ∧ CFG.DomSound g)
+      (fun g => WF.WFCFGProp p proc g)
       params params := by
-  intro g g' hT ⟨hwfcfg, hdom⟩ ρ₀ ρ₀' hρ hwf
+  intro g g' hT hwfcfg ρ₀ ρ₀' hρ hwf
   have hnd := hwfcfg.uniqueLabels
   subst hρ
   obtain ⟨d, hshape⟩ := hshape hT hnd
-  have H : SimHyps π params g g' d ρ₀ := ⟨hshape, hnd, hdom, hwfcfg.domScoped, hwf⟩
+  have H : SimHyps π params g g' d ρ₀ :=
+    ⟨hshape, hnd, CFG.domSound g hnd hwfcfg.entryExists, hwfcfg.domScoped, hwf⟩
   -- A completed run ends with a `finish` from a block whose simulation the output follows.
   have hterm : ∀ ρ' trace,
       (EventLang.coreCFG π).traceStar ((EventLang.coreCFG π).stmtCfg g ρ₀) trace
@@ -3074,7 +3075,7 @@ private theorem overapproximatesTraces_of_cutShape (T : DetCFG → Option DetCFG
     assertion of every run of the output holds in `wd` where the assumptions before it do. -/
 private theorem terminal_assumptions {g g' : DetCFG} {d : CutData} (params : InitEnvWFParams)
     (hshape : CutShape g g' d) (hback : BackHyp g g' d) (hwf : WF.WFCFGProp p proc g)
-    (hdom : CFG.DomSound g) {I : ConditionInterp Expression}
+    {I : ConditionInterp Expression}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {ρ₀ ρ' : Imperative.Env Expression} (hinit : CFGInitEnvWF params g ρ₀) {wd : I.World}
@@ -3085,7 +3086,8 @@ private theorem terminal_assumptions {g g' : DetCFG} {d : CutData} (params : Ini
       (.terminal ρ')) :
     ∃ t', TRun π g' ρ₀ t' (.terminal ρ') ∧
       (Trace.AssumptionsHold Expression I wd t → Trace.AssumptionsHold Expression I wd t') := by
-  have H : SimHyps π params g g' d ρ₀ := ⟨hshape, hwf.uniqueLabels, hdom, hwf.domScoped, hinit⟩
+  have H : SimHyps π params g g' d ρ₀ := ⟨hshape, hwf.uniqueLabels,
+    CFG.domSound g hwf.uniqueLabels hwf.entryExists, hwf.domScoped, hinit⟩
   rcases ReflTransTrace.last_step hrun with ⟨hc, -⟩ | ⟨t₀, b, e, hrun₀, hb, rfl⟩
   · cases hc
   · cases hb with

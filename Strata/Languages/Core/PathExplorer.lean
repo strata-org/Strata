@@ -926,10 +926,10 @@ private def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
     At a merge at block `J`, each branch leaves out the locals that no block dominating `J`
     declares (`computeDominators`): the CFG type checker (`CFG.typeCheck`) scopes each local to
     the blocks its declaring block dominates and refuses a declaration on a cycle, so no step
-    from `J` on reads or assigns them before a block declares them again. That last step is not
-    proved: it needs `computeDominators` to report exactly the true dominators: the reported
-    ones dominate (what the type checker assumes, also unproved; `CFGDominators`), and none of
-    `J`'s is missed. -/
+    from `J` on reads or assigns them before a block declares them again. That `computeDominators`
+    reports exactly the true dominators of `J` is proved (`computeDominators_correct`, for a
+    reachable `J` in a CFG whose labels are unique and include the entry); the soundness argument
+    for leaving these locals out at a join (`JoinShape.dropAtJoin`) is not. -/
 def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockConfig scfg) :=
   letI := symLang scfg
   let ipdoms := g.computePostIdoms

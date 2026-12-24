@@ -17,11 +17,11 @@ import Strata.DL.Imperative.Logic.TraceInterpProps
 
 Over Core's event language for CFG bodies (`EventLang.coreCFG`), cutting the loops of a CFG
 (`CFGLoopElim.cutLoops`) is a trace over-approximation (`Core.CFGLoopElim.overapproximatesTraces`),
-for an input satisfying the well-formedness the CFG type checker establishes (`WF.WFCFGProp`)
-whose computed dominators are sound (`Imperative.CFG.DomSound`).  A trace of the output is
-related to one of the input through an intermediate trace with the invariant checks inserted,
-from which the events of the loop iterations other than the replayed one are dropped (see
-the simulation in `CFGLoopElimProps`).
+for an input satisfying the well-formedness the CFG type checker establishes (`WF.WFCFGProp`); the
+computed dominators of such an input are sound (`Imperative.CFG.domSound`). A trace of the output is
+related to one of the input through an intermediate trace with the invariant checks inserted, from
+which the events of the loop iterations other than the replayed one are dropped (see the simulation
+in `CFGLoopElimProps`).
 
 The output's entry gate asks for the variables of the invariants of the cut headers, which the
 input's gate asks for too: the variables a CFG reads (`HasVarsImp.readVars`) include those of the
@@ -38,7 +38,7 @@ the same entry (`Core.CFGLoopElim.failingAssert`), so validity of every assertio
 gives that of the input (`Core.CFGLoopElim.assertValid`, and
 `Core.CFGLoopElim.assertValid_coreProgram` for `cfgLoopElim`).
 
-Key definitions: `Imperative.CFG.DomSound`, `CutCheck`, `cutLoopsBody`.
+Key definitions: `CutCheck`, `cutLoopsBody`.
 A Core Hoare triple over a factory `F` on the output gives the triple on the input
 (`Core.Logic.Hoare.TripleUnstructured`; `Core.CFGLoopElim.triple`, and
 `Core.CFGLoopElim.triple_coreProgram` for `cfgLoopElim`).
@@ -57,9 +57,8 @@ variable (π : String → Option Procedure)
 
 /-- **CFG loop elimination over-approximates the traces of a Core CFG body.**  For a CFG `g`
     satisfying `WF.WFCFGProp p proc g` (which the CFG type checker establishes: distinct block
-    labels, and reachable blocks reading and assigning CFG-locals only where a declaration
-    dominates them), whose computed dominators are sound (`Imperative.CFG.DomSound`), and whose
-    loops `cutLoops` cuts into `g'`, from every entry environment `ρ₀` satisfying
+    labels, and reachable blocks reading and assigning CFG-locals only where a declaration dominates
+    them), and whose loops `cutLoops` cuts into `g'`, from every entry environment `ρ₀` satisfying
     `CFGInitEnvWF params g`:
     * every finite trace of `g` has a trace of `g'` related to it through an intermediate trace
       with the invariant checks inserted (`Trace.InsertsAsserts`, `Trace.InsertsCheckedAssumes`
@@ -96,7 +95,7 @@ theorem overapproximatesTraces (procName : String) (p : Program) (proc : Procedu
       (· = ·)
       (EventLang.coreCFG π) (EventLang.coreCFG π)
       (cutLoopsBody procName)
-      (fun g => WF.WFCFGProp p proc g ∧ CFG.DomSound g)
+      (fun g => WF.WFCFGProp p proc g)
       params params :=
   overapproximatesTraces_of_cutShape π _ p proc params
     (fun hT hnd => have ⟨_, h⟩ := cutLoops_of_cutLoopsBody hT; cutLoops_shape h hnd)
@@ -132,7 +131,7 @@ theorem overapproximatesTraces_coreProgram (params : InitEnvWFParams) {p p' : Pr
         (· = ·)
         (EventLang.coreCFG π) (EventLang.coreCFG π)
         (fun s => if s = g then some g' else none)
-        (fun s => WF.WFCFGProp p proc s ∧ CFG.DomSound s)
+        (fun s => WF.WFCFGProp p proc s)
         params params := by
   obtain ⟨g', hT, hd⟩ := cfgLoopElim_body h hproc hbody
   obtain ⟨_, hcut⟩ := cutLoops_of_cutLoopsBody hT
@@ -158,15 +157,14 @@ same truth (`ConditionInterp.StableUnder (EventArg.SameValue …)`, as evaluatio
 `true` hold (`ConditionInterp.TrueStutterHolds`, `Core.LoopElim.evalInterp_trueStutterHolds`). -/
 
 /-- **A failing assertion of the input fails in the output.**  For a CFG `g` satisfying
-    `WF.WFCFGProp p proc g`, whose computed dominators are sound (`Imperative.CFG.DomSound`), and
-    whose loops `cutLoops` cuts into `g'`, an interpretation `I` as above, and an entry `ρ₀`
-    satisfying `CFGInitEnvWF params g`: if a run of `g` from `ρ₀` has an assertion or a check `a`
-    that fails in a world `wd` where the assumptions before it hold, then `ρ₀` satisfies
-    `CFGInitEnvWF params g'`, and a run of `g'` from `ρ₀` has an assertion or a check that fails
-    in `wd` where the assumptions before it hold. -/
+    `WF.WFCFGProp p proc g`, whose loops `cutLoops` cuts into `g'`, an interpretation `I` as
+    above, and an entry `ρ₀` satisfying `CFGInitEnvWF params g`: if a run of `g` from `ρ₀` has an
+    assertion or a check `a` that fails in a world `wd` where the assumptions before it hold, then
+    `ρ₀` satisfies `CFGInitEnvWF params g'`, and a run of `g'` from `ρ₀` has an assertion or a check
+    that fails in `wd` where the assumptions before it hold. -/
 theorem failingAssert (procName : String) (p : Program) (proc : Procedure)
     (params : InitEnvWFParams) {g g' : DetCFG} (hT : cutLoopsBody procName g = some g')
-    (hwf : WF.WFCFGProp p proc g) (hdom : CFG.DomSound g) {I : ConditionInterp Expression}
+    (hwf : WF.WFCFGProp p proc g) {I : ConditionInterp Expression}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     {ρ₀ : Imperative.Env Expression} (hinit : CFGInitEnvWF params g ρ₀)
@@ -182,7 +180,7 @@ theorem failingAssert (procName : String) (p : Program) (proc : Procedure)
   obtain ⟨c, hcut⟩ := cutLoops_of_cutLoopsBody hT
   obtain ⟨d, hshape, hback⟩ := cutLoops_shape_be hcut hwf.uniqueLabels
   refine ⟨cutLoops_initEnvWF hcut hwf.uniqueLabels hinit, Classical.byContradiction fun hn => ?_⟩
-  refine hfail (assertHolds_of_cutShape π p proc params hshape hback hwf hdom hstable htrue hinit
+  refine hfail (assertHolds_of_cutShape π p proc params hshape hback hwf hstable htrue hinit
     wd (fun cfg' τ hr pre' a' post' h hp => Classical.byContradiction fun ha => ?_) cfg trace hrun
     pre a post htr hpre)
   exact hn ⟨cfg', τ, pre', a', post', hr, h, hp, ha⟩
@@ -193,7 +191,7 @@ theorem failingAssert (procName : String) (p : Program) (proc : Procedure)
     does every assertion of every run of `g` from an entry satisfying `CFGInitEnvWF params g`. -/
 theorem assertValid (procName : String) (p : Program) (proc : Procedure)
     (params : InitEnvWFParams) {g g' : DetCFG} (hT : cutLoopsBody procName g = some g')
-    (hwf : WF.WFCFGProp p proc g) (hdom : CFG.DomSound g) {I : ConditionInterp Expression}
+    (hwf : WF.WFCFGProp p proc g) {I : ConditionInterp Expression}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
     (hvalid : AllAssertsValidOnTracesWhen (EventLang.coreCFG π) I (CFGInitEnvWF params g') g') :
@@ -203,16 +201,16 @@ theorem assertValid (procName : String) (p : Program) (proc : Procedure)
   intro pre a post htr wd hpre
   refine Classical.byContradiction fun hfail => ?_
   obtain ⟨hinit', cfg', trace', pre', a', post', hr, h, hp, ha⟩ :=
-    failingAssert π procName p proc params hT hwf hdom hstable htrue hinit hrun htr hpre hfail
+    failingAssert π procName p proc params hT hwf hstable htrue hinit hrun htr hpre hfail
   exact ha ((Trace.AssertionsValid_iff_occurrences I).1 (hvalid ρ₀ cfg' trace' hinit' hr) pre' a'
     post' h wd hp)
 
 /-- **The Core pass transports assertion validity back to each CFG body.**  When
     `cfgLoopElim p` succeeds with `p'`, a procedure `proc` of `p` with a CFG body `g` has, at its
     position in `p'`, the procedure with a body `g'`, such that, for `g`
-    satisfying `WF.WFCFGProp p proc g` with sound computed dominators and an interpretation as
-    in `failingAssert`, validity of every assertion of every run of `g'` from an entry satisfying
-    `CFGInitEnvWF params g'` gives that of `g` from an entry satisfying `CFGInitEnvWF params g`. -/
+    satisfying `WF.WFCFGProp p proc g` and an interpretation as in `failingAssert`, validity of
+    every assertion of every run of `g'` from an entry satisfying `CFGInitEnvWF params g'` gives
+    that of `g` from an entry satisfying `CFGInitEnvWF params g`. -/
 theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
     {σ σ' : Transform.CoreTransformState} (h : cfgLoopElim p σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {g : DetCFG}
@@ -221,12 +219,12 @@ theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
       ∀ {I : ConditionInterp Expression},
         I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))) →
         I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)) →
-        WF.WFCFGProp p proc g → CFG.DomSound g →
+        WF.WFCFGProp p proc g →
         AllAssertsValidOnTracesWhen (EventLang.coreCFG π) I (CFGInitEnvWF params g') g' →
         AllAssertsValidOnTracesWhen (EventLang.coreCFG π) I (CFGInitEnvWF params g) g := by
   obtain ⟨g', hT, hd⟩ := cfgLoopElim_body h hproc hbody
-  exact ⟨g', hd, fun hstable htrue hwf hdom hvalid =>
-    assertValid π proc.header.name.1 p proc params hT hwf hdom hstable htrue hvalid⟩
+  exact ⟨g', hd, fun hstable htrue hwf hvalid =>
+    assertValid π proc.header.name.1 p proc params hT hwf hstable htrue hvalid⟩
 
 /-! ## Hoare triples
 
@@ -236,13 +234,13 @@ from environments over `F` and capture every condition under their entry factory
 agrees with an interpretation that holds every condition captured under another factory. -/
 
 /-- **A Hoare triple transported back through the cut.**  For a CFG `g` satisfying
-    `WF.WFCFGProp p proc g`, whose computed dominators are sound (`Imperative.CFG.DomSound`), and
-    whose loops `cutLoops` cuts into `g'`, and a precondition admitting only entry environments
-    over `F`: a Core triple `{Pre} g' {Post}` over `F` (`Core.Logic.Hoare.TripleUnstructured`,
-    read by `DenoteBasedInterp F`) at `params` gives the triple `{Pre} g {Post}` at `params`. -/
+    `WF.WFCFGProp p proc g`, whose loops `cutLoops` cuts into `g'`, and a precondition admitting
+    only entry environments over `F`: a Core triple `{Pre} g' {Post}` over `F`
+    (`Core.Logic.Hoare.TripleUnstructured`, read by `DenoteBasedInterp F`) at `params` gives the
+    triple `{Pre} g {Post}` at `params`. -/
 theorem triple (procName : String) (p : Program) (proc : Procedure) (params : InitEnvWFParams)
     {g g' : DetCFG} (hT : cutLoopsBody procName g = some g') (hwf : WF.WFCFGProp p proc g)
-    (hdom : CFG.DomSound g) {F : Lambda.Factory CoreLParams}
+    {F : Lambda.Factory CoreLParams}
     {Pre Post : Imperative.Env Expression → Prop} (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
     (h : Core.Logic.Hoare.TripleUnstructured π params Pre g' Post F) :
     Core.Logic.Hoare.TripleUnstructured π params Pre g Post F := by
@@ -264,7 +262,7 @@ theorem triple (procName : String) (p : Program) (proc : Procedure) (params : In
   refine ⟨fun cfg trace hrun => ?_, fun ρ' trace hterm ⟨wd, hA⟩ => ?_⟩
   · rw [Trace.AssertionsValid_iff_occurrences]
     intro pre a post htr wd hp
-    exact assertHolds_of_cutShape π p proc params hshape hback hwf hdom (denoteOn_stableUnder F)
+    exact assertHolds_of_cutShape π p proc params hshape hback hwf (denoteOn_stableUnder F)
       (denoteOn_trueStutterHolds F) hinit wd (fun c'' τ hr => hvw wd τ c'' hr) cfg trace hrun pre a
       post htr (fun c hc _ => hp c hc) (by
         rcases htr with h | h
@@ -272,7 +270,7 @@ theorem triple (procName : String) (p : Program) (proc : Procedure) (params : In
         · exact hF hrun (.check a) (by simp [h]))
   · have hrun : ReflTransTrace (coreCFGStep π) (.atBlock g g.entry ρ₀) trace (.terminal ρ') := by
       rcases hterm with h | ⟨_, h⟩ <;> exact h
-    obtain ⟨t', ht', hJ⟩ := terminal_assumptions π params hshape hback hwf hdom
+    obtain ⟨t', ht', hJ⟩ := terminal_assumptions π params hshape hback hwf
       (denoteOn_stableUnder F) (denoteOn_trueStutterHolds F) hinit
       (fun τ c'' hr pre a post hτ => hvw wd τ c'' hr pre a post hτ) hrun
     exact hpost ρ' t' (.inl ht') ⟨wd, assumptionsHold_of_denoteOn (hF ht')
@@ -281,7 +279,7 @@ theorem triple (procName : String) (p : Program) (proc : Procedure) (params : In
 /-- **The Core pass transports Hoare triples back to each CFG body.**  When `cfgLoopElim p`
     succeeds with `p'`, a procedure `proc` of `p` with a CFG body `g` has, at its position in
     `p'`, the procedure with a body `g'`, such that, for `g` satisfying
-    `WF.WFCFGProp p proc g` with sound computed dominators and a precondition admitting only
+    `WF.WFCFGProp p proc g` and a precondition admitting only
     entry environments over `F`, a Core triple `{Pre} g' {Post}` over `F` at `params` gives the
     triple `{Pre} g {Post}` at `params`. -/
 theorem triple_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool}
@@ -290,12 +288,12 @@ theorem triple_coreProgram (params : InitEnvWFParams) {p p' : Program} {c : Bool
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .cfg g opq) :
     ∃ g', p'.decls[i]? = some (.proc { proc with body := .cfg g' opq } md) ∧
       ∀ {F : Lambda.Factory CoreLParams} {Pre Post : Imperative.Env Expression → Prop},
-        WF.WFCFGProp p proc g → CFG.DomSound g → (∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F) →
+        WF.WFCFGProp p proc g → (∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F) →
         Core.Logic.Hoare.TripleUnstructured π params Pre g' Post F →
         Core.Logic.Hoare.TripleUnstructured π params Pre g Post F := by
   obtain ⟨g', hT, hd⟩ := cfgLoopElim_body h hproc hbody
-  exact ⟨g', hd, fun hwf hdom hpin ht =>
-    triple π proc.header.name.1 p proc params hT hwf hdom hpin ht⟩
+  exact ⟨g', hd, fun hwf hpin ht =>
+    triple π proc.header.name.1 p proc params hT hwf hpin ht⟩
 
 end -- public section
 

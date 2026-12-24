@@ -413,22 +413,20 @@ elimination), then no run falsifies the assertion.
 - precondition elimination on CFG bodies (`transformCFG` in
   `Strata/Transform/PrecondElim.lean`).
 
-Two other pieces they rely on are unproved too:
-
-- the replay validation of a result resting on a loop cut
-  (`CFGLoopElim.replayValidates`, through `cfgLoopElimPipelinePhase`), the only new
-  validation that turns `unknown` into a definite result. It owes: a model it accepts
-  gives a run of the program before the cut that reaches the check with the value
-  the query claims, and in which every procedure, the check's own included, is
-  entered in a state that meets its preconditions;
-- the dominator map (`computeDominators`, a pre/post numbering of the dominator
-  tree), used by the CFG type checker's scope checks, by passification's joins, and
-  by symbolic execution's merges on the default path. It is checked against a
-  textbook fixpoint on random graphs (`CFGDominatorsTest`).
+The replay validation of a result resting on a loop cut
+(`CFGLoopElim.replayValidates`, through `cfgLoopElimPipelinePhase`), which they rely on, is
+unproved too. It is the only new validation that turns `unknown` into a definite result, and it
+owes: a model it accepts gives a run of the program before the cut that reaches the check with
+the value the query claims, and in which every procedure, the check's own included, is entered
+in a state that meets its preconditions.
 
 Until then, their results rest on testing: the regression, agreement and
 differential tests under `StrataTest`, which compare the verdicts with those of
 `--vcgen symbolic` where both apply.
+
+The dominator map (`computeDominators`), which the CFG type checker, passification and
+`--vcgen symexec` (the path explorer) use, is proved to compute dominance on the reachable
+blocks (`computeDominators_correct`, `Strata/DL/Imperative/CFGDominatorsCorrect.lean`).
 
 ### Unstructured procedure bodies
 

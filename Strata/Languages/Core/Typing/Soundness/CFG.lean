@@ -2678,6 +2678,33 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
         rcases (hstep _ hpm.1 x).2.2 v hx with hold | hnew
         · exact ih _ (hn ▸ hpm.2) _ rfl hpm.1 x v hold
         · exact .inr ⟨_, _, Strata.Util.HMap.mem_of_find?_ofList hnew, rfl⟩
+  -- Every variable in a block's scope is in the base context or is a local some strict ancestor
+  -- of the block in the dominator tree declares.
+  have hbackA : ∀ n l, cfg.computeIdoms.1.idxOf l = n → l ∈ cfg.computeIdoms.1 → ∀ x v,
+      (scope l).types.find? x = some v →
+        Env.context.types.find? x = some v ∨ ∃ a, ∃ d ∈ decl a, d.1 = x ∧
+          Imperative.CFG.Anc cfg.computeIdoms.2 cfg.entry l a ∧
+          cfg.computeIdoms.1.idxOf a < cfg.computeIdoms.1.idxOf l := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      intro l hn hl x v hx
+      by_cases hle : l = cfg.entry
+      · subst hle
+        rw [hentry] at hx
+        exact .inl hx
+      · have hpm := hparR l hl hle
+        have hup : ∀ a, Imperative.CFG.Anc cfg.computeIdoms.2 cfg.entry
+            (cfg.computeIdoms.2.getD l cfg.entry) a →
+            Imperative.CFG.Anc cfg.computeIdoms.2 cfg.entry l a := fun a ha =>
+          .up hle (by rw [Std.HashMap.getD_eq_of_contains ((hcontR l).mpr hl)]; exact ha)
+        rw [hrec' l hl hle] at hx
+        rcases (hstep _ hpm.1 x).2.2 v hx with hold | hnew
+        · rcases ih _ (hn ▸ hpm.2) _ rfl hpm.1 x v hold with hb | ⟨a, d, hd, hdx, hA, hlt⟩
+          · exact .inl hb
+          · exact .inr ⟨a, d, hd, hdx, hup a hA, Nat.lt_trans hlt hpm.2⟩
+        · exact .inr ⟨_, _, Strata.Util.HMap.mem_of_find?_ofList hnew, rfl, hup _ (.refl _),
+            hpm.2⟩
   -- The checker keeps the locals each block declares.
   have hdefEq : HasVarsImp.definedVars (P := Expression) res.1 false =
       HasVarsImp.definedVars (P := Expression) cfg false :=
@@ -2696,9 +2723,11 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
     (fun _ _ _ _ _ hc => (Statement.typeCheckCmd_vars_eq _ _ _ _ _ _ hc).2)
     (fun _ y S hq => (Command.definedVars_subst S y).trans hq) (fun _ _ _ _ _ => trivial)
     (fun _ _ _ _ => trivial) hrun
-  have hj : Imperative.CFG.Jump res.1 = Imperative.CFG.Jump cfg :=
-    DetCFG.jump_congr (List.Rel₂.map_eq
+  have htg : res.1.blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) =
+      cfg.blocks.map (fun lb => (lb.1, lb.2.transfer.targets)) :=
+    (List.Rel₂.map_eq
       (fun _ _ h => Prod.ext h.1 (DetCFG.TransferRel.targets_eq h.2.2.1)) hrelD.2).symm
+  have hj : Imperative.CFG.Jump res.1 = Imperative.CFG.Jump cfg := DetCFG.jump_congr htg
   have hbinit : ∀ t b', res.1.blocks.lookup t = some b' →
       ∃ b, cfg.blocks.lookup t = some b ∧ WF.blockInitVars b' = WF.blockInitVars b := by
     intro t b' hb'
@@ -2723,7 +2752,13 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
         ht hu htu v ((Imperative.CFG.edge_iff_jump hnd).2 hv)
         (Imperative.CFG.Reaches.of_jumps hnd hback)
   refine ⟨fun l => (TContext.subst (scope l).dealias res.2.stateSubstInfo.subst).types,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hout, honceIn.transfer hj hbinit⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hout, honceIn.transfer hj hbinit,
+    fun t ht => by
+      rw [hj, hentryEq]
+      exact (Imperative.CFG.reflTrans_of_reachableLabels_contains hnd ht).mono
+        (fun _ _ he => (Imperative.CFG.edge_iff_jump hnd).1 he),
+    targetsExist_of_targets_eq htg
+      (fun lb hlb t ht => hwf.targetsInRange lb.1 lb.2 hlb t ht), ?_⟩
   · show (CFG.reachableLabels cfg).contains res.1.entry = true
     rw [hentryEq]
     exact Imperative.CFG.reachableLabels_contains_of_reflTrans hnd (.refl _)
@@ -2827,6 +2862,29 @@ theorem CFG.typeCheck_sound_output {C : Expression.TyContext} {Env : Expression.
       exact hmdK e he
     · obtain ⟨-, -, -, -, -, hmdK⟩ := hunr t b (by simpa using ht) hb
       exact hmdK e he
+  · -- A local in a block's scope is declared by a strict ancestor in the dominator tree, which
+    -- dominates the block (`hana`).
+    intro t ht x ty hx
+    rw [hT] at hx
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp hx
+    rcases hbackA _ t rfl ((hreach t).mp ht) x v hv with hbase | ⟨a, d, hd, rfl, hA, hlt⟩
+    · refine .inl ?_
+      rw [← hentry, hT, hentry, hbase]
+      rfl
+    · refine .inr ?_
+      obtain ⟨-, -, m0, e, md, blkIn, hbIn, hcIn, -⟩ := hdecl a d hd
+      have hlkIn : cfg.blocks.lookup a = some blkIn :=
+        List.lookup_of_mem_nodup cfg.blocks hnd a blkIn hbIn
+      obtain ⟨bd, hbd⟩ := Option.isSome_iff_exists.mp
+        ((DetCFG.BlocksRel.lookup ⟨hentryEq, hrel⟩ a).2 (by rw [hlkIn]; rfl))
+      obtain ⟨b, hb, hbv⟩ := hbinit a bd hbd
+      rw [hlkIn] at hb
+      cases hb
+      refine ⟨a, bd, hbd, ?_, fun h => Nat.lt_irrefl _ (h ▸ hlt), ?_⟩
+      · rw [hbv]
+        exact List.mem_flatMap.2 ⟨_, hcIn, by simp [CmdExt.definedVars, Cmd.definedVars]⟩
+      · rw [DetCFG.succMap_congr htg, hentryEq]
+        exact (hanc t ((hreach t).mp ht) a).mp hA
 /-! ### What the checker keeps -/
 
 /-- **The CFG checker keeps the procedures a graph calls.** -/
@@ -3075,6 +3133,20 @@ theorem CFGWellTypedWith.deskolemize (σ : RigidNames) (hpfx : RigidNamesPrefixe
     exact DetCFG.lookup_mapCmdsGuards_isSome hb
   initsOnce := h.initsOnce.transfer (DetCFG.jump_mapCmdsGuards _ _ _)
     (DetCFG.lookup_mapCmdsGuards_initVars (Command.definedVars_mapCmdTys _))
+  scopesReachable t ht :=
+    by rw [DetCFG.jump_mapCmdsGuards]; exact h.scopesReachable t ht
+  targetsExist := targetsExist_of_targets_eq (DetCFG.mapCmdsGuards_targets _ _ _) h.targetsExist
+  scopesDominated t ht x ty hx := by
+    rw [Strata.Util.HMaps.find?_mapValues] at hx
+    obtain ⟨ty0, hty0, rfl⟩ := Option.map_eq_some_iff.mp hx
+    rcases h.scopesDominated t ht x ty0 hty0 with hbody | hd
+    · refine .inl ?_
+      show ts'.find? x = _
+      rw [hsc.2 x]
+      show (ts.find? x).map _ = _
+      rw [hbody]
+      rfl
+    · exact .inr (hd.mapCmdsGuards (Command.definedVars_mapCmdTys _))
 
 end -- public section
 

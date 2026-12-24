@@ -101,15 +101,13 @@ and `overapproximatesTraces_coreProgram` for `cfgLoopElim`), and if a run of the
 a check, then a run of the output body fails a check, in the same world
 (`CFGLoopElimCorrect.failingAssert`; `assertValid`, and `assertValid_coreProgram` for
 `cfgLoopElim`), so the output can fail whenever the input can. Every obligation that does not
-rest on the cut is claimed model-preserving on that basis. These results assume two facts that
-are not proved:
-* the dominators `computeDominators` computes are sound (`Imperative.CFG.DomSound`; see
-  `CFGDominators.lean` and `CFGDominatorsProps.lean`);
-* the body `cfgLoopElim` receives satisfies `WF.WFCFGProp` (its labels are distinct and its locals
-  are scoped by dominance, `domScoped`): `typeCheck_establishes_wfcfg` proves it of the CFG given
-  to the type checker, not of the annotated CFG the checker stores as the procedure body.
-Target: rung 4 (Lean proofs of both). Fallback: the loop tests in `CFGLoopElimTest`, run
-under both merge modes. -/
+rest on the cut is claimed model-preserving on that basis. The dominators `computeDominators`
+computes are sound (`Imperative.CFG.domSound`, `CFGDominatorsCorrect.lean`). These results assume
+one fact that is not proved: the body `cfgLoopElim` receives satisfies `WF.WFCFGProp` (its labels
+are distinct and its locals are scoped by dominance, `domScoped`): `typeCheck_establishes_wfcfg`
+proves it of the CFG given to the type checker, not of the annotated CFG the checker stores as the
+procedure body. Target: rung 4 (a Lean proof of it). Fallback: the loop tests in
+`CFGLoopElimTest`, run under both merge modes. -/
 
 namespace Core
 namespace CFGLoopElim

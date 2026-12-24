@@ -468,9 +468,9 @@ reachable block `B` only if `D` dominates `B` according to `computeDominators`.
 later, by the per-block check. For example, a local declared on one arm of a
 branch cannot be used where the arms merge. Together with the declaration checks
 below, this is meant to ensure that on every path a local is set before it is
-read and set only once. That holds only as far as `computeDominators` computes
-true dominance, which is not proved (see the `Strata.DL.Imperative.CFGDominators`
-module header).
+read and set only once. That rests on `computeDominators` computing true
+dominance on the reachable blocks, which `computeDominators_correct`
+(`Strata.DL.Imperative.CFGDominatorsCorrect`) proves.
 
 Steps, in order:
 1. Shape: unique labels (`checkUniqueLabels`), an existing entry

@@ -20,12 +20,13 @@ node under `succs`, `idomsFrom`, the Cooper-Harvey-Kennedy fixpoint behind `comp
 computes dominance exactly: for a key `b` of `succs` reachable from the root, the
 immediate-dominator chain of `b` lists the nodes that every walk from the root to `b` visits.
 Without the condition on `preds`, step 1 below fails: a parent can get a larger number than its
-child. Two corollaries close the proof debt of `CFGDominators.lean`, for a CFG with unique labels,
-where `predMap` lists exactly the predecessors under `succMap`:
-`dominates computeDominators a b = true` (through `dominatorsOfIdoms`, which numbers the dominator
-tree depth first) holds exactly when every walk from the entry to `b` visits `a`; and
+child. For a CFG with unique labels and the entry a label, where `predMap` lists exactly the
+predecessors under `succMap`, `computeDominators_correct` (in
+`Strata.DL.Imperative.CFGDominatorsCorrect`) builds on it: `dominates computeDominators a b = true`
+(through `dominatorsOfIdoms`, which numbers the dominator tree depth first) holds exactly when every
+walk from the entry to `b` visits `a`. That
 `computePostIdoms`, the same fixpoint on the reversed graph from one added exit node, computes
-post-dominance.
+post-dominance is not proved.
 
 The proof follows the run of the fixpoint. It cannot start from the final state alone, because
 the update leaves some wrong trees unchanged. Take root `0` and edges `0 → 1`, `1 → 2`, `1 → 1`,

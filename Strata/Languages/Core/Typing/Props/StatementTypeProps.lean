@@ -1294,6 +1294,9 @@ theorem TypeSpec.CFGWellTypedWith.of_find? {P : Program} {C : LContext CoreLPara
   metadataKnown := h.metadataKnown
   blocksExist := h.blocksExist
   initsOnce := h.initsOnce
+  scopesReachable := h.scopesReachable
+  targetsExist := h.targetsExist
+  scopesDominated t ht x ty hx := by rw [hfind x]; exact h.scopesDominated t ht x ty hx
 
 mutual
 

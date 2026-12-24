@@ -153,10 +153,11 @@ the CFG. `cycleLabelsWith_correct` (`Strata.DL.Imperative.CFGCyclesProps`)
 proves that `cycleLabelsWith succs labels` computes the nodes on a cycle among
 those the search from `labels` reaches (every block, for the type checker, which
 passes `cfg.labels`), and `Strata.DL.Imperative.CFGReachProps` relates
-`reachableLabels` to paths when the labels are distinct; that
-`computeDominators` computes path-based dominance is not proved (see the
-`Strata.DL.Imperative.CFGDominators` module header). So the conjuncts below mean
-"with respect to these analyses".
+`reachableLabels` to paths when the labels are distinct; and
+`computeDominators_correct` (`Strata.DL.Imperative.CFGDominatorsCorrect`) proves
+that `computeDominators` computes path-based dominance on the reachable labels
+when the labels are distinct and include the entry. So the conjuncts below mean
+"with respect to these analyses", which those theorems relate to paths.
 
 `WFCFGProp` does not by itself imply that a CFG-local is never read before it is
 initialized: `domScoped` accepts a read that comes before the declaring `init` in
