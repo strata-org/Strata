@@ -289,7 +289,7 @@ private theorem cfg_claim_obligations {options : VerifyOptions}
     | assume _ => exact hf
     | assert _ | check _ | cover _ => cases h)
   obtain ⟨j, n, hj, hon⟩ := mem_chainObls i o ho
-  exact List.ne_nil_of_mem (mem_obligations_of_node hj hon)
+  exact List.ne_nil_of_mem (Result.mem_obligations_of_node hj hon)
 
 open Imperative.Specification.Transform Specification.Analysis in
 /-- **The symexec phase over-approximates the checked CFG body of a procedure**, in per-path

@@ -256,11 +256,6 @@ private theorem checkMd_ext (o : Obl) : ∃ ext, checkMd o = o.md ++ ext := by
     rw [hext, MetaData.pushElem_eq_append, Array.append_assoc]
     exact ⟨_, rfl⟩
 
-/-- An obligation of a node of a run's result is one of its obligations. -/
-theorem mem_obligations_of_node {r : Result} {j : Nat} {n : Node} {o : Obl}
-    (hj : r.nodes[j]? = some n) (ho : o ∈ n.obls.toList) : o ∈ r.obligations :=
-  List.mem_flatMap.2 ⟨n, Array.mem_toList_iff.2 (Array.mem_of_getElem? hj), ho⟩
-
 /-- A failure of `trace`, a trace over `F`, is matched in the tree `N` under `Mx`: whenever
     `trace` is events whose assumptions hold, read under `Mx`, then a check, some obligation on the
     way to some node of `N` matches the check, read under `Mx`, under some values of its symbols
@@ -349,7 +344,7 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
         simp only [EventArg.mapFactory, show a.factory = F from hfa, swapFactory_self]
         rw [show a.factory = F from hfa] at hfe
         exact (hMx.eval _ _).symm.trans (hfe.trans (congrArg some hMx.ffVal)))
-    refine ⟨o', ext ++ ext', o'.cond, tr, mem_obligations_of_node hj' ho', hreach, ?_⟩
+    refine ⟨o', ext ++ ext', o'.cond, tr, Result.mem_obligations_of_node hj' ho', hreach, ?_⟩
     have hid : ({ t with md := t.md ++ (ext ++ ext') } : AssertId Expression) =
         ⟨o'.label, checkMd o'⟩ := by
       rw [hext']
@@ -372,7 +367,7 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
         simp only [EventArg.mapFactory, show a.factory = F from hfa, swapFactory_self]
         rw [show a.factory = F from hfa] at hfe
         exact (hMx.eval _ _).symm.trans (hfe.trans (congrArg some hMx.ttVal)))
-    refine ⟨o', ext ++ ext', o'.cond, tr, mem_obligations_of_node hj' ho', hreach, ?_⟩
+    refine ⟨o', ext ++ ext', o'.cond, tr, Result.mem_obligations_of_node hj' ho', hreach, ?_⟩
     have hid : ({ t with md := t.md ++ (ext ++ ext') } : AssertId Expression) =
         ⟨o'.label, checkMd o'⟩ := by
       rw [hext']

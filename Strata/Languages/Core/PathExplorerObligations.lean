@@ -33,10 +33,10 @@ What a step does to the tree and to `os`:
                                      chainObls(node 1) = os0 ++ seg1 = the then-path's os
 ```
 
-The invariant (`OWit`) is `PathExplorerCoverage`'s (`Witness`) with (a) strengthened: the followed
-path's `os` is `chainObls` of its node. A step keeps it as the picture shows, and because no node
-has the node of a path still to run as its parent (`IsLeaf`), appending to one path's node
-changes the way to no other path's node.
+The invariant (`OWit`) is the coverage invariant of `PathExplorerCoverage` with (a)
+strengthened: the followed path's `os` is `chainObls` of its node. A step keeps it as the
+picture shows, and because no node has the node of a path still to run as its parent
+(`IsLeaf`), appending to one path's node changes the way to no other path's node.
 
 Under a model `H`, the invariant also tracks the fork conditions on the way to a node
 (`chainConds`, `Node.cond`), and has two more cases:

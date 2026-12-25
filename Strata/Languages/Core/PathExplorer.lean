@@ -95,6 +95,9 @@ structure Node where
   /-- For a node that forked: the node where its branches' merged path continues, if they
       merged. -/
   cont : Option Nat := none
+  /-- For a node `joined` at a merge: the node of the fork whose branches merged, whose `cont`
+      is the merged path's node. A merge sets it on the two nodes it marks `joined`. -/
+  joinedAt : Option Nat := none
 
 /-- The result of a run: the path tree as an array (root at index 0). Whether it covers the
     whole procedure is read from the node statuses (`Result.completeness`). -/
@@ -120,17 +123,19 @@ structure Result where
   reached : Std.HashMap String (Array (MetaData Expression)) := {}
   /-- Joins at which two paths were merged. -/
   merges : Nat := 0
-  /-- Merged values left unnamed at joins because their variable's declared type was not
-      recorded on the then-branch or differs on the else-branch (`nameJoinStep`); expected to be
-      0. Function-typed values, never named, are not counted. -/
+  /-- Merged values left unnamed at joins because neither branch recorded a declared type for
+      their variable (`nameJoinStep`; `mergeBranches` refuses a merge whose branches record
+      different types for a differing variable); expected to be 0. Function-typed values, never
+      named, are not counted. -/
   joinValuesUnnamed : Nat := 0
   /-- Fork steps with a merge site at which no join opened, because their outcomes' path
       conditions did not have the shape merging needs (or the step had outcomes besides the
       two); counted per fork step. -/
   joinsNotOpened : Nat := 0
   /-- Joins where the merge policy agreed to merge and the merge was refused (`mergeShapeOk`, a
-      path condition shorter than the fork's plus its guard, a branch not at the join, or
-      branches binding different variables). -/
+      path condition shorter than the fork's plus its guard, a branch not at the join, branches
+      binding different variables, or branches recording different declared types for a
+      variable whose values differ). -/
   mergesRefused : Nat := 0
   /-- The run's start: each formal (and `old` name) with the symbol it was bound to. -/
   entry : List (CoreIdent × Expression.Expr) := []
@@ -230,6 +235,9 @@ def MergePolicy.ofMode : MergeMode → MergePolicy
   | .always => MergePolicy.always
   | .pathsAbove n => MergePolicy.pathsAbove n
 
+/-- The policy agrees to merge at some join. -/
+abbrev MergePolicy.Merges (pol : MergePolicy) : Prop := ∃ v, pol v = true
+
 /-- A point of a body where paths meet: where the branches of a fork meet again (a join), or
     where a branch's region ends. -/
 inductive JoinSite where
@@ -262,6 +270,10 @@ structure Join where
   /-- The path's counter (`PathState.next`) at the fork: the definitions it had then are
       numbered below it (`Def.idx`), those its branches add from it on. -/
   baseNext : Nat := 0
+
+/-- A definition is a branch's own at fork `j`: it is numbered from the fork's counter on
+    (`Join.baseNext`), so a branch added it after the fork. -/
+abbrev Join.ownDef (j : Join) (d : Def) : Bool := decide (j.baseNext ≤ d.idx)
 
 /-! ## Clients
 
@@ -527,6 +539,10 @@ private def addObls (nodes : Array Node) (i : Nat) (os : List Obl) : Array Node 
 /-- Set node `i`'s status. -/
 private def setStatus (nodes : Array Node) (i : Nat) (s : NodeStatus) : Array Node :=
   nodes.modify i fun n => { n with status := s }
+
+/-- Mark node `i` `joined` at the merge of the branches of the fork at node `f`. -/
+private def setJoined (nodes : Array Node) (i f : Nat) : Array Node :=
+  nodes.modify i fun n => { n with status := .joined, joinedAt := some f }
 
 /-! ## Telling checks apart
 
@@ -822,6 +838,14 @@ def structuredShape (scfg : ExploreCfg) : ProcBodyShape scfg (StmtConfig scfg) :
 abbrev BlockConfig (scfg : ExploreCfg) : Type :=
   @ICFGConfig String Command Expression (symLang scfg)
 
+/-- The CFG a configuration runs, if it is not terminal. -/
+def BlockConfig.graph? {scfg : ExploreCfg} (c : BlockConfig scfg) :
+    Option (CFG String (BasicBlock String Command Expression)) :=
+  letI := symLang scfg
+  match c with
+  | .atBlock g _ _ | .inBlock g .. => some g
+  | .terminal _ => none
+
 /-- The locals declared in the blocks of `decls` (each block's label with the variables it
     declares) that no block dominating block `j` declares, given the dominators `dom`
     (`computeDominators`). A local declared both in a block that dominates `j` and in one that
@@ -1039,8 +1063,7 @@ def mergeChoices (j : Join) (ma mb : List Choice) : List Choice :=
 def mergeDefs (j : Join) (da db : List Def) : List Def :=
   -- A branch's own definitions are the newest ones, numbered from the fork's counter on: reading
   -- them costs their number, not the length of the path's definitions.
-  let own (d : Def) : Bool := d.idx ≥ j.baseNext
-  db.takeWhile own ++ da.takeWhile own ++ da.dropWhile own
+  db.takeWhile j.ownDef ++ da.takeWhile j.ownDef ++ da.dropWhile j.ownDef
 
 /-- The memo (`PathState.memo`) of the path that merges the branches of fork `j`: the
     then-branch's (`ma`), which covers the definitions before the fork and its own, with the
@@ -1049,7 +1072,7 @@ def mergeDefs (j : Join) (da db : List Def) : List Def :=
     else-branch's symbol (`Memo.insert` puts it first in its bucket, and `Memo.find?` takes the
     first match); both definitions stay. -/
 def mergeMemo (j : Join) (ma : Memo) (db : List Def) : Memo :=
-  (db.takeWhile (·.idx ≥ j.baseNext)).foldl Memo.insertDef ma
+  (db.takeWhile j.ownDef).foldl Memo.insertDef ma
 
 /-- Whether `ng` is `negate g`, comparing `g` by pointer first (`ptrFastEq`) instead of
     building `negate g`. -/
@@ -1059,24 +1082,38 @@ private def isNegationOf (ng g : Expression.Expr) : Bool :=
     ptrFastEq c g && ptrFastEq m symExecLoc && ptrFastEq t Core.false && ptrFastEq e Core.true
   | _ => false
 
-/-- Whether the path conditions of the two branches of fork `j` still have the form merging
-    relies on (`mergeEnvs_pc`): the then-branch's ends in `(_, j.guard) :: base` and the
-    else-branch's in `(_, negate j.guard) :: base`, with one `base` of length `j.basePcLen` (at
-    a join the explorer opened, the fork's path condition). The length test on `base` also
+/-- Whether the path conditions, definitions and records of choices of the two branches of fork
+    `j` still have the form merging relies on. The path conditions (`mergeEnvs_pc`): the
+    then-branch's ends in `(_, j.guard) :: base` and the else-branch's in
+    `(_, negate j.guard) :: base`, with one `base` of length `j.basePcLen` (at a join the explorer
+    opened, the fork's path condition). The length test on `base` also
     rejects a path condition shorter than `j.basePcLen + 1`, which `drop` would keep whole. Both
     bases are normally one list, so `ptrFastEq` usually decides them by pointer identity.
 
     The engine's steps only add entries at the front of a path condition (`forkEffects`), so this
     holds at every join the explorer opens. A step that changed an entry already there, even to
     an equivalent one, would make it fail: the two branches then continue as separate paths,
-    each with its own path condition, so merging is lost but no result changes. -/
+    each with its own path condition, so merging is lost but no verdict changes.
+
+    The two branches must also agree on what they had at the fork: the definitions left after
+    each branch's own ones (`Join.ownDef`: numbered from `j.baseNext` on) and the record of
+    choices before the branch's own (its last `j.baseChoices` entries). The engine's steps only
+    add entries at the front of these lists, and a merge puts its new entries in front of the
+    fork's lists (`mergeDefs`, `mergeChoices`, `nameJoinValues`), so both are normally the fork's
+    own lists and `ptrFastEq` decides them by pointer identity. A step that rebuilt either list
+    would make `ptrFastEq` compare the lists entry by entry, and a step that changed an entry
+    already there would make the check fail: the two branches then continue as separate paths,
+    so merging is lost but no verdict changes. -/
 private def mergeShapeOk (j : Join) (sa sb : PathState) : Bool :=
-  match sa.pc.drop (sa.pc.length - (j.basePcLen + 1)),
+  let pcOk := match sa.pc.drop (sa.pc.length - (j.basePcLen + 1)),
       sb.pc.drop (sb.pc.length - (j.basePcLen + 1)) with
-  | (_, ga, _) :: ba, (_, gb, _) :: bb =>
-    ba.length == j.basePcLen && ptrFastEq ga j.guard && isNegationOf gb j.guard &&
-      ptrFastEq ba bb
-  | _, _ => false
+    | (_, ga, _) :: ba, (_, gb, _) :: bb =>
+      ba.length == j.basePcLen && ptrFastEq ga j.guard && isNegationOf gb j.guard &&
+        ptrFastEq ba bb
+    | _, _ => false
+  pcOk && ptrFastEq (sa.defs.dropWhile j.ownDef) (sb.defs.dropWhile j.ownDef) &&
+    ptrFastEq (sa.choices.drop (sa.choices.length - j.baseChoices))
+      (sb.choices.drop (sb.choices.length - j.baseChoices))
 
 /-- A branch's own path-condition entries `own` (newest first) as the merged path condition
     holds them: each under the fork's guard (`wrap`), keeping its label and metadata. -/
@@ -1093,7 +1130,7 @@ def guardEntries (wrap : Expression.Expr → Expression.Expr)
     (`mergeChoices`), and so do the definitions, unguarded (`mergeDefs`). Returns the merged
     environment and path state, and the differing variables with their merged values, in the
     store's key order. `none` if the branches bind different variables, or if their path
-    conditions do not have the form `mergeShapeOk` checks. -/
+    conditions, definitions or records of choices do not have the form `mergeShapeOk` checks. -/
 def mergeEnvs {scfg : ExploreCfg} (j : Join) (ea eb : @IEnv Expression (symLang scfg))
     (sa sb : PathState) :
     Option (@IEnv Expression (symLang scfg) × PathState × List (CoreIdent × Expression.Expr)) :=
@@ -1132,8 +1169,8 @@ def symType? : Expression.Expr → Option LMonoTy
   | _ => none
 
 /-- The state `nameJoinValues` threads through a join's merged values: the store, the
-    definitions, the symbol counter, the number of values left unnamed (no type recorded, or the
-    branches recorded different types), and the values named so far with their symbols. -/
+    definitions, the symbol counter, the number of values left unnamed (`nameJoinStep`'s last
+    case), and the values named so far with their symbols. -/
 abbrev NameAcc (scfg : ExploreCfg) : Type :=
   @IStore Expression (symLang scfg) × List Def × Nat × Nat ×
     List (Expression.Expr × Expression.Expr)
@@ -1149,8 +1186,9 @@ abbrev NameAcc (scfg : ExploreCfg) : Type :=
     * any other variable both branches recorded with the same type `ty` gets the symbol
       `s := mkSym scfg.pre k ty x`, defined as `v` in the definitions (`Def`); the counter moves
       on;
-    * otherwise (no type recorded, or the branches disagree) `x` keeps `v`, and the step counts
-      it as unnamed. -/
+    * otherwise `x` keeps `v`, and the step counts it as unnamed. Under `mergeBranches`, which
+      calls `nameJoinValues` only when the branches record the same type for every differing
+      variable, this is a variable neither branch recorded a type for. -/
 def nameJoinStep {scfg : ExploreCfg} (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
     (acc : NameAcc scfg) (xv : CoreIdent × Expression.Expr) : NameAcc scfg :=
   letI := symLang scfg
@@ -1178,11 +1216,12 @@ def nameJoinStep {scfg : ExploreCfg} (ta tb : Std.TreeMap CoreIdent LMonoTy iden
     counter, so that no other symbol of the run has a number counted here; the path state's
     counter becomes the one after the symbols used, and its memo (`PathState.memo`) records the
     new definitions, so a later assignment of an equal value reads the join's symbol. Also
-    returns how many values were left unnamed (no type recorded, or the branches recorded
-    different types), and that counter. Naming keeps the meaning: every valuation under which
-    the path condition and the definitions are true extends, giving each new symbol its
-    definition's value, to one under which the new definitions are true too and the named store
-    denotes what the unnamed one does (`nameJoinValues_meaning`). -/
+    returns how many values were left unnamed (`nameJoinStep`), and that counter. `mergeBranches`
+    calls it only when `ta` and `tb` agree on every variable of `diffs`, so a value is left
+    unnamed only when neither branch recorded a type for its variable. Naming keeps the meaning:
+    every valuation under which the path condition and the definitions are true extends, giving
+    each new symbol its definition's value, to one under which the new definitions are true too
+    and the named store denotes what the unnamed one does (`nameJoinValues_meaning`). -/
 def nameJoinValues {scfg : ExploreCfg} (next : Nat) (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
     (diffs : List (CoreIdent × Expression.Expr))
     (env : @IEnv Expression (symLang scfg)) (st : PathState) :
@@ -1200,7 +1239,9 @@ def nameJoinValues {scfg : ExploreCfg} (next : Nat) (ta tb : Std.TreeMap CoreIde
     (`nameJoinValues`), at the then-branch's configuration. The client state and regions are
     the then-branch's; `joinBranchesF` replaces them with the merged ones. Also returns the
     number of differing variables, the number left unnamed, and the counter after the merge.
-    `none` if a branch is not at a join, or `mergeEnvs` refuses. -/
+    `none` if a branch is not at a join, `mergeEnvs` refuses, or the two branches record
+    different declared types (`PathState.types`) for a variable whose values differ; the two
+    branches then continue as separate paths, so merging is lost but no verdict changes. -/
 def mergeBranches {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) (j : Join)
     (next : Nat) (a b : Entry C σ) :
     Option (Entry C σ × Nat × Nat × Nat) :=
@@ -1209,11 +1250,13 @@ def mergeBranches {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C) 
     match mergeEnvs j (sh.merging.dropAtJoin j.site ea) (sh.merging.dropAtJoin j.site eb) a.st
         b.st with
     | some (env, st, ds) =>
-      let named := nameJoinValues next a.st.types b.st.types ds env st
-      some ({ cfg := sh.merging.setJoinEnv a.cfg named.1, st := named.2.1, node := a.node,
-              budget := min a.budget b.budget, joins := a.joins.drop 1, client := a.client,
-              regions := a.regions },
-            ds.length, named.2.2.1, named.2.2.2)
+      if ds.all (fun p => a.st.types[p.1]? == b.st.types[p.1]?) then
+        let named := nameJoinValues next a.st.types b.st.types ds env st
+        some ({ cfg := sh.merging.setJoinEnv a.cfg named.1, st := named.2.1, node := a.node,
+                budget := min a.budget b.budget, joins := a.joins.drop 1, client := a.client,
+                regions := a.regions },
+              ds.length, named.2.2.1, named.2.2.2)
+      else none
     | none => none
   | _, _ => none
 
@@ -1278,12 +1321,13 @@ mutual
     there, drop that join if it left the branch another way, else put it on the worklist. `n`
     bounds the depth of joins left to place: every path waiting at a fork has that fork's join
     on top of the same enclosing joins, and each nested `joinBranchesF` places entries with one
-    join fewer, so `e.joins.length` suffices. At `0` the entry goes on the worklist as is (its
-    forks are then not merged); `place` passes `e.joins.length + 1`. -/
+    join fewer, so `e.joins.length` suffices. At `0` the entry goes on the worklist with no open
+    joins (its forks are then not merged); `place` passes `e.joins.length + 1`. -/
 private def placeF {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (n : Nat)
     (s : DState C σ) (e : Entry C σ) : DState C σ :=
   match e.joins, n with
-  | [], _ | _, 0 => { s with work := e :: s.work }
+  | [], _ => { s with work := e :: s.work }
+  | _, 0 => { s with work := { e with joins := [] } :: s.work }
   | j :: js, n + 1 =>
     if R.sh.merging.atJoin j.site e.cfg then
       joinBranchesF R (n + 1)
@@ -1300,8 +1344,8 @@ private def placeF {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (n : Na
 /-- When every path still inside fork `f`'s branches waits at its join: merge the two branches
     (if the policy agrees and they are mergeable), else let the waiting paths continue
     separately. The merged path's client state is the client's `merge` of the two branches'
-    states. `n` bounds the joins of those paths; at `0` they go back on the worklist
-    unmerged. -/
+    states. `n` bounds the joins of those paths; at `0` they go back on the worklist unmerged,
+    with no open joins. -/
 private def joinBranchesF {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (n : Nat)
     (s : DState C σ) (f : Nat) : DState C σ :=
   let ps := s.waiting[f]?.getD []
@@ -1310,7 +1354,7 @@ private def joinBranchesF {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) 
   let s := { s with waiting := s.waiting.set! f [], waitingCount := s.waitingCount - ps.length,
                     inBranches := s.inBranches.set! f 0 }
   match n with
-  | 0 => ps.foldl (fun s p => { s with work := { p with joins := p.joins.drop 1 } :: s.work }) s
+  | 0 => ps.foldl (fun s p => { s with work := { p with joins := [] } :: s.work }) s
   | n + 1 =>
   let release (s : DState C σ) : DState C σ :=
     ps.foldl (fun s p => placeF R n s { p with joins := p.joins.drop 1 }) s
@@ -1333,7 +1377,7 @@ private def joinBranchesF {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) 
         let i := s.nodes.size
         let nodes := s.nodes.push { parent := none, cond := none, startPc := m.st.pc,
                                     startDefs := m.st.defs }
-        let nodes := setStatus (setStatus nodes a.node .joined) b.node .joined
+        let nodes := setJoined (setJoined nodes a.node jp.node) b.node jp.node
         let nodes := nodes.modify jp.node fun n => { n with cont := some i }
         -- The merged path counts once, not twice, inside every enclosing fork's branches.
         let inBranches := m.joins.foldl (fun l j => l.modify j.fork (· - 1)) s.inBranches

@@ -17,8 +17,7 @@ run is at its own node, and each ended path is at a node whose status is the end
 (`DState.Nodes`). A merge ends the two branches' nodes as `joined`, a status no ended path has,
 and continues at a new node. So when the run is complete (`Result.completeness`), every ended
 path finished or is infeasible (`exploreWith_ended_finished`, and
-`exploreProcWith_ended_finished` for a procedure's run), which is the hypothesis of
-`exploreWith_covers` (`exploreWith_covers_complete`). Each kind of body has allowed ended
+`exploreProcWith_ended_finished` for a procedure's run). Each kind of body has allowed ended
 configurations (`structuredShape_endsAllowed`, `cfgShape_endsAllowed`). A procedure's run is
 `exploreWith` from the procedure's start (`structuredProcStart`, `cfgProcStart`,
 `procStartState`).
@@ -106,15 +105,6 @@ private theorem placeLive_push_work {α : Type} (f : Entry C σ → α)
       { s with work := { p with joins := J p } :: s.work }) :=
   fun s e _ _ => ⟨rfl, rfl, by rw [live_push_work, hf]⟩
 
-/-- A placement of each path with its innermost join dropped adds its image under `f` if the
-    placement does and `f` ignores the joins. -/
-private theorem placeLive_drop {α : Type} (f : Entry C σ → α)
-    (hf : ∀ (p : Entry C σ) js, f { p with joins := js } = f p)
-    {g : DState C σ → Entry C σ → DState C σ} (hg : PlaceLive f g) :
-    PlaceLive f (fun s p => g s { p with joins := p.joins.drop 1 }) :=
-  fun s e hs he => hf e _ ▸ hg s { e with joins := e.joins.drop 1 } hs
-    fun j hj => he j (List.mem_of_mem_drop hj)
-
 /-- Taking fork `f`'s waiting paths out permutes any image of the paths still to run into the
     image of the other paths followed by that of the paths taken out. -/
 private theorem live_map_clearFork {α : Type} (p : Entry C σ → α) (s : DState C σ) (f k : Nat) :
@@ -126,86 +116,72 @@ private theorem live_map_clearFork {α : Type} (p : Entry C σ → α) (s : DSta
   rw [List.append_assoc]
   exact List.Perm.append_left _ hperm
 
-/-- Under the policy that never merges, letting the paths waiting at fork `f` continue keeps
-    the tree, the ended paths and the images under `p` of the paths still to run, given that
-    placing with fuel below `n` does and `p` ignores the joins. -/
+/-- Under the policy that never merges, placing a path keeps the tree and the ended paths and
+    adds its image under `f` to those of the paths still to run (`PlaceLive`), and letting a
+    fork's paths continue keeps the tree, the ended paths and those images, if `f` ignores the
+    joins. -/
+private theorem loopKeeps_live {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
+    {α : Type} (f : Entry C σ → α) (hf : ∀ (p : Entry C σ) js, f { p with joins := js } = f p) :
+    LoopKeeps R (fun s e t => s.WF → (∀ j ∈ e.joins, j.fork < s.waiting.size) →
+        t.nodes = s.nodes ∧ t.ended = s.ended ∧ (t.live.map f).Perm (f e :: s.live.map f))
+      (fun s t => s.WF →
+        t.nodes = s.nodes ∧ t.ended = s.ended ∧ (t.live.map f).Perm (s.live.map f)) where
+  push s e _ _ _ := ⟨rfl, rfl, by rw [live_push_work]⟩
+  pushNoJoins s e _ _ := ⟨rfl, rfl, by rw [live_push_work, hf]⟩
+  wait s e j js t hj _ hJ hs he := by
+    have hjf : j.fork < s.waiting.size := he j (by simp [hj])
+    obtain ⟨_, _, hw1, _⟩ := wait_facts s e j.fork (s.waitingCount + 1) hs hjf he
+    obtain ⟨hn2, he2, hl2⟩ := hJ hw1
+    refine ⟨hn2, he2, hl2.trans ?_⟩
+    simp only [DState.live, Array.toList_modify, List.map_append]
+    have hperm := (perm_flatten_modify_append (e := e) (i := j.fork)
+      (l := s.waiting.toList) (by simpa using hjf)).map f
+    simp only [List.map_cons] at hperm
+    exact (List.Perm.append_left _ hperm).trans List.perm_middle
+  pass s e j js n u hj _ _ hJ hP hs he := by
+    have hjs : ∀ j' ∈ js, j'.fork < s.waiting.size := fun j' h => he j' (by simp [hj, h])
+    have hw1 : ({ s with inBranches := s.inBranches.modify j.fork (· - 1) } : DState C σ).WF :=
+      ⟨by simp [hs.1], hs.2⟩
+    obtain ⟨_, hw2, hz2⟩ := joinBranchesF_kept hpol (n + 1) _
+      j.fork hw1
+    obtain ⟨hn2, he2, hl2⟩ := hJ hw1
+    obtain ⟨hn3, he3, hl3⟩ := hP hw2 (fun j' h => hz2 ▸ hjs j' h)
+    refine ⟨hn3.trans hn2, he3.trans he2, hl3.trans ?_⟩
+    rw [hf]
+    exact List.Perm.cons _ hl2
+  stay _ _ := ⟨rfl, rfl, .refl _⟩
+  release s f' n r _ hP hs := by
+    obtain ⟨_, hw1, hz1, _⟩ := clear_facts s f'
+      (s.waitingCount - (s.waiting[f']?.getD []).length) hs
+    obtain ⟨hn, he, hl⟩ := foldl_live f (placeOK_drop (placeF_ok hpol n))
+      (fun t e ht he => hf e _ ▸ hP t { e with joins := e.joins.drop 1 } ht
+        fun j hj => he j (List.mem_of_mem_drop hj))
+      (s.waiting[f']?.getD [])
+      { s with waiting := s.waiting.set! f' [],
+               waitingCount := s.waitingCount - (s.waiting[f']?.getD []).length,
+               inBranches := s.inBranches.set! f' 0, mergesRefused := r } hw1
+      (fun x hx j hj => hz1 ▸ hs.2 x (mem_live_of_waiting hx) j hj)
+    exact ⟨hn, he, hl.trans ((live_map_clearFork f s f'
+      (s.waitingCount - (s.waiting[f']?.getD []).length)).trans List.perm_append_comm).symm⟩
+  merge _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ :=
+    absurd (hpol ▸ hp) MergePolicy.never_merges
+
+/-- Under the policy that never merges, letting the paths waiting at fork `f'` continue keeps
+    the tree, the ended paths and the images under `f` of the paths still to run, if `f`
+    ignores the joins. -/
 private theorem joinBranchesF_live {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    {α : Type} (p : Entry C σ → α) (hp : ∀ (x : Entry C σ) js, p { x with joins := js } = p x)
-    (n : Nat) (hplace : ∀ m < n, PlaceLive p (placeF R m)) (s : DState C σ) (f : Nat)
-    (hs : s.WF) :
-    (joinBranchesF R n s f).nodes = s.nodes ∧ (joinBranchesF R n s f).ended = s.ended ∧
-      ((joinBranchesF R n s f).live.map p).Perm (s.live.map p) := by
-  rw [joinBranchesF]
-  dsimp only
-  split
-  · exact ⟨rfl, rfl, .refl _⟩
-  · obtain ⟨_, hw1, hz1, _⟩ := clear_facts s f
-      (s.waitingCount - (s.waiting[f]?.getD []).length) hs
-    have hperm : (s.live.map p).Perm ((s.waiting[f]?.getD []).map p ++
-        (clearFork s f (s.waitingCount - (s.waiting[f]?.getD []).length)).live.map p) :=
-      (live_map_clearFork p s f _).trans List.perm_append_comm
-    have hrel : ∀ {g : DState C σ → Entry C σ → DState C σ}, PlaceOK g → PlaceLive p g →
-        ∀ qs, qs = s.waiting[f]?.getD [] →
-        let s1 := clearFork s f (s.waitingCount - (s.waiting[f]?.getD []).length)
-        (qs.foldl g s1).nodes = s.nodes ∧ (qs.foldl g s1).ended = s.ended ∧
-          ((qs.foldl g s1).live.map p).Perm (s.live.map p) := by
-      intro g hok ht qs hqs s1
-      obtain ⟨hn, he, hl⟩ := foldl_live p hok ht qs s1 hw1
-        (fun x hx j hj => hz1 ▸ hs.2 x (mem_live_of_waiting (hqs ▸ hx)) j hj)
-      exact ⟨hn, he, hl.trans (hqs ▸ hperm.symm)⟩
-    match n with
-    | 0 => exact hrel placeOK_push_work (placeLive_push_work p hp _) _ rfl
-    | n + 1 =>
-      have hok := placeOK_drop (placeF_ok hpol n)
-      have ht := placeLive_drop p hp (hplace n (Nat.lt_succ_self n))
-      dsimp only
-      split
-      · split
-        · split
-          · exact hrel hok ht _ rfl
-          · simp only [hpol, MergePolicy.never, Bool.not_false, ↓reduceIte]
-            exact hrel hok ht _ rfl
-        · exact hrel hok ht _ rfl
-      · exact hrel hok ht _ rfl
+    {α : Type} (f : Entry C σ → α) (hf : ∀ (x : Entry C σ) js, f { x with joins := js } = f x)
+    (n : Nat) (s : DState C σ) (f' : Nat) (hs : s.WF) :
+    (joinBranchesF R n s f').nodes = s.nodes ∧ (joinBranchesF R n s f').ended = s.ended ∧
+      ((joinBranchesF R n s f').live.map f).Perm (s.live.map f) :=
+  joinBranchesF_keeps (loopKeeps_live hpol f hf) n s f' hs
 
 /-- Under the policy that never merges, placing a path keeps the tree and the ended paths and
     adds its image under `f` to those of the paths still to run, if `f` ignores the joins. -/
 private theorem placeF_live {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
     {α : Type} (f : Entry C σ → α) (hf : ∀ (p : Entry C σ) js, f { p with joins := js } = f p) :
-    ∀ n, PlaceLive f (placeF R n) := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | _ n ih =>
-  intro s e hs he
-  unfold placeF
-  split
-  · exact ⟨rfl, rfl, by rw [live_push_work]⟩
-  · exact ⟨rfl, rfl, by rw [live_push_work]⟩
-  · rename_i j js m hj
-    have hjf : j.fork < s.waiting.size := he j (by simp [hj])
-    have hjs : ∀ j' ∈ js, j'.fork < s.waiting.size := fun j' h => he j' (by simp [hj, h])
-    have hjoin := joinBranchesF_live hpol f hf (m + 1) (fun k hk => ih k hk)
-    split
-    · obtain ⟨_, _, hw1, _⟩ := wait_facts s e j.fork (s.waitingCount + 1) hs hjf he
-      obtain ⟨hn2, he2, hl2⟩ := hjoin _ j.fork hw1
-      refine ⟨hn2, he2, hl2.trans ?_⟩
-      simp only [DState.live, Array.toList_modify, List.map_append]
-      have hperm := (perm_flatten_modify_append (e := e) (i := j.fork)
-        (l := s.waiting.toList) (by simpa using hjf)).map f
-      simp only [List.map_cons] at hperm
-      exact (List.Perm.append_left _ hperm).trans List.perm_middle
-    · split
-      · let s1 : DState C σ := { s with inBranches := s.inBranches.modify j.fork (· - 1) }
-        have hw1 : s1.WF := ⟨by simp [s1, hs.1], hs.2⟩
-        obtain ⟨_, hw2, hz2⟩ := joinBranchesF_kept hpol (m + 1) (fun k _ => placeF_ok hpol k)
-          s1 j.fork hw1
-        obtain ⟨hn2, he2, hl2⟩ := hjoin s1 j.fork hw1
-        obtain ⟨hn3, he3, hl3⟩ := ih m (by omega) _ { e with joins := js } hw2
-          (fun j' h => hz2 ▸ hjs j' h)
-        refine ⟨hn3.trans hn2, he3.trans he2, hl3.trans ?_⟩
-        rw [hf]
-        exact List.Perm.cons _ hl2
-      · exact ⟨rfl, rfl, by rw [live_push_work]⟩
+    ∀ n, PlaceLive f (placeF R n) :=
+  fun n s e => placeF_keeps (loopKeeps_live hpol f hf) n s e
 
 /-- Under the policy that never merges, decrementing a fork's count and letting its waiting
     paths continue, for each join of a list, keeps the tree, the ended paths and the images
@@ -225,9 +201,8 @@ private theorem foldl_join_live {R : Run scfg C σ} (hpol : R.pol = MergePolicy.
   | j :: js, s, hs => by
     simp only [List.foldl_cons]
     have hw0 := wf_modify_inBranches hs j.fork (· - 1)
-    obtain ⟨_, hw1, _⟩ := joinBranchesF_kept hpol m (fun k _ => placeF_ok hpol k) _ j.fork hw0
-    obtain ⟨hn1, he1, hl1⟩ := joinBranchesF_live hpol f hf m (fun k _ => placeF_live hpol f hf k)
-      _ j.fork hw0
+    obtain ⟨_, hw1, _⟩ := joinBranchesF_kept hpol m _ j.fork hw0
+    obtain ⟨hn1, he1, hl1⟩ := joinBranchesF_live hpol f hf m _ j.fork hw0
     obtain ⟨hn2, he2, hl2⟩ := foldl_join_live hpol f hf m js _ hw1
     exact ⟨hn2.trans hn1, he2.trans he1, hl2.trans hl1⟩
 
@@ -521,122 +496,6 @@ private theorem nodesStep_of_place {g : DState C σ → Entry C σ → DState C 
   exact ⟨hw', hz'.trans hz, hN', Nat.le_trans hsz hsz', he'.trans he,
     fun k hk' => hfr' k (hfr k hk') (hk k hk')⟩
 
-/-- Letting the paths waiting at fork `f` continue, merged or not, keeps the tree, given that
-    placing with fuel below `n` does. -/
-private theorem joinBranchesF_nodes {R : Run scfg C σ} (n : Nat)
-    (hplace : ∀ m < n, PlaceNodes (placeF R m)) (s : DState C σ) (f : Nat) (hs : s.WF)
-    (hN : s.Nodes) : NodesStep s (joinBranchesF R n s f) := by
-  rw [joinBranchesF]
-  dsimp only
-  split
-  · exact ⟨hs, rfl, hN, Nat.le_refl _, rfl, fun _ h => h⟩
-  · obtain ⟨-, hw1, hz1, he1⟩ := clear_facts s f
-      (s.waitingCount - (s.waiting[f]?.getD []).length) hs
-    obtain ⟨hN1, hnd1, hfp1, hfr1⟩ := clear_nodes s f
-      (s.waitingCount - (s.waiting[f]?.getD []).length) hN
-    have hrel : ∀ {g : DState C σ → Entry C σ → DState C σ}, PlaceNodes g →
-        ∀ (t : DState C σ), t.live = (clearFork s f
-          (s.waitingCount - (s.waiting[f]?.getD []).length)).live → t.WF →
-          t.waiting.size = s.waiting.size → t.ended = s.ended → t.nodes = s.nodes →
-        NodesStep s ((s.waiting[f]?.getD []).foldl g t) := by
-      intro g hg t hl ht hz he hnd
-      have hln : t.liveNodes = (clearFork s f
-          (s.waitingCount - (s.waiting[f]?.getD []).length)).liveNodes := by
-        unfold DState.liveNodes; rw [hl]
-      have hfresh : ∀ i, Fresh (clearFork s f
-          (s.waitingCount - (s.waiting[f]?.getD []).length)) i → Fresh t i :=
-        fun i ⟨a, b, c⟩ => ⟨hnd ▸ a, hln ▸ b, he ▸ c⟩
-      have hNt : t.Nodes := by
-        obtain ⟨a, b, c⟩ := hN1
-        refine ⟨hln ▸ a, fun i hi => hnd ▸ b i (hln ▸ hi), fun en hen => ?_⟩
-        obtain ⟨c1, c2, c3, c4⟩ := c en (he ▸ hen)
-        exact ⟨hnd ▸ c1, hnd ▸ c2, hln ▸ c3, c4⟩
-      obtain ⟨hw, hz', hN', hsz, he', hfr⟩ := foldl_nodes hg (s.waiting[f]?.getD []) t ht
-        (fun p hp j hj => hz ▸ hs.2 p (mem_live_of_waiting hp) j hj) hNt hnd1
-        (fun p hp => hfresh _ (hfp1 p hp))
-      refine ⟨hw, hz'.trans hz, hN', hnd ▸ hsz, he'.trans he, fun k hk => hfr k
-        (hfresh k (hfr1 k hk)) ?_⟩
-      intro hm
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hm
-      exact hk.2.1 (List.mem_map_of_mem (mem_live_of_waiting hq))
-    have hpush := placeNodes_push (C := C) (σ := σ) (fun p => p.joins.drop 1)
-      (fun _ _ hj => List.mem_of_mem_drop hj)
-    match n with
-    | 0 => exact hrel hpush _ rfl hw1 hz1 he1 rfl
-    | n + 1 =>
-      have hp : PlaceNodes (fun s (p : Entry C σ) =>
-          placeF R n s { p with joins := p.joins.drop 1 }) :=
-        fun s e hs he hN hfe => hplace n (Nat.lt_succ_self n) s { e with joins := e.joins.drop 1 }
-          hs (fun j hj => he j (List.mem_of_mem_drop hj)) hN hfe
-      dsimp only
-      split
-      · split
-        · rename_i p q hpq _ _ jp jq _ _
-          have hab : ∀ x ∈ [(if jp.side = true then (p, q) else (q, p)).1,
-              (if jp.side = true then (p, q) else (q, p)).2], x ∈ s.waiting[f]?.getD [] := by
-            rw [hpq]; split <;> simp
-          generalize (if jp.side = true then (p, q) else (q, p)) = ab at hab ⊢
-          obtain ⟨a, b⟩ := ab
-          have ha := hab a (by simp)
-          have hb := hab b (by simp)
-          dsimp only at ⊢
-          split
-          · exact hrel hp _ rfl hw1 hz1 he1 rfl
-          split
-          · exact hrel hp _ rfl hw1 hz1 he1 rfl
-          simp only [Thunk.get]
-          split
-          · exact hrel hp _ rfl hw1 hz1 he1 rfl
-          · rename_i m d u n' hmb
-            have hal : a ∈ s.live := mem_live_of_waiting ha
-            have hbl : b ∈ s.live := mem_live_of_waiting hb
-            have hja := mergeBranches_joins hmb
-            have hna : a.node ∈ s.liveNodes := List.mem_map_of_mem hal
-            have hnb : b.node ∈ s.liveNodes := List.mem_map_of_mem hbl
-            obtain ⟨h1, h2, h3⟩ := hN1
-            obtain ⟨_, g2, g3⟩ := hN
-            have hcs : (clearFork s f
-                (s.waitingCount - (s.waiting[f]?.getD []).length)).nodes.size = s.nodes.size := rfl
-            refine nodesStep_of_place (hplace n (Nat.lt_succ_self n)) ⟨?_, fun x hx j hj => ?_⟩
-              (fun j hj => ?_) ⟨h1, fun i hi => ?_, fun en hen => ?_⟩ ⟨?_, ?_, fun en hen => ?_⟩
-              hz1 ?_ he1 (fun k ⟨ka, kb, kc⟩ => ⟨?_, ?_, kc⟩) (fun k hk => ?_)
-            · simp only [size_foldl_modify]; exact hw1.1
-            · exact hw1.2 x hx j hj
-            · rw [hja] at hj; exact hz1 ▸ hs.2 a hal j (List.mem_of_mem_drop hj)
-            · simp only [setStatus, Array.size_modify, Array.size_push]
-              exact Nat.lt_succ_of_lt (hcs ▸ h2 i hi)
-            · obtain ⟨ea, eb, ec, ed⟩ := h3 en hen
-              obtain ⟨-, -, gc, -⟩ := g3 en (he1 ▸ hen)
-              refine ⟨by simp only [setStatus, Array.size_modify, Array.size_push]; omega, ?_, ec,
-                ed⟩
-              rw [hcs] at ea
-              show nodeStatus ((setStatus (setStatus (s.nodes.push _) a.node .joined) b.node
-                .joined).modify jp.node _) en.node = _
-              rw [nodeStatus_modify _ jp.node _ (fun n => { n with cont := some s.nodes.size })
-                fun _ => rfl]
-              have hlt : en.node < s.nodes.size := (g3 en (he1 ▸ hen)).1
-              have hba : en.node ≠ a.node := fun h => gc (h ▸ hna)
-              have hbb : en.node ≠ b.node := fun h => gc (h ▸ hnb)
-              rw [nodeStatus_setStatus _ _ _ _
-                  (by rw [size_setStatus, Array.size_push]; exact Nat.lt_succ_of_lt (g2 _ hnb)),
-                ite_eq_right_of_eq_false _ _ (eq_false (Ne.symm hbb)),
-                nodeStatus_setStatus _ _ _ _
-                  (by rw [Array.size_push]; exact Nat.lt_succ_of_lt (g2 _ hna)),
-                ite_eq_right_of_eq_false _ _ (eq_false (Ne.symm hba)), nodeStatus_push _ _ _ hlt]
-              exact eb
-            · simp only [setStatus, Array.size_modify, Array.size_push]; omega
-            · show s.nodes.size ∉ _
-              intro hm; have := hcs ▸ h2 _ hm; omega
-            · show en.node ≠ s.nodes.size
-              have := hcs ▸ (h3 en hen).1; omega
-            · simp only [setStatus, Array.size_modify, Array.size_push]; omega
-            · simp only [setStatus, Array.size_modify, Array.size_push]; omega
-            · exact (hfr1 k ⟨ka, kb, kc⟩).2.1
-            · show k ≠ s.nodes.size
-              have := hk.1; omega
-        · exact hrel hp _ rfl hw1 hz1 he1 rfl
-      · exact hrel hp _ rfl hw1 hz1 he1 rfl
-
 /-- Making a path at a fresh node wait at fork `i` (in bounds) keeps the tree. -/
 private theorem wait_nodes (s : DState C σ) (e : Entry C σ) (i k : Nat) (hi : i < s.waiting.size)
     (hN : s.Nodes) (hfe : Fresh s e.node) :
@@ -665,36 +524,119 @@ private theorem wait_nodes (s : DState C σ) (e : Entry C σ) (i k : Nat) (hi : 
     · exact hk h
     · exact b h
 
-/-- Placing a path keeps the tree, under any merge policy. -/
-private theorem placeF_nodes {R : Run scfg C σ} : ∀ n, PlaceNodes (placeF R n) := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | _ n ih =>
-  intro s e hs he hN hfe
-  have hpush := placeNodes_push (C := C) (σ := σ) (fun p => p.joins) (fun _ _ h => h)
-  unfold placeF
-  split
-  · exact hpush s e hs he hN hfe
-  · exact hpush s e hs he hN hfe
-  · rename_i j js m hj
+/-- Taking fork `f`'s waiting paths out, with any count of refused merges, and placing each with
+    a placement that keeps the tree, keeps the tree. -/
+private theorem release_nodes {g : DState C σ → Entry C σ → DState C σ} (hg : PlaceNodes g)
+    (s : DState C σ) (f r : Nat) (hs : s.WF) (hN : s.Nodes) :
+    NodesStep s ((s.waiting[f]?.getD []).foldl g
+      { s with waiting := s.waiting.set! f [],
+               waitingCount := s.waitingCount - (s.waiting[f]?.getD []).length,
+               inBranches := s.inBranches.set! f 0, mergesRefused := r }) := by
+  obtain ⟨-, hw1, hz1, he1⟩ := clear_facts s f
+    (s.waitingCount - (s.waiting[f]?.getD []).length) hs
+  obtain ⟨hN1, hnd1, hfp1, hfr1⟩ := clear_nodes s f
+    (s.waitingCount - (s.waiting[f]?.getD []).length) hN
+  obtain ⟨hw, hz', hN', hsz, he', hfr⟩ := foldl_nodes hg (s.waiting[f]?.getD [])
+    { s with waiting := s.waiting.set! f [],
+             waitingCount := s.waitingCount - (s.waiting[f]?.getD []).length,
+             inBranches := s.inBranches.set! f 0, mergesRefused := r } hw1
+    (fun p hp j hj => hz1 ▸ hs.2 p (mem_live_of_waiting hp) j hj) hN1 hnd1 hfp1
+  refine ⟨hw, hz'.trans hz1, hN', hsz, he'.trans he1, fun k hk => hfr k (hfr1 k hk) ?_⟩
+  intro hm
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hm
+  exact hk.2.1 (List.mem_map_of_mem (mem_live_of_waiting hq))
+
+/-- Placing a path at a fresh node keeps the tree (`PlaceNodes`), and letting a fork's paths
+    continue is a `NodesStep`, under any merge policy. -/
+private theorem loopKeeps_nodes (R : Run scfg C σ) :
+    LoopKeeps R (fun s e t => s.WF → (∀ j ∈ e.joins, j.fork < s.waiting.size) → s.Nodes →
+        Fresh s e.node → t.WF ∧ t.waiting.size = s.waiting.size ∧ t.Nodes ∧
+          s.nodes.size ≤ t.nodes.size ∧ t.ended = s.ended ∧
+          ∀ k, Fresh s k → k ≠ e.node → Fresh t k)
+      (fun s t => s.WF → s.Nodes → NodesStep s t) where
+  push s e _ := placeNodes_push (C := C) (σ := σ) (fun p => p.joins) (fun _ _ h => h) s e
+  pushNoJoins s e :=
+    placeNodes_push (C := C) (σ := σ) (fun _ => []) (fun _ _ h => by simp at h) s e
+  wait s e j js t hj _ hJ hs he hN hfe := by
     have hjf : j.fork < s.waiting.size := he j (by simp [hj])
+    obtain ⟨_, _, hw1, hz1⟩ := wait_facts s e j.fork (s.waitingCount + 1) hs hjf he
+    obtain ⟨hN1, hfr1⟩ := wait_nodes s e j.fork (s.waitingCount + 1) hjf hN hfe
+    obtain ⟨hw2, hz2, hN2, hsz2, he2, hfr2⟩ := hJ hw1 hN1
+    exact ⟨hw2, hz2.trans hz1, hN2, hsz2, he2, fun k hk hke => hfr2 k (hfr1 k hk hke)⟩
+  pass s e j js _ u hj _ _ hJ hP hs he hN hfe := by
     have hjs : ∀ j' ∈ js, j'.fork < s.waiting.size := fun j' h => he j' (by simp [hj, h])
-    have hjoin := joinBranchesF_nodes (R := R) (m + 1) (fun k hk => ih k hk)
-    split
-    · obtain ⟨_, _, hw1, hz1⟩ := wait_facts s e j.fork (s.waitingCount + 1) hs hjf he
-      obtain ⟨hN1, hfr1⟩ := wait_nodes s e j.fork (s.waitingCount + 1) hjf hN hfe
-      obtain ⟨hw2, hz2, hN2, hsz2, he2, hfr2⟩ := hjoin _ j.fork hw1 hN1
-      exact ⟨hw2, hz2.trans hz1, hN2, hsz2, he2, fun k hk hke => hfr2 k (hfr1 k hk hke)⟩
-    · split
-      · let s1 : DState C σ := { s with inBranches := s.inBranches.modify j.fork (· - 1) }
-        have hw1 : s1.WF := ⟨by simp [s1, hs.1], hs.2⟩
-        have hN1 : s1.Nodes := hN
-        obtain ⟨hw2, hz2, hN2, hsz2, he2, hfr2⟩ := hjoin s1 j.fork hw1 hN1
-        obtain ⟨hw3, hz3, hN3, hsz3, he3, hfr3⟩ := ih m (by omega) _ { e with joins := js } hw2
-          (fun j' h => hz2 ▸ hjs j' h) hN2 (hfr2 _ hfe)
-        exact ⟨hw3, hz3.trans hz2, hN3, Nat.le_trans hsz2 hsz3, he3.trans he2,
-          fun k hk hke => hfr3 k (hfr2 k hk) hke⟩
-      · exact hpush s e hs he hN hfe
+    obtain ⟨hw2, hz2, hN2, hsz2, he2, hfr2⟩ := hJ ⟨by simp [hs.1], hs.2⟩ hN
+    obtain ⟨hw3, hz3, hN3, hsz3, he3, hfr3⟩ := hP hw2 (fun j' h => hz2 ▸ hjs j' h) hN2
+      (hfr2 _ hfe)
+    exact ⟨hw3, hz3.trans hz2, hN3, Nat.le_trans hsz2 hsz3, he3.trans he2,
+      fun k hk hke => hfr3 k (hfr2 k hk) hke⟩
+  stay _ hs hN := ⟨hs, rfl, hN, Nat.le_refl _, rfl, fun _ h => h⟩
+  release s f _ r _ hP hs hN :=
+    release_nodes (fun t e ht he hN hfe => hP t { e with joins := e.joins.drop 1 } ht
+      (fun j hj => he j (List.mem_of_mem_drop hj)) hN hfe) s f r hs hN
+  merge s f n jp a b m d u n' _ hab _ _ _ hmb hP hs hN := by
+    obtain ⟨-, hw1, hz1, he1⟩ := clear_facts s f
+      (s.waitingCount - (s.waiting[f]?.getD []).length) hs
+    obtain ⟨hN1, -, -, hfr1⟩ := clear_nodes s f
+      (s.waitingCount - (s.waiting[f]?.getD []).length) hN
+    have ha : a ∈ s.waiting[f]?.getD [] := by rcases hab with h | h <;> simp [h]
+    have hb : b ∈ s.waiting[f]?.getD [] := by rcases hab with h | h <;> simp [h]
+    have hal : a ∈ s.live := mem_live_of_waiting ha
+    have hbl : b ∈ s.live := mem_live_of_waiting hb
+    have hja := mergeBranches_joins hmb
+    have hna : a.node ∈ s.liveNodes := List.mem_map_of_mem hal
+    have hnb : b.node ∈ s.liveNodes := List.mem_map_of_mem hbl
+    obtain ⟨h1, h2, h3⟩ := hN1
+    obtain ⟨_, g2, g3⟩ := hN
+    have hcs : (clearFork s f
+        (s.waitingCount - (s.waiting[f]?.getD []).length)).nodes.size = s.nodes.size := rfl
+    refine nodesStep_of_place (hP · ·) ⟨?_, fun x hx j hj => ?_⟩
+      (fun j hj => ?_) ⟨h1, fun i hi => ?_, fun en hen => ?_⟩ ⟨?_, ?_, fun en hen => ?_⟩
+      hz1 ?_ he1 (fun k ⟨ka, kb, kc⟩ => ⟨?_, ?_, kc⟩) (fun k hk => ?_)
+    · simp only [joinedState, size_foldl_modify]; exact hw1.1
+    · exact hw1.2 x hx j hj
+    · rw [joinedEntry, hja] at hj; exact hz1 ▸ hs.2 a hal j (List.mem_of_mem_drop hj)
+    · simp only [joinedState, setJoined, Array.size_modify, Array.size_push]
+      exact Nat.lt_succ_of_lt (hcs ▸ h2 i hi)
+    · obtain ⟨ea, eb, ec, ed⟩ := h3 en hen
+      obtain ⟨-, -, gc, -⟩ := g3 en (he1 ▸ hen)
+      refine ⟨by simp only [joinedState, setJoined, Array.size_modify, Array.size_push]; omega,
+        ?_, ec, ed⟩
+      rw [hcs] at ea
+      show nodeStatus ((setJoined (setJoined (s.nodes.push _) a.node jp.node) b.node
+        jp.node).modify jp.node _) en.node = _
+      rw [nodeStatus_modify _ jp.node _ (fun n => { n with cont := some s.nodes.size })
+        fun _ => rfl]
+      have hlt : en.node < s.nodes.size := (g3 en (he1 ▸ hen)).1
+      have hba : en.node ≠ a.node := fun h => gc (h ▸ hna)
+      have hbb : en.node ≠ b.node := fun h => gc (h ▸ hnb)
+      rw [nodeStatus_setJoined _ _ _ _
+          (by rw [size_setJoined, Array.size_push]; exact Nat.lt_succ_of_lt (g2 _ hnb)),
+        ite_eq_right_of_eq_false _ _ (eq_false (Ne.symm hbb)),
+        nodeStatus_setJoined _ _ _ _
+          (by rw [Array.size_push]; exact Nat.lt_succ_of_lt (g2 _ hna)),
+        ite_eq_right_of_eq_false _ _ (eq_false (Ne.symm hba)), nodeStatus_push _ _ _ hlt]
+      exact eb
+    · simp only [joinedState, joinedEntry, setJoined, Array.size_modify, Array.size_push]; omega
+    · show s.nodes.size ∉ _
+      intro hm; have := hcs ▸ h2 _ hm; omega
+    · show en.node ≠ s.nodes.size
+      have := hcs ▸ (h3 en hen).1; omega
+    · simp only [joinedState, setJoined, Array.size_modify, Array.size_push]; omega
+    · simp only [joinedState, setJoined, Array.size_modify, Array.size_push]; omega
+    · exact (hfr1 k ⟨ka, kb, kc⟩).2.1
+    · show k ≠ s.nodes.size
+      have := hk.1; omega
+
+/-- Letting the paths waiting at fork `f` continue, merged or not, keeps the tree, under any
+    merge policy. -/
+private theorem joinBranchesF_nodes {R : Run scfg C σ} (n : Nat) (s : DState C σ) (f : Nat)
+    (hs : s.WF) (hN : s.Nodes) : NodesStep s (joinBranchesF R n s f) :=
+  joinBranchesF_keeps (loopKeeps_nodes R) n s f hs hN
+
+/-- Placing a path keeps the tree, under any merge policy. -/
+private theorem placeF_nodes {R : Run scfg C σ} (n : Nat) : PlaceNodes (placeF R n) :=
+  fun s e => placeF_keeps (loopKeeps_nodes R) n s e
 
 /-- Decrementing a fork's count and letting its waiting paths continue, for each join of a list,
     keeps the tree, under any merge policy. -/
@@ -706,7 +648,7 @@ private theorem foldl_join_nodes {R : Run scfg C σ} (m : Nat) :
   | j :: js, s, hs, hN => by
     simp only [List.foldl_cons]
     have hw0 := wf_modify_inBranches hs j.fork (· - 1)
-    have h1 := joinBranchesF_nodes (R := R) m (fun k _ => placeF_nodes k)
+    have h1 := joinBranchesF_nodes (R := R) m
       { s with inBranches := s.inBranches.modify j.fork (· - 1) } j.fork hw0 hN
     have h2 := foldl_join_nodes (R := R) m js _ h1.1 h1.2.2.1
     exact NodesStep.trans (s := s) h1 h2
@@ -1054,7 +996,7 @@ theorem cfgShape_endsAllowed (scfg : ExploreCfg) (g : Core.DetCFG) :
   · cases h; exact Or.inl rfl
   · cases h
 
-/-! ## Coverage of a complete run -/
+/-! ## Allowed ends -/
 
 /-- A body whose ended configurations are allowed (`EndsAllowed`) never ends one as
     infeasible. -/
@@ -1064,29 +1006,6 @@ theorem EndsAllowed.not_infeasible {sh : ProcBodyShape scfg C} (hsh : EndsAllowe
   rcases hsh c _ h with h | h
   · cases h
   · simp [NodeStatus.incompleteReason?] at h
-
-/-- **A complete `per-path` run has a path that ends with `P`, or `B` holds.** The conclusion
-    of `exploreWith_covers`. Given:
-    * `hsh` (`EndsAllowed`): the body's ended configurations are `finished` or leave part of the
-      procedure unanalyzed;
-    * `hj`: the start has no open joins;
-    * `hcl` (`StepClosed`), `hstart`: as for `exploreWith_covers`;
-    * `hc`: the run is complete (`Result.completeness`).
-
-    The `B` case relates to the run only through `P`; `exploreWith_covers_obls_model` places it
-    in the run's tree. -/
-theorem exploreWith_covers_complete {sh : ProcBodyShape scfg C} {maxSteps : Nat}
-    {start : Entry C σ} {cl : ExplorerClient σ} {proc : String}
-    (hsh : EndsAllowed sh) (hj : start.joins = [])
-    {P B : C → PathState → Prop} (hcl : StepClosed sh P B)
-    (hstart : P start.cfg start.st)
-    (hc : (exploreWith sh maxSteps start cl .never proc).result.completeness = .complete) :
-    (∃ en ∈ (exploreWith sh maxSteps start cl .never proc).ended,
-        ∃ c, P c en.st ∧ en.env = IEnv.ofSym (sh.env c) ∧ sh.ended c = some .finished) ∨
-      (∃ en ∈ (exploreWith sh maxSteps start cl .never proc).ended,
-        ∃ l, en.status = .infeasible l ∧ InfeasibleWith sh P en l) ∨
-      ∃ c st, P c st ∧ B c st :=
-  exploreWith_covers hj hcl hstart (exploreWith_ended_finished hsh hj hc)
 
 /-! ## A procedure's run -/
 

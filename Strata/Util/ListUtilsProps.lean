@@ -28,6 +28,8 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
 * `List.two_le_length_of_mem_of_ne` — a list with two distinct members has at least two elements
+* `List.exists_split_of_cons_sublist` — a list that starts a sublist of `l` splits `l` at its
+  first element
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
 * `List.mem_groupValuesByKey`, `List.of_mem_groupValuesByKey` — membership in `groupValuesByKey`
 * `List.foldl_push_map`, `List.foldl_fst_toList_of_push` — folds that push onto an array
@@ -2900,5 +2902,12 @@ theorem List.eq_of_length_le_one {α : Type} {l : List α} (h : l.length ≤ 1) 
   | [x], _ =>
     simp only [List.mem_singleton] at ha hb
     rw [ha, hb]
+
+/-- A list that starts a sublist of `l` splits `l` at its first element. -/
+theorem List.exists_split_of_cons_sublist {α : Type} {x : α} {r l : List α}
+    (h : (x :: r).Sublist l) : ∃ l₁ l₂, l = l₁ ++ x :: l₂ ∧ r.Sublist l₂ := by
+  obtain ⟨r₁, r₂, he, hx, hr⟩ := List.cons_sublist_iff.1 h
+  obtain ⟨s₁, s₂, hs⟩ := List.append_of_mem hx
+  refine ⟨s₁, s₂ ++ r₂, by rw [he, hs]; simp, hr.trans (List.sublist_append_right _ _)⟩
 
 end

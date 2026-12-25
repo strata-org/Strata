@@ -7,22 +7,26 @@ module
 
 public import Strata.Languages.Core.PathExplorerProps
 import all Strata.Languages.Core.PathExplorer
+import all Strata.Languages.Core.PathExplorerProps
 import all Strata.Languages.Core.SymExecProps
 import all Strata.DL.Imperative.Interpreter
 
-/-! # Coverage of the path explorer under `per-path`
+/-! # Steps of the path explorer, and placing and ending paths when it never merges
 
 The coverage argument is a forward simulation along the explorer's loop. A property `P` of a path's
 configuration and path state picks out the run being followed, for example "the path condition holds
-under a model". At each step `StepClosed` matches that run with one of the
-explorer's outcomes, and the coverage invariant (`Witness`, drawn below) says the explorer never
-loses the path that matches it. That needs the merge policy that never merges (`per-path`), since a
-merge replaces two paths by a new one; runs that merge are not covered here.
+under a model". At each step `StepClosed` matches that run with one of the explorer's outcomes,
+and the coverage invariant (`Witness`, drawn below) says the explorer never loses the path that
+matches it. This file proves what placing and ending paths keep under the policy that
+never merges (`Kept`, `placeTarget_ok`, `foldr_kept`) and facts about steps;
+`PathExplorerMergedCoverage` carries the invariant through the loop for every merge policy
+(`WitnessG`), where a merge replaces two paths by a new one.
 
 `B` is the condition under which a step may fail to keep `P`: for "the path condition holds under
 a model", a step whose model makes an `assume` false, which no outcome of the step satisfies.
 
-`exploreWith_covers`: if every ended path finished or is infeasible, some path finished with
+`exploreWith_covers` (in `PathExplorerMergedCoverage`, from the coverage under any merge
+policy): if every ended path finished or is infeasible, some path finished with
 `P`, or some path is infeasible at a configuration with `P`, or `B` held at a configuration with
 `P`. `PathExplorerObligations` ties the case where no outcome satisfies the model to the run's
 tree, using facts about steps proved here for both kinds of body (`StepExt`, `StepForks`,
@@ -51,7 +55,7 @@ The proof follows one path that has `P` (marked `*`) and ignores the others:
          * finished       the marked path finishes: P holds there
 ```
 
-The invariant (`Witness`), kept by every round of the loop:
+The invariant, kept by every round of the loop:
 
 ```
   (a) a path still to run has P (and its counter is at most the explorer's)
@@ -221,16 +225,20 @@ private theorem mem_flatten_of_mem_set_nil {α : Type} {l : List (List α)} {i :
       · simp [h]
       · simp [ih h]
 
-/-- A path waiting at fork `f`'s join is still to run. -/
-private theorem mem_live_of_waiting {s : DState C σ} {f : Nat} {p : Entry C σ}
-    (h : p ∈ s.waiting[f]?.getD []) : p ∈ s.live := by
-  simp only [DState.live, List.mem_append, List.mem_flatten]
-  refine Or.inr ⟨s.waiting[f]?.getD [], ?_, h⟩
+/-- A path waiting at fork `f`'s join is in the flattened waiting table. -/
+private theorem mem_flatten_of_waiting {s : DState C σ} {f : Nat} {p : Entry C σ}
+    (h : p ∈ s.waiting[f]?.getD []) : p ∈ s.waiting.toList.flatten := by
+  refine List.mem_flatten.2 ⟨s.waiting[f]?.getD [], ?_, h⟩
   cases hf : s.waiting[f]? with
   | none => simp [hf] at h
   | some l =>
     simp only [Option.getD_some]
     exact Array.mem_toList_iff.mpr (Array.mem_of_getElem? hf)
+
+/-- A path waiting at fork `f`'s join is still to run. -/
+private theorem mem_live_of_waiting {s : DState C σ} {f : Nat} {p : Entry C σ}
+    (h : p ∈ s.waiting[f]?.getD []) : p ∈ s.live :=
+  List.mem_append_right _ (mem_flatten_of_waiting h)
 
 /-- `s` with fork `f`'s waiting paths taken out and `k` paths counted as waiting, as
     `joinBranchesF` does before it lets them continue. -/
@@ -272,14 +280,6 @@ private def PlaceOK (g : DState C σ → Entry C σ → DState C σ) : Prop :=
     Kept s (g s e) ∧ (∃ y ∈ (g s e).live, e.Same y) ∧ (g s e).WF ∧
       (g s e).waiting.size = s.waiting.size
 
-/-- Adding a path to the worklist is a placement. -/
-private theorem placeOK_push_work :
-    PlaceOK (fun (s : DState C σ) (p : Entry C σ) =>
-      { s with work := { p with joins := p.joins.drop 1 } :: s.work }) := by
-  intro s e hs he
-  obtain ⟨hk, y, hy, hey⟩ := kept_push_work s { e with joins := e.joins.drop 1 }
-  exact ⟨hk, ⟨y, hy, hey⟩, wf_push_work hs fun j hj => he j (List.mem_of_mem_drop hj), rfl⟩
-
 /-- A placement of each path with its innermost join dropped is a placement. -/
 private theorem placeOK_drop {g : DState C σ → Entry C σ → DState C σ} (hg : PlaceOK g) :
     PlaceOK (fun s p => g s { p with joins := p.joins.drop 1 }) := by
@@ -287,46 +287,6 @@ private theorem placeOK_drop {g : DState C σ → Entry C σ → DState C σ} (h
   obtain ⟨hk, ⟨y, hy, hey⟩, hw, hz⟩ :=
     hg s { e with joins := e.joins.drop 1 } hs fun j hj => he j (List.mem_of_mem_drop hj)
   exact ⟨hk, ⟨y, hy, hey⟩, hw, hz⟩
-
-/-- Under the policy that never merges, letting the paths waiting at fork `f` continue keeps
-    every path, given that placing with fuel below `n` does. -/
-private theorem joinBranchesF_kept {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) (n : Nat)
-    (hplace : ∀ m < n, PlaceOK (placeF R m)) (s : DState C σ) (f : Nat) (hs : s.WF) :
-    Kept s (joinBranchesF R n s f) ∧ (joinBranchesF R n s f).WF ∧
-      (joinBranchesF R n s f).waiting.size = s.waiting.size := by
-  rw [joinBranchesF]
-  dsimp only
-  split
-  · exact ⟨.refl s, hs, rfl⟩
-  · obtain ⟨hk1, hw1, hz1, he1⟩ := clear_facts s f
-      (s.waitingCount - (s.waiting[f]?.getD []).length) hs
-    -- Folding a placement over the waiting paths gives back every path of `s`.
-    have hrel : ∀ {g : DState C σ → Entry C σ → DState C σ}, PlaceOK g →
-        ∀ qs, qs = s.waiting[f]?.getD [] →
-        let s1 := clearFork s f (s.waitingCount - (s.waiting[f]?.getD []).length)
-        Kept s (qs.foldl g s1) ∧ (qs.foldl g s1).WF ∧
-          (qs.foldl g s1).waiting.size = s.waiting.size := by
-      intro g hg qs hqs s1
-      obtain ⟨hk, hps, hw, hz⟩ := foldl_kept (g := g) qs s1
-        (fun s p h _ hj => hg s p h hj) hw1
-        (fun p hp j hj => hz1 ▸ hs.2 p (mem_live_of_waiting (hqs ▸ hp)) j hj)
-      refine ⟨⟨fun x hx => ?_, fun x hx => hk.2 x (he1 ▸ hx)⟩, hw, hz.trans hz1⟩
-      rcases hk1 x hx with h | h
-      · exact hk.1 x h
-      · exact hps x (hqs ▸ h)
-    match n with
-    | 0 => exact hrel placeOK_push_work _ rfl
-    | n + 1 =>
-      have hp := placeOK_drop (hplace n (Nat.lt_succ_self n))
-      dsimp only
-      split
-      · split
-        · split
-          · exact hrel hp _ rfl
-          · simp only [hpol, MergePolicy.never, Bool.not_false, ↓reduceIte]
-            exact hrel hp _ rfl
-        · exact hrel hp _ rfl
-      · exact hrel hp _ rfl
 
 /-- Adding `e` to the waiting paths of fork `i` (in bounds) keeps every path, adds `e`, and keeps
     the fork tables consistent if `e`'s joins name forks in them. -/
@@ -349,37 +309,58 @@ private theorem wait_facts (s : DState C σ) (e : Entry C σ) (i k : Nat) (hs : 
   · exact he j hj
 
 /-- Under the policy that never merges, placing a path keeps every path, adds the placed one,
-    and keeps the fork tables consistent. -/
-private theorem placeF_ok {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) :
-    ∀ n, PlaceOK (placeF R n) := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | _ n ih =>
-  intro s e hs he
-  unfold placeF
-  split
-  · exact ⟨(kept_push_work s e).1, (kept_push_work s e).2, wf_push_work hs he, rfl⟩
-  · exact ⟨(kept_push_work s e).1, (kept_push_work s e).2, wf_push_work hs he, rfl⟩
-  · rename_i j js m hj
-    have hjf : j.fork < s.waiting.size := he j (by simp [hj])
+    and keeps the fork tables consistent (`PlaceOK`), and letting a fork's paths continue keeps
+    every path and the fork tables. -/
+private theorem loopKeeps_kept {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) :
+    LoopKeeps R (fun s e t => s.WF → (∀ j ∈ e.joins, j.fork < s.waiting.size) →
+        Kept s t ∧ (∃ y ∈ t.live, e.Same y) ∧ t.WF ∧ t.waiting.size = s.waiting.size)
+      (fun s t => s.WF → Kept s t ∧ t.WF ∧ t.waiting.size = s.waiting.size) where
+  push s e _ hs he := ⟨(kept_push_work s e).1, (kept_push_work s e).2, wf_push_work hs he, rfl⟩
+  pushNoJoins s e hs _ :=
+    ⟨(kept_push_work s { e with joins := [] }).1, (kept_push_work s { e with joins := [] }).2,
+      wf_push_work hs fun _ h => by simp at h, rfl⟩
+  wait s e j js t hj _ hJ hs he := by
+    obtain ⟨hk1, hy1, hw1, hz1⟩ :=
+      wait_facts s e j.fork (s.waitingCount + 1) hs (he j (by simp [hj])) he
+    obtain ⟨hk2, hw2, hz2⟩ := hJ hw1
+    obtain ⟨y, hy, hey⟩ := hy1
+    obtain ⟨z, hz, hyz⟩ := hk2.1 y hy
+    exact ⟨hk1.trans hk2, ⟨z, hz, hey.trans hyz⟩, hw2, hz2.trans hz1⟩
+  pass s e j js _ u hj _ _ hJ hP hs he := by
     have hjs : ∀ j' ∈ js, j'.fork < s.waiting.size := fun j' h => he j' (by simp [hj, h])
-    have hjoin := joinBranchesF_kept hpol (m + 1) (fun k hk => ih k hk)
-    split
-    · obtain ⟨hk1, hy1, hw1, hz1⟩ := wait_facts s e j.fork (s.waitingCount + 1) hs hjf he
-      obtain ⟨hk2, hw2, hz2⟩ := hjoin _ j.fork hw1
-      obtain ⟨y, hy, hey⟩ := hy1
-      obtain ⟨z, hz, hyz⟩ := hk2.1 y hy
-      exact ⟨hk1.trans hk2, ⟨z, hz, hey.trans hyz⟩, hw2, hz2.trans hz1⟩
-    · split
-      · let s1 : DState C σ := { s with inBranches := s.inBranches.modify j.fork (· - 1) }
-        have hw1 : s1.WF := ⟨by simp [s1, hs.1], hs.2⟩
-        obtain ⟨hk2, hw2, hz2⟩ := hjoin s1 j.fork hw1
-        obtain ⟨hk3, hy3, hw3, hz3⟩ := ih m (by omega) _ { e with joins := js } hw2
-          (fun j' h => hz2 ▸ hjs j' h)
-        have hk1 : Kept s s1 := Kept.refl s
-        obtain ⟨y, hy, hey⟩ := hy3
-        exact ⟨hk1.trans (hk2.trans hk3), ⟨y, hy, ⟨hey.1, hey.2⟩⟩, hw3, hz3.trans hz2⟩
-      · exact ⟨(kept_push_work s e).1, (kept_push_work s e).2, wf_push_work hs he, rfl⟩
+    obtain ⟨hk2, hw2, hz2⟩ := hJ ⟨by simp [hs.1], hs.2⟩
+    obtain ⟨hk3, hy3, hw3, hz3⟩ := hP hw2 (fun j' h => hz2 ▸ hjs j' h)
+    obtain ⟨y, hy, hey⟩ := hy3
+    exact ⟨(Kept.refl s).trans (hk2.trans hk3), ⟨y, hy, ⟨hey.1, hey.2⟩⟩, hw3, hz3.trans hz2⟩
+  stay s hs := ⟨.refl s, hs, rfl⟩
+  release s f _ r _ hP hs := by
+    obtain ⟨hk1, hw1, hz1, he1⟩ := clear_facts s f
+      (s.waitingCount - (s.waiting[f]?.getD []).length) hs
+    obtain ⟨hk, hps, hw, hz⟩ := foldl_kept (s.waiting[f]?.getD [])
+      { s with waiting := s.waiting.set! f [],
+               waitingCount := s.waitingCount - (s.waiting[f]?.getD []).length,
+               inBranches := s.inBranches.set! f 0, mergesRefused := r }
+      (fun t p h _ hj => placeOK_drop (fun t e => hP t e) t p h hj) hw1
+      (fun p hp j hj => hz1 ▸ hs.2 p (mem_live_of_waiting hp) j hj)
+    refine ⟨⟨fun x hx => ?_, fun x hx => hk.2 x (he1 ▸ hx)⟩, hw, hz.trans hz1⟩
+    rcases hk1 x hx with h | h
+    · exact hk.1 x h
+    · exact hps x h
+  merge _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ := absurd (hpol ▸ hp) MergePolicy.never_merges
+
+/-- Under the policy that never merges, letting the paths waiting at fork `f` continue keeps
+    every path and the fork tables. -/
+private theorem joinBranchesF_kept {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) (n : Nat)
+    (s : DState C σ) (f : Nat) (hs : s.WF) :
+    Kept s (joinBranchesF R n s f) ∧ (joinBranchesF R n s f).WF ∧
+      (joinBranchesF R n s f).waiting.size = s.waiting.size :=
+  joinBranchesF_keeps (loopKeeps_kept hpol) n s f hs
+
+/-- Under the policy that never merges, placing a path keeps every path, adds the placed one,
+    and keeps the fork tables consistent. -/
+private theorem placeF_ok {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) (n : Nat) :
+    PlaceOK (placeF R n) :=
+  fun s e => placeF_keeps (loopKeeps_kept hpol) n s e
 
 /-! ## Ending paths keeps the others -/
 
@@ -403,7 +384,7 @@ private theorem foldl_join_kept {R : Run scfg C σ} (hpol : R.pol = MergePolicy.
   | [], s, hs => ⟨.refl s, hs, rfl⟩
   | j :: js, s, hs => by
     simp only [List.foldl_cons]
-    obtain ⟨hk1, hw1, hz1⟩ := joinBranchesF_kept hpol m (fun k _ => placeF_ok hpol k) _ j.fork
+    obtain ⟨hk1, hw1, hz1⟩ := joinBranchesF_kept hpol m _ j.fork
       (wf_modify_inBranches hs j.fork (· - 1))
     obtain ⟨hk2, hw2, hz2⟩ := foldl_join_kept hpol m js _ hw1
     exact ⟨(Kept.refl s).trans (hk1.trans hk2), hw2, hz2.trans hz1⟩
@@ -654,55 +635,31 @@ private theorem foldl_frame {g : DState C σ → Entry C σ → DState C σ} (hg
     obtain ⟨h1, h2⟩ := foldl_frame hg ps (g s p)
     exact ⟨h1.trans (hg s p).1, h2.trans (hg s p).2⟩
 
+/-- Under the policy that never merges, placing a path and letting a fork's paths continue keep
+    the obligations and the counter. (A merge names values with fresh symbols, so it moves the
+    counter.) -/
+private theorem loopKeeps_frame {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) :
+    LoopKeeps R (fun s _ t => t.obls = s.obls ∧ t.next = s.next)
+      (fun s t => t.obls = s.obls ∧ t.next = s.next) where
+  push _ _ _ := ⟨rfl, rfl⟩
+  pushNoJoins _ _ := ⟨rfl, rfl⟩
+  wait _ _ _ _ _ _ _ hJ := hJ
+  pass _ _ _ _ _ _ _ _ _ hJ hP := ⟨hP.1.trans hJ.1, hP.2.trans hJ.2⟩
+  stay _ := ⟨rfl, rfl⟩
+  release _ _ _ _ _ hP := foldl_frame (fun t _ => hP t _) _ _
+  merge _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ := absurd (hpol ▸ hp) MergePolicy.never_merges
+
 /-- Under the policy that never merges, letting the paths waiting at a fork continue keeps the
-    obligations and the counter, given that placing with fuel below `n` does. (A merge names
-    values with fresh symbols, so it moves the counter.) -/
+    obligations and the counter. -/
 private theorem joinBranchesF_frame {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (n : Nat) (hplace : ∀ m < n, FrameOK (placeF R m)) (s : DState C σ) (f : Nat) :
-    (joinBranchesF R n s f).obls = s.obls ∧ (joinBranchesF R n s f).next = s.next := by
-  have hpush : FrameOK (fun (s : DState C σ) (p : Entry C σ) =>
-      { s with work := { p with joins := p.joins.drop 1 } :: s.work }) := fun _ _ => ⟨rfl, rfl⟩
-  rw [joinBranchesF]
-  dsimp only
-  split
-  · exact ⟨rfl, rfl⟩
-  · match n with
-    | 0 => exact foldl_frame hpush _ _
-    | n + 1 =>
-      have hp : FrameOK (fun s (p : Entry C σ) =>
-          placeF R n s { p with joins := p.joins.drop 1 }) :=
-        fun s p => hplace n (by omega) s _
-      dsimp only
-      split
-      · split
-        · split
-          · exact foldl_frame hp _ _
-          · simp only [hpol, MergePolicy.never, Bool.not_false, ↓reduceIte]
-            exact foldl_frame hp _ _
-        · exact foldl_frame hp _ _
-      · exact foldl_frame hp _ _
+    (n : Nat) (s : DState C σ) (f : Nat) :
+    (joinBranchesF R n s f).obls = s.obls ∧ (joinBranchesF R n s f).next = s.next :=
+  joinBranchesF_keeps (loopKeeps_frame hpol) n s f
 
 /-- Under the policy that never merges, placing a path keeps the obligations and the counter. -/
-private theorem placeF_frame {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) :
-    ∀ n, FrameOK (placeF R n) := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | _ n ih =>
-  intro s e
-  unfold placeF
-  split
-  · exact ⟨rfl, rfl⟩
-  · exact ⟨rfl, rfl⟩
-  · rename_i j js m hj
-    have hjoin := joinBranchesF_frame (R := R) hpol (m + 1) (fun k hk => ih k hk)
-    split
-    · exact hjoin _ _
-    · split
-      · obtain ⟨h1, h2⟩ := hjoin { s with inBranches := s.inBranches.modify j.fork (· - 1) }
-          j.fork
-        obtain ⟨h3, h4⟩ := ih m (by omega) _ { e with joins := js }
-        exact ⟨h3.trans h1, h4.trans h2⟩
-      · exact ⟨rfl, rfl⟩
+private theorem placeF_frame {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) (n : Nat) :
+    FrameOK (placeF R n) :=
+  fun s e => placeF_keeps (loopKeeps_frame hpol) n s e
 
 /-- Under the policy that never merges, ending a path keeps the obligations and the counter. -/
 private theorem endPath_frame {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
@@ -722,7 +679,7 @@ private theorem endPath_frame {R : Run scfg C σ} (hpol : R.pol = MergePolicy.ne
       intro t
       simp only [List.foldl_cons]
       obtain ⟨h1, h2⟩ := ih _
-      obtain ⟨h3, h4⟩ := joinBranchesF_frame (R := R) hpol m (fun k _ => placeF_frame hpol k)
+      obtain ⟨h3, h4⟩ := joinBranchesF_frame (R := R) hpol m
         { t with inBranches := t.inBranches.modify j.fork (· - 1) } j.fork
       exact ⟨h1.trans h3, h2.trans h4⟩
   unfold endPath
@@ -798,39 +755,6 @@ private theorem recordStep_next (R : Run scfg C σ) (s : DState C σ) (e : Entry
   unfold recordStep
   exact foldl_max_le _ (fun n x => ⟨Nat.le_max_left _ _, Nat.le_max_right _ _⟩) outs _
 
-/-- Under the policy that never merges, after a step with outcomes `outs`, the counter is the one
-    `recordStep` sets. -/
-private theorem step_rest_next (R : Run scfg C σ)
-    (hpol : R.pol = MergePolicy.never) (s : DState C σ) (e : Entry C σ) (b : Nat)
-    (outs : Outcomes C) :
-    (let rid := s.nextRegion
-     let (s, mkJoin) := openJoin R.sh (recordStep R s e outs) e outs
-     let (nodes, targets) := placeInTree s.nodes e outs
-     targets.foldr (placeTarget R e b outs mkJoin rid) { s with nodes }).next =
-      (recordStep R s e outs).next := by
-  have h3 := (openJoin_frame R.sh (recordStep R s e outs) e outs).2
-  generalize openJoin R.sh (recordStep R s e outs) e outs = oj at h3
-  obtain ⟨s3, mkJoin⟩ := oj
-  dsimp only at h3 ⊢
-  generalize placeInTree s3.nodes e outs = pt
-  obtain ⟨nodes, targets⟩ := pt
-  exact (foldr_placeTarget_next R hpol e b outs mkJoin _ targets _).trans h3
-
-/-- Under the policy that never merges, advancing a path never lowers the counter. -/
-private theorem stepPath_next (R : Run scfg C σ)
-    (hpol : R.pol = MergePolicy.never) (s : DState C σ) (e : Entry C σ) :
-    s.next ≤ (stepPath R s e).next := by
-  unfold stepPath
-  split
-  · exact Nat.le_of_eq (endPath_frame (R := R) hpol _ _ _).2.symm
-  · split
-    · exact Nat.le_of_eq (endPath_frame (R := R) hpol _ _ _).2.symm
-    · rename_i b _
-      dsimp only
-      split
-      · exact Nat.le_of_eq (endPath_frame (R := R) hpol _ _ _).2.symm
-      · rw [step_rest_next R hpol s e b]; exact (recordStep_next R s e _).1
-
 /-! ## Coverage -/
 
 /-- A property `P` of a path's configuration and path state that each step keeps: from a
@@ -857,24 +781,6 @@ def EndsWith (sh : ProcBodyShape scfg C) (P : C → PathState → Prop) (en : En
     ∃ c, P c en.st ∧ en.env = IEnv.ofSym (sh.env c) ∧ sh.ended c = some .finished) ∧
   ∀ l, en.status = .infeasible l → InfeasibleWith sh P en l
 
-/-- The coverage invariant: a path with `P` whose counter is at most the explorer's is still to
-    run, or an ended path is `EndsWith`, or `B` held at a configuration with `P`. -/
-private def Witness (sh : ProcBodyShape scfg C) (P B : C → PathState → Prop) (s : DState C σ) :
-    Prop :=
-  (∃ y ∈ s.live, P y.cfg y.st ∧ y.st.next ≤ s.next) ∨ (∃ en ∈ s.ended, EndsWith sh P en) ∨
-    ∃ c st, P c st ∧ B c st
-
-/-- The coverage invariant holds in any state that keeps the paths and does not lower the
-    counter. -/
-private theorem Witness.kept {sh : ProcBodyShape scfg C} {P B : C → PathState → Prop}
-    {s s' : DState C σ} (h : Witness sh P B s) (hk : Kept s s') (hn : s.next ≤ s'.next) :
-    Witness sh P B s' := by
-  rcases h with ⟨y, hy, hp, hy'⟩ | ⟨en, hen, hp⟩ | hb
-  · obtain ⟨z, hz, hyz⟩ := hk.1 y hy
-    exact Or.inl ⟨z, hz, hyz.1 ▸ hyz.2 ▸ hp, hyz.2 ▸ Nat.le_trans hy' hn⟩
-  · exact Or.inr (Or.inl ⟨en, hk.2 en hen, hp⟩)
-  · exact Or.inr (Or.inr hb)
-
 /-- A path that stopped is `EndsWith` anything. -/
 private theorem endsWith_stopped (sh : ProcBodyShape scfg C) (P : C → PathState → Prop)
     {en : Ended σ} {r : StopReason} (h : en.status = .stopped r) : EndsWith sh P en :=
@@ -891,6 +797,13 @@ theorem endsWith_infeasible {sh : ProcBodyShape scfg C} {P : C → PathState →
   refine ⟨fun hf => ?_, fun l hl => ⟨c, hst ▸ hp, Or.inr ⟨before, hl ▸ hinf'⟩⟩⟩
   obtain ⟨l, hl⟩ := infeasibleStatus_infeasible hinf'
   rw [hf] at hl; cases hl
+
+/-- The coverage invariant: a path with `P` whose counter is at most the explorer's is still to
+    run, or an ended path is `EndsWith`, or `B` held at a configuration with `P`. -/
+private def Witness (sh : ProcBodyShape scfg C) (P B : C → PathState → Prop) (s : DState C σ) :
+    Prop :=
+  (∃ y ∈ s.live, P y.cfg y.st ∧ y.st.next ≤ s.next) ∨ (∃ en ∈ s.ended, EndsWith sh P en) ∨
+    ∃ c st, P c st ∧ B c st
 
 /-- Under the policy that never merges, advancing a path keeps every other path; and if the path
     has a property `P` that each step keeps, the coverage invariant holds afterwards. -/
@@ -1002,19 +915,6 @@ private theorem getD_of_ne {o : Option NodeStatus} {d t : NodeStatus}
   | none => exact absurd h hd
   | some x => simpa using h
 
-/-- Recording the paths still to run when the run stops early keeps the coverage invariant as
-    an ended path, for a default status that is neither `finished` nor `infeasible`. -/
-private theorem markUnfinished_witness {sh : ProcBodyShape scfg C} {P B : C → PathState → Prop}
-    {s : DState C σ} {status : NodeStatus} (hd : status ≠ .finished)
-    (hdi : ∀ l, status ≠ .infeasible l) (h : Witness sh P B s) :
-    (∃ en ∈ (markUnfinished sh s status).ended, EndsWith sh P en) ∨ ∃ c st, P c st ∧ B c st := by
-  obtain ⟨h1, h2⟩ := markUnfinished_ended sh s status
-  rcases h with ⟨y, hy, hp, _⟩ | ⟨en, hen, hp⟩ | hb
-  · exact Or.inl ⟨_, h2 y hy, fun hf => ⟨y.cfg, hp, rfl, getD_of_ne hd hf⟩,
-      fun l hl => ⟨y.cfg, hp, Or.inl (getD_of_ne (hdi l) hl)⟩⟩
-  · exact Or.inl ⟨en, h1 en hen, hp⟩
-  · exact Or.inr hb
-
 /-- Putting every waiting path back on the worklist keeps every path and the consistency of the
     fork tables. -/
 private theorem releaseWaiting_ok (s : DState C σ) (hs : s.WF) :
@@ -1046,105 +946,6 @@ private theorem releaseWaiting_ok (s : DState C σ) (hs : s.WF) :
   rcases hx with hx | hx
   · exact hk.1 x (hlive0 ▸ hx)
   · exact hps x hx
-
-/-- Under the policy that never merges, the explorer's loop keeps the coverage invariant to its
-    end: some ended path is `EndsWith`, or `B` held at a configuration with `P`. -/
-private theorem go_covers {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) {P B : C → PathState → Prop}
-    (hcl : StepClosed R.sh P B) (finish : DState C σ → Explored σ)
-    (hfin : ∀ s, (finish s).ended = s.ended) :
-    ∀ (fuel : Nat) (s : DState C σ), s.WF → Witness R.sh P B s →
-      (∃ en ∈ (exploreWith.go R.sh R finish fuel s).ended, EndsWith R.sh P en) ∨
-        ∃ c st, P c st ∧ B c st := by
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro s _ hw
-    simp only [exploreWith.go, hfin, hcol]
-    exact markUnfinished_witness (by simp) (by simp) hw
-  | succ fuel ih =>
-    intro s hs hw
-    simp only [exploreWith.go, hcol]
-    split
-    · rw [hfin]; exact markUnfinished_witness (by simp) (by simp) hw
-    · split
-      · rename_i hwork
-        split
-        · rename_i hnone
-          rw [hfin]
-          rcases hw with ⟨y, hy, _⟩ | h | h
-          · simp only [DState.live, hwork, List.nil_append, noneWaiting,
-              List.isEmpty_iff] at hy hnone
-            simp [hnone] at hy
-          · exact Or.inl h
-          · exact Or.inr h
-        · obtain ⟨hk, hw'⟩ := releaseWaiting_ok s hs
-          exact ih _ hw' (hw.kept hk (Nat.le_of_eq (releaseWaiting_frame s).2.symm))
-      · rename_i e rest hwork
-        let s0 : DState C σ := { s with work := rest }
-        have hmem : ∀ x ∈ s.live, x = e ∨ x ∈ s0.live := by
-          intro x hx
-          simp only [DState.live, hwork, List.mem_append, List.mem_cons, s0] at hx ⊢
-          rcases hx with (h | h) | h
-          · exact Or.inl h
-          · exact Or.inr (Or.inl h)
-          · exact Or.inr (Or.inr h)
-        have hs0 : s0.WF := ⟨hs.1, fun x hx => hs.2 x (by
-          simp only [DState.live, hwork, List.mem_append, List.mem_cons, s0] at hx ⊢
-          rcases hx with h | h
-          · exact Or.inl (Or.inr h)
-          · exact Or.inr h)⟩
-        have he : ∀ j ∈ e.joins, j.fork < s0.waiting.size :=
-          hs.2 e (by simp [DState.live, hwork])
-        obtain ⟨hk, hw1, hpw⟩ := stepPath_ok hpol hcol hcl s0 e hs0 he
-        have hn1 := stepPath_next R hpol s0 e
-        apply ih _ hw1
-        rcases hw with ⟨y, hy, hp, hy'⟩ | ⟨en, hen, hp⟩ | hb
-        · rcases hmem y hy with rfl | hy
-          · exact hpw hp hy'
-          · exact Witness.kept (Or.inl ⟨y, hy, hp, hy'⟩) hk hn1
-        · exact Witness.kept (s := s0) (Or.inr (Or.inl ⟨en, hen, hp⟩)) hk hn1
-        · exact Or.inr (Or.inr hb)
-
-/-- **Coverage under `per-path`.** A property `P` that steps keep reaches a finished path: some
-    ended path finished at a configuration `c` with `P`, and its environment is `c`'s; or some
-    ended path is infeasible, at a configuration with `P` (`InfeasibleWith`); or `B`
-    held at a configuration with `P`. For a run that never merges, given:
-    * the start has no open joins (`hj`);
-    * every step at a fresh seed keeps `P` on some outcome or has an outcome that stops, unless
-      `B` holds (`hcl`, `StepClosed`);
-    * the start has `P` (`hstart`);
-    * every ended path finished or is infeasible (`hfin`).
-
-    The case where `B` holds says something about the run only if `P` ties a configuration to it;
-    `exploreWith_covers_obls_model` states the model's case over the run's tree instead. The
-    module doc draws the argument. -/
-theorem exploreWith_covers {sh : ProcBodyShape scfg C} {maxSteps : Nat} {start : Entry C σ}
-    {cl : ExplorerClient σ} {proc : String}
-    (hj : start.joins = []) {P B : C → PathState → Prop} (hcl : StepClosed sh P B)
-    (hstart : P start.cfg start.st)
-    (hfin : ∀ en ∈ (exploreWith sh maxSteps start cl .never proc).ended,
-      en.status = .finished ∨ ∃ l, en.status = .infeasible l) :
-    (∃ en ∈ (exploreWith sh maxSteps start cl .never proc).ended,
-        ∃ c, P c en.st ∧ en.env = IEnv.ofSym (sh.env c) ∧ sh.ended c = some .finished) ∨
-      (∃ en ∈ (exploreWith sh maxSteps start cl .never proc).ended,
-        ∃ l, en.status = .infeasible l ∧ InfeasibleWith sh P en l) ∨
-      ∃ c st, P c st ∧ B c st := by
-  have h := go_covers (R := { sh, cl, pol := .never, proc }) rfl rfl hcl
-    (fun s => { result := done s, ended := s.ended, obls := s.obls, next := s.next })
-    (fun _ => rfl) maxSteps
-    { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
-      next := start.st.next }
-    ⟨rfl, fun x hx j hjx => by
-      simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
-        or_false] at hx
-      subst hx; simp [hj] at hjx⟩
-    (Or.inl ⟨{ start with node := 0 }, by simp [DState.live], hstart, Nat.le_refl _⟩)
-  rcases h with ⟨en, hen, hp⟩ | hb
-  · rcases hfin en hen with hf | ⟨l, hl⟩
-    · exact Or.inl ⟨en, hen, hp.1 hf⟩
-    · exact Or.inr (Or.inl ⟨en, hen, l, hl, hp.2 l hl⟩)
-  · exact Or.inr (Or.inr hb)
 
 /-! ## How a step changes the path condition
 

@@ -2064,6 +2064,30 @@ private def extraVarOnElse : ProcBodyShape {} (StmtConfig {}) :=
           | none => (o, st')
         | _, _ => (o, st') }
 
+/-- The engine's step, except that on the else-branch each outcome's definitions also end in a
+    definition numbered below the fork's counter: at the join the two branches do not have
+    the fork's definitions. -/
+private def baseDefOnElse : ProcBodyShape {} (StmtConfig {}) :=
+  { structuredShape {} with
+    step := fun fuel c cfg st =>
+      let outs := (structuredShape {}).step fuel c cfg st
+      outs.map fun (o, st') =>
+        let onElse := (st'.pc.head?.map (·.1.startsWith "<label_ite_cond_false")).getD false
+        if onElse && !(st'.defs.any (·.idx == 0)) then
+          (o, { st' with defs := st'.defs ++ [Def.mk (mkSym "$__s" 0 .int "x") Core.true 0] })
+        else (o, st') }
+
+/-- The engine's step, except that on the else-branch each outcome records `r` with type
+    `bool`: at the join the branches record different types for `r`, whose values differ. -/
+private def boolTypeOnElse : ProcBodyShape {} (StmtConfig {}) :=
+  { structuredShape {} with
+    step := fun fuel c cfg st =>
+      let outs := (structuredShape {}).step fuel c cfg st
+      outs.map fun (o, st') =>
+        let onElse := (st'.pc.head?.map (·.1.startsWith "<label_ite_cond_false")).getD false
+        if onElse then (o, { st' with types := st'.types.insert (⟨"r", ()⟩ : CoreIdent) .bool })
+        else (o, st') }
+
 /-- `twoBranches`'s body run by `sh` under the policy `pol` from a store binding `x` and `r` to
     symbols and the path condition `pc`. -/
 private def runShapeResult (sh : ProcBodyShape {} (StmtConfig {}))
@@ -2109,6 +2133,14 @@ private def refusedCounts (sh : ProcBodyShape {} (StmtConfig {}))
 -- The branches bind different variables at the join: the merge is refused (`mergeEnvs`).
 #guard refusedCounts extraVarOnElse == some (0, 1)
 #guard runShape extraVarOnElse == some (2, 0)
+-- The else-branch adds a definition numbered below the fork's counter: the merge is refused
+-- (`mergeShapeOk`).
+#guard refusedCounts baseDefOnElse == some (0, 1)
+#guard runShape baseDefOnElse == some (2, 0)
+-- The branches record different types for `r`, whose values differ: the merge is refused
+-- (`mergeBranches`).
+#guard refusedCounts boolTypeOnElse == some (0, 1)
+#guard runShape boolTypeOnElse == some (2, 0)
 -- A merge is refused only where the policy agreed to it; a join that does not open is counted
 -- whatever the policy.
 #guard (runShapeResult rewriteBaseOnElse [("pre", Core.true, #[])] .never).map (·.mergesRefused)

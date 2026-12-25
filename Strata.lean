@@ -531,7 +531,12 @@ import Strata.Languages.Core.PathExplorerComplete
 import Strata.Languages.Core.PathExplorerObligations
 import Strata.Languages.Core.PathExplorerCollect
 import Strata.Languages.Core.PathExplorerFresh
+import Strata.Languages.Core.PathExplorerJoins
 import Strata.Languages.Core.PathExplorerMerging
+import Strata.Languages.Core.PathExplorerMergedCoverage
+import Strata.Languages.Core.PathExplorerTable
+import Strata.Languages.Core.PathExplorerSymTable
+import Strata.Languages.Core.PathExplorerSiblings
 import Strata.Languages.Core.PathExplorer.RefSimStructured
 import Strata.Languages.Core.PathExplorer.RefSimCFG
 import Strata.Languages.Core.PathExplorer.RefSimCmd

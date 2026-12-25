@@ -163,6 +163,34 @@ inductive Choice where
   | sym (x : Expression.Expr)
   | merge (guard : Expression.Expr) (thenChoices elseChoices : List Choice)
 
+mutual
+/-- Equality of choices is decidable. -/
+def Choice.decEq : (a b : Choice) → Decidable (a = b)
+  | .sym x, .sym y =>
+    if h : x = y then isTrue (h ▸ rfl) else isFalse (fun e => by cases e; exact h rfl)
+  | .sym _, .merge .. => isFalse (fun e => by cases e)
+  | .merge .., .sym _ => isFalse (fun e => by cases e)
+  | .merge g t e, .merge g' t' e' =>
+    match (inferInstance : DecidableEq Expression.Expr) g g', Choice.decEqList t t',
+      Choice.decEqList e e' with
+    | isTrue h1, isTrue h2, isTrue h3 => isTrue (h1 ▸ h2 ▸ h3 ▸ rfl)
+    | isFalse h1, _, _ => isFalse (fun h => by cases h; exact h1 rfl)
+    | _, isFalse h2, _ => isFalse (fun h => by cases h; exact h2 rfl)
+    | _, _, isFalse h3 => isFalse (fun h => by cases h; exact h3 rfl)
+/-- Equality of lists of choices is decidable. -/
+def Choice.decEqList : (a b : List Choice) → Decidable (a = b)
+  | [], [] => isTrue rfl
+  | [], _ :: _ => isFalse (fun e => by cases e)
+  | _ :: _, [] => isFalse (fun e => by cases e)
+  | x :: xs, y :: ys =>
+    match Choice.decEq x y, Choice.decEqList xs ys with
+    | isTrue h1, isTrue h2 => isTrue (h1 ▸ h2 ▸ rfl)
+    | isFalse h1, _ => isFalse (fun h => by cases h; exact h1 rfl)
+    | _, isFalse h2 => isFalse (fun h => by cases h; exact h2 rfl)
+end
+
+instance : DecidableEq Choice := Choice.decEq
+
 /-- The definition of a symbol that names an assigned value (`nameValue`) or a value merged at
     a join (`nameJoinValues`): `sym`, a fresh symbol of the run annotated with its type, stands
     for `value`, which mentions only inputs, havocs and the symbols of older definitions. -/
@@ -172,6 +200,7 @@ structure Def where
   /-- The counter value (`PathState.next`) `sym` was numbered with. Along a path, a definition
       made after another has a larger one. -/
   idx : Nat
+  deriving DecidableEq
 
 /-- The name a definition's symbol binds, when the symbol is an annotated free variable. -/
 def Def.symName? (d : Def) : Option CoreIdent :=

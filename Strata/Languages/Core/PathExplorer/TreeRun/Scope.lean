@@ -263,7 +263,7 @@ private theorem joinBranchesF_dead {R : Run scfg C σ} (hpol : R.pol = MergePoli
     (n : Nat) (hplace : ∀ m < n, FrameD (placeF R m)) (s : DState C σ) (f : Nat) :
     (joinBranchesF R n s f).dead = s.dead := by
   have hpush : FrameD (fun (s : DState C σ) (p : Entry C σ) =>
-      { s with work := { p with joins := p.joins.drop 1 } :: s.work }) := fun _ _ => rfl
+      { s with work := { p with joins := [] } :: s.work }) := fun _ _ => rfl
   rw [joinBranchesF]
   dsimp only
   split
@@ -1132,13 +1132,6 @@ private def StoreSyms (pre : String) (n : Nat) (σ : RStore Expression) : Prop :
   ∀ x v, σ x = some v → ∃ k < n, ∃ ty name, v = mkSym pre k ty name ∧
     ∀ x' v' ty' name', σ x' = some v' → v' = mkSym pre k ty' name' → ty' = ty
 
-/-- Symbols at equal indices with equal annotations are equal, and an equality of symbols gives
-    equal indices and types. -/
-private theorem mkSym_inj {pre : String} {k k' : Nat} {ty ty' : LMonoTy} {name name' : String}
-    (h : mkSym pre k ty name = mkSym pre k' ty' name') : k = k' ∧ ty = ty' := by
-  simp only [mkSym_eq, LExpr.read.injEq, Option.some.injEq, true_and] at h
-  exact ⟨symIdent_index_inj _ _ _ _ _ h.1, h.2⟩
-
 /-- Binding a name to the symbol at the counter keeps `StoreSyms` past it. -/
 private theorem storeSyms_fresh {pre : String} {n : Nat} {σ : RStore Expression}
     (h : StoreSyms pre n σ) (x : CoreIdent) (ty : LMonoTy) (name : String) :
@@ -1146,7 +1139,7 @@ private theorem storeSyms_fresh {pre : String} {n : Nat} {σ : RStore Expression
   have hold : ∀ y w, σ y = some w → ∀ ty' name', w ≠ mkSym pre n ty' name' := by
     intro y w hy ty' name' hw
     obtain ⟨k, hk, ty'', name'', rfl, -⟩ := h y w hy
-    have := (mkSym_inj hw).1
+    have := (mkSym_index_ty_inj hw).1
     omega
   intro y v hy
   unfold RStore.update at hy
@@ -1155,14 +1148,14 @@ private theorem storeSyms_fresh {pre : String} {n : Nat} {σ : RStore Expression
     refine ⟨n, Nat.lt_succ_self _, ty, name, rfl, fun x' v' ty' name' hx' hv' => ?_⟩
     unfold RStore.update at hx'
     split at hx'
-    · cases hx'; exact ((mkSym_inj hv').2).symm
+    · cases hx'; exact ((mkSym_index_ty_inj hv').2).symm
     · exact absurd hv' (hold _ _ hx' _ _)
   · obtain ⟨k, hk, ty0, name0, rfl, huniq⟩ := h y v hy
     refine ⟨k, by omega, ty0, name0, rfl, fun x' v' ty' name' hx' hv' => ?_⟩
     unfold RStore.update at hx'
     split at hx'
     · cases hx'
-      have := (mkSym_inj hv').1
+      have := (mkSym_index_ty_inj hv').1
       omega
     · exact huniq x' v' ty' name' hx' hv'
 
