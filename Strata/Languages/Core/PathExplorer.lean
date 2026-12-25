@@ -882,7 +882,7 @@ private def isGoto {L : Type} [BEq L] (g : Expression.Expr) (t e : L) : Bool :=
 
 /-- The variables the blocks of a CFG (`blocks`, by label; `size` of them) reachable from
     `starts` without entering block `stop` write, each once. -/
-private def blocksWrites
+def blocksWrites
     (blocks : Std.HashMap String (Imperative.BasicBlock String Command Expression)) (size : Nat)
     (stop : Option String) (starts : List String) : List CoreIdent :=
   -- Each block is expanded once; each expansion adds at most two labels.
@@ -900,7 +900,7 @@ private def blocksWrites
 /-- `g` with each block that has a command `assume false` (literal `false`) jumping to itself:
     a path that runs it ends there (`infeasibleStatus`), so for its region ends the block reaches
     neither its successors nor the end of the body. -/
-private def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
+def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
   { g with blocks := g.blocks.map fun (l, b) =>
       if b.cmds.any (fun
           | .cmd (.assume _ e _) => LExpr.isFalse _ e
