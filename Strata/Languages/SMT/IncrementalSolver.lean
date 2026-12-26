@@ -46,10 +46,15 @@ structure IncrementalSolverState where
   /-- Maps SMT-LIB string → Term for the last `checkSatAssuming` call,
       used by `getUnsatAssumptions` to recover terms from solver output. -/
   lastAssumptions : IO.Ref (Std.HashMap String Term)
-  /-- The per-check time limit the solver was started with, in milliseconds, 0 for none. The
-      solver's own reason for an `unknown` is not asked: z3 may name the theory it gave up in,
-      and a limit the user set as an option of their own belongs to the user. -/
+  /-- The per-check time limit the solver was started with, in milliseconds, 0 for none. A
+      timeout is detected from the elapsed time, not from the solver's reason for an `unknown`:
+      z3 may name the theory it gave up in, and a limit the user set as an option of their own
+      belongs to the user. -/
   timeLimitMs : Nat := 0
+  /-- Whether the solver is asked why a check answered `unknown` (`reasonUnknown`). Only a solver
+      known to answer `(get-info :reason-unknown)` is, since one that does not answer would leave
+      the session waiting for a reply. -/
+  asksReasonUnknown : Bool := false
 
 /-- Incremental solver actions that preserve SMT text serialization failures
 as structured values while ordinary process IO errors remain exceptions. -/
@@ -212,12 +217,13 @@ def splitTopLevelTokens (s : String) : List String :=
   fin.flush.acc.reverse.map String.ofList
 
 /-- Spawn an incremental solver process. -/
-def spawn (path : String) (args : Array String) (timeLimitMs : Nat := 0) :
+def spawn (path : String) (args : Array String) (timeLimitMs : Nat := 0)
+    (asksReasonUnknown : Bool := false) :
     IO IncrementalSolverState := do
   let solver ← Solver.spawn path args
   return { solver, termStrings := ← IO.mkRef {}, typeStrings := ← IO.mkRef {},
            shadowCounts := ← IO.mkRef {}, lastAssumptions := ← IO.mkRef {},
-           timeLimitMs }
+           timeLimitMs, asksReasonUnknown }
 
 /-- Build a quantified term. -/
 private def mkQuantHelper (qk : QuantifierKind)
@@ -516,6 +522,11 @@ def mkIncrementalSolver (st : IncrementalSolverState) :
     | some text => return [(Term.string text, Term.string text)]
     | none => throwThe IO.Error (IO.userError
         "getValue: the solver's reply has a code point outside SMT-LIB's string alphabet")
+
+  reasonUnknown := do
+    if !st.asksReasonUnknown then return none
+    emitln st "(get-info :reason-unknown)"
+    return Strata.SMT.reasonOfReply (← readSExpr st)
 
   termToSMTLibString t := return (← termToStr st t)
 

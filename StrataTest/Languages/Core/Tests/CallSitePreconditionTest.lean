@@ -47,7 +47,7 @@ private def report (env : StrataDDM.Program) : IO Unit := do
       | .error _ => "error"
     let (claimed, start) := match r.reconstruction with
       | .reconstructed o =>
-        (o.isFail, match o.claim with
+        (o.isFail, match o.claim.get? with
           | some (c, _) => match c.cfg with
             | .stmts ss _ => dropProvenance (toString (Std.format ss))
             | _ => "not a statement list"

@@ -562,8 +562,7 @@ inductive StmtExpr : Type where
       backward `Goto` (`destination = .blockStart`), which makes the block a loop:
       the invariants are checked on entry and on every jump back to the start,
       and the measure must decrease from one jump back to the next. A block that
-      no backward `Goto` targets checks its invariants once, on entry.
-      `RestructureGotos` lowers these blocks to `while` loops. -/
+      no backward `Goto` targets checks its invariants once, on entry. -/
   | Block (statements : List (AstNode StmtExpr)) (label : Option String)
     (invariants : List (AstNode StmtExpr))
     (decreases : Option (AstNode StmtExpr))
@@ -586,8 +585,7 @@ inductive StmtExpr : Type where
       `continue` statements when the block encloses the jump. The block may also be
       any other labelled block in a statement position of the same procedure body,
       named by a label unique there, which models the control flow of a bytecode
-      method: see `LabelledJumps` for the rules and `RestructureGotos` for how the
-      blocks are nested into structured control flow. -/
+      method: see `LabelledJumps` for the rules. -/
   | Goto (target : String) (destination : GotoDestination)
   /-- Return from the enclosing procedure with one value per declared output; a bare
       `return` is `[]`. The arity is checked by `Check.return`. -/
@@ -717,8 +715,18 @@ inductive StmtExpr : Type where
   /-- Check whether a reference is freshly allocated. May only target impure composite types. -/
   | Fresh (value : AstNode StmtExpr)
   /-- Assert a condition, generating a proof obligation. The optional summary is
-      a human-readable description of the property being checked. -/
-  | Assert (condition : AstNode StmtExpr) (summary : Option String)
+      a human-readable description of the property being checked.
+
+      `checkOnly` is `false` for a user-written `assert`, which lowers to a Core `assert`.
+      `checkOnly` is `true` for a user-written `check` and for every assert a pass inserts (a
+      contract clause, a modifies clause, an invariant, a constrained type's constraint, an
+      exception rule, a coroutine guarantee); it lowers to a Core check-only assert
+      (`Core.Statement.check`), which Core checks exactly as an `assert`. Laurel's interpreter
+      checks both kinds alike. An Ion serialization without the argument, from a front end that
+      predates it, reads as `true`: the meaning its asserts had. A writer that always writes the
+      argument from a type without defaults (the generated Go binding, whose zero `bool` is
+      `false`) must set it to `true` for today's meaning. -/
+  | Assert (condition : AstNode StmtExpr) (summary : Option String) (checkOnly : Bool := true)
   /-- Assume a condition, restricting the state space. -/
   | Assume (condition : AstNode StmtExpr)
   /-- Throw a value on the exceptional channel. The operand is unconstrained
@@ -910,6 +918,13 @@ structure Procedure : Type where
       a `modifies` entry whose type has a frame procedure is rewritten through
       it. Resolution clears the flag once it realizes the casts. -/
   isFrame : Bool := false
+  /-- Marked `unverified`: the body is trusted, not checked. Callers see the procedure as they
+      would a verified one -- a transparent body as its definition, an opaque one through its
+      contract -- but nothing inside the body is reported: not its assertions, the
+      preconditions of its operations, its check against its own postconditions, the range of
+      a constrained output, or the termination of a recursive definition. The preconditions
+      callers must meet stay checked at call sites. -/
+  isUnverified : Bool := false
 
 /-- A short user-facing name for the construct, used in diagnostic messages. -/
 def StmtExpr.constrName : StmtExpr → String

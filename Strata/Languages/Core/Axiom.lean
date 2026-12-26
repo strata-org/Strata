@@ -30,7 +30,7 @@ the responsibility of the user to ensure that they are consistent.
 
 structure Axiom where
   name : CoreLabel
-  e : LExpr CoreLParams.mono
+  e : Core.CoreExpr
   deriving BEq, DecidableEq
 
 instance : ToFormat (CoreLParams.mono : LExprParamsT).base.Identifier :=
@@ -60,14 +60,14 @@ hold at every instantiation of them.
 structure Lemma where
   name : CoreLabel
   typeArgs : List TyIdentifier := []
-  e : LExpr CoreLParams.mono
+  e : Core.CoreExpr
   deriving BEq, DecidableEq
 
 /-- Replace each free variable named `x` by the bound variable of a binder `k` levels up,
 whatever its type annotation. -/
 private def closeVarByName (k : Nat) (x : CoreIdent) :
-    LExpr CoreLParams.mono → LExpr CoreLParams.mono
-  | .fvar m y ty => if y == x then .bvar m k else .fvar m y ty
+    Core.CoreExpr → Core.CoreExpr
+  | .read m y ty => if y == x then .bvar m k else .read m y ty
   | .abs m n ty e => .abs m n ty (closeVarByName (k + 1) x e)
   | .quant m qk n ty tr e =>
     .quant m qk n ty (closeVarByName (k + 1) x tr) (closeVarByName (k + 1) x e)
@@ -78,8 +78,8 @@ private def closeVarByName (k : Nat) (x : CoreIdent) :
 
 /-- Quantify `e` universally over `binders`, outermost first: the free
 occurrences of each binder's name become bound by it. -/
-def Lemma.forallOver (binders : List (CoreIdent × LMonoTy)) (e : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+def Lemma.forallOver (binders : List (CoreIdent × LMonoTy)) (e : Core.CoreExpr) :
+    Core.CoreExpr :=
   binders.foldr (init := e) fun (x, ty) body =>
     .quant axiomLoc .all x.name (some ty) (LExpr.noTrigger axiomLoc) (closeVarByName 0 x body)
 

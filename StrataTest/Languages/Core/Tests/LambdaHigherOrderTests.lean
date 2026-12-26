@@ -988,8 +988,8 @@ spec {
   requires forall x : int, y : int :: ((Op..f(o2))(x))(y) == int.sub(x, y);
 }
 {
-  assert [apply]: ((Op..f(o1))(a))(b) == int.sub(a, b);
-  assert [ext]: o1 == o2;
+  check [apply]: ((Op..f(o1))(a))(b) == int.sub(a, b);
+  check [ext]: o1 == o2;
 };
 #end
 
@@ -1088,7 +1088,7 @@ spec {
   requires ((TrSpec..ensFn(w))(s))(u);
 }
 {
-  assert [holds]: ((TrSpec..ensFn(w))(s))(u);
+  check [holds]: ((TrSpec..ensFn(w))(s))(u);
 };
 
 procedure Concrete(s : int, u : int)
@@ -1096,9 +1096,9 @@ spec {
   requires ((TrSpec..ensFn(impl0()))(s))(u);
 }
 {
-  assert [lt10]: int.lt(u, 10);
-  assert [specAt0]: (TrSpec..specFn(impl0()))(0);
-  assert [wrong]: int.lt(u, 5);
+  check [lt10]: int.lt(u, 10);
+  check [specAt0]: (TrSpec..specFn(impl0()))(0);
+  check [wrong]: int.lt(u, 5);
 };
 #end
 
@@ -1139,9 +1139,9 @@ function g(f : int -> int) : int;
 
 procedure Test()
 {
-  assert [same]: forall y : int :: g(fun x : int => int.add(x, y)) == g(fun z : int => int.add(z, y));
-  assert [ext]: forall y : int :: (fun x : int => int.add(x, y)) == (fun x : int => int.add(y, x));
-  assert [differs]: forall y : int :: (fun x : int => int.add(x, y)) == (fun x : int => x);
+  check [same]: forall y : int :: g(fun x : int => int.add(x, y)) == g(fun z : int => int.add(z, y));
+  check [ext]: forall y : int :: (fun x : int => int.add(x, y)) == (fun x : int => int.add(y, x));
+  check [differs]: forall y : int :: (fun x : int => int.add(x, y)) == (fun x : int => x);
 };
 #end
 
@@ -1176,7 +1176,7 @@ function g(f : int -> int) : int;
 
 procedure Test()
 {
-  assert [eta]: g(sub(1)) == g(fun y : int => int.sub(1, y));
+  check [eta]: g(sub(1)) == g(fun y : int => int.sub(1, y));
 };
 #end
 
@@ -1208,8 +1208,8 @@ function apply(f : int -> int, x : int) : int
 
 procedure Test()
 {
-  assert [atFive]: apply(pos, 5) == 5;
-  assert [unchecked]: apply(pos, 0) == pos(0);
+  check [atFive]: apply(pos, 5) == 5;
+  check [unchecked]: apply(pos, 0) == pos(0);
 };
 #end
 
@@ -1249,7 +1249,7 @@ datatype Tree { Leaf(), Node(kids: int -> Tree) };
 
 procedure Test(t : Tree)
 {
-  assert [node]: Tree..isNode(t) || Tree..isLeaf(t);
+  check [node]: Tree..isNode(t) || Tree..isLeaf(t);
 };
 #end
 
@@ -1270,6 +1270,51 @@ Result: ✅ pass
 #guard_msgs in
 #eval Strata.Core.verify treeThroughFunctionPgm (options := .quiet)
 
+-- Under `--incremental` a goal whose query needs the datatype gets that as its encoding error,
+-- both when the program's one goal is sent alone and when goals share a session, and the other
+-- goals keep their verdicts. Contextual rewriting is left out, as above, so the goal reaches the
+-- encoder.
+/--
+info:
+Obligation: node
+Property: assert
+Result: 🚨 SMT Encoding Error! Cannot encode datatype 'Tree' to SMT: constructor 'Node' has field 'kids' of type '(arrow int Tree)', which recurses through a function type.
+-/
+#guard_msgs in
+#eval do
+  let options := { Core.VerifyOptions.quiet with incremental := true }
+  Strata.Core.verify treeThroughFunctionPgm (options := options)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)))
+
+def treeThroughFunctionTwoGoalsPgm :=
+#strata
+program Core;
+
+datatype Tree { Leaf(), Node(kids: int -> Tree) };
+
+procedure Test(t : Tree, y : int)
+{
+  check [other]: int.lt(y, int.add(y, 1));
+  check [node]: Tree..isNode(t) || Tree..isLeaf(t);
+};
+#end
+
+/--
+info:
+Obligation: other
+Property: assert
+Result: ✅ pass
+
+Obligation: node
+Property: assert
+Result: 🚨 SMT Encoding Error! Cannot encode datatype 'Tree' to SMT: constructor 'Node' has field 'kids' of type '(arrow int Tree)', which recurses through a function type.
+-/
+#guard_msgs in
+#eval do
+  let options := { Core.VerifyOptions.quiet with incremental := true }
+  Strata.Core.verify treeThroughFunctionTwoGoalsPgm (options := options)
+    (pipeline := some (← IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)))
+
 -- A datatype in the argument of a function type recurses through it as well. The type
 -- checker already refuses it as a non-strictly positive occurrence, before the encoder's
 -- own check, which covers it too.
@@ -1281,7 +1326,7 @@ datatype Tree { Leaf(), Node(f: Tree -> int) };
 
 procedure Test(t : Tree)
 {
-  assert [node]: Tree..isNode(t) || Tree..isLeaf(t);
+  check [node]: Tree..isNode(t) || Tree..isLeaf(t);
 };
 #end
 
@@ -1308,7 +1353,7 @@ function g(f : int -> int) : int;
 
 procedure Test()
 {
-  assert [usesPos]: g(fun x : int => pos(x)) == g(fun x : int => pos(x));
+  check [usesPos]: g(fun x : int => pos(x)) == g(fun x : int => pos(x));
 };
 #end
 
@@ -1340,7 +1385,7 @@ function g(f : int -> int) : int;
 
 procedure MayBeZero(y : int)
 {
-  assert [divMayFail]: g(fun x : int => int.safeDiv(x, y)) == g(fun x : int => int.safeDiv(x, y));
+  check [divMayFail]: g(fun x : int => int.safeDiv(x, y)) == g(fun x : int => int.safeDiv(x, y));
 };
 
 procedure NonZero(y : int)
@@ -1348,7 +1393,7 @@ spec {
   requires int.gt(y, 0);
 }
 {
-  assert [divSafe]: g(fun x : int => int.safeDiv(x, y)) == g(fun x : int => int.safeDiv(x, y));
+  check [divSafe]: g(fun x : int => int.safeDiv(x, y)) == g(fun x : int => int.safeDiv(x, y));
 };
 #end
 
@@ -1395,7 +1440,7 @@ spec {
   requires x == 1;
 }
 {
-  assert [shadowed]: g(fun x : int => int.safeDiv(1, x)) == g(fun x : int => int.safeDiv(1, x));
+  check [shadowed]: g(fun x : int => int.safeDiv(1, x)) == g(fun x : int => int.safeDiv(1, x));
 };
 #end
 
@@ -1441,23 +1486,23 @@ function c() : int;
 procedure QuantFn()
 {
   assume [allFns]: forall g : int -> int :: g(0) == c() || g(0) != c();
-  assert [q1]: c() == 1;
+  check [q1]: c() == 1;
 };
 
 procedure QuantBox()
 {
   assume [allBoxes]: forall b : Box :: (Box..f(b))(0) == c() || (Box..f(b))(0) != c();
-  assert [q2]: c() == 1;
+  check [q2]: c() == 1;
 };
 
 procedure CapturesFn(h : int -> int)
 {
-  assert [q3]: (fun x : int => h(x)) == (fun x : int => x);
+  check [q3]: (fun x : int => h(x)) == (fun x : int => x);
 };
 
 procedure FirstOrder(y : int)
 {
-  assert [q4]: (fun x : int => int.add(x, y)) == (fun x : int => x);
+  check [q4]: (fun x : int => int.add(x, y)) == (fun x : int => x);
 };
 
 function g(f : int -> int) : int;
@@ -1466,14 +1511,14 @@ function viaLambda(h : int -> int) : int { g(fun x : int => h(x)) }
 
 procedure Indirect(h : int -> int)
 {
-  assert [q5]: viaLambda(h) == c();
+  check [q5]: viaLambda(h) == c();
 };
 
 function allFnsAt0() : bool { forall g : int -> int :: g(0) == c() || g(0) != c() }
 
 procedure ViaBody()
 {
-  assert [q6]: allFnsAt0();
+  check [q6]: allFnsAt0();
 };
 
 type IntFn := int -> int;
@@ -1481,13 +1526,13 @@ type IntFn := int -> int;
 procedure QuantAlias()
 {
   assume [allAliased]: forall g : IntFn :: g(0) == c() || g(0) != c();
-  assert [q7]: c() == 1;
+  check [q7]: c() == 1;
 };
 
 procedure QuantMap()
 {
   assume [allMaps]: forall m : Map int (int -> int) :: m == m || c() == 0;
-  assert [q8]: c() == 1;
+  check [q8]: c() == 1;
 };
 #end
 
@@ -1536,14 +1581,14 @@ function allZero() : bool { forall g : int -> int :: g(0) == 0 || g(0) != 0 }
 
 procedure Before(y : int)
 {
-  assert [before]: y == 0;
+  check [before]: y == 0;
 };
 
 axiom [usesAllZero]: allZero();
 
 procedure Unrelated(y : int)
 {
-  assert [plain]: y == 0;
+  check [plain]: y == 0;
 };
 #end
 
@@ -1573,8 +1618,8 @@ lemma [allFns]: forall g : int -> int :: g(0) == c() || g(0) != c();
 
 procedure Unrelated(y : int)
 {
-  assert [plain]: y == 0;
-  assert [allFns]: y == 1;
+  check [plain]: y == 0;
+  check [allFns]: y == 1;
 };
 #end
 
@@ -1645,18 +1690,18 @@ function allFnsAt0() : bool { forall g : int -> int :: g(0) == c() || g(0) != c(
 procedure MarkedQuant()
 {
   assume [allFns]: forall g : int -> int :: g(0) == c() || g(0) != c();
-  assert [marked]: c() == 1;
+  check [marked]: c() == 1;
 };
 
 procedure UnmarkedQuant()
 {
   assume [allInts]: forall i : int :: i == c() || i != c();
-  assert [unmarked]: c() == 1;
+  check [unmarked]: c() == 1;
 };
 
 procedure ViaCall()
 {
-  assert [viaCall]: allFnsAt0() && c() == 1;
+  check [viaCall]: allFnsAt0() && c() == 1;
 };
 
 procedure LoopInv(n : int, out i : int)
@@ -1667,7 +1712,7 @@ procedure LoopInv(n : int, out i : int)
   {
     i := int.add(i, 1);
   }
-  assert [afterLoop]: c() == 1;
+  check [afterLoop]: c() == 1;
 };
 #end
 
@@ -1713,9 +1758,9 @@ function gc(f : int -> bool) : int;
 
 procedure Test(i : int, b : bool)
 {
-  assert [same]: gi(fun x : int => x) == gi(fun y : int => y);
-  assert [binderType]: gi(fun x : int => x) == gb(fun x : bool => x);
-  assert [captureType]: gc(fun x : int => x == i) == gb(fun x : bool => x == b);
+  check [same]: gi(fun x : int => x) == gi(fun y : int => y);
+  check [binderType]: gi(fun x : int => x) == gb(fun x : bool => x);
+  check [captureType]: gc(fun x : int => x == i) == gb(fun x : bool => x == b);
 };
 #end
 
@@ -1730,6 +1775,7 @@ procedure Test(i : int, b : bool)
     (e.getOps.map (·.name)).filter (·.startsWith Core.NameMangling.liftedLambdaPrefix)
   IO.println (p'.decls.flatMap fun (d : _root_.Core.Decl) => match d with
     | .proc q _ => q.body.statements.filterMap fun
+      | .cmd (.cmd (.check l e _))
       | .cmd (.cmd (.assert l e _)) => some (l, lifted e)
       | _ => none
     | _ => [])
@@ -1748,7 +1794,7 @@ function g(f : int -> int) : int;
 procedure Shared(y : int)
 {
   var f : int -> int := fun x : int => int.add(x, y);
-  assert [shared]: g(f) == g(f);
+  check [shared]: g(f) == g(f);
 };
 #end
 
@@ -1767,7 +1813,7 @@ Result: ✅ pass
 -- `lambdaLift` is rejected when it is assembled. The order also leaves out contextual
 -- rewriting, as the test of the back end it is.
 /--
-info: phase #20 `the verification back end` requires `noLambdas` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`
+info: phase #21 `the verification back end` requires `noLambdas` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, triggerOpsInTriggers`
 -/
 #guard_msgs in
 #eval match Strata.Core.validatePipeline ((_root_.Core.corePipelinePhases .quiet).filter
@@ -1785,8 +1831,8 @@ function g(f : int -> int) : int;
 
 procedure Test(y : int)
 {
-  assert [usesLambda]: g(fun x : int => int.add(x, y)) == 0;
-  assert [plain]: int.add(y, 0) == y;
+  check [usesLambda]: g(fun x : int => int.add(x, y)) == 0;
+  check [plain]: int.add(y, 0) == y;
 };
 #end
 
@@ -1818,7 +1864,7 @@ axiom [unusedAx]: forall i : int :: g(fun x : int => int.add(x, i)) == i;
 
 procedure P(y : int)
 {
-  assert [plain]: int.add(y, 0) == y;
+  check [plain]: int.add(y, 0) == y;
 };
 #end
 
@@ -1870,7 +1916,7 @@ function h(f : int -> int -> int) : int;
 procedure Kinds(y : int)
 {
   var z : int := int.add(y, 1);
-  assert [kinds]: h(fun u : int => fun x : int => int.add(int.add(x, u), int.add(y, z)))
+  check [kinds]: h(fun u : int => fun x : int => int.add(int.add(x, u), int.add(y, z)))
     == h(fun u : int => fun x : int => int.add(int.add(x, u), int.add(y, z)));
 };
 #end
@@ -1898,7 +1944,7 @@ spec {
 }
 {
   assume [allInts]: forall i : int :: int.add(i, y) == int.add(y, i);
-  assert [sum]: int.sub(int.add(y, c()), c()) == y;
+  check [sum]: int.sub(int.add(y, c()), c()) == y;
 };
 #end
 
@@ -2039,7 +2085,7 @@ inline function app (f : int -> int, v : int) : int { f(v) }
 inline function h (v : int) : int { app(fun y : int => int.add(y, 1), v) }
 procedure R (a : int)
 {
-  assert [r]: int.add(a, 1) == int.add(a, 1);
+  check [r]: int.add(a, 1) == int.add(a, 1);
 };
 #end
 
@@ -2094,7 +2140,7 @@ program Core;
 function g(f : int -> int) : int;
 procedure P()
 {
-  assert [a]: g(fun x : int => x) == 0;
+  check [a]: g(fun x : int => x) == 0;
 };
 #end
 
@@ -2172,7 +2218,7 @@ function g2(k : (int -> int) -> int) : int;
 
 procedure Q()
 {
-  assert [hol]: g2(fun f : int -> int => f(0)) == g2(apply0);
+  check [hol]: g2(fun f : int -> int => f(0)) == g2(apply0);
 };
 #end
 
@@ -2190,7 +2236,7 @@ datatype B { MkB(k : (int -> int) -> int) };
 
 procedure Q(b : B)
 {
-  assert [field]: B..isMkB(b);
+  check [field]: B..isMkB(b);
 };
 #end
 
@@ -2220,8 +2266,8 @@ program Core;
 
 procedure M(m : Map (int -> int) int, h : int -> int, y : int)
 {
-  assert [mapKey]: m[h] == 0;
-  assert [other]: int.lt(y, int.add(y, 1));
+  check [mapKey]: m[h] == 0;
+  check [other]: int.lt(y, int.add(y, 1));
 };
 #end
 
@@ -2242,8 +2288,8 @@ program Core;
 
 procedure Q(f : (Map int int) -> int, h : (Map int int) -> int, y : int)
 {
-  assert [fnOfMap]: f == h;
-  assert [other]: int.lt(y, int.add(y, 1));
+  check [fnOfMap]: f == h;
+  check [other]: int.lt(y, int.add(y, 1));
 };
 #end
 
@@ -2262,7 +2308,7 @@ program Core;
 
 procedure Eq(f : int -> int, g : int -> int)
 {
-  assert [fEqG]: f == g;
+  check [fEqG]: f == g;
 };
 #end
 
@@ -2279,17 +2325,17 @@ program Core;
 
 procedure K(k : (int -> int) -> int, h : int -> int)
 {
-  assert [applied]: k(h) == k(h);
+  check [applied]: k(h) == k(h);
 };
 
 procedure K2(k : (int -> int) -> int, k2 : (int -> int) -> int)
 {
-  assert [asValue]: k == k2;
+  check [asValue]: k == k2;
 };
 
 procedure K3(b : bool, k : (int -> int) -> int, k2 : (int -> int) -> int, h : int -> int)
 {
-  assert [merged]: (if b then k else k2)(h) == (if b then k(h) else k2(h));
+  check [merged]: (if b then k else k2)(h) == (if b then k(h) else k2(h));
 };
 #end
 
@@ -2312,8 +2358,8 @@ function g(f : int -> int) : int;
 
 procedure P(k : (int -> int) -> int -> int, h1 : int -> int, h2 : int -> int)
 {
-  assert [fullBad]: k(h1, 0) == k(h2, 0);
-  assert [partialBad]: g(k(h1)) == g(k(h2));
+  check [fullBad]: k(h1, 0) == k(h2, 0);
+  check [partialBad]: g(k(h1)) == g(k(h2));
 };
 #end
 
@@ -2336,7 +2382,7 @@ function k(h : (int -> int) -> int) : int;
 
 procedure P()
 {
-  assert [opValue]: k(apply) == 0;
+  check [opValue]: k(apply) == 0;
 };
 #end
 
@@ -2410,7 +2456,7 @@ function g(f : int -> int) : int;
 
 procedure Test()
 {
-  assert [partialApp]: g(sub(1)) == 0;
+  check [partialApp]: g(sub(1)) == 0;
 };
 #end
 
@@ -2423,7 +2469,7 @@ function c() : int;
 procedure Test()
 {
   assume [allFns]: forall f : int -> int :: f(0) == c() || f(0) != c();
-  assert [quantFn]: c() == 1;
+  check [quantFn]: c() == 1;
 };
 #end
 

@@ -68,15 +68,15 @@ procedure localBinder() opaque {
 //    ^^^^^^ error: variable name '$local' may not start with '$': that namespace is reserved for compiler-generated names
 };
 procedure quantBinder() opaque {
-  assert forall($q: int) => $q == $q
-//              ^^ error: bound variable name '$q' may not start with '$': that namespace is reserved for compiler-generated names
+  check forall($q: int) => $q == $q
+//             ^^ error: bound variable name '$q' may not start with '$': that namespace is reserved for compiler-generated names
 };
 procedure catchBinder() opaque {
   try {
-    assert true
+    check true
   } catch $e {
 //        ^^ error: catch binding name '$e' may not start with '$': that namespace is reserved for compiler-generated names
-    assert true
+    check true
   }
 };
 #end
@@ -130,8 +130,8 @@ procedure mayThrow() throws ($e: Err) opaque {
 #strata
 program Laurel;
 procedure labelled() opaque {
-  { assert true } $lbl
-//^^^^^^^^^^^^^^^^^^^^ error: block label name '$lbl' may not start with '$': that namespace is reserved for compiler-generated names
+  { check true } $lbl
+//^^^^^^^^^^^^^^^^^^^ error: block label name '$lbl' may not start with '$': that namespace is reserved for compiler-generated names
 };
 #end
 
@@ -159,8 +159,8 @@ procedure explicitResult(x: int) returns ($result: int)
   return x
 };
 procedure callThem() entry opaque {
-  assert shortForm(3) == 3;
-  assert explicitResult(4) == 4
+  check shortForm(3) == 3;
+  check explicitResult(4) == 4
 };
 #end
 
@@ -238,7 +238,7 @@ composite my$Holder {
 }
 procedure my$proc<my$T>(my$p: my$T) opaque {
   var my$local: int := 0;
-  assert forall(my$q: int) => my$q == my$q
+  check forall(my$q: int) => my$q == my$q
 };
 procedure useThem()
   entry
@@ -247,9 +247,9 @@ procedure useThem()
 {
   var h: my$Holder := new my$Holder;
   h#my$field := 7;
-  assert h#my$field == 7;
+  check h#my$field == 7;
   var d: my$dt := My$Ctor(3);
-  assert my$dt..my$arg(d) == 3
+  check my$dt..my$arg(d) == 3
 };
 #end
 

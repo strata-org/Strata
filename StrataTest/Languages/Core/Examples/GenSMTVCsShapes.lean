@@ -38,8 +38,8 @@ spec {
   ensures int.gt(r, 1);
 }
 {
-  assert [larger]: hasLarger(r);
-  assert [triggered]: forall c : IntBox :: { bump(c) } int.gt(bump(c), 1);
+  check [larger]: hasLarger(r);
+  check [triggered]: forall c : IntBox :: { bump(c) } int.gt(bump(c), 1);
   r := bump(b);
 };
 #end

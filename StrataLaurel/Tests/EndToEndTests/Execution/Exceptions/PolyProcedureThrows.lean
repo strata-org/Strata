@@ -55,7 +55,7 @@ procedure catchesConcreteThrows() returns (out: int)
 {
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
-  try { out := unbox(bx); assert out == 7 } catch c { out := 0 }
+  try { out := unbox(bx); check out == 7 } catch c { out := 0 }
 };
 #end
 
@@ -78,7 +78,7 @@ procedure catchesTypeVariableThrows() returns (out: int)
 {
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
-  try { out := unbox(bx); assert out == 7 } catch c { out := 0 }
+  try { out := unbox(bx); check out == 7 } catch c { out := 0 }
 };
 #end
 
@@ -98,8 +98,8 @@ procedure catchesTypeVariableThrowsFalse() returns (out: int)
 {
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
-  try { out := unbox(bx); assert out == 999 } catch c { out := 0 }
-//                        ^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  try { out := unbox(bx); check out == 999 } catch c { out := 0 }
+//                        ^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -121,7 +121,7 @@ procedure catchesGenericCompositeThrows() returns (out: int)
   opaque
   modifies *
 {
-  try { out := mayThrow(3); assert out == 3 } catch c { out := 0 }
+  try { out := mayThrow(3); check out == 3 } catch c { out := 0 }
 };
 #end
 
@@ -143,7 +143,7 @@ procedure catchesCloneThrows() returns (out: int)
 {
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
-  try { out := mayThrow(bx); assert out == 7 } catch c { out := c#code }
+  try { out := mayThrow(bx); check out == 7 } catch c { out := c#code }
 };
 #end
 
@@ -197,7 +197,7 @@ procedure bindingAtInstantiation() returns (out: int)
   c#v := 5;
   try { thrS(c) } catch e { e#v := 7 };
   out := c#v;
-  assert out == 7
+  check out == 7
 };
 #end
 
@@ -216,7 +216,7 @@ procedure twoInstantiations() returns (out: int)
   var flag: bool := true;
   try { out := g(5, true) } catch c { out := c + 1 };
   try { flag := g(false, false) } catch d { flag := true };
-  assert out == 6 && !flag
+  check out == 6 && !flag
 };
 #end
 
@@ -245,7 +245,7 @@ procedure escapesIntoMatchingThrows() returns (out: int)
 {
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
-  try { out := caller(bx); assert out == 7 } catch c { out := 0 }
+  try { out := caller(bx); check out == 7 } catch c { out := 0 }
 };
 #end
 
@@ -263,7 +263,7 @@ procedure escapesWithAppliedTypeVariable() returns (out: int)
 {
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
-  try { out := caller(bx); assert out == 7 } catch c { out := 0 }
+  try { out := caller(bx); check out == 7 } catch c { out := 0 }
 };
 #end
 
@@ -294,6 +294,6 @@ procedure escapesIntoMismatchedThrows() returns (out: int)
 {
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
-  try { out := caller(bx); assert out == 7 } catch c { out := 0 }
+  try { out := caller(bx); check out == 7 } catch c { out := 0 }
 };
 #end

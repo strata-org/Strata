@@ -14,5 +14,5 @@ open Strata
 program Laurel;
 $heapfield var f: int
 composite C { var f: int }
-procedure main() opaque modifies * { var c: C := new C; c#f := 3; assert c#f == 3 };
+procedure main() opaque modifies * { var c: C := new C; c#f := 3; check c#f == 3 };
 #end

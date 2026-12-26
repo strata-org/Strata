@@ -54,18 +54,18 @@ procedure test(n: int)
   opaque
   ensures nat$constraint(r)
 {
-  assert r >= 0;
+  check r >= 0;
   var y: int := n;
-  assert nat$constraint(y);
+  check nat$constraint(y);
   r := y;
-  assert nat$constraint(r);
+  check nat$constraint(r);
   return
 };
 procedure $witness_nat()
   opaque
 {
   var $witness: int := 0;
-  assert nat$constraint($witness)
+  check nat$constraint($witness)
 };
 -/
 #guard_msgs in
@@ -75,7 +75,7 @@ procedure $witness_nat()
 program Laurel;
 constrained nat = x: int where x >= 0 witness 0
 procedure test(n: nat) returns (r: nat) opaque {
-  assert r >= 0;
+  check r >= 0;
   var y: nat := n;
   return y
 };
@@ -94,7 +94,7 @@ procedure test(b: bool)
   if b
     then {
       var x: int := 1;
-      assert pos$constraint(x)
+      check pos$constraint(x)
     };
   {
     var x: int := -5;
@@ -105,7 +105,7 @@ procedure $witness_pos()
   opaque
 {
   var $witness: int := 1;
-  assert pos$constraint($witness)
+  check pos$constraint($witness)
 };
 -/
 #guard_msgs in
@@ -138,13 +138,13 @@ procedure f()
 {
   var x: int;
   assume posint$constraint(x);
-  assert x == 1
+  check x == 1
 };
 procedure $witness_posint()
   opaque
 {
   var $witness: int := 1;
-  assert posint$constraint($witness)
+  check posint$constraint($witness)
 };
 -/
 #guard_msgs in
@@ -155,7 +155,7 @@ program Laurel;
 constrained posint = x: int where x > 0 witness 1
 procedure f() opaque {
   var x: posint;
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -176,14 +176,14 @@ procedure f()
     assume posint$constraint($constrainedHole0);
     $constrainedHole0
   };
-  assert posint$constraint(x);
-  assert x == 1
+  check posint$constraint(x);
+  check x == 1
 };
 procedure $witness_posint()
   opaque
 {
   var $witness: int := 1;
-  assert posint$constraint($witness)
+  check posint$constraint($witness)
 };
 procedure $fromHole_posint(x: int)
   returns (r: int)
@@ -201,7 +201,7 @@ program Laurel;
 constrained posint = x: int where x > 0 witness 1
 procedure f() opaque {
   var x: posint := <?>;
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -229,7 +229,7 @@ procedure getN(c: Composite): int
     assume nat$constraint(Composite..ref!(c)#Ctr.n);
     Composite..ref!(c)#Ctr.n
   };
-  assert nat$constraint($result);
+  check nat$constraint($result);
   return
 };
 procedure $allocate()
@@ -238,13 +238,13 @@ procedure $witness_nat()
   opaque
 {
   var $witness: int := 0;
-  assert nat$constraint($witness)
+  check nat$constraint($witness)
 };
 procedure $witness_Ctr()
   opaque
 {
   var $witness: Composite := MkComposite(0, Ctr_TypeTag());
-  assert Ctr$constraint($witness)
+  check Ctr$constraint($witness)
 };
 procedure $fieldConstraint_Ctr$n($r: int)
   invokeOn $r#Ctr.n
@@ -277,14 +277,14 @@ info: procedure nat$constraint(x: int): bool
 procedure countOf<T>(x: T): int
 {
   $result := 0;
-  assert nat$constraint($result);
+  check nat$constraint($result);
   return
 };
 procedure $witness_nat()
   opaque
 {
   var $witness: int := 0;
-  assert nat$constraint($witness)
+  check nat$constraint($witness)
 };
 -/
 #guard_msgs in
@@ -310,15 +310,15 @@ procedure partial(b: bool)
   if b
     then {
       r := 1;
-      assert nat$constraint(r)
+      check nat$constraint(r)
     };
-  assert nat$constraint(r)
+  check nat$constraint(r)
 };
 procedure $witness_nat()
   opaque
 {
   var $witness: int := 0;
-  assert nat$constraint($witness)
+  check nat$constraint($witness)
 };
 -/
 #guard_msgs in
@@ -386,25 +386,25 @@ procedure $witness_int8()
   opaque
 {
   var $witness: int := 0;
-  assert int8$constraint($witness)
+  check int8$constraint($witness)
 };
 procedure $witness_nat()
   opaque
 {
   var $witness: int := 0;
-  assert nat$constraint($witness)
+  check nat$constraint($witness)
 };
 procedure $witness_Box$a1$int8()
   opaque
 {
   var $witness: Composite := MkComposite(0, Box$a1$int8_TypeTag());
-  assert Box$a1$int8$constraint($witness)
+  check Box$a1$int8$constraint($witness)
 };
 procedure $witness_Box$a1$nat()
   opaque
 {
   var $witness: Composite := MkComposite(0, Box$a1$nat_TypeTag());
-  assert Box$a1$nat$constraint($witness)
+  check Box$a1$nat$constraint($witness)
 };
 procedure $fieldConstraint_Box$a1$int8$n($r: int)
   invokeOn $r#Box$a1$int8.n

@@ -32,8 +32,8 @@ private def idProc : Procedure :=
                 outputs := [(id "y", tvA)] },
     spec := default,
     body := .structured
-      [.cmd (.cmd (.init (id "t") (.forAll [] tvA) (.det (.fvar default (id "x") (some tvA))) md)),
-       .cmd (.cmd (.set (id "y") (.det (.fvar default (id "t") (some tvA))) md))] false }
+      [.cmd (.cmd (.init (id "t") (.forAll [] tvA) (.det (.read default (id "x") (some tvA))) md)),
+       .cmd (.cmd (.set (id "y") (.det (.read default (id "t") (some tvA))) md))] false }
 
 private def π : String → Option Procedure := fun n => if n = "Id" then some idProc else none
 

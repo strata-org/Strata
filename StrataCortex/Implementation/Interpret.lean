@@ -6,7 +6,7 @@
 module
 
 public import StrataLaurel.Implementation.LaurelCompilationPipeline
-public import StrataLaurel.Implementation.RestructureGotos
+public import StrataLaurel.Implementation.DropDeadCode
 public import StrataLaurel.Implementation.CopyMutatedInputs
 public import StrataCortex.Implementation.Pipeline
 public import Strata.Languages.Cortex.Interpreter
@@ -198,6 +198,7 @@ def directStopMessage : DirectInterp.StopReason → String
   | .unknownComposite n => s!"unknown composite {n}"
   | .unknownField f => s!"unknown field {f.owner}.{f.field}"
   | .notAReference => "not a reference"
+  | .unsupportedLocation => "a field or element location reached the interpreter"
   | .danglingReference => "dangling reference"
   | .missingObjectField f => s!"object has no field {f.owner}.{f.field}"
   | .illTypedValue => "ill-typed value"
@@ -227,22 +228,27 @@ def directStopLocation : DirectInterp.StopReason → Option Strata.FileRange
   | _ => none
 
 /-- Run every `entry` procedure of `m` on the direct Cortex interpreter (`Cortex.DirectInterp`),
-after the cleanup, LowerDispatch, LowerGlobals, FieldCasts, the witness writes of constrained
+after the cleanup, LowerDispatch, LowerGlobals, the split of a `new` with initializers into its
+allocation and its field writes (`splitNews`), FieldCasts, the witness writes of constrained
 fields (`withWitnessWrites`) and LowerCTE: a debugging aid, to compare with `interpretProgram`.
 The route differs from `interpretProgram`'s: `LowerGlobals` runs before `FieldCasts`, LowerCTE
 is `runWith true` instead of `runTests`, there is no `noObjectPass` (the direct interpreter has
-its own value for no object), and no shared pass runs beyond the cleanup and LowerDispatch. -/
+its own value for no object), and no shared pass runs beyond the cleanup and LowerDispatch. The
+run takes the names of the globals before LowerGlobals, so that a call that raises gives the
+caller back the callee's global writes (`DirectInterp.callProc`). -/
 def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool := true) :
     Except String InterpretOutcome := do
   let m ← if cleanup then (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}") else pure m
-  let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.FieldCasts.run
+  let lowered := m.globals.map Prod.fst
+  let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.splitNews
+    >>= Cortex.FieldCasts.run
     >>= (pure <| Cortex.withWitnessWrites ·) >>= Cortex.LowerCTE.runWith true).mapError
     (s!"lowering: {·}")
   let mut out : Array Message := #[]
   let mut errors : Array (String × String) := #[]
   for p in m.procedures do
     unless DirectInterp.isEntry p do continue
-    match DirectInterp.runEntry m fuel p with
+    match DirectInterp.runEntry m lowered fuel p with
     | .error e =>
       errors := errors.push (p.name, directStopMessage e)
       -- An interpreter error is also reported where it happened, when that has a source range.
@@ -282,14 +288,18 @@ def laurelToCortexForRun (program : LaurelProgram)
     if again.errors.any (·.kind != .warning) then
       throw s!"Laurel resolution failed: {again.errors.toList.map (·.message)}"
     pure (again.program, again.model)
-  let (resolved, st) :=
-    (mapLaurelProgramProceduresM (mapProcedureBodiesM RestructureGotos.structureBody) resolved).run {}
-  if st.diags.any (·.kind != .warning) then
-    throw s!"Laurel to Cortex translation failed: {st.diags.map (·.message)}"
+  let resolved := Id.run (mapLaurelProgramProceduresM (mapProcedureBodiesM (m := Id) (pure ∘ dropDeadCode)) resolved)
   let (mod?, diags) := FromLaurel.run model resolved options.overflowChecks (uncheck := false) (reachableOnly := reachableOnly)
   let some m := mod?
     | throw s!"Laurel to Cortex translation failed: {diags.map (·.message)}"
   pure m
+
+/-- `laurelToCortexForRun` for a consumer that lowers the program to Core, as `toCortex` gives it
+(`laurelCortexForCore`), with a warning for each free postcondition it drops. -/
+def laurelToCortexForCore (program : LaurelProgram)
+    (options : LaurelTranslateOptions := {}) (reachableOnly : Bool := true) :
+    Except String (Cortex.UnorderedProgram × List String) :=
+  laurelToCortexForRun program options reachableOnly >>= laurelCortexForCore
 
 /-- Run every `entry` procedure of a Laurel program on the Cortex interpreter,
 as `interpretProgram` does. The error is the reason the program could not be
@@ -318,7 +328,7 @@ def interpretLaurel (program : LaurelProgram) (fuel : Nat := 10000) :
 `interpretProgram` does. The error is the reason the wire program is not a
 Cortex program. -/
 def interpretWire (program : Wire.Program) (fuel : Nat) : Except String InterpretOutcome := do
-  let m ← (wireToCortex program).mapError (s!"invalid Cortex program: {·}")
+  let m ← (wireToCortexForRun program).mapError (s!"invalid Cortex program: {·}")
   interpretProgram m fuel
 
 /-- Check a wire program without running it or translating it to Core: translate it to
@@ -326,7 +336,7 @@ Cortex, lower it as `interpretProgram` does and type-check the Cortex program. F
 of the Cortex program, which accepts what the route to Core does not, such as arrays. The error
 names the step that rejected the program. -/
 def typeCheckWire (program : Wire.Program) : Except String Unit := do
-  let m ← (wireToCortex program).mapError (s!"invalid Cortex program: {·}")
+  let m ← (wireToCortexForRun program).mapError (s!"invalid Cortex program: {·}")
   let m ← (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}")
   match prepare m with
   | .ok _ => pure ()

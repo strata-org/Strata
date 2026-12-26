@@ -306,7 +306,7 @@ theorem landFree_blockLoop : ∀ (m : Nat) (ss : List StmtExprMd) (lab : String)
     exact LandFree.throw (fun _ _ h => by cases h)
   | m + 1, ss, lab, base => by
     rw [evalBlockLoop]
-    simp only [List.forIn_nil, pure_bind]
+    simp only [List.zipIdx_nil, List.forIn_nil, pure_bind]
     exact landFree_arm cfg (landFree_blockLoop m ss lab base)
 
 /-- A `jump_` that leaves a block with no invariants and no decreases clause, run outside a coroutine body, is
@@ -327,7 +327,7 @@ theorem landFree_block (m : Nat) (ss : List StmtExprMd) (lab : Option String) (s
     rw [evalStmt]
     refine LandFree.getBind (fun s _ => ?_)
     refine LandFree.withOpenLabel ?_ ?_
-    · simp only [List.forIn_nil, pure_bind]
+    · simp only [List.zipIdx_nil, List.forIn_nil, pure_bind]
       exact landFree_arm cfg (landFree_blockLoop cfg m ss X s.cursor)
     · intro o
       have ih := jkAt cfg m

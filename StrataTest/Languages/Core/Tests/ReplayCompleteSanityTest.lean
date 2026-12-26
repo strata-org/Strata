@@ -27,6 +27,10 @@ import Strata.Languages.Core.FactoryInterp
 import Strata.Languages.Core.FactoryWF
 import Strata.Languages.Core.InterpreterDomainProps
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # The premises of `core_replayComplete` and `core_replaySound` are satisfiable
 
 Two concrete instances:
@@ -71,7 +75,7 @@ private theorem ffE_eval (n : Nat) (F : Lambda.Factory CoreLParams) (σr : RStor
 def wProc : Procedure :=
   { header := { name := ⟨"w", ()⟩, typeArgs := [], inputs := [], outputs := [] },
     spec := { preconditions := [], postconditions := [] },
-    body := .structured [.cmd (.cmd (.assert "fail" ffE md))] false }
+    body := .structured [.cmd (.cmd (.check "fail" ffE md))] false }
 
 /-- The procedure table: `"w"` resolves to `wProc`. -/
 def wPi : String → Option Procedure := fun n => if n = "w" then some wProc else none
@@ -102,17 +106,17 @@ private theorem wRun (F : Expression.Factory) :
         .step _ _ _ _ _ (.step_det .step_block)
           (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_cons))
           (.step _ _ _ _ _ (.step_block_body (.step_seq_inner (.step_cmd
-            ⟨_, rfl, .eval_assert, .inl ⟨rfl, rfl⟩⟩)))
+            ⟨_, rfl, .eval_check, .inl ⟨rfl, rfl⟩⟩)))
           (.step _ _ _ _ _ (.step_det (.step_block_body .step_seq_done))
           (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_nil))
           (.step _ _ _ _ _ (.step_det .step_block_done) (.refl _)))))),
         ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩, rfl, nofun,
         fun _ _ _ _ _ _ h _ => by cases h; rfl⟩))))
-    (.refl _))⟩, .assert ⟨F,
+    (.refl _))⟩, .check ⟨F,
       Calls.withOldSnapshots (Calls.inoutParams wProc.header) emptyStore, "fail", ffE, md⟩,
     by simp [wProc, IEnv.abs], rfl, rfl, ffE_denote F _,
     fun σr v _ hv => ⟨0, ffE, evalBounded_eq_some_iff.2 ⟨evalTypedDomain_const _ _ _ rfl,
-      ffE_eval .., typeCheckWith_const _ _ _ rfl rfl, rfl⟩, denotes_literal ((ffE_denote F _).trans
+      ffE_eval .., typeCheckWith_const _ _ _ rfl rfl, evalOpsChecked_const rfl⟩, denotes_literal ((ffE_denote F _).trans
         ((ffE_denote F _).symm.trans hv)) rfl⟩,
     fun σr n r _ h => (Prod.mk.inj ((ffE_eval ..).symm.trans
       (evalBounded_eq_some_iff.1 h).2.1)).1 ▸ rfl⟩
@@ -130,14 +134,14 @@ theorem wGenuine :
 /-! ## A run that resolves a nondeterministic guard and a nondeterministic `init` -/
 
 private def bId : Expression.Ident := ⟨"b", ()⟩
-private def bE : Expression.Expr := .fvar default bId none
+private def bE : Expression.Expr := .read default bId none
 
 /-- The callee: no formals, no spec clauses, body `init b : bool := *; assert neg : b`. -/
 def hProc : Procedure :=
   { header := { name := ⟨"h", ()⟩, typeArgs := [], inputs := [], outputs := [] },
     spec := { preconditions := [], postconditions := [] },
     body := .structured [.cmd (.cmd (.init bId HasBool.boolTy .nondet md)),
-      .cmd (.cmd (.assert "neg" bE md))] false }
+      .cmd (.cmd (.check "neg" bE md))] false }
 
 /-- The procedure table: `"h"` resolves to `hProc`. -/
 def hPi : String → Option Procedure := fun n => if n = "h" then some hProc else none
@@ -171,15 +175,21 @@ private theorem bE_eval (F : Lambda.Factory CoreLParams) (σr : RStore Expressio
     (r : Expression.Expr) (h : evalBounded n F σr bE = some r) :
     ∃ v, σr bId = some v ∧ r = Lambda.LExpr.replaceMetadata1 (default : ExpressionMetadata) v := by
   have h2 := (evalBounded_eq_some_iff.1 h).2.1
-  have hbv : Lambda.LExpr.isValue F (.fvar default bId none : Expression.Expr) = false := by
+  have hbv : Lambda.LExpr.isValue F (.read default bId none : Expression.Expr) = false := by
     rw [Lambda.LExpr.isValue.eq_def]; rfl
   cases hσ : σr bId with
   | none => cases n <;>
-      simp_all [Lambda.LExpr.eval, Lambda.LExpr.evalCore, Lambda.Factory.callOfLFunc,
-        Lambda.getLFuncCall, Lambda.getLFuncCall.go, bE]
+      (unfold Lambda.LExpr.eval at h2
+       try unfold Lambda.LExpr.evalCore at h2
+       simp_all [Lambda.FactoryG.callOfLFunc,
+        Lambda.getLFuncCall, Lambda.getLFuncCall.go, bE, Lambda.LocEnv.read,
+        ])
   | some v => exact ⟨v, rfl, by cases n <;>
-      simp_all [Lambda.LExpr.eval, Lambda.LExpr.evalCore, Lambda.Factory.callOfLFunc,
-        Lambda.getLFuncCall, Lambda.getLFuncCall.go, bE]⟩
+      (unfold Lambda.LExpr.eval at h2
+       try unfold Lambda.LExpr.evalCore at h2
+       simp_all [Lambda.FactoryG.callOfLFunc,
+        Lambda.getLFuncCall, Lambda.getLFuncCall.go, bE, Lambda.LocEnv.read,
+        ])⟩
 
 /-- The callee's entry frame. -/
 private def hFrame : SemanticStore Expression :=
@@ -207,11 +217,15 @@ private theorem hAssert_eval (F : Expression.Factory) (hF : F.factory = Core.Fac
   refine ⟨Lambda.LExpr.replaceMetadata1 (default : ExpressionMetadata) (Lambda.LExpr.boolConst m c),
     evalBounded_eq_some_iff.2 ⟨(evalTypedDomain_iff hS _).2 ⟨_, hAssert_denote F⟩, ?_,
     rfl, evalOpsChecked_fvar hr rfl⟩, Denotes_replaceMetadata1 (default : ExpressionMetadata) hd⟩
-  have hbv : Lambda.LExpr.isValue F.factory (.fvar default bId none : Expression.Expr) = false := by
+  have hbv : Lambda.LExpr.isValue F.factory (.read default bId none : Expression.Expr) = false := by
     rw [Lambda.LExpr.isValue.eq_def]; rfl
-  simp [Lambda.LExpr.eval, Lambda.LExpr.evalCore, hbv, Lambda.Factory.callOfLFunc,
+  have hcv : Lambda.LExpr.isValue F.factory (.const default (.boolConst c) : Expression.Expr) = true := by
+    unfold Lambda.LExpr.isValue; rfl
+  unfold Lambda.LExpr.eval Lambda.LExpr.evalCore
+  simp [hbv, hcv, Lambda.FactoryG.callOfLFunc,
     Lambda.getLFuncCall, Lambda.getLFuncCall.go, bE, hr, Lambda.LExpr.boolConst,
-    Lambda.LExpr.replaceMetadata1, Lambda.isValue_const_true]
+    Lambda.LExpr.replaceMetadata1, Lambda.LocEnv.read,
+    ]
 
 /-- The reference semantics has a run of `hCex.cfg`, stopped right after the call, that takes the
     then-branch, has the callee's `init b` write `ff`, and emits an assert event of the callee's
@@ -240,13 +254,13 @@ private theorem hRun (F : Expression.Factory) (hF : F.factory = Core.Factory) :
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_seq_done))
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_cons))
             (.step _ _ _ _ _ (.step_block_body (.step_seq_inner (.step_cmd
-              ⟨_, rfl, .eval_assert, .inl ⟨rfl, rfl⟩⟩)))
+              ⟨_, rfl, .eval_check, .inl ⟨rfl, rfl⟩⟩)))
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_seq_done))
             (.step _ _ _ _ _ (.step_det (.step_block_body .step_stmts_nil))
             (.step _ _ _ _ _ (.step_det .step_block_done) (.refl _))))))))),
         ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩, rfl, nofun,
         fun _ _ _ _ _ _ h _ => by cases h; rfl⟩))))))
-    (.refl _))))⟩, .assert ⟨F, hStore F, "neg", bE, md⟩,
+    (.refl _))))⟩, .check ⟨F, hStore F, "neg", bE, md⟩,
     by simp [hProc, IEnv.abs, hStore, hFrame], rfl, rfl,
     hAssert_denote F,
     ⟨fun σr v hS hv => ⟨1, Option.some.inj ((hAssert_denote F).symm.trans hv) ▸
@@ -280,7 +294,7 @@ theorem hGenuine :
 namespace CallSideConditionWitness
 
 private def vid (s : String) : Expression.Ident := ⟨s, ()⟩
-private def rd (s : String) : Expression.Expr := .fvar default (vid s) none
+private def rd (s : String) : Expression.Expr := .read default (vid s) none
 private def mdE : Imperative.MetaData Expression := {}
 
 /-- The callee: input `a`, output `b`, body `b := a`, no spec clauses. -/

@@ -69,8 +69,8 @@ procedure p() returns (r: int)
   var d: Dog := new Dog;
   d#legs := 4;
   var a: Animal := d;
-  assert a#legs == 5
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check a#legs == 5
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -120,7 +120,7 @@ program Laurel;
 procedure p()
   opaque
 {
-  assert 1
+  check 1
 };
 #end
 
@@ -132,8 +132,8 @@ program Laurel;
 procedure p()
   opaque
 {
-  assert 0
-//^^^^^^^^ error: assertion does not hold
+  check 0
+//^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -170,7 +170,7 @@ procedure p()
   b#need(one());
   b#need(0);
 //^^^^^^^^^ error: precondition does not hold
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -193,8 +193,8 @@ procedure f() returns (r: Dog, i: int) opaque ensures r#legs == 4 ensures i == 1
 procedure p() opaque {
   var q: Animal; var j: int;
   assign q, j := f();
-  assert q#legs == 4;
-  assert j == 1
+  check q#legs == 4;
+  check j == 1
 };
 #end
 
@@ -211,8 +211,8 @@ procedure f() returns (r: Dog, i: int) opaque ensures r#legs == 4 ensures i == 1
 procedure p() opaque {
   var q: Animal; var j: int;
   assign q, j := f();
-  assert q#legs == 5
-//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check q#legs == 5
+//^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -234,8 +234,8 @@ composite Sub3 extends Base3 { procedure m(self: Sub3) returns (r: Dog3, i: int)
 procedure p() opaque {
   var b: Base3 := new Sub3;
   assign var q: Animal3, var j: int := b#m();
-  assert j == 1;
-  assert q is Dog3
+  check j == 1;
+  check q is Dog3
 };
 #end
 
@@ -255,8 +255,8 @@ composite Sub3 extends Base3 { procedure m(self: Sub3) returns (r: Dog3, i: int)
 procedure p() opaque {
   var b: Base3 := new Sub3;
   assign var q: Animal3, var j: int := b#m();
-  assert j == 0
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check j == 0
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 

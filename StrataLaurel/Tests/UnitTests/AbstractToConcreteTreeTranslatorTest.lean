@@ -62,8 +62,8 @@ private def roundtrip (strataProgram : StrataDDM.Program) : IO String := do
 info: procedure foo()
   opaque
 {
-  assert true;
-  assert false
+  check true;
+  check false
 };
 -/
 #guard_msgs in
@@ -72,7 +72,7 @@ info: procedure foo()
 program Laurel;
 procedure foo()
   opaque
-{ assert true; assert false };
+{ check true; check false };
 #end)
 
 /--
@@ -98,13 +98,13 @@ info: composite Exc { }
 procedure f() throws (e: inferred)
   opaque
 {
-  assert true
+  check true
 };
 
 procedure g() throws (e: Exc inferred)
   opaque
 {
-  assert true
+  check true
 };
 -/
 #guard_msgs in
@@ -112,8 +112,8 @@ procedure g() throws (e: Exc inferred)
 #strata
 program Laurel;
 composite Exc {}
-procedure f() throws (e: inferred) opaque { assert true };
-procedure g() throws (e: Exc inferred) opaque { assert true };
+procedure f() throws (e: inferred) opaque { check true };
+procedure g() throws (e: Exc inferred) opaque { check true };
 #end)
 
 /--
@@ -261,8 +261,8 @@ procedure divide(x: int, y: int): int
 info: procedure test()
   opaque
 {
-  assert forall(x: int) => x == x;
-  assert exists(y: int) => y > 0
+  check forall(x: int) => x == x;
+  check exists(y: int) => y > 0
 };
 -/
 #guard_msgs in
@@ -272,8 +272,8 @@ program Laurel;
 procedure test()
   opaque
 {
-    assert forall(x: int) => x == x;
-    assert exists(y: int) => y > 0
+    check forall(x: int) => x == x;
+    check exists(y: int) => y > 0
 };
 #end)
 
@@ -470,7 +470,7 @@ info: procedure earlyExit(b: bool)
     then {
       return
     };
-  assert true
+  check true
 };
 -/
 #guard_msgs in
@@ -479,7 +479,7 @@ info: procedure earlyExit(b: bool)
 program Laurel;
 procedure earlyExit(b: bool)
   opaque
-{ if b then { return }; assert true };
+{ if b then { return }; check true };
 #end)
 
 -- Multi-value return: `return b, a` fills one output per value.
@@ -554,7 +554,7 @@ info: procedure runMe()
   entry
   opaque
 {
-  assert true
+  check true
 };
 -/
 #guard_msgs in
@@ -564,7 +564,7 @@ program Laurel;
 procedure runMe()
   entry
   opaque
-{ assert true };
+{ check true };
 #end)
 
 -- Do-while (issue #1358): a `do … while` parses to a post-test `While`
@@ -711,7 +711,7 @@ procedure p()
 {
   var y: int := 0;
   assign var x: int, y := twoOut();
-  assert x == y
+  check x == y
 };
 -/
 #guard_msgs in
@@ -726,7 +726,7 @@ procedure p()
 {
   var y: int := 0;
   assign var x: int, y := twoOut();
-  assert x == y
+  check x == y
 };
 #end)
 

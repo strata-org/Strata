@@ -24,6 +24,6 @@ procedure main()
   entry
   opaque
 {
-  assert 1 + 1 == 2
+  check 1 + 1 == 2
 };
 #end

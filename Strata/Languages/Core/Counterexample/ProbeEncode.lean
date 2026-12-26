@@ -32,6 +32,10 @@ probed once, at most `maxProbes` per obligation, in the order of the obligation'
 definitions and its assumptions. Applications of functions with a body are unfolded, to the depth
 `probeUnfoldDepth`, so that an application reached only through a body is probed too.
 
+The table holds the model's value of a probed integer division or remainder by zero too
+(`probeTableOf`): the replay reads it there before Lean's (`extendModelDivZero`), and the fact
+recheck pins it in its query.
+
 Key definitions: `ProbeArg`, `Probe`, `ProbeCandidatesCache`, `probeCandidates`,
 `probeAssertions`, `probeTableOf`.
 -/
@@ -230,7 +234,7 @@ partial def inlineDefs (defs : Std.HashMap String Expression.Expr) (declared : S
   set (budget - 1)
   let go := inlineDefs defs declared fuel
   match e with
-  | .fvar _ x _ =>
+  | .read _ x _ =>
     match fuel, defs[x.name]? with
     | n + 1, some d => if declared.contains x.name then pure e else inlineDefs defs declared n d
     | _, _ => pure e
@@ -322,7 +326,8 @@ def probeAssertions (F : @Lambda.Factory CoreLParams) (ctx : SMT.Context)
     match (inlineDefs defs declared defs.size e).run maxProbeNodes with
     | none => none
     | some (e, _) =>
-    match toSMTTerm F [] (.eq default (.fvar default ⟨n, ()⟩ (some ty)) e) c {} with
+    let (e, c) := c.filterTriggers F e
+    match toSMTTerm F [] (.eq default (.read default ⟨n, ()⟩ (some ty)) e) c {} with
     | .ok (t, c', pending) =>
       if pending.toList.isEmpty && addsNoDefinition c c' then some (t, c') else none
     | .error _ => none

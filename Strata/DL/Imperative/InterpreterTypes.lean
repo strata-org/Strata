@@ -64,6 +64,9 @@ inductive StopReason where
   /-- A call nested deeper than the run's call-depth limit (`defaultMaxCallDepth` unless the
       run sets another). -/
   | callDepthExceeded
+  /-- A metered run (an `InterpMeter` that charges a work budget) that needs more work than its
+      budget has left. -/
+  | outOfWork
   | oracleExhausted
   | expectedBooleanChoice
   | expectedValueChoice
@@ -128,6 +131,7 @@ inductive StopReason where
 def StopReason.describe : StopReason → String
   | .replayFuelExhausted => "replay fuel was exhausted"
   | .callDepthExceeded => "the call-depth limit was exceeded"
+  | .outOfWork => "the run ran out of its work budget"
   | .oracleExhausted => "the nondeterministic-choice oracle was exhausted"
   | .expectedBooleanChoice => "expected a Boolean oracle choice"
   | .expectedValueChoice => "expected a value oracle choice"
@@ -249,6 +253,7 @@ structure REventArg (P : PureExpr) (RF : Type) where
 /-- The events the monadic interpreter emits, over runtime factories and stores. -/
 inductive REvent (P : PureExpr) (RF : Type) where
   | assert : REventArg P RF → REvent P RF
+  | check : REventArg P RF → REvent P RF
   | assume : REventArg P RF → REvent P RF
   | cover : REventArg P RF → REvent P RF
 
@@ -258,11 +263,13 @@ inductive REvent (P : PureExpr) (RF : Type) where
     Cmd P → RF → RStore P → List (REvent P RF)
   | .assert label expr metadata, f, σ =>
       [.assert { factory := f, store := σ, label, expr, metadata }]
+  | .check label expr metadata, f, σ =>
+      [.check { factory := f, store := σ, label, expr, metadata }]
   | .assume label expr metadata, f, σ =>
       [.assume { factory := f, store := σ, label, expr, metadata }]
   | .cover label expr metadata, f, σ =>
       [.cover { factory := f, store := σ, label, expr, metadata }]
-  | _, _, _ => []
+  | .init .., _, _ | .set .., _, _ => []
 
 end -- public section
 

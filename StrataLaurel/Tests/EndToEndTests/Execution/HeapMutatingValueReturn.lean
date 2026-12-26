@@ -31,7 +31,7 @@ procedure runAll() entry
 {
   var c: Container := new Container;
   var r: int := setAndReturn(c, 3);
-  assert r == 3
+  check r == 3
 };
 #end
 
@@ -106,7 +106,7 @@ procedure runAll() entry
 {
   var c: Container := new Container;
   var r: int := shortFormSetAndReturn(c, 3);
-  assert r == 3
+  check r == 3
 };
 #end
 
@@ -162,7 +162,7 @@ procedure bumpCaller()
   var seen: int := other#value;
   var r: Result<int, bool> := bump(c);
   // `bump` may change only `c`, so `other` is untouched across the call.
-  assert other#value == seen
+  check other#value == seen
 };
 procedure runAll() entry
   opaque

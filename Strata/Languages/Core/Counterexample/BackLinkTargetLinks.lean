@@ -80,23 +80,36 @@ variable {T : List (Stmt Expression Command) → Option (List (Stmt Expression C
     (o : BackLinkOutcome Expression Command) : BackLinkOutcome Expression Command :=
   let r := cert.liftOutcome st o
   match r.claim with
-  | none => r
-  | some (c, f) =>
-    if check (fuel f) c then ⟨r.slices, some (c, fuel f)⟩
+  | .unconfirmed _ => r
+  | .confirmed c f =>
+    if check (fuel f) c then ⟨r.slices, .confirmed c (fuel f)⟩
     else match r.slices with
       | [] => .empty
-      | s :: rest => ⟨s :: rest, none⟩
+      | s :: rest => ⟨s :: rest, .unconfirmed .notGenuine⟩
+
+/-- `liftChecked` with a check run from the steps of work it is given (`WorkCheck`): the outcome,
+    and the steps the check leaves (all of them when there is no claim to check). -/
+@[expose] def liftCheckedW (cert : ExactCert T V' V) (fuel : Nat → Nat) (check : WorkCheck)
+    (st : List (Stmt Expression Command)) (o : BackLinkOutcome Expression Command) (w : Nat) :
+    BackLinkOutcome Expression Command × Nat :=
+  let r := cert.liftOutcome st o
+  match r.claim with
+  | .unconfirmed _ => (r, w)
+  | .confirmed c f =>
+    let d := check (fuel f) c w
+    (if d.accepts then ⟨r.slices, .confirmed c (fuel f)⟩
+     else ⟨r.slices, .unconfirmed (.ofStop d.stop d.left)⟩, d.left)
 
 end ExactCert
 
-/-- The checked back-link of an exact certificate. -/
+/-- The checked back-link of an exact certificate, with a check run from the steps of work it
+    is given (`WorkCheck`). -/
 @[expose] def checkedExactBackLink {T : List (Stmt Expression Command) → Option (List (Stmt
     Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
-    (fuel : Nat → Nat) (check : Nat → CexA Expression Command → Bool) :
-    BackLink Expression Command Command where
+    (fuel : Nat → Nat) (check : WorkCheck) : WorkLink where
   name := name
-  lift := cert.liftChecked fuel check
+  liftW := cert.liftCheckedW fuel check
 
 /-- **The walk-decided back-link of an exact phase**: its certificate's translation
     checked by `check` (at `walkClaimFuel` of the translated fuel), guarded at an empty
@@ -106,27 +119,34 @@ end ExactCert
 @[expose] def exactCheckedBackLink {T : List (Stmt Expression Command) → Option (List (Stmt
     Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (name : String) (cert : ExactCert T V' V)
-    (check : Nat → CexA Expression Command → Bool)
-    (fallback : BackLink Expression Command Command) : BackLink Expression Command Command :=
+    (check : WorkCheck) (fallback : WorkLink) : WorkLink :=
   ((checkedExactBackLink name cert walkClaimFuel check).guardEmptyUnit.orElseIfEmpty
     fallback).preferClaim fallback
 
 /-- **The exact back-link of a phase at a target its certificate's claim transport does
     not cover**: a loop VC or a point check by the certificate's checked translation; an
     assertion or a declaration check by the direct back-link (a declaration check's unit
-    is its derived unit, which the phase does not change). -/
-@[expose] def exactCheckedTargetLink {T : List (Stmt Expression Command) → Option (List (Stmt
+    is its derived unit, which the phase does not change). At a loop VC or a point check the
+    checked translation and the runs of the fallback (`orElseIfEmpty`, `preferClaim`) share the
+    phase's `liftWorkBudget` steps in sequence, each from the steps the runs before it left. -/
+@[expose] def exactCheckedTargetLink [LiftWorkBudget] {T : List (Stmt Expression Command) → Option
+    (List (Stmt
     Expression Command))}
     {Tgt : Type} {V' V : CexValidity Tgt} (π : String → Option Procedure) (name : String)
     (cert : ExactCert T V' V) : Target → BackLink Expression Command Command
-  | .loopVC id => exactCheckedBackLink name cert (loopVCRun π id) (directLoopVCBackLink π id name)
-  | .atPoint id => exactCheckedBackLink name cert (pointRun π id) (directPointBackLink π id name)
+  | .loopVC id =>
+    (exactCheckedBackLink name cert (loopVCWorkCheck π id)
+      (directCheckedWorkLink name (loopVCWorkCheck π id))).at liftWorkBudget
+  | .atPoint id =>
+    (exactCheckedBackLink name cert (pointWorkCheck π id)
+      (directCheckedWorkLink name (pointWorkCheck π id))).at liftWorkBudget
   | t => directTargetBackLink π name t
 
 /-- **The exact back-link of a phase at a target**: the replay-free certificate link for an
     assertion (with the direct link where it translates nothing), `exactCheckedTargetLink`
     otherwise. -/
-@[expose] def exactTargetBackLink {T : List (Stmt Expression Command) → Option (List (Stmt
+@[expose] def exactTargetBackLink [LiftWorkBudget] {T : List (Stmt Expression Command) → Option
+    (List (Stmt
     Expression Command))}
     (π : String → Option Procedure) (name : String)
     (cert : ExactCert T (genuineFeasible π) (genuineFeasible π)) :
@@ -180,16 +200,19 @@ end ExactCert
 @[expose] def exactTransportBackLink {T : List (Stmt Expression Command) → Option (List (Stmt
     Expression Command))} (π : String → Option Procedure) (name : String)
     (certT : ExactCert T (genuineFeasibleT π) (genuineFeasibleT π))
-    (fallback : BackLink Expression Command Command) : BackLink Expression Command Command :=
-  ((exactBackLink name certT).guardEmptyUnit.orElseIfEmpty fallback).preferClaim fallback
+    (fallback : WorkLink) : WorkLink :=
+  ((WorkLink.ofLink (exactBackLink name certT).guardEmptyUnit).orElseIfEmpty fallback).preferClaim
+    fallback
 
 /-- **The exact back-link of a phase at a target, with replay-free claims at every target its
     certificates cover**: the certificate link of `cert` for an assertion (with the direct link
     where it translates nothing), the translation of `certT` for a loop VC or a point check
     (`exactTransportBackLink`, with the direct link of the target as fallback), and the direct
     link for a declaration check (its unit is its derived unit, which the phase does not
-    change). -/
-@[expose] def exactTransportTargetLink {T : List (Stmt Expression Command) → Option (List (Stmt
+    change). At a loop VC or a point check the runs of the fallback share the phase's
+    `liftWorkBudget` steps in sequence, the second from the steps the first left. -/
+@[expose] def exactTransportTargetLink [LiftWorkBudget] {T : List (Stmt Expression Command) → Option
+    (List (Stmt
     Expression Command))}
     (π : String → Option Procedure) (name : String)
     (cert : ExactCert T (genuineFeasible π) (genuineFeasible π))
@@ -197,29 +220,38 @@ end ExactCert
     Target → BackLink Expression Command Command
   | .assert a =>
     (exactBackLink name cert).guardEmptyUnit.orElseIfEmpty (directAssertionBackLink π a name)
-  | .loopVC id => exactTransportBackLink π name certT (directLoopVCBackLink π id name)
-  | .atPoint id => exactTransportBackLink π name certT (directPointBackLink π id name)
+  | .loopVC id =>
+    (exactTransportBackLink π name certT
+      (directCheckedWorkLink name (loopVCWorkCheck π id))).at liftWorkBudget
+  | .atPoint id =>
+    (exactTransportBackLink π name certT
+      (directCheckedWorkLink name (pointWorkCheck π id))).at liftWorkBudget
   | t => directTargetBackLink π name t
 
 /-! ## `insertLoopInvariantAsserts`: from an inserted assertion to its loop VC -/
 
-/-- The label of an `assert` command. -/
+/-- The label of an `assert` or `check` command. -/
 @[expose] def assertLabel? : Statement → Option String
-  | .cmd (.cmd (.assert l _ _)) => some l
-  | _ => none
+  | .cmd (.cmd (.assert l _ _)) | .cmd (.cmd (.check l _ _)) => some l
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- The label of an `assert` or `assume` command. -/
+/-- The label of an `assert`, `check` or `assume` command. -/
 @[expose] def checkLabel? : Statement → Option String
-  | .cmd (.cmd (.assert l _ _)) | .cmd (.cmd (.assume l _ _)) => some l
-  | _ => none
+  | .cmd (.cmd (.assert l _ _)) | .cmd (.cmd (.check l _ _)) | .cmd (.cmd (.assume l _ _)) =>
+    some l
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+  | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- The id (label and metadata) of an `assert` command. -/
+/-- The id (label and metadata) of an `assert` or `check` command. -/
 @[expose] def assertId? : Statement → Option (AssertId Expression)
-  | .cmd (.cmd (.assert l _ md)) => some { label := l, md := md }
-  | _ => none
+  | .cmd (.cmd (.assert l _ md)) | .cmd (.cmd (.check l _ md)) => some { label := l, md := md }
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- Is `s` a check the phase inserted: an `assert` or `assume` with a label the phase reserves,
-    which, for an `assert`, is not an obligation of the phase's input (`isInput`, by id)? -/
+/-- Is `s` a check the phase inserted: an `assert`, `check` or `assume` with a label the phase
+    reserves, which, for an `assert` or `check`, is not an obligation of the phase's input
+    (`isInput`, by id)? -/
 @[expose] def insertedCheck (isInput : AssertId Expression → Bool) (s : Statement) : Bool :=
   (checkLabel? s).any loopInvExt && !(assertId? s).any isInput
 
@@ -294,13 +326,14 @@ guard and measure are re-checked, the loop).  The well-formedness checks of cont
 functions, and the termination checks of `termCheck`, are lemmas, not assertions of a
 procedure, so no target rewrite maps to them. -/
 
-/-- The expression of an `assert` command. -/
+/-- The expression of an `assert` or `check` command. -/
 @[expose] def assertExpr? : Statement → Option Expression.Expr
-  | .cmd (.cmd (.assert _ e _)) => some e
-  | _ => none
+  | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _)) => some e
+  | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => none
 
-/-- Is `s` a check `precondElim` inserted: an `assert` with a label of the shape the phase
-    gives, that is not an obligation of the phase's input (`isInput`, by id)? -/
+/-- Is `s` a check `precondElim` inserted: an `assert` or `check` with a label of the shape the
+    phase gives, that is not an obligation of the phase's input (`isInput`, by id)? -/
 @[expose] def insertedPrecondCheck (isInput : AssertId Expression → Bool) (s : Statement) :
     Bool :=
   (assertLabel? s).any precondElimExt && !(assertId? s).any isInput

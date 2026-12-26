@@ -23,10 +23,12 @@ set_option hygiene false in
 /-- `bridge_close X` (`X` = `dBridge`, `feasBridge`, `stopBridge` or `coBridge`, the lemma
     prefix of a bridge predicate): close the bridge goal for a `ReplayM` program by the `X_…`
     lemmas and the local hypotheses, at reducible transparency, unfolding `resolveGuard` and
-    `Calls.runAbstractCallee`. -/
+    `Calls.runAbstractCallee` and the unmetered `InterpMeter`. -/
 macro "bridge_close " b:ident : tactic => do
   let n (s : String) := Lean.mkIdent (b.getId.appendAfter s)
   `(tactic| repeat' with_reducible first
+    | simp only [InterpMeter.evalE_unmetered, InterpMeter.tick_unmetered]
+    | simp only [Calls.evalListE_unmetered]
     | apply $(n "_pure")
     | apply $(n "_throw")
     | apply $(n "_choose")

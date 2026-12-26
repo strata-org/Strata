@@ -20,7 +20,7 @@ spec {
   ensures [bad]: (forall q : int :: int.lt(q, x));
 }
 {
-  assert [good_assert]: (forall l : int :: !(l == int.add(l, 1)));
+  check [good_assert]: (forall l : int :: !(l == int.add(l, 1)));
   r := int.add(x, 1);
 };
 #end
@@ -42,8 +42,8 @@ spec {
   ensures [f_and_g]: int.lt(r, 0);
 }
 {
-  assert [trigger_assert]: int.gt(f(x), 0);
-  assert [multi_trigger_assert]: forall y : int :: int.lt(g(x, y), f(x));
+  check [trigger_assert]: int.gt(f(x), 0);
+  check [multi_trigger_assert]: forall y : int :: int.lt(g(x, y), f(x));
   r := g(f(x), x);
 };
 #end
@@ -73,6 +73,7 @@ Model:
 /--
 info: [Strata.Core] Type checking succeeded.
 
+[warning] dropped a trigger group: in the trigger group {f(x)}, no pattern of the group mentions the bound variable y
 ---
 info:
 Obligation: trigger_assert

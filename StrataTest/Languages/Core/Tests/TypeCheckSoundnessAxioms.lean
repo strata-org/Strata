@@ -7,11 +7,13 @@ module
 
 import Strata.Languages.Core.Typing.Soundness
 import Strata.Languages.Core.Typing.TypeCheckProgress
+import Strata.DL.Imperative.CFGDominatorsCorrect
 
 /-! # Axioms of the Core typechecker soundness and progress theorems
 
-Each theorem depends only on the standard axioms `propext`, `Classical.choice` and `Quot.sound`;
-a change in the axioms of any of them fails this test. -/
+The correctness theorems of `computeDominators` (`computeDominators_correct`, `domSound`) are
+pinned too. Each theorem depends only on the standard axioms `propext`, `Classical.choice` and
+`Quot.sound`; a change in the axioms of any of them fails this test. -/
 
 /--
 info: 'Core.typeCheck_sound' depends on axioms:
@@ -96,6 +98,20 @@ info: 'Core.Procedure.typeCheck_sound_output' depends on axioms:
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Core.Procedure.typeCheck_sound_output
+
+/--
+info: 'Imperative.CFG.computeDominators_correct' depends on axioms:
+[propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Imperative.CFG.computeDominators_correct
+
+/--
+info: 'Imperative.CFG.domSound' depends on axioms:
+[propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Imperative.CFG.domSound
 
 /--
 info: 'Core.Program.typeCheckIn_sound_output' depends on axioms:
@@ -260,11 +276,10 @@ info: Core.Program.typeCheck.go_sound_output : ∀ (program : Core.Program) (C :
                       (∀ (c : Lambda.LConst), c.isPrimitive = true → c.ty.knownInstance C.knownTypes = true) →
                         Core.AmbientTypesKnown C.knownTypes Env →
                           program.CFGAnalysesCorrect →
-                            (∃ C',
-                                Core.TypeSpec.DeclsWellTyped { decls := out }
-                                  (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
-                                  (Lambda.TEnv.context Env).dealias.types out C') ∧
-                              Core.TypeSpec.DeclsNamesWF { decls := out } out
+                            ∃ C',
+                              Core.TypeSpec.DeclsWellTyped { decls := out }
+                                (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
+                                (Lambda.TEnv.context Env).dealias.types out C'
 -/
 #guard_msgs (whitespace := lax) in
 #check @Core.Program.typeCheck.go_sound_output
@@ -287,10 +302,8 @@ info: Core.Procedure.typeCheck_sound_output : ∀ (C : Core.Expression.TyContext
                         Core.AmbientTypesKnown C.knownTypes Env →
                           proc.CFGAnalysesCorrect →
                             Core.TypeSpec.ProcWellTyped (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
-                                (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
-                                (Lambda.TEnv.context Env).dealias.types proc' ∧
-                              Core.TypeSpec.ProcNamesWF (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
-                                proc'
+                              (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
+                              (Lambda.TEnv.context Env).dealias.types proc'
 -/
 #guard_msgs (whitespace := lax) in
 #check @Core.Procedure.typeCheck_sound_output
@@ -316,11 +329,9 @@ info: Core.Procedure.typeCheckIn_sound_output : ∀ (scope progSigs : Thunk (Std
                             Core.AmbientTypesKnown C.knownTypes Env →
                               proc.CFGAnalysesCorrect →
                                 Core.TypeSpec.ProcWellTyped
-                                    (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
-                                    (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
-                                    (Lambda.TEnv.context Env).dealias.types proc' ∧
-                                  Core.TypeSpec.ProcNamesWF
-                                    (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p) proc'
+                                  (Core.Program.resolveSigs (Lambda.TEnv.context Env).aliases p)
+                                  (Lambda.LContext.resolveTable (Lambda.TEnv.context Env).aliases C)
+                                  (Lambda.TEnv.context Env).dealias.types proc'
 -/
 #guard_msgs (whitespace := lax) in
 #check @Core.Procedure.typeCheckIn_sound_output

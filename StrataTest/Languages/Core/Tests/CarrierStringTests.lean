@@ -67,11 +67,11 @@ function k(s : u32String) : int;
 function e(s : string, t : smtString) : int;
 procedure P()
 {
-  assert [cp]: f(cp"a😀\u{d800}") == f(cp"\x{10ffff}\u{30000}");
-  assert [u16]: g(u16"a😀\u{d800}") == g(u16"\x{ffff}\x{d83d}");
-  assert [u8]: h(u8"café") == h(u8"\x{ff}\x{80}");
-  assert [u32]: k(u32"\x{ffffffff}😀") == k(u32"\u{d800}");
-  assert [smt]: e("a", "\u{2ffff}") == 0;
+  check [cp]: f(cp"a😀\u{d800}") == f(cp"\x{10ffff}\u{30000}");
+  check [u16]: g(u16"a😀\u{d800}") == g(u16"\x{ffff}\x{d83d}");
+  check [u8]: h(u8"café") == h(u8"\x{ff}\x{80}");
+  check [u32]: k(u32"\x{ffffffff}😀") == k(u32"\u{d800}");
+  check [smt]: e("a", "\u{2ffff}") == 0;
 };
 #end
 
@@ -88,11 +88,11 @@ function k (s : u32String) : int;
 function e (s : smtString, t : smtString) : int;
 procedure P ()
 {
-  assert [cp]: f(cp"a😀\u{d800}") == f(cp"\u{10ffff}\u{30000}");
-  assert [u16]: g(u16"a😀\u{d800}") == g(u16"\u{ffff}\u{d83d}");
-  assert [u8]: h(u8"café") == h(u8"\x{ff}\x{80}");
-  assert [u32]: k(u32"\x{ffffffff}😀") == k(u32"\x{d800}");
-  assert [smt]: e("a", "\u{2ffff}") == 0;
+  check [cp]: f(cp"a😀\u{d800}") == f(cp"\u{10ffff}\u{30000}");
+  check [u16]: g(u16"a😀\u{d800}") == g(u16"\u{ffff}\u{d83d}");
+  check [u8]: h(u8"café") == h(u8"\x{ff}\x{80}");
+  check [u32]: k(u32"\x{ffffffff}😀") == k(u32"\x{d800}");
+  check [smt]: e("a", "\u{2ffff}") == 0;
 };
 -/
 #guard_msgs in
@@ -305,10 +305,10 @@ private def everyOpText : String := Id.run do
   let mut body := ""
   for cs in Core.StrCarrierSpecs do
     for op in Core.StrOpSpecs do
-      body := body ++ s!"  assert [{cs.surfacePrefix}_{op.surface}]: \
+      body := body ++ s!"  check [{cs.surfacePrefix}_{op.surface}]: \
         {call cs (param cs.leanPrefix).1 op};\n"
   for spec in Core.StrExtraSpecs do
-    body := body ++ s!"  assert [{spec.carrier}_{spec.surface}]: {callExtra spec};\n"
+    body := body ++ s!"  check [{spec.carrier}_{spec.surface}]: {callExtra spec};\n"
   return s!"program Core;\n\nprocedure P ({params}, i : int)\n\{\n{body}};\n"
 
 /-- The names of the operators `p` applies. -/
@@ -464,21 +464,21 @@ spec {
 };
 procedure Lits()
 {
-  assert [evaluated]: cpstr.len(cp"a😀\u{e0001}") == 3 && u16str.len(u16"a😀") == 3;
+  check [evaluated]: cpstr.len(cp"a😀\u{e0001}") == 3 && u16str.len(u16"a😀") == 3;
   assume [h]: f(cp"a\u{e0001}b") == 1;
-  assert [overCp]: f(cp"a\u{e0001}b") == 1;
+  check [overCp]: f(cp"a\u{e0001}b") == 1;
 };
 procedure Conversions()
 {
-  assert [utf8Len]: u8str.len(cpstr.encode_utf8(cp"é😀")) == 6;
-  assert [roundTrip]: cpstr.cast_smt(str.widen_cp("a\u{d800}")) == "a\u{d800}";
-  assert [outside]: cpstr.cast_smt(cp"\u{30000}") == "";
-  assert [passSurrogate]: u8str.decode_utf8_pass(u8"\x{ed}\x{a0}\x{80}") == cp"\u{d800}";
-  assert [passBad]: u8str.decode_utf8_pass(u8"\x{ff}") == cp"\u{fffd}";
+  check [utf8Len]: u8str.len(cpstr.encode_utf8(cp"é😀")) == 6;
+  check [roundTrip]: cpstr.cast_smt(str.widen_cp("a\u{d800}")) == "a\u{d800}";
+  check [outside]: cpstr.cast_smt(cp"\u{30000}") == "";
+  check [passSurrogate]: u8str.decode_utf8_pass(u8"\x{ed}\x{a0}\x{80}") == cp"\u{d800}";
+  check [passBad]: u8str.decode_utf8_pass(u8"\x{ff}") == cp"\u{fffd}";
 };
 procedure Unrelated()
 {
-  assert [plain]: str.len("ab") == 2;
+  check [plain]: str.len("ab") == 2;
 };
 #end
 
@@ -498,7 +498,7 @@ private def mixed : StrataDDM.Program :=
 program Core;
 procedure M(t : u16String)
 {
-  assert [mixed]: cpstr.len(t) == 0;
+  check [mixed]: cpstr.len(t) == 0;
 };
 #end
 
@@ -514,17 +514,16 @@ First mismatch: cpString with u16String.
 
 -- `evaluated` is decided by evaluating the functions on their literals, and `overCp`, equal to
 -- the assumption `h` before it on its path, without a solver. `lenSum` (over the parameters
--- `s : cpString` and `t : u16String`) has values of those types in its obligation, which the
--- SMT encoder refuses until it encodes those carriers (stage 3): it gets an encoding error, and
--- `plain` still reaches the solver. In `Conversions`, each call
+-- `s : cpString` and `t : u16String`) has values of those types in its obligation, which
+-- `stringsToSmt` writes as SMT-LIB strings: it passes, and so does `plain`. In `Conversions`, each call
 -- of a conversion with a precondition (`cpstr.encode_utf8` needs `scalar`, `cpstr.cast_smt`
 -- needs `in_smt`, `u8str.decode_utf8_pass` needs `wf_utf8_pass`) gets the obligation
 -- `…_calls_…`: those of `utf8Len`, `roundTrip` and `passSurrogate` (the bytes of U+D800, which
 -- `surrogatepass` reads) hold and the assertions are evaluated. U+30000 is not in SMT-LIB's
 -- alphabet, and `0xFF` starts no UTF-8 sequence, where CPython's `surrogatepass` raises, so the
 -- preconditions of `outside` and `passBad` fail, and each call, which the evaluator does not
--- fold outside its precondition, leaves the conversion in the assertion, which the encoder
--- refuses.
+-- fold outside its precondition, leaves the conversion in the assertion. Neither does
+-- `stringsToSmt`, which reads the call through an uninterpreted function: both are unknown.
 /--
 info:
 
@@ -540,7 +539,7 @@ Result obtained during evaluation.
 info:
 Obligation: lenSum
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string type u16String has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ✅ pass
 
 Obligation: evaluated
 Property: assert
@@ -572,7 +571,7 @@ Result: ❌ fail
 
 Obligation: outside
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string function CpStr.CastSmt has no SMT encoding yet
+Result: ❓ unknown
 
 Obligation: assert_passSurrogate_calls_U8Str.DecodeUtf8Pass_0
 Property: assert
@@ -588,7 +587,7 @@ Result: ❌ fail
 
 Obligation: passBad
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the string type cpString has no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: plain
 Property: assert
@@ -603,7 +602,7 @@ program Core;
 procedure P(s : string)
 {
   assume [h]: str.ascii(s);
-  assert [asciiLatin1]: str.latin1(s);
+  check [asciiLatin1]: str.latin1(s);
 };
 procedure C(s : string)
 {
@@ -613,7 +612,7 @@ procedure C(s : string)
 };
 procedure Unrelated()
 {
-  assert [plain]: str.len("ab") == 2;
+  check [plain]: str.len("ab") == 2;
 };
 #end
 
@@ -649,30 +648,31 @@ datatype Box () { MkBox(v : cpString) };
 datatype Pair () { MkPair(a : Box, n : int) };
 procedure Two(a : Box, b : Box)
 {
-  assert [boxEq]: a == b;
+  check [boxEq]: a == b;
 };
 procedure Nested(p : Pair, q : Pair)
 {
-  assert [nestedEq]: p == q;
+  check [nestedEq]: p == q;
 };
 procedure Unrelated()
 {
-  assert [plain]: str.len("ab") == 2;
+  check [plain]: str.len("ab") == 2;
 };
 #end
 
 -- A datatype holding a string of another carrier, directly (`Box`) or through another datatype
--- (`Pair`), is refused as that string type is: its obligations get an encoding error, and the
--- program's other obligations their verdicts.
+-- (`Pair`), is translated by `stringsToSmt`, its fields written as SMT-LIB strings: its
+-- obligations are decided, and a variable of it is constrained by its membership predicate, so
+-- a counterexample is one of source values and reported.
 /--
 info:
 Obligation: boxEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Box holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❌ fail
 
 Obligation: nestedEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Pair holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❌ fail
 
 Obligation: plain
 Property: assert
@@ -689,22 +689,23 @@ datatype Forest { FNil(), FCons(head : Tree, tail : Forest, tag : cpString) };
 datatype IntList { INil(), ICons(hd : int, tl : IntList) };
 procedure Trees(t : Tree, u : Tree)
 {
-  assert [treeEq]: t == u;
+  check [treeEq]: t == u;
 };
 procedure Ints(l : IntList, m : IntList)
 {
   assume [same]: l == m;
-  assert [intsEq]: m == l;
+  check [intsEq]: m == l;
 };
 #end
 
 -- `Tree` holds a `cpString` only through `Forest`, declared after it in the same mutual block,
--- so it is refused too; a recursive datatype with no such string, `IntList`, is encoded.
+-- so it is read as holding one too; a recursive datatype with no such string, `IntList`, is
+-- encoded as it is.
 /--
 info:
 Obligation: treeEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Tree holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: intsEq
 Property: assert
@@ -722,40 +723,41 @@ datatype Table () { MkTable(m : Map int Box) };
 datatype Opt (a : Type) { None(), Some(v : a) };
 procedure Recursive(a : SList, b : SList)
 {
-  assert [listEq]: a == b;
+  check [listEq]: a == b;
 };
 procedure ThroughMap(t : Table, u : Table)
 {
-  assert [tableEq]: t == u;
+  check [tableEq]: t == u;
 };
 procedure ThroughArg(o : Opt Box, p : Opt Box)
 {
-  assert [optBoxEq]: o == p;
+  check [optBoxEq]: o == p;
 };
 procedure Clean(o : Opt int, p : Opt int)
 {
   assume [same]: o == p;
-  assert [optIntEq]: p == o;
+  check [optIntEq]: p == o;
 };
 #end
 
 -- A datatype holds a string of another carrier through a recursive field (`SList`), through
 -- the argument of a type constructor in a field (`Table`), or through a type argument
--- (`Opt Box`), and each is refused; an instance of the same generic datatype without such a
--- string (`Opt int`) is encoded.
+-- (`Opt Box`), and each obligation over it is decided: `SList` and `Table` are translated, and so
+-- is the instance `Opt Box` of the generic `Opt`, at the translated `Box`; an instance without such
+-- a string (`Opt int`) is encoded as it is.
 /--
 info:
 Obligation: listEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type SList holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: tableEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type Table holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: optBoxEq
 Property: assert
-Result: 🚨 SMT Encoding Error! SMT encoding: the type (Opt Box) holds strings of a type with no SMT encoding yet; only SMT-LIB's strings (smtString) are encoded
+Result: ❓ unknown
 
 Obligation: optIntEq
 Property: assert
@@ -763,6 +765,37 @@ Result: ✅ pass
 -/
 #guard_msgs in
 #eval Core.verify boxedGraph (options := Core.VerifyOptions.quiet)
+
+private def keptBoxed : StrataDDM.Program :=
+#strata
+program Core;
+datatype Box () { MkBox(v : cpString, f : cpString -> int) };
+datatype Pair () { MkPair(a : Box, n : int) };
+datatype Tree { Leaf(n : int), Node(kids : Forest) }
+datatype Forest { FNil(), FCons(head : Tree, tail : Forest, tag : Box) };
+procedure Two(a : Box, b : Box)
+{
+  check [boxEq]: a == b;
+};
+procedure Nested(p : Pair, q : Pair)
+{
+  check [nestedEq]: p == q;
+};
+procedure Trees(t : Tree, u : Tree)
+{
+  check [treeEq]: t == u;
+};
+#end
+
+-- A datatype `stringsToSmt` keeps as it is (`Box`, whose field `cpString -> int` is one at which
+-- equality is not decided on the encodings) fails the run: no obligation, those over `Pair` or
+-- `Tree` (through `Forest`, declared after it in the same mutual block) included, gets a
+-- verdict.
+/--
+error: stringsToSmt: these declarations hold, or read, a value of a string type other than SMT-LIB's that the phase cannot translate: Box
+-/
+#guard_msgs in
+#eval Core.verify keptBoxed (options := Core.VerifyOptions.quiet)
 
 -- A nondeterministic slot of each string type gets that type's empty string as its default in
 -- the Core interpreter, as `string` does.

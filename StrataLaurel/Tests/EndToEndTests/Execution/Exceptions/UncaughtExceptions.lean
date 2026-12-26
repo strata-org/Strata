@@ -137,7 +137,7 @@ procedure callsUnknown() returns (r: int)
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
 #strata
 program Laurel;
-procedure check(x: int)
+procedure |check|(x: int)
   throws (e: int)
   opaque
   throwsOn x < 0 { }
@@ -150,7 +150,7 @@ procedure callsVoid(y: int)
   requires y >= 0
   opaque
 {
-  check(y)
+  |check|(y)
 };
 #end
 
@@ -438,7 +438,7 @@ procedure escapesThroughSharedDescendant(pick: bool)
   try {
     if pick then { throw c } else { throw b2 }
   } catch e when e is B2 {
-    assert true
+    check true
   }
 };
 
@@ -455,7 +455,7 @@ procedure escapesThroughSharedDescendantFalse(pick: bool)
   try {
     if pick then { throw c } else { throw b2 }
   } catch e when e is B2 {
-    assert true
+    check true
   }
 };
 #end
@@ -503,7 +503,7 @@ procedure parameterEscape(h: H, c: C, b4: B4, k: int)
       else { if k == 1 then { throw b4 } else { throw h#b } }
     } catch e when e is B4 { throw c };
     if k == 5 then { throw a2 }
-  } catch e { assert e is A }
+  } catch e { check e is A }
 };
 #end
 
@@ -605,7 +605,7 @@ procedure readAtArmType() entry opaque modifies * {
   } catch c when c is MyEx {
     r := (c as MyEx)#code
   };
-  assert r == 5
+  check r == 5
 };
 #end
 
@@ -631,7 +631,7 @@ procedure readUncast() entry opaque modifies * {
     var n: MyEx := c;
     r := n#code
   };
-  assert r == 5
+  check r == 5
 };
 procedure readMultiCatch() entry opaque modifies * {
   var r: int := 0;
@@ -644,7 +644,7 @@ procedure readMultiCatch() entry opaque modifies * {
   } catch c when c is MyEx || c is OtEx {
     r := c#code
   };
-  assert r == 5
+  check r == 5
 };
 procedure rethrowMultiCatchRun() entry opaque modifies * {
   var r: int := 0;
@@ -657,7 +657,7 @@ procedure rethrowMultiCatchRun() entry opaque modifies * {
       throw m
     } catch c when c is MyEx || c is OtEx { throw c } catch c2 { r := 2 }
   } catch d { r := d#code };
-  assert r == 1
+  check r == 1
 };
 #end
 
@@ -776,7 +776,7 @@ procedure thrower(x: int) returns (r: int)
 procedure stopsAtCall() entry opaque {
   var y: int := thrower(-1);
 //              ^^^^^^^^^^^ error: call does not throw an uncaught 'int' does not hold
-  assert y == -1
+  check y == -1
 };
 #end
 
@@ -812,6 +812,6 @@ procedure handles() entry opaque {
   } catch c {
     y := c
   };
-  assert y == 42
+  check y == 42
 };
 #end

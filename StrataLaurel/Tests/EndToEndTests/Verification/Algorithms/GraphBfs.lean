@@ -62,15 +62,15 @@ procedure bfs(adj: Sequence<Sequence<int>>, src: int) returns (vis: Sequence<boo
   while (head < seqLength(queue))
     invariant 0 <= head
     invariant head <= seqLength(queue)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
 // desired: verifies
     invariant seqLength(v0) == n
     invariant seqLength(p0) == n
     invariant seqSelect(v0, src)
-//            ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^ error: loop invariant 4 on entry could not be proved
 // desired: verifies
     invariant justified(adj, v0, p0, src)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 on entry could not be proved
 // desired: verifies
     invariant queueValid(queue, n)
   {
@@ -83,7 +83,7 @@ procedure bfs(adj: Sequence<Sequence<int>>, src: int) returns (vis: Sequence<boo
       invariant seqLength(p0) == n
       invariant seqSelect(v0, src)
       invariant justified(adj, v0, p0, src)
-//              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: verifies
       invariant queueValid(queue, n)
     {
@@ -155,13 +155,13 @@ procedure bfs(adj: Sequence<Sequence<int>>, src: int) returns (vis: Sequence<boo
   while (head < seqLength(queue))
     invariant 0 <= head
     invariant head <= seqLength(queue)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
     invariant seqLength(v0) == n
     invariant seqLength(p0) == n
     invariant seqSelect(v0, src)
-//            ^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^ error: loop invariant 4 on entry could not be proved
     invariant justified(adj, v0, p0, src)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 on entry could not be proved
     invariant queueValid(queue, n)
   {
     var u: int := seqSelect(queue, head);
@@ -173,7 +173,7 @@ procedure bfs(adj: Sequence<Sequence<int>>, src: int) returns (vis: Sequence<boo
       invariant seqLength(p0) == n
       invariant seqSelect(v0, src)
       invariant justified(adj, v0, p0, src)
-//              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
       invariant queueValid(queue, n)
     {
       var w: int := seqSelect(seqSelect(adj, u), k);

@@ -48,6 +48,6 @@ procedure caller(c: C)
   var x: int := 0;
   var y: int := 0;
   assign x, y := writes2(c, readsField(c));
-  assert x == 1
+  check x == 1
 };
 #end

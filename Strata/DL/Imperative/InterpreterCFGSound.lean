@@ -94,9 +94,9 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
     obtain ⟨rfl, rfl⟩ := hrun
     have hs : StepCFGGE P E (ICFGConfig.abs F (.atBlock g t ρ), γ)
         (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.inBlock g t _ _ ρ), γ) :=
-      StepCFGStateE.fetch (s := (_, γ)) ‹_›
+      StepCFGGeneric.fetch (m := (_, γ)) ‹_›
     exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
-  · simp only [stepInterpCFG] at hrun
+  · simp only [stepInterpCFG, InterpMeter.evalE_unmetered] at hrun
     have hg := fun {c r : P.Expr}
         (hb : InterpLang.boundedEval (P := P) fuel ρ.factory ρ.store.get c = some r) =>
       BoundedEvalSoundAt.guard hEvalBridge hds (hfac ▸ hb)
@@ -112,19 +112,39 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
       · have hs : StepCFGGE P E
             (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ), γ)
             (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g tl ρ), γ) :=
-          StepCFGStateE.goto_true (s := (_, γ)) ((hg ‹_›).1 ‹_›)
+          StepCFGGeneric.goto_true (m := (_, γ)) ((hg ‹_›).1 ‹_›)
         exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
       · have hs : StepCFGGE P E
             (ICFGConfig.abs F (.inBlock g t [] (.condGoto c tl el md) ρ), γ)
             (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g el ρ), γ) :=
-          StepCFGStateE.goto_false (s := (_, γ)) ((hg ‹_›).2 ‹_›)
+          StepCFGGeneric.goto_false (m := (_, γ)) ((hg ‹_›).2 ‹_›)
         exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+    | nondetGoto tl el md =>
+      simp only [obs.run_bind] at hrun
+      split at hrun
+      · rename_i v st₁ hch
+        have htr := (obs.choose_sound _ _ _ _ _ _ _ hch).2
+        have hγ₁ := gobs.choose_keeps F _ _ _ _ _ _ _ γ hch hγ
+        split at hrun <;> simp only [obs.run_pure, obs.run_bind, obs.branch_stuck, Prod.mk.injEq,
+          reduceCtorEq, false_and, Except.ok.injEq] at hrun
+        all_goals obtain ⟨rfl, rfl⟩ := hrun
+        · have hs : StepCFGGE P E
+              (ICFGConfig.abs F (.inBlock g t [] (.nondetGoto tl el md) ρ), γ)
+              (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g tl ρ), γ) :=
+            StepCFGGeneric.nondet_true (m := (_, γ))
+          exact ⟨⟨[], γ, by simp [htr], hs, hγ₁⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+        · have hs : StepCFGGE P E
+              (ICFGConfig.abs F (.inBlock g t [] (.nondetGoto tl el md) ρ), γ)
+              (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.atBlock g el ρ), γ) :=
+            StepCFGGeneric.nondet_false (m := (_, γ))
+          exact ⟨⟨[], γ, by simp [htr], hs, hγ₁⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
+      · simp only [Prod.mk.injEq, reduceCtorEq, false_and] at hrun
     | finish md =>
       simp only [obs.run_pure, Prod.mk.injEq, Except.ok.injEq] at hrun
       obtain ⟨rfl, rfl⟩ := hrun
       have hs : StepCFGGE P E (ICFGConfig.abs F (.inBlock g t [] (.finish md) ρ), γ)
           (([] : List (IEvent P)).map (REvent.abs F)) (ICFGConfig.abs F (.terminal ρ), γ) :=
-        StepCFGStateE.finish (s := (_, γ))
+        StepCFGGeneric.finish (m := (_, γ))
       exact ⟨⟨[], γ, by simp, hs, hγ⟩, ⟨hds, hfac⟩, hPres _ _ _ hs hInv⟩
   · simp only [stepInterpCFG, obs.run_bind, obs.run_pure] at hrun
     split at hrun <;> simp only [Prod.mk.injEq, Except.ok.injEq, reduceCtorEq, false_and] at hrun
@@ -134,7 +154,7 @@ theorem stepInterpCFG_soundG [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
     have hs : StepCFGGE P E (ICFGConfig.abs F (.inBlock g t (c :: cs) tr ρ), γ)
         (revs.map (REvent.abs F))
         (ICFGConfig.abs F (.inBlock g t cs tr { ρ with store := σ' }), γ') :=
-      StepCFGStateE.step_cmd (s := (_, γ)) (r := (_, γ')) he
+      StepCFGGeneric.step_cmd (m := (_, γ)) (m' := (_, γ')) he
     exact ⟨⟨revs, γ', htr, hs, hγ'⟩, ⟨hd', hfac⟩, hPres _ _ _ hs hInv⟩
   · exact absurd rfl (hnt _)
 
@@ -196,6 +216,8 @@ private theorem stepCFGE_ofUnitG {EvalCmd : EvalCmdParamE P CmdT (Event P)}
   | step_cmd h => exact .step_cmd h
   | goto_true h => exact .goto_true h
   | goto_false h => exact .goto_false h
+  | nondet_true => exact .nondet_true
+  | nondet_false => exact .nondet_false
   | finish => exact .finish
 
 /-- **Per-step soundness of `stepInterpCFG`.**  One successful executable CFG step from a

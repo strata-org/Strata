@@ -87,6 +87,7 @@ def renameCmd (rigid : List TyIdentifier) (m : ScopeMap) (st : ScopeState) :
     (.cmd (.init x (.forAll (a :: as) ty) e md), m, st)
   | .cmd (.set x e md) => (.cmd (.set x (renameExprOrNondet m e) md), m, st)
   | .cmd (.assert l e md) => (.cmd (.assert l (renameExpr m e) md), m, st)
+  | .cmd (.check l e md) => (.cmd (.check l (renameExpr m e) md), m, st)
   | .cmd (.assume l e md) => (.cmd (.assume l (renameExpr m e) md), m, st)
   | .cmd (.cover l e md) => (.cmd (.cover l (renameExpr m e) md), m, st)
   -- `tyArgs` is not renamed: the type checker, which checks the renamed call, discards it.

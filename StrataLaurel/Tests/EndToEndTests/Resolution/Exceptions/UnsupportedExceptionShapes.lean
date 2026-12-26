@@ -63,7 +63,7 @@ procedure catchShadowsBinding()
   } catch c {
     var c: int := 5;
 //  ^^^^^^^^^^^^^^^ error: re-declaring the `catch` binding 'c' inside its handler is not allowed: it shadows the exception binding, which is almost always a mistake; rename the inner variable
-    assert c == 5
+    check c == 5
   }
 };
 #end
@@ -130,7 +130,7 @@ procedure propagatesUnrelated(pick: bool)
 //^ not-yet-implemented: an exception escaping this `try` is not yet supported here: the `try`'s exception type 'B' is unrelated to 'A'
     if pick then { throw d } else { throw b2 }
   } catch e when e is B2 {
-    assert true
+    check true
   }
 };
 #end
@@ -154,7 +154,7 @@ procedure handlesUnrelated(pick: bool)
   try {
     if pick then { throw d } else { throw b2 }
   } catch e {
-    assert true
+    check true
   }
 };
 #end

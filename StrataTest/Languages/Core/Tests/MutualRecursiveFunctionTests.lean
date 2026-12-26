@@ -41,10 +41,10 @@ spec {
   ensures true;
 }
 {
-  assert [zeroEven]: isEven(Zero()) == true;
-  assert [zeroNotOdd]: isOdd(Zero()) == false;
-  assert [oneOdd]: isOdd(Succ(Zero())) == true;
-  assert [oneNotEven]: isEven(Succ(Zero())) == false;
+  check [zeroEven]: isEven(Zero()) == true;
+  check [zeroNotOdd]: isOdd(Zero()) == false;
+  check [oneOdd]: isOdd(Succ(Zero())) == true;
+  check [oneNotEven]: isEven(Succ(Zero())) == false;
 };
 #end
 
@@ -125,9 +125,9 @@ spec {
   ensures true;
 }
 {
-  assert [leafSize]: treeSize(Leaf(42)) == 1;
-  assert [singleChild]: treeSize(Node(RCons(Leaf(1), RNil()))) == 1;
-  assert [twoChildren]: treeSize(Node(RCons(Leaf(1), RCons(Leaf(2), RNil())))) == 2;
+  check [leafSize]: treeSize(Leaf(42)) == 1;
+  check [singleChild]: treeSize(Node(RCons(Leaf(1), RNil()))) == 1;
+  check [twoChildren]: treeSize(Node(RCons(Leaf(1), RCons(Leaf(2), RNil())))) == 2;
 };
 
 procedure TestRoseTreeHavoc()
@@ -140,15 +140,15 @@ spec {
 
   havoc t;
   assume RoseTree..isLeaf(t);
-  assert [havocLeafSize]: treeSize(t) == 1;
+  check [havocLeafSize]: treeSize(t) == 1;
 
   havoc xs;
   assume RoseList..isRNil(xs);
-  assert [havocEmptyList]: listSize(xs) == 0;
+  check [havocEmptyList]: listSize(xs) == 0;
 
   havoc xs;
   assume xs == RCons(Leaf(5), RCons(Leaf(7), RNil()));
-  assert [havocTwoLeaves]: listSize(xs) == 2;
+  check [havocTwoLeaves]: listSize(xs) == 2;
 };
 #end
 
@@ -256,10 +256,10 @@ spec {
   ensures true;
 }
 {
-  assert [half0]: evenHalf(Zero()) == 0;
-  assert [half2]: evenHalf(Succ(Succ(Zero()))) == 1;
-  assert [half1]: oddHalf(Succ(Zero())) == 0;
-  assert [half3]: oddHalf(Succ(Succ(Succ(Zero())))) == 1;
+  check [half0]: evenHalf(Zero()) == 0;
+  check [half2]: evenHalf(Succ(Succ(Zero()))) == 1;
+  check [half1]: oddHalf(Succ(Zero())) == 0;
+  check [half3]: oddHalf(Succ(Succ(Succ(Zero())))) == 1;
 };
 
 procedure TestHalfHavoc()
@@ -271,7 +271,7 @@ spec {
   havoc n;
   assume isEven(n);
   assume MyNat..isZero(n);
-  assert [havocEvenZero]: evenHalf(n) == 0;
+  check [havocEvenZero]: evenHalf(n) == 0;
 };
 #end
 

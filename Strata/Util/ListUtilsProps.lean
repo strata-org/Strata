@@ -21,13 +21,26 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.Forall_mem_iff`, `List.Forall_append`, `List.Forall_flatMap`, `List.all_mono`,
   `List.forall_of_all_decide`
 * `List.Disjoint_app`, `List.Disjoint_Nodup_iff`
+* `List.eq_of_mem_of_nodup_fst` — members with the same first component are equal when first
+  components are distinct
 * `List.disjointB_eq_true_iff` — the Boolean `disjointB` decides `Disj`
 * `List.impAll_iff` — hypotheses taken one at a time are the hypothesis that each holds
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
+* `List.two_le_length_of_mem_of_ne` — a list with two distinct members has at least two elements
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
 * `List.mem_groupValuesByKey`, `List.of_mem_groupValuesByKey` — membership in `groupValuesByKey`
 * `List.foldl_push_map`, `List.foldl_fst_toList_of_push` — folds that push onto an array
+* `List.foldr_filter_of_drop`, `List.forIn_filter_of_drop`, `List.flatMap_filter_of_drop` — a fold,
+  a `forIn` loop or a `flatMap` on which the dropped elements act as the identity is unchanged by
+  the filter
+* `List.filter_getElem?_take`, `List.filter_take_exists`, `List.filter_getElem?_take_drop` —
+  the prefixes and suffixes of a filtered list are filtered prefixes and suffixes
+* `List.eq_take_append_of_suffix` — a list is a prefix followed by its suffix;
+  `List.eq_of_length_le_one` — the members of a list of at most one element are equal
+* `List.eq_of_append_cons_eq_of_not_mem` — the parts of two lists before a first `c` are equal
+* `List.eq_of_mem_of_filterMap_eq_some` — members a duplicate-free `filterMap` maps to one value
+  are equal
 -/
 
 public section
@@ -104,6 +117,20 @@ theorem List.Disjoint_cons_left {a : α} {l₁ l₂ : List α} :
     | inl he => exact h.1 (he ▸ hbl)
     | inr hm => exact h.2 hm hbl
 
+/-- Two members of a list without duplicate first components are equal when their first
+    components are. -/
+theorem List.eq_of_mem_of_nodup_fst {α β : Type _} :
+    ∀ {l : List (α × β)}, (l.map (·.1)).Nodup → ∀ {a b : α × β}, a ∈ l → b ∈ l → a.1 = b.1 →
+      a = b
+  | [], _, _, _, ha, _, _ => absurd ha List.not_mem_nil
+  | c :: l, hnd, a, b, ha, hb, h => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases List.mem_cons.1 ha with h1 | h1 <;> rcases List.mem_cons.1 hb with h2 | h2
+    · rw [h1, h2]
+    · subst h1; exact absurd ⟨b, h2, h.symm⟩ hnd.1
+    · subst h2; exact absurd ⟨a, h1, h⟩ hnd.1
+    · exact List.eq_of_mem_of_nodup_fst hnd.2 h1 h2 h
+
 /-- `List.disjointB` decides `List.Disj`. -/
 theorem List.disjointB_eq_true_iff [BEq α] [LawfulBEq α] {l₁ l₂ : List α} :
     l₁.disjointB l₂ = true ↔ List.Disj l₁ l₂ := by
@@ -135,6 +162,16 @@ theorem List.foldl_push_map {α β : Type} (h : α → β) :
   | x :: l, acc => by
     rw [List.foldl_cons, foldl_push_map h l]
     simp
+
+/-- A fold whose step appends `(h x).toList` to the array of its accumulator returns that array
+    followed by `l.filterMap h`. -/
+theorem List.foldl_toList_eq_filterMap {α β : Type} {g : Array β → α → Array β}
+    (h : α → Option β) (hg : ∀ acc x, (g acc x).toList = acc.toList ++ (h x).toList) :
+    ∀ (l : List α) (acc : Array β), (l.foldl g acc).toList = acc.toList ++ l.filterMap h
+  | [], acc => by simp
+  | x :: l, acc => by
+    rw [List.foldl_cons, foldl_toList_eq_filterMap h hg l, hg]
+    cases hx : h x <;> simp [hx]
 
 /-- A fold whose step appends each element to the array of its accumulator returns that array
     followed by the elements. -/
@@ -644,6 +681,16 @@ public theorem List.sum_size_le (f : α → Nat) {l : List α} {x : α} (x_in : 
 
 public section
 namespace List
+
+/-- A list with two distinct members has at least two elements. -/
+theorem two_le_length_of_mem_of_ne {α} {l : List α} {a b : α} (ha : a ∈ l) (hb : b ∈ l)
+    (hab : a ≠ b) : 2 ≤ l.length := by
+  match l, ha, hb with
+  | [], ha, _ => simp at ha
+  | [c], ha, hb =>
+    simp only [List.mem_singleton] at ha hb
+    exact absurd (ha.trans hb.symm) hab
+  | _ :: _ :: _, _, _ => simp
 
 /-- Monotonicity of list `⊆` under `++`. -/
 theorem append_subset_append {α} {a a' b b' : List α}
@@ -1527,13 +1574,6 @@ theorem mem_orderedPairs {α : Type _} :
     · obtain ⟨ha, hb⟩ := mem_orderedPairs h
       exact ⟨List.mem_cons_of_mem _ ha, List.mem_cons_of_mem _ hb⟩
 
-/-- A failed `any` test for name `n` means every element's name differs from `n`. -/
-theorem names_ne_of_not_any {α β : Type} [BEq β] [LawfulBEq β] {name : α → β}
-    {xs : List α} {n : β} (h : ¬ ((xs.any fun x => name x == n) = true)) :
-    ∀ x ∈ xs, name x ≠ n := by
-  intro x hx heq
-  exact absurd (List.any_eq_true.mpr ⟨x, hx, by simp [heq]⟩) h
-
 /-- An indexed element among the first `i` of a list has an index below `i` and is the list's
     element at that index. -/
 theorem mem_take_zipIdx {α : Type} {l : List α} {i : Nat} {x : α × Nat}
@@ -1550,6 +1590,33 @@ theorem mem_take_of_getElem? {α : Type} {l : List α} {i j : Nat} {d : α} (hj 
     (h : l[j]? = some d) : d ∈ l.take i := by
   apply List.mem_of_getElem? (i := j)
   rw [List.getElem?_take, ite_eq_left hj, h]
+
+/-- **Elements of distinct names come from one element**: when the names of `L.flatMap g` are
+    distinct, two elements of the same name are generated by the same element of `L`. -/
+theorem nodup_map_flatMap_inj {α β γ : Type _} {g : α → List β} {n : β → γ} :
+    ∀ {L : List α}, ((L.flatMap g).map n).Nodup → ∀ {x x' : α} {a b : β}, x ∈ L → x' ∈ L →
+      a ∈ g x → b ∈ g x' → n a = n b → x = x'
+  | [], _, _, _, _, _, hx, _, _, _, _ => by cases hx
+  | y :: L, hnd, x, x', a, b, hx, hx', ha, hb, hab => by
+    simp only [List.flatMap_cons, List.map_append, List.nodup_append] at hnd
+    rcases List.mem_cons.1 hx with h1 | h1 <;> rcases List.mem_cons.1 hx' with h2 | h2
+    · rw [h1, h2]
+    · subst h1
+      exact absurd hab (hnd.2.2 _ (List.mem_map_of_mem ha) _
+        (List.mem_map.2 ⟨b, List.mem_flatMap.2 ⟨x', h2, hb⟩, rfl⟩))
+    · subst h2
+      exact absurd hab.symm (hnd.2.2 _ (List.mem_map_of_mem hb) _
+        (List.mem_map.2 ⟨a, List.mem_flatMap.2 ⟨x, h1, ha⟩, rfl⟩))
+    · exact nodup_map_flatMap_inj hnd.2.1 h1 h2 ha hb hab
+
+/-- Related lists relate the pairs of their zip. -/
+theorem Rel₂.of_mem_zip {R : α → β → Prop} :
+    ∀ {as : List α} {bs : List β}, Rel₂ R as bs → ∀ {x : α × β}, x ∈ as.zip bs → R x.1 x.2
+  | [], [], .nil, _, h => by cases h
+  | _ :: _, _ :: _, .cons hab t, _, h => by
+    rcases List.mem_cons.1 h with rfl | h
+    · exact hab
+    · exact Rel₂.of_mem_zip t h
 
 /-- The image of the `i`-th element starts the flat map right after the images of the first `i`
     elements. -/
@@ -1651,6 +1718,54 @@ theorem pairwise_head_le {α : Type _} {R : α → α → Prop} (hR : ∀ a, R a
     rcases List.mem_cons.1 ha with rfl | ha
     · exact hR _
     · exact (List.pairwise_cons.1 hp).1 a ha
+
+/-- Two lists, each a part without `c`, then `c`, then anything, have equal parts. -/
+theorem eq_of_append_cons_eq_of_not_mem {α : Type _} {c : α} :
+    ∀ {l₁ l₂ r₁ r₂ : List α}, c ∉ l₁ → c ∉ l₂ → l₁ ++ c :: r₁ = l₂ ++ c :: r₂ → l₁ = l₂
+  | [], [], _, _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, h₂, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact absurd List.mem_cons_self h₂
+  | _ :: _, [], _, _, h₁, _, h => by
+    simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact absurd List.mem_cons_self h₁
+  | _ :: _, _ :: _, _, _, h₁, h₂, h => by
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    rw [eq_of_append_cons_eq_of_not_mem (fun hm => h₁ (List.mem_cons_of_mem _ hm))
+      (fun hm => h₂ (List.mem_cons_of_mem _ hm)) h]
+
+/-- Two items of a list with a duplicate-free `filterMap` that `f` maps to one value are
+    equal. -/
+theorem eq_of_mem_of_filterMap_eq_some {α β : Type _} {f : α → Option β} :
+    ∀ {l : List α} {a a' : α} {x : β}, (l.filterMap f).Nodup → a ∈ l → a' ∈ l →
+      f a = some x → f a' = some x → a = a'
+  | [], _, _, _, _, ha, _, _, _ => nomatch ha
+  | b :: l, a, a', x, hnd, ha, ha', hx, hx' => by
+    cases hb : f b with
+    | none =>
+      rw [List.filterMap_cons_none hb] at hnd
+      have hne : ∀ {c}, c = b → f c = some x → False := fun hc hcx => by
+        rw [hc, hb] at hcx; cases hcx
+      rcases List.mem_cons.1 ha with ha | ha
+      · exact (hne ha hx).elim
+      rcases List.mem_cons.1 ha' with ha' | ha'
+      · exact (hne ha' hx').elim
+      exact eq_of_mem_of_filterMap_eq_some hnd ha ha' hx hx'
+    | some y =>
+      rw [List.filterMap_cons_some hb] at hnd
+      obtain ⟨hy, hnd⟩ := List.nodup_cons.1 hnd
+      have hxy : ∀ {c}, c = b → f c = some x → x = y := fun hc hcx => by
+        rw [hc, hb] at hcx; exact (Option.some.inj hcx).symm
+      have hnot : ∀ {c}, c ∈ l → f c = some x → x = y → False := fun hc hcx h => by
+        apply hy; rw [← h]; exact List.mem_filterMap.2 ⟨_, hc, hcx⟩
+      rcases List.mem_cons.1 ha with ha | ha <;> rcases List.mem_cons.1 ha' with ha' | ha'
+      · rw [ha, ha']
+      · exact (hnot ha' hx' (hxy ha hx)).elim
+      · exact (hnot ha hx (hxy ha' hx')).elim
+      · exact eq_of_mem_of_filterMap_eq_some hnd ha ha' hx hx'
 
 end List
 
@@ -1755,6 +1870,29 @@ theorem List.Rel₂.take {R : α → β → Prop} {a : List α} {b : List β} (h
     cases n with
     | zero => simpa using List.Rel₂.nil
     | succ n => simpa using List.Rel₂.cons h (ih n)
+
+/-- A prefix of the first of two related lists is related to the prefix of the second of the
+    same length. -/
+theorem List.Rel₂.prefix {R : α → β → Prop} {a pre : List α} {b : List β} (h : Rel₂ R a b)
+    (hp : pre <+: a) : ∃ pre', pre' <+: b ∧ Rel₂ R pre pre' := by
+  obtain ⟨t, rfl⟩ := hp
+  exact ⟨b.take pre.length, List.take_prefix _ _,
+    by simpa using List.Rel₂.take h pre.length⟩
+
+/-- A prefix of the second of two related lists is related to the prefix of the first of the
+    same length. -/
+theorem List.Rel₂.prefix_right {R : α → β → Prop} {a : List α} {b pre' : List β}
+    (h : Rel₂ R a b) (hp : pre' <+: b) : ∃ pre, pre <+: a ∧ Rel₂ R pre pre' := by
+  obtain ⟨t, rfl⟩ := hp
+  exact ⟨a.take pre'.length, List.take_prefix _ _, by simpa using List.Rel₂.take h pre'.length⟩
+
+/-- A prefix of `a ++ b` is a prefix of `a`, or `a` followed by a prefix of `b`. -/
+theorem List.prefix_append_cases {pre a b : List α} (h : pre <+: a ++ b) :
+    pre <+: a ∨ ∃ t, pre = a ++ t ∧ t <+: b := by
+  obtain ⟨u, hu⟩ := h
+  rcases List.append_eq_append_iff.mp hu with ⟨a', rfl, -⟩ | ⟨c', rfl, hb⟩
+  · exact .inl ⟨a', rfl⟩
+  · exact .inr ⟨c', rfl, u, hb.symm⟩
 
 /-- A relation between lists, read from the other side. -/
 theorem List.Rel₂.flip {R : α → β → Prop} {a : List α} {b : List β} (h : Rel₂ R a b) :
@@ -1963,6 +2101,165 @@ theorem List.false_of_nodup_append_mem {α : Type _} {l₁ l₂ : List α} (h : 
     (h₁ : x ∈ l₁) (h₂ : x ∈ l₂) : False := by
   rw [List.nodup_append] at h
   exact h.2.2 x h₁ x h₂ rfl
+
+/-- Pointwise related lists are related at each index. -/
+theorem List.Rel₂.getElem {α β : Type _} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → ∀ (i : Nat) (h : i < l.length)
+      (h' : i < l'.length), R l[i] l'[i]
+  | _, _, .cons hab _, 0, _, _ => hab
+  | _, _, .cons _ hr, i + 1, h, h' => hr.getElem i (by simpa using h) (by simpa using h')
+
+/-- Dropping a prefix keeps lists pointwise related. -/
+theorem List.Rel₂.drop {α β : Type _} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → ∀ n, List.Rel₂ R (l.drop n) (l'.drop n)
+  | _, _, .nil, _ => by simpa using List.Rel₂.nil
+  | _, _, h@(.cons _ _), 0 => h
+  | _, _, .cons _ hr, n + 1 => hr.drop n
+
+/-- Replacing related members keeps lists pointwise related. -/
+theorem List.Rel₂.set {α β : Type _} {R : α → β → Prop} {x : α} {y : β} (hxy : R x y) :
+    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → ∀ n, List.Rel₂ R (l.set n x) (l'.set n y)
+  | _, _, .nil, _ => .nil
+  | _, _, .cons _ hr, 0 => .cons hxy hr
+  | _, _, .cons hab hr, n + 1 => .cons hab (hr.set hxy n)
+
+/-- `l'` is `l` with each member related by `R`, and extra members satisfying `X` inserted
+    anywhere. -/
+inductive List.RelExtra {α β : Type _} (R : α → β → Prop) (X : β → Prop) :
+    List α → List β → Prop where
+  | nil : List.RelExtra R X [] []
+  | cons {a b l l'} : R a b → List.RelExtra R X l l' → List.RelExtra R X (a :: l) (b :: l')
+  | extra {b l l'} : X b → List.RelExtra R X l l' → List.RelExtra R X l (b :: l')
+
+/-- Pointwise related lists are related with no extras. -/
+theorem List.Rel₂.relExtra {α β : Type _} {R : α → β → Prop} {X : β → Prop} :
+    ∀ {l : List α} {l' : List β}, List.Rel₂ R l l' → List.RelExtra R X l l'
+  | _, _, .nil => .nil
+  | _, _, .cons h t => .cons h t.relExtra
+
+/-- Extras in front keep lists related. -/
+theorem List.RelExtra.extras {α β : Type _} {R : α → β → Prop} {X : β → Prop}
+    {l : List α} {l' : List β} (h : List.RelExtra R X l l') :
+    ∀ (e : List β), (∀ b ∈ e, X b) → List.RelExtra R X l (e ++ l')
+  | [], _ => h
+  | b :: e, he => .extra (he b List.mem_cons_self)
+      (h.extras e fun b' hb' => he b' (List.mem_cons_of_mem _ hb'))
+
+/-- Related lists concatenate. -/
+theorem List.RelExtra.append {α β : Type _} {R : α → β → Prop} {X : β → Prop}
+    {l₂ : List α} {l₂' : List β} (h₂ : List.RelExtra R X l₂ l₂') :
+    ∀ {l₁ : List α} {l₁' : List β}, List.RelExtra R X l₁ l₁' →
+      List.RelExtra R X (l₁ ++ l₂) (l₁' ++ l₂')
+  | _, _, .nil => h₂
+  | _, _, .cons h t => .cons h (h₂.append t)
+  | _, _, .extra h t => .extra h (h₂.append t)
+
+/-- **The first match of a key is related**, when the relation keeps keys and no extra member
+    has that key. -/
+theorem List.RelExtra.find?_key {α β κ : Type _} [BEq κ] {R : α → β → Prop} {X : β → Prop}
+    {ka : α → κ} {kb : β → κ} (hk : ∀ a b, R a b → kb b = ka a) {k : κ}
+    (hx : ∀ b, X b → (kb b == k) = false) :
+    ∀ {l l'}, List.RelExtra R X l l' →
+      Option.Rel R (l.find? (ka · == k)) (l'.find? (kb · == k))
+  | _, _, .nil => .none
+  | _, _, .cons (a := a) (b := b) hab t => by
+    simp only [List.find?_cons, hk a b hab]
+    cases (ka a == k)
+    · exact t.find?_key hk hx
+    · exact .some hab
+  | _, _, .extra (b := b) hb t => by
+    simp only [List.find?_cons, hx b hb]
+    exact t.find?_key hk hx
+
+/-- **The first match of a key no related member has is an extra member.** -/
+theorem List.RelExtra.find?_extra {α β κ : Type _} [BEq κ] {R : α → β → Prop} {X : β → Prop}
+    {ka : α → κ} {kb : β → κ} (hk : ∀ a b, R a b → kb b = ka a) {k : κ} :
+    ∀ {l l'}, List.RelExtra R X l l' → (∀ a ∈ l, (ka a == k) = false) →
+      ∀ b, l'.find? (kb · == k) = some b → X b
+  | _, _, .nil, _, _, h => by simp at h
+  | _, _, .cons (a := a) (b := b) hab t, hl, b', h => by
+    simp only [List.find?_cons, hk a b hab, hl a List.mem_cons_self] at h
+    exact t.find?_extra hk (fun a' ha' => hl a' (List.mem_cons_of_mem _ ha')) b' h
+  | _, _, .extra (b := b) hb t, hl, b', h => by
+    simp only [List.find?_cons] at h
+    split at h
+    · cases h; exact hb
+    · exact t.find?_extra hk hl b' h
+
+/-- **The first element of a key that meets `P`, found among related elements with extras,
+    is found unchanged in the left list**, when related elements meeting `P` are equal and no
+    extra meets `P`. -/
+theorem List.RelExtra.find?_same {α κ : Type _} [BEq κ] [LawfulBEq κ] {R : α → α → Prop}
+    {X : α → Prop} {ka : α → κ} (hk : ∀ a b, R a b → ka b = ka a) {k : κ} {P : α → Prop}
+    (hR : ∀ a b, R a b → P b → b = a) (hX : ∀ b, X b → ¬ P b) :
+    ∀ {l l'}, List.RelExtra R X l l' → ∀ g, l'.find? (ka · == k) = some g → P g →
+      l.find? (ka · == k) = some g
+  | _, _, .nil, _, h, _ => by simp at h
+  | _, _, .cons (a := a) (b := b) hab t, g, h, hg => by
+    simp only [List.find?_cons, hk a b hab] at h ⊢
+    split at h
+    · rename_i hc
+      cases h
+      obtain rfl := hR a _ hab hg
+      simp
+    · exact t.find?_same hk hR hX g h hg
+  | _, _, .extra (b := b) hb t, g, h, hg => by
+    simp only [List.find?_cons] at h
+    split at h
+    · cases h; exact absurd hg (hX _ hb)
+    · exact t.find?_same hk hR hX g h hg
+
+/-- `RelExtra` under a weaker relation. -/
+theorem List.RelExtra.imp {α β : Type _} {R R' : α → β → Prop} {X : β → Prop}
+    (hR : ∀ a b, R a b → R' a b) :
+    ∀ {l l'}, List.RelExtra R X l l' → List.RelExtra R' X l l'
+  | _, _, .nil => .nil
+  | _, _, .cons hab t => .cons (hR _ _ hab) (t.imp hR)
+  | _, _, .extra hb t => .extra hb (t.imp hR)
+
+/-- An element of the right of `RelExtra` is an extra or related to one on the left. -/
+theorem List.RelExtra.mem_right {α β : Type _} {R : α → β → Prop} {X : β → Prop} :
+    ∀ {l l'}, List.RelExtra R X l l' → ∀ {b}, b ∈ l' → X b ∨ ∃ a ∈ l, R a b
+  | _, _, .nil, _, h => by cases h
+  | _, _, .cons hab t, _, h => by
+    rcases List.mem_cons.1 h with rfl | h
+    · exact .inr ⟨_, List.mem_cons_self, hab⟩
+    · rcases t.mem_right h with hx | ⟨a, ha, hr⟩
+      · exact .inl hx
+      · exact .inr ⟨a, .tail _ ha, hr⟩
+  | _, _, .extra hb t, _, h => by
+    rcases List.mem_cons.1 h with rfl | h
+    · exact .inl hb
+    · exact t.mem_right h
+
+/-- `RelExtra` with a weaker predicate on the extras. -/
+theorem List.RelExtra.impX {α β : Type _} {R : α → β → Prop} {X X' : β → Prop}
+    (hX : ∀ b, X b → X' b) :
+    ∀ {l l'}, List.RelExtra R X l l' → List.RelExtra R X' l l'
+  | _, _, .nil => .nil
+  | _, _, .cons hab t => .cons hab (t.impX hX)
+  | _, _, .extra hb t => .extra (hX _ hb) (t.impX hX)
+
+/-- **The first element of a key among related elements with extras** is an extra, or related
+    to the first of that key on the left. -/
+theorem List.RelExtra.find?_cases {α β κ : Type _} [BEq κ] {R : α → β → Prop} {X : β → Prop}
+    {ka : α → κ} {kb : β → κ} (hk : ∀ a b, R a b → kb b = ka a) {k : κ} :
+    ∀ {l l'}, List.RelExtra R X l l' → ∀ g, l'.find? (kb · == k) = some g →
+      X g ∨ ∃ a, l.find? (ka · == k) = some a ∧ R a g
+  | _, _, .nil, _, h => by simp at h
+  | _, _, .cons (a := a) (b := b) hab t, g, h => by
+    simp only [List.find?_cons, hk a b hab] at h ⊢
+    split at h
+    · cases h
+      exact .inr ⟨a, by simp [*], hab⟩
+    · rcases t.find?_cases hk g h with hx | ⟨a', ha', hr⟩
+      · exact .inl hx
+      · exact .inr ⟨a', by simp [ha'], hr⟩
+  | _, _, .extra (b := b) hb t, g, h => by
+    simp only [List.find?_cons] at h
+    split at h
+    · cases h; exact .inl hb
+    · exact t.find?_cases hk g h
 
 /-- `flatMap` preserves the sublist relation. -/
 theorem List.Sublist.flatMap_of_sublist {α β : Type _} (f : α → List β) {l1 l2 : List α}
@@ -2340,6 +2637,17 @@ theorem List.length_filter_ge_of_nodup {α : Type} (xs l : List α) (hxs : xs.No
   rw [hneg] at hsplit
   omega
 
+/-- A map injective on a list without duplicates gives a list without duplicates. -/
+theorem List.nodup_map_of_injOn {α β : Type} {f : α → β} :
+    ∀ {l : List α}, l.Nodup → (∀ x ∈ l, ∀ y ∈ l, f x = f y → x = y) → (l.map f).Nodup
+  | [], _, _ => List.nodup_nil
+  | a :: l, hnd, hinj => by
+    obtain ⟨ha, hl⟩ := List.nodup_cons.mp hnd
+    refine List.nodup_cons.mpr ⟨fun hm => ?_, List.nodup_map_of_injOn hl fun x hx y hy =>
+      hinj x (List.mem_cons_of_mem _ hx) y (List.mem_cons_of_mem _ hy)⟩
+    obtain ⟨b, hb, he⟩ := List.mem_map.mp hm
+    exact ha (hinj b (List.mem_cons_of_mem _ hb) a List.mem_cons_self he ▸ hb)
+
 /-- An injective map preserves duplicate-freedom. -/
 theorem List.nodup_map_of_injective {α β : Type} (fn : α → β) (l : List α)
     (hinj : Function.Injective fn) (h : l.Nodup) : (l.map fn).Nodup :=
@@ -2486,5 +2794,111 @@ theorem List.foldl_grows {α β γ : Type} (Mem : γ → α → Prop) (Q : β �
     rcases List.mem_cons.mp hb' with rfl | hb'
     · exact hQ _ _ _ hQb ih1
     · exact ih2 b' hb'
+
+/-- A right fold on which every dropped element acts as the identity is unchanged by the
+    filter. -/
+theorem List.foldr_filter_of_drop {α β : Type _} {K : α → Bool} {f : α → β → β}
+    (hf : ∀ a, K a = Bool.false → ∀ y, f a y = y) (init : β) (l : List α) :
+    (l.filter K).foldr f init = l.foldr f init := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    by_cases ha : K a = Bool.true
+    · simp only [List.filter_cons, ha, ite_true, List.foldr_cons, ih]
+    · simp only [List.filter_cons, ha, Bool.false_eq_true, ite_false, List.foldr_cons, ih,
+        hf a (by simpa using ha)]
+
+/-- An element of a filtered list, with the filtered prefix up to it. -/
+theorem List.filter_getElem?_take {α : Type _} {K : α → Bool} :
+    ∀ {ds : List α} {i : Nat} {d : α}, (ds.filter K)[i]? = some d →
+      ∃ j, ds[j]? = some d ∧ (ds.filter K).take (i + 1) = (ds.take (j + 1)).filter K
+  | [], _, _, h => by simp at h
+  | e :: ds, i, d, h => by
+    by_cases he : K e = Bool.true
+    · rw [List.filter_cons_of_pos he] at h ⊢
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+        subst h
+        exact ⟨0, rfl, by simp [he]⟩
+      | succ i =>
+        obtain ⟨j, hj, ht⟩ := filter_getElem?_take (by simpa using h)
+        exact ⟨j + 1, by simpa using hj, by simp [List.take_succ_cons, ht, he]⟩
+    · rw [List.filter_cons_of_neg he] at h ⊢
+      obtain ⟨j, hj, ht⟩ := filter_getElem?_take h
+      exact ⟨j + 1, by simpa using hj, by simp [List.take_succ_cons, ht, he]⟩
+
+/-- Every prefix of a filtered list is a filtered prefix. -/
+theorem List.filter_take_exists {α : Type _} {K : α → Bool} :
+    ∀ (ds : List α) (k : Nat), ∃ j, (ds.filter K).take k = (ds.take j).filter K
+  | [], _ => ⟨0, by simp⟩
+  | e :: ds, k => by
+    by_cases he : K e = Bool.true
+    · rw [List.filter_cons_of_pos he]
+      cases k with
+      | zero => exact ⟨0, by simp⟩
+      | succ k =>
+        exact (filter_take_exists (K := K) ds k).elim fun j hj => ⟨j + 1, by simp [hj, he]⟩
+    · rw [List.filter_cons_of_neg he]
+      exact (filter_take_exists (K := K) ds k).elim fun j hj => ⟨j + 1, by simp [hj, he]⟩
+
+/-- Every element of a filtered list, at position `i`, is an element of the list at some
+    position `j`, and the prefix and suffix of the filtered list at `i` are the prefix and suffix
+    of the list at `j`, filtered. -/
+theorem List.filter_getElem?_take_drop {α : Type _} {K : α → Bool} :
+    ∀ {ds : List α} {i : Nat} {d : α}, (ds.filter K)[i]? = some d →
+      ∃ j, ds[j]? = some d ∧ (ds.filter K).take i = (ds.take j).filter K ∧
+        (ds.filter K).drop i = (ds.drop j).filter K
+  | [], _, _, h => by simp at h
+  | e :: ds, i, d, h => by
+    by_cases he : K e = Bool.true
+    · rw [List.filter_cons_of_pos he] at h ⊢
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+        subst h
+        exact ⟨0, rfl, by simp, by simp [List.filter_cons_of_pos he]⟩
+      | succ i =>
+        obtain ⟨j, hj, ht, hd⟩ := filter_getElem?_take_drop (by simpa using h)
+        exact ⟨j + 1, by simpa using hj, by simp [ht, he], by simp [hd]⟩
+    · rw [List.filter_cons_of_neg he] at h ⊢
+      obtain ⟨j, hj, ht, hd⟩ := filter_getElem?_take_drop h
+      exact ⟨j + 1, by simpa using hj, by simp [ht, he], by simp [hd]⟩
+
+/-- A `forIn` loop on which every dropped element continues with its state unchanged runs alike
+    over the filtered list. -/
+theorem List.forIn_filter_of_drop {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type}
+    {K : α → Bool} {f : α → β → m (ForInStep β)}
+    (hf : ∀ a, K a = Bool.false → ∀ b, f a b = pure (.yield b)) :
+    ∀ (l : List α) (b : β), forIn (l.filter K) b f = forIn l b f
+  | [], _ => rfl
+  | a :: l, b => by
+    by_cases ha : K a = Bool.true
+    · simp only [List.filter_cons_of_pos ha, List.forIn_cons, forIn_filter_of_drop hf l]
+    · rw [List.filter_cons_of_neg ha, List.forIn_cons, hf a (by simpa using ha), pure_bind]
+      exact forIn_filter_of_drop hf l b
+
+/-- A `flatMap` that maps every dropped element to `[]` is unchanged by the filter. -/
+theorem List.flatMap_filter_of_drop {α β : Type _} {K : α → Bool} {g : α → List β}
+    (hg : ∀ a, K a = Bool.false → g a = []) : ∀ l : List α, (l.filter K).flatMap g = l.flatMap g
+  | [] => rfl
+  | a :: l => by
+    by_cases ha : K a = Bool.true
+    · simp [List.filter_cons_of_pos ha, flatMap_filter_of_drop hg l]
+    · simp [List.filter_cons_of_neg ha, flatMap_filter_of_drop hg l, hg a (by simpa using ha)]
+/-- A list is its first part followed by any of its suffixes. -/
+theorem List.eq_take_append_of_suffix {α : Type} {a b : List α} (h : a <:+ b) :
+    b = b.take (b.length - a.length) ++ a := by
+  conv => lhs; rw [← List.take_append_drop (b.length - a.length) b]
+  rw [← List.suffix_iff_eq_drop.mp h]
+
+/-- Two members of a list of at most one element are equal. -/
+theorem List.eq_of_length_le_one {α : Type} {l : List α} (h : l.length ≤ 1) {a b : α}
+    (ha : a ∈ l) (hb : b ∈ l) : a = b := by
+  match l, h with
+  | [], _ => cases ha
+  | [x], _ =>
+    simp only [List.mem_singleton] at ha hb
+    rw [ha, hb]
 
 end

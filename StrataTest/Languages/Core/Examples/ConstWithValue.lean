@@ -32,9 +32,9 @@ inline const y : int := int.add(x, 2);
 inline const b : bool := true;
 
 procedure P() {
-  assert [x_value]: x == 5;
-  assert [y_value]: y == 7;
-  assert [b_value]: b;
+  check [x_value]: x == 5;
+  check [y_value]: y == 7;
+  check [b_value]: b;
 };
 #end
 
@@ -124,7 +124,7 @@ program Core;
 const x : int := 5;
 
 procedure P() {
-  assert [x_value]: x == 5;
+  check [x_value]: x == 5;
 };
 #end
 

@@ -14,6 +14,7 @@ public import Strata.DL.Lambda.LExpr
 public import Strata.DL.Lambda.LExprEval
 public import Strata.Languages.Core.Counterexample.ModelAnonymous
 public import Strata.Languages.Core.DataLits
+public import Strata.Languages.Core.ModelSearch.SeqRecordNames
 
 /-! # Level-(c) counterexamples: solver models as Core expressions
 
@@ -37,7 +38,7 @@ which the solver did not see either. `interpretableConsts` therefore offers a co
 when no factory axiom and no removed axiom mentions it.
 
 Key definitions: `LExprModel`, `FlaggedLExprModel`, `obligationReadVars`,
-`annotateConstrValue`, `gateModelTypes`, `checkedModel`, `ConstInterp`,
+`annotateConstrValue`, `modelSeqLiteral?`, `gateModelTypes`, `checkedModel`, `ConstInterp`,
 `interpretableConsts`, `SMT.Result.splitConsts`.
 -/
 
@@ -48,11 +49,11 @@ open _root_.Lambda Imperative
 public section
 
 /-- Unfiltered model used for replay reconstruction. -/
-abbrev LExprModel := List (CoreIdent × Lambda.LExpr CoreLParams.mono)
+abbrev LExprModel := List (CoreIdent × Core.CoreExpr)
 
 /-- Lifted model before the per-binding value flag is checked. -/
 abbrev FlaggedLExprModel :=
-  List (CoreIdent × Lambda.LExpr CoreLParams.mono × Bool)
+  List (CoreIdent × Core.CoreExpr × Bool)
 
 /-- Every type-annotated free variable the obligation reads (`ProofObligation.getVars`): the
     goal's, plus each path-condition entry's (assumption bodies, `.det` varDecl right-hand
@@ -91,26 +92,115 @@ def ModelMapFactories.at (G : ModelMapFactories) (b : Expression.Expr) :
     @Lambda.Factory CoreLParams :=
   if (anonElems b).isEmpty then G.dataLits else extendDataLits (extendAnon G.base [b])
 
+/-- One step of a solver's array term: `((as const (Array K V)) d)`, lifted as `const` applied
+    to `d`, or `(store a i x)`. -/
+private inductive ModelArrayTerm where
+  | const (m : ExprSourceLoc) (d : Expression.Expr)
+  | store (m : ExprSourceLoc) (a i x : Expression.Expr)
+
+/-- The outermost step of the solver's array term `e` (`ModelArrayTerm`); `none` for any other
+    term. -/
+private def modelArrayTerm? : Expression.Expr → Option ModelArrayTerm
+  | .app m (.read _ c _) d => if c.name == "const" then some (.const m d) else none
+  | .app m (.app _ (.app _ (.read _ s _) a) i) x =>
+    if s.name == "store" then some (.store m a i x) else none
+  | _ => none
+
+/-- The array a `store` step updates is smaller than the step. -/
+private theorem modelArrayTerm?_store_lt {e a i x : Expression.Expr} {m : ExprSourceLoc}
+    (h : modelArrayTerm? e = some (.store m a i x)) : sizeOf a < sizeOf e := by
+  unfold modelArrayTerm? at h
+  split at h
+  · split at h <;> simp at h
+  · split at h
+    · simp only [Option.some.injEq, ModelArrayTerm.store.injEq] at h
+      obtain ⟨-, rfl, -, -⟩ := h
+      simp only [LExpr.app.sizeOf_spec]
+      omega
+    · simp at h
+  · simp at h
+
+/-- What a solver's array term holds: for each integer literal `i` of a `(store a i x)` in it, the
+    `x` of the outermost such store, and the `d` of the `((as const (Array K V)) d)` it ends in
+    (`modelArrayTerm?`). `none` for any other term, or a `store` at an index that is not an
+    integer literal. -/
+private def modelArrayEntries (e : Expression.Expr) :
+    Option (Std.HashMap Int Expression.Expr × Expression.Expr) :=
+  match _h : modelArrayTerm? e with
+  | some (.const _ d) => some ({}, d)
+  | some (.store _ a (.intConst _ i) x) => (modelArrayEntries a).map fun (m, d) => (m.insert i x, d)
+  | _ => none
+termination_by sizeOf e
+decreasing_by exact modelArrayTerm?_store_lt _h
+
+/-- The longest sequence a model's record term is read as (`modelSeqElems?`). -/
+private def modelSeqMaxLength : Nat := 1000
+
+/-- The fuel `modelSeqLiteral?` evaluates a sequence's operator expression with: that of a map's
+    (`modelMapEvalFuel`), and eight steps for each element a sequence may have. -/
+private def modelSeqEvalFuel : Nat := modelMapEvalFuel + 8 * modelSeqMaxLength
+
+/-- Whether `f` is the head of a sequence record (`SeqRecordRewrite.ctorName`) as a model lifts
+    it. -/
+private def isSeqRecordHead : Expression.Expr → Bool
+  | .op _ c _ | .read _ c _ => c.name == SeqRecordRewrite.ctorName
+  | _ => false
+
+/-- The elements a solver's record term `$__mkSeq(n, a)` (`SeqRecordRewrite`) holds: those `a`
+    holds at `0`, ..., `n - 1` (`modelArrayEntries`), with the term's metadata. `none` when `n` is
+    not an integer literal between `0` and `modelSeqMaxLength`, or `a` is not an array term
+    `modelArrayEntries` reads. -/
+private def modelSeqElems? :
+    Expression.Expr → Option (ExprSourceLoc × List Expression.Expr)
+  | .app m (.app _ f (.intConst _ n)) a => do
+    if !isSeqRecordHead f || n < 0 || n > modelSeqMaxLength then none
+    let (entries, d) ← modelArrayEntries a
+    some (m, (List.range n.toNat).map fun (i : Nat) => entries.getD (i : Int) d)
+  | _ => none
+
+/-- The sequence literal with the elements `ys` at the type `Sequence et`, when each is a constant
+    (`LExpr.toConst?` in `F`), with the metadata `m`. -/
+private def modelSeqConstLiteral? (F : @Lambda.Factory CoreLParams) (m : ExprSourceLoc)
+    (et : Lambda.LMonoTy) (ys : List Expression.Expr) : Option Expression.Expr := do
+  let sort ← et.toSort?
+  let cs ← ys.mapM (·.toConst? F)
+  some (.const m (.sequenceConst sort cs.toArray))
+
+/-- The sequence literal a solver's record term denotes at the type `Sequence et`, its elements
+    (`modelSeqElems?`) each read once by `lift`: built from them when each is a constant
+    (`modelSeqConstLiteral?`), else their operator expression (`seqBuildExpr`) evaluated by
+    Core's sequence operations, extended to the datatype values of `F` (`evalBounded` under
+    `ModelMapFactories.at`, with `modelSeqEvalFuel`), when that gives a constant. -/
+def modelSeqLiteral? (F : @Lambda.Factory CoreLParams) (G : ModelMapFactories)
+    (lift : Expression.Expr → Expression.Expr) (et : Lambda.LMonoTy) (e : Expression.Expr) :
+    Option Expression.Expr := do
+  let (m, xs) ← modelSeqElems? e
+  let ys := xs.map lift
+  (modelSeqConstLiteral? F m et ys).orElse fun _ =>
+    let b := seqBuildExpr m et (.op m ⟨"Sequence.empty", ()⟩ (some (seqTy et))) ys
+    (evalBounded modelSeqEvalFuel (G.at b) (fun _ => none) b).filter fun
+      | .const _ _ => true
+      | _ => false
+
 mutual
 /-- The Core expression that builds the map a solver's array term denotes at the map type
     `Map kt vt`: `((as const (Array K V)) d)`, lifted as `const` applied to `d`, is
     `mapConst(d)`, and `(store a i x)` is `update(a, i, x)`; defaults, keys and values are
     lifted at their types (`annotateConstrValue`), and each operator carries its type at `kt`
-    and `vt`. Any other term has no such expression. -/
+    and `vt` (`modelArrayTerm?`). Any other term has no such expression. -/
 partial def modelMapExpr? (F : @Lambda.Factory CoreLParams) (G : ModelMapFactories)
     (kt vt : Lambda.LMonoTy) :
-    Expression.Expr → Option Expression.Expr
-  | .app m (.fvar _ c _) d =>
-    if c.name != "const" then none else
+    Expression.Expr → Option Expression.Expr := fun e =>
+  match modelArrayTerm? e with
+  | some (.const m d) =>
     some (.app m (.op m ⟨"mapConst", ()⟩ (some (.arrow vt (mapTy kt vt))))
       (annotateConstrValue F G vt d))
-  | .app m (.app _ (.app _ (.fvar _ s _) a) i) x =>
-    if s.name != "store" then none else
+  | some (.store m a i x) =>
     (modelMapExpr? F G kt vt a).map fun a' =>
       let updTy := Lambda.LMonoTy.arrow (mapTy kt vt) (.arrow kt (.arrow vt (mapTy kt vt)))
       .app m (.app m (.app m (.op m ⟨"update", ()⟩ (some updTy)) a')
         (annotateConstrValue F G kt i)) (annotateConstrValue F G vt x)
-  | _ => none
+  | none => none
 
 /-- The map literal a solver's array term denotes at the map type `Map kt vt`: its operator
     expression (`modelMapExpr?`) evaluated by Core's map operations, extended to the datatype
@@ -129,15 +219,18 @@ partial def modelMapLiteral? (F : @Lambda.Factory CoreLParams) (G : ModelMapFact
     off the constructor's signature in `F`, instantiating a polymorphic datatype's
     type parameters by unifying the constructor's output with `expected`.  At a map type, a
     solver's array term becomes the map literal it denotes (`modelMapLiteral?`), when it has
-    one.  A value that is not a constructor application of `F`, or whose constructor's
-    output does not unify with `expected`, is returned unchanged. -/
+    one, and at a sequence type, a record of the model-search encoding (`SeqRecordRewrite`)
+    becomes the sequence literal it denotes (`modelSeqLiteral?`).  A value that is not a
+    constructor application of `F`, or whose constructor's output does not unify with `expected`,
+    is returned unchanged. -/
 partial def annotateConstrValue (F : @Lambda.Factory CoreLParams) (G : ModelMapFactories)
     (expected : Lambda.LMonoTy) (e : Expression.Expr) : Expression.Expr :=
   match expected, e with
   | .tcons "Map" [kt, vt], _ => (modelMapLiteral? F G kt vt e).getD e
+  | .tcons "Sequence" [et], _ => (modelSeqLiteral? F G (annotateConstrValue F G et) et e).getD e
   | _, _ =>
   match e with
-  | .fvar m n _ =>
+  | .read m n _ =>
     -- A solver's element of an uninterpreted sort becomes an anonymous value of that
     -- sort, named by the element and the sort (`Counterexample.ModelAnonymous`).
     if isSolverElementName n.name && isUninterpretedSort F expected &&
@@ -145,7 +238,7 @@ partial def annotateConstrValue (F : @Lambda.Factory CoreLParams) (G : ModelMapF
       .op m ⟨anonName n.name expected, n.metadata⟩ (some expected)
     else e
   | _ =>
-  match Lambda.Factory.callOfLFunc F e false with
+  match Lambda.FactoryG.callOfLFunc F e false with
   | some (.op m name _, args, f) =>
     if !f.isConstr then e else
     let generic := Lambda.LMonoTy.mkArrow' f.output f.inputs.values
@@ -167,8 +260,8 @@ end
 /-- Does a lifted model value hold a solver's array term: an application of `const` or
     `store` (the lift of `(as const …)` and `store`, `smtTermToLExpr`)? -/
 def hasArrayModelTerm : Expression.Expr → Bool
-  | .app _ (.fvar _ c _) a => c.name == "const" || hasArrayModelTerm a
-  | .app _ (.app _ (.app _ (.fvar _ s _) a) i) x =>
+  | .app _ (.read _ c _) a => c.name == "const" || hasArrayModelTerm a
+  | .app _ (.app _ (.app _ (.read _ s _) a) i) x =>
     s.name == "store" || hasArrayModelTerm a || hasArrayModelTerm i || hasArrayModelTerm x
   | .app _ f a => hasArrayModelTerm f || hasArrayModelTerm a
   | _ => false
@@ -212,7 +305,7 @@ def checkedModel (F : @Lambda.Factory CoreLParams) (obligation : ProofObligation
   gateModelTypes F obligation (annotateFlaggedModel F obligation model)
 
 /-- Values for uninterpreted constants, by constant name. -/
-abbrev ConstInterp := List (String × LExpr CoreLParams.mono)
+abbrev ConstInterp := List (String × Core.CoreExpr)
 
 /-- Whether `f` is an uninterpreted constant: a monomorphic nullary operator that is
     not a constructor and has no body, no concrete evaluator and no axioms. -/

@@ -108,7 +108,7 @@ theorem CmdType.inferType_inv
   elim_err h with v hres
   obtain ⟨ea, E⟩ := v
   have hres' : SourceExpr.resolve C Env e = .ok (ea, E) :=
-    SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hres)
+    Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hres)
   simp only [Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, rfl, rfl⟩ := h
   exact ⟨ea, hres', rfl, rfl⟩
@@ -181,6 +181,11 @@ inductive ImperativeCmdRun (C : LContext CoreLParams) (Env : TEnv Unit) :
       (hinfer : CmdType.inferType C Env (.assert l e md) e = .ok (e', ety, Env1))
       (hbool : CmdType.isBoolType ety = true) :
       ImperativeCmdRun C Env (.assert l e md) (.assert l e' md) Env1
+  | check {l : String} {e e' : Expression.Expr} {ety : LTy} {md : MetaData Expression}
+      {Env1 : TEnv Unit}
+      (hinfer : CmdType.inferType C Env (.check l e md) e = .ok (e', ety, Env1))
+      (hbool : CmdType.isBoolType ety = true) :
+      ImperativeCmdRun C Env (.check l e md) (.check l e' md) Env1
   | assume {l : String} {e e' : Expression.Expr} {ety : LTy} {md : MetaData Expression}
       {Env1 : TEnv Unit}
       (hinfer : CmdType.inferType C Env (.assume l e md) e = .ok (e', ety, Env1))
@@ -290,6 +295,7 @@ private theorem imperativeCmd_ok_inv {C : LContext CoreLParams} {Env Env' : TEnv
     simp only [Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
   · exact .assert hinfer hbool
+  · exact .check hinfer hbool
   · exact .assume hinfer hbool
   · exact .cover hinfer hbool
 
@@ -302,7 +308,7 @@ inductive CmdRun (C : LContext CoreLParams) (Env : TEnv Unit) (P : Program) :
   | call {nm : String} {tyArgs : Option (List Expression.Ty)}
       {callArgs : List (CallArg Expression)} {md : MetaData Expression}
       {proc : Procedure} {lhs_tys : LMonoTys} {io_sig : @LMonoTySignature Unit}
-      {argsa : List (LExprT CoreLParams.mono)} {Env1 Env2 Env3 : TEnv Unit} {Suni : SubstInfo}
+      {argsa : List (Core.CoreExprT)} {Env1 Env2 Env3 : TEnv Unit} {Suni : SubstInfo}
       {instTys : LMonoTys} {EnvA : TEnv Unit}
       (hproc : Program.Procedure.find? P nm = some proc)
       (hlhsSome : ∀ l ∈ CallArg.getLhs callArgs, (Env.context.types.find? l).isSome = true)
@@ -364,7 +370,7 @@ theorem Statement.typeCheckCmd_ok_inv {C : LContext CoreLParams} {Env Env' : TEn
       obtain ⟨inp_sig, ret_sig, instTys, Env2⟩ := sigPair
       obtain ⟨io_sig, EnvA, hsig, hargs, hsplit⟩ :=
         Procedure.Header.instantiate_ok_inv
-          (SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hhdr))
+          (Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hhdr))
       elim_err heq with resPair hres
       obtain ⟨argsa, Env3⟩ := resPair
       elim_err heq with Suni huni
@@ -384,7 +390,7 @@ theorem Statement.typeCheckCmd_ok_inv {C : LContext CoreLParams} {Env Env' : TEn
         (Option.eq_none_iff_forall_ne_some.mpr hargsNone)
       have hwf : WF.WFcallProp P nm callArgs := WF.WFcallProp.of_argsMatch hproc hmatch hnodup
       exact .call hproc hlhsSome' hwf hlhs hsig
-        (SourceExpr.orFreeVarError_eq_ok.mp (Except.mapError_ok_h' hres))
+        (Except.mapError_ok_h' (SourceExpr.orFreeVarError_eq_ok.mp hres))
         (Except.mapError_ok_h' huni) hargs
 
 /-! ### Reading and instantiating declared types never records a solution -/
@@ -496,10 +502,10 @@ theorem CmdRun.rel {C : LContext CoreLParams} {Env Env' : TEnv Unit} {P : Progra
     (run : CmdRun C Env P c c' Env')
     (htrans : ∀ {E1 E2 E3 : TEnv Unit}, R E1 E2 → R E2 E3 → R E1 E3)
     (hgen : ∀ {E E' : TEnv Unit}, SourceExpr.GenOnly E E' → R E E')
-    (hresolve : ∀ {E' : TEnv Unit} {e : Expression.Expr} {et : LExprT CoreLParams.mono},
+    (hresolve : ∀ {E' : TEnv Unit} {e : Expression.Expr} {et : Core.CoreExprT},
       SourceExpr.resolve C Env e = .ok (et, E') → R Env E')
     (hresolves : ∀ {E E' : TEnv Unit} {es : List Expression.Expr}
-      {ets : List (LExprT CoreLParams.mono)}, SourceExpr.GenOnly Env E →
+      {ets : List (Core.CoreExprT)}, SourceExpr.GenOnly Env E →
       SourceExpr.resolves C E es = .ok (ets, E') → R E E')
     (hunify : ∀ {E : TEnv Unit} {cs : Constraints} {Sx : SubstInfo},
       Constraints.unify cs E.stateSubstInfo = .ok Sx → R E (E.updateSubst Sx))
@@ -530,7 +536,7 @@ theorem CmdRun.rel {C : LContext CoreLParams} {Env Env' : TEnv Unit} {P : Progra
       exact hupdate ⟨_, _, _, _, rfl⟩
     | setDet hlookup hinf hunif => exact htrans (hinfer hinf) (hunifyTypes hunif)
     | setNondet => exact hgen (SourceExpr.GenOnly.refl Env)
-    | assert hinf | assume hinf | cover hinf => exact hinfer hinf
+    | assert hinf | check hinf | assume hinf | cover hinf => exact hinfer hinf
   | call hproc hlhsSome hwf hlhs hsig hres hunif =>
     have hg1 := Identifier.instantiateAndSubsts_genOnly _ C Env _ _ hlhs
     have hg2 := LMonoTySignature.instantiate_genOnly C _ _ _ _ _ hsig
@@ -574,7 +580,7 @@ private theorem ContextTailPreserved.update
 
 /-- Resolving one Core source expression preserves the context tail. -/
 private theorem resolveSource_context_tail
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (et : Core.CoreExprT)
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
     (h : SourceExpr.resolve C Env e = .ok (et, Env')) :
     ContextTailPreserved Env Env' := by
@@ -584,7 +590,7 @@ private theorem resolveSource_context_tail
 /-- Resolving a list of Core source expressions preserves the context tail. -/
 private theorem resolveSources_context_tail
     (C : LContext CoreLParams) (Env Env' : TEnv Unit)
-    (es : List Expression.Expr) (ets : List (LExprT CoreLParams.mono))
+    (es : List Expression.Expr) (ets : List (Core.CoreExprT))
     (h : SourceExpr.resolves C Env es = .ok (ets, Env')) :
     ContextTailPreserved Env Env' := by
   change SourceExpr.resolves C Env es = .ok (ets, Env') at h

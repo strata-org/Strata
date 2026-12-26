@@ -46,6 +46,6 @@ procedure main()
   opaque
 {
   var y: int := half(4);
-  assert y == 2
+  check y == 2
 };
 #end

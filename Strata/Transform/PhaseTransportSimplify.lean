@@ -80,7 +80,7 @@ theorem simplifyProcedure_bracketPre {base : Ctx} (hfresh : base.Fresh)
 
 /-- **Simplification keeps `BracketPre` of every procedure**, when the factory a run builds
     from the program and the transform state (`programFactory`) is well-formed
-    (`Lambda.FactoryWF`; `Lambda.Factory.EvalSoundWF`, which `simplifyPhase_over` assumes,
+    (`Lambda.FactoryWF`; `Lambda.FactoryG.EvalSoundWF`, which `simplifyPhase_over` assumes,
     gives it). The factory matters: inlining a function whose body reads a variable that is not
     a parameter would bring that variable into a contract. -/
 theorem simplifyPhase_keeps_bracketPre {prog out : Program} {s s' : Transform.CoreTransformState}

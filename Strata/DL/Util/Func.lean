@@ -43,7 +43,7 @@ extends this structure with a concrete evaluation function. For other expression
 systems, instantiate with appropriate types.
 
 (TODO) Use `.bvar`s in the body to correspond to the formals instead of using
-`.fvar`s.
+`.read`s.
 -/
 structure Func (IdentT : Type) (ExprT : Type) (TyT : Type) (MetadataT : Type) where
   name     : IdentT

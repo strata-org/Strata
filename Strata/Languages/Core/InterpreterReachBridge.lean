@@ -100,7 +100,7 @@ inductive Visits (π : String → Option Procedure) (c : CoreConfig) : CoreConfi
   /-- The entry of the structured body of a call heading the residual commands of a visited CFG
       configuration. -/
   | cfgCall {g : Imperative.DetCFG Expression Command} {t : String} {cs : List Command}
-      {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
+      {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
       {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression}
       {p : Procedure} {ss : Statements} {σAO : CoreStore} :
@@ -128,7 +128,7 @@ inductive VisitsCFG (π : String → Option Procedure) (c : CoreConfig) :
   /-- The entry of the CFG body of a call heading the residual commands of a visited CFG
       configuration. -/
   | cfgCall {g' : Imperative.DetCFG Expression Command} {t : String} {cs : List Command}
-      {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
+      {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression} {n : String}
       {tyArgs : Option (List Expression.Ty)}
       {args : List (CallArg Expression)} {md : MetaData Expression}
       {p : Procedure} {g : Imperative.DetCFG Expression Command} {σAO : CoreStore} :
@@ -270,7 +270,7 @@ theorem evalCmdEngE_of_computable {f : Expression.Factory} {σ σ' : CoreStore}
     refine ⟨isValue_const_true _ m c, ?_⟩
     simp only [InterpLang.ops, replayValueOps, valueHasType, hτ, valueHasMonoType,
       Bool.and_eq_true, beq_iff_eq, isGroundTy_iff]
-    exact ⟨by simp [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck,
+    exact ⟨by simp [LExpr.typeCheckWith, LExpr.opsConsistent,
       LConst.wt_of_isPrimitive hcd, LConst.ctorsIn_of_isPrimitive _ hcd], LConst.ty_isGround c⟩
   | eval_init_unconstrained i hty hwf =>
     obtain ⟨hx, rfl⟩ := i.eq_update
@@ -298,6 +298,7 @@ theorem evalCmdEngE_of_computable {f : Expression.Factory} {σ σ' : CoreStore}
     · exact writeBackTypedComplete_core f ro r prev _ ty (hS.2 _ ro prev hro hp) hr
         ⟨hpc, hpt⟩ ⟨hvc, hvt⟩
   | eval_assert => exact .eval_assert
+  | eval_check => exact .eval_check
   | eval_assume => exact .eval_assume
   | eval_cover => exact .eval_cover
 
@@ -406,7 +407,8 @@ private theorem oracleCFGStep {π : String → Option Procedure} {Q : CoreConfig
       ∃ cs n, ∀ rest, Calls.OracleCmdAt π n f σ cmd σ' evs (cs ++ rest) rest)
     {x y : CFGConfig String Command Expression} {evs : List (Event Expression)}
     (hs : StepCFGE Expression E x evs y) (hx : CFGCtx π Q QC x) :
-    ∃ cs n, ∀ rest, OracleCFGStepE (Calls.OracleCmdAt π n) (x, cs ++ rest) evs (y, rest) := by
+    ∃ cs n, ∀ rest, OracleCFGStepE (Imperative.ChoiceRecord.top _) (Calls.OracleCmdAt π n) (x, cs ++ rest)
+      evs (y, rest) := by
   cases hs with
   | step_cmd h =>
     obtain ⟨cs, n, H⟩ := hE _ _ _ _ _ h hx
@@ -416,6 +418,8 @@ private theorem oracleCFGStep {π : String → Option Procedure} {Q : CoreConfig
     exact ⟨[], 0, fun _ => .step_admin (.goto_true he (engEval_tt_of_computable hx he))⟩
   | goto_false he =>
     exact ⟨[], 0, fun _ => .step_admin (.goto_false he (engEval_ff_of_computable hx he))⟩
+  | nondet_true => exact ⟨[_], 0, fun _ => .nondet_true trivial⟩
+  | nondet_false => exact ⟨[_], 0, fun _ => .nondet_false trivial⟩
   | finish => exact ⟨[], 0, fun _ => .step_admin .finish⟩
 
 /-- A reference command evaluation in a context where its evaluations are computable reads its
@@ -485,7 +489,7 @@ theorem runChoices_of_evalsComputable (π : String → Option Procedure) {c c' :
     ⟨hcomp.1 x hx ρ s ha, fun _ _ _ _ _ _ hs hp he =>
       ⟨fun _ _ hb => .call hx (hs ▸ ha) hp hb he, fun _ _ hb => .call hx (hs ▸ ha) hp hb he⟩⟩
   have hctxC : ∀ x, VisitsCFG π c x → CFGCtx π (Visits π c) (VisitsCFG π c) x := by
-    rintro (_ | ⟨_, _, _ | ⟨_, _⟩, _ | _, _⟩ | _) hx
+    rintro (_ | ⟨_, _, _ | ⟨_, _⟩, ⟨_ | _, _, _, _⟩ | _, _⟩ | _) hx
     all_goals first
       | trivial
       | exact hcomp.2 _ hx _ (List.mem_singleton_self _)
@@ -501,11 +505,11 @@ theorem runChoices_of_evalsComputable (π : String → Option Procedure) {c c' :
 /-! ## Completeness of Core replay on computable evaluations -/
 
 /-- The event `ev` is a failure of the target obligation whose condition is computable: an
-    assertion of the target whose condition the reference evaluator evaluates to `ffVal`, or a
-    cover of the target whose condition it evaluates to `ttVal`, the condition being computable
-    (`ComputableEval`) at the event's snapshot. -/
+    assertion or check of the target whose condition the reference evaluator evaluates to
+    `ffVal`, or a cover of the target whose condition it evaluates to `ttVal`, the condition being
+    computable (`ComputableEval`) at the event's snapshot. -/
 @[expose] def ComputableFailure (target : AssertId Expression) : Event Expression → Prop
-  | .assert a => target.label = a.label ∧ target.md = a.metadata ∧
+  | .assert a | .check a => target.label = a.label ∧ target.md = a.metadata ∧
       Expression.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory) ∧
       ComputableEval a.factory a.store a.expr
   | .cover a => target.label = a.label ∧ target.md = a.metadata ∧
@@ -527,7 +531,7 @@ private theorem engEval_eqModuloMeta {F : Expression.Factory} {σ : SemanticStor
 theorem assertFailureE_of_computable
     {target : AssertId Expression} : ∀ {ev : Event Expression}, ComputableFailure target ev →
       Calls.assertFailureE target ev
-  | .assert _, ⟨hl, hm, he, hc⟩ =>
+  | .assert _, ⟨hl, hm, he, hc⟩ | .check _, ⟨hl, hm, he, hc⟩ =>
     ⟨hl, hm, he, engEval_eqModuloMeta (b := false) hc he⟩
   | .cover _, ⟨hl, hm, he, hc⟩ =>
     ⟨hl, hm, he, engEval_eqModuloMeta (b := true) hc he⟩

@@ -9,6 +9,21 @@ import all Strata.Transform.MonomorphizeFunctionsCorrect
 import Strata.DL.Lambda.FactoryProps
 meta import Strata.Transform.MonomorphizeFunctions
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-! # `MonoPre` is satisfiable
 
 `monomorphizeFunctions_reflectsLemmas` assumes `MonoPre`. This file exhibits a state and a
@@ -32,7 +47,7 @@ def witnessFactory : Lambda.Factory CoreLParams :=
 /-- `id<a>(x : a) : a := x`. -/
 def idFn : Function :=
   { name := ⟨"id", ()⟩, typeArgs := ["a"], inputs := [(⟨"x", ()⟩, .ftvar "a")],
-    output := .ftvar "a", body := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))) }
+    output := .ftvar "a", body := some (.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))) }
 
 /-- `id`, as an operator annotated with its instance at `int`. -/
 def idAtInt : Expression.Expr :=
@@ -67,7 +82,7 @@ def witnessOutputNames : Except String (List String) :=
 /-- Every function of the factory is one of the fragment's constants. -/
 theorem mem_witnessFactory {f : LFunc CoreLParams} (h : f ∈ witnessFactory.toArray) :
     ∃ n ∈ fragmentOpNames, f = fragFn n := by
-  have := Lambda.Factory.ofArray_mem h
+  have := Lambda.FactoryG.ofArray_mem h
   simpa [List.mem_map, eq_comm] using this
 
 /-- Each fragment constant is well formed: no inputs, no type parameters, no body. -/
@@ -100,7 +115,7 @@ theorem monoPre_witness : MonoPre witnessState witnessProgram := by
     · right; simpa [witnessProgram, declFns] using h
   have hD : ((contributed witnessState.factory witnessProgram.decls).map (·.name.name)).Nodup := by
     simp only [contributed, List.map_append, List.nodup_append]
-    refine ⟨Lambda.Factory.name_nodup _, by simp [witnessProgram, declFns, idFn], ?_⟩
+    refine ⟨Lambda.FactoryG.name_nodup _, by simp [witnessProgram, declFns, idFn], ?_⟩
     intro a ha b hb
     simp only [List.mem_map, Array.mem_toList_iff] at ha
     obtain ⟨f, hf, rfl⟩ := ha
@@ -126,8 +141,8 @@ theorem monoPre_witness : MonoPre witnessState witnessProgram := by
       simp only [LFuncDefined.toLFunc, idFn, Option.toList_some, List.append_nil, List.mem_cons,
         List.not_mem_nil, or_false] at he
       subst he
-      exact ⟨fun o ho => by simp [LExpr.getOps] at ho,
-        fun c hc => by simp [LExpr.getConsts] at hc⟩
+      exact ⟨fun o ho => by simp at ho,
+        fun c hc => by simp at hc⟩
   case typed =>
     refine ⟨fun f hf => ?_, fun f hf => ?_⟩
     · obtain ⟨n, -, rfl⟩ := hF f hf
@@ -137,7 +152,7 @@ theorem monoPre_witness : MonoPre witnessState witnessProgram := by
       refine ⟨fun b hb => ?_, by simp [idFn, LFuncDefined.toLFunc]⟩
       simp only [LFuncDefined.toLFunc, idFn, Option.some.injEq] at hb
       subst hb
-      exact .fvar
+      exact .read (fun c hc => by simp at hc)
   case evals =>
     intro f hf c hc
     rcases hC f hf with ⟨n, -, rfl⟩ | rfl
@@ -155,8 +170,8 @@ theorem monoPre_witness : MonoPre witnessState witnessProgram := by
     refine ⟨fragFn n, ?_, rfl, rfl⟩
     have hmem : fragFn n ∈ (fragmentOpNames.map fragFn).toArray := by
       simpa using ⟨n, hn, rfl⟩
-    exact Lambda.Factory.getElem?_is_some_implies_mem
-      (Lambda.Factory.get?_ofArray_of_mem hmem (by decide))
+    exact Lambda.FactoryG.getElem?_is_some_implies_mem
+      (Lambda.FactoryG.get?_ofArray_of_mem hmem (by decide))
   case ground =>
     simp only [groundInstantiationsB, Bool.and_eq_true, List.all_eq_true]
     refine ⟨by decide, fun f hf => ?_⟩
@@ -167,7 +182,7 @@ theorem monoPre_witness : MonoPre witnessState witnessProgram := by
     refine ⟨by decide, fun f hf => ?_⟩
     obtain ⟨n, -, rfl⟩ := hF f (Array.mem_toList_iff.mp hf)
     rfl
-  case noDataLits => decide
+  case noDataLits => simp [witnessProgram, Decl.ownExprs, idFn, idLemma, idAtInt, Strata.DL.Util.Func.exprs]
   case datatypesProvable => decide
   case fragment =>
     refine ⟨fun fn hfn => ?_, fun fn hfn ceval hc => ?_, fun fn hfn _ => ?_⟩ <;>

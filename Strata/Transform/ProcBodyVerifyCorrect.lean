@@ -356,23 +356,23 @@ private theorem PrefixStepsOK_det_init_cons
     (h_id_eq_old : (prefixInitEnv rest ρ).store id = (prefixInitEnv rest ρ).store oldG)
     (h_ne : oldG ≠ id) :
     PrefixStepsOK π
-      (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ := by
+      (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ := by
   constructor
   · exact h_rest
   · refine ⟨_, rfl, (prefixInitEnv rest ρ).store, [], ?_, rfl, by simp⟩
     simp only [prefixInitEnv_factory]
-    have h_none : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store oldG = none :=
+    have h_none : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store oldG = none :=
       prefixInitEnv_store_init _ _ _ _ rfl
-    have h_id_val : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store id =
+    have h_id_val : (prefixInitEnv (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store id =
         (prefixInitEnv rest ρ).store id := by
       rw [prefixInitEnv_store_other _ _ _ id oldG rfl h_ne]
     obtain ⟨v, hv, hvty⟩ := h_ty
-    have h_getFvar : HasFvar.getFvar (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none : Expression.Expr) = some id := by
+    have h_getFvar : HasFvar.getFvar (LExpr.read (ExprSourceLoc.synthesized "transform") id none : Expression.Expr) = some id := by
       simp [HasFvar.getFvar]
-    have h_eval : Expression.eval ρ.factory (prefixInitEnv (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store
-        (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none) = some v := by
+    have h_eval : Expression.eval ρ.factory (prefixInitEnv (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ).store
+        (LExpr.read (ExprSourceLoc.synthesized "transform") id none) = some v := by
       have h_wfStore' := prefixInitEnv_store_wf
-        (Statement.init oldG ty (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ ρ.factory h_wfStore
+        (Statement.init oldG ty (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[] :: rest) ρ ρ.factory h_wfStore
       rw [h_wfVar _ _ _ h_wfStore' h_getFvar, h_id_val, h_id_eq_old, hv]
     exact EvalCmdExtE.cmd_sem (EvalCmdE.eval_init h_eval
       (InitState.init h_none hv (fun y hne => by
@@ -395,12 +395,13 @@ private theorem PrefixStepsOK_det_init_map
     (h_old_match : ∀ id ∈ entries.map Prod.fst,
       ρ.store id = ρ.store (CoreIdent.mkOld id.name))
     (h_nodup : (entries.map Prod.fst).Nodup)
-    (h_not_old : ∀ id ∈ entries.map Prod.fst, ∀ x, id ≠ CoreIdent.mkOld x)
+    (h_not_old : ∀ id ∈ entries.map Prod.fst, ∀ id' ∈ entries.map Prod.fst,
+      id ≠ CoreIdent.mkOld id'.name)
     (h_nodup_old : ((entries.map Prod.fst).map (fun id => CoreIdent.mkOld id.name)).Nodup)
     : PrefixStepsOK π
         (entries.map fun (id, ty) =>
           Statement.init (CoreIdent.mkOld id.name) (Lambda.LTy.forAll [] ty)
-            (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[]) ρ := by
+            (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[]) ρ := by
   induction entries with
   | nil => exact trivial
   | cons e rest ih =>
@@ -413,7 +414,8 @@ private theorem PrefixStepsOK_det_init_map
               (fun i t hi => h_old_typed i t (List.mem_cons_of_mem _ hi))
               (fun i hi => h_old_match i (List.mem_cons_of_mem _ hi))
               h_nodup.2
-              (fun i hi => h_not_old i (List.mem_cons_of_mem _ hi))
+              (fun i hi j hj =>
+                h_not_old i (List.mem_cons_of_mem _ hi) j (List.mem_cons_of_mem _ hj))
               h_nodup_old.2
     · -- typed old snapshot for mkOld id.name, transported across rest's old inits
       obtain ⟨v, hv, hvty⟩ := h_old_typed id ty List.mem_cons_self
@@ -445,7 +447,8 @@ private theorem PrefixStepsOK_det_init_map
         simp only [List.mem_map] at hs
         obtain ⟨⟨id', ty'⟩, hmem, rfl⟩ := hs
         simp only [stmtInitVar, ne_eq, Option.some.injEq]
-        exact (h_not_old id List.mem_cons_self id'.name).symm
+        exact (h_not_old id List.mem_cons_self id' (List.mem_cons_of_mem _
+          (List.mem_map.mpr ⟨(id', ty'), hmem, rfl⟩))).symm
     · exact (CoreIdent.ne_mkOld id).symm
 
 /-- If the original ids are Nodup, so are their mkOld images (since mkOld is injective). -/
@@ -519,7 +522,7 @@ theorem procToVerifyStmt_structure
     Statement.init id (Lambda.LTy.forAll [] ty) .nondet #[]
   let oldInoutInits := proc.header.getInoutParams.toList.map fun (id, ty) =>
     Statement.init (CoreIdent.mkOld id.name) (Lambda.LTy.forAll [] ty)
-      (.det (LExpr.fvar (ExprSourceLoc.synthesized "transform") id none)) #[]
+      (.det (LExpr.read (ExprSourceLoc.synthesized "transform") id none)) #[]
   let assumes : List Statement := (Check.assumes proc.spec.preconditions).map Stmt.cmd
   let prefixStmts := inputInits ++ outputOnlyInits ++ oldInoutInits ++ assumes
   rw [h_body_eq]
@@ -583,8 +586,10 @@ theorem procToVerifyStmt_structure
       intro x hx s hs hsx
       simp only [oldInoutInits, List.mem_map] at hs
       obtain ⟨⟨id, ty⟩, hmem, rfl⟩ := hs
-      simp [stmtInitVar] at hsx
-      exact absurd hsx.symm (h_wf_proc.ioNotOld x hx id.name)
+      simp only [stmtInitVar, Option.some.injEq] at hsx
+      exact h_wf_proc.oldNamesFresh id
+        (ListMap.mem_keys_of_mem_toList (getInoutParams_subset_inputs proc.header _ hmem))
+        (hsx ▸ hx)
     constructor
     · -- PrefixStepsOK for oldInoutInits at ρ₀
       apply PrefixStepsOK_det_init_map π _ _ h_wf.storeValues h_wf.var
@@ -603,11 +608,12 @@ theorem procToVerifyStmt_structure
       · -- keys of getInoutParams are nodup
         rw [← ListMap.keys_eq_map_fst (ListMap.toList _)]
         exact getInoutParams_nodup proc.header h_wf_proc.inputsNodup
-      · -- inout params are not old-prefixed (they are inputs)
-        intro id hid
-        rw [← ListMap.keys_eq_map_fst (ListMap.toList _)] at hid
+      · -- no inout param is the `old` name of another (they are inputs)
+        intro id hid id' hid' heq
+        rw [← ListMap.keys_eq_map_fst (ListMap.toList _)] at hid hid'
         have h_in_io := getInoutParams_keys_in_io proc.header id hid
-        exact h_wf_proc.ioNotOld id h_in_io
+        exact h_wf_proc.oldNamesFresh id' (getInoutParams_keys_subset_inputs proc.header id' hid')
+          (heq ▸ h_in_io)
       · -- mkOld images of inout params are nodup
         exact nodup_mkOld_map _ (by
           rw [← ListMap.keys_eq_map_fst (ListMap.toList _)]
@@ -663,38 +669,98 @@ theorem procToVerifyStmt_structure
 
 /-! ## Correctness on event traces -/
 
-/-- Running the postcondition checks emits the non-free postconditions as assertion events
-    observed in the current environment, with a true assumption inserted for each free one. -/
+/-- `target` is `source` with assumptions inserted whose condition evaluates to `true`, and with
+    assertions of `source` made check-only assertions (`check`) of the same condition. -/
+private inductive PostRel : Trace Expression → Trace Expression → Prop
+  | nil : PostRel [] []
+  | keep {e : Event Expression} {t t' : Trace Expression} :
+      PostRel t t' → PostRel (e :: t) (e :: t')
+  | assumeTrue {a : EventArg Expression} {t t' : Trace Expression} :
+      Expression.eval a.factory a.store a.expr = some (HasBool.ttVal a.factory) →
+      PostRel t t' → PostRel t (.assume a :: t')
+  | assertCheck {a : EventArg Expression} {t t' : Trace Expression} :
+      PostRel t t' → PostRel (.assert a :: t) (.check a :: t')
+
+/-- Every trace is related to itself by `PostRel`. -/
+private theorem PostRel.refl : ∀ t : Trace Expression, PostRel t t
+  | [] => .nil
+  | _ :: t => .keep (PostRel.refl t)
+
+/-- `PostRel` is closed under concatenation. -/
+private theorem PostRel.append {a a' b b' : Trace Expression} (ha : PostRel a a')
+    (hb : PostRel b b') : PostRel (a ++ b) (a' ++ b') := by
+  induction ha with
+  | nil => exact hb
+  | keep _ ih => exact .keep ih
+  | assumeTrue he _ ih => exact .assumeTrue he ih
+  | assertCheck _ ih => exact .assertCheck ih
+
+/-- Assertion validity reflects across `PostRel` (with `A` before the source and `A'` before
+    the target), when `A` gives `A'` and every condition evaluating to `true` holds in every
+    world: a check is valid where the assertion it replaces is. -/
+private theorem PostRel.assertionsValidFrom {I : ConditionInterp Expression}
+    (htrue : ∀ c : EventArg Expression,
+      Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory) → ∀ w,
+        I.holds w c)
+    {t t' : Trace Expression} (h : PostRel t t') :
+    ∀ {A A' : Trace Expression},
+      (∀ w, Trace.AssumptionsHold Expression I w A → Trace.AssumptionsHold Expression I w A') →
+      Trace.AssertionsValidFrom Expression I A' t' →
+        Trace.AssertionsValidFrom Expression I A t := by
+  induction h with
+  | nil => intro _ _ _ _; trivial
+  | @keep e _ _ _ ih =>
+    intro A A' hA hv
+    cases e with
+    | assert c | check c => exact ⟨fun hk w hw => hv.1 hk w (hA w hw), ih hA hv.2⟩
+    | assume c =>
+      refine ih (fun w hw => ?_) hv
+      rw [Trace.AssumptionsHold_append_assume] at hw ⊢
+      exact ⟨hA w hw.1, hw.2⟩
+    | cover _ => exact ih hA hv
+  | @assumeTrue a _ _ he _ ih =>
+    intro A A' hA hv
+    refine ih (fun w hw => ?_) hv
+    rw [Trace.AssumptionsHold_append_assume]
+    exact ⟨hA w hw, htrue a he w⟩
+  | @assertCheck a _ _ _ ih =>
+    intro A A' hA hv
+    exact ⟨fun _ w hw => hv.1 trivial w (hA w hw), ih hA hv.2⟩
+
+/-- Running the postcondition checks emits, for each non-free postcondition, a check-only
+    assertion event observed in the current environment, and a true assumption for each free
+    one (`PostRel` from the assertions alone). -/
 private theorem postconditionChecks_runE
     (π : String → Option Procedure)
     (ρ : Env Expression) :
     ∀ (cs : ListMap CoreLabel Procedure.Check), ∃ t,
       CoreStepStarE π (.stmts ((Check.asserts cs).map Stmt.cmd : List Statement) ρ) t
         (.stmts [] ρ) ∧
-      Trace.InsertsTrueAssumes (fun _ => True) (defaultAssertEvents ρ.factory ρ.store cs) t
+      PostRel (defaultAssertEvents ρ.factory ρ.store cs) t
   | [] => ⟨[], .refl _, by
     simp only [defaultAssertEvents, Imperative.Calls.defaultAssertEvents, ListMap.toList,
       List.filterMap_nil]
     exact .nil⟩
   | (label, check) :: rest => by
     obtain ⟨t, hrun, hins⟩ := postconditionChecks_runE π ρ rest
-    -- The command a check becomes runs in one step and emits one event.
-    have hcmd : ∀ (c : Cmd Expression) e, EvalCmdE Expression ρ.factory ρ.store c ρ.store [e] →
+    -- The command a check becomes runs in one step.
+    have hcmd : ∀ (c : Cmd Expression) evs,
+        EvalCmdE Expression ρ.factory ρ.store c ρ.store evs →
         CoreStepStarE π (.stmts (Stmt.cmd (CmdExt.cmd c) ::
-          ((Check.asserts rest).map Stmt.cmd : List Statement)) ρ) (e :: t)
+          ((Check.asserts rest).map Stmt.cmd : List Statement)) ρ) (evs ++ t)
           (.stmts [] ρ) := by
-      intro c e hc
-      have hstep : CoreStepStarE π (.stmt (Stmt.cmd (CmdExt.cmd c)) ρ) [e] (.terminal ρ) := by
-        have h1 : CoreStepE π (.stmt (.cmd (.cmd c)) ρ) [e]
+      intro c evs hc
+      have hstep : CoreStepStarE π (.stmt (Stmt.cmd (CmdExt.cmd c)) ρ) evs (.terminal ρ) := by
+        have h1 : CoreStepE π (.stmt (.cmd (.cmd c)) ρ) evs
             (.terminal { ρ with store := ρ.store }) := .step_cmd (.cmd_sem hc)
         simpa using ReflTransTrace.step _ _ _ _ _ h1 (ReflTransTrace.refl _)
       simpa using ReflTransTrace.trans _ (Imperative.stmts_cons_stepE _ _ _ ρ ρ hstep) hrun
     obtain ⟨expr, attr, md⟩ := check
     cases attr with
     | Free =>
-      exact ⟨_, hcmd _ _ .eval_assume, .assume trivial
+      exact ⟨_, hcmd _ _ .eval_assume, .assumeTrue
         ((Core.coreEvaluator_WellFormedSemanticEvalVal ρ.factory).eval_tt ρ.store) hins⟩
-    | Default => exact ⟨_, hcmd _ _ .eval_assert, .keep hins⟩
+    | Default => exact ⟨_, hcmd _ _ .eval_check, .keep hins⟩
 
 /-- If every event trace of the verification statement produced by
     `procToVerifyStmt` is assertion-valid under `I`, then the procedure is
@@ -834,11 +900,13 @@ theorem procBodyVerify_procedureCorrectOnTraces
             (Imperative.block_inner_starE (adminRunE .step_seq_done))
             (Imperative.block_inner_starE hpost))))
     simp only [List.nil_append] at hfull
-    -- The free postconditions emit assumptions of `true`, which hold in every world.
-    have hv := Trace.InsertsTrueAssumes.assertionsValid_reflect
-      (fun c _ he w => h_assume c he w)
-      ((Trace.InsertsTrueAssumes.refl (tP ++ tr)).append hins) (by
-        simpa [List.append_assoc] using h_correct ρ_i _ _ trivial hfull)
+    -- The free postconditions emit assumptions of `true`, which hold in every world, and each
+    -- other postcondition is a check, valid where its assertion is.
+    have hv : Trace.AssertionsValid Expression I
+        ((tP ++ tr) ++ defaultAssertEvents _ _ proc'.spec.postconditions) :=
+      ((PostRel.refl (tP ++ tr)).append hins).assertionsValidFrom h_assume (fun _ hw => hw)
+        (A' := []) (by
+          simpa [List.append_assoc, Trace.AssertionsValid] using h_correct ρ_i _ _ trivial hfull)
     exact Trace.AssertionsValid.suffix _ tP _ hheld
       (by simpa [List.append_assoc, Specification.postconditionAsserts] using hv)
 

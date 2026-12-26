@@ -6,6 +6,8 @@
 module
 
 meta import Strata.Languages.Core.Verifier
+meta import Strata.Transform.CallElimPhase
+meta import Strata.Transform.CFGLoopElim
 meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Cli.CoreCommands
 import StrataDDM.Integration.Lean.HashCommands
@@ -33,7 +35,7 @@ private def checksText :=
 program Core;
 lemma [l1]: true;
 procedure P() {
-  assert [a1]: true;
+  check [a1]: true;
   cover [c1]: true;
 };
 #end
@@ -97,7 +99,7 @@ private def lookalikeText :=
 #strata
 program Core;
 procedure P() {
-  assert [r_calls_f_0]: true;
+  check [r_calls_f_0]: true;
 };
 #end
 
@@ -147,10 +149,10 @@ private def twoProcsText :=
 #strata
 program Core;
 procedure P() {
-  assert [a1]: true;
+  check [a1]: true;
 };
 procedure Q() {
-  assert [b1]: true;
+  check [b1]: true;
 };
 #end
 
@@ -207,9 +209,9 @@ program Core;
 procedure E() {
   L: {
     exit L;
-    assert [dead]: false;
+    check [dead]: false;
   }
-  assert [live]: true;
+  check [live]: true;
 };
 #end
 
@@ -239,9 +241,9 @@ program Core;
 procedure G() {
   L: {
     exit L;
-    assert [dup]: false;
+    check [dup]: false;
   }
-  assert [dup]: false;
+  check [dup]: false;
 };
 #end
 
@@ -273,6 +275,184 @@ private def deadLines (options : Core.VerifyOptions) : IO Unit :=
 #guard_msgs in
 #eval deadLines { Core.VerifyOptions.quiet with vcgen := .symbolic }
 
+/-! ### Bug-finding mode drops no reachable check
+
+Programs built through the API can write two checks that differ only by a message-only field
+(`MetaData.onlyCheck`), and any program can write an assumption labeled like the marker of a path
+after an `exit` (`Statement.deadAfterExitLabel`). Neither hides a reachable failure: the marker is
+recognized by its mark (`Statement.deadAfterExitMark`), which no program text writes. -/
+
+/-- A procedure `P` with body `ss`. -/
+private def procOf (ss : List Core.Statement) : Core.Program :=
+  { decls := [.proc {
+      header := { name := ⟨"P", ()⟩, typeArgs := [], inputs := [], outputs := [] },
+      spec := { preconditions := [], postconditions := [] },
+      body := .structured ss false } .empty] }
+
+private def assertFalse (label : String) (md : Imperative.MetaData Core.Expression) :
+    Core.Statement :=
+  .cmd (.cmd (.check label (.boolConst Core.valueLoc false) md))
+
+/-- `twin` after an `exit`, and a reachable failing `twin` that differs from it only by
+    `MetaData.onlyCheck`. -/
+private def twinProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  procOf [.block "L" [.exit "L" md,
+      assertFalse "twin" (md.pushElem Imperative.MetaData.onlyCheck (.switch true))] md,
+    assertFalse "twin" md]
+
+/-- Two copies of `d` after an `exit`, differing only by `MetaData.onlyCheck`, and a reachable
+    failing `live`. -/
+private def deadTwinsProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  procOf [.block "L" [.exit "L" md, assertFalse "d" md] md,
+    .block "M" [.exit "M" md,
+      assertFalse "d" (md.pushElem Imperative.MetaData.onlyCheck (.switch true))] md,
+    assertFalse "live" md]
+
+-- Every copy of `d` is reached by no execution, so neither gets a line, in every VC generator;
+-- `live` fails.
+/-- info: live: ❌ fail -/
+#guard_msgs in
+#eval runShow deadTwinsProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: live: ❌ fail -/
+#guard_msgs in
+#eval runShow deadTwinsProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+/-- info: live: ❌ fail -/
+#guard_msgs in
+#eval runShow deadTwinsProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+
+/-- `d` after an `exit`, and a copy of `d` with the same id after an `assume false` the program
+    writes. -/
+private def assumeFalseTwinProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  procOf [.block "L" [.exit "L" md, assertFalse "d" md] md,
+    .cmd (.cmd (.assume "a" (.boolConst Core.valueLoc false) md)), assertFalse "d" md]
+
+-- The copy after the written `assume false` gets the line it gets without the dead copy, in every
+-- VC generator: only the assumption symbolic execution marks as unreached drops a result.
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseTwinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseTwinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .always, checkMode := .bugFinding } lines
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseTwinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow assumeFalseTwinProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+/-- info: d: ❌ fail -/
+#guard_msgs in
+#eval runShow (procOf [.cmd (.cmd (.assume "a" (.boolConst Core.valueLoc false) #[])),
+    assertFalse "d" #[]])
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+
+-- Under `--vcgen symexec` the reachable `twin` fails too.
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow twinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding } lines
+
+/-- An assumption labeled like the dead-after-exit marker, on a variable, before a failing
+    assertion that every execution reaches. -/
+private def markerLabelProgram : Core.Program :=
+  let md : Imperative.MetaData Core.Expression := #[]
+  let b : Core.CoreIdent := ⟨"b", ()⟩
+  procOf [.cmd (.cmd (.init b (.forAll [] .bool) .nondet md)),
+    .cmd (.cmd (.assume Core.Statement.deadAfterExitLabel (.read Core.valueLoc b (some .bool)) md)),
+    assertFalse "a" md]
+
+-- The reachable `twin` fails, in either VC generator; its twin after the `exit` gets no line.
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow twinProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: twin: ❌ fail -/
+#guard_msgs in
+#eval runShow twinProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+
+-- An assumption without the marker's mark is not the marker, whatever its label: `a` fails.
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow markerLabelProgram
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow markerLabelProgram
+  { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding } lines
+
+/-- Program text can write the marker's label too, as an escaped identifier. -/
+private def markerLabelText :=
+#strata
+program Core;
+procedure P(b : bool) {
+  assume [«<dead_after_exit>»]: b;
+  check [a]: false;
+};
+#end
+
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow (translate markerLabelText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+
+/-- The marker's label on an assumption of `false`, written in program text. -/
+private def markerFalseText :=
+#strata
+program Core;
+procedure P() {
+  assume [«<dead_after_exit>»]: false;
+  check [a]: false;
+};
+#end
+
+/-- The same procedure with an unlabeled `assume false`. -/
+private def plainFalseText :=
+#strata
+program Core;
+procedure P() {
+  assume false;
+  check [a]: false;
+};
+#end
+
+-- It is an ordinary `assume false`: `a` gets the line it gets after an unlabeled one, and is not
+-- dropped as a check after an `exit`.
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow (translate markerFalseText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+/-- info: a: ❌ fail -/
+#guard_msgs in
+#eval runShow (translate plainFalseText)
+  { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding } lines
+
+-- The assumption symbolic evaluation adds after an `exit` carries the mark: its checks are
+-- dropped in bug-finding mode (`deadLines`, above).
+#guard Core.Statement.isDeadAfterExitAssumption
+  (.assumption Core.Statement.deadAfterExitLabel (.boolConst Core.valueLoc false)
+    Core.Statement.deadAfterExitMark)
+#guard !Core.Statement.isDeadAfterExitAssumption
+  (.assumption Core.Statement.deadAfterExitLabel (.boolConst Core.valueLoc false) #[])
+-- The assumption symbolic execution states an unreached check under is recognized by its own mark
+-- only.
+#guard Core.SymExec.isUnreachedAssumption
+  (.assumption "<unreachable_check: a>" (.boolConst Core.valueLoc false) Core.SymExec.unreachedMark)
+#guard !Core.SymExec.isUnreachedAssumption
+  (.assumption "<unreachable_check: a>" (.boolConst Core.valueLoc false) #[])
+#guard !Core.SymExec.isUnreachedAssumption
+  (.assumption "a" (.boolConst Core.valueLoc false) Core.Statement.deadAfterExitMark)
+
 /-- A loop whose body always exits: its invariant's maintenance check and its measure's
     decrease check, at the end of the body, are reached by no execution, nor is `dead2`. -/
 private def loopDeadText :=
@@ -287,7 +467,7 @@ procedure P(n : int, out i : int) {
     {
       i := int.add(i, 1);
       if (int.gt(i, 5)) { exit l; } else { exit l; }
-      assert [dead2]: false;
+      check [dead2]: false;
     }
   }
 };
@@ -301,9 +481,9 @@ program Core;
 procedure P(x : int) {
   l: {
     while (true) { exit l; }
-    assert [afterLoop]: false;
+    check [afterLoop]: false;
   }
-  assert [live2]: int.gt(x, 0);
+  check [live2]: int.gt(x, 0);
 };
 #end
 
@@ -316,6 +496,16 @@ private def allLines (p : Core.Program) (options : Core.VerifyOptions) : IO Unit
 #guard_msgs in
 #eval allLines (translate loopDeadText)
   { Core.VerifyOptions.quiet with vcgen := .symbolic, checkMode := .bugFinding }
+-- Symbolic execution, merging paths or not, reports no line for the unreached maintenance and
+-- decrease checks either.
+/-- info: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound -/
+#guard_msgs in
+#eval allLines (translate loopDeadText)
+  { Core.VerifyOptions.quiet with vcgen := .symexec .always, checkMode := .bugFinding }
+/-- info: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound -/
+#guard_msgs in
+#eval allLines (translate loopDeadText)
+  { Core.VerifyOptions.quiet with vcgen := .symexec .never, checkMode := .bugFinding }
 /-- info: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound -/
 #guard_msgs in
 #eval allLines (translate loopDeadText)
@@ -330,6 +520,575 @@ private def allLines (p : Core.Program) (options : Core.VerifyOptions) : IO Unit
   { Core.VerifyOptions.quiet with vcgen := .wp, checkMode := .bugFinding }
 #guard (Core.afterExitCheckIds (translate loopAlwaysExitsText)).map (·.1.label) == ["afterLoop"]
 
+/-- `p`'s lines in bug-finding mode under each VC generator, with `strictCoverage` when
+    `strict`. -/
+private def bugFindingLines (p : Core.Program) (strict : Bool := false) : IO Unit := do
+  for (name, vcgen) in [("symbolic", Core.VCGenMode.symbolic), ("wp", .wp),
+      ("symexec", .symexec .always), ("symexec:per-path", .symexec .never), ("uwp", .uwp),
+      ("usp", .usp)] do
+    runShow p { Core.VerifyOptions.quiet with
+        vcgen, checkMode := .bugFinding, strictCoverage := strict } fun rs =>
+      s!"{name}: {if rs.isEmpty then "no lines" else lines rs}"
+
+/-- A loop that exits early only on some iterations: its maintenance check is reached, and can
+    fail (`i` grows past 3). -/
+private def loopSometimesExitsText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      decreases int.sub(n, i)
+      invariant int.le(i, 3)
+    {
+      i := int.add(i, 1);
+      if (int.gt(i, 5)) { exit l; }
+    }
+  }
+};
+#end
+
+-- A generated check some execution reaches keeps its line in every VC generator.
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound, decreases
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound, decreases
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound, decreases
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound, decreases
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound, decreases
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance, insertLoopInvAssert_measure_loop_0: ❓ unknown: lower bound, decreases
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopSometimesExitsText)
+
+/-- A loop body whose only exit is under the literal guard `false`: its maintenance check is
+    reached, so every VC generator keeps its line. -/
+private def loopFalseGuardExitText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      if (false) { exit l; }
+    }
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopFalseGuardExitText)
+
+/-- A loop body whose only exit is in the else branch of an `if (true)`: its maintenance check is
+    reached. -/
+private def loopElseExitText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      if (true) { } else { exit l; }
+    }
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopElseExitText)
+
+/-- A loop body whose only exit is under `2 < 1`, which `simplify` folds to `false`: its
+    maintenance check is reached. -/
+private def loopFalseFoldedExitText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      if (int.lt(2, 1)) { exit l; }
+    }
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ unknown: entry, maintenance
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopFalseFoldedExitText)
+
+/-- Two procedures with the same loop, one whose body always exits and one whose body does not:
+    only the first loop's maintenance check is dead code. -/
+private def twoLoopsText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      exit l;
+    }
+  }
+};
+procedure Q(n : int, out i : int) {
+  i := 0;
+  while (int.lt(i, n))
+    invariant int.le(i, 3)
+  {
+    i := int.add(i, 1);
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_invariant_loop_1_0: ❓ unknown: entry, maintenance
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_invariant_loop_1_0: ❓ unknown: entry, maintenance
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_invariant_loop_1_0: ❓ unknown: entry, maintenance
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_invariant_loop_1_0: ❓ unknown: entry, maintenance
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_invariant_loop_1_0: ❓ unknown: entry, maintenance
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, insertLoopInvAssert_invariant_loop_1_0: ❓ unknown: entry, maintenance
+-/
+#guard_msgs in
+#eval bugFindingLines (translate twoLoopsText)
+
+-- Under `stopOnFirstError`, the run stops at the first result that does not pass, in the order
+-- the back end asks them, before bug-finding mode drops the results of checks no execution
+-- reaches. Here that is the loop's reachable entry check, so `bad` is not checked; a dead check
+-- asked first would stop the run in the same way, and its result is then dropped.
+/--
+info: wp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, bad: ❓ not checked: the run stopped after insertLoopInvAssert_entry_invariant_loop_0_0
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry, bad: ❓ not checked: the run stopped after insertLoopInvAssert_entry_invariant_loop_0_0
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let p := translate (#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      if (int.gt(i, 5)) { exit l; } else { exit l; }
+    }
+  }
+  check [bad]: int.lt(i, 0);
+};
+#end)
+  for (name, vcgen) in [("wp", Core.VCGenMode.wp), ("symexec", .symexec .always)] do
+    IO.print s!"{name}: "
+    runShow p { Core.VerifyOptions.quiet with
+      vcgen, checkMode := .bugFinding, stopOnFirstError := true } lines
+
+/-- A whole loop after an `exit`: none of its generated checks is reached. -/
+private def loopAfterExitText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    exit l;
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+    }
+  }
+};
+#end
+
+/--
+info: symbolic: no lines
+wp: no lines
+symexec: no lines
+symexec:per-path: no lines
+uwp: no lines
+usp: no lines
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopAfterExitText)
+
+/-- A loop after an `assume false` the program writes: no path reaches its generated checks, but
+    they are not dead code, so they keep their lines, as a check after a written `assume false`
+    does. -/
+private def loopAfterAssumeFalseText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  assume false;
+  while (int.lt(i, n))
+    invariant int.le(0, i)
+  {
+    i := int.add(i, 1);
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❌ fail: entry, maintenance
+wp: insertLoopInvAssert_invariant_loop_0_0: ❌ fail: entry, maintenance
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❌ fail: entry, maintenance
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❌ fail: entry, maintenance
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❌ fail: entry, maintenance
+usp: insertLoopInvAssert_invariant_loop_0_0: ❌ fail: entry, maintenance
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopAfterAssumeFalseText)
+
+/-- A call after an `exit`: call elimination's check of the callee's precondition is reached by
+    no execution. -/
+private def callAfterExitText :=
+#strata
+program Core;
+procedure Q(x : int)
+spec { requires [qpre]: int.gt(x, 0); }
+{
+};
+procedure P() {
+  l: {
+    exit l;
+    call Q(0);
+  }
+};
+#end
+
+/--
+info: symbolic: no lines
+wp: no lines
+symexec: no lines
+symexec:per-path: no lines
+uwp: no lines
+usp: no lines
+-/
+#guard_msgs in
+#eval bugFindingLines (translate callAfterExitText)
+
+-- Deductive mode passes the unreached maintenance and decrease checks under symbolic execution,
+-- merged or not.
+/--
+info: insertLoopInvAssert_invariant_loop_0_0: ✅ pass, insertLoopInvAssert_measure_loop_0: ✅ pass, dead2: ✅ pass
+-/
+#guard_msgs in
+#eval allLines (translate loopDeadText) { Core.VerifyOptions.quiet with vcgen := .symexec .always }
+/--
+info: insertLoopInvAssert_invariant_loop_0_0: ✅ pass, insertLoopInvAssert_measure_loop_0: ✅ pass, dead2: ✅ pass
+-/
+#guard_msgs in
+#eval allLines (translate loopDeadText) { Core.VerifyOptions.quiet with vcgen := .symexec .never }
+
+/-- A cover after an `exit`. -/
+private def coverAfterExitText :=
+#strata
+program Core;
+procedure P(x : int) {
+  l: {
+    exit l;
+    cover [c]: int.gt(x, 0);
+  }
+};
+#end
+
+/--
+info: symbolic: no lines
+wp: no lines
+symexec: no lines
+symexec:per-path: no lines
+uwp: no lines
+usp: no lines
+-/
+#guard_msgs in
+#eval bugFindingLines (translate coverAfterExitText)
+
+/-- A loop body that exits through an inner block that does not catch the `exit`: the body never
+    ends normally, so its maintenance check is dead code. -/
+private def loopNestedExitText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      b: { exit l; }
+    }
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopNestedExitText)
+
+/-- A loop body that exits at an `if` whose guard is the literal `true`: in the input of the
+    phase that states obligations, its maintenance check follows a statement that never ends
+    normally, so no VC generator gives it a line. -/
+private def loopDecidedExitText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      if (true) { exit l; }
+    }
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopDecidedExitText)
+
+/-- The loop of `loopDecidedExitText` with the guard `1 < 2`, which the phases before VC
+    generation fold to `true`. -/
+private def loopGroundGuardExitText :=
+#strata
+program Core;
+procedure P(n : int, out i : int) {
+  i := 0;
+  l: {
+    while (int.lt(i, n))
+      invariant int.le(0, i)
+    {
+      i := int.add(i, 1);
+      if (int.lt(1, 2)) { exit l; }
+    }
+  }
+};
+#end
+
+/--
+info: symbolic: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+wp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+symexec: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+symexec:per-path: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+uwp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+usp: insertLoopInvAssert_invariant_loop_0_0: ❓ satisfiable: entry
+-/
+#guard_msgs in
+#eval bugFindingLines (translate loopGroundGuardExitText)
+
+/-- A written check after an `if` whose guard is the literal `true` and whose then branch exits:
+    no execution reaches it. -/
+private def checkAfterDecidedExitText :=
+#strata
+program Core;
+procedure P(x : int) {
+  l: {
+    if (true) { exit l; }
+    check [a]: int.gt(x, 0);
+  }
+};
+#end
+
+/--
+info: symbolic: no lines
+wp: no lines
+symexec: no lines
+symexec:per-path: no lines
+uwp: no lines
+usp: no lines
+-/
+#guard_msgs in
+#eval bugFindingLines (translate checkAfterDecidedExitText)
+
+/-- A written check after an `if` whose guard `1 < 2` the phases before VC generation fold to
+    `true`: dead code in the input of the phase that states obligations, though not in the
+    program as written, so it gets no line and is not a gap of the back end, even under
+    `strictCoverage`. -/
+private def checkAfterFoldedExitText :=
+#strata
+program Core;
+procedure P(x : int) {
+  l: {
+    if (int.lt(1, 2)) { exit l; }
+    check [a]: false;
+  }
+};
+#end
+
+/--
+info: symbolic: no lines
+wp: no lines
+symexec: no lines
+symexec:per-path: no lines
+uwp: no lines
+usp: no lines
+-/
+#guard_msgs in
+#eval bugFindingLines (translate checkAfterFoldedExitText)
+/--
+info: symbolic: no lines
+wp: no lines
+symexec: no lines
+symexec:per-path: no lines
+uwp: no lines
+usp: no lines
+-/
+#guard_msgs in
+#eval bugFindingLines (translate checkAfterFoldedExitText) (strict := true)
+
+/-- A callee's assertion inlined at two calls, the second after an `if` whose guard `1 < 2` the
+    phases fold to `true`: the second copy is dead code in the input of the phase that states
+    obligations, the first is not. -/
+private def inlinedAfterFoldedExitText :=
+#strata
+program Core;
+procedure Q(x : int) {
+  check [qa]: int.gt(x, 0);
+};
+procedure P() {
+  call Q(1);
+  l: {
+    if (int.lt(1, 2)) { exit l; }
+    call Q(0);
+  }
+};
+#end
+
+/-- A back end that passes every obligation except those labelled in `drop`, which get no
+    result. -/
+private def dropping (drop : List String) : Core.CoreSMTSolver := fun factory oblProgram =>
+  match Core.obligationsOf oblProgram factory with
+  | .ok obs =>
+    let kept := obs.toList.filter fun o => !drop.contains o.label
+    pure ((kept.map fun o => pass ⟨o.label, o.metadata⟩).toArray, {})
+  | .error e => throw e
+
+/-- `inlinedAfterFoldedExitText`'s lines in bug-finding mode under each VC generator, through
+    the default pipeline with every call inlined before the loops of CFG bodies are cut and
+    calls are eliminated, with a back end that gives the checks labelled in `drop` no result,
+    and `strictCoverage` when `strict`. -/
+private def inlinedLines (drop : List String) (strict : Bool := false) : IO Unit := do
+  for (name, vcgen) in [("symbolic", Core.VCGenMode.symbolic), ("wp", .wp),
+      ("symexec", .symexec .always), ("symexec:per-path", .symexec .never), ("uwp", .uwp),
+      ("usp", .usp)] do
+    let options := { Core.VerifyOptions.quiet with
+      vcgen, checkMode := .bugFinding, strictCoverage := strict }
+    let base := Core.corePipelinePhases options
+    let first := [Core.cfgLoopElimPipelinePhase.phase.name, Core.callElimPipelinePhase.phase.name]
+    let some i := base.findIdx? (first.contains ·.phase.name)
+      | throw (IO.userError s!"{name}: no call elimination phase to inline before")
+    let phases := base.take i ++ [Core.ProgramFact.assertPhase .noCFGBodies,
+      Core.withDirectCexLink (Core.procedureInliningPipelinePhase {})] ++ base.drop i
+    match Core.ValidatedPipeline.ofList phases with
+    | .error e => IO.println s!"{name}: no pipeline: {e}"
+    | .ok vp =>
+      runShow (translate inlinedAfterFoldedExitText) options
+        (fun rs => s!"{name}: {if rs.isEmpty then "no lines" else lines rs}")
+        (pipeline := some vp) (solver := some (dropping drop))
+
+-- The back end gives no result for `qa` in `Q` nor for its copy at the first call, which some
+-- execution reaches: `qa` is a gap of the back end, though the dead copy's result is dropped.
+/--
+info: symbolic: qa: ❓ not checked: the verification back end returned no result
+wp: qa: ❓ not checked: the verification back end returned no result
+symexec: qa: ❓ not checked: the verification back end returned no result
+symexec:per-path: qa: ❓ not checked: the verification back end returned no result
+uwp: qa: ❓ not checked: the verification back end returned no result
+usp: qa: ❓ not checked: the verification back end returned no result
+-/
+#guard_msgs in
+#eval inlinedLines ["qa", "$__inline1_qa"]
+/--
+info: error: ❌ The verification back end did not return a result for each check of the program: no result for qa
+error: ❌ The verification back end did not return a result for each check of the program: no result for qa
+error: ❌ The verification back end did not return a result for each check of the program: no result for qa
+error: ❌ The verification back end did not return a result for each check of the program: no result for qa
+error: ❌ The verification back end did not return a result for each check of the program: no result for qa
+error: ❌ The verification back end did not return a result for each check of the program: no result for qa
+-/
+#guard_msgs in
+#eval inlinedLines ["qa", "$__inline1_qa"] (strict := true)
+-- The back end gives no result for the dead copy only: `qa`'s line stands on the others.
+/--
+info: symbolic: qa: ✅ pass
+wp: qa: ✅ pass
+symexec: qa: ✅ pass
+symexec:per-path: qa: ✅ pass
+uwp: qa: ✅ pass
+usp: qa: ✅ pass
+-/
+#guard_msgs in
+#eval inlinedLines ["$__inline2_qa"]
+
+/-- `p`'s lines in bug-finding mode under `vcgen`, through its default order without the
+    `simplify` phase. -/
+private def linesWithoutSimplify (p : Core.Program) (vcgen : Core.VCGenMode) : IO Unit := do
+  let options := { Core.VerifyOptions.quiet with vcgen, checkMode := .bugFinding }
+  let phases := (Core.corePipelinePhases options).filter (·.phase.name != "simplify")
+  match Core.ValidatedPipeline.ofList phases with
+  | .error e => IO.println s!"no pipeline: {e}"
+  | .ok vp => runShow p options lines (pipeline := some vp)
+
+-- Without `simplify`, nothing folds `1 < 2`: the check after it is not dead code in the input of
+-- the phase that states obligations, so it keeps its line.
+/--
+info: a: ❌ fail
+-/
+#guard_msgs in
+#eval linesWithoutSimplify (translate checkAfterFoldedExitText) .wp
+/--
+info: a: ❌ fail
+-/
+#guard_msgs in
+#eval linesWithoutSimplify (translate checkAfterFoldedExitText) (.symexec .always)
+
 /-- Checks on paths assuming `false`: no execution reaches them, but they do not follow an
     `exit`, so coverage asks each a result. -/
 private def assumeFalseText :=
@@ -337,10 +1096,10 @@ private def assumeFalseText :=
 program Core;
 procedure P(x : int) {
   assume false;
-  assert [a]: int.gt(x, 0);
+  check [a]: int.gt(x, 0);
 };
 procedure Q(x : int) {
-  if (int.gt(x, 0)) { assume int.lt(x, 0); assert [b]: false; }
+  if (int.gt(x, 0)) { assume int.lt(x, 0); check [b]: false; }
 };
 #end
 
@@ -359,8 +1118,8 @@ private def ifExitsText :=
 #strata
 program Core;
 procedure P(x : int, out y : int) {
-  assert [ok]: x == x;
-  l: { if (int.gt(x, 0)) { exit l; } else { exit l; } assert [dead1]: false; }
+  check [ok]: x == x;
+  l: { if (int.gt(x, 0)) { exit l; } else { exit l; } check [dead1]: false; }
 };
 #end
 
@@ -386,9 +1145,9 @@ procedure F(c : bool) {
       }
       exit done;
     }
-    assert [reached]: false;
+    check [reached]: false;
   }
-  assert [afterDone]: true;
+  check [afterDone]: true;
 };
 #end
 
@@ -409,7 +1168,7 @@ program Core;
 procedure D() {
   L: {
     exit L;
-    assert [dead]: false;
+    check [dead]: false;
   }
 };
 #end
@@ -426,9 +1185,9 @@ private def threeText :=
 #strata
 program Core;
 procedure T() {
-  assert [first]: true;
-  assert [second]: true;
-  assert [third]: false;
+  check [first]: true;
+  check [second]: true;
+  check [third]: false;
 };
 #end
 

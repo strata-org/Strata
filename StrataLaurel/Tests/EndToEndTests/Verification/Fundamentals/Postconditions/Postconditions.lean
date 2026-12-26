@@ -24,9 +24,9 @@ procedure callerOfOpaqueProcedure()
   opaque
 {
   var x: int := opaqueBody(3);
-  assert x > 0;
-  assert x == 3
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x > 0;
+  check x == 3
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure invalidPostcondition(x: int)

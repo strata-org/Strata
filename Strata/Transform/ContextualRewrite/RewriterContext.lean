@@ -59,8 +59,9 @@ public section
 noncomputable abbrev den (M : Expression.Factory) (σ : SemanticStore Expression)
     {Δ : List LMonoTy} (bv : BVarVal M.model.tcInterp M.tyVarVal Δ) (e : Expression.Expr)
     (τ : LMonoTy) (h : LExpr.HasTypeA Δ e τ) : TyDenote M.model.tcInterp M.tyVarVal τ :=
-  @LExpr.denote CoreLParams M.model.tcInterp M.model.opInterp
-    (@ValStore.fvarVal CoreLParams M.model.tcInterp M.model.allInhabited σ) M.tyVarVal Δ bv
+  LExpr.denote (T := CoreLParams) (L := Identifier Unit) (I := Unit) M.model.tcInterp
+    M.model.opInterp
+    (@ValStore.fvarVal CoreLParams M.model.tcInterp M.model.allInhabited σ) M.tyVarVal bv
     e τ h
 
 /-- `e` and `e'` denote the same under `bv` and the values of `σ`, at every type both have:
@@ -123,8 +124,8 @@ theorem FvIn.of_storeAnnotated {e : Expression.Expr} (ha : StoreAnnotated σ e)
 
 /-- Annotating a term annotated as `σ` says leaves it as it is. -/
 theorem annotate_eq {e : Expression.Expr} (h : StoreAnnotated σ e) :
-    e.annotateFvars (ValStore.ann σ) = e :=
-  LExpr.annotateFvars_eq_self e fun x ty hx => by
+    e.annotateFvars (ValStore.ann (T := CoreLParams) σ) = e :=
+  LExpr.annotateFvars_eq_self (T := CoreLParams) e fun x ty hx => by
     obtain ⟨v, hv, rfl⟩ := h x ty hx
     exact ⟨_, rfl, by simp [ValStore.ann, hv]⟩
 
@@ -135,7 +136,7 @@ theorem eval_iff {e : Expression.Expr} (he : FvIn (StoreOk σ M.model.tcInterp) 
       v = ⟨M.model.tcInterp, τ.substTyVars M.tyVarVal, den M σ .nil e τ h⟩ := by
   show LExpr.denoteEval M σ e = some v ↔ _
   rw [LExpr.denoteEval_eq_some_iff (T := CoreLParams)]
-  unfold LExpr.denoteEvalResult
+  simp only [LExpr.denoteEvalResult_core (T := CoreLParams)]
   rw [annotate_eq he.storeAnnotated]
   exact ⟨fun h => h.2, fun h => ⟨he.defines, h⟩⟩
 
@@ -227,7 +228,7 @@ private theorem _root_.Core.ContextualRewrite.Facts.Holds.value_fv {fs : Facts} 
   obtain ⟨ht, hv⟩ := h.valuesAnn k b hb t v hm
   refine ⟨FvIn.of_storeAnnotated ht (hd.mono fun x ty hx => ⟨ty, ?_⟩),
     FvIn.of_storeAnnotated hv (hd.mono fun x ty hx => ⟨ty, ?_⟩)⟩ <;>
-    simp [LExpr.freeVars, hx]
+    simp [hx]
 
 /-- A definition's simplified form is annotated as `σ` says and defined there. -/
 private theorem _root_.Core.ContextualRewrite.Facts.Holds.def_fv {fs : Facts} (h : fs.Holds M σ) {x : CoreIdent} {d : Definition}
@@ -422,7 +423,7 @@ theorem spine_applyArgs : ∀ (e : Expression.Expr) (acc : List (ExprSourceLoc �
     simp only [spine?, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     rfl
-  | .const .., _, _, _, h | .fvar .., _, _, _, h | .bvar .., _, _, _, h
+  | .const .., _, _, _, h | .read .., _, _, _, h | .bvar .., _, _, _, h
   | .abs .., _, _, _, h | .quant .., _, _, _, h | .ite .., _, _, _, h
   | .eq .., _, _, _, h => by simp [spine?] at h
 
@@ -435,7 +436,7 @@ private theorem spine_op : ∀ {e : Expression.Expr} {acc : List (ExprSourceLoc 
     simp only [spine?, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨_, _, _, rfl⟩
-  | .const .., _, _, _, h | .fvar .., _, _, _, h | .bvar .., _, _, _, h
+  | .const .., _, _, _, h | .read .., _, _, _, h | .bvar .., _, _, _, h
   | .abs .., _, _, _, h | .quant .., _, _, _, h | .ite .., _, _, _, h
   | .eq .., _, _, _, h => by simp [spine?] at h
 
@@ -519,11 +520,11 @@ private theorem listRel_set {α : Type} {R : α → α → Prop} :
     `d`'s are, mentions only free variables of `e` and `d`, and keeps the types and
     denotation of `e` wherever `d` has those of the variable. -/
 theorem setOperand_sound {e : Expression.Expr} {i : Nat} {m : ExprSourceLoc} {x : CoreIdent}
-    {ty : Option LMonoTy} (hi : (operands e)[i]? = some (.fvar m x ty)) (d : Expression.Expr) :
+    {ty : Option LMonoTy} (hi : (operands e)[i]? = some (.read m x ty)) (d : Expression.Expr) :
     (∀ F, OpsConsistentR F e → OpsConsistentR F d → OpsConsistentR F (setOperand e i d)) ∧
     (∀ Q, FvIn Q e → FvIn Q d → FvIn Q (setOperand e i d)) ∧
-    ∀ Δ, LExpr.TypesAs Δ (.fvar m x ty) d → LExpr.TypesAs Δ e (setOperand e i d) ∧
-      ∀ bv : BVarVal M.model.tcInterp M.tyVarVal Δ, Same M σ bv (.fvar m x ty) d →
+    ∀ Δ, LExpr.TypesAs Δ (.read m x ty) d → LExpr.TypesAs Δ e (setOperand e i d) ∧
+      ∀ bv : BVarVal M.model.tcInterp M.tyVarVal Δ, Same M σ bv (.read m x ty) d →
         Same M σ bv e (setOperand e i d) := by
   cases e with
   | eq m' a b =>
@@ -536,7 +537,7 @@ theorem setOperand_sound {e : Expression.Expr} {i : Nat} {m : ExprSourceLoc} {x 
       refine ⟨fun F he hd => .eq hd (OpsConsistentR.eq_inv he).2, fun Q he hd p hp => ?_,
         fun Δ hT => ?_⟩
       · simp only [LExpr.freeVars, List.mem_append] at hp
-        exact hp.elim (hd p) (fun hp => he p (by simp [LExpr.freeVars, hp]))
+        exact hp.elim (hd p) (fun hp => he p (by simp [hp]))
       · obtain ⟨h1, h2⟩ := LExpr.eq_congr (m := m') hT (LExpr.TypesAs.refl Δ b)
         exact ⟨h1, fun bv hS => h2 bv hS (LExpr.Same.refl bv b)⟩
     | 1, hi =>
@@ -546,7 +547,7 @@ theorem setOperand_sound {e : Expression.Expr} {i : Nat} {m : ExprSourceLoc} {x 
       refine ⟨fun F he hd => .eq (OpsConsistentR.eq_inv he).1 hd, fun Q he hd p hp => ?_,
         fun Δ hT => ?_⟩
       · simp only [LExpr.freeVars, List.mem_append] at hp
-        exact hp.elim (fun hp => he p (by simp [LExpr.freeVars, hp])) (hd p)
+        exact hp.elim (fun hp => he p (by simp [hp])) (hd p)
       · obtain ⟨h1, h2⟩ := LExpr.eq_congr (m := m') (LExpr.TypesAs.refl Δ a) hT
         exact ⟨h1, fun bv hS => h2 bv (LExpr.Same.refl bv a) hS⟩
     | i + 2, hi => simp at hi
@@ -561,7 +562,7 @@ theorem setOperand_sound {e : Expression.Expr} {i : Nat} {m : ExprSourceLoc} {x 
       subst ha'
       simp only [setOperand, hsp, hai]
       have hset : ∀ (R : ExprSourceLoc × Expression.Expr → ExprSourceLoc × Expression.Expr → Prop),
-          (∀ p ∈ args, R p p) → R (m'', .fvar m x ty) (m'', d) →
+          (∀ p ∈ args, R p p) → R (m'', .read m x ty) (m'', d) →
           ListRel R args (args.set i (m'', d)) := fun R hr hx =>
         listRel_set args i _ hr (fun p hp => by rw [hai] at hp; cases hp; exact hx)
       have hmem : ∀ p ∈ args.set i (m'', d), p ∈ args ∨ p = (m'', d) := fun p hp => by
@@ -596,7 +597,7 @@ theorem setOperand_sound {e : Expression.Expr} {i : Nat} {m : ExprSourceLoc} {x 
 theorem definedOperand_some {ctx : Context} {e : Expression.Expr} {ps : List Nat}
     {df : Definition} {put : Expression.Expr → Expression.Expr}
     (h : definedOperand ctx e ps = some (df, put)) :
-    ∃ i m x ty, (operands e)[i]? = some (.fvar m x ty) ∧ ctx.facts.defs.get? x = some df ∧
+    ∃ i m x ty, (operands e)[i]? = some (.read m x ty) ∧ ctx.facts.defs.get? x = some df ∧
       put = setOperand e i := by
   unfold definedOperand at h
   obtain ⟨i, -, hi⟩ := List.exists_of_findSome?_eq_some h
@@ -672,7 +673,7 @@ theorem isFalse_some {e : Expression.Expr} (h : e.isFalse = true) :
 
 /-- A Boolean constant has no free variable and consistent operators. -/
 theorem boolConst_fvIn {Q : CoreIdent × Option LMonoTy → Prop} {m : ExprSourceLoc} {b : Bool} :
-    FvIn Q (.const m (.boolConst b)) := fun _ h => by simp [LExpr.freeVars] at h
+    FvIn Q (.const m (.boolConst b)) := fun _ h => by simp at h
 
 /-! ## Literals -/
 
@@ -728,8 +729,8 @@ private theorem LitOK.eqSides {F : Lambda.Factory CoreLParams} {m : ExprSourceLo
     | eq h1 h2 => rcases hs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨_, by assumption⟩
   · obtain ⟨h1, h2⟩ := OpsConsistentR.eq_inv ho
     rcases hs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨by assumption, by assumption⟩
-  · have h1 : FvIn Q l := fun p hp => hq p (by simp [LExpr.freeVars, hp])
-    have h2 : FvIn Q r := fun p hp => hq p (by simp [LExpr.freeVars, hp])
+  · have h1 : FvIn Q l := fun p hp => hq p (by simp [hp])
+    have h2 : FvIn Q r := fun p hp => hq p (by simp [hp])
     rcases hs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨by assumption, by assumption⟩
   · cases h with
     | eq h1 h2 =>
@@ -777,7 +778,7 @@ theorem literals_ok {Th : Type} {env : Env Th}
       rcases hx with rfl | rfl | rfl <;> assumption
     have hfv : ∀ {x}, x = a ∨ x = b ∨ x = f → ∀ Q, FvIn Q (.ite m a b f) → FvIn Q x :=
       fun hx Q hq p hp => hq p (by
-        rcases hx with rfl | rfl | rfl <;> simp [LExpr.freeVars, hp])
+        rcases hx with rfl | rfl | rfl <;> simp [hp])
     split at hkv
     · rename_i hpf
       simp only [Bool.and_eq_true] at hpf
@@ -1001,14 +1002,14 @@ theorem eval_boolConst {m : ExprSourceLoc} {b : Bool} :
     `σ` says and its simplified definition have the same types and denotations. -/
 theorem def_entry {fs : Facts} (hfs : fs.Holds M σ) {x : CoreIdent} {df : Definition}
     (hd : fs.defs.get? x = some df) {m : ExprSourceLoc} {ty : Option LMonoTy}
-    (hx : FvIn (StoreOk σ M.model.tcInterp) (.fvar m x ty)) (Δ : List LMonoTy) :
-    LExpr.TypesAs Δ (.fvar m x ty) df.simplified ∧
-      ∀ bv : BVarVal M.model.tcInterp M.tyVarVal Δ, Same M σ bv (.fvar m x ty) df.simplified := by
+    (hx : FvIn (StoreOk σ M.model.tcInterp) (.read m x ty)) (Δ : List LMonoTy) :
+    LExpr.TypesAs Δ (.read m x ty) df.simplified ∧
+      ∀ bv : BVarVal M.model.tcInterp M.tyVarVal Δ, Same M σ bv (.read m x ty) df.simplified := by
   obtain ⟨w, hw, -, hs⟩ := hfs.defs x df hd
-  obtain ⟨w', hw', htc, -⟩ := hx (x, ty) (by simp [LExpr.freeVars])
+  obtain ⟨w', hw', htc, -⟩ := hx (x, ty) (by simp)
   rw [hw] at hw'
   cases hw'
-  have hev : Expression.eval M σ (.fvar m x ty) = some w :=
+  have hev : Expression.eval M σ (.read m x ty) = some w :=
     LExpr.denoteEval_fvar (T := CoreLParams) hw htc
   obtain ⟨τ, h1, h2, hden⟩ := eval_same hx (hfs.def_fv hd) hev hs
   exact nil_entry h1 h2 hden Δ
@@ -1020,13 +1021,13 @@ theorem operands_freeVars {e a : Expression.Expr} (ha : a ∈ operands e) :
   unfold operands at ha
   split at ha
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-    rcases ha with rfl | rfl <;> simp [LExpr.freeVars, hp]
+    rcases ha with rfl | rfl <;> simp [hp]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-    rcases ha with rfl | rfl | rfl <;> simp [LExpr.freeVars, hp]
+    rcases ha with rfl | rfl | rfl <;> simp [hp]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-    subst ha; simp [LExpr.freeVars, hp]
+    subst ha; simp [hp]
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
-    subst ha; simp [LExpr.freeVars, hp]
+    subst ha; simp [hp]
   · split at ha
     · rename_i m f x _ head args hsp
       have he : applyArgs head args = .app m f x := spine_applyArgs _ [] hsp

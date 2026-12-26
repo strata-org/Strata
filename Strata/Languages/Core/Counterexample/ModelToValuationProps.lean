@@ -26,6 +26,10 @@ import all Strata.DL.Lambda.FactoryProps
 /-! # Properties of the `(c) → (b)` translation: the soundness bridge and interpreted constants
 
 **Key theorems.**
+* `countedObligationCheck_some`: the counted VC check, when it finishes within its budget,
+  returns the verdict of `valuationObligationCheck'` at the runtime evaluator
+  (`countedCheckOn_some`: so does its part after the store extension); `runVCCheck_genuine`:
+  a `genuine` verdict of `runVCCheck` is a `genuine` verdict of that check.
 * `runVCCheck_genuine_isValuationObligationCex`: if the runtime VC check reports a validity query as
   `genuine` for a lifted model, the values it computes for the `.distinct` entries are primitive
   literals (`DistinctLiteralsAt`), and the bounded evaluator is sound at the factory `M`
@@ -177,6 +181,157 @@ private theorem valuationObligationCheck'_genuine_iff {F V : Type _} [DecidableE
   simp only [valuationObligationCheck']
   split <;> grind
 
+/-! ## The counted check -/
+
+/-- `reduceBool'` at the runtime evaluator is `countedReduction` of the evaluator's result. -/
+private theorem reduceBool'_eq_countedReduction (fuel : Nat) (F : @Lambda.Factory CoreLParams)
+    (s : RStore Expression) (e : Expression.Expr) :
+    reduceBool' (.runtime (evalBounded fuel)) F s e =
+      countedReduction fuel F (evalBounded fuel F s e) := by
+  simp only [reduceBool', countedReduction, ObligationEvaluator.runtime]
+  cases evalBounded fuel F s e <;> rfl
+
+/-- A `countedExtend` that finishes within its budget returns what `extendWithVarDecls'` returns
+    at the runtime evaluator. -/
+private theorem countedExtend_some {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {pc : PathCondition Expression} {b : Nat}
+    {r : Option (RStore Expression)} {b' : Nat}
+    (h : countedExtend F fuel s pc b = some (r, b')) :
+    extendWithVarDecls' (.runtime (evalBounded fuel)) F s pc = r := by
+  fun_induction countedExtend F fuel s pc b generalizing r b'
+  · cases h; rfl
+  · cases h
+  · rename_i hx
+    cases h
+    simp only [extendWithVarDecls', ObligationEvaluator.runtime, evalBoundedCounted_agrees hx]
+  · rename_i hx hv ih
+    simp only [extendWithVarDecls', ObligationEvaluator.runtime] at hv ⊢
+    simp only [evalBoundedCounted_agrees hx, hv, ↓reduceIte]
+    exact ih h
+  · rename_i hx hv
+    cases h
+    simp only [extendWithVarDecls', ObligationEvaluator.runtime] at hv ⊢
+    simp [evalBoundedCounted_agrees hx, hv]
+  · rename_i hne ih
+    rw [extendWithVarDecls'.eq_def]
+    split
+    · rename_i heq
+      cases heq
+    · rename_i heq
+      cases heq
+      exact (hne _ _ _ rfl).elim
+    · rename_i heq
+      cases heq
+      exact ih h
+
+/-- A `countedReduceBool` that finishes within its budget returns what `reduceBool'` returns at
+    the runtime evaluator. -/
+private theorem countedReduceBool_some {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {e : Expression.Expr} {b : Nat} {r : BReduction} {b' : Nat}
+    (h : countedReduceBool F fuel s e b = some (r, b')) :
+    reduceBool' (.runtime (evalBounded fuel)) F s e = r := by
+  simp only [countedReduceBool, Option.map_eq_some_iff] at h
+  obtain ⟨⟨x, k⟩, hx, he⟩ := h
+  cases he
+  rw [reduceBool'_eq_countedReduction, evalBoundedCounted_agrees hx]
+
+/-- A `countedExtendAll` that finishes within its budget returns the extension of the store by
+    the path conditions in order (`foldlM` of `extendWithVarDecls'`) at the runtime evaluator. -/
+private theorem countedExtendAll_some {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {pcs : PathConditions Expression} {b : Nat}
+    {r : Option (RStore Expression)} {b' : Nat}
+    (h : countedExtendAll F fuel s pcs b = some (r, b')) :
+    pcs.foldlM (extendWithVarDecls' (.runtime (evalBounded fuel)) F · ·) s = r := by
+  fun_induction countedExtendAll F fuel s pcs b generalizing r b' <;>
+    grind [countedExtendAll, countedExtend_some]
+
+/-- A `countedEvalList` that finishes within its budget returns the `mapM` of the runtime
+    evaluator. -/
+private theorem countedEvalList_some {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {es : List Expression.Expr} {b : Nat}
+    {r : Option (List Expression.Expr)} {b' : Nat}
+    (h : countedEvalList F fuel s es b = some (r, b')) :
+    es.mapM (fun e => evalBounded fuel F s e) = r := by
+  fun_induction countedEvalList F fuel s es b generalizing r b'
+  · cases h; rfl
+  · cases h
+  · rename_i hx
+    cases h
+    simp [evalBoundedCounted_agrees hx]
+  · rename_i hx ih
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨⟨r', k⟩, hr, he⟩ := h
+    cases he
+    cases r' <;> simp [evalBoundedCounted_agrees hx, ih hr]
+
+/-- A `countedEntryHolds` that finishes within its budget returns what `entryHolds'` returns at
+    the runtime evaluator. -/
+private theorem countedEntryHolds_some {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {x : PathConditionEntry Expression} {b : Nat}
+    {r : BReduction} {b' : Nat}
+    (h : countedEntryHolds F fuel s x b = some (r, b')) :
+    entryHolds' (.runtime (evalBounded fuel)) F s x = r := by
+  cases x <;> simp only [countedEntryHolds, entryHolds'] at h ⊢
+  · exact countedReduceBool_some h
+  · cases h; rfl
+  · simp only [Option.map_eq_some_iff] at h
+    obtain ⟨⟨r', k⟩, hr, he⟩ := h
+    simp only [ObligationEvaluator.runtime, countedEvalList_some hr]
+    cases r' <;> cases he <;> rfl
+
+/-- A `countedAssumptionsHold` that finishes within its budget returns the conjunction of `a`
+    with `entryHolds'` of each entry at the runtime evaluator (the fold of `assumptionsHold'`). -/
+private theorem countedAssumptionsHold_some {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {a : BReduction} {xs : List (PathConditionEntry Expression)}
+    {b : Nat} {r : BReduction} {b' : Nat}
+    (h : countedAssumptionsHold F fuel s a xs b = some (r, b')) :
+    xs.foldl (fun a e => a.and (entryHolds' (.runtime (evalBounded fuel)) F s e)) a = r := by
+  fun_induction countedAssumptionsHold F fuel s a xs b generalizing r b'
+  · cases h; rfl
+  · cases h
+  · rename_i hx ih
+    rw [List.foldl_cons, countedEntryHolds_some hx]
+    exact ih h
+
+/-- `countedCheckOn` on the store the `.det` definitions of `ob` extend `σ` to, when it finishes
+    within its budget, gives the verdict of `valuationObligationCheck'` at the runtime evaluator
+    on `σ`. -/
+theorem countedCheckOn_some {F : @Lambda.Factory CoreLParams} {fuel b : Nat}
+    {ob : ProofObligation Expression} {σ store : RStore Expression} {v : Bool}
+    {r : CEValidationVerdict String} {b' : Nat}
+    (hE : ob.assumptions.foldlM (extendWithVarDecls' (.runtime (evalBounded fuel)) F · ·) σ =
+      some store)
+    (h : countedCheckOn F fuel ob store b v = some (r, b')) :
+    r = valuationObligationCheck' (.runtime (evalBounded fuel)) F σ ob v := by
+  unfold countedCheckOn at h
+  split at h
+  · cases h
+  rename_i a k' hA
+  split at h
+  · cases h
+  rename_i q k'' hQ
+  cases h
+  simp only [valuationObligationCheck', hE, assumptionsHold', countedAssumptionsHold_some hA,
+    countedReduceBool_some hQ]
+  cases a <;> cases q <;> cases v <;> rfl
+
+/-- **The counted VC check agrees with the check.** When `countedObligationCheck` finishes
+    within its budget, its verdict is the one `valuationObligationCheck'` gives at the runtime
+    evaluator `evalBounded fuel` on the same factory, valuation, obligation and satisfying
+    condition. -/
+theorem countedObligationCheck_some {F : @Lambda.Factory CoreLParams} {fuel b : Nat}
+    {ob : ProofObligation Expression} {σ : RStore Expression} {v : Bool}
+    {r : CEValidationVerdict String} {b' : Nat}
+    (h : countedObligationCheck F fuel b ob σ v = some (r, b')) :
+    r = valuationObligationCheck' (.runtime (evalBounded fuel)) F σ ob v := by
+  unfold countedObligationCheck at h
+  split at h
+  · cases h
+  · rename_i hE
+    cases h
+    simp only [valuationObligationCheck', countedExtendAll_some hE]
+  · exact countedCheckOn_some (countedExtendAll_some (by assumption)) h
+
 /-- On a store on which `distinctLiteralsAt` holds, every value the runtime check computes for a
     `.distinct` entry is a primitive literal. -/
 theorem distinctLiteralsAt_spec {F : @Lambda.Factory CoreLParams} {fuel : Nat}
@@ -201,10 +356,22 @@ private theorem distinctLiteralsAt_of_not_hasDistinct {F : @Lambda.Factory CoreL
   have h := List.any_eq_false.1 h e he
   split <;> simp_all
 
+/-- A `countedDistinctLiterals` that finishes within its budget answers what the entries' part of
+    `distinctLiteralsAt` answers. -/
+private theorem countedDistinctLiterals_some {F : @Lambda.Factory CoreLParams} {fuel : Nat}
+    {s : RStore Expression} {xs : List (PathConditionEntry Expression)} {b : Nat}
+    {g : Bool} {b' : Nat} (h : countedDistinctLiterals F fuel s xs b = some (g, b')) :
+    (xs.all fun
+      | .distinct _ es => (es.mapM (evalBounded fuel F s)).all (·.all isDistinctLiteral)
+      | _ => true) = g := by
+  fun_induction countedDistinctLiterals F fuel s xs b generalizing g b' <;>
+    grind [countedDistinctLiterals, countedEvalList_some]
+
 /-- A `genuine` verdict of `runVCCheck` is a `genuine` verdict of the check it runs, on a
     store on which `distinctLiteralsAt` holds. -/
-private theorem runVCCheck_genuine_spec {F : @Lambda.Factory CoreLParams} {fuel : Nat}
-    {liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)}
+private theorem runVCCheck_genuine_spec [LiftWorkBudget] {F : @Lambda.Factory CoreLParams}
+    {fuel : Nat}
+    {liftedModel : List (Expression.Ident × Core.CoreExpr × Bool)}
     {obligation : ProofObligation Expression} {isValidityCheck : Bool}
     (h : runVCCheck F fuel liftedModel obligation isValidityCheck =
       Imperative.CEValidationVerdict.genuine) :
@@ -214,22 +381,37 @@ private theorem runVCCheck_genuine_spec {F : @Lambda.Factory CoreLParams} {fuel 
     valuationObligationCheck' (.runtime (evalBounded fuel)) F
       (modelValuation (valuationDefaults F obligation) liftedModel) obligation isValidityCheck =
       .genuine := by
-  dsimp only [runVCCheck] at h
+  dsimp only [runVCCheck, runVCCheckW] at h
+  cases hn : hasDistinct obligation <;> simp only [hn, Bool.not_false, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte] at h
+  · rcases hc : countedObligationCheck F fuel liftWorkBudget obligation
+      (modelValuation (valuationDefaults F obligation) liftedModel) isValidityCheck with
+      _ | ⟨r, _⟩ <;> rw [hc] at h
+    · cases h
+    exact ⟨fun _ _ => distinctLiteralsAt_of_not_hasDistinct hn,
+      (countedObligationCheck_some hc).symm.trans h⟩
   split at h
-  · rename_i hd
-    refine ⟨fun s hs => ?_, h⟩
-    cases hn : hasDistinct obligation
-    · exact distinctLiteralsAt_of_not_hasDistinct hn
-    · simp only [hn, Bool.not_true, Bool.false_or, hs, Option.all_some] at hd; exact hd
   · cases h
+  · cases h
+  rename_i s b hE
+  split at h
+  · cases h
+  · cases h
+  rename_i b' hg
+  rcases hc : countedCheckOn F fuel obligation s b' isValidityCheck with _ | ⟨r, _⟩ <;>
+    rw [hc] at h
+  · cases h
+  refine ⟨fun s' hs => ?_, (countedCheckOn_some (countedExtendAll_some hE) hc).symm.trans h⟩
+  rw [countedExtendAll_some hE] at hs; cases hs
+  exact countedDistinctLiterals_some hg
 
 /-- **The runtime half of the `(c) → (b)` bridge.**  For every obligation, fuel and lifted
     model: if the runtime VC check `runVCCheck` reports the validity query as `genuine`, the
     same check over the fixpoint evaluator `LExpr.evalFully` on the same runtime valuation
     (`modelValuation`) reports it `genuine` too. -/
-theorem runVCCheck_genuine_fixpoint
+theorem runVCCheck_genuine_fixpoint [LiftWorkBudget]
     (F : @Lambda.Factory CoreLParams) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (h : runVCCheck F fuel liftedModel obligation true =
       Imperative.CEValidationVerdict.genuine) :
@@ -453,11 +635,11 @@ open Classical in
     runtime valuation built from the model (`modelValuation`) denotes (`StoreDenotes`) is a
     level-`(b)` counterexample (`IsValuationObligationCex`): under the specification evaluator, the
     obligation's assumptions reduce to true and its goal to false. -/
-theorem runVCCheck_genuine_isValuationObligationCex
+theorem runVCCheck_genuine_isValuationObligationCex [LiftWorkBudget]
     (M : Expression.Factory) (F : @Lambda.Factory CoreLParams) (hM : InterpLang.rfactory M = F)
     (hEval : BoundedEvalSoundAt Expression M)
     (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression) (σ : SemanticStore Expression)
     (hσ : StoreDenotes M (modelValuation (valuationDefaults F obligation) liftedModel) σ)
     (hdist : ∀ s, obligation.assumptions.foldlM (extendWithVarDecls' (bcRuntime fuel) F · ·)
@@ -478,13 +660,13 @@ theorem runVCCheck_genuine_isValuationObligationCex
     soundness of the bounded evaluator at `M` (`BoundedEvalSoundAt`), which `EvalFactoryWF` implies:
     a `genuine` verdict makes every valuation the model's runtime valuation denotes a level-`(b)`
     counterexample. -/
-theorem runVCCheck_genuine_isValuationObligationCex_of_evalFactoryWF
+theorem runVCCheck_genuine_isValuationObligationCex_of_evalFactoryWF [LiftWorkBudget]
     (M : Expression.Factory)
     (F : @Lambda.Factory CoreLParams)
     (hM : InterpLang.rfactory M = F)
     (hEvalF : EvalFactoryWF M.factory)
     (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (σ : SemanticStore Expression)
     (hσ : StoreDenotes M (modelValuation (valuationDefaults F obligation) liftedModel) σ)
@@ -514,42 +696,43 @@ theorem withConsts_getElem? (F : @Lambda.Factory CoreLParams) (I : ConstInterp) 
   · rename_i hI
     cases h : F[n]? <;> simp [interpretConst, List.isEmpty_iff.mp hI]
   · have hnodup : ((F.toArray.map (interpretConst I)).toList.map (·.name.name)).Nodup := by
-      simpa [Function.comp_def, interpretConst_name] using Factory.name_nodup F
+      simpa [Function.comp_def, interpretConst_name] using FactoryG.name_nodup F
     cases h : F[n]? with
     | some f =>
       have hm := Array.mem_map_of_mem (f := interpretConst I)
-        (Factory.getElem?_is_some_implies_mem h)
-      have hget := Factory.get?_ofArray_of_mem hm hnodup
-      simpa [interpretConst_name, Factory.getElem?_name h] using hget
+        (FactoryG.getElem?_is_some_implies_mem h)
+      have hget := FactoryG.get?_ofArray_of_mem hm hnodup
+      simpa [interpretConst_name, FactoryG.getElem?_name h] using hget
     | none =>
-      cases h' : (Factory.ofArray (F.toArray.map (interpretConst I)))[n]? with
+      cases h' : (FactoryG.ofArray (F.toArray.map (interpretConst I)))[n]? with
       | none => rfl
       | some g =>
         obtain ⟨f, hf, rfl⟩ := Array.mem_map.mp
-          (Factory.ofArray_mem (Factory.getElem?_is_some_implies_mem h'))
-        have hn := interpretConst_name I f ▸ Factory.getElem?_name h'
-        obtain ⟨hs, -⟩ := Factory.mem_name_eq_getElem hf hn
-        simp [Factory.getElem?_of_mem hs] at h
+          (FactoryG.ofArray_mem (FactoryG.getElem?_is_some_implies_mem h'))
+        have hn := interpretConst_name I f ▸ FactoryG.getElem?_name h'
+        obtain ⟨hs, -⟩ := FactoryG.mem_name_eq_getElem hf hn
+        simp [FactoryG.getElem?_of_mem hs] at h
 
 /-- An interpretation of the operators consistent with `withConsts F I` (every bodied
     function and every concrete evaluator agrees with it) is consistent with `F`. -/
 theorem withConsts_interpConsistent {tcInterp : TyConstrInterp} {opInterp : OpInterp tcInterp}
     (F : @Lambda.Factory CoreLParams) (I : ConstInterp)
-    (h : Factory.InterpConsistent tcInterp opInterp (withConsts F I)) :
-    Factory.InterpConsistent tcInterp opInterp F := by
+    (h : FactoryG.InterpConsistent tcInterp opInterp (withConsts F I)) :
+    FactoryG.InterpConsistent tcInterp opInterp F := by
   have hget (f : String) (hf : f ∈ F) (hc : isUninterpretedConst (F[f]) = false) :
       ∃ hf' : f ∈ withConsts F I, (withConsts F I)[f]'hf' = F[f] := by
     have he : (withConsts F I)[f]? = some (F[f]) := by
-      simp only [withConsts_getElem?, Factory.getElem?_of_mem hf, Option.map_some, interpretConst]
+      rw [withConsts_getElem?, FactoryG.getElem?_of_mem hf]
+      simp only [Option.map_some, interpretConst]
       split <;> simp [hc]
-    exact ⟨Factory.getElem?_some_implies_mem he, Factory.getElem?_some_getElem he⟩
-  unfold Factory.InterpConsistent at h ⊢
+    exact ⟨FactoryG.getElem?_some_implies_mem he, FactoryG.getElem?_some_getElem he⟩
+  unfold FactoryG.InterpConsistent at h ⊢
   refine ⟨fun f hf body hb => ?_, fun f hf ceval hc => ?_⟩
   · obtain ⟨hf', he⟩ := hget f hf (by simp [isUninterpretedConst, hb])
     exact he ▸ h.1 f hf' body (he ▸ hb)
   · obtain ⟨hf', he⟩ := hget f hf (by simp [isUninterpretedConst, hc])
     have hG : ∀ n as s, (withConsts F I).isGroundConstr n as s = F.isGroundConstr n as s :=
-      Factory.isGroundConstr_congr fun n => by
+      FactoryG.isGroundConstr_congr fun n => by
         rw [withConsts_getElem?]
         cases F[n]? with
         | none => rfl
@@ -558,7 +741,7 @@ theorem withConsts_interpConsistent {tcInterp : TyConstrInterp} {opInterp : OpIn
           split
           · split <;> rfl
           · rfl
-    exact LFunc.InterpConsistentEval.mono (fun e => (LExpr.ctorsIn_congr hG e).2)
+    exact LFuncG.InterpConsistentEval.mono (fun e => (LExpr.ctorsIn_congr hG e).2)
       (he ▸ h.2 f hf' ceval (he ▸ hc))
 
 /-- **The `(c) → (b)` bridge with interpreted constants.** A `genuine` validity verdict of
@@ -568,9 +751,10 @@ theorem withConsts_interpConsistent {tcInterp : TyConstrInterp} {opInterp : OpIn
     the obligation (assumptions true, goal false) with the constants of `I` interpreted, under
     every factory whose runtime factory is `withConsts F I` on which the bounded evaluator is
     sound (`BoundedEvalSoundAt`). -/
-theorem runVCCheck_genuine_isValuationObligationCexWith (F : @Lambda.Factory CoreLParams)
+theorem runVCCheck_genuine_isValuationObligationCexWith [LiftWorkBudget]
+    (F : @Lambda.Factory CoreLParams)
     (I : ConstInterp) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (hEval : ∀ M : Expression.Factory, InterpLang.rfactory M = withConsts F I →
       BoundedEvalSoundAt Expression M)
@@ -594,10 +778,10 @@ theorem runVCCheck_genuine_isValuationObligationCexWith (F : @Lambda.Factory Cor
     interpreted, when the functions of `withConsts F I` meet the conditions under which the
     bounded evaluator is sound (`EvalFactoryWF`, which `evalFactoryWF_of_userFuncs` gives program
     factories, the interpreted constants being user functions with literal bodies). -/
-theorem runVCCheck_genuine_isValuationObligationCexWith_of_evalFactoryWF
+theorem runVCCheck_genuine_isValuationObligationCexWith_of_evalFactoryWF [LiftWorkBudget]
     (F : @Lambda.Factory CoreLParams)
     (I : ConstInterp) (fuel : Nat)
-    (liftedModel : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool))
+    (liftedModel : List (Expression.Ident × Core.CoreExpr × Bool))
     (obligation : ProofObligation Expression)
     (hEvalF : EvalFactoryWF (withConsts F I))
     (hdist : ∀ s, obligation.assumptions.foldlM

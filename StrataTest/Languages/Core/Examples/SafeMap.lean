@@ -59,11 +59,11 @@ spec {
     call GetValue(101, registry, out result);
 
     if (OptionInt..isSome(result)) {
-        assert [value_of_101]: OptionInt..val(result) == 500;
+        check [value_of_101]: OptionInt..val(result) == 500;
     } else {
         // Unreachable, based on `Register` ensures.
         cover [unreachable_cover]: true;
-        assert [unreachable_assert]: false;
+        check [unreachable_assert]: false;
     }
 };
 #end

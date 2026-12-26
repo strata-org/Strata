@@ -55,7 +55,7 @@ evaluation relation `EvalCmdE`. Key results:
   event it emits is captured under the factory it runs with.
 - Inversions of single steps: `EvalCmdE.init_det_inv`, `EvalCmdE.init_nondet_inv`,
   `EvalCmdE.set_det_inv`, `EvalCmdE.set_nondet_inv`, `EvalCmdE.assume_inv`,
-  `EvalCmdE.assert_inv` and `EvalCmdE.cover_inv`.
+  `EvalCmdE.assert_inv`, `EvalCmdE.check_inv` and `EvalCmdE.cover_inv`.
 - List-level store relations (`EvalExpressions`, `ReadValues`, `UpdateStates`,
   `InitStates`): lengths (`ReadValuesLength`, `InitStatesLength`,
   `UpdateStatesLength`), uniqueness (`ReadValuesInjective`, `InitStatesInjective`),
@@ -388,6 +388,7 @@ theorem EvalCmdE_preserves_typedAt {P : PureExpr}
   | eval_set _ hupd hstored _ => exact UpdateState_typedAt hupd hstored hy
   | eval_set_nondet hupd hstored _ => exact UpdateState_typedAt hupd hstored hy
   | eval_assert => exact hy
+  | eval_check => exact hy
   | eval_assume => exact hy
   | eval_cover => exact hy
 
@@ -520,6 +521,7 @@ theorem evalCmdE_preserves_none_of_not_def {P : PureExpr}
   | eval_set _ h_us _ => exact UpdateState_preserves_none h_us h_none
   | eval_set_nondet h_us _ _ => exact UpdateState_preserves_none h_us h_none
   | eval_assert => exact h_none
+  | eval_check => exact h_none
   | eval_assume => exact h_none
   | eval_cover => exact h_none
 
@@ -539,6 +541,7 @@ theorem evalCmdE_preserves_isSome {P : PureExpr} [HasFvar P] [HasBool P]
   | eval_set_nondet hupd _ _ =>
     exact UpdateState_preserves_isSome hupd h_some
   | eval_assert => exact h_some
+  | eval_check => exact h_some
   | eval_assume => exact h_some
   | eval_cover => exact h_some
 
@@ -611,6 +614,7 @@ theorem EvalCmdE.mapFactory [HasFvar P] (hφ : FactoryMapPreservesSemantics φ)
     exact .eval_set (by rw [hφ.eval]; exact he) hu (hφ.valueOfStoredTy ht) (hφ.wfVar hw)
   | eval_set_nondet hu ht hw => exact .eval_set_nondet hu (hφ.valueOfStoredTy ht) (hφ.wfVar hw)
   | eval_assert => exact .eval_assert
+  | eval_check => exact .eval_check
   | eval_assume => exact .eval_assume
   | eval_cover => exact .eval_cover
 
@@ -633,6 +637,7 @@ theorem evalCmdE_definedVars_isSome {P : PureExpr} [HasFvar P] [HasBool P]
   | eval_set _ _ _ => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_set_nondet _ _ _ => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_assert => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
+  | eval_check => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_assume => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
   | eval_cover => simp only [Cmd.definedVars, List.not_mem_nil] at h_def
 
@@ -668,6 +673,7 @@ theorem evalCmdE_storeWellDefined {P : PureExpr} [HasFvar P] [HasBool P] [HasFva
     | update _ hx hoth =>
       exact hwrite _ _ (LawfulHasVal.valueOfTy_isVal _ _ _ hv) hx hoth
   | eval_assert => exact hsv
+  | eval_check => exact hsv
   | eval_assume => exact hsv
   | eval_cover => exact hsv
 /-- Event-producing command evaluation emits exactly the trace selected by the
@@ -720,21 +726,84 @@ theorem EvalCmdE.init_storeFresh {Γ Γ' : VarTyping P} {x : P.Ident} {ty : P.Ty
   rw [hother y (Ne.symm hyx)]
   exact hs y hΓy
 
+/-- A `set` emits no events. -/
+theorem EvalCmdE.set_evs_nil {loc : P.Location} {rhs : ExprOrNondet P}
+    (h : EvalCmdE P F σ (.set loc rhs md) σ' evs) : evs = [] := by
+  generalize hc : Cmd.set loc rhs md = c at h
+  cases h <;> first | rfl | cases hc
+
 /-- A deterministic `set x := e` step evaluates `e` to a value `v` of the type stored at `x`,
 writes `v` to `x`, keeps every other variable and emits no event. -/
 theorem EvalCmdE.set_det_inv {x : P.Ident} {e : P.Expr}
-    (h : EvalCmdE P F σ (.set x (.det e) md) σ' evs) :
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) (.det e) md) σ' evs) :
     ∃ v, P.eval F σ e = some v ∧ HasVal.valueOfStoredTy (P := P) F σ x v ∧ σ' x = some v ∧
-      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] :=
-  match h with | .eval_set hev (.update _ h1 hfr) hty _ => ⟨_, hev, hty, h1, hfr, rfl⟩
+      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] := by
+  generalize hc : Cmd.set (P.ofIdent x) (ExprOrNondet.det e) md = c at h
+  cases h with
+  | eval_set hev hup hty _ =>
+    simp only [Cmd.set.injEq, ExprOrNondet.det.injEq] at hc
+    obtain ⟨hl, rfl, rfl⟩ := hc
+    obtain rfl := Option.some.inj (by simpa [P.toIdent?_ofIdent] using congrArg P.toIdent? hl)
+    cases hup with | update _ h1 hfr => exact ⟨_, hev, hty, h1, hfr, rfl⟩
+  | _ => simp at hc
 
 /-- A nondeterministic `set x` step writes to `x` some value `v` of the type stored there,
 keeps every other variable and emits no event. -/
 theorem EvalCmdE.set_nondet_inv {x : P.Ident}
-    (h : EvalCmdE P F σ (.set x .nondet md) σ' evs) :
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) .nondet md) σ' evs) :
     ∃ v, HasVal.valueOfStoredTy (P := P) F σ x v ∧ σ' x = some v ∧
-      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] :=
-  match h with | .eval_set_nondet (.update _ h1 hfr) hty _ => ⟨_, hty, h1, hfr, rfl⟩
+      (∀ y, x ≠ y → σ' y = σ y) ∧ evs = [] := by
+  generalize hc : Cmd.set (P.ofIdent x) ExprOrNondet.nondet md = c at h
+  cases h with
+  | eval_set_nondet hup hty _ =>
+    simp only [Cmd.set.injEq] at hc
+    obtain ⟨hl, -, rfl⟩ := hc
+    obtain rfl := Option.some.inj (by simpa [P.toIdent?_ofIdent] using congrArg P.toIdent? hl)
+    cases hup with | update _ h1 hfr => exact ⟨_, hty, h1, hfr, rfl⟩
+  | _ => simp at hc
+
+/-- A nondeterministic `set x` step is an update of `x`, with the stored-type and evaluator
+premises of the rule. -/
+theorem EvalCmdE.set_nondet_upd {x : P.Ident}
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) .nondet md) σ' evs) :
+    ∃ v, UpdateState P σ x v σ' ∧ HasVal.valueOfStoredTy (P := P) F σ x v ∧
+      WellFormedSemanticEvalVar (P := P) F ∧ evs = [] := by
+  generalize hc : Cmd.set (P.ofIdent x) ExprOrNondet.nondet md = c at h
+  cases h with
+  | eval_set_nondet hup hty hvar =>
+    simp only [Cmd.set.injEq] at hc
+    obtain ⟨hl, -, rfl⟩ := hc
+    obtain rfl := P.ofIdent_inj hl
+    exact ⟨_, hup, hty, hvar, rfl⟩
+  | _ => simp at hc
+
+/-- A deterministic `set` to a location that is not a variable evaluates the right-hand side and
+writes the value with the state's `Write`. -/
+theorem EvalCmdLocStateE.set_loc_inv {P : PureExpr} [HasFvar P] [HasBool P] {S : Type _}
+    {store : S → SemanticStore P} {eval : P.Factory → S → P.Expr → Option P.Val}
+    {Init Update : S → P.Ident → P.Val → S → Prop}
+    {Write : P.Factory → S → P.Location → P.Val → S → Prop} {f : P.Factory} {σ σ' : S}
+    {loc : P.Location} {e : P.Expr} {md : MetaData P} {evs : Trace P}
+    (hn : P.toIdent? loc = none)
+    (h : EvalCmdLocStateE P store eval Init Update Write f σ (.set loc (.det e) md) σ' evs) :
+    ∃ v, eval f σ e = some v ∧ Write f σ loc v σ' ∧ evs = [] := by
+  generalize hc : Cmd.set loc (ExprOrNondet.det e) md = c at h
+  cases h with
+  | base hb =>
+    subst hc
+    exact (EvalCmdStateE.not_set_loc hn hb).elim
+  | eval_set_loc _ he hw _ =>
+    simp only [Cmd.set.injEq, ExprOrNondet.det.injEq] at hc
+    obtain ⟨rfl, rfl, -⟩ := hc
+    exact ⟨_, he, hw, rfl⟩
+  | eval_set_loc_nondet _ _ _ => simp at hc
+
+/-- A `set` of `x` leaves every other variable unchanged. -/
+theorem EvalCmdE.set_frame {x : P.Ident} {rhs : ExprOrNondet P}
+    (h : EvalCmdE P F σ (.set (P.ofIdent x) rhs md) σ' evs) : ∀ y, x ≠ y → σ' y = σ y := by
+  cases rhs with
+  | det e => exact (EvalCmdE.set_det_inv h).choose_spec.2.2.2.1
+  | nondet => exact (EvalCmdE.set_nondet_inv h).choose_spec.2.2.1
 
 /-- An `assume` step keeps the store and emits its assumption event. -/
 theorem EvalCmdE.assume_inv {l : String} {e : P.Expr}
@@ -749,6 +818,13 @@ theorem EvalCmdE.assert_inv {l : String} {e : P.Expr}
     σ' = σ ∧
       evs = [.assert { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
   match h with | .eval_assert => ⟨rfl, rfl⟩
+
+/-- A `check` step keeps the store and emits its check-only assertion event. -/
+theorem EvalCmdE.check_inv {l : String} {e : P.Expr}
+    (h : EvalCmdE P F σ (.check l e md) σ' evs) :
+    σ' = σ ∧
+      evs = [.check { factory := F, store := σ, label := l, expr := e, metadata := md }] :=
+  match h with | .eval_check => ⟨rfl, rfl⟩
 
 /-- A `cover` step keeps the store and emits its cover event. -/
 theorem EvalCmdE.cover_inv {l : String} {e : P.Expr}
@@ -1895,7 +1971,7 @@ theorem EvalCmdE.set_progress [HasTyping P] [LawfulHasTyping P] {f : P.Factory} 
     (hx : Γ x = some ty) (he : HasTyping.HasType f Γ e ty) (hσ : StoreHasTyping f σ Γ)
     (hvar : WellFormedSemanticEvalVar (P := P) f) :
     ∃ v, P.eval f σ e = some v ∧ HasVal.valueOfTy f v ty ∧
-      EvalCmdE P f σ (.set x (.det e) md) (σ.update x v) [] := by
+      EvalCmdE P f σ (.set (P.ofIdent x) (.det e) md) (σ.update x v) [] := by
   obtain ⟨v, hv, hty⟩ := LawfulHasTyping.eval_of_hasType f Γ σ e ty he hσ
   obtain ⟨prev, hprev, hprev_ty⟩ := hσ x ty hx
   refine ⟨v, hv, hty, .eval_set hv ?_ ⟨prev, ty, hprev, hprev_ty, hty⟩ hvar⟩
@@ -1940,6 +2016,7 @@ theorem EvalCmdE.preserves_storeHasTyping [HasFvars P] [LawfulHasVal P]
   | eval_set _ hupd hstored _ => exact UpdateState_typedAt hupd hstored hslot
   | eval_set_nondet hupd hstored _ => exact UpdateState_typedAt hupd hstored hslot
   | eval_assert => exact hslot
+  | eval_check => exact hslot
   | eval_assume => exact hslot
   | eval_cover => exact hslot
 

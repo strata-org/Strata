@@ -798,46 +798,34 @@ private theorem allExprTys_varOpen {p : LMonoTy → Bool} {k : Nat} {x : CoreIde
     allExprTys p (LExpr.varOpen k x e) = true := by
   rw [allExprTys_eq_allUserProvidedTypes] at he ⊢
   induction e generalizing k with
-  | const m c => rfl
-  | op m o uty => exact he
+  | const m c => simp [LExpr.varOpen]
+  | op m o uty => simpa [LExpr.varOpen] using he
   | bvar m i =>
-    show LExpr.allUserProvidedTypes
-        (if i == k then (LExpr.fvar m x.1 x.2 : Expression.Expr) else .bvar m i) p = true
-    by_cases hik : (i == k) = true
-    · simp only [hik, ite_true]
-      exact hx
-    · simp only [hik, Bool.false_eq_true, ite_false]
-      rfl
-  | fvar m y uty => exact he
+    by_cases hik : i = k
+    · subst hik
+      simp [LExpr.varOpen, hx]
+    · simp [LExpr.varOpen, hik]
+  | read m y uty => simpa [LExpr.varOpen, LocShape.mapChildren_identifier] using he
   | abs m name uty e' ih =>
-    show (uty.all p && LExpr.allUserProvidedTypes (LExpr.varOpen (k + 1) x e') p) = true
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at he
-    simp only [Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_abs, Bool.and_eq_true] at he
+    simp only [LExpr.varOpen, LExpr.substK_abs, LExpr.allUserProvidedTypes_abs, Bool.and_eq_true]
     exact ⟨he.1, ih he.2⟩
   | quant m qk name uty tr e' ihtr ih =>
-    show (uty.all p && LExpr.allUserProvidedTypes (LExpr.varOpen (k + 1) x tr) p
-      && LExpr.allUserProvidedTypes (LExpr.varOpen (k + 1) x e') p) = true
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at he
-    simp only [Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_quant, Bool.and_eq_true] at he
+    simp only [LExpr.varOpen, LExpr.substK_quant, LExpr.allUserProvidedTypes_quant,
+      Bool.and_eq_true]
     exact ⟨⟨he.1.1, ihtr he.1.2⟩, ih he.2⟩
   | app m e1 e2 ih1 ih2 =>
-    show (LExpr.allUserProvidedTypes (LExpr.varOpen k x e1) p
-      && LExpr.allUserProvidedTypes (LExpr.varOpen k x e2) p) = true
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at he
-    simp only [Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_app, Bool.and_eq_true] at he
+    simp only [LExpr.varOpen, LExpr.substK_app, LExpr.allUserProvidedTypes_app, Bool.and_eq_true]
     exact ⟨ih1 he.1, ih2 he.2⟩
   | ite m c t e' ihc iht ih =>
-    show (LExpr.allUserProvidedTypes (LExpr.varOpen k x c) p
-      && LExpr.allUserProvidedTypes (LExpr.varOpen k x t) p
-      && LExpr.allUserProvidedTypes (LExpr.varOpen k x e') p) = true
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at he
-    simp only [Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_ite, Bool.and_eq_true] at he
+    simp only [LExpr.varOpen, LExpr.substK_ite, LExpr.allUserProvidedTypes_ite, Bool.and_eq_true]
     exact ⟨⟨ihc he.1.1, iht he.1.2⟩, ih he.2⟩
   | eq m e1 e2 ih1 ih2 =>
-    show (LExpr.allUserProvidedTypes (LExpr.varOpen k x e1) p
-      && LExpr.allUserProvidedTypes (LExpr.varOpen k x e2) p) = true
-    simp only [LExpr.allUserProvidedTypes, Bool.and_eq_true] at he
-    simp only [Bool.and_eq_true]
+    simp only [LExpr.allUserProvidedTypes_eq, Bool.and_eq_true] at he
+    simp only [LExpr.varOpen, LExpr.substK_eq, LExpr.allUserProvidedTypes_eq, Bool.and_eq_true]
     exact ⟨ih1 he.1, ih2 he.2⟩
 
 /-! ### What an unannotated operator occurrence transfers to -/
@@ -846,7 +834,7 @@ private theorem allExprTys_varOpen {p : LMonoTy → Bool} {k : Nat} {x : CoreIde
 theorem FactorySigDeskolemizes.mem_iff {σ : RigidNames}
     {Fsk Frig : Lambda.Factory CoreLParams} (h : FactorySigDeskolemizes σ Fsk Frig)
     (nm : String) : nm ∈ Fsk ↔ nm ∈ Frig := by
-  rw [Factory.mem_iff_getElem?_isSome, Factory.mem_iff_getElem?_isSome, (h nm).1]
+  rw [FactoryG.mem_iff_getElem?_isSome, FactoryG.mem_iff_getElem?_isSome, (h nm).1]
 
 /-- A source signature has its deskolemized counterpart in a related target factory. -/
 theorem FactorySigDeskolemizes.find_type {σ : RigidNames}
@@ -1199,7 +1187,7 @@ private theorem constTy_transfer_fixed {σ : RigidNames} (c : LConst) (Sc : Subs
   exact h
 
 /-- Opening a binder keeps the types of the literals fixed by deskolemization. -/
-private theorem ConstTysFixed_varOpen {σ : RigidNames} {e : LExpr CoreLParams.mono}
+private theorem ConstTysFixed_varOpen {σ : RigidNames} {e : Core.CoreExpr}
     (x : IdentT LMonoTy Unit) (k : Nat) (h : ConstTysFixed σ e) :
     ConstTysFixed σ (LExpr.varOpen k x e) := by
   intro c hc
@@ -1216,9 +1204,9 @@ private theorem skolemTransfer_const {Ctx : Expression.TyContext} {σ : RigidNam
     LExpr.HasType (T := CoreLParams) Ctx Γ (mapExprTys (deskolemizeTy σ) (.const m c))
       (.forAll [] (deskolemizeTy σ
         (LMonoTy.subst Sc (LTy.toMonoTypeUnsafe (LTy.forAll [] t))))) := by
-  have hexpr : mapExprTys (deskolemizeTy σ) (LExpr.const m c : LExpr CoreLParams.mono)
+  have hexpr : mapExprTys (deskolemizeTy σ) (LExpr.const m c : Core.CoreExpr)
       = .const m c := by
-    simp [mapExprTys, LExpr.replaceUserProvidedType]
+    simp [mapExprTys]
   rw [hexpr, hty]
   exact h
 
@@ -1232,7 +1220,7 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     (h_frel : FactorySigDeskolemizes σ C.functions Frig)
     (h_fsafe : FactorySigDeskolSafe σ C.functions)
     (n : Nat) :
-    ∀ (Γsk : TContext CoreLParams.IDMeta) (esk : LExpr CoreLParams.mono) (ty : LTy),
+    ∀ (Γsk : TContext CoreLParams.IDMeta) (esk : Core.CoreExpr) (ty : LTy),
       LExpr.HasType (T := CoreLParams) (addSkolemTypes C σ) Γsk esk ty →
       LExpr.sizeOf esk ≤ n →
       ∀ (Γp : TContext CoreLParams.IDMeta) (S ρ : Subst),
@@ -1292,18 +1280,18 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
   | tmap_const Γ' m k v d es hk hw =>
     intro Γp S ρ _ _ _ _ _ _ _ h_cf
     exact skolemTransfer_const Γp m (LConst.mapConst k v d es) _ (ρ ++ S)
-      (constTy_transfer_fixed _ _ (h_cf _ (List.mem_singleton_self _)))
+      (constTy_transfer_fixed _ _ (h_cf _ (by simp)))
       (LExpr.HasType.tmap_const (T := CoreLParams) Γp m k v d es
         (containsName_of_addSkolemTypes C hpfx "Map" (isAllowedName_eq_toList ▸ rfl) hk) hw)
   | tseq_const Γ' m a es hk hw =>
     intro Γp S ρ _ _ _ _ _ _ _ h_cf
     exact skolemTransfer_const Γp m (LConst.sequenceConst a es) _ (ρ ++ S)
-      (constTy_transfer_fixed _ _ (h_cf _ (List.mem_singleton_self _)))
+      (constTy_transfer_fixed _ _ (h_cf _ (by simp)))
       (LExpr.HasType.tseq_const (T := CoreLParams) Γp m a es
         (containsName_of_addSkolemTypes C hpfx "Sequence" (isAllowedName_eq_toList ▸ rfl) hk) hw)
   | tdata_const Γ' m n as s es hk hw =>
     intro Γp S ρ _ _ _ _ _ _ _ h_cf
-    have hfix := h_cf _ (List.mem_singleton_self _)
+    have hfix := h_cf (LConst.dataConst n as s es) (by simp)
     have hsd : s.isDataSort = true := by
       simp only [LConst.wt, Bool.and_eq_true] at hw; exact hw.1
     obtain ⟨n', args', rfl⟩ : ∃ n' args', s = .tcons n' args' := by
@@ -1324,9 +1312,9 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
   | tvar Γ' m k tyk h_find =>
     intro Γp S ρ h_corr h_mono h_bo h_al h_awf h_adesk h_sk h_cf
     have hbv : LTy.boundVars tyk = [] := h_mono k tyk h_find
-    have hexpr : mapExprTys (deskolemizeTy σ) (.fvar m k none)
-        = (.fvar m k none : LExpr CoreLParams.mono) := by
-      simp [mapExprTys, LExpr.replaceUserProvidedType]
+    have hexpr : mapExprTys (deskolemizeTy σ) (.read m k none)
+        = (.read m k none : Core.CoreExpr) := by
+      simp [mapExprTys]
     rw [hexpr]
     have hfp : Γp.types.find? k
         = some (mapLTyTys (fun mm => deskolemizeTy σ (LMonoTy.subst S mm)) tyk) := by
@@ -1372,14 +1360,15 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     have hac' : LExpr.AnnotCompat Γp.aliases (deskolemizeTy σ ann)
         (deskolemizeTy σ (LMonoTy.subst (ρ ++ S) ty_s)) := by
       rw [h_al]
-      exact annotCompat_transport_gen σ Γ'.aliases ann ty_s (ρ ++ S) h_ac h_awf h_adesk h_sk
+      exact annotCompat_transport_gen σ Γ'.aliases ann ty_s (ρ ++ S) h_ac h_awf h_adesk
+        (by simpa [allExprTys_eq_allUserProvidedTypes] using h_sk)
     rw [mapExprTys_fvar_some]
     simp only [LTy.toMonoTypeUnsafe]
     exact LExpr.HasType.tvar_annotated (T := CoreLParams) Γp m k _ _ [] _ hfp
       (by simp [hbv']) hopen' hac'
   | tabs Γ' m name x x_ty e' e_ty o h_efresh hx he h_body h_o h_valid ih =>
     intro Γp S ρ h_corr h_mono h_bo h_al h_awf h_adesk h_sk h_cf
-    have h_cf_body : ConstTysFixed σ e' := h_cf
+    have h_cf_body : ConstTysFixed σ e' := fun c hc => h_cf c (by simpa [LExpr.getConsts] using hc)
     have hcollapse : ∀ mm : LMonoTy, LMonoTy.subst (ρ ++ S) mm = LMonoTy.subst S mm :=
       fun mm => subst_eq_of_BinderOnly_nil mm h_bo (by simp [LTy.boundVars])
     have harr : deskolemizeTy σ (LMonoTy.subst (ρ ++ S)
@@ -1416,6 +1405,10 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     simp only [Option.map_some, deskolemizeTy_ftvar] at h_rec
     have h_o' := binderAnnot_transfer S o (LTy.toMonoType x_ty hx) h_al h_awf h_adesk h_o
       (fun t0 ht0 => annotNoRigidClash_of_abs σ m name t0 e' (ht0 ▸ h_sk))
+    have hexprAbs : mapExprTys (deskolemizeTy σ) (LExpr.abs m name o e')
+        = LExpr.abs m name (o.map (deskolemizeTy σ)) (mapExprTys (deskolemizeTy σ) e') := by
+      simp [mapExprTys]
+    rw [hexprAbs]
     show LExpr.HasType (T := CoreLParams) { C with functions := Frig } Γp
         (LExpr.abs m name (o.map (deskolemizeTy σ)) (mapExprTys (deskolemizeTy σ) e'))
         (LTy.forAll [] (deskolemizeTy σ (LMonoTy.subst (ρ ++ S)
@@ -1435,11 +1428,11 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     have hbv2 : LTy.boundVars t2 = [] := List.isEmpty_iff.mp h2
     have hexpr : mapExprTys (deskolemizeTy σ) (LExpr.app m e1 e2)
         = LExpr.app m (mapExprTys (deskolemizeTy σ) e1)
-            (mapExprTys (deskolemizeTy σ) e2) := rfl
+            (mapExprTys (deskolemizeTy σ) e2) := by simp [mapExprTys]
     have hbo2 : BinderOnly ρ S (LTy.boundVars t2) := by rw [hbv2]; rw [hbv1] at h_bo; exact h_bo
     obtain ⟨h_sk1, h_sk2⟩ := allExprTys_app h_sk
-    have h_cf1 : ConstTysFixed σ e1 := fun c hc => h_cf c (List.mem_append_left _ hc)
-    have h_cf2 : ConstTysFixed σ e2 := fun c hc => h_cf c (List.mem_append_right _ hc)
+    have h_cf1 : ConstTysFixed σ e1 := fun c hc => h_cf c (by simp [hc])
+    have h_cf2 : ConstTysFixed σ e2 := fun c hc => h_cf c (by simp [hc])
     have hsz : LExpr.sizeOf e1 ≤ n ∧ LExpr.sizeOf e2 ≤ n := by
       simp only [LExpr.sizeOf] at hsize
       omega
@@ -1528,13 +1521,14 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     intro Γp S ρ h_corr h_mono h_bo h_al h_awf h_adesk h_sk h_cf
     have hexpr : mapExprTys (deskolemizeTy σ) (LExpr.ite m c e1 e2)
         = LExpr.ite m (mapExprTys (deskolemizeTy σ) c)
-            (mapExprTys (deskolemizeTy σ) e1) (mapExprTys (deskolemizeTy σ) e2) := rfl
+            (mapExprTys (deskolemizeTy σ) e1) (mapExprTys (deskolemizeTy σ) e2) := by
+      simp [mapExprTys]
     obtain ⟨h_skc, h_sk1, h_sk2⟩ := allExprTys_ite h_sk
     have h_cfc : ConstTysFixed σ c := fun x hx =>
-      h_cf x (List.mem_append_left _ (List.mem_append_left _ hx))
+      h_cf x (by simp [hx])
     have h_cf1 : ConstTysFixed σ e1 := fun x hx =>
-      h_cf x (List.mem_append_left _ (List.mem_append_right _ hx))
-    have h_cf2 : ConstTysFixed σ e2 := fun x hx => h_cf x (List.mem_append_right _ hx)
+      h_cf x (by simp [hx])
+    have h_cf2 : ConstTysFixed σ e2 := fun x hx => h_cf x (by simp [hx])
     have hsz : LExpr.sizeOf c ≤ n ∧ LExpr.sizeOf e1 ≤ n ∧ LExpr.sizeOf e2 ≤ n := by
       simp only [LExpr.sizeOf] at hsize
       omega
@@ -1553,10 +1547,10 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     intro Γp S ρ h_corr h_mono h_bo h_al h_awf h_adesk h_sk h_cf
     have hexpr : mapExprTys (deskolemizeTy σ) (LExpr.eq m e1 e2)
         = LExpr.eq m (mapExprTys (deskolemizeTy σ) e1)
-            (mapExprTys (deskolemizeTy σ) e2) := rfl
+            (mapExprTys (deskolemizeTy σ) e2) := by simp [mapExprTys]
     obtain ⟨h_sk1, h_sk2⟩ := allExprTys_eq h_sk
-    have h_cf1 : ConstTysFixed σ e1 := fun c hc => h_cf c (List.mem_append_left _ hc)
-    have h_cf2 : ConstTysFixed σ e2 := fun c hc => h_cf c (List.mem_append_right _ hc)
+    have h_cf1 : ConstTysFixed σ e1 := fun c hc => h_cf c (by simp [hc])
+    have h_cf2 : ConstTysFixed σ e2 := fun c hc => h_cf c (by simp [hc])
     have hsz : LExpr.sizeOf e1 ≤ n ∧ LExpr.sizeOf e2 ≤ n := by
       simp only [LExpr.sizeOf] at hsize
       omega
@@ -1572,8 +1566,8 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
   | tquant Γ' m kd name tr tr_ty x x_ty e' o h_efresh hx h_body h_tr h_o h_valid ih1 ih2 =>
     intro Γp S ρ h_corr h_mono h_bo h_al h_awf h_adesk h_sk h_cf
     obtain ⟨h_sk_tr, h_sk_e⟩ := allExprTys_quant h_sk
-    have h_cf_tr : ConstTysFixed σ tr := fun c hc => h_cf c (List.mem_append_left _ hc)
-    have h_cf_e : ConstTysFixed σ e' := fun c hc => h_cf c (List.mem_append_right _ hc)
+    have h_cf_tr : ConstTysFixed σ tr := fun c hc => h_cf c (by simp [hc])
+    have h_cf_e : ConstTysFixed σ e' := fun c hc => h_cf c (by simp [hc])
     have hbool : ∀ Sc : Subst, deskolemizeTy σ (LMonoTy.subst Sc
         (LTy.toMonoTypeUnsafe (LTy.forAll [] LMonoTy.bool))) = LMonoTy.bool :=
       deskolemizeTy_subst_nullary hpfx "bool" (isAllowedName_eq_toList ▸ rfl)
@@ -1633,6 +1627,11 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     simp only [Option.map_some, deskolemizeTy_ftvar] at h_recBody h_recTr
     have h_o' := binderAnnot_transfer S o (LTy.toMonoType x_ty hx) h_al h_awf h_adesk h_o
       (fun t0 ht0 => annotNoRigidClash_of_quant σ m kd name t0 tr e' (ht0 ▸ h_sk))
+    have hexprQuant : mapExprTys (deskolemizeTy σ) (LExpr.quant m kd name o tr e')
+        = LExpr.quant m kd name (o.map (deskolemizeTy σ)) (mapExprTys (deskolemizeTy σ) tr)
+          (mapExprTys (deskolemizeTy σ) e') := by
+      simp [mapExprTys]
+    rw [hexprQuant]
     show LExpr.HasType (T := CoreLParams) { C with functions := Frig } Γp
         (LExpr.quant m kd name (o.map (deskolemizeTy σ)) (mapExprTys (deskolemizeTy σ) tr)
           (mapExprTys (deskolemizeTy σ) e'))
@@ -1658,7 +1657,8 @@ private theorem skolemTransfer_aux_gen_between {C : Expression.TyContext} {σ : 
     have hac' : LExpr.AnnotCompat Γp.aliases (deskolemizeTy σ ann)
         (deskolemizeTy σ (LMonoTy.subst (ρ ++ S) ty_s)) := by
       rw [h_al]
-      exact annotCompat_transport_gen σ Γ'.aliases ann ty_s (ρ ++ S) h_ac h_awf h_adesk h_sk
+      exact annotCompat_transport_gen σ Γ'.aliases ann ty_s (ρ ++ S) h_ac h_awf h_adesk
+        (by simpa [allExprTys_eq_allUserProvidedTypes] using h_sk)
     have hopen' : LTy.openFull (mapLTyTys (deskolemizeTy σ) ty_o)
           (tys.map (fun t => deskolemizeTy σ (LMonoTy.subst (ρ ++ S) t)))
         = deskolemizeTy σ (LMonoTy.subst (ρ ++ S) ty_s) := by
@@ -1693,7 +1693,7 @@ theorem skolemTransfer_gen_between {C : Expression.TyContext} {σ : RigidNames}
     (h_fwf : FactorySigWF (T := CoreLParams) C.functions)
     (h_frel : FactorySigDeskolemizes σ C.functions Frig)
     (h_fsafe : FactorySigDeskolSafe σ C.functions)
-    {Γsk : TContext CoreLParams.IDMeta} {esk : LExpr CoreLParams.mono} {ty : LTy}
+    {Γsk : TContext CoreLParams.IDMeta} {esk : Core.CoreExpr} {ty : LTy}
     (h : LExpr.HasType (T := CoreLParams) (addSkolemTypes C σ) Γsk esk ty) :
     ∀ (Γp : TContext CoreLParams.IDMeta) (S ρ : Subst),
       ScopeCorr σ S Γsk Γp → MonoScope Γsk → BinderOnly ρ S (LTy.boundVars ty) →
@@ -1961,10 +1961,10 @@ private theorem functions_of_fixed_signature_parts (C : Expression.TyContext) {�
       mapLTyTys (deskolemizeTy σ) ty = ty := by
   intro nm f ty hf hty
   have hmem : f ∈ C.functions.toArray :=
-    Factory.getElem?_is_some_implies_mem hf
+    FactoryG.getElem?_is_some_implies_mem hf
   obtain ⟨hins, hout⟩ := hfixed f hmem
   have houtPieces := deskolemizeTy_destructArrow_fixed hpfx f.output hout
-  simp only [LFunc.type, LFuncDefined.type, bind, Except.bind] at hty
+  simp only [LFuncG.type, LFuncDefined.type, bind, Except.bind] at hty
   elim_err hty
   elim_err hty
   cases hvals : f.inputs.values with
@@ -2144,7 +2144,7 @@ private theorem scopeTyNames_of_empty_scope {C : Expression.TyContext}
     every type name in scope in the resulting environment is one in the starting environment,
     against any context. -/
 theorem scopeTyNames_of_resolve {C D : Expression.TyContext} {Env Env' : Expression.TyEnv}
-    {source : Expression.Expr} {typed : LExprT CoreLParams.mono}
+    {source : Expression.Expr} {typed : Core.CoreExprT}
     (h : SourceExpr.resolve C Env source = .ok (typed, Env')) :
     ∀ n ∈ scopeTyNames D Env', n ∈ scopeTyNames D Env := by
   cases htypes : Env.context.types with
@@ -2258,8 +2258,8 @@ private theorem foldl_addFactoryFunction_sigTyNames_congr {α : Type}
       simp only [LContext.addFactoryFunction, hn, hn', ↓reduceDIte]
       refine foldl_addFactoryFunction_sigTyNames_congr g g' rest hrest _ _ ?_ ?_
       · intro n
-        rw [Factory.push_mem_iff, Factory.push_mem_iff, hmem n, hname]
-      · simp only [Factory.push, Array.toList_push, List.flatMap_append, List.flatMap_cons,
+        rw [FactoryG.push_mem_iff, FactoryG.push_mem_iff, hmem n, hname]
+      · simp only [FactoryG.push, Array.toList_push, List.flatMap_append, List.flatMap_cons,
           List.flatMap_nil, List.append_nil, hsig, funcSigTyNames, hins, hout]
 
 /-- Registering, in order, the functions `g a` or the functions `g' a` for `a ∈ l` gives the

@@ -75,7 +75,7 @@ private def substExpr (e1:Expression.Expr) (map:Map String String) :=
       -- created by CoreGenM.
       -- All variables now have Unit metadata; we substitute by name.
       let old_id : Expression.Ident := { name := i1, metadata := () }
-      let new_expr : Expression.Expr := .fvar testLoc { name := i2, metadata := () } .none
+      let new_expr : Expression.Expr := .read testLoc { name := i2, metadata := () } .none
       e.substFvar old_id new_expr)
     e1
 
@@ -495,7 +495,7 @@ def TestPolyTwoTypes :=
 #strata
 program Core;
 procedure PolyId<a>(inout T : a) {
-  assert [inner]: old T == T;
+  check [inner]: old T == T;
 };
 procedure Caller() {
   var I : int := 0;
@@ -512,7 +512,7 @@ info: ok: program Core;
 
 procedure PolyId<a> (inout T : a)
 {
-  assert [inner]: old T == T;
+  check [inner]: old T == T;
 };
 procedure Caller ()
 {
@@ -521,13 +521,13 @@ procedure Caller ()
   $__inline1_PolyId$inlined: {
     var $__inline1_T : int := I;
     var $__inline1$old_T : int := $__inline1_T;
-    assert [$__inline1_inner]: $__inline1$old_T == $__inline1_T;
+    check [$__inline1_inner]: $__inline1$old_T == $__inline1_T;
     I := $__inline1_T;
   }
   $__inline2_PolyId$inlined: {
     var $__inline2_T : bool := B;
     var $__inline2$old_T : bool := $__inline2_T;
-    assert [$__inline2_inner]: $__inline2$old_T == $__inline2_T;
+    check [$__inline2_inner]: $__inline2$old_T == $__inline2_T;
     B := $__inline2_T;
   }
 };
@@ -647,10 +647,10 @@ private def swapP : Decl :=
   mkProc "swap" ["a"] [("x", tv "a"), ("y", tv "a")] [("x", tv "a"), ("y", tv "a")] (body :=
     [Statement.init "t" (.forAll [] (tv "a")) (.det (v "x" (tv "a"))) .empty,
      setS "x" (v "y" (tv "a")), setS "y" (v "t" (tv "a")),
-     Statement.assert "swapped" (eqE (v "x" (tv "a")) (v (CoreIdent.mkOld "y").name (tv "a"))) #[]])
+     Statement.check "swapped" (eqE (v "x" (tv "a")) (v (CoreIdent.mkOld "y").name (tv "a"))) #[]])
 private def seqP : Decl :=
   mkProc "p" ["a"] [("s", seqTy (seqTy (tv "a")))] [] (body :=
-    [Statement.assert "refl" (eqE (v "s" (seqTy (seqTy (tv "a")))) (v "s" (seqTy (seqTy (tv "a")))))
+    [Statement.check "refl" (eqE (v "s" (seqTy (seqTy (tv "a")))) (v "s" (seqTy (seqTy (tv "a")))))
       #[]])
 private def pairP : Decl :=
   mkProc "pair" ["a", "b"] [("x", tv "a"), ("y", tv "b")] [("r", tv "a")]
@@ -661,7 +661,7 @@ private def qP : Decl :=
 /-- `r<a, b>(x : a)` with `b` only in an assumption of its body. -/
 private def rP : Decl :=
   mkProc "r" ["a", "b"] [("x", tv "a")] [] (body :=
-    [Statement.assert "refl" (eqE (v "x" (tv "a")) (v "x" (tv "a"))) #[],
+    [Statement.check "refl" (eqE (v "x" (tv "a")) (v "x" (tv "a"))) #[],
      Statement.assume "reflB" (reflAll (tv "b")) #[]])
 
 /--
@@ -694,7 +694,7 @@ procedure swap<a> (inout x : a, inout y : a)
   var t : a := x;
   x := y;
   y := t;
-  assert [swapped]: x == old y;
+  check [swapped]: x == old y;
 };
 procedure Caller ()
 {
@@ -708,7 +708,7 @@ procedure Caller ()
     var $__inline1_t : int := $__inline1_x;
     $__inline1_x := $__inline1_y;
     $__inline1_y := $__inline1_t;
-    assert [$__inline1_swapped]: $__inline1_x == $__inline1$old_y;
+    check [$__inline1_swapped]: $__inline1_x == $__inline1$old_y;
     i := $__inline1_x;
     j := $__inline1_y;
   }
@@ -723,13 +723,13 @@ info: program Core;
 
 procedure p<a> (s : Sequence (Sequence a))
 {
-  assert [refl]: s == s;
+  check [refl]: s == s;
 };
 procedure Caller (t : Sequence (Sequence int))
 {
   $__inline1_p$inlined: {
     var $__inline1_s : Sequence (Sequence int) := t;
-    assert [$__inline1_refl]: $__inline1_s == $__inline1_s;
+    check [$__inline1_refl]: $__inline1_s == $__inline1_s;
   }
 };
 -/
@@ -807,14 +807,14 @@ info: program Core;
 type $__inlty_0;
 procedure r<a, b> (x : a)
 {
-  assert [refl]: x == x;
+  check [refl]: x == x;
   assume [reflB]: forall y : b :: y == y;
 };
 procedure Caller ()
 {
   $__inline1_r$inlined: {
     var $__inline1_x : int := 7;
-    assert [$__inline1_refl]: $__inline1_x == $__inline1_x;
+    check [$__inline1_refl]: $__inline1_x == $__inline1_x;
     assume [$__inline1_reflB]: forall y : $__inlty_0 :: y == y;
   }
 };
@@ -851,14 +851,14 @@ info: program Core;
 type $__inlty_0;
 procedure r<a, b> (x : a)
 {
-  assert [refl]: x == x;
+  check [refl]: x == x;
   assume [reflB]: forall y : b :: y == y;
 };
 procedure Caller ()
 {
   $__inline1_r$inlined: {
     var $__inline1_x : int := 7;
-    assert [$__inline1_refl]: $__inline1_x == $__inline1_x;
+    check [$__inline1_refl]: $__inline1_x == $__inline1_x;
     assume [$__inline1_reflB]: forall y : $__inlty_0 :: y == y;
   }
 };
@@ -878,14 +878,14 @@ info: program Core;
 type $__inlty_0;
 procedure r<a, b> (x : a)
 {
-  assert [refl]: x == x;
+  check [refl]: x == x;
   assume [reflB]: forall y : b :: y == y;
 };
 procedure Caller ()
 {
   $__inline1_r$inlined: {
     var $__inline1_x : int := 7;
-    assert [$__inline1_refl]: $__inline1_x == $__inline1_x;
+    check [$__inline1_refl]: $__inline1_x == $__inline1_x;
     assume [$__inline1_reflB]: forall y : $__inlty_0 :: y == y;
   }
 };
@@ -912,14 +912,14 @@ info: program Core;
 type $__inlty_0;
 procedure r<a, b> (x : a)
 {
-  assert [refl]: x == x;
+  check [refl]: x == x;
   assume [reflB]: forall y : b :: y == y;
 };
 procedure Caller ()
 {
   $__inline1_r$inlined: {
     var $__inline1_x : int := 7;
-    assert [$__inline1_refl]: $__inline1_x == $__inline1_x;
+    check [$__inline1_refl]: $__inline1_x == $__inline1_x;
     assume [$__inline1_reflB]: forall y : $__inlty_0 :: y == y;
   }
 };
@@ -938,14 +938,14 @@ type $__inlty_0;
 type $__inlty_1;
 procedure r<a, b> (x : a)
 {
-  assert [refl]: x == x;
+  check [refl]: x == x;
   assume [reflB]: forall y : b :: y == y;
 };
 procedure Caller ()
 {
   $__inline1_r$inlined: {
     var $__inline1_x : $__inlty_0 := int.neg(7);
-    assert [$__inline1_refl]: $__inline1_x == $__inline1_x;
+    check [$__inline1_refl]: $__inline1_x == $__inline1_x;
     assume [$__inline1_reflB]: forall y : $__inlty_1 :: y == y;
   }
 };
@@ -991,7 +991,7 @@ open Core.CallFixtures Core.TestUtil
 
 def capturedInlineTypePgm : Program :=
   capturedTypeProg "$__inlty_0" []
-    [Statement.assert "qa" (singletonAll (tv "a")) .empty]
+    [Statement.check "qa" (singletonAll (tv "a")) .empty]
 
 /--
 info: program Core;
@@ -1001,12 +1001,12 @@ type $__inlty_0;
 axiom [one]: forall x : $__inlty_0 :: forall y : $__inlty_0 :: x == y;
 procedure Q<a> ()
 {
-  assert [qa]: forall x : a :: forall y : a :: x == y;
+  check [qa]: forall x : a :: forall y : a :: x == y;
 };
 procedure P ()
 {
   $__inline1_Q$inlined: {
-    assert [$__inline1_qa]: forall x : $__inlty_1 :: forall y : $__inlty_1 :: x == y;
+    check [$__inline1_qa]: forall x : $__inlty_1 :: forall y : $__inlty_1 :: x == y;
   }
 };
 -/
@@ -1019,25 +1019,6 @@ parameters
 -/
 #guard_msgs (whitespace := lax) in
 #eval match Core.typeCheck .quiet capturedInlineTypePgm with
-  | .ok p => IO.println (toString (runInlineCall p).stripMetaData)
-  | .error e => IO.println e.message
-
-/-- A type declared inside a procedure body is avoided as well. Here the assumption makes the
-    local `$__inlty_0` a singleton, so the inlined assertion must be at another type. -/
-def capturedLocalInlineTypePgm : Program :=
-  capturedLocalTypeProg "$__inlty_0" []
-    [Statement.assert "qa" (singletonAll (tv "a")) .empty]
-
--- As in CallElim.lean, the printed program cannot be shown, so the output is checked directly.
-#guard ((toString (runInlineCall capturedLocalInlineTypePgm).stripMetaData).splitOn
-  "forall x : $__inlty_1 ::").length > 1
-
-/--
-info: Procedure 'P': the call to 'Q' does not determine one of its type
-parameters
--/
-#guard_msgs (whitespace := lax) in
-#eval match Core.typeCheck .quiet capturedLocalInlineTypePgm with
   | .ok p => IO.println (toString (runInlineCall p).stripMetaData)
   | .error e => IO.println e.message
 

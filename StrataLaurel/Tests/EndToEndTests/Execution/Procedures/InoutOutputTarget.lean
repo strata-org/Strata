@@ -42,11 +42,11 @@ procedure otherTarget()
   var t: int := 0;
   var u: int := 0;
   assign t, u := f(x);
-  assert t == 5;
-  assert u == 7;
-  assert x == 1;
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check t == 5;
+  check u == 7;
+  check x == 1;
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 procedure swappedTargets()
   entry
@@ -55,10 +55,10 @@ procedure swappedTargets()
   var x: int := 1;
   var a: int := 0;
   assign a, x := f(x);
-  assert a == 5;
-  assert x == 7;
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check a == 5;
+  check x == 7;
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 procedure declaredTargets()
   entry
@@ -66,7 +66,7 @@ procedure declaredTargets()
 {
   var x: int := 1;
   assign var t: int, var u: int := f(x);
-  assert t == 5 && u == 7 && x == 1
+  check t == 5 && u == 7 && x == 1
 };
 procedure sameTarget()
   entry
@@ -75,7 +75,7 @@ procedure sameTarget()
   var x: int := 1;
   var u: int := 0;
   assign x, u := f(x);
-  assert x == 5 && u == 7
+  check x == 5 && u == 7
 };
 #end
 
@@ -103,7 +103,7 @@ procedure expressionPosition()
 {
   var x: int := 1;
   var z: int := g(x) + 1;
-  assert z == 6 && x == 1
+  check z == 6 && x == 1
 };
 procedure throwingCallee()
   entry
@@ -116,7 +116,7 @@ procedure throwingCallee()
   } catch e {
     t := 5
   };
-  assert t == 5 && x == 1
+  check t == 5 && x == 1
 };
 #end
 
@@ -139,9 +139,9 @@ procedure genericCallee()
   var c: bool := false;
   assign t := idp(x);
   assign c := idp(b);
-  assert t == 1 && c;
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check t == 1 && c;
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -166,8 +166,8 @@ procedure throwLeavesOtherTarget()
 {
   var x: int := 1;
   var t: int := 0;
-  try { assign t := h(x) } catch e { assert t == 0 };
-  assert x == 1
+  try { assign t := h(x) } catch e { check t == 0 };
+  check x == 1
 };
 procedure throwLeavesInPlaceTarget()
   entry
@@ -175,6 +175,6 @@ procedure throwLeavesInPlaceTarget()
   modifies *
 {
   var x: int := 1;
-  try { assign x := h(x) } catch e { assert x == 1 }
+  try { assign x := h(x) } catch e { check x == 1 }
 };
 #end

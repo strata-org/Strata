@@ -33,14 +33,14 @@ private def bodied :=
 #strata
 program Core;
 procedure Q(y : int) spec { requires [qp]: int.gt(y, 0); } { };
-procedure P(x : int) { call Q(x); assert [a]: int.gt(x, 0); };
+procedure P(x : int) { call Q(x); check [a]: int.gt(x, 0); };
 #end
 
 private def bodiless :=
 #strata
 program Core;
 procedure Q(y : int) spec { requires [qp]: int.gt(y, 0); };
-procedure P(x : int) { call Q(x); assert [a]: int.gt(x, 0); };
+procedure P(x : int) { call Q(x); check [a]: int.gt(x, 0); };
 #end
 
 private def secondCall :=
@@ -61,7 +61,7 @@ private def quantifiedPre :=
 #strata
 program Core;
 procedure Q(y : int) spec { requires [qp]: (forall q : int :: int.le(q, q)); };
-procedure P(x : int) { call Q(x); assert [a]: int.gt(x, 0); };
+procedure P(x : int) { call Q(x); check [a]: int.gt(x, 0); };
 #end
 
 /-- The verdict of each failing obligation of `pgm` under `--cel-mode gating`, and its SARIF

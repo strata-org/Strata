@@ -68,7 +68,7 @@ procedure main()
 {
   var a: Array<int> := new Array<int>(1);
   var x: int := first(a);
-  assert x == 0
+  check x == 0
 };
 #end
 
@@ -101,6 +101,6 @@ procedure main()
   entry
   opaque
 {
-  assert true
+  check true
 };
 #end

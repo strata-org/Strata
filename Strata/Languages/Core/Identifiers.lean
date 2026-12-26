@@ -92,6 +92,14 @@ abbrev CoreIdent := Lambda.Identifier Unit
 
 abbrev CoreExprMetadata := ExprSourceLoc
 abbrev CoreLParams: Lambda.LExprParams := {Metadata := CoreExprMetadata, IDMeta := Unit}
+
+/-- The expressions of Core. The location type is written as `Identifier Unit` rather than
+through `CoreLParams`, so that `simp` lemmas about Core expressions index on a literal type. -/
+abbrev CoreExpr : Type := Lambda.LExpr CoreLParams.mono (Lambda.Identifier Unit)
+
+/-- The typed expressions of Core, with a literal location type. -/
+abbrev CoreExprT : Type :=
+  Lambda.LExpr (Lambda.LExprParamsT.typed CoreLParams.mono) (Lambda.Identifier Unit)
 abbrev CoreLabel := String
 
 def CoreIdentDec : DecidableEq CoreIdent := inferInstanceAs (DecidableEq (Lambda.Identifier Unit))
@@ -114,11 +122,6 @@ def CoreIdent.toPretty (x : CoreIdent) : String := x.name
 /-- String used to prefix identifiers representing pre-state inout parameters. -/
 @[expose]
 def CoreIdent.oldStr : String := "old "
-
-/-- The prefix of the Boolean variable the translator declares for the choice of a CFG block's
-    nondeterministic `goto a, b` (`$__nondet_N`, declared by an `init` in that block). -/
-@[expose]
-def nondetChoicePrefix : String := "$__nondet_"
 
 /-- Create the `old name` identifier for an inout parameter named `name`. -/
 @[expose]
@@ -224,6 +227,7 @@ elab "eb[" e:lexprmono "]" : term => elabLExprMono (T:=⟨CoreExprMetadata, Unit
 /--
 info: Lambda.LExpr.op ExprSourceLoc.elabDefault { name := "old", metadata := () }
   none : Lambda.LExpr { Metadata := CoreExprMetadata, IDMeta := Unit }.mono
+  (Lambda.Identifier { Metadata := CoreExprMetadata, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check eb[~old]
@@ -231,8 +235,9 @@ info: Lambda.LExpr.op ExprSourceLoc.elabDefault { name := "old", metadata := () 
 /--
 info: Lambda.LExpr.app ExprSourceLoc.elabDefault
   (Lambda.LExpr.op ExprSourceLoc.elabDefault { name := "old", metadata := () } none)
-  (Lambda.LExpr.fvar ExprSourceLoc.elabDefault { name := "a", metadata := () }
+  (Lambda.LExpr.read ExprSourceLoc.elabDefault { name := "a", metadata := () }
     none) : Lambda.LExpr { Metadata := CoreExprMetadata, IDMeta := Unit }.mono
+  (Lambda.Identifier { Metadata := CoreExprMetadata, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check eb[(~old a)]
@@ -240,8 +245,11 @@ info: Lambda.LExpr.app ExprSourceLoc.elabDefault
 open Lambda.LTy.Syntax in
 
 /--
-info: Lambda.LExpr.fvar ExprSourceLoc.elabDefault { name := "x", metadata := () }
-  (some (Lambda.LMonoTy.tcons "bool" [])) : Lambda.LExpr { Metadata := CoreExprMetadata, IDMeta := Unit }.mono
+info: Lambda.LExpr.read ExprSourceLoc.elabDefault { name := "x", metadata := () }
+  (some
+    (Lambda.LMonoTy.tcons "bool"
+      [])) : Lambda.LExpr { Metadata := CoreExprMetadata, IDMeta := Unit }.mono
+  (Lambda.Identifier { Metadata := CoreExprMetadata, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check eb[(x : bool)]

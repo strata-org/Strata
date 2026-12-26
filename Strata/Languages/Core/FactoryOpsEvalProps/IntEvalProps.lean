@@ -52,13 +52,17 @@ private theorem intArith_opInterp_of_lookup {factory : Lambda.Factory CoreLParam
     (hlookup : factory[name]? = some
       (Lambda.binaryOp (T := CoreLParams) (InValTy := Int) (OutValTy := Int) ⟨name, ()⟩ op).func)
     (a b : Int) :
-    (model.opInterp name (Lambda.LSort.mkArrow .int [.int, .int]) a b : Int) = op a b :=
-  (opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
+    (model.opInterp name (Lambda.LSort.mkArrow .int [.int, .int]) a b : Int) = op a b := by
+  have key := opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
     (res := .intConst coreLoc (op a b)) rfl (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)
+  simp only [Lambda.LExpr.intConst, Lambda.denote_const] at key
+  repeat erw [Lambda.denoteArgs] at key
+  simp only [Lambda.denote_const] at key
+  exact key.symm
 
 /-- An integer comparison built by `binaryOp` from `op : Int → Int → Bool` keeps `op` as its
     interpretation in any factory that resolves `name` to it. -/
@@ -67,13 +71,17 @@ private theorem intCmp_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     (hlookup : factory[name]? = some
       (Lambda.binaryOp (T := CoreLParams) (InValTy := Int) (OutValTy := Bool) ⟨name, ()⟩ op).func)
     (a b : Int) :
-    (model.opInterp name (Lambda.LSort.mkArrow .bool [.int, .int]) a b : Bool) = op a b :=
-  (opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
+    (model.opInterp name (Lambda.LSort.mkArrow .bool [.int, .int]) a b : Bool) = op a b := by
+  have key := opInterp_of_concreteEval model hlookup rfl (args := [.intConst coreLoc a, .intConst coreLoc b])
     (res := .boolConst coreLoc (op a b)) rfl (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)
+  simp only [Lambda.LExpr.intConst, Lambda.LExpr.boolConst, Lambda.denote_const] at key
+  repeat erw [Lambda.denoteArgs] at key
+  simp only [Lambda.denote_const] at key
+  exact key.symm
 
 /-- `Str.Lt` is the order on strings in any factory that resolves it to Core's built-in
     function. -/
@@ -81,14 +89,18 @@ theorem strLt_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
     (model : Lambda.Interp factory)
     (hlookup : factory["Str.Lt"]? = some strLtFunc.func) (a b : Strata.SmtStr) :
     (model.opInterp "Str.Lt" (Lambda.LSort.mkArrow .bool [.string, .string]) a b : Bool) =
-      decide (a < b) :=
-  (opInterp_of_concreteEval model hlookup rfl
+      decide (a < b) := by
+  have key := opInterp_of_concreteEval model hlookup rfl
     (args := [.strConst coreLoc a, .strConst coreLoc b])
     (res := .boolConst coreLoc (decide (a < b))) rfl (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.strConst, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)
+  simp only [Lambda.LExpr.boolConst, Lambda.LExpr.strConst, Lambda.denote_const] at key
+  repeat erw [Lambda.denoteArgs] at key
+  simp only [Lambda.denote_const] at key
+  exact key.symm
 
 /-- `Int.Ge`'s interpretation at `int, int → bool` is `≥` in every consistent model. -/
 theorem intGe_opInterp (model : Lambda.Interp Core.Factory) (a b : Int) :
@@ -159,11 +171,15 @@ private theorem intGuarded_opInterp_of_lookup {factory : Lambda.Factory CoreLPar
         [.intConst coreLoc a, .intConst coreLoc b]) = some (.intConst coreLoc (op a b)) := by
     simp [Lambda.binaryOp, hb, Lambda.LambdaLeanType.cevalTy, Lambda.LambdaLeanType.mkConst,
       Lambda.LExpr.denoteInt]
-  exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
+  have key := opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)
+  simp only [Lambda.LExpr.intConst, Lambda.denote_const] at key
+  repeat erw [Lambda.denoteArgs] at key
+  simp only [Lambda.denote_const] at key
+  exact key.symm
 
 /-- `Int.Div` is integer division at a non-zero divisor, in any factory that resolves it to
     Core's built-in division. -/
@@ -244,7 +260,7 @@ theorem denote_intAdd_of_lookup {factory : Lambda.Factory CoreLParams}
   have happ : Lambda.LExpr.HasTypeA Δ (.app m intAddOp e₁) (.arrow .int .int) :=
     .app hop h₁
   rw [Lambda.denote_app bv happ h₂ h, Lambda.denote_app bv hop h₁ happ, hv₁, hv₂]
-  simp only [intAddOp, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [intAddOp, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr] at hop ⊢
   rw [Lambda.denote_op]
   exact intAdd_opInterp_of_lookup model hlookup a b
@@ -268,7 +284,7 @@ theorem denote_intSub_of_lookup {factory : Lambda.Factory CoreLParams}
   have happ : Lambda.LExpr.HasTypeA Δ (.app m intSubOp e₁) (.arrow .int .int) :=
     .app hop h₁
   rw [Lambda.denote_app bv happ h₂ h, Lambda.denote_app bv hop h₁ happ, hv₁, hv₂]
-  simp only [intSubOp, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [intSubOp, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr] at hop ⊢
   rw [Lambda.denote_op]
   exact intSub_opInterp_of_lookup model hlookup a b
@@ -292,7 +308,7 @@ theorem denote_intMul_of_lookup {factory : Lambda.Factory CoreLParams}
   have happ : Lambda.LExpr.HasTypeA Δ (.app m intMulOp e₁) (.arrow .int .int) :=
     .app hop h₁
   rw [Lambda.denote_app bv happ h₂ h, Lambda.denote_app bv hop h₁ happ, hv₁, hv₂]
-  simp only [intMulOp, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [intMulOp, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr] at hop ⊢
   rw [Lambda.denote_op]
   exact intMul_opInterp_of_lookup model hlookup a b
@@ -317,7 +333,7 @@ theorem denote_intGt_of_lookup {factory : Lambda.Factory CoreLParams}
   have happ : Lambda.LExpr.HasTypeA Δ (.app m intGtOp e₁) (.arrow .int .bool) :=
     .app hop h₁
   rw [Lambda.denote_app bv happ h₂ h, Lambda.denote_app bv hop h₁ happ, hv₁, hv₂]
-  simp only [intGtOp, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [intGtOp, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr] at hop ⊢
   rw [Lambda.denote_op]
   exact intGt_opInterp_of_lookup model hlookup a b
@@ -393,21 +409,21 @@ theorem eval_ite (f : Expression.Factory)
 theorem eval_fvar (f : Expression.Factory) {m : ExpressionMetadata} {σ : CoreStore} {x : CoreIdent}
     {ty : Option LMonoTy} {v : Expression.Val} (hx : σ x = some v)
     (hv : v.tc = f.model.tcInterp) :
-    Expression.eval f σ (.fvar m x ty) = some v :=
+    Expression.eval f σ (.read m x ty) = some v :=
   LExpr.denoteEval_fvar hx hv
 
 /-- A free variable evaluates, in a well-formed store, to the value the store gives it. -/
 theorem eval_fvar_of_wellFormedStore {f : Expression.Factory} {m : ExpressionMetadata}
     {σ : CoreStore} {x : CoreIdent} {ty : Option LMonoTy}
     (hwf : Imperative.WellFormedStore σ f) :
-    Expression.eval f σ (.fvar m x ty) = σ x :=
+    Expression.eval f σ (.read m x ty) = σ x :=
   coreEvaluator_WellFormedSemanticEvalVar f _ _ _ hwf rfl
 
 /-- A free variable bound to an integer of the factory evaluates to it. -/
 theorem eval_fvar_int (f : Expression.Factory)
     {m : ExpressionMetadata} {σ : CoreStore} {x : CoreIdent}
     {ty : Option LMonoTy} {n : Int} (hx : σ x = some (SemValue.ofInt f.model.tcInterp n)) :
-    Expression.eval f σ (.fvar m x ty) = some (SemValue.ofInt f.model.tcInterp n) :=
+    Expression.eval f σ (.read m x ty) = some (SemValue.ofInt f.model.tcInterp n) :=
   LExpr.denoteEval_fvar hx rfl
 
 /-- `Int.Add` applied to two integers evaluates to `a + b` when the factory resolves

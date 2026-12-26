@@ -37,11 +37,6 @@ open Lambda
 def reformatMessage (known : Lambda.KnownTypes) (σ : RigidNames) (m : Message) : Message :=
   { m with message := toString (reformatError known σ m.message) }
 
-/-- The registered types `known` with the types that the statements `ss` declare, so that a
-    message from `ss` shows their names. -/
-def withLocalTypes (known : Lambda.KnownTypes) (ss : List Statement) : Lambda.KnownTypes :=
-  (Imperative.Block.localTypeDecls ss).foldl (fun ks tc => ks.insert tc.name tc.numargs) known
-
 /-- The type names in the procedure signatures of `program`, computed on first use. -/
 def procSigTyNameThunk (program : Program) : Thunk (Std.HashSet String) :=
   Thunk.mk fun _ => .ofList program.procSigTyNames
@@ -206,10 +201,7 @@ A local declared in a block that can run more than once would be re-initialized
 on re-entry, which the Imperative `init` semantics cannot step (it requires the
 variable to be unset). The structured pipeline hoists such declarations out of
 the loop (`hoistLoopPrefixInits`); for a CFG body, a loop-carried `init` is
-rejected. The translator's `init $__nondet_N` for a nondeterministic `goto` in a
-loop is the exception: `CFGLoopElim.hoistNondetChoices` moves it to the entry
-before type checking, so it reaches this check only in a phase order without that
-hoist. -/
+rejected. -/
 def checkNoLoopInits (procName : CoreIdent) (reachable : Std.HashSet String)
     (onCyc : Std.HashSet String) (cfg : DetCFG) (sourceLoc : FileRange) :
     Except Message Unit :=
@@ -217,6 +209,63 @@ def checkNoLoopInits (procName : CoreIdent) (reachable : Std.HashSet String)
   else .error <| Message.withRange sourceLoc
     f!"[{procName}]: a CFG-local is declared in a block that lies on a cycle; \
        a loop-carried declaration would be re-initialized on re-entry."
+
+namespace InitsNotReachable
+
+/-- The state of one search of `initsNotReachableB`: each node's tags, and the work list of
+(node, tag) pairs. -/
+abbrev SearchState := Std.HashMap String (List String) × List (String × String)
+
+/-- One push: give node `t` the tag `s`, unless it carries `s` already or carries two tags; a new
+tag goes on the work list too. -/
+private def push (s t : String) (st : SearchState) : Id (ForInStep SearchState) :=
+  if (decide ((st.fst.getD t []).length < 2) && !(st.fst.getD t []).contains s) = true then
+    pure (ForInStep.yield (st.fst.insert t (s :: st.fst.getD t []), (t, s) :: st.snd))
+  else pure (ForInStep.yield (st.fst, st.snd))
+
+/-- One round of the work loop: stop on an empty work list; else pop `(u, s)` and push `s` to
+each successor of `u`. -/
+private def round (succs : Std.HashMap String (List String)) (_ : Nat) (st : SearchState) :
+    Id (ForInStep SearchState) :=
+  match st.snd with
+  | [] => pure (ForInStep.done (st.fst, st.snd))
+  | (u, s) :: rest => do
+    let st ← forIn (succs.getD u []) (st.fst, rest) (push s)
+    pure (ForInStep.yield (st.fst, st.snd))
+
+/-- Seeding the search from the declarer `s`: push `s` to each of its successors. -/
+private def seed (succs : Std.HashMap String (List String)) (s : String) (st : SearchState) :
+    Id (ForInStep SearchState) := do
+  let st ← forIn (succs.getD s []) (st.fst, st.snd) (push s)
+  pure (ForInStep.yield (st.fst, st.snd))
+
+/-- The final check of one declarer `t`: reject when `t` carries a tag other than its own. -/
+private def check (tags : Std.HashMap String (List String)) (t : String) (_ : Option Bool × Unit) :
+    Id (ForInStep (Option Bool × Unit)) :=
+  if ((tags.getD t []).any fun x => x != t) = true then pure (ForInStep.done (some false, ()))
+  else pure (ForInStep.yield (none, ()))
+
+/-- One local's search from its declarers `srcs`: seed from each, then run the work loop for at
+most `fuel` rounds. The result is the tag map. -/
+private def search (succs : Std.HashMap String (List String)) (fuel : Nat) (srcs : List String) :
+    Std.HashMap String (List String) := Id.run do
+  let st ← forIn srcs ((∅, []) : SearchState) (seed succs)
+  let st ← forIn [0:fuel] (st.fst, st.snd) (round succs)
+  pure st.fst
+
+/-- One local's group of reachable declarers: skip it if it has fewer than two; else search from
+its declarers and check each of them. A rejection (`some false`) stops the loop over groups. -/
+private def group (succs : Std.HashMap String (List String)) (fuel : Nat)
+    (x : Expression.Ident × List String) (_ : Option Bool × Unit) :
+    Id (ForInStep (Option Bool × Unit)) :=
+  if x.snd.length < 2 then pure (ForInStep.yield (none, ()))
+  else do
+    let r ← forIn x.snd (none, ()) (check (search succs fuel x.snd))
+    match r.fst with
+    | some r => pure (ForInStep.done (some r, ()))
+    | none => pure (ForInStep.yield (none, ()))
+
+end InitsNotReachable
 
 /-- No two *reachable* blocks declaring the same local are reach-comparable —
 i.e. one does not lie on a path from the other. `ds` is the shared
@@ -232,32 +281,13 @@ it collects two, at least one differs from `t`. Each node gains at most two
 labels, so each search is linear in the size of `succs`. -/
 def initsNotReachableB (ds : List (Expression.Ident × String)) (reachable : Std.HashSet String)
     (succs : Std.HashMap String (List String)) : Bool := Id.run do
-  let groups := ds.groupValuesByKey reachable.contains
   -- Each push adds a label to a node, at most two per node.
   let fuel := 2 * succMapSize succs + 1
-  for (_, srcs) in groups.toList do
-    if srcs.length < 2 then continue
-    let mut tags : Std.HashMap String (List String) := {}
-    let mut work : List (String × String) := []
-    for s in srcs do
-      for t in succs.getD s [] do
-        let cur := tags.getD t []
-        if cur.length < 2 && !cur.contains s then
-          tags := tags.insert t (s :: cur)
-          work := (t, s) :: work
-    for _ in [0:fuel] do
-      match work with
-      | [] => break
-      | (u, s) :: rest =>
-        work := rest
-        for t in succs.getD u [] do
-          let cur := tags.getD t []
-          if cur.length < 2 && !cur.contains s then
-            tags := tags.insert t (s :: cur)
-            work := (t, s) :: work
-    for t in srcs do
-      if (tags.getD t []).any (· != t) then return false
-  return true
+  let r ← forIn (ds.groupValuesByKey reachable.contains).toList (none, ())
+    (InitsNotReachable.group succs fuel)
+  match r.fst with
+  | some r => pure r
+  | none => pure true
 
 /-- Error unless no two reachable same-local declarers are reach-comparable.
 
@@ -297,17 +327,30 @@ def checkInitsNotHeader (procName : CoreIdent) (headerNames : List Expression.Id
     f!"[{procName}]: a CFG-local shadows a procedure formal, output, or \
        `old` binding."
 
+/-- The first local that `decls` declares twice at two different types, with the first type and
+its block's label, then the second type and its block's label. Only declarations whose type
+`keep` accepts are compared; `declared` holds each local seen so far, with its type and its
+block's label. -/
+def initTypeConflictFrom (keep : Expression.Ty → Bool)
+    (declared : Std.HashMap Expression.Ident (Expression.Ty × String)) :
+    List (Expression.Ident × Expression.Ty × String) →
+    Option (Expression.Ident × Expression.Ty × String × Expression.Ty × String)
+  | [] => none
+  | (x, ty, lbl) :: rest =>
+    if keep ty then
+      match declared.get? x with
+      | some (ty0, lbl0) =>
+        if ty0 != ty then some (x, ty0, lbl0, ty, lbl)
+        else initTypeConflictFrom keep declared rest
+      | none => initTypeConflictFrom keep (declared.insert x (ty, lbl)) rest
+    else initTypeConflictFrom keep declared rest
+
 /-- A local declared by two blocks at different types, if any. `decls` holds each
 `init` target with its resolved type (aliases expanded) and the label of its
 block. -/
 def initTypeConflict? (decls : List (Expression.Ident × Expression.Ty × String)) :
-    Option Expression.Ident := Id.run do
-  let mut declared : Std.HashMap Expression.Ident Expression.Ty := {}
-  for (x, ty, _) in decls do
-    match declared.get? x with
-    | some ty0 => if ty0 != ty then return some x
-    | none => declared := declared.insert x ty
-  return none
+    Option Expression.Ident :=
+  (initTypeConflictFrom (fun _ => true) {} decls).map (·.1)
 
 /-- Error unless every block that declares a local declares it at the same
 type. Unreachable blocks count too, since translation can resolve a use to a
@@ -328,11 +371,93 @@ def checkInitTypesAgree (procName : CoreIdent)
   | some x => .error <| Message.withRange sourceLoc
     f!"[{procName}]: CFG-local `{x}` is declared at different types in different blocks."
 
+/-- The type variables, outside `typeArgs`, in the declared type of the local that the command `c`
+    declares or in the type arguments of the call that it makes. -/
+def cmdUnboundTyVars (typeArgs : List TyIdentifier) (c : Command) : List TyIdentifier :=
+  (cmdCollect (fun _ => []) LMonoTy.freeVars c).filter (· ∉ typeArgs) |>.eraseDups
+
+/-- The part of an error message that names the unbound type variables `vs`. A generated variable
+    that unification left unsolved is reported without its name. -/
+def unboundTyVarsPhrase (vs : List TyIdentifier) : String :=
+  match vs.filter isAllowedName with
+  | [] => "an unresolved type variable, which is not a type parameter of the procedure"
+  | [v] => s!"type variable '{v}', which is not a type parameter of the procedure"
+  | written =>
+    s!"type variables {", ".intercalate (written.map fun v => s!"'{v}'")}, which are not type \
+      parameters of the procedure"
+
+/-- What is wrong with the command `c` when it mentions a type variable outside `typeArgs`: its
+    metadata and an error text, and `none` when it does not. A local is reported with its name
+    unless the name is reserved, and a call with its callee. -/
+def cmdUnboundMsg? (typeArgs : List TyIdentifier) (c : Command) :
+    Option (MetaData Expression × String) :=
+  match cmdUnboundTyVars typeArgs c with
+  | [] => none
+  | vs =>
+    -- Only `init` and `call` collect types. A call's type arguments are recomputed by the
+    -- checker, so an unbound variable in one is either a generated variable that nothing solved
+    -- or a written variable that an argument's type carried in.
+    some (match c with
+      | .cmd (.init x _ _ md) =>
+        let who := if isAllowedName x.name then s!"local '{x.name}'" else "a local"
+        (md, s!"{who} is declared at {unboundTyVarsPhrase vs}")
+      | .call callee _ _ md =>
+        match vs.filter isAllowedName with
+        | [] => (md, s!"the call to '{callee}' does not determine one of its type parameters")
+        | _ => (md, s!"the call to '{callee}' is instantiated at {unboundTyVarsPhrase vs}")
+      | _ => (.empty, "a command mentions a type variable that is not a type parameter of the \
+          procedure"))
+
+/-- Error if a command of `cfg` stores a type with a type variable: a local's declared type or a
+call's type argument. The error reports every such command, in order and without repeats, and is
+located at the first, or at `sourceLoc` when that command has no source location.
+
+On the graph `CFG.typeCheck` returns this rejects nothing that `checkDeclTyVarsBound` accepts:
+the procedure's type parameters are rigid constants there (`Procedure.typeCheckCore` skolemizes
+the body before the call), so a type variable left in a stored type is never a type parameter. -/
+def checkStoredTyVarsSolved (cfg : DetCFG) (sourceLoc : FileRange) : Except Message Unit :=
+  match (cfg.blocks.flatMap (·.2.cmds)).filterMap (cmdUnboundMsg? []) with
+  | [] => .ok ()
+  | (cmdMd, m) :: rest =>
+    .error <| Message.withRange ((Imperative.getFileRange cmdMd).getD sourceLoc)
+      f!"{"; ".intercalate (m :: rest.map (·.2)).eraseDups}"
+
+/-- Error if a local of `decls` (each `init` target with its solved type and the label of its
+block) is declared at two different types; the error names both types and their blocks. -/
+def checkSolvedInitTypesAgree (procName : CoreIdent)
+    (decls : List (Expression.Ident × Expression.Ty × String))
+    (sourceLoc : FileRange) : Except Message Unit :=
+  match initTypeConflictFrom (fun _ => true) {} decls with
+  | none => .ok ()
+  | some (x, ty0, lbl0, ty, lbl) => .error <| Message.withRange sourceLoc
+    f!"[{procName}]: CFG-local `{x}` is declared at a type that is solved to `{ty0}` in block \
+      \"{lbl0}\" and to `{ty}` in block \"{lbl}\"."
+
 end Procedure
 
 namespace CFG
 
 open Procedure
+
+/-- Appends to `m` a note for each out-of-scope variable that `m.detail` names, that block `lbl`
+    does not declare, and that another block declares. `CFG.typeCheck` checks a block not
+    reachable from the entry without the locals of any other block, so such a variable is one
+    of those locals. Returns `m` unchanged when the block is reachable or `m` names no
+    out-of-scope variable. `declBlocks` pairs each `init` target with its block, and `entry`
+    is the label of the entry block. -/
+private def unreachableUseNotes (reachable : Bool) (entry lbl : String)
+    (blk : Imperative.BasicBlock String Command Expression)
+    (declBlocks : List (Expression.Ident × String)) (m : Message) : Message :=
+  match reachable, m.detail with
+  | false, some (.unboundVars names) =>
+    let own := (WF.blockInitVars blk).map fun x => toString (Std.format x)
+    let notes := names.eraseDups.filterMap fun x =>
+      if own.contains x then none else
+      (declBlocks.find? fun (y, _) => toString (Std.format y) == x).map fun (_, d) =>
+        s!"\nnote: block \"{lbl}\" is not reachable from the entry block \"{entry}\", \
+          so it cannot use \"{x}\", a local declared in block \"{d}\"."
+    { m with message := m.message ++ String.join notes }
+  | _, _ => m
 
 open Lambda Lambda.LTy.Syntax in
 /-- Type-check a `.cfg` body.
@@ -343,9 +468,9 @@ reachable block `B` only if `D` dominates `B` according to `computeDominators`.
 later, by the per-block check. For example, a local declared on one arm of a
 branch cannot be used where the arms merge. Together with the declaration checks
 below, this is meant to ensure that on every path a local is set before it is
-read and set only once. That holds only as far as `computeDominators` computes
-true dominance, which is not proved (see the `Strata.DL.Imperative.CFGDominators`
-module header).
+read and set only once. That rests on `computeDominators` computing true
+dominance on the reachable blocks, which `computeDominators_correct`
+(`Strata.DL.Imperative.CFGDominatorsCorrect`) proves.
 
 Steps, in order:
 1. Shape: unique labels (`checkUniqueLabels`), an existing entry
@@ -364,7 +489,9 @@ Steps, in order:
      (`checkInitsNotReachable`);
    * no local named like a formal, output, or `old` binding
      (`checkInitsNotHeader`);
-   * no local declared at two different types (`checkInitTypesAgree`).
+   * no local declared at two different types (`checkInitTypesAgree`), and
+     again after step 4 at the solved types (`checkSolvedInitTypesAgree`), once
+     no stored type has a type variable left (`checkStoredTyVarsSolved`).
 4. Each reachable block is type-checked against the base environment plus the
    locals declared by its strict dominators. Expression-valued block metadata
    is checked first, in that start-of-block scope, at any type. Type information
@@ -374,7 +501,8 @@ Steps, in order:
    annotated with that substitution; only its fresh-name state is carried
    forward. So an unreachable block is checked only in isolation: it may use a
    written type variable of its own local at a type that conflicts with the
-   reachable blocks' use of that variable, it may not read a local declared in
+   reachable blocks' use of that variable (if another block also declares that
+   local, step 3 rejects the conflict at the solved types), it may not read a local declared in
    any other block (even another unreachable one), and the returned body is
    well-typed as a whole only on its reachable blocks.
 
@@ -463,7 +591,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         | ds => { parentCtx with
                   types := parentCtx.types.addInNewest (Strata.Util.HMap.ofList ds) }
     scopeCtx := scopeCtx.insert lbl ctx
-  let mut annotated : Std.HashMap String (Imperative.DetBlock String Command Expression) := {}
+  let mut annotated : Std.HashMap String (Imperative.BasicBlock String Command Expression) := {}
   -- Carries the type substitution and the fresh-name generator state across
   -- blocks (not the variable scope): a written type variable of a local solved in
   -- one block must stay solved for the others, and fresh `$__tyN` names must not be
@@ -472,7 +600,7 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
   let mut carryEnv := resolveEnv.updateContext Env.context
   -- Apply a substitution to a block's annotated commands and branch guard.
   let substBlock := fun (S : type_of% Env.stateSubstInfo.subst)
-      (blk' : Imperative.DetBlock String Command Expression) => Statement.DetBlock.subst S blk'
+      (blk' : Imperative.BasicBlock String Command Expression) => Statement.BasicBlock.subst S blk'
   -- A reachable block's annotated body is stored unsubstituted; the final
   -- whole-body substitution is applied to it after the per-block loop. A block
   -- with a polymorphic op, constructor, `init`, or `call` whose type variables
@@ -502,9 +630,13 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         -- undeclared free variable of the expression.
         let pfx := f!"[{proc.header.name}]: in metadata `{key}` of block \"{lbl}\":"
         let (ea, newEnv) ←
-          (SourceExpr.orFreeVarError (fun _ => currentEnv.freeVarCheck e (fun _ => pfx))
-            ((SourceExpr.resolve C currentEnv e).mapError fun err => f!"{pfx} {err}")).mapError
-          fun err => (Message.fromFormat err).withRangeIfUnknown sourceLoc
+          (SourceExpr.orFreeVarError
+            (fun _ => (currentEnv.freeVarCheckE e (fun _ => pfx)).mapError
+              CmdType.freeVarErrorMessage)
+            ((SourceExpr.resolve C currentEnv e).mapError fun err =>
+              Message.fromFormat f!"{pfx} {err}")).mapError
+          fun m => unreachableUseNotes blockReachable cfg.entry lbl blk declBlocks
+            (m.withRangeIfUnknown sourceLoc)
         currentEnv := newEnv
         if key == Imperative.MetaData.loopInvariantKey then
           -- Unified rather than compared, as a branch condition is.
@@ -519,7 +651,8 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
     -- Accumulate in reverse and reverse once, avoiding the quadratic tail append.
     let mut cmdsRev := []
     for cmd in blk.cmds do
-      let (cmd', newEnv) ← Statement.typeCheckCmd C currentEnv P cmd
+      let (cmd', newEnv) ← (Statement.typeCheckCmd C currentEnv P cmd).mapError
+        (unreachableUseNotes blockReachable cfg.entry lbl blk declBlocks)
       currentEnv := newEnv
       cmdsRev := cmd' :: cmdsRev
     let cmds' := cmdsRev.reverse
@@ -529,9 +662,11 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         -- undeclared free variable of the guard.
         let (pa, newEnv) ←
           (SourceExpr.orFreeVarError
-            (fun _ => currentEnv.freeVarCheck p (fun _ => f!"[{proc.header.name}]"))
-            (SourceExpr.resolve C currentEnv p)).mapError fun e =>
-          (Message.fromFormat e).withRangeIfUnknown sourceLoc
+            (fun _ => (currentEnv.freeVarCheckE p (fun _ => f!"[{proc.header.name}]")).mapError
+              CmdType.freeVarErrorMessage)
+            ((SourceExpr.resolve C currentEnv p).mapError Message.fromFormat)).mapError fun m =>
+          unreachableUseNotes blockReachable cfg.entry lbl blk declBlocks
+            (m.withRangeIfUnknown sourceLoc)
         -- Unify the condition's type with `bool` rather than compare it, so a
         -- type variable that another block solves later is accepted in any
         -- block order.
@@ -540,9 +675,10 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
             f!"[{proc.header.name}]: Branch condition in block \"{lbl}\" \
                is not of type bool, got {pa.toLMonoTy}"
         currentEnv := newEnv.updateSubst boolS
-        pure (Imperative.DetTransferCmd.condGoto pa.unresolved lt lf md)
+        pure (Imperative.TransferCmd.condGoto pa.unresolved lt lf md)
       | .finish md => pure (.finish md)
-    let blk' : Imperative.DetBlock String Command Expression :=
+      | .nondetGoto lt lf md => pure (.nondetGoto lt lf md)
+    let blk' : Imperative.BasicBlock String Command Expression :=
       { cmds := cmds', transfer := transfer', md := md' }
     if blockReachable then
       annotated := annotated.insert lbl blk'
@@ -556,13 +692,18 @@ def typeCheck (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
         { carryEnv.genEnv with genState := currentEnv.genEnv.genState } }
   let S := carryEnv.stateSubstInfo.subst
   let annotatedSubst := annotated.fold
-    (init := ({} : Std.HashMap String (Imperative.DetBlock String Command Expression)))
+    (init := ({} : Std.HashMap String (Imperative.BasicBlock String Command Expression)))
     fun acc lbl blk' =>
       acc.insert lbl (if reachable.contains lbl then substBlock S blk' else blk')
   -- Re-emit blocks in the original source order, with their annotated bodies.
   let annotatedBlocks := cfg.blocks.filterMap fun (lbl, _) =>
     (annotatedSubst.get? lbl).map fun blk' => (lbl, blk')
   let annotatedCFG : DetCFG := { entry := cfg.entry, blocks := annotatedBlocks }
+  -- The reachable blocks share `S`, but each unreachable block solves its own type variables,
+  -- so the declarations are compared again at their solved types, after every stored type is
+  -- checked to have none left. Every local of the returned graph then has one type.
+  checkStoredTyVarsSolved annotatedCFG sourceLoc
+  checkSolvedInitTypesAgree proc.header.name (cfgInitDeclTypes annotatedCFG) sourceLoc
   -- Return the base context, without any block's locals, with its type
   -- variables resolved by the final substitution, as the structured path does
   -- before returning its env.
@@ -623,43 +764,6 @@ private def checkCondition (C : Core.Expression.TyContext) (Env : Core.Expressio
     throw (conditionErrorMessage C.knownTypes procName σ label chk.md ambientRigidRefinedMsg)
   .ok { chk with expr := expr }
 
-/-- The type variables, outside `typeArgs`, in the declared type of the local that the command `c`
-    declares or in the type arguments of the call that it makes. -/
-def cmdUnboundTyVars (typeArgs : List TyIdentifier) (c : Command) : List TyIdentifier :=
-  (cmdCollect (fun _ => []) LMonoTy.freeVars c).filter (· ∉ typeArgs) |>.eraseDups
-
-/-- The part of an error message that names the unbound type variables `vs`. A generated variable
-    that unification left unsolved is reported without its name. -/
-def unboundTyVarsPhrase (vs : List TyIdentifier) : String :=
-  match vs.filter isAllowedName with
-  | [] => "an unresolved type variable, which is not a type parameter of the procedure"
-  | [v] => s!"type variable '{v}', which is not a type parameter of the procedure"
-  | written =>
-    s!"type variables {", ".intercalate (written.map fun v => s!"'{v}'")}, which are not type \
-      parameters of the procedure"
-
-/-- What is wrong with the command `c` when it mentions a type variable outside `typeArgs`: its
-    metadata and an error text, and `none` when it does not. A local is reported with its name
-    unless the name is reserved, and a call with its callee. -/
-def cmdUnboundMsg? (typeArgs : List TyIdentifier) (c : Command) :
-    Option (MetaData Expression × String) :=
-  match cmdUnboundTyVars typeArgs c with
-  | [] => none
-  | vs =>
-    -- Only `init` and `call` collect types. A call's type arguments are recomputed by the
-    -- checker, so an unbound variable in one is either a generated variable that nothing solved
-    -- or a written variable that an argument's type carried in.
-    some (match c with
-      | .cmd (.init x _ _ md) =>
-        let who := if isAllowedName x.name then s!"local '{x.name}'" else "a local"
-        (md, s!"{who} is declared at {unboundTyVarsPhrase vs}")
-      | .call callee _ _ md =>
-        match vs.filter isAllowedName with
-        | [] => (md, s!"the call to '{callee}' does not determine one of its type parameters")
-        | _ => (md, s!"the call to '{callee}' is instantiated at {unboundTyVarsPhrase vs}")
-      | _ => (.empty, "a command mentions a type variable that is not a type parameter of the \
-          procedure"))
-
 /-- Error unless every type variable in a local's declared type or in a call type argument of
     `body` is one of the type parameters `typeArgs`. The error reports every offending command, in
     order and without repeats, and is located at the first, or at `md`, the procedure's metadata,
@@ -678,6 +782,7 @@ def checkDeclTyVarsBound (procName : CoreIdent) (md : MetaData Expression)
 def cmdExprsWhat (c : Command) : MetaData Expression × String :=
   match c with
   | .cmd (.assert l _ md) => (md, s!"assertion '{l}'")
+  | .cmd (.check l _ md) => (md, s!"assertion '{l}'")
   | .cmd (.assume l _ md) => (md, s!"assumption '{l}'")
   | .cmd (.cover l _ md) => (md, s!"cover '{l}'")
   | .cmd (.init x _ _ md) =>
@@ -702,7 +807,7 @@ def stmtAnnotSites (s : Statement) : List AnnotSite :=
     (md, "a branch guard", c.toList) :: (stmtsAnnotSites tss ++ stmtsAnnotSites ess)
   | .loop g m i body md =>
     (md, "a loop guard, measure or invariant", Statement.loopExprs g m i) :: stmtsAnnotSites body
-  | .exit _ _ | .typeDecl _ _ => []
+  | .exit _ _ => []
 /-- The places of a list of statements, in order. -/
 def stmtsAnnotSites (ss : List Statement) : List AnnotSite :=
   match ss with
@@ -720,7 +825,7 @@ def bodyAnnotSites (body : Procedure.Body) : List AnnotSite :=
         (blk.md, s!"the metadata of block '{l}'", blk.md.exprs) ::
         match blk.transfer with
         | .condGoto g _ _ md => [(md, s!"the branch guard of block '{l}'", [g])]
-        | .finish _ => []
+        | .finish _ | .nondetGoto .. => []
   | .abstract => []
 
 /-- Error unless every type variable that `proc` mentions, in its conditions and statements,
@@ -831,7 +936,7 @@ def typeCheckCore (scope progSigs : Thunk (Std.HashSet String))
     | .structured ss o => do
       let ssSk := if sk.isEmpty then ss else skolemizeStmts none sk ss
       let (ssOut, bodyEnv') ← (Statement.typeCheck C' bodyEnv p (some proc) ssSk).mapError
-        (bodyErrorMessage (withLocalTypes C'.knownTypes ss) name sk)
+        (bodyErrorMessage C'.knownTypes name sk)
       let _ ← ensureAmbientRigidVarsFixed name C'.rigidTypeVars bodyEnv'.stateSubstInfo.subst
       .ok (Procedure.Body.structured
         (if sk.isEmpty then ssOut else mapStmtsTys (deskolemizeTy sk) ssOut) o)

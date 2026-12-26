@@ -106,20 +106,6 @@ abbrev LevelsOKT (π : String → Option Procedure) (last : List Statement)
 
 /-! ## Links recorded from a run of the phases -/
 
-/-- One executed phase with the programs it was run on and produced. -/
-structure PhaseRecord where
-  phase : PipelinePhase
-  input : Program
-  output : Program
-
-/-- The runtime carrier `runTransformsWithBackLinks` records for one executed phase. -/
-@[expose] def PhaseRecord.link (r : PhaseRecord) : RuntimeBackLink :=
-  (r.phase.buildBackLink r.input r.output).withPrograms r.input r.output
-
-/-- The carriers for CFG bodies the recording run records for one executed phase
-    (`PipelinePhase.cfgCarriers`). -/
-@[expose] def PhaseRecord.cfgCarriers (r : PhaseRecord) : CFGCarriers :=
-  r.phase.cfgCarriers r.input r.output
 
 /-- Consecutive records chain: each phase ran on the previous phase's output. -/
 @[expose] def PhaseRecord.Chained : List PhaseRecord → Prop
@@ -127,8 +113,9 @@ structure PhaseRecord where
   | [_] => True
   | r :: r' :: rs => r.output = r'.input ∧ PhaseRecord.Chained (r' :: rs)
 
-/-- The next recorded phase is linked and keeps a declaration-check target. -/
-@[expose] def PhaseRecord.KeepsDeclCheck (next : PhaseRecord) : Prop :=
+/-- The next recorded phase, its back-link built under the share the `LiftWorkBudget` instance
+    gives, is linked and keeps a declaration-check target. -/
+@[expose] def PhaseRecord.KeepsDeclCheck [LiftWorkBudget] (next : PhaseRecord) : Prop :=
   ∃ build sourceUnit up, next.phase.buildBackLink next.input next.output =
     .linked build sourceUnit up ∧ ∀ id n, up (.declCheck id) n = .declCheck id
 

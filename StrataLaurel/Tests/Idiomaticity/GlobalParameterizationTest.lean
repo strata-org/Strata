@@ -190,7 +190,7 @@ info: procedure main()
   {
     someGlobal := writer(someGlobal);
     var x: int := reader(someGlobal);
-    assert other
+    check other
   }
 };
 procedure writer(someGlobal: int)
@@ -217,7 +217,7 @@ procedure main()
 {
   writer();
   var x: int := reader();
-  assert other
+  check other
 };
 procedure writer() {
   someGlobal := 3
@@ -290,7 +290,7 @@ procedure useIt(g: int)
     assign g, var $g_tmp0: int := setAndGet(g, 5);
     $g_tmp0
   };
-  assert g == 5
+  check g == 5
 };
 -/
 #guard_msgs in
@@ -304,7 +304,7 @@ procedure setAndGet(v: int) returns (r: int) {
 };
 procedure useIt() opaque {
   g := setAndGet(5);
-  assert g == 5
+  check g == 5
 };
 #end
 
@@ -516,7 +516,7 @@ procedure readsUnderBinder($global_g_1: int)
 {
   r := forall($global_g: int) => $global_g_1 > 0;
   var g: int := 1;
-  assert g == 1
+  check g == 1
 };
 -/
 #guard_msgs in
@@ -527,7 +527,7 @@ var g: int := 0
 procedure readsUnderBinder() returns (r: bool) opaque {
   r := forall($global_g: int) => g > 0;
   var g: int := 1;
-  assert g == 1
+  check g == 1
 };
 #end
 

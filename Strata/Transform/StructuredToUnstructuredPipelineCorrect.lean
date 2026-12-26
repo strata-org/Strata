@@ -61,10 +61,11 @@ theorem intermediateParams_prefixesDisjoint {P : PureExpr}
   · simp only [StructuredToUnstructured.prefixesReserved,
       List.mem_cons, List.not_mem_nil, or_false] at hp
     subst hp
-    rw [NondetElim.isGeneratedName_iff] at hs
+    simp only [NondetElim.isGeneratedName_iff] at hs
     rcases hs with ⟨sg, rfl⟩ | ⟨sg, rfl⟩ <;>
       · rw [StringGenState.gen_eq]
-        simp [s2uPrefix, NondetElim.prefixIte, NondetElim.prefixLoop, String.toList_append]
+        simp [s2uPrefix, NondetElim.prefixIte, NondetElim.prefixLoop, NondetElim.basePrefix,
+          String.toList_append]
   · exact hbase p hp s hs
 
 /-! ## Generic pipeline precondition -/
@@ -98,7 +99,8 @@ private theorem nondetElim_namesFree [HasSubstFvar P] {base : InitEnvWFParams P}
     SrcNoGenWrites (P := P) NondetElim.isGeneratedName ss ∧
       Block.exprsShapeFree (P := P) NondetElim.isGeneratedName ss := by
   refine ⟨hwf.nondetElim_notDefinedOrModified
-    (fun p hp => by simp [sourceParams, InitEnvWFParams.extend, hp]), fun name hname hmem => ?_⟩
+    (fun p hp => by simp [sourceParams, InitEnvWFParams.extend, hp]),
+    fun name hname hmem => ?_⟩
   obtain ⟨p, hp, hpfx⟩ := NondetElim.isGeneratedName_reservedPrefix hname
   exact hwf.notReserved_of_mem (.inl (by simp [Block.touchedVars, hmem])) (p := p)
     (by simp [sourceParams, InitEnvWFParams.extend, hp]) hpfx
@@ -112,7 +114,7 @@ private theorem nondetElim_overapproximates_upto [HasSubstFvar P]
     (hprefixes : prefixesDisjoint (intermediateParams base).prefixIdents
       NondetElim.isGeneratedName) :
     Specification.Transform.OverapproximatesTracesUptoWhen
-      (Trace.WithWF (P := P) (EventArg.ExtendsEnv NondetElimTrace.NdExtra))
+      (Trace.WithWF (P := P) (EventArg.ExtendsEnv (NondetElimTrace.NdExtra NondetElim.basePrefix)))
       (· = ·)
       (EnvStoreAgree (P := P))
       (EventLang.imperativeBlockE P (Cmd P) (EvalCmdE P)
@@ -289,7 +291,7 @@ private theorem pipeline_overapproximates_upto_composed [HasSubstFvar P] [Lawful
   -- Stage 1: `nondetElim` then hoist, composed into one pipeline relation.
   have h_lockstep :=
     (Specification.Transform.OverapproximatesTracesUptoWhen.comp_trans_eq
-      (Trace.WithWF (P := P) (EventArg.ExtendsEnv NondetElimTrace.NdExtra))
+      (Trace.WithWF (P := P) (EventArg.ExtendsEnv (NondetElimTrace.NdExtra NondetElim.basePrefix)))
       (Trace.WithWF (P := P) (EventArg.ExtendsEnv (fun _ => True)))
       (EnvStoreAgree (P := P))
       (fun _ _ _ h₁ h₂ => EnvStoreAgree_trans h₁ h₂)

@@ -29,7 +29,7 @@ info: "; x\n(declare-const x (_ BitVec 8))\n(assert (ubv_to_int x))\n"
 #guard_msgs in
 #eval toSMTCommandsWithAssert
   (.app testLoc (.op testLoc ⟨"Bv8.ToUInt",
-      ()⟩ (.some (.arrow (.bitvec 8) .int))) (.fvar testLoc "x" (.some (.bitvec 8))))
+      ()⟩ (.some (.arrow (.bitvec 8) .int))) (.read testLoc "x" (.some (.bitvec 8))))
 
 /-! ## Bv8.ToInt — signed bitvector → Int (sbv_to_int) -/
 
@@ -39,7 +39,7 @@ info: "; x\n(declare-const x (_ BitVec 8))\n(assert (sbv_to_int x))\n"
 #guard_msgs in
 #eval toSMTCommandsWithAssert
   (.app testLoc (.op testLoc ⟨"Bv8.ToInt",
-      ()⟩ (.some (.arrow (.bitvec 8) .int))) (.fvar testLoc "x" (.some (.bitvec 8))))
+      ()⟩ (.some (.arrow (.bitvec 8) .int))) (.read testLoc "x" (.some (.bitvec 8))))
 
 /-! ## Int.ToBv8 — Int → bitvector (int_to_bv 8) -/
 
@@ -49,6 +49,6 @@ info: "; x\n(declare-const x Int)\n(assert ((_ int_to_bv 8) x))\n"
 #guard_msgs in
 #eval toSMTCommandsWithAssert
   (.app testLoc (.op testLoc ⟨"Int.ToBv8",
-      ()⟩ (.some (.arrow .int (.bitvec 8)))) (.fvar testLoc "x" (.some .int)))
+      ()⟩ (.some (.arrow .int (.bitvec 8)))) (.read testLoc "x" (.some .int)))
 
 end Core

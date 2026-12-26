@@ -32,7 +32,7 @@ procedure commutative(a: int, b: int)
 {
   var left: int := mult(a, b);
   var right: int := mult(b, a);
-  assert left == right
+  check left == right
 };
 #end
 

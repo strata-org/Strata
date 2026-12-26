@@ -30,7 +30,7 @@ private instance : Coe String TP.Identifier where
 
 private def emptyFactory : Factory TP := .ofArray #[]
 
-private abbrev eqMM (F : Factory TP) (e1 e2 : LExpr TP.mono) : Option Bool :=
+private abbrev eqMM (F : Factory TP) (e1 e2 : LExprM TP) : Option Bool :=
   LExpr.eql F e1 e2
 
 /-! ### Lambda equality tests -/

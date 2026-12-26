@@ -19,6 +19,10 @@ import all Strata.DL.Lambda.Denote.LExprDenoteCompute
 import Strata.Util.RealProps
 import Strata.DL.Lambda.Denote.LExprDenoteConsts
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-!
 ## A Sound Interpretation of `Core.Factory`
 
@@ -36,6 +40,15 @@ The primary entry points are:
 - `Core.RealsAsReal`: an operator interpretation gives the real operations their SMT-LIB
   meaning on `Strata.Util.Real`, and `Core.factoryInterp_realsAsReal` shows the concrete
   interpretation does
+- `Core.FactoryInterpModel.smtlibValue`: where an evaluator declines an argument at which
+  SMT-LIB fixes a value, the model supplies that value; `Core.DivShiftAsSMTLIB`
+  (`Strata.Languages.Core.FactoryInterpSmtlib`) states it
+- `Core.FactoryInterpModel.opInterp_intAdd`, `opInterp_intSub`, `opInterp_intLt`,
+  `opInterp_intLe`, `opInterp_boolAnd`, `opInterp_boolImplies`, `opInterp_select`,
+  `opInterp_update`: the model's meaning of these built-ins, as the Lean operations; `coeS_self`
+  removes the sort moves `opInterp_select` and `opInterp_update` state
+- `Core.FactoryInterpModel.seqGet_eq_seqGetD`: `Sequence.select` in the model is the list
+  operation `seqGetD` on the coerced elements
 
 The model is built over an extension: the carriers of the type constructors Core does not
 interpret, such as a program's datatypes, inhabited wherever their arguments are
@@ -77,12 +90,26 @@ theorem not_mem_factory_of_names {name : String}
     (h : (Core.WFFactoryArray.toList.all fun wf => wf.func.name.name != name) = true) :
     name ∉ Core.Factory := by
   intro hmem
-  obtain ⟨fn, hfn, hname⟩ := Array.mem_map.mp ((Lambda.Factory.mem_iff_mem_names _ _).mp hmem)
+  obtain ⟨fn, hfn, hname⟩ := Array.mem_map.mp ((Lambda.FactoryG.mem_iff_mem_names _ _).mp hmem)
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp
-    (Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hfn)
+    (Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hfn)
   have hne := List.all_eq_true.mp h wf (Array.mem_def.mp hwf)
   simp only [bne_iff_ne, ne_eq] at hne
   exact hne hname
+
+/-- The widths of `Core.Factory`'s bit-vector operators. -/
+@[expose] def bvWidths : List Nat := [1, 8, 16, 32, 64, 128]
+
+/-- The name `Bv{n}.op` of the bit-vector operator `op` at the width `n` of `bvWidths`. -/
+@[expose] def bvName (n : Nat) (op : String) : String :=
+  match n with
+  | 1 => "Bv1." ++ op
+  | 8 => "Bv8." ++ op
+  | 16 => "Bv16." ++ op
+  | 32 => "Bv32." ++ op
+  | 64 => "Bv64." ++ op
+  | 128 => "Bv128." ++ op
+  | _ => ""
 
 namespace FactoryInterpModel
 
@@ -314,7 +341,7 @@ semantic values rather than carriers). -/
   if h : a = b then h ▸ x else default
 
 /-- Moving a semantic value to its own sort leaves it unchanged. -/
-@[simp] private theorem coeS_self (a : LSort) (x : SortDenote tcInterp a) : coeS a a x = x := by
+@[simp] theorem coeS_self (a : LSort) (x : SortDenote tcInterp a) : coeS a a x = x := by
   simp [coeS]
 
 /-- `coeS a a` is the identity function. -/
@@ -323,7 +350,7 @@ semantic values rather than carriers). -/
 open Classical in
 /-- Reify a primitive semantic value as a Core literal. A real that is not the image of a
 rational has no literal and is reified as `0`. -/
-@[expose] noncomputable def reifyAt : (s : LSort) → SortDenote tcInterp s → LExpr T.mono
+@[expose] noncomputable def reifyAt : (s : LSort) → SortDenote tcInterp s → LExprM T
   | .tcons "bool" [],   v => .const default (.boolConst v)
   | .tcons "int" [],    v => .const default (.intConst v)
   | .tcons "real" [],   v => .const default (.rationalConst
@@ -350,7 +377,7 @@ theorem reifyAt_ofRat (r : Rat) :
   · contradiction
 
 /-- Decode a Core literal as a semantic value, defaulting for unsupported forms. -/
-@[expose] noncomputable def decodeAt : (s : LSort) → Option (LExpr T.mono) → SortDenote tcInterp s
+@[expose] noncomputable def decodeAt : (s : LSort) → Option (LExprM T) → SortDenote tcInterp s
   | .tcons "bool" [],   some (.const _ (.boolConst b)) => b
   | .tcons "int" [],    some (.const _ (.intConst i))  => i
   | .tcons "real" [],   some (.const _ (.rationalConst r)) => Strata.Util.Real.ofRat r
@@ -366,7 +393,7 @@ theorem reifyAt_ofRat (r : Rat) :
 /-- Lift a concrete evaluator to a curried semantic value at the requested sort. -/
 @[expose] noncomputable def gatherEval
     (ceval : ConcreteEval T)
-    (acc : List (LExpr T.mono)) : (s : LSort) → SortDenote tcInterp s
+    (acc : List (LExprM T)) : (s : LSort) → SortDenote tcInterp s
   | .tcons "arrow" [a, b] => fun (x : SortDenote tcInterp a) =>
       gatherEval ceval (acc ++ [reifyAt a x]) b
   | .tcons "bool" [] => decodeAt (.tcons "bool" []) (ceval default none acc)
@@ -382,25 +409,25 @@ directly. -/
 
 theorem gatherEval_bool
     (ceval : ConcreteEval T)
-    (acc : List (LExpr T.mono)) :
+    (acc : List (LExprM T)) :
     gatherEval ceval acc (.tcons "bool" []) =
       decodeAt (.tcons "bool" []) (ceval default none acc) := rfl
 
 theorem gatherEval_int
     (ceval : ConcreteEval T)
-    (acc : List (LExpr T.mono)) :
+    (acc : List (LExprM T)) :
     gatherEval ceval acc (.tcons "int" []) =
       decodeAt (.tcons "int" []) (ceval default none acc) := rfl
 
 theorem gatherEval_string
     (ceval : ConcreteEval T)
-    (acc : List (LExpr T.mono)) :
+    (acc : List (LExprM T)) :
     gatherEval ceval acc (.tcons "string" []) =
       decodeAt (.tcons "string" []) (ceval default none acc) := rfl
 
 theorem gatherEval_bitvec
     (ceval : ConcreteEval T)
-    (acc : List (LExpr T.mono)) (n : Nat) :
+    (acc : List (LExprM T)) (n : Nat) :
     gatherEval ceval acc (.bitvec n) =
       decodeAt (.bitvec n) (ceval default none acc) := rfl
 
@@ -408,8 +435,9 @@ theorem gatherEval_bitvec
 
 The functions of `Core.Factory` without a concrete evaluator are interpreted by
 `axiomOp`, which gives `Map`, `Set` and `Sequence` operations the meaning their
-axioms describe on the carriers above, and the real operations their meaning in
-the SMT-LIB theory of reals, on `Strata.Util.Real` (every other one is a default value).
+axioms describe on the carriers above, the real operations their meaning in
+the SMT-LIB theory of reals, on `Strata.Util.Real`, and bit-vector concatenation SMT-LIB's
+`concat` (every other one is a default value).
 Division by zero is `0` here; `Core.RealsAsReal` leaves it unconstrained, as
 SMT-LIB does. -/
 
@@ -417,6 +445,32 @@ SMT-LIB does. -/
 @[expose] noncomputable def seqGet (a b : LSort) (s : List (SortDenote tcInterp a)) (i : Int) :
     SortDenote tcInterp b :=
   if h : 0 ≤ i ∧ i.toNat < s.length then coeS a b (s[i.toNat]'h.2) else default
+
+/-- The element at index `i` of the list `s`, or `d` out of range: `Sequence.select` on lists,
+    `seqGet` before the coercion of the element. -/
+@[expose] def seqGetD {α : Type _} (d : α) (s : List α) (i : Int) : α :=
+  if h : 0 ≤ i ∧ i.toNat < s.length then s[i.toNat]'h.2 else d
+
+/-- `seqGet` is `seqGetD` on the coerced elements, with the default value of `b`. -/
+theorem seqGet_eq_seqGetD (a b : LSort) (s : List (SortDenote tcInterp a)) (i : Int) :
+    seqGet a b s i = seqGetD default (s.map (coeS a b)) i := by
+  unfold seqGet seqGetD
+  by_cases h : 0 ≤ i ∧ i.toNat < s.length
+  · rw [dite_eq_left h, dite_eq_left (by simpa using h), List.getElem_map]
+  · rw [dite_eq_right h, dite_eq_right (by simpa using h)]
+
+/-- `Sequence.update` on lists: `s` with the element at `i` replaced by `v` when `0 ≤ i` (an
+    index past the end leaves `s` unchanged), else `s`. -/
+@[expose] def seqUpdate {α : Type _} (s : List α) (i : Int) (v : α) : List α :=
+  if 0 ≤ i then s.set i.toNat v else s
+
+/-- `Sequence.take` on lists: the first `n` elements of `s`, none for a negative `n`. -/
+@[expose] def seqTake {α : Type _} (s : List α) (n : Int) : List α := s.take n.toNat
+
+/-- `Sequence.drop` on lists: `s` without its first `n` elements; for a negative `n`, `s` with
+    `-n` copies of `d` in front. -/
+@[expose] def seqDrop {α : Type _} (d : α) (s : List α) (n : Int) : List α :=
+  if 0 ≤ n then s.drop n.toNat else List.replicate (-n).toNat d ++ s
 
 /-- The unchecked sequence operations have the meaning of their checked counterparts;
 their axioms are the same up to the name. -/
@@ -517,20 +571,18 @@ by name (after `checkedName`) and sort. -/
   | "Sequence.update", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [.tcons "int" [], .tcons "arrow" [a', .tcons "Sequence" [a'']]]] =>
     fun (s : SeqC a) (i : Int) (v : SortDenote tcInterp a') =>
-      ((if 0 ≤ i then s.set i.toNat (coeS a' a v) else s).map (coeS a a'') : SeqC a'')
+      ((seqUpdate s i (coeS a' a v)).map (coeS a a'') : SeqC a'')
   | "Sequence.contains", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [a', .tcons "bool" []]] =>
     fun (s : SeqC a) (v : SortDenote tcInterp a') =>
       decide (∃ i : Int, 0 ≤ i ∧ i < s.length ∧ seqGet a a' s i = v)
   | "Sequence.take", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [.tcons "int" [], .tcons "Sequence" [a']]] =>
-    fun (s : SeqC a) (n : Int) => ((s.take n.toNat).map (coeS a a') : SeqC a')
+    fun (s : SeqC a) (n : Int) => ((seqTake s n).map (coeS a a') : SeqC a')
   | "Sequence.drop", .tcons "arrow" [.tcons "Sequence" [a],
       .tcons "arrow" [.tcons "int" [], .tcons "Sequence" [a']]] =>
     fun (s : SeqC a) (n : Int) =>
-      ((if 0 ≤ n then s.drop n.toNat
-        else List.replicate (-n).toNat (default : SortDenote tcInterp a) ++ s).map
-          (coeS a a') : SeqC a')
+      ((seqDrop (default : SortDenote tcInterp a) s n).map (coeS a a') : SeqC a')
   | "Real.Add", realBinSort (.tcons "real" []) =>
     fun (x y : Strata.Util.Real) => x + y
   | "Real.Sub", realBinSort (.tcons "real" []) =>
@@ -548,6 +600,11 @@ by name (after `checkedName`) and sort. -/
     fun (x y : Strata.Util.Real) => decide (x > y)
   | "Real.Ge", realBinSort (.tcons "bool" []) =>
     fun (x y : Strata.Util.Real) => decide (x ≥ y)
+  | "Bv8.Concat", .tcons "arrow" [.bitvec a, .tcons "arrow" [.bitvec b, .bitvec c]]
+  | "Bv16.Concat", .tcons "arrow" [.bitvec a, .tcons "arrow" [.bitvec b, .bitvec c]]
+  | "Bv32.Concat", .tcons "arrow" [.bitvec a, .tcons "arrow" [.bitvec b, .bitvec c]] =>
+    fun (x : BitVec a) (y : BitVec b) =>
+      (if h : a + b = c then (x ++ y).cast h else default : BitVec c)
   | _, s => (SortDenote.instInhabited s).default
 
 /-- Interpretation of the operations of `Core.Factory` without a concrete evaluator. -/
@@ -567,10 +624,57 @@ instance (priority := low) ExtensionOp.none : ExtensionOp :=
 variable [ExtensionOp]
 variable {F : Lambda.Factory T}
 
+/-- A bit-vector literal of `f` applied to two literals of the same width, if the arguments
+are such literals. -/
+@[expose] def bvBinLit (f : ∀ {n : Nat}, BitVec n → BitVec n → BitVec n) :
+    List (LExprM T) → Option (LExprM T)
+  | [.const _ (.bitvecConst n x), .const _ (.bitvecConst n' y)] =>
+    if h : n' = n then some (.const default (.bitvecConst n (f x (h ▸ y)))) else none
+  | _ => none
+
+/-- An integer literal of `f` applied to two integer literals, if the arguments are such
+literals. -/
+@[expose] def intBinLit (f : Int → Int → Int) : List (LExprM T) → Option (LExprM T)
+  | [.const _ (.intConst a), .const _ (.intConst b)] => some (.const default (.intConst (f a b)))
+  | _ => none
+
+/-- The names `Bv{n}.op` of the bit-vector operator `op` at each width of `bvWidths`. -/
+@[expose] def bvNames (op : String) : List String := bvWidths.map (bvName · op)
+
+/-- SMT-LIB's value, as a literal, of the operator `name` of `Core.Factory` at the literal
+arguments `args`, for the operators whose evaluator declines some arguments where SMT-LIB
+fixes a value: each bit-vector division and remainder at a zero divisor (`bvudiv`,
+`bvsdiv`, `bvurem`, `bvsrem`; `SMod` is `bvsrem`), each shift by the width or more
+(`bvshl`, `bvlshr`, `bvashr`), and the truncating integer division and remainder at a zero
+divisor (`Int.tdiv`, `Int.tmod`, which give `0` and the dividend, as the SMT encoding of
+`Int.DivT` and `Int.ModT` does: `tdiv(a, 0)` is `div(|a|, 0)`, that is `Int.Div`'s value at
+`|a|` and `0`, which is `0` in this model). `none` for every other operator. -/
+@[expose] def smtlibValue (name : String) : List (LExprM T) → Option (LExprM T) :=
+  if name ∈ bvNames "UDiv" then bvBinLit BitVec.smtUDiv
+  else if name ∈ bvNames "SDiv" ++ bvNames "SafeSDiv" then bvBinLit BitVec.smtSDiv
+  else if name ∈ bvNames "UMod" then bvBinLit BitVec.umod
+  else if name ∈ bvNames "SMod" ++ bvNames "SafeSMod" then bvBinLit BitVec.srem
+  else if name ∈ bvNames "Shl" then bvBinLit fun x y => x <<< y.toNat
+  else if name ∈ bvNames "UShr" then bvBinLit fun x y => x >>> y.toNat
+  else if name ∈ bvNames "SShr" then bvBinLit fun x y => x.sshiftRight y.toNat
+  else if name ∈ ["Int.Div", "Int.SafeDiv"] then intBinLit (· / ·)
+  else if name ∈ ["Int.Mod", "Int.SafeMod"] then intBinLit (· % ·)
+  else if name ∈ ["Int.DivT", "Int.SafeDivT"] then intBinLit Int.tdiv
+  else if name ∈ ["Int.ModT", "Int.SafeModT"] then intBinLit Int.tmod
+  else fun _ => none
+
+/-- The concrete evaluator `ceval` of the operator `name`, completed by `smtlibValue` where
+it declines. -/
+@[expose] def withSmtlib (name : String) (ceval : ConcreteEval T) : ConcreteEval T :=
+  fun md ty args => match ceval md ty args with
+    | some r => some r
+    | none => smtlibValue name args
+
 /-- The operator interpretation: look up the factory function by name. If it has a
 `concreteEval` and is monomorphic (an operation on primitive values), build its
-denotation by reifying arguments, calling `concreteEval`, and decoding the result;
-otherwise interpret it by `axiomOp`. The polymorphic functions with a `concreteEval`
+denotation by reifying arguments, calling `concreteEval` completed by `smtlibValue`
+(`withSmtlib`), and decoding the result; otherwise interpret it by `axiomOp`. The
+polymorphic functions with a `concreteEval`
 are the `Map` and `Sequence` operations, which evaluate on literals (`polyLitOp`); their
 arguments can be maps, which are not all literals, so their meaning is `axiomOp`'s,
 which their evaluators agree with. A name `Core.Factory` does not declare has the extension's
@@ -582,21 +686,22 @@ meaning, or a default value. -/
     | some func =>
       match func.concreteEval with
       | none => axiomOp name s
-      | some ceval => if func.typeArgs.isEmpty then gatherEval ceval [] s else axiomOp name s
+      | some ceval =>
+        if func.typeArgs.isEmpty then gatherEval (withSmtlib name ceval) [] s else axiomOp name s
 
 /-- A name `Core.Factory` does not declare has the extension's meaning, or a default value. -/
 theorem opInterp_of_not_mem {name : String} (h : name ∉ Core.Factory) (s : LSort) :
     opInterp name s = (ExtensionOp.op name s).getD (SortDenote.instInhabited s).default := by
   cases hg : Core.Factory.get? name with
   | none => simp only [opInterp, hg]
-  | some _ => exact absurd (Factory.getElem?_some_implies_mem hg) h
+  | some _ => exact absurd (FactoryG.getElem?_some_implies_mem hg) h
 
 omit [Extension] [ExtensionOp] in
 /-- No function in the built-in `Core.Factory` has a body. -/
 private theorem all_bodies_none : ∀ f ∈ Core.Factory.toArray, f.body = none := by
   intro f hf
   have hmem : f ∈ Core.WFFactoryArray.map (·.func) :=
-    Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
+    Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp hmem
   rw [Array.mem_def] at hwf
   simp only [Core.WFFactoryArray, Array.toList_appendList] at hwf
@@ -609,7 +714,7 @@ omit [Extension] [ExtensionOp] in
 private theorem all_not_constr : ∀ f ∈ Core.Factory.toArray, f.isConstr = false := by
   intro f hf
   have hmem : f ∈ Core.WFFactoryArray.map (·.func) :=
-    Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
+    Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) hf
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp hmem
   rw [Array.mem_def] at hwf
   simp only [Core.WFFactoryArray, Array.toList_appendList] at hwf
@@ -621,13 +726,13 @@ omit [Extension] [ExtensionOp] in
 /-- A function looked up by name belongs to `Core.Factory`'s underlying array. -/
 private theorem get_mem (name : String) (p : name ∈ Core.Factory) :
     Core.Factory.get name p ∈ Core.Factory.toArray := by
-  simp only [Lambda.Factory.get]; exact Array.getElem_mem _
+  simp only [Lambda.FactoryG.get]; exact Array.getElem_mem _
 
-/-- Bodies half of `Factory.InterpConsistent`: vacuous, since no factory
+/-- Bodies half of `FactoryG.InterpConsistent`: vacuous, since no factory
 function has a body. -/
 private theorem bodies_consistent :
     ∀ (f : String), (hf : f ∈ Core.Factory) → ∀ body, (Core.Factory[f]).body = some body →
-      LFunc.InterpConsistentBody tcInterp opInterp (Core.Factory[f]) body := by
+      LFuncG.InterpConsistentBody tcInterp opInterp (Core.Factory[f]) body := by
   intro f hf body hbody
   have hnone : (Core.Factory[f]).body = none := all_bodies_none _ (get_mem f hf)
   rw [hnone] at hbody
@@ -645,12 +750,12 @@ generic proofs need no type casts. -/
 decoder (`cevalIn`) relates to `reifyAt`/`denote`. -/
 class InPrim (inTy : LMonoTy) (InV : outParam Type) where
   /-- The literal decoder for this type (`LambdaLeanType.cevalTy`). -/
-  cevalIn : LExpr T.mono → Option InV
+  cevalIn : LExprM T → Option InV
   /-- `inTy` is closed, so type substitution leaves it unchanged. -/
   closed : inTy.freeVars = []
   /-- If `x` decodes to `a`, then reifying its denotation decodes to `a` too. -/
   reify_ceval : ∀ (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
-      (x : LExpr T.mono) (h : LExpr.HasTypeA [] x inTy) (a : InV),
+      (x : LExprM T) (h : LExpr.HasTypeA [] x inTy) (a : InV),
       cevalIn x = some a →
       cevalIn (reifyAt (LMonoTy.substTyVars vt inTy)
         (LExpr.denote tcInterp opInterp fvarVal vt .nil x inTy h)) = some a
@@ -659,7 +764,7 @@ class InPrim (inTy : LMonoTy) (InV : outParam Type) where
 (`mkOut`) relates to `decodeAt`/`denote`/`gatherEval`. -/
 class OutPrim (outTy : LMonoTy) (OutV : outParam Type) where
   /-- The literal builder for this type (`LambdaLeanType.mkConst`). -/
-  mkOut : T.Metadata → OutV → LExpr T.mono
+  mkOut : T.Metadata → OutV → LExprM T
   /-- `outTy` is closed, so type substitution leaves it unchanged. -/
   closed : outTy.freeVars = []
   /-- `outTy`'s sort is not an arrow, so `gatherEval` decodes directly. -/
@@ -689,7 +794,7 @@ private theorem unaryOp_consistent
       (match InPrim.cevalIn (inTy := inTy) x with
        | some a => if guard a then some (OutPrim.mkOut (outTy := outTy) md (f a)) else none
        | _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
   intro heval _ _ h_args h_result
@@ -718,9 +823,12 @@ private theorem unaryOp_consistent
         subst heval
         simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
         show LExpr.denote tcInterp opInterp fvarVal vt HList.nil (OutPrim.mkOut outTy md (f av)) outTy h_result
-            = gatherEval ceval [reifyAt (LMonoTy.substTyVars vt inTy)
-                (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy hx)] (LMonoTy.substTyVars vt outTy)
-        rw [OutPrim.gather_eq, hbeh default none, InPrim.reify_ceval fvarVal vt a hx av hca]
+            = gatherEval (withSmtlib func.name.name ceval)
+                [reifyAt (LMonoTy.substTyVars vt inTy)
+                  (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy hx)]
+                (LMonoTy.substTyVars vt outTy)
+        rw [OutPrim.gather_eq]; simp only [withSmtlib]
+        rw [hbeh default none, InPrim.reify_ceval fvarVal vt a hx av hca]
         rw [OutPrim.denote_decode fvarVal vt md default (f av) h_result]
         simp only [hg, ite_true]
       · simp at heval
@@ -742,7 +850,7 @@ private theorem binaryOp_consistent
       (match InPrim.cevalIn (inTy := inTy) x, InPrim.cevalIn (inTy := inTy) y with
        | some a, some b => if guard b then some (OutPrim.mkOut (outTy := outTy) md (g a b)) else none
        | _, _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
   intro heval _ _ h_args h_result
@@ -777,13 +885,14 @@ private theorem binaryOp_consistent
             simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
             show LExpr.denote tcInterp opInterp fvarVal vt HList.nil
                   (OutPrim.mkOut outTy md (g av bv)) outTy h_result
-                = gatherEval ceval
+                = gatherEval (withSmtlib func.name.name ceval)
                     [reifyAt (LMonoTy.substTyVars vt inTy)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy hx),
                      reifyAt (LMonoTy.substTyVars vt inTy)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a2 inTy hy)]
                     (LMonoTy.substTyVars vt outTy)
-            rw [OutPrim.gather_eq, hbeh default none,
+            rw [OutPrim.gather_eq]; simp only [withSmtlib]
+            rw [hbeh default none,
                 InPrim.reify_ceval fvarVal vt a hx av hca,
                 InPrim.reify_ceval fvarVal vt a2 hy bv hcb,
                 OutPrim.denote_decode fvarVal vt md default (g av bv) h_result]
@@ -807,7 +916,7 @@ private theorem heteroBinaryOp_consistent
       (match InPrim.cevalIn (inTy := inTy1) x, InPrim.cevalIn (inTy := inTy2) y with
        | some a, some b => if guard b then some (OutPrim.mkOut (outTy := outTy) md (g a b)) else none
        | _, _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
   intro heval _ _ h_args h_result
@@ -844,13 +953,14 @@ private theorem heteroBinaryOp_consistent
             simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
             show LExpr.denote tcInterp opInterp fvarVal vt HList.nil
                   (OutPrim.mkOut outTy md (g av bv)) outTy h_result
-                = gatherEval ceval
+                = gatherEval (withSmtlib func.name.name ceval)
                     [reifyAt (LMonoTy.substTyVars vt inTy1)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy1 hx),
                      reifyAt (LMonoTy.substTyVars vt inTy2)
                         (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a2 inTy2 hy)]
                     (LMonoTy.substTyVars vt outTy)
-            rw [OutPrim.gather_eq, hbeh default none,
+            rw [OutPrim.gather_eq]; simp only [withSmtlib]
+            rw [hbeh default none,
                 InPrim.reify_ceval fvarVal vt a hx av hca,
                 InPrim.reify_ceval fvarVal vt a2 hy bv hcb,
                 OutPrim.denote_decode fvarVal vt md default (g av bv) h_result]
@@ -874,7 +984,7 @@ private theorem ternaryOp_consistent
           InPrim.cevalIn (inTy := inTy3) z with
        | some a, some b, some c => some (OutPrim.mkOut (outTy := outTy) md (g a b c))
        | _, _, _ => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
   intro heval _ _ h_args h_result
@@ -916,7 +1026,7 @@ private theorem ternaryOp_consistent
               simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
               show LExpr.denote tcInterp opInterp fvarVal vt HList.nil
                     (OutPrim.mkOut outTy md (g av bv cv)) outTy h_result
-                  = gatherEval ceval
+                  = gatherEval (withSmtlib func.name.name ceval)
                       [reifyAt (LMonoTy.substTyVars vt inTy1)
                           (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a inTy1 hx),
                        reifyAt (LMonoTy.substTyVars vt inTy2)
@@ -924,7 +1034,8 @@ private theorem ternaryOp_consistent
                        reifyAt (LMonoTy.substTyVars vt inTy3)
                           (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a3 inTy3 hz)]
                       (LMonoTy.substTyVars vt outTy)
-              rw [OutPrim.gather_eq, hbeh default none,
+              rw [OutPrim.gather_eq]; simp only [withSmtlib]
+              rw [hbeh default none,
                   InPrim.reify_ceval fvarVal vt a hx av hca,
                   InPrim.reify_ceval fvarVal vt a2 hy bv hcb,
                   InPrim.reify_ceval fvarVal vt a3 hz cv hcc,
@@ -934,13 +1045,13 @@ private theorem ternaryOp_consistent
 
 omit [Extension] [ExtensionOp] in
 /-- If `denoteBool` decodes an expression, it is the corresponding Boolean literal. -/
-private theorem denoteBool_some (x : LExpr T.mono) (a : Bool)
+private theorem denoteBool_some (x : LExprM T) (a : Bool)
     (h : LExpr.denoteBool x = some a) : ∃ m, x = LExpr.const m (LConst.boolConst a) := by
   cases x with
   | const m c => cases c <;> simp_all [LExpr.denoteBool]
   | op => simp [LExpr.denoteBool] at h
   | bvar => simp [LExpr.denoteBool] at h
-  | fvar => simp [LExpr.denoteBool] at h
+  | read => simp [LExpr.denoteBool] at h
   | abs => simp [LExpr.denoteBool] at h
   | quant => simp [LExpr.denoteBool] at h
   | app => simp [LExpr.denoteBool] at h
@@ -986,7 +1097,7 @@ private theorem shortCircuit_consistent
        | some a =>
          if a == absorb then some (OutPrim.mkOut (outTy := LMonoTy.bool) md decided) else some y
        | none => none)) :
-    LFunc.InterpConsistentEval tcInterp opInterp F func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F func ceval := by
   intro vt fvarVal md tySubst argExprs resultExpr
   simp only []
   intro heval _ _ h_args h_result
@@ -1011,14 +1122,14 @@ private theorem shortCircuit_consistent
         rw [hca] at heval
         simp only [opInterp, hlook, hce, hmono, List.isEmpty_nil, ↓reduceIte, denoteArgs]
         show LExpr.denote tcInterp opInterp fvarVal vt HList.nil resultExpr LMonoTy.bool h_result
-            = gatherEval ceval
+            = gatherEval (withSmtlib func.name.name ceval)
                 [reifyAt (LMonoTy.substTyVars vt LMonoTy.bool)
                     (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a LMonoTy.bool hx),
                  reifyAt (LMonoTy.substTyVars vt LMonoTy.bool)
                     (LExpr.denote tcInterp opInterp fvarVal vt HList.nil a2 LMonoTy.bool hy)]
                 (LMonoTy.substTyVars vt LMonoTy.bool)
-        rw [OutPrim.gather_eq (outTy := LMonoTy.bool), hbeh default none,
-            InPrim.reify_ceval fvarVal vt a hx av hca]
+        rw [OutPrim.gather_eq (outTy := LMonoTy.bool)]; simp only [withSmtlib]
+        rw [hbeh default none, InPrim.reify_ceval fvarVal vt a hx av hca]
         simp only at heval ⊢
         cases hg : (av == absorb)
         · simp only [hg, Bool.false_eq_true, ite_false, Option.some.injEq] at heval ⊢
@@ -1030,13 +1141,13 @@ private theorem shortCircuit_consistent
 
 omit [Extension] [ExtensionOp] in
 /-- If `denoteInt` decodes an expression, it is the corresponding integer literal. -/
-private theorem denoteInt_some (x : LExpr T.mono) (a : Int)
+private theorem denoteInt_some (x : LExprM T) (a : Int)
     (h : LExpr.denoteInt x = some a) : ∃ m, x = LExpr.const m (LConst.intConst a) := by
   cases x with
   | const m c => cases c <;> simp_all [LExpr.denoteInt]
   | op => simp [LExpr.denoteInt] at h
   | bvar => simp [LExpr.denoteInt] at h
-  | fvar => simp [LExpr.denoteInt] at h
+  | read => simp [LExpr.denoteInt] at h
   | abs => simp [LExpr.denoteInt] at h
   | quant => simp [LExpr.denoteInt] at h
   | app => simp [LExpr.denoteInt] at h
@@ -1065,7 +1176,7 @@ instance : OutPrim LMonoTy.int Int where
 
 omit [Extension] [ExtensionOp] in
 /-- If `denoteString` decodes an expression, it is the corresponding string literal. -/
-private theorem denoteString_some (x : LExpr T.mono) (a : Strata.SmtStr)
+private theorem denoteString_some (x : LExprM T) (a : Strata.SmtStr)
     (h : LExpr.denoteString x = some a) : ∃ m, x = LExpr.const m (LConst.strConst .smt a) := by
   cases x with
   | const m c =>
@@ -1074,7 +1185,7 @@ private theorem denoteString_some (x : LExpr T.mono) (a : Strata.SmtStr)
     | _ => simp_all [LExpr.denoteString]
   | op => simp [LExpr.denoteString] at h
   | bvar => simp [LExpr.denoteString] at h
-  | fvar => simp [LExpr.denoteString] at h
+  | read => simp [LExpr.denoteString] at h
   | abs => simp [LExpr.denoteString] at h
   | quant => simp [LExpr.denoteString] at h
   | app => simp [LExpr.denoteString] at h
@@ -1101,7 +1212,7 @@ instance : OutPrim LMonoTy.string Strata.SmtStr where
 
 omit [Extension] [ExtensionOp] in
 /-- If `denoteStrOf c` decodes an expression, it is the corresponding string literal of `c`. -/
-private theorem denoteStrOf_some (c : Strata.Str.Carrier) (x : LExpr T.mono) (a : Strata.Str.StrOf c)
+private theorem denoteStrOf_some (c : Strata.Str.Carrier) (x : LExprM T) (a : Strata.Str.StrOf c)
     (h : LExpr.denoteStrOf c x = some a) : ∃ m, x = LExpr.const m (LConst.strConst c a) := by
   cases x with
   | const m k =>
@@ -1114,7 +1225,7 @@ private theorem denoteStrOf_some (c : Strata.Str.Carrier) (x : LExpr T.mono) (a 
     | _ => simp [LExpr.denoteStrOf] at h
   | op => simp [LExpr.denoteStrOf] at h
   | bvar => simp [LExpr.denoteStrOf] at h
-  | fvar => simp [LExpr.denoteStrOf] at h
+  | read => simp [LExpr.denoteStrOf] at h
   | abs => simp [LExpr.denoteStrOf] at h
   | quant => simp [LExpr.denoteStrOf] at h
   | app => simp [LExpr.denoteStrOf] at h
@@ -1172,7 +1283,7 @@ instance : OutPrim LMonoTy.u32String (Strata.Str.StrOf .units32) :=
 omit [Extension] [ExtensionOp] in
 /-- If `denoteBitVec n` decodes an expression, it is a width-`n` bitvector literal
     with the decoded value. -/
-private theorem denoteBitVec_some (n : Nat) (x : LExpr T.mono) (a : BitVec n)
+private theorem denoteBitVec_some (n : Nat) (x : LExprM T) (a : BitVec n)
     (h : LExpr.denoteBitVec n x = some a) :
     ∃ m b, x = LExpr.const m (LConst.bitvecConst n b) ∧ BitVec.ofNat n b.toNat = a := by
   cases x with
@@ -1189,7 +1300,7 @@ private theorem denoteBitVec_some (n : Nat) (x : LExpr T.mono) (a : BitVec n)
     | _ => simp [LExpr.denoteBitVec] at h
   | op => simp [LExpr.denoteBitVec] at h
   | bvar => simp [LExpr.denoteBitVec] at h
-  | fvar => simp [LExpr.denoteBitVec] at h
+  | read => simp [LExpr.denoteBitVec] at h
   | abs => simp [LExpr.denoteBitVec] at h
   | quant => simp [LExpr.denoteBitVec] at h
   | app => simp [LExpr.denoteBitVec] at h
@@ -1229,7 +1340,7 @@ private theorem unaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (unaryOp n f guard pre hI hO hp).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (unaryOp n f guard pre hI hO hp).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp F (unaryOp n f guard pre hI hO hp).func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F (unaryOp n f guard pre hI hO hp).func ceval := by
   injection hce with hce
   subst hce
   refine unaryOp_consistent (inTy := inTy) (outTy := outTy) _ _ rfl rfl rfl hlook f guard rfl ?_
@@ -1250,7 +1361,7 @@ private theorem binaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (binaryOp n g guard pre hI hO hp).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (binaryOp n g guard pre hI hO hp).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp F (binaryOp n g guard pre hI hO hp).func
+    LFuncG.InterpConsistentEval tcInterp opInterp F (binaryOp n g guard pre hI hO hp).func
       ceval := by
   injection hce with hce
   subst hce
@@ -1273,7 +1384,7 @@ private theorem heteroBinaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp F (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func
+    LFuncG.InterpConsistentEval tcInterp opInterp F (heteroBinaryOp n g guard pre hI1 hI2 hO hp).func
       ceval := by
   injection hce with hce
   subst hce
@@ -1298,7 +1409,7 @@ private theorem ternaryOp_func_consistent
     {ceval : ConcreteEval T}
     (hce : (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp F (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func
+    LFuncG.InterpConsistentEval tcInterp opInterp F (ternaryOp n g hI1 hI2 hI3 hO nm hnm).func
       ceval := by
   injection hce with hce
   subst hce
@@ -1315,7 +1426,7 @@ private theorem shortCircuit_func_consistent
     {ceval : ConcreteEval T}
     (hce : (shortCircuitOp n absorb decided).func.concreteEval = some ceval)
     (hlook : Core.Factory.get? n.name = some (shortCircuitOp n absorb decided).func) :
-    LFunc.InterpConsistentEval tcInterp opInterp F (shortCircuitOp n absorb decided).func
+    LFuncG.InterpConsistentEval tcInterp opInterp F (shortCircuitOp n absorb decided).func
       ceval := by
   injection hce with hce
   subst hce
@@ -1328,7 +1439,7 @@ The `Map` and `Sequence` operations (built by `polyLitOp`) evaluate literals. Th
 are constants, whose values are given by `constVal`; `AggregateLitEvalSound` states that the
 value of the literal an evaluator returns is `axiomOp` applied to the values of its arguments, at
 every instantiation of the operation's type, and `litOp_consistent` turns it into
-`LFunc.InterpConsistentEval`. -/
+`LFuncG.InterpConsistentEval`. -/
 
 /-- Each value of `xs` is the value at its sort of the literal at the same position. -/
 def ConstVals : (ss : List LSort) → List LConst → HList (SortDenote tcInterp) ss → Prop
@@ -1348,7 +1459,7 @@ private theorem denote_const_constVal {fv : FreeVarVal T tcInterp} {vt : TyVarVa
 
 /-- Typed literal arguments have their denotations as values. -/
 private theorem denoteArgs_constVals {fv : FreeVarVal T tcInterp} {vt : TyVarVal} :
-    ∀ (args : List (LExpr T.mono)) (tys : List LMonoTy)
+    ∀ (args : List (LExprM T)) (tys : List LMonoTy)
       (h : List.Rel₂ (LExpr.HasTypeA []) args tys) (cs : List LConst),
       LExpr.constArgs? args = some cs →
       ConstVals (tys.map (LMonoTy.substTyVars vt)) cs
@@ -1391,14 +1502,15 @@ private theorem opInterp_lit {name : String} {func : LFunc T}
 /-- `concreteEval` consistency of a `polyLitOp`-built function whose evaluator is sound. -/
 private theorem litOp_consistent {n : T.Identifier} {typeArgs : List String}
     {inputs : List (T.Identifier × LMonoTy)} {output : LMonoTy}
-    {ev : Option LMonoTy → List LConst → Option LConst} {axs pre h1 h2 h3 h4 h5 h6}
+    {ev : Option LMonoTy → List LConst → Option LConst} {axs pre atr hat h1 h2 h3 h4 h5 h6}
     (hsound : AggregateLitEvalSound n.name (inputs.map Prod.snd) output ev)
     {ceval : ConcreteEval T}
-    (hce : (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func.concreteEval =
+    (hce : (polyLitOp n typeArgs inputs output ev axs pre atr hat h1 h2 h3 h4 h5
+      h6).func.concreteEval =
       some ceval)
     (hop : opInterp n.name = axiomOp n.name) :
-    LFunc.InterpConsistentEval tcInterp opInterp F
-      (polyLitOp n typeArgs inputs output ev axs pre h1 h2 h3 h4 h5 h6).func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F
+      (polyLitOp n typeArgs inputs output ev axs pre atr hat h1 h2 h3 h4 h5 h6).func ceval := by
   injection hce with hce
   subst hce
   intro vt fv md S args res
@@ -2032,11 +2144,11 @@ private theorem sound_selectChain (S : Subst) (vt : TyVarVal) (ins : List LSort)
 private theorem select_consistent {ceval : ConcreteEval T}
     (hce : mapSelectFunc.func.concreteEval = some ceval)
     (hlook : Core.Factory.get? mapSelectFunc.func.name.name = some mapSelectFunc.func) :
-    LFunc.InterpConsistentEval tcInterp opInterp F mapSelectFunc.func ceval := by
+    LFuncG.InterpConsistentEval tcInterp opInterp F mapSelectFunc.func ceval := by
   injection hce with hce
   subst hce
   have hop : opInterp "select" = axiomOp "select" := funext (opInterp_lit hlook rfl)
-  have hlit : LFunc.InterpConsistentEval tcInterp opInterp F mapSelectLitFunc.func
+  have hlit : LFuncG.InterpConsistentEval tcInterp opInterp F mapSelectLitFunc.func
       (mapSelectLitFunc.func.concreteEval.getD fun _ _ _ => none) :=
     litOp_consistent sound_mapSelect rfl hop
   intro vt fv md S args res
@@ -2078,48 +2190,48 @@ local macro "str_ops_consistent" : tactic => `(tactic| (
 private theorem eval_consistent_cpStr :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt cpStr : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
+      LFuncG.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The `u16String` functions agree with their concrete evaluators. -/
 private theorem eval_consistent_u16Str :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt u16Str : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
+      LFuncG.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The `u8String` functions agree with their concrete evaluators. -/
 private theorem eval_consistent_u8Str :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt u8Str : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
+      LFuncG.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The `u32String` functions agree with their concrete evaluators. -/
 private theorem eval_consistent_u32Str :
     ∀ wf ∈ (ExpandStrOpFuncNamesAt u32Str : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
+      LFuncG.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- The validity predicates and the conversions agree with their concrete evaluators. -/
 private theorem eval_consistent_strExtra :
     ∀ wf ∈ (ExpandStrExtraFuncNames : List (WFLFunc CoreLParams)), ∀ ceval,
       wf.func.concreteEval = some ceval → Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
+      LFuncG.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
   str_ops_consistent
 
 /-- For every `Core.Factory` function with a concrete evaluator, `opInterp` agrees
     with that evaluator. -/
 private theorem eval_consistent :
     ∀ (f : String), (hf : f ∈ Core.Factory) → ∀ ceval, (Core.Factory[f]).concreteEval = some ceval →
-      LFunc.InterpConsistentEval tcInterp opInterp F (Core.Factory[f]) ceval := by
+      LFuncG.InterpConsistentEval tcInterp opInterp F (Core.Factory[f]) ceval := by
   -- Each entry is either evaluator-free or built by `unaryOp`/`binaryOp`/`heteroBinaryOp`/
   -- `ternaryOp`.
   have hall : ∀ wf ∈ Core.WFFactoryArray.toList, ∀ ceval,
       wf.func.concreteEval = some ceval →
       Core.Factory.get? wf.func.name.name = some wf.func →
-      LFunc.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
+      LFuncG.InterpConsistentEval tcInterp opInterp F wf.func ceval := by
     unfold Core.WFFactoryArray
     simp only [Array.toList_appendList, List.forall_mem_append]
     refine ⟨?_, ⟨⟨⟨⟨eval_consistent_cpStr, eval_consistent_u16Str⟩, eval_consistent_u8Str⟩,
@@ -2151,10 +2263,10 @@ private theorem eval_consistent :
       | exact litOp_consistent (sound_seqDrop _ rfl) hce (funext (opInterp_lit hlook rfl))
   intro f hf ceval hce
   have hmem : Core.Factory[f] ∈ Core.WFFactoryArray.map (·.func) :=
-    Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) (get_mem f hf)
+    Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) (get_mem f hf)
   generalize Core.Factory[f] = fn at hmem hce ⊢
   have hlook : Core.Factory.get? fn.name.name = some fn :=
-    Lambda.Factory.get?_ofArray_of_mem hmem Core.WFFactoryArray_func_name_nodup
+    Lambda.FactoryG.get?_ofArray_of_mem hmem Core.WFFactoryArray_func_name_nodup
   obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp hmem
   exact hall wf (Array.mem_def.mp hwf) ceval hce hlook
 
@@ -2190,9 +2302,9 @@ private theorem get?_wf {wf : WFLFunc CoreLParams} (h : wf ∈ Core.WFFactoryArr
     Core.Factory.get? wf.func.name.name = some wf.func := by
   have hmem : wf.func ∈ Core.WFFactoryArray.map (·.func) :=
     Array.mem_map.mpr ⟨wf, Array.mem_def.mpr h, rfl⟩
-  have hCoreEq : Core.Factory = Lambda.Factory.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
+  have hCoreEq : Core.Factory = Lambda.FactoryG.ofArray (Core.WFFactoryArray.map (·.func)) := rfl
   rw [hCoreEq]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem Core.WFFactoryArray_func_name_nodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem Core.WFFactoryArray_func_name_nodup
 
 /-- A built-in function without a concrete evaluator is interpreted by `axiomOp`. -/
 private theorem opInterp_axiom {wf : WFLFunc CoreLParams} (h : wf ∈ Core.WFFactoryArray.toList)
@@ -2226,35 +2338,35 @@ private theorem opInterp_intGe :
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Lt` as the Lean comparison `x < y` on integers. -/
-private theorem opInterp_intLt :
+theorem opInterp_intLt :
     opInterp "Int.Lt" (arr .int (arr .int .bool)) = fun (x y : Int) => decide (x < y) := by
   have hl : Core.Factory.get? "Int.Lt" = some (intLtFunc (T := CoreLParams)).func :=
     get?_wf (wf := intLtFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Le` as the Lean comparison `x ≤ y` on integers. -/
-private theorem opInterp_intLe :
+theorem opInterp_intLe :
     opInterp "Int.Le" (arr .int (arr .int .bool)) = fun (x y : Int) => decide (x ≤ y) := by
   have hl : Core.Factory.get? "Int.Le" = some (intLeFunc (T := CoreLParams)).func :=
     get?_wf (wf := intLeFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Add` as integer addition. -/
-private theorem opInterp_intAdd :
+theorem opInterp_intAdd :
     opInterp "Int.Add" (arr .int (arr .int .int)) = fun (x y : Int) => x + y := by
   have hl : Core.Factory.get? "Int.Add" = some (intAddFunc (T := CoreLParams)).func :=
     get?_wf (wf := intAddFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Int.Sub` as integer subtraction. -/
-private theorem opInterp_intSub :
+theorem opInterp_intSub :
     opInterp "Int.Sub" (arr .int (arr .int .int)) = fun (x y : Int) => x - y := by
   have hl : Core.Factory.get? "Int.Sub" = some (intSubFunc (T := CoreLParams)).func :=
     get?_wf (wf := intSubFunc) (by wf_mem)
   funext x y; simp only [opInterp, hl]; rfl
 
 /-- The model interprets `Bool.And` as Boolean conjunction. -/
-private theorem opInterp_boolAnd :
+theorem opInterp_boolAnd :
     opInterp "Bool.And" (arr .bool (arr .bool .bool)) = fun (x y : Bool) => x && y := by
   have hl : Core.Factory.get? "Bool.And" = some (boolAndFunc (T := CoreLParams)).func :=
     get?_wf (wf := boolAndFunc) (by wf_mem)
@@ -2275,7 +2387,7 @@ private theorem opInterp_boolNot :
   funext x; simp only [opInterp, hl]; cases x <;> rfl
 
 /-- The model interprets `Bool.Implies` as Boolean implication. -/
-private theorem opInterp_boolImplies :
+theorem opInterp_boolImplies :
     opInterp "Bool.Implies" (arr .bool (arr .bool .bool)) = fun (x y : Bool) => !x || y := by
   have hl : Core.Factory.get? "Bool.Implies" = some (boolImpliesFunc (T := CoreLParams)).func :=
     get?_wf (wf := boolImpliesFunc) (by wf_mem)
@@ -2288,7 +2400,7 @@ private theorem opInterp_mapConst (d : SortDenote tcInterp v) (z : SortDenote tc
     opInterp_poly (wf := mapConstFunc) (by wf_mem) rfl _]; rfl
 
 /-- The model interprets `select` as applying the map, a function, to the key. -/
-private theorem opInterp_select (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
+theorem opInterp_select (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
     (x : SortDenote tcInterp k') :
     opInterp "select" (arr (.tcons "Map" [k, v]) (arr k' v')) mm x =
       coeS v v' ((mm : MapC k v) (coeS k' k x)) := by
@@ -2346,7 +2458,7 @@ private theorem opInterp_mapSepImp (h : MapC k v) (P₁ P₂ : MapC k v → Bool
 open Classical in
 /-- The model interprets `update` as the function that returns the new value at the updated key
 and the old map's value elsewhere. -/
-private theorem opInterp_update (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
+theorem opInterp_update (mm : SortDenote tcInterp (.tcons "Map" [k, v]))
     (x : SortDenote tcInterp k1)
     (y : SortDenote tcInterp v1) (z : SortDenote tcInterp k2) :
     opInterp "update" (arr (.tcons "Map" [k, v]) (arr k1 (arr v1 (.tcons "Map" [k2, v2]))))
@@ -2727,23 +2839,23 @@ private theorem seqGet_drop {a : LSort} (s : List (SortDenote tcInterp a)) (n j 
 
 /-- A formula is a well-typed closed Boolean formula that holds in the model under every
 valuation. -/
-@[reducible] def AxHolds (ax : LExpr T.mono) : Prop :=
+@[reducible] def AxHolds (ax : LExprM T) : Prop :=
   LExpr.HasTypeA [] ax .bool ∧
   ∀ (vt : TyVarVal) (fv : FreeVarVal T tcInterp) (h : LExpr.HasTypeA [] ax .bool),
     (LExpr.denote tcInterp opInterp fv vt .nil ax .bool h : Bool) = true
 
 /-- Every formula of a list is well typed and holds in the model. -/
-def AxOK (axs : List (LExpr T.mono)) : Prop := ∀ ax ∈ axs, AxHolds ax
+def AxOK (axs : List (LExprM T)) : Prop := ∀ ax ∈ axs, AxHolds ax
 
 /-- The empty list of axioms holds. -/
 private theorem AxOK.nil : AxOK [] := fun _ h => absurd h List.not_mem_nil
 
 /-- A list of axioms that is empty holds. -/
-private theorem AxOK.of_eq_nil {axs : List (LExpr T.mono)} (h : axs = []) : AxOK axs :=
+private theorem AxOK.of_eq_nil {axs : List (LExprM T)} (h : axs = []) : AxOK axs :=
   h ▸ AxOK.nil
 
 /-- A list of axioms holds when its head and its tail do. -/
-private theorem AxOK.cons {e : LExpr T.mono} {l : List (LExpr T.mono)}
+private theorem AxOK.cons {e : LExprM T} {l : List (LExprM T)}
     (he : AxHolds e) (hl : AxOK l) : AxOK (e :: l) := by
   intro ax hax
   rcases List.mem_cons.mp hax with rfl | hax
@@ -2751,7 +2863,7 @@ private theorem AxOK.cons {e : LExpr T.mono} {l : List (LExpr T.mono)}
   · exact hl ax hax
 
 /-- The concatenation of two lists of axioms that hold holds. -/
-private theorem AxOK.append {l1 l2 : List (LExpr T.mono)} (h1 : AxOK l1) (h2 : AxOK l2) :
+private theorem AxOK.append {l1 l2 : List (LExprM T)} (h1 : AxOK l1) (h2 : AxOK l2) :
     AxOK (l1 ++ l2) := by
   intro ax hax
   rcases List.mem_append.mp hax with hax | hax
@@ -2761,13 +2873,13 @@ private theorem AxOK.append {l1 l2 : List (LExpr T.mono)} (h1 : AxOK l1) (h2 : A
 /-- Renaming an operator into one with the same interpretation preserves an axiom's typing
 and truth. -/
 private theorem AxHolds.rename {«from» to : String} (hop : opInterp to = opInterp «from»)
-    {e : LExpr T.mono} (he : AxHolds e) :
+    {e : LExprM T} (he : AxHolds e) :
     AxHolds (e.substOps (Strata.Util.HMap.ofList
       [((⟨«from», ()⟩ : T.Identifier), fun ty => (.op (ExprSourceLoc.synthesized "factory") ⟨to,
-          ()⟩ ty : LExpr T.mono))])) := by
+          ()⟩ ty : LExprM T))])) := by
   have hsm : OpRenaming opInterp (Strata.Util.HMap.ofList
       [((⟨«from», ()⟩ : T.Identifier), fun ty => (.op (ExprSourceLoc.synthesized "factory") ⟨to,
-          ()⟩ ty : LExpr T.mono))]) := by
+          ()⟩ ty : LExprM T))]) := by
     intro name mk hf oty
     have hk := Strata.Util.HMap.mem_keys_ofList _ _ (Strata.Util.HMap.find?_mem_keys _ hf)
     have hv := Strata.Util.HMap.mem_values_ofList _ _ (Strata.Util.HMap.find?_mem_values _ hf)
@@ -2781,7 +2893,7 @@ private theorem AxHolds.rename {«from» to : String} (hop : opInterp to = opInt
 /-- Renaming an operator throughout a list of axioms (`renameOpIn`) into one with the same
 interpretation preserves the list's axioms. -/
 private theorem AxOK.renameOpIn {«from» to : String} (hop : opInterp to = opInterp «from»)
-    {axs : List (LExpr T.mono)} (h : AxOK axs) : AxOK (renameOpIn «from» to axs) := by
+    {axs : List (LExprM T)} (h : AxOK axs) : AxOK (renameOpIn «from» to axs) := by
   intro ax hax
   obtain ⟨e, he, rfl⟩ := List.mem_map.mp hax
   exact AxHolds.rename hop (h e he)
@@ -2891,7 +3003,7 @@ attribute [local reducible] SortDenote Carrier tcInterp
 
 /-- `withSelectBang` adds the `Sequence.select!` copies of a list of axioms, which hold
 whenever the originals do. -/
-private theorem AxOK.withSelectBang {axs : List (LExpr T.mono)} (h : AxOK axs) :
+private theorem AxOK.withSelectBang {axs : List (LExprM T)} (h : AxOK axs) :
     AxOK (withSelectBang axs) :=
   AxOK.append h (AxOK.renameOpIn opInterp_seqSelectBang h)
 
@@ -2911,6 +3023,7 @@ private theorem ax_mapConst : AxOK mapConstFunc.func.axioms := by
   rw [opInterp_mapConst]
   simp
 
+set_option maxHeartbeats 1600000 in
 /-- Every axiom of `update` holds in the model. -/
 private theorem ax_mapUpdate : AxOK mapUpdateFunc.func.axioms := by
   intro ax hax
@@ -2920,7 +3033,7 @@ private theorem ax_mapUpdate : AxOK mapUpdateFunc.func.axioms := by
 /-- In the model, a read `m[i]` of a map whose key and value types are the type variables `k`
 and `v` denotes the map's value at the key. -/
 private theorem denotes_selectKV {vt : TyVarVal} {fv : FreeVarVal T tcInterp}
-    {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ} {md : T.Metadata} {e₁ e₂ : LExpr T.mono}
+    {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ} {md : T.Metadata} {e₁ e₂ : LExprM T}
     {h₁ : LExpr.HasTypeA Δ e₁ (.tcons "Map" [.ftvar "k", .ftvar "v"])}
     {h₂ : LExpr.HasTypeA Δ e₂ (.ftvar "k")}
     {h : LExpr.HasTypeA Δ (.app md (.app md (.op md ⟨"select", ()⟩
@@ -3127,7 +3240,7 @@ private theorem ax_seqSelect : AxOK seqSelectFunc.func.axioms := by
 
 /-- The `i`-th axiom of a built-in function, used to prove a long axiom list one axiom per
 theorem. -/
-private abbrev axAt (wf : WFLFunc CoreLParams) (i : Nat) : LExpr T.mono := wf.func.axioms[i]!
+private abbrev axAt (wf : WFLFunc CoreLParams) (i : Nat) : LExprM T := wf.func.axioms[i]!
 
 /-- Unfold `axAt` on a function whose axioms are `[length axiom] ++ withSelectBang [...]`,
 down to the axiom itself, without computing the renamed copies. -/
@@ -3152,6 +3265,7 @@ private theorem ax_seqAppend_0 : AxHolds (axAt seqAppendFunc 0) := by ax_at seqA
 selects in it holds in the model. -/
 private theorem ax_seqAppend_1 : AxHolds (axAt seqAppendFunc 1) := by ax_at seqAppendFunc
 
+set_option maxHeartbeats 1600000 in
 /-- The `Sequence.append` axiom stating that selecting past the first sequence of an append
 selects in the second, at the index shifted by the first's length holds in the model. -/
 private theorem ax_seqAppend_2 : AxHolds (axAt seqAppendFunc 2) := by ax_at seqAppendFunc
@@ -3190,6 +3304,7 @@ private theorem ax_seqUpdate_0 : AxHolds (axAt seqUpdateFunc 0) := by ax_at seqU
 gives `v` holds in the model. -/
 private theorem ax_seqUpdate_1 : AxHolds (axAt seqUpdateFunc 1) := by ax_at seqUpdateFunc
 
+set_option maxHeartbeats 1600000 in
 /-- The `Sequence.update` axiom stating that selecting at an in-range index other than `i` in
 `update(s, i, v)` selects in `s` holds in the model. -/
 private theorem ax_seqUpdate_2 : AxHolds (axAt seqUpdateFunc 2) := by ax_at seqUpdateFunc
@@ -3349,17 +3464,17 @@ entry of `Core.WFFactoryArray`, so `all_axOK` covers them. -/
 private theorem axOK_of_mem (f : String) (hf : f ∈ Core.Factory) :
     AxOK (Core.Factory[f]).axioms := by
   have hmem : Core.Factory[f] ∈ Core.WFFactoryArray.map (·.func) :=
-    Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) (get_mem f hf)
+    Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) (get_mem f hf)
   obtain ⟨wf, hwf, hfn⟩ := Array.mem_map.mp hmem
   rw [← hfn]
   exact all_axOK wf (Array.mem_def.mp hwf)
 
 /-- Every axiom of `Core.Factory` holds in the model. -/
-private theorem axioms_satisfied : Factory.AxiomsSatisfied tcInterp opInterp Core.Factory :=
+private theorem axioms_satisfied : FactoryG.AxiomsSatisfied tcInterp opInterp Core.Factory :=
   fun f hf ax hax => (axOK_of_mem f hf ax hax).2
 
 /-- Every axiom of `Core.Factory` is well typed as a closed Boolean formula, so
-`Factory.AxiomsSatisfied` constrains all of them. -/
+`FactoryG.AxiomsSatisfied` constrains all of them. -/
 private theorem axioms_wellTyped :
     ∀ (f : String) (hf : f ∈ Core.Factory), ∀ ax ∈ (Core.Factory[f]).axioms,
       LExpr.HasTypeA [] ax .bool :=
@@ -3383,8 +3498,8 @@ datatypes and functions, can keep this model's built-ins. The model's own meanin
 functions (`ExtensionOp`) are not read: any of them gives the built-ins the same meaning. -/
 theorem consistent_of_agrees (op : OpInterp tcInterp)
     (h : ∀ name, name ∈ Core.Factory → op name = opInterp name) :
-    Factory.InterpConsistent tcInterp op Core.Factory ∧
-      Factory.AxiomsSatisfied tcInterp op Core.Factory := by
+    FactoryG.InterpConsistent tcInterp op Core.Factory ∧
+      FactoryG.AxiomsSatisfied tcInterp op Core.Factory := by
   -- `op` is the model's operator interpretation over the extension giving the functions Core
   -- does not declare `op`'s meanings.
   let ext : ExtensionOp := ⟨fun name s => some (op name s)⟩
@@ -3393,7 +3508,7 @@ theorem consistent_of_agrees (op : OpInterp tcInterp)
     cases hg : Core.Factory.get? name with
     | none => simp only [opInterp, hg]; rfl
     | some func =>
-      rw [h name (Factory.getElem?_some_implies_mem hg)]
+      rw [h name (FactoryG.getElem?_some_implies_mem hg)]
       simp only [opInterp, hg]
   rw [hop]
   exact ⟨(@model _ ext).interpConsistent, (@model _ ext).axiomsSatisfied⟩
@@ -3432,14 +3547,18 @@ structure RealsAsReal {tcInterp : TyConstrInterp} (op : OpInterp tcInterp) : Pro
   gt : op "Real.Gt" (realBinSort .bool) = fun (x y : Strata.Util.Real) => decide (x > y)
   ge : op "Real.Ge" (realBinSort .bool) = fun (x y : Strata.Util.Real) => decide (x ≥ y)
 
-/-- A sound, consistent interpretation of `Core.Factory`. -/
+/-- A sound, consistent interpretation of `Core.Factory`. For the bit-vector division,
+    remainder, shift and concatenation operators and the truncating integer division and
+    remainder, the meaning at every argument is stated by `DivShiftAsSMTLIB` and proved for
+    this interpretation by `factoryInterp_divShiftAsSMTLIB`
+    (`Strata.Languages.Core.FactoryInterpSmtlib`), not by the evaluators it is built from. -/
 noncomputable def factoryInterp : Lambda.Interp Core.Factory :=
   FactoryInterpModel.model
 
 /-- Every axiom of `Core.Factory` holds in the concrete Core interpretation, so the
     axioms are jointly satisfiable. -/
 theorem factoryInterp_axiomsSatisfied :
-    Lambda.Factory.AxiomsSatisfied factoryInterp.tcInterp factoryInterp.opInterp
+    Lambda.FactoryG.AxiomsSatisfied factoryInterp.tcInterp factoryInterp.opInterp
       Core.Factory :=
   factoryInterp.axiomsSatisfied
 
@@ -3453,7 +3572,7 @@ theorem factory_axioms_wellTyped :
 /-- The concrete Core interpretation agrees with every body and concrete evaluator in
     `Core.Factory`. -/
 theorem factoryInterp_interpConsistent :
-    Lambda.Factory.InterpConsistent factoryInterp.tcInterp factoryInterp.opInterp
+    Lambda.FactoryG.InterpConsistent factoryInterp.tcInterp factoryInterp.opInterp
       Core.Factory :=
   factoryInterp.interpConsistent
 

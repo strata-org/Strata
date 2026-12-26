@@ -22,8 +22,8 @@ procedure go(o: Only)
   opaque
 {
   var x: int := o#m();
-  assert x == 999
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 999
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure runAll() entry
@@ -57,6 +57,6 @@ procedure go(d: D)
 {
   var x: int := d#m();
 //              ^^^^^ error: call to 'm' is ambiguous: 'D' inherits it from the unrelated types L, R
-  assert x == 999
+  check x == 999
 };
 #end

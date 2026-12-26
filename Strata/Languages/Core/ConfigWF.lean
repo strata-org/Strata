@@ -25,7 +25,7 @@ public section
 /-- A well-formed factory on which the Boolean values are `true` and `false`
     (no constructor produces a Boolean). -/
 @[expose] def FactoryOK (F : @Lambda.Factory CoreLParams) : Prop :=
-  Lambda.FactoryWF F ∧ Lambda.Factory.ConstrsNotBool F
+  Lambda.FactoryWF F ∧ Lambda.FactoryG.ConstrsNotBool F
 
 /-- Every value of the runtime store is closed. -/
 @[expose] def StoreClosed (σ : RStore Expression) : Prop :=

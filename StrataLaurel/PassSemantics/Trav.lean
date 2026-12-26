@@ -297,7 +297,8 @@ theorem trav_shape {P : StmtExprMd → Prop} [TyEqC] (hP : ∀ e, P e → Basic 
   case AsType t ty => exact ⟨_, _, rfl, Shape.asType (trav_kid (kid t (by simp [stmtExprChildren])) _ _) (hte.refl _)⟩
   case IsType t ty => exact ⟨_, _, rfl, Shape.isType (trav_kid (kid t (by simp [stmtExprChildren])) _ _) (hte.refl _)⟩
   case Old v l => exact ⟨_, _, rfl, Shape.old (trav_kid (kid v (by simp [stmtExprChildren])) _ _)⟩
-  case Assert c m => exact ⟨_, _, rfl, Shape.assert (trav_kid (kid c (by simp [stmtExprChildren])) _ _)⟩
+  case Assert c m k =>
+    exact ⟨_, _, rfl, Shape.assert (trav_kid (kid c (by simp [stmtExprChildren])) _ _)⟩
   case Assume c => exact ⟨_, _, rfl, Shape.assume (trav_kid (kid c (by simp [stmtExprChildren])) _ _)⟩
   case Throw v => exact ⟨_, _, rfl, Shape.throw_ (trav_kid (kid v (by simp [stmtExprChildren])) _ _)⟩
   case Hole d ty =>
@@ -482,7 +483,7 @@ theorem shape_refl {P : StmtExprMd → Prop} [TyEqC] (hP : ∀ e, P e → Basic 
   case AsType t ty => exact Shape.asType ⟨rfl, kid t (by simp [stmtExprChildren])⟩ (hte.refl _)
   case IsType t ty => exact Shape.isType ⟨rfl, kid t (by simp [stmtExprChildren])⟩ (hte.refl _)
   case Old v l => exact Shape.old ⟨rfl, kid v (by simp [stmtExprChildren])⟩
-  case Assert c m => exact Shape.assert ⟨rfl, kid c (by simp [stmtExprChildren])⟩
+  case Assert c m k => exact Shape.assert ⟨rfl, kid c (by simp [stmtExprChildren])⟩
   case Assume c => exact Shape.assume ⟨rfl, kid c (by simp [stmtExprChildren])⟩
   case Throw v => exact Shape.throw_ ⟨rfl, kid v (by simp [stmtExprChildren])⟩
   case Hole d ty =>

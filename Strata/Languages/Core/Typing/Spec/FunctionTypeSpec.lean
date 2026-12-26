@@ -79,7 +79,7 @@ structure FuncHasTypeExact (C : LContext CoreLParams) (Γ : TContext Unit) (func
       declared type is compatible with. Every other measure has type `int`. -/
   measureTyped : ∀ m, func.measure = some m →
     match m with
-    | .fvar _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
+    | .read _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
         (HasType C (funcContext Γ func) m (.forAll [] .int) ∨
           ∃ n args, AliasEquiv Γ.aliases ty (.tcons n args) ∧ (C.datatypes.getType n).isSome ∧
             HasType C (funcContext Γ func) m (.forAll [] (.tcons n args)))

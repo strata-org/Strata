@@ -1,5 +1,5 @@
 # Expected CBMC property results for Laurel pipeline tests.
-# Format: <basename>.lr.st [main.N] line <L> <pattern>: <SUCCESS|FAILURE>
+# Format: <basename>.lr.st [<function>.N] line <L> <pattern>: <SUCCESS|FAILURE>
 # Each line after the filename specifies a CBMC property to match.
 # The test runner checks that every listed property appears in CBMC output
 # with the expected status.
@@ -34,22 +34,22 @@ test_failing_assert.lr.st
   [main.1] line 5 assert: FAILURE
 
 # ident is generic and opaque: main sees it only through its contract, which says nothing of its
-# result, so a == 3 fails. ident's body is checked at the type main calls it at (int), and its
-# assert false fails.
+# result, so a == 3 fails. ident's body is checked at the type main calls it at (int), in the
+# function ident$checked0, and its assert false fails.
 test_generic_opaque.lr.st
   [main.1] line 15 assert: FAILURE
-  [main.2] line 7 assert: FAILURE
+  [ident$checked0.1] line 7 assert: FAILURE
 
 # main sees half only through its contract: the precondition holds at the call, r > 0 follows
 # from the postcondition, and a == 4 does not. half's body is checked on its own, under its
-# precondition: x > 1 fails for x = 1, and the postcondition holds.
+# precondition, in the function half$checked: x > 1 fails for x = 1, and the postcondition holds.
 test_opaque_callee.lr.st
   [main.1] line 17 precondition: SUCCESS
   [main.2] line 18 assert: SUCCESS
   [main.3] line 19 assert: FAILURE
-  [main.4] line 9 assert: SUCCESS
-  [main.5] line 10 assert: FAILURE
-  [main.6] line 7 postcondition: SUCCESS
+  [half$checked.1] line 9 assert: SUCCESS
+  [half$checked.2] line 10 assert: FAILURE
+  [half$checked.3] line 7 postcondition: SUCCESS
 
 test_operators.lr.st
   [main.1] line 7 assert: SUCCESS

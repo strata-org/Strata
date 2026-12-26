@@ -97,7 +97,7 @@ abbrev CoreBodyRel :=
         ∧ ρ'.store = σ'
   | .cfg g _, ρ, σ', emitted =>
       ∃ ρEnd : Imperative.Env Expression,
-        StepCFGEngStarE Expression E (.atBlock g g.entry ρ) emitted (.terminal ρEnd)
+        StepCFGEngStarE Expression R E (.atBlock g g.entry ρ) emitted (.terminal ρEnd)
         ∧ projectStore ρ.store ρEnd.store = σ'
   | .abstract, _, _, _ => False
 

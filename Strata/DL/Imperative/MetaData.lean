@@ -83,7 +83,10 @@ inductive MetaDataElem.Value (P : PureExpr) where
   /-- Metadata value in the form of a provenance (source location or synthesized origin). -/
   | provenance (p : Provenance)
   /-- The mark of a check the pipeline phase named `phase` generated. A value of its own, so no
-      metadata written in a program's text can take its place. -/
+      metadata written in a program's text can take its place. It also marks an assumption a
+      verifier step generates, under a tag of that step rather than a phase name (symbolic
+      evaluation's `Statement.deadAfterExitMark`, symbolic execution's `SymExec.unreachedMark`);
+      phase origin maps read only the marks of checks. -/
   | generatedBy (phase : String)
 
 instance [ToFormat P.Expr] : ToFormat (MetaDataElem.Value P) where

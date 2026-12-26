@@ -43,21 +43,27 @@ per-block loop: the three structural conjuncts invert `checkUniqueLabels`,
 
 The scoping conjuncts are stated over the same graph analyses the guards compute
 (`computeDominators`, `cycleLabelsWith`, `reachableLabels`), so this theorem
-holds whatever those analyses return. That they agree with path-based dominance,
-cycles and reachability is not proved here (see the
-`Strata.DL.Imperative.CFGDominators` module header).
+holds whatever those analyses return. `cycleLabelsWith_correct`
+(`Strata.DL.Imperative.CFGCyclesProps`) proves that `cycleLabelsWith succs labels`
+computes the nodes on a cycle among those the search from `labels` reaches
+(every block, since the type checker passes `cfg.labels`), and
+`Strata.DL.Imperative.CFGReachProps` relates `reachableLabels` to paths when the
+labels are distinct; `computeDominators_correct`
+(`Strata.DL.Imperative.CFGDominatorsCorrect`) proves that `computeDominators`
+computes path-based dominance on the reachable labels when the labels are
+distinct and include the entry.
 
-`Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (definitions, unproved
-here): when `initsNotReachableB` accepts, no declaring block reaches another one that declares the
-same local.
+`Procedure.InitsNotReachableSound`, `Procedure.InitsNotReachableCorrect` (propositions, proved for
+every input in `InitsNotReachableProps.lean`): when `initsNotReachableB` accepts, no declaring
+block reaches another one that declares the same local.
 
 Renaming a procedure's reserved type parameters and skolemizing its body keep the variables a CFG
 body reads, writes and declares.
 
 `Procedure.typeCheckIn_inputsNodup`: a procedure that passes `Procedure.typeCheckIn` has
 distinct input names; `Procedure.typeCheckIn_oldNamesFresh`: it satisfies
-`Procedure.Header.oldNamesFresh`, since none of its parameters is named `old x` (the proposition
-of `WF.WFProcedureProp.ioNotOld`). The `Procedure.typeCheck` forms of the latter two follow.
+`Procedure.Header.oldNamesFresh`, since none of its parameters is named `old x`
+(`Procedure.typeCheck_ioNotOld`). The `Procedure.typeCheck` forms of the latter two follow.
 -/
 
 public section
@@ -126,7 +132,7 @@ private theorem checkTargetLabels_sound
 /-- A local declared by a block's `init`s appears in `cfgInitDeclBlocks` paired
 with that block's label. -/
 private theorem mem_cfgInitDeclBlocks_of_blockInitVars
-    {cfg : DetCFG} {lbl : String} {blk : Imperative.DetBlock String Command Expression}
+    {cfg : DetCFG} {lbl : String} {blk : Imperative.BasicBlock String Command Expression}
     {x : Expression.Ident}
     (hmem : (lbl, blk) ∈ cfg.blocks) (hx : x ∈ WF.blockInitVars blk) :
     (x, lbl) ∈ cfgInitDeclBlocks cfg :=
@@ -255,7 +261,8 @@ private theorem checkNoLoopInits_sound
 
 /-- When `initsNotReachableB` accepts, no reachable block that declares a local reaches, in one or
 more steps, another reachable block that declares the same local. `ds` pairs each local with a
-block that declares it. Unproved; theorems that need it take it as a hypothesis. -/
+block that declares it. `initsNotReachableSound_holds` (`InitsNotReachableProps.lean`) proves it for
+every input. -/
 @[expose] def InitsNotReachableSound (ds : List (Expression.Ident × String))
     (reachable : Std.HashSet String) (succs : Std.HashMap String (List String)) : Prop :=
   initsNotReachableB ds reachable succs = true →
@@ -317,12 +324,12 @@ theorem typeCheckCore_ioNotOld
   elim_err h with _ hold
   exact checkParamNames_ioNotOld hold
 
-/-- A procedure that passes the checker proper (`typeCheckCore`) has no parameter named
-    `old g` for an in-out parameter `g`. -/
+/-- No parameter of a procedure that passes the checker proper (`typeCheckCore`) is the `old`
+    name of an input or in-out parameter. -/
 theorem typeCheckCore_oldNamesFresh
     (h : typeCheckCore scope progSigs C Env p proc md tyNames = .ok r) :
     proc.header.oldNamesFresh :=
-  fun g _ hmem => typeCheckCore_ioNotOld h _ hmem g.name rfl
+  fun g _ hm => typeCheckCore_ioNotOld h _ hm g.name rfl
 
 /-- A procedure `typeCheckIn` accepts passes the checker proper (`typeCheckCore`) after its
     reserved type parameters are renamed, with rigid constants avoiding the type names the
@@ -360,22 +367,21 @@ private theorem typeCheckIn_ioNotOld (h : typeCheckIn scope progSigs C Env p pro
   rw [← (renameReservedTypeArgs_keys _ proc _).1, ← (renameReservedTypeArgs_keys _ proc _).2]
   exact typeCheckCore_ioNotOld (typeCheckIn_core_ok h)
 
-/-- A procedure `typeCheckIn` accepts has no parameter named `old g` for an in-out
-    parameter `g`. -/
+/-- No parameter of a procedure `typeCheckIn` accepts is the `old` name of an input or in-out
+    parameter. -/
 theorem typeCheckIn_oldNamesFresh (h : typeCheckIn scope progSigs C Env p proc md = .ok r) :
     proc.header.oldNamesFresh :=
-  fun g _ hmem => typeCheckIn_ioNotOld h _ hmem g.name rfl
+  fun g _ hm => typeCheckIn_ioNotOld h _ hm g.name rfl
 
-/-- No parameter of a procedure that passes type checking is named `old x`
-    (`WF.WFProcedureProp.ioNotOld`). -/
+/-- No parameter of a procedure that passes type checking is named `old x`. -/
 theorem typeCheck_ioNotOld
     (h : typeCheck C Env p proc md = .ok r) :
     ∀ id ∈ proc.header.inputs.keys ++ proc.header.outputs.keys,
       ∀ x, id ≠ CoreIdent.mkOld x :=
   typeCheckIn_ioNotOld h
 
-/-- A procedure that passes type checking has no parameter named `old g` for an in-out
-    parameter `g`. -/
+/-- No parameter of a procedure that passes type checking is the `old` name of an input or
+    in-out parameter. -/
 theorem typeCheck_oldNamesFresh
     (h : typeCheck C Env p proc md = .ok r) : proc.header.oldNamesFresh :=
   typeCheckIn_oldNamesFresh h
@@ -403,7 +409,7 @@ private theorem SourceExpr.resolve_getFvars_known {C : Expression.TyContext}
     ∀ x ∈ HasFvars.getFvars e, x ∈ E.context.knownVars := by
   intro x hx
   have hx' : x ∈ (LExpr.freeVars e).map Prod.fst := by
-    rw [← Lambda.getVars_eq_freeVars_idents]
+    rw [← Core.getVars_core_eq]
     exact hx
   obtain ⟨⟨y, ann⟩, hmem, rfl⟩ := List.mem_map.mp hx'
   exact SourceExpr.resolve_WellScoped C E E' e et h _ hmem
@@ -448,7 +454,7 @@ private theorem Statement.typeCheckCmd_readVars_known {C : LContext CoreLParams}
     | setDet _ hinfer =>
       obtain ⟨ea, hres, -⟩ := CmdType.inferType_inv C _ _ _ _ _ _ hinfer
       exact SourceExpr.resolve_getFvars_known hres
-    | assert hinfer | assume hinfer | cover hinfer =>
+    | assert hinfer | check hinfer | assume hinfer | cover hinfer =>
       obtain ⟨ea, hres, -⟩ := CmdType.inferType_inv C _ _ _ _ _ _ hinfer
       exact SourceExpr.resolve_getFvars_known hres
     | initNondet | setNondet =>
@@ -504,7 +510,7 @@ private theorem Statement.typeCheckCmd_knownVars {C : LContext CoreLParams} {E E
       obtain ⟨a, b, Sx, -, -, -, rfl⟩ := CmdType.unifyTypes_inv _ _ _ _ hunify
       exact fun x hx => .inl (hres hr x hx)
     | setNondet => exact fun x hx => .inl hx
-    | assert hinfer | assume hinfer | cover hinfer =>
+    | assert hinfer | check hinfer | assume hinfer | cover hinfer =>
       obtain ⟨ea, hr, -⟩ := CmdType.inferType_inv C _ _ _ _ _ _ hinfer
       exact fun x hx => .inl (hres hr x hx)
   | call _ _ _ hlhs hsig hr =>
@@ -536,7 +542,7 @@ private theorem Command.readVars_mapCmdWith {fe : Expression.Expr → Expression
     | set x e md =>
       cases e <;> simp [mapCmdWith, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
         ExprOrNondet.getVars, ExprOrNondet.map, hfe]
-    | assert | assume | cover =>
+    | assert | check | assume | cover =>
       simp [mapCmdWith, HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, hfe]
   | call pname tyArgs args md =>
     simp only [mapCmdWith, HasVarsImp.readVars, CmdExt.readVars]
@@ -566,8 +572,9 @@ theorem DetCFG.vars_mapCmdsGuards_mapCmdWith (c : DetCFG) {fe : Expression.Expr 
       HasVarsImp.definedVars (P := Expression) x false := Command.definedVars_mapCmdWith fe ft
   refine ⟨?_, ?_, ?_⟩ <;> congr 1 <;> funext lb <;> obtain ⟨l, ⟨cmds, tr, md⟩⟩ := lb
   · simp only [HasVarsImp.readVars] at hr
-    cases tr <;> simp only [hr, DetTransferCmd.mapGuard_condGoto, hfe, List.append_assoc,
-      List.append_cancel_left_eq, DetTransferCmd.mapGuard_finish, List.append_nil] <;>
+    cases tr <;> simp only [hr, TransferCmd.mapGuard_condGoto, hfe, List.append_assoc,
+      List.append_cancel_left_eq, TransferCmd.mapGuard_finish,
+      TransferCmd.mapGuard_nondetGoto, List.append_nil] <;>
     · rw [MetaData.loopInvariantValues_mapExprs, List.flatMap_map]
       congr 1
       funext v
@@ -634,7 +641,10 @@ open Procedure
 are distinct, the entry and every branch target name existing blocks, and no
 block declares a local twice. Moreover, with "dominates", "on a cycle" and
 "reachable" meaning what `computeDominators`, `cycleLabelsWith` and
-`reachableLabels` compute (not proved to match the path-based notions): every
+`reachableLabels` compute (`cycleLabelsWith_correct` and `CFGReachProps` relate
+the last two to paths, here, where every block is a root and the labels are
+distinct, and `computeDominators_correct` relates the first to paths on the
+reachable blocks): every
 local that some block declares and that a reachable block reads or assigns has
 a declaring block that dominates it (possibly the same block, even if the use
 comes first), two distinct reachable blocks declaring the same local do not

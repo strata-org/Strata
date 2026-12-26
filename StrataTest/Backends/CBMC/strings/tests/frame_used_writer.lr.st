@@ -19,6 +19,6 @@ procedure main(c: Container, d: Container)
 {
   var dOld: int := d#value;
   var r1: int := setIt(c, 10);
-  assert d#value == dOld;
-  assert c#value == 10
+  check d#value == dOld;
+  check c#value == 10
 };

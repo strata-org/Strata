@@ -23,7 +23,7 @@ def udivPgm : Program :=
 #strata
 program Core;
 procedure P(x : bv W8) {
-  assert [udiv_zero]: bv8.uDiv(x, bv{8}(0)) == bv{8}(255);
+  check [udiv_zero]: bv8.uDiv(x, bv{8}(0)) == bv{8}(255);
 };
 #end
 
@@ -40,7 +40,7 @@ def dtPgm : Program :=
 program Core;
 datatype Option () { None(), Some(val: int) };
 procedure Q(o : Option) {
-  assert [tag]: Option..isSome(o) || Option..isNone(o);
+  check [tag]: Option..isSome(o) || Option..isNone(o);
 };
 #end
 

@@ -36,8 +36,8 @@ def failPgm : Program :=
 program Core;
 procedure P(x : int)
 {
-  assert [ok]: int.ge(int.add(x, 1), x);
-  assert [pos]: int.gt(x, 0);
+  check [ok]: int.ge(int.add(x, 1), x);
+  check [pos]: int.gt(x, 0);
 };
 #end
 
@@ -47,7 +47,7 @@ def coverPgm : Program :=
 program Core;
 procedure P(x : int)
 {
-  assert [ok]: int.ge(int.add(x, 1), x);
+  check [ok]: int.ge(int.add(x, 1), x);
   cover [cv]: int.gt(x, 5);
 };
 #end
@@ -64,7 +64,7 @@ spec {
 };
 procedure P(x : int)
 {
-  assert [ok]: int.ge(int.add(x, 1), x);
+  check [ok]: int.ge(int.add(x, 1), x);
   call Q(x);
 };
 #end
@@ -106,7 +106,7 @@ function f(x : int) : int;
 axiom [fId]: forall x : int :: f(x) == x;
 procedure P(x : int)
 {
-  assert [pos]: int.gt(x, 0);
+  check [pos]: int.gt(x, 0);
 };
 #end
 
@@ -137,7 +137,7 @@ procedure P(x : int)
 {
   var y : int;
   var z : int := int.add(x, 1);
-  assert [pos]: int.gt(int.add(y, z), 0);
+  check [pos]: int.gt(int.add(y, z), 0);
 };
 #end
 

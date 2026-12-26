@@ -22,7 +22,7 @@ procedure loopInvariantWithStatements()
   {
     i := i + 1
   };
-  assert i == 3
+  check i == 3
 };
 #end
 
@@ -36,11 +36,11 @@ procedure loopInvariantWithStatementsFalse()
   var i: int := 0;
   while (i < 3)
     invariant { var s: bool := i <= 2; if i < 10 then { s := i <= 2 } else { s := false }; { if i < 0 then { s := false; exit m }; s := s } m; s }
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
   {
     i := i + 1
   };
-  assert i == 3
+  check i == 3
 };
 #end
 
@@ -61,6 +61,6 @@ procedure loopInvariantExitsOuter()
       i := i + 1
     }
   } done;
-  assert i == 3
+  check i == 3
 };
 #end

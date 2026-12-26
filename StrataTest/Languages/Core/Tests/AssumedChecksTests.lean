@@ -89,9 +89,9 @@ procedure p() {
   var y : int;
   var z : int;
   call q(out y);
-  assert [use]: int.ge(y, 0);
+  check [use]: int.ge(y, 0);
   call $__free_q(out z);
-  assert [use2]: int.ge(z, 0);
+  check [use2]: int.ge(z, 0);
 };
 #end
 
@@ -125,7 +125,7 @@ spec { free ensures [qFree]: int.ge(r, 0); ensures [qPost]: int.ge(r, 0); }
 procedure p() {
   var y : int;
   call q(out y);
-  assert [use]: int.ge(y, 0);
+  check [use]: int.ge(y, 0);
 };
 #end
 
@@ -278,7 +278,7 @@ spec { ensures [post]: int.ge(r, 0); }
 procedure p() {
   var y : int;
   @[$__assumedCheckLabel = "post", $__assumedCheckAt] assume [a]: int.ge(y, 0);
-  assert [use]: int.ge(y, 0);
+  check [use]: int.ge(y, 0);
 };
 #end
 
@@ -344,7 +344,7 @@ procedure p() {
   var z : int;
   call q(out y);
   call q(out z);
-  assert [use]: int.ge(int.add(y, z), 0);
+  check [use]: int.ge(int.add(y, z), 0);
 };
 #end
 
@@ -379,7 +379,7 @@ spec { requires (int.ge(n, 0)); }
     {
       j := int.add(j, 1);
     }
-    assert [inner]: int.le(j, i);
+    check [inner]: int.le(j, i);
     i := int.add(i, 1);
   }
 };
@@ -509,7 +509,7 @@ spec { requires (int.gt(d, 0)); ensures [post]: int.ge(int.safeDiv(r, d), 0); }
 procedure p(k : int) {
   var y : int;
   call q(k, out y);
-  assert [use]: int.ge(y, 0);
+  check [use]: int.ge(y, 0);
 };
 #end
 

@@ -76,14 +76,19 @@ at instances of their signatures in `F` (`Lambda.OpsConsistentR`): `Int.Add` ann
 the ground axioms, which type checking supplies for the program's factory, whose signatures
 `F` has.
 
-`AxiomFoldSound`, `FoldSound`, `SubstSound` and `AssumeSound` are stated, not proved.
-Expressions evaluate by their denotation under a model of the runtime factory `Fs`, which
-obeys congruence, substitution and monotonicity laws, but the phase rewrites with the
-fuel-based reducer `LExpr.eval`, the concrete evaluators of the folding factory `F`, and
-the node rules of `foldTerm`. Proving `FoldSound` needs each of them to be sound for the
-denotation: each step, evaluator and rule keeps the denotation under the model of `Fs`, and
-keeps the term well typed, since an ill-typed term has no value. `SubstSound` and `AssumeSound`
-rest on it too, as `substAux` and `addAssumption` fold the definitions they read through.
+`AxiomFoldSound` holds for the folding factory of a run over every runtime factory over the
+run's factory, when that factory meets the conditions of evaluator soundness and its evaluators
+do not read free-variable annotations (`FoldAxioms.axiomFoldSound_runCtx`), as `Core.Factory`
+does. `FoldSound` holds for the folding factory of a run over a factory that also holds Core's
+connectives and bitvector `and`s, when the model decides `str.in_re` on literals as the
+regular-expression rule does (`foldSound_runCtx`, `foldSound_coreFactory`, in
+`EqualitySimplificationFoldSound`). `SubstSound` follows from `FoldSound`, since `substAux`
+folds the definitions it reads through (`substSound_of`, in `EqualitySimplificationSubstSound`).
+`AssumeSound` holds for a factory that holds Core's connectives under their names, in every
+model consistent with it (`assumeSound_of`, in `EqualitySimplificationAssumeSound`). With them,
+`equalitySimplificationPhase_failsE_of` (in `EqualitySimplificationPhaseSound`) discharges the
+two hypotheses of `equalitySimplificationPhase_failsE` for a run over a factory that meets
+those conditions, when the model decides `str.in_re` as the regular-expression rule does.
 
 TODO: state the top-level result as `OverapproximatesTracesUptoWhen` (and its converse)
 of `Strata/Transform/Specification.lean` over `EventLang.coreBlock`, with the event relation
@@ -130,8 +135,6 @@ private theorem stepStmt_eq (F : @Lambda.Factory CoreLParams) (fuel : Nat) :
     rw [stepStmt, stepStmts_eq F fuel _ body]; rfl
   | fs, .exit .. => by
     rw [stepStmt]; rfl
-  | fs, .typeDecl .. => by
-    rw [stepStmt]; rfl
 
 /-- `stepStmts` is the pass `pass` on a statement list. -/
 theorem stepStmts_eq (F : @Lambda.Factory CoreLParams) (fuel : Nat) :
@@ -160,8 +163,8 @@ abbrev EqHolds (F : Expression.Factory) (σ : SemanticStore Expression)
 @[expose] def Facts.Holds (F : Expression.Factory) (σ : SemanticStore Expression) (fs : Facts) :
     Prop :=
   WellFormedStore σ F ∧
-  (∀ x v, fs.vars.get? x = some (some v) → ∀ ty, EqHolds F σ (.fvar Core.coreLoc x ty) v) ∧
-  (∀ x v, fs.defs.get? x = some v → ∀ ty, EqHolds F σ (.fvar Core.coreLoc x ty) v) ∧
+  (∀ x v, fs.vars.get? x = some (some v) → ∀ ty, EqHolds F σ (.read Core.coreLoc x ty) v) ∧
+  (∀ x v, fs.defs.get? x = some v → ∀ ty, EqHolds F σ (.read Core.coreLoc x ty) v) ∧
   (∀ h b, fs.terms.get? h = some b → ∀ t v, (t, some v) ∈ b → EqHolds F σ t v)
 
 /-- An equation keeps holding in a store that agrees on its free variables. -/
@@ -172,7 +175,8 @@ private theorem eqHolds_congr {F : Expression.Factory}
       σ x = σ' x)
     (h : EqHolds F σ lhs rhs) : EqHolds F σ' lhs rhs := by
   unfold EqHolds at h ⊢
-  rw [← coreEvaluator_WellFormedSemanticEvalExprCongr F _ σ σ' hσ hσ' hag]
+  rw [← coreEvaluator_WellFormedSemanticEvalExprCongr F _ σ σ' hσ hσ'
+    (fun x hx => hag x (by simpa [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars] using hx))]
   exact h
 
 /-- If no name of `ys` is in the hash set built from `xs`, then no name of `ys` is in
@@ -191,13 +195,13 @@ private theorem eqHolds_keep {F : Expression.Factory}
     (hk : (!(Std.HashSet.ofList xs).contains x && !(Option.map (fun e =>
       (HasFvars.getFvars (P := Expression) e).any fun x => (Std.HashSet.ofList xs).contains x)
       (some v)).getD false) = true)
-    (h : EqHolds F σ (.fvar Core.coreLoc x ty) v) : EqHolds F σ' (.fvar Core.coreLoc x ty) v := by
+    (h : EqHolds F σ (.read Core.coreLoc x ty) v) : EqHolds F σ' (.read Core.coreLoc x ty) v := by
   simp only [Bool.and_eq_true, Bool.not_eq_true', Option.map_some, Option.getD_some] at hk
   obtain ⟨hx, hm⟩ := hk
   refine eqHolds_congr hσ hσ' (fun y hy => hag y ?_) h
   simp only [List.mem_append] at hy
   rcases hy with hy | hy
-  · simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, List.mem_singleton] at hy
+  · simp only [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.LocShape.children_identifier, Lambda.LocShape.vars_identifier, List.attach_nil, List.flatMap_nil, List.append_nil, List.mem_singleton] at hy
     subst hy
     simpa [Std.HashSet.contains_ofList] using hx
   · exact not_mentions hm y hy
@@ -251,27 +255,34 @@ whose operators are annotated at instances of their signatures in the folding fa
 (`Lambda.OpsConsistentR`), and the phase is sound on the commands whose expressions are. -/
 
 /-- The command `c` reads expressions whose operators are consistent with `F`: the goal of
-    an `assert` or `cover`, the condition of an `assume`, the value of a definition. The
-    condition of an `assume` is moreover typed at `bool` by its own annotations, so the
-    witness candidates it gives are typed (`AssumeSound`). Type checking is expected to supply
-    both: it annotates each operator at an instance of its signature and each variable at its
-    declared type. -/
+    an `assert`, `check` or `cover`, the condition of an `assume`, the value of a definition. The
+    condition of an `assume` is moreover typed at `bool` by its own annotations, a premise of
+    `AssumeSound`; `assumeSound_of` proves `AssumeSound` without using it. Type checking is
+    expected to supply both: it annotates each operator at an instance of its signature and each
+    variable at its declared type. -/
 @[expose] def CmdOps (F : Lambda.Factory CoreLParams) : Cmd Expression → Prop
-  | .assert _ e _ | .cover _ e _ | .init _ _ (.det e) _ => Lambda.OpsConsistentR F e
+  | .assert _ e _ | .check _ e _ | .cover _ e _ | .init _ _ (.det e) _ =>
+    Lambda.OpsConsistentR F e
   | .assume _ e _ => Lambda.OpsConsistentR F e ∧ Lambda.LExpr.HasTypeA [] e .bool
   | _ => True
 
 /-- Every value the facts record has operators consistent with `F`, and every witness
-    candidate they record for a function `f : ty → bool` has type `ty`. A candidate of another
-    type can make the body of an existential over `ty` fold to `true` though no value of `ty`
-    satisfies it: `∃ x : bool. ¬(x == true) ∧ ¬(x == false)` folds to `true` given the
-    candidate `3`, since `3 == true` and `3 == false` fold to `false`. -/
+    candidate they record for a function `f : ty → bool` has operators consistent with `F`, and
+    type `ty` when it is a value, the only candidates the witness rule tries. A candidate of
+    another type can make the body of an existential over `ty` fold to
+    `true` though no value of `ty` satisfies it: `∃ x : bool. ¬(x == true) ∧ ¬(x == false)`
+    folds to `true` given the candidate `3`, since `3 == true` and `3 == false` fold to `false`.
+    A candidate whose operators are annotated at types their signatures lack can do the same,
+    since folding reads an operator by its name and the denotation by its annotation
+    (`FoldAxioms.fold_mistyped`). Only values are asked to be typed, as a candidate read from
+    a definition is typed only as the store annotates it, and a value has no free variable. -/
 @[expose] def Facts.Ops (F : Lambda.Factory CoreLParams) (fs : Facts) : Prop :=
   (∀ x v, fs.vars.get? x = some (some v) → Lambda.OpsConsistentR F v) ∧
   (∀ x v, fs.defs.get? x = some v → Lambda.OpsConsistentR F v) ∧
   (∀ h b, fs.terms.get? h = some b → ∀ t v, (t, some v) ∈ b → Lambda.OpsConsistentR F v) ∧
   (∀ f ty vs, fs.hints.get? (f, .arrow ty .bool) = some vs → ∀ v ∈ vs,
-    Lambda.LExpr.HasTypeA [] v ty)
+    (Lambda.LExpr.isValue F v = true → Lambda.LExpr.HasTypeA [] v ty) ∧
+      Lambda.OpsConsistentR F v)
 
 /-- The empty facts have consistent operators and typed witness candidates. -/
 private theorem Facts.ops_empty (F : Lambda.Factory CoreLParams) : ({} : Facts).Ops F :=
@@ -328,29 +339,25 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     cases hi with
     | init _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false, or_true]))
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, h]))
   | eval_init_unconstrained hi hty _ =>
     cases hi with
     | init _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false, or_true]))
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, h]))
   | eval_set _ hu hty _ =>
     obtain ⟨_, _, _, _, hty⟩ := hty
     cases hu with
     | update _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false]))
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, PureExpr.locVars, h]))
   | eval_set_nondet hu hty _ =>
     obtain ⟨_, _, _, _, hty⟩ := hty
     cases hu with
     | update _ hx hy =>
       refine ⟨wf_write hσ (LawfulHasVal.valueOfTy_isVal _ _ _ hty) hx hy, fun y hy' => ?_⟩
-      exact hy y (fun h => hy' (by simp only [Cmd.modifiedVars, Cmd.definedVars, h, List.mem_append,
-        List.mem_cons, List.not_mem_nil, or_false]))
-  | eval_assert | eval_assume | eval_cover => exact ⟨hσ, fun _ _ => rfl⟩
+      exact hy y (fun h => hy' (by simp [Cmd.modifiedVars, Cmd.definedVars, PureExpr.locVars, h]))
+  | eval_assert | eval_check | eval_assume | eval_cover => exact ⟨hσ, fun _ _ => rfl⟩
 
 /-! ## The phase's walk is sound -/
 
@@ -368,20 +375,15 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     with `F` and that evaluates to `true`, `addAssumption` adds facts that hold where the
     facts before it hold, and whose values keep operators consistent with `F`. Among those, it
     claims that each witness candidate `v` recorded from `f(v)`, for `f : ty → bool`, has type
-    `ty` (`Facts.Ops`), which the assumption being typed at `bool` by its own annotations
-    gives. Without that premise it fails in the intended model: `Bool.Not(x) == true`, with `x`
-    annotated `int` and bound to the Boolean `false`, evaluates to `true`, since evaluation
-    reads a variable's sort from the store, and records the candidate `x`, which is not typed
-    at `bool`.
+    `ty` when `v` is a value (`Facts.Ops`). That follows from the facts holding: `f(v) == true`
+    holds in the store, so `f(v)` annotated as the store says is typed, and a value has no free
+    variable, so it is its own annotation. A candidate that is not a value need not be typed by
+    its own annotations, even when the assumption is: one read from a definition is typed only
+    as the store annotates it (the `defCandidate` example of
+    `StrataTest/Languages/Core/Examples/EqualitySimplification.lean`).
 
-    A static premise is enough because the two conclusions rest on different typings. That a
-    candidate is typed is syntactic, and follows from `e` being typed by its own annotations,
-    by inversion at the application that records it. That the facts hold is semantic, and
-    follows from `e` evaluating to `true`, which types its store-annotated form. The two
-    typings differ only at a variable whose sort in the store also types `e`, as in `x == x`,
-    and then both conclusions still hold, one from each typing.
-
-    TODO: prove it; no lemma about `addAssumption` exists yet. -/
+    `assumeSound_of` (in `EqualitySimplificationAssumeSound`) proves it for a factory that
+    holds Core's connectives under their names, in every model consistent with it. -/
 @[expose] def AssumeSound (F : Lambda.Factory CoreLParams) (Fs : Expression.Factory) : Prop :=
   ∀ fs σ e, fs.Ops F → Lambda.OpsConsistentR F e → Lambda.LExpr.HasTypeA [] e .bool →
     fs.Holds Fs σ →
@@ -406,13 +408,8 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     `str.in_re("a", re.none)` denote the same Boolean, while they fold to `true` and
     `false`.
 
-    TODO: prove it. A proof needs the fuel-based reducer, the folding factory's concrete
-    evaluators and the node rules to keep the denotation of a well-typed expression under the
-    model of `Fs`, and to keep its free variables and their annotations, so that the store
-    still defines and annotates the result alike. It also needs the model of `Fs` to
-    interpret every function of `F` as `F` computes it, including the functions declared
-    after the procedure and the datatype functions, which a procedure's entry factory does not
-    constrain. -/
+    `foldSound_of` (in `EqualitySimplificationFoldSound`) proves it from conditions on `F`
+    and from the regular-expression rule keeping meaning in the model. -/
 @[expose] def FoldSound (F : Lambda.Factory CoreLParams) (Fs : Expression.Factory)
     (fuel : Nat) : Prop :=
   ∀ fs e, fs.Ops F → Lambda.OpsConsistentR F e →
@@ -424,7 +421,7 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     value. -/
 @[expose] def CacheOk (Fs : Expression.Factory) (σ : SemanticStore Expression)
     (c : DefCache) : Prop :=
-  ∀ x d v, c.get? (x, d) = some (some v) → ∀ ty, EqHolds Fs σ (.fvar Core.coreLoc x ty) v
+  ∀ x d v, c.get? (x, d) = some (some v) → ∀ ty, EqHolds Fs σ (.read Core.coreLoc x ty) v
 
 /-- Every replacement the cache records has operators consistent with `F`. -/
 @[expose] def CacheOps (F : Lambda.Factory CoreLParams) (c : DefCache) : Prop :=
@@ -435,8 +432,7 @@ private theorem cmd_frame {F : Expression.Factory} {σ σ' : SemanticStore Expre
     `F`, `substAux` keeps the value the expression has, keeps the operators consistent, and
     leaves the cache right.
 
-    TODO: prove it; no lemma about `substAux` exists yet, and it rests on `FoldSound` for
-    the definitions it folds. -/
+    `substSound_of` (in `EqualitySimplificationSubstSound`) proves it from `FoldSound`. -/
 @[expose] def SubstSound (F : Lambda.Factory CoreLParams) (Fs : Expression.Factory)
     (fuel : Nat) : Prop :=
   ∀ fs σ e (c : DefCache), fs.Ops F → CacheOps F c → Lambda.OpsConsistentR F e →
@@ -509,7 +505,7 @@ private theorem eqHolds_init {Fs : Expression.Factory} {σ σ' : SemanticStore E
     (he : Expression.eval Fs σ e = some v)
     (hx0 : σ x = none) (hx : σ' x = some v) (hy : ∀ y, x ≠ y → σ' y = σ y)
     (hσ' : WellFormedStore σ' Fs) (ty : Option Lambda.LMonoTy) :
-    EqHolds Fs σ' (.fvar Core.coreLoc x ty) e := by
+    EqHolds Fs σ' (.read Core.coreLoc x ty) e := by
   have hext : ∀ y w, σ y = some w → σ' y = some w := by
     intro y w hw
     by_cases h : x = y
@@ -517,7 +513,7 @@ private theorem eqHolds_init {Fs : Expression.Factory} {σ σ' : SemanticStore E
     · rw [hy y h]; exact hw
   have he' : Expression.eval Fs σ' e = some v :=
     coreEvaluator_WellFormedSemanticEvalMono Fs e v σ σ' hext he
-  have hfx : Expression.eval Fs σ' (.fvar Core.coreLoc x ty) = some v := by
+  have hfx : Expression.eval Fs σ' (.read Core.coreLoc x ty) = some v := by
     rw [coreEvaluator_WellFormedSemanticEvalVar Fs _ x σ' hσ' rfl]; exact hx
   exact Lambda.LExpr.denoteEval_eq_true hfx he'
 
@@ -580,6 +576,7 @@ theorem pass_sound {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory} {f
   cmd_rel fs c hok := by
     cases c with
     | assert l e md => exact .assert (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
+    | check l e md => exact .check (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
     | cover l e md => exact .cover (fun σ h v he => hrw fs σ e v h.2 hok h.1 he)
     | init x ty e md =>
       cases e
@@ -592,7 +589,7 @@ theorem pass_sound {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory} {f
     have hσ := h.1.1
     obtain ⟨hσ', hfr⟩ := cmd_frame hc hσ
     cases hc with
-    | eval_assert | eval_cover => exact h
+    | eval_assert | eval_check | eval_cover => exact h
     | eval_assume =>
       exact has fs σ _ h.2 hok.1 hok.2 h.1 (hA _ (List.mem_singleton_self _))
     | eval_init _ _ _ _ => exact ⟨holds_init h.1 hc0, ops_init h.2 hok⟩
@@ -601,7 +598,7 @@ theorem pass_sound {F : Lambda.Factory CoreLParams} {Fs : Expression.Factory} {f
         simpa [Cmd.modifiedVars, Cmd.definedVars] using hy')).symm), Facts.ops_forget h.2 _⟩
     | eval_set | eval_set_nondet =>
       exact ⟨Facts.holds_forget h.1 _ hσ' (fun y hy' => (hfr y (by
-        simpa [Cmd.modifiedVars, Cmd.definedVars] using hy')).symm), Facts.ops_forget h.2 _⟩
+        simpa [Cmd.modifiedVars, Cmd.definedVars, PureExpr.locVars] using hy')).symm), Facts.ops_forget h.2 _⟩
   forget_post fs s σ evs σ' h hr := by
     have hσ' := (brunS_typed hr h.1.1).1
     have hfr := brunS_frame_modifiedOrDefined hr

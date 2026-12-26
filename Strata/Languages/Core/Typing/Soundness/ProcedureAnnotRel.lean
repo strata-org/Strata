@@ -77,8 +77,8 @@ private theorem DetCFG.eraseAnnots_mapCmdsGuards (cfg : DetCFG) (fc : Command �
   refine List.map_congr_left fun lb _ => ?_
   rcases lb with ⟨l, ⟨cs, tr, bmd⟩⟩
   simp only [hc, Imperative.MetaData.mapExprs_mapExprs_of _ _ hg]
-  cases tr <;> simp only [Imperative.DetTransferCmd.mapGuard_condGoto,
-    Imperative.DetTransferCmd.mapGuard_finish, hg]
+  cases tr <;> simp only [Imperative.TransferCmd.mapGuard_condGoto,
+    Imperative.TransferCmd.mapGuard_finish, Imperative.TransferCmd.mapGuard_nondetGoto, hg]
 
 /-- A condition the checker accepts is returned with the erasure of the written condition. -/
 private theorem Procedure.checkCondition_eraseTypes
@@ -400,7 +400,8 @@ private theorem erase_checks_rename (ren : List (String × String))
   | nil => rfl
   | cons a cs ih =>
     rw [List.map_cons, List.map_cons, List.map_cons, ih]
-    simp only [Procedure.Check.eraseTypes, LExpr.eraseTypes_mapExprTys]
+    simp only [Procedure.Check.eraseTypes]
+    rw [LExpr.eraseTypes_mapExprTys]
 
 /-- Renaming the type parameters of a procedure leaves its erasure unchanged. -/
 private theorem Procedure.eraseAnnots_renameTypeArgs (q : Procedure)

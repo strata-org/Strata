@@ -43,7 +43,7 @@ spec {
 };
 
 procedure Q1() {
-  assert true;
+  check true;
 };
 
 procedure Q2() {

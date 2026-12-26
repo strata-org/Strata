@@ -162,8 +162,10 @@ private def conjoin (andOp : Identifier) (conds : List Condition) (src : FileRan
         { val := .Call none andOp [acc, nxt.condition] [], source := src })
       c.condition
 
+/-- A check-only assert of a guarantee: Laurel's source semantics has no assert at a yield
+    or at the exit, so later checks do not assume it. -/
 private def mkAssert (cond : StmtExprMd) (summary : Option String) (src : FileRange) : StmtExprMd :=
-  { val := .Assert cond summary, source := src }
+  { val := .Assert cond summary true, source := src }
 
 private def mkAssume (cond : StmtExprMd) (src : FileRange) : StmtExprMd :=
   { val := .Assume cond, source := src }

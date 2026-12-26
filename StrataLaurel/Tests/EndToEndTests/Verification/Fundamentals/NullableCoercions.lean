@@ -18,7 +18,7 @@ procedure wrapAndUnwrap(x: int) returns (r: int)
   ensures r == x
 {
   var n: NullableRef<int> := x;
-  assert NullableRef..isNonNull(n);
+  check NullableRef..isNonNull(n);
   var m: int := n;
   return m
 };
@@ -96,7 +96,7 @@ procedure useCell(c: NullableRef<Cell>) returns (r: int)
   if NullableRef..isNonNull(c) then {
     c#v := 3;
     var x: int := c#get();
-    assert x == 3
+    check x == 3
   };
   return c#v
 //       ^ error: the reference is not null does not hold
@@ -121,8 +121,8 @@ program Laurel;
 composite Animal { var legs: int }
 composite Dog extends Animal { }
 procedure compare(a: Animal, d: Dog, n: NullableRef<Animal>) opaque {
-  assert NullableRef..isNull(n) ==> a != n;
-  if NullableRef..isNonNull(n) then { assert n != a || a == n };
+  check NullableRef..isNull(n) ==> a != n;
+  if NullableRef..isNonNull(n) then { check n != a || a == n };
   var b: bool := d == n
 };
 #end
@@ -138,7 +138,7 @@ procedure caller() opaque { f(5, 5) };
 #strata
 program Laurel;
 procedure g<T>(n: NullableRef<T>) returns (r: bool) opaque ensures r == NullableRef..isNonNull(n);
-procedure caller() opaque { var b: bool := g(5); assert b };
+procedure caller() opaque { var b: bool := g(5); check b };
 #end
 
 #eval testLaurelVerification <|
@@ -184,7 +184,7 @@ composite Animal { var legs: int }
 composite Dog extends Animal { }
 procedure sameRef(d: NullableRef<Dog>, a: NullableRef<Animal>) opaque {
   var b: bool := d == a;
-  assert NullableRef..isNull(d) && NullableRef..isNull(a) ==> b
+  check NullableRef..isNull(d) && NullableRef..isNull(a) ==> b
 };
 #end
 
@@ -301,7 +301,7 @@ composite Sub extends Base { procedure m(self: Sub, c: NullableRef<C>) returns (
 procedure caller(d: C) opaque {
   var b: Base := new Sub;
   var x: int := b#m(d);
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -313,7 +313,7 @@ composite Base { procedure m(self: Base, c: NullableRef<C>) returns (r: int) opa
 composite Sub extends Base { procedure m(self: Sub, c: C) returns (r: int) opaque ensures r == -1 { r := -1 }; }
 procedure g(b: Base) opaque {
   var x: int := b#m(Null());
-  assert x >= 0
+  check x >= 0
 };
 #end
 
@@ -390,13 +390,13 @@ procedure keepsFresh(c: C) opaque modifies * {
   var a: C := new C;
   a#x := 7;
   set(c);
-  assert a#x == 7
+  check a#x == 7
 };
 procedure keepsOther(c: C, d: C) opaque modifies * {
   d#x := 7;
   assume d != c;
   set(c);
-  assert d#x == 7
+  check d#x == 7
 };
 #end
 
@@ -413,8 +413,8 @@ procedure set(c: NullableRef<C>)
 procedure changes(c: C) opaque modifies * {
   c#x := 7;
   set(c);
-  assert c#x == 7
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#x == 7
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -524,8 +524,8 @@ composite C { var v: int }
 procedure bareTypeParameterStopgap_externalEquality(a: NullableRef<C>, b: NullableRef<C>) opaque {
   var e: bool := a == b;
   var d: bool := a != b;
-  assert e == !d;
-  assert NullableRef..isNull(a) && NullableRef..isNull(b) ==> e
+  check e == !d;
+  check NullableRef..isNull(a) && NullableRef..isNull(b) ==> e
 };
 #end
 
@@ -551,19 +551,19 @@ procedure compareNullableWithSupertype(d: NullableRef<Dog>, a: Animal) opaque {
   var e: bool := d == a;
   var f: bool := a == d;
   var g: bool := d != a;
-  assert e == f;
-  assert e == !g;
-  assert e ==> NullableRef..isNonNull(d)
+  check e == f;
+  check e == !g;
+  check e ==> NullableRef..isNonNull(d)
 };
 procedure nullNeverEqualsSupertype(a: Animal) opaque {
   var d: NullableRef<Dog> := Null();
-  assert !(d == a)
+  check !(d == a)
 };
 procedure payloadEqualsSupertype(p: Dog) opaque {
   var d: NullableRef<Dog> := NonNull(p);
   var a: Animal := p;
-  assert d == p;
-  assert d == a
+  check d == p;
+  check d == a
 };
 #end
 

@@ -155,8 +155,8 @@ private theorem eq_const_of_isValue {F : Lambda.Factory CoreLParams} (hF : Const
   split at hc
   · exact ⟨_, _, rfl⟩
   · cases ‹Option LMonoTy›
-    · simp [LExpr.typeCheck] at ht
-    · simp only [LExpr.typeCheck, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    · simp at ht
+    · simp only [LExpr.typeCheck_abs_some, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.some.injEq] at ht
       obtain ⟨_, -, ha⟩ := ht
       exact absurd ha.symm (LConst.ty_ne_arrow c _ _)
@@ -166,12 +166,12 @@ private theorem eq_const_of_isValue {F : Lambda.Factory CoreLParams} (hF : Const
   · cases hc
   rename_i op args fn hcall
   have hle : args.length ≤ fn.inputs.length := by
-    simp only [Factory.callOfLFunc] at hcall
+    simp only [FactoryG.callOfLFunc] at hcall
     repeat' split at hcall
     all_goals simp_all only [imp_false, List.map_subtype, List.unattach_attach, List.all_map,
         Function.id_comp, Bool.and_eq_true, Bool.or_eq_true, Nat.blt_eq, List.all_eq_true,
         reduceCtorEq, ↓reduceIte, Nat.ble_eq, Option.some.injEq, Prod.mk.injEq]
-  obtain ⟨m, name, ty, rfl, hget⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m, name, ty, rfl, hget⟩ := FactoryG.callOfLFunc_getElem? hcall
   have hgl := callOfLFunc_getLFuncCall hcall
   have hspec := getLFuncCall_spec (LExpr.typeCheck_to_HasTypeA ht)
   rw [hgl] at hspec
@@ -182,8 +182,8 @@ private theorem eq_const_of_isValue {F : Lambda.Factory CoreLParams} (hF : Const
   have hops' := opsConsistent_getLFuncCall_go e [] hops
   rw [hgl] at hops'
   cases ty
-  · cases hop
-  simp only [LExpr.typeCheck, Option.some.injEq] at hop
+  · simp at hop
+  simp only [LExpr.typeCheck_op_some, Option.some.injEq] at hop
   subst hop
   simp only [LExpr.opsConsistent, hget] at hops'
   obtain ⟨S, hS⟩ := Option.isSome_iff_exists.mp hops'
@@ -199,14 +199,16 @@ private theorem eq_const_of_isValue {F : Lambda.Factory CoreLParams} (hF : Const
       simp only [List.drop_eq_nil_iff, List.length_map] at hdrop
       exact Nat.not_lt_of_le (hlen ▸ (List.length_map _) ▸ hdrop)
     exact fun hd => absurd hd.symm
-      (hF fn (Factory.getElem?_is_some_implies_mem hget) (hc.1.resolve_right hn) _ c hcp)
+      (hF fn (FactoryG.getElem?_is_some_implies_mem hget) (hc.1.resolve_right hn) _ c hcp)
   · exact fun hd => absurd hd (LConst.ty_ne_arrow c _ _)
 
 /-- A primitive literal is computable. -/
 theorem computableEval_const (F : Expression.Factory) (hF : EvalFactoryWF F.factory)
     (σ : SemanticStore Expression) (m : ExpressionMetadata) {c : LConst}
-    (hc : c.isPrimitive = true) : ComputableEval F σ (.const m c) := fun _ _ hS _ hty =>
-  computable_of_evalBounded hF hS hty (evalBounded_const 0 _ _ m c (HasTypeA.const_wt hty)
+    (hc : c.isPrimitive = true) : ComputableEval F σ (.const m c) := fun _ _ hS _ hty => by
+  have hty' := hty
+  rw [LExpr.annotateFvars_const] at hty'
+  exact computable_of_evalBounded hF hS hty (evalBounded_const 0 _ _ m c (HasTypeA.const_wt hty')
     (LConst.ctorsIn_of_hasData_false _ (by cases c <;> simp_all [LConst.isPrimitive,
       LConst.hasData]))) fun _ => hc
 
@@ -217,9 +219,9 @@ theorem computableEval_fvar (F : Expression.Factory) (hF : EvalFactoryWF F.facto
     {x : CoreIdent} {ty : Option LMonoTy}
     (hx : ∀ v, σ x = some v →
       ∃ c, c.isPrimitive = true ∧ v = SemValue.ofConst F.model.tcInterp F.model.opInterp c) :
-    ComputableEval F σ (.fvar m x ty) := by
+    ComputableEval F σ (.read m x ty) := by
   intro σr τ hS hd hty
-  obtain ⟨w, hw, -⟩ := hd x (by simp [LExpr.LExpr.getVars])
+  obtain ⟨w, hw, -⟩ := hd x (by simp)
   obtain ⟨c, hcd, rfl⟩ := hx w hw
   obtain ⟨r, hr⟩ := Option.ne_none_iff_exists'.1 fun h => by simp [(hS.1 x).2 h] at hw
   have hD := hS.2 x r _ hr hw
@@ -236,16 +238,19 @@ theorem computableEval_fvar (F : Expression.Factory) (hF : EvalFactoryWF F.facto
     Bool.and_eq_true _ _ ▸ (typeCheckWith_const_isSome _ _ _).symm.trans hw'
   have hcc : c'.ty = c.ty := by
     simpa [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck, hw'', hg''] using htc
-  have hnv : LExpr.isValue F.factory (.fvar m x ty : Expression.Expr) = false := by
-    simp [LExpr.isValue.eq_def, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
-  have hnc : F.factory.callOfLFunc (.fvar m x ty : Expression.Expr) = none := by
-    simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+  have hnv : LExpr.isValue F.factory (.read m x ty : Expression.Expr) = false := by
+    simp [LExpr.isValue.eq_def, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
+  have hnc : F.factory.callOfLFunc (.read m x ty : Expression.Expr) = none := by
+    simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
   refine computable_of_evalBounded hF hS hty (n := 1) (m := m) (c := c')
     (evalBounded_eq_some_iff.2 ⟨?_, ?_, ?_, ?_⟩) fun _ => LConst.isPrimitive_of_ty hw'' hcc hcd
   · exact evalTypedDomain_fvar hr
       (by simpa [LExpr.typeCheck, hw'', isGroundTy_iff] using LConst.ty_isGround c')
-  · simp only [LExpr.eval, hnv, hnc, LExpr.evalCore, hr, ↓reduceIte, Bool.false_eq_true,
-      LExpr.replaceMetadata1, LExpr.isValue]
+  · have hcv : LExpr.isValue F.factory (.const m c' : Expression.Expr) = true := by
+      unfold LExpr.isValue; rfl
+    unfold LExpr.eval LExpr.evalCore
+    simp only [hnv, hnc, LocEnv.read, hr, hcv, ↓reduceIte,
+      Bool.false_eq_true, LExpr.replaceMetadata1]
   · rw [show (LExpr.const m c' : Expression.Expr)
           = LExpr.replaceMetadata1 m (LExpr.const m' c') from rfl,
         LExpr.typeCheckWith_replaceMetadata1]
@@ -275,16 +280,18 @@ theorem computableEval_ite (F : Expression.Factory) (hF : EvalFactoryWF F.factor
     (hc : ComputableEval F σ c) (ht : ComputableEval F σ t) (hf : ComputableEval F σ f) :
     ComputableEval F σ (.ite m c t f) := by
   intro σr τ hS hd hty
-  obtain ⟨htc, htt, htf⟩ := HasTypeA.ite_inv hty
+  have hty' := hty
+  rw [LExpr.annotateFvars_ite] at hty'
+  obtain ⟨htc, htt, htf⟩ := HasTypeA.ite_inv hty'
   have hsub : ∀ {d : Expression.Expr}, (∀ x ∈ LExpr.LExpr.getVars d,
       x ∈ LExpr.LExpr.getVars (.ite m c t f : Expression.Expr)) →
       ValStore.Defines (T := CoreLParams) σ F.model.tcInterp d := fun h x hx => hd x (h x hx)
   obtain ⟨cc, hccd, hcc, -, n1, m1, h1⟩ := hc σr _ hS (hsub fun x hx => by
-    simp [LExpr.LExpr.getVars, hx]) htc
+    simp [hx]) htc
   obtain ⟨ct, hctd, rfl, -, n2, m2, h2⟩ := ht σr _ hS (hsub fun x hx => by
-    simp [LExpr.LExpr.getVars, hx]) htt
+    simp [hx]) htt
   obtain ⟨cf, hcfd, hcf, -, n3, m3, h3⟩ := hf σr _ hS (hsub fun x hx => by
-    simp [LExpr.LExpr.getVars, hx]) htf
+    simp [hx]) htf
   obtain ⟨-, e1, -, o1⟩ := evalBounded_eq_some_iff.1 h1
   obtain ⟨-, e2, -, o2⟩ := evalBounded_eq_some_iff.1 h2
   obtain ⟨-, e3, -, o3⟩ := evalBounded_eq_some_iff.1 h3
@@ -298,9 +305,9 @@ theorem computableEval_ite (F : Expression.Factory) (hF : EvalFactoryWF F.factor
         evalOpsChecked, Bool.and_eq_true, List.all_eq_true, opsInstantiated, Bool.and_self,
         List.all_append, Bool.true_and, and_self]
   have hnv : LExpr.isValue F.factory (.ite m c t f : Expression.Expr) = false := by
-    simp [LExpr.isValue.eq_def, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+    simp [LExpr.isValue.eq_def, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
   have hnc : F.factory.callOfLFunc (.ite m c t f : Expression.Expr) = none := by
-    simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+    simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
   have hc' := hle (n := n1 + n2 + n3) (by omega) e1
   have ht' := hle (n := n1 + n2 + n3) (by omega) e2
   have hf' := hle (n := n1 + n2 + n3) (by omega) e3
@@ -308,12 +315,14 @@ theorem computableEval_ite (F : Expression.Factory) (hF : EvalFactoryWF F.factor
   · refine computable_of_evalBounded hF hS hty (n := n1 + n2 + n3 + 1) (m := m3)
       (evalBounded_of_eval hS hd (hcf ▸ hty) hops ?_ hcfd)
       fun _ => hcfd
-    simp only [LExpr.eval, hnv, hnc, LExpr.evalCore, LExpr.evalIte, hc', hf']
+    unfold LExpr.eval LExpr.evalCore
+    simp only [hnv, hnc, LExpr.evalIte, hc', hf']
     rfl
   · refine computable_of_evalBounded hF hS hty (n := n1 + n2 + n3 + 1) (m := m2)
       (evalBounded_of_eval hS hd hty hops ?_ hctd)
       fun _ => hctd
-    simp only [LExpr.eval, hnv, hnc, LExpr.evalCore, LExpr.evalIte, hc', ht']
+    unfold LExpr.eval LExpr.evalCore
+    simp only [hnv, hnc, LExpr.evalIte, hc', ht']
     rfl
 
 
@@ -321,7 +330,7 @@ theorem computableEval_ite (F : Expression.Factory) (hF : EvalFactoryWF F.factor
 private theorem eql_const (F : Lambda.Factory CoreLParams) (m1 m2 : ExpressionMetadata)
     {c1 c2 : LConst} (h1 : c1.isPrimitive = true) (h2 : c2.isPrimitive = true) :
     ∃ b, LExpr.eql F (.const m1 c1 : Expression.Expr) (.const m2 c2) = some b := by
-  rw [LExpr.eql.eq_def (T := ⟨⟨ExpressionMetadata, Unit⟩, LMonoTy⟩)]
+  rw [LExpr.eql.eq_def (Tb := CoreLParams) (G := LMonoTy)]
   simp only [LConst.eql, LConst.eqDecidable_of_isPrimitive h1,
     LConst.eqDecidable_of_isPrimitive h2, Bool.and_self, ↓reduceIte]
   cases c1 == c2 <;> split <;> exact ⟨_, rfl⟩
@@ -332,14 +341,16 @@ theorem computableEval_eq (F : Expression.Factory) (hF : EvalFactoryWF F.factory
     (ha : ComputableEval F σ a) (hb : ComputableEval F σ b) :
     ComputableEval F σ (.eq m a b) := by
   intro σr τ hS hd hty
-  obtain ⟨τ', rfl, hta, htb⟩ := HasTypeA.eq_inv hty
+  have hty' := hty
+  rw [LExpr.annotateFvars_eq] at hty'
+  obtain ⟨τ', rfl, hta, htb⟩ := HasTypeA.eq_inv hty'
   have hsub : ∀ {d : Expression.Expr}, (∀ x ∈ LExpr.LExpr.getVars d,
       x ∈ LExpr.LExpr.getVars (.eq m a b : Expression.Expr)) →
       ValStore.Defines (T := CoreLParams) σ F.model.tcInterp d := fun h x hx => hd x (h x hx)
   obtain ⟨ca, hca, -, -, n1, m1, h1⟩ := ha σr _ hS (hsub fun x hx => by
-    simp [LExpr.LExpr.getVars, hx]) hta
+    simp [hx]) hta
   obtain ⟨cb, hcb, -, -, n2, m2, h2⟩ := hb σr _ hS (hsub fun x hx => by
-    simp [LExpr.LExpr.getVars, hx]) htb
+    simp [hx]) htb
   obtain ⟨-, e1, -, o1⟩ := evalBounded_eq_some_iff.1 h1
   obtain ⟨-, e2, -, o2⟩ := evalBounded_eq_some_iff.1 h2
   have ha' := eval_value_true_mono_le _ _ _ (n1 + n2) (by omega) _ _ e1
@@ -349,13 +360,14 @@ theorem computableEval_eq (F : Expression.Factory) (hF : EvalFactoryWF F.factory
         List.all_eq_true, opsInstantiated, Bool.and_self, List.all_append, Bool.true_and,
         implies_true, and_self]
   have hnv : LExpr.isValue F.factory (.eq m a b : Expression.Expr) = false := by
-    simp [LExpr.isValue.eq_def, Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+    simp [LExpr.isValue.eq_def, FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
   have hnc : F.factory.callOfLFunc (.eq m a b : Expression.Expr) = none := by
-    simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go]
+    simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go]
   obtain ⟨bv, hbv⟩ := eql_const F.factory m1 m2 hca hcb
   refine computable_of_evalBounded hF hS hty (n := n1 + n2 + 1) (m := m) (c := .boolConst bv)
     (evalBounded_of_eval hS hd hty hops ?_ rfl) fun _ => rfl
-  simp only [LExpr.eval, hnv, hnc, LExpr.evalCore, LExpr.evalEq, ha', hb', hbv]
+  unfold LExpr.eval LExpr.evalCore
+  simp only [hnv, hnc, LExpr.evalEq, ha', hb', hbv]
   rfl
 
 
@@ -363,7 +375,7 @@ theorem computableEval_eq (F : Expression.Factory) (hF : EvalFactoryWF F.factory
     allowed. -/
 private theorem callOfLFunc_partial {F : Lambda.Factory CoreLParams} {e : Expression.Expr} {x}
     (h : F.callOfLFunc e = some x) : F.callOfLFunc e true = some x := by
-  simp only [Factory.callOfLFunc] at h ⊢
+  simp only [FactoryG.callOfLFunc] at h ⊢
   split at h <;> try cases h
   split at h <;> try cases h
   split at h <;> simp_all only [Bool.false_eq_true, ↓reduceIte, beq_iff_eq, Option.some.injEq,
@@ -375,12 +387,12 @@ private theorem isValue_call {F : Lambda.Factory CoreLParams} {e op : Expression
     (h : F.callOfLFunc e = some (op, args, fn)) (hc : fn.isConstr = false) :
     LExpr.isValue F e = false := by
   have hp := callOfLFunc_partial h
-  have hl := Factory.callOfLFunc_arity h
+  have hl := FactoryG.callOfLFunc_arity h
   rw [LExpr.isValue.eq_def]
   split
-  · simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
-  · simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
-  · simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
+  · simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
+  · simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
+  · simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go] at h
   · split
     · rename_i hp'
       rw [hp] at hp'
@@ -410,7 +422,7 @@ private theorem getLFuncCall_go_ops_vars (F : Lambda.Factory CoreLParams) (e : E
       grind
   · refine ⟨?_, fun x => ?_⟩
     · simp only [opsInstantiated, List.cons_append, List.nil_append, List.all_cons, Bool.and_assoc]
-    · simp [LExpr.LExpr.getVars]
+    · simp
   · exact ⟨rfl, fun _ => Iff.rfl⟩
 
 
@@ -490,7 +502,7 @@ private theorem eval_call_body {F : Lambda.Factory CoreLParams} {σr : RStore Ex
     cases fn.attr.contains .inline <;> simp <;> grind
   have hinst : fn.instantiateBody? body op ls =
       some ((body.applyTypeSubst S).substFvarsLifting (fn.inputs.keys.zip ls)) :=
-    (LFunc.instantiateBody?_eq_some (fn := fn)).mpr ⟨S, hS, rfl⟩
+    (LFuncG.instantiateBody?_eq_some (fn := fn)).mpr ⟨S, hS, rfl⟩
   simp only [LExpr.eval, isValue_call hcall hc, hcall, hsc, LExpr.List_map_fst_map_eval,
     LExpr.List_all_snd_isValueTrue_map_eval, hmap, hall, Bool.false_eq_true, ↓reduceIte]
   have hg : ∀ h', fn.body.get h' = body := by rw [hb]; intro; rfl
@@ -529,7 +541,7 @@ private theorem call_ops_vars {F : Lambda.Factory CoreLParams} {e op : Expressio
     opsInstantiated F e = (opsInstantiated F op && args.all (opsInstantiated F)) ∧
       ∀ x, x ∈ LExpr.LExpr.getVars e ↔ ∃ a ∈ args, x ∈ LExpr.LExpr.getVars a := by
   have hg := callOfLFunc_getLFuncCall hcall
-  obtain ⟨m, name, ty, rfl, -⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m, name, ty, rfl, -⟩ := FactoryG.callOfLFunc_getElem? hcall
   simp only [getLFuncCall] at hg
   have h := getLFuncCall_go_ops_vars F e []
   rw [hg] at h
@@ -562,11 +574,11 @@ private theorem call_types {F : Lambda.Factory CoreLParams} {A : CoreIdent → O
       args.map (·.annotateFvars A), fn) := by
     rw [callOfLFunc_annotateFvars F A e false, hcall]
     rfl
-  obtain ⟨m', name', ty', rfl, hget⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m', name', ty', rfl, hget⟩ := FactoryG.callOfLFunc_getElem? hcall
   obtain ⟨argTys, tyOp, m, name, hop', hrel, htyOp, hlen⟩ := callOfLFunc_output_type hca hty
   injection hop' with _ hn ht
   subst hn ht
-  simp only [opsInstantiated, hget, LFunc.opTypeSubst, hmono, List.isEmpty_nil, ↓reduceIte,
+  simp only [opsInstantiated, hget, LFuncG.opTypeSubst, hmono, List.isEmpty_nil, ↓reduceIte,
     beq_iff_eq, LMonoTy.subst, Subst.hasEmptyScopes_empty] at hop
   obtain ⟨h1, h2⟩ := LMonoTy.mkArrow'_injective (by
     rw [← hrel.length_eq]
@@ -667,7 +679,7 @@ theorem computableEval_op (F : Expression.Factory) (hF : EvalFactoryWF F.factory
       hce (hk N (Nat.le_refl _)) hls.all_isValue hres
   · rw [hsc] at hcases
     obtain ⟨hne, hall, htot⟩ := hcases
-    have hlen := Factory.callOfLFunc_arity hcall
+    have hlen := FactoryG.callOfLFunc_arity hcall
     obtain ⟨a, rest, rfl⟩ : ∃ a rest, args = a :: rest := by
       cases args with
       | nil => exact absurd (List.length_eq_zero_iff.1 hlen.symm) hne
@@ -718,7 +730,7 @@ theorem getVars_inline_nil {body : Expression.Expr} {ks : List CoreIdent}
   · have hm := Map_find?_some_mem_values _ k v hf
     rw [List.map_snd_zip (Nat.le_of_eq hlen.symm)] at hm
     obtain ⟨m, c, rfl, -, -⟩ := hls.mem hm
-    simp [LExpr.LExpr.getVars] at hv
+    simp at hv
 
 /-- The body of a well-typed factory function, its parameters replaced by literals of their
     types, is well typed at the function's output type. -/
@@ -727,9 +739,9 @@ private theorem inline_hasType {F : Lambda.Factory CoreLParams} (hF : EvalFactor
     {ls : List Expression.Expr} (hget : F[name]? = some fn) (hb : fn.body = some body)
     (hls : LitsOfTypes ls (fn.inputs.map Prod.snd)) :
     (body.substFvarsLifting (fn.inputs.keys.zip ls)).HasTypeA [] fn.output := by
-  have hwt := ((hF.1 : Factory.EvalSoundWFS F).step []).wt name
-    (Factory.getElem?_some_implies_mem hget) body
-  rw [Factory.getElem?_some_getElem hget] at hwt
+  have hwt := ((hF.1 : FactoryG.EvalSoundWFS F).step []).wt name
+    (FactoryG.getElem?_some_implies_mem hget) body
+  rw [FactoryG.getElem?_some_getElem hget] at hwt
   obtain ⟨hty, hann⟩ := hwt hb
   have hlen : fn.inputs.keys.length = ls.length := by
     rw [ListMap.keys.length, hls.length_eq]
@@ -762,7 +774,7 @@ theorem computableEval_userFn (F : Expression.Factory) (hF : EvalFactoryWF F.fac
     ComputableEval F σ e := by
   intro σr τ hS hd hty
   obtain ⟨rfl, hops, N, ls, hls, hk⟩ := call_args_facts F hS hcall hmono hop hargs hd hty
-  obtain ⟨m', name, ty', rfl, hget⟩ := Factory.callOfLFunc_getElem? hcall
+  obtain ⟨m', name, ty', rfl, hget⟩ := FactoryG.callOfLFunc_getElem? hcall
   have hlen : fn.inputs.keys.length = ls.length := by
     rw [ListMap.keys.length, hls.length_eq]
     exact (List.length_map (as := (fn.inputs : List (CoreIdent × LMonoTy))) Prod.snd).symm
@@ -777,10 +789,10 @@ theorem computableEval_userFn (F : Expression.Factory) (hF : EvalFactoryWF F.fac
     (evalBounded_of_eval hS hd (hct ▸ hty) hops ?_ hcd)
       fun _ => hcd
   refine eval_call_body (S := Subst.empty) hcall hc hb (by simp [LExpr.shortCircuitCall?, hce])
-    ?_ (by simp [LFunc.computeTypeSubst, hmono]) (hk _ (by omega)) ?_
+    ?_ (by simp [LFuncG.computeTypeSubst, hmono]) (hk _ (by omega)) ?_
   · have hia : ls.all (LExpr.isInlineArg F.factory) = true := List.all_eq_true.2 fun l hl => by
       obtain ⟨m, c, rfl, -, -⟩ := hls.mem hl
-      simp [LExpr.isInlineArg]
+      unfold LExpr.isInlineArg; simp
     simpa [hia] using hinl
   · simpa [LExpr.applyTypeSubst] using eval_value_true_mono_le _ _ _ _ (by omega) _ _ hei
 

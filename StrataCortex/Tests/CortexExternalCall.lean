@@ -54,13 +54,13 @@ procedure callsExt(x: int) returns (y: int)
   opaque
 {
     y := ext(x);
-    assert y >= 0 summary "extNonneg"
+    check y >= 0 summary "extNonneg"
 };
 procedure callsPrim(x: int) returns (y: int)
   opaque
 {
     y := prim(x);
-    assert y >= 0 summary "primNonneg"
+    check y >= 0 summary "primNonneg"
 };
 #end
 
@@ -101,14 +101,14 @@ program Laurel;
 procedure ext(x: int) returns (r: int)
   opaque
 {
-    assert x >= 0 summary "extBody";
+    check x >= 0 summary "extBody";
     r := 1
 };
 procedure callsExt(x: int) returns (y: int)
   opaque
 {
     y := ext(x);
-    assert y >= 0 summary "extNonneg"
+    check y >= 0 summary "extNonneg"
 };
 #end
 
@@ -137,6 +137,7 @@ private def lowerWithMarkerLabel (block : StrataDDM.SourcedProgram) : IO Unit :=
     | throw (IO.userError "Cortex translation failed")
   let relabel : Cortex.IRCmd → Cortex.IRCmd
     | .cmd (.assert _ e md) => .cmd (.assert s!"{Core.externalAssumePrefix}0" e md)
+    | .cmd (.check _ e md) => .cmd (.check s!"{Core.externalAssumePrefix}0" e md)
     | c => c
   let relabelBody (b : Cortex.Body) : Cortex.Body :=
     let blocks := b.cfg.blocks.map fun (l, blk) => (l, { blk with cmds := blk.cmds.map relabel })

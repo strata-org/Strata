@@ -24,17 +24,17 @@ program Core;
 procedure P() {
   var x : int;
   havoc x;
-  assert [must_be_42]: (x == 42);
+  check [must_be_42]: (x == 42);
 };
 #end
 
 /-- The outcome's shape: a lone claim (`Fail`), unconfirmed slices followed by a
     claim, unconfirmed slices alone, or the empty outcome. -/
 private def verdictName : BackLinkOutcome Core.Expression Core.Command → String
-  | ⟨[], some _⟩ => "genuine"
-  | ⟨_ :: _, some _⟩ => "slicesWithClaim"
-  | ⟨_ :: _, none⟩ => "slicesOnly"
-  | ⟨[], none⟩ => "empty"
+  | ⟨[], .confirmed _ _⟩ => "genuine"
+  | ⟨_ :: _, .confirmed _ _⟩ => "slicesWithClaim"
+  | ⟨_ :: _, .unconfirmed _⟩ => "slicesOnly"
+  | ⟨[], .unconfirmed _⟩ => "empty"
 
 #eval do
   let availability ← IO.Process.output {

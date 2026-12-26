@@ -68,7 +68,7 @@ def LExpr.const.toExpr (c : LConst) : MetaM Lean.Expr := do
 
 abbrev MonoString: LExprParamsT := ⟨⟨Unit, String⟩, LMonoTy⟩
 
-def LExpr.toExprNoFVars (e : LExpr MonoString) : MetaM Lean.Expr := do
+def LExpr.toExprNoFVars (e : LExprId MonoString) : MetaM Lean.Expr := do
   match e with
   | .const _ c =>
     let expr ← LExpr.const.toExpr c
@@ -84,7 +84,7 @@ def LExpr.toExprNoFVars (e : LExpr MonoString) : MetaM Lean.Expr := do
     let expr := .fvar decl.fvarId
     return expr
 
-  | .fvar _ f _ =>
+  | .read _ f _ =>
     let lctx ← getLCtx
     match lctx.findFromUserName? (Lean.Name.mkSimple f.name) with
     | none => throwError f!"[LExpr.toExprNoFVars] Cannot find free var in the local context: {e}"
@@ -139,7 +139,7 @@ def LExpr.toExprNoFVars (e : LExpr MonoString) : MetaM Lean.Expr := do
     let expr ← mkAppM ``BEq.beq #[e1Expr, e2Expr]
     return expr
 
-def LExpr.toExpr (e : LExpr MonoString) : MetaM Lean.Expr := do
+def LExpr.toExpr (e : LExprId MonoString) : MetaM Lean.Expr := do
   let idTs := e.freeVars
   let decls : List (Name × (Array Lean.Expr → MetaM Lean.Expr)) ←
     idTs.mapM fun idT => do

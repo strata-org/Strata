@@ -27,11 +27,11 @@ open Core Core.DeadDefElim Lambda Imperative Imperative.DeadDefElim
 def id' (name : String) : CoreIdent := ⟨name, ()⟩
 def int (n : Int) : Expression.Expr := .intConst Core.valueLoc n
 def md : MetaData Expression := #[]
-def iv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .int)
+def iv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .int)
 def gt (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intGtOp a) b
 def add (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intAddOp a) b
 def div' (a b : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.app Core.valueLoc intDivOp a) b
-def assert' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.assert l e md))
+def assert' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.check l e md))
 def assume' (l : String) (e : Expression.Expr) : Statement := .cmd (.cmd (.assume l e md))
 def block' (l : String) (ss : Statements) : Statement := .block l ss md
 def ndIte (t e : Statements) : Statement := .ite .nondet t e md
@@ -41,14 +41,14 @@ def lines (ls : List String) : String := "\n".intercalate ls
 
 /-- The printed list after the dead-definition phase. -/
 def dd (ss : Statements) : String := toString (Std.format (deadDefElimH [] ss))
-def bv' (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .bool)
-def mv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some (mapTy .int .int))
+def bv' (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .bool)
+def mv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some (mapTy .int .int))
 def initT (x : String) (ty : Lambda.LMonoTy) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] ty) (.det e) md))
 def havocT (x : String) (ty : Lambda.LMonoTy) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] ty) .nondet md))
 def lam : Expression.Expr := .abs Core.valueLoc "" (some .int) (.bvar Core.valueLoc 0)
-def u8 : Expression.Expr := .fvar Core.valueLoc (id' "u@1") (some (.bitvec 8))
+def u8 : Expression.Expr := .read Core.valueLoc (id' "u@1") (some (.bitvec 8))
 def opApp (o : Expression.Expr) (a : Expression.Expr) : Expression.Expr := .app Core.valueLoc o a
 def fOp : Expression.Expr := .op Core.valueLoc (id' "f") (some (.arrow .int .int))
 
@@ -61,7 +61,7 @@ def erasedDefs : Statements := [initT "x@3" .int (iv "y@1"),
   initT "e@1" .bool (.eq Core.valueLoc (iv "y@1") (int 3))]
 #guard dd (erasedDefs ++ [assert' "a" (gt (iv "y@1") (int 0))]) == lines [
     "{",
-    "  assert [a]: int.gt(y@1, 0);",
+    "  check [a]: int.gt(y@1, 0);",
     "}"]
 
 -- Erased as well when unread, whatever the right-hand side: `int.div`, a quantifier, a
@@ -73,16 +73,16 @@ def otherDefs : Statements := [initT "d@1" .int (div' (iv "y@1") (int 2)),
   initT "l@1" (.arrow .int .int) lam, initT "r@1" .int (.app Core.valueLoc lam (int 1)),
   initT "e@1" .bool (.eq Core.valueLoc (mv "m@1") (mv "m@2")),
   initT "h@1" (.bitvec 8) (.app Core.valueLoc (opApp bv8ShlOp u8) u8),
-  initT "f@1" .int (opApp fOp (iv "y@1")), initT "c@1" .int (.fvar Core.valueLoc (id' "y@1") none),
+  initT "f@1" .int (opApp fOp (iv "y@1")), initT "c@1" .int (.read Core.valueLoc (id' "y@1") none),
   havocT "m@3" (mapTy .int .int)]
 #guard otherDefs.all fun s =>
   dd [s, assert' "a" (gt (iv "y@1") (int 0))] == lines [
     "{",
-    "  assert [a]: int.gt(y@1, 0);",
+    "  check [a]: int.gt(y@1, 0);",
     "}"]
 #guard dd (otherDefs ++ erasedDefs ++ [assert' "a" (gt (iv "y@1") (int 0))]) == lines [
     "{",
-    "  assert [a]: int.gt(y@1, 0);",
+    "  check [a]: int.gt(y@1, 0);",
     "}"]
 
 -- One pass reaches the fixpoint.
@@ -96,10 +96,10 @@ def otherDefs : Statements := [initT "d@1" .int (div' (iv "y@1") (int 2)),
     "{",
     "  var t@1 : int := y@1;",
     "  if * {",
-    "    assert [a]: int.gt(t@1, 0);",
+    "    check [a]: int.gt(t@1, 0);",
     "  }",
     "  else {",
-    "    assert [b]: int.gt(y@1, 0);",
+    "    check [b]: int.gt(y@1, 0);",
     "  }",
     "}"]
 
@@ -120,14 +120,14 @@ def otherDefs : Statements := [initT "d@1" .int (div' (iv "y@1") (int 2)),
 #guard dd [initT "x" .int (add (iv "y") (int 1)), havocT "h" .int,
     assert' "a" (gt (iv "y") (int 0))] == lines [
     "{",
-    "  assert [a]: int.gt(y, 0);",
+    "  check [a]: int.gt(y, 0);",
     "}"]
 
 -- A chain of copies with the last unread: all three erased, in one pass.
 #guard dd [initT "a" .int (int 1), initT "b" .int (iv "a"), initT "c" .int (iv "b"),
     assert' "p" (gt (iv "y") (int 0))] == lines [
     "{",
-    "  assert [p]: int.gt(y, 0);",
+    "  check [p]: int.gt(y, 0);",
     "}"]
 
 -- An unread `init` inside nested `ite *` and `block` bodies is erased; one read after the
@@ -140,9 +140,9 @@ def otherDefs : Statements := [initT "d@1" .int (div' (iv "y@1") (int 2)),
     "    L : {}",
     "  }",
     "  else {",
-    "    assert [e]: int.gt(y, 0);",
+    "    check [e]: int.gt(y, 0);",
     "  }",
-    "  assert [a]: int.gt(k, 0);",
+    "  check [a]: int.gt(k, 0);",
     "}"]
 
 -- An `init` read only in the `else` branch of the next `ite *` is kept.
@@ -151,10 +151,10 @@ def otherDefs : Statements := [initT "d@1" .int (div' (iv "y@1") (int 2)),
     "{",
     "  var t : int := y;",
     "  if * {",
-    "    assert [a]: int.gt(y, 0);",
+    "    check [a]: int.gt(y, 0);",
     "  }",
     "  else {",
-    "    assert [b]: int.gt(t, 0);",
+    "    check [b]: int.gt(t, 0);",
     "  }",
     "}"]
 
@@ -167,7 +167,7 @@ def otherDefs : Statements := [initT "d@1" .int (div' (iv "y@1") (int 2)),
     "    var w : int := 1;",
     "  }",
     "  else {",
-    "    assert [b]: int.gt(w, 0);",
+    "    check [b]: int.gt(w, 0);",
     "  }",
     "}"]
 
@@ -230,9 +230,10 @@ partial def symTraces (σ : SStore) : Statements → List (List SEvent)
   | .cmd (.cmd (.init x _ (.det e) _)) :: rest =>
     symTraces ((x, LExpr.substFvars e σ) :: σ) rest
   | .cmd (.cmd (.init x _ .nondet _)) :: rest =>
-    symTraces ((x, .fvar Core.valueLoc (id' ("?" ++ x.name)) none) :: σ) rest
+    symTraces ((x, .read Core.valueLoc (id' ("?" ++ x.name)) none) :: σ) rest
   | .cmd (.cmd (.assume l e _)) :: rest => (symTraces σ rest).map (("assume", l, e, σ) :: ·)
   | .cmd (.cmd (.assert l e _)) :: rest => (symTraces σ rest).map (("assert", l, e, σ) :: ·)
+  | .cmd (.cmd (.check l e _)) :: rest => (symTraces σ rest).map (("check", l, e, σ) :: ·)
   | .cmd (.cmd (.cover l e _)) :: rest => (symTraces σ rest).map (("cover", l, e, σ) :: ·)
   | .ite .nondet t e _ :: rest =>
     ((symTraces σ t).map fun tr => (symTraces σ rest).map (tr ++ ·)).flatten ++
@@ -255,10 +256,10 @@ def tracesCorrespond (ss : Statements) : Bool :=
 
 #guard tracesCorrespond (erasedDefs ++ [assert' "a" (gt (iv "y@1") (int 0))])
 #guard oblProgs.all tracesCorrespond
--- The erasure's assert event carries the store without the erased binding.
+-- The erasure's check event carries the store without the erased binding.
 #guard match symTraces [] (deadDefElimH [] [initT "x" .int (int 1),
     assert' "a" (gt (iv "y") (int 0))]) with
-  | [[("assert", "a", _, σ)]] => σ.lookup (id' "x") == none
+  | [[("check", "a", _, σ)]] => σ.lookup (id' "x") == none
   | _ => false
 #guard tracesCorrespond [initT "x" .int (int 1), assert' "a" (gt (iv "y") (int 0))]
 

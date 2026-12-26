@@ -29,7 +29,7 @@ variable {T : LExprParams} [DecidableEq T.IDMeta]
 of `e`, an expression `r` that evaluates in `σ'` to `x`'s value in `σ` (`x` bound in `σ`)
 preserves evaluation, when the remaining free variables have the same values. -/
 theorem LExpr.denoteEval_substFvarsBy_of_denoteEval {M : ModeledFactory T} {σ σ' : ValStore T}
-    (look : Identifier T.IDMeta → Option (LExpr T.mono)) (e : LExpr T.mono)
+    (look : Identifier T.IDMeta → Option (LExprM T)) (e : LExprM T)
     (hlook : ∀ x ty r, (x, ty) ∈ e.freeVars → look x = some r →
       (σ x).isSome ∧ r.denoteEval M σ' = σ x)
     (hrest : ∀ x ty, (x, ty) ∈ e.freeVars → look x = none → σ' x = σ x) :
@@ -53,14 +53,14 @@ theorem LExpr.denoteEval_substFvarsBy_of_denoteEval {M : ModeledFactory T} {σ �
   refine Option.ext fun v => ?_
   rw [LExpr.denoteEval_eq_some_iff, LExpr.denoteEval_eq_some_iff, hdef]
   refine and_congr_right fun _ => ?_
-  let look' : Identifier T.IDMeta → Option (LExpr T.mono) :=
+  let look' : Identifier T.IDMeta → Option (LExprM T) :=
     fun x => (look x).map (·.annotateFvars σ'.ann)
   have hann :
       (e.substFvarsBy look).annotateFvars σ'.ann = (e.annotateFvars σ.ann).substFvarsBy look' :=
     LExpr.annotateFvars_substFvarsBy look σ.ann σ'.ann e fun x ty hx hl => by
       simp [ValStore.ann, hrest x ty hx hl]
   letI := M.model.allInhabited
-  have hheq : ∀ {e₁ e₂ : LExpr T.mono} {τ} (he : e₁ = e₂) (h₁ : e₁.HasTypeA [] τ)
+  have hheq : ∀ {e₁ e₂ : LExprM T} {τ} (he : e₁ = e₂) (h₁ : e₁.HasTypeA [] τ)
       (h₂ : e₂.HasTypeA [] τ), HEq (LExpr.denote M.model.tcInterp M.model.opInterp
         (σ'.fvarVal M.model.tcInterp) M.tyVarVal .nil e₁ τ h₁) (LExpr.denote M.model.tcInterp
           M.model.opInterp (σ'.fvarVal M.model.tcInterp) M.tyVarVal .nil e₂ τ h₂) :=
@@ -106,6 +106,7 @@ theorem LExpr.denoteEval_substFvarsBy_of_denoteEval {M : ModeledFactory T} {σ �
       (htyeq ▸ LExpr.HasTypeA_to_typeCheck hτ)
     refine ⟨τ, hτ', hg, ?_⟩
     unfold LExpr.denoteEvalResult
+    try simp only [LocState.ann_valStore, LocState.valuation_valStore]
     congr 1
     exact eq_of_heq ((hheq hann hτ (LExpr.HasTypeA_substFvarsBy htc hτ')).trans
       (heq_of_eq (denote_substFvarsBy look' .nil htc hden hfv hτ' _)))
@@ -114,6 +115,7 @@ theorem LExpr.denoteEval_substFvarsBy_of_denoteEval {M : ModeledFactory T} {σ �
       LExpr.typeCheck_to_HasTypeA (htyeq.symm ▸ LExpr.HasTypeA_to_typeCheck hτ)
     refine ⟨τ, hτ', hg, ?_⟩
     unfold LExpr.denoteEvalResult
+    try simp only [LocState.ann_valStore, LocState.valuation_valStore]
     congr 1
     exact (eq_of_heq ((hheq hann hτ' (LExpr.HasTypeA_substFvarsBy htc hτ)).trans
       (heq_of_eq (denote_substFvarsBy look' .nil htc hden hfv hτ _)))).symm

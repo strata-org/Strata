@@ -26,7 +26,7 @@ private def safeDivFunc : LFunc TestParams :=
   { name := "safeDiv"
     inputs := [("x", .int), ("y", .int)]
     output := .int
-    preconditions := [⟨.app () (.app () (.op () "!=" .none) (.fvar () "y" .none)) (.intConst () 0), ()⟩]
+    preconditions := [⟨.app () (.app () (.op () "!=" .none) (.read () "y" .none)) (.intConst () 0), ()⟩]
   }
 
 private def testFactory : Factory TestParams := .ofArray #[safeDivFunc]
@@ -334,7 +334,7 @@ info: [WFObligation(polyTwo, ((~Int.Lt : (arrow int (arrow int bool)))
 private def polyPairTwoFunc : LFunc TestParams :=
   let tvA : LMonoTy := .ftvar "a"
   let tvB : LMonoTy := .ftvar "b"
-  let lenOf (ty : LMonoTy) : LExpr TestParams.mono :=
+  let lenOf (ty : LMonoTy) : LExprM TestParams :=
     .op () "lenOf" (some (.arrow (.tcons "Sequence" [ty]) .int))
   { name := "polyPairTwo"
     typeArgs := ["a", "b"]
@@ -342,7 +342,7 @@ private def polyPairTwoFunc : LFunc TestParams :=
     output := .int
     preconditions :=
       [⟨.app () (.app () (.op () "Int.Lt" (some (.arrow .int (.arrow .int .bool))))
-          (.app () (lenOf tvA) (.fvar () "x" none))) (.app () (lenOf tvB) (.fvar () "z" none)),
+          (.app () (lenOf tvA) (.read () "x" none))) (.app () (lenOf tvB) (.read () "z" none)),
         ()⟩] }
 
 -- `polyPairTwo(p : int, q : bool, r)` unannotated: `q` contradicts the `a` that `p` fixes, so
@@ -354,8 +354,8 @@ info: [WFObligation(polyPairTwo, ((~Int.Lt : (arrow int (arrow int bool)))
 -/
 #guard_msgs in
 #eval collectWFObligations (.ofArray #[polyPairTwoFunc])
-  (.app () (.app () (.app () (.op () "polyPairTwo" none) (.fvar () "p" (some .int)))
-    (.fvar () "q" (some .bool))) (.fvar () "r" none))
+  (.app () (.app () (.app () (.op () "polyPairTwo" none) (.read () "p" (some .int)))
+    (.read () "q" (some .bool))) (.read () "r" none))
 
 -- `polyTwo(x : b, y : a)` annotated `b → a → int`, inside a caller with type variables `b` and
 -- `a`: the callee's `a` is the caller's `b` and the callee's `b` is the caller's `a`.

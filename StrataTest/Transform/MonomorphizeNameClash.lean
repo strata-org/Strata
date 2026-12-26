@@ -225,7 +225,7 @@ private def monoWithFactoryFn (t : StrataDDM.Program) (name : String) : String :
   | .error msg, _ => s!"{msg}"
   | _, none => "empty Factory"
   | .ok tc, some f =>
-    let factory := Lambda.Factory.ofArray
+    let factory := Lambda.FactoryG.ofArray
       (Core.Factory.toArray.push { f with name := ⟨name, ()⟩ })
     let seedState : Core.Transform.CoreTransformState :=
       { Core.Transform.CoreTransformState.emp with factory }

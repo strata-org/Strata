@@ -33,20 +33,20 @@ procedure eagerAndTruthTable()
   entry
   opaque
 {
-  assert true & true;
-  assert !(true & false);
-  assert !(false & true);
-  assert !(false & false)
+  check true & true;
+  check !(true & false);
+  check !(false & true);
+  check !(false & false)
 };
 
 procedure eagerOrTruthTable()
   entry
   opaque
 {
-  assert true | true;
-  assert true | false;
-  assert false | true;
-  assert !(false | false)
+  check true | true;
+  check true | false;
+  check false | true;
+  check !(false | false)
 };
 
 procedure eagerNotAndEq()
@@ -55,10 +55,10 @@ procedure eagerNotAndEq()
 {
   var t: bool := true;
   var f: bool := false;
-  assert (!f) == true;
-  assert (t & f) == false;
-  assert (t | f) == true;
-  assert (t == t) == true
+  check (!f) == true;
+  check (t & f) == false;
+  check (t | f) == true;
+  check (t == t) == true
 };
 
 procedure eagerAndNegative()
@@ -67,8 +67,8 @@ procedure eagerAndNegative()
 {
   var t: bool := true;
   var f: bool := false;
-  assert (t & f) == true
-//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (t & f) == true
+//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -84,16 +84,16 @@ procedure eagerAndLaws(a: bool, b: bool)
   opaque
 {
   // `a & b` implies each conjunct.
-  assert (a & b) ==> a;
-  assert (a & b) ==> b
+  check (a & b) ==> a;
+  check (a & b) ==> b
 };
 
 procedure eagerOrLaws(a: bool, b: bool)
   opaque
 {
   // Each disjunct implies `a | b`.
-  assert a ==> (a | b);
-  assert b ==> (a | b)
+  check a ==> (a | b);
+  check b ==> (a | b)
 };
 
 procedure runAll() entry

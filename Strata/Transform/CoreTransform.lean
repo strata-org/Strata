@@ -131,7 +131,7 @@ def freshenTypeArgsSubst (prefixStr : String) (taken : Std.HashSet String)
 /-- The type of a call argument: the declared type of an unannotated variable, otherwise the
     type its annotations give it; `none` when neither is known. -/
 def callArgType? (vt : TypeSpec.TypeScopes) : Expression.Expr → Option Lambda.LMonoTy
-  | .fvar _ x none => vt.monoType? x
+  | .read _ x none => vt.monoType? x
   | e => e.typeCheck []
 
 /-- The type instance of a call to `proc` whose stored type arguments are `tyArgs`: the instance
@@ -216,12 +216,27 @@ structure CoreTransformState where
   -- `withClaimedPrefixes` collects the program's prefixes instead of reading the record. A state
   -- built without it does not trust the record either.
   identPrefixesTrusted : Bool := false
+  -- Positions whose phase reported no change and kept the program and factory.
+  -- Only validators scoped to the phase's own changes can skip these occurrences.
+  unchangedSteps : List Nat := []
+  /-- The optional per-field layout split a heap-using program during this run. -/
+  heapLayoutApplied : Bool := false
+  /-- A request to `runTransformsRecording`: at the first phase named `name`, record `dead` of
+      the phase's input (`deadChecksAt`): the checks no execution reaches, and those some
+      execution may reach. -/
+  deadAt : Option (String × (Program → List (Imperative.AssertId Expression) ×
+    List (Imperative.AssertId Expression))) := none
+  /-- What `runTransformsRecording` recorded for `deadAt`: `dead` of the input of the first phase
+      `deadAt` names, with that phase's position in the pipeline; `none` until the run reaches
+      it. -/
+  deadChecksAt : Option (Nat × List (Imperative.AssertId Expression) ×
+    List (Imperative.AssertId Expression)) := none
 
 @[simp]
 def CoreTransformState.emp : CoreTransformState :=
   { genState := .emp, currentProgram := .none,
     currentProcedureName := .none, cachedAnalyses := .emp,
-    factory := Lambda.Factory.default }
+    factory := Lambda.FactoryG.default }
 
 /-- A transform state exists: the empty one. -/
 instance : Nonempty CoreTransformState := ⟨.emp⟩
@@ -459,23 +474,26 @@ def createInitVars (trips : List ((Expression.Ident × Expression.Ty) × Express
   : List Statement :=
   trips.map (createInitVar · md)
 
-/-- turns a list of preconditions into assert commands with substitution -/
+/-- turns a list of preconditions into check-only assertion commands (`check`, which later
+    checks do not assume) with substitution, with labels drawn by `genTempIdent` so that none is
+    in `taken` -/
 def createAssertCmds
     (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr)
     (md : (Imperative.MetaData Expression))
     (labelPrefix : String := "assert_")
+    (taken : Std.HashSet String := ∅)
     : CoreTransformM (List Command)
     := conds.mapM (fun (l, check) => do
-          let newLabel ← genIdent l (fun s => s!"{labelPrefix}{s}")
+          let newLabel ← genTempIdent taken l (fun s => s!"{labelPrefix}{s}")
           -- Non-lifting: the replacement expressions must be closed (no dangling bvars).
           -- Use the call site as the primary file range, preserving the requires
           -- clause location as a related file range for richer diagnostics.
           let assertMd := check.md.setCallSiteFileRange md
-          return .cmd (.assert newLabel.toPretty (Lambda.LExpr.substFvars check.expr subst)
+          return .cmd (.check newLabel.toPretty (Lambda.LExpr.substFvars check.expr subst)
             assertMd))
 
-/-- turns a list of preconditions into asserts with substitution -/
+/-- turns a list of preconditions into check-only assertions (`check`) with substitution -/
 def createAsserts
     (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr)
@@ -484,17 +502,19 @@ def createAsserts
     : CoreTransformM (List Statement)
     := (·.map .cmd) <$> createAssertCmds conds subst md labelPrefix
 
-/-- turns a list of postconditions into assume commands with substitution -/
+/-- turns a list of postconditions into assume commands with substitution, with labels drawn by
+    `genTempIdent` so that none is in `taken` -/
 def createAssumeCmds
     (conds : ListMap CoreLabel Procedure.Check)
     (subst : Map Expression.Ident Expression.Expr)
     (md : (Imperative.MetaData Expression))
     (labelPrefix : String := "assume_")
     (namesCheck : Procedure.Check → Bool := fun _ => false)
+    (taken : Std.HashSet String := ∅)
     : CoreTransformM (List Command)
     :=
     conds.mapM (fun (l, check) => do
-      let newLabel ← genIdent l (fun s => s!"{labelPrefix}{s}")
+      let newLabel ← genTempIdent taken l (fun s => s!"{labelPrefix}{s}")
       -- Non-lifting: the replacement expressions must be closed (no dangling bvars).
       -- Use the call site as the primary file range, preserving the ensures
       -- clause location as a related file range for richer diagnostics.
@@ -565,7 +585,7 @@ def declareAtEntry (g : DetCFG) (decls : List Command) (base : String) : DetCFG 
   if decls.isEmpty then g
   else if g.blocks.any fun (_, b) => b.transfer.targets.contains g.entry then
     let entry := Strata.Name.freshName (Std.HashSet.ofList g.labels) base
-    { entry, blocks := (entry, { cmds := decls, transfer := .goto g.entry .empty }) :: g.blocks }
+    { entry, blocks := (entry, { cmds := decls, transfer := .jump g.entry .empty }) :: g.blocks }
   else
     let (entryBlocks, rest) := g.blocks.partition (·.1 == g.entry)
     let entryBlocks := entryBlocks.map fun (lbl, blk) =>
@@ -612,8 +632,6 @@ def runStmtsRecTyped
         | .loop guard measure invariant body md => do
           let (changed, body') ← runStmtsRecTyped f (vt.push .empty) body
           return (changed, [.loop guard measure invariant body' md])
-        | .typeDecl _ _ =>
-          return (false, [s])  -- Type declarations pass through unchanged
         | .exit _ _ =>
           return (false, [s]))
     let (changed0, ss'') ← (runStmtsRecTyped f (vt.addInits sres) ss')
@@ -784,13 +802,14 @@ def runProgramUntilTyped
     (targetProcList : Option (List String) := .none)
     (cfgCmd : Option (TypeSpec.TypeScopes → Command → CoreTransformM (Option (List Command))) :=
       none)
+    (cfgBody : Option (Procedure → DetCFG → CoreTransformM (Bool × DetCFG)) := none)
   : CoreTransformM (Bool × Program) := do
   match maxIters with
   | some n =>
     let mut prog := p
     let mut anyChanged := false
     for _ in List.range n do
-      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd
+      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd cfgBody
       prog := prog'
       if changed then anyChanged := true
       if !changed then break
@@ -799,7 +818,7 @@ def runProgramUntilTyped
     let mut prog := p
     let mut anyChanged := false
     repeat
-      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd
+      let (changed, prog') ← runProgramTyped f prog targetProcList cfgCmd cfgBody
       prog := prog'
       if changed then anyChanged := true
       if !changed then break

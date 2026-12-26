@@ -40,22 +40,22 @@ datatype Big { MkBig(f1: Verdict, f2: Verdict, f3: Verdict, f4: Verdict, f5: Ver
 procedure SecondUnsat(x : Big)
   spec { requires [second_unsat]: Big..f2(x) == unsat(); }
 {
-  assert [holds_unsat]: Big..f2(x) == unsat();
-  assert [fails_unsat]: Big..f4(x) == sat();
+  check [holds_unsat]: Big..f2(x) == unsat();
+  check [fails_unsat]: Big..f4(x) == sat();
 };
 
 procedure SecondSat(x : Big)
   spec { requires [second_sat]: Big..f2(x) == sat(); }
 {
-  assert [holds_sat]: Big..f2(x) == sat();
-  assert [fails_sat]: Big..f4(x) == sat();
+  check [holds_sat]: Big..f2(x) == sat();
+  check [fails_sat]: Big..f4(x) == sat();
 };
 
 procedure SecondUnknown(x : Big)
   spec { requires [second_unknown]: Big..f2(x) == unknown(); }
 {
-  assert [holds_unknown]: Big..f2(x) == unknown();
-  assert [fails_unknown]: Big..f4(x) == sat();
+  check [holds_unknown]: Big..f2(x) == unknown();
+  check [fails_unknown]: Big..f4(x) == sat();
 };
 #end
 

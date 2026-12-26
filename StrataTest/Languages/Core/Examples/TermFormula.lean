@@ -70,29 +70,29 @@ function holds (@[cases] f : Formula) : bool
 procedure TestEval()
 spec { ensures true; }
 {
-  assert [add_neg]: eval(Add(Lit(3), Neg(Lit(2)))) == 1;
-  assert [lit]: eval(Lit(42)) == 42;
-  assert [neg_neg]: eval(Neg(Neg(Lit(5)))) == 5;
+  check [add_neg]: eval(Add(Lit(3), Neg(Lit(2)))) == 1;
+  check [lit]: eval(Lit(42)) == 42;
+  check [neg_neg]: eval(Neg(Neg(Lit(5)))) == 5;
 };
 
 procedure TestIte()
 spec { ensures true; }
 {
-  assert [ite_true]: eval(Ite(Lt(Lit(3), Lit(5)), Lit(10), Lit(20))) == 10;
-  assert [ite_false]: eval(Ite(Lt(Lit(5), Lit(3)), Lit(10), Lit(20))) == 20;
+  check [ite_true]: eval(Ite(Lt(Lit(3), Lit(5)), Lit(10), Lit(20))) == 10;
+  check [ite_false]: eval(Ite(Lt(Lit(5), Lit(3)), Lit(10), Lit(20))) == 20;
 };
 
 procedure TestFormula()
 spec { ensures true; }
 {
-  assert [eq_true]: holds(Eq(Lit(3), Add(Lit(1), Lit(2))));
-  assert [eq_false]: !holds(Eq(Lit(3), Lit(4)));
-  assert [lt_true]: holds(Lt(Lit(2), Lit(3)));
-  assert [le_refl]: holds(Le(Lit(5), Lit(5)));
-  assert [not_false]: holds(FNot(Lt(Lit(5), Lit(3))));
-  assert [and_true]: holds(FAnd(Le(Lit(0), Lit(1)), Le(Lit(1), Lit(2))));
-  assert [or_left]: holds(FOr(Lt(Lit(0), Lit(1)), Lt(Lit(5), Lit(3))));
-  assert [implies_vacuous]: holds(FImplies(Lt(Lit(5), Lit(3)), Eq(Lit(0), Lit(1))));
+  check [eq_true]: holds(Eq(Lit(3), Add(Lit(1), Lit(2))));
+  check [eq_false]: !holds(Eq(Lit(3), Lit(4)));
+  check [lt_true]: holds(Lt(Lit(2), Lit(3)));
+  check [le_refl]: holds(Le(Lit(5), Lit(5)));
+  check [not_false]: holds(FNot(Lt(Lit(5), Lit(3))));
+  check [and_true]: holds(FAnd(Le(Lit(0), Lit(1)), Le(Lit(1), Lit(2))));
+  check [or_left]: holds(FOr(Lt(Lit(0), Lit(1)), Lt(Lit(5), Lit(3))));
+  check [implies_vacuous]: holds(FImplies(Lt(Lit(5), Lit(3)), Eq(Lit(0), Lit(1))));
 };
 
 // --- Symbolic reasoning ---

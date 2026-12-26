@@ -92,7 +92,7 @@ procedure Sum(out sum : int)
       }
     }
   }
-  assert [sum_is_10]: sum == 10;
+  check [sum_is_10]: sum == 10;
 };
 #end
 
@@ -119,7 +119,7 @@ procedure Count(out i : int)
       i := int.add(i, 1);
     }
   }
-  assert [i_is_5]: i == 5;
+  check [i_is_5]: i == 5;
 };
 #end
 
@@ -144,7 +144,7 @@ procedure Sum(out sum : int)
   loop_0: {
     while (true) {
       if (int.le(i, 4)) {
-        assert [sum_le_10]: int.le(sum, 10);
+        check [sum_le_10]: int.le(sum, 10);
         sum := int.add(sum, i);
         i := int.add(i, 1);
       } else {
@@ -180,7 +180,7 @@ procedure Count(out i : int)
       i := int.add(i, 1);
     }
   }
-  assert [i_le_5]: int.le(i, 5);
+  check [i_le_5]: int.le(i, 5);
 };
 #end
 
@@ -199,7 +199,7 @@ program Core;
 procedure Real(x : int, out y : int)
 {
   assume (int.gt(x, 0));
-  assert [x_gt_1]: int.gt(x, 1);
+  check [x_gt_1]: int.gt(x, 1);
   y := 0;
   loop_0: {
     while (true) {
@@ -235,7 +235,7 @@ spec { ensures true; }
 procedure P (x : int)
 {
   call Q(x);
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 #end
 
@@ -258,7 +258,7 @@ spec { ensures [q_post]: int.gt(x, 100); }
 procedure P (x : int)
 {
   call Q(x);
-  assert [x_big]: int.gt(x, 200);
+  check [x_big]: int.gt(x, 200);
 };
 #end
 
@@ -283,7 +283,7 @@ procedure p ()
 {
   var a : int := 3;
   call q(inout a);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -305,7 +305,7 @@ procedure p ()
 {
   var a : int := 3;
   call q(inout a);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -329,7 +329,7 @@ procedure p ()
 {
   var a : int := 3;
   call q(inout a);
-  assert [ok]: int.ge(a, 0);
+  check [ok]: int.ge(a, 0);
 };
 #end
 
@@ -353,9 +353,9 @@ procedure g (out r : int)
 };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -378,9 +378,9 @@ procedure g (out r : int)
 };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -402,9 +402,9 @@ procedure g (out r : int)
 };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -431,22 +431,22 @@ procedure g (out r : int)
 procedure p (b : bool, out y : int, out x : int)
 {
   if (b) { call g(out y); x := 1; } else { x := 0; }
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 procedure q (b : bool, out y : int, out x : int)
 {
   if (b) { x := 0; } else { call g(out y); x := 1; }
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 procedure r (b : bool, out y : int)
 {
   if (b) { call g(out y); } else { y := 1; }
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 procedure s (b : bool, out y : int)
 {
   if (b) { y := 1; } else { call g(out y); }
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -467,22 +467,22 @@ procedure ext (out r : int);
 procedure p (b : bool, out y : int, out x : int)
 {
   if (b) { call ext(out y); assume [$__externalAssume_0]: true; x := 1; } else { x := 0; }
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 procedure q (b : bool, out y : int, out x : int)
 {
   if (b) { x := 0; } else { call ext(out y); assume [$__externalAssume_1]: true; x := 1; }
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 procedure r (b : bool, out y : int)
 {
   if (b) { call ext(out y); assume [$__externalAssume_2]: true; } else { y := 1; }
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 procedure s (b : bool, out y : int)
 {
   if (b) { y := 1; } else { call ext(out y); assume [$__externalAssume_3]: true; }
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -509,7 +509,7 @@ procedure g (out r : int)
 procedure p (x : real, out y : int)
 {
   if (real.gt(real.div(x, 0.0), 0.0)) { call g(out y); } else { y := 1; }
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -528,9 +528,9 @@ program Core;
 procedure g (out r : int);
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -566,9 +566,9 @@ spec { ensures true; }
 };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -594,9 +594,9 @@ procedure g (out r : int)
 spec { ensures true; };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -619,9 +619,9 @@ spec { ensures int.ge(r, 0); }
 };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -653,7 +653,7 @@ spec { ensures int.ge(r, 0); }
 procedure p (out y : int)
 {
   call g(1, out y);
-  assert [y_nonneg]: int.ge(y, 0);
+  check [y_nonneg]: int.ge(y, 0);
 };
 #end
 
@@ -674,9 +674,9 @@ opaque {
 };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -722,9 +722,9 @@ procedure g (out r : int)
 spec { ensures int.ge(r, 0); };
 procedure p (x : int, out y : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
   call g(out y);
-  assert [y_is_1]: y == 1;
+  check [y_is_1]: y == 1;
 };
 #end
 
@@ -746,7 +746,7 @@ program Core;
 procedure P (x : int)
 {
   assume [$__callElimAssume_user]: true;
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 #end
 
@@ -762,7 +762,7 @@ program Core;
 procedure P (x : int)
 {
   assume [$__callElimPre_user]: true;
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 #end
 
@@ -777,7 +777,7 @@ program Core;
 procedure P (x : int)
 spec { requires [$__insertLoopInvAssume_pre]: int.gt(x, 0); }
 {
-  assert [x_gt_1]: int.gt(x, 1);
+  check [x_gt_1]: int.gt(x, 1);
 };
 #end
 
@@ -792,7 +792,7 @@ program Core;
 axiom [$__loopElimAssume_ax]: true;
 procedure P (x : int)
 {
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 #end
 
@@ -809,7 +809,7 @@ procedure P (x : int)
 cfg entry {
   entry: {
     assume [$__callElimAssume_cfg]: true;
-    assert [x_pos]: int.gt(x, 0);
+    check [x_pos]: int.gt(x, 0);
     return;
   }
 };
@@ -836,7 +836,7 @@ spec { ensures r == x; }
 };
 procedure Main (x : int)
 {
-  assert [x_any]: int.ge(x, x);
+  check [x_any]: int.ge(x, x);
 };
 #end
 
@@ -877,7 +877,7 @@ procedure P (x : int)
 {
   var $__callElimAssume_t : int := 0;
   havoc $__callElimAssume_t;
-  assert [x_pos]: int.gt(int.add(x, $__callElimAssume_t), 0);
+  check [x_pos]: int.gt(int.add(x, $__callElimAssume_t), 0);
 };
 #end
 
@@ -905,7 +905,7 @@ procedure P (x : int)
   {
     i := int.add(i, 1);
   }
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 #end
 
@@ -933,7 +933,7 @@ procedure P (x : int)
   {
     i := int.add(i, 1);
   }
-  assert [x_pos]: int.gt(x, 0);
+  check [x_pos]: int.gt(x, 0);
 };
 #end
 

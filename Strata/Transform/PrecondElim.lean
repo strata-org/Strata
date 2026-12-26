@@ -13,11 +13,14 @@ public import Strata.Util.DecideProp
 import Strata.DL.Lambda.Preconditions
 import Strata.Languages.Core.Factory
 import Strata.Transform.TerminationCheck
+import Strata.Transform.AddedDeclPrefixes
 import Strata.Languages.Core.AbstractCalls
 import Strata.Languages.Core.AbstractionMarkers
 import Strata.Util.Tactics
 import Strata.Util.Name
 import Strata.Languages.Core.NameSets
+import Strata.Transform.Simplify.Expr
+import Strata.DL.Imperative.CFG
 
 /-! # Partial Function Precondition Elimination
 
@@ -37,7 +40,10 @@ in place of its lemmas.
 preconditions of any partial functions called within the body.
 4. For a recursive function `f` with preconditions `pre`, it declares a fresh
 function `f$unguarded` without a body and guards `f`'s body:
-`if pre(x̄) then body else f$unguarded(x̄)` (`guardRecBody`).
+`if pre(x̄) then body else f$unguarded(x̄)` (`guardRecBody`). When evaluating
+`pre` can unfold `f` again (`guardUnfoldsItself`), the guard is
+`forall _ : bool :: pre(x̄)` (`lazyGuard`), which denotes `pre(x̄)` (`lazyGuard_denote`) and
+which the partial evaluator does not unfold.
 5. The returned program consists only of total functions (no preconditions).
 
 A recursive function with preconditions means: its defining equation
@@ -126,7 +132,7 @@ private def Statement.addVarKeys (ks : Std.HashSet String) (s : Statement) :
   | .ite _ tss ess md =>
     Statements.addVarKeys (Statements.addVarKeys (addVarKeys ks md) tss) ess
   | .loop _ _ _ body md => Statements.addVarKeys (addVarKeys ks md) body
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => addVarKeys ks (Imperative.Stmt.getMetaData s)
+  | .cmd _ | .exit _ _ => addVarKeys ks (Imperative.Stmt.getMetaData s)
   termination_by structural s
 
 /-- `Statement.addVarKeys` on each statement of `ss`. -/
@@ -149,9 +155,9 @@ private def bodyVarKeys (p : Program) : Std.HashSet String :=
   let cmd (ks : Std.HashSet String) : Command → Std.HashSet String
     | .cmd c => addVarKeys ks c.getMetaData
     | .call _ _ _ md => addVarKeys ks md
-  let transfer (ks : Std.HashSet String) : Imperative.DetTransferCmd String Expression →
+  let transfer (ks : Std.HashSet String) : Imperative.TransferCmd String Expression →
       Std.HashSet String
-    | .condGoto _ _ _ md | .finish md => addVarKeys ks md
+    | .condGoto _ _ _ md | .finish md | .nondetGoto _ _ md => addVarKeys ks md
   p.decls.foldl (init := {}) fun ks d => match d with
     | .proc proc _ =>
       let ks := (proc.spec.preconditions.values ++ proc.spec.postconditions.values).foldl
@@ -219,7 +225,8 @@ def collectPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std.Ha
         | some pt => md.pushElem Imperative.MetaData.propertyType (.msg pt)
         | none => md
       let md' := md'.markGenerated generatedMark
-      let cmd := Imperative.CmdExt.cmd (.assert
+      -- A check-only assertion (`check`): the source does not state the precondition.
+      let cmd := Imperative.CmdExt.cmd (.check
         s!"{labelPrefix}_calls_{ob.funcName}_{globalIdx}" ob.obligation md')
       (ob.funcName, rawIdx, cmd :: acc)
   result.reverse
@@ -243,6 +250,7 @@ def collectCmdPrecondAssertCmds (F : @Lambda.Factory CoreLParams) (tyTaken : Std
   | .set x (.det e) md => collectPrecondAssertCmds F tyTaken e s!"set_{x.name}" md mark
   | .set _ .nondet _ => []
   | .assert l e md => collectPrecondAssertCmds F tyTaken e s!"assert_{l}" md mark
+  | .check l e md => collectPrecondAssertCmds F tyTaken e s!"assert_{l}" md mark
   | .assume l e md =>
     -- A precondition's assumption at a call: its assertion just before has these checks, and a
     -- free precondition is not checked at a call.
@@ -302,7 +310,7 @@ private def transformCFG (mark : Imperative.MetaDataElem.Field Expression)
     return if asserts.isEmpty then none else some (asserts ++ [cmd])
   let condAsserts := g'.blocks.map fun (_, b) => match b.transfer with
     | .condGoto e _ _ md => collectPrecondAssertCmds F tyTaken e "branch_cond" md (some mark)
-    | .finish _ => []
+    | .finish _ | .nondetGoto .. => []
   let numCondAsserts := (condAsserts.map List.length).sum
   incrementStat s!"{Stats.callSiteAssertsEmitted}" numCondAsserts
   countPrecondTyVarChecks Program.InternalNames.command condAsserts.flatten
@@ -325,7 +333,10 @@ def processCondition (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet St
 
 /-- Returns true if any statement in the list is an assert. -/
 private def hasAssert (stmts : List Statement) : Bool :=
-  stmts.any (fun s => match s with | .assert _ _ _ => true | _ => false)
+  stmts.any (fun s => match s with
+    | .assert _ _ _ | .check _ _ _ => true
+    | .assume .. | .cover .. | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..)
+    | .block .. | .ite .. | .loop .. | .exit .. => false)
 
 /-! ## Well-formedness lemmas -/
 
@@ -338,13 +349,14 @@ def mkWFLemmasStep (fns : List Function) (typeArgs : List TyIdentifier)
   | (hyps, names, lemmas), s =>
       match s with
       | .assume _ p _ => (p :: hyps, names, lemmas)
-      | .assert label q md =>
+      | .assert label q md | .check label q md =>
         let e := hyps.foldl (init := q) fun body p => LExpr.mkApp coreLoc boolImpliesOp [p, body]
         let name := Strata.Name.freshName names label
         let e := Lemma.forallAbstractingCalls fns typeArgs binders e
         (hyps, names.insert name,
           .lemma { name, typeArgs, e } md :: lemmas)
-      | _ => (hyps, names, lemmas)
+      | .cover .. | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block ..
+      | .ite .. | .loop .. | .exit .. => (hyps, names, lemmas)
 
 /--
 The well-formedness lemmas for the checks `stmts`, quantified over `binders` and
@@ -403,14 +415,15 @@ def mkContractWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet 
   let inouts := proc.header.getInoutParams.toList
   let atEntry (e : Expression.Expr) : Expression.Expr :=
     inouts.foldl (init := e) fun e (x, ty) =>
-      LExpr.substFvar e x (.fvar coreLoc (CoreIdent.mkOld x.name) (some ty))
+      LExpr.substFvar e x (.read coreLoc (CoreIdent.mkOld x.name) (some ty))
   let binders := proc.header.inputs.toList ++ proc.header.getOutputOnlyParams.toList ++
     inouts.map fun (x, ty) => (CoreIdent.mkOld x.name, ty)
   mkWFLemmas taken [] proc.header.typeArgs binders (contractCondStmts F tyTaken proc atEntry id)
 
 private def isAssume : Statement → Bool
   | .assume _ _ _ => true
-  | _ => false
+  | .assert .. | .check .. | .cover .. | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..))
+  | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => false
 
 /--
 The well-formedness procedure for a procedure's contract (`ContractWFMode.procedure`), and the
@@ -443,7 +456,7 @@ def mkContractWFProc (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet St
     (inouts.zip olds).map fun ((x, ty), n) => (x, ty, ⟨n, ()⟩)
   let subst (from_ : Expression.Ident → Expression.Ident) (e : Expression.Expr) :=
     entry.foldl (init := e) fun e (x, ty, x₀) =>
-      LExpr.substFvar e (from_ x) (.fvar coreLoc x₀ (some ty))
+      LExpr.substFvar e (from_ x) (.read coreLoc x₀ (some ty))
   let stmts := contractCondStmts F tyTaken proc (subst id) (subst fun x => CoreIdent.mkOld x.name)
   if !hasAssert stmts then none else
   -- Each check is named as `mkWFLemmas` names its lemma, and is not marked as inserted, so
@@ -452,9 +465,9 @@ def mkContractWFProc (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet St
     (init := (([] : List Statement), taken, ([] : List String)))
     fun (acc, names, labels) s =>
       match s with
-      | .assert label q md =>
+      | .check label q md =>
         let n := Strata.Name.freshName names label
-        (Statement.assert n q md :: acc, names.insert n, n :: labels)
+        (Statement.check n q md :: acc, names.insert n, n :: labels)
       | s => (s :: acc, names, labels)
   let body := (revStmts.dropWhile isAssume).reverse
   let wfName := Strata.Name.freshName names (Procedure.wfProcBaseName proc.header.name.name)
@@ -510,23 +523,125 @@ def mkFuncWFLemmas (F : @Lambda.Factory CoreLParams) (tyTaken : Std.HashSet Stri
     (taken : Std.HashSet String)
     (block : List Function) (func : Function) (md : Imperative.MetaData Expression) :
     List Decl :=
-  match mkFuncWFStmts F tyTaken func.name.name func.preconditions func.body md with
+  match mkFuncWFStmts F tyTaken func.name.name func.preconditions
+      (if Strata.DL.Util.FuncAttr.hasUnverified func.attr then none else func.body) md with
   | some stmts => mkWFLemmas taken block func.typeArgs func.inputs.toList stmts
   | none => []
+
+/-- Whether `e` is a selector (`L..tl`) chain, at least one selector long, applied to the
+    variable `x`. Once `x` is bound to a constructor application, such a term evaluates to a
+    strict subterm of it. -/
+def selectorsOf (F : @Lambda.Factory CoreLParams) (x : String) : Expression.Expr → Bool
+  | .app _ (.op _ s _) a =>
+    (F[s.name]?.bind (Strata.DL.Util.FuncAttr.findEvalIfConstr ·.attr)).isSome &&
+      match a with
+      | .read _ y _ => y.name == x
+      | a => selectorsOf F x a
+  | _ => false
+
+/-- The name of `h`'s `@[cases]` parameter, if it has one. -/
+def casesParam (h : Function) : Option String :=
+  (Strata.DL.Util.FuncAttr.findInlineIfConstr h.attr).bind fun i =>
+    h.inputs.toList[i]?.map (·.1.name)
+
+/-- Whether `args` are the parameters of `caller`, in order. -/
+def isOwnParams (caller : Function) (args : List Expression.Expr) : Bool :=
+  args.length == caller.inputs.length &&
+    (args.zip caller.inputs.toList).all fun
+      | (.read _ y _, (x, _)) => y.name == x.name
+      | _ => false
+
+/-- The full calls of functions of `block` in `e`, an expression of `caller`, each with
+    whether it is *shrinking*. The partial evaluator unfolds a call of a function with a
+    `@[cases]` parameter only when the argument there is a constructor application, and a
+    function without one only when all its arguments are values.
+    - A call of a function with a `@[cases]` parameter is shrinking when the argument there
+      is a selector chain applied to `caller`'s `@[cases]` parameter (`selectorsOf`): it
+      unfolds its callee at a strict subterm of `caller`'s `@[cases]` argument.
+    - A call of a function without a `@[cases]` parameter, in `caller`'s body (`inPre`
+      false), is shrinking when its arguments are not `caller`'s parameters
+      (`isOwnParams`): it unfolds its callee at other values than `caller`'s, and the
+      recursion of the bodies is bounded by the `decreases` measures. In a precondition
+      (`inPre`), no measure bounds it, so it is not shrinking.
+    Every other call is counted as possibly unfolding its callee at an argument as large as
+    `caller`'s. -/
+def blockCalls (F : @Lambda.Factory CoreLParams) (block : List Function)
+    (caller : Function) (inPre : Bool) : Expression.Expr → List (String × Bool)
+  | .app m fn arg =>
+    let here := match Lambda.getLFuncCall (LExpr.app m fn arg) with
+      | (.op _ g _, args) =>
+        match block.find? (·.name.name == g.name) with
+        | some h =>
+          if args.length != h.inputs.length then [] else
+          match Strata.DL.Util.FuncAttr.findInlineIfConstr h.attr with
+          | some i => match args[i]? with
+            | some a => [(g.name, (casesParam caller).any (selectorsOf F · a))]
+            | none => []
+          | none => [(g.name, !inPre && !isOwnParams caller args)]
+        | none => []
+      | _ => []
+    here ++ blockCalls F block caller inPre fn ++ blockCalls F block caller inPre arg
+  | .abs _ _ _ e | .quant _ _ _ _ _ e => blockCalls F block caller inPre e
+  | .ite _ c t e => blockCalls F block caller inPre c ++ blockCalls F block caller inPre t ++
+      blockCalls F block caller inPre e
+  | .eq _ a b => blockCalls F block caller inPre a ++ blockCalls F block caller inPre b
+  | _ => []
+
+/-- Whether evaluating the guard `pre` of `func`, a function of `block`, can unfold `func`
+    again without end: whether a chain of calls (`blockCalls`), starting in `pre` and
+    continuing through the preconditions and bodies of the functions it reaches, reaches
+    `func` and contains a call that is not shrinking. Then evaluating the guard at each
+    unfolding of `func` can unfold `func` again at an argument as large as its own, and the
+    term doubles each time. Only the calls of bodies are bounded, by the termination check
+    and the `decreases` measures, so a shrinking call in a body ends a chain, as the
+    termination check takes the recursion of the bodies to end, while a shrinking call in a
+    precondition continues it. A chain whose calls all shrink at a `@[cases]` parameter
+    ends, since each unfolds its callee at a strict subterm of its caller's argument.
+
+    The search runs over pairs of a function and whether the chain so far contains a call
+    that is not shrinking (the key `"1" ++ name` or `"0" ++ name`), from the key `""` of
+    `pre`. -/
+def guardUnfoldsItself (F : @Lambda.Factory CoreLParams) (block : List Function)
+    (func : Function) (pre : Expression.Expr) : Bool :=
+  let key (grown : Bool) (g : String) : String := (if grown then "1" else "0") ++ g
+  let preEdges (grown : Bool) (h : Function) (e : Expression.Expr) : List String :=
+    (blockCalls F block h true e).map fun (g, s) => key (grown || !s) g
+  let edges (grown : Bool) (h : Function) : List String :=
+    h.preconditions.flatMap (preEdges grown h ·.expr) ++
+      ((h.body.map (blockCalls F block h false)).getD []).filterMap fun (g, s) =>
+        if s then none else some (key true g)
+  let succs : Std.HashMap String (List String) := block.foldl (init := {}) fun m h =>
+    (m.insert (key false h.name.name) (edges false h)).insert (key true h.name.name)
+      (edges true h)
+  (Imperative.CFG.reachableFrom (succs.insert "" (preEdges false func pre)) "").contains
+    (key true func.name.name)
+
+/-- The guard of a recursive function whose guard unfolds the function itself
+    (`guardUnfoldsItself`): `forall _ : bool :: pre`. The binder hides the calls of `pre`
+    from the partial evaluator (`LExpr.eval`), which does not evaluate under a quantifier, so
+    unfolding the function in per-constructor axioms, symbolic evaluation or the path
+    explorer leaves its guard as it is. The guard denotes `pre` (`lazyGuard_denote`), because
+    `bool` is nonempty and `pre` does not mention the bound variable. The binder is named
+    `LExpr.lazyGuardBinder`, so that `Simplify.rewriteUp`, which `equalitySimplification` uses
+    to evaluate goals under binders and to drop quantifiers whose variable is unused, leaves
+    the guard as it is. -/
+def lazyGuard (pre : Expression.Expr) : Expression.Expr :=
+  LExpr.all default LExpr.lazyGuardBinder (some .bool) (LExpr.liftBVars 1 pre)
 
 /-- The definition of a recursive function `f` with preconditions `pre`, once they are
     stripped: `f`'s body becomes `if pre(x̄) then body else u(x̄)`, where `u`, named `name`,
     is a fresh bodiless function with `f`'s signature. Termination and the calls of `f`'s
     body are checked under `pre` only, so an unguarded definition could be inconsistent
     (`f(x) = f(x) + 1` under `pre = false`); the guarded one leaves `f` unspecified, as `u`,
-    outside `pre`. Returns `u` and the guarded `f`, or `none` when `f` has no precondition
-    or no body.
+    outside `pre`. With `lazy`, the guard is `lazyGuard pre`, which denotes `pre`. Returns
+    `u` and the guarded `f`, or `none` when `f` has no precondition or no body.
 
     The guarded `f` keeps `f.axioms`, which are empty here: Core's surface syntax gives a
     function no axioms, and the phases that derive per-constructor axioms from a body
     (`recursiveAxioms`, `symbolicEval`, `declObligations`, `symExec`) require
     `noPrecondsFromFuncs`, so they run only after the preconditions are stripped. -/
-def guardRecBody (name : String) (func : Function) : Option (Function × Function) :=
+def guardRecBody (lazy : Expression.Expr → Bool) (name : String) (func : Function) :
+    Option (Function × Function) :=
   match func.preconditions.map (·.expr), func.body with
   | q :: qs, some body =>
     let uName : CoreIdent := { func.name with name := name }
@@ -534,8 +649,9 @@ def guardRecBody (name : String) (func : Function) : Option (Function × Functio
       { func with name := uName, isRecursive := false, body := none, attr := #[],
                   axioms := [], preconditions := [], measure := none, lemmas := [] }
     let pre := qs.foldl (fun acc q => Imperative.HasBoolOps.and (P := Expression) acc q) q
-    let args := func.inputs.toList.map fun (x, ty) => LExpr.fvar default x (some ty)
-    let body' : Expression.Expr := .ite default pre body (LExpr.mkApp default u.opExpr args)
+    let guard := if lazy pre then lazyGuard pre else pre
+    let args := func.inputs.toList.map fun (x, ty) => LExpr.read default x (some ty)
+    let body' : Expression.Expr := .ite default guard body (LExpr.mkApp default u.opExpr args)
     some (u, { func with body := some body' })
   | _, _ => none
 
@@ -631,11 +747,19 @@ def transformStmt (mark : Imperative.MetaDataElem.Field Expression) (tyTaken : S
         (body' ++ invAssertsEnd ++ measureAssertsEnd ++ guardAssertsEnd) md])
   | .exit lbl md =>
     return (false, [.exit lbl md])
-  | .typeDecl _ _ =>
-    return (false, [s])  -- Type declarations pass through unchanged
   termination_by s.sizeOf
   decreasing_by all_goals term_by_mem
 end
+
+/-- `acc` followed by `ds`, except that with `tag` some block tag, `ds` goes before the
+    declarations that end `acc` and carry that tag: before the members of that procedure block
+    already placed. -/
+def insertBeforeRun (acc : Array Decl) (tag : Option String) (ds : List Decl) : Array Decl :=
+  match tag with
+  | none => acc ++ ds.toArray
+  | some _ =>
+    let n := acc.size - (acc.toList.reverse.takeWhile (·.procBlockTag? == tag)).length
+    acc.extract 0 n ++ ds.toArray ++ acc.extract n acc.size
 
 /-! ## Fresh labels for the inserted checks -/
 
@@ -706,11 +830,13 @@ def precondElim (p : Program) (contractWF : ContractWFMode := .lemmas)
   -- afresh and duplicates must surface as errors).
   let savedF ← getFactory
   try
-    -- The lemmas are named during the pass, apart from every name of the
-    -- program; the checks inserted in procedure bodies, marked by a key that no
-    -- check of the input carries, are renamed after it.
+    -- The lemmas and the bodiless copies of guarded recursive functions are named
+    -- during the pass, apart from every name of the program, the functions generated
+    -- for its datatypes included (`Program.takenNamesAndFuncs`); the checks inserted in
+    -- procedure bodies, marked by a key that no check of the input carries, are
+    -- renamed after it.
     let mark := insertedCheckKey p
-    let taken := Std.HashSet.ofList p.takenNames
+    let taken := Std.HashSet.ofList p.takenNamesAndFuncs
     let listed := Std.HashSet.ofList (p.decls.flatMap Decl.lemmaNames)
     let generatedWF := Std.HashSet.ofList <| p.decls.flatMap fun
       | .proc q _ => q.header.lemmas.filter (Procedure.isWFProcName q.header.name.name)
@@ -761,6 +887,7 @@ where
             | .abstract => pure (false, proc)
           setFactory F -- reset factory
           let mut wfDecls : List Decl := []
+          let mut hoist : Option String := none
           -- A full check requested on a clause would also make the solver check each check
           -- of `P$$wf` for reachability, which the lemmas do not ask: such a contract keeps
           -- its lemmas.
@@ -770,6 +897,7 @@ where
           match (if fullCheckClause then .lemmas else contractWF : ContractWFMode) with
           | .lemmas =>
             wfDecls := mkContractWFLemmas F tyTaken taken proc
+            hoist := d.procBlockTag?
             taken := taken.insertMany (wfDecls.map (·.name.name))
             incrementStat s!"{Stats.wfLemmasGenerated}" wfDecls.length
           | .procedure =>
@@ -782,8 +910,11 @@ where
                 (match wfProc.body with | .structured ss _ => ss.length | _ => 0)
           countPrecondTyVarChecks Program.InternalNames.decl wfDecls
           changed := changed || bodyChanged || !wfDecls.isEmpty
-          -- The lemmas or the WF procedure precede the procedure, which lists them.
-          acc := acc ++ wfDecls.toArray
+          -- The lemmas or the WF procedure precede the procedure, which lists them. The lemmas
+          -- of a member of a procedure block precede the whole block, so that they do not split
+          -- its run of members; the WF procedure carries the member's metadata, its block tag
+          -- among them, so it is a member too.
+          acc := insertBeforeRun acc hoist wfDecls
           let header := { proc'.header with
             lemmas := proc'.header.lemmas ++ wfDecls.flatMap fun d => d.names.map (·.name) }
           acc := acc.push (Decl.proc { proc' with header } md)
@@ -829,7 +960,7 @@ where
             Function)), taken)) fun (gs, t) func =>
           let name := Strata.Name.freshNameBy (fun n => t.contains n || F'[n]?.isSome)
             (t.size + F'.toArray.size) s!"{func.name.name}$unguarded"
-          match guardRecBody name func with
+          match guardRecBody (guardUnfoldsItself F' funcs func) name func with
           | some (u, func') => ((some u, func') :: gs, t.insert name)
           | none => ((none, func) :: gs, t)
         taken := taken''
@@ -872,6 +1003,12 @@ where
       remaining := rest
     return (changed, acc.toList, wfLabels.toList)
 
+/-- The prefixes precondition elimination records for its run from `p` to `out`
+    (`Program.addedDeclPrefixes`). The declarations it adds are its well-formedness lemmas and
+    procedures, named after the program's procedures, functions, lemmas and in-out parameters. -/
+def recordedPrefixes (p out : Program) : List String :=
+  Program.addedDeclPrefixes p out
+
 end PrecondElim
 
 /-- PrecondElim pipeline phase: generates well-formedness checks for
@@ -901,7 +1038,9 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
                          .noLoopMeasures, .staticSingleAssignment, .noNondetGuards,
                          .noProcedureContracts,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
-                         .noCFGCycles])
+                         .noCFGCycles, .opsResolved, .closedFunctionBodies,
+                         .typesWellKinded, .typesWellKindedAtDeclared,
+                         .triggerOpsInTriggers])
     (origin := some (generatedByMark PrecondElim.generatedMark))
     -- The preconditions instantiated at calls name the callee's type parameters that a call
     -- does not determine with `Lambda.precondTyVarPrefix`, apart from the program's names when
@@ -910,7 +1049,8 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
     -- on the program), so a run that only checks monomorphic calls (`int.safeDiv`) claims
     -- nothing a later run would find recorded and warn about. Its lemmas bind the type
     -- variables of abstracted calls with `abstractTyPrefix`, apart from the type variables in
-    -- scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records it.
+    -- scope in each lemma (`Lemma.forallAbstractingCalls`), so the pass only records it. It also
+    -- records `PrecondElim.recordedPrefixes`.
     fun prog => Transform.recordIdentPrefixes [abstractTyPrefix] prog <|
       Transform.withClaimedPrefixes "precondElim" [Lambda.precondTyVarPrefix] prog
         (fun free => do
@@ -922,7 +1062,8 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
           let named := before < tyVarChecks (← get)
           return (changed, if named then out.addIdentPrefixes [Lambda.precondTyVarPrefix] else out))
         -- The run's output already records the prefix when it named a type variable with it.
-        (recorded := fun _ _ => [])
+        (recorded := fun changed out => if changed then PrecondElim.recordedPrefixes prog out
+          else [])
 
 end Core
 

@@ -4,8 +4,9 @@
 exits with the number of failed suites. To add a test, add it to one of the
 suites or add a suite to the array.
 
-Requirements: `cbmc`, `goto-cc`, `goto-instrument`, `symtab2gb` and `z3` on
-`PATH`, and `lake build strataLaurel laurelToCBMC` done. The `cbmc` on `PATH`
+Requirements: Bash 4 or newer, GNU coreutils `timeout`, and `cbmc`,
+`goto-cc`, `goto-instrument`, `symtab2gb` and `z3` on `PATH`, with
+`lake build strataLaurel laurelToCBMC` done. The `cbmc` on `PATH`
 must be the version named in `patches/CBMC_VERSION`; on a mismatch the script
 fails, or prints `SKIP` and exits 0 when `CBMC_TESTS_SKIP_IF_MISSING=1`.
 
@@ -71,6 +72,13 @@ they are updated.
 
 ## Upstream compatibility probes
 
+`strings/CBMC9133Probe.lean` deliberately serializes the native string Contains
+and IndexOf built-ins, bypassing Strata's temporary rejections.
+`test_string_ops_e2e.sh` requires stock CBMC 6.11 to hit the known simplifier
+invariant from [diffblue/cbmc#9133](https://github.com/diffblue/cbmc/pull/9133).
+If CBMC accepts both applications, the suite fails intentionally and directs
+removal of both rejections before making the probe an ordinary positive test.
+
 `strings/CBMC9138Probe.lean` deliberately serializes direct assignments headed
 by the value-returning string concat, substring and replace built-ins, bypassing
 Strata's production `lowerStringAssigns` pass. `test_string_ops_e2e.sh` runs
@@ -82,6 +90,11 @@ If the probe starts succeeding, the suite fails intentionally. That means the
 configured CBMC includes the upstream fix, and the follow-up is to remove
 `LowerStringAssigns.lean` and its `Context.toJson` call, update the lowering
 shape guards, and turn the capability probe into an ordinary positive test.
+`lowerStringAssigns` runs before goto-instrument and therefore does not rewrite
+assignments instrumentation creates later. The string suite exercises
+`--apply-loop-contracts` for an integer decreases expression containing string
+built-ins. The structural contract suite does not exercise
+`--enforce-contract` or `--replace-call-with-contract` over strings.
 The `Str.Contains` and `Str.IndexOf` rejections, string-constant checks,
 quantifier policy and contract metadata checks are independent of #9138.
 
@@ -91,22 +104,25 @@ The files under `strings/tests/reject/` check that unsupported operations and
 string values fail with the known-limitation exit code 4 before CBMC runs.
 Malformed or ill-typed source remains a user error (code 1), while unexpected
 translation or serialization failures use the internal-error code 3. The suite
-pins the user-error distinction with an unresolved `exit` target. The
-rejected-input fixtures cover literal and symbolic `Str.Contains`, non-ASCII
-constants including one in
-an unread local initializer, raw `\u` sequences, covers that reach uninterpreted
-string operators, `Re.Loop` bounds outside the configured solver's range,
-lone-surrogate constants, and the direct `coreToGoto` route's structured-loop
-limitation.
+pins the user-error distinction with an unresolved `exit` target and pins the
+internal-error distinction with user data that copies a complete rejection
+diagnostic after a source-position delimiter. The rejected-input fixtures cover
+literal and symbolic `Str.Contains`, non-ASCII
+constants including one in an unread local initializer, raw `\u` sequences,
+cover procedures that apply uninterpreted string operators (including an
+operator unrelated to the cover condition), symbolic `Re.Loop` bounds in local
+and formal variables, literal bounds above `2^32 - 1`, lone-surrogate constants,
+and the direct `coreToGoto` route's structured-loop limitation.
 Direct Lean guards also cover `Str.IndexOf`, Core's outside-alphabet sentinel,
 unsupported universal and existential quantifier binders, cover procedures that
 must keep every axiom, and the same constant checks on both expression-translation
 routes. Rejection is deliberately syntactic and fail-closed: an unread local or
 an axiom retained for a cover is still translated and therefore still checked.
 The suite also checks that generated Laurel frame helpers with an unsupported
-universal `Field` binder stay uninterpreted with a warning on assertion-only
-routes, and that `--apply-loop-contracts` receives a scalar string decreases
-measure as one tuple component and produces the expected verdicts.
+universal `Field` binder stay uninterpreted with a warning when no procedure in
+the program has a `cover`, and that `--apply-loop-contracts` receives a scalar
+integer decreases measure over string built-ins as one tuple component and
+produces the expected verdicts.
 
 ## Skipped checks
 

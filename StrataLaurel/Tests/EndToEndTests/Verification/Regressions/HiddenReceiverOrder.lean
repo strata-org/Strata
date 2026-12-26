@@ -63,8 +63,8 @@ procedure callsIt() returns (r: int)
   var c: int := 0;
   var a: int := 0;
   assign c, a := writesFieldAndInout(c, bx);
-  assert c == 7;
-  assert a == 1;
+  check c == 7;
+  check a == 1;
   r := c + a
 };
 #end

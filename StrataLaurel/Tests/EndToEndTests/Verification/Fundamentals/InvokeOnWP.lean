@@ -9,12 +9,12 @@ import StrataLaurel.Tests.Util.TestLaurel
 open StrataTest.Util
 open Strata
 
--- `invokeOn` under `--vcgen wp`: a procedure is not checked against its own invokeOn
+-- `invokeOn` under `--vcgen uwp`: a procedure is not checked against its own invokeOn
 -- axiom, so `badPostcondition` stays unproved, as in the default mode (InvokeOn.lean).
 -- The diagnostics are those of the default mode.
 #eval testLaurelVerification
     (options := { verifyOptions :=
-      { Core.VerifyOptions.quiet with solver := "z3", vcgen := .wp } }) <|
+      { Core.VerifyOptions.quiet with solver := "z3", vcgen := .uwp } }) <|
 #strata
 program Laurel;
 procedure P(x: int): bool;
@@ -38,14 +38,14 @@ procedure needsPAndQsInvoke2(): int {
 procedure fireAxiomUsingPattern(x: int)
   opaque
 {
-  assert P(x)
+  check P(x)
 };
 
 procedure axiomDoesNotFireBecauseOfPattern(x: int)
   opaque
 {
-  assert Q(x)
-//^^^^^^^^^^^ error: assertion could not be proved
+  check Q(x)
+//^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure A(x: int, y: real): bool;
@@ -58,14 +58,14 @@ procedure AAndB(x: int, y: real)
 procedure invokeA(x: int, y :real)
   opaque
 {
-  assert A(x, y)
+  check A(x, y)
 };
 
 procedure invokeB(x: int, y :real)
   opaque
 {
-  assert B(y)
-//^^^^^^^^^^^ error: assertion could not be proved
+  check B(y)
+//^^^^^^^^^^ error: assertion could not be proved
 };
 
 procedure R(x: int): bool;

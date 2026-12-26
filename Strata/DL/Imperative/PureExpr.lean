@@ -25,6 +25,33 @@ structure PureExpr : Type (u + 1) where
   Ident   : Type
   /-- Decidable equality on identifiers. -/
   EqIdent : DecidableEq Ident
+  /-- The locations a command can write: Core's are variables; Cortex's also fields of
+   objects and elements of arrays. -/
+  Location : Type
+  /-- A variable is a location. -/
+  ofIdent : Ident → Location
+  /-- The variable a location is, if it is one. -/
+  toIdent? : Location → Option Ident
+  /-- Variables round-trip through locations. -/
+  toIdent?_ofIdent : ∀ x, toIdent? (ofIdent x) = some x := by intros; rfl
+  /-- Rename the variables a location mentions. -/
+  renameLoc : (Ident → Ident) → Location → Location
+  /-- Renaming a variable location renames its variable. -/
+  renameLoc_ofIdent : ∀ f x, renameLoc f (ofIdent x) = ofIdent (f x) := by intros; rfl
+  /-- Renaming a location renames the variable it is, if it is one. -/
+  toIdent?_renameLoc : ∀ f l, toIdent? (renameLoc f l) = (toIdent? l).map f := by intros; rfl
+  /-- The free variables of the subexpressions of a location (receivers, indices), not the
+      variable it is. -/
+  locFvars : Location → List Ident := fun _ => []
+  /-- A variable location mentions no variables besides its own. -/
+  locFvars_ofIdent : ∀ x, locFvars (ofIdent x) = [] := by intros; rfl
+  /-- Renaming a location renames the variables its subexpressions mention. -/
+  locFvars_renameLoc : ∀ f l, locFvars (renameLoc f l) = (locFvars l).map f := by intros; rfl
+  /-- A location that is a variable is that variable's location. -/
+  ofIdent_of_toIdent? : ∀ l x, toIdent? l = some x → l = ofIdent x := by
+    intro l x h; exact Option.some.inj h
+  /-- Decidable equality on locations. -/
+  EqLocation : DecidableEq Location := by infer_instance
   /-- Expressions -/
   Expr    : Type
   /-- Types -/
@@ -57,6 +84,52 @@ abbrev PureExpr.TypedExpr (P : PureExpr)  := P.Expr × P.Ty
 /-- `[DecidableEq P.Ident]` resolves to the bundled `PureExpr.EqIdent` field,
 keeping the term on a single instance across a proof. -/
 instance (P : PureExpr) : DecidableEq P.Ident := P.EqIdent
+
+instance (P : PureExpr) : DecidableEq P.Location := P.EqLocation
+
+/-- Apply `f` to the variables of a location. -/
+@[expose] def PureExpr.mapLocIdent (P : PureExpr) (f : P.Ident → P.Ident) (l : P.Location) :
+    P.Location :=
+  P.renameLoc f l
+
+/-- The variable of a location, as a list: empty for a location that is not a variable. -/
+@[expose] def PureExpr.locVars (P : PureExpr) (l : P.Location) : List P.Ident :=
+  (P.toIdent? l).toList
+
+attribute [simp] PureExpr.toIdent?_ofIdent PureExpr.renameLoc_ofIdent PureExpr.toIdent?_renameLoc
+  PureExpr.locFvars_ofIdent PureExpr.locFvars_renameLoc
+
+theorem PureExpr.ofIdent_inj (P : PureExpr) {x y : P.Ident} (h : P.ofIdent x = P.ofIdent y) :
+    x = y :=
+  Option.some.inj (by simpa [P.toIdent?_ofIdent] using congrArg P.toIdent? h)
+
+/-- A location is a variable or has no variable reading. -/
+theorem PureExpr.loc_cases (P : PureExpr) (l : P.Location) :
+    (∃ x, l = P.ofIdent x) ∨ P.toIdent? l = none := by
+  cases h : P.toIdent? l with
+  | none => exact .inr rfl
+  | some x => exact .inl ⟨x, P.ofIdent_of_toIdent? _ _ h⟩
+
+/-- Every variable a location mentions: the one it is, if it is one, and those of its
+subexpressions. -/
+@[expose] def PureExpr.locUses (P : PureExpr) (l : P.Location) : List P.Ident :=
+  P.locVars l ++ P.locFvars l
+
+@[simp] theorem PureExpr.locUses_ofIdent (P : PureExpr) (x : P.Ident) :
+    P.locUses (P.ofIdent x) = [x] := by
+  simp [PureExpr.locUses, PureExpr.locVars]
+
+@[simp] theorem PureExpr.locVars_ofIdent (P : PureExpr) (x : P.Ident) :
+    P.locVars (P.ofIdent x) = [x] := by
+  simp [PureExpr.locVars]
+
+@[simp] theorem PureExpr.locVars_mapLocIdent (P : PureExpr) (f : P.Ident → P.Ident)
+    (l : P.Location) : P.locVars (P.mapLocIdent f l) = (P.locVars l).map f := by
+  simp [PureExpr.locVars, PureExpr.mapLocIdent, P.toIdent?_renameLoc, Option.toList_map]
+
+@[simp] theorem PureExpr.mapLocIdent_ofIdent (P : PureExpr) (f : P.Ident → P.Ident) (x : P.Ident) :
+    P.mapLocIdent f (P.ofIdent x) = P.ofIdent (f x) := by
+  simp [PureExpr.mapLocIdent, P.renameLoc_ofIdent]
 
 /-! ## Type Classes for Expressions -/
 

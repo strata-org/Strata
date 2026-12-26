@@ -12,8 +12,7 @@ public section
 
 /-! # CFG to CProverGOTO Translation
 
-Translates an Imperative dialect CFG (deterministic basic blocks with string
-labels) into a flat array of CProverGOTO instructions.
+Translates an Imperative dialect CFG (basic blocks with string labels) into a flat array of CProverGOTO instructions.
 
 The existing `Stmt.toGotoInstructions` path translates structured statements
 directly to GOTO instructions, interleaving control-flow lowering (emitting
@@ -33,7 +32,7 @@ The following features are not yet supported via the CFG path, and would need
 to be addressed before it can fully replace the direct path:
 
 - **Source locations on control flow**: each jump carries the location of
-  its `DetTransferCmd`'s `MetaData`, but `StructuredToUnstructured.stmtsToBlocks`
+  its `TransferCmd`'s `MetaData`, but `StructuredToUnstructured.stmtsToBlocks`
   currently passes `MetaData.empty` when constructing transfer commands (the
   metadata from `ite`/`loop`/`block`/`exit` statements is discarded as `_md`).
   Once `stmtsToBlocks` propagates the metadata, this module picks it up.
@@ -42,7 +41,7 @@ to be addressed before it can fully replace the direct path:
   instruction (recognized by CBMC's DFCC). In the CFG, invariants are lowered
   to plain `assert` commands and measures are discarded entirely.
   To fix: `StructuredToUnstructured.stmtsToBlocks` (the `.loop` case) would
-  need to preserve invariants and measures in the `DetTransferCmd` (or in a
+  need to preserve invariants and measures in the `TransferCmd` (or in a
   side channel), and this module would need to emit them as named
   sub-expressions on the backward-edge GOTO, mirroring the logic in the
   `.loop` case of `Stmt.toGotoInstructions` in `ToCProverGOTO.lean`.
@@ -57,7 +56,15 @@ namespace Imperative
 open CProverGOTO
 open Std (Format format)
 
-/-- Translate a deterministic CFG whose blocks hold commands of type `C` to
+/-- `GOTO [guard] taken; GOTO fall` at `loc`: the two jumps, and their patches to `taken` and
+    `fall`. -/
+def emitBranch {T : Type} (guard : Expr) (taken fall : String) (loc : SourceLocation)
+    (trans : GotoTransform T) : GotoTransform T × Array (Nat × String) :=
+  let (trans, takenIdx) := emitCondGoto guard loc trans
+  let (trans, fallIdx) := emitUncondGoto loc trans
+  (trans, #[(takenIdx, taken), (fallIdx, fall)])
+
+/-- Translate a CFG whose blocks hold commands of type `C` to
     CProverGOTO instructions, translating each command with `cmdToGoto`.
 
     The translation processes blocks in the order they appear in `cfg.blocks`.
@@ -67,6 +74,8 @@ open Std (Format format)
     2. Translate each command with `cmdToGoto`
     3. Translate the transfer command, located at the transfer's metadata:
        - `condGoto c lt lf` → GOTO [!c] lf; GOTO lt (conditional + fallthrough)
+       - `nondetGoto lt lf` → GOTO [nondet] lt; GOTO lf, the guard a nondeterministic Boolean
+         as for a structured `if (*)`
        - `finish` → with `finishJumpsToEnd`, GOTO to the location after the
          last block, where the caller emits the function's exit; otherwise no
          instruction (the caller appends END_FUNCTION)
@@ -77,7 +86,7 @@ open Std (Format format)
 def detCFGToGotoTransformWith {P} {C : Type} [G : ToGoto P] [BEq P.Ident]
     (T : P.TyEnv) (functionName : String)
     (cmdToGoto : C → GotoTransform P.TyEnv → Except Format (GotoTransform P.TyEnv))
-    (cfg : CFG String (DetBlock String C P))
+    (cfg : CFG String (BasicBlock String C P))
     (loc : Nat := 0)
     (sourceText : Option String := none)
     (finishJumpsToEnd : Bool := false)
@@ -112,14 +121,15 @@ def detCFGToGotoTransformWith {P} {C : Type} [G : ToGoto P] [BEq P.Ident]
     | .condGoto cond lt lf md =>
       let jumpLoc := metadataToSourceLoc md functionName trans.sourceText
       let cond_expr ← G.toGotoExpr cond
-      -- Emit: GOTO [!cond] lf
-      let (trans', falseIdx) := emitCondGoto (Expr.not cond_expr) jumpLoc trans
+      let (trans', patches) := emitBranch (Expr.not cond_expr) lf lt jumpLoc trans
       trans := trans'
-      pendingPatches := pendingPatches.push (falseIdx, lf)
-      -- Emit: GOTO lt (unconditional)
-      let (trans', trueIdx) := emitUncondGoto jumpLoc trans
+      pendingPatches := pendingPatches ++ patches
+    | .nondetGoto lt lf md =>
+      let jumpLoc := metadataToSourceLoc md functionName trans.sourceText
+      let (trans', patches) := emitBranch
+        { id := .side_effect .Nondet, type := .Boolean, operands := [] : Expr } lt lf jumpLoc trans
       trans := trans'
-      pendingPatches := pendingPatches.push (trueIdx, lt)
+      pendingPatches := pendingPatches ++ patches
     | .finish md =>
       if finishJumpsToEnd then
         let jumpLoc := metadataToSourceLoc md functionName trans.sourceText
@@ -141,7 +151,7 @@ def detCFGToGotoTransformWith {P} {C : Type} [G : ToGoto P] [BEq P.Ident]
     does; a `finish` emits no instruction. -/
 def detCFGToGotoTransform {P} [G : ToGoto P] [BEq P.Ident]
     (T : P.TyEnv) (functionName : String)
-    (cfg : CFG String (DetBlock String (Cmd P) P))
+    (cfg : CFG String (BasicBlock String (Cmd P) P))
     (loc : Nat := 0)
     (sourceText : Option String := none)
     : Except Format (GotoTransform P.TyEnv) :=

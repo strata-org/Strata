@@ -14,14 +14,18 @@ import Strata.SimpleAPI
 /-! # What `--cel-mode gating` reports for facts, stopped runs and covers
 
 * `distinct` facts compare values without their metadata (`entryHolds'`). In `badDistinct` the
-  fact is false (`s3()` is `6`), so no run of the program exists: the lemma `lc` and the cover
-  `k` are `❓ unknown` (the lemma's declared obligation assumes the fact, so the declared-lemma
-  check does not show it false). In `goodDistinct` the fact holds, and `lc` is `❌ fail`.
+  fact is false (`s3()` is `6`), so no run of the program exists. The queries of the lemma `lc`
+  and the cover `k` read `sumTo`, which the encoder declares without its definition, so they are
+  asked again with it (`VCResult.reaskWithRecDefs`), which finds the facts inconsistent: `lc`
+  holds and `k`, which no run reaches, fails. A run under `--stop-on-first-error` does not ask
+  them again, since which termination checks of `sumTo` it asks depends on the back end
+  (`Program.definedRecFns`), and they stay `❓ unknown`. In `goodDistinct` the fact holds, and
+  `lc` is `❌ fail`.
 * Under `--stop-on-first-error` a run stops at the first result that does not pass as the VC
   check adjusted it (`VCResult.stopsRun`). In `lenCover` the solver answers the cover `c`
   `unknown` with a model the VC check confirms, so `c` passes and the run goes on to fail `a`,
   as without the flag. In `stopAfterDemoted` the VC check demotes the cover `k`, which the
-  solver answered `sat`, and the run stops at `k`.
+  solver answered `sat`, and the run stops at `k`, which stays `❓ unknown` on every back end.
 * A cover passes only when a path is shown to reach it with its condition true
   (`VCOutcome.coverPasses`): a proven validity alone, which holds as well when no path reaches
   the cover, does not pass it, in every `--cel-mode`. Its line, diagnostic and SARIF level then
@@ -64,7 +68,7 @@ rec function len (@[cases] xs : IntList) : int
 { if IntList..isNil(xs) then 0 else int.add(1, len(IntList..tl(xs))) };
 procedure P(x : int, xs : IntList) {
   @[fullCheck] cover [c]: int.gt(len(Cons(x, xs)), 6);
-  assert [a]: int.gt(x, 0);
+  check [a]: int.gt(x, 0);
 };
 #end
 
@@ -101,8 +105,8 @@ private def report (pgm : StrataDDM.SourcedProgram) (m : Core.CELMode)
 /--
 info: sumTo_terminates_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
 sumTo_terminates_1: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
-lc: ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false); passes false; SARIF Strata.Sarif.Level.error
-k: ❓ unknown (counterexample not confirmed); passes false; SARIF Strata.Sarif.Level.error
+lc: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+k: ❌ fail; passes false; SARIF Strata.Sarif.Level.error
 exit (some 2)
 -/
 #guard_msgs in
@@ -152,17 +156,16 @@ exit (some 2)
 #eval report loopCover .off ({ · with checkLevel := .full })
 
 /-! `lenCover` under `--stop-on-first-error` on the other back-end paths, each deciding the stop
-with `VCResult.stopsRun` of the result after the VC check. The incremental schedule passes `c`,
-which the VC check confirms, and stops at `a`, before `len`'s termination goals, which it takes
-later in session order; the lift then confirms neither `c` nor `a`, since a recursive
-definition's termination is not proved in the run, and the run exits 2. Four parallel workers stop
-as the sequential loop does. -/
+with `VCResult.stopsRun` of the result after the VC check. The incremental schedule checks
+`len`'s termination goals first, as the sequential loop does, since they and the lemma-like goals
+share the program's node, so the lift confirms `a`, and the run stops there and exits 2. Four
+parallel workers stop as the sequential loop does. -/
 
 /--
-info: len_terminates_0: ❓ not checked: the run stopped after a; passes false; SARIF Strata.Sarif.Level.warning
-len_body_calls_IntList..tl_0: ❓ not checked: the run stopped after a; passes false; SARIF Strata.Sarif.Level.warning
-c: ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run); passes false; SARIF Strata.Sarif.Level.error
-a: ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run); passes false; SARIF Strata.Sarif.Level.error
+info: len_terminates_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+len_body_calls_IntList..tl_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+c: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+a: ❌ fail; passes false; SARIF Strata.Sarif.Level.error
 exit (some 2)
 -/
 #guard_msgs in
@@ -186,7 +189,7 @@ program Core;
 procedure P() {
   var x : int := 1;
   cover [c]: x == 1;
-  assert [a]: x == 2;
+  check [a]: x == 2;
 };
 #end
 
@@ -221,8 +224,11 @@ c: ❓ unknown; passes false; SARIF Strata.Sarif.Level.note
 #guard_msgs in
 #eval reportBugFinding loopCover
 
-/-- The VC check demotes the cover `k` (the `distinct` fact is false), so `k` does not pass and
-    the run stops at it: `a` and `b`, which the stopped run did not ask, name `k`. -/
+/-- The `distinct` fact is false, so the cover `k` does not pass and the run stops at it: `a` and
+    `b`, which the stopped run did not ask, name `k`. The VC check demotes the solver's `sat`.
+    The query is not asked again with `sumTo`'s definition: under `--stop-on-first-error` the
+    termination checks of `sumTo` a run asks depend on the back end (the incremental schedule
+    reaches them after `k`), so no back end counts them (`Program.definedRecFns`). -/
 private def stopAfterDemoted :=
 #strata
 program Core;
@@ -233,8 +239,8 @@ function six () : int { 6 }
 distinct [bad]: [s3(), six()];
 procedure P(x : int) {
   cover [k]: true;
-  assert [a]: int.gt(x, 0);
-  assert [b]: int.ge(x, x);
+  check [a]: int.gt(x, 0);
+  check [b]: int.ge(x, x);
 };
 #end
 
@@ -252,8 +258,8 @@ exit (some 2)
 -- `stopAfterDemoted` on the incremental schedule: the goals it did not reach read the goal it
 -- stopped at, which is never one of them.
 /--
-info: sumTo_terminates_0: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
-sumTo_terminates_1: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
+info: sumTo_terminates_0: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
+sumTo_terminates_1: ✅ pass; passes true; SARIF Strata.Sarif.Level.none
 k: ❓ unknown (counterexample not confirmed); passes false; SARIF Strata.Sarif.Level.error
 a: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
 b: ❓ not checked: the run stopped after k; passes false; SARIF Strata.Sarif.Level.warning
@@ -345,10 +351,9 @@ code, the goal the not-checked results name as the one the run stopped after, an
 the goals of interest (for a parallel run, whose not-checked goals depend on timing, without
 the second). Every path decides the stop with `VCResult.stopsRun` of the checked
 result. The goals checked before the stop can differ: parallel workers finish the goals they
-took, and the incremental schedule takes goals in session order. In `lenCover` it reaches `a`
-before `len`'s termination goals, stops there, and the lift then confirms neither `c` nor `a`,
-since a recursive definition's termination is not proved in the run; the exit code is 2 on every
-path. -/
+took, and the incremental schedule takes goals in session order. In `lenCover` that order checks
+`len`'s termination goals before `a`, as the sequential loop does, so every path confirms `a`;
+the exit code is 2 on every path. -/
 
 /-- For `pgm` under `opts`, on each path: the exit code, the goal the run stopped after, and the
     lines of the goals `labels`. -/
@@ -373,7 +378,7 @@ private def paths (pgm : StrataDDM.SourcedProgram) (labels : List String)
 
 /--
 info: sequential: exit some 2, stopped after [], [c ✅ pass, a ❌ fail]
-incremental: exit some 2, stopped after [a], [c ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run), a ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
+incremental: exit some 2, stopped after [], [c ✅ pass, a ❌ fail]
 parallel: exit some 2, [c ✅ pass, a ❌ fail]
 -/
 #guard_msgs in
@@ -423,9 +428,9 @@ parallel: exit some 2, [c ❓ unknown (counterexample not confirmed)]
 #eval paths loopCover ["c"] ({ · with celMode := .gating, checkLevel := .full })
 
 /--
-info: sequential: exit some 2, stopped after [], [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false), k ❓ unknown (counterexample not confirmed)]
-incremental: exit some 2, stopped after [], [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false), k ❓ unknown (counterexample not confirmed)]
-parallel: exit some 2, [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false), k ❓ unknown (counterexample not confirmed)]
+info: sequential: exit some 2, stopped after [], [lc ✅ pass, k ❌ fail]
+incremental: exit some 2, stopped after [], [lc ✅ pass, k ❌ fail]
+parallel: exit some 2, [lc ✅ pass, k ❌ fail]
 -/
 #guard_msgs in
 #eval paths badDistinct ["lc", "k"] ({ · with celMode := .gating })
@@ -436,7 +441,7 @@ program Core;
 procedure P(x : int) {
   @[contractGuardOff] assume [h]: int.gt(x, 0);
   @[provenance = "$__contractGuardOff:0-0"] x := int.add(x, 1);
-  @[contractGuardOff] assert [a]: int.gt(x, 1);
+  @[contractGuardOff] check [a]: int.gt(x, 1);
 };
 #end
 

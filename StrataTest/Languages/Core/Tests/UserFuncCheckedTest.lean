@@ -34,7 +34,7 @@ function barTest3(y : int) : int { if barTest2(y) then barTest1(y) else 0 }
 function polyId<a>(y : a) : a { y }
 
 procedure fooProc(a : int) {
-  assert [barEq]: int.ge(barTest3(a), 0);
+  check [barEq]: int.ge(barTest3(a), 0);
 };
 #end
 

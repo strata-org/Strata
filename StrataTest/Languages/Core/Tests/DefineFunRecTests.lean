@@ -82,7 +82,7 @@ procedure test_sum_counterexample (a : nat, b : nat) spec {
   ensures nat.toInt(b) == 0;
 }
 {
-  assert [b_is_zero]: nat.toInt(b) == 0;
+  check [b_is_zero]: nat.toInt(b) == 0;
 };
 
 #end
@@ -259,13 +259,13 @@ rec function sumLens (@[cases] xss : LL) : int
 procedure P(xss : LL)
 spec { requires xss == LCons(Nil(), LNil()); }
 {
-  assert [onlyOuter]: sumLens(xss) == 0;
+  check [onlyOuter]: sumLens(xss) == 0;
 };
 
 procedure Both(xs : IntList, xss : LL)
 spec { requires listLen(xs) == 0; requires xss == LCons(Nil(), LNil()); }
 {
-  assert [both]: sumLens(xss) == listLen(xs);
+  check [both]: sumLens(xss) == listLen(xs);
 };
 #end
 
@@ -276,7 +276,17 @@ spec { requires listLen(xs) == 0; requires xss == LCons(Nil(), LNil()); }
       recursiveFnsAsDefineFunRec := true, proceduresToVerify := some ["P"] }
   "onlyOuter"
 
+-- A run of only some procedures keeps the termination checks of the recursive functions they
+-- reach, so each run below checks them too.
 /-- info:
+Obligation: listLen_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: sumLens_terminates_0
+Property: assert
+Result: ✅ pass
+
 Obligation: onlyOuter
 Property: assert
 Result: ✅ pass-/
@@ -287,6 +297,14 @@ Result: ✅ pass-/
                   proceduresToVerify := some ["P"] })
 
 /-- info:
+Obligation: listLen_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: sumLens_terminates_0
+Property: assert
+Result: ✅ pass
+
 Obligation: both
 Property: assert
 Result: ✅ pass-/
@@ -318,11 +336,19 @@ function isOdd (@[cases] n : MyNat) : bool
 procedure Q(n : MyNat)
 spec { requires n == Succ(Succ(Zero())); }
 {
-  assert [twoEven]: isEven(n);
+  check [twoEven]: isEven(n);
 };
 #end
 
 /-- info:
+Obligation: isEven_terminates_0
+Property: assert
+Result: ✅ pass
+
+Obligation: isOdd_terminates_0
+Property: assert
+Result: ✅ pass
+
 Obligation: twoEven
 Property: assert
 Result: 🚨 SMT Encoding Error! recursiveFnsAsDefineFunRec: 'isOdd' and 'isEven' are mutually recursive; define-funs-rec is not supported yet.-/

@@ -76,7 +76,7 @@ procedure Test() spec { ensures true; }
 {
   var r : List int;
   call MkCons(1, out r);
-  assert List..isCons(r);
+  check List..isCons(r);
 };
 #end
 

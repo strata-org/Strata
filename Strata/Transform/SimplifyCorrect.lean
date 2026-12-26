@@ -44,7 +44,7 @@ exiting run of a structured body has a counterpart in the simplified body, with 
 assertions (same label, metadata and truth) and the same assumptions, and final stores that
 agree on every live name. Assertion validity on the simplified body therefore carries back
 to the original one (`sweptBody_assertValid`). These need the factory to bring in only its own
-operators (`Lambda.Factory.OpsClosed`), under which the simplified body is well-formed
+operators (`Lambda.FactoryG.OpsClosed`), under which the simplified body is well-formed
 (`sweptBody_wf`). The phase installs the simplified body only when it passes its check and keeps
 the body otherwise, and that checked body over-approximates the body's traces with no condition
 on the factory's operators, since the check itself makes the installed body well-formed
@@ -69,21 +69,21 @@ public section
 
 /-! ## The theorem -/
 
-/-- Under `Lambda.Factory.OpsClosed`, the simplified body's entry environment is well-formed
+/-- Under `Lambda.FactoryG.OpsClosed`, the simplified body's entry environment is well-formed
     wherever the body's is: the simplified body is def-use well-formed from the entry store and
     annotated for the restricted entry typing, which the entry store conforms to
     (`sweptBody_wf`). -/
 private theorem sweptBody_entryWF (params : Core.Logic.InitEnvWFParams) (base : Ctx)
     (proc : Procedure) (Γ : VarTyping Expression) (hfresh : base.Fresh)
-    (hlaws : Lambda.Factory.EvalSoundWF base.factory)
-    (hclosed : Lambda.Factory.OpsClosed base.factory) {ss : List Statement}
+    (hlaws : Lambda.FactoryG.EvalSoundWF base.factory)
+    (hclosed : Lambda.FactoryG.OpsClosed base.factory) {ss : List Statement}
     (hbwf : BodyWF base.factory Γ ss) {ρ₀ : Imperative.Env Expression}
     (hwf : Core.Logic.BlockInitEnvWF params ss ρ₀) (hrel : EntryRel base.factory Γ ss ρ₀ ρ₀) :
     Core.Logic.BlockInitEnvWF params (sweptBody base proc ss) ρ₀ := by
   obtain ⟨-, hF, hst0⟩ := hrel
   obtain ⟨⟨hnc, hss⟩, -⟩ := id hbwf
   have hok := (hbwf.restrict hwf.defUseOk hwf.defsUndefined).2
-  obtain ⟨hfwf, hfstep⟩ : Lambda.Factory.EvalSoundWF base.foldFactory :=
+  obtain ⟨hfwf, hfstep⟩ : Lambda.FactoryG.EvalSoundWF base.foldFactory :=
     hfresh.1 ▸ evalSoundWF_withoutInline hlaws
   have hb : ∀ x ∈ Block.entryVars ss, (ρ₀.store x).isSome := fun x hx => by
     simp only [Block.entryVars, List.mem_filter, decide_eq_true_eq] at hx
@@ -103,12 +103,12 @@ private theorem sweptBody_entryWF (params : Core.Logic.InitEnvWFParams) (base : 
 
 /-- The traces of a body are over-approximated by those of its simplified body, given that the
     simplified body's entry environment is well-formed wherever the body's is. Both the proof
-    from `Lambda.Factory.OpsClosed` (`sweptBody_overapproximatesTraces`) and the proof from the
+    from `Lambda.FactoryG.OpsClosed` (`sweptBody_overapproximatesTraces`) and the proof from the
     phase's check (`checkedBody_overapproximatesTraces`) supply that. -/
 private theorem sweptBody_over_of_entryWF (π : String → Option Procedure)
     (params : Core.Logic.InitEnvWFParams) (base : Ctx) (proc : Procedure)
     (Γ : VarTyping Expression) (hfresh : base.Fresh)
-    (hlaws : Lambda.Factory.EvalSoundWF base.factory)
+    (hlaws : Lambda.FactoryG.EvalSoundWF base.factory)
     (ss₀ : List Statement)
     (hout : ∀ ρ₀, BodyWF base.factory Γ ss₀ → Core.Logic.BlockInitEnvWF params ss₀ ρ₀ →
       EntryRel base.factory Γ ss₀ ρ₀ ρ₀ →
@@ -128,7 +128,7 @@ private theorem sweptBody_over_of_entryWF (π : String → Option Procedure)
   have hst := hst.restrict
   have hT' := Option.some.inj hT
   subst hT'
-  obtain ⟨hfwf, hfstep⟩ : Lambda.Factory.EvalSoundWF base.foldFactory :=
+  obtain ⟨hfwf, hfstep⟩ : Lambda.FactoryG.EvalSoundWF base.foldFactory :=
     hfresh.1 ▸ evalSoundWF_withoutInline hlaws
   obtain ⟨σ₀, M⟩ := ρ₀
   have hC : WellFormedStore σ₀ M := hwf.storeWellDefined
@@ -174,7 +174,7 @@ private theorem sweptBody_over_of_entryWF (π : String → Option Procedure)
 /-- **The Simplify phase over-approximates the traces of a body.** For a body in the
     fragment whose expressions are typed under the entry typing `Γ` (`BodyWF`), simplified
     from a fresh context (`Ctx.Fresh`) whose factory meets the conditions of evaluator
-    soundness (`Lambda.Factory.EvalSoundWF`, which `Core.programFactory_evalSoundWF` gives
+    soundness (`Lambda.FactoryG.EvalSoundWF`, which `Core.programFactory_evalSoundWF` gives
     program factories), from any entry environment the gate admits whose store gives the
     body's entry variables their `Γ` types (`EntryRel`):
     * every finite trace of the body has a trace of the simplified body related by
@@ -195,7 +195,7 @@ private theorem sweptBody_over_of_entryWF (π : String → Option Procedure)
     anything but its outputs and its own locals, so no global or input the body writes can be
     read after it.
 
-    `hclosed` says the factory brings in only its own operators (`Lambda.Factory.OpsClosed`,
+    `hclosed` says the factory brings in only its own operators (`Lambda.FactoryG.OpsClosed`,
     which `Core.programFactory_opsClosed` gives program factories): a function body mentions
     only functions of the factory, and a concrete evaluator returns only operators of the
     factory or of its arguments. The gate declares every function of the factory
@@ -204,8 +204,8 @@ private theorem sweptBody_over_of_entryWF (π : String → Option Procedure)
 theorem sweptBody_overapproximatesTraces (π : String → Option Procedure)
     (params : Core.Logic.InitEnvWFParams) (base : Ctx) (proc : Procedure)
     (Γ : VarTyping Expression) (hfresh : base.Fresh)
-    (hlaws : Lambda.Factory.EvalSoundWF base.factory)
-    (hclosed : Lambda.Factory.OpsClosed base.factory)
+    (hlaws : Lambda.FactoryG.EvalSoundWF base.factory)
+    (hclosed : Lambda.FactoryG.OpsClosed base.factory)
     (ss₀ : List Statement) :
     OverapproximatesTracesUptoWhen (Trace.WeakensAssumes Imperative.BigStep.evalInterp)
       (EntryRel base.factory Γ ss₀) (EnvAgreeOnLive (procLive proc))
@@ -222,8 +222,8 @@ theorem sweptBody_overapproximatesTraces (π : String → Option Procedure)
 theorem sweptBody_assertValid (π : String → Option Procedure)
     (params : Core.Logic.InitEnvWFParams) (base : Ctx) (proc : Procedure)
     (Γ : VarTyping Expression) (hfresh : base.Fresh)
-    (hlaws : Lambda.Factory.EvalSoundWF base.factory)
-    (hclosed : Lambda.Factory.OpsClosed base.factory)
+    (hlaws : Lambda.FactoryG.EvalSoundWF base.factory)
+    (hclosed : Lambda.FactoryG.OpsClosed base.factory)
     (ss₀ : List Statement) (hwf : BodyWF base.factory Γ ss₀)
     {aid : AssertId Expression}
     (hvalid : AssertValidOnTracesWhen (Core.Logic.EventLang.coreBlock π) evalInterp
@@ -248,7 +248,7 @@ theorem sweptBody_assertValid (π : String → Option Procedure)
 theorem checkedBody_overapproximatesTraces (π : String → Option Procedure)
     (params : Core.Logic.InitEnvWFParams) (base : Ctx) (proc : Procedure)
     (Γ : VarTyping Expression) (hfresh : base.Fresh)
-    (hlaws : Lambda.Factory.EvalSoundWF base.factory)
+    (hlaws : Lambda.FactoryG.EvalSoundWF base.factory)
     (ss₀ : List Statement) :
     OverapproximatesTracesUptoWhen (Trace.WeakensAssumes Imperative.BigStep.evalInterp)
       (EntryRel base.factory Γ ss₀) (EnvAgreeOnLive (procLive proc))
@@ -280,7 +280,7 @@ theorem checkedBody_overapproximatesTraces (π : String → Option Procedure)
 theorem checkedBody_assertValid (π : String → Option Procedure)
     (params : Core.Logic.InitEnvWFParams) (base : Ctx) (proc : Procedure)
     (Γ : VarTyping Expression) (hfresh : base.Fresh)
-    (hlaws : Lambda.Factory.EvalSoundWF base.factory)
+    (hlaws : Lambda.FactoryG.EvalSoundWF base.factory)
     (ss₀ : List Statement) (hwf : BodyWF base.factory Γ ss₀)
     {aid : AssertId Expression}
     (hvalid : AssertValidOnTracesWhen (Core.Logic.EventLang.coreBlock π) evalInterp
@@ -305,7 +305,7 @@ theorem checkedBody_assertValid (π : String → Option Procedure)
 theorem checkedBody_triple (π : String → Option Procedure)
     (params : Core.Logic.InitEnvWFParams) (base : Ctx) (proc : Procedure)
     (Γ : VarTyping Expression) (hfresh : base.Fresh)
-    (hlaws : Lambda.Factory.EvalSoundWF base.factory)
+    (hlaws : Lambda.FactoryG.EvalSoundWF base.factory)
     (ss₀ : List Statement) (hwf : BodyWF base.factory Γ ss₀)
     {Pre Post Post' : Imperative.Env Expression → Prop}
     (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = base.factory)
@@ -383,7 +383,7 @@ theorem simplifyPhase_over {program out : Program} {s s' : Transform.CoreTransfo
         (simplifyProcedure base q).body =
           .structured (checkedBody base (simplifySpec base q) ss) opq ∧
         ∀ (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams)
-          (Γ : VarTyping Expression), Lambda.Factory.EvalSoundWF base.factory →
+          (Γ : VarTyping Expression), Lambda.FactoryG.EvalSoundWF base.factory →
           OverapproximatesTracesUptoWhen (Trace.WeakensAssumes Imperative.BigStep.evalInterp)
             (EntryRel base.factory Γ ss) (EnvAgreeOnLive (procLive (simplifySpec base q)))
             (Core.Logic.EventLang.coreBlock π) (Core.Logic.EventLang.coreBlock π)

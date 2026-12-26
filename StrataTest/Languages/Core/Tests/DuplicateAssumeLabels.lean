@@ -29,7 +29,7 @@ spec {
   assume [test]: int.ge(n, 2);
   assume [test]: int.ge(n, 0);
   result := int.add(n, n);
-  assert [after_double_internal]: int.ge(result, 4);
+  check [after_double_internal]: int.ge(result, 4);
 };
 #end
 

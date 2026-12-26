@@ -26,8 +26,8 @@ program Laurel;
 
 procedure transparentWithAssert(): int
 {
-  assert false;
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false;
+//^^^^^^^^^^^ error: assertion does not hold
   return 0
 };
 
@@ -36,6 +36,6 @@ procedure caller()
   opaque
 {
   var x: int := transparentWithAssert();
-  assert x == 0
+  check x == 0
 };
 #end

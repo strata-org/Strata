@@ -41,7 +41,7 @@ procedure runAll() entry
   try {
     binderShadowsInput(1)
   } catch err {
-    assert err#code == 5
+    check err#code == 5
   }
 };
 #end
@@ -71,7 +71,7 @@ procedure runAll() entry
   try {
     var n: int := shortFormThrows()
   } catch err {
-    assert err#code == 5
+    check err#code == 5
   }
 };
 #end

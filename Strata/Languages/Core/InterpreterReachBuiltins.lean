@@ -567,7 +567,7 @@ private theorem computableOp_of_wf :
 theorem computableOp_of_builtin {fn : LFunc CoreLParams} (h : fn ∈ Core.Factory.toArray)
     (hn : isComputableBuiltinFn fn = true) : ComputableOp fn := by
   obtain ⟨wf, hwf, rfl⟩ :=
-    Array.mem_map.mp (Lambda.Factory.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) h)
+    Array.mem_map.mp (Lambda.FactoryG.ofArray_mem (a := Core.WFFactoryArray.map (·.func)) h)
   exact computableOp_of_wf wf (Array.mem_def.mp hwf) hn
 
 end

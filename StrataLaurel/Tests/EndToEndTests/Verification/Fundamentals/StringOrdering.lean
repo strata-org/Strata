@@ -61,12 +61,12 @@ above is not a constant `true`. -/
 #strata
 program Laurel;
 procedure p() opaque {
-  assert "a" < "b";
-  assert "ab" < "abc";
-  assert "A" < "a";
-  assert "a" <= "a";
-  assert "b" > "a";
-  assert "a" >= "a"
+  check "a" < "b";
+  check "ab" < "abc";
+  check "A" < "a";
+  check "a" <= "a";
+  check "b" > "a";
+  check "a" >= "a"
 };
 #end
 
@@ -76,8 +76,8 @@ procedure p() opaque {
 #strata
 program Laurel;
 procedure p() opaque {
-  assert "b" < "a"
-//^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check "b" < "a"
+//^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -93,10 +93,10 @@ function would not have. §2.5 in particular relates `<` to `^`: it needs
 #strata
 program Laurel;
 procedure p(a: string) opaque {
-  assert !(a < a);
-  assert a <= a;
-  assert !(a > a);
-  assert a >= a
+  check !(a < a);
+  check a <= a;
+  check !(a > a);
+  check a >= a
 };
 #end
 
@@ -109,8 +109,8 @@ polymorphic equality to agree on the same sort. -/
 #strata
 program Laurel;
 procedure p(a: string, b: string) opaque {
-  assert (a < b) ==> (a <= b);
-  assert (a <= b) == ((a < b) | (a == b))
+  check (a < b) ==> (a <= b);
+  check (a <= b) == ((a < b) | (a == b))
 };
 #end
 
@@ -124,8 +124,8 @@ outside, so a future change to the swap cannot pass silently. -/
 #strata
 program Laurel;
 procedure p(a: string, b: string) opaque {
-  assert (a > b) == (b < a);
-  assert (a >= b) == (b <= a)
+  check (a > b) == (b < a);
+  check (a >= b) == (b <= a)
 };
 #end
 
@@ -149,7 +149,7 @@ procedure p(x: string, y: string)
   opaque
 {
   var z: string := smaller(x, y);
-  assert z <= y
+  check z <= y
 };
 #end
 
@@ -160,7 +160,7 @@ extension of itself by a non-empty suffix. -/
 #strata
 program Laurel;
 procedure p(a: string) opaque {
-  assert a < (a ^ "x")
+  check a < (a ^ "x")
 };
 #end
 
@@ -175,7 +175,7 @@ because they are the laws that distinguish a real order from a UF.
 #strata
 program Laurel;
 procedure p(a: string, b: string) opaque {
-  assert (a < b) ==> !(b < a)
+  check (a < b) ==> !(b < a)
 };
 #end
 
@@ -185,7 +185,7 @@ procedure p(a: string, b: string) opaque {
 #strata
 program Laurel;
 procedure p(a: string, b: string) opaque {
-  assert (a < b) | (b < a) | (a == b)
+  check (a < b) | (b < a) | (a == b)
 };
 #end
 
@@ -195,7 +195,7 @@ procedure p(a: string, b: string) opaque {
 #strata
 program Laurel;
 procedure p(a: string, b: string, c: string) opaque {
-  assert ((a < b) & (b < c)) ==> (a < c)
+  check ((a < b) & (b < c)) ==> (a < c)
 };
 #end
 
@@ -212,8 +212,8 @@ strings. All four hold under the DEFAULT solver.
 #strata
 program Laurel;
 procedure p(a: string, b: string) opaque {
-  assert (a < b) ==> (b < a)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (a < b) ==> (b < a)
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -226,8 +226,8 @@ congruence-only encoding could not report this. -/
 #strata
 program Laurel;
 procedure p(a: string, b: string) opaque {
-  assert (a < b) | (b < a)
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (a < b) | (b < a)
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -240,8 +240,8 @@ anything about `^` in general. -/
 #strata
 program Laurel;
 procedure p(a: string) opaque {
-  assert a < (a ^ "")
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check a < (a ^ "")
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -254,8 +254,8 @@ Control for §2.3's second assert: the swap is on `Str.Le`, not `Str.Lt`, so
 #strata
 program Laurel;
 procedure p(a: string, b: string) opaque {
-  assert (a >= b) == (b < a)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (a >= b) == (b < a)
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -277,7 +277,7 @@ procedure smaller(a: string, b: string) returns (r: string)
 procedure p(x: string, y: string) opaque {
   var z: string := smaller(x, y);
 //                 ^^^^^^^^^^^^^ error: precondition does not hold
-  assert z <= y
+  check z <= y
 };
 #end
 
@@ -293,9 +293,9 @@ type parameter of the enclosing procedure is one fixed type, not any of theirs.
 #strata
 program Laurel;
 procedure p(x: int, y: int, u: real, v: real) opaque {
-  assert (x > y) == (y < x);
-  assert (u >= v) == (v <= u);
-  assert (x <= x) & (u <= u)
+  check (x > y) == (y < x);
+  check (u >= v) == (v <= u);
+  check (x <= x) & (u <= u)
 };
 #end
 
@@ -307,6 +307,6 @@ program Laurel;
 procedure f<T>(a: T, b: T) : bool { return a > b };
 //                                         ^^^^^ error: no overload of '$gt' matches the argument types
 procedure p() opaque {
-  assert true
+  check true
 };
 #end

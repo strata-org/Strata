@@ -27,16 +27,24 @@ def typeTagOf (e : Expr) : Expr :=
   mkApp (.op Core.coreLoc ⟨tagAccessor, ()⟩
     (some (.arrow (tcon compositeTy) (tcon typeTagTy)))) [e]
 
-partial def arrayTysIn (t : LMonoTy) : List LMonoTy :=
+mutual
+/-- The array types that `t` mentions, `t` itself included, outermost first. -/
+@[expose] def arrayTysIn (t : LMonoTy) : List LMonoTy :=
   match t with
-  | .tcons _ args => (if (arrayElem? t).isSome then [t] else []) ++ args.flatMap arrayTysIn
+  | .tcons _ args => (if (arrayElem? t).isSome then [t] else []) ++ arrayTysInList args
   | _ => []
+
+/-- The array types that the types of a list mention, in `arrayTysIn`'s order. -/
+@[expose] def arrayTysInList : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => arrayTysIn t ++ arrayTysInList ts
+end
 
 def arrayTypes (p : UnorderedProgram) : List LMonoTy :=
   let ty := fun (t : LTy) => match t with | .forAll _ m => arrayTysIn m
   let elem := fun (t : LTy) => match t with | .forAll _ m => arrayTy m :: arrayTysIn m
   let params := fun (ps : List (Core.Expression.Ident × LTy)) => ps.flatMap (ty ·.2)
-  let base : Imperative.Cmd Core.Expression → List LMonoTy := fun
+  let base : Imperative.Cmd CortexExpression → List LMonoTy := fun
     | .init _ t _ _ => ty t
     | _ => []
   let cmd : IRCmd → List LMonoTy := fun
@@ -57,6 +65,27 @@ def descendants (p : UnorderedProgram) (arrays : List LMonoTy) (t : TypeName) : 
   (p.composites.filter fun c => p.isSubtype c.name t).map (·.name) ++
     (arrays.filter fun a => p.isSubtypeTy a (tcon t)).map arrayTag
 
+/-- The statement of `descendants`, for the modules that do not see its body. -/
+theorem descendants_eq (p : UnorderedProgram) (arrays : List LMonoTy) (t : TypeName) :
+    descendants p arrays t = (p.composites.filter fun c => p.isSubtype c.name t).map (·.name) ++
+      (arrays.filter fun a => p.isSubtypeTy a (tcon t)).map arrayTag := by
+  simp only [descendants]
+
+/-- `descendants` with the parents of the composites read from `UnorderedProgram.parentsMap`,
+built once. -/
+def descendantsFast (p : UnorderedProgram) (arrays : List LMonoTy) (t : TypeName) :
+    List TypeName :=
+  let pm := p.parentsMap
+  (p.composites.filter fun c => isSubtypeBy pm t (p.composites.length + 1) [c.name]).map
+      (·.name) ++
+    (arrays.filter fun a => p.isSubtypeTy a (tcon t)).map arrayTag
+
+/-- `descendantsFast` computes `descendants`. Through `@[csimp]` the compiler runs it, while
+proofs keep `descendants`. Public because `@[csimp]` requires it. -/
+@[csimp] theorem descendants_eq_fast : @descendants = @descendantsFast := by
+  funext p arrays t
+  simp only [descendants, descendantsFast, UnorderedProgram.isSubtype_eq_by]
+
 def compositeBinder : String := "$composite"
 
 /-- The test that the tag of the reference `$composite` is the tag of a subtype of the class
@@ -67,8 +96,7 @@ def tagTest (tagOfRef : Expr → Expr) (tagConst : TypeName → Expr) (p : Unord
   let tag := tagOfRef (mkFvar compositeBinder)
   match (descendants p arrays c).map (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagConst d) : Expr)) with
   | [] => ff
-  | e :: es => es.foldl (fun acc x =>
-      mkApp (Lambda.boolOrFunc (T := Core.CoreLParams)).opExpr [acc, x]) e
+  | e :: es => es.foldl mkOr e
 
 def tagConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (c : TypeName) : Expr :=
   tagTest typeTagOf tagOf p arrays c

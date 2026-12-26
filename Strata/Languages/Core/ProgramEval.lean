@@ -174,9 +174,9 @@ that are used for both the type-checker and evaluator. Callers of
 run can register language-specific functions this way and have them
 type-checked and evaluated just like Core's own built-ins.
 -/
-def run (prog : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Factory.default)
+def run (prog : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     : Except Message Env := do
-  let factory ← Core.Factory.addFactory Lambda.Factory.default
+  let factory ← Core.Factory.addFactory Lambda.FactoryG.default
   let factory ← factory.addFactory moreFns
   let σ ← Lambda.LState.init.addFactory factory
   let E: Env := { Env.init with exprEnv := σ, program := prog }
@@ -318,7 +318,7 @@ private def interpretSelect (f : Lambda.LFunc CoreLParams) : Lambda.LFunc CoreLP
 /-- `F` with its `select` interpreted, so the concrete interpreter can read and
     write `Map`s. -/
 def interpretMapsInFactory (F : Lambda.Factory CoreLParams) : Lambda.Factory CoreLParams :=
-  Lambda.Factory.ofArray (F.toArray.map interpretSelect)
+  Lambda.FactoryG.ofArray (F.toArray.map interpretSelect)
 
 /-- Lift `interpretMapsInFactory` into the environment's factory. -/
 def withInterpretedMaps (E : Env) : Env :=

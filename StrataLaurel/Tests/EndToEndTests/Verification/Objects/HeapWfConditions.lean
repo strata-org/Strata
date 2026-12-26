@@ -51,10 +51,10 @@ procedure oneCall(c: Container, d: Container)
 {
   var dOld: int := d#value;
   var r1: int := setIt(c, 10);
-  assert d#value == dOld;
-  assert c#value == 10;
+  check d#value == dOld;
+  check c#value == 10;
   var r2: int := setIt(c, 20);
-  assert c#value == 20
+  check c#value == 20
 };
 
 // Two consecutive calls: `d` stays preserved across both, and each call
@@ -66,11 +66,11 @@ procedure twoCalls(c: Container, d: Container)
 {
   var dOld: int := d#value;
   var r1: int := setIt(c, 10);
-  assert d#value == dOld;
-  assert c#value == 10;
+  check d#value == dOld;
+  check c#value == 10;
   var r2: int := setIt(c, 20);
-  assert d#value == dOld;
-  assert c#value == 20
+  check d#value == dOld;
+  check c#value == 20
 };
 
 // After the second call c#value == 20, so claiming 10 must fail.
@@ -80,8 +80,8 @@ procedure staleClaimRejected(c: Container)
 {
   var r1: int := setIt(c, 10);
   var r2: int := setIt(c, 20);
-  assert c#value == 10
-//^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#value == 10
+//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 #end

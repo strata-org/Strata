@@ -66,8 +66,8 @@ structure CallOrigin where
       variable names; a label in it matches no variable, since generated names are
       fresh. -/
   freshNames : List Expression.Ident
-  /-- The precondition-target mapping of this site: for each `assert` the pass
-      generated from a non-`free` callee precondition (`createAsserts` with
+  /-- The precondition-target mapping of this site: for each check-only assertion (`check`) the
+      pass generated from a non-`free` callee precondition (`createAssertCmds` with
       `callElimAssertPrefix`), its generated label paired with the upstream
       obligation id a replay of the original `.call` emits for that precondition
       (an assertion of `Imperative.Calls.preconditionEvents`: the callee's precondition
@@ -82,7 +82,7 @@ structure CallOrigin where
       `argInit ++ outInit ++ oldInit ++ asserts ++ havocs ++ assumes`. -/
   expansion : List Statement := []
   /-- The number of statements of `expansion` before its havocs
-      (`|argInit ++ outInit ++ oldInit ++ asserts|`): the inits, and the precondition asserts
+      (`|argInit ++ outInit ++ oldInit ++ asserts|`): the inits, and the precondition checks
       with the assumes that follow them (`callElimPrePrefix`). -/
   havocStart : Nat := 0
   /-- The statements following the call in its source statement list, verbatim (the
@@ -96,8 +96,8 @@ structure CallOrigin where
     variables in scope. Returns `none` for a
     non-`.call` statement (the caller then recurses, exactly as `runStmtsRecTyped` does when
     `callElimCmd` declines). -/
-def recordCallOrigin (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes)
-    (s : Statement) :
+def recordCallOrigin (pfx typfx : String) (taken takenVars : Std.HashSet String)
+    (vt : TypeSpec.TypeScopes) (s : Statement) :
     CoreTransformM (Option CallOrigin) := do
   match s with
   | .cmd (.call procName _ callArgs md) =>
@@ -111,7 +111,7 @@ def recordCallOrigin (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeS
     let genBefore := σ0.genState.generated
     -- Advance state EXACTLY as the pass does; keep the flattened statements only to
     -- read the labels of the generated precondition asserts.
-    let flat ← callElimCmd taken takenVars vt s
+    let flat ← callElimCmd pfx typfx taken takenVars vt s
     let σ1 ← get
     let genAfter := σ1.genState.generated
     -- `generated` is cons-prepended (newest first). The delta is the length-
@@ -122,9 +122,11 @@ def recordCallOrigin (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeS
     let fresh := (genAfter.take newCount).reverse.filter fun n => !takenVars.contains n.name
     let generatedLabels : List String := (flat.getD []).filterMap fun st =>
       match st with
-      | .cmd (.cmd (.assert label _ _)) =>
+      | .cmd (.cmd (.check label _ _)) =>
         if label.startsWith callElimAssertPrefix then some label else none
-      | _ => none
+      | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..))
+      | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite ..
+      | .loop .. | .exit .. => none
     let upstreamIds : List (Imperative.AssertId Expression) :=
       ((Imperative.Calls.checksAtCall md proc.spec.preconditions).filter
           (fun (_, check) => check.attr != .Free)).map
@@ -144,37 +146,40 @@ def recordCallOrigin (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeS
       expansion := flat.getD []
       havocStart := ((flat.getD []).takeWhile fun st =>
         match st with
-        | .cmd (.cmd (.init _ _ _ _)) | .cmd (.cmd (.assert _ _ _)) => true
+        | .cmd (.cmd (.init _ _ _ _)) | .cmd (.cmd (.check _ _ _)) => true
         | .cmd (.cmd (.assume l _ _)) => l.startsWith callElimPrePrefix
-        | _ => false).length }
+        | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.set ..))
+        | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. => false).length }
   | _ => return .none
 
 /-- Origin-recording traversal of a statement list, mirroring `runStmtsRecTyped`'s
     structure verbatim (same head-before-tail source order, same recursion into
-    `block`/`ite`/`loop` with a new scope, same pass-through for `typeDecl`/`exit`, the same
+    `block`/`ite`/`loop` with a new scope, same pass-through for `exit`, the same
     declared types `vt` before each statement) so the fresh counter advances in the
     identical order to the real pass. Threads and returns the accumulated origins in
     traversal order. -/
-def recordStmtsRec (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeScopes)
-    (ss : List Statement) : CoreTransformM (List CallOrigin) := do
+def recordStmtsRec (pfx typfx : String) (taken takenVars : Std.HashSet String)
+    (vt : TypeSpec.TypeScopes) (ss : List Statement) :
+    CoreTransformM (List CallOrigin) := do
   match ss with
   | [] => return []
   | s :: ss' =>
     let (headOrigins, sres) ← (do
-      match ← recordCallOrigin taken takenVars vt s with
+      match ← recordCallOrigin pfx typfx taken takenVars vt s with
       | .some o => return ([{ o with sourceRest := ss' }], o.expansion)
       | .none =>
         match s with
         | .cmd _ => return ([], [s])
-        | .block _ b _ => return (← recordStmtsRec taken takenVars (vt.push .empty) b, [s])
+        | .block _ b _ =>
+          return (← recordStmtsRec pfx typfx taken takenVars (vt.push .empty) b, [s])
         | .ite _ thenb elseb _ => do
-          let o1 ← recordStmtsRec taken takenVars (vt.push .empty) thenb
-          let o2 ← recordStmtsRec taken takenVars (vt.push .empty) elseb
+          let o1 ← recordStmtsRec pfx typfx taken takenVars (vt.push .empty) thenb
+          let o2 ← recordStmtsRec pfx typfx taken takenVars (vt.push .empty) elseb
           return (o1 ++ o2, [s])
-        | .loop _ _ _ body _ => return (← recordStmtsRec taken takenVars (vt.push .empty) body, [s])
-        | .typeDecl _ _ => return ([], [s])
+        | .loop _ _ _ body _ =>
+          return (← recordStmtsRec pfx typfx taken takenVars (vt.push .empty) body, [s])
         | .exit _ _ => return ([], [s]))
-    let tailOrigins ← recordStmtsRec taken takenVars (vt.addInits sres) ss'
+    let tailOrigins ← recordStmtsRec pfx typfx taken takenVars (vt.addInits sres) ss'
     return headOrigins ++ tailOrigins
 
 /-- Program-level origin extractor: a sibling of `callElim'`
@@ -183,11 +188,12 @@ def recordStmtsRec (taken takenVars : Std.HashSet String) (vt : TypeSpec.TypeSco
     setting `currentProgram`/`currentProcedureName` identically, in the same
     declaration order, a CFG body through `runCFGCmdsTyped` with `callElimCommand` as
     `callElim'` does — but records a `CallOrigin` per `.call` site of a structured body
-    (via `recordStmtsRec`) instead of rebuilding the program. Returns the origins in
-    traversal order. -/
+    (via `recordStmtsRec`) instead of rebuilding the program. It draws under and apart from the
+    names the phase does (`phaseNames`): no opaque type name and, for the labels, the program's
+    internal names under `callElimPrefix` (`takenLabels`), so it draws the phase's names.
+    Returns the origins in traversal order. -/
 def callElimOrigin' (p : Program) : CoreTransformM (List CallOrigin) := do
-  let taken := namesWithPrefix p.internalNames callElimTyPrefix
-  let takenVars := p.varNames.insertMany (p.declaredNames ++ p.funcNames)
+  let (pfx, typfx, taken, takenVars) := phaseNames p
   modify (fun σ => { σ with currentProgram := .some p })
   let mut origins : List CallOrigin := []
   for decl in p.decls do
@@ -196,14 +202,15 @@ def callElimOrigin' (p : Program) : CoreTransformM (List CallOrigin) := do
       modify (fun σ => { σ with currentProcedureName := .some proc.header.name.1 })
       match proc.body with
       | .structured ss _ =>
-        let procOrigins ← recordStmtsRec taken takenVars (TypeSpec.procBodyScopes [] proc) ss
+        let procOrigins ←
+          recordStmtsRec pfx typfx taken takenVars (TypeSpec.procBodyScopes [] proc) ss
         origins := origins ++ procOrigins
       | .cfg g _ =>
         -- The pass eliminates the calls of a CFG body block by block (`runCFGCmdsTyped` with
         -- `callElimCommand`); running it here advances the fresh counter as the pass does, so
         -- the origins of the procedures after this one record the pass's names. A CFG body's
         -- calls get no origin: the back-link lifts through structured bodies only.
-        let _ ← runCFGCmdsTyped (callElimCommand taken takenVars)
+        let _ ← runCFGCmdsTyped (callElimCommand pfx typfx taken takenVars)
           ((TypeSpec.procBodyScopes [] proc).addCFGInits g) g
       | .abstract => pure ()
     | _ => pure ()

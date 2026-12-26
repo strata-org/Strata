@@ -21,8 +21,9 @@ namespace WPObl
 public section
 
 /-- The passive statement list of a procedure as symbolic evaluation sees it
-    (`Procedure.eval`): precondition assumes, the body, postcondition asserts (a free
-    postcondition becomes `assume true`, keeping its expression in the metadata). -/
+    (`Procedure.eval`): precondition assumes, the body, postcondition checks (check-only
+    assertions, `check`; a free postcondition becomes `assume true`, keeping its expression in
+    the metadata). -/
 @[expose] def procPassive (p : Procedure) (body : Statements) : Statements :=
   let pre := p.spec.preconditions.map fun (label, check) =>
     Statement.assume label check.expr check.md
@@ -32,7 +33,7 @@ public section
       Statement.assume label Imperative.HasBool.tt
         ((Imperative.MetaData.pushElem (Imperative.MetaData.pushElem #[] (.label label)
           (.expr check.expr)) (.label label) (.msg "FreePostCondition")))
-    | _ => Statement.assert label check.expr check.md
+    | _ => Statement.check label check.expr check.md
   pre ++ body ++ post
 
 /-- `procPassive`, returning the body itself for a procedure without a contract, so that the

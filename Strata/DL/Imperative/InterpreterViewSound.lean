@@ -528,7 +528,7 @@ private theorem stepCFGStarVT_toE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G)
     {c c' : CFGConfig l CmdT P × G} {evs : Trace P}
     (h : ReflTransTrace (StepCFGGE P (EvalCommandVT S π)) c evs c') :
     ReflTransTrace (StepCFGGE P (EvalCmdViewE S π)) c evs c' :=
-  ReflTransTrace.imp (fun _ _ _ h' => StepCFGStateE.imp (fun _ _ _ _ => And.left) h') h
+  ReflTransTrace.imp (fun _ _ _ h' => StepCFGGeneric.imp (fun _ _ _ _ _ => And.left) h') h
 
 omit [DecidableEq P.Expr] [InterpLang P] [CallLangWF P] in
 /-- A step over the recorded steps of `EvalCommandVT S π` defines only the names `CmdDefs`
@@ -567,7 +567,8 @@ theorem cfgCfgInvV_stepE {l : Type} [BEq l] (S : CmdSem P CmdT Hdr G)
     {a : CFGConfig l CmdT P × G} {emitted : Trace P} {b : CFGConfig l CmdT P × G}
     (h : StepCFGGE P (EvalCommandVT S π) a emitted b)
     (hinv : CFGCfgInvV S fac a.1) : CFGCfgInvV S fac b.1 := by
-  cases h <;> grind [CFGCfgInvV, CallEnvOk, CFG.allCmds, EvalCommandVT]
+  cases h <;> dsimp only [BlockLike.commands, BlockLike.transfer] at *
+    <;> grind [CFGCfgInvV, CallEnvOk, CFG.allCmds, EvalCommandVT]
 
 omit [DecidableEq P.Expr] in
 /-- `CFGCfgInvV S fac` is preserved along a reference CFG run over `EvalCommandVT S π`. -/
@@ -851,11 +852,10 @@ theorem havocVarList_sound (obs : InterpObs P m) (hEval : BoundedEvalSoundAt P F
       obtain ⟨H, hd', henv', t⟩ := havocVarList_sound obs hEval hfac fuel xs st1 st' cfgr s1 s'
         h hd1 henv1
       generalize hR : revs.map (REvent.abs F) = R at hstep
-      cases hstep with
-      | eval_set_nondet hupd hty _ =>
-        refine ⟨.update_some hupd hty H, hd', henv', ?_⟩
-        rw [t, t1, List.map_eq_nil_iff.1 hR]
-        rfl
+      obtain ⟨_, hupd, hty, _, rfl⟩ := EvalCmdE.set_nondet_upd hstep
+      refine ⟨.update_some hupd hty H, hd', henv', ?_⟩
+      rw [t, t1, List.map_eq_nil_iff.1 hR]
+      rfl
     · simp at h
 
 omit [HasOldIdent P] in
@@ -976,7 +976,7 @@ private theorem callBody_okV [InterpLangBool P] (obs : InterpObs P m) (gobs : Gl
   have hlhs : (CallArg.getLhs args).Nodup := by
     simp only [ArgsOk, Bool.and_eq_true, decide_eq_true_eq] at hargs
     exact hargs.2
-  simp only [callBody, ne_eq, List.forM_eq_forM, ite_not] at hrun
+  simp only [callBody, Calls.evalListE_unmetered, ne_eq, List.forM_eq_forM, ite_not] at hrun
   repeat' (first
     | split at hrun
     | simp only [InterpObs.run_bind,

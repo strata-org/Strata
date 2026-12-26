@@ -50,6 +50,8 @@ open BigStep
 
 public section
 
+variable {mp : String}
+
 -- The label prefixes are opaque to the proofs: unfolding them makes unification compute with
 -- string literals.
 attribute [local irreducible] Core.insertLoopInvAssertPrefix Core.insertLoopInvAssumePrefix
@@ -78,11 +80,13 @@ private inductive Ins (F : P.Factory) : Trace P → Trace P → Trace P → Prop
       Ins F before (e :: t) (e' :: t')
   | assert {before : Trace P} {a : EventArg P} {t t' : Trace P} :
       Ins F (before ++ [.assert a]) t t' → Ins F before t (.assert a :: t')
+  | check {before : Trace P} {a : EventArg P} {t t' : Trace P} :
+      Ins F (before ++ [.check a]) t t' → Ins F before t (.check a :: t')
   | assumeTrue {before : Trace P} {a : EventArg P} {t t' : Trace P} :
       a.factory = F → P.eval a.factory a.store a.expr = some (HasBool.ttVal a.factory) →
       Ins F (before ++ [.assume a]) t t' → Ins F before t (.assume a :: t')
   | assumeChecked {before : Trace P} {a c : EventArg P} {t t' : Trace P} :
-      Event.assert c ∈ before → InvCheck c → EventArg.SameValue (· = F) c a →
+      Event.check c ∈ before → InvCheck c → EventArg.SameValue (· = F) c a →
       Ins F (before ++ [.assume a]) t t' → Ins F before t (.assume a :: t')
 
 omit [HasFvar P] [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P]
@@ -96,6 +100,7 @@ private theorem Ins.append {F : P.Factory} {before t₁ t₁' t₂ t₂' : Trace
   | nil => simpa using h₂
   | keep he _ ih => exact .keep he (ih (by simpa using h₂))
   | assert _ ih => exact .assert (ih (by simpa using h₂))
+  | check _ ih => exact .check (ih (by simpa using h₂))
   | assumeTrue hf he _ ih => exact .assumeTrue hf he (ih (by simpa using h₂))
   | assumeChecked hc hC hs _ ih => exact .assumeChecked hc hC hs (ih (by simpa using h₂))
 
@@ -113,6 +118,9 @@ private theorem Ins.split {F : P.Factory} {before t t' : Trace P} (h : Ins F bef
   | assert _ ih =>
     obtain ⟨m, h₁, h₂⟩ := ih
     exact ⟨_, .assert h₁, .keep h₂⟩
+  | check _ ih =>
+    obtain ⟨m, h₁, h₂⟩ := ih
+    exact ⟨_, .check h₁, .keep h₂⟩
   | assumeTrue hf he _ ih =>
     obtain ⟨m, h₁, h₂⟩ := ih
     exact ⟨m, h₁, .assumeTrue hf he h₂⟩
@@ -301,6 +309,9 @@ private theorem cmd_sim (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
   | eval_assert =>
     exact ⟨τ, _, .eval_assert, hext, hone _ _
       ⟨rfl, rfl, hsv _ rfl rfl fun y hy => by simpa [Stmt.idents] using hy⟩⟩
+  | eval_check =>
+    exact ⟨τ, _, .eval_check, hext, hone _ _
+      ⟨rfl, rfl, hsv _ rfl rfl fun y hy => by simpa [Stmt.idents] using hy⟩⟩
   | eval_assume =>
     exact ⟨τ, _, .eval_assume, hext, hone _ _
       ⟨rfl, rfl, hsv _ rfl rfl fun y hy => by simpa [Stmt.idents] using hy⟩⟩
@@ -311,18 +322,19 @@ private theorem cmd_sim (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
 /-! ## The inserted commands -/
 
 omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
-/-- A list of assertions runs from `τ` to `τ`, emitting their conditions captured in `τ`. -/
-private theorem asserts_run {α : Type} (τ : SemanticStore P)
+/-- A list of check-only assertions runs from `τ` to `τ`, emitting their conditions captured in
+    `τ` as checks. -/
+private theorem checks_run {α : Type} (τ : SemanticStore P)
     (f : Nat → α → String × P.Expr × MetaData P) :
     ∀ (L : List α), BRun F (L.mapIdx fun i a =>
-        Stmt.cmd (CmdExt.cmd (Cmd.assert (f i a).1 (f i a).2.1 (f i a).2.2)))
-      τ (L.mapIdx fun i a => Event.assert ⟨F, τ, (f i a).1, (f i a).2.1, (f i a).2.2⟩)
+        Stmt.cmd (CmdExt.cmd (Cmd.check (f i a).1 (f i a).2.1 (f i a).2.2)))
+      τ (L.mapIdx fun i a => Event.check ⟨F, τ, (f i a).1, (f i a).2.1, (f i a).2.2⟩)
       (.normal τ)
   | [] => .nil
   | a :: L => by
     simp only [List.mapIdx_cons]
-    exact .cons_normal (evs1 := [_]) (.cmd .eval_assert)
-      (asserts_run τ (fun i => f (i + 1)) L)
+    exact .cons_normal (evs1 := [_]) (.cmd .eval_check)
+      (checks_run τ (fun i => f (i + 1)) L)
 
 omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- A list of assumptions runs from `τ` to `τ`, emitting their conditions captured in `τ`. -/
@@ -339,21 +351,21 @@ private theorem assumes_run {α : Type} (τ : SemanticStore P)
       (assumes_run τ (fun i => f (i + 1)) L)
 
 omit [HasFvar P] [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
-/-- Assertions inserted before related traces keep them related. -/
-private theorem ins_asserts {B t t' : Trace P} :
-    ∀ {ins : Trace P}, (∀ e ∈ ins, ∃ a, e = .assert a) → Ins F (B ++ ins) t t' →
-      Ins F B t (ins ++ t')
-  | [], _, h => by simpa using h
-  | e :: ins, hins, h => by
-    obtain ⟨a, rfl⟩ := hins e List.mem_cons_self
-    exact .assert (ins_asserts (fun e he => hins e (List.mem_cons_of_mem _ he))
-      (by simpa using h))
+omit [HasFvar P] [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
+/-- Check-only assertions inserted before related traces keep them related. -/
+private theorem ins_checks {B t t' ins : Trace P}
+    (hins : ∃ as : List (EventArg P), ins = as.map Event.check) (h : Ins F (B ++ ins) t t') :
+    Ins F B t (ins ++ t') := by
+  obtain ⟨as, rfl⟩ := hins
+  induction as generalizing B with
+  | nil => simpa using h
+  | cons a as ih => exact .check (ih (B := B ++ [.check a]) (by simpa using h))
 
 omit [HasFvar P] [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- Assumptions inserted before related traces, each of the condition and value of a checking
     assertion before them, keep them related. -/
 private theorem ins_checkedAssumes {B t t' : Trace P} :
-    ∀ {ins : Trace P}, (∀ e ∈ ins, ∃ a c, e = .assume a ∧ Event.assert c ∈ B ∧ InvCheck c ∧
+    ∀ {ins : Trace P}, (∀ e ∈ ins, ∃ a c, e = .assume a ∧ Event.check c ∈ B ∧ InvCheck c ∧
       EventArg.SameValue (· = F) c a) → Ins F (B ++ ins) t t' → Ins F B t (ins ++ t')
   | [], _, h => by simpa using h
   | e :: ins, hins, h => by
@@ -370,8 +382,8 @@ omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasOps P] [HasInt P] [HasIntOps P]
 /-- The measure snapshot variables of a loop, and variables in `E`, satisfy `Res` when every
     measure snapshot variable and every variable in `E` does. -/
 private theorem res_measureVars_append {Res : P.Ident → Prop} {E : List P.Ident} {n : String}
-    {m : Option P.Expr} (hres : ∀ k, Res (measureIdent (P := P) k)) (hE : ∀ x ∈ E, Res x) :
-    ∀ x ∈ measureVars n m ++ E, Res x := fun x hx => by
+    {m : Option P.Expr} (hres : ∀ k, Res (measureIdent mp (P := P) k)) (hE : ∀ x ∈ E, Res x) :
+    ∀ x ∈ (measureVars mp) n m ++ E, Res x := fun x hx => by
   rcases List.mem_append.1 hx with hx | hx
   · cases m with
     | none => cases hx
@@ -469,7 +481,7 @@ private theorem brunS_storeHasTyping {s : PStmt P} {σ σ1 : SemanticStore P}
           · simpa [Stmt.typedDefinedVars, HasTypedVarsImp.typedDefinedVars,
               CmdExt.typedDefinedVars, Cmd.typedDefinedVars, VarTyping.extend, hxy,
               Ne.symm hxy] using hy
-        | set | assert | assume | cover =>
+        | set | assert | check | assume | cover =>
           exact EvalCmdE.preserves_storeHasTyping hE (by intros; simp) hΓ
   | _ => exact hnc
 
@@ -580,7 +592,7 @@ private theorem InvS.loop_next {E E' : List P.Ident} {g : ExprOrNondet P} {m : O
     in `τ` follows a checking assertion of them. -/
 private def Justified (F : P.Factory) (inv : List (String × P.Expr)) (B : Trace P)
     (τ : SemanticStore P) : Prop :=
-  ∀ p ∈ inv, ∃ c, Event.assert c ∈ B ∧ InvCheck c ∧ c.factory = F ∧ c.expr = p.2 ∧
+  ∀ p ∈ inv, ∃ c, Event.check c ∈ B ∧ InvCheck c ∧ c.factory = F ∧ c.expr = p.2 ∧
     P.eval F c.store p.2 = P.eval F τ p.2
 
 omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P]
@@ -599,7 +611,7 @@ private theorem justified_asserts {inv : List (String × P.Expr)} (B : Trace P)
     {τ1 τ2 : SemanticStore P} (lab : Nat → String × P.Expr → String)
     (mdf : Nat → MetaData P) (hlab : ∀ i a, invCheckLabel (lab i a) = Bool.true)
     (heq : ∀ p ∈ inv, P.eval F τ1 p.2 = P.eval F τ2 p.2) :
-    Justified F inv (B ++ inv.mapIdx fun i a => Event.assert ⟨F, τ1, lab i a, a.2, mdf i⟩) τ2 :=
+    Justified F inv (B ++ inv.mapIdx fun i a => Event.check ⟨F, τ1, lab i a, a.2, mdf i⟩) τ2 :=
   fun p hp => by
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp
     exact ⟨_, List.mem_append_right _ (List.mem_mapIdx.2 ⟨i, hi, rfl⟩), hlab _ _, rfl, rfl,
@@ -644,10 +656,10 @@ omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal
 private theorem entryAsserts_run (n : String) (inv : List (String × P.Expr)) (md : MetaData P)
     (τ : SemanticStore P) :
     BRun F (entryAsserts n inv md) τ
-      (inv.mapIdx fun i a => Event.assert ⟨F, τ, entryAssertLabel n i a.1, a.2,
+      (inv.mapIdx fun i a => Event.check ⟨F, τ, entryAssertLabel n i a.1, a.2,
         (md.invariantMd i).markGenerated generatedMark⟩)
       (.normal τ) :=
-  asserts_run τ (fun i a => (entryAssertLabel n i a.1, a.2,
+  checks_run (α := String × P.Expr) τ (fun i a => (entryAssertLabel n i a.1, a.2,
     (md.invariantMd i).markGenerated generatedMark)) inv
 
 omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
@@ -658,7 +670,7 @@ private theorem entryAssumes_run (n : String) (inv : List (String × P.Expr)) (m
       (inv.mapIdx fun i a =>
         Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
       (.normal τ) :=
-  assumes_run τ (fun i a => (entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false)) inv
+  assumes_run (α := String × P.Expr) τ (fun i a => (entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false)) inv
 
 omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assumptions of the invariants at the start of an iteration of loop `n` run from `τ` to
@@ -669,7 +681,7 @@ private theorem midAssumes_run (n : String) (inv : List (String × P.Expr)) (md 
       (inv.mapIdx fun i a =>
         Event.assume ⟨F, τ, midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true⟩)
       (.normal τ) :=
-  assumes_run τ (fun i a => (midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true)) inv
+  assumes_run (α := String × P.Expr) τ (fun i a => (midAssumeLabel n i a.1, a.2, assumeMd n i a.1 md true)) inv
 
 omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The assertions of the invariants at the end of an iteration of loop `n` run from `τ` to
@@ -678,19 +690,22 @@ private theorem maintainAsserts_run (n : String) (inv : List (String × P.Expr))
     (md : MetaData P) (τ : SemanticStore P) :
     BRun F (maintainAsserts n inv md) τ
       (inv.mapIdx fun i a =>
-        Event.assert ⟨F, τ, maintainAssertLabel n i a.1, a.2,
+        Event.check ⟨F, τ, maintainAssertLabel n i a.1, a.2,
         (md.invariantMd i).markGenerated generatedMark⟩)
       (.normal τ) :=
-  asserts_run τ (fun i a => (maintainAssertLabel n i a.1, a.2,
+  checks_run (α := String × P.Expr) τ (fun i a => (maintainAssertLabel n i a.1, a.2,
     (md.invariantMd i).markGenerated generatedMark)) inv
 
 omit [HasFvar P] [HasFvars P] [HasBoolOps P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P]
   [LawfulHasVal P] in
-/-- A list built by `List.mapIdx` from assertions has only assertions. -/
-private theorem mapIdx_asserts {α : Type} (L : List α) (f : Nat → α → EventArg P) :
-    ∀ e ∈ L.mapIdx (fun i a => Event.assert (f i a)), ∃ c, e = .assert c := fun _ he => by
-  obtain ⟨i, _, rfl⟩ := List.mem_mapIdx.1 he
-  exact ⟨_, rfl⟩
+/-- A list built by `List.mapIdx` from check-only assertions is the checks of its conditions. -/
+private theorem mapIdx_checks {α : Type} :
+    ∀ (L : List α) (f : Nat → α → EventArg P),
+      ∃ as : List (EventArg P), L.mapIdx (fun i a => Event.check (f i a)) = as.map Event.check
+  | [], _ => ⟨[], rfl⟩
+  | a :: L, f => by
+    obtain ⟨as, h⟩ := mapIdx_checks L (fun i => f (i + 1))
+    exact ⟨f 0 a :: as, by simp [List.mapIdx_cons, h]⟩
 
 omit [HasFvars P] [HasOps P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
 /-- The checks after loop `n` run from a store where the loop stops: they emit the assumptions of
@@ -749,51 +764,52 @@ private theorem guardExits_ext (hcong : WellFormedSemanticEvalExprCongr (P := P)
     simp only [guardExits] at h ⊢
     rw [ext_eval hcong hext hT hT' (by simpa [ExprOrNondet.getVars] using hg)]; exact h
 
-/-- At the start of an iteration of loop `n`, the snapshot of its measure and the assertion that
-    it is not negative run from the target store, to one extending the source store with the
-    snapshot variable as well. -/
+/-- At the start of an iteration of loop `n`, the snapshot of its measure and the check-only
+    assertion that it is not negative run from the target store, to one extending the source
+    store with the snapshot variable as well. -/
 private theorem measurePre_run (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) {E : List P.Ident} {n : String}
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) {E : List P.Ident} {n : String}
     {g : ExprOrNondet P} {m : Option P.Expr} {inv : List (String × P.Expr)} {body : PStmts P}
     {md : MetaData P} {σ τ : SemanticStore P}
-    (h : InvS F Res df E (.loop g m inv body md) σ τ) (hfresh : ∀ x ∈ measureVars n m, x ∉ E) :
-    ∃ τ' evs, BRun F (measurePre n m md) τ evs (.normal τ') ∧
-      StoreExtendsWith (· ∈ measureVars n m ++ E) σ τ' ∧ WellFormedStore τ' F ∧
-      ∀ e ∈ evs, ∃ c, e = .assert c := by
+    (h : InvS F Res df E (.loop g m inv body md) σ τ) (hfresh : ∀ x ∈ (measureVars mp) n m, x ∉ E) :
+    ∃ τ' evs, BRun F (measurePre mp n m md) τ evs (.normal τ') ∧
+      StoreExtendsWith (· ∈ (measureVars mp) n m ++ E) σ τ' ∧ WellFormedStore τ' F ∧
+      ∃ as : List (EventArg P), evs = as.map Event.check := by
   cases m with
-  | none => exact ⟨τ, [], .nil, h.ext, h.tgtWF, by simp⟩
+  | none => exact ⟨τ, [], .nil, h.ext, h.tgtWF, ⟨[], rfl⟩⟩
   | some D =>
     obtain ⟨Γ, hΓ, hw⟩ := h.typing
     simp only [Stmt.fvarTypesWellAnnotated, Option.map_some, Option.getD_some] at hw
     obtain ⟨v, hv, hvt⟩ := h.meas D (by simp [Stmt.measures]) Γ σ hΓ hw.2.1
     have hevD : P.eval F τ D = P.eval F σ D :=
       ext_eval hcong h.ext h.srcWF h.tgtWF fun x hx => h.notE x (by simp [Stmt.idents, hx])
-    have hnone : τ (measureIdent n) = none := by
-      cases hτ : τ (measureIdent n) with
+    have hnone : τ (measureIdent mp n) = none := by
+      cases hτ : τ (measureIdent mp n) with
       | none => rfl
       | some _ =>
-        rcases h.ext.2 (measureIdent n) (by rw [hτ]; rfl) with hs | hs
+        rcases h.ext.2 (measureIdent mp n) (by rw [hτ]; rfl) with hs | hs
         · exact absurd (hres n) (h.srcRes _ hs)
         · exact absurd hs (hfresh _ (List.mem_singleton_self _))
-    obtain ⟨hU1, hU2⟩ := update_facts τ (measureIdent n) v
+    obtain ⟨hU1, hU2⟩ := update_facts τ (measureIdent mp n) v
     refine ⟨_, _, .cons_normal
       (.cmd (EvalCmdE.eval_init (P := P) (hevD.trans hv) (.init hnone hU1 hU2) hvt hvar))
-      (.cons_normal (.cmd (EvalCmdE.eval_assert (P := P))) .nil), ext_init h.ext hnone,
-      fun y w hy => ?_, by simp⟩
-    by_cases hxy : measureIdent n = y
+      (.cons_normal (.cmd (EvalCmdE.eval_check (P := P))) .nil), ext_init h.ext hnone,
+      fun y w hy => ?_, ⟨[_], rfl⟩⟩
+    by_cases hxy : measureIdent mp n = y
     · subst hxy; rw [hU1] at hy; cases hy; exact LawfulHasVal.valueOfTy_isVal F v _ hvt
     · rw [hU2 y hxy] at hy; exact h.tgtWF y w hy
 
 omit [HasOps P] [LawfulHasVal P] in
-/-- At the end of an iteration of loop `n`, the assertion that its measure decreased runs from
-    `τ` to `τ`. -/
+/-- At the end of an iteration of loop `n`, the check-only assertion that its measure decreased
+    runs from `τ` to `τ`. -/
 private theorem measurePost_run (n : String) (m : Option P.Expr) (md : MetaData P)
     (τ : SemanticStore P) :
-    ∃ evs, BRun F (measurePost n m md) τ evs (.normal τ) ∧ ∀ e ∈ evs, ∃ c, e = .assert c := by
+    ∃ evs, BRun F (measurePost mp n m md) τ evs (.normal τ) ∧
+      ∃ as : List (EventArg P), evs = as.map Event.check := by
   cases m with
-  | none => exact ⟨[], .nil, by simp⟩
-  | some D => exact ⟨_, .cons_normal (.cmd (EvalCmdE.eval_assert (P := P))) .nil, by simp⟩
+  | none => exact ⟨[], .nil, ⟨[], rfl⟩⟩
+  | some D => exact ⟨_, .cons_normal (.cmd (EvalCmdE.eval_check (P := P))) .nil, ⟨[_], rfl⟩⟩
 
 /-! ## Replaying a loop -/
 
@@ -808,10 +824,11 @@ private def RunRes (F : P.Factory) (E : List P.Ident) (ss' : PStmts P) (τ : Sem
     run of the source loop emitting `evs` and ending with `o`, as in `RunRes`, the trace related
     after events justifying the invariants at `τ`, and, when it ends normally, those events and
     its own justifying the invariants where it ends, where the guard admits stopping. -/
-private def LoopRes (F : P.Factory) (E : List P.Ident) (n : String) (g : ExprOrNondet P)
+private def LoopRes (mp : String) (F : P.Factory) (E : List P.Ident) (n : String)
+    (g : ExprOrNondet P)
     (m : Option P.Expr) (inv : List (String × P.Expr)) (body' : PStmts P) (md : MetaData P)
     (τ : SemanticStore P) (evs : List (Event P)) (o : Outcome P) : Prop :=
-  ∃ evs' o', BRunS F (.loop g none [] (loopBody n m inv body' md) md) τ evs' o' ∧ OExt E o o' ∧
+  ∃ evs' o', BRunS F (.loop g none [] (loopBody mp n m inv body' md) md) τ evs' o' ∧ OExt E o o' ∧
     ∀ B, Justified F inv B τ → Ins F B evs evs' ∧
       ∀ τ1, o' = .normal τ1 → Justified F inv (B ++ evs') τ1 ∧ guardExits F τ1 g
 
@@ -822,7 +839,7 @@ private theorem LoopRes.exit (hcong : WellFormedSemanticEvalExprCongr (P := P) F
     {inv : List (String × P.Expr)} {body body' : PStmts P} {md : MetaData P}
     {σ τ : SemanticStore P} (hg : guardExits F σ g)
     (h : InvS F Res df E (.loop g m inv body md) σ τ) :
-    LoopRes F E n g m inv body' md τ [] (.normal σ) := by
+    LoopRes mp F E n g m inv body' md τ [] (.normal σ) := by
   have hgτ := guardExits_ext hcong h.ext h.srcWF h.tgtWF
     (fun x hx => h.notE x (by simp [Stmt.idents, hx])) hg
   exact ⟨[], .normal τ, .loop_exit hgτ, h.ext, fun B hJ =>
@@ -849,17 +866,17 @@ private theorem InvS.inv_defined {E : List P.Ident} {g : ExprOrNondet P} {m : Op
     then the loop from `σ` is replayed. -/
 private theorem LoopRes.iter (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) {E : List P.Ident} {n : String}
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) {E : List P.Ident} {n : String}
     {g : ExprOrNondet P} {m : Option P.Expr} {inv : List (String × P.Expr)}
     {body body' : PStmts P} {md : MetaData P} {σ τ σ1 : SemanticStore P}
     {evs1 evs2 : List (Event P)} {o : Outcome P}
     (hg : guardEnters F σ g) (h : InvS F Res df E (.loop g m inv body md) σ τ)
-    (hfresh : ∀ x ∈ measureVars n m, x ∉ E) (h1 : BRun F body σ evs1 (.normal σ1))
-    (hbody : ∀ τ', Inv F Res df (measureVars n m ++ E) body σ τ' →
-      RunRes F (measureVars n m ++ E) body' τ' evs1 (.normal σ1))
+    (hfresh : ∀ x ∈ (measureVars mp) n m, x ∉ E) (h1 : BRun F body σ evs1 (.normal σ1))
+    (hbody : ∀ τ', Inv F Res df (measureVars mp n m ++ E) body σ τ' →
+      RunRes F (measureVars mp n m ++ E) body' τ' evs1 (.normal σ1))
     (hnext : ∀ τ2, InvS F Res df E (.loop g m inv body md) (projectStore σ σ1) τ2 →
-      LoopRes F E n g m inv body' md τ2 evs2 o) :
-    LoopRes F E n g m inv body' md τ (evs1 ++ evs2) o := by
+      LoopRes mp F E n g m inv body' md τ2 evs2 o) :
+    LoopRes mp F E n g m inv body' md τ (evs1 ++ evs2) o := by
   obtain ⟨τ', evsMP, hMP, hext', hT', hMPa⟩ := measurePre_run hvar hcong hres h hfresh
   have hE' := res_measureVars_append (n := n) (m := m) hres h.resE
   obtain ⟨evs1', o1', h1', hO1, hk1⟩ := hbody τ' (h.loop_body hext' hT' hE')
@@ -888,8 +905,9 @@ private theorem LoopRes.iter (hvar : WellFormedSemanticEvalVar (P := P) F)
   refine ⟨?_, fun τ1' h' => by simpa only [List.append_assoc] using hk2b τ1' h'⟩
   have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
       (fun i a => assumeMd n i a.1 md true) hJ
-    (ins_asserts hMPa ((hk1 _).append
-      (ins_asserts (mapIdx_asserts inv _) (ins_asserts hMPosta hk2a))))
+    (ins_checks hMPa ((hk1 _).append
+      (ins_checks (mapIdx_checks inv _)
+        (ins_checks hMPosta hk2a))))
   simpa only [List.append_assoc] using hins
 
 /-- **A breaking iteration of a loop, replayed.**  If the loop runs an iteration from `σ` (where
@@ -897,21 +915,21 @@ private theorem LoopRes.iter (hvar : WellFormedSemanticEvalVar (P := P) F)
     satisfying the assumptions of the body, then the loop from `σ` is replayed. -/
 private theorem LoopRes.break (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) {E : List P.Ident} {n : String}
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) {E : List P.Ident} {n : String}
     {g : ExprOrNondet P} {m : Option P.Expr} {inv : List (String × P.Expr)}
     {body body' : PStmts P} {md : MetaData P} {σ τ σ1 : SemanticStore P}
     {evs : List (Event P)} {l : String}
     (hg : guardEnters F σ g) (h : InvS F Res df E (.loop g m inv body md) σ τ)
-    (hfresh : ∀ x ∈ measureVars n m, x ∉ E) (h1 : BRun F body σ evs (.exit l σ1))
-    (hbody : ∀ τ', Inv F Res df (measureVars n m ++ E) body σ τ' →
-      RunRes F (measureVars n m ++ E) body' τ' evs (.exit l σ1)) :
-    LoopRes F E n g m inv body' md τ evs (.exit l (projectStore σ σ1)) := by
+    (hfresh : ∀ x ∈ (measureVars mp) n m, x ∉ E) (h1 : BRun F body σ evs (.exit l σ1))
+    (hbody : ∀ τ', Inv F Res df (measureVars mp n m ++ E) body σ τ' →
+      RunRes F (measureVars mp n m ++ E) body' τ' evs (.exit l σ1)) :
+    LoopRes mp F E n g m inv body' md τ evs (.exit l (projectStore σ σ1)) := by
   obtain ⟨τ', evsMP, hMP, hext', hT', hMPa⟩ := measurePre_run hvar hcong hres h hfresh
   have hE' := res_measureVars_append (n := n) (m := m) hres h.resE
   obtain ⟨evs1', o1', h1', hO1, hk1⟩ := hbody τ' (h.loop_body hext' hT' hE')
   rcases o1' with _ | ⟨l', τ1⟩ <;> simp only [OExt] at hO1
   obtain ⟨rfl, hO1⟩ := hO1
-  have hNB : BRun F (loopBody n m inv body' md) τ _ (.exit l' τ1) :=
+  have hNB : BRun F (loopBody mp n m inv body' md) τ _ (.exit l' τ1) :=
     brun_append_exit (brun_append_exit (brun_append (brun_append
       (midAssumes_run (F := F) n inv md τ) hMP) h1'))
   have hgτ := guardEnters_ext hcong h.ext h.srcWF h.tgtWF
@@ -922,7 +940,7 @@ private theorem LoopRes.break (hvar : WellFormedSemanticEvalVar (P := P) F)
     ⟨?_, fun _ h => by cases h⟩⟩
   have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
       (fun i a => assumeMd n i a.1 md true) hJ
-    (ins_asserts hMPa (hk1 _))
+    (ins_checks hMPa (hk1 _))
   simpa only [List.append_assoc] using hins
 
 omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
@@ -940,13 +958,13 @@ private theorem LoopRes.checked (hbool : WellFormedSemanticEvalBool (P := P) F)
     {E : List P.Ident} {n : String} {g : ExprOrNondet P} {m : Option P.Expr}
     {inv : List (String × P.Expr)} {body' : PStmts P} {md : MetaData P} {τ : SemanticStore P}
     {evs : List (Event P)} {o : Outcome P}
-    (h : LoopRes F E n g m inv body' md τ evs o) :
-    RunRes F E (Stmt.invChecked n g m inv body' md) τ evs o := by
+    (h : LoopRes mp F E n g m inv body' md τ evs o) :
+    RunRes F E (Stmt.invChecked mp n g m inv body' md) τ evs o := by
   obtain ⟨evs', o', hloop, hO, hk⟩ := h
   have hEA := entryAsserts_run (F := F) n inv md τ
   have hEAs := entryAssumes_run (F := F) n inv md τ
   have hJ0 : ∀ B, Justified F inv (B ++ inv.mapIdx fun i a =>
-      Event.assert ⟨F, τ, entryAssertLabel n i a.1, a.2,
+      Event.check ⟨F, τ, entryAssertLabel n i a.1, a.2,
         (md.invariantMd i).markGenerated generatedMark⟩) τ := fun B =>
     justified_asserts B (fun i a => entryAssertLabel n i a.1) (fun i => (md.invariantMd i).markGenerated generatedMark)
       (fun _ _ => invCheckLabel_entry _ _ _) fun _ _ => rfl
@@ -959,7 +977,7 @@ private theorem LoopRes.checked (hbool : WellFormedSemanticEvalBool (P := P) F)
       Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
     obtain ⟨hk1, hk2⟩ := hk _ hJ1
     have hX := hXAk (B := _ ++ evs') (hk2 τ1 rfl).1 (t := []) (t' := []) (by simpa using .nil)
-    have hins := ins_asserts (mapIdx_asserts inv _)
+    have hins := ins_checks (mapIdx_checks inv _)
       (ins_invAssumes (fun i a => entryAssumeLabel n i a.1)
         (fun i a => assumeMd n i a.1 md false) (hJ0 B)
         (by simpa only [List.append_assoc] using hk1.append hX))
@@ -968,7 +986,7 @@ private theorem LoopRes.checked (hbool : WellFormedSemanticEvalBool (P := P) F)
       fun B => ?_⟩
     have hJ1 := (hJ0 B).append (inv.mapIdx fun i a =>
       Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
-    have hins := ins_asserts (mapIdx_asserts inv _)
+    have hins := ins_checks (mapIdx_checks inv _)
       (ins_invAssumes (fun i a => entryAssumeLabel n i a.1)
         (fun i a => assumeMd n i a.1 md false) (hJ0 B)
         (by simpa only [List.append_assoc] using (hk _ hJ1).1))
@@ -978,9 +996,9 @@ omit [HasOps P] [LawfulHasVal P] in
 /-- A replay of a loop without invariants and measure is a replay of the loop alone. -/
 private theorem LoopRes.bare {E : List P.Ident} {n : String} {g : ExprOrNondet P}
     {body' : PStmts P} {md : MetaData P} {τ : SemanticStore P} {evs : List (Event P)}
-    {o : Outcome P} (h : LoopRes F E n g none [] body' md τ evs o) :
+    {o : Outcome P} (h : LoopRes mp F E n g none [] body' md τ evs o) :
     RunRes F E [.loop g none [] body' md] τ evs o := by
-  have heq : loopBody (C := CmdExt P) n none [] body' md = body' := by
+  have heq : loopBody mp (C := CmdExt P) n none [] body' md = body' := by
     simp [loopBody, midAssumes, measurePre, maintainAsserts, measurePost]
   obtain ⟨evs', o', hloop, hO, hk⟩ := h
   rw [heq] at hloop
@@ -996,11 +1014,13 @@ omit [HasOps P] [LawfulHasVal P] in
     the recursive calls, which keep the sub-derivations unchanged. -/
 private theorem StmtRel.loop_cases {E : List P.Ident} {g : ExprOrNondet P} {m : Option P.Expr}
     {inv : List (String × P.Expr)} {body : PStmts P} {md : MetaData P} {ss₁ : PStmts P}
-    (h : StmtRel E (.loop g m inv body md) ss₁) :
-    (∃ n body', (∀ x ∈ measureVars n m, x ∉ E) ∧ BlockRel (measureVars n m ++ E) body body' ∧
+    (h : StmtRel mp E (.loop g m inv body md) ss₁) :
+    (∃ n body', (∀ x ∈ (measureVars mp) n m, x ∉ E) ∧
+      BlockRel mp (measureVars mp n m ++ E) body body' ∧
       m = none ∧ inv = [] ∧ ss₁ = [.loop g none [] body' md]) ∨
-    ∃ n body', (∀ x ∈ measureVars n m, x ∉ E) ∧ BlockRel (measureVars n m ++ E) body body' ∧
-      ss₁ = Stmt.invChecked n g m inv body' md := by
+    ∃ n body', (∀ x ∈ (measureVars mp) n m, x ∉ E) ∧
+      BlockRel mp (measureVars mp n m ++ E) body body' ∧
+      ss₁ = Stmt.invChecked mp n g m inv body' md := by
   cases h with
   | loopBare hb => exact .inl ⟨"", _, by simp [measureVars], hb, rfl, rfl, rfl⟩
   | loop n hf hb => exact .inr ⟨n, _, hf, hb, rfl⟩
@@ -1011,10 +1031,10 @@ mutual
 private theorem run_sim' (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) :
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) :
     ∀ {ss : PStmts P} {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P},
     BRun F ss σ evs o → ∀ {E : List P.Ident} {ss' : PStmts P} {τ : SemanticStore P},
-    BlockRel E ss ss' → Inv F Res df E ss σ τ → RunRes F E ss' τ evs o
+    BlockRel mp E ss ss' → Inv F Res df E ss σ τ → RunRes F E ss' τ evs o
   | _, _, _, _, .nil, _, _, τ, hr, h => by
     cases hr
     exact ⟨[], .normal τ, .nil, h.ext, fun _ => .nil⟩
@@ -1039,10 +1059,10 @@ private theorem run_sim' (hvar : WellFormedSemanticEvalVar (P := P) F)
 private theorem runS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) :
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) :
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P},
     BRunS F s σ evs o → ∀ {E : List P.Ident} {ss₁ : PStmts P} {τ : SemanticStore P},
-    StmtRel E s ss₁ → InvS F Res df E s σ τ → RunRes F E ss₁ τ evs o
+    StmtRel mp E s ss₁ → InvS F Res df E s σ τ → RunRes F E ss₁ τ evs o
   | _, _, _, _, .cmd (c := .cmd c) hE, _, _, _, hr, h => by
     cases hr
     obtain ⟨τ1, evs', hE', hext, hk⟩ := cmd_sim hcong hE h.ext h.srcWF h.tgtWF h.notE
@@ -1081,12 +1101,9 @@ private theorem runS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
   | _, _, _, _, .exit, _, _, _, hr, h => by
     cases hr
     exact ⟨[], _, brun_single .exit, ⟨rfl, h.ext⟩, fun _ => .nil⟩
-  | _, _, _, _, .typeDecl, _, _, _, hr, h => by
-    cases hr
-    exact ⟨[], _, brun_single .typeDecl, h.ext, fun _ => .nil⟩
   | _, _, _, _, .loop_exit hg, _, _, _, hr, h => by
     rcases hr.loop_cases with ⟨n, body', -, -, rfl, rfl, rfl⟩ | ⟨n, body', -, -, rfl⟩
-    · exact (LoopRes.exit hcong (n := n) (body' := body') hg h).bare
+    · exact (LoopRes.exit (mp := mp) hcong (n := n) (body' := body') hg h).bare
     · exact (LoopRes.exit hcong hg h).checked hbool
   | _, _, _, _, .loop_iter (m := m) (inv := inv) (body := body) hg h1 h2, E, _, _, hr, h => by
     rcases hr.loop_cases with ⟨n, body', hfr, hb', hm, hinv, rfl⟩ | ⟨n, body', hfresh, hb, rfl⟩
@@ -1114,14 +1131,14 @@ private theorem runS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
 private theorem loop_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) :
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) :
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P},
     BRunS F s σ evs o → ∀ {g : ExprOrNondet P} {m : Option P.Expr}
     {inv : List (String × P.Expr)} {body : PStmts P} {md : MetaData P},
     s = .loop g m inv body md → ∀ {E : List P.Ident} {n : String} {body' : PStmts P},
-    (∀ x ∈ measureVars n m, x ∉ E) → BlockRel (measureVars n m ++ E) body body' →
+    (∀ x ∈ (measureVars mp) n m, x ∉ E) → BlockRel mp (measureVars mp n m ++ E) body body' →
     ∀ {τ : SemanticStore P}, InvS F Res df E (.loop g m inv body md) σ τ →
-    LoopRes F E n g m inv body' md τ evs o
+    LoopRes mp F E n g m inv body' md τ evs o
   | _, _, _, _, .loop_exit hg, _, _, _, _, _, hs, _, _, _, _, _, _, h => by
     cases hs
     exact LoopRes.exit hcong hg h
@@ -1144,7 +1161,7 @@ omit [HasFvar P] [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P]
 private theorem Ins.ne_nil {B t t' : Trace P} (h : Ins F B t t') (ht : t ≠ []) : t' ≠ [] := by
   cases h with
   | nil => exact absurd rfl ht
-  | keep _ _ | assert _ | assumeTrue _ _ _ | assumeChecked _ _ _ _ => simp
+  | keep _ _ | assert _ | check _ | assumeTrue _ _ _ | assumeChecked _ _ _ _ => simp
 
 /-- A reach of the target list `ss'` from `τ` replays a reach of the source from a store `τ`
     extends emitting `evs`: its trace is related to `evs` after any events. -/
@@ -1155,26 +1172,27 @@ private def ReachRes (F : P.Factory) (ss' : PStmts P) (τ : SemanticStore P)
 /-- A reach of the checked loop `n` from `τ`, the store of the start of an iteration, replays a
     reach of the source loop emitting `evs`, the trace related after events justifying the
     invariants at `τ`. -/
-private def LoopReachRes (F : P.Factory) (n : String) (g : ExprOrNondet P) (m : Option P.Expr)
+private def LoopReachRes (mp : String) (F : P.Factory) (n : String) (g : ExprOrNondet P)
+    (m : Option P.Expr)
     (inv : List (String × P.Expr)) (body' : PStmts P) (md : MetaData P) (τ : SemanticStore P)
     (evs : List (Event P)) : Prop :=
-  ∃ evs', BReachS F (.loop g none [] (loopBody n m inv body' md) md) τ evs' ∧
+  ∃ evs', BReachS F (.loop g none [] (loopBody mp n m inv body' md) md) τ evs' ∧
     ∀ B, Justified F inv B τ → Ins F B evs evs'
 
 /-- **A reach of an iteration of a loop, replayed.** -/
 private theorem LoopReachRes.here (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) {E : List P.Ident} {n : String}
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) {E : List P.Ident} {n : String}
     {g : ExprOrNondet P} {m : Option P.Expr} {inv : List (String × P.Expr)}
     {body body' : PStmts P} {md : MetaData P} {σ τ : SemanticStore P} {evs : List (Event P)}
     (hg : guardEnters F σ g) (h : InvS F Res df E (.loop g m inv body md) σ τ)
-    (hfresh : ∀ x ∈ measureVars n m, x ∉ E)
-    (hbody : ∀ τ', Inv F Res df (measureVars n m ++ E) body σ τ' → ReachRes F body' τ' evs) :
-    LoopReachRes F n g m inv body' md τ evs := by
+    (hfresh : ∀ x ∈ (measureVars mp) n m, x ∉ E)
+    (hbody : ∀ τ', Inv F Res df (measureVars mp n m ++ E) body σ τ' → ReachRes F body' τ' evs) :
+    LoopReachRes mp F n g m inv body' md τ evs := by
   obtain ⟨τ', evsMP, hMP, hext', hT', hMPa⟩ := measurePre_run hvar hcong hres h hfresh
   have hE' := res_measureVars_append (n := n) (m := m) hres h.resE
   obtain ⟨evs1', h1', hk1⟩ := hbody τ' (h.loop_body hext' hT' hE')
-  have hNB : BReach F (loopBody n m inv body' md) τ _ :=
+  have hNB : BReach F (loopBody mp n m inv body' md) τ _ :=
     breach_append_left (breach_append_left (breach_append_run (brun_append
       (midAssumes_run (F := F) n inv md τ) hMP) h1'))
   have hgτ := guardEnters_ext hcong h.ext h.srcWF h.tgtWF
@@ -1182,23 +1200,23 @@ private theorem LoopReachRes.here (hvar : WellFormedSemanticEvalVar (P := P) F)
   refine ⟨_, .loop_here hgτ hNB, fun B hJ => ?_⟩
   have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
       (fun i a => assumeMd n i a.1 md true) hJ
-    (ins_asserts hMPa (hk1 _))
+    (ins_checks hMPa (hk1 _))
   simpa only [List.append_assoc] using hins
 
 /-- **A reach of a later iteration of a loop, replayed.** -/
 private theorem LoopReachRes.later (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) {E : List P.Ident} {n : String}
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) {E : List P.Ident} {n : String}
     {g : ExprOrNondet P} {m : Option P.Expr} {inv : List (String × P.Expr)}
     {body body' : PStmts P} {md : MetaData P} {σ τ σ1 : SemanticStore P}
     {evs1 evs2 : List (Event P)}
     (hg : guardEnters F σ g) (h : InvS F Res df E (.loop g m inv body md) σ τ)
-    (hfresh : ∀ x ∈ measureVars n m, x ∉ E) (h1 : BRun F body σ evs1 (.normal σ1))
-    (hbody : ∀ τ', Inv F Res df (measureVars n m ++ E) body σ τ' →
-      RunRes F (measureVars n m ++ E) body' τ' evs1 (.normal σ1))
+    (hfresh : ∀ x ∈ (measureVars mp) n m, x ∉ E) (h1 : BRun F body σ evs1 (.normal σ1))
+    (hbody : ∀ τ', Inv F Res df (measureVars mp n m ++ E) body σ τ' →
+      RunRes F (measureVars mp n m ++ E) body' τ' evs1 (.normal σ1))
     (hnext : ∀ τ2, InvS F Res df E (.loop g m inv body md) (projectStore σ σ1) τ2 →
-      LoopReachRes F n g m inv body' md τ2 evs2) :
-    LoopReachRes F n g m inv body' md τ (evs1 ++ evs2) := by
+      LoopReachRes mp F n g m inv body' md τ2 evs2) :
+    LoopReachRes mp F n g m inv body' md τ (evs1 ++ evs2) := by
   obtain ⟨τ', evsMP, hMP, hext', hT', hMPa⟩ := measurePre_run hvar hcong hres h hfresh
   have hE' := res_measureVars_append (n := n) (m := m) hres h.resE
   obtain ⟨evs1', o1', h1', hO1, hk1⟩ := hbody τ' (h.loop_body hext' hT' hE')
@@ -1222,8 +1240,9 @@ private theorem LoopReachRes.later (hvar : WellFormedSemanticEvalVar (P := P) F)
       hcong p.2 τ1 _ hT1 hTp fun y hy => by simp [projectStore, h.inv_defined p hp y hy]
   have hins := ins_invAssumes (fun i a => midAssumeLabel n i a.1)
       (fun i a => assumeMd n i a.1 md true) hJ
-    (ins_asserts hMPa ((hk1 _).append
-      (ins_asserts (mapIdx_asserts inv _) (ins_asserts hMPosta (hk2 _ (hJ2.append evsMPost))))))
+    (ins_checks hMPa ((hk1 _).append
+      (ins_checks (mapIdx_checks inv _)
+        (ins_checks hMPosta (hk2 _ (hJ2.append evsMPost))))))
   simpa only [List.append_assoc] using hins
 
 omit [HasOps P] [LawfulHasVal P] in
@@ -1231,8 +1250,8 @@ omit [HasOps P] [LawfulHasVal P] in
     replay of a reach of the loop's checked form. -/
 private theorem LoopReachRes.checked {n : String} {g : ExprOrNondet P} {m : Option P.Expr}
     {inv : List (String × P.Expr)} {body' : PStmts P} {md : MetaData P} {τ : SemanticStore P}
-    {evs : List (Event P)} (h : LoopReachRes F n g m inv body' md τ evs) :
-    ReachRes F (Stmt.invChecked n g m inv body' md) τ evs := by
+    {evs : List (Event P)} (h : LoopReachRes mp F n g m inv body' md τ evs) :
+    ReachRes F (Stmt.invChecked mp n g m inv body' md) τ evs := by
   obtain ⟨evs', hloop, hk⟩ := h
   have hEA := entryAsserts_run (F := F) n inv md τ
   have hEAs := entryAssumes_run (F := F) n inv md τ
@@ -1243,7 +1262,7 @@ private theorem LoopReachRes.checked {n : String} {g : ExprOrNondet P} {m : Opti
     (fun _ _ => invCheckLabel_entry _ _ _) fun _ _ => rfl
   have hJ1 := hJ0.append (inv.mapIdx fun i a =>
     Event.assume ⟨F, τ, entryAssumeLabel n i a.1, a.2, assumeMd n i a.1 md false⟩)
-  have hins := ins_asserts (mapIdx_asserts inv _)
+  have hins := ins_checks (mapIdx_checks inv _)
     (ins_invAssumes (fun i a => entryAssumeLabel n i a.1)
       (fun i a => assumeMd n i a.1 md false) hJ0 (by simpa only [List.append_assoc] using hk _ hJ1))
   simpa only [List.append_assoc] using hins
@@ -1253,9 +1272,9 @@ omit [HasOps P] [LawfulHasVal P] in
     loop alone. -/
 private theorem LoopReachRes.bare {n : String} {g : ExprOrNondet P} {body' : PStmts P}
     {md : MetaData P} {τ : SemanticStore P} {evs : List (Event P)}
-    (h : LoopReachRes F n g none [] body' md τ evs) :
+    (h : LoopReachRes mp F n g none [] body' md τ evs) :
     ReachRes F [.loop g none [] body' md] τ evs := by
-  have heq : loopBody (C := CmdExt P) n none [] body' md = body' := by
+  have heq : loopBody mp (C := CmdExt P) n none [] body' md = body' := by
     simp [loopBody, midAssumes, measurePre, maintainAsserts, measurePost]
   obtain ⟨evs', hloop, hk⟩ := h
   rw [heq] at hloop
@@ -1267,10 +1286,10 @@ mutual
 private theorem reach_sim' (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) :
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) :
     ∀ {ss : PStmts P} {σ : SemanticStore P} {evs : List (Event P)},
     BReach F ss σ evs → ∀ {E : List P.Ident} {ss' : PStmts P} {τ : SemanticStore P},
-    BlockRel E ss ss' → Inv F Res df E ss σ τ → ReachRes F ss' τ evs
+    BlockRel mp E ss ss' → Inv F Res df E ss σ τ → ReachRes F ss' τ evs
   | _, _, _, .here h1, _, _, _, hr, h => by
     cases hr with
     | cons hs _ =>
@@ -1290,10 +1309,10 @@ private theorem reach_sim' (hvar : WellFormedSemanticEvalVar (P := P) F)
 private theorem reachS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) :
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) :
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)},
     BReachS F s σ evs → ∀ {E : List P.Ident} {ss₁ : PStmts P} {τ : SemanticStore P},
-    StmtRel E s ss₁ → InvS F Res df E s σ τ → ReachRes F ss₁ τ evs
+    StmtRel mp E s ss₁ → InvS F Res df E s σ τ → ReachRes F ss₁ τ evs
   | _, _, _, .cmd (c := .cmd c) hE hne, _, _, _, hr, h => by
     cases hr
     obtain ⟨τ1, evs', hE', -, hk⟩ := cmd_sim hcong hE h.ext h.srcWF h.tgtWF h.notE
@@ -1354,14 +1373,14 @@ private theorem reachS_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
 private theorem loopReach_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) :
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) :
     ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List (Event P)},
     BReachS F s σ evs → ∀ {g : ExprOrNondet P} {m : Option P.Expr}
     {inv : List (String × P.Expr)} {body : PStmts P} {md : MetaData P},
     s = .loop g m inv body md → ∀ {E : List P.Ident} {n : String} {body' : PStmts P},
-    (∀ x ∈ measureVars n m, x ∉ E) → BlockRel (measureVars n m ++ E) body body' →
+    (∀ x ∈ (measureVars mp) n m, x ∉ E) → BlockRel mp (measureVars mp n m ++ E) body body' →
     ∀ {τ : SemanticStore P}, InvS F Res df E (.loop g m inv body md) σ τ →
-    LoopReachRes F n g m inv body' md τ evs
+    LoopReachRes mp F n g m inv body' md τ evs
   | _, _, _, .loop_here hg hb, _, _, _, _, _, hs, _, _, _, hfresh, hb', _, h => by
     cases hs
     exact LoopReachRes.here hvar hcong hres hg h hfresh
@@ -1409,7 +1428,8 @@ private theorem Inv.init {ss : PStmts P} {σ : SemanticStore P} (hT : WellFormed
 theorem run_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) {ss ss' : PStmts P} (hrel : BlockRel [] ss ss')
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) {ss ss' : PStmts P}
+        (hrel : BlockRel mp [] ss ss')
     {σ : SemanticStore P} {evs : List (Event P)} {o : Outcome P} (hrun : BRun F ss σ evs o)
     (hT : WellFormedStore σ F) (hσ : ∀ x, (σ x).isSome → ¬ Res x)
     (hid : ∀ x ∈ Block.idents ss, ¬ Res x)
@@ -1434,7 +1454,8 @@ theorem run_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
 theorem reach_sim (hvar : WellFormedSemanticEvalVar (P := P) F)
     (hbool : WellFormedSemanticEvalBool (P := P) F)
     (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
-    (hres : ∀ k, Res (measureIdent (P := P) k)) {ss ss' : PStmts P} (hrel : BlockRel [] ss ss')
+    (hres : ∀ k, Res (measureIdent mp (P := P) k)) {ss ss' : PStmts P}
+        (hrel : BlockRel mp [] ss ss')
     {σ : SemanticStore P} {evs : List (Event P)} (hreach : BReach F ss σ evs)
     (hT : WellFormedStore σ F) (hσ : ∀ x, (σ x).isSome → ¬ Res x)
     (hid : ∀ x ∈ Block.idents ss, ¬ Res x)

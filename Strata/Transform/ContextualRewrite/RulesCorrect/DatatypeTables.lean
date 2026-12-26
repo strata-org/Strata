@@ -34,11 +34,11 @@ What is proved:
 
 * `DatatypeEnv.ofFactory_model`: the model condition of the datatype theory
   (`DatatypeEnv.Model`) holds in every model of the function table
-  (`Factory.InterpConsistent`, `ConstrInterpConsistent`) with inhabited sorts, whose datatype
+  (`FactoryG.InterpConsistent`, `ConstrInterpConsistent`) with inhabited sorts, whose datatype
   functions are the generated ones (`DatatypeFuncs`). The theory's tables record only
   functions of the table found by name in the datatypes (`ofFactory_spec`); a selector applied
   to an application of its constructor gives the field by the selector's evaluator and
-  `Factory.InterpConsistent`, read at the constructor applied to free variables, which
+  `FactoryG.InterpConsistent`, read at the constructor applied to free variables, which
   denotes every application of it.
 * `testerModeled_of_generated`: each tester the theory recognizes means what it says. It is
   a generated tester under its own name, which, at each constructor of its datatype, is
@@ -351,8 +351,8 @@ private theorem get?_insert_cases {β : Type} {m : Std.HashMap String β} {k k' 
 /-- Two functions of a table with the same name are the same. -/
 private theorem fn_eq_of_name {F : Lambda.Factory CoreLParams} {f g : LFunc CoreLParams}
     (hf : f ∈ F.toArray) (hg : g ∈ F.toArray) (h : f.name.name = g.name.name) : f = g := by
-  have h1 := Factory.getElem?_of_mem_toArray F f hf
-  have h2 := Factory.getElem?_of_mem_toArray F g hg
+  have h1 := FactoryG.getElem?_of_mem_toArray F f hf
+  have h2 := FactoryG.getElem?_of_mem_toArray F g hg
   rw [h] at h1; rw [h1] at h2; exact Option.some.inj h2
 
 /-- Adding a tester found in the tables to the environment keeps `EnvSpec`'s tester part: each
@@ -551,7 +551,7 @@ private theorem substTyVars_agree {v₁ v₂ : TyVarVal} (t : LMonoTy)
 /-- Free variables `argName k, argName (k + 1), …` annotated with `tys`. -/
 private def freeArgs : Nat → List LMonoTy → List Expression.Expr
   | _, [] => []
-  | k, t :: ts => .fvar default (argName k) (some t) :: freeArgs (k + 1) ts
+  | k, t :: ts => .read default (argName k) (some t) :: freeArgs (k + 1) ts
 
 /-- The free arguments hold no constant, so they are `ctorsIn` in every factory
     (`LExpr.CtorsIn`). -/
@@ -560,18 +560,18 @@ private theorem freeArgs_ctorsIn {F : Lambda.Factory CoreLParams} :
   | _, [], _, h => nomatch h
   | k, _ :: ts, y, h => by
     rcases List.mem_cons.1 h with rfl | h
-    · exact LExpr.ctorsIn_fvar
+    · exact LExpr.ctorsIn_readVar
     · exact freeArgs_ctorsIn (k + 1) ts y h
 
 /-- The free arguments annotated with `tys` have the types `tys`. -/
 private theorem freeArgs_ty : ∀ (k : Nat) (tys : List LMonoTy),
     List.Rel₂ (LExpr.HasTypeA []) (freeArgs k tys) tys
   | _, [] => .nil
-  | k, _ :: ts => .cons .fvar (freeArgs_ty (k + 1) ts)
+  | k, _ :: ts => .cons (.read (fun c hc => by simp at hc)) (freeArgs_ty (k + 1) ts)
 
 /-- The `i`-th free argument is the variable `argName (k + i)` annotated with the `i`-th type. -/
 private theorem freeArgs_getElem? : ∀ (k : Nat) (tys : List LMonoTy) (i : Nat),
-    (freeArgs k tys)[i]? = tys[i]?.map fun t => .fvar default (argName (k + i)) (some t)
+    (freeArgs k tys)[i]? = tys[i]?.map fun t => .read default (argName (k + i)) (some t)
   | _, [], _ => rfl
   | k, t :: ts, 0 => rfl
   | k, t :: ts, i + 1 => by
@@ -620,7 +620,7 @@ private theorem denoteArgs_freeArgs {tc : TyConstrInterp} {op : OpInterp tc}
   | _, [], .nil, _ => rfl
   | k, t :: ts, .cons x xs, ⟨h1, h2⟩ => by
     show HList.cons _ _ = _
-    rw [denoteArgs_freeArgs (k + 1) ts xs h2]
+    rw [denoteArgs_freeArgs (k + 1) ts xs h2, denote_fvar]
     exact congrArg (HList.cons · xs) h1
 
 
@@ -709,7 +709,7 @@ private theorem ctorFree_den {tc : TyConstrInterp} (op : OpInterp tc) (f : LFunc
           f.inputs.values.map (LMonoTy.substTyVars (substVal vt τ))),
         LExpr.denote tc op fv vt .nil _ _ hX =
           cast (congrArg (SortDenote tc) hR.symm) (constrApp tc op f (substVal vt τ) (HList.cast hL D)) := by
-  have hfn := LExpr.HasTypeA.op (T := CoreLParams) (Δ := []) (m := (default : ExprSourceLoc))
+  have hfn := LExpr.HasTypeA.op (T := CoreLParams) (L := Identifier CoreLParams.IDMeta) (I := CoreLParams.IDMeta) (Δ := []) (m := (default : ExprSourceLoc))
     (o := (⟨f.name.name, ()⟩ : CoreIdent))
     (ty := .mkArrow' (f.output.subst τ) ((f.inputs.map Prod.snd).map (LMonoTy.subst τ)))
   have hargs := freeArgs_ty 0 ((f.inputs.map Prod.snd).map (LMonoTy.subst τ))
@@ -717,7 +717,7 @@ private theorem ctorFree_den {tc : TyConstrInterp} (op : OpInterp tc) (f : LFunc
   obtain ⟨hR, hL, heq⟩ := ctor_val op vt (rfl : f.output.subst τ = _) rfl
     (denoteArgs tc op fv vt .nil _ _ hargs)
   refine ⟨hR, hL, ?_⟩
-  rw [mkApp_den .nil default hfn hargs, ← denoteArgs_freeArgs 0 _ D hD]
+  rw [mkApp_den .nil default hfn hargs, ← denoteArgs_freeArgs 0 _ D hD, denote_op]
   exact heq
 
 /-- Two values of a constructor function at type valuations giving the same sorts. -/
@@ -867,20 +867,20 @@ private theorem ctorFree_den0 {tc : TyConstrInterp} (op : OpInterp tc) (f : LFun
       ∃ hL : (f.inputs.map Prod.snd).map (LMonoTy.substTyVars vt) =
           f.inputs.values.map (LMonoTy.substTyVars vt),
         LExpr.denote tc op fv vt .nil _ _ hX = constrApp tc op f vt (HList.cast hL D) := by
-  have hfn := LExpr.HasTypeA.op (T := CoreLParams) (Δ := []) (m := (default : ExprSourceLoc))
+  have hfn := LExpr.HasTypeA.op (T := CoreLParams) (L := Identifier CoreLParams.IDMeta) (I := CoreLParams.IDMeta) (Δ := []) (m := (default : ExprSourceLoc))
     (o := (⟨f.name.name, ()⟩ : CoreIdent)) (ty := .mkArrow' f.output (f.inputs.map Prod.snd))
   have hargs := freeArgs_ty 0 (f.inputs.map Prod.snd)
   have hL : (f.inputs.map Prod.snd).map (LMonoTy.substTyVars vt) =
       f.inputs.values.map (LMonoTy.substTyVars vt) := by rw [ListMap.values_eq_map_snd]
   refine ⟨mkApp_ty default hfn hargs, hL, ?_⟩
-  rw [mkApp_den .nil default hfn hargs, denoteArgs_freeArgs 0 _ D hD]
+  rw [mkApp_den .nil default hfn hargs, denoteArgs_freeArgs 0 _ D hD, denote_op]
   exact applyArgs_transport (op f.name.name) (substTyVars_mkArrow' vt _ _) rfl hL D
 
 /-- The tester of `c` applied to the constructor `c'` of the same datatype: whether `c'` is
     `c`, by the generated tester's meaning at the constructor applied to free variables with
     the arguments' values. -/
 private theorem tester_at_ctor {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F)
+    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : FactoryG.InterpConsistent tc op F)
     {blocks : List (List (LDatatype Unit))} (hD : DatatypeFuncs F blocks)
     {block : List (LDatatype Unit)} (hb : block ∈ blocks)
     {d : LDatatype Unit} (hd : d ∈ block) {c c' : LConstr Unit} (hc : c ∈ d.constrs)
@@ -914,7 +914,7 @@ private theorem tester_at_ctor {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
     recognizes is a generated tester under its own name, whose value at each constructor of its
     datatype is known; constructor inversion gives the siblings. -/
 theorem testerModeled_of_generated {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F)
+    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F) {blocks : List (List (LDatatype Unit))}
     (hD : DatatypeFuncs F blocks) {t : String} {info : CtorInfo}
     (ht : (DatatypeEnv.ofFactory F blocks.flatten).testers.get? t = some info) :
@@ -998,7 +998,7 @@ theorem testerModeled_of_generated {F : Lambda.Factory CoreLParams} {tc : TyCons
       have hcf := hF (constrFunc (T := CoreLParams) c d) (by
         rw [hlist]; simp only [List.mem_append, List.mem_flatMap, List.mem_map]
         exact .inl (.inl (.inl (.inr ⟨d, hd, c, hc, rfl⟩))))
-      exact ⟨_, Factory.getElem?_is_some_implies_mem hcf, rfl, substVal vt S,
+      exact ⟨_, FactoryG.getElem?_is_some_implies_mem hcf, rfl, substVal vt S,
         (substTyVars_substVal vt S (dataDefault d)).symm⟩
     obtain ⟨f, hf, hfc, vt', hs, args, hx⟩ := hC.constr_inversion _ x hds
     obtain ⟨c'', hc'', rfl⟩ := hctorOf f hf hfc S vt vt' hs
@@ -1035,7 +1035,7 @@ end Testers
 /-- **The datatype theory's model condition holds** in every model of the table whose datatype
     functions are those generated for the blocks `blocks`. -/
 theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F)
+    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : FactoryG.InterpConsistent tc op F)
     (hC : ConstrInterpConsistent tc op F) {blocks : List (List (LDatatype Unit))}
     (hD : DatatypeFuncs F blocks) :
     (DatatypeEnv.ofFactory F blocks.flatten).Model F tc op := by
@@ -1045,7 +1045,7 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
     -- variables of its output.
     intro c n hk
     obtain ⟨f, hf, rfl, hconstr, hlen⟩ := hspec.ctors c n hk
-    refine ⟨f, Factory.getElem?_of_mem_toArray F f hf, hconstr, hlen, ?_⟩
+    refine ⟨f, FactoryG.getElem?_of_mem_toArray F f hf, hconstr, hlen, ?_⟩
     obtain ⟨d, -, c', -, rfl, hscoped⟩ := constr_generated hD hf hconstr
     intro a ha x hx
     rw [ListMap.values_eq_map_snd] at ha
@@ -1055,13 +1055,13 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
   · -- Constructors giving a common type are constructors of one datatype.
     intro c c' n n' f f' _ _ hF hF' S S' hS
     obtain ⟨d, hd, k, -, rfl, -⟩ :=
-      constr_generated hD (Factory.getElem?_is_some_implies_mem hF)
+      constr_generated hD (FactoryG.getElem?_is_some_implies_mem hF)
         (hspec.ctors c n ‹_› |>.elim fun g ⟨hg, hgn, hgc, _⟩ => by
-          rw [← hgn, Factory.getElem?_of_mem_toArray F g hg] at hF; cases hF; exact hgc)
+          rw [← hgn, FactoryG.getElem?_of_mem_toArray F g hg] at hF; cases hF; exact hgc)
     obtain ⟨d', hd', k', -, rfl, -⟩ :=
-      constr_generated hD (Factory.getElem?_is_some_implies_mem hF')
+      constr_generated hD (FactoryG.getElem?_is_some_implies_mem hF')
         (hspec.ctors c' n' ‹_› |>.elim fun g ⟨hg, hgn, hgc, _⟩ => by
-          rw [← hgn, Factory.getElem?_of_mem_toArray F g hg] at hF'; cases hF'; exact hgc)
+          rw [← hgn, FactoryG.getElem?_of_mem_toArray F g hg] at hF'; cases hF'; exact hgc)
     simp only [constrFunc, dataDefault, data, LMonoTy.subst_tcons] at hS ⊢
     have hname := (LMonoTy.tcons.inj hS).1
     rw [← allDatatypes_toArray] at hd hd'
@@ -1069,7 +1069,7 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
   · -- Testers are annotated `A → bool`.
     intro t info ht m ty hop
     obtain ⟨f, hf, rfl, ⟨a, ha⟩, -⟩ := hspec.testers t info ht
-    obtain ⟨S, rfl⟩ := ops_op_inst (Factory.getElem?_of_mem_toArray F f hf) hop
+    obtain ⟨S, rfl⟩ := ops_op_inst (FactoryG.getElem?_of_mem_toArray F f hf) hop
     rw [ha]
     exact ⟨a.subst S, by simp [LMonoTy.subst_tcons, LMonoTys.subst_eq_map, LMonoTy.arrow,
       LMonoTy.bool]⟩
@@ -1077,7 +1077,7 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
     intro o info ho m ty hop
     obtain ⟨ctor, idx⟩ := info
     obtain ⟨f, hf, rfl, d, -, c, -, a, -, -, S, hin, hout, -⟩ := selector_facts hD ho
-    obtain ⟨S', rfl⟩ := ops_op_inst (Factory.getElem?_of_mem_toArray F f hf) hop
+    obtain ⟨S', rfl⟩ := ops_op_inst (FactoryG.getElem?_of_mem_toArray F f hf) hop
     refine ⟨((dataDefault d).subst S).subst S', (a.2.subst S).subst S', ?_⟩
     simp only [sigOf, hin, hout, LMonoTy.mkArrow', LMonoTy.subst_tcons_map, List.map_cons,
       List.map_nil, LMonoTy.arrow]
@@ -1085,14 +1085,14 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
     intro t info ht s hs m ty hop
     obtain ⟨f, hf, rfl, -, sibs, -, hsib, -⟩ := hspec.testers t info ht
     obtain ⟨g, hg, hgn, hgσ⟩ := (hsib s hs).2
-    obtain ⟨S, rfl⟩ := ops_op_inst (Factory.getElem?_of_mem_toArray F f hf) hop
-    have hgF := Factory.getElem?_of_mem_toArray F g hg
+    obtain ⟨S, rfl⟩ := ops_op_inst (FactoryG.getElem?_of_mem_toArray F f hf) hop
+    have hgF := FactoryG.getElem?_of_mem_toArray F g hg
     rw [hgn] at hgF
     exact .op_in hgF (by rw [← hgσ]; rfl)
   · -- A selector applied to an application of its constructor gives the field.
     intro o ctor idx hsel m ty r hop f hF hfc _
     obtain ⟨fo, hfo, rfl, d, hd, c, hc, a, ha, rfl, S1, hin, hout, hev⟩ := selector_facts hD hsel
-    have hFo := Factory.getElem?_of_mem_toArray F fo hfo
+    have hFo := FactoryG.getElem?_of_mem_toArray F fo hfo
     obtain ⟨So, hSo⟩ := ops_op_inst hFo hop
     have hsig : sigOf fo = .arrow ((dataDefault d).subst S1) (a.2.subst S1) := by
       simp only [sigOf, hin, hout, LMonoTy.mkArrow'_cons, LMonoTy.mkArrow'_nil]
@@ -1101,8 +1101,8 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
       List.map_nil, LMonoTy.tcons.injEq, List.cons.injEq, true_and, and_true] at hSo
     obtain ⟨rfl, rfl⟩ := hSo
     obtain ⟨d₁, hd₁, c₁, hc₁, rfl, -⟩ :=
-      constr_generated hD (Factory.getElem?_is_some_implies_mem hF) hfc
-    have hname : c₁.name.name = c.name.name := Factory.getElem?_name hF
+      constr_generated hD (FactoryG.getElem?_is_some_implies_mem hF) hfc
+    have hname : c₁.name.name = c.name.name := FactoryG.getElem?_name hF
     have hsame : d₁.name = d.name → d₁ = d := fun h => hD.names.eq_of_name_eq
       (by rw [allDatatypes_toArray]; exact hd₁) (by rw [allDatatypes_toArray]; exact hd) h
     obtain ⟨b, hb, hdb, -⟩ := generated_of_datatype hD hd
@@ -1170,11 +1170,11 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
         (some (.mkArrow' ((constrFunc (T := CoreLParams) c₁ d₁).output.subst τ)
           (((constrFunc (T := CoreLParams) c₁ d₁).inputs.map Prod.snd).map (LMonoTy.subst τ))))
         (xs := freeArgs 0 (((constrFunc (T := CoreLParams) c₁ d₁).inputs.map Prod.snd).map (LMonoTy.subst τ)))
-        (y := .fvar default (argName idx) (some (a.2.subst τ)))
+        (y := .read default (argName idx) (some (a.2.subst τ)))
         (by rw [freeArgs_getElem?, htys]; simp)
       rw [← hXname] at hres
-      have hmemF : fo.name.name ∈ F := Factory.getElem?_some_implies_mem hFo
-      have hget := Factory.getElem?_some_getElem hFo
+      have hmemF : fo.name.name ∈ F := FactoryG.getElem?_some_implies_mem hFo
+      have hget := FactoryG.getElem?_some_getElem hFo
       have hICE := hI.2 fo.name.name hmemF _ (by rw [hget, hev])
       rw [hget] at hICE
       have key := hICE vt fv default So _ _ hres
@@ -1187,8 +1187,10 @@ theorem DatatypeEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyCon
       subst hIg hOg
       have key2 := key (List.forall_mem_singleton.2
         (LExpr.ctorsIn_mkApp (T := CoreLParams) default LExpr.ctorsIn_op
-          (freeArgs_ctorsIn 0 _))) LExpr.ctorsIn_fvar
-        (.cons hX .nil) .fvar
+          (freeArgs_ctorsIn 0 _))) LExpr.ctorsIn_readVar
+        (.cons hX .nil) (.read (fun c hc => by simp at hc))
+      rw [denote_fvar] at key2
+      erw [denoteArgs] at key2
       have hval : (op fo.name.name (arrowS (LMonoTy.substTyVars vt ((dataDefault d₁).subst τ))
             (LMonoTy.substTyVars vt (a.2.subst τ))) :
             SortDenote tc _ → SortDenote tc _) (LExpr.denote tc op fv vt .nil _ _ hX) =

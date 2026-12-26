@@ -25,8 +25,8 @@ procedure foo()
 #strata
 program Laurel;
 procedure holeBranch(b: bool, x: int) opaque {
-  assert (if b then <?> else x) == x
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (if b then <?> else x) == x
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -47,7 +47,7 @@ procedure pick<T>(m: TotalMap T bool, k: T) opaque;
 procedure atInstantiation(c: C, m: TotalMap int bool) opaque {
   pick(m, <?>);
   var p := MkPair(true, <?>, 5);
-  assert Pair..a2!(p) == 5 && Pair..b!(p);
+  check Pair..a2!(p) == 5 && Pair..b!(p);
   var x: TotalMap int bool := c#gen(<?>, m)
 };
 procedure inGenericBody<A>(a: A, m: TotalMap int bool) opaque {

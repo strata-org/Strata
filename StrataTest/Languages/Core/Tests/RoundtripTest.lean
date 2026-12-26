@@ -404,7 +404,7 @@ private def oldInoutPgm : Program :=
 program Core;
 procedure P(inout x : int)
 {
-  assert [a]: old x == x;
+  check [a]: old x == x;
 };
 #end
 
@@ -413,7 +413,7 @@ info: program Core;
 
 procedure P (inout x : int)
 {
-  assert [a]: old x == x;
+  check [a]: old x == x;
 };
 -/
 #guard_msgs in
@@ -435,7 +435,7 @@ private def oldFlatPgm : Program :=
 program Core;
 procedure Q(x : int)
 {
-  assert [b]: old x == x;
+  check [b]: old x == x;
 };
 #end
 
@@ -444,7 +444,7 @@ info: program Core;
 
 procedure Q (x : int)
 {
-  assert [b]: |old x| == x;
+  check [b]: |old x| == x;
 };
 -/
 #guard_msgs in
@@ -463,7 +463,7 @@ program Core;
 procedure P(inout x : int)
 {
   var |old x| : int := 10;
-  assert [c]: old x == 11;
+  check [c]: old x == 11;
 };
 #end
 
@@ -473,7 +473,7 @@ info: program Core;
 procedure P (inout x : int)
 {
   var |old x| : int := 10;
-  assert [c]: |old x| == 11;
+  check [c]: |old x| == 11;
 };
 -/
 #guard_msgs in

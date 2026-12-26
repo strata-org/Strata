@@ -54,7 +54,7 @@ procedure contains(key: Sequence<int>, lf: Sequence<int>, rt: Sequence<int>, roo
     invariant x < chi
     invariant found ==> inTree(key, lf, rt, root, x, h)
     invariant !found ==> inTree(key, lf, rt, root, x, h) == inTree(key, lf, rt, cur, x, d)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: verifies
   {
     if seqSelect(key, cur) == x then { found := true }
@@ -108,14 +108,14 @@ procedure contains(key: Sequence<int>, lf: Sequence<int>, rt: Sequence<int>, roo
     invariant d <= h
     invariant bst(key, lf, rt, cur, clo, chi, d)
     invariant clo < x
-//            ^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion does not hold
     invariant x < chi
-//            ^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: error: assertion does not hold
     invariant found ==> inTree(key, lf, rt, root, x, h)
     invariant !found ==> inTree(key, lf, rt, root, x, h) == inTree(key, lf, rt, cur, x, d)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
   {
     if seqSelect(key, cur) == x then { found := true }
     else if x > seqSelect(key, cur) then { chi := seqSelect(key, cur); cur := seqSelect(lf, cur); d := d - 1 }

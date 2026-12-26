@@ -43,8 +43,8 @@ The only constructors (`isConstr = true` functions) `genBlockFactory` generates 
 applied to its parameters (`dataDefault`).  So no generated constructor produces a
 Boolean when no datatype of the block is named `bool`.
 
-Key theorems: `genBlockFactory_constrsNotBool`, `Factory.ConstrsNotBool.addFactory`,
-`Factory.ConstrsNotBool.addFactory_genBlockFactory`, `TypeFactory.genFactory_constrsNotBool`.
+Key theorems: `genBlockFactory_constrsNotBool`, `FactoryG.ConstrsNotBool.addFactory`,
+`FactoryG.ConstrsNotBool.addFactory_genBlockFactory`, `TypeFactory.genFactory_constrsNotBool`.
 -/
 
 namespace Lambda
@@ -396,10 +396,10 @@ theorem LContext.addMutualBlock_functions_toList {T : LExprParams}
         C.functions.toArray.toList ++ fgen.toArray.toList := by
   obtain ⟨-, ds, fgen, fs, ks, -, hfgen, hfs, -, rfl⟩ :=
     LContext.addMutualBlock_ok_eq C C' block h
-  simp only [Factory.addFactory, Factory.tryAddAll] at hfs
+  simp only [FactoryG.addFactory, FactoryG.tryAddAll] at hfs
   rw [← Array.foldlM_toList] at hfs
   exact ⟨fgen, hfgen,
-    Factory.toList_toArray_foldlM_tryPush _ C.functions fs hfs⟩
+    FactoryG.toList_toArray_foldlM_tryPush _ C.functions fs hfs⟩
 
 /-- Successfully adding a mutual block to a context means no datatype of the block is named
     like a known type, and the block was added to the context's datatype store. -/
@@ -1155,12 +1155,12 @@ variable {T : LExprParams} [Inhabited T.Metadata] [Inhabited T.IDMeta] [Std.ToFo
 omit [Inhabited T.IDMeta] in
 /-- Adding functions none of which is a constructor producing a Boolean keeps
     `ConstrsNotBool`. -/
-private theorem Factory.ConstrsNotBool.tryAddAll {F F' : Factory T} {fs : List (LFunc T)}
+private theorem FactoryG.ConstrsNotBool.tryAddAll {F F' : Factory T} {fs : List (LFunc T)}
     (hF : F.ConstrsNotBool)
     (hfs : ∀ fn ∈ fs, fn.isConstr = true → ∀ S, LMonoTy.subst S fn.output ≠ .bool)
     (h : F.tryAddAll fs.toArray = .ok F') : F'.ConstrsNotBool := by
-  rw [Factory.tryAddAll, List.foldlM_toArray] at h
-  exact fun fn hfn => (Factory.mem_foldlM_tryPush fs F F' h fn hfn).elim (hF fn) (hfs fn)
+  rw [FactoryG.tryAddAll, List.foldlM_toArray] at h
+  exact fun fn hfn => (FactoryG.mem_foldlM_tryPush fs F F' h fn hfn).elim (hF fn) (hfs fn)
 
 omit [Inhabited T.Metadata] [Inhabited T.IDMeta] [Std.ToFormat T.IDMeta] in
 /-- No substitution turns a datatype not named `bool` into the Boolean type. -/
@@ -1178,8 +1178,8 @@ theorem genBlockFactory_constrsNotBool [BEq T.Identifier] {block : MutualDatatyp
   unfold genBlockFactory at h
   split at h
   · cases h
-    exact fun _ hfn => absurd hfn (by simp [Factory.default])
-  · refine Factory.ConstrsNotBool.tryAddAll (fun _ hfn => absurd hfn (by simp [Factory.default]))
+    exact fun _ hfn => absurd hfn (by simp [FactoryG.default])
+  · refine FactoryG.ConstrsNotBool.tryAddAll (fun _ hfn => absurd hfn (by simp [FactoryG.default]))
       ?_ h
     intro fn hfn hc
     simp only [List.mem_append, List.mem_flatMap, List.mem_map, elimFuncs, testerFunc,
@@ -1195,15 +1195,15 @@ omit [Inhabited T.IDMeta] in
 /-- **Extending keeps `ConstrsNotBool`.**  Adding to a factory none of whose constructors
     produces a Boolean a factory with the same property gives a factory with the same
     property. -/
-theorem Factory.ConstrsNotBool.addFactory {F G F' : Factory T} (hF : F.ConstrsNotBool)
+theorem FactoryG.ConstrsNotBool.addFactory {F G F' : Factory T} (hF : F.ConstrsNotBool)
     (hG : G.ConstrsNotBool) (h : F.addFactory G = .ok F') : F'.ConstrsNotBool :=
-  Factory.ConstrsNotBool.tryAddAll hF (fs := G.toArray.toList)
-    (fun fn hfn => hG fn (by simpa using hfn)) (by simpa [Factory.addFactory] using h)
+  FactoryG.ConstrsNotBool.tryAddAll hF (fs := G.toArray.toList)
+    (fun fn hfn => hG fn (by simpa using hfn)) (by simpa [FactoryG.addFactory] using h)
 
 /-- **Extending with generated constructors keeps `ConstrsNotBool`.**  Adding the factory
     of a block of datatypes, none named `bool`, to a factory none of whose constructors
     produces a Boolean gives a factory none of whose constructors produces a Boolean. -/
-theorem Factory.ConstrsNotBool.addFactory_genBlockFactory [BEq T.Identifier]
+theorem FactoryG.ConstrsNotBool.addFactory_genBlockFactory [BEq T.Identifier]
     {block : MutualDatatype T.IDMeta} {F G F' : Factory T} (hF : F.ConstrsNotBool)
     (hname : ∀ d ∈ block, d.name ≠ "bool") (hG : genBlockFactory block = .ok G)
     (h : F.addFactory G = .ok F') : F'.ConstrsNotBool :=
@@ -1223,7 +1223,7 @@ theorem TypeFactory.genFactory_constrsNotBool [BEq T.Identifier] {t : @TypeFacto
       (∀ b ∈ l, ∀ d ∈ b, d.name ≠ "bool") →
       l.foldlM (fun f block => do f.addFactory (← genBlockFactory block)) F0 = .ok F →
       F.ConstrsNotBool from
-    hgen l _ (fun _ hfn => absurd hfn (by simp [Factory.default])) hname' h
+    hgen l _ (fun _ hfn => absurd hfn (by simp [FactoryG.default])) hname' h
   intro l
   induction l with
   | nil => intro F0 hF0 _ h; cases h; exact hF0
@@ -1247,7 +1247,7 @@ variable {σ}
 
 /-- Matching a substituted expression against a name gives the substituted arguments. -/
 theorem LExpr.matchOp_substOpaque {T : LExprParams} [BEq T.Identifier] (σ : OpaqueTypeSubst)
-    (e : LExpr T.mono) (o : T.Identifier) :
+    (e : LExprM T) (o : T.Identifier) :
     LExpr.matchOp (e.substOpaque σ) o =
       (LExpr.matchOp e o).map (List.map (LExpr.substOpaque σ)) := by
   simp only [LExpr.matchOp, getLFuncCall_substOpaque]
@@ -1259,7 +1259,7 @@ theorem LExpr.matchOp_substOpaque {T : LExprParams} [BEq T.Identifier] (σ : Opa
     value is built by the same constructor, at the same position, from the substituted
     arguments. -/
 theorem datatypeGetConstr_substOpaque {T : LExprParams} [BEq T.Identifier] (σ : OpaqueTypeSubst)
-    (d : LDatatype T.IDMeta) (x : LExpr T.mono) :
+    (d : LDatatype T.IDMeta) (x : LExprM T) :
     datatypeGetConstr (T := T) d (x.substOpaque σ) =
       (datatypeGetConstr (T := T) d x).map
         (fun p => (p.1, p.2.1, p.2.2.map (LExpr.substOpaque σ))) := by
@@ -1280,7 +1280,7 @@ variable {σ}
 variable {T : LExprParams} (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
 
 /-- Matching a renamed expression against a name gives the renamed arguments. -/
-theorem LExpr.matchOp_relabelFvars [BEq T.Identifier] (e : LExpr T.mono) (o : T.Identifier) :
+theorem LExpr.matchOp_relabelFvars [BEq T.Identifier] (e : LExprM T) (o : T.Identifier) :
     LExpr.matchOp (e.relabelFvars ρ) o =
       (LExpr.matchOp e o).map (List.map (LExpr.relabelFvars ρ)) := by
   simp only [LExpr.matchOp, getLFuncCall_relabelFvars]
@@ -1290,7 +1290,7 @@ theorem LExpr.matchOp_relabelFvars [BEq T.Identifier] (e : LExpr T.mono) (o : T.
 
 /-- Constructor recognition commutes with renaming free variables. -/
 theorem datatypeGetConstr_relabelFvars [BEq T.Identifier] (d : LDatatype T.IDMeta)
-    (x : LExpr T.mono) :
+    (x : LExprM T) :
     datatypeGetConstr (T := T) d (x.relabelFvars ρ) =
       (datatypeGetConstr (T := T) d x).map
         (fun p => (p.1, p.2.1, p.2.2.map (LExpr.relabelFvars ρ))) := by

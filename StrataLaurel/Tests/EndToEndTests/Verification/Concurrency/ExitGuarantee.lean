@@ -75,7 +75,7 @@ procedure main()
   var co: breaker2 := breaker2(s);
   resume(co);
   resume(co);
-  assert s#x >= 0
+  check s#x >= 0
 };
 #end
 
@@ -107,6 +107,6 @@ procedure mainOk()
   var co: keeper := keeper(s);
   resume(co);
   resume(co);
-  assert s#x >= 0
+  check s#x >= 0
 };
 #end

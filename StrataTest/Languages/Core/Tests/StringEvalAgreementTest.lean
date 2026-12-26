@@ -61,7 +61,7 @@ private def coreLit (s : String) : String :=
 /-- A procedure that asserts `c` on literals; `lit` spells an argument as a literal. -/
 private def Case.onLiterals (c : Case) (lit : String → String := coreLit) : String :=
   let goal := c.render fun i => lit (c.args.getD i "")
-  s!"procedure {c.name}_literals()\n\{\n  assert [{c.name}]: {goal};\n};\n"
+  s!"procedure {c.name}_literals()\n\{\n  check [{c.name}]: {goal};\n};\n"
 
 /-- The parameter list `a0 : string, a1 : string, …` of `c`'s procedures. -/
 private def Case.params (c : Case) : String :=
@@ -71,12 +71,12 @@ private def Case.params (c : Case) : String :=
 private def Case.onParameters (c : Case) (lit : String → String := coreLit) : String :=
   let assumes := String.join <| c.args.zipIdx.map fun (a, i) =>
     s!"  assume a{i} == {lit a};\n"
-  s!"procedure {c.name}_parameters({Case.params c})\n\{\n{assumes}  assert [{c.name}]: \
+  s!"procedure {c.name}_parameters({Case.params c})\n\{\n{assumes}  check [{c.name}]: \
     {c.render (s!"a{·}")};\n};\n"
 
 /-- A procedure that asserts `c` on unconstrained parameters. -/
 private def Case.onFreeParameters (c : Case) : String :=
-  s!"procedure {c.name}_free({Case.params c})\n\{\n  assert [{c.name}]: \
+  s!"procedure {c.name}_free({Case.params c})\n\{\n  check [{c.name}]: \
     {c.render (s!"a{·}")};\n};\n"
 
 /-- Print, for each case, the verdict on literals and the verdict on parameters, and who

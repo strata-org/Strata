@@ -65,7 +65,7 @@ def shape (n : Nat) : GenM (Array (List Nat)) := do
 /-! ## Commands -/
 
 /-- For `weighted`, which needs a default: an assertion of `true`. -/
-local instance : Inhabited Command := ⟨.cmd (.assert "" (.boolConst loc true) #[])⟩
+local instance : Inhabited Command := ⟨.cmd (.check "" (.boolConst loc true) #[])⟩
 
 /-- A command in scope `s`, the scope after it, and the name and type it declares, if it is an
     `init`. `declared` gives the type of each name declared so far in the procedure, and
@@ -92,7 +92,7 @@ def command (s : Scope) (declared : List (String × LMonoTy × Bool)) :
       return (cmd (.set ⟨x, ()⟩ (.det (← expr s ty 2)) #[]), s, none)),
     (if locals.isEmpty then 0 else 1, do
       return (cmd (.set ⟨(← pick locals).1, ()⟩ .nondet #[]), s, none)),
-    (3, do return (cmd (.assert (← freshLabel "assert") (← expr s .bool 2) #[]), s, none)),
+    (3, do return (cmd (.check (← freshLabel "assert") (← expr s .bool 2) #[]), s, none)),
     (1, do
       let e ← if (← below 5) == 0 then pure (.boolConst loc false) else expr s .bool 2
       return (cmd (.assume (← freshLabel "assume") e #[]), s, none))]
@@ -109,7 +109,7 @@ def body (params : Scope) : GenM DetCFG := do
   -- The graph without commands, for its dominators (`computeDominators`).
   let bare : DetCFG := { entry := label 0, blocks := (List.range n).map fun i =>
     (label i, { cmds := [], transfer := match succs[i]! with
-      | [t] => .goto (label t)
+      | [t] => .jump (label t)
       | [t, e] => .condGoto (.boolConst loc true) (label t) (label e) #[]
       | _ => .finish #[] }) }
   let dom := bare.computeDominators
@@ -138,7 +138,7 @@ def body (params : Scope) : GenM DetCFG := do
       cmds := cmds.push c
       s := s'
     let transfer := match succs[i]! with
-      | [t] => pure (.goto (label t))
+      | [t] => pure (.jump (label t))
       | [t, e] => do
         let g ← weighted [(5, expr s .bool 2), (1, return .boolConst loc ((← below 2) == 0))]
         pure (.condGoto g (label t) (label e) #[])
@@ -179,13 +179,13 @@ def reachableOnly (g : DetCFG) : DetCFG :=
     `goto` to one of its targets, and the blocks that are then unreachable dropped. -/
 def cfgShrinks (g : DetCFG) : List DetCFG :=
   g.blocks.zipIdx.flatMap fun ((l, b), i) =>
-    let set (b' : Imperative.DetBlock String Command Expression) : DetCFG :=
+    let set (b' : Imperative.BasicBlock String Command Expression) : DetCFG :=
       { g with blocks := g.blocks.set i (l, b') }
     let drops := (List.range b.cmds.length).map fun k => set { b with cmds := b.cmds.eraseIdx k }
     let gotos := match b.transfer with
-      | .condGoto _ t e _ =>
+      | .condGoto _ t e _ | .nondetGoto t e _ =>
         if t == e then [] else
-        [t, e].map fun k => reachableOnly (set { b with transfer := .goto k })
+        [t, e].map fun k => reachableOnly (set { b with transfer := .jump k })
       | .finish _ => []
     gotos ++ drops
 

@@ -68,11 +68,12 @@ private theorem walk_typed (hL : TypedOpLaws Typ oe) (hN : SubstNormTyped Typ no
     Block.initsTyped Typ (walk norm cx st ss).1 := by
   induction ss using Block.passiveForm.induct
   case' case2 x ty e md rest ih => rcases e with e | _
-  case' case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih => skip
+  case' case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+    | case7 l e md rest ih => skip
   case' case6 t e md rest iht ihe ihr => skip
   all_goals intro st Γ hf hst hT
   case case1 => exact trivial
-  case case7 => simp_all [Block.passiveForm]
+  case case8 => simp_all [Block.passiveForm]
   all_goals simp only [Block.passiveForm, Bool.and_eq_true] at hp
   all_goals simp only [walk, walkS, Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated,
     HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
@@ -84,7 +85,7 @@ private theorem walk_typed (hL : TypedOpLaws Typ oe) (hN : SubstNormTyped Typ no
     exact ⟨ht', ih hp _ _ hf.2 (scopeTyped_push hst fun d hd => (entry_some hd).1 ▸ ht') hT.2⟩
   case case2.nondet =>
     exact ⟨trivial, ih hp _ _ hf.2 (scopeTyped_push hst (val := none) nofun) hT.2⟩
-  case case3 | case4 | case5 => exact ⟨trivial, ih hp st _ hf.2 hst hT.2⟩
+  case case3 | case4 | case5 | case7 => exact ⟨trivial, ih hp st _ hf.2 hst hT.2⟩
   case case6 =>
     obtain ⟨⟨hpt, hpe⟩, hpr⟩ := hp
     obtain ⟨⟨-, hft, hfe⟩, hfr⟩ := hf
@@ -125,11 +126,12 @@ private theorem walk_condsTyped (hL : TypedOpLaws Typ oe) (hN : SubstNormTyped T
     Block.condsTyped Typ (walk norm cx st ss).1 := by
   induction ss using Block.passiveForm.induct
   case' case2 x ty e md rest ih => rcases e with e | _
-  case' case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih => skip
+  case' case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+    | case7 l e md rest ih => skip
   case' case6 t e md rest iht ihe ihr => skip
   all_goals intro st Γ hf hst hT hc
   case case1 => exact trivial
-  case case7 => simp_all [Block.passiveForm]
+  case case8 => simp_all [Block.passiveForm]
   all_goals simp only [Block.passiveForm, Bool.and_eq_true] at hp
   all_goals simp only [walk, walkS, Block.fvarTypesWellAnnotated, Stmt.fvarTypesWellAnnotated,
     HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars, Cmd.getTypedVars,
@@ -142,7 +144,7 @@ private theorem walk_condsTyped (hL : TypedOpLaws Typ oe) (hN : SubstNormTyped T
       ih hp _ _ hf.2 (scopeTyped_push hst fun d hd => (entry_some hd).1 ▸ ht') hT.2 hc.2⟩
   case case2.nondet =>
     exact ⟨trivial, ih hp _ _ hf.2 (scopeTyped_push hst (val := none) nofun) hT.2 hc.2⟩
-  case case3 | case4 | case5 =>
+  case case3 | case4 | case5 | case7 =>
     exact ⟨rwE_typed hL hN hst hf.1 hc.1, ih hp st _ hf.2 hst hT.2 hc.2⟩
   case case6 =>
     obtain ⟨⟨hpt, hpe⟩, hpr⟩ := hp

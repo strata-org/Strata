@@ -38,7 +38,7 @@ def branchesProg (n : Nat) : String := Id.run do
   lines := lines.push "  done: {"
   for i in [0:n] do
     lines := lines.push s!"    if (x == {i}) \{ assume [a{i}]: int.ge(int.add(y, {i}), 0); \
-      r := y; assert [b{i}]: r == y; exit done; }"
+      r := y; check [b{i}]: r == y; exit done; }"
   lines := lines ++ #["    r := y;", "  }", "};"]
   return "\n".intercalate lines.toList
 
@@ -96,7 +96,7 @@ def doublingProg (k : Nat) : String := Id.run do
     "{", "  x := x0;"]
   for _ in [0:k] do
     lines := lines.push "  x := int.add(x, x);"
-  lines := lines ++ #["  assert [a]: int.gt(x, 0);", "};"]
+  lines := lines ++ #["  check [a]: int.gt(x, 0);", "};"]
   return "\n".intercalate lines.toList
 
 /-- The `commonSubexprElim` phase time (ms) for `src`, fastest of three runs. -/

@@ -319,7 +319,7 @@ private theorem spine_part : ∀ {e : Expression.Expr} {acc all} {op : Expressio
     obtain ⟨-, rfl⟩ := hs
     exact Or.inl hx
   | .const .., _, _, _, hs, _, _ | .bvar .., _, _, _, hs, _, _
-  | .fvar .., _, _, _, hs, _, _ | .abs .., _, _, _, hs, _, _
+  | .read .., _, _, _, hs, _, _ | .abs .., _, _, _, hs, _, _
   | .quant .., _, _, _, hs, _, _ | .ite .., _, _, _, hs, _, _
   | .eq .., _, _, _, hs, _, _ => by simp [spine?] at hs
 
@@ -334,7 +334,7 @@ private theorem spine_op_ops : ∀ {e : Expression.Expr} {acc all} {op : Express
     obtain ⟨rfl, -⟩ := hs
     exact ho
   | .const .., _, _, _, hs, _ | .bvar .., _, _, _, hs, _
-  | .fvar .., _, _, _, hs, _ | .abs .., _, _, _, hs, _
+  | .read .., _, _, _, hs, _ | .abs .., _, _, _, hs, _
   | .quant .., _, _, _, hs, _ | .ite .., _, _, _, hs, _
   | .eq .., _, _, _, hs, _ => by simp [spine?] at hs
 
@@ -380,7 +380,7 @@ private theorem spine_den {Δ : List LMonoTy} :
     obtain ⟨rfl, rfl⟩ := hs
     exact ⟨accTys, hacc, he, fun _ _ _ _ _ => rfl⟩
   | .const .., _, _, _, hs, _, _, _, _ | .bvar .., _, _, _, hs, _, _, _, _
-  | .fvar .., _, _, _, hs, _, _, _, _ | .abs .., _, _, _, hs, _, _, _, _
+  | .read .., _, _, _, hs, _, _, _, _ | .abs .., _, _, _, hs, _, _, _, _
   | .quant .., _, _, _, hs, _, _, _, _ | .ite .., _, _, _, hs, _, _, _, _
   | .eq .., _, _, _, hs, _, _, _, _ => by simp [spine?] at hs
 
@@ -446,7 +446,10 @@ private theorem ctorApp_den {e : Expression.Expr} {n : String} {args : List Expr
   obtain ⟨mo, oty, all, hs, rfl, -⟩ := ctorApp_spine hca
   obtain ⟨allTys, hall, hop, heq⟩ := spine_den hs (τ := τ) (accTys := []) he .nil
   cases hop
-  exact ⟨mo, allTys, hall, fun ho => spine_op_ops hs ho, fun tc oi fv vt ρ => heq tc oi fv vt ρ⟩
+  refine ⟨mo, allTys, hall, fun ho => spine_op_ops hs ho, fun tc oi fv vt ρ => ?_⟩
+  have h' := heq tc oi fv vt ρ
+  rw [denote_op] at h'
+  exact h'
 
 /-- **The constructor of a constructor application**: a constructor function of the table with
     the application's name, whose signature, at some instance, gives the type of the
@@ -524,7 +527,7 @@ private theorem ctorApp_constr {tc : TyConstrInterp} {op : OpInterp tc}
   obtain ⟨mo, argTys, hargs, hopc, hden⟩ := ctorApp_den (F := F) hca he
   obtain ⟨f, S, hF, hconstr, hτ, hargTys⟩ := ctorApp_fn hm hca hargs.length_eq.symm (hopc hops)
   refine ⟨argTys, hargs, f, S, hF, hconstr, hτ, hargTys, fun S' hτ' hargTys' fv vt ρ => ?_⟩
-  have hname := Factory.getElem?_name hF
+  have hname := FactoryG.getElem?_name hF
   obtain ⟨hR, hL, heq⟩ :=
     ctor_val op vt hτ' hargTys' (denoteArgs tc op fv vt ρ args argTys hargs)
   rw [hname] at heq
@@ -583,7 +586,7 @@ private theorem ctor_same {tc : TyConstrInterp} {op : OpInterp tc}
   constructor
   · intro h
     have h1 := cast_injective _ h
-    have h2 := hm.constr.constr_injective f (Factory.getElem?_is_some_implies_mem hF) hconstr
+    have h2 := hm.constr.constr_injective f (FactoryG.getElem?_is_some_implies_mem hF) hconstr
       (substVal vt S) _ _ h1
     exact hlist_cast_inj hL h2
   · intro h; rw [h]
@@ -611,10 +614,10 @@ private theorem ctor_ne {tc : TyConstrInterp} {op : OpInterp tc}
   intro h
   have hO : f.output.substTyVars (substVal vt S) = f'.output.substTyVars (substVal vt S) := by
     rw [hout]
-  have hna := Factory.getElem?_name hF
-  have hnb := Factory.getElem?_name hF'
-  refine hm.constr.constr_disjoint f f' (Factory.getElem?_is_some_implies_mem hF)
-    (Factory.getElem?_is_some_implies_mem hF') hconstr hconstr' (by rw [hna, hnb]; exact hne)
+  have hna := FactoryG.getElem?_name hF
+  have hnb := FactoryG.getElem?_name hF'
+  refine hm.constr.constr_disjoint f f' (FactoryG.getElem?_is_some_implies_mem hF)
+    (FactoryG.getElem?_is_some_implies_mem hF') hconstr hconstr' (by rw [hna, hnb]; exact hne)
     (substVal vt S) hO (HList.cast hL (denoteArgs tc op fv vt ρ as tysA has))
     (HList.cast hL' (denoteArgs tc op fv vt ρ bs tysB hbs)) (eq_of_heq ?_)
   exact (rec_heq hO _).trans ((cast_heq _ _).symm.trans ((heq_of_eq h).trans (cast_heq _ _)))
@@ -664,7 +667,7 @@ private theorem probes_ok {tc : TyConstrInterp} {op : OpInterp tc}
     ∀ Δ A, oty = some (.arrow A .bool) → LExpr.HasTypeA Δ a A →
       LExpr.HasTypeA Δ (siblingProbe m mo oty s a) .bool := by
   refine ⟨fun ho => .app (hm.siblingOps t info ht s hs mo oty ho.app_inv.1) ho.app_inv.2,
-    by simp [siblingProbe, LExpr.freeVars], fun Δ A hA ha => ?_⟩
+    by simp [siblingProbe], fun Δ A hA ha => ?_⟩
   subst hA; exact .app .op ha
 
 /-- **A tester applied to a constructor application** is whether the constructor is the
@@ -684,8 +687,8 @@ private theorem tester_ctorApp {tc : TyConstrInterp} {op : OpInterp tc}
   obtain ⟨argTys, hargs, f, S, hF, hconstr, hτ, hargTys, hval⟩ := ctorApp_constr hm hca ha hoa
   obtain ⟨hR, hL, hden⟩ := hval S hτ hargTys fv vt bv
   obtain ⟨-, -, -, -, -, hk⟩ := ctorApp_spine hca
-  have hname := Factory.getElem?_name hF
-  have hmod := (hm.testers t info ht).ctor mo A hop f (Factory.getElem?_is_some_implies_mem hF)
+  have hname := FactoryG.getElem?_name hF
+  have hmod := (hm.testers t info ht).ctor mo A hop f (FactoryG.getElem?_is_some_implies_mem hF)
     hconstr ⟨_, hname ▸ hk⟩ vt (substVal vt S) hR.symm (HList.cast hL
       (denoteArgs tc op fv vt bv cargs argTys hargs))
   rw [den_app1 bv ha h, hden]
@@ -704,7 +707,7 @@ theorem testerCtorRule_sound (F : Lambda.Factory CoreLParams) :
     obtain ⟨t, u⟩ := o; cases u
     simp only [bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨info, hinfo, ⟨c, cargs⟩, hca, rfl, rfl⟩ := h
-    refine ⟨fun _ => ⟨(.const rfl), by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+    refine ⟨fun _ => ⟨(.const rfl), by simp⟩, by simp [boolLit, LExpr.boolConst],
       by simp, fun ho Δ τ he => ?_, fun ho Δ τ he hr fv vt bv _ => ?_⟩
     · obtain ⟨A, rfl, rfl, -⟩ := tester_ty hm hinfo ho.app_inv.1 he
       exact ⟨ty_boolLit, by simp⟩
@@ -734,7 +737,7 @@ theorem selectorCtorRule_sound (F : Lambda.Factory CoreLParams) :
       -- The typing and value of the selector at the constructor application.
       have key : ∀ (ho : OpsConsistentR F (.app m (.op mo ⟨sel, ()⟩ oty) a)) Δ τ
           (he : LExpr.HasTypeA Δ (.app m (.op mo ⟨sel, ()⟩ oty) a) τ),
-          ∃ hx' : LExpr.HasTypeA Δ x τ, ∀ fv vt (bv : BVarVal tc vt Δ),
+          ∃ hx' : LExpr.HasTypeA Δ x τ, ∀ (fv : FreeVarVal CoreLParams tc) vt (bv : BVarVal tc vt Δ),
             LExpr.denote tc op fv vt bv x τ hx' =
               LExpr.denote tc op fv vt bv (.app m (.op mo ⟨sel, ()⟩ oty) a) τ he := by
         intro ho Δ τ he
@@ -807,7 +810,7 @@ theorem testerOtherRule_sound (F : Lambda.Factory CoreLParams) :
         exact ⟨rfl, hfold (fun x => LExpr.HasTypeA Δ x .bool)
           (fun _ _ => ⟨ty_mkOr_inv, fun ⟨ha, hb⟩ => mkOr_ty ha hb⟩)
           (fun q hq => (probes_ok hm hinfo q (hmem q hq)).2.2 Δ A hA ha)⟩
-      refine ⟨fun ho => ⟨(.const rfl), ?_⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+      refine ⟨fun ho => ⟨(.const rfl), ?_⟩, by simp [boolLit, LExpr.boolConst],
         ?_, fun ho Δ τ he => ?_, fun ho Δ τ he hr fv vt bv hh => ?_⟩
       · intro x hx
         simp only [List.mem_singleton] at hx; subst hx
@@ -877,7 +880,7 @@ theorem testerExhaustRule_sound (F : Lambda.Factory CoreLParams) :
         intro x hx
         obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hx
         exact ⟨s, hs, rfl⟩
-      refine ⟨fun ho => ⟨(.const rfl), ?_⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+      refine ⟨fun ho => ⟨(.const rfl), ?_⟩, by simp [boolLit, LExpr.boolConst],
         ?_, fun ho Δ τ he => ?_, fun ho Δ τ he hr fv vt bv hh => ?_⟩
       · intro x hx
         obtain ⟨s, hs, rfl⟩ := hmem x hx
@@ -920,7 +923,7 @@ theorem eqCtorDiffRule_sound (F : Lambda.Factory CoreLParams) :
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       have hne : ca ≠ cb := by simpa using hne
-      refine ⟨fun _ => ⟨(.const rfl), by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+      refine ⟨fun _ => ⟨(.const rfl), by simp⟩, by simp [boolLit, LExpr.boolConst],
         by simp, fun _ Δ τ he => ?_, fun ho Δ τ he hr fv vt bv _ => ?_⟩
       · cases he; exact ⟨ty_boolLit, by simp⟩
       · cases he with
@@ -968,7 +971,7 @@ theorem eqCtorSameRule_sound (F : Lambda.Factory CoreLParams) :
           obtain ⟨argTys, has, hbs, -⟩ := ctor_same hm hca hcb ho.eq_inv.1 ho.eq_inv.2 hta htb
           exact zipEqs_ty m has hbs
       have hval : ∀ Δ (he : LExpr.HasTypeA Δ (.eq m a b) .bool), OpsConsistentR F (.eq m a b) →
-          ∀ fv vt (bv : BVarVal tc vt Δ),
+          ∀ (fv : FreeVarVal CoreLParams tc) vt (bv : BVarVal tc vt Δ),
             ((LExpr.denote tc op fv vt bv (.eq m a b) .bool he : Bool) = true ↔
               ∀ q ∈ qs, ∀ hq : LExpr.HasTypeA Δ q .bool,
                 (LExpr.denote tc op fv vt bv q .bool hq : Bool) = true) := by
@@ -984,7 +987,7 @@ theorem eqCtorSameRule_sound (F : Lambda.Factory CoreLParams) :
       · rename_i hnil
         simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        refine ⟨fun _ => ⟨.const rfl, by simp⟩, by simp [boolLit, LExpr.boolConst, LExpr.freeVars],
+        refine ⟨fun _ => ⟨.const rfl, by simp⟩, by simp [boolLit, LExpr.boolConst],
           by simp, fun _ Δ τ he => ?_, fun ho Δ τ he hr fv vt bv _ => ?_⟩
         · cases heqty Δ τ he; exact ⟨ty_boolLit, by simp⟩
         · cases heqty Δ τ he

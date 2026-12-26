@@ -125,9 +125,9 @@ private theorem mem_checkedDatatypeGroups {dts : List (LDatatype Unit)}
 /-- Adding a factory appends its functions. -/
 private theorem toList_addFactory {F G F' : Interp.LFactory} (h : F.addFactory G = .ok F') :
     F'.toArray.toList = F.toArray.toList ++ G.toArray.toList := by
-  unfold Factory.addFactory Factory.tryAddAll at h
+  unfold FactoryG.addFactory FactoryG.tryAddAll at h
   rw [← Array.foldlM_toList] at h
-  exact Factory.toList_toArray_foldlM_tryPush _ _ _ h
+  exact FactoryG.toList_toArray_foldlM_tryPush _ _ _ h
 
 /-- Folding a step that appends each group's generated functions keeps every function and
 holds the generated functions of every group. -/
@@ -195,7 +195,7 @@ private theorem constrFunc_of_programFactory {prog : UnorderedProgram} {F : Core
   have hmem : constrFunc (T := Core.CoreLParams) c dt ∈ F.factory.toArray := by
     rw [Array.mem_def, toList_addFactory hF, List.mem_append]
     exact .inl (Array.mem_def.1 (hGmem _ hmemG))
-  exact Factory.getElem?_of_mem_toArray _ _ hmem
+  exact FactoryG.getElem?_of_mem_toArray _ _ hmem
 
 /-- **A constructor of a datatype of `prog` is a constructor function of the factory**, with
 the constructor's arguments as inputs and the datatype as output, when the datatype has no type
@@ -220,7 +220,7 @@ private theorem isValue_op_of_constr {Fa : Factory Core.CoreLParams} {m : Core.E
   have hcall : Fa.callOfLFunc (LExpr.op m n ty : Core.Expression.Expr) true =
       some (.op m n ty, [], fn) := by
     have h0 : Nat.ble 0 fn.inputs.length = true := rfl
-    simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go, h, h0]
+    simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go, h, h0]
   rw [LExpr.isValue.eq_def]
   split
   · rename_i heq; cases heq
@@ -245,7 +245,7 @@ private theorem isValue_app2_of_constr {Fa : Factory Core.CoreLParams}
     LExpr.isValue Fa (.app m1 (.app m2 (.op m n ty) a1) a2) = true := by
   have hcall : Fa.callOfLFunc (.app m1 (.app m2 (.op m n ty) a1) a2 : Core.Expression.Expr) true =
       some (.op m n ty, [a1, a2], fn) := by
-    simp [Factory.callOfLFunc, getLFuncCall, getLFuncCall.go, h, hl]
+    simp [FactoryG.callOfLFunc, getLFuncCall, getLFuncCall.go, h, hl]
   rw [LExpr.isValue.eq_def]
   split
   · rename_i heq; cases heq
@@ -260,6 +260,32 @@ private theorem isValue_app2_of_constr {Fa : Factory Core.CoreLParams}
       rw [hcall] at hp
       cases hp
 
+/-- A value of a Core expression is a value of the Cortex expression that reads only variables
+and converts to it. -/
+private theorem denotes_cortex_of_core {F : Core.Expression.Factory} {e : Expr}
+    {c : Core.Expression.Expr} {v : SemValue} (h : LocExpr.toCore? e = some c)
+    (hd : InterpLang.Denotes (P := Core.Expression) F c v) :
+    InterpLang.Denotes (P := CortexExpression) F e v := by
+  unfold InterpLang.Denotes at hd ⊢
+  show (LocExpr.toCore? e).bind _ = some v
+  rw [h]
+  exact hd
+
+/-- The reference `compositeRefAt a tag`, written as a Core expression. -/
+private def cRefAt (a : Int) (tag : TypeName) : Core.Expression.Expr :=
+  let tagTy := tcon LowerComposites.typeTagTy
+  .app Core.coreLoc
+    (.app Core.coreLoc
+      (.op Core.coreLoc ⟨LowerComposites.compositeCtor, ()⟩
+        (some (.arrow .int (.arrow tagTy (tcon LowerComposites.compositeTy)))))
+      (.const Core.valueLoc (.intConst a)))
+    (.op Core.coreLoc ⟨LowerComposites.tagCtor tag, ()⟩ (some tagTy))
+
+private theorem compositeRefAt_eq_ofCore (a : Int) (tag : TypeName) :
+    compositeRefAt a tag = LocExpr.ofCore (cRefAt a tag) := by
+  simp [compositeRefAt, cRefAt, LowerCompositesRef.typedCall, mkApp, LowerCompositesRef.typedOp,
+    intLit, LocExpr.ofCore]
+
 /-- The reference `compositeRefAt a tag` denotes a value, at any integer address `a`, when the
 factory holds the constructors `$MkComposite(ref : int, typeTag : $TypeTag) : $Composite` and
 `tag$TypeTag : $TypeTag`. -/
@@ -270,36 +296,35 @@ private theorem compositeRefAt_denotes_of {F : Core.Expression.Factory} {a : Int
     (hco : fc.output = tcon LowerComposites.compositeTy)
     (ht : F.factory[LowerComposites.tagCtor tag]? = some ft) (htC : ft.isConstr = true)
     (hti : ft.inputs = []) (hto : ft.output = tcon LowerComposites.typeTagTy) :
-    ∃ v, InterpLang.Denotes F (compositeRefAt a tag) v := by
-  have hv : LExpr.isValue F.factory (compositeRefAt a tag) = true :=
+    ∃ v, InterpLang.Denotes (P := CortexExpression) F (compositeRefAt a tag) v := by
+  have hv : LExpr.isValue F.factory (cRefAt a tag) = true :=
     isValue_app2_of_constr hc hcC (by simp [hci, LowerComposites.compositeCtorDef])
       (isValue_const_true ..) (isValue_op_of_constr ht htC)
-  have htc : (compositeRefAt a tag).typeCheckWith F.factory [] =
+  have htc : (cRefAt a tag).typeCheckWith F.factory [] =
       some (tcon LowerComposites.compositeTy) := by
-    simp only [LExpr.typeCheckWith, compositeRefAt, LowerCompositesRef.typedCall, mkApp,
-      LowerCompositesRef.typedOp, intLit, List.foldl_cons,
-      List.foldl_nil, LExpr.opsConsistent, LConst.ctorsIn, hc, hco, hci,
-      LowerComposites.compositeCtorDef,
-      List.map_cons, List.map_nil, LMonoTy.mkArrow'_cons, LMonoTy.mkArrow'_nil, Bool.and_true, ht,
-      hto, hti, Bool.and_eq_true, LExpr.typeCheck, beq_iff_eq, Option.bind_eq_bind,
-      Option.bind_some, LMonoTy.isArrow_arrow, Option.ite_none_right_eq_some]
-    refine ⟨⟨by decide, by decide⟩, ?_⟩
-    rfl
+    simp [LExpr.typeCheckWith, cRefAt, LExpr.opsConsistent, LConst.ctorsIn, hc, hco, hci,
+      LowerComposites.compositeCtorDef, ht, hto, hti, LMonoTy.mkArrow'_cons, LMonoTy.mkArrow'_nil,
+      LExpr.typeCheck_app_eqn, LExpr.typeCheck_op_some, LExpr.typeCheck_const, tcon,
+      LMonoTy.matchSubst, LMonoTy.matchBindings, LMonoTys.matchBindings, LMonoTy.subst,
+      LConst.wt, LConst.ty, LMonoTy.int, LMonoTy.isArrow, LMonoTy.arrow, guard]
   obtain ⟨v, hd, -⟩ := Core.denote_of_isValue_typeCheckWith hv htc (by decide)
-  exact ⟨v, hd⟩
+  exact ⟨v, denotes_cortex_of_core (by rw [compositeRefAt_eq_ofCore]; exact LocExpr.toCore?_ofCore _) hd⟩
 
 /-- A nullary constructor `n : T` of the factory, annotated with its type, denotes a value. -/
 private theorem nullaryOp_denotes_of {F : Core.Expression.Factory} {n T : String}
     {fn : LFunc Core.CoreLParams} (h : F.factory[n]? = some fn) (hc : fn.isConstr = true)
     (hi : fn.inputs = []) (ho : fn.output = tcon T) :
-    ∃ v, InterpLang.Denotes F (LowerCompositesRef.typedOp n (tcon T)) v := by
-  have hv : LExpr.isValue F.factory (LowerCompositesRef.typedOp n (tcon T)) = true := isValue_op_of_constr h hc
-  have htc : (LowerCompositesRef.typedOp n (tcon T)).typeCheckWith F.factory [] = some (tcon T) := by
-    simp [LExpr.typeCheckWith, LExpr.opsConsistent, LExpr.typeCheck, LowerCompositesRef.typedOp, h, hi, ho, tcon,
+    ∃ v, InterpLang.Denotes (P := CortexExpression) F (LowerCompositesRef.typedOp n (tcon T)) v := by
+  let c : Core.Expression.Expr := .op Core.coreLoc ⟨n, ()⟩ (some (tcon T))
+  have hcore : LowerCompositesRef.typedOp n (tcon T) = LocExpr.ofCore c := by
+    simp [LowerCompositesRef.typedOp, c, LocExpr.ofCore]
+  have hv : LExpr.isValue F.factory c = true := isValue_op_of_constr h hc
+  have htc : c.typeCheckWith F.factory [] = some (tcon T) := by
+    simp [LExpr.typeCheckWith, LExpr.opsConsistent, c, h, hi, ho, tcon,
       LMonoTy.matchSubst, LMonoTy.matchBindings, LMonoTys.matchBindings, LMonoTy.subst]
   obtain ⟨v, hd, -⟩ := Core.denote_of_isValue_typeCheckWith hv htc
     (LMonoTy.IsGround.of_freeVars_eq_nil (by simp [tcon, LMonoTy.freeVars, LMonoTys.freeVars]))
-  exact ⟨v, hd⟩
+  exact ⟨v, denotes_cortex_of_core (by rw [hcore]; exact LocExpr.toCore?_ofCore _) hd⟩
 
 /-! ### The facts about the program's factory -/
 
@@ -324,7 +349,7 @@ private theorem compositeCtor_of (hconc : Concretized prog)
 theorem compositeRef_denotes_class (hconc : Concretized prog)
     (hF : Interp.programFactory prog = .ok (InterpLang.rfactory F)) {a : Nat} {c : TypeName}
     {cd : CompositeDecl} (hcd : prog.findComposite? c = some cd) :
-    ∃ v, InterpLang.Denotes F (compositeRef a c) v := by
+    ∃ v, InterpLang.Denotes (P := CortexExpression) F (compositeRef a c) v := by
   obtain ⟨fc, hfc, hcC, hci, hco⟩ := compositeCtor_of hconc hF
   obtain ⟨dt, hdt, hn, hty, htag⟩ := hconc.tagClass c cd hcd
   obtain ⟨ft, hft, htC, hti, hto, -⟩ := ctor_mem_of_programFactory hF hdt htag hty
@@ -336,7 +361,7 @@ that `prog` declares the datatypes of references (`Concretized prog`), that `F` 
 theorem compositeRef_denotes_array (hconc : Concretized prog)
     (hF : Interp.programFactory prog = .ok (InterpLang.rfactory F)) {a : Nat} {t : LMonoTy}
     (ht : arrayTy t ∈ LowerComposites.arrayTypes prog) :
-    ∃ v, InterpLang.Denotes F
+    ∃ v, InterpLang.Denotes (P := CortexExpression) F
       (compositeRef a (LowerComposites.arrayTag (arrayTy t))) v := by
   obtain ⟨fc, hfc, hcC, hci, hco⟩ := compositeCtor_of hconc hF
   obtain ⟨dt, hdt, hn, hty, htag⟩ := hconc.tagArray t ht

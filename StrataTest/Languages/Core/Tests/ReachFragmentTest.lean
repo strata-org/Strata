@@ -41,9 +41,9 @@ private def intTy : LMonoTy := .int
 private def boolTy : LMonoTy := .bool
 
 /-- The variable `x : int`. -/
-private def xE : Expression.Expr := .fvar default ⟨"x", ()⟩ (some intTy)
+private def xE : Expression.Expr := .read default ⟨"x", ()⟩ (some intTy)
 /-- The variable `y : int`. -/
-private def yE : Expression.Expr := .fvar default ⟨"y", ()⟩ (some intTy)
+private def yE : Expression.Expr := .read default ⟨"y", ()⟩ (some intTy)
 /-- An integer literal. -/
 private def lit (i : Int) : Expression.Expr := .intConst default i
 
@@ -100,7 +100,7 @@ private def e7 : Expression.Expr := .ite Core.coreLoc (bin "Int.Lt" intTy boolTy
 private def e8 : Expression.Expr :=
   .app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc ⟨"select", ()⟩
     (some (.arrow (.tcons "Map" [intTy, realTy]) (.arrow intTy realTy))))
-    (.fvar Core.coreLoc ⟨"m", ()⟩ (some (.tcons "Map" [intTy, realTy])))) xE
+    (.read Core.coreLoc ⟨"m", ()⟩ (some (.tcons "Map" [intTy, realTy])))) xE
 
 /-- `x + 1` with the operator unannotated. -/
 private def e9 : Expression.Expr :=
@@ -129,7 +129,7 @@ private def ffE : Expression.Expr := .boolConst default false
 def wProc : Procedure :=
   { header := { name := ⟨"w", ()⟩, typeArgs := [], inputs := [], outputs := [] },
     spec := { preconditions := [], postconditions := [] },
-    body := .structured [.cmd (.cmd (.assert "fail" ffE md))] false }
+    body := .structured [.cmd (.cmd (.check "fail" ffE md))] false }
 
 /-- The procedure table: `"w"` resolves to `wProc`. -/
 def wPi : String → Option Procedure := fun n => if n = "w" then some wProc else none
@@ -155,13 +155,13 @@ private theorem wRefRun :
       ⟨[], [], .eval_none, .read_none, ⟨_, _, .init_none, .init_none, rfl⟩⟩
       (.structured (.step _ _ _ _ _ .step_block
         (.step _ _ _ _ _ (.step_block_body .step_stmts_cons)
-        (.step _ _ _ _ _ (.step_block_body (.step_seq_inner (.step_cmd (.cmd_sem .eval_assert))))
+        (.step _ _ _ _ _ (.step_block_body (.step_seq_inner (.step_cmd (.cmd_sem .eval_check))))
         (.step _ _ _ _ _ (.step_block_body .step_seq_done)
         (.step _ _ _ _ _ (.step_block_body .step_stmts_nil)
         (.step _ _ _ _ _ .step_block_done (.refl _))))))))
       ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩)))
     (.refl _)),
-    .assert ⟨M0, Calls.withOldSnapshots (Calls.inoutParams wProc.header) emptyStore, "fail", ffE,
+    .check ⟨M0, Calls.withOldSnapshots (Calls.inoutParams wProc.header) emptyStore, "fail", ffE,
       md⟩, by simp [wProc, IEnv.abs],
     rfl, rfl, LExpr.denoteEval_boolConst⟩
 
@@ -225,7 +225,7 @@ def wcProc : Procedure :=
   { header := { name := ⟨"wc", ()⟩, typeArgs := [], inputs := [], outputs := [] },
     spec := { preconditions := [], postconditions := [] },
     body := .cfg (CFG.mk "b"
-      [("b", BasicBlock.mk [.cmd (.assert "fail" ffE md)] (.finish md) .empty)]) false }
+      [("b", BasicBlock.mk [.cmd (.check "fail" ffE md)] (.finish md) .empty)]) false }
 
 /-- The procedure table: `"wc"` resolves to `wcProc`. -/
 def wcPi : String → Option Procedure := fun n => if n = "wc" then some wcProc else none
@@ -245,11 +245,11 @@ private theorem wcRefRun :
       (σAO := Calls.withOldSnapshots (Calls.inoutParams wcProc.header) emptyStore) rfl rfl
       ⟨[], [], .eval_none, .read_none, ⟨_, _, .init_none, .init_none, rfl⟩⟩
       (.cfg (.step _ _ _ _ _ (.fetch rfl)
-        (.step _ _ _ _ _ (.step_cmd (EvalCmdExtE.cmd_sem .eval_assert))
+        (.step _ _ _ _ _ (.step_cmd (EvalCmdExtE.cmd_sem .eval_check))
         (.step _ _ _ _ _ .finish (.refl _)))))
       ⟨List.nodup_nil, [], .read_none, .update_none, .nil⟩)))
     (.refl _)),
-    .assert ⟨M0, Calls.withOldSnapshots (Calls.inoutParams wcProc.header) emptyStore, "fail", ffE,
+    .check ⟨M0, Calls.withOldSnapshots (Calls.inoutParams wcProc.header) emptyStore, "fail", ffE,
       md⟩, by simp [wcProc, IEnv.abs],
     rfl, rfl, LExpr.denoteEval_boolConst⟩
 
@@ -295,7 +295,11 @@ theorem wcGenuine_of_fragment :
       · cases hp₀
         obtain ⟨-, rfl⟩ := (Procedure.instantiateTypes_of_typeArgs_nil rfl).1 hinst
         cases hg
-        exact CFG.allCmds_of_mem (by simp [Calls.CmdExtDeterministic, CmdDeterministic])
+        refine ⟨CFG.allCmds_of_mem (by simp [Calls.CmdExtDeterministic, CmdDeterministic]), ?_⟩
+        intro t b hb
+        simp only [List.lookup] at hb
+        repeat' split at hb
+        all_goals (cases hb; try simp)
       · cases hp₀
     · obtain ⟨p₀, hp₀, hinst⟩ := Option.bind_eq_some_iff.1 hp
       unfold wcPi at hp₀
@@ -309,7 +313,7 @@ theorem wcGenuine_of_fragment :
 private def cProcIn : Procedure :=
   { wcProc with
     body := .cfg (CFG.mk "b" [("b", BasicBlock.mk [] (.condGoto e1 "b" "c" md) .empty),
-      ("c", BasicBlock.mk [.cmd (.assert "fail" ffE md)] (.finish md) .empty)]) false }
+      ("c", BasicBlock.mk [.cmd (.check "fail" ffE md)] (.finish md) .empty)]) false }
 
 /-- A CFG body whose block guard is a division, outside the fragment. -/
 private def cProcOut : Procedure :=

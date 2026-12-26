@@ -33,6 +33,6 @@ procedure asOtherComposite() returns (out: int) opaque modifies * {
   try { thrS(c) } catch e { setI(e, 7) };
 //                               ^ error: expected 'BoxI', got 'Cell'
   out := c#v;
-  assert out == 5
+  check out == 5
 };
 #end

@@ -173,8 +173,8 @@ def mapStmtExprUsedM [Monad m] (f : Bool → StmtExprMd → m StmtExprMd)
     pure ⟨.OldRelies (← mapStmtExprUsedM f true value), source⟩
   | .Fresh value =>
     pure ⟨.Fresh (← mapStmtExprUsedM f true value), source⟩
-  | .Assert cond summary =>
-    pure ⟨.Assert (← mapStmtExprUsedM f true cond) summary, source⟩
+  | .Assert cond summary checkOnly =>
+    pure ⟨.Assert (← mapStmtExprUsedM f true cond) summary checkOnly, source⟩
   | .Assume cond =>
     pure ⟨.Assume (← mapStmtExprUsedM f true cond), source⟩
   | .Throw value =>
@@ -439,8 +439,9 @@ def mapStmtExprFlattenGoR [Monad m]
   | .OldGuarantee value => pure ⟨.OldGuarantee (flattenCollapse (← mapStmtExprFlattenGoR pre post true value) value.source), source⟩
   | .OldRelies value => pure ⟨.OldRelies (flattenCollapse (← mapStmtExprFlattenGoR pre post true value) value.source), source⟩
   | .Fresh value => pure ⟨.Fresh (flattenCollapse (← mapStmtExprFlattenGoR pre post true value) value.source), source⟩
-  | .Assert cond summary =>
-    pure ⟨.Assert (flattenCollapse (← mapStmtExprFlattenGoR pre post true cond) cond.source) summary, source⟩
+  | .Assert cond summary checkOnly =>
+    pure ⟨.Assert (flattenCollapse (← mapStmtExprFlattenGoR pre post true cond) cond.source)
+      summary checkOnly, source⟩
   | .Assume cond => pure ⟨.Assume (flattenCollapse (← mapStmtExprFlattenGoR pre post true cond) cond.source), source⟩
   | .Throw value => pure ⟨.Throw (flattenCollapse (← mapStmtExprFlattenGoR pre post true value) value.source), source⟩
   | .Try body catches finally? =>
@@ -577,8 +578,8 @@ def mapStmtExprPrePostM [Monad m] (pre : StmtExprMd → m (Option StmtExprMd))
     pure ⟨.OldRelies (← mapStmtExprPrePostM pre post value), source⟩
   | .Fresh value =>
     pure ⟨.Fresh (← mapStmtExprPrePostM pre post value), source⟩
-  | .Assert cond summary =>
-    pure ⟨.Assert (← mapStmtExprPrePostM pre post cond) summary, source⟩
+  | .Assert cond summary checkOnly =>
+    pure ⟨.Assert (← mapStmtExprPrePostM pre post cond) summary checkOnly, source⟩
   | .Assume cond =>
     pure ⟨.Assume (← mapStmtExprPrePostM pre post cond), source⟩
   | .Throw value =>
@@ -688,7 +689,7 @@ def foldStmtExprM [Monad m] (f : StmtExprMd → m Unit) (expr : StmtExprMd) : m 
     foldStmtExprM f value
   | .Fresh value =>
     foldStmtExprM f value
-  | .Assert cond _ =>
+  | .Assert cond _ _ =>
     foldStmtExprM f cond
   | .Assume cond =>
     foldStmtExprM f cond
@@ -1278,7 +1279,7 @@ private def covProbes : List (StmtExprMd × Nat) := [
   (covMd (.Assigned covS), 1),
   (covMd (.Old covS), 1),
   (covMd (.Fresh covS), 1),
-  (covMd (.Assert covS none), 1),
+  (covMd (.Assert covS none false), 1),
   (covMd (.Assume covS), 1),
   (covMd (.ProveBy covS covS), 2),
   (covMd (.ContractOf .Reads covS), 1),

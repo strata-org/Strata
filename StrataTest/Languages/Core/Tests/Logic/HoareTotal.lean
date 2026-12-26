@@ -172,7 +172,7 @@ theorem countUp_meets_contract_total :
   refine Core.Logic.HoareTotal.seq π testParams (Mid := UpInv) ?_ ?_ (by covered)
   · -- `y := 0` can execute, since the output `y` holds an integer at entry.
     refine Core.Logic.HoareTotal.set π testParams yId _ _ _ _
-      (fun ρ₀ ⟨⟨_, _, _, _, hout⟩, hwf⟩ _ => ?_) (fun ρ₀ σ' w ⟨hpre, _⟩ hev hup => ?_)
+      (fun ρ₀ ⟨⟨_, _, _, _, hout, _⟩, hwf⟩ _ => ?_) (fun ρ₀ σ' w ⟨hpre, _⟩ hev hup => ?_)
     · obtain ⟨k, hk⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hout yId
         (by native_decide)
       exact ⟨_, Core.eval_intConst _ _ 0, Core.valueOfStoredTy_int hk 0⟩
@@ -301,7 +301,7 @@ theorem countDown_meets_contract_total :
       (fun ρ₀ ⟨hpre, hwf⟩ _ => ?_) (fun ρ₀ σ' w ⟨hpre, hwf⟩ hev hup => ?_)
     · obtain ⟨k, hn, _⟩ := nonneg_of_pre hpre hwf (by native_decide) down_pre_expr
         (by native_decide)
-      obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2 rId
+      obtain ⟨j, hr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hpre.2.2.2.2.1 rId
         (by native_decide)
       exact ⟨_, Core.eval_fvar_int _ hn, Core.valueOfStoredTy_int hr k⟩
     · obtain ⟨k, hn, hk⟩ := nonneg_of_pre hpre hwf (by native_decide) down_pre_expr
@@ -376,7 +376,7 @@ theorem havoc_assume_pos_total :
     divergent run passes an assumption that fails. -/
 private abbrev gapBody : Core.Statements :=
   [Core.Statement.assume "a1" (opE Core.intGtOp rId 0) md,
-   Core.Statement.assert "a2" falseE md,
+   Core.Statement.check "a2" falseE md,
    Core.Statement.assume "a3" (opE Core.intLtOp rId 0) md,
    .loop (.det (.boolConst Core.valueLoc true)) none [] [] md]
 
@@ -397,7 +397,7 @@ theorem reachable_failing_assert_not_total (ρ : Env Core.Expression) (hp : Pinn
       (.step _ _ _ _ _ (.step_seq_inner (.step_cmd (.cmd_sem .eval_assume)))
         (.step _ _ _ _ _ .step_seq_done
           (.step _ _ _ _ _ .step_stmts_cons
-            (.step _ _ _ _ _ (.step_seq_inner (.step_cmd (.cmd_sem .eval_assert)))
+            (.step _ _ _ _ _ (.step_seq_inner (.step_cmd (.cmd_sem .eval_check)))
               (.step _ _ _ _ _ .step_seq_done (.refl _))))))
   have hassert := hterm.assertionsHoldIn hrun
   simp only [List.nil_append, List.append_nil, List.cons_append, Trace.AssertionsHoldIn]

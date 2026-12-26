@@ -110,14 +110,13 @@ theorem recombine_meets_contract :
       cases hcmd with
       | eval_set heval hupdate _ _ =>
         have hv := Option.some.inj (heval.symm.trans hbody)
-        cases hupdate with
-        | update _ hnew hoth =>
-          rw [hv, show k / 16 * 16 + k % 16 = k by omega] at hnew
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hfac, ?_⟩⟩
-          change Core.Expression.eval F σ' check.expr = some (Imperative.HasBool.ttVal F)
-          rw [rec_post_shape _ hmem]
-          exact Core.eval_eq_true F (Core.eval_fvar_int F hnew)
-            (Core.eval_fvar_int F ((hoth xId (by decide)).trans hk))
+        obtain ⟨_, hnew, hoth⟩ := Imperative.UpdateState.inv _ hupdate
+        rw [hv, show k / 16 * 16 + k % 16 = k by omega] at hnew
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hfac, ?_⟩⟩
+        change Core.Expression.eval F σ' check.expr = some (Imperative.HasBool.ttVal F)
+        rw [rec_post_shape _ hmem]
+        exact Core.eval_eq_true F (Core.eval_fvar_int F hnew)
+          (Core.eval_fvar_int F ((hoth xId (by decide)).trans hk))
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [command, Imperative.Block.definedVars, Imperative.Stmt.definedVars,
         Imperative.HasVarsImp.definedVars, Imperative.CmdExt.definedVars,

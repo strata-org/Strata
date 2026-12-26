@@ -92,11 +92,11 @@ procedure reverse(a: Sequence<int>) returns (res: Sequence<int>)
     invariant 0 <= i
     invariant j == seqLength(a) - 1 - i
     invariant i <= j + 1
-//            ^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: error: assertion does not hold
     invariant seqLength(s) == seqLength(a)
     invariant swappedBelow(s, a, i)
-//            ^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: error: assertion does not hold
     invariant sameBetween(s, a, i, j)
   {

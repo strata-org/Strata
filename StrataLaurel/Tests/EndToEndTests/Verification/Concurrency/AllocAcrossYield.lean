@@ -41,7 +41,7 @@ coroutine freshAfterYield(s: Cell)
   yield;
   var b: Cell := new Cell;
   b#x := 0;
-  assert s#x == 5
+  check s#x == 5
 };
 #end
 
@@ -59,7 +59,7 @@ coroutine privateAllocLost()
   var a: Cell := new Cell;
   a#x := 5;
   yield;
-  assert a#x == 5
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check a#x == 5
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

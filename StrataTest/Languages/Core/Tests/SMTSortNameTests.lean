@@ -54,182 +54,182 @@ procedure CardArray(a : Array bool, b : Array bool, c : Array bool, d : Array bo
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Array]: false;
+  check [Array]: false;
 };
 
 procedure CardBag(a : Bag bool, b : Bag bool, c : Bag bool, d : Bag bool, e : Bag bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Bag]: false;
+  check [Bag]: false;
 };
 
 procedure CardBitVec(a : BitVec bool, b : BitVec bool, c : BitVec bool, d : BitVec bool, e : BitVec bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [BitVec]: false;
+  check [BitVec]: false;
 };
 
 procedure CardBool(a : Bool bool, b : Bool bool, c : Bool bool, d : Bool bool, e : Bool bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Bool]: false;
+  check [Bool]: false;
 };
 
 procedure CardFiniteField(a : FiniteField bool, b : FiniteField bool, c : FiniteField bool, d : FiniteField bool, e : FiniteField bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [FiniteField]: false;
+  check [FiniteField]: false;
 };
 
 procedure CardFloat128(a : Float128 bool, b : Float128 bool, c : Float128 bool, d : Float128 bool, e : Float128 bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Float128]: false;
+  check [Float128]: false;
 };
 
 procedure CardFloat16(a : Float16 bool, b : Float16 bool, c : Float16 bool, d : Float16 bool, e : Float16 bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Float16]: false;
+  check [Float16]: false;
 };
 
 procedure CardFloat32(a : Float32 bool, b : Float32 bool, c : Float32 bool, d : Float32 bool, e : Float32 bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Float32]: false;
+  check [Float32]: false;
 };
 
 procedure CardFloat64(a : Float64 bool, b : Float64 bool, c : Float64 bool, d : Float64 bool, e : Float64 bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Float64]: false;
+  check [Float64]: false;
 };
 
 procedure CardFloatingPoint(a : FloatingPoint bool, b : FloatingPoint bool, c : FloatingPoint bool, d : FloatingPoint bool, e : FloatingPoint bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [FloatingPoint]: false;
+  check [FloatingPoint]: false;
 };
 
 procedure CardInt(a : Int bool, b : Int bool, c : Int bool, d : Int bool, e : Int bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Int]: false;
+  check [Int]: false;
 };
 
 procedure CardList(a : List bool, b : List bool, c : List bool, d : List bool, e : List bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [List]: false;
+  check [List]: false;
 };
 
 procedure CardNullable(a : Nullable bool, b : Nullable bool, c : Nullable bool, d : Nullable bool, e : Nullable bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Nullable]: false;
+  check [Nullable]: false;
 };
 
 procedure CardReal(a : Real bool, b : Real bool, c : Real bool, d : Real bool, e : Real bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Real]: false;
+  check [Real]: false;
 };
 
 procedure CardRegEx(a : RegEx bool, b : RegEx bool, c : RegEx bool, d : RegEx bool, e : RegEx bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [RegEx]: false;
+  check [RegEx]: false;
 };
 
 procedure CardRegLan(a : RegLan bool, b : RegLan bool, c : RegLan bool, d : RegLan bool, e : RegLan bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [RegLan]: false;
+  check [RegLan]: false;
 };
 
 procedure CardRelation(a : Relation bool, b : Relation bool, c : Relation bool, d : Relation bool, e : Relation bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Relation]: false;
+  check [Relation]: false;
 };
 
 procedure CardRoundingMode(a : RoundingMode bool, b : RoundingMode bool, c : RoundingMode bool, d : RoundingMode bool, e : RoundingMode bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [RoundingMode]: false;
+  check [RoundingMode]: false;
 };
 
 procedure CardSeq(a : Seq bool, b : Seq bool, c : Seq bool, d : Seq bool, e : Seq bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Seq]: false;
+  check [Seq]: false;
 };
 
 procedure CardString(a : String bool, b : String bool, c : String bool, d : String bool, e : String bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [String]: false;
+  check [String]: false;
 };
 
 procedure CardTable(a : Table bool, b : Table bool, c : Table bool, d : Table bool, e : Table bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Table]: false;
+  check [Table]: false;
 };
 
 procedure CardTuple(a : Tuple bool, b : Tuple bool, c : Tuple bool, d : Tuple bool, e : Tuple bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Tuple]: false;
+  check [Tuple]: false;
 };
 
 procedure CardUnicode(a : Unicode bool, b : Unicode bool, c : Unicode bool, d : Unicode bool, e : Unicode bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [Unicode]: false;
+  check [Unicode]: false;
 };
 
 procedure CardUnitTuple(a : UnitTuple bool, b : UnitTuple bool, c : UnitTuple bool, d : UnitTuple bool, e : UnitTuple bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [UnitTuple]: false;
+  check [UnitTuple]: false;
 };
 
 procedure CardStringSequence(a : StringSequence bool, b : StringSequence bool, c : StringSequence bool, d : StringSequence bool, e : StringSequence bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [StringSequence]: false;
+  check [StringSequence]: false;
 };
 
 procedure Cardbv(a : bv bool, b : bv bool, c : bv bool, d : bv bool, e : bv bool)
 {
   assume [pairwise_distinct]: !(a == b) && !(a == c) && !(a == d) && !(a == e) && !(b == c) &&
     !(b == d) && !(b == e) && !(c == d) && !(c == e) && !(d == e);
-  assert [bv]: false;
+  check [bv]: false;
 };
 #end
 
@@ -332,7 +332,7 @@ program Core;
 procedure SetEq(s : Set int, t : Set int)
 {
   assume [in_s]: Set.contains(s, 1);
-  assert [eq]: Set.contains(t, 1);
+  check [eq]: Set.contains(t, 1);
 };
 #end
 
@@ -368,8 +368,8 @@ datatype D { seq.len(x : int), set.member() };
 procedure Ctors(d : D)
 {
   assume [is_len_one]: D..isseq.len(d) && D..x(d) == 1;
-  assert [rebuilt]: d == seq.len(1);
-  assert [not_member]: !(d == set.member());
+  check [rebuilt]: d == seq.len(1);
+  check [not_member]: !(d == set.member());
 };
 #end
 
@@ -405,7 +405,7 @@ axiom [one]: forall x : $__Strata_Set bool, y : $__Strata_Set bool :: x == y;
 procedure Q(a : Set bool, b : Set bool)
 {
   assume [ne]: !(a == b);
-  assert [clash]: false;
+  check [clash]: false;
 };
 #end
 
@@ -432,7 +432,7 @@ datatype Box (Bool : Type) { mk(x : Bool) };
 procedure R(a : Box int, b : Box int, c : Box int)
 {
   assume [ne]: !(a == b) && !(a == c) && !(b == c);
-  assert [param]: false;
+  check [param]: false;
 };
 #end
 

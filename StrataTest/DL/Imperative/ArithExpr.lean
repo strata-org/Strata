@@ -28,7 +28,7 @@ generates.
 Here, we define the abstract syntax for `ArithPrograms`. For this simple
 dialect, this is in fact quite similar to the DDM-generated one, except that we
 have `Var : String → Option Ty` that have both the variable names and optionally
-their types instead of DDM's `.fvar`s.
+their types instead of DDM's `.read`s.
 -/
 
 /-- Types in `ArithPrograms` -/
@@ -95,6 +95,10 @@ instance : ToFormat Env where
 
 abbrev PureExpr : PureExpr :=
    { Ident := String,
+     Location := String,
+     ofIdent := fun x => x,
+     toIdent? := some,
+     renameLoc := fun f x => f x,
      Expr := Expr,
      Ty := Ty,
      ExprMetadata := Unit,

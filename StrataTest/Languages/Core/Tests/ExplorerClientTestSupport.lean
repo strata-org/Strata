@@ -133,7 +133,7 @@ procedure P(x : int, out r : int) {
   var s : int := 0;
   havoc s;
   if (int.gt(x, 0)) { r := s; } else { r := 0; }
-  assert [ok]: int.ge(r, 0);
+  check [ok]: int.ge(r, 0);
 };
 #end
 
@@ -147,7 +147,7 @@ procedure P(s : bool, out x : int, out y : int, out z : int) {
   if (s) { x := 1; }
   if (x == 0) { y := 1; }
   if (y == 0) { z := 1; }
-  assert [sink]: int.ge(z, 0);
+  check [sink]: int.ge(z, 0);
 };
 #end
 
@@ -158,7 +158,7 @@ program Core;
 procedure P(x : int, out r : int, out q : int) {
   r := int.add(int.add(int.add(int.add(int.add(int.add(int.add(x, 1), 2), 3), 4), 5), 6), 7);
   q := int.add(int.add(int.add(int.add(int.add(int.add(int.add(x, 1), 2), 3), 4), 5), 6), 7);
-  assert [ok]: int.ge(r, q);
+  check [ok]: int.ge(r, q);
 };
 #end
 
@@ -175,7 +175,7 @@ cfg B {
   W: { w := 1; goto X; }
   C: { y := 1; branch (h) goto D else goto X; }
   D: { y := 2; goto X; }
-  X: { assert [sink]: int.ge(y, 0); return; }
+  X: { check [sink]: int.ge(y, 0); return; }
 };
 #end
 
@@ -190,7 +190,7 @@ cfg B {
   T: { goto J; }
   E: { branch (h) goto J else goto X; }
   J: { y := 1; goto X; }
-  X: { assert [sink]: int.ge(y, 0); return; }
+  X: { check [sink]: int.ge(y, 0); return; }
 };
 #end
 
@@ -236,6 +236,66 @@ procedure P(g : bool, out y : int, out z : int) {
   y := 0;
   while (b) { y := 1; b := false; }
   z := 1;
+};
+#end
+
+/-- An `exit` out of a loop: `s`'s region ends at `L`'s end, so it holds the rest of the body
+    (an `init`, a havoc and a `set`) and the loop statement the interpreter unfolds after it, whose
+    `y := 1` comes before the `if`; `z := 1`, after `L`, is outside it. -/
+def exitLoop := procOf <|
+#strata
+program Core;
+procedure P(g : bool, s : bool, out x : int, out y : int, out z : int) {
+  var b : bool := g;
+  x := 0;
+  y := 0;
+  L: {
+    while (b) { y := 1; if (s) { exit L; } var t : int := 0; havoc x; b := false; }
+  }
+  z := 1;
+};
+#end
+
+/-- A CFG whose branch's region ends at the body's exit: `T` and `X` both return, and a run jumps
+    from each `return` to one exit block (`wrapCFG`); that block post-dominates `B`, so `g`'s region
+    ends there, with the writes of `T`, `E` and `X` (`w` only `X` writes). -/
+def exitEndCFG := procOf <|
+#strata
+program Core;
+procedure P(g : bool, out y : int, out z : int, out w : int)
+cfg B {
+  B: { y := 0; z := 0; w := 0; branch (g) goto T else goto E; }
+  T: { y := 1; return; }
+  E: { z := 1; goto X; }
+  X: { w := 1; return; }
+};
+#end
+
+/-- A CFG whose branch has no region end: both sides assume `false`, so neither reaches the exit
+    and no block post-dominates `B`; `g`'s region lasts to each path's end, and its writes are
+    those of `T` and `E`. -/
+def noRegionEndCFG := procOf <|
+#strata
+program Core;
+procedure P(g : bool, out y : int, out z : int)
+cfg B {
+  B: { y := 0; z := 0; branch (g) goto T else goto E; }
+  T: { y := 1; assume [noT]: false; return; }
+  E: { z := 1; assume [noE]: false; return; }
+};
+#end
+
+/-- A CFG loop: `H`'s region ends at `X`, its post-dominator, and the back edge from `L` puts `H`
+    itself in the region, so its `z := 1` is among the writes, with `L`'s; `X`'s `w := 1` is not. -/
+def loopCFG := procOf <|
+#strata
+program Core;
+procedure P(g : bool, out b : bool, out y : int, out z : int, out w : int)
+cfg E {
+  E: { b := g; y := 0; z := 0; w := 0; goto H; }
+  H: { z := 1; branch (b) goto L else goto X; }
+  L: { y := 1; b := false; goto H; }
+  X: { w := 1; return; }
 };
 #end
 

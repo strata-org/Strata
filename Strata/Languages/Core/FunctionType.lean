@@ -185,7 +185,7 @@ def checkBoolProp (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv)
   .ok (out, stored, EnvR)
 
 /-- The names of the free variables of `eT` that are not formals of `sig`. -/
-def nonInputVars (sig : @LMonoTySignature Unit) (eT : LExprT CoreLParams.mono) : List String :=
+def nonInputVars (sig : @LMonoTySignature Unit) (eT : Core.CoreExprT) : List String :=
   ((LExpr.LExpr.getVars eT).map (·.name)).filter (fun n => !(sig.map (·.1.name)).contains n)
 
 /-- `Env` with a pushed scope binding each formal at its skolemized type. -/
@@ -216,7 +216,7 @@ def rigidNames (scope : Thunk (Std.HashSet String)) (C : Core.Expression.TyConte
 def measureTy (C : Core.Expression.TyContext) (sig : @LMonoTySignature Unit)
     (m : Core.Expression.Expr) : LMonoTy :=
   match m with
-  | .fvar _ x _ =>
+  | .read _ x _ =>
     match sig.find? x with
     | some (.tcons n args) => if (C.datatypes.getType n).isSome then .tcons n args else .int
     | _ => .int
@@ -258,7 +258,7 @@ private def checkPreconditions
     (sk : RigidNames) (sig : @LMonoTySignature Unit) :
     List (Strata.DL.Util.FuncPrecondition Core.Expression.Expr Core.Expression.ExprMetadata) →
       Except Format
-        (List (Core.Expression.ExprMetadata × LExprT CoreLParams.mono) × Core.Expression.TyEnv)
+        (List (Core.Expression.ExprMetadata × Core.CoreExprT) × Core.Expression.TyEnv)
   | [] => .ok ([], Env)
   | p :: ps => do
     let (pT, Env') ← checkPosition C Env (some name) sk sig p.expr LMonoTy.bool
@@ -272,7 +272,7 @@ private def checkAxioms
     (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv) (name : String)
     (sk : RigidNames) (sig : @LMonoTySignature Unit) :
     List Core.Expression.Expr →
-      Except Format (List (LExprT CoreLParams.mono) × Core.Expression.TyEnv)
+      Except Format (List (Core.CoreExprT) × Core.Expression.TyEnv)
   | [] => .ok ([], Env)
   | ax :: axs => do
     let (axT, Env') ← resolvePosition C Env (some name) sk sig ax LMonoTy.bool
@@ -286,7 +286,7 @@ private def checkAxioms
 private def checkBody (self : Option String)
     (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv) (func : Function)
     (outR : LMonoTy) (sk : RigidNames) (sig : @LMonoTySignature Unit) :
-    Except Format (Option (LExprT CoreLParams.mono) × Core.Expression.TyEnv) :=
+    Except Format (Option (Core.CoreExprT) × Core.Expression.TyEnv) :=
   match func.body with
   | none => .ok (none, Env)
   | some body => do
@@ -300,7 +300,7 @@ private def checkBody (self : Option String)
 private def checkMeasure (self : Option String)
     (C : Core.Expression.TyContext) (Env : Core.Expression.TyEnv) (func : Function)
     (sk : RigidNames) (sig : @LMonoTySignature Unit) :
-    Except Format (Option (LExprT CoreLParams.mono) × Core.Expression.TyEnv) :=
+    Except Format (Option (Core.CoreExprT) × Core.Expression.TyEnv) :=
   match func.measure with
   | none => pure (none, Env)
   | some m => do
@@ -310,7 +310,7 @@ private def checkMeasure (self : Option String)
         let gotTy := deskolemizeTy sk resolvedTy
         -- The hint is for a parameter the user ascribed, which is written bare instead.
         let hint : Format := match m.ascription? with
-          | some (.fvar _ x _, _) =>
+          | some (.read _ x _, _) =>
             f!"; a datatype parameter is written bare, as in `decreases {x.name}`, not ascribed"
           | _ => ""
         f!"recursive function '{func.name.name}': decreases expression must have type int \
@@ -323,10 +323,10 @@ private def checkMeasure (self : Option String)
 
 /-- The elaborated expression positions, kept until the final substitution is known. -/
 private structure CheckedPositions where
-  body : Option (LExprT CoreLParams.mono)
-  measure : Option (LExprT CoreLParams.mono)
-  preconditions : List (Core.Expression.ExprMetadata × LExprT CoreLParams.mono)
-  axioms : List (LExprT CoreLParams.mono)
+  body : Option (Core.CoreExprT)
+  measure : Option (Core.CoreExprT)
+  preconditions : List (Core.Expression.ExprMetadata × Core.CoreExprT)
+  axioms : List (Core.CoreExprT)
   env : Core.Expression.TyEnv
 
 /-- Check the body, measure, preconditions and axioms in order, threading the inference

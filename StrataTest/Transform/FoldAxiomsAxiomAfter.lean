@@ -44,7 +44,7 @@ public theorem axiomAfter_groundAxioms_unsat (Fs : Expression.Factory)
     (σ : SemanticStore Expression) (q : Procedure) (md md' : Imperative.MetaData Expression) :
     ¬ GroundAxiomsHold Fs (axiomAfter q md md') σ := by
   intro h
-  have hff := h falseAx md' (by simp) (by simp [LExpr.hasBVar])
+  have hff := h falseAx md' (by simp) (by simp [LExpr.boolConst])
   rw [Core.eval_boolConst] at hff
   exact HasBool.ttVal_ne_ffVal Fs (Option.some.inj hff).symm
 

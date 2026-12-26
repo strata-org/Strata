@@ -14,12 +14,12 @@ open Lambda
 
 -- Fix the type parameters so BEq resolves
 abbrev Params : LExprParams := ⟨Unit, Unit⟩
-abbrev MonoExpr := LExpr Params.mono
+abbrev MonoExpr := LExprM Params
 
 -- Shorthand constructors with fixed type
 def c (n : Int) : MonoExpr := .const () (.intConst n)
 def bv (i : Nat) : MonoExpr := .bvar () i
-def fv (name : String) (ty : Option LMonoTy := .none) : MonoExpr := .fvar () name ty
+def fv (name : String) (ty : Option LMonoTy := .none) : MonoExpr := .read () name ty
 def lam (e : MonoExpr) : MonoExpr := .abs () "" .none e
 def ap (f a : MonoExpr) : MonoExpr := .app () f a
 def eq' (a b : MonoExpr) : MonoExpr := .eq () a b

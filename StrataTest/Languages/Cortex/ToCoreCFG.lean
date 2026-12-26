@@ -51,7 +51,7 @@ type check ok
 -/
 #guard_msgs in
 #eval report (print := true) <| mkProg "irreducible" [("c", .bool)] [("r", .int)] "E"
-  [("E", blk [] (br "c" "A" "B")), ("A", blk [setI "r" 1] (.goto "B")),
+  [("E", blk [] (br "c" "A" "B")), ("A", blk [setI "r" 1] (.jump "B")),
    ("B", blk [setI "r" 2] (br "c" "A" "X")), ("X", blk [] fin)]
 
 /-! ## A declaration in a loop body
@@ -64,18 +64,18 @@ info: type check: Procedure 'loopInit': [loopInit]: a CFG-local is declared in a
 -/
 #guard_msgs in
 #eval report <| mkProg "loopInit" [("c", .bool)] [("r", .int)] "E"
-  [("E", blk [] (.goto "H")), ("H", blk [] (br "c" "B" "X")),
-   ("B", blk [initI "t" 0, setV "r" "t"] (.goto "H")), ("X", blk [] fin)]
+  [("E", blk [] (.jump "H")), ("H", blk [] (br "c" "B" "X")),
+   ("B", blk [initI "t" 0, setV "r" "t"] (.jump "H")), ("X", blk [] fin)]
 
 /-! ## A dead block
 
 No transfer reaches block `D`, which reads the local `t` of the entry block. The
 translation maps `D` like any other block, and Core's CFG type checker rejects it,
-since an unreachable block has no dominator whose locals it could see.
+since an unreachable block sees no other block's locals; a note names `D`.
 `PruneUnreachable` drops `D`. -/
 
 def deadBlock : UnorderedProgram := mkProg "dead" [] [("r", .int)] "E"
-  [("E", blk [initI "t" 0, setV "r" "t"] fin), ("D", blk [setV "r" "t"] (.goto "E"))]
+  [("E", blk [initI "t" 0, setV "r" "t"] fin), ("D", blk [setV "r" "t"] (.jump "E"))]
 
 /--
 info: program Core;
@@ -95,6 +95,7 @@ cfg E {
 
 type check: Procedure 'dead': [r := t] No free variables are allowed here!
 Free Variables: [t]
+note: block "D" is not reachable from the entry block "E", so it cannot use "t", a local declared in block "E".
 -/
 #guard_msgs in
 #eval report (print := true) deadBlock
@@ -144,10 +145,10 @@ def constrainedContract : UnorderedProgram :=
       { name := "keep", inputs := [(idn "x", mono (.tcons "int32" []))],
         outputs := [(idn "r", mono (.tcons "int32" []))], throws := none,
         requires := [{ cond := mkCall "Int.Le"
-                         [intLit 0, .fvar Core.coreLoc (idn "x") (some (.tcons "int32" []))] }],
+                         [intLit 0, .read Core.coreLoc (.var (idn "x")) (some (.tcons "int32" []))] }],
         ensures := [{ label := "kept",
-                      cond := .eq Core.coreLoc (.fvar Core.coreLoc (idn "r") (some (.tcons "int32" [])))
-                        (.fvar Core.coreLoc (idn "x") (some (.tcons "int32" []))) }],
+                      cond := .eq Core.coreLoc (.read Core.coreLoc (.var (idn "r")) (some (.tcons "int32" [])))
+                        (.read Core.coreLoc (.var (idn "x")) (some (.tcons "int32" []))) }],
         body := some { handlers := [],
                        cfg := { entry := "E", blocks := [("E", blk [setV "r" "x"] fin)] } } }] }
 

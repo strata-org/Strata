@@ -36,7 +36,7 @@ def bad_prog : Program := { decls := [
                   preconditions := [],
                   postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~fooAliasVal == ~fooVal)] .empty
+                Statement.check "test" eb[(~fooAliasVal == ~fooVal)] .empty
               ] false
       } .empty
 ]}
@@ -67,7 +67,7 @@ def good_prog : Program := { decls := [
                   preconditions := [],
                   postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~fooAliasVal == ~fooVal)] .empty
+                Statement.check "test" eb[(~fooAliasVal == ~fooVal)] .empty
               ] false
       } .empty
 ]}
@@ -91,7 +91,7 @@ function fooAliasVal<a> () : Foo a bool;
 function fooVal () : Foo int bool;
 procedure P ()
 {
-  assert [test]: fooAliasVal == fooVal;
+  check [test]: fooAliasVal == fooVal;
 };
 -/
 #guard_msgs in
@@ -109,7 +109,7 @@ def paramAliasMatch : Program := { decls := [
       .proc { header := {name := "P", typeArgs := [], inputs := [], outputs := [] },
               spec := { preconditions := [], postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~p1 == ~p2)] .empty
+                Statement.check "test" eb[(~p1 == ~p2)] .empty
               ] false } .empty
 ]}
 
@@ -131,7 +131,7 @@ function p1 () : Map int bool;
 function p2 () : Map int bool;
 procedure P ()
 {
-  assert [test]: p1 == p2;
+  check [test]: p1 == p2;
 };
 -/
 #guard_msgs in
@@ -147,7 +147,7 @@ def paramAliasMismatch : Program := { decls := [
       .proc { header := {name := "P", typeArgs := [], inputs := [], outputs := [] },
               spec := { preconditions := [], postconditions := [] },
               body := .structured [
-                Statement.assert "test" eb[(~p1 == ~p2)] .empty
+                Statement.check "test" eb[(~p1 == ~p2)] .empty
               ] false } .empty
 ]}
 
@@ -179,14 +179,14 @@ def outOfScopeVarProg : Program := { decls := [
                            Statement.set "q" eb[#2] .empty,
                            Statement.set "y" eb[#true] .empty]
                   .empty,
-                Statement.assert "y_check" eb[y == #true] .empty,
-                Statement.assert "q_check" eb[q == #1] .empty
+                Statement.check "y_check" eb[y == #true] .empty,
+                Statement.check "q_check" eb[q == #1] .empty
               ] false
       } .empty
 ]}
 
 /--
-info: error: Procedure 'P': [assert [q_check] (q == #1)] No free variables are allowed here!
+info: error: Procedure 'P': [check [q_check] (q == #1)] No free variables are allowed here!
 Free Variables: [q]
 -/
 #guard_msgs in
@@ -197,21 +197,21 @@ Free Variables: [q]
 private def assertProg (e : Expression.Expr) : Program :=
   { decls := [.proc { header := { name := "P", typeArgs := [], inputs := [], outputs := [] },
                       spec := { preconditions := [], postconditions := [] },
-                      body := .structured [Statement.assert "a" e .empty] false } .empty] }
+                      body := .structured [Statement.check "a" e .empty] false } .empty] }
 
 -- An unbound variable is reported before a type error to its left.
 /--
-info: REJECTED: Procedure 'P': [assert [a] ((#1 == #true) == x)] No free variables are allowed here!
+info: REJECTED: Procedure 'P': [check [a] ((#1 == #true) == x)] No free variables are allowed here!
 Free Variables: [x]
 -/
 #guard_msgs in
 #eval Core.TestUtil.programVerdict (assertProg
   (.eq Core.coreLoc (.eq Core.coreLoc (.intConst Core.coreLoc 1) (.boolConst Core.coreLoc true))
-    (.fvar Core.coreLoc ⟨"x", ()⟩ none)))
+    (.read Core.coreLoc ⟨"x", ()⟩ none)))
 
 -- A free variable named like the generated binder is reported as unbound.
 /--
-info: REJECTED: Procedure 'P': [assert [a] (∀ (bvar:int) ($__var0 == %0))] No free variables are allowed here!
+info: REJECTED: Procedure 'P': [check [a] (∀ (bvar:int) ($__var0 == %0))] No free variables are allowed here!
 Free Variables: [$__var0]
 -/
 #guard_msgs in
@@ -323,7 +323,7 @@ info: ok: program Core;
 
 procedure l ()
 {
-  assert [l]: y@1 == z@1;
+  check [l]: y@1 == z@1;
 };
 -/
 #guard_msgs in
@@ -449,8 +449,8 @@ private def rigidAnnotationPreconditionPgm : Program := { decls := [
   .proc { header := { name := "P", typeArgs := ["a"],
                       inputs := [("x", .ftvar "a")], outputs := [] },
           spec := { preconditions := [("req",
-                      ⟨.eq Core.coreLoc (.fvar Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))
-                              (.fvar Core.coreLoc "x" (some (.tcons "$__rigid_a" []))), .Default,
+                      ⟨.eq Core.coreLoc (.read Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))
+                              (.read Core.coreLoc "x" (some (.tcons "$__rigid_a" []))), .Default,
                                   #[]⟩)],
                     postconditions := [] } } .empty
 ]}
@@ -468,9 +468,9 @@ private def rigidAnnotationBodyPgm : Program := { decls := [
                       inputs := [("x", .ftvar "a")], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured [
-            Statement.assert "eq"
-              (.eq Core.coreLoc (.fvar Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))
-                      (.fvar Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))) .empty
+            Statement.check "eq"
+              (.eq Core.coreLoc (.read Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))
+                      (.read Core.coreLoc "x" (some (.tcons "$__rigid_a" [])))) .empty
           ] false } .empty
 ]}
 
@@ -484,9 +484,9 @@ private def ordinaryAnnotationPgm : Program := { decls := [
                       inputs := [("x", mty[int])], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured [
-            Statement.assert "eq"
-              (.eq Core.coreLoc (.fvar Core.coreLoc "x" (some mty[int]))
-                (.fvar Core.coreLoc "x" (some mty[int]))) .empty
+            Statement.check "eq"
+              (.eq Core.coreLoc (.read Core.coreLoc "x" (some mty[int]))
+                (.read Core.coreLoc "x" (some mty[int]))) .empty
           ] false } .empty
 ]}
 
@@ -498,7 +498,7 @@ info: ok: program Core;
 
 procedure P (x : int)
 {
-  assert [eq]: x == x;
+  check [eq]: x == x;
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -510,9 +510,9 @@ private def transformPrefixVarNamePgm : Program := { decls := [
                       inputs := [("$__liftfncl_x", mty[int])], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured [
-            Statement.assert "eq"
-              (.eq Core.coreLoc (.fvar Core.coreLoc "$__liftfncl_x" (some mty[int]))
-                      (.fvar Core.coreLoc "$__liftfncl_x" (some mty[int]))) .empty
+            Statement.check "eq"
+              (.eq Core.coreLoc (.read Core.coreLoc "$__liftfncl_x" (some mty[int]))
+                      (.read Core.coreLoc "$__liftfncl_x" (some mty[int]))) .empty
           ] false } .empty
 ]}
 
@@ -524,95 +524,11 @@ info: ok: program Core;
 
 procedure P ($__liftfncl_x : int)
 {
-  assert [eq]: $__liftfncl_x == $__liftfncl_x;
+  check [eq]: $__liftfncl_x == $__liftfncl_x;
 };
 -/
 #guard_msgs (whitespace := lax) in
 #eval Std.format (Core.typeCheck .default transformPrefixVarNamePgm)
-
-/-! ## Body-local type names -/
-
--- A body-local type may not reuse the name of a later program-level synonym.
-private def bodyLocalTypeShadowsLaterSynonymPgm : Program := { decls := [
-  .proc { header := { name := "caller", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "MyInt", params := [] } .empty,
-            Statement.init "x" (.forAll [] (.tcons "MyInt" [])) .nondet .empty,
-            .cmd (.call "callee" none [.inArg (.fvar Core.coreLoc "x" none)] .empty)
-          ] false } .empty,
-  .type (.syn { name := "MyInt", typeArgs := [], type := mty[int] }) .empty,
-  .proc { header := { name := "callee", typeArgs := [],
-                      inputs := [("y", .tcons "MyInt" [])], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [] false } .empty
-]}
-
-/--
-info: error: Procedure 'caller': Type 'MyInt' is already declared at the program level
--/
-#guard_msgs (whitespace := lax) in
-#eval Std.format (Core.typeCheck .default bodyLocalTypeShadowsLaterSynonymPgm)
-
--- A body-local type may not reuse the name of an earlier program-level synonym.
-private def bodyLocalTypeShadowsEarlierSynonymPgm : Program := { decls := [
-  .type (.syn { name := "MyInt", typeArgs := [], type := mty[int] }) .empty,
-  .proc { header := { name := "caller", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "MyInt", params := [] } .empty
-          ] false } .empty
-]}
-
-/--
-info: error: Procedure 'caller': Type 'MyInt' is already declared at the program level
--/
-#guard_msgs (whitespace := lax) in
-#eval Std.format (Core.typeCheck .default bodyLocalTypeShadowsEarlierSynonymPgm)
-
--- A body-local type is accepted when no program declaration uses its name.
-private def bodyLocalTypeFreshNamePgm : Program := { decls := [
-  .proc { header := { name := "caller", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .typeDecl { name := "LocalOnly", params := [] } .empty,
-            Statement.init "x" (.forAll [] (.tcons "LocalOnly" [])) .nondet .empty
-          ] false } .empty,
-  .type (.syn { name := "MyInt", typeArgs := [], type := mty[int] }) .empty
-]}
-
-/-- info: ACCEPTED -/
-#guard_msgs in
-#eval Core.TestUtil.coreVerdict bodyLocalTypeFreshNamePgm
-
--- Two sibling blocks may each declare a body-local type of the same name.
-private def bodyLocalTypeSiblingBlocksPgm : Program := { decls := [
-  .proc { header := { name := "caller", typeArgs := [], inputs := [], outputs := [] },
-          spec := { preconditions := [], postconditions := [] },
-          body := .structured [
-            .block "b1" [ .typeDecl { name := "LocalOnly", params := [] } .empty ] .empty,
-            .block "b2" [ .typeDecl { name := "LocalOnly", params := [] } .empty ] .empty
-          ] false } .empty
-]}
-
-/--
-info: [Strata.Core] Type checking succeeded.
-
----
-info: ok: program Core;
-
-procedure caller ()
-{
-  b1: {
-    type LocalOnly;
-  }
-  b2: {
-    type LocalOnly;
-  }
-};
--/
-#guard_msgs (whitespace := lax) in
-#eval Std.format (Core.typeCheck .default bodyLocalTypeSiblingBlocksPgm)
 
 ---------------------------------------------------------------------
 
@@ -655,7 +571,7 @@ private def storedAxiom (program : Program) : Std.Format :=
   match Core.Program.typeCheck initTyContext Lambda.TEnv.default program with
   | .ok (program, _) =>
     match program.decls.getLast? with
-    | some (.ax a _) => (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono).format a.e
+    | some (.ax a _) => (Lambda.LExpr.instToFormatLExpr Core.CoreLParams.mono _).format a.e
     | _ => "not an axiom"
   | .error _ => "rejected"
 
@@ -733,7 +649,9 @@ info: REJECTED: Error in axiom A: Type $__rigid_a is not an instance of a previo
 #eval programVerdict (axiomProgram "A" (.const Core.coreLoc (.intConst 1)))
 
 -- The expected axiom type resolves `any`'s result to bool in the stored axiom.
-/-- info: (ACCEPTED, (~any : bool)) -/
+/--
+info: (ACCEPTED, (~any : bool))
+-/
 #guard_msgs in
 #eval (programVerdict expectedBoolProgram, storedAxiom expectedBoolProgram)
 
@@ -826,7 +744,7 @@ Free Variables: [y]
 #guard_msgs in
 #eval programVerdict (lemmaProgram "L" ["a"]
   (allOf (some (.ftvar "a"))
-    (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.fvar Core.coreLoc "y" (some (.ftvar "a"))))))
+    (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.read Core.coreLoc "y" (some (.ftvar "a"))))))
 
 -- A lemma whose binder type nothing constrains is rejected.
 /-- info: REJECTED: Lemma 'L' leaves a type undetermined: it mentions an unresolved type variable; fix the type, for instance by writing a type ascription `(e : T)` or annotating a binder -/
@@ -897,7 +815,7 @@ private def openScopeEnv : Expression.TyEnv :=
 /-- Type variables in the first expression stored by the distinct declaration. -/
 private def firstStoredTypeVars : List String :=
   let program := distinctProgram "g"
-    [.fvar Core.coreLoc ⟨"y", ()⟩ none,
+    [.read Core.coreLoc ⟨"y", ()⟩ none,
      .const Core.coreLoc (.intConst 1)]
   match Core.Program.typeCheck initTyContext openScopeEnv program with
   | .ok ({ decls := [.distinct _ (e :: _) _], .. }, _) => (annotTyVars e).eraseDups
@@ -1026,7 +944,7 @@ REJECTED: Error in distinct g: type variable `$__rigid_a` is not in scope
 #guard_msgs in
 #eval printEach
   (bothVerdicts "g"
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__rigid_a")), .const Core.coreLoc
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__rigid_a")), .const Core.coreLoc
       (.boolConst false)])
 
 -- A free variable annotated at the generated type variable `$__ty0` is rejected: no generated
@@ -1038,7 +956,7 @@ REJECTED: Error in distinct g: type variable `$__ty0` is not in scope
 #guard_msgs in
 #eval printEach
   (bothVerdicts "g"
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__ty0")), .const Core.coreLoc (.boolConst false)])
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "$__ty0")), .const Core.coreLoc (.boolConst false)])
 
 -- Applying `1` to `true` is rejected; the unsolved result type prints as `_`.
 /-- info: REJECTED: Impossible to unify int with (arrow bool _). -/
@@ -1241,7 +1159,7 @@ def split (p : Core.Program) (names : List String) : Core.Program × Factory Cor
       if names.contains f.name.name then some (LFuncDefined.toLFunc { f with body := none } none)
       else none
     | _ => none
-  ({ decls := p.decls.filter fun d => !names.any (isFuncNamed · d) }, Factory.ofArray fns.toArray)
+  ({ decls := p.decls.filter fun d => !names.any (isFuncNamed · d) }, FactoryG.ofArray fns.toArray)
 
 /-- The outcome of type checking `split p names`. -/
 def check (p : Program) (names : List String) : Std.Format :=
@@ -1277,12 +1195,12 @@ axiom [refl]: mkT(3) == mkT(3);
 /-- A polymorphic function whose body calls the extra function `g`, unannotated, on its argument. -/
 private def reservedSignatureCaller : Core.Program := { decls := [
   .func { name := "f", typeArgs := ["a"], inputs := [("x", .ftvar "a")], output := .int,
-          body := some (.app Core.coreLoc (.op Core.coreLoc "g" none) (.fvar Core.coreLoc "x" none))
+          body := some (.app Core.coreLoc (.op Core.coreLoc "g" none) (.read Core.coreLoc "x" none))
               } .empty ] }
 
 /-- An extra function `g` whose input type is the reserved constructor `$__rigid_a`. -/
 private def reservedSignatureFns : Factory Core.CoreLParams :=
-  Factory.ofArray #[{ name := "g", inputs := [("y", .tcons "$__rigid_a" [])], output := .int }]
+  FactoryG.ofArray #[{ name := "g", inputs := [("y", .tcons "$__rigid_a" [])], output := .int }]
 
 -- An extra function whose signature names the unregistered type `$__rigid_a` is rejected.
 /-- info: REJECTED: Function 'g': signature type $__rigid_a is not a registered type -/
@@ -1365,7 +1283,7 @@ New Function:func Int.Add :  ((x : int)) → int;
 -/
 #guard_msgs in
 #eval coreVerdict { decls := [] } none
-  (Factory.ofArray #[{ name := "Int.Add", inputs := [("x", .int)], output := .int }])
+  (FactoryG.ofArray #[{ name := "Int.Add", inputs := [("x", .int)], output := .int }])
 
 private def programGPgm : Core.Program := { decls := [
   .func { name := "g", inputs := [("x", .int)], output := .int, body := none } .empty ] }
@@ -1374,7 +1292,7 @@ private def programGPgm : Core.Program := { decls := [
 /-- info: REJECTED: Error in function g: a function of this name already exists. -/
 #guard_msgs in
 #eval coreVerdict programGPgm none
-  (Factory.ofArray #[{ name := "g", inputs := [("y", .int)], output := .int }])
+  (FactoryG.ofArray #[{ name := "g", inputs := [("y", .int)], output := .int }])
 
 /-- Extra functions `g` and `h`, where the body of `h` calls `g`; `g` comes first when
     `calleeFirst`. -/
@@ -1382,8 +1300,8 @@ private def callerFns (calleeFirst : Bool) : Lambda.Factory Core.CoreLParams :=
   let g : Lambda.LFunc Core.CoreLParams := { name := "g", inputs := [("x", .int)], output := .int }
   let h : Lambda.LFunc Core.CoreLParams :=
     { name := "h", inputs := [("y", .int)], output := .int,
-      body := some (.app Core.coreLoc (.op Core.coreLoc "g" none) (.fvar Core.coreLoc "y" none)) }
-  Lambda.Factory.ofArray (if calleeFirst then #[g, h] else #[h, g])
+      body := some (.app Core.coreLoc (.op Core.coreLoc "g" none) (.read Core.coreLoc "y" none)) }
+  Lambda.FactoryG.ofArray (if calleeFirst then #[g, h] else #[h, g])
 
 -- The body of an extra function may call an earlier extra function.
 /-- info: ACCEPTED -/
@@ -1400,7 +1318,7 @@ private def reservedTyParamFns : Lambda.Factory Core.CoreLParams :=
   let ident : Lambda.LFunc Core.CoreLParams :=
     { name := "ident", typeArgs := ["$__ty0"], inputs := [("x", .ftvar "$__ty0")],
       output := .ftvar "$__ty0" }
-  Lambda.Factory.ofArray #[ident]
+  Lambda.FactoryG.ofArray #[ident]
 
 /-- The function named `n` that check-then-add of `fns` registers after the built-ins. -/
 private def registered (fns : Lambda.Factory Core.CoreLParams) (n : String) : Std.Format :=
@@ -1424,7 +1342,7 @@ private def registered (fns : Lambda.Factory Core.CoreLParams) (n : String) : St
 /-- An extra function `g<p> (x : int) : int`, whose type parameter `p` occurs
     in neither an input type nor the output type. -/
 private def phantomTyParamFns : Lambda.Factory Core.CoreLParams :=
-  Lambda.Factory.ofArray
+  Lambda.FactoryG.ofArray
     #[{ name := "g", typeArgs := ["p"], inputs := [("x", .int)],
         output := .int }]
 

@@ -10,7 +10,7 @@ public import Strata.DL.Imperative.PassiveVCGen
 
 /-! # The path tree as an obligation program
 
-`Result.treeStmts` writes a run's path tree as one statement list of `assume`s, `assert`s,
+`Result.treeStmts` writes a run's path tree as one statement list of `assume`s, `check`s,
 `cover`s and nested `if *`s, from which obligation extraction recovers each obligation.
 -/
 
@@ -25,7 +25,7 @@ open Imperative Lambda
     would be left out, which only weakens the obligations that read it. -/
 def defStmts (d : Def) : List Statement :=
   match d.sym with
-  | .fvar _ x (some ty) => [Statement.init x (.forAll [] ty) (.det d.value) #[]]
+  | .read _ x (some ty) => [Statement.init x (.forAll [] ty) (.det d.value) #[]]
   | _ => []
 
 /-- The statements for the definitions `defs` (newest first) beyond their oldest `kd`, then for
@@ -43,16 +43,22 @@ def newEntries (pc : List PCEntry) (k : Nat) (defs : List Def)
     the check is a symbol (`Obl.varsAt`), naming that symbol (`PassiveVCGen.varAtPrefix`), so
     that a counterexample is read in the program's variables (`LExprModel.atCheck`). The
     entries say how to read a counterexample: where checks are compared across the explorer, they
-    are dropped (`Core.MetaData.withoutVarsAt`, `Core.symExecUpstream`). -/
+    are dropped (`Core.MetaData.withoutVarsAt`, `Core.symExecCheckKey`). -/
 def checkMd (o : Obl) : MetaData Expression :=
   o.varsAt.foldl (init := o.md) fun md (x, s) =>
     md.pushElem (.label s!"{Imperative.PassiveVCGen.varAtPrefix}{x.name}") (.msg s.name)
 
-/-- The `assert`/`cover` checking an obligation's condition. -/
+/-- A check command (`check` or `cover`, given by `kind`) with label `l`, condition `e` and
+    metadata `md`. An assertion's obligation is written as a `check`, which obligation
+    extraction reads exactly as an `assert`. -/
+def OblKind.checkCmd : OblKind → String → Expression.Expr → MetaData Expression →
+    Imperative.Cmd Expression
+  | .assert, l, e, md => .check l e md
+  | .cover, l, e, md => .cover l e md
+
+/-- The `check`/`cover` checking an obligation's condition. -/
 def checkStmt (o : Obl) : Statement :=
-  match o.kind with
-  | .assert => Statement.assert o.label o.cond (checkMd o)
-  | .cover => Statement.cover o.label o.cond (checkMd o)
+  .cmd (.cmd (o.kind.checkCmd o.label o.cond (checkMd o)))
 
 /-- The statements of node `i` and its subtree, given that the oldest `k` entries of its path
     condition and the oldest `kd` of its definitions are already written on the way to it: each
@@ -65,7 +71,7 @@ def checkStmt (o : Obl) : Statement :=
 def nodeStmts (r : Result) (children : Array (List Nat)) (fuel i k kd : Nat) : List Statement :=
   match fuel, r.nodes[i]? with
   | _, none => []
-  | 0, some _ => [Statement.assert "<symexec_tree_depth>" Core.false #[]]
+  | 0, some _ => [Statement.check "<symexec_tree_depth>" Core.false #[]]
   | fuel + 1, some n =>
     let (stmts, k, kd) := n.obls.foldl (fun (acc, k, kd) o =>
       ((acc ++ newEntries o.pc k o.defs kd).push (checkStmt o), o.pc.length, o.defs.length))
@@ -88,7 +94,7 @@ def nodeStmts (r : Result) (children : Array (List Nat)) (fuel i k kd : Nat) : L
       | none => []
     stmts ++ forkStmts ++ contStmts
 
-/-- The path tree as one statement list in obligation form (`assume`, `assert`, `cover`,
+/-- The path tree as one statement list in obligation form (`assume`, `check`, `cover`,
     nested `if *`). Unreached checks (`Result.unreached`) are not included. -/
 def Result.treeStmts (r : Result) : List Statement :=
   let children := (List.range r.nodes.size).foldl (fun (cs : Array (List Nat)) i =>

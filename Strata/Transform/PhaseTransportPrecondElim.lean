@@ -17,6 +17,7 @@ import all Strata.Transform.CoreTransform
 import all Strata.Transform.PassiveVCGenCoreProgram
 import all Strata.DL.Imperative.Procedure
 import Strata.Util.NameProofs
+import Strata.Transform.PrecondElimProps
 import Strata.Util.ListMapProps
 import Strata.Util.StateMProps
 
@@ -124,9 +125,9 @@ private theorem mkWFLemmas_procsOK (taken : Std.HashSet String) (fns : List Func
     (fun ⟨hyps, names, lemmas⟩ hb s _ => ?_) q md (List.mem_reverse.1 h)
   simp only [mkWFLemmasStep]
   split
-  · exact hb
-  · exact fun q md h => (List.mem_cons.1 h).elim (fun h => nomatch h) (hb q md)
-  · exact hb
+  all_goals first
+    | exact hb
+    | exact fun q md h => (List.mem_cons.1 h).elim (fun h => nomatch h) (hb q md)
 
 /-- Rewriting the commands of a CFG keeps its labels. -/
 private theorem runCFGCmds_labels (f : Command → CoreTransformM (Option (List Command)))
@@ -144,10 +145,10 @@ private theorem runCFGCmds_labels (f : Command → CoreTransformM (Option (List 
 private theorem transformCFG_labels (mark : MetaDataElem.Field Expression)
     (tyTaken : Std.HashSet String) (n : String) (g : DetCFG) :
     Post (transformCFG mark tyTaken n g) fun r => r.2.labels = g.labels := by
-  have hz : ∀ {β : Type} (l : List (String × DetBlock String Command Expression))
-      (h : String × DetBlock String Command Expression → β)
-      (k : (String × DetBlock String Command Expression) × β →
-        String × DetBlock String Command Expression), (∀ x, (k x).1 = x.1.1) →
+  have hz : ∀ {β : Type} (l : List (String × BasicBlock String Command Expression))
+      (h : String × BasicBlock String Command Expression → β)
+      (k : (String × BasicBlock String Command Expression) × β →
+        String × BasicBlock String Command Expression), (∀ x, (k x).1 = x.1.1) →
       ((l.zip (l.map h)).map k).map Prod.fst = l.map Prod.fst := by
     intro β l h k hk
     induction l with
@@ -207,6 +208,11 @@ private theorem procsOK_app {acc : Array Decl} {ds : List Decl} (ha : ProcsOK ac
 private theorem procsOK_push {acc : Array Decl} {d : Decl} (ha : ProcsOK acc.toList)
     (hd : ProcsOK [d]) : ProcsOK (acc.push d).toList := by
   simpa only [Array.push_eq_append] using procsOK_app ha hd
+
+/-- `insertBeforeRun acc tag ds` satisfies `ProcsOK` when `acc` and `ds` do. -/
+private theorem procsOK_insertBeforeRun {acc : Array Decl} {tag : Option String} {ds : List Decl}
+    (ha : ProcsOK acc.toList) (hd : ProcsOK ds) : ProcsOK (insertBeforeRun acc tag ds).toList :=
+  fun q md h => (PrecondElim.mem_insertBeforeRun h).elim (ha q md) (hd q md)
 
 /-- The well-formedness lemmas of the functions of a block, folded in turn, are lemmas. -/
 private theorem procsOK_foldl_flatten (F : @Lambda.Factory CoreLParams)
@@ -275,7 +281,7 @@ private theorem transformDecls_post (cWF : ContractWFMode) (mark : MetaDataElem.
           | refine .pure ⟨⟨?_, hrest⟩, by simp⟩
           | split
       all_goals dsimp only
-      all_goals refine procsOK_push (procsOK_app ha ?_) fun q md' h => ?_
+      all_goals refine procsOK_push (procsOK_insertBeforeRun ha ?_) fun q md' h => ?_
       all_goals first
         | exact mkWFLemmas_procsOK _ _ _ _ _
         | exact fun _ _ h => absurd h List.not_mem_nil
@@ -312,7 +318,8 @@ private theorem precondElim_post (p : Program) (cWF : ContractWFMode)
     Post (precondElim p cWF tyTaken) fun r => EveryProc BracketPre r.2 := by
   intro σ r σ' h
   have ht := transformDecls_post cWF (insertedCheckKey p) tyTaken
-    (Std.HashSet.ofList p.takenNames) (Std.HashSet.ofList (List.flatMap Decl.lemmaNames p.decls))
+    (Std.HashSet.ofList p.takenNamesAndFuncs)
+    (Std.HashSet.ofList (List.flatMap Decl.lemmaNames p.decls))
     (Std.HashSet.ofList (p.decls.flatMap fun
       | .proc q _ => q.header.lemmas.filter (Procedure.isWFProcName q.header.name.name)
       | _ => [])) (decls := p.decls) fun q md h => hP q md h

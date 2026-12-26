@@ -14,6 +14,8 @@ public import Strata.Languages.Core.InterpreterEval
 public import Strata.Languages.Core.Counterexample.ModelAnonymous
 public import Strata.Languages.Core.Counterexample.ValuationToRun
 public import Strata.Languages.Core.Counterexample.Probes
+public import Strata.Languages.Core.Counterexample.DivZero
+public import Strata.Languages.Core.Counterexample.ProbeEncode
 
 /-! # The query of the fact recheck
 
@@ -32,7 +34,9 @@ is checked by the solver, not proved, and relies on the facts being encoded exac
 the query leaves without its definition (a recursive function encoded without `define-fun-rec`)
 lets the solver pick a value its body rules out. The recheck therefore confirms only a query
 that encodes every symbol the obligation and its facts use exactly as Core interprets it
-(`factRecheckEncodesExactly`).
+(`factRecheckEncodesExactly`). The lift the recheck confirms replays without Lean's value at an
+integer zero divisor (`extendDivZero (ints := false)`), so every value it reads at one is the
+model's, a probed application's, which the query pins.
 
 This module builds that query (`factRecheckFixes`, `factRecheckObligation`), decides whether
 the encoded query is exact (`factRecheckEncodesExactly`), and fixes the recheck's
@@ -103,13 +107,13 @@ def replaceAnonValues : Expression.Expr → StateM AnonValues Expression.Expr
     if !isSolverElementName o.name then return .op m o (some ty)
     let st ← get
     match st.vars[o.name]? with
-    | some x => return .fvar m x (some ty)
+    | some x => return .read m x (some ty)
     | none =>
       let name := Strata.Name.freshName st.taken s!"$__cel_anon_{st.vars.size}"
       let x : Expression.Ident := ⟨name, ()⟩
       set { anons := (o.name, x, ty) :: st.anons, vars := st.vars.insert o.name x,
             taken := st.taken.insert name : AnonValues }
-      return .fvar m x (some ty)
+      return .read m x (some ty)
   | .app m f a => return .app m (← replaceAnonValues f) (← replaceAnonValues a)
   | .ite m c t e => do
     return .ite m (← replaceAnonValues c) (← replaceAnonValues t) (← replaceAnonValues e)
@@ -127,7 +131,7 @@ def ProbeEntry.application (e : ProbeEntry) : Expression.Expr :=
 /-- The names of the functions the expressions of the obligation `d` apply, each once, each
     expression walked with its shared subterms visited once (`Expression.opNames`). -/
 private def obligationOpNames (d : ProofObligation Expression) : List String :=
-  ((d.obligation :: d.assumptions.flatMap (fun p => p.flatMap entryExprs)).foldl
+  ((Core.ProofObligation.exprs d).foldl
     (fun acc e => (Expression.opNames e).fold (init := acc) fun s n => s.insert n)
     ({} : Std.HashSet String)).toList
 
@@ -149,7 +153,7 @@ def factRecheckObligation (lob : ProofObligation Expression)
   let ((eqs, probeEqs), st) := (do
       let eqs ← fixes.mapM fun (x, ty, v) => do
         let v ← replaceAnonValues v
-        pure (Lambda.LExpr.eq md (.fvar md x (some ty)) v : Expression.Expr)
+        pure (Lambda.LExpr.eq md (.read md x (some ty)) v : Expression.Expr)
       let probeEqs ← probes.mapM fun e => do
         let a ← replaceAnonValues e.application
         let v ← replaceAnonValues e.value
@@ -162,12 +166,44 @@ def factRecheckObligation (lob : ProofObligation Expression)
     match anons.filter (fun (_, _, t) => t == ty) with
     | xs@(_ :: _ :: _) => some (.distinct s!"cel_fact_recheck_distinct_{Std.format ty}"
         (xs.map fun (_, x, _) =>
-          (.fvar (default : ExpressionMetadata) x (some ty) : Expression.Expr)))
+          (.read (default : ExpressionMetadata) x (some ty) : Expression.Expr)))
     | _ => none
   let assumes : List (PathConditionEntry Expression) :=
     eqs.zipIdx.map (fun (e, i) => .assumption s!"cel_fact_recheck_{i}" e #[]) ++
     probeEqs.zipIdx.map fun (e, i) => .assumption s!"cel_fact_recheck_probe_{i}" e #[]
   { lob with assumptions := (distincts ++ assumes) :: lob.assumptions }
+
+/-- Whether evaluating the expressions `es` may divide an integer by zero: one applies an integer
+    division or remainder operator (`intDivNames`) to a divisor other than a non-zero integer
+    literal, or applies a function of `F` whose body may, transitively. Each function's body is
+    walked once. -/
+partial def mayDivideIntByZero (F : @Lambda.Factory CoreLParams) (es : List Expression.Expr) :
+    Bool :=
+  (es.anyM go |>.run' {}).run
+where
+  go (e : Expression.Expr) : StateM (Std.HashSet String) Bool := do
+    match e with
+    | .app .. =>
+      let (hd, args) := appSpine e
+      let here := match hd, args with
+        | .op _ o _, [_, d] => intDivNames.contains o.name &&
+            !(d matches .const _ (.intConst (.ofNat (_ + 1)))) &&
+            !(d matches .const _ (.intConst (.negSucc _)))
+        | _, _ => false
+      if here then return true
+      if ← go hd then return true
+      args.anyM go
+    | .op _ o _ =>
+      if (← get).contains o.name then return false
+      modify (·.insert o.name)
+      match (F[o.name]?).bind (·.body) with
+      | some b => go b
+      | none => return false
+    | .ite _ c t f => [c, t, f].anyM go
+    | .eq _ a b => [a, b].anyM go
+    | .abs _ _ _ b => go b
+    | .quant _ _ _ _ tr b => [tr, b].anyM go
+    | _ => return false
 
 /-- The first symbol the encoded recheck query declares without interpreting it exactly as
     Core does, if any: the negation of `factRecheckEncodesExactly`. The query is the SMT context

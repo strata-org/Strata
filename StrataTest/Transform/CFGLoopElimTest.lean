@@ -64,6 +64,7 @@ private def generatedLabels (p : StrataDDM.Program) : List String :=
   | .ok (_, p') => p'.decls.flatMap fun d => match d with
     | .proc q _ => match q.body with
       | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun c => match c with
+        | .cmd (.check l _ _)
         | .cmd (.assert l _ _) => some l
         | .cmd (.assume l _ _) => some l
         | _ => none
@@ -123,8 +124,8 @@ spec {
     return;
   }
   $__cfgLoopElim_pre_loop: {
-    assert [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
-    assert [$__cfgLoopElimAssert_entry_loop_1]: int.ge(y, 0);
+    check [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
+    check [$__cfgLoopElimAssert_entry_loop_1]: int.ge(y, 0);
     assume [$__cfgLoopElimAssume_havoc_loop]: true;
     havoc y;
     assume [$__cfgLoopElimAssume_invariant_loop_0]: int.le(y, n);
@@ -132,8 +133,8 @@ spec {
     goto loop;
   }
   $__cfgLoopElim_back_body_loop: {
-    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
-    assert [$__cfgLoopElimAssert_maintain_loop_body_1]: int.ge(y, 0);
+    check [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
+    check [$__cfgLoopElimAssert_maintain_loop_body_1]: int.ge(y, 0);
     assume [$__cfgLoopElimAssume_cut_loop_body]: false;
     return;
   }
@@ -231,7 +232,7 @@ cfg entry {
   entry: { y := 0; goto h; }
   h: { goto body, after; }
   body: { goto h; }
-  after: { call Q(x, out y); var m : int := safeMod(x, 1); assert [chk]: (y == x); return; }
+  after: { call Q(x, out y); var m : int := safeMod(x, 1); check [chk]: (y == x); return; }
 };
 #end
 
@@ -372,14 +373,14 @@ spec {
     return;
   }
   $__cfgLoopElim_pre_entry: {
-    assert [$__cfgLoopElimAssert_entry_entry_0]: int.ge(x, 0);
+    check [$__cfgLoopElimAssert_entry_entry_0]: int.ge(x, 0);
     assume [$__cfgLoopElimAssume_havoc_entry]: true;
     havoc x;
     assume [$__cfgLoopElimAssume_invariant_entry_0]: int.ge(x, 0);
     goto entry;
   }
   $__cfgLoopElim_back_dec_entry: {
-    assert [$__cfgLoopElimAssert_maintain_entry_dec_0]: int.ge(x, 0);
+    check [$__cfgLoopElimAssert_maintain_entry_dec_0]: int.ge(x, 0);
     assume [$__cfgLoopElimAssume_cut_entry_dec]: false;
     return;
   }
@@ -505,6 +506,7 @@ private def checkLocations (p : StrataDDM.Program) : List String :=
   | .ok (_, p') => p'.decls.flatMap fun d => match d with
     | .proc pr _ => match pr.body with
       | .cfg g _ => g.blocks.flatMap fun (_, b) => b.cmds.filterMap fun c => match c with
+        | .cmd (.check l _ md)
         | .cmd (.assert l _ md) =>
           if l.startsWith Core.CFGLoopElim.cfgLoopElimAssertPrefix then some s!"{l}: {name md}"
           else none
@@ -528,10 +530,8 @@ $__cfgLoopElimAssert_maintain_loop_tail_0: the transfer of tail
 
 /-! ## A nondeterministic `goto` inside a loop
 
-The translator declares the choice of `goto body, done` (`$__nondet_0`) in the
-header, which is on the cycle. `hoistNondetChoices`, which runs before type checking,
-declares it once, at the entry, and havocs it in the header, so the loop is cut like any
-other, and `y` is still known to stay non-negative. `bad`, which needs the loop to run,
+`goto body, done` is a nondeterministic jump (`nondetGoto`), which declares nothing, so the
+loop is cut like any other, and `y` is still known to stay non-negative. `bad`, which needs the loop to run,
 fails: its counterexample rests on the cut, but replaying it through the program before the
 cut (`CFGLoopElim.replayValidates`) gives a run that skips the loop and ends with `y = 0`. -/
 
@@ -590,11 +590,10 @@ Result: ❌ fail
 #guard_msgs in
 #eval run nondetInLoop .never
 
-/-! ## Declarations at the entry when the entry is not listed first
+/-! ## The entry not listed first
 
-In the concrete syntax a declaration is in scope only in the blocks listed after it, so the
-block that receives the hoisted declarations goes first, and the printed output parses back.
-Here the loop is listed before `entry`. -/
+The loop is listed before `entry`. The cut keeps the input's order and lists its own blocks
+after it, and the printed output parses back. -/
 
 private def entryListedLast :=
 #strata
@@ -634,13 +633,9 @@ private def printReparse (phases : List (Core.Program → Core.Transform.CoreTra
     IO.println s!"{blockLabels q}, re-parses: {back.isOk}"
   | .error e => IO.println s!"error: {e}"
 
-/-- info: [entry, h, body, done], re-parses: true -/
+/-- info: [h, body, done, entry, $__cfgLoopElim_pre_h, $__cfgLoopElim_back_body_h], re-parses: true -/
 #guard_msgs in
-#eval printReparse [Core.CFGLoopElim.hoistNondetChoicesInLoops] entryListedLast.program
-
-/-- info: [entry, h, body, done, $__cfgLoopElim_pre_h, $__cfgLoopElim_back_body_h], re-parses: true -/
-#guard_msgs in
-#eval printReparse [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim]
+#eval printReparse [Core.CFGLoopElim.cfgLoopElim]
   entryListedLast.program
 
 /-- The variables block `lbl` of each CFG body of `p` declares nondeterministically (`init x
@@ -656,15 +651,13 @@ private def nondetOf (p : Core.Program) (lbl : String) : List String × List Str
       | _ => acc
     | _ => acc) ([], [])
 
--- After the hoist and the cut, `nondetInLoop`'s choice is declared once at the entry, the
--- header still chooses it afresh (`$__nondet_0 := *`), and the pre-header havocs it with the
--- loop's other writes.
+-- After the cut, `nondetInLoop` declares no choice variable: the header's jump stays
+-- nondeterministic, and the pre-header havocs only the loop's write `y`.
 /--
-info: entry: ([$__nondet_0], []), h: ([], [$__nondet_0]), $__cfgLoopElim_pre_h: ([], [$__nondet_0, y])
+info: entry: ([], []), h: ([], []), $__cfgLoopElim_pre_h: ([], [y])
 -/
 #guard_msgs (whitespace := lax) in
-#eval match afterPhases [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim]
-    nondetInLoop.program with
+#eval match afterPhases [Core.CFGLoopElim.cfgLoopElim] nondetInLoop.program with
   | .ok q => IO.println (", ".intercalate (["entry", "h", "$__cfgLoopElim_pre_h"].map
       fun l => s!"{l}: {nondetOf q l}"))
   | .error e => IO.println s!"error: {e}"
@@ -688,7 +681,7 @@ cfg entry {
 
 /-- info: [entry, h, d, body, done, $__cfgLoopElim_pre_h, $__cfgLoopElim_back_body_h], re-parses: true -/
 #guard_msgs in
-#eval printReparse [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim]
+#eval printReparse [Core.CFGLoopElim.cfgLoopElim]
   declListedAfterHeader.program
 
 
@@ -754,8 +747,8 @@ spec {
     return;
   }
   $__cfgLoopElim_pre_outer: {
-    assert [$__cfgLoopElimAssert_entry_outer_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_entry_outer_1]: int.le(i, n);
+    check [$__cfgLoopElimAssert_entry_outer_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_entry_outer_1]: int.le(i, n);
     assume [$__cfgLoopElimAssume_havoc_outer]: true;
     havoc j;
     havoc s;
@@ -765,8 +758,8 @@ spec {
     goto outer;
   }
   $__cfgLoopElim_pre_inner: {
-    assert [$__cfgLoopElimAssert_entry_inner_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_entry_inner_1]: int.lt(i, n);
+    check [$__cfgLoopElimAssert_entry_inner_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_entry_inner_1]: int.lt(i, n);
     assume [$__cfgLoopElimAssume_havoc_inner]: true;
     havoc s;
     havoc j;
@@ -775,14 +768,14 @@ spec {
     goto inner;
   }
   $__cfgLoopElim_back_ibody_inner: {
-    assert [$__cfgLoopElimAssert_maintain_inner_ibody_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_maintain_inner_ibody_1]: int.lt(i, n);
+    check [$__cfgLoopElimAssert_maintain_inner_ibody_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_maintain_inner_ibody_1]: int.lt(i, n);
     assume [$__cfgLoopElimAssume_cut_inner_ibody]: false;
     return;
   }
   $__cfgLoopElim_back_onext_outer: {
-    assert [$__cfgLoopElimAssert_maintain_outer_onext_0]: int.ge(s, 0);
-    assert [$__cfgLoopElimAssert_maintain_outer_onext_1]: int.le(i, n);
+    check [$__cfgLoopElimAssert_maintain_outer_onext_0]: int.ge(s, 0);
+    check [$__cfgLoopElimAssert_maintain_outer_onext_1]: int.le(i, n);
     assume [$__cfgLoopElimAssume_cut_outer_onext]: false;
     return;
   }
@@ -1221,32 +1214,22 @@ and `--vcgen symexec` runs it after the procedure filter and before call elimina
 #guard Strata.Core.passCFGLoopElim.phase.name == "cfgLoopElim"
 #guard ((Core.transformPipelinePhases
     { Core.VerifyOptions.default with vcgen := .symexec .always }).map
-      (·.phase.name)).take 5 ==
-  ["hoistNondetChoices", "typeCheck", "eraseAscriptions", "cfgLoopElim", "callElim"]
+      (·.phase.name)).take 4 ==
+  ["typeCheck", "eraseAscriptions", "cfgLoopElim", "callElim"]
 #guard !((Core.transformPipelinePhases).any (·.phase.name == "cfgLoopElim"))
 
--- `strata transform --pass cfgLoopElim` hoists the choices of nondeterministic `goto`s before
--- type checking, as `--vcgen symexec` does; other passes are type-checked only.
-#guard (Strata.Core.transformPrefix ["cfgLoopElim"]).map (·.phase.name) ==
-  ["hoistNondetChoices", "typeCheck"]
-#guard (Strata.Core.transformPrefix ["callElim"]).map (·.phase.name) == ["typeCheck"]
--- With that prefix, a nondeterministic `goto` in a loop is cut; with type checking alone, the
--- choice declared in the loop is rejected.
+-- `strata transform` type-checks before every pass.
+#guard Strata.Core.transformPrefix.map (·.phase.name) == ["typeCheck"]
+-- After type checking, a nondeterministic `goto` in a loop is cut.
 /-- Whether running `phases` on `p` succeeds. -/
 private def phasesSucceed (phases : List Core.PipelinePhase) (p : StrataDDM.Program) :
     IO Bool := do
   return (← (Strata.Core.runTransforms (translate p) phases).toBaseIO).toBool
 
-/-- info: (true, false) -/
+/-- info: true -/
 #guard_msgs in
-#eval show IO (Bool × Bool) from do
-  let withPrefix ← phasesSucceed
-    (Strata.Core.transformPrefix ["cfgLoopElim"] ++ [Strata.Core.passCFGLoopElim])
-    nondetInLoop.program
-  let typeCheckOnly ← phasesSucceed
-    [Strata.Core.passTypeCheck Core.VerifyOptions.quiet, Strata.Core.passCFGLoopElim]
-    nondetInLoop.program
-  return (withPrefix, typeCheckOnly)
+#eval phasesSucceed (Strata.Core.transformPrefix ++ [Strata.Core.passCFGLoopElim])
+  nondetInLoop.program
 
 /-! ## Generated labels stay distinct
 
@@ -1369,7 +1352,7 @@ The path explorer requires `noCFGCycles`, so a CFG body with a loop is refused w
 
 `cfgLoopElim` claims `noCFGCycles` without a proof of it for the whole phase
 (`CFGLoopElimProps.cutLoops_acyclic` covers one body), so it is checked on the output
-for every program above that the cut accepts, alone and after `hoistNondetChoices`. -/
+for every program above. -/
 
 /-- Whether `phases`, run in order on `p`, succeed with an output with no CFG cycle. -/
 private def acyclicAfter (phases : List (Core.Program → Core.Transform.CoreTransformM
@@ -1378,27 +1361,19 @@ private def acyclicAfter (phases : List (Core.Program → Core.Transform.CoreTra
   | .ok q => Core.Program.noCFGCycles q
   | .error _ => false
 
-/-- The programs above that the cut accepts on its own: none declares a choice on a cycle. -/
-private def cutAlonePrograms : List StrataDDM.Program :=
+/-- The programs above that the cut accepts. -/
+private def cutPrograms : List StrataDDM.Program :=
   [countUp.program, noInvPgm.program, notMaintainedPgm.program, entryHeader.program,
    twoBackEdges.program, nestedPgm.program, callInLoop.program, divInvPgm.program,
-   collidingPgm.program, callOutHavocPgm.program, innerWriteHavocPgm.program]
-
-private def cutPrograms : List StrataDDM.Program :=
-  cutAlonePrograms ++
-    [nondetInLoop.program, entryListedLast.program, declListedAfterHeader.program]
+   collidingPgm.program, callOutHavocPgm.program, innerWriteHavocPgm.program,
+   nondetInLoop.program, entryListedLast.program, declListedAfterHeader.program]
 
 -- Each program has a CFG cycle before the cut, so the check is not vacuous.
 #guard cutPrograms.all fun p => !Core.Program.noCFGCycles (translate p)
-#guard cutAlonePrograms.all (acyclicAfter [Core.CFGLoopElim.cfgLoopElim])
--- Without `hoistNondetChoices`, the choice declared on the cycle makes the cut refuse.
-#guard !acyclicAfter [Core.CFGLoopElim.cfgLoopElim] nondetInLoop.program
-#guard cutPrograms.all
-  (acyclicAfter [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim])
+#guard cutPrograms.all (acyclicAfter [Core.CFGLoopElim.cfgLoopElim])
 -- No block of the output carries a `loopInvariant`.
 #guard cutPrograms.all fun p =>
-  match afterPhases
-      [Core.CFGLoopElim.hoistNondetChoicesInLoops, Core.CFGLoopElim.cfgLoopElim] p with
+  match afterPhases [Core.CFGLoopElim.cfgLoopElim] p with
   | .ok q => annotatedBlocks q == []
   | .error _ => false
 
@@ -1413,9 +1388,9 @@ private def chainCfg (n : Nat) (loop : Bool) : Imperative.DetCFG Core.Expression
   { entry := "b0",
     blocks := (List.range n).map fun i =>
       (s!"b{i}", ({ cmds := [], transfer :=
-        if i + 1 < n then .goto s!"b{i+1}"
-        else if loop then .goto "b1" else .finish .empty } :
-        Imperative.DetBlock String Core.Command Core.Expression)) }
+        if i + 1 < n then .jump s!"b{i+1}"
+        else if loop then .jump "b1" else .finish .empty } :
+        Imperative.BasicBlock String Core.Command Core.Expression)) }
 
 /--
 info: false 8000
@@ -1484,7 +1459,7 @@ cfg entry {
   decl: { var x : int := 0; goto loop; }
   loop: { branch (false) goto body else goto done; }
   body: { x := 1; goto loop; }
-  done: { assert [after]: (false); return; }
+  done: { check [after]: (false); return; }
 };
 #end
 
@@ -1508,7 +1483,7 @@ cfg entry {
     goto $__cfgLoopElim_back_body_loop;
   }
   done: {
-    assert [after]: false;
+    check [after]: false;
     return;
   }
   $__cfgLoopElim_pre_loop: {
@@ -1560,13 +1535,13 @@ cfg entry {
     return;
   }
   $__cfgLoopElim_pre_loop: {
-    assert [$__cfgLoopElimAssert_entry_loop_0]: int.ge(n, 0);
+    check [$__cfgLoopElimAssert_entry_loop_0]: int.ge(n, 0);
     assume [$__cfgLoopElimAssume_havoc_loop]: true;
     assume [$__cfgLoopElimAssume_invariant_loop_0]: int.ge(n, 0);
     goto loop;
   }
   $__cfgLoopElim_back_body_loop: {
-    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.ge(n, 0);
+    check [$__cfgLoopElimAssert_maintain_loop_body_0]: int.ge(n, 0);
     assume [$__cfgLoopElimAssume_cut_loop_body]: false;
     return;
   }

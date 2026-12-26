@@ -50,7 +50,7 @@ procedure useGet()
 {
   var b: Num := new Num;
   var x: int := b#get();
-  assert x == b#v
+  check x == b#v
 };
 
 procedure runAll() entry
@@ -81,7 +81,7 @@ procedure useIncd()
 {
   var b: Num := new Num;
   var x: int := b#incd();
-  assert x == b#v + 1
+  check x == b#v + 1
 };
 
 procedure runAll() entry
@@ -112,7 +112,7 @@ procedure useAddTo()
 {
   var b: Num := new Num;
   var x: int := b#addTo(5);
-  assert x == b#v + 5
+  check x == b#v + 5
 };
 
 procedure runAll() entry
@@ -150,10 +150,10 @@ procedure useClampPos()
   // One call per arm, with `b#v` written first so that both interpreters decide the branch.
   b#v := 5;
   var x: int := b#clampPos();
-  assert x >= 0;
+  check x >= 0;
   b#v := -5;
   var y: int := b#clampPos();
-  assert y >= 0
+  check y >= 0
 };
 
 procedure runAll() entry
@@ -187,8 +187,8 @@ procedure useSetAndGet()
 {
   var b: Num := new Num;
   var x: int := b#setAndGet(7);
-  assert x == 7;
-  assert b#v == 7
+  check x == 7;
+  check b#v == 7
 };
 
 procedure runAll() entry
@@ -219,7 +219,7 @@ procedure useIsPos()
 {
   var b: Num := new Num;
   var p: bool := b#isPos();
-  assert p == (b#v > 0)
+  check p == (b#v > 0)
 };
 
 procedure runAll() entry
@@ -263,8 +263,8 @@ procedure useBoth()
   var b: B := new B;
   var x: int := a#read();
   var y: int := b#read();
-  assert x == a#v;
-  assert y == b#w
+  check x == a#v;
+  check y == b#w
 };
 
 procedure runAll() entry
@@ -301,7 +301,7 @@ procedure useOuter()
 {
   var o: Outer := new Outer;
   var v: int := o#inner#getX();
-  assert v == o#inner#x
+  check v == o#inner#x
 };
 #end
 
@@ -326,7 +326,7 @@ procedure useDoubleV()
 {
   var b: Num := new Num;
   var x: int := b#doubleV();
-  assert x == b#v + b#v
+  check x == b#v + b#v
 };
 
 procedure runAll() entry

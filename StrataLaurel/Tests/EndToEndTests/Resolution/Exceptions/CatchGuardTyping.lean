@@ -28,10 +28,10 @@ procedure badGuard()
 {
   try {
 //^ warning: the `catch` clause(s) of this `try` can never fire
-    assert true
+    check true
   } catch e when 5 {
 //               ^ error: expected 'bool', got 'int'
-    assert true
+    check true
   }
 };
 #end
@@ -44,10 +44,10 @@ composite ParseError {}
 procedure badUnionGuard() opaque {
   try {
 //^ warning: the `catch` clause(s) of this `try` can never fire
-    assert true
+    check true
   } catch e when e is ParseError || 5 {
 //                                  ^ error: expected 'bool', got 'int'
-    assert true
+    check true
   }
 };
 #end

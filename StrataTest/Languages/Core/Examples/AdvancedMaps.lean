@@ -25,20 +25,20 @@ spec {
   requires c[0] == a;
 }
 {
-  assert [c_0_eq_a]: c[0] == a;
+  check [c_0_eq_a]: c[0] == a;
   c := c[1 := a];
-  assert [c_1_eq_a]: c[1] == a;
+  check [c_1_eq_a]: c[1] == a;
 
-  assert [a0eq0]: a[0] == 0;
+  check [a0eq0]: a[0] == 0;
   a := a[1 := 1];
-  assert [a1eq1]: a[1] == 1;
+  check [a1eq1]: a[1] == 1;
   a := a[0 := 1];
-  assert [a0eq1]: a[0] == 1;
-  assert [a0neq2]: a[0] != 2;
+  check [a0eq1]: a[0] == 1;
+  check [a0neq2]: a[0] != 2;
 
   b := b[true := int.neg(1)];
-  assert [bTrueEqTrue]: b[true] == int.neg(1);
-  assert [mix]: a[1] == int.neg((b[true]));
+  check [bTrueEqTrue]: b[true] == int.neg(1);
+  check [mix]: a[1] == int.neg((b[true]));
 };
 #end
 
@@ -60,18 +60,18 @@ spec {
   requires [P_requires_0]: a[0] == 0;
   requires [P_requires_1]: c[0] == a;
   } {
-  assert [c_0_eq_a]: c[0] == a;
+  check [c_0_eq_a]: c[0] == a;
   c[1] := a;
-  assert [c_1_eq_a]: c[1] == a;
-  assert [a0eq0]: a[0] == 0;
+  check [c_1_eq_a]: c[1] == a;
+  check [a0eq0]: a[0] == 0;
   a[1] := 1;
-  assert [a1eq1]: a[1] == 1;
+  check [a1eq1]: a[1] == 1;
   a[0] := 1;
-  assert [a0eq1]: a[0] == 1;
-  assert [a0neq2]: !(a[0] == 2);
+  check [a0eq1]: a[0] == 1;
+  check [a0neq2]: !(a[0] == 2);
   b[true] := int.neg(1);
-  assert [bTrueEqTrue]: b[true] == int.neg(1);
-  assert [mix]: a[1] == int.neg(b[true]);
+  check [bTrueEqTrue]: b[true] == int.neg(1);
+  check [mix]: a[1] == int.neg(b[true]);
 };
 -/
 #guard_msgs in

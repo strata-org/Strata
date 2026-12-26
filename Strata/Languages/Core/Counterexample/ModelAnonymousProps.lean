@@ -50,7 +50,7 @@ private theorem anonConstr_wf (n : String) (ty : LMonoTy) (h : LMonoTy.freeVars 
 private theorem mem_pushAnon {F : @Lambda.Factory CoreLParams} {x : String × LMonoTy}
     {g : LFunc CoreLParams} (p : g ∈ (pushAnon F x).toArray) :
     g ∈ F.toArray ∨ (g = anonConstr x.1 x.2 ∧ LMonoTy.freeVars x.2 = []) := by
-  grind [pushAnon, Factory.mem_pushIfNew]
+  grind [pushAnon, FactoryG.mem_pushIfNew]
 
 /-- A function in `F` extended by folding `pushAnon` over `xs` is either already in `F`,
     or is the constructor of some `x ∈ xs` whose sort is closed. -/
@@ -64,14 +64,14 @@ private theorem foldl_pushAnon_mem (xs : List (String × LMonoTy)) :
 
 /-- Extending a well-formed factory with anonymous values keeps it well-formed. -/
 theorem extendAnon_wf {F : @Lambda.Factory CoreLParams} (h : FactoryWF F)
-    (vals : List (LExpr CoreLParams.mono)) : FactoryWF (extendAnon F vals) :=
+    (vals : List (Core.CoreExpr)) : FactoryWF (extendAnon F vals) :=
   ⟨by grind [foldl_pushAnon_mem, anonConstr_wf, h.lfuncs_wf, extendAnon]⟩
 
 /-- Extending a factory none of whose constructors produces a Boolean with anonymous values,
     none of whose sorts is `bool`, keeps it without a constructor producing a Boolean: an
     anonymous value's constructor has its closed sort as output. -/
 theorem extendAnon_constrsNotBool {F : @Lambda.Factory CoreLParams} (h : F.ConstrsNotBool)
-    {vals : List (LExpr CoreLParams.mono)} (hb : ∀ x ∈ vals.flatMap anonElems, x.2 ≠ .bool) :
+    {vals : List (Core.CoreExpr)} (hb : ∀ x ∈ vals.flatMap anonElems, x.2 ≠ .bool) :
     (extendAnon F vals).ConstrsNotBool := by
   intro fn hfn hc S
   rcases foldl_pushAnon_mem _ F fn hfn with hF | ⟨x, hx, rfl, hcl⟩
@@ -87,7 +87,7 @@ theorem eql_anon {F : @Lambda.Factory CoreLParams} {n₁ n₂ : String} {ty : LM
     LExpr.eql F (LExpr.op (T := CoreLParams.mono) m₁ (⟨n₁, ()⟩ : CoreIdent) (some ty))
         (LExpr.op (T := CoreLParams.mono) m₂ (⟨n₂, ()⟩ : CoreIdent) (some ty)) =
       some (n₁ == n₂) := by open LExpr in
-  simp only [eql, eqModuloMeta, BEq.beq, eraseMetadata, replaceMetadata, Factory.callOfLFunc,
+  simp only [eql, eqModuloMeta, BEq.beq, eraseMetadata, replaceMetadata, FactoryG.callOfLFunc,
     getLFuncCall, getLFuncCall.go, Bool.false_eq_true, Bool.or_eq_true, Bool.not_eq_eq_eq_not,
     bne_iff_ne]
   grind [anonConstr]

@@ -33,7 +33,7 @@ procedure callerWithNonCompositeReceiver()
   var z: int := 5;
   z#sideEffect(-1);
 //^^^^^^^^^^^^^^^^ error: 'sideEffect' is called with '#' on a non-composite receiver; instance-method calls require a composite receiver
-  assert 1 == 1
+  check 1 == 1
 };
 
 procedure callerWithNoOutputReceiver()

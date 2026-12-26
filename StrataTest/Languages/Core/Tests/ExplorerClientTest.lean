@@ -71,7 +71,7 @@ procedure P(x : int, out r : int) {
   } else {
     if (int.gt(x, 0)) { r := 3; } else { r := 4; }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -98,7 +98,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { r := 1; goto done; }
   b: { r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -111,7 +111,7 @@ cfg entry {
   entry: { r := 0; branch (int.gt(x, 0)) goto a else goto done; }
   a: { branch (int.gt(x, 5)) goto b else goto done; }
   b: { r := 1; goto done; }
-  done: { assert [nonneg]: int.ge(r, 0); return; }
+  done: { check [nonneg]: int.ge(r, 0); return; }
 };
 #end
 
@@ -228,7 +228,7 @@ cfg entry {
   b: { branch (int.gt(x, 0)) goto c else goto d; }
   c: { r := 1; goto done; }
   d: { r := 2; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -275,6 +275,37 @@ path 2 finished
 -/
 #guard_msgs in
 #eval printLogs (runWith sameTargets logger)
+
+/-- A nondeterministic jump: it forks on the choice it makes, and is logged as a fork with a
+    region like a branch on a condition. -/
+private def nondetJump := procOf <|
+#strata
+program Core;
+procedure P(x : int, out r : int)
+cfg entry {
+  entry: { goto a, b; }
+  a: { r := 1; goto done; }
+  b: { r := 2; goto done; }
+  done: { check [pos]: int.gt(r, 0); return; }
+};
+#end
+
+/--
+info: path 2 finished
+  entry: x = $__symx_0, r = $__symr_1
+  new $__sym2
+  fork $__sym2: else (region 0; writes r)
+  left 0
+  end: r = 2
+path 1 finished
+  entry: x = $__symx_0, r = $__symr_1
+  new $__sym2
+  fork $__sym2: then (region 0; writes r)
+  left 0
+  end: r = 1
+-/
+#guard_msgs in
+#eval printLogs (runWith nondetJump logger)
 
 /-- The structured shape, except that at a fork each side's path condition gets one more entry,
     `extra: true`, after the guard: a fork without the shape merging needs. -/
@@ -534,6 +565,85 @@ path 2 finished
 -/
 #guard_msgs in
 #eval printLogs (runWith loopRegion logger)
+
+-- `exitLoop`: `s` exits the loop from inside its body, so its region ends at the end of `L`;
+-- it writes the rest of the body and, through the loop statement after the body, `y`, though
+-- no path from `s` runs the loop body again; `z := 1`, after `L`, is not among them.
+/--
+info: path 4 finished
+  entry: g = $__symg_0, s = $__syms_1, x = $__symx_2, y = $__symy_3, z = $__symz_4
+  fork $__symg_0: then (region 0; writes y x b t)
+  fork $__syms_1: else (region 1; writes x b y t)
+  new $__symx_5
+  decided false: else (region 2; writes y x b t)
+  left 2 1 0
+  end: x = $__symx_5, y = 1, z = 1
+path 3 finished
+  entry: g = $__symg_0, s = $__syms_1, x = $__symx_2, y = $__symy_3, z = $__symz_4
+  fork $__symg_0: then (region 0; writes y x b t)
+  fork $__syms_1: then (region 1; writes x b y t)
+  left 1 0
+  end: x = 0, y = 1, z = 1
+path 2 finished
+  entry: g = $__symg_0, s = $__syms_1, x = $__symx_2, y = $__symy_3, z = $__symz_4
+  fork $__symg_0: else (region 0; writes y x b t)
+  left 0
+  end: x = 0, y = 0, z = 1
+-/
+#guard_msgs in
+#eval printLogs (runWith exitLoop logger)
+
+-- `loopCFG`: the back edge from `L` reaches `H` before `H`'s region ends at `X`, so `H`'s own
+-- `z := 1` is among the region's writes, and `X`'s `w := 1` is not.
+/--
+info: path 1 finished
+  entry: g = $__symg_0, b = $__symb_1, y = $__symy_2, z = $__symz_3, w = $__symw_4
+  fork $__symg_0: then (region 0; writes y b z)
+  decided false: else (region 1; writes y b z)
+  left 1 0
+  end: b = false, y = 1, z = 1, w = 1
+path 2 finished
+  entry: g = $__symg_0, b = $__symb_1, y = $__symy_2, z = $__symz_3, w = $__symw_4
+  fork $__symg_0: else (region 0; writes y b z)
+  left 0
+  end: b = $__symg_0, y = 0, z = 1, w = 1
+-/
+#guard_msgs in
+#eval printLogs (runWith loopCFG logger)
+
+-- `exitEndCFG`: `T` and `X` both return, and a run jumps from each `return` to one exit block
+-- (`wrapCFG`), so `g`'s region ends there: each path leaves it on entering that block (`left 0`),
+-- and the region writes what `T`, `E` and `X` write (`w` only `X` writes).
+/--
+info: path 2 finished
+  entry: g = $__symg_0, y = $__symy_1, z = $__symz_2, w = $__symw_3
+  fork $__symg_0: else (region 0; writes y z w)
+  left 0
+  end: y = 0, z = 1, w = 1
+path 1 finished
+  entry: g = $__symg_0, y = $__symy_1, z = $__symz_2, w = $__symw_3
+  fork $__symg_0: then (region 0; writes y z w)
+  left 0
+  end: y = 1, z = 0, w = 0
+-/
+#guard_msgs in
+#eval printLogs (runWith exitEndCFG logger)
+
+-- `noRegionEndCFG`: both sides of `g` assume `false`, so neither reaches the exit, no block
+-- post-dominates `B`, and its region has no end: no path lists it as left, and the region writes
+-- what `T` and `E` write.
+/--
+info: path 1 infeasible noT
+  entry: g = $__symg_0, y = $__symy_1, z = $__symz_2
+  fork $__symg_0: then (region 0; writes y z)
+  end: y = 1, z = 0
+path 2 infeasible noE
+  entry: g = $__symg_0, y = $__symy_1, z = $__symz_2
+  fork $__symg_0: else (region 0; writes y z)
+  end: y = 0, z = 1
+-/
+#guard_msgs in
+#eval printLogs (runWith noRegionEndCFG logger)
 
 /-! ## Obligations with their client state (`Explored.obls`) -/
 

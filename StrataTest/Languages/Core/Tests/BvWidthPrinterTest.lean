@@ -34,13 +34,13 @@ private def litProg (w v : Nat) : Core.Program :=
 private def typeProg (w : Nat) : Core.Program :=
   { decls := [Decl.func
       { name := ⟨"f", ()⟩, typeArgs := [], inputs := [("x", .bitvec w)],
-        output := .bitvec w, body := some (.fvar testLoc ⟨"x", ()⟩ (some (.bitvec w))) } .empty] }
+        output := .bitvec w, body := some (.read testLoc ⟨"x", ()⟩ (some (.bitvec w))) } .empty] }
 
 /-- `f(x : inTy) : outTy { op(x) }` — applies a unary op (e.g. a bitvector conversion). -/
 private def unaryOpProg (inTy outTy : Lambda.LMonoTy) (op : String) : Core.Program :=
   { decls := [Decl.func
       { name := ⟨"f", ()⟩, typeArgs := [], inputs := [("x", inTy)], output := outTy,
-        body := some (.app testLoc (.op testLoc ⟨op, ()⟩ none) (.fvar testLoc ⟨"x",
+        body := some (.app testLoc (.op testLoc ⟨op, ()⟩ none) (.read testLoc ⟨"x",
             ()⟩ (some inTy))) } .empty] }
 
 /-- AST→CST conversion errors recorded while printing `p`, each as `"<fn>: <description>"`

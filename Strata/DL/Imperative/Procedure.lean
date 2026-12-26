@@ -25,10 +25,10 @@ namespace Imperative
 
 public section
 
-/-- A deterministic control-flow graph over commands `C` and expressions `P`:
-labeled deterministic basic blocks with string labels. -/
+/-- A control-flow graph over commands `C` and expressions `P`: labeled basic blocks with string
+labels, whose jumps are conditional or nondeterministic (`TransferCmd`). -/
 abbrev DetCFG (P : PureExpr) (C : Type) :=
-  CFG String (DetBlock String C P)
+  CFG String (BasicBlock String C P)
 
 /-- The body of a procedure: structured (a list of statements), unstructured
 (a control-flow graph of basic blocks), or absent (`abstract`: the procedure
@@ -40,8 +40,7 @@ opaque (`Body.isOpaque`). -/
 inductive Body (P : PureExpr) (C : Type) where
   /-- A structured body: a sequential list of statements, and whether it is opaque. -/
   | structured : List (Stmt P C) → Bool → Body P C
-  /-- An unstructured body: a control-flow graph of deterministic basic blocks, and whether it is
-      opaque. -/
+  /-- An unstructured body: a control-flow graph of basic blocks, and whether it is opaque. -/
   | cfg        : DetCFG P C → Bool → Body P C
   /-- No body: the procedure is known only through its contract. -/
   | abstract   : Body P C
@@ -247,14 +246,14 @@ instance [HasFvars P] [HasVarsImp P C] : HasVarsImp P (DetCFG P C) where
     blk.cmds.flatMap (fun c => HasVarsImp.definedVars c false)
   modifiedVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.modifiedVars
-  -- Conditional transfers read their guard; `finish` reads nothing. The loop invariants of a
+  -- Conditional transfers read their guard; `finish` and nondeterministic jumps read nothing. The loop invariants of a
   -- block (its `loopInvariant` metadata) read their free variables, as a structured loop's
   -- invariants do (`Stmt.getVars`).
   readVars cfg := cfg.blocks.flatMap fun (_, blk) =>
     blk.cmds.flatMap HasVarsImp.readVars ++
       (match blk.transfer with
        | .condGoto guard _ _ _ => HasFvars.getFvars guard
-       | .finish _ => []) ++
+       | .finish _ | .nondetGoto .. => []) ++
       blk.md.loopInvariantValues.flatMap fun v => match v with
         | .expr e => HasFvars.getFvars e
         | _ => []
@@ -311,7 +310,8 @@ instance [HasFvars P] [HasVarsImp P C] [ProcedureHeader P Hdr] :
     (checks : ListMap String (Check P)) : List C :=
   checks.toList.map fun (label, check) => HasPassiveCmds.assume label check.expr check.md
 
-/-- An `assert` of each clause of `checks`. A free clause is not checked: it becomes
+/-- A check-only assertion (`check`, which later checks do not assume) of each clause of
+    `checks`. A free clause is not checked: it becomes
     `assume true`, its label and expression kept in the metadata, with the message
     `FreePostCondition`. -/
 @[expose] def Check.asserts {P : PureExpr} {C : Type} [HasBool P] [HasPassiveCmds P C]
@@ -325,10 +325,11 @@ instance [HasFvars P] [HasVarsImp P C] [ProcedureHeader P Hdr] :
       HasPassiveCmds.assume label HasBool.tt
         ((MetaData.pushElem (MetaData.pushElem #[] (.label label) (.expr check.expr))
           (.label label) (.msg "FreePostCondition")))
-    | .Default => HasPassiveCmds.assert label check.expr check.md
+    | .Default => HasPassiveCmds.check label check.expr check.md
 
 /-- The statement list that checks `body` against the contract of `p`: an `assume` of each
-    precondition, then `body`, then an `assert` of each postcondition (`Check.asserts`). -/
+    precondition, then `body`, then a check-only assertion of each postcondition
+    (`Check.asserts`). -/
 @[expose] def Procedure.contractWrapped [HasBool P] [HasPassiveCmds P C] (p : Procedure P C Hdr)
     (body : List (Stmt P C)) : List (Stmt P C) :=
   (Check.assumes p.spec.preconditions).map Stmt.cmd ++ body ++

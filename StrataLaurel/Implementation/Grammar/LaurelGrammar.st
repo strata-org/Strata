@@ -183,6 +183,9 @@ op ifThenElse (cond: StmtExpr, thenBranch: StmtExpr, elseBranch: Option ElseBran
   @[prec(20)] "if " cond indent(2, "\nthen " thenBranch:0 elseBranch:0);
 
 op assert (cond : StmtExpr, errorMessage: Option ErrorSummary) : StmtExpr => @[prec(0)] "assert " cond:0 errorMessage:0;
+// A check-only assertion: checked, but not assumed afterwards.
+op check (cond : StmtExpr, errorMessage: Option ErrorSummary) : StmtExpr =>
+  @[prec(0)] "check " cond:0 errorMessage:0;
 op assume (cond : StmtExpr) : StmtExpr => @[prec(0)] "assume " cond:0;
 op throw (value : StmtExpr) : StmtExpr => @[prec(0)] "throw " value:0;
 // A multi-output procedure returns one value per declared output. The extra values are
@@ -291,6 +294,9 @@ op implicitClause: ImplicitClause => "\n  implicit";
 category FrameClause;
 op frameClause: FrameClause => "\n  frame";
 
+category UnverifiedClause;
+op unverifiedClause: UnverifiedClause => "\n  unverified";
+
 // `requires`/`ensures` lower to both an assertion and an assumption by default.
 // `free` keeps only the assumption (assumed but never checked); `checked` keeps
 // only the assertion (checked but never exposed as an assumption).
@@ -385,9 +391,10 @@ op procedure (name : Ident, typeParams: Option TypeParams, parameters: CommaSepB
   entry: Option EntryClause,
   implicit: Option ImplicitClause,
   frame: Option FrameClause,
+  unverified: Option UnverifiedClause,
   opaqueSpec: Option OpaqueSpec,
   body : Option Body) : Procedure =>
-  "procedure " name typeParams "(" parameters ")" returnType returnParameters throws requires invokeOn entry implicit frame opaqueSpec body ";";
+  "procedure " name typeParams "(" parameters ")" returnType returnParameters throws requires invokeOn entry implicit frame unverified opaqueSpec body ";";
 
 op composite (name: Ident, typeParams: Option TypeParams, extending: Option Extends, fields: Seq Field, procedures: Seq Procedure): Composite => "composite " name typeParams extending " {" fields procedures " }";
 

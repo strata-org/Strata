@@ -99,8 +99,8 @@ private theorem withArgs_xy {tc : Lambda.TyConstrInterp}
 
 private def fBody : Core.Expression.Expr :=
   Lambda.LExpr.mkApp Core.valueLoc Core.intMulOp [
-    Lambda.LExpr.mkApp Core.valueLoc Core.intAddOp [.fvar Core.valueLoc xId intTy, .fvar Core.valueLoc yId intTy],
-    Lambda.LExpr.mkApp Core.valueLoc Core.intSubOp [.fvar Core.valueLoc xId intTy, .fvar Core.valueLoc yId intTy]]
+    Lambda.LExpr.mkApp Core.valueLoc Core.intAddOp [.read Core.valueLoc xId intTy, .read Core.valueLoc yId intTy],
+    Lambda.LExpr.mkApp Core.valueLoc Core.intSubOp [.read Core.valueLoc xId intTy, .read Core.valueLoc yId intTy]]
 
 /-- The translated declaration of `f` has two integer parameters and the
     arithmetic body. -/
@@ -126,7 +126,7 @@ private def bodyMd : Imperative.MetaData Core.Expression :=
 /-- The expression assigned by `Compute` is `f(x, y)`. -/
 private theorem bodyExpr_shape :
     bodyExpr = Lambda.LExpr.mkApp Core.valueLoc fDef.opExpr
-      [.fvar Core.valueLoc xId intTy, .fvar Core.valueLoc yId intTy] := by
+      [.read Core.valueLoc xId intTy, .read Core.valueLoc yId intTy] := by
   native_decide
 
 /-- `Compute` consists of the single assignment `z := bodyExpr`. -/
@@ -163,8 +163,8 @@ private theorem visibleFactory_get?_of_ne_f
   have hnew : fDef.toLFunc.name.name ∉ Core.Factory := by
     rw [hfname]
     native_decide
-  simp only [Lambda.Factory.pushIfNew, hnew, ↓reduceDIte]
-  rw [Lambda.Factory.push_mem_match]
+  simp only [Lambda.FactoryG.pushIfNew, hnew, ↓reduceDIte]
+  rw [Lambda.FactoryG.push_mem_match]
   rw [ite_eq_right (fun h => hne (h.trans hfname))]
   exact hcore
 
@@ -175,8 +175,8 @@ private theorem visibleFactory_f : visibleFactory["f"]? = some fDef.toLFunc := b
   have hnew : fDef.toLFunc.name.name ∉ Core.Factory := by
     rw [hfname]
     native_decide
-  simp only [Lambda.Factory.pushIfNew, hnew, ↓reduceDIte]
-  rw [Lambda.Factory.push_mem_match]
+  simp only [Lambda.FactoryG.pushIfNew, hnew, ↓reduceDIte]
+  rw [Lambda.FactoryG.push_mem_match]
   have hname : "f" = fDef.toLFunc.name.name := hfname.symm
   simp only [hname, ↓reduceIte]
 
@@ -223,17 +223,17 @@ private theorem denote_fBody {factory : Lambda.Factory Core.CoreLParams}
     (h : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] fBody .int) :
     Lambda.LExpr.denote model.tcInterp model.opInterp fv vt .nil fBody .int h =
       (a + b) * (a - b) := by
-  let xe : Core.Expression.Expr := .fvar Core.valueLoc xId intTy
-  let ye : Core.Expression.Expr := .fvar Core.valueLoc yId intTy
+  let xe : Core.Expression.Expr := .read Core.valueLoc xId intTy
+  let ye : Core.Expression.Expr := .read Core.valueLoc yId intTy
   let ae : Core.Expression.Expr := .app Core.valueLoc (.app Core.valueLoc Core.intAddOp xe) ye
   let se : Core.Expression.Expr := .app Core.valueLoc (.app Core.valueLoc Core.intSubOp xe) ye
-  have hxTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] xe .int := .fvar
-  have hyTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] ye .int := .fvar
+  have hxTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) [] xe .int := .read (fun c hc => by simp at hc)
+  have hyTy : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) (L := Lambda.Identifier Unit) (I := Unit) [] ye .int := .read (fun c hc => by simp at hc)
   have hdx : Lambda.LExpr.denote model.tcInterp model.opInterp fv vt .nil xe .int hxTy = a := by
-    change fv xId (Lambda.LMonoTy.int.substTyVars vt) = a
+    erw [Lambda.denote_fvar]
     exact hfx
   have hdy : Lambda.LExpr.denote model.tcInterp model.opInterp fv vt .nil ye .int hyTy = b := by
-    change fv yId (Lambda.LMonoTy.int.substTyVars vt) = b
+    erw [Lambda.denote_fvar]
     exact hfy
   have hadd : Lambda.LExpr.HasTypeA (T := Core.CoreLParams) [] ae .int :=
     .app (.app .op hxTy) hyTy
@@ -250,14 +250,14 @@ private theorem f_opInterp (model : Lambda.Interp visibleFactory) (a b : Int) :
     (model.opInterp "f" (Lambda.LSort.mkArrow .int [.int, .int]) a b : Int) =
       (a + b) * (a - b) := by
   have hmem : "f" ∈ visibleFactory :=
-    Lambda.Factory.getElem?_some_implies_mem visibleFactory_f
+    Lambda.FactoryG.getElem?_some_implies_mem visibleFactory_f
   have hget : visibleFactory["f"]'hmem = fDef.toLFunc :=
-    Lambda.Factory.getElem?_some_getElem visibleFactory_f
+    Lambda.FactoryG.getElem?_some_getElem visibleFactory_f
   have hbody : (visibleFactory["f"]'hmem).body = some fBody := by
     rw [hget, fDef_shape]
     rfl
   have hconsistent := model.interpConsistent.1 "f" hmem fBody hbody
-  have hconsistent' : Lambda.LFunc.InterpConsistentBody
+  have hconsistent' : Lambda.LFuncG.InterpConsistentBody
       model.tcInterp model.opInterp fDef.toLFunc fBody := by
     rw [← hget]
     exact hconsistent
@@ -334,9 +334,9 @@ example : assignedFunctionName? = some "f" := by
 private def intArrowTy : Lambda.LMonoTy := .arrow .int (.arrow .int .int)
 private abbrev gtOp : Core.Expression.Expr := Core.intGtOp
 private abbrev addOp : Core.Expression.Expr := Core.intAddOp
-private def xExpr : Core.Expression.Expr := .fvar Core.valueLoc xId intTy
-private def yExpr : Core.Expression.Expr := .fvar Core.valueLoc yId intTy
-private def zExpr : Core.Expression.Expr := .fvar Core.valueLoc zId intTy
+private def xExpr : Core.Expression.Expr := .read Core.valueLoc xId intTy
+private def yExpr : Core.Expression.Expr := .read Core.valueLoc yId intTy
+private def zExpr : Core.Expression.Expr := .read Core.valueLoc zId intTy
 private def zeroExpr : Core.Expression.Expr := .const Core.valueLoc (.intConst 0)
 /-- `LExpr.intConst` is the Core integer-literal constructor. -/
 private theorem intConst_eq (i : Int) :
@@ -390,11 +390,11 @@ private theorem tc_of_reqXY (factory : Lambda.Factory Core.CoreLParams)
     rw [hexpr] at hex
     have hd := Lambda.LExpr.denoteEval_defines hex
     obtain ⟨wx, hwx, htx⟩ := hd xId
-      (by simp [reqXY, xExpr, yExpr, gtOp, Lambda.LExpr.LExpr.getVars,
-        Core.intGtOp, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr])
+      (by simp [reqXY, xExpr, yExpr, gtOp,
+        Core.intGtOp, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr])
     obtain ⟨wy, hwy, hty⟩ := hd yId
-      (by simp [reqXY, xExpr, yExpr, gtOp, Lambda.LExpr.LExpr.getVars,
-        Core.intGtOp, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr])
+      (by simp [reqXY, xExpr, yExpr, gtOp,
+        Core.intGtOp, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr])
     rw [hx] at hwx
     rw [hy] at hwy
     cases hwx
@@ -522,12 +522,11 @@ theorem compute_meets_contract :
         have hbody := bodyExpr_eval ρ₀.factory hfac ρ₀.store a b hx hy
         have hv : _ = intV ρ₀.factory ((a + b) * (a - b)) :=
           Option.some.inj (heval.symm.trans hbody)
-        cases hupdate with
-        | update _ hnew _ =>
-          rw [hv] at hnew
-          exact ⟨True.intro, fun _ =>
-            post_holds _ visibleFactory_intGt { ρ₀ with store := σ' } ((a + b) * (a - b))
-              hfac hnew hpos⟩
+        obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hupdate
+        rw [hv] at hnew
+        exact ⟨True.intro, fun _ =>
+          post_holds _ visibleFactory_intGt { ρ₀ with store := σ' } ((a + b) * (a - b))
+            hfac hnew hpos⟩
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [command, Imperative.Block.definedVars, Imperative.Stmt.definedVars,
         Imperative.HasVarsImp.definedVars, Imperative.CmdExt.definedVars,
@@ -613,8 +612,8 @@ private theorem specFactory_fSpec :
   have hnew : fSpecDef.toLFunc.name.name ∉ Core.Factory := by
     rw [hname]
     native_decide
-  simp only [Lambda.Factory.pushIfNew, hnew, ↓reduceDIte]
-  rw [Lambda.Factory.push_mem_match]
+  simp only [Lambda.FactoryG.pushIfNew, hnew, ↓reduceDIte]
+  rw [Lambda.FactoryG.push_mem_match]
   have : "fSpec" = fSpecDef.toLFunc.name.name := hname.symm
   simp only [this, ↓reduceIte]
 
@@ -628,8 +627,8 @@ private theorem specFactory_get?_of_ne_fSpec
   have hnew : fSpecDef.toLFunc.name.name ∉ Core.Factory := by
     rw [hname]
     native_decide
-  simp only [Lambda.Factory.pushIfNew, hnew, ↓reduceDIte]
-  rw [Lambda.Factory.push_mem_match]
+  simp only [Lambda.FactoryG.pushIfNew, hnew, ↓reduceDIte]
+  rw [Lambda.FactoryG.push_mem_match]
   rw [ite_eq_right (fun h => hne (h.trans hname))]
   exact hcore
 
@@ -700,14 +699,14 @@ private theorem fSpec_opInterp (model : Lambda.Interp specFactory)
     (model.opInterp "fSpec" (Lambda.LSort.mkArrow .int [.int, .int]) a b : Int) =
       (a + b) * (a - b) := by
   have hmem : "fSpec" ∈ specFactory :=
-    Lambda.Factory.getElem?_some_implies_mem specFactory_fSpec
+    Lambda.FactoryG.getElem?_some_implies_mem specFactory_fSpec
   have hget : specFactory["fSpec"]'hmem = fSpecDef.toLFunc :=
-    Lambda.Factory.getElem?_some_getElem specFactory_fSpec
+    Lambda.FactoryG.getElem?_some_getElem specFactory_fSpec
   have hbody : (specFactory["fSpec"]'hmem).body = some fBody := by
     rw [hget, fSpecDef_shape]
     rfl
   have hconsistent := model.interpConsistent.1 "fSpec" hmem fBody hbody
-  have hconsistent' : Lambda.LFunc.InterpConsistentBody
+  have hconsistent' : Lambda.LFuncG.InterpConsistentBody
       model.tcInterp model.opInterp fSpecDef.toLFunc fBody := by
     rw [← hget]
     exact hconsistent

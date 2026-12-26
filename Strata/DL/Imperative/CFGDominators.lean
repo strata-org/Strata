@@ -12,7 +12,7 @@ import Std.Data.HashSet
 
 /-! # CFG dominator analysis (generic)
 
-Dominator computation over a `CFG String (DetBlock String CmdT P)`, generic in
+Dominator computation over a `CFG String (BasicBlock String CmdT P)`, generic in
 the command type `CmdT`. The analysis reads only `blk.transfer`, so it is
 command-agnostic; `CmdT` only shapes the input `CFG`. The generic graph
 traversal it builds on (`predMap`, `succMap`, `reversePostorderFrom`) lives in
@@ -28,31 +28,36 @@ the numbers in constant time; `computeIdomsDag` is the one-pass computation for
 acyclic graphs. `CFGDominatorsTest` compares them with the textbook fixpoint on
 random graphs.
 
-`computeDominators` is not proved to compute true dominance; callers, including
-`WFCFGProp`, treat it as the definition of dominance.
+`computeDominators` computes true dominance. In a CFG whose labels are unique and
+include the entry, for a label `b` that the entry reaches,
+`dominates computeDominators a b = true` exactly when every walk from the entry
+to `b` visits `a`: `computeDominators_correct` (in
+`Strata.DL.Imperative.CFGDominatorsCorrect`) proves it, and `domSound` proves
+`DomSound`, the direction the CFG type checker relies on. The proof has two
+parts. `computeIdomsCorrect_holds` (in `Strata.DL.Imperative.CFGDominatorsProps`)
+proves `ComputeIdomsCorrectFor` for every graph: for a reachable `b`, the
+immediate-dominator chain of `b` in `computeIdoms` lists exactly the labels that
+every walk from the entry to `b` visits. The fixpoint `idomsFrom` seeds each
+update with the node's current immediate dominator, where Cooper, Harvey and
+Kennedy's update starts from its first processed predecessor; `idomsFrom_correct`
+proves the result exact within the pass limit (the length of the reverse
+postorder, plus one) all the same. `dominatorsOfIdoms_dominates_iff` then proves
+that the numbering of `dominatorsOfIdoms` answers `dominates a b` for a reachable
+`b` with the ancestor relation of that tree. The differential test
+`CFGDominatorsTest` also compares `computeDominators` with the textbook
+set-dataflow fixpoint on the blocks the entry reaches, in many random graphs
+(irreducible ones, with self-loops, unreachable blocks and an entry that is a
+loop header, included), and
+`CFGIdomsFromTest.lean` tests `idomsFrom` on an irreducible graph and against
+dominance computed from its definition, on pseudo-random graphs and their
+reversals.
 
-Proof debt. The direction the CFG type checker relies on is unproved: for a
-block `b` reachable from the entry, `dominates computeDominators a b = true`
-implies that every path from the entry to `b` passes through `a`. CFG type
-checker soundness assumes `ComputeIdomsCorrectFor` (in
-`Strata.DL.Imperative.CFGDominatorsProps`) for each checked graph: for a
-reachable `b`, the immediate-dominator chain of `b` in `computeIdoms` lists
-exactly the labels that every walk from the entry to `b` visits. The fixpoint
-`idomsFrom` seeds each update with the node's current immediate dominator, where
-Cooper, Harvey and Kennedy's update starts from its first processed predecessor;
-that the fixpoint converges within its pass limit (the length of the reverse
-postorder, plus one) is owed for this update too. Until it is proved, the
-evidence that `computeDominators` and the textbook set-dataflow fixpoint agree is
-the differential test `CFGDominatorsTest`, which compares them on many random
-graphs (irreducible ones, with self-loops, unreachable blocks and an entry that
-is a loop header, included), and the tests of `idomsFrom` in
-`CFGIdomsFromTest.lean`, which add an irreducible graph and a seeded
-differential test against dominance computed from its definition, on
-pseudo-random graphs and their reversals.
-Target: rung 4 (Lean proof): in a CFG with unique labels, for a block `b`
-reachable from the entry, `dominates computeDominators a b = true` exactly when
-every walk from the entry to `b` visits `a`; and `computePostIdoms` computes
-post-dominance. Budget: about ten CRs. Fallback: these differential tests. -/
+The checks `checkDomScoped` and `checkInitsIncomparable` query `computeDominators`, so they
+decide true dominance.
+
+Proof debt. That `computePostIdoms` computes post-dominance is unproved.
+Target: rung 4 (Lean proof): `computePostIdoms` computes post-dominance.
+Fallback: the differential test of `computePostIdoms` in `SymExecCFGTest`. -/
 
 namespace Imperative
 namespace CFG
@@ -247,7 +252,7 @@ def computeIdomsDag (order : List String) (preds : Std.HashMap String (List Stri
 edges). Returns the reachable labels in reverse postorder (entry first) and a map from each
 reachable label to its immediate dominator (the entry maps to itself). Unreachable labels are
 absent from both. -/
-def computeIdoms (cfg : CFG String (DetBlock String CmdT P)) :
+def computeIdoms (cfg : CFG String (BasicBlock String CmdT P)) :
     List String × Std.HashMap String String :=
   idomsFrom cfg.succMap cfg.predMap cfg.entry
 
@@ -258,7 +263,7 @@ dominates another exactly when its interval contains the other's (`Dom.dominates
 an unreachable block maps to `(n, 0)` for `n` above every pre-number, so every
 block dominates it. The map takes linear time and space, and answers a query in
 constant time. -/
-def dominatorsOfIdoms (cfg : CFG String (DetBlock String CmdT P))
+def dominatorsOfIdoms (cfg : CFG String (BasicBlock String CmdT P))
     (idoms : List String × Std.HashMap String String) : Dom.DomMap := Id.run do
   let (rpo, idom) := idoms
   let mut kids : Std.HashMap String (Array String) := {}
@@ -292,9 +297,10 @@ def dominatorsOfIdoms (cfg : CFG String (DetBlock String CmdT P))
 
 /-- Dominator analysis via the Cooper-Harvey-Kennedy immediate-dominator
 algorithm. Returns the dominator tree's interval map (`dominatorsOfIdoms`), whose
-`dominates` is intended to agree with the textbook
-`dom(entry) = {entry}`, `dom(n) = {n} ∪ ⋂_{p ∈ preds(n)} dom(p)` fixpoint
-(checked by a differential test, not proved; see the module header).
+`dominates` computes dominance on the blocks the entry reaches
+(`computeDominators_correct`, see the module header); a differential test also
+compares it with the textbook
+`dom(entry) = {entry}`, `dom(n) = {n} ∪ ⋂_{p ∈ preds(n)} dom(p)` fixpoint.
 
     Every block is in the domain, unreachable ones included. An unreachable
     non-entry block has no entry-to-`b` path, so the CHK fixpoint never assigns
@@ -302,7 +308,7 @@ algorithm. Returns the dominator tree's interval map (`dominatorsOfIdoms`), whos
     so every block dominates it. This is the faithful reading of the dominance
     definition (for an unreachable `b` the set of entry-to-`b` paths is empty, so
     "on every such path" holds vacuously for every candidate). -/
-def computeDominators (cfg : CFG String (DetBlock String CmdT P)) : Dom.DomMap :=
+def computeDominators (cfg : CFG String (BasicBlock String CmdT P)) : Dom.DomMap :=
   cfg.dominatorsOfIdoms cfg.computeIdoms
 
 /-- The immediate post-dominator of each block of `cfg` from which a `finish` block is
@@ -315,11 +321,11 @@ labelled by `Strata.Name.freshName`, distinct from every block label and branch 
 `finish` block jumps to: `idomsFrom` over the reversed edges, as `computeIdoms` over the
 edges.
 
-Like `computeDominators`, this is not proved to compute true post-dominance: no theorem states
+Unlike `computeDominators`, this is not proved to compute true post-dominance: no theorem states
 that every path from a block to a `finish` passes through its immediate post-dominator. The
 evidence is a differential test against the textbook set-dataflow fixpoint
 (`StrataTest/Languages/Core/Tests/SymExecCFGTest.lean`). -/
-def computePostIdoms (cfg : CFG String (DetBlock String CmdT P)) :
+def computePostIdoms (cfg : CFG String (BasicBlock String CmdT P)) :
     Std.HashMap String (Option String) := Id.run do
   let preds := cfg.predMap
   -- The keys of `preds` are every block label and every branch target.
@@ -327,7 +333,7 @@ def computePostIdoms (cfg : CFG String (DetBlock String CmdT P)) :
   let finishes := cfg.blocks.filterMap fun (l, b) =>
     match b.transfer with
     | .finish _ => some l
-    | .condGoto .. => none
+    | .condGoto .. | .nondetGoto .. => none
   -- Reversed edges: a block's successors are its predecessors, and the end's are the
   -- `finish` blocks.
   let rsuccs := preds.insert exit finishes
@@ -347,7 +353,7 @@ to a block `h` that dominates it (`dom`, from `computeDominators`) makes `h` a l
 The headers come in the order of their first back edge in block order, each with the sources
 of its back edges in block order. -/
 def backEdges (dom : Dom.DomMap) (reachable : Std.HashSet String)
-    (cfg : CFG String (DetBlock String CmdT P)) : Array (String × Array String) := Id.run do
+    (cfg : CFG String (BasicBlock String CmdT P)) : Array (String × Array String) := Id.run do
   let mut headers : Array String := #[]
   let mut srcs : Std.HashMap String (Array String) := {}
   for (b, blk) in cfg.blocks do
@@ -387,7 +393,7 @@ def naturalLoop (preds : Std.HashMap String (List String)) (reachable : Std.Hash
 /-- The blocks in `reachable` that carry a `loopInvariant` but are not loop headers
 (`backEdges`), in block order. A loop invariant means something only on a header. -/
 def misplacedInvariants (dom : Dom.DomMap)
-    (reachable : Std.HashSet String) (cfg : CFG String (DetBlock String CmdT P)) :
+    (reachable : Std.HashSet String) (cfg : CFG String (BasicBlock String CmdT P)) :
     List String :=
   let headers : Std.HashSet String := .ofList ((backEdges dom reachable cfg).toList.map (·.1))
   cfg.blocks.filterMap fun (l, blk) =>
@@ -396,9 +402,9 @@ def misplacedInvariants (dom : Dom.DomMap)
     else none
 
 /-- The dominators `computeDominators` computes for `cfg` are sound: when they say that `h`
-dominates `b`, every walk from the entry to `b` passes through `h`. This is the direction of
-dominance that the analysis is to be proved to compute. -/
-@[expose] def DomSound (cfg : CFG String (DetBlock String CmdT P)) : Prop :=
+dominates `b`, every walk from the entry to `b` passes through `h`. `domSound` proves it for a
+CFG whose labels are unique and include the entry. -/
+@[expose] def DomSound (cfg : CFG String (BasicBlock String CmdT P)) : Prop :=
   ∀ h b ls, Walk (Edge cfg.succMap) cfg.entry b ls →
     Dom.dominates cfg.computeDominators h b = true → h ∈ ls
 

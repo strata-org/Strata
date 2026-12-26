@@ -190,7 +190,8 @@ private theorem not_contractTriple_ensures_false (p : Core.Program) (n : String)
     ⟨⟨preAsPredicate_of_no_pre _ _ ρ hpre, rfl,
       oldInoutAsPredicate_of_no_inout _ ρ hinout,
       (fun id ty hmem => by rw [hinputs] at hmem; cases hmem),
-      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs ρ houtputs⟩, haxioms ρ⟩
+      Core.Logic.Hoare.Procedure.outputAsPredicate_of_no_outputs ρ houtputs,
+      fun _ hn => by simp [ρ] at hn⟩, haxioms ρ⟩
     (blockWF_nil ρ rfl (fun _ _ hn => by cases hn))
     (.inl (run_procBlock_nil _ ρ "" #[]))
   obtain ⟨⟨label, check⟩, hmem, hattr, hexpr⟩ := hpost

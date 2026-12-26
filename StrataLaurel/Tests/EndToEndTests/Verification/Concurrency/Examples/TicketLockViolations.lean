@@ -62,7 +62,7 @@ coroutine ticketLockReliesBad(s: TLState, myTicket: int)
 {
   while (myTicket > s#nowServing)
     invariant myTicket >= s#nowServing
-//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved
   {
     yield
 //  ^^^^^ error: coroutine yield: guarantee could not be proved

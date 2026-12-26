@@ -82,7 +82,7 @@ procedure P()
   assume [e0]:  Sequence.select!(s, 0) == 5;
   assume [e1]:  Sequence.select!(s, 1) == 5;
   assume [e2]:  Sequence.select!(s, 2) == 5;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -97,7 +97,7 @@ procedure P ()
   assume [e0]: Sequence.select!(s, 0) == 5;
   assume [e1]: Sequence.select!(s, 1) == 5;
   assume [e2]: Sequence.select!(s, 2) == 5;
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -132,7 +132,7 @@ const s : Sequence int;
 procedure P()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -144,7 +144,7 @@ function s () : Sequence int;
 procedure P ()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
+  check [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
 };
 -/
 #guard_msgs in
@@ -180,7 +180,7 @@ procedure P()
 {
   assume [len]: Sequence.length(s) == 3;
   assume [e0]:  Sequence.select!(s, 0) == 5;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -193,7 +193,7 @@ procedure P ()
 {
   assume [len]: Sequence.length(s) == 3;
   assume [e0]: Sequence.select!(s, 0) == 5;
-  assert [a]: (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1))) && (int.lt(2, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 2)));
+  check [a]: (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1))) && (int.lt(2, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 2)));
 };
 -/
 #guard_msgs in
@@ -227,7 +227,7 @@ const s : Sequence int;
 
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -238,7 +238,7 @@ program Core;
 function s () : Sequence int;
 procedure P ()
 {
-  assert [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
 };
 -/
 #guard_msgs in
@@ -274,7 +274,7 @@ procedure P()
 {
   assume [len]: Sequence.length(s) == 2;
   assume [e0]:  Sequence.select!(s, 0) == 5;
-  assert [a]: exists i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) && int.le(0, Sequence.select!(s, i));
+  check [a]: exists i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) && int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -287,7 +287,7 @@ procedure P ()
 {
   assume [len]: Sequence.length(s) == 2;
   assume [e0]: Sequence.select!(s, 0) == 5;
-  assert [a]: int.lt(0, Sequence.length(s)) || int.lt(1, Sequence.length(s)) && int.le(0, Sequence.select!(s, 1));
+  check [a]: int.lt(0, Sequence.length(s)) || int.lt(1, Sequence.length(s)) && int.le(0, Sequence.select!(s, 1));
 };
 -/
 #guard_msgs in
@@ -323,7 +323,7 @@ axiom [len]: Sequence.length(s) == 2;
 
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -335,7 +335,7 @@ function s () : Sequence int;
 axiom [len]: Sequence.length(s) == 2;
 procedure P ()
 {
-  assert [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
+  check [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
 };
 -/
 #guard_msgs in
@@ -370,7 +370,7 @@ const s : Sequence int;
 procedure P()
 {
   if (Sequence.length(s) == 2) {
-    assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+    check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
   }
   else {
   }
@@ -385,7 +385,7 @@ function s () : Sequence int;
 procedure P ()
 {
   assume [wp$reach]: Sequence.length(s) == 2;
-  assert [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
+  check [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
 };
 -/
 #guard_msgs in
@@ -425,7 +425,7 @@ procedure P()
   }
   else {
   }
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -438,7 +438,7 @@ function b () : bool;
 procedure P ()
 {
   assume [len]: if b then Sequence.length(s) == 2 else true;
-  assert [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
 };
 -/
 #guard_msgs in
@@ -477,13 +477,13 @@ const m : int;
 procedure P()
 {
   assume [ln]: n == 2;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 2);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 2);
 };
 
 procedure Q()
 {
   assume [lm]: m == 2;
-  assert [b]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 2);
+  check [b]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 2);
 };
 #end
 
@@ -497,12 +497,12 @@ function m () : int;
 procedure P ()
 {
   assume [ln]: n == 2;
-  assert [a]: true;
+  check [a]: true;
 };
 procedure Q ()
 {
   assume [lm]: m == 2;
-  assert [b]: forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.lt(i, 2);
+  check [b]: forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.lt(i, 2);
 };
 -/
 #guard_msgs in
@@ -547,8 +547,8 @@ procedure P()
   assume [len]: Sequence.length(s) == 2;
   assume [e0]:  Sequence.select!(s, 0) == 5;
   assume [e1]:  Sequence.select!(s, 1) == 5;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
-  assert [b]: forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(s))) ==> int.lt(Sequence.select!(s, j), 6);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [b]: forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(s))) ==> int.lt(Sequence.select!(s, j), 6);
 };
 #end
 
@@ -562,8 +562,8 @@ procedure P ()
   assume [len]: Sequence.length(s) == 2;
   assume [e0]: Sequence.select!(s, 0) == 5;
   assume [e1]: Sequence.select!(s, 1) == 5;
-  assert [a]: true;
-  assert [b]: true;
+  check [a]: true;
+  check [b]: true;
 };
 -/
 #guard_msgs in
@@ -605,9 +605,9 @@ const s : Sequence int;
 
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
   assume [len]: Sequence.length(s) == 2;
-  assert [b]: forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, j));
+  check [b]: forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, j));
 };
 #end
 
@@ -620,10 +620,10 @@ function s () : Sequence int;
 procedure P ()
 {
   if * {
-    assert [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
+    check [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
   } else {
     assume [len]: Sequence.length(s) == 2;
-    assert [b]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
+    check [b]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
   }
 };
 -/
@@ -669,7 +669,7 @@ axiom [len]: Sequence.length(s) == 2;
 procedure P()
 {
   assume [e0]: Sequence.select!(s, 0) == 5;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -682,7 +682,7 @@ axiom [len]: Sequence.length(s) == 2;
 procedure P ()
 {
   assume [e0]: Sequence.select!(s, 0) == 5;
-  assert [a]: int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1));
+  check [a]: int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1));
 };
 -/
 #guard_msgs in
@@ -719,7 +719,7 @@ spec {
   requires Sequence.length(s) == 2;
 }
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -731,7 +731,7 @@ function s () : Sequence int;
 procedure P ()
 {
   assume [P_requires_0]: Sequence.length(s) == 2;
-  assert [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
+  check [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
 };
 -/
 #guard_msgs in
@@ -770,7 +770,7 @@ inline function elemOk(t : Sequence int, i : int) : bool { nonNeg(Sequence.selec
 procedure P()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> elemOk(s, i);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> elemOk(s, i);
 };
 #end
 
@@ -788,7 +788,7 @@ inline function elemOk (t : Sequence int, i : int) : bool {
 procedure P ()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
+  check [a]: (int.lt(0, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1)));
 };
 -/
 #guard_msgs in
@@ -827,7 +827,7 @@ axiom [sameInt]: forall x : int :: same(x) == x;
 procedure P()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> same(Sequence.select!(s, i)) == Sequence.select!(s, i);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> same(Sequence.select!(s, i)) == Sequence.select!(s, i);
 };
 #end
 
@@ -841,7 +841,7 @@ axiom [sameInt]: forall x : int :: |$__mono#same#int|(x) == x;
 procedure P ()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: (int.lt(0, Sequence.length(s)) ==> |$__mono#same#int|(Sequence.select!(s, 0)) == Sequence.select!(s, 0)) && (int.lt(1, Sequence.length(s)) ==> |$__mono#same#int|(Sequence.select!(s, 1)) == Sequence.select!(s, 1));
+  check [a]: (int.lt(0, Sequence.length(s)) ==> |$__mono#same#int|(Sequence.select!(s, 0)) == Sequence.select!(s, 0)) && (int.lt(1, Sequence.length(s)) ==> |$__mono#same#int|(Sequence.select!(s, 1)) == Sequence.select!(s, 1));
 };
 -/
 #guard_msgs in
@@ -878,7 +878,7 @@ procedure P()
 {
   assume [ls]: Sequence.length(s) == 2;
   assume [lt]: Sequence.length(t) == 2;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> (forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(t))) ==> int.le(Sequence.select!(s, i), Sequence.select!(t, j)));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> (forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(t))) ==> int.le(Sequence.select!(s, i), Sequence.select!(t, j)));
 };
 #end
 
@@ -892,7 +892,7 @@ procedure P ()
 {
   assume [ls]: Sequence.length(s) == 2;
   assume [lt]: Sequence.length(t) == 2;
-  assert [a]: (int.lt(0, Sequence.length(s)) ==> (int.lt(0, Sequence.length(t)) ==> int.le(Sequence.select!(s, 0), Sequence.select!(t, 0))) && (int.lt(1, Sequence.length(t)) ==> int.le(Sequence.select!(s, 0), Sequence.select!(t, 1)))) && (int.lt(1, Sequence.length(s)) ==> (int.lt(0, Sequence.length(t)) ==> int.le(Sequence.select!(s, 1), Sequence.select!(t, 0))) && (int.lt(1, Sequence.length(t)) ==> int.le(Sequence.select!(s, 1), Sequence.select!(t, 1))));
+  check [a]: (int.lt(0, Sequence.length(s)) ==> (int.lt(0, Sequence.length(t)) ==> int.le(Sequence.select!(s, 0), Sequence.select!(t, 0))) && (int.lt(1, Sequence.length(t)) ==> int.le(Sequence.select!(s, 0), Sequence.select!(t, 1)))) && (int.lt(1, Sequence.length(s)) ==> (int.lt(0, Sequence.length(t)) ==> int.le(Sequence.select!(s, 1), Sequence.select!(t, 0))) && (int.lt(1, Sequence.length(t)) ==> int.le(Sequence.select!(s, 1), Sequence.select!(t, 1))));
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -928,7 +928,7 @@ const t : Sequence int;
 procedure P()
 {
   assume [ls]: Sequence.length(s) == 2;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> (forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(t))) ==> int.le(Sequence.select!(s, i), Sequence.select!(t, j)));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> (forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(t))) ==> int.le(Sequence.select!(s, i), Sequence.select!(t, j)));
 };
 #end
 
@@ -942,7 +942,7 @@ function t () : Sequence int;
 procedure P ()
 {
   assume [ls]: Sequence.length(s) == 2;
-  assert [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> (forall j : int :: int.le(0, j) && int.lt(j, Sequence.length(t)) ==> int.le(Sequence.select!(s, i), Sequence.select!(t, j)));
+  check [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> (forall j : int :: int.le(0, j) && int.lt(j, Sequence.length(t)) ==> int.le(Sequence.select!(s, i), Sequence.select!(t, j)));
 };
 -/
 #guard_msgs in
@@ -977,7 +977,7 @@ const s : Sequence int;
 procedure P()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: exists m : int :: (forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(m, Sequence.select!(s, i)));
+  check [a]: exists m : int :: (forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(m, Sequence.select!(s, i)));
 };
 #end
 
@@ -990,7 +990,7 @@ function s () : Sequence int;
 procedure P ()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [a]: exists m : int :: (int.lt(0, Sequence.length(s)) ==> int.le(m, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(m, Sequence.select!(s, 1)));
+  check [a]: exists m : int :: (int.lt(0, Sequence.length(s)) ==> int.le(m, Sequence.select!(s, 0))) && (int.lt(1, Sequence.length(s)) ==> int.le(m, Sequence.select!(s, 1)));
 };
 -/
 #guard_msgs in
@@ -1032,7 +1032,7 @@ procedure P()
   assume [len]: Sequence.length(s) == 2;
   assume [e0]:  Sequence.select!(s, 0) == 5;
   assume [e1]:  Sequence.select!(s, 1) == 7;
-  assert [a]: exists m : Box :: Box..isMkBox(m) &&
+  check [a]: exists m : Box :: Box..isMkBox(m) &&
     (forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(Box..v(m), int.add(Box..v(m), Sequence.select!(s, i))));
 };
 #end
@@ -1052,9 +1052,9 @@ procedure P ()
   assume [len]: Sequence.length(s) == 2;
   assume [e0]: Sequence.select!(s, 0) == 5;
   assume [e1]: Sequence.select!(s, 1) == 7;
-  assert [assert_a_calls_Box..v_0]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
-  assert [assert_a_calls_Box..v_1]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
-  assert [a]: exists m : Box :: Box..isMkBox(m) && ((int.lt(0, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 5))) && (int.lt(1, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 7))));
+  check [assert_a_calls_Box..v_0]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
+  check [assert_a_calls_Box..v_1]: forall m : Box :: (int.lt(0, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m)) && (int.lt(1, Sequence.length(s)) ==> Box..isMkBox(m) ==> Box..isMkBox(m));
+  check [a]: exists m : Box :: Box..isMkBox(m) && ((int.lt(0, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 5))) && (int.lt(1, Sequence.length(s)) ==> int.le(Box..v(m), int.add(Box..v(m), 7))));
 };
 -/
 #guard_msgs in
@@ -1108,7 +1108,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: (int.le(int.neg(1), i) && int.lt(i, n)) ==> int.le(0, i);
+  check [a]: forall i : int :: (int.le(int.neg(1), i) && int.lt(i, n)) ==> int.le(0, i);
 };
 #end
 
@@ -1120,7 +1120,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: int.le(int.neg(1), i) && int.lt(i, n) ==> int.le(0, i);
+  check [a]: forall i : int :: int.le(int.neg(1), i) && int.lt(i, n) ==> int.le(0, i);
 };
 -/
 #guard_msgs in
@@ -1156,7 +1156,7 @@ const b : bool;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: (int.le(0, i) && (int.lt(i, n) || b)) ==> int.lt(i, n);
+  check [a]: forall i : int :: (int.le(0, i) && (int.lt(i, n) || b)) ==> int.lt(i, n);
 };
 #end
 
@@ -1169,7 +1169,7 @@ function b () : bool;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: int.le(0, i) && (int.lt(i, n) || b) ==> int.lt(i, n);
+  check [a]: forall i : int :: int.le(0, i) && (int.lt(i, n) || b) ==> int.lt(i, n);
 };
 -/
 #guard_msgs in
@@ -1204,7 +1204,7 @@ const s : Sequence int;
 procedure P()
 {
   assume [len]: Sequence.length(s) == 100;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -1216,7 +1216,7 @@ function s () : Sequence int;
 procedure P ()
 {
   assume [len]: Sequence.length(s) == 100;
-  assert [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, i));
 };
 -/
 #guard_msgs in
@@ -1255,7 +1255,7 @@ procedure P()
   assume [ls]: Sequence.length(s) == 42;
   assume [lt]: Sequence.length(t) == 42;
   assume [lu]: Sequence.length(u) == 42;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> (forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(t))) ==> (forall k : int :: (int.le(0, k) && int.lt(k, Sequence.length(u))) ==> int.le(Sequence.select!(s, i), int.add(Sequence.select!(t, j), Sequence.select!(u, k)))));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> (forall j : int :: (int.le(0, j) && int.lt(j, Sequence.length(t))) ==> (forall k : int :: (int.le(0, k) && int.lt(k, Sequence.length(u))) ==> int.le(Sequence.select!(s, i), int.add(Sequence.select!(t, j), Sequence.select!(u, k)))));
 };
 #end
 
@@ -1272,7 +1272,7 @@ procedure P ()
   assume [ls]: Sequence.length(s) == 42;
   assume [lt]: Sequence.length(t) == 42;
   assume [lu]: Sequence.length(u) == 42;
-  assert [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> (forall j : int :: int.le(0, j) && int.lt(j, Sequence.length(t)) ==> (forall k : int :: int.le(0, k) && int.lt(k, Sequence.length(u)) ==> int.le(Sequence.select!(s, i), int.add(Sequence.select!(t, j), Sequence.select!(u, k)))));
+  check [a]: forall i : int :: int.le(0, i) && int.lt(i, Sequence.length(s)) ==> (forall j : int :: int.le(0, j) && int.lt(j, Sequence.length(t)) ==> (forall k : int :: int.le(0, k) && int.lt(k, Sequence.length(u)) ==> int.le(Sequence.select!(s, i), int.add(Sequence.select!(t, j), Sequence.select!(u, k)))));
 };
 -/
 #guard_msgs in
@@ -1312,7 +1312,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 2);
+  check [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 2);
 };
 #end
 
@@ -1324,7 +1324,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [r]: int.lt(2, n) ==> false;
+  check [r]: int.lt(2, n) ==> false;
 };
 -/
 #guard_msgs in
@@ -1365,7 +1365,7 @@ procedure P()
   assume [e0]:  Sequence.select!(s, 0) == 5;
   assume [e1]:  Sequence.select!(s, 1) == 5;
   assume [e2]:  Sequence.select!(s, 2) == int.neg(1);
-  assert [r]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [r]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -1380,7 +1380,7 @@ procedure P ()
   assume [e0]: Sequence.select!(s, 0) == 5;
   assume [e1]: Sequence.select!(s, 1) == 5;
   assume [e2]: Sequence.select!(s, 2) == int.neg(1);
-  assert [r]: int.lt(2, Sequence.length(s)) ==> false;
+  check [r]: int.lt(2, Sequence.length(s)) ==> false;
 };
 -/
 #guard_msgs in
@@ -1415,7 +1415,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 2;
-  assert [r]: forall i : int :: (int.le(0, i) && int.le(i, n)) ==> int.lt(i, 2);
+  check [r]: forall i : int :: (int.le(0, i) && int.le(i, n)) ==> int.lt(i, 2);
 };
 #end
 
@@ -1427,7 +1427,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 2;
-  assert [r]: int.le(2, n) ==> false;
+  check [r]: int.le(2, n) ==> false;
 };
 -/
 #guard_msgs in
@@ -1462,7 +1462,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 1;
-  assert [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 0);
+  check [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 0);
 };
 #end
 
@@ -1474,7 +1474,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 1;
-  assert [r]: int.lt(0, n) ==> false;
+  check [r]: int.lt(0, n) ==> false;
 };
 -/
 #guard_msgs in
@@ -1509,7 +1509,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 0;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 0);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 0);
 };
 #end
 
@@ -1521,7 +1521,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 0;
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -1556,7 +1556,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: (int.lt(0, i) && int.lt(i, n)) ==> int.le(1, i);
+  check [a]: forall i : int :: (int.lt(0, i) && int.lt(i, n)) ==> int.le(1, i);
 };
 #end
 
@@ -1568,7 +1568,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -1603,7 +1603,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: (int.gt(i, 0) && int.lt(i, n)) ==> int.le(1, i);
+  check [a]: forall i : int :: (int.gt(i, 0) && int.lt(i, n)) ==> int.le(1, i);
 };
 #end
 
@@ -1615,7 +1615,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -1652,7 +1652,7 @@ procedure P()
   assume [len]: Sequence.length(s) == 2;
   assume [e0]:  5 == Sequence.select!(s, 0);
   assume [e1]:  7 == Sequence.select!(s, 1);
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -1666,7 +1666,7 @@ procedure P ()
   assume [len]: Sequence.length(s) == 2;
   assume [e0]: 5 == Sequence.select!(s, 0);
   assume [e1]: 7 == Sequence.select!(s, 1);
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -1701,7 +1701,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int ::
+  check [a]: forall i : int ::
     (have ok : bool = (int.le(0, i) && int.lt(i, n)) in (ok ==> int.le(0, i)));
 };
 #end
@@ -1714,7 +1714,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -1749,7 +1749,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: (int.lt(int.neg(1), i) && int.lt(i, n)) ==> int.le(0, i);
+  check [a]: forall i : int :: (int.lt(int.neg(1), i) && int.lt(i, n)) ==> int.le(0, i);
 };
 #end
 
@@ -1761,7 +1761,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -1796,7 +1796,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: (int.lt(int.neg(2), i) && int.lt(i, n)) ==> int.le(0, i);
+  check [a]: forall i : int :: (int.lt(int.neg(2), i) && int.lt(i, n)) ==> int.le(0, i);
 };
 #end
 
@@ -1808,7 +1808,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 3;
-  assert [a]: forall i : int :: int.lt(int.neg(2), i) && int.lt(i, n) ==> int.le(0, i);
+  check [a]: forall i : int :: int.lt(int.neg(2), i) && int.lt(i, n) ==> int.le(0, i);
 };
 -/
 #guard_msgs in
@@ -1843,7 +1843,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == int.neg(1);
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 0);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 0);
 };
 #end
 
@@ -1855,7 +1855,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == int.neg(1);
-  assert [a]: forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.lt(i, 0);
+  check [a]: forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.lt(i, 0);
 };
 -/
 #guard_msgs in
@@ -1887,7 +1887,7 @@ program Core;
 
 procedure P()
 {
-  assert [r]: forall i : int :: (int.le(0, i) && int.lt(i, 3)) ==> int.lt(i, 2);
+  check [r]: forall i : int :: (int.le(0, i) && int.lt(i, 3)) ==> int.lt(i, 2);
 };
 #end
 
@@ -1897,7 +1897,7 @@ program Core;
 
 procedure P ()
 {
-  assert [r]: false;
+  check [r]: false;
 };
 -/
 #guard_msgs in
@@ -1938,7 +1938,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: n == 2;
-  assert [r]: forall i : int :: (int.ge(i, 0) && int.lt(i, n)) ==> int.lt(i, 1);
+  check [r]: forall i : int :: (int.ge(i, 0) && int.lt(i, n)) ==> int.lt(i, 1);
 };
 #end
 
@@ -1950,7 +1950,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 2;
-  assert [r]: int.lt(1, n) ==> false;
+  check [r]: int.lt(1, n) ==> false;
 };
 -/
 #guard_msgs in
@@ -1985,7 +1985,7 @@ const n : int;
 procedure P()
 {
   assume [ln]: 2 == n;
-  assert [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 1);
+  check [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 1);
 };
 #end
 
@@ -1997,7 +1997,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: 2 == n;
-  assert [r]: int.lt(1, n) ==> false;
+  check [r]: int.lt(1, n) ==> false;
 };
 -/
 #guard_msgs in
@@ -2034,7 +2034,7 @@ procedure P()
   b: {
     assume [ln]: n == 2;
   }
-  assert [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 1);
+  check [r]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 1);
 };
 #end
 
@@ -2046,7 +2046,7 @@ function n () : int;
 procedure P ()
 {
   assume [ln]: n == 2;
-  assert [r]: int.lt(1, n) ==> false;
+  check [r]: int.lt(1, n) ==> false;
 };
 -/
 #guard_msgs in
@@ -2084,7 +2084,7 @@ procedure P()
 {
   assume [l1]: n == 2;
   assume [l2]: n == 3;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 1);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, 1);
 };
 #end
 
@@ -2097,7 +2097,7 @@ procedure P ()
 {
   assume [l1]: n == 2;
   assume [l2]: n == 3;
-  assert [a]: (int.lt(1, n) ==> false) && (int.lt(2, n) ==> false);
+  check [a]: (int.lt(1, n) ==> false) && (int.lt(2, n) ==> false);
 };
 -/
 #guard_msgs in
@@ -2129,7 +2129,7 @@ program Core;
 
 procedure P()
 {
-  assert [a]: forall b : bool :: b || !b;
+  check [a]: forall b : bool :: b || !b;
 };
 #end
 
@@ -2139,7 +2139,7 @@ program Core;
 
 procedure P ()
 {
-  assert [a]: forall b : bool :: b || !b;
+  check [a]: forall b : bool :: b || !b;
 };
 -/
 #guard_msgs in
@@ -2176,7 +2176,7 @@ procedure P()
 {
   assume [ln]: n == 2;
   assume [lm]: m == 2;
-  assert [a]: (forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, n)) && (forall j : int :: (int.le(0, j) && int.lt(j, m)) ==> int.lt(j, m));
+  check [a]: (forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, n)) && (forall j : int :: (int.le(0, j) && int.lt(j, m)) ==> int.lt(j, m));
 };
 #end
 
@@ -2190,7 +2190,7 @@ procedure P ()
 {
   assume [ln]: n == 2;
   assume [lm]: m == 2;
-  assert [a]: (int.lt(0, n) ==> int.lt(0, n)) && (int.lt(1, n) ==> int.lt(1, n)) && ((int.lt(0, m) ==> int.lt(0, m)) && (int.lt(1, m) ==> int.lt(1, m)));
+  check [a]: (int.lt(0, n) ==> int.lt(0, n)) && (int.lt(1, n) ==> int.lt(1, n)) && ((int.lt(0, m) ==> int.lt(0, m)) && (int.lt(1, m) ==> int.lt(1, m)));
 };
 -/
 #guard_msgs in
@@ -2226,7 +2226,7 @@ const m : int;
 procedure P()
 {
   assume [ln]: n == 2;
-  assert [a]: (forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.le(0, i)) && (forall j : int :: (int.le(0, j) && int.lt(j, m)) ==> int.le(0, j));
+  check [a]: (forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.le(0, i)) && (forall j : int :: (int.le(0, j) && int.lt(j, m)) ==> int.le(0, j));
 };
 #end
 
@@ -2240,7 +2240,7 @@ function m () : int;
 procedure P ()
 {
   assume [ln]: n == 2;
-  assert [a]: (forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.le(0, i)) && (forall j : int :: int.le(0, j) && int.lt(j, m) ==> int.le(0, j));
+  check [a]: (forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.le(0, i)) && (forall j : int :: int.le(0, j) && int.lt(j, m) ==> int.le(0, j));
 };
 -/
 #guard_msgs in
@@ -2323,7 +2323,7 @@ procedure P()
 {
   assume [ln]: n == 2;
   assume [q]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, n);
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, n);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, n)) ==> int.lt(i, n);
 };
 #end
 
@@ -2336,7 +2336,7 @@ procedure P ()
 {
   assume [ln]: n == 2;
   assume [q]: forall i : int :: int.le(0, i) && int.lt(i, n) ==> int.lt(i, n);
-  assert [a]: (int.lt(0, n) ==> int.lt(0, n)) && (int.lt(1, n) ==> int.lt(1, n));
+  check [a]: (int.lt(0, n) ==> int.lt(0, n)) && (int.lt(1, n) ==> int.lt(1, n));
 };
 -/
 #guard_msgs in
@@ -2375,7 +2375,7 @@ procedure P()
 {
   assume [ls]: Sequence.length(s) == 2;
   assume [e0]: Sequence.select(s, 0) == 5;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==> int.le(0, Sequence.select(s, i));
 };
 #end
 
@@ -2388,11 +2388,11 @@ procedure P ()
 {
   assume [ls]: Sequence.length(s) == 2;
   if * {
-    assert [assume_e0_calls_Sequence.select_0]: int.lt(0, Sequence.length(s));
+    check [assume_e0_calls_Sequence.select_0]: int.lt(0, Sequence.length(s));
   } else {
     assume [e0]: Sequence.select!(s, 0) == 5;
-    assert [assert_a_calls_Sequence.select_0]: (int.lt(0, Sequence.length(s)) ==> int.lt(0, Sequence.length(s))) && (int.lt(1, Sequence.length(s)) ==> int.lt(1, Sequence.length(s)));
-    assert [a]: int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1));
+    check [assert_a_calls_Sequence.select_0]: (int.lt(0, Sequence.length(s)) ==> int.lt(0, Sequence.length(s))) && (int.lt(1, Sequence.length(s)) ==> int.lt(1, Sequence.length(s)));
+    check [a]: int.lt(1, Sequence.length(s)) ==> int.le(0, Sequence.select!(s, 1));
   }
 };
 -/
@@ -2451,7 +2451,7 @@ procedure P()
 {
   assume [li]: Sequence.length(idx) == 1;
   assume [i0]: Sequence.select(idx, 0) == 2;
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.select!(idx, 0))) ==> int.le(0, Sequence.select!(s, i));
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.select!(idx, 0))) ==> int.le(0, Sequence.select!(s, i));
 };
 #end
 
@@ -2465,10 +2465,10 @@ procedure P ()
 {
   assume [li]: Sequence.length(idx) == 1;
   if * {
-    assert [assume_i0_calls_Sequence.select_0]: int.lt(0, Sequence.length(idx));
+    check [assume_i0_calls_Sequence.select_0]: int.lt(0, Sequence.length(idx));
   } else {
     assume [i0]: Sequence.select!(idx, 0) == 2;
-    assert [a]: int.le(0, Sequence.select!(s, 0)) && int.le(0, Sequence.select!(s, 1));
+    check [a]: int.le(0, Sequence.select!(s, 0)) && int.le(0, Sequence.select!(s, 1));
   }
 };
 -/
@@ -2512,7 +2512,7 @@ program Core;
 
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(Sequence.empty<int>()))) ==> int.lt(i, 0);
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(Sequence.empty<int>()))) ==> int.lt(i, 0);
 };
 #end
 
@@ -2522,7 +2522,7 @@ program Core;
 
 procedure P ()
 {
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -2557,7 +2557,7 @@ program Core;
 
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, 64)) ==> i == i;
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, 64)) ==> i == i;
 };
 #end
 
@@ -2567,7 +2567,7 @@ program Core;
 
 procedure P ()
 {
-  assert [a]: true;
+  check [a]: true;
 };
 -/
 #guard_msgs in
@@ -2599,7 +2599,7 @@ program Core;
 
 procedure P()
 {
-  assert [a]: forall i : int :: (int.le(0, i) && int.lt(i, 65)) ==> i == i;
+  check [a]: forall i : int :: (int.le(0, i) && int.lt(i, 65)) ==> i == i;
 };
 #end
 
@@ -2609,7 +2609,7 @@ program Core;
 
 procedure P ()
 {
-  assert [a]: forall i : int :: int.le(0, i) && int.lt(i, 65) ==> i == i;
+  check [a]: forall i : int :: int.le(0, i) && int.lt(i, 65) ==> i == i;
 };
 -/
 #guard_msgs in

@@ -54,9 +54,9 @@ procedure useOverride() opaque {
   q#side := 5;
   var s: Shape := q;
   var o: int := s#area();
-  assert o == 5;
-  assert o == 6
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check o == 5;
+  check o == 6
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -92,7 +92,7 @@ procedure useGenericOverride() opaque {
   q#side := 7;
   var s: ShapeBox<int> := q;
   var o: int := s#area();
-  assert o == 7
+  check o == 7
 };
 #end
 
@@ -130,7 +130,7 @@ procedure quantifierBinderDoesNotShadowReceiver() opaque {
   var child: Child := new Child;
   var parent: Parent := child;
   var o: int := parent#value();
-  assert o >= 0
+  check o >= 0
 };
 #end
 
@@ -173,9 +173,9 @@ procedure main() opaque modifies * {
   var b: Base := new Sub;
   var d: Dog := new Dog;
   var r: Cell<Obj> := b#m(d);
-  assert r#v == d;
-  assert r#v != d
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check r#v == d;
+  check r#v != d
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -211,9 +211,9 @@ composite Sub extends Base {
 procedure main() entry opaque modifies * {
   var b: Base := new Sub;
   var r: int := b#m(1);
-  assert r == 1;
-  assert r != 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 1;
+  check r != 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -242,8 +242,8 @@ composite Sub extends Base {
 procedure main() opaque modifies * {
   var b: Base := new Sub;
   var r: int := b#m(1);
-  assert r == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check r == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -286,9 +286,9 @@ procedure main() opaque modifies * {
   var b: Base := new Sub;
   var d: Dog := new Dog;
   var r: Cell<Obj> := b#m(d);
-  assert r#v == d;
-  assert r#v != d
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check r#v == d;
+  check r#v != d
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -390,18 +390,18 @@ procedure main() opaque modifies * {
   var o: Obj := new Obj;
   var b1: B1 := new S1;
   var r1: Cell<Obj> := b1#m(d);
-  assert r1#v == d;
+  check r1#v == d;
   var b2: B2 := new S2;
   var r2: Cell<Obj> := b2#m(d);
-  assert r2#v == d;
+  check r2#v == d;
   var b3: B3 := new S3;
   var r3: Cell<Obj> := b3#m(d);
-  assert r3#v == d;
+  check r3#v == d;
   var b4: B4 := new S4;
   var r4: NullableRef<Obj> := b4#m(o);
-  assert NullableRef..isNonNull(r4);
-  assert r1#v != d
-//^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check NullableRef..isNonNull(r4);
+  check r1#v != d
+//^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -437,9 +437,9 @@ composite SBox<T> extends Box<T> {
 procedure main() opaque modifies * {
   var b: Box<int> := new SBox<int>;
   var r: int := b#m(5, true);
-  assert (b is SBox<int>) ==> r == 1;
-  assert (b is SBox<int>) ==> r != 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check (b is SBox<int>) ==> r == 1;
+  check (b is SBox<int>) ==> r != 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 

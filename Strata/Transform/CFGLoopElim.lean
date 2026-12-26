@@ -49,19 +49,22 @@ CFG type checker rejects it too. Then:
   `$__cfgLoopElim_pre_h`:
 
   ```
-  assert I;       // the invariant holds on entry
+  check I;        // the invariant holds on entry (a check-only assertion)
   assume true;    // labelled `$__cfgLoopElimAssume_havoc_h`: marks the cut
   havoc M;        // an arbitrary iteration ...
   assume I;       // ... in which the invariant holds
   goto h;
   ```
 
+  The entry checks are check-only (`Cmd.check`): later checks do not assume
+  them, and the pre-header assumes the invariants itself, after the havoc.
+
   The labelled `assume true` puts a `$__cfgLoopElimAssume_` label on every path
   through the cut. It comes before the havoc, so it also precedes the checks a
   later phase adds for the havoc and the assumed invariants: a result resting
   on the arbitrary iteration is validated rather than reported as definite.
   Precondition elimination runs after the cut (it refuses a block that still carries a
-  `loopInvariant`), and checks the preconditions of the cut's `assert`s and `assume`s
+  `loopInvariant`), and checks the preconditions of the cut's checks and `assume`s
   like those of any other command. Every edge into `h` that is not a back edge is
   redirected to the pre-header (if `h` is the entry, the pre-header becomes the
   entry);
@@ -69,7 +72,7 @@ CFG type checker rejects it too. Then:
 * every back edge `b → h` is redirected to a fresh block `$__cfgLoopElim_back_b_h`:
 
   ```
-  assert I;     // the iteration maintains the invariant
+  check I;      // the iteration maintains the invariant
   assume false; // and the path ends here
   return;
   ```
@@ -82,7 +85,7 @@ scope at the start of `h` is in scope in it, and every back-edge block is
 dominated by its source. Every edge into a header leaves a pre-header or
 ends in a back-edge block, so a reducible body becomes acyclic.
 
-Invariants are moved from the header's metadata into `assert`/`assume`
+Invariants are moved from the header's metadata into `check`/`assume`
 commands, so a later type check checks them as boolean conditions. The annotations
 of unreachable blocks are dropped too, so on a body the type checker accepts, the output
 carries no `loopInvariant` on any block.
@@ -98,15 +101,13 @@ and `overapproximatesTraces_coreProgram` for `cfgLoopElim`), and if a run of the
 a check, then a run of the output body fails a check, in the same world
 (`CFGLoopElimCorrect.failingAssert`; `assertValid`, and `assertValid_coreProgram` for
 `cfgLoopElim`), so the output can fail whenever the input can. Every obligation that does not
-rest on the cut is claimed model-preserving on that basis. These results assume two facts that
-are not proved:
-* the dominators `computeDominators` computes are sound (`Imperative.CFG.DomSound`; see
-  `CFGDominators.lean` and `CFGDominatorsProps.lean`);
-* the body `cfgLoopElim` receives satisfies `WF.WFCFGProp` (its labels are distinct and its locals
-  are scoped by dominance, `domScoped`): `typeCheck_establishes_wfcfg` proves it of the CFG given
-  to the type checker, not of the annotated CFG the checker stores as the procedure body.
-Target: rung 4 (Lean proofs of both). Fallback: the loop tests in `CFGLoopElimTest`, run
-under both merge modes. -/
+rest on the cut is claimed model-preserving on that basis. The dominators `computeDominators`
+computes are sound (`Imperative.CFG.domSound`, `CFGDominatorsCorrect.lean`). These results assume
+one fact that is not proved: the body `cfgLoopElim` receives satisfies `WF.WFCFGProp` (its labels
+are distinct and its locals are scoped by dominance, `domScoped`): `typeCheck_establishes_wfcfg`
+proves it of the CFG given to the type checker, not of the annotated CFG the checker stores as the
+procedure body. Target: rung 4 (a Lean proof of it). Fallback: the loop tests in
+`CFGLoopElimTest`, run under both merge modes. -/
 
 namespace Core
 namespace CFGLoopElim
@@ -129,8 +130,8 @@ abbrev cfgLoopElimLoc : ExprSourceLoc := ExprSourceLoc.synthesized "cfgLoopElim"
 /-- Label prefix of the blocks this pass creates. -/
 def cfgLoopElimBlockPrefix : String := cfgLoopElimPrefix ++ "_"
 
-/-- A deterministic block of a Core CFG body. -/
-abbrev CBlock := Imperative.DetBlock String Command Expression
+/-- A block of a Core CFG body. -/
+abbrev CBlock := Imperative.BasicBlock String Command Expression
 
 /-- The loop invariants of a header block, in metadata order. A
     `loopInvariant` entry whose value is not an expression is an error. -/
@@ -141,11 +142,6 @@ def loopInvariants (procName lbl : String) (blk : CBlock) :
     | .expr x => pure x
     | _ => throw s!"procedure '{procName}': the `{MetaData.loopInvariantKey}` metadata of \
                    block '{lbl}' must be an expression, `@[{MetaData.loopInvariantKey} = (e)]`"
-
-private def retarget (f : String → String) :
-    DetTransferCmd String Expression → DetTransferCmd String Expression
-  | .condGoto c lt lf md => .condGoto c (f lt) (f lf) md
-  | .finish md => .finish md
 
 /-- Reject a CFG that still has a cycle reachable from its entry. Run after
     cutting, such a cycle had no dominating header (irreducible control flow). -/
@@ -170,39 +166,6 @@ private def invariantMd (fallback : MetaData Expression) (inv : Expression.Expr)
   match loc.uri with
   | some u => if loc.isSynthesized then fallback else MetaData.ofSourceRange u loc.range
   | none => fallback
-
-/-- The variable the translator declares for a nondeterministic `goto a, b` (an
-    `init $__nondet_N : bool := *` in the block that branches on it; `nondetChoicePrefix`). -/
-def isNondetChoice (x : Expression.Ident) : Bool := x.name.startsWith nondetChoicePrefix
-
-/-- Declare each nondeterministic choice (`isNondetChoice`) of a reachable block once,
-    at the entry (`Transform.declareAtEntry`), and havoc it where it was declared. The
-    choice is unconstrained either way, but a declaration inside a loop would run
-    again on every iteration, which `init` cannot; a havoc is just another write of
-    the loop.
-
-    Why this keeps every run (argued, not proved): the in-block `init $__nondet_N := *`
-    becomes `$__nondet_N := *` at the same place, so each execution of the block, in
-    every iteration, still chooses a fresh value. The only other change is that the
-    variable exists from the entry on, with an arbitrary value, and nothing observes that
-    value: the choice is read only by its own block's `goto`, after the assignment. -/
-def hoistNondetChoices (cfg : DetCFG) : DetCFG := Id.run do
-  let reachable := cfg.reachableLabels
-  let mut decls : Array Command := #[]
-  let mut blocks : Array (String × CBlock) := #[]
-  for (lbl, blk) in cfg.blocks do
-    if !reachable.contains lbl then
-      blocks := blocks.push (lbl, blk)
-      continue
-    let cmds := blk.cmds.map fun c => match c with
-      | .cmd (.init x _ .nondet md) => if isNondetChoice x then .cmd (.set x .nondet md) else c
-      | c => c
-    for c in blk.cmds do
-      if let .cmd (.init x _ .nondet _) := c then
-        if isNondetChoice x then decls := decls.push c
-    blocks := blocks.push (lbl, { blk with cmds := cmds })
-  return Transform.declareAtEntry { cfg with blocks := blocks.toList } decls.toList
-    s!"{cfgLoopElimBlockPrefix}entry"
 
 /-- `cfg` without the `loopInvariant` annotations of the blocks not in `reachable`, and
     whether any were dropped. -/
@@ -262,11 +225,10 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     -- cannot (it needs the variable unset); the CFG type checker rejects it too.
     for (l, b) in bodyBlocks do
       if let some x := (b.cmds.flatMap Command.definedVars).head? then
-        -- Call elimination names its temporaries `$__callElimTmp_…` and `$__callElimOld_…`
-        -- (`Transform.tmpVarPrefix`, `Transform.oldVarPrefix`).
+        -- Call elimination names its temporaries under a prefix that starts with
+        -- `CallElim.callElimPrefix` (`CallElim.chosenPrefix`).
         let hint :=
-          if x.name.startsWith (Transform.tmpVarPrefix CallElim.callElimPrefix "") ||
-              x.name.startsWith (Transform.oldVarPrefix CallElim.callElimPrefix "") then
+          if x.name.startsWith CallElim.callElimPrefix then
             "; if it is a call elimination temporary, run call elimination after cfgLoopElim"
           else ""
         throw s!"procedure '{procName}': block '{l}' declares '{x.name}' inside the loop \
@@ -279,13 +241,20 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
         else (seen.insert v.name, acc.push v))
       ((({} : Std.HashSet String)), (#[] : Array Expression.Ident))
     let modified := modified.toList
-    -- Invariant `i`'s check is labelled `<tag>_<i>`. An entry check points at the
-    -- invariant; a maintenance check at the back edge's source (`atMd`).
-    let asserts (tag : String) (atMd : Expression.Expr → MetaData Expression) :
+    -- Invariant `i`'s check is labelled `<tag>_<i>`. When the header's metadata records
+    -- the source of invariant `i` (`MetaData.pushInvariantProvenance`), both of its checks
+    -- point there. Otherwise an entry check points at the invariant and a maintenance check
+    -- at the back edge's source (`atMd`). The checks are check-only (`Cmd.check`): the
+    -- pre-header assumes the invariants itself, after the havoc, and a back-edge block ends
+    -- its path.
+    let invSources := hblk.md.getInvariantProvenances
+    let checkMd (i : Nat) (fallback : MetaData Expression) : MetaData Expression :=
+      if (invSources[i]?).any (· matches .loc ..) then hblk.md.invariantMd i else fallback
+    let checks (tag : String) (atMd : Expression.Expr → MetaData Expression) :
         List Command :=
       invs.mapIdx fun i inv =>
-        .cmd (.assert s!"{cfgLoopElimAssertPrefix}{tag}_{i}" inv
-          ((atMd inv).markGenerated generatedMark))
+        .cmd (.check s!"{cfgLoopElimAssertPrefix}{tag}_{i}" inv
+          ((checkMd i (atMd inv)).markGenerated generatedMark))
     -- Per back edge from `b`: its block label, its key, and the metadata of its maintenance
     -- checks (the back edge's source).
     let pre := Strata.Name.freshName taken s!"{cfgLoopElimBlockPrefix}pre_{h}"
@@ -304,19 +273,19 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     -- check on every back edge (`MetaData.withAssumedChecks`).
     let invAssumeMd (i : Nat) (inv : Expression.Expr) : MetaData Expression :=
       md.withAssumedChecks
-        (AssumedCheck.of s!"{cfgLoopElimAssertPrefix}entry_{h}_{i}" (invariantMd md inv) ::
+        (AssumedCheck.of s!"{cfgLoopElimAssertPrefix}entry_{h}_{i}" (checkMd i (invariantMd md inv)) ::
           backs.toList.map fun (_, _, key, bmd) =>
-            AssumedCheck.of s!"{cfgLoopElimAssertPrefix}maintain_{key}_{i}" bmd)
+            AssumedCheck.of s!"{cfgLoopElimAssertPrefix}maintain_{key}_{i}" (checkMd i bmd))
     preBlock := preBlock.insert h
-      { cmds := asserts s!"entry_{h}" (invariantMd md) ++ [havocMark h md] ++
+      { cmds := checks s!"entry_{h}" (invariantMd md) ++ [havocMark h md] ++
                   Transform.createHavocCmds modified md ++
                   invs.mapIdx fun i inv =>
                     .cmd (.assume s!"{cfgLoopElimAssumePrefix}invariant_{h}_{i}" inv
                       (invAssumeMd i inv))
-        transfer := .goto h md }
+        transfer := .jump h md }
     for (_, bl, key, bmd) in backs do
       backBlocks := backBlocks.push (bl,
-        { cmds := asserts s!"maintain_{key}" (fun _ => bmd) ++
+        { cmds := checks s!"maintain_{key}" (fun _ => bmd) ++
                     [.cmd (.assume s!"{cfgLoopElimAssumePrefix}cut_{key}"
                       (Lambda.LExpr.boolConst cfgLoopElimLoc false) md)]
           transfer := .finish md })
@@ -339,7 +308,7 @@ def cutLoopsCore (procName : String) (cfg : DetCFG) : Except String (Bool × Det
     -- in the output.
     let md := if headerSet.contains l then blk.md.eraseAllElems (.label MetaData.loopInvariantKey)
       else blk.md
-    blocks := blocks.push (l, { blk with transfer := retarget f blk.transfer, md := md })
+    blocks := blocks.push (l, { blk with transfer := TransferCmd.mapTargets f blk.transfer, md := md })
   let cut : DetCFG :=
     { entry := (preLabel.get? cfg.entry).getD cfg.entry
       blocks := (blocks ++ preBlocks ++ backBlocks).toList }
@@ -358,16 +327,6 @@ def cutLoops (procName : String) (cfg : DetCFG) : Except String (Bool × DetCFG)
   rejectCycles procName cut
   return (changed, cut)
 
-/-- `hoistNondetChoices` on every CFG body with a cycle reachable from its entry. The
-    type checker rejects a declaration in a block on a cycle, so a nondeterministic
-    `goto` inside a loop, whose choice the translator declares in its block, type-checks
-    only after this. -/
-def hoistNondetChoicesInLoops (p : Program) : Transform.CoreTransformM (Bool × Program) :=
-  Transform.runProgram (fun _ => pure none) p
-    (cfgBody := some fun _ g =>
-      if (CFG.cycleLabelsWith g.succMap [g.entry]).isEmpty then pure (false, g)
-      else pure (true, hoistNondetChoices g))
-
 /-- Cut the loops of every CFG procedure body; structured bodies are unchanged. -/
 def cfgLoopElim (p : Program) : Transform.CoreTransformM (Bool × Program) :=
   Transform.runProgram (fun _ => pure none) p
@@ -381,23 +340,6 @@ end -- public section
 end CFGLoopElim
 
 public section
-
-/-- The phase that declares the nondeterministic choices of CFG loops at the entry of
-    their bodies (`CFGLoopElim.hoistNondetChoicesInLoops`), so that type checking, which
-    rejects a declaration on a cycle, accepts them. A choice is unconstrained wherever it
-    is declared, so the phase keeps every run, and every fact. When the entry block is a jump
-    target, the declarations go in a new entry block, `$__cfgLoopElim_entry`, so the phase
-    records `CFGLoopElim.cfgLoopElimPrefix`. -/
-def hoistNondetChoicesPipelinePhase : PipelinePhase :=
-  modelPreservingPipelinePhase "hoistNondetChoices" (maintainsIdentPrefixes := true)
-    (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
-                          .noLoopInvariants, .noLoopMeasures, .uniqueInits,
-                          .loopBodyNoInits, .noPrecondsFromFuncs, .noNondetGuards,
-                          .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
-                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
-                          .noCFGCycles])
-    fun p => Transform.recordIdentPrefixes [CFGLoopElim.cfgLoopElimPrefix] p
-      (CFGLoopElim.hoistNondetChoicesInLoops p)
 
 /-- CFG loop-elimination pipeline phase: cuts the loops of CFG bodies using the
     invariants on their loop headers. The `assume`s it adds over-approximate the
@@ -460,7 +402,10 @@ def cfgLoopElimPipelinePhase : PipelinePhase where
                         .noLoopInvariants, .noLoopMeasures, .uniqueInits,
                         .loopBodyNoInits, .noPrecondsFromFuncs, .noNondetGuards,
                         .noProcedureContracts, .noPolymorphicProcedures, .noPolymorphicLemmas,
-                        .noPolymorphicFunctions, .typeAnnotated, .exitsCovered]
+                        .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
+                        .opsResolved, .closedFunctionBodies,
+                        .typesWellKinded, .typesWellKindedAtDeclared,
+                        .triggerOpsInTriggers]
 
 end -- public section
 

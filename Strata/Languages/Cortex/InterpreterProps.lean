@@ -28,7 +28,8 @@ theorem prepare_concretized {prog q : UnorderedProgram} (h : prepare prog = .ok 
   split at h
   · cases h
   rename_i q' _
-  by_cases hc : Concretized.check q' = true
+  by_cases hc : Concretized.check
+      (q'.mapProcedures fun p => { p with body := p.body.map releaseAtReturns }) = true
   · simp only [hc, pure, Except.pure] at h
     cases h
     exact Concretized.check_sound hc

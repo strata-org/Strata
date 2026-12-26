@@ -233,6 +233,9 @@ human-readable error message. -/
 inductive EncodingError where
   | termSerialization (detail : String)
   | typeSerialization (detail : String)
+  /-- A datatype that no SMT-LIB declaration can state, such as one recursing through a
+      function type. -/
+  | datatypeDeclaration (detail : String)
   deriving Repr, BEq
 
 instance : ToString EncodingError where
@@ -241,6 +244,7 @@ instance : ToString EncodingError where
       s!"SMT text encoding failed: term serialization: {detail}"
     | .typeSerialization detail =>
       s!"SMT text encoding failed: type serialization: {detail}"
+    | .datatypeDeclaration detail => detail
 
 /-- The `Str` text carrying an SMT string: each code point as `Chars.ofCp` gives it, read from
     the packed bytes.

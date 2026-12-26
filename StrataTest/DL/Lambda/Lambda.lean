@@ -73,31 +73,43 @@ info: #150
 
 /-! `Bool.And`, `Bool.Or` and `Bool.Implies` fold when only their first operand is known. -/
 
-private def evalBool (e : LExpr TestParams.mono) : Except Strata.Message (LExpr TestParams.mono) := do
+private def evalBool (e : LExprM TestParams) : Except Strata.Message (LExprM TestParams) := do
   let σ ← (LState.init : LState TestParams).addFactory (IntBoolFactory : @Factory TestParams)
   return (LExpr.evalWithLState σ.config.fuel σ e).fst
 
-/-- info: #false -/
+/--
+info: #false
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.And #false) (y : bool))]
 
-/-- info: (y : bool) -/
+/--
+info: (y : bool)
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.And #true) (y : bool))]
 
-/-- info: #true -/
+/--
+info: #true
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.Or #true) (y : bool))]
 
-/-- info: (y : bool) -/
+/--
+info: (y : bool)
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.Or #false) (y : bool))]
 
-/-- info: #true -/
+/--
+info: #true
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.Implies #false) (y : bool))]
 
-/-- info: (y : bool) -/
+/--
+info: (y : bool)
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.Implies #true) (y : bool))]
 
@@ -105,21 +117,29 @@ private def evalBool (e : LExpr TestParams.mono) : Except Strata.Message (LExpr 
 result is the evaluated second operand; and a decided result drops an ill-defined second
 operand. -/
 
-/-- info: (y : bool) -/
+/--
+info: (y : bool)
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.And ((~Int.Lt #1) #2)) (y : bool))]
 
-/-- info: #false -/
+/--
+info: #false
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.Implies #true) #false)]
 
-/-- info: #false -/
+/--
+info: #false
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.And #false) ((~Int.Div #1) #0))]
 
 /-! Only the first operand decides: a known second operand alone does not fold. -/
 
-/-- info: (~Bool.And (y : bool) #false) -/
+/--
+info: (~Bool.And (y : bool) #false)
+-/
 #guard_msgs in
 #eval format $ evalBool esM[((~Bool.And (y : bool)) #false)]
 
@@ -130,14 +150,14 @@ re-evaluating each residual would take minutes. The test bounds the wall-clock t
 20 s, since `maxHeartbeats` does not limit `#eval`. The evaluation takes about 0.2 s, so
 the bound leaves two orders of magnitude for a slow or loaded machine. -/
 
-private def bAnd (x y : LExpr TestParams.mono) : LExpr TestParams.mono :=
+private def bAnd (x y : LExprM TestParams) : LExprM TestParams :=
   LExpr.mkApp () esM[~Bool.And] [x, y]
 
-private def andChain : Nat → LExpr TestParams.mono
+private def andChain : Nat → LExprM TestParams
   | 0 => esM[(y : bool)]
   | n + 1 => bAnd esM[#true] (bAnd esM[(z : bool)] (andChain n))
 
-private def symbolicChain : Nat → LExpr TestParams.mono
+private def symbolicChain : Nat → LExprM TestParams
   | 0 => esM[(y : bool)]
   | n + 1 => bAnd esM[(z : bool)] (symbolicChain n)
 

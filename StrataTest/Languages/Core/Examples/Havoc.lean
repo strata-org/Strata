@@ -21,7 +21,7 @@ procedure S()
   var x : int;
   x := 1;
   havoc x;
-  assert [x_eq_1]: (x == 1); // error
+  check [x_eq_1]: (x == 1); // error
 };
 #end
 
@@ -38,7 +38,7 @@ procedure S ()
   var x : int;
   x := 1;
   havoc x;
-  assert [x_eq_1]: x == 1;
+  check [x_eq_1]: x == 1;
 };
 , #[])
 -/

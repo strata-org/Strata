@@ -96,7 +96,7 @@ procedure contains(c0: Sequence<int>, c1: Sequence<int>, term: Sequence<bool>, r
     invariant -1 <= cur
     invariant cur < seqLength(c0)
     invariant stored(c0, c1, term, root, w, 0) == stored(c0, c1, term, cur, w, d)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: error: assertion does not hold
   {
     if seqSelect(w, d) == 0 then { cur := seqSelect(c1, cur) } else { cur := seqSelect(c0, cur) };

@@ -32,7 +32,7 @@ procedure testListLen()
   opaque
 {
   var xs: IntList := Cons(1, Cons(2, Nil()));
-  assert listLen(xs) == 2
+  check listLen(xs) == 2
 };
 
 // Mutual recursion
@@ -53,6 +53,6 @@ procedure testMutualRecursion()
   opaque
 {
   var xs: IntList := Cons(1, Cons(2, Nil()));
-  assert listLenEven(xs) == true
+  check listLenEven(xs) == true
 };
 #end

@@ -59,12 +59,12 @@ axiom [ref_1_m]: ref_k1b == ref_of(k1);
 axiom [spec_nonneg]: (forall k : Key :: int.ge(Key..size(k), 0));
 procedure P()
 {
-  assert [rotation]: rotation_ok(k1);
-  assert [ownership]: owns(k1);
-  assert [alias]: n2 == 5;
-  assert [size]: Key..size(k1) == k1_size;
-  assert [names]: Sequence.select!(names, 0) == Sequence.select!(names, 1);
-  assert [ref]: ref_of(k1) == ref_k1b;
+  check [rotation]: rotation_ok(k1);
+  check [ownership]: owns(k1);
+  check [alias]: n2 == 5;
+  check [size]: Key..size(k1) == k1_size;
+  check [names]: Sequence.select!(names, 0) == Sequence.select!(names, 1);
+  check [ref]: ref_of(k1) == ref_k1b;
 };
 #end
 
@@ -279,8 +279,8 @@ axiom [y_def]: y == 2;
 axiom [z_def]: z == 1;
 procedure P()
 {
-  assert [x_val]: x == 3;
-  assert [w_val]: w == 3;
+  check [x_val]: x == 3;
+  check [w_val]: w == 3;
 };
 #end
 
@@ -379,8 +379,8 @@ axiom [c_def]: c == 1;
 axiom [u_def]: u == 2;
 procedure P()
 {
-  assert [fa_val]: f(a) == 4;
-  assert [g_val]: int.ge(g(3), 1);
+  check [fa_val]: f(a) == 4;
+  check [g_val]: int.ge(g(3), 1);
 };
 #end
 
@@ -481,7 +481,7 @@ function c() : int;
 function d() : int;
 axiom [c_def]: int.add(d, 1) == c;
 axiom [d_def]: d == 0;
-procedure P() { assert [c_one]: c == 1; };
+procedure P() { check [c_one]: c == 1; };
 #end
 
 /--
@@ -549,7 +549,7 @@ function c() : int;
 function d() : int;
 axiom [c_def]: int.add(d, 1) == c;
 axiom [d_def]: d == 0;
-procedure P(x : int) { assume x == 1; assert [c_x]: c == x; };
+procedure P(x : int) { assume x == 1; check [c_x]: c == x; };
 #end
 
 /--
@@ -586,7 +586,7 @@ function c() : int;
 function d() : int;
 axiom [c_def]: int.add(d, 1) == c;
 axiom [d_def]: d == 0;
-procedure P() { assert [d_one]: d == 1; };
+procedure P() { check [d_one]: d == 1; };
 #end
 
 /-- info: -/

@@ -43,7 +43,7 @@ private def pgm :=
 program Core;
 procedure P(x : int)
 {
-  assert [F]: int.gt(x, 0);
+  check [F]: int.gt(x, 0);
 };
 procedure Q(n : int)
 {
@@ -54,7 +54,7 @@ procedure Q(n : int)
     i := int.add(i, 1);
   }
   if (int.ge(n, 0)) {
-    assert [L]: i == n;
+    check [L]: i == n;
   }
 };
 #end
@@ -149,7 +149,7 @@ function c () : int { 5 }
 axiom [ax]: int.gt(c(), 0);
 procedure ext(x : int, out r : int);
 procedure caller(x : int, out y : int)
-{ call ext(x, out y); assume [$__externalAssume_0]: true; assert [y_nonneg]: int.ge(y, 0); };
+{ call ext(x, out y); assume [$__externalAssume_0]: true; check [y_nonneg]: int.ge(y, 0); };
 #end
 
 /-- The verdict and SARIF counterexample status of `y_nonneg` under `--cel-mode advisory` with

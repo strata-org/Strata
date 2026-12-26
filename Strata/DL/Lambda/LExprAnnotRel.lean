@@ -83,36 +83,36 @@ inductive AnnotStep : Option LMonoTy → Option LMonoTy → Prop where
     else is unchanged. -/
 inductive AnnotRel {T : LExprParams}
     (fv bd : Option LMonoTy → Option LMonoTy → Prop) :
-    LExpr T.mono → LExpr T.mono → Prop where
+    LExprM T → LExprM T → Prop where
   | const (m : T.Metadata) (c : LConst) :
       AnnotRel fv bd (.const m c) (.const m c)
   | op (m : T.Metadata) (o : Identifier T.IDMeta) (ty : Option LMonoTy) :
       AnnotRel fv bd (.op m o ty) (.op m o ty)
   | bvar (m : T.Metadata) (i : Nat) : AnnotRel fv bd (.bvar m i) (.bvar m i)
-  | fvar (m : T.Metadata) (z : Identifier T.IDMeta) {a a' : Option LMonoTy}
-      (h : fv a a') : AnnotRel fv bd (.fvar m z a) (.fvar m z a')
+  | read (m : T.Metadata) (z : Identifier T.IDMeta) {a a' : Option LMonoTy}
+      (h : fv a a') : AnnotRel fv bd (.read m z a) (.read m z a')
   | abs (m : T.Metadata) (name : String) {ty ty' : Option LMonoTy}
-      {b b' : LExpr T.mono}
+      {b b' : LExprM T}
       (hty : bd ty ty') (h : AnnotRel fv bd b b') :
       AnnotRel fv bd (.abs m name ty b) (.abs m name ty' b')
   | quant (m : T.Metadata) (k : QuantifierKind) (name : String)
-      {ty ty' : Option LMonoTy} {tr tr' b b' : LExpr T.mono} (hty : bd ty ty')
+      {ty ty' : Option LMonoTy} {tr tr' b b' : LExprM T} (hty : bd ty ty')
       (htr : AnnotRel fv bd tr tr') (hb : AnnotRel fv bd b b') :
       AnnotRel fv bd (.quant m k name ty tr b) (.quant m k name ty' tr' b')
-  | app (m : T.Metadata) {f f' e e' : LExpr T.mono}
+  | app (m : T.Metadata) {f f' e e' : LExprM T}
       (hf : AnnotRel fv bd f f') (he : AnnotRel fv bd e e') :
       AnnotRel fv bd (.app m f e) (.app m f' e')
-  | ite (m : T.Metadata) {c c' t t' e e' : LExpr T.mono}
+  | ite (m : T.Metadata) {c c' t t' e e' : LExprM T}
       (hc : AnnotRel fv bd c c') (ht : AnnotRel fv bd t t')
       (he : AnnotRel fv bd e e') :
       AnnotRel fv bd (.ite m c t e) (.ite m c' t' e')
-  | eq (m : T.Metadata) {e1 e1' e2 e2' : LExpr T.mono}
+  | eq (m : T.Metadata) {e1 e1' e2 e2' : LExprM T}
       (h1 : AnnotRel fv bd e1 e1') (h2 : AnnotRel fv bd e2 e2') :
       AnnotRel fv bd (.eq m e1 e2) (.eq m e1' e2')
 
 /-- `e'` is `e` with the annotation of every free-variable occurrence rewritten
     by `AnnotStep`, and every binder annotation kept. -/
-abbrev AnnotRewrite {T : LExprParams} : LExpr T.mono → LExpr T.mono → Prop :=
+abbrev AnnotRewrite {T : LExprParams} : LExprM T → LExprM T → Prop :=
   AnnotRel AnnotStep Eq
 
 /-! ## Fixed signatures, avoided variables, cleared substitutions, instances -/
@@ -148,7 +148,7 @@ def NoGenName (ps : List TyIdentifier) : Prop :=
 
 /-- No type variable in `ps` occurs free in a free-variable or binder
     annotation of `e`. -/
-@[expose] def LExpr.AnnotsAvoid {T : LExprParams} (e : LExpr T.mono)
+@[expose] def LExpr.AnnotsAvoid {T : LExprParams} (e : LExprM T)
     (ps : List TyIdentifier) : Prop :=
   ∀ t ∈ LExpr.fvarAnnotations e ++ LExpr.binderAnnotations e,
     ∀ v ∈ LMonoTy.freeVars t, v ∉ ps
@@ -167,7 +167,7 @@ def TailClear (S : Subst) : Prop := SubstClear (HMaps.pop S)
 /-- `e'` is `e` with every free-variable and binder annotation replaced by an
     instance of it. -/
 abbrev AnnotInstRewrite {T : LExprParams} :
-    LExpr T.mono → LExpr T.mono → Prop :=
+    LExprM T → LExprM T → Prop :=
   AnnotRel AnnotInstantiates AnnotInstantiates
 
 end -- public section

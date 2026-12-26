@@ -77,13 +77,13 @@ procedure countFields(input: Sequence<int>) returns (fields: int)
   while (i < seqLength(input))
     invariant 0 <= i
     invariant i <= seqLength(input)
-//            ^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
 // desired: error: assertion does not hold
     invariant q == quoted(input, i)
-//            ^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: error: assertion does not hold
     invariant n == seps(input, i)
-//            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion does not hold
   {
     var c: int := seqSelect(input, i);

@@ -203,7 +203,7 @@ private def assertNamedLikeLemma :=
 #strata
 program Core;
 lemma [l1]: true;
-procedure P() spec { ensures true; } { assert [l1]: true; };
+procedure P() spec { ensures true; } { check [l1]: true; };
 #end
 
 /-- `assertNamedLikeLemma` as a program built without locations would have it: the lemma
@@ -212,7 +212,7 @@ private def assertLikeLemmaNoLocations : Core.Program :=
   { decls := (translateWithMetaData assertNamedLikeLemma).decls.map fun
       | .lemma l _ => .lemma l .empty
       | .proc p md =>
-        let body : List Core.Statement := [.cmd (.cmd (.assert "l1" (.boolConst Core.valueLoc true) .empty))]
+        let body : List Core.Statement := [.cmd (.cmd (.check "l1" (.boolConst Core.valueLoc true) .empty))]
         .proc { p with body := .structured body false } md
       | d => d }
 

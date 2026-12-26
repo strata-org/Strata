@@ -88,7 +88,7 @@ private theorem shS_transfer : ∀ {s : PStmt P} {σ σ' : SemanticStore P}
     cases c <;> first
       | exact hK (.normal _) (.normal _) trivial h
       | exact Exists.imp (fun _ h => ⟨h.1, hK (.normal _) (.normal _) trivial h.2⟩) h
-  | .exit _ _, _, _, _, _, hK, h | .typeDecl _ _, _, _, _, _, hK, h => hK _ _ (by trivial) h
+  | .exit _ _, _, _, _, _, hK, h => hK _ _ (by trivial) h
   | .ite (.det _) tss ess _, σ, σ', _, _, hK, ⟨h1, h2⟩ => by
     have hP := fun (o o' : Outcome P) ho => hK (o.proj σ) (o'.proj σ') (OSame.proj σ σ' ho)
     constructor <;> split <;> simp only [*, ite_true, ite_false, Bool.false_eq_true] at h1 h2
@@ -170,8 +170,6 @@ private theorem drunS_agr [BEq P.Ident] [LawfulBEq P.Ident] [LawfulHasVal P] (hE
         ⟨_, _, .block h', hm, hO.block l (hA.mono fun _ => List.mem_append_right _)⟩
   | _, _, _, _, _, .exit, _, _, _, _, hC, hA =>
     ⟨[], _, .exit, rfl, rfl, hA.mono fun _ => List.mem_append_right _, hC⟩
-  | _, _, _, _, _, .typeDecl, _, _, _, _, hC, hA =>
-    ⟨[], _, .typeDecl, rfl, hA.mono fun _ => List.mem_append_right _, hC⟩
 end
 
 omit iSF iHI iLI iWL iOp iLF iLFs iHa iBE iLB in
@@ -215,7 +213,7 @@ omit iLV iDE iHB iHF iSF iHI iLI iWL iOp iLF iLFs in
 private theorem idents_wfl {Lc : List P.Ident} (ss : PStmts P) : ∀ {S : List P.Ident},
     Block.WellScoped Lc S ss → ∀ y ∈ Block.idents ss, y ∈ Block.freeVars ss ∨ (y ∈ Lc ∧ y ∉ S) := by
   induction ss using stmtsInits.induct <;> intro S hwf y hy
-  case' case6 s _ _ _ _ _ _ => rcases s with ⟨⟨⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _⟩ | _⟩ | _
+  case' case6 s _ _ _ _ _ _ => rcases s with ⟨⟨⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | ⟨_ | _ | _⟩⟩ | _⟩ | _
   all_goals (try cases ‹ExprOrNondet P›) <;> simp only [Block.WellScoped, Stmt.WellScoped,
     Block.idents, Stmt.idents, Block.freeVars, Stmt.freeVars, ← mem_exprFV,
     ExprOrNondet.getVars_det, List.mem_append, List.mem_cons] at * <;> grind
@@ -255,8 +253,11 @@ theorem fails_restrict {F : P.Factory} (hF : WellFormedSemanticEvalBase F) {Lc S
     FailsD F ss (fun x => if S.contains x && (contFV [ss]).contains x then σ x else none) t e := by
   obtain ⟨evs, ev, hb, hfeas, hfe, -⟩ := h
   obtain ⟨k, hk⟩ := Claim.kind ⟨evs, ev, rfl, hfeas, hfe⟩
-  obtain ⟨_, hb', evs', _, rfl, hf, hfe', hce'⟩ := claimK_restrict hF hwf hVS hundef hC hb hk
-  exact ⟨evs', _, hb', hf, hfe', by cases k <;> exact hce'⟩
+  obtain ⟨_, hb', evs', ev', rfl, hf, hfe', -⟩ := claimK_restrict hF hwf hVS hundef hC hb hk
+  refine ⟨evs', ev', hb', hf, hfe', ?_⟩
+  cases ev' with
+  | assume _ => exact False.elim hfe'
+  | assert _ | check _ | cover _ => exact hfe'.2.2.1
 
 end -- public section
 

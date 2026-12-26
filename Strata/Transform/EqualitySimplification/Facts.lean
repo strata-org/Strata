@@ -74,7 +74,7 @@ def addHint (fs : Facts) (lhs rhs : Expression.Expr) : Facts :=
 def insert (fs : Facts) (lhs rhs : Expression.Expr) : Facts :=
   if rhs.hasBVar then fs else
   match lhs with
-  | .fvar _ x _ => { fs with vars := insertUnique fs.vars x rhs }
+  | .read _ x _ => { fs with vars := insertUnique fs.vars x rhs }
   | _ =>
     if lhs.hasBVar then fs else
     let fs := fs.addHint lhs rhs
@@ -119,7 +119,7 @@ def defOf? (fs : Facts) (x : CoreIdent) : Option Expression.Expr :=
 
 /-- `e` read through up to `n` definitions while it is a defined variable. -/
 def seeThrough (fs : Facts) : Nat → Expression.Expr → Expression.Expr
-  | n + 1, e@(.fvar _ x _) =>
+  | n + 1, e@(.read _ x _) =>
     match fs.defOf? x with
     | some d => fs.seeThrough n d
     | none => e

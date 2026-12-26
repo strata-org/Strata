@@ -242,7 +242,7 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
     SClaim F t cond A D n0 out σS s'.obls := by
   intro s s' out h
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ _ _ _ _ _ _ hR => by cases hR) ?initDet
-    ?initNondet ?setDet ?setNondet ?assume ?check ?ite ?typeDecl h)
+    ?initNondet ?setDet ?setNondet ?assume ?check ?ite h)
   case' initDet => intro x ty _ _ _ s _ _ _ _ _ h1 ih _ σS _ hav hn hA hCL hCS hD hR hC
   case' setDet => intro x _ _ _ s ty _ _ _ _ _ hc h1 ih _ σS _ hav hn hA hCL hCS hD hR hC
   case' initNondet => intro x ty _ _ s x' _ _ _ h1 ih _ σS _ hav hn hA hCL hCS hD hR hC
@@ -295,7 +295,7 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
     have hmem := (ssaList_frame rest h').2.2.1.elim fun l' hl =>
       hl ▸ List.mem_append_right l' (.head _)
     obtain ⟨σ1, evs, hE, hc | ⟨tr', hR', hf, hc⟩⟩ := reach_cmd_claim hR hC
-    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE
+    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE
       all_goals
         have hA' : ∀ x ∈ HasFvars.getFvars e, SAgree F s.ρ σL σS x :=
           fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, mem_exprFV, hx])
@@ -310,7 +310,7 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
           exact ⟨hl, hmd, hob.trans h1, hv⟩
         · rw [hob, WPLang.boolLit?_eval hb] at hv
           grind [hF.val.eval_tt, hF.val.eval_ff, HasBool.ttVal_ne_ffVal]
-    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE <;>
+    · rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hE <;>
         exact (ih hav hn (fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, hx]))
             hCL hCS hD hR' hc).mono
           ⟨[], rfl⟩ fun hb => reach_after_stmt (.cmd (by constructor)) (fun _ h => by simp at h) hb
@@ -335,10 +335,6 @@ private theorem ssaList_over (hF : SSALaws F oe) (t : AssertId P) (cond : P.Expr
       refine hcE.mono ⟨[], rfl⟩ fun hR0 => ⟨[], ?_, nofun⟩
       by_cases ht : t' = [] <;> simp only [ho1, (ho3 · hne), ht, ne_eq, not_false_eq_true] <;>
         first | exact hR0 | exact .here (.ite_nondet_false hR0)
-  case typeDecl =>
-    intro tc md rest s out' s' ih σL σS tr hav hn hA hCL hCS hD hR hC
-    rcases hR with ⟨⟨⟩⟩ | ⟨⟨⟩, hR⟩
-    exact ih hav hn hA hCL hCS hD hR hC
 
 /-! ## The trace simulation
 
@@ -353,7 +349,7 @@ omit iLI iLV in
 private theorem ssaList_ne_nil (ss : PStmts P) {s s' : SSt P} {out : PStmts P}
     (h : ssaList oe ss s = .ok (out, s')) : Block.hasCheck ss = true → out ≠ [] := by
   refine ssaList_ind (Q := fun ss _ out _ => Block.hasCheck ss = true → out ≠ [])
-    (fun _ h => by simp [Block.hasCheck] at h) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h <;> intros <;>
+    (fun _ h => by simp [Block.hasCheck] at h) ?_ ?_ ?_ ?_ ?_ ?_ ?_ h <;> intros <;>
     (try simp only [Block.hasCheck, Stmt.hasCheck, Bool.false_or] at *) <;>
     grind [List.append_eq_nil_iff]
 
@@ -376,7 +372,7 @@ private theorem ssaList_sim (hF : SSALaws F oe) (A : AvoidSet P) (D : List P.Ide
       ∃ tr' σS', BRun F out σS tr' (.normal σS') ∧ Trace.WeakensAssumes evalInterp tr tr') := by
   intro s s' out h
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ _ _ _ _ _ => ⟨nofun, fun _ _ _ hR => ?nil⟩)
-    ?initDet ?initNondet ?setDet ?setNondet ?assume ?check ?ite ?typeDecl h)
+    ?initDet ?initNondet ?setDet ?setNondet ?assume ?check ?ite h)
   case nil =>
     cases hR
     exact ⟨_, rfl, [], _, .nil, .nil⟩
@@ -445,7 +441,7 @@ private theorem ssaList_sim (hF : SSALaws F oe) (A : AvoidSet P) (D : List P.Ide
           .cons hw h2⟩
   case check =>
     intro mk b l e md rest s out' s' hmk h' ih σL σS hav hn hA hCL hCS hD
-    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩
+    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
     all_goals
       have hI := ih hav hn (fun x hx => hA x (by simp [Block.freeVars, Stmt.freeVars, hx]))
           hCL hCS hD
@@ -509,14 +505,6 @@ private theorem ssaList_sim (hF : SSALaws F oe) (A : AvoidSet P) (D : List P.Ide
         exact ⟨_, rfl, tr', σS', h2, by simpa using h3⟩
       · obtain ⟨_, ⟨σL', rfl, -⟩, h⟩ := hinv h1
         cases h
-  case typeDecl =>
-    intro tc md rest s out' s' ih σL σS hav hn hA hCL hCS hD
-    have hI := ih hav hn hA hCL hCS hD
-    refine ⟨fun {tr} hR => ?_, fun harm {tr o} hR => ?_⟩
-    · rcases hR with ⟨⟨⟩⟩ | ⟨⟨⟩, hR⟩
-      exact hI.1 hR
-    · rcases hR with _ | ⟨⟨⟩, hR⟩ | ⟨⟨⟩⟩
-      exact hI.2 (by simpa [Block.armsHaveChecks, Stmt.armsHaveChecks] using harm) hR
 
 omit iDE iHF iSF iHI iLI iWL iLV in
 /-- The two stores agree on the free variables of `lay` under the entry mapping of `ρ0`, when

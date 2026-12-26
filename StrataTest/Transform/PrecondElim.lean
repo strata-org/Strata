@@ -13,6 +13,7 @@ meta import all Strata.Transform.PrecondElim
 meta import Strata.Transform.FilterProcedures
 meta import Strata.Transform.GenOpaqueTypeParams
 meta import StrataTest.Languages.Core.Tests.TestUtil
+import Strata.Transform.PrecondElimProps
 
 meta section
 
@@ -83,7 +84,7 @@ info: program Core;
 
 procedure test (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0]: !(a == 0);
   var z : int := int.safeDiv(10, a);
 };
 -/
@@ -313,7 +314,7 @@ info: program Core;
 
 procedure test (x : int, y : int)
 {
-  assert [ite_cond_calls_Int.SafeDiv_0]: !(y == 0);
+  check [ite_cond_calls_Int.SafeDiv_0]: !(y == 0);
   if (int.gt(int.safeDiv(x, y), 0)) {
     var z : int := 1;
   } else {
@@ -343,13 +344,13 @@ info: program Core;
 
 procedure test (inout g : int, y : int)
 {
-  assert [loop_guard_calls_Int.SafeDiv_0]: !(g == 0);
-  assert [loop_guard_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
+  check [loop_guard_calls_Int.SafeDiv_0]: !(g == 0);
+  check [loop_guard_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
   while (int.gt(int.safeDiv(y, int.safeDiv(y, g)), 0))
   {
     g := int.sub(g, 1);
-    assert [loop_guard_end_calls_Int.SafeDiv_0]: !(g == 0);
-    assert [loop_guard_end_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
+    check [loop_guard_end_calls_Int.SafeDiv_0]: !(g == 0);
+    check [loop_guard_end_calls_Int.SafeDiv_1]: !(int.safeDiv(y, g) == 0);
   }
 };
 -/
@@ -387,15 +388,15 @@ spec {
   requires [test_requires_0]: int.gt(n, 0);
   } {
   var i : int := 0;
-  assert [loop_invariant_div_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
-  assert [loop_invariant_div_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+  check [loop_invariant_div_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+  check [loop_invariant_div_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
   while (int.lt(i, n))
   invariant int.le(i, n)
   invariant [div]: int.safeDiv(1, int.sub(n, i)) == int.safeDiv(1, int.sub(n, i))
   {
     i := int.add(i, 1);
-    assert [loop_invariant_div_end_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
-    assert [loop_invariant_div_end_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
+    check [loop_invariant_div_end_calls_Int.SafeDiv_0]: !(int.sub(n, i) == 0);
+    check [loop_invariant_div_end_calls_Int.SafeDiv_1]: !(int.sub(n, i) == 0);
   }
 };
 -/
@@ -434,19 +435,19 @@ spec {
   requires [test_requires_0]: int.gt(d, 0);
   } {
   var i : int := 0;
-  assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
-  assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
-  assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
-  assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+  check [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+  check [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+  check [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+  check [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
   while (int.lt(i, n))
   invariant int.safeDiv(i, d) == int.safeDiv(i, d)
   invariant [end]: int.safeDiv(n, d) == int.safeDiv(n, d)
   {
     i := int.add(i, 1);
-    assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
-    assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
-    assert [loop_invariant_end_end_calls_Int.SafeDiv_0]: !(d == 0);
-    assert [loop_invariant_end_end_calls_Int.SafeDiv_1]: !(d == 0);
+    check [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+    check [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+    check [loop_invariant_end_end_calls_Int.SafeDiv_0]: !(d == 0);
+    check [loop_invariant_end_end_calls_Int.SafeDiv_1]: !(d == 0);
   }
 };
 -/
@@ -498,8 +499,8 @@ spec {
   } {
   var i : int := 0;
   lout: {
-    assert [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
-    assert [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
+    check [loop_invariant_calls_Int.SafeDiv_0]: !(d == 0);
+    check [loop_invariant_calls_Int.SafeDiv_1]: !(d == 0);
     while (int.lt(i, n))
     invariant int.safeDiv(i, d) == int.safeDiv(i, d)
     {
@@ -513,17 +514,17 @@ spec {
         }
       }
       var j : int := 0;
-      assert [loop_invariant_calls_Int.SafeDiv_0_1]: !(d == 0);
-      assert [loop_invariant_calls_Int.SafeDiv_1_1]: !(d == 0);
+      check [loop_invariant_calls_Int.SafeDiv_0_1]: !(d == 0);
+      check [loop_invariant_calls_Int.SafeDiv_1_1]: !(d == 0);
       while (int.lt(j, i))
       invariant int.safeDiv(j, d) == int.safeDiv(j, d)
       {
         j := int.add(j, 1);
-        assert [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
-        assert [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
+        check [loop_invariant_end_calls_Int.SafeDiv_0]: !(d == 0);
+        check [loop_invariant_end_calls_Int.SafeDiv_1]: !(d == 0);
       }
-      assert [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
-      assert [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
+      check [loop_invariant_end_calls_Int.SafeDiv_0_1]: !(d == 0);
+      check [loop_invariant_end_calls_Int.SafeDiv_1_1]: !(d == 0);
     }
   }
 };
@@ -542,11 +543,11 @@ section SeqBoundsObligations
 open Strata Core Lambda Core.PrecondElim Imperative
 
 /-- Shared fvar fixtures so each per-op case below is a one-liner. -/
-private def fxS : Core.Expression.Expr := .fvar Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy .int))
-private def fxI : Core.Expression.Expr := .fvar Core.coreLoc ⟨"i", ()⟩ (some .int)
-private def fxV : Core.Expression.Expr := .fvar Core.coreLoc ⟨"v", ()⟩ (some .int)
-private def fxN : Core.Expression.Expr := .fvar Core.coreLoc ⟨"n", ()⟩ (some .int)
-private def fxJ : Core.Expression.Expr := .fvar Core.coreLoc ⟨"j", ()⟩ (some .int)
+private def fxS : Core.Expression.Expr := .read Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy .int))
+private def fxI : Core.Expression.Expr := .read Core.coreLoc ⟨"i", ()⟩ (some .int)
+private def fxV : Core.Expression.Expr := .read Core.coreLoc ⟨"v", ()⟩ (some .int)
+private def fxN : Core.Expression.Expr := .read Core.coreLoc ⟨"n", ()⟩ (some .int)
+private def fxJ : Core.Expression.Expr := .read Core.coreLoc ⟨"j", ()⟩ (some .int)
 
 /-- Check that `collectPrecondAsserts` produces exactly `expectedCount`
     obligations from `expr`, each tagged with `outOfBoundsAccess`. -/
@@ -556,7 +557,7 @@ private def assertOutOfBoundsObligations
   assert! stmts.length == expectedCount
   for s in stmts do
     let md : MetaData Core.Expression := match s with
-      | Statement.assert _ _ md => md | _ => #[]
+      | Statement.check _ _ md => md | _ => #[]
     assert! md.getPropertyType == some MetaData.outOfBoundsAccess
 
 -- Sequence.select / update / take / drop each emit one out-of-bounds obligation.
@@ -586,7 +587,7 @@ the bound variable name, or swapping the lower/upper bound inside
 private def printFirstObligation (expr : Core.Expression.Expr) : IO Unit := do
   let stmts := collectPrecondAsserts Core.Factory {} expr "test" #[]
   match stmts.head? with
-  | some (Statement.assert _ e _) => IO.println s!"{Std.format e}"
+  | some (Statement.check _ e _) => IO.println s!"{Std.format e}"
   | _ => IO.println "<unexpected>"
 
 /-- info: int.le(0, i) && int.lt(i, Sequence.length(s)) -/
@@ -729,7 +730,7 @@ info: program Core;
 
 procedure P0 ()
 {
-  assert [init_calls_Int.SafeModT_0]: !(2 == 0);
+  check [init_calls_Int.SafeModT_0]: !(2 == 0);
   var bB : int := int.safeModT(0, 2);
 };
 -/
@@ -752,21 +753,21 @@ private def gFunc : Core.Function :=
     inputs := [(⟨"x", ()⟩, .ftvar "a"), (⟨"y", ()⟩, .ftvar "b")]
     output := .bool
     preconditions :=
-      [⟨.eq Core.coreLoc (.fvar Core.coreLoc ⟨"y", ()⟩ none) (.fvar Core.coreLoc ⟨"y", ()⟩ none),
+      [⟨.eq Core.coreLoc (.read Core.coreLoc ⟨"y", ()⟩ none) (.read Core.coreLoc ⟨"y", ()⟩ none),
         Core.coreLoc⟩] }
 
 /-- `assert g(true, x)` with `x : tv`. -/
 private def callG (tv : String) : Core.Statement :=
-  Core.Statement.assert "callG"
+  Core.Statement.check "callG"
     (LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"g", ()⟩ none)
-      [.boolConst Core.coreLoc true, .fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar tv))]) .empty
+      [.boolConst Core.coreLoc true, .read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar tv))]) .empty
 
 /-- `var t : Sequence tv := Sequence.select(s, 0)` with
     `s : Sequence (Sequence tv)`. -/
 private def selectHead (tv : String) : Core.Statement :=
   Core.Statement.init ⟨"t", ()⟩ (.forAll [] (Core.seqTy (.ftvar tv)))
     (.det (LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
-      [.fvar Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy (Core.seqTy (.ftvar tv)))),
+      [.read Core.coreLoc ⟨"s", ()⟩ (some (Core.seqTy (Core.seqTy (.ftvar tv)))),
        .intConst Core.coreLoc 0])) .empty
 
 /-- `g` and `procedure P<tv>(s : Sequence (Sequence tv), x : tv)` with body
@@ -809,8 +810,8 @@ function g<a, b> (x : a, y : b) : bool;
 type $__opaque_P_a_0;
 procedure P (s : Sequence (Sequence $__opaque_P_a_0), x : $__opaque_P_a_0)
 {
-  assert [assert_callG_calls_g_0]: x == x;
-  assert [callG]: g(true, x);
+  check [assert_callG_calls_g_0]: x == x;
+  check [callG]: g(true, x);
 };
 -/
 #guard_msgs in
@@ -827,7 +828,7 @@ function g<a, b> (x : a, y : b) : bool;
 type $__opaque_P_a_0;
 procedure P (s : Sequence (Sequence $__opaque_P_a_0), x : $__opaque_P_a_0)
 {
-  assert [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
+  check [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
   var t : Sequence $__opaque_P_a_0 := Sequence.select(s, 0);
 };
 -/
@@ -846,9 +847,9 @@ function g<a, b> (x : a, y : b) : bool;
 type $__opaque_P_c_0;
 procedure P (s : Sequence (Sequence $__opaque_P_c_0), x : $__opaque_P_c_0)
 {
-  assert [assert_callG_calls_g_0]: x == x;
-  assert [callG]: g(true, x);
-  assert [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
+  check [assert_callG_calls_g_0]: x == x;
+  check [callG]: g(true, x);
+  check [init_calls_Sequence.select_0]: int.le(0, 0) && int.lt(0, Sequence.length(s));
   var t : Sequence $__opaque_P_c_0 := Sequence.select(s, 0);
 };
 -/
@@ -870,13 +871,13 @@ private def hFunc : Core.Function :=
     output := .bool
     preconditions :=
       [⟨.app Core.coreLoc (.op Core.coreLoc ⟨"k", ()⟩ (some (.arrow (LMonoTy.ftvar "b") .bool)))
-          (.fvar Core.coreLoc ⟨"y", ()⟩ none), Core.coreLoc⟩] }
+          (.read Core.coreLoc ⟨"y", ()⟩ none), Core.coreLoc⟩] }
 
 /-- `k`, `h` and `procedure P<tv>(x : tv)` with body
     `assert forall y : int :: h(x, y)`, where `y` carries no annotation. -/
 private def forallHPgm (tv : String) : Core.Program :=
   let callH := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"h", ()⟩ none)
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv)), .bvar Core.coreLoc 0]
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv)), .bvar Core.coreLoc 0]
   { decls := [
     .func kFunc .empty,
     .func hFunc .empty,
@@ -886,7 +887,7 @@ private def forallHPgm (tv : String) : Core.Program :=
                         outputs := [] }
             spec := { preconditions := [], postconditions := [] }
             body := .structured
-              [Core.Statement.assert "forallH" (LExpr.all Core.coreLoc "y" (some .int) callH)
+              [Core.Statement.check "forallH" (LExpr.all Core.coreLoc "y" (some .int) callH)
                 .empty] false }
       .empty] }
 
@@ -904,8 +905,8 @@ function h<a, b> (x : a, y : b) : bool;
 type $__opaque_P_b_0;
 procedure P (x : $__opaque_P_b_0)
 {
-  assert [assert_forallH_calls_h_0]: forall y : int :: k(y);
-  assert [forallH]: forall y : int :: h(x, y);
+  check [assert_forallH_calls_h_0]: forall y : int :: k(y);
+  check [forallH]: forall y : int :: h(x, y);
 };
 -/
 #guard_msgs in
@@ -925,8 +926,8 @@ function h<a, b> (x : a, y : b) : bool;
 type $__opaque_P_$__precond_1_0;
 procedure P (x : $__opaque_P_$__precond_1_0)
 {
-  assert [assert_forallH_calls_h_0]: forall y : int :: k(y);
-  assert [forallH]: forall y : int :: h(x, y);
+  check [assert_forallH_calls_h_0]: forall y : int :: k(y);
+  check [forallH]: forall y : int :: h(x, y);
 };
 -/
 #guard_msgs in
@@ -952,7 +953,7 @@ private def phFunc : Core.Function :=
 private def phantomPrecondPgm : Core.Program :=
   let tv := "$__precond_1"
   let callPh := LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"ph", ()⟩ none)
-    [.fvar Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
+    [.read Core.coreLoc ⟨"x", ()⟩ (some (LMonoTy.ftvar tv))]
   { decls := [
     .func kFunc .empty,
     .func phFunc .empty,
@@ -961,7 +962,7 @@ private def phantomPrecondPgm : Core.Program :=
                         inputs := [(⟨"x", ()⟩, .ftvar tv)]
                         outputs := [] }
             spec := { preconditions := [], postconditions := [] }
-            body := .structured [Core.Statement.assert "callPh" callPh .empty] false }
+            body := .structured [Core.Statement.check "callPh" callPh .empty] false }
       .empty] }
 
 -- The phase warns and names `ph`'s undetermined `b` `$__precond_1_1`, apart from `P`'s type
@@ -974,8 +975,8 @@ function k<c> (z : c) : bool;
 function ph<a, b> (x : a) : bool;
 procedure P<$__precond_1> (x : $__precond_1)
 {
-  assert [assert_callPh_calls_ph_0]: forall y : $__precond_1_1 :: k(y);
-  assert [callPh]: ph(x);
+  check [assert_callPh_calls_ph_0]: forall y : $__precond_1_1 :: k(y);
+  check [callPh]: ph(x);
 };
 -/
 #guard_msgs in
@@ -1048,7 +1049,7 @@ function k<c> (z : c) : bool;
 function f<a> (x : int) : a;
 procedure P<a> ()
 {
-  assert [init_calls_f_0]: forall y : a :: k(y);
+  check [init_calls_f_0]: forall y : a :: k(y);
   var t : a := f(0);
 };
 -/
@@ -1067,7 +1068,7 @@ function k<c> (z : c) : bool;
 function f<a> (x : int) : a;
 procedure P<c> ()
 {
-  assert [init_calls_f_0]: forall y : c :: k(y);
+  check [init_calls_f_0]: forall y : c :: k(y);
   var t : c := f(0);
 };
 -/
@@ -1218,6 +1219,190 @@ function g<b> (@[cases] ys : MyList b, k : int) : int
 #guard_msgs in
 #eval (Std.format (transformProgram guardedRecBlockPgm))
 
+/-! ### A precondition that calls a function of its own block
+
+`headOr`'s precondition `0 <= len(l)` calls `len`, a function of `headOr`'s block, but `len`
+unfolds only at smaller arguments, so the guard is the plain precondition. `f`'s precondition
+`f(l) == 0` calls `f` at its own argument, which the partial evaluator would unfold again at
+each unfolding of `f`, so `f`'s guard is `PrecondElim.lazyGuard`'s
+`forall _ : bool :: f(l) == 0`, whose binder keeps the evaluator out. `g`'s precondition calls
+`g` only at `L..tl(l)`, a strict subterm of a constructor argument, so its guard is plain.
+`h`'s precondition calls `h` at `L..tl(Cons(0, l))`, which evaluates to `l`, and `k`'s at
+`tl2(l)`, which is smaller but not a selector chain applied to `l`, so both guards are lazy. -/
+
+def blockCallInPrePgm :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+function tl2 (l : L) : L { if L..isNil(l) then l else L..tl(l) }
+
+rec function len (@[cases] l : L) : int
+{
+  if L..isNil(l) then 0 else int.add(1, len(L..tl(l)))
+}
+function headOr (@[cases] l : L, d : int) : int
+  requires [headOr_pre]: int.le(0, len(l));
+{
+  if L..isNil(l) then d else L..hd(l)
+};
+
+rec function f (@[cases] l : L) : int
+  requires [f_pre]: f(l) == 0;
+{
+  int.add(f(l), 1)
+};
+
+rec function g (@[cases] l : L) : int
+  requires [g_pre]: if L..isNil(l) then true else int.le(0, g(L..tl(l)));
+{
+  if L..isNil(l) then 0 else g(L..tl(l))
+};
+
+rec function h (@[cases] l : L) : int
+  requires [h_pre]: int.le(0, h(L..tl(Cons(0, l))));
+{
+  if L..isNil(l) then 0 else h(L..tl(l))
+};
+
+rec function k (@[cases] l : L) : int
+  requires [k_pre]: if L..isNil(l) then true else int.le(0, k(tl2(l)));
+{
+  if L..isNil(l) then 0 else k(L..tl(l))
+};
+
+#end
+
+/-- info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype L {
+  Nil(),
+  Cons(hd : int, tl : L)
+};
+lemma [tl2_body_calls_L..tl_0] (l : L): !(L..isNil(l)) ==> L..isCons(l);
+function tl2 (l : L) : L {
+  if L..isNil(l) then l else L..tl(l)
+}
+lemma [len_body_calls_L..tl_0] (l : L): !(L..isNil(l)) ==> L..isCons(l);
+lemma [headOr_body_calls_L..hd_0] (l : L, d : int, len_fn : (L -> int)): int.le(0, len_fn(l)) ==> !(L..isNil(l)) ==> L..isCons(l);
+function headOr$unguarded (l : L, d : int) : int;
+rec function len (@[cases] l : L) : int
+{
+  if L..isNil(l) then 0 else int.add(1, len(L..tl(l)))
+}
+function headOr (@[cases] l : L, d : int) : int
+{
+  if int.le(0, len(l)) then if L..isNil(l) then d else L..hd(l) else headOr$unguarded(l, d)
+};
+lemma [f_precond_calls_f_0] (l : L, f_fn : (L -> int)): f_fn(l) == 0;
+lemma [f_body_calls_f_0] (l : L, f_fn : (L -> int)): f_fn(l) == 0 ==> f_fn(l) == 0;
+function f$unguarded (l : L) : int;
+rec function f (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: f(l) == 0 then int.add(f(l), 1) else f$unguarded(l)
+};
+lemma [g_precond_calls_L..tl_0] (l : L): !(L..isNil(l)) ==> L..isCons(l);
+lemma [g_precond_calls_g_1] (l : L, g_fn : (L -> int)): !(L..isNil(l)) ==> (if L..isNil(L..tl(l)) then true else int.le(0, g_fn(L..tl(L..tl(l)))));
+lemma [g_body_calls_L..tl_0] (l : L, g_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, g_fn(L..tl(l)))) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [g_body_calls_g_1] (l : L, g_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, g_fn(L..tl(l)))) ==> !(L..isNil(l)) ==> (if L..isNil(L..tl(l)) then true else int.le(0, g_fn(L..tl(L..tl(l)))));
+function g$unguarded (l : L) : int;
+rec function g (@[cases] l : L) : int
+{
+  if if L..isNil(l) then true else int.le(0, g(L..tl(l))) then if L..isNil(l) then 0 else g(L..tl(l)) else g$unguarded(l)
+};
+lemma [h_precond_calls_L..tl_0] (l : L): L..isCons(Cons(0, l));
+lemma [h_precond_calls_h_1] (l : L, h_fn : (L -> int)): int.le(0, h_fn(L..tl(Cons(0, L..tl(Cons(0, l))))));
+lemma [h_body_calls_L..tl_0] (l : L, h_fn : (L -> int)): int.le(0, h_fn(L..tl(Cons(0, l)))) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [h_body_calls_h_1] (l : L, h_fn : (L -> int)): int.le(0, h_fn(L..tl(Cons(0, l)))) ==> !(L..isNil(l)) ==> int.le(0, h_fn(L..tl(Cons(0, L..tl(l)))));
+function h$unguarded (l : L) : int;
+rec function h (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: int.le(0, h(L..tl(Cons(0, l)))) then if L..isNil(l) then 0 else h(L..tl(l)) else h$unguarded(l)
+};
+lemma [k_precond_calls_k_0] (l : L, k_fn : (L -> int)): !(L..isNil(l)) ==> (if L..isNil(tl2(l)) then true else int.le(0, k_fn(tl2(tl2(l)))));
+lemma [k_body_calls_L..tl_0] (l : L, k_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, k_fn(tl2(l)))) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [k_body_calls_k_1] (l : L, k_fn : (L -> int)): (if L..isNil(l) then true else int.le(0, k_fn(tl2(l)))) ==> !(L..isNil(l)) ==> (if L..isNil(L..tl(l)) then true else int.le(0, k_fn(tl2(L..tl(l)))));
+function k$unguarded (l : L) : int;
+rec function k (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: (if L..isNil(l) then true else int.le(0, k(tl2(l)))) then if L..isNil(l) then 0 else k(L..tl(l)) else k$unguarded(l)
+};-/
+#guard_msgs in
+#eval (Std.format (transformProgram blockCallInPrePgm))
+
+/-! ### Chains through preconditions
+
+Only the calls of bodies are bounded by the termination check and the `decreases` measures.
+`a`'s precondition calls `a` at `n + 1`; a call of a function without a `@[cases]` parameter
+is not shrinking in a precondition, so `a`'s guard is lazy. `f`'s precondition calls `g` at
+`L..tl(l)`, which shrinks, and `g`'s calls `f` at `Cons(0, m)`, which does not; a shrinking
+call in a precondition continues the chain, so both guards are lazy. -/
+
+def preChainPgm :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+rec function a (n : int) : int
+  requires [a_pre]: int.le(0, a(int.add(n, 1)));
+  decreases n
+{
+  if int.le(n, 0) then 0 else int.add(1, a(int.sub(n, 1)))
+};
+
+rec function f (@[cases] l : L) : int
+  requires [f_pre]: int.le(0, g(L..tl(l)));
+{
+  g(L..tl(l))
+}
+function g (@[cases] m : L) : int
+  requires [g_pre]: int.le(0, f(Cons(0, m)));
+{
+  0
+};
+
+#end
+
+/-- info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype L {
+  Nil(),
+  Cons(hd : int, tl : L)
+};
+lemma [a_precond_calls_a_0] (n : int, a_fn : (int -> int)): int.le(0, a_fn(int.add(int.add(n, 1), 1)));
+lemma [a_body_calls_a_0] (n : int, a_fn : (int -> int)): int.le(0, a_fn(int.add(n, 1))) ==> !(int.le(n, 0)) ==> int.le(0, a_fn(int.add(int.sub(n, 1), 1)));
+function a$unguarded (n : int) : int;
+rec function a (n : int) : int
+decreases n
+  {
+  if forall $__lazyGuard : bool :: int.le(0, a(int.add(n, 1))) then if int.le(n, 0) then 0 else int.add(1, a(int.sub(n, 1))) else a$unguarded(n)
+};
+lemma [f_precond_calls_L..tl_0] (l : L): L..isCons(l);
+lemma [f_precond_calls_g_1] (l : L, f_fn : (L -> int)): int.le(0, f_fn(Cons(0, L..tl(l))));
+lemma [f_body_calls_L..tl_0] (l : L, g_fn : (L -> int)): int.le(0, g_fn(L..tl(l))) ==> L..isCons(l);
+lemma [f_body_calls_g_1] (l : L, g_fn : (L -> int), f_fn : (L -> int)): int.le(0, g_fn(L..tl(l))) ==> int.le(0, f_fn(Cons(0, L..tl(l))));
+lemma [g_precond_calls_f_0] (m : L, g_fn : (L -> int)): int.le(0, g_fn(L..tl(Cons(0, m))));
+function f$unguarded (l : L) : int;
+function g$unguarded (m : L) : int;
+rec function f (@[cases] l : L) : int
+{
+  if forall $__lazyGuard : bool :: int.le(0, g(L..tl(l))) then g(L..tl(l)) else f$unguarded(l)
+}
+function g (@[cases] m : L) : int
+{
+  if forall $__lazyGuard : bool :: int.le(0, f(Cons(0, m))) then 0 else g$unguarded(m)
+};-/
+#guard_msgs in
+#eval (Std.format (transformProgram preChainPgm))
+
 /-! ### Partial functions in a CFG body
 
 A call in a block command gets its precondition check right before the command; a call in a
@@ -1250,9 +1435,9 @@ spec {
   requires [b_ok]: int.gt(int.safeDiv(10, b), 0);
   } cfg entry {
   entry: {
-    assert [set_r_calls_Int.SafeDiv_0]: !(a == 0);
+    check [set_r_calls_Int.SafeDiv_0]: !(a == 0);
     r := int.safeDiv(10, a);
-    assert [branch_cond_calls_Int.SafeDiv_0]: !(b == 0);
+    check [branch_cond_calls_Int.SafeDiv_0]: !(b == 0);
     branch (int.gt(int.safeDiv(r, b), 0)) goto pos else goto done;
   }
   pos: {
@@ -1319,7 +1504,7 @@ procedure Identity<T> (x : T, out y : T)
 };
 procedure Caller (a : int, out m : int)
 {
-  assert [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
+  check [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
   call Identity(int.safeDiv(10, a), out m);
 };
 -/
@@ -1336,7 +1521,7 @@ procedure Identity<T> (x : T, out y : T)
 procedure Caller (a : int, out m : int)
 cfg entry {
   entry: {
-    assert [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
+    check [call_Identity_arg_calls_Int.SafeDiv_0]: !(a == 0);
     call Identity(int.safeDiv(10, a), out m);
     return;
   }
@@ -1360,7 +1545,7 @@ function f(x : int) : int
 { int.safeDiv(10, x) }
 
 procedure P(y : int) {
-  assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+  check [f_body_calls_Int.SafeDiv_0]: y == 2;
 };
 
 #end
@@ -1377,7 +1562,7 @@ function f (x : int) : int {
 }
 procedure P (y : int)
 {
-  assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+  check [f_body_calls_Int.SafeDiv_0]: y == 2;
 };
 -/
 #guard_msgs in
@@ -1396,7 +1581,7 @@ function f(x : int) : int
 
 procedure P(y : int) {
   if (int.gt(y, 0)) {
-    assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+    check [f_body_calls_Int.SafeDiv_0]: y == 2;
   }
 };
 
@@ -1415,7 +1600,7 @@ function f (x : int) : int {
 procedure P (y : int)
 {
   if (int.gt(y, 0)) {
-    assert [f_body_calls_Int.SafeDiv_0]: y == 2;
+    check [f_body_calls_Int.SafeDiv_0]: y == 2;
   }
 };
 -/
@@ -1638,12 +1823,12 @@ info: program Core;
 
 procedure A (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0]: !(a == 0);
   var z : int := int.safeDiv(1, a);
 };
 procedure B (b : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(b == 0);
+  check [init_calls_Int.SafeDiv_0]: !(b == 0);
   var w : int := int.safeDiv(1, b);
 };
 -/
@@ -1659,7 +1844,7 @@ def taggedCheckPgm :=
 program Core;
 
 procedure P(y : int) {
-  @[wellFormednessCheck] assert [mine]: y == 2;
+  @[wellFormednessCheck] check [mine]: y == 2;
 };
 
 #end
@@ -1672,7 +1857,7 @@ info: program Core;
 
 procedure P (y : int)
 {
-  assert [mine]: y == 2;
+  check [mine]: y == 2;
 };
 -/
 #guard_msgs in
@@ -1739,7 +1924,7 @@ program Core;
 
 procedure P(a : int) {
   var z : int := int.safeDiv(1, a);
-  assert [init_calls_Int.SafeDiv_0]: a == a;
+  check [init_calls_Int.SafeDiv_0]: a == a;
 };
 
 #end
@@ -1749,9 +1934,9 @@ info: program Core;
 
 procedure P (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
   var z : int := int.safeDiv(1, a);
-  assert [init_calls_Int.SafeDiv_0]: a == a;
+  check [init_calls_Int.SafeDiv_0]: a == a;
 };
 -/
 #guard_msgs in
@@ -1783,7 +1968,7 @@ info: program Core;
 
 procedure P (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
   var z : int := int.safeDiv(1, a);
   var i : int := 0;
   while (int.lt(i, a))
@@ -1808,7 +1993,7 @@ program Core;
 procedure P(a : int)
 cfg entry {
   entry: { var z : int := int.safeDiv(1, a);
-    assert [init_calls_Int.SafeDiv_0]: a == a; return; }
+    check [init_calls_Int.SafeDiv_0]: a == a; return; }
 };
 
 #end
@@ -1819,9 +2004,9 @@ info: program Core;
 procedure P (a : int)
 cfg entry {
   entry: {
-    assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+    check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
     var z : int := int.safeDiv(1, a);
-    assert [init_calls_Int.SafeDiv_0]: a == a;
+    check [init_calls_Int.SafeDiv_0]: a == a;
     return;
   }
 };
@@ -1843,7 +2028,7 @@ program Core;
 
 procedure P(a : int) {
   var z : int := int.safeDiv(1, a);
-  assert [mine]: a == a;
+  check [mine]: a == a;
 };
 
 #end
@@ -1860,7 +2045,7 @@ private def translateInherited (t : StrataDDM.Program) : Core.Program :=
     | .cmd (.cmd (.init x ty e md)) =>
       .cmd (.cmd (.init x ty e (md.pushElem suffixedField (.switch true))))
     | .cmd (.cmd (.assert l e md)) =>
-      .cmd (.cmd (.assert l e (md.pushElem base (.switch true))))
+      .cmd (.cmd (.check l e (md.pushElem base (.switch true))))
     | s => s
   { decls := (translate t).decls.map fun
       | .proc proc md => match proc.body with
@@ -1894,7 +2079,7 @@ procedure Q(x : int) {
 procedure P(a : int)
 cfg entry {
   entry: { call Q(int.safeDiv(1, a));
-    assert [mine]: a == a;
+    check [mine]: a == a;
     branch (int.gt(int.safeDiv(2, a), 0)) goto done else goto done; }
   done: { return; }
 };
@@ -1912,8 +2097,8 @@ private def translateInheritedCfg (onCall onBranch : Bool) (t : StrataDDM.Progra
     | .call f tys args md => .call f tys args (if onCall then suffixed md else md)
     | .cmd (.assert l e md) => .cmd (.assert l e (md.pushElem base (.switch true)))
     | c => c
-  let tagTransfer : Imperative.DetTransferCmd String Expression →
-      Imperative.DetTransferCmd String Expression
+  let tagTransfer : Imperative.TransferCmd String Expression →
+      Imperative.TransferCmd String Expression
     | .condGoto e lt lf md => .condGoto e lt lf (if onBranch then suffixed md else md)
     | t => t
   { decls := (translate t).decls.map fun
@@ -2007,8 +2192,8 @@ info: program Core;
 
 procedure P (a : int)
 {
-  assert [init_calls_Int.SafeDiv_0]: !(a == 0);
-  assert [init_calls_Int.SafeDiv_0_1]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0]: !(a == 0);
+  check [init_calls_Int.SafeDiv_0_1]: !(a == 0);
   var z : int := int.safeDiv(1, a);
 };
 -/
@@ -2034,7 +2219,7 @@ function g(x : int) : int
 procedure P(y : int)
 cfg entry {
   entry: { cover [f_body_calls_Int.SafeDiv_0]: y == 2;
-    assert [g_body_calls_Int.SafeDiv_0]: y == y; return; }
+    check [g_body_calls_Int.SafeDiv_0]: y == y; return; }
 };
 
 #end
@@ -2056,7 +2241,7 @@ procedure P (y : int)
 cfg entry {
   entry: {
     cover [f_body_calls_Int.SafeDiv_0]: y == 2;
-    assert [g_body_calls_Int.SafeDiv_0]: y == y;
+    check [g_body_calls_Int.SafeDiv_0]: y == y;
     return;
   }
 };
@@ -2095,7 +2280,7 @@ const g : Sequence int;
 procedure S(out r : int)
 {
   r := Sequence.select(g, 0);
-  assert [a]: Sequence.length(Sequence.take(g, 1)) == 1;
+  check [a]: Sequence.length(Sequence.take(g, 1)) == 1;
   if (Sequence.select(g, 1) == 0) { r := int.safeDiv(r, 2); } else { }
   while (int.lt(r, Sequence.select(g, 2)))
     invariant (Sequence.select(g, 3) == 3)
@@ -2140,7 +2325,7 @@ private def unannotatedSelectPgm : Core.Program :=
             body := .structured
               [Core.Statement.set ⟨"r", ()⟩
                 (Lambda.LExpr.mkApp Core.coreLoc (.op Core.coreLoc ⟨"Sequence.select", ()⟩ none)
-                  [.fvar Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
+                  [.read Core.coreLoc ⟨"s", ()⟩ none, .intConst Core.coreLoc 0]) .empty] false }
       .empty] }
 
 /-- info: names $__precond_0_1: true, asserted: true -/
@@ -2162,13 +2347,13 @@ private def selOn (tv : String) : Core.Expression.Expr :=
   Lambda.LExpr.mkApp Core.coreLoc
     (.op Core.coreLoc ⟨"Sequence.select", ()⟩
       (some (Lambda.LMonoTy.mkArrow' (.ftvar tv) [Core.seqTy (.ftvar tv), .int])))
-    [.fvar Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
+    [.read Core.coreLoc ⟨"g", ()⟩ (some (Core.seqTy (.ftvar tv))), .intConst Core.coreLoc 5]
 
 /-- The asserts of the obligations of `selOn a`, then `r := selOn b`, in a procedure with the
     type parameters `a` and `b`: does the fact hold? -/
 private def assertedFor (a b : String) : Bool :=
   let asserts := (Core.Expression.builtinPrecondObligations [a, b] (selOn a)).map fun o =>
-    Core.Statement.assert "pre" o .empty
+    Core.Statement.check "pre" o .empty
   Core.Statements.builtinPrecondsAsserted [a, b] {}
     (asserts ++ [Core.Statement.set ⟨"r", ()⟩ (selOn b) .empty])
 
@@ -2192,7 +2377,7 @@ private def assertedFor (a b : String) : Bool :=
       let body : Core.Procedure.Body := match pr.body with
         | .structured (_ :: ss) o => .structured ss o
         | .cfg g o => .cfg { g with blocks := g.blocks.map fun
-            ((l, b) : String × Imperative.DetBlock String Core.Command Core.Expression) =>
+            ((l, b) : String × Imperative.BasicBlock String Core.Command Core.Expression) =>
               (l, { b with cmds := b.cmds.drop 1 }) } o
         | b => b
       { decls := [Core.Decl.proc { pr with body := body } md] }
@@ -2281,13 +2466,13 @@ datatype List {
 };
 procedure pop$$wf (xs : List, h : int, xs_old : List)
 {
-  assert [pop_pre_long_calls_List..tail_0]: List..isCons(xs_old) ==> List..isCons(xs_old);
+  check [pop_pre_long_calls_List..tail_0]: List..isCons(xs_old) ==> List..isCons(xs_old);
   assume [long]: List..isCons(xs_old) && List..isCons(List..tail(xs_old));
-  assert [pop_post_popped_calls_List..tail_0]: List..isCons(xs_old);
+  check [pop_post_popped_calls_List..tail_0]: List..isCons(xs_old);
   assume [popped]: xs == List..tail(xs_old);
-  assert [pop_post_h_is_head_calls_List..head_0]: List..isCons(xs_old);
+  check [pop_post_h_is_head_calls_List..head_0]: List..isCons(xs_old);
   assume [h_is_head]: h == List..head(xs_old);
-  assert [pop_post_next_pos_calls_List..head_0]: List..isCons(xs);
+  check [pop_post_next_pos_calls_List..head_0]: List..isCons(xs);
 };
 procedure pop (inout xs : List, out h : int)
 spec {
@@ -2300,7 +2485,7 @@ spec {
 };
 procedure main$$wf (ys : List, r : int, ys_old : List)
 {
-  assert [main_pre_ys_long_calls_List..tail_0]: List..isCons(ys_old) ==> List..isCons(ys_old);
+  check [main_pre_ys_long_calls_List..tail_0]: List..isCons(ys_old) ==> List..isCons(ys_old);
 };
 procedure main (inout ys : List, out r : int)
 spec {
@@ -2619,7 +2804,7 @@ program Core;
 procedure q$$wf<a> (s : Sequence a, i : int, r : a)
 {
   assume [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
-  assert [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  check [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
 };
 procedure q<a> (s : Sequence a, i : int, out r : a)
 spec {
@@ -2641,7 +2826,7 @@ type $__opaque_q$$wf_a_0;
 procedure q$$wf (s : Sequence $__opaque_q$$wf_a_0, i : int, r : $__opaque_q$$wf_a_0)
 {
   assume [inb]: int.le(0, i) && int.lt(i, Sequence.length(s));
-  assert [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
+  check [q_post_sel_calls_Sequence.select_0]: int.le(0, i) && int.lt(i, Sequence.length(s));
 };
 type $__opaque_q_a_1;
 procedure q (s : Sequence $__opaque_q_a_1, i : int, out r : $__opaque_q_a_1)
@@ -2702,7 +2887,7 @@ spec {
 
 procedure main(x : int)
 {
-  assert [pop_post_popped_calls_List..tail_0]: x == x;
+  check [pop_post_popped_calls_List..tail_0]: x == x;
 };
 
 #end
@@ -2719,7 +2904,7 @@ datatype List {
 procedure pop$$wf (xs : List, h : int, xs_old : List)
 {
   assume [long]: List..isCons(xs_old);
-  assert [pop_post_popped_calls_List..tail_0_1]: List..isCons(xs_old);
+  check [pop_post_popped_calls_List..tail_0_1]: List..isCons(xs_old);
 };
 procedure pop (inout xs : List, out h : int)
 spec {
@@ -2730,7 +2915,7 @@ spec {
 };
 procedure main (x : int)
 {
-  assert [pop_post_popped_calls_List..tail_0]: x == x;
+  check [pop_post_popped_calls_List..tail_0]: x == x;
 };
 -/
 #guard_msgs in
@@ -2995,7 +3180,7 @@ spec {
   requires [r]: int.gt(int.safeDiv(1, y), 0);
 }
 {
-  assert [h]: int.gt(int.safeDiv(2, y), 0);
+  check [h]: int.gt(int.safeDiv(2, y), 0);
 };
 
 procedure main(z : int)
@@ -3019,14 +3204,14 @@ info: program Core;
 
 procedure helper$$wf (y : int)
 {
-  assert [helper_pre_r_calls_Int.SafeDiv_0]: !(y == 0);
+  check [helper_pre_r_calls_Int.SafeDiv_0]: !(y == 0);
 };
 procedure helper (y : int)
 spec {
   requires [r]: int.gt(int.safeDiv(1, y), 0);
   } {
-  assert [assert_h_calls_Int.SafeDiv_0]: !(y == 0);
-  assert [h]: int.gt(int.safeDiv(2, y), 0);
+  check [assert_h_calls_Int.SafeDiv_0]: !(y == 0);
+  check [h]: int.gt(int.safeDiv(2, y), 0);
 };
 procedure main (z : int)
 {
@@ -3063,7 +3248,7 @@ procedure helper(y : int)
 
 procedure main(z : int)
 {
-  assert [m]: z == z;
+  check [m]: z == z;
 };
 
 #end
@@ -3132,12 +3317,12 @@ spec {
 procedure helper(y : int)
 {
   call leaf(y);
-  assert [h]: int.safeDiv(2, y) == int.safeDiv(2, y);
+  check [h]: int.safeDiv(2, y) == int.safeDiv(2, y);
 };
 
 procedure main(z : int)
 {
-  assert [m]: z == z;
+  check [m]: z == z;
 };
 
 #end
@@ -3271,6 +3456,60 @@ Result: ✅ pass
     !(names Core.VerifyOptions.default).contains "pop$$wf" &&
     !(names { Core.VerifyOptions.default with contractWF := .procedure,
                                               checkMode := .bugFinding }).contains "pop$$wf"
+
+/-! The lemma that a lazy guard denotes its precondition depends only on the standard
+axioms. -/
+
+/--
+info: 'Core.PrecondElim.lazyGuard_denote' depends on axioms: [propext, Classical.choice,
+Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms Core.PrecondElim.lazyGuard_denote
+
+/-! ### A datatype constructor named like the bodiless copy
+
+`D`, declared after `g`, has a constructor named `g$unguarded`, the name `g`'s bodiless copy
+would get. The copy is named apart from the functions the program's datatypes generate, so it
+is `g$unguarded_1`. -/
+
+def unguardedClashPgm :=
+#strata
+program Core;
+
+datatype L { Nil(), Cons(hd : int, tl : L) };
+
+rec function g (@[cases] l : L, n : int) : int
+  requires [g_pre]: int.ge(n, 0);
+{
+  if L..isNil(l) then n else g(L..tl(l), n)
+};
+
+datatype D { g$unguarded() };
+
+#end
+
+/-- info: [Strata.Core] Type checking succeeded.
+
+---
+info: program Core;
+
+datatype L {
+  Nil(),
+  Cons(hd : int, tl : L)
+};
+lemma [g_body_calls_L..tl_0] (l : L, n : int): int.ge(n, 0) ==> !(L..isNil(l)) ==> L..isCons(l);
+lemma [g_body_calls_g_1] (l : L, n : int): int.ge(n, 0) ==> !(L..isNil(l)) ==> int.ge(n, 0);
+function g$unguarded_1 (l : L, n : int) : int;
+rec function g (@[cases] l : L, n : int) : int
+{
+  if int.ge(n, 0) then if L..isNil(l) then n else g(L..tl(l), n) else g$unguarded_1(l, n)
+};
+datatype D {
+  g$unguarded()
+};-/
+#guard_msgs in
+#eval (Std.format (transformProgram unguardedClashPgm))
 
 end PrecondElimTests
 end

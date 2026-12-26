@@ -94,28 +94,30 @@ namespace Proofs
 
 /-- `LExpr.unresolved` never yields an unannotated free variable. -/
 theorem unresolved_ne_fvar_none {Tt : LExprParamsT} (et : LExprT Tt) :
-    ∀ m x, LExpr.unresolved et ≠ .fvar m x none := by
+    ∀ m x, LExpr.unresolved et ≠ .read m x none := by
   intro m x
   cases et <;>
     simp only [LExpr.unresolved, ne_eq, reduceCtorEq, not_false_eq_true,
-      LExpr.fvar.injEq, and_false]
+      LExpr.read.injEq, and_false]
   · split <;> simp
 
 omit [ToString T.IDMeta] [Hashable T.IDMeta] [Std.ToFormat T.IDMeta] [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Closing the binder `xv` in `et` removes `xv` from the free variables and
     introduces no new ones: every free variable of `varCloseT k xv et` is a free
     variable of `et` distinct from `xv`. -/
-theorem getVars_varCloseT_subset (k : Nat) (xv : T.Identifier) (et : LExprT T.mono)
+theorem getVars_varCloseT_subset (k : Nat) (xv : T.Identifier) (et : LExprTM T)
     (id : Identifier T.IDMeta)
     (h : id ∈ LExpr.getVars (LExpr.varCloseT k xv et)) :
     id ∈ LExpr.getVars et ∧ id ≠ xv := by
   induction et generalizing k with
-  | const | op | bvar => simp [LExpr.varCloseT, LExpr.getVars] at h
-  | fvar m y yty =>
+  | const | op | bvar => simp [LExpr.varCloseT] at h
+  | read m y yty =>
     simp only [LExpr.varCloseT] at h
     split at h
-    · rename_i heq; simp [LExpr.getVars] at h
-    · rename_i hne; simp only [LExpr.getVars, List.mem_singleton] at h ⊢
+    · rename_i heq; simp at h
+    · rename_i hne
+      simp only [LExpr.getVars, LocShape.vars, LocShape.children, List.attach_nil, List.flatMap_nil,
+        List.append_nil, List.mem_cons, List.not_mem_nil, or_false, ne_eq] at h ⊢
       subst h
       refine ⟨rfl, fun hc => hne ?_⟩
       subst hc; exact beq_self_eq_true _
@@ -148,10 +150,12 @@ theorem getVars_varCloseT_subset (k : Nat) (xv : T.Identifier) (et : LExprT T.mo
 theorem getVars_unresolved {Tt : LExprParamsT} (et : LExprT Tt) :
     LExpr.getVars (LExpr.unresolved et) = LExpr.getVars et := by
   induction et with
-  | const | op | bvar | fvar => rfl
+  | const | op | bvar | read =>
+    first | (simp [LExpr.unresolved]; done) |
+      (simp [LExpr.unresolved, LExpr.getVars, LocShape.vars, LocShape.children]; done)
   | abs m name ty e ih =>
     simp only [LExpr.unresolved]
-    split <;> simp [LExpr.getVars, ih]
+    split <;> simp [ih]
   | quant m qk name ty tr e ih_tr ih_e =>
     simp only [LExpr.unresolved, LExpr.getVars, ih_tr, ih_e]
   | app m e1 e2 ih1 ih2 => simp only [LExpr.unresolved, LExpr.getVars, ih1, ih2]
@@ -254,10 +258,12 @@ theorem typeBoundVar_knownVars_reverse
 
 /-- `getVars` is invariant under `replaceMetadata` (only metadata changes). -/
 theorem getVars_replaceMetadata {Tt : LExprParamsT} {NewMeta : Type}
-    (e : LExpr Tt) (f : Tt.base.Metadata → NewMeta) :
-    LExpr.getVars (LExpr.replaceMetadata e f) = LExpr.getVars e := by
+    (e : LExprId Tt) (f : Tt.base.Metadata → NewMeta) :
+    LExpr.getVars (T := ⟨⟨NewMeta, Tt.base.IDMeta⟩, Tt.TypeType⟩) (LExpr.replaceMetadata e f) = LExpr.getVars e := by
   induction e with
-  | const | op | bvar | fvar => rfl
+  | const | op | bvar | read =>
+    first | (simp [LExpr.replaceMetadata]; done) |
+      (simp [LExpr.replaceMetadata, LExpr.getVars, LocShape.vars, LocShape.children]; done)
   | abs m name ty e ih => simp only [LExpr.replaceMetadata, LExpr.getVars, ih]
   | quant m qk name ty tr e ih_tr ih_e => simp only [LExpr.replaceMetadata, LExpr.getVars, ih_tr, ih_e]
   | app m e1 e2 ih1 ih2 => simp only [LExpr.replaceMetadata, LExpr.getVars, ih1, ih2]
@@ -266,10 +272,12 @@ theorem getVars_replaceMetadata {Tt : LExprParamsT} {NewMeta : Type}
 
 /-- `getOps` is invariant under `replaceMetadata` (only metadata changes). -/
 theorem getOps_replaceMetadata {Tt : LExprParamsT} {NewMeta : Type}
-    (e : LExpr Tt) (f : Tt.base.Metadata → NewMeta) :
-    LExpr.getOps (LExpr.replaceMetadata e f) = LExpr.getOps e := by
+    (e : LExprId Tt) (f : Tt.base.Metadata → NewMeta) :
+    LExpr.getOps (T := ⟨⟨NewMeta, Tt.base.IDMeta⟩, Tt.TypeType⟩) (LExpr.replaceMetadata e f) = LExpr.getOps e := by
   induction e with
-  | const | op | bvar | fvar => rfl
+  | const | op | bvar | read =>
+    first | (simp [LExpr.replaceMetadata]; done) |
+      (simp [LExpr.replaceMetadata, LExpr.getOps, LocShape.children]; done)
   | abs m name ty e ih => simp only [LExpr.replaceMetadata, LExpr.getOps, ih]
   | quant m qk name ty tr e ih_tr ih_e =>
     simp only [LExpr.replaceMetadata, LExpr.getOps, ih_tr, ih_e]
@@ -282,10 +290,12 @@ theorem getOps_replaceMetadata {Tt : LExprParamsT} {NewMeta : Type}
 
 /-- `getConsts` ignores metadata: it is invariant under `replaceMetadata`. -/
 theorem getConsts_replaceMetadata {Tt : LExprParamsT} {NewMeta : Type}
-    (e : LExpr Tt) (f : Tt.base.Metadata → NewMeta) :
-    LExpr.getConsts (LExpr.replaceMetadata e f) = LExpr.getConsts e := by
+    (e : LExprId Tt) (f : Tt.base.Metadata → NewMeta) :
+    LExpr.getConsts (T := ⟨⟨NewMeta, Tt.base.IDMeta⟩, Tt.TypeType⟩) (LExpr.replaceMetadata e f) = LExpr.getConsts e := by
   induction e with
-  | const | op | bvar | fvar => rfl
+  | const | op | bvar | read =>
+    first | (simp [LExpr.replaceMetadata]; done) |
+      (simp [LExpr.replaceMetadata, LExpr.getConsts, LocShape.children]; done)
   | abs m name ty e ih =>
     simp only [LExpr.replaceMetadata, LExpr.getConsts, ih]
   | quant m qk name ty tr e ih_tr ih_e =>
@@ -299,7 +309,7 @@ theorem getConsts_replaceMetadata {Tt : LExprParamsT} {NewMeta : Type}
 
 omit [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta] [Std.ToFormat T.IDMeta] [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- `getVars` is invariant under `applySubstT` (only type annotations change). -/
-theorem getVars_applySubstT (et : LExprT T.mono) (S : Subst) :
+theorem getVars_applySubstT (et : LExprTM T) (S : Subst) :
     LExpr.getVars (LExpr.applySubstT et S) = LExpr.getVars et := by
   unfold LExpr.applySubstT
   exact getVars_replaceMetadata et _
@@ -308,7 +318,7 @@ omit [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
   [Std.ToFormat T.IDMeta] [HasGen T.IDMeta] [Std.ToFormat (LFunc T)]
   [Std.ToFormat T.Metadata] in
 /-- `getOps` is invariant under `applySubstT` (only type annotations change). -/
-theorem getOps_applySubstT (et : LExprT T.mono) (S : Subst) :
+theorem getOps_applySubstT (et : LExprTM T) (S : Subst) :
     LExpr.getOps (LExpr.applySubstT et S) = LExpr.getOps et := by
   unfold LExpr.applySubstT
   exact getOps_replaceMetadata et _
@@ -318,7 +328,7 @@ omit [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
   [Std.ToFormat T.Metadata] in
 /-- `getConsts` is invariant under `applySubstT`, which only changes
     annotations. -/
-theorem getConsts_applySubstT (et : LExprT T.mono) (S : Subst) :
+theorem getConsts_applySubstT (et : LExprTM T) (S : Subst) :
     LExpr.getConsts (LExpr.applySubstT et S) = LExpr.getConsts et := by
   unfold LExpr.applySubstT
   exact getConsts_replaceMetadata et _
@@ -326,25 +336,25 @@ theorem getConsts_applySubstT (et : LExprT T.mono) (S : Subst) :
 omit [ToString T.IDMeta] [Hashable T.IDMeta] [Std.ToFormat T.IDMeta]
   [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Closing a variable into a bound variable does not change the operators. -/
-theorem getOps_varCloseT (k : Nat) (xv : T.Identifier) (et : LExprT T.mono) :
+theorem getOps_varCloseT (k : Nat) (xv : T.Identifier) (et : LExprTM T) :
     LExpr.getOps (LExpr.varCloseT k xv et) = LExpr.getOps et := by
   induction et generalizing k with
-  | fvar m y yty =>
+  | read m y yty =>
     simp only [LExpr.varCloseT]
-    split <;> rfl
-  | _ => simp_all [LExpr.varCloseT, LExpr.getOps]
+    split <;> simp
+  | _ => simp_all [LExpr.varCloseT]
 
 omit [ToString T.IDMeta] [Hashable T.IDMeta] [Std.ToFormat T.IDMeta]
   [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Closing a variable into a bound variable does not change the constants. -/
 theorem getConsts_varCloseT (k : Nat) (xv : T.Identifier)
-    (et : LExprT T.mono) :
+    (et : LExprTM T) :
     LExpr.getConsts (LExpr.varCloseT k xv et) = LExpr.getConsts et := by
   induction et generalizing k with
-  | fvar m y yty =>
+  | read m y yty =>
     simp only [LExpr.varCloseT]
-    split <;> rfl
-  | _ => simp_all [LExpr.varCloseT, LExpr.getConsts]
+    split <;> simp
+  | _ => simp_all [LExpr.varCloseT]
 
 /-- `LExpr.unresolved` does not change the constants. -/
 theorem getConsts_unresolved {Tt : LExprParamsT} (et : LExprT Tt) :
@@ -352,8 +362,8 @@ theorem getConsts_unresolved {Tt : LExprParamsT} (et : LExprT Tt) :
   induction et with
   | abs m name ty e ih =>
     simp only [LExpr.unresolved]
-    split <;> simp [LExpr.getConsts, ih]
-  | _ => simp_all [LExpr.unresolved, LExpr.getConsts]
+    split <;> simp [ih]
+  | _ => simp_all [LExpr.unresolved]
 
 /-- `LExpr.unresolved` does not change the operators. -/
 theorem getOps_unresolved {Tt : LExprParamsT} (et : LExprT Tt) :
@@ -361,8 +371,8 @@ theorem getOps_unresolved {Tt : LExprParamsT} (et : LExprT Tt) :
   induction et with
   | abs m name ty e ih =>
     simp only [LExpr.unresolved]
-    split <;> simp [LExpr.getOps, ih]
-  | _ => simp_all [LExpr.unresolved, LExpr.getOps]
+    split <;> simp [ih]
+  | _ => simp_all [LExpr.unresolved]
 
 /-- The `LExpr` form of a typed expression annotates every operator, free
     variable and quantifier. -/
@@ -379,24 +389,24 @@ omit [ToString T.IDMeta] [Hashable T.IDMeta] [Std.ToFormat T.IDMeta]
 /-- Closing a variable into a bound variable keeps the annotated operators of
     the `LExpr` form. -/
 theorem opAnnots_unresolved_varCloseT
-    (k : Nat) (xv : T.Identifier) (et : LExprT T.mono) :
+    (k : Nat) (xv : T.Identifier) (et : LExprTM T) :
     LExpr.opAnnots (LExpr.unresolved (LExpr.varCloseT k xv et)) =
       LExpr.opAnnots (LExpr.unresolved et) := by
   induction et generalizing k with
-  | fvar m y yty =>
+  | read m y yty =>
     simp only [LExpr.varCloseT]
-    split <;> rfl
+    split <;> simp [LExpr.unresolved]
   | abs m name ty e ih =>
     simp only [LExpr.varCloseT, LExpr.unresolved]
-    split <;> simp [LExpr.opAnnots, ih]
-  | _ => simp_all [LExpr.varCloseT, LExpr.unresolved, LExpr.opAnnots]
+    split <;> simp [ih]
+  | _ => simp_all [LExpr.varCloseT, LExpr.unresolved]
 
 omit [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
   [Std.ToFormat T.IDMeta] [HasGen T.IDMeta] [Std.ToFormat (LFunc T)]
   [Std.ToFormat T.Metadata] in
 /-- Substituting into the type annotations substitutes into the annotation of
     each annotated operator of the `LExpr` form. -/
-theorem opAnnots_unresolved_applySubstT (et : LExprT T.mono) (S : Subst) :
+theorem opAnnots_unresolved_applySubstT (et : LExprTM T) (S : Subst) :
     LExpr.opAnnots (LExpr.unresolved (LExpr.applySubstT et S)) =
       (LExpr.opAnnots (LExpr.unresolved et)).map
         (fun p => (p.1, LMonoTy.subst S p.2)) := by
@@ -404,15 +414,15 @@ theorem opAnnots_unresolved_applySubstT (et : LExprT T.mono) (S : Subst) :
   induction et with
   | abs m name ty e ih =>
     simp only [LExpr.replaceMetadata, LExpr.unresolved]
-    split <;> split <;> simp_all [LExpr.opAnnots]
-  | _ => simp_all [LExpr.replaceMetadata, LExpr.unresolved, LExpr.opAnnots]
+    split <;> split <;> simp_all
+  | _ => simp_all [LExpr.replaceMetadata, LExpr.unresolved]
 
 omit [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
   [Std.ToFormat T.IDMeta] [HasGen T.IDMeta] [Std.ToFormat (LFunc T)]
   [Std.ToFormat T.Metadata] in
 /-- Substituting into the type annotations substitutes into the annotation of
     each free variable of the `LExpr` form. -/
-theorem freeVars_unresolved_applySubstT (et : LExprT T.mono) (S : Subst) :
+theorem freeVars_unresolved_applySubstT (et : LExprTM T) (S : Subst) :
     LExpr.freeVars (LExpr.unresolved (LExpr.applySubstT et S)) =
       (LExpr.freeVars (LExpr.unresolved et)).map
         (fun p => (p.1, p.2.map (LMonoTy.subst S))) := by
@@ -420,8 +430,8 @@ theorem freeVars_unresolved_applySubstT (et : LExprT T.mono) (S : Subst) :
   induction et with
   | abs m name ty e ih =>
     simp only [LExpr.replaceMetadata, LExpr.unresolved]
-    split <;> split <;> simp_all [LExpr.freeVars]
-  | _ => simp_all [LExpr.replaceMetadata, LExpr.unresolved, LExpr.freeVars]
+    split <;> split <;> simp_all
+  | _ => simp_all [LExpr.replaceMetadata, LExpr.unresolved]
 
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Every known variable of `resolve`'s output context was already a known
@@ -501,7 +511,7 @@ variable [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
 omit [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- The recursive resolver never decreases the type-variable generator. -/
 private theorem resolveAux_tyGen_mono (C : LContext T) :
-    ∀ (e : LExpr T.mono) (Env Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    ∀ (e : LExprM T) (Env Env' : TEnv T.IDMeta) (et : LExprTM T),
       resolveAux C Env e = .ok (et, Env') →
       Env.genEnv.genState.tyGen ≤ Env'.genEnv.genState.tyGen :=
   resolveAux_preserves C
@@ -524,7 +534,7 @@ end ResolveTyGenMono
 /-- `resolve` never decreases the type-variable generator counter. -/
 theorem resolve_genState_tyGen_mono
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok (e_typed, Env')) :
     Env.genEnv.genState.tyGen ≤ Env'.genEnv.genState.tyGen := by
@@ -557,14 +567,14 @@ theorem applySubstT_absorbs {T : LExprParamsT}
     with closing a free variable into a bound variable. -/
 theorem applySubstT_varCloseT_comm {T : LExprParams}
     [DecidableEq T.IDMeta] (k : Nat) (xv : T.Identifier)
-    (et : LExprT T.mono) (S : Subst) :
+    (et : LExprTM T) (S : Subst) :
     applySubstT (LExpr.varCloseT k xv et) S =
       LExpr.varCloseT k xv (applySubstT et S) := by
   induction et generalizing k with
   | const m c => simp [applySubstT, LExpr.replaceMetadata, LExpr.varCloseT]
   | op m o ty => simp [applySubstT, LExpr.replaceMetadata, LExpr.varCloseT]
   | bvar m i => simp [applySubstT, LExpr.replaceMetadata, LExpr.varCloseT]
-  | fvar m y yty =>
+  | read m y yty =>
     simp only [applySubstT, LExpr.replaceMetadata, LExpr.varCloseT]
     split <;> simp_all [LExpr.replaceMetadata]
   | app m e1 e2 ih1 ih2 =>
@@ -594,38 +604,38 @@ omit [ToString T.IDMeta] [Hashable T.IDMeta] [Std.ToFormat T.IDMeta]
 /-- Closing a binder of a resolved expression keeps the binder annotations of
     its `LExpr` form. -/
 theorem binderAnnotations_unresolved_varCloseT (x : T.Identifier) :
-    ∀ (k : Nat) (et : LExprT T.mono),
+    ∀ (k : Nat) (et : LExprTM T),
       binderAnnotations (LExpr.unresolved (LExpr.varCloseT k x et)) =
         binderAnnotations (LExpr.unresolved et) := by
   intro k et
   induction et generalizing k <;>
     simp only [LExpr.varCloseT, LExpr.unresolved, binderAnnotations, *] <;>
-    split <;> simp only [LExpr.unresolved, binderAnnotations, *]
+    split <;> simp [LExpr.unresolved, *]
 
 omit [ToString T.IDMeta] [Hashable T.IDMeta] [Std.ToFormat T.IDMeta]
   [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] in
 /-- Closing a binder of a resolved expression adds no free-variable annotation
     to its `LExpr` form. -/
 theorem fvarAnnotations_unresolved_varCloseT_subset (x : T.Identifier) :
-    ∀ (k : Nat) (et : LExprT T.mono) (t : LMonoTy),
+    ∀ (k : Nat) (et : LExprTM T) (t : LMonoTy),
       t ∈ fvarAnnotations (LExpr.unresolved (LExpr.varCloseT k x et)) →
         t ∈ fvarAnnotations (LExpr.unresolved et) := by
   intro k et
   induction et generalizing k with
   | const _ _ | op _ _ _ | bvar _ _ => exact fun _ ht => ht
-  | fvar _ y _ =>
+  | read _ y _ =>
     intro t ht
     simp only [LExpr.varCloseT] at ht
     split at ht
     · simp only [LExpr.unresolved, fvarAnnotations, List.not_mem_nil] at ht
     · exact ht
   | abs m name ty e ih =>
-    have hfa : ∀ e' : LExprT T.mono,
+    have hfa : ∀ e' : LExprTM T,
         fvarAnnotations (LExpr.unresolved (.abs m name ty e')) =
           fvarAnnotations (LExpr.unresolved e') := by
       intro e'
       simp only [LExpr.unresolved]
-      split <;> rfl
+      split <;> simp
     intro t ht
     simp only [LExpr.varCloseT] at ht
     rw [hfa] at ht

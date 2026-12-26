@@ -25,9 +25,9 @@ procedure absentKey()
   m := mapSet(m, 1, 2);
   var x: int := mapGet(m, 7);
   var y: int := x + 0;
-  assert y == x;
-  assert mapGet(m, 7) == mapGet(m, 7);
-  assert mapGet(m, 1) == 2
+  check y == x;
+  check mapGet(m, 7) == mapGet(m, 7);
+  check mapGet(m, 1) == 2
 };
 #end
 
@@ -49,7 +49,7 @@ procedure absentComposite()
   var m: Map<int, Box> := mapEmpty();
   var a: Box := mapGet(m, 1);
   var b: Box := mapGet(m, 1);
-  assert a == b
+  check a == b
 };
 #end
 
@@ -68,8 +68,8 @@ procedure constantMaps()
 {
   var a: TotalMap int int := mapConst(1);
   var b: TotalMap int int := mapConst(2);
-  assert select(a, 0) != select(b, 0);
-  assert !(a == b)
+  check select(a, 0) != select(b, 0);
+  check !(a == b)
 };
 #end
 
@@ -86,7 +86,7 @@ procedure readsMapAtHole()
 {
   var m: TotalMap int bool := mapConst(false);
   var b: bool := select(m, <?>);
-  assert !b
+  check !b
 };
 #end
 
@@ -103,8 +103,8 @@ procedure readsMapAtHoleTwin()
 {
   var m: TotalMap int bool := mapConst(false);
   var b: bool := select(m, <?>);
-  assert b
-//^^^^^^^^ error: assertion
+  check b
+//^^^^^^^ error: assertion
 };
 #end
 
@@ -120,7 +120,7 @@ procedure readsMapAtNondetHole()
 {
   var m: TotalMap int bool := mapConst(false);
   var b: bool := select(m, <??>);
-  assert !b
+  check !b
 };
 #end
 
@@ -137,7 +137,7 @@ procedure datatypeKey()
   opaque
 {
   var m: TotalMap Color int := mapConst(0);
-  assert select(m, Red()) == 0
+  check select(m, Red()) == 0
 };
 #end
 
@@ -152,7 +152,7 @@ procedure datatypeKeyTwin()
   opaque
 {
   var m: TotalMap Color int := mapConst(0);
-  assert select(m, Red()) == 1
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion
+  check select(m, Red()) == 1
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion
 };
 #end

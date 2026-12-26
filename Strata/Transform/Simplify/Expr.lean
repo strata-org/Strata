@@ -9,6 +9,7 @@ public import Strata.Languages.Core.Function
 public import Strata.Languages.Core.Factory
 public import Strata.DL.Imperative.Cmd
 public import Strata.DL.Lambda.LExprEval
+public import Strata.DL.Lambda.LExprEvalShared
 public import Strata.Transform.FunctionInlining.CallBody
 import all Strata.DL.Lambda.LExprWFProps
 
@@ -95,7 +96,7 @@ def stripInline (carriers : List String) (fn : LFunc CoreLParams) : LFunc CoreLP
 
 def withoutInline (carriers : List String) (F : Lambda.Factory CoreLParams) :
     Lambda.Factory CoreLParams :=
-  Factory.ofArray (F.toArray.map (stripInline carriers))
+  FactoryG.ofArray (F.toArray.map (stripInline carriers))
 
 /-! ## The evaluation environments the phase folds in -/
 
@@ -146,6 +147,39 @@ def foldWith (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (x : CoreIdent
     (e : Expression.Expr) : Expression.Expr :=
   (LExpr.eval fuel stripped (Env.oneValue x v) e).fst
 
+/-- `LExpr.eval` against `stripped` at `fuel` in the environment `env`, keeping the expression. -/
+def foldIn (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (env : Lambda.Env CoreLParams)
+    (e : Expression.Expr) : Expression.Expr :=
+  (LExpr.eval fuel stripped env e).fst
+
+/-- `foldIn`, evaluating through `LExpr.evalShared`. -/
+def foldInShared (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (env : Lambda.Env CoreLParams)
+    (e : Expression.Expr) : Expression.Expr :=
+  (LExpr.evalShared fuel stripped env e).fst
+
+/-- The compiled code of `foldIn` is `foldInShared`. -/
+@[csimp] theorem foldIn_eq_foldInShared : @foldIn = @foldInShared := by
+  funext stripped fuel env e; simp only [foldIn, foldInShared, LExpr.evalShared_eq]
+
+/-- `fold`, through `foldInShared` with no values. -/
+def foldShared (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (e : Expression.Expr) :
+    Expression.Expr :=
+  foldInShared stripped fuel Env.noValues e
+
+/-- `foldWith`, through `foldInShared` with the one value. -/
+def foldWithShared (stripped : Lambda.Factory CoreLParams) (fuel : Nat) (x : CoreIdent)
+    (v : Expression.Expr) (e : Expression.Expr) : Expression.Expr :=
+  foldInShared stripped fuel (Env.oneValue x v) e
+
+/-- The compiled code of `fold` is `foldShared`. -/
+@[csimp] theorem fold_eq_foldShared : @fold = @foldShared := by
+  funext stripped fuel e; simp only [fold, foldShared, foldInShared, LExpr.evalShared_eq]
+
+/-- The compiled code of `foldWith` is `foldWithShared`. -/
+@[csimp] theorem foldWith_eq_foldWithShared : @foldWith = @foldWithShared := by
+  funext stripped fuel x v e
+  simp only [foldWith, foldWithShared, foldInShared, LExpr.evalShared_eq]
+
 /-! ## Opening a binder -/
 
 /-- The prefix of the free variables a bound variable is opened onto. -/
@@ -182,7 +216,9 @@ def underBinder (ty : Option LMonoTy) (body : Expression.Expr)
 abbrev NodeRule := Expression.Expr → Option Expression.Expr
 
 /-- Rewrites each node of `e` with the first of `rules` that applies, bottom
-    up, under binders but not in triggers. With `body`, each binder body is
+    up, under binders but not in triggers, and not in a quantifier that binds
+    `LExpr.lazyGuardBinder`, so that evaluating under binders does not unfold the function
+    that `PrecondElim.lazyGuard` guards inside its guard. With `body`, each binder body is
     opened onto a fresh variable, rewritten, and passed through `body`;
     without it, a binder body is rewritten in place, which suits rules that do
     not need closed terms and avoids opening. Also returns whether anything
@@ -190,6 +226,9 @@ abbrev NodeRule := Expression.Expr → Option Expression.Expr
 def rewriteUp (rules : List NodeRule)
     (body : Option (Expression.Expr → Expression.Expr)) (e : Expression.Expr) :
     Expression.Expr × Bool :=
+  if (match e with
+      | .quant _ _ name _ _ _ => name == Lambda.LExpr.lazyGuardBinder | _ => false) then
+    (e, false) else
   let (e', changed) : Expression.Expr × Bool := match e with
     | .quant m k name ty tr b =>
       let (b', c) := match body with
@@ -216,7 +255,7 @@ def rewriteUp (rules : List NodeRule)
       let (e1', c1) := rewriteUp rules body e1
       let (e2', c2) := rewriteUp rules body e2
       if c1 || c2 then (.eq m e1' e2', true) else (e, false)
-    | .const .. | .op .. | .bvar .. | .fvar .. => (e, false)
+    | .const .. | .op .. | .bvar .. | .read .. => (e, false)
   match rules.findSome? (· e') with
   | some v => (v, true)
   | none => (e', changed)
@@ -445,7 +484,7 @@ def trySubstWide (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
     level, closed, on the second expansion pass of `simplifyExpr`. -/
 def tryExpandRecursively (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
   let rebuilt := match e with
-    | .const _ _ | .op _ _ _ | .bvar _ _ | .fvar _ _ _ => e
+    | .const _ _ | .op _ _ _ | .bvar _ _ | .read _ _ _ => e
     | .abs _ _ _ _ | .quant _ _ _ _ _ _ => e
     | .app m f a => .app m (tryExpandRecursively ctx f) (tryExpandRecursively ctx a)
     | .eq m a b => .eq m (tryExpandRecursively ctx a) (tryExpandRecursively ctx b)
@@ -462,6 +501,69 @@ def tryExpandRecursively (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
       | (apply Prod.Lex.left; assumption)
       | (apply Prod.Lex.right; simp_wf; omega)
 
+/-- The expansion of a call's body that `tryExpandRecursively ctx` passes to `tryExpand`. -/
+private def expandBody (ctx c : Ctx) (x : Expression.Expr) : Expression.Expr :=
+  if _h : c.expandFuel < ctx.expandFuel then tryExpandRecursively c x else x
+
+open Strata.PtrCache in
+mutual
+/-- `tryExpandRecursively ctx e`, visiting each distinct subterm once, returning a node whose
+    children come back unchanged as the node itself, and expanding the body of each inlined
+    call the same way. -/
+private def expandShared (ctx : Ctx) (e : Expression.Expr) :
+    {r // r = tryExpandRecursively ctx e} :=
+  let r := (expandSharedGo ctx e).run' PtrCache.empty
+  ⟨r.output, r.h⟩
+termination_by (ctx.expandFuel, sizeOf e, 1)
+
+/-- The memoized traversal of `expandShared`. -/
+private def expandSharedGo (ctx : Ctx) (e : Expression.Expr) :
+    StateM (PtrCache (tryExpandRecursively ctx)) (Result (tryExpandRecursively ctx) e) :=
+  let body : Ctx → Expression.Expr → Expression.Expr := fun c x =>
+    if h : c.expandFuel < ctx.expandFuel then (expandShared c x).1 else x
+  have hbody : body = expandBody ctx := by
+    funext c x
+    simp only [body, expandBody]
+    split
+    · next h => exact (expandShared c x).2
+    · rfl
+  match he : e with
+  | .app m f a => do
+    let rf ← evalPtrCache f (expandSharedGo ctx f)
+    let ra ← evalPtrCache a (expandSharedGo ctx a)
+    let n := reuse2 e (LExpr.app m) f rf.output a ra.output (by rw [he])
+    pure ⟨tryExpand ctx body n.1, by rw [hbody, n.2, rf.h, ra.h, tryExpandRecursively]; rfl⟩
+  | .eq m a b => do
+    let ra ← evalPtrCache a (expandSharedGo ctx a)
+    let rb ← evalPtrCache b (expandSharedGo ctx b)
+    let n := reuse2 e (LExpr.eq m) a ra.output b rb.output (by rw [he])
+    pure ⟨tryExpand ctx body n.1, by rw [hbody, n.2, ra.h, rb.h, tryExpandRecursively]; rfl⟩
+  | .ite m c t f => do
+    let rc ← evalPtrCache c (expandSharedGo ctx c)
+    let rt ← evalPtrCache t (expandSharedGo ctx t)
+    let rf ← evalPtrCache f (expandSharedGo ctx f)
+    let n := reuse3 e (LExpr.ite m) c rc.output t rt.output f rf.output (by rw [he])
+    pure ⟨tryExpand ctx body n.1, by rw [hbody, n.2, rc.h, rt.h, rf.h, tryExpandRecursively]; rfl⟩
+  | .op m o ty => pure ⟨tryExpand ctx body e, by subst he; rw [hbody, tryExpandRecursively]; rfl⟩
+  | _ => pure ⟨tryExpandRecursively ctx e, by rw [he]⟩
+termination_by (ctx.expandFuel, sizeOf e, 0)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; assumption)
+    | (subst he; apply Prod.Lex.right; apply Prod.Lex.left; simp_wf; omega)
+end
+
+/-- `tryExpandRecursively ctx e`, visiting each distinct subterm once and expanding the body of
+    each inlined call the same way. -/
+def tryExpandRecursivelyShared (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
+  (expandShared ctx e).1
+
+/-- The compiled code of `tryExpandRecursively` is `tryExpandRecursivelyShared`. -/
+@[csimp] theorem tryExpandRecursively_eq_shared :
+    @tryExpandRecursively = @tryExpandRecursivelyShared := by
+  funext ctx e
+  exact (expandShared ctx e).2.symm
+
 def simplifyExpr (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
   -- Substitution and folding happen in one traversal: `eval` receives every known
   -- value at once rather than a whole-expression pass per variable.
@@ -474,8 +576,7 @@ def simplifyExpr (ctx : Ctx) (e : Expression.Expr) : Expression.Expr :=
   -- dominate the pipeline.
   let expanded := tryExpandRecursively ctx e
   let substituted :=
-    (LExpr.eval ctx.evalFuel ctx.foldFactory
-      (Env.smallValues ctx.foldFactory ctx.values) expanded).fst
+    foldIn ctx.foldFactory ctx.evalFuel (Env.smallValues ctx.foldFactory ctx.values) expanded
   -- A multi-node value has to earn its place, so it gets the per-variable check --
   -- but only once, and only for those values. That is a handful of passes over the
   -- expression rather than one per variable per round.
@@ -498,23 +599,14 @@ def Ctx.record (ctx : Ctx) (x : CoreIdent) (v : Expression.Expr) : Ctx :=
     then ctx
     else { ctx with values := ctx.values.insert x v }
 
-/-- `v` uses a type constructor named in `types`: in a type annotation (`exprAnnotTys`) or in a
-    sort a constant of `v` carries (`LConst.tyRefs`). An empty `types` is checked without walking
-    `v`. -/
-def usesTypes (types : Std.HashSet String) (v : Expression.Expr) : Bool :=
-  !types.isEmpty &&
-    ((exprAnnotTys v).any (fun t => (getTypeRefs t).any types.contains) ||
-      (LExpr.getConsts v).any (fun c => c.tyRefs.any types.contains))
-
 /-- The definitions a set of predecessor contexts agree on: for each variable named in
     `assigned` and not in `scopedNames`, the value every context in `live` records for
-    it, provided they all record the same one, it mentions none of `scopedNames`, and its
-    type annotations use none of the types named in `scopedTypes`.
+    it, provided they all record the same one and it mentions none of `scopedNames`.
 
     Such a value is one the first context records, so the candidates are read off its
     `values`, which bounds the work by what is known rather than by what is written. A
     single written name is looked up in those values instead. -/
-def agreedDefs (live : List Ctx) (assigned scopedNames scopedTypes : Std.HashSet String) :
+def agreedDefs (live : List Ctx) (assigned scopedNames : Std.HashSet String) :
     List (CoreIdent × Expression.Expr) :=
   match live with
   | [] => []
@@ -523,8 +615,7 @@ def agreedDefs (live : List Ctx) (assigned scopedNames scopedTypes : Std.HashSet
       !scopedNames.contains x.name &&
         rest.all (fun (c : Ctx) => match Map.find? c.values x with
                                  | some v' => v'.beqIgnoringMetadata v | none => false) &&
-        !(HasFvars.getFvars (P := Core.Expression) v).any (fun f => scopedNames.contains f.name) &&
-        !usesTypes scopedTypes v
+        !(HasFvars.getFvars (P := Core.Expression) v).any (fun f => scopedNames.contains f.name)
     if assigned.size == 1 then
       assigned.toList.filterMap fun n =>
         let x : CoreIdent := ⟨n, ()⟩
@@ -545,9 +636,9 @@ def recordAgreed (base : Ctx) (agreed : List (CoreIdent × Expression.Expr)) : C
     an `ite` over the path taken, but that would enlarge every later use of the name.
     When nothing was written, nothing is forgotten and nothing can be agreed on. -/
 def Ctx.join (base : Ctx) (live : List Ctx)
-    (assigned scopedNames scopedTypes : Std.HashSet String) : Ctx :=
+    (assigned scopedNames : Std.HashSet String) : Ctx :=
   if assigned.isEmpty then base
-  else recordAgreed (base.invalidate assigned) (agreedDefs live assigned scopedNames scopedTypes)
+  else recordAgreed (base.invalidate assigned) (agreedDefs live assigned scopedNames)
 
 /-- **One base command.** Simplify its expressions in `ctx`, and return the context
     that follows it: a deterministic write records its simplified value, a
@@ -563,6 +654,7 @@ def simpCmd (ctx : Ctx) (c : Imperative.Cmd Expression) : Imperative.Cmd Express
     (.set x (.det e) md, ctx.record x e)
   | .set x .nondet md => (.set x .nondet md, ctx.invalidateVar x)
   | .assert l b md => (.assert l (simplifyExpr ctx b) md, ctx)
+  | .check l b md => (.check l (simplifyExpr ctx b) md, ctx)
   -- An assumption that simplifies to `true` stays: symbolic evaluation adds no path
   -- condition for it, and keeping it keeps the program's events one for one.
   | .assume l b md => (.assume l (simplifyExpr ctx b) md, ctx)

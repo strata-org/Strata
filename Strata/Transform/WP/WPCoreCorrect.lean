@@ -49,8 +49,7 @@ A successful run of the pipeline phase `wpPipelinePhase`, the second of the pipe
 
 The over-approximation theorems take the typing premise `Statements.WellTyped`;
 `TypeCheckWPWellTyped` states that type checking establishes it, which
-`Core.WP.typeCheckWPWellTyped` proves when the type checker's graph analyses are correct for
-every CFG.
+`Core.WP.typeCheckWPWellTyped` proves.
 
 TODO: prove the terminal clause, and state the soundness of `wpPipelinePhase` as that
 `OverapproximatesTracesUptoWhen` on each procedure body it rewrites.
@@ -121,8 +120,7 @@ theorem wpLoopFree_runsOverapproximate (π : String → Option Procedure)
     statement: for a monomorphic program `Core.typeCheck` accepts, the contract-wrapped
     structured body of each of its procedures meets that premise, whether `Core.typeCheck` is
     given a factory or not and whatever extra functions it adds; `Core.WP.typeCheckWPWellTyped`
-    proves it when the type checker's graph analyses are correct (`ComputeIdomsCorrect`,
-    `CycleLabelsCorrect`, `InitsNotReachableCorrect`).
+    proves it.
     `Specification.Analysis.TypeCheckWellTypes` and `TypeCheckAnnotates` do not imply it: they
     type each expression under its own annotations, and say nothing of ground types, of the
     agreement of the annotations with the parameter types and the declarations, or
@@ -145,7 +143,7 @@ theorem wpPipelinePhase_ok {m : Lambda.Factory CoreLParams}
     (h : ((wpPipelinePhase m).transform program).run s = (.ok (b, out), s')) :
     ∃ fac, Core.Factory.addFactory m = .ok fac ∧
       wpProcsProgram (fac.toArray.toList.map (·.name)) program = .ok out := by
-  simp only [wpPipelinePhase, modelPreservingPipelinePhase, Transform.liftDiag] at h
+  simp only [wpPipelinePhase, wpTransform, liftDiagTransform, Transform.liftDiag] at h
   rcases hw : wpProgram program m with _ | mid <;> rw [hw] at h <;> cases h
   simp only [wpProgram, Bind.bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hw
   repeat (split at hw <;> try cases hw)

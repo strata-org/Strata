@@ -45,13 +45,13 @@ program Laurel;
 procedure setThenContains(m: Map<int, bool>, k: int, v: bool)
   opaque
 {
-  assert mapContains(mapSet(m, k, v), k)
+  check mapContains(mapSet(m, k, v), k)
 };
 
 procedure removeThenNotContains(m: Map<int, bool>, k: int)
   opaque
 {
-  assert !mapContains(mapRemove(m, k), k)
+  check !mapContains(mapRemove(m, k), k)
 };
 
 // A different key is unaffected — the "preserve" half, and what makes this a map rather
@@ -60,9 +60,9 @@ procedure otherKeyUnaffected(m: Map<int, bool>, j: int, k: int, v: bool)
   requires j != k
   opaque
 {
-  assert mapContains(mapSet(m, k, v), j) == mapContains(m, j);
-  assert mapContains(mapRemove(m, k), j) == mapContains(m, j);
-  assert mapGet(mapSet(m, k, v), j) == mapGet(m, j)
+  check mapContains(mapSet(m, k, v), j) == mapContains(m, j);
+  check mapContains(mapRemove(m, k), j) == mapContains(m, j);
+  check mapGet(mapSet(m, k, v), j) == mapGet(m, j)
 };
 
 // Immutability: the operand is not modified.
@@ -71,7 +71,7 @@ procedure operandUnchanged(m: Map<int, bool>, k: int, j: int, v: bool)
 {
   var before: bool := mapContains(m, j);
   var n: Map<int, bool> := mapSet(m, k, v);
-  assert mapContains(m, j) == before
+  check mapContains(m, j) == before
 };
 
 // The empty map has no keys. Its key and value types come from the declared type of the
@@ -80,7 +80,7 @@ procedure emptyHasNoKeys(k: int)
   opaque
 {
   var e: Map<int, bool> := mapEmpty();
-  assert !mapContains(e, k)
+  check !mapContains(e, k)
 };
 #end
 
@@ -91,14 +91,14 @@ program Laurel;
 procedure getAfterSet(m: Map<int, bool>, k: int, v: bool)
   opaque
 {
-  assert mapGet(mapSet(m, k, v), k) == v
+  check mapGet(mapSet(m, k, v), k) == v
 };
 
 // The last write to a key wins.
 procedure lastWriteWins(m: Map<int, bool>, k: int, v: bool, w: bool)
   opaque
 {
-  assert mapGet(mapSet(mapSet(m, k, v), k, w), k) == w
+  check mapGet(mapSet(mapSet(m, k, v), k, w), k) == w
 };
 
 // Set-then-remove-then-set: removal does not leave the old value visible.
@@ -108,8 +108,8 @@ procedure setAfterRemove(m: Map<int, bool>, k: int, v: bool, w: bool)
   var m1: Map<int, bool> := mapSet(m, k, v);
   var m2: Map<int, bool> := mapRemove(m1, k);
   var m3: Map<int, bool> := mapSet(m2, k, w);
-  assert mapContains(m3, k);
-  assert mapGet(m3, k) == w
+  check mapContains(m3, k);
+  check mapGet(m3, k) == w
 };
 
 // Building a map up from empty, nested rather than through intermediate bindings: the type
@@ -119,9 +119,9 @@ procedure nestedFromEmpty(k: int, j: int)
   opaque
 {
   var m: Map<int, int> := mapSet(mapSet(mapEmpty(), k, 7), j, 9);
-  assert mapGet(m, k) == 7;
-  assert mapGet(m, j) == 9;
-  assert mapContains(m, k) && mapContains(m, j)
+  check mapGet(m, k) == 7;
+  check mapGet(m, j) == 9;
+  check mapContains(m, k) && mapContains(m, j)
 };
 #end
 
@@ -135,18 +135,18 @@ program Laurel;
 procedure genericKeyAndValueTypes(mib: Map<int, bool>, mbi: Map<bool, int>, i: int, b: bool)
   opaque
 {
-  assert mapContains(mapSet(mib, i, b), i);
-  assert mapContains(mapSet(mbi, b, i), b);
-  assert mapGet(mapSet(mib, i, b), i) == b;
-  assert mapGet(mapSet(mbi, b, i), b) == i
+  check mapContains(mapSet(mib, i, b), i);
+  check mapContains(mapSet(mbi, b, i), b);
+  check mapGet(mapSet(mib, i, b), i) == b;
+  check mapGet(mapSet(mbi, b, i), b) == i
 };
 
 // A map as a map's value type: `$MapEntry` nests, since it is an ordinary datatype.
 procedure nestedMapValue(m: Map<int, Map<int, bool>>, k: int, inner: Map<int, bool>)
   opaque
 {
-  assert mapContains(mapSet(m, k, inner), k);
-  assert mapGet(mapSet(m, k, inner), k) == inner
+  check mapContains(mapSet(m, k, inner), k);
+  check mapGet(mapSet(m, k, inner), k) == inner
 };
 #end
 
@@ -166,7 +166,7 @@ program Laurel;
 procedure removeAfterSetIsRemove(m: Map<int, bool>, k: int, v: bool)
   opaque
 {
-  assert mapRemove(mapSet(m, k, v), k) == mapRemove(m, k)
+  check mapRemove(mapSet(m, k, v), k) == mapRemove(m, k)
 };
 
 // Writing the value a key already holds changes nothing.
@@ -174,7 +174,7 @@ procedure setIsIdempotent(m: Map<int, bool>, k: int, v: bool)
   opaque
 {
   var m1: Map<int, bool> := mapSet(m, k, v);
-  assert mapSet(m1, k, v) == m1
+  check mapSet(m1, k, v) == m1
 };
 
 // Removing a key twice is the same as removing it once.
@@ -182,7 +182,7 @@ procedure removeIsIdempotent(m: Map<int, bool>, k: int)
   opaque
 {
   var m1: Map<int, bool> := mapRemove(m, k);
-  assert mapRemove(m1, k) == m1
+  check mapRemove(m1, k) == m1
 };
 
 // Removing an absent key is a no-op, so the empty map is unchanged by removal.
@@ -190,14 +190,14 @@ procedure removeFromEmpty(k: int)
   opaque
 {
   var e: Map<int, bool> := mapEmpty();
-  assert mapRemove(e, k) == e
+  check mapRemove(e, k) == e
 };
 
 // Insertion ORDER does not matter — the sharpest consequence of canonical absence.
 procedure insertionOrderIrrelevant(m: Map<int, bool>)
   opaque
 {
-  assert mapSet(mapSet(m, 1, true), 2, false) == mapSet(mapSet(m, 2, false), 1, true)
+  check mapSet(mapSet(m, 1, true), 2, false) == mapSet(mapSet(m, 2, false), 1, true)
 };
 
 // The same, built up from the empty map: two maps with the same keys and values are equal
@@ -207,7 +207,7 @@ procedure builtInEitherOrderFromEmpty()
 {
   var m1: Map<int, bool> := mapSet(mapSet(mapEmpty(), 1, true), 2, false);
   var m2: Map<int, bool> := mapSet(mapSet(mapEmpty(), 2, false), 1, true);
-  assert m1 == m2
+  check m1 == m2
 };
 #end
 /-! ## ... and maps that differ are provably distinct
@@ -223,14 +223,14 @@ program Laurel;
 procedure distinctValuesAreDistinct(m: Map<int, bool>)
   opaque
 {
-  assert mapSet(m, 1, true) != mapSet(m, 1, false)
+  check mapSet(m, 1, true) != mapSet(m, 1, false)
 };
 
 // Same values where both are present, but different key sets.
 procedure distinctKeySetsAreDistinct(m: Map<int, bool>)
   opaque
 {
-  assert mapSet(m, 1, true) != mapRemove(mapSet(m, 1, true), 1)
+  check mapSet(m, 1, true) != mapRemove(mapSet(m, 1, true), 1)
 };
 #end
 
@@ -248,13 +248,13 @@ program Laurel;
 procedure orderIrrelevantUnderArrayTheory(m: Map<int, bool>)
   opaque
 {
-  assert mapSet(mapSet(m, 1, true), 2, false) == mapSet(mapSet(m, 2, false), 1, true)
+  check mapSet(mapSet(m, 1, true), 2, false) == mapSet(mapSet(m, 2, false), 1, true)
 };
 
 procedure distinctValuesUnderArrayTheory(m: Map<int, bool>)
   opaque
 {
-  assert mapSet(m, 1, true) != mapSet(m, 1, false)
+  check mapSet(m, 1, true) != mapSet(m, 1, false)
 };
 #end
 
@@ -276,7 +276,7 @@ procedure fieldRoundTrips(h: H, g: H)
   modifies h
 {
   h#m := g#m;
-  assert h#m == g#m
+  check h#m == g#m
 };
 
 procedure fieldWithOps(h: H, k: int)
@@ -284,8 +284,8 @@ procedure fieldWithOps(h: H, k: int)
   modifies h
 {
   h#m := mapSet(h#m, k, true);
-  assert mapContains(h#m, k);
-  assert mapGet(h#m, k)
+  check mapContains(h#m, k);
+  check mapGet(h#m, k)
 };
 
 // A NESTED partial map as a field: the alias has to expand under itself, so the payload is
@@ -299,8 +299,8 @@ procedure nestedFieldRoundTrips(n: N, inner: Map<int, bool>, k: int)
   modifies n
 {
   n#mm := mapSet(n#mm, k, inner);
-  assert mapContains(n#mm, k);
-  assert mapGet(n#mm, k) == inner
+  check mapContains(n#mm, k);
+  check mapGet(n#mm, k) == inner
 };
 
 // A total and a partial map as fields of ONE composite, at the same key and value types. Both
@@ -319,9 +319,9 @@ procedure bothKindsStayDistinct()
   var b: Both := new Both;
   b#total := update(b#total, 1, true);
   b#partial := mapSet(b#partial, 1, false);
-  assert select(b#total, 1);
-  assert mapContains(b#partial, 1);
-  assert !mapGet(b#partial, 1)
+  check select(b#total, 1);
+  check mapContains(b#partial, 1);
+  check !mapGet(b#partial, 1)
 };
 #end
 
@@ -343,14 +343,14 @@ procedure containsViaExpansion(m: TotalMap int ($MapEntry<bool>), k: int): bool
 procedure aliasAndExpansionAgree(m: Map<int, bool>, k: int, v: bool)
   opaque
 {
-  assert containsViaExpansion(mapSet(m, k, v), k)
+  check containsViaExpansion(mapSet(m, k, v), k)
 };
 
 // `select` reads the entry out of a partial map directly.
 procedure representationIsVisible(m: Map<int, bool>, k: int, v: bool)
   opaque
 {
-  assert $MapEntry..is$MapPresent(select(mapSet(m, k, v), k))
+  check $MapEntry..is$MapPresent(select(mapSet(m, k, v), k))
 };
 #end
 
@@ -368,8 +368,8 @@ type IntBoolMap = Map<int, bool>
 procedure viaUserAlias(m: IntBoolMap, k: int, v: bool)
   opaque
 {
-  assert mapContains(mapSet(m, k, v), k);
-  assert mapGet(mapSet(m, k, v), k) == v
+  check mapContains(mapSet(m, k, v), k);
+  check mapGet(mapSet(m, k, v), k) == v
 };
 
 // The alias and its expansion are interchangeable in both directions.
@@ -377,7 +377,7 @@ procedure userAliasMatchesMap(m: IntBoolMap, n: Map<int, bool>, k: int)
   opaque
 {
   assume m == n;
-  assert mapContains(m, k) == mapContains(n, k)
+  check mapContains(m, k) == mapContains(n, k)
 };
 #end
 
@@ -399,8 +399,8 @@ program Laurel;
 procedure valueTypeUndetermined(k: int)
   opaque
 {
-  assert !mapContains(mapEmpty(), k)
-//        ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
+  check !mapContains(mapEmpty(), k)
+//       ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
 };
 
 // Same through a chain that also leaves `V` open: `mapRemove` returns the map, so it
@@ -408,8 +408,8 @@ procedure valueTypeUndetermined(k: int)
 procedure valueTypeUndeterminedThroughRemove(k: int)
   opaque
 {
-  assert !mapContains(mapRemove(mapEmpty(), k), k)
-//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
+  check !mapContains(mapRemove(mapEmpty(), k), k)
+//       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
 };
 #end
 
@@ -428,14 +428,14 @@ procedure nestedMapConst()
   opaque
 {
   var m: TotalMap int (TotalMap string bool) := mapConst(mapConst(false));
-  assert select(select(m, 0), "key") == false
+  check select(select(m, 0), "key") == false
 };
 
 procedure depthThreeMapConst()
   opaque
 {
   var m: TotalMap int (TotalMap string (TotalMap bool int)) := mapConst(mapConst(mapConst(7)));
-  assert select(select(select(m, 0), "key"), true) == 7
+  check select(select(select(m, 0), "key"), true) == 7
 };
 #end
 
@@ -452,7 +452,7 @@ procedure mapConstKeyFromSibling()
   opaque
 {
   var b: bool := select(mapConst(false), 1);
-  assert !b
+  check !b
 };
 #end
 
@@ -487,8 +487,8 @@ procedure setDoesNotAddOtherKeys(m: Map<int, bool>, j: int, k: int, v: bool)
   requires j != k
   opaque
 {
-  assert mapContains(mapSet(m, k, v), j)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check mapContains(mapSet(m, k, v), j)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // `mapGet` on an absent key is UNCONSTRAINED, not some default: nothing can be proved
@@ -497,8 +497,8 @@ procedure getOnAbsentKeyIsUnspecified(m: Map<int, bool>, k: int)
   requires !mapContains(m, k)
   opaque
 {
-  assert mapGet(m, k)
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check mapGet(m, k)
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Nor is it constrained to the *other* boolean.
@@ -506,8 +506,8 @@ procedure getOnAbsentKeyIsNotFalse(m: Map<int, bool>, k: int)
   requires !mapContains(m, k)
   opaque
 {
-  assert !mapGet(m, k)
-//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check !mapGet(m, k)
+//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // A removed key's old value is not recoverable.
@@ -516,8 +516,8 @@ procedure removedValueIsGone(m: Map<int, bool>, k: int)
   requires mapGet(m, k)
   opaque
 {
-  assert mapGet(mapRemove(m, k), k)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check mapGet(mapRemove(m, k), k)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Membership of one key says nothing about another.
@@ -526,7 +526,7 @@ procedure containsIsPerKey(m: Map<int, bool>, j: int, k: int)
   requires j != k
   opaque
 {
-  assert mapContains(m, j)
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check mapContains(m, j)
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

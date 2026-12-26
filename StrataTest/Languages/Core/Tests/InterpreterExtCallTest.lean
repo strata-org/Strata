@@ -65,7 +65,7 @@ private def int (n : Int) : Expression.Expr := .intConst default n
 private def extView (y₀ : Int) : Command → Calls.CmdView Expression Command Procedure.Header EvalM
   | .call n tyArgs _ md =>
     .ext fun _ env => pure (.call { env with store := env.store.update (id "y") (int y₀) } n
-      [.inArg (.fvar default (id "y") none), .outArg (id "x")] md
+      [.inArg (.read default (id "y") none), .outArg (id "x")] md
       fun p => ProcedureTypeInstantiation.instantiate p (tyArgs.getD []))
   | c => Calls.CmdExt.view c
 

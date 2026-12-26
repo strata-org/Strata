@@ -43,7 +43,7 @@ axiom [r_bad]: is_good(R) == false;
 
 procedure Check_R()
 {
-  assert [R_check]: is_good(R);
+  check [R_check]: is_good(R);
 };
 #end
 

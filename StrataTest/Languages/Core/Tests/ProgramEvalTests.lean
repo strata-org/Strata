@@ -97,16 +97,21 @@ func Re.Inter :  ((x : regex) (y : regex)) → regex;
 func Re.Comp :  ((x : regex)) → regex;
 func Re.None :  () → regex;
 func mapConst : ∀[k, v]. ((d : v)) → (Map k v);
+@[smtArrayOp select]
 func select : ∀[k, v]. ((m : (Map k v)) (i : k)) → v;
+@[smtArrayOp store]
 func update : ∀[k, v]. ((m : (Map k v)) (i : k) (x : v)) → (Map k v);
 func Map.split : ∀[k, v]. ((h : (Map k v)) (h1 : (Map k v)) (h2 : (Map k v)) (d : v)) → bool;
 func Map.sepConj : ∀[k,
  v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
 func Map.sepImp : ∀[k, v]. ((h : (Map k v)) (P1 : (arrow (Map k v) bool)) (P2 : (arrow (Map k v) bool)) (d : v)) → bool;
 func Set.empty : ∀[a]. () → (Set a);
+@[smtArrayOp select]
 func Set.contains : ∀[a]. ((s : (Set a)) (x : a)) → bool;
 func Set#diff : ∀[a]. ((s : (Set a)) (t : (Set a))) → a;
+@[smtArrayOp store true]
 func Set.insert : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);
+@[smtArrayOp store false]
 func Set.remove : ∀[a]. ((s : (Set a)) (x : a)) → (Set a);
 func Set.union : ∀[a]. ((s : (Set a)) (t : (Set a))) → (Set a);
 func Set.intersect : ∀[a]. ((s : (Set a)) (t : (Set a))) → (Set a);
@@ -816,7 +821,7 @@ program Core;
 procedure Test(out y : int)
 {
   y := 42;
-  assert [check]: (y == 42);
+  check [check]: (y == 42);
 };
 #end
 
@@ -831,7 +836,7 @@ program Core;
 procedure Test(out y : int)
 {
   y := 42;
-  assert [check]: (y == 0);
+  check [check]: (y == 0);
 };
 #end
 
@@ -895,7 +900,7 @@ private def moreFnsFolds (moreFns : Lambda.Factory CoreLParams) : IO Unit := do
   match emptyProg.run (moreFns := moreFns) with
   | .error diag => IO.println s!"error: {diag}"
   | .ok E =>
-    let call : Lambda.LExpr CoreLParams.mono :=
+    let call : Core.CoreExpr :=
       Lambda.LExpr.mkApp testLoc (.op testLoc "dummy_double" (some mty[int]))
         [Lambda.LExpr.intConst testLoc 21]
     let result := (Lambda.LExpr.evalWithLState E.exprEnv.config.fuel E.exprEnv call).fst
@@ -912,7 +917,7 @@ private def moreFnsFolds (moreFns : Lambda.Factory CoreLParams) : IO Unit := do
 -- `moreFns` plumbing, not a base-factory fallback.
 /-- info: result = dummy_double(21) -/
 #guard_msgs in
-#eval moreFnsFolds Lambda.Factory.default
+#eval moreFnsFolds Lambda.FactoryG.default
 
 -- Collision: a `moreFns` entry that redefines a base-factory name makes
 -- `Program.run` error instead of silently keeping one of the two entries.
@@ -1000,7 +1005,7 @@ procedure Distinct()
   var b : int;
   call Any(1, out a);
   call Any(1, out b);
-  assert [aNeB]: a != b;
+  check [aNeB]: a != b;
 };
 #end
 
@@ -1047,7 +1052,7 @@ procedure Inc(x : int, out r : int)
 procedure Caller(out a : int)
 {
   call Inc(1, out a);
-  assert [aIs2]: a == 2;
+  check [aIs2]: a == 2;
 };
 #end
 
@@ -1143,7 +1148,7 @@ procedure TwoNops(out a : int, out b : int)
   b := 2;
   call Nop(out a);
   call Nop(out b);
-  assert [aNeB]: a != b;
+  check [aNeB]: a != b;
 };
 #end
 

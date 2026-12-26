@@ -58,7 +58,7 @@ spec { ensures [post]: (int.ge(r, 0)); }
   }
 };
 
-procedure second() { assert [a]: true; };
+procedure second() { check [a]: true; };
 #end
 
 -- No cap: two separate `post` VCs, one per path.
@@ -444,9 +444,9 @@ def concreteTrueDeadElse :=
 program Core;
 procedure p() {
   if (true) {
-    assert [live_then]: true;
+    check [live_then]: true;
   } else {
-    assert [dead_else]: true;
+    check [dead_else]: true;
   }
 };
 #end
@@ -469,9 +469,9 @@ def concreteFalseDeadThen :=
 program Core;
 procedure p() {
   if (false) {
-    assert [dead_then]: true;
+    check [dead_then]: true;
   } else {
-    assert [live_else]: true;
+    check [live_else]: true;
   }
 };
 #end
@@ -496,7 +496,7 @@ procedure p() {
   if (false) {
     cover [dead_cover]: true;
   } else {
-    assert [live_else]: true;
+    check [live_else]: true;
   }
 };
 #end
@@ -518,13 +518,13 @@ def programOrderConcreteFalse :=
 #strata
 program Core;
 procedure p() {
-  assert [pre]: true;
+  check [pre]: true;
   if (false) {
-    assert [dead_then]: true;
+    check [dead_then]: true;
   } else {
-    assert [live_else]: true;
+    check [live_else]: true;
   }
-  assert [post]: true;
+  check [post]: true;
 };
 #end
 
@@ -559,7 +559,7 @@ program Core;
 procedure p() {
   if (true) {
   } else {
-    assert [dead_assert]: true;
+    check [dead_assert]: true;
     cover  [dead_cover]:  true;
   }
 };
@@ -592,20 +592,20 @@ def noDupConcreteTrue :=
 #strata
 program Core;
 procedure p(x : bool) {
-  assert [pre]: true;
+  check [pre]: true;
   if (true) {
     done: {
       if (x) {
-        assert [then_path]: true;
+        check [then_path]: true;
         exit done;
       } else {
-        assert [else_path]: true;
+        check [else_path]: true;
       }
     }
   } else {
-    assert [dead_else]: true;
+    check [dead_else]: true;
   }
-  assert [post]: true;
+  check [post]: true;
 };
 #end
 
@@ -638,20 +638,20 @@ def noDupConcreteFalse :=
 #strata
 program Core;
 procedure q(x : bool) {
-  assert [pre]: true;
+  check [pre]: true;
   if (false) {
-    assert [dead_then]: true;
+    check [dead_then]: true;
   } else {
     done: {
       if (x) {
-        assert [then_path]: true;
+        check [then_path]: true;
         exit done;
       } else {
-        assert [else_path]: true;
+        check [else_path]: true;
       }
     }
   }
-  assert [post]: true;
+  check [post]: true;
 };
 #end
 
@@ -702,7 +702,7 @@ procedure P(c : int, d : int, out x : int)
     if (true) { var z : int; } else { }
     var z : int;
   }
-  assert [b]: int.ge(c, 2);
+  check [b]: int.ge(c, 2);
 };
 #end
 
@@ -747,9 +747,9 @@ procedure P(c : int, d : int, out x : int)
     if (int.gt(d, 0)) { assume [f]: false; exit L; } else { }
     if (true) { var z : int; } else { }
     var z : int;
-    assert [a]: int.ge(c, 3);
+    check [a]: int.ge(c, 3);
   }
-  assert [b]: int.ge(c, 2);
+  check [b]: int.ge(c, 2);
 };
 #end
 
@@ -809,7 +809,7 @@ procedure P(out x : int)
   if (false) { } else { var w : int; }
   var w : int;
   assume [p]: int.gt(y, w);
-  assert [yw]: int.ge(y, w);
+  check [yw]: int.ge(y, w);
 };
 #end
 
@@ -845,7 +845,7 @@ procedure P(c : int, out x : int)
   if (c == c) { var w : int; } else { }
   var w : int;
   assume [p]: int.gt(y, w);
-  assert [yw]: int.ge(y, w);
+  check [yw]: int.ge(y, w);
 };
 #end
 
@@ -880,7 +880,7 @@ procedure P(out x : int)
 {
   L: { var w : int; if (true) { exit L; } else { } }
   var w : int;
-  assert [w0]: int.ge(w, w);
+  check [w0]: int.ge(w, w);
 };
 #end
 

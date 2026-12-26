@@ -180,6 +180,7 @@ func main() {
 	// condition `i >= n`, so this verifies.
 	good := ex(l.StmtExprAssert{
 		Condition: ex(op("$eq", ex(local("i")), ex(local("n")))),
+		CheckOnly: true,
 	})
 
 	// `assert i == n + 1` does not, and the diagnostic must land on the range
@@ -187,6 +188,7 @@ func main() {
 	bad := exAt(l.StmtExprAssert{
 		Condition: ex(op("$eq", ex(local("i")),
 			ex(op("$add", ex(local("n")), ex(lit(1)))))),
+		CheckOnly: true,
 	}, badAssertStart, badAssertStop)
 
 	// `assert 18446744073709551615 <= 18446744073709551616`: math.MaxUint64 — the
@@ -198,6 +200,7 @@ func main() {
 		Condition: ex(op("$le",
 			ex(bigLit("18446744073709551615")),
 			ex(bigLit("18446744073709551616")))),
+		CheckOnly: true,
 	})
 
 	emit(dir, "laurel-good.ion", l.LaurelProgram{StaticProcedures: []l.Procedure{sumTo(good)}})

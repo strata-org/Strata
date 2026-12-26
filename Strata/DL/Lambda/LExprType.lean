@@ -24,7 +24,8 @@ Apply type substitution `S` to all type annotations in an `LExpr`.
 This is only for user-defined types, not metadata-stored resolved types.
 If e is an LExprT whose metadata contains type information, use applySubstT.
 -/
-def LExpr.applyTypeSubst {T : LExprParams} (e : LExpr T.mono) (S : Subst) : LExpr T.mono :=
+@[noinline, nospecialize] def LExpr.applyTypeSubst {T : LExprParams} {L : Type} [LocShape T.mono L T.IDMeta] [LawfulLocShape T.mono L T.IDMeta]
+    (e : LExpr T.mono L) (S : Subst) : LExpr T.mono L :=
   if S.hasEmptyScopes then e else replaceUserProvidedType e (LMonoTy.subst S)
 
 /-- Apply type substitution `S` to every type of `f`: its input and output
@@ -93,12 +94,17 @@ theorem LFuncDefined.renameTypeArgs_inputs_keys {T : LExprParams} (f : LFuncDefi
 otherwise. `ctx` maps de Bruijn indices to their types from enclosing
 binders. -/
 @[expose]
-def LExpr.typeCheck {T : LExprParams} (ctx : List LMonoTy) : LExpr T.mono → Option LMonoTy
+def LExpr.typeCheck {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I]
+    (ctx : List LMonoTy) (e : LExpr T.mono L) : Option LMonoTy :=
+  match e with
   | .const _ c => if c.wt then some c.ty else none
   | .op _ _ (some ty) => some ty
   | .op _ _ none => none
-  | .fvar _ _ (some ty) => some ty
-  | .fvar _ _ none => none
+  | .read m l (some ty) =>
+    if (LocShape.children (T := T.mono) (I := I) l).attach.all
+        (fun p => have := LExpr.rank_lt_read m l (some ty) p; (typeCheck ctx p.1).isSome)
+    then some ty else none
+  | .read _ _ none => none
   | .bvar _ i => ctx[i]?
   | .abs _ _ (some aty) body => do
     let rty ← typeCheck (aty :: ctx) body
@@ -128,6 +134,205 @@ def LExpr.typeCheck {T : LExprParams} (ctx : List LMonoTy) : LExpr T.mono → Op
     let ty2 ← typeCheck ctx e2
     guard (ty1 == ty2)
     some .bool
+termination_by LExpr.rank (I := I) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+section typeCheckEqs
+
+variable {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I]
+
+@[simp] theorem LExpr.typeCheck_const (ctx : List LMonoTy) (m : T.mono.base.Metadata) (c : LConst) :
+    LExpr.typeCheck (T := T) (L := L) (I := I) ctx (.const m c) = if c.wt then some c.ty else none := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_op_some (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (o : Identifier T.mono.base.IDMeta) (ty : T.mono.TypeType) :
+    LExpr.typeCheck (T := T) (L := L) (I := I) ctx (.op m o (@some (no_index T.mono.TypeType) ty)) = some ty := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_op_none (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (o : Identifier T.mono.base.IDMeta) :
+    LExpr.typeCheck (T := T) (L := L) (I := I) ctx (.op m o (@none (no_index T.mono.TypeType))) = none := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_read_some (ctx : List LMonoTy) (m : T.mono.base.Metadata) (l : L)
+    (ty : T.mono.TypeType) :
+    LExpr.typeCheck (T := T) (I := I) ctx (.read m l (@some (no_index T.mono.TypeType) ty)) =
+      if (LocShape.children (T := T.mono) (I := I) l).all
+          (fun c => (LExpr.typeCheck (T := T) (I := I) ctx c).isSome)
+      then some ty else none := by
+  rw [LExpr.typeCheck]
+  simp only [List.all_attach_val' (LocShape.children (T := T.mono) (I := I) l)
+    (fun c => (LExpr.typeCheck (T := T) (I := I) ctx c).isSome)]
+
+@[simp] theorem LExpr.typeCheck_read_none (ctx : List LMonoTy) (m : T.mono.base.Metadata) (l : L) :
+    LExpr.typeCheck (T := T) (I := I) ctx (.read m l (@none (no_index T.mono.TypeType))) = none := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_bvar (ctx : List LMonoTy) (m : T.mono.base.Metadata) (i : Nat) :
+    LExpr.typeCheck (T := T) (L := L) (I := I) ctx (.bvar m i) = ctx[i]? := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_abs_some (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (name : String) (aty : T.mono.TypeType) (body : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.abs m name (@some (no_index T.mono.TypeType) aty) body) = (do
+      let rty ← LExpr.typeCheck (I := I) (aty :: ctx) body
+      some (.arrow aty rty)) := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_abs_none (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (name : String) (body : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.abs m name (@none (no_index T.mono.TypeType)) body) = none := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_quant_some (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (k : QuantifierKind) (name : String) (qty : T.mono.TypeType) (tr body : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.quant m k name (@some (no_index T.mono.TypeType) qty) tr body) = (do
+      let _ ← LExpr.typeCheck (I := I) (qty :: ctx) tr
+      let bty ← LExpr.typeCheck (I := I) (qty :: ctx) body
+      guard (bty == .bool)
+      some .bool) := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_quant_none (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (k : QuantifierKind) (name : String) (tr body : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.quant m k name (@none (no_index T.mono.TypeType)) tr body) = none := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_app_eqn (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (fn arg : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.app m fn arg) = (do
+      let fty ← LExpr.typeCheck (I := I) ctx fn
+      let aty ← LExpr.typeCheck (I := I) ctx arg
+      let (dom, cod) ← fty.isArrow
+      guard (dom == aty)
+      some cod) := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_ite_eqn (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (c t e : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.ite m c t e) = (do
+      let cty ← LExpr.typeCheck (I := I) ctx c
+      let tty ← LExpr.typeCheck (I := I) ctx t
+      let ety ← LExpr.typeCheck (I := I) ctx e
+      guard (cty == .bool)
+      guard (tty == ety)
+      some tty) := by
+  rw [LExpr.typeCheck]
+
+@[simp] theorem LExpr.typeCheck_eq_eqn (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (e1 e2 : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.eq m e1 e2) = (do
+      let ty1 ← LExpr.typeCheck (I := I) ctx e1
+      let ty2 ← LExpr.typeCheck (I := I) ctx e2
+      guard (ty1 == ty2)
+      some .bool) := by
+  rw [LExpr.typeCheck]
+
+end typeCheckEqs
+
+section typeCheckCoreEqs
+
+variable {T : LExprParams}
+
+@[simp] theorem LExpr.typeCheck_const_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (c : LConst) :
+    LExpr.typeCheck ctx (.const m c : LExprM T) = if c.wt then some c.ty else none :=
+  LExpr.typeCheck_const (T := T) (I := T.IDMeta) ctx m c
+
+@[simp] theorem LExpr.typeCheck_op_some_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (o : Identifier T.IDMeta) (ty : T.mono.TypeType) :
+    LExpr.typeCheck ctx (.op m o (@some (no_index T.mono.TypeType) ty) : LExprM T) = some ty :=
+  LExpr.typeCheck_op_some (T := T) (I := T.IDMeta) ctx m o ty
+
+@[simp] theorem LExpr.typeCheck_op_none_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (o : Identifier T.IDMeta) :
+    LExpr.typeCheck ctx (.op m o (@none (no_index T.mono.TypeType)) : LExprM T) = none :=
+  LExpr.typeCheck_op_none (T := T) (I := T.IDMeta) ctx m o
+
+@[simp] theorem LExpr.typeCheck_read_some_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (x : Identifier T.IDMeta) (ty : T.mono.TypeType) :
+    LExpr.typeCheck ctx (.read m x (@some (no_index T.mono.TypeType) ty) : LExprM T) = some ty := by
+  simp
+
+@[simp] theorem LExpr.typeCheck_read_some_identifier {T : LExprParams} {I : Type}
+    (ctx : List LMonoTy) (m : T.mono.base.Metadata) (x : Identifier I) (ty : T.mono.TypeType) :
+    LExpr.typeCheck (T := T) (L := Identifier I) (I := I) ctx
+      (.read m x (@some (no_index T.mono.TypeType) ty)) = some ty := by
+  simp
+
+@[simp] theorem LExpr.typeCheck_read_none_identifier {T : LExprParams} {I : Type}
+    (ctx : List LMonoTy) (m : T.mono.base.Metadata) (x : Identifier I) :
+    LExpr.typeCheck (T := T) (L := Identifier I) (I := I) ctx
+      (.read m x (@none (no_index T.mono.TypeType))) = none := by
+  simp
+
+@[simp] theorem LExpr.typeCheck_read_none_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (x : Identifier T.IDMeta) :
+    LExpr.typeCheck ctx (.read m x (@none (no_index T.mono.TypeType)) : LExprM T) = none :=
+  LExpr.typeCheck_read_none (T := T) (I := T.IDMeta) ctx m x
+
+@[simp] theorem LExpr.typeCheck_bvar_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (i : Nat) : LExpr.typeCheck ctx (.bvar m i : LExprM T) = ctx[i]? :=
+  LExpr.typeCheck_bvar (T := T) (I := T.IDMeta) ctx m i
+
+@[simp] theorem LExpr.typeCheck_abs_some_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (name : String) (aty : T.mono.TypeType) (body : LExprM T) :
+    LExpr.typeCheck ctx (.abs m name (@some (no_index T.mono.TypeType) aty) body) = (do
+      let rty ← LExpr.typeCheck (aty :: ctx) body
+      some (.arrow aty rty)) :=
+  LExpr.typeCheck_abs_some (T := T) (I := T.IDMeta) ctx m name aty body
+
+@[simp] theorem LExpr.typeCheck_abs_none_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (name : String) (body : LExprM T) :
+    LExpr.typeCheck ctx (.abs m name (@none (no_index T.mono.TypeType)) body) = none :=
+  LExpr.typeCheck_abs_none (T := T) (I := T.IDMeta) ctx m name body
+
+@[simp] theorem LExpr.typeCheck_quant_some_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (k : QuantifierKind) (name : String) (qty : T.mono.TypeType) (tr body : LExprM T) :
+    LExpr.typeCheck ctx (.quant m k name (@some (no_index T.mono.TypeType) qty) tr body) = (do
+      let _ ← LExpr.typeCheck (qty :: ctx) tr
+      let bty ← LExpr.typeCheck (qty :: ctx) body
+      guard (bty == .bool)
+      some .bool) :=
+  LExpr.typeCheck_quant_some (T := T) (I := T.IDMeta) ctx m k name qty tr body
+
+@[simp] theorem LExpr.typeCheck_quant_none_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (k : QuantifierKind) (name : String) (tr body : LExprM T) :
+    LExpr.typeCheck ctx (.quant m k name (@none (no_index T.mono.TypeType)) tr body) = none :=
+  LExpr.typeCheck_quant_none (T := T) (I := T.IDMeta) ctx m k name tr body
+
+@[simp] theorem LExpr.typeCheck_app_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (fn arg : LExprM T) :
+    LExpr.typeCheck ctx (.app m fn arg) = (do
+      let fty ← LExpr.typeCheck ctx fn
+      let aty ← LExpr.typeCheck ctx arg
+      let (dom, cod) ← fty.isArrow
+      guard (dom == aty)
+      some cod) :=
+  LExpr.typeCheck_app_eqn (T := T) (I := T.IDMeta) ctx m fn arg
+
+@[simp] theorem LExpr.typeCheck_ite_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (c t e : LExprM T) :
+    LExpr.typeCheck ctx (.ite m c t e) = (do
+      let cty ← LExpr.typeCheck ctx c
+      let tty ← LExpr.typeCheck ctx t
+      let ety ← LExpr.typeCheck ctx e
+      guard (cty == .bool)
+      guard (tty == ety)
+      some tty) :=
+  LExpr.typeCheck_ite_eqn (T := T) (I := T.IDMeta) ctx m c t e
+
+@[simp] theorem LExpr.typeCheck_eq_core (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (e1 e2 : LExprM T) :
+    LExpr.typeCheck ctx (.eq m e1 e2) = (do
+      let ty1 ← LExpr.typeCheck ctx e1
+      let ty2 ← LExpr.typeCheck ctx e2
+      guard (ty1 == ty2)
+      some .bool) :=
+  LExpr.typeCheck_eq_eqn (T := T) (I := T.IDMeta) ctx m e1 e2
+
+end typeCheckCoreEqs
 
 /-! ### `LExpr.typeCheck`'s rules for one node
 
@@ -163,35 +368,41 @@ def LMonoTy.eqTy? (ty1 ty2 : LMonoTy) : Option LMonoTy := do
 
 /-- `LExpr.typeCheck` types an application by typing its function and its
 argument, then applying `LMonoTy.appTy?` to the two types. -/
-theorem LExpr.typeCheck_app {T : LExprParams} (ctx : List LMonoTy) (m : T.mono.base.Metadata)
-    (fn arg : LExpr T.mono) :
-    LExpr.typeCheck ctx (.app m fn arg) = (do
+theorem LExpr.typeCheck_app {T : LExprParams} {L I : Type} [LocShape T.mono L I]
+    [LawfulLocShape T.mono L I] (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (fn arg : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.app m fn arg) = (do
       let fty ← LExpr.typeCheck ctx fn
       let aty ← LExpr.typeCheck ctx arg
-      LMonoTy.appTy? fty aty) := rfl
+      LMonoTy.appTy? fty aty) := by
+  rw [LExpr.typeCheck]; rfl
 
 /-- `LExpr.typeCheck` types `if c then t else e` by typing the condition and
 both branches, then applying `LMonoTy.iteTy?` to the three types. -/
-theorem LExpr.typeCheck_ite {T : LExprParams} (ctx : List LMonoTy) (m : T.mono.base.Metadata)
-    (c t e : LExpr T.mono) :
-    LExpr.typeCheck ctx (.ite m c t e) = (do
+theorem LExpr.typeCheck_ite {T : LExprParams} {L I : Type} [LocShape T.mono L I]
+    [LawfulLocShape T.mono L I] (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (c t e : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.ite m c t e) = (do
       let cty ← LExpr.typeCheck ctx c
       let tty ← LExpr.typeCheck ctx t
       let ety ← LExpr.typeCheck ctx e
-      LMonoTy.iteTy? cty tty ety) := rfl
+      LMonoTy.iteTy? cty tty ety) := by
+  rw [LExpr.typeCheck]; rfl
 
 /-- `LExpr.typeCheck` types `e1 == e2` by typing both sides, then applying
 `LMonoTy.eqTy?` to the two types. -/
-theorem LExpr.typeCheck_eq {T : LExprParams} (ctx : List LMonoTy) (m : T.mono.base.Metadata)
-    (e1 e2 : LExpr T.mono) :
-    LExpr.typeCheck ctx (.eq m e1 e2) = (do
+theorem LExpr.typeCheck_eq {T : LExprParams} {L I : Type} [LocShape T.mono L I]
+    [LawfulLocShape T.mono L I] (ctx : List LMonoTy) (m : T.mono.base.Metadata)
+    (e1 e2 : LExpr T.mono L) :
+    LExpr.typeCheck (I := I) ctx (.eq m e1 e2) = (do
       let ty1 ← LExpr.typeCheck ctx e1
       let ty2 ← LExpr.typeCheck ctx e2
-      LMonoTy.eqTy? ty1 ty2) := rfl
+      LMonoTy.eqTy? ty1 ty2) := by
+  rw [LExpr.typeCheck]; rfl
 
 /-- The type arguments of `fn` bound by one-way matching its declared type against the annotation
     `opTy`: empty when `fn` is monomorphic; `none` without one or on a mismatch. -/
-def LFuncDefined.opInstance? {T : LExprParams} (fn : LFuncDefined T)
+def LFuncDefined.opInstance? {T : LExprParams} {E : Type} (fn : Strata.DL.Util.Func T.Identifier E LMonoTy T.Metadata)
     (opTy : Option LMonoTy) : Option SubstOne := do
   if fn.typeArgs.isEmpty then return Util.HMap.empty
   let instTy ← opTy
@@ -202,23 +413,24 @@ def LFuncDefined.opInstance? {T : LExprParams} (fn : LFuncDefined T)
     else the arguments' known types; `none` on a mismatch or when no type is known. On a
     type-checked program the operator's annotation matches, so the fallback to the arguments'
     types serves callers that pass a program that was not type-checked. -/
-def LFuncDefined.callInstance? {T : LExprParams} (fn : LFuncDefined T) (callee : LExpr T.mono)
-    (args : List (LExpr T.mono)) : Option SubstOne :=
+def LFuncDefined.callInstance? {T : LExprParams} {E L : Type} [LocShape T.mono L T.IDMeta]
+    [LawfulLocShape T.mono L T.IDMeta] (fn : Strata.DL.Util.Func T.Identifier E LMonoTy T.Metadata) (callee : LExpr T.mono L)
+    (args : List (LExpr T.mono L)) : Option SubstOne :=
   let fromOp := match callee with
-    | .op _ _ opTy => fn.opInstance? opTy
+    | .op _ _ opTy => LFuncDefined.opInstance? fn opTy
     | _ => none
   let pairs := fn.inputs.values.zip (args.map (LExpr.typeCheck []))
   fromOp <|> if pairs.all (·.2.isNone) then none else LMonoTys.matchKnown? fn.typeArgs pairs
 
 /-- The substitution instantiating `fn` by `σ`, with each type parameter `σ` leaves unbound
     mapped to `callTyVarPrefix ++ toString i`, where `i` is its position. -/
-def LFunc.instanceSubst {T : LExprParams} (fn : LFunc T) (σ : SubstOne) :
+def LFuncG.instanceSubst {T : LExprParams} {L : Type} (fn : LFuncG T L) (σ : SubstOne) :
     Subst :=
   [SubstOne.completeParams fn.typeArgs callTyVarPrefix σ]
 
 /-- The instance of `fn` at a call with operator `callee`, matched one-way against its annotation:
     empty when `fn` is monomorphic; `none` without an annotation or on a mismatch. -/
-@[expose] def LFunc.opTypeSubst {T : LExprParams} (fn : LFunc T) (callee : LExpr T.mono)
+@[expose] def LFuncG.opTypeSubst {T : LExprParams} {L : Type} (fn : LFuncG T L) (callee : LExpr T.mono L)
     : Option Subst :=
   if fn.typeArgs.isEmpty then some Subst.empty
   else match callee with
@@ -227,18 +439,20 @@ def LFunc.instanceSubst {T : LExprParams} (fn : LFunc T) (σ : SubstOne) :
 
 /-- The instance of `fn` at a call with operator `callee` and arguments `args`, given by
     `LFuncDefined.callInstance?`: empty when `fn` is monomorphic. -/
-@[expose] def LFunc.computeTypeSubst {T : LExprParams} (fn : LFunc T) (callee : LExpr T.mono)
-    (args : List (LExpr T.mono)) : Option Subst :=
+@[expose] def LFuncG.computeTypeSubst {T : LExprParams} {L : Type} [LocShape T.mono L T.IDMeta]
+    [LawfulLocShape T.mono L T.IDMeta] (fn : LFuncG T L) (callee : LExpr T.mono L)
+    (args : List (LExpr T.mono L)) : Option Subst :=
   if fn.typeArgs.isEmpty then some Subst.empty
   else (LFuncDefined.callInstance? fn.toFunc callee args).map fn.instanceSubst
 
 /-- `body` instantiated at a call of `fn`: its types by `fn.computeTypeSubst`, its parameters by
     `args`. -/
-def LFunc.instantiateBody? {T : LExprParams} [DecidableEq T.IDMeta]
-    (fn : LFunc T) (body callee : LExpr T.mono) (args : List (LExpr T.mono)) :
-    Option (LExpr T.mono) :=
+def LFuncG.instantiateBody? {T : LExprParams} {L : Type} [DecidableEq T.IDMeta]
+    [LocShape T.mono L T.IDMeta] [LawfulLocShape T.mono L T.IDMeta]
+    (fn : LFuncG T L) (body callee : LExpr T.mono L) (args : List (LExpr T.mono L)) :
+    Option (LExpr T.mono L) :=
   (fn.computeTypeSubst callee args).map fun tySubst =>
-    LExpr.substFvarsLifting (body.applyTypeSubst tySubst) (fn.inputs.keys.zip args)
+    LExpr.substFvarsLifting (I := T.IDMeta) (body.applyTypeSubst tySubst) (fn.inputs.keys.zip args)
 
 /--
 Check every operator annotation of `e` against the factory `F`: an `.op` naming
@@ -249,14 +463,14 @@ variables are not substituted. Operators that `F` does not define are not constr
 
 The check implies the declarative `OpsConsistentR` (`opsConsistent_sound`), but not
 `OpsConsistent`, which requires the annotation to equal the function's type under the
-substitution `LFunc.opTypeSubst`. That substitution differs from the one `matchSubst`
+substitution `LFuncG.opTypeSubst`. That substitution differs from the one `matchSubst`
 finds in two ways. A function with no `typeArgs` gets the empty substitution, even when
 its type mentions a type variable that `matchSubst` binds. And `opTypeSubst` binds only
 the function's `typeArgs` and treats every other type variable as fixed, while
 `matchSubst` binds every type variable of the signature.
 -/
 @[expose]
-def LExpr.opsConsistent {T : LExprParams} (F : Factory T) : LExpr T.mono → Bool
+def LExpr.opsConsistent {T : LExprParams} (F : Factory T) : LExprM T → Bool
   | .const _ c => c.ctorsIn F
   | .op _ name ty =>
     match F[name.name]?, ty with
@@ -275,7 +489,7 @@ def LExpr.opsConsistent {T : LExprParams} (F : Factory T) : LExpr T.mono → Boo
 every operator annotation of `e` agrees with its signature in `F`. -/
 @[expose]
 def LExpr.typeCheckWith {T : LExprParams} (F : Factory T) (ctx : List LMonoTy)
-    (e : LExpr T.mono) : Option LMonoTy :=
+    (e : LExprM T) : Option LMonoTy :=
   if e.opsConsistent F then e.typeCheck ctx else none
 
 end -- public section

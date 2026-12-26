@@ -248,6 +248,7 @@ side of a top-level block. -/
 
 partial def stmtAssertLabels (s : Core.Statement) : List String :=
   match s with
+  | .cmd (.cmd (.check l _ _))
   | .cmd (.cmd (.assert l _ _)) => [l]
   | .loop _ _ _ body _ => body.flatMap stmtAssertLabels
   | .ite _ thenSs elseSs _ => (thenSs ++ elseSs).flatMap stmtAssertLabels
@@ -270,9 +271,9 @@ procedure p (n : int)
   while (int.lt(i, n))
   {
     var dead : int := 5;
-    assert int.le(0, i);
+    check int.le(0, i);
   }
-  assert int.le(0, i);
+  check int.le(0, i);
 };
 #end
 
@@ -284,11 +285,11 @@ def labelsAroundBlock :=
 #strata
 program Core;
 {
-  assert int.le(0, 1);
+  check int.le(0, 1);
 };
 procedure p ()
 {
-  assert int.le(0, 2);
+  check int.le(0, 2);
 };
 #end
 

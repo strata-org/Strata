@@ -30,9 +30,9 @@ procedure loops() entry
     var x: int := 5;
     var result: int := 0;
     if x == 5 then { result := 10 } else { result := 20 };
-    assert result == 10;
-    assert result == 11
-//  ^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+    check result == 10;
+    check result == 11
+//  ^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -56,8 +56,8 @@ procedure heapAndExceptions() entry
     b#value := 4;
     a#value := 7;
     p#value := 9;
-    assert a#value == 7 && b#value == 4;
-    assert a is Node;
+    check a#value == 7 && b#value == 4;
+    check a is Node;
     var caught: int := 0;
     try {
       var x: IOExn := new IOExn;
@@ -67,11 +67,11 @@ procedure heapAndExceptions() entry
       caught := 2
     } catch err2 {
       caught := 1;
-      assert err2 is IOExn && err2#code == 5
+      check err2 is IOExn && err2#code == 5
     };
     var f: int := 0;
     try { f := 1 } finally { f := f + 10 };
-    assert caught == 1 && f == 11;
+    check caught == 1 && f == 11;
     var q: pos := 1;
     q := q - 1
 //  ^^^^^^^^^^ error: assertion does not hold
@@ -100,10 +100,10 @@ procedure typeTests() entry
 {
     var d: Dog := new Dog;
     var a: Animal := new Cat;
-    assert d is Dog;
-    assert d is Animal;
-    assert a is Dog
-//  ^^^^^^^^^^^^^^^ error: assertion does not hold
+    check d is Dog;
+    check d is Animal;
+    check a is Dog
+//  ^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure downcast() entry

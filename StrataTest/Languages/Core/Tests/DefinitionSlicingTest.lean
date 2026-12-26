@@ -26,8 +26,8 @@ procedure P(x : int, out y : int)
   var u : int := int.add(x, 2);
   y := int.add(x, 1);
   if (int.gt(x, 0)) { y := int.add(y, 1); }
-  assert [a]: (int.gt(y, 1));
-  assert [b]: (int.gt(u, 1));
+  check [a]: (int.gt(y, 1));
+  check [b]: (int.gt(u, 1));
 };
 #end
 
@@ -71,7 +71,7 @@ procedure P(x : int)
   var u : int;
   assume [contradiction]: (int.gt(u, 0) && int.lt(u, 0));
   cover [c]: (int.gt(x, 0));
-  assert [a]: (int.gt(w, 0));
+  check [a]: (int.gt(w, 0));
 };
 #end
 

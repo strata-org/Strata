@@ -104,7 +104,7 @@ private def literalsProg : Core.Program :=
     in an update of `m`. -/
 private def bracketKeyUpdatesProg : Core.Program :=
   let mTy := mapTy .int .int
-  let m : Expression.Expr := .fvar Core.valueLoc ⟨"m", ()⟩ (some mTy)
+  let m : Expression.Expr := .read Core.valueLoc ⟨"m", ()⟩ (some mTy)
   let get (m k : Expression.Expr) := opApp "select" [m, k]
   let upd (m k v : Expression.Expr) := opApp "update" [m, k, v]
   procProg [
@@ -249,8 +249,8 @@ in its annotation is registered too: `Map MyType int` and `Sequence int` literal
 #guard_msgs in
 #eval IO.println (Core.formatExprs
   [.const Core.valueLoc (.mapConst (.tcons "MyType" []) (.tcons "int" []) (.intConst 0) #[]),
-   .fvar Core.valueLoc ⟨"x", ()⟩ (some (.tcons "MyType" [])),
-   .fvar Core.valueLoc ⟨"y", ()⟩ (some (.tcons "MyType" []))])
+   .read Core.valueLoc ⟨"x", ()⟩ (some (.tcons "MyType" [])),
+   .read Core.valueLoc ⟨"y", ()⟩ (some (.tcons "MyType" []))])
 
 /-- info: set variable round-trips: true
 set operators round-trip: true

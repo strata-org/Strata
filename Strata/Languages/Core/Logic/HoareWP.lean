@@ -75,9 +75,9 @@ abbrev Pred := Imperative.Env Expression → Prop
         K { ρ with store := σ' }
   | .cmd (.assume _ e _) => fun ρ =>
       Expression.eval ρ.factory ρ.store e = some (HasBool.ttVal ρ.factory) → K ρ
-  | .cmd (.assert _ e _) => fun ρ =>
+  | .cmd (.assert _ e _) | .cmd (.check _ e _) => fun ρ =>
       Expression.eval ρ.factory ρ.store e = some (HasBool.ttVal ρ.factory) ∧ K ρ
-  | _ => fun _ => False
+  | .cmd (.cover ..) | .call .. => fun _ => False
 
 mutual
 /-- Weakest precondition of one statement: `K` is owed after it, `Q` at an `exit`. -/
@@ -109,7 +109,8 @@ write or declare. -/
   | .cmd (.init _ _ _ _) => true
   | .cmd (.assume _ _ _) => true
   | .cmd (.assert _ _ _) => true
-  | _ => false
+  | .cmd (.check _ _ _) => true
+  | .cmd (.cover ..) | .call .. => false
 
 mutual
 /-- The statement is in the accepted fragment, where `S` lists the variables that what
@@ -163,7 +164,6 @@ mutual
       | none => blockWhy S e
   | .ite .nondet _ _ _ => some "a nondeterministic guard"
   | .loop .. => some "a loop"
-  | .typeDecl .. => some "a type declaration"
 
 /-- The first reason `blockOk S ss` is false, as a message, or `none` when the list is in
     the fragment (`blockWhy_eq_none_iff`). -/

@@ -48,7 +48,7 @@ namespace SourceExpr
     linking rejects that, because the capturing binder changes the shape of the expression. -/
 theorem resolve_unresolved_eraseTypes (C : Core.Expression.TyContext)
     (Env : Core.Expression.TyEnv) (e : Core.Expression.Expr)
-    (typed : LExprT CoreLParams.mono) (Env' : Core.Expression.TyEnv)
+    (typed : Core.CoreExprT) (Env' : Core.Expression.TyEnv)
     (h : resolve C Env e = .ok (typed, Env')) :
     (LExpr.unresolved typed).eraseTypes = e.eraseTypes := by
   simp only [resolve, bind, Except.bind] at h
@@ -70,7 +70,7 @@ theorem resolve_unresolved_eraseTypes (C : Core.Expression.TyContext)
 /-- Resolving source expressions from left to right only adds type annotations to each. -/
 theorem resolves_unresolved_eraseTypes (C : Core.Expression.TyContext) :
     ∀ (es : List Core.Expression.Expr) (Env : Core.Expression.TyEnv)
-      (ts : List (LExprT CoreLParams.mono)) (Env' : Core.Expression.TyEnv),
+      (ts : List (Core.CoreExprT)) (Env' : Core.Expression.TyEnv),
       resolves C Env es = .ok (ts, Env') →
       ts.map (fun t => (LExpr.unresolved t).eraseTypes) = es.map LExpr.eraseTypes := by
   intro es
@@ -97,7 +97,7 @@ theorem resolves_unresolved_eraseTypes (C : Core.Expression.TyContext) :
 /-- Resolving a source expression against an expected type only adds type annotations. -/
 theorem resolveWithType_unresolved_eraseTypes (C : Core.Expression.TyContext)
     (Env : Core.Expression.TyEnv) (e : Core.Expression.Expr) (expected : LMonoTy)
-    (et : LExprT CoreLParams.mono) (Env' : Core.Expression.TyEnv)
+    (et : Core.CoreExprT) (Env' : Core.Expression.TyEnv)
     (h : resolveWithType C Env e expected = .ok (et, Env')) :
     (LExpr.unresolved et).eraseTypes = e.eraseTypes := by
   simp only [resolveWithType, bind, Except.bind] at h
@@ -126,7 +126,7 @@ theorem eraseTypes_skolemizeBody (selfName : Option String) (σ : RigidNames)
 /-- Substituting and deskolemizing an elaborated expression, then erasing its annotations, is
     erasing the `unresolved` form of the elaborated expression. -/
 theorem eraseTypes_finishDeskolemized (σ : RigidNames) (S : Subst)
-    (et : LExprT CoreLParams.mono) :
+    (et : Core.CoreExprT) :
     (finishDeskolemized σ S et).eraseTypes = (LExpr.unresolved et).eraseTypes := by
   simp only [finishDeskolemized]
   rw [LExpr.eraseTypes_replaceUserProvidedType, LExpr.eraseTypes_unresolved_applySubstT]

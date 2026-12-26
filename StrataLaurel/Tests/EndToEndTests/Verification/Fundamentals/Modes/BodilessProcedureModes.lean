@@ -56,8 +56,8 @@ procedure callerOfBad() returns (r: int)
   opaque
 {
   r := bad();
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -78,7 +78,7 @@ procedure usesBodilessPlain()
   opaque
 {
   var v: int := bodilessPlain(3);
-  assert v > 3
+  check v > 3
 };
 #end
 
@@ -95,7 +95,7 @@ procedure usesBodilessFree()
   opaque
 {
   var v: int := bodilessFree(3);
-  assert v > 3
+  check v > 3
 };
 #end
 

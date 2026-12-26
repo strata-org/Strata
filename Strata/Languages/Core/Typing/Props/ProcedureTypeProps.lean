@@ -102,7 +102,7 @@ private theorem Procedure.rigidNames_not_procAnnotTys
   intro p hp t ht hn
   refine Procedure.rigidNames_not_procTyNames scope progSigs C proc tyNames htn p hp ?_
   unfold procTyNames
-  exact List.mem_append_left _ (List.mem_append_left _ (List.mem_flatMap.mpr ⟨t, ht, hn⟩))
+  exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨t, ht, hn⟩)
 
 /-- When `tyNames ()` includes every type name the procedure mentions (`procTyNames`), no
     constant of its rigid renaming is a type name in the type of a literal of its conditions or
@@ -115,7 +115,7 @@ private theorem Procedure.rigidNames_not_procLitTyNames
   intro p hp hn
   refine Procedure.rigidNames_not_procTyNames scope progSigs C proc tyNames htn p hp ?_
   unfold procTyNames
-  exact List.mem_append_left _ (List.mem_append_right _ hn)
+  exact List.mem_append_right _ hn
 
 /-- The types of the literals in a procedure's preconditions name no constant of its rigid
     renaming, when the renaming is minted avoiding names `tyNames ()` that include the type
@@ -335,9 +335,9 @@ private theorem ProcBodyHasType_transport {P : Program}
   cases h with
   | cfg c o => exact .cfg c o
   | abstract => exact .abstract
-  | structured ss Cout Γout Δout o hss =>
+  | structured ss Γout Δout o hss =>
     obtain ⟨Γout', hss', -⟩ := StatementsHasType_transport hR hss
-    exact .structured ss Cout Γout' Δout o hss'
+    exact .structured ss Γout' Δout o hss'
 
 /-- Procedure typing by the typechecker spec transfers to a type scope with the same lookups and
     aliases. -/
@@ -377,9 +377,8 @@ private theorem TypeSpec.ProcBodyHasType_idents_irrel
     (h : ProcBodyHasType P { C with idents := j } Γ_body body) :
     ProcBodyHasType P C Γ_body body := by
   cases h with
-  | structured ss C' Γ' Δ' o hss =>
-    obtain ⟨Cbase, _, hss'⟩ := StatementsHasType_idents_irrel hss C j rfl
-    exact ProcBodyHasType.structured ss Cbase Γ' Δ' o hss'
+  | structured ss Γ' Δ' o hss =>
+    exact ProcBodyHasType.structured ss Γ' Δ' o (StatementsHasType_idents_irrel hss C j rfl)
   | cfg c o => exact ProcBodyHasType.cfg c o
   | abstract => exact ProcBodyHasType.abstract
 

@@ -111,7 +111,7 @@ def declaredOpaqueName :=
 program Core;
 type $__opaque_P_a_0;
 procedure P<a> (x : a, y : $__opaque_P_a_0) {
-  assert [refl]: (x == x);
+  check [refl]: (x == x);
 };
 #end
 
@@ -147,7 +147,7 @@ def reservedTypeParam :=
 program Core;
 function id<$__ty0> (x : $__ty0) : $__ty0 { x }
 procedure P () {
-  assert [id_one]: (id(1) == 1);
+  check [id_one]: (id(1) == 1);
 };
 #end
 
@@ -203,7 +203,7 @@ def reservedProcLemmaTypeParam :=
 #strata
 program Core;
 procedure P<$__ty0> (x : $__ty0) {
-  assert [refl]: (x == x);
+  check [refl]: (x == x);
 };
 lemma [l_refl] <$__ty0> (x : $__ty0): x == x;
 #end
@@ -275,7 +275,7 @@ program Core;
 datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
 lemma [nil_refl]: Nil() == Nil();
 procedure P<a> (x : a) {
-  assert [refl]: (x == x);
+  check [refl]: (x == x);
 };
 #end
 
@@ -307,9 +307,9 @@ lemma [nil_refl]: Nil() == Nil();
 #eval typeCheckAfterPipeline (Core.getProgram declaredFreeName).fst
 
 /-! A type a procedure body declares with the name of the opaque type that
-replaces the procedure's type parameter keeps its name, and the opaque type gets
-another one, whether the declaration is in a nested block or in a branch of a
-conditional. -/
+replaces the procedure's type parameter becomes a program-level type that keeps
+its name, and the opaque type gets another one, whether the declaration is in a
+nested block or in a branch of a conditional. -/
 
 def blockOpaqueName :=
 #strata
@@ -318,7 +318,7 @@ procedure P<a> (x : a) {
   inner: {
     type $__opaque_P_a_0;
     var y : $__opaque_P_a_0;
-    assert [refl]: (x == x);
+    check [refl]: (x == x);
   }
 };
 #end
@@ -332,7 +332,7 @@ Result: ✅ pass
 #guard_msgs in
 #eval Core.verify blockOpaqueName (options := .quiet)
 
-/-- info: "[$__opaque_P_a_1]" -/
+/-- info: "[$__opaque_P_a_0, $__opaque_P_a_1]" -/
 #guard_msgs in
 #eval typeCheckAfterPipeline (Core.getProgram blockOpaqueName).fst
 
@@ -343,7 +343,7 @@ procedure P<a> (x : a, b : bool) {
   if (b) {
     type $__opaque_P_a_0;
     var y : $__opaque_P_a_0;
-    assert [refl]: (x == x);
+    check [refl]: (x == x);
   }
 };
 #end
@@ -357,7 +357,7 @@ Result: ✅ pass
 #guard_msgs in
 #eval Core.verify iteOpaqueName (options := .quiet)
 
-/-- info: "[$__opaque_P_a_1]" -/
+/-- info: "[$__opaque_P_a_0, $__opaque_P_a_1]" -/
 #guard_msgs in
 #eval typeCheckAfterPipeline (Core.getProgram iteOpaqueName).fst
 
@@ -373,11 +373,11 @@ lemma [nil_refl]: Nil() == Nil();
 procedure Q () {
   type $__free_nil_refl_0;
   var z : $__free_nil_refl_0;
-  assert [z_refl]: (z == z);
+  check [z_refl]: (z == z);
 };
 #end
 
-/-- info: "[MyList, $__free_nil_refl_0_1]" -/
+/-- info: "[$__free_nil_refl_0, MyList, $__free_nil_refl_0_1]" -/
 #guard_msgs in
 #eval typeCheckAfterPipeline (Core.getProgram bodyFreeName).fst
 
@@ -420,7 +420,7 @@ def declaredRigidProc :=
 program Core;
 type $__rigid_P_a := int;
 procedure P<a> (x : a) {
-  assert [z]: (x == 0);
+  check [z]: (x == 0);
 };
 #end
 
@@ -470,7 +470,7 @@ def otherDecls : List Core.Decl :=
 def rigidF (isRecursive : Bool) : Core.Function :=
   { name := ⟨"f", ()⟩, typeArgs := ["a"], isRecursive,
     inputs := [(⟨"x", ()⟩, .ftvar "a")], output := .int,
-    body := some (.fvar Core.coreLoc ⟨"x", ()⟩ none) }
+    body := some (.read Core.coreLoc ⟨"x", ()⟩ none) }
 
 -- A synonym `$__rigid_f_a` before other declarations does not make `a` `int`.
 /-- info: REJECTED: Rigid type variable 'a' was refined to 'int' -/
@@ -508,7 +508,7 @@ info: REJECTED: Type $__rigid_f_a is not an instance of a previously registered 
 #eval firstLineOf <| coreVerdict
   { decls := [.func { rigidF false with
       output := .ftvar "a",
-      body := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.tcons "$__rigid_f_a" []))) }
+      body := some (.read Core.coreLoc ⟨"x", ()⟩ (some (.tcons "$__rigid_f_a" []))) }
     .empty] }
 
 /-- `procedure P<a> (x : a)` with no conditions and an empty body. -/
@@ -518,26 +518,24 @@ def rigidP : Core.Procedure :=
     spec := { preconditions := [], postconditions := [] },
     body := .structured [] false }
 
--- A type `$__rigid_P_a` the body declares differs from the rigid type of `a`.
+-- A type `$__rigid_P_a` the program declares differs from the rigid type of `a`.
 /-- info: REJECTED: Procedure 'P': Rigid type variable 'a' was refined to '$__rigid_P_a' -/
 #guard_msgs in
 #eval coreVerdict
-  { decls := [.proc { rigidP with
+  { decls := [.type (.con { name := "$__rigid_P_a", params := [] }) .empty,
+    .proc { rigidP with
       body := .structured [
-        .typeDecl { name := "$__rigid_P_a", params := [] } .empty,
         Core.Statement.init ⟨"y", ()⟩ (.forAll [] rigidPA) .nondet .empty,
-        Core.Statement.set ⟨"y", ()⟩ (.fvar Core.coreLoc ⟨"x", ()⟩ none) .empty] false }
+        Core.Statement.set ⟨"y", ()⟩ (.read Core.coreLoc ⟨"x", ()⟩ none) .empty] false }
       .empty] }
 
--- A type `$__rigid_P_a` the body declares is not taken for the rigid type of
+-- A type `$__rigid_P_a` the program declares is not taken for the rigid type of
 -- `a`.
 /-- info: ACCEPTED -/
 #guard_msgs in
 #eval coreVerdict
-  { decls := [.proc { rigidP with
-      body := .structured
-        [.typeDecl { name := "$__rigid_P_a", params := [] } .empty] false }
-      .empty] }
+  { decls := [.type (.con { name := "$__rigid_P_a", params := [] }) .empty,
+    .proc rigidP .empty] }
 
 -- A precondition annotated `$__rigid_P_a` is not taken for the type of `a`.
 /--
@@ -548,8 +546,8 @@ instance of a previously registered type!
 #eval firstLineOf <| coreVerdict
   { decls := [.proc { rigidP with
       spec := { preconditions := [("p",
-                  ⟨.eq Core.coreLoc (.fvar Core.coreLoc ⟨"x", ()⟩ (some rigidPA))
-                     (.fvar Core.coreLoc ⟨"x", ()⟩ none), .Default, #[]⟩)],
+                  ⟨.eq Core.coreLoc (.read Core.coreLoc ⟨"x", ()⟩ (some rigidPA))
+                     (.read Core.coreLoc ⟨"x", ()⟩ none), .Default, #[]⟩)],
                 postconditions := [] } } .empty] }
 
 -- A lemma binder annotated `$__rigid_bad_a` is not taken for the type of `a`.
@@ -610,7 +608,7 @@ type constructor that is not registered in the known types.
 #eval firstLineOf <| coreVerdict
   { decls := [.proc { rigidP with
       body := .structured
-        [Core.Statement.assert "a" (rigidLitProp "P") .empty] false }
+        [Core.Statement.check "a" (rigidLitProp "P") .empty] false }
     .empty] }
 
 -- A literal over an undeclared rigid-looking sort is rejected in a lemma.
@@ -640,7 +638,7 @@ registered in the known types.
   { decls := [rigidDeclared "P",
     .proc { rigidP with
       body := .structured
-        [Core.Statement.assert "a" (rigidLitProp "P") .empty] false }
+        [Core.Statement.check "a" (rigidLitProp "P") .empty] false }
     .empty] }
 
 -- The same holds for a literal in a lemma.
@@ -668,7 +666,7 @@ refined to '$__rigid_P_a'
   { decls := [rigidDeclared "P",
     .proc { rigidPMap with
       spec := { preconditions :=
-                  [("p", ⟨.eq Core.coreLoc (.fvar Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P"),
+                  [("p", ⟨.eq Core.coreLoc (.read Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P"),
                     .Default, #[]⟩)],
                 postconditions := [] } } .empty] }
 
@@ -678,8 +676,8 @@ refined to '$__rigid_P_a'
 #eval firstLineOf <| coreVerdict
   { decls := [rigidDeclared "P",
     .proc { rigidPMap with
-      body := .structured [Core.Statement.assert "a"
-        (.eq Core.coreLoc (.fvar Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P")) .empty] false }
+      body := .structured [Core.Statement.check "a"
+        (.eq Core.coreLoc (.read Core.coreLoc ⟨"m", ()⟩ none) (rigidLit "P")) .empty] false }
     .empty] }
 
 -- The same holds for a lemma over a map bound at the type of `a`.
@@ -834,7 +832,7 @@ def factoryWith (base : Lambda.Factory Core.CoreLParams) (f : Core.Function) :
 
 /-- The default factory with the function `idf<$__ty0>` added. -/
 def reservedFactory : Lambda.Factory Core.CoreLParams :=
-  factoryWith Lambda.Factory.default
+  factoryWith Lambda.FactoryG.default
     { name := ⟨"idf", ()⟩, typeArgs := ["$__ty0"],
       inputs := [(⟨"x", ()⟩, .ftvar "$__ty0")], output := .ftvar "$__ty0" }
 
@@ -910,9 +908,10 @@ def rigidNamesOfP (C : Core.Expression.TyContext) (typeArgs : List String)
 
 /-! A call that does not determine a callee type parameter gets a fresh opaque type in a program
 that was not type-checked (type checking rejects such a call). The opaque types of call
-elimination and procedure inlining skip the caller's type parameter named like the first of
-them: the prefixes are not reserved, and the passes name their types apart from every name of
-the program, type parameters included. -/
+elimination and procedure inlining do not take the name of the caller's type parameter named like
+the first of them. Call elimination names its types under a prefix that no name of the program
+starts with, type parameters included (`$__cety__` here); procedure inlining names its types apart
+from every name of the program. -/
 
 /-- `Q<t>` called from `P<$__cety_0>`; the call determines no `t`. -/
 def undeterminedCallCety :=
@@ -940,8 +939,7 @@ def printTypeDecls (phases : List Core.PipelinePhase) (p : Core.Program) : IO Un
       | .type t _ => some (t.names.map (·.name)) | _ => none}"
 
 /--
-info: [warning] callElim: the program uses names starting with '$__cety', which overlaps the prefixes '$__cety' this pass generates; it checks its generated names against the program's (slower).
-types: [[$__cety_1]]
+info: types: [[$__cety___0]]
 -/
 #guard_msgs in
 #eval printTypeDecls [Core.callElimPipelinePhase] (Core.getProgram undeterminedCallCety).fst
@@ -971,7 +969,7 @@ private def absVarTypes (typeArgs : List String) (binderTy annotTy : String) :
     List Lambda.LMonoTy :=
   let call : Core.Expression.Expr :=
     .app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ none)
-      (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar annotTy)))
+      (.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar annotTy)))
   let rec go : Core.Expression.Expr → List Lambda.LMonoTy
     | .quant _ _ _ ty _ b => ty.toList ++ go b
     | _ => []

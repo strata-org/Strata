@@ -34,14 +34,22 @@ private structure Ctx where
   guards : List (StmtExprMd × Bool) := []
   obligations : Array Obligation := #[]
   binders : Nat := 0
+  /-- Whether the expression being rewritten sits under an `old`. -/
+  underOld : Bool := false
 
 private abbrev M := StateT Ctx (Except Message)
 
 private def fail {α : Type} (src : FileRange) (msg : String) : M α :=
   throw (diagnosticFromSource src msg .userError)
 
+/-- `e` under an `old` when the expression being rewritten sits under one, so that a guard or an
+obligation read there is evaluated in the state the `old` reads. -/
+private def atOld (e : StmtExprMd) : M StmtExprMd := do
+  return if (← get).underOld then ⟨.Old e none, e.source⟩ else e
+
 private def withGuard {α : Type} (g : StmtExprMd) (pol : Bool) (act : M α) : M α := do
   let saved := (← get).guards
+  let g ← atOld g
   modify fun s => { s with guards := s.guards ++ [(g, pol)] }
   let r ← act
   modify fun s => { s with guards := saved }
@@ -154,13 +162,16 @@ private def recordObligations (p : Strata.Laurel.Procedure) (args : List StmtExp
     if (← get).binders > 0 then
       fail site.source s!"a call of '{p.name.text}', which has preconditions, under a quantifier in a contract"
     let obligation : Obligation :=
-      { guards := (← get).guards, cond := substParams σ c.condition, summary := c.summary, site }
+      { guards := (← get).guards, cond := ← atOld (substParams σ c.condition), summary := c.summary,
+        site }
     modify fun s => { s with obligations := s.obligations.push obligation }
   for ob in (← get).twinObligations.getD p.name.text [] do
     if (← get).binders > 0 then
       fail site.source s!"a call of '{p.name.text}', whose body has well-definedness obligations, under a quantifier in a contract"
-    let guards := (← get).guards ++ ob.guards.map fun (g, pol) => (substParams σ g, pol)
-    modify fun s => { s with obligations := s.obligations.push { ob with guards, cond := substParams σ ob.cond, site } }
+    let guards := (← get).guards ++
+      (← ob.guards.mapM fun (g, pol) => return (← atOld (substParams σ g), pol))
+    let cond ← atOld (substParams σ ob.cond)
+    modify fun s => { s with obligations := s.obligations.push { ob with guards, cond, site } }
 
 private partial def go (fuel : Nat) (e : StmtExprMd) : M StmtExprMd :=
   mapStmtExprPrePostM (pre fuel) (post fuel) e
@@ -181,6 +192,12 @@ where
         let b' ← withGuard a' pol (go fuel b)
         return some ⟨.Call none callee [a', b'] targs, e.source⟩
       | none => return none
+    | .Old v none =>
+      let saved := (← get).underOld
+      modify fun s => { s with underOld := true }
+      let v' ← go fuel v
+      modify fun s => { s with underOld := saved }
+      return some ⟨.Old v' none, e.source⟩
     | .Quantifier mode param trigger body =>
       modify fun s => { s with binders := s.binders + 1 }
       let trigger' ← trigger.mapM (go fuel)

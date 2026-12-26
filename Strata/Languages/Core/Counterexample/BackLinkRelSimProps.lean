@@ -405,7 +405,8 @@ theorem cel_stepBaseCmdStore_rel {K : RelCtx} (hK : K.Compat) {fresh : Expressio
     RelDom K (stepBaseCmdStore (m := ReplayM Expression) k F σ' c)
       (stepBaseCmdStore (m := ReplayM Expression) m F σ c)
       (fun a b => StoreAgreeOutside fresh a.get b.get) := by
-  cases c <;> (try cases ‹ExprOrNondet _›) <;> simp only [stepBaseCmdStore, CmdAvoids] at hc hO ⊢
+  cases c <;> (try cases ‹ExprOrNondet _›) <;> simp only [stepBaseCmdStore,
+        InterpMeter.evalE_unmetered, CmdAvoids] at hc hO ⊢
   all_goals first
     | exact .bind (.forM_emit hK (.imp hER (emittedEvents_agree hF hσ hag _ hc)))
         (fun _ _ _ => .pure hag) fun _ => by grows_tac

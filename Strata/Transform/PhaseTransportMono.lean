@@ -36,7 +36,7 @@ private theorem getVars_renameOpNodes
     (g : Identifier CoreLParams.IDMeta → Option LMonoTy → Identifier CoreLParams.IDMeta)
     (e : Expression.Expr) :
     LExpr.LExpr.getVars (e.renameOpNodes g) = LExpr.LExpr.getVars e := by
-  induction e <;> simp_all [LExpr.renameOpNodes, LExpr.LExpr.getVars]
+  induction e <;> simp_all [LExpr.renameOpNodes]
 
 /-- **Renaming the polymorphic operators of a procedure keeps `BracketPre`**: it keeps the
     header, the variables of the contract and the CFG labels. -/

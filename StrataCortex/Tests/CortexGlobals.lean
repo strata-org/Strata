@@ -35,9 +35,9 @@ procedure sum() returns (r: int)
 procedure startsFromInitializers() entry
   opaque
 {
-    assert g == 0 && h == 3;
-    assert g == 1
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check g == 0 && h == 3;
+    check g == 1
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure readsAndWrites() entry
@@ -45,7 +45,7 @@ procedure readsAndWrites() entry
 {
     g := 1;
     h := 2;
-    assert g + h == 3
+    check g + h == 3
 };
 
 procedure unwrittenGlobalIsKept() entry
@@ -53,16 +53,16 @@ procedure unwrittenGlobalIsKept() entry
 {
     h := 9;
     setG(42);
-    assert h == 9
+    check h == 9
 };
 
 procedure calleeWriteIsSeen() entry
   opaque
 {
     setG(42);
-    assert g == 42;
-    assert g == 0
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check g == 42;
+    check g == 0
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure readerLeavesGlobalsAlone() entry
@@ -71,16 +71,16 @@ procedure readerLeavesGlobalsAlone() entry
     g := 1;
     h := 2;
     var s: int := sum();
-    assert s == 3;
-    assert g == 1 && h == 2
+    check s == 3;
+    check g == 1 && h == 2
 };
 
 procedure otherEntriesLeaveNoTrace() entry
   opaque
 {
-    assert g == 0 && h == 3;
+    check g == 0 && h == 3;
     setG(42);
-    assert h == 3
+    check h == 3
 };
 #end
 
@@ -103,9 +103,9 @@ procedure caller() entry
 {
     g := 5;
     localHidesGlobal();
-    assert g == 5;
-    assert g == 2
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check g == 5;
+    check g == 2
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -142,9 +142,9 @@ procedure staysInRange() entry
   opaque
 {
     increment();
-    assert c == 1;
+    check c == 1;
     reset();
-    assert 0 <= c && c < 10;
+    check 0 <= c && c < 10;
     var r: small := read()
 };
 
@@ -177,25 +177,25 @@ procedure reader() returns (r: int) entry
 {
     var before: int := y;
     if !ready then { ready := true; init() };
-    assert ready;
-    assert y == before;
+    check ready;
+    check y == before;
     r := x;
-    assert r == 5
+    check r == 5
 };
 
 procedure fromEntry() entry
   opaque
 {
-    assert !ready;
+    check !ready;
     if !ready then { ready := true; init() };
-    assert x == 5
+    check x == 5
 };
 
 procedure notInitialized() entry
   opaque
 {
-    assert x == 5
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check x == 5
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -227,9 +227,9 @@ procedure caller() entry
   opaque
 {
     if !readyA then { readyA := true; initA() };
-    assert a == 1 && b == 2;
-    assert b == 0
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check a == 1 && b == 2;
+    check b == 0
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -245,9 +245,9 @@ var c: small := 3
 procedure startsFromInitializer() entry
   opaque
 {
-    assert c == 3;
+    check c == 3;
     c := c + 1;
-    assert c == 4
+    check c == 4
 };
 
 procedure leavesRange() entry
@@ -271,8 +271,8 @@ var c: small := 30
 procedure startsOutOfRange() entry
   opaque
 {
-    assert c < 10
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check c < 10
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -294,9 +294,9 @@ procedure main() entry
   opaque
 {
     g := f();
-    assert g == 8;
-    assert g == 5
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check g == 8;
+    check g == 5
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -324,9 +324,9 @@ procedure main() entry
   opaque
   modifies *
 {
-    try { g := f() } catch err { assert g == 5 };
-    try { g := f() } catch err { assert g == 8 }
-//                               ^^^^^^^^^^^^^ error: assertion does not hold
+    try { g := f() } catch err { check g == 5 };
+    try { g := f() } catch err { check g == 8 }
+//                               ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -352,9 +352,9 @@ procedure main() entry
   modifies *
 {
     var y: int := 1;
-    try { y := f() } catch err { assert y == 1 };
-    try { y := f() } catch err { assert y == 8 }
-//                               ^^^^^^^^^^^^^ error: assertion does not hold
+    try { y := f() } catch err { check y == 1 };
+    try { y := f() } catch err { check y == 8 }
+//                               ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -379,8 +379,8 @@ procedure main() entry
   opaque
   modifies *
 {
-    try { g := f() } catch err { assert g == 1 };
-    try { g := f() } catch err { assert g == 8 }
-//                               ^^^^^^^^^^^^^ error: assertion does not hold
+    try { g := f() } catch err { check g == 1 };
+    try { g := f() } catch err { check g == 8 }
+//                               ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

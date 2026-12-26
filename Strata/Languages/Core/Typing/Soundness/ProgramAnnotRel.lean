@@ -107,7 +107,8 @@ private theorem Lemma.typeCheckIn_annotRel {scope : Thunk (Std.HashSet String)}
     (fun v hv => List.mem_append_left _ hv)
   generalize reservedTypeArgsRenaming l.typeArgs
     (fun u => l.mentionedTyVarsIn (exprAnnotTys l.e) ++ scopeTyVars C Env) = ren at he hres ⊢
-  simp only [Lemma.renameTypeArgs, LExpr.eraseTypes_mapExprTys] at he
+  simp only [Lemma.renameTypeArgs] at he
+  rw [LExpr.eraseTypes_mapExprTys] at he
   refine ⟨?_, ren, hres, rfl⟩
   simp only [Lemma.eraseAnnots, Lemma.eraseTypes, Lemma.renameTypeArgs, renameTyArgList,
     List.map_map, Function.comp_def, he]
@@ -118,7 +119,9 @@ private theorem Distinct.typeCheck_eraseTypes {C : Expression.TyContext}
     (h : Distinct.typeCheck C Env name es = .ok (es', Env')) :
     es'.map LExpr.eraseTypes = es.map LExpr.eraseTypes := by
   obtain ⟨ets, S, hres, -, rfl, -⟩ := Distinct.typeCheck_success C Env Env' name es _ h
-  simp only [List.map_map, Function.comp_def, LExpr.eraseTypes_unresolved_applySubstT]
+  have hf : ∀ x : Core.CoreExprT, (LExpr.unresolved (LExpr.applySubstT x S.subst)).eraseTypes
+      = x.unresolved.eraseTypes := fun x => LExpr.eraseTypes_unresolved_applySubstT _ _
+  simp only [List.map_map, Function.comp_def, hf]
   exact SourceExpr.resolves_unresolved_eraseTypes C es Env ets Env' hres
 
 /-! ### Type declarations -/

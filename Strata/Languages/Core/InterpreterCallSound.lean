@@ -103,8 +103,12 @@ private theorem closedTypedActual_sound (n : Nat) (f : Expression.Factory) (σ :
 instance : Calls.CallLangWF Expression where
   isValue_sound f r v _ hd := isValue_hasVal f r v hd
   evalVal := coreEvaluator_WellFormedSemanticEvalVal
-  getFvars_of_getFvar := fun | .fvar .., _, rfl, _, .head _ => rfl
-  mem_getFvars_mkFvar := fun _ => .head _
+  getFvars_of_getFvar e x h y hy := by
+    cases e <;> simp only [HasFvar.getFvar, reduceCtorEq, Option.some.injEq] at h
+    subst h
+    simpa [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars] using hy
+  mem_getFvars_mkFvar x := by
+    simp [HasFvars.getFvars, HasFvar.mkFvar]
   lawfulHasVal := inferInstance
   ops_typed := replayValueOps_typedSound
   closedTyped := closedTypedActual
@@ -154,8 +158,10 @@ private theorem actual_mapExprTys (f : Lambda.LMonoTy → Lambda.LMonoTy) (e : E
     Lambda.getVars_replaceUserProvidedType e f
   constructor
   · simp only [StrictActual, Calls.StrictActual, hvars]
-    cases e <;> rfl
-  · cases e <;> rfl
+    cases e <;> simp [HasFvar.getFvar, HasFvars.getFvars, Lambda.mapExprTys,
+      ]
+  · cases e <;> simp [TypedActual, Calls.TypedActual, Calls.CallLangWF.closedTyped, closedTypedActual,
+      HasFvar.getFvar, Lambda.mapExprTys]
 
 /-- A check `Q` that rewriting an expression by `fe` does not change gives the same verdict on
     the inputs of a call whose `in` arguments are rewritten by `fe`. -/
@@ -315,7 +321,7 @@ inductive CoreInterruptedSound (π : String → Option Procedure)
       {args : List (Imperative.CallArg Expression)} {md : Imperative.MetaData Expression}
       {p : Procedure} {σAO : CoreStore} {g g' : Imperative.DetCFG Expression Command}
       {cfgEvs : Trace Expression} {t : String} {c : Command} {cs : List Command}
-      {tr : DetTransferCmd String Expression} {ρ : Imperative.Env Expression}
+      {tr : TransferCmd String Expression} {ρ : Imperative.Env Expression}
       {cmdEvs : Trace Expression} :
       StepStmtStarE Expression (EvalCommandE π) start outerEvs C →
       CallActive C pn tyArgs args md env →

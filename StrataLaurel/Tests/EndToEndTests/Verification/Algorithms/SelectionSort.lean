@@ -62,7 +62,7 @@ procedure selectionSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant sortedBetween(s, 0, i)
     invariant prefixBelowSuffix(s, i)
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
 // desired: verifies
   {
     var mi: int := i;
@@ -140,7 +140,7 @@ procedure selectionSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant sortedBetween(s, 0, i)
     invariant prefixBelowSuffix(s, i)
     invariant permutation(s, a)
-//            ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
   {
     var mi: int := i;
     var j: int := i + 1;
@@ -150,7 +150,7 @@ procedure selectionSort(a: Sequence<int>) returns (res: Sequence<int>)
       invariant i <= mi
       invariant mi < j
       invariant minBetween(s, mi, i, j)
-//              ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: error: assertion does not hold
     {
       if seqSelect(s, j) > seqSelect(s, mi) then { mi := j };

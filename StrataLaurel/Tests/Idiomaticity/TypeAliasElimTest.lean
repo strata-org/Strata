@@ -59,7 +59,7 @@ resolution diagnostic: type 'D' is defined in terms of itself
 procedure cyclic(x: C)
   opaque
 {
-  assert true
+  check true
 };
 -/
 #guard_msgs in
@@ -69,7 +69,7 @@ program Laurel;
 type C = D
 type D = C
 
-procedure cyclic(x: C) opaque { assert true };
+procedure cyclic(x: C) opaque { check true };
 #end
 
 -- ============================================================

@@ -17,11 +17,11 @@ program Laurel;
 procedure foo(x: int)
   opaque
 {
-    assert x == x;
-    assert x == 2;
-//  ^^^^^^^^^^^^^ error: assertion does not hold
-    assert x == 2
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check x == x;
+    check x == 2;
+//  ^^^^^^^^^^^^ error: assertion does not hold
+    check x == 2
+//  ^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -34,6 +34,6 @@ procedure bar()
   opaque
 {
     assume false;
-    assert false
+    check false
 };
 #end

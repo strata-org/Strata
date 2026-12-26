@@ -38,9 +38,9 @@ procedure testTypeOverloads()
   opaque
 {
   var a: int := f(1);
-  assert a == 2;
+  check a == 2;
   var b: bool := f(true);
-  assert b == false
+  check b == false
 };
 
 procedure testArityOverloads()
@@ -48,11 +48,11 @@ procedure testArityOverloads()
   opaque
 {
   var a: int := g();
-  assert a == 0;
+  check a == 0;
   var b: int := g(5);
-  assert b == 5;
+  check b == 5;
   var c: int := g(2, 3);
-  assert c == 5
+  check c == 5
 };
 
 procedure testCoexistWithNonOverloaded()
@@ -60,9 +60,9 @@ procedure testCoexistWithNonOverloaded()
   opaque
 {
   var a: int := f(1);
-  assert a == 2;
+  check a == 2;
   var b: int := f_ov(1);
-  assert b == 3
+  check b == 3
 };
 #end
 
@@ -82,8 +82,8 @@ procedure caller()
   opaque
 {
   var a: int := f(1);
-  assert a == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check a == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 

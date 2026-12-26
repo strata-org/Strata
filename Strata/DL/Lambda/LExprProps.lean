@@ -22,7 +22,11 @@ to the various substitution and decomposition operations on `LExpr`. These are
 factored out of `LExprEvalProps` so they can be reused independently of the
 evaluator. Also: the type of a constant has no free type variables
 (`LConst.ty_freeVars`), and the literals of a list of arguments (`LExpr.constArgs?`) do not
-depend on metadata (`LExpr.constArgs?_eraseMetadata`).
+depend on metadata (`LExpr.constArgs?_eraseMetadata`). Renaming operators leaves an expression
+unchanged when the renaming keeps its operators and those of its datatype values
+(`LExpr.renameOps_eq_self`, `LConst.renameData_eq_self`, `LExpr.renameOps_id`, with
+`dataRen_of_keep`), and keeps the literals of a list of arguments
+(`LExpr.constArgs?_renameOps`).
 -/
 
 namespace Lambda
@@ -32,21 +36,21 @@ variable {Tbase : LExprParams}
   [DecidableEq Tbase.IDMeta]
 
 /-- Every `LExpr` has strictly positive `sizeOf`. -/
-theorem LExpr.sizeOf_pos {T} (e : LExpr T) : 0 < sizeOf e := by
+theorem LExpr.sizeOf_pos {T} (e : LExprId T) : 0 < sizeOf e := by
   cases e <;> simp <;> omega
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- Rewriting annotations by `f` rewrites each binder annotation by `f`. -/
-theorem binderAnnotations_replaceUserProvidedType (e : LExpr Tbase.mono)
+theorem binderAnnotations_replaceUserProvidedType (e : LExprM Tbase)
     (f : LMonoTy → LMonoTy) :
     LExpr.binderAnnotations (LExpr.replaceUserProvidedType e f) =
       (LExpr.binderAnnotations e).map f := by
   induction e with
-  | const | op | bvar | fvar => rfl
+  | const | op | bvar | read => simp
   | abs _ _ ty _ ih =>
-    cases ty <;> simp [LExpr.replaceUserProvidedType, LExpr.binderAnnotations, ih]
+    cases ty <;> simp [ih]
   | quant _ _ _ ty _ _ iht ihb =>
-    cases ty <;> simp [LExpr.replaceUserProvidedType, LExpr.binderAnnotations, iht, ihb]
+    cases ty <;> simp [iht, ihb]
   | app _ _ _ ih1 ih2 =>
     simp only [LExpr.replaceUserProvidedType, LExpr.binderAnnotations, ih1, ih2,
       List.map_append]
@@ -59,14 +63,14 @@ theorem binderAnnotations_replaceUserProvidedType (e : LExpr Tbase.mono)
 
 omit [DecidableEq Tbase.IDMeta] in
 /-- Rewriting annotations by `f` rewrites each free-variable annotation by `f`. -/
-theorem fvarAnnotations_replaceUserProvidedType (e : LExpr Tbase.mono)
+theorem fvarAnnotations_replaceUserProvidedType (e : LExprM Tbase)
     (f : LMonoTy → LMonoTy) :
     LExpr.fvarAnnotations (LExpr.replaceUserProvidedType e f) =
       (LExpr.fvarAnnotations e).map f := by
   induction e with
-  | const | op | bvar => rfl
-  | fvar _ _ ty =>
-    cases ty <;> simp [LExpr.replaceUserProvidedType, LExpr.fvarAnnotations]
+  | const | op | bvar => simp
+  | read _ _ ty =>
+    cases ty <;> simp
   | abs _ _ _ _ ih =>
     simp only [LExpr.replaceUserProvidedType, LExpr.fvarAnnotations, ih]
   | quant _ _ _ _ _ _ iht ihb =>
@@ -85,27 +89,27 @@ theorem fvarAnnotations_replaceUserProvidedType (e : LExpr Tbase.mono)
 /-- `substFvarsLifting.go` depends only on the substitution map's values at the
     free variables of `e`. -/
 theorem substFvarsLifting_go_congr
-    (sm₁ sm₂ : Map Tbase.Identifier (LExpr Tbase.mono))
-    (e : LExpr Tbase.mono) (depth : Nat)
+    (sm₁ sm₂ : Map Tbase.Identifier (LExprM Tbase))
+    (e : LExprM Tbase) (depth : Nat)
     (h : ∀ x ∈ LExpr.LExpr.getVars e, Map.find? sm₁ x = Map.find? sm₂ x) :
     LExpr.substFvarsLifting.go sm₁ e depth = LExpr.substFvarsLifting.go sm₂ e depth := by
-  suffices H : ∀ (e : LExpr Tbase.mono) (depth : Nat),
+  suffices H : ∀ (e : LExprM Tbase) (depth : Nat),
       (∀ x ∈ LExpr.LExpr.getVars e, Map.find? sm₁ x = Map.find? sm₂ x) →
       LExpr.substFvarsLifting.go sm₁ e depth = LExpr.substFvarsLifting.go sm₂ e depth from
     H e depth h
   intro e
   induction e with
-  | const _ _ => intro depth _; rfl
-  | op _ _ _ => intro depth _; rfl
-  | bvar _ _ => intro depth _; rfl
-  | fvar m name ty =>
+  | const _ _ => intro depth _; simp
+  | op _ _ _ => intro depth _; simp
+  | bvar _ _ => intro depth _; simp
+  | read m name ty =>
     intro depth hh
-    simp only [LExpr.substFvarsLifting.go]
-    rw [hh name (by simp [LExpr.LExpr.getVars])]
+    simp only [LExpr.substFvarsLifting.go, LocShape.toVar?_identifier]
+    rw [hh name (by simp [LocShape.vars])]
   | abs m nm ty body ih =>
     intro depth hh
     simp only [LExpr.substFvarsLifting.go]
-    rw [ih (depth+1) (by intro x hx; exact hh x hx)]
+    rw [ih (depth+1) (by intro x hx; exact hh x (by simpa [LExpr.LExpr.getVars] using hx))]
   | quant m qk nm ty tr body iht ihb =>
     intro depth hh
     simp only [LExpr.substFvarsLifting.go]
@@ -131,8 +135,8 @@ theorem substFvarsLifting_go_congr
 /-- `substFvarsLifting` depends only on the substitution map's values at the free
     variables of `e` (given the maps are simultaneously empty or not). -/
 theorem substFvarsLifting_congr
-    (sm₁ sm₂ : Map Tbase.Identifier (LExpr Tbase.mono))
-    (e : LExpr Tbase.mono)
+    (sm₁ sm₂ : Map Tbase.Identifier (LExprM Tbase))
+    (e : LExprM Tbase)
     (hempty : sm₁.isEmpty = sm₂.isEmpty)
     (h : ∀ x ∈ LExpr.LExpr.getVars e, Map.find? sm₁ x = Map.find? sm₂ x) :
     LExpr.substFvarsLifting e sm₁ = LExpr.substFvarsLifting e sm₂ := by
@@ -149,24 +153,24 @@ open Strata.PtrCache
     exactly the pure structural hash `hashExpr`, on the nose, for every
     expression. A one-line corollary of the generic `run'_output_eq` — the cache
     is functionally indistinguishable from `hashExpr`. -/
-theorem hashExprCached_eq {T : LExprParamsT} [Hashable T.TypeType] (e : LExpr T) :
+theorem hashExprCached_eq {T : LExprParamsT} [Hashable T.TypeType] (e : LExprId T) :
     hashExprCached e = hashExpr e :=
   run'_output_eq (hashExprPtrCache e) PtrCache.empty
 
 /-- The pointer-address `hasBVar` cache is a *transparent* optimization: it
     computes exactly `hasBVar`, on the nose, for every expression. A one-line
     corollary of the generic `run'_output_eq`. -/
-theorem hasBVarCached_eq {T : LExprParamsT} (e : LExpr T) :
+theorem hasBVarCached_eq {T : LExprParamsT} (e : LExprId T) :
     hasBVarCached e = hasBVar e :=
   run'_output_eq (hasBVarPtrCache e) PtrCache.empty
 
 /-- The pointer-address-memoized `sizeCached` computes exactly the tree size `size`. -/
-theorem sizeCached_eq {T : LExprParamsT} (e : LExpr T) : sizeCached e = size T e :=
+theorem sizeCached_eq {T : LExprParamsT} (e : LExprId T) : sizeCached e = size T e :=
   run'_output_eq (sizePtrCache e) PtrCache.empty
 
 /-- Every expression equals itself when metadata is ignored. -/
 theorem beqIgnoringMetadata_refl {T : LExprParamsT} [BEq T.TypeType] [LawfulBEq T.TypeType]
-    [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] (e : LExpr T) :
+    [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] (e : LExprId T) :
     LExpr.beqIgnoringMetadata e e = true := by
   induction e <;> simp_all [LExpr.beqIgnoringMetadata]
 
@@ -174,11 +178,11 @@ theorem beqIgnoringMetadata_refl {T : LExprParamsT} [BEq T.TypeType] [LawfulBEq 
     metadata erasures. -/
 theorem eraseMetadata_eq_of_beqIgnoringMetadata {T : LExprParamsT} [BEq T.TypeType]
     [LawfulBEq T.TypeType] [BEq (Identifier T.base.IDMeta)] [LawfulBEq (Identifier T.base.IDMeta)] :
-    ∀ {a b : LExpr T}, a.beqIgnoringMetadata b = true →
+    ∀ {a b : LExprId T}, a.beqIgnoringMetadata b = true →
       a.eraseMetadata = b.eraseMetadata := by
   intro a
   induction a with
-  | const | op | bvar | fvar =>
+  | const | op | bvar | read =>
     intro b h
     cases b <;>
       simp_all [LExpr.beqIgnoringMetadata, LExpr.eraseMetadata, LExpr.replaceMetadata]
@@ -216,7 +220,7 @@ theorem eraseMetadata_eq_of_beqIgnoringMetadata {T : LExprParamsT} [BEq T.TypeTy
 end LExpr
 
 /-- Two lists are pointwise equal up to metadata iff their metadata erasures are equal. -/
-theorem forall₂_iff_map_eraseMetadata_eq {T : LExprParams} (a₁ a₂ : List (LExpr T.mono)) :
+theorem forall₂_iff_map_eraseMetadata_eq {T : LExprParams} (a₁ a₂ : List (LExprM T)) :
     List.Rel₂ (fun x y => LExpr.eraseMetadata x = LExpr.eraseMetadata y) a₁ a₂ ↔
     a₁.map LExpr.eraseMetadata = a₂.map LExpr.eraseMetadata := by
   constructor
@@ -241,7 +245,7 @@ theorem forall₂_iff_map_eraseMetadata_eq {T : LExprParams} (a₁ a₂ : List (
 
 /-- Erasing metadata preserves whether an expression is an operator reference, and which
     operator at which type it names. -/
-theorem eraseMetadata_op_cases {T : LExprParams} (a b : LExpr T.mono)
+theorem eraseMetadata_op_cases {T : LExprParams} (a b : LExprM T)
     (h : a.eraseMetadata = b.eraseMetadata) :
     (∃ (m₁ m₂ : T.Metadata) (o : T.Identifier) (ty : Option LMonoTy),
         a = .op m₁ o ty ∧ b = .op m₂ o ty)
@@ -263,7 +267,7 @@ theorem eraseMetadata_op_cases {T : LExprParams} (a b : LExpr T.mono)
 
 /-- `constArgs?` is insensitive to metadata. -/
 public theorem LExpr.constArgs?_eraseMetadata {T : LExprParams}
-    {args1 args2 : List (LExpr T.mono)}
+    {args1 args2 : List (LExprM T)}
     (h : args1.map LExpr.eraseMetadata = args2.map LExpr.eraseMetadata) :
     LExpr.constArgs? args1 = LExpr.constArgs? args2 := by
   induction args1 generalizing args2 with
@@ -290,9 +294,9 @@ public theorem LExpr.constArgs?_eraseMetadata {T : LExprParams}
 
 /-- Two lists that differ only in metadata have entries that differ only in metadata. -/
 theorem getElem?_of_map_eraseMetadata_eq {T : LExprParams}
-    (a₁ a₂ : List (LExpr T.mono))
+    (a₁ a₂ : List (LExprM T))
     (h : a₁.map LExpr.eraseMetadata = a₂.map LExpr.eraseMetadata) (idx : Nat)
-    (r₁ : LExpr T.mono) (h₁ : a₁[idx]? = some r₁) :
+    (r₁ : LExprM T) (h₁ : a₁[idx]? = some r₁) :
     ∃ r₂, a₂[idx]? = some r₂ ∧ r₁.eraseMetadata = r₂.eraseMetadata := by
   have hg : (a₁.map LExpr.eraseMetadata)[idx]? = (a₂.map LExpr.eraseMetadata)[idx]? := by rw [h]
   rw [List.getElem?_map, List.getElem?_map, h₁] at hg
@@ -307,8 +311,8 @@ theorem getElem?_of_map_eraseMetadata_eq {T : LExprParams}
 
 /-- Applying a function to arguments introduces no variables beyond those of the function and
     of the arguments. -/
-theorem getVars_mkApp {T : LExprParams} (m : T.Metadata) (f : LExpr T.mono)
-    (args : List (LExpr T.mono)) :
+theorem getVars_mkApp {T : LExprParams} (m : T.Metadata) (f : LExprM T)
+    (args : List (LExprM T)) :
     ∀ y ∈ LExpr.LExpr.getVars (LExpr.mkApp m f args),
       y ∈ LExpr.LExpr.getVars f ∨ ∃ a ∈ args, y ∈ LExpr.LExpr.getVars a := by
   induction args generalizing f with
@@ -325,7 +329,7 @@ theorem getVars_mkApp {T : LExprParams} (m : T.Metadata) (f : LExpr T.mono)
 
 /-- An iterated lambda has exactly the free variables of its body. -/
 theorem getVars_absMulti {T : LExprParams} (m : T.Metadata) (tys : List LMonoTy)
-    (body : LExpr T.mono) :
+    (body : LExprM T) :
     LExpr.LExpr.getVars (LExpr.absMulti m tys body) = LExpr.LExpr.getVars body := by
   induction tys with
   | nil => rfl
@@ -336,7 +340,7 @@ theorem getVars_absMulti {T : LExprParams} (m : T.Metadata) (tys : List LMonoTy)
 
 /-- Erasing metadata reaches under an iterated lambda. -/
 theorem eraseMetadata_absMulti {T : LExprParams} (m : T.Metadata) (tys : List LMonoTy)
-    (body : LExpr T.mono) :
+    (body : LExprM T) :
     (LExpr.absMulti m tys body).eraseMetadata = LExpr.absMulti () tys body.eraseMetadata := by
   induction tys with
   | nil => rfl
@@ -348,7 +352,7 @@ theorem eraseMetadata_absMulti {T : LExprParams} (m : T.Metadata) (tys : List LM
 
 /-- A type variable can be chosen fresh for an expression and outside a specified list of names. -/
 theorem exists_fresh_ftvar_avoiding {T : LExprParams}
-    (y : Identifier T.IDMeta) (e : LExpr T.mono) (vs : List TyIdentifier) :
+    (y : Identifier T.IDMeta) (e : LExprM T) (vs : List TyIdentifier) :
     ∃ v : TyIdentifier,
       LExpr.fresh ((y, some (LMonoTy.ftvar v)) : IdentT LMonoTy T.IDMeta) e ∧ v ∉ vs := by
   obtain ⟨v, hv⟩ := String.exists_notMem_strings
@@ -362,7 +366,7 @@ theorem exists_fresh_ftvar_avoiding {T : LExprParams}
 
 /-- Some type-variable annotation of `y` is fresh for any expression. -/
 theorem exists_fresh_ftvar {T : LExprParams}
-    (y : Identifier T.IDMeta) (e : LExpr T.mono) :
+    (y : Identifier T.IDMeta) (e : LExprM T) :
     ∃ v : TyIdentifier, LExpr.fresh ((y, some (LMonoTy.ftvar v)) : IdentT LMonoTy T.IDMeta) e :=
   let ⟨v, hv, _⟩ := exists_fresh_ftvar_avoiding y e []
   ⟨v, hv⟩
@@ -393,11 +397,11 @@ theorem LConst.ty_freeVars (c : LConst) : LMonoTy.freeVars c.ty = [] := by
 
 /-- Expressions equal up to metadata are equal after giving every node one metadata `d`. -/
 theorem LExpr.replaceMetadata_const_of_beq {T : LExprParams} [DecidableEq T.IDMeta] {N : Type}
-    (d : N) : ∀ {a b : LExpr T.mono}, a.beqIgnoringMetadata b = true →
+    (d : N) : ∀ {a b : LExprM T}, a.beqIgnoringMetadata b = true →
       a.replaceMetadata (fun _ => d) = b.replaceMetadata (fun _ => d) := by
   intro a
   induction a with
-  | const | op | bvar | fvar =>
+  | const | op | bvar | read =>
     intro b h; cases b <;> simp_all [LExpr.beqIgnoringMetadata, LExpr.replaceMetadata]
   | abs _ _ _ _ ih =>
     intro b h; cases b <;> simp only [LExpr.beqIgnoringMetadata, Bool.false_eq_true,
@@ -428,7 +432,7 @@ section
 variable {T : LExprParams} (σ : OpaqueTypeSubst)
 
 /-- Substitution distributes over `LExpr.mkApp`. -/
-theorem LExpr.mkApp_substOpaque (m : T.Metadata) (f : LExpr T.mono) (args : List (LExpr T.mono)) :
+theorem LExpr.mkApp_substOpaque (m : T.Metadata) (f : LExprM T) (args : List (LExprM T)) :
     (LExpr.mkApp m f args).substOpaque σ =
       LExpr.mkApp m (f.substOpaque σ) (args.map (LExpr.substOpaque σ)) := by
   induction args generalizing f with
@@ -436,7 +440,7 @@ theorem LExpr.mkApp_substOpaque (m : T.Metadata) (f : LExpr T.mono) (args : List
   | cons a rest ih => simp only [LExpr.mkApp, List.map_cons, ih, LExpr.substOpaque]
 
 /-- Substitution distributes over `LExpr.absMulti`. -/
-theorem LExpr.absMulti_substOpaque (m : T.Metadata) (tys : List LMonoTy) (body : LExpr T.mono) :
+theorem LExpr.absMulti_substOpaque (m : T.Metadata) (tys : List LMonoTy) (body : LExprM T) :
     (LExpr.absMulti m tys body).substOpaque σ =
       LExpr.absMulti m (tys.map (LMonoTy.substOpaque σ)) (body.substOpaque σ) := by
   induction tys with
@@ -663,7 +667,7 @@ end
 
 /-- The literals of substituted arguments are the substituted literals. -/
 theorem LExpr.constArgs?_substOpaque {T : LExprParams} :
-    ∀ args : List (LExpr T.mono), LExpr.constArgs? (args.map (LExpr.substOpaque σ)) =
+    ∀ args : List (LExprM T), LExpr.constArgs? (args.map (LExpr.substOpaque σ)) =
       (LExpr.constArgs? args).map (List.map (LConst.substOpaque σ))
   | [] => rfl
   | a :: rest => by
@@ -697,7 +701,7 @@ theorem LConst.dataSortsKeptEntries_eq_all : ∀ es : List (LConst × LConst),
 
 /-- A property of every literal of the arguments holds of the literals of literal arguments. -/
 theorem LExpr.constArgs?_forall {T : LExprParams} {P : LConst → Prop} :
-    ∀ {args : List (LExpr T.mono)} {cs : List LConst}, LExpr.constArgs? args = some cs →
+    ∀ {args : List (LExprM T)} {cs : List LConst}, LExpr.constArgs? args = some cs →
       (∀ a ∈ args, ∀ c ∈ LExpr.getConsts a, P c) → ∀ c ∈ cs, P c
   | [], cs, h, _ => by
     simp only [LExpr.constArgs?, Option.some.injEq] at h; subst h; intro c hc; cases hc
@@ -706,7 +710,7 @@ theorem LExpr.constArgs?_forall {T : LExprParams} {P : LConst → Prop} :
     obtain ⟨cs', h', rfl⟩ := Option.map_eq_some_iff.mp h
     intro c hc
     rcases List.mem_cons.mp hc with rfl | hc
-    · exact hP _ List.mem_cons_self _ (by simp [LExpr.getConsts])
+    · exact hP _ List.mem_cons_self _ (by simp)
     · exact LExpr.constArgs?_forall h' (fun a ha => hP a (List.mem_cons_of_mem _ ha)) c hc
 
 /-- Substitution leaves an integer literal alone. -/
@@ -752,11 +756,116 @@ theorem LConst.dataSortsKept_mapConst (k v : LSort) (d : LConst) (xs : Array (LC
 /-- Renaming free variables keeps which arguments are literals. -/
 theorem LExpr.constArgs?_relabelFvars {T : LExprParams}
     (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta) :
-    ∀ args : List (LExpr T.mono),
+    ∀ args : List (LExprM T),
       LExpr.constArgs? (args.map (LExpr.relabelFvars ρ)) = LExpr.constArgs? args
   | [] => rfl
   | a :: rest => by
     cases a <;> simp [LExpr.constArgs?, LExpr.relabelFvars, LExpr.constArgs?_relabelFvars ρ rest]
+
+end
+
+/-! ### Renaming operators that a renaming keeps -/
+
+mutual
+/-- Renaming the datatype operators of a constant by `f` leaves it unchanged when `f` keeps the
+    name of each of them. -/
+theorem LConst.renameData_eq_self (f : String → LSort → String) :
+    ∀ c : LConst, (∀ n ∈ c.dataOps, f n.1 n.2 = n.1) → c.renameData f = c
+  | .intConst _, _ | .strConst _ _, _ | .rationalConst _, _ | .bitvecConst _ _, _
+  | .boolConst _, _ => rfl
+  | .mapConst k v d ⟨es⟩, h => by
+    simp only [LConst.dataOps, List.mem_append] at h
+    simp only [LConst.renameData, LConst.renameData_eq_self f d fun n hn => h n (.inl hn),
+      LConst.renameDataEntries_eq_self f es fun n hn => h n (.inr hn)]
+  | .sequenceConst a ⟨es⟩, h => by
+    simp only [LConst.dataOps] at h
+    simp only [LConst.renameData, LConst.renameDataElems_eq_self f es h]
+  | .dataConst n as s ⟨es⟩, h => by
+    simp only [LConst.dataOps, List.mem_cons] at h
+    simp only [LConst.renameData, h _ (.inl rfl),
+      LConst.renameDataElems_eq_self f es fun m hm => h m (.inr hm)]
+/-- `LConst.renameData_eq_self` for map entries. -/
+theorem LConst.renameDataEntries_eq_self (f : String → LSort → String) :
+    ∀ es, (∀ n ∈ LConst.dataOpsEntries es, f n.1 n.2 = n.1) → LConst.renameDataEntries f es = es
+  | [], _ => rfl
+  | (a, b) :: rest, h => by
+    simp only [LConst.dataOpsEntries, List.mem_append] at h
+    simp only [LConst.renameDataEntries,
+      LConst.renameData_eq_self f a fun n hn => h n (.inl (.inl hn)),
+      LConst.renameData_eq_self f b fun n hn => h n (.inl (.inr hn)),
+      LConst.renameDataEntries_eq_self f rest fun n hn => h n (.inr hn)]
+/-- `LConst.renameData_eq_self` for lists of constants. -/
+theorem LConst.renameDataElems_eq_self (f : String → LSort → String) :
+    ∀ es, (∀ n ∈ LConst.dataOpsElems es, f n.1 n.2 = n.1) → LConst.renameDataElems f es = es
+  | [], _ => rfl
+  | a :: rest, h => by
+    simp only [LConst.dataOpsElems, List.mem_append] at h
+    simp only [LConst.renameDataElems, LConst.renameData_eq_self f a fun n hn => h n (.inl hn),
+      LConst.renameDataElems_eq_self f rest fun n hn => h n (.inr hn)]
+end
+
+section
+variable {T : LExprParams} [Inhabited T.IDMeta]
+  {g : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta} {keep : String → Prop}
+
+/-- A renaming that keeps every operator named as `keep` admits keeps the name of every datatype
+    operator named so (`dataRen`). -/
+theorem dataRen_of_keep (hg : ∀ o ty, keep o.name → g o ty = o) {n : String} (hn : keep n)
+    (srt : LSort) : dataRen g n srt = n := by
+  simp only [dataRen, hg ⟨n, default⟩ _ hn]
+
+/-- **Renaming operators leaves an expression unchanged** when the renaming keeps each of its
+    operators and the operator of each datatype value in its constants. -/
+theorem LExpr.renameOps_eq_self (hg : ∀ o ty, keep o.name → g o ty = o) :
+    ∀ e : LExprM T, (∀ o ∈ e.getOps, keep o.name) →
+      (∀ c ∈ e.getConsts, ∀ n ∈ c.dataOps, keep n.1) → e.renameOps g = e
+  | .const m c, _, hc => by
+    simp only [LExpr.renameOps,
+      LConst.renameData_eq_self _ c fun n hn =>
+        dataRen_of_keep hg (hc c (by simp ) n hn) n.2]
+  | .op m o ty, ho, _ => by
+    simp only [LExpr.renameOps, hg o ty (ho o (by simp ))]
+  | .bvar _ _, _, _ | .read _ _ _, _, _ => rfl
+  | .abs m n ty b, ho, hc => by
+    simp only [LExpr.renameOps, LExpr.renameOps_eq_self hg b (by simpa using ho) (by simpa using hc)]
+  | .quant m k n ty tr b, ho, hc => by
+    simp only [LExpr.getOps, LExpr.getConsts, List.mem_append] at ho hc
+    simp only [LExpr.renameOps,
+      LExpr.renameOps_eq_self hg tr (fun o h => ho o (.inl h)) (fun c h => hc c (.inl h)),
+      LExpr.renameOps_eq_self hg b (fun o h => ho o (.inr h)) (fun c h => hc c (.inr h))]
+  | .app m a b, ho, hc | .eq m a b, ho, hc => by
+    simp only [LExpr.getOps, LExpr.getConsts, List.mem_append] at ho hc
+    simp only [LExpr.renameOps,
+      LExpr.renameOps_eq_self hg a (fun o h => ho o (.inl h)) (fun c h => hc c (.inl h)),
+      LExpr.renameOps_eq_self hg b (fun o h => ho o (.inr h)) (fun c h => hc c (.inr h))]
+  | .ite m c t f, ho, hc => by
+    simp only [LExpr.getOps, LExpr.getConsts, List.mem_append] at ho hc
+    simp only [LExpr.renameOps,
+      LExpr.renameOps_eq_self hg c (fun o h => ho o (.inl (.inl h)))
+        (fun x h => hc x (.inl (.inl h))),
+      LExpr.renameOps_eq_self hg t (fun o h => ho o (.inl (.inr h)))
+        (fun x h => hc x (.inl (.inr h))),
+      LExpr.renameOps_eq_self hg f (fun o h => ho o (.inr h)) (fun x h => hc x (.inr h))]
+
+/-- Renaming every operator to itself leaves an expression unchanged. -/
+theorem LExpr.renameOps_id : ∀ e : LExprM T, e.renameOps (fun o _ => o) = e := fun e =>
+  LExpr.renameOps_eq_self (keep := fun _ => True) (fun _ _ _ => rfl) e (fun _ _ => trivial)
+    (fun _ _ _ _ => trivial)
+
+/-- Renaming operators keeps which arguments are constants, and their constants, when the
+    renaming keeps the operator of every datatype value in them. -/
+theorem LExpr.constArgs?_renameOps (hg : ∀ o ty, keep o.name → g o ty = o) :
+    ∀ args : List (LExprM T), (∀ a ∈ args, ∀ c ∈ a.getConsts, ∀ n ∈ c.dataOps, keep n.1) →
+      LExpr.constArgs? (args.map (LExpr.renameOps g)) = LExpr.constArgs? args
+  | [], _ => rfl
+  | a :: rest, h => by
+    have hrest := LExpr.constArgs?_renameOps hg rest fun x hx => h x (.tail _ hx)
+    cases a with
+    | const m c =>
+      have hc : (LExpr.const m c : LExprM T).renameOps g = .const m c :=
+        LExpr.renameOps_eq_self hg _ (by simp ) (h _ (.head _))
+      simp only [List.map_cons, hc, LExpr.constArgs?, hrest]
+    | _ => simp [LExpr.constArgs?, LExpr.renameOps]
 
 end
 
@@ -766,7 +875,7 @@ variable {σ}
 variable {T : LExprParams} (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
 
 /-- Renaming distributes over `LExpr.mkApp`. -/
-theorem LExpr.mkApp_relabelFvars (m : T.Metadata) (f : LExpr T.mono) (args : List (LExpr T.mono)) :
+theorem LExpr.mkApp_relabelFvars (m : T.Metadata) (f : LExprM T) (args : List (LExprM T)) :
     (LExpr.mkApp m f args).relabelFvars ρ =
       LExpr.mkApp m (f.relabelFvars ρ) (args.map (LExpr.relabelFvars ρ)) := by
   induction args generalizing f with
@@ -774,7 +883,7 @@ theorem LExpr.mkApp_relabelFvars (m : T.Metadata) (f : LExpr T.mono) (args : Lis
   | cons a rest ih => simp only [LExpr.mkApp, List.map_cons, ih, LExpr.relabelFvars]
 
 /-- Renaming distributes over `LExpr.absMulti`. -/
-theorem LExpr.absMulti_relabelFvars (m : T.Metadata) (tys : List LMonoTy) (body : LExpr T.mono) :
+theorem LExpr.absMulti_relabelFvars (m : T.Metadata) (tys : List LMonoTy) (body : LExprM T) :
     (LExpr.absMulti m tys body).relabelFvars ρ = LExpr.absMulti m tys (body.relabelFvars ρ) := by
   induction tys with
   | nil => rfl
@@ -868,13 +977,13 @@ end
     maps no name satisfying `p`. -/
 theorem LExpr.substOpaque_eq_self_of_allTyNames
     (hp : ∀ n s, σ n = some s → p n = false) :
-    ∀ e : LExpr T.mono, e.allTyNames p = true → e.substOpaque σ = e := by
+    ∀ e : LExprM T, e.allTyNames p = true → e.substOpaque σ = e := by
   intro e
   induction e with
   | const m c =>
     intro h
     simp [LExpr.substOpaque, (LConst.substOpaque_eq_self_of_allTyNames hp c h).1]
-  | op m o ty | fvar m o ty =>
+  | op m o ty | read m o ty =>
     intro h
     cases ty with
     | none => rfl
@@ -915,14 +1024,14 @@ theorem LExpr.substOpaque_eq_self_of_allTyNames
 /-- The constants of an expression all of whose type constructor names satisfy `p` have type
     constructor names satisfying `p`. -/
 theorem LExpr.allTyNames_getConsts :
-    ∀ e : LExpr T.mono, e.allTyNames p = true → ∀ c ∈ e.getConsts, c.allTyNames p = true := by
+    ∀ e : LExprM T, e.allTyNames p = true → ∀ c ∈ e.getConsts, c.allTyNames p = true := by
   intro e
   induction e with
   | const m c =>
     intro h c' hc
     simp only [LExpr.getConsts, List.mem_singleton] at hc
     subst hc; exact h
-  | op | fvar | bvar => intro _ c hc; simp [LExpr.getConsts] at hc
+  | op | read | bvar => intro _ c hc; simp at hc
   | abs m n ty e ih =>
     intro h c hc
     simp only [LExpr.allTyNames, Bool.and_eq_true] at h

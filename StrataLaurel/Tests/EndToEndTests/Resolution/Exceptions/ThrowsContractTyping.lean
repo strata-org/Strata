@@ -39,7 +39,7 @@ procedure mightThrow()
   throws (e: ArithError)
   opaque
 {
-  assert true
+  check true
 };
 #end
 
@@ -75,7 +75,7 @@ procedure throwsBareComposite()
   throws (e: Failure)
   opaque
 {
-  assert true
+  check true
 };
 #end
 
@@ -94,7 +94,7 @@ procedure badCaseEnsures()
 //          ^ error: expected 'bool', got 'int'
   }
 {
-  assert true
+  check true
 };
 #end
 
@@ -112,7 +112,7 @@ procedure badThrowsOnGuard()
 //         ^ error: expected 'bool', got 'int'
   }
 {
-  assert true
+  check true
 };
 #end
 
@@ -139,7 +139,7 @@ procedure clausesWithoutThrows(c: Cell)
 //         ^^^^^ error: a `throwsOn` case describes the exceptional exit, so procedure 'clausesWithoutThrows' must declare a `throws` type
   }
 {
-  assert true
+  check true
 };
 #end
 

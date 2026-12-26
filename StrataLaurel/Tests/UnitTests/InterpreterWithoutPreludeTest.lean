@@ -36,7 +36,7 @@ private def run (src : String) : IO Unit := do
 #eval run "
 procedure main() opaque {
   var y: int := 4 / 2;
-  assert y == 2
+  check y == 2
 };"
 
 /-- info: failures: 0

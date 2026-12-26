@@ -33,13 +33,13 @@ program Laurel;
 procedure insertThenContains(s: Set<int>, a: int)
   opaque
 {
-  assert setContains(setInsert(s, a), a)
+  check setContains(setInsert(s, a), a)
 };
 
 procedure removeThenNotContains(s: Set<int>, a: int)
   opaque
 {
-  assert !setContains(setRemove(s, a), a)
+  check !setContains(setRemove(s, a), a)
 };
 
 // A different element is unaffected — the "preserve" half, and what makes this a set
@@ -48,8 +48,8 @@ procedure otherElementUnaffected(s: Set<int>, a: int, b: int)
   requires a != b
   opaque
 {
-  assert setContains(setInsert(s, a), b) == setContains(s, b);
-  assert setContains(setRemove(s, a), b) == setContains(s, b)
+  check setContains(setInsert(s, a), b) == setContains(s, b);
+  check setContains(setRemove(s, a), b) == setContains(s, b)
 };
 
 // Immutability: the operand is not modified.
@@ -58,7 +58,7 @@ procedure operandUnchanged(s: Set<int>, a: int, b: int)
 {
   var before: bool := setContains(s, b);
   var t: Set<int> := setInsert(s, a);
-  assert setContains(s, b) == before
+  check setContains(s, b) == before
 };
 
 // The empty set has no members. Its element type comes from the declared type of the
@@ -67,7 +67,7 @@ procedure emptyHasNoMembers(a: int)
   opaque
 {
   var e: Set<int> := setEmpty();
-  assert !setContains(e, a)
+  check !setContains(e, a)
 };
 #end
 
@@ -78,26 +78,26 @@ program Laurel;
 procedure unionIsMembership(s: Set<int>, t: Set<int>, a: int)
   opaque
 {
-  assert setContains(setUnion(s, t), a) == (setContains(s, a) || setContains(t, a))
+  check setContains(setUnion(s, t), a) == (setContains(s, a) || setContains(t, a))
 };
 
 procedure intersectIsMembership(s: Set<int>, t: Set<int>, a: int)
   opaque
 {
-  assert setContains(setIntersect(s, t), a) == (setContains(s, a) && setContains(t, a))
+  check setContains(setIntersect(s, t), a) == (setContains(s, a) && setContains(t, a))
 };
 
 procedure differenceIsMembership(s: Set<int>, t: Set<int>, a: int)
   opaque
 {
-  assert setContains(setDifference(s, t), a) == (setContains(s, a) && !setContains(t, a))
+  check setContains(setDifference(s, t), a) == (setContains(s, a) && !setContains(t, a))
 };
 
 // Derived: an inserted element is in the union with anything.
 procedure insertThenUnion(s: Set<int>, t: Set<int>, a: int)
   opaque
 {
-  assert setContains(setUnion(setInsert(s, a), t), a)
+  check setContains(setUnion(setInsert(s, a), t), a)
 };
 
 // Derived: difference removes exactly what the second set holds.
@@ -105,7 +105,7 @@ procedure differenceOfInsert(s: Set<int>, a: int)
   opaque
 {
   var only: Set<int> := setInsert(setEmpty(), a);
-  assert !setContains(setDifference(s, only), a)
+  check !setContains(setDifference(s, only), a)
 };
 #end
 
@@ -124,8 +124,8 @@ procedure nestedInsertMembership(s: Set<int>, a: int, b: int)
   opaque
 {
   var t: Set<int> := setInsert(setInsert(s, a), b);
-  assert setContains(t, a);
-  assert setContains(t, b)
+  check setContains(t, a);
+  check setContains(t, b)
 };
 
 // Insert then remove a DIFFERENT element: the inserted one survives, so the chain carries the
@@ -135,8 +135,8 @@ procedure insertThenRemoveOther(s: Set<int>, a: int, b: int)
   opaque
 {
   var t: Set<int> := setRemove(setInsert(s, a), b);
-  assert setContains(t, a);
-  assert !setContains(t, b)
+  check setContains(t, a);
+  check !setContains(t, b)
 };
 
 // Three layers over the empty set, so membership is decided outright rather than relative to
@@ -148,9 +148,9 @@ procedure builtFromEmpty(a: int, b: int, c: int)
   opaque
 {
   var t: Set<int> := setInsert(setInsert(setInsert(setEmpty(), a), b), c);
-  assert setContains(t, a);
-  assert setContains(t, b);
-  assert setContains(t, c)
+  check setContains(t, a);
+  check setContains(t, b);
+  check setContains(t, c)
 };
 #end
 
@@ -171,8 +171,8 @@ procedure nestedDoesNotAddOthers(a: int, b: int, c: int)
   opaque
 {
   var t: Set<int> := setInsert(setInsert(setEmpty(), a), b);
-  assert setContains(t, c)
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check setContains(t, c)
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -186,8 +186,8 @@ program Laurel;
 procedure genericElementTypes(sb: Set<bool>, si: Set<int>, b: bool, i: int)
   opaque
 {
-  assert setContains(setInsert(sb, b), b);
-  assert setContains(setInsert(si, i), i)
+  check setContains(setInsert(sb, b), b);
+  check setContains(setInsert(si, i), i)
 };
 #end
 
@@ -203,8 +203,8 @@ procedure insertDoesNotAddOthers(s: Set<int>, a: int, b: int)
   requires a != b
   opaque
 {
-  assert setContains(setInsert(s, a), b)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check setContains(setInsert(s, a), b)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Union is not intersection: membership in the union does not imply membership in
@@ -213,8 +213,8 @@ procedure unionIsNotIntersect(s: Set<int>, t: Set<int>, a: int)
   requires setContains(setUnion(s, t), a)
   opaque
 {
-  assert setContains(s, a)
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check setContains(s, a)
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -234,14 +234,14 @@ program Laurel;
 procedure insertOrderIrrelevant(s: Set<int>, a: int, b: int)
   opaque
 {
-  assert setInsert(setInsert(s, a), b) == setInsert(setInsert(s, b), a)
+  check setInsert(setInsert(s, a), b) == setInsert(setInsert(s, b), a)
 };
 
 // Inserting twice is inserting once.
 procedure insertIdempotent(s: Set<int>, a: int)
   opaque
 {
-  assert setInsert(setInsert(s, a), a) == setInsert(s, a)
+  check setInsert(setInsert(s, a), a) == setInsert(s, a)
 };
 
 // Extensionality separates as well as identifies: inserting an absent element yields a
@@ -250,21 +250,21 @@ procedure insertChangesSet(s: Set<int>, a: int)
   requires !setContains(s, a)
   opaque
 {
-  assert setInsert(s, a) != s
+  check setInsert(s, a) != s
 };
 
 // Removing what was just inserted leaves the set without it, however it got there.
 procedure removeAfterInsert(s: Set<int>, a: int)
   opaque
 {
-  assert setRemove(setInsert(s, a), a) == setRemove(s, a)
+  check setRemove(setInsert(s, a), a) == setRemove(s, a)
 };
 
 // Removing twice is removing once.
 procedure removeIdempotent(s: Set<int>, a: int)
   opaque
 {
-  assert setRemove(setRemove(s, a), a) == setRemove(s, a)
+  check setRemove(setRemove(s, a), a) == setRemove(s, a)
 };
 
 // Removing an element that is already absent changes nothing.
@@ -272,7 +272,7 @@ procedure removeNoOp(s: Set<int>, a: int)
   requires !setContains(s, a)
   opaque
 {
-  assert setRemove(s, a) == s
+  check setRemove(s, a) == s
 };
 
 // Union is idempotent, commutative, and absorbs a subset — all equalities between
@@ -280,9 +280,9 @@ procedure removeNoOp(s: Set<int>, a: int)
 procedure unionLaws(s: Set<int>, t: Set<int>)
   opaque
 {
-  assert setUnion(s, s) == s;
-  assert setUnion(s, t) == setUnion(t, s);
-  assert setUnion(s, setIntersect(s, t)) == s
+  check setUnion(s, s) == s;
+  check setUnion(s, t) == setUnion(t, s);
+  check setUnion(s, setIntersect(s, t)) == s
 };
 
 // The element type is encoded recursively, so `Set<Set<int>>` is
@@ -292,6 +292,6 @@ procedure nestedSetInsert(s: Set<Set<int>>, inner: Set<int>, a: int)
   opaque
 {
   var withA: Set<int> := setInsert(inner, a);
-  assert setContains(setInsert(s, withA), withA)
+  check setContains(setInsert(s, withA), withA)
 };
 #end

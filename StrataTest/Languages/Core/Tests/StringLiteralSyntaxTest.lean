@@ -45,11 +45,11 @@ program Core;
 function f(s : string) : int;
 procedure P()
 {
-  assert [lone]: f("a\u{d800}b") == f("\u{D800}");
-  assert [text]: f("\\ud800") == f("\\u{d800}");
-  assert [pair]: f("\u{d83d}\u{de00}") != f("😀");
-  assert [escapes]: f("\0\t\n\r\"\\") == f("\x{2ffff}");
-  assert [hidden]: f("\u{202e}") == f("\u{23}end");
+  check [lone]: f("a\u{d800}b") == f("\u{D800}");
+  check [text]: f("\\ud800") == f("\\u{d800}");
+  check [pair]: f("\u{d83d}\u{de00}") != f("😀");
+  check [escapes]: f("\0\t\n\r\"\\") == f("\x{2ffff}");
+  check [hidden]: f("\u{202e}") == f("\u{23}end");
 };
 #end
 
@@ -59,11 +59,11 @@ info: program Core;
 function f (s : smtString) : int;
 procedure P ()
 {
-  assert [lone]: f("a\u{d800}b") == f("\u{d800}");
-  assert [text]: f("\\ud800") == f("\\u{d800}");
-  assert [pair]: !(f("\u{d83d}\u{de00}") == f("😀"));
-  assert [escapes]: f("\0\t\n\r\"\\") == f("\u{2ffff}");
-  assert [hidden]: f("\u{202e}") == f("\u{23}end");
+  check [lone]: f("a\u{d800}b") == f("\u{d800}");
+  check [text]: f("\\ud800") == f("\\u{d800}");
+  check [pair]: !(f("\u{d83d}\u{de00}") == f("😀"));
+  check [escapes]: f("\0\t\n\r\"\\") == f("\u{2ffff}");
+  check [hidden]: f("\u{202e}") == f("\u{23}end");
 };
 -/
 #guard_msgs in
@@ -90,7 +90,7 @@ program Core;
 function g(s : cpString) : int;
 procedure P()
 {
-  assert [outside]: g(cp"a\u{e0001}b") == g(cp"\x{30000}");
+  check [outside]: g(cp"a\u{e0001}b") == g(cp"\x{30000}");
 };
 #end
 
@@ -100,7 +100,7 @@ info: program Core;
 function g (s : cpString) : int;
 procedure P ()
 {
-  assert [outside]: g(cp"a\u{e0001}b") == g(cp"\u{30000}");
+  check [outside]: g(cp"a\u{e0001}b") == g(cp"\u{30000}");
 };
 -/
 #guard_msgs in

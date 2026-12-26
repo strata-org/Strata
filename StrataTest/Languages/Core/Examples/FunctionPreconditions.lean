@@ -71,7 +71,7 @@ procedure testHead()
   havoc x;
   assume (x == 1);
   var z : int := List..head(Cons(x, Nil));
-  assert (z == 1);
+  check (z == 1);
 };
 
 #end
@@ -326,7 +326,7 @@ procedure test()
     requires int.gt(y, 0);
     { int.add(x, y) }
   var z : int := addPositive(3);
-  assert (z == 8);
+  check (z == 8);
 };
 
 #end

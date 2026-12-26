@@ -116,12 +116,6 @@ def isSolverSymbol (name : String) : Bool :=
   smtReservedKeywordsSet.contains name || name == "tuple" ||
     solverTheoryPrefixes.any (name.startsWith ·)
 
-/-- `Strata.Name.findUnique` that also avoids `isSolverSymbol` names. A disambiguated
-    name (`set.member@1`) is never a theory symbol, so one suffix is enough. -/
-def findUniqueSMTName (baseName : String) (usedNames : Std.HashSet String) : String :=
-  let used := if isSolverSymbol baseName then usedNames.insert baseName else usedNames
-  Strata.Name.findUnique baseName 1 used
-
 structure EncoderState where
   /-- Maps a `UF` to its abbreviated SMT identifier (e.g., `f.0`, `f.1`).
       Holds every function emitted so far, whether as an uninterpreted
@@ -138,6 +132,20 @@ structure EncoderState where
       `Strata.Name.findUnique` against this set, guaranteeing global uniqueness
       without relying on naming conventions. -/
   usedNames : Std.HashSet String
+  /-- The global names a bound variable spelled the same way would capture, so `bindName`
+      renames it: the names of the functions the encoder defines (`ufId`), the names
+      `uniquify` changed to avoid a clash (`x@1`), the names the state was created with
+      (`initWithNames`), and the types and constructors `declareType` declares. -/
+  capturable : Std.HashSet String := {}
+  /-- The SMT-LIB names of the bound variables in scope (quantifier binders, and the formals
+      of the function whose body is being encoded). `uniquify` avoids them, so no name made up
+      inside a scope is captured by one of its bound variables. -/
+  inScope : Std.HashSet String := {}
+  /-- The bound variables in scope that `bindName` renamed: input name to SMT-LIB name.
+      Empty unless an input bound name was in `capturable` or a solver symbol. -/
+  boundRenames : Std.HashMap String String := {}
+  /-- How many bound variables `bindName` has renamed so far; numbers the next one. -/
+  boundRenameCount : Nat := 0
 
 def EncoderState.init : EncoderState where
   functions := {}
@@ -150,6 +158,51 @@ def EncoderState.initWithNames (names : Std.HashSet String) : EncoderState where
   functions := {}
   isFunUninterp := {}
   usedNames := names.union smtReservedKeywordsSet
+  capturable := names
+
+/-- The first of `baseName`, `baseName@1`, `baseName@2`, … (`Strata.Name.findUniqueBy`) that is
+    in neither `used` nor `inScope`, skipping `baseName` itself when it is a solver symbol. The
+    solver reads no disambiguated name (`set.member@1`) as a theory symbol, so one suffix is
+    enough. At most `used.size + inScope.size + 1` names are taken, so the search finds a free
+    one. -/
+private def findUniqueAvoiding (baseName : String) (inScope used : Std.HashSet String) :
+    String :=
+  let baseTaken := isSolverSymbol baseName
+  Strata.Name.findUniqueBy
+    (fun n => used.contains n || inScope.contains n || (baseTaken && n == baseName))
+    (used.size + inScope.size + 1) baseName
+
+/-- Allocate a globally unique SMT-LIB identifier based on `baseName`: one that is not in
+    `usedNames` (emitted names and SMT reserved keywords) and not the name of a bound variable
+    in scope, disambiguated via `@N` suffixes, and not `baseName` itself when that is a solver
+    symbol. Registers the result, and records it in `capturable` when it differs from
+    `baseName` or `capturable` holds. -/
+def EncoderState.uniquify (s : EncoderState) (baseName : String) (capturable : Bool := false) :
+    String × EncoderState :=
+  let id := findUniqueAvoiding baseName s.inScope s.usedNames
+  (id, { s with
+    usedNames := s.usedNames.insert id
+    capturable := if capturable || id != baseName then s.capturable.insert id else s.capturable })
+
+/-- Bring the bound variable named `name` into scope, and return its SMT-LIB name: `name`
+    itself, or a fresh `f.b{k}` when the bound variable would otherwise capture a name in its
+    scope: a global name (`capturable`), or a solver symbol (`isSolverSymbol`: reserved
+    keywords such as `true` and `select`, and theory symbols). A renaming is recorded in
+    `boundRenames`. The caller restores `inScope` and `boundRenames` when the scope ends.
+
+    The caller keeps bound-variable names apart from every global name that reaches the solver
+    without being in `capturable`, such as a UF `encodeUF` declares under its own name, a name
+    registered with `seedManagedName`, or a declaration the caller sends to the solver itself.
+    A bound variable spelled like one of those is not renamed and captures it in its scope. -/
+def EncoderState.bindName (s : EncoderState) (name : String) : String × EncoderState :=
+  if !s.capturable.contains name && !isSolverSymbol name then
+    (name, { s with inScope := s.inScope.insert name })
+  else
+    let k := s.boundRenameCount
+    let (id, s) := { s with boundRenameCount := k + 1 }.uniquify s!"f.b{k}" (capturable := true)
+    (id, { s with
+      inScope := s.inScope.insert id
+      boundRenames := s.boundRenames.insert name id })
 
 abbrev EncoderM (α) := StateT EncoderState SolverEncodingM α
 
@@ -163,21 +216,29 @@ def ufId (n : Nat)                      : String := s!"f.{n}"
 
 def ufNum   : EncoderM Nat := do return (← get).functions.size
 
-/-- Allocate a globally unique SMT-LIB identifier. Checks the `usedNames`
-    registry (and SMT reserved keywords) for collisions, disambiguates via
-    `@N` suffixes, registers the result, and returns it. -/
-def uniquify (baseName : String) : EncoderM String := do
-  let id := findUniqueSMTName baseName (← get).usedNames
-  modify fun s => { s with usedNames := s.usedNames.insert id }
-  return id
+/-- Allocate a globally unique SMT-LIB identifier (`EncoderState.uniquify`). -/
+def uniquify (baseName : String) (capturable : Bool := false) : EncoderM String :=
+  modifyGet (·.uniquify baseName capturable)
 
 def declareType (id : String) (mks : List String) : EncoderM String := do
-  let uniqueId ← uniquify id
+  let uniqueId ← uniquify id (capturable := true)
   let constrs ← mks.mapM fun name => do
-    let uniqueName ← uniquify name
+    let uniqueName ← uniquify name (capturable := true)
     return SMTConstructor.mk uniqueName []
   declareDatatype uniqueId [] constrs
   return uniqueId
+
+/-- `act` run with the bound variables `vs` in scope (`EncoderState.bindName`) and given them
+    under their SMT-LIB names; the scope ends when `act` returns. -/
+private def withBound {α} (vs : List TermVar) (act : List TermVar → EncoderM α) : EncoderM α := do
+  let s ← get
+  let (outerScope, outerRenames) := (s.inScope, s.boundRenames)
+  let vs' ← vs.mapM fun v => modifyGet fun s =>
+    let (id, s) := s.bindName v.id
+    ({ v with id }, s)
+  let r ← act vs'
+  modify fun s => { s with inScope := outerScope, boundRenames := outerRenames }
+  return r
 
 def defineSet (ty : TermType) (tEncs : List Term) : EncoderM Term := do
   -- Build: (set.insert tN ... (set.insert t2 (set.insert t1 (as set.empty ty))))
@@ -240,7 +301,12 @@ def encodeTerm (t : Term) : EncoderM Term := do
   let ty := t.typeOf
   let enc ←
     match t with
-    | .var _            => return t
+    | .var v            =>
+      let rn := (← get).boundRenames
+      if rn.isEmpty then return t
+      match rn.get? v.id with
+      | some id => return .var { v with id }
+      | none => return t
     | .prim _           => return t
     | .none _           => return t
     | .some t₁          =>
@@ -259,6 +325,7 @@ def encodeTerm (t : Term) : EncoderM Term := do
         return Term.bool false
     | .app op ts _         => defineApp ty op (← mapM₁ ts (λ ⟨tᵢ, _⟩ => encodeTerm tᵢ))
     | .quant qk qargs tr body =>
+      withBound qargs fun qargs => do
       let trEncs ← mapM₁ tr (fun ⟨ts, _⟩ => mapM₁ ts (fun ⟨ti, _⟩ => encodeTerm ti))
       let bodyEnc ← encodeTerm body
       match qk, qargs with
@@ -287,20 +354,19 @@ def encodeFunctionDef (f : IF) : EncoderM String := do
     else
       return enc
   let baseName := ufId (← ufNum)
-  let id ← uniquify baseName
+  let id ← uniquify baseName (capturable := true)
   comment uf.id
-  let argPairs := f.args.map (fun v => (v.id, v.ty))
   if f.isRec then
     -- Register the name before encoding the body, so the self-call inside it
     -- encodes to `id` instead of lazily declaring an uninterpreted twin.
     modify λ state => {state with
       functions := state.functions.insert uf id
       isFunUninterp := state.isFunUninterp.insert uf false}
-    let bodyEnc ← encodeTerm f.body
-    Solver.defineFunRecTerm id argPairs uf.out bodyEnc
+    let (args, bodyEnc) ← withBound f.args fun args => do return (args, ← encodeTerm f.body)
+    Solver.defineFunRecTerm id (args.map fun v => (v.id, v.ty)) uf.out bodyEnc
     return id
-  let bodyEnc ← encodeTerm f.body
-  Solver.defineFunTerm id argPairs uf.out bodyEnc
+  let (args, bodyEnc) ← withBound f.args fun args => do return (args, ← encodeTerm f.body)
+  Solver.defineFunTerm id (args.map fun v => (v.id, v.ty)) uf.out bodyEnc
   modifyGet λ state => (id, {state with
     functions := state.functions.insert uf id
     isFunUninterp := state.isFunUninterp.insert uf false})

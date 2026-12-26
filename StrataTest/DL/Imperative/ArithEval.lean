@@ -176,13 +176,13 @@ instance : ToFormat (Cmds PureExpr × State) where
 private def testProgram1 : Cmds PureExpr :=
   [.init "x" .Num (.det (.Num 0)) .empty,
    .set "x" (.det (.Plus (.Var "x" .none) (.Num 100))) .empty,
-   .assert "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
+   .check "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
 
 /--
 info: Commands:
 init (x : Num) := 0
 x := 100
-assert [x_value_eq] true
+check [x_value_eq] true
 
 State:
 error: none
@@ -204,13 +204,13 @@ genNum: 0
 private def testProgram2 : Cmds PureExpr :=
   [.init "x" .Num (.det (.Var "y" .none)) .empty,
    .set "x" .nondet .empty,
-   .assert "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
+   .check "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
 
 /--
 info: Commands:
 init (x : Num) := y
 havoc x
-assert [x_value_eq] ($__x0 : Num) = 100
+check [x_value_eq] ($__x0 : Num) = 100
 
 State:
 error: none

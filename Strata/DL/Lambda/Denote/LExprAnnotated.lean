@@ -28,12 +28,14 @@ The first argument (`List LMonoTy`) is the typing context for bound variables,
 ordered by De Bruijn indices: the head of the list is the type of the most
 recently bound variable (index 0), the next element is the type of the
 variable at index 1, and so on. -/
-inductive LExpr.HasTypeA {T : LExprParams} : List LMonoTy → LExpr T.mono → LMonoTy → Prop where
+inductive LExpr.HasTypeA {T : LExprParams} {L I : Type} [LocShape T.mono L I]
+    [LawfulLocShape T.mono L I] : List LMonoTy → LExpr T.mono L → LMonoTy → Prop where
   /-- A constant has its type if it is well typed (`LConst.wt`, which only
   constrains the elements of collection literals). -/
   | const : c.wt = true → HasTypeA Δ (.const m c) c.ty
   | op    : HasTypeA Δ (.op m o (some ty)) ty
-  | fvar  : HasTypeA Δ (.fvar m x (some ty)) ty
+  | read  : (∀ c ∈ LocShape.children (T := T.mono) (I := I) l, (typeCheck Δ c).isSome = true) →
+            HasTypeA Δ (.read m l (some ty)) ty
   | bvar  : Δ[i]? = some t → HasTypeA Δ (.bvar m i) t
   | abs   : HasTypeA (aty :: Δ) body rty →
             HasTypeA Δ (.abs m name (some aty) body) (.arrow aty rty)
@@ -51,97 +53,108 @@ inductive LExpr.HasTypeA {T : LExprParams} : List LMonoTy → LExpr T.mono → L
             HasTypeA Δ e2 τ →
             HasTypeA Δ (.eq m e1 e2) .bool
 
-theorem LExpr.HasTypeA_to_typeCheck {T : LExprParams} {Δ : List LMonoTy}
-    {e : LExpr T.mono} {τ : LMonoTy}
-    (h : HasTypeA Δ e τ) : typeCheck Δ e = some τ := by
-  induction h with
-  | const hw => simp [typeCheck, hw]
-  | op => simp [typeCheck]
-  | fvar => simp [typeCheck]
-  | bvar hlookup => simp [typeCheck, hlookup]
-  | abs _ ih => simp [typeCheck, ih, bind, Option.bind, LMonoTy.arrow]
-  | quant _ _ ihtr ihbody =>
-    simp [typeCheck, ihtr, ihbody, bind, Option.bind, guard]
-  | app _ _ ihfn iharg =>
-    simp [typeCheck, ihfn, iharg, bind, Option.bind, guard]
-  | ite _ _ _ ihc iht ihe =>
-    simp [typeCheck, ihc, iht, ihe, bind, Option.bind, guard]
-  | eq _ _ ih1 ih2 =>
-    simp [typeCheck, ih1, ih2, bind, Option.bind, guard]
+section Generic
 
-theorem LExpr.typeCheck_to_HasTypeA {T : LExprParams} {Δ : List LMonoTy}
-    {e : LExpr T.mono} {τ : LMonoTy}
-    (h : typeCheck Δ e = some τ) : HasTypeA Δ e τ := by
+variable {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I]
+
+theorem LExpr.HasTypeA_to_typeCheck {Δ : List LMonoTy}
+    {e : LExpr T.mono L} {τ : LMonoTy}
+    (h : HasTypeA Δ e τ) : typeCheck (I := I) Δ e = some τ := by
+  induction h with
+  | const hw => simp [hw]
+  | op => simp
+  | read hc => rw [typeCheck_read_some]; simp [List.all_eq_true.2 hc]
+  | bvar hlookup => simp [hlookup]
+  | abs _ ih => simp [ih, bind, Option.bind, LMonoTy.arrow]
+  | quant _ _ ihtr ihbody =>
+    simp [ihtr, ihbody, bind, Option.bind, guard]
+  | app _ _ ihfn iharg =>
+    simp [ihfn, iharg, bind, Option.bind, guard]
+  | ite _ _ _ ihc iht ihe =>
+    simp [ihc, iht, ihe, bind, Option.bind, guard]
+  | eq _ _ ih1 ih2 =>
+    simp [ih1, ih2, bind, Option.bind, guard]
+
+theorem LExpr.typeCheck_to_HasTypeA {Δ : List LMonoTy}
+    {e : LExpr T.mono L} {τ : LMonoTy}
+    (h : typeCheck (I := I) Δ e = some τ) : HasTypeA Δ e τ := by
   induction e generalizing Δ τ with
   | const _ c =>
-    simp only [typeCheck] at h
-    split at h
-    · rename_i hw; simp only [Option.some.injEq] at h; subst h; exact .const hw
-    · cases h
+    simp only [typeCheck_const, Option.ite_none_right_eq_some, Option.some.injEq] at h
+    obtain ⟨hw, rfl⟩ := h
+    exact .const hw
   | op _ _ ty =>
     cases ty with
-    | some t => simp only [typeCheck, Option.some.injEq] at h; subst h; exact .op
-    | none => simp [typeCheck] at h
-  | fvar _ _ ty =>
+    | some t => simp only [typeCheck_op_some, Option.some.injEq] at h; subst h; exact .op
+    | none => simp at h
+  | read _ _ ty =>
     cases ty with
-    | some t => simp only [typeCheck, Option.some.injEq] at h; subst h; exact .fvar
-    | none => simp [typeCheck] at h
-  | bvar _ i => simp only [typeCheck] at h; exact .bvar h
+    | some t =>
+      simp only [typeCheck_read_some, List.all_eq_true, Option.ite_none_right_eq_some,
+          Option.some.injEq] at h
+      obtain ⟨hc, rfl⟩ := h
+      exact .read hc
+    | none => simp at h
+  | bvar _ i => simp only [typeCheck_bvar] at h; exact .bvar h
   | abs _ _ ty body ih =>
     cases ty with
     | some aty =>
-      simp only [typeCheck, bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+      simp only [typeCheck_abs_some, bind, Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨rty, heq, rfl⟩ := h
       exact .abs (ih heq)
-    | none => simp [typeCheck] at h
+    | none => simp at h
   | quant _ _ _ ty tr body ihtr ihbody =>
     cases ty with
     | some qty =>
-      simp only [typeCheck, bind, guard, beq_iff_eq, Option.pure_def, Option.bind_eq_some_iff, ite_eq_left_iff,
-      reduceCtorEq, imp_false, Decidable.not_not, Option.some.injEq, exists_const,
-        exists_and_right] at h
+      simp only [typeCheck_quant_some, bind, guard, beq_iff_eq, Option.pure_def,
+        Option.bind_eq_some_iff, ite_eq_left_iff, reduceCtorEq, imp_false, Decidable.not_not,
+        Option.some.injEq, exists_const, exists_and_right] at h
       obtain ⟨⟨τ_tr, htr⟩, bty, hbody, rfl, rfl⟩ := h
       exact .quant (ihtr htr) (ihbody hbody)
-    | none => simp [typeCheck] at h
+    | none => simp at h
   | app _ fn arg ihfn iharg =>
-    simp only [typeCheck, bind, guard, beq_iff_eq, Option.pure_def, Option.bind_eq_some_iff, ite_eq_left_iff,
-      reduceCtorEq, imp_false, Decidable.not_not, Option.some.injEq, exists_const,
-      Prod.exists, exists_eq_right_right, exists_eq_right] at h
+    simp only [typeCheck_app_eqn, bind, guard, beq_iff_eq, Option.pure_def,
+      Option.bind_eq_some_iff, ite_eq_left_iff, reduceCtorEq, imp_false, Decidable.not_not,
+      Option.some.injEq, exists_const, Prod.exists, exists_eq_right_right, exists_eq_right] at h
     obtain ⟨fty, hfn, aty', harg, harr⟩ := h
     have := LMonoTy.isArrow_some harr
     subst this
     exact .app (ihfn hfn) (iharg harg)
   | ite _ c t e ihc iht ihe =>
-    simp only [typeCheck, bind, guard, beq_iff_eq, Option.pure_def, Option.bind_eq_some_iff, ite_eq_left_iff,
-      reduceCtorEq, imp_false, Decidable.not_not, Option.some.injEq, exists_const] at h
+    simp only [typeCheck_ite_eqn, bind, guard, beq_iff_eq, Option.pure_def,
+      Option.bind_eq_some_iff, ite_eq_left_iff, reduceCtorEq, imp_false, Decidable.not_not,
+      Option.some.injEq, exists_const] at h
     obtain ⟨cty, hc, tty, ht, ety, he, rfl, rfl, rfl⟩ := h
     exact .ite (ihc hc) (iht ht) (ihe he)
   | eq _ e1 e2 ih1 ih2 =>
-    simp only [typeCheck, bind, guard, beq_iff_eq, Option.pure_def, Option.bind_eq_some_iff, ite_eq_left_iff,
-      reduceCtorEq, imp_false, Decidable.not_not, Option.some.injEq, exists_const] at h
+    simp only [typeCheck_eq_eqn, bind, guard, beq_iff_eq, Option.pure_def,
+      Option.bind_eq_some_iff, ite_eq_left_iff, reduceCtorEq, imp_false, Decidable.not_not,
+      Option.some.injEq, exists_const] at h
     obtain ⟨ty1, h1, ty2, h2, rfl, rfl⟩ := h
     exact .eq (ih1 h1) (ih2 h2)
 
-theorem LExpr.HasTypeA_iff_typeCheck {T : LExprParams} (Δ : List LMonoTy)
-    (e : LExpr T.mono) (τ : LMonoTy) :
-    HasTypeA Δ e τ ↔ typeCheck Δ e = some τ :=
+theorem LExpr.HasTypeA_iff_typeCheck (Δ : List LMonoTy)
+    (e : LExpr T.mono L) (τ : LMonoTy) :
+    HasTypeA Δ e τ ↔ typeCheck (I := I) Δ e = some τ :=
   ⟨HasTypeA_to_typeCheck, typeCheck_to_HasTypeA⟩
 
-theorem HasTypeA_unique {T : LExprParams} {Δ : List LMonoTy} {e : LExpr T.mono} {τ₁ τ₂ : LMonoTy}
+theorem HasTypeA_unique {Δ : List LMonoTy} {e : LExpr T.mono L} {τ₁ τ₂ : LMonoTy}
     (h₁ : LExpr.HasTypeA Δ e τ₁) (h₂ : LExpr.HasTypeA Δ e τ₂) : τ₁ = τ₂ := by
-  have := LExpr.HasTypeA_to_typeCheck h₁
-  have := LExpr.HasTypeA_to_typeCheck h₂
+  have := LExpr.HasTypeA_to_typeCheck (I := I) h₁
+  have := LExpr.HasTypeA_to_typeCheck (I := I) h₂
   simp_all
+
+end Generic
 
 /-! ### HasTypeA implies lcAt -/
 
 /-- Well-typed expressions have all bound variables within the context. -/
-theorem HasTypeA_lcAt {T : LExprParams} {e : LExpr T.mono} {Δ : List LMonoTy} {τ : LMonoTy}
+theorem HasTypeA_lcAt {T : LExprParams} {e : LExprM T} {Δ : List LMonoTy} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ e τ) : LExpr.lcAt Δ.length e = true := by
   induction h with
   | const => simp [LExpr.lcAt]
   | op => simp [LExpr.lcAt]
-  | fvar => simp [LExpr.lcAt]
+  | read => simp [LExpr.lcAt]
   | bvar hlookup => simp [LExpr.lcAt]; grind
   | abs _ ih => simp [LExpr.lcAt, ih] at *
   | quant _ _ ih_tr ih_body => simp [LExpr.lcAt, ih_tr, ih_body] at *
@@ -150,7 +163,7 @@ theorem HasTypeA_lcAt {T : LExprParams} {e : LExpr T.mono} {Δ : List LMonoTy} {
   | eq _ _ ih1 ih2 => simp [LExpr.lcAt, ih1, ih2]
 
 /-- Well-typed in the empty context implies locally closed. -/
-theorem HasTypeA_nil_lcAt {T : LExprParams} {e : LExpr T.mono} {τ : LMonoTy}
+theorem HasTypeA_nil_lcAt {T : LExprParams} {e : LExprM T} {τ : LMonoTy}
     (h : LExpr.HasTypeA [] e τ) : LExpr.lcAt 0 e = true :=
   HasTypeA_lcAt h
 
@@ -158,44 +171,44 @@ theorem HasTypeA_nil_lcAt {T : LExprParams} {e : LExpr T.mono} {τ : LMonoTy}
 
 /-- typeCheck depends only on the first k context entries for lcAt k expressions. -/
 theorem typeCheck_of_lcAt_aux {T : LExprParams}
-    {e : LExpr T.mono} {k : Nat} {Δ Δ' : List LMonoTy}
+    {e : LExprM T} {k : Nat} {Δ Δ' : List LMonoTy}
     (hlc : LExpr.lcAt k e = true)
     (hagree : ∀ i, i < k → Δ[i]? = Δ'[i]?)
     : LExpr.typeCheck Δ e = LExpr.typeCheck Δ' e := by
   induction e generalizing k Δ Δ' with
-  | const => rfl
-  | op m o ty => cases ty <;> rfl
-  | fvar m name ty => cases ty <;> rfl
+  | const => simp
+  | op m o ty => cases ty <;> simp
+  | read m name ty => cases ty <;> simp
   | bvar m i =>
-    simp only [LExpr.typeCheck]
+    simp only [typeCheck_bvar]
     simp only [lcAt, decide_eq_true_eq] at hlc
     exact hagree i hlc
   | app m fn arg ih_fn ih_arg =>
     simp only [lcAt, Bool.and_eq_true] at hlc
-    simp only [LExpr.typeCheck]
+    simp only [typeCheck_app_eqn]
     rw [ih_fn hlc.1 hagree, ih_arg hlc.2 hagree]
   | ite m c t e ih_c ih_t ih_e =>
     simp only [lcAt, Bool.and_eq_true] at hlc
-    simp only [LExpr.typeCheck]
+    simp only [typeCheck_ite_eqn]
     rw [ih_c hlc.1.1 hagree, ih_t hlc.1.2 hagree, ih_e hlc.2 hagree]
   | eq m e1 e2 ih1 ih2 =>
     simp only [lcAt, Bool.and_eq_true] at hlc
-    simp only [LExpr.typeCheck]
+    simp only [typeCheck_eq_eqn]
     rw [ih1 hlc.1 hagree, ih2 hlc.2 hagree]
   | abs m name ty body ih =>
     cases ty with
-    | none => simp [LExpr.typeCheck]
+    | none => simp
     | some aty' =>
       simp only [lcAt] at hlc
-      simp only [LExpr.typeCheck]
+      simp only [typeCheck_abs_some]
       rw [@ih _ (aty' :: Δ) (aty' :: Δ') hlc]
       grind
   | quant m qk name qty tr body ih_tr ih_body =>
     cases qty with
-    | none => simp [LExpr.typeCheck]
+    | none => simp
     | some qty' =>
       simp only [lcAt, Bool.and_eq_true] at hlc
-      simp only [LExpr.typeCheck]
+      simp only [typeCheck_quant_some]
       have hagree' : ∀ i, i < k + 1 → (qty' :: Δ)[i]? = (qty' :: Δ')[i]? := fun i hi => by
         cases i with
         | zero => rfl
@@ -204,14 +217,14 @@ theorem typeCheck_of_lcAt_aux {T : LExprParams}
 
 /-- typeCheck is independent of context for closed terms (lcAt 0). -/
 theorem typeCheck_of_lcAt {T : LExprParams}
-    {e : LExpr T.mono} {Δ' : List LMonoTy}
+    {e : LExprM T} {Δ' : List LMonoTy}
     (hlc : LExpr.lcAt 0 e = true)
     : LExpr.typeCheck Δ' e = LExpr.typeCheck [] e :=
   typeCheck_of_lcAt_aux hlc (by omega)
 
 /-- Weakening: a locally closed expression well-typed in `[]` is well-typed in any `Δ`. -/
 theorem HasTypeA_weaken {T : LExprParams}
-    {e : LExpr T.mono} {τ : LMonoTy} {Δ : List LMonoTy}
+    {e : LExprM T} {τ : LMonoTy} {Δ : List LMonoTy}
     (h : LExpr.HasTypeA [] e τ) (hlc : LExpr.lcAt 0 e = true)
     : LExpr.HasTypeA Δ e τ := by
   rw [LExpr.HasTypeA_iff_typeCheck] at h ⊢
@@ -219,17 +232,17 @@ theorem HasTypeA_weaken {T : LExprParams}
 
 /-- Substitution preserves typeCheck results. -/
 theorem substK_typeCheck {T : LExprParams}
-    {e : LExpr T.mono} {s : T.mono.base.Metadata → LExpr T.mono}
+    {e : LExprM T} {s : T.mono.base.Metadata → LExprM T}
     {aty : LMonoTy} {Δ₁ : List LMonoTy}
     (h_s : ∀ m, LExpr.HasTypeA [] (s m) aty)
     : LExpr.typeCheck Δ₁ (LExpr.substK Δ₁.length s e) =
       LExpr.typeCheck (Δ₁ ++ [aty]) e := by
   induction e generalizing Δ₁ with
-  | const => rfl
-  | op m o ty => cases ty <;> rfl
-  | fvar m name ty => cases ty <;> rfl
+  | const => simp
+  | op m o ty => cases ty <;> simp
+  | read m name ty => cases ty <;> simp
   | bvar m i =>
-    simp only [LExpr.substK, LExpr.typeCheck]
+    simp only [LExpr.substK, typeCheck_bvar]
     by_cases h : i == Δ₁.length
     · have hi : i = Δ₁.length := by grind
       subst hi; simp only [BEq.rfl, ↓reduceIte, List.length_append, List.length_cons, List.length_nil, Nat.zero_add,
@@ -239,34 +252,32 @@ theorem substK_typeCheck {T : LExprParams}
     · simp [h]
       have hi : i ≠ Δ₁.length := by grind
       by_cases hlt : i < Δ₁.length
-      · simp[LExpr.typeCheck]
-        grind
+      · grind
       · have hge : i ≥ Δ₁.length + 1 := by omega
         simp [List.getElem?_append_right (by omega : Δ₁.length ≤ i)]
-        simp[LExpr.typeCheck]
         grind
   | abs m name ty body ih =>
     cases ty with
-    | none => simp [LExpr.substK, LExpr.typeCheck]
+    | none => simp
     | some aty' =>
-      simp only [LExpr.substK, LExpr.typeCheck]
+      simp only [LExpr.substK, typeCheck_abs_some]
       have h_len : (aty' :: Δ₁).length = Δ₁.length + 1 := by grind
       rw [show LExpr.typeCheck (aty' :: Δ₁) (LExpr.substK (Δ₁.length + 1) s body)
             = LExpr.typeCheck (aty' :: (Δ₁ ++ [aty])) body from by rw [← h_len, ih]; simp [List.cons_append]]
   | app m fn arg ih_fn ih_arg =>
-    simp only [LExpr.substK, LExpr.typeCheck]
+    simp only [LExpr.substK, typeCheck_app_eqn]
     rw [ih_fn, ih_arg]
   | ite m c t e ih_c ih_t ih_e =>
-    simp only [LExpr.substK, LExpr.typeCheck]
+    simp only [LExpr.substK, typeCheck_ite_eqn]
     rw [ih_c, ih_t, ih_e]
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substK, LExpr.typeCheck]
+    simp only [LExpr.substK, typeCheck_eq_eqn]
     rw [ih1, ih2]
   | quant m qk name qty tr body ih_tr ih_body =>
     cases qty with
-    | none => simp [LExpr.substK, LExpr.typeCheck]
+    | none => simp
     | some qty' =>
-      simp only [LExpr.substK, LExpr.typeCheck]
+      simp only [LExpr.substK, typeCheck_quant_some]
       have h_len : (qty' :: Δ₁).length = Δ₁.length + 1 := by grind
       rw [show LExpr.typeCheck (qty' :: Δ₁) (LExpr.substK (Δ₁.length + 1) s tr)
             = LExpr.typeCheck (qty' :: (Δ₁ ++ [aty])) tr from by rw [← h_len, ih_tr]; simp [List.cons_append],
@@ -276,17 +287,16 @@ theorem substK_typeCheck {T : LExprParams}
 /-- `varOpen 0` preserves typing: if `body` types in `[aty]`, then
 `varOpen 0 (x, some aty) body` types in `[]`. -/
 theorem varOpen_HasTypeA {T : LExprParams}
-    {body : LExpr T.mono} {x : Identifier T.IDMeta}
+    {body : LExprM T} {x : Identifier T.IDMeta}
     {aty τ : LMonoTy}
     (h : LExpr.HasTypeA [aty] body τ)
     : LExpr.HasTypeA [] (LExpr.varOpen 0 (x, some aty) body) τ := by
   unfold LExpr.varOpen
   apply LExpr.typeCheck_to_HasTypeA
-  have h_eq := @substK_typeCheck T body (fun m => .fvar m x (some aty)) aty []
-    (fun m => LExpr.typeCheck_to_HasTypeA (by simp [LExpr.typeCheck]))
+  have h_eq := @substK_typeCheck T body (fun m => .read m x (some aty)) aty []
+    (fun m => LExpr.typeCheck_to_HasTypeA (by simp))
   simp only [List.length_nil, List.nil_append] at h_eq
-  rw [h_eq]
-  exact LExpr.HasTypeA_to_typeCheck h
+  exact h_eq.trans (LExpr.HasTypeA_to_typeCheck h)
 
 /-! ### Inversion lemmas for `HasTypeA`
 
@@ -294,49 +304,56 @@ These extract subexpression types and typing proofs from a `HasTypeA` proof,
 using the computable `typeCheck` function. -/
 
 /-- From `HasTypeA Δ (.const m c) τ`, conclude `τ = c.ty`. -/
-theorem HasTypeA.const_inv {T : LExprParams} {Δ : List LMonoTy} {m c τ}
-    (h : @LExpr.HasTypeA T Δ (.const m c) τ) : τ = c.ty := by
+theorem HasTypeA.const_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m c τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m c) τ) : τ = c.ty := by
   cases h; rfl
 
 /-- From `HasTypeA Δ (.const m c) τ`, conclude that `c` is well typed. -/
-theorem HasTypeA.const_wt {T : LExprParams} {Δ : List LMonoTy} {m c τ}
-    (h : @LExpr.HasTypeA T Δ (.const m c) τ) : c.wt = true := by
+theorem HasTypeA.const_wt {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m c τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.const m c) τ) : c.wt = true := by
   cases h; assumption
 
 /-- An operator is annotated typeable only when it carries an annotation, which
     is its type. -/
-theorem HasTypeA.op_inv_opt {T : LExprParams} {Δ : List LMonoTy} {m o}
+theorem HasTypeA.op_inv_opt {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m o}
     {oty : Option LMonoTy} {τ : LMonoTy}
-    (h : @LExpr.HasTypeA T Δ (.op m o oty) τ) : oty = some τ := by
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.op m o oty) τ) : oty = some τ := by
   cases h; rfl
 
 /-- From `HasTypeA Δ (.op m o (some ty)) τ`, conclude `τ = ty`. -/
-theorem HasTypeA.op_inv {T : LExprParams} {Δ : List LMonoTy} {m o ty τ}
-    (h : @LExpr.HasTypeA T Δ (.op m o (some ty)) τ) : τ = ty :=
+theorem HasTypeA.op_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m o ty τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.op m o (some ty)) τ) : τ = ty :=
   (Option.some.inj (HasTypeA.op_inv_opt h)).symm
 
 /-- A free variable is annotated typeable only when it carries an annotation,
     which is its type. -/
-theorem HasTypeA.fvar_inv_opt {T : LExprParams} {Δ : List LMonoTy} {m x}
+theorem HasTypeA.fvar_inv_opt {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m x}
     {oty : Option LMonoTy} {τ : LMonoTy}
-    (h : @LExpr.HasTypeA T Δ (.fvar m x oty) τ) : oty = some τ := by
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.read m x oty) τ) : oty = some τ := by
   cases h; rfl
 
-/-- From `HasTypeA Δ (.fvar m x (some ty)) τ`, conclude `τ = ty`. -/
-theorem HasTypeA.fvar_inv {T : LExprParams} {Δ : List LMonoTy} {m x ty τ}
-    (h : @LExpr.HasTypeA T Δ (.fvar m x (some ty)) τ) : τ = ty :=
+/-- From `HasTypeA Δ (.read m x (some ty)) τ`, conclude `τ = ty`. -/
+theorem HasTypeA.fvar_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m x ty τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.read m x (some ty)) τ) : τ = ty :=
   (Option.some.inj (HasTypeA.fvar_inv_opt h)).symm
 
+/-- From `HasTypeA Δ (.read m l (some ty)) τ`, every child of the location type-checks. -/
+theorem HasTypeA.read_children {T : LExprParams} {L I : Type} [LocShape T.mono L I]
+    [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m l ty τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.read m l (some ty)) τ) :
+    ∀ c ∈ LocShape.children (T := T.mono) (I := I) l, (LExpr.typeCheck Δ c).isSome = true := by
+  cases h; assumption
+
 /-- From `HasTypeA Δ (.bvar m i) τ`, conclude `Δ[i]? = some τ`. -/
-theorem HasTypeA.bvar_inv {T : LExprParams} {Δ : List LMonoTy} {m i τ}
-    (h : @LExpr.HasTypeA T Δ (.bvar m i) τ) : Δ[i]? = some τ := by
+theorem HasTypeA.bvar_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m i τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.bvar m i) τ) : Δ[i]? = some τ := by
   cases h; assumption
 
 /-- From `HasTypeA Δ (.abs m name (some aty) body) τ`, extract the return type
 and body typing proof. -/
 @[expose]
-def HasTypeA.abs_inv {T : LExprParams} {Δ : List LMonoTy} {m name aty body τ}
-    (h : @LExpr.HasTypeA T Δ (.abs m name (some aty) body) τ)
+def HasTypeA.abs_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m name aty body τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.abs m name (some aty) body) τ)
     : Σ' rty, (τ = LMonoTy.arrow aty rty) ∧ LExpr.HasTypeA (aty :: Δ) body rty :=
   let tc := LExpr.typeCheck (aty :: Δ) body
   match h_tc : tc with
@@ -344,19 +361,19 @@ def HasTypeA.abs_inv {T : LExprParams} {Δ : List LMonoTy} {m name aty body τ}
     ⟨rty,
      by have h' := LExpr.HasTypeA_to_typeCheck h
         unfold tc at *
-        simp [LExpr.typeCheck, h_tc, Option.bind] at h'
+        simp [h_tc, Option.bind] at h'
         exact h'.symm,
      LExpr.typeCheck_to_HasTypeA h_tc⟩
   | none =>
     absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tc at *
-          simp [LExpr.typeCheck, h_tc, Option.bind])
+          simp [h_tc, Option.bind])
 
 /-- An abstraction is annotated typeable only when its binder is annotated, and
     then its type is the arrow from the annotation to the body's type in the
     extended context. -/
-theorem HasTypeA.abs_inv_opt {T : LExprParams} {Δ : List LMonoTy} {m name}
-    {oty : Option LMonoTy} {body : LExpr T.mono} {τ : LMonoTy}
+theorem HasTypeA.abs_inv_opt {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m name}
+    {oty : Option LMonoTy} {body : LExpr T.mono L} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ (.abs m name oty body) τ) :
     ∃ aty rty, oty = some aty ∧ τ = .arrow aty rty ∧
       LExpr.HasTypeA (aty :: Δ) body rty := by
@@ -369,8 +386,8 @@ theorem HasTypeA.abs_inv_opt {T : LExprParams} {Δ : List LMonoTy} {m name}
 /-- From `HasTypeA Δ (.app m fn arg) τ`, extract the domain type and
 sub-proofs. -/
 @[expose]
-def HasTypeA.app_inv {T : LExprParams} {Δ : List LMonoTy} {m fn arg τ}
-    (h : @LExpr.HasTypeA T Δ (.app m fn arg) τ)
+def HasTypeA.app_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m fn arg τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.app m fn arg) τ)
     : Σ' aty, LExpr.HasTypeA Δ fn (LMonoTy.arrow aty τ) ∧ LExpr.HasTypeA Δ arg aty :=
   let tcFn := LExpr.typeCheck Δ fn
   let tcArg := LExpr.typeCheck Δ arg
@@ -393,21 +410,21 @@ def HasTypeA.app_inv {T : LExprParams} {Δ : List LMonoTy} {m fn arg τ}
       else absurd (LExpr.HasTypeA_to_typeCheck h)
         (by unfold tcFn tcArg at *
             have h_eq' : ¬ dom = aty := by grind
-            simp [LExpr.typeCheck, h_fn, h_arg, h_arr, h_eq', Option.bind, guard])
+            simp [h_fn, h_arg, h_arr, h_eq', Option.bind, guard])
     | none => absurd (LExpr.HasTypeA_to_typeCheck h)
         (by unfold tcFn tcArg at *
-            simp [LExpr.typeCheck, h_fn, h_arg, h_arr, Option.bind])
+            simp [h_fn, h_arg, h_arr, Option.bind])
   | some _, none => absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tcFn tcArg at *
-          simp [LExpr.typeCheck, h_fn, h_arg, Option.bind])
+          simp [h_fn, h_arg, Option.bind])
   | none, _ => absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tcFn tcArg at *
-          simp [LExpr.typeCheck, h_fn, Option.bind])
+          simp [h_fn, Option.bind])
 
 /-- From `HasTypeA Δ (.ite m c t e) τ`, extract sub-proofs for condition,
 then-branch, and else-branch. -/
-theorem HasTypeA.ite_inv {T : LExprParams} {Δ : List LMonoTy} {m c t e τ}
-    (h : @LExpr.HasTypeA T Δ (.ite m c t e) τ)
+theorem HasTypeA.ite_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m c t e τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.ite m c t e) τ)
     : LExpr.HasTypeA Δ c .bool ∧ LExpr.HasTypeA Δ t τ ∧ LExpr.HasTypeA Δ e τ := by
   have r := LExpr.HasTypeA_to_typeCheck h
   simp only [typeCheck, guard, beq_iff_eq, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
@@ -424,8 +441,8 @@ theorem HasTypeA.ite_inv {T : LExprParams} {Δ : List LMonoTy} {m c t e τ}
 /-- From `HasTypeA Δ (.eq m e1 e2) τ`, extract the common type and
 sub-proofs. -/
 @[expose]
-def HasTypeA.eq_inv {T : LExprParams} {Δ : List LMonoTy} {m e1 e2 τ}
-    (h : @LExpr.HasTypeA T Δ (.eq m e1 e2) τ)
+def HasTypeA.eq_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m e1 e2 τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.eq m e1 e2) τ)
     : Σ' ty, (τ = .bool) ∧ LExpr.HasTypeA Δ e1 ty ∧ LExpr.HasTypeA Δ e2 ty :=
   let tc1 := LExpr.typeCheck Δ e1
   let tc2 := LExpr.typeCheck Δ e2
@@ -436,26 +453,26 @@ def HasTypeA.eq_inv {T : LExprParams} {Δ : List LMonoTy} {m e1 e2 τ}
       ⟨ty1,
        by have h' := LExpr.HasTypeA_to_typeCheck h
           unfold tc1 tc2 at *
-          simp [LExpr.typeCheck, h_1, h_2, Option.bind, guard, heq] at h'
+          simp [h_1, h_2, Option.bind, guard, heq] at h'
           exact h'.symm,
        LExpr.typeCheck_to_HasTypeA h_1,
        heq ▸ LExpr.typeCheck_to_HasTypeA h_2⟩
     else absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tc1 tc2 at *
           have h_ne : ¬ ty1 = ty2 := by grind
-          simp [LExpr.typeCheck, h_1, h_2, Option.bind, guard, h_ne])
+          simp [h_1, h_2, Option.bind, guard, h_ne])
   | some _, none => absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tc1 tc2 at *
-          simp [LExpr.typeCheck, h_1, h_2, Option.bind])
+          simp [h_1, h_2, Option.bind])
   | none, _ => absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tc1 tc2 at *
-          simp [LExpr.typeCheck, h_1, Option.bind])
+          simp [h_1, Option.bind])
 
 /-- From `HasTypeA Δ (.quant m k name (some qty) tr body) τ`, extract the
 trigger type and sub-proofs. -/
 @[expose]
-def HasTypeA.quant_inv {T : LExprParams} {Δ : List LMonoTy} {m k name qty tr body τ}
-    (h : @LExpr.HasTypeA T Δ (.quant m k name (some qty) tr body) τ)
+def HasTypeA.quant_inv {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m k name qty tr body τ}
+    (h : @LExpr.HasTypeA T L I _ _ Δ (.quant m k name (some qty) tr body) τ)
     : Σ' τ_tr, (τ = .bool) ∧ LExpr.HasTypeA (qty :: Δ) tr τ_tr ∧
                LExpr.HasTypeA (qty :: Δ) body .bool :=
   let tcTr := LExpr.typeCheck (qty :: Δ) tr
@@ -467,26 +484,26 @@ def HasTypeA.quant_inv {T : LExprParams} {Δ : List LMonoTy} {m k name qty tr bo
       ⟨τ_tr,
        by have h' := LExpr.HasTypeA_to_typeCheck h
           unfold tcTr tcBody at *
-          simp [LExpr.typeCheck, h_tr, h_body, Option.bind, guard, hbb] at h'
+          simp [h_tr, h_body, Option.bind, guard, hbb] at h'
           exact h'.symm,
        LExpr.typeCheck_to_HasTypeA h_tr,
        hbb ▸ LExpr.typeCheck_to_HasTypeA h_body⟩
     else absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tcTr tcBody at *
           have h_nb : ¬ bty = .bool := by grind
-          simp [LExpr.typeCheck, h_tr, h_body, Option.bind, guard, h_nb])
+          simp [h_tr, h_body, Option.bind, guard, h_nb])
   | some _, none => absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tcTr tcBody at *
-          simp [LExpr.typeCheck, h_tr, h_body, Option.bind])
+          simp [h_tr, h_body, Option.bind])
   | none, _ => absurd (LExpr.HasTypeA_to_typeCheck h)
       (by unfold tcTr tcBody at *
-          simp [LExpr.typeCheck, h_tr, Option.bind])
+          simp [h_tr, Option.bind])
 
 /-- A quantifier is annotated typeable only when its binder is annotated, and
     then its type is `bool`, its body has type `bool` in the extended context,
     and its trigger is typeable there. -/
-theorem HasTypeA.quant_inv_opt {T : LExprParams} {Δ : List LMonoTy} {m k name}
-    {oty : Option LMonoTy} {tr body : LExpr T.mono} {τ : LMonoTy}
+theorem HasTypeA.quant_inv_opt {T : LExprParams} {L I : Type} [LocShape T.mono L I] [LawfulLocShape T.mono L I] {Δ : List LMonoTy} {m k name}
+    {oty : Option LMonoTy} {tr body : LExpr T.mono L} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ (.quant m k name oty tr body) τ) :
     ∃ qty τ_tr, oty = some qty ∧ τ = .bool ∧
       LExpr.HasTypeA (qty :: Δ) tr τ_tr ∧
@@ -498,7 +515,7 @@ theorem HasTypeA.quant_inv_opt {T : LExprParams} {Δ : List LMonoTy} {m k name}
     exact ⟨qty, τ_tr, rfl, hτ, htr, hbody⟩
 
 /-- Weakening: extending the bound-variable context on the right preserves typing. -/
-theorem HasTypeA_append_right {T : LExprParams} {e : LExpr T.mono} {τ : LMonoTy} {Δ : List LMonoTy}
+theorem HasTypeA_append_right {T : LExprParams} {e : LExprM T} {τ : LMonoTy} {Δ : List LMonoTy}
     (h : HasTypeA Δ e τ) (Δ' : List LMonoTy) :
     HasTypeA (Δ ++ Δ') e τ := by
   rw [HasTypeA_iff_typeCheck] at h ⊢

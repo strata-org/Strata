@@ -70,7 +70,7 @@ def replaceTypesByFTV (expr: Core.Expression.Expr) (to_replace: List String): Co
   match expr with
     | .const m c => .const m c
     | .op m o oty => .op m o (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace))
-    | .fvar m name oty => .fvar m name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace))
+    | .read m name oty => .read m name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace))
     | .bvar m i => .bvar m i
     | .abs m name oty e => .abs m name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace)) (replaceTypesByFTV e to_replace)
     | .quant m k name oty tr e => .quant m k name (oty.map (fun t => transformSimpleTypeToFreeVariable t to_replace)) (replaceTypesByFTV tr to_replace) (replaceTypesByFTV e to_replace)
@@ -92,8 +92,8 @@ def extractAxiomsWithFreeTypeVars (pgm: Program) (typeArgs: List String): (List 
 info: program Core;
 type k;
 type v;
-axiom [updateSelect]: forall m : (Map v k), kk : k, vv : v :: (m[kk := vv])[kk] == vv;
-axiom [updatePreserves]: forall m : (Map v k), okk : k, kk : k, vv : v :: (m[kk := vv])[okk] == m[okk];
+axiom [updateSelect]: forall m : (Map k v), kk : k, vv : v :: (m[kk := vv])[kk] == vv;
+axiom [updatePreserves]: forall m : (Map k v), okk : k, kk : k, vv : v :: (m[kk := vv])[okk] == m[okk];
 -/
 #guard_msgs in
 #eval IO.println examplePgm

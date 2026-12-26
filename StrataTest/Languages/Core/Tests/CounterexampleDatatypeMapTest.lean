@@ -30,7 +30,7 @@ private def boxMap :=
 program Core;
 datatype Box { BoxInt(v: int) };
 procedure boxVal(m : Map int Box) {
-  assert [boxValBad]: Box..v(m[1]) != 5;
+  check [boxValBad]: Box..v(m[1]) != 5;
 };
 #end
 
@@ -40,7 +40,7 @@ private def fieldMap :=
 program Core;
 datatype Field { F1(), F2() };
 procedure fieldVal(m : Map Field int) {
-  assert [fieldValBad]: m[F1()] != 2;
+  check [fieldValBad]: m[F1()] != 2;
 };
 #end
 
@@ -52,7 +52,7 @@ datatype Field { F1(), F2() };
 datatype Box { BoxInt(v: int) };
 datatype Heap { MkHeap(data: Map int (Map Field Box), next: int) };
 procedure readCell(h : Heap) {
-  assert [cellBad]: Box..v(Heap..data(h)[1][F2()]) != 5;
+  check [cellBad]: Box..v(Heap..data(h)[1][F2()]) != 5;
 };
 #end
 
@@ -66,7 +66,7 @@ datatype Box { BoxInt(v: int), BoxBool(b: bool) };
 datatype Heap { MkHeap(data: Map int (Map Field Box), next: int) };
 procedure deadHeap(h : Heap, n : int) {
   var y : Heap := h;
-  assert [deadHeapBad]: n != 0;
+  check [deadHeapBad]: n != 0;
 };
 #end
 
@@ -76,7 +76,7 @@ private def deadMapDef :=
 program Core;
 procedure deadMap(m : Map int int, n : int) {
   var y : Map int int := m;
-  assert [deadMapBad]: n != 0;
+  check [deadMapBad]: n != 0;
 };
 #end
 

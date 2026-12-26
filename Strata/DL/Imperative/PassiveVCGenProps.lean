@@ -29,6 +29,11 @@ public section
 
 variable {P : PureExpr}
 
+/-- A block that jumps to one label has it as its one successor. -/
+@[simp] theorem mkBlock_succs_self (cmds : List (Cmd P)) (l : String) (md : MetaData P) :
+    (mkBlock cmds l l md).succs = [l] := by
+  simp [mkBlock, PBlock.succs]
+
 /-- A string starting with `$$` does not start with `$__`. -/
 private theorem dollar_dollar_not_startsWith (x : String) :
     ("$" ++ ("$" ++ x)).startsWith "$__" = false := by

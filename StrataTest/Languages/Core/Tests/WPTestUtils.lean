@@ -90,10 +90,10 @@ def printModesVerdicts (pgm : StrataDDM.SourcedProgram) (sorted : Bool := false)
 section
 variable {P : PureExpr}
 
-/-- Every `.assert` is the last statement of its list; branches recurse. -/
+/-- Every `.assert` and `.check` is the last statement of its list; branches recurse. -/
 def NoStmtAfterAssert : PStmts P → Bool
   | [] => true
-  | (.cmd (.cmd (.assert _ _ _))) :: rest => rest.isEmpty
+  | (.cmd (.cmd (.assert _ _ _))) :: rest | (.cmd (.cmd (.check _ _ _))) :: rest => rest.isEmpty
   | (.ite _ thenSs elseSs _) :: rest =>
       NoStmtAfterAssert thenSs && NoStmtAfterAssert elseSs && NoStmtAfterAssert rest
   | _ :: rest => NoStmtAfterAssert rest
@@ -112,7 +112,7 @@ merges. -/
 
 /-- The expression with every free variable replaced by a placeholder. -/
 def skeleton : Expression.Expr → Expression.Expr
-  | .fvar _ _ _ => .fvar Core.valueLoc ⟨"_", ()⟩ none
+  | .read _ _ _ => .read Core.valueLoc ⟨"_", ()⟩ none
   | .abs m n ty e => .abs m n ty (skeleton e)
   | .quant m k n ty tr e => .quant m k n ty (skeleton tr) (skeleton e)
   | .app m f a => .app m (skeleton f) (skeleton a)
@@ -146,7 +146,8 @@ def stmtsExprs : Statements → List Expression.Expr
   | s :: rest => stmtExprs s ++ stmtsExprs rest
 def stmtExprs : Statement → List Expression.Expr
   | .cmd (.cmd (.init _ _ (.det e) _)) | .cmd (.cmd (.set _ (.det e) _))
-  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.cover _ e _)) => [e]
+  | .cmd (.cmd (.assume _ e _)) | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.check _ e _))
+  | .cmd (.cmd (.cover _ e _)) => [e]
   | .block _ ss _ => stmtsExprs ss
   | .ite c tss ess _ =>
     (match c with | .det c => [c] | .nondet => []) ++ stmtsExprs tss ++ stmtsExprs ess

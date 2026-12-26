@@ -34,17 +34,17 @@ variable {T : LExprParams}
 /-- Annotating the free variables of `e` and then replacing its metadata by `f` gives the
     expression obtained by replacing the metadata first. -/
 theorem LExpr.annotateFvars_replaceMetadata {NewMetadata : Type}
-    (ann : Identifier T.IDMeta → Option LMonoTy) (e : LExpr T.mono)
+    (ann : Identifier T.IDMeta → Option LMonoTy) (e : LExprM T)
     (f : T.Metadata → NewMetadata) :
     (e.annotateFvars ann).replaceMetadata f =
       LExpr.annotateFvars (T := ⟨NewMetadata, T.IDMeta⟩) ann (e.replaceMetadata f) := by
-  induction e <;> simp_all [LExpr.annotateFvars, LExpr.replaceMetadata]
+  induction e <;> simp_all [LExpr.replaceMetadata]
 
 variable [DecidableEq T.IDMeta] [Inhabited T.IDMeta]
 
 omit [Inhabited T.IDMeta] in
 /-- Two expressions are equal up to metadata exactly when their metadata-erased forms are equal. -/
-theorem LExpr.eqModuloMeta_iff {e₁ e₂ : LExpr T.mono} :
+theorem LExpr.eqModuloMeta_iff {e₁ e₂ : LExprM T} :
     LExpr.eqModuloMeta e₁ e₂ = true ↔ e₁.eraseMetadata = e₂.eraseMetadata := by
   unfold LExpr.eqModuloMeta BEq.beq instBEqLExprOfIdentifier
   simp only
@@ -53,7 +53,7 @@ theorem LExpr.eqModuloMeta_iff {e₁ e₂ : LExpr T.mono} :
 /-- Expressions equal up to metadata evaluate to the same value, or both fail to evaluate,
     in every store. -/
 theorem LExpr.denoteEval_eqModuloMeta {M : ModeledFactory T} {σ : ValStore T}
-    {e₁ e₂ : LExpr T.mono} (h : LExpr.eqModuloMeta e₁ e₂ = true) :
+    {e₁ e₂ : LExprM T} (h : LExpr.eqModuloMeta e₁ e₂ = true) :
     e₁.denoteEval M σ = e₂.denoteEval M σ := by
   have heq : e₁.eraseMetadata = e₂.eraseMetadata := LExpr.eqModuloMeta_iff.1 h
   have hvars : LExpr.LExpr.getVars e₁ = LExpr.LExpr.getVars e₂ := by
@@ -74,6 +74,7 @@ theorem LExpr.denoteEval_eqModuloMeta {M : ModeledFactory T} {σ : ValStore T}
   have hval : ∀ τ h₁ h₂, e₁.denoteEvalResult M σ τ h₁ = e₂.denoteEvalResult M σ τ h₂ := by
     intro τ h₁ h₂
     unfold LExpr.denoteEvalResult
+    try simp only [LocState.ann_valStore, LocState.valuation_valStore]
     congr 1
     exact eqModuloMeta_true_implies_denote_eq _ _ _ _ .nil h₁ h₂ (LExpr.eqModuloMeta_iff.2 hann)
   refine Option.ext fun v => ?_

@@ -7,6 +7,9 @@
 import Strata.Languages.Core.Verifier
 import Strata.Languages.Core
 import Strata.MetaVerifier
+import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
+local instance : _root_.Core.LiftWorkBudget := _root_.Core.testLiftWorkBudget
+
 
 /-! # A pipeline built from the named phases lifts as the default order does
 
@@ -23,7 +26,7 @@ private def pgm :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [bad]: int.gt(x, 0);
+  check [bad]: int.gt(x, 0);
 };
 #end
 

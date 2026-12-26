@@ -39,10 +39,10 @@ procedure useOption()
   opaque
 {
   var o: Option<int> := Some(42);
-  assert Option..isSome(o);
-  assert Option..value(o) == 42;
+  check Option..isSome(o);
+  check Option..value(o) == 42;
   var n: Option<int> := Nothing();
-  assert Option..isNothing(n)
+  check Option..isNothing(n)
 };
 #end
 
@@ -62,11 +62,11 @@ procedure useEither()
   opaque
 {
   var ok: Either<int, string> := First(7);
-  assert Either..isFirst(ok);
-  assert Either..a(ok) == 7;
+  check Either..isFirst(ok);
+  check Either..a(ok) == 7;
   var err: Either<int, string> := Second("boom");
-  assert Either..isSecond(err);
-  assert Either..b(err) == "boom"
+  check Either..isSecond(err);
+  check Either..b(err) == "boom"
 };
 #end
 
@@ -87,7 +87,7 @@ datatype Color {
   Red(),
   Green()
 }
-procedure noop() opaque { assert true };
+procedure noop() opaque { check true };
 #end
 
 /-- Extract the inner `Laurel.datatype` operation from the first (datatype)
@@ -135,7 +135,7 @@ procedure useContainer()
   opaque
 {
   var b: Container<int> := Mk(Some(3));
-  assert Container..isMk(b)
+  check Container..isMk(b)
 };
 #end
 
@@ -159,7 +159,7 @@ procedure useFoo()
   opaque
 {
   var f: Foo<int> := Mk(5);
-  assert Foo..isMk(f)
+  check Foo..isMk(f)
 };
 #end
 
@@ -181,7 +181,7 @@ procedure useConsume()
   opaque
 {
   var r: int := consume(Some(1));
-  assert r == r
+  check r == r
 };
 #end
 
@@ -204,7 +204,7 @@ procedure mismatchedTypeArg()
 {
   var a: Option<int> := Some(true);
 //                      ^^^^^^^^^^ error: expected 'Option<int>', got 'Option<bool>'
-  assert Option..isSome(a)
+  check Option..isSome(a)
 };
 #end
 
@@ -228,7 +228,7 @@ procedure equalPayloads()
 {
   var b1: Bx<int> := MkBx(5);
   var b2: Bx<int> := MkBx(5);
-  assert b1 == b2
+  check b1 == b2
 };
 
 // ONE parametric declaration used at two instantiations — there is no per-instantiation
@@ -239,7 +239,7 @@ procedure equalityAtTwoInstantiations()
 {
   var bi: Bx<int> := MkBx(5);
   var bb: Bx<bool> := MkBx(true);
-  assert bi == MkBx(5) && bb == MkBx(true)
+  check bi == MkBx(5) && bb == MkBx(true)
 };
 #end
 
@@ -255,8 +255,8 @@ procedure distinctPayloadsNotEqual()
 {
   var b1: Bx<int> := MkBx(5);
   var b2: Bx<int> := MkBx(6);
-  assert b1 == b2
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b1 == b2
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -271,7 +271,7 @@ procedure recursiveEquality()
   opaque
 {
   var xs: Lst<int> := Cons(1, Nil());
-  assert xs == Cons(1, Nil())
+  check xs == Cons(1, Nil())
 };
 #end
 
@@ -285,8 +285,8 @@ procedure recursiveEqualityFalse()
   opaque
 {
   var xs: Lst<int> := Cons(1, Nil());
-  assert xs == Cons(2, Nil())
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check xs == Cons(2, Nil())
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -303,7 +303,7 @@ procedure monomorphicDatatypeUnaffected()
 {
   var p1: Pr := MkPr(1, 2);
   var p2: Pr := MkPr(1, 2);
-  assert p1 == p2
+  check p1 == p2
 };
 #end
 
@@ -329,7 +329,7 @@ procedure datatypeFieldRoundTrip()
   var x: Bx<int> := MkBx(9);
   h#b := x;
   var y: Bx<int> := h#b;
-  assert y == x
+  check y == x
 };
 #end
 
@@ -349,8 +349,8 @@ procedure datatypeFieldRoundTripFalse()
   var z: Bx<int> := MkBx(8);
   h#b := x;
   var y: Bx<int> := h#b;
-  assert y == z
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check y == z
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -371,6 +371,6 @@ procedure twoInstantiationsAsFields()
   h#bi := MkBx(1);
   h#bb := MkBx(true);
   var yi: Bx<int> := h#bi;
-  assert yi == MkBx(1)
+  check yi == MkBx(1)
 };
 #end

@@ -42,10 +42,10 @@ procedure cycleLength(nx: Sequence<int>, x0: int) returns (lambda: int)
     invariant 0 <= t && t < seqLength(nx)
     invariant 0 <= h && h < seqLength(nx)
     invariant t == iterate(nx, x0, steps)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: verifies
     invariant h == iterate(nx, x0, 2 * steps)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: verifies
   {
     t := seqSelect(nx, t);
@@ -58,7 +58,8 @@ procedure cycleLength(nx: Sequence<int>, x0: int) returns (lambda: int)
     invariant 1 <= len
     invariant 0 <= probe && probe < seqLength(nx)
     invariant probe == iterate(nx, t, len)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 on entry could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: verifies
   {
     probe := seqSelect(nx, probe);
@@ -102,9 +103,9 @@ procedure cycleLength(nx: Sequence<int>, x0: int) returns (lambda: int)
     invariant 0 <= t && t < seqLength(nx)
     invariant 0 <= h && h < seqLength(nx)
     invariant t == iterate(nx, x0, steps)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
     invariant h == iterate(nx, x0, 2 * steps)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
   {
     t := seqSelect(nx, t);
     h := seqSelect(nx, h);
@@ -116,7 +117,9 @@ procedure cycleLength(nx: Sequence<int>, x0: int) returns (lambda: int)
     invariant 1 <= len
     invariant 0 <= probe && probe < seqLength(nx)
     invariant probe == iterate(nx, t, len)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 on entry could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
+// desired: verifies
   {
     probe := seqSelect(nx, probe);
     len := len + 1

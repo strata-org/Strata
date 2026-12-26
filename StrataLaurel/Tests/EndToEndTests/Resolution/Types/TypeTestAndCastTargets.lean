@@ -54,7 +54,7 @@ procedure isPrimitiveTarget()
 {
   var b: bool := 5 is int;
 //                    ^^^ error: 'is' is only supported for composite (class) types; 'int' is not a composite type
-  assert b
+  check b
 };
 #end
 
@@ -68,7 +68,7 @@ procedure asConstrainedTarget()
 {
   var n: nat := 5 as nat;
 //                   ^^^ error: 'as' is only supported for composite (class) types; 'nat' is not a composite type
-  assert n == 5
+  check n == 5
 };
 #end
 
@@ -116,8 +116,8 @@ procedure isWrongInstantiation()
   modifies *
 {
   var b: Box<int> := new Box<int>;
-  assert b is Box<bool>
-//       ^ error: cannot test unrelated type 'Box<int>' against 'Box<bool>'
+  check b is Box<bool>
+//      ^ error: cannot test unrelated type 'Box<int>' against 'Box<bool>'
 };
 #end
 
@@ -135,8 +135,8 @@ procedure isWrongNestedInstantiation()
   modifies *
 {
   var b: Box<Pair<int, bool>> := new Box<Pair<int, bool>>;
-  assert b is Box<Pair<bool, int>>
-//       ^ error: cannot test unrelated type 'Box<Pair<int, bool>>' against 'Box<Pair<bool, int>>'
+  check b is Box<Pair<bool, int>>
+//      ^ error: cannot test unrelated type 'Box<Pair<int, bool>>' against 'Box<Pair<bool, int>>'
 };
 #end
 
@@ -176,8 +176,8 @@ procedure onlyGenericDescendant()
   opaque
 {
   var a: A := new A;
-  assert !(a is B)
-//         ^ error: cannot test unrelated type 'A' against 'B'
+  check !(a is B)
+//        ^ error: cannot test unrelated type 'A' against 'B'
 };
 
 // In a `catch` guard too, where `c` may be a `DBox<bool>`, so the test must not be folded to `false`.
@@ -189,7 +189,7 @@ procedure genericDescendantInGuard()
     throw b
   } catch c when c is B {
 //               ^ error: cannot test unrelated type 'Box<bool>' against 'B'
-    assert true
+    check true
   }
 };
 
@@ -197,8 +197,8 @@ procedure otherInstantiationDescendant()
   opaque
 {
   var x: Box<bool> := new Box<bool>;
-  assert !(x is B)
-//         ^ error: cannot test unrelated type 'Box<bool>' against 'B'
+  check !(x is B)
+//        ^ error: cannot test unrelated type 'Box<bool>' against 'B'
 };
 
 // `x` is a `Box<bool>` when `T` is `bool`, and no non-generic composite extends that and `B`.

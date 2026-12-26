@@ -184,12 +184,6 @@ private theorem Decl.resolveSig_names (Γ : TContext Unit) (d : Decl) :
     (d.resolveSig Γ).names = d.names := by
   cases d <;> rfl
 
-/-- Resolving a program's procedure signatures keeps its declaration names. -/
-theorem Program.resolveSigs_getNames (A : List TypeAlias) (P : Program) :
-    (P.resolveSigs A).getNames = P.getNames := by
-  simp only [Program.resolveSigs, Program.getNames, Program.getNames.go, List.flatMap_map,
-    Decl.resolveSig_names]
-
 /-- Every rigid constant of `σ` starts with `skolemPrefix`. -/
 def RigidNamesPrefixed (σ : RigidNames) : Prop :=
   ∀ p ∈ σ, ∃ s, p.2 = skolemPrefix ++ s
@@ -200,7 +194,7 @@ def RigidNamesFresh (known : Lambda.KnownTypes) (σ : RigidNames) : Prop :=
 
 /-- No literal of `e` has a type that names a rigid constant of `σ`, so deskolemization by `σ`
     leaves every literal's type unchanged. -/
-def ConstTysFixed (σ : RigidNames) (e : LExpr CoreLParams.mono) : Prop :=
+def ConstTysFixed (σ : RigidNames) (e : Core.CoreExpr) : Prop :=
   ∀ c ∈ LExpr.getConsts e, deskolemizeTy σ c.ty = c.ty
 
 /-- `σ` is a rigid renaming of the type parameters `typeArgs` of a definition checked in `C` and

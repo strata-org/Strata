@@ -103,6 +103,7 @@ none of them evaluates alike. -/
 @[expose] def EvAgree (fresh : Expression.Ident → Prop) :
     IEvent Expression → IEvent Expression → Prop
   | .assert a', .assert a => EventArgAgree fresh a' a
+  | .check a', .check a => EventArgAgree fresh a' a
   | .assume a', .assume a => EventArgAgree fresh a' a
   | .cover a', .cover a => EventArgAgree fresh a' a
   | _, _ => False
@@ -119,6 +120,7 @@ none of them evaluates alike. -/
   | .set x (.det e) _ => ¬ fresh x ∧ ExprAvoids fresh e
   | .set x .nondet _ => ¬ fresh x
   | .assert _ e _ => ExprAvoids fresh e
+  | .check _ e _ => ExprAvoids fresh e
   | .assume _ e _ => ExprAvoids fresh e
   | .cover _ e _ => ExprAvoids fresh e
 

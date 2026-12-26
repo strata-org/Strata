@@ -1,5 +1,5 @@
 PORT ?= 1080
-BOOKS := ddm langdef langsem laureldesign laurelimpl laurelguide transforms
+BOOKS := ddm langdef langsem formalreasoning laureldesign laurelimpl laurelguide transforms
 
 .PHONY: $(BOOKS) all clean build-% serve-%
 

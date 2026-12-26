@@ -56,7 +56,7 @@ procedure merge(a: Sequence<int>, b: Sequence<int>) returns (c: Sequence<int>)
     invariant i + j > 0 ==> i < seqLength(a) ==> seqSelect(out, i + j - 1) <= seqSelect(a, i)
     invariant i + j > 0 ==> j < seqLength(b) ==> seqSelect(out, i + j - 1) <= seqSelect(b, j)
     invariant countsMerged(out, a, b, i, j)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 8 maintained could not be proved
 // desired: verifies
   {
     if j >= seqLength(b) || (i < seqLength(a) && seqSelect(a, i) <= seqSelect(b, j)) then {
@@ -117,13 +117,13 @@ procedure merge(a: Sequence<int>, b: Sequence<int>) returns (c: Sequence<int>)
     invariant seqLength(out) == i + j
     invariant sortedBetween(out, 0, i + j)
     invariant i + j > 0 ==> i < seqLength(a) ==> seqSelect(out, i + j - 1) <= seqSelect(a, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: error: assertion does not hold
     invariant i + j > 0 ==> j < seqLength(b) ==> seqSelect(out, i + j - 1) <= seqSelect(b, j)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 7 maintained could not be proved
 // desired: error: assertion does not hold
     invariant countsMerged(out, a, b, i, j)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 8 maintained could not be proved
   {
     if j >= seqLength(b) || (i < seqLength(a) && seqSelect(a, i) > seqSelect(b, j)) then {
       out := seqBuild(out, seqSelect(a, i));

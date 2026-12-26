@@ -47,19 +47,19 @@ spec {
   x := None();
 
   // Test that x is None
-  assert [isNone]: Option..isNone(x);
+  check [isNone]: Option..isNone(x);
 
   // Test that x is not Some
-  assert [notSome]: !Option..isSome(x);
+  check [notSome]: !Option..isSome(x);
 
   // Create a Some value
   y := Some(42);
 
   // Test that y is Some
-  assert [isSome]: Option..isSome(y);
+  check [isSome]: Option..isSome(y);
 
   // Test that y is not None
-  assert [notNone]: !Option..isNone(y);
+  check [notNone]: !Option..isNone(y);
 };
 #end
 
@@ -119,7 +119,7 @@ spec {
   assume Option..isSome(x);
 
   // Assert x is not None (should follow from assumption)
-  assert [notNone]: !Option..isNone(x);
+  check [notNone]: !Option..isNone(x);
 };
 #end
 
@@ -164,7 +164,7 @@ spec {
   havoc x;
 
   // At least one tester must be true (exhaustiveness)
-  assert [exhaustive]: Option..isNone(x) || Option..isSome(x);
+  check [exhaustive]: Option..isNone(x) || Option..isSome(x);
 };
 #end
 
@@ -212,7 +212,7 @@ spec {
   assume Option..isNone(x);
 
   // Assert x is not Some (mutual exclusion)
-  assert [mutualExclusion]: !Option..isSome(x);
+  check [mutualExclusion]: !Option..isSome(x);
 };
 #end
 
@@ -258,14 +258,14 @@ spec {
   y := None();
 
   // Assert they are equal
-  assert [noneEquality]: x == y;
+  check [noneEquality]: x == y;
 
   // Create two Some values with same argument
   x := Some(42);
   y := Some(42);
 
   // Assert they are equal
-  assert [someEquality]: x == y;
+  check [someEquality]: x == y;
 };
 #end
 
@@ -315,7 +315,7 @@ spec {
   y := Some(42);
 
   // Assert they are not equal
-  assert [noneVsSome]: x != y;
+  check [noneVsSome]: x != y;
 };
 #end
 
@@ -363,12 +363,12 @@ spec {
   v := Option..val!(x);
 
   // Assert the extracted value is correct
-  assert [valIs42]: v == 42;
+  check [valIs42]: v == 42;
 
   // Test with a different value
   x := Some(100);
   v := Option..val!(x);
-  assert [valIs100]: v == 100;
+  check [valIs100]: v == 100;
 };
 #end
 

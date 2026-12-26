@@ -31,6 +31,10 @@ open Imperative Imperative.PathConditions
     distinguished by their labels alone. -/
 abbrev ToyPureExpr : PureExpr :=
   { Ident := String,
+    Location := String,
+    ofIdent := fun x => x,
+    toIdent? := some,
+    renameLoc := fun f x => f x,
     EqIdent := instDecidableEqString,
     Expr := Unit,
     Ty := Unit,

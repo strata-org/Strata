@@ -18,6 +18,7 @@ import all Strata.Languages.Core.Counterexample.BackLinkChainReplay
 import all Strata.Languages.Core.Counterexample.BackLinkCallElim
 import all Strata.Languages.Core.Counterexample.BackLinkLoopElim
 import Strata.DL.Imperative.Counterexample.Tactics
+import Strata.DL.Imperative.InterpreterReplayWorkProps
 
 open Imperative.StmtLift hiding CexValidity
 open Core.StmtLift
@@ -93,64 +94,90 @@ private theorem iBindPositional_closed {σ : IStore Expression} (h : StoreClosed
 /-- The obligation of a cut handler: every configuration it continues from (a move or
     a cut) is well-formed when the configuration it was consulted at is. -/
 @[expose] def HandlerWF {H : Type} (handler : CutHandler H) : Prop :=
-  ∀ h fuel c st, CfgWF c → CutWF (handler h fuel c st)
+  ∀ h fuel c st w, CfgWF c → CutWF (handler h fuel c st w).1
+
+/-- A metered replay step (`ReplayWM`, under the counted stop hook `Calls.targetInterruptW`) of
+    a well-formed configuration (`CfgWF`) that ends normally continues from a well-formed
+    configuration. -/
+private theorem stepInterpW_cfgWF {π : String → Option Procedure} {target : AssertId Expression}
+    {fuel w w' : Nat} {o : OracleMode Expression} {c c' : IConfig Expression Command}
+    {st st' : ReplayState Expression} (hc : CfgWF c)
+    (h : replayRunW
+      (stepInterp (replayStepCmd (m := ReplayWM Expression) π defaultMaxCallDepth) fuel c)
+      { base := { oracleConfig := o, interruptOn := targetInterrupt target fuel },
+        hook := Calls.targetInterruptW target fuel } st w = (.ok c', st', w')) :
+    CfgWF c' :=
+  stepInterp_cfgWF (replayStepCmd_stepWF π _) c fuel hc _ _ _ _
+    (Calls.workBridge_stepInterpCall π .contract _ fuel c _
+      (fun _ _ _ _ h => Calls.targetInterruptW_agrees (P := Expression) h) _ _ _ _ _ h nofun)
+
+/-- A metered replay step (`replayStepW`) of a well-formed configuration (`CfgWF`) that ends
+    normally continues from a well-formed configuration. -/
+private theorem replayStepW_cfgWF {π : String → Option Procedure}
+    {target : AssertId Expression}
+    {fuel w w' : Nat} {o : OracleMode Expression} {c c' : IConfig Expression Command}
+    {st st' : ReplayState Expression} (hc : CfgWF c)
+    (h : replayStepW π target fuel o c st w = some (.ok c', st', w')) : CfgWF c' := by
+  unfold replayStepW at h
+  split at h
+  · cases h
+  · cases h
+    exact stepInterpW_cfgWF hc ‹_›
 
 /-- Every slice and the claim of a slicing replay from a well-formed start (`CexWF`: every
     factory and store of the start configuration is well-formed) are well-formed, when the
     cut handler only continues from well-formed configurations (`HandlerWF`). -/
-theorem sliceRun_wf {H : Type} (π : String → Option Procedure) (target : AssertId Expression)
+theorem sliceRun_wf {H : Type} (π : String → Option Procedure)
+    (target : AssertId Expression)
     (fuel : Nat) (handler : CutHandler H) (hH : HandlerWF handler) (h₀ : H)
-    (start : CexA Expression Command) (hs : CexWF start) :
-    (∀ x ∈ (sliceRun π target fuel handler h₀ start).slices, CexWF x) ∧
-    (∀ c f, (sliceRun π target fuel handler h₀ start).claim = some (c, f) → CexWF c) := by
-  suffices hgo : ∀ n h c st ss so acc, CfgWF c → CfgWF ss → (∀ x ∈ acc, CexWF x) →
-      (∀ x ∈ (sliceRun.go π _ _ _ n h c st ss so acc).slices, CexWF x) ∧
-      ∀ c' f, (sliceRun.go π _ _ _ n h c st ss so acc).claim = some (c', f) → CexWF c' from
-    hgo _ _ _ _ _ _ _ hs hs nofun
+    (start : CexA Expression Command) (hs : CexWF start) (work : Nat) :
+    (∀ x ∈ (sliceRun π target fuel handler h₀ start work).1.slices, CexWF x) ∧
+    (∀ c f, (sliceRun π target fuel handler h₀ start work).1.claim = some (c, f) → CexWF c) := by
+  suffices hgo : ∀ n w h c st ss so acc, CfgWF c → CfgWF ss → (∀ x ∈ acc, CexWF x) →
+      (∀ x ∈ (sliceRun.go π _ _ _ n w h c st ss so acc).1.slices, CexWF x) ∧
+      ∀ c' f, (sliceRun.go π _ _ _ n w h c st ss so acc).1.claim = some (c', f) → CexWF c' from
+    hgo _ _ _ _ _ _ _ _ hs hs nofun
   intro n
   induction n with
   | zero => ?_
   | succ n ih => ?_
   all_goals
-    intro h c st ss so acc hc hss hacc
-    have hcut := hH h fuel c st hc
+    intro w h c st ss so acc hc hss hacc
+    have hcut := hH h fuel c st w hc
     unfold sliceRun.go
     simp only
   all_goals
-    (repeat' split) <;> (try rw [‹handler _ _ _ _ = _›] at hcut) <;> first
-      | exact ih _ _ _ _ _ _ hcut hss hacc
-      | exact ih _ _ _ _ _ _ hcut hcut (List.forall_mem_cons.2 ⟨hss, hacc⟩)
-      | exact ih _ _ _ _ _ _ (stepInterp_cfgWF (replayStepCmd_stepWF π _) c _ hc _ _ _ _ ‹_›) hss
-          hacc
+    (repeat' split) <;> (try rw [‹handler _ _ _ _ _ = _›] at hcut) <;> first
+      | exact ih _ _ _ _ _ _ _ hcut hss hacc
+      | exact ih _ _ _ _ _ _ _ hcut hcut (List.forall_mem_cons.2 ⟨hss, hacc⟩)
+      | exact ih _ _ _ _ _ _ _ (stepInterpW_cfgWF hc ‹_›) hss hacc
       | grind [CexWF]
 
 /-- The configuration the real call of `callTowardOutputs` continues from, a replay step of a
     well-formed configuration (`CfgWF`), is well-formed. -/
-private theorem callTowardOutputs_wf {π : String → Option Procedure} {target : AssertId Expression}
-    {fuel : Nat} {c c' : IConfig Expression Command} {st st' : ReplayState Expression}
+private theorem callTowardOutputs_wf {π : String → Option Procedure}
+    {target : AssertId Expression}
+    {fuel w : Nat} {c c' : IConfig Expression Command} {st st' : ReplayState Expression}
     {lhs : List Expression.Ident} {values remaining : List Expression.Expr} (hc : CfgWF c)
-    (h : callTowardOutputs π target fuel c st lhs values remaining = some (c', st')) :
+    (h : (callTowardOutputs π target fuel c st lhs values remaining w).1 = some (c', st')) :
     CfgWF c' := by
   unfold callTowardOutputs at h
-  split at h
-  · rename_i heq
-    split at h
-    · cases h
-      exact stepInterp_cfgWF (replayStepCmd_stepWF π _) c fuel hc _ _ _ _ heq
-    · cases h
-  · cases h
+  split at h <;> (try split at h) <;> simp only [reduceCtorEq] at h
+  cases h
+  exact replayStepW_cfgWF hc ‹_›
 
 /-- The `callElim` cut handler satisfies `HandlerWF` (every configuration it continues
     from is well-formed when the one it was consulted at is): its real call is a replay step,
     and its cut binds closed values (it stops on any other) in the call's frame. -/
-private theorem callElimCutHandler_wf (π : String → Option Procedure) (target : AssertId Expression)
+private theorem callElimCutHandler_wf (π : String → Option Procedure)
+    (target : AssertId Expression)
     (origins : List CallElim.CallOrigin) : HandlerWF (callElimCutHandler π target
-        origins) := fun _ _ _ _ hc => by
+        origins) := fun _ _ _ _ _ hc => by
   unfold callElimCutHandler
   simp only
-  (repeat' split) <;> try trivial
+  (repeat' split) <;> dsimp only [CutWF] <;> try trivial
   all_goals first
-    | exact callTowardOutputs_wf hc ‹_›
+    | exact callTowardOutputs_wf hc (by rw [‹callTowardOutputs _ _ _ _ _ _ _ _ _ = _›])
     | (have henv := nextCmd?_envWF (by assumption) hc
        refine replaceNextStmt_wf ?_ hc
        exact ⟨henv.1, iBindPositional_closed henv.2 _ _
@@ -159,15 +186,16 @@ private theorem callElimCutHandler_wf (π : String → Option Procedure) (target
 /-- At a well-formed configuration (`CfgWF`) whose next statement is a loop, the
     `loopElim` loop-entry step satisfies `CutWF` (a move or a cut continues from a
     well-formed configuration). -/
-private theorem loopEntry_wf (π : String → Option Procedure) (target : AssertId Expression)
-    (fuel : Nat) (c : IConfig Expression Command) (st : ReplayState Expression)
+private theorem loopEntry_wf (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (fuel : Nat) (c : IConfig Expression Command) (st : ReplayState Expression) (w : Nat)
     (active : ActiveLoops) (guard : ExprOrNondet Expression) (measure : Option Expression.Expr)
     (invariants : List (String × Expression.Expr)) (body : List Statement)
     (md : Imperative.MetaData Expression) (env : IEnv Expression)
     (loop : Statement) (body' : List Statement) (carried : List Expression.Ident)
     {d : Nat} (hnext : IConfig.focus c = some (.loop guard measure invariants body md, env, d))
     (hc : CfgWF c) :
-    CutWF (loopElimLoopEntry π target fuel c st active loop body' env carried) := by
+    CutWF (loopElimLoopEntry π target fuel c st active loop body' env carried w).1 := by
   have henv := focus_envWF hnext hc
   unfold loopElimLoopEntry
   (repeat' split) <;> first
@@ -176,14 +204,14 @@ private theorem loopEntry_wf (π : String → Option Procedure) (target : Assert
         have hσ := iBindPositional_closed henv.2 carried _
           (allClosed_spec (by simpa using ‹¬(!_) = true›))
         exact ⟨hσ, henv.1, hσ⟩) hc
-    | exact stepInterp_cfgWF (replayStepCmd_stepWF π _) c fuel hc _ _ _ _ ‹_›
+    | exact replayStepW_cfgWF hc ‹_›
 
 /-- The `loopElim` cut handler satisfies `HandlerWF`: every configuration it continues
     from is well-formed when the one it was consulted at is. -/
 private theorem loopElimCutHandler_wf (π : String → Option Procedure)
     (target : AssertId Expression) :
     HandlerWF (loopElimCutHandler π target) := by
-  intro _ fuel c _ hc
+  intro _ fuel c _ _ hc
   unfold loopElimCutHandler
   simp only
   split
@@ -197,20 +225,22 @@ private theorem loopElimCutHandler_wf (π : String → Option Procedure)
            (allClosed_spec (by simpa using ‹¬(!_) = true›))⟩)
   · (repeat' split) <;> first
       | trivial
-      | exact stepInterp_cfgWF (replayStepCmd_stepWF π _) c fuel hc _ _ _ _ ‹_›
+      | exact replayStepW_cfgWF hc ‹_›
 
 /-! ## The chain walk -/
 
 /-- The claim the chain walk proposes starts at the start of an incoming slice or of the
     incoming claim, so it is well-formed (`CexWF`) when they all are. -/
-theorem chainWalk_claim_wf (π : String → Option Procedure) (target : AssertId Expression)
+theorem chainWalk_claim_wf (π : String → Option Procedure)
+    (target : AssertId Expression)
     (defaults : @Lambda.Factory CoreLParams → RStore Expression → Expression.Ty →
       Option Expression.Expr) (fuel : Nat)
     (slices : List (CexA Expression Command)) (claim : Option (CexA Expression Command × Nat))
-    (hs : ∀ x ∈ slices, CexWF x) (hc : ∀ c f, claim = some (c, f) → CexWF c) :
-    ∀ cand f, (chainWalk π target defaults fuel slices claim).2 = some (cand, f) →
+    (hs : ∀ x ∈ slices, CexWF x) (hc : ∀ c f, claim = some (c, f) → CexWF c) (work : Nat) :
+    ∀ cand f, (chainWalk π target defaults fuel slices claim work).1.2 = some (cand, f) →
       CexWF cand := by
-  fun_induction chainWalk π target defaults fuel slices claim <;> simp_all only [CexWF] <;> grind
+  fun_induction chainWalk π target defaults fuel slices claim work <;> simp_all only [CexWF] <;>
+    grind
 
 /-! ## The configuration maps of `callElim` and `loopElim` -/
 
@@ -238,28 +268,31 @@ theorem uncallElimConfig_wf (origins : List CallElim.CallOrigin) :
 
 /-- `unloopElimConfig` maps a well-formed configuration (`CfgWF`: every factory and store
     it holds is well-formed) to a well-formed one. -/
-theorem unloopElimConfig_wf (origins : LoopOrigins) :
+theorem unloopElimConfig_wf (lp : String) (origins : LoopOrigins) :
     ∀ (c : IConfig Expression Command) {c' : IConfig Expression Command},
-      unloopElimConfig origins c = some c' → CfgWF c → CfgWF c' := by
+      unloopElimConfig lp origins c = some c' → CfgWF c → CfgWF c' := by
   intro c
-  fun_induction unloopElimConfig origins c <;> intro c' h hw <;>
+  fun_induction unloopElimConfig lp origins c <;> intro c' h hw <;>
     grind [CfgWF, Option.map_eq_some_iff]
 
 /-- The `callElim` slicer from a well-formed start (`CexWF`) has well-formed slices and
     claim. -/
-theorem callElimSlice_wf (π : String → Option Procedure) (target : AssertId Expression)
-    (origins : List CallElim.CallOrigin) (start : CexA Expression Command) (hs : CexWF start) :
-    (∀ x ∈ (callElimSlice π target origins start).slices, CexWF x) ∧
-    (∀ c f, (callElimSlice π target origins start).claim = some (c, f) → CexWF c) :=
-  sliceRun_wf _ _ _ _ (callElimCutHandler_wf _ _ _) _ _ hs
+theorem callElimSlice_wf (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (origins : List CallElim.CallOrigin) (start : CexA Expression Command) (work : Nat)
+    (hs : CexWF start) :
+    (∀ x ∈ (callElimSlice π target origins start work).1.slices, CexWF x) ∧
+    (∀ c f, (callElimSlice π target origins start work).1.claim = some (c, f) → CexWF c) :=
+  sliceRun_wf _ _ _ _ (callElimCutHandler_wf _ _ _) _ _ hs _
 
 /-- The `loopElim` slicer from a well-formed start (`CexWF`) has well-formed slices and
     claim. -/
-theorem loopElimSlice_wf (π : String → Option Procedure) (target : AssertId Expression)
-    (start : CexA Expression Command) (hs : CexWF start) :
-    (∀ x ∈ (loopElimSlice π target start).slices, CexWF x) ∧
-    (∀ c f, (loopElimSlice π target start).claim = some (c, f) → CexWF c) :=
-  sliceRun_wf _ _ _ _ (loopElimCutHandler_wf _ _) _ _ hs
+theorem loopElimSlice_wf (π : String → Option Procedure)
+    (target : AssertId Expression)
+    (start : CexA Expression Command) (work : Nat) (hs : CexWF start) :
+    (∀ x ∈ (loopElimSlice π target start work).1.slices, CexWF x) ∧
+    (∀ c f, (loopElimSlice π target start work).1.claim = some (c, f) → CexWF c) :=
+  sliceRun_wf _ _ _ _ (loopElimCutHandler_wf _ _) _ _ hs _
 
 /-! ## Embedding base configurations -/
 
@@ -275,7 +308,8 @@ theorem cfgWF_embedConfig :
 theorem embedOutcome_chain (o : BackLinkOutcome Expression (Imperative.Cmd Expression)) :
     (Calls.embedOutcome o).chain = o.chain.map Calls.embedCexA := by
   obtain ⟨_, outcome⟩ := o
-  cases outcome <;> simp [Calls.embedOutcome, CexLift.Outcome.chain]
+  cases outcome <;> simp [Calls.embedOutcome, CexLift.Outcome.chain, CexLift.Claim.map,
+    CexLift.Claim.get?]
 
 end -- public section
 

@@ -8,6 +8,7 @@ module
 meta import Strata.Languages.Core.Counterexample.ModelToValuation
 meta import Strata.Languages.Core.Factory
 meta import Strata.DL.Imperative.EvalContext
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Fixture replay of the level-`(b)` validator (`runVCCheck`)
 
@@ -23,6 +24,8 @@ meta section
 
 namespace CounterexampleVCFixtureTest
 
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
+
 open Imperative Lambda Core
 
 /-- One fixture: a label, the obligation, the lifted solver model (flagged), and
@@ -31,7 +34,7 @@ open Imperative Lambda Core
 structure Fixture where
   label : String
   obligation : ProofObligation Expression
-  model : List (Expression.Ident × Lambda.LExpr CoreLParams.mono × Bool)
+  model : List (Expression.Ident × Core.CoreExpr × Bool)
   isValidityCheck : Bool
 
 private def mkObligation (label : String) (property : PropertyType)

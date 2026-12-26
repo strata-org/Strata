@@ -41,7 +41,7 @@ procedure useCounter()
 {
   var c: Counter := new Counter;
   c#reset();
-  assert c#count == 0
+  check c#count == 0
 };
 
 procedure runAll() entry
@@ -86,7 +86,7 @@ procedure runCounter()
 {
   var c: Counter := new Counter;
   c#tick();
-  assert c#count == 1
+  check c#count == 1
 };
 
 procedure runClock()
@@ -94,7 +94,7 @@ procedure runClock()
 {
   var k: Clock := new Clock;
   k#tick();
-  assert k#time == 1
+  check k#time == 1
 };
 
 procedure runAll() entry
@@ -127,7 +127,7 @@ procedure useCell(x: int)
 {
   var b: Cell := new Cell;
   b#setTo(x);
-  assert b#value == x
+  check b#value == x
 };
 
 procedure runAll() entry
@@ -160,7 +160,7 @@ procedure useWidget()
 {
   var w: Widget := new Widget;
   w#activate();
-  assert w#enabled == true
+  check w#enabled == true
 };
 
 procedure runAll() entry
@@ -231,7 +231,7 @@ procedure useAccount()
 {
   var a: Account := new Account;
   a#deposit(100);
-  assert a#balance == 1
+  check a#balance == 1
 };
 
 procedure runAll() entry
@@ -323,7 +323,7 @@ procedure genericMethodRead()
   var bx: BoxM<int> := new BoxM<int>;
   bx#val := 7;
   var got: int := bx#get();
-  assert got == 7
+  check got == 7
 };
 
 // Two instantiations: each clone reads its own field, at its own type.
@@ -338,7 +338,7 @@ procedure genericMethodTwoInstantiations()
   var bb: BoxM<bool> := new BoxM<bool>;
   bb#val := true;
   var gb: bool := bb#get();
-  assert gi == 7 && gb == true
+  check gi == 7 && gb == true
 };
 #end
 
@@ -362,8 +362,8 @@ procedure genericMethodReadFalse()
   var bx: BoxM<int> := new BoxM<int>;
   bx#val := 7;
   var got: int := bx#get();
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -388,7 +388,7 @@ procedure genericMethodFalsePostcondition()
 {
   var bx: BoxB<int> := new BoxB<int>;
   var g: int := bx#bad();
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -420,7 +420,7 @@ procedure genericMethodPreconditionGated()
   bx#val := 5;
   var g: int := bx#getIf(7);
 //              ^^^^^^^^^^^ error: precondition does not hold
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -449,7 +449,7 @@ procedure methodOwnTypeParam()
 {
   var b: BoxU<int> := new BoxU<int>;
   var y: bool := b#id2(true);
-  assert y == true
+  check y == true
 };
 
 // One receiver, two different `U` instantiations of the same method.
@@ -461,7 +461,7 @@ procedure methodOwnTypeParamTwoInstantiations()
   var b: BoxU<int> := new BoxU<int>;
   var p: int := b#id2(7);
   var q: bool := b#id2(false);
-  assert p == 7 && q == false
+  check p == 7 && q == false
 };
 #end
 
@@ -485,7 +485,7 @@ procedure methodOwnTypeParamFalsePostcondition()
 {
   var b: BoxW<int> := new BoxW<int>;
   var z: int := b#bad(true);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -513,7 +513,7 @@ procedure methodTypeParamSpelledLikeTheComposites()
 {
   var b: BoxC<int> := new BoxC<int>;
   var z: bool := b#f(true);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -560,7 +560,7 @@ procedure outer<U>(b: BoxR<U>)
   opaque
 {
   var z: U := b#m(5);
-  assert 1 == 1
+  check 1 == 1
 };
 
 procedure receiverTypesAreNotCaptured()
@@ -579,7 +579,7 @@ procedure receiverTypesAreNotCaptured()
   bi#v := 3;
   var w: bool := bi#viaSelf(true);
   var g: int := bi#getV();
-  assert w == true && g == 3
+  check w == true && g == 3
 };
 #end
 
@@ -617,7 +617,7 @@ procedure receiverInstantiatedByTheArgument()
   var x: Cell<int> := new Cell<int>;
   x#c := 4;
   var r: Cell<int> := inCell(b, x);
-  assert r#c == 4
+  check r#c == 4
 };
 #end
 
@@ -695,7 +695,7 @@ procedure slotsOfNestedGenericCalls()
   bs#same(h#mkEmpty(), s);
   same2(h#mkEmpty(), s);
   var e: Set<int> := bs#choose(setEmpty(), setEmpty());
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -728,7 +728,7 @@ procedure checkedArgument()
   var dog: Dog := new Dog;
   var cat: Cat := new Cat;
   b#feed(if c then dog else cat);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -744,5 +744,5 @@ composite Obj { var k: int }
 composite Dog extends Obj { var bark: int }
 composite Cell<X> { var v: X }
 composite Sub extends Obj { procedure m<V>(self: V, x: V) returns (r: Cell<V>) opaque ensures r#v == x { r := new Cell<V>; r#v := x }; }
-procedure main() entry opaque modifies * { var s: Sub := new Sub; var d: Dog := new Dog; var r: Cell<Obj> := s#m(d); assert r#v == d };
+procedure main() entry opaque modifies * { var s: Sub := new Sub; var d: Dog := new Dog; var r: Cell<Obj> := s#m(d); check r#v == d };
 #end

@@ -112,7 +112,7 @@ private def functionalize (asFunctionNames : Std.HashSet String)
   mapStmtExprFlattenM (m := Id) (fun _ _ => none)
     (fun resultUsed e =>
       match e.val with
-      | .Assert cond _ | .Assume cond =>
+      | .Assert cond _ _ | .Assume cond =>
         if (collectStmtExprList (fun n => match n.val with
             | .Assign .. => [()]
             | _ => []) cond).isEmpty then []
@@ -386,6 +386,11 @@ private partial def rewriteQuantifierBodiesM (emitProofBlocks : Bool)
       let body ← rewriteQuantifierBodiesM emitProofBlocks nonExternalNames body
       let rewriteSpec := functionalize nonExternalNames
       pure (some ⟨.While cond (invs.map rewriteSpec) (dec.map rewriteSpec) body postTest, e.source⟩)
+    | .Block stmts label invs dec => do
+      if invs.isEmpty && dec.isNone then pure none else
+      let stmts ← stmts.mapM (rewriteQuantifierBodiesM emitProofBlocks nonExternalNames)
+      let rewriteSpec := functionalize nonExternalNames
+      pure (some ⟨.Block stmts label (invs.map rewriteSpec) (dec.map rewriteSpec), e.source⟩)
     | _ => pure none)
     (post := fun e => pure e) expr
 
@@ -438,6 +443,15 @@ private def mkFunctionCopy (asFunctionNames : Std.HashSet String) (proc : Proced
     | .Opaque _ _ _ => if hasProcedureTwin then .Opaque [] none [] else proc.body
     | x => x
   { proc with name := funcName, body := body }
+
+/-- The procedure without its implementation, for a procedure marked `unverified`. A caller of a
+    transparent one reads its `$asFunction` twin, and a caller of an opaque one reads its contract,
+    so what is left is a declaration that nothing checks. -/
+private def withoutImplementation (proc : Procedure) : Procedure :=
+  match proc.body with
+  | .Transparent _ => { proc with body := .Opaque [] none [] }
+  | .Opaque postconds _ modif => { proc with body := .Opaque postconds none modif }
+  | _ => proc
 
 /-- Append a free postcondition to a procedure's body postconditions.
     For Opaque and Abstract bodies, the free condition is appended to the
@@ -555,9 +569,11 @@ def createFunctionsForTransparentBodies (program : LaurelProgram) (options : Lau
         -- axiom mentions get no bridge, since injecting the uninterpreted twin
         -- equation only weakens the solver (turning refutable goals into unknown).
         let proc := redirectCallsInProc redirectNames proc
-        if axiomTwinNames.contains proc.name.text && !redirectNames.contains proc.name.text then
-          addFreePostcondition proc (mkFreePostcondition proc)
-        else proc
+        let proc :=
+          if axiomTwinNames.contains proc.name.text && !redirectNames.contains proc.name.text then
+            addFreePostcondition proc (mkFreePostcondition proc)
+          else proc
+        if proc.isUnverified then withoutImplementation proc else proc
       | _ =>
         -- `BothSuboptimally`: keep calls as-is and tie each procedure to its
         -- twin via a free postcondition, at the cost of fresh symbolic outputs.

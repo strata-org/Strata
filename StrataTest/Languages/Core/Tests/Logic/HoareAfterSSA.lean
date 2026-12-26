@@ -25,7 +25,7 @@ procedure Grow(x : int, out y : int)
 {
   y := int.add(x, 1);
   y := int.add(y, y);
-  assert [grow]: int.gt(y, x);
+  check [grow]: int.gt(y, x);
 };
 #end
 
@@ -77,7 +77,7 @@ private def yId : Core.Expression.Ident := ⟨"y", ()⟩
 
 /-- The metadata of the assertion: its source location and its label as the property summary. -/
 private abbrev assertMd : MetaData Core.Expression :=
-  (loc 628 656).push ⟨.label "propertySummary", .msg "grow"⟩
+  (loc 628 655).push ⟨.label "propertySummary", .msg "grow"⟩
 
 /-- `int.add(a, b)` of two variables or a variable and a literal. -/
 private abbrev addE (a b : Core.Expression.Expr) : Core.Expression.Expr :=
@@ -87,7 +87,7 @@ private abbrev addE (a b : Core.Expression.Expr) : Core.Expression.Expr :=
 private abbrev growBody : Core.Statements :=
   [Core.Statement.set yId (addE (v xId) (.intConst Core.valueLoc 1)) (loc 584 603),
    Core.Statement.set yId (addE (v yId) (v yId)) (loc 606 625),
-   Core.Statement.assert "grow" (.app Core.valueLoc (.app Core.valueLoc Core.intGtOp (v yId)) (v xId)) assertMd]
+   Core.Statement.check "grow" (.app Core.valueLoc (.app Core.valueLoc Core.intGtOp (v yId)) (v xId)) assertMd]
 
 /-- The translated body really is the two assignments followed by the assertion. -/
 private theorem grow_body_eq : growProc.body = .structured growBody false := by native_decide
@@ -131,7 +131,7 @@ private def tgtMd : MetaData Core.Expression × MetaData Core.Expression :=
 private abbrev growTgt : Core.Statements :=
   [Core.Statement.init y2 intLTy (.det (addE (v x0) (.intConst Core.valueLoc 1))) tgtMd.1] ++
   ([Core.Statement.init y3 intLTy (.det (addE (v y2) (v y2))) tgtMd.2] ++
-  [Core.Statement.assert "grow" growCond assertMd])
+  [Core.Statement.check "grow" growCond assertMd])
 
 /-- The SSA phase succeeds on the body. -/
 private theorem grow_run : growRun = .ok (growRen, growOut) := by
@@ -208,7 +208,7 @@ private theorem growTgt_triple :
     cases hstep with
     | cmd_sem hbase =>
       cases hbase with
-      | eval_assert =>
+      | eval_check =>
         refine ⟨⟨fun _ _ _ => .inl ⟨hp, ?_⟩, trivial⟩, fun _ => trivial⟩
         rw [Core.eval_intGt (hp ▸ Core.coreFactory_intGt) (Core.eval_fvar_int _ hy)
           (Core.eval_fvar_int _ hx), decide_eq_true (by omega)]

@@ -17,6 +17,10 @@ import Strata.DL.Lambda.LExprRenameOps
 import Strata.DL.Lambda.FactoryProps
 import Strata.Transform.ContextualRewrite.RulesCorrect.Connectives
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # The map and sequence rules are sound
 
 Each rule of the map theory (`mapRules`) and of the sequence theory (`sequenceRules`) gives
@@ -59,13 +63,13 @@ private def instVal (S : Subst) (vt : TyVarVal) : TyVarVal :=
     axioms: the axiom holds with its operators read through the renaming, at the valuation
     the substitution induces. -/
 private theorem instAx_holds {tc : TyConstrInterp} {op : OpInterp tc}
-    {F : Lambda.Factory CoreLParams} (hAx : Factory.AxiomsSatisfied tc op F) {f : String}
+    {F : Lambda.Factory CoreLParams} (hAx : FactoryG.AxiomsSatisfied tc op F) {f : String}
     {g : LFunc CoreLParams} (hg : F[f]? = some g) {S : Subst} {l : List (String × String)}
     {ax : Expression.Expr} (hmem : instAx S l ax ∈ g.axioms) (ha : ax.HasTypeA [] .bool)
     (vt : TyVarVal) (fv : FreeVarVal CoreLParams tc) :
     (LExpr.denote tc (renamedOp op l) fv (instVal S vt) .nil ax .bool ha : Bool) = true := by
-  have hmemF : f ∈ F := Factory.getElem?_some_implies_mem hg
-  have hget := Factory.getElem?_some_getElem hg
+  have hmemF : f ∈ F := FactoryG.getElem?_some_implies_mem hg
+  have hget := FactoryG.getElem?_some_getElem hg
   have hbool : LMonoTy.subst S .bool = .bool := LMonoTy.subst_bool S
   have h_sub' : (ax.applyTypeSubst S).HasTypeA [] (LMonoTy.subst S .bool) :=
     applyTypeSubst_typeCheck S ha
@@ -444,7 +448,7 @@ private theorem annot_of_opsConsistentR {F : Lambda.Factory CoreLParams} {f : LF
     (hf : f ∈ F.toArray) {m : ExpressionMetadata} {ty : Option LMonoTy}
     (h : OpsConsistentR F (.op m ⟨f.name.name, ()⟩ ty)) :
     ∃ S, ty = some ((sigOf f).subst S) := by
-  have hget := Factory.getElem?_of_mem_toArray F f hf
+  have hget := FactoryG.getElem?_of_mem_toArray F f hf
   cases h with
   | op_notin hn => simp only [hget] at hn; cases hn
   | op_in hfn hty =>
@@ -895,8 +899,8 @@ theorem lengthBuildRule_sound (F : Lambda.Factory CoreLParams) :
     obtain ⟨hb, -⟩ := OpsConsistentR.app_inv hb
     obtain ⟨-, hs⟩ := OpsConsistentR.app_inv hb
     exact .app (.app hB.ops.2.2.2.2 (.app hlop hs)) (.const rfl)
-  · simp only [LExpr.freeVars, intAddOp_eq, List.nil_append, List.append_nil,
-      List.mem_append] at hp ⊢
+  · simp only [LExpr.freeVars_const, LExpr.freeVars_op, LExpr.freeVars_app, LExpr.intConst,
+      intAddOp_eq, List.nil_append, List.append_nil, List.mem_append] at hp ⊢
     exact Or.inl hp
   · obtain ⟨hlop, hb⟩ := OpsConsistentR.app_inv ho
     obtain ⟨hb, -⟩ := OpsConsistentR.app_inv hb
@@ -945,7 +949,7 @@ theorem lengthEmptyRule_sound (F : Lambda.Factory CoreLParams) :
   replace hkl := seqOp_of_beq hkl
   replace hke := seqOp_of_beq hke
   refine RuleStep.of_typed (fun _ => ⟨(.const rfl), by simp⟩) (fun p hp => by
-    simp [LExpr.freeVars] at hp) (by simp) (fun ho Δ τ he => ⟨by simp, ?_⟩)
+    simp [LExpr.intConst] at hp) (by simp) (fun ho Δ τ he => ⟨by simp, ?_⟩)
   obtain ⟨hlop, heop⟩ := OpsConsistentR.app_inv ho
   obtain ⟨A, rfl, harg⟩ := ty_app1 he
   obtain ⟨t1, ht1, a, hs1⟩ := seqShape hM hkl hlop
@@ -994,7 +998,7 @@ theorem sequenceRules_sound (F : Lambda.Factory CoreLParams) :
 /-- **The map laws hold in every model of the table's axioms**, for the operators
     `MapEnv.ofFactory` recognizes. -/
 theorem MapEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hA : Factory.AxiomsSatisfied tc op F) :
+    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hA : FactoryG.AxiomsSatisfied tc op F) :
     (MapEnv.ofFactory F).Model F tc op where
   shape := by
     intro o k hk m ty hops
@@ -1009,7 +1013,7 @@ theorem MapEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
     obtain ⟨h0, h1⟩ := hax g hg hgk hfam
     obtain ⟨S', hS'⟩ := annot_of_opsConsistentR hf hu
     obtain ⟨rfl, rfl⟩ := update_annot hin hS'
-    have hget := Factory.getElem?_of_mem_toArray F f hf
+    have hget := FactoryG.getElem?_of_mem_toArray F f hf
     let l := [("select", g.name.name), ("update", f.name.name)]
     let vt' := instVal S' vt
     have hk := instVal_instVal (S' := S') (tySubstOf_find_k kt vt0) vt
@@ -1035,7 +1039,7 @@ theorem MapEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
     have h0 := hax g hg hgk hfam
     obtain ⟨S', hS'⟩ := annot_of_opsConsistentR hf hc
     obtain ⟨rfl, rfl⟩ := const_annot hin hout hS'
-    have hget := Factory.getElem?_of_mem_toArray F f hf
+    have hget := FactoryG.getElem?_of_mem_toArray F f hf
     let l := [("select", g.name.name), ("mapConst", f.name.name)]
     let vt' := instVal S' vt
     have hk := instVal_instVal (S' := S') (tySubstOf_find_k kt vt0) vt
@@ -1053,7 +1057,7 @@ theorem MapEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
     addition, for the operators `SeqEnv.ofFactory` recognizes: the axiom of a build states the
     length with `Int.Add`. -/
 theorem SeqEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hA : Factory.AxiomsSatisfied tc op F)
+    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hA : FactoryG.AxiomsSatisfied tc op F)
     (hadd : op "Int.Add" (arrowS .int (arrowS .int .int)) = fun (x y : Int) => x + y) :
     (SeqEnv.ofFactory F).Model F tc op where
   shape := by
@@ -1069,7 +1073,7 @@ theorem SeqEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
     have h0 := hax g hg hgk hfam
     obtain ⟨S', hS'⟩ := annot_of_opsConsistentR hf hb
     obtain rfl := build_annot hin hS'
-    have hget := Factory.getElem?_of_mem_toArray F f hf
+    have hget := FactoryG.getElem?_of_mem_toArray F f hf
     let l := [("Sequence.length", g.name.name), ("Sequence.build", f.name.name)]
     let vt' := instVal S' vt
     have ha := instVal_instVal (S' := S') (tySubstOf_find_a a0) vt
@@ -1092,7 +1096,7 @@ theorem SeqEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
     have h0 := hax g hg hgk hfam
     obtain ⟨S', hS'⟩ := annot_of_opsConsistentR hf he
     obtain rfl := empty_annot hin hout hS'
-    have hget := Factory.getElem?_of_mem_toArray F f hf
+    have hget := FactoryG.getElem?_of_mem_toArray F f hf
     let l := [("Sequence.length", g.name.name), ("Sequence.empty", f.name.name)]
     let vt' := instVal S' vt
     have ha := instVal_instVal (S' := S') (tySubstOf_find_a a0) vt

@@ -7,6 +7,7 @@ module
 
 import all Strata.Transform.PassiveVC.StructuredDDR
 import all Strata.Transform.PassiveVCBracketContractCorrect
+import Strata.Transform.PassiveVCGenCoreProgramProps
 import all Strata.Languages.Core.StatementSemanticsProps
 import Strata.Transform.PassiveVC.SplitEdgesProps
 import all Strata.Transform.PassiveVCGenCoreProgram
@@ -26,6 +27,7 @@ Key theorem: `structured_lift`. -/
 
 namespace Core.PassiveVC
 open Imperative
+open Core.Logic (coreCFGStep)
 public section
 
 /-! ## Runs of command lists -/
@@ -33,13 +35,13 @@ public section
 /-- A run of the statements wrapping the commands `L` is matched by a run, with the same
     events, of a block whose residual commands start with `L`; a terminating run consumes `L`. -/
 private theorem cmds_run {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (rest : List Command) :
+    (tr : Imperative.TransferCmd String Expression) (rest : List Command) :
     ∀ (L : List Command) (ρ : Imperative.Env Expression),
       (∀ cfg t, StepStmtStarE Expression (EvalCommandE π) (.stmts (L.map Stmt.cmd) ρ) t cfg →
-        ∃ c', ReflTransTrace (CStep π) (.inBlock G l (L ++ rest) tr ρ) t c') ∧
+        ∃ c', ReflTransTrace (coreCFGStep π) (.inBlock G l (L ++ rest) tr ρ) t c') ∧
       (∀ ρ' t, StepStmtStarE Expression (EvalCommandE π) (.stmts (L.map Stmt.cmd) ρ) t
           (.terminal ρ') →
-        ReflTransTrace (CStep π) (.inBlock G l (L ++ rest) tr ρ) t (.inBlock G l rest tr ρ'))
+        ReflTransTrace (coreCFGStep π) (.inBlock G l (L ++ rest) tr ρ) t (.inBlock G l rest tr ρ'))
   | [], ρ => by
     refine ⟨fun cfg t h => ⟨_, (stmts_nil_runE _ h).1 ▸ ReflTransTrace.refl _⟩, fun ρ' t h => ?_⟩
     obtain ⟨rfl, hc⟩ := stmts_nil_runE _ h
@@ -49,11 +51,11 @@ private theorem cmds_run {π : String → Option Procedure} (G : DetCFG) (l : St
     have hstep : ∀ {ρ' t}, (StepStmtStarE Expression (EvalCommandE π) (.stmt (.cmd c) ρ) t
         (.terminal ρ') ∨ ∃ lbl, StepStmtStarE Expression (EvalCommandE π) (.stmt (.cmd c) ρ) t
           (.exiting lbl ρ')) →
-        ReflTransTrace (CStep π) (.inBlock G l (c :: L ++ rest) tr ρ) t
+        ReflTransTrace (coreCFGStep π) (.inBlock G l (c :: L ++ rest) tr ρ) t
           (.inBlock G l (L ++ rest) tr ρ') := fun h => by
       obtain ⟨hc, hρ⟩ := cmdRun_invE h
       rw [hρ]
-      exact run_one (.step_cmd hc)
+      exact ReflTransTrace.single (.step_cmd hc)
     refine ⟨fun cfg t h => ?_, fun ρ' t h => ?_⟩
     · rcases stmts_cons_headE _ h with ⟨-, rfl⟩ | hseq
       · exact ⟨_, .refl _⟩
@@ -109,10 +111,8 @@ private theorem prefix_eq (p : Procedure) :
       (Check.assumes (C := Command) p.spec.preconditions).map Stmt.cmd =
     (headerTypeDecls p.header ++ oldSnapshotDecls p.header ++ requiresAssumes p.spec).map
       Stmt.cmd := by
-  simp only [ProcBodyVerify.paramInits, List.map_append, ProcBodyVerify.oldInits,
-    List.append_assoc, Check.assumes, HasPassiveCmds.assume, List.map_map, headerTypeDecls_eq,
-    oldSnapshotDecls_eq, requiresAssumes_eq]
-  rfl
+  rw [List.map_append, headerDecls_map_cmd]
+  simp only [Check.assumes, HasPassiveCmds.assume, List.map_map, requiresAssumes_eq]
 
 /-! ## Traces matched up to dropped assumptions -/
 
@@ -184,7 +184,7 @@ private theorem TrLe.assumptions {s t : List (Imperative.Event Expression)} (h :
         obtain ⟨hf, -, -, he⟩ := hab
         show Expression.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)
         exact hf ▸ he _ (hs c0 List.mem_cons_self)
-      | assert _ | cover _ => exact hab.elim
+      | assert _ | check _ | cover _ => exact hab.elim
     · exact ih (fun c h => hs c (List.mem_cons_of_mem _ h)) c hc
   | skip _ ih => exact ih fun c h => hs c (List.mem_cons_of_mem _ h)
 
@@ -195,10 +195,10 @@ private theorem TrLe.assumptions {s t : List (Imperative.Event Expression)} (h :
 private theorem claimK_of_trLe {k : Bool} {a : AssertId Expression} {e : Expression.Expr}
     {s t : List (Imperative.Event Expression)} (h : Imperative.WP.ClaimK k a e s)
     (hr : TrLe s t) : ∃ e', Imperative.WP.ClaimK k a e' t := by
-  obtain ⟨evs, arg, rfl, hassm, hfail, he⟩ := h
-  obtain ⟨evs', x', rfl, h1, h2⟩ := hr.split_last rfl (by cases k <;> simp)
-  have hc : Imperative.WP.ClaimK k a e (evs' ++ [if k then .cover arg else .assert arg]) :=
-    ⟨evs', arg, rfl, h1.assumptions hassm, hfail, he⟩
+  obtain ⟨evs, ev, rfl, hassm, hfail, he⟩ := h
+  obtain ⟨evs', x', rfl, h1, h2⟩ := hr.split_last rfl (fun c hc => by subst hc; exact hfail)
+  have hc : Imperative.WP.ClaimK k a e (evs' ++ [ev]) :=
+    ⟨evs', ev, rfl, h1.assumptions hassm, hfail, he⟩
   exact claimK_of_evLe hc ((List.Rel₂.refl evLe_refl evs').append (.cons h2 .nil))
 
 /-- The assumptions before the last part of a trace ending in a claimed failure hold when that
@@ -227,7 +227,7 @@ private theorem falseAssumed_absurd {F : Lambda.Factory CoreLParams}
       hs c0 hx
     have hfc' : c0.factory = fac := hfc
     exact eval_false_ne fac σ m (hfc' ▸ he _ hv)
-  | assert _ | cover _ => exact hxe.elim
+  | assert _ | check _ | cover _ => exact hxe.elim
 
 /-! ## Runs of the bracketed CFG -/
 
@@ -236,13 +236,13 @@ private theorem falseAssumed_absurd {F : Lambda.Factory CoreLParams}
     commands done (`Sim`), with the same events. -/
 private theorem lift_g {π : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {C : DetCFG} {reqs ens : List Command} (hent : EntryNotReentered C)
-    {blk : Imperative.DetBlock String Command Expression}
+    {blk : Imperative.BasicBlock String Command Expression}
     (hl : C.blocks.lookup C.entry = some blk) {ρ : Imperative.Env Expression}
     (hF : ρ.factory.factory = F) {c : CFGConfig String Command Expression}
-    {t : Trace Expression} (h : ReflTransTrace (CStep π) (.atBlock C C.entry ρ) t c) :
-    (t = [] ∧ c = .atBlock C C.entry ρ) ∨ ∃ b', ReflTransTrace (CStep π)
-      (.inBlock (bracketCfgSpec C reqs ens) C.entry (blk.cmds ++ (tailB C ens blk).1)
-        (tailB C ens blk).2 ρ) t b' ∧ Sim F C reqs ens t c b' := by
+    {t : Trace Expression} (h : ReflTransTrace (coreCFGStep π) (.atBlock C C.entry ρ) t c) :
+    (t = [] ∧ c = .atBlock C C.entry ρ) ∨ ∃ b', ReflTransTrace (coreCFGStep π)
+      (.inBlock (bracketCfgSpec C reqs ens) C.entry (blk.cmds ++ (bracketTail C ens blk).1)
+        (bracketTail C ens blk).2 ρ) t b' ∧ Sim F C reqs ens t c b' := by
   cases h with
   | refl => exact .inl ⟨rfl, rfl⟩
   | step _ _ _ rest _ hstep hrest =>
@@ -262,27 +262,27 @@ private theorem tail_cases {π : String → Option Procedure} {F : Lambda.Factor
     {ρ' : Imperative.Env Expression} {b : CFGConfig String Command Expression}
     (hs : Sim F C reqs ens t (.terminal ρ') b) (hval : WellFormedSemanticEvalVal ρ'.factory) :
     (FalseAssumed F t ∧ ∃ G l md,
-      ReflTransTrace (CStep π) b [] (.inBlock G l [] (.finish md) ρ')) ∨
-    ∃ G l md, ReflTransTrace (CStep π) b [] (.inBlock G l ens (.finish md) ρ') := by
+      ReflTransTrace (coreCFGStep π) b [] (.inBlock G l [] (.finish md) ρ')) ∨
+    ∃ G l md, ReflTransTrace (coreCFGStep π) b [] (.inBlock G l ens (.finish md) ρ') := by
   obtain ⟨-, l, blk, md, hl, htr, ha, rfl⟩ := hs
-  by_cases hr : retB blk
-  · cases hx : exitB C ens with
+  by_cases hr : bracketReturns blk
+  · cases hx : bracketExit C ens with
     | none =>
       refine .inr ⟨bracketCfgSpec C reqs ens, l, md, ?_⟩
-      simp only [tailB, hr, ite_true, hx, htr]
+      simp only [bracketTail, hr, ite_true, hx, htr]
       exact .refl _
     | some x =>
-      simp only [tailB, hr, ite_true, hx]
+      simp only [bracketTail, hr, ite_true, hx]
       exact .inr ⟨_, x, .empty, .step _ [] _ _ _ (.goto_true (hval.eval_tt ρ'.store))
-        (.step _ [] _ _ _ (.fetch (lookup_bracket_exit (reqs := reqs) hx)) (.refl _))⟩
+        (.step _ [] _ _ _ (.fetch (bracketCfgSpec_lookup_exit (reqs := reqs) hx)) (.refl _))⟩
   · refine .inl ⟨?_, bracketCfgSpec C reqs ens, l, md, ?_⟩
-    · simp only [retB, htr, Bool.not_eq_true', Bool.not_eq_false] at hr
+    · simp only [bracketReturns, htr, Bool.not_eq_true', Bool.not_eq_false] at hr
       obtain ⟨c, hc, hm⟩ := List.any_eq_true.1 hr
       refine ha c hc ?_
       split at hm
       · exact ⟨_, _, _, rfl⟩
       · cases hm
-    · simp only [tailB, hr, htr]
+    · simp only [bracketTail, hr, htr]
       exact .refl _
 
 /-! ## The postconditions -/
@@ -313,12 +313,12 @@ private theorem passive_head {π : String → Option Procedure} {c : Command}
     exact .inr ⟨t₂, _, rfl, hr⟩
   · exact .inr ⟨[], _, (hone (.inr ⟨lbl, hs⟩)).2, .refl _⟩
 
-/-- A run of the `assert`s and `assume true`s that `Check.asserts` makes of the postconditions
+/-- A run of the checks and `assume true`s that `Check.asserts` makes of the postconditions
     `L` in the environment `ρs` is matched up to the `assume`s (`TrLe`) by a run, in `ρt`, of a
-    block whose residual commands start with the `assert`s of the checked postconditions, when
+    block whose residual commands start with the checks of the checked postconditions, when
     every value a checked postcondition has in `ρs` it has in `ρt`. -/
 private theorem post_run {π : String → Option Procedure} (G : DetCFG) (l : String)
-    (tr : Imperative.DetTransferCmd String Expression) (rest : List Command)
+    (tr : Imperative.TransferCmd String Expression) (rest : List Command)
     {ρs ρt : Imperative.Env Expression} (hf : ρt.factory = ρs.factory) :
     ∀ (L : List (String × Procedure.Check)),
       (∀ q ∈ L, q.2.attr = .Default → ∀ v,
@@ -326,8 +326,8 @@ private theorem post_run {π : String → Option Procedure} (G : DetCFG) (l : St
         Expression.eval ρt.factory ρt.store q.2.expr = some v) →
       ∀ cfg t, StepStmtStarE Expression (EvalCommandE π)
           (.stmts ((Check.asserts (C := Command) L).map Stmt.cmd) ρs) t cfg →
-        ∃ c' t', ReflTransTrace (CStep π) (.inBlock G l ((L.filter (·.2.attr = .Default)).map
-          (fun q => .cmd (.assert q.1 q.2.expr q.2.md)) ++ rest) tr ρt) t' c' ∧ TrLe t t'
+        ∃ c' t', ReflTransTrace (coreCFGStep π) (.inBlock G l ((L.filter (·.2.attr = .Default)).map
+          (fun q => .cmd (.check q.1 q.2.expr q.2.md)) ++ rest) tr ρt) t' c' ∧ TrLe t t'
   | [], _, cfg, t, h => by
     obtain ⟨rfl, -⟩ := stmts_nil_runE _ h
     exact ⟨_, [], .refl _, .nil⟩
@@ -351,7 +351,7 @@ private theorem post_run {π : String → Option Procedure} (G : DetCFG) (l : St
         rfl | ⟨t₂, cfg', rfl, hr⟩
       · exact ⟨_, [], .refl _, .nil⟩
       · obtain ⟨c', t', hc', ht'⟩ := ih cfg' t₂ hr
-        refine ⟨c', _, .step _ _ _ _ _ (.step_cmd (.cmd_sem EvalCmdE.eval_assert)) hc',
+        refine ⟨c', _, .step _ _ _ _ _ (.step_cmd (.cmd_sem EvalCmdE.eval_check)) hc',
           .cons ⟨hf.symm, rfl, rfl, hag _ List.mem_cons_self hat⟩ ht'⟩
 
 /-- A branch of a block fetched in a CFG with distinct labels is a successor of that block in
@@ -360,7 +360,7 @@ private theorem lookup_succ {C : DetCFG} (hnd : (C.blocks.map Prod.fst).Nodup) {
     (h : ∃ b, C.blocks.lookup u = some b ∧ v ∈ b.transfer.targets) :
     v ∈ C.succMap.getD u [] := by
   obtain ⟨b, hb, hv⟩ := h
-  have key := succMapWith_getD (B := Imperative.DetBlock String Command Expression)
+  have key := succMapWith_getD (B := Imperative.BasicBlock String Command Expression)
     (·.transfer.targets) C.blocks ∅ u hnd
   rw [hb] at key
   exact (congrArg (v ∈ ·) key).mpr hv
@@ -448,26 +448,27 @@ theorem structured_lift {π : String → Option Procedure} {p : Procedure} {body
     rw [verifyStmts_split, prefix_eq]
   have hwfE : WellFormedStore ({ ρ₀ with store := fun _ => none } : Imperative.Env Expression).store
       ρ₀.factory := fun _ _ h => by cases h
-  have hfetch : ReflTransTrace (CStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
+  have hfetch : ReflTransTrace (coreCFGStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
       { ρ₀ with store := fun _ => none }) []
       (.inBlock (verifyCFG p g) g.entry ((headerTypeDecls p.header ++ oldSnapshotDecls p.header ++
-        requiresAssumes p.spec) ++ (blk.cmds ++ (tailB g (ensuresCmds p.spec) blk).1))
-        (tailB g (ensuresCmds p.spec) blk).2 { ρ₀ with store := fun _ => none }) := by
-    have hs : ReflTransTrace (CStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
+        requiresAssumes p.spec) ++ (blk.cmds ++ (bracketTail g (ensuresCmds p.spec) blk).1))
+        (bracketTail g (ensuresCmds p.spec) blk).2 { ρ₀ with store := fun _ => none }) := by
+    have hs : ReflTransTrace (coreCFGStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
         { ρ₀ with store := fun _ => none }) []
-        (.inBlock (verifyCFG p g) g.entry (bblk g (headerTypeDecls p.header ++
+        (.inBlock (verifyCFG p g) g.entry (bracketBlock g (headerTypeDecls p.header ++
           oldSnapshotDecls p.header ++ requiresAssumes p.spec) (ensuresCmds p.spec) g.entry
-          blk).cmds (tailB g (ensuresCmds p.spec) blk).2 { ρ₀ with store := fun _ => none }) :=
-      run_one (.fetch (lookup_bracket hblk))
-    simpa [bblk, List.append_assoc] using hs
+          blk).cmds (bracketTail g (ensuresCmds p.spec) blk).2
+          { ρ₀ with store := fun _ => none }) :=
+      ReflTransTrace.single (.fetch (bracketCfgSpec_lookup hblk))
+    simpa [bracketBlock, List.append_assoc] using hs
   have hafter : ∀ ρ₁ tP, StepStmtStarE Expression (EvalCommandE π)
       (.stmts ((headerTypeDecls p.header ++ oldSnapshotDecls p.header ++
         requiresAssumes p.spec).map Stmt.cmd) { ρ₀ with store := fun _ => none }) tP
         (.terminal ρ₁) →
-      ReflTransTrace (CStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
+      ReflTransTrace (coreCFGStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
           { ρ₀ with store := fun _ => none }) tP
-        (.inBlock (verifyCFG p g) g.entry (blk.cmds ++ (tailB g (ensuresCmds p.spec) blk).1)
-          (tailB g (ensuresCmds p.spec) blk).2 ρ₁) ∧
+        (.inBlock (verifyCFG p g) g.entry (blk.cmds ++ (bracketTail g (ensuresCmds p.spec) blk).1)
+          (bracketTail g (ensuresCmds p.spec) blk).2 ρ₁) ∧
       WellFormedStore ρ₁.store ρ₁.factory ∧ ρ₁.factory = ρ₀.factory ∧
       ∀ x, (ρ₁.store x).isSome ↔ x ∈ bracketDeclNames p.header := by
     intro ρ₁ tP hP
@@ -526,7 +527,7 @@ theorem structured_lift {π : String → Option Procedure} {p : Procedure} {body
           Expression.eval ρ₂.factory ρ₂.store q.2.expr = some v →
           Expression.eval ρ''.factory ρ''.store q.2.expr = some v := by
         intro q hq hd v hv
-        have hmc : CmdExt.cmd (Cmd.assert q.1 q.2.expr q.2.md) ∈ ensuresCmds p.spec := by
+        have hmc : CmdExt.cmd (Cmd.check q.1 q.2.expr q.2.md) ∈ ensuresCmds p.spec := by
           rw [ensuresCmds_eq]
           exact List.mem_map.2 ⟨q, List.mem_filter.2 ⟨hq, by simpa using hd⟩, rfl⟩
         have hwf3 : WellFormedStore ρ''.store ρ₂.factory := hfac''.symm ▸ hwf''
@@ -540,11 +541,11 @@ theorem structured_lift {π : String → Option Procedure} {p : Procedure} {body
       rw [hpost] at hQ
       obtain ⟨c', tQ', hc', hq⟩ := post_run (π := π) G l (.finish md) [] hfac'' _ hagQ _ _ hQ
       rw [List.append_nil] at hc'
-      obtain ⟨e', he'⟩ := claimK_of_trLe hclaim
-        ((TrLe.of_rel₂ (List.Rel₂.refl evLe_refl tP)).append ((TrLe.of_rel₂ hr).append hq))
-      have hfin : ReflTransTrace (CStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
+      have hfin : ReflTransTrace (coreCFGStep π) (.atBlock (verifyCFG p g) (verifyCFG p g).entry
           { ρ₀ with store := fun _ => none }) (tP ++ (t' ++ tQ')) c' := by
         simpa using (hrun'.trans _ htl).trans _ hc'
+      obtain ⟨e', he'⟩ := claimK_of_trLe hclaim
+        ((TrLe.of_rel₂ (List.Rel₂.refl evLe_refl tP)).append ((TrLe.of_rel₂ hr).append hq))
       exact ⟨c', _, e', hfin, he'⟩
   · rw [hsplit] at hrun
     have ⟨_, _, hcov, _⟩ := hpre
@@ -569,10 +570,10 @@ theorem structured_lift {π : String → Option Procedure} {p : Procedure} {body
       have hval : WellFormedSemanticEvalVal ρ''.factory := (hf''.trans hfac₁) ▸ hW.val
       have hrun' := hpr.trans _ hb'
       rcases tail_cases (π := π) hs hval with ⟨-, G, l, md, htl⟩ | ⟨G, l, md, htl⟩
-      · exact ⟨ρ'', _, (hrun'.trans _ htl).trans _ (run_one .finish)⟩
+      · exact ⟨ρ'', _, (hrun'.trans _ htl).trans _ (ReflTransTrace.single .finish)⟩
       · rw [ensuresCmds_eq] at htl
         exact ⟨ρ'', _, (hrun'.trans _ htl).trans _
-          ((run_asserts (π := π) G l _ ρ'' _).trans _ (run_one .finish))⟩
+          ((run_checks (π := π) G l _ ρ'' _).trans _ (ReflTransTrace.single .finish))⟩
     · exact (stmts_exitsCoveredByBlocks_noEscapeE (EvalCommandE π) _ hcovR _ _ _ hx).elim
 
 end

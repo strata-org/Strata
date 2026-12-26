@@ -37,17 +37,17 @@ private abbrev TP : LExprParams := ⟨Unit, Unit⟩
 those functions as members. -/
 private theorem mem_ofArray {T} (l : List (LFunc T))
     (hnodup : List.Nodup (l.map (·.name.name))) (f : LFunc T) :
-    f ∈ (Factory.ofArray l.toArray).toArray ↔ f ∈ l := by
+    f ∈ (FactoryG.ofArray l.toArray).toArray ↔ f ∈ l := by
   constructor
   · intro hf
-    exact List.mem_toArray.mp (Factory.ofArray_mem hf)
+    exact List.mem_toArray.mp (FactoryG.ofArray_mem hf)
   · intro hmem
     have hmem' : f ∈ l.toArray := List.mem_toArray.mpr hmem
     have hnodup' : List.Nodup (l.toArray.toList.map (·.name.name)) := by
       rw [List.toList_toArray]
       exact hnodup
-    have hget := Factory.get?_ofArray_of_mem hmem' hnodup'
-    exact (Factory.getElem?_eq_some_iff'.mp hget).1
+    have hget := FactoryG.get?_ofArray_of_mem hmem' hnodup'
+    exact (FactoryG.getElem?_eq_some_iff'.mp hget).1
 
 /-! ### Natural numbers -/
 
@@ -69,7 +69,7 @@ private def zeroF : LFunc TP := constrFunc zeroC natD
 private def succF : LFunc TP := constrFunc succC natD
 
 /-- The factory of the constructors of `Nat`. -/
-private def natF : @Factory TP := Factory.ofArray #[zeroF, succF]
+private def natF : @Factory TP := FactoryG.ofArray #[zeroF, succF]
 
 /-- The factory contains exactly the two constructors. -/
 private theorem mem_natF (f : LFunc TP) :
@@ -231,7 +231,7 @@ private def nilF : LFunc TP := constrFunc nilC listD
 private def consF : LFunc TP := constrFunc consC listD
 
 /-- The factory of the constructors of `IntList`. -/
-private def listF : @Factory TP := Factory.ofArray #[nilF, consF]
+private def listF : @Factory TP := FactoryG.ofArray #[nilF, consF]
 
 /-- The factory contains exactly the two constructors. -/
 private theorem mem_listF (f : LFunc TP) :
@@ -372,7 +372,7 @@ private def noneF : LFunc TP := constrFunc noneC optD
 private def someF : LFunc TP := constrFunc someC optD
 
 /-- The factory of the constructors of `Option`. -/
-private def optF : @Factory TP := Factory.ofArray #[noneF, someF]
+private def optF : @Factory TP := FactoryG.ofArray #[noneF, someF]
 
 /-- The factory contains exactly the two constructors. -/
 private theorem mem_optF (f : LFunc TP) :
@@ -672,7 +672,7 @@ private def succEF : LFunc TP := constrFunc succEC evenD
 private def succOF : LFunc TP := constrFunc succOC oddD
 
 /-- The factory of the constructors of the block `Even`, `Odd`. -/
-private def evenF : @Factory TP := Factory.ofArray #[zeroEF, succEF, succOF]
+private def evenF : @Factory TP := FactoryG.ofArray #[zeroEF, succEF, succOF]
 
 /-- The factory contains exactly the three constructors. -/
 private theorem mem_evenF (f : LFunc TP) :

@@ -41,9 +41,9 @@ open StrataDDM.Elab (LoadedDialects)
 
 /-- Parse `text` as the Core file `strings.core.st` and type-check it: the typed
 program and its type environment, or `"parse error"` or `"type error"`. -/
-def typedProgram (text : String) :
+def typedProgram (text : String) (fileName : String := "strings.core.st") :
     IO (Except String (Core.Program × Core.Expression.TyEnv)) := do
-  let inputCtx := Lean.Parser.mkInputContext text "strings.core.st"
+  let inputCtx := Lean.Parser.mkInputContext text fileName
   let dctx := LoadedDialects.builtin.addDialect! Core
   let .ok pgm := StrataDDM.Elab.elabProgram dctx (← Lean.mkEmptyEnvironment 0) inputCtx
     | return .error "parse error"
@@ -84,6 +84,464 @@ def translate (text : String) : IO String := do
       let temps := names.filter fun n => (n.splitOn "$strtmp").length > 1
       return "\n".intercalate (axiomWarnings ++ lines ++ [s!"temporaries: {temps}"])
 
+private def procedureRejectionIsKnown (text : String)
+    (fileName : String := "strings.core.st") : IO (Option Bool) := do
+  let .ok (tcPgm, Env) ← typedProgram text (fileName := fileName)
+    | throw (IO.userError "classifier fixture did not type check")
+  let some p := tcPgm.decls.findSome? (·.getProc?)
+    | throw (IO.userError "classifier fixture has no procedure")
+  let cache := _root_.Core.IrrelevantAxioms.Cache.build tcPgm
+  let (axioms, _) := cbmcAxiomsForProcedure tcPgm cache p (some text)
+  let distincts := tcPgm.decls.filterMap fun
+    | .distinct name es _ => some (name, es)
+    | _ => none
+  match procedureToGotoCtx Env p (some text) (axioms := axioms) (distincts := distincts) with
+  | .error e => return some (procedureErrorIsCbmcKnownLimitation p axioms distincts (some text) e)
+  | .ok _ => return none
+
+private def functionRejectionIsKnown (text : String)
+    (fileName : String := "strings.core.st") : IO (Option Bool) := do
+  let .ok (tcPgm, Env) ← typedProgram text (fileName := fileName)
+    | throw (IO.userError "classifier fixture did not type check")
+  let some f := tcPgm.decls.findSome? fun
+      | .func f _ => if f.body.isSome then some f else none
+      | _ => none
+    | throw (IO.userError "classifier fixture has no function")
+  match functionToGotoCtx Env f (some text) with
+  | .error e => return some (functionErrorIsCbmcKnownLimitation f (some text) e)
+  | .ok _ => return none
+
+-- Procedure refusals name the source variables, as the source expressions are
+-- checked before local and formal symbols are renamed.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main() {
+  var n : int;
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
+};"
+
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main(n : int) {
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
+};"
+
+-- Source file names may contain the delimiter used after formatted positions.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main(n : int) {
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
+};" "a): b.core.st"
+
+-- Nested statements use their own source metadata when the error is wrapped.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main() {
+  var n : int;
+  if (true) {
+    check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
+  } else {
+  }
+};" "a): b.core.st"
+
+-- Quoted identifiers may contain the words used between rendered bounds.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main() {
+  var «a and b» : int;
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, «a and b»));
+};"
+
+-- A bound name may itself contain the complete diagnostic marker.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main() {
+  var «Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1» : int;
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, «Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1»));
+};"
+
+-- `old x` is checked as written, before the inout name is renamed.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main(inout x : int) {
+  x := 1;
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, old x));
+};"
+
+-- Function rejections report source formal names;
+-- `functionErrorIsCbmcKnownLimitation` must recognize that diagnostic.
+/-- info: some true -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f(n : int) : regex { re.loop(str.to.re(\"a\"), 1, n) }
+procedure main() { check [a]: true; };"
+
+/-- info: some true -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f(n : int) : regex { re.loop(str.to.re(\"a\"), 1, n) }
+procedure main() { check [a]: true; };" "a): b.core.st"
+
+/-- info: some true -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f(«a and b» : int) : regex { re.loop(str.to.re(\"a\"), 1, «a and b») }
+procedure main() { check [a]: true; };"
+
+/-- info: some true -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f(«Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1» : int) : regex {
+  re.loop(str.to.re(\"a\"), 1, «Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1»)
+}
+procedure main() { check [a]: true; };"
+
+/-- The error `functionToGotoCtx` reports for the first function with a body in
+`text`, and whether `functionErrorIsCbmcKnownLimitation` classifies it as a
+known limitation. -/
+private def functionRejection (text : String) : IO String := do
+  let .ok (tcPgm, Env) ← typedProgram text
+    | throw (IO.userError "classifier fixture did not type check")
+  let some f := tcPgm.decls.findSome? fun
+      | .func f _ => if f.body.isSome then some f else none
+      | _ => none
+    | throw (IO.userError "classifier fixture has no function")
+  match functionToGotoCtx Env f (some text) with
+  | .error e => return s!"{functionErrorIsCbmcKnownLimitation f (some text) e}: {e}"
+  | .ok _ => return "translated"
+
+-- Source rejections are checked before translating a function body, so a
+-- rejection later in the expression wins over an unrelated translator error.
+/--
+info: true: strings.core.st(2, 89): function f: Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f(n : int, s : string) : bool { (fun t : string => t)(s) == \"a\" && str.in.re(s, re.loop(str.to.re(\"a\"), 1, n)) }
+procedure main() { check [a]: true; };")
+
+-- Source-level string-carrier rejections retain their source and function context.
+/--
+info: true: strings.core.st(2, 32): function f: [toGotoExpr] the string type cpString is not supported; only SMT-LIB's strings are
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f() : bool { cpstr.len(cp\"abc\") == 3 }
+procedure main() { check [a]: true; };")
+
+-- Function-body translator errors retain the same context and string-carrier
+-- type errors remain known limitations.
+/--
+info: true: strings.core.st(3, 28): function f: [toGotoType] the string type cpString is not supported; only SMT-LIB's strings are
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function g(n : int) : cpString;
+function f(n : int) : int { cpstr.len(g(n)) }
+procedure main() { check [a]: true; };")
+
+-- Diagnostic text in source data does not turn an unrelated translator error
+-- into a known limitation.
+/-- info: some false -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f() : string {
+  (fun t : string => t)(\"Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n\")
+}
+procedure main() { check [a]: true; };"
+
+-- A function body with two different rejected operations reports the first
+-- one in source order, and classifies it as a known limitation, whether the
+-- operations are nested, on both sides of `&&`, or in `if` branches.
+/--
+info: true: strings.core.st(3, 2): function f: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f(n : int, s : string) : bool {
+  str.indexof(s, \"a\", 0) == 0 && str.in.re(s, re.loop(str.to.re(\"a\"), 1, n))
+}
+procedure main() { check [a]: true; };")
+
+/--
+info: true: strings.core.st(3, 15): function f: Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f(n : int, s : string) : bool {
+  str.in.re(s, re.loop(str.to.re(\"a\"), 1, n)) && str.indexof(s, \"a\", 0) == 0
+}
+procedure main() { check [a]: true; };")
+
+/--
+info: true: strings.core.st(3, 15): function f: Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and a non-literal expression
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f(n : int, s : string) : bool {
+  str.in.re(s, re.loop(str.to.re(\"a\"), 1, str.indexof(s, \"a\", n)))
+}
+procedure main() { check [a]: true; };")
+
+/--
+info: true: strings.core.st(3, 2): function f: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f(n : int, s : string) : bool {
+  str.indexof(s, if str.in.re(s, re.loop(str.to.re(\"a\"), 1, n)) then \"a\" else \"b\", 0) == 0
+}
+procedure main() { check [a]: true; };")
+
+/--
+info: true: strings.core.st(3, 17): function f: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f(n : int, s : string) : bool {
+  if n == 0 then str.indexof(s, \"a\", 0) == 0
+  else str.in.re(s, re.loop(str.to.re(\"a\"), 1, n))
+}
+procedure main() { check [a]: true; };")
+
+/--
+info: true: strings.core.st(3, 18): function f: Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n
+-/
+#guard_msgs in
+#eval do IO.println (← functionRejection "program Core;
+function f(n : int, s : string) : bool {
+  if str.in.re(s, re.loop(str.to.re(\"a\"), 1, n)) then str.indexof(s, \"a\", 0) == 0
+  else str.contains(s, \"a\")
+}
+procedure main() { check [a]: true; };")
+
+-- Header type failures happen before expression translation. The procedure
+-- classifier must recognize the exact `toGotoType` error for nested input and
+-- output types as a known limitation.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main(x : Map cpString u8String) {
+  check [a]: true;
+};"
+
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main(out x : u32String) {
+};"
+
+-- Only string-carrier refusals are known limitations: other `toGotoType`
+-- failures, such as a function-typed parameter, stay internal on the
+-- procedure and function routes.
+/-- info: some false -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main(f : int -> int) {
+  check [a]: true;
+};"
+
+/-- info: some false -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f(g : int -> int) : bool { true }
+procedure main() { check [a]: true; };"
+
+-- The function classifier recognizes carrier refusals in parameter and return
+-- types.
+/-- info: some true -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f() : cpString { cp\"a\" }
+procedure main() { check [a]: true; };"
+
+-- An operator's result type is translated when the operator is applied, so a
+-- carrier that occurs only there is a known limitation on the procedure route,
+-- for a declared function and for a built-in operator.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function g(n : int) : cpString;
+procedure main() {
+  check [a]: cpstr.len(g(1)) == 3;
+};"
+
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+procedure main() {
+  check [a]: cpstr.len(cpstr.from_int(1)) == 1;
+};"
+
+-- The function route translates operator result types in its body the same way.
+/-- info: some true -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function g(n : int) : cpString;
+function f(n : int) : int { cpstr.len(g(n)) }
+procedure main() { check [a]: true; };"
+
+-- An unrelated translation failure reached first remains internal on both
+-- routes, even though the expression also applies an operator with a carrier
+-- result type.
+/-- info: some false -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function f7(a : int, b : int, c : int, d : int, e : int, f : int, g : int) : bool;
+function g(n : int) : cpString;
+procedure main() {
+  check [a]: f7(1, 2, 3, 4, 5, 6, 7) || cpstr.len(g(1)) == 3;
+};"
+
+/-- info: some false -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f7(a : int, b : int, c : int, d : int, e : int, f : int, g : int) : bool;
+function g(n : int) : cpString;
+function f(n : int) : bool { f7(1, 2, 3, 4, 5, 6, 7) || cpstr.len(g(n)) == 3 }
+procedure main() { check [a]: true; };"
+
+-- The shared type-error probe requires exact equality; an internal diagnostic
+-- that merely ends in a real `toGotoType` error remains internal.
+#guard Lambda.gotoTypeErrorMatches [.u8String] [""]
+  (Lambda.strCarrierTypeError .bytes)
+#guard !Lambda.gotoTypeErrorMatches [.u8String] [""]
+  f!"internal translation failure: {Lambda.strCarrierTypeError .bytes}"
+#guard !Lambda.gotoTypeErrorMatches [.arrow .int .int] [""]
+  f!"[toGotoType] Function types not supported in GOTO translation"
+
+-- A rejected operation later in a function body is reported before an unrelated
+-- translation failure encountered first.
+/-- info: some true -/
+#guard_msgs in
+#eval functionRejectionIsKnown "program Core;
+function f7(a : int, b : int, c : int, d : int, e : int, f : int, g : int) : bool;
+function f(n : int) : bool {
+  f7(1, 2, 3, 4, 5, 6, 7) && str.in.re(\"a\", re.loop(str.to.re(\"a\"), 1, n))
+}
+procedure main() { check [a]: true; };" "[functionToGotoCtx]x.core.st"
+
+/-- The error `procedureToGotoCtx` reports for the first procedure in `text`,
+and whether `procedureErrorIsCbmcKnownLimitation` classifies it as a known
+limitation. -/
+private def procedureRejection (text : String) : IO String := do
+  let .ok (tcPgm, Env) ← typedProgram text
+    | throw (IO.userError "classifier fixture did not type check")
+  let some p := tcPgm.decls.findSome? (·.getProc?)
+    | throw (IO.userError "classifier fixture has no procedure")
+  match procedureToGotoCtx Env p (some text) with
+  | .error e => return s!"{procedureErrorIsCbmcKnownLimitation p [] [] (some text) e}: {e}"
+  | .ok _ => return "translated"
+
+-- Seven-argument applications are not implemented. Their internal errors must
+-- not become known limitations merely because a string argument contains a
+-- `Re.Loop` diagnostic as data, with its source position or a source name.
+/-- info: some false -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function f7(a : string, b : int, c : int, d : int, e : int, f : int, g : int) : bool;
+procedure main() {
+  var n : int;
+  check [q]: f7(\"strings.core.st(4, 2): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n\", 1, 2, 3, 4, 5, 6);
+};"
+
+/-- info: some false -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function g7(a : int, b : int, c : int, d : int, e : int, f : int, g : string) : bool;
+procedure main() {
+  var «z\")» : int;
+  check [q]: g7(1, 2, 3, 4, 5, 6, \"Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and z\");
+};" "[procedureToGotoCtx]x.core.st"
+
+-- A rejected operation is reported, on source names, before an unrelated
+-- internal error that the translation would meet first.
+/--
+info: true: strings.core.st(6, 2): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n
+-/
+#guard_msgs in
+#eval do IO.println (← procedureRejection "program Core;
+function f7(a : string, b : int, c : int, d : int, e : int, f : int, g : int) : bool;
+procedure main() {
+  var n : int;
+  check [q]: f7(\"Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got \", 1, 2, 3, 4, 5, 6);
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
+};")
+
+/--
+info: true: strings.core.st(6, 2): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and z")
+-/
+#guard_msgs in
+#eval do IO.println (← procedureRejection "program Core;
+function g7(a : int, b : int, c : int, d : int, e : int, f : int, g : string) : bool;
+procedure main() {
+  var «z\")» : int;
+  check [q]: g7(1, 2, 3, 4, 5, 6, \"Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and z\");
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, «z\")»));
+};")
+
+-- Refusals name source variables: formals, outputs, locals and `old` operands.
+-- The first rejected operation in source order is reported: contract clauses
+-- before the body (free clauses are not translated), an `if` condition before
+-- its branches, and nested
+-- statements at their own position.
+/--
+info: true: strings.core.st(4, 2): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and old x
+-/
+#guard_msgs in
+#eval do IO.println (← procedureRejection "program Core;
+procedure main(inout x : int) {
+  x := 1;
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, old x));
+};")
+
+/--
+info: true: strings.core.st(5, 2): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and r
+-/
+#guard_msgs in
+#eval do IO.println (← procedureRejection "program Core;
+procedure main(n : int, out r : int)
+spec {
+  free requires (str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n)));
+  ensures (str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, r)));
+} {
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
+};")
+
+/--
+info: true: strings.core.st(4, 2): Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
+-/
+#guard_msgs in
+#eval do IO.println (← procedureRejection "program Core;
+procedure main(n : int, s : string) {
+  var k : int;
+  if (str.indexof(s, \"a\", 0) == k) {
+    check [a]: str.in.re(s, re.loop(re.range(\"a\", \"z\"), 1, n));
+  } else {
+  }
+};")
+
+/--
+info: true: strings.core.st(5, 4): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and k
+-/
+#guard_msgs in
+#eval do IO.println (← procedureRejection "program Core;
+procedure main(n : int, s : string) {
+  var k : int;
+  if (n == 0) {
+    check [a]: str.in.re(s, re.loop(re.range(\"a\", \"z\"), 1, k)) && str.indexof(s, \"a\", 0) == 0;
+  } else {
+    check [b]: str.contains(s, \"a\");
+  }
+};")
+
 -- Function applications and symbols in specification annotations are part of
 -- the emitted program too; warnings and symbol-table collection must see them.
 #guard
@@ -116,7 +574,7 @@ procedure main() {
   {
     call step(inout i);
   }
-  assert [after]: true;
+  check [after]: true;
 };"
   match ← typedProgram text with
   | .error _ => return false
@@ -143,33 +601,33 @@ procedure main() {
 -- function body or an axiom.
 
 /--
-info: strings.core.st(4, 2): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and main::1::n
+info: strings.core.st(4, 2): Re.Loop bounds must be natural-number literals no greater than 4294967295 to translate to CBMC, got 1 and n
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
 procedure main() {
   var n : int;
-  assert [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
+  check [a]: str.in.re(\"ab\", re.loop(re.range(\"a\", \"z\"), 1, n));
 };")
 
 /--
-info: strings.core.st(4, 2): Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding in the other built-ins is known
+info: strings.core.st(4, 2): Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
 procedure main() {
   var s : string;
-  assert [a]: (str.indexof(s, \"a\", 0) == 0);
+  check [a]: (str.indexof(s, \"a\", 0) == 0);
 };")
 
 /--
-info: strings.core.st(4, 2): Str.Contains is currently unsupported by the CBMC translation
+info: strings.core.st(4, 2): Str.Contains cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
 procedure main() {
   var s : string;
-  assert [a]: str.contains(s, \"a\");
+  check [a]: str.contains(s, \"a\");
 };")
 
 -- A function body: an error, not an uninterpreted function. Core's SMT route
@@ -182,7 +640,7 @@ info: strings.core.st(2, 32): function rep: Re.Loop bounds must be natural-numbe
 #eval do IO.println (← translate "program Core;
 function rep(n : int) : regex { re.loop(str.to.re(\"a\"), 1, n) }
 procedure main() {
-  assert [a]: str.in.re(\"aa\", rep(2));
+  check [a]: str.in.re(\"aa\", rep(2));
 };")
 
 /--
@@ -192,17 +650,17 @@ info: strings.core.st(2, 39): function rep: Re.Loop bounds must be natural-numbe
 #eval do IO.println (← translate "program Core;
 inline function rep(n : int) : regex { re.loop(str.to.re(\"a\"), 1, n) }
 procedure main() {
-  assert [a]: str.in.re(\"aa\", rep(2));
+  check [a]: str.in.re(\"aa\", rep(2));
 };")
 
 /--
-info: strings.core.st(2, 35): function first: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding in the other built-ins is known
+info: strings.core.st(2, 35): function first: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
 function first(s : string) : int { str.indexof(s, \"a\", 0) }
 procedure main() {
-  assert [a]: (first(\"ba\") == 1);
+  check [a]: (first(\"ba\") == 1);
 };")
 
 /--
@@ -214,7 +672,7 @@ temporaries: []
 #eval do IO.println (← translate "program Core;
 function f(n : int) : bool { forall s : string :: int.lt(str.len(s), n) }
 procedure main() {
-  assert [a]: f(0);
+  check [a]: f(0);
 };")
 
 -- A function reached only from a contract is excluded from body hoisting, but
@@ -231,7 +689,7 @@ procedure main()
 spec {
   requires f(0);
 } {
-  assert [a]: true;
+  check [a]: true;
 };")
 
 -- Covers keep the strict rule: an arbitrary interpretation could create a
@@ -266,7 +724,7 @@ info: strings.core.st(4, 2): [toGotoType] the string type cpString is not suppor
 #eval do IO.println (← translate "program Core;
 function f(n : int) : cpString { cp\"a\\u{e0001}b\" }
 procedure main() {
-  assert [bad]: (cpstr.len(f(1)) == 3);
+  check [bad]: (cpstr.len(f(1)) == 3);
 };")
 
 -- The same string in an irrelevant axiom is omitted with a warning, consistently with the
@@ -283,8 +741,8 @@ axiom [outside]: (forall n : int :: g(n) == cp\"a\\u{e0001}b\");
 procedure main() {
   var x : int;
   assume (x == 1);
-  assert [int_bad]: (x == 2);
-  assert [int_ok]: (x == 1);
+  check [int_bad]: (x == 2);
+  check [int_ok]: (x == 1);
 };")
 
 -- A function referenced only by a quantifier trigger is not emitted or checked.
@@ -298,12 +756,12 @@ temporaries: []
 function k(i : int) : int { str.indexof(\"ab\", \"a\", i) }
 function h(i : int) : bool { forall j : int :: { k(j) } j == j }
 procedure main() {
-  assert [a]: h(0);
+  check [a]: h(0);
 };")
 
 -- A procedure assertion's trigger does not make a rejected axiom relevant.
 /--
-info: warning: strings.core.st(3, 40): axiom axk: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding in the other built-ins is known; omitted because Core's irrelevant-axiom analysis does not reach it from procedure main
+info: warning: strings.core.st(3, 40): axiom axk: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133); omitted because Core's irrelevant-axiom analysis does not reach it from procedure main
 main: ASSERT END_FUNCTION
 temporaries: []
 -/
@@ -312,11 +770,11 @@ temporaries: []
 function k(i : int) : int;
 axiom [axk]: (forall i : int :: k(i) == str.indexof(\"ab\", \"a\", i));
 procedure main() {
-  assert [a]: (forall i : int :: { k(i) } i == i);
+  check [a]: (forall i : int :: { k(i) } i == i);
 };")
 
 /--
-info: warning: strings.core.st(2, 13): axiom ax: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding in the other built-ins is known; omitted because Core's irrelevant-axiom analysis does not reach it from procedure main
+info: warning: strings.core.st(2, 13): axiom ax: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133); omitted because Core's irrelevant-axiom analysis does not reach it from procedure main
 main: ASSERT END_FUNCTION
 temporaries: []
 -/
@@ -324,7 +782,7 @@ temporaries: []
 #eval do IO.println (← translate "program Core;
 axiom [ax]: (str.indexof(\"ab\", \"b\", 0) == 1);
 procedure main() {
-  assert [a]: true;
+  check [a]: true;
 };")
 
 -- Core's irrelevant-axiom analysis lets the CBMC route omit a rejected axiom
@@ -341,8 +799,8 @@ axiom [ax]: (forall s : string :: g(s) == str.indexof(s, \"a\", 0));
 procedure main() {
   var x : int;
   assume (x == 1);
-  assert [int_bad]: (x == 2);
-  assert [int_ok]: (x == 1);
+  check [int_bad]: (x == 2);
+  check [int_ok]: (x == 1);
 };")
 
 -- An axiom with a quantifier binder the SMT2 backend cannot encode is skipped
@@ -359,7 +817,7 @@ function g(s : string) : int;
 function f(s : string) : int { g(s) }
 axiom [ax]: (forall s : string :: g(s) == str.indexof(s, \"a\", 0));
 procedure main() {
-  assert [a]: (f(\"ba\") == 1);
+  check [a]: (f(\"ba\") == 1);
 };")
 
 -- Without a cover, unsupported existential axioms are omitted with a warning:
@@ -374,7 +832,7 @@ temporaries: []
 function p(s : string) : bool;
 axiom [ax]: (exists s : string :: p(s));
 procedure main() {
-  assert [a]: true;
+  check [a]: true;
 };")
 
 /--
@@ -388,6 +846,82 @@ procedure main() {
   var x : int;
   cover [c]: (x == 1);
 };")
+
+-- The classifier follows the axiom translator's binder-first error order even
+-- when another rejected operation appears first in the expression.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function g(s : string) : int;
+axiom [ax]: str.contains(\"a\", \"b\") || (forall s : string :: g(s) == 0);
+procedure main() {
+  var x : int;
+  cover [c]: (x == 1);
+};" "a): b.core.st"
+
+-- A later known rejection in an axiom must not replace an unrelated internal
+-- translation failure encountered first.
+/-- info: some false -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function f7(a : int, b : int, c : int, d : int, e : int, f : int, g : int) : bool;
+axiom [ax]: (forall n : int ::
+  f7(1, 2, 3, 4, 5, 6, 7) || str.in.re(\"a\", re.loop(str.to.re(\"a\"), 1, n)));
+procedure main() {
+  var x : int;
+  cover [c]: (x == 1);
+};"
+
+-- A carrier type that occurs only in an axiom is rejected while translating
+-- that axiom. The classifier must recognize the exact `toGotoType` error with
+-- the axiom's prefix, here for the result type of `g`.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function g(n : int) : cpString;
+axiom [ax]: (forall n : int :: cpstr.len(g(n)) == 3);
+procedure main() {
+  var x : int;
+  x := cpstr.len(g(1));
+  check [a]: x == 3;
+};"
+
+-- A quantifier binder of a carrier type is translated with `toGotoType` too.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function h(s : u8String) : int;
+axiom [ax]: (forall s : u8String :: h(s) == 3);
+procedure main() {
+  var x : int;
+  x := h(u8\"a\");
+  check [a]: x == 3;
+};"
+
+-- Distinct declarations translate each constant at its declared type.
+/-- info: some true -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+const a : cpString;
+const b : cpString;
+distinct [ab]: [a, b];
+procedure main() {
+  check [t]: true;
+};"
+
+-- An unrelated translation failure reached first in the same axiom remains
+-- internal, even though the axiom also contains a carrier type.
+/-- info: some false -/
+#guard_msgs in
+#eval procedureRejectionIsKnown "program Core;
+function f7(a : int, b : int, c : int, d : int, e : int, f : int, g : int) : bool;
+function g(n : int) : cpString;
+axiom [ax]: (forall n : int :: f7(1, 2, 3, 4, 5, 6, 7) || cpstr.len(g(n)) == 3);
+procedure main() {
+  var x : int;
+  x := cpstr.len(g(1));
+  check [a]: x == 3;
+};"
 
 -- A procedure with a cover cannot drop any axiom: doing so could create a witness.
 /--
@@ -416,7 +950,7 @@ procedure main() {
 -- A rejected axiom over a supported binder remains an error when a procedure
 -- with a cover keeps every axiom.
 /--
-info: strings.core.st(3, 20): axiom ax: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding in the other built-ins is known
+info: strings.core.st(3, 20): axiom ax: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
@@ -452,7 +986,7 @@ procedure main() {
   var t : string := str.concat(s, \"b\");
   t := str.substr(t, 0, 1);
   var n : int := str.len(t);
-  assert [a]: (str.at(t, 0) == \"b\");
+  check [a]: (str.at(t, 0) == \"b\");
 };")
 
 /--
@@ -464,7 +998,7 @@ temporaries: [bang::1::$strtmp0]
 #eval do IO.println (← translate "program Core;
 function bang(s : string) : string { str.concat(s, \"!\") }
 procedure main() {
-  assert [a]: (bang(\"a\") == \"a!\");
+  check [a]: (bang(\"a\") == \"a!\");
 };")
 
 -- A `cover` in a procedure whose emitted programs apply an uninterpreted string
@@ -527,7 +1061,7 @@ procedure main() {
 -- place, is still an error at the operation.
 
 /--
-info: strings.core.st(2, 34): function find: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding in the other built-ins is known
+info: strings.core.st(2, 34): function find: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
@@ -539,17 +1073,17 @@ procedure main() {
   {
     i := int.add(i, 1);
   }
-  assert [a]: (i == 2);
+  check [a]: (i == 2);
 };")
 
 /--
-info: strings.core.st(2, 34): function find: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133) and no exact encoding in the other built-ins is known
+info: strings.core.st(2, 34): function find: Str.IndexOf cannot be translated to CBMC 6.11.0: its built-in aborts CBMC's simplifier (https://github.com/diffblue/cbmc/pull/9133)
 -/
 #guard_msgs in
 #eval do IO.println (← translate "program Core;
 function find(s : string) : int { str.indexof(s, \"a\", 0) }
 procedure main() {
-  assert [a]: forall n : int :: int.ge(find(\"ba\"), int.neg(1)) || int.gt(n, 0);
+  check [a]: forall n : int :: int.ge(find(\"ba\"), int.neg(1)) || int.gt(n, 0);
 };")
 
 /--
@@ -565,7 +1099,7 @@ procedure main() {
   {
     i := int.add(i, 1);
   }
-  assert [a]: (i == 2);
+  check [a]: (i == 2);
 };")
 
 -- The lowering's temporaries are fresh against the program's locals: with
@@ -582,7 +1116,7 @@ procedure main() {
   var $strtmp2 : string := \"yy\";
   var c : string := str.concat(\"a\", \"b\");
   var d : string := str.concat(c, \"c\");
-  assert [a]: ($strtmp0 == \"zz\");
+  check [a]: ($strtmp0 == \"zz\");
 };")
 
 /-- Parse `text` as `strings.core.st` and emit every procedure and every function
@@ -631,7 +1165,7 @@ procedure a() {
 };
 procedure b() {
   var s : string;
-  assert [lt]: str.lt(s, \"a\");
+  check [lt]: str.lt(s, \"a\");
 };")
 
 -- `a` reaches `Str.Lt` through `outer`, which calls `inner`; `b` has none.
@@ -694,7 +1228,7 @@ translated
 #eval do IO.println (← translateAllProcs "program Core;
 procedure a() {
   var s : string;
-  assert [lt]: str.lt(s, \"a\");
+  check [lt]: str.lt(s, \"a\");
 };")
 
 -- Several procedures and a function apply uninterpreted operators: one warning,
@@ -708,12 +1242,12 @@ translated
 function show(n : int) : string { str.from_int(n) }
 procedure a() {
   var s : string;
-  assert [lt_a]: str.lt(s, \"a\");
+  check [lt_a]: str.lt(s, \"a\");
 };
 procedure b() {
   var s : string;
-  assert [lt_b]: str.lt(s, \"b\");
-  assert [show_b]: (show(1) == \"1\");
+  check [lt_b]: str.lt(s, \"b\");
+  check [show_b]: (show(1) == \"1\");
 };")
 
 -- No uninterpreted operator: no warning. A function no procedure reaches does
@@ -724,5 +1258,5 @@ procedure b() {
 function unused(s : string) : bool { str.lt(s, \"a\") }
 procedure a() {
   var s : string;
-  assert [pre]: str.prefixof(\"b\", s);
+  check [pre]: str.prefixof(\"b\", s);
 };")

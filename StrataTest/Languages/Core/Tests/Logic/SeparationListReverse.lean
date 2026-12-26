@@ -147,7 +147,7 @@ included (`preludeProcs`), and each call is a local action (`load_call_local`, `
 `lseg` says that the part left has `k` nodes.
 
 The proofs need, in every model of the factory, the facts the functions' definitions give:
-the bodies of `lseg` and `revOnto` (`Factory.InterpConsistent`), the concrete evaluators of the
+the bodies of `lseg` and `revOnto` (`FactoryG.InterpConsistent`), the concrete evaluators of the
 destructors (`Destrs`), the prelude's `pointsTo` (`pointsTo_iff_at`), and that `Some(w)` is not
 `None()` (`some_ne_none`, from constructor
 disjointness).
@@ -1109,7 +1109,7 @@ theorem rev_meets_sep_contract_total :
         hj, ⟨hfz, (hkeep _ (by decide) (by decide) (by decide)).trans hn, xsv, hxs, rv,
           (hkeep _ (by decide) (by decide) (by decide)).trans hr, rest⟩, hR⟩
   · -- The entry gives the ghost values: read `list` on the fragment.
-    rintro ρ ⟨⟨hf, Hf, hH, H₁, H₂, hd, hj, ⟨⟨m, hmH, hpre, hfac, -, hin, hout⟩, rfl, -⟩, hR⟩,
+    rintro ρ ⟨⟨hf, Hf, hH, H₁, H₂, hd, hj, ⟨⟨m, hmH, hpre, hfac, -, hin, hout, -⟩, rfl, -⟩, hR⟩,
       hwf⟩
     have hfac' : ρ.factory.factory = dtF := hfac
     obtain ⟨⟨l, c⟩, hmem, hce⟩ := rev_has_pre

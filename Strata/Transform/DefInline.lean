@@ -107,6 +107,7 @@ mutual
   | .cmd (.cmd (.init x ty .nondet md)) => (.cmd (.cmd (.init x ty .nondet md)), st.push x none)
   | .cmd (.cmd (.assume l e md)) => (.cmd (.cmd (.assume l (rwE norm st.scope e) md)), st)
   | .cmd (.cmd (.assert l e md)) => (.cmd (.cmd (.assert l (rwE norm st.scope e) md)), st)
+  | .cmd (.cmd (.check l e md)) => (.cmd (.cmd (.check l (rwE norm st.scope e) md)), st)
   | .cmd (.cmd (.cover l e md)) => (.cmd (.cmd (.cover l (rwE norm st.scope e) md)), st)
   | .ite c tss ess md =>
     let m := st.trailLen

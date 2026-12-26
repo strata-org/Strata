@@ -76,7 +76,7 @@ procedure stress()
   var c17: Container := new Container; modifyOne(c17);
   var c18: Container := new Container; modifyOne(c18);
   var c19: Container := new Container; modifyOne(c19);
-  assert x == target#value
+  check x == target#value
 };
 #end
 
@@ -124,6 +124,6 @@ procedure stress()
   var c17: Container := new Container; modifyOne(c17);
   var c18: Container := new Container; modifyOne(c18);
   var c19: Container := new Container; modifyOne(c19);
-  assert x == target#value
+  check x == target#value
 };
 #end

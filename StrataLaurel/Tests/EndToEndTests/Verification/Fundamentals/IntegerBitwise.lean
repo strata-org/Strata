@@ -127,19 +127,19 @@ are the ones that distinguish a two's-complement reading from a magnitude one:
 #strata
 program Laurel;
 procedure p() opaque {
-  assert $bitAndU8(12, 10) == 8;
-  assert $bitOrU8(12, 10) == 14;
-  assert $bitXorU8(12, 10) == 6;
-  assert $bitXorU8(255, 15) == 240;
-  assert $bitAndU16(65535, 256) == 256;
-  assert $bitAndU32(4294967295, 1) == 1;
-  assert $bitXorU64(18446744073709551615, 18446744073709551615) == 0;
-  assert $bitAndS32(0 - 2, 3) == 2;
-  assert $bitAndS8(0 - 1, 0 - 1) == (0 - 1);
-  assert $bitOrS8(0 - 2, 1) == (0 - 1);
-  assert $bitXorS32(0 - 1, 0) == (0 - 1);
-  assert $bitXorS16(0 - 1, 0 - 1) == 0;
-  assert $bitAndS64(0 - 1, 9223372036854775807) == 9223372036854775807
+  check $bitAndU8(12, 10) == 8;
+  check $bitOrU8(12, 10) == 14;
+  check $bitXorU8(12, 10) == 6;
+  check $bitXorU8(255, 15) == 240;
+  check $bitAndU16(65535, 256) == 256;
+  check $bitAndU32(4294967295, 1) == 1;
+  check $bitXorU64(18446744073709551615, 18446744073709551615) == 0;
+  check $bitAndS32(0 - 2, 3) == 2;
+  check $bitAndS8(0 - 1, 0 - 1) == (0 - 1);
+  check $bitOrS8(0 - 2, 1) == (0 - 1);
+  check $bitXorS32(0 - 1, 0) == (0 - 1);
+  check $bitXorS16(0 - 1, 0 - 1) == 0;
+  check $bitAndS64(0 - 1, 9223372036854775807) == 9223372036854775807
 };
 #end
 
@@ -158,13 +158,13 @@ procedure p(x: int, y: int)
   requires y <= 4294967295
   opaque
 {
-  assert $bitAndU32(x, x) == x;
-  assert $bitOrU32(x, x) == x;
-  assert $bitXorU32(x, x) == 0;
-  assert $bitAndU32(x, y) == $bitAndU32(y, x);
-  assert $bitAndU32(x, 0) == 0;
-  assert $bitOrU32(x, 0) == x;
-  assert $bitXorU32(x, 0) == x
+  check $bitAndU32(x, x) == x;
+  check $bitOrU32(x, x) == x;
+  check $bitXorU32(x, x) == 0;
+  check $bitAndU32(x, y) == $bitAndU32(y, x);
+  check $bitAndU32(x, 0) == 0;
+  check $bitOrU32(x, 0) == x;
+  check $bitXorU32(x, 0) == x
 };
 #end
 
@@ -180,11 +180,11 @@ procedure p(x: int, y: int)
   requires y <= 2147483647
   opaque
 {
-  assert $bitAndS32(x, x) == x;
-  assert $bitXorS32(x, x) == 0;
-  assert $bitAndS32(x, y) == $bitAndS32(y, x);
-  assert $bitAndS32(x, 0) == 0;
-  assert $bitOrS32(x, 0) == x
+  check $bitAndS32(x, x) == x;
+  check $bitXorS32(x, x) == 0;
+  check $bitAndS32(x, y) == $bitAndS32(y, x);
+  check $bitAndS32(x, 0) == 0;
+  check $bitOrS32(x, 0) == x
 };
 #end
 
@@ -203,12 +203,12 @@ procedure p(x: int, y: int)
   requires y <= 4294967295
   opaque
 {
-  assert $bitAndU32(x, y) >= 0;
-  assert $bitAndU32(x, y) <= 4294967295;
-  assert $bitOrU32(x, y) >= 0;
-  assert $bitOrU32(x, y) <= 4294967295;
-  assert $bitXorU32(x, y) >= 0;
-  assert $bitXorU32(x, y) <= 4294967295
+  check $bitAndU32(x, y) >= 0;
+  check $bitAndU32(x, y) <= 4294967295;
+  check $bitOrU32(x, y) >= 0;
+  check $bitOrU32(x, y) <= 4294967295;
+  check $bitXorU32(x, y) >= 0;
+  check $bitXorU32(x, y) <= 4294967295
 };
 #end
 
@@ -227,12 +227,12 @@ procedure p(x: int, y: int)
   requires y <= 2147483647
   opaque
 {
-  assert $bitAndS32(x, y) >= (0 - 2147483648);
-  assert $bitAndS32(x, y) <= 2147483647;
-  assert $bitOrS32(x, y) >= (0 - 2147483648);
-  assert $bitOrS32(x, y) <= 2147483647;
-  assert $bitXorS32(x, y) >= (0 - 2147483648);
-  assert $bitXorS32(x, y) <= 2147483647
+  check $bitAndS32(x, y) >= (0 - 2147483648);
+  check $bitAndS32(x, y) <= 2147483647;
+  check $bitOrS32(x, y) >= (0 - 2147483648);
+  check $bitOrS32(x, y) <= 2147483647;
+  check $bitXorS32(x, y) >= (0 - 2147483648);
+  check $bitXorS32(x, y) <= 2147483647
 };
 #end
 
@@ -257,8 +257,8 @@ procedure p(x: int, y: int)
   requires y <= 4294967295
   opaque
 {
-  assert $bitAndU32(x, y) == $bitOrU32(x, y)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check $bitAndU32(x, y) == $bitOrU32(x, y)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -274,8 +274,8 @@ procedure p(x: int, y: int)
   requires y <= 255
   opaque
 {
-  assert $bitAndU8(x, y) == x
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check $bitAndU8(x, y) == x
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -289,8 +289,8 @@ procedure p(x: int, y: int)
   requires y <= 255
   opaque
 {
-  assert $bitXorU8(x, y) == 0
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check $bitXorU8(x, y) == 0
+//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -304,8 +304,8 @@ every input. -/
 #strata
 program Laurel;
 procedure p() opaque {
-  assert $bitAndU8(12, 10) == 9
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check $bitAndU8(12, 10) == 9
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -319,8 +319,8 @@ summary names which operand. -/
 #strata
 program Laurel;
 procedure p(x: int) opaque {
-  assert $bitAndU8(x, 1) >= 0
-//       ^^^^^^^^^^^^^^^ error: left operand fits uint8 does not hold
+  check $bitAndU8(x, 1) >= 0
+//      ^^^^^^^^^^^^^^^ error: left operand fits uint8 does not hold
 };
 #end
 
@@ -336,8 +336,8 @@ procedure p(x: int)
   requires x <= 127
   opaque
 {
-  assert $bitAndU8(x, 1) >= 0
-//       ^^^^^^^^^^^^^^^ error: left operand fits uint8 does not hold
+  check $bitAndU8(x, 1) >= 0
+//      ^^^^^^^^^^^^^^^ error: left operand fits uint8 does not hold
 };
 #end
 
@@ -349,10 +349,10 @@ procedure p(x: int)
 #strata
 program Laurel;
 procedure p() opaque {
-  assert $bv32ToUInt($bv32Not($intToBv32(0))) == 4294967295;
-  assert $bv8ToUInt($bv8UShr($intToBv8(255), $intToBv8(4))) == 15;
-  assert $bv128ToUInt($bv128And($intToBv128(12), $intToBv128(10))) == 8;
-  assert $bv32ToInt($bv32Not($intToBv32(5))) == (0 - 6)
+  check $bv32ToUInt($bv32Not($intToBv32(0))) == 4294967295;
+  check $bv8ToUInt($bv8UShr($intToBv8(255), $intToBv8(4))) == 15;
+  check $bv128ToUInt($bv128And($intToBv128(12), $intToBv128(10))) == 8;
+  check $bv32ToInt($bv32Not($intToBv32(5))) == (0 - 6)
 };
 #end
 
@@ -368,9 +368,9 @@ end that reports overflow instead must not lower integer `<<` directly to
 #strata
 program Laurel;
 procedure p() opaque {
-  assert $bv8ToUInt($bv8Shl($intToBv8(128), $intToBv8(1))) == 0;
-  assert $bv8ToInt($bv8Shl($intToBv8(64), $intToBv8(1))) == (0 - 128);
-  assert $bv32ToUInt($bv32Shl($intToBv32(3), $intToBv32(2))) == 12
+  check $bv8ToUInt($bv8Shl($intToBv8(128), $intToBv8(1))) == 0;
+  check $bv8ToInt($bv8Shl($intToBv8(64), $intToBv8(1))) == (0 - 128);
+  check $bv32ToUInt($bv32Shl($intToBv32(3), $intToBv32(2))) == 12
 };
 #end
 
@@ -391,8 +391,8 @@ procedure p(x: int, s: int)
   requires s <= 31
   opaque
 {
-  assert $bv32ToUInt($bv32UShr($intToBv32(x), $intToBv32(s))) >= 0;
-  assert $bv32ToUInt($bv32UShr($intToBv32(x), $intToBv32(s))) <= 4294967295
+  check $bv32ToUInt($bv32UShr($intToBv32(x), $intToBv32(s))) >= 0;
+  check $bv32ToUInt($bv32UShr($intToBv32(x), $intToBv32(s))) <= 4294967295
 };
 #end
 
@@ -400,8 +400,8 @@ procedure p(x: int, s: int)
 #strata
 program Laurel;
 procedure p() opaque {
-  assert $bv32ToInt($bv32SShr($intToBv32(0 - 5), $intToBv32(1))) == (0 - 3);
-  assert $bv8ToUInt($bv8Shl($intToBv8(1), $intToBv8(3))) == 8
+  check $bv32ToInt($bv32SShr($intToBv32(0 - 5), $intToBv32(1))) == (0 - 3);
+  check $bv8ToUInt($bv8Shl($intToBv8(1), $intToBv8(3))) == 8
 };
 #end
 
@@ -419,11 +419,11 @@ Both forms are checked against the bitwise operations, so a future integer
 program Laurel;
 procedure p() opaque {
   // int8: the complement of 5 is -6, and AND-NOT(12, 10) is 4
-  assert $bitAndS8(12, (0 - 10) - 1) == 4;
+  check $bitAndS8(12, (0 - 10) - 1) == 4;
   // uint8: the complement of 10 is 245, and AND-NOT(12, 10) is 4
-  assert $bitAndU8(12, 255 - 10) == 4;
+  check $bitAndU8(12, 255 - 10) == 4;
   // the two agree on a value both types hold
-  assert $bitAndS8(12, (0 - 10) - 1) == $bitAndU8(12, 255 - 10)
+  check $bitAndS8(12, (0 - 10) - 1) == $bitAndU8(12, 255 - 10)
 };
 #end
 
@@ -442,15 +442,15 @@ procedure p(x: int)
   requires x <= 2147483647
   opaque
 {
-  assert (0 - 5) / 2 == (0 - 3);
-  assert (0 - 1) / 2 == (0 - 1);
-  assert 7 / 2 == 3;
-  assert (0 - 5) /t 2 == (0 - 2);
+  check (0 - 5) / 2 == (0 - 3);
+  check (0 - 1) / 2 == (0 - 1);
+  check 7 / 2 == 3;
+  check (0 - 5) /t 2 == (0 - 2);
   // and it agrees with the bitvector arithmetic shift
-  assert (0 - 5) / 2 == $bv32ToInt($bv32SShr($intToBv32(0 - 5), $intToBv32(1)));
+  check (0 - 5) / 2 == $bv32ToInt($bv32SShr($intToBv32(0 - 5), $intToBv32(1)));
   // the result of a right shift stays inside the operand's range
-  assert (x / 8) >= (0 - 2147483648);
-  assert (x / 8) <= 2147483647
+  check (x / 8) >= (0 - 2147483648);
+  check (x / 8) <= 2147483647
 };
 #end
 
@@ -469,9 +469,9 @@ procedure p(x: int)
   requires x <= 2147483647
   opaque
 {
-  assert 3 * 4 == 12;
-  assert (x * 8) <= 2147483647
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check 3 * 4 == 12;
+  check (x * 8) <= 2147483647
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -485,8 +485,8 @@ procedure p(x: int)
 #strata
 program Laurel;
 procedure p(a: bv 128, b: bv 128) opaque {
-  assert a < b
-//       ^^^^^ error: no overload of '$lt' matches the argument types
+  check a < b
+//      ^^^^^ error: no overload of '$lt' matches the argument types
 };
 #end
 
@@ -496,6 +496,6 @@ procedure p(a: bv 128, b: bv 128) opaque {
 #strata
 program Laurel;
 procedure p(a: bv 32, b: bv 32) opaque {
-  assert (a < b) == (b > a)
+  check (a < b) == (b > a)
 };
 #end

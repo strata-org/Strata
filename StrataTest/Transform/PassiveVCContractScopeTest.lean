@@ -26,7 +26,7 @@ def body : Statements :=
 
 /-- `y == 0`. -/
 def post : Expression.Expr :=
-  .eq Core.coreLoc (.fvar Core.coreLoc "y" (some .int)) (.intConst Core.coreLoc 0)
+  .eq Core.coreLoc (.read Core.coreLoc "y" (some .int)) (.intConst Core.coreLoc 0)
 
 /-- `procedure P() ensures y == 0 { init y : int := 0 }`. -/
 def readsLocal : Procedure :=

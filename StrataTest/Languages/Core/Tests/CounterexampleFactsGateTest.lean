@@ -65,7 +65,7 @@ program Core;
 rec function f (x : int) : int
 decreases x
 { int.add(f(x), 1) };
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -83,7 +83,7 @@ program Core;
 rec function fib (k : int) : int
 decreases k
 { if int.le(k, 1) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -109,7 +109,7 @@ Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed: a recursive def
 private def failFirst :=
 #strata
 program Core;
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 rec function fib (k : int) : int
 decreases k
 { if int.le(k, 1) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
@@ -133,7 +133,7 @@ rec function f (x : int) : int
 requires false;
 decreases x
 { int.add(f(x), 1) };
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -148,7 +148,7 @@ Core.VCGenMode.wp: [f_terminates_0 ✅ pass, f_terminates_1 ✅ pass, f_body_cal
 private def laterRec :=
 #strata
 program Core;
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 rec function f (x : int) : int
 decreases x
 { int.add(f(x), 1) };
@@ -171,7 +171,7 @@ rec function h (x : int) : int
 requires int.ge(x, 0);
 decreases x
 { if int.le(x, 0) then 0 else h(int.sub(x, 1)) };
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -189,7 +189,7 @@ private def lemmaLabelBefore :=
 program Core;
 lemma [t]: int.gt(1, 0);
 rec function f (x : int) : int decreases x { int.add(f(x), 1) };
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -219,7 +219,8 @@ Core.VCGenMode.wp: [post1 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ 
 
 /-- A lemma declared before the recursive function and labelled like the entry check of a loop
     invariant that a phase generates in `P`: the check belongs to `P`, whose source range
-    contains it, so `f` counts and the check is not confirmed. -/
+    contains it, so `f` counts and the check is not confirmed. The loop numbers avoid those of the
+    program's labels of checks, so the loop is `loop_1`. -/
 private def generatedLabelBefore :=
 #strata
 program Core;
@@ -232,17 +233,23 @@ procedure P(y : int) {
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_0_0 ❓ unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
-Core.VCGenMode.wp: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_0_0 ❓ unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
+info: Core.VCGenMode.symbolic: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass,
+  f_terminates_0 ❌ fail, f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_1_0 ❓
+  unknown (fail on 1 path, pass on 1 path): entry (counterexample not confirmed: a recursive
+  definition's termination is not proved in this run)]
+Core.VCGenMode.wp: [insertLoopInvAssert_entry_invariant_loop_0_0 ✅ pass, f_terminates_0 ❌ fail,
+  f_terminates_1 ❌ fail, insertLoopInvAssert_invariant_loop_1_0 ❓ unknown (fail on 1 path, pass
+  on 1 path): entry (counterexample not confirmed: a recursive definition's termination is not
+  proved in this run)]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval gated generatedLabelBefore
 
 /-- `precondBefore` with the function declared after the failing check: `t` is confirmed. -/
 private def precondAfter :=
 #strata
 program Core;
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 rec function h (x : int) : int
 requires int.ge(x, 0);
 decreases x
@@ -264,7 +271,7 @@ program Core;
 rec function f (x : int) : int
 decreases x
 { if int.le(x, 0) then 0 else f(x) };
-procedure P(y : int) { assert [t]: int.gt(f(y), 0); };
+procedure P(y : int) { check [t]: int.gt(f(y), 0); };
 #end
 
 /--
@@ -282,7 +289,7 @@ program Core;
 rec function fib (k : int) : int
 decreases k
 { if int.le(k, 1) then k else int.add(fib(int.sub(k, 1)), fib(int.sub(k, 2))) };
-procedure P(y : int) { assert [t]: int.gt(fib(y), 0); };
+procedure P(y : int) { check [t]: int.gt(fib(y), 0); };
 #end
 
 /--
@@ -292,11 +299,11 @@ Core.VCGenMode.wp: [fib_terminates_0 ✅ pass, fib_terminates_1 ✅ pass, fib_te
 #guard_msgs in
 #eval gated usedFib
 
--- The same program verifying only `P` (`--procedures P`): the run does not prove `fib`'s
--- termination, and the query of `t` includes `fib`, so `t` is not confirmed.
+-- The same program verifying only `P` (`--procedures P`): `P` reaches `fib`, so the run keeps
+-- `fib`'s termination checks, proves them, and confirms `t`.
 /--
-info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
-Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed: a recursive definition's termination is not proved in this run)]
+info: Core.VCGenMode.symbolic: [fib_terminates_0 ✅ pass, fib_terminates_1 ✅ pass, fib_terminates_2 ✅ pass, fib_terminates_3 ✅ pass, t ❌ fail]
+Core.VCGenMode.wp: [fib_terminates_0 ✅ pass, fib_terminates_1 ✅ pass, fib_terminates_2 ✅ pass, fib_terminates_3 ✅ pass, t ❌ fail]
 -/
 #guard_msgs in
 #eval gated usedFib { Core.VerifyOptions.quiet with proceduresToVerify := some ["P"] }
@@ -307,7 +314,7 @@ private def noDecreases :=
 program Core;
 rec function g (x : int) : int
 { g(x) };
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -387,7 +394,7 @@ private def userAxiom :=
 program Core;
 function g(x : int) : int;
 axiom [gz]: forall x : int :: g(x) == 0;
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -402,7 +409,7 @@ Core.VCGenMode.wp: [t ❌ fail]
 private def laterAxiom :=
 #strata
 program Core;
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 axiom [bad]: 0 == 1;
 #end
 
@@ -421,7 +428,7 @@ private def laterContradiction :=
 program Core;
 function g(x : int) : int;
 axiom [gz]: forall x : int :: g(x) == 0;
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 axiom [gone]: forall x : int :: g(x) == 1;
 #end
 
@@ -441,7 +448,7 @@ program Core;
 type T;
 const k : T;
 axiom [onlyk]: forall a : T :: a == k;
-procedure P(x : T, y : T) { assert [t]: x == y; };
+procedure P(x : T, y : T) { check [t]: x == y; };
 #end
 
 /--
@@ -458,7 +465,7 @@ private def violatedAfter :=
 program Core;
 type T;
 const k : T;
-procedure P(x : T, y : T) { assert [t]: x == y; };
+procedure P(x : T, y : T) { check [t]: x == y; };
 axiom [onlyk]: forall a : T :: a == k;
 #end
 
@@ -475,7 +482,7 @@ private def groundAxiom :=
 #strata
 program Core;
 axiom [one]: int.gt(1, 0);
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
@@ -491,7 +498,7 @@ private def annotatedAxiom :=
 program Core;
 function g(x : int) : int;
 @[terminationObligation] axiom [gz]: forall x : int :: g(x) == 0;
-procedure P(y : int) { assert [t]: int.gt(y, 0); };
+procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /-- info: "annotation `terminationObligation` is reserved: only Strata sets it" -/

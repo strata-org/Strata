@@ -23,9 +23,9 @@ spec {
   requires Map.split(h, h1, h2, 0);
 }
 {
-  assert [disjoint]: h1[1] == 0 || h2[1] == 0;
-  assert [joined]: h[1] == int.add(h1[1], h2[1]);
-  assert [own]: !(h1[1] == 0) ==> h[1] == h1[1];
+  check [disjoint]: h1[1] == 0 || h2[1] == 0;
+  check [joined]: h[1] == int.add(h1[1], h2[1]);
+  check [own]: !(h1[1] == 0) ==> h[1] == h1[1];
 };
 
 procedure Write(h : Map int int, h1 : Map int int, h2 : Map int int)
@@ -34,7 +34,7 @@ spec {
   requires !(h1[1] == 0);
 }
 {
-  assert [frame]: Map.split(h[1 := 5], h1[1 := 5], h2, 0);
+  check [frame]: Map.split(h[1 := 5], h1[1 := 5], h2, 0);
 };
 #end
 

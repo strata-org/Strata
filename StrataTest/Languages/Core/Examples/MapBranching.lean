@@ -39,7 +39,7 @@ procedure testmap ()
     v := from_MapInt(m[2:=4]);
   }
   k := Any..as_MapInt(v);
-  assert [something]: k[2] == 3;
+  check [something]: k[2] == 3;
 };
 #end
 

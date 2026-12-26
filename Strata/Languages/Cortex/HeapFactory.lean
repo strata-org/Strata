@@ -8,6 +8,7 @@ module
 public import Strata.Languages.Cortex.HeapState
 public import Strata.Languages.Cortex.ConcretizeRef
 public import Strata.Languages.Core.Interpreter
+public import Strata.Languages.Cortex.ExpressionInterp
 
 /-! # What the heap commands need of a program's datatypes and factory
 
@@ -53,13 +54,13 @@ structure Concretized (prog : UnorderedProgram) : Prop where
 
 /-- `noObject` denotes a value under `F`. -/
 @[expose] def NoObjectDenotes (F : Core.Expression.Factory) : Prop :=
-  ∃ v, InterpLang.Denotes F noObject v
+  ∃ v, InterpLang.Denotes (P := CortexExpression) F noObject v
 
 /-- Every nullary constructor of a datatype of `prog` without type arguments, written as
 `defaultOf` writes it (`LowerCompositesRef.typedOp` at the datatype's type), denotes a value under `F`. -/
 @[expose] def NullaryCtorsDenote (prog : UnorderedProgram) (F : Core.Expression.Factory) : Prop :=
   ∀ dt ∈ prog.datatypes, ∀ c ∈ dt.constrs, dt.typeArgs = [] → c.args = [] →
-    ∃ v, InterpLang.Denotes F (LowerCompositesRef.typedOp c.name.name (tcon dt.name)) v
+    ∃ v, InterpLang.Denotes (P := CortexExpression) F (LowerCompositesRef.typedOp c.name.name (tcon dt.name)) v
 
 end -- public section
 

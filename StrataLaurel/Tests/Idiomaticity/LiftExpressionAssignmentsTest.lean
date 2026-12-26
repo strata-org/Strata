@@ -41,6 +41,26 @@ private def parseLaurelAndLift (roots : List String) (program : StrataDDM.Progra
   | .ok p => pure p
   | .error e => throw (IO.userError s!"Lift error: {e}")
 
+/-- As `parseLaurelAndLift`, after `EliminateWhileLoops`, which runs before the lift in the
+    pipeline: a loop reaches it as a labelled block whose condition is an `if`. -/
+private def parseLaurelLowerAndLift (roots : List String) (program : StrataDDM.Program) :
+    IO LaurelProgram := do
+  let laurelProgram ← translateLaurel program
+  let resolved := resolve (withBuiltins laurelProgram)
+  let lowered := (eliminateWhileLoops (.Unordered resolved.program)).laurelProgram!
+  let result := resolve lowered
+  match liftExpressionAssignments result.program result.model roots with
+  | .ok p => pure p
+  | .error e => throw (IO.userError s!"Lift error: {e}")
+
+/-- `printLifted`, for a program with a `while`, after `EliminateWhileLoops`. -/
+private def printLoweredLifted (roots : List String) (program : StrataDDM.Program) : IO Unit := do
+  let lifted ← parseLaurelLowerAndLift roots program
+  let builtinNames := Laurel.coreDefinitionsForLaurel.staticProcedures.map (·.name.text)
+  for proc in lifted.staticProcedures do
+    unless builtinNames.contains proc.name.text do
+      IO.println (toString (Std.Format.pretty (Std.ToFormat.format proc)))
+
 private def printLifted (roots : List String) (program : StrataDDM.Program) : IO Unit := do
   let lifted ← parseLaurelAndLift roots program
   let builtinNames := Laurel.coreDefinitionsForLaurel.staticProcedures.map (·.name.text)
@@ -86,12 +106,12 @@ info: procedure assertInBlockExpr()
   opaque
 {
   var x: int := 0;
-  assert x == 0;
+  check x == 0;
   x := 1;
   var y: int := {
     x
   };
-  assert y == 1
+  check y == 1
 };
 -/
 #guard_msgs in
@@ -101,8 +121,8 @@ program Laurel;
 procedure assertInBlockExpr()
 opaque {
   var x: int := 0;
-  var y: int := { assert x == 0; x := 1; x };
-  assert y == 1
+  var y: int := { check x == 0; x := 1; x };
+  check y == 1
 };
 #end
 
@@ -118,7 +138,7 @@ info: procedure impure(): int
 procedure test()
 {
   var $cndtn_0: int := impure();
-  assert $cndtn_0 == 1
+  check $cndtn_0 == 1
 };
 -/
 #guard_msgs in
@@ -131,7 +151,7 @@ procedure impure(): int {
   x
 };
 procedure test() {
-  assert impure() == 1
+  check impure() == 1
 };
 #end
 
@@ -147,9 +167,9 @@ info: procedure idp<T>(x: T)
 procedure test(k: int)
 {
   var $cndtn_0: bool := idp(true);
-  assert $cndtn_0 || true;
+  check $cndtn_0 || true;
   var $cndtn_1: int := idp(k);
-  assert $cndtn_1 == k || true
+  check $cndtn_1 == k || true
 };
 -/
 #guard_msgs in
@@ -158,8 +178,8 @@ procedure test(k: int)
 program Laurel;
 procedure idp<T>(x: T) returns (r: T) opaque { r := x };
 procedure test(k: int) {
-  assert idp(true) || true;
-  assert idp(k) == k || true
+  check idp(true) || true;
+  check idp(k) == k || true
 };
 #end
 
@@ -172,7 +192,7 @@ info: procedure mk<T>()
 procedure test()
 {
   var $cndtn_0: int := mk();
-  assert $cndtn_0 == 1 || true
+  check $cndtn_0 == 1 || true
 };
 -/
 #guard_msgs in
@@ -181,7 +201,7 @@ procedure test()
 program Laurel;
 procedure mk<T>() returns (r: T) opaque;
 procedure test() {
-  assert mk() == 1 || true
+  check mk() == 1 || true
 };
 #end
 
@@ -192,7 +212,7 @@ info: procedure test()
 {
   var x: int := 0;
   x := 2;
-  assert x == 2
+  check x == 2
 };
 -/
 #guard_msgs in
@@ -201,7 +221,7 @@ info: procedure test()
 program Laurel;
 procedure test() {
   var x: int := 0;
-  assert (x := 2) == 2
+  check (x := 2) == 2
 };
 #end
 
@@ -248,7 +268,7 @@ info: procedure multi_out(x: int)
 procedure test()
 {
   var $cndtn_0: BUG_MultiValuedExpr := multi_out(5);
-  assert $cndtn_0 == 6
+  check $cndtn_0 == 6
 };
 -/
 #guard_msgs in
@@ -260,7 +280,7 @@ procedure multi_out(x: int) returns (r: int, extra: int) {
   extra := x + 2
 };
 procedure test() {
-  assert multi_out(5) == 6
+  check multi_out(5) == 6
 };
 #end
 
@@ -354,20 +374,26 @@ procedure whileCondLeaksToNextStmt()
   opaque
 {
   var x: int := 1;
-  var $x_0: int := x;
-  x := 5;
-  while($x_0 + {
-    x
-  } > 0) {
-    {
-      
-    }
-  };
+  {
+    var $x_0: int := x;
+    x := 5;
+    if $x_0 + {
+      x
+    } > 0
+      then {
+        {
+          {
+            
+          };
+          goto $while_0
+        }
+      }
+  }$while_0;
   consume(0, x)
 };
 -/
 #guard_msgs in
-#eval printLifted ["consume"] <|
+#eval printLoweredLifted ["consume"] <|
 #strata
 program Laurel;
 procedure consume(c: int, v: int)
@@ -423,20 +449,26 @@ procedure whileCondLeaksIntoBody()
   opaque
 {
   var x: int := 1;
-  var $x_0: int := x;
-  x := 5;
-  while($x_0 + {
-    x
-  } > 0) {
-    {
-      consume(0, x)
-    }
-  };
+  {
+    var $x_0: int := x;
+    x := 5;
+    if $x_0 + {
+      x
+    } > 0
+      then {
+        {
+          {
+            consume(0, x)
+          };
+          goto $while_0
+        }
+      }
+  }$while_0;
   consume(1, x)
 };
 -/
 #guard_msgs in
-#eval printLifted ["consume"] <|
+#eval printLoweredLifted ["consume"] <|
 #strata
 program Laurel;
 procedure consume(c: int, v: int)
@@ -455,9 +487,8 @@ procedure whileCondLeaksIntoBody()
 A loop invariant is evaluated at the loop head, and an `if`-expression's branches
 run after its condition, so neither may inherit a snapshot the condition took.
 (The `while` goldens here and above also show a condition's assignment being
-hoisted out of the loop, so it runs once rather than per iteration. That is a
-separate pre-existing defect in the loop lowering; these programs are chosen so
-it does not change their meaning.) -/
+lifted out of the loop: it runs before the loop and again at the end of every
+iteration, before the next test of the condition.) -/
 
 /--
 info: procedure consume(c: int, v: int)
@@ -466,21 +497,27 @@ procedure invariantReadsLiveVar()
   opaque
 {
   var x: int := 1;
-  var $x_0: int := x;
-  x := 5;
-  while($x_0 + {
-    x
-  } > 0)
-    invariant x >= 0 {
-    {
-      
-    }
-  };
+  {
+    var $x_0: int := x;
+    x := 5;
+    if $x_0 + {
+      x
+    } > 0
+      then {
+        {
+          {
+            
+          };
+          goto $while_0
+        }
+      }
+  }$while_0
+    invariant x >= 0;
   consume(0, x)
 };
 -/
 #guard_msgs in
-#eval printLifted ["consume"] <|
+#eval printLoweredLifted ["consume"] <|
 #strata
 program Laurel;
 procedure consume(c: int, v: int)
@@ -576,7 +613,7 @@ info: procedure test()
 {
   var x: int;
   assume x * x >= 0;
-  assert {
+  check {
     x * x >= 0
   }
 };
@@ -586,7 +623,7 @@ info: procedure test()
 #strata
 program Laurel;
 procedure test() {
-  assert { var x: int; assume x * x >= 0; x * x >= 0 }
+  check { var x: int; assume x * x >= 0; x * x >= 0 }
 };
 #end
 
@@ -600,7 +637,7 @@ procedure test() {
 info: procedure readsX()
 {
   var x: int := 5;
-  assert x == 5
+  check x == 5
 };
 procedure hasXInBlock()
 {
@@ -608,7 +645,7 @@ procedure hasXInBlock()
     var x: int;
     x
   };
-  assert y == 0
+  check y == 0
 };
 -/
 #guard_msgs in
@@ -617,11 +654,11 @@ procedure hasXInBlock()
 program Laurel;
 procedure readsX() {
   var x: int := 5;
-  assert x == 5
+  check x == 5
 };
 procedure hasXInBlock() {
   var y: int := { var x: int; x };
-  assert y == 0
+  check y == 0
 };
 #end
 
@@ -645,7 +682,7 @@ info: Var (.Declare x) has no uniqueId
 #strata
 program Laurel;
 procedure test() {
-  assert { var x: int; assume x * x >= 0; x * x >= 0 }
+  check { var x: int; assume x * x >= 0; x * x >= 0 }
 };
 #end
 
@@ -660,7 +697,7 @@ info: procedures unchanged: true
 #strata
 program Laurel;
 procedure test() {
-  assert { var x: int; assume x * x >= 0; x * x >= 0 }
+  check { var x: int; assume x * x >= 0; x * x >= 0 }
 };
 #end
 
@@ -676,7 +713,7 @@ procedure test() {
 info: procedure binderLocalNoProof()
   opaque
 {
-  assert forall(x: int) => {
+  check forall(x: int) => {
     var t: int := x * x;
     t >= 0
   }
@@ -687,7 +724,7 @@ info: procedure binderLocalNoProof()
 #strata
 program Laurel;
 procedure binderLocalNoProof() opaque {
-  assert forall(x: int) => { var t: int := x * x; t >= 0 }
+  check forall(x: int) => { var t: int := x * x; t >= 0 }
 };
 #end
 
@@ -981,7 +1018,7 @@ info: procedure assertCondAssigns()
   var $w_0: int := w;
   var $x_0: int := x;
   x := 5;
-  assert x > 0;
+  check x > 0;
   w := 6;
   assume w > 0;
   y := $w_0 + $x_0 + {
@@ -999,7 +1036,7 @@ procedure assertCondAssigns() returns (y: int)
 {
   var x: int := 1;
   var w: int := 1;
-  y := w + x + { assert (x := 5) > 0; assume (w := 6) > 0; 3 };
+  y := w + x + { check (x := 5) > 0; assume (w := 6) > 0; 3 };
   return y
 };
 #end
@@ -1077,12 +1114,18 @@ info: procedure loopInBranch(c: bool)
   var $cndtn_0: int;
   if c
     then {
-      while(i < 3) {
-        {
-          x := x + 1;
-          i := i + 1
-        }
-      };
+      {
+        if i < 3
+          then {
+            {
+              {
+                x := x + 1;
+                i := i + 1
+              };
+              goto $while_0
+            }
+          }
+      }$while_0;
       $cndtn_0 := {
         x
       }
@@ -1097,7 +1140,7 @@ info: procedure loopInBranch(c: bool)
 };
 -/
 #guard_msgs in
-#eval printLifted [] <|
+#eval printLoweredLifted [] <|
 #strata
 program Laurel;
 procedure loopInBranch(c: bool) returns (y: int)

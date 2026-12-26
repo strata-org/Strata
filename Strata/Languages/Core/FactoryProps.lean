@@ -17,6 +17,7 @@ public import Strata.DL.Lambda.ConcreteEvalSubstOpaque
 import Strata.DL.Lambda.IntBoolFactoryProps
 import Strata.DL.Lambda.ConcreteEvalSubstOpaqueProps
 import Strata.Languages.Core.AggregateTypesFactoryProps
+public import Strata.DL.Util.Func
 
 /-! # Properties of the Core factory and the builtin known-type table
 
@@ -27,7 +28,12 @@ holding on the builtin array holds on `Core.Factory`), and `mapConstFunc_eval_gr
 `seqEmptyFunc_eval_ground` (the evaluators that read the operator's type annotation evaluate
 only at a ground one), and `Factory_concreteEvalNatural` / `Factory_concreteEvalRenames`
 (every function of `Core.Factory` has a concrete evaluator that commutes with substituting
-sorts for opaque types and with renaming free variables). -/
+sorts for opaque types and with renaming free variables), `Factory_concreteEvalRenamesOps`
+(every evaluator commutes with renaming operators), and `Factory_monoOpsCallMonoOps` /
+`Factory_triggerMetaOps` (every operator of a built-in without type parameters names a built-in
+without type parameters, and the SMT-trigger meta-operators are built-ins without expressions), and
+`addFactory_default` (adding the empty factory of caller functions to Core's factory gives Core's
+factory). -/
 
 public section
 
@@ -130,9 +136,9 @@ theorem Factory_forall_of_WFFactoryArray {P : LFunc CoreLParams → Prop}
     (hall : ∀ wf ∈ WFFactoryArray.toList, P wf.func) : ∀ f ∈ Core.Factory.toArray, P f := by
   intro f hf
   have hfArr :
-      f ∈ (Lambda.Factory.ofArray (WFFactoryArray.map (·.func))).toArray :=
+      f ∈ (Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func))).toArray :=
     hf
-  obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp (Lambda.Factory.ofArray_mem hfArr)
+  obtain ⟨wf, hwf, rfl⟩ := Array.mem_map.mp (Lambda.FactoryG.ofArray_mem hfArr)
   exact hall wf (Array.mem_toList_iff.mpr hwf)
 
 /-- A Boolean check that holds on every entry of the built-in function array
@@ -197,12 +203,14 @@ private theorem AggregateLitEval.seqEmpty_ground {ty : Option LMonoTy} {cs : Lis
 
 /-- A `polyLitOp` evaluator returns a result only where its literal evaluator does, at the
     same annotation. -/
-private theorem polyLitOp_eval_some {n : CoreLParams.Identifier} {ta inputs output ev axs pre}
+private theorem polyLitOp_eval_some {n : CoreLParams.Identifier}
+    {ta inputs output ev axs pre atr hat}
     {h1 h2 h3 h4 h5 h6} {ceval : ConcreteEval CoreLParams}
-    (hce : (polyLitOp n ta inputs output ev axs pre h1 h2 h3 h4 h5 h6).func.concreteEval =
+    (hce : (polyLitOp n ta inputs output ev axs pre atr hat h1 h2 h3 h4 h5
+      h6).func.concreteEval =
       some ceval)
-    {md : CoreLParams.Metadata} {ty : Option LMonoTy} {args : List (LExpr CoreLParams.mono)}
-    {r : LExpr CoreLParams.mono} (h : ceval md ty args = some r) :
+    {md : CoreLParams.Metadata} {ty : Option LMonoTy} {args : List (Core.CoreExpr)}
+    {r : Core.CoreExpr} (h : ceval md ty args = some r) :
     ∃ cs c, ev ty cs = some c := by
   cases hce
   simp only at h
@@ -216,7 +224,7 @@ private theorem polyLitOp_eval_some {n : CoreLParams.Identifier} {ta inputs outp
     result only when the operator's annotation is a type without type variables. -/
 theorem mapConstFunc_eval_ground {ceval : ConcreteEval CoreLParams}
     (hce : mapConstFunc.func.concreteEval = some ceval) {md : CoreLParams.Metadata}
-    {ty : Option LMonoTy} {args : List (LExpr CoreLParams.mono)} {r : LExpr CoreLParams.mono}
+    {ty : Option LMonoTy} {args : List (Core.CoreExpr)} {r : Core.CoreExpr}
     (h : ceval md ty args = some r) : ∃ t s, ty = some t ∧ t.toSort? = some s := by
   obtain ⟨cs, c, hev⟩ := polyLitOp_eval_some hce h
   exact AggregateLitEval.mapConst_ground hev
@@ -225,13 +233,13 @@ theorem mapConstFunc_eval_ground {ceval : ConcreteEval CoreLParams}
     a result only when the operator's annotation is a type without type variables. -/
 theorem seqEmptyFunc_eval_ground {ceval : ConcreteEval CoreLParams}
     (hce : seqEmptyFunc.func.concreteEval = some ceval) {md : CoreLParams.Metadata}
-    {ty : Option LMonoTy} {args : List (LExpr CoreLParams.mono)} {r : LExpr CoreLParams.mono}
+    {ty : Option LMonoTy} {args : List (Core.CoreExpr)} {r : Core.CoreExpr}
     (h : ceval md ty args = some r) : ∃ t s, ty = some t ∧ t.toSort? = some s := by
   obtain ⟨cs, c, hev⟩ := polyLitOp_eval_some hce h
   exact AggregateLitEval.seqEmpty_ground hev
 
 /-- **Every function of `Core.Factory` has a natural concrete evaluator**
-    (`LFunc.ConcreteEvalNatural`): each built-in function either has no evaluator or is built
+    (`LFuncG.ConcreteEvalNatural`): each built-in function either has no evaluator or is built
     by `unaryOp`, `binaryOp`, `heteroBinaryOp`, `ternaryOp`, `shortCircuitOp` or `polyLitOp`,
     or is `select`. -/
 theorem Factory_concreteEvalNatural : ∀ f ∈ Core.Factory.toArray, f.ConcreteEvalNatural := by
@@ -244,7 +252,7 @@ theorem Factory_concreteEvalNatural : ∀ f ∈ Core.Factory.toArray, f.Concrete
       exact List.forall_mem_nil _
     all_goals
       first
-      | exact LFunc.ConcreteEvalNatural.of_none rfl
+      | exact LFuncG.ConcreteEvalNatural.of_none rfl
       | exact binaryOp_concreteEvalNatural
       | exact heteroBinaryOp_concreteEvalNatural
       | exact ternaryOp_concreteEvalNatural
@@ -270,7 +278,7 @@ theorem Factory_concreteEvalNatural : ∀ f ∈ Core.Factory.toArray, f.Concrete
 
 
 /-- **Every function of `Core.Factory` has a concrete evaluator that commutes with renaming free
-    variables** (`LFunc.ConcreteEvalRenames`): each built-in function either has no evaluator or
+    variables** (`LFuncG.ConcreteEvalRenames`): each built-in function either has no evaluator or
     is built by `unaryOp`, `binaryOp`, `heteroBinaryOp`, `ternaryOp`, `shortCircuitOp` or
     `polyLitOp`, or is `select`. -/
 theorem Factory_concreteEvalRenames : ∀ f ∈ Core.Factory.toArray, f.ConcreteEvalRenames := by
@@ -283,7 +291,7 @@ theorem Factory_concreteEvalRenames : ∀ f ∈ Core.Factory.toArray, f.Concrete
       exact List.forall_mem_nil _
     all_goals
       first
-      | exact LFunc.ConcreteEvalRenames.of_none rfl
+      | exact LFuncG.ConcreteEvalRenames.of_none rfl
       | exact binaryOp_concreteEvalRenames
       | exact heteroBinaryOp_concreteEvalRenames
       | exact ternaryOp_concreteEvalRenames
@@ -292,6 +300,88 @@ theorem Factory_concreteEvalRenames : ∀ f ∈ Core.Factory.toArray, f.Concrete
       | exact polyLitOp_concreteEvalRenames
       | exact mapSelectFunc_concreteEvalRenames
   exact Factory_forall_of_WFFactoryArray hall
+
+/-- **Every concrete evaluator of `Core.Factory` commutes with renaming operators**
+    (`Lambda.FactoryG.ConcreteEvalRenamesOps`): each built-in function either has no evaluator or is
+    built by `unaryOp`, `binaryOp`, `heteroBinaryOp`, `ternaryOp`, `shortCircuitOp` or
+    `polyLitOp`, or is `select`. These read the literals of their arguments and return a literal
+    or an expression built from literals, so a renaming that keeps the operators of the datatype
+    values in them leaves their answer as it is. -/
+theorem Factory_concreteEvalRenamesOps : FactoryG.ConcreteEvalRenamesOps Core.Factory := by
+  intro f hf keep _
+  have hall : ∀ wf ∈ WFFactoryArray.toList, wf.func.ConcreteEvalRenamesOps keep := by
+    unfold WFFactoryArray
+    simp only [Array.toList_appendList, List.forall_mem_append]
+    repeat' apply And.intro
+    all_goals
+      repeat (refine List.forall_mem_cons.mpr ⟨?_, ?_⟩; rotate_left)
+      exact List.forall_mem_nil _
+    all_goals
+      first
+      | exact LFuncG.ConcreteEvalRenamesOps.of_none rfl
+      | exact binaryOp_concreteEvalRenamesOps
+      | exact heteroBinaryOp_concreteEvalRenamesOps
+      | exact ternaryOp_concreteEvalRenamesOps
+      | exact unaryOp_concreteEvalRenamesOps
+      | exact shortCircuitOp_concreteEvalRenamesOps
+      | exact polyLitOp_concreteEvalRenamesOps
+      | exact mapSelectFunc_concreteEvalRenamesOps
+  exact Factory_forall_of_WFFactoryArray hall f hf
+
+/-! ### Operators of the monomorphic built-ins -/
+
+/-- Looking up the name of a function of the built-in array in `Core.Factory` returns it. -/
+private theorem Factory_getElem?_of_mem_WFFactoryArray {wf : WFLFunc CoreLParams}
+    (h : wf ∈ WFFactoryArray.toList) : Core.Factory[wf.func.name.name]? = some wf.func :=
+  Lambda.FactoryG.get?_ofArray_of_mem
+    (Array.mem_map_of_mem (f := (·.func)) (Array.mem_toList_iff.mp h))
+    WFFactoryArray_func_name_nodup
+
+/-- The names of the built-ins without type parameters. -/
+private def monoFactoryNames : List String :=
+  (WFFactoryArray.toList.filter fun wf => wf.func.typeArgs.isEmpty).map (·.func.name.name)
+
+/-- **Every operator of a monomorphic built-in names a monomorphic built-in**: the expressions
+    (body, axioms and the rest, `Func.exprs`) of a function of `Core.Factory` without type
+    parameters mention only functions of `Core.Factory` without type parameters. Checked by the
+    kernel on the built-in array. -/
+theorem Factory_monoOpsCallMonoOps : ∀ f ∈ Core.Factory.toArray, f.typeArgs = [] →
+    ∀ e ∈ Strata.DL.Util.Func.exprs f.toFunc, ∀ o ∈ e.getOps,
+      ∃ f', Core.Factory[o.name]? = some f' ∧ f'.typeArgs = [] := by
+  have hall : (WFFactoryArray.toList.all fun wf =>
+      !wf.func.typeArgs.isEmpty || (Strata.DL.Util.Func.exprs wf.func.toFunc).all fun e =>
+        e.getOps.all fun o => monoFactoryNames.contains o.name) = true := by
+    simp only [monoFactoryNames, WFFactoryArray, Array.toList_appendList]
+    decide +kernel
+  intro f hf hta e he o ho
+  have hf' := Factory_all_of_WFFactoryArray (fun f => !f.typeArgs.isEmpty ||
+    (Strata.DL.Util.Func.exprs f.toFunc).all fun e =>
+      e.getOps.all fun o => monoFactoryNames.contains o.name) hall f hf
+  simp only [hta, List.isEmpty_nil, Bool.not_true, Bool.false_or, List.all_eq_true] at hf'
+  have hmem : o.name ∈ monoFactoryNames := by simpa using hf' e he o ho
+  obtain ⟨wf, hwf, hname⟩ := List.mem_map.mp hmem
+  obtain ⟨hwf, hmono⟩ := List.mem_filter.mp hwf
+  refine ⟨wf.func, hname ▸ Factory_getElem?_of_mem_WFFactoryArray hwf, ?_⟩
+  simpa using hmono
+
+/-- **The SMT-trigger meta-operators are built-ins without expressions**: each is a function of
+    `Core.Factory` with no body, axiom or other expression. -/
+theorem Factory_triggerMetaOps : ∀ n ∈ ["TriggerGroup.addTrigger", "TriggerGroup.empty",
+    "Triggers.addGroup", "Triggers.empty"],
+    ∃ f, Core.Factory[n]? = some f ∧ Strata.DL.Util.Func.exprs f.toFunc = [] := by
+  have hall : (["TriggerGroup.addTrigger", "TriggerGroup.empty", "Triggers.addGroup",
+      "Triggers.empty"].all fun n => WFFactoryArray.toList.any fun wf =>
+        wf.func.name.name == n && (Strata.DL.Util.Func.exprs wf.func.toFunc).isEmpty) = true := by
+    simp only [WFFactoryArray, Array.toList_appendList]
+    decide +kernel
+  intro n hn
+  obtain ⟨wf, hwf, hw⟩ := List.any_eq_true.mp (List.all_eq_true.mp hall n hn)
+  simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at hw
+  exact ⟨wf.func, hw.1 ▸ Factory_getElem?_of_mem_WFFactoryArray hwf, hw.2⟩
+/-- **Adding no functions keeps Core's built-ins**: adding the empty factory
+    (`Lambda.FactoryG.default`) to Core's built-ins gives Core's built-ins. -/
+theorem addFactory_default : Core.Factory.addFactory Lambda.FactoryG.default = .ok Core.Factory :=
+  by unfold Lambda.FactoryG.addFactory Lambda.FactoryG.tryAddAll; rfl
 
 end Core
 

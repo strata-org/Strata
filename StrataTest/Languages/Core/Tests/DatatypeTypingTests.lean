@@ -205,7 +205,8 @@ datatype Bad () { select(x: int) };
 
 /--
 info: error: A function of name select already exists! Redefinitions are not allowed.
-Existing Function: func select : ∀[k, v]. ((m : (Map k v)) (i : k)) → v;
+Existing Function: @[smtArrayOp select]
+func select : ∀[k, v]. ((m : (Map k v)) (i : k)) → v;
 New Function:func select :  ((x : int)) → Bad;
 -/
 #guard_msgs in

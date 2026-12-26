@@ -18,8 +18,8 @@ procedure stringConcatWithAssignment()
 {
   var x: string := "Hello";
   var y: string := x ^ (x := " World");
-  assert y == "Hello World";
-  assert x == " World"
+  check y == "Hello World";
+  check x == " World"
 };
 
 procedure stringConcatOK()
@@ -29,7 +29,7 @@ procedure stringConcatOK()
   var a: string := "Hello";
   var b: string := " World";
   var c: string := a ^ b;
-  assert c == "Hello World"
+  check c == "Hello World"
 };
 
 procedure stringConcatKO()
@@ -39,7 +39,7 @@ procedure stringConcatKO()
   var a: string := "Hello";
   var b: string := " World";
   var c: string := a ^ b;
-  assert c == "Goodbye"
-//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check c == "Goodbye"
+//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

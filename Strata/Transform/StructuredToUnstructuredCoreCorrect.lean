@@ -260,7 +260,7 @@ theorem assertValid (base : InitEnvWFParams)
     the CFG keeps the bindings of its declarations, which `ss` drops when it leaves their
     scopes. -/
 theorem triple (base : InitEnvWFParams)
-    {ss : Statements} {out : CFG String (DetBlock String Command Expression)}
+    {ss : Statements} {out : CFG String (BasicBlock String Command Expression)}
     (htransform : Core.stmtsToCFG ss = some out)
     (hpre :
       Statements.noCalls ss = Bool.true
@@ -301,7 +301,7 @@ each such body that lowers successfully. -/
 private theorem structuredToUnstructuredDecls_proc_mem
     {decls : List Decl} {results : List (Decl × Bool)}
     {q : Procedure} {md : MetaData Expression} {ss : Statements}
-    {cfg : CFG String (DetBlock String Command Expression)}
+    {cfg : CFG String (BasicBlock String Command Expression)}
     (h : decls.mapM structuredToUnstructuredDecl = .ok results)
     (hq : Decl.proc q md ∈ decls) (hb : q.body = .structured ss opq)
     (hne : ss ≠ []) (hcfg : Core.stmtsToCFG ss = some cfg) :
@@ -339,7 +339,7 @@ the output program. -/
 private theorem structuredToUnstructured_proc_mem
     {program out : Program} {s s' : Transform.CoreTransformState} {changed : Bool}
     {q : Procedure} {md : MetaData Expression} {ss : Statements}
-    {cfg : CFG String (DetBlock String Command Expression)}
+    {cfg : CFG String (BasicBlock String Command Expression)}
     (h : (structuredToUnstructured program).run s = (.ok (changed, out), s'))
     (hq : Decl.proc q md ∈ program.decls) (hb : q.body = .structured ss opq)
     (hne : ss ≠ []) (hcfg : Core.stmtsToCFG ss = some cfg) :

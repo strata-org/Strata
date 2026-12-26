@@ -99,7 +99,6 @@ inductive BRunS (F : P.Factory) : (PStmt P) → SemanticStore P →
   | ite_nondet_false : BRun F ess σ evs o → BRunS F (.ite .nondet tss ess md) σ evs (o.proj σ)
   | block : BRun F ss σ evs o → BRunS F (.block l ss md) σ evs (o.block l σ)
   | exit : BRunS F (.exit l md) σ [] (.exit l σ)
-  | typeDecl : BRunS F (.typeDecl tc md) σ [] (.normal σ)
   /-- The guard lets the loop stop: it ends normally, unchanged. -/
   | loop_exit : guardExits F σ g → BRunS F (.loop g m inv body md) σ [] (.normal σ)
   /-- The guard lets the loop enter its body, which ends normally; the loop runs again from
@@ -146,10 +145,11 @@ end
   ⟨Unit, fun _ c => P.eval c.factory c.store c.expr = some (HasBool.ttVal c.factory)⟩
 
 /-- The event is a failing occurrence of the target `t` with the condition `e`: an assertion
-    with the label and metadata of `t` and the condition `e`, evaluating to false, or a cover
-    with the label and metadata of `t` and the condition `e`, evaluating to true. -/
+    or a check-only assertion with the label and metadata of `t` and the condition `e`,
+    evaluating to false, or a cover with the label and metadata of `t` and the condition `e`,
+    evaluating to true. -/
 @[expose] def FailsAt (t : AssertId P) (e : P.Expr) : Event P → Prop
-  | .assert arg => arg.label = t.label ∧ arg.metadata = t.md ∧ arg.expr = e ∧
+  | .assert arg | .check arg => arg.label = t.label ∧ arg.metadata = t.md ∧ arg.expr = e ∧
       P.eval arg.factory arg.store arg.expr = some (HasBool.ffVal arg.factory)
   | .cover arg => arg.label = t.label ∧ arg.metadata = t.md ∧ arg.expr = e ∧
       P.eval arg.factory arg.store arg.expr = some (HasBool.ttVal arg.factory)

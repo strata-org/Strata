@@ -42,13 +42,13 @@ procedure stmtForm()
 {
   var x: int := 5;
   x++;
-  assert x == 6;
+  check x == 6;
   x--;
-  assert x == 5;
+  check x == 5;
   ++x;
-  assert x == 6;
+  check x == 6;
   --x;
-  assert x == 5
+  check x == 5
 };
 
 procedure preIncrYieldsNew()
@@ -57,8 +57,8 @@ procedure preIncrYieldsNew()
 {
   var x: int := 0;
   var y: int := ++x;
-  assert x == 1;
-  assert y == 1
+  check x == 1;
+  check y == 1
 };
 
 procedure postIncrYieldsOld()
@@ -67,8 +67,8 @@ procedure postIncrYieldsOld()
 {
   var x: int := 0;
   var y: int := x++;
-  assert x == 1;
-  assert y == 0
+  check x == 1;
+  check y == 0
 };
 
 procedure repeatedPostIncr()
@@ -78,8 +78,8 @@ procedure repeatedPostIncr()
   var x: int := 0;
   // Java semantics: (x++)+(x++) reads 0 then 1, x ends at 2, sum = 1.
   var y: int := x++ + x++;
-  assert x == 2;
-  assert y == 1
+  check x == 2;
+  check y == 1
 };
 
 procedure repeatedPreIncr()
@@ -89,8 +89,8 @@ procedure repeatedPreIncr()
   var x: int := 0;
   // Java semantics: (++x)+(++x) writes 1 then 2, x ends at 2, sum = 3.
   var y: int := ++x + ++x;
-  assert x == 2;
-  assert y == 3
+  check x == 2;
+  check y == 3
 };
 
 procedure mixedPrePostIncr()
@@ -100,8 +100,8 @@ procedure mixedPrePostIncr()
   var x: int := 10;
   // (x++) yields 10 (old), (++x) yields 12 (new), so sum = 22.
   var y: int := x++ + ++x;
-  assert x == 12;
-  assert y == 22
+  check x == 12;
+  check y == 22
 };
 
 procedure preDecrYieldsNew()
@@ -110,8 +110,8 @@ procedure preDecrYieldsNew()
 {
   var x: int := 5;
   var y: int := --x;
-  assert x == 4;
-  assert y == 4
+  check x == 4;
+  check y == 4
 };
 
 procedure postDecrYieldsOld()
@@ -120,8 +120,8 @@ procedure postDecrYieldsOld()
 {
   var x: int := 5;
   var y: int := x--;
-  assert x == 4;
-  assert y == 5
+  check x == 4;
+  check y == 5
 };
 
 // Not marked `entry`: the concrete interpreter's loop unrolling doesn't scope
@@ -138,7 +138,7 @@ procedure forLoopStep()
   {
     sum := sum + 1
   };
-  assert sum == 3
+  check sum == 3
 };
 
 // --- More complex scenarios -------------------------------------------------
@@ -152,8 +152,8 @@ procedure incrementAsFunctionArgument()
   var x: int := 3;
   // double(x++) reads the OLD x (3), so r = double(3) = 6, and x = 4 after.
   var r: int := double(x++);
-  assert x == 4;
-  assert r == 6
+  check x == 4;
+  check r == 6
 };
 
 procedure preIncrementAsFunctionArgument()
@@ -163,8 +163,8 @@ procedure preIncrementAsFunctionArgument()
   var x: int := 3;
   // double(++x) reads the NEW x (4), so r = double(4) = 8, and x = 4 after.
   var r: int := double(++x);
-  assert x == 4;
-  assert r == 8
+  check x == 4;
+  check r == 8
 };
 
 procedure postIncrementInIfCondition()
@@ -181,9 +181,9 @@ procedure postIncrementInIfCondition()
   } else {
     hitElse := true
   };
-  assert hitElse;
-  assert !hitThen;
-  assert x == 1
+  check hitElse;
+  check !hitThen;
+  check x == 1
 };
 
 procedure preIncrementInIfCondition()
@@ -199,9 +199,9 @@ procedure preIncrementInIfCondition()
   } else {
     hitElse := true
   };
-  assert hitThen;
-  assert !hitElse;
-  assert x == 1
+  check hitThen;
+  check !hitElse;
+  check x == 1
 };
 
 procedure incrementInShortCircuitTaken()
@@ -212,8 +212,8 @@ procedure incrementInShortCircuitTaken()
   // First operand `y > 0` is true → RHS is evaluated.
   // y++ yields 10 (old y); 10 > 5 is true; y becomes 11.
   var b: bool := y > 0 && y++ > 5;
-  assert b;
-  assert y == 11
+  check b;
+  check y == 11
 };
 
 procedure incrementInShortCircuitSkipped()
@@ -224,9 +224,9 @@ procedure incrementInShortCircuitSkipped()
   var y: int := 0;
   // First operand `x > 0` is false → short-circuit → y++ NOT evaluated.
   var b: bool := x > 0 && y++ > 5;
-  assert !b;
+  check !b;
   // Crucially: y has NOT been incremented because of short-circuit semantics.
-  assert y == 0
+  check y == 0
 };
 
 procedure mixedIncrInArithmetic()
@@ -242,8 +242,8 @@ procedure mixedIncrInArithmetic()
   //   x--  yields 3 (old), x := 2
   // Final x = 2; r = 1*2 + 3 - 3 = 2.
   var r: int := x++ * 2 + ++x - x--;
-  assert x == 2;
-  assert r == 2
+  check x == 2;
+  check r == 2
 };
 
 procedure failingAssertOnPostIncr()
@@ -252,8 +252,8 @@ procedure failingAssertOnPostIncr()
 {
   var x: int := 0;
   var y: int := x++;
-  assert y == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check y == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure failingAssertOnVarAfterPostIncr()
@@ -265,8 +265,8 @@ procedure failingAssertOnVarAfterPostIncr()
   // expression yields the old value.
   var x: int := 0;
   var y: int := x++;
-  assert x == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure failingAssertOnSkippedShortCircuit()
@@ -279,7 +279,7 @@ procedure failingAssertOnSkippedShortCircuit()
   var x: int := 0;
   var y: int := 0;
   var b: bool := x > 0 && y++ > 5;
-  assert y == 1
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check y == 1
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

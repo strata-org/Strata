@@ -53,7 +53,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
-procedure u() opaque { var b: Parent := new Child; var r: int := b#m(); assert r == 2 };"},
+procedure u() opaque { var b: Parent := new Child; var r: int := b#m(); check r == 2 };"},
 
   { name := "dispatch_parent_holds_child_wrong", outcome := .failsExactly 1,
     why := "the same call does NOT return the Parent value (1) — dispatch is dynamic, so asserting r==1 must FAIL"
@@ -64,7 +64,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
-procedure u() opaque { var b: Parent := new Child; var r: int := b#m(); assert r == 1 };"},
+procedure u() opaque { var b: Parent := new Child; var r: int := b#m(); check r == 1 };"},
   { name := "dispatch_modular_sound", outcome := .verifies,
     why := "`helper(b: Parent) ensures out>=0 { out := b#m() }` called with a Child verifies — the override (r==2) refines Parent's (r>=0), so the modular guarantee holds under dynamic dispatch"
     src := r"
@@ -75,7 +75,7 @@ composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
 procedure helper(b: Parent) returns (out: int) opaque ensures out >= 0 { out := b#m() };
-procedure u() opaque { var c: Child := new Child; var got: int := helper(c); assert got >= 0 };"},
+procedure u() opaque { var c: Child := new Child; var got: int := helper(c); check got >= 0 };"},
   { name := "dispatch_three_level", outcome := .verifies,
     why := "3-level refining hierarchy (r>=0 ⊇ r>=1 ⊇ r>=2): GP-typed holding a C dispatches soundly, GP's contract r>=0 holds"
     src := r"
@@ -88,7 +88,7 @@ composite P extends GP {
 composite C extends P {
   procedure m(self: C) returns (r: int) opaque ensures r >= 2 { r := 5 };
 }
-procedure u() opaque { var x: GP := new C; var r: int := x#m(); assert r >= 0 };"},
+procedure u() opaque { var x: GP := new C; var r: int := x#m(); check r >= 0 };"},
   { name := "liskov_weaker_post_rejected", outcome := .failsExactly 1,
     why := "Child.m `ensures r == -5` does NOT refine Parent.m `ensures r >= 0` — the override-refinement (Liskov) check FAILS"
     src := r"
@@ -98,7 +98,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == -5 { r := -5 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
   { name := "liskov_stronger_pre_rejected", outcome := .failsExactly 2,
     why := "Child.m `requires a >= 5` is STRONGER than Parent.m `requires a >= 0` — contravariance FAILS (the pre-refinement checker fails; a 2nd VC from the dispatcher path also surfaces — both reject)"
     src := r"
@@ -108,7 +108,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, a: int) returns (r: int) requires a >= 5 opaque ensures true { r := 1 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
   { name := "liskov_sound_override", outcome := .verifies,
     why := "Child.m `ensures r == 2` refines Parent.m `ensures r >= 0` (2>=0) — the override-refinement check passes"
     src := r"
@@ -118,7 +118,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, a: int) returns (r: int) requires a >= 0 opaque ensures r == 2 { r := 2 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
   -- POST-COVARIANCE UNDER THE PARENT PRECONDITION: Child.m `ensures r == a` refines
   -- Parent.m `ensures r >= 0` ONLY when `a >= 0` (the parent's `requires`). The post-checker
   -- must ASSUME Parent.pre — else this sound override is spuriously over-rejected.
@@ -131,7 +131,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, a: int) returns (r: int) requires a >= 0 opaque ensures r == a { r := a };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "liskov_post_covariance_violation_under_pre", outcome := .failsExactly 1,
     why := "even WITH `Parent.pre (a>=0)` assumed, `Child.post (r==a-100)` can be negative, so it does NOT refine `Parent.post (r>=0)` — must still be REJECTED (the Parent.pre assumption must not weaken the checker into accepting real violations)"
@@ -142,7 +142,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, a: int) returns (r: int) requires a >= 0 opaque ensures r == a - 100 { r := a - 100 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
   { name := "dispatch_three_level_false", outcome := .failsExactly 1,
     why := "a false assertion (r>=100) on a dynamically-dispatched 3-level call must FAIL — dispatch is sound, not vacuous"
     src := r"
@@ -155,7 +155,7 @@ composite P extends GP {
 composite C extends P {
   procedure m(self: C) returns (r: int) opaque ensures r >= 2 { r := 5 };
 }
-procedure u() opaque { var x: GP := new C; var r: int := x#m(); assert r >= 100 };"},
+procedure u() opaque { var x: GP := new C; var r: int := x#m(); check r >= 100 };"},
 
   -- LINEAR-CHAIN MIDDLE-ANCESTOR violation: `C.m` refines its GRANDPARENT `GP` (r>=0) but
   -- VIOLATES its direct parent `P` (r>=5) with `ensures r == 2`. `findOverriddenParents`
@@ -175,7 +175,7 @@ composite Plin extends GPlin {
 composite Clin extends Plin {
   procedure m(self: Clin) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- SKIP-LEVEL override: `GPskip` declares `m`, the intermediate `Pskip` does NOT override
   -- it, and the leaf `Cskip` does. `descendantOverriders` must find `Cskip` as an overrider of
@@ -192,7 +192,7 @@ composite Pskip extends GPskip { var p: int }
 composite Cskip extends Pskip {
   procedure m(self: Cskip) returns (r: int) opaque ensures r >= 3 { r := 3 };
 }
-procedure u() opaque { var x: GPskip := new Cskip; var r: int := x#m(); assert r >= 0 };"},
+procedure u() opaque { var x: GPskip := new Cskip; var r: int := x#m(); check r >= 0 };"},
 
   -- COLLECTION-TYPED PARAMETER: `m`'s non-`self` param is a `TotalMap int int`. Family membership
   -- (`isOverrideOf` → `sameNonSelfSignature` → `typeMatchesModuloTVars`) must recurse through
@@ -209,7 +209,7 @@ composite Base { var x: int
 composite Sub extends Base {
   procedure m(self: Sub, d: TotalMap int int) returns (r: int) opaque ensures r >= 0 { r := 0 };
 }
-procedure u() opaque { var b: Base := new Sub; var d: TotalMap int int; var r: int := b#m(d); assert r >= 0 };"},
+procedure u() opaque { var b: Base := new Sub; var d: TotalMap int int; var r: int := b#m(d); check r >= 0 };"},
 
   -- GATE-CONSISTENCY (unified dispatch/checker gate): a method with
   -- an `.Applied`-typed parameter (`b: Box<int>`) is dispatched virtually, so it
@@ -227,7 +227,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, b: Box<int>) returns (r: int) opaque ensures r == 0 - 1 { r := 0 - 1 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "liskov_applied_param_sound_ok", outcome := .verifies,
     why := "a SOUND override on an `.Applied`-param method still verifies (the unified gate does not over-reject)"
@@ -239,7 +239,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, b: Box<int>) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
   -- GENERIC dynamic dispatch: a method on a GENERIC composite, overridden by a generic
   -- subtype, dispatches virtually. The dispatcher's is/as tag-tests use the applied
   -- form (`self is SBox<int>`) and the Liskov checker carries the composite's type
@@ -253,7 +253,7 @@ composite Box<T> { var val: T
 composite SBox<T> extends Box<T> {
   procedure get(self: SBox<T>) returns (r: int) opaque ensures r == 7 { r := 7 };
 }
-procedure u() opaque { var b: Box<int> := new SBox<int>; var r: int := b#get(); assert r == 7 };"},
+procedure u() opaque { var b: Box<int> := new SBox<int>; var r: int := b#get(); check r == 7 };"},
 
   { name := "generic_dispatch_runtime_override_wrong", outcome := .failsExactly 1,
     why := "the generic dynamic call does NOT return the parent value (0) — dispatch is dynamic"
@@ -264,7 +264,7 @@ composite Box<T> { var val: T
 composite SBox<T> extends Box<T> {
   procedure get(self: SBox<T>) returns (r: int) opaque ensures r == 7 { r := 7 };
 }
-procedure u() opaque { var b: Box<int> := new SBox<int>; var r: int := b#get(); assert r == 0 };"},
+procedure u() opaque { var b: Box<int> := new SBox<int>; var r: int := b#get(); check r == 0 };"},
 
   { name := "generic_liskov_violation_caught", outcome := .failsExactly 1,
     why := "a Liskov-violating override on a GENERIC family (SBox.get `ensures r == -5` not refining Box.get `ensures r >= 0`) is caught — generic Liskov checking applies per instantiation"
@@ -275,7 +275,7 @@ composite Box<T> { var val: T
 composite SBox<T> extends Box<T> {
   procedure get(self: SBox<T>) returns (r: int) opaque ensures r == 0 - 5 { r := 0 - 5 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "generic_dispatch_multi_instantiation", outcome := .verifies,
     why := "the same generic virtual method dispatched at TWO instantiations (Box<int> and Box<bool> holding SBox) — distinct monomorphs, both dispatch correctly"
@@ -286,7 +286,7 @@ composite Box<T> { var val: T
 composite SBox<T> extends Box<T> {
   procedure get(self: SBox<T>) returns (r: int) opaque ensures r == 7 { r := 7 };
 }
-procedure u() opaque { var bi: Box<int> := new SBox<int>; var ri: int := bi#get(); var bb: Box<bool> := new SBox<bool>; var rb: int := bb#get(); assert ri == 7 && rb == 7 };"},
+procedure u() opaque { var bi: Box<int> := new SBox<int>; var ri: int := bi#get(); var bb: Box<bool> := new SBox<bool>; var rb: int := bb#get(); check ri == 7 && rb == 7 };"},
   -- VOID heap-MUTATING method, dispatched. For a void method that is BOTH overridden AND a
   -- heap-writer (`modifies`), the dispatcher's `then` branch is a block, so the `else`
   -- fallthrough must be block-wrapped too — otherwise the two branches synthesize
@@ -302,7 +302,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures c#v == 1 modifies c { c#v := 1 };
 }
-procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); assert cc#v == 1 };"},
+procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); check cc#v == 1 };"},
 
   { name := "void_heapwriter_dispatch_wrong", outcome := .failsExactly 1,
     why := "the void heap-writer dispatch conveys the override's postcondition (c#v == 1), so a false read (c#v == 2) must FAIL"
@@ -314,7 +314,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures c#v == 1 modifies c { c#v := 1 };
 }
-procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); assert cc#v == 2 };"},
+procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); check cc#v == 2 };"},
   -- MIXED modifies-status across a dispatched family: an empty-bodied parent method that
   -- declares `modifies c`, and an override that actually writes `c`. Under the global-heap
   -- model each dispatcher branch is a STATEMENT (`$heap := O$m$impl($heap, ..)` for a
@@ -333,7 +333,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures c#v == 1 modifies c { c#v := 1 };
 }
-procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); assert cc#v == 1 };"},
+procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); check cc#v == 1 };"},
 
   { name := "mixed_modifies_frame_widen_rejected", outcome := .failsExactly 2,
     why := "an override that WIDENS the modifies frame (parent modifies nothing, child modifies c) is a Liskov frame-violation, caught TWICE: (1) the dispatcher call-site cannot prove the parent's (empty) frame when the override mutates c, and (2) the two-state-faithful post-checker (CheckOverrideRefinement) independently rejects it at definition time — its parent-frame `ensures` over the child-spec-havoc'd heap cannot prove `c` unchanged. Both are correct rejections of the same violation"
@@ -345,7 +345,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures c#v == 1 modifies c { c#v := 1 };
 }
-procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); assert 1 == 1 };"},
+procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); check 1 == 1 };"},
 
   -- FRAMED-VOID PARENT with NO postcondition: parent declares `modifies c` (a real frame) but no
   -- `ensures`, and the override WIDENS to `modifies c, d`. The post-checker's covariance gate is
@@ -364,7 +364,7 @@ composite ParentF { var x: int
 composite ChildF extends ParentF {
   procedure m(self: ChildF, c: Cell2, d: Cell2) opaque modifies c, d { c#v := 1; d#v := 2 };
 }
-procedure u() opaque { var b: ParentF := new ChildF; var p: Cell2 := new Cell2; var q: Cell2 := new Cell2; b#m(p, q); assert 1 == 1 };"},
+procedure u() opaque { var b: ParentF := new ChildF; var p: Cell2 := new Cell2; var q: Cell2 := new Cell2; b#m(p, q); check 1 == 1 };"},
   -- TWO-STATE (`old(...)`) Liskov refinement. The post-checker is two-state-faithful: it
   -- calls a heap-writer `$childspec` companion so it gains an inout `$heap` and `old()`
   -- survives `PushOldInward`. Without that, `old(c#v)` would collapse to the current heap
@@ -381,7 +381,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures c#v == old(c#v) - 1 modifies c { c#v := c#v - 1 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "old_liskov_sound_override_ok", outcome := .verifies,
     why := "Child.m `ensures c#v == old(c#v) + 2` refines Parent.m `ensures c#v >= old(c#v)` (a +2 increase satisfies non-decreasing) — the two-state post-checker accepts it (no over-rejection)"
@@ -393,7 +393,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures c#v == old(c#v) + 2 modifies c { c#v := c#v + 2 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "old_liskov_nested_old_rejected", outcome := .failsExactly 1,
     why := "nested `old(old(c#v))` (idempotent with `old(c#v)`): Child decrements, Parent requires non-decrease — still rejected, so the two-state machinery handles nested old correctly"
@@ -405,7 +405,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures c#v == old(c#v) - 1 modifies c { c#v := c#v - 1 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "old_liskov_generic_family_rejected", outcome := .failsExactly 1,
     why := "a two-state Liskov violation on a GENERIC family (the post-checker + its `$childspec` companion carry the composite's type params and monomorphize per instantiation) is rejected"
@@ -417,7 +417,7 @@ composite Box<T> { var b: T
 composite SBox<T> extends Box<T> {
   procedure m(self: SBox<T>, c: Cell) opaque ensures c#v == old(c#v) - 1 modifies c { c#v := c#v - 1 };
 }
-procedure u() opaque { var b: Box<int> := new SBox<int>; assert 1 == 1 };"},
+procedure u() opaque { var b: Box<int> := new SBox<int>; check 1 == 1 };"},
   -- SIBLING / non-linear hierarchy: two incomparable children both override m — equal-distance
   -- siblings, exercising the name-tiebreaker path that makes sibling dispatch order deterministic.
   -- (Branch order is irrelevant to correctness here: dispatch is by runtime tag, and a value `is`
@@ -434,7 +434,7 @@ composite Child1 extends Parent {
 composite Child2 extends Parent {
   procedure m(self: Child2) returns (r: int) opaque ensures r == 3 { r := 3 };
 }
-procedure u() opaque { var b: Parent := new Child2; var r: int := b#m(); assert r == 3 };"},
+procedure u() opaque { var b: Parent := new Child2; var r: int := b#m(); check r == 3 };"},
 
   { name := "dispatch_sibling_holds_child2_wrong", outcome := .failsExactly 1,
     why := "holding a C2 does NOT run C1's override — asserting C1's value (r==2) must FAIL (dispatch picks the runtime tag, not an arbitrary sibling)"
@@ -448,7 +448,7 @@ composite Child1 extends Parent {
 composite Child2 extends Parent {
   procedure m(self: Child2) returns (r: int) opaque ensures r == 3 { r := 3 };
 }
-procedure u() opaque { var b: Parent := new Child2; var r: int := b#m(); assert r == 2 };"},
+procedure u() opaque { var b: Parent := new Child2; var r: int := b#m(); check r == 2 };"},
   -- MULTI-OUTPUT dispatched method (returns two values): a distinct dispatcher path
   -- (`.Assign` over a list of output targets) and tag-conditioned posts over both outputs.
   { name := "dispatch_multi_output", outcome := .verifies,
@@ -460,7 +460,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (a: int, b: int) opaque ensures a == 5 { a := 5; b := 6 };
 }
-procedure u() opaque { var o: Parent := new Child; assign var p: int, var q: int := o#m(); assert p == 5 };"},
+procedure u() opaque { var o: Parent := new Child; assign var p: int, var q: int := o#m(); check p == 5 };"},
 
   { name := "dispatch_multi_output_wrong", outcome := .failsExactly 1,
     why := "the multi-output dispatch returns the override's first value (5), not the parent's (1) — asserting the parent value must FAIL"
@@ -471,7 +471,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (a: int, b: int) opaque ensures a == 5 { a := 5; b := 6 };
 }
-procedure u() opaque { var o: Parent := new Child; assign var p: int, var q: int := o#m(); assert p == 1 };"},
+procedure u() opaque { var o: Parent := new Child; assign var p: int, var q: int := o#m(); check p == 1 };"},
   -- MULTI-ARG method whose ARGUMENT participates in the post: pins `restArgs` threading
   -- (self + 2 args forwarded in order) and positional Liskov param alignment over 3 inputs.
   { name := "dispatch_multiarg_in_post", outcome := .verifies,
@@ -483,7 +483,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, a: int, b: int) returns (r: int) opaque ensures r == a - b { r := a - b };
 }
-procedure u() opaque { var o: Parent := new Child; var r: int := o#m(3, 4); assert r == -1 };"},
+procedure u() opaque { var o: Parent := new Child; var r: int := o#m(3, 4); check r == -1 };"},
   { name := "dispatch_through_field", outcome := .verifies,
     why := "a composite field `h#p : Parent` holding a Child dispatches to Child.m on `h#p#m()` (r==2)"
     src := r"
@@ -494,7 +494,7 @@ composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
 composite Holder { var p: Parent }
-procedure u() opaque { var h: Holder := new Holder; h#p := new Child; var r: int := h#p#m(); assert r == 2 };"},
+procedure u() opaque { var h: Holder := new Holder; h#p := new Child; var r: int := h#p#m(); check r == 2 };"},
   -- TRANSITIVE dispatch: the overridden method is called from inside ANOTHER procedure's body
   -- (not the top-level test), so the call-site rewrite routes through the dispatcher as a
   -- non-top-level callee whose tag-conditioned posts the surrounding proof must consume.
@@ -508,7 +508,7 @@ composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
 procedure indirect(p: Parent) returns (r: int) opaque ensures r >= 0 { r := p#m() };
-procedure u() opaque { var b: Parent := new Child; var r: int := indirect(b); assert r >= 0 };"},
+procedure u() opaque { var b: Parent := new Child; var r: int := indirect(b); check r >= 0 };"},
   -- NON-OVERRIDDEN + OVERRIDDEN method coexisting in one family: `m` is overridden (gets a
   -- dispatcher + Liskov checker), `n` is not (takes the plain-lift path, no dispatcher). Both
   -- callable through a Parent-typed reference holding a Child.
@@ -522,7 +522,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
-procedure u() opaque { var b: Parent := new Child; var rm: int := b#m(); var rn: int := b#n(); assert rm == 2 && rn == 9 };"},
+procedure u() opaque { var b: Parent := new Child; var rm: int := b#m(); var rn: int := b#n(); check rm == 2 && rn == 9 };"},
   { name := "dispatch_reader_only", outcome := .verifies,
     why := "an overridden method that reads `self#x` into a local but writes nothing dispatches + verifies (heap-reader, not writer)"
     src := r"
@@ -532,7 +532,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r == 0 { var t: int := self#x; r := 0 };
 }
-procedure u() opaque { var c: Child := new Child; var b: Parent := c; var r: int := b#m(); assert r == 0 };"},
+procedure u() opaque { var c: Child := new Child; var b: Parent := c; var r: int := b#m(); check r == 0 };"},
   -- The complement of `mixed_modifies_dispatch_translates` above (writer parent, neutral override).
   { name := "dispatch_reverse_mixed_modifies", outcome := .verifies,
     why := "parent `modifies c` (writer), override empty body + no modifies (neutral, narrows the frame) — under global-heap each dispatcher branch is a statement, so the mixed writer/neutral family has no `Heap`-vs-void branch join and translates + verifies"
@@ -544,7 +544,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, c: Cell) opaque ensures true { };
 }
-procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); assert 1 == 1 };"},
+procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); check 1 == 1 };"},
 
   -- ===== Multiple-inheritance Liskov: refinement is checked against EVERY parent =====
   -- `findOverriddenParents` (CheckOverrideRefinement) emits a checker set per parent, so a
@@ -557,7 +557,7 @@ procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m
 composite A { var x: int  procedure m(self: A) returns (r: int) opaque ensures r >= 0 { r := 5 }; }
 composite B { var y: int  procedure m(self: B) returns (r: int) opaque ensures r <= 0 { r := -5 }; }
 composite C extends A, B { procedure m(self: C) returns (r: int) opaque ensures r == 5 { r := 5 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "diamond_override_refines_both_parents_ok", outcome := .verifies,
     why := "positive twin: a diamond override refining BOTH parents (`ensures r==5` implies A's `r>=0` and B's `r<=10`) must still VERIFY — the all-parents check must not over-reject"
@@ -565,7 +565,7 @@ procedure u() opaque { assert 1 == 1 };"},
 composite A { var x: int  procedure m(self: A) returns (r: int) opaque ensures r >= 0 { r := 5 }; }
 composite B { var y: int  procedure m(self: B) returns (r: int) opaque ensures r <= 10 { r := 5 }; }
 composite C extends A, B { procedure m(self: C) returns (r: int) opaque ensures r == 5 { r := 5 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- ===== Dispatch families the generator cannot lower are rejected with a CLEAN diagnostic =====
   -- (not an internal StrataBug). See `validateDispatchFamilies`.
@@ -579,7 +579,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, b: int) returns (r: int) opaque ensures r == 2 { r := 2 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "widening_throws_override_rejected", outcome := .rejectedExactly .userError,
     why := "an override that throws when the method it overrides does not must be REJECTED with a clean diagnostic: a call through the base cannot expect the exception, and the dispatcher has no exceptional exit to pass it on"
@@ -591,7 +591,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, b: int) returns (r: int) throws (e: Err) opaque { if b == 0 then { var ex: Err := new Err; throw ex }; r := 1 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "renamed_typaram_override_rejected", outcome := .rejectedExactly .userError,
     why := "a generic override that RENAMES its composite's type parameter (`SBox<U> extends Box<U>`) must be REJECTED cleanly — the dispatcher's scope carries the base's `T`, so the overrider's `U` names a parameter it cannot relate (a clean diagnostic, not an internal StrataBug)"
@@ -602,7 +602,7 @@ composite Box<T> { var v: T
 composite SBox<U> extends Box<U> {
   procedure get(self: SBox<U>) returns (r: U) opaque ensures true { r := self#v };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "concrete_override_of_generic_method_rejected", outcome := .rejectedExactly .userError,
     why := "a CONCRETE composite overriding a GENERIC parent's method (`IntBox extends Box<int>` with its own `get`) must be REJECTED cleanly — the generic `Box$get<T>` dispatcher's tag-test `self is IntBox` cannot be related to `Box<T>` at re-resolution (a clean diagnostic, not an internal StrataBug). Concrete composites may still INHERIT a generic parent's fields (see the concrete-child-of-a-monomorph cases in EndToEndTests/.../Composites/Inheritance); only OVERRIDING its dispatched method is unsupported."
@@ -613,7 +613,7 @@ composite Box<T> { var v: T
 composite IntBox extends Box<int> {
   procedure get(self: IntBox) returns (r: int) opaque ensures true { r := self#v };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   { name := "same_typaram_generic_override_ok", outcome := .verifies,
     why := "positive twin: a generic override repeating the base's type parameter verbatim (`SBox<T> extends Box<T>`) is the SUPPORTED shape and must VERIFY — the D3 rejection must only fire for renamed/concrete overrides of a generic method"
@@ -624,7 +624,7 @@ composite Box<T> { var v: T
 composite SBox<T> extends Box<T> {
   procedure get(self: SBox<T>) returns (r: T) opaque ensures true { r := self#v };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- An input-arity difference between same-name methods across an ancestry means they are
   -- Java OVERLOADS, not an override (`Child.m()` inherits `Parent.m(int)` and adds a
@@ -641,7 +641,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures true { r := 0 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- TWO OVERLOADED METHODS ON ONE COMPOSITE: `Base` declares `m(self)` and `m(self, a)`.
   -- Same-composite method-name overloading is a PRE-EXISTING unsupported shape, rejected at
@@ -660,7 +660,7 @@ composite Base { var x: int
   procedure m(self: Base) returns (r: int) opaque ensures r >= 0 { r := 1 };
   procedure m(self: Base, a: int) returns (r: int) opaque ensures r >= 0 { r := 1 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- RECEIVER-LESS (self-less) instance methods same-named across an ancestry. `sameNonSelfSignature`
   -- requires a first input (the receiver) on BOTH methods; a receiver-less method can never be
@@ -680,7 +680,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m() returns (r: int) opaque ensures r >= 0 { r := 2 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- Same overload shape, but the PARENT's contract references the parameter the no-arg
   -- sibling lacks (`ensures r >= a`). Because the two are NOT a family, no refinement
@@ -698,7 +698,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child) returns (r: int) opaque ensures r >= 0 { r := 0 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- An override that RENAMES a parameter its parent's `modifies` frame references. The
   -- refinement post-checker re-expresses the parent contract in the child's parameter names;
@@ -718,7 +718,7 @@ composite Parent { var x: int
 composite Child extends Parent {
   procedure m(self: Child, d: Cell) opaque ensures true modifies d { };
 }
-procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); assert 1 == 1 };"},
+procedure u() opaque { var b: Parent := new Child; var cc: Cell := new Cell; b#m(cc); check 1 == 1 };"},
 
   -- OVERLOAD-NOT-OVERRIDE (same NON-`self` param type, i.e. a genuine override) vs a true
   -- OVERLOAD (different non-`self` param type across an ancestry). Family membership is by
@@ -734,7 +734,7 @@ composite AAc { }
 composite BBc extends AAc { }
 composite BaseXc { procedure val(self: BaseXc, b: BBc) returns (r: int) opaque ensures r == 0 { r := 0 }; }
 composite SubXc extends BaseXc { procedure val(self: SubXc, a: AAc) returns (r: int) opaque ensures r == 42 { r := 42 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- INCOMPATIBLE-param overload (unrelated composites `Pp`/`Qq`): as an overload it is not a
   -- dispatch family, so no dispatcher is built from the mismatched param lists and each method
@@ -747,7 +747,7 @@ composite Pp { }
 composite Qq { }
 composite BaseXf { procedure val(self: BaseXf, b: Pp) returns (r: int) opaque ensures r == 0 { r := 0 }; }
 composite SubXf extends BaseXf { procedure val(self: SubXf, a: Qq) returns (r: int) opaque ensures r == 0 { r := 0 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- TVAR-AS-WILDCARD BOUNDARY (the subtle case). A genuine generic override that RENAMES
   -- its type parameter AND carries a non-`self` param typed by it (`Box<T>.put(x:T)` vs
@@ -766,7 +766,7 @@ composite Box<T> { var v: T
 composite SBox<U> extends Box<U> {
   procedure put(self: SBox<U>, x: U) returns (r: U) opaque ensures true { r := x };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- Positive twin of the boundary: the SAME shape with the type parameter kept verbatim
   -- (`SBox<T> extends Box<T>`, `put(x:T)`) is the supported generic override and must
@@ -780,7 +780,7 @@ composite Box<T> { var v: T
 composite SBox<T> extends Box<T> {
   procedure put(self: SBox<T>, x: T) returns (r: T) opaque ensures true { r := x };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- CONCRETE OVERRIDE with a type-var-typed param — THE soundness case for tvar-as-wildcard.
   -- `IntBox extends Box<int>` overriding `Box<T>.put(x:T)` with `put(x:int)`: the base's
@@ -802,7 +802,7 @@ composite Box<T> { var v: T
 composite IntBox extends Box<int> {
   procedure put(self: IntBox, x: int) returns (r: int) opaque ensures r == 0 - 5 { r := 0 - 5 };
 }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- EXTERNAL-IN-FAMILY guard: an `external` (body-less) base method overridden by a descendant
   -- with a real body. The dispatcher has no `$impl` to fall through to for the external base, so
@@ -816,7 +816,7 @@ procedure u() opaque { assert 1 == 1 };"},
     src := r"
 composite BaseE { procedure val(self: BaseE) returns (r: int) external; }
 composite SubE extends BaseE { procedure val(self: SubE) returns (r: int) opaque ensures r == 42 { r := 42 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- OUTPUT-SIGNATURE guard, COVARIANT RETURN (the sound case): an override returning a SUBTYPE
   -- of the base's return (`Dog <: Animal`) IS a lowerable, sound refinement — the base-typed
@@ -830,7 +830,7 @@ composite Animal { var a: int }
 composite Dog extends Animal { var d: int }
 composite Base { procedure m(self: Base) returns (r: Animal) opaque ensures true { r := new Animal }; }
 composite Sub extends Base { procedure m(self: Sub) returns (r: Dog) opaque ensures true { r := new Dog }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- An override returning a SUPERtype of the base's return is a type error (OVERRIDE-TYPES).
   { name := "override_return_supertype_rejected", outcome := .rejectedExactly .userError,
@@ -840,7 +840,7 @@ composite Animal2 { var a: int }
 composite Dog2 extends Animal2 { var d: int }
 composite Base2 { procedure m(self: Base2) returns (r: Dog2) opaque ensures true { r := new Dog2 }; }
 composite Sub2 extends Base2 { procedure m(self: Sub2) returns (r: Animal2) opaque ensures true { r := new Animal2 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- So is one returning an unrelated type.
   { name := "override_return_unrelated_type_rejected", outcome := .rejectedExactly .userError,
@@ -848,15 +848,15 @@ procedure u() opaque { assert 1 == 1 };"},
     src := r"
 composite BaseU { procedure m(self: BaseU) returns (r: int) opaque ensures true { r := 0 }; }
 composite SubU extends BaseU { procedure m(self: SubU) returns (r: bool) opaque ensures true { r := true }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- An override with an output its base lacks is refused by the output-signature guard.
   { name := "override_output_arity_mismatch_rejected", outcome := .rejectedExactly .userError,
     why := "`Base.m` returns nothing, `Sub.m` returns `r: int`"
     src := r"
-composite BaseArity { procedure m(self: BaseArity, x: int) opaque { assert true }; }
+composite BaseArity { procedure m(self: BaseArity, x: int) opaque { check true }; }
 composite SubArity extends BaseArity { procedure m(self: SubArity, x: int) returns (r: int) opaque { r := 0 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- COVARIANT return admitted by the output-signature guard, WITH A CONSTRAINING PARENT POST
   -- over the returned value (not `ensures true`). The two `override_covariant_*_return_ok`
@@ -873,7 +873,7 @@ composite AnimalC { var a: int }
 composite DogC extends AnimalC { var d: int }
 composite BaseC { procedure m(self: BaseC) returns (r: AnimalC) opaque ensures r#a >= 0 { r := new AnimalC; r#a := 1 }; }
 composite SubC extends BaseC { procedure m(self: SubC) returns (r: DogC) opaque ensures r#a >= 0 { r := new DogC; r#a := 1 }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- MUST-FAIL twin of the above: the child's covariant `Dog` return carries a WEAKER post
   -- (`ensures true`) that does not re-establish the parent's `r#a >= 0`. The Liskov
@@ -887,7 +887,7 @@ composite AnimalW { var a: int }
 composite DogW extends AnimalW { var d: int }
 composite BaseW { procedure m(self: BaseW) returns (r: AnimalW) opaque ensures r#a >= 0 { r := new AnimalW; r#a := 1 }; }
 composite SubW extends BaseW { procedure m(self: SubW) returns (r: DogW) opaque ensures true { r := new DogW }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- An output that fits the base's only through an implicit cast, under a parent post that reads
   -- it, is refused cleanly.
@@ -897,7 +897,7 @@ procedure u() opaque { assert 1 == 1 };"},
 composite C { var v: int }
 composite Base { procedure mk(self: Base) returns (r: C) opaque ensures r#v >= 0 { r := new C; r#v := 1 }; }
 composite Sub extends Base { procedure mk(self: Sub) returns (r: NullableRef<C>) opaque ensures true { r := Null() }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- COVARIANT return where the child returns a GENERIC instantiation that extends the base's
   -- bare-composite return (`Box<int> <: Animal`, via `composite Box<T> extends Animal`). The
@@ -912,7 +912,7 @@ composite Animal3 { var a: int }
 composite Box3<T> extends Animal3 { var v: T }
 composite Base3 { procedure m(self: Base3) returns (r: Animal3) opaque ensures true { r := new Animal3 }; }
 composite Sub3 extends Base3 { procedure m(self: Sub3) returns (r: Box3<int>) opaque ensures true { r := new Box3<int> }; }
-procedure u() opaque { assert 1 == 1 };"},
+procedure u() opaque { check 1 == 1 };"},
 
   -- TYPE-ARGUMENT-AMBIGUOUS DIAMOND: `D<X>` inherits the generic `GBaseD`'s method through TWO
   -- parents that fix `GBaseD`'s type argument DIFFERENTLY (`MidBD → GBaseD<bool>`, `LGD<X> →
@@ -929,7 +929,7 @@ composite GBaseD<T> { procedure get(self: GBaseD<T>) returns (r: T) opaque ensur
 composite MidBD extends GBaseD<bool> { }
 composite LGD<X> extends GBaseD<X> { }
 composite D<X> extends MidBD, LGD<X> { }
-procedure u() opaque { var d: D<int> := new D<int>; var g: int := d#get(); assert 1 == 1 };"},
+procedure u() opaque { var d: D<int> := new D<int>; var g: int := d#get(); check 1 == 1 };"},
 
   { name := "inherited_generic_diamond_disambiguated_by_upcast_ok", outcome := .verifies,
     why := "positive twin: upcasting the ambiguous `D<int>` to a specific `GBaseD<int>` slot collapses it to one view, so the inherited `get` binds `T := int` and VERIFIES — the disambiguation the rejection message points at"
@@ -938,7 +938,7 @@ composite GBaseD<T> { procedure get(self: GBaseD<T>) returns (r: T) opaque ensur
 composite MidBD extends GBaseD<bool> { }
 composite LGD<X> extends GBaseD<X> { }
 composite D<X> extends MidBD, LGD<X> { }
-procedure u() opaque { var d: D<int> := new D<int>; var b: GBaseD<int> := d; var g: int := b#get(); assert 1 == 1 };"},
+procedure u() opaque { var d: D<int> := new D<int>; var b: GBaseD<int> := d; var g: int := b#get(); check 1 == 1 };"},
 
   -- The ambiguous diamond reached through a POLY caller's body: `outer<S>(d: D<S>)` forwards its
   -- `d` into `innerD(d)`, so the ambiguous receiver flows through a proc that is itself cloned per
@@ -955,7 +955,7 @@ composite LGD2<X> extends GBaseD2<X> { }
 composite D2<X> extends MidBD2, LGD2<X> { }
 procedure innerD<T>(p: GBaseD2<T>) returns (r: T) opaque ensures true { r := p#v };
 procedure outerD<S>(d: D2<S>) returns (r: S) opaque ensures true { r := innerD(d) };
-procedure u() opaque { var d: D2<int> := new D2<int>; var g: int := outerD(d); assert 1 == 1 };"},
+procedure u() opaque { var d: D2<int> := new D2<int>; var g: int := outerD(d); check 1 == 1 };"},
 
   -- ORDER-INDEPENDENCE of the deferral: like the case above but the two CONCRETE-conflicting parents
   -- (`GBaseD3<int>`, `GBaseD3<bool>`) are listed BEFORE the abstract `LGD3<X>`. The deferral must key on
@@ -973,7 +973,7 @@ composite LGD3<X> extends GBaseD3<X> { }
 composite D3<X> extends P1D3, P2D3, LGD3<X> { }
 procedure innerD3<T>(p: GBaseD3<T>) returns (r: T) opaque ensures true { r := p#v };
 procedure outerD3<S>(d: D3<S>) returns (r: S) opaque ensures true { r := innerD3(d) };
-procedure u() opaque { var d: D3<string> := new D3<string>; var g: string := outerD3(d); assert 1 == 1 };"},
+procedure u() opaque { var d: D3<string> := new D3<string>; var g: string := outerD3(d); check 1 == 1 };"},
 
   -- The positive twin of `inherited_generic_diamond_through_poly_caller_rejected`.
   { name := "inherited_generic_diamond_through_poly_caller_at_agreeing_args_ok", outcome := .verifies,
@@ -985,7 +985,7 @@ composite LGD2<X> extends GBaseD2<X> { }
 composite D2<X> extends MidBD2, LGD2<X> { }
 procedure innerD<T>(p: GBaseD2<T>) returns (r: T) opaque ensures true { r := p#v };
 procedure outerD<S>(d: D2<S>) returns (r: S) opaque ensures true { r := innerD(d) };
-procedure u() opaque { var d: D2<bool> := new D2<bool>; var g: bool := outerD(d); assert 1 == 1 };"} ]
+procedure u() opaque { var d: D2<bool> := new D2<bool>; var g: bool := outerD(d); check 1 == 1 };"} ]
 
 /-- Run one corpus case by name — the single-case entry point each generated child
     module calls. The corpus source lives only in this file; a child carries just the

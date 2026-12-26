@@ -20,18 +20,18 @@ open Lambda Core
 /-- Strip the leading universal binders of `ax`, opening each as the free variable
 of the given name and type, outermost binder first. -/
 private def openBinders :
-    List (String × LMonoTy) → LExpr CoreLParams.mono → Option (LExpr CoreLParams.mono)
+    List (String × LMonoTy) → Core.CoreExpr → Option (Core.CoreExpr)
   | [], e => some e
   | (x, ty) :: rest, .quant _ .all _ _ _ body =>
     (openBinders rest body).map (·.varOpen rest.length (⟨x, ()⟩, some ty))
   | _, _ => none
 
 /-- The operator and the free-variable arguments of a call, if `e` is one. -/
-private def callOf (e : LExpr CoreLParams.mono) : Option (String × List String) :=
+private def callOf (e : LExprM CoreLParams) : Option (String × List String) :=
   match getLFuncCall e with
   | (.op _ o _, args) =>
-    (args.mapM fun (a : LExpr CoreLParams.mono) => match a with
-      | .fvar _ x _ => some x.name
+    (args.mapM fun (a : LExprM CoreLParams) => match a with
+      | .read _ x _ => some x.name
       | _ => none).map (o.name, ·)
   | _ => none
 

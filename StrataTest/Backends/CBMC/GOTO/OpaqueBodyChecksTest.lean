@@ -22,7 +22,7 @@ private def genericOpaquePgm : String :=
 
 procedure k<a> (x : a)
 opaque {
-  assert [kbody]: false;
+  check [kbody]: false;
 };
 procedure main ()
 {
@@ -60,7 +60,7 @@ function isEmp<a> (s : Sequence a) : bool {
 }
 procedure main ()
 {
-  assert [e]: isEmp(Sequence.empty<int>());
+  check [e]: isEmp(Sequence.empty<int>());
 };
 "
 
@@ -78,7 +78,7 @@ const c : int;
 
 procedure g ()
 opaque {
-  assert [gbody]: false;
+  check [gbody]: false;
 };
 procedure main ()
 spec {
@@ -130,7 +130,7 @@ procedure main ()
 };
 "
 
-/-- info: runProgram: cannot apply statement-level transform to CFG body (procedure 'c') -/
+/-- info: cannot inline procedure with CFG body into structured code -/
 #guard_msgs in
 #eval do
   let p ← IO.ofExcept (← Strata.Test.CoreReparse.parseAndTranslate polyRecursionPgm)
@@ -140,9 +140,10 @@ procedure main ()
     | .ok () => IO.println "exported"
 
 
-/-- An opaque `c` whose body is a CFG, called from `main`: the export checks an opaque body
-    through a copy inlined into structured code, which a CFG body cannot be, so it fails and
-    names `c`, rather than leaving `c`'s postcondition unchecked. -/
+/-- An opaque `c` whose body is a CFG, called from `main`: inlining folds a callee only into
+    structured code, so the copy that checks `c`'s body is a GOTO function of its own,
+    `c$checked`, which `main` calls and which asserts `c`'s postcondition `cpost` where it
+    finishes. -/
 private def opaqueCfgPgm : String :=
 "program Core;
 
@@ -159,14 +160,26 @@ procedure main ()
 };
 "
 
-/-- info: GOTO export: procedure 'c' has a CFG body, which the export checks through a structured copy, so it cannot check that body -/
-#guard_msgs in
+#guard_msgs (drop info) in
 #eval do
   let p ← IO.ofExcept (← Strata.Test.CoreReparse.parseAndTranslate opaqueCfgPgm)
   IO.FS.withTempDir fun dir => do
-    match ← (Strata.inlineCoreToGotoFiles p (dir / "out").toString).toBaseIO with
-    | .error e => IO.println e
-    | .ok () => IO.println "exported"
+    let base := (dir / "out").toString
+    match ← (Strata.inlineCoreToGotoFiles p base).toBaseIO with
+    | .error e => throw (IO.userError e)
+    | .ok () =>
+      let g : Lean.Json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{base}.goto.json"))
+      let fns : List Lean.Json := match g.getObjValD "functions" with
+        | Lean.Json.arr fs => fs.toList
+        | _ => []
+      let named (n : String) : Option Lean.Json :=
+        fns.find? (·.getObjValD "name" == Lean.Json.str n)
+      let some copy := named "c$checked" | throw (IO.userError "no function c$checked")
+      unless ((toString copy).splitOn "cpost").length > 1 do
+        throw (IO.userError "c$checked does not assert cpost")
+      let some main := named "main" | throw (IO.userError "no function main")
+      unless ((toString main).splitOn "c$checked").length > 1 do
+        throw (IO.userError "main does not call c$checked")
 
 /-- A parameterless entry named `__main__` that reaches no opaque body is exported as it is, as a
     parameterless `main` is: the GOTO program holds no check copy (`$checked`). -/
@@ -176,7 +189,7 @@ private def plainDunderMainPgm : String :=
 procedure __main__ ()
 {
   var x : int := 1;
-  assert [xone]: x == 1;
+  check [xone]: x == 1;
 };
 "
 
@@ -210,7 +223,7 @@ procedure main ()
 {
   var x : int;
   call g(out x);
-  assert [mainassert]: x == 1;
+  check [mainassert]: x == 1;
 };
 "
 
@@ -218,5 +231,67 @@ procedure main ()
 #eval do
   let r ← gotoAsserts brokenOpaquePostPgm "gpost"
   unless r == (2, true) do throw (IO.userError s!"unexpected result {r}")
+
+/-- A `main` that reaches the opaque `helper`, called by a later `__main__`: the export's new
+    `main` takes the old one's place, so `__main__` still calls an earlier procedure, and the
+    GOTO program holds the check of `helper`'s postcondition `hpost`. -/
+private def dunderMainCallsMainPgm : String :=
+"program Core;
+
+procedure helper (out r : int)
+spec {
+  ensures [hpost]: r == 1;
+} opaque {
+  r := 1;
+};
+procedure main ()
+{
+  var x : int;
+  call helper(out x);
+};
+procedure __main__ ()
+{
+  call main();
+};
+"
+
+#guard_msgs (drop info) in
+#eval do
+  let r ← gotoAsserts dunderMainCallsMainPgm "hpost"
+  unless r == (1, true) do throw (IO.userError s!"unexpected result {r}")
+
+/-- As `dunderMainCallsMainPgm`, with `main` in a procedure block whose later member `aux` the
+    opaque `helper` calls: the copy of `helper` and its check join `main`'s block, so the copy
+    may call `aux`, as `helper` does. -/
+private def mainInBlockPgm : String :=
+"program Core;
+
+rec procedure main ()
+{
+  var x : int;
+  call helper(out x);
+}
+procedure helper (out r : int)
+spec {
+  ensures [hpost]: r == 1;
+} opaque {
+  call aux(out r);
+}
+procedure aux (out r : int)
+spec {
+  ensures [auxpost]: r == 1;
+} {
+  r := 1;
+};
+procedure __main__ ()
+{
+  call main();
+};
+"
+
+#guard_msgs (drop info) in
+#eval do
+  let r ← gotoAsserts mainInBlockPgm "hpost"
+  unless r == (1, true) do throw (IO.userError s!"unexpected result {r}")
 
 end

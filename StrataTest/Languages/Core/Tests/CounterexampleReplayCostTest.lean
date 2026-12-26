@@ -42,7 +42,7 @@ spec { requires [nK]: n == 9; }
     invariant int.le(0, i)
     invariant int.le(i, n)
   {
-    assert [bad]: i != 8;
+    check [bad]: i != 8;
     i := int.add(i, 1);
   }
 };
@@ -61,7 +61,7 @@ spec { requires [nK]: n == 50; }
     invariant int.le(0, i)
     invariant int.le(i, n)
   {
-    assert [bad]: i != 49;
+    check [bad]: i != 49;
     i := int.add(i, 1);
   }
 };
@@ -80,7 +80,7 @@ spec { requires [nK]: n == 100; }
     invariant int.le(0, i)
     invariant int.le(i, n)
   {
-    assert [bad]: i != 99;
+    check [bad]: i != 99;
     i := int.add(i, 1);
   }
 };
@@ -99,7 +99,7 @@ spec { requires [nK]: n == 300; }
     invariant int.le(0, i)
     invariant int.le(i, n)
   {
-    assert [bad]: i != 299;
+    check [bad]: i != 299;
     i := int.add(i, 1);
   }
 };

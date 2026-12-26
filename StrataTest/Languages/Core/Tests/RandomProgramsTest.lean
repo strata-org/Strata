@@ -42,6 +42,7 @@ def cmdNoMd : Command → Command
     | .init x ty e _ => .init x ty e #[]
     | .set x e _ => .set x e #[]
     | .assert l e _ => .assert l e #[]
+    | .check l e _ => .check l e #[]
     | .assume l e _ => .assume l e #[]
     | .cover l e _ => .cover l e #[])
   | c => c
@@ -118,11 +119,11 @@ def illFormed (first count : Nat) (full := false) : IO (List (Nat × String)) :=
 
 procedure p0 (a : bool)
 {
-  assert [a0]: a;
+  check [a0]: a;
 };
 procedure p1 (a : bool, b : int)
 {
-  assert [a1]: int.le(b, b);
+  check [a1]: int.le(b, b);
 };
 -/
 #guard_msgs in
@@ -159,6 +160,7 @@ partial def stmtKinds : Statement → List String
   | .set _ e _ => "set" :: exprKinds e
   | .havoc _ _ => ["havoc"]
   | .assert _ e _ => "assert" :: exprKinds e
+  | .check _ e _ => "check" :: exprKinds e
   | .assume _ (.const _ (.boolConst false)) _ => ["assume false"]
   | .assume _ e _ => "assume" :: exprKinds e
   | .ite (.det (.const _ (.boolConst _))) t f _ => "if on a constant" :: (t ++ f).flatMap stmtKinds
@@ -186,7 +188,7 @@ def missingKinds : List String :=
   let ops := [intAddOp, intSubOp, intMulOp, intNegOp, intDivOp, intModOp, intDivTOp, intModTOp,
     intLtOp, intLeOp, intGtOp, intGeOp, boolNotOp, boolAndOp, boolOrOp, boolImpliesOp,
     boolEquivOp].filterMap fun | .op _ o _ => some o.name | _ => none
-  (["init", "init without a value", "set", "havoc", "assert", "assume", "assume false", "if",
+  (["init", "init without a value", "set", "havoc", "check", "assume", "assume false", "if",
     "if on a constant", "if nondeterministic", "block", "exit", "ite", "=="] ++ ops).filter
     (!seen.contains ·)
 
@@ -231,11 +233,10 @@ def fullKinds (q : Procedure) : List String :=
     else "output named like an input" :: twoTypes o
   let order := if (q.header.outputs.dropWhile (!own ·)).any inout then ["output before inout"]
     else []
-  let transfer : Imperative.DetTransferCmd String Expression → String
+  let transfer : Imperative.TransferCmd String Expression → String
     | .finish _ => "return"
     | .condGoto (.const _ (.boolConst true)) l l' _ => if l == l' then "goto" else "branch"
-    | .condGoto (.fvar _ x _) .. =>
-      if x.name.startsWith nondetChoicePrefix then "goto a, b" else "branch"
+    | .nondetGoto .. => "goto a, b"
     | _ => "branch"
   let body := match q.body with
     | .structured _ o => ["structured", if o then "opaque" else "transparent"]
@@ -248,7 +249,7 @@ def fullKinds (q : Procedure) : List String :=
     q.spec.postconditions.map (clause "postcondition")
   let covers := (bodyCmds q.body).filterMap fun | .cmd (.cover ..) => some "cover" | _ => none
   let selfUpdates := (bodyCmds q.body).filterMap fun
-    | .cmd (.set x (.det e@(.app _ (.app _ (.app _ u (.fvar _ y _)) _) _)) _) =>
+    | .cmd (.set x (.det e@(.app _ (.app _ (.app _ u (.read _ y _)) _) _)) _) =>
       if y == x && u == coreOpExpr (.map .Update) then some e else none
     | _ => none
   let lookupKeyed (e : Expression.Expr) : Option String :=

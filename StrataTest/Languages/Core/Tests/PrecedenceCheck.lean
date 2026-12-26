@@ -25,15 +25,15 @@ function foo(a : bool, b : bool, c : bool, d : bool) : bool {
 procedure TestFoo () {
   var a : bool, b : bool, c : bool, d : bool, imp_expr : bool, foo_expr : bool;
 
-  assert [implies_and_eq_not_or_1]: (((a ==> b) && (c ==> d)) == foo(a, b, c, d));
+  check [implies_and_eq_not_or_1]: (((a ==> b) && (c ==> d)) == foo(a, b, c, d));
 
   imp_expr := ((a ==> b) && (c ==> d));
   foo_expr := foo(a, b, c, d);
 
-  assert [implies_and_eq_not_or_2]: (imp_expr == foo_expr);
-  assert [implies_and_eq_not_or_3]: (imp_expr == foo(a, b, c, d));
-  assert [implies_and_eq_not_or_4]: (((a ==> b) && (c ==> d)) == foo_expr);
-  assert [implies_equiv]: (a ==> b) <==> ((!a) || b);
+  check [implies_and_eq_not_or_2]: (imp_expr == foo_expr);
+  check [implies_and_eq_not_or_3]: (imp_expr == foo(a, b, c, d));
+  check [implies_and_eq_not_or_4]: (((a ==> b) && (c ==> d)) == foo_expr);
+  check [implies_equiv]: (a ==> b) <==> ((!a) || b);
 };
 
 #end

@@ -26,7 +26,7 @@ procedure newsAreNotEqual()
 {
   var c: Container := new Container;
   var d: Container := new Container;
-  assert c != d
+  check c != d
 };
 
 procedure simpleAssign()
@@ -45,10 +45,10 @@ procedure simpleAssign()
   c#boolValue := true;
   c#stringValue := "hello";
 
-  assert c#intValue == 2;
-  assert c#realValue == 3.0;
-  assert c#boolValue == true;
-  assert c#stringValue == "hello"
+  check c#intValue == 2;
+  check c#realValue == 3.0;
+  check c#boolValue == true;
+  check c#stringValue == "hello"
 };
 
 procedure updatesAndAliasing()
@@ -66,14 +66,14 @@ procedure updatesAndAliasing()
   var initialCValue: int := c#intValue;
   var initialDValue: int := d#intValue;
   d#intValue := d#intValue + 1;
-  assert initialCValue == c#intValue;
+  check initialCValue == c#intValue;
   c#intValue := c#intValue + 1;
-  assert initialCValue + 1 == c#intValue;
-  assert initialDValue + 1 == d#intValue;
+  check initialCValue + 1 == c#intValue;
+  check initialDValue + 1 == d#intValue;
 
   var dAlias: Container := d;
   dAlias#intValue := dAlias#intValue + 1;
-  assert dAlias#intValue == d#intValue
+  check dAlias#intValue == d#intValue
 };
 
 procedure subsequentHeapMutations()
@@ -85,7 +85,7 @@ procedure subsequentHeapMutations()
 
   // The additional parenthesis on the next line are needed to let the parser succeed. Joe, any idea why this is needed?
   var sum: int := ((c#intValue := 1) + c#intValue) + (c#intValue := 2);
-  assert sum == 4
+  check sum == 4
 };
 
 procedure implicitEquality()
@@ -98,7 +98,7 @@ procedure implicitEquality()
   c#intValue := 1;
   d#intValue := 2;
   if c#intValue == d#intValue then {
-    assert c == d
+    check c == d
   } else {
     // Somehow we can't prove this here
     // assert c != d;
@@ -128,8 +128,8 @@ procedure sameFieldNameDifferentType()
   a#intValue := 1;
   b#intValue := true;
 
-  assert a#intValue == 1;
-  assert b#intValue
+  check a#intValue == 1;
+  check b#intValue
 };
 
 datatype Color {
@@ -150,10 +150,10 @@ procedure datatypeField()
 {
   var p: Pixel := new Pixel;
   p#color := Red();
-  assert Color..isRed(p#color);
+  check Color..isRed(p#color);
   p#color := Blue();
-  assert Color..isBlue(p#color);
-  assert !Color..isRed(p#color)
+  check Color..isBlue(p#color);
+  check !Color..isRed(p#color)
 };
 
 // Following test-cases can't be run because Core procedures are not transparent.
@@ -193,9 +193,9 @@ procedure heapModifyingMultipleReturnCaller()
   var c: Container := new Container;
   var y: int;
   assign var x: int, y, var z: int := modifyHeapAndReturnMultiple(c);
-  assert x == 1;
-  assert y == 2;
-  assert z == 3
+  check x == 1;
+  check y == 2;
+  check z == 3
 };
 
 procedure fieldAssignsFromHeapModifyingMultipleReturnCaller()
@@ -205,9 +205,9 @@ procedure fieldAssignsFromHeapModifyingMultipleReturnCaller()
   var y: int;
   assign var w: int, y, var z: int := modifyHeapAndReturnMultiple(c);
   c#intValue := w;
-  assert c#intValue == 1;
-  assert y == 2;
-  assert z == 3
+  check c#intValue == 1;
+  check y == 2;
+  check z == 3
 };
 
 procedure fieldTargetInMultiAssign()
@@ -216,8 +216,8 @@ procedure fieldTargetInMultiAssign()
   var c: Container := new Container;
   var y: int;
   assign c#intValue, y, var z: int := modifyHeapAndReturnMultiple(c);
-  assert c#intValue == 1;
-  assert y == 2;
-  assert z == 3
+  check c#intValue == 1;
+  check y == 2;
+  check z == 3
 };
 #end

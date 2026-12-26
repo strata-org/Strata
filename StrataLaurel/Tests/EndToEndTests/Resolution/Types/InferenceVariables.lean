@@ -102,8 +102,8 @@ procedure owners() opaque {
 //             ^^^^^^ error: cannot infer type argument 'T' of 'zero': annotate the variable or output it is assigned to with a concrete type
   var r: bool := same2(nope, setEmpty());
 //                     ^^^^ error: Resolution failed: 'nope' is not defined
-  assert Non() == <?>
-//       ^^^^^ error: cannot infer type argument 'T' of 'Opt': annotate the variable or output it is assigned to with a concrete type
+  check Non() == <?>
+//      ^^^^^ error: cannot infer type argument 'T' of 'Opt': annotate the variable or output it is assigned to with a concrete type
 };
 #end
 

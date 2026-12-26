@@ -65,7 +65,7 @@ private theorem cfgStepCmd_hCmd [InterpLangBool P]
     (π : String → Option (Procedure P (CmdExt P) Hdr))
     (F : P.Factory)
     (hprocs : ProcsOk π) (hfac : FactoryWF (P := P) F) (hEval : BoundedEvalSoundAt P F) (d : Nat) :
-    ∀ fuel (g : CFG l (DetBlock l (CmdExt P) P)) t c cs tr (ρ : IEnv P) σ' cfgr st st',
+    ∀ fuel (g : CFG l (BasicBlock l (CmdExt P) P)) t c cs tr (ρ : IEnv P) σ' cfgr st st',
       RStore.Denoting F ρ.store.get → ρ.factory = InterpLang.rfactory F →
       CFGCfgInv π F (.inBlock g t (c :: cs) tr (ρ.abs F)) →
       obs.run (cfgStepCmd π d fuel ρ.factory ρ.store c) cfgr st = (.ok σ', st') →

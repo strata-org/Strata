@@ -238,7 +238,8 @@ theorem Procedure.outputAsPredicate_of_run (π : String → Option Procedure) {p
     entry than the contract's precondition does (for instance, that the frame binds no reserved
     name), which a caller knows of the frames its calls build but the callee's contract does not
     give.  The callee's triple is read over its own factory, so `factory` is the callee's
-    `p.factoryBeforeProcedure`: `Procedure.contractStep_of_contract` asks for the gate at the
+    `p.factoryBeforeProcedure` from the base factory its contract is read over:
+    `Procedure.contractStep_of_contract` asks for the gate at the
     restriction of the call's runtime factory to it.  For a structured callee of a well-typed
     program it follows from the typing (`CallElim.initEnvWFHoldsAtEntry_of_wellTyped`). -/
 @[expose] def Procedure.InitEnvWFHoldsAtEntry (params : InitEnvWFParams)
@@ -490,7 +491,7 @@ theorem Procedure.call_of_contract_of_extends (p : Core.Program) (params : InitE
   | @call_abstract_sem _ σO _ _ cproc _ _ _ _ σAO hcproc hab hcallentry hhavoc hcallexit =>
     obtain ⟨hcontractPre, -⟩ := hentry ρ₀ cproc _ hpre hwf hcproc hcallentry
     have hout : Procedure.outputAsPredicate cproc { store := σO, factory := ρ₀.factory } :=
-      fun id ty hmem => sortAt_of_havocVars hhavoc id ty (hcontractPre.2.2.2.2 id ty hmem)
+      fun id ty hmem => sortAt_of_havocVars hhavoc id ty (hcontractPre.2.2.2.2.1 id ty hmem)
     have hvalidA :
         Trace.AssertionsValid Expression I
           (Calls.preconditionEvents ρ₀.factory σAO md cproc.spec.preconditions) :=
@@ -582,7 +583,8 @@ postcondition assertions where the body's assumptions hold; the postconditions t
 assumes are among those the call assumes. -/
 
 /-- **A call related to its contract.**  Suppose the callee named `procName` meets its
-    `contractTriple`, and its body writes only what its frame allows from the entries its gate
+    `contractTriple`, read over the factory its preceding declarations extend from `base`, and
+    its body writes only what its frame allows from the entries its gate
     admits (`hframe`).  Suppose also that at every entry the call builds, the `old` snapshots,
     the typing of the formals, the axioms before the callee and, at the call's runtime factory
     restricted to the callee's factory (`Lambda.ModeledFactory.restrictTo`), the gate of the
@@ -599,11 +601,12 @@ assumes are among those the call assumes. -/
 theorem Procedure.contractStep_of_contract (p : Core.Program) (params : InitEnvWFParams)
     (procName : String) {tyArgs : Option (List Expression.Ty)}
     (callArgs : List (Imperative.CallArg Expression)) (md : Imperative.MetaData Expression)
-    (hcontract : Procedure.contractTriple p params procName)
+    {base : Lambda.Factory CoreLParams}
+    (hcontract : Procedure.contractTriple p params procName base)
     (hframe : ∀ proc,
       Calls.typeInstantiatedCallee p.findProcByString? procName tyArgs = some proc →
       Procedure.bodyFrameFrom params p.findProcByString? proc)
-    {F : Lambda.Factory CoreLParams} (hext : (p.factoryBeforeProcedure procName).Extends F)
+    {F : Lambda.Factory CoreLParams} (hext : (p.factoryBeforeProcedure procName base).Extends F)
     {fac : Expression.Factory} {σ σ' : CoreStore} {evs : Trace Expression}
     (hfac : fac.factory = F)
     (hval : WellFormedSemanticEvalVal (P := Expression) fac) (hσ : WellFormedStore σ fac)
@@ -614,7 +617,7 @@ theorem Procedure.contractStep_of_contract (p : Core.Program) (params : InitEnvW
         Procedure.inputAsPredicate proc { store := σAO, factory := fac } ∧
         Procedure.outputAsPredicate proc { store := σAO, factory := fac } ∧
         Procedure.Body.GateHolds params proc.body
-          { store := σAO, factory := fac.restrictTo (p.factoryBeforeProcedure procName) } ∧
+          { store := σAO, factory := fac.restrictTo (p.factoryBeforeProcedure procName base) } ∧
         Core.Specification.AxiomsBeforeProcedureDecl procName p
           { store := σAO, factory := fac })
     (hstep : EvalCommandE p.findProcByString? fac σ
@@ -622,7 +625,7 @@ theorem Procedure.contractStep_of_contract (p : Core.Program) (params : InitEnvW
     ∃ evs', EvalCmdExtContractE p.findProcByString? fac σ
         (Imperative.CmdExt.call procName tyArgs callArgs md) σ' evs' ∧
       Trace.ImpliesReachabilityAndAssertValidityPerWorld (DenoteBasedInterp F) evs evs' := by
-  let Fn := p.factoryBeforeProcedure procName
+  let Fn := p.factoryBeforeProcedure procName base
   let I := DenoteBasedInterp F
   let In := DenoteBasedInterp Fn
   obtain ⟨cproc₀, hcproc₀, hinsts⟩ := hcontract
@@ -666,7 +669,8 @@ theorem Procedure.contractStep_of_contract (p : Core.Program) (params : InitEnvW
         (Calls.preconditionEvents fac σAO md cproc.spec.preconditions) →
         Procedure.contractPre Fn cproc { store := σAO, factory := φ fac } := by
       intro w hw
-      refine ⟨fun label check hmem => ?_, hfac', hold, hin, hout⟩
+      refine ⟨fun label check hmem => ?_, hfac', hold, hin, hout,
+        Core.CallEntry.domIn_entryScope hcallentry⟩
       refine (Procedure.checkAsPredicate_restrictTo_iff hext hfac σAO label check).2
         fun w' => ?_
       have h := hw _ (Calls.assume_mem_assertThenAssumeEvents (assumeMd := id) hmem)
@@ -864,7 +868,7 @@ theorem Procedure.call_of_contract (p : Core.Program) (params : InitEnvWFParams)
         obtain ⟨σ', hcx⟩ := hcallExit ρ₀ cproc σAO σEnd bodyEvents hpre hwf hcproc hce hb
         exact ⟨σ', _, .call_sem hcproc ho hce hb hcx⟩
       · obtain ⟨σ', hcx⟩ := hcallExitOpaque ρ₀ cproc σAO hpre hwf hcproc ho hce
-        obtain ⟨⟨-, -, -, -, hout⟩, -⟩ := hentry ρ₀ cproc σAO hpre hwf hcproc hce
+        obtain ⟨⟨-, -, -, -, hout, -⟩, -⟩ := hentry ρ₀ cproc σAO hpre hwf hcproc hce
         have htyped : ∀ x ∈ ProcedureHeader.outputParams (P := Expression) cproc.header,
             ∃ v ty, σAO x = some v ∧ HasVal.valueOfTy ρ₀.factory v ty := by
           obtain ⟨ins, outs, hev, hrd, hfr⟩ := hce

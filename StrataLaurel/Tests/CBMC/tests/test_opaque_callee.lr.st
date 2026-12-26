@@ -6,8 +6,8 @@ procedure half(x: int) returns (r: int)
   opaque
   ensures r > 0
 {
-  assert x > 0;
-  assert x > 1;
+  check x > 0;
+  check x > 1;
   r := x
 };
 
@@ -15,6 +15,6 @@ procedure main()
   opaque
 {
   var a: int := half(4);
-  assert a > 0;
-  assert a == 4
+  check a > 0;
+  check a == 4
 };

@@ -41,6 +41,7 @@ inlined, as `DeadDefElimCoreCorrect` does, so that it composes with the other pa
 namespace Core.CSE
 
 open Lambda Imperative Imperative.BigStep
+open Core.Statements (mapExprs_eq_block)
 
 /-! ## Statements with related expressions -/
 
@@ -63,6 +64,23 @@ private theorem cmap_assert_inv {g : Expression.Expr → Expression.Expr} {c : C
     cases c with
     | assert l' e md' =>
       simp only [Command.mapExpr, CmdExt.cmd.injEq, Cmd.assert.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      exact ⟨e, rfl, rfl⟩
+    | init n ty e md' => cases e <;> simp [Command.mapExpr] at h
+    | set n e md' => cases e <;> simp [Command.mapExpr] at h
+    | _ => simp [Command.mapExpr] at h
+  | call => simp [Command.mapExpr] at h
+
+/-- A command mapped to a check is a check. -/
+private theorem cmap_check_inv {g : Expression.Expr → Expression.Expr} {c : Command} {l : String}
+    {x : Expression.Expr} {md : MetaData Expression}
+    (h : Command.mapExpr g c = .cmd (.check l x md)) :
+    ∃ e, c = .cmd (.check l e md) ∧ g e = x := by
+  cases c with
+  | cmd c =>
+    cases c with
+    | check l' e md' =>
+      simp only [Command.mapExpr, CmdExt.cmd.injEq, Cmd.check.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h
       exact ⟨e, rfl, rfl⟩
     | init n ty e md' => cases e <;> simp [Command.mapExpr] at h
@@ -162,16 +180,6 @@ private theorem smap_exit_inv {g : Expression.Expr → Expression.Expr} {t : Sta
   | loop gd => cases gd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
   | _ => simp [Statement.mapExprs, Stmt.mapExpr] at h
 
-/-- A statement mapped to a type declaration is that declaration. -/
-private theorem smap_typeDecl_inv {g : Expression.Expr → Expression.Expr} {t : Statement}
-    {tc : TypeConstructor} {md : MetaData Expression}
-    (h : Statement.mapExprs g t = .typeDecl tc md) : t = .typeDecl tc md := by
-  cases t with
-  | typeDecl tc' md' => simpa [Statement.mapExprs, Stmt.mapExpr] using h
-  | ite cnd => cases cnd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | loop gd => cases gd <;> simp [Statement.mapExprs, Stmt.mapExpr] at h
-  | _ => simp [Statement.mapExprs, Stmt.mapExpr] at h
-
 /-- A statement that is not an `init`, a `set` or a loop. -/
 private def Quiet (s : Statement) : Bool :=
   Statement.isNotInit s && Statement.isNotReassignment s && Stmt.isNotLoop s
@@ -183,7 +191,7 @@ variable (F : Expression.Factory) (σa σb : SemanticStore Expression)
 /-- Two events correspond: the same kind, label and metadata, the factory `F`, the stores
     `σa` and `σb`, and conditions with equal images under `f` and `g`. -/
 private def EvC : Event Expression → Event Expression → Prop
-  | .assert a, .assert b | .assume a, .assume b | .cover a, .cover b =>
+  | .assert a, .assert b | .check a, .check b | .assume a, .assume b | .cover a, .cover b =>
     a.factory = F ∧ b.factory = F ∧ a.label = b.label ∧ a.metadata = b.metadata ∧ a.store = σa ∧
       b.store = σb ∧ f a.expr = g b.expr
   | _, _ => False
@@ -234,19 +242,21 @@ section Sim2
 variable {F : Expression.Factory} {σa σb : SemanticStore Expression}
   {f g : Expression.Expr → Expression.Expr}
 
-/-- A command that is neither an `init` nor a `set`: an assertion, an assumption, a cover or
-    a call. -/
+/-- A command that is neither an `init` nor a `set`: an assertion, a check, an assumption, a
+    cover or a call. -/
 private theorem cmd_cases {c : Command} (hq : Quiet (.cmd c) = true) :
-    (∃ l e md, c = .cmd (.assert l e md)) ∨ (∃ l e md, c = .cmd (.assume l e md)) ∨
-      (∃ l e md, c = .cmd (.cover l e md)) ∨ (∃ p ty a md, c = .call p ty a md) := by
+    (∃ l e md, c = .cmd (.assert l e md)) ∨ (∃ l e md, c = .cmd (.check l e md)) ∨
+      (∃ l e md, c = .cmd (.assume l e md)) ∨ (∃ l e md, c = .cmd (.cover l e md)) ∨
+      (∃ p ty a md, c = .call p ty a md) := by
   cases c with
   | cmd c =>
     cases c with
     | assert l e md => exact .inl ⟨l, e, md, rfl⟩
-    | assume l e md => exact .inr (.inl ⟨l, e, md, rfl⟩)
-    | cover l e md => exact .inr (.inr (.inl ⟨l, e, md, rfl⟩))
+    | check l e md => exact .inr (.inl ⟨l, e, md, rfl⟩)
+    | assume l e md => exact .inr (.inr (.inl ⟨l, e, md, rfl⟩))
+    | cover l e md => exact .inr (.inr (.inr (.inl ⟨l, e, md, rfl⟩)))
     | _ => simp [Quiet, Statement.isNotInit, Statement.isNotReassignment] at hq
-  | call p ty a md => exact .inr (.inr (.inr ⟨p, ty, a, md, rfl⟩))
+  | call p ty a md => exact .inr (.inr (.inr (.inr ⟨p, ty, a, md, rfl⟩)))
 
 /-- **A command keeps its runs and reaches** against a related command. -/
 private theorem sim_cmd (hc : ∀ a b, f a = g b → Expression.eval F σa a = Expression.eval F σb b)
@@ -258,12 +268,18 @@ private theorem sim_cmd (hc : ∀ a b, f a = g b → Expression.eval F σa a = E
     have hm' : Statement.mapExprs g t = .cmd (Command.mapExpr f c) := by
       rw [← hm]; simp only [Statement.mapExprs, Stmt.mapExpr]
     obtain ⟨c', rfl, hc'⟩ := smap_cmd_inv hm'
-    rcases cmd_cases hq with ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨p, ty, a, md, rfl⟩
+    rcases cmd_cases hq with ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ | ⟨l, e, md, rfl⟩ |
+      ⟨l, e, md, rfl⟩ | ⟨p, ty, a, md, rfl⟩
     · obtain ⟨e', rfl, he'⟩ := cmap_assert_inv (l := l) (x := f e) (md := md)
         (hc'.trans (by simp only [Command.mapExpr]))
       cases he
       refine ⟨rfl, by simp, _, .cmd (c := .cmd (.assert l e' md)) .eval_assert, by simp, ⟨_, rfl, .eval_assert⟩,
         .cons ⟨rfl, rfl, rfl, rfl, rfl, rfl, he'.symm⟩ .nil⟩
+    · obtain ⟨e', rfl, he'⟩ := cmap_check_inv (l := l) (x := f e) (md := md)
+        (hc'.trans (by simp only [Command.mapExpr]))
+      cases he
+      refine ⟨rfl, by simp, _, .cmd (c := .cmd (.check l e' md)) .eval_check, by simp,
+        ⟨_, rfl, .eval_check⟩, .cons ⟨rfl, rfl, rfl, rfl, rfl, rfl, he'.symm⟩ .nil⟩
     · obtain ⟨e', rfl, he'⟩ := cmap_assume_inv (l := l) (x := f e) (md := md)
         (hc'.trans (by simp only [Command.mapExpr]))
       cases he
@@ -435,13 +451,6 @@ private theorem sim_one (hc : ∀ a b, f a = g b → Expression.eval F σa a = E
     refine ⟨fun evs o h => ?_, fun evs h => by cases h⟩
     cases h
     exact ⟨[], _, .exit, .nil, .inr ⟨l, rfl, rfl⟩⟩
-  | .typeDecl tc md, t, _, hm => by
-    have ht : t = .typeDecl tc md :=
-      smap_typeDecl_inv (by rw [← hm]; simp [Statement.mapExprs, Stmt.mapExpr])
-    subst ht
-    refine ⟨fun evs o h => ?_, fun evs h => by cases h⟩
-    cases h
-    exact ⟨[], _, .typeDecl, .nil, .inl ⟨rfl, rfl⟩⟩
   | .loop .., _, hq, _ => by simp [Stmt.allSubstmts, Quiet, Stmt.isNotLoop] at hq
 end
 
@@ -476,6 +485,7 @@ private theorem rel₂_assume {evs evs' : List (Event Expression)}
     · cases x with
       | assume a => exact ⟨a, by simp, hxy⟩
       | assert a => simp [EvC] at hxy
+      | check a => simp [EvC] at hxy
       | cover a => simp [EvC] at hxy
     · obtain ⟨a, ha, h⟩ := ih hb
       exact ⟨a, List.mem_cons_of_mem _ ha, h⟩
@@ -509,6 +519,14 @@ private theorem fails_of_sim (hc : ∀ a b, f a = g b → Expression.eval F σa 
       refine ⟨b.expr, ⟨evs', _, hr', has', ⟨hl ▸ h1, hmd ▸ h2, rfl, ?_⟩⟩, hab⟩
       rw [hfb, hsb, ← hc _ _ hab, ← hsa, ← hfa']; exact h4
     | _ => simp [EvC] at hrel2
+  | check a =>
+    cases ev' with
+    | check b =>
+      obtain ⟨hfa', hfb, hl, hmd, hsa, hsb, hab⟩ := hrel2
+      obtain ⟨h1, h2, rfl, h4⟩ := hfa
+      refine ⟨b.expr, ⟨evs', _, hr', has', ⟨hl ▸ h1, hmd ▸ h2, rfl, ?_⟩⟩, hab⟩
+      rw [hfb, hsb, ← hc _ _ hab, ← hsa, ← hfa']; exact h4
+    | _ => simp [EvC] at hrel2
   | cover a =>
     cases ev' with
     | cover b =>
@@ -522,38 +540,6 @@ private theorem fails_of_sim (hc : ∀ a b, f a = g b → Expression.eval F σa 
 end Fails
 
 /-! ## Statements without writes -/
-
-mutual
-/-- A conjunction holds of every statement of a list when each conjunct does. -/
-private theorem block_allSubstmts_and (p q : Statement → Bool) :
-    ∀ ss : Statements, Block.allSubstmts p ss = true → Block.allSubstmts q ss = true →
-      Block.allSubstmts (fun s => p s && q s) ss = true
-  | [], _, _ => by simp [Block.allSubstmts]
-  | s :: ss, hp, hq => by
-    simp only [Block.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨stmt_allSubstmts_and p q s hp.1 hq.1, block_allSubstmts_and p q ss hp.2 hq.2⟩
-
-/-- A conjunction holds of every substatement when each conjunct does. -/
-private theorem stmt_allSubstmts_and (p q : Statement → Bool) :
-    ∀ s : Statement, Stmt.allSubstmts p s = true → Stmt.allSubstmts q s = true →
-      Stmt.allSubstmts (fun s => p s && q s) s = true
-  | .cmd c, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
-  | .exit l md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
-  | .typeDecl tc md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_true] at hp hq ⊢; simp [hp, hq]
-  | .block l ss md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨by simp [hp.1, hq.1], block_allSubstmts_and p q ss hp.2 hq.2⟩
-  | .ite c tss ess md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨by simp [hp.1, hq.1], block_allSubstmts_and p q tss hp.2.1 hq.2.1,
-      block_allSubstmts_and p q ess hp.2.2 hq.2.2⟩
-  | .loop gd m inv body md, hp, hq => by
-    simp only [Stmt.allSubstmts, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨by simp [hp.1, hq.1], block_allSubstmts_and p q body hp.2 hq.2⟩
-end
 
 /-- Mapping the expressions keeps what kind of statement each statement is. -/
 private theorem quiet_mapExprs (f : Expression.Expr → Expression.Expr) (s : Statement) :
@@ -596,7 +582,6 @@ private theorem stmt_quiet_mapExprs (f : Expression.Expr → Expression.Expr) :
     simp only [Statement.mapExprs, Stmt.mapExpr] at hqc ⊢
     simp only [Stmt.allSubstmts, hqc]
   | .exit l md => by simp only [Statement.mapExprs, Stmt.mapExpr]
-  | .typeDecl tc md => by simp only [Statement.mapExprs, Stmt.mapExpr]
   | .block l ss md => by
     rw [smap_block]
     simp only [Stmt.allSubstmts]
@@ -890,7 +875,10 @@ private theorem CSEFailures.refl (F : Expression.Factory) (ss : Statements) (σ 
 private theorem quiet_of (ss : Statements) (hinits : Statements.noInits ss = true)
     (hssa : Statements.staticSingleAssignment ss = true) (hloops : Block.noLoops ss = true) :
     Block.allSubstmts Quiet ss = true :=
-  block_allSubstmts_and _ _ ss (block_allSubstmts_and _ _ ss hinits hssa) hloops
+  Block.allSubstmts_of2 (f := fun s => Statement.isNotInit s && Statement.isNotReassignment s)
+    (g := Stmt.isNotLoop) (fun _ h1 h2 => by simp only [Quiet, h1, h2, Bool.and_true]) ss
+    (Block.allSubstmts_of2 (f := Statement.isNotInit) (g := Statement.isNotReassignment)
+      (fun _ h1 h2 => by simp only [h1, h2, Bool.and_true]) ss hinits hssa) hloops
 
 public section
 

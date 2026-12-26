@@ -56,7 +56,7 @@ procedure runAll() entry
   try {
     throwsException()
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -99,7 +99,7 @@ procedure runAll() entry
   try {
     throwsSubtype()
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -163,7 +163,7 @@ procedure readsCode()
   try {
     out := throwsCode(-1)
   } catch e {
-    assert e == 42;
+    check e == 42;
     out := e
   }
 };
@@ -222,6 +222,6 @@ procedure handlerRunsForPrimitiveThrows()
   opaque
 {
   out := catchesSeven();
-  assert out == -7
+  check out == -7
 };
 #end

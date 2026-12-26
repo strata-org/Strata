@@ -66,7 +66,7 @@ private theorem processCmd_shape (nm : Naming) (tys : TyMap Expression)
   | init x _ rhs md | set x rhs md =>
     obtain ⟨h1, h2⟩ := processWrite_shape nm tys inline c m x rhs md
     exact .inr ⟨x, h1, by simp [processCmd, h2], by simp [processCmd, h2]⟩
-  | assert | assume | cover => exact .inl ⟨rfl, rfl, rfl⟩
+  | assert | check | assume | cover => exact .inl ⟨rfl, rfl, rfl⟩
 
 /-- An ownership extended at `c` by the key of `x`. -/
 @[expose] def ownAt (own : Nat → String) (c : Nat) (k : String) : Nat → String :=
@@ -256,7 +256,8 @@ variable {P : PureExpr} [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P]
       counters := st.counters.insert label counter'
       bodies   := J.2.1.insert label ((J.2.1.getD label #[]) ++ J.2.2.2 ++ body.toArray)
       inlined  := st.inlined ++ defs
-      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs }
+      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs
+      choices  := st.choices.insert label (blockChoices J.2.2.1 b.cmds) }
 
 /-- `passifyLabel` is `blockStep` applied to the entry state `entryParts` of the label. -/
 theorem passifyLabel_eq (nm : Naming) (tys : TyMap P) (inline : P.Ty → Bool)

@@ -27,7 +27,7 @@ private def inlineAssertPgm : StrataDDM.Program :=
 #strata
 program Core;
 procedure callee() {
-  assert [willFail]: false;
+  check [willFail]: false;
 };
 procedure caller() {
   call callee();
@@ -43,7 +43,7 @@ Obligation $__inline1_willFail: failed!
 
 Result obtained during evaluation.
 ---
-info: "$__inline1_willFail: ❌ fail\n Assertion is 52 characters after the related location"
+info: "$__inline1_willFail: ❌ fail\n Assertion is 51 characters after the related location"
 -/
 #guard_msgs in
 #eval show IO String from do

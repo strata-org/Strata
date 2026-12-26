@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.PathExplorerComplete
 import all Strata.Languages.Core.PathExplorer
+import all Strata.Languages.Core.PathExplorerProps
 import all Strata.Languages.Core.PathExplorerCoverage
 import all Strata.Languages.Core.PathExplorerComplete
 
@@ -1387,13 +1388,11 @@ private theorem go_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
         have hlf0 : ∀ i ∈ s0.liveNodes, IsLeaf s0.nodes i :=
           fun i hi => hlf i (hls ▸ List.mem_cons_of_mem _ hi)
         have hle : IsLeaf s0.nodes e.node := hlf _ (hls ▸ List.mem_cons_self ..)
-        have hcl0 : StepClosed R.sh (fun _ _ => False) (fun _ _ => False) :=
-          fun _ _ h => h.elim
-        obtain ⟨_, hw1, _⟩ := stepPath_ok hpol hcol hcl0 s0 e hs0 he
+        obtain ⟨hw1, hN1⟩ := stepPath_nodes hcol hsh s0 e hs0 he hN0 hfe
         obtain ⟨g1, g2, g3⟩ :=
           stepPath_obls hpol hcol hPH hext hforks htot hadds hcl s0 e hs0 he hN0 hfe
           hpl hlf0 hle
-        refine ih _ hw1 (stepPath_nodes hpol hcol hsh s0 e hs0 he hN0 hfe) g1 g2 (g3 ?_)
+        refine ih _ hw1 hN1 g1 g2 (g3 ?_)
         rcases hw with ⟨y, hy, hp, hlt, hc⟩ | h | h | ⟨y, hy, ht⟩ | h
         · rcases hmem y hy with rfl | hy
           · exact Or.inr (Or.inl ⟨hp, hlt, hc⟩)
@@ -1405,13 +1404,12 @@ private theorem go_obls {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
           · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inl ⟨y, hy, ht⟩))))
         · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr h))))
 
-/-- `exploreWith` from a start at the root with no open joins, under the policy that never
-    merges, gives `Covered` for its tree and ended paths: `go_obls` from the start, which has `P`
-    for no obligations. -/
+/-- Under the policy that never merges, a run from a start with no open joins that has `P`
+    with no obligations ends `Covered` for its tree and ended paths. -/
 private theorem exploreWith_covered {sh : ProcBodyShape scfg C} {maxSteps : Nat}
     {start : Entry C σ} {cl : ExplorerClient σ} {proc : String}
     (hsh : EndsAllowed sh) (hj : start.joins = [])
-    (hn0 : start.node = 0) {P B : C → PathState → List Obl → Prop} {H : Expression.Expr → Prop}
+    {P B : C → PathState → List Obl → Prop} {H : Expression.Expr → Prop}
     {A : C → Prop} {E : C → PathState → Option PCEntry}
     (hPH : ∀ c st os, P c st os → PCHolds H st) (hext : (∃ a, ¬ H a) → StepExt sh)
     (hforks : StepForks sh H) (htot : StepTotal sh H A) (hadds : StepAssumeAdds sh A E)
@@ -1422,13 +1420,14 @@ private theorem exploreWith_covered {sh : ProcBodyShape scfg C} {maxSteps : Nat}
   have hm := go_obls (R := { sh, cl, pol := .never, proc }) rfl rfl hsh hPH hext hforks htot hadds
     hcl
     maxSteps
-    { work := [start], nodes := #[{ parent := none, cond := none }], next := start.st.next }
+    { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
+      next := start.st.next }
     ⟨rfl, fun x hx j hjx => by
       simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
         or_false] at hx
       subst hx; simp [hj] at hjx⟩
     ⟨by simp [DState.liveNodes, DState.live],
-     fun i hi => by simp [DState.liveNodes, DState.live] at hi; simp [hi, hn0],
+     fun i hi => by simpa [DState.liveNodes, DState.live] using hi,
      fun en hen => by simp at hen⟩
     (fun k n p hk hp => by
       cases k with
@@ -1440,8 +1439,9 @@ private theorem exploreWith_covered {sh : ProcBodyShape scfg C} {maxSteps : Nat}
       | zero => simp only [List.getElem?_toArray, List.getElem?_cons_zero,
           Option.some.injEq] at hk; subst hk; cases hp
       | succ k => simp at hk)
-    (Or.inl ⟨start, by simp [DState.live], by rw [hn0, chainObls.eq_def]; exact hstart,
-      Nat.le_refl _, fun g hg => by rw [hn0, chainConds.eq_def] at hg; simp at hg⟩)
+    (Or.inl ⟨{ start with node := 0 }, by simp [DState.live],
+      by rw [chainObls.eq_def]; exact hstart,
+      Nat.le_refl _, fun g hg => by rw [chainConds.eq_def] at hg; simp at hg⟩)
   unfold exploreWith
   exact hm
 
@@ -1454,7 +1454,7 @@ private theorem exploreWith_covered {sh : ProcBodyShape scfg C} {maxSteps : Nat}
     with `P`, those obligations starting the way to some node of the tree (`chainObls`). Given,
     for a run that never merges:
     * the body's ended configurations are allowed ones (`hsh`, `EndsAllowed`);
-    * the start has no open joins and is at the root (`hj`, `hn0`);
+    * the start has no open joins (`hj`);
     * every step at a fresh seed keeps `P` on some outcome or has an outcome that stops,
       unless `B` holds (`hcl`, `StepClosedObls`);
     * the start has `P` for no obligations (`hstart`);
@@ -1466,7 +1466,7 @@ private theorem exploreWith_covered {sh : ProcBodyShape scfg C} {maxSteps : Nat}
 theorem exploreWith_covers_obls {sh : ProcBodyShape scfg C} {maxSteps : Nat}
     {start : Entry C σ} {cl : ExplorerClient σ} {proc : String}
     (hsh : EndsAllowed sh) (hj : start.joins = [])
-    (hn0 : start.node = 0) {P B : C → PathState → List Obl → Prop}
+    {P B : C → PathState → List Obl → Prop}
     (hcl : StepClosedObls sh P B) (hstart : P start.cfg start.st [])
     (hc : (exploreWith sh maxSteps start cl .never proc).result.completeness = .complete) :
     (∃ en ∈ (exploreWith sh maxSteps start cl .never proc).ended, ∃ c,
@@ -1479,7 +1479,7 @@ theorem exploreWith_covers_obls {sh : ProcBodyShape scfg C} {maxSteps : Nat}
       ∃ c st os, P c st os ∧ B c st os ∧
         ∃ i < (exploreWith sh maxSteps start cl .never proc).result.nodes.size,
           os <+: chainObls (exploreWith sh maxSteps start cl .never proc).result.nodes i := by
-  have hall := exploreWith_ended_finished hsh hj hn0 hc
+  have hall := exploreWith_ended_finished hsh hj hc
   have hforks : StepForks sh (fun _ => True) := fun fuel c st => by
     cases sh.step fuel c scfg st with
     | nil => exact Or.inl (by simp)
@@ -1488,7 +1488,7 @@ theorem exploreWith_covers_obls {sh : ProcBodyShape scfg C} {maxSteps : Nat}
     cases sh.step fuel c scfg (stepInput sh c st seed) with
     | nil => exact Or.inl rfl
     | cons x xs => exact Or.inr ⟨x, List.mem_cons_self .., fun _ _ => trivial⟩
-  rcases exploreWith_covered (maxSteps := maxSteps) (cl := cl) (proc := proc) hsh hj hn0
+  rcases exploreWith_covered (maxSteps := maxSteps) (cl := cl) (proc := proc) hsh hj
       (H := fun _ => True) (E := fun _ _ => none) (fun _ _ _ _ _ _ => trivial)
       (fun ⟨_, h⟩ => absurd trivial h) hforks htot (fun _ _ _ _ h => h.elim)
       (fun c st os hp hend fuel seed hs => (hcl c st os hp hend fuel seed hs).imp_right Or.inr)
@@ -1552,7 +1552,7 @@ def BlockedAt (sh : ProcBodyShape scfg C) (holds : Expression.Expr → Prop)
     * at configurations with `A`, keep the path condition or add only the entry `E` gives
       (`hadds`, `StepAssumeAdds`);
 
-    and a start with no open joins, at the tree's root (`hj`, `hn0`), whose path condition `holds`
+    and a start with no open joins (`hj`) whose path condition `holds`
     satisfies (`hstart`); and a complete run (`hc`).
 
     Fresh seeds create no symbol the run already holds only if the start mentions only symbols
@@ -1564,7 +1564,7 @@ theorem exploreWith_covers_obls_model {sh : ProcBodyShape scfg C} {maxSteps : Na
     (hfalse : ∀ c : Expression.Expr, LExpr.isFalse _ c = true → ¬ holds c)
     (hsh : EndsAllowed sh) (hext : StepExt sh) (hforks : StepForks sh holds)
     (htot : StepTotal sh holds A) (hadds : StepAssumeAdds sh A E)
-    (hj : start.joins = []) (hn0 : start.node = 0) (hstart : PCHolds holds start.st)
+    (hj : start.joins = []) (hstart : PCHolds holds start.st)
     (hc : (exploreWith sh maxSteps start cl .never proc).result.completeness = .complete) :
     (∃ en ∈ (exploreWith sh maxSteps start cl .never proc).ended, PCHolds holds en.st ∧
         ∃ c os, ObReach sh holds start.cfg start.st c en.st os ∧
@@ -1573,7 +1573,7 @@ theorem exploreWith_covers_obls_model {sh : ProcBodyShape scfg C} {maxSteps : Na
       ∃ en ∈ (exploreWith sh maxSteps start cl .never proc).ended,
         BlockedAt sh holds E start.cfg start.st
           (exploreWith sh maxSteps start cl .never proc).result.nodes en := by
-  have hall := exploreWith_ended_finished hsh hj hn0 hc
+  have hall := exploreWith_ended_finished hsh hj hc
   have hcl : StepClosedOblsUnder sh
       (fun c st os => PCHolds holds st ∧ ObReach sh holds start.cfg start.st c st os)
       (fun _ _ _ => False) holds := by
@@ -1585,7 +1585,7 @@ theorem exploreWith_covers_obls_model {sh : ProcBodyShape scfg C} {maxSteps : Na
       | ok c' => exact Or.inl ⟨c', rfl, hp, ObReach.step fuel seed hr hseed hx hp⟩
       | stop r => exact Or.inr ⟨r, rfl⟩
     · exact Or.inr (Or.inl fun x hx hp => h ⟨x, hx, hp⟩)
-  rcases exploreWith_covered (maxSteps := maxSteps) (cl := cl) (proc := proc) hsh hj hn0
+  rcases exploreWith_covered (maxSteps := maxSteps) (cl := cl) (proc := proc) hsh hj
       (fun _ _ _ h => h.1) (fun _ => hext) hforks htot hadds hcl ⟨hstart, .start⟩ with
     ⟨en, hen, hf⟩ | ⟨_, _, _, _, hb, _⟩ |
       ⟨en, hen, hch, c, st0, os, l, a, md, new, ⟨hp0, hr0⟩, hos, hE, ha, hpc, rest⟩
@@ -1605,12 +1605,12 @@ theorem exploreWith_covers_obls_model {sh : ProcBodyShape scfg C} {maxSteps : Na
     (`structuredShape_stepForks`), have an outcome whose path condition holds unless they run an
     `assume` (`structuredShape_stepTotal`), and at an `assume` add only its entry
     (`structuredShape_stepAssumeAdds`, `stmtAssumeEntry`). Given a model that respects `negate`
-    (`hn`, `NegSound`) and holds of no literal `false` (`hfalse`); a start with no open joins, at
-    the tree's root (`hj`, `hn0`), whose path condition the model satisfies (`hstart`); and a
+    (`hn`, `NegSound`) and holds of no literal `false` (`hfalse`); a start with no open joins
+    (`hj`) whose path condition the model satisfies (`hstart`); and a
     complete run (`hc`). -/
 theorem structured_covers_obls {maxSteps : Nat} {start : Entry (StmtConfig scfg) σ}
     {cl : ExplorerClient σ} {proc : String}
-    (hj : start.joins = []) (hn0 : start.node = 0) {holds : Expression.Expr → Prop}
+    (hj : start.joins = []) {holds : Expression.Expr → Prop}
     (hn : NegSound holds)
     (hfalse : ∀ c : Expression.Expr, LExpr.isFalse _ c = true → ¬ holds c)
     (hstart : PCHolds holds start.st)
@@ -1628,14 +1628,14 @@ theorem structured_covers_obls {maxSteps : Nat} {start : Entry (StmtConfig scfg)
           (exploreWith (structuredShape scfg) maxSteps start cl .never proc).result.nodes en :=
   exploreWith_covers_obls_model hfalse (structuredShape_endsAllowed scfg)
     (structuredShape_stepExt scfg) (structuredShape_stepForks scfg hn)
-    (structuredShape_stepTotal scfg hn) (structuredShape_stepAssumeAdds scfg) hj hn0 hstart hc
+    (structuredShape_stepTotal scfg hn) (structuredShape_stepAssumeAdds scfg) hj hstart hc
 
 /-- **The obligations on a covering path, in a CFG body.** As `structured_covers_obls`, for the
     CFG `g` (`cfgShape_stepExt`, `cfgShape_stepForks`, `cfgShape_stepTotal`,
     `cfgShape_stepAssumeAdds`, `blockAssumeEntry`). -/
 theorem cfg_covers_obls {g : Core.DetCFG} {maxSteps : Nat} {start : Entry (BlockConfig scfg) σ}
     {cl : ExplorerClient σ} {proc : String}
-    (hj : start.joins = []) (hn0 : start.node = 0) {holds : Expression.Expr → Prop}
+    (hj : start.joins = []) {holds : Expression.Expr → Prop}
     (hn : NegSound holds)
     (hfalse : ∀ c : Expression.Expr, LExpr.isFalse _ c = true → ¬ holds c)
     (hstart : PCHolds holds start.st)
@@ -1653,7 +1653,7 @@ theorem cfg_covers_obls {g : Core.DetCFG} {maxSteps : Nat} {start : Entry (Block
           (exploreWith (cfgShape scfg g) maxSteps start cl .never proc).result.nodes en :=
   exploreWith_covers_obls_model hfalse (cfgShape_endsAllowed scfg g) (cfgShape_stepExt scfg g)
     (cfgShape_stepForks scfg g hn) (cfgShape_stepTotal scfg g hn) (cfgShape_stepAssumeAdds scfg g)
-    hj hn0 hstart hc
+    hj hstart hc
 
 /-! ## A procedure's run -/
 
@@ -1682,11 +1682,11 @@ theorem structured_proc_covers_model {σ : Type} (cfg : ExploreCfg) (maxSteps ru
     (∃ en ∈ r.ended, PCHolds holds en.st ∧ ∃ c, SymReach sh c0 st0 c en.st ∧
         en.env = IEnv.ofSym (sh.env c) ∧ sh.ended c = some .finished) ∨
       ∃ en ∈ r.ended, BlockedAt sh holds stmtAssumeEntry c0 st0 r.result.nodes en := by
-  obtain ⟨start, hj, hn0, hcfg, hst, he, hnodes⟩ :=
+  obtain ⟨start, hj, hcfg, hst, he, hnodes⟩ :=
     exploreProcWith_structured cfg maxSteps runFuel F p cl start? extraNames tag hb free
   rw [completeness_of_nodes hnodes] at hc
   intro sh c0 st0 r
-  have h := structured_covers_obls hj hn0 hn hfalse
+  have h := structured_covers_obls hj hn hfalse
     (fun q hq => by simp [hst, procStartState] at hq) hc
   rw [hcfg, hst] at h
   show (∃ en ∈ r.ended, _) ∨ ∃ en ∈ r.ended, BlockedAt sh holds stmtAssumeEntry c0 st0 _ en
@@ -1716,11 +1716,11 @@ theorem cfg_proc_covers_model {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel :
     (∃ en ∈ r.ended, PCHolds holds en.st ∧ ∃ c, SymReach sh c0 st0 c en.st ∧
         en.env = IEnv.ofSym (sh.env c) ∧ sh.ended c = some .finished) ∨
       ∃ en ∈ r.ended, BlockedAt sh holds blockAssumeEntry c0 st0 r.result.nodes en := by
-  obtain ⟨start, hj, hn0, hcfg, hst, he, hnodes⟩ :=
+  obtain ⟨start, hj, hcfg, hst, he, hnodes⟩ :=
     exploreProcWith_cfg cfg maxSteps runFuel F p cl start? extraNames tag hb free
   rw [completeness_of_nodes hnodes] at hc
   intro sh c0 st0 r
-  have h := cfg_covers_obls hj hn0 hn hfalse
+  have h := cfg_covers_obls hj hn hfalse
     (fun q hq => by simp [hst, procStartState] at hq) hc
   rw [hcfg, hst] at h
   show (∃ en ∈ r.ended, _) ∨ ∃ en ∈ r.ended, BlockedAt sh holds blockAssumeEntry c0 st0 _ en

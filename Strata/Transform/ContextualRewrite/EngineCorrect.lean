@@ -235,7 +235,7 @@ private theorem Facts.forget_dead (fs : Facts) (xs : List CoreIdent) :
 private theorem mem_getFvars_eq {m : ExpressionMetadata} {a b : Expression.Expr} {x : CoreIdent} :
     x ∈ HasFvars.getFvars (P := Expression) (.eq m a b) ↔
       x ∈ HasFvars.getFvars (P := Expression) a ∨ x ∈ HasFvars.getFvars (P := Expression) b := by
-  simp [HasFvars.getFvars, LExpr.LExpr.getVars]
+  simp [HasFvars.getFvars]
 
 /-- The value of a term depends only on its variables. -/
 private theorem eval_congr {M : Expression.Factory} {σ σ' : SemanticStore Expression}
@@ -258,7 +258,7 @@ private theorem storeAnnotated_congr {σ σ' : SemanticStore Expression} {e : Ex
 private theorem freeVars_replaceMetadata (e : Expression.Expr)
     (f : ExpressionMetadata → ExpressionMetadata) :
     (e.replaceMetadata f).freeVars = e.freeVars := by
-  induction e <;> simp_all [LExpr.replaceMetadata, LExpr.freeVars]
+  induction e <;> simp_all [LExpr.replaceMetadata]
 
 /-- Terms equal up to metadata have the same value. -/
 private theorem eval_of_beq {M : Expression.Factory} {σ : SemanticStore Expression}
@@ -343,21 +343,33 @@ private theorem Facts.join_condRwrs {f g : Facts} (hf : f.dead = false) (hg : g.
 
 /-! ## Evaluating literals and connectives -/
 
+/-- Denotations of equal Core expressions at one type are equal. -/
+private theorem denote_cast_engine {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {e₁ e₂ : Expression.Expr} {τ : LMonoTy}
+    (he : e₁ = e₂) (h₁ : e₁.HasTypeA [] τ) (h₂ : e₂.HasTypeA [] τ) :
+    LExpr.denote tc op fv vt .nil e₁ τ h₁ = LExpr.denote tc op fv vt .nil e₂ τ h₂ := by
+  subst he; rfl
+
+
 /-- A term equal to a Boolean literal has the literal's value. -/
 private theorem eval_of_eq_boolConst {M : Expression.Factory} {σ : SemanticStore Expression}
     {m m' : ExpressionMetadata} {k : Expression.Expr} {b : Bool}
     (h : Expression.eval M σ (.eq m k (.const m' (.boolConst b))) = some (HasBool.ttVal M)) :
     Expression.eval M σ k = some (boolVal M b) := by
   obtain ⟨hd, he, hv⟩ := (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mp h
-  obtain ⟨τ, -, hk, hc⟩ := HasTypeA.eq_inv he
+  have he' := he
+  rw [LExpr.annotateFvars_eq, LExpr.annotateFvars_const] at he'
+  obtain ⟨τ, -, hk, hc⟩ := HasTypeA.eq_inv he'
   obtain rfl : τ = .bool := HasTypeA.const_inv hc
   have hdk : ValStore.Defines σ M.model.tcInterp k := hd.mono fun x ty hx =>
-    ⟨ty, by simp [LExpr.freeVars, hx]⟩
+    ⟨ty, by simp [hx]⟩
   letI := M.model.allInhabited
-  have heq := denote_eq_true_implies_eq .nil hk hc he hv
-  obtain ⟨-, _, hcb⟩ := (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mp
+  have heq := denote_eq_true_implies_eq .nil hk hc he'
+    ((denote_cast_engine (by simp) he he').symm.trans hv)
+  obtain ⟨-, hw, hcb⟩ := (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mp
     (LExpr.denoteEval_boolConst (M := M) (σ := σ) (m := m') (b := b))
-  exact (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mpr ⟨hdk, hk, heq.trans hcb⟩
+  exact (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mpr
+    ⟨hdk, hk, heq.trans ((denote_cast_engine (by simp) hc hw).trans hcb)⟩
 
 /-- A binary Boolean operator applied to two operands, with a value: the operands have
     Boolean values, and the value is the operator's interpretation at them. -/
@@ -371,15 +383,19 @@ private theorem eval_bin_bool {M : Expression.Factory} {σ : SemanticStore Expre
       v = boolVal M ((M.model.opInterp o.name (arrowS .bool (arrowS .bool .bool)) :
         Bool → Bool → Bool) bx by_) := by
   obtain ⟨hd, τ, hτ, -, -⟩ := (LExpr.denoteEval_eq_some_iff (T := CoreLParams)).mp h
-  obtain ⟨t2, h1, hy⟩ := HasTypeA.app_inv hτ
+  have hτ' := hτ
+  rw [LExpr.annotateFvars_app] at hτ'
+  obtain ⟨t2, h1, hy⟩ := HasTypeA.app_inv hτ'
+  rw [LExpr.annotateFvars_app] at h1
   obtain ⟨t1, h0, hx⟩ := HasTypeA.app_inv h1
+  rw [LExpr.annotateFvars_op] at h0
   have hop := HasTypeA.op_inv h0
   simp only [LMonoTy.arrow, LMonoTy.tcons.injEq, List.cons.injEq, and_true, true_and] at hop
   obtain ⟨rfl, rfl, rfl⟩ := hop
   have hdx : ValStore.Defines σ M.model.tcInterp x := hd.mono fun z ty hz =>
-    ⟨ty, by simp [LExpr.freeVars, hz]⟩
+    ⟨ty, by simp [hz]⟩
   have hdy : ValStore.Defines σ M.model.tcInterp y := hd.mono fun z ty hz =>
-    ⟨ty, by simp [LExpr.freeVars, hz]⟩
+    ⟨ty, by simp [hz]⟩
   letI := M.model.allInhabited
   have ex := (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mpr ⟨hdx, hx, rfl⟩
   have ey := (LExpr.denoteEval_eq_ofBool_iff (T := CoreLParams)).mpr ⟨hdy, hy, rfl⟩
@@ -407,14 +423,14 @@ private theorem Conn.of?_bin {cs : Std.HashMap String BoolOpKind} {e : Expressio
   | .app _ (.op _ o _) _, h =>
     simp only [Conn.of?] at h
     split at h <;> simp at h
-  | .app _ (.const ..) _, h | .app _ (.bvar ..) _, h | .app _ (.fvar ..) _, h
+  | .app _ (.const ..) _, h | .app _ (.bvar ..) _, h | .app _ (.read ..) _, h
   | .app _ (.abs ..) _, h | .app _ (.quant ..) _, h | .app _ (.ite ..) _, h
   | .app _ (.eq ..) _, h | .app _ (.app _ (.const ..) _) _, h
-  | .app _ (.app _ (.bvar ..) _) _, h | .app _ (.app _ (.fvar ..) _) _, h
+  | .app _ (.app _ (.bvar ..) _) _, h | .app _ (.app _ (.read ..) _) _, h
   | .app _ (.app _ (.abs ..) _) _, h | .app _ (.app _ (.quant ..) _) _, h
   | .app _ (.app _ (.ite ..) _) _, h | .app _ (.app _ (.eq ..) _) _, h
   | .app _ (.app _ (.app ..) _) _, h
-  | .const .., h | .op .., h | .bvar .., h | .fvar .., h | .abs .., h | .quant .., h
+  | .const .., h | .op .., h | .bvar .., h | .read .., h | .abs .., h | .quant .., h
   | .ite .., h | .eq .., h => simp [Conn.of?] at h
 
 /-- The operators of an application are consistent when its function's and argument's are. -/
@@ -428,8 +444,8 @@ private theorem opsConsistentR_app {F : Lambda.Factory CoreLParams} {m : Express
 private theorem StoreAnnotated.app {σ : SemanticStore Expression} {m : ExpressionMetadata}
     {f a : Expression.Expr} (h : StoreAnnotated σ (.app m f a)) :
     StoreAnnotated σ f ∧ StoreAnnotated σ a :=
-  ⟨fun y ty hy => h y ty (by simp [LExpr.freeVars, hy]),
-    fun y ty hy => h y ty (by simp [LExpr.freeVars, hy])⟩
+  ⟨fun y ty hy => h y ty (by simp [hy]),
+    fun y ty hy => h y ty (by simp [hy])⟩
 
 /-- A binary connective `o a b` the environment knows, with operators consistent with its
     table: `o` is annotated at its Boolean signature, `a` and `b` are consistent, and they are

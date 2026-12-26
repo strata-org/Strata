@@ -25,7 +25,7 @@ namespace GuardPropTest
 
 open Core Lambda Imperative Imperative.GuardProp ObligationProgramTestUtils
 
-def bv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .bool)
+def bv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .bool)
 def ite (c t f : Expression.Expr) : Expression.Expr := .ite Core.valueLoc c t f
 def initT (x : String) (ty : LMonoTy) (e : Expression.Expr) : Statement :=
   .cmd (.cmd (.init (id' x) (.forAll [] ty) (.det e) md))
@@ -53,7 +53,7 @@ After `assume [wp$reach]: g`, the merge `x@5 := ite(g, x@4, x@1)` reads `x@4`, a
     "  var x@5 : int := if g then x@4 else x@1;",
     "  assume [wp$reach]: g;",
     "  assume [h]: if true then int.gt(x@4, 0) else true;",
-    "  assert [a]: int.gt(x@4, 0);",
+    "  check [a]: int.gt(x@4, 0);",
     "}"]
 
 /-! ## A branch that ends in `assume false`, and a kept marker
@@ -74,7 +74,7 @@ label. -/
     "  var s : int := if c then k else a;",
     "  assume [|branch|]: if c then false else true;",
     "  assume [$__loopElimAssume_guard_loop_0]: false;",
-    "  assert [p]: int.gt(a, 0);",
+    "  check [p]: int.gt(a, 0);",
     "}"]
 
 /-! ## A definition after a fact, and a fact about a non-Boolean variable
@@ -94,12 +94,12 @@ assertion reads `d`; a fact about a variable of a type other than `bool` is not 
     "  var m : int := if g then x else y;",
     "  assume [wp$reach]: g;",
     "  var d : int := int.add(m, if g then 1 else 2);",
-    "  assert [a]: int.gt(d, 0);",
+    "  check [a]: int.gt(d, 0);",
     "}"]
 
 #guard gp [havocT "n" .int, havocT "x" .int, havocT "y" .int,
-    initT "m" .int (ite (.fvar Core.valueLoc (id' "n") (some .int)) (iv "x") (iv "y")),
-    assume' "r" (.fvar Core.valueLoc (id' "n") (some .int)),
+    initT "m" .int (ite (.read Core.valueLoc (id' "n") (some .int)) (iv "x") (iv "y")),
+    assume' "r" (.read Core.valueLoc (id' "n") (some .int)),
     assert' "a" (gt (iv "m") (int 0))] == lines [
     "{",
     "  var n : int;",
@@ -107,7 +107,7 @@ assertion reads `d`; a fact about a variable of a type other than `bool` is not 
     "  var y : int;",
     "  var m : int := if n then x else y;",
     "  assume [r]: n;",
-    "  assert [a]: int.gt(m, 0);",
+    "  check [a]: int.gt(m, 0);",
     "}"]
 
 /-! ## Contextual simplification below operators
@@ -124,7 +124,7 @@ below an operator of the `then` arm, where `g` reads `true`. -/
     "  var x : int;",
     "  var y : int;",
     "  assume [h]: if g then int.gt(int.add(x, if true then 1 else y), 0) else true;",
-    "  assert [a]: int.gt(x, 0);",
+    "  check [a]: int.gt(x, 0);",
     "}"]
 
 /-! ## Scoping
@@ -143,19 +143,19 @@ A fact of the `then` arm of an `ite *` is unknown in the `else` arm and after th
     "  var m : int := if g then x else y;",
     "  if * {",
     "    assume [r]: g;",
-    "    assert [t]: int.gt(x, 0);",
+    "    check [t]: int.gt(x, 0);",
     "  }",
     "  else {",
-    "    assert [e]: int.gt(m, 0);",
+    "    check [e]: int.gt(m, 0);",
     "  }",
-    "  assert [after]: int.gt(m, 0);",
+    "  check [after]: int.gt(m, 0);",
     "}"]
 
 /-! ## The phase in the WP pipeline
 
 `--vcgen wp` runs guard propagation as a pass of the rewrite loop (`wpLoop`), which follows the
 SSA phase; beta reduction follows the loop and contextual rewriting follows it, then lambda
-lifting and the renaming of variables named like a function end the order. -/
+lifting, the renaming of variables named like a function and `stringsToSmt` end the order. -/
 
 /-- info: true -/
 #guard_msgs in
@@ -163,7 +163,8 @@ lifting and the renaming of variables named like a function end the order. -/
   let opts : Core.VerifyOptions := { Core.VerifyOptions.quiet with vcgen := .wp }
   let names := (Strata.Core.corePipelinePhases opts).map Strata.Core.phaseName
   IO.println (names.dropWhile (· != "ssa") ==
-    ["ssa", "wpLoop", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"])
+    ["ssa", "wpLoop", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames",
+      "stringsToSmt"])
 
 /-! ## The mutual-summary example
 
@@ -227,7 +228,7 @@ procedure MS_check (x1: int, x2: int, g: int, out r1: int, out r2: int, out g': 
 
   g' := g_cur;
 
-  assert MS(x1, x2, g1, g2, g1', g2', r1, r2);
+  check MS(x1, x2, g1, g2, g1', g2', r1, r2);
 };
 #end
 

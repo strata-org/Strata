@@ -9,6 +9,21 @@ import Strata.Languages.Core.ProgramProps
 import StrataTest.Languages.Core.Tests.Logic.HoareUtils
 import StrataDDM.Integration.Lean.HashCommands
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-! # The functions of a datatype in a procedure's visible factory
 
 `Program.factoryBeforeProcedure` is the factory a procedure's contract triple is stated
@@ -159,8 +174,8 @@ private theorem hdE_denote (model : Lambda.Interp hdFactory)
   rw [denote_app .nil hop consE_ty h, denote_op]
   have key := Core.opInterp_of_concreteEval model hdFn_lookup hdFn_name hdFn_eval vt fv
   rw [hdFn_inputs, hdFn_output] at key
-  exact (key (.cons consE_ty .nil) (.const rfl) (LExpr.ctorsIn_all rfl)
-    ((LExpr.ctorsIn_iff _ _).1 rfl)).symm.trans (denote_intConst _ _ _ _ _ _)
+  exact (key (.cons consE_ty .nil) (.const rfl) (LExpr.ctorsIn_all (by decide +kernel))
+    (LExpr.ctorsIn_const.2 rfl)).symm.trans (denote_intConst _ _ _ _ _ _)
 
 /-- On every runtime factory over the procedure's factory, `IntList..hd(Cons(1, Nil()))`
     evaluates to `1`. -/
@@ -170,12 +185,12 @@ private theorem hdE_eval (F : Core.Expression.Factory) (hF : F.factory = hdFacto
   obtain ⟨Fl, model, tv⟩ := F
   obtain rfl : Fl = hdFactory := hF
   have hd : ValStore.Defines (T := Core.CoreLParams) σ model.tcInterp hdE :=
-    fun _ hx => by cases hx
+    fun _ hx => by simp [hdE, hdOp, consE, LExpr.intConst] at hx
   refine (LExpr.denoteEval_of_hasTypeA (M := ⟨hdFactory, model, tv⟩) hd hdE_ty rfl).trans ?_
   refine congrArg some ?_
   letI := model.allInhabited
   show (⟨model.tcInterp, intMono.substTyVars tv,
-      LExpr.denote model.tcInterp model.opInterp (ValStore.fvarVal model.tcInterp σ) tv .nil
+      LExpr.denote model.tcInterp model.opInterp (ValStore.fvarVal (T := Core.CoreLParams) model.tcInterp σ) tv .nil
         hdE intMono hdE_ty⟩ : SemValue) = ⟨model.tcInterp, .int, (1 : Int)⟩
   rw [hdE_denote]
   rfl
@@ -214,14 +229,13 @@ theorem headOfCons_meets_contract :
       cases hcmd with
       | eval_set heval hupdate _ _ =>
         have hv := Option.some.inj (heval.symm.trans (hdE_eval ρ₀.factory hfac ρ₀.store))
-        cases hupdate with
-        | update _ hnew _ =>
-          rw [hv] at hnew
-          refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hfac, ?_⟩⟩
-          change Core.Expression.eval ρ₀.factory σ' check.expr =
-            some (Imperative.HasBool.ttVal ρ₀.factory)
-          rw [hd_post_shape _ hmem]
-          exact Core.eval_eq_true _ (Core.eval_fvar_int _ hnew) (Core.eval_intConst _ _ 1)
+        obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hupdate
+        rw [hv] at hnew
+        refine ⟨True.intro, fun _ label check hmem _ _ => .inl ⟨hfac, ?_⟩⟩
+        change Core.Expression.eval ρ₀.factory σ' check.expr =
+          some (Imperative.HasBool.ttVal ρ₀.factory)
+        rw [hd_post_shape _ hmem]
+        exact Core.eval_eq_true _ (Core.eval_fvar_int _ hnew) (Core.eval_intConst _ _ 1)
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [command, Imperative.Block.definedVars, Imperative.Stmt.definedVars,
         Imperative.HasVarsImp.definedVars, Imperative.CmdExt.definedVars,

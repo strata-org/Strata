@@ -230,10 +230,12 @@ def Procedure.isMarkedWFProc (md : Imperative.MetaData Expression) : Bool :=
 @[expose] def Procedure.Header.getInoutParams (h : Procedure.Header) : @LMonoTySignature Unit :=
   Core.getInoutParams h.inputs h.outputs
 
-/-- No input or output parameter is named `CoreIdent.mkOld g.name` for an in-out parameter `g`,
-    the name under which a call saves `g`'s starting value. -/
+/-- No input or output parameter is named `CoreIdent.mkOld g.name` for an input or in-out `g`.
+    For an in-out `g` that is the name under which a call saves `g`'s starting value; for an
+    input-only `g`, a postcondition's `old g` reads `g`'s value at the call. A parameter may be
+    named `old x` for an `x` that is neither an input nor an in-out parameter. -/
 @[expose] def Procedure.Header.oldNamesFresh (h : Procedure.Header) : Prop :=
-  ∀ g ∈ h.getInoutParams.keys, CoreIdent.mkOld g.name ∉ h.inputs.keys ++ h.outputs.keys
+  ∀ g ∈ h.inputs.keys, CoreIdent.mkOld g.name ∉ h.inputs.keys ++ h.outputs.keys
 
 /-- An in-out parameter has one type: its output type is its input type. -/
 @[expose] def Procedure.Header.inoutTypesEqual (h : Procedure.Header) : Prop :=
@@ -299,7 +301,8 @@ def Procedure.Spec.updateCheckExprs
   | e :: erest, c :: crest =>
     { c with expr := e } :: go erest crest
 
-/-- A deterministic control-flow graph over Core commands and expressions. -/
+/-- A control-flow graph over Core commands and expressions (`Imperative.DetCFG`); its jumps may be
+    nondeterministic. -/
 abbrev DetCFG := Imperative.DetCFG Expression Command
 
 /-- The body of a Core procedure: structured, CFG, or `abstract` (no body). -/
@@ -347,13 +350,14 @@ abbrev Procedure := Imperative.Procedure Expression Command Procedure.Header
 @[expose] def Procedure.postconditionIsChecked (p : Procedure) (c : Procedure.Check) : Bool :=
   !(p.body matches .abstract) && c.attr != .Free
 
-/-- The assertions of the procedure's non-free preconditions, which a caller checks. -/
+/-- The check-only assertions (`check`) of the procedure's non-free preconditions, which a
+    caller checks. -/
 @[expose] def Procedure.preconditionAsserts (p : Procedure) : List Statement :=
   p.spec.preconditions.toList.filterMap fun (label, check) =>
-    if check.attr matches .Free then none else some (Statement.assert label check.expr check.md)
+    if check.attr matches .Free then none else some (Statement.check label check.expr check.md)
 
 /-- The procedure's contract as statements, as procedure inlining and symbolic evaluation run a
-    call to an opaque callee: assert the non-free preconditions, havoc `havocs` (with metadata
+    call to an opaque callee: check the non-free preconditions, havoc `havocs` (with metadata
     `md`), then assume every postcondition. The call semantics also assumes each precondition
     after asserting it (`Imperative.Calls.preconditionEvents`), so these statements allow the runs
     of that semantics and, past a false precondition, more. -/
@@ -376,7 +380,7 @@ def bodyCollect (body : Procedure.Body) : List β :=
       blk.md.exprs.flatMap fe ++ blk.cmds.flatMap (cmdCollect fe ft) ++
         match blk.transfer with
         | .condGoto g _ _ _ => fe g
-        | .finish _ => []
+        | .finish _ | .nondetGoto .. => []
   | .abstract => []
 
 /-- The commands of a procedure body, in order: those of its statements, or of the blocks of its
@@ -425,6 +429,15 @@ def DetCFG.mapCmdsGuards (cfg : DetCFG) (fc : Command → Command)
                 md := blk.md.mapExprs fe,
                 transfer := blk.transfer.mapGuard fe }) }
 
+/-- Apply `f` to every expression of a procedure: `Procedure.mapExprs`, and in a control-flow
+    graph body its commands, transfer guards and block metadata. -/
+@[expose] def Procedure.mapAllExprs (f : Expression.Expr → Expression.Expr) (p : Procedure) :
+    Procedure :=
+  let q := Procedure.mapExprs f p
+  { q with body := match q.body with
+      | .cfg g o => .cfg (DetCFG.mapCmdsGuards g (Command.mapExpr f) f) o
+      | b => b }
+
 def DetCFG.eraseTypes (cfg : DetCFG) : DetCFG :=
   DetCFG.mapCmdsGuards cfg Command.eraseTypes (·.eraseTypes)
 
@@ -435,7 +448,7 @@ def DetCFG.eraseAnnots (cfg : DetCFG) : DetCFG :=
 
 /-- `proc` with `f` applied to every type it mentions (its formals' types, the type annotations
     of its contract and its body) and its type parameters replaced by `typeArgs`. -/
-def Procedure.mapTys (proc : Procedure) (f : LMonoTy → LMonoTy)
+@[expose] def Procedure.mapTys (proc : Procedure) (f : LMonoTy → LMonoTy)
     (typeArgs : List TyIdentifier) : Procedure :=
   let mapChecks (cs : ListMap CoreLabel Procedure.Check) :=
     cs.map fun p => (p.1, { p.2 with expr := mapExprTys f p.2.expr })
@@ -495,7 +508,8 @@ def DetCFG.stripMetaData (cfg : DetCFG) : DetCFG :=
   { cfg with blocks := cfg.blocks.map fun (lbl, blk) =>
       (lbl, { blk with transfer := match blk.transfer with
                           | .condGoto p lt lf _ => .condGoto p lt lf .empty
-                          | .finish _ => .finish .empty }) }
+                          | .finish _ => .finish .empty
+                          | .nondetGoto lt lf _ => .nondetGoto lt lf .empty }) }
 
 def Procedure.eraseTypes (p : Procedure) : Procedure :=
   let body' := match p.body with
@@ -596,7 +610,7 @@ namespace Transform
 /-- A reference to the variable `ident`, annotated with `ty` when given. -/
 def createFvar (ident : Expression.Ident) (ty : Option Lambda.LMonoTy := none)
   : Expression.Expr
-  := Lambda.LExpr.fvar (ExprSourceLoc.synthesized "transform") ident ty
+  := Lambda.LExpr.read (ExprSourceLoc.synthesized "transform") ident ty
 
 /-- The expressions a call passes for the callee inputs `inputs`, each `inout` variable annotated
     with its input's type. -/

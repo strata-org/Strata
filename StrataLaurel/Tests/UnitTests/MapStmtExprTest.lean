@@ -68,7 +68,7 @@ procedure test(x: int, b: bool) returns (r: int)
   {
     y := y - 1
   };
-  assert y == 0;
+  check y == 0;
   assume y >= 0;
   var q: bool := forall(i: int) => i >= 0;
   var p: bool := exists(j: int) => j > 0;

@@ -71,7 +71,7 @@ procedure bumpCellCaller()
   var c: Cell := new Cell;
   var pre: int := c#value;
   bumpCell(c);
-  assert c#value == pre + 1
+  check c#value == pre + 1
 };
 
 // ----- 2. `old` distributing through arithmetic sub-expressions -----
@@ -189,8 +189,8 @@ procedure bumpBothCaller()
   var preD: int := d#value;
   // c != d holds because both come from `new Cell`.
   bumpBoth(c, d);
-  assert c#value == preC + 1;
-  assert d#value == preD + 2
+  check c#value == preC + 1;
+  check d#value == preD + 2
 };
 
 // ----- 8. `modifies *` with an `old`-using ensures -----

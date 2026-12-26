@@ -13,7 +13,9 @@ import Strata.Util.Tactics
 # Heap-Effect Analysis
 
 Determines, for each procedure, whether it reads and/or writes the heap. A
-procedure reads the heap when it accesses a composite field (`x#f`) and writes
+procedure reads the heap when it accesses a composite field (`x#f`) or quantifies
+over objects (a binder whose type `isObjectType` accepts, which ranges over the allocated
+objects), and writes
 the heap when it assigns a field, creates an object (`new`), or has an opaque
 body with a non-empty modifies clause. It may allocate when it creates an
 object, or when it writes the heap without an implementation, which could
@@ -40,6 +42,38 @@ structure AnalysisResult where
   allocatesDirectly : Bool := false
   callees : List Identifier := []
 
+/-- Whether a value of type `ty` is a reference to an object or an array on the heap, so that a
+    quantifier over `ty` ranges over the allocated ones and reads the heap. `objectTypes` holds the
+    `uniqueId`s of the declared types that are such references (see `objectTypeIds`); the type
+    `Composite`, which `ConstrainedTypeElim` gives every class, is one by name. -/
+def isObjectType (objectTypes : Std.HashSet Nat) : HighType → Bool
+  | .UserDefined n => n.text == compositeTypeName.text || n.uniqueId.any objectTypes.contains
+  | .Applied base _ => isObjectType objectTypes base.val
+  | .Intersection ts => ts.attach.any fun ⟨t, _⟩ => isObjectType objectTypes t.val
+  | .TArray _ => true
+  | _ => false
+termination_by ty => sizeOf ty
+decreasing_by
+  all_goals first
+    | (cases base; simp_all; omega)
+    | (have := List.sizeOf_lt_of_mem ‹_›; cases t; simp_all; omega)
+
+/-- The `uniqueId`s of the types declared in `types` whose values are references to objects:
+    the composite types, and the constrained types and aliases over such a type. -/
+def objectTypeIds (types : List TypeDefinition) : Std.HashSet Nat :=
+  let step (acc : Std.HashSet Nat) : Std.HashSet Nat := types.foldl (fun acc td =>
+    let entry := match td with
+      | .Composite ct => some (ct.name, true)
+      | .Constrained ct => some (ct.name, isObjectType acc ct.base.val)
+      | .Alias a => some (a.name, isObjectType acc a.target.val)
+      | _ => none
+    match entry with
+    | some (name, true) => name.uniqueId.elim acc acc.insert
+    | _ => acc) acc
+  -- A constrained type or alias may name one declared after it; each round adds at least one
+  -- type until none is left to add.
+  (List.range (types.length + 1)).foldl (fun acc _ => step acc) {}
+
 /-- Collect the direct heap effects of an expression (and the callees needed to
     propagate them transitively). Recursion into child nodes is handled by
     `foldStmtExprM`; the visitor only flags the constructors that directly read
@@ -52,10 +86,17 @@ structure AnalysisResult where
     through an instance call as non-heap-writing. Callee identifiers compare by
     name, and the lifted procedure keeps the same method name, so the pre-lift
     callee still matches the procedure in the call graph. -/
-private def collectExprNode (expr : StmtExprMd) : StateM AnalysisResult Unit := do
+private def collectExprNode (objectTypes : Std.HashSet Nat) (expr : StmtExprMd) :
+    StateM AnalysisResult Unit := do
   match expr.val with
     | .Var (.Field _ _) | .Var (.ArrayElement ..) | .ArrayLength _ =>
       modify fun s => { s with readsHeapDirectly := true }
+    -- A quantifier over objects ranges over the objects allocated in the current heap, so
+    -- `HeapParameterization` guards it with a read of the heap. Its binder names the class
+    -- (`C`) at resolution and has the type `Composite` from `ConstrainedTypeElim` on.
+    | .Quantifier _ param _ _ =>
+      if isObjectType objectTypes param.type.val then
+        modify fun s => { s with readsHeapDirectly := true }
     | .NewArray .. => modify fun s => { s with writesHeapDirectly := true, allocatesDirectly := true }
     | .Call _ callee _ _ =>
         if callee.text == allocateProcName then
@@ -85,18 +126,19 @@ private def collectExprNode (expr : StmtExprMd) : StateM AnalysisResult Unit := 
     | _ => pure ()
 
 /-- Collect direct heap effects from every node in one expression tree. -/
-def collectExprMd (expr : StmtExprMd) : StateM AnalysisResult Unit :=
-  foldStmtExprM collectExprNode expr
+def collectExprMd (objectTypes : Std.HashSet Nat) (expr : StmtExprMd) :
+    StateM AnalysisResult Unit :=
+  foldStmtExprM (collectExprNode objectTypes) expr
 
-def exprReadsHeap (heapReaders : Std.HashSet Nat) (e : StmtExprMd) : Bool :=
-  let result := ((collectExprMd e).run {}).2
+def exprReadsHeap (objectTypes heapReaders : Std.HashSet Nat) (e : StmtExprMd) : Bool :=
+  let result := ((collectExprMd objectTypes e).run {}).2
   result.readsHeapDirectly || result.callees.any fun c =>
     match c.uniqueId with
     | some id => heapReaders.contains id
     | none => false
 
-def analyzeProc (proc : Procedure) : AnalysisResult :=
-  let result := (foldProcedureExprsM collectExprNode proc).run {} |>.2
+def analyzeProc (objectTypes : Std.HashSet Nat) (proc : Procedure) : AnalysisResult :=
+  let result := (foldProcedureExprsM (collectExprNode objectTypes) proc).run {} |>.2
   -- A bodiless procedure that names frame targets touches the heap even though no
   -- expression in it says so: the frame is the only evidence. That holds for a
   -- `throwsOn` case's frame exactly as it does for the normal `modifies`, and it has
@@ -147,11 +189,11 @@ def transitiveEffectClosure {α : Type} [BEq α] [Hashable α]
       if next.size == current.size then current else fixpoint fuel' next
   fixpoint info.length (Std.HashSet.ofList direct)
 
-private def computeEffectClosure (procs : List Procedure)
+private def computeEffectClosure (objectTypes : Std.HashSet Nat) (procs : List Procedure)
     (directly : AnalysisResult → Bool) : Except String (Std.HashSet Nat) := do
   let info ← procs.mapM fun p => do
     let name ← Identifier.getUniqueId p.name
-    let r := analyzeProc p
+    let r := analyzeProc objectTypes p
     -- Callees are reference-position: unresolved ones (uniqueId = none) come
     -- from failed name resolution (already reported as a diagnostic). They
     -- can't match any procedure in the set, so filtering them is sound.
@@ -159,14 +201,17 @@ private def computeEffectClosure (procs : List Procedure)
     pure { name, directly := directly r, callees : ProcEffectInfo Nat }
   pure (transitiveEffectClosure info)
 
-def computeReadsHeap (procs : List Procedure) : Except String (Std.HashSet Nat) :=
-  computeEffectClosure procs (·.readsHeapDirectly)
+def computeReadsHeap (objectTypes : Std.HashSet Nat) (procs : List Procedure) :
+    Except String (Std.HashSet Nat) :=
+  computeEffectClosure objectTypes procs (·.readsHeapDirectly)
 
-def computeWritesHeap (procs : List Procedure) : Except String (Std.HashSet Nat) :=
-  computeEffectClosure procs (·.writesHeapDirectly)
+def computeWritesHeap (objectTypes : Std.HashSet Nat) (procs : List Procedure) :
+    Except String (Std.HashSet Nat) :=
+  computeEffectClosure objectTypes procs (·.writesHeapDirectly)
 
-def computeMayAllocate (procs : List Procedure) : Except String (Std.HashSet Nat) :=
-  computeEffectClosure procs (·.allocatesDirectly)
+def computeMayAllocate (objectTypes : Std.HashSet Nat) (procs : List Procedure) :
+    Except String (Std.HashSet Nat) :=
+  computeEffectClosure objectTypes procs (·.allocatesDirectly)
 
 end Strata.Laurel
 

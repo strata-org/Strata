@@ -38,9 +38,9 @@ procedure runAll()
   entry
   opaque
 {
-  assert nestedBlock() == 0;
-  assert branch(true) == 0;
-  assert branch(false) == 0
+  check nestedBlock() == 0;
+  check branch(true) == 0;
+  check branch(false) == 0
 };
 #end
 
@@ -65,7 +65,7 @@ procedure runAll()
   entry
   opaque
 {
-  assert writeBeforeShadow() == 5
+  check writeBeforeShadow() == 5
 };
 #end
 
@@ -89,9 +89,9 @@ procedure runAll()
   {
     var g: int := 1
   };
-  assert g == 10;
+  check g == 10;
   g := 7;
-  assert readGlobal() == 7
+  check readGlobal() == 7
 };
 #end
 
@@ -106,7 +106,7 @@ procedure inTry()
   opaque
 {
   try var g: int := 1 finally { };
-  assert g == 10
+  check g == 10
 };
 
 procedure inCatch()
@@ -114,7 +114,7 @@ procedure inCatch()
   opaque
 {
   try { throw 0 } catch c var g: int := 3;
-  assert g == 10
+  check g == 10
 };
 
 procedure runAll()
@@ -139,7 +139,7 @@ procedure inFinally()
   opaque
 {
   try { } finally var g: int := 2;
-  assert g == 10
+  check g == 10
 };
 #end
 
@@ -157,6 +157,6 @@ procedure runAll()
   opaque
 {
   var r: int := if true then var g: int := 1 else 0;
-  assert g == 10
+  check g == 10
 };
 #end

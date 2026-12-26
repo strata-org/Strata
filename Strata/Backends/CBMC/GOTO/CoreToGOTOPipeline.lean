@@ -7,6 +7,7 @@ module
 
 public import Strata.Backends.CBMC.GOTO.CoreToCProverGOTO
 import Strata.Backends.CBMC.GOTO.HoistFnApps
+import Strata.Languages.GOTO.CFGToCProverGOTO
 import Strata.Transform.ProcedureInlining
 import Strata.Transform.ProcBodyVerify
 public import Strata.Transform.IrrelevantAxioms
@@ -67,7 +68,7 @@ unchanged. -/
 partial def renameExpr
     (rn : Std.HashMap String String)
     : Core.Expression.Expr → Core.Expression.Expr
-  | .fvar m name ty => .fvar m (renameIdent rn name) ty
+  | .read m name ty => .read m (renameIdent rn name) ty
   | .app m f e => .app m (renameExpr rn f) (renameExpr rn e)
   | .abs m name ty e => .abs m name ty (renameExpr rn e)
   | .quant m qk name ty tr e => .quant m qk name ty (renameExpr rn tr) (renameExpr rn e)
@@ -83,6 +84,7 @@ def renameCmd
   | .init name ty e md => .init (renameIdent rn name) ty (e.map (renameExpr rn)) md
   | .set name e md => .set (renameIdent rn name) (e.map (renameExpr rn)) md
   | .assert l e md => .assert l (renameExpr rn e) md
+  | .check l e md => .check l (renameExpr rn e) md
   | .assume l e md => .assume l (renameExpr rn e) md
   | .cover l e md => .cover l (renameExpr rn e) md
 
@@ -104,7 +106,6 @@ private partial def unwrapCmdExt
     .ok (.loop (g.map (renameExpr rn)) (m.map (renameExpr rn))
       (i.map (fun (l, e) => (l, renameExpr rn e))) body' md)
   | .exit l md => .ok (.exit l md)
-  | .typeDecl _tc _md => .error f!"[unwrapCmdExt] Unexpected typeDecl."
 
 /--
 Check whether a Core statement list contains any call statements.
@@ -116,6 +117,50 @@ private def hasCallStmt : List Core.Statement → Bool
   | .ite _ t e _ :: rest => hasCallStmt t || hasCallStmt e || hasCallStmt rest
   | .loop _ _ _ body _ :: rest => hasCallStmt body || hasCallStmt rest
   | _ :: rest => hasCallStmt rest
+
+/-- Emit the call of `procName` with `callArgs` as a `FUNCTION_CALL`, naming the
+    first output as the left-hand side. -/
+private def callToGoto
+    (rn : Std.HashMap String String) (procName : String)
+    (callArgs : List (Imperative.CallArg Core.Expression))
+    (md : Imperative.MetaData Core.Expression)
+    (trans : Imperative.GotoTransform Core.Expression.TyEnv)
+    : Except Std.Format (Imperative.GotoTransform Core.Expression.TyEnv) := do
+  let toExpr := Lambda.LExpr.toGotoExprCtx
+    (TBase := ⟨Core.ExpressionMetadata, Unit⟩) []
+  let located {α : Type} (md : Imperative.MetaData Core.Expression) (r : Except Std.Format α) :=
+    Imperative.withSourcePos md trans.sourceText r
+  let lhs := Imperative.CallArg.getLhs callArgs
+  let args := Core.CallArg.getInputExprs callArgs
+  let renamedLhs := lhs.map (renameIdent rn)
+  let renamedArgs := args.map (renameExpr rn)
+  -- Inout args arrive as typeless fvars; `toGotoExprCtx` only accepts
+  -- `(some ty)`, so recover the type from the typing env.
+  let typedArgs := renamedArgs.map fun e => match e with
+    | .read m id none =>
+      match trans.T.context.types.find? id with
+      | some lty => Lambda.LExpr.read m id (some lty.toMonoTypeUnsafe)
+      | none => e
+    | _ => e
+  let argExprs ← typedArgs.mapM (located md ∘ toExpr)
+  let lhsExpr := match renamedLhs with
+    | id :: _ =>
+      let name := Core.CoreIdent.toPretty id
+      let ty := match trans.T.context.types.find? id with
+        | some lty =>
+          match lty.toMonoTypeUnsafe.toGotoType with
+          | .ok gty => gty
+          | .error _ =>
+            dbg_trace s!"warning: type conversion failed for {name}, defaulting to Integer"
+            .Integer
+        | none =>
+          dbg_trace s!"warning: no type found for {name}, defaulting to Integer"
+          .Integer
+      CProverGOTO.Expr.symbol name ty
+    | [] => CProverGOTO.Expr.symbol "" .Empty
+  let calleeExpr := CProverGOTO.Expr.symbol procName
+    (CProverGOTO.Ty.mkFunctionType (argExprs.map (·.type)) lhsExpr.type)
+  pure (Imperative.emitFunctionCall lhsExpr calleeExpr argExprs .nil trans)
 
 /--
 Translate Core statements to GOTO instructions, handling calls at
@@ -135,38 +180,7 @@ private partial def coreStmtsToGoto
   | [] => return trans
   | stmt :: rest =>
     let trans ← match stmt with
-      | .cmd (.call procName _ callArgs md) =>
-        let lhs := Imperative.CallArg.getLhs callArgs
-        let args := Core.CallArg.getInputExprs callArgs
-        let renamedLhs := lhs.map (renameIdent rn)
-        let renamedArgs := args.map (renameExpr rn)
-        -- Inout args arrive as typeless fvars; `toGotoExprCtx` only accepts
-        -- `(some ty)`, so recover the type from the typing env.
-        let typedArgs := renamedArgs.map fun e => match e with
-          | .fvar m id none =>
-            match trans.T.context.types.find? id with
-            | some lty => Lambda.LExpr.fvar m id (some lty.toMonoTypeUnsafe)
-            | none => e
-          | _ => e
-        let argExprs ← typedArgs.mapM (located md ∘ toExpr)
-        let lhsExpr := match renamedLhs with
-          | id :: _ =>
-            let name := Core.CoreIdent.toPretty id
-            let ty := match trans.T.context.types.find? id with
-              | some lty =>
-                match lty.toMonoTypeUnsafe.toGotoType with
-                | .ok gty => gty
-                | .error _ =>
-                  dbg_trace s!"warning: type conversion failed for {name}, defaulting to Integer"
-                  .Integer
-              | none =>
-                dbg_trace s!"warning: no type found for {name}, defaulting to Integer"
-                .Integer
-            CProverGOTO.Expr.symbol name ty
-          | [] => CProverGOTO.Expr.symbol "" .Empty
-        let calleeExpr := CProverGOTO.Expr.symbol procName
-          (CProverGOTO.Ty.mkFunctionType (argExprs.map (·.type)) lhsExpr.type)
-        pure (Imperative.emitFunctionCall lhsExpr calleeExpr argExprs .nil trans)
+      | .cmd (.call procName _ callArgs md) => callToGoto rn procName callArgs md trans
       | .block l body md =>
         if hasCallStmt body then
           let srcLoc := Imperative.metadataToSourceLoc md pname trans.sourceText
@@ -262,17 +276,136 @@ def cbmcRejection? (sourceText : Option String) (fname : String)
   (Lambda.LExpr.findCbmcRejected? body).map fun (e, msg) =>
     f!"{exprSourcePos sourceText e.metadata}function {fname}: {msg}"
 
+/-- Source and function context for an error translating `body`. -/
+private def functionBodySourcePrefix (sourceText : Option String) (fname : String)
+    (body : Core.Expression.Expr) : String :=
+  s!"{exprSourcePos sourceText body.metadata}function {fname}: "
+
+/-- The exact context and message for the first CBMC rejection in
+`expression`, without a source position. -/
+private def contextualCbmcRejection? (context : String)
+    (expression : Core.Expression.Expr) : Option String :=
+  (Lambda.LExpr.findCbmcRejected? expression).map fun (_, rejection) =>
+    s!"{context}{rejection}"
+
+/-- The CBMC rejection in `ax` with its axiom context. -/
+private def contextualAxiomRejection? (ax : Core.Axiom) : Option String :=
+  (Lambda.LExpr.findCbmcRejected? ax.e).map fun (_, rejection) =>
+    s!"axiom {ax.name}: {rejection}"
+
+/-- The first error `procedureToGotoCtx` reports while preparing an axiom,
+without its source position. Binder checks precede expression translation. -/
+private def contextualAxiomError? (ax : Core.Axiom) : Option String :=
+  let context := s!"axiom {ax.name}: "
+  match ax.e.findUnsupportedUniversalQuantifierBinder? with
+  | some ty => some s!"{context}{Lambda.unsupportedQuantifierBinderError .all (toString (Std.format ty))}"
+  | none =>
+    match ax.e.findUnsupportedExistentialQuantifierBinder? with
+    | some ty => some s!"{context}{Lambda.unsupportedQuantifierBinderError .exist (toString (Std.format ty))}"
+    | none => contextualAxiomRejection? ax
+
+/-- Add source and axiom context to an expression-translation error. The
+classifier separately requires exact equality with the expected rejection, so
+an unrelated translator failure remains internal. -/
+private def contextualizeAxiomTranslationError (sourceText : Option String)
+    (ax : Core.Axiom) (error : Std.Format) : Std.Format :=
+  f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {error}"
+
+/-- The diagnostics shared by route-limitation classifiers and their
+translation error sites. -/
+private def procedurePolymorphicError : String :=
+  "[procedureToGotoCtx] Polymorphic procedures unsupported."
+
+private def functionPolymorphicError : String :=
+  "[functionToGotoCtx] Polymorphic functions unsupported."
+
+private def functionNoBodyError (fname : String) : String :=
+  s!"[functionToGotoCtx] Function {fname} has no body."
+
+/-- The statements of a CFG body that the search for a refused operation covers: each block's
+commands, the loop invariants in its metadata and the condition of its conditional jump, the
+invariants and the condition as `assume`s. -/
+def cfgRejectionStatements (g : Core.DetCFG) : Core.Statements :=
+  g.blocks.flatMap fun (_, b) =>
+    b.cmds.map (fun c => (.cmd c : Core.Statement)) ++
+      b.md.loopInvariantValues.filterMap (fun v => match v with
+        | .expr e => some (Core.Statement.assume "$invariant" e b.md)
+        | _ => none) ++
+      (match b.transfer with
+      | .condGoto c _ _ m => [Core.Statement.assume "$cond" c m]
+      | _ => [])
+
+/-- The refusal `procedureToGotoCtx` reports for `p`, whose structured body is
+`body`, before renaming: the first operation that the CBMC translation rejects
+in the checked preconditions, the checked postconditions and then `body`
+(`CoreToGOTO.coreStatementsCbmcRejection?`), with its message on source names
+and the source position of its contract clause or statement; `none` when there
+is no such operation. Free contract clauses are not translated, so they are not
+searched. -/
+def procedureCbmcRejection? (sourceText : Option String) (p : Core.Procedure)
+    (body : Core.Statements) : Option Std.Format :=
+  let checks := (p.spec.preconditions.values ++ p.spec.postconditions.values).filter
+    (·.attr == .Default)
+  checks.findSome? (fun check =>
+      (Lambda.LExpr.findCbmcRejected? check.expr).map fun (_, rejection) =>
+        f!"{Imperative.sourcePosPrefix check.md sourceText}{rejection}") <|>
+    CoreToGOTO.coreStatementsCbmcRejection? sourceText body
+
 /-- Whether a failed procedure translation is one of the CBMC route's explicit
-source-level rejections. -/
+source-level or type-level rejections. -/
 def procedureErrorIsCbmcKnownLimitation (p : Core.Procedure)
     (axioms : List Core.Axiom)
     (distincts : List (Core.Expression.Ident × List Core.Expression.Expr))
-    (error : Std.Format) : Bool :=
-  let specs := (p.spec.preconditions.values ++ p.spec.postconditions.values).map (·.expr)
-  let expressions := Core.Statements.allExprs p.body.statements ++ specs ++
-    axioms.map (·.e) ++ distincts.flatMap (·.2)
-  CoreToGOTO.cbmcErrorIsKnownRouteLimitation error ||
-    CoreToGOTO.cbmcErrorMatchesKnownRejection error expressions
+    (sourceText : Option String) (error : Std.Format) : Bool :=
+  let message := toString error
+  let routeLimitation :=
+    message == procedurePolymorphicError
+  let checks := p.spec.preconditions.values ++ p.spec.postconditions.values
+  let prefixes := (CoreToGOTO.coreStatementGotoSourcePrefixes sourceText p.body.statements ++
+    checks.map fun check => Imperative.sourcePosPrefix check.md sourceText).eraseDups
+  let types := p.header.inputs.values ++ p.header.outputs.values ++
+    Core.procCollect Lambda.gotoExprTypes ([·]) p
+  let typeMatch := Lambda.gotoTypeErrorMatches types ("" :: prefixes) error
+  let ownedMatch := match p.body with
+    | .cfg g _ =>
+      (procedureCbmcRejection? sourceText p (cfgRejectionStatements g)).map toString == some message
+    | _ => match p.body.getStructuredOrEmpty with
+      | .ok body => (procedureCbmcRejection? sourceText p body).map toString == some message
+      | .error _ => false
+  let axiomMatch := axioms.any fun ax =>
+    (match contextualAxiomError? ax with
+      | some expected => message == exprSourcePos sourceText ax.e.metadata ++ expected
+      | none => false) ||
+    Lambda.gotoTypeErrorMatches (Lambda.gotoExprTypes ax.e)
+      [s!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: "] error
+  let distinctMatch := distincts.any fun (name, expressions) =>
+    let context := s!"distinct {Core.CoreIdent.toPretty name}: "
+    expressions.any fun expression =>
+      (match contextualCbmcRejection? context expression with
+        | some expected => message == exprSourcePos sourceText expression.metadata ++ expected
+        | none => false) ||
+      Lambda.gotoTypeErrorMatches (Lambda.gotoExprTypes expression)
+        [exprSourcePos sourceText expression.metadata ++ context] error
+  routeLimitation || typeMatch || ownedMatch || axiomMatch || distinctMatch
+
+/-- Whether a failed function translation is an explicit CBMC route limitation
+or the exact source-level or type-level rejection that `functionToGotoCtx`
+reports. -/
+def functionErrorIsCbmcKnownLimitation (f : Core.Function)
+    (sourceText : Option String) (error : Std.Format) : Bool :=
+  let fname := Core.CoreIdent.toPretty f.name
+  let message := toString error
+  let routeLimitation :=
+    message == functionPolymorphicError ||
+      message == functionNoBodyError fname
+  let bodyTypes := f.body.toList.flatMap Lambda.gotoExprTypes
+  let typePrefixes := "" :: f.body.toList.map fun body =>
+    functionBodySourcePrefix sourceText fname body
+  let typeMatch := Lambda.gotoTypeErrorMatches
+    (f.output :: (f.inputs.values ++ bodyTypes)) typePrefixes error
+  routeLimitation || typeMatch ||
+    f.body.toList.any fun body =>
+      (cbmcRejection? sourceText fname body).map toString == some message
 
 /-- The unsupported universal binder in `body` when that is its only CBMC
 rejection. Leaving this function body uninterpreted over-approximates its result,
@@ -304,9 +437,9 @@ private partial def hasCover : List Core.Statement → Bool
 
 /-- Names of the operators in `e` that the GOTO translation emits.
 Quantifier triggers are omitted because GOTO does not serialize them. -/
-private partial def gotoOpNames {T : Lambda.LExprParamsT} : Lambda.LExpr T → List String
+private partial def gotoOpNames {T : Lambda.LExprParamsT} {L : Type} : Lambda.LExpr T L → List String
   | .op _ name _ => [name.name]
-  | .const .. | .bvar .. | .fvar .. => []
+  | .const .. | .bvar .. | .read .. => []
   | .abs _ _ _ body => gotoOpNames body
   | .quant _ _ _ _ _ body => gotoOpNames body
   | .app _ fn arg => gotoOpNames fn ++ gotoOpNames arg
@@ -368,14 +501,25 @@ def procedureToGotoCtx
   -- 1. structured → cfg (via StructuredToUnstructured)
   -- 2. cfg → CProverGOTO (always operates on CFG, no pattern matching needed)
   -- An abstract procedure is exported with an empty body.
-  let body ← p.body.getStructuredOrEmpty.mapError fun s => f!"{s}"
-  let procedureHasCover := hasCover body
+  let cfg? : Option Core.DetCFG := match p.body with
+    | .cfg g _ => some g
+    | _ => none
+  let body ← match cfg? with
+    | some _ => pure []
+    | none => p.body.getStructuredOrEmpty.mapError fun s => f!"{s}"
+  let procedureHasCover := hasCover p.body.statements
   let pname := Core.CoreIdent.toPretty p.header.name
   if !p.header.typeArgs.isEmpty then
-    .error f!"[procedureToGotoCtx] Polymorphic procedures unsupported."
+    .error f!"{procedurePolymorphicError}"
   let ret_ty := CProverGOTO.Ty.Empty
   let formals := p.header.inputs.keys.map Core.CoreIdent.toPretty
   let formals_tys ← p.header.inputs.values.mapM Lambda.LMonoTy.toGotoType
+  -- Report a rejected operation of the contracts or body on source names,
+  -- before renaming, and before any other error those translations meet.
+  let rejectionBody := match cfg? with
+    | some g => cfgRejectionStatements g
+    | none => body
+  if let some refusal := procedureCbmcRejection? sourceText p rejectionBody then throw refusal
   let new_formals := formals.map (CProverGOTO.mkFormalSymbol pname ·)
   let formals_tys : Map String CProverGOTO.Ty := formals.zip formals_tys
   -- Inout params are in both `inputs` and `outputs`; drop them from `outputs`
@@ -386,7 +530,11 @@ def procedureToGotoCtx
   let outputs := pureOutputPairs.map (·.1)
   let outputTys := pureOutputPairs.map (·.2)
   let new_outputs := outputs.map (CProverGOTO.mkLocalSymbol pname ·)
-  let locals := (Imperative.Block.definedVars body false).map Core.CoreIdent.toPretty
+  let locals := match cfg? with
+    | some g =>
+      (g.blocks.flatMap fun (_, b) => b.cmds.flatMap Core.Command.definedVars).map
+        Core.CoreIdent.toPretty
+    | none => (Imperative.Block.definedVars body false).map Core.CoreIdent.toPretty
   let new_locals := locals.map (CProverGOTO.mkLocalSymbol pname ·)
   -- Base-name substitutions (`x → test::1::x`, etc.).
   let basePairs := formals.zip new_formals ++ outputs.zip new_outputs ++ locals.zip new_locals
@@ -426,7 +574,7 @@ def procedureToGotoCtx
       else continue
     let gotoExpr ← Lambda.LExpr.toGotoExprCtx
       (TBase := ⟨Core.ExpressionMetadata, Unit⟩) [] ax.e
-      |>.mapError fun e => f!"{exprSourcePos sourceText ax.e.metadata}axiom {ax.name}: {e}"
+      |>.mapError (contextualizeAxiomTranslationError sourceText ax)
     -- Keep the GOTO-level checks as a backstop for translated expressions.
     if let some ty := gotoExpr.findUnsupportedUniversalQuantifierBinder? then
       if procedureHasCover then
@@ -462,15 +610,51 @@ def procedureToGotoCtx
           axiomInsts := axiomInsts.push
             { type := .ASSUME, locationNum := axiomLoc, guard := neqExpr, sourceLoc := srcLoc }
           axiomLoc := axiomLoc + 1
-  let ans ← if hasCallStmt body then
-    coreStmtsToGoto Env' pname rn body
-      { instructions := axiomInsts, nextLoc := axiomLoc, T := Env', sourceText := sourceText }
-  else do
-    let impBody ← body.mapM (unwrapCmdExt rn)
-    Imperative.Stmts.toGotoTransform Env' pname impBody (loc := axiomLoc) (sourceText := sourceText)
-      |>.map fun ans => { ans with instructions := axiomInsts ++ ans.instructions }
+  let ans ← match cfg? with
+    | some g => do
+      let cmdToGoto (c : Core.Command)
+          (trans : Imperative.GotoTransform Core.Expression.TyEnv) :
+          Except Std.Format (Imperative.GotoTransform Core.Expression.TyEnv) :=
+        match c with
+        | .cmd c' => Imperative.Cmd.toGotoInstructions trans.T pname (renameCmd rn c') trans
+        | .call procName _ callArgs md => callToGoto rn procName callArgs md trans
+      let renamed : Core.DetCFG :=
+        { g with blocks := g.blocks.map fun (l, b) =>
+            (l, { b with transfer := match b.transfer with
+              | .condGoto c lt lf md => .condGoto (renameExpr rn c) lt lf md
+              | t => t }) }
+      let t ← Imperative.detCFGToGotoTransformWith Env' pname cmdToGoto renamed (loc := axiomLoc)
+        (sourceText := sourceText) (finishJumpsToEnd := true)
+      let toExpr := Lambda.LExpr.toGotoExprCtx
+        (TBase := ⟨Core.ExpressionMetadata, Unit⟩) []
+      let mut insts := axiomInsts ++ t.instructions
+      for (label, blk) in g.blocks do
+        let invs := blk.md.loopInvariantValues.filterMap fun v => match v with
+          | .expr e => some e
+          | _ => none
+        unless invs.isEmpty do
+          let invExprs ← invs.mapM (fun e => toExpr (renameExpr rn e))
+          let annotation : CProverGOTO.Expr :=
+            { id := .multiary .And, type := CProverGOTO.Ty.Boolean, operands := invExprs }
+          match insts.find? (fun i => i.labels == [label]) with
+          | some head =>
+            insts := insts.map fun i =>
+              if i.target == some head.locationNum && i.locationNum > head.locationNum &&
+                  i.guard != .not .true then
+                { i with guard := i.guard.setNamedField "#spec_loop_invariant" annotation }
+              else i
+          | none => pure ()
+      pure { t with instructions := insts }
+    | none =>
+      if hasCallStmt body then
+        coreStmtsToGoto Env' pname rn body
+          { instructions := axiomInsts, nextLoc := axiomLoc, T := Env', sourceText := sourceText }
+      else do
+        let impBody ← body.mapM (unwrapCmdExt rn)
+        Imperative.Stmts.toGotoTransform Env' pname impBody (loc := axiomLoc) (sourceText := sourceText)
+          |>.map fun ans => { ans with instructions := axiomInsts ++ ans.instructions }
   let ending_insts : Array CProverGOTO.Instruction :=
-    #[{ type := .END_FUNCTION, locationNum := ans.nextLoc + 1 }]
+    #[{ type := .END_FUNCTION, locationNum := if cfg?.isSome then ans.nextLoc else ans.nextLoc + 1 }]
   let pgm := { name := pname,
                parameterIdentifiers := new_formals.toArray,
                instructions := ans.instructions ++ ending_insts }
@@ -513,19 +697,21 @@ def functionToGotoCtx
     : Except Std.Format CoreToGOTO.CProverGOTO.Context := do
   let fname := Core.CoreIdent.toPretty f.name
   if !f.typeArgs.isEmpty then
-    .error f!"[functionToGotoCtx] Polymorphic functions unsupported."
+    .error f!"{functionPolymorphicError}"
   let some body := f.body
-    | .error f!"[functionToGotoCtx] Function {fname} has no body."
+    | .error f!"{functionNoBodyError fname}"
   let ret_ty ← Lambda.LMonoTy.toGotoType f.output
   let formals := f.inputs.keys.map Core.CoreIdent.toPretty
   let formals_tys ← f.inputs.values.mapM Lambda.LMonoTy.toGotoType
+  -- Report a rejected operation on source names before translating the body.
+  if let some refusal := cbmcRejection? sourceText fname body then throw refusal
   let new_formals := formals.map (CProverGOTO.mkFormalSymbol fname ·)
   let formals_tys : Map String CProverGOTO.Ty := formals.zip formals_tys
   let rn : Std.HashMap String String :=
     (formals.zip new_formals).foldl (init := {}) fun m (k, v) => m.insert k v
   let bodyExpr := renameExpr rn body
-  let gotoBody ← Lambda.LExpr.toGotoExpr bodyExpr |>.mapError fun e =>
-    (cbmcRejection? sourceText fname body).getD e
+  let gotoBody ← Lambda.LExpr.toGotoExpr bodyExpr |>.mapError fun error =>
+    f!"{functionBodySourcePrefix sourceText fname body}{error}"
   let retInst : CProverGOTO.Instruction :=
     { type := .SET_RETURN_VALUE, code := .set_return_value gotoBody, locationNum := 0 }
   let endInst : CProverGOTO.Instruction :=
@@ -690,13 +876,22 @@ operator reaches a procedure with a `cover`
 (`CoreToGOTO.uninterpretedCoverError?`).
 -/
 def emitProc (procName : String)
-    (ctx : CoreToGOTO.CProverGOTO.Context)
+    (mainCtx : CoreToGOTO.CProverGOTO.Context)
     (extraSyms : Lean.Json) (moduleName : String)
     (topLevelFuncs : List Core.Function := [])
     (Env : Core.Expression.TyEnv := Lambda.TEnv.default)
     (hoistRecursive : Bool := false)
     (sourceText : Option String := none)
+    (moreProcs : List (String × CoreToGOTO.CProverGOTO.Context) := [])
     : IO (Lean.Json × Lean.Json) := do
+  let procNames : Std.HashSet String := moreProcs.foldl (·.insert ·.1) {}
+  -- The procedures are emitted one by one, but which functions they reach is decided over all
+  -- of them, as one context holding all their instructions, contracts and covers.
+  let ctx : CoreToGOTO.CProverGOTO.Context := moreProcs.foldl (init := mainCtx) fun acc (_, c) =>
+    { acc with
+      program := { acc.program with instructions := acc.program.instructions ++ c.program.instructions }
+      contracts := acc.contracts ++ c.contracts
+      covers := acc.covers ++ c.covers }
   let eligible : Std.HashMap String Core.Function :=
     topLevelFuncs.foldl (init := {}) fun m f =>
       if f.body.isSome && f.typeArgs.isEmpty then
@@ -718,18 +913,31 @@ def emitProc (procName : String)
   for (n, e) in dropped do
     unless skippedUniversal.contains n do
       IO.eprintln s!"warning: top-level function {n} could not be translated to GOTO ({e}); its applications remain uninterpreted"
-  let ctx := ctx.hoistFnApps defined procName
+  let mainCtx := mainCtx.hoistFnApps defined procName
+  let procCtxs := moreProcs.map fun (n, c) => (n, c.hoistFnApps defined n)
   let allFuncCtxs := usedCtxs.map fun (n, c) =>
     (n, c.hoistFnApps defined n)
   if let some w := CoreToGOTO.uninterpretedStringOpsWarning
-      (ctx.program :: allFuncCtxs.map (·.2.program)) then
+      (mainCtx.program :: (procCtxs ++ allFuncCtxs).map (·.2.program)) then
     IO.eprintln w
-  let json ← IO.ofExcept (CoreToGOTO.CProverGOTO.Context.toJson procName ctx)
+  let json ← IO.ofExcept (CoreToGOTO.CProverGOTO.Context.toJson procName mainCtx)
   let mut symtabObj := match json.symtab with | .obj m => m | _ => .empty
   let mut gotoFns := match json.goto with
     | .obj m => match m.toList.find? (·.1 == "functions") with
       | some (_, .arr fns) => fns | _ => #[]
     | _ => #[]
+  for (name, pctx) in procCtxs do
+    let pjson ← IO.ofExcept (CoreToGOTO.CProverGOTO.Context.toJson name pctx)
+    match pjson.symtab with
+    | .obj m => for (k, v) in m.toList do
+        if k == name || !(procNames.contains k || defined.contains k) then
+          symtabObj := symtabObj.insert k v
+    | _ => pure ()
+    match pjson.goto with
+    | .obj m => match m.toList.find? (·.1 == "functions") with
+      | some (_, .arr fns) => gotoFns := gotoFns ++ fns
+      | _ => pure ()
+    | _ => pure ()
   for (funcName, fctx) in allFuncCtxs do
     let fjson ← IO.ofExcept (CoreToGOTO.CProverGOTO.Context.toJson funcName fctx)
     match fjson.symtab with
@@ -740,7 +948,7 @@ def emitProc (procName : String)
         -- inserting it would clobber the real function symbol whenever the
         -- reference is processed after the definition. Definitions win,
         -- independent of emission order.
-        if k == funcName || !defined.contains k then
+        if k == funcName || !(defined.contains k || procNames.contains k) then
           symtabObj := symtabObj.insert k v
     | _ => pure ()
     match fjson.goto with
@@ -779,16 +987,35 @@ public def typeCheckCore (program : Core.Program)
     return (if eraseAscriptions then tcPgm.eraseAscriptions else tcPgm, Env')
   | .error e => throw s!"{e.format none}"
 
+/-- `p` with each call of a procedure in `procs` made a call without a result: such a procedure is
+    emitted as a GOTO function of its own (`procedureToGotoCtx`), which returns nothing. -/
+private def voidCallsTo (procs : Std.HashSet String) (p : CProverGOTO.Program) : CProverGOTO.Program :=
+  { p with instructions := p.instructions.map fun i =>
+      match i.type, i.code.operands with
+      | .FUNCTION_CALL, [_, callee, args] =>
+        match callee.id with
+        | .nullary (.symbol n) =>
+          if procs.contains n then
+            { i with code := { i.code with operands := [{ id := .nullary .nil, type := .Empty },
+                CProverGOTO.Expr.symbol n
+                  (CProverGOTO.Ty.mkFunctionType (callee.type.subtypes.drop 1) .Empty), args] } }
+          else i
+        | _ => i
+      | _, _ => i }
+
 /-- Translate a type-checked Core program to CProver GOTO JSON files.
     Finds an entry-point procedure from `entryPoints` (defaulting to
     `["main", "__main__"]`), translates it to GOTO, and writes
     `<baseName>.symtab.json` and `<baseName>.goto.json`. Recursive top-level
-    functions get GOTO bodies only with `hoistRecursive` (see `emitProc`). -/
+    functions get GOTO bodies only with `hoistRecursive` (see `emitProc`). Each procedure in
+    `calledProcs` is emitted as a GOTO function of its own, and the calls of it as calls without a
+    result (`voidCallsTo`). -/
 public def coreToGotoFiles (tcPgm : Core.Program) (Env : Core.Expression.TyEnv)
     (baseName : String)
     (sourceText : Option String := none)
     (entryPoints : List String := ["main", "__main__"])
     (hoistRecursive : Bool := false)
+    (calledProcs : List String := [])
     : EIO String Unit := do
   let findProc (name : String) := tcPgm.decls.find? fun d =>
       match d with
@@ -807,8 +1034,18 @@ public def coreToGotoFiles (tcPgm : Core.Program) (Env : Core.Expression.TyEnv)
     let _ ← IO.eprintln w |>.toBaseIO
   let distincts := tcPgm.decls.filterMap fun d => match d with
     | .distinct name es _ => some (name, es) | _ => none
+  let voids : Std.HashSet String := calledProcs.foldl (·.insert ·) {}
+  let moreProcs ← calledProcs.mapM fun n => do
+    let some (.proc q _) := findProc n
+      | throw s!"GOTO export: no procedure '{n}' to emit"
+    let (qAxioms, qWarnings) := cbmcAxiomsForProcedure tcPgm axiomCache q sourceText
+    for w in qWarnings do
+      let _ ← IO.eprintln w |>.toBaseIO
+    match procedureToGotoCtx Env q sourceText (axioms := qAxioms) (distincts := distincts) with
+    | .error e => throw s!"{e}"
+    | .ok c => pure (n, { c with program := voidCallsTo voids c.program })
   match procedureToGotoCtx Env p sourceText (axioms := axioms) (distincts := distincts)
-        with
+        |>.map (fun c => { c with program := voidCallsTo voids c.program }) with
   | .error e => throw s!"{e}"
   | .ok ctx =>
     let extraSyms ← match collectExtraSymbols tcPgm with
@@ -821,7 +1058,8 @@ public def coreToGotoFiles (tcPgm : Core.Program) (Env : Core.Expression.TyEnv)
     let (symtab, goto) ←
       match ← emitProc procName ctx extraSyms (moduleName := baseName)
               (topLevelFuncs := topLevelFuncs) (Env := Env)
-              (hoistRecursive := hoistRecursive) (sourceText := sourceText) |>.toBaseIO with
+              (hoistRecursive := hoistRecursive) (sourceText := sourceText)
+              (moreProcs := moreProcs) |>.toBaseIO with
       | .ok r => pure r
       | .error e => throw s!"{e}"
     let symTabFile := s!"{baseName}.symtab.json"
@@ -841,20 +1079,21 @@ public def coreToGotoFiles (tcPgm : Core.Program) (Env : Core.Expression.TyEnv)
     the back-end's synthesized harness leaves inputs unconstrained and reports spurious
     failures). -/
 private def harnessStmts (entry : Core.Procedure) (callee : String)
-    (tyArgs : Option (List Core.Expression.Ty) := none) : List Core.Statement :=
+    (tyArgs : Option (List Core.Expression.Ty) := none) (outputs : Bool := true) :
+    List Core.Statement :=
   let md : Imperative.MetaData Core.Expression := #[]
   let inKeys := entry.header.inputs.keys
-  let outKeys := entry.header.outputs.keys
+  let outKeys := if outputs then entry.header.outputs.keys else []
   let inDecls : List Core.Statement := entry.header.inputs.toList.map (fun (id, ty) =>
     .cmd (.cmd (.init id (.forAll [] ty) .nondet md)))
-  let outOnlyDecls : List Core.Statement :=
+  let outOnlyDecls : List Core.Statement := if !outputs then [] else
     (entry.header.outputs.toList.filter (fun (id, _) => id ∉ inKeys)).map (fun (id, ty) =>
       .cmd (.cmd (.init id (.forAll [] ty) .nondet md)))
   let assumes : List Core.Statement := entry.spec.preconditions.toList.mapIdx (fun i (_, chk) =>
     .cmd (.cmd (.assume s!"harness_pre_{i}" chk.expr md)))
   let inArgs : List (Imperative.CallArg Core.Expression) := entry.header.inputs.toList.map (fun (id, _) =>
-    if id ∈ outKeys then .inoutArg id else .inArg (.fvar default id none))
-  let outArgs : List (Imperative.CallArg Core.Expression) :=
+    if id ∈ outKeys then .inoutArg id else .inArg (.read default id none))
+  let outArgs : List (Imperative.CallArg Core.Expression) := if !outputs then [] else
     (entry.header.outputs.toList.filter (fun (id, _) => id ∉ inKeys)).map (fun (id, _) =>
       .outArg id)
   inDecls ++ outOnlyDecls ++ assumes ++ [.call callee tyArgs (inArgs ++ outArgs) md]
@@ -926,15 +1165,18 @@ private def genericCallInstances (program : Core.Program) (start : List Core.Pro
     own check or the check of one such procedure from an arbitrary state (`harnessStmts`). A
     generic opaque procedure is checked once for each concrete type instance at which the entry
     reaches it (`genericCallInstances`), since a GOTO program has no type variables. The entry's
-    own check is its body when the entry is a parameterless `main` without a contract, and
-    otherwise a call to a transparent copy of it from an arbitrary state; it comes first, so its
-    properties keep their numbers. A parameterless entry with nothing to check, or without a
-    structured body (inlining folds calls only into structured code), is exported as it is. When
-    the entry reaches a generic opaque procedure with a body, it fails if the type instances of
-    the generic procedures do not terminate. It fails on a procedure to check through a copy
-    whose body is a CFG, since a copy is checked by inlining into structured code. -/
+    own check is its body when the entry is a parameterless `main` without a contract and a
+    structured body, and otherwise a call to a transparent copy of it from an arbitrary state; it
+    comes first, so its properties keep their numbers. A parameterless entry with nothing to check
+    is exported as it is. When the entry reaches a generic opaque procedure with a body, it fails if
+    the type instances of the generic procedures do not terminate.
+
+    Inlining folds a callee only into structured code, so a copy whose body is a CFG is not
+    inlined: it is emitted as a GOTO function of its own, which the check calls, and which asserts
+    the postconditions where it finishes. A generic one gets a copy for each instance. Besides the
+    program, the result names those copies. -/
 private def withOpaqueBodyChecks (program : Core.Program) (entry : Core.Procedure) :
-    Except String Core.Program := do
+    Except String (Core.Program × List String) := do
   let entryName := Core.CoreIdent.toPretty entry.header.name
   let reached := program.toProcedureCG.getAllCalleesClosure [entryName]
   let reachedProcs := (entryName :: reached).eraseDups.filterMap program.findProcByString?
@@ -951,8 +1193,8 @@ private def withOpaqueBodyChecks (program : Core.Program) (entry : Core.Procedur
   -- A parameterless entry, `main` or another (`__main__`), with nothing to check is exported as
   -- it is, as the export picks it as the GOTO `main` (`coreToGotoFiles`).
   let paramlessMain := entryName == "main" && entry.header.inputs.isEmpty
-  if entry.header.inputs.isEmpty && ((concreteOpaque.isEmpty && genericOpaque.isEmpty) ||
-      !(entry.body matches .structured _ _)) then return program
+  if entry.header.inputs.isEmpty && concreteOpaque.isEmpty && genericOpaque.isEmpty then
+    return (program, [])
   -- A parameterless `main` without a contract is checked as its body. Any other entry is checked
   -- through a call to its copy, since a contract on the combined `main` would also govern the
   -- other checks.
@@ -964,34 +1206,76 @@ private def withOpaqueBodyChecks (program : Core.Program) (entry : Core.Procedur
   -- them.
   let concreteChecked := (if entryInline then [] else [entry]) ++
     concreteOpaque.filter fun q => Core.CoreIdent.toPretty q.header.name != entryName
-  let copiedProcs := concreteChecked ++ (genericOpaque.map (·.1)).foldl (init := []) fun acc q =>
-    if acc.any (·.header.name == q.header.name) then acc else acc ++ [q]
-  -- A copy is checked by inlining it into structured code, which a CFG body cannot be.
-  if let some q := copiedProcs.find? (·.body matches .cfg _ _) then
-    throw s!"GOTO export: procedure '{Core.CoreIdent.toPretty q.header.name}' has a CFG body, \
-      which the export checks through a structured copy, so it cannot check that body"
+  let isCfg (q : Core.Procedure) : Bool := q.body matches .cfg _ _
+  let copiedProcs := concreteChecked ++
+    ((genericOpaque.filter (!isCfg ·.1)).map (·.1)).foldl (init := []) fun acc q =>
+      if acc.any (·.header.name == q.header.name) then acc else acc ++ [q]
+  let copyBody (q : Core.Procedure) : Core.Procedure.Body :=
+    let posts := Imperative.Check.asserts (q.spec.postconditions.toList.filter (·.2.attr = .Default))
+    match q.body with
+    | .structured ss _ =>
+      .structured (.block s!"body_{Core.CoreIdent.toPretty q.header.name}" ss #[] ::
+        posts.map Imperative.Stmt.cmd) false
+    | .cfg g _ =>
+      let inKeys := q.header.inputs.keys
+      let outInits : List Core.Command :=
+        (q.header.outputs.toList.filter (·.1 ∉ inKeys)).map fun (x, ty) =>
+          .cmd (.init x (.forAll [] ty) .nondet #[])
+      .cfg { g with blocks := g.blocks.map fun (l, b) =>
+        let b := if l == g.entry then { b with cmds := outInits ++ b.cmds } else b
+        (l, match b.transfer with
+          | .finish _ => { b with cmds := b.cmds ++ posts }
+          | _ => b) } false
+    | .abstract => .abstract
+  -- A copy that is a GOTO function of its own has no outputs: such a function returns nothing,
+  -- so they are locals of its body (`copyBody`), which the check does not read.
+  let copyHeader (q : Core.Procedure) (name : String) : Core.Procedure.Header :=
+    { q.header with name := ⟨name, ()⟩, outputs := if isCfg q then [] else q.header.outputs }
+  -- A copy that is a GOTO function of its own carries no contract: its body asserts the
+  -- postconditions, and a contract would have `goto-instrument` instrument it as one.
+  let copySpec (q : Core.Procedure) : Core.Procedure.Spec :=
+    if isCfg q then { q.spec with preconditions := [], postconditions := [] } else q.spec
   let copies : List Core.Decl := copiedProcs.map fun q =>
     .proc { q with
-      header := { q.header with name := ⟨checkedCopyName (Core.CoreIdent.toPretty q.header.name), ()⟩ }
-      body := match q.body with
-        | .structured ss _ =>
-          .structured (.block s!"body_{Core.CoreIdent.toPretty q.header.name}" ss #[] ::
-            (Imperative.Check.asserts (q.spec.postconditions.toList.filter
-              (·.2.attr = .Default))).map Imperative.Stmt.cmd) false
-        | .cfg g _ => .cfg g false
-        | .abstract => .abstract } #[]
+      header := copyHeader q (checkedCopyName (Core.CoreIdent.toPretty q.header.name))
+      spec := copySpec q
+      body := copyBody q } #[]
+  -- The copy of a generic procedure with a CFG body at the `i`th instance `tys`, which is not
+  -- generic, since a GOTO function has no type variables.
+  let instanceName (q : Core.Procedure) (i : Nat) : String :=
+    s!"{checkedCopyName (Core.CoreIdent.toPretty q.header.name)}{i}"
+  let instanceCopies : List Core.Decl := genericOpaque.zipIdx.filterMap fun ((q, tys), i) =>
+    match q.body with
+    | .cfg g o =>
+      let S := Lambda.Subst.ofZip q.header.typeArgs tys
+      let substCheck (c : Core.Procedure.Check) : Core.Procedure.Check :=
+        { c with expr := Lambda.LExpr.applyTypeSubst c.expr S }
+      let inst : Core.Procedure := { q with
+        header := { q.header with
+          name := ⟨instanceName q i, ()⟩, typeArgs := []
+          inputs := q.header.inputs.map fun (x, t) => (x, t.subst S)
+          outputs := q.header.outputs.map fun (x, t) => (x, t.subst S) }
+        spec := { q.spec with
+          preconditions := q.spec.preconditions.map fun (l, c) => (l, substCheck c)
+          postconditions := q.spec.postconditions.map fun (l, c) => (l, substCheck c) }
+        body := .cfg { g with blocks := g.blocks.map fun (l, b) =>
+          (l, Core.Statement.BasicBlock.subst S b) } o }
+      some (.proc { inst with
+        header := copyHeader inst (instanceName q i), body := copyBody inst, spec := copySpec inst } #[])
+    | _ => none
   -- Each check runs in its own parameterless procedure, so that inlining it into `main` gives
   -- its locals fresh names. A generic one declares its parameters at the instance's types and
   -- calls the copy at them.
   let concreteChecks : List (String × List Core.Statement) := concreteChecked.map fun q =>
     let n := Core.CoreIdent.toPretty q.header.name
-    (checkName n, harnessStmts q (checkedCopyName n))
+    (checkName n, harnessStmts q (checkedCopyName n) (outputs := !isCfg q))
   let genericChecks : List (String × List Core.Statement) := genericOpaque.zipIdx.map
     fun ((q, tys), i) =>
       let n := Core.CoreIdent.toPretty q.header.name
       let S := Lambda.Subst.ofZip q.header.typeArgs tys
-      (s!"{checkName n}{i}", (harnessStmts q (checkedCopyName n)
-        (some (tys.map (Lambda.LTy.forAll []))) ).map (Core.Statement.Statement.subst S))
+      let stmts := if isCfg q then harnessStmts q (instanceName q i) (outputs := false)
+        else harnessStmts q (checkedCopyName n) (some (tys.map (Lambda.LTy.forAll [])))
+      (s!"{checkName n}{i}", stmts.map (Core.Statement.Statement.subst S))
   let checks := concreteChecks ++ genericChecks
   let checkProcs : List Core.Decl := checks.map fun (n, body) => .proc (paramlessProc n body) #[]
   let callCheck (n : String) : List Core.Statement := [.call n none [] #[]]
@@ -999,19 +1283,58 @@ private def withOpaqueBodyChecks (program : Core.Program) (entry : Core.Procedur
     match entryInline, entry.body with
     | true, .structured ss _ => ss
     | _, _ => callCheck (checkName entryName)
-  let calleeChecks := (checks.filter fun (n, _) => n != checkName entryName).map (callCheck ·.1)
+  let otherChecks := (checks.filter fun (n, _) => n != checkName entryName).map (·.1)
+  let calleeChecks := otherChecks.map callCheck
   -- A parameterless `main` without a contract keeps its header; only its body gains the checks.
+  -- A CFG body gains them as a first block that jumps, nondeterministically, to the body's own
+  -- entry or to a block that calls one check, each emitted as a GOTO function of its own.
   let mainBody := chooseOne (entryCheck :: calleeChecks)
-  let main : Core.Procedure :=
-    if entryInline then { entry with body := .structured mainBody false }
-    else paramlessProc "main" mainBody
-  let decls := program.decls.filter fun d => match d with
-    | .proc q _ => Core.CoreIdent.toPretty q.header.name != "main"
-    | _ => true
+  let (main, mainCalls) : Core.Procedure × List String :=
+    match entryInline, entry.body with
+    | true, .structured _ _ => ({ entry with body := .structured mainBody false }, [])
+    | true, .cfg g o =>
+      let md : Imperative.MetaData Core.Expression := #[]
+      let choice (i : Nat) : Core.CoreIdent := ⟨s!"$check_choice_{i}", ()⟩
+      let checkLabel (i : Nat) : String := s!"$check_{i}"
+      let choose : List (String × Imperative.DetBlock String Core.Command Core.Expression) :=
+        otherChecks.zipIdx.map fun (_, i) =>
+          (s!"$choose_{i}",
+           { cmds := [.cmd (.init (choice i) (.forAll [] .bool) .nondet md)]
+             transfer := .condGoto (.read default (choice i) (some .bool)) (checkLabel i)
+               (if i + 1 < otherChecks.length then s!"$choose_{i + 1}" else g.entry) md })
+      let calls := otherChecks.zipIdx.map fun (n, i) =>
+        (checkLabel i, ({ cmds := [.call n none [] md], transfer := .finish md } :
+          Imperative.DetBlock String Core.Command Core.Expression))
+      let entryLabel := if otherChecks.isEmpty then g.entry else "$choose_0"
+      ({ entry with body := .cfg { g with entry := entryLabel, blocks := choose ++ calls ++ g.blocks } o },
+       otherChecks)
+    | _, _ => (paramlessProc "main" mainBody, [])
   -- The nullary type `defaultCheckType`, which a generic instance may use.
   let defaultDecl : List Core.Decl :=
     if genericOpaque.isEmpty then [] else [Core.Decl.opaqueType defaultCheckType]
-  return { program with decls := defaultDecl ++ decls ++ copies ++ checkProcs ++ [.proc main #[]] }
+  let isMain (d : Core.Decl) : Bool := match d with
+    | .proc q _ => Core.CoreIdent.toPretty q.header.name == "main"
+    | _ => false
+  -- The new `main` takes the place, and the metadata, of the old one, so that the procedures
+  -- placed after it may still call it; the copies and checks go right before it, since `main`
+  -- calls them, at the start of its procedure block and tagged as members when it has one, so
+  -- that they may call every procedure `main` may. Without an old `main`, all of them go last.
+  let ds := program.decls
+  let newDecls : List Core.Decl := match ds.findIdx? isMain with
+    | none => ds ++ copies ++ instanceCopies ++ checkProcs ++ [.proc main #[]]
+    | some i =>
+      let tag := ds[i]!.procBlockTag?
+      let sameBlock := ((ds.take i).reverse.takeWhile fun d =>
+        tag.isSome && d.procBlockTag? == tag).length
+      let replaced := ds.set i (Core.Decl.proc main ds[i]!.metadata)
+      let inBlock : Core.Decl → Core.Decl := match tag with
+        | some t => Core.Decl.withProcBlockTag t
+        | none => id
+      replaced.take (i - sameBlock) ++ (copies ++ instanceCopies ++ checkProcs).map inBlock ++
+        replaced.drop (i - sameBlock)
+  let called := mainCalls ++ (copiedProcs.filter isCfg).map (checkedCopyName <| Core.CoreIdent.toPretty ·.header.name) ++
+    (genericOpaque.zipIdx.filter (isCfg ·.1.1)).map fun ((q, _), i) => instanceName q i
+  return ({ program with decls := defaultDecl ++ newDecls }, called)
 
 /--
 Type-check, inline procedures, and emit CProver GOTO JSON files.
@@ -1037,22 +1360,22 @@ public def inlineCoreToGotoFiles (program : Core.Program)
     | some (.proc p _) =>
       match tcPgm0.findProcByString? (Core.CoreIdent.toPretty p.header.name) with
       | some p' => withOpaqueBodyChecks tcPgm0 p'
-      | none => pure program
-    | _ => pure program
-  let program ← match program with
+      | none => pure (program, [])
+    | _ => pure (program, [])
+  let (program, called) ← match program with
     | .ok p => pure p
     | .error msg => throw msg
   let (tcPgm, Env) ← match typeCheckCore program factory with
     | .ok r => pure r
     | .error msg => throw msg
   let phase := Core.procedureInliningPipelinePhase
-    { doInline := (fun _caller callee _ => callee ≠ "main"), maxIters := some 10 }
+    { doInline := (fun _caller callee _ => callee ≠ "main" && !called.contains callee), maxIters := some 10 }
   let inlined ← match Core.Transform.run tcPgm (fun prog => do
       let (_, prog') ← phase.transform prog; return prog') with
     | .ok r => pure r
     | .error msg => throw (toString msg)
   coreToGotoFiles inlined Env baseName sourceText entryPoints
-    (hoistRecursive := hoistRecursive)
+    (hoistRecursive := hoistRecursive) (calledProcs := called)
 
 end -- public section
 

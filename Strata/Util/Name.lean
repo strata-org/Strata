@@ -94,6 +94,12 @@ def firstUntaken (taken : String → Bool) (cand : Nat → String) : Nat → Nat
 def freshNameBy (taken : String → Bool) (fuel : Nat) (base : String) : String :=
   firstUntaken taken (fun k => if k = 0 then base else base ++ "_" ++ toString k) (fuel + 1) 0
 
+/-- `base` if it is not `taken`, else the first of `base@1`, `base@2`, … (`disambiguate`) that is
+    not. The search stops after `fuel + 1` candidates, so it finds an untaken one when at most
+    `fuel` names are taken. The result avoids only what `taken` accepts. -/
+def findUniqueBy (taken : String → Bool) (fuel : Nat) (base : String) : String :=
+  firstUntaken taken (fun k => if k = 0 then base else disambiguate base k) (fuel + 1) 0
+
 /-- A fresh name for each of `bases` in turn, as `freshNameBy` picks it, avoiding the names
     `taken` accepts and the names picked before it. `fuel` bounds the number of taken names. -/
 def freshNamesBy (taken : String → Bool) (fuel : Nat) : List String → List String
@@ -121,6 +127,19 @@ def freshNames (taken : Std.HashSet String) (bases : List String) :
     List String × Std.HashSet String :=
   let names := freshNamesBy taken.contains taken.size bases
   (names, names.foldl (fun t n => t.insert n) taken)
+
+/-- The length of the longest name of `names`, or 0. -/
+@[expose] def maxLength (names : List String) : Nat :=
+  names.foldr (fun n m => max n.length m) 0
+
+/-- The shortest extension of `base` by underscores that no name of `names` starts with. Each
+candidate is checked against the names that start with `base` only, and a candidate longer than
+all of them is free, so the search ends after at most `maxLength` of them plus one candidates. -/
+@[expose] def freshPrefix (names : List String) (base : String) : String :=
+  let clash := names.filter (·.startsWith base)
+  firstUntaken (fun q => clash.any (·.startsWith q))
+    (fun k => base ++ String.ofList (List.replicate k '_'))
+    (maxLength clash + 1) 0
 
 /-! ## The namespace of generated names
 

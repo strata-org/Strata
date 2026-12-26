@@ -153,13 +153,13 @@ def Ty.names : Ty → List String
 def Cmd.tyNames : Cmd → List String
   | .init _ ty _ _ | .instanceOf _ _ ty _ | .newArray _ ty _ _
   | .readElem _ _ _ ty _ | .writeElem _ _ _ ty _ => ty.names
-  | .opaque _ ty _ keys _ => ty.names ++ keys.flatMap (·.ty.names)
   | _ => []
 
 def Program.tyNames (p : Program) : List String :=
   p.globals.flatMap (·.ty.names) ++
   p.composites.flatMap (·.fields.flatMap (·.ty.names)) ++
   p.constrained.flatMap (·.base.names) ++
+  p.functions.flatMap (fun f => f.output.names ++ f.inputs.flatMap (·.ty.names)) ++
   p.procedures.flatMap fun q =>
     (q.inputs ++ q.outputs).flatMap (·.ty.names) ++
     match q.body with

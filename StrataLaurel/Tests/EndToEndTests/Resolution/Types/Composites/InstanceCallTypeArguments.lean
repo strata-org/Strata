@@ -50,7 +50,7 @@ procedure remappedOwnerParameter()
   var k: bool := f#same(true);
   var j: bool := f#same(1);
 //                      ^ error: cannot pass 'int' as the 'bool' parameter of 'same'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -75,7 +75,7 @@ procedure ownParameter()
   var y: int := b#idu(5);
   var z: bool := b#idu(5);
 //               ^^^^^^^^ error: expected 'bool', got 'int'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -100,7 +100,7 @@ procedure coupledOwnParameter()
   var w: int := b#two(1, 2);
   var z: int := b#two(1, true);
 //              ^^^^^^^^^^^^^^ error: cannot infer type argument 'U' of 'two': 'int' and 'bool' disagree
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -136,7 +136,7 @@ procedure instantiatedOutputs()
   assign z := b#keep(z);
   assign w := b#keep(7);
 //            ^^^^^^^^^ error: expected 'bool', got 'int'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -183,7 +183,7 @@ procedure ownerParameterInGenericMethod(flag: bool)
 //                      ^^^^ error: cannot pass 'bool' as the 'int' parameter of 'pair'
   bi#fill(5);
 //        ^ error: cannot pass 'int' as the 'Set<V>' parameter of 'fill'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -210,7 +210,7 @@ procedure widerArgument(b: Box<Dog>, d: Dog, a: Animal)
   b#put(d);
   b#put(a);
 //      ^ error: cannot pass 'Animal' as the 'Dog' parameter of 'put'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -237,7 +237,7 @@ procedure determinedByTheBinding()
   var g: int := bi#mk();
   var x := bi#mk();
 //         ^^^^^^^ error: cannot infer type argument 'V' of 'mk': annotate the variable or output it is assigned to with a concrete type
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -292,7 +292,7 @@ procedure outer<U>(b: Box<U>, u: U, d: Dog, c: Cat)
   show(b#put(5));
 //           ^ error: cannot pass 'int' as the 'U' parameter of 'put'
 //^^^^^^^^^^^^^^ error: no overload of 'show' matches the argument types
-  assert 1 == 1
+  check 1 == 1
 };
 
 procedure inMap<U>(m: Box<Map<int, U>>)
@@ -300,7 +300,7 @@ procedure inMap<U>(m: Box<Map<int, U>>)
 {
   var y: Map<int, U> := m#put(5);
 //                            ^ error: cannot pass 'int' as the 'Map<int, U>' parameter of 'put'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -358,7 +358,7 @@ procedure instanceCallsInAStaticCall(s: Set<int>)
   var sb: SubBox<bool> := new SubBox<bool>;
   var n := pick(setEmpty(), sb#getSet());
   var k := keyOf(mkThing(), sb#getMap());
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -380,7 +380,7 @@ procedure unresolvedReceiver()
 {
   var x := nope#mk();
 //         ^^^^ error: Resolution failed: 'nope' is not defined
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 

@@ -42,7 +42,7 @@ procedure failing()
 {
     var a: int := 1;
     lib();
-    assert a == 2
+    check a == 2
 };
 #end
 
@@ -57,7 +57,7 @@ procedure lib() opaque;
 procedure failing()
   opaque
 {
-    assert 1 == 2
+    check 1 == 2
 };
 #end
 

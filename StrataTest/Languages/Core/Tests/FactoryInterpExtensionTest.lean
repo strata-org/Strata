@@ -72,8 +72,8 @@ example : withFst "Pair.fst" fstSort = (Prod.fst : Int × Bool → Int) := by
 
 /-- `withFst` interprets `Core.Factory` consistently and satisfies its axioms. -/
 example :
-    Factory.InterpConsistent tcInterp withFst Core.Factory ∧
-      Factory.AxiomsSatisfied tcInterp withFst Core.Factory :=
+    FactoryG.InterpConsistent tcInterp withFst Core.Factory ∧
+      FactoryG.AxiomsSatisfied tcInterp withFst Core.Factory :=
   consistent_of_agrees withFst fun name hn => by funext s; simp [withFst, hn]
 
 section

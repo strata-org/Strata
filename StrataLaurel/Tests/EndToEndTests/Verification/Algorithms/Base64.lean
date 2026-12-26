@@ -102,9 +102,9 @@ procedure roundTrip(data: Sequence<int>)
 {
   var text: Sequence<int> := encode(data);
   var back: Sequence<int> := decode(text);
-  assert seqLength(back) == seqLength(data);
-  assert sameBelow(back, data, seqLength(data))
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check seqLength(back) == seqLength(data);
+  check sameBelow(back, data, seqLength(data))
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 // desired: verifies
 };
 #end
@@ -203,8 +203,8 @@ procedure roundTrip(data: Sequence<int>)
 {
   var text: Sequence<int> := encode(data);
   var back: Sequence<int> := decode(text);
-  assert seqLength(back) == seqLength(data);
-  assert sameBelow(back, data, seqLength(data))
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check seqLength(back) == seqLength(data);
+  check sameBelow(back, data, seqLength(data))
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end

@@ -63,7 +63,7 @@ procedure impureContractIsNotLegal2(x: int)
 //          ^^^^^^ error: destructive assignments are not supported in transparent bodies or contracts
   opaque
 {
-  assert (x := 2) == 2
+  check (x := 2) == 2
 };
 #end
 
@@ -84,8 +84,7 @@ procedure functionWithWhile(x: int): int
 };
 #end
 
-/-! A loop built from `goto` is rejected exactly as a `while` is, although after
-`RestructureGotos` its `while (true)` is the last statement of the block. -/
+/-! A loop built from `goto` is rejected exactly as a `while` is. -/
 
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
 #strata

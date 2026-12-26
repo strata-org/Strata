@@ -427,7 +427,7 @@ private theorem countTy_mono :
 private theorem countGuard_shape :
     countParts.2.1.1 =
       Lambda.LExpr.app Core.valueLoc (Lambda.LExpr.app Core.valueLoc Core.coreIntLeOpExpr
-        (Lambda.LExpr.fvar Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
+        (Lambda.LExpr.read Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
         (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 9)) := by
   native_decide
 
@@ -435,7 +435,7 @@ private theorem countGuard_shape :
 private theorem countRhs_shape :
     countParts.2.2.1 =
       Lambda.LExpr.app Core.valueLoc (Lambda.LExpr.app Core.valueLoc Core.coreIntAddOpExpr
-        (Lambda.LExpr.fvar Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
+        (Lambda.LExpr.read Core.valueLoc countY (some (Lambda.LMonoTy.tcons "int" []))))
         (Lambda.LExpr.const Core.valueLoc (Lambda.LConst.intConst 1)) := by
   native_decide
 
@@ -509,8 +509,8 @@ private theorem count_loop_finishes :
         cases hc' with
         | eval_set heval hupd _ _ =>
           have hv := Option.some.inj (heval.symm.trans hev)
-          cases hupd with
-          | update _ hnew _ => exact ⟨hf, hv ▸ hnew⟩
+          obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hupd
+          exact ⟨hf, hv ▸ hnew⟩
     refine fin_loop_enter π hg (fin_seq π (fin_block π (fin_cons π
       (fin_seq π hset (fun _ h => fin_nil π h)))) ?_)
     rintro ρ' ⟨ρ₁, ⟨hf₁, hy₁⟩, rfl⟩
@@ -589,7 +589,7 @@ program Core;
 
 procedure Fail()
 {
-  assert [a]: false;
+  check [a]: false;
 };
 #end
 
@@ -600,10 +600,10 @@ private def failProc : Core.Procedure := (failPgmAST.findProcByString? "Fail").g
 /-- The expression and metadata of the translated assertion. -/
 private def failParts : Core.Expression.Expr × MetaData Core.Expression :=
   match failProc.body with
-  | .structured [Stmt.cmd (.cmd (.assert "a" e md))] _ => (e, md)
+  | .structured [Stmt.cmd (.cmd (.check "a" e md))] _ => (e, md)
   | _ => default
 
-private def failAssert : Core.Statement := .cmd (.cmd (.assert "a" failParts.1 failParts.2))
+private def failAssert : Core.Statement := .cmd (.cmd (.check "a" failParts.1 failParts.2))
 
 /-- The translated body really is the single assertion. -/
 private theorem fail_body_eq : failProc.body = .structured [failAssert] false := by
@@ -625,10 +625,10 @@ theorem fail_failed (π : String → Option Core.Procedure)
       (blockEntries π [failAssert]) () failId (.failed ρ) := by
   have hrun : (Core.Logic.EventLang.coreBlock π).ReachesWithin 2
       ((Core.Logic.EventLang.coreBlock π).stmtCfg [failAssert] ρ)
-      [.assert ⟨ρ.factory, ρ.store, "a", failParts.fst, failParts.snd⟩]
+      [.check ⟨ρ.factory, ρ.store, "a", failParts.fst, failParts.snd⟩]
       (.seq (.terminal ρ) []) :=
     .inr ⟨[], _, _, .step_stmts_cons,
-      .inr ⟨_, _, [], .step_seq_inner (.step_cmd (.cmd_sem .eval_assert)), ⟨rfl, rfl⟩,
+      .inr ⟨_, _, [], .step_seq_inner (.step_cmd (.cmd_sem .eval_check)), ⟨rfl, rfl⟩,
         rfl⟩, rfl⟩
   refine ⟨hρ, 2, _, ⟨_, hrun⟩, fun hvalid => ?_⟩
   have hholds := hvalid.1 ⟨rfl, rfl⟩ (HoareUtils.someValuation _)
@@ -652,7 +652,7 @@ program Core;
 
 procedure Ok()
 {
-  assert [b]: true;
+  check [b]: true;
 };
 #end
 
@@ -663,10 +663,10 @@ private def okProc : Core.Procedure := (okPgmAST.findProcByString? "Ok").get!
 /-- The expression and metadata of the translated assertion. -/
 private def okParts : Core.Expression.Expr × MetaData Core.Expression :=
   match okProc.body with
-  | .structured [Stmt.cmd (.cmd (.assert "b" e md))] _ => (e, md)
+  | .structured [Stmt.cmd (.cmd (.check "b" e md))] _ => (e, md)
   | _ => default
 
-private def okAssert : Core.Statement := .cmd (.cmd (.assert "b" okParts.1 okParts.2))
+private def okAssert : Core.Statement := .cmd (.cmd (.check "b" okParts.1 okParts.2))
 
 /-- The translated body really is the single assertion. -/
 private theorem ok_body_eq : okProc.body = .structured [okAssert] false := by
@@ -687,7 +687,7 @@ private def OkShape (ρ : Env Core.Expression) (c : Core.CoreConfig) : Prop :=
 
 /-- Every event in the list is the assertion `b`, captured in `ρ`. -/
 private def OkEvents (ρ : Env Core.Expression) (trace : Trace Core.Expression) : Prop :=
-  ∀ ev ∈ trace, ev = .assert ⟨ρ.factory, ρ.store, "b", okParts.1, okParts.2⟩
+  ∀ ev ∈ trace, ev = .check ⟨ρ.factory, ρ.store, "b", okParts.1, okParts.2⟩
 
 /-- A step keeps the shape, and emits only the assertion `b`. -/
 private theorem ok_step (π : String → Option Core.Procedure) {ρ : Env Core.Expression}
@@ -770,7 +770,7 @@ procedure Exit()
   name: {
     exit name;
   }
-  assert [after]: true;
+  check [after]: true;
 };
 #end
 

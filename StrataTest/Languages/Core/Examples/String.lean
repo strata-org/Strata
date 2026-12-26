@@ -25,75 +25,75 @@ procedure main() {
 
     var s1 : string, s2 : string, s3 : string;
 
-    assert [concrete_string_test]: ("abc" == "abc");
+    check [concrete_string_test]: ("abc" == "abc");
 
     assume [s1_len]: str.len(s1) == 3;
     assume [s2_len]: str.len(s2) == 3;
     assume [s1_s2_concat_eq_s3]: str.concat(s1, s2) == s3;
 
-    assert [s1_s2_len_sum_eq_s3_len]: int.add(str.len(s1), str.len(s2)) == str.len(s3);
+    check [s1_s2_len_sum_eq_s3_len]: int.add(str.len(s1), str.len(s2)) == str.len(s3);
 
-    assert [substr_of_concat]: (str.substr(str.concat(s1,s2), 0, str.len(s1)) == s1);
+    check [substr_of_concat]: (str.substr(str.concat(s1,s2), 0, str.len(s1)) == s1);
 
-    assert [substr_of_concat_concrete_test]: (str.substr("testing123", 2, 0) == "");
+    check [substr_of_concat_concrete_test]: (str.substr("testing123", 2, 0) == "");
 
-    assert [prefixof_concrete_true]: str.prefixof("abc", "abcdef");
-    assert [prefixof_concrete_false]: !str.prefixof("xyz", "abcdef");
-    assert [suffixof_concrete_true]: str.suffixof("def", "abcdef");
-    assert [suffixof_concrete_false]: !str.suffixof("xyz", "abcdef");
+    check [prefixof_concrete_true]: str.prefixof("abc", "abcdef");
+    check [prefixof_concrete_false]: !str.prefixof("xyz", "abcdef");
+    check [suffixof_concrete_true]: str.suffixof("def", "abcdef");
+    check [suffixof_concrete_false]: !str.suffixof("xyz", "abcdef");
 
-    assert [contains_concrete_true]: str.contains("abcdef", "cd");
-    assert [contains_concrete_false]: !str.contains("abcdef", "xy");
-    assert [indexof_concrete]: str.indexof("abcdef", "cd", 0) == 2;
-    assert [at_concrete]: str.at("abc", 0) == "a";
-    assert [replace_concrete]: str.replace("abcabc", "a", "x") == "xbcabc";
-    assert [lt_concrete_true]: str.lt("abc", "abd");
-    assert [le_concrete_true]: str.le("abc", "abc");
+    check [contains_concrete_true]: str.contains("abcdef", "cd");
+    check [contains_concrete_false]: !str.contains("abcdef", "xy");
+    check [indexof_concrete]: str.indexof("abcdef", "cd", 0) == 2;
+    check [at_concrete]: str.at("abc", 0) == "a";
+    check [replace_concrete]: str.replace("abcabc", "a", "x") == "xbcabc";
+    check [lt_concrete_true]: str.lt("abc", "abd");
+    check [le_concrete_true]: str.le("abc", "abc");
 
     // Characters and decimal numbers (`str.at` evaluates since it got an evaluator; these
     // all-literal rows fold to `true` and pin the EVALUATOR against SMT-LIB's conventions:
     // out of range gives `""` or `-1`).
-    assert [to_code_concrete]: str.to_code("a") == 97;
-    assert [to_code_two_chars]: str.to_code("ab") == int.neg(1);
-    assert [from_code_concrete]: str.from_code(97) == "a";
-    assert [from_code_negative]: str.from_code(int.neg(1)) == "";
-    assert [from_int_concrete]: str.from_int(12345) == "12345";
-    assert [from_int_negative]: str.from_int(int.neg(3)) == "";
-    assert [to_int_concrete]: str.to_int("007") == 7;
-    assert [to_int_separator]: str.to_int("1_2") == int.neg(1);
-    assert [to_int_empty]: str.to_int("") == int.neg(1);
+    check [to_code_concrete]: str.to_code("a") == 97;
+    check [to_code_two_chars]: str.to_code("ab") == int.neg(1);
+    check [from_code_concrete]: str.from_code(97) == "a";
+    check [from_code_negative]: str.from_code(int.neg(1)) == "";
+    check [from_int_concrete]: str.from_int(12345) == "12345";
+    check [from_int_negative]: str.from_int(int.neg(3)) == "";
+    check [to_int_concrete]: str.to_int("007") == 7;
+    check [to_int_separator]: str.to_int("1_2") == int.neg(1);
+    check [to_int_empty]: str.to_int("") == int.neg(1);
     // The same operators over SYMBOLIC operands reach the backend.
-    assert [at_symbolic_of_concat]: str.at(str.concat(s1, s2), 0) == str.at(s1, 0);
-    assert [from_code_to_code_symbolic]: str.len(s1) == 1 ==> str.from_code(str.to_code(s1)) == s1;
-    assert [from_int_to_int_symbolic]: str.to_int(s1) == 7 ==> str.from_int(str.to_int(s1)) == "7";
+    check [at_symbolic_of_concat]: str.at(str.concat(s1, s2), 0) == str.at(s1, 0);
+    check [from_code_to_code_symbolic]: str.len(s1) == 1 ==> str.from_code(str.to_code(s1)) == s1;
+    check [from_int_to_int_symbolic]: str.to_int(s1) == 7 ==> str.from_int(str.to_int(s1)) == "7";
 
     // `str.lt`/`str.le` over a SYMBOLIC operand. The three literal rows above
     // (and `lt_irrefl` below) are folded to `true` by `Str.Lt`/`Str.Le`'s
     // concrete evaluator before the solver is reached — their obligation prints
     // as `true`, so they pin the EVALUATOR, not the backend. These two are the
     // backend's: an uninterpreted function would discharge neither.
-    assert [lt_symbolic_irrefl]: !str.lt(s1, s1);
-    assert [le_symbolic_refl]: str.le(s1, s1);
+    check [lt_symbolic_irrefl]: !str.lt(s1, s1);
+    check [le_symbolic_refl]: str.le(s1, s1);
 
     // SMT-LIB edge-case conventions (out-of-range indexof/at, absent/empty
     // replace pattern, lt irreflexivity). These pin the backend semantics
     // except where noted above: the `str.lt`/`str.le`/`str.prefixof`/
     // `str.suffixof`/`str.contains`/`str.at`/`str.replace`/`str.indexof`/
     // `str.len`/`str.concat` rows with all-literal operands are folded.
-    assert [indexof_neg_offset]: str.indexof("abcdef", "cd", int.neg(1)) == int.neg(1);
-    assert [indexof_absent]: str.indexof("abcdef", "xy", 0) == int.neg(1);
-    assert [at_oob]: str.at("abc", 5) == "";
-    assert [at_neg]: str.at("abc", int.neg(1)) == "";
-    assert [replace_absent]: str.replace("abcabc", "xy", "z") == "abcabc";
-    assert [replace_empty_pat]: str.replace("abc", "", "z") == "zabc";
-    assert [lt_irrefl]: !str.lt("abc", "abc");
+    check [indexof_neg_offset]: str.indexof("abcdef", "cd", int.neg(1)) == int.neg(1);
+    check [indexof_absent]: str.indexof("abcdef", "xy", 0) == int.neg(1);
+    check [at_oob]: str.at("abc", 5) == "";
+    check [at_neg]: str.at("abc", int.neg(1)) == "";
+    check [replace_absent]: str.replace("abcabc", "xy", "z") == "abcabc";
+    check [replace_empty_pat]: str.replace("abc", "", "z") == "zabc";
+    check [lt_irrefl]: !str.lt("abc", "abc");
 
     // Empty-operand conventions: the empty string is a substring of any string,
     // and searching for the empty string returns the offset when it is in range
     // (0 <= i <= len) and -1 once the offset exceeds the length.
-    assert [contains_empty]: str.contains("abc", "");
-    assert [indexof_empty_inrange]: str.indexof("abc", "", 0) == 0;
-    assert [indexof_empty_beyond_len]: str.indexof("abc", "", 5) == int.neg(1);
+    check [contains_empty]: str.contains("abc", "");
+    check [indexof_empty_inrange]: str.indexof("abc", "", 0) == 0;
+    check [indexof_empty_beyond_len]: str.indexof("abc", "", 5) == int.neg(1);
 };
 #end
 

@@ -30,7 +30,7 @@ def IteUnderEq :=
 #strata
 program Core;
 procedure main(r : int) {
-  assert [a]: (if r == 0 then 1 else 2) == r;
+  check [a]: (if r == 0 then 1 else 2) == r;
 };
 #end
 

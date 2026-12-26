@@ -24,7 +24,8 @@ the interpreter runs with (`programFactory`) on a program `prepare` accepted, wh
 - `heapFactoryOk_of`: `HeapFactoryOk` from `Concretized prog` and `programFactory prog`, by
   `HeapFactoryRefs` (references and constructors denote) and `HeapFactoryDefaults` (default
   values denote);
-- `ExtE.wf`: an extension step from a well-formed heap (`HState.WF`) ends in a well-formed heap;
+- `ExtE.wf`: an extension step from a global state with a well-formed heap (`HState.WF`) ends in
+  one with a well-formed heap;
 - `runPrepared_sound_of_prepare`: `runPrepared_sound` for a program `prepare` accepted, with
   no hypothesis on the heap, and with a well-formed final heap.
 
@@ -54,12 +55,13 @@ theorem heapFactoryOk_of {prog : UnorderedProgram} {F : CortexExpression.Factory
   newObject c := newObject_all (noObjectDenotes_of hconc hF) (nullaryCtorsDenote_of hF) c
   newArray _ _ _ h := newArrayObject_all (noObjectDenotes_of hconc hF) (nullaryCtorsDenote_of hF) h
 
-/-- An extension step of Cortex from a well-formed heap ends in a well-formed heap: an allocation
-takes the next address, and a write replaces an object the heap has. -/
+/-- An extension step of Cortex from a global state with a well-formed heap ends in one with a
+well-formed heap: an allocation takes the next address, and a write replaces an object the heap
+has. -/
 theorem ExtE.wf {prog : UnorderedProgram} {f : CortexExpression.Factory}
-    {σ : SemanticStore CortexExpression} {hs : HState} {c : IRCmd}
-    {σ' : SemanticStore CortexExpression} {hs' : HState} {evs : Imperative.Trace CortexExpression}
-    (h : ExtE prog f σ hs c (.done σ' hs') evs) (hwf : hs.WF) : hs'.WF := by
+    {σ : SemanticStore CortexExpression} {γ : RGlob} {c : IRCmd}
+    {σ' : SemanticStore CortexExpression} {γ' : RGlob} {evs : Imperative.Trace CortexExpression}
+    (h : ExtE prog f σ γ c (.done σ' γ') evs) (hwf : γ.hs.WF) : γ'.hs.WF := by
   cases h with
   | new _ hal => exact hwf.alloc hal
   | newArray _ _ _ _ _ _ _ _ hal => exact hwf.alloc hal
@@ -69,13 +71,18 @@ theorem ExtE.wf {prog : UnorderedProgram} {f : CortexExpression.Factory}
   | readField => exact hwf
   | instanceOfTag => exact hwf
   | readElem => exact hwf
+  | readVarAt => exact hwf
+  | snapshot => exact hwf
+  | release => exact hwf
+  | releaseNone => exact hwf
   | arrayLength => exact hwf
   | instanceOfComponent => exact hwf
   | base => exact hwf
 
 /-- `runPrepared_sound` for a program that `prepare` accepted: a successful run of its entry
 `name` is a CFG run of the reference semantics over the heap, from the empty heap, that ends in a
-configuration whose values denote, and in a well-formed heap. It makes the assumptions of
+configuration whose values denote, and in a global state with a well-formed heap. It makes the
+assumptions of
 `runPrepared_sound` but for `HeapFactoryOk`: the factory `programFactory prog` builds is well
 formed, the bounded evaluator is sound at it, and every procedure of the callee table passes
 `ProcOkV`. `HeapFactoryOk` follows from the check `prepare` makes, and the final heap is well
@@ -87,20 +94,20 @@ theorem runPrepared_sound_of_prepare {prog₀ prog : UnorderedProgram}
     (hF : programFactory prog = .ok (InterpLang.rfactory F)) {fuel : Nat} {name : ProcName}
     {r : RunResult} (h : runPrepared prog fuel name = .ok r) :
     ∃ (p : Procedure) (body : Body) (outs : List Expr) (vs : List CortexExpression.Val)
-      (hs : HState),
+      (γ : RGlob),
       prog.findProcedure? name = some p ∧ p.body = some body ∧
       List.Rel₂ (InterpLang.Denotes F) outs vs ∧
       List.Rel₂ (fun v ty => HasVal.valueOfTy F v ty) vs (p.outputs.map Prod.snd) ∧
       ReflTransTrace (StepCFGGE CortexExpression (EvalCmdViewE (sem prog) (calleeTable prog)))
         (ICFGConfig.abs F (.atBlock (entryCfg prog body) (entryCfg prog body).entry
           { store := Store.empty.bindPositional (p.outputs.map Prod.fst) outs,
-            factory := InterpLang.rfactory F }), ({} : HState))
-        (r.trace.map (REvent.abs F)) (r.final.abs F, hs) ∧ r.final.Denoting F ∧ hs.WF := by
-  obtain ⟨p, body, outs, vs, hs, hp, hb, hd, hv, hrun, hfin⟩ :=
+            factory := InterpLang.rfactory F }), ({} : RGlob))
+        (r.trace.map (REvent.abs F)) (r.final.abs F, γ) ∧ r.final.Denoting F ∧ γ.hs.WF := by
+  obtain ⟨p, body, outs, vs, γ, hp, hb, hd, hv, hrun, hfin⟩ :=
     runPrepared_sound prog hEval hfac hck (heapFactoryOk_of (prepare_concretized hprep) hF) hF h
-  refine ⟨p, body, outs, vs, hs, hp, hb, hd, hv, hrun, hfin, ?_⟩
-  exact StepCFGGE.star_globInv HState.WF
-    (fun _ _ _ _ _ _ _ hc => EvalCmdViewE.globInv HState.WF
+  refine ⟨p, body, outs, vs, γ, hp, hb, hd, hv, hrun, hfin, ?_⟩
+  exact StepCFGGE.star_globInv (fun γ : RGlob => γ.hs.WF)
+    (fun _ _ _ _ _ _ _ hc => EvalCmdViewE.globInv (fun γ : RGlob => γ.hs.WF)
       (fun _ _ _ _ _ _ _ hx => ExtE.wf hx) (fun _ _ _ _ _ _ _ _ _ _ _ hx => by
         change ExtE prog _ _ _ _ _ _ at hx; cases hx) hc)
     hrun HState.WF.empty

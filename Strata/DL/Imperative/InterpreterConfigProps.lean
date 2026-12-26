@@ -21,7 +21,8 @@ public import Strata.Util.ListMapProps
 * `ScopeFrame.exit_eq`: an exact frame's exit store is the semantic projection;
 * `StepStmtE.lvl_defines`: a reference step grows the level store only by the names of the
   command it runs at that level;
-* `ScopeFrame.record_exact`: the frame recorded for such a step stays exact. -/
+* `ScopeFrame.record_exact`: the frame recorded for such a step stays exact;
+* `Config.wrapSeqs_add`: sequence towers compose. -/
 
 namespace Imperative
 
@@ -219,6 +220,12 @@ omit [InterpLang P] in
 @[simp] theorem Config.levelCmd?_wrapSeqs (c : Config P CmdT) (k : Nat) :
     (c.wrapSeqs k).levelCmd? = c.levelCmd? := by
   induction k <;> simp_all only [wrapSeqs, levelCmd?]
+
+omit [InterpLang P] in
+/-- `j` sequence contexts with no remaining statements under `k` more are `k + j` of them. -/
+theorem Config.wrapSeqs_add (c : Config P CmdT) (j k : Nat) :
+    (c.wrapSeqs j).wrapSeqs k = c.wrapSeqs (k + j) := by
+  induction k <;> simp_all [Config.wrapSeqs, Nat.succ_add]
 
 /-- Joining a sequence tower stands for one more sequence context with no remaining statements. -/
 @[simp] theorem IConfig.abs_seqNil [DecidableEq P.Ident] (F : P.Factory) (c : IConfig P CmdT) :

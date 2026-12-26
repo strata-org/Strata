@@ -477,7 +477,7 @@ theorem assertionsValidFromP_declsTrace (keep : EventArg Expression → Prop)
           · rename_i hs₀
             simp only [List.cons_append, List.nil_append, Trace.AssertionsValidFromP] at h
             simp only [hs₀, ↓reduceIte, List.cons_append, List.nil_append] at ha
-            rw [Trace.AssumptionsHold_append, Trace.assumptionsHold_cons_assert,
+            rw [Trace.AssumptionsHold_append, Trace.assumptionsHold_cons_check,
               ← Trace.AssumptionsHold_append] at ha
             exact (ih acc).mp h.2 i l md hi hs hk w ha
           · rename_i hs₀
@@ -498,7 +498,7 @@ theorem assertionsValidFromP_declsTrace (keep : EventArg Expression → Prop)
           refine (ih acc).mpr fun i l md hi hs hk w ha => h (i + 1) l md hi hs hk w ?_
           simp only [List.take_succ_cons, declsTrace_cons, declEvents, hs₀, ↓reduceIte,
             List.cons_append, List.nil_append]
-          rw [Trace.AssumptionsHold_append, Trace.assumptionsHold_cons_assert,
+          rw [Trace.AssumptionsHold_append, Trace.assumptionsHold_cons_check,
             ← Trace.AssumptionsHold_append]; exact ha
         · rename_i hs₀
           simp only [List.nil_append]

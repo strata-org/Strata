@@ -47,6 +47,12 @@ private def coreToGotoJson (p : StrataDDM.Program) :
     | _, _ => json.symtab
   return (symtab, json.goto)
 
+private def coreToGotoCtx (p : StrataDDM.Program) :
+    Except Std.Format CoreToGOTO.CProverGOTO.Context := do
+  let cprog := translateCore p
+  let procs := cprog.decls.filterMap fun d => d.getProc?
+  procedureToGotoCtx Lambda.TEnv.default procs[0]!
+
 -------------------------------------------------------------------------------
 
 -- Test: simple procedure with assert translates end-to-end
@@ -54,7 +60,7 @@ def E2E_SimpleAssert :=
 #strata
 program Core;
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -73,7 +79,7 @@ procedure test(x : int)
 spec {
   requires (int.gt(x, 0));
 } {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -95,7 +101,7 @@ procedure test(x : int)
 spec {
   ensures (int.gt(x, 0));
 } {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -130,7 +136,7 @@ def E2E_BVOps :=
 program Core;
 procedure test(x : bv W32, y : bv W32) {
   var z : bv W32 := bv32.add(x, y);
-  assert (bv32.uGt(z, bv{32}(0)));
+  check (bv32.uGt(z, bv{32}(0)));
 };
 #end
 
@@ -153,7 +159,7 @@ spec {
   ensures (int.ge(x, 0));
 }
 {
-  assert (int.ge(x, 0));
+  check (int.ge(x, 0));
 };
 #end
 
@@ -253,7 +259,7 @@ def E2E_Axiom :=
 program Core;
 axiom [positive_fact]: (int.gt(42, 0));
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -273,7 +279,7 @@ const b : int;
 const c : int;
 distinct [abc]: [a, b, c];
 procedure test() {
-  assert (a != b);
+  check (a != b);
 };
 #end
 
@@ -311,7 +317,7 @@ function myStrInRe(s : string, r : regex) : bool;
 function myReStar(r : regex) : regex;
 function myStrToRe(s : string) : regex;
 procedure test(s : string) {
-  assert (myStrInRe(s, myReStar(myStrToRe("abc"))));
+  check (myStrInRe(s, myReStar(myStrToRe("abc"))));
 };
 #end
 
@@ -338,7 +344,7 @@ procedure caller(x : int) {
   } else {
     b := 0;
   }
-  assert (int.ge(b, 0));
+  check (int.ge(b, 0));
 };
 #end
 
@@ -361,7 +367,7 @@ def E2E_LambdaValuedLocalFunction :=
 program Core;
 procedure test(x : int) {
   function double(n : int) : int { int.add(n, n) }
-  assert (int.ge(double(x), 0) || int.lt(double(x), 0));
+  check (int.ge(double(x), 0) || int.lt(double(x), 0));
 };
 #end
 
@@ -378,7 +384,7 @@ def E2E_ReLoopLiteralBounds :=
 #strata
 program Core;
 procedure test(s : string) {
-  assert (str.in.re(s, re.loop(re.range("a", "z"), 1, 3)));
+  check (str.in.re(s, re.loop(re.range("a", "z"), 1, 3)));
 };
 #end
 
@@ -413,7 +419,7 @@ def E2E_SourceLoc :=
 #strata
 program Core;
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -426,14 +432,14 @@ procedure test(x : int) {
 -------------------------------------------------------------------------------
 
 -- Test: property summary in metadata flows to GOTO JSON comment field
--- We parse a Core program, then inject a property summary into the assert's
+-- We parse a Core program, then inject a property summary into the check's
 -- metadata before translating to GOTO.
 
 private def injectPropertySummary (stmts : List Core.Statement) (msg : String)
     : List Core.Statement :=
   stmts.map fun s => match s with
-    | .cmd (.cmd (.assert label b md)) =>
-      .cmd (.cmd (.assert label b (md.withPropertySummary msg)))
+    | .cmd (.cmd (.check label b md)) =>
+      .cmd (.cmd (.check label b (md.withPropertySummary msg)))
     | other => other
 
 -- This helper is exercised only against structured Core programs because
@@ -460,7 +466,7 @@ def E2E_PropertySummary :=
 #strata
 program Core;
 procedure test(x : int) {
-  assert (int.gt(x, 0));
+  check (int.gt(x, 0));
 };
 #end
 
@@ -513,7 +519,7 @@ program Core;
 procedure test() {
   var x : string;
   x := "ab";
-  assert (x == x);
+  check (x == x);
 };
 #end
 
@@ -523,7 +529,77 @@ program Core;
 procedure test() {
   var x : cpString;
   x := cp"a\u{e0001}b";
-  assert (x == x);
+  check (x == x);
+};
+#end
+
+-- A carrier-typed constant holds its type on the constant itself, not in a
+-- user-provided annotation (`exprAnnotTys`), so the direct-route failure
+-- classifier must also read constant types.
+def E2E_CpStringConstant :=
+#strata
+program Core;
+procedure test() {
+  check cp"a" == cp"a";
+};
+#end
+
+-- `Map` translates only its value type, so the classifier must match the carrier
+-- in the `Map` value type rather than the first one found in the source type.
+def E2E_NestedStringCarriers :=
+#strata
+program Core;
+procedure test(x : Map cpString u8String) {
+  check true;
+};
+#end
+
+-- A carrier in a `Map` key type is not translated, so the program translates.
+def E2E_StringMapKey :=
+#strata
+program Core;
+procedure test(m : Map cpString int) {
+  check true;
+};
+#end
+
+-- A `toGotoType` failure that is not a string-carrier refusal is internal.
+def E2E_FunctionTypedParameter :=
+#strata
+program Core;
+procedure test(f : int -> int) {
+  check true;
+};
+#end
+
+-- A declared-only local holds its carrier type in its declaration, not in any
+-- expression, so the classifier must also read declared variable types.
+def E2E_DeclaredStringLocal :=
+#strata
+program Core;
+procedure test() {
+  var s : u8String;
+  check true;
+};
+#end
+
+def E2E_DeclaredNestedStringLocal :=
+#strata
+program Core;
+procedure test() {
+  var m : Map int cpString;
+  check true;
+};
+#end
+
+-- An operator's result type is translated when the operator is applied. Here
+-- `cpString` occurs only as the result type of `cpstr.from_int`, so the
+-- classifier must also read operator result types.
+def E2E_StringOperatorResult :=
+#strata
+program Core;
+procedure test() {
+  check cpstr.len(cpstr.from_int(1)) == 1;
 };
 #end
 
@@ -532,7 +608,7 @@ def E2E_Predicate :=
 program Core;
 procedure test(s : string) {
   assume (str.ascii(s));
-  assert (str.latin1(s));
+  check (str.latin1(s));
 };
 #end
 
@@ -540,9 +616,136 @@ procedure test(s : string) {
 #guard match CoreToGOTO.transformToGoto (translateCore E2E_CpString) with
   | .error e => (toString e).contains "cpString"
   | .ok _ => false
+
+-- The command-facing direct route classifies the same unsupported carrier as a known
+-- limitation, not as an internal translation failure.
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_CpString with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"cpString limitation omits its type: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"cpString was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "cpString unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_CpStringConstant with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"cpString constant limitation omits its type: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"cpString constant was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "cpString constant unexpectedly translated"
+
+-- The route translates only the map's `u8String` value type, not its `cpString`
+-- key, so the error names `u8String` and is a known limitation even though
+-- `cpString` occurs first in the source type.
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_NestedStringCarriers with
+  | .error (.knownLimitation message) =>
+    unless message.contains "u8String" do
+      Lean.IO.throwServerError s!"nested-carrier limitation omits u8String: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"nested-carrier rejection was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "nested non-SMT string carriers unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_StringMapKey with
+  | .ok _ => pure ()
+  | .error other =>
+    Lean.IO.throwServerError s!"Map cpString int did not translate: {repr other}"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_FunctionTypedParameter with
+  | .error (.internalError _) => pure ()
+  | .error other =>
+    Lean.IO.throwServerError s!"function-typed parameter was not internal: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "function-typed parameter unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_DeclaredStringLocal with
+  | .error (.knownLimitation message) =>
+    unless message.contains "u8String" do
+      Lean.IO.throwServerError s!"declared-local limitation omits u8String: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"declared u8String local was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "declared u8String local unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_DeclaredNestedStringLocal with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"declared map-local limitation omits cpString: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"declared Map int cpString local was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "declared Map int cpString local unexpectedly translated"
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_StringOperatorResult with
+  | .error (.knownLimitation message) =>
+    unless message.contains "cpString" do
+      Lean.IO.throwServerError s!"operator-result limitation omits cpString: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"cpString operator result was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "cpString operator result unexpectedly translated"
+
+-- The operator-result type is matched exactly too: an unrelated internal message
+-- that merely ends with the same diagnostic remains internal.
+#guard match typeCheckCore (translateCore E2E_StringOperatorResult) with
+  | .ok (program, _) =>
+    CoreToGOTO.directTypeErrorMatchesKnownRejection program
+        (Lambda.strCarrierTypeError .codePoints) &&
+      !CoreToGOTO.directTypeErrorMatchesKnownRejection program
+        f!"internal translation failure: {Lambda.strCarrierTypeError .codePoints}"
+  | .error _ => false
+
+-- Exact matching accepts the real carrier diagnostic and rejects an unrelated
+-- internal message that merely ends with the same text.
+#guard CoreToGOTO.directTypeErrorMatchesKnownRejection
+  (translateCore E2E_NestedStringCarriers) (Lambda.strCarrierTypeError .bytes)
+#guard !CoreToGOTO.directTypeErrorMatchesKnownRejection
+  (translateCore E2E_NestedStringCarriers)
+  f!"internal translation failure: {Lambda.strCarrierTypeError .bytes}"
+
 #guard match CoreToGOTO.transformToGoto (translateCore E2E_Predicate) with
   | .error e => (toString e).contains "Str.Ascii"
   | .ok _ => false
+
+-- A rejected operation is reported with the source names of its operands.
+def E2E_SymbolicLoopBound :=
+#strata
+program Core;
+procedure test(m : int) {
+  var n : int;
+  check str.in.re("ab", re.loop(re.range("a", "z"), m, n));
+};
+#end
+
+#guard match CoreToGOTO.transformToGoto (translateCore E2E_SymbolicLoopBound) with
+  | .error e => (toString e).endsWith "to translate to CBMC, got m and n"
+  | .ok _ => false
+
+-- The command preceding the rejected operation fails expression translation
+-- for an unrelated reason; the rejection is still reported, as a known
+-- limitation.
+def E2E_RejectionAfterInternalError :=
+#strata
+program Core;
+procedure test() {
+  var n : int;
+  check (fun s : string => s)("a") == "b";
+  check str.in.re("ab", re.loop(re.range("a", "z"), 1, n));
+};
+#end
+
+#eval do
+  match ← CoreToGOTO.getGotoJsonResult "test" E2E_RejectionAfterInternalError with
+  | .error (.knownLimitation message) =>
+    unless message.endsWith "to translate to CBMC, got 1 and n" do
+      Lean.IO.throwServerError s!"rejection names renamed or missing: {message}"
+  | .error other =>
+    Lean.IO.throwServerError s!"rejection was not a known limitation: {repr other}"
+  | .ok _ => Lean.IO.throwServerError "symbolic Re.Loop bound unexpectedly translated"
 -- A string with a lone surrogate, which a Core literal spells as `\u{d800}`, has no CBMC string
 -- constant, and is refused rather than sent as the spelling of its literal.
 def E2E_Surrogate :=
@@ -551,7 +754,7 @@ program Core;
 procedure test() {
   var x : string;
   x := "a\u{d800}b";
-  assert (x == x);
+  check (x == x);
 };
 #end
 
@@ -570,7 +773,7 @@ def E2E_Ascription :=
 program Core;
 procedure test() {
   var x : int := (5 : int);
-  assert (x == 5);
+  check (x == 5);
 };
 #end
 
@@ -580,7 +783,7 @@ def E2E_NoAscription :=
 program Core;
 procedure test() {
   var x : int := 5;
-  assert (x == 5);
+  check (x == 5);
 };
 #end
 
@@ -595,6 +798,82 @@ procedure test() {
   | _, _ => false
 #guard match typeCheckCore (translateCore E2E_Ascription) with
   | .ok (p, _) => Core.Program.allExprs Lambda.LExpr.noBetaRedex p
+  | .error _ => false
+
+-------------------------------------------------------------------------------
+
+-- Test: a CFG body exports, a loop's invariant lands on its backward jump
+def E2E_CfgLoop :=
+#strata
+program Core;
+procedure CountUp(n : int, out y : int)
+spec {
+  requires (int.ge(n, 0));
+}
+cfg entry {
+  entry: {
+    y := 0;
+    goto loop;
+  }
+  @[loopInvariant = (int.le(y, n))]
+  loop: {
+    branch (int.lt(y, n)) goto body else goto done;
+  }
+  body: {
+    y := int.add(y, 1);
+    goto loop;
+  }
+  done: {
+    return;
+  }
+};
+#end
+
+#guard match coreToGotoJson E2E_CfgLoop with
+  | .ok (_, goto) => ((toString goto).splitOn "#spec_loop_invariant").length == 2
+  | .error _ => false
+
+def E2E_CfgBranch :=
+#strata
+program Core;
+procedure Max(x : int, y : int, out m : int)
+cfg entry {
+  entry: {
+    branch (int.ge(x, y)) goto left else goto right;
+  }
+  left: {
+    m := x;
+    goto done;
+  }
+  right: {
+    m := y;
+    goto done;
+  }
+  done: {
+    return;
+  }
+};
+#end
+
+#guard match coreToGotoJson E2E_CfgBranch with
+  | .ok (symtab, goto) =>
+    symtab.getObjValD "Max" != Lean.Json.null && goto.getObjValD "functions" != Lean.Json.null
+  | .error _ => false
+
+-- Every jump of a CFG body lands on an instruction of the function, including the jumps of a
+-- `return`, which land on the function's end.
+#guard match coreToGotoCtx E2E_CfgBranch with
+  | .ok ctx =>
+    let insts := ctx.program.instructions.toList
+    insts.all fun i => match i.target with
+      | some t => insts.any (·.locationNum == t)
+      | none => true
+  | .error _ => false
+
+-- The condition of a branch is renamed to the procedure's own symbols, as the commands are.
+#guard match coreToGotoCtx E2E_CfgBranch with
+  | .ok ctx => ctx.program.instructions.toList.any fun i =>
+      i.type == .GOTO && (toString (repr i.guard)).contains "Max::"
   | .error _ => false
 
 end

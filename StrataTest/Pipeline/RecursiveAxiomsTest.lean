@@ -32,7 +32,7 @@ rec function listLen (@[cases] xs : IntList) : int
 procedure L2 (xs : IntList)
 {
   assume IntList..isCons(xs);
-  assert [l2]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
+  check [l2]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
 };
 #end
 
@@ -91,7 +91,9 @@ private def axiomsBeforePrecondElim : String :=
 /-! `recursiveAxioms` requires `noPrecondsFromFuncs`, so it cannot run before `precondElim`,
 which guards each recursive body by its function's preconditions: axioms derived from an
 unguarded body could be inconsistent. -/
-/-- info: "phase #8 `recursiveAxioms` requires `noPrecondsFromFuncs` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, staticSingleAssignment, noNondetGuards, typeAnnotated, exitsCovered` — phase #9 `precondElim` later in this pipeline establishes it, so it may be ordered too late" -/
+/--
+info: "phase #8 `recursiveAxioms` requires `noPrecondsFromFuncs` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, staticSingleAssignment, noNondetGuards, typeAnnotated, exitsCovered, closedFunctionBodies, typesWellKinded, typesWellKindedAtDeclared, triggerOpsInTriggers` — phase #9 `precondElim` later in this pipeline establishes it, so it may be ordered too late"
+-/
 #guard_msgs in
 #eval axiomsBeforePrecondElim
 
@@ -103,7 +105,7 @@ unguarded body could be inconsistent. -/
 #eval phaseNames true (beforeMono := true)
 
 /-! Without the axioms, the solver sees `listLen` as an uninterpreted function and finds a
-counterexample. -/
+model its body rules out, so the assertion is unknown (`undefinedRecursiveFunctions`). -/
 
 /--
 info:
@@ -121,7 +123,7 @@ Result: ✅ pass
 
 Obligation: l2
 Property: assert
-Result: ❌ fail
+Result: ❓ unknown
 -/
 #guard_msgs in
 #eval Core.verify recPgm (options := Core.VerifyOptions.quiet)
@@ -165,7 +167,7 @@ rec function listLen (@[cases] xs : MyList int) : int
 procedure L2 (xs : MyList int)
 {
   assume MyList..isCons(xs);
-  assert [l2]: listLen(xs) == int.add(1, listLen(MyList..tl(xs)));
+  check [l2]: listLen(xs) == int.add(1, listLen(MyList..tl(xs)));
 };
 #end
 
@@ -206,7 +208,7 @@ rec function len<b> (@[cases] xs : MyList b) : int
 procedure L2 (xs : MyList int)
 {
   assume MyList..isCons(xs);
-  assert [l2]: len(xs) == int.add(1, len(MyList..tl(xs)));
+  check [l2]: len(xs) == int.add(1, len(MyList..tl(xs)));
 };
 #end
 
@@ -300,7 +302,7 @@ private def axiomCountTwice : Except String Nat :=
     q.decls.foldlM (init := 0) fun n d =>
       match d with
       | .recFuncBlock fs _ => fs.foldlM (init := n) fun n f =>
-          match Core.generateRecursiveAxioms tf id f.toLFunc with
+          match Core.generateRecursiveAxioms tf default id f.toLFunc with
           | .ok lf => .ok (n + lf.axioms.length)
           | .error e => .error (toString e)
       | _ => .ok n
@@ -322,7 +324,7 @@ datatype IntList () { Nil(), Cons(hd: int, tl: IntList) };
 function first (xs : IntList) : int { if IntList..isNil(xs) then 0 else IntList..hd(xs) }
 procedure P (xs : IntList)
 {
-  assert [p]: first(Nil()) == 0;
+  check [p]: first(Nil()) == 0;
 };
 #end).1
 

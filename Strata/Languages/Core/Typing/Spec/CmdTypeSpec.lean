@@ -57,7 +57,7 @@ def instAnnotTy (Δ : TyIdentifier → Option LMonoTy) (t : LMonoTy) : LMonoTy :
 /-- `e` with every free-variable and binder annotation read through `Δ` (`instAnnotTy`). -/
 def instAnnots (Δ : TyIdentifier → Option LMonoTy) :
     Expression.Expr → Expression.Expr
-  | .fvar md x ty => .fvar md x (ty.map (instAnnotTy Δ))
+  | .read md x ty => .read md x (ty.map (instAnnotTy Δ))
   | .abs md n ty b => .abs md n (ty.map (instAnnotTy Δ)) (instAnnots Δ b)
   | .quant md k n ty tr b =>
     .quant md k n (ty.map (instAnnotTy Δ)) (instAnnots Δ tr) (instAnnots Δ b)
@@ -149,6 +149,13 @@ inductive CmdHasType (C : LContext CoreLParams) :
       AnnotsInScope C.rigidTypeVars Δ e →
       TContext.Equiv (T := CoreLParams) Γ' Γ →
       CmdHasType C Δ Γ (.assert l e md) Γ' Δ
+  /-- `check l e` — `e` must have type `bool`. Output up to `Equiv`. -/
+  | check : ∀ Δ Γ l e md Γ',
+      HasType C Γ (instAnnots Δ e) (.forAll [] .bool) →
+      WrittenAnnotsOk C Γ e →
+      AnnotsInScope C.rigidTypeVars Δ e →
+      TContext.Equiv (T := CoreLParams) Γ' Γ →
+      CmdHasType C Δ Γ (.check l e md) Γ' Δ
   /-- `assume l e` — `e` must have type `bool`. Output up to `Equiv`. -/
   | assume : ∀ Δ Γ l e md Γ',
       HasType C Γ (instAnnots Δ e) (.forAll [] .bool) →

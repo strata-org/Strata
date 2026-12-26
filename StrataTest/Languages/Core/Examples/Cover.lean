@@ -25,11 +25,11 @@ procedure Test()
   if (false) {
     cover [unreachable_cover1]: (true);
     cover [unreachable_cover2]: (false);
-    assert [unreachable_assert]: (false);
+    check [unreachable_assert]: (false);
   } else {
     cover [reachable_cover]: (true);
     cover [unsatisfiable_cover]: (x == int.neg(1));
-    assert [reachable_assert]: (true);
+    check [reachable_assert]: (true);
   }
 };
 #end
@@ -78,7 +78,7 @@ spec {
     cover [ctest1]: (true);
   } else {
     cover [ctest2]: int.gt(x, 2);
-    assert [atest2]: int.gt(x, 1);
+    check [atest2]: int.gt(x, 1);
   }
 };
 #end
@@ -118,7 +118,7 @@ procedure Test()
   assume (int.ge(x, 0));
   assume (int.lt(x, 0));
 
-  assert [unreach_assert]: int.gt(x, 5);
+  check [unreach_assert]: int.gt(x, 5);
   cover [unreach_cover]: int.gt(x, 5);
 };
 #end
@@ -154,10 +154,10 @@ procedure Test()
   assume (int.ge(x, 0));
 
   if (int.lt(x, 0)) {
-    assert [unreach_assert]: (x == 42);
+    check [unreach_assert]: (x == 42);
     cover [unreach_cover]: (x == 42);
   } else {
-    assert [reach_assert_pass]: int.ge(x, 0);
+    check [reach_assert_pass]: int.ge(x, 0);
     cover [reach_cover_pass]: (x == 5);
     cover [reach_cover_fail]: int.lt(x, 0);
   }
@@ -207,8 +207,8 @@ procedure Test()
   assume (int.ge(x, 0));
   assume (int.lt(x, 0));
 
-  @[reachCheck] assert [rc_assert]: int.gt(x, 5);
-  assert [no_rc_assert]: int.gt(x, 5);
+  @[reachCheck] check [rc_assert]: int.gt(x, 5);
+  check [no_rc_assert]: int.gt(x, 5);
   @[reachCheck] cover [rc_cover]: int.gt(x, 5);
   cover [no_rc_cover]: int.gt(x, 5);
 };
@@ -250,7 +250,7 @@ procedure Test()
   assume (int.ge(x, 0));
   assume (int.lt(x, 0));
 
-  assert [unreach_assert_diag]: int.gt(x, 5);
+  check [unreach_assert_diag]: int.gt(x, 5);
   cover [unreach_cover_diag]: int.gt(x, 5);
 };
 #end
@@ -283,9 +283,9 @@ procedure Test()
   assume (int.ge(x, 0));
   assume (int.lt(x, 0));
 
-  assert [pe_assert_pass]: (true);
+  check [pe_assert_pass]: (true);
   cover [pe_cover_fail]: (false);
-  assert [rc_assert]: int.gt(x, 5);
+  check [rc_assert]: int.gt(x, 5);
   cover [rc_cover]: int.gt(x, 5);
 };
 #end
@@ -323,8 +323,8 @@ procedure Test()
 {
   var x : int;
   assume (int.gt(x, 0));
-  assert [test_pass]: int.ge(x, 0);
-  assert [test_fail]: int.lt(x, 0);
+  check [test_pass]: int.ge(x, 0);
+  check [test_fail]: int.lt(x, 0);
 };
 #end
 

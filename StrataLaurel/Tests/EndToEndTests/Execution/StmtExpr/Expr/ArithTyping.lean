@@ -29,14 +29,14 @@ procedure homogeneousInt()
   opaque
 {
   var x: int := 1 + 2;
-  assert x == 3
+  check x == 3
 };
 
 procedure homogeneousReal()
   opaque
 {
   var x: real := 1.5 + 2.5;
-  assert x == 4.0
+  check x == 4.0
 };
 
 // [⇐] Op-Arith: check path (the `var: real` annotation drives it).
@@ -55,8 +55,8 @@ procedure heterogeneousCheckPath()
 procedure heterogeneousSynthPath()
   opaque
 {
-  assert (1 + 2.0) < 5
-//        ^^^^^^^ error: no overload of '$add' matches the argument types
+  check (1 + 2.0) < 5
+//       ^^^^^^^ error: no overload of '$add' matches the argument types
 };
 
 procedure unaryNegHomogeneous()
@@ -66,8 +66,8 @@ procedure unaryNegHomogeneous()
   var b: int := -a;
   var c: real := 1.5;
   var d: real := -c;
-  assert b == 0 - 5;
-  assert d == 0.0 - 1.5
+  check b == 0 - 5;
+  check d == 0.0 - 1.5
 };
 
 // The hole '<?>' synthesizes to 'Unknown', and `join` promotes it to
@@ -77,8 +77,8 @@ procedure unaryNegHomogeneous()
 procedure unknownPromotesToNeighbour()
   opaque
 {
-  assert (<?> + 1) == 2.0
-//       ^^^^^^^^^^^^^^^^ error: cannot compare 'int' with 'real' using '=='
+  check (<?> + 1) == 2.0
+//      ^^^^^^^^^^^^^^^^ error: cannot compare 'int' with 'real' using '=='
 };
 #end
 

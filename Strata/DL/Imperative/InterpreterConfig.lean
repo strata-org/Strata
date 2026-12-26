@@ -275,6 +275,7 @@ variable [DecidableEq P.Ident] in
 /-- The event a runtime event stands for under the factory `F`. -/
 @[expose] def REvent.abs (F : P.Factory) : IEvent P → Event P
   | .assert a => .assert (a.abs F)
+  | .check a => .check (a.abs F)
   | .assume a => .assume (a.abs F)
   | .cover a => .cover (a.abs F)
 

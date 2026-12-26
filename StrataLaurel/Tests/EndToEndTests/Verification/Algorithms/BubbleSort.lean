@@ -71,7 +71,7 @@ procedure bubbleSort(a: Sequence<int>) returns (res: Sequence<int>)
       invariant sortedBetween(s, i, seqLength(s))
       invariant prefixBelowSuffix(s, i)
       invariant permutation(s, a)
-//              ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: verifies
     {
       if seqSelect(s, j) > seqSelect(s, j + 1) then {
@@ -139,7 +139,7 @@ procedure bubbleSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant seqLength(s) == seqLength(a)
     invariant sortedBetween(s, i, seqLength(s))
     invariant prefixBelowSuffix(s, i)
-//            ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: error: assertion does not hold
     invariant permutation(s, a)
   {
@@ -152,7 +152,7 @@ procedure bubbleSort(a: Sequence<int>) returns (res: Sequence<int>)
       invariant sortedBetween(s, i, seqLength(s))
       invariant prefixBelowSuffix(s, i)
       invariant permutation(s, a)
-//              ^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
     {
       if seqSelect(s, j) > seqSelect(s, j + 1) then {
         var tmp: int := seqSelect(s, j);

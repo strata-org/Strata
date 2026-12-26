@@ -100,7 +100,7 @@ private theorem checks_readVars_map
   · simp [HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars, HasPassiveCmds.assume, h3]
   · simp only [Function.comp_def, h2]
     cases lc.2.attr <;> simp [HasVarsImp.readVars, CmdExt.readVars, Cmd.getVars,
-      HasPassiveCmds.assume, HasPassiveCmds.assert, h3]
+      HasPassiveCmds.assume, HasPassiveCmds.check, h3]
 
 /-- **`BracketPre` survives a rewrite of the contract clauses that keeps their free
     variables**: a procedure `q` with the header of `p`, the clauses of `p` mapped by `m`, which

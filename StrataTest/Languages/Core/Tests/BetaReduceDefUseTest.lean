@@ -21,7 +21,7 @@ open Core Lambda Imperative
 def id' (n : String) : CoreIdent := ⟨n, ()⟩
 
 /-- The integer variable `n`. -/
-def iv (n : String) : Expression.Expr := .fvar Core.valueLoc (id' n) (some .int)
+def iv (n : String) : Expression.Expr := .read Core.valueLoc (id' n) (some .int)
 
 /-- The application of a lambda with body `b` to `a`. -/
 def redex (b a : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.abs Core.valueLoc "y" (some .int) b) a
@@ -30,7 +30,7 @@ def redex (b a : Expression.Expr) : Expression.Expr := .app Core.valueLoc (.abs 
 def body : Statements :=
   [.cmd (.cmd (.init (id' "x") (.forAll [] .int) (.det (redex (.bvar Core.valueLoc 0) (iv "z"))) #[])),
    .cmd (.cmd (.init (id' "v") (.forAll [] .int) (.det (redex (.intConst Core.valueLoc 1) (iv "w"))) #[])),
-   .cmd (.cmd (.assert "a" (.eq Core.valueLoc (iv "x") (iv "v")) #[]))]
+   .cmd (.cmd (.check "a" (.eq Core.valueLoc (iv "x") (iv "v")) #[]))]
 
 /-- A program with one procedure of body `body`. -/
 def pgm : Program :=

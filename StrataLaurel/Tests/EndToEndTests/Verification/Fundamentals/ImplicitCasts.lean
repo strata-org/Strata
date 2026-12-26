@@ -28,9 +28,9 @@ procedure twice(d: Meters) returns (r: Meters)
 };
 procedure useCasts() opaque {
   var d: Meters := twice(21);
-  assert Meters..m!(d) == 42;
+  check Meters..m!(d) == 42;
   var n: int := d;
-  assert n == 42;
+  check n == 42;
   var neg: int := MkMeters(-1)
 //                ^^^^^^^^^^^^ error: the distance is not negative does not hold
 };
@@ -52,10 +52,10 @@ procedure f(x: int) returns (r: int) opaque ensures r == 1 { return 1 };
 procedure f(x: NullableRef<int>) returns (r: int) opaque ensures r == 2 { return 2 };
 procedure caller() opaque {
   var a: int := f(3);
-  assert a == 1;
+  check a == 1;
   var n: NullableRef<int> := Null();
   var b: int := f(n);
-  assert b == 2
+  check b == 2
 };
 #end
 
@@ -89,7 +89,7 @@ procedure castB(x: int) : Meters implicit return MkMeters(x + 1);
 procedure use() opaque {
   var d: Meters := 5;
 //                 ^ error: ambiguous implicit conversion from 'int' to 'Meters': 'castA' and 'castB' both apply
-  assert Meters..m!(d) == 5
+  check Meters..m!(d) == 5
 };
 #end
 
@@ -105,7 +105,7 @@ procedure conv(x: real) : int
   return 2;
 procedure use() opaque {
   var n: int := true;
-  assert n == 1
+  check n == 1
 };
 #end
 
@@ -121,6 +121,6 @@ procedure useHeapReadingCast(c: C)
   opaque
 {
   var n: int := c;
-  assert n == 5
+  check n == 5
 };
 #end

@@ -65,6 +65,16 @@ private theorem mem_insertGuard {h : Std.HashSet P.Ident} {g : ExprOrNondet P} {
     y ∈ insertGuard h g ↔ y ∈ h ∨ y ∈ g.getVars := by
   cases g <;> simp [insertGuard, ExprOrNondet.getVars, mem_insertFV]
 
+omit [HasFvars P] in
+/-- Inserting a list of identifiers adds exactly them. -/
+private theorem mem_foldl_insert_list {y : P.Ident} :
+    ∀ {h : Std.HashSet P.Ident} {l : List P.Ident},
+      y ∈ l.foldl (fun h x => h.insert x) h ↔ y ∈ h ∨ y ∈ l
+  | _, [] => by simp
+  | _, a :: l => by
+    rw [List.foldl_cons, mem_foldl_insert_list]
+    simp [or_assoc, or_left_comm, eq_comm (a := y)]
+
 /-- Inserting the identifiers of a list of call arguments adds exactly their identifiers. -/
 private theorem mem_foldl_insertCallArg {y : P.Ident} :
     ∀ {h : Std.HashSet P.Ident} {args : List (CallArg P)},
@@ -89,7 +99,7 @@ private theorem mem_foldl_insertInv {y : P.Ident} :
 private theorem mem_insertCmd {h : Std.HashSet P.Ident} {c : CmdExt P} {y : P.Ident} :
     y ∈ insertCmd h c ↔ y ∈ h ∨ y ∈ Stmt.idents (.cmd c : PStmt P) := by
   rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;>
-    simp [insertCmd, Stmt.idents, mem_insertFV, mem_foldl_insertCallArg, or_assoc, or_left_comm,
+    simp [insertCmd, Stmt.idents, mem_foldl_insert_list, mem_insertFV, mem_foldl_insertCallArg, or_assoc, or_left_comm,
       or_comm, eq_comm (a := y)]
 
 omit [LawfulBEq P.Ident] in
@@ -111,7 +121,7 @@ private theorem mem_insertIdent [LawfulBEq P.Ident] {h : Std.HashSet P.Ident} {y
   | .loop g m inv body _ => by
     cases m <;> simp [insertIdent, Stmt.idents, mem_insertIdents body, mem_foldl_insertInv,
       mem_insertFV, mem_insertGuard, or_assoc]
-  | .exit _ _ | .typeDecl _ _ => by simp [insertIdent, Stmt.idents]
+  | .exit _ _ => by simp [insertIdent, Stmt.idents]
 end
 
 /-- From a hash set holding exactly `live`, `deadDefElimHL` returns `deadDefElim live ss` and a
@@ -134,7 +144,7 @@ private theorem deadDefElimHL_spec (h : Std.HashSet P.Ident) (ss : PStmts P) (li
   case case4 rest _ h1 hr c hc ih =>
     obtain ⟨rfl, ih2⟩ := hr ▸ ih live hl
     have he : erasable (Block.idents (deadDefElim live rest) ++ live) (.cmd c) = false := by
-      rcases c with (_ | _ | _ | _ | _) | _ <;> first | rfl | exact (hc _ _ _ _ rfl).elim
+      rcases c with (_ | _ | ⟨_ | _ | _⟩) | _ <;> first | rfl | exact (hc _ _ _ _ rfl).elim
     simp [deadDefElim, he, deadDefElimS, Block.idents, mem_insertCmd, ih2, or_comm]
   case case5 rest _ h1 hr c tss ess md _ h2 he _ h3 ht ih ihe iht =>
     obtain ⟨rfl, ih2⟩ := hr ▸ ih live hl
@@ -197,7 +207,7 @@ private theorem deadDefElim_checks (live : List P.Ident) : ∀ ss : PStmts P,
     ss.all Stmt.isCheck = true → deadDefElim live ss = ss
   | [], _ => rfl
   | s :: rest, h => by
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _ <;>
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _ <;>
       simp_all [Stmt.isCheck, deadDefElim, erasable, deadDefElimS, deadDefElim_checks live rest]
 
 /-- **Erasure keeps only checks after every `assert`**
@@ -253,8 +263,7 @@ private theorem deadDefElim_ws (live : List P.Ident) : ∀ (ss : PStmts P) (D D'
     rcases c with (⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _) | _ <;>
       grind [deadDefElim, erasable, deadDefElimS, Block.idents, Stmt.idents, Block.readsDefined]
   | .ite (.det _) .. :: rest, D, D', h, h1, h2 | .block .. :: rest, D, D', h, h1, h2
-  | .loop .. :: rest, D, D', h, h1, h2 | .exit .. :: rest, D, D', h, h1, h2
-  | .typeDecl .. :: rest, D, D', h, h1, h2 => by
+  | .loop .. :: rest, D, D', h, h1, h2 | .exit .. :: rest, D, D', h, h1, h2 => by
     have ih := deadDefElim_ws live rest
     grind [deadDefElim, erasable, deadDefElimS, Block.idents, Stmt.idents, Block.readsDefined]
 
@@ -281,7 +290,7 @@ theorem deadDefElim_passive [BEq P.Ident] [HasFvars P] :
       Block.passiveForm (deadDefElim live ss) = true := by
   have hcons (s : Stmt P (CmdExt P)) (rest : List (Stmt P (CmdExt P))) :
       Block.passiveForm (s :: rest) = (Block.passiveForm [s] && Block.passiveForm rest) := by
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;> simp [Block.passiveForm]
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | ⟨_ | _⟩ | _ | _ | _ <;> simp [Block.passiveForm]
   refine (deadDefElim.mutual_induct _ (fun live s => Block.passiveForm [s] = true →
     Block.passiveForm [deadDefElimS live s] = true) ?_ ?_ ?_ ?_ ?_ ?_).1
   all_goals intros
@@ -330,7 +339,7 @@ private theorem dd_definedVars (b : Bool) : ∀ (live : List Expression.Ident) (
     have ih := dd_definedVars b live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_definedVars b live rest
     simp_all [deadDefElim, erasable, deadDefElimS] <;> grind
 
@@ -351,7 +360,7 @@ private theorem dd_initTypes : ∀ (live : List Expression.Ident) (ss : Statemen
     have ih := dd_initTypes live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS, Block.initTypes, Stmt.initTypes] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_initTypes live rest
     simp_all [deadDefElim, erasable, deadDefElimS, Block.initTypes, Stmt.initTypes] <;> grind
 
@@ -372,7 +381,7 @@ private theorem dd_measures : ∀ (live : List Expression.Ident) (ss : Statement
     have ih := dd_measures live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS, Block.measures, Stmt.measures] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_measures live rest
     simp_all [deadDefElim, erasable, deadDefElimS, Block.measures, Stmt.measures] <;> grind
 
@@ -393,7 +402,7 @@ private theorem dd_labels : ∀ (live : List Expression.Ident) (ss : Statements)
     have ih := dd_labels live rest
     simp only [deadDefElim]
     split <;> simp_all [deadDefElimS, Block.labels, Stmt.labels] <;> grind
-  | live, .loop .. :: rest | live, .exit .. :: rest | live, .typeDecl .. :: rest => by
+  | live, .loop .. :: rest | live, .exit .. :: rest => by
     have ih := dd_labels live rest
     simp_all [deadDefElim, erasable, deadDefElimS, Block.labels, Stmt.labels] <;> grind
 
@@ -480,9 +489,8 @@ private theorem dd_defUse (fs : Expression.Ident → Bool) : ∀ (live : List Ex
         · simp [hd]
   | _, .loop .. :: _, _, _, hss, _, _, _, _ => by
     simp [Block.noLoops_cons, Stmt.noLoops_loop] at hss
-  | live, .exit .. :: rest, D, D', hss, hnc, h, h1, h2
-  | live, .typeDecl .. :: rest, D, D', hss, hnc, h, h1, h2 => by
-    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Stmt.noLoops_typeDecl, Bool.true_and] at hss
+  | live, .exit .. :: rest, D, D', hss, hnc, h, h1, h2 => by
+    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Bool.true_and] at hss
     simp only [deadDefElim, erasable, Bool.false_eq_true, ↓reduceIte, deadDefElimS,
       Block.defUseWellFormed, Stmt.defUseWellFormed, Bool.true_and, Stmt.definedVars,
       List.not_mem_nil, decide_false, Bool.or_false, Block.idents, Stmt.idents,
@@ -568,9 +576,8 @@ private theorem dd_fvarTypes : ∀ (live : List Expression.Ident) (ss : Statemen
         (by simpa [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars] using hm)))
   | _, .loop .. :: _, _, _, hss, _, _, _ => by
     simp [Block.noLoops_cons, Stmt.noLoops_loop] at hss
-  | live, .exit .. :: rest, Γ, Γ', hss, hnc, h, hag
-  | live, .typeDecl .. :: rest, Γ, Γ', hss, hnc, h, hag => by
-    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Stmt.noLoops_typeDecl, Bool.true_and] at hss
+  | live, .exit .. :: rest, Γ, Γ', hss, hnc, h, hag => by
+    simp only [Block.noLoops_cons, Stmt.noLoops_exit, Bool.true_and] at hss
     simp only [Statements.noCalls, Block.allSubstmts, Stmt.allSubstmts, Statement.isNotCall,
       Bool.true_and] at hnc
     simp only [deadDefElim, erasable, Bool.false_eq_true, ↓reduceIte, deadDefElimS] at hag ⊢

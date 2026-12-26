@@ -23,7 +23,7 @@ spec {
   requires a[0] == 0;
 }
 {
-  assert a[0] == 1;
+  check a[0] == 1;
 };
 #end
 
@@ -43,7 +43,7 @@ procedure P (inout a : MapII)
 spec {
   requires [P_requires_0]: a[0] == 0;
   } {
-  assert [assert_0]: a[0] == 1;
+  check [assert_0]: a[0] == 1;
 };
 -/
 #guard_msgs in
@@ -69,9 +69,9 @@ spec {
   requires x != 0;
 }
 {
-  assert x == 1;
-  assert x == 2;
-  assert x != 7;
+  check x == 1;
+  check x == 2;
+  check x != 7;
 };
 #end
 

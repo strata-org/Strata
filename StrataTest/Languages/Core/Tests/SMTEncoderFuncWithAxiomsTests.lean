@@ -84,7 +84,7 @@ def ppContext (ctx : SMT.Context) : Except String String := do
 /-- A simplified version of ProofObligation.toSMTTerms.
     Encode a list of `LExpr`, `es` in an environment whose factory has been
     extended with `funcs`. -/
-def encodeFuncsToSMT (es : List (LExpr CoreLParams.mono))
+def encodeFuncsToSMT (es : List (Core.CoreExpr))
     (funcs : List (Lambda.LFunc CoreLParams)):
     Except Format String := do
   -- 1. Build an environment with all functions registered in the factory.
@@ -105,7 +105,7 @@ def encodeFuncsToSMT (es : List (LExpr CoreLParams.mono))
   .ok s!"Terms:\n{termLines}{ctxStr}"
 
 /-- Run `encodeFuncsToSMT` and print the result, for `#guard_msgs`. -/
-def runTest (es : List (LExpr CoreLParams.mono))
+def runTest (es : List (Core.CoreExpr))
     (funcs : List (Lambda.LFunc CoreLParams)) : IO Unit :=
   match encodeFuncsToSMT es funcs with
   | .ok s => IO.println s
@@ -116,11 +116,11 @@ def runTest (es : List (LExpr CoreLParams.mono))
 private def intToInt : LMonoTy := .arrow .int .int
 
 /- `name(arg)` where `name : Int → Int`. -/
-private def appI (name : String) (arg : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+private def appI (name : String) (arg : Core.CoreExpr) : Core.CoreExpr :=
   .app testLoc (.op testLoc ⟨name, ()⟩ (.some intToInt)) arg
 
 /- `∀ (x : Int). lhs(x) == rhs(x)` -/
-private def eqAxiomI (lhs rhs : String) : LExpr CoreLParams.mono :=
+private def eqAxiomI (lhs rhs : String) : Core.CoreExpr :=
   .quant testLoc .all "x" (.some .int) (LExpr.noTrigger testLoc)
     (.eq testLoc (appI lhs (.bvar testLoc 0)) (appI rhs (.bvar testLoc 0)))
 
@@ -144,11 +144,11 @@ private def monoDefFunc (name callee : String) : Lambda.LFunc CoreLParams :=
   { name := ⟨name, ()⟩,
     inputs := [(⟨"v", ()⟩, .int)],
     output := .int,
-    body := some (appI callee (.fvar testLoc ⟨"v", ()⟩ (.some .int))) }
+    body := some (appI callee (.read testLoc ⟨"v", ()⟩ (.some .int))) }
 
 /-- An `Int → Int` function `name` with function body `body` and the axiom
     `∀ x. name(x) == axiomCallee(x)`. -/
-private def monoDefFuncWithAxiom (name : String) (body : LExpr CoreLParams.mono)
+private def monoDefFuncWithAxiom (name : String) (body : Core.CoreExpr)
     (axiomCallee : String) : Lambda.LFunc CoreLParams :=
   { name := ⟨name, ()⟩,
     inputs := [(⟨"v", ()⟩, .int)],
@@ -221,7 +221,7 @@ Axioms:
 
 /-! ## Test 5: three interpreted functions with bodies and axioms calling each other -/
 
-private def vInt : LExpr CoreLParams.mono := .fvar testLoc ⟨"v", ()⟩ (.some .int)
+private def vInt : Core.CoreExpr := .read testLoc ⟨"v", ()⟩ (.some .int)
 
 /-- An interpreted identity `Int → Int` `name` (body `v`) with axiom `∀ x. name(x) == x` -/
 private def monoDefFuncWithAxiomId (name : String) : Lambda.LFunc CoreLParams :=

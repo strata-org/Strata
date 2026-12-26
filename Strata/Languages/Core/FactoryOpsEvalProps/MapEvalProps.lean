@@ -14,6 +14,10 @@ import all Strata.DL.Lambda.Factory
 import all Strata.Languages.Core.Factory
 import all Strata.Languages.Core.AggregateTypesFactory
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # Map operator interpretation properties
 
 A model of a factory need not interpret `select` as applying a map, a function, to a key: on
@@ -84,9 +88,9 @@ private theorem update_axioms_hold {factory : Lambda.Factory CoreLParams}
     ∀ ax ∈ mapUpdateFunc.func.axioms, ∀ (vt : TyVarVal)
       (fvarVal : FreeVarVal CoreLParams model.tcInterp) (h : LExpr.HasTypeA [] ax .bool),
       (LExpr.denote model.tcInterp model.opInterp fvarVal vt .nil ax .bool h : Bool) = true := by
-  have hmem : "update" ∈ factory := Lambda.Factory.getElem?_some_implies_mem hlookup
+  have hmem : "update" ∈ factory := Lambda.FactoryG.getElem?_some_implies_mem hlookup
   have hget : factory["update"]'hmem = mapUpdateFunc.func :=
-    Lambda.Factory.getElem?_some_getElem hlookup
+    Lambda.FactoryG.getElem?_some_getElem hlookup
   have hax := model.axiomsSatisfied "update" hmem
   rw [hget] at hax
   exact hax
@@ -180,9 +184,9 @@ theorem select_mapConst {factory : Lambda.Factory CoreLParams}
     (hlookup : factory["mapConst"]? = some mapConstFunc.func) {K S : LSort}
     (d : SortDenote model.tcInterp S) (k : SortDenote model.tcInterp K) :
     selectInterp model K S (mapConstInterp model K S d) k = d := by
-  have hmem : "mapConst" ∈ factory := Lambda.Factory.getElem?_some_implies_mem hlookup
+  have hmem : "mapConst" ∈ factory := Lambda.FactoryG.getElem?_some_implies_mem hlookup
   have hget : factory["mapConst"]'hmem = mapConstFunc.func :=
-    Lambda.Factory.getElem?_some_getElem hlookup
+    Lambda.FactoryG.getElem?_some_getElem hlookup
   have hax := model.axiomsSatisfied "mapConst" hmem
   rw [hget] at hax
   simp only [mapConstFunc, polyLitOp, List.forall_mem_cons] at hax

@@ -68,7 +68,7 @@ inductive CmdExtHasType (C : LContext CoreLParams) (P : Program) :
         ∃ mty, AliasEquiv Γ.aliases mty
             (LMonoTy.subst (Strata.Util.HMaps.ofScopes [σ]) (proc.header.inputs.values[i])) ∧
           (match (CallArg.getInputExprs callArgs)[i] with
-           | .fvar _ x none => Γ.types.find? x = some (.forAll [] mty)
+           | .read _ x none => Γ.types.find? x = some (.forAll [] mty)
            | e => HasType C Γ (instAnnots Δ e) (.forAll [] mty))) →
       (∀ e ∈ CallArg.getInputExprs callArgs, WrittenAnnotsOk C Γ e) →
       (∀ e ∈ CallArg.getInputExprs callArgs, AnnotsInScope C.rigidTypeVars Δ e) →

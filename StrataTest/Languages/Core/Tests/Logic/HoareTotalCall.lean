@@ -109,11 +109,12 @@ private theorem yInt_of_set {f : Core.Expression.Factory} {σ σ' : Core.CoreSto
   cases h with
   | eval_set _ hupd htyped _ =>
     obtain ⟨old, ty, hold, holdt, hvt⟩ := htyped
+    change σ yId = _ at hold
     rw [hw] at hold
     cases hold
     obtain rfl := Core.valueOfTy_unique holdt hwt
-    cases hupd with
-    | update _ hnew _ => exact ⟨_, hnew, hvt⟩
+    obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hupd
+    exact ⟨_, hnew, hvt⟩
 
 /-- The assignment in the body of `CountUp`'s loop. -/
 private abbrev upSet : Core.Statement :=
@@ -151,7 +152,7 @@ private theorem upStmt_yInt {f : Core.Expression.Factory} :
     exact yInt_projectStore hy (upLoopBody_yInt hb (.inl (Stmt.loop.inj hl).2.2.2.1) hy)
   | _, _, _, _, .ite_true _ _, hs, _ | _, _, _, _, .ite_false _ _, hs, _
   | _, _, _, _, .ite_nondet_true _, hs, _ | _, _, _, _, .ite_nondet_false _, hs, _
-  | _, _, _, _, .block _, hs, _ | _, _, _, _, .exit, hs, _ | _, _, _, _, .typeDecl, hs, _ => by
+  | _, _, _, _, .block _, hs, _ | _, _, _, _, .exit, hs, _ => by
     rcases hs with hs | hs <;> cases hs
 
 /-- Every run of the body of `CountUp`'s loop, or of its empty rest, from a store where `y`
@@ -182,8 +183,8 @@ private theorem yInt_of_set0 {f : Core.Expression.Factory} {σ σ' : Core.CoreSt
     obtain rfl := Option.some.inj (heval.symm.trans (Core.eval_intConst _ _ 0))
     obtain ⟨old, ty, hold, -, hvt⟩ := htyped
     obtain rfl := Core.valueOfTy_unique hvt (⟨rfl, rfl⟩ : HasVal.valueOfTy f (intOf f 0) intLTy)
-    cases hupd with
-    | update _ hnew _ => exact ⟨by simp [hold], _, hnew, hvt⟩
+    obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hupd
+    exact ⟨Option.isSome_iff_exists.2 ⟨old, hold⟩, _, hnew, hvt⟩
 
 /-- Every run of `CountUp`'s body starts from a store where `y` is bound and ends with `y`
     holding an integer. -/
@@ -358,7 +359,7 @@ private theorem y10_of_post {ρ' : Env Core.Expression} (hp : Pinned ρ')
       some (HasBool.ttVal ρ'.factory) at hex
     rw [up_post_expr _ hmem] at hex
     obtain ⟨w, hw, hwtc⟩ := Lambda.LExpr.denoteEval_defines hex yId
-      (by simp [Lambda.LExpr.LExpr.getVars])
+      (by simp)
     rw [hv] at hw
     cases hw
     obtain ⟨i, hi⟩ := Lambda.SemValue.exists_ofInt hvt
@@ -450,7 +451,7 @@ private theorem up_entry {f : Core.Expression.Factory} (hfac : f.factory = Core.
   have hy : entryStore (intOf f k) yId = some (intOf f k) := by simp [SemanticStore.update]
   have hother : ∀ n, n ≠ yId → entryStore (intOf f k) n = none := fun n hn => by
     simp [SemanticStore.update, hn, Imperative.emptyStore]
-  refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_⟩, up_blockWF hfac hy hother⟩
+  refine ⟨⟨?_, hfac.trans hfactory.symm, ?_, ?_, ?_, fun n hn => ?_⟩, up_blockWF hfac hy hother⟩
   · intro label check hmem
     rw [show upProc.spec.preconditions.toList = [] from by native_decide] at hmem
     simp at hmem
@@ -464,6 +465,9 @@ private theorem up_entry {f : Core.Expression.Factory} (hfac : f.factory = Core.
     rw [up_outputs, List.mem_singleton] at hmem
     obtain ⟨rfl, rfl⟩ := hmem
     exact ⟨_, hy, rfl⟩
+  · by_cases h : n = yId
+    · subst h; native_decide
+    · simp [hother n h] at hn
 
 /-- A deterministic assignment. -/
 private def isDetSet : Core.Command → Bool
@@ -486,7 +490,7 @@ private theorem step_detSets_emits_nil {c c' : Config Core.Expression Core.Comma
         cases e with
         | det e =>
           cases hcmd with
-          | cmd_sem hbase => cases hbase; rfl
+          | cmd_sem hbase => cases hbase <;> first | rfl | simp_all
         | nondet => simp [isDetSet] at hQ
       | _ => simp [isDetSet] at hQ
     | call => simp [isDetSet] at hQ
@@ -568,8 +572,8 @@ theorem countUp_call_total :
       cases hUpd with
       | update_some hu hUpd2 =>
         cases hUpd2
-        cases hu with
-        | update _ hnew _ => exact ⟨hfac, hnew⟩
+        obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hu
+        exact ⟨hfac, hnew⟩
   · -- hcallEntry: the call has a callee entry store.
     intro ρ₀ proc ⟨_, k, hz⟩ hwf hlk
     obtain rfl : proc = upProc := Option.some.inj (hlk.symm.trans up_callee)
@@ -682,8 +686,8 @@ theorem countUpAbs_call_total :
       cases hUpd with
       | update_some hu hUpd2 =>
         cases hUpd2
-        cases hu with
-        | update _ hnew _ => exact ⟨hfac, hnew⟩
+        obtain ⟨⟨_, _⟩, hnew, _⟩ := Imperative.UpdateState.inv _ hu
+        exact ⟨hfac, hnew⟩
   · -- hcallEntry: the call has a callee entry store.
     intro ρ₀ proc ⟨_, k, hz⟩ hwf hlk
     obtain rfl := Option.some.inj (hlk.symm.trans abs_callee)

@@ -27,7 +27,8 @@ namespace Core
     `@[cases]` parameter and store them in the function's `axioms` field.
 
     Generating the axioms before encoding lets the encoder consume `func.axioms`
-    directly and keeps it independent of transient evaluation state.
+    directly and keeps it independent of transient evaluation state. `exprEval` evaluates
+    against the factory `F`.
 
     Non-recursive functions, recursive functions without `@[cases]`
     (e.g. int-recursive functions encoded as pure UFs), and functions that
@@ -36,11 +37,12 @@ namespace Core
     syntax gives a function no axioms of its own, so an axiom on a recursive
     function is one generated here. -/
 def generateRecursiveAxioms (tf : @Lambda.TypeFactory CoreLParams.IDMeta)
-    (exprEval : Expression.Expr → Expression.Expr) (func : Lambda.LFunc CoreLParams) :
+    (F : Lambda.Factory CoreLParams) (exprEval : Expression.Expr → Expression.Expr)
+    (func : Lambda.LFunc CoreLParams) :
     Except Strata.Message (Lambda.LFunc CoreLParams) := do
   if func.isRecursive && (Strata.DL.Util.FuncAttr.findInlineIfConstr func.attr).isSome &&
       func.axioms.isEmpty then
-    match Lambda.genRecursiveAxioms func tf exprEval (ExprSourceLoc.synthesized "verifier") with
+    match Lambda.genRecursiveAxioms func tf F exprEval (ExprSourceLoc.synthesized "verifier") with
     | .ok recAxioms => .ok { func with axioms := recAxioms }
     | .error msg => throw (Strata.Message.fromFormat msg)
   else
@@ -50,10 +52,11 @@ namespace RecursiveAxioms
 
 open Core.Simplify
 
-/-- `f` with its per-constructor axioms, as `generateRecursiveAxioms` gives them. -/
+/-- `f` with its per-constructor axioms, as `generateRecursiveAxioms` gives them when folding
+    against `F`. -/
 def withRecursiveAxioms (tf : @Lambda.TypeFactory CoreLParams.IDMeta)
-    (pe : Expression.Expr → Expression.Expr) (f : Function) : Except Strata.Message Function := do
-  let lf ← generateRecursiveAxioms tf pe f.toLFunc
+    (F : Lambda.Factory CoreLParams) (f : Function) : Except Strata.Message Function := do
+  let lf ← generateRecursiveAxioms tf F (fold F (Ctx.ofFactory F).evalFuel) f.toLFunc
   return { f with axioms := lf.axioms }
 
 /-- Attach per-constructor axioms to every recursive `@[cases]` function of `p`.
@@ -74,13 +77,12 @@ def run (options : VerifyOptions) (p : Program) : Transform.CoreTransformM (Bool
     | .type (.data d) _ => some d
     | _ => none).toArray
   let F := withoutInline (lambdaCarriers p) (← programFactory p)
-  let pe := fold F (Ctx.ofFactory F).evalFuel
   let mut changed := false
   let mut decls := #[]
   for d in p.decls do
     match d with
     | .recFuncBlock fs md =>
-      let fs' ← Transform.liftDiag (fs.mapM (withRecursiveAxioms tf pe))
+      let fs' ← Transform.liftDiag (fs.mapM (withRecursiveAxioms tf F))
       if fs' != fs then changed := true
       decls := decls.push (.recFuncBlock fs' md)
     | other => decls := decls.push other

@@ -645,7 +645,7 @@ theorem funcPosition_HasType
     (C : Expression.TyContext) (Env EnvR : Expression.TyEnv) (σ : RigidNames)
     (hpfx : RigidNamesPrefixed σ) (hnd : (σ.map Prod.snd).Nodup)
     (nm : Option String) (sigR : @LMonoTySignature Unit)
-    (e : Expression.Expr) (mtySk : LMonoTy) (et : LExprT CoreLParams.mono)
+    (e : Expression.Expr) (mtySk : LMonoTy) (et : Core.CoreExprT)
     (h_res : resolveWithType (addSkolemTypes C σ) (Function.formalsEnv Env σ sigR)
         (skolemizeBody nm σ e) mtySk = .ok (et, EnvR))
     (h_ws : LExpr.WellScoped (T := CoreLParams) (skolemizeBody nm σ e)
@@ -693,7 +693,7 @@ theorem updateContext_preserves_TEnvWF_of_mono
 private theorem closeFormals_after_resolve
     (C : Expression.TyContext) (Env EnvR : Expression.TyEnv)
     (σ : RigidNames) (sig : @LMonoTySignature Unit)
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (hres : resolveWithType C (Function.formalsEnv Env σ sig) e mty = .ok (et, EnvR))
     (hground : LMonoTy.freeVars mty = [])
     (henv : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -728,7 +728,7 @@ private theorem closeFormals_after_resolve
 private def PositionRun
     (C : Expression.TyContext) (Env : Expression.TyEnv) (σ : RigidNames)
     (sig : @LMonoTySignature Unit) (e : Expression.Expr) (mty : LMonoTy)
-    (et : LExprT CoreLParams.mono) (EnvNext : Expression.TyEnv) : Prop :=
+    (et : Core.CoreExprT) (EnvNext : Expression.TyEnv) : Prop :=
   ∃ EnvR,
     resolveWithType C (Function.formalsEnv Env σ sig) e mty = .ok (et, EnvR)
       ∧ EnvNext = Function.closeFormals Env EnvR
@@ -738,7 +738,7 @@ private def PositionRun
 private def ThreadedPosition
     (C : Expression.TyContext) (EnvBase EnvFinal : Expression.TyEnv) (σ : RigidNames)
     (sig : @LMonoTySignature Unit) (e : Expression.Expr) (mty : LMonoTy)
-    (et : LExprT CoreLParams.mono) : Prop :=
+    (et : Core.CoreExprT) : Prop :=
   ∃ EnvStart EnvNext,
     EnvStart.context = EnvBase.context
       ∧ LExpr.TEnvWF (T := CoreLParams) EnvStart
@@ -760,15 +760,15 @@ private theorem ThreadedPosition.transfer
 private theorem ThreadedPosition.fvar_mem_keys
     {C : Expression.TyContext} {EnvBase EnvFinal : Expression.TyEnv} {σ : RigidNames}
     {sig : @LMonoTySignature Unit} {s : Option String} {mid} {x : CoreIdent} {ann}
-    {mty : LMonoTy} {et : LExprT CoreLParams.mono}
-    (h : ThreadedPosition C EnvBase EnvFinal σ sig (skolemizeBody s σ (.fvar mid x ann)) mty et)
+    {mty : LMonoTy} {et : Core.CoreExprT}
+    (h : ThreadedPosition C EnvBase EnvFinal σ sig (skolemizeBody s σ (.read mid x ann)) mty et)
     (hclosed : Function.nonInputVars sig et = []) :
-    x ∈ ListMap.keys sig ∧ ∃ md ty, et = .fvar md x (some ty) := by
+    x ∈ ListMap.keys sig ∧ ∃ md ty, et = .read md x (some ty) := by
   obtain ⟨_, _, -, -, ⟨_, hres, -, -⟩, -⟩ := h
   simp only [skolemizeBody_fvar] at hres
   obtain ⟨md, ty, rfl⟩ := resolveWithType_fvar_shape _ _ _ _ _ _ _ _ hres
-  have hname : x.name ∈ (LExpr.LExpr.getVars (LExpr.fvar md x (some ty))).map (·.name) := by
-    simp [LExpr.LExpr.getVars]
+  have hname : x.name ∈ (LExpr.LExpr.getVars (LExpr.read md x (some ty))).map (·.name) := by
+    simp
   exact ⟨mem_keys_of_name_mem (getVars_names_subset_of_nonInputVars_nil hclosed hname),
     md, ty, rfl⟩
 
@@ -777,7 +777,7 @@ private theorem ThreadedPosition.fvar_mem_keys
 private theorem PositionRun.threaded
     {C : Expression.TyContext} {Env EnvNext : Expression.TyEnv} {σ : RigidNames}
     {sig : @LMonoTySignature Unit} {e : Expression.Expr} {mty : LMonoTy}
-    {et : LExprT CoreLParams.mono}
+    {et : Core.CoreExprT}
     (hrun : PositionRun C Env σ sig e mty et EnvNext)
     (hground : LMonoTy.freeVars mty = [])
     (henv : LExpr.TEnvWF (T := CoreLParams) Env)
@@ -902,7 +902,7 @@ private theorem checkPreconditions_cons_inv
     {σ : RigidNames} {sig : @LMonoTySignature Unit}
     {p : Strata.DL.Util.FuncPrecondition Expression.Expr Expression.ExprMetadata}
     {ps : List (Strata.DL.Util.FuncPrecondition Expression.Expr Expression.ExprMetadata)}
-    {pts : List (Expression.ExprMetadata × LExprT CoreLParams.mono)}
+    {pts : List (Expression.ExprMetadata × Core.CoreExprT)}
     (h : Function.checkPreconditions C Env name σ sig (p :: ps) = .ok (pts, Env')) :
     ∃ pT Emid psT,
       PositionRun C Env σ sig (skolemizeBody (some name) σ p.expr) LMonoTy.bool pT Emid
@@ -923,7 +923,7 @@ private theorem checkPreconditions_closed
     {C : Expression.TyContext} {name : String} {σ : RigidNames} {sig : @LMonoTySignature Unit} :
     ∀ (ps : List (Strata.DL.Util.FuncPrecondition Expression.Expr Expression.ExprMetadata))
       (Env Env' : Expression.TyEnv)
-      (pts : List (Expression.ExprMetadata × LExprT CoreLParams.mono)),
+      (pts : List (Expression.ExprMetadata × Core.CoreExprT)),
       Function.checkPreconditions C Env name σ sig ps = .ok (pts, Env') →
       ∀ q ∈ pts, Function.nonInputVars sig q.2 = []
   | [], E, Env', pts, h => by
@@ -944,7 +944,7 @@ private theorem checkAxioms_cons_inv
     {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {name : String}
     {σ : RigidNames} {sig : @LMonoTySignature Unit}
     {ax : Expression.Expr} {axs : List Expression.Expr}
-    {ats : List (LExprT CoreLParams.mono)}
+    {ats : List (Core.CoreExprT)}
     (h : Function.checkAxioms C Env name σ sig (ax :: axs) = .ok (ats, Env')) :
     ∃ axT Emid axsT,
       PositionRun C Env σ sig (skolemizeBody (some name) σ ax) LMonoTy.bool axT Emid
@@ -958,7 +958,7 @@ private theorem checkAxioms_cons_inv
   exact ⟨axT, Emid, axsT, resolvePosition_inv hpos, hrest, rfl⟩
 
 /-- Storing an elaborated expression keeps its free-variable names. -/
-private theorem freeVarNames_stored (σ : RigidNames) (S : Subst) (eT : LExprT CoreLParams.mono) :
+private theorem freeVarNames_stored (σ : RigidNames) (S : Subst) (eT : Core.CoreExprT) :
     (LExpr.freeVars (finishDeskolemized σ S eT)).map (fun p => p.1.name)
       = (LExpr.LExpr.getVars eT).map (fun x => x.name) := by
   have hcomp : (fun p : CoreIdent × Option LMonoTy => p.1.name)
@@ -1074,7 +1074,7 @@ theorem LFuncWF_of_typeCheckIn
 private theorem optPosition_trace
     {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {self : Option String}
     {σ : RigidNames} {sig : @LMonoTySignature Unit} {src : Option Expression.Expr}
-    {mtyOf : Expression.Expr → LMonoTy} {resT : Option (LExprT CoreLParams.mono)}
+    {mtyOf : Expression.Expr → LMonoTy} {resT : Option (Core.CoreExprT)}
     (hinv : (src = none ∧ resT = none ∧ Env' = Env)
       ∨ ∃ e et, src = some e ∧ resT = some et
           ∧ PositionRun C Env σ sig (skolemizeBody self σ e) (mtyOf e) et Env'
@@ -1114,7 +1114,7 @@ private theorem optPosition_trace
     previous element left, and recording `out x et` for an element `x` elaborated to `et`. -/
 private structure BoolWalk {α β : Type} (C : Expression.TyContext) (name : String)
     (σ : RigidNames) (sig : @LMonoTySignature Unit) (expr : α → Expression.Expr)
-    (out : α → LExprT CoreLParams.mono → β)
+    (out : α → Core.CoreExprT → β)
     (walk : Expression.TyEnv → List α → Except Std.Format (List β × Expression.TyEnv)) : Prop where
   /-- The empty walk records nothing and keeps the state. -/
   nil : ∀ E, walk E [] = .ok ([], E)
@@ -1127,7 +1127,7 @@ private structure BoolWalk {α β : Type} (C : Expression.TyContext) (name : Str
     element with the resolver run that produced its record. -/
 private theorem BoolWalk.trace {α β : Type} {C : Expression.TyContext} {name : String}
     {σ : RigidNames} {sig : @LMonoTySignature Unit} {expr : α → Expression.Expr}
-    {out : α → LExprT CoreLParams.mono → β}
+    {out : α → Core.CoreExprT → β}
     {walk : Expression.TyEnv → List α → Except Std.Format (List β × Expression.TyEnv)}
     (hw : BoolWalk C name σ sig expr out walk)
     (hnud : ∀ v ∈ LMonoTys.freeVars sig.values, v ∈ σ.map Prod.fst)
@@ -1164,7 +1164,7 @@ private theorem BoolWalk.trace {α β : Type} {C : Expression.TyContext} {name :
     it held before. -/
 private theorem BoolWalk.preserves {α β : Type} {C : Expression.TyContext} {name : String}
     {σ : RigidNames} {sig : @LMonoTySignature Unit} {expr : α → Expression.Expr}
-    {out : α → LExprT CoreLParams.mono → β}
+    {out : α → Core.CoreExprT → β}
     {walk : Expression.TyEnv → List α → Except Std.Format (List β × Expression.TyEnv)}
     (hw : BoolWalk C name σ sig expr out walk) (P : Expression.TyEnv → Prop) :
     ∀ (xs : List α),
@@ -1189,7 +1189,7 @@ private theorem BoolWalk.preserves {α β : Type} {C : Expression.TyContext} {na
     order. -/
 private theorem BoolWalk.records {α β : Type} {C : Expression.TyContext} {name : String}
     {σ : RigidNames} {sig : @LMonoTySignature Unit} {expr : α → Expression.Expr}
-    {out : α → LExprT CoreLParams.mono → β}
+    {out : α → Core.CoreExprT → β}
     {walk : Expression.TyEnv → List α → Except Std.Format (List β × Expression.TyEnv)}
     (hw : BoolWalk C name σ sig expr out walk) :
     ∀ (xs : List α) (Env Env' : Expression.TyEnv) (r : List β), walk Env xs = .ok (r, Env') →
@@ -1378,7 +1378,7 @@ private theorem checkPositions_preserves_src {self : Option String}
 private theorem closeFormals_RangeKnown
     (C : Expression.TyContext) (Env EnvR : Expression.TyEnv)
     (σ : RigidNames) (sig : @LMonoTySignature Unit)
-    (e : Expression.Expr) (et : LExprT CoreLParams.mono) (mty : LMonoTy)
+    (e : Expression.Expr) (et : Core.CoreExprT) (mty : LMonoTy)
     (hres : resolveWithType C (Function.formalsEnv Env σ sig) e mty = .ok (et, EnvR))
     (henv : LExpr.TEnvWF (T := CoreLParams) Env)
     (hnud : ∀ v ∈ LMonoTys.freeVars sig.values, v ∈ σ.map Prod.fst)
@@ -1457,7 +1457,7 @@ private theorem checkPositions_RangeKnown {self : Option String}
     to variables. -/
 private def StoredElabAt (C : Expression.TyContext) (Env0 : Expression.TyEnv)
     (σ : RigidNames) (S : Subst) (mty : LMonoTy) (stored : Expression.Expr) : Prop :=
-  ∃ (e0 : Expression.Expr) (et : LExprT CoreLParams.mono) (EnvR : Expression.TyEnv),
+  ∃ (e0 : Expression.Expr) (et : Core.CoreExprT) (EnvR : Expression.TyEnv),
     resolveWithType (addSkolemTypes C σ) Env0 e0 mty = .ok (et, EnvR)
     ∧ Subst.absorbs S EnvR.stateSubstInfo.subst
     ∧ stored = finishDeskolemized σ S et
@@ -1515,16 +1515,16 @@ private theorem measureObligation_of_measureTy
     {C : Expression.TyContext} {sig inputs : @LMonoTySignature Unit}
     {R : LMonoTy → LMonoTy → Prop} {T : LMonoTy → Prop} {m : Expression.Expr} :
     (∀ x ty', sig.find? x = some ty' → ∃ ty, inputs.find? x = some ty ∧ R ty ty') →
-    (∀ md x ann, m = .fvar md x ann → x ∈ inputs.keys) →
+    (∀ md x ann, m = .read md x ann → x ∈ inputs.keys) →
     T (Function.measureTy C sig m) →
     match m with
-    | .fvar _ x _ => ∃ ty, inputs.find? x = some ty ∧
+    | .read _ x _ => ∃ ty, inputs.find? x = some ty ∧
         (T .int ∨ ∃ n args, R ty (.tcons n args) ∧ (C.datatypes.getType n).isSome ∧
           T (.tcons n args))
     | _ => T .int := by
   intro hrel hkey htyped
   cases m
-  case fvar md x ann =>
+  case read md x ann =>
     have hint : T .int → ∃ ty, inputs.find? x = some ty ∧
         (T .int ∨ ∃ n args, R ty (.tcons n args) ∧ (C.datatypes.getType n).isSome ∧
           T (.tcons n args)) := by
@@ -1561,7 +1561,7 @@ private theorem Function.Checked.inputTyped
         LExpr.HasType C (funcContext Env.context func) body (.forAll [] func.output))
     ∧ (∀ m, func.measure = some m →
         match m with
-        | .fvar _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
+        | .read _ x _ => ∃ ty, func.inputs.find? x = some ty ∧
             (LExpr.HasType C (funcContext Env.context func) m (.forAll [] .int) ∨
               ∃ n args, AliasEquiv Env.context.aliases ty (.tcons n args)
                 ∧ (C.datatypes.getType n).isSome
@@ -1639,7 +1639,7 @@ private theorem Function.Checked.inputTyped
     have htyped := hpos _ m _ mT hmem
       (Function.freeVars_skolemizeTy_measureTy C _ _ m hnudSig) hthread
     rw [Function.deskolemizeTy_skolemizeTy_measureTy C _ m hpfx hrtSig] at htyped
-    have hkey : ∀ md x ann, m = .fvar md x ann → x ∈ func.inputs.keys := by
+    have hkey : ∀ md x ann, m = .read md x ann → x ∈ func.inputs.keys := by
       intro md x ann hfv
       subst hfv
       have hx := (ThreadedPosition.fvar_mem_keys hthread hclosed).1
@@ -1748,7 +1748,7 @@ private theorem Function.checkedRun_storedPositionsAt
               (func.inputs.keys.zip insR)
               (skolemizeTy (Function.rigidNames sc C func tn) outR) body)
       ∧ (∀ m, func'.measure = some m →
-            (∀ md x ann, m = .fvar md x ann → x ∈ func.inputs.keys)
+            (∀ md x ann, m = .read md x ann → x ∈ func.inputs.keys)
             ∧ StoredPositionAt C Env (Function.rigidNames sc C func tn)
                 EnvCore.stateSubstInfo.subst (func.inputs.keys.zip insR)
                 (skolemizeTy (Function.rigidNames sc C func tn)
@@ -1795,8 +1795,8 @@ private theorem Function.checkedRun_storedPositionsAt
     rw [Function.measureTy_addSkolemTypes] at hthread
     have hsame : Function.measureTy C (func.inputs.keys.zip insR) m
           = Function.measureTy C (func.inputs.keys.zip insR) m0
-        ∧ ∀ md x ann, m = .fvar md x ann → x ∈ func.inputs.keys := by
-      by_cases hfv : ∃ mid x ann, m0 = .fvar mid x ann
+        ∧ ∀ md x ann, m = .read md x ann → x ∈ func.inputs.keys := by
+      by_cases hfv : ∃ mid x ann, m0 = .read mid x ann
       · obtain ⟨mid, x, ann, rfl⟩ := hfv
         obtain ⟨hx, md, ty, rfl⟩ := ThreadedPosition.fvar_mem_keys hthread hclosed
         subst hstored
@@ -1808,13 +1808,13 @@ private theorem Function.checkedRun_storedPositionsAt
         injection heq with _ hx'
         rw [← hx']
         exact hx
-      have hnon : ∀ mid x ann, m0 ≠ .fvar mid x ann := fun mid x ann heq => hfv ⟨mid, x, ann, heq⟩
+      have hnon : ∀ mid x ann, m0 ≠ .read mid x ann := fun mid x ann heq => hfv ⟨mid, x, ann, heq⟩
       rw [Function.measureTy_of_ne_fvar _ (func.inputs.keys.zip insR) m0 hnon,
         skolemizeTy_int] at hthread
       obtain ⟨Estart, Enext, hctx, hwf, ⟨EnvR, hres, hnext⟩, habs⟩ := hthread
       have hstoredNe : ∀ mid x ann,
           finishDeskolemized (Function.rigidNames sc C func tn) EnvCore.stateSubstInfo.subst et
-            ≠ .fvar mid x ann :=
+            ≠ .read mid x ann :=
         resolveWithType_stored_ne_fvar_of_ne_fvar
           (addSkolemTypes C (Function.rigidNames sc C func tn))
           (Function.formalsEnv Estart (Function.rigidNames sc C func tn)
@@ -1824,7 +1824,7 @@ private theorem Function.checkedRun_storedPositionsAt
           LMonoTy.int et hres
           (skolemizeBody_ne_fvar _ _ m0 hnon)
           (Function.rigidNames sc C func tn) EnvCore.stateSubstInfo.subst
-      have hmNe : ∀ mid x ann, m ≠ .fvar mid x ann := by
+      have hmNe : ∀ mid x ann, m ≠ .read mid x ann := by
         intro mid x ann heq
         apply hstoredNe mid x ann
         exact hstored.trans heq
@@ -1877,7 +1877,7 @@ private theorem Function.Checked.storedPositions
               (func.inputs.keys.zip insR)
               (skolemizeTy (Function.rigidNames sc C func tn) outR) body)
       ∧ (∀ m, func'.measure = some m →
-            (∀ md x ann, m = .fvar md x ann → x ∈ func.inputs.keys)
+            (∀ md x ann, m = .read md x ann → x ∈ func.inputs.keys)
             ∧ StoredPosition C Env (Function.rigidNames sc C func tn) (func.inputs.keys.zip insR)
                 (skolemizeTy (Function.rigidNames sc C func tn)
                   (Function.measureTy C (func.inputs.keys.zip insR) m)) m)
@@ -1971,7 +1971,7 @@ private theorem Function.Checked.measureTyped_output
     (h_env : LExpr.TEnvWF (T := CoreLParams) Env) (h_fac : FactorySigWF C.functions)
     (h_resolved : TContext.AliasesResolved Env.context) :
     ∀ m, func'.measure = some m →
-      (∀ md x ann, m = .fvar md x ann → x ∈ func'.inputs.keys)
+      (∀ md x ann, m = .read md x ann → x ∈ func'.inputs.keys)
       ∧ LExpr.HasTypeA [] m (Function.measureTy C func'.inputs m) := by
   have hpfx := (Function.rigidNames_fresh sc C func tn).1
   obtain ⟨-, insR, -, hins, hkeys, -, -, -, -, -, hM, -, -⟩ :=
@@ -2127,7 +2127,7 @@ theorem substDeskolemizedAmbient_push_FindEq (σ : RigidNames) (S : Subst)
 theorem resolveWithType_deskolemized_annotAgree
     (C : Expression.TyContext) (E ER : Expression.TyEnv) (σ : RigidNames)
     (e : Expression.Expr) (mty : LMonoTy)
-    (et : LExprT CoreLParams.mono) (S : Subst)
+    (et : Core.CoreExprT) (S : Subst)
     (h : resolveWithType (addSkolemTypes C σ) E e mty = .ok (et, ER))
     (h_abs : Subst.absorbs S ER.stateSubstInfo.subst)
     (h_wf : LExpr.TEnvWF (T := CoreLParams) E) (h_fac : FactorySigWF C.functions)
@@ -2161,7 +2161,7 @@ theorem resolveWithType_deskolemized_annotAgree
 theorem formalsEnv_resolveWithType_annotAgree
     (C : Expression.TyContext) (Env EnvStart EnvR : Expression.TyEnv) (σ : RigidNames)
     (sig : @LMonoTySignature Unit)
-    (e : Expression.Expr) (mty : LMonoTy) (et : LExprT CoreLParams.mono) (S : Subst)
+    (e : Expression.Expr) (mty : LMonoTy) (et : Core.CoreExprT) (S : Subst)
     (h : resolveWithType (addSkolemTypes C σ) (Function.formalsEnv EnvStart σ sig) e mty
       = .ok (et, EnvR))
     (h_abs : Subst.absorbs S EnvR.stateSubstInfo.subst)
@@ -2311,7 +2311,7 @@ private theorem Function.Checked.funcWellTyped_of_exprsTyped {ts : TypeScopes}
       ExprWellTyped C (funcScopes ts func') body func'.output)
     (h_measure : ∀ m, func'.measure = some m →
       match m with
-      | .fvar _ x _ => ∃ ty, func'.inputs.find? x = some ty ∧
+      | .read _ x _ => ∃ ty, func'.inputs.find? x = some ty ∧
           (ExprWellTyped C (funcScopes ts func') m .int ∨
             ∃ n args, ty = .tcons n args ∧ (C.datatypes.getType n).isSome ∧
               ExprWellTyped C (funcScopes ts func') m (.tcons n args))
@@ -2356,7 +2356,7 @@ private theorem ThreadedPosition.writtenAnnotsOk
     (C : Expression.TyContext) (EnvBase EnvFinal : Expression.TyEnv)
     (σ : RigidNames) (sig : @LMonoTySignature Unit) (nm : Option String)
     (source : Expression.Expr) (expected : LMonoTy)
-    (typed : LExprT CoreLParams.mono)
+    (typed : Core.CoreExprT)
     (h : ThreadedPosition (addSkolemTypes C σ) EnvBase EnvFinal σ sig
       (skolemizeBody nm σ source) expected typed)
     (h_nd : (σ.map Prod.snd).Nodup)
@@ -2826,7 +2826,7 @@ private theorem HasType_ambient_congr {C C' : LContext CoreLParams}
     (hf : ∀ (nm : String) (f : LFunc CoreLParams) (fty : LTy),
       C.functions[nm]? = some f → f.type = .ok fty →
       ∃ f', C'.functions[nm]? = some f' ∧ f'.type = .ok fty)
-    (Γ : TContext CoreLParams.IDMeta) (e : LExpr CoreLParams.mono) (ty : LTy)
+    (Γ : TContext CoreLParams.IDMeta) (e : Core.CoreExpr) (ty : LTy)
     (h : Lambda.LExpr.HasType (T := CoreLParams) C Γ e ty) :
     Lambda.LExpr.HasType (T := CoreLParams) C' Γ e ty := by
   have hcontains : ∀ k, C.knownTypes.contains k = true → C'.knownTypes.contains k = true := by

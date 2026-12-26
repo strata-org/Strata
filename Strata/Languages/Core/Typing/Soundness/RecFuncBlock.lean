@@ -87,7 +87,7 @@ private theorem RecFuncBlock.checkDefinition_stub
     {sig : CheckedSignature} {func' : Function} {tyNames : Unit → List String}
     (h : Function.checkDefinition scope C Env sig.func sig.output sig.inputs tyNames =
       .ok (func', E)) :
-    sig.stub = LFunc.mk func'.name func'.typeArgs (inputs := func'.inputs)
+    sig.stub = LFuncG.mk func'.name func'.typeArgs (inputs := func'.inputs)
       (output := func'.output) := by
   obtain ⟨hname, hta, hins, hout⟩ := Function.checkDefinition_signature h
   rw [hname, hta, hins, hout]
@@ -143,7 +143,7 @@ private theorem RecFuncBlock.mem_stubContext_functions (C : Expression.TyContext
       split at hC
       · exact Or.inl hC
       · rename_i hnew
-        rcases (Lambda.Factory.push_mem_iff _ _ hnew n).mp hC with hstub | hold
+        rcases (Lambda.FactoryG.push_mem_iff _ _ hnew n).mp hC with hstub | hold
         · exact Or.inr (List.mem_cons.mpr (Or.inl hstub))
         · exact Or.inl hold
     · exact Or.inr (List.mem_cons_of_mem _ hrest)
@@ -161,7 +161,7 @@ private theorem RecFuncBlock.members_of_sigs {scope : Thunk (Std.HashSet String)
       Function.checkDefinition scope (RecFuncBlock.stubContext C (sigs.map (·.stub))) Env
         sig.func sig.output sig.inputs sig.tyNames = .ok (f', E))
       sigs funcs') :
-    sigs.map (·.stub) = funcs'.map (fun f' => LFunc.mk f'.name f'.typeArgs
+    sigs.map (·.stub) = funcs'.map (fun f' => LFuncG.mk f'.name f'.typeArgs
         (inputs := f'.inputs) (output := f'.output))
       ∧ List.Rel₂ (fun f f' => ∃ renamed, Function.typeCheckIn scope
           (RecFuncBlock.stubContext C (sigs.map (·.stub))) Env f = .ok (renamed, f'))
@@ -178,13 +178,13 @@ private theorem RecFuncBlock.members_of_sigs {scope : Thunk (Std.HashSet String)
 /-- The signature stubs of a list of checked functions: each function with its body, contracts
     and attributes dropped. -/
 def RecFuncBlock.signatureStubs (funcs' : List Function) : List (LFunc CoreLParams) :=
-  funcs'.map fun f' => LFunc.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output)
+  funcs'.map fun f' => LFuncG.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output)
 
 /-- A stub is among the signature stubs of a list exactly when it is the signature of one of its
     functions. -/
 theorem RecFuncBlock.mem_signatureStubs (funcs' : List Function) (stub : LFunc CoreLParams) :
     stub ∈ RecFuncBlock.signatureStubs funcs' ↔ ∃ f' ∈ funcs',
-      LFunc.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output) = stub := by
+      LFuncG.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output) = stub := by
   unfold RecFuncBlock.signatureStubs
   exact List.mem_map
 
@@ -235,7 +235,7 @@ theorem RecFuncBlock.typeCheckIn_members (S S' : Std.HashSet String)
     unfold RecFuncBlock.fullContext RecFuncBlock.stubContext
     rw [hstubs, List.foldl_map]
     exact scopeTyNames_foldl_addFactoryFunction_congr C Env funcs' (fun f' => f'.toLFunc)
-      (fun f' => LFunc.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output))
+      (fun f' => LFuncG.mk f'.name f'.typeArgs (inputs := f'.inputs) (output := f'.output))
       fun _ _ => ⟨rfl, rfl, rfl⟩
   have hstubsEq : sigs.map (·.stub) = RecFuncBlock.signatureStubs funcs' := hstubs
   rw [hstubsEq] at hstubCov hfull hrel

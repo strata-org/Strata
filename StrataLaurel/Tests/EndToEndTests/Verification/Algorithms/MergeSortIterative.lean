@@ -100,8 +100,6 @@ procedure mergeSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant 1 <= width
     invariant seqLength(s) == n
     invariant blocksSorted(s, width, 0)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant permutation(s, a)
   {
     var lo: int := 0;
@@ -216,8 +214,6 @@ procedure mergeSort(a: Sequence<int>) returns (res: Sequence<int>)
     invariant 1 <= width
     invariant seqLength(s) == n
     invariant blocksSorted(s, width, 0)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant permutation(s, a)
   {
     var lo: int := 0;

@@ -133,7 +133,7 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     · exact ⟨trivial, rfl⟩
     · exact ⟨⟨hfe, trivial⟩, rfl⟩
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ _ => trivial)
-    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ ?_ h)
+    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ h)
   case' initDet =>
     intro x ty e _ rest s o v s1 out s' h1 ih Γ hW hR hA
     obtain ⟨ho, hv⟩ := hav h1 hR.1
@@ -164,7 +164,7 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     have hold : ∀ z ∈ Block.freeVars rest, z ≠ x → ∀ T, Γ z = some T → ∀ w, s.ρ[z]? = some w →
         SValTyped Typ T w := fun z hz _ => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
   case setDet =>
-    obtain ⟨T, hΓ, hRe⟩ := hR.1
+    obtain ⟨T, hΓ, hRe⟩ := hR.1 x (by simp)
     obtain rfl := hxT T hΓ
     obtain ⟨ho, hv⟩ := hav h1 hRe
       (fun z T hz => hW.1 z T (by simpa [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars,
@@ -180,7 +180,7 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     have hr := ih hW.2 hR.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
     split <;> first | exact hr | exact ⟨trivial, hr⟩
   · intro mk b l e md rest s out s' hmk _ ih Γ hW hR hA
-    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
+    rcases hmk with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;>
       exact ⟨trivial, ih hW.2 hR.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])⟩
   · intro tss ess md s t sT sU e out s' hT ihT hU _ ihE h1 h2 h3 Γ hW hR hA
     have hρ := (undoTo_frame (ssaList_frame _ hT) hU).2
@@ -189,8 +189,6 @@ private theorem ssaList_initsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
       (by simp [Block.freeVars, Stmt.freeVars, hy]) T hT w (hρ y ▸ hw)
     exact if ht : t = [] then h1 ht ▸ rE else if he : e = [] then h2 ht he ▸ rT
       else h3 ht he ▸ ⟨⟨rT, rE⟩, trivial⟩
-  · intro tc md rest s out s' ih Γ hW hR hA
-    exact ih hW.2 hR.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
 
 omit iHI iLId iLFvs in
 /-- **The condition of an obligation keeps the type.**  Under `TypedOpLaws`, the condition
@@ -244,7 +242,7 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     · exact ⟨trivial, rfl⟩
     · exact ⟨⟨trivial, trivial⟩, rfl⟩
   refine no_implicit_lambda% (ssaList_ind (fun _ _ _ _ _ _ => trivial)
-    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ ?_ h)
+    ?initDet ?initNondet ?setDet ?setNondet ?_ ?_ ?_ h)
   case' initDet =>
     intro x ty e _ rest s o v s1 out s' h1 ih Γ hW hR hC hA
     obtain ⟨ho, hv⟩ := hav h1 hR.1
@@ -275,7 +273,7 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     have hold : ∀ z ∈ Block.freeVars rest, z ≠ x → ∀ T, Γ z = some T → ∀ w, s.ρ[z]? = some w →
         SValTyped Typ T w := fun z hz _ => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
   case setDet =>
-    obtain ⟨T, hΓ, hRe⟩ := hR.1
+    obtain ⟨T, hΓ, hRe⟩ := hR.1 x (by simp)
     obtain rfl := hxT T hΓ
     obtain ⟨ho, hv⟩ := hav h1 hRe
       (fun z T hz => hW.1 z T (by simpa [HasTypedVarsImp.typedReadVars, CmdExt.typedReadVars,
@@ -298,7 +296,7 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
     · exact hr
     · exact ⟨ht, hr⟩
   · intro mk b l e md rest s out s' hmk _ ih Γ hW hR hC hA
-    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rcases hmk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       refine ⟨oblCond_typed hL _ _ _ hC.1 fun p hp => hA p.1 (by
         simp [Block.freeVars, Stmt.freeVars, mem_exprFV,
           LawfulHasFvars.mem_getFvars_of_typed _ _ _ hp]) p.2 (hW.1 _ _ (by
@@ -312,8 +310,6 @@ private theorem ssaList_condsTyped (hL : TypedOpLaws Typ oe) (ss : PStmts P) :
       (by simp [Block.freeVars, Stmt.freeVars, hy]) T hT w (hρ y ▸ hw)
     exact if ht : t = [] then h1 ht ▸ rE else if he : e = [] then h2 ht he ▸ rT
       else h3 ht he ▸ ⟨⟨rT, rE⟩, trivial⟩
-  · intro tc md rest s out s' ih Γ hW hR hC hA
-    exact ih hW.2 hR.2 hC.2 fun z hz => hA z (by simp [Block.freeVars, Stmt.freeVars, hz])
 
 /-- **The SSA phase keeps right-hand sides typed, from the types of the renamed free
     variables.**  Under the typing laws `TypedOpLaws` of the typing predicate `Typ`, when the

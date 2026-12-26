@@ -192,7 +192,7 @@ theorem offsetCmpRule_sound (F : Lambda.Factory CoreLParams) :
     obtain ⟨rfl, rfl⟩ := h
     have hbeq : ba.beqIgnoringMetadata bb = true := by
       revert hbeq; cases ba.beqIgnoringMetadata bb <;> simp
-    refine RuleStep.of_eq (fun he => ?_) (by simp [LExpr.freeVars]) (fun he Δ τ h' => ?_)
+    refine RuleStep.of_eq (fun he => ?_) (by simp [LExpr.intConst]) (fun he Δ τ h' => ?_)
     · obtain ⟨⟨hop, -⟩, -⟩ := he.app_inv.imp_left OpsConsistentR.app_inv
       exact .app (.app hop (.const rfl)) (.const rfl)
     · obtain ⟨⟨_, hao⟩, hbo⟩ := he.app_inv.imp_left OpsConsistentR.app_inv
@@ -264,7 +264,7 @@ theorem emptyRangeRule_sound (F : Lambda.Factory CoreLParams) :
     split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h <;>
       obtain ⟨rfl, rfl⟩ := h
     · rename_i hk1 hk2
-      refine ⟨fun he => ⟨ops_boolLit, ?_⟩, by simp [fv_boolLit], by simp [LExpr.freeVars],
+      refine ⟨fun he => ⟨ops_boolLit, ?_⟩, by simp [fv_boolLit], by simp,
         fun he Δ τ h' => ?_, fun he Δ τ h' hr fv vt bv hhyp => ?_⟩
       · simp only [List.mem_singleton]; rintro _ rfl
         obtain ⟨⟨hop1, -⟩, -⟩ := (hparts he).1.app_inv.imp_left OpsConsistentR.app_inv
@@ -296,7 +296,7 @@ theorem emptyRangeRule_sound (F : Lambda.Factory CoreLParams) :
         obtain ⟨⟨hop1, -⟩, -⟩ := (hparts he).1.app_inv.imp_left OpsConsistentR.app_inv
         exact mkNot_ops hB (.app (.app hop1 (.const rfl)) (.const rfl))
       · simp only [List.mem_singleton]; rintro _ rfl
-        simp [mkNot_fv, LExpr.freeVars]
+        simp [mkNot_fv]
       · obtain ⟨rfl, rfl, -⟩ := parts Δ τ he h' _ _ hk1 hk2
         refine ⟨ty_boolLit, ?_⟩
         simp only [List.mem_singleton]; rintro _ rfl
@@ -364,7 +364,7 @@ private theorem intEnv_ofFactory_get {F : Lambda.Factory CoreLParams} {b : BoolE
           simp only [Option.some.injEq] at h
           subst h
           obtain rfl := beq_iff_eq.mp heq
-          exact ⟨f, Factory.getElem?_of_mem_toArray F f (Array.mem_def.mpr hf), hk', hg⟩
+          exact ⟨f, FactoryG.getElem?_of_mem_toArray F f (Array.mem_def.mpr hf), hk', hg⟩
         · exact hm o k h
       cases k' <;> dsimp only at h <;> (try split at h) <;>
         first | exact hins ⟨_, rfl⟩ h | exact hm o k h | (rename_i hc; simp at hc)
@@ -374,7 +374,7 @@ private theorem intEnv_ofFactory_get {F : Lambda.Factory CoreLParams} {b : BoolE
     with inhabited sorts consistent with the table's evaluators, given that the connectives
     `b` have theirs. -/
 theorem IntEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F)
+    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : FactoryG.InterpConsistent tc op F)
     (hk : BuiltinsKept F)
     {b : BoolEnv} (hb : b.Model F tc op) : (IntEnv.ofFactory F b).Model F tc op := by
   have core : ∀ o k, (IntEnv.ofFactory F b).ops.get? o = some k → ∀ g,
@@ -382,8 +382,8 @@ theorem IntEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
         f.output = g.output ∧ f.concreteEval = g.concreteEval := by
     intro o k h g hg
     obtain ⟨f, hf, hok, -⟩ := intEnv_ofFactory_get h
-    have hname := Factory.getElem?_name hf
-    exact ⟨f, hf, hk f (Factory.getElem?_is_some_implies_mem hf) g (by rw [hname, hok]; exact hg)⟩
+    have hname := FactoryG.getElem?_name hf
+    exact ⟨f, hf, hk f (FactoryG.getElem?_is_some_implies_mem hf) g (by rw [hname, hok]; exact hg)⟩
   refine ⟨hb, fun o k h m ty hops => ?_, fun o h => ?_, fun o h => ?_, fun o h => ?_,
     fun o h => ?_, fun o h => ?_, fun o h => ?_⟩
   · obtain ⟨-, -, -, g, hg⟩ := intEnv_ofFactory_get h
@@ -393,50 +393,74 @@ theorem IntEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrIn
       (rw [subst_ground (by rfl)]; rfl)
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y]) (res := .intConst valueLoc (x + y))
       rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.intConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y]) (res := .intConst valueLoc (x - y))
       rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.intConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x < y)))
       rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.intConst, LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x ≤ y)))
       rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.intConst, LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x > y)))
       rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.intConst, LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := core o _ h _ rfl
     funext (x : Int) (y : Int)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.intConst valueLoc x, .intConst valueLoc y])
       (res := .boolConst valueLoc (Decidable.decide (x ≥ y)))
       rfl (fun _ => .int) (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.intConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.intConst, LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
 
 end -- public section
 

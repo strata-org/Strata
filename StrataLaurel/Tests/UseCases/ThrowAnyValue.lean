@@ -52,7 +52,7 @@ procedure jsThrowNumber()
     throw t
   } catch e when e is AnyThrown {
     var v: JsValue := (e as AnyThrown)#value;
-    assert JsValue..isJsNum(v);
+    check JsValue..isJsNum(v);
     r := JsValue..num(v)
   }
 };
@@ -108,8 +108,8 @@ procedure jsThrowStringBad()
     throw t
   } catch e when e is AnyThrown {
     var v: JsValue := (e as AnyThrown)#value;
-    assert JsValue..isJsNum(v)
-//  ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+    check JsValue..isJsNum(v)
+//  ^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
   }
 };
 #end

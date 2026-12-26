@@ -57,7 +57,7 @@ composite Sub<T> extends Box<Id<T>> {
   procedure get(self: Sub<T>, d: T) returns (r: T) opaque ensures r == d { r := d };
 //          ^^^ error: dynamic dispatch does not yet support an override in a composite that extends its generic base at other type arguments: 'Sub' extends 'Box<Id<T>>', not 'Box<T>'
 }
-procedure main() entry opaque modifies * { var s: Sub<int> := new Sub<int>; var r: int := s#get(5); assert r == 5 };
+procedure main() entry opaque modifies * { var s: Sub<int> := new Sub<int>; var r: int := s#get(5); check r == 5 };
 #end
 
 -- In a generic `Sub<T>`, a raw `extends Box` extends `Box` at none of its type parameters.
@@ -113,7 +113,7 @@ composite DB extends Box<NullableRef<Dog>> {
   procedure put(self: DB, x: Dog) returns (r: int) opaque ensures r == 0 { var l: int := x#legs; r := l - l };
 //          ^^^ error: dynamic dispatch does not yet support an override of a generic method whose type parameters differ from the base: 'DB' declares type parameters [] but the overridden generic 'Box' declares [T]
 }
-procedure main() opaque modifies * { var b: Box<NullableRef<Dog>> := new DB; var r: int := b#put(Null()); assert r == 0 };
+procedure main() opaque modifies * { var b: Box<NullableRef<Dog>> := new DB; var r: int := b#put(Null()); check r == 0 };
 #end
 
 -- Where `Box`'s contract quantifies over `T`, the refusal is still the only diagnostic: no

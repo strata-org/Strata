@@ -42,13 +42,6 @@ theorem writtenAnnotsOk_of_aliases_eq {C : LContext CoreLParams} {Γ Ξ : TConte
   rw [h_al]
   exact hfvar
 
-/-- Naming no alias of a type scope depends on the scope only through its aliases. -/
-theorem nameNotAlias_of_aliases_eq {Γ Ξ : TContext Unit} {n : String}
-    (h_al : Ξ.aliases = Γ.aliases) (h : ∀ al ∈ Γ.aliases, al.name ≠ n) :
-    ∀ al ∈ Ξ.aliases, al.name ≠ n := by
-  rw [h_al]
-  exact h
-
 /-- The conditions on a type synonym hold in a type scope with the same lookups and aliases,
     with an output scope of the same lookups and aliases. -/
 theorem InputSynonymOk.of_findEq {C : LContext CoreLParams} {Γ Ξ Γ' : TContext Unit}
@@ -111,7 +104,7 @@ theorem instAnnots_none : ∀ e : Expression.Expr, instAnnots (fun _ => none) e 
   | .const _ _ => rfl
   | .op _ _ _ => rfl
   | .bvar _ _ => rfl
-  | .fvar _ _ ty => by cases ty <;> simp only [instAnnots, Option.map, instAnnotTy_none]
+  | .read _ _ ty => by cases ty <;> simp only [instAnnots, Option.map, instAnnotTy_none]
   | .abs _ _ ty b => by
     cases ty <;> simp only [instAnnots, Option.map, instAnnotTy_none, instAnnots_none b]
   | .quant _ _ _ ty tr b => by
@@ -171,7 +164,7 @@ private theorem ScopesAnnotAgree.of_annots_eq {C : Expression.TyContext} {ts : T
 /-- Substituting into the annotations of a typed expression's `LExpr` form agrees wherever the
     `LExpr` form of the substituted typed expression does. -/
 theorem ScopesAnnotAgree.applyTypeSubst_unresolved {C : Expression.TyContext} {ts : TypeScopes}
-    (et : LExprT CoreLParams.mono) (S : Subst)
+    (et : Core.CoreExprT) (S : Subst)
     (ha : ScopesAnnotAgree C ts (LExpr.unresolved (LExpr.applySubstT et S))) :
     ScopesAnnotAgree C ts (LExpr.applyTypeSubst (LExpr.unresolved et) S) := by
   refine ScopesAnnotAgree.of_annots_eq ?_ ?_ ?_ ?_ ha
@@ -215,6 +208,10 @@ private theorem CmdHasType_transport {C : LContext CoreLParams}
       (TContext.Equiv.refl _), hR.trans hEqv.toFindEq.symm⟩
   | assert l e md Γo hexpr hann hsc hEqv =>
     exact ⟨Ξ, .assert _ Ξ l e md Ξ (HasType_FindEq C _ _ _ _ hR hexpr)
+      (writtenAnnotsOk_of_aliases_eq hR.aliases hann) hsc (TContext.Equiv.refl _),
+      hR.trans hEqv.toFindEq.symm⟩
+  | check l e md Γo hexpr hann hsc hEqv =>
+    exact ⟨Ξ, .check _ Ξ l e md Ξ (HasType_FindEq C _ _ _ _ hR hexpr)
       (writtenAnnotsOk_of_aliases_eq hR.aliases hann) hsc (TContext.Equiv.refl _),
       hR.trans hEqv.toFindEq.symm⟩
   | assume l e md Γo hexpr hann hsc hEqv =>
@@ -296,6 +293,10 @@ theorem CmdExtHasType_idents_irrel (C : Expression.TyContext) (P : Program)
       exact .cmd _ _ _ _ _ (.assert _ Γ l e md Γ'
         (HasType_idents_irrel C j Γ _ _ hexpr)
         (writtenAnnotsOk_idents_irrel C j Γ e hann) hsc hEqv)
+    | check l e md Γ' hexpr hann hsc hEqv =>
+      exact .cmd _ _ _ _ _ (.check _ Γ l e md Γ'
+        (HasType_idents_irrel C j Γ _ _ hexpr)
+        (writtenAnnotsOk_idents_irrel C j Γ e hann) hsc hEqv)
     | assume l e md Γ' hexpr hann hsc hEqv =>
       exact .cmd _ _ _ _ _ (.assume _ Γ l e md Γ'
         (HasType_idents_irrel C j Γ _ _ hexpr)
@@ -321,6 +322,7 @@ private theorem CmdHasType_MonoScope {C : LContext CoreLParams} {Δ Δ' : Writte
   | set_det _ _ _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | set_nondet _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | assert _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
+  | check _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | assume _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
   | cover _ _ _ _ _ _ _ hEqv => exact MonoScope_of_findEq hEqv.toFindEq h_mono
 

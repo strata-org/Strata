@@ -7,8 +7,10 @@ module
 
 public import Strata.DL.Imperative.Procedure
 public import Strata.Languages.Core.Expressions
+public import Strata.Languages.Cortex.Expression
 public import Strata.DL.Lambda.TypeConstructor
 public import Strata.DL.Lambda.TypeFactory
+public import Std.Data.HashMap
 
 namespace Cortex
 
@@ -16,13 +18,11 @@ public section
 
 open Imperative
 
-abbrev TypeName := String
-abbrev FieldName := String
 abbrev ProcName := String
 abbrev Label := String
 
-abbrev Expr := Core.Expression.Expr
-abbrev MD := MetaData Core.Expression
+abbrev Expr := LocExpr
+abbrev MD := MetaData CortexExpression
 
 structure FieldDecl where
   name : FieldName
@@ -63,11 +63,17 @@ structure ConstrainedDecl where
   a constructor for no reference. Subtyping between array types (`isSubtypeTy`) and the store
   check (`instanceOfComponent`) take `component` for the element type. -/
   component : Option Lambda.LMonoTy := none
+  /-- The property summary of the assertion that a value meets the constraint, such as "the
+  reference is not null", in place of a generic one (`constraintMd`). -/
+  summary : Option String := none
 
-structure FieldRef where
-  owner : TypeName
-  field : FieldName
-  deriving DecidableEq, Repr, Inhabited, Hashable
+/-- The metadata of the assertion that a value meets the constraint of the constrained type `t` of
+`cs`: `md`, with the type's property summary (`ConstrainedDecl.summary`) where it has one and `md`
+has none. -/
+@[expose] def constraintMd (cs : List ConstrainedDecl) (t : String) (md : MD) : MD :=
+  match (cs.find? (·.name == t)).bind (·.summary), md.getPropertySummary with
+  | some s, none => md.pushElem Imperative.MetaData.propertySummary (.msg s)
+  | _, _ => md
 
 inductive CastMode where
   | check
@@ -75,22 +81,26 @@ inductive CastMode where
   deriving DecidableEq, Repr, Inhabited
 
 inductive IRCmd where
-  | cmd (c : Cmd Core.Expression)
+  | cmd (c : Cmd CortexExpression)
   | cast (lhs : Core.Expression.Ident) (ty : TypeName) (e : Expr) (mode : CastMode) (md : MD)
-  | new (lhs : Core.Expression.Ident) (ty : TypeName) (md : MD)
-  | readField (lhs : Core.Expression.Ident) (obj : Expr) (field : FieldRef) (md : MD)
-  | writeField (obj : Expr) (field : FieldRef) (rhs : Expr) (md : MD)
+  /-- Allocates an object of the class `ty` into `lhs` and sets its fields in one step: each
+  field `f` listed in `inits` to the value of its expression, evaluated before the allocation,
+  and every other field to an arbitrary value of its erased type. -/
+  | new (lhs : Core.Expression.Ident) (ty : TypeName) (inits : List (FieldRef × Expr)) (md : MD)
   /-- Sets `lhs` to whether the type of the object that `obj` refers to is a subtype of `ty`,
   a composite or an array type. -/
   | instanceOf (lhs : Core.Expression.Ident) (obj : Expr) (ty : Core.Expression.Ty) (md : MD)
-  /-- Allocates an array of type `Array elemTy` with `len` elements, each the default value of
-  `elemTy`, or of its base type when `elemTy` is a constrained type. A negative `len` is a
-  stuck state. -/
+  /-- Allocates an array of type `Array elemTy` with `len` elements, each an arbitrary value of
+  the erased element type that keeps the heap closed. `elemTy` must be inhabited (the relation's
+  `ElemInhabited`). A negative `len` is a failed check. The Cortex interpreters give each element
+  the default value of `elemTy`'s base type, which for a constrained `elemTy` is not its witness:
+  such a run is not one of the relation's. -/
   | newArray (lhs : Core.Expression.Ident) (elemTy : Core.Expression.Ty) (len : Expr) (md : MD)
   /-- Reads the element at `index`, an `int`. `elemTy` is the element type that the command
-  reads the array at: the type of the array that `arr` refers to is a subtype of
-  `Array elemTy`, and any other array is a stuck state. An index outside the array is a stuck
-  state. -/
+  reads the array at, the erased locations of the elements being those of `elemTy` (a covariant
+  array shares them). The front end guarantees that the type of the array that `arr` refers to
+  is a subtype of `Array elemTy`; no check enforces it. An index outside the array is a failed
+  check, after which the command reads the value the heap holds at the index. -/
   | readElem (lhs : Core.Expression.Ident) (arr : Expr) (index : Expr) (elemTy : Core.Expression.Ty) (md : MD)
   /-- Writes the element at `index`, with the conventions of `readElem`. -/
   | writeElem (arr : Expr) (index : Expr) (rhs : Expr) (elemTy : Core.Expression.Ty) (md : MD)
@@ -99,20 +109,33 @@ inductive IRCmd where
   /-- Sets `lhs` to whether the type of the object that `obj` refers to is a subtype of the
   element type of the array that `arr` refers to. The element type is that of the array's own
   type, whatever the type of the variable that holds the array, and its `component` when it
-  is a constrained type that has one (`UnorderedProgram.componentOf`). An array whose element
-  type is not a reference type and has no component is a stuck state. -/
+  is a constrained type that has one (`UnorderedProgram.componentOf`). The test is `true` when
+  `obj` is `Null`, and `false` for an array whose element type is not a reference type and has
+  no component. -/
   | instanceOfComponent (lhs : Core.Expression.Ident) (obj : Expr) (arr : Expr) (md : MD)
   | call (lhs : List Core.Expression.Ident) (proc : ProcName) (args : List Expr) (md : MD)
   | virtualCall (lhs : List Core.Expression.Ident) (owner : TypeName) (method : String) (args : List Expr)
       (md : MD)
   | throw (exn : Expr) (md : MD)
-  /-- An unspecified value of type `ty`, the same in a run for the same `tag` and key values: a value the
-  language leaves to the implementation, such as a hash. Each key comes with its type, and may itself be
-  an unspecified value; `UnorderedProgram.checkOpaque` gives the types a tag may have. The interpreter
-  decides only `==` and `!=` between two values of one tag whose keys are equal (`Interp.opaqueValue`); on the
-  routes to Core it is an uninterpreted function of the keys, one per tag. -/
-  | opaque (lhs : Core.Expression.Ident) (ty : Core.Expression.Ty) (tag : String)
-      (keys : List (Expr × Core.Expression.Ty)) (md : MD)
+  /-- Records the current state, its store and its heap, under the label `label`: a later
+  annotation of the same body reads it with the time stamp `custom label`. -/
+  | snapshot (label : String) (md : MD)
+
+/-- A read of the field `field` of the object that `obj` refers to, into `lhs`: the assignment of the
+value of the field location. -/
+@[expose] def IRCmd.readField (lhs : Core.Expression.Ident) (obj : Expr) (field : FieldRef)
+    (md : MD) : IRCmd :=
+  .cmd (.set (.var lhs) (.det (.read LocExpr.loc (.field obj field) none)) md)
+
+/-- The variable, the object, the field and the metadata of a command that assigns a field read
+to a variable. -/
+@[expose] def IRCmd.fieldRead? : IRCmd → Option (Core.Expression.Ident × Expr × FieldRef × MD)
+  | .cmd (.set (.var x) (.det (.read _ (.field o f) _)) md) => some (x, o, f, md)
+  | _ => none
+
+/-- A write to the field `field` of the object that `obj` refers to: the assignment to the field location. -/
+@[match_pattern, expose] def IRCmd.writeField (obj : Expr) (field : FieldRef) (rhs : Expr) (md : MD) : IRCmd :=
+  .cmd (.set (.field obj field) (.det rhs) md)
 
 structure Handler where
   covered : List Label
@@ -129,7 +152,7 @@ structure LoopInvariants where
   mds : List MD := []
 
 structure Body where
-  cfg : DetCFG Core.Expression IRCmd
+  cfg : DetCFG CortexExpression IRCmd
   handlers : ExnTable
   /-- An opaque body is not run by a call: a call of its procedure takes the procedure's
   contract, as for a procedure without a body, as Core's opaque bodies. -/
@@ -183,6 +206,22 @@ structure Procedure where
   none when empty. `LowerGlobals` checks that a body keeps it. -/
   modifies : Option (List Core.Expression.Ident) := none
 
+/-- A function whose body may read state: fields and elements of the heap, and the globals
+`globals`. The erasure makes it the heap-explicit Core function `f$heap(h, g₁, …, gₙ, formals)`
+(`StateFunc.heapName`), with the heap and the globals as leading parameters, and a call of it
+the application of that function to the heap and the globals at the call's stamp. -/
+structure StateFunc where
+  name : String
+  /-- The formals, with their types. -/
+  inputs : List (Core.CoreIdent × Lambda.LMonoTy)
+  output : Lambda.LMonoTy
+  /-- The globals the body reads, and those that the functions it calls read, at their types. -/
+  globals : List (Core.CoreIdent × Lambda.LMonoTy) := []
+  body : Expr
+
+/-- The name `f$heap` of the heap-explicit Core function of a function that reads state. -/
+@[expose] def StateFunc.heapName (f : StateFunc) : String := f.name ++ "$heap"
+
 structure UnorderedProgram where
   composites : List CompositeDecl
   /-- Whether `Array S` is a subtype of `Array T` for a reference type `S` that is a subtype
@@ -193,11 +232,23 @@ structure UnorderedProgram where
   arrayParents : List TypeName := []
   constrained : List ConstrainedDecl := []
   globals : List (Core.Expression.Ident × Core.Expression.Ty) := []
-  globalInit : List (Cmd Core.Expression) := []
+  globalInit : List (Cmd CortexExpression) := []
   datatypes : List (Lambda.LDatatype Unit) := []
   opaqueTypes : List TypeConstructor := []
   functions : List (Lambda.LFunc Core.CoreLParams) := []
+  /-- The functions whose bodies may read state (`StateFunc`). -/
+  stateFunctions : List StateFunc := []
   procedures : List Procedure
+
+/-- The function that reads state named `n`. -/
+@[expose] def UnorderedProgram.findStateFunc? (p : UnorderedProgram) (n : String) :
+    Option StateFunc :=
+  p.stateFunctions.find? (·.name == n)
+
+/-- A program without state-reading functions finds none. -/
+theorem UnorderedProgram.findStateFunc?_eq_none {p : UnorderedProgram} (h : p.stateFunctions = [])
+    (n : String) : p.findStateFunc? n = none := by
+  simp [UnorderedProgram.findStateFunc?, h]
 
 inductive OrderedDecl where
   | datatypes (ds : List (Lambda.LDatatype Unit))
@@ -207,6 +258,8 @@ inductive OrderedDecl where
 
 structure OrderedProgram where
   decls : List OrderedDecl
+  /-- The class declarations, which the semantics reads and the translation to Core skips. -/
+  composites : List CompositeDecl := []
 
 inductive Program where
   | unordered (p : UnorderedProgram)
@@ -231,6 +284,61 @@ where
     | 0, _ => false
     | _, [] => false
     | fuel + 1, frontier => frontier.contains sup || go fuel (frontier.flatMap p.parents).eraseDups
+
+/-- The parents of each composite of `p` in a hash map, as `UnorderedProgram.parents` gives them:
+the first composite of a name gives its parents. -/
+def UnorderedProgram.parentsMap (p : UnorderedProgram) : Std.HashMap TypeName (List TypeName) :=
+  p.composites.foldr (fun c m => m.insert c.name c.extending) {}
+
+/-- `UnorderedProgram.isSubtype.go` with the parents of a composite read from `pm`. -/
+def isSubtypeBy (pm : Std.HashMap TypeName (List TypeName)) (sup : TypeName) :
+    Nat → List TypeName → Bool
+  | 0, _ => false
+  | _, [] => false
+  | fuel + 1, frontier => frontier.contains sup ||
+      isSubtypeBy pm sup fuel (frontier.flatMap fun n => pm[n]?.getD []).eraseDups
+
+/-- The types that the search of `isSubtypeBy pm _ fuel frontier` visits, each frontier in turn:
+the supertypes it can find. -/
+def reachBy (pm : Std.HashMap TypeName (List TypeName)) : Nat → List TypeName → List TypeName
+  | 0, _ => []
+  | _, [] => []
+  | fuel + 1, frontier =>
+    frontier ++ reachBy pm fuel (frontier.flatMap fun n => pm[n]?.getD []).eraseDups
+
+/-- The search of `isSubtypeBy` finds `sup` exactly when `sup` is a type it visits
+(`reachBy`), so the visited types, computed once, answer the search for every `sup`. -/
+theorem isSubtypeBy_eq_reach (pm : Std.HashMap TypeName (List TypeName)) (sup : TypeName) :
+    ∀ fuel frontier, isSubtypeBy pm sup fuel frontier = (reachBy pm fuel frontier).contains sup
+  | 0, _ => rfl
+  | _ + 1, [] => rfl
+  | fuel + 1, n :: ns => by
+    simp only [isSubtypeBy, reachBy, List.contains_append, isSubtypeBy_eq_reach pm sup fuel]
+
+/-- `parentsMap` gives the parents of `UnorderedProgram.parents`. -/
+private theorem parentsMap_getD (p : UnorderedProgram) (n : TypeName) :
+    p.parentsMap[n]?.getD [] = p.parents n := by
+  unfold UnorderedProgram.parentsMap UnorderedProgram.parents UnorderedProgram.findComposite?
+  induction p.composites with
+  | nil => simp
+  | cons c cs ih =>
+    simp only [List.foldr_cons, Std.HashMap.getElem?_insert, List.find?_cons]
+    by_cases h : c.name = n
+    · simp [h]
+    · simp [beq_eq_false_iff_ne.2 h, ih]
+
+/-- Subtyping between composites is `isSubtypeBy` over `parentsMap`, which reads the parents of a
+composite in a time independent of the number of composites. -/
+theorem UnorderedProgram.isSubtype_eq_by (p : UnorderedProgram) (sub sup : TypeName) :
+    p.isSubtype sub sup = isSubtypeBy p.parentsMap sup (p.composites.length + 1) [sub] := by
+  suffices h : ∀ n l, isSubtypeBy p.parentsMap sup n l = UnorderedProgram.isSubtype.go p sup n l
+    from (h _ _).symm
+  intro n
+  induction n with
+  | zero => intro l; rfl
+  | succ n ih =>
+    intro l
+    cases l <;> simp only [isSubtypeBy, UnorderedProgram.isSubtype.go, ih, parentsMap_getD]
 
 /-- The base type and the `component` of the constrained type that `t` names, when it has a
 component. -/
@@ -328,13 +436,12 @@ whose composite `dyn` is one of, else `owner`'s. -/
   | _ => false
 
 @[expose] def IRCmd.md : IRCmd → MD
-  | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.assert _ _ md) | .cmd (.assume _ _ md)
-  | .cmd (.cover _ _ md) => md
-  | .cast _ _ _ _ md | .new _ _ md | .readField _ _ _ md | .writeField _ _ _ md | .instanceOf _ _ _ md
+  | .cmd (.init _ _ _ md) | .cmd (.set _ _ md) | .cmd (.event _ _ _ md) => md
+  | .cast _ _ _ _ md | .new _ _ _ md | .instanceOf _ _ _ md
   | .call _ _ _ md | .virtualCall _ _ _ _ md | .throw _ md => md
   | .newArray _ _ _ md | .readElem _ _ _ _ md | .writeElem _ _ _ _ md | .arrayLength _ _ md
   | .instanceOfComponent _ _ _ md => md
-  | .opaque _ _ _ _ md => md
+  | .snapshot _ md => md
 
 @[expose] def Body.hasVirtualCall (b : Body) : Bool :=
   b.cfg.blocks.any fun (_, blk) => blk.cmds.any IRCmd.isVirtualCall
@@ -369,40 +476,13 @@ whose composite `dyn` is one of, else `owner`'s. -/
     | some b => b.checkHandlers p
     | none => pure ()
 
-/-- Each tag of the `opaque` commands of `ps`, with the key types and the value type of its first command. -/
-@[expose] def opaqueSigs (ps : List Procedure) : List (String × List Core.Expression.Ty × Core.Expression.Ty) :=
-  let uses := ps.flatMap fun p => ((p.body.map (·.cfg.blocks)).getD []).flatMap fun (_, blk) =>
-    blk.cmds.filterMap fun | .opaque _ ty tag keys _ => some (tag, keys.map (·.2), ty) | _ => none
-  uses.foldl (fun sigs s => if (sigs.lookup s.1).isSome then sigs else sigs ++ [s]) []
-
-/-- Whether `ty` may be the value type of an `opaque` command. The interpreter's unspecified value is a constructor's
-application (`Interp.opaqueValue`): Core decides it differs from another constructor's, such as a reference, and no
-branch or check takes it as a Boolean. -/
+/-- Whether `ty` may be the result type of a function without a body, whose values are unspecified
+(`Interp.unspecifiedFunction`). The interpreter's unspecified value is a constructor's application
+(`Interp.opaqueValue`): Core decides it differs from another constructor's, such as a reference, and no branch or check
+takes it as a Boolean. -/
 @[expose] def opaqueValueTy (ty : Lambda.LTy) : Bool :=
   ty matches .forAll [] .int | .forAll [] .real | .forAll [] .string | .forAll [] .cpString | .forAll [] .u16String
     | .forAll [] .u8String | .forAll [] .u32String | .forAll [] (.bitvec _)
-
-/-- The `opaque` commands of a tag have the same key and value types, and the value type is the type of the variable
-the command sets, one that `opaqueValueTy` admits. A variable of a constrained type would need its constraint checked,
-which no pass does after an `opaque` command. -/
-@[expose] def UnorderedProgram.checkOpaque (p : UnorderedProgram) : Except String Unit := do
-  let sigs := opaqueSigs p.procedures
-  for proc in p.procedures do
-    let blocks := (proc.body.map (·.cfg.blocks)).getD []
-    let declared := proc.inputs ++ proc.outputs ++ p.globals ++ blocks.flatMap fun (_, blk) =>
-      blk.cmds.filterMap fun | .cmd (.init x ty _ _) => some (x, ty) | _ => none
-    for (_, blk) in blocks do
-      for c in blk.cmds do
-        let .opaque x ty tag keys _ := c | continue
-        unless opaqueValueTy (ty : Lambda.LTy) do
-          throw s!"'{proc.name}': opaque '{tag}' has type {Std.format (ty : Lambda.LTy)}, \
-            not int, real, a string type or a bitvector type"
-        if let some t := declared.lookup x then
-          unless t == ty do
-            throw s!"'{proc.name}': opaque '{tag}' gives {x.name}, of type {Std.format (t : Lambda.LTy)}, \
-              a value of type {Std.format (ty : Lambda.LTy)}"
-        unless sigs.lookup tag == some (keys.map (·.2), ty) do
-          throw s!"'{proc.name}': opaque '{tag}' is used with two signatures"
 
 end
 

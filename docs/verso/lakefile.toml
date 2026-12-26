@@ -1,5 +1,5 @@
 name = "StrataDoc"
-defaultTargets = ["ddm", "langdef", "langsem", "laureldesign", "laurelimpl", "laurelguide", "transforms", "irtranslation"]
+defaultTargets = ["ddm", "langdef", "langsem", "laureldesign", "laurelimpl", "laurelguide", "transforms", "irtranslation", "formalreasoning"]
 
 [leanOptions]
 warningAsError = true
@@ -68,3 +68,10 @@ name = "IRTranslationPhilosophyDoc"
 [[lean_exe]]
 name = "irtranslation"
 root = "IRTranslationPhilosophyDocMain"
+
+[[lean_lib]]
+name = "FormalReasoningDoc"
+
+[[lean_exe]]
+name = "formalreasoning"
+root = "FormalReasoningDocMain"

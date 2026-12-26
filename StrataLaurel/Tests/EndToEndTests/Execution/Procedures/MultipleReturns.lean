@@ -26,15 +26,15 @@ procedure caller()
 {
   var y: int;
   assign var x: int, y, var z: int := multipleReturns();
-  assert x == 1;
-  assert y == 2;
-  assert z == 3;
+  check x == 1;
+  check y == 2;
+  check z == 3;
 
   var a: int;
   assign a, var b: int, var c: int := multipleReturns();
-  assert a == 1;
-  assert b == 2;
-  assert c == 3;
+  check a == 1;
+  check b == 2;
+  check c == 3;
 
   var m: int := 3;
   var n: int;

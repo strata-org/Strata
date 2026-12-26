@@ -26,7 +26,7 @@ Both blocks run through `Core.Program.interpretEntries`, the same entry point th
 program Laurel;
 procedure ignoresAssume() entry opaque {
   assume false;
-  assert true
+  check true
 };
 #end
 
@@ -41,7 +41,7 @@ procedure ignoresAssume() entry opaque {
 program Laurel;
 procedure stopsAtAssume() entry opaque {
   assume false;
-  assert false
+  check false
 };
 #end
 
@@ -74,7 +74,7 @@ procedure assumeDoesNotMaskAsserts()
 {
   mustNotBeCalled();
 //^^^^^^^^^^^^^^^^^ error: precondition does not hold
-  assert 1 == 2
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check 1 == 2
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

@@ -77,8 +77,8 @@ variable {T : LExprParams} [Std.ToFormat T.IDMeta]
 /-! ### `allFvarAnnot`, `varCloseT`, and structural helpers -/
 
 /-- Every free occurrence of `xv` in `et` carries type `t` in its metadata. -/
-def LExprT.allFvarAnnot (xv : T.Identifier) (t : LMonoTy) : LExprT T.mono → Prop
-  | .fvar m y _ => y = xv → m.type = t
+def LExprT.allFvarAnnot (xv : T.Identifier) (t : LMonoTy) : LExprTM T → Prop
+  | .read m y _ => y = xv → m.type = t
   | .app _ f a => allFvarAnnot xv t f ∧ allFvarAnnot xv t a
   | .abs _ _ _ e => allFvarAnnot xv t e
   | .quant _ _ _ _ tr e => allFvarAnnot xv t tr ∧ allFvarAnnot xv t e
@@ -89,11 +89,11 @@ def LExprT.allFvarAnnot (xv : T.Identifier) (t : LMonoTy) : LExprT T.mono → Pr
 omit [Std.ToFormat T.IDMeta] in
 /-- Applying a type substitution to metadata preserves `allFvarAnnot`,
     transforming the annotation type by the same substitution. -/
-theorem applySubstT_allFvarAnnot (xv : T.Identifier) (t : LMonoTy) (et : LExprT T.mono) (S : Subst)
+theorem applySubstT_allFvarAnnot (xv : T.Identifier) (t : LMonoTy) (et : LExprTM T) (S : Subst)
     (h : LExprT.allFvarAnnot xv t et) :
     LExprT.allFvarAnnot xv (LMonoTy.subst S t) (applySubstT et S) := by
   induction et with
-  | fvar m y yty =>
+  | read m y yty =>
     simp only [LExprT.allFvarAnnot, applySubstT, LExpr.replaceMetadata] at *
     intro heq
     rw [h heq]
@@ -122,11 +122,11 @@ omit [Std.ToFormat T.IDMeta] in
     if `y = xv` the property holds vacuously since all `xv` occurrences become bvars. -/
 theorem allFvarAnnot_varCloseT_ne [DecidableEq T.IDMeta]
   (xv y : T.Identifier) (t : LMonoTy)
-    (k : Nat) (et : LExprT T.mono)
+    (k : Nat) (et : LExprTM T)
     (h : LExprT.allFvarAnnot xv t et) :
     LExprT.allFvarAnnot xv t (LExpr.varCloseT k y et) := by
   induction et generalizing k with
-  | fvar m z zty =>
+  | read m z zty =>
     simp only [LExpr.varCloseT]
     split
     · -- z = y, result is .bvar m k
@@ -201,7 +201,7 @@ private structure ResolveAuxWF [DecidableEq T.IDMeta] [Hashable T.IDMeta]
 private theorem ResolveAuxWF.mk_from_resolveAux
   [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h_res : resolveAux C Env e = Except.ok (et, Env'))
     (h_wf : ResolveAuxWF Env)
@@ -232,7 +232,7 @@ private theorem resolveAux_allFvarAnnot_resolves
   [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
     (C : LContext T) (Env Env' : TEnv T.IDMeta)
-    (e : LExpr T.mono) (et : LExprT T.mono)
+    (e : LExprM T) (et : LExprTM T)
     (xv : T.Identifier) (xty r : LMonoTy)
     (h_res : resolveAux C Env e = Except.ok (et, Env'))
     (h_ctx : Env.context.types.find? xv = some (.forAll [] xty))
@@ -349,7 +349,7 @@ private theorem resolveAux_allFvarAnnot_resolves
 theorem resolveAux_allFvarAnnot [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
   (C : LContext T) (Env Env' : TEnv T.IDMeta)
-    (e : LExpr T.mono) (et : LExprT T.mono)
+    (e : LExprM T) (et : LExprTM T)
     (xv : T.Identifier) (xty : LMonoTy)
     (h_res : resolveAux C Env e = Except.ok (et, Env'))
     (h_ctx : Env.context.types.find? xv = some (.forAll [] xty))
@@ -368,12 +368,12 @@ omit [Std.ToFormat T.IDMeta] in
     free occurrence of `xv` carries annotation `t`, then closing `xv` at depth `k`
     gives a well-typed expression in `Δ ++ [t]`. -/
 private theorem varCloseT_unresolved_HasTypeA_gen [DecidableEq T.IDMeta] (k : Nat) (Δ : List LMonoTy) (hk : Δ.length = k)
-    (xv : T.Identifier) (t : LMonoTy) (et : LExprT T.mono) (τ : LMonoTy)
+    (xv : T.Identifier) (t : LMonoTy) (et : LExprTM T) (τ : LMonoTy)
     (h_typed : HasTypeA Δ et.unresolved τ)
     (h_annot : LExprT.allFvarAnnot xv t et) :
     HasTypeA (Δ ++ [t]) (LExpr.varCloseT k xv et).unresolved τ := by
   induction et generalizing Δ k τ with
-  | fvar m x fty =>
+  | read m x fty =>
     simp only [LExpr.varCloseT, LExprT.allFvarAnnot] at h_annot ⊢
     split
     · rename_i h_xeq
@@ -452,7 +452,7 @@ omit [Std.ToFormat T.IDMeta] in
 /-- Closing `xv` at depth `k` preserves typing with `toLMonoTy` as the result type,
     extending the bound-variable context by `[t]`. -/
 theorem varCloseT_unresolved_HasTypeA [DecidableEq T.IDMeta] (k : Nat) (Δ : List LMonoTy) (hk : Δ.length = k)
-    (xv : T.Identifier) (t : LMonoTy) (et : LExprT T.mono)
+    (xv : T.Identifier) (t : LMonoTy) (et : LExprTM T)
     (h_typed : HasTypeA Δ et.unresolved (et.toLMonoTy))
     (h_annot : LExprT.allFvarAnnot xv t et) :
     HasTypeA (Δ ++ [t]) (LExpr.varCloseT k xv et).unresolved ((LExpr.varCloseT k xv et).toLMonoTy) := by
@@ -462,7 +462,7 @@ theorem varCloseT_unresolved_HasTypeA [DecidableEq T.IDMeta] (k : Nat) (Δ : Lis
 omit [Std.ToFormat T.IDMeta] in
 /-- Closing `xv` in a closed expression (empty bound-var context) yields a
     well-typed expression in context `[t]`. Used for the abs/quant cases. -/
-theorem varCloseT_unresolved_HasTypeA_nil [DecidableEq T.IDMeta] (xv : T.Identifier) (t : LMonoTy) (et : LExprT T.mono)
+theorem varCloseT_unresolved_HasTypeA_nil [DecidableEq T.IDMeta] (xv : T.Identifier) (t : LMonoTy) (et : LExprTM T)
     (h_typed : HasTypeA [] et.unresolved (et.toLMonoTy))
     (h_annot : LExprT.allFvarAnnot xv t et) :
     HasTypeA [t] (LExpr.varCloseT 0 xv et).unresolved ((LExpr.varCloseT 0 xv et).toLMonoTy) := by
@@ -484,7 +484,7 @@ theorem TEnvWF_resolve_init [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     well-formed whenever the input is. -/
 theorem resolveAux_TEnvWF [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env)
@@ -498,7 +498,7 @@ theorem resolveAux_TEnvWF [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.I
     well-formed whenever the input is. -/
 theorem resolve_TEnvWF [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = .ok (e_typed, Env'))
     (h_envwf : TEnvWF Env)
@@ -516,7 +516,7 @@ theorem resolve_TEnvWF [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMe
     well-founded induction on expression size. -/
 private theorem resolveAux_HasTypeA_aux [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (e : LExpr T.mono) (et : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (et : LExprTM T) (C : LContext T)
     (Env Env' : TEnv T.IDMeta)
     (h_res : resolveAux C Env e = Except.ok (et, Env'))
     (h_envwf : TEnvWF Env)
@@ -572,7 +572,7 @@ private theorem resolveAux_HasTypeA_aux [DecidableEq T.IDMeta] [Hashable T.IDMet
     obtain ⟨h_et, h_env⟩ := h
     subst h_et h_env
     simp only [applySubstT, replaceMetadata, unresolved, toLMonoTy]
-    exact HasTypeA.fvar
+    exact HasTypeA.read (fun c hc => by simp at hc)
   case h_app =>
     intro m e1 e2 et C Env Env' e1t Env1 e2t Env2 fresh_name Env_gen substInfo
       h_res h1 h2 h_gen h_unify h_et h_subeq h_abs_rem_e1 h_abs_rem_e2
@@ -820,8 +820,8 @@ private theorem resolveAux_HasTypeA_aux [DecidableEq T.IDMeta] [Hashable T.IDMet
     produces a well-typed and well-annotated expression according to `HasTypeA`. -/
 theorem resolveAux_HasTypeA [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono) (Env' : TEnv T.IDMeta)
+    (C : LContext T) (Env : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T) (Env' : TEnv T.IDMeta)
     (h : resolveAux C Env e = Except.ok (et, Env'))
     (h_envwf : TEnvWF Env)
     (h_ne : Env.context.types ≠ [])
@@ -837,7 +837,7 @@ theorem resolveAux_HasTypeA [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T
     that output annotated-typable at its substituted type. -/
 theorem resolve_HasTypeA_subst [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env : TEnv T.IDMeta) (Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = Except.ok (e_typed, Env'))
     (h_envwf : TEnvWF Env)
@@ -867,7 +867,7 @@ theorem resolve_HasTypeA_subst [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGe
     (`HasTypeA`) rather than full polymorphic typing (`HasType`). -/
 theorem resolve_HasTypeA [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [ToString T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (e : LExpr T.mono) (e_typed : LExprT T.mono) (C : LContext T)
+    (e : LExprM T) (e_typed : LExprTM T) (C : LContext T)
     (Env : TEnv T.IDMeta) (Env' : TEnv T.IDMeta)
     (h : e.resolve C Env = Except.ok (e_typed, Env'))
     (h_envwf : TEnvWF Env)
@@ -890,7 +890,7 @@ theorem resolve_HasTypeA [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.ID
     the resolver's and has a registered range. -/
 private theorem resolveAux_binderAnnotations_known
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
     ∀ S : Subst, Subst.absorbs S Env'.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
@@ -906,18 +906,15 @@ private theorem resolveAux_binderAnnotations_known
   case h_const =>
     intro m c et C Env Env' h_res _ _ _ _ _ _
     obtain ⟨-, -, rfl, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h_res
-    simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
-      LExpr.binderAnnotations]
+    simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved]
   case h_op =>
     intro m o oty et C Env Env' h_res _ _ _ _ _ _
     obtain ⟨-, -, ty, -, -, -, -, rfl, -⟩ := LExpr.resolveAux_op_shape C Env Env' m o oty et h_res
-    simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
-      LExpr.binderAnnotations]
+    simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved]
   case h_fvar =>
     intro m x fty et C Env Env' h_res _ _ _ _ _ _
     obtain ⟨ty, -, rfl⟩ := LExpr.resolveAux_fvar_shape C Env Env' m x fty et h_res
-    simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved,
-      LExpr.binderAnnotations]
+    simp [LExpr.applySubstT, LExpr.replaceMetadata, LExpr.unresolved]
   case h_app =>
     intro _ _ _ _ _ _ _ _ _ _ _ _ _ _
       _ _ _ _ _ hEt hSubst hAbs1 hAbs2 _ _ _
@@ -1046,7 +1043,7 @@ private theorem resolveAux_binderAnnotations_known
 theorem resolve_binderAnnotations_known [ToString T.IDMeta]
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) :
     ∀ S : Subst, Subst.absorbs S Env'.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
@@ -1064,7 +1061,7 @@ theorem resolve_binderAnnotations_known [ToString T.IDMeta]
 /-! ### Abstractions of the resolver's output record function types -/
 
 /-- Every abstraction node of `et` records a function type. -/
-def LExprT.AbsArrows : LExprT T.mono → Prop
+def LExprT.AbsArrows : LExprTM T → Prop
   | .app _ f a => LExprT.AbsArrows f ∧ LExprT.AbsArrows a
   | .abs m _ _ e => m.type.isArrow.isSome = true ∧ LExprT.AbsArrows e
   | .quant _ _ _ _ tr e => LExprT.AbsArrows tr ∧ LExprT.AbsArrows e
@@ -1085,7 +1082,7 @@ private theorem isArrow_subst {S : Subst} {t a b : LMonoTy} (h : t.isArrow = som
 
 omit [Std.ToFormat T.IDMeta] in
 /-- Substituting into the type annotations keeps every abstraction's function type. -/
-private theorem applySubstT_absArrows (et : LExprT T.mono) (S : Subst) (h : LExprT.AbsArrows et) :
+private theorem applySubstT_absArrows (et : LExprTM T) (S : Subst) (h : LExprT.AbsArrows et) :
     LExprT.AbsArrows (applySubstT et S) := by
   unfold applySubstT
   induction et with
@@ -1106,15 +1103,15 @@ private theorem applySubstT_absArrows (et : LExprT T.mono) (S : Subst) (h : LExp
   | eq m e1 e2 ih1 ih2 =>
     simp only [LExprT.AbsArrows, LExpr.replaceMetadata] at h ⊢
     exact ⟨ih1 h.1, ih2 h.2⟩
-  | const | op | bvar | fvar => simp only [LExprT.AbsArrows, LExpr.replaceMetadata]
+  | const | op | bvar | read => simp only [LExprT.AbsArrows, LExpr.replaceMetadata]
 
 omit [Std.ToFormat T.IDMeta] in
 /-- Closing a free variable keeps every abstraction's function type. -/
 private theorem varCloseT_absArrows [DecidableEq T.IDMeta] (k : Nat) (x : T.Identifier)
-    (et : LExprT T.mono) (h : LExprT.AbsArrows et) :
+    (et : LExprTM T) (h : LExprT.AbsArrows et) :
     LExprT.AbsArrows (LExpr.varCloseT k x et) := by
   induction et generalizing k with
-  | fvar m y ty =>
+  | read m y ty =>
     simp only [LExpr.varCloseT]
     split <;> trivial
   | abs m name ty e ih =>
@@ -1137,7 +1134,7 @@ private theorem varCloseT_absArrows [DecidableEq T.IDMeta] (k : Nat) (x : T.Iden
 omit [Std.ToFormat T.IDMeta] in
 /-- When every abstraction of `et` records a function type, substituting into the type
     annotations substitutes into each binder annotation of the `LExpr` form. -/
-theorem binderAnnotations_unresolved_applySubstT (et : LExprT T.mono) (S : Subst)
+theorem binderAnnotations_unresolved_applySubstT (et : LExprTM T) (S : Subst)
     (h : LExprT.AbsArrows et) :
     LExpr.binderAnnotations (LExpr.unresolved (applySubstT et S)) =
       (LExpr.binderAnnotations (LExpr.unresolved et)).map (LMonoTy.subst S) := by
@@ -1168,13 +1165,13 @@ theorem binderAnnotations_unresolved_applySubstT (et : LExprT T.mono) (S : Subst
     simp only [LExprT.AbsArrows] at h
     simp only [LExpr.replaceMetadata, LExpr.unresolved, LExpr.binderAnnotations, List.map_append,
       ih1 h.1, ih2 h.2]
-  | const | op | bvar | fvar =>
-    simp only [LExpr.replaceMetadata, LExpr.unresolved, LExpr.binderAnnotations, List.map_nil]
+  | const | op | bvar | read =>
+    simp [LExpr.replaceMetadata, LExpr.unresolved, LocShape.children_identifier]
 
 /-- Every abstraction `resolveAux` builds records a function type. -/
 private theorem resolveAux_absArrows
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
     LExprT.AbsArrows et := by
@@ -1221,7 +1218,7 @@ private theorem resolveAux_absArrows
 theorem resolve_absArrows [ToString T.IDMeta]
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) :
     LExprT.AbsArrows et := by
@@ -1238,16 +1235,16 @@ omit [Std.ToFormat T.IDMeta] in
     expression is `t`. -/
 private theorem fvarAnnot_eq_of_allFvarAnnot [DecidableEq T.IDMeta]
     (x : T.Identifier) (t : LMonoTy) :
-    ∀ et : LExprT T.mono, LExprT.allFvarAnnot x t et →
+    ∀ et : LExprTM T, LExprT.allFvarAnnot x t et →
       ∀ ann, (x, some ann) ∈ LExpr.freeVars (LExpr.unresolved et) → ann = t := by
   intro et
   induction et with
-  | const m c => intro _ ann hmem; simp [LExpr.unresolved, LExpr.freeVars] at hmem
-  | op m o ty => intro _ ann hmem; simp [LExpr.unresolved, LExpr.freeVars] at hmem
-  | bvar m i => intro _ ann hmem; simp [LExpr.unresolved, LExpr.freeVars] at hmem
-  | fvar m y yty =>
+  | const m c => intro _ ann hmem; simp [LExpr.unresolved] at hmem
+  | op m o ty => intro _ ann hmem; simp [LExpr.unresolved] at hmem
+  | bvar m i => intro _ ann hmem; simp [LExpr.unresolved] at hmem
+  | read m y yty =>
     intro h ann hmem
-    simp only [LExpr.unresolved, LExpr.freeVars, List.mem_singleton, Prod.mk.injEq,
+    simp only [LExpr.unresolved, LExpr.freeVars_read_identifier, List.mem_singleton, Prod.mk.injEq,
       Option.some.injEq] at hmem
     obtain ⟨hxy, hann⟩ := hmem
     rw [hann]
@@ -1255,10 +1252,10 @@ private theorem fvarAnnot_eq_of_allFvarAnnot [DecidableEq T.IDMeta]
   | abs m name ty body ih =>
     intro h ann hmem
     unfold LExpr.unresolved at hmem
-    split at hmem <;> exact ih h ann hmem
+    split at hmem <;> (rw [LExpr.freeVars_abs] at hmem; exact ih h ann hmem)
   | quant m qk name ty tr body ihtr ih =>
     intro h ann hmem
-    simp only [LExpr.unresolved, LExpr.freeVars, List.mem_append] at hmem
+    simp only [LExpr.unresolved, LExpr.freeVars_quant, List.mem_append] at hmem
     rcases hmem with hmem | hmem
     · exact ihtr h.1 ann hmem
     · exact ih h.2 ann hmem
@@ -1299,7 +1296,7 @@ private theorem resolve_init_eq_of_find [DecidableEq T.IDMeta] [Hashable T.IDMet
     resolution of `ty0`. -/
 private theorem resolve_fvarAnnot_eq [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
     (S : Subst) (h_abs : Subst.absorbs S Env'.stateSubstInfo.subst)
@@ -1322,7 +1319,7 @@ private theorem resolve_fvarAnnot_eq [ToString T.IDMeta] [DecidableEq T.IDMeta] 
     `S` sends to its annotation. -/
 theorem resolve_fvarAnnots_agree [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) (h_mono : MonoScope Env.context)
     (S : Subst) (h_abs : Subst.absorbs S Env'.stateSubstInfo.subst) :
@@ -1342,7 +1339,7 @@ theorem resolve_fvarAnnots_agree [ToString T.IDMeta] [DecidableEq T.IDMeta] [Has
     function's type scheme, with the aliases of the input context resolved, and an instance of
     the known types. -/
 private theorem resolveAux_opAnnots [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ []) (h_fwf : FactorySigWF C.functions) :
     ∀ o ty, (o, ty) ∈ LExpr.opAnnots (unresolved et) →
@@ -1359,7 +1356,7 @@ private theorem resolveAux_opAnnots [DecidableEq T.IDMeta] [Hashable T.IDMeta] [
   case h_const =>
     intro m c et C Env Env' h_res _ _ _ o ty ho
     obtain ⟨-, -, rfl, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h_res
-    simp [unresolved, LExpr.opAnnots] at ho
+    simp [unresolved] at ho
   case h_op =>
     intro m o oty et C Env Env' h_res h_wf _ _ o' ty' ho
     obtain ⟨func, ⟨xs, body⟩, ty, Env_x, hfunc, htype, hiwc, rfl, -⟩ :=
@@ -1373,7 +1370,7 @@ private theorem resolveAux_opAnnots [DecidableEq T.IDMeta] [Hashable T.IDMeta] [
   case h_fvar =>
     intro m x fty et C Env Env' h_res _ _ _ o ty ho
     obtain ⟨ty, Env_x, rfl⟩ := LExpr.resolveAux_fvar_shape C Env Env' m x fty et h_res
-    simp [unresolved, LExpr.opAnnots] at ho
+    simp [unresolved] at ho
   case h_app =>
     intro m e1 e2 et C Env Env' e1t Env1 e2t Env2 freshName EnvGen substInfo
       hRes hRes1 hRes2 hGen hUnify hEt _ _ _ _ _ _ _ _ _ _ h_ctx1 _ _ ih1 ih2 o ty ho
@@ -1393,7 +1390,7 @@ private theorem resolveAux_opAnnots [DecidableEq T.IDMeta] [Hashable T.IDMeta] [
         name annotation (LExpr.varCloseT 0 xv bodyT))) =
         LExpr.opAnnots (unresolved (LExpr.varCloseT 0 xv bodyT)) := by
       simp only [unresolved]
-      split <;> rfl
+      split <;> simp
     rw [hbody, Proofs.opAnnots_unresolved_varCloseT] at ho
     exact ih o ty ho
   case h_quant =>
@@ -1433,7 +1430,7 @@ private theorem resolveAux_opAnnots [DecidableEq T.IDMeta] [Hashable T.IDMeta] [
     resolved. -/
 theorem resolve_opAnnots [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) (S : Subst) :
     ∀ o ty, (o, ty) ∈ LExpr.opAnnots (LExpr.unresolved (LExpr.applySubstT et S)) →
@@ -1466,7 +1463,7 @@ theorem resolve_opAnnots [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.
     any substitution that absorbs the resolver's and has a registered range. -/
 theorem resolve_opAnnots_known [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprT T.mono)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) :
     ∀ S : Subst, Subst.absorbs S Env'.stateSubstInfo.subst → Subst.RangeKnown S C.knownTypes →
@@ -1493,8 +1490,8 @@ theorem resolve_opAnnots_known [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hasha
     known types. -/
 private theorem resolveAux_getConsts_known [DecidableEq T.IDMeta]
     [Hashable T.IDMeta] [HasGen T.IDMeta]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h_res : resolveAux C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_ne : Env.context.types ≠ [])
     (h_fwf : FactorySigWF C.functions) :
@@ -1516,13 +1513,13 @@ private theorem resolveAux_getConsts_known [DecidableEq T.IDMeta]
     obtain ⟨_, _, _, _, _, _, _, h_et, _⟩ :=
       LExpr.resolveAux_op_shape C Env Env' m o oty et h_res
     subst h_et
-    simp only [LExpr.getConsts, List.not_mem_nil] at hc
+    simp at hc
   case h_fvar =>
     intro m x fty et C Env Env' h_res _ _ _ c hc
     obtain ⟨_, _, h_et⟩ :=
       LExpr.resolveAux_fvar_shape C Env Env' m x fty et h_res
     subst h_et
-    simp only [LExpr.getConsts, List.not_mem_nil] at hc
+    simp at hc
   case h_app =>
     intro m e1 e2 et C Env Env' e1t Env1 e2t Env2 freshName EnvGen substInfo
       hRes hRes1 hRes2 hGen hUnify hEt _ _ _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 c hc
@@ -1564,8 +1561,8 @@ private theorem resolveAux_getConsts_known [DecidableEq T.IDMeta]
 private theorem resolve_getConsts_known [ToString T.IDMeta]
     [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions) (S : Subst) :
     ∀ c ∈ LExpr.getConsts (LExpr.unresolved (LExpr.applySubstT et S)),
@@ -1583,19 +1580,19 @@ private theorem resolve_getConsts_known [ToString T.IDMeta]
 theorem resolveAux_getConsts_eq [DecidableEq T.IDMeta]
     [Hashable T.IDMeta] [HasGen T.IDMeta] [ToString T.IDMeta] [Std.ToFormat (LFunc T)]
     [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h_res : resolveAux C Env e = .ok (et, Env')) :
     LExpr.getConsts et = LExpr.getConsts e := by
   revert Env' et
   refine LExpr.resolveAux.induct C
-    (fun Env e => ∀ (Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    (fun Env e => ∀ (Env' : TEnv T.IDMeta) (et : LExprTM T),
       resolveAux C Env e = .ok (et, Env') → LExpr.getConsts et = LExpr.getConsts e)
     ?const ?opNone ?opSome ?bvar ?fvar ?app ?abs ?quant ?eq ?ite Env e
   case const =>
     intro Env m c Env' et h
     obtain ⟨_, _, rfl, -⟩ := LExpr.resolveAux_const_shape C Env Env' m c et h
-    rfl
+    simp
   case opNone =>
     intro Env m o oty hnone Env' et h
     simp only [resolveAux, hnone, bind, Except.bind, reduceCtorEq] at h
@@ -1603,7 +1600,7 @@ theorem resolveAux_getConsts_eq [DecidableEq T.IDMeta]
     intro Env m o oty func hsome Env' et h
     obtain ⟨_, _, _, _, _, _, _, h_et, _⟩ := LExpr.resolveAux_op_shape C Env Env' m o oty et h
     subst h_et
-    rfl
+    simp
   case bvar =>
     intro Env m i Env' et h
     simp only [resolveAux, reduceCtorEq] at h
@@ -1611,7 +1608,7 @@ theorem resolveAux_getConsts_eq [DecidableEq T.IDMeta]
     intro Env m x fty Env' et h
     obtain ⟨_, _, h_et⟩ := LExpr.resolveAux_fvar_shape C Env Env' m x fty et h
     subst h_et
-    rfl
+    simp
   case app =>
     intro Env m e1 e2 ih1 ih2 Env' et h
     simp only [resolveAux, bind, Except.bind] at h
@@ -1679,8 +1676,8 @@ theorem resolveAux_getConsts_eq [DecidableEq T.IDMeta]
 theorem resolve_getConsts_eq [ToString T.IDMeta]
     [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env')) (S : Subst) :
     LExpr.getConsts (LExpr.unresolved (LExpr.applySubstT et S)) = LExpr.getConsts e := by
   obtain ⟨Env0, et_aux, h_res, h_et, -, -, -, -⟩ :=
@@ -1694,13 +1691,13 @@ theorem resolve_getConsts_eq [ToString T.IDMeta]
 private theorem resolveAux_hasData_false [DecidableEq T.IDMeta]
     [Hashable T.IDMeta] [HasGen T.IDMeta] [ToString T.IDMeta] [Std.ToFormat (LFunc T)]
     [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h_res : resolveAux C Env e = .ok (et, Env')) :
     ∀ c ∈ LExpr.getConsts e, c.hasData = false := by
   revert Env' et
   refine LExpr.resolveAux.induct C
-    (fun Env e => ∀ (Env' : TEnv T.IDMeta) (et : LExprT T.mono),
+    (fun Env e => ∀ (Env' : TEnv T.IDMeta) (et : LExprTM T),
       resolveAux C Env e = .ok (et, Env') → ∀ c ∈ LExpr.getConsts e, c.hasData = false)
     ?const ?opNone ?opSome ?bvar ?fvar ?app ?abs ?quant ?eq ?ite Env e
   case const =>
@@ -1713,13 +1710,13 @@ private theorem resolveAux_hasData_false [DecidableEq T.IDMeta]
     simp only [resolveAux, hnone, bind, Except.bind, reduceCtorEq] at h
   case opSome =>
     intro _ _ _ _ _ _ _ _ _ c hc
-    simp [LExpr.getConsts] at hc
+    simp at hc
   case bvar =>
     intro Env m i Env' et h
     simp only [resolveAux, reduceCtorEq] at h
   case fvar =>
     intro _ _ _ _ _ _ _ c hc
-    simp [LExpr.getConsts] at hc
+    simp at hc
   case app =>
     intro Env m e1 e2 ih1 ih2 Env' et h c hc
     simp only [resolveAux, bind, Except.bind] at h
@@ -1780,8 +1777,8 @@ private theorem resolveAux_hasData_false [DecidableEq T.IDMeta]
 theorem LExpr.ctorsIn_of_resolve [ToString T.IDMeta]
     [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env')) (F : Factory T) (S : Subst) :
     LExpr.CtorsIn F e ∧
       LExpr.CtorsIn F (LExpr.unresolved (LExpr.applySubstT et S)) := by
@@ -1797,7 +1794,7 @@ theorem LExpr.ctorsIn_of_resolve [ToString T.IDMeta]
     type. -/
 theorem resolve_opsConsistentR [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hashable T.IDMeta]
     [HasGen T.IDMeta] [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata] {ks : KnownTypes}
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono) (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T) (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
     (h_sigs : FactorySigsKnown ks C.functions)
@@ -1816,8 +1813,8 @@ theorem resolve_opsConsistentR [ToString T.IDMeta] [DecidableEq T.IDMeta] [Hasha
 private theorem resolve_freeVars_ctx [ToString T.IDMeta] [DecidableEq T.IDMeta]
     [Hashable T.IDMeta] [HasGen T.IDMeta] [Std.ToFormat (LFunc T)]
     [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
     (h_mono : MonoScope Env.context) :
@@ -1843,8 +1840,8 @@ private theorem resolve_freeVars_ctx [ToString T.IDMeta] [DecidableEq T.IDMeta]
 public theorem resolve_fvars_annotated_by [ToString T.IDMeta]
     [DecidableEq T.IDMeta] [Hashable T.IDMeta] [HasGen T.IDMeta]
     [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
     (h_mono : MonoScope Env.context)
@@ -1873,8 +1870,8 @@ public theorem resolve_fvars_annotated_by [ToString T.IDMeta]
 public theorem resolve_output_HasType [ToString T.IDMeta] [DecidableEq T.IDMeta]
     [Hashable T.IDMeta] [HasGen T.IDMeta] [Inhabited T.IDMeta]
     [Std.ToFormat (LFunc T)] [Std.ToFormat T.Metadata]
-    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExpr T.mono)
-    (et : LExprT T.mono)
+    (C : LContext T) (Env Env' : TEnv T.IDMeta) (e : LExprM T)
+    (et : LExprTM T)
     (h : LExpr.resolve C Env e = .ok (et, Env'))
     (h_envwf : TEnvWF Env) (h_fwf : FactorySigWF C.functions)
     (h_resolved : TContext.AliasesResolved Env.context)

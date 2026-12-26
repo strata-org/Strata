@@ -29,14 +29,14 @@ procedure main()
   c#legs := 4;
   c#lives := 9;
   var a: Animal := c;
-  assert a is Cat;
-  assert a#legs == 4;
+  check a is Cat;
+  check a#legs == 4;
   var back: Cat := a as Cat;
-  assert back#lives == 9;
-  assert back == c;
+  check back#lives == 9;
+  check back == c;
   var d: Cat := new Cat;
-  assert d != c;
-  assert d#lives == 1
+  check d != c;
+  check d#lives == 1
 };
 #end
 
@@ -55,14 +55,14 @@ procedure main()
   Composite..ref!(c)#Animal.legs := 4;
   Composite..ref!(c)#Cat.lives := 9;
   var a: Animal := c;
-  assert a is Cat;
-  assert Composite..ref!(a)#Animal.legs == 4;
+  check a is Cat;
+  check Composite..ref!(a)#Animal.legs == 4;
   var back: Cat := a as Cat;
-  assert Composite..ref!(back)#Cat.lives == 9;
-  assert Composite..ref!(back) == Composite..ref!(c);
+  check Composite..ref!(back)#Cat.lives == 9;
+  check Composite..ref!(back) == Composite..ref!(c);
   var d: Cat := MkComposite($allocate(), Cat_TypeTag());
-  assert Composite..ref!(d) != Composite..ref!(c);
-  assert Composite..ref!(d)#Cat.lives == 1
+  check Composite..ref!(d) != Composite..ref!(c);
+  check Composite..ref!(d)#Cat.lives == 1
 };
 procedure $allocate()
   returns (r: int)external;
@@ -116,7 +116,7 @@ procedure main()
   var y: Box<bool> := d;
   x#n := 1;
   y#n := 2;
-  assert x#n == 2
+  check x#n == 2
 };
 #end
 
@@ -138,6 +138,10 @@ private meta def heapFieldsRoundTrip (program : StrataDDM.Program) (monomorphize
 info: $heapfield var Animal.legs: int
 
 $heapfield Animal.tag: bool
+
+procedure $tagOf(r: int)
+  returns (t: TypeTag)
+  opaque;
 reparsed: [(Animal.legs, (true, Animal.legs)), (Animal.tag, (false, Animal.tag))]
 -/
 #guard_msgs in
@@ -153,6 +157,10 @@ info: $heapfield var Plain.w: bool
 $heapfield var Box$a1$int.v: int as Box.v
 
 $heapfield var Box$a1$bool.v: bool as Box.v
+
+procedure $tagOf(r: int)
+  returns (t: TypeTag)
+  opaque;
 reparsed: [(Plain.w, (true, Plain.w)), (Box$a1$int.v, (true, Box.v)), (Box$a1$bool.v, (true, Box.v))]
 -/
 #guard_msgs in

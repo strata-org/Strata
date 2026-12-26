@@ -3,12 +3,12 @@ procedure main()
 {
     var a: int := 10;
     var b: int := 10;
-    assert a == b;
+    check a == b;
 
     var x: int := 5;
     var y: int := 3;
-    assert x > y;
-    assert y < x;
-    assert x >= 5;
-    assert y <= 3
+    check x > y;
+    check y < x;
+    check x >= 5;
+    check y <= 3
 };

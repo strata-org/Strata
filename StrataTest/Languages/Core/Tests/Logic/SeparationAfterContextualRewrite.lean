@@ -54,7 +54,7 @@ spec separation(h) {
 {
   assume [x_pos]: int.gt(x, 0);
   assume [x_cell]: h[x] == Some(x);
-  assert [x_cell_again]: h[x] == Some(x);
+  check [x_cell_again]: h[x] == Some(x);
   r := x;
 };
 #end
@@ -147,14 +147,14 @@ private def cellE : Core.Expression.Expr :=
 private abbrev testBody : Core.Statements :=
   [Core.Statement.assume "x_pos" (gt0 xId) (mdAt testSrc 0),
    Core.Statement.assume "x_cell" cellE (mdAt testSrc 1),
-   Core.Statement.assert "x_cell_again" cellE (mdAt testSrc 2),
+   Core.Statement.check "x_cell_again" cellE (mdAt testSrc 2),
    Core.Statement.set rId (v xId) (mdAt testSrc 3)]
 
 /-- The body the walk writes for `Test`: the assertion's goal is `true`. -/
 private abbrev testOut : Core.Statements :=
   [Core.Statement.assume "x_pos" (gt0 xId) (mdAt testSrc 0),
    Core.Statement.assume "x_cell" cellE (mdAt testSrc 1),
-   Core.Statement.assert "x_cell_again" (.true Core.valueLoc) (mdAt testSrc 2),
+   Core.Statement.check "x_cell_again" (.true Core.valueLoc) (mdAt testSrc 2),
    Core.Statement.set rId (v xId) (mdAt testSrc 3)]
 
 /-- The declarations before `Test`: the datatype. -/
@@ -195,7 +195,7 @@ private theorem checks : OneBlockChecks F optBlock (genBlock optBlock) :=
 
 /-- The table is Core's with the generated functions pushed under their names. -/
 private theorem F_eq :
-    F = (genBlock optBlock).toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory :=
+    F = (genBlock optBlock).toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory :=
   oneBlock_table sepPre_eq (genBlock_ok checks.ok)
 
 /-- **The facts about the function table** hold for `F` and the program. -/
@@ -212,9 +212,10 @@ private theorem intGtOp_consistent : Lambda.OpsConsistentR F Core.intGtOp :=
     (by simp [Lambda.intGtFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
 
+unseal Lambda.LExpr.fullyAnnotated in
 /-- `int.gt(x, 0)` is an expression the walk may read. -/
 private theorem gt0_ok : WalkExprOk F (gt0 xId) :=
-  ⟨.app (.app intGtOp_consistent .fvar) (.const rfl), by decide⟩
+  ⟨.app (.app intGtOp_consistent .read) (.const rfl), by decide⟩
 
 /-- The heap read `h[x] == Some(x)` is an expression the walk may read. -/
 private theorem cellE_ok : WalkExprOk F cellE :=
@@ -347,7 +348,7 @@ private theorem testOut_sep (H₀ : Strata.Util.Heap Int Lambda.SemValue) :
     exact of_decide_eq_true (Lambda.SemValue.ofBool_injective (Option.some.inj hev))
   · exact Core.Logic.Hoare.assume_eval π testParams _ _ _ _ _ (fun _ h => h.1)
       (fun _ hp _ => hp)
-  · exact Core.Logic.Hoare.assert_eval π testParams _ _ _ _ (fun _ h => h.1)
+  · exact Core.Logic.Hoare.check_eval π testParams _ _ _ _ (fun _ h => h.1)
       (fun ρ₀ _ => Core.eval_boolConst _ _ true)
   · refine Core.Logic.Hoare.set π testParams _ _ _ _ _ (fun ρ₀ σ' w hpre hev hup => ?_)
     obtain ⟨_, hnew, hrest⟩ := hup

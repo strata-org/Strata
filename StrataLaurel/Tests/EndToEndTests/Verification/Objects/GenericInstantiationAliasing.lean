@@ -34,9 +34,9 @@ procedure multipleInheritance()
   var y: Box<bool> := d;
   x#n := 1;
   y#n := 2;
-  assert x#n == 2;
-  assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#n == 2;
+  check x#n == 1
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -52,8 +52,8 @@ procedure twoTypeVariables<A, B>(x: Box<A>, y: Box<B>)
 {
   x#n := 1;
   y#n := 2;
-  assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#n == 1
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -69,13 +69,13 @@ procedure typeVariableField<A, B>(x: Box<A>, y: Box<B>, a: A, b: B)
 {
   x#v := a;
   y#v := b;
-  assert x#v == a
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#v == a
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
--- Parameters at two concrete instantiations are not assumed to be different objects, though no
--- composite here extends both.
+-- Parameters at two concrete instantiations are different objects when no composite extends both:
+-- the object at a reference has the one tag `new` recorded for it.
 #eval testLaurelVerification <|
 #strata
 program Laurel;
@@ -88,8 +88,7 @@ procedure twoInstantiations(x: Box<Item>, y: Box<int>)
 {
   x#n := 1;
   y#n := 2;
-  assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#n == 1
 };
 #end
 
@@ -113,8 +112,8 @@ procedure framedAcrossInstantiations<A>(x: Box<A>, y: Box<int>)
 {
   x#n := 1;
   setN(y);
-  assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check x#n == 1
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -131,8 +130,8 @@ procedure inheritedField<A, B>(x: Box<A>, y: Sub<B>)
 {
   x#n := 1;
   y#n := 2;
-  assert x#n == 1
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x#n == 1
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -157,7 +156,7 @@ procedure framedDisjoint(x: Box<int>, y: Box<int>)
 {
   x#n := 1;
   setN(y);
-  assert x#n == 1
+  check x#n == 1
 };
 #end
 
@@ -175,7 +174,7 @@ procedure separateAllocations()
   var y: Box<bool> := new Box<bool>;
   x#n := 1;
   y#n := 2;
-  assert x#n == 1
+  check x#n == 1
 };
 #end
 
@@ -189,7 +188,7 @@ composite Box<T> { var n: int }
 procedure isInstantiation(x: Box<int>)
   opaque
 {
-  assert x is Box<int>
+  check x is Box<int>
 };
 #end
 
@@ -233,8 +232,8 @@ procedure user(m: TotalMap int int8)
 procedure unconstrainedInstantiation(b: Box<int>)
   opaque
 {
-  assert b#v <= 127
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b#v <= 127
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -295,8 +294,8 @@ procedure boxedApart<S, T>(m: TotalMap int S, n: TotalMap int T, d: D<S, T>)
 //^^^^^^^^^^^^^^^ error: assertion does not hold
   var t: T := x#b;
 //^^^^^^^^^^^^^^^ error: assertion does not hold
-  assert false
-//^^^^^^^^^^^^ error: assertion does not hold
+  check false
+//^^^^^^^^^^^ error: assertion does not hold
 };
 procedure user(m: TotalMap int int8, n: TotalMap int big)
   opaque

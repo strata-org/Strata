@@ -41,7 +41,7 @@ procedure caller()
   var d: Container := new Container;
   var x: int := d#value;
   var b: bool := modifyContainerOpaque(c);
-  assert x == d#value // pass
+  check x == d#value // pass
 };
 
 // Commented out because
@@ -103,7 +103,7 @@ procedure multipleModifiesClausesCaller()
   var e: Container := new Container;
   var x: int := e#value;
   multipleModifiesClauses(c, d, e);
-  assert x == e#value // pass
+  check x == e#value // pass
 };
 
 procedure newObjectDoNotCountForModifies()
@@ -125,8 +125,8 @@ procedure modifiesWildcardBodilessCaller()
   var d: Container := new Container;
   var x: int := d#value;
   modifiesWildcardBodiless(c, d);
-  assert x == d#value // this should fail because modifies * means anything can change
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x == d#value // this should fail because modifies * means anything can change
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 procedure modifiesWildcardWithBody(c: Container, d: Container)
@@ -150,8 +150,8 @@ procedure modifiesWildcardAndSpecificCaller()
   var d: Container := new Container;
   var x: int := d#value;
   modifiesWildcardAndSpecific(c, d);
-  assert x == d#value // fails because modifies * subsumes modifies c
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check x == d#value // fails because modifies * subsumes modifies c
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -191,14 +191,14 @@ procedure fieldGranularCaller()
   var oldBBalance: int := b#balance;
   var ok: bool := deposit(a, 100);
   // Field-granular precision: the unmodified field of the modified object is preserved.
-  assert a#count == oldCount;
+  check a#count == oldCount;
   // Sibling object is fully preserved (object-granular frame already gave this).
-  assert b#count == oldBCount;
-  assert b#balance == oldBBalance;
+  check b#count == oldBCount;
+  check b#balance == oldBBalance;
   // The modified field may change -> not provable. This negative control proves
   // the frame is NOT vacuous: it does not silently preserve everything.
-  assert a#balance == oldBalance
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check a#balance == oldBalance
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -263,14 +263,14 @@ procedure crossTypeCaller()
   var oldB2y: int := b2#y;
   var ok: bool := bumpBox1X(b1);
   // Same object, other field: preserved (field granularity).
-  assert b1#y == oldB1y;
+  check b1#y == oldB1y;
   // Different type, SAME field name `x`: must be preserved (no cross-type leak).
-  assert b2#x == oldB2x;
+  check b2#x == oldB2x;
   // Different type, other field: preserved.
-  assert b2#y == oldB2y;
+  check b2#y == oldB2y;
   // Non-vacuity control: modified `b1#x` -> UNKNOWN.
-  assert b1#x == oldB1x
-//^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check b1#x == oldB1x
+//^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -301,12 +301,12 @@ procedure vacuityTrapCaller()
   var oldBCount: int := b#count;
   depositStub(a);
   // Unmodified field of the receiver: preserved (field granularity).
-  assert a#count == oldCount;
+  check a#count == oldCount;
   // Sibling object's field: preserved.
-  assert b#count == oldBCount;
+  check b#count == oldBCount;
   // The MODIFIED field may change -> UNKNOWN (non-vacuity).
-  assert a#balance == oldBalance
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check a#balance == oldBalance
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -340,12 +340,12 @@ procedure multiFieldCaller()
   var oldZ: int := t#z;
   writeXY(t);
   // Unframed field: preserved.
-  assert t#z == oldZ;
+  check t#z == oldZ;
   // Framed fields: may change -> UNKNOWN.
-  assert t#x == oldX;
-//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-  assert t#y == oldY
-//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check t#x == oldX;
+//^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check t#y == oldY
+//^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -384,15 +384,15 @@ procedure mixedCaller()
   var oldSw: int := s#w;
   mixedMod(o, p);
   // `p`'s OTHER field: preserved (field granularity on p#f).
-  assert p#g == oldPg;
+  check p#g == oldPg;
   // Sibling whole object: preserved.
-  assert s#w == oldSw;
+  check s#w == oldSw;
   // Whole-object entry `o`: any field may change -> UNKNOWN.
-  assert o#w == oldOw;
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check o#w == oldOw;
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   // Framed field `p#f`: may change -> UNKNOWN.
-  assert p#f == oldPf
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check p#f == oldPf
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -425,10 +425,10 @@ procedure inheritanceCaller()
   var oldDval: int := d#dval;
   bumpInherited(d);
   // Derived-only field: preserved (inherited field framed, not this one).
-  assert d#dval == oldDval;
+  check d#dval == oldDval;
   // Inherited framed field: may change -> UNKNOWN.
-  assert d#bval == oldBval
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check d#bval == oldBval
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 

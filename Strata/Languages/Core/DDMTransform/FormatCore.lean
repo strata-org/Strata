@@ -9,6 +9,7 @@ public import Strata.Languages.Core.DDMTransform.Grammar
 public import Strata.Languages.Core.DDMTransform.Bindings
 public import Strata.Languages.Core.DDMTransform.FracLit
 public import Strata.Languages.Core.Procedure
+public import Strata.DL.Lambda.TypeConstructor
 public import StrataDDM.Util.DecimalRat
 public import StrataDDM.Format
 public import Strata.Languages.Core.Factory
@@ -354,6 +355,14 @@ def lmonoTyToCoreType {M} [Inhabited M] (ty : Lambda.LMonoTy) :
   | .tcons "Set" [e] => do
     let ety ← lmonoTyToCoreType e
     pure (.Set default ety)
+  | .tcons "Heap" [] => pure (.Heap default)
+  | .tcons "Tag" [] => pure (.Tag default)
+  | .tcons "Ref" [] => pure (.Ref default)
+  | .tcons "Field" [t] => do
+    let tty ← lmonoTyToCoreType t
+    pure (.Field default tty)
+  | .tcons "FieldId" [] => pure (.FieldId default)
+  | .tcons "Locs" [] => pure (.Locs default)
   | .tcons "arrow" [a, b] => do
     let aty ← lmonoTyToCoreType a
     let bty ← lmonoTyToCoreType b
@@ -1093,7 +1102,7 @@ def lopToExpr {M} [Inhabited M]
 mutual
 /-- Convert `Lambda.LExpr` to Core `Expr` -/
 partial def lexprToExpr {M} [Inhabited M]
-    (e : Lambda.LExpr CoreLParams.mono) (qLevel : Nat)
+    (e : Core.CoreExpr) (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let ctx ← get
   match e with
@@ -1108,7 +1117,7 @@ partial def lexprToExpr {M} [Inhabited M]
     else
       ToCSTM.logError "lexprToExpr" "bvar index out of bounds" (toString idx)
       pure (.bvar default idx)
-  | .fvar _ id oty =>
+  | .read _ id oty =>
     -- We first look for Lambda .fvars in the boundVars context, before checking
     -- the freeVars context. Lambda .fvars can come from formals of a function
     -- or procedure (which are .bvars in DDM), but also from top-level
@@ -1176,7 +1185,7 @@ partial def lexprToExpr {M} [Inhabited M]
 
 /-- Extract trigger patterns from Lambda's trigger expression representation -/
 partial def extractTriggerPatterns {M} [Inhabited M]
-    (trigger : Lambda.LExpr CoreLParams.mono) (qLevel : Nat)
+    (trigger : Core.CoreExpr) (qLevel : Nat)
     : ToCSTM M (Array (CoreDDM.Expr M)) := do
   match trigger with
   | .bvar _ 0 => pure #[]  -- noTrigger
@@ -1191,9 +1200,9 @@ partial def extractTriggerPatterns {M} [Inhabited M]
       let groupExprs ← extractTriggerPatterns triggerExpr qLevel
       let restExprs ← extractTriggerPatterns rest qLevel
       pure (groupExprs ++ restExprs)
-    else do
-      ToCSTM.logError "extractTriggerPatterns" "unexpected trigger operation" name.name
-      pure #[]
+    else
+      -- A single trigger expression that applies an operator to two arguments.
+      return #[← lexprToExpr trigger qLevel]
   | .op _ name _ =>
     if name.name == "TriggerGroup.empty" ||
        name.name == "Triggers.empty" then
@@ -1210,7 +1219,7 @@ partial def extractTriggerPatterns {M} [Inhabited M]
     prettyName stored in the `abs` constructor as the bound variable name. -/
 partial def labsToExpr {M} [Inhabited M]
     (prettyName : String) (ty : Option Lambda.LMonoTy)
-    (body : Lambda.LExpr CoreLParams.mono) (qLevel : Nat)
+    (body : Core.CoreExpr) (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let varName := if prettyName.isEmpty then mkQuantVarName (qLevel - 1) else prettyName
   let name : Ann String M := ⟨default, varName⟩
@@ -1228,7 +1237,7 @@ partial def labsToExpr {M} [Inhabited M]
 partial def lquantToExpr {M} [Inhabited M]
     (qkind : Lambda.QuantifierKind) (prettyName : String)
     (ty : Option Lambda.LMonoTy)
-    (trigger : Lambda.LExpr CoreLParams.mono) (body : Lambda.LExpr CoreLParams.mono)
+    (trigger : Core.CoreExpr) (body : Core.CoreExpr)
     (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let varName := if prettyName.isEmpty then mkQuantVarName (qLevel - 1) else prettyName
@@ -1260,7 +1269,7 @@ partial def lquantToExpr {M} [Inhabited M]
   pure result
 
 partial def liteToExpr {M} [Inhabited M]
-    (c t f : Lambda.LExpr CoreLParams.mono)
+    (c t f : Core.CoreExpr)
     (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   let cExpr ← lexprToExpr c qLevel
@@ -1270,7 +1279,7 @@ partial def liteToExpr {M} [Inhabited M]
   pure (.if default ty cExpr tExpr fExpr)
 
 partial def leqToExpr {M} [Inhabited M]
-    (e1 e2 : Lambda.LExpr CoreLParams.mono)
+    (e1 e2 : Core.CoreExpr)
     (qLevel : Nat) :
     ToCSTM M (CoreDDM.Expr M) := do
   let e1Expr ← lexprToExpr e1 qLevel
@@ -1279,7 +1288,7 @@ partial def leqToExpr {M} [Inhabited M]
   pure (.equal default ty e1Expr e2Expr)
 
 partial def lappToExpr {M} [Inhabited M]
-    (e : Lambda.LExpr CoreLParams.mono)
+    (e : Core.CoreExpr)
     (qLevel : Nat)
     : ToCSTM M (CoreDDM.Expr M) := do
   if let some (inner, ty) := e.ascription? then
@@ -1369,10 +1378,20 @@ def metadataToAnn {M} [Inhabited M]
     let annEntries : Ann (Array (MetadataAnnEntry M)) M := ⟨default, entries⟩
     return ⟨default, some (.mdAnn default annEntries)⟩
 
+/-- The label `[l]: ` in CST form. The label `check`, whose name is a keyword, is written by
+    its own rule (`labelCheckWord`) so that it parses back. -/
+def cstLabel {M} [Inhabited M] (l : String) : Label M :=
+  if l == "check" then .labelCheckWord default else .label default ⟨default, l⟩
+
+/-- A block, goto or exit label in CST form. The label `check`, whose name is a keyword, is
+    written by its own rule (`labelNameCheck`) so that it parses back. -/
+def cstLabelName {M} [Inhabited M] (l : String) : LabelName M :=
+  if l == "check" then .labelNameCheck default else .labelNameIdent default ⟨default, l⟩
+
 /-- Convert preconditions to CST spec elements -/
 def precondsToSpecElts {M} [Inhabited M]
     (preconds : List (DL.Util.FuncPrecondition
-      (Lambda.LExpr CoreLParams.mono) CoreLParams.Metadata))
+      (Core.CoreExpr) CoreLParams.Metadata))
     : ToCSTM M (Ann (Array (SpecElt M)) M) := do
   let specElts ← preconds.toArray.mapM fun precond => do
     let labelAnn : Ann (Option (Label M)) M := ⟨default, none⟩
@@ -1396,14 +1415,14 @@ def mkTypeArgsAnn {M} [Inhabited M] (typeArgs : List String) : Ann (Option (Type
     with) an fvar matching `varName`. Returns `(indices, innerVal)` with indices
     in left-to-right order, or `none` if the expression is not this pattern. -/
 private def decomposeMapUpdate (baseOf : String → String) (varName : String)
-    (e : Lambda.LExpr CoreLParams.mono)
-    : Option (List (Lambda.LExpr CoreLParams.mono) × Lambda.LExpr CoreLParams.mono) :=
+    (e : Core.CoreExpr)
+    : Option (List (Core.CoreExpr) × Core.CoreExpr) :=
   let (head, args) := Lambda.getLFuncCall e
   match head, args with
   | .op _ opName _, [base, idx, val] =>
     if baseOf opName.name == "update" then
       match base with
-      | .fvar _ ident _ =>
+      | .read _ ident _ =>
         if ident.name == varName then some ([idx], val)
         else none
       | _ => none
@@ -1456,17 +1475,22 @@ partial def stmtToCST {M} [Inhabited M] (s : Core.Statement)
     let annotsAnn ← metadataToAnn md (← get).annFilter
     pure (.havoc_statement default annotsAnn nameAnn)
   | .assert label expr md => do
-    let labelAnn := ⟨default, some (.label default ⟨default, label⟩)⟩
+    let labelAnn := ⟨default, some (cstLabel label)⟩
     let exprCST ← lexprToExpr expr 0
     let annotsAnn ← metadataToAnn md (← get).annFilter
     pure (.assert default annotsAnn labelAnn exprCST)
+  | .check label expr md => do
+    let labelAnn := ⟨default, some (cstLabel label)⟩
+    let exprCST ← lexprToExpr expr 0
+    let annotsAnn ← metadataToAnn md (← get).annFilter
+    pure (.checkStmt default annotsAnn labelAnn exprCST)
   | .assume label expr md => do
-    let labelAnn := ⟨default, some (.label default ⟨default, label⟩)⟩
+    let labelAnn := ⟨default, some (cstLabel label)⟩
     let exprCST ← lexprToExpr expr 0
     let annotsAnn ← metadataToAnn md (← get).annFilter
     pure (.assume default annotsAnn labelAnn exprCST)
   | .cover label expr md => do
-    let labelAnn := ⟨default, some (.label default ⟨default, label⟩)⟩
+    let labelAnn := ⟨default, some (cstLabel label)⟩
     let exprCST ← lexprToExpr expr 0
     let annotsAnn ← metadataToAnn md (← get).annFilter
     pure (.cover default annotsAnn labelAnn exprCST)
@@ -1488,10 +1512,9 @@ partial def stmtToCST {M} [Inhabited M] (s : Core.Statement)
     let annotsAnn ← metadataToAnn md (← get).annFilter
     pure (.call_statement default annotsAnn pnameAnn callArgsAnn)
   | .block label stmts md => do
-    let labelAnn : Ann String M := ⟨default, label⟩
     let blockCST ← blockToCST stmts
     let annotsAnn ← metadataToAnn md (← get).annFilter
-    pure (.block_statement default annotsAnn labelAnn blockCST)
+    pure (.block_statement default annotsAnn (cstLabelName label) blockCST)
   | .ite cond thenb elseb md => do
     let thenCST ← blockToCST thenb
     let elseCST ← elseToCST elseb
@@ -1514,14 +1537,8 @@ partial def stmtToCST {M} [Inhabited M] (s : Core.Statement)
     | .nondet =>
       pure (.while_statement default annotsAnn (.condNondet default) measureCST invs bodyCST)
   | .exit label md => do
-    let labelAnn : Ann String M := ⟨default, label⟩
     let annotsAnn ← metadataToAnn md (← get).annFilter
-    pure (.exit_statement default annotsAnn labelAnn)
-  | .typeDecl tc md =>
-    let nameAnn : Ann String M := ⟨default, tc.name⟩
-    let args := typeConArgsToCST (M := M) tc
-    let annotsAnn ← metadataToAnn md (← get).annFilter
-    pure (.typeDecl_statement default annotsAnn nameAnn args)
+    pure (.exit_statement default annotsAnn (cstLabelName label))
 
 partial def blockToCST [Inhabited M] (stmts : List Core.Statement)
     : ToCSTM M (CoreDDM.Block M) := do
@@ -1539,7 +1556,7 @@ partial def elseToCST {M} [Inhabited M] (stmts : List Core.Statement)
     pure (.else1 default blockCST)
 
 partial def invariantsToCST {M} [Inhabited M]
-    (inv : List (String × Lambda.LExpr CoreLParams.mono)) : ToCSTM M (Invariants M) :=
+    (inv : List (String × Core.CoreExpr)) : ToCSTM M (Invariants M) :=
   match inv with
   | [] => pure (.nilInvariants default)
   | (label, expr) :: rest => do
@@ -1547,13 +1564,13 @@ partial def invariantsToCST {M} [Inhabited M]
     -- `some (.label …)`, matching how `assert` / `assume` labels are formatted.
     let labelAnn : Ann (Option (Label M)) M :=
       if label.isEmpty then ⟨default, none⟩
-      else ⟨default, some (.label default ⟨default, label⟩)⟩
+      else ⟨default, some (cstLabel label)⟩
     let exprCST ← lexprToExpr expr 0
     let restCST ← invariantsToCST rest
     pure (.consInvariants default labelAnn exprCST restCST)
 
 partial def measureToCST {M} [Inhabited M]
-    (measure : Option (Lambda.LExpr CoreLParams.mono)) :
+    (measure : Option (Core.CoreExpr)) :
     ToCSTM M (Ann (Option (Measure M)) M) := do
   match measure with
   | none => pure ⟨default, none⟩
@@ -1562,39 +1579,27 @@ partial def measureToCST {M} [Inhabited M]
     pure ⟨default, some (.measure_mk default exprCST)⟩
 end
 
-/-- The commands of a CFG block to print, and the two targets of its `goto a, b`
-transfer if it has one. The translator stores `goto a, b` as a trailing
-`init $__nondet_N` followed by `condGoto $__nondet_N a b`; that `init` is not
-part of the source block, so it is dropped. -/
-private def splitNondetGoto (cmds : List Core.Command)
-    (tr : Imperative.DetTransferCmd String Core.Expression) :
-    List Core.Command × Option (String × String) :=
-  match tr, cmds.getLast? with
-  | .condGoto (.fvar _ x _) lt lf _, some (.cmd (.init x' _ .nondet _)) =>
-    if x == x' && x.name.startsWith Core.nondetChoicePrefix then (cmds.dropLast, some (lt, lf))
-    else (cmds, none)
-  | _, _ => (cmds, none)
-
-/-- The CST form of a CFG block's transfer. `nondet` holds the targets of a
-`goto a, b` recovered by `splitNondetGoto`; otherwise `goto l` is stored as
-`condGoto true l l` and every other `condGoto` is a `branch`. -/
-private def transferToCST {M} [Inhabited M] (nondet : Option (String × String))
-    (tr : Imperative.DetTransferCmd String Core.Expression) : ToCSTM M (Transfer M) := do
-  match nondet, tr with
-  | some (a, b), _ => pure (.transfer_nondet_goto default ⟨default, a⟩ ⟨default, b⟩)
-  | none, .finish _ => pure (.transfer_return default)
-  | none, .condGoto c lt lf _ =>
+/-- The CST form of a CFG block's transfer: `goto l` is stored as `condGoto true l l`, every
+other `condGoto` is a `branch`, and `nondetGoto a b` is `goto a, b`. -/
+private def transferToCST {M} [Inhabited M]
+    (tr : Imperative.TransferCmd String Core.Expression) : ToCSTM M (Transfer M) := do
+  match tr with
+  | .finish _ => pure (.transfer_return default)
+  | .nondetGoto lt lf _ =>
+    pure (.transfer_nondet_goto default (cstLabelName lt) (cstLabelName lf))
+  | .condGoto c lt lf _ =>
     match c with
     | .const _ (.boolConst true) =>
-      if lt == lf then return .transfer_goto default ⟨default, lt⟩
-      pure (.transfer_cond_goto default (← lexprToExpr c 0) ⟨default, lt⟩ ⟨default, lf⟩)
-    | _ => pure (.transfer_cond_goto default (← lexprToExpr c 0) ⟨default, lt⟩ ⟨default, lf⟩)
+      if lt == lf then return .transfer_goto default (cstLabelName lt)
+      pure (.transfer_cond_goto default (← lexprToExpr c 0) (cstLabelName lt) (cstLabelName lf))
+    | _ =>
+      pure (.transfer_cond_goto default (← lexprToExpr c 0) (cstLabelName lt) (cstLabelName lf))
 
 /-- Convert a CFG body to CST. Every block's declarations stay in scope for the
 blocks printed after it, matching the left-to-right scoping of
 `cfg_blocks_cons` in the grammar. -/
 private def cfgBodyToCST {M} [Inhabited M]
-    (cfg : Imperative.CFG String (Imperative.DetBlock String Core.Command Core.Expression)) :
+    (cfg : Imperative.CFG String (Imperative.BasicBlock String Core.Command Core.Expression)) :
     ToCSTM M (CFGBody M) := do
   modify ToCSTContext.pushScope
   let mut blocks : Array (CFGBlock M) := #[]
@@ -1611,23 +1616,22 @@ private def cfgBodyToCST {M} [Inhabited M]
       | .allExcept ks => .allExcept (ks.erase inv)
       | .all => .all
     let annotsAnn ← metadataToAnn blk.md blockFilter
-    let (cmds, nondet) := splitNondetGoto blk.cmds blk.transfer
-    let cmdsCST ← cmds.toArray.mapM fun c => stmtToCST (Imperative.Stmt.cmd c)
-    let trCST ← transferToCST nondet blk.transfer
+    let cmdsCST ← blk.cmds.toArray.mapM fun c => stmtToCST (Imperative.Stmt.cmd c)
+    let trCST ← transferToCST blk.transfer
     let cmdsArg : CFGCmds M :=
       if cmdsCST.isEmpty then .cfg_cmds_nil default else .cfg_cmds default ⟨default, cmdsCST⟩
-    blocks := blocks.push (.cfg_block default annotsAnn ⟨default, lbl⟩ cmdsArg trCST)
+    blocks := blocks.push (.cfg_block default annotsAnn (cstLabelName lbl) cmdsArg trCST)
   modify ToCSTContext.popScope
   let blocksCST ← match blocks.back? with
     | none => do
       ToCSTM.logError "cfgBodyToCST" "CFG body has no blocks" cfg.entry
       pure (.cfg_blocks_one default
-        (.cfg_block default ⟨default, none⟩ ⟨default, cfg.entry⟩ (.cfg_cmds_nil default)
+        (.cfg_block default ⟨default, none⟩ (cstLabelName cfg.entry) (.cfg_cmds_nil default)
           (.transfer_return default)))
     | some last =>
       pure (blocks.pop.foldr (fun b acc => .cfg_blocks_cons default b acc)
         (.cfg_blocks_one default last))
-  pure (.cfg_body default ⟨default, cfg.entry⟩ blocksCST)
+  pure (.cfg_body default (cstLabelName cfg.entry) blocksCST)
 
 /-- Whether the types of the parameters `ps` read back in this order: the parser reads a
 parameter's type in the scope of the parameters declared before it, and `hides x ty` says whether
@@ -1778,7 +1782,7 @@ def procToCST {M} [Inhabited M] (proc : Core.Procedure)
   -- Add requires
   for (label, check) in proc.spec.preconditions.toList do
     let labelAnn : Ann (Option (Label M)) M :=
-      ⟨default, some (.label default ⟨default, label⟩)⟩
+      ⟨default, some (cstLabel label)⟩
     let freeAnn : Ann (Option (Free M)) M :=
       if check.attr == .Free then ⟨default, some (.free default)⟩
       else ⟨default, none⟩
@@ -1788,7 +1792,7 @@ def procToCST {M} [Inhabited M] (proc : Core.Procedure)
   -- Add ensures
   for (label, check) in proc.spec.postconditions.toList do
     let labelAnn : Ann (Option (Label M)) M :=
-      ⟨default, some (.label default ⟨default, label⟩)⟩
+      ⟨default, some (cstLabel label)⟩
     let freeAnn : Ann (Option (Free M)) M :=
       if check.attr == .Free then ⟨default, some (.free default)⟩
       else ⟨default, none⟩
@@ -1805,9 +1809,9 @@ def procToCST {M} [Inhabited M] (proc : Core.Procedure)
   let sepSpec? ← match SeparationSpec.separationBlock? proc.spec with
     | some (h, (lp, P), (lq, Q)) => do
       let reqSpec := SpecElt.requires_spec default
-        ⟨default, some (.label default ⟨default, lp⟩)⟩ notFree (← lexprToExpr P 0)
+        ⟨default, some (cstLabel lp)⟩ notFree (← lexprToExpr P 0)
       let ensSpec := SpecElt.ensures_spec default
-        ⟨default, some (.label default ⟨default, lq⟩)⟩ notFree (← lexprToExpr Q 0)
+        ⟨default, some (cstLabel lq)⟩ notFree (← lexprToExpr Q 0)
       pure (some (Spec.spec_separation_mk default ⟨default, h.toPretty⟩
         ⟨default, #[reqSpec, ensSpec]⟩))
     | none => pure none
@@ -1875,7 +1879,7 @@ private partial def extractNames (exprs : List Core.Expression.Expr) :
       let opNames := if name.name ∈ builtinFunctions then #[] else #[name.name]
       let tyNames := match ty with | some ty => extractFromType ty | none => #[]
       opNames ++ tyNames
-    | .fvar _ id ty =>
+    | .read _ id ty =>
       #[id.name] ++ (match ty with | some ty => extractFromType ty | none => #[])
     | .app _ f arg => extractFromExpr f ++ extractFromExpr arg
     | .abs _ _ _ body => extractFromExpr body

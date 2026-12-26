@@ -23,7 +23,14 @@ Expressions are built through the `PureExpr` typeclasses (`HasBoolOps`,
 language that instantiates them.
 
 The input is an acyclic CFG (loops are cut beforehand) of nondeterministic
-blocks: `goto ls` chooses among the successors `ls`, and `goto []` returns.
+blocks: `nondetGoto lt lf` chooses between `lt` and `lf` (a single successor when they are
+equal), and `finish` returns. Passification reads a block's successors off its transfer
+(`PBlock.succs`) and ignores any condition. A conditional jump would keep both successors with
+its guard dropped: sound, but the VCs could report failures on paths the guard rules out. So
+having no guard (`PCFG.AllGuardFree`) is a precision invariant, which no soundness theorem
+needs; `StructuredToPassiveCFG.convert` establishes it (`convert_allGuardFree`, its guards
+moved into the `assume`s of bridge blocks) and `splitCriticalEdges` keeps it
+(`split_allGuardFree`).
 
 1. *Passification* (`passify`): critical edges are split, then every write gets
    a fresh incarnation `x@n` (`x := e` becomes `assume x@n == e`, a havoc
@@ -48,21 +55,31 @@ variable {P : PureExpr}
 
 /-! ## Program shape -/
 
-/-- A passification block: a nondeterministic basic block over `Cmd P`. -/
-abbrev PBlock (P : PureExpr) := NondetBlock String (Cmd P) P
+/-- A passification block: a basic block over `Cmd P`. -/
+abbrev PBlock (P : PureExpr) := BasicBlock String (Cmd P) P
 
-/-- A passification CFG: `String`-labelled nondeterministic basic blocks, with
-    unique labels (`defObligations` rejects a repeated one). -/
+/-- A passification CFG: `String`-labelled basic blocks, with unique labels
+    (`defObligations` rejects a repeated one). It is as precise as its VCs claim when no transfer
+    has a guard (`PCFG.AllGuardFree`). -/
 abbrev PCFG (P : PureExpr) := CFG String (PBlock P)
+
+/-- No block of `p` has a guard (`BasicBlock.isGuardFree`): each returns or jumps
+    nondeterministically, so its successors are those passification reads. -/
+@[expose] def PCFG.AllGuardFree (p : PCFG P) : Prop := ∀ lb ∈ p.blocks, lb.2.isGuardFree
 
 /-- Successor labels of a block (`[]` denotes return). -/
 def PBlock.succs (b : PBlock P) : List String :=
   b.transfer.targets
 
-/-- Build a block from body commands and an explicit successor list. -/
-def mkBlock (cmds : List (Cmd P)) (succs : List String)
+/-- A block of the body commands `cmds` that jumps nondeterministically to `lt` or `lf`
+    (to `lt` alone when they are equal). -/
+def mkBlock (cmds : List (Cmd P)) (lt lf : String)
     (md : MetaData P := .empty) : PBlock P :=
-  { cmds := cmds, transfer := .goto succs md }
+  { cmds := cmds, transfer := .nondetGoto lt lf md }
+
+/-- A block of the body commands `cmds` that returns. -/
+def mkRetBlock (cmds : List (Cmd P)) (md : MetaData P := .empty) : PBlock P :=
+  { cmds := cmds, transfer := .finish md }
 
 /-! ## Graph structure -/
 
@@ -130,12 +147,12 @@ def splitCriticalEdges (p : PCFG P) : PCFG P := Id.run do
         if (preds.getD s []).length > 1 then
           let e := Strata.Name.freshName taken s!"$edge${l}${s}"
           taken := taken.insert e
-          extra := extra.push (e, mkBlock [] [s])
+          extra := extra.push (e, mkBlock [] s s)
           newSuccs := newSuccs.push e
         else
           newSuccs := newSuccs.push s
-      let md := match b.transfer with | .goto _ md => md
-      blocks := (blocks.push (l, { b with transfer := .goto newSuccs.toList md })) ++ extra
+      blocks := (blocks.push (l, { b with transfer := b.transfer.withTargets newSuccs.toList }))
+        ++ extra
   return { p with blocks := blocks.toList }
 
 /-! ## Incarnations
@@ -307,13 +324,18 @@ def processCmd [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubs
     Cmd P → (Nat × IncMap P × List (Cmd P) × Inlined P)
   | .assert l e md =>
     (counter, m, [ Cmd.assert l (renameExpr nm tys m e) (withVarsAt nm m md) ], #[])
+  | .check l e md =>
+    (counter, m, [ Cmd.check l (renameExpr nm tys m e) (withVarsAt nm m md) ], #[])
   | .assume l e md => (counter, m, [ Cmd.assume l (renameExpr nm tys m e) md ], #[])
   | .cover  l e md =>
     (counter, m, [ Cmd.cover  l (renameExpr nm tys m e) (withVarsAt nm m md) ], #[])
   | .init x _ty rhs md =>
     let (counter', m', cs, ds) := processWrite nm tys inline counter m x rhs md
     (counter', { m' with declAt := m'.declAt.insert (toString x) (incGet m' x) }, cs, ds)
-  | .set  x rhs md     => processWrite nm tys inline counter m x rhs md
+  | .set  loc rhs md   =>
+    match P.toIdent? loc with
+    | some x => processWrite nm tys inline counter m x rhs md
+    | none => (counter, m, [], #[])
 
 def processCmds [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubstFvar P]
     [HasBool P] [HasInt P] [HasIntOps P]
@@ -336,6 +358,7 @@ def substInlined [ToString P.Ident] [HasFvars P] [HasSubstFvar P]
 def Cmd.substInlined [ToString P.Ident] [HasFvars P] [HasSubstFvar P]
     (sm : Std.HashMap String P.Expr) : Cmd P → Cmd P
   | .assert l e md => .assert l (PassiveVCGen.substInlined sm e) md
+  | .check l e md => .check l (PassiveVCGen.substInlined sm e) md
   | .assume l e md => .assume l (PassiveVCGen.substInlined sm e) md
   | .cover  l e md => .cover  l (PassiveVCGen.substInlined sm e) md
   | c => c
@@ -403,6 +426,29 @@ structure PState (P : PureExpr) where
   /-- The inlined definitions, in order, and by the name of their incarnation. -/
   inlined  : Inlined P := #[]
   inlinedDefs : Std.HashMap String P.Expr := {}
+  /-- Each processed block's nondeterministic writes (`blockChoices`). -/
+  choices  : Std.HashMap String (Array (P.Ident × Nat)) := {}
+
+/-- The nondeterministic writes of a block's commands (`init x := *`, `x := *`), in order, each
+    with the incarnation passification allocates it when the block starts at incarnation
+    counter `counter`: every write allocates one (`processWrite`), and nothing else does. A havoc
+    emits no passive command, so this is the only record of which incarnation holds the value a
+    run chooses there, which a counterexample of the passive program needs to be replayed on
+    the program before passification. -/
+def blockChoices (counter : Nat) (cmds : List (Cmd P)) : Array (P.Ident × Nat) :=
+  (cmds.foldl (init := (counter, (#[] : Array (P.Ident × Nat)))) fun (c, acc) cmd =>
+    match cmd with
+    | .init x _ .nondet _ => (c + 1, acc.push (x, c))
+    | .set loc .nondet _ =>
+      match P.toIdent? loc with
+      | some x => (c + 1, acc.push (x, c))
+      | none => (c, acc)
+    | .init .. => (c + 1, acc)
+    | .set loc _ _ =>
+      match P.toIdent? loc with
+      | some _ => (c + 1, acc)
+      | none => (c, acc)
+    | _ => (c, acc)).2
 
 /-- Passify one block (`label`), given the state of the blocks before it: take its
     entry map from its predecessors (joining several as described above, and
@@ -490,7 +536,8 @@ def passifyLabel [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSu
       counters := st.counters.insert label counter'
       bodies   := bodies.insert label ((bodies.getD label #[]) ++ marks ++ body.toArray)
       inlined  := st.inlined ++ defs
-      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs }
+      inlinedDefs := defs.foldl (fun m (v, e) => m.insert (toString v) e) st.inlinedDefs
+      choices  := st.choices.insert label (blockChoices counter b.cmds) }
 
 /-- What `passifyWith` returns: the passive CFG and the graph structure computed on the
     way, which `defObligations` reads again. -/
@@ -504,6 +551,9 @@ structure Passified (P : PureExpr) where
   preds : Std.HashMap String (List String)
   /-- The immediate dominator of each block of `cfg`. -/
   idom : Std.HashMap String String
+  /-- The nondeterministic writes of each block of `cfg`, in order, with the incarnation each
+      allocates (`blockChoices`). -/
+  choices : Std.HashMap String (Array (P.Ident × Nat)) := {}
 
 /-- `passifyWith` without its checks: on a CFG with a cycle or a repeated label
     the order is not topological and the result is wrong, so only `passifyWith`
@@ -530,7 +580,7 @@ private def passifyUnchecked [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFva
   { cfg := { entry := p.entry,
              blocks := order.filterMap fun l => (blocks.get? l).map fun b =>
                (l, { b with cmds := body l }) },
-    order, preds, idom }
+    order, preds, idom, choices := st.choices }
 
 /-- `passify`, also returning the graph structure it computed, for a caller that
     needs it again (`defObligations`). Fails if two blocks share a label, or if a
@@ -565,19 +615,20 @@ def passify [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubstFv
 
 /-! ## Predicate transformers on passive commands
 
-After passification a body has only `assert`, `assume` and `cover` (writes have
+After passification a body has only `assert`, `check`, `assume` and `cover` (writes have
 become `assume`s or vanished). The transformers of the paper (its equations
-4–6):
+4–6), with a `check` read as an `assert`:
 
     wp (assume ψ) β = ψ ⇒ β        sp (assume ψ) α = α ∧ ψ
     wp (assert ψ) β = ψ ∧ β        sp (assert ψ) α = α ∧ ψ
+    wp (check ψ) β = ψ ∧ β         sp (check ψ) α = α ∧ ψ
 
 A `cover` constrains neither. -/
 
 def wpCmd [HasBoolOps P] : Cmd P → P.Expr → P.Expr
-  | .assert _ e _, β => HasBoolOps.and e β
+  | .assert _ e _, β | .check _ e _, β => HasBoolOps.and e β
   | .assume _ e _, β => HasBoolOps.imp e β
-  | _,             β => β
+  | .cover .., β | .init .., β | .set .., β => β
 
 /-- Weakest precondition of a command list for postcondition `β`. -/
 def wp [HasBoolOps P] : List (Cmd P) → P.Expr → P.Expr
@@ -585,9 +636,9 @@ def wp [HasBoolOps P] : List (Cmd P) → P.Expr → P.Expr
   | c :: cs, β => wpCmd c (wp cs β)
 
 def spCmd [HasBoolOps P] (α : P.Expr) : Cmd P → P.Expr
-  | .assert _ e _ => HasBoolOps.and α e
+  | .assert _ e _ | .check _ e _ => HasBoolOps.and α e
   | .assume _ e _ => HasBoolOps.and α e
-  | _             => α
+  | .cover .. | .init .. | .set .. => α
 
 /-- Strongest postcondition of a command list for precondition `α`. -/
 def sp [HasBoolOps P] (α : P.Expr) : List (Cmd P) → P.Expr
@@ -636,14 +687,14 @@ def vcWp [HasBool P] [HasBoolOps P] (p : PCFG P) : P.Expr := Id.run do
     pre := pre.insert label (wp ((b.map (·.cmds)).getD []) β)
   return (pre.get? p.entry).getD HasBool.tt
 
-/-- The obligations `α' ⇒ ψ` of a block's assertions, `α'` threaded from `α`. -/
+/-- The obligations `α' ⇒ ψ` of a block's assertions and checks, `α'` threaded from `α`. -/
 def assertObligations [HasBoolOps P] (α : P.Expr) : List (Cmd P) → List P.Expr
   | []      => []
   | c :: cs =>
     let rest := assertObligations (spCmd α c) cs
     match c with
-    | .assert _ ψ _ => HasBoolOps.imp α ψ :: rest
-    | _             => rest
+    | .assert _ ψ _ | .check _ ψ _ => HasBoolOps.imp α ψ :: rest
+    | .assume .. | .cover .. | .init .. | .set .. => rest
 
 /-- `sp`: the conjunction of the assertions' obligations. -/
 def vcSp [HasBool P] [HasBoolOps P] (p : PCFG P) : P.Expr := Id.run do
@@ -674,9 +725,9 @@ def vc [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [HasSubstFvar P]
 
 /-! ## Per-obligation verification conditions in definitional form
 
-`defObligations` gives one obligation per `assert` and per `cover` of the CFG.
-Every assertion is checked on its own: the other assertions are neither assumed
-nor checked in its obligation, so a precondition below is exactly the condition
+`defObligations` gives one obligation per `assert`, per `check` and per `cover` of the CFG.
+Every assertion (an `assert` or a `check`) is checked on its own: the other assertions are
+neither assumed nor checked in its obligation, so a precondition below is exactly the condition
 of reaching a command.
 
 Every block predicate is a named Boolean definition (`DefVC.defs`) that refers to
@@ -739,19 +790,21 @@ def vcDefName [HasIdent P] (nm : Naming) (tag : String) (k : Nat) : P.Ident :=
   HasIdent.ident (P := P) s!"{nm.defPrefix}{tag}_{k}"
 
 /-- The weakest precondition of a block for postcondition `β` with every
-    assertion skipped. -/
+    assertion (`assert` or `check`) skipped. -/
 def wpAssumes [HasBoolOps P] : List (Cmd P) → P.Expr → P.Expr
   | [],                    β => β
   | .assume _ e _ :: cs,   β => HasBoolOps.imp e (wpAssumes cs β)
-  | _ :: cs,               β => wpAssumes cs β
+  | .assert .. :: cs, β | .check .. :: cs, β | .cover .. :: cs, β | .init .. :: cs, β
+  | .set .. :: cs, β => wpAssumes cs β
 
-/-- The weakest precondition of a block when only its `idx`-th assertion is
-    checked: its assumptions before that assertion, then its condition. -/
+/-- The weakest precondition of a block when only its `idx`-th assertion (an `assert` or a
+    `check`) is checked: its assumptions before that assertion, then its condition. -/
 def wpToTarget [HasBool P] [HasBoolOps P] (idx : Nat) : List (Cmd P) → Nat → P.Expr
   | [],                    _   => HasBool.tt
   | .assume _ e _ :: cs,   cur => HasBoolOps.imp e (wpToTarget idx cs cur)
-  | .assert _ ψ _ :: cs,   cur => if cur == idx then ψ else wpToTarget idx cs (cur + 1)
-  | _ :: cs,               cur => wpToTarget idx cs cur
+  | .assert _ ψ _ :: cs,   cur | .check _ ψ _ :: cs, cur =>
+    if cur == idx then ψ else wpToTarget idx cs (cur + 1)
+  | .cover .. :: cs, cur | .init .. :: cs, cur | .set .. :: cs, cur => wpToTarget idx cs cur
 
 /-- The blocks that can reach `target` (target included), by a backward search
     over `preds`. -/
@@ -820,11 +873,11 @@ def defObligations [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [Has
         facts := boolVar fName
         let key := labelKey l
         if !key.isEmpty then labels := labels.insert key
-      | .assert .. | .cover .. =>
+      | .assert .. | .check .. | .cover .. =>
         let ls := labels.toList.toArray.qsort (· < ·) |>.toList
         atCmd := atCmd.insert (label, i) (facts, pre, ls)
         i := i + 1
-      | _ => pure ()
+      | .init .. | .set .. => pure ()
     preEnd := preEnd.insert label pre
     factsEnd := factsEnd.insert label facts
     labelsEnd := labelsEnd.insert label labels
@@ -835,7 +888,9 @@ def defObligations [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [Has
     let revOrder := order.reverse
     for tgt in order do
       let tgtCmds := ((qBlocks.get? tgt).map (·.cmds)).getD []
-      if !tgtCmds.any (fun c => match c with | .assert .. => true | _ => false) then
+      if !tgtCmds.any (fun c => match c with
+          | .assert .. | .check .. => true
+          | .assume .. | .cover .. | .init .. | .set .. => false) then
         continue
       -- The blocks that can reach `tgt`, in reverse topological order.
       let anc := ancestorsOf qPreds tgt
@@ -844,7 +899,7 @@ def defObligations [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [Has
       let mut assertIdx := 0
       for c in tgtCmds do
         match c with
-        | .assert .. =>
+        | .assert .. | .check .. =>
           let mut w : Std.HashMap String P.Expr := {}
           let mut wDefs : Array (P.Ident × P.Expr) := #[]
           for l in ancOrder do
@@ -862,7 +917,7 @@ def defObligations [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [Has
           i := i + 1
           assertIdx := assertIdx + 1
         | .cover .. => i := i + 1
-        | _ => pure ()
+        | .assume .. | .init .. | .set .. => pure ()
   -- The obligations, in the input's block order. A block of `p` that passification
   -- kept is found in `q` under its label (critical-edge splitting only adds blocks).
   let mut obs : Array (DefObligation P) := #[]
@@ -872,8 +927,10 @@ def defObligations [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [Has
       let mut i := 0
       for c in qb.cmds do
         match c with
-        | .assert l ψ md | .cover l ψ md =>
-          let isCover := match c with | .cover .. => true | _ => false
+        | .assert l ψ md | .check l ψ md | .cover l ψ md =>
+          let isCover := match c with
+            | .cover .. => true
+            | .assert .. | .check .. | .assume .. | .init .. | .set .. => false
           -- Every command of a reachable block was recorded above; a miss would give a
           -- cover a precondition of `⊤`, so it is an error rather than a default.
           let some (facts, pre, ls) := atCmd.get? (label, i)
@@ -883,18 +940,18 @@ def defObligations [ToString P.Ident] [HasIdent P] [HasFvar P] [HasFvars P] [Has
           obs := obs.push { label := l, md, isCover, facts, pre, goal, goalDefs,
                             assumeLabels := ls }
           i := i + 1
-        | _ => pure ()
+        | .assume .. | .init .. | .set .. => pure ()
     | none =>
       -- Not reachable from the entry.
       for c in b.cmds do
         match c with
-        | .assert l _ md =>
+        | .assert l _ md | .check l _ md =>
           obs := obs.push { label := l, md, isCover := false, facts := HasBool.tt,
                             pre := HasBool.ff, goal := HasBool.tt, assumeLabels := [] }
         | .cover l _ md =>
           obs := obs.push { label := l, md, isCover := true, facts := HasBool.tt,
                             pre := HasBool.ff, goal := HasBool.tt, assumeLabels := [] }
-        | _ => pure ()
+        | .assume .. | .init .. | .set .. => pure ()
   return { defs := defs.toList, obligations := obs.toList }
 
 end -- public section

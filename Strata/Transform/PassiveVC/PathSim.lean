@@ -784,13 +784,14 @@ theorem SmSat.assumes {cs : List (Cmd Expression)} (h : AssumesHold F σ cs) :
     simp only [Cmd.substInlined, Cmd.assume.injEq] at he
     obtain ⟨rfl, rfl, rfl⟩ := he
     exact (hsm.eval hσ e').trans (h _ _ _ hc)
-  | init | set | assert | cover => simp [Cmd.substInlined] at he
+  | init | set | assert | check | cover => simp [Cmd.substInlined] at he
 
 /-- Substituting the inlined definitions keeps a check failing. -/
 private theorem SmSat.checkFails {c : Cmd Expression} (h : CheckFails F σ c) :
     CheckFails F σ (Cmd.substInlined sm c) := by
   cases c with
   | assert l e md => exact (hsm.eval hσ e).trans h
+  | check l e md => exact (hsm.eval hσ e).trans h
   | cover l e md => exact (hsm.eval hσ e).trans h
   | init | set | assume => exact h.elim
 
@@ -802,6 +803,7 @@ theorem CheckImgOf.subst {nm : Naming} {m : IncMap Expression} {ev : Imperative.
     CheckImgOf nm m ev (Cmd.substInlined sm c) := by
   cases ev with
   | assert a => obtain ⟨e', rfl⟩ := h; exact ⟨_, rfl⟩
+  | check a => obtain ⟨e', rfl⟩ := h; exact ⟨_, rfl⟩
   | cover a => obtain ⟨e', rfl⟩ := h; exact ⟨_, rfl⟩
   | assume => exact h.elim
 

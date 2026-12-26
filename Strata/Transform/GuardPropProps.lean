@@ -202,7 +202,8 @@ theorem walk_gate [LawfulHasFvars P] (hS : GuardFwdSynLaws P) (hP : GuardPropSyn
     refine (ih hp _ _ _ hd.2 hf.2 ?_).imp (⟨hd.1, ·⟩) (⟨hf.1, ·⟩)
     exact scopeOK_insert hs (Bool.eq_false_iff.2 hd.1.2) (fun _ h => by cases h)
       fun z hz => by simp [hz]
-  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih =>
+  case case3 l e md rest ih | case4 l e md rest ih | case5 l e md rest ih
+    | case7 l e md rest ih =>
     obtain ⟨⟨hfv, hops⟩, hrest⟩ := hd
     have he' := rwG_ok hS hP hs st.scope.size st.facts e ⟨hfv, hf.1, hops⟩
     refine (ih hp _ _ _ hrest hf.2 ?_).imp (⟨⟨he'.1, he'.2.2⟩, ·⟩) (⟨he'.2.1, ·⟩)

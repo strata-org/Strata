@@ -114,7 +114,7 @@ theorem runInterpCFG_callComplete_follows {l : Type} [BEq l] (obs : InterpObs P 
     (n : Nat) {start : ICFGConfig l (CmdExt P) P} {o : List P.Val}
     {y : CFGConfig l (CmdExt P) P × List P.Val} {evs : List (Event P)}
     (hden : start.Denoting F)
-    (hrun : ReflTransTrace (OracleCFGStepE (OracleCmdAt π n)) (start.abs F, o) evs y)
+    (hrun : ReflTransTrace (OracleCFGStepE (ChoiceRecord.top _) (OracleCmdAt π n)) (start.abs F, o) evs y)
     (hdone : y.1.Done) (hq : ∀ ev ∈ evs, Q ev) (st : obs.St) (hst : Pending st o) :
     ∃ f0 st', ∃ y1 : ICFGConfig l (CmdExt P) P, y1.Denotes F y.1 ∧
       (∀ fuel d, f0 ≤ fuel → f0 ≤ d →
@@ -127,7 +127,10 @@ theorem runInterpCFG_callComplete_follows {l : Type} [BEq l] (obs : InterpObs P 
         ⟨σ, InterpLang.rfactory F⟩ c σ' evs o o' ⟨hσ, rfl⟩ hc hq st hst).imp
         fun _ ⟨σi, s', hσi, hdi, hs, hp, ht⟩ => ⟨s', σi, hσi, hdi, fun i _ k hi _ hk =>
           storeStep_of_stepInterp obs cfgr π (hs i k k hi hk hk), hp, ht⟩)
-    hMono hden hrun hdone hq st hst).imp
+    hMono (R := fun _ _ _ _ => True)
+    (fun σ b o st hσ _ hp => hf.jump σ b o st hσ
+      (by cases b <;> simp [(hbool _ _).1, (hbool _ _).2]) hp)
+    hden hrun hdone hq st hst).imp
     fun _ ⟨st', y1, hy, h, hp, ht⟩ => ⟨st', y1, hy, fun fuel d hfu hd => h d fuel fuel hd hfu hfu,
       hp, ht⟩
 
@@ -191,7 +194,7 @@ theorem cfg_replayRun_complete {l : Type} [BEq l]
     (hcfg : cfg.interruptOn = fun _ => none) (hMono : BoundedEvalMono P) (n : Nat)
     {start : ICFGConfig l (CmdExt P) P} {final : CFGConfig l (CmdExt P) P}
     {evs : List (Event P)} {cs : List P.Val} (hden : start.Denoting F)
-    (hrun : ReflTransTrace (OracleCFGStepE (OracleCmdAt π n)) (start.abs F, cs) evs (final, []))
+    (hrun : ReflTransTrace (OracleCFGStepE (ChoiceRecord.top _) (OracleCmdAt π n)) (start.abs F, cs) evs (final, []))
     (hdone : final.Done) (st : ReplayState P) (rs : List P.Expr)
     (hpre : rs <+: st.remaining) (hrs : OracleWitness F rs cs)
     (hty : OracleTyped F (ChoiceRecord.typed P) rs cs) :

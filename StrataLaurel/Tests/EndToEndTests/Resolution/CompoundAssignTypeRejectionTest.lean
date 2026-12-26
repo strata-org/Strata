@@ -101,12 +101,12 @@ constrained nat = v: int where v >= 0 witness 0
 procedure addReal() opaque {
   var r: real := 1.0;
   r += 1.0;
-  assert r == 2.0
+  check r == 2.0
 };
 procedure addNat() opaque {
   var n: nat := 1;
   n += 2;
-  assert n == 3
+  check n == 3
 };
 #end
 

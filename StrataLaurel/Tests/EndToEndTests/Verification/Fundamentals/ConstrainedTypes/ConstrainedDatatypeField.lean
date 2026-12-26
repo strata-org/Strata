@@ -30,7 +30,7 @@ procedure fieldRoundTrips()
   opaque
 {
   var b: Cell := MkCell(5);
-  assert Cell..val(b) == 5
+  check Cell..val(b) == 5
 };
 
 // And a false assertion is genuinely caught (not vacuously passed).
@@ -38,8 +38,8 @@ procedure falseAssertionIsCaught()
   opaque
 {
   var b: Cell := MkCell(5);
-  assert Cell..val(b) == 999
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check Cell..val(b) == 999
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -64,7 +64,7 @@ procedure wrappedFieldValueIsModelled(m: TotalMap int32 string)
   opaque
 {
   var b: Boxed := MkBoxed(update(m, 5, "hi"));
-  assert select(Boxed..m(b), 5) == "hi"
+  check select(Boxed..m(b), 5) == "hi"
 };
 
 // And a false assertion about the map entry fails (not vacuously passed),
@@ -73,7 +73,7 @@ procedure falseWrappedAssertionIsCaught(m: TotalMap int32 string)
   opaque
 {
   var b: Boxed := MkBoxed(update(m, 5, "hi"));
-  assert select(Boxed..m(b), 5) == "bye"
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check select(Boxed..m(b), 5) == "bye"
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

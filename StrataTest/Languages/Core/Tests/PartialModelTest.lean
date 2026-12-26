@@ -27,7 +27,7 @@ private def twoVars :=
 #strata
 program Core;
 procedure p (x : int, y : int) {
-  assert [sum]: int.gt(int.add(x, y), 0);
+  check [sum]: int.gt(int.add(x, y), 0);
 };
 #end
 
@@ -155,7 +155,7 @@ program Core;
 procedure p () {
   var x : int;
   var y : int;
-  assert [sum]: int.gt(int.add(x, y), 0);
+  check [sum]: int.gt(int.add(x, y), 0);
 };
 #end
 
@@ -189,7 +189,7 @@ private def realVar :=
 #strata
 program Core;
 procedure q (r : real) {
-  assert [a2]: real.ge(r, real.neg(1.5));
+  check [a2]: real.ge(r, real.neg(1.5));
 };
 #end
 

@@ -20,35 +20,57 @@ open LTy.Syntax
 
 /--
 info: app () (absUntyped () (bvar () 0))
-  (const () (LConst.intConst (Int.ofNat 5))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (const ()
+    (LConst.intConst
+      (Int.ofNat
+        5))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (Identifier { Metadata := Unit, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check esM[((λ %0) #5)]
 
 /--
 info: app () (abs () "" (some (LMonoTy.tcons "bool" [])) (bvar () 0))
-  (const () (LConst.boolConst true)) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (const ()
+    (LConst.boolConst
+      true)) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (Identifier { Metadata := Unit, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check esM[((λ (bool): %0) #true)]
 
 /--
 info: allUntyped ()
-  (eq () (bvar () 0) (const () (LConst.intConst (Int.ofNat 5)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (eq () (bvar () 0)
+    (const ()
+      (LConst.intConst
+        (Int.ofNat
+          5)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (Identifier { Metadata := Unit, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check esM[(∀ %0 == #5)]
 
 /--
 info: existUntyped ()
-  (eq () (bvar () 0) (const () (LConst.intConst (Int.ofNat 5)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (eq () (bvar () 0)
+    (const ()
+      (LConst.intConst
+        (Int.ofNat
+          5)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (Identifier { Metadata := Unit, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check esM[(∃ %0 == #5)]
 
 /--
 info: exist () "" (some (LMonoTy.tcons "int" []))
-  (eq () (bvar () 0) (const () (LConst.intConst (Int.ofNat 5)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (eq () (bvar () 0)
+    (const ()
+      (LConst.intConst
+        (Int.ofNat
+          5)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (Identifier { Metadata := Unit, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check esM[(∃ (int): %0 == #5)]
@@ -61,8 +83,11 @@ error: the string literal "«𰀀»" has a code point at or above 0x30000, outsi
 #check esM[#«𰀀»]
 
 /--
-info: fvar () { name := "x", metadata := () }
-  (some (LMonoTy.tcons "bool" [])) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+info: read () { name := "x", metadata := () }
+  (some
+    (LMonoTy.tcons "bool"
+      [])) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (Identifier { Metadata := Unit, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check esM[(x : bool)]
@@ -99,7 +124,9 @@ info: all () "" (some (LMonoTy.tcons "Map" [LMonoTy.ftvar "k", LMonoTy.ftvar "v"
                 (bvar () 1))
               (bvar () 0)))
           (bvar () 1))
-        (bvar () 0)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+        (bvar ()
+          0)))) : LExpr { Metadata := Unit, IDMeta := Unit }.mono
+  (Identifier { Metadata := Unit, IDMeta := Unit }.mono.base.IDMeta)
 -/
 #guard_msgs in
 #check
@@ -114,21 +141,31 @@ info: all () "" (some (LMonoTy.tcons "Map" [LMonoTy.ftvar "k", LMonoTy.ftvar "v"
 open LExpr.Syntax
 
 /--
-info: const () (LConst.intConst (Int.ofNat 5)) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+info: const ()
+  (LConst.intConst
+    (Int.ofNat
+      5)) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check es[#5]
 
 /--
 info: app () (absUntyped () (bvar () 0))
-  (const () (LConst.intConst (Int.ofNat 5))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (const ()
+    (LConst.intConst
+      (Int.ofNat
+        5))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check es[((λ %0) #5)]
 
 /--
 info: app () (abs () "" (some (LTy.forAll [] (LMonoTy.tcons "bool" []))) (bvar () 0))
-  (boolConst () true) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (boolConst ()
+    true) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check es[((λ (bool): %0) #true)]
@@ -137,7 +174,10 @@ info: app () (abs () "" (some (LTy.forAll [] (LMonoTy.tcons "bool" []))) (bvar (
 info: allUntyped ()
   (eq () (bvar () 0)
     (const ()
-      (LConst.intConst (Int.ofNat 5)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+      (LConst.intConst
+        (Int.ofNat
+          5)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check es[(∀ %0 == #5)]
@@ -146,7 +186,10 @@ info: allUntyped ()
 info: existUntyped ()
   (eq () (bvar () 0)
     (const ()
-      (LConst.intConst (Int.ofNat 5)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+      (LConst.intConst
+        (Int.ofNat
+          5)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check es[(∃ %0 == #5)]
@@ -155,15 +198,21 @@ info: existUntyped ()
 info: exist () "" (some (LTy.forAll [] (LMonoTy.tcons "int" [])))
   (eq () (bvar () 0)
     (const ()
-      (LConst.intConst (Int.ofNat 5)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+      (LConst.intConst
+        (Int.ofNat
+          5)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check es[(∃ (int): %0 == #5)]
 
 /--
-info: fvar () { name := "x", metadata := () }
+info: read () { name := "x", metadata := () }
   (some
-    (LTy.forAll [] (LMonoTy.tcons "bool" []))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+    (LTy.forAll []
+      (LMonoTy.tcons "bool"
+        []))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check es[(x : bool)]
@@ -202,7 +251,9 @@ info: all () "" (some (LTy.forAll [] (LMonoTy.tcons "Map" [LMonoTy.ftvar "k", LM
                 (bvar () 1))
               (bvar () 0)))
           (bvar () 1))
-        (bvar () 0)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+        (bvar ()
+          0)))) : LExpr { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }
+  (Identifier { base := { Metadata := Unit, IDMeta := Unit }, TypeType := LTy }.base.IDMeta)
 -/
 #guard_msgs in
 #check

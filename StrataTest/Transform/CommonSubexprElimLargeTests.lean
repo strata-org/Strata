@@ -202,7 +202,7 @@ procedure stress (inout $heap : Heap)
     var $cp_25 : Composite := c11;
     $heap := modifyOne$asFunction($heap, $cp_25);
     assume [|assume(1658)|]: modifyOne$post0($cp_24, $cp_25, $heap);
-    assert [|assert(2119)|]: x == Box..intVal!(readField($heap, target, Container.value));
+    check [|assert(2119)|]: x == Box..intVal!(readField($heap, target, Container.value));
   }
 };
 #end
@@ -256,7 +256,7 @@ private def branchesProg (n : Nat) : String := Id.run do
   lines := lines.push "  done: {"
   for i in [0:n] do
     lines := lines.push s!"    if (x == {i}) \{ assume [a{i}]: int.ge(int.add(y, {i}), 0); \
-      r := y; assert [b{i}]: r == y; exit done; }"
+      r := y; check [b{i}]: r == y; exit done; }"
   lines := lines ++ #["    r := y;", "  }", "};"]
   return "\n".intercalate lines.toList
 

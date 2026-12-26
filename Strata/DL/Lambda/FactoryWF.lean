@@ -48,43 +48,43 @@ structure LFuncWF {T : LExprParams} (f : LFunc T) extends
     ∀ fn md opTy args res, f.concreteEval = .some fn
       → fn md opTy args = .some res
       → args.length = f.inputs.length := by
-    intro fn _ _ _ _ hfn; simp [LFunc.concreteEval] at hfn
+    intro fn _ _ _ _ hfn; simp [LFuncG.concreteEval] at hfn
   /-- body and concreteEval cannot exist at once. -/
   body_or_concreteEval :
-    ¬ (f.concreteEval.isSome ∧ f.body.isSome) := by simp [LFunc.concreteEval]
+    ¬ (f.concreteEval.isSome ∧ f.body.isSome) := by simp [LFuncG.concreteEval]
   /-- `concreteEval` is metadata-insensitive: it produces
       `eraseMetadata`-equivalent results for `eraseMetadata`-equivalent
       arguments, regardless of the metadata parameter. -/
   concreteEval_eraseMetadata :
     ∀ ceval, f.concreteEval = some ceval →
-      ∀ md1 md2 opTy (args1 args2 : List (LExpr T.mono)) res1,
+      ∀ md1 md2 opTy (args1 args2 : List (LExprM T)) res1,
         args1.map LExpr.eraseMetadata = args2.map LExpr.eraseMetadata →
         ceval md1 opTy args1 = some res1 →
         ∃ res2, ceval md2 opTy args2 = some res2 ∧
           LExpr.eraseMetadata res1 = LExpr.eraseMetadata res2 := by
-    intro _ h; simp [LFunc.concreteEval] at h
+    intro _ h; simp [LFuncG.concreteEval] at h
   /-- `concreteEval` does not introduce fresh free variables: every free
       variable of a successful result was already free in some argument. -/
   concreteEval_freeVars :
     ∀ ceval, f.concreteEval = some ceval →
-      ∀ md opTy (args : List (LExpr T.mono)) res,
+      ∀ md opTy (args : List (LExprM T)) res,
         ceval md opTy args = some res →
         ∀ z ∈ LExpr.LExpr.getVars res, ∃ a ∈ args, z ∈ LExpr.LExpr.getVars a := by
-    intro _ h; simp [LFunc.concreteEval] at h
+    intro _ h; simp [LFuncG.concreteEval] at h
   /-- The concrete evaluator of a `shortCircuit` function, which `eval` applies to
       arguments after the first one that are not evaluated yet, commutes with
       `substFvars` applied to those arguments, for any substitution `sm`. -/
   shortCircuit_substFvars :
     Strata.DL.Util.FuncAttr.hasShortCircuit f.attr = true →
       ∀ ceval, f.concreteEval = some ceval →
-      ∀ [DecidableEq T.IDMeta] md opTy (a : LExpr T.mono) (rest : List (LExpr T.mono))
-        (sm : Map T.Identifier (LExpr T.mono)),
+      ∀ [DecidableEq T.IDMeta] md opTy (a : LExprM T) (rest : List (LExprM T))
+        (sm : Map T.Identifier (LExprM T)),
         ceval md opTy (a :: rest.map (LExpr.substFvars · sm)) =
           (ceval md opTy (a :: rest)).map (LExpr.substFvars · sm) := by
     intro h c hc
     first
       | (simp [Strata.DL.Util.FuncAttr.hasShortCircuit] at h; done)
-      | (simp [LFunc.concreteEval] at hc; done)
+      | (simp [LFuncG.concreteEval] at hc; done)
       | (exfalso; revert h; decide)
 
 /-- Well-formedness of a function's type signature: distinct type arguments,
@@ -107,8 +107,12 @@ structure WFLFunc (T : LExprParams) where
 def WFLFunc.name (f : WFLFunc T) : T.Identifier := f.func.name
 
 /-- The operator expression for the underlying LFunc. -/
-@[expose] def WFLFunc.opExpr [Inhabited T.Metadata] (f : WFLFunc T) : LExpr T.mono :=
+@[expose] def WFLFunc.opExpr [Inhabited T.Metadata] (f : WFLFunc T) : LExprM T :=
   f.func.opExpr
+
+/-- The operator of `f` at its type, over any location type. -/
+@[expose] def WFLFunc.opExprL {L : Type} [Inhabited T.Metadata] (f : WFLFunc T) : LExpr T.mono L :=
+  f.func.opExprL
 
 /-- An array-backed factory whose functions each carry an `LFuncWF` proof.
     Function names are unique. -/
@@ -122,7 +126,7 @@ structure WFLFactory (T : LExprParams) where
     (name_nodup : List.Nodup (funcs.toList.map (·.func.name.name)) := by decide)
     : WFLFactory T :=
   let a := funcs.map (·.func)
-  let f := Factory.ofArray a
+  let f := FactoryG.ofArray a
   {
     toFactory := f
     wf := by
@@ -130,7 +134,7 @@ structure WFLFactory (T : LExprParams) where
       have q : List.Nodup (a.toList |>.map (fun fn => fn.name.name)) := by
         simp only [Array.toList_map, List.map_map, a]
         exact name_nodup
-      have mem_a := Factory.ofArray_mem mem
+      have mem_a := FactoryG.ofArray_mem mem
       simp only [Array.mem_map, a] at mem_a
       have ⟨⟨func2, func2WF⟩, wfMem⟩ := mem_a
       grind
@@ -155,7 +159,7 @@ No constructor of `fac` produces a Boolean: the output type of every function
 marked `isConstr` differs from `bool` under every type substitution. Then the
 only values of type `bool` are the two Boolean constants.
 -/
-@[expose] def Factory.ConstrsNotBool {T} (fac : Factory T) : Prop :=
+@[expose] def FactoryG.ConstrsNotBool {T} (fac : Factory T) : Prop :=
   ∀ fn ∈ fac.toArray, fn.isConstr = true → ∀ S, LMonoTy.subst S fn.output ≠ .bool
 
 end -- public section

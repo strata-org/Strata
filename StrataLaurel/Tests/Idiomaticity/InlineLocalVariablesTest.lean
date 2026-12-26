@@ -61,7 +61,7 @@ procedure letChain() returns (r: int) {
 info: procedure keepsAssert()
   returns (r: int)
 {
-  assert 5 == 5;
+  check 5 == 5;
   return 5
 };
 -/
@@ -71,7 +71,7 @@ info: procedure keepsAssert()
 program Laurel;
 procedure keepsAssert() returns (r: int) {
   var x: int := 5;
-  assert x == 5;
+  check x == 5;
   return x
 };
 #end
@@ -129,7 +129,7 @@ info: procedure innerShadow()
 {
   if true
     then {
-      assert 2 == 2
+      check 2 == 2
     };
   return 1
 };
@@ -142,7 +142,7 @@ procedure innerShadow() returns (r: int) {
   var x: int := 1;
   if (true) then {
     var x: int := 2;
-    assert x == 2
+    check x == 2
   };
   return x
 };

@@ -119,8 +119,10 @@ private def renameOutputsInPostExpr (outputNames : List String) (expr : StmtExpr
 
 /-- Information about a procedure's contracts. -/
 private structure ContractInfo where
-  preNames : List (String × Option String × ConditionMode)  -- (procName, summary, mode) for each precondition
-  postNames : List (String × Option String × ConditionMode) -- (procName, summary, mode) for each postcondition
+  /-- (procName, summary, mode) for each precondition. -/
+  preNames : List (String × Option String × ConditionMode)
+  /-- (procName, summary, mode) for each postcondition. -/
+  postNames : List (String × Option String × ConditionMode)
   inputParams : List Parameter
   outputParams : List Parameter
 
@@ -215,14 +217,16 @@ private def transformProcBody (model : SemanticModel) (proc : Procedure) (info :
       else none
   -- A postcondition is asserted at the end of the body unless it is assume-only
   -- (mode `Assume`, i.e. a free postcondition). Snapshot the inputs at entry so
-  -- the helper sees the entry state for its input (old) parameters.
+  -- the helper sees the entry state for its input (old) parameters. The assert is
+  -- check-only: later checks do not assume it.
   let postcondsToAssert := postconds.zip info.postNames |>.filter fun (pc, _) => pc.mode.doesAssert
   let (snapshotDecls, snapshotRefs) ←
     if postcondsToAssert.isEmpty then pure ([], [])
     else mkTempAssignments model inputArgs proc.inputs src
   let postAsserts : List StmtExprMd :=
     postcondsToAssert.map fun (pc, name, _) =>
-      ⟨.Assert (mkCall name (snapshotRefs ++ outputArgs) pc.condition.source) (some (pc.summary.getD "postcondition")),
+      ⟨.Assert (mkCall name (snapshotRefs ++ outputArgs) pc.condition.source)
+        (some (pc.summary.getD "postcondition")) true,
        pc.condition.source⟩
   match proc.body with
   | .Transparent body =>
@@ -248,7 +252,8 @@ private def transformProcBody (model : SemanticModel) (proc : Procedure) (info :
 
 /-- Generate precondition checks (one per precondition) for a call site.
     A precondition is checked at the call site unless it is assume-only
-    (mode `Assume`, i.e. a free precondition). -/
+    (mode `Assume`, i.e. a free precondition). The check is check-only: later checks
+    do not assume it. -/
 private def mkPreChecks (info : ContractInfo)
     (tempRefs : List StmtExprMd) (src : FileRange) : List StmtExprMd :=
   if !info.hasPreCondition then []
@@ -256,7 +261,7 @@ private def mkPreChecks (info : ContractInfo)
     if !mode.doesAssert then none
     else
       let call := mkCall name tempRefs src
-      some ⟨.Assert call (some (summary.getD "precondition")), src⟩
+      some ⟨.Assert call (some (summary.getD "precondition")) true, src⟩
 
 /-- Generate postcondition assumes (one per postcondition) for a call site.
     A postcondition is assumed after the call unless it is assert-only

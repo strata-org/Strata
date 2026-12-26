@@ -71,7 +71,7 @@ procedure bodyUses<Q>(b: int) returns (r: int)
   ensures exists(x: Q) => x == x
 {
   var q: Q;
-  assert q == q;
+  check q == q;
   r := b
 };
 #end

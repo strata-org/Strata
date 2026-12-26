@@ -34,7 +34,7 @@ program Laurel;
 
 procedure transparentBodyNoOuts()
 {
-  assert true;
+  check true;
   3
 };
 

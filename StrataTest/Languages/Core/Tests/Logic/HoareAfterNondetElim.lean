@@ -152,7 +152,7 @@ private theorem walk_decl : walkPgmAST.decls[0]? = some (.proc walkProc walkDecl
   native_decide
 
 /-- A run of the Core pass on the program. -/
-private def walkRun := Core.NondetElim.nondetElim walkPgmAST 0
+private def walkRun := Core.NondetElim.nondetElim walkPgmAST 0 Imperative.NondetElim.basePrefix
   Core.Transform.CoreTransformState.emp
 
 /-- The program the run returns. -/
@@ -336,10 +336,11 @@ private theorem r_not_generated (name : String) (h : Imperative.NondetElim.isGen
   intro heq
   have hname : name = "r" := congrArg (·.name) heq
   subst hname
-  rcases (Imperative.NondetElim.isGeneratedName_iff _).1 h with ⟨σ, h⟩ | ⟨σ, h⟩ <;>
+  rcases (Imperative.NondetElim.isGeneratedName_iff _).1 (by exact h) with ⟨σ, h⟩ | ⟨σ, h⟩ <;>
   · rw [StringGenState.gen_eq] at h
     have hl := congrArg String.length h
-    simp [Imperative.NondetElim.prefixIte, Imperative.NondetElim.prefixLoop] at hl
+    simp [Imperative.NondetElim.prefixIte, Imperative.NondetElim.prefixLoop,
+      Imperative.NondetElim.basePrefix] at hl
     have h1 : ("r" : String).length = 1 := by decide
     have h15 : ("$__ndelim_ite$_" : String).length = 15 := by decide
     have h16 : ("$__ndelim_loop$_" : String).length = 16 := by decide

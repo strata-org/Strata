@@ -30,9 +30,10 @@ public section
 theorem core_opsLaws : OpsLaws Expression where
   ite c t e o h := by
     simpa [HasOps.getOps, WPOps.ite, LExpr.getOps, or_assoc] using h
-  tt := rfl
-  ff := rfl
-  var x ty := by cases ty <;> rfl
+  tt := by simp [HasOps.getOps, HasBool.tt, Core.true, Lambda.LExpr.boolConst]
+  ff := by simp [HasOps.getOps, HasBool.ff, Core.false, Lambda.LExpr.boolConst]
+  var x ty := by
+    cases ty <;> simp [HasOps.getOps, HasFvar.mkVar, HasFvar.mkFvar, HasFvar.mkTypedFvar]
   substFn := LExpr.getOps_substFvarsBy_mem
 
 /-- **The WP phase references no new operator** on Core: every operator of the guarded program of

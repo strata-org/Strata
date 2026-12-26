@@ -48,10 +48,10 @@ inductive Order where
     `Id` monad).
 -/
 def applyOnceDFSM {m : Type → Type} [Monad m] {T : LExprParamsT} {ω : Type} [Append ω]
-    (order : Order) (f : LExpr T → m (Option (LExpr T) × ω)) : LExpr T → m (LExpr T × ω)
+    (order : Order) (f : LExprId T → m (Option (LExprId T) × ω)) : LExprId T → m (LExprId T × ω)
   | .const mt c => do let (mo, w) ← f (.const mt c); pure (mo.getD (.const mt c), w)
   | .bvar mt i => do let (mo, w) ← f (.bvar mt i); pure (mo.getD (.bvar mt i), w)
-  | .fvar mt n ty => do let (mo, w) ← f (.fvar mt n ty); pure (mo.getD (.fvar mt n ty), w)
+  | .read mt n ty => do let (mo, w) ← f (.read mt n ty); pure (mo.getD (.read mt n ty), w)
   | .op mt o ty => do let (mo, w) ← f (.op mt o ty); pure (mo.getD (.op mt o ty), w)
   | .app mt fn arg => do
     let (mo, w) ← f (.app mt fn arg)
@@ -102,17 +102,17 @@ def applyOnceDFSM {m : Type → Type} [Monad m] {T : LExprParamsT} {ω : Type} [
 /-- The pure (`Id`-monad) instance of `applyOnceDFSM`; `applyOnceDFSPtrCache`
     memoizes this version. -/
 def applyOnceDFS {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
-    (f : LExpr T → Option (LExpr T) × ω) : LExpr T → (LExpr T × ω) :=
+    (f : LExprId T → Option (LExprId T) × ω) : LExprId T → (LExprId T × ω) :=
   applyOnceDFSM (m := Id) order f
 
 /-- Pointer-address-memoized `applyOnceDFS`: each physically distinct subterm is
     visited exactly once.  The `Result` proves the value equals `applyOnceDFS`. -/
 def applyOnceDFSPtrCache {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
-    (f : LExpr T → Option (LExpr T) × ω) :
-    (e : LExpr T) → PtrCacheM (applyOnceDFS order f) e
+    (f : LExprId T → Option (LExprId T) × ω) :
+    (e : LExprId T) → PtrCacheM (applyOnceDFS order f) e
   | .const m c => pure ⟨applyOnceDFS order f (.const m c), rfl⟩
   | .bvar m i => pure ⟨applyOnceDFS order f (.bvar m i), rfl⟩
-  | .fvar m n ty => pure ⟨applyOnceDFS order f (.fvar m n ty), rfl⟩
+  | .read m n ty => pure ⟨applyOnceDFS order f (.read m n ty), rfl⟩
   | .op m o ty => pure ⟨applyOnceDFS order f (.op m o ty), rfl⟩
   | .app m fn arg =>
     match hfe : f (.app m fn arg) with
@@ -172,13 +172,13 @@ def applyOnceDFSPtrCache {T : LExprParamsT} {ω : Type} [Append ω] (order : Ord
 
 /-- Run the pointer-address-memoized `applyOnceDFS` on `e`. -/
 def applyOnceDFSPtrCached {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
-    (f : LExpr T → Option (LExpr T) × ω) (e : LExpr T) : LExpr T × ω :=
+    (f : LExprId T → Option (LExprId T) × ω) (e : LExprId T) : LExprId T × ω :=
   ((applyOnceDFSPtrCache order f e).run' PtrCache.empty).output
 
 
 /-- Depth-first fold that accumulates `f` over every node without rewriting. -/
 def visitDFS {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
-    (f : LExpr T → ω) (e : LExpr T) : ω :=
+    (f : LExprId T → ω) (e : LExprId T) : ω :=
   (applyOnceDFS order (fun e => (none, f e)) e).2
 
 /-- Pointer-address-memoized `visitDFS`, exposed as a `PtrCacheM` so callers can
@@ -186,10 +186,10 @@ def visitDFS {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
     physically distinct subterm is folded once, cumulatively).  The `Result`
     proves the value equals `visitDFS order f e`. -/
 def visitDFSPtrCache {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
-    (f : LExpr T → ω) : (e : LExpr T) → PtrCacheM (visitDFS order f) e
+    (f : LExprId T → ω) : (e : LExprId T) → PtrCacheM (visitDFS order f) e
   | .const m c => pure ⟨f (.const m c), by simp [visitDFS, applyOnceDFS, applyOnceDFSM] <;> rfl⟩
   | .bvar m i => pure ⟨f (.bvar m i), by simp [visitDFS, applyOnceDFS, applyOnceDFSM] <;> rfl⟩
-  | .fvar m n ty => pure ⟨f (.fvar m n ty), by simp [visitDFS, applyOnceDFS, applyOnceDFSM] <;> rfl⟩
+  | .read m n ty => pure ⟨f (.read m n ty), by simp [visitDFS, applyOnceDFS, applyOnceDFSM] <;> rfl⟩
   | .op m o ty => pure ⟨f (.op m o ty), by simp [visitDFS, applyOnceDFS, applyOnceDFSM] <;> rfl⟩
   | .app m fn arg => do
     let rfn ← evalPtrCache fn (visitDFSPtrCache order f fn)
@@ -229,8 +229,25 @@ def visitDFSPtrCache {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
 
 /-- Run the pointer-address-memoized `visitDFS` on `e` (fresh cache). -/
 def visitDFSPtrCached {T : LExprParamsT} {ω : Type} [Append ω] (order : Order)
-    (f : LExpr T → ω) (e : LExpr T) : ω :=
+    (f : LExprId T → ω) (e : LExprId T) : ω :=
   ((visitDFSPtrCache order f e).run' PtrCache.empty).output
+
+/-- A flag, joined by `||`: an accumulator for a fold over subterms. -/
+structure AnyFlag where
+  flag : Bool := false
+
+instance : Append AnyFlag := ⟨fun a b => ⟨a.flag || b.flag⟩⟩
+
+/-- Whether some subterm of `e`, `e` included, satisfies `p`. It visits each physically distinct
+    subterm once, so a term with shared subterms costs one walk of its graph, not of its tree. -/
+def anySubterm {T : LExprParamsT} (p : LExprId T → Bool) (e : LExprId T) : Bool :=
+  (visitDFSPtrCached .preorder (fun (e : LExprId T) => (⟨p e⟩ : AnyFlag)) e).flag
+
+/-- Whether `e` has a quantifier whose binder's type annotation satisfies `p` (the annotation is
+    `none` for a binder without one). It visits each physically distinct subterm once. -/
+def quantifiesOver {T : LExprParamsT} (p : Option T.TypeType → Bool) (e : LExprId T) :
+    Bool :=
+  anySubterm (fun e => match e with | .quant _ _ _ ty _ _ => p ty | _ => false) e
 
 end -- public section
 

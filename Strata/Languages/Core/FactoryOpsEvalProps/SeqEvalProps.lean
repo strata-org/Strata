@@ -17,6 +17,10 @@ import Strata.DL.Lambda.FactoryProps
 import all Strata.Languages.Core.Factory
 import all Strata.Languages.Core.AggregateTypesFactory
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # Sequence operator interpretation properties
 
 A model interprets `Sequence.length`, `Sequence.select` and `Sequence.select!` as some
@@ -48,9 +52,9 @@ open _root_.Lambda
 private theorem coreFactory_get?_of_wf {wf : Lambda.WFLFunc CoreLParams}
     (hmem : wf.func ∈ WFFactoryArray.map (·.func)) :
     (Core.Factory)[wf.func.name.name]? = some wf.func := by
-  have hCore : Core.Factory = Lambda.Factory.ofArray (WFFactoryArray.map (·.func)) := rfl
+  have hCore : Core.Factory = Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func)) := rfl
   rw [hCore]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem WFFactoryArray_func_name_nodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem WFFactoryArray_func_name_nodup
 
 /-- `Sequence.length` resolves in the concrete `Core.Factory` to `seqLengthFunc`. -/
 theorem coreFactory_seqLength :
@@ -110,8 +114,8 @@ theorem seqLength_nonneg {F : Lambda.Factory CoreLParams} (model : Lambda.Interp
     (hge : F["Int.Ge"]? = some (Lambda.intGeFunc (T := CoreLParams)).func)
     (a : LSort) (s : SortDenote model.tcInterp (.tcons "Sequence" [a])) :
     0 ≤ seqLengthOf model a s := by
-  have hax := model.axiomsSatisfied "Sequence.length" (Factory.getElem?_some_implies_mem hlen)
-  rw [Factory.getElem?_some_getElem hlen] at hax
+  have hax := model.axiomsSatisfied "Sequence.length" (FactoryG.getElem?_some_implies_mem hlen)
+  rw [FactoryG.getElem?_some_getElem hlen] at hax
   simp only [seqLengthFunc, polyLitOp, List.mem_singleton, forall_eq] at hax
   let fv : FreeVarVal CoreLParams model.tcInterp :=
     fun _ s => @default _ (@SortDenote.instInhabited model.tcInterp model.allInhabited s)
@@ -130,8 +134,8 @@ theorem seqSelectBang_eq_select {F : Lambda.Factory CoreLParams} (model : Lambda
     (hsel : F["Sequence.select"]? = some seqSelectFunc.func)
     (a : LSort) (s : SortDenote model.tcInterp (.tcons "Sequence" [a])) (i : Int) :
     seqSelectBangOf model a s i = seqSelectOf model a s i := by
-  have hax := model.axiomsSatisfied "Sequence.select" (Factory.getElem?_some_implies_mem hsel)
-  rw [Factory.getElem?_some_getElem hsel] at hax
+  have hax := model.axiomsSatisfied "Sequence.select" (FactoryG.getElem?_some_implies_mem hsel)
+  rw [FactoryG.getElem?_some_getElem hsel] at hax
   simp only [seqSelectFunc, polyLitOp, List.mem_singleton, forall_eq] at hax
   let fv : FreeVarVal CoreLParams model.tcInterp :=
     fun _ s => @default _ (@SortDenote.instInhabited model.tcInterp model.allInhabited s)

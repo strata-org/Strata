@@ -36,7 +36,7 @@ procedure SharedPath()
   var v7 : int; assume [h7]: int.gt(f7(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(v7, 1), 2), 3), 4), 5), 6), 7), 8)), 7);
   var v8 : int; assume [h8]: int.gt(f8(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(v8, 1), 2), 3), 4), 5), 6), 7), 8)), 8);
   var v9 : int; assume [h9]: int.gt(f9(int.add(int.add(int.add(int.add(int.add(int.add(int.add(int.add(v9, 1), 2), 3), 4), 5), 6), 7), 8)), 9);
-  assert [g0]: int.gt(f0(0), 0);
-  assert [g1]: int.gt(f1(1), 0);
-  assert [g2]: int.gt(f2(2), 0);
+  check [g0]: int.gt(f0(0), 0);
+  check [g1]: int.gt(f1(1), 0);
+  check [g2]: int.gt(f2(2), 0);
 };

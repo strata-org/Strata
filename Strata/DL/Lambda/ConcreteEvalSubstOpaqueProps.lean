@@ -22,7 +22,9 @@ import Strata.DL.Lambda.LTyUnifyProps
 /-! ## Properties of evaluators and interpretations under opaque-type substitution
 
 `LExpr.DenotesAs` is reflexive and transitive and is kept by `ite`; a function without a concrete
-evaluator meets `LFunc.ConcreteEvalNatural` and `LFunc.ConcreteEvalRenames`. The properties of
+evaluator meets `LFuncG.ConcreteEvalNatural`, `LFuncG.ConcreteEvalRenames` and
+`LFuncG.ConcreteEvalRenamesOps` (`LFuncG.ConcreteEvalRenamesOps.of_none`), and the last depends only
+on the evaluator (`LFuncG.ConcreteEvalRenamesOps.of_concreteEval_eq`). The properties of
 the syntactic substitution itself are with their definitions (`LSortProps`, `LExprProps`,
 `FactoryProps`, `TypeFactoryProps`, `LTyUnifyProps`).
 -/
@@ -34,28 +36,40 @@ public section
 /-! ### Expressions that denote alike, and functions without an evaluator -/
 
 /-- Every expression denotes as itself. -/
-theorem LExpr.DenotesAs.refl {T : LExprParams} (e : LExpr T.mono) : e.DenotesAs e :=
+theorem LExpr.DenotesAs.refl {T : LExprParams} (e : LExprM T) : e.DenotesAs e :=
   fun _ h => ⟨h, fun _ _ _ _ => rfl⟩
 
 /-- A function without a concrete evaluator is natural. -/
-theorem LFunc.ConcreteEvalNatural.of_none {T : LExprParams} {f : LFunc T}
+theorem LFuncG.ConcreteEvalNatural.of_none {T : LExprParams} {f : LFunc T}
     (h : f.concreteEval = none) : f.ConcreteEvalNatural := by
   intro _ h'; rw [h] at h'; cases h'
 
 /-- A function without a concrete evaluator commutes with renaming free variables. -/
-theorem LFunc.ConcreteEvalRenames.of_none {T : LExprParams} {f : LFunc T}
+theorem LFuncG.ConcreteEvalRenames.of_none {T : LExprParams} {f : LFunc T}
     (h : f.concreteEval = none) : f.ConcreteEvalRenames := by
   intro _ h'; rw [h] at h'; cases h'
 
+/-- Commuting with renaming operators is a property of the concrete evaluator alone. -/
+theorem LFuncG.ConcreteEvalRenamesOps.of_concreteEval_eq {T : LExprParams} [Inhabited T.IDMeta]
+    {keep : String → Prop} {f f' : LFunc T} (he : f'.concreteEval = f.concreteEval)
+    (h : f.ConcreteEvalRenamesOps keep) : f'.ConcreteEvalRenamesOps keep :=
+  fun c hc => h c (he ▸ hc)
+
+/-- A function without a concrete evaluator commutes with renaming operators. -/
+theorem LFuncG.ConcreteEvalRenamesOps.of_none {T : LExprParams} [Inhabited T.IDMeta]
+    {keep : String → Prop} {f : LFunc T} (h : f.concreteEval = none) :
+    f.ConcreteEvalRenamesOps keep := by
+  intro _ h'; rw [h] at h'; cases h'
+
 /-- `LExpr.DenotesAs` composes. -/
-theorem LExpr.DenotesAs.trans {T : LExprParams} {e₁ e₂ e₃ : LExpr T.mono}
+theorem LExpr.DenotesAs.trans {T : LExprParams} {e₁ e₂ e₃ : LExprM T}
     (h₁ : e₁.DenotesAs e₂) (h₂ : e₂.DenotesAs e₃) : e₁.DenotesAs e₃ := fun τ h₃ => by
   obtain ⟨h₂', hd₂⟩ := h₂ τ h₃
   obtain ⟨h₁', hd₁⟩ := h₁ τ h₂'
   exact ⟨h₁', fun tc op fv vt => (hd₁ tc op fv vt).trans (hd₂ tc op fv vt)⟩
 
 /-- An `ite` whose else-branch denotes as another denotes as the `ite` with the other. -/
-theorem LExpr.DenotesAs.ite_else {T : LExprParams} {m : T.Metadata} {c t e e' : LExpr T.mono}
+theorem LExpr.DenotesAs.ite_else {T : LExprParams} {m : T.Metadata} {c t e e' : LExprM T}
     (h : e.DenotesAs e') : (LExpr.ite m c t e).DenotesAs (.ite m c t e') := fun τ h₂ => by
   obtain ⟨hc, ht, he'⟩ := HasTypeA.ite_inv h₂
   obtain ⟨he, hd⟩ := h τ he'
@@ -65,7 +79,7 @@ theorem LExpr.DenotesAs.ite_else {T : LExprParams} {m : T.Metadata} {c t e e' : 
 /-- The then-branch of an `ite` whose condition compares an expression with itself denotes as
     the `ite`. -/
 theorem LExpr.DenotesAs.ite_eq_self {T : LExprParams} {m m' : T.Metadata}
-    {x t e : LExpr T.mono} : t.DenotesAs (.ite m (.eq m' x x) t e) := fun τ h₂ => by
+    {x t e : LExprM T} : t.DenotesAs (.ite m (.eq m' x x) t e) := fun τ h₂ => by
   obtain ⟨hc, ht, he⟩ := HasTypeA.ite_inv h₂
   refine ⟨ht, fun tc op fv vt => ?_⟩
   obtain ⟨ty', -, hx, -⟩ := HasTypeA.eq_inv hc
@@ -85,7 +99,7 @@ theorem LExpr.DenotesAs.const_of_constVal {T : LExprParams} {m : T.Metadata} {c�
   have hτ := HasTypeA.const_inv h₂
   subst hτ
   obtain ⟨hw₁, hty⟩ := hw hw₂
-  have h₁ : LExpr.HasTypeA [] (.const m c₁) c₂.ty := hty ▸ .const hw₁
+  have h₁ : LExpr.HasTypeA [] (.const m c₁ : LExprM T) c₂.ty := hty ▸ .const hw₁
   refine ⟨h₁, fun tc op fv vt => ?_⟩
   rw [denote_const, denote_const]
   have e₁ := constVal_denoteConst (tcInterp := tc) (opInterp := op) vt hw₁

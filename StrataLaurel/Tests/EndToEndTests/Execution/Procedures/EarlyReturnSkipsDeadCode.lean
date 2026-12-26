@@ -25,7 +25,7 @@ procedure earlyReturn(b: bool) returns (r: bool)
   if b then {
     return b
   };
-  assert !b;
+  check !b;
   r := b
 };
 
@@ -34,6 +34,6 @@ procedure runEarlyReturn()
   opaque
 {
   var r: bool := earlyReturn(true);
-  assert r == true
+  check r == true
 };
 #end

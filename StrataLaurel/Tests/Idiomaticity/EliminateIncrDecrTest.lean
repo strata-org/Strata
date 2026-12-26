@@ -51,8 +51,8 @@ info: procedure preIncrExpr()
 {
   var x: int := 0;
   var y: int := (x := x + 1) + (x := x + 1);
-  assert x == 2;
-  assert y == 3
+  check x == 2;
+  check y == 3
 };
 -/
 #guard_msgs in
@@ -64,8 +64,8 @@ procedure preIncrExpr()
 {
   var x: int := 0;
   var y: int := ++x + ++x;
-  assert x == 2;
-  assert y == 3
+  check x == 2;
+  check y == 3
 };
 #end
 
@@ -76,8 +76,8 @@ info: procedure postIncrExpr()
 {
   var x: int := 0;
   var y: int := (x := x + 1) - 1 + ((x := x + 1) - 1);
-  assert x == 2;
-  assert y == 1
+  check x == 2;
+  check y == 1
 };
 -/
 #guard_msgs in
@@ -89,8 +89,8 @@ procedure postIncrExpr()
 {
   var x: int := 0;
   var y: int := x++ + x++;
-  assert x == 2;
-  assert y == 1
+  check x == 2;
+  check y == 1
 };
 #end
 

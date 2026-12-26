@@ -25,28 +25,28 @@ datatype IntList {
 // Construction and destructor access
 procedure testConstruction() entry opaque {
   var xs: IntList := Cons(42, Nil());
-  assert IntList..head(xs) == 42
+  check IntList..head(xs) == 42
 };
 
 // Constructor testing
 procedure testConstructorTest() entry opaque {
   var xs: IntList := Cons(1, Nil());
-  assert IntList..isCons(xs);
-  assert !IntList..isNil(xs);
+  check IntList..isCons(xs);
+  check !IntList..isNil(xs);
 
   var ys: IntList := Nil();
-  assert IntList..isNil(ys);
-  assert !IntList..isCons(ys)
+  check IntList..isNil(ys);
+  check !IntList..isCons(ys)
 };
 
 // Nested construction and deconstruction
 procedure testNested() entry opaque {
   var xs: IntList := Cons(1, Cons(2, Nil()));
-  assert IntList..isCons(xs);
-  assert IntList..head(xs) == 1;
-  assert IntList..isCons(IntList..tail(xs));
-  assert IntList..head(IntList..tail(xs)) == 2;
-  assert IntList..isNil(IntList..tail(IntList..tail(xs)))
+  check IntList..isCons(xs);
+  check IntList..head(xs) == 1;
+  check IntList..isCons(IntList..tail(xs));
+  check IntList..head(IntList..tail(xs)) == 2;
+  check IntList..isNil(IntList..tail(IntList..tail(xs)))
 };
 
 procedure unsafeDestructor() entry opaque {
@@ -66,14 +66,14 @@ procedure listHead(xs: IntList): int
 procedure testFunction() entry opaque {
   var xs: IntList := Cons(10, Nil());
   var h: int := listHead(xs);
-  assert h == 10
+  check h == 10
 };
 
 // Failing assertion
 procedure testFailing() entry opaque {
   var xs: IntList := Nil();
-  assert IntList..isCons(xs)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check IntList..isCons(xs)
+//^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 
 // Mutually recursive datatypes: even/odd-length lists
@@ -88,13 +88,13 @@ datatype OddList {
 
 procedure testMutualConstruction() entry opaque {
   var even: EvenList := ENil();
-  assert EvenList..isENil(even);
+  check EvenList..isENil(even);
   var odd: OddList := OCons(1, ENil());
-  assert OddList..isOCons(odd);
-  assert OddList..head(odd) == 1;
+  check OddList..isOCons(odd);
+  check OddList..head(odd) == 1;
   var even2: EvenList := ECons(2, OCons(3, ENil()));
-  assert EvenList..isECons(even2);
-  assert EvenList..head(even2) == 2
+  check EvenList..isECons(even2);
+  check EvenList..head(even2) == 2
 };
 
 datatype RootBeforeLeaf { RootBeforeLeafC(leaf: LeafAfterRoot) }

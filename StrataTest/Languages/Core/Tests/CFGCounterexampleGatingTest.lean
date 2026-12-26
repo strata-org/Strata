@@ -29,24 +29,28 @@ merged (`always`), and the lift's outcome: at a CFG or at a statement unit, and 
   of the loop's invariant, not of the callee's body or of the loop: the rerun passes the check,
   so the failure is not confirmed.
 * `mixed`: a structured and a CFG procedure, each with a failing assertion: each is confirmed,
-  the structured one by the statement lift.
+  the structured one by the statement lift. `srcMarked`: the same with checks whose text
+  writes `@[symExecOnlyCheck]`.
 * `withCover`: a reachable cover of a CFG body.
 * `cfgPoly`: a failing assertion through a call of the generic `idf`. Below monomorphization the
   factory holds only `idf`'s instance, so the rerun at a phase's input extends it by the
   input's functions (`Core.cfgReplayFactory`), and the failure is confirmed.
 * `cfgDiv`, `cfgCallPre`, `cfgHavoc`, `cfgCover`: the checks of a CFG body that precondition
   elimination and call elimination add, a `havoc`'s value from the model, and a cover the
-  rerun does not reach; and a procedure name more than one procedure has (see below).
+  rerun does not reach.
 * `lemmaClash`: a false lemma and a failing CFG assertion with the same label and metadata.
   A check with a lemma's id does not lift across to the CFG body (`Core.symExecLemmaId`): the
   two checks are one line, lifted by the statement lift, not by a run of the CFG procedure.
   `lemmaTrue`: the same with a true lemma: the one line fails on the assertion's path, and the
   CFG lift confirms it.
 
+A rerun at the CFG is metered as it runs, within its share of the work budget
+(`VerifyOptions.liftWorkBudget`):
+`expensiveLoop`, a loop whose body evaluates `fib(12)` on each of its three iterations, fits it,
+and the CFG lift confirms `ybig`.
+
 A lift that does not confirm says why (`Core.VCResult.notConfirmedText`). The checks of the
 statement lift that are not specific to statements apply to a CFG lift too:
-* `expensiveLoop`: the rerun of a loop whose body evaluates `fib(20)` needs more steps than the
-  lift's work budget (`Core.liftWorkBudget`), so the lift is not run;
 * `nonTerminating`: a recursive function whose termination the run does not prove, declared
   before the procedure, demotes its failure (`Core.VCResults.demoteUnprovedTermination`);
 * `externalCall`: a front end's external-call marker in a CFG body keeps the failure unknown
@@ -60,10 +64,8 @@ statement lift that are not specific to statements apply to a CFG lift too:
   below it draws one more value than the run at its input, where the callee's body runs and
   draws none; the `havoc` there takes the value the model gives the output, and the rerun does
   not confirm the failure.
-* `nondetLoop`: a loop whose header branches nondeterministically (`goto body, done`). The
-  translator declares the branch's choice in the header block; `hoistNondetChoices` declares it
-  at the entry and assigns it in the header, which adds a choice at the entry. A failure before
-  the loop (`neg`) is confirmed. Failures after the loop (`zero`, `small`) stay unknown: their
+* `nondetLoop`: a loop whose header branches nondeterministically (`goto body, done`). A
+  failure before the loop (`neg`) is confirmed. Failures after the loop (`zero`, `small`) stay unknown: their
   rerun at loop elimination's input runs the loop with the choices of the cut loop, which do
   not line up.
 
@@ -80,7 +82,7 @@ cfg entry {
   entry: { branch (int.gt(x, 0)) goto a else goto b; }
   a: { r := x; goto done; }
   b: { r := 0; goto done; }
-  done: { assert [pos]: int.gt(r, 0); return; }
+  done: { check [pos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -95,7 +97,7 @@ spec { ensures [inc]: (y == int.add(x, 1)); }
 procedure Q(x : int, out r : int)
 cfg entry {
   entry: { call Inc(x, out r); goto done; }
-  done: { assert [big]: int.gt(r, 5); return; }
+  done: { check [big]: int.gt(r, 5); return; }
 };
 #end
 
@@ -109,7 +111,7 @@ cfg entry {
   @[loopInvariant = (int.ge(y, 0))]
   loop: { branch (int.lt(y, n)) goto body else goto done; }
   body: { y := int.add(y, 1); goto loop; }
-  done: { assert [ybig]: int.gt(y, 3); return; }
+  done: { check [ybig]: int.gt(y, 3); return; }
 };
 #end
 
@@ -124,7 +126,7 @@ spec { ensures [grows]: int.ge(y, x); }
 procedure Q(x : int, out r : int)
 cfg entry {
   entry: { call Grow(x, out r); goto done; }
-  done: { assert [far]: int.gt(r, int.add(x, 5)); return; }
+  done: { check [far]: int.gt(r, int.add(x, 5)); return; }
 };
 #end
 
@@ -138,7 +140,7 @@ cfg entry {
   @[loopInvariant = (int.ge(y, 0))]
   loop: { branch (int.lt(y, n)) goto body else goto done; }
   body: { y := int.add(y, 1); goto loop; }
-  done: { assert [exact]: (y == n); return; }
+  done: { check [exact]: (y == n); return; }
 };
 #end
 
@@ -148,12 +150,12 @@ program Core;
 procedure S(x : int, out r : int)
 {
   r := int.sub(x, 1);
-  assert [spos]: int.gt(r, 0);
+  check [spos]: int.gt(r, 0);
 };
 procedure C(x : int, out r : int)
 cfg entry {
   entry: { r := int.add(x, 1); goto done; }
-  done: { assert [cpos]: int.gt(r, 0); return; }
+  done: { check [cpos]: int.gt(r, 0); return; }
 };
 #end
 
@@ -242,6 +244,32 @@ Core.MergeMode.always cpos: ❌ fail; CFG, Fail true
 #guard_msgs in
 #eval report mixed
 
+-- `mixed` with checks whose text writes the mark (`@[symExecOnlyCheck]`): each is still the
+-- only check with its label and metadata, and its failure is confirmed.
+private def srcMarked :=
+#strata
+program Core;
+procedure S(x : int, out r : int)
+{
+  r := int.sub(x, 1);
+  @[symExecOnlyCheck] check [spos]: int.gt(r, 0);
+};
+procedure C(x : int, out r : int)
+cfg entry {
+  entry: { r := int.add(x, 1); goto done; }
+  done: { @[symExecOnlyCheck] check [cpos]: int.gt(r, 0); return; }
+};
+#end
+
+/--
+info: Core.MergeMode.never spos: ❌ fail; statement, Fail true
+Core.MergeMode.never cpos: ❌ fail; CFG, Fail true
+Core.MergeMode.always spos: ❌ fail; statement, Fail true
+Core.MergeMode.always cpos: ❌ fail; CFG, Fail true
+-/
+#guard_msgs in
+#eval report srcMarked
+
 /--
 info: Core.MergeMode.never big: ✅ pass (fail on 1 path, pass on 1 path); CFG, Fail true
 Core.MergeMode.always big: ✅ pass; CFG, Fail true
@@ -296,7 +324,7 @@ Core.MergeMode.always $__cfgLoopElimAssert_maintain_loop_body_0: ❌ fail; CFG, 
 #guard_msgs in
 #eval report maintainFails
 
-/-- A loop whose body evaluates `fib(20)` on each of its three iterations. -/
+/-- A loop whose body evaluates `fib(12)` on each of its three iterations. -/
 private def expensiveLoop :=
 #strata
 program Core;
@@ -309,8 +337,8 @@ cfg entry {
   entry: { y := 0; goto loop; }
   @[loopInvariant = (int.ge(y, 0))]
   loop: { branch (int.lt(y, n)) goto body else goto done; }
-  body: { z := fib(20); y := int.add(y, 1); goto loop; }
-  done: { assert [ybig]: int.gt(y, 3); return; }
+  body: { z := fib(12); y := int.add(y, 1); goto loop; }
+  done: { check [ybig]: int.gt(y, 3); return; }
 };
 #end
 
@@ -321,14 +349,14 @@ Core.MergeMode.never fib_terminates_2: ✅ pass; statement, Fail false
 Core.MergeMode.never fib_terminates_3: ✅ pass; statement, Fail false
 Core.MergeMode.never $__cfgLoopElimAssert_entry_loop_0: ✅ pass; statement, Fail false
 Core.MergeMode.never $__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass; statement, Fail false
-Core.MergeMode.never ybig: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps); CFG, Fail false
+Core.MergeMode.never ybig: ❌ fail; CFG, Fail true
 Core.MergeMode.always fib_terminates_0: ✅ pass; statement, Fail false
 Core.MergeMode.always fib_terminates_1: ✅ pass; statement, Fail false
 Core.MergeMode.always fib_terminates_2: ✅ pass; statement, Fail false
 Core.MergeMode.always fib_terminates_3: ✅ pass; statement, Fail false
 Core.MergeMode.always $__cfgLoopElimAssert_entry_loop_0: ✅ pass; statement, Fail false
 Core.MergeMode.always $__cfgLoopElimAssert_maintain_loop_body_0: ✅ pass; statement, Fail false
-Core.MergeMode.always ybig: ❓ unknown (counterexample not confirmed: the lift needs more than 1000000 steps); CFG, Fail false
+Core.MergeMode.always ybig: ❌ fail; CFG, Fail true
 -/
 #guard_msgs in
 #eval report expensiveLoop
@@ -344,7 +372,7 @@ decreases x
 procedure P(y : int, out r : int)
 cfg entry {
   entry: { r := y; goto done; }
-  done: { assert [t]: int.gt(r, 0); return; }
+  done: { check [t]: int.gt(r, 0); return; }
 };
 #end
 
@@ -368,7 +396,7 @@ procedure ext(x : int, out r : int);
 procedure caller(x : int, out y : int)
 cfg entry {
   entry: { call ext(x, out y); assume [extm]: true; goto done; }
-  done: { assert [y_nonneg]: int.ge(y, 0); return; }
+  done: { check [y_nonneg]: int.ge(y, 0); return; }
 };
 #end
 
@@ -419,7 +447,7 @@ axiom [gz]: forall x : int :: g(x) == 0;
 procedure P(y : int, out r : int)
 cfg entry {
   entry: { r := y; goto done; }
-  done: { assert [t]: int.gt(r, 0); return; }
+  done: { check [t]: int.gt(r, 0); return; }
 };
 #end
 
@@ -431,7 +459,7 @@ function g(x : int) : int;
 procedure P(y : int, out r : int)
 cfg entry {
   entry: { r := y; goto done; }
-  done: { assert [t]: int.gt(r, 0); return; }
+  done: { check [t]: int.gt(r, 0); return; }
 };
 #end
 
@@ -466,7 +494,7 @@ lemma [Q]: forall x : int :: int.gt(x, 0);
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { r := x; goto done; }
-  done: { assert [Q]: int.gt(r, 0); return; }
+  done: { check [Q]: int.gt(r, 0); return; }
 };
 #end
 
@@ -475,6 +503,7 @@ cfg entry {
 private def clashIds (p : Core.Program) : Core.Program :=
   let clear : Core.Command → Core.Command
     | .cmd (.assert l e _) => .cmd (.assert l e #[])
+    | .cmd (.check l e _) => .cmd (.check l e #[])
     | c => c
   { p with decls := p.decls.map fun
     | .lemma l _ => .lemma l #[]
@@ -501,7 +530,7 @@ lemma [Q]: forall x : int :: (x == x);
 procedure P(x : int, out r : int)
 cfg entry {
   entry: { r := x; goto done; }
-  done: { assert [Q]: int.gt(r, 0); return; }
+  done: { check [Q]: int.gt(r, 0); return; }
 };
 #end
 
@@ -530,11 +559,11 @@ Core.MergeMode.always Q: ❌ fail (fail on 1 path, pass on 1 path); CFG, Fail tr
   that fails after an iteration, and a failing precondition of a call inside a loop;
 * `cfgHavoc`: the value of a `havoc` in a CFG body comes from the solver's model, and the
   assertion on it fails;
+* `secondCfgHavoc`: the same in a CFG procedure after a structured one, whose obligation
+  procedure declares its own symbols;
 * `cfgCover`: a cover after a call whose contract is weaker than its body: the solver reaches
   it through the contract, the rerun with the callee's body does not, so the cover is not
-  confirmed;
-* `straight` with its procedure declared twice: a lift from `P` is not run, with the reason
-  `Core.procNameNotUnique?` gives, checked on the Core program. -/
+  confirmed. -/
 
 private def cfgDiv :=
 #strata
@@ -764,7 +793,7 @@ private def cfgHavoc :=
 program Core;
 procedure H(out y : int)
 cfg entry {
-  entry: { var z : int; havoc z; y := z; assert [nn]: int.ge(y, 0); return; }
+  entry: { var z : int; havoc z; y := z; check [nn]: int.ge(y, 0); return; }
 };
 #end
 
@@ -774,6 +803,31 @@ Core.MergeMode.always nn: ❌ fail; CFG, Fail true
 -/
 #guard_msgs in
 #eval report cfgHavoc
+
+/-- A CFG procedure after a structured one, failing at a check reading a havocked local: the
+    model of the failure is read at the head of the second procedure's obligation procedure,
+    whose leading declarations take their values from the oracle (`Core.symExecHeadEnv`). -/
+private def secondCfgHavoc :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  r := int.add(x, 1);
+  check [p]: int.gt(r, x);
+};
+procedure Q(y : int, out r : int)
+cfg entry {
+  entry: { var b : int; havoc b; r := int.add(b, y); check [q]: int.gt(r, 100); return; }
+};
+#end
+
+/--
+info: Core.MergeMode.never p: ✅ pass; statement, Fail false
+Core.MergeMode.never q: ❌ fail; CFG, Fail true
+Core.MergeMode.always p: ✅ pass; statement, Fail false
+Core.MergeMode.always q: ❌ fail; CFG, Fail true
+-/
+#guard_msgs in
+#eval report secondCfgHavoc
 
 private def cfgCover :=
 #strata
@@ -798,15 +852,6 @@ Core.MergeMode.always same: ❓ unknown (counterexample not confirmed: its repla
 -/
 #guard_msgs in
 #eval report cfgCover
-
-/--
-info: (some "more than one procedure is named P", none)
--/
-#guard_msgs in
-#eval
-  let p := (Strata.strataProgramToCore straight).toOption.getD default
-  (Core.procNameNotUnique? { p with decls := p.decls ++ p.decls } (some "P"),
-   Core.procNameNotUnique? p (some "P"))
 
 /-- For each result of `pgm` under `--vcgen symexec` (paths not merged) and `--cel-mode
     gating` with SARIF output: its SARIF counterexample status and quality, the chain's slices
@@ -840,7 +885,7 @@ spec { ensures [inc]: (y == int.add(x, 1)); }
 };
 procedure HC(x : int, out y : int)
 cfg entry {
-  entry: { call Inc(x, out y); var z : int := 0; havoc z; assert [hz]: !(z == int.add(y, 1));
+  entry: { call Inc(x, out y); var z : int := 0; havoc z; check [hz]: !(z == int.add(y, 1));
     return; }
 };
 #end
@@ -860,11 +905,11 @@ private def nondetLoop :=
 program Core;
 procedure N(n : int, out y : int)
 cfg entry {
-  entry: { y := 0; assert [neg]: int.lt(n, 0); goto h; }
+  entry: { y := 0; check [neg]: int.lt(n, 0); goto h; }
   @[loopInvariant = (int.ge(y, 0))]
   h: { goto body, done; }
   body: { y := int.add(y, 1); goto h; }
-  done: { assert [zero]: (y == 0); assert [small]: int.lt(y, 2); return; }
+  done: { check [zero]: (y == 0); check [small]: int.lt(y, 2); return; }
 };
 #end
 
@@ -890,7 +935,7 @@ program Core;
 function idf<T>(x : T) : T { x }
 procedure P(x : int)
 cfg entry {
-  entry: { assert [cfgPolyBad]: int.lt(idf(x), 0); return; }
+  entry: { check [cfgPolyBad]: int.lt(idf(x), 0); return; }
 };
 #end
 

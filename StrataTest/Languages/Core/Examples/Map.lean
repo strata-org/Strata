@@ -21,8 +21,8 @@ const a : Map int bool;
 procedure P()
 {
   assume [a_zero_true_assumption]: (a[0] == true);
-  assert [a_zero_true]: a[0];
-  assert [a_one_true]: a[1];
+  check [a_zero_true]: a[0];
+  check [a_one_true]: a[1];
 };
 #end
 
@@ -38,8 +38,8 @@ function a () : Map int bool;
 procedure P ()
 {
   assume [a_zero_true_assumption]: a[0] == true;
-  assert [a_zero_true]: a[0];
-  assert [a_one_true]: a[1];
+  check [a_zero_true]: a[0];
+  check [a_one_true]: a[1];
 };
 -/
 #guard_msgs in
@@ -75,7 +75,7 @@ program Core;
 procedure MapExt(m : Map int int, n : Map int int)
 {
   assume [same_values]: (forall k : int :: m[k] == n[k]);
-  assert [ext]: m == n;
+  check [ext]: m == n;
 };
 #end
 

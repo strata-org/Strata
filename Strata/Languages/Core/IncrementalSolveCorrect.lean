@@ -185,15 +185,15 @@ private theorem readStmts_extract (ss : Statements) : ReadsLikeExtract ss := by
     unfold readStmts at h
     dsimp only at h
     split at h
-    case h_1 | h_2 =>
+    case h_1 | h_2 | h_3 =>
       unfold extractGo; dsimp only
       exact readStmts_extract rest _ _ t h ctx _ pre
         (by simp [hacc, Goal.obligation, consume_pcOf])
-    case h_3 | h_4 =>
+    case h_4 | h_5 =>
       unfold extractGo; dsimp only
       rw [prepend_pcOf]
       exact fact_extract _ facts goals rest t ctx acc pre hacc (readStmts_extract rest) h
-    case h_5 =>
+    case h_6 =>
       rename_i thenSs elseSs _
       obtain ⟨tt, htt, h⟩ := (Except.bind_is_ok _ _ _).mp h
       obtain ⟨tf, htf, h⟩ := (Except.bind_is_ok _ _ _).mp h
@@ -221,7 +221,7 @@ private theorem readStmts_extract (ss : Statements) : ReadsLikeExtract ss := by
           (acc ++ A1 ++ A2) (acc ++ A1 ++ A2).toList (by simp)
         refine ⟨A, by simpa using hA, ?_⟩
         rw [hA', obligations_mk]; simp [hacc, hA1', hA2']
-    case h_6 => cases h
+    case h_7 => cases h
 
 /-! ## Reading the declarations extracts their obligations -/
 
@@ -334,7 +334,22 @@ private theorem readDecls_extract (ds : List Decl) : DeclsLikeExtract ds := by
       have hA : extractGo ⟨[(ctx ++ facts.toList).reverse]⟩ ss #[] = .ok A := by
         simpa [pcOf] using hA
       simp only [extractDecl, hss, Except.ok_bind, extractFromStatements_eq, hA]
-      exact ih _ _ _ t h ctx (allObs ++ A) pre (by simp [hacc, hA'])
+      split at h
+      · -- A procedure that adds only goals is read into the node, as a lemma is: its
+        -- obligations are its goals under the node's facts.
+        rename_i hflat
+        simp only [Bool.and_eq_true, Array.isEmpty_iff] at hflat
+        obtain ⟨hf, hc⟩ := hflat
+        have hA'' : A.toList = tp.goals.toList.map (Goal.obligation (ctx ++ facts.toList)) := by
+          rw [hA', VTree.obligations, hf, hc]; simp
+        split at h
+        · rename_i hk
+          simp only [Array.isEmpty_iff] at hk
+          subst hk
+          exact ih _ _ _ t h ctx (allObs ++ A) pre (by simp [hacc, hA''])
+        · simpa using below_extract facts goals kids rest t ctx allObs pre hacc #[] tp.goals ih h
+            (allObs ++ A) (by simp [hA''])
+      · exact ih _ _ _ t h ctx (allObs ++ A) pre (by simp [hacc, hA'])
     case h_4 =>
       split at h
       · rename_i hpre

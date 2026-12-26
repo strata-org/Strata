@@ -16,10 +16,10 @@ procedure foo()
   entry
   opaque
 {
-    assert true;
-    assert false;
-//  ^^^^^^^^^^^^ error: assertion does not hold
-    assert false
-//  ^^^^^^^^^^^^ error: assertion does not hold
+    check true;
+    check false;
+//  ^^^^^^^^^^^ error: assertion does not hold
+    check false
+//  ^^^^^^^^^^^ error: assertion does not hold
 };
 #end

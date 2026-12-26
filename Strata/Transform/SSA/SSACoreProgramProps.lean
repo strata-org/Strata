@@ -79,24 +79,30 @@ private theorem substFn_ops {O : List Expression.Ident}
   change ∀ o ∈ Lambda.LExpr.getOps (Lambda.LExpr.substFvarsBy e look),
     o ∈ Lambda.LExpr.getOps e ∨ o ∈ O
   induction e <;> intro o ho
-  case fvar m x ty =>
-    simp only [Lambda.LExpr.substFvarsBy] at ho
+  case read m x ty =>
+    rw [Lambda.LExpr.substFvarsBy_read_identifier] at ho
     split at ho
     · rename_i to hto
       -- the substituted expression keeps its operators under its new root location
       have hr : Lambda.LExpr.getOps (Lambda.LExpr.replaceMetadata1 m to) =
           Lambda.LExpr.getOps to := by
-        cases to <;> rfl
+        cases to <;> simp [Lambda.LExpr.replaceMetadata1]
       exact .inr (hl _ _ hto o (show o ∈ Lambda.LExpr.getOps to from hr ▸ ho))
     · exact .inl ho
-  case const | op | bvar => exact .inl ho
-  all_goals simp only [Lambda.LExpr.substFvarsBy, Lambda.LExpr.getOps, List.mem_append] at ho ⊢
+  case const | op | bvar =>
+    simp only [Lambda.LExpr.substFvarsBy_const, Lambda.LExpr.substFvarsBy_op,
+      Lambda.LExpr.substFvarsBy_bvar] at ho
+    exact .inl ho
+  all_goals simp only [Lambda.LExpr.substFvarsBy_abs, Lambda.LExpr.substFvarsBy_quant,
+    Lambda.LExpr.substFvarsBy_app, Lambda.LExpr.substFvarsBy_ite, Lambda.LExpr.substFvarsBy_eq,
+    Lambda.LExpr.getOps_abs, Lambda.LExpr.getOps_quant, Lambda.LExpr.getOps_app,
+    Lambda.LExpr.getOps_ite, Lambda.LExpr.getOps_eq, List.mem_append] at ho ⊢
   all_goals grind
 
 /-- A variable reference has no operator. -/
 private theorem var_ops (y : Expression.Ident) (ty : Option Expression.Ty) :
     HasOps.getOps (HasFvar.mkVar y ty) = [] := by
-  cases ty <;> rfl
+  cases ty <;> simp [HasOps.getOps, HasFvar.mkVar, HasFvar.mkFvar, HasFvar.mkTypedFvar]
 
 /-- The operators of the current values of `ρ` are in `O`. -/
 private def ValOps (O : List Expression.Ident)
@@ -110,7 +116,8 @@ private theorem foldE_ops {O : List Expression.Ident}
     (hρ : ValOps O ρ) (e : Expression.Expr) :
     ∀ o ∈ HasOps.getOps (foldE fac ρ e), o ∈ HasOps.getOps e ∨ o ∈ O := by
   have hite (c t f : Expression.Expr) : HasOps.getOps (WPOps.ite c t f) =
-      HasOps.getOps c ++ HasOps.getOps t ++ HasOps.getOps f := rfl
+      HasOps.getOps c ++ HasOps.getOps t ++ HasOps.getOps f := by
+    simp [HasOps.getOps, WPOps.ite]
   fun_induction foldE fac ρ e <;> intro o ho <;> (try rw [Core.WP.iteView?_getOps ‹_›])
   case case5 e _ =>
     simp only [evalM] at ho
@@ -118,13 +125,13 @@ private theorem foldE_ops {O : List Expression.Ident}
     | some r =>
       obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.1 hr
       simp only [hr, Option.getD] at ho
-      nomatch ho
+      simp [HasOps.getOps] at ho
     | none =>
       simp only [hr, Option.getD] at ho
       refine substFn_ops (look := fun x => ρ[x]?.map (substVal ρ e x)) (fun x v h => ?_) e o ho
       obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.1 h
       rcases w with _ | ⟨_, _, _ | _⟩ <;> simp only [substVal] <;> (try split) <;>
-        first | exact hρ x _ hw | exact nofun
+        first | exact hρ x _ hw | (intro o ho; simp [HasOps.getOps, HasFvar.mkVar, HasFvar.mkTypedFvar] at ho)
   all_goals grind
 
 /-- The operators of the value an assignment's output defines are operators of the assigned
@@ -134,8 +141,8 @@ private theorem assignOps {O : List Expression.Ident}
     (hρ : ValOps O ρ) {e e' : Expression.Expr} (he : e' = tt ∨ e' = ff ∨ e' = foldE fac ρ e) :
     ∀ o ∈ HasOps.getOps e', o ∈ HasOps.getOps e ∨ o ∈ O := by
   rcases he with rfl | rfl | rfl
-  · exact nofun
-  · exact nofun
+  · intro o ho; simp [HasOps.getOps, tt, HasBool.tt, Core.true, Lambda.LExpr.boolConst] at ho
+  · intro o ho; simp [HasOps.getOps, ff, HasBool.ff, Core.false, Lambda.LExpr.boolConst] at ho
   · exact foldE_ops ρ hρ e
 
 /-- The facts the gate needs of an SSA output `out` of the statement list `ss` from the counter
@@ -192,16 +199,17 @@ private theorem OutFacts.init {Inh : Expression.Ty → Prop} {O : List Expressio
     · exact ho.elim (he o) (h5 o)
     · exact h5 o ho
 
-/-- `OutFacts` survives an `assume`, an `assert` or a `cover` in front of the output whose
-    condition has operators of `O`. -/
+/-- `OutFacts` survives an `assume`, an `assert`, a `check` or a `cover` in front of the output
+    whose condition has operators of `O`. -/
 private theorem OutFacts.check {Inh : Expression.Ty → Prop} {O : List Expression.Ident}
     {ss out : Statements} {n0 : Nat}
     {mk : String → Expression.Expr → MetaData Expression → Cmd Expression}
-    (hmk : mk = .assume ∨ mk = .assert ∨ mk = .cover) {l : String} {e : Expression.Expr}
+    (hmk : mk = .assume ∨ mk = .assert ∨ mk = .check ∨ mk = .cover) {l : String}
+    {e : Expression.Expr}
     {md : MetaData Expression} (h : OutFacts Inh O ss n0 out) (he : ∀ o ∈ HasOps.getOps e, o ∈ O) :
     OutFacts Inh O ss n0 (.cmd (.cmd (mk l e md)) :: out) := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := h
-  rcases hmk with rfl | rfl | rfl <;>
+  rcases hmk with rfl | rfl | rfl | rfl <;>
     exact ⟨by simpa [Block.treeForm] using h1, by simpa [Block.passiveForm] using h2,
       by simpa [Block.definedVars, HasVarsImp.definedVars, CmdExt.definedVars,
         Cmd.definedVars] using h3,
@@ -266,7 +274,7 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
   refine ssaList_ind
     (fun _ _ _ _ _ _ => by
       simp [OutFacts, Block.treeForm, Block.passiveForm, Block.initTypes, Block.getOps])
-    ?initDet ?initNondet ?setDet ?setNondet ?assume ?check ?ite ?typeDecl h
+    ?initDet ?initNondet ?setDet ?setNondet ?assume ?check ?ite h
   case initDet =>
     intro x ty e md rest s o v s1 out s' hA ih hT hI hR hO hL
     obtain ⟨hρ, hn, hv, ho⟩ := assignVal_facts hA
@@ -346,13 +354,14 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
         simp [Block.getOps, Stmt.getOps, HasOpsImp.getOps, CmdExt.getOps, Cmd.getOps, h])) id
   case check =>
     intro mk b l e md rest s out s' hmk _ ih hT hI hR hO hL
-    replace hmk : mk = .assert ∨ mk = .cover := hmk.imp And.left And.left
+    replace hmk : mk = .assert ∨ mk = .check ∨ mk = .cover :=
+      hmk.imp And.left (Or.imp And.left And.left)
     have hr : OutFacts Inh O (.cmd (.cmd (mk l e md)) :: rest) s.next out :=
-      (ih (by rcases hmk with rfl | rfl <;> simpa [Block.treeForm] using hT)
-        (by rcases hmk with rfl | rfl <;> simpa [Block.initTypes, Stmt.initTypes,
+      (ih (by rcases hmk with rfl | rfl | rfl <;> simpa [Block.treeForm] using hT)
+        (by rcases hmk with rfl | rfl | rfl <;> simpa [Block.initTypes, Stmt.initTypes,
           HasInitTypesImp.initTypes, CmdExt.initTypes, Cmd.initTypes] using hI)
         (fun y hy => hR y (by
-          rcases hmk with rfl | rfl <;> simp [Block.freeVars, Stmt.freeVars, hy]))
+          rcases hmk with rfl | rfl | rfl <;> simp [Block.freeVars, Stmt.freeVars, hy]))
         (fun o h => hO o (by simp [Block.getOps, h])) hL).mono (Nat.le_refl _)
     refine hr.check (.inr hmk) fun o h => hO o ?_
     have he : o ∈ HasOps.getOps e := by
@@ -362,7 +371,7 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
           simp [var_ops]) e o h).resolve_right List.not_mem_nil
       · -- the folded condition is a Boolean literal, which has no operator
         exact absurd h (by rw [Core.WP.boolLit?_getOps hb]; exact List.not_mem_nil)
-    rcases hmk with rfl | rfl <;> simp [Block.getOps, Stmt.getOps, HasOpsImp.getOps,
+    rcases hmk with rfl | rfl | rfl <;> simp [Block.getOps, Stmt.getOps, HasOpsImp.getOps,
       CmdExt.getOps, Cmd.getOps, he]
   case ite =>
     intro tss ess md s t sT sU e out s' hT ihT hU hE ihE h1 h2 h3 hTF hI hR hO hL
@@ -407,9 +416,6 @@ private theorem ssaList_outFacts (Inh : Expression.Ty → Prop) (hb : Inh HasBoo
     · simp only [Block.getOps, Stmt.getOps, ExprOrNondet.getOps, List.nil_append,
         List.append_nil, List.mem_append] at ho
       exact ho.elim (t5 o) (e5 o)
-  case typeDecl =>
-    intro _ _ _ _ _ _ _ hT
-    simp [Block.treeForm] at hT
 
 /-- A reserved prefix without `@` that is not a prefix of the name `x` is not a prefix of a
     fresh name whose base is a prefix of `x`. -/

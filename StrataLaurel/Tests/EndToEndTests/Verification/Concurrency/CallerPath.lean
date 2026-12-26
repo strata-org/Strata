@@ -48,7 +48,7 @@ procedure caller(s: Cell)
 {
   var co: worker := worker(s);
   resume(co);
-  assert s#x >= 0
+  check s#x >= 0
 };
 #end
 
@@ -76,7 +76,7 @@ procedure callerMonotonic(s: Cell)
 {
   var co: inc := inc(s);
   resume(co);
-  assert s#x >= 0
+  check s#x >= 0
 };
 #end
 
@@ -103,7 +103,7 @@ procedure callerPreserved(s: Cell)
 {
   var co: preserving := preserving(s);
   resume(co);
-  assert s#x == 42
+  check s#x == 42
 };
 #end
 
@@ -130,8 +130,8 @@ procedure callerBad(s: Cell)
 {
   var co: noop := noop(s);
   resume(co);
-  assert s#x == 0
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check s#x == 0
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -199,7 +199,7 @@ procedure callerBranch(s: Cell, c: bool)
 {
   var co: incBranch := incBranch(s);
   if c then { resume(co) } else { resume(co) };
-  assert s#x >= 0
+  check s#x >= 0
 };
 #end
 
@@ -270,7 +270,7 @@ procedure callerSpawnCapture(g: G)
   var co: setter := setter(g, v);
   v := 3;
   resume(co);
-  assert g#x == 99
+  check g#x == 99
 };
 #end
 
@@ -301,8 +301,8 @@ procedure callerSpawnCaptureNeg(g: G)
   var co: setter2 := setter2(g, v);
   v := 3;
   resume(co);
-  assert g#x == 3
-//^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check g#x == 3
+//^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -333,6 +333,6 @@ procedure callerSpawnCaptureHeap(g: G, s: K)
   var co: setter3 := setter3(g, s#k);
   s#k := 3;
   resume(co);
-  assert g#x == 99
+  check g#x == 99
 };
 #end

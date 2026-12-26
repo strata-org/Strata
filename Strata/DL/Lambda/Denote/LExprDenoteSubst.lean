@@ -5,6 +5,8 @@
 -/
 module
 public import Strata.DL.Lambda.Denote.LExprDenote
+public import Strata.DL.Lambda.LExprWF
+public import Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.LExprWFProps
 
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
@@ -18,6 +20,9 @@ Proves that bound-variable operations commute with denotation.
 - `substK_denote` — generalized depth-k substitution commutes with `denote`
 - `subst_denote` / `varOpen_denote` — substitution and variable opening commute with `denote`
 - `liftBVars_denote` — lifting bound variable indices preserves denotation
+- `Den.liftBVars_one` — the same for a `Den` fact, past one more binder
+- `betaReduceK_typeCheck` / `betaReduceK_denote` — substituting for a bound variable at any
+  depth keeps the type and denotes the body at the replacement's value
 - `substFvarsLifting_denote` — free variable substitution with lifting commutes with `denote`
 - `denote_varClose` / `denote_varClose_of_agree` — closing a free variable into a bound one
   commutes with `denote`, the bound variable holding the free variable's value
@@ -39,7 +44,7 @@ variable (vt : TyVarVal)
     `Δ₁ ++ [aty]` with `|Δ₁| = k`. The substituted value `v` must be locally
     closed and well-typed in the empty context. -/
 theorem substK_denote
-    {body : LExpr T.mono} {s : T.mono.base.Metadata → LExpr T.mono}
+    {body : LExprM T} {s : T.mono.base.Metadata → LExprM T}
     {aty τ : LMonoTy}
     {Δ₁ : List LMonoTy}
     {val : TyDenote tcInterp vt aty}
@@ -56,6 +61,7 @@ theorem substK_denote
         body τ h_body := by
   induction body generalizing Δ₁ τ with
   | const m c =>
+    simp only [LExpr.substK] at h_subst ⊢
     have h1 := HasTypeA.const_inv h_subst
     have h2 := HasTypeA.const_inv h_body
     subst h1
@@ -63,18 +69,20 @@ theorem substK_denote
           (Denotes_denote (Denotes.const _))
   | op m o ty =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some ty =>
+      simp only [LExpr.substK] at h_subst ⊢
       have h1 := HasTypeA.op_inv h_subst; subst h1
       exact (Denotes_denote (Denotes.op bvarVal₁)).symm.trans
             (Denotes_denote (Denotes.op _))
-  | fvar m x ty =>
+  | read m x ty =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some ty =>
+      simp only [LExpr.substK, LocShape.mapChildren_identifier] at h_subst ⊢
       have h1 := HasTypeA.fvar_inv h_subst; subst h1
-      exact (Denotes_denote (Denotes.fvar bvarVal₁)).symm.trans
-            (Denotes_denote (Denotes.fvar _))
+      exact (Denotes_denote (Denotes.read_var bvarVal₁)).symm.trans
+            (Denotes_denote (Denotes.read_var _))
   | bvar m i =>
     simp only [LExpr.substK]
     split
@@ -112,7 +120,7 @@ theorem substK_denote
         ih_arg bvarVal₁ h_arg_b h_arg_s]
   | abs m name ty sub_body ih =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some aty' =>
       simp only [LExpr.substK] at h_subst ⊢
       let ⟨rty_b, h_eq_b, h_body_b⟩ := HasTypeA.abs_inv h_body
@@ -155,7 +163,7 @@ theorem substK_denote
             (by rw [← ih1 bvarVal₁ h_1_b h_1_s, ← ih2 bvarVal₁ h_2_b h_2_s]; exact heq)]
   | quant m qk name qty tr sub_body ih_tr ih_body =>
     cases qty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some qty' =>
       simp only [LExpr.substK] at h_subst ⊢
       let ⟨_, h_τ_b, h_tr_b, h_body_b⟩ := HasTypeA.quant_inv h_body
@@ -168,7 +176,7 @@ theorem substK_denote
 
 /-- Bound-variable substitution commutes with denotation. -/
 theorem subst_denote
-    {body : LExpr T.mono} {v : LExpr T.mono}
+    {body : LExprM T} {v : LExprM T}
     {aty τ : LMonoTy}
     (h_body : LExpr.HasTypeA [aty] body τ)
     (h_v : LExpr.HasTypeA [] v aty)
@@ -187,7 +195,7 @@ theorem subst_denote
 variable `x` and then denoting under `fvarVal` is the same as denoting the
 original body under `bvarVal` extended with `fvarVal x`. -/
 public theorem varOpen_denote
-    {body : LExpr T.mono} {x : Identifier T.IDMeta}
+    {body : LExprM T} {x : Identifier T.IDMeta}
     {aty τ : LMonoTy}
     (h_body : LExpr.HasTypeA [aty] body τ)
     (h_open : LExpr.HasTypeA [] (LExpr.varOpen 0 (x, some aty) body) τ)
@@ -196,32 +204,32 @@ public theorem varOpen_denote
       LExpr.denote tcInterp opInterp fvarVal vt
         (.cons (fvarVal x (LMonoTy.substTyVars vt aty)) .nil) body τ h_body := by
   unfold LExpr.varOpen
-  exact substK_denote (Δ₁ := []) (s := fun m => .fvar m x (some aty))
+  exact substK_denote (Δ₁ := []) (s := fun m => .read m x (some aty))
     (val := fvarVal x (LMonoTy.substTyVars vt aty))
     (bvarVal₁ := HList.nil) (h_body := h_body)
-    (h_v := fun m => LExpr.typeCheck_to_HasTypeA (by simp [LExpr.typeCheck]))
+    (h_v := fun m => LExpr.typeCheck_to_HasTypeA (by simp))
     (h_subst := h_open)
     (h_lc := fun _ => by simp [LExpr.lcAt])
-    (h_denote_eq := fun m => by simp [LExpr.denote])
+    (h_denote_eq := fun m => by rw [denote_fvar _ _ _ _ _ _])
 
 /-! ### Closing a free variable -/
 
 /-- Closing the free variable `x` past the context `Δ₁` types the result in the extended
     context as `e` types in `Δ₁`, when `e` has no loose bound variable there. -/
 theorem typeCheck_varClose [DecidableEq T.IDMeta] [BEq T.Metadata] [LawfulBEq T.Metadata]
-    {Δ₁ : List LMonoTy} {x : Identifier T.IDMeta} {τx : LMonoTy} {e : LExpr T.mono}
+    {Δ₁ : List LMonoTy} {x : Identifier T.IDMeta} {τx : LMonoTy} {e : LExprM T}
     (hlc : e.lcAt Δ₁.length = true) :
     LExpr.typeCheck (Δ₁ ++ [τx]) (LExpr.varClose Δ₁.length (x, some τx) e) =
       LExpr.typeCheck Δ₁ e := by
-  have heq : LExpr.substK Δ₁.length (fun m => .fvar m x (some τx))
+  have heq : LExpr.substK Δ₁.length (fun m => .read m x (some τx))
       (LExpr.varClose Δ₁.length (x, some τx) e) = e :=
     LExpr.varOpen_varClose_when_lcAt (x := (x, some τx)) hlc (Nat.le_refl _)
-  rw [← substK_typeCheck (s := fun m => .fvar m x (some τx))
-    (fun m => LExpr.typeCheck_to_HasTypeA (by simp [LExpr.typeCheck])), heq]
+  rw [← substK_typeCheck (s := fun m => .read m x (some τx))
+    (fun m => LExpr.typeCheck_to_HasTypeA (by simp)), heq]
 
 /-- Denotations of equal expressions agree. -/
 theorem denote_congr_expr {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ}
-    {e₁ e₂ : LExpr T.mono} {τ : LMonoTy} (h : e₁ = e₂)
+    {e₁ e₂ : LExprM T} {τ : LMonoTy} (h : e₁ = e₂)
     (h₁ : LExpr.HasTypeA Δ e₁ τ) (h₂ : LExpr.HasTypeA Δ e₂ τ) :
     LExpr.denote tcInterp opInterp fvarVal vt bv e₁ τ h₁ =
       LExpr.denote tcInterp opInterp fvarVal vt bv e₂ τ h₂ := by
@@ -231,22 +239,22 @@ theorem denote_congr_expr {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ}
     past the context `Δ₁` keeps the denotation, the new bound variable holding the value of
     `x`. -/
 theorem denote_varClose [DecidableEq T.IDMeta] [BEq T.Metadata] [LawfulBEq T.Metadata]
-    {Δ₁ : List LMonoTy} (bv₁ : BVarVal tcInterp vt Δ₁) {e : LExpr T.mono} {τ τx : LMonoTy}
+    {Δ₁ : List LMonoTy} (bv₁ : BVarVal tcInterp vt Δ₁) {e : LExprM T} {τ τx : LMonoTy}
     {x : Identifier T.IDMeta} (he : LExpr.HasTypeA Δ₁ e τ)
     (hc : LExpr.HasTypeA (Δ₁ ++ [τx]) (LExpr.varClose Δ₁.length (x, some τx) e) τ) :
     LExpr.denote tcInterp opInterp fvarVal vt bv₁ e τ he =
       LExpr.denote tcInterp opInterp fvarVal vt
         (bv₁.append (.cons (fvarVal x (τx.substTyVars vt)) .nil))
         (LExpr.varClose Δ₁.length (x, some τx) e) τ hc := by
-  have heq : LExpr.substK Δ₁.length (fun m => .fvar m x (some τx))
+  have heq : LExpr.substK Δ₁.length (fun m => .read m x (some τx))
       (LExpr.varClose Δ₁.length (x, some τx) e) = e :=
     LExpr.varOpen_varClose_when_lcAt (x := (x, some τx)) (HasTypeA_lcAt he) (Nat.le_refl _)
-  have he' : LExpr.HasTypeA Δ₁ (LExpr.substK Δ₁.length (fun m => .fvar m x (some τx))
+  have he' : LExpr.HasTypeA Δ₁ (LExpr.substK Δ₁.length (fun m => .read m x (some τx))
       (LExpr.varClose Δ₁.length (x, some τx) e)) τ := by rw [heq]; exact he
-  have hs := substK_denote tcInterp opInterp fvarVal vt (s := fun m => .fvar m x (some τx))
+  have hs := substK_denote tcInterp opInterp fvarVal vt (s := fun m => .read m x (some τx))
     (val := fvarVal x (τx.substTyVars vt)) bv₁ hc
-    (fun m => LExpr.typeCheck_to_HasTypeA (by simp [LExpr.typeCheck]))
-    he' (fun _ => by simp [LExpr.lcAt]) (fun m => by simp [LExpr.denote])
+    (fun m => LExpr.typeCheck_to_HasTypeA (by simp))
+    he' (fun _ => by simp [LExpr.lcAt]) (fun m => by rw [denote_fvar _ _ _ _ _ _])
   exact (denote_congr_expr tcInterp opInterp fvarVal vt heq.symm he he').trans hs
 
 /-- **Closing a free variable, under another valuation.**  Turning the free variable `x` of
@@ -255,7 +263,7 @@ theorem denote_varClose [DecidableEq T.IDMeta] [BEq T.Metadata] [LawfulBEq T.Met
     valuation `fvarVal` that agrees with `fvarVal'` on the other free variables of `e`. -/
 theorem denote_varClose_of_agree [DecidableEq T.IDMeta] [BEq T.Metadata]
     [LawfulBEq T.Metadata] {fvarVal' : FreeVarVal T tcInterp} {Δ₁ : List LMonoTy}
-    (bv₁ : BVarVal tcInterp vt Δ₁) {e : LExpr T.mono} {τ τx : LMonoTy}
+    (bv₁ : BVarVal tcInterp vt Δ₁) {e : LExprM T} {τ τx : LMonoTy}
     {x : Identifier T.IDMeta} {val : TyDenote tcInterp vt τx} (he : LExpr.HasTypeA Δ₁ e τ)
     (hc : LExpr.HasTypeA (Δ₁ ++ [τx]) (LExpr.varClose Δ₁.length (x, some τx) e) τ)
     (hx : fvarVal' x (τx.substTyVars vt) = val)
@@ -275,14 +283,14 @@ theorem denote_varClose_of_agree [DecidableEq T.IDMeta] [BEq T.Metadata]
 /-- `liftBVars` preserves `typeCheck`: lifting bvar indices past an inserted
 block doesn't change the type. -/
 theorem liftBVars_typeCheck
-    (e : LExpr T.mono)
+    (e : LExprM T)
     {Δ₁ Δ_insert Δ_outer : List LMonoTy}
     : LExpr.typeCheck (Δ₁ ++ Δ_insert ++ Δ_outer) (LExpr.liftBVars Δ_insert.length e Δ₁.length)
       = LExpr.typeCheck (Δ₁ ++ Δ_outer) e := by
   induction e generalizing Δ₁ with
-  | const => simp [LExpr.liftBVars, LExpr.typeCheck]
-  | op m o ty => cases ty <;> simp [LExpr.liftBVars, LExpr.typeCheck]
-  | fvar m name ty => cases ty <;> simp [LExpr.liftBVars, LExpr.typeCheck]
+  | const => simp [LExpr.liftBVars]
+  | op m o ty => cases ty <;> simp [LExpr.liftBVars]
+  | read m name ty => cases ty <;> simp [LExpr.liftBVars]
   | bvar m i =>
     simp only [LExpr.liftBVars, LExpr.typeCheck]
     split
@@ -297,34 +305,34 @@ theorem liftBVars_typeCheck
   | abs m name ty body ih =>
     simp only [List.append_assoc, LExpr.liftBVars]
     cases ty with
-    | none => rfl
+    | none => simp
     | some aty =>
-      simp[LExpr.typeCheck]
+      simp
       specialize ih (Δ₁ := aty :: Δ₁)
       grind
   | quant m qk name ty tr body ih_tr ih_body =>
     simp only [List.append_assoc, LExpr.liftBVars]
     cases ty with
-    | none => rfl
+    | none => simp
     | some qty =>
-      simp[LExpr.typeCheck]
+      simp
       specialize ih_tr (Δ₁ := qty :: Δ₁)
       specialize ih_body (Δ₁ := qty :: Δ₁)
       grind
   | app m fn arg ih_fn ih_arg =>
-    simp [LExpr.liftBVars, LExpr.typeCheck]
+    simp [LExpr.liftBVars]
     grind
   | ite m c t e ih_c ih_t ih_e =>
-    simp [LExpr.liftBVars, LExpr.typeCheck]
+    simp [LExpr.liftBVars]
     grind
   | eq m e1 e2 ih1 ih2 =>
-    simp [LExpr.liftBVars, LExpr.typeCheck]
+    simp [LExpr.liftBVars]
     grind
 
 /-- If `liftBVars` is well-typed in the extended context, then the original
 expression is well-typed in the outer context. -/
 theorem liftBVars_hasTypeA_inv
-    {e : LExpr T.mono} {τ : LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
     {Δ_body Δ_outer : List LMonoTy}
     (h : LExpr.HasTypeA (Δ_body ++ Δ_outer) (LExpr.liftBVars Δ_body.length e) τ)
     : LExpr.HasTypeA Δ_outer e τ := by
@@ -338,7 +346,7 @@ theorem liftBVars_hasTypeA_inv
 `Δ_insert` into the middle of the bvar context (between `Δ₁` and `Δ_outer`)
 and shifting bvar indices accordingly doesn't change the denotation. -/
 theorem liftBVars_denote
-    {e : LExpr T.mono} {τ : LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
     {Δ₁ Δ_insert Δ_outer : List LMonoTy}
     (h_orig : LExpr.HasTypeA (Δ₁ ++ Δ_outer) e τ)
     (h_lifted : LExpr.HasTypeA (Δ₁ ++ (Δ_insert ++ Δ_outer)) (LExpr.liftBVars Δ_insert.length e Δ₁.length) τ)
@@ -351,21 +359,21 @@ theorem liftBVars_denote
   induction e generalizing Δ₁ bv₁ τ with
   | const m c =>
     simp only [LExpr.liftBVars] at h_lifted ⊢
-    rfl
+    unfold LExpr.denote; rfl
   | op m o ty =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp)
     | some ty =>
       simp only [LExpr.liftBVars] at h_lifted ⊢
       have h1 := HasTypeA.op_inv h_lifted; have h2 := HasTypeA.op_inv h_orig
-      subst h1; rfl
-  | fvar m name ty =>
+      subst h1; unfold LExpr.denote; rfl
+  | read m name ty =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp)
     | some ty =>
-      simp only [LExpr.liftBVars] at h_lifted ⊢
+      simp only [LExpr.liftBVars, LocShape.mapChildren_identifier] at h_lifted ⊢
       have h1 := HasTypeA.fvar_inv h_lifted; have h2 := HasTypeA.fvar_inv h_orig
-      subst h1; rfl
+      subst h1; unfold LExpr.denote; rfl
   | bvar m i =>
     simp only [LExpr.liftBVars] at h_lifted ⊢
     by_cases h_ge : i ≥ Δ₁.length
@@ -408,7 +416,7 @@ theorem liftBVars_denote
         ih_fn h_fn_o h_fn_l bv₁, ih_arg h_arg_o h_arg_l bv₁]
   | abs m name ty body ih =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp)
     | some aty =>
       simp only [LExpr.liftBVars] at h_lifted ⊢
       let ⟨rty_l, h_eq_l, h_body_l⟩ := HasTypeA.abs_inv h_lifted
@@ -451,7 +459,7 @@ theorem liftBVars_denote
             (by rw [← ih1 h_1_o h_1_l bv₁, ← ih2 h_2_o h_2_l bv₁]; exact heq)]
   | quant m qk name qty tr body ih_tr ih_body =>
     cases qty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_orig) (by simp)
     | some qty' =>
       simp only [LExpr.liftBVars] at h_lifted ⊢
       let ⟨_, h_τ_l, h_tr_l, h_body_l⟩ := HasTypeA.quant_inv h_lifted
@@ -467,11 +475,33 @@ theorem liftBVars_denote
         exact ih_body h_body_o h_body_l (.cons x bv₁)
       exact denote_quant_congr h_body_l h_body_o h_lifted h_orig h_ih_body
 
+variable {tcInterp opInterp fvarVal vt} in
+/-- A term shifted past one more binder (`liftBVars 1`) denotes, under a valuation with one more
+value in front, what it denotes. -/
+theorem Den.liftBVars_one {Δ : List LMonoTy} {bv : BVarVal tcInterp vt Δ}
+    {e : LExprM T} {τ σ : LMonoTy} {x : TyDenote tcInterp vt τ}
+    (dx : Den tcInterp opInterp fvarVal vt bv e τ x) (y : TyDenote tcInterp vt σ) :
+    Den tcInterp opInterp fvarVal vt (.cons y bv) (LExpr.liftBVars 1 e) τ x := by
+  obtain ⟨h, dx⟩ := dx
+  have htc := liftBVars_typeCheck (T := T) e (Δ₁ := []) (Δ_insert := [σ]) (Δ_outer := Δ)
+  have hl : LExpr.HasTypeA (σ :: Δ) (LExpr.liftBVars 1 e) τ := by
+    have h' := h
+    rw [LExpr.HasTypeA_iff_typeCheck] at h' ⊢
+    exact htc.trans h'
+  refine ⟨hl, ?_⟩
+  have heq := liftBVars_denote tcInterp opInterp fvarVal vt
+    (Δ₁ := []) (Δ_insert := [σ]) h hl .nil (.cons y .nil) bv
+  have hv := Denotes_denote dx
+  have hd := denote_Denotes tcInterp opInterp fvarVal vt (.cons y bv) (LExpr.liftBVars 1 e) τ hl
+  rw [show LExpr.denote tcInterp opInterp fvarVal vt (.cons y bv) (LExpr.liftBVars 1 e) τ hl = x
+    from heq.trans hv.symm] at hd
+  exact hd
+
 /-! ### denoteArgs indexing -/
 
 /-- The i-th element of `denoteArgs` is the denotation of the i-th expression. -/
 theorem denoteArgs_get
-    {exprs : List (LExpr T.mono)} {tys : List LMonoTy} {e : LExpr T.mono} {ty : LMonoTy}
+    {exprs : List (LExprM T)} {tys : List LMonoTy} {e : LExprM T} {ty : LMonoTy}
     (h_wt : List.Rel₂ (LExpr.HasTypeA Δ) exprs tys)
     (i : Nat)
     (h_e : exprs[i]? = some e) (h_ty : tys[i]? = some ty)
@@ -568,22 +598,147 @@ public theorem IdentInterp.withArgs_cons_of_ne [DecidableEq T.IDMeta] {tc : TyCo
     (fv.withArgs ((name, s₁) :: rest) (.cons v vs)) x s = (fv.withArgs rest vs) x s := by
   simp [IdentInterp.withArgs, hne]
 
+private theorem subLiftM_const {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (c : LConst) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.const m c : LExprM Tbase) d = .const m c := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLiftM_op {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (o : Tbase.Identifier) (ty : Option LMonoTy) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.op m o ty : LExprM Tbase) d = .op m o ty := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLiftM_bvar {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (i d : Nat) :
+    LExpr.substFvarsLifting.go sm (.bvar m i : LExprM Tbase) d = .bvar m i := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLiftM_read {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (x : Identifier Tbase.IDMeta) (ty : Option LMonoTy) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.read m x ty : LExprM Tbase) d =
+      match Map.find? sm x with
+      | some to => LExpr.replaceMetadata1 m (LExpr.liftBVars d to)
+      | none => .read m x ty := by
+  rw [LExpr.substFvarsLifting.go]
+  cases h : Map.find? sm x <;> simp [h]
+
+private theorem subLiftM_abs {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (n : String)
+    (ty : Option LMonoTy) (b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.abs m n ty b) d =
+      .abs m n ty (LExpr.substFvarsLifting.go sm b (d + 1)) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLiftM_quant {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata) (k : QuantifierKind)
+    (n : String) (ty : Option LMonoTy) (tr b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.quant m k n ty tr b) d =
+      .quant m k n ty (LExpr.substFvarsLifting.go sm tr (d + 1))
+        (LExpr.substFvarsLifting.go sm b (d + 1)) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLiftM_app {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (f a : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.app m f a) d =
+      .app m (LExpr.substFvarsLifting.go sm f d) (LExpr.substFvarsLifting.go sm a d) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLiftM_ite {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (c t e : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.ite m c t e) d =
+      .ite m (LExpr.substFvarsLifting.go sm c d) (LExpr.substFvarsLifting.go sm t d)
+        (LExpr.substFvarsLifting.go sm e d) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLiftM_eq {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : Map Tbase.Identifier (LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (a b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.eq m a b) d =
+      .eq m (LExpr.substFvarsLifting.go sm a d) (LExpr.substFvarsLifting.go sm b d) := by
+  rw [LExpr.substFvarsLifting.go]
+
+private theorem subLift_const {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata) (c : LConst) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.const m c : LExprM Tbase) d = .const m c :=
+  subLiftM_const sm m c d
+
+private theorem subLift_op {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (o : Tbase.Identifier) (ty : Option LMonoTy) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.op m o ty : LExprM Tbase) d = .op m o ty :=
+  subLiftM_op sm m o ty d
+
+private theorem subLift_bvar {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata) (i d : Nat) :
+    LExpr.substFvarsLifting.go sm (.bvar m i : LExprM Tbase) d = .bvar m i :=
+  subLiftM_bvar sm m i d
+
+private theorem subLift_read {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (x : Identifier Tbase.IDMeta) (ty : Option LMonoTy) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.read m x ty : LExprM Tbase) d =
+      match Map.find? sm x with
+      | some to => LExpr.replaceMetadata1 m (LExpr.liftBVars d to)
+      | none => .read m x ty :=
+  subLiftM_read sm m x ty d
+
+private theorem subLift_abs {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata) (n : String)
+    (ty : Option LMonoTy) (b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.abs m n ty b) d =
+      .abs m n ty (LExpr.substFvarsLifting.go sm b (d + 1)) :=
+  subLiftM_abs sm m n ty b d
+
+private theorem subLift_quant {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata) (k : QuantifierKind)
+    (n : String) (ty : Option LMonoTy) (tr b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.quant m k n ty tr b) d =
+      .quant m k n ty (LExpr.substFvarsLifting.go sm tr (d + 1))
+        (LExpr.substFvarsLifting.go sm b (d + 1)) :=
+  subLiftM_quant sm m k n ty tr b d
+
+private theorem subLift_app {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (f a : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.app m f a) d =
+      .app m (LExpr.substFvarsLifting.go sm f d) (LExpr.substFvarsLifting.go sm a d) :=
+  subLiftM_app sm m f a d
+
+private theorem subLift_ite {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (c t e : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.ite m c t e) d =
+      .ite m (LExpr.substFvarsLifting.go sm c d) (LExpr.substFvarsLifting.go sm t d)
+        (LExpr.substFvarsLifting.go sm e d) :=
+  subLiftM_ite sm m c t e d
+
+private theorem subLift_eq {Tbase : LExprParams} [DecidableEq Tbase.IDMeta]
+    (sm : List (Tbase.Identifier × LExprM Tbase)) (m : Tbase.mono.base.Metadata)
+    (a b : LExprM Tbase) (d : Nat) :
+    LExpr.substFvarsLifting.go sm (.eq m a b) d =
+      .eq m (LExpr.substFvarsLifting.go sm a d) (LExpr.substFvarsLifting.go sm b d) :=
+  subLiftM_eq sm m a b d
+
 /-- `go` preserves `typeCheck` when fvar annotations match binding types. -/
 private theorem go_typeCheck [DecidableEq T.IDMeta]
-    {bindings : List (T.Identifier × LExpr T.mono)}
+    {bindings : List (T.Identifier × LExprM T)}
     {Δ_outer : List LMonoTy}
     {tys : List LMonoTy}
     (h_wt : List.Rel₂ (LExpr.HasTypeA Δ_outer) (bindings.map Prod.snd) tys)
-    {e : LExpr T.mono} {Δ_body : List LMonoTy}
+    {e : LExprM T} {Δ_body : List LMonoTy}
     (h_annot : fvars_annotated_by (bindings.map Prod.fst |>.zip tys) e)
     : LExpr.typeCheck (Δ_body ++ Δ_outer) (LExpr.substFvarsLifting.go bindings e Δ_body.length)
       = LExpr.typeCheck (Δ_body ++ Δ_outer) e := by
   induction e generalizing Δ_body with
-  | const => simp [LExpr.substFvarsLifting.go, LExpr.typeCheck]
-  | op => simp [LExpr.substFvarsLifting.go]
-  | bvar => simp [LExpr.substFvarsLifting.go, LExpr.typeCheck]
-  | fvar m name ty =>
-    simp only [LExpr.substFvarsLifting.go]
+  | const => simp [subLift_const]
+  | op => simp [subLift_op]
+  | bvar => simp [subLift_bvar]
+  | read m name ty =>
+    simp only [subLift_read]
     cases ty with
     | none =>
       simp[Lambda.fvars_annotated_by] at h_annot
@@ -591,7 +746,7 @@ private theorem go_typeCheck [DecidableEq T.IDMeta]
       cases hfind : Map.find? bindings name with
       | none => rfl
       | some e' =>
-        simp only [LExpr.typeCheck]
+        simp only
         have h := liftBVars_typeCheck e' (Δ₁ := []) (Δ_insert := Δ_body) (Δ_outer := Δ_outer)
         simp only [List.nil_append, List.length_nil] at h
         rw[typeCheck_replaceMetadata1, h]
@@ -605,33 +760,34 @@ private theorem go_typeCheck [DecidableEq T.IDMeta]
         obtain ⟨ty', i, hfind_zip, hsnd, htys⟩ := Map.find?_zip hfind hlen
         have hty_eq := h_annot ty' hfind_zip
         subst hty_eq
+        rw [LExpr.typeCheck_read_some_core]
         exact (LExpr.HasTypeA_iff_typeCheck _ _ _).mp (h_wt.get? i hsnd htys)
   | app m fn arg ih_fn ih_arg =>
-    simp only [LExpr.substFvarsLifting.go, LExpr.typeCheck, beq_iff_eq, Option.bind_eq_bind]
+    simp only [subLift_app, LExpr.typeCheck_app_eqn, beq_iff_eq, Option.bind_eq_bind]
     rw [ih_fn h_annot.1, ih_arg h_annot.2]
   | abs m name ty body ih =>
-    simp only [LExpr.substFvarsLifting.go]
+    simp only [subLift_abs]
     cases ty with
-    | none => rfl
+    | none => simp
     | some aty =>
-      simp only [LExpr.typeCheck, Option.bind_eq_bind]
+      simp only [LExpr.typeCheck_abs_some, Option.bind_eq_bind]
       have h_len : (aty :: Δ_body).length = Δ_body.length + 1 := by simp
       rw [← h_len]
       have h_cons : aty :: (Δ_body ++ Δ_outer) = (aty :: Δ_body) ++ Δ_outer := by simp
       rw [h_cons]
       rw [ih (Δ_body := aty :: Δ_body) h_annot]
   | ite m c t e ih_c ih_t ih_e =>
-    simp only [LExpr.substFvarsLifting.go, LExpr.typeCheck, beq_iff_eq, Option.bind_eq_bind]
+    simp only [subLift_ite, LExpr.typeCheck_ite_eqn, beq_iff_eq, Option.bind_eq_bind]
     rw [ih_c h_annot.1, ih_t h_annot.2.1, ih_e h_annot.2.2]
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substFvarsLifting.go, LExpr.typeCheck, beq_iff_eq, Option.bind_eq_bind]
+    simp only [subLift_eq, LExpr.typeCheck_eq_eqn, beq_iff_eq, Option.bind_eq_bind]
     rw [ih1 h_annot.1, ih2 h_annot.2]
   | quant m qk name ty tr body ih_tr ih_body =>
-    simp only [LExpr.substFvarsLifting.go]
+    simp only [subLift_quant]
     cases ty with
-    | none => rfl
+    | none => simp
     | some qty =>
-      simp only [LExpr.typeCheck, beq_iff_eq, Option.bind_eq_bind]
+      simp only [LExpr.typeCheck_quant_some, beq_iff_eq, Option.bind_eq_bind]
       have h_len : (qty :: Δ_body).length = Δ_body.length + 1 := by simp
       rw [← h_len]
       have h_cons : qty :: (Δ_body ++ Δ_outer) = (qty :: Δ_body) ++ Δ_outer := by simp
@@ -641,11 +797,11 @@ private theorem go_typeCheck [DecidableEq T.IDMeta]
 
 /-- `substFvarsLifting` preserves `typeCheck` when fvar annotations match binding types. -/
 theorem substFvarsLifting_typeCheck [DecidableEq T.IDMeta]
-    {bindings : List (T.Identifier × LExpr T.mono)}
+    {bindings : List (T.Identifier × LExprM T)}
     {Δ : List LMonoTy}
     {tys : List LMonoTy}
     (h_wt : List.Rel₂ (LExpr.HasTypeA Δ) (bindings.map Prod.snd) tys)
-    {e : LExpr T.mono} {τ : LMonoTy}
+    {e : LExprM T} {τ : LMonoTy}
     (h_annot : fvars_annotated_by (bindings.map Prod.fst |>.zip tys) e)
     (h : LExpr.HasTypeA Δ e τ)
     : LExpr.HasTypeA Δ (LExpr.substFvarsLifting e bindings) τ := by
@@ -661,7 +817,7 @@ theorem substFvarsLifting_typeCheck [DecidableEq T.IDMeta]
 
 /-- Inner lemma: `go` at depth `|Δ_body|` commutes with denotation. -/
 private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
-    {bindings : List (T.Identifier × LExpr T.mono)}
+    {bindings : List (T.Identifier × LExprM T)}
     {sortBindings : List (Identifier T.IDMeta × LSort)}
     {Δ_outer : List LMonoTy}
     (bvarVal_outer : BVarVal tcInterp vt Δ_outer)
@@ -673,7 +829,7 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
     (h_wt : List.Rel₂ (LExpr.HasTypeA Δ_outer) (bindings.map Prod.snd) tys)
     (h_denotes : h_args = HList.cast h_sorts.symm
         (denoteArgs tcInterp opInterp fvarVal vt bvarVal_outer (bindings.map Prod.snd) tys h_wt))
-    {body : LExpr T.mono} {τ : LMonoTy}
+    {body : LExprM T} {τ : LMonoTy}
     {Δ_body : List LMonoTy}
     (bvarVal_body : BVarVal tcInterp vt Δ_body)
     (h_body : LExpr.HasTypeA (Δ_body ++ Δ_outer) body τ)
@@ -688,20 +844,20 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
         vt (HList.append bvarVal_body bvarVal_outer) body τ h_body := by
   induction body generalizing Δ_body τ with
   | const m c =>
-    simp [LExpr.substFvarsLifting.go, LExpr.denote] at h_subst ⊢
+    simp [subLift_const, LExpr.denote] at h_subst ⊢
   | op m o ty =>
-    simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+    simp only [subLift_op] at h_subst ⊢
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
-    | some ty => rfl
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
+    | some ty => unfold LExpr.denote; rfl
   | bvar m i =>
-    simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+    simp only [subLift_bvar] at h_subst ⊢
     rw [denote_bvar _ _ _ _ _ h_subst, denote_bvar _ _ _ _ _ h_body]
-  | fvar m name ty =>
+  | read m name ty =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some ty =>
-      simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+      simp only [subLift_read] at h_subst ⊢
       -- Lean does not let us generalize directly, use tactic
       generalize_lhs_last_arg
       rename_i heq;
@@ -775,7 +931,7 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
         rw [h_keys] at h_not_mem
         exact (IdentInterp.withArgs_not_mem _ fvarVal h_args h_not_mem).symm
   | app m fn arg ih_fn ih_arg =>
-    simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+    simp only [subLift_app] at h_subst ⊢
     let ⟨aty_s, h_fn_s, h_arg_s⟩ := HasTypeA.app_inv h_subst
     let ⟨aty_b, h_fn_b, h_arg_b⟩ := HasTypeA.app_inv h_body
     have h_aty : aty_s = aty_b := by
@@ -789,9 +945,9 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
     rw [ih_fn bvarVal_body h_fn_b h_annot.1 h_fn_s, ih_arg bvarVal_body h_arg_b h_annot.2 h_arg_s]
   | abs m name ty body' ih =>
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some aty =>
-      simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+      simp only [subLift_abs] at h_subst ⊢
       let ⟨rty_b, h_eq_b, h_body_b⟩ := HasTypeA.abs_inv h_body
       let ⟨rty_s, h_eq_s, h_body_s⟩ := HasTypeA.abs_inv h_subst
       subst h_eq_b; cases h_eq_s
@@ -799,7 +955,7 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
       funext x
       exact ih (.cons x bvarVal_body) h_body_b h_annot h_body_s
   | ite m c t e ih_c ih_t ih_e =>
-    simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+    simp only [subLift_ite] at h_subst ⊢
     let ⟨h_c_b, h_t_b, h_e_b⟩ := HasTypeA.ite_inv h_body
     let ⟨h_c_s, h_t_s, h_e_s⟩ := HasTypeA.ite_inv h_subst
     rw [denote_ite _ h_c_s h_t_s h_e_s h_subst,
@@ -808,7 +964,7 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
         ih_t bvarVal_body h_t_b h_annot.2.1 h_t_s,
         ih_e bvarVal_body h_e_b h_annot.2.2 h_e_s]
   | eq m e1 e2 ih1 ih2 =>
-    simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+    simp only [subLift_eq] at h_subst ⊢
     let ⟨ty_b, h_τ_b, h_1_b, h_2_b⟩ := HasTypeA.eq_inv h_body
     let ⟨ty_s, h_τ_s, h_1_s, h_2_s⟩ := HasTypeA.eq_inv h_subst
     subst h_τ_b
@@ -834,9 +990,9 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
                      ← ih2 bvarVal_body h_2_b h_annot.2 h_2_s]; exact heq)]
   | quant m qk name qty tr sub_body ih_tr ih_body =>
     cases qty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h_body) (by simp)
     | some qty' =>
-      simp only [LExpr.substFvarsLifting.go] at h_subst ⊢
+      simp only [subLift_quant] at h_subst ⊢
       let ⟨_, h_τ_b, h_tr_b, h_body_b⟩ := HasTypeA.quant_inv h_body
       let ⟨_, h_τ_s, h_tr_s, h_body_s⟩ := HasTypeA.quant_inv h_subst
       subst h_τ_b
@@ -856,8 +1012,8 @@ private theorem substFvarsLifting_go_denote [DecidableEq T.IDMeta]
 /-- Free-variable substitution commutes with denotation (generalized to
 arbitrary bound-variable context for replacements). -/
 theorem substFvarsLifting_denote [DecidableEq T.IDMeta]
-    {body : LExpr T.mono} {τ : LMonoTy}
-    {bindings : List (T.Identifier × LExpr T.mono)}
+    {body : LExprM T} {τ : LMonoTy}
+    {bindings : List (T.Identifier × LExprM T)}
     {sortBindings : List (Identifier T.IDMeta × LSort)}
     {Δ_outer : List LMonoTy}
     (bvarVal_outer : BVarVal tcInterp vt Δ_outer)
@@ -910,8 +1066,8 @@ theorem substFvarsLifting_denote [DecidableEq T.IDMeta]
 replacement terms, substituting free variables and then evaluating equals
 evaluating the original body under an extended free-variable valuation. -/
 theorem substFvars_denote [DecidableEq T.IDMeta]
-    {body : LExpr T.mono} {τ : LMonoTy}
-    {bindings : List (T.Identifier × LExpr T.mono)}
+    {body : LExprM T} {τ : LMonoTy}
+    {bindings : List (T.Identifier × LExprM T)}
     {sortBindings : List (Identifier T.IDMeta × LSort)}
     {Δ_outer : List LMonoTy}
     (bvarVal_outer : BVarVal tcInterp vt Δ_outer)
@@ -927,7 +1083,7 @@ theorem substFvars_denote [DecidableEq T.IDMeta]
     (h_denotes : h_args = HList.cast h_sorts.symm
         (denoteArgs tcInterp opInterp fvarVal vt bvarVal_outer (bindings.map Prod.snd) tys h_wt))
     (h_annot : fvars_annotated_by (bindings.map Prod.fst |>.zip tys) body)
-    (h_lc : ∀ (k : T.Identifier) (v : LExpr T.mono), Map.find? bindings k = some v → LExpr.lcAt 0 v = true)
+    (h_lc : ∀ (k : T.Identifier) (v : LExprM T), Map.find? bindings k = some v → LExpr.lcAt 0 v = true)
     : LExpr.denote tcInterp opInterp fvarVal vt bvarVal_outer
         (LExpr.substFvars body bindings) τ h_subst =
       LExpr.denote tcInterp opInterp
@@ -941,3 +1097,214 @@ theorem substFvars_denote [DecidableEq T.IDMeta]
   subst h_eq
   exact substFvarsLifting_denote _ _ _ _ bvarVal_outer h_body h_subst h_args h_keys h_len
     h_tys_len h_sorts h_wt h_denotes h_annot
+
+public section
+
+variable (tc : TyConstrInterp) (op : OpInterp tc)
+
+/-! ## Substituting for a bound variable at any depth -/
+
+/-- `betaReduceK` at depth `|Δ₁|` removes the bound variable at that depth from the
+    context, given a replacement of its type in the context outside it. -/
+theorem betaReduceK_typeCheck {s : T.mono.base.Metadata → LExprM T} {aty : LMonoTy}
+    {Δ : List LMonoTy} (h_s : ∀ m, LExpr.typeCheck Δ (s m) = some aty) :
+    ∀ (e : LExprM T) (Δ₁ : List LMonoTy),
+      LExpr.typeCheck (Δ₁ ++ Δ) (LExpr.betaReduceK Δ₁.length s e) =
+        LExpr.typeCheck (Δ₁ ++ aty :: Δ) e
+  | .const .., _ => by simp
+  | .op _ _ ty, _ => by cases ty <;> simp
+  | .read _ _ ty, _ => by cases ty <;> simp
+  | .bvar m i, Δ₁ => by
+    simp only [LExpr.betaReduceK]
+    by_cases hk : i = Δ₁.length
+    · subst hk
+      simp only [BEq.rfl, ↓reduceIte, LExpr.typeCheck_bvar_core]
+      have hlift := liftBVars_typeCheck (s m) (Δ₁ := []) (Δ_insert := Δ₁) (Δ_outer := Δ)
+      simp only [List.nil_append, List.length_nil] at hlift
+      rw [hlift, h_s m]
+      simp
+    · have hne : (i == Δ₁.length) = false := by simpa using hk
+      simp only [hne, Bool.false_eq_true, ↓reduceIte]
+      by_cases hgt : i > Δ₁.length
+      · simp only [hgt, ↓reduceIte, LExpr.typeCheck_bvar_core]
+        rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega)]
+        have : i - Δ₁.length = (i - 1 - Δ₁.length) + 1 := by omega
+        rw [this, List.getElem?_cons_succ]
+      · simp only [hgt, ↓reduceIte, LExpr.typeCheck_bvar_core]
+        rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
+  | .abs _ _ ty b, Δ₁ => by
+    cases ty with
+    | none => simp
+    | some aty' =>
+      simp only [LExpr.betaReduceK, LExpr.typeCheck_abs_some_core]
+      have hbr := betaReduceK_typeCheck h_s b (aty' :: Δ₁)
+      simp only [List.length_cons, List.cons_append] at hbr
+      rw [hbr]
+  | .quant _ _ _ ty tr b, Δ₁ => by
+    cases ty with
+    | none => simp
+    | some qty =>
+      simp only [LExpr.betaReduceK, LExpr.typeCheck_quant_some_core]
+      have h1 := betaReduceK_typeCheck h_s tr (qty :: Δ₁)
+      have h2 := betaReduceK_typeCheck h_s b (qty :: Δ₁)
+      simp only [List.length_cons, List.cons_append] at h1 h2
+      rw [h1, h2]
+  | .app _ f a, Δ₁ => by
+    simp only [LExpr.betaReduceK, LExpr.typeCheck_app_core]
+    rw [betaReduceK_typeCheck h_s f Δ₁, betaReduceK_typeCheck h_s a Δ₁]
+  | .ite _ c t e, Δ₁ => by
+    simp only [LExpr.betaReduceK, LExpr.typeCheck_ite_core]
+    rw [betaReduceK_typeCheck h_s c Δ₁, betaReduceK_typeCheck h_s t Δ₁,
+      betaReduceK_typeCheck h_s e Δ₁]
+  | .eq _ a b, Δ₁ => by
+    simp only [LExpr.betaReduceK, LExpr.typeCheck_eq_core]
+    rw [betaReduceK_typeCheck h_s a Δ₁, betaReduceK_typeCheck h_s b Δ₁]
+
+/-- `HList.get` returns the same element at two indices that are equal. -/
+private theorem HList.get_congr_idx {α : Type} {f : α → Type} {as : List α} {a : α}
+    (xs : HList f as) {i j : Nat} (hij : i = j) (h : as[i]? = some a) (h' : as[j]? = some a) :
+    xs.get i h = xs.get j h' := by
+  subst hij; rfl
+
+section Denote
+
+variable (fv : FreeVarVal T tc) (vt : TyVarVal)
+
+/-- `betaReduceK` at depth `|Δ₁|` denotes what the expression denotes with the value of
+    the replacement bound at that depth. The replacement lives in the context `Δ` outside
+    the substituted variable and may mention it. -/
+theorem betaReduceK_denote {s : T.mono.base.Metadata → LExprM T} {aty : LMonoTy}
+    {Δ : List LMonoTy} (h_s : ∀ m, LExpr.HasTypeA Δ (s m) aty) (bv : BVarVal tc vt Δ)
+    (val : TyDenote tc vt aty)
+    (h_val : ∀ m, LExpr.denote tc op fv vt bv (s m) aty (h_s m) = val) :
+    ∀ (e : LExprM T) (Δ₁ : List LMonoTy) (bv₁ : BVarVal tc vt Δ₁) (τ : LMonoTy)
+      (h_e : LExpr.HasTypeA (Δ₁ ++ aty :: Δ) e τ)
+      (h_r : LExpr.HasTypeA (Δ₁ ++ Δ) (LExpr.betaReduceK Δ₁.length s e) τ),
+      LExpr.denote tc op fv vt (bv₁.append bv) (LExpr.betaReduceK Δ₁.length s e) τ h_r =
+        LExpr.denote tc op fv vt (bv₁.append (.cons val bv)) e τ h_e := by
+  intro e
+  induction e with
+  | const m c =>
+    intro Δ₁ bv₁ τ h_e h_r
+    have h1 := HasTypeA.const_inv h_e
+    subst h1
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    exact (Denotes_denote (Denotes.const _)).symm.trans (Denotes_denote (Denotes.const _))
+  | op m o ty =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some ty =>
+      have h1 := HasTypeA.op_inv h_e; subst h1
+      simp only [LExpr.betaReduceK] at h_r ⊢
+      exact (Denotes_denote (Denotes.op _)).symm.trans (Denotes_denote (Denotes.op _))
+  | read m x ty =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some ty =>
+      have h1 := HasTypeA.fvar_inv h_e; subst h1
+      simp only [LExpr.betaReduceK, LocShape.mapChildren_identifier] at h_r ⊢
+      exact (Denotes_denote (Denotes.read_var _)).symm.trans (Denotes_denote (Denotes.read_var _))
+  | bvar m i =>
+    intro Δ₁ bv₁ τ h_e h_r
+    have h_look := HasTypeA.bvar_inv h_e
+    by_cases hk : i = Δ₁.length
+    · subst hk
+      have hτ : τ = aty := by simpa using h_look.symm
+      subst hτ
+      simp only [LExpr.betaReduceK, BEq.rfl, ↓reduceIte] at h_r ⊢
+      rw [denote_bvar tc op fv vt _ h_e, HList.get_append_cons_self bv₁ val bv]
+      have h_o : LExpr.HasTypeA ([] ++ Δ) (s m) τ := h_s m
+      have h_l : LExpr.HasTypeA ([] ++ (Δ₁ ++ Δ))
+          (LExpr.liftBVars Δ₁.length (s m) ([] : List LMonoTy).length) τ := h_r
+      have := liftBVars_denote tc op fv vt h_o h_l HList.nil bv₁ bv
+      exact this.trans (h_val m)
+    · have hne : (i == Δ₁.length) = false := by simpa using hk
+      by_cases hgt : i > Δ₁.length
+      · simp only [LExpr.betaReduceK, hne, Bool.false_eq_true, ↓reduceIte, hgt] at h_r ⊢
+        rw [denote_bvar tc op fv vt _ h_r, denote_bvar tc op fv vt _ h_e]
+        have hl₁ : Δ[i - 1 - Δ₁.length]? = some τ := by
+          have := HasTypeA.bvar_inv h_r
+          rwa [List.getElem?_append_right (by omega)] at this
+        have hl₂ : (aty :: Δ)[i - Δ₁.length]? = some τ := by
+          rwa [List.getElem?_append_right (by omega)] at h_look
+        rw [HList.get_append_right bv₁ bv (i - 1) _ hl₁ (by omega),
+          HList.get_append_right bv₁ (.cons val bv) i _ hl₂ (by omega),
+          HList.get_congr_idx (.cons val bv) (show i - Δ₁.length = (i - 1 - Δ₁.length) + 1 by omega)
+            hl₂ (by simpa using hl₁),
+          HList.get_cons_succ]
+      · simp only [LExpr.betaReduceK, hne, Bool.false_eq_true, ↓reduceIte, hgt] at h_r ⊢
+        rw [denote_bvar tc op fv vt _ h_r, denote_bvar tc op fv vt _ h_e]
+        have hlt : i < Δ₁.length := by omega
+        have hl : Δ₁[i]? = some τ := by
+          rwa [List.getElem?_append_left hlt] at h_look
+        rw [HList.get_append_left bv₁ bv i _ hl, HList.get_append_left bv₁ (.cons val bv) i _ hl]
+  | app m f a ih_f ih_a =>
+    intro Δ₁ bv₁ τ h_e h_r
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    obtain ⟨aty_e, hf_e, ha_e⟩ := HasTypeA.app_inv h_e
+    obtain ⟨aty_r, hf_r, ha_r⟩ := HasTypeA.app_inv h_r
+    have h_aty : aty_r = aty_e := by
+      have h1 := LExpr.HasTypeA_to_typeCheck ha_r
+      rw [betaReduceK_typeCheck (fun m => LExpr.HasTypeA_to_typeCheck (h_s m))] at h1
+      have h2 := LExpr.HasTypeA_to_typeCheck ha_e
+      rw [h1] at h2; cases h2; rfl
+    subst h_aty
+    rw [denote_app _ hf_r ha_r h_r, denote_app _ hf_e ha_e h_e,
+      ih_f Δ₁ bv₁ _ hf_e hf_r, ih_a Δ₁ bv₁ _ ha_e ha_r]
+  | abs m n ty b ih =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some aty' =>
+      simp only [LExpr.betaReduceK] at h_r ⊢
+      obtain ⟨rty_e, hτ_e, hb_e⟩ := HasTypeA.abs_inv h_e
+      obtain ⟨rty_r, hτ_r, hb_r⟩ := HasTypeA.abs_inv h_r
+      subst hτ_e
+      cases hτ_r
+      rw [denote_abs _ hb_r h_r, denote_abs _ hb_e h_e]
+      funext x
+      exact ih (aty' :: Δ₁) (.cons x bv₁) _ hb_e hb_r
+  | ite m c t f ih_c ih_t ih_f =>
+    intro Δ₁ bv₁ τ h_e h_r
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    obtain ⟨hc_e, ht_e, hf_e⟩ := HasTypeA.ite_inv h_e
+    obtain ⟨hc_r, ht_r, hf_r⟩ := HasTypeA.ite_inv h_r
+    rw [denote_ite _ hc_r ht_r hf_r h_r, denote_ite _ hc_e ht_e hf_e h_e,
+      ih_c Δ₁ bv₁ _ hc_e hc_r, ih_t Δ₁ bv₁ _ ht_e ht_r, ih_f Δ₁ bv₁ _ hf_e hf_r]
+  | eq m a b ih_a ih_b =>
+    intro Δ₁ bv₁ τ h_e h_r
+    simp only [LExpr.betaReduceK] at h_r ⊢
+    obtain ⟨ty_e, hτ_e, ha_e, hb_e⟩ := HasTypeA.eq_inv h_e
+    obtain ⟨ty_r, hτ_r, ha_r, hb_r⟩ := HasTypeA.eq_inv h_r
+    subst hτ_e
+    have h_ty : ty_r = ty_e := by
+      have h1 := LExpr.HasTypeA_to_typeCheck ha_r
+      rw [betaReduceK_typeCheck (fun m => LExpr.HasTypeA_to_typeCheck (h_s m))] at h1
+      have h2 := LExpr.HasTypeA_to_typeCheck ha_e
+      rw [h1] at h2; cases h2; rfl
+    subst h_ty
+    by_cases heq : LExpr.denote tc op fv vt (bv₁.append (.cons val bv)) a ty_r ha_e =
+        LExpr.denote tc op fv vt (bv₁.append (.cons val bv)) b ty_r hb_e
+    · rw [denote_eq_true _ ha_r hb_r h_r
+        (by rw [ih_a Δ₁ bv₁ _ ha_e ha_r, ih_b Δ₁ bv₁ _ hb_e hb_r]; exact heq),
+        denote_eq_true _ ha_e hb_e h_e heq]
+    · rw [denote_eq_false _ ha_r hb_r h_r
+        (by rw [ih_a Δ₁ bv₁ _ ha_e ha_r, ih_b Δ₁ bv₁ _ hb_e hb_r]; exact heq),
+        denote_eq_false _ ha_e hb_e h_e heq]
+  | quant m k n ty tr b ih_tr ih_b =>
+    intro Δ₁ bv₁ τ h_e h_r
+    cases ty with
+    | none => cases h_e
+    | some qty =>
+      simp only [LExpr.betaReduceK] at h_r ⊢
+      obtain ⟨_, hτ_e, _, hb_e⟩ := HasTypeA.quant_inv h_e
+      obtain ⟨_, _, _, hb_r⟩ := HasTypeA.quant_inv h_r
+      subst hτ_e
+      exact denote_quant_congr hb_r hb_e h_r h_e fun x =>
+        ih_b (qty :: Δ₁) (.cons x bv₁) _ hb_e hb_r
+
+end Denote
+
+end -- public section

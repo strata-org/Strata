@@ -57,16 +57,16 @@ procedure minSubarrayLen(a: Sequence<int>, target: int) returns (r: int)
     invariant hi <= n
     invariant sum == sumRange(a, lo, hi)
     invariant 1 <= best
-//            ^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: verifies
     invariant best <= n + 1
-//            ^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
 // desired: verifies
     invariant noWindowShorterThan(a, target, best, hi)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: verifies
     invariant best <= n ==> someWindowOfLength(a, target, best)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 7 maintained could not be proved
 // desired: verifies
   {
     sum := sum + seqSelect(a, hi);
@@ -75,7 +75,7 @@ procedure minSubarrayLen(a: Sequence<int>, target: int) returns (r: int)
       invariant 0 <= lo
       invariant lo <= hi
       invariant sum == sumRange(a, lo, hi)
-//              ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: verifies
     {
       if hi - lo < best then { best := hi - lo };
@@ -135,13 +135,13 @@ procedure minSubarrayLen(a: Sequence<int>, target: int) returns (r: int)
     invariant hi <= n
     invariant sum == sumRange(a, lo, hi)
     invariant 1 <= best
-//            ^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^ error: loop invariant 4 maintained could not be proved
     invariant best <= n + 1
-//            ^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
     invariant noWindowShorterThan(a, target, best, hi)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
     invariant best <= n ==> someWindowOfLength(a, target, best)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 7 maintained could not be proved
   {
     sum := sum + seqSelect(a, hi);
     hi := hi + 1;
@@ -149,7 +149,7 @@ procedure minSubarrayLen(a: Sequence<int>, target: int) returns (r: int)
       invariant 0 <= lo
       invariant lo <= hi
       invariant sum == sumRange(a, lo, hi)
-//              ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
     {
       if hi - lo < best then { best := hi - lo };
       sum := sum - seqSelect(a, lo);

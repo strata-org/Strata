@@ -41,14 +41,14 @@ spec {
     return;
   }
   $__cfgLoopElim_pre_loop: {
-    assert [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
+    check [$__cfgLoopElimAssert_entry_loop_0]: int.le(y, n);
     assume [$__cfgLoopElimAssume_havoc_loop]: true;
     havoc y;
     assume [$__cfgLoopElimAssume_invariant_loop_0]: int.le(y, n);
     goto loop;
   }
   $__cfgLoopElim_back_body_loop: {
-    assert [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
+    check [$__cfgLoopElimAssert_maintain_loop_body_0]: int.le(y, n);
     assume [$__cfgLoopElimAssume_cut_loop_body]: false;
     return;
   }

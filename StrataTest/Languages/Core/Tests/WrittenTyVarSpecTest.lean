@@ -42,7 +42,7 @@ private def aTy : LMonoTy := .ftvar "a"
 
 /-- `(x : a) == (x : a)`. -/
 private def eqXX : Expression.Expr :=
-  .eq Core.valueLoc (.fvar Core.valueLoc xId (some aTy)) (.fvar Core.valueLoc xId (some aTy))
+  .eq Core.valueLoc (.read Core.valueLoc xId (some aTy)) (.read Core.valueLoc xId (some aTy))
 
 /-- `var x : ty := *`. -/
 private def declX (ty : LMonoTy) : Statement :=
@@ -68,7 +68,7 @@ private theorem wellKinded_ftvar (v : TyIdentifier) : ctx.WellKindedTy (.ftvar v
 /-- `var x : a := *` declares `x` at `a` and binds `a` to itself. -/
 private theorem declA_typed :
     StatementHasType prog ctx emptyScope (fun _ => none) [] (declX aTy)
-      ctx (scopeX aTy) envA := by
+      (scopeX aTy) envA := by
   have hfind : emptyScope.types.find? xId = none := rfl
   have hdecl : ScopedAnnotInst emptyScope.aliases ctx.rigidTypeVars (fun _ => none)
       Strata.Util.HMap.empty aTy aTy ∧ ValidDeclaredTy ctx emptyScope.aliases aTy := by
@@ -106,7 +106,7 @@ private theorem instAnnots_eqXX : instAnnots envA eqXX = eqXX := by
 
 /-- `(x : a) == (x : a)` is a boolean once `x` is declared at `a`. -/
 private theorem eqXX_typed : LExpr.HasType ctx (scopeX aTy) eqXX (.forAll [] .bool) := by
-  have hx : LExpr.HasType ctx (scopeX aTy) (.fvar Core.valueLoc xId (some aTy))
+  have hx : LExpr.HasType ctx (scopeX aTy) (.read Core.valueLoc xId (some aTy))
       (.forAll [] aTy) := by
     refine .tvar_annotated _ _ _ (.forAll [] aTy) aTy [] aTy ?_ rfl ?_ LExpr.AnnotCompat.of_eq
     · show (emptyScope.types.insert xId (.forAll [] aTy)).find? xId = _
@@ -120,17 +120,17 @@ private theorem annotsOk_eqXX :
   have hadm : TyVarAdmissibility.notGeneratedOrRigid "a" = true := by
     decide
   refine ⟨fun t ht => ?_, fun t ht => ?_⟩
-  · simp only [eqXX, LExpr.fvarAnnotations, Option.toList_some, List.cons_append,
+  · simp only [LocShape.children_identifier, List.flatMap_nil, eqXX, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, Option.toList_some, List.cons_append,
       List.nil_append, List.mem_cons, List.not_mem_nil, or_false, or_self] at ht
     subst ht
     exact ⟨aTy, ⟨.ftvar, .ftvar hadm⟩⟩
-  · simp only [eqXX, LExpr.binderAnnotations, List.append_nil, List.not_mem_nil] at ht
+  · simp only [LocShape.children_identifier, List.flatMap_nil, eqXX, LExpr.binderAnnotations_read, LExpr.binderAnnotations_eq, List.append_nil, List.not_mem_nil] at ht
 
 /-- The type variable `a` of `(x : a) == (x : a)` is bound by the declaration of `x`. -/
 private theorem scoped_eqXX :
     AnnotsInScope ctx.rigidTypeVars envA eqXX := by
   intro t ht v hv
-  simp only [eqXX, LExpr.fvarAnnotations, LExpr.binderAnnotations, Option.toList_some,
+  simp only [LocShape.children_identifier, List.flatMap_nil, eqXX, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, LExpr.binderAnnotations_read, LExpr.binderAnnotations_eq, Option.toList_some,
     List.cons_append, List.nil_append, List.append_nil, List.mem_cons, List.not_mem_nil,
     or_false, or_self] at ht
   subst ht
@@ -142,7 +142,7 @@ private theorem scoped_eqXX :
 /-- The assumption after `var x : a := *` is typed and its type variable is in scope. -/
 private theorem assumeXX_typed :
     StatementHasType prog ctx (scopeX aTy) envA [] assumeXX
-      ctx (scopeX aTy) envA := by
+      (scopeX aTy) envA := by
   have htype : LExpr.HasType ctx (scopeX aTy) (instAnnots envA eqXX) (.forAll [] .bool) := by
     rw [instAnnots_eqXX]
     exact eqXX_typed
@@ -152,35 +152,35 @@ private theorem assumeXX_typed :
     (TContext.Equiv.refl _)
 
 /-- The block `var x : a := *; assume l ((x : a) == (x : a))` is accepted. -/
-example : ∃ C' Γ' Δ',
+example : ∃ Γ' Δ',
     StatementsHasType prog ctx emptyScope (fun _ => none) []
-      [declX aTy, assumeXX] C' Γ' Δ' :=
-  ⟨ctx, scopeX aTy, envA,
-    .cons _ _ _ _ _ _ _ _ _ _ _ _ declA_typed
-      (.cons _ _ _ _ _ _ _ _ _ _ _ _ assumeXX_typed (.nil _ _ _ _ _ (TContext.Equiv.refl _)))⟩
+      [declX aTy, assumeXX] Γ' Δ' :=
+  ⟨scopeX aTy, envA,
+    .cons _ _ _ _ _ _ _ _ _ _ declA_typed
+      (.cons _ _ _ _ _ _ _ _ _ _ assumeXX_typed (.nil _ _ _ _ _ (TContext.Equiv.refl _)))⟩
 
 /-- After `var x : int := *`, the context is unchanged and no written type variable is
     bound. -/
-private theorem declInt_binds_nothing {C1 : LContext CoreLParams} {Γ1 : TContext Unit}
+private theorem declInt_binds_nothing {Γ1 : TContext Unit}
     {Δ1 : WrittenEnv}
-    (h : StatementHasType prog ctx emptyScope (fun _ => none) [] (declX .int) C1 Γ1 Δ1) :
-    C1 = ctx ∧ ∀ v, (Δ1 v).isSome = false :=
+    (h : StatementHasType prog ctx emptyScope (fun _ => none) [] (declX .int) Γ1 Δ1) :
+    ∀ v, (Δ1 v).isSome = false :=
   match h with
   | .cmd _ _ _ _ _ _ _ _
       (.cmd _ _ _ _ _ (.init_nondet _ _ _ _ _ _ _ _ _ _ hxty _ _ _)) _ => by
-    refine ⟨rfl, fun v => ?_⟩
+    intro v
     cases hxty
     simp [WrittenEnv.bindFirst, LMonoTy.freeVars, LMonoTys.freeVars]
 
 /-- Typing `assume l ((x : a) == (x : a))` after a block that binds no written type variable
     is impossible. -/
-private theorem assumeXX_unbound {C2 : LContext CoreLParams} {Γ1 Γ2 : TContext Unit}
+private theorem assumeXX_unbound  {Γ1 Γ2 : TContext Unit}
     {Δ1 Δ2 : WrittenEnv} (hnone : ∀ v, (Δ1 v).isSome = false)
-    (h : StatementHasType prog ctx Γ1 Δ1 [] assumeXX C2 Γ2 Δ2) : False :=
+    (h : StatementHasType prog ctx Γ1 Δ1 [] assumeXX Γ2 Δ2) : False :=
   match h with
   | .cmd _ _ _ _ _ _ _ _ (.cmd _ _ _ _ _ (.assume _ _ _ _ _ _ _ _ hscope _)) _ => by
     have hann : aTy ∈ LExpr.fvarAnnotations eqXX ++ LExpr.binderAnnotations eqXX := by
-      simp [eqXX, LExpr.fvarAnnotations, aTy]
+      simp [eqXX, aTy]
     have hbound := hscope aTy hann "a" a_mem_freeVars
     rcases hbound with hrigid | hbind
     · simp [ctx, LContext.default] at hrigid
@@ -188,28 +188,25 @@ private theorem assumeXX_unbound {C2 : LContext CoreLParams} {Γ1 Γ2 : TContext
 
 /-- The block `var x : int := *; assume l ((x : a) == (x : a))` is rejected: the annotation `a`
     is bound by no declaration. -/
-example : ¬ ∃ C' Γ' Δ',
+example : ¬ ∃ Γ' Δ',
     StatementsHasType prog ctx emptyScope (fun _ => none) []
-      [declX .int, assumeXX] C' Γ' Δ' := by
-  rintro ⟨C', Γ', Δ', h⟩
+      [declX .int, assumeXX] Γ' Δ' := by
+  rintro ⟨Γ', Δ', h⟩
   match h with
-  | .cons _ _ _ _ _ _ _ _ _ _ _ _ hdecl (.cons _ _ _ _ _ _ _ _ _ _ _ _ hassume _) =>
-    obtain ⟨hctx, hnone⟩ := declInt_binds_nothing hdecl
-    subst hctx
+  | .cons _ _ _ _ _ _ _ _ _ _ hdecl (.cons _ _ _ _ _ _ _ _ _ _ hassume _) =>
+    have hnone := declInt_binds_nothing hdecl
     exact assumeXX_unbound hnone hassume
 
 /-- The type variable `$__ty0`, which uses the checker's generated prefix. -/
 private def genTy : LMonoTy := .ftvar "$__ty0"
-
 /-- The type variable `$__rigid_a`, which uses the checker's rigid prefix. -/
 private def rigidTy : LMonoTy := .ftvar "$__rigid_a"
-
 /-- Typing `var x : v := *` is impossible when `v` is a reserved type-variable name. -/
 private theorem declReserved_untypable {v : TyIdentifier}
     (hreserved : TyVarAdmissibility.notGeneratedOrRigid v = false)
-    {C1 : LContext CoreLParams} {Γ1 : TContext Unit} {Δ1 : WrittenEnv}
+     {Γ1 : TContext Unit} {Δ1 : WrittenEnv}
     (h : StatementHasType prog ctx emptyScope (fun _ => none) [] (declX (.ftvar v))
-      C1 Γ1 Δ1) :
+      Γ1 Δ1) :
     False :=
   match h with
   | .cmd _ _ _ _ _ _ _ _
@@ -223,14 +220,14 @@ private theorem declReserved_untypable {v : TyIdentifier}
 
 /-- `var x : $__ty0 := *` is rejected: a declared type may not use a generated type
     variable. -/
-example : ¬ ∃ C' Γ' Δ',
-    StatementHasType prog ctx emptyScope (fun _ => none) [] (declX genTy) C' Γ' Δ' :=
-  fun ⟨_, _, _, h⟩ => declReserved_untypable (v := "$__ty0") (by decide) h
+example : ¬ ∃ Γ' Δ',
+    StatementHasType prog ctx emptyScope (fun _ => none) [] (declX genTy) Γ' Δ' :=
+  fun ⟨_, _, h⟩ => declReserved_untypable (v := "$__ty0") (by decide) h
 
 /-- `var x : $__rigid_a := *` is rejected: a declared type may not use a rigid type
     variable. -/
-example : ¬ ∃ C' Γ' Δ',
-    StatementHasType prog ctx emptyScope (fun _ => none) [] (declX rigidTy) C' Γ' Δ' :=
-  fun ⟨_, _, _, h⟩ => declReserved_untypable (v := "$__rigid_a") (by decide) h
+example : ¬ ∃ Γ' Δ',
+    StatementHasType prog ctx emptyScope (fun _ => none) [] (declX rigidTy) Γ' Δ' :=
+  fun ⟨_, _, h⟩ => declReserved_untypable (v := "$__rigid_a") (by decide) h
 
 end Core.WrittenTyVarSpecTest

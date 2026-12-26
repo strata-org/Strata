@@ -255,7 +255,7 @@ def Cache.build (prog : Program) (directed : Bool := false) : Cache :=
 def relevantAxiomsOf (prog : Program) (funcCG : FunctionCG) (axiomMap : FuncAxMap)
     (allAxiomNames : List String) (f : String) : List String :=
   let initialFns :=
-    (f :: funcCG.getCalleesClosure f ++ funcCG.getCallersClosure f).uniq
+    (f :: funcCG.getCalleesClosure f ++ funcCG.getCallersClosure f).uniqKeepLast
   computeRelevantAxioms prog funcCG axiomMap allAxiomNames initialFns []
 
 /-- Each function's relevant axioms, memoized by `getIrrelevantAxiomsMemo`. -/

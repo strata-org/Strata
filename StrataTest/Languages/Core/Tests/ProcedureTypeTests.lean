@@ -330,7 +330,7 @@ private def tyArgsCfgPgm : Program := { decls :=
            [.cmd (.init "n" (.forAll [] .int) (.det eb[#42]) .empty),
             .cmd (.init "b" (.forAll [] .bool) (.det eb[#true]) .empty),
             .call "Identity" none [.inArg eb[n], .outArg "m"] .empty],
-         transfer := .goto "next" .empty }),
+         transfer := .jump "next" .empty }),
       ("next",
        { cmds := [.call "Identity" none [.inArg eb[b], .outArg "c"] .empty],
          transfer := .finish .empty })]] }
@@ -526,7 +526,7 @@ spec {
 -- An assertion may not refine the rigid `a` to `bool`.
 private def assertRefinePgm : Program := { decls :=
   [mkProc "AssertRefine" ["a"] [("x", .ftvar "a")] []
-    [Statement.assert "assert_0" xAndTrue .empty]] }
+    [Statement.check "assert_0" xAndTrue .empty]] }
 
 /--
 info: error: Procedure 'AssertRefine': Rigid type variable 'a' was refined to 'bool'
@@ -600,7 +600,7 @@ program Core;
 function g<a>(x : a) : int;
 procedure BodyCallCoincident<a>(y : a)
 {
-  assert (g(42) == 0);
+  check (g(42) == 0);
 };
 #end
 
@@ -613,7 +613,7 @@ info: ok: program Core;
 function g<a> (x : a) : int;
 procedure BodyCallCoincident<a> (y : a)
 {
-  assert [assert_0]: g(42) == 0;
+  check [assert_0]: g(42) == 0;
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -788,7 +788,7 @@ info: error: Procedure 'PreRefineThroughCall', condition 'PreRefineThroughCall_r
 private def bodyRefineThroughCallPgm : Program := { decls :=
   [polyIdG,
    mkProc "BodyRefineThroughCall" ["a"] [("y", .ftvar "a")] []
-     [Statement.assert "assert_0" gOfYEq5 .empty]] }
+     [Statement.check "assert_0" gOfYEq5 .empty]] }
 
 /--
 info: error: Procedure 'BodyRefineThroughCall': Rigid type variable 'a' was refined to 'int'
@@ -863,7 +863,7 @@ decreases n
 private def polyRecFunc : Function :=
   { name := ⟨"r", ()⟩, typeArgs := ["a"], isRecursive := true,
     inputs := [(⟨"x", ()⟩, .ftvar "a")], output := .int,
-    measure := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))),
+    measure := some (.read Core.coreLoc ⟨"x", ()⟩ (some (.ftvar "a"))),
     body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"r", ()⟩ (some (.arrow (.ftvar "a") .int)))
       (.intConst Core.coreLoc 42)),
     attr := #[.inlineIfAllValues] }
@@ -882,7 +882,7 @@ program Core;
 function h<a>(x : a) : int;
 procedure h<a>(y : a)
 {
-  assert (h(42) == 0);
+  check (h(42) == 0);
 };
 #end
 
@@ -1330,7 +1330,7 @@ private def preBinderCapturesFvarProg : Program :=
   let generatedBinderName : CoreIdent := ⟨"$__var0", ()⟩
   let cond : Expression.Expr :=
     .quant Core.coreLoc .all "q" (some .int) (LExpr.noTrigger Core.coreLoc)
-      (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.fvar Core.coreLoc generatedBinderName none))
+      (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.read Core.coreLoc generatedBinderName none))
   { decls := [
       .proc { header := { name := "PreBinderCapture", typeArgs := [],
                           inputs := [("x", mty[int])], outputs := [] },
@@ -1582,7 +1582,7 @@ program Core;
 procedure Outer<a>(p : a)
 {
   function loc (y : int) : int { if p == p then y else y }
-  assert [ok]: loc(1) == loc(1);
+  check [ok]: loc(1) == loc(1);
 };
 #end
 
@@ -1595,7 +1595,7 @@ info: ok: program Core;
 procedure Outer<a> (p : a)
 {
   var loc : int -> int := fun y : int => (if p == p then y else y);
-  assert [ok]: loc(1) == loc(1);
+  check [ok]: loc(1) == loc(1);
 };
 -/
 #guard_msgs (whitespace := lax) in
@@ -1655,7 +1655,7 @@ ACCEPTED
   .proc { header := { name := "pp", typeArgs := ["a"], inputs := [("x", .ftvar "a")],
                       outputs := [] }
           spec := { preconditions := [], postconditions := [] }
-          body := .structured [Statement.assert "t" (idfTrueEq ann) .empty] false } .empty] }
+          body := .structured [Statement.check "t" (idfTrueEq ann) .empty] false } .empty] }
 
 /-! ## Ambient rigid type variables
 
@@ -1734,7 +1734,7 @@ private def callerOfReservedSignature : Procedure :=
     spec := { preconditions := [], postconditions := [] },
     body := .structured [
       Statement.call "reservedCallee" none
-        [.inArg (LExpr.fvar Core.coreLoc "x" none)] .empty
+        [.inArg (LExpr.read Core.coreLoc "x" none)] .empty
     ] false }
 
 -- The caller checked alone against a program declaring the callee is rejected at the call: the
@@ -1754,8 +1754,10 @@ info: REJECTED: Procedure 'reservedCallee': signature type $__rigid_caller_a is 
 #eval verdictOf (Program.typeCheck initTyContext TEnv.default
   { decls := [.proc reservedSignatureCallee .empty, .proc callerOfReservedSignature .empty] })
 
--- With the caller declared first, the program is rejected at the call in the caller.
-/-- info: REJECTED: Procedure 'caller': Type $__rigid_caller_a is not an instance of a previously registered type! -/
+-- With the caller declared first, the program is rejected at the call to the later callee.
+/--
+info: REJECTED: Procedure 'caller' calls procedure 'reservedCallee', which is declared later, outside a common procedure block: place 'reservedCallee' before 'caller', or put both in one `rec procedure` block. A program written when calls to later procedures were accepted can be migrated with `--migrate-decl-order`.
+-/
 #guard_msgs in
 #eval Core.TestUtil.firstLineOf (verdictOf (Program.typeCheck initTyContext TEnv.default
   { decls := [.proc callerOfReservedSignature .empty, .proc reservedSignatureCallee .empty] }))
@@ -1781,7 +1783,7 @@ section AnnotationHygiene
 open Imperative
 open Core.TestUtil (rigidA firstLineOf procedureVerdict xId)
 
-private def xAtRigid : Expression.Expr := .fvar Core.coreLoc xId (some rigidA)
+private def xAtRigid : Expression.Expr := .read Core.coreLoc xId (some rigidA)
 
 private def rigidEq : Expression.Expr := .eq Core.coreLoc xAtRigid xAtRigid
 
@@ -1807,7 +1809,7 @@ private def cfgCommandAnnotated : Procedure :=
     body := .cfg {
       entry := "entry",
       blocks := [("entry", {
-        cmds := [.cmd (.assert "a" rigidEq .empty)],
+        cmds := [.cmd (.check "a" rigidEq .empty)],
         transfer := .finish .empty
       })]
     } false }
@@ -1827,7 +1829,7 @@ private def cfgIllTypedControl : Procedure :=
     body := .cfg {
       entry := "entry",
       blocks := [("entry", {
-        cmds := [.cmd (.assert "not_bool" (LExpr.intConst Core.coreLoc 1) .empty)],
+        cmds := [.cmd (.check "not_bool" (LExpr.intConst Core.coreLoc 1) .empty)],
         transfer := .finish .empty
       })]
     } false }
@@ -1904,7 +1906,7 @@ private def callAtUnboundWrittenPgm : Program := { decls :=
   [Core.CallFixtures.qArgDecl,
    mkProc "Caller" [] [] []
      [declNondet "x" (.ftvar "b"),
-      Statement.call "q" none [.inArg (.fvar Core.coreLoc ⟨"x", ()⟩ none)] .empty]] }
+      Statement.call "q" none [.inArg (.read Core.coreLoc ⟨"x", ()⟩ none)] .empty]] }
 
 /--
 info: REJECTED: Procedure 'Caller': local 'x' is declared at type variable 'b', which is not a type
@@ -1918,7 +1920,7 @@ type parameter of the procedure
 private def solvedLocalPgm : Program := { decls :=
   [mkProc "p" [] [] []
     [declNondet "x" (.ftvar "b"),
-     Statement.init "y" (.forAll [] .int) (.det (.fvar Core.coreLoc ⟨"x", ()⟩ none)) .empty]] }
+     Statement.init "y" (.forAll [] .int) (.det (.read Core.coreLoc ⟨"x", ()⟩ none)) .empty]] }
 
 /-- info: ACCEPTED -/
 #guard_msgs in
@@ -1941,7 +1943,7 @@ program Core;
 function n<a>() : a;
 procedure P()
 {
-  assert (n() == n());
+  check (n() == n());
 };
 #end
 
@@ -1962,7 +1964,7 @@ function emp<a>() : Sequence a;
 function sz<a>(s : Sequence a) : int;
 procedure P()
 {
-  assert [e]: sz(emp()) == 0;
+  check [e]: sz(emp()) == 0;
 };
 #end
 
@@ -1986,7 +1988,7 @@ function sz<a>(s : Sequence a) : int;
 procedure P()
 {
   var s : Sequence A := emp();
-  assert [e]: sz(s) == 0;
+  check [e]: sz(s) == 0;
 };
 #end
 
@@ -2027,7 +2029,7 @@ function sz<a>(s : Sequence a) : int;
 procedure P<t>()
 {
   var s : Sequence t := emp();
-  assert [e]: sz(s) == 0;
+  check [e]: sz(s) == 0;
 };
 #end
 
@@ -2202,9 +2204,9 @@ writing a type ascription `(e : T)`, annotating a binder or through a local vari
     `x` fixes its type, so the check still accepts it. -/
 private def inferredBinderPgm : Program := { decls :=
   [mkProc "p" [] [("x", .bool)] []
-    [Statement.assert "a"
+    [Statement.check "a"
       (.quant Core.coreLoc .all "z" none (.bvar Core.coreLoc 0)
-        (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.fvar Core.coreLoc ⟨"x", ()⟩ none))) .empty]] }
+        (.eq Core.coreLoc (.bvar Core.coreLoc 0) (.read Core.coreLoc ⟨"x", ()⟩ none))) .empty]] }
 
 /-- info: ACCEPTED -/
 #guard_msgs in
@@ -2214,7 +2216,7 @@ private def inferredBinderPgm : Program := { decls :=
     assertion is rejected. -/
 private def unfixedBinderPgm : Program := { decls :=
   [mkProc "p" [] [] []
-    [Statement.assert "a"
+    [Statement.check "a"
       (.quant Core.coreLoc .all "z" none (.bvar Core.coreLoc 0)
         (.const Core.coreLoc (.boolConst true))) .empty]] }
 

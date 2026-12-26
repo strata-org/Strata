@@ -38,35 +38,35 @@ private def holderTy : LMonoTy := .tcons "Holder" []
 
 /-- The constructor `Holder.mk : Ref → Holder`. -/
 private def mkH : LFunc Core.CoreLParams :=
-  LFunc.mk ⟨"Holder.mk", ()⟩ (isConstr := true) (inputs := [(⟨"n", ()⟩, refTy)])
+  LFuncG.mk ⟨"Holder.mk", ()⟩ (isConstr := true) (inputs := [(⟨"n", ()⟩, refTy)])
     (output := holderTy)
 
 /-- The destructor `Holder..n : Holder → Ref`. -/
 private def selH : LFunc Core.CoreLParams :=
-  LFunc.mk ⟨"Holder..n", ()⟩ (inputs := [(⟨"x", ()⟩, holderTy)]) (output := refTy)
+  LFuncG.mk ⟨"Holder..n", ()⟩ (inputs := [(⟨"x", ()⟩, holderTy)]) (output := refTy)
 
 /-- The functions of the factory. -/
 private def holderFuncs : Array (LFunc Core.CoreLParams) := #[mkH, selH]
 
 /-- The factory of `holderFuncs`. -/
-private def holderFactory : Factory Core.CoreLParams := Factory.ofArray holderFuncs
+private def holderFactory : Factory Core.CoreLParams := FactoryG.ofArray holderFuncs
 
 /-- A function of the factory is `Holder.mk` or `Holder..n`. -/
 private theorem mem_holder {g : LFunc Core.CoreLParams} (h : g ∈ holderFactory.toArray) :
     g = mkH ∨ g = selH := by
-  simpa [holderFuncs] using Factory.ofArray_mem h
+  simpa [holderFuncs] using FactoryG.ofArray_mem h
 
 /-- The only constructor of the factory is `Holder.mk`. -/
 private theorem constr_holder {g : LFunc Core.CoreLParams} (h : g ∈ holderFactory.toArray)
     (hc : g.isConstr = true) : g = mkH :=
-  (mem_holder h).resolve_right fun he => by subst he; simp [selH, LFunc.mk] at hc
+  (mem_holder h).resolve_right fun he => by subst he; simp [selH, LFuncG.mk] at hc
 
 /-- `Holder.mk` is a function of the factory. -/
 private theorem mkH_mem : mkH ∈ holderFactory.toArray := by
   have hg : holderFactory[mkH.name.name]? = some mkH :=
-    Factory.get?_ofArray_of_mem (by simp [holderFuncs]) (by decide)
-  have he := Factory.getElem_mem_toArray _ _ (Factory.getElem?_some_implies_mem hg)
-  rwa [Factory.getElem?_some_getElem hg] at he
+    FactoryG.get?_ofArray_of_mem (by simp [holderFuncs]) (by decide)
+  have he := FactoryG.getElem_mem_toArray _ _ (FactoryG.getElem?_some_implies_mem hg)
+  rwa [FactoryG.getElem?_some_getElem hg] at he
 
 /-- The carriers: a reference and a `Holder` are an optional integer. -/
 private def carrier : String → List LSort → Type
@@ -106,12 +106,12 @@ private noncomputable def model : Lambda.Interp holderFactory where
   allInhabited := inferInstance
   interpConsistent := by
     refine ⟨fun g hg body hb => ?_, fun g hg ceval hc => ?_⟩
-    · rcases mem_holder (Factory.getElem_mem_toArray _ _ hg) with he | he <;>
+    · rcases mem_holder (FactoryG.getElem_mem_toArray _ _ hg) with he | he <;>
         rw [he] at hb <;> cases hb
-    · rcases mem_holder (Factory.getElem_mem_toArray _ _ hg) with he | he <;>
+    · rcases mem_holder (FactoryG.getElem_mem_toArray _ _ hg) with he | he <;>
         rw [he] at hc <;> cases hc
   axiomsSatisfied g hg ax hax := by
-    rcases mem_holder (Factory.getElem_mem_toArray _ _ hg) with he | he <;>
+    rcases mem_holder (FactoryG.getElem_mem_toArray _ _ hg) with he | he <;>
       rw [he] at hax <;> cases hax
   constrConsistent := by
     refine ⟨fun f1 f2 h1 h2 c1 c2 hn => ?_, fun g hg hc vt a1 a2 he => ?_, fun P hP s v hs => ?_⟩
@@ -150,7 +150,7 @@ theorem destrAnn_holder_inv {o : String} {tin tout : LMonoTy}
       obtain ⟨⟨⟨-, ht⟩, hf⟩, -⟩ := h
       refine ⟨ht.trans (hs _), ?_⟩
       revert hf
-      simp only [mkH, LFunc.mk, List.find?]
+      simp only [mkH, LFuncG.mk, List.find?]
       split <;> simp [hr]
     · exact absurd h Bool.false_ne_true
   | _ => simp [destrAnn, LMonoTy.arrow] at h

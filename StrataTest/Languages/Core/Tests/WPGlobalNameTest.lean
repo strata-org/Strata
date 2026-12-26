@@ -9,6 +9,21 @@ import Strata.Languages.Core
 import Strata.MetaVerifier
 import StrataTest.Languages.Core.Tests.WPTestUtils
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-! # Parameters named like global functions and constants
 
 A variable of an obligation and a function of the program are both encoded as SMT
@@ -36,7 +51,7 @@ axiom [c0]: c == 0;
 
 procedure P(c : int, out r : int)
 {
-  assert [pc]: c == 0;
+  check [pc]: c == 0;
 };
 
 #end
@@ -51,7 +66,7 @@ axiom [c0]: c == 0;
 
 procedure P(c : int, out r : int)
 {
-  assert [pc]: c == 0;
+  check [pc]: c == 0;
 };
 
 #end
@@ -67,7 +82,7 @@ axiom [c0]: c == 0;
 procedure P(c : int, out r : int)
 {
   r := c;
-  assert [pr]: r == 0;
+  check [pr]: r == 0;
 };
 
 #end
@@ -108,7 +123,7 @@ spec {
   ensures [inc]: c == int.add(old(c), 1);
 }
 {
-  assert [pc]: c == 0;
+  check [pc]: c == 0;
   c := int.add(c, 1);
 };
 
@@ -162,7 +177,7 @@ function g(x : int) : int { x }
 
 procedure P(g : int -> int)
 {
-  assert [paramApplied]: g(1) == 1;
+  check [paramApplied]: g(1) == 1;
 };
 
 #end
@@ -185,9 +200,9 @@ axiom [c0]: c == 0;
 
 procedure P()
 {
-  assert [globalBefore]: c == 0;
+  check [globalBefore]: c == 0;
   var c : int;
-  assert [localAfter]: c == 0;
+  check [localAfter]: c == 0;
 };
 
 #end
@@ -224,8 +239,8 @@ procedure P(|c@1| : int, out c : int)
 {
   c := |c@1|;
   c := int.add(c, 1);
-  assert [renamedNotGlobal]: c == 1;
-  assert [versionsApart]: c == int.add(|c@1|, 1);
+  check [renamedNotGlobal]: c == 1;
+  check [versionsApart]: c == int.add(|c@1|, 1);
 };
 
 #end
@@ -254,7 +269,7 @@ Result: ✅ pass
 private def cGlobal : Core.Expression.Expr := .op Core.coreLoc "c" (some .int)
 
 /-- A variable of type `int`. -/
-private def intVar (x : String) : Core.Expression.Expr := .fvar Core.coreLoc ⟨x, ()⟩ (some .int)
+private def intVar (x : String) : Core.Expression.Expr := .read Core.coreLoc ⟨x, ()⟩ (some .int)
 
 /-- The axiom `c0 : c == 0`. -/
 private def c0Axiom : Core.Decl := .ax
@@ -269,7 +284,7 @@ private def procP (body : List Core.Statement) : Core.Decl :=
 
 /-- The body `assert [pc]: c == 0`. -/
 private def assertPc : List Core.Statement :=
-  [.cmd (.cmd (.assert "pc" (.eq Core.coreLoc (intVar "c") (.intConst Core.coreLoc 0)) .empty))]
+  [.cmd (.cmd (.check "pc" (.eq Core.coreLoc (intVar "c") (.intConst Core.coreLoc 0)) .empty))]
 
 /-- `functionPgm` as an AST. -/
 private def functionAst : Core.Program :=
@@ -284,7 +299,7 @@ private def constAst : Core.Program :=
 private def assignAst : Core.Program :=
   { decls := [.func { name := "c", inputs := [], output := .int } .empty, c0Axiom,
               procP [.cmd (.cmd (.set "r" (.det (intVar "c")) .empty)),
-                     .cmd (.cmd (.assert "pr" (.eq Core.coreLoc (intVar "r")
+                     .cmd (.cmd (.check "pr" (.eq Core.coreLoc (intVar "r")
                                                (.intConst Core.coreLoc 0)) .empty))]] }
 
 /-- The facts the type check establishes. -/
@@ -331,11 +346,14 @@ private theorem assignAst_facts : checkedFacts.holds assignAst :=
     (by decide)
 
 /-- Prints, for each of the two `modes`, one line per obligation of `p` as `printModesProved`
-    does, running only the phases of that mode that follow the type check. -/
+    does, running only the phases of that mode that follow the type check. `stringsToSmt` is
+    left out: it requires facts of the type check that `checkedFacts` does not prove, and these
+    programs have only SMT-LIB strings, which it would return unchanged. -/
 private def printModesProvedAfterCheck (p : Core.Program) (hp : checkedFacts.holds p) :
     IO Unit := do
   for (mode, opts) in modes do
-    let afterCheck := (Core.corePipelinePhases opts).drop 1
+    let afterCheck := ((Core.corePipelinePhases opts).drop 1).filter
+      (Core.phaseName · != "stringsToSmt")
     match Core.ValidatedPipeline.ofListFrom checkedFacts afterCheck with
     | .error e => IO.println e
     | .ok vp =>
@@ -383,7 +401,7 @@ private def validation (names : List String) : Except String String := do
   | .error e => pure e
 
 /--
-info: Except.ok "phase #22 `commonSubexprElim` requires `noInits` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`"
+info: Except.ok "phase #22 `commonSubexprElim` requires `noInits` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, opsCoreOrMonotyped, triggerOpsInTriggers`"
 -/
 #guard_msgs in
 #eval validation wpThenCSE
@@ -392,7 +410,7 @@ info: Except.ok "phase #22 `commonSubexprElim` requires `noInits` but preceding 
 nameable under `--vcgen wp`, the same list is rejected with the same diagnostic. -/
 
 /--
-info: Except.ok "phase #22 `commonSubexprElim` requires `noInits` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`"
+info: Except.ok "phase #22 `commonSubexprElim` requires `noInits` but preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, opsCoreOrMonotyped, triggerOpsInTriggers`"
 -/
 #guard_msgs in
 #eval show Except String String from do
@@ -422,7 +440,7 @@ private def wpOrder : List String :=
 #eval validation wpOrder
 
 /--
-info: Except.ok "phase #20 `the verification back end` requires:\n  • `noBetaRedexes`: preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`\n  • `noLambdas`: preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, varsNotFunctions`"
+info: Except.ok "phase #21 `the verification back end` requires:\n  • `noBetaRedexes`: preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, triggerOpsInTriggers`\n  • `noLambdas`: preceding phases only guarantee `noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, staticSingleAssignment, noPrecondsFromFuncs, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicFunctions, typeAnnotated, exitsCovered, armsHaveObligations, closedFunctionBodies, groundFunctionBodies, typesWellKindedAtDeclared, triggerOpsInTriggers`"
 -/
 #guard_msgs in
 #eval validation (wpOrder.filter (fun n => n != "betaReduce" && n != "lambdaLift"))

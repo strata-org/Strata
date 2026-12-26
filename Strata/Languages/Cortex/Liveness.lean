@@ -21,6 +21,11 @@ A `call`, a `virtualCall` and a `throw` may throw; no other command does.
 
 The outputs of the procedure are live at `finish`.
 
+A `snapshot l` records the whole state, and a later `x@l` reads the value that
+`x` had there, so the snapshot reads every variable in scope (`scopeOf`): the
+parameters and each name that the body mentions. A store that only a later
+`x@l` reads is thus live up to the snapshot.
+
 The analysis treats every name as a variable of the procedure. It does not
 model that a callee reads and writes the globals, so its result says nothing
 about a global. `Vars.isPlain` identifies the variables for which the result
@@ -37,17 +42,11 @@ abbrev VarSet := Std.HashSet String
 
 /-- The free variables of `e`. -/
 def exprVars (e : Expr) : List String :=
-  (HasFvars.getFvars (P := Core.Expression) e).map (·.name)
+  (LocExpr.fvs e).map (·.name)
 
 /-- The operators that occur in `e`. -/
-def exprOps : Expr → List String
-  | .op _ o _ => [o.name]
-  | .app _ f a => exprOps f ++ exprOps a
-  | .ite _ c t e => exprOps c ++ exprOps t ++ exprOps e
-  | .eq _ a b => exprOps a ++ exprOps b
-  | .abs _ _ _ b => exprOps b
-  | .quant _ _ _ _ tr b => exprOps tr ++ exprOps b
-  | _ => []
+def exprOps (e : Expr) : List String :=
+  (LocExpr.ops e).map (·.name)
 
 /-- Whether evaluating `e` always succeeds and carries no proof obligation:
 every operator in `e` is a function of Core's factory that has no
@@ -57,26 +56,27 @@ stops the interpreter when it does not hold. An operator that Core's factory
 does not have, such as a function of one of the program's datatypes, counts as
 having one. -/
 def isTotal (e : Expr) : Bool :=
-  (exprOps e).all fun o => match Core.Factory.get? o with
+  !e.hasRead && (exprOps e).all fun o => match Core.Factory.get? o with
     | some f => f.preconditions.isEmpty
     | none => false
 
 /-- Whether the right-hand side of a `set` or an `init` is total: a havoc, or
 a total expression. Only an assignment with a total right-hand side may be
 deleted. -/
-def rhsIsTotal : ExprOrNondet Core.Expression → Bool
+def rhsIsTotal : ExprOrNondet CortexExpression → Bool
   | .det e => isTotal e
   | .nondet => true
 
 /-- The expressions that a command evaluates. -/
 def cmdExprs : IRCmd → List Expr
-  | .cmd (.init _ _ (.det e) _) | .cmd (.set _ (.det e) _) => [e]
-  | .cmd (.init _ _ .nondet _) | .cmd (.set _ .nondet _) => []
-  | .cmd (.assert _ e _) | .cmd (.assume _ e _) | .cmd (.cover _ e _) => [e]
+  | .cmd (.init _ _ (.det e) _) => [e]
+  | .cmd (.set l (.det e) _) => l.exprs ++ [e]
+  | .cmd (.init _ _ .nondet _) => []
+  | .cmd (.set l .nondet _) => l.exprs
+  | .cmd (.event _ _ e _) => [e]
   | .cast _ _ e _ _ => [e]
-  | .new .. => []
-  | .readField _ o _ _ | .instanceOf _ o _ _ => [o]
-  | .writeField o _ v _ => [o, v]
+  | .new _ _ is _ => is.map Prod.snd
+  | .instanceOf _ o _ _ => [o]
   | .newArray _ _ len _ => [len]
   | .readElem _ a i _ _ => [a, i]
   | .writeElem a i v _ _ => [a, i, v]
@@ -84,19 +84,26 @@ def cmdExprs : IRCmd → List Expr
   | .instanceOfComponent _ o a _ => [o, a]
   | .call _ _ args _ | .virtualCall _ _ _ args _ => args
   | .throw e _ => [e]
-  | .opaque _ _ _ keys _ => keys.map (·.1)
+  | .snapshot _ _ => []
 
-/-- The variables that a command reads. -/
+/-- The variables that a command reads in the state in which it runs. A
+`snapshot` reads none in this sense; `cmdLiveUses` adds the ones it records. -/
 def cmdUses (c : IRCmd) : List String := (cmdExprs c).flatMap exprVars
+
+/-- The variables whose value at `c` a later read may observe, `scope` being
+the variables in scope: `cmdUses c`, and for a `snapshot` every variable in
+scope. -/
+def cmdLiveUses (scope : VarSet) : IRCmd → List String
+  | .snapshot .. => scope.toList
+  | c => cmdUses c
 
 def invariantUses (b : Body) (l : Label) : List String :=
   b.invariants.flatMap fun inv =>
     if inv.header == l then inv.invariants.flatMap fun (_, e) => exprVars e else []
 
 /-- The variables that a transfer reads. -/
-def transferUses : DetTransferCmd Label Core.Expression → List String
-  | .condGoto c _ _ _ => exprVars c
-  | .finish _ => []
+def transferUses (tr : TransferCmd Label CortexExpression) : List String :=
+  tr.guards.flatMap exprVars
 
 /-- Whether a command can leave its block through an exception handler. -/
 def mayThrow : IRCmd → Bool
@@ -104,10 +111,10 @@ def mayThrow : IRCmd → Bool
   | _ => false
 
 /-- The variables live before `c`, given those live after it and those live
-into the handlers that cover its block. -/
-def liveBeforeCmd (handlerLive : VarSet) (c : IRCmd) (live : VarSet) : VarSet :=
+into the handlers that cover its block, `scope` being the variables in scope. -/
+def liveBeforeCmd (scope handlerLive : VarSet) (c : IRCmd) (live : VarSet) : VarSet :=
   let live := (assignedNames c).foldl (·.erase ·) live
-  let live := live.insertMany (cmdUses c)
+  let live := live.insertMany (cmdLiveUses scope c)
   if mayThrow c then live.insertMany handlerLive else live
 
 /-- The variables live before the transfer of a block with live-out set `out`. -/
@@ -116,6 +123,8 @@ def liveBeforeTransfer (out : VarSet) (blk : LBlock) : VarSet :=
 
 /-- The result of the analysis, per block label. -/
 structure Info where
+  /-- The variables in scope in the body (`scopeOf`), which a `snapshot` reads. -/
+  scope : VarSet := {}
   /-- Live on entry to the block. -/
   liveIn : Std.HashMap Label VarSet := {}
   /-- Live after the block's transfer. -/
@@ -134,15 +143,17 @@ private def sweep (outputs : List String) (b : Body) (info : Info) : Info × Boo
   b.cfg.blocks.reverse.foldl (init := (info, false)) fun (info, grew) (l, blk) =>
     let out : VarSet := match blk.transfer with
       | .finish _ => Std.HashSet.ofList outputs
-      | .condGoto _ lt lf _ => (info.liveInOf lt).insertMany (info.liveInOf lf)
+      | .condGoto _ lt lf _ | .nondetGoto lt lf _ =>
+        (info.liveInOf lt).insertMany (info.liveInOf lf)
     let hl : VarSet := b.handlers.foldl (init := {}) fun acc h =>
       if h.covered.contains l then acc.insertMany ((info.liveInOf h.target).erase h.binder.name) else acc
-    let live := (blk.cmds.foldr (liveBeforeCmd hl) (liveBeforeTransfer out blk)).insertMany
-      (invariantUses b l)
+    let live := (blk.cmds.foldr (liveBeforeCmd info.scope hl) (liveBeforeTransfer out blk))
+      |>.insertMany (invariantUses b l)
     let grew := grew || live.size != (info.liveInOf l).size || out.size != (info.liveOutOf l).size
       || hl.size != (info.handlerLiveOf l).size
-    ({ liveIn := info.liveIn.insert l live, liveOut := info.liveOut.insert l out,
-       handlerLive := info.handlerLive.insert l hl }, grew)
+    ({ info with
+        liveIn := info.liveIn.insert l live, liveOut := info.liveOut.insert l out
+        handlerLive := info.handlerLive.insert l hl }, grew)
 
 /-- Sweep until no set grows. The sets only grow from one sweep to the next,
 so comparing sizes detects a change, and `fuel` sweeps suffice when `fuel`
@@ -153,19 +164,29 @@ private def iterate (outputs : List String) (b : Body) : Nat → Info → Info
     let (info, grew) := sweep outputs b info
     if grew then iterate outputs b fuel info else info
 
+/-- The variables in scope in body `b` of procedure `p`: the parameters, and
+every name that a command, a transfer, an invariant or a handler of `b`
+mentions. A variable read at a snapshot label is in scope: the `x@l` that
+reads it mentions it. -/
+def scopeOf (p : Procedure) (b : Body) : VarSet :=
+  let params := Std.HashSet.ofList ((p.inputs ++ p.outputs).map (·.1.name))
+  let names := b.cfg.blocks.foldl (init := params) fun s (l, blk) =>
+    ((blk.cmds.foldl (fun s c => (s.insertMany (cmdUses c)).insertMany (assignedNames c))
+      s).insertMany (transferUses blk.transfer)).insertMany (invariantUses b l)
+  b.handlers.foldl (fun s h => s.insert h.binder.name) names
+
 /-- The live variables of body `b` of procedure `p`. -/
 def analyze (p : Procedure) (b : Body) : Info :=
-  let names : VarSet := b.cfg.blocks.foldl (init := Std.HashSet.ofList (p.outputs.map (·.1.name)))
-    fun s (l, blk) =>
-      ((blk.cmds.foldl (fun s c => (s.insertMany (cmdUses c)).insertMany (assignedNames c)) s).insertMany
-        (transferUses blk.transfer)).insertMany (invariantUses b l)
-  iterate (p.outputs.map (·.1.name)) b (3 * b.cfg.blocks.length * (names.size + 1) + 2) {}
+  let scope := scopeOf p b
+  iterate (p.outputs.map (·.1.name)) b (3 * b.cfg.blocks.length * (scope.size + 1) + 2)
+    { scope }
 
 /-- The variables live after each command of `blk`, in command order, for a
-block with live-out set `out` covered by handlers with live-in `hl`. -/
-def liveAfterCmds (hl out : VarSet) (blk : LBlock) : Array VarSet :=
+block with live-out set `out` covered by handlers with live-in `hl`, `scope`
+being the variables in scope. -/
+def liveAfterCmds (scope hl out : VarSet) (blk : LBlock) : Array VarSet :=
   let (_, afters) := blk.cmds.foldr (init := (liveBeforeTransfer out blk, ([] : List VarSet)))
-    fun c (live, afters) => (liveBeforeCmd hl c live, live :: afters)
+    fun c (live, afters) => (liveBeforeCmd scope hl c live, live :: afters)
   afters.toArray
 
 /-- What the cleanup passes need to know about the variables of one procedure

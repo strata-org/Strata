@@ -36,6 +36,9 @@ trace overapproximations lives in `Strata.Transform.SpecHoareConnection`:
   `AssertValidityPreservedWhen` transports `AssertValidOnTracesWhen` and
   `AllAssertsValidOnTracesWhen`; `assertValidityPreservedWhen_single` builds it for the
   transformation sending one statement to another.
+- `reflectsLastAssertion_occurrence` — an assertion occurrence (an `assert` or a `check`) in a
+  source trace has one in a related target trace, after events whose assumptions hold wherever
+  the source's do.
 
 Canonical event-trace overapproximation properties.  Each is proved for
 `OverapproximatesTraces2UptoWhen`, which relates finite prefixes by `Rtrace` and completed runs
@@ -1072,6 +1075,41 @@ theorem OverapproximatesTracesUptoWhen.terminatesAt
 
 omit [HasFvar P] [HasFvars P] [HasOps P] [HasBool P] [HasBoolOps P]
   [HasSubstFvar P] [HasInt P] [HasIntOps P] in
+/-- **An assertion occurrence reflected through the prefix ending at it.**  For source
+    traces from `ρ₀` closed under prefixes ending at an event (`hprefix`), each with a target
+    trace from `ρ₀'` related by `Rprefix` (`hcover`), and
+    `Rprefix` reflecting last assertions under `I`: an occurrence of an assertion of `c` (an
+    `assert` or a `check`) in a source trace after the events `tr` has an occurrence of an
+    assertion of `c` in a target trace after events whose assumptions hold wherever those of
+    `tr` do. -/
+theorem reflectsLastAssertion_occurrence {I : ConditionInterp P} {Rprefix : Relation (Trace P)}
+    (hR : Trace.ReflectsLastAssertion I Rprefix) {L₁ L₂ : EventLang P (Event P)}
+    {st : L₁.StmtT} {st' : L₂.StmtT} {ρ₀ ρ₀' : Env P}
+    (hcover : ∀ cfg trace, L₁.traceStar (L₁.stmtCfg st ρ₀) trace cfg →
+      ∃ cfg' trace', L₂.traceStar (L₂.stmtCfg st' ρ₀') trace' cfg' ∧ Rprefix trace trace')
+    (hprefix : ∀ cfg tr e post, L₁.traceStar (L₁.stmtCfg st ρ₀) (tr ++ e :: post) cfg →
+      ∃ cfg', L₁.traceStar (L₁.stmtCfg st ρ₀) (tr ++ [e]) cfg')
+    {cfg : L₁.CfgT} {trace tr post : Trace P} {c : EventArg P}
+    (htrace : L₁.traceStar (L₁.stmtCfg st ρ₀) trace cfg)
+    (htr : trace = tr ++ .assert c :: post ∨ trace = tr ++ .check c :: post) :
+    ∃ cfg' trace' tr' post', L₂.traceStar (L₂.stmtCfg st' ρ₀') trace' cfg' ∧
+      (trace' = tr' ++ .assert c :: post' ∨ trace' = tr' ++ .check c :: post') ∧
+      ∀ w, Trace.AssumptionsHold P I w tr → Trace.AssumptionsHold P I w tr' := by
+  have hrel : ∃ cfg' trace', L₂.traceStar (L₂.stmtCfg st' ρ₀') trace' cfg' ∧
+      (Rprefix (tr ++ [.assert c]) trace' ∨ Rprefix (tr ++ [.check c]) trace') := by
+    rcases htr with rfl | rfl
+    · obtain ⟨cfg₁, h₁⟩ := hprefix cfg tr (.assert c) post htrace
+      obtain ⟨cfg', trace', h', hr⟩ := hcover cfg₁ _ h₁
+      exact ⟨cfg', trace', h', .inl hr⟩
+    · obtain ⟨cfg₁, h₁⟩ := hprefix cfg tr (.check c) post htrace
+      obtain ⟨cfg', trace', h', hr⟩ := hcover cfg₁ _ h₁
+      exact ⟨cfg', trace', h', .inr hr⟩
+  obtain ⟨cfg', trace', h', hr⟩ := hrel
+  obtain ⟨tr', post', htr', hassm⟩ := hR tr c trace' hr
+  exact ⟨cfg', trace', tr', post', h', htr', hassm⟩
+
+omit [HasFvar P] [HasFvars P] [HasOps P] [HasBool P] [HasBoolOps P]
+  [HasSubstFvar P] [HasInt P] [HasIntOps P] in
 /-- **Assertion validity transported through a trace overapproximation whose prefixes reflect
     last assertions.**  A trace overapproximation with equal initial environments whose prefix
     relation `Rprefix` reflects last assertions under `I` (`Trace.ReflectsLastAssertion`)
@@ -1097,14 +1135,12 @@ theorem overapproximatesTraces2UptoWhen_assertValid_of_reflectsLastAssertion
   intro ρ₀ cfg trace hinit htrace
   rw [Trace.AssertionValid_iff_occurrences]
   intro tr c post htr hl hm w hw
-  subst htr
   have hr := hover st st' ht hpre ρ₀ ρ₀ rfl hinit
-  obtain ⟨cfg₁, h₁⟩ := hprefix ρ₀ cfg tr (.assert c) post htrace
-  obtain ⟨cfg', trace', h', hrel⟩ := hr.1 cfg₁ _ h₁
-  obtain ⟨tr', post', rfl, hassm⟩ := hR tr c trace' hrel
+  obtain ⟨cfg', trace', tr', post', h', htr', hassm⟩ :=
+    reflectsLastAssertion_occurrence hR hr.1 (hprefix ρ₀) htrace htr
   have hv := hvalid ρ₀ cfg' _ hr.2.2.2 h'
   rw [Trace.AssertionValid_iff_occurrences] at hv
-  exact hv tr' c post' rfl hl hm w (hassm w hw)
+  exact hv tr' c post' htr' hl hm w (hassm w hw)
 
 end Transform
 
@@ -1202,14 +1238,12 @@ theorem ValidOnTracesVerifier.of_overapproximatesTraces2UptoWhen_of_reflectsLast
     rw [hT] at hpass
     rw [Trace.AssertionsValid_iff_occurrences]
     intro tr c post htr w hw
-    subst htr
     have hr := hover s s' hT hpre ρ₀ ρ₀ rfl hwf
-    obtain ⟨cfg₁, h₁⟩ := hprefix s hpre ρ₀ cfg tr (.assert c) post htrace
-    obtain ⟨cfg', trace', h', hrel⟩ := hr.1 cfg₁ _ h₁
-    obtain ⟨tr', post', rfl, hassm⟩ := hR tr c trace' hrel
+    obtain ⟨cfg', trace', tr', post', h', htr', hassm⟩ :=
+      reflectsLastAssertion_occurrence hR hr.1 (hprefix s hpre ρ₀) htrace htr
     have hv := hsound s' hpass ρ₀ cfg' _ hr.2.2.2 h'
     rw [Trace.AssertionsValid_iff_occurrences] at hv
-    exact hv tr' c post' rfl w (hassm w hw)
+    exact hv tr' c post' htr' w (hassm w hw)
 
 omit [HasFvar P] [HasFvars P] [HasOps P] [HasBool P] [HasBoolOps P]
   [HasSubstFvar P] [HasInt P] [HasIntOps P] in

@@ -149,6 +149,28 @@ theorem SubstOne.completeParams_find?_of_find? (params : List TyIdentifier)
       rw [HMap.find?_insert_ne _ _ _ _ (bne_iff_ne.mpr hap)]
       exact h
 
+/-- Completing `σ` with the unbound parameters adds only parameters. -/
+theorem SubstOne.completeParams_find?_of_not_mem (params : List TyIdentifier) (pfx : String)
+    (σ : SubstOne) (a : TyIdentifier) (ha : a ∉ params) (taken : Std.HashSet String := {}) :
+    (SubstOne.completeParams params pfx σ taken).find? a = σ.find? a := by
+  unfold SubstOne.completeParams
+  have : ∀ (l : List (TyIdentifier × Nat)), (∀ pi ∈ l, pi.1 ≠ a) → ∀ σ : SubstOne,
+      (l.foldl (fun S (p, i) => if (S.find? p).isSome then S
+        else S.insert p (.ftvar (Strata.Name.freshName taken (pfx ++ toString i)))) σ).find? a =
+        σ.find? a := by
+    intro l
+    induction l with
+    | nil => intro _ σ; rfl
+    | cons pi rest ih =>
+      intro hl σ
+      simp only [List.foldl_cons]
+      rw [ih (fun q hq => hl q (List.mem_cons_of_mem _ hq))]
+      split
+      · rfl
+      · exact HMap.find?_insert_ne _ _ _ _ (bne_iff_ne.mpr (hl pi List.mem_cons_self).symm)
+  exact this _ (fun pi hpi heq =>
+    ha (heq ▸ List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hpi))) σ
+
 /-- Soundness of one-way matching on lists, given soundness for each pattern
     in the list. -/
 private theorem LMonoTys.matchTys?_sound_of (params : List TyIdentifier)

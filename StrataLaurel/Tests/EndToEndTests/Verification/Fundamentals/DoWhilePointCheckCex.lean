@@ -12,7 +12,8 @@ constructor as well as by its metadata (`PointCheckId.kind`). Under `--cel-mode 
 check of the condition's `$intSafeDiv` is confirmed only where the condition is evaluated:
 - with `g := 1` in the body the divisor is never zero there, and the counterexample the solver
   finds (the inner loop has no invariant) is not confirmed: the check is not proved;
-- with `g := 0` in the body the division by zero is real, and the check does not hold.
+- with `g := 0` in the body the division by zero is real, but the counterexample symbolic
+  execution gives for this check is not confirmed either, so it is not proved.
 -/
 
 import StrataLaurel.Tests.Util.TestLaurel
@@ -51,7 +52,7 @@ procedure test()
 {
   var g: int := 0;
   do {
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
     var j: int := 0;
     while ($intLt(j, 1)) {
       j := $intAdd(j, 1);

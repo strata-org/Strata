@@ -40,11 +40,11 @@ const c : int;
 axiom [c_one]: c == 1;
 procedure P (c : int)
 {
-  assert [pc]: c == 1;
+  check [pc]: c == 1;
 };
 procedure Q (x : int)
 {
-  assert [qx]: x == 1;
+  check [qx]: x == 1;
 };
 #end
 
@@ -55,7 +55,7 @@ program Core;
 procedure R ()
 {
   var y : int := 1;
-  assert [ry]: y == 1;
+  check [ry]: y == 1;
 };
 #end
 
@@ -67,7 +67,7 @@ procedure S (x : int)
 spec {
   requires [s_pre]: x == 1;
 } {
-  assert [sx]: x == 1;
+  check [sx]: x == 1;
 };
 #end
 

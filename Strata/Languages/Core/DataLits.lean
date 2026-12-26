@@ -59,8 +59,8 @@ public section
 
 /-- An argument passed as the constant it stands for (`LExpr.toConst? F`), with its metadata,
     when it stands for one. -/
-@[expose] def dataLitsArg (F : @Lambda.Factory CoreLParams) (a : LExpr CoreLParams.mono) :
-    LExpr CoreLParams.mono :=
+@[expose] def dataLitsArg (F : @Lambda.Factory CoreLParams) (a : LExprM CoreLParams) :
+    LExprM CoreLParams :=
   match a.toConst? F with
   | some c => .const a.metadata c
   | none => a
@@ -69,7 +69,7 @@ public section
     are those of `F` (`LConst.ctorsIn`) as the application of its constructor (`LConst.toLExpr`),
     any other constant as itself. -/
 @[expose] def dataLitsConst (F : @Lambda.Factory CoreLParams) (m : CoreExprMetadata)
-    (c : LConst) : LExpr CoreLParams.mono :=
+    (c : LConst) : LExprM CoreLParams :=
   match c with
   | .dataConst .. => if c.wt && c.ctorsIn F then c.toLExpr m else .const m c
   | _ => .const m c
@@ -78,7 +78,7 @@ public section
     `LConst.eqlIn F` decides the keys equal and the branch `f` selects when it decides them
     different; a constant closes the chain. `none` when a comparison on the way is undecided. -/
 @[expose] def decideChain (F : @Lambda.Factory CoreLParams) :
-    LExpr CoreLParams.mono → Option (LExpr CoreLParams.mono)
+    LExprM CoreLParams → Option (LExprM CoreLParams)
   | .ite _ (.eq _ (.const _ key) (.const _ k)) t f =>
     match LConst.eqlIn F key k with
     | some true => decideChain F t
@@ -99,7 +99,7 @@ public section
     canonical when `upd` holds (the function is `update`), and an `ite` chain through
     `decideChain` when it decides it. -/
 @[expose] def dataLitsResult (F : @Lambda.Factory CoreLParams) (upd : Bool) :
-    LExpr CoreLParams.mono → LExpr CoreLParams.mono
+    LExprM CoreLParams → LExprM CoreLParams
   | .const m (.mapConst k v d ⟨es⟩) =>
     if upd && !k.litCanonical then .const m (.mapConst k v d ⟨dedupeFront F es⟩)
     else .const m (.mapConst k v d ⟨es⟩)
@@ -110,7 +110,7 @@ public section
 /-- `dataLitsResult`, applied only to a result that type checks at the result type of the
     operator's annotation `ty` after `n` arguments. -/
 @[expose] def dataLitsPost (F : @Lambda.Factory CoreLParams) (upd : Bool) (ty : Option LMonoTy)
-    (n : Nat) (r : LExpr CoreLParams.mono) : LExpr CoreLParams.mono :=
+    (n : Nat) (r : LExprM CoreLParams) : LExprM CoreLParams :=
   if ty.isSome && LExpr.typeCheck [] r == ty.map (LMonoTy.arrowResult n) then
     dataLitsResult F upd r
   else r

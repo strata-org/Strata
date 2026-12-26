@@ -20,7 +20,7 @@ program Laurel;
 composite Box { var n: int }
 constrained PB = b: Box where true witness <??>
 
-procedure castAndTest(x: Box) opaque { var y: PB := x as PB; assert x is PB };
+procedure castAndTest(x: Box) opaque { var y: PB := x as PB; check x is PB };
 #end
 
 #eval testLaurelVerification <|
@@ -31,13 +31,13 @@ constrained PositiveBox = b: Box where b#n > 0 witness <??>
 //                                                     ^^^^ error: assertion does not hold
 
 procedure guardedCast(x: Box) opaque {
-  if (x#n > 0) then { var y: PositiveBox := x as PositiveBox; assert y is PositiveBox } else { }
+  if (x#n > 0) then { var y: PositiveBox := x as PositiveBox; check y is PositiveBox } else { }
 };
 procedure unguardedCast(x: Box) opaque { var y: PositiveBox := x as PositiveBox };
 //                                                             ^^^^^^^^^^^^^^^^ error: precondition does not hold
 //                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-procedure testIsTheConstraint(x: Box) opaque { assert x is PositiveBox };
-//                                             ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+procedure testIsTheConstraint(x: Box) opaque { check x is PositiveBox };
+//                                             ^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 #end
 
 #eval testLaurelVerification <|
@@ -46,7 +46,7 @@ program Laurel;
 composite Box<T> { var v: T }
 constrained CB = b: Box<int> where true witness <??>
 
-procedure genericCastAndTest(x: Box<int>) opaque { var y: CB := x as CB; assert x is CB };
+procedure genericCastAndTest(x: Box<int>) opaque { var y: CB := x as CB; check x is CB };
 #end
 
 #eval testLaurelVerification <|
@@ -57,12 +57,12 @@ composite Dog extends Animal { var name: int }
 composite Cat extends Animal { var lives: int }
 constrained PD = d: Dog where true witness <??>
 
-procedure ancestorIsPD(a: Animal) opaque { assert a is PD };
-//                                         ^^^^^^^^^^^^^^ error: assertion does not hold
+procedure ancestorIsPD(a: Animal) opaque { check a is PD };
+//                                         ^^^^^^^^^^^^^ error: assertion does not hold
 procedure ancestorAsPD(a: Animal) opaque { var p: PD := a as PD };
 //                                                      ^^^^^^^ error: precondition does not hold
 //                                         ^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-procedure catIsNotPD() opaque { var c: Animal := new Cat; assert !(c is PD) };
-procedure dogIsPD() opaque { var d: Animal := new Dog; assert d is PD; var p: PD := d as PD };
-procedure dogParamIsPD(d: Dog) opaque { assert d is PD };
+procedure catIsNotPD() opaque { var c: Animal := new Cat; check !(c is PD) };
+procedure dogIsPD() opaque { var d: Animal := new Dog; check d is PD; var p: PD := d as PD };
+procedure dogParamIsPD(d: Dog) opaque { check d is PD };
 #end

@@ -37,8 +37,8 @@ private def validProgram :=
 #strata
 program Core;
 procedure P(x : int, y : int) {
-  assert [first]: int.gt(int.add(x, 1), x);
-  assert [second]: int.gt(int.add(y, 1), y);
+  check [first]: int.gt(int.add(x, 1), x);
+  check [second]: int.gt(int.add(y, 1), y);
 };
 #end
 
@@ -47,8 +47,8 @@ private def refutedProgram :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [low]: int.gt(x, 5);
-  assert [high]: int.lt(x, 7);
+  check [low]: int.gt(x, 5);
+  check [high]: int.lt(x, 7);
 };
 #end
 
@@ -60,12 +60,12 @@ program Core;
 procedure P(x : int, y : int) {
   if (int.gt(x, 0)) {
     assume [large]: int.gt(y, 111);
-    assert [thenSum]: int.gt(int.add(x, y), 1);
-    assert [thenBound]: int.gt(y, 1);
+    check [thenSum]: int.gt(int.add(x, y), 1);
+    check [thenBound]: int.gt(y, 1);
   } else {
     assume [small]: int.lt(y, 222);
-    assert [elseSum]: int.lt(int.add(x, y), 333);
-    assert [elseBound]: int.lt(y, 333);
+    check [elseSum]: int.lt(int.add(x, y), 333);
+    check [elseBound]: int.lt(y, 333);
   }
 };
 #end
@@ -78,8 +78,8 @@ private def notExportedProgram :=
 program Core;
 procedure P(x : int) {
   cover [reachable]: int.gt(x, 0);
-  assert [unencodable]: str.in.re("ab", re.loop(re.allchar(), x, 2));
-  assert [plain]: int.gt(int.add(x, 1), x);
+  check [unencodable]: str.in.re("ab", re.loop(re.allchar(), x, 2));
+  check [plain]: int.gt(int.add(x, 1), x);
 };
 #end
 
@@ -88,7 +88,7 @@ private def decidedProgram :=
 #strata
 program Core;
 procedure P(x : int) {
-  assert [decided]: true;
+  check [decided]: true;
 };
 #end
 
@@ -100,12 +100,12 @@ private def mapProgram :=
 #strata
 program Core;
 procedure P(a : Map int int, b : Map int int, k : int) {
-  assert [readOverWrite]: a[k := 5][k] == 5;
-  assert [readOther]: a[k := 5][int.add(k, 1)] == a[int.add(k, 1)];
-  assert [overwrite]: a[k := 1][k := 2] == a[k := 2];
+  check [readOverWrite]: a[k := 5][k] == 5;
+  check [readOther]: a[k := 5][int.add(k, 1)] == a[int.add(k, 1)];
+  check [overwrite]: a[k := 1][k := 2] == a[k := 2];
   assume [agree]: forall i : int :: a[i] == b[i];
-  assert [extensional]: a == b;
-  assert [wrong]: a[k] == int.add(b[k], 1);
+  check [extensional]: a == b;
+  check [wrong]: a[k] == int.add(b[k], 1);
 };
 #end
 
@@ -115,7 +115,7 @@ private def setProgram :=
 #strata
 program Core;
 procedure P(s : Set int) {
-  assert [inserted]: Set.contains(Set.insert(s, 1), 1);
+  check [inserted]: Set.contains(Set.insert(s, 1), 1);
 };
 #end
 
@@ -127,8 +127,8 @@ program Core;
 type T;
 function f (x : T) : T;
 procedure P(x : T, y : T) {
-  assert [first]: f(x) == x;
-  assert [second]: f(y) == y;
+  check [first]: f(x) == x;
+  check [second]: f(y) == y;
 };
 #end
 
@@ -141,8 +141,8 @@ type T;
 function f (x : T) : T;
 procedure P(x : T, y : T) {
   assume [fx]: f(x) == y;
-  assert [fy]: f(f(x)) == f(y);
-  assert [same]: x == y;
+  check [fy]: f(f(x)) == f(y);
+  check [same]: x == y;
 };
 #end
 
@@ -155,7 +155,7 @@ type Tuple (a : Type);
 function first (t : Tuple int) : int;
 procedure P(t : Tuple int, u : Tuple int) {
   assume [agree]: t == u;
-  assert [sameFirst]: first(t) == first(u);
+  check [sameFirst]: first(t) == first(u);
 };
 #end
 
@@ -168,7 +168,7 @@ type Array (a : Type, b : Type);
 function first (t : Array int int) : int;
 procedure P(t : Array int int, u : Array int int) {
   assume [agree]: t == u;
-  assert [sameFirst]: first(t) == first(u);
+  check [sameFirst]: first(t) == first(u);
 };
 #end
 
@@ -197,7 +197,7 @@ private def higherOrderProgram :=
 program Core;
 procedure K2(k : (int -> int) -> int, k2 : (int -> int) -> int)
 {
-  assert [asValue]: k == k2;
+  check [asValue]: k == k2;
 };
 #end
 
@@ -207,8 +207,8 @@ private def sequenceProgram :=
 #strata
 program Core;
 procedure P(s : Sequence int) {
-  assert [length]: Sequence.length(Sequence.build(s, 1)) == int.add(Sequence.length(s), 1);
-  assert [empty]: Sequence.length(s) == 0;
+  check [length]: Sequence.length(Sequence.build(s, 1)) == int.add(Sequence.length(s), 1);
+  check [empty]: Sequence.length(s) == 0;
 };
 #end
 
@@ -220,8 +220,8 @@ datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
 procedure P(xs : IntList) {
   assume [isCons]: IntList..isCons(xs);
   assume [headOne]: IntList..hd(xs) == 1;
-  assert [consHead]: xs == Cons(1, IntList..tl(xs));
-  assert [isNil]: IntList..isNil(xs);
+  check [consHead]: xs == Cons(1, IntList..tl(xs));
+  check [isNil]: IntList..isNil(xs);
 };
 #end
 
@@ -235,7 +235,7 @@ procedure P()
   var m : Map int int;
   var b : Box;
   assume [boxed]: b == MkBox(m);
-  assert [sameBox]: MkBox(m) == b;
+  check [sameBox]: MkBox(m) == b;
 };
 #end
 
@@ -248,8 +248,8 @@ datatype E { E0(), E1(n: int) };
 datatype D { MkD(m: int -> E), Other() };
 procedure P(d : D) {
   assume [isMk]: D..isMkD(d);
-  assert [same]: d == MkD(D..m(d));
-  assert [wrong]: D..isOther(d);
+  check [same]: d == MkD(D..m(d));
+  check [wrong]: D..isOther(d);
 };
 #end
 
@@ -261,8 +261,8 @@ datatype Flags { NoFlag(), Flag(f1: bool, f2: int) };
 datatype Wrap { MkWrap(b: bool) };
 procedure P(fl : Flags, w : Wrap) {
   assume [isFlag]: Flags..isFlag(fl);
-  assert [f1set]: Flags..f1(fl);
-  assert [wrapped]: Wrap..isMkWrap(w);
+  check [f1set]: Flags..f1(fl);
+  check [wrapped]: Wrap..isMkWrap(w);
 };
 #end
 
@@ -276,7 +276,7 @@ type rfl;
 datatype BoxR { MkBoxR(item: _root_, other: rfl), NoBoxR() };
 procedure P(b : BoxR) {
   assume [isMk]: BoxR..isMkBoxR(b);
-  assert [rebuilt]: b == MkBoxR(BoxR..item(b), BoxR..other(b));
+  check [rebuilt]: b == MkBoxR(BoxR..item(b), BoxR..other(b));
 };
 #end
 
@@ -286,7 +286,7 @@ private def trueNamedProgram :=
 program Core;
 datatype True { T0(), T1(tv: int) };
 procedure P(x : True) {
-  assert [isT0]: True..isT0(x);
+  check [isT0]: True..isT0(x);
 };
 #end
 
@@ -294,8 +294,8 @@ private def laurelProgram :=
 #strata
 program Laurel;
 procedure P(x: int, y: int) opaque {
-  assert x + 1 > x;
-  assert y + 1 > y
+  check x + 1 > x;
+  check y + 1 > y
 };
 #end
 
@@ -425,8 +425,7 @@ private def withSolver (action : StandIn → IO Unit) (name : String := "unknown
 every check of `--vcgen wp` reaches the solver. -/
 private def withoutRewrite (options : Core.VerifyOptions) :
     IO (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
-  IO.ofExcept (Strata.Core.validatePipeline ((Strata.Core.corePipelinePhases options).filter
-    (Strata.Core.phaseName · != "contextualRewrite")))
+  IO.ofExcept (Strata.Core.pipelineWithoutContextualRewrite options)
 
 /-- `Strata.Core.verify` through its parts. -/
 private def verifyCore (program : StrataDDM.Program) (options : Core.VerifyOptions)
@@ -526,7 +525,8 @@ run_elab do
       let _ ← expectExported dir []
       unless (← events.get).isEmpty do
         throw <| IO.userError s!"Satisfiability-only verification reported an export ({backend})"
-    -- Laurel passes the option on to Core.
+    -- Laurel passes the option on to Core. Laurel verifies with symbolic execution, whose
+    -- obligations the incremental backend walks as it walks those of the WP generator.
     for incremental in [false, true] do
       let (config, dir, _) ← newConfig root s!"laurel-{incremental}"
       let parsed ← StrataTest.Util.translateLaurel laurelProgram
@@ -535,9 +535,10 @@ run_elab do
           verifyOptions := { batch standIn.solver with
             incremental, leanExport, proceduresToVerify := some ["P"] } }
         let some results := results | throw <| IO.userError "Laurel translation failed"
-        unless diagnostics.isEmpty && (← standIn.answered) == 2 do
+        unless diagnostics.isEmpty &&
+            (← standIn.answered) == asked (if incremental then "walk" else "batch") 2 do
           throw <| IO.userError s!"Laurel (incremental={incremental}, \
-            export={leanExport.isSome}): diagnostics={repr diagnostics}, or not two checks"
+            export={leanExport.isSome}): diagnostics={repr diagnostics}, or not the checks expected"
         return results
       let results ← unchangedByExport (laurel none) (laurel (some config))
       unless bothUnknown results do
@@ -871,15 +872,15 @@ run_elab do
       let _ ← unchangedByExport (verifyAll mapProgram options)
         (verifyAll mapProgram { options with leanExport := some config })
       let files ← expectExported dir (checks.map fun (label, answer, _) => (label, answer))
-      -- On the walk, the fresh solver that asks a check again finds its file and keeps it. It
-      -- asks again exactly the checks that cvc5 leaves `unknown`.
+      -- The walk asks no check again: cvc5 leaves these `unknown` for incompleteness, which a
+      -- fresh solver would not change, so no file is kept.
       let evs ← events.get
       expectExportEvents (evs.filter (·.stage == .exported)) labels
-      let retried := if backend == "walk" then checks.filter (·.2.1 == "unknown") else []
+      let retried : List (String × String × Bool) := []
       unless evs.all (fun e => e.stage == .exported || e.stage == .kept) &&
           (evs.filter (·.stage == .kept)).map (·.label) == (retried.map (·.1)).toArray do
-        throw <| IO.userError s!"Expected exports, and on the walk kept files for the checks \
-          left `unknown` ({backend}): {evs.map fun event => s!"{event.label}: {event.stage}"}"
+        throw <| IO.userError s!"Expected exports and no kept file ({backend}): \
+          {evs.map fun event => s!"{event.label}: {event.stage}"}"
       for file in files, (_, _, rules) in checks do
         compilesAlone file
         let text ← IO.FS.readFile file
@@ -898,14 +899,13 @@ run_elab do
         (verifyAll mapProgram { arrays with leanExport := some config })
       let files ← expectExported dir (checks.map fun (label, _, _) =>
         (label, if label == "wrong" then "unknown" else "unsat"))
-      -- On the walk, the fresh solver that asks `wrong` again, which cvc5 leaves `unknown` here,
-      -- finds its file and keeps it.
+      -- The walk does not ask `wrong` again: cvc5 leaves it `unknown` for incompleteness, which a
+      -- fresh solver would not change, so no file is kept.
       let evs ← events.get
       expectExportEvents (evs.filter (·.stage == .exported)) labels
-      unless (evs.filter (·.stage != .exported)).map (fun e => (e.label, e.stage)) ==
-          (if backend == "walk" then #[("wrong", Stage.kept)] else #[]) do
-        throw <| IO.userError s!"Expected exports, and on the walk a kept file for `wrong` \
-          ({backend}): {evs.map fun event => s!"{event.label}: {event.stage}"}"
+      unless (evs.filter (·.stage != .exported)).isEmpty do
+        throw <| IO.userError s!"Expected exports and no kept file ({backend}): \
+          {evs.map fun event => s!"{event.label}: {event.stage}"}"
       for file in files do
         compilesAlone file
         let text ← IO.FS.readFile file
@@ -1153,8 +1153,8 @@ run_elab do
           procedure p(x : int, y : int, k : int) \{\n\
           assume [h]: (int.add(int.mul(x, x), int.mul(y, y)) == int.add(int.mul(4, k), 1));\n\
           assume [h2]: (int.gt(int.add(x, y), 0));\n\
-          assert [a]: ({function}() || (x == k));\n\
-          assert [b]: ({function}() || \
+          check [a]: ({function}() || (x == k));\n\
+          check [b]: ({function}() || \
             (int.add(int.mul(x, x), int.mul(y, y)) == int.add(int.mul(4, k), 1)) || \
             int.gt(int.add(x, y), 0));\n\
           };\n"

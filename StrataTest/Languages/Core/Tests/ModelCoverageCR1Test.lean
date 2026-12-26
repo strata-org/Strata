@@ -12,6 +12,7 @@ meta import Strata.Languages.Core.Factory
 meta import Strata.Languages.Core.Verifier
 meta import Strata.DL.Imperative.SMTUtils
 meta import StrataTest.Languages.SMT.ModelTestHarness
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Solver-model coverage of the VC check, from solver answer to verdict
 
@@ -46,6 +47,8 @@ meta section
 
 namespace ModelCoverageCR1Test
 
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
+
 open Lambda Imperative Imperative.SMT Core Strata.SMT.ModelTestHarness
 
 /-! ## The pipeline -/
@@ -75,7 +78,7 @@ private def typeCheckObligation (F : @Lambda.Factory CoreLParams)
   let pc ← entries.mapM entryStmt
   let goal := if obligation.property == .cover then
     Statement.cover obligation.label obligation.obligation #[]
-    else Statement.assert obligation.label obligation.obligation #[]
+    else Statement.check obligation.label obligation.obligation #[]
   let defined := entries.filterMap fun | .varDecl n _ _ => some n | _ => none
   let exprs := obligation.obligation :: entries.flatMap fun
     | .assumption _ e _ | .varDecl _ _ (.det e) => [e]
@@ -86,13 +89,14 @@ private def typeCheckObligation (F : @Lambda.Factory CoreLParams)
     { name := ⟨"obligation", ()⟩, typeArgs := [], inputs := inputs, outputs := [] }
   let proc : Procedure := { header, spec := default, body := .structured (pc ++ [goal]) false }
   let extras := (F.toArray.toList.drop Core.Factory.toArray.size).foldl
-    (fun G f => G.pushIfNew { f with axioms := [] }) Lambda.Factory.default
+    (fun G f => G.pushIfNew { f with axioms := [] }) Lambda.FactoryG.default
   let prog ← (Core.typeCheck .quiet { decls := [.proc proc #[]] } none extras).mapError
     (toString ·.message)
   let some (.proc p _) := prog.decls.head? | .error "no procedure"
   let .structured ss _ := p.body | .error "unstructured body"
   let g ← match ss.getLast? with
-    | some (Statement.assert _ g _) | some (Statement.cover _ g _) => pure g
+    | some (Statement.assert _ g _) | some (Statement.check _ g _)
+    | some (Statement.cover _ g _) => pure g
     | _ => .error "no goal"
   let pc ← ss.dropLast.mapM stmtEntry
   return { obligation with assumptions := [pc], obligation := g }
@@ -130,7 +134,7 @@ private def verdict (F : @Lambda.Factory CoreLParams) (obligation : ProofObligat
 /-! ## Expressions and factories -/
 
 /-- A variable of type `ty`. -/
-private def fv (n : String) (ty : LMonoTy) : Expression.Expr := .fvar default ⟨n, ()⟩ (some ty)
+private def fv (n : String) (ty : LMonoTy) : Expression.Expr := .read default ⟨n, ()⟩ (some ty)
 
 /-- A nullary operator: an uninterpreted constant of the factory. -/
 private def cst (n : String) : Expression.Expr := .op default ⟨n, ()⟩ none
@@ -149,7 +153,7 @@ private def int (i : Int) : Expression.Expr := .intConst default i
 private def withDecls (cs : List (String × LMonoTy × List Expression.Expr))
     (F : @Lambda.Factory CoreLParams := Core.Factory) : @Lambda.Factory CoreLParams :=
   cs.foldl (init := F) fun F (n, ty, axioms) =>
-    F.pushIfNew (LFunc.mk ⟨n, ()⟩ (inputs := []) (output := ty) (axioms := axioms))
+    F.pushIfNew (LFuncG.mk ⟨n, ()⟩ (inputs := []) (output := ty) (axioms := axioms))
 
 /-- A validity (`assert`) or satisfiability (`cover`) obligation. -/
 private def obl (label : String) (entries : List (PathConditionEntry Expression))

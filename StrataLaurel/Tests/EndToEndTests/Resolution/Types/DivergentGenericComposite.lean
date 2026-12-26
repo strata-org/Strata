@@ -38,7 +38,7 @@ procedure useL()
   modifies *
 {
   var x: L<int> := new L;
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -88,7 +88,7 @@ procedure callsGrow()
 {
   var bx: Box<int> := new Box<int>;
   var got: int := grow(bx);
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -108,7 +108,7 @@ procedure grow<T>(b: Box<T>) returns (r: T)
   var x: Box<T> := grow(bb);
   r := b#val
 };
-procedure main() opaque { assert 1 == 1 };
+procedure main() opaque { check 1 == 1 };
 #end
 
 /--

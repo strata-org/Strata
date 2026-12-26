@@ -74,7 +74,7 @@ private theorem nest_shape : ∀ (l : List (Item P)), itemsG l = true →
   | [], _ => by simp [nest, Block.treeForm, Block.onlyChecksAfterAssert]
   | .plain s :: rest, h => by
     have ih := nest_shape rest (by simp_all [itemsG])
-    rcases s with ((_ | _ | _ | _ | _) | _) | _ | _ | _ | _ | _ | _ <;>
+    rcases s with ((_ | _ | ⟨_ | _ | _⟩) | _) | _ | _ | _ | _ | _ | _ <;>
       grind [itemsG, itemG, plainG, nest, nestCons, Block.treeForm, Block.onlyChecksAfterAssert]
   | .obls r cs :: rest, h => by
     have ih := nest_shape rest (by simp_all [itemsG])
@@ -127,7 +127,7 @@ private theorem stmtReads_all [LawfulHasVal P] [HasOps P] [LawfulHasFvar P] [Law
     · exact iteRealReads md (listReads_all Lc tss .top d false) (listReads_all Lc ess .top d false)
     · exact iteLaidReads md (fun κ' => listReads_all Lc tss κ' d true)
         (fun κ' => listReads_all Lc ess κ' d true)
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f =>
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f =>
     stmtReads_other Lc κ d f _ ⟨nofun, nofun, nofun, nofun⟩
 end
 
@@ -278,7 +278,7 @@ private theorem resolveObls_arms {T : Std.HashMap P.Ident P.Ty} {Y : Std.HashMap
       cs.mapM (fun (isCover, l, e, md) => do
         let e ← resolveE T Y e
         pure (if isCover then (.cmd (.cmd (.cover l e md)) : PStmt P)
-          else .cmd (.cmd (.assert l e md)))) = .ok cs' →
+          else .cmd (.cmd (.check l e md)))) = .ok cs' →
       Block.hasCheck cs' = !cs.isEmpty ∧ Block.armsHaveChecks cs' = true
   | [], _, rfl => by simp [Block.hasCheck, Block.armsHaveChecks]
   | (b, l, e, md) :: cs, cs', h => by
@@ -615,7 +615,7 @@ private theorem iteOK_real {κ : RE P} {d : Nat} {c : P.Expr} {tss ess : PStmts 
 /-- The walk of a command has `ROK`. -/
 private theorem stmtOK_cmd (κ : RE P) (d : Nat) (f : Bool) (c : CmdExt P) :
     Post (wpStmt κ d f (.cmd c)) ROK := by
-  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩ | ⟨l, e, md⟩) |
+  rcases c with ((⟨x, ty, e | _, md⟩ | ⟨x, e | _, md⟩ | ⟨(_ | _ | _), l, e, md⟩) |
     ⟨p, args, md⟩) <;> unfold wpStmt <;> repeat' post_step
   all_goals rok_close
 
@@ -670,7 +670,7 @@ private theorem stmtOK_all :
       (listOK_all ess .top d false)
     unfold wpStmt
     repeat' post_step
-  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f | .typeDecl _ _, κ, d, f => by
+  | .ite .nondet _ _ _, κ, d, f | .loop _ _ _ _ _, κ, d, f => by
     unfold wpStmt
     repeat' post_step
     all_goals exact rok_nil rfl rfl

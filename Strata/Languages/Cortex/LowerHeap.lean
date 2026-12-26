@@ -103,22 +103,32 @@ structure HeapOps where
 def freshAssumeWith (ops : HeapOps) (e : Expr) (md : MD) : IRCmd :=
   .cmd (.assume "allocated" (ops.allocated e) md)
 
-def lowerCmdWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap String (List Bool))
+/-- The temporary that holds the value of the `i`-th initializer of a `new`, `tmp` being the
+command's temporary. -/
+def initVar (tmp : String) (i : Nat) : String := s!"{tmp}${i}"
+
+/-- One heap command onto the encoding `ops`, its expressions' field reads already lowered. A
+`new x C(f := e, …)` evaluates its initializers into temporaries (`initVar`), allocates, and
+writes each listed field; its initializers must not read `x`. -/
+def lowerCmdWith' (_p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap String (List Bool))
     (tmp : String) : IRCmd → Except String (List IRCmd)
-  | .new x c md => .ok (ops.alloc x c md)
-  | .readField x o f md => do
-    let t ← fieldMono p f
-    let v ← ops.readField f o
-    return [IRCmd.cast x (mangle t) v .assume md] ++
-      (if isRef p t then [freshAssumeWith ops (mkFvar x.name) md] else [])
+  | .new x c [] md => .ok (ops.alloc x c md)
+  | .new x c inits md => do
+    if inits.any fun (_, e) => e.freeVars.any (·.1.name == x.name) then
+      throw s!"the initializers of a `new {c}` read the variable it writes"
+    let sets := inits.zipIdx.map fun ((_, e), i) =>
+      IRCmd.cmd (.set (.var (ident (initVar tmp i))) (.det e) md)
+    let writes ← inits.zipIdx.flatMapM fun ((f, _), i) =>
+      ops.writeField f (mkFvar x.name) (mkFvar (initVar tmp i)) md
+    return sets ++ ops.alloc x c md ++ writes
   | .writeField o f v md => do
-    return [.cmd (.set (ident tmp) (.det v) md)] ++ (← ops.writeField f o (mkFvar tmp) md)
+    return [.cmd (.set (.var (ident tmp)) (.det v) md)] ++ (← ops.writeField f o (mkFvar tmp) md)
   | c@(.call lhs q _ md) =>
     let flags := (outs.get? q).getD []
     let post := (lhs.zip flags).filterMap fun (x, comp) =>
       if comp then some (freshAssumeWith ops (mkFvar x.name) md) else none
     if ops.effectful.contains q then
-      .ok ([.cmd (.set (ident snapVar) (.det ops.next) md), c,
+      .ok ([.cmd (.set (.var (ident snapVar)) (.det ops.next) md), c,
             .cmd (.assume "heapMonotone" (ops.monotone (mkFvar snapVar) ops.next) md)] ++ post)
     else .ok (c :: post)
   | .virtualCall .. =>
@@ -128,10 +138,34 @@ def lowerCmdWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap Stri
   | c@(.cmd (.init _ ty _ _)) | c@(.instanceOf _ _ ty _) => if isArrayTy ty then .error arrayTypeError else .ok [c]
   | c => .ok [c]
 
-/-- The type of the temporary that holds the value `c` stores, if `c` is a field write. -/
-def storedTy (p : UnorderedProgram) : IRCmd → Except String (Option LMonoTy)
-  | .writeField _ f _ _ => some <$> fieldMono p f
-  | _ => pure none
+/-- The temporaries, with their types, that hold the values `c` stores, `tmp` being the command's
+temporary: `tmp` for a field write, one per initializer for a `new` (`initVar`). -/
+def storedTys (p : UnorderedProgram) (tmp : String) : IRCmd → Except String (List (String × LMonoTy))
+  | .writeField _ f _ _ => (fun t => [(tmp, t)]) <$> fieldMono p f
+  | .new _ _ inits _ => inits.zipIdx.mapM fun ((f, _), i) => (initVar tmp i, ·) <$> fieldMono p f
+  | _ => pure []
+
+/-- The expression `e` with each field read replaced by the encoding's read of the field. -/
+def lowerReadsWith (ops : HeapOps) (e : Expr) : Expr :=
+  LocExpr.lowerReads (fun f o => (ops.readField f o).toOption) (fun _ => none) e
+
+/-- A command lowered onto the encoding: a field read into a variable is its read, cast to the
+field's declared type, and a reference it reads is assumed allocated; the field reads in any
+other command's expressions are the encoding's reads. -/
+def lowerCmdWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap String (List Bool))
+    (tmp : String) (c : IRCmd) : Except String (List IRCmd) :=
+  match c.fieldRead? with
+  | some (x, o, f, md) => do
+    let t ← fieldMono p f
+    let v ← ops.readField f (lowerReadsWith ops o)
+    return [IRCmd.cast x (mangle t) v .assume md] ++
+      (if isRef p t then [freshAssumeWith ops (mkFvar x.name) md] else [])
+  | none =>
+    let c' := mapCmdExprs (lowerReadsWith ops) id c
+    if (ProgramNames.cmdExprs c').any LocExpr.hasRead then
+      .error s!"{ops.name} cannot lower a read of an element, or of an unknown field"
+    else lowerCmdWith' p ops outs tmp c'
+
 
 def lowerBodyWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap String (List Bool))
     (inputs : List (Core.Expression.Ident × LTy)) (b : Body) : Except String Body := do
@@ -143,10 +177,9 @@ def lowerBodyWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap Str
     for c in blk.cmds do
       let tmp := fieldValueVar n
       n := n + 1
-      if let some t ← storedTy p c then
-        tmps := tmps ++ [(tmp, t)]
+      tmps := tmps ++ (← storedTys p tmp c)
       cmds := cmds ++ (← lowerCmdWith p ops outs tmp c)
-    let blk' : LBlock := { blk with cmds }
+    let blk' : LBlock := { blk with cmds, transfer := mapTransfer (lowerReadsWith ops) blk.transfer }
     blocks := blocks ++ [(l, blk')]
   let ins : List IRCmd := inputs.filterMap fun (x, t) => match t with
     | .forAll [] m =>
@@ -154,11 +187,14 @@ def lowerBodyWith (p : UnorderedProgram) (ops : HeapOps) (outs : Std.HashMap Str
     | _ => none
   let entry := freshLabel "$heapEntry" b.cfg.labels
   let usesSnap := blocks.any fun (_, blk) => blk.cmds.any fun
-    | .cmd (.set x _ _) => x.name == snapVar
+    | .cmd (.set (.var x) _ _) => x.name == snapVar
     | _ => false
   let init : List IRCmd := if usesSnap then [.cmd (.init (ident snapVar) (mono .int) .nondet .empty)] else []
   let init := init ++ tmps.map fun (x, t) => .cmd (.init (ident x) (mono t) .nondet .empty)
-  return { b with cfg := { entry, blocks := (entry, { cmds := init ++ ins, transfer := .goto b.cfg.entry }) :: blocks } }
+  return { b with
+    invariants := b.invariants.map fun inv =>
+      { inv with invariants := inv.invariants.map fun (n, e) => (n, lowerReadsWith ops e) }
+    cfg := { entry, blocks := (entry, { cmds := init ++ ins, transfer := .jump b.cfg.entry }) :: blocks } }
 
 /-- For each procedure, which of its outputs are references. -/
 def refOutputs (p : UnorderedProgram) : Std.HashMap String (List Bool) :=
@@ -227,8 +263,8 @@ def monoOps (p : UnorderedProgram) : HeapOps where
   name := "LowerHeap"
   next := heapNext heap
   alloc := fun x c md =>
-    [.cmd (.set x (.det (mkCall compositeCtor [heapNext heap, tagOf c])) md),
-     .cmd (.set (ident heapVar)
+    [.cmd (.set (.var x) (.det (mkCall compositeCtor [heapNext heap, tagOf c])) md),
+     .cmd (.set (.var (ident heapVar))
        (.det (mkCall heapCtor [heapData heap, mkCall "Int.Add" [heapNext heap, intLit 1]])) md)]
   readField := fun f o => do
     let t ← fieldMono p f
@@ -240,12 +276,12 @@ def monoOps (p : UnorderedProgram) : HeapOps where
     let row := mkCall "select" [heapData heap, r]
     let row' := mkCall "update" [row, mkOp (fieldCtor f), toDynamic t tmp]
     let data' := mkCall "update" [heapData heap, r, row']
-    return [.cmd (.set (ident heapVar) (.det (mkCall heapCtor [data', heapNext heap])) md)]
+    return [.cmd (.set (.var (ident heapVar)) (.det (mkCall heapCtor [data', heapNext heap])) md)]
   allocated := fun e => mkCall "Int.Lt" [refOf e, heapNext heap]
   monotone := fun before after => mkCall "Int.Le" [before, after]
   effectful := heapWriters p
 
-def heapInit (mapTy : LMonoTy → LMonoTy → LMonoTy) : List (Cmd Core.Expression) :=
+def heapInit (mapTy : LMonoTy → LMonoTy → LMonoTy) : List (Cmd CortexExpression) :=
   let dataTy := mapTy .int (mapTy (tcon fieldTy) (tcon dynamicTy))
   [.init (ident "$heapData$init") (mono dataTy) .nondet .empty,
    .init (ident heapVar) (mono (tcon heapTy)) (.det (mkCall heapCtor [mkFvar "$heapData$init", intLit 0])) .empty]
@@ -260,7 +296,7 @@ def run (p : UnorderedProgram) : Except String UnorderedProgram := do
   let heapC : LConstr Unit := { name := ⟨heapCtor, ()⟩, args := heapArgs }
   let heapDt := mkDatatype heapTy [heapC] heapCtor
   let procs ← lowerProcedures p (monoOps p)
-  return { p with procedures := procs.map (·.addModifies [ident heapVar]), composites := [],
+  return { p with procedures := procs.map (·.addModifies [ident heapVar]),
                   globals := p.globals ++ [(ident heapVar, mono (tcon heapTy))],
                   globalInit := p.globalInit ++ heapInit mapTy,
                   datatypes := p.datatypes ++ [fieldDt, heapDt] }

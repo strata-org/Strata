@@ -125,9 +125,9 @@ program Core;
 procedure M(out x : int)
 {
   x := 0;
-  assert [ok]: x == 0;
+  check [ok]: x == 0;
   havoc x;
-  assert [hv]: x != 7;
+  check [hv]: x != 7;
 };
 #end
 
@@ -186,7 +186,7 @@ procedure L()
   {
     i := i;
   }
-  assert [holds]: int.ge(i, 10);
+  check [holds]: int.ge(i, 10);
 };
 #end
 
@@ -231,7 +231,7 @@ private def uninterpPgm :=
 #strata
 program Core;
 function f(x : int) : int;
-procedure P(x : int) { assume int.gt(f(x), 0); assert [holds]: int.ge(f(x), 0); };
+procedure P(x : int) { assume int.gt(f(x), 0); check [holds]: int.ge(f(x), 0); };
 #end
 
 /-- An assertion that holds, in a program whose axiom is inconsistent. -/
@@ -244,7 +244,7 @@ procedure P(x : int)
 {
   var s : Sequence int := Sequence.build(Sequence.empty<int>(), x);
   assume int.gt(x, 0);
-  assert [holds]: int.gt(Sequence.length(s), 0);
+  check [holds]: int.gt(Sequence.length(s), 0);
 };
 #end
 
@@ -281,7 +281,7 @@ both back ends. -/
 private def defReadPgm :=
 #strata
 program Core;
-procedure P(x : int) { var y : int := int.add(x, 1); assert [t]: y != 6; };
+procedure P(x : int) { var y : int := int.add(x, 1); check [t]: y != 6; };
 #end
 
 /--
@@ -305,7 +305,7 @@ spec { requires [pos]: int.le(0, x); }
 {
   var y : int;
   y := int.add(x, 1);
-  assert [bad]: y != 5;
+  check [bad]: y != 5;
 };
 #end
 

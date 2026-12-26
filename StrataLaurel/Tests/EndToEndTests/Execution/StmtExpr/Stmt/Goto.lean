@@ -26,7 +26,7 @@ procedure postTested()
         if (i < 3) then { goto again }
     } again
       invariant 0 <= i && i <= 2;
-    assert i == 3
+    check i == 3
 };
 
 procedure preTested()
@@ -41,7 +41,7 @@ procedure preTested()
         goto loop
     } loop
       invariant 0 <= i && i <= n;
-    assert i == n
+    check i == n
 };
 
 procedure nested()
@@ -62,8 +62,8 @@ procedure nested()
         if (i < 3) then { goto outer }
     } outer
       invariant 0 <= i && i <= 2;
-    assert i == 3;
-    assert j == 2
+    check i == 3;
+    check j == 2
 };
 
 procedure gotoOuterFromInner()
@@ -78,7 +78,7 @@ procedure gotoOuterFromInner()
         } inner
     } outer
       invariant 0 <= i && i <= 4;
-    assert i == 5
+    check i == 5
 };
 #end
 
@@ -99,7 +99,7 @@ procedure brokenOnJumpBack()
         if (i < 4) then { goto again }
     } again
       invariant i <= 1
-//              ^^^^^^ error: assertion could not be proved
+//              ^^^^^^ error: loop invariant 0 maintained could not be proved
 };
 
 procedure runAll()
@@ -123,7 +123,7 @@ procedure brokenOnJumpBack()
         if (i < 4) then { goto again }
     } again
       invariant i <= 1
-//              ^^^^^^ error: assertion does not hold
+//              ^^^^^^ error: loop invariant 0 maintained does not hold
 };
 
 procedure runAll()
@@ -147,7 +147,7 @@ procedure checkedOnEntry()
         i := i + 1
     } once
       invariant i == 0
-//              ^^^^^^ error: assertion does not hold
+//              ^^^^^^ error: loop invariant 0 on entry does not hold
 };
 
 procedure runAll()
@@ -183,14 +183,12 @@ procedure throughFinally()
         }
     } again
       invariant 0 <= i && i <= 3 && cleanups == i;
-    assert cleanups == 3
+    check cleanups == 3
 };
 #end
 
-/-! `RestructureGotos` appends `exit L` after a trailing `if/else` whose arm
-holds the backward `goto`, so the `if` is in non-last position when the lowered
-program is re-resolved; a statement-position `if` must not join its arm types
-(`bool` and `int` here). -/
+/-! A trailing `if/else` whose arm holds the backward `goto` is a statement: it must
+not join its arm types (`bool` and `int` here). -/
 #eval testLaurelExecution {} <|
 #strata
 program Laurel;
@@ -204,7 +202,7 @@ procedure gotoInArmOfTrailingIf()
     if (go) then { go := false; goto L } else { steps := steps + 1 }
   } L
     invariant steps == 0;
-  assert steps == 1
+  check steps == 1
 };
 #end
 

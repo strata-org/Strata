@@ -24,13 +24,13 @@ def typeCheckAndPartialEval (cmds : Commands) : Except Format (Commands × Eval.
 private def testProgram1 : Commands :=
   [.init "x" .Num (.det (.Var "y" (.some .Num))) .empty,
    .set "x" .nondet .empty,
-   .assert "x_value_eq" (.Eq (.Var "x" .none) (.Var "y" none)) .empty]
+   .check "x_value_eq" (.Eq (.Var "x" .none) (.Var "y" none)) .empty]
 
 /--
 info: ok: Commands:
 init (x : Num) := (y : Num)
 havoc x
-assert [x_value_eq] ($__x0 : Num) = (y : Num)
+check [x_value_eq] ($__x0 : Num) = (y : Num)
 
 State:
 error: none
@@ -53,13 +53,13 @@ genNum: 1
 private def testProgram2 : Commands :=
   [.init "x" .Num (.det (.Num 0)) .empty,
    .set "x" (.det (.Plus (.Var "x" .none) (.Num 100))) .empty,
-   .assert "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
+   .check "x_value_eq" (.Eq (.Var "x" .none) (.Num 100)) .empty]
 
 /--
 info: ok: Commands:
 init (x : Num) := 0
 x := 100
-assert [x_value_eq] true
+check [x_value_eq] true
 
 State:
 error: none

@@ -11,6 +11,8 @@ import StrataDDM.Integration.Lean.HashCommands
 
 /-! # Symbolic execution (`--vcgen symexec`) in the verification pipeline
 
+* Counterexamples in the program's variables, in a program's first procedure and in a later
+  one.
 * End to end: `Strata.Core.verifyProgram` with `vcgen := .symexec mode`, once per merge mode,
   on a program with two branches, an assert that fails on one of them and a cover. The default
   order picks `symExecPipelinePhase` in place of symbolic evaluation; under `per-path`, common
@@ -89,7 +91,7 @@ program Core;
 procedure P(x : int, out r : int) {
   var b : int;
   r := int.add(x, 1);
-  assert [a]: int.gt(int.add(b, r), 100);
+  check [a]: int.gt(int.add(b, r), 100);
 };
 #end
 
@@ -111,7 +113,7 @@ program Core;
 procedure P(x : int, out r : int) {
   var b : int;
   if (int.gt(x, 0)) { havoc b; } else { b := 0; }
-  assert [a]: int.gt(b, 100);
+  check [a]: int.gt(b, 100);
 };
 #end
 
@@ -148,7 +150,7 @@ procedure P(out r : int) {
   havoc b;
   r := int.add(b, 1);
   b := 5;
-  assert [a]: int.gt(r, 100);
+  check [a]: int.gt(r, 100);
 };
 #end
 
@@ -173,6 +175,73 @@ Model:
 #guard_msgs in
 #eval modelsIn unmappedModelPgm .always
 
+/-- Two procedures; the second fails at a check reading a havocked local and an input. -/
+private def secondProcModelPgm :=
+#strata
+program Core;
+procedure P(x : int, out r : int) {
+  r := int.add(x, 1);
+  check [p]: int.gt(r, x);
+};
+procedure Q(y : int) {
+  var b : int;
+  check [q]: int.gt(int.add(b, y), 100);
+};
+#end
+
+-- The second procedure's obligation procedure declares its own symbols; the model of its failing
+-- check names `b` and `y`, read through those declarations.
+/--
+info: Obligation: p
+Property: assert
+Result: ✅ pass
+Obligation: q
+Property: assert
+Result: ❌ fail
+Model:
+(b, 7) (y, 8)
+-/
+#guard_msgs in
+#eval modelsIn secondProcModelPgm .never
+-- Merged, the same: neither procedure has a branch.
+/--
+info: Obligation: p
+Property: assert
+Result: ✅ pass
+Obligation: q
+Property: assert
+Result: ❌ fail
+Model:
+(b, 7) (y, 8)
+-/
+#guard_msgs in
+#eval modelsIn secondProcModelPgm .always
+
+/-- A dead branch next to a live check: the obligation procedure declares the symbols, then has
+    the tree and the dead branch's block as branches of an `if *`. -/
+private def deadAndLiveModelPgm :=
+#strata
+program Core;
+procedure P(x : int) {
+  if (false) { check [d]: false; }
+  check [a]: int.gt(x, 0);
+};
+#end
+
+-- The model of the live check's failure names `x`, read through the declarations.
+/--
+info: Obligation: a
+Property: assert
+Result: ❌ fail
+Model:
+(x, 7)
+Obligation: d
+Property: assert
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval modelsIn deadAndLiveModelPgm .never
+
 /-! ## End to end -/
 
 /-- The phases the default order of `mode` runs after nondeterminism elimination. -/
@@ -180,11 +249,11 @@ private def vcPhases (mode : Core.MergeMode) : List String :=
   ((Core.corePipelinePhases (symOpts mode)).map Core.phaseName).dropWhile (· != "symExec")
 
 #guard vcPhases .never == ["symExec", "betaReduce", "contextualRewrite",
-  "lambdaLift", "separateVarNames"]
+  "lambdaLift", "separateVarNames", "stringsToSmt"]
 #guard vcPhases (.pathsAbove 2) ==
-  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames", "stringsToSmt"]
 #guard vcPhases .always ==
-  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames"]
+  ["symExec", "betaReduce", "contextualRewrite", "lambdaLift", "separateVarNames", "stringsToSmt"]
 
 /-- Two branches; `pos` fails on the else branch; `big` is reachable. -/
 private def branchPgm :=
@@ -192,7 +261,7 @@ private def branchPgm :=
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 0; }
-  assert [pos]: int.gt(r, 0);
+  check [pos]: int.gt(r, 0);
   cover [big]: int.gt(x, 5);
 };
 #end
@@ -257,7 +326,7 @@ private def exitSkipsPgm :=
 #strata
 program Core;
 procedure P(x : int, out r : int) {
-  b: { exit b; assert [sk]: int.gt(x, 0); cover [skc]: int.gt(x, 0); }
+  b: { exit b; check [sk]: int.gt(x, 0); cover [skc]: int.gt(x, 0); }
 };
 #end
 
@@ -292,7 +361,7 @@ procedure P(x : int, out r : int) {
   if (int.gt(x, 11)) { r := int.add(r, 1); } else { r := int.mul(r, 2); }
   if (int.gt(x, 12)) { r := int.add(r, 1); } else { r := int.mul(r, 2); }
   if (int.gt(x, 13)) { r := int.add(r, 1); } else { r := int.mul(r, 2); }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -350,7 +419,7 @@ procedure P(x : int, out r : int) {
   b11: { if (int.gt(x, 11)) { r := int.add(r, 1); exit b11; } else { r := int.mul(r, 2); } }
   b12: { if (int.gt(x, 12)) { r := int.add(r, 1); exit b12; } else { r := int.mul(r, 2); } }
   b13: { if (int.gt(x, 13)) { r := int.add(r, 1); exit b13; } else { r := int.mul(r, 2); } }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -375,7 +444,7 @@ private def infeasiblePgm :=
 program Core;
 procedure P(x : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { assume [no]: false; r := 2; }
-  assert [pos]: int.gt(r, 0);
+  check [pos]: int.gt(r, 0);
 };
 #end
 #guard (runPhasesStats (parse infeasiblePgm)
@@ -391,7 +460,7 @@ procedure P(c : bool, out ok : bool) {
   var re : regex;
   if (c) { re := str.to.re("a"); } else { re := str.to.re("b"); }
   ok := str.in.re("a", re);
-  assert [a_if_c]: c ==> ok;
+  check [a_if_c]: c ==> ok;
 };
 #end
 /--
@@ -428,8 +497,8 @@ procedure P(x : int, out r : int) {
     inner: { if (int.gt(x, 0)) { r := 1; exit outer; } else { r := 2; } }
     r := int.add(r, 10);
   }
-  assert [r_val]: (r == 1) || (r == 12);
-  assert [r_big]: int.gt(r, 5);
+  check [r_val]: (r == 1) || (r == 12);
+  check [r_big]: int.gt(r, 5);
 };
 #end
 
@@ -475,7 +544,7 @@ procedure P(x : int, y : int, out r : int) {
     if (int.gt(x, 3)) { if (int.gt(y, 3)) { exit B; } else { } r := int.add(r, 1); }
       else { r := int.mul(r, 2); }
   }
-  assert [nonneg]: int.ge(r, 0);
+  check [nonneg]: int.ge(r, 0);
 };
 #end
 
@@ -503,7 +572,7 @@ procedure P(x : int, y : int, out r : int) {
     }
     r := int.add(r, 10);
   }
-  assert [r_val]: (r == 11) || (r == 2) || (r == 13);
+  check [r_val]: (r == 11) || (r == 2) || (r == 13);
 };
 #end
 
@@ -545,7 +614,7 @@ procedure P(x : int, out r : int) {
   r := int.add(r, r);
   r := int.add(r, r);
   r := int.add(r, r);
-  assert [ok]: int.ge(r, r);
+  check [ok]: int.ge(r, r);
 };
 #end
 
@@ -567,13 +636,16 @@ Result: ✅ pass
 #guard_msgs in
 #eval verifyPgmIn selfCopyPgm .always
 
-/-- The numbers of common-subexpression definitions and of declared symbols (`init`s of names
-    starting with `SymExec.defaultSymPrefix`) in the program the default order of `mode` hands
-    the back end. -/
-private def namedDefs (pgm : StrataDDM.Program) (mode : Core.MergeMode) : Except String (Nat × Nat) :=
+/-- The numbers of common-subexpression definitions and of defined symbols (`init`s with a value
+    of names starting with `SymExec.defaultSymPrefix`) in the program the default order of `mode`
+    hands the back end. -/
+private def namedDefs (pgm : StrataDDM.Program) (mode : Core.MergeMode) :
+    Except String (Nat × Nat) :=
   (runPhases (parse pgm) (Core.corePipelinePhases (symOpts mode))).map fun p =>
     let s := toString (Std.format p)
-    ((s.splitOn "var $__cse.").length - 1, (s.splitOn "var $__sym").length - 1)
+    ((s.splitOn "var $__cse.").length - 1,
+      ((s.splitOn "\n").filter fun l => (l.splitOn "var $__sym").length > 1 &&
+        (l.splitOn ":=").length > 1).length)
 
 -- Every third doubling passes the threshold (5 and 13 nodes stay, 29 are named): 5 of 17.
 /-- info: Except.ok (0, 5) -/
@@ -589,7 +661,7 @@ private def smallDupPgm :=
 program Core;
 procedure P(x : int) {
   assume [pos]: int.gt(int.add(x, 1), 0);
-  assert [pos2]: int.gt(int.add(x, 1), 0);
+  check [pos2]: int.gt(int.add(x, 1), 0);
 };
 #end
 
@@ -608,7 +680,7 @@ private abbrev testLoc : _root_.ExprSourceLoc := _root_.ExprSourceLoc.synthesize
 
 open _root_.Core Lambda Imperative in
 /-- The integer variable `n`. -/
-private def rv (n : String) : Expression.Expr := .fvar testLoc ⟨n, ()⟩ (some .int)
+private def rv (n : String) : Expression.Expr := .read testLoc ⟨n, ()⟩ (some .int)
 
 open _root_.Core Lambda Imperative in
 /-- The integer literal `k`. -/
@@ -670,8 +742,8 @@ private def oneProc : Core.Program :=
 open _root_.Core Imperative in
 /-- `P1 { assert [a]: x > 0 }` and `P2 { assert [a]: x > x }`. -/
 private def twoAsserts : Core.Program :=
-  { decls := [rproc "P1" [Statement.assert "a" (rgt (rv "x") (rint 0)) #[]],
-              rproc "P2" [Statement.assert "a" (rgt (rv "x") (rv "x")) #[]]] }
+  { decls := [rproc "P1" [Statement.check "a" (rgt (rv "x") (rint 0)) #[]],
+              rproc "P2" [Statement.check "a" (rgt (rv "x") (rv "x")) #[]]] }
 
 -- Both asserts fail. They are written with the same label and metadata, so one id names both:
 -- their results are one line, which fails when either fails.
@@ -772,12 +844,12 @@ spec { ensures [post]: int.ge(r, 0); }
     if (int.gt(x, 0)) {
       if (int.gt(x, 5)) { r := f(x); exit b; } else { r := 2; }
     } else { r := 3; }
-    assert [a]: int.gt(r, 0);
+    check [a]: int.gt(r, 0);
   }
 };
 procedure Q(y : int, out s : int) {
   if (int.lt(y, 0)) { s := int.neg(y); } else { s := y; }
-  assert [q]: int.ge(s, 0);
+  check [q]: int.ge(s, 0);
 };
 #end
 
@@ -804,6 +876,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -832,6 +910,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -860,6 +944,12 @@ noPolymorphicLemmas preserved: holds -> holds
 noPolymorphicFunctions preserved: holds -> holds
 typeAnnotated preserved: no check -> no check
 exitsCovered preserved: holds -> holds
+onlySmtStrings preserved: holds -> holds
+closedFunctionBodies preserved: no check -> no check
+groundFunctionBodies preserved: no check -> no check
+typesWellKindedAtDeclared preserved: no check -> no check
+opsCoreOrMonotyped preserved: no check -> no check
+triggerOpsInTriggers preserved: no check -> no check
 all claims hold
 -/
 #guard_msgs in
@@ -912,17 +1002,16 @@ cfg entry {
     branch (int.gt(int.safeDiv(r, b), 0)) goto pos else goto neg; }
   pos: { call Inc(r, out r); goto done; }
   neg: { r := 1; goto done; }
-  done: { assert [r_nz]: !(r == 0); return; }
+  done: { check [r_nz]: !(r == 0); return; }
 };
 procedure Q(x : int, out s : int) {
   if (int.ge(x, 0)) { call P(x, 1, out s); } else { s := 1; }
-  assert [s_pos]: int.gt(s, 0);
+  check [s_pos]: int.gt(s, 0);
 };
 #end
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -940,13 +1029,13 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .never
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -964,13 +1053,13 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) .always
 
 /--
-info: hoistNondetChoices: all claims hold
-typeCheck: all claims hold
+info: typeCheck: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -988,6 +1077,7 @@ betaReduce: all claims hold
 contextualRewrite: all claims hold
 lambdaLift: all claims hold
 separateVarNames: all claims hold
+stringsToSmt: all claims hold
 -/
 #guard_msgs in
 #eval allClaims (parse cfgFactsPgm) (.pathsAbove 2)
@@ -1008,8 +1098,8 @@ procedure P(x : int, y : int, out r : int) {
   if (int.gt(y, 0)) {
     if (int.gt(x, 0)) { r := 1; m := m[0 := 1]; } else { r := 2; m := m[0 := 2]; }
   } else { r := 3; m := m[0 := 3]; }
-  assert [r_bad]: r == 1;
-  assert [m_ok]: int.gt(m[0], 0);
+  check [r_bad]: r == 1;
+  check [m_ok]: int.gt(m[0], 0);
 };
 #end
 
@@ -1033,8 +1123,8 @@ program Core;
 procedure P(x : int, m0 : Map int int, out r : int) {
   var m : Map int int := m0[0 := 1][1 := 2][2 := 3][3 := 4];
   r := 1;
-  assert [x_bad]: x == 2;
-  assert [m_ok]: int.gt(m[0], 0);
+  check [x_bad]: x == 2;
+  check [m_ok]: int.gt(m[0], 0);
 };
 #end
 
@@ -1056,7 +1146,7 @@ program Core;
 procedure P(x : int, y : int, out r : int) {
   if (int.gt(x, 0)) { r := 1; } else { r := 2; }
   if (int.gt(y, 0)) { assume [a]: r == 5; } else { }
-  assert [five]: r == 5;
+  check [five]: r == 5;
 };
 #end
 
@@ -1079,7 +1169,7 @@ procedure P(x : int, out r : int) {
   assume [a]: |$__symq| == 5;
   assume [b]: |$__symq| == 6;
   cover [c]: int.gt(x, 0);
-  assert [d]: x == 7;
+  check [d]: x == 7;
 };
 #end
 

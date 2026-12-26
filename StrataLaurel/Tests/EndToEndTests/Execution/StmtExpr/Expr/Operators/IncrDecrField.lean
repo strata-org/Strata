@@ -52,7 +52,7 @@ procedure postIncrFieldStatement()
   var c: IncrDecrCounter := new IncrDecrCounter;
   c#n := 10;
   (c#n)++;
-  assert c#n == 11
+  check c#n == 11
 };
 
 procedure preIncrFieldStatement()
@@ -63,7 +63,7 @@ procedure preIncrFieldStatement()
   var c: IncrDecrCounter := new IncrDecrCounter;
   c#n := 10;
   ++(c#n);
-  assert c#n == 11
+  check c#n == 11
 };
 
 procedure postDecrFieldStatement()
@@ -74,7 +74,7 @@ procedure postDecrFieldStatement()
   var c: IncrDecrCounter := new IncrDecrCounter;
   c#n := 10;
   (c#n)--;
-  assert c#n == 9
+  check c#n == 9
 };
 
 procedure preDecrFieldStatement()
@@ -85,7 +85,7 @@ procedure preDecrFieldStatement()
   var c: IncrDecrCounter := new IncrDecrCounter;
   c#n := 10;
   --(c#n);
-  assert c#n == 9
+  check c#n == 9
 };
 
 procedure mixedFieldIncrDecrStatements()
@@ -99,7 +99,7 @@ procedure mixedFieldIncrDecrStatements()
   (c#n)++;
   ++(c#n);
   (c#n)--;
-  assert c#n == 2
+  check c#n == 2
 };
 
 procedure postIncrFieldInExpression()
@@ -111,8 +111,8 @@ procedure postIncrFieldInExpression()
   c#n := 5;
   // Postfix yields the OLD field value (5); c#n is updated to 6.
   var y: int := (c#n)++;
-  assert c#n == 6;
-  assert y == 5
+  check c#n == 6;
+  check y == 5
 };
 
 procedure preIncrFieldInExpression()
@@ -124,8 +124,8 @@ procedure preIncrFieldInExpression()
   c#n := 5;
   // Prefix yields the NEW field value (6).
   var y: int := ++(c#n);
-  assert c#n == 6;
-  assert y == 6
+  check c#n == 6;
+  check y == 6
 };
 
 procedure postDecrFieldInExpression()
@@ -137,8 +137,8 @@ procedure postDecrFieldInExpression()
   c#n := 5;
   // Postfix decrement yields the OLD field value (5); c#n becomes 4.
   var y: int := (c#n)--;
-  assert c#n == 4;
-  assert y == 5
+  check c#n == 4;
+  check y == 5
 };
 
 procedure parenFreeFieldIncrDecr()
@@ -151,12 +151,12 @@ procedure parenFreeFieldIncrDecr()
   var c: IncrDecrCounter := new IncrDecrCounter;
   c#n := 10;
   c#n++;
-  assert c#n == 11;
+  check c#n == 11;
   c#n--;
-  assert c#n == 10;
+  check c#n == 10;
   // Postfix in expression position yields the OLD value (10); c#n becomes 11.
   var y: int := c#n++;
-  assert c#n == 11;
-  assert y == 10
+  check c#n == 11;
+  check y == 10
 };
 #end

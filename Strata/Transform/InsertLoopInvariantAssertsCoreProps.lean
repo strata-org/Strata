@@ -56,15 +56,17 @@ open Core Core.Logic Imperative Imperative.BigStep Imperative.InsertLoopInvAsser
 
 public section
 
+variable {mp : String}
+
 variable (π : String → Option Procedure)
 
-/-- The facts the simulation needs, from an entry satisfying the gate with `prefixesReserved`
+/-- The facts the simulation needs, from an entry satisfying the gate with `prefixesReserved mp`
     reserved: completed runs of `ss` are replayed by `ss'` with traces related by inserting
     assertions and then checked assumptions, under the entry's factory. -/
 private theorem runs_of_gate {base : InitEnvWFParams} {ss ss' : Statements}
-    (hrel : BlockRel [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
+    (hrel : BlockRel mp [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
     {ρ₀ : Imperative.Env Expression}
-    (hwf : BlockInitEnvWF (base.extend prefixesReserved) ss ρ₀)
+    (hwf : BlockInitEnvWF (base.extend (prefixesReserved mp)) ss ρ₀)
     {R : Trace Expression → Trace Expression → Prop}
     (hmono : ∀ {t t' : Trace Expression}, RComp (Trace.InsertsAsserts (· = ρ₀.factory))
       (Trace.InsertsCheckedAssumes (· = ρ₀.factory) InvCheck []) t t' → R t t') :
@@ -76,12 +78,12 @@ private theorem runs_of_gate {base : InitEnvWFParams} {ss ss' : Statements}
         trace ((EventLang.coreBlock π).exitingCfg l ρ') →
       ∃ ρ'' trace', (EventLang.coreBlock π).traceStar ((EventLang.coreBlock π).stmtCfg ss' ρ₀)
         trace' ((EventLang.coreBlock π).exitingCfg l ρ'') ∧ ρ' = ρ'' ∧ R trace trace') := by
-  have hp : measurePrefix ∈ (base.extend prefixesReserved).prefixIdents := by
+  have hp : mp ∈ (base.extend (prefixesReserved mp)).prefixIdents := by
     simp [Imperative.Logic.InitEnvWFParams.extend, prefixesReserved]
   have hid := idents_not_reserved hwf
   obtain ⟨σ₀, F⟩ := ρ₀
   have hF : WellFormedSemanticEval (P := Expression) F := hwf.toWellFormedSemanticEval
-  have hσ : ∀ x, (σ₀ x).isSome → ¬ measurePrefix.toList.isPrefixOf x.name.toList :=
+  have hσ : ∀ x, (σ₀ x).isSome → ¬ mp.toList.isPrefixOf x.name.toList :=
     fun x hx => hwf.reservedFreshCore x hx _ hp
   have hmeas : ∀ m ∈ Block.measures ss, MeasureEvaluates F m := fun m hm Γ σ hΓ hann =>
     Core.eval_of_annotates F Γ σ m _ hΓ hann (hwf.measuresTyped m hm)
@@ -107,12 +109,13 @@ private theorem runs_of_gate {base : InitEnvWFParams} {ss ss' : Statements}
     obtain ⟨evs', hb, hr⟩ := hsim (star_brun.2 h')
     exact ⟨_, evs', star_core π (brun_star hF.bool hb), rfl, hr⟩
 
-/-- The facts the simulation needs, from an entry satisfying the gate with `prefixesReserved`
+/-- The facts the simulation needs, from an entry satisfying the gate with `prefixesReserved mp`
     reserved: finite executions of `ss` are replayed by `ss'` with traces related by inserting
     assertions and then checked assumptions, under the entry's factory. -/
 private theorem prefix_of_gate {base : InitEnvWFParams} {ss ss' : Statements}
-    (hrel : BlockRel [] ss ss') (hnc : Statements.noCalls ss = Bool.true) {ρ₀ : Imperative.Env Expression}
-    (hwf : BlockInitEnvWF (base.extend prefixesReserved) ss ρ₀)
+    (hrel : BlockRel mp [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
+        {ρ₀ : Imperative.Env Expression}
+    (hwf : BlockInitEnvWF (base.extend (prefixesReserved mp)) ss ρ₀)
     {R : Trace Expression → Trace Expression → Prop}
     (hmono : ∀ {t t' : Trace Expression}, RComp (Trace.InsertsAsserts (· = ρ₀.factory))
       (Trace.InsertsCheckedAssumes (· = ρ₀.factory) InvCheck []) t t' → R t t') :
@@ -121,7 +124,7 @@ private theorem prefix_of_gate {base : InitEnvWFParams} {ss ss' : Statements}
       ∃ cfg' trace', (EventLang.coreBlock π).traceStar ((EventLang.coreBlock π).stmtCfg ss' ρ₀)
         trace' cfg' ∧ R trace trace' := by
   intro cfg trace h
-  have hp : measurePrefix ∈ (base.extend prefixesReserved).prefixIdents := by
+  have hp : mp ∈ (base.extend (prefixesReserved mp)).prefixIdents := by
     simp [Imperative.Logic.InitEnvWFParams.extend, prefixesReserved]
   have h' := star_evalE h hnc
   by_cases htr : trace = []
@@ -140,9 +143,9 @@ private theorem prefix_of_gate {base : InitEnvWFParams} {ss ss' : Statements}
     Core statement list.**  Let a transformation `T` insert the checks of the loops of its
     input (`BlockRel []`).  For a call-free Core statement list `ss` (`Statements.noCalls`) that
     `T` maps to `ss'`, and every entry environment `ρ₀` satisfying `BlockInitEnvWF` of `ss` at
-    `base` with the prefix of the measure snapshot variables reserved (`prefixesReserved`), when
-    no prefix `base` reserves is a prefix of `measurePrefix` or starts with it (so that no
-    snapshot name starts with one):
+    `base` with the prefix of the measure snapshot variables reserved (`prefixesReserved mp`),
+    when no prefix `base` reserves is a prefix of `mp` or starts with it (so that no snapshot name
+    starts with one):
     * every finite trace of `ss` from `ρ₀` has a trace of `ss'` from `ρ₀` related to it by
       inserting assertions, each event's condition captured with the same value
       (`Trace.InsertsAsserts`), and then assumptions evaluating to `true` or copying an earlier
@@ -153,8 +156,8 @@ private theorem prefix_of_gate {base : InitEnvWFParams} {ss ss' : Statements}
     * `ss'` satisfies `BlockInitEnvWF base` at `ρ₀`. -/
 theorem overapproximatesTraces_of_blockRel (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
-      ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
-    {T : Statements → Option Statements} (hT : ∀ ss ss', T ss = some ss' → BlockRel [] ss ss') :
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList)
+    {T : Statements → Option Statements} (hT : ∀ ss ss', T ss = some ss' → BlockRel mp [] ss ss') :
     OverapproximatesTracesUptoWhen
       (RComp (Trace.InsertsAsserts (WellFormedSemanticEval (P := Expression)))
         (Trace.InsertsCheckedAssumes (WellFormedSemanticEval (P := Expression)) InvCheck []))
@@ -165,11 +168,11 @@ theorem overapproximatesTraces_of_blockRel (base : InitEnvWFParams)
       (EventLang.coreBlock π) (EventLang.coreBlock π) T
       -- The bridge to the big-step semantics requires a call-free source.
       (fun ss => Statements.noCalls ss = Bool.true)
-      (base.extend prefixesReserved) base := by
+      (base.extend (prefixesReserved mp)) base := by
   intro ss ss' ht hnc ρ₀ ρ₀' hEq hwf
   subst hEq
   have hrel := hT ss ss' ht
-  have hp : measurePrefix ∈ (base.extend prefixesReserved).prefixIdents := by
+  have hp : mp ∈ (base.extend (prefixesReserved mp)).prefixIdents := by
     simp [Imperative.Logic.InitEnvWFParams.extend, prefixesReserved]
   have hF : WellFormedSemanticEval (P := Expression) ρ₀.factory := hwf.toWellFormedSemanticEval
   have hmono : ∀ {t t' : Trace Expression}, RComp (Trace.InsertsAsserts (· = ρ₀.factory))
@@ -186,7 +189,7 @@ theorem overapproximatesTraces_of_blockRel (base : InitEnvWFParams)
     the checks of the loops of its input (`BlockRel []`).  For a call-free Core statement list
     `ss` that `T` maps to `ss'`, and every entry environment `ρ₀` over the Lambda factory `F`
     (`ρ₀.factory.factory = F`) satisfying `BlockInitEnvWF` of `ss` at `base` with
-    `prefixesReserved` reserved, when no prefix `base` reserves is a prefix of `measurePrefix`
+    `prefixesReserved mp` reserved, when no prefix `base` reserves is a prefix of `mp`
     or starts with it:
     * every finite trace of `ss` from `ρ₀` has a trace of `ss'` from `ρ₀` related to it by
       `Trace.InsertsAsserts` and then `Trace.InsertsCheckedAssumes` over `InvCheck`, the
@@ -196,8 +199,8 @@ theorem overapproximatesTraces_of_blockRel (base : InitEnvWFParams)
     * `ss'` satisfies `BlockInitEnvWF base` at `ρ₀`. -/
 theorem overapproximatesTraces_over_of_blockRel (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
-      ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
-    {T : Statements → Option Statements} (hT : ∀ ss ss', T ss = some ss' → BlockRel [] ss ss')
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList)
+    {T : Statements → Option Statements} (hT : ∀ ss ss', T ss = some ss' → BlockRel mp [] ss ss')
     (F : Lambda.Factory CoreLParams) :
     OverapproximatesTracesUptoWhen
       (RComp (Trace.InsertsAsserts (fun G : Expression.Factory => G.factory = F))
@@ -209,7 +212,7 @@ theorem overapproximatesTraces_over_of_blockRel (base : InitEnvWFParams)
       (EventLang.coreBlock π) (EventLang.coreBlock π) T
       -- The bridge to the big-step semantics requires a call-free source.
       (fun ss => Statements.noCalls ss = Bool.true)
-      (base.extend prefixesReserved) base := by
+      (base.extend (prefixesReserved mp)) base := by
   intro ss ss' ht hnc ρ₀ ρ₀' ⟨hEq, hpin⟩ hwf
   subst hEq
   have hmono : ∀ {t t' : Trace Expression}, RComp (Trace.InsertsAsserts (· = ρ₀.factory))
@@ -224,8 +227,8 @@ theorem overapproximatesTraces_over_of_blockRel (base : InitEnvWFParams)
 
 /-- Sending `ss` to `ss'` and rejecting every other list inserts the checks of the loops of its
     input, when `ss'` is `ss` with the checks of its loops inserted. -/
-theorem single_blockRel {ss ss' : Statements} (hrel : BlockRel [] ss ss') :
-    ∀ s s'', (if s = ss then some ss' else none) = some s'' → BlockRel [] s s'' := by
+theorem single_blockRel {ss ss' : Statements} (hrel : BlockRel mp [] ss ss') :
+    ∀ s s'', (if s = ss then some ss' else none) = some s'' → BlockRel mp [] s s'' := by
   intro s s'' h
   split at h
   · rename_i hs
@@ -242,13 +245,13 @@ theorem single_blockRel {ss ss' : Statements} (hrel : BlockRel [] ss ss') :
     environment satisfying `BlockInitEnvWF base` of it, the inserted assertions of invariants
     (`InvCheck`) and every occurrence of the assertion `aid` hold under their preceding
     assumptions, then every occurrence of `aid` does on every trace of `ss` from every
-    environment satisfying `BlockInitEnvWF` of `ss` at `base` with `prefixesReserved` reserved,
-    when no prefix `base` reserves is a prefix of `measurePrefix` or starts with it. -/
+    environment satisfying `BlockInitEnvWF` of `ss` at `base` with `prefixesReserved mp` reserved,
+    when no prefix `base` reserves is a prefix of `mp` or starts with it. -/
 theorem assertValid_of_blockRel (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
-      ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList)
     {ss ss' : Statements}
-    (hrel : BlockRel [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
+    (hrel : BlockRel mp [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
     {I : ConditionInterp Expression}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
@@ -259,7 +262,7 @@ theorem assertValid_of_blockRel (base : InitEnvWFParams)
     (hvalid : AssertValidOnTracesWhen (EventLang.coreBlock π) I (BlockInitEnvWF base ss') ss'
       aid) :
     AssertValidOnTracesWhen (EventLang.coreBlock π) I
-      (BlockInitEnvWF (base.extend prefixesReserved) ss) ss aid := by
+      (BlockInitEnvWF (base.extend (prefixesReserved mp)) ss) ss aid := by
   intro ρ₀ cfg trace hinit htrace
   have hr := overapproximatesTraces_of_blockRel π base hprefixes (single_blockRel hrel) ss ss'
     (ite_eq_left_iff.mpr fun h => absurd rfl h) hnc ρ₀ ρ₀ rfl hinit
@@ -273,18 +276,18 @@ theorem assertValid_of_blockRel (base : InitEnvWFParams)
     (`BlockRel []`), and a precondition admitting only entry environments over `F`: a Core
     triple `{Pre} ss' {Post}` over `F` (`Core.Logic.Hoare.Triple`, read by
     `DenoteBasedInterp F`) at `base` gives the triple `{Pre} ss {Post}` at `base` with
-    `prefixesReserved` reserved, when no prefix `base` reserves is a prefix of `measurePrefix` or
+    `prefixesReserved mp` reserved, when no prefix `base` reserves is a prefix of `mp` or
     starts with it.  The triple of `ss'` makes the inserted assertions of invariants valid, so the
     assumptions of invariants following them restrict no run of `ss`. -/
 theorem triple_of_blockRel (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
-      ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList)
     {ss ss' : Statements}
-    (hrel : BlockRel [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
+    (hrel : BlockRel mp [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
     {F : Lambda.Factory CoreLParams} {Pre Post : Imperative.Env Expression → Prop}
     (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
     (h : Core.Logic.Hoare.Triple π base Pre ss' Post F) :
-    Core.Logic.Hoare.Triple π (base.extend prefixesReserved) Pre ss Post F := by
+    Core.Logic.Hoare.Triple π (base.extend (prefixesReserved mp)) Pre ss Post F := by
   -- Conditions captured under a factory over `F` hold when they evaluate to `true`, and alike
   -- when they have the same value.
   have htrue : (DenoteBasedInterp F).TrueStutterHolds (fun G => G.factory = F) :=
@@ -316,13 +319,13 @@ theorem triple_of_blockRel (base : InitEnvWFParams)
     `WellFormedSemanticEval`, and a verifier `analyze` that passes only lists whose traces from
     entries satisfying `BlockInitEnvWF base` have every assertion valid under `I`: running `T`
     and then `analyze` passes only call-free lists whose traces, from entries satisfying the
-    gate at `base` with `prefixesReserved` reserved, have every assertion valid, when no prefix
-    `base` reserves is a prefix of `measurePrefix` or starts with it.  The verifier checks the
+    gate at `base` with `prefixesReserved mp` reserved, have every assertion valid, when no prefix
+    `base` reserves is a prefix of `mp` or starts with it.  The verifier checks the
     inserted assertions of invariants as well. -/
 theorem validOnTracesVerifier_of_blockRel (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
-      ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
-    {T : Statements → Option Statements} (hT : ∀ ss ss', T ss = some ss' → BlockRel [] ss ss')
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList)
+    {T : Statements → Option Statements} (hT : ∀ ss ss', T ss = some ss' → BlockRel mp [] ss ss')
     {I : ConditionInterp Expression}
     (hstable : I.StableUnder (EventArg.SameValue (WellFormedSemanticEval (P := Expression))))
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)))
@@ -331,7 +334,7 @@ theorem validOnTracesVerifier_of_blockRel (base : InitEnvWFParams)
       analyze) :
     Analysis.ValidOnTracesVerifier (EventLang.coreBlock π) I
       (fun ss ρ₀ => Statements.noCalls ss = Bool.true ∧
-        BlockInitEnvWF (base.extend prefixesReserved) ss ρ₀)
+        BlockInitEnvWF (base.extend (prefixesReserved mp)) ss ρ₀)
       (Analysis.thenVerify (L₁ := EventLang.coreBlock π) (L₂ := EventLang.coreBlock π) T
         analyze) :=
   fun ss hpass ρ₀ cfg trace ⟨hnc, hwf⟩ htrace =>
@@ -344,17 +347,17 @@ theorem validOnTracesVerifier_of_blockRel (base : InitEnvWFParams)
 /-- **A triple carried back through `BlockRel []`, at every instance of the types.**  For a
     call-free `ss` and `BlockRel [] ss ss'`, a triple on `ss'` with its types mapped by `S` and
     wrapped in the procedure block at `base`, with calls resolved against `π'`, gives the triple
-    on `ss` alike at `base` with `prefixesReserved` reserved, with calls resolved against any `π`,
-    when no prefix of `base` is a prefix of `measurePrefix` or starts with it. -/
+    on `ss` alike at `base` with `prefixesReserved mp` reserved, with calls resolved against any
+    `π`, when no prefix of `base` is a prefix of `mp` or starts with it. -/
 theorem triple_procBlock_of_blockRel (base : InitEnvWFParams)
     (hprefixes : ∀ p ∈ base.prefixIdents,
-      ¬ p.toList.isPrefixOf measurePrefix.toList ∧ ¬ measurePrefix.toList.isPrefixOf p.toList)
-    {ss ss' : Statements} (hrel : BlockRel [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
+      ¬ p.toList.isPrefixOf mp.toList ∧ ¬ mp.toList.isPrefixOf p.toList)
+    {ss ss' : Statements} (hrel : BlockRel mp [] ss ss') (hnc : Statements.noCalls ss = Bool.true)
     (S : Lambda.Subst) {π' : String → Option Procedure} {F : Lambda.Factory CoreLParams}
     {Pre Post : Imperative.Env Expression → Prop} (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
     (h : Core.Logic.Hoare.Triple π' base Pre
       [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss') #[]] Post F) :
-    Core.Logic.Hoare.Triple π (base.extend prefixesReserved) Pre
+    Core.Logic.Hoare.Triple π (base.extend (prefixesReserved mp)) Pre
       [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] Post F := by
   have hncS : Statements.noCalls
       [Imperative.Stmt.block "" (mapStmtsTys (Lambda.LMonoTy.subst S) ss) #[]] = Bool.true :=

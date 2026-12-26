@@ -27,7 +27,7 @@ in every model (`booleanRules_sound`, `equalityRules_sound`). Each rule has its 
 The Boolean theory's model condition holds in every model, with inhabited sorts, of a function
 table that keeps Core's connectives (`BoolEnv.ofFactory_model`): a model consistent with the
 table interprets a function with a concrete evaluator as the evaluator computes
-(`Factory.InterpConsistent`), every Boolean is the value of a literal, and Core's evaluators of
+(`FactoryG.InterpConsistent`), every Boolean is the value of a literal, and Core's evaluators of
 the connectives compute their operation on literals.
 
 The steps of each shape (a connective with a literal operand, an `ite` or an equation with a
@@ -232,7 +232,7 @@ theorem iteRule_sound (F : Lambda.Factory CoreLParams) :
       obtain ⟨rfl, rfl⟩ := h
       refine RuleStep.of_eq (fun he => ?_) (fun p hp => ?_) (fun _ Δ τ h' => ?_)
       · cases he with | ite h1 h2 h3 => exact h2
-      · simp [LExpr.freeVars, hp]
+      · simp [hp]
       · obtain ⟨hc, hx, _⟩ := HasTypeA.ite_inv h'
         obtain ⟨hy', hden⟩ := beq_ty_den hxy hx
         refine ⟨hx, fun fv vt bv => ?_⟩
@@ -360,8 +360,8 @@ private theorem constEq_den {tc : TyConstrInterp} {op : OpInterp tc} {x y : LCon
     (hx : LExpr.HasTypeA Δ (.const m x : Expression.Expr) τ)
     (hy : LExpr.HasTypeA Δ (.const m' y : Expression.Expr) τ)
     {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} (bv : BVarVal tc vt Δ) :
-    LExpr.denote tc op fv vt bv (.const m x) τ hx =
-      LExpr.denote tc op fv vt bv (.const m' y) τ hy ↔ r = true := by
+    LExpr.denote (T := CoreLParams) tc op fv vt bv (.const m x) τ hx =
+      LExpr.denote (T := CoreLParams) tc op fv vt bv (.const m' y) τ hy ↔ r = true := by
   unfold constEq? at h
   split at h
   · rename_i hxy
@@ -369,7 +369,8 @@ private theorem constEq_den {tc : TyConstrInterp} {op : OpInterp tc} {x y : LCon
     subst h
     have := beq_iff_eq.mp hxy
     subst this
-    simp only [denote_const]
+    rw [denote_const, denote_const]
+    simp
   · rename_i hxy
     have hne : x ≠ y := fun e => hxy (beq_iff_eq.mpr e)
     have hτx := HasTypeA.const_inv hx
@@ -445,7 +446,7 @@ private theorem boolEnv_ofFactory_get {F : Lambda.Factory CoreLParams} {o : Stri
           simp only [Option.some.injEq] at h
           subst h
           obtain rfl := beq_iff_eq.mp heq
-          exact ⟨f, Factory.getElem?_of_mem_toArray F f (Array.mem_def.mpr hf), hk'⟩
+          exact ⟨f, FactoryG.getElem?_of_mem_toArray F f (Array.mem_def.mpr hf), hk'⟩
         · exact hm o k h
       split at h <;> split at h <;> first | exact hins h | exact hm o k h
     · exact hm o k h
@@ -458,17 +459,17 @@ private theorem boolEnv_ofFactory_core {F : Lambda.Factory CoreLParams} (hk : Bu
     ∃ f, F[o]? = some f ∧ f.inputs = g.inputs ∧ f.output = g.output ∧
       f.concreteEval = g.concreteEval := by
   obtain ⟨f, hf, hok⟩ := boolEnv_ofFactory_get h
-  have hname := Factory.getElem?_name hf
-  exact ⟨f, hf, hk f (Factory.getElem?_is_some_implies_mem hf) g (by rw [hname, hok]; exact hg)⟩
+  have hname := FactoryG.getElem?_name hf
+  exact ⟨f, hf, hk f (FactoryG.getElem?_is_some_implies_mem hf) g (by rw [hname, hok]; exact hg)⟩
 
 /-- **The connectives of a table that keeps Core's have their meaning** in every model
     consistent with the table's evaluators: `BoolEnv.ofFactory` recognizes a function by its
-    name and signature, `BuiltinsKept` gives it Core's evaluator, and `Factory.InterpConsistent`
+    name and signature, `BuiltinsKept` gives it Core's evaluator, and `FactoryG.InterpConsistent`
     makes the model compute as the evaluator does on literals, which denote every Boolean.
-    The sorts must be inhabited: `Factory.InterpConsistent` constrains the model under every
+    The sorts must be inhabited: `FactoryG.InterpConsistent` constrains the model under every
     valuation of the free variables, and there is none when a sort is empty. -/
 theorem BoolEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrInterp}
-    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : Factory.InterpConsistent tc op F)
+    [TyConstrInterp.AllInhabited tc] {op : OpInterp tc} (hI : FactoryG.InterpConsistent tc op F)
     (hk : BuiltinsKept F) :
     (BoolEnv.ofFactory F).Model F tc op := by
   refine ⟨fun o k h m ty hops => ?_, fun o h => ?_, fun o h => ?_, fun o h => ?_,
@@ -480,43 +481,63 @@ theorem BoolEnv.ofFactory_model {F : Lambda.Factory CoreLParams} {tc : TyConstrI
       rfl
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x]) (res := .boolConst valueLoc (!x)) (by cases x <;> rfl)
       (fun _ => .int) (.cons (.const rfl) .nil) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (x && y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
       (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (x || y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
       (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (!x || y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
       (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
   · obtain ⟨f, hf, hin, hout, hce⟩ := boolEnv_ofFactory_core hk h rfl
     funext (x : Bool) (y : Bool)
-    exact (opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
+    have key := opInterp_of_coreEval hI hf hin hout hce rfl (md := valueLoc)
       (args := [.boolConst valueLoc x, .boolConst valueLoc y]) (res := .boolConst valueLoc (x == y))
       (by cases x <;> cases y <;> rfl) (fun _ => .int)
       (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-      (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-      (LExpr.ctorsIn_const.2 rfl)).symm
+      (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+      (LExpr.ctorsIn_const.2 rfl)
+    simp only [LExpr.boolConst, denote_const] at key
+    repeat erw [denoteArgs] at key
+    simp only [denote_const] at key
+    exact key.symm
 
 end -- public section
 

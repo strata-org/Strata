@@ -47,6 +47,7 @@ private def idsOf (p : Core.Program) (name : String) :
 private def assertExprsOf (p : Core.Program) (name : String) : List Core.Expression.Expr :=
   (bodyOf p name).filterMap fun
     | .cmd (.cmd (.assert _ e _)) => some e
+    | .cmd (.cmd (.check _ e _)) => some e
     | _ => none
 
 /-! ## One label and one expression, two assertions -/
@@ -56,8 +57,8 @@ private def repeatedPgm : StrataDDM.Program :=
 program Core;
 procedure p(x : int)
 {
-  assert [L]: x != 0;
-  assert [L]: x != 0;
+  check [L]: x != 0;
+  check [L]: x != 0;
 };
 #end
 
@@ -77,7 +78,7 @@ program Core;
 inline function dup (v : int) : int { int.add(v, v) }
 procedure p(x : int)
 {
-  assert [A]: int.ge(dup(3), x);
+  check [A]: int.ge(dup(3), x);
 };
 #end
 
@@ -227,8 +228,8 @@ private def twoInvariants : Core.Program := translateCore twoInvariantsPgm
 #guard (idsOf twoInvariants "p")[0]! == (idsOf twoInvariants "p")[1]!
 
 private def unlocated : List Core.Statement :=
-  [Core.Statement.assert "L" (Lambda.LExpr.boolConst Core.valueLoc true) #[],
-   Core.Statement.assert "L" (Lambda.LExpr.boolConst Core.valueLoc false) #[]]
+  [Core.Statement.check "L" (Lambda.LExpr.boolConst Core.valueLoc true) #[],
+   Core.Statement.check "L" (Lambda.LExpr.boolConst Core.valueLoc false) #[]]
 
 #guard (Core.Statements.collectAssertIds unlocated).map (fun a => (a.label, a.md)) ==
   [("L", #[]), ("L", #[])]

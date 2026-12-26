@@ -22,7 +22,7 @@ private def simpleProgram : String :=
 "program Core;
 procedure simple (x : int) {
   var y : int := x;
-  assert [y_eq_x]: y == x;
+  check [y_eq_x]: y == x;
 };
 "
 

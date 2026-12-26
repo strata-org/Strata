@@ -101,8 +101,8 @@ private theorem orElse_some {α : Type} {a b : Option α} {v : α} (h : (a <|> b
 private theorem definition?_eq {env : Env Th} {fs : Facts} {m : ExprSourceLoc}
     {l r d : Expression.Expr} {x : CoreIdent} {right : Bool}
     (h : definition? env fs (.eq m l r) = some (x, d, right)) :
-    (right = true ∧ (∃ mx tx, l = .fvar mx x tx) ∧ d = r) ∨
-      (right = false ∧ (∃ mx tx, r = .fvar mx x tx) ∧ d = l) := by
+    (right = true ∧ (∃ mx tx, l = .read mx x tx) ∧ d = r) ∨
+      (right = false ∧ (∃ mx tx, r = .read mx x tx) ∧ d = l) := by
   unfold definition? at h
   simp only at h
   split at h
@@ -249,7 +249,7 @@ theorem learn_run {env : Env Th} (hE : EnvOK env M) (fs : Facts) (e : Expression
     | some t =>
       obtain ⟨x, d, right⟩ := t
       exact learn_def_tail hE hdm st
-  | .const .. | .op .. | .bvar .. | .fvar .. | .abs .. | .quant .. | .app .. | .ite .. =>
+  | .const .. | .op .. | .bvar .. | .read .. | .abs .. | .quant .. | .app .. | .ite .. =>
     exact learn_tail hE fs _ st
 
 end Rewriter
@@ -351,16 +351,16 @@ theorem learn_sound {env : Env Th} {M : Expression.Factory}
   have hfs1 : fs1.Holds M σ ∧ fs1.WF env.functions := by
     rcases hF with rfl | ⟨m, l, r, x, d, right, d', rfl, hdef, hdd, rfl⟩
     · exact ⟨hfs, hwf⟩
-    have hl : FvIn (StoreOk σ M.model.tcInterp) l := fun p hp => hfe p (by simp [LExpr.freeVars, hp])
-    have hr : FvIn (StoreOk σ M.model.tcInterp) r := fun p hp => hfe p (by simp [LExpr.freeVars, hp])
+    have hl : FvIn (StoreOk σ M.model.tcInterp) l := fun p hp => hfe p (by simp [hp])
+    have hr : FvIn (StoreOk σ M.model.tcInterp) r := fun p hp => hfe p (by simp [hp])
     obtain ⟨ol, or⟩ := OpsConsistentR.eq_inv he.ops
-    have key : ∀ {mx tx}, FvIn (StoreOk σ M.model.tcInterp) (.fvar mx x tx) →
+    have key : ∀ {mx tx}, FvIn (StoreOk σ M.model.tcInterp) (.read mx x tx) →
         FvIn (StoreOk σ M.model.tcInterp) d → OpsConsistentR env.functions d →
-        (LExpr.TypesAs [] (.fvar mx x tx) d ∧ Same M σ .nil (.fvar mx x tx) d) →
+        (LExpr.TypesAs [] (.read mx x tx) d ∧ Same M σ .nil (.read mx x tx) d) →
         (fs.addDefinition x d d').Holds M σ ∧ (fs.addDefinition x d d').WF env.functions := by
       intro mx tx hx hdf hdo ⟨tT, tS⟩
-      obtain ⟨w, hw, htc, -⟩ := hx (x, tx) (by simp [LExpr.freeVars])
-      have hev : Expression.eval M σ (.fvar mx x tx) = some w :=
+      obtain ⟨w, hw, htc, -⟩ := hx (x, tx) (by simp)
+      have hev : Expression.eval M σ (.read mx x tx) = some w :=
         LExpr.denoteEval_fvar (T := CoreLParams) hw htc
       have hevd := eval_of_same hdf hx hev tT tS
       obtain ⟨dT, dS⟩ := (hdd σ).sem (top_ops hwf) hdo hdf [] (top_wt hfs)

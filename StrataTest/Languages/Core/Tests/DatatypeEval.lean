@@ -25,7 +25,7 @@ datatype Any () {
 procedure test ()
 {
   var b: bool;
-  assert [constr_tester_cancel]: Any..isfrom_bool(from_bool(b));
+  check [constr_tester_cancel]: Any..isfrom_bool(from_bool(b));
 };
 
 #end
@@ -56,7 +56,7 @@ procedure test ()
 {
   var b: bool;
   assume (b == true);
-  assert [constr_destr_cancel]: Any..as_bool(from_bool(b));
+  check [constr_destr_cancel]: Any..as_bool(from_bool(b));
 };
 
 #end

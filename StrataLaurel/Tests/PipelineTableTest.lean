@@ -21,54 +21,56 @@ Rv: StmtExpr.Return.value.some   T: CompositeType.typeArgs.cons   tC: TypeDefini
 Ne: StmtExpr.New   Is: StmtExpr.IsType   A: StmtExpr.AsType
 tO: TypeDefinition.Constrained   Th: StmtExpr.Throw   Tr: StmtExpr.Try
 Im: Pseudo.implicitHeap   Ts: Procedure.throwsType.some   H: StmtExpr.Hole.type.none
-Tf: StmtExpr.Try.finally?.some   G: StmtExpr.Goto.destination.blockStart   B: StmtExpr.Block.invariants.cons
-Bd: StmtExpr.Block.decreases.some   Re: StmtExpr.Return   Sc: LaurelProgram.staticFields.cons
-Ov: Pseudo.overload   pI: Pseudo.imperativeShortCircuit   W: StmtExpr.While.postTest.true
-V: StmtExpr.Var.var.Field   P: StmtExpr.PureFieldUpdate   Ol: StmtExpr.Old.label?.some
-pO: Pseudo.oldExpr   Y: StmtExpr.Yield   Ha: StmtExpr.HasNext
-Hd: StmtExpr.Hole.deterministic.true   St: Pseudo.statementExpression   L: Pseudo.letExpr
-sT: StmtExpr.This   pM: Pseudo.imperativeFunction   Un: Program.Unordered
-Al: TypeDefinition.Alias   pN: Pseudo.needsLoopInvariantChecks   M: Pseudo.mutatedInput
-CC: Procedure.contracts.Coroutine   sO: StmtExpr.OldGuarantee   sL: StmtExpr.OldRelies
+Tf: StmtExpr.Try.finally?.some   W: StmtExpr.While.postTest.true   Wh: StmtExpr.While
+Re: StmtExpr.Return   Sc: LaurelProgram.staticFields.cons   Ov: Pseudo.overload
+pI: Pseudo.imperativeShortCircuit   V: StmtExpr.Var.var.Field   P: StmtExpr.PureFieldUpdate
+Ol: StmtExpr.Old.label?.some   pO: Pseudo.oldExpr   Y: StmtExpr.Yield
+Ha: StmtExpr.HasNext   Hd: StmtExpr.Hole.deterministic.true   St: Pseudo.statementExpression
+L: Pseudo.letExpr   sT: StmtExpr.This   pM: Pseudo.imperativeFunction
+Un: Program.Unordered   Al: TypeDefinition.Alias   pN: Pseudo.needsLoopInvariantChecks
+M: Pseudo.mutatedInput   CC: Procedure.contracts.Coroutine   sO: StmtExpr.OldGuarantee
+sL: StmtExpr.OldRelies
 
-                                      S   N   R   I   Ic  T   Ne  A   Th  Im  H   G   Bd  Sc  pI  V   Ol  Y   Hd  L   pM  Al  M   sO
-phase                                   O   C   U   Co  Rv  tC  Is  tO  Tr  Ts  Tf  B   Re  Ov  W   P   pO  Ha  St  sT  Un  pN  CC  sL
- 1 EliminateStack                     | | : : : : : : : : : : : : : : : : : : : : : : : : : : : : : : | : : : : : | : | : : : : : : :
- 2 CoroutineElaboration               + + :   V : : :   : :   : : : : : : : : : : : : : : : : : : : : | : : V : : | : | : : : : V
- 3 CheckOverrideRefinement            + + V : | : : : : : : : : : : : : : : : : : : : : : : : : : : : | : : | : : | : | : : : : | : :
- 4 LiftInstanceProcedures             + + + V | : : : V : : : : : : : : : : : : : : : : : : : : : : : | : : | : : | V | : : : : | : :
- 5 InlinePreconditionOf               | + | | | : : : | : : : : : : : : : : : : : : : : : : : : : : : | : : | : : | | | : : : : | : :
- 6 TypeAliasElim                      + + | | | : : : | : : : : : : : : : : : : : : : : : : : : : : : | : : | : : | | | : V : : | : :
- 7 MonomorphizeComposites             + + | | | : : : | : V   : : : : : : : : : : : : : : : : : : : : | : : | : : | | | : | : : | : :
- 8 OpaqueUnusedTypeParams             + + | | | : : : | : | : : : : : : : : : : : : : : : : : : : : : | : : | : : | | | : | : : | : :
- 9 EliminateDoWhile                   | | | | | : : : | : | : : : : : : : : : : : : : : : : : : V : : | : : | : : | | | : | : : | : :
-10 BindFieldReceivers                 + + | + + V : : | : | : : : : : : : : : : : : : : : : :   | : : | : : | :   | | | : | : : | : :
-11 EliminateIncrDecrAndCompoundAssign | | | | | + V V | : | : : : : : : : : : : : : : : : : : : |   : | : : | : : | | | : | : : | : :
-12 CopyMutatedInputs                  | | | | | | + + | : | : : : : : : : : : : : : : : : : : : | : : | : : | : : | | | : | : V | : :
-13 EliminateValueInReturns            | | | | | | | | + V | : : : : : : : : : : : : : :   : : : | : : | : : | : : | | | : | : | | : :
-14 EliminateExceptions                + + | | | | | | | + | : : : : : V V : V : V : : : : : : : | : : | : : | : : | | | : | : | | : :
-15 LowerComposite                     + + | | | | | | + | + V V : :   | | : | : | : : : : : : : | : : | : : | : : | | | : | : | | : :
-16 ConstrainedTypeElim                + + | | | + | | | + | | | V V V | | : | : | : : : : : : : | : : | : : | : : | | | : | : | | : :
-17 YieldElim                          + + | + | | | | | | | | | | | | | | : | : | : : : : :   : | : : ' : V | : : | | | : | : | | V V
-18 HeapParameterization               + + | | | + | | | + | + + + + + + + V | : | : : : :   : : | V V V   | | :   | | | : | : | | | |
-19 ModifiesClausesTransform           + + | | | | | | | | | | | | | | | | + | : | : : : : :   : | | | |   | | : : | | | : | : | | | |
-20 GlobalParameterization             + + | | | | | | + + | | | | | | | | | + : | : : : : V : : | | | | : | | :   | | | : | : | | | |
-21 PushOldInward                      | | | | | | | | | | | | | | | | | | | | : | : : : : | : : | | | | V | | : : | | | : | : | | | |
-22 InferHoleTypes                     | | | | | | | | | | | | | | | | | | | | V | : : : : | : : | | | | | | | : : | | | : | : | | | |
-23 EliminateDeterministicHoles        + + | | | | | | | | | | | | | | | | | | + | : : : : | : : | | | | | | | V : | | | : | : | | | |
-24 UniqueOverloadNames                + + | | | | | | | | | | | | | | | | | | + | : : : : | V : | | | | | | | | : | | | : | : | | | |
-25 DesugarShortCircuit                + + | | | | | | | | | | | | | | | | | | | | : : : : | | V | | | | | | | |   | | | : | : | | | |
-26 EliminateReturnStatements          | | | | | | | | | | | | | | | | | | | | | + : : : V | | | | | | | | | | | : | | | : | : | | | |
-27 RestructureGotos                   | | | | | | | | | | | | | | | | | | | | | | V V V | | | | | | | | | | | | : | | | : | : | | | |
-28 LoopInvariantWellFormedness        | | | | | | | | | | | | | | | | | | | | | | + + + | | | | | | | | | | | | : | | | : | V | | | |
-29 Contracts                          + + | | | | | | | | | | | | | | | | | | | | | | | + + + | | | | | | | | | : | | | : | | | | | |
-30 Transparency                       ' + | | | | | | | | | | | | | | | | | | | | | | | | | + | | | | | | | | |   ' | ' : | | | | | |
-31 PackageFunctionOutputsPass         : + | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | : : | : : | | | | | |
-32 FunctionalRewritePass              : + | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | :   | V : | | | | | |
-33 LiftImperativeExpressions          : + | | | | + + | | | | | | | | | | | | | | | | | | | | + | | | | | | | | V : | | : | | | | | |
-34 InlineLocalVariables               : + | | | | + | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | V | | : | | | | | |
-35 Ordering                           : ' | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | V | | | | | |
-36 LaurelToCoreSchema                 : : | + + | + + + | + | + + + | + + | | | | + + + | | | | + + + + + + + + + + + + + + + + + + +
+                                      S   N   R   I   Ic  T   Ne  A   Th  Im  H   W   Re  Ov  V   Ol  Y   Hd  L   pM  Al  M   sO
+phase                                   O   C   U   Co  Rv  tC  Is  tO  Tr  Ts  Tf  Wh  Sc  pI  P   pO  Ha  St  sT  Un  pN  CC  sL
+ 1 EliminateStack                     | | : : : : : : : : : : : : : : : : : : : : : : : : : : : : | : : : : : | : | : : : : : : :
+ 2 CoroutineElaboration               + + :   V : : :   : :   : : : : : : : : : : : : : : : : : : | : : V : : | : | : : : : V
+ 3 CheckOverrideRefinement            + + V : | : : : : : : : : : : : : : : : : : : : : : : : : : | : : | : : | : | : : : : | : :
+ 4 LiftInstanceProcedures             + + + V | : : : V : : : : : : : : : : : : : : : : : : : : : | : : | : : | V | : : : : | : :
+ 5 InlinePreconditionOf               | + | | | : : : | : : : : : : : : : : : : : : : : : : : : : | : : | : : | | | : : : : | : :
+ 6 TypeAliasElim                      + + | | | : : : | : : : : : : : : : : : : : : : : : : : : : | : : | : : | | | : V : : | : :
+ 7 MonomorphizeComposites             + + | | | : : : | : V   : : : : : : : : : : : : : : : : : : | : : | : : | | | : | : : | : :
+ 8 OpaqueUnusedTypeParams             + + | | | : : : | : | : : : : : : : : : : : : : : : : : : : | : : | : : | | | : | : : | : :
+ 9 EliminateDoWhile                   | | | | | : : : | : | : : : : : : : : : : : V   : : : : : : | : : | : : | | | : | : : | : :
+10 BindFieldReceivers                 + + | + + V : : | : | : : : : : : : : : : : | : : : :   : : | : : | :   | | | : | : : | : :
+11 EliminateIncrDecrAndCompoundAssign | | | | | + V V | : | : : : : : : : : : : : | : : : : :   : | : : | : : | | | : | : : | : :
+12 CopyMutatedInputs                  | | | | | | + + | : | : : : : : : : : : : : | : : : : : : : | : : | : : | | | : | : V | : :
+13 EliminateValueInReturns            | | | | | | | | + V | : : : : : : : : : : : | :   : : : : : | : : | : : | | | : | : | | : :
+14 EliminateExceptions                + + | | | | | | | + | : : : : : V V : V : V | : : : : : : : | : : | : : | | | : | : | | : :
+15 LowerComposite                     + + | | | | | | + | + V V : :   | | : | : | | : : : : : : : | : : | : : | | | : | : | | : :
+16 ConstrainedTypeElim                + + | | | + | | | + | | | V V V | | : | : | | : : : : : : : | : : | : : | | | : | : | | : :
+17 YieldElim                          + + | + | | | | | | | | | | | | | | : | : | | : : :   : : : ' : V | : : | | | : | : | | V V
+18 HeapParameterization               + + | | | + | | | + | + + + + + + + V | : | | : :   : : V V V   | | :   | | | : | : | | | |
+19 ModifiesClausesTransform           + + | | | | | | | | | | | | | | | | + | : | | : : :   : | | |   | | : : | | | : | : | | | |
+20 GlobalParameterization             + + | | | | | | + + | | | | | | | | | + : | | : : V : : | | | : | | :   | | | : | : | | | |
+21 PushOldInward                      | | | | | | | | | | | | | | | | | | | | : | | : : | : : | | | V | | : : | | | : | : | | | |
+22 InferHoleTypes                     | | | | | | | | | | | | | | | | | | | | V | | : : | : : | | | | | | : : | | | : | : | | | |
+23 EliminateDeterministicHoles        + + | | | | | | | | | | | | | | | | | | + | | : : | : : | | | | | | V : | | | : | : | | | |
+24 UniqueOverloadNames                + + | | | | | | | | | | | | | | | | | | + | | : : | V : | | | | | | | : | | | : | : | | | |
+25 DesugarShortCircuit                + + | | | | | | | | | | | | | | | | | | | | | : : | | V | | | | | | |   | | | : | : | | | |
+26 EliminateReturnStatements          | | | | | | | | | | | | | | | | | | | | | + | : V | | | | | | | | | | : | | | : | : | | | |
+27 DropDeadCode                       | | | | | | | | | | | | | | | | | | | | | | | : | | | | | | | | | | | : | | | : | : | | | |
+28 AssertBlockInvariants              | | | | | | | | | | | | | | | | | | | | | | | : | | | | | | | | | | | : | | | : | : | | | |
+29 EliminateWhileLoops                | | | | | | | | | | | | | | | | | | | | | | + V | | | | | | | | | | | : | | | : | : | | | |
+30 LoopInvariantWellFormedness        | | | | | | | | | | | | | | | | | | | | | | | + | | | | | | | | | | | : | | | : | V | | | |
+31 Contracts                          + + | | | | | | | | | | | | | | | | | | | | | | + + + | | | | | | | | : | | | : | | | | | |
+32 Transparency                       ' + | | | | | | | | | | | | | | | | | | | | | | | | + | | | | | | | |   ' | ' : | | | | | |
+33 PackageFunctionOutputsPass         : + | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | : : | : : | | | | | |
+34 FunctionalRewritePass              : + | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | :   | V : | | | | | |
+35 LiftImperativeExpressions          : + | | | | + + | | | | | | | | | | | | | | | + | | | + | | | | | | | V : | | : | | | | | |
+36 InlineLocalVariables               : + | | | | + | | | | | | | | | | | | | | | | | | | | | | | | | | | | | V | | : | | | | | |
+37 Ordering                           : ' | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | | V | | | | | |
+38 LaurelToCoreSchema                 : : | + + | + + + | + | + + + | + + | | | | | + | | | | + + + + + + + + + + + + + + + + + +
 -/
 #guard_msgs in
 #eval IO.println Strata.Laurel.shapeLifelineTable

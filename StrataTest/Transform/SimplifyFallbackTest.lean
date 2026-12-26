@@ -23,21 +23,21 @@ open Lambda Imperative
 
 /-- `inline wrap (n : int) : int := ghost(n)`, with `ghost` not in the factory. -/
 def factory : Lambda.Factory CoreLParams :=
-  Factory.ofArray #[
+  FactoryG.ofArray #[
     { name := ⟨"wrap", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .int,
       body := some (.app default (.op default ⟨"ghost", ()⟩ (some (.arrow .int .int)))
-        (.fvar default ⟨"n", ()⟩ (some .int))),
+        (.read default ⟨"n", ()⟩ (some .int))),
       attr := #[.inline] }]
 
 /-- `assert [a]: wrap(m) == m;`. -/
 def body : List Statement :=
-  [Statement.assert "a"
+  [Statement.check "a"
     (.eq default (.app default (.op default ⟨"wrap", ()⟩ (some (.arrow .int .int)))
-    (.fvar default ⟨"m", ()⟩ (some .int))) (.fvar default ⟨"m", ()⟩ (some .int))) .empty]
+    (.read default ⟨"m", ()⟩ (some .int))) (.read default ⟨"m", ()⟩ (some .int))) .empty]
 
 -- Simplify expands the call, which brings in `ghost`.
 /--
-info: [assert [a]: ghost(m) == m;
+info: [check [a]: ghost(m) == m;
 
  -- Errors encountered during conversion:
  Unsupported construct in handleUnaryOps: unknown operation, rendering as generic call: ghost
@@ -51,7 +51,7 @@ info: [assert [a]: ghost(m) == m;
 #guard !gateOK factory body (sweptBody (Ctx.ofFactory factory []) default body)
 
 /--
-info: [assert [a]: wrap(m) == m;
+info: [check [a]: wrap(m) == m;
 
  -- Errors encountered during conversion:
  Unsupported construct in handleUnaryOps: unknown operation, rendering as generic call: wrap
@@ -69,8 +69,8 @@ input's annotation (`Block.annotsAgreeB`). It can say no. -/
 
 /-- `assert [a]: x == x;`, with both occurrences of `x` annotated `ty`. -/
 private def assertEq (x : String) (ty : LMonoTy) : Statement :=
-  Statement.assert "a" (.eq default (.fvar default ⟨x, ()⟩ (some ty))
-    (.fvar default ⟨x, ()⟩ (some ty))) .empty
+  Statement.check "a" (.eq default (.read default ⟨x, ()⟩ (some ty))
+    (.read default ⟨x, ()⟩ (some ty))) .empty
 
 /-- `var x : ty;`, without a value. -/
 private def declare (x : String) (ty : LMonoTy) : Statement :=

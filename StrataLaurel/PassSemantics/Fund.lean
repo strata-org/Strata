@@ -225,6 +225,7 @@ class Reserved where
   nodeOK_bind : ∀ G n v e, res n → (nodeOK (bindCatch G n v) e ↔ nodeOK G e) := by intros; exact Iff.rfl
   nodeOK_vret : ∀ o, vret = some o → ∀ G G' e, nodeOK G e → nodeOK G' e := by intros; trivial
   nodeOK_src : ∀ G v s s', nodeOK G ⟨v, s⟩ → nodeOK G ⟨v, s'⟩ := by intros; trivial
+  nodeOK_summary : ∀ G c m m' s, nodeOK G ⟨.Assert c m, s⟩ → nodeOK G ⟨.Assert c m', s⟩ := by intros; trivial
   freeze : StackFrame → Std.HashMap String Value → StackFrame → StackFrame := fun _ _ b => b
   freeze_get : ∀ G gs b k, (res k ∨ ∃ o, vret = some o ∧ (k = o ∨ k = freeKey o ∨ k = noRetKey o)) →
     (freeze G gs b)[k]? = b[k]? := by intros; rfl
@@ -1012,7 +1013,7 @@ def FinP (e : StmtExprMd) : Prop :=
   | .Old .. => Reserved.vret = none
   | .IncrDecr _ _ t => ∀ G a, t.val = .Local a → Reserved.nodeOK G ⟨.Var (.Local a), .unknown⟩
   | .CompoundAssign _ t _ => ∀ G a, t.val = .Local a → Reserved.nodeOK G ⟨.Var (.Local a), .unknown⟩
-  | .While _ is _ _ _ => ∀ G, ∀ i ∈ is, Reserved.nodeOK G ⟨.Assert i none, i.source⟩
+  | .While _ is _ _ _ => ∀ G, ∀ i ∈ is, Reserved.nodeOK G ⟨.Assert i none true, i.source⟩
   | _ => True) ∧ ∀ G, Reserved.nodeOK G e
 
 def FinOK (f : Option StmtExprMd) : Prop := ∀ x, f = some x → Hered FinP x
@@ -1098,8 +1099,8 @@ inductive Shape : StmtExprMd → StmtExprMd → Prop where
   | throw_ {v v' : StmtExprMd} {s s' : FileRange} : E v v' → Shape ⟨.Throw v, s⟩ ⟨.Throw v', s'⟩
   | try_ {b b' : StmtExprMd} {cs cs' : List CatchClause} {f f' : Option StmtExprMd} {s s' : FileRange} :
       E b b' → L2 (CatchRel E) cs cs' → ORel E f f' → FinOK f → Shape ⟨.Try b cs f, s⟩ ⟨.Try b' cs' f', s'⟩
-  | assert {c c' : StmtExprMd} {m m' : Option String} {s s' : FileRange} :
-      E c c' → Shape ⟨.Assert c m, s⟩ ⟨.Assert c' m', s'⟩
+  | assert {c c' : StmtExprMd} {m m' : Option String} {k : Bool} {s s' : FileRange} :
+      E c c' → Shape ⟨.Assert c m k, s⟩ ⟨.Assert c' m' k, s'⟩
   | assume {c c' : StmtExprMd} {s s' : FileRange} : E c c' → Shape ⟨.Assume c, s⟩ ⟨.Assume c', s'⟩
   | old {v v' : StmtExprMd} {l : Option Identifier} {s s' : FileRange} :
       E v v' → Shape ⟨.Old v l, s⟩ ⟨.Old v' l, s'⟩
@@ -1275,7 +1276,7 @@ def ValKids (E : StmtExprMd → StmtExprMd → Prop) (s t : StmtExprMd) : Prop :
   | .AsType t _, .AsType t' _ => Reserved.vok E t t'
   | .ReferenceEquals a b, .ReferenceEquals a' b' => Reserved.vok E a a' ∧ Reserved.vok E b b'
   | .Throw v, .Throw v' => Reserved.vok E v v'
-  | .Assert v _, .Assert v' _ => Reserved.vok E v v'
+  | .Assert v _ _, .Assert v' _ _ => Reserved.vok E v v'
   | .Assume v, .Assume v' => Reserved.vok E v v'
   | .Old v _, .Old v' _ => Reserved.vok E v v'
   | .Try _ cs _, .Try _ cs' _ =>
@@ -1293,7 +1294,7 @@ def NodeOK (G : StackFrame) (e : StmtExprMd) : Prop :=
   | .Old .. => Strict G
   | .IncrDecr _ _ t => ∀ a, t.val = .Local a → Reserved.nodeOK G ⟨.Var (.Local a), .unknown⟩
   | .CompoundAssign _ t _ => ∀ a, t.val = .Local a → Reserved.nodeOK G ⟨.Var (.Local a), .unknown⟩
-  | .While _ is _ _ _ => ∀ i ∈ is, Reserved.nodeOK G ⟨.Assert i none, i.source⟩
+  | .While _ is _ _ _ => ∀ i ∈ is, Reserved.nodeOK G ⟨.Assert i none true, i.source⟩
   | _ => True) ∧ Reserved.nodeOK G e
 
 def OvOK (G : StackFrame) (e : StmtExprMd) : Prop := Hered (NodeOK G) e

@@ -21,6 +21,7 @@ import all Strata.Util.Relations
 * `reflTransTraceT_to_prop`, `reflTransTrace_nonempty_T`, and
   `reflTransTrace_to_T` — convert between the `Type`- and `Prop`-valued traced
   closures
+* `ReflTransTrace.single` — one step is a traced execution
 * `ReflTransTrace.trans` — traced executions compose by chronological trace
   concatenation
 * `ReflTransTrace.toReflTrans` — erasing each step's emitted events recovers an
@@ -84,6 +85,11 @@ theorem reflTransT_to_prop {A : Type _} {r : A → A → Prop} {a b : A} :
   | refl => exact .refl _
   | step _ _ _ hstep _ ih => exact .step _ _ _ hstep ih
 
+
+/-- One step is a traced execution. -/
+theorem ReflTransTrace.single {A : Type _} {E : Type _} {r : A → List E → A → Prop}
+    {a b : A} {emitted : List E} (h : r a emitted b) : ReflTransTrace r a emitted b := by
+  simpa using ReflTransTrace.step _ _ _ _ _ h (.refl _)
 
 /-- Traced executions compose by concatenating their chronological traces. -/
 theorem ReflTransTrace.trans {A : Type _} {E : Type _} (r : A → List E → A → Prop)

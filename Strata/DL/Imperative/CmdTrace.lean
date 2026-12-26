@@ -56,6 +56,9 @@ structure EventArg (P : PureExpr) where
 inductive Event (P : PureExpr) where
   /-- An assertion condition that must hold under preceding assumptions. -/
   | assert : EventArg P → Event P
+  /-- A check-only assertion condition, emitted by the `check` command: like an assertion, a
+  condition that must hold under preceding assumptions. -/
+  | check : EventArg P → Event P
   /-- An assumption condition that constrains later observations. -/
   | assume : EventArg P → Event P
   /-- A coverage condition whose matching occurrence may be checked for
@@ -76,7 +79,13 @@ themselves; their property proofs live in
 
 /-- Return the condition snapshot carried by an event. -/
 @[expose] def Event.condition {P : PureExpr} : Event P → EventArg P
-  | .assert condition | .assume condition | .cover condition => condition
+  | .assert condition | .check condition | .assume condition | .cover condition => condition
+
+/-- Whether an event is an assertion: an `assert` or a `check`, whose condition must hold
+under the assumptions before it. -/
+@[expose] def Event.isAssertion {P : PureExpr} : Event P → Bool
+  | .assert _ | .check _ => true
+  | .assume _ | .cover _ => false
 
 /-- What a failure check observes of an event: its kind, label, condition, metadata, factory,
     and the value of the condition in the event's store.  The factory determines which runtime
@@ -86,11 +95,13 @@ themselves; their property proofs live in
   | .assert a => (0, a.label, a.expr, a.metadata, a.factory, P.eval a.factory a.store a.expr)
   | .assume a => (1, a.label, a.expr, a.metadata, a.factory, P.eval a.factory a.store a.expr)
   | .cover a => (2, a.label, a.expr, a.metadata, a.factory, P.eval a.factory a.store a.expr)
+  | .check a => (3, a.label, a.expr, a.metadata, a.factory, P.eval a.factory a.store a.expr)
 
 /-- Lift a relation on captured event arguments to events of the same kind. -/
 @[expose] def Event.Matches {P : PureExpr}
     (ArgRel : EventArg P → EventArg P → Prop) : Event P → Event P → Prop
   | .assert source, .assert target => ArgRel source target
+  | .check source, .check target => ArgRel source target
   | .assume source, .assume target => ArgRel source target
   | .cover source, .cover target => ArgRel source target
   | _, _ => False
@@ -100,7 +111,7 @@ condition evaluates to true. Covers remain observable even when their condition
 is true. -/
 @[expose] def Event.isTrueAssumeOrAssert {P : PureExpr} [HasBool P] :
     Event P → Prop
-  | .assume condition | .assert condition =>
+  | .assume condition | .assert condition | .check condition =>
       P.eval condition.factory condition.store condition.expr = some
           (HasBool.ttVal condition.factory)
   | .cover _ => False
@@ -130,6 +141,7 @@ and their captured arguments correspond under `EventArg.ExtendsEnv`. -/
 (`EventArg.mapFactory`). -/
 @[expose] def Event.mapFactory {P : PureExpr} (φ : P.Factory → P.Factory) : Event P → Event P
   | .assert a => .assert (a.mapFactory φ)
+  | .check a => .check (a.mapFactory φ)
   | .assume a => .assume (a.mapFactory φ)
   | .cover a => .cover (a.mapFactory φ)
 

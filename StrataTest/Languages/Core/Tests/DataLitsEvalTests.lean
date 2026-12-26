@@ -42,7 +42,7 @@ private def heapD : LDatatype Unit :=
 /-- `Core.Factory` extended by the functions generated for `Field`, `$Box` and `Heap`. -/
 private def base : Lambda.Factory CoreLParams :=
   (do
-    let f ← Core.Factory.addFactory Lambda.Factory.default
+    let f ← Core.Factory.addFactory Lambda.FactoryG.default
     let f ← f.addFactory (← Lambda.genBlockFactory (T := CoreLParams) [fieldD])
     let f ← f.addFactory (← Lambda.genBlockFactory (T := CoreLParams) [boxD])
     f.addFactory (← Lambda.genBlockFactory (T := CoreLParams) [heapD])).toOption.getD default
@@ -54,7 +54,7 @@ private def opE (n : String) (ty : LMonoTy) : Expression.Expr := .op valueLoc �
 private def app (f a : Expression.Expr) : Expression.Expr := .app valueLoc f a
 private def int (i : Int) : Expression.Expr := .intConst valueLoc i
 private def ev (F : Lambda.Factory CoreLParams) (e : Expression.Expr) : Expression.Expr :=
-  (LExpr.eval 200 F default e).1
+  (LExpr.eval 200 F (default : Lambda.Env CoreLParams) e).1
 /-- The constant an expression is, if it is one. -/
 private def constOf (e : Expression.Expr) : Option LConst :=
   match e with
@@ -141,7 +141,7 @@ private def xD : LDatatype Unit :=
 /-- `extendDataLits` of `Core.Factory` extended by the functions generated for `xD`. -/
 private def xFac : Lambda.Factory CoreLParams :=
   extendDataLits ((do
-    let f ← Core.Factory.addFactory Lambda.Factory.default
+    let f ← Core.Factory.addFactory Lambda.FactoryG.default
     f.addFactory (← Lambda.genBlockFactory (T := CoreLParams) [xD])).toOption.getD default)
 private def xT : LMonoTy := .tcons "$__opaque_x" []
 /-- `select(update(mapConst(0), X1, 8), X2)` over `$__opaque_x`. -/

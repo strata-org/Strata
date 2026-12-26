@@ -52,7 +52,6 @@ mutual
   | .ite _ tss ess _ => Block.initsTyped Typ tss ∧ Block.initsTyped Typ ess
   | .loop _ _ _ body _ => Block.initsTyped Typ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.initsTyped` of every statement of the list. -/
 @[expose] def Block.initsTyped (Typ : P.Expr → P.Ty → Prop) : List (Stmt P (CmdExt P)) → Prop
@@ -65,7 +64,7 @@ end
     `Typ`); other commands impose nothing. -/
 @[expose] def CmdExt.rhsTyped (Typ : P.Expr → P.Ty → Prop) (Γ : VarTyping P) : CmdExt P → Prop
   | .cmd (.init _ ty (.det e) _) => Typ e ty
-  | .cmd (.set x (.det e) _) => ∃ T, Γ x = some T ∧ Typ e T
+  | .cmd (.set loc (.det e) _) => ∀ x ∈ P.locVars loc, ∃ T, Γ x = some T ∧ Typ e T
   | _ => True
 
 /-- `Block.initsTyped` of a concatenation is that of its parts. -/
@@ -92,7 +91,6 @@ mutual
     Block.rhsTyped Typ Γ tss ∧ Block.rhsTyped Typ Γ ess
   | .loop _ _ _ body _ => Block.rhsTyped Typ Γ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.rhsTyped` over a list of statements, each checked with the definitions of the
     statements before it added to `Γ`. -/
@@ -117,7 +115,7 @@ end
 @[expose] def CmdExt.nondetGround (Ground : P.Ty → Prop) (N : P.Ident → Prop)
     (Γ : VarTyping P) : CmdExt P → Prop
   | .cmd (.init x ty rhs _) => (rhs.feeds N → N x) ∧ (N x → Ground ty)
-  | .cmd (.set x rhs _) => (rhs.feeds N → N x) ∧ (N x → ∃ T, Γ x = some T ∧ Ground T)
+  | .cmd (.set loc rhs _) => (rhs.feeds N → ∀ x ∈ P.locVars loc, N x) ∧ (∀ x ∈ P.locVars loc, N x → ∃ T, Γ x = some T ∧ Ground T)
   | _ => True
 
 mutual
@@ -135,7 +133,6 @@ mutual
   | .ite _ tss ess _ => Block.nondetGround Ground N Γ tss ∧ Block.nondetGround Ground N Γ ess
   | .loop _ _ _ body _ => Block.nondetGround Ground N Γ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.nondetGround` over a list of statements, each checked with the definitions of the
     statements before it added to `Γ`. -/

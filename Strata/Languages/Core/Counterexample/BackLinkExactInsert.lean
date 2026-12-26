@@ -70,15 +70,17 @@ public section
 
 variable {d : Nat}
 
-/-- An inserted command: an `assert` or `assume` whose label is reserved. -/
+/-- An inserted command: an `assert`, `check` or `assume` whose label is reserved. -/
 @[expose] def isExtraCmd (ext : String → Bool) : Cmd Expression → Bool
   | .assert l _ _ => ext l
+  | .check l _ _ => ext l
   | .assume l _ _ => ext l
-  | _ => false
+  | .cover .. | .init .. | .set .. => false
 
 /-- An event an inserted command emits. -/
 @[expose] def InsExtra (ext : String → Bool) : IEvent Expression → Prop
   | .assert a => ext a.label = true
+  | .check a => ext a.label = true
   | .assume a => ext a.label = true
   | .cover _ => False
 
@@ -104,8 +106,6 @@ inductive InsS (ext : String → Bool) : Statement → Statement → Prop where
       {b' b : List Statement} :
       InsL ext b' b → InsS ext (.loop g m' inv' b' md') (.loop g m inv b md)
   | exit (l : String) (md' md : MetaData Expression) : InsS ext (.exit l md') (.exit l md)
-  | typeDecl (d' d : TypeConstructor) (md' md : MetaData Expression) :
-      InsS ext (.typeDecl d' md') (.typeDecl d md)
 
 /-- Downstream statement list related to an upstream one: related statements, with
     inserted commands only downstream. -/
@@ -169,7 +169,7 @@ private theorem stepBaseCmdStore_relEq {K : RelCtx} (hK : K.Compat) (hO : K.free
     (c : Cmd Expression) :
     RelDom K (stepBaseCmdStore (m := ReplayM Expression) k F σ c)
       (stepBaseCmdStore (m := ReplayM Expression) m F σ c) Eq := by
-  cases c <;> simp only [stepBaseCmdStore]
+  cases c <;> simp only [stepBaseCmdStore, InterpMeter.evalE_unmetered]
   case init | set => with_reducible cel_relLoop (by with_unfolding_all exact ‹_›) rfl
   all_goals exact .bind (.forM_emit hK (.imp (fun _ _ h => h ▸ hER _)
     (.refl (fun _ => rfl) _))) (fun _ _ _ => .pure rfl) fun _ => by grows_tac
@@ -227,13 +227,14 @@ private theorem record_of_defs_nil {fr : ScopeFrame Expression} {c? : Option Com
     (h : ∀ c, c? = some c → CmdDefs.defs (P := Expression) c = []) : fr.record c? = fr := by
   obtain ⟨σ, _ | D⟩ := fr <;> cases c? <;> simp_all [ScopeFrame.record]
 
-/-- An inserted command (an `assert` or `assume` with a reserved label) defines no name. -/
+/-- An inserted command (an `assert`, `check` or `assume` with a reserved label) defines no
+    name. -/
 private theorem isExtraCmd_defs {ext : String → Bool} {c : Cmd Expression}
     (h : isExtraCmd ext c = true) :
     CmdDefs.defs (P := Expression) (CmdExt.cmd c : Command) = [] := by
   cases c <;> first | rfl | simp [isExtraCmd] at h
 
-/-- The downstream step of an inserted command (an `assert` or `assume` with a reserved
+/-- The downstream step of an inserted command (an `assert`, `check` or `assume` with a reserved
     label) emits one event only the downstream run emits (`K.Extra`) and changes nothing
     else, so it stutters relationally against the upstream list waiting after it, the
     configurations staying related by `InsC`. -/
@@ -246,8 +247,8 @@ private theorem stuttersRel_extra {K : RelCtx} (hK : K.Compat) {ext : String →
         (.seq (.stmt (.cmd (.cmd c)) env) ds)) (.stmts us env) := by
   cases c <;> simp only [isExtraCmd, Bool.false_eq_true] at hc
   all_goals
-    simp! only [replayStepCmd_cmd, stepBaseCmdStore_assert, stepBaseCmdStore_assume, bind_assoc,
-      pure_bind]
+    simp! only [replayStepCmd_cmd, stepBaseCmdStore_assert, stepBaseCmdStore_check,
+      stepBaseCmdStore_assume, bind_assoc, pure_bind]
     intro s' s hs
     simp only [rrun_emit_bind]
     split
@@ -284,7 +285,8 @@ private theorem ins_step {K : RelCtx} (hK : K.Compat) (hO : K.freeOracle = false
     case stmt h =>
       refine .inr ⟨nofun, ?_⟩
       cases h <;> (try cases ‹ExprOrNondet _›) <;>
-        simp only [stepInterp, replayStepCmd_cmd, resolveGuard, bind_assoc] <;> first
+        simp only [stepInterp, replayStepCmd_cmd, resolveGuard, InterpMeter.evalE_unmetered,
+              bind_assoc] <;> first
           | exact .bind (stepBaseCmdStore_relEq hK hO hER hkm _ _ _)
               (fun _ _ h => h ▸ .pure .terminal) fun _ => by grows_tac
           | exact .bind (.choose hK hO _ _ _ _) (fun _ _ h => by
@@ -385,8 +387,6 @@ inductive MeasS (ext : String → Bool) : Statement → Statement → Prop where
       ExprAvoids measFresh e → MeasL ext b' b →
       MeasS ext (.loop (.det e) m' inv' b' md') (.loop (.det e) m inv b md)
   | exit (l : String) (md' md : MetaData Expression) : MeasS ext (.exit l md') (.exit l md)
-  | typeDecl (d' d : TypeConstructor) (md' md : MetaData Expression) :
-      MeasS ext (.typeDecl d' md') (.typeDecl d md)
 
 /-- Downstream statement list related to an upstream one: related statements, with
     inserted commands and measure draws only downstream. -/
@@ -544,7 +544,7 @@ private theorem stepBaseCmdStore_relDet {K : RelCtx} (hK : K.Compat)
         (fun a b => StoreAgreeOutside fresh a.get b.get) :=
   cel_stepBaseCmdStore_rel hK hER hkm hF hσ hag c (.inl hnd) hc
 
-/-- The downstream step of an inserted command (an `assert` or `assume` with a reserved
+/-- The downstream step of an inserted command (an `assert`, `check` or `assume` with a reserved
     label) stutters (`StutRel`) and ends terminal in the same environment: its results
     satisfy every `P` that holds of `.terminal env'`. -/
 private theorem stutRel_extraCmd {K : RelCtx} (hK : K.Compat) {ext : String → Bool}
@@ -554,7 +554,7 @@ private theorem stutRel_extraCmd {K : RelCtx} (hK : K.Compat) {ext : String → 
     StutRel K (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k
       (.stmt (.cmd (.cmd c)) env')) P := by
   cases c <;> simp_all! only [Bool.false_eq_true, replayStepCmd_cmd, stepBaseCmdStore_assert,
-    stepBaseCmdStore_assume, bind_pure_comp, Functor.map_map] <;>
+    stepBaseCmdStore_check, stepBaseCmdStore_assume, bind_pure_comp, Functor.map_map] <;>
     exact .bind (.emit_extra hK (hX _ hc)) fun _ _ => .pure hP
 
 /-- The downstream step of a measure draw `init x := *` (`x` a reserved name) stutters
@@ -585,7 +585,7 @@ private theorem stutRel_snap {K : RelCtx} (hK : K.Compat)
     StutRel K (stepInterp (replayStepCmd (m := ReplayM Expression) π' d) k
       (.stmt (.cmd (.cmd (.init x ty (.det e) md))) env'))
       (fun c1 => ∃ env1, c1 = .terminal env1 ∧ MeasEnv env1 env) := by
-  simp only [stepInterp_stmt_cmd, replayStepCmd_cmd, stepBaseCmdStore]
+  simp only [stepInterp_stmt_cmd, replayStepCmd_cmd, stepBaseCmdStore, InterpMeter.evalE_unmetered]
   split <;> first
     | exact .bind (.throw _ _) fun _ h => absurd h id
     | split <;> (try split) <;> first
@@ -617,7 +617,8 @@ private theorem m_step {K : RelCtx} (hK : K.Compat) (hFree : K.freeOracle = true
   case stmt hs he =>
     refine .inr ⟨nofun, ?_⟩
     simp only [CfgWF] at hwf' hwf
-    cases hs <;> simp only [stepInterp, replayStepCmd_cmd, resolveGuard, he.1] <;> first
+    cases hs <;> simp only [stepInterp, replayStepCmd_cmd, resolveGuard,
+          InterpMeter.evalE_unmetered, he.1] <;> first
       | exact .bind (stepBaseCmdStore_relDet hK hER hkm hwf.1 hwf.2 he.2 _ ‹_› ‹_›)
           (fun _ _ h => .pure (.terminal ⟨rfl, h⟩)) fun _ => by grows_tac
       | cel_cmdArm ((evalBounded_agree hwf.1 hwf.2 he.2 ‹_› k).symm.trans ‹_›)
@@ -742,7 +743,6 @@ mutual
   | .ite g' t' f' _, .ite g t f _ => decide (g' = g) && insListB ext t' t && insListB ext f' f
   | .loop g' _ _ b' _, .loop g _ _ b _ => decide (g' = g) && insListB ext b' b
   | .exit l' _, .exit l _ => decide (l' = l)
-  | .typeDecl _ _, .typeDecl _ _ => true
   | _, _ => false
   termination_by s' => sizeOf s'
 
@@ -789,6 +789,7 @@ private theorem measAvoidsB_spec {e : Expression.Expr} (h : measAvoidsB e = true
   | .set x (.det e) _ => !decide (measFresh x) && measAvoidsB e
   | .set _ .nondet _ => false
   | .assert _ e _ => measAvoidsB e
+  | .check _ e _ => measAvoidsB e
   | .assume _ e _ => measAvoidsB e
   | .cover _ e _ => measAvoidsB e
 
@@ -820,7 +821,6 @@ mutual
   | .loop (.det e') _ _ b' _, .loop (.det e) _ _ b _ =>
     decide (e' = e) && measAvoidsB e && measListB ext b' b
   | .exit l' _, .exit l _ => decide (l' = l)
-  | .typeDecl _ _, .typeDecl _ _ => true
   | _, _ => false
   termination_by s' => sizeOf s'
 

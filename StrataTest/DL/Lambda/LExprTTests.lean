@@ -296,8 +296,8 @@ Each body mentions a free variable named `$__var0`, the first name the
 generator would pick for the bound variable. -/
 
 /-- The syntax tree `λ x. x == $__var0`. -/
-private def bodyMentionsGenName : LExpr TestParams.mono :=
-  .abs () "x" none (.eq () (.bvar () 0) (.fvar () ⟨"$__var0", ()⟩ none))
+private def bodyMentionsGenName : LExprM TestParams :=
+  .abs () "x" none (.eq () (.bvar () 0) (.read () ⟨"$__var0", ()⟩ none))
 
 -- With `$__var0` unbound, the program is ill-scoped and must be rejected: the
 -- generator skips `$__var0`, so the body's `$__var0` is not mistaken for the
@@ -322,7 +322,7 @@ private def bodyMentionsGenName : LExpr TestParams.mono :=
 #eval do let ans ← LExpr.resolve (T:=TestParams) LContext.default
                      (TEnv.default.updateContext { types := Strata.Util.HMaps.ofScopes [[("$__var0", t[int])]] })
                      (.quant () .all "x" none (LExpr.noTrigger ())
-                       (.eq () (.bvar () 0) (.fvar () ⟨"$__var0", ()⟩ none)))
+                       (.eq () (.bvar () 0) (.read () ⟨"$__var0", ()⟩ none)))
          return (LExprT.format $ ans.fst)
 
 -- Nested binders: when the inner binder is opened, the outer one is already a
@@ -333,8 +333,8 @@ private def bodyMentionsGenName : LExpr TestParams.mono :=
 #eval do let ans ← LExpr.resolve (T:=TestParams) LContext.default
                      (TEnv.default.updateContext { types := Strata.Util.HMaps.ofScopes [[("$__var0", t[int])]] })
                      (.abs () "x" (some mty[int]) (.abs () "y" (some mty[int])
-                       (.eq () (.eq () (.bvar () 1) (.fvar () ⟨"$__var0", ()⟩ none))
-                               (.eq () (.bvar () 0) (.fvar () ⟨"$__var0", ()⟩ none)))))
+                       (.eq () (.eq () (.bvar () 1) (.read () ⟨"$__var0", ()⟩ none))
+                               (.eq () (.bvar () 0) (.read () ⟨"$__var0", ()⟩ none)))))
          return (LExprT.format $ ans.fst)
 
 -- And for a quantifier where only the trigger mentions `$__var0`: the
@@ -343,18 +343,18 @@ private def bodyMentionsGenName : LExpr TestParams.mono :=
 #guard_msgs in
 #eval do let ans ← LExpr.resolve (T:=TestParams) LContext.default
                      (TEnv.default.updateContext { types := Strata.Util.HMaps.ofScopes [[("$__var0", t[int])]] })
-                     (.quant () .all "x" (some mty[int]) (.fvar () ⟨"$__var0", ()⟩ none)
+                     (.quant () .all "x" (some mty[int]) (.read () ⟨"$__var0", ()⟩ none)
                        (.eq () (.bvar () 0) (.bvar () 0)))
          return (format $ ans.fst.unresolved.freeVars.map (fun (x : TestParams.Identifier × Option LMonoTy) => x.1.name))
 
 /-- `n` nested quantifiers `∀ x : int. … ∀ x : int. x == x`. -/
-private def nestedQuants : Nat → LExpr TestParams.mono
+private def nestedQuants : Nat → LExprM TestParams
   | 0 => .eq () (.bvar () 0) (.bvar () 0)
   | n + 1 => .quant () .all "x" (some mty[int]) (LExpr.noTrigger ()) (nestedQuants n)
 
 /-- The resolved form of `nestedQuants n`: `n` quantifiers over `int` around a
     Boolean `%0 == %0`. -/
-private def isResolvedNestedQuants : Nat → LExprT TestParams.mono → Bool
+private def isResolvedNestedQuants : Nat → LExprTM TestParams → Bool
   | 0, .eq m (.bvar _ 0) (.bvar _ 0) => m.type == mty[bool]
   | n + 1, .quant _ .all _ (some ty) _ body => ty == mty[int] && isResolvedNestedQuants n body
   | _, _ => false

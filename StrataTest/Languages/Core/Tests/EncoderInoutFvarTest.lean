@@ -40,7 +40,7 @@ private def refProc : Procedure :=
   let p : Expression.Ident := "p"
   let (_, lhs_post_subst, _) := mkReturnSubst refProc [p] Env.init
   let ty := lhs_post_subst.head?.bind (fun (_, e) =>
-    match e with | .fvar _ _ ty => ty | _ => none)
+    match e with | .read _ _ ty => ty | _ => none)
   ty == some mty[Ref]
 
 end Tests

@@ -1734,8 +1734,8 @@ procedure declarations()
 ```
 
 One current restriction is worth knowing: a block used *as a value* should not contain a
-non-final loop, `return`, or `exit`. Keep control-flow constructs in blocks that are used in
-statement position.
+non-final loop, nor an `exit` to its own label, which leaves the block without a value. Keep
+such control flow in blocks that are used in statement position.
 
 ### Evaluation order
 
@@ -1985,10 +1985,13 @@ procedure whileLoop(n: int) returns (i: int)
 Invariants are optional as far as the grammar is concerned; they are what verification needs, and
 are covered under {ref "loop-invariants"}[*Loop invariants*].
 
-Keep the loop condition pure. An effectful condition is currently evaluated once before the loop
-rather than at every iteration, and a field access in it may evaluate its receiver more than once,
-or, when it stores, after the stored value, so that a check depending on the receiver's effect can
-verify wrongly. Hoist the effect yourself and update a plain variable in the body.
+Keep the loop condition pure. An effectful condition is evaluated before every test, but at the
+loop head and after the loop the verifier keeps only what the loop's invariants state about the
+variables the condition assigns, and nothing about the intermediate values it computes, which no
+invariant can name; an assertion that depends on them is not proved. A field access in it may
+evaluate its receiver more than once, or, when it stores, after the stored value, so that a check
+depending on the receiver's effect can verify wrongly. Hoist the effect yourself and update a plain
+variable in the body.
 
 ### For
 
@@ -2066,10 +2069,10 @@ procedure countUp() returns (i: int)
 };
 ```
 
-Because a `goto` can only target an enclosing block, the control flow stays reducible: the
-`RestructureGotos` pass lowers each block that some `goto` targets to a `while (true)` loop
-before translation to Core, so a front end that emits unstructured jumps — a bytecode front end,
-say — does not need to recover loops itself.
+The translation to Core makes each procedure body a control-flow graph whose loops are the
+blocks some `goto` jumps back to, so a front end that emits unstructured jumps — a bytecode front
+end, say — does not need to recover loops itself. A loop that can be entered other than through
+its first statement is rejected.
 
 ## Procedures, outputs, and calls
 
@@ -3157,6 +3160,19 @@ to fire whenever the term `P(x)` appears. Nothing calls `pLemma`.
 An `invokeOn` procedure may not declare outputs, because an output would be unbound in the
 resulting quantified fact.
 
+A trigger group that does not mention every variable its quantifier binds, that has a
+pattern that is a variable on its own, or that has `if`, `&&`, `||` or `==>` in a pattern
+(Laurel lowers each to an `if`), is dropped before the program reaches the SMT solver,
+which then picks its own instantiations. In `forall(i: int) => forall(j: int) { P(i) } => ...`
+the inner trigger also serves the outer quantifier, so it must mention both `i` and `j`.
+
+The trigger of an `invokeOn` lemma has to mention every variable of the quantified fact, and the
+fact quantifies over more than the parameters. It also quantifies over each global the procedure
+reads. If the procedure reads a field of an object, as `c#value` does, it quantifies over the heap
+too, and a trigger mentions the heap only through a field read. For a procedure that reads
+`c#value`, then, `invokeOn P(c#value)` is kept, and `invokeOn R(c)`, for a predicate `R` on
+the object, is dropped, because the pattern `R(c)` never mentions the heap.
+
 ## Termination checking
 
 To be designed..
@@ -3286,7 +3302,8 @@ procedure uninitialized()
 When a quantifier binds a variable of constrained type, the constraint is
 injected into the body so the bound variable ranges only over values of the
 type. For `forall` the constraint becomes an antecedent; for `exists` it becomes
-a conjunct.
+a conjunct. A constraint that reads the heap is read in the heap at the
+quantifier, so a write can take a value of the type out of the range.
 
 ```laurel
 constrained nat = x: int where x >= 0 witness 0
@@ -4147,9 +4164,9 @@ These parse and resolve, so nothing warns you early, and they fail or misbehave 
 - `new` should be used only with composites, even though the resolver also accepts datatypes.
 - A composite field whose type is a generic datatype instantiation is rejected, because the heap
   representation cannot distinguish instantiations.
-- A generic composite's field is one field for all its instantiations, and references at two
-  instantiations are not assumed to be different objects: for parameters `x: Box<int>` and
-  `y: Box<bool>`, writing `y#item` may change `x#item`, even where no composite extends both.
+- A generic composite's field is one field for all its instantiations. Parameters at two
+  instantiations that no composite extends together, such as `x: Box<int>` and `y: Box<bool>`,
+  are known to be different objects only in a procedure that reads or writes the heap.
 - A constraint is not assumed for a field two instantiations declare at different types: `item`
   of a `new Box<int8>` is not known to be an `int8` once `Box` is used at another type anywhere,
   even by an uncalled generic procedure.
@@ -4157,9 +4174,10 @@ These parse and resolve, so nothing warns you early, and they fail or misbehave 
   shapes; `opaque` is the robust choice for imperative code.
 - Passing too *few* arguments to a procedure is not currently diagnosed, while passing too many
   is. Always pass exactly the declared number.
-- Effects in a loop condition, control flow in a block used as a value, and `assert`/`assume` in
-  the right-hand side of a short-circuit operator all misbehave; each is described where the
-  construct itself is, under {ref "execution"}[*Execution*].
+- Effects in a loop condition are verified imprecisely; a non-final loop or an `exit` to its own
+  label in a block used as a value, and `assert`/`assume` in the right-hand side of a
+  short-circuit operator, misbehave. Each is described where the construct itself is, under
+  {ref "execution"}[*Execution*].
 - Do not shadow a procedure input or output name inside a contract quantifier: the passes that
   rewrite `old` and outputs match on identifier text, so shadowing can silently change the
   formula.

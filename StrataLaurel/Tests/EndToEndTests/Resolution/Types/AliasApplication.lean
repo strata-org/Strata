@@ -43,7 +43,7 @@ procedure aliasWrongArity()
 //       ^^^^^^^^^^^ error: 'MyPair' expects 2 type argument(s) but 1 were provided
 //                      ^^^^^^^^^^^^^^^ error: expected 'MyPair<int>', got 'TotalMap K bool'
 //                      ^^^^^^^^^^^^^^^ error: cannot infer type argument 'K' of 'mapConst': the expected type does not determine it either; annotate with a concrete instantiation
-  assert true
+  check true
 };
 #end
 
@@ -68,7 +68,7 @@ procedure cyclicAlias()
 {
   var x: A<int> := 0;
 //                 ^ error: expected 'A<int>', got 'int'
-  assert true
+  check true
 };
 #end
 
@@ -93,6 +93,6 @@ procedure aliasWrongArgument()
   var x: Box<bool> := new Box<bool>;
   var g: int := take(x);
 //                   ^ error: expected 'Foo<int>', got 'Box<bool>'
-  assert g == 0
+  check g == 0
 };
 #end

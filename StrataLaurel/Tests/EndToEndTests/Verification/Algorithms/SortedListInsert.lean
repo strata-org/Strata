@@ -53,17 +53,15 @@ procedure insert(nx: Sequence<int>, val: Sequence<int>, head: int, len: int, v: 
 // desired: verifies
       invariant 1 <= steps
       invariant steps <= len
-//              ^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
 // desired: verifies
       invariant 0 <= cur
-//              ^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: verifies
       invariant cur < seqLength(nx)
-//              ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: verifies
       invariant seqSelect(val, cur) < v
-//              ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     {
       cur := seqSelect(nx, cur);
       steps := steps + 1
@@ -120,13 +118,13 @@ procedure insert(nx: Sequence<int>, val: Sequence<int>, head: int, len: int, v: 
 // desired: error: precondition does not hold
       invariant 1 <= steps
       invariant steps <= len
-//              ^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
       invariant 0 <= cur
-//              ^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^ error: loop invariant 2 maintained could not be proved
       invariant cur < seqLength(nx)
-//              ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
       invariant seqSelect(val, cur) < v
-//              ^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//              ^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
     {
       cur := seqSelect(nx, cur);
       steps := steps + 1

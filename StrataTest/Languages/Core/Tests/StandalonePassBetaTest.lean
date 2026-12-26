@@ -21,8 +21,8 @@ namespace StandalonePassBetaTest
 open Core Lambda Imperative ObligationProgramTestUtils
 
 def intToInt : LMonoTy := .arrow .int .int
-def g : Expression.Expr := .fvar Core.valueLoc (id' "g") (some .bool)
-def f : Expression.Expr := .fvar Core.valueLoc (id' "f") (some intToInt)
+def g : Expression.Expr := .read Core.valueLoc (id' "g") (some .bool)
+def f : Expression.Expr := .read Core.valueLoc (id' "f") (some intToInt)
 def idFn : Expression.Expr := .abs Core.valueLoc "x" (some .int) (.bvar Core.valueLoc 0)
 
 /-- `havoc g; f := ite(g, λ x. x, λ x. x); assume g; assert f(1) == 1`. -/

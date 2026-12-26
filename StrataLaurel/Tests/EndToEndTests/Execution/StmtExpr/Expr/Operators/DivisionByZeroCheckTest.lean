@@ -28,7 +28,7 @@ procedure safeDivision()
   var x: int := 10;
   var y: int := 2;
   var z: int := x / y;
-  assert z == 5
+  check z == 5
 };
 
 procedure pureDiv(x: int, y: int): int
@@ -42,7 +42,7 @@ procedure callPureDivSafe()
   opaque
 {
   var z: int := pureDiv(10, 2);
-  assert z == 5
+  check z == 5
 };
 #end
 

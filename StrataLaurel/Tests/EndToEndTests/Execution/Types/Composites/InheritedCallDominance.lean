@@ -24,7 +24,7 @@ procedure go(d: D1)
   opaque
 {
   var x: int := d#m();
-  assert x == 7
+  check x == 7
 };
 
 procedure runAll() entry
@@ -58,7 +58,7 @@ procedure go(c: C2b)
 {
   var x: int := c#m();
 //              ^^^^^ error: call to 'm' is ambiguous: 'C2b' inherits it from the unrelated types A2, R2b
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -85,7 +85,7 @@ procedure go(z: Z3)
 {
   var x: int := z#m();
 //              ^^^^^ error: call to 'm' is ambiguous: 'Z3' inherits it from the unrelated types P3, Q3
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -105,7 +105,7 @@ procedure go(a: A4b)
 {
   var x: int := a#nope();
 //              ^^^^^^^^ error: Resolution failed: 'A4b$nope' is not defined
-  assert x == 1
+  check x == 1
 };
 #end
 
@@ -155,7 +155,7 @@ procedure go(t: T5)
 {
   var x: int := t#m();
 //              ^^^^^ error: call to 'm' is ambiguous: 'T5' inherits it from the unrelated types A5, B5, C5d; declare 'm' on 'T5'
-  assert x == 999
+  check x == 999
 };
 #end
 
@@ -189,7 +189,7 @@ procedure go(t: T6)
 {
   var x: int := t#m();
 //              ^^^^^ error: call to 'm' is ambiguous: 'T6' inherits it from the unrelated types B6, C6; declare 'm' on 'T6'
-  assert x == 999
+  check x == 999
 };
 #end
 
@@ -224,6 +224,6 @@ procedure go(t: Tc)
 {
   var x: int := t#m();
 //              ^^^^^ error: call to 'm' is ambiguous: 'Tc' inherits it from the unrelated types Ac, Bc, Cc; declare 'm' on 'Tc'
-  assert x == 999
+  check x == 999
 };
 #end

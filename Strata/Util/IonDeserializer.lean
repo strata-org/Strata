@@ -239,9 +239,20 @@ private meta def mkIndexRead (fieldType : Expr) (idx : Nat) :
   let idxLit := quote idx
   let valExpr ← `(_iv)
   let readExpr ← mkValueRead fieldType valExpr
-  `(if h : $(idxLit) < args.size
-    then (fun _iv => $readExpr) args[$(idxLit)]
-    else .error f!"Missing argument at index {$(idxLit)}")
+  -- A constructor argument declared with a default (`(x : T := d)`) is optional on the wire: a
+  -- missing argument reads as `d`, its meaning when an older writer omits it
+  -- (`IonWireDefaultsTest` lists these arguments). A default that mentions an earlier argument
+  -- or a type parameter is not: `getCtorFieldTypes` replaces those by `Sort 0`, so `d` would not
+  -- elaborate, and such an argument stays required.
+  if fieldType.isOptParam && (fieldType.appArg!.find? (· == mkSort Level.zero)).isNone then
+    let dflt ← PrettyPrinter.delab fieldType.appArg!
+    `(if h : $(idxLit) < args.size
+      then (fun _iv => $readExpr) args[$(idxLit)]
+      else .ok $dflt)
+  else
+    `(if h : $(idxLit) < args.size
+      then (fun _iv => $readExpr) args[$(idxLit)]
+      else .error f!"Missing argument at index {$(idxLit)}")
 
 private meta def getCtorFieldTypes (env : Environment) (ctorName : Name)
     (typeArgs : Array Expr := #[]) : TermElabM (Nat × Nat × Array Expr) := do

@@ -21,7 +21,7 @@ spec {
   ensures mArg[kArg] == 0;
 }
 {
-  assert [a]: mArg[kArg] == 0;
+  check [a]: mArg[kArg] == 0;
   res := mArg[kArg];
 };
 #end

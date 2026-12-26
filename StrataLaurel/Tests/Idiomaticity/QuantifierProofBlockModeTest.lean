@@ -61,7 +61,7 @@ info: procedure proofProcedure$asFunction()
 procedure proofProcedure()
   opaque
 {
-  assert {
+  check {
     var $proof_0: bool;
     if $proof_0
       then {
@@ -85,7 +85,7 @@ program Laurel;
 procedure proofProcedure()
   opaque
 {
-  assert forall(x: bool) => { assume x; x }
+  check forall(x: bool) => { assume x; x }
 };
 #end
 
@@ -101,7 +101,7 @@ info: procedure plainQuantifier$asFunction()
 procedure plainQuantifier()
   opaque
 {
-  assert forall(x: bool) => x
+  check forall(x: bool) => x
 };
 -/
 #guard_msgs in
@@ -111,7 +111,7 @@ program Laurel;
 procedure plainQuantifier()
   opaque
 {
-  assert forall(x: bool) => x
+  check forall(x: bool) => x
 };
 #end
 
@@ -123,7 +123,7 @@ info: procedure proofProcedure$asFunction()
 procedure proofProcedure()
   opaque
 {
-  assert forall(x: bool) => {
+  check forall(x: bool) => {
     x
   }
 };
@@ -135,7 +135,7 @@ program Laurel;
 procedure proofProcedure()
   opaque
 {
-  assert forall(x: bool) => { assume x; x }
+  check forall(x: bool) => { assume x; x }
 };
 #end
 
@@ -154,7 +154,7 @@ info: procedure nested$asFunction()
 procedure nested()
   opaque
 {
-  assert {
+  check {
     var $proof_0: bool;
     if $proof_0
       then {
@@ -192,7 +192,7 @@ program Laurel;
 procedure nested()
   opaque
 {
-  assert forall(x: bool) => {
+  check forall(x: bool) => {
     assume forall(y: bool) => { assume y; x };
     x
   }

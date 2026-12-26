@@ -44,7 +44,7 @@ program Core;
 procedure Test(x : int)
 {
   if (int.gt(x, 0)) {
-    assert [guarded_nonneg]: (int.ge(x, 0));
+    check [guarded_nonneg]: (int.ge(x, 0));
   }
 };
 #end
@@ -82,7 +82,7 @@ def unguardedPgm :=
 program Core;
 procedure Test(x : int)
 {
-  assert [unguarded_nonneg]: (int.ge(x, 0));
+  check [unguarded_nonneg]: (int.ge(x, 0));
 };
 #end
 
@@ -106,8 +106,8 @@ def twoAssertPgm :=
 program Core;
 procedure Test(x : int)
 {
-  assert [trivially_true]: (int.ge(x, x));
-  assert [bogus_nonzero]: (int.gt(x, 0));
+  check [trivially_true]: (int.ge(x, x));
+  check [bogus_nonzero]: (int.gt(x, 0));
 };
 #end
 
@@ -137,7 +137,7 @@ procedure Test(x : int, y : int)
 {
   if (int.gt(x, 0)) {
     if (int.gt(y, 0)) {
-      assert [both_pos_sum_pos]: (int.gt(int.add(x, y), 0));
+      check [both_pos_sum_pos]: (int.gt(int.add(x, y), 0));
     }
   }
 };
@@ -163,7 +163,7 @@ program Core;
 procedure Test(x : int)
 {
   assume [x_big]: (int.gt(x, 5));
-  assert [x_pos]: (int.gt(x, 0));
+  check [x_pos]: (int.gt(x, 0));
 };
 #end
 
@@ -214,8 +214,8 @@ spec {
   var i : int;
   i := 0;
   // establish invariant 0 <= i <= n on entry
-  assert [entry_inv_lo]: (int.ge(i, 0));
-  assert [entry_inv_hi]: (int.le(i, n));
+  check [entry_inv_lo]: (int.ge(i, 0));
+  check [entry_inv_hi]: (int.le(i, n));
   // arbitrary iteration: havoc i, assume invariant and guard, run body once
   havoc i;
   assume [iter_inv_lo]: (int.ge(i, 0));
@@ -223,8 +223,8 @@ spec {
   assume [iter_guard]: (int.lt(i, n));
   i := int.add(i, 1);
   // the iteration must preserve the invariant
-  assert [maintain_inv_lo]: (int.ge(i, 0));
-  assert [maintain_inv_hi]: (int.le(i, n));
+  check [maintain_inv_lo]: (int.ge(i, 0));
+  check [maintain_inv_hi]: (int.le(i, n));
 };
 #end
 
@@ -312,7 +312,7 @@ program Core;
 procedure Test(b : bool)
 {
   assume [assume_b]: (b);
-  assert [assert_b]: (b);
+  check [assert_b]: (b);
 };
 #end
 
@@ -353,7 +353,7 @@ procedure Counted(n : int)
   while (int.lt(i, n)) invariant (int.ge(i, 0)) {
     i := int.add(i, 1);
   }
-  assert [done]: (int.ge(i, 0));
+  check [done]: (int.ge(i, 0));
 };
 procedure NoInvariant(n : int)
 {
@@ -361,8 +361,8 @@ procedure NoInvariant(n : int)
   while (int.lt(i, n)) {
     i := int.add(i, 1);
   }
-  assert [after]: (int.ge(i, 0));
-  assert [after_bad]: (int.gt(i, 5));
+  check [after]: (int.ge(i, 0));
+  check [after_bad]: (int.gt(i, 5));
 };
 #end
 
@@ -619,12 +619,12 @@ program Core;
 procedure A(x : int)
 {
   assume [a_pos]: (int.gt(x, 0));
-  assert [a_nonneg]: (int.ge(x, 0));
+  check [a_nonneg]: (int.ge(x, 0));
 };
 procedure B(x : int)
 {
   assume [b_neg]: (int.lt(x, 0));
-  assert [b_nonpos]: (int.le(x, 0));
+  check [b_nonpos]: (int.le(x, 0));
 };
 #end
 
@@ -657,7 +657,7 @@ spec {
   free ensures [g_small]: (int.lt(g, 100));
 }
 {
-  assert [g_gt_10]: (int.gt(g, 10));
+  check [g_gt_10]: (int.gt(g, 10));
 };
 #end
 
@@ -737,7 +737,7 @@ cfg entry {
   small: {
     call Inc(a, out m);
     call Inc(m, out m);
-    assert [small_m]: (m == int.add(a, 2));
+    check [small_m]: (m == int.add(a, 2));
     goto done;
   }
   done: {
@@ -840,7 +840,7 @@ procedure S(x : int)
     cover [reach_pos]: (int.gt(x, 5));
     cover [unreach]: (int.lt(x, 0));
   }
-  assert [triv]: (x == x);
+  check [triv]: (x == x);
 };
 #end
 
@@ -1042,7 +1042,7 @@ def funcPgm :=
 #strata
 program Core;
 function inc(x : int) : int { int.add(x, 1) }
-procedure P(x : int) { assert [inc_gt]: (int.gt(inc(x), x)); };
+procedure P(x : int) { check [inc_gt]: (int.gt(inc(x), x)); };
 #end
 
 /--
@@ -1059,7 +1059,7 @@ def axiomPgm :=
 program Core;
 function g(x : int) : int;
 axiom [g_pos]: (forall x : int :: int.gt(g(x), 0));
-procedure P(x : int) { assert [g_gt]: (int.gt(g(x), 0)); };
+procedure P(x : int) { check [g_gt]: (int.gt(g(x), 0)); };
 #end
 
 /--
@@ -1076,7 +1076,7 @@ def lemmaPgm :=
 #strata
 program Core;
 lemma [bad]: (forall x : int :: int.gt(x, 0));
-procedure P(x : int) { assert [t]: (true); };
+procedure P(x : int) { check [t]: (true); };
 #end
 
 /--
@@ -1144,7 +1144,7 @@ procedure P(x : int, out y : int)
   if (int.gt(x, 38)) { y := int.add(y, 1); }
   if (int.gt(x, 39)) { y := int.add(y, 1); }
   if (int.gt(x, 40)) { y := int.add(y, 1); }
-  assert [done]: (int.ge(y, 0));
+  check [done]: (int.ge(y, 0));
 };
 #end
 
@@ -1183,26 +1183,26 @@ procedure Reach(x : int, out y : int)
 {
   if (int.gt(x, 0)) {
     assume [never]: (int.lt(x, 0));
-    assert [dead_assert]: (x == 5);
+    check [dead_assert]: (x == 5);
     cover [dead_cover]: (x == 5);
   } else {
     y := int.sub(0, x);
-    assert [live_maybe]: (y == 3);
+    check [live_maybe]: (y == 3);
   }
 };
 procedure JoinDead(x : int, out y : int)
 {
   if (int.gt(x, 0)) { y := 1; } else { y := 2; }
   assume [three]: (y == 3);
-  assert [join_dead]: (x == 7);
+  check [join_dead]: (x == 7);
   cover [join_dead_cover]: (x == 7);
 };
 procedure Indep(x : int)
 spec { requires (x != 0); }
 {
-  assert [is_one]: (x == 1);
-  assert [is_two]: (x == 2);
-  assert [not_seven]: (x != 7);
+  check [is_one]: (x == 1);
+  check [is_two]: (x == 2);
+  check [not_seven]: (x != 7);
 };
 #end
 

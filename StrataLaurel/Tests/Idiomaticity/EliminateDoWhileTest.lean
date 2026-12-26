@@ -34,7 +34,7 @@ info: procedure basic()
         then exit $dowhile_exit_0
     }
   }$dowhile_exit_0;
-  assert x == 3
+  check x == 3
 };
 -/
 #guard_msgs in
@@ -49,7 +49,7 @@ procedure basic()
     x := x + 1
   } while(x < 3)
     invariant 0 <= x && x <= 2;
-  assert x == 3
+  check x == 3
 };
 #end
 
@@ -80,7 +80,7 @@ info: procedure nested()
         then exit $dowhile_exit_1
     }
   }$dowhile_exit_1;
-  assert x == 3
+  check x == 3
 };
 -/
 #guard_msgs in
@@ -100,6 +100,6 @@ procedure nested()
     x := x + 1
   } while(x < 3)
     invariant 0 <= x;
-  assert x == 3
+  check x == 3
 };
 #end

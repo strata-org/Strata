@@ -78,8 +78,8 @@ procedure preconditionStillChecked() opaque {
 };
 procedure throughAnIf(c: bool, d: D) opaque { var x := D..ref!(if c then d else mk()) };
 procedure comparedThroughAnIf(c: bool, ct: Cat) opaque {
-  assert ct == (if c then ct else mk())
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check ct == (if c then ct else mk())
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -110,6 +110,6 @@ its callee's type parameters as unknown, here through the callee's `throws`. -/
 #strata
 program Laurel;
 procedure g<T>(x: T) returns (r: T) throws (e: T) opaque;
-procedure p() opaque { try { var y: int := g(<?>) } catch c { assert true } };
-//                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: the `catch` binding of this `try` cannot be typed: the body throws a value of unknown type
+procedure p() opaque { try { var y: int := g(<?>) } catch c { check true } };
+//                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: the `catch` binding of this `try` cannot be typed: the body throws a value of unknown type
 #end

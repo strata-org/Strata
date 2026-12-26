@@ -36,7 +36,7 @@ procedure maximum(a: Sequence<int>) returns (r: int)
     invariant i <= seqLength(a)
     invariant boundsBelow(a, m, i)
     invariant occursBelow(a, m, i)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 on entry could not be proved
 // desired: verifies
   {
     if seqSelect(a, i) > m then { m := seqSelect(a, i) };
@@ -73,10 +73,10 @@ procedure maximum(a: Sequence<int>) returns (r: int)
     invariant 1 <= i
     invariant i <= seqLength(a)
     invariant boundsBelow(a, m, i)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 2 maintained could not be proved
 // desired: error: assertion does not hold
     invariant occursBelow(a, m, i)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 on entry could not be proved
   {
     if seqSelect(a, i) < m then { m := seqSelect(a, i) };
     i := i + 1

@@ -20,8 +20,8 @@ open Strata
 
 /--
 info: procedure deadDivision (x : int, y : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -31,7 +31,7 @@ cfg $heapEntry {
     goto $start;
   }
   $start: {
-    assert [pre_0]: !(y == 0);
+    check [pre_0]: !(y == 0);
     goto $return;
   }
   $return: {
@@ -39,8 +39,8 @@ cfg $heapEntry {
   }
 };
 procedure overwrittenModulus (x : int, y : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -50,7 +50,7 @@ cfg $heapEntry {
     goto $start;
   }
   $start: {
-    assert [pre_3]: !(y == 0);
+    check [pre_3]: !(y == 0);
     goto $return;
   }
   $return: {
@@ -58,8 +58,8 @@ cfg $heapEntry {
   }
 };
 procedure guardedDivision (x : int, y : int)
-cfg $heapEntry {
-  $heapEntry: {
+cfg $heap$entry {
+  $heap$entry: {
     goto $exnEntry;
   }
   $exnEntry: {
@@ -72,7 +72,7 @@ cfg $heapEntry {
     branch (!(y == 0)) goto $then$6 else goto $else$7;
   }
   $then$6: {
-    assert [pre_9]: !(y == 0);
+    check [pre_9]: !(y == 0);
     goto $endif$8;
   }
   $else$7: {

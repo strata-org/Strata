@@ -62,7 +62,7 @@ procedure h(i : bool, inout j : bool, k : bool) {
   var $__callElimTmp_arg_2 : bool := k;
   var $__callElimTmp_j_3 : bool := j;
   var $__callElimTmp_b_4 : bool := b;
-  assert [$__callElimAssert_f_requires_0_5]: ($__callElimTmp_arg_0 == (!$__callElimTmp_arg_2));
+  check [$__callElimAssert_f_requires_0_5]: ($__callElimTmp_arg_0 == (!$__callElimTmp_arg_2));
   assume [$__callElimPre_f_requires_0_5]: ($__callElimTmp_arg_0 == (!$__callElimTmp_arg_2));
   havoc j;
   havoc b;
@@ -105,7 +105,7 @@ procedure h(i : bool, inout j : bool, k : bool, l : bool) {
   var $__callElimTmp_j_5 : bool := j;
   var $__callElimTmp_b_6 : bool := b;
   var $__callElimOld_j_7 : bool := j;
-  assert [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
+  check [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   assume [$__callElimPre_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   havoc j;
   havoc b;
@@ -148,7 +148,7 @@ procedure h(i : bool, inout j : bool, k : bool, l : bool) {
   var $__callElimTmp_j_5 : bool := j;
   var $__callElimTmp_b_6 : bool := b;
   var $__callElimOld_j_7 : bool := j;
-  assert [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
+  check [$__callElimAssert_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   assume [$__callElimPre_f_requires_0_8]: $__callElimTmp_arg_0 == !$__callElimTmp_arg_3;
   havoc j;
   havoc b;
@@ -190,7 +190,7 @@ procedure h(inout j : bool, k : bool) {
   var $__callElimTmp_j_3 : bool := j;
   var $__callElimTmp_b_4 : bool := b;
   assume [$__callElimPre_f_requires_0_5]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_1);
-  assert [$__callElimAssert_f_requires_1_6]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_0);
+  check [$__callElimAssert_f_requires_1_6]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_0);
   assume [$__callElimPre_f_requires_1_6]: ($__callElimTmp_arg_2 == $__callElimTmp_arg_0);
   havoc j;
   havoc b;
@@ -226,10 +226,10 @@ end CallElimExamples
 
 /-! ## Temporaries avoid the program's variable names
 
-`h` declares a variable with the name each kind of temporary would get: `$__callElimTmp_arg_0`
-for the first argument, `$__callElimTmp_j_3` for the output `j`, and, after the call,
-`$__callElimOld_j_6` for `old j`. Each temporary takes the next name the program does not
-declare, so no `init` of a temporary overwrites a program variable. -/
+`h` declares variables named like the temporaries under `$__callElim`: `$__callElimTmp_arg_0`,
+`$__callElimTmp_j_3` and, after the call, `$__callElimOld_j_6`. The temporaries are named under
+`CallElim.chosenPrefix`, here `$__callElim_`, which no name of the program starts with, so no
+`init` of a temporary overwrites a program variable. -/
 section CallElimFreshTemporaries
 
 def CallElimTestTakenNames :=
@@ -262,15 +262,15 @@ procedure h (inout j : int)
   var $__callElimTmp_arg_0 : int := 5;
   var $__callElimTmp_j_3 : int := 6;
   var b : int;
-  var $__callElimTmp_arg_1 : int := 7;
-  var $__callElimTmp_arg_2 : int := j;
-  var $__callElimTmp_j_4 : int := j;
-  var $__callElimTmp_b_5 : int := b;
-  var $__callElimOld_j_7 : int := j;
+  var $__callElim_Tmp_arg_0 : int := 7;
+  var $__callElim_Tmp_arg_1 : int := j;
+  var $__callElim_Tmp_j_2 : int := j;
+  var $__callElim_Tmp_b_3 : int := b;
+  var $__callElim_Old_j_4 : int := j;
   havoc j;
   havoc b;
-  assume [$__callElimPost_f_ensures_0_8]: b == $__callElimTmp_arg_1;
-  assume [$__callElimPost_f_ensures_1_9]: j == $__callElimOld_j_7;
+  assume [$__callElimPost_f_ensures_0_5]: b == $__callElim_Tmp_arg_0;
+  assume [$__callElimPost_f_ensures_1_6]: j == $__callElim_Old_j_4;
   var $__callElimOld_j_6 : int := 7;
 };
 -/
@@ -374,7 +374,7 @@ spec {
 procedure Caller (t : Sequence (Sequence int))
 {
   var $__callElimTmp_arg_0 : Sequence (Sequence int) := t;
-  assert [$__callElimAssert_p_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_p_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_p_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -439,7 +439,7 @@ spec {
 };
 procedure Caller ()
 {
-  assert [$__callElimAssert_q_requires_0_1]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_q_requires_0_1]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_q_requires_0_1]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -461,9 +461,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -484,7 +484,7 @@ spec {
 };
 procedure Caller ()
 {
-  assert [$__callElimAssert_q_requires_0_0]: forall y : int :: y == y;
+  check [$__callElimAssert_q_requires_0_0]: forall y : int :: y == y;
   assume [$__callElimPre_q_requires_0_0]: forall y : int :: y == y;
 };
 -/
@@ -521,7 +521,7 @@ spec {
 procedure P<b> (y : b)
 {
   var $__callElimTmp_arg_0 : b := y;
-  assert [$__callElimAssert_q_requires_0_1]: forall y : b :: y == y;
+  check [$__callElimAssert_q_requires_0_1]: forall y : b :: y == y;
   assume [$__callElimPre_q_requires_0_1]: forall y : b :: y == y;
 };
 -/
@@ -545,7 +545,7 @@ type $__opaque_P_b_1;
 procedure P (y : $__opaque_P_b_1)
 {
   var $__callElimTmp_arg_0 : $__opaque_P_b_1 := y;
-  assert [$__callElimAssert_q_requires_0_1]: forall y : $__opaque_P_b_1 :: y == y;
+  check [$__callElimAssert_q_requires_0_1]: forall y : $__opaque_P_b_1 :: y == y;
   assume [$__callElimPre_q_requires_0_1]: forall y : $__opaque_P_b_1 :: y == y;
 };
 -/
@@ -573,9 +573,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -602,7 +602,7 @@ procedure Caller ()
 {
   var s : (Sequence $__ty0);
   var $__callElimTmp_arg_0 : Sequence int := s;
-  assert [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -636,7 +636,7 @@ procedure Caller ()
   var s : $__ty0;
   var $__callElimTmp_arg_0 : int := s;
   var $__callElimTmp_arg_1 : int := s;
-  assert [$__callElimAssert_Both_requires_0_2]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_Both_requires_0_2]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_Both_requires_0_2]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -663,7 +663,7 @@ procedure Caller ()
   var s : $__ty0;
   var $__callElimTmp_arg_1 : int := s;
   var $__callElimTmp_arg_2 : $__cety_0 := s;
-  assert [$__callElimAssert_Both_requires_0_3]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_Both_requires_0_3]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_Both_requires_0_3]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
 };
 -/
@@ -700,9 +700,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -762,7 +762,7 @@ procedure Caller ()
 {
   var s : (Sequence $__callty0);
   var $__callElimTmp_arg_0 : Sequence int := s;
-  assert [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
+  check [$__callElimAssert_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
   assume [$__callElimPre_Take_requires_0_1]: $__callElimTmp_arg_0 == $__callElimTmp_arg_0;
 };
 -/
@@ -814,9 +814,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_1 : int := 7;
-  assert [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
+  check [$__callElimAssert_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
   assume [$__callElimPre_r_requires_0_2]: $__callElimTmp_arg_1 == $__callElimTmp_arg_1;
-  assert [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
+  check [$__callElimAssert_r_requires_1_3]: forall y : $__cety_0 :: y == y;
   assume [$__callElimPre_r_requires_1_3]: forall y : $__cety_0 :: y == y;
 };
 -/
@@ -842,9 +842,9 @@ spec {
 procedure Caller ()
 {
   var $__callElimTmp_arg_2 : $__cety_0 := int.neg(7);
-  assert [$__callElimAssert_r_requires_0_3]: $__callElimTmp_arg_2 == $__callElimTmp_arg_2;
+  check [$__callElimAssert_r_requires_0_3]: $__callElimTmp_arg_2 == $__callElimTmp_arg_2;
   assume [$__callElimPre_r_requires_0_3]: $__callElimTmp_arg_2 == $__callElimTmp_arg_2;
-  assert [$__callElimAssert_r_requires_1_4]: forall y : $__cety_1 :: y == y;
+  check [$__callElimAssert_r_requires_1_4]: forall y : $__cety_1 :: y == y;
   assume [$__callElimPre_r_requires_1_4]: forall y : $__cety_1 :: y == y;
 };
 -/
@@ -909,8 +909,10 @@ end CallInstanceTests
 
 A program may declare a type named like the opaque type call elimination gives a callee type
 parameter that the call does not determine. Here the axiom makes `$__cety_0` a singleton, under
-which the precondition of `Q` holds, so the precondition must be checked at another type. The
-checker rejects such a call, so the pass is run directly on the unchecked program. -/
+which the precondition of `Q` holds, so the precondition must be checked at another type: the
+opaque type is named under `CallElim.chosenTyPrefix`, here `$__cety__`, which no type name of
+the program starts with. The checker rejects such a call, so the pass is run directly on the
+unchecked program. -/
 section CallInstanceAvoidsTypeNames
 open Core.CallFixtures Core.TestUtil
 
@@ -920,7 +922,7 @@ def capturedCallTypePgm : Program :=
 /--
 info: program Core;
 
-type $__cety_1;
+type $__cety___0;
 type $__cety_0;
 axiom [one]: forall x : $__cety_0 :: forall y : $__cety_0 :: x == y;
 procedure Q<a> ()
@@ -931,11 +933,13 @@ spec {
 };
 procedure P ()
 {
-  assert [$__callElimAssert_Q_requires_0_2]: forall x : $__cety_1 :: forall y : $__cety_1 :: x == y;
-  assume [$__callElimPre_Q_requires_0_2]: forall x : $__cety_1 :: forall y : $__cety_1 :: x == y;
+  check [$__callElimAssert_Q_requires_0_1]: forall x : $__cety___0 :: forall y : $__cety___0 :: x
+  == y;
+  assume [$__callElimPre_Q_requires_0_1]: forall x : $__cety___0 :: forall y : $__cety___0 :: x ==
+  y;
 };
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval IO.println (toString (callElim capturedCallTypePgm).stripMetaData)
 
 /--
@@ -946,27 +950,6 @@ parameters
 #eval match Core.typeCheck .quiet capturedCallTypePgm with
   | .ok p => IO.println (toString (callElim p).stripMetaData)
   | .error e => IO.println e.message
-
-/-- A type declared inside a procedure body is avoided as well. Here the assumption makes the
-    local `$__cety_0` a singleton, so the precondition of `Q` must be checked at another type. -/
-def capturedLocalCallTypePgm : Program :=
-  capturedLocalTypeProg "$__cety_0" [singletonAll (tv "a")] []
-
--- The printed program cannot be shown with `#guard_msgs`: the local type declaration has no
--- printable form, so the printer reports a conversion error with a scope dump after the program.
--- Check the generated type directly: the assertion is at `$__cety_1`, not at the declared type.
-#guard ((toString (callElim capturedLocalCallTypePgm).stripMetaData).splitOn
-  "forall x : $__cety_1 ::").length > 1
-
-/--
-error: ❌ Type checking error.
-Procedure 'P': the call to 'Q' does not determine one of its type
-parameters
--/
-#guard_msgs (whitespace := lax) in
-#eval EIO.toIO (fun s => IO.userError s)
-  (Core.verifyProgram capturedLocalCallTypePgm
-    { Core.VerifyOptions.default with verbose := .quiet })
 
 end CallInstanceAvoidsTypeNames
 
@@ -993,7 +976,7 @@ procedure Inc(x : int, out y : int)
 spec { requires [inc_pre]: int.ge(x, 0); ensures [inc_post]: y == int.add(x, 1); };
 procedure P(a : int, out b : int, out c : int)
 cfg entry {
-  entry: { b := a; call Inc(b, out c); call Inc(c, out b); assert [b_big]: int.gt(b, a);
+  entry: { b := a; call Inc(b, out c); call Inc(c, out b); check [b_big]: int.gt(b, a);
     goto check; }
   check: { call Inc(b, out c); branch (int.gt(c, b)) goto up else goto down; }
   up: { return; }
@@ -1015,23 +998,23 @@ cfg entry {
     b := a;
     var $__callElimTmp_arg_0 : int := b;
     var $__callElimTmp_c_1 : int := c;
-    assert [$__callElimAssert_inc_pre_2]: int.ge($__callElimTmp_arg_0, 0);
+    check [$__callElimAssert_inc_pre_2]: int.ge($__callElimTmp_arg_0, 0);
     assume [$__callElimPre_inc_pre_2]: int.ge($__callElimTmp_arg_0, 0);
     havoc c;
     assume [$__callElimPost_inc_post_3]: c == int.add($__callElimTmp_arg_0, 1);
     var $__callElimTmp_arg_4 : int := c;
     var $__callElimTmp_b_5 : int := b;
-    assert [$__callElimAssert_inc_pre_6]: int.ge($__callElimTmp_arg_4, 0);
+    check [$__callElimAssert_inc_pre_6]: int.ge($__callElimTmp_arg_4, 0);
     assume [$__callElimPre_inc_pre_6]: int.ge($__callElimTmp_arg_4, 0);
     havoc b;
     assume [$__callElimPost_inc_post_7]: b == int.add($__callElimTmp_arg_4, 1);
-    assert [b_big]: int.gt(b, a);
+    check [b_big]: int.gt(b, a);
     goto check;
   }
   check: {
     var $__callElimTmp_arg_8 : int := b;
     var $__callElimTmp_c_9 : int := c;
-    assert [$__callElimAssert_inc_pre_10]: int.ge($__callElimTmp_arg_8, 0);
+    check [$__callElimAssert_inc_pre_10]: int.ge($__callElimTmp_arg_8, 0);
     assume [$__callElimPre_inc_pre_10]: int.ge($__callElimTmp_arg_8, 0);
     havoc c;
     assume [$__callElimPost_inc_post_11]: c == int.add($__callElimTmp_arg_8, 1);
@@ -1053,11 +1036,11 @@ private def outTyP : Decl := mkProc "p" ["a", "b"] [("x", tv "a")] [("y", tv "b"
 
 /-- A CFG procedure calling `p(n, out r)` with `n : int` and `r : bool`, then branching on `r`. -/
 private def cfgOutTyProg : Program :=
-  let blk : Imperative.DetBlock String Command Expression :=
+  let blk : Imperative.BasicBlock String Command Expression :=
     { cmds := [.cmd (.init "r" (.forAll [] .bool) (.det (.boolConst Core.coreLoc true)) .empty),
                .call "p" none [.inArg (v "n" .int), .outArg "r"] .empty],
       transfer := .condGoto (v "r" .bool) "up" "down" .empty }
-  let fin : Imperative.DetBlock String Command Expression :=
+  let fin : Imperative.BasicBlock String Command Expression :=
     { cmds := [], transfer := .finish .empty }
   { decls := [outTyP,
     .proc { header := { name := ⟨"Caller", ()⟩, typeArgs := [], inputs := [("n", .int)],

@@ -31,7 +31,7 @@ procedure test(m : Map int int, k : int, v : int) {
   var m2 : Map int int := m[k := v];
   var s : Sequence int := Sequence.empty<int>();
   var n : int := Sequence.length(s);
-  assert [sel]: m2[k] == v;
+  check [sel]: m2[k] == v;
 };
 #end
 

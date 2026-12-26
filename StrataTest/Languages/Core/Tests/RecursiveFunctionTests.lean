@@ -43,9 +43,9 @@ spec {
   ensures true;
 }
 {
-  assert [nilLen]: listLen(Nil()) == 0;
-  assert [oneLen]: listLen(Cons(1, Nil())) == 1;
-  assert [twoLen]: listLen(Cons(1, Cons(2, Nil()))) == 2;
+  check [nilLen]: listLen(Nil()) == 0;
+  check [oneLen]: listLen(Cons(1, Nil())) == 1;
+  check [twoLen]: listLen(Cons(1, Cons(2, Nil()))) == 2;
 };
 #end
 
@@ -108,7 +108,7 @@ spec {
   ensures true;
 }
 {
-  assert [nilCase]: listLen(xs) == 0;
+  check [nilCase]: listLen(xs) == 0;
 };
 
 procedure TestConsCase(xs : IntList)
@@ -117,7 +117,7 @@ spec {
   ensures true;
 }
 {
-  assert [consLen]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
+  check [consLen]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
 };
 #end
 
@@ -183,9 +183,9 @@ spec {
   ensures true;
 }
 {
-  assert [emptyList]: !contains(1, Nil());
-  assert [found]: contains(2, Cons(1, Cons(2, Nil())));
-  assert [notFound]: !contains(3, Cons(1, Cons(2, Nil())));
+  check [emptyList]: !contains(1, Nil());
+  check [found]: contains(2, Cons(1, Cons(2, Nil())));
+  check [notFound]: !contains(3, Cons(1, Cons(2, Nil())));
 };
 #end
 
@@ -327,8 +327,8 @@ spec {
   ensures true;
 }
 {
-  assert [first]:  nth(Cons(10, Cons(20, Nil())), 0) == 10;
-  assert [second]: nth(Cons(10, Cons(20, Nil())), 1) == 20;
+  check [first]:  nth(Cons(10, Cons(20, Nil())), 0) == 10;
+  check [second]: nth(Cons(10, Cons(20, Nil())), 1) == 20;
 };
 #end
 
@@ -546,7 +546,7 @@ rec function f<a> (xs : MyList a, n : int) : int
 
 procedure P()
 {
-  assert [two]: f(Cons(1, Nil()), 2) == 2;
+  check [two]: f(Cons(1, Nil()), 2) == 2;
 };
 #end
 
@@ -585,7 +585,7 @@ rec function f<a> (xs : MyList a, n : int) : int
 };
 #end
 
-/-- info: error: (13324-13491) Rigid type variable 'a' was refined to '(MyList a)' -/
+/-- info: error: (13313-13480) Rigid type variable 'a' was refined to '(MyList a)' -/
 #guard_msgs in
 #eval Core.typeCheck .quiet (translateWithMetaData selfCallsBothReadingsFailPgm)
 
@@ -613,8 +613,8 @@ rec function intListLen (@[cases] xs : MyList int) : int
 procedure P(l : MyList int, x : int)
 {
   assume [single]: l == Cons(x, Nil());
-  assert [lenOne]: intListLen(l) == 1;
-  assert [lenTwo]: intListLen(l) == 2;
+  check [lenOne]: intListLen(l) == 1;
+  check [lenTwo]: intListLen(l) == 2;
 };
 #end
 
@@ -656,8 +656,8 @@ rec function len<b> (@[cases] xs : MyList b) : int
 procedure P(l : MyList int, x : int)
 {
   assume [single]: l == Cons(x, Nil());
-  assert [lenOne]: len(l) == 1;
-  assert [lenTwo]: len(l) == 2;
+  check [lenOne]: len(l) == 1;
+  check [lenTwo]: len(l) == 2;
 };
 #end
 
@@ -687,8 +687,8 @@ rec function outerLen (@[cases] xs : MyList (MyList int)) : int
 procedure P(l : MyList (MyList int), x : MyList int)
 {
   assume [single]: l == Cons(x, Nil());
-  assert [lenOne]: outerLen(l) == 1;
-  assert [lenTwo]: outerLen(l) == 2;
+  check [lenOne]: outerLen(l) == 1;
+  check [lenTwo]: outerLen(l) == 2;
 };
 #end
 
@@ -716,7 +716,7 @@ open Core.TestUtil (programVerdict verdictOf xId)
 private def plainMember : Function :=
   { name := ⟨"f", ()⟩, typeArgs := [],
     inputs := [(xId, LMonoTy.int)], output := LMonoTy.int,
-    body := some (.fvar Core.coreLoc xId none) }
+    body := some (.read Core.coreLoc xId none) }
 
 /-- A program containing exactly one recursive function block. -/
 private def blockProgram (funcs : List Function) : Core.Program :=
@@ -753,7 +753,7 @@ info: REJECTED: Error in recursive functions $__rigid_f: a declaration of this n
 private def selfRecursiveMember : Function :=
   { name := ⟨"f", ()⟩, typeArgs := [], isRecursive := true,
     inputs := [(xId, LMonoTy.int)], output := LMonoTy.int,
-    body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ none) (.fvar Core.coreLoc xId none))
+    body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ none) (.read Core.coreLoc xId none))
         }
 
 /-- info: ACCEPTED -/
@@ -780,10 +780,10 @@ private def invalidLaterSignature : Core.Program :=
     [{ name := ⟨"f", ()⟩, typeArgs := [], isRecursive := true,
        inputs := [(xId, LMonoTy.int)], output := LMonoTy.int,
        body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"g", ()⟩ none)
-                     (.fvar Core.coreLoc xId none)) },
+                     (.read Core.coreLoc xId none)) },
      { name := ⟨"g", ()⟩, typeArgs := [], isRecursive := true,
        inputs := [(xId, LMonoTy.int), (xId, LMonoTy.int)], output := LMonoTy.int,
-       body := some (.fvar Core.coreLoc xId none) }]
+       body := some (.read Core.coreLoc xId none) }]
 
 /--
 info: REJECTED: Function 'g': duplicate parameter names [x, x]
@@ -802,11 +802,11 @@ private def aliasMutualProgram : Core.Program :=
         [{ name := ⟨"f", ()⟩, typeArgs := [], isRecursive := true,
            inputs := [(xId, aliasTy)], output := aliasTy,
            body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"g", ()⟩ none)
-                         (.fvar Core.coreLoc xId none)) },
+                         (.read Core.coreLoc xId none)) },
          { name := ⟨"g", ()⟩, typeArgs := [], isRecursive := true,
            inputs := [(xId, aliasTy)], output := aliasTy,
            body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ none)
-                         (.fvar Core.coreLoc xId none)) }] .empty] }
+                         (.read Core.coreLoc xId none)) }] .empty] }
 
 /-- info: ACCEPTED -/
 #guard_msgs in
@@ -822,12 +822,12 @@ private def clausesAtInt (es : List Core.Expression.Expr) : Bool :=
 /-- A recursive function with formal `y : int` whose precondition and measure compare `y`,
     annotated `ann`, with itself. -/
 private def clauseRecPgmWith (ann : Option LMonoTy) : Core.Program :=
-  let yOcc : Core.Expression.Expr := LExpr.fvar Core.coreLoc "y" ann
+  let yOcc : Core.Expression.Expr := LExpr.read Core.coreLoc "y" ann
   { decls := [
     .recFuncBlock
       [{ name := "f", typeArgs := [], isRecursive := true,
          inputs := [("y", LMonoTy.int)], output := LMonoTy.int,
-         body := some (LExpr.fvar Core.coreLoc "y" none),
+         body := some (LExpr.read Core.coreLoc "y" none),
          preconditions := [{ expr := LExpr.eq Core.coreLoc yOcc yOcc, md := Core.coreLoc }],
          measure := some (LExpr.ite Core.coreLoc (LExpr.eq Core.coreLoc yOcc yOcc)
            (LExpr.intConst Core.coreLoc 0) (LExpr.intConst Core.coreLoc 1)) }] .empty ]}
@@ -874,7 +874,7 @@ private def reservedParamMember : Function :=
     inputs := [(xId, .ftvar "$__ty0")], output := .ftvar "$__ty0",
     body := some (.app Core.coreLoc (.op Core.coreLoc ⟨"f", ()⟩ none)
       (.app Core.coreLoc (.op Core.coreLoc ⟨"polyId", ()⟩ (some (.arrow (.ftvar "a") (.ftvar "a"))))
-        (.fvar Core.coreLoc xId none))) }
+        (.read Core.coreLoc xId none))) }
 
 /-- The type parameters and signature of each checked recursive member, or the error. -/
 private def recMemberSignatures (pgm : Core.Program) : Format :=

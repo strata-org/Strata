@@ -39,7 +39,7 @@ spec {
 }
 {
   assume [x_pos]: int.gt(x, 0);
-  assert [x_pos_again]: int.gt(x, 0);
+  check [x_pos_again]: int.gt(x, 0);
   r := x;
 };
 #end
@@ -103,8 +103,7 @@ private def testProc : Core.Procedure := (π "Test").get!
 /-- The metadata of a statement. -/
 private def stmtMd : Core.Statement → MetaData Core.Expression
   | .cmd (.cmd c) => c.getMetaData
-  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md
-  | .typeDecl _ md => md
+  | .cmd (.call _ _ _ md) | .block _ _ md | .ite _ _ _ md | .loop _ _ _ _ md | .exit _ md => md
 
 /-- The metadata of the statement at position `i` of `ss`. -/
 private def mdAt (ss : Core.Statements) (i : Nat) : MetaData Core.Expression :=
@@ -116,13 +115,13 @@ private def testSrc : Core.Statements := bodyOf crPgmAST "Test"
 /-- The translated body of `Test`. -/
 private abbrev testBody : Core.Statements :=
   [Core.Statement.assume "x_pos" (gt0 xId) (mdAt testSrc 0),
-   Core.Statement.assert "x_pos_again" (gt0 xId) (mdAt testSrc 1),
+   Core.Statement.check "x_pos_again" (gt0 xId) (mdAt testSrc 1),
    Core.Statement.set rId (v xId) (mdAt testSrc 2)]
 
 /-- The body the walk writes for `Test`: the assertion's goal is `true`. -/
 private abbrev testOut : Core.Statements :=
   [Core.Statement.assume "x_pos" (gt0 xId) (mdAt testSrc 0),
-   Core.Statement.assert "x_pos_again" (.true Core.valueLoc) (mdAt testSrc 1),
+   Core.Statement.check "x_pos_again" (.true Core.valueLoc) (mdAt testSrc 1),
    Core.Statement.set rId (v xId) (mdAt testSrc 2)]
 
 /-- The engine's environment for the program, from `Core.Factory`. -/
@@ -146,7 +145,7 @@ private theorem builtinsKept_of {F : Lambda.Factory Core.CoreLParams}
       g.name.name = f.name.name) :
     BuiltinsKept F := by
   intro f hf g hg
-  have h := Lambda.Factory.getElem?_eq_some_iff'.mpr ⟨hf, rfl⟩
+  have h := Lambda.FactoryG.getElem?_eq_some_iff'.mpr ⟨hf, rfl⟩
   rw [← hnames f hf g hg, hkept _ g hg] at h
   cases h
   exact ⟨rfl, rfl, rfl⟩
@@ -164,7 +163,7 @@ private theorem coreFactory_builtin :
       unfold Core.WFFactoryArray
       simp only [Array.toList_appendList]
       repeat (first | exact List.Mem.head _ | apply List.Mem.tail)
-  exact Lambda.Factory.get?_ofArray_of_mem hgl Core.WFFactoryArray_func_name_nodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hgl Core.WFFactoryArray_func_name_nodup
 
 /-- **`Core.Factory` keeps Core's connectives and integer operations.** -/
 public theorem builtinsKept_coreFactory : BuiltinsKept Core.Factory := by
@@ -205,9 +204,24 @@ public theorem intGtOp_consistent : Lambda.OpsConsistentR Core.Factory Core.intG
     (by simp [Lambda.intGtFunc, Lambda.binaryOp, Lambda.LMonoTy.mkArrow',
       Lambda.LMonoTy.subst_unfold, Lambda.Subst.empty]; rfl)
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible]
+  Lambda.LExpr.LExpr.getVars Lambda.LExpr.getOps Lambda.LExpr.getConsts
+  Lambda.LExpr.collectFvarNames Lambda.LExpr.hasAbs Lambda.LExpr.hasBVar Lambda.LExpr.size
+  Lambda.LExpr.eraseTypes Lambda.LExpr.freeVars Lambda.LExpr.substK Lambda.LExpr.liftBVars
+  Lambda.LExpr.betaReduceK Lambda.LExpr.bvarUsed Lambda.LExpr.maxBvarMultiplicity
+  Lambda.LExpr.noBetaRedex Lambda.LExpr.fullyAnnotated Lambda.LExpr.varClose
+  Lambda.LExpr.lcAt Lambda.LExpr.substFvar Lambda.LExpr.substFvarLifting
+  Lambda.LExpr.substFvars.substFvarsAux Lambda.LExpr.substFvarsBy
+  Lambda.LExpr.substOps.substOpsAux Lambda.LExpr.substFvarsLifting.go
+  Lambda.LExpr.replaceUserProvidedType Lambda.LExpr.allUserProvidedTypes
+  Lambda.LExpr.binderAnnotations Lambda.LExpr.fvarAnnotations Lambda.LExpr.annotateFvars
+  Lambda.LExpr.mapFvarNames Lambda.LExpr.opAnnots
+
 /-- `int.gt(x, 0)` is an expression the walk may read. -/
 private theorem gt0_ok : WalkExprOk Core.Factory (gt0 xId) :=
-  ⟨.app (.app intGtOp_consistent .fvar) (.const rfl), by decide⟩
+  ⟨.app (.app intGtOp_consistent .read) (.const rfl), by decide⟩
 
 /-- **The body of `Test` is one the theorems cover**: its expressions are well formed and it
     makes no call. -/
@@ -264,7 +278,7 @@ private theorem testOut_triple : Core.Logic.Hoare.Triple π testParams Entry tes
       (fun ρ₀ ⟨hp, _, p, _, hx, _⟩ hev => ⟨hp, p, hx, ?_⟩)
     rw [gt0_eval hp hx] at hev
     exact of_decide_eq_true (Lambda.SemValue.ofBool_injective (Option.some.inj hev))
-  · exact Core.Logic.Hoare.assert_eval π testParams _ _ _ _ (fun _ h => h.1)
+  · exact Core.Logic.Hoare.check_eval π testParams _ _ _ _ (fun _ h => h.1)
       (fun ρ₀ _ => Core.eval_boolConst _ _ true)
   · refine Core.Logic.Hoare.set π testParams _ _ _ _ _
       (fun ρ₀ σ' w ⟨hp, p, hx, hpos⟩ hev hup => ?_)
@@ -357,7 +371,7 @@ theorem test_meets_contract :
       (List.forall_of_all_decide (by native_decide)) h)
   refine Core.Logic.Hoare.of_storeWF_pre π testParams
     (Core.Logic.Hoare.consequence π testParams test_triple ?_ (fun _ h => h))
-  intro ρ ⟨⟨⟨_, hp, _, hin, hout⟩, hax⟩, hwf⟩
+  intro ρ ⟨⟨⟨_, hp, _, hin, hout, _⟩, hax⟩, hwf⟩
   obtain ⟨p, hpx⟩ := Core.Logic.Hoare.Procedure.inputAsPredicate_int hwf hin xId
     (by native_decide)
   obtain ⟨q, hqr⟩ := Core.Logic.Hoare.Procedure.outputAsPredicate_int hwf hout rId
@@ -429,11 +443,11 @@ public theorem oneBlock_table {p : Core.Program} {n : String}
     {G : Lambda.Factory Core.CoreLParams}
     (hpre : p.declsBeforeProcedure n = [.type (.data block) md])
     (hG : Lambda.genBlockFactory (T := Core.CoreLParams) block = .ok G) :
-    p.factoryBeforeProcedure n = G.toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory := by
+    p.factoryBeforeProcedure n = G.toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory := by
   show (p.declsBeforeProcedure n).foldl Core.Decl.addToRuntimeFactory Core.Factory = _
   rw [hpre]
   simp only [List.foldl_cons, List.foldl_nil, Core.Decl.addToRuntimeFactory, hG,
-    Lambda.Factory.append, Array.foldl_toList]
+    Lambda.FactoryG.append, Array.foldl_toList]
 
 section OneBlock
 
@@ -442,14 +456,14 @@ variable {F : Lambda.Factory Core.CoreLParams} {block : List (Lambda.LDatatype U
 
 /-- Looking a name up in the table finds Core's function, or else the generated one. -/
 private theorem oneBlock_get
-    (hF : F = G.toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory) (n : String) :
+    (hF : F = G.toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory) (n : String) :
     F[n]? = (Core.Factory[n]?).or (G.toArray.toList.find? (·.name.name == n)) := by
-  rw [hF, Lambda.Factory.getElem?_foldl_pushIfNew]
+  rw [hF, Lambda.FactoryG.getElem?_foldl_pushIfNew]
 
 /-- The table holds Core's function under the name of each connective and integer
     operation. -/
 private theorem oneBlock_builtin
-    (hF : F = G.toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory) :
+    (hF : F = G.toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory) :
     ∀ op g, coreBuiltin op = some g → F[g.name.name]? = some g := by
   intro op g hg
   rw [oneBlock_get hF, coreFactory_builtin op g hg]
@@ -457,21 +471,21 @@ private theorem oneBlock_builtin
 
 /-- The table holds each generated function under its name: the generated names are new. -/
 private theorem oneBlock_generated
-    (hF : F = G.toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory)
+    (hF : F = G.toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory)
     (hC : OneBlockChecks F block G) : ∀ g ∈ G.toArray.toList, F[g.name.name]? = some g := by
   intro g hg
   have h1 : Core.Factory[g.name.name]? = none := by
     simpa using List.all_eq_true.mp hC.fresh g hg
   have h2 : G.toArray.toList.find? (·.name.name == g.name.name) = some g := by
-    rw [← Lambda.Factory.getElem?_eq_find?]
-    exact Lambda.Factory.getElem?_eq_some_iff'.mpr ⟨Array.mem_def.mpr hg, rfl⟩
+    rw [← Lambda.FactoryG.getElem?_eq_find?]
+    exact Lambda.FactoryG.getElem?_eq_some_iff'.mpr ⟨Array.mem_def.mpr hg, rfl⟩
   rw [oneBlock_get hF, h1, h2]
   rfl
 
 /-- **The facts about the function table** hold for a table built from one datatype block,
     given the checks. -/
 public theorem oneBlock_factoryFacts {p : Core.Program}
-    (hF : F = G.toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory)
+    (hF : F = G.toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory)
     (hG : Lambda.genBlockFactory (T := Core.CoreLParams) block = .ok G)
     (hblocks : programBlocks p = [block]) (hC : OneBlockChecks F block G) :
     FactoryFacts F p := by
@@ -486,14 +500,14 @@ public theorem oneBlock_factoryFacts {p : Core.Program}
     rw [hgen] at hg
     have hrn : readName f = f.name.name := by
       simpa using List.all_eq_true.mp hC.read f (Array.mem_def.mp hf)
-    have h1 := Lambda.Factory.getElem?_eq_some_iff'.mpr ⟨hf, rfl⟩
+    have h1 := Lambda.FactoryG.getElem?_eq_some_iff'.mpr ⟨hf, rfl⟩
     rw [← hrn, hn, oneBlock_generated hF hC g hg] at h1
     cases h1
     exact ⟨Lambda.Subst.empty, by simp [Lambda.LMonoTy.subst_nil]; rfl,
       by simp [Lambda.LMonoTy.subst_nil], rfl, rfl⟩
   · intro f hf hc
     rw [hF] at hf
-    rcases Lambda.Factory.mem_foldl_pushIfNew _ _ f hf with hcore | hG'
+    rcases Lambda.FactoryG.mem_foldl_pushIfNew _ _ f hf with hcore | hG'
     · have hnc : (Core.WFFactoryArray.toList.all fun wf => !wf.func.isConstr) = true := by
         simp only [Core.WFFactoryArray, Array.toList_appendList]
         decide +kernel
@@ -563,7 +577,7 @@ private abbrev testerE (ty : Lambda.LMonoTy) (x : Core.Expression.Ident) (n : St
     Core.Expression.Expr :=
   .app Core.valueLoc
     (.op Core.valueLoc ⟨n, ()⟩ (some (.tcons "arrow" [ty, .tcons "bool" []])))
-    (.fvar Core.valueLoc x (some ty))
+    (.read Core.valueLoc x (some ty))
 
 /-- `!e`. -/
 private abbrev notE (e : Core.Expression.Expr) : Core.Expression.Expr :=
@@ -572,7 +586,7 @@ private abbrev notE (e : Core.Expression.Expr) : Core.Expression.Expr :=
 /-- A body `assume e₁; assert e₂; r := 1`. -/
 private abbrev guardedBody (l₁ : String) (e₁ : Core.Expression.Expr) (l₂ : String)
     (e₂ : Core.Expression.Expr) (md₀ md₁ md₂ : MetaData Core.Expression) : Core.Statements :=
-  [Core.Statement.assume l₁ e₁ md₀, Core.Statement.assert l₂ e₂ md₁,
+  [Core.Statement.assume l₁ e₁ md₀, Core.Statement.check l₂ e₂ md₁,
    Core.Statement.set rId (.intConst Core.valueLoc 1) md₂]
 
 section Guarded
@@ -594,10 +608,10 @@ private theorem guarded_triple :
   refine Core.Logic.Hoare.seq πt testParams (ss₁ := [Core.Statement.assume l₁ e₁ md₀])
     (Mid := fun ρ => ρ.factory.factory = F) ?_
     (Core.Logic.Hoare.seq πt testParams
-      (ss₁ := [Core.Statement.assert l₂ (.true Core.valueLoc) md₁])
+      (ss₁ := [Core.Statement.check l₂ (.true Core.valueLoc) md₁])
       (Mid := fun ρ => ρ.factory.factory = F) ?_ ?_ (by covered)) (by covered)
   · exact Core.Logic.Hoare.assume πt testParams _ _ _ _ _ fun _ h _ => h.1
-  · exact Core.Logic.Hoare.assert_eval πt testParams _ _ _ _ (fun _ h => h)
+  · exact Core.Logic.Hoare.check_eval πt testParams _ _ _ _ (fun _ h => h)
       (fun ρ₀ _ => Core.eval_boolConst _ _ true)
   · refine Core.Logic.Hoare.set πt testParams _ _ _ _ _ (fun ρ₀ σ' w hp hev hup => ?_)
     rw [Core.eval_intConst] at hev
@@ -653,7 +667,7 @@ private theorem testerE_ok {F : Lambda.Factory Core.CoreLParams} {ty : Lambda.LM
       (Lambda.LMonoTy.mkArrow' (testerIn F n).output
         ((testerIn F n).inputs.map Prod.snd)).subst Lambda.Subst.empty) :
     Lambda.OpsConsistentR F (testerE ty x n) :=
-  .app (.op_in (testerIn_get hs) hty) .fvar
+  .app (.op_in (testerIn_get hs) hty) .read
 
 /-- `!` has consistent operators in a table that holds Core's `Bool.Not`. -/
 private theorem notOp_ok {F : Lambda.Factory Core.CoreLParams}
@@ -676,7 +690,7 @@ spec {
 }
 {
   assume [not_red]: !Color..isRed(c);
-  assert [is_green]: Color..isGreen(c);
+  check [is_green]: Color..isGreen(c);
   r := 1;
 };
 #end
@@ -743,7 +757,7 @@ private theorem dt_checks : OneBlockChecks dtF colorBlock (genBlock colorBlock) 
 
 /-- The table is Core's with the generated functions pushed under their names. -/
 private theorem dtF_eq :
-    dtF = (genBlock colorBlock).toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory :=
+    dtF = (genBlock colorBlock).toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory :=
   oneBlock_table dtPre_eq (genBlock_ok dt_checks.ok)
 
 /-- The program is the datatype, `Pick`, and what follows. -/
@@ -801,7 +815,7 @@ spec {
 }
 {
   assume [not_nil]: !IntList..isNil(xs);
-  assert [is_cons]: IntList..isCons(xs);
+  check [is_cons]: IntList..isCons(xs);
   r := 1;
 };
 #end
@@ -868,7 +882,7 @@ private theorem ls_checks : OneBlockChecks lsF listBlock (genBlock listBlock) :=
 
 /-- The table is Core's with the generated functions pushed under their names. -/
 private theorem lsF_eq :
-    lsF = (genBlock listBlock).toArray.toList.foldl Lambda.Factory.pushIfNew Core.Factory :=
+    lsF = (genBlock listBlock).toArray.toList.foldl Lambda.FactoryG.pushIfNew Core.Factory :=
   oneBlock_table lsPre_eq (genBlock_ok ls_checks.ok)
 
 /-- The program is the datatype, `Head`, and what follows. -/

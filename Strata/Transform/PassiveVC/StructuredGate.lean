@@ -48,7 +48,7 @@ public section
 
 /-- The commands of a block have their operators in `D`, and so has its branch condition. -/
 @[expose] def BlkOps {CmdT : Type} [HasOpsImp Core.Expression CmdT]
-    (D : Core.Expression.Ident → Prop) (b : DetBlock String CmdT Core.Expression) : Prop :=
+    (D : Core.Expression.Ident → Prop) (b : BasicBlock String CmdT Core.Expression) : Prop :=
   (∀ c ∈ b.cmds, ∀ o ∈ HasOpsImp.getOps (P := Core.Expression) c, D o) ∧
     ∀ e lt lf md, b.transfer = .condGoto e lt lf md →
       ∀ o ∈ HasOps.getOps (P := Core.Expression) e, D o
@@ -56,11 +56,11 @@ public section
 /-- The blocks a flush emits have the pending commands, and go to the continuation or take the
     given transfer. -/
 private theorem flush_shape (pfx k : String) (accum : List (Cmd Core.Expression))
-    (tr? : Option (DetTransferCmd String Core.Expression)) (gen gen' : StringGenState)
-    (entry : String) (blocks : DetBlocks String (Cmd Core.Expression) Core.Expression)
+    (tr? : Option (TransferCmd String Core.Expression)) (gen gen' : StringGenState)
+    (entry : String) (blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression)
     (h : flushCmds pfx accum tr? k gen = ((entry, blocks), gen')) :
     ∀ lb ∈ blocks, lb.2.cmds = accum.reverse ∧
-      (lb.2.transfer = .goto k ∨ tr? = some lb.2.transfer) := by
+      (lb.2.transfer = .jump k ∨ tr? = some lb.2.transfer) := by
   unfold flushCmds at h
   cases tr? with
   | none =>
@@ -86,8 +86,8 @@ private theorem flush_shape (pfx k : String) (accum : List (Cmd Core.Expression)
 /-- `BlkOps` of the blocks a flush emits, from the pending commands and the given transfer. -/
 private theorem flush_ops {D : Core.Expression.Ident → Prop} {pfx k : String}
     {accum : List (Cmd Core.Expression)}
-    {tr? : Option (DetTransferCmd String Core.Expression)} {gen gen' : StringGenState}
-    {entry : String} {blocks : DetBlocks String (Cmd Core.Expression) Core.Expression}
+    {tr? : Option (TransferCmd String Core.Expression)} {gen gen' : StringGenState}
+    {entry : String} {blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression}
     (h : flushCmds pfx accum tr? k gen = ((entry, blocks), gen'))
     (ha : ∀ c ∈ accum, ∀ o ∈ Cmd.getOps c, D o)
     (ht : ∀ e lt lf md, tr? = some (.condGoto e lt lf md) →
@@ -97,10 +97,10 @@ private theorem flush_ops {D : Core.Expression.Ident → Prop} {pfx k : String}
   refine ⟨fun c hc' o ho => ha c (by rw [hc] at hc'; exact List.mem_reverse.1 hc') o ho,
     fun e lt lf md he o ho => ?_⟩
   rcases htr with htr | htr
-  · rw [he, DetTransferCmd.goto_eq_condGoto] at htr
-    simp only [DetTransferCmd.condGoto.injEq] at htr
+  · rw [he, TransferCmd.jump_eq_condGoto] at htr
+    simp only [TransferCmd.condGoto.injEq] at htr
     rw [htr.1] at ho
-    exact nomatch ho
+    simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst, HasOps.getOps] at ho
   · exact ht e lt lf md (he ▸ htr) o ho
 
 /-- **The lowering references only the operators of its input**: every block of the lowering of
@@ -110,13 +110,13 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
     (ss : List (Stmt Core.Expression (Cmd Core.Expression)))
     (exitConts : List (Option String × String))
     (accum : List (Cmd Core.Expression)) (gen gen' : StringGenState) (entry : String)
-    (blocks : DetBlocks String (Cmd Core.Expression) Core.Expression)
+    (blocks : BasicBlocks String (Cmd Core.Expression) Core.Expression)
     (h : stmtsToBlocks k ss exitConts accum gen = ((entry, blocks), gen'))
     (hnl : Block.noLoops ss = true) (ha : ∀ c ∈ accum, ∀ o ∈ Cmd.getOps c, D o)
     (hs : ∀ o ∈ Block.getOps ss, D o) : ∀ lb ∈ blocks, BlkOps D lb.2 := by
   induction k, ss, exitConts, accum using stmtsToBlocks.induct
     generalizing gen gen' entry blocks with
-  | case1 | case7 =>
+  | case1 | case6 =>
     unfold stmtsToBlocks at h
     exact flush_ops h ha nofun
   | case2 k exitConts accum c rest ih =>
@@ -128,12 +128,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
     rcases List.mem_cons.1 hc' with rfl | hc'
     · exact hs o (.inl ho)
     · exact ha c' hc' o ho
-  | case3 k exitConts accum tc md rest ih =>
-    unfold stmtsToBlocks at h
-    exact ih gen gen' entry blocks h
-      (by rw [Block.noLoops_cons, Bool.and_eq_true] at hnl; exact hnl.2) ha
-      fun o ho => hs o (by simpa [Block.getOps, Stmt.getOps] using ho)
-  | case4 k exitConts accum l body md rest ihR ihB =>
+  | case3 k exitConts accum l body md rest ihR ihB =>
     obtain ⟨next, restBlocks, genRest, bodyEntry, bodyBlocks, genBody,
         accumEntry, accumBlocks, genFlush, hrestEq, hbodyEq, hflushEq,
         -, -, hshape⟩ :=
@@ -144,13 +139,13 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
     have hB := ihB next genRest genBody bodyEntry bodyBlocks hbodyEq hnl.1 nofun
       fun o ho => hs o (.inl ho)
     have hA := flush_ops hflushEq ha nofun
-    have hL : BlkOps D ({ cmds := [], transfer := .goto bodyEntry } :
-        DetBlock String (Cmd Core.Expression) Core.Expression) :=
+    have hL : BlkOps D ({ cmds := [], transfer := .jump bodyEntry } :
+        BasicBlock String (Cmd Core.Expression) Core.Expression) :=
         ⟨nofun, fun e lt lf md he o ho => by
-      rw [DetTransferCmd.goto_eq_condGoto] at he
-      simp only [DetTransferCmd.condGoto.injEq] at he
+      rw [TransferCmd.jump_eq_condGoto] at he
+      simp only [TransferCmd.condGoto.injEq] at he
       rw [← he.1] at ho
-      exact nomatch ho⟩
+      simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst, HasOps.getOps] at ho⟩
     rcases hshape with ⟨_, rfl⟩ | ⟨_, rfl⟩
     · intro lb hlb
       simp only [List.mem_append] at hlb
@@ -165,7 +160,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
       · exact hL
       · exact hB lb h1
       · exact hR lb h1
-  | case5 k exitConts accum c t f md rest ihR ihT ihF =>
+  | case4 k exitConts accum c t f md rest ihR ihT ihF =>
     cases c with
     | det g =>
       obtain ⟨next, current, thenEntry, elseEntry, restBlocks, thenBlocks, elseBlocks,
@@ -180,7 +175,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
       have hF := ihF next genThen genElse elseEntry elseBlocks helseEq hnl.1.2 nofun
         fun o ho => hs o (.inl (.inr ho))
       have hA := flush_ops hflushEq ha fun e lt lf md he o ho => by
-        simp only [Option.some.injEq, DetTransferCmd.condGoto.injEq] at he
+        simp only [Option.some.injEq, TransferCmd.condGoto.injEq] at he
         rw [← he.1] at ho
         exact hs o (.inl (.inl (.inl ho)))
       intro lb hlb
@@ -207,10 +202,10 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
           rcases List.mem_append.1 hc with hc | hc
           · exact ha c hc o ho
           · rw [List.mem_singleton.1 hc] at ho
-            exact nomatch ho) fun e lt lf md he o ho => by
-        simp only [Option.some.injEq, DetTransferCmd.condGoto.injEq] at he
+            simp [Cmd.getOps] at ho) fun e lt lf md he o ho => by
+        simp only [Option.some.injEq, TransferCmd.condGoto.injEq] at he
         rw [← he.1] at ho
-        exact nomatch ho
+        simp [HasFvar.mkFvar, HasOps.getOps] at ho
       intro lb hlb
       simp only [List.mem_append] at hlb
       rcases hlb with ((h1 | h1) | h1) | h1
@@ -218,7 +213,7 @@ theorem stmtsToBlocks_ops (D : Core.Expression.Ident → Prop) (k : String)
       · exact hT lb h1
       · exact hF lb h1
       · exact hR lb h1
-  | case6 =>
+  | case5 =>
     rw [Block.noLoops_cons, Stmt.noLoops_loop] at hnl
     cases hnl
 
@@ -247,7 +242,6 @@ private theorem embedStmt_getOps (s : Stmt Expression (Cmd Expression)) :
     simp only [embedStmt, Stmt.getOps]
     rw [embedStmts_getOps body]
   | .exit lbl md => rfl
-  | .typeDecl t md => rfl
 termination_by structural s
 
 /-- The embedding of a list keeps its operators. -/
@@ -294,7 +288,7 @@ theorem stmtsToCFG_ops (D : Expression.Ident → Prop) (ss : Statements)
     · exact hr lb0 h0
     · exact ⟨nofun, fun _ _ _ _ h => nomatch h⟩
   refine ⟨fun c hc o ho => ?_, fun e lt lf md he => hb.2 e lt lf md he⟩
-  simp only [embedDetBlock, List.mem_map] at hc
+  simp only [embedBasicBlock, List.mem_map] at hc
   obtain ⟨c0, hc0, rfl⟩ := hc
   exact hb.1 c0 hc0 o ho
 
@@ -357,7 +351,7 @@ private theorem uniquifyLabels_getOps (env : List (String × String)) (ss : Stat
       | exit => exact (h2 _ _ rfl).elim
       | ite => exact (h3 _ _ _ _ rfl).elim
       | loop => exact (h4 _ _ _ _ _ rfl).elim
-      | cmd | typeDecl => rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
+      | cmd => rw [uniquifyLabels] <;> first | exact ⟨_, rfl⟩ | nofun
     rw [heq]
     simp only [Block.getOps, ihR]
 
@@ -370,7 +364,7 @@ private theorem renames_expr_ops (env : Renames) (e : Expression.Expr) :
   · refine Lambda.LExpr.getOps_substFvarsBy (fun x v hv => ?_) e
     simp only [Option.map_eq_some_iff] at hv
     obtain ⟨_, -, rfl⟩ := hv
-    rfl
+    simp
 
 mutual
 /-- A statement's image under `uniquifyInits` has no operator the statement lacks. -/
@@ -389,10 +383,10 @@ private theorem StmtRelI.getOps {F : String → Prop} {R R' : Renames} {st st' :
   | set => exact renames_expr_ops _ _
   | havoc => exact fun _ h => h
   | assert => exact renames_expr_ops _ _
+  | check => exact renames_expr_ops _ _
   | assume => exact renames_expr_ops _ _
   | cover => exact renames_expr_ops _ _
   | exit => exact fun _ h => h
-  | typeDecl => exact fun _ h => h
   | block hb => exact ListRelI.getOps hb
   | @ite _ _ _ _ _ _ c _ _ _ _ _ ht hf =>
     intro o ho
@@ -463,8 +457,8 @@ private theorem getOps_not (e : Expression.Expr) :
   intro o ho
   simp only [HasBoolOps.not] at ho
   split at ho
-  · exact nomatch ho
-  · simp only [Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  · simp [Lambda.LExpr.boolConst] at ho
+  · simp only [Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
       Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
     exact ho.symm
 
@@ -506,15 +500,15 @@ theorem structured_pcfg_ops {method : PassiveVCGen.VcMethod} {prefixes : List St
   have hbr : ∀ lb ∈ (verifyCFG p g0).blocks, BlkOps D lb.2 := by
     intro lb hlb
     refine ⟨fun c hc o ho => ?_, fun e lt lf md he o ho => ?_⟩
-    · rcases bracket_cmds lb hlb c hc with hc' | hc' | ⟨lb', hlb', hc'⟩
+    · rcases bracketCfgSpec_cmds lb hlb c hc with hc' | hc' | ⟨lb', hlb', hc'⟩
       · exact hD o (getOps_of_mem (hre c (List.mem_append_left _ hc')) o ho)
       · exact hD o (getOps_of_mem (hre c (List.mem_append_right _ hc')) o ho)
       · exact (hg lb' hlb').1 c hc' o ho
-    · rcases mem_bracket hlb with ⟨lb0, h0, rfl⟩ | ⟨x, -, rfl⟩
-      · rcases bblk_condGoto he with he | he
+    · rcases bracketCfgSpec_mem hlb with ⟨lb0, h0, rfl⟩ | ⟨x, -, rfl⟩
+      · rcases bracketBlock_condGoto he with he | he
         · exact (hg lb0 h0).2 e lt lf md he o ho
         · rw [he] at ho
-          exact nomatch ho
+          simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst, HasOps.getOps] at ho
       · cases he
   intro lb hlb c hc o ho
   rcases (convert_cmds hconv).1 lb hlb c hc with ⟨lb0, h0, hc0⟩ | ⟨lb0, h0, gd, lt, lf, md, ht, he⟩
@@ -559,7 +553,7 @@ private theorem opsE_incFvar (nm : Naming) (tys : TyMap Expression) (x : Express
     (n : Nat) :
     OpsE D (incFvar nm tys x n) := fun o ho => by
   unfold incFvar at ho
-  split at ho <;> exact nomatch ho
+  split at ho <;> simp [HasFvar.mkTypedFvar, HasFvar.mkFvar] at ho
 
 /-- Renaming to incarnations keeps the operators satisfying `D`. -/
 private theorem OpsE.rename {e : Expression.Expr} (he : OpsE D e) (nm : Naming)
@@ -577,10 +571,10 @@ private theorem OpsE.eq {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) 
   exact ho.elim (ha o) (hb o)
 
 /-- `true` has no operator. -/
-private theorem opsE_tt : OpsE D (HasBool.tt (P := Expression)) := fun _ h => nomatch h
+private theorem opsE_tt : OpsE D (HasBool.tt (P := Expression)) := fun _ h => by simp [HasBool.tt, Core.Core.true, Lambda.LExpr.boolConst] at h
 
 /-- `false` has no operator. -/
-private theorem opsE_ff : OpsE D (HasBool.ff (P := Expression)) := fun _ h => nomatch h
+private theorem opsE_ff : OpsE D (HasBool.ff (P := Expression)) := fun _ h => by simp [HasBool.ff, Core.Core.false, Lambda.LExpr.boolConst] at h
 
 /-- The commands and definitions `processCmd` makes of a command whose operators satisfy `D`
     have their operators satisfying `D`. -/
@@ -608,6 +602,11 @@ private theorem processCmd_ops (nm : Naming) (tys : TyMap Expression)
   | init x ty rhs md => exact hw x rhs md fun e he => by subst he; exact hc
   | set x rhs md => exact hw x rhs md fun e he => by subst he; exact hc
   | assert l e md =>
+    refine ⟨fun c' hc' => ?_, by simp [processCmd]⟩
+    simp only [processCmd, List.mem_singleton] at hc'
+    subst hc'
+    exact OpsE.rename hc nm tys m
+  | check l e md =>
     refine ⟨fun c' hc' => ?_, by simp [processCmd]⟩
     simp only [processCmd, List.mem_singleton] at hc'
     subst hc'
@@ -809,6 +808,7 @@ theorem passifyWith_ops {p : PCFG Expression} {inline : Expression.Ty → Bool}
     have h0 := hI.1 _ c0 hc0
     cases c0 with
     | assert l e md => exact (show OpsE D e from h0).substInlined hsm
+    | check l e md => exact (show OpsE D e from h0).substInlined hsm
     | assume l e md => exact (show OpsE D e from h0).substInlined hsm
     | cover l e md => exact (show OpsE D e from h0).substInlined hsm
     | init => exact h0
@@ -837,7 +837,7 @@ include hC
 /-- A conjunction of expressions with operators in `D` has its operators in `D`. -/
 private theorem OpsE.and {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) :
     OpsE D (HasBoolOps.and a b) := fun o ho => by
-  simp only [HasBoolOps.and, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [HasBoolOps.and, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
   rcases ho with (rfl | ho) | ho
   · exact hC.and_
@@ -847,7 +847,7 @@ private theorem OpsE.and {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b)
 /-- A disjunction of expressions with operators in `D` has its operators in `D`. -/
 private theorem OpsE.or {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) :
     OpsE D (HasBoolOps.or a b) := fun o ho => by
-  simp only [HasBoolOps.or, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [HasBoolOps.or, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
   rcases ho with (rfl | ho) | ho
   · exact hC.or_
@@ -857,7 +857,7 @@ private theorem OpsE.or {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) 
 /-- An implication between expressions with operators in `D` has its operators in `D`. -/
 private theorem OpsE.imp {a b : Expression.Expr} (ha : OpsE D a) (hb : OpsE D b) :
     OpsE D (HasBoolOps.imp a b) := fun o ho => by
-  simp only [HasBoolOps.imp, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr,
+  simp only [HasBoolOps.imp, Lambda.LExpr.getOps, Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr,
     Lambda.LFuncDefined.opExpr, List.mem_append, List.mem_singleton] at ho
   rcases ho with (rfl | ho) | ho
   · exact hC.imp
@@ -900,7 +900,7 @@ private theorem opsE_wpToTarget (idx : Nat) :
       fun c' hc' => h c' (List.mem_cons_of_mem _ hc')
     cases c with
     | assume l e md => exact OpsE.imp hC (h _ List.mem_cons_self) (ih cur)
-    | assert l e md =>
+    | assert l e md | check l e md =>
       simp only [wpToTarget]
       split
       · exact h _ List.mem_cons_self
@@ -913,7 +913,7 @@ variable {D : Expression.Ident → Prop}
 
 /-- A Boolean variable has no operator. -/
 private theorem opsE_boolVar (x : Expression.Ident) :
-    OpsE D (HasFvar.mkTypedFvar (P := Expression) x HasBool.boolTy) := fun _ h => nomatch h
+    OpsE D (HasFvar.mkTypedFvar (P := Expression) x HasBool.boolTy) := fun _ h => by simp [HasFvar.mkTypedFvar] at h
 
 /-- The SP loop's state within a block: definitions, precondition, facts and recorded entries
     with operators satisfying `D`. -/
@@ -1045,7 +1045,7 @@ private theorem wpCmdStep_ops (hC : ConnOps D) (pq : Passified Expression) (nami
   | c :: cs, st, h => by
     refine wpCmdStep_ops hC pq naming tgt hc cs _ ?_
     cases c with
-    | assert l ψ md =>
+    | assert l ψ md | check l ψ md =>
       obtain ⟨k1, k2⟩ := wpAncStep_ops hC pq naming tgt st.2.2.2 hc
         (List.filter (ancestorsOf pq.preds tgt).contains pq.order.reverse) (st.1, ∅, #[])
         ⟨by simp, fun _ _ h => by simp at h⟩
@@ -1118,8 +1118,9 @@ theorem defObligations_ops (hC : ConnOps D) {method : VcMethod} {p : PCFG Expres
   · obtain ⟨⟨key, ls, hk⟩ | ⟨-, hp'⟩, -⟩ := hobs o ho
     · exact (s4 key _ hk).2
     · exact hp' ▸ opsE_ff
-  · obtain ⟨-, ⟨-, hg' | ⟨l, qb, hq', lb, md, hm | hm⟩⟩ | ⟨key, hk⟩⟩ := hobs o ho
+  · obtain ⟨-, ⟨-, hg' | ⟨l, qb, hq', lb, md, hm | hm | hm⟩⟩ | ⟨key, hk⟩⟩ := hobs o ho
     · exact hg' ▸ opsE_tt
+    · exact hq l qb hq' _ hm
     · exact hq l qb hq' _ hm
     · exact hq l qb hq' _ hm
     · exact (hg key _ _ hk).1
@@ -1205,7 +1206,7 @@ private theorem obBody_ops {name : String} {vc : DefVC Expression}
     ∃ e ∈ allExprs vc, o ∈ Lambda.LExpr.getOps e := by
   obtain ⟨s, hs, ho⟩ := mem_getOps_iff.1 h
   rcases mem_obBody hs with ⟨xt, -, rfl⟩ | ⟨d, hd, rfl⟩ | ⟨ob, hob, rfl⟩
-  · exact nomatch ho
+  · simp [obVarDecl, Stmt.getOps, CmdExt.getOps, Cmd.getOps, HasOpsImp.getOps] at ho
   · exact ⟨d.2, List.mem_append_left _ (List.mem_map_of_mem hd), ho⟩
   · have hE : ∀ e ∈ ob.goalDefs.map (·.2) ++ [ob.facts, ob.pre, ob.goal], e ∈ allExprs vc :=
       fun e he => List.mem_append_right _ (List.mem_flatMap.2 ⟨ob, hob, he⟩)
@@ -1214,7 +1215,7 @@ private theorem obBody_ops {name : String} {vc : DefVC Expression}
     obtain ⟨t, ht, ho⟩ := mem_getOps_iff.1 ho
     simp only [List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at ht
     rcases ht with (⟨l, -, rfl⟩ | ⟨d, hd, rfl⟩) | rfl | rfl | rfl
-    · exact nomatch ho
+    · simp [Lambda.LExpr.boolConst, HasOps.getOps, Stmt.getOps, CmdExt.getOps, Cmd.getOps, HasOpsImp.getOps] at ho
     · exact ⟨d.2, hE _ (by simp [List.mem_map_of_mem (f := (·.2)) hd]), ho⟩
     · exact ⟨ob.facts, hE _ (by simp), ho⟩
     · exact ⟨ob.pre, hE _ (by simp), ho⟩
@@ -1251,11 +1252,11 @@ theorem structured_gate {params : Core.Logic.InitEnvWFParams} {p : Procedure}
     Block.getOps_declared _ _ hwf.defUseOk
   have hC : ConnOps fun o => params.declaredFuncs o = true :=
     ⟨hwf.runtimeFactoryDeclared _
-        (Lambda.Factory.getElem?_some_implies_mem hBC.and_ : "Bool.And" ∈ ρ₀.factory.factory),
+        (Lambda.FactoryG.getElem?_some_implies_mem hBC.and_ : "Bool.And" ∈ ρ₀.factory.factory),
       hwf.runtimeFactoryDeclared _
-        (Lambda.Factory.getElem?_some_implies_mem hBC.or_ : "Bool.Or" ∈ ρ₀.factory.factory),
+        (Lambda.FactoryG.getElem?_some_implies_mem hBC.or_ : "Bool.Or" ∈ ρ₀.factory.factory),
       hwf.runtimeFactoryDeclared _
-        (Lambda.Factory.getElem?_some_implies_mem hBC.imp : "Bool.Implies" ∈ ρ₀.factory.factory)⟩
+        (Lambda.FactoryG.getElem?_some_implies_mem hBC.imp : "Bool.Implies" ∈ ρ₀.factory.factory)⟩
   have hall := defObligations_ops hC hdo (structured_pcfg_ops hb h hlow hconv _ hsrc
     (hwf.factoryDeclared _ boolNot_isNameInFactory))
   have hops : ∀ o ∈ Block.getOps (vc.obligations.foldl (obStep p.header.name.name vc.defs)

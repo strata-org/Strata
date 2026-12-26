@@ -63,8 +63,8 @@ procedure countUp (n : int)
 {
   var i : int;
   i := 0;
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
-  assert [insertLoopInvAssert_entry_invariant_loop_0_1]: int.le(i, n);
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
+  check [insertLoopInvAssert_entry_invariant_loop_0_1]: int.le(i, n);
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_0]: int.le(0, i);
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_1]: int.le(i, n);
   while (int.lt(i, n))
@@ -72,11 +72,11 @@ procedure countUp (n : int)
     assume [$__insertLoopInvAssume_invariant_loop_0_0]: int.le(0, i);
     assume [$__insertLoopInvAssume_invariant_loop_0_1]: int.le(i, n);
     var $__loop_measure_loop_0 : int := int.sub(n, i);
-    assert [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
+    check [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1]: int.le(i, n);
-    assert [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_1]: int.le(i, n);
+    check [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
   }
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_0]: int.le(0, i);
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_1]: int.le(i, n);
@@ -118,24 +118,24 @@ procedure nested (n : int, m : int)
   var i : int;
   var j : int;
   i := 0;
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_0]: int.le(0, i);
   while (int.lt(i, n))
   {
     assume [$__insertLoopInvAssume_invariant_loop_0_0]: int.le(0, i);
     j := 0;
-    assert [insertLoopInvAssert_entry_invariant_loop_1_0]: int.le(0, j);
+    check [insertLoopInvAssert_entry_invariant_loop_1_0]: int.le(0, j);
     assume [$__insertLoopInvAssume_entry_invariant_loop_1_0]: int.le(0, j);
     while (int.lt(j, m))
     {
       assume [$__insertLoopInvAssume_invariant_loop_1_0]: int.le(0, j);
       j := int.add(j, 1);
-      assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0]: int.le(0, j);
+      check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_1_0]: int.le(0, j);
     }
     assume [$__insertLoopInvAssume_exit_invariant_loop_1_0]: int.le(0, j);
     assume [$__insertLoopInvAssume_exit_not_guard_loop_1]: !(int.lt(j, m));
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
   }
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_0]: int.le(0, i);
   assume [$__insertLoopInvAssume_exit_not_guard_loop_0]: !(int.lt(i, n));
@@ -200,16 +200,16 @@ procedure nondetMeasure (n : int)
 {
   var i : int;
   i := 0;
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_0]: int.le(0, i);
   while *
   {
     assume [$__insertLoopInvAssume_invariant_loop_0_0]: int.le(0, i);
     var $__loop_measure_loop_0 : int := int.sub(n, i);
-    assert [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
+    check [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
-    assert [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
+    check [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
   }
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_0]: int.le(0, i);
 };
@@ -247,9 +247,9 @@ procedure nondetMeasureOnly (n : int)
   while *
   {
     var $__loop_measure_loop_0 : int := int.sub(n, i);
-    assert [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
+    check [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
+    check [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
   }
 };
 -/
@@ -281,13 +281,13 @@ procedure nondetInv ()
 {
   var i : int;
   i := 0;
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(0, i);
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_0]: int.le(0, i);
   while *
   {
     assume [$__insertLoopInvAssume_invariant_loop_0_0]: int.le(0, i);
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(0, i);
   }
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_0]: int.le(0, i);
 };
@@ -327,9 +327,9 @@ procedure measureOnly (n : int)
   while (int.lt(i, n))
   {
     var $__loop_measure_loop_0 : int := int.sub(n, i);
-    assert [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
+    check [insertLoopInvAssert_measure_lb_loop_0]: !(int.lt($__loop_measure_loop_0, 0));
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
+    check [insertLoopInvAssert_measure_decrease_loop_0]: int.lt(int.sub(n, i), $__loop_measure_loop_0);
   }
   assume [$__insertLoopInvAssume_exit_not_guard_loop_0]: !(int.lt(i, n));
 };
@@ -375,13 +375,13 @@ spec {
   requires [n_nneg]: int.ge(n, 0);
   } {
   i := 0;
-  assert [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(i, n);
+  check [insertLoopInvAssert_entry_invariant_loop_0_0]: int.le(i, n);
   assume [$__insertLoopInvAssume_entry_invariant_loop_0_0]: int.le(i, n);
   while (int.lt(i, n))
   {
     assume [$__insertLoopInvAssume_invariant_loop_0_0]: int.le(i, n);
     i := int.add(i, 1);
-    assert [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(i, n);
+    check [insertLoopInvAssert_arbitrary_iter_maintain_invariant_loop_0_0]: int.le(i, n);
   }
   assume [$__insertLoopInvAssume_exit_invariant_loop_0_0]: int.le(i, n);
   assume [$__insertLoopInvAssume_exit_not_guard_loop_0]: !(int.lt(i, n));

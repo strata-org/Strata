@@ -30,9 +30,9 @@ procedure main()
 {
   var a: Array<int> := new Array<int>(3);
   a[1] := 7;
-  assert a[0] == 0;
-  assert a[1] == 7;
-  assert a#length() == 3
+  check a[0] == 0;
+  check a[1] == 7;
+  check a#length() == 3
 };
 #end
 
@@ -85,6 +85,6 @@ procedure main()
   a[0] := new Box;
   var b: Box := a[0];
   b#v := 3;
-  assert a[0]#v == 3
+  check a[0]#v == 3
 };
 #end

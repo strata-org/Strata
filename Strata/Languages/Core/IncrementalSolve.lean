@@ -167,6 +167,10 @@ private def readStmts (facts : Array (PathConditionEntry Expression))
       readStmts facts
         (goals.push { label, property := Imperative.convertMetaDataPropertyType md,
                       expr := e, md }) rest
+    | .cmd (.cmd (.check label e md)) =>
+      readStmts facts
+        (goals.push { label, property := Imperative.convertMetaDataPropertyType md,
+                      expr := e, md }) rest
     | .cmd (.cmd (.cover label e md)) =>
       readStmts facts (goals.push { label, property := .cover, expr := e, md }) rest
     | .cmd (.cmd (.assume label e md)) => fact (.assumption label e md)
@@ -179,7 +183,7 @@ private def readStmts (facts : Array (PathConditionEntry Expression))
       let after ← if rest.isEmpty then pure (#[] : Array VTree)
         else do let r ← readStmts #[] #[] rest; pure #[r]
       .ok { facts, goals, children := #[t, f] ++ after }
-    -- Anything else, a statement-level type declaration included, is refused, as
+    -- Anything else is refused, as
     -- `extractObligations` refuses it: the tree reads exactly the programs that path reads.
     | _ => .error "IncrementalSolve: unsupported statement in a passive body"
 
@@ -214,7 +218,10 @@ private def readDecls
     -- refused here too.
     | .proc proc _ => do
       let t ← readStmts #[] #[] (← ObligationExtraction.procedureStatements proc)
-      readDecls facts goals (kids.push t) rest
+      if t.facts.isEmpty && t.children.isEmpty then
+        if kids.isEmpty then readDecls facts (goals ++ t.goals) kids rest
+        else below #[] t.goals
+      else readDecls facts goals (kids.push t) rest
     -- A function reaches a solver as a definition when a term mentions it. Goals declared
     -- after it are read in a child, so a solver holding its definition never checks a goal
     -- declared before it: a definition need not be a conservative extension (a recursive one,
@@ -460,6 +467,7 @@ def raisingIn {τ σ ε : Type} [ToString ε] (s : AbstractSolver τ σ (ExceptT
     checkSatAssuming := fun ts => r (s.checkSatAssuming ts),
     getUnsatAssumptions := r s.getUnsatAssumptions, getModel := r s.getModel,
     getModelText := fun ts => r (s.getModelText ts), getValue := fun ts => r (s.getValue ts),
+    reasonUnknown := r s.reasonUnknown,
     termToSMTLibString := fun t => r (s.termToSMTLibString t),
     reset := r s.reset, close := r s.close }
 
@@ -528,9 +536,24 @@ structure Session (τ σ : Type) where
       verdict: under lazy pruning, how many goals were asked something other than the
       per-obligation question. -/
   goalsWithExtraAxioms : Nat := 0
+  /-- Restarts after a goal whose own query held a recursive definition (`resetAfter`). -/
+  recursiveResets : Nat := 0
+  /-- Trigger groups the encoder dropped from the formulas of the goals this session encoded
+      (`EncodeResult.droppedTriggerGroups`). -/
+  droppedTriggerGroups : Nat := 0
   /-- Nanoseconds spent inside the solver's checks, so a run can separate time spent solving
       from time spent encoding and sending what the solver is told. -/
   solveNanos : Nat := 0
+  /-- The goal this solver last checked, when the solver gave `incomplete` as its reason for every
+      `unknown` it answered for that goal, and answered at least one: its procedure gave up on the
+      query, so asking a fresh solver the same question is not expected to settle it. -/
+  incompleteGoal : Option Nat := none
+  /-- Set when the last goal's own query brought in a recursive function's definition that the
+      path does not hold. A goal is checked on a solver holding only what its own obligation
+      holds, up to facts it cannot use: a recursive definition need not be consistent (when the
+      function does not terminate), and a later goal whose own query does not contain it would be
+      checked under it. So the solver is started again before the next goal. -/
+  resetAfter : Bool := false
   /-- Checks this solver has answered since it was started, whatever contexts it was given. A
       failure on a solver that has answered some is put down to the solver, so the goal is
       asked again on a new one. -/
@@ -602,7 +625,8 @@ def Session.rebuild {τ σ : Type} (s : Session τ σ) (ctx0 : SMT.Context) :
       core := .init { ctx := ctx0 },
       checks := s.checks, contexts := s.contexts + 1,
       goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
-      preludeOptions := s.preludeOptions,
+      droppedTriggerGroups := s.droppedTriggerGroups,
+      recursiveResets := s.recursiveResets, preludeOptions := s.preludeOptions,
       answered := s.answered, evalTrail := s.evalTrail }
   s.startContext
 
@@ -641,7 +665,8 @@ def Session.respawn {τ σ : Type} (s : Session τ σ)
   let fresh ← Session.open s.name solver s.encodingFailure s.preludeOptions ctx0
   return { fresh with checks := s.checks, contexts := s.contexts + 1,
                       goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
-                      evalTrail := s.evalTrail }
+                      droppedTriggerGroups := s.droppedTriggerGroups,
+                      recursiveResets := s.recursiveResets, evalTrail := s.evalTrail }
 
 /-- Turn a solver verdict and the counterexample text that came with it into the `SMT.Result`
     the rest of the pipeline reports.
@@ -688,6 +713,20 @@ def obligationOf (item : WorkItem) : Imperative.ProofObligation Expression :=
   item.goal.obligation (item.path.toList.flatMap (·.toList))
 
 -- TODO: revisit the axioms a goal is checked under when `--vcgen wp` becomes the default.
+/-- Whether a goal is not asked again on a fresh solver, given the reasons the solver gave for
+    each `unknown` it answered for the goal (`none` where it gave none): it answered at least one,
+    and put every one down to the incompleteness of its procedure. -/
+def incompleteOnly (reasons : Array (Option String)) : Bool :=
+  !reasons.isEmpty && reasons.all (· == some "incomplete")
+
+#guard incompleteOnly #[some "incomplete"]
+#guard incompleteOnly #[some "incomplete", some "incomplete"]
+#guard !incompleteOnly #[]
+#guard !incompleteOnly #[some "timeout"]
+#guard !incompleteOnly #[some "resourceout"]
+#guard !incompleteOnly #[none]
+#guard !incompleteOnly #[some "incomplete", some "timeout"]
+
 /-- Encode one assertion against this session's own state, send whatever that
     turned out to need and this solver has not been told, and check it. The result is the
     outcome, the counterexample model, and the variables asked for that a non-empty model has
@@ -722,7 +761,13 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     (item : WorkItem) (satCheck validCheck removeDatatypes : Bool)
     (leanExport : Option LeanExport.ExportConfig)
     -- The names of the program's variables, whose constants the counterexample leaves out.
-    (shadowed : Std.HashSet String := {}) :
+    (shadowed : Std.HashSet String := {})
+    -- Where the export of an undecided check goes instead of being run, when the model search
+    -- may still decide it (`VCResult.leanExportLater`).
+    (holdExport : Option ((Option LeanExport.Answer → IO Unit) → IO Unit) := none)
+    -- Whether to print a line for each trigger group the encoder drops from this goal's
+    -- formulas (`droppedTriggerGroupLine`).
+    (debugDrops : Bool := false) :
     IO ((Except VCError VCOutcome × LExprModel × ModelReport) × Session τ σ) := do
   -- Append the runs of facts this session has not walked yet. `appendEntry` takes
   -- one entry at a time, so nothing is compared: a session knows what it holds
@@ -750,6 +795,8 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     s.encodingFailure.set (some s!"{e}")
     throw (IO.userError s!"encoding failed: {e}")
   | .ok r =>
+    if debugDrops then
+      for drop in r.droppedTriggerGroups do IO.eprintln (droppedTriggerGroupLine drop)
     -- The context to declare from is the one `snapshotObligation` returns. It encodes the goal
     -- against a fork and deliberately does not write the goal's discoveries back, so a sort,
     -- function, axiom or datatype reachable only from the goal and from no assumption on the path
@@ -764,7 +811,31 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     let newUfs := ctx.ufs.toArray.toList.filter fun uf => !s.declUfs.contains uf.id
     let newIfs := ctx.ifs.toArray.toList.filter fun fn => !s.declIfs.contains fn.id
     let newAxms := ctx.axms.toArray.toList.filter fun ax => !s.declAxms.contains ax
+    -- A recursive function's definition that this goal's own query brought in and the path the
+    -- solver holds does not. Every later goal on this solver has that path, so it holds the path's.
+    let pathCtx := core.current.ctx
+    let isRecursive (name : String) : Bool := (factory[name]?.map (·.isRecursive)).getD false
+    let ownRecursive :=
+      ctx.ufs.toArray.toList.any (fun uf => isRecursive uf.id && !pathCtx.ufs.contains uf) ||
+      ctx.ifs.toArray.toList.any (fun fn => fn.isRec && !pathCtx.ifs.contains fn)
     let toldDefNames := r.varDefs.foldl (fun acc d => acc.insert d.name) s.toldDefNames
+    -- Whether the solver holds nothing beyond this goal's own query: no program axiom the goal does
+    -- not keep, no function definition or axiom the encoder found for another goal, and no
+    -- definition the goal does not read. Only then is an `unknown` it answers the one a solver
+    -- asked the goal's own query would answer. A function of `()`, so it is computed only for a
+    -- goal the solver gave up on.
+    let holdsOwnOnly (_ : Unit) : Bool :=
+      let ownAxms : Std.HashSet Term := Std.HashSet.ofList ctx.axms.toArray.toList
+      let ownIfs : Std.HashSet String := Std.HashSet.ofList (ctx.ifs.toArray.toList.map (·.id))
+      s.heldAxioms &&& item.keptAxioms == s.heldAxioms &&
+        s.declAxms.toList.all ownAxms.contains && s.declIfs.toList.all ownIfs.contains &&
+        !s.toldDefNames.toList.any fun d => item.unreadDefs.contains d || item.skippedDefs.contains d
+    -- A datatype no solver can be told is this goal's encoding error, checked before anything is
+    -- sent, so the other goals keep their verdicts.
+    if let .error msg := validateDatatypesForSMT ctx.datatypes.factory
+        (Std.HashSet.ofList newDatatypes) ctx.useArrayTheory then
+      s.encodingFailure.set (some s!"{msg}")
+      throw (IO.userError s!"encoding failed: {msg}")
     -- The variables a counterexample reports: the ones the goal and its sliced path reach, chosen
     -- and ordered as the per-obligation path chooses them, from the obligation without its unused
     -- CSE definitions and without its unread definitions, followed by the program constants
@@ -778,6 +849,7 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
       | (v, some ty) => some (v, Lambda.LTy.forAll [] ty)
       | (_, none) => none
     let solveTime ← IO.mkRef (0 : Nat)
+    let reasons ← IO.mkRef (#[] : Array (Option String))
     let ((sat, valid), s) ← onSolver s fun solver => do
       -- The context this assertion turned out to need, beyond what this solver has.
       -- Its axioms are asserted after the path's variables, as in `encodeDeclarationsAbstract`.
@@ -826,6 +898,11 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
         let d ← liftM (solver.checkSatAssuming [lit])
         let t1 ← liftM (IO.monoNanosNow : IO Nat)
         liftM (solveTime.modify (· + (t1 - t0)) : IO Unit)
+        -- The solver's reason for an `unknown`, asked before anything else so that it is the
+        -- reason for this check. A reason that cannot be read counts as not `incomplete`.
+        if d == .unknown then
+          let reason ← tryCatch (liftM solver.reasonUnknown) fun _ => pure none
+          liftM (reasons.modify (·.push reason) : IO Unit)
         -- A solver may refuse to report a model, after `sat` as after `unknown`; the check then
         -- stands with no counterexample, as on the per-obligation path.
         -- `(get-value ())` is not valid SMT-LIB, so a goal with no variable to report asks for
@@ -863,9 +940,13 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
     -- program's: on the walk a variable named like a built-in function is refused as well.
     if let some config := leanExport then
       if validCheck && item.goal.property != .cover then
-        config.exportCheck (·.find? fun name => decide (name ∈ factory))
-          (.ofSessionDecision valid.1) ctx r.assumptions r.goal r.varDefs r.varDecls
-          item.goal.label
+        let answer := LeanExport.Answer.ofSessionDecision valid.1
+        let write (final? : Option LeanExport.Answer) : IO Unit :=
+          config.exportCheck (·.find? fun name => decide (name ∈ factory))
+            (final?.getD answer) ctx r.assumptions r.goal r.varDefs r.varDecls item.goal.label
+        match holdExport with
+        | some hold => if answer.undecided then hold write else write none
+        | none => write none
     -- A check the solver ran out of time on is reported as the per-obligation path reports it.
     -- The counterexample is read against `ctx`, the one place that knows every datatype
     -- constructor the goal reaches, so a constructor in it comes back as one.
@@ -885,6 +966,9 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
         let missing := { missing with constants }
         pure (Except.ok
           { satisfiabilityProperty := satResult, validityProperty := validResult }, model, missing)
+    let rs ← reasons.get
+    let incompleteGoal :=
+      if incompleteOnly rs && holdsOwnOnly () then some item.id else none
     return (outcome,
       { s with core := core, managed := managed,
                declSorts := newSorts.foldl (fun acc x => acc.insert x.name) s.declSorts,
@@ -898,7 +982,9 @@ def Session.prove {τ σ : Type} (s : Session τ σ) (factory : @Lambda.Factory 
                toldDefNames,
                heldLevels := levels, heldPos := item.pos,
                checks := s.checks + 1, answered := s.answered + 1,
-               solveNanos := s.solveNanos + (← solveTime.get) })
+               droppedTriggerGroups := s.droppedTriggerGroups + r.droppedTriggerGroups.length,
+               solveNanos := s.solveNanos + (← solveTime.get),
+               incompleteGoal, resetAfter := ownRecursive })
 
 /-! ## The scheduler -/
 
@@ -911,9 +997,10 @@ inductive Claim where
       does its counterexample. `missing` names the variables asked for that the
       counterexample has no value for, and each check's own model (`ModelReport`). `ns` is the
       nanoseconds the session took to answer the goal (`VCResult.sessionCheckNanos`), `none` for
-      a goal no solver was asked. -/
+      a goal no solver was asked. `incomplete` is set when the solver gave `incomplete` as its
+      reason for every `unknown` it answered for the goal (`Session.incompleteGoal`). -/
   | done (by_ : Nat) (outcome : Except VCError VCOutcome) (model : LExprModel)
-      (missing : ModelReport) (ns : Option Nat)
+      (missing : ModelReport) (ns : Option Nat) (incomplete : Bool)
   /-- The result of a goal session `by_` sent alone, as the per-obligation discharge built it. -/
   | sent (by_ : Nat) (result : VCResult)
 
@@ -977,6 +1064,9 @@ structure Schedule where
   /-- Whether a goal's result stops the run under `--stop-on-first-error`: `VCResult.stopsRun`
       of the result as the run reports it, after the VC check (the `stopRule` of `run`). -/
   stops : VCResult → Bool := VCResult.stopsRun
+  /-- Per goal, the Lean export its session held back for the model search
+      (`VCResult.leanExportLater`). -/
+  heldExports : Std.HashMap Nat (Option LeanExport.Answer → IO Unit) := {}
   deriving Inhabited
 
 /-- Read and change the shared schedule under its lock, returning what `f` returns. -/
@@ -1020,12 +1110,13 @@ private def Schedule.stopsAt (shared : Std.Mutex Schedule) (options : VerifyOpti
   return !stopped && stops r
 
 /-- Record a goal's outcome, and the nanoseconds `ns` the session took to answer it (`none` for a
-    goal no solver was asked). The schedule stops when `stops` holds, which the caller computes
+    goal no solver was asked), and `incomplete` whether the solver gave `incomplete` as its
+    reason for every `unknown` it answered for the goal (`Session.incompleteGoal`). The schedule stops when `stops` holds, which the caller computes
     outside the lock (`Schedule.stopsAt`). -/
 private def Schedule.finish (st : Schedule) (g : Nat) (by_ : Nat)
     (outcome : Except VCError VCOutcome) (model : LExprModel) (missing : ModelReport)
-    (stops : Bool) (ns : Option Nat := none) : Schedule :=
-  { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing ns),
+    (stops : Bool) (ns : Option Nat := none) (incomplete : Bool := false) : Schedule :=
+  { st with claims := st.claims.setIfInBounds g (Claim.done by_ outcome model missing ns incomplete),
             stopped := st.stopped || stops }
 
 /-- For `workLoop`, after a proved `assert false`: the goals of session `me` in the subtree of `u`
@@ -1159,8 +1250,15 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
             (IO.Error × Session τ σ × Option IO.Error)) := do
         s.encodingFailure.set none
         try
+          -- An export an earlier attempt at this goal held back is not this attempt's.
+          let holdExport ← if options.modelSearch == .off then pure none else do
+            Schedule.update shared fun st =>
+              ((), { st with heldExports := st.heldExports.erase item.id })
+            pure (some fun write => Schedule.update shared fun st =>
+              ((), { st with heldExports := st.heldExports.insert item.id write }))
           let ((o, model, missing), s') ← s.prove factory item satCheck validCheck
-            options.removeIrrelevantDatatypes options.leanExport l.shadowed
+            options.removeIrrelevantDatatypes options.leanExport l.shadowed holdExport
+            (options.verbose >= .debug)
           -- Whether a `sat` reports as unknown depends on what this goal's
           -- pruning drops, as on the per-obligation path, even when lazy
           -- pruning left those axioms in the solver.
@@ -1220,12 +1318,15 @@ private partial def workLoop {τ σ : Type} (shared : Std.Mutex Schedule) (l : L
       let decided ← decided.mapM fun (g, item, o) =>
         return (g, o, ← Schedule.stopsAt shared options item (.ok o))
       Schedule.update shared fun st =>
-        ((), decideBelow me decided (st.finish g me outcome model missing stops (some ns)))
+        ((), decideBelow me decided (st.finish g me outcome model missing stops (some ns)
+          (s'.incompleteGoal == some item.id)))
       hook Event.afterCheck s'.name s'.checks
       -- Throwing the context away here turns this worker into one that rebuilds per goal,
       -- which is what the per-obligation path does. Everything else is unchanged, so the
       -- two runs differ only in whether the context is kept.
-      let s' ← if resetPerGoal || isolated then fresh s' else pure s'
+      let s' ← if s'.resetAfter then
+          pure { (← fresh s') with recursiveResets := s'.recursiveResets + 1 }
+        else if resetPerGoal || isolated then fresh s' else pure s'
       next s'
 
 /-- What a worker's session counted, kept once the session itself is closed and let go. -/
@@ -1234,12 +1335,15 @@ structure WorkerStats where
   checks : Nat
   contexts : Nat
   goalsWithExtraAxioms : Nat
+  droppedTriggerGroups : Nat
   solveNanos : Nat
+  recursiveResets : Nat
 
 /-- The counters of a session. -/
 def WorkerStats.of {τ σ : Type} (s : Session τ σ) : WorkerStats :=
   { name := s.name, checks := s.checks, contexts := s.contexts,
-    goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos }
+    goalsWithExtraAxioms := s.goalsWithExtraAxioms, solveNanos := s.solveNanos,
+    droppedTriggerGroups := s.droppedTriggerGroups, recursiveResets := s.recursiveResets }
 
 /-- Whether an outcome for `item` leaves its verdict open: a check ran out of time, or the check
     the verdict rests on came back `unknown` (the validity check when the goal asks for it, the
@@ -1270,6 +1374,10 @@ def settles (options : VerifyOptions) (item : WorkItem) :
     if validCheck then decided o.validityProperty
     else satCheck && decided o.satisfiabilityProperty
 
+/-- A retry of several goals at once, with the number of workers it may use: one result per goal,
+    in the goals' order. A result missing at the end settles nothing. -/
+abbrev RetryAll := Array WorkItem → Nat → IO (Array VCResult)
+
 /-- Walk the tree with at most `n` workers running concurrently. The sessions are planned for
     `options.minSessions`, `n` by default, and each worker takes the next session not yet taken,
     resetting its solver first. Every assertion is proved exactly once, by its session's solver.
@@ -1298,9 +1406,12 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     (sendAlone : Option (WorkItem → IO VCResult) := none)
     (retryFresh : Option (WorkItem → IO VCResult) := none)
     (retryTimeout : Option (WorkItem → IO VCResult) := none)
+    (retryFreshAll : Option RetryAll := none) (retryTimeoutAll : Option RetryAll := none)
     (shadowed : Std.HashSet String := {})
     (stopRule : VCResult → Bool := VCResult.stopsRun) :
     IO (VCResults × Statistics × Trace) := do
+  -- What the trigger rules need to know about the functions, computed once for the run.
+  let ctx0 := { ctx0 with triggerCtx := some (ctx0.triggerCtxFor factory) }
   let exactPruning := options.exactPruning
   let l0 := { layoutOf tree with shadowed }
   let bit : Std.HashMap String Nat :=
@@ -1486,7 +1597,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     let resultOf (t : WorkItem) : VCResult :=
       match st.claims.getD t.id default with
       | .sent _ r => r.withObligation (obligationOf t)
-      | .done _ outcome model missing ns =>
+      | .done _ outcome model missing ns _ =>
         -- Counterexamples are given in the program's variables (`atCheck`).
         let atCheck m := LExprModel.atCheck (obligationOf t).metadata m
         let missingAt := LExprModel.missingAtCheck (obligationOf t).metadata
@@ -1497,7 +1608,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
           checkModelMissing := (missingAt missing.checkMissing.1, missingAt missing.checkMissing.2),
           checkModels :=
             (some (atCheck missing.checkModels.1), some (atCheck missing.checkModels.2)),
-          sessionCheckNanos := ns }
+          sessionCheckNanos := ns, leanExportLater := st.heldExports[t.id]? }
       | .unclaimed =>
         -- No verdict was obtained, which `unknown` says.
         let outcome := match firstError with
@@ -1515,7 +1626,7 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
     let trace : Trace :=
       { perGoal := tasks.map fun t =>
           (t.pos, t.goal.label, match st.claims.getD t.id default with
-            | .done by_ _ _ _ _ | .sent by_ _ => by_
+            | .done by_ _ _ _ _ _ | .sent by_ _ => by_
             -- A goal without an outcome: a run whose workers failed, or a stopped run that did
             -- not reach it.
             | .unclaimed => 0),
@@ -1524,59 +1635,119 @@ def run {τ σ : Type} (factory : @Lambda.Factory CoreLParams)
           (st.perSession.getD j none).map fun (checks, contexts) => (j, checks, contexts) }
     -- Per-worker counters go where the pipeline already carries measurements.
     let stats := finals.foldl (init := ({} : Statistics)) fun acc s =>
-      (((acc.increment s!"incremental.worker{s.name}.checks" s.checks).increment
+      (((((acc.increment s!"incremental.worker{s.name}.checks" s.checks).increment
         s!"incremental.worker{s.name}.contexts" s.contexts).increment
         "incremental.goalsWithExtraAxioms" s.goalsWithExtraAxioms).increment
-        "incremental.solveMs" (s.solveNanos / 1000000)
+        "incremental.solveMs" (s.solveNanos / 1000000)).increment
+        "incremental.recursiveResets" s.recursiveResets).increment
+        s!"{Evaluator.Stats.smtDroppedTriggerGroups}" s.droppedTriggerGroups
     let sent := (st.claims.filter fun | .sent .. => true | _ => false).size
     -- The goals a session left inconclusive, each with its retry, asked again `n` at a time (see
     -- `run`).
     -- A stopped run still retries the goals that wait for their second query.
-    let again : Array (WorkItem × Nat × (WorkItem → IO VCResult)) :=
-      tasks.zipIdx.filterMap fun (t, i) => match st.claims.getD t.id default with
-        | .done _ outcome _ _ _ =>
-          if !inconclusive options t outcome then none
-          else if st.stopped && !awaitsSecondQuery options outcome then none
-          else (if outcome matches .error (.solverTimeout _) then retryTimeout else retryFresh).map
-            ((t, i, ·))
-        | _ => none
+    -- What to do with each goal after the walk: ask it again (with its index and whether the
+    -- session timed out on it), leave its `incomplete` unknown final, or keep its result.
+    let decide (t : WorkItem) (i : Nat) : Option (Option (WorkItem × Nat × Bool)) :=
+      match st.claims.getD t.id default with
+        | .done _ outcome _ _ _ incomplete =>
+          if !inconclusive options t outcome then some none
+          else if st.stopped && !awaitsSecondQuery options outcome then some none
+          else
+            let timedOut := outcome matches .error (.solverTimeout _)
+            -- An `unknown` the solver put down to the incompleteness of its procedure, on a
+            -- solver that held nothing beyond the goal's own query (`Session.incompleteGoal`), is
+            -- not asked again: a fresh solver would be asked the same query. Under
+            -- `cvc5RetryFullSaturateQuant` it is, since the retry is where that option applies.
+            -- Any other `unknown` is asked again.
+            if incomplete && !timedOut && !options.cvc5RetryFullSaturateQuant then none else
+            let retries := if timedOut then retryTimeout.isSome || retryTimeoutAll.isSome
+              else retryFresh.isSome || retryFreshAll.isSome
+            some (if retries then some (t, i, timedOut) else none)
+        | _ => some none
+    let decisions := tasks.zipIdx.map fun (t, i) => decide t i
+    let again : Array (WorkItem × Nat × Bool) := decisions.filterMap (·.join)
+    let skipped := decisions.countP (·.isNone)
     let mut results := results
-    -- `n` workers take the next goal as soon as they finish one. A retry that throws settles
-    -- nothing, as one that crashes does.
-    let next ← Std.Mutex.new (0 : Nat)
-    let worker : IO (Array (Nat × WorkItem × VCResult)) := do
-      let mut out := #[]
-      repeat
-        let j ← next.atomically (modifyGet fun j => (j, j + 1))
-        let some (t, i, retry) := again[j]? | break
-        if let some r ← (try some <$> retry t catch _ => pure none) then out := out.push (i, t, r)
-      return out
-    let hs ← (List.range (min (max n 1) again.size)).mapM fun _ =>
-      IO.asTask (prio := .dedicated) worker
+    -- A kind of retry given for several goals at once asks all its goals in one call, with `w`
+    -- workers; otherwise `w` workers take the next goal as soon as they finish one. A retry that
+    -- throws settles nothing for its goal, as one that crashes does.
+    let eachGoal (w : Nat) (retry : WorkItem → IO VCResult)
+        (goals : Array (WorkItem × Nat × Bool)) : IO (Array (Nat × WorkItem × VCResult)) := do
+      let next ← Std.Mutex.new (0 : Nat)
+      let worker : IO (Array (Nat × WorkItem × VCResult)) := do
+        let mut out := #[]
+        repeat
+          let j ← next.atomically (modifyGet fun j => (j, j + 1))
+          let some (t, i, _) := goals[j]? | break
+          if let some r ← (try some <$> retry t catch _ => pure none) then
+            out := out.push (i, t, r)
+        return out
+      let hs ← (List.range (min (max w 1) goals.size)).mapM fun _ =>
+        IO.asTask (prio := .dedicated) worker
+      return hs.foldl (init := #[]) fun acc h => match h.get with
+        | .ok rs => acc ++ rs
+        | .error _ => acc
+    let goalsOf (timedOut : Bool) := again.filter (·.2.2 == timedOut)
+    let retryKind (timedOut : Bool) (w : Nat) : IO (Array (Nat × WorkItem × VCResult)) := do
+      let goals := goalsOf timedOut
+      if goals.isEmpty then return #[]
+      match (if timedOut then retryTimeoutAll else retryFreshAll),
+            (if timedOut then retryTimeout else retryFresh) with
+      | some all, retry? =>
+        -- A batch that throws is asked again goal by goal, when a retry for one goal is given,
+        -- so one goal's failure does not cost the others their retry.
+        match ← (try some <$> all (goals.map (·.1)) (max w 1) catch _ => pure none), retry? with
+        | some rs, _ => return (goals.zip rs).map fun ((t, i, _), r) => (i, t, r)
+        | none, some retry => eachGoal w retry goals
+        | none, none => return #[]
+      | none, some retry => eachGoal w retry goals
+      | none, none => return #[]
+    -- With goals of both kinds and at least two workers, the two kinds run at the same time and
+    -- split the `n` workers between them in proportion to their goals, each getting at least one;
+    -- otherwise they run one after the other, each with all `n`. Either way no more than `n`
+    -- solvers run at once.
+    let tN := (goalsOf true).size
+    let fN := (goalsOf false).size
+    let retried ← if n ≥ 2 && tN > 0 && fN > 0 then do
+        let wT := max 1 (min (n - 1) (n * tN / (tN + fN)))
+        let timedOutTask ← IO.asTask (prio := .dedicated) (retryKind true wT)
+        let fresh ← retryKind false (n - wT)
+        let timedOut := match timedOutTask.get with
+          | .ok rs => rs
+          | .error _ => #[]
+        pure (timedOut ++ fresh)
+      else pure ((← retryKind true n) ++ (← retryKind false n))
     -- A retried result replaces its goal's result in place and keeps that goal's obligation, as on
     -- the parallel path.
-    for h in hs do
-      if let .ok rs := h.get then
-        for (i, t, r) in rs do
-          if settles options t r.outcome then
-            results := results.modify i (r.withObligation ·.obligation)
+    for (i, t, r) in retried do
+      if settles options t r.outcome then
+        results := results.modify i (r.withObligation ·.obligation)
+      else
+        -- The goal keeps its result, with the Lean export the retry held back
+        -- (`VCResult.leanExportLater`), as the per-obligation path keeps it.
+        results := results.modify i fun g =>
+          { g with leanExportLater := r.leanExportLater.orElse fun _ => g.leanExportLater }
     -- The run stopped at the first goal whose final result stops it, after the retries. Each goal
     -- not checked says so; and when that goal waited for its second query, the goals after it are
     -- not checked either, as on the per-obligation path.
     if options.stopOnFirstError then
       let waited (i : Nat) : Bool := match tasks[i]? with
         | some t => match st.claims.getD t.id default with
-          | .done _ outcome _ _ _ => awaitsSecondQuery options outcome
+          | .done _ outcome _ _ _ _ => awaitsSecondQuery options outcome
           | _ => false
         | none => false
       if let some k := results.findIdx? fun r => !r.isNotChecked && stopRule r then
         let after := results[k]?.map (·.obligation.label)
+        -- A goal reported as not checked keeps the Lean export the model search held back
+        -- (`VCResult.leanExportLater`), so it is exported with its answer, as without the search.
         results := results.mapIdx fun i r =>
           if r.isNotChecked || (i > k && waited k) then
-            VCResult.ofNotChecked r.obligation options after
+            { VCResult.ofNotChecked r.obligation options after with
+              leanExportLater := r.leanExportLater }
           else r
     return (results, (stats.increment "incremental.sentAlone" sent).increment
-      "incremental.freshRetries" again.size, trace)
+      "incremental.freshRetries" again.size |>.increment "incremental.incompleteNotRetried" skipped,
+      trace)
 
 /-! ## Entry point
 
@@ -1619,7 +1790,10 @@ private def pruneFor (options : VerifyOptions) (program : Program) (axiomProgram
     what they say (a front end may put an undeclared operator where it rejected a construct).
     A caller that passes a program the pipeline has already type checked and transformed turns
     `check` off. The gate only decides whether to proceed; the walk
-    verifies the caller's program as given. -/
+    verifies the caller's program as given. The gate checks that same program, not migrated even
+    under `options.migrateDeclOrder`, so the gate and the walk see the same declarations: a
+    program that calls a procedure placed later outside a procedure block is rejected here, with
+    the type checker's error pointing at `--migrate-decl-order`. -/
 def typeCheckGate (check : Bool) (options : VerifyOptions) (program : Program)
     (factory : @Lambda.Factory CoreLParams) : Except Format Unit :=
   if !check then .ok () else
@@ -1642,7 +1816,9 @@ structure SessionFactory where
   prelude : Array (String × String) := #[]
 
 /-- Verify a program by walking its obligation tree with `sessions` solvers, opened by
-    `session`, or local solver processes when it is `none`. -/
+    `session`, or local solver processes when it is `none`. This back end does not migrate
+    (`--migrate-decl-order`): the caller passes an ordered program, such as the pipeline's
+    output. -/
 def verifyProgramWith (session : SessionFactory) (program : Program) (sessions : Nat := 1)
     (options : VerifyOptions := VerifyOptions.quiet)
     (factory : @Lambda.Factory CoreLParams := Factory)
@@ -1650,6 +1826,7 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
     (sendAlone : Option (WorkItem → IO VCResult) := none)
     (retryFresh : Option (WorkItem → IO VCResult) := none)
     (retryTimeout : Option (WorkItem → IO VCResult) := none)
+    (retryFreshAll : Option RetryAll := none) (retryTimeoutAll : Option RetryAll := none)
     (typeCheckFirst : Bool := false)
     (stopRule : VCResult → Bool := VCResult.stopsRun) :
     IO (Except Format (VCResults × Statistics × Trace)) := do
@@ -1670,10 +1847,13 @@ def verifyProgramWith (session : SessionFactory) (program : Program) (sessions :
       let r ← run E.factory (fun _ => session.spawn options) session.prelude smtCtx options tree
         sessions noHook false (axiomNamesOf (axiomProgram.getD program))
         (← pruneFor options program axiomProgram) sendAlone retryFresh retryTimeout
+        retryFreshAll retryTimeoutAll
         (shadowed := Program.varNames (axiomProgram.getD program)) (stopRule := stopRule)
       return .ok r
 
-/-- Verify a program by walking its obligation tree with `sessions` solvers.
+/-- Verify a program by walking its obligation tree with `sessions` solvers. This back end does
+    not migrate (`--migrate-decl-order`): the caller passes an ordered program, such as the
+    pipeline's output; with `typeCheckFirst`, an unordered one is rejected (`typeCheckGate`).
 
     `wrapSolver` is applied to every solver this opens. It is the identity in production; a test
     passes a wrapper that observes what reaches the solver, such as how many checks it is asked,
@@ -1693,6 +1873,7 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
     (sendAlone : Option (WorkItem → IO VCResult) := none)
     (retryFresh : Option (WorkItem → IO VCResult) := none)
     (retryTimeout : Option (WorkItem → IO VCResult) := none)
+    (retryFreshAll : Option RetryAll := none) (retryTimeoutAll : Option RetryAll := none)
     (typeCheckFirst : Bool := false)
     (stopRule : VCResult → Bool := VCResult.stopsRun) :
     IO (Except Format (VCResults × Statistics × Trace)) := do
@@ -1715,12 +1896,13 @@ def verifyProgram (program : Program) (sessions : Nat := 1)
       let launch := SMT.incrementalLaunch options
       let spawn (failed : IO.Ref (Option String)) : IO (AbstractSolver Term TermType IO) := do
         let st ← IncrementalSolver.spawn options.solver launch.flags
-          (timeLimitMs := launch.timeLimitMs)
+          (timeLimitMs := launch.timeLimitMs) (asksReasonUnknown := Core.isCvc5 options.solver)
         return wrapSolver (raisingIn (IncrementalSolver.mkIncrementalSolver st) failed)
       let r ← run E.factory spawn launch.prelude
         smtCtx options tree sessions hook resetPerGoal
         (axiomNamesOf (axiomProgram.getD program)) (← pruneFor options program axiomProgram)
-        sendAlone retryFresh retryTimeout (shadowed := Program.varNames (axiomProgram.getD program))
+        sendAlone retryFresh retryTimeout retryFreshAll retryTimeoutAll
+        (shadowed := Program.varNames (axiomProgram.getD program))
         (stopRule := stopRule)
       return .ok r
 
@@ -1841,8 +2023,13 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     let linkOf (ob : Imperative.ProofObligation Expression) : Option ObligationExtraction.LinkedObligation :=
       (((linksByLabel.get[ob.label]?).getD #[]).find? (sameObligation ·.1 ob)).bind
         fun (lob, link?) => link?.map (lob, ·)
+    -- The trigger groups the encoder drops from the goals sent alone, which no session encodes.
+    -- Several workers send goals alone at once, so the count is kept under a mutex.
+    let droppedAlone ← Std.Mutex.new (0 : Nat)
+    let droppedKey := s!"{Evaluator.Stats.smtDroppedTriggerGroups}"
     let sendObligation (extracted : Imperative.ProofObligation Expression)
-        (dir : System.FilePath := tempDir) (opts : VerifyOptions := options) :
+        (dir : System.FilePath := tempDir) (opts : VerifyOptions := options)
+        (countDropped : Bool := false) :
         IO VCResult := do
       let E ← match env.get with
         | .ok E => pure E
@@ -1855,16 +2042,35 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       -- Each goal gets a pipeline context of its own, since a context's phase stack is not
       -- meant to be shared by concurrent workers, and nothing reads these contexts back.
       let goalCtx ← (Strata.Pipeline.PipelineContext.create (outputMode := .quiet) : BaseIO _)
-      let (rs, _) ← EIO.toIO ofMsg (dischargeObligations E #[ob]
+      let (rs, stats) ← EIO.toIO ofMsg (dischargeObligations E #[ob]
         { opts with parallelWorkers := 1, stopOnFirstError := false } counter dir
         axiomCache axiomNames (axiomProgram := axProg) (mkDischarge := mkDischarge)
         (vcCheckFactory := some cel.factory)
         (extractionLinks := Thunk.mk fun _ => #[linkOf extracted]) (pctx := goalCtx))
+      if countDropped then
+        droppedAlone.atomically (modify (· + (stats.get droppedKey).toNat))
       match rs[0]? with
       | some r => pure r
       | none => throw (IO.userError s!"no result for {extracted.label}")
     let sendWith (options : VerifyOptions) (item : WorkItem) : IO VCResult :=
       sendObligation (obligationOf item) tempDir options
+    -- Several goals asked again at once, in one call of the per-obligation discharge with
+    -- `workers` workers, as that path discharges a program's obligations: each goal is its own
+    -- solver run with its own query and time limit, and consecutive goals share only the encoding
+    -- of their common context, so each result is the one `sendWith` gives the goal alone. The
+    -- results come back in the goals' order.
+    let sendAllWith (options : VerifyOptions) : RetryAll := fun items workers => do
+      let E ← match env.get with
+        | .ok E => pure E
+        | .error m => throw (ofMsg m)
+      let extracted := items.map obligationOf
+      let goalCtx ← (Strata.Pipeline.PipelineContext.create (outputMode := .quiet) : BaseIO _)
+      let (rs, _) ← EIO.toIO ofMsg (dischargeObligations E (extracted.map pruneUnusedDefinitions)
+        { options with parallelWorkers := max 1 workers, stopOnFirstError := false } counter
+        tempDir axiomCache axiomNames (axiomProgram := axProg) (mkDischarge := mkDischarge)
+        (vcCheckFactory := some cel.factory)
+        (extractionLinks := Thunk.mk fun _ => extracted.map linkOf) (pctx := goalCtx))
+      pure rs
     -- Under `--fresh-retry-timeout PCT`, a goal a session walks gets `(100 - PCT)%` of its time
     -- limit on the session and the retry of a goal the session timed out on the rest
     -- (`freshRetrySplit`); a limit too short to split keeps the whole limit and no such retry.
@@ -1876,13 +2082,18 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
     let first := match split with
       | some (t, _) => { options with solverTimeout := t }
       | none => options
-    let sendOne := sendWith options
+    let sendOne (item : WorkItem) : IO VCResult :=
+      sendObligation (obligationOf item) tempDir options (countDropped := true)
     -- A goal a session answered `unknown` is asked once more on a fresh solver that is not
     -- incremental, with the whole time limit; a goal it timed out on, only under `split`.
     let retryFresh :=
       if options.freshRetry then some (sendWith { options with incremental := false }) else none
     let retryTimeout := split.map fun (_, t) =>
       sendWith { options with incremental := false, solverTimeout := t }
+    let retryFreshAll :=
+      if options.freshRetry then some (sendAllWith { options with incremental := false }) else none
+    let retryTimeoutAll := split.map fun (_, t) =>
+      sendAllWith { options with incremental := false, solverTimeout := t }
     let alone := if sendAlone then some sendOne else none
     -- Under `gating`, a goal checked in a shared session can be checked once more on its probed
     -- query (`VCResult.probeRequery`), as a goal sent alone can: the second check sends the goal
@@ -1918,11 +2129,13 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
           | some f =>
             verifyProgramWith f oblProgram sessions first factory
               (axiomProgram := axiomProgram) (sendAlone := alone) (retryFresh := retryFresh)
-              (retryTimeout := retryTimeout) (typeCheckFirst := false) (stopRule := stopRule)
+              (retryTimeout := retryTimeout) (retryFreshAll := retryFreshAll)
+              (retryTimeoutAll := retryTimeoutAll) (typeCheckFirst := false) (stopRule := stopRule)
           | none =>
             verifyProgram oblProgram sessions first factory
               (axiomProgram := axiomProgram) (sendAlone := alone) (retryFresh := retryFresh)
-              (retryTimeout := retryTimeout) (typeCheckFirst := false) (stopRule := stopRule)))
+              (retryTimeout := retryTimeout) (retryFreshAll := retryFreshAll)
+              (retryTimeoutAll := retryTimeoutAll) (typeCheckFirst := false) (stopRule := stopRule)))
       catch e => pure (Sum.inr e)
     match walked with
     | .inr e =>
@@ -1932,7 +2145,9 @@ def coreSMTSolver (sessions : Nat := 1) (options : VerifyOptions := VerifyOption
       IO.eprintln s!"{msg}; every goal is sent alone"
       perObligation
     | .inl (.error e) => throw (IO.userError (toString e))
-    | .inl (.ok (results, stats, _)) => pure (results.map withProbeRequery, stats)
+    | .inl (.ok (results, stats, _)) =>
+      let dropped ← droppedAlone.atomically get
+      pure (results.map withProbeRequery, stats.increment droppedKey dropped)
 
 end
 
@@ -1992,7 +2207,7 @@ asked the per-obligation question. A caller that compares verdicts across modes 
 def verify (program : Program)
     (tempDir : System.FilePath)
     (options : VerifyOptions := VerifyOptions.default)
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default)
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default)
     (externalPhases : List AbstractedPhase := [])
     (entryFacts : ProgramFactSet := ProgramFactSet.empty)
     (pipeline : Option (ValidatedPipeline entryFacts) := none)
@@ -2002,21 +2217,25 @@ def verify (program : Program)
     (mkDischarge : Option MkDischargeFn := none)
     (pipelineCtx : Option Strata.Pipeline.PipelineContext := none)
     (mkSession : Option IncrementalSolve.SessionFactory := none)
+    (fileMap : Option Lean.FileMap := none)
+    (heapPreparation : HeapPreparation program moreFns := .needed)
     : EIO Strata.Pipeline.Message VCResults := do
   let options := if options.vcDirectory.isSome then { options with incremental := false }
     else options
   let walkable := (mkSession.isSome || mkDischarge.isNone) && options.obligationsToVerify.isNone
   let mkDischarge := mkDischarge.getD mkDischargeFn
-  let solver := match solver with
-    | some s => some s
-    | none =>
-      if options.incremental && !options.alwaysGenerateSMT && walkable then
-        some (IncrementalSolve.coreSMTSolver options.parallelWorkers options
-          (axiomProgram := some program) (session := mkSession) (mkDischarge := mkDischarge))
-      else none
+  -- The walk is built from the options the verifier discharges with, which carry each lift's
+  -- stage count (`VerifyOptions.liftStageCounts`).
+  let solverOf : Option (VerifyOptions → CoreSMTSolver) :=
+    if solver.isNone && options.incremental && !options.alwaysGenerateSMT && walkable then
+      some fun options => IncrementalSolve.coreSMTSolver options.parallelWorkers options
+        (axiomProgram := some program) (session := mkSession) (mkDischarge := mkDischarge)
+    else none
   verifyPipeline program tempDir options moreFns externalPhases
     (entryFacts := entryFacts) (pipeline := pipeline) (entryFactsHold := entryFactsHold)
     (solver := solver) (mkDischarge := mkDischarge) (pipelineCtx := pipelineCtx)
+    (solverOf := solverOf) (fileMap := fileMap)
+    (heapPreparation := heapPreparation)
 
 end -- public section
 

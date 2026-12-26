@@ -58,7 +58,7 @@ procedure main()
   var c: Counter := new Counter;
   c#n := 0;
   bump(c);
-  assert c#n == 1
+  check c#n == 1
 };
 #end
 
@@ -82,7 +82,7 @@ procedure main()
   opaque
 {
   inc();
-  assert g == 1
+  check g == 1
 };
 #end
 
@@ -136,7 +136,7 @@ procedure main()
 {
   var y: int := 4;
   y := inc(y);
-  assert y == 5
+  check y == 5
 };
 #end
 
@@ -180,7 +180,7 @@ procedure main()
   opaque
 {
   var y: int := inc(1);
-  assert y == 2
+  check y == 2
 };
 #end
 

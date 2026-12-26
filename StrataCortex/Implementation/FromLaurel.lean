@@ -10,14 +10,18 @@ public import StrataLaurel.Implementation.MapStmtExpr
 public import StrataLaurel.Implementation.LaurelTypes
 public import StrataLaurel.Implementation.CoreDefinitionsForLaurel
 public import Strata.Languages.Cortex.Module
+public import Strata.Languages.Cortex.Semantics
+public import Strata.Languages.Cortex.Liveness
 import StrataLaurel.Implementation.FilterPrelude
 public import StrataCortex.Implementation.FunctionalizeCortex
+public import Strata.Languages.Cortex.TypeCheck
+import StrataLaurel.Implementation.LabelledJumps
 
 namespace Cortex.FromLaurel
 
 open Strata Strata.Laurel
 open Imperative Lambda
-open Cortex (Expr IRCmd MD LBlock mkFvar)
+open Cortex (Expr IRCmd MD LBlock mkFvar CortexExpression)
 
 public section
 
@@ -46,6 +50,9 @@ structure CState where
   cur : Blk
   fresh : Nat := 0
   frames : List Frame := []
+  /-- The blocks that a jump from outside them can reach, by label: those whose label no other
+      block of the body carries. -/
+  labelled : Std.HashMap String Frame := {}
   finals : List Final := []
   handlers : Array HInfo := #[]
   invariants : Array Cortex.LoopInvariants := #[]
@@ -64,6 +71,9 @@ structure CState where
       `LowerGlobals` finds a procedure's reads and writes of a global by that name. -/
   globals : List Identifier := []
   uncheck : Bool := true
+  /-- Whether the expression being translated is the condition of a postcondition, an `assert`,
+      an `assume` or a loop invariant, where `old` is accepted. -/
+  oldOk : Bool := false
 
 abbrev CM := StateT CState TranslateM
 
@@ -78,16 +88,20 @@ def freshLabel (base : String) : CM String := do
 def emit (c : IRCmd) : CM Unit :=
   modify fun s => { s with cur := { s.cur with cmds := s.cur.cmds.push c } }
 
-def sealWith (tr : DetTransferCmd Cortex.Label Core.Expression) (next : String) : CM Unit :=
+def astMd (e : StmtExprMd) : MD := Cortex.MetaData.ofCore (astNodeToCoreMd e)
+
+def identMd (i : Identifier) : MD := Cortex.MetaData.ofCore (identifierToCoreMd i)
+
+def sealWith (tr : TransferCmd Cortex.Label CortexExpression) (next : String) : CM Unit :=
   modify fun s =>
     let blk : LBlock := { cmds := s.cur.cmds.toList, transfer := tr }
     { s with sealed := s.sealed.push (s.cur.label, blk, s.cur.region),
              cur := { label := next, region := s.cur.region } }
 
 def jumpTo (l : String) : CM Unit := do
-  sealWith (.goto l) (← freshLabel "$dead")
+  sealWith (.jump l) (← freshLabel "$dead")
 
-def fallInto (l : String) : CM Unit := sealWith (.goto l) l
+def fallInto (l : String) : CM Unit := sealWith (.jump l) l
 
 def switchTo (l : String) : CM Unit := sealWith (.finish .empty) l
 
@@ -100,6 +114,42 @@ def setRegion (r : Option Nat) : CM Unit := do
   let l ← freshLabel "$region"
   fallInto l
   modify fun s => { s with cur := { s.cur with region := r } }
+
+/-- The labelled blocks in statement position of `e`, each with the number of `finally` blocks
+    that enclose it: a jump to one of them from a block it does not enclose runs those of the
+    jump's `finally` blocks that do not enclose the target. A jump may leave a `while` body or a
+    `try` arm but not enter one, so the target lies in a region enclosing the jump. A `finally`
+    block is translated once for each way out of its `try`, so its blocks get their own starts
+    and ends each time (`withFinallyLabels`) and are not listed here. -/
+partial def statementBlockDepths (depth : Nat) (e : StmtExprMd) : List (String × Nat) :=
+  match e.val with
+  | .Block ss label _ _ => label.toList.map (·, depth) ++ ss.flatMap (statementBlockDepths depth)
+  | .IfThenElse _ t f => statementBlockDepths depth t ++ (f.toList.flatMap (statementBlockDepths depth))
+  | .While _ _ _ b _ => statementBlockDepths depth b
+  | .Try b cs f =>
+    let inner := if f.isSome then depth + 1 else depth
+    statementBlockDepths inner b ++ cs.flatMap (statementBlockDepths inner ·.body)
+  | _ => []
+
+/-- A fixed start and end for each block of `body` that a jump it does not enclose can reach:
+    the blocks in statement position whose label no other block carries. -/
+def labelledFrames (body : StmtExprMd) (depth : Nat := 0) : CM (Std.HashMap String Frame) := do
+  let counts := labelCounts body
+  let mut m : Std.HashMap String Frame := {}
+  for (l, depth) in statementBlockDepths depth body do
+    if counts.getD l 0 == 1 then
+      m := m.insert l { name := l, start := ← freshLabel s!"{l}$start", stop := ← freshLabel s!"{l}$end",
+                        finDepth := depth }
+  return m
+
+/-- Run `k`, which translates the `finally` block `f`, with fresh starts and ends for the blocks
+    of `f` that a jump they do not enclose can reach. -/
+def withFinallyLabels (f : StmtExprMd) (k : CM Unit) : CM Unit := do
+  let saved := (← get).labelled
+  let fresh ← labelledFrames f (← get).finals.length
+  modify fun s => { s with labelled := fresh.fold (fun m l fr => m.insert l fr) saved }
+  k
+  modify fun s => { s with labelled := saved }
 
 def isPrimName (n : String) : Bool :=
   n == "int" || n == "bool" || n == "string" || n == "real"
@@ -228,21 +278,82 @@ def headImpure (model : SemanticModel) (procNames : Std.HashSet String) (prelude
   | .Goto .. | .While .. | .Try .. | .Assert .. | .Assume .. => true
   | _ => false
 
+def fieldRefIn (model : SemanticModel) (fieldName : Identifier) : Cortex.FieldRef :=
+  match model.get? fieldName with
+  | some (.field t _) => { owner := t.text, field := fieldName.text }
+  | _ => { owner := "", field := fieldName.text }
+
+def fieldReadMarker : String := "$fieldRead#"
+
+def markFieldReads (model : SemanticModel) (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Var (.Field target f) =>
+      let ref := fieldRefIn model f
+      let text := s!"{fieldReadMarker}{ref.owner}#{ref.field}"
+      let callee : Identifier := { text, uniqueId := none, source := n.source }
+      { n with val := .Call none callee [target] [] }
+    | _ => n) e
+
+def markQuantifiedFieldReads (model : SemanticModel) (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Quantifier .. => markFieldReads model n
+    | _ => n) e
+
+def hasFieldRead (e : StmtExprMd) : Bool :=
+  anyStmtExpr (fun n => n.val matches .Var (.Field ..)) e
+
+/-- The callee that stands for the read of an array element in a condition until the expression
+    is a Cortex expression. -/
+def elemReadMarker : String := "$elemRead#"
+
+/-- `e` with each array element read `a[i]` replaced by a call of `elemReadMarker`. -/
+def markElemReads (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Var (.ArrayElement a i) =>
+      let callee : Identifier := { text := elemReadMarker, uniqueId := none, source := n.source }
+      { n with val := .Call none callee [a, i] [] }
+    | _ => n) e
+
+/-- `e` with the array element reads under a quantifier marked (`markElemReads`). -/
+def markQuantifiedElemReads (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Quantifier .. => markElemReads n
+    | _ => n) e
+
+/-- The callee that stands for an `old` until the expression is a Cortex expression. -/
+def oldMarker : String := "$old#"
+
+/-- `e` with each unlabeled `old v` replaced by a call of `oldMarker` on `v`, whose field and
+    array element reads are marked, so that `purify` hoists nothing out of it. -/
+def markOld (model : SemanticModel) (e : StmtExprMd) : StmtExprMd :=
+  mapStmtExpr (fun n => match n.val with
+    | .Old v none =>
+      let callee : Identifier := { text := oldMarker, uniqueId := none, source := n.source }
+      { n with val := .Call none callee [markElemReads (markFieldReads model v)] [] }
+    | _ => n) e
+
 def isImpure (e : StmtExprMd) : CM Bool := do
   let model := (← getThe TranslateState).model
   let procNames := (← get).procNames
-  return anyStmtExpr (headImpure model procNames (← get).prelude) e
+  return anyStmtExpr (headImpure model procNames (← get).prelude) (markQuantifiedFieldReads model e)
 
 def isImpureIgnoringPreconditions (e : StmtExprMd) : CM Bool := do
   let model := (← getThe TranslateState).model
   let procNames := (← get).procNames
-  return anyStmtExpr (headImpure model procNames {}) e
+  return anyStmtExpr (headImpure model procNames {}) (markQuantifiedFieldReads model e)
+
+/-- Whether a constraint is impure: it calls a procedure, tests a type or has another impure
+node, but for the reads of fields, which it may make. -/
+def isImpureConstraint (e : StmtExprMd) : CM Bool := do
+  let model := (← getThe TranslateState).model
+  let procNames := (← get).procNames
+  return anyStmtExpr (headImpure model procNames {}) (markFieldReads model e)
 
 def isImpureInContract (e : StmtExprMd) : CM Bool := do
   let model := (← getThe TranslateState).model
   let twins := (← get).twins
   let procNames := (← get).procNames.filter (!twins.contains ·)
-  return anyStmtExpr (headImpure model procNames {}) e
+  return anyStmtExpr (headImpure model procNames {}) (markFieldReads model e)
 
 def twinName (n : String) : String := s!"{n}$asFunction"
 
@@ -299,12 +410,105 @@ def uncheckedIntOp : String → Option String
   | "Int.SafeModT" => some "Int.ModT"
   | _ => none
 
+def fieldRefOfMarker? (name : String) : Option Cortex.FieldRef :=
+  match (name.dropPrefix? fieldReadMarker).map (·.toString.splitOn "#") with
+  | some [owner, field] => some { owner, field }
+  | _ => none
+
+partial def readMarkedFields (e : Expr) : Expr :=
+  Cortex.mapExpr (fun
+    | .app m (.op _ o _) recv =>
+      (fieldRefOfMarker? o.name).map fun ref =>
+        .read m (Cortex.Location.field (readMarkedFields recv) ref) none
+    | .app m (.app _ (.op _ o _) a) i =>
+      if o.name == elemReadMarker then
+        some (.read m (Cortex.Location.elem (readMarkedFields a) (readMarkedFields i)) none)
+      else none
+    | _ => none) e
+
+/-- The Cortex expression of an expression in which `markOld` marked each `old`: a marker
+    becomes the location `stateAt … entry`. -/
+partial def readOldMarkers (e : Expr) : Expr :=
+  Cortex.mapExpr (fun
+    | .app m (.op _ o _) x =>
+      if o.name != oldMarker then none
+      else some (.read m (.stateAt (readOldMarkers x) .entry) none)
+    | _ => none) e
+
+/-- Reports each `old` of `e` that Cortex does not accept: a labeled one, one outside the
+    condition of a postcondition, an `assert`, an `assume` or a loop invariant, and one whose
+    expression calls a procedure, allocates or tests a type. `twinsOk` says whether a call of a
+    procedure that has a functional form (`twinName`) is accepted, as it is in a contract. -/
+def checkOld (e : StmtExprMd) (twinsOk : Bool := true) : CM Unit := do
+  let model := (← getThe TranslateState).model
+  let twins := (← get).twins
+  let procNames := (← get).procNames
+  let procNames := if twinsOk then procNames.filter (!twins.contains ·) else procNames
+  let impure := headImpure model procNames {}
+  let oldOk := (← get).oldOk
+  let _ ← mapStmtExprM (m := CM) (fun n => do
+    match n.val with
+    | .Old _ (some _) => unsupported n.source "a labeled old"
+    | .Old v none =>
+      if !oldOk then
+        unsupported n.source "old outside the conditions of postconditions, asserts, assumes and \
+          loop invariants"
+      else if anyStmtExpr impure (markElemReads (markFieldReads model v)) then
+        unsupported n.source
+          "old of an expression that calls a procedure, allocates or tests a type"
+    | _ => pure ()
+    return n) e
+
+/-- `Cortex.mapExpr f e`, rewriting also under the time binders of `e`. -/
+partial def mapExprThrough (f : Expr → Option Expr) : Expr → Expr :=
+  Cortex.mapExpr fun e => (f e).orElse fun _ => match e with
+    | .read m (.stateAt x t) ty => some (.read m (.stateAt (mapExprThrough f x) t) ty)
+    | _ => none
+
+/-- The element type of the array that `a` reads, when its type is known: a variable annotated
+    with an array type, or a field whose type `fieldTys` gives as an array type. -/
+def arrayElemTy? (fieldTys : List ((String × String) × Lambda.LMonoTy)) :
+    Expr → Option Lambda.LMonoTy
+  | .read _ (.var _) (some (.tcons "Array" [t])) => some t
+  | .read _ (.field _ r) _ => match fieldTys.lookup (r.owner, r.field) with
+    | some (.tcons "Array" [t]) => some t
+    | _ => none
+  | _ => none
+
+/-- `e` with each read of an array element that has no annotation annotated with the element type
+    of its array (`arrayElemTy?`), under the time binders too: the route to Core types such a read at
+    its annotation. -/
+partial def annotElemReads (fieldTys : List ((String × String) × Lambda.LMonoTy)) (e : Expr) :
+    Expr :=
+  mapExprThrough (fun
+    | .read m (.elem a i) ty =>
+      let a := annotElemReads fieldTys a
+      some (.read m (.elem a (annotElemReads fieldTys i)) (ty <|> arrayElemTy? fieldTys a))
+    | _ => none) e
+
+/-- The types of the fields `refs` of the composites, by owner and field name. -/
+def fieldMonoTys (refs : List Cortex.FieldRef) : CM (List ((String × String) × Lambda.LMonoTy)) := do
+  let mut out := []
+  for c in (← get).composites do
+    for fd in c.fields do
+      if refs.any (fun r => r.owner == c.name.text && r.field == fd.name.text) then
+        if let .forAll [] t ← lty fd.type then out := ((c.name.text, fd.name.text), t) :: out
+  return out
+
 def pureExpr (e : StmtExprMd) : CM Expr := do
   let model := (← getThe TranslateState).model
-  let r ← translateExpr (inlineWrappers model (← get).prelude e)
+  if anyStmtExpr (fun n => n.val matches .Old ..) e then checkOld e
+  let marked := markOld model (inlineWrappers model (← get).prelude e)
+  let marked := markFieldReads model (if (← get).oldOk then markElemReads marked else marked)
+  let r := readOldMarkers (readMarkedFields (Cortex.LocExpr.ofCore (← translateExpr marked)))
+  let r ← if anyStmtExpr (fun n => match n.val with
+      | .Var (.ArrayElement ..) => true
+      | .Call none c .. => c.text == elemReadMarker
+      | _ => false) e then
+      pure (annotElemReads (← fieldMonoTys r.fieldRefs) r) else pure r
   let twins := (← get).twins
   let twinTypes := (← get).twinTypes
-  let r := if twins.isEmpty then r else Cortex.mapExpr (fun
+  let r := if twins.isEmpty then r else mapExprThrough (fun
     | .op m o ty => if twins.contains o.name then
         some (.op m ⟨twinName o.name, o.metadata⟩ ((twinTypes.get? o.name).orElse fun _ => ty)) else none
     | _ => none) r
@@ -315,14 +519,14 @@ def pureExpr (e : StmtExprMd) : CM Expr := do
   -- operator with the name of a global is always a read of that global.
   let globals := (← get).globals
   if globals.isEmpty then return r
-  return Cortex.mapExpr (fun
+  return mapExprThrough (fun
     | .op _ o _ => if globals.any (·.text == o.name) then some (mkFvar o.name) else none
     | _ => none) r
 
 def uncheckedExpr (e : StmtExprMd) : CM Expr := do
   let r ← pureExpr e
   if !(← get).uncheck then return r
-  return Cortex.mapExpr (fun
+  return mapExprThrough (fun
     | .op m o ty => (uncheckedIntOp o.name).map fun n => .op m ⟨n, o.metadata⟩ ty
     | _ => none) r
 
@@ -346,7 +550,7 @@ def contractClauses (what : String) (defaultSummary : String) (c : Condition) (f
     let mut out : List (Expr × MD) := []
     let mut guards : List StmtExprMd := []
     for o in r.obligations do
-      let md := (astNodeToCoreMd o.site).pushElem Imperative.MetaData.propertySummary
+      let md := (astMd o.site).pushElem Imperative.MetaData.propertySummary
         (.msg (o.summary.getD "precondition of a call in a contract"))
       let obligation := obligationExpr o
       if ← isImpureInContract obligation then
@@ -356,7 +560,7 @@ def contractClauses (what : String) (defaultSummary : String) (c : Condition) (f
       let guarded := guards.foldr (fun g acc => ⟨.IfThenElse g acc (some ⟨.LiteralBool true, osrc⟩), osrc⟩) obligation
       out := out ++ [(← pureExpr guarded, md)]
       guards := guards ++ [obligation]
-    let md := (astNodeToCoreMd c.condition).pushElem Imperative.MetaData.propertySummary
+    let md := (astMd c.condition).pushElem Imperative.MetaData.propertySummary
       (.msg (c.summary.getD defaultSummary))
     let src := r.expr.source
     let main : StmtExprMd := if guards.isEmpty then r.expr
@@ -364,11 +568,19 @@ def contractClauses (what : String) (defaultSummary : String) (c : Condition) (f
     let last := (← pureExpr main, md)
     return if free then [last] else out ++ [last]
 
+/-- Runs `x` with `old` accepted. -/
+def withOld (x : CM α) : CM α := do
+  let saved := (← get).oldOk
+  modify fun s => { s with oldOk := true }
+  let r ← x
+  modify fun s => { s with oldOk := saved }
+  return r
+
 def recordInvariants (header : String) (invs : List StmtExprMd) : CM Unit := do
   let mut entries : List ((String × Expr) × MD) := []
   for inv in invs do
     let c : Condition := { condition := inv }
-    for (cond, md) in ← contractClauses "a loop invariant" "loop invariant" c do
+    for (cond, md) in ← withOld (contractClauses "a loop invariant" "loop invariant" c) do
       let k := (← get).invariantCount
       modify fun s => { s with invariantCount := k + 1 }
       entries := entries ++ [((s!"invariant_{k}", cond), md)]
@@ -381,9 +593,7 @@ def typeOf (e : StmtExprMd) : CM HighTypeMd := do
   return computeExprType (← getThe TranslateState).model e
 
 def fieldRefOf (fieldName : Identifier) : CM Cortex.FieldRef := do
-  match (← getThe TranslateState).model.get? fieldName with
-  | some (.field t _) => return { owner := t.text, field := fieldName.text }
-  | _ => return { owner := "", field := fieldName.text }
+  return fieldRefIn (← getThe TranslateState).model fieldName
 
 def compositeNameOf (t : HighTypeMd) : Option String :=
   match t.val with
@@ -407,7 +617,7 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
   unless ← isImpure e do return e
   if let .Quantifier .. := e.val then
     unless ← isImpureIgnoringPreconditions e do return e
-  let md := astNodeToCoreMd e
+  let md := astMd e
   let src := e.source
   match e.val with
   | .Call none callee args tyArgs =>
@@ -433,17 +643,17 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
         let ca ← pureExpr a'
         if callee.text == "$orElse" then
           sealWith (.condGoto ca short rhs md) short
-          emit (.cmd (.set ⟨r.text, ()⟩ (.det Cortex.tt) md))
+          emit (.cmd (.set (.var ⟨r.text, ()⟩) (.det Cortex.tt) md))
         else if callee.text == "$andThen" then
           sealWith (.condGoto ca rhs short md) short
-          emit (.cmd (.set ⟨r.text, ()⟩ (.det Cortex.ff) md))
+          emit (.cmd (.set (.var ⟨r.text, ()⟩) (.det Cortex.ff) md))
         else
           sealWith (.condGoto ca rhs short md) short
-          emit (.cmd (.set ⟨r.text, ()⟩ (.det Cortex.tt) md))
+          emit (.cmd (.set (.var ⟨r.text, ()⟩) (.det Cortex.tt) md))
         jumpTo join
         switchTo rhs
         let cb ← expr b
-        emit (.cmd (.set ⟨r.text, ()⟩ (.det cb) md))
+        emit (.cmd (.set (.var ⟨r.text, ()⟩) (.det cb) md))
         fallInto join
         return varNode r src
       | _ => return e
@@ -458,24 +668,24 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
           let md' := match c.summary with
             | some msg => md.pushElem Imperative.MetaData.propertySummary (.msg msg)
             | none => md.pushElem Imperative.MetaData.propertySummary (.msg "precondition")
-          emit (.cmd (.assert s!"pre_{(← get).fresh}" cond md'))
+          emit (.cmd (.check s!"pre_{(← get).fresh}" cond md'))
           modify fun s => { s with fresh := s.fresh + 1 }
           conds := conds.push cond
         let node : StmtExprMd := { e with val := .Call none callee args' tyArgs }
         let tmp ← freshTemp (← typeOf e) src
         let rhs ← uncheckedExpr node
         if (← get).uncheck || conds.isEmpty then
-          emit (.cmd (.set ⟨tmp.text, ()⟩ (.det rhs) md))
+          emit (.cmd (.set (.var ⟨tmp.text, ()⟩) (.det rhs) md))
         else
           let unmet ← freshLabel "$pre_unmet"
           let join ← freshLabel "$pre_join"
           for cond in conds do
             let ok ← freshLabel "$pre_ok"
             sealWith (.condGoto cond ok unmet md) ok
-          emit (.cmd (.set ⟨tmp.text, ()⟩ (.det rhs) md))
+          emit (.cmd (.set (.var ⟨tmp.text, ()⟩) (.det rhs) md))
           jumpTo join
           switchTo unmet
-          emit (.cmd (.set ⟨tmp.text, ()⟩ .nondet md))
+          emit (.cmd (.set (.var ⟨tmp.text, ()⟩) .nondet md))
           fallInto join
         return varNode tmp src
       return { e with val := .Call none callee args' tyArgs }
@@ -491,11 +701,11 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
     let join ← freshLabel "$ite_join"
     sealWith (.condGoto (← pureExpr c') lt lf md) lt
     let vt ← expr t
-    emit (.cmd (.set ⟨r.text, ()⟩ (.det vt) md))
+    emit (.cmd (.set (.var ⟨r.text, ()⟩) (.det vt) md))
     jumpTo join
     switchTo lf
     let vf ← expr f
-    emit (.cmd (.set ⟨r.text, ()⟩ (.det vf) md))
+    emit (.cmd (.set (.var ⟨r.text, ()⟩) (.det vf) md))
     fallInto join
     return varNode r src
   | .Var (.Field target fieldName) =>
@@ -525,7 +735,7 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
   | .New ref tyArgs =>
     unless tyArgs.isEmpty do unsupported src "generic composite allocation"
     let r ← freshTemp ⟨.UserDefined ref, src⟩ src
-    emit (.new ⟨r.text, ()⟩ ref.text md)
+    emit (.new ⟨r.text, ()⟩ ref.text [] md)
     return varNode r src
   | .IsType target ty =>
     let o ← expr target
@@ -538,13 +748,13 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
     let t' ← purify target
     let t' ← if isAtom t' then pure t' else do
       let tmp ← freshTemp (← typeOf target) src
-      emit (.cmd (.set ⟨tmp.text, ()⟩ (.det (← pureExpr t')) md))
+      emit (.cmd (.set (.var ⟨tmp.text, ()⟩) (.det (← pureExpr t')) md))
       pure (varNode tmp src)
     match compositeNameOf ty with
     | some n =>
       let b ← freshTemp ⟨.TBool, src⟩ src
       emit (.instanceOf ⟨b.text, ()⟩ (← pureExpr t') (mono (tcon n)) md)
-      emit (.cmd (.assert "cast" (mkFvar b.text) md))
+      emit (.cmd (.check "cast" (mkFvar b.text) md))
     | none => unsupported src "a cast to a non-composite type"
     return t'
   | .Block ss _ _ _ =>
@@ -571,32 +781,32 @@ partial def purify (e : StmtExprMd) : CM StmtExprMd := do
   | .IncrDecr mode op target =>
     let old ← freshTemp (← typeOf e) src
     let cur ← readVar target
-    emit (.cmd (.set ⟨old.text, ()⟩ (.det cur) md))
+    emit (.cmd (.set (.var ⟨old.text, ()⟩) (.det cur) md))
     let newV := incrDecrExpr op (mkFvar old.text)
     writeVar target newV md
     match mode with
     | .Post => return varNode old src
     | .Pre =>
       let n ← freshTemp (← typeOf e) src
-      emit (.cmd (.set ⟨n.text, ()⟩ (.det newV) md))
+      emit (.cmd (.set (.var ⟨n.text, ()⟩) (.det newV) md))
       return varNode n src
   | .CompoundAssign op target rhs =>
     let cur ← readVar target
     let curT ← freshTemp (← typeOf e) src
-    emit (.cmd (.set ⟨curT.text, ()⟩ (.det cur) md))
+    emit (.cmd (.set (.var ⟨curT.text, ()⟩) (.det cur) md))
     let rhs' ← purify rhs
     let tv : Identifier := curT
     let callee ← resolveOperator op.procName (← typeOf e) src
     let node : StmtExprMd := { e with val := .Call none callee [varNode tv src, rhs'] [] }
     let newV ← expr node
     let n ← freshTemp (← typeOf e) src
-    emit (.cmd (.set ⟨n.text, ()⟩ (.det newV) md))
+    emit (.cmd (.set (.var ⟨n.text, ()⟩) (.det newV) md))
     writeVar target (mkFvar n.text) md
     return varNode n src
   | .Hole _ ty =>
     let ty' := ty.getD (← typeOf e)
     let r ← freshTemp ty' src
-    emit (.cmd (.set ⟨r.text, ()⟩ .nondet md))
+    emit (.cmd (.set (.var ⟨r.text, ()⟩) .nondet md))
     return varNode r src
   | .Call (some target) callee args _ =>
     match ← virtualCallOf target callee args md src (some e) with
@@ -619,7 +829,7 @@ partial def purifyArgs (args : List StmtExprMd) : CM (List StmtExprMd) := do
       let a' ← purify a
       if i < k && !isLiteral a' then
         let tmp ← freshTemp (← typeOf a) a.source
-        emit (.cmd (.set ⟨tmp.text, ()⟩ (.det (← pureExpr a')) (astNodeToCoreMd a)))
+        emit (.cmd (.set (.var ⟨tmp.text, ()⟩) (.det (← pureExpr a')) (astMd a)))
         out := out.push (varNode tmp a.source)
       else
         out := out.push a'
@@ -627,6 +837,12 @@ partial def purifyArgs (args : List StmtExprMd) : CM (List StmtExprMd) := do
 
 partial def expr (e : StmtExprMd) : CM Expr := do
   pureExpr (← purify e)
+
+/-- The Cortex expression of the condition of an `assert` or an `assume`, where `old` is
+    accepted. The expression of an `old` reads the entry state, so nothing is hoisted out of it. -/
+partial def condExpr (e : StmtExprMd) : CM Expr := withOld do
+  if anyStmtExpr (fun n => n.val matches .Old ..) e then checkOld e (twinsOk := false)
+  pureExpr (← purify (markQuantifiedElemReads (markOld (← getThe TranslateState).model e)))
 
 partial def readVar (v : AstNode Variable) : CM Expr := do
   match v.val with
@@ -640,10 +856,10 @@ partial def readVar (v : AstNode Variable) : CM Expr := do
 
 partial def writeVar (v : AstNode Variable) (val : Expr) (md : MD) : CM Unit := do
   match v.val with
-  | .Local i => emit (.cmd (.set ⟨i.text, ()⟩ (.det val) md))
+  | .Local i => emit (.cmd (.set (.var ⟨i.text, ()⟩) (.det val) md))
   | .Declare p =>
     declLocal p.name.text (← lty (p.type.getD ⟨.Unknown, v.source⟩))
-    emit (.cmd (.set ⟨p.name.text, ()⟩ (.det val) md))
+    emit (.cmd (.set (.var ⟨p.name.text, ()⟩) (.det val) md))
   | .Field o f =>
     let o' ← expr o
     emit (.writeField o' (← fieldRefOf f) val md)
@@ -656,15 +872,15 @@ partial def writeVar (v : AstNode Variable) (val : Expr) (md : MD) : CM Unit := 
 
 partial def incrDecrExpr (op : IncrDecrOp) (x : Expr) : Expr :=
   match op with
-  | .Incr => Cortex.mkApp Core.intAddOp [x, Cortex.intLit 1]
-  | .Decr => Cortex.mkApp Core.intSubOp [x, Cortex.intLit 1]
+  | .Incr => Cortex.mkApp (Cortex.LocExpr.ofCore Core.intAddOp) [x, Cortex.intLit 1]
+  | .Decr => Cortex.mkApp (Cortex.LocExpr.ofCore Core.intSubOp) [x, Cortex.intLit 1]
 
 partial def virtualCallOf (target : StmtExprMd) (callee : Identifier) (args : List StmtExprMd)
     (md : MD) (src : FileRange) (_whole : Option StmtExprMd) : CM (List Identifier) := do
   let recv ← purify target
   let recv ← if isAtom recv then pure recv else do
     let tmp ← freshTemp (← typeOf target) src
-    emit (.cmd (.set ⟨tmp.text, ()⟩ (.det (← pureExpr recv)) md))
+    emit (.cmd (.set (.var ⟨tmp.text, ()⟩) (.det (← pureExpr recv)) md))
     pure (varNode tmp src)
   let args' ← purifyArgs args
   let argEs ← (recv :: args').mapM pureExpr
@@ -697,14 +913,14 @@ partial def runFinals (stop : Nat) : CM Unit := do
       if n ≤ stop then pure () else do
         modify fun s => { s with finals := rest }
         setRegion f.outer
-        stmt f.body
+        withFinallyLabels f.body (stmt f.body)
         go rest (n - 1)
   go saved saved.length
   modify fun s => { s with finals := saved }
   setRegion savedRegion
 
 partial def stmt (e : StmtExprMd) : CM Unit := do
-  let md := astNodeToCoreMd e
+  let md := astMd e
   let src := e.source
   match e.val with
   | .Block ss label invs dec =>
@@ -713,17 +929,19 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
     match label with
     | none => for s in ss do stmt s
     | some l =>
-      let start ← freshLabel s!"{l}$start"
-      let stop ← freshLabel s!"{l}$end"
+      let depth := (← get).finals.length
+      let (start, stop) ← match (← get).labelled.get? l with
+        | some f => pure (f.start, f.stop)
+        | none => pure (← freshLabel s!"{l}$start", ← freshLabel s!"{l}$end")
       recordInvariants start invs
       fallInto start
-      let depth := (← get).finals.length
       modify fun s => { s with frames := { name := l, start, stop, finDepth := depth } :: s.frames }
       for s in ss do stmt s
       modify fun s => { s with frames := s.frames.drop 1 }
       fallInto stop
   | .Goto target dest =>
-    match (← get).frames.find? (·.name == target) with
+    let st ← get
+    match st.frames.find? (·.name == target) |>.orElse fun _ => st.labelled.get? target with
     | none => unsupported src s!"a goto to the unknown label '{target}'"
     | some f =>
       runFinals f.finDepth
@@ -768,32 +986,32 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
     let temps ← if es.length > 1 then
         (vals.zip es).mapM fun (v, ev) => do
           let t ← freshTemp (← typeOf v) src
-          emit (.cmd (.set ⟨t.text, ()⟩ (.det ev) md))
+          emit (.cmd (.set (.var ⟨t.text, ()⟩) (.det ev) md))
           pure (mkFvar t.text)
       else pure es
     for (o, ev) in outs.zip temps do
-      emit (.cmd (.set ⟨o, ()⟩ (.det ev) md))
+      emit (.cmd (.set (.var ⟨o, ()⟩) (.det ev) md))
     runFinals 0
     jumpTo (← get).retLabel
   | .Assign targets value =>
     match targets, value.val with
     | [⟨.Local x, _⟩], .Hole _ _ =>
-      emit (.cmd (.set ⟨x.text, ()⟩ .nondet md))
+      emit (.cmd (.set (.var ⟨x.text, ()⟩) .nondet md))
     | _, _ =>
     match value.val with
     | .Call none callee args _ =>
       if isProcCallee (← getThe TranslateState).model (← get).procNames callee then
         assignCall targets md src fun lhs =>
-          callStmt callee args (some lhs) (astNodeToCoreMd value) value.source
+          callStmt callee args (some lhs) (astMd value) value.source
       else assignValue targets value md src
     | .Call (some target) callee args _ =>
-      let temps ← virtualCallOf target callee args (astNodeToCoreMd value) src none
+      let temps ← virtualCallOf target callee args (astMd value) src none
       for (t, tv) in targets.zip temps do
         writeVar t (mkFvar tv.text) md
     | _ => assignValue targets value md src
   | .Var (.Declare p) =>
     declLocal p.name.text (← lty (p.type.getD ⟨.Unknown, src⟩))
-    emit (.cmd (.set ⟨p.name.text, ()⟩ .nondet md))
+    emit (.cmd (.set (.var ⟨p.name.text, ()⟩) .nondet md))
   | .Call none callee args _ =>
     if isProcCallee (← getThe TranslateState).model (← get).procNames callee then
       callStmt callee args none md src
@@ -811,15 +1029,17 @@ partial def stmt (e : StmtExprMd) : CM Unit := do
         pure md
     emit (.throw v' md)
     deadEnd
-  | .Assert c summary =>
-    let c' ← expr c
+  | .Assert c summary checkOnly =>
+    let c' ← condExpr c
     let md' := match summary with
       | some msg => md.pushElem Imperative.MetaData.propertySummary (.msg msg)
       | none => md
-    emit (.cmd (.assert s!"assert_{(← get).fresh}" c' md'))
+    -- A check-only assert lowers to a check.
+    let label := s!"assert_{(← get).fresh}"
+    emit (.cmd (if checkOnly then .check label c' md' else .assert label c' md'))
     modify fun s => { s with fresh := s.fresh + 1 }
   | .Assume c =>
-    let c' ← expr c
+    let c' ← condExpr c
     emit (.cmd (.assume s!"assume_{(← get).fresh}" c' md))
     modify fun s => { s with fresh := s.fresh + 1 }
   | .Try body catches finally? => tryStmt body catches finally? md src
@@ -867,7 +1087,7 @@ partial def assignValue (targets : List (AstNode Variable)) (value : StmtExprMd)
       let o' ← purify o
       let o' ← if isAtom o' then pure o' else do
         let tmp ← freshTemp (← typeOf o) src
-        emit (.cmd (.set ⟨tmp.text, ()⟩ (.det (← pureExpr o')) md))
+        emit (.cmd (.set (.var ⟨tmp.text, ()⟩) (.det (← pureExpr o')) md))
         pure (varNode tmp src)
       let v ← expr value
       emit (.writeField (← pureExpr o') (← fieldRefOf f) v md)
@@ -900,7 +1120,7 @@ partial def tryStmt (body : StmtExprMd) (catches : List CatchClause) (finally? :
   switchTo dispatch
   for c in catches do
     declLocal c.binding.text (← lty c.bindingType)
-    emit (.cmd (.set ⟨c.binding.text, ()⟩ (.det (mkFvar excVar.text)) md))
+    emit (.cmd (.set (.var ⟨c.binding.text, ()⟩) (.det (mkFvar excVar.text)) md))
     match c.predicate with
     | none =>
       stmt c.body
@@ -919,12 +1139,12 @@ partial def tryStmt (body : StmtExprMd) (catches : List CatchClause) (finally? :
     modify fun s => { s with finals := s.finals.drop 1 }
     switchTo finHandler
     modify fun s => { s with cur := { s.cur with region := outer } }
-    stmt f
+    withFinallyLabels f (stmt f)
     emit (.throw (mkFvar fexcVar.text) md)
     deadEnd
     switchTo afterTry
     modify fun s => { s with cur := { s.cur with region := outer } }
-    stmt f
+    withFinallyLabels f (stmt f)
   else
     switchTo afterTry
     modify fun s => { s with cur := { s.cur with region := outer } }
@@ -948,7 +1168,7 @@ def reachableLabels (entry : String) (blocks : Array (String × LBlock × Option
       | none => pure ()
       | some (_, blk, region) =>
         let succs := match blk.transfer with
-          | .condGoto _ lt lf _ => [lt, lf]
+          | .condGoto _ lt lf _ | .nondetGoto lt lf _ => [lt, lf]
           | .finish _ => []
         let hsuccs := match region with
           | some r => (handlers.filter (·.id == r)).toList.map (·.target)
@@ -1003,6 +1223,8 @@ def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) :
   modify fun s => { s with
     sealed := #[], cur := { label := "$start" }, frames := [], finals := [], handlers := #[], invariants := #[], invariantCount := 0,
     locals := #[], outputs := proc.outputs.map (·.name.text) }
+  let labelled ← labelledFrames body
+  modify fun s => { s with labelled }
   -- A local declared with the name of a global is renamed like a local that shadows a
   -- parameter. Without this, `LowerGlobals`, which matches variables by name, would take
   -- every use of that local for a use of the global.
@@ -1014,7 +1236,7 @@ def translateBody (proc : Strata.Laurel.Procedure) (body : StmtExprMd) :
   let inits : List IRCmd := s.locals.toList.filterMap fun (x, ty) =>
     if proc.inputs.any (·.name.text == x) || proc.outputs.any (·.name.text == x) then none
     else some (.cmd (.init ⟨x, ()⟩ ty .nondet .empty))
-  let entryBlk : LBlock := { cmds := inits, transfer := .goto "$start" }
+  let entryBlk : LBlock := { cmds := inits, transfer := .jump "$start" }
   let all := #[("$entry", entryBlk, (none : Option Nat))] ++ s.sealed
   let live := reachableLabels "$entry" all s.handlers
   let all := all.filter fun (l, _, _) => live.contains l
@@ -1084,21 +1306,17 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
         continue
       let free := c.mode == ConditionMode.Assume
       for (cond, md) in ← contractClauses "a precondition" "precondition" c free do
-        requires := requires ++ [{ cond, md, free }]
+        requires := requires ++ [({ cond, md, free } : Cortex.Precondition)]
     for c in posts do
       if c.mode == ConditionMode.Assert then
         unsupported c.condition.source s!"a checked postcondition of procedure '{proc.name.text}'"
-        continue
-      if anyStmtExpr (fun e => e.val matches .Old ..) c.condition then
-        unless c.mode == ConditionMode.Assume do
-          unsupported c.condition.source s!"a postcondition of procedure '{proc.name.text}' that uses old"
         continue
       if proc.isInterpretEntry then
         unless c.mode == ConditionMode.Assume do
           unsupported c.condition.source s!"a postcondition of the entry procedure '{proc.name.text}'"
         continue
       let free := c.mode == ConditionMode.Assume
-      for (cond, md) in ← contractClauses "a postcondition" "postcondition" c free do
+      for (cond, md) in ← withOld (contractClauses "a postcondition" "postcondition" c free) do
         ensures := ensures ++ [{ label := s!"ensures_{ensures.length}", cond, md, free }]
   else if hasContract proc then
     unsupported proc.name.source s!"the contract of procedure '{proc.name.text}'"
@@ -1119,7 +1337,7 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
   let inputs ← translateParams proc.inputs
   let outputs ← translateParams proc.outputs
   let body ← impl.mapM fun b => translateBody proc b
-  let md := identifierToCoreMd proc.name
+  let md := identMd proc.name
   let md := if proc.isInterpretEntry then md.pushElem Imperative.MetaData.interpretEntry (.switch true) else md
   return { name := cortexName, inputs, outputs, throws, body, md, requires, ensures }
 
@@ -1134,11 +1352,14 @@ def translateConstrained (c : ConstrainedType) : CM Cortex.ConstrainedDecl := do
   if let some id := c.valueName.uniqueId then
     modifyThe TranslateState fun ts => { ts with model := { ts.model with
       refToDef := ts.model.refToDef.insert id (.quantifierVar c.valueName c.base) } }
-  let constraint ← if ← isImpureIgnoringPreconditions c.constraint then do
-      unsupported c.constraint.source s!"a constraint of '{c.name.text}' that reads the heap, calls a procedure or tests a type"
+  -- A constraint may read fields: the range of a quantifier over the type reads them in the heap
+  -- at the quantifier (`Sem.quantRange`).
+  let constraint ← if (← isImpureConstraint c.constraint) then do
+      unsupported c.constraint.source
+        s!"a constraint of '{c.name.text}' that calls a procedure or tests a type"
       pure Cortex.tt
     else pureExpr c.constraint
-  let witness ← if ← isImpure c.witness then pure none else some <$> pureExpr c.witness
+  let witness ← if hasFieldRead c.witness || (← isImpure c.witness) then pure none else some <$> pureExpr c.witness
   return { name := c.name.text, base := ← lty c.base, binder := ⟨c.valueName.text, ()⟩, constraint, witness }
 
 /-- A Laurel global becomes a Cortex global with the same name, and its initializer becomes
@@ -1146,18 +1367,18 @@ def translateConstrained (c : ConstrainedType) : CM Cortex.ConstrainedDecl := do
     entry procedure only; every other procedure starts with an arbitrary value of the global.
     A global without an initializer, or with a hole as initializer, starts with an arbitrary
     value in an entry procedure too. -/
-def translateGlobal (f : Field) : CM ((Core.Expression.Ident × LTy) × Imperative.Cmd Core.Expression) := do
+def translateGlobal (f : Field) : CM ((Core.Expression.Ident × LTy) × Imperative.Cmd CortexExpression) := do
   let ty ← lty f.type
   let x : Core.Expression.Ident := ⟨f.name.text, ()⟩
-  let md := identifierToCoreMd f.name
+  let md := identMd f.name
   let init ← match f.initializer with
     | none => pure .nondet
     | some e =>
       if e.val matches .Hole .. then pure .nondet
-      else if ← isImpure e then do
+      else if hasFieldRead e || (← isImpure e) then do
         unsupported e.source s!"an initializer of the global '{f.name.text}' that reads the heap, calls a procedure or tests a type"
         pure .nondet
-      else .det <$> pureExpr e
+      else (ExprOrNondet.det ·) <$> pureExpr e
   return ((x, ty), .init x ty init md)
 
 def calleeNames (e : StmtExprMd) : List String :=
@@ -1257,7 +1478,7 @@ def computeTwins (candidates : List Strata.Laurel.Procedure) (lowered : Std.Hash
       let .Transparent b := p.body | continue
       match FunctionalizeCortex.functionalizeBody model prelude set {} b with
       | .error _ => pure ()
-      | .ok (e, _) => if !(← isImpureInContract e) && !readsGlobal globals e && !usesLoweredType lowered e then ok := ok ++ [(p, e)]
+      | .ok (e, _) => if !hasFieldRead e && !(← isImpureInContract e) && !readsGlobal globals e && !usesLoweredType lowered e then ok := ok ++ [(p, e)]
     let calls : Std.HashMap String (List String) :=
       ok.foldl (fun m (p, e) => m.insert p.name.text (twinCallees set e)) {}
     let kept := ok.filter fun (p, _) => !reachesItself calls p.name.text
@@ -1293,12 +1514,12 @@ def translateTwin (p : Strata.Laurel.Procedure) (e : StmtExprMd) : CM (Option (L
     let some m := monoOf (← lty prm.type) | return none
     inputs := inputs ++ [(⟨prm.name.text, ()⟩, m)]
   let some outTy := monoOf (← lty out.type) | return none
-  let body := Cortex.mapExpr (fun
+  let some body := Cortex.LocExpr.toCore? (Cortex.mapExpr (fun
     | .op m o ty => (uncheckedIntOp o.name).map fun n => .op m ⟨n, o.metadata⟩ ty
-    | _ => none) (← pureExpr e)
+    | _ => none) (← pureExpr e)) | return none
   let arrow := Lambda.LMonoTy.mkArrow' outTy (inputs.map Prod.snd)
   modify fun s => { s with twinTypes := s.twinTypes.insert p.name.text arrow }
-  return some (LFunc.mk ⟨twinName p.name.text, ()⟩ (inputs := inputs) (output := outTy) (body := some body)
+  return some (LFuncG.mk ⟨twinName p.name.text, ()⟩ (inputs := inputs) (output := outTy) (body := some body)
     (attr := #[.inlineIfAllValues]))
 
 def orderTwins (twins : List (Strata.Laurel.Procedure × StmtExprMd)) (set : Std.HashSet String) :
@@ -1433,8 +1654,8 @@ binding that resolution leaves untyped, and to the largest set of locals declare
 such that each local of the set is assigned at least one value other than a hole of no type, and
 each such value yields only bindings and locals of the set: the stack slots a handler stores the
 binding in, which stack elimination declares at the binding's type, and their copies, including
-a copy assigned through itself. A hole of no type assigned to such a local, which
-`RestructureGotos` assigns at a declaration it hoists, takes the local's type. A local that is
+a copy assigned through itself. A hole of no type assigned to such a local takes the local's
+type. A local that is
 also assigned another value keeps `Unknown`, and the program is refused. -/
 private def typeRaisedCopies (model : SemanticModel) (program : LaurelProgram) :
     SemanticModel × LaurelProgram := Id.run do
@@ -1510,8 +1731,134 @@ private def typeRaisedCopies (model : SemanticModel) (program : LaurelProgram) :
     | _ => n)) program
   return ({ model with refToDef }, program)
 
+/-! ## Atomic `new`
+
+A `new x C(f := e, …)` sets the fields it lists in one step, and leaves every other field with an
+arbitrary value of its type, as Laurel leaves a field that is not written (`Sem.listedFields`).
+`atomicNews` folds the writes `y#f := e` of the new object that follow its `new` in the block,
+through its copies `y := x`, into initializers, keeping the program's runs and the order of its
+checks and assumptions: the `new` moves down to the last of them, past assignments to a variable
+of a primitive type that do not name the object, assign no variable an initializer reads, and
+apply no function (`movable`); a copy whose target an initializer reads is not folded. -/
+
+namespace AtomicNew
+
+open Cortex.Sem (newFields)
+
+/-- The names a command reads or assigns. -/
+def cmdNames (c : IRCmd) : List String := Cortex.assignedNames c ++ Cortex.Liveness.cmdUses c
+
+/-- A primitive type, which no lowering gives a constraint: neither a constrained type, nor a
+class or array type, whose variables get the constraint of their allocation over the heap API. -/
+def plainTy : Core.Expression.Ty → Bool
+  | .forAll [] (.tcons n []) => ["bool", "int", "real", "string"].contains n
+  | _ => false
+
+/-- The variables of `p` whose every declaration, as a parameter or by an `init`, has a primitive
+type. -/
+def plainVars (p : Cortex.Procedure) : List String :=
+  let inits := p.body.elim [] fun b => b.cfg.blocks.flatMap fun (_, blk) => blk.cmds.filterMap
+    fun | .cmd (.init x t _ _) => some (x, t) | _ => none
+  let ds := p.inputs ++ p.outputs ++ inits
+  (ds.filter (plainTy ·.2)).map (·.1.name) |>.filter fun n =>
+    !ds.any fun (y, t) => y.name == n && !plainTy t
+
+/-- Whether an assigned value is arbitrary or an expression that applies no function and reads
+no field or element. -/
+def opFree : Imperative.ExprOrNondet CortexExpression → Bool
+  | .nondet => true
+  | .det e => (Lambda.LExpr.getOps e).isEmpty && !e.hasRead
+
+/-- A command that a `new` can be moved past, `plain` being the variables of the procedure that
+have a primitive type: an assignment to such a variable of an arbitrary value or of an expression
+that applies no function, to which no lowering attaches a constraint check, an assumption or a
+precondition check. The checks of the `new`'s initializers run at the `new`, so a command moved
+above it runs before them: every other command can check, assume or block (an assertion, an
+assumption, an assignment to a variable of a constrained, class or array type, a cast, a field
+access, a checked `new`, a call), and stays after them. -/
+def movable (plain : List String) : IRCmd → Bool
+  | .cmd (.init _ t e _) => plainTy t && opFree e
+  | .cmd (.set (.var x) e _) => plain.contains x.name && opFree e
+  | _ => false
+
+/-- The scan of the commands that follow a `new`. -/
+structure Scan where
+  /-- The new object's variable and its copies. -/
+  al : List String
+  /-- The variables of the procedure that have a primitive type (`plainVars`). -/
+  plain : List String := []
+  inits : List (FieldRef × Expr) := []
+  /-- The variables the initializers read. -/
+  vals : List String := []
+  /-- The commands before the last initializer or copy, which go before the `new`. -/
+  before : Array (Bool × IRCmd) := #[]
+  /-- The copies, which go after the `new`. -/
+  copies : Array (Bool × IRCmd) := #[]
+  /-- The commands since the last initializer or copy, which stay after the `new`. -/
+  pending : Array (Bool × IRCmd) := #[]
+
+/-- Scans the commands that follow `new x C`, `fs` being the fields of `C`; returns the scan and
+the commands after it. Each command carries whether its `new`, if any, is already folded. -/
+partial def scan (fs : List FieldRef) (st : Scan) :
+    List (Bool × IRCmd) → Scan × List (Bool × IRCmd)
+  | [] => (st, [])
+  | (d, c) :: rest =>
+    let names := cmdNames c
+    let named := names.any st.al.contains
+    match c with
+    | .cmd (.set (.var y) (.det (.read _ (.var z) _)) _) =>
+      if st.al.contains z.name && !st.al.contains y.name && !st.vals.contains y.name then
+        scan fs { st with al := y.name :: st.al, before := st.before ++ st.pending, pending := #[],
+                          copies := st.copies.push (d, c) } rest
+      else skip named d c rest
+    | .writeField (.read _ (.var y) _) f e _ =>
+      let ev := Cortex.Liveness.exprVars e
+      if st.al.contains y.name && fs.contains f && !(st.inits.any (·.1 == f)) &&
+          !ev.any st.al.contains then
+        scan fs { st with inits := st.inits ++ [(f, e)], vals := st.vals ++ ev,
+                          before := st.before ++ st.pending, pending := #[] } rest
+      else skip named d c rest
+    | _ => skip named d c rest
+where
+  skip (named : Bool) (d : Bool) (c : IRCmd) (rest : List (Bool × IRCmd)) :
+      Scan × List (Bool × IRCmd) :=
+    if !named && movable st.plain c && !(Cortex.assignedNames c).any st.vals.contains then
+      scan fs { st with pending := st.pending.push (d, c) } rest
+    else (st, (d, c) :: rest)
+
+/-- Folds the field writes that follow each `new` of a block into its initializers, in the order
+of `newFields`. -/
+partial def foldCmds (Γ : UnorderedProgram) (plain : List String) (out : Array IRCmd) :
+    List (Bool × IRCmd) → Array IRCmd
+  | [] => out
+  | (false, .new x c [] md) :: rest =>
+    let fs := newFields Γ c
+    let (st, after) := scan (fs.map Prod.fst) { al := [x.name], plain } rest
+    if st.inits.isEmpty && st.copies.isEmpty then foldCmds Γ plain (out.push (.new x c [] md)) rest
+    else
+      let inits := fs.filterMap fun (r, _) => (st.inits.lookup r).map (r, ·)
+      foldCmds Γ plain out
+        (st.before.toList ++ [(true, .new x c inits md)] ++ st.copies.toList ++ st.pending.toList ++
+          after)
+  | (_, c) :: rest => foldCmds Γ plain (out.push c) rest
+
+/-- `b` with the field writes after each `new` of each block folded into it. -/
+def foldBody (Γ : UnorderedProgram) (plain : List String) (b : Body) : Body :=
+  { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+    (l, { blk with cmds := (foldCmds Γ plain #[] (blk.cmds.map (false, ·))).toList }) } }
+
+/-- The program with the writes after each `new` folded into its initializers. -/
+def atomicNews (Γ : UnorderedProgram) : UnorderedProgram :=
+  Γ.mapProcedures fun p => { p with body := p.body.map (foldBody Γ (plainVars p)) }
+
+end AtomicNew
+
+/-- The Cortex program of a resolved Laurel program, the writes that follow each `new` folded into
+its initializers (`AtomicNew.atomicNews`). Every operator and binder that the translation leaves
+without a type annotation is annotated as the type checker annotates it (`TypeCheck.annotateOps`). -/
 def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core.OverflowChecks := {})
-    (uncheck : Bool := true) (reachableOnly : Bool := true) : Option Cortex.UnorderedProgram × List Message :=
+    (uncheck : Bool := true) (reachableOnly : Bool := true) :
+    Option Cortex.UnorderedProgram × List Message :=
   let prelude : Std.HashSet String :=
     coreDefinitionsForLaurel.staticProcedures.foldl (fun s p => s.insert p.name.text) {}
   let (model, program) := typeRaisedCopies model program
@@ -1530,7 +1877,9 @@ def run (model : SemanticModel) (program : LaurelProgram) (overflowChecks : Core
   let diags := diags ++ ts.coreDiagnostics.filter (!diags.contains ·)
   match res with
   | .error msg => (none, diags ++ [Message.fromString s!"Cortex translation failed: {msg}" MessageKind.strataBug])
-  | .ok m => if diags.any (·.kind != .warning) then (none, diags) else (some m, diags)
+  | .ok m =>
+    if diags.any (·.kind != .warning) then (none, diags)
+    else (some (TypeCheck.annotateOps (AtomicNew.atomicNews m).currentOutsideEntry), diags)
 
 end
 

@@ -40,7 +40,7 @@ namespace Lambda
 variable {T : LExprParams}
 
 /-- An ascription head is an identity abstraction. -/
-private theorem isAscriptionHead_eq {f : LExpr T.mono} (h : f.isAscriptionHead = true) :
+private theorem isAscriptionHead_eq {f : LExprM T} (h : f.isAscriptionHead = true) :
     ∃ m n t m', f = .abs m n (some t) (.bvar m' 0) := by
   cases f with
   | abs m n ty b =>
@@ -58,7 +58,7 @@ private theorem isAscriptionHead_eq {f : LExpr T.mono} (h : f.isAscriptionHead =
 /-- An identity abstraction `λ x : t. x` of type `aty → τ` has `t = τ` and `aty = τ`. -/
 private theorem ascription_inv {Δ : List LMonoTy} {m m' : T.mono.base.Metadata} {n : String}
     {t aty τ : LMonoTy}
-    (hf : LExpr.HasTypeA Δ (.abs m n (some t) (.bvar m' 0)) (LMonoTy.arrow aty τ)) :
+    (hf : LExpr.HasTypeA Δ (.abs m n (some t) (.bvar m' 0) : LExprM T) (LMonoTy.arrow aty τ)) :
     t = τ ∧ aty = τ := by
   obtain ⟨a', r', ht, harr, hb⟩ := HasTypeA.abs_inv_opt hf
   have hr : a' = r' := by simpa using HasTypeA.bvar_inv hb
@@ -69,12 +69,12 @@ private theorem ascription_inv {Δ : List LMonoTy} {m m' : T.mono.base.Metadata}
   exact ⟨rfl, rfl⟩
 
 /-- **Erasing the ascriptions keeps the type.** -/
-theorem LExpr.HasTypeA_eraseAscriptions {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+theorem LExpr.HasTypeA_eraseAscriptions {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h : e.HasTypeA Δ τ) : e.eraseAscriptions.HasTypeA Δ τ := by
   induction h with
   | const hw => exact .const hw
   | op => exact .op
-  | fvar => exact .fvar
+  | read hc => exact .read hc
   | bvar hi => exact .bvar hi
   | abs _ ih => exact .abs ih
   | quant _ _ ihtr ihb => exact .quant ihtr ihb
@@ -93,16 +93,16 @@ variable (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal T tc) (vt : T
 
 /-- **Erasing the ascriptions keeps the denotation**, in any context of bound variables. -/
 private theorem denote_eraseAscriptions :
-    ∀ (e : LExpr T.mono) {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {τ : LMonoTy}
+    ∀ (e : LExprM T) {Δ : List LMonoTy} (bv : BVarVal tc vt Δ) {τ : LMonoTy}
       (h : e.HasTypeA Δ τ) (h' : e.eraseAscriptions.HasTypeA Δ τ),
       LExpr.denote tc op fv vt bv e.eraseAscriptions τ h' = LExpr.denote tc op fv vt bv e τ h := by
   intro e
   induction e with
-  | const | op | fvar | bvar => intro Δ bv τ h h'; rfl
+  | const | op | read | bvar => intro Δ bv τ h h'; rfl
   | abs m n ty b ih =>
     intro Δ bv τ h h'
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some aty =>
       obtain ⟨rty, rfl, hb⟩ := HasTypeA.abs_inv h
       have hb' := LExpr.HasTypeA_eraseAscriptions hb
@@ -113,7 +113,7 @@ private theorem denote_eraseAscriptions :
   | quant m k n ty tr b ihtr ihb =>
     intro Δ bv τ h h'
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some qty =>
       obtain ⟨_, rfl, _, hb⟩ := HasTypeA.quant_inv h
       have hb' := LExpr.HasTypeA_eraseAscriptions hb
@@ -150,8 +150,9 @@ private theorem denote_eraseAscriptions :
       intro h'
       obtain ⟨_, _, _, _, rfl⟩ := isAscriptionHead_eq hh
       obtain ⟨rfl, rfl⟩ := ascription_inv hf
-      have hb : LExpr.HasTypeA (aty :: Δ) (LExpr.bvar (T := T.mono) ‹_› 0) aty := .bvar rfl
+      have hb : LExpr.HasTypeA (aty :: Δ) (LExpr.bvar (T := T.mono) (L := Identifier T.IDMeta) ‹_› 0) aty := .bvar rfl
       rw [denote_app _ hf ha h, denote_abs _ hb hf]
+      simp only [denote_bvar]
       exact iha bv ha _
     · intro h'
       have hf' := LExpr.HasTypeA_eraseAscriptions hf
@@ -159,27 +160,26 @@ private theorem denote_eraseAscriptions :
 
 /-- Annotating the free variables keeps an ascription head. -/
 private theorem isAscriptionHead_annotateFvars (ann : Identifier T.IDMeta → Option LMonoTy)
-    (f : LExpr T.mono) : (f.annotateFvars ann).isAscriptionHead = f.isAscriptionHead := by
+    (f : LExprM T) : (f.annotateFvars ann).isAscriptionHead = f.isAscriptionHead := by
   cases f with
   | abs m n ty b =>
     cases ty <;> cases b <;> simp only [LExpr.annotateFvars] <;> (try split) <;> rfl
-  | _ => rfl
+  | _ => simp only [LExpr.annotateFvars, LExpr.isAscriptionHead]
 
 /-- Erasing the ascriptions commutes with annotating the free variables. -/
 private theorem LExpr.annotateFvars_eraseAscriptions (ann : Identifier T.IDMeta → Option LMonoTy) :
-    ∀ e : LExpr T.mono,
+    ∀ e : LExprM T,
       e.eraseAscriptions.annotateFvars ann = (e.annotateFvars ann).eraseAscriptions := by
   intro e
   induction e with
   | app m f a ihf iha =>
     by_cases hh : f.isAscriptionHead = true <;>
-      simp [LExpr.eraseAscriptions, LExpr.annotateFvars, isAscriptionHead_annotateFvars, hh,
-        ihf, iha]
-  | _ => simp_all [LExpr.eraseAscriptions, LExpr.annotateFvars]
+      simp [LExpr.eraseAscriptions, isAscriptionHead_annotateFvars, hh, ihf, iha]
+  | _ => simp_all [LExpr.eraseAscriptions]
 
 /-- Erasing the ascriptions adds no free variable. -/
 private theorem LExpr.getVars_eraseAscriptions_subset :
-    ∀ e : LExpr T.mono, LExpr.LExpr.getVars e.eraseAscriptions ⊆ LExpr.LExpr.getVars e := by
+    ∀ e : LExprM T, LExpr.LExpr.getVars e.eraseAscriptions ⊆ LExpr.LExpr.getVars e := by
   intro e
   induction e with
   | app m f a ihf iha =>
@@ -197,7 +197,7 @@ private theorem LExpr.getVars_eraseAscriptions_subset :
 
 /-- **An expression that evaluates keeps its value once its ascriptions are erased.** -/
 theorem LExpr.denoteEval_eraseAscriptions [DecidableEq T.IDMeta] {M : ModeledFactory T}
-    {σ : ValStore T} {e : LExpr T.mono} {v : SemValue}
+    {σ : ValStore T} {e : LExprM T} {v : SemValue}
     (hv : e.denoteEval M σ = some v) : e.eraseAscriptions.denoteEval M σ = some v := by
   obtain ⟨hd, τ, hT, hg, rfl⟩ := LExpr.denoteEval_eq_some_iff.mp hv
   have hT' : (e.eraseAscriptions.annotateFvars σ.ann).HasTypeA [] τ := by
@@ -211,8 +211,12 @@ theorem LExpr.denoteEval_eraseAscriptions [DecidableEq T.IDMeta] {M : ModeledFac
   have hT'' := LExpr.HasTypeA_eraseAscriptions hT
   have hden := denote_eraseAscriptions M.model.tcInterp M.model.opInterp
     (σ.fvarVal M.model.tcInterp) M.tyVarVal (e.annotateFvars σ.ann) .nil hT hT''
+  change LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp) M.tyVarVal .nil
+      (e.annotateFvars σ.ann) τ hT =
+    LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp) M.tyVarVal .nil
+      (e.eraseAscriptions.annotateFvars σ.ann) τ hT'
   rw [← hden]
-  have heqE : ∀ {e₁ e₂ : LExpr T.mono} (he : e₁ = e₂) (h₁ : e₁.HasTypeA [] τ)
+  have heqE : ∀ {e₁ e₂ : LExprM T} (he : e₁ = e₂) (h₁ : e₁.HasTypeA [] τ)
       (h₂ : e₂.HasTypeA [] τ),
       LExpr.denote M.model.tcInterp M.model.opInterp (σ.fvarVal M.model.tcInterp) M.tyVarVal
           .nil e₁ τ h₁ =
@@ -226,7 +230,7 @@ theorem LExpr.denoteEval_eraseAscriptions [DecidableEq T.IDMeta] {M : ModeledFac
 /-- **A well-typed expression and its erasure have the same value**: when the annotated `e`
     has a ground type, both evaluate, to the same value. -/
 theorem LExpr.denoteEval_eraseAscriptions_eq [DecidableEq T.IDMeta] {M : ModeledFactory T}
-    {σ : ValStore T} {e : LExpr T.mono} {τ : LMonoTy}
+    {σ : ValStore T} {e : LExprM T} {τ : LMonoTy}
     (hd : σ.Defines M.model.tcInterp e) (hT : (e.annotateFvars σ.ann).HasTypeA [] τ)
     (hg : τ.IsGround) :
     e.eraseAscriptions.denoteEval M σ = e.denoteEval M σ := by

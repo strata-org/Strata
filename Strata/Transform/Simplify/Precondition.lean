@@ -17,7 +17,7 @@ What the Simplify theorems (`sweptBody_overapproximatesTraces`,
 `checkedBody_overapproximatesTraces`) ask of the body (`BodyWF`) and of the context it is
 simplified from (`Ctx.Fresh`). They live apart from the theorems so that a caller can
 establish them without depending on their proofs. What the theorems ask of the factory is the
-condition of evaluator soundness, `Lambda.Factory.EvalSoundWF`.
+condition of evaluator soundness, `Lambda.FactoryG.EvalSoundWF`.
 -/
 
 namespace Core.Simplify
@@ -57,8 +57,7 @@ mutual
   | .cmd (.cmd (.init _ _ .nondet _)) => True
   | .cmd (.cmd (.set x (.det e) _)) => ∃ ty, Γ x = some ty ∧ ExprOK F Γ e ty
   | .cmd (.cmd (.set x .nondet _)) => (Γ x).isSome
-  | .cmd (.cmd (.assert _ e _)) | .cmd (.cmd (.assume _ e _))
-  | .cmd (.cmd (.cover _ e _)) => ExprOK F Γ e (HasBool.boolTy (P := Expression))
+  | .cmd (.cmd (.event _ _ e _)) => ExprOK F Γ e (HasBool.boolTy (P := Expression))
   | .block _ ss _ => Block.exprsOKIn F Γ ss
   | .ite (.det g) ts es _ =>
     ExprOK F Γ g (HasBool.boolTy (P := Expression)) ∧ Block.exprsOKIn F Γ ts ∧

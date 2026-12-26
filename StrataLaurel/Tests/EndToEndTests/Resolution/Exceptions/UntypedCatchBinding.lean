@@ -32,8 +32,8 @@ procedure throwsCallResult() returns (r: int) opaque
   try {
     throw f()
   } catch c {
-    assert c == 8
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check c == 8
+//  ^^^^^^^^^^^^ error: assertion does not hold
   };
   r := 0
 };
@@ -50,8 +50,8 @@ procedure throwsInferredLocal() returns (r: int) opaque
     var e := 7;
     throw e
   } catch c {
-    assert c == 8
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check c == 8
+//  ^^^^^^^^^^^^ error: assertion does not hold
   };
   r := 0
 };
@@ -67,8 +67,8 @@ procedure throwsFieldRead(b: Box) returns (r: int) opaque
   try {
     throw b#v
   } catch c {
-    assert false
-//  ^^^^^^^^^^^^ error: assertion does not hold
+    check false
+//  ^^^^^^^^^^^ error: assertion does not hold
   };
   r := 0
 };

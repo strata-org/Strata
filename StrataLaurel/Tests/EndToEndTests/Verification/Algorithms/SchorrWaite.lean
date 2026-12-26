@@ -45,11 +45,18 @@ procedure mark(lf0: Sequence<int>, rt0: Sequence<int>, mk0: Sequence<bool>, root
   requires -1 <= root && root < seqLength(lf0)
   opaque
   ensures root == -1 || seqSelect(mk, root)
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
 //                      ^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
 // desired: verifies
   ensures markClosed(lf, rt, mk)
+//        ^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
   ensures samePointers(lf, lf0)
+//        ^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
   ensures samePointers(rt, rt0)
+//        ^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
+// desired: verifies
 {
   var l: Sequence<int> := lf0;
   var r: Sequence<int> := rt0;
@@ -62,39 +69,20 @@ procedure mark(lf0: Sequence<int>, rt0: Sequence<int>, mk0: Sequence<bool>, root
     invariant seqLength(m) == seqLength(l)
     invariant seqLength(vr) == seqLength(l)
     invariant -1 <= t && t < seqLength(l)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
     invariant -1 <= p && p < seqLength(l)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
-// desired: verifies
   {
     if t == -1 || seqSelect(m, t) then {
       if seqSelect(vr, p) then {
-//       ^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
         var q: int := t;
         t := p;
         p := seqSelect(r, p);
-//           ^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
         r := seqUpdate(r, t, q)
-//           ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
       } else {
         var q: int := t;
         t := seqSelect(r, p);
-//           ^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
         r := seqUpdate(r, p, seqSelect(l, p));
-//           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-//                           ^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
         l := seqUpdate(l, p, q);
-//           ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
         vr := seqUpdate(vr, p, true)
-//            ^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-// desired: verifies
       }
     } else {
       var q: int := p;
@@ -148,11 +136,14 @@ procedure mark(lf0: Sequence<int>, rt0: Sequence<int>, mk0: Sequence<bool>, root
   requires -1 <= root && root < seqLength(lf0)
   opaque
   ensures root == -1 || seqSelect(mk, root)
+//        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
 //                      ^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
   ensures markClosed(lf, rt, mk)
+//        ^^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
   ensures samePointers(lf, lf0)
+//        ^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
   ensures samePointers(rt, rt0)
-// desired: error: postcondition could not be proved
+//        ^^^^^^^^^^^^^^^^^^^^^ error: postcondition could not be proved
 {
   var l: Sequence<int> := lf0;
   var r: Sequence<int> := rt0;
@@ -165,30 +156,20 @@ procedure mark(lf0: Sequence<int>, rt0: Sequence<int>, mk0: Sequence<bool>, root
     invariant seqLength(m) == seqLength(l)
     invariant seqLength(vr) == seqLength(l)
     invariant -1 <= t && t < seqLength(l)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
     invariant -1 <= p && p < seqLength(l)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
   {
     if t == -1 || seqSelect(m, t) then {
       if seqSelect(vr, p) then {
-//       ^^^^^^^^^^^^^^^^ error: precondition could not be proved
         var q: int := t;
         t := p;
         p := seqSelect(r, p);
-//           ^^^^^^^^^^^^^^^ error: precondition could not be proved
         r := seqUpdate(r, t, p)
-//           ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
       } else {
         var q: int := t;
         t := seqSelect(r, p);
-//           ^^^^^^^^^^^^^^^ error: precondition could not be proved
         r := seqUpdate(r, p, seqSelect(l, p));
-//           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
-//                           ^^^^^^^^^^^^^^^ error: precondition could not be proved
         l := seqUpdate(l, p, q);
-//           ^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
         vr := seqUpdate(vr, p, true)
-//            ^^^^^^^^^^^^^^^^^^^^^^ error: precondition could not be proved
       }
     } else {
       var q: int := p;

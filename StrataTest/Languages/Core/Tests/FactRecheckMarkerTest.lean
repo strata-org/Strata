@@ -31,7 +31,7 @@ procedure caller(x : int, out y : int)
 {
   call ext(x, out y);
   assume [extm]: true;
-  assert [y_nonneg]: int.ge(y, 0);
+  check [y_nonneg]: int.ge(y, 0);
 };
 #end
 

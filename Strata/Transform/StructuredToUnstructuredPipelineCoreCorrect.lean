@@ -87,7 +87,8 @@ theorem overapproximatesTraces (base : InitEnvWFParams)
         base hbase
   have h_nd :
       OverapproximatesTracesUptoWhen
-        (Trace.WithWF (P := Expression) (EventArg.ExtendsEnv NondetElimTrace.NdExtra)) (· = ·)
+        (Trace.WithWF (P := Expression)
+          (EventArg.ExtendsEnv (NondetElimTrace.NdExtra NondetElim.basePrefix))) (· = ·)
         (EnvStoreAgree (P := Expression))
         (EventLang.coreBlock π) (EventLang.coreBlock π)
         (fun ss => some (Imperative.Block.nondetElim ss))
@@ -134,7 +135,8 @@ theorem overapproximatesTraces (base : InitEnvWFParams)
   -- Stage 1: `nondetElim` then hoist, composed into the pipeline relation.
   have h_lockstep :=
     (OverapproximatesTracesUptoWhen.comp_trans_eq
-      (Trace.WithWF (P := Expression) (EventArg.ExtendsEnv NondetElimTrace.NdExtra))
+      (Trace.WithWF (P := Expression)
+        (EventArg.ExtendsEnv (NondetElimTrace.NdExtra NondetElim.basePrefix)))
       (Trace.WithWF (P := Expression) (EventArg.ExtendsEnv (fun _ => True)))
       (EnvStoreAgree (P := Expression))
       (fun _ _ _ h₁ h₂ => EnvStoreAgree_trans h₁ h₂)
@@ -238,7 +240,7 @@ theorem assertValid (base : InitEnvWFParams)
 theorem triple (base : InitEnvWFParams)
     (hbase : prefixesDisjoint base.prefixIdents
       Imperative.NondetElim.isGeneratedName)
-    {ss : Statements} {out : CFG String (DetBlock String Command Expression)}
+    {ss : Statements} {out : CFG String (BasicBlock String Command Expression)}
     (htransform : s2uPipeline ss = some out)
     (hpre :
       Statements.noCalls ss = Bool.true

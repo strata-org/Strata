@@ -205,8 +205,6 @@ private theorem dd_runS [LawfulBEq P.Ident] (hE : EvCongr F) :
     exact ⟨evs', _, .block h', hm, hO.block l (hA.mono fun y hy => by simp [hy])⟩
   | _, _, _, _, .exit, _, live, σ', hC, hA =>
     ⟨[], _, .exit, .nil, rfl, hA.mono fun y hy => List.mem_append_right _ hy, hC⟩
-  | _, _, _, _, .typeDecl, _, live, σ', hC, hA =>
-    ⟨[], _, .typeDecl, .nil, hA.mono fun y hy => List.mem_append_right _ hy, hC⟩
   | _, _, _, _, .loop_exit _, hs, _, _, _, _
   | _, _, _, _, .loop_iter _ _ _, hs, _, _, _, _
   | _, _, _, _, .loop_break _ _, hs, _, _, _, _ => by simp [Stmt.noLoops_loop] at hs

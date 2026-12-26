@@ -3303,8 +3303,8 @@ def Synth.resolveStmtExpr (exprMd : StmtExprMd)
   | .Return val => do
     let r ← Check.return exprMd val source (by rw [h_node, h_expr])
     return (r, ⟨ .TVoid, source ⟩)
-  | .Assert condExpr summary => do
-    let r ← Check.assert exprMd condExpr summary source (by rw [h_node, h_expr])
+  | .Assert condExpr summary checkOnly => do
+    let r ← Check.assert exprMd condExpr summary checkOnly source (by rw [h_node, h_expr])
     return (r, ⟨ .TVoid, source ⟩)
   | .Assume cond => do
     let r ← Check.assume exprMd cond source (by rw [h_node, h_expr])
@@ -4017,12 +4017,12 @@ def Synth.block (exprMd : StmtExprMd)
     `cond` is checked against `TBool`. `assert` is a statement: it
     yields no value, so it synthesizes `TVoid`. -/
 def Check.assert (exprMd : StmtExprMd)
-    (condExpr : StmtExprMd) (summary : Option String)
+    (condExpr : StmtExprMd) (summary : Option String) (checkOnly : Bool)
     (source : FileRange)
-    (h : exprMd.val = .Assert condExpr summary) :
+    (h : exprMd.val = .Assert condExpr summary checkOnly) :
     ResolveM StmtExprMd := do
   let cond' ← Check.resolveStmtExpr condExpr { val := .TBool, source := condExpr.source }
-  pure { val := .Assert cond' summary, source := source }
+  pure { val := .Assert cond' summary checkOnly, source := source }
   termination_by sizeOf exprMd * 5 + 0
   decreasing_by
     have hsz := exprMd.sizeOf_val_lt
@@ -7084,12 +7084,13 @@ private def containsProcId (ids : Std.HashSet Nat) (name : Identifier) : Bool :=
 
 /-- True when `e` reads heap state, reusing the shared heap-effect analysis so
     this stays consistent with how `HeapParameterization` classifies expressions.
-    An expression reads the heap when it either accesses a composite field
-    (`x#f`) directly, or calls a procedure that (transitively) reads the heap.
+    An expression reads the heap when it accesses a composite field (`x#f`)
+    directly, quantifies over objects (`exists(o: C) => ...`), or calls a procedure
+    that (transitively) reads the heap.
     The latter uses the `heapReaders` set precomputed on the `SemanticModel`, so
     e.g. `old(f(x))` is recognized as meaningful when `f` reads the heap. -/
-private def containsHeapRead (heapReaders : Std.HashSet Nat) (e : StmtExprMd) : Bool :=
-  exprReadsHeap heapReaders e
+private def containsHeapRead (model : SemanticModel) (e : StmtExprMd) : Bool :=
+  exprReadsHeap model.objectTypes model.heapReaders e
 
 /-- Reject the exception source shapes `EliminateExceptions` does not yet handle
     (each would otherwise miscompile or hit a `strata-bug`). Run from `resolve` on
@@ -7131,7 +7132,7 @@ private def validateExceptionLowerability (model : SemanticModel)
     -- bodiless procedure reasons from these cases too, so this is checked on the
     -- contract rather than only where there is an implementation.
     let heapGuardErrors := proc.throwsOn.filterMap (fun blk =>
-      if containsHeapRead model.heapReaders blk.guard then
+      if containsHeapRead model blk.guard then
         some (diagnosticFromSource blk.guard.source
           "a `throwsOn` guard that reads the heap is not yet supported: a guard is evaluated in the pre-state by definition, but the lowering reads it in the post-state, so a guard naming a field (`x#f`) or calling a heap-reading procedure would silently mean \"held on exit\". Restrict the guard to parameters."
           MessageKind.notYetImplemented)
@@ -7223,7 +7224,7 @@ private def mentionsMutatedInput (mutatedIds : Std.HashSet Nat) (e : StmtExprMd)
     the single source of user-program diagnostics. The two notions stay in sync
     because both classify "writes the heap" / "reads the heap" via the shared
     `HeapAnalysis` and inout membership via the same input/output name match. -/
-private def oldWarningsForProc (heapReaders : Std.HashSet Nat) (writesHeap : Bool)
+private def oldWarningsForProc (model : SemanticModel) (writesHeap : Bool)
     (proc : Procedure) : List Message :=
   match procInoutNames proc with
   | .error e => [Message.fromString e .strataBug]
@@ -7240,7 +7241,7 @@ private def oldWarningsForProc (heapReaders : Std.HashSet Nat) (writesHeap : Boo
       if !writesHeap && !refsInout then
         modify (· ++ [diagnosticFromSource n.source
           "`old(...)` has no effect: the enclosing procedure does not modify the heap" .warning])
-      else if !containsHeapRead heapReaders inner && !refsInout then
+      else if !containsHeapRead model inner && !refsInout then
         modify (· ++ [diagnosticFromSource n.source
           "`old(...)` has no effect: expression contains no heap reads" .warning])
       -- Return the node unchanged and stop further descent (nested olds were
@@ -7290,7 +7291,7 @@ def validateOldUsage (model : SemanticModel) (program : LaurelProgram) : List Me
     let writesHeap := match proc.name.uniqueId with
       | some id => model.heapWriters.contains id
       | none => false
-    oldWarningsForProc model.heapReaders writesHeap proc
+    oldWarningsForProc model writesHeap proc
 
 /-- Reject `old(...)` in a precondition. A precondition is evaluated on entry,
     where the current state already is the pre-state, so an `old` there is a
@@ -7661,7 +7662,7 @@ private def foldRestrictedStmtExprM [Monad m]
   | .Assigned name => foldRestrictedStmtExprM f restricted name
   | .Fresh name => foldRestrictedStmtExprM f restricted name
   | .Old value _ => foldRestrictedStmtExprM f true value
-  | .Assert cond _ => foldRestrictedStmtExprM f restricted cond
+  | .Assert cond _ _ => foldRestrictedStmtExprM f restricted cond
   | .Assume cond => foldRestrictedStmtExprM f restricted cond
   | .Throw value => foldRestrictedStmtExprM f restricted value
   | .Try body catches finally? =>
@@ -8030,6 +8031,7 @@ private def firstInitializerEffectSource (model : SemanticModel)
     -- A field read is a heap read; every constructor `HeapAnalysis` flags as a heap effect needs an
     -- arm here.
     | .Var (.Field ..) | .Var (.ArrayElement ..) | .NewArray .. | .ArrayLength _ => true
+    | .Quantifier _ param _ _ => isObjectType model.objectTypes param.type.val
     | _ => false
   (foldStmtExprM (m := StateM (Option FileRange)) (fun node => do
     if (← get).isNone && isEffect node then
@@ -8823,16 +8825,18 @@ public def resolve (program : LaurelProgram) (existingModel: Option SemanticMode
   let allProcs := program'.staticProcedures ++ program'.types.flatMap fun
     | .Composite ct => ct.instanceProcedures
     | _ => []
-  let heapReadersResult := computeReadsHeap allProcs
-  let heapWritersResult := computeWritesHeap allProcs
+  let objectTypes := objectTypeIds program'.types
+  let heapReadersResult := computeReadsHeap objectTypes allProcs
+  let heapWritersResult := computeWritesHeap objectTypes allProcs
   let heapReaders := heapReadersResult.toOption.getD {}
   let heapWriters := heapWritersResult.toOption.getD {}
   -- Fails exactly when the two above do, and an empty `heapWriters` already builds no frames.
-  let heapAllocators := (computeMayAllocate allProcs).toOption.getD {}
+  let heapAllocators := (computeMayAllocate objectTypes allProcs).toOption.getD {}
   let semanticModel := {
     compositeCount := program.types.length,
     refToDef := refToDef,
     nextId := finalState.nextId,
+    objectTypes := objectTypes
     heapReaders := heapReaders
     heapWriters := heapWriters
     heapAllocators := heapAllocators

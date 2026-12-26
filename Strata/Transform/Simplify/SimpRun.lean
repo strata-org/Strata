@@ -127,7 +127,7 @@ private theorem Ctx.Fixed.record {base ctx : Ctx} (h : ctx.Fixed base) (x : Core
 
 /-- Joining the contexts of a branch keeps the fixed fields. -/
 private theorem Ctx.Fixed.join {base ctx : Ctx} (h : ctx.Fixed base) (live : List Ctx)
-    (a d t : Std.HashSet String) : (ctx.join live a d t).Fixed base := by
+    (a d : Std.HashSet String) : (ctx.join live a d).Fixed base := by
   unfold Ctx.join; split
   · exact h
   · suffices ∀ (c : Ctx) agreed, c.Fixed base → (recordAgreed c agreed).Fixed base from
@@ -143,8 +143,8 @@ private theorem Ctx.Fixed.join {base ctx : Ctx} (h : ctx.Fixed base) (live : Lis
 structure Setup (base : Ctx) (M : Expression.Factory) : Prop where
   fold : base.foldFactory = withoutInline base.carriers base.factory
   model : M.factory = base.factory
-  wf : ∃ tf, Factory.WF base.foldFactory tf
-  step : ∀ tyMap : Map CoreIdent LMonoTy, Factory.StepWFOn base.foldFactory tyMap
+  wf : ∃ tf, FactoryG.WF base.foldFactory tf
+  step : ∀ tyMap : Map CoreIdent LMonoTy, FactoryG.StepWFOn base.foldFactory tyMap
 
 /-- What holds at every point of a run: the context records sound values over names among
     `T`, the store gives the names among `T` their `Γ` types, holds values of the model, and
@@ -334,6 +334,15 @@ theorem simp_cmd {base ctx : Ctx} {M : Expression.Factory} {T : List CoreIdent}
     obtain ⟨v, hv, -⟩ := eval_of_ok (c := base.carriers) hok I.typed hTe hd
     rw [simpCmd_assert]
     refine ⟨_, .eval_assert, .cons ⟨rfl, rfl, check_rel fun u => ?_⟩ .nil, I⟩
+    all_goals rw [hv, hpres v hv]
+  | .check l e md, .eval_check =>
+    have hTe : e.NamesIn (fun y : CoreIdent => y ∈ T) := namesIn_of_getFvars hT
+    have hd := defines_of_bound I.wf fun i hi => I.bound i (hT i hi) (by
+      obtain ⟨_, -, -, hdef, -⟩ := hok.1; exact hdef i hi)
+    obtain ⟨-, hpres⟩ := simp_expr S I hok hTe hd
+    obtain ⟨v, hv, -⟩ := eval_of_ok (c := base.carriers) hok I.typed hTe hd
+    rw [simpCmd_check]
+    refine ⟨_, .eval_check, .cons ⟨rfl, rfl, check_rel fun u => ?_⟩ .nil, I⟩
     rw [hv, hpres v hv]
   | .assume l e md, .eval_assume =>
     have hTe : e.NamesIn (fun y : CoreIdent => y ∈ T) := namesIn_of_getFvars hT
@@ -455,7 +464,7 @@ open Imperative.BigStep
 /-- The invariant after a branch whose arm `arm` ran to its normal end `σa`. -/
 private theorem inv_ite {base ctx armCtx : Ctx} {M : Expression.Factory} {T : List CoreIdent}
     {Γ Γa : VarTyping Expression}
-    {σ σa : SemanticStore Expression} {live : List Ctx} {types : Std.HashSet String}
+    {σ σa : SemanticStore Expression} {live : List Ctx}
     {ts es arm : List Statement}
     {evs : List (Event Expression)}
     (I : Inv base M T Γ ctx σ) (Ia : Inv base M T Γa armCtx σa) (hmem : armCtx ∈ live)
@@ -468,12 +477,12 @@ private theorem inv_ite {base ctx armCtx : Ctx} {M : Expression.Factory} {T : Li
         Block.definedVars (P := Expression) (C := Command) es false) :
     Inv base M T Γ
       (ctx.join live ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).vars
-        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined types)
+        ((simpStmts ctx ts).2.2.union (simpStmts ctx es).2.2).defined)
       (projectStore σ σa) := by
   have hw := (simpStmts_writes ctx ts).union (simpStmts_writes ctx es)
   have hk := keeps_proj (brun_keeps hrun I.wf)
   obtain ⟨ht, hb⟩ := store_keeps I.typed hk projectStore_isSome I.bound
-  refine ⟨I.fixed.join _ _ _ _, ?_, fun y r hm => ?_, ht, hk.1, hb⟩
+  refine ⟨I.fixed.join _ _ _, ?_, fun y r hm => ?_, ht, hk.1, hb⟩
   · exact ValuesSound.join I.vs Ia.vs hmem (Ia.fixed.2.1.trans I.fixed.2.1.symm) hw
       (fun z hz => brun_frame_modifiedOrDefined hrun z fun h => hz (harm z h))
       (fun z hz h0 => brun_undef hrun z (fun h => hz (hdef z h)) h0)
@@ -624,9 +633,6 @@ private theorem simp_runS {base : Ctx} {M : Expression.Factory} {T : List CoreId
   | _, _, _, _, .exit (l := l) (md := md), ctx, Γ, I, _, _, _ => by
     rw [simpStmt_exit]
     exact ⟨_, [], rfl, .exit, .nil, fun _ h => by cases h⟩
-  | _, _, _, _, .typeDecl (tc := tc) (md := md), ctx, Γ, I, _, _, _ => by
-    rw [simpStmt_typeDecl]
-    exact ⟨_, [], rfl, .typeDecl, .nil, fun σ' h => by cases h; exact I⟩
   | _, _, _, _, .loop_exit _, _, _, _, _, _, hnl
   | _, _, _, _, .loop_iter _ _ _, _, _, _, _, _, hnl
   | _, _, _, _, .loop_break _ _, _, _, _, _, _, hnl => by simp [Stmt.noLoops_loop] at hnl

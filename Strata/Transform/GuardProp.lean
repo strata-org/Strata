@@ -157,6 +157,7 @@ mutual
     let e' := rwAt st e
     (.cmd (.cmd (.assume l e' md)), { st with facts := addFact ini st e' })
   | .cmd (.cmd (.assert l e md)) => (.cmd (.cmd (.assert l (rwAt st e) md)), st)
+  | .cmd (.cmd (.check l e md)) => (.cmd (.cmd (.check l (rwAt st e) md)), st)
   | .cmd (.cmd (.cover l e md)) => (.cmd (.cmd (.cover l (rwAt st e) md)), st)
   | .ite c tss ess md => (.ite c (walk ini st tss).1 (walk ini st ess).1 md, st)
   | .block l ss md => (.block l (walk ini st ss).1 md, st)

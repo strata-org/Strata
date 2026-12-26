@@ -75,7 +75,7 @@ private theorem OracleStepE.toParam {R : ChoiceRecord P} {E : OracleCmdRel P}
     `F` and its store denotes under `F`, as every event the interpreter emits from a denoting
     configuration does. -/
 @[expose] def EvGood (F : P.Factory) : IEvent P → Prop
-  | .assert a | .assume a | .cover a =>
+  | .assert a | .check a | .assume a | .cover a =>
     a.factory = InterpLang.rfactory F ∧ RStore.Denoting F a.store
 
 /-- `emit` succeeds on every well-formed runtime event whose image under `F` satisfies `Q`. -/
@@ -140,6 +140,13 @@ private theorem follows_forM_emitG {F : P.Factory} {R : ChoiceRecord P} {Q : Eve
     simp only [List.forM_eq_forM, List.forM_cons, obs.run_bind, hs] at h1 ⊢
     exact h1
 
+omit [HasFvars P] [DecidableEq P.Expr] [HasOldIdent P] in
+/-- An engine `set` emits no events. -/
+private theorem EvalCmdEngE.set_evs_nil {R : ChoiceRecord P} {f : P.Factory}
+    {σ σ' : SemanticStore P} {loc : P.Location} {rhs : ExprOrNondet P} {md : MetaData P}
+    {evs : List (Event P)} (h : EvalCmdEngE P R f σ (.set loc rhs md) σ' evs) : evs = [] := by
+  cases h <;> rfl
+
 omit [HasFvars P] [HasOldIdent P] in
 /-- An oracle-reading base-command evaluation from a denoting store whose events satisfy `Q` is
     performed by `stepBaseCmdStore` at the runtime factory of `F` at every large enough fuel from
@@ -164,10 +171,11 @@ private theorem oracleCmdEngE_followsG {F : P.Factory} {R : ChoiceRecord P} {Q :
   · exact oracleCmdEngE_follows obs cfgr (Q := fun _ => False) Pending (fun _ _ _ h => h.elim) hf
       hMono hd h nofun st hst
   obtain ⟨he, ⟨-, rfl⟩ | ⟨_, _, _, _, ⟨_, _, rfl⟩ | ⟨_, rfl⟩⟩⟩ := h
-  all_goals cases he
+  all_goals first | cases he | exact absurd (EvalCmdEngE.set_evs_nil he) (by simp)
   all_goals
     obtain ⟨s, h1⟩ := (by first
       | exact hemit (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
+      | exact hemit (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
       | exact hemit (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
       | exact hemit (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _)))
     exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, stepBaseCmdStore, Cmd.rEmittedEvents],
@@ -504,7 +512,9 @@ private theorem oracleCmdAt_followsG {F : P.Factory}
           have hijk := hs i j k hi hj hk
           simp only [stepInterp_stmt_cmd, callStepOf] at hijk
           simp [hijk, IConfig.getEnv])
-        hMono
+        hMono (R := fun _ _ _ _ => True)
+        (fun σ b o st hσ _ hp => hf.jump σ b o st hσ
+          (by cases b <;> simp [(hbool _ _).1, (hbool _ _).2]) hp)
         (x1 := .atBlock gr gr.entry ⟨.ofStore er, InterpLang.rfactory F⟩)
         (y := (.terminal ρEnd, o')) ⟨(by simpa [ICFGConfig.env] using hder), rfl⟩ (hx ▸ hbody)
         trivial (hq2 hq) s1 p1
@@ -937,12 +947,12 @@ private theorem gBridge_stepCmd (π : String → Option (Procedure P (CmdExt P) 
 
 /-- The semantic counterpart of `assertFailureHalt`: the event belongs to the target obligation
     (`label` and `md`) and its recorded condition evaluates, under the reference evaluator, to the
-    Boolean value witnessing the obligation: `ffVal` (a failing assertion) for an `.assert`,
-    `ttVal` (a reached cover) for a `.cover`; and the engine evaluates the condition to the
-    corresponding literal up to metadata (`InterpLang.eqModuloMeta`), `HasBool.ff` respectively
+    Boolean value witnessing the obligation: `ffVal` (a failing assertion) for an `.assert` or a
+    `.check`, `ttVal` (a reached cover) for a `.cover`; and the engine evaluates the condition to
+    the corresponding literal up to metadata (`InterpLang.eqModuloMeta`), `HasBool.ff` respectively
     `HasBool.tt` (`EngEval`). -/
 @[expose] def assertFailureE (target : AssertId P) : Event P → Prop
-  | .assert a => target.label = a.label ∧ target.md = a.metadata ∧
+  | .assert a | .check a => target.label = a.label ∧ target.md = a.metadata ∧
       P.eval a.factory a.store a.expr = some (HasBool.ffVal a.factory) ∧
       EngEval P a.factory a.store a.expr (fun _ r => InterpLang.eqModuloMeta r HasBool.ff)
   | .cover a => target.label = a.label ∧ target.md = a.metadata ∧
@@ -957,14 +967,15 @@ omit [HasFvar P] [HasFvars P] [HasOldIdent P] in
 private theorem assertFailureHalt_of_E (hMono : BoundedEvalMono P) {target : AssertId P}
     {F : P.Factory} {rev : IEvent P} (hg : EvGood F rev) (h : assertFailureE target (rev.abs F)) :
     ∃ n, ∀ fuel, n ≤ fuel → assertFailureHalt target fuel rev = true := by
-  rcases rev with a | a | a <;> obtain ⟨hf, hden⟩ := hg
-  · obtain ⟨hl, hm, he, hok⟩ := h
-    obtain ⟨n, r, hb, -⟩ := hok.1 a.store _ (storeDenotes_absStore hden) he
-    have hr : InterpLang.eqModuloMeta r HasBool.ff :=
-      hok.2 a.store n r (storeDenotes_absStore hden) hb
-    dsimp only [REventArg.abs] at hb
-    exact ⟨n, fun fuel hn => by
-      simp [assertFailureHalt, REventArg.abs, hl, hm, hf, hMono _ _ _ _ _ _ hn hb, hr]⟩
+  rcases rev with a | a | a | a <;> obtain ⟨hf, hden⟩ := hg
+  iterate 2
+    · obtain ⟨hl, hm, he, hok⟩ := h
+      obtain ⟨n, r, hb, -⟩ := hok.1 a.store _ (storeDenotes_absStore hden) he
+      have hr : InterpLang.eqModuloMeta r HasBool.ff :=
+        hok.2 a.store n r (storeDenotes_absStore hden) hb
+      dsimp only [REventArg.abs] at hb
+      exact ⟨n, fun fuel hn => by
+        simp [assertFailureHalt, REventArg.abs, hl, hm, hf, hMono _ _ _ _ _ _ hn hb, hr]⟩
   · exact h.elim
   · obtain ⟨hl, hm, he, hok⟩ := h
     obtain ⟨n, r, hb, -⟩ := hok.1 a.store _ (storeDenotes_absStore hden) he
@@ -1028,14 +1039,16 @@ private theorem OracleStepE.imp {E E' : OracleCmdRel P}
 
 omit [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident] [HasOldIdent P] in
 /-- The oracle-reading CFG step relation is monotone in its command relation. -/
-private theorem OracleCFGStepE.imp {E E' : OracleCmdRel P}
+private theorem OracleCFGStepE.imp {R : ChoiceRecord P} {E E' : OracleCmdRel P}
     (h : ∀ f σ c σ' evs o o', E f σ c σ' evs o o' → E' f σ c σ' evs o o') :
     ∀ {x : CFGConfig String (CmdExt P) P × List P.Val} {evs y},
-      OracleCFGStepE E x evs y → OracleCFGStepE E' x evs y := by
+      OracleCFGStepE R E x evs y → OracleCFGStepE R E' x evs y := by
   intro _ _ _ h'
   cases h' with
   | step_cmd he => exact .step_cmd (h _ _ _ _ _ _ _ he)
   | step_admin hs => exact .step_admin hs
+  | nondet_true hR => exact .nondet_true hR
+  | nondet_false hR => exact .nondet_false hR
 
 omit [DecidableEq P.Expr] in
 /-- The oracle-reading command relation grows with the call-nesting height: a derivation whose
@@ -1134,16 +1147,18 @@ private theorem oracleCFG_of_star
     {c c' : CFGConfig String (CmdExt P) P} {evs : List (Event P)}
     (h : StepCFGStarE P E c evs c') :
     ∃ cs n, ∀ rest,
-      ReflTransTrace (OracleCFGStepE (OracleCmdAt π n)) (c, cs ++ rest) evs (c', rest) := by
+      ReflTransTrace (OracleCFGStepE (ChoiceRecord.top _) (OracleCmdAt π n)) (c, cs ++ rest) evs (c', rest) := by
   induction h with
   | refl => exact ⟨[], 0, fun _ => .refl _⟩
   | step x e y _ _ hs _ ih =>
     obtain ⟨a, n, ha⟩ : ∃ cs n, ∀ rest,
-        OracleCFGStepE (OracleCmdAt π n) (x, cs ++ rest) e (y, rest) := by
+        OracleCFGStepE (ChoiceRecord.top _) (OracleCmdAt π n) (x, cs ++ rest) e (y, rest) := by
       cases hs with
       | step_cmd h =>
         obtain ⟨cs, n, H⟩ := hE _ _ _ _ _ h
         exact ⟨cs, n, fun r => .step_cmd (H r)⟩
+      | nondet_true => exact ⟨[_], 0, fun _ => .nondet_true trivial⟩
+      | nondet_false => exact ⟨[_], 0, fun _ => .nondet_false trivial⟩
       | _ =>
         refine ⟨[], 0, fun _ => .step_admin ?_⟩
         first
@@ -1165,7 +1180,7 @@ omit [HasFvars P] [DecidableEq P.Expr] [HasOldIdent P] in
     bound slot to a value of its stored type passes the engine's value checks (`hhavoc`). -/
 private theorem havocOracle_of_havocVars
     (hhavoc : ∀ f σ x v σ', UpdateState P σ x v σ' → HasVal.valueOfStoredTy (P := P) f σ x v →
-      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set x .nondet MetaData.empty) σ' [])
+      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set (P.ofIdent x) .nondet MetaData.empty) σ' [])
     {f : P.Factory} {σ σ' : SemanticStore P} {xs : List P.Ident} (h : HavocVars f σ xs σ') :
     ∃ cs, ∀ rest, HavocOracle f σ xs σ' (cs ++ rest) rest := by
   induction h with
@@ -1192,7 +1207,7 @@ theorem runChoices_of_stepStmtExtStarE
     (hchk : ∀ f σ c σ' evs, EvalCmdE (P := P) f σ c σ' evs →
       EvalCmdEngE P (ChoiceRecord.typed P) f σ c σ' evs)
     (hhavoc : ∀ f σ x v σ', UpdateState P σ x v σ' → HasVal.valueOfStoredTy (P := P) f σ x v →
-      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set x .nondet MetaData.empty) σ' [])
+      EvalCmdEngE P (ChoiceRecord.typed P) f σ (.set (P.ofIdent x) .nondet MetaData.empty) σ' [])
     {c c' : Config P (CmdExt P)} {evs : List (Event P)}
     (h : StepStmtExtStarE π c evs c') :
     ∃ cs, RunChoices π c evs c' cs := by
@@ -1212,7 +1227,7 @@ theorem runChoices_of_stepStmtExtStarE
         exact ⟨[_], 0, fun _ => ⟨_, rfl,
           hchk _ _ _ _ _ (.eval_set_nondet (.update ‹_› hx ‹_›) ‹_› ‹_›),
           .inr ⟨_, _, rfl, hx, .inr ⟨_, rfl⟩⟩⟩⟩
-      | _ => exact ⟨[], 0, fun _ => ⟨_, rfl, hchk _ _ _ _ _ (by constructor <;> assumption),
+      | _ => exact ⟨[], 0, fun _ => ⟨_, rfl, hchk _ _ _ _ _ (by constructor! <;> assumption),
           .inl ⟨rfl, rfl⟩⟩⟩
     | call_sem hπ hno he _ hx ih =>
       obtain ⟨ss, ρ', o, hss, rfl, hr⟩ | ⟨g, ρE, o, hg, rfl, hr⟩ := ih
@@ -1277,23 +1292,32 @@ omit [HasFvar P] [HasFvars P] [DecidableEq P.Expr] [DecidableEq P.Ident] [HasOld
     deterministic (`CFGConfig.allCmds`) leaves the oracle alone and ends in a configuration whose
     remaining commands are deterministic, given that the deterministic `E`-commands leave the oracle alone
     (`harm`). -/
-private theorem oracleCFG_det {E : OracleCmdRel P}
+private theorem oracleCFG_det {R : ChoiceRecord P} {E : OracleCmdRel P}
     (harm : ∀ f σ c σ' evs o o', E f σ c σ' evs o o' → CmdExtDeterministic c = true → o' = o)
     {x y : CFGConfig String (CmdExt P) P × List P.Val} {evs : List (Event P)}
-    (h : ReflTransTrace (OracleCFGStepE E) x evs y) :
-    x.1.allCmds CmdExtDeterministic → y.2 = x.2 ∧ y.1.allCmds CmdExtDeterministic := by
+    (h : ReflTransTrace (OracleCFGStepE R E) x evs y) :
+    x.1.allCmds CmdExtDeterministic ∧ x.1.noNondetJumps →
+      y.2 = x.2 ∧ y.1.allCmds CmdExtDeterministic ∧ y.1.noNondetJumps := by
   induction h with
   | refl => exact fun h => ⟨rfl, h⟩
   | step _ _ _ _ _ hs _ ih =>
-    intro hr
+    intro ⟨hr, hnj⟩
     cases hs with
     | step_cmd he =>
       simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hr
       obtain rfl := harm _ _ _ _ _ _ _ he hr.2.1
-      exact ih ⟨hr.1, hr.2.2⟩
+      exact ih ⟨⟨hr.1, hr.2.2⟩, hnj⟩
+    | nondet_true _ => exact absurd rfl (hnj.2 _ _ _)
+    | nondet_false _ => exact absurd rfl (hnj.2 _ _ _)
     | step_admin hs =>
       apply ih
-      cases hs <;> grind [CFGConfig.allCmds, CFG.allCmds]
+      cases hs
+      case fetch =>
+        exact ⟨by grind [CFGConfig.allCmds, CFG.allCmds], hnj, hnj _ _ ‹List.lookup _ _ = some _›⟩
+      all_goals first
+        | exact ⟨hr.1, hnj.1⟩
+        | exact ⟨trivial, trivial⟩
+        | grind [CFGConfig.allCmds, CFG.allCmds]
 
 omit [DecidableEq P.Expr] in
 /-- **A deterministic program's runs resolve no choice**: if neither the statements still to be

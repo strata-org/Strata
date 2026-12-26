@@ -15,8 +15,11 @@ replay's factory may not evaluate (`Core.Counterexample.ProbeEncode`): an uninte
 function or constant, also one reached through the body of another function, an integer
 division or remainder, a bitvector shift, a datatype selector.
 The replay evaluates those applications to the model's values (`Core.extendProbes`), so a
-failure whose path needs one of them is confirmed. Under `off` and `advisory` nothing is probed,
-and no model lists a probe constant. -/
+failure whose path needs one of them is confirmed. An integer division or remainder by zero
+has a value without probes too: the model's where the probe table gives one
+(`Core.extendModelDivZero`), the standard model's (Lean's, `Core.extendDivZero`) elsewhere, so a
+failure that holds at Lean's value is confirmed without probes. Under `off` and `advisory`
+nothing is probed, and no model lists a probe constant. -/
 
 meta section
 
@@ -30,7 +33,7 @@ function g (x : int) : int;
 procedure P(x: int, out a: int)
 {
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -42,7 +45,7 @@ function n () : int;
 procedure Q(out a: int)
 {
   a := n();
-  assert [aZero]: a == 0;
+  check [aZero]: a == 0;
 };
 #end
 
@@ -55,11 +58,13 @@ function g (x : int) : int { h(x) }
 procedure U(x: int, out a: int)
 {
   a := g(x);
-  assert [aZero]: a == 0;
+  check [aZero]: a == 0;
 };
 #end
 
-/-- An assertion after an integer division by zero. -/
+/-- An assertion after an integer division by zero. Without a probe table the replay gives
+    `int.div(x, 0)` Lean's value, `0`, so the first check's model is confirmed and nothing is
+    probed. -/
 private def intDiv :=
 #strata
 program Core;
@@ -67,7 +72,7 @@ procedure R(x: int, y: int, out a: int)
 {
   assume [yz]: y == 0;
   a := int.div(x, y);
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -79,7 +84,7 @@ procedure S(x: bv W8, out r: bv W8)
 {
   assume [xOne]: x == bv{8}(1);
   r := bv8.shl(x, bv{8}(9));
-  assert [rOne]: r == bv{8}(1);
+  check [rOne]: r == bv{8}(1);
 };
 #end
 
@@ -92,7 +97,7 @@ procedure T(t: Tree, out a: int)
 {
   assume [isNode]: Tree..isNode(t);
   a := Tree..v!(t);
-  assert [aZero]: a == 0;
+  check [aZero]: a == 0;
 };
 #end
 
@@ -131,8 +136,8 @@ Core.VCGenMode.wp: [aZero ❌ fail] probed: true
 #eval verdicts throughBody
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❌ fail] probed: true
-Core.VCGenMode.wp: [aOne ❌ fail] probed: true
+info: Core.VCGenMode.symbolic: [aOne ❌ fail] probed: false
+Core.VCGenMode.wp: [aOne ❌ fail] probed: false
 -/
 #guard_msgs in
 #eval verdicts intDiv
@@ -164,7 +169,7 @@ procedure P(y: int, out a: int)
 {
   assume [ySq]: int.ge(y, 0);
   a := f(int.mul(y, y));
-  assert [aPos]: int.gt(a, 0);
+  check [aPos]: int.gt(a, 0);
 };
 #end
 
@@ -177,7 +182,7 @@ private def cvc5Verdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
 /--
-info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed)]
+info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'pos')]
 Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
@@ -195,12 +200,12 @@ axiom [pos]: forall x : int :: { g(x) } int.gt(f(x), 0);
 procedure P(y: int, out a: int)
 {
   a := f(y);
-  assert [aPos]: int.gt(a, 0);
+  check [aPos]: int.gt(a, 0);
 };
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed)] probed: false
+info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'pos')] probed: false
 Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed)] probed: false
 -/
 #guard_msgs in
@@ -218,7 +223,7 @@ axiom [nFive]: n() == 5;
 procedure Q(out a: int)
 {
   if (n() == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -234,7 +239,7 @@ axiom [fFive]: f() == 5;
 procedure Q(out a: int)
 {
   if (n() == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -250,7 +255,7 @@ axiom [A2]: h(0) == 5;
 procedure Q(out a: int)
 {
   if (g(0) == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -268,7 +273,7 @@ axiom [B]: forall x : int :: int.lt(k(x), int.add(x, 1));
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -284,7 +289,7 @@ axiom [A2]: Sequence.select!(Sequence.empty<int>(), 0) == 5;
 procedure Q(out a: int)
 {
   if (g(0) == 5) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -382,7 +387,7 @@ axiom [nFive]: n() == 5;
 procedure Q(x: int, out a: int)
 {
   if (int.gt(n(), 4)) { a := x; } else { a := int.mul(x, 1); }
-  assert [aPos]: int.gt(a, 0);
+  check [aPos]: int.gt(a, 0);
 };
 #end
 
@@ -405,7 +410,7 @@ axiom [B]: forall x : int :: real.lt(real.add(k(x), 1.0), 3.0);
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -419,7 +424,7 @@ axiom [B]: forall x : int :: int.lt(str.len(k(x)), 3);
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -458,7 +463,7 @@ distinct [cs]: [c1, c2];
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -470,7 +475,7 @@ axiom [ax]: int.lt(g(0), 1000);
 procedure P(out a: int)
 {
   if (int.gt(g(0), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -503,7 +508,7 @@ axiom [ax]: int.gt(g(0), 0);
 procedure P(out a: int)
 {
   a := 2;
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -548,8 +553,8 @@ axiom [ax]: int.gt(g(0), 0);
 procedure P(out a: int)
 {
   a := 2;
-  assert [aOne]: a == 1;
-  assert [aThree]: a == 3;
+  check [aOne]: a == 1;
+  check [aThree]: a == 3;
 };
 #end
 
@@ -596,7 +601,7 @@ confirms the counterexample (`VCResult.liftConfirms`). -/
 
 /-- A counterexample at the statement `assert [t]: false` in the empty store. -/
 private def claimCex : Imperative.CexA Core.Expression Core.Command :=
-  { cfg := Imperative.IConfig.stmt (.cmd (.cmd (.assert "t" _root_.Core.Core.false #[])))
+  { cfg := Imperative.IConfig.stmt (.cmd (.cmd (.check "t" _root_.Core.Core.false #[])))
       (.ofStore (fun _ => none) Core.Factory)
     oracle := [] }
 
@@ -607,7 +612,7 @@ private def claimed (confirms : Bool) (claim : Bool := true) : Core.VCResult :=
                     obligation := _root_.Core.Core.false, metadata := #[] }
     outcome := .ok { satisfiabilityProperty := .unsat, validityProperty := .sat [] }
     reconstruction := .reconstructed
-      (if claim then ⟨[], some (claimCex, 1)⟩ else ⟨[claimCex], none⟩)
+      (if claim then ⟨[], .confirmed claimCex 1⟩ else ⟨[claimCex], .unconfirmed .notGenuine⟩)
     liftConfirms := confirms }
 
 #guard (claimed true).liftConfirmsFail
@@ -639,7 +644,7 @@ program Core;
 function f<T>(y: T) : T;
 procedure Q(x: int)
 {
-  assert [fPos]: int.gt(f(x), 0);
+  check [fPos]: int.gt(f(x), 0);
 };
 #end
 
@@ -661,7 +666,7 @@ const k : int;
 axiom [k5]: k == 5;
 procedure Q(x: int)
 {
-  assert [big]: int.gt(x, 5);
+  check [big]: int.gt(x, 5);
 };
 #end
 
@@ -675,7 +680,8 @@ Core.VCGenMode.wp: [big ❌ fail] probed: true
 /-- Two false lemmas whose counterexamples need the probed `g`: under `--vcgen wp` the monomorphic
     `l_gmono` is `❌ fail`, while the pipeline rewrites the polymorphic `l_gpoly` (its type
     parameter made an opaque type), so the lift demotes its counterexample (`VCResult.liftDemotion`)
-    and no probed result is reported for it: it stays `❓ unknown`. -/
+    and no probed result is reported for it: it stays `❓ unknown`, with the probed lift's
+    reason, labelled as the probed model's (`VCResult.probedReasons`). -/
 private def probedLemmas :=
 #strata
 program Core;
@@ -685,7 +691,7 @@ lemma [l_gmono]: forall x : int :: int.gt(g(x), 0);
 #end
 
 /--
-info: [l_gpoly ❓ unknown (counterexample not confirmed) 0, l_gmono ❌ fail 1]
+info: [l_gpoly ❓ unknown (counterexample not confirmed: with the probed model, the lemma l_gpoly as declared is not shown false) 0, l_gmono ❌ fail 1]
 -/
 #guard_msgs in
 #eval do
@@ -703,7 +709,7 @@ function g (x : int) : int;
 procedure P(|$__probe.0|: int, out a: int)
 {
   if (int.gt(g(|$__probe.0|), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -731,9 +737,9 @@ function h (x : int) : int;
 procedure P(x: int, out a: int, out b: int)
 {
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
   if (int.gt(h(x), 0)) { b := 1; } else { b := 2; }
-  assert [bOne]: b == 1;
+  check [bOne]: b == 1;
 };
 #end
 
@@ -872,7 +878,7 @@ procedure P(x: int, y: int, out a: int)
   assume [yGt]: int.gt(y, 1);
   assume [xy]: int.mul(x, y) == 22499;
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -913,7 +919,7 @@ procedure P(x: int, y: int, out a: int)
   assume [yGt]: int.gt(y, 1);
   assume [xy]: int.mul(x, y) == 1022117;
   if (int.gt(g(x), 0)) { a := 1; } else { a := 2; }
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -1024,7 +1030,7 @@ procedure P(x: int, out a: int)
 {
   if (int.gt(x, 0)) { a := 1; } else { a := 2; }
   cover [aTwo]: a == 2;
-  assert [aOne]: a == 1;
+  check [aOne]: a == 1;
 };
 #end
 
@@ -1069,14 +1075,14 @@ info: [aOne ❌ fail, bOne ❓ unknown (counterexample not confirmed)]
     `d40` would give a term of about 2^40 nodes, so `inlineDefs` gives up at its node budget, and
     inlines `d3` in full, visiting 36 nodes. -/
 private def chainDefs : Std.HashMap String Core.Expression.Expr :=
-  let v (i : Nat) : Core.Expression.Expr := .fvar default ⟨s!"d{i}", ()⟩ none
+  let v (i : Nat) : Core.Expression.Expr := .read default ⟨s!"d{i}", ()⟩ none
   let g : Core.Expression.Expr := .op default ⟨"g", ()⟩ none
   (List.range 40).foldl (fun m i => m.insert s!"d{i+1}" (.app default (.app default g (v i)) (v i)))
     {}
 
-#guard ((Core.inlineDefs chainDefs {} 40 (.fvar default ⟨"d40", ()⟩ none)).run
+#guard ((Core.inlineDefs chainDefs {} 40 (.read default ⟨"d40", ()⟩ none)).run
   Core.maxProbeNodes).isNone
-#guard (((Core.inlineDefs chainDefs {} 40 (.fvar default ⟨"d3", ()⟩ none)).run
+#guard (((Core.inlineDefs chainDefs {} 40 (.read default ⟨"d3", ()⟩ none)).run
   Core.maxProbeNodes).map (·.2)) == some (Core.maxProbeNodes - 36)
 
 /-! No model names a probe constant; under `advisory` and `off` nothing is probed. -/
@@ -1108,6 +1114,75 @@ info: [x@1]
 -/
 #guard_msgs in
 #eval printedModel
+
+/-! A probed check is taken only when its gated answer carries a model. A stubbed second check
+keeps the real probed check's probe table but answers its gated check `unsat`, or `unknown`
+without a model. `VCResult.withProbedCheck` then leaves the result as it is: it does not become a
+pass. The reported result is the one reported when nothing is probed. The real probed check, whose
+answer has a model, is taken and reported as before. -/
+
+/-- The incremental back end with each result's second check replaced by `stub r`, for `r` the
+    result the back end gave. -/
+private def stubbedSolver (options : Core.VerifyOptions)
+    (stub : Core.VCResult → Core.ProbeRequery) : Core.CoreSMTSolver := fun F p => do
+  let (rs, stats) ← (Core.IncrementalSolve.coreSMTSolver 1 options (sendAlone := true)) F p
+  pure (rs.map fun r => { r with probeRequery := some (stub r) }, stats)
+
+/-- The real second check of `r`, with its gated (validity) answer replaced by `answer`, keeping
+    its probe table; it prints what `r` becomes with that check (`VCResult.withProbedCheck`). -/
+private def forcedStub (answer : Core.SMT.Result) (r : Core.VCResult) : Core.ProbeRequery :=
+  fun pctx dir t => do
+    let some q := r.probeRequery | return none
+    let some c ← q pctx dir t | return none
+    let c := { c with outcome := c.outcome.map fun o => { o with validityProperty := answer } }
+    let r' := r.withProbedCheck c
+    let _ ← (IO.println s!"with the probed check: {r'.formatOutcome} passes: {r'.isSuccess} \
+      table: {!r'.probeTable.isEmpty}").toBaseIO
+    return some c
+
+/-- The results of `ufBranch` under `gating` with each second check replaced by `stub`: each
+    line's label, verdict, whether its probe table is empty, and its model's names. -/
+private def withStub (stub : Core.VCResult → Core.ProbeRequery) : IO Unit := do
+  let options := { Core.VerifyOptions.quiet with
+    vcgen := .symbolic, celMode := .gating, incremental := true, solverTimeout := 60 }
+  let rs ← Core.verify ufBranch (options := options) (solver := some (stubbedSolver options stub))
+  for r in rs do
+    IO.println s!"{r.obligation.label} {r.formatOutcome} noProbes: {r.probeTable.isEmpty} \
+      model: {r.lexprModel.map (·.1.name)}"
+
+/-- Nothing probed: the unprobed result. -/
+private def noProbe (_ : Core.VCResult) : Core.ProbeRequery := fun _ _ _ => pure none
+
+/--
+info: aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+-/
+#guard_msgs in
+#eval withStub noProbe
+
+-- A forced `unsat`.
+/--
+info: with the probed check: ❓ unknown passes: false table: false
+aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+-/
+#guard_msgs in
+#eval withStub (forcedStub .unsat)
+
+-- A forced `unknown` without a model.
+/--
+info: with the probed check: ❓ unknown passes: false table: false
+aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+-/
+#guard_msgs in
+#eval withStub (forcedStub (.unknown none))
+
+-- The real probed check, which answers `sat`: reported, its lift confirming the failure.
+/--
+info: aOne ❌ fail noProbes: false model: [x@1]
+-/
+#guard_msgs in
+#eval withStub fun r => fun pctx dir t => match r.probeRequery with
+  | some q => q pctx dir t
+  | none => pure none
 
 end Strata.CounterexampleProbesTest
 

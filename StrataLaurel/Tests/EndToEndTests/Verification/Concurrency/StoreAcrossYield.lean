@@ -29,7 +29,7 @@ coroutine storeGoesToTheBoxBeforeTheYield(s: Cell, b: Cell)
 {
   s#r := b;
   s#r#x := { yield; 5 };
-  assert b#x == 5
+  check b#x == 5
 };
 
 coroutine storeGoesToTheResumedBoxBeforeTheYield() resumes (w: Cell)
@@ -37,6 +37,6 @@ coroutine storeGoesToTheResumedBoxBeforeTheYield() resumes (w: Cell)
 {
   var a: Cell := w;
   w#x := { yield; 5 };
-  assert a#x == 5
+  check a#x == 5
 };
 #end

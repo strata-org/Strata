@@ -142,12 +142,12 @@ procedure defaults() entry
   modifies *
 {
     var c: Cell := new Cell;
-    assert c#i == 0;
-    assert c#b == false;
+    check c#i == 0;
+    check c#b == false;
     var xs: Array<int> := new Array<int>(3);
-    assert xs[2] == 0;
-    assert c#i == 1
-//  ^^^^^^^^^^^^^^^ error: assertion does not hold
+    check xs[2] == 0;
+    check c#i == 1
+//  ^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 

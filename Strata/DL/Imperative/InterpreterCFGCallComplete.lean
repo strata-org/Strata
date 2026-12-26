@@ -53,8 +53,8 @@ omit [CallLangWF P] in
     terminal config is reproduced by a `runInterpCFG (cfgStepCmd π)` run from `start` at every
     sufficiently large fuel, reaching a configuration that denotes the derivation's end and
     emitting runtime events whose semantic images are exactly its events.  It assumes that the
-    observation emits every event and resolves every choice recorded in `R`, and that the bounded
-    evaluator is fuel-monotone. -/
+    observation emits every event and resolves every choice recorded in `R`, nondeterministic
+    jumps included, and that the bounded evaluator is fuel-monotone. -/
 theorem runInterpCFG_callCompleteE
     (obs : InterpObs P m)
     (π : String → Option (Procedure P (CmdExt P) Hdr))
@@ -63,21 +63,22 @@ theorem runInterpCFG_callCompleteE
     (hMono : BoundedEvalMono P)
     (start : ICFGConfig l (CmdExt P) P) (final : CFGConfig l (CmdExt P) P)
     (evs : List (Event P)) (hden : start.Denoting F)
-    (hstar : StepCFGEngStarE P (EvalCommandEngAtE π R n) (start.abs F) evs final)
+    (hstar : StepCFGEngStarE P R (EvalCommandEngAtE π R n) (start.abs F) evs final)
     (hdone : final.Done) (st : obs.St) :
     ∃ f0 st', ∃ final' : ICFGConfig l (CmdExt P) P, final'.Denotes F final ∧
       (∀ fuel d, f0 ≤ fuel → f0 ≤ d →
         obs.run (runInterpCFG (cfgStepCmd π d) fuel start) cfgr st = (.ok final', st'))
-      ∧ obs.TraceExt F st st' evs :=
-  (runInterpCFG_follows_fam obs cfgr F (fun _ _ => True) (Q := fun _ => True)
+      ∧ obs.TraceExt F st st' evs := by
+  obtain ⟨cs, hcs⟩ := stepCFGEngStarE_toOracle hstar
+  exact (runInterpCFG_follows_fam obs cfgr F (fun _ _ => True) (Q := fun _ => True)
     (E := fun f σ c σ' evs _ _ => EvalCommandEngAtE π R n f σ c σ' evs)
     (fun d _ => cfgStepCmd π d)
     (fun σ c σ' emitted _ _ hσ hstep _ st _ =>
       (cfg_stepCmd_store_complete _ π n hemit hchoose hMono σ c σ' emitted st hσ
         hstep).imp fun _ ⟨σi, st', hσi, hdi, h, ht⟩ =>
           ⟨st', σi, hσi, hdi, fun d _ k hd _ hk => h k d hk hd, trivial, ht⟩)
-    hMono (y := (final, [])) hden
-    (stepCFGEngStarE_toOracle (o := []) hstar) hdone (fun _ _ => trivial) st trivial).imp
+    hMono hchoose.toFollows.jump (o := cs) (y := (final, [])) hden
+    (by simpa using hcs []) hdone (fun _ _ => trivial) st trivial).imp
     fun _ ⟨st', final', hf, h, _, ht⟩ => ⟨st', final', hf, fun fuel d hf hd => h d _ fuel hd
       (Nat.le_refl _) hf, ht⟩
 

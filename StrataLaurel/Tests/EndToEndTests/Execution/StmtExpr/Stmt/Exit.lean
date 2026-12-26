@@ -20,7 +20,7 @@ procedure exitSkipsRest()
         x := 1;
         exit done
     } done;
-    assert x == 1
+    check x == 1
 };
 
 procedure exitFromNestedBlock()
@@ -35,6 +35,6 @@ procedure exitFromNestedBlock()
         } inner;
         x := 99
     } outer;
-    assert x == 42
+    check x == 42
 };
 #end

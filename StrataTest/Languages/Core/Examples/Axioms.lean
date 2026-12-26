@@ -31,14 +31,14 @@ procedure P(out ret : int)
     ensures [use_f1]: int.gt(ret, 7);
   }
 {
-  assert [use_a1_a2]: int.gt(x, y);
+  check [use_a1_a2]: int.gt(x, y);
   ret := f(int.add(x, y));
 };
 
 procedure P2()
 {
-  assert [use_a1_again]: y == 2;
-  assert [use_a2_again]: int.gt(f(y), y);
+  check [use_a1_again]: y == 2;
+  check [use_a2_again]: int.gt(f(y), y);
 };
 
 #end
@@ -83,7 +83,7 @@ axiom [g_ax]:   (forall x : int :: { g(x), f(x) } g(x) == int.mul(x, 2));
 
 procedure main (x : int) {
 
-assert [axiomPgm2_main_assert]: (int.ge(x, 0) ==> int.gt(f(x), x));
+check [axiomPgm2_main_assert]: (int.ge(x, 0) ==> int.gt(f(x), x));
 };
 #end
 
@@ -128,7 +128,7 @@ axiom [k_ax]: (forall x : int :: { k(x) } k(x) == x);
 
 procedure main (x : int) {
 
-assert [axiomPgm3_main_assert]: f(x) == int.mul(x, 2);
+check [axiomPgm3_main_assert]: f(x) == int.mul(x, 2);
 };
 #end
 

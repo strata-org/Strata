@@ -79,8 +79,8 @@ program Core;
 function id<a>(x : a) : a { x }
 procedure P()
 {
-  assert [binderTrue]: forall |$__mono#id#int| : int :: id(|$__mono#id#int|) == |$__mono#id#int|;
-  assert [binderFalse]: forall |$__mono#id#int| : int ::
+  check [binderTrue]: forall |$__mono#id#int| : int :: id(|$__mono#id#int|) == |$__mono#id#int|;
+  check [binderFalse]: forall |$__mono#id#int| : int ::
     id(|$__mono#id#int|) == int.add(|$__mono#id#int|, 1);
 };
 #end
@@ -136,7 +136,7 @@ private def labelClashPgm :=
 program Core;
 function id<a>(x : a) : a { x }
 procedure |$__monoP|() {
-  assert [|$__mono________________________#id#int|]: id(1) == 1;
+  check [|$__mono________________________#id#int|]: id(1) == 1;
 };
 #end
 
@@ -223,16 +223,32 @@ private def selectLike (marked : Bool) : Lambda.LFunc _root_.Core.CoreLParams :=
 #guard _root_.Core.seedNames ⟨"$__mono_pad", ()⟩ == ["$__mono_pad"]
 
 -- The encoder's trigger spine matches the trigger operators by their exact names.
-#guard _root_.Core.isCoreTriggerListExpr
+#guard _root_.Core.isTriggerListExpr
     (.op default ⟨"$__mono#Triggers.empty#int", ()⟩ none) == false
-#guard _root_.Core.isCoreTriggerListExpr (.op default ⟨"Triggers.empty", ()⟩ none)
+#guard _root_.Core.isTriggerListExpr (.op default ⟨"Triggers.empty", ()⟩ none)
 
 -- A collection literal whose operator has neither its built-in nor a marked copy in the factory
 -- is an encoding error, never a function picked by its name.
 #guard match _root_.Core.collectionOpIdent
-    (Lambda.Factory.default : @Lambda.Factory _root_.Core.CoreLParams) "mapConst" [.int, .int] with
+    (Lambda.FactoryG.default : @Lambda.Factory _root_.Core.CoreLParams) "mapConst" [.int, .int] with
   | .error _ => true
   | .ok _ => false
+
+/-- A factory function named like the copy of `mapConst` at `int, int`, unmarked or marked. -/
+private def mapConstLike (marked : Bool) : Lambda.LFunc _root_.Core.CoreLParams :=
+  { name := ⟨"$__mono#mapConst#int#int", ()⟩, inputs := [(⟨"v", ()⟩, .int)],
+    output := .tcons "Map" [.int, .int],
+    attr := if marked then #[.monoCopyOf "mapConst"] else #[] }
+
+-- Monomorphization keeps `mapConst` in the factory next to its copies: a collection literal is
+-- encoded at its marked copy, at `mapConst` itself when there is no copy, and a function only
+-- named like a copy is not taken for one.
+#guard (_root_.Core.collectionOpIdent (_root_.Core.Factory.pushIfNew (mapConstLike true))
+    "mapConst" [.int, .int]).toOption.map (·.name) == some "$__mono#mapConst#int#int"
+#guard (_root_.Core.collectionOpIdent _root_.Core.Factory "mapConst" [.int, .int]).toOption.map
+    (·.name) == some "mapConst"
+#guard (_root_.Core.collectionOpIdent (_root_.Core.Factory.pushIfNew (mapConstLike false))
+    "mapConst" [.int, .int]).toOption.map (·.name) == some "mapConst"
 
 /-! ## A pipeline without monomorphization
 

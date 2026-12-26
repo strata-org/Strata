@@ -6,6 +6,6 @@ axiom [axl]: (forall n : int :: h(n) == str.in.re("ab", re.loop(re.range("a", "z
 procedure main() {
   var x : int;
   assume (x == 1);
-  assert [int_bad]: (x == 2);
-  assert [int_ok]: (x == 1);
+  check [int_bad]: (x == 2);
+  check [int_ok]: (x == 1);
 };

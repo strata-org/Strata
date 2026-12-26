@@ -89,13 +89,29 @@ def laurelPassReportFlags : List (String × (ParsedFlags → IO Unit)) :=
   ["display-phases", "display-phase-contracts", "phases", "skip-phases"].map fun name =>
     (name, fun pflags => do let _ ← reportLaurelPasses pflags (withoutInput := true))
 
-/-- Build a `LaurelVerifyOptions` from parsed CLI flags, checking the options against the default
-    order of the Core pipeline, which a Laurel run executes, as `strata verify` does
-    (`checkVCGenFlags`): refusing those it cannot read and warning about those it does not read. -/
+/-- The `--vcgen` modes a Laurel program cannot be verified with, with the reason: the Lean
+    verification modes (`--vcgen lean-comp|lean-step`) certify a Core program given to
+    `strata verify`, and a Laurel run reaches the verifier through the Core pipeline, which
+    those modes do not run. -/
+def laurelVCGenIssues (opts : Core.VerifyOptions) : List String :=
+  if opts.vcgen.isLean then
+    [s!"--vcgen {opts.vcgen.flagName} is not supported for Laurel programs: the Lean \
+      verification modes verify Core programs only (`verify` on a .core.st file). Use \
+      --vcgen symbolic or --vcgen wp."]
+  else []
+
+/-- Build a `LaurelVerifyOptions` from parsed CLI flags, refusing the Lean verification modes
+    (`laurelVCGenIssues`, reported together with the other issues of the options) and checking
+    the options against the default order of the Core pipeline, which a Laurel run executes, as
+    `strata verify` does (`checkVCGenFlags`): refusing those it cannot read and warning about
+    those it does not read. -/
 def parseLaurelVerifyOptions (pflags : ParsedFlags)
     (base : LaurelVerifyOptions := default)
     (inputFile : Option String := none) : IO LaurelVerifyOptions := do
   let verifyOptions ← parseVerifyOptions pflags base.verifyOptions (inputFile := inputFile)
+  let leanIssues := laurelVCGenIssues verifyOptions
+  unless leanIssues.isEmpty do
+    exitUserError (String.intercalate "\n" (leanIssues ++ vcgenFlagIssues verifyOptions))
   checkVCGenFlags verifyOptions
   let passes ← parseLaurelPasses pflags
   let translateOptions : LaurelTranslateOptions :=

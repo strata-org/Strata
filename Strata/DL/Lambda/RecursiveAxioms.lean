@@ -6,6 +6,8 @@
 module
 
 public import Strata.DL.Lambda.TypeFactory
+public import Strata.DL.Lambda.NamePrefixes
+public import Strata.Util.Name
 
 /-!
 ## Axiom Generation for Recursive Functions
@@ -17,7 +19,16 @@ generates per-constructor axioms. Each axiom is a quantified equation:
 
 The LHS is left unevaluated (it serves as the trigger pattern). The RHS is obtained by
 passing the LHS to the partial evaluator, which inlines the function (since the recursive
-argument is a constructor application) and reduces.
+argument is a constructor application) and reduces. The partial evaluator works on terms
+without loose bound variables: its beta step substitutes an argument under binders without
+shifting it, so a loose bound variable in the argument would be captured. It is therefore
+given the LHS with each quantified variable replaced by a fresh nullary operator, and its
+result is closed over the quantifiers again. The operators' names avoid every name of the
+partial evaluator's factory and of its functions' bodies, so the evaluator resolves none of
+them and its result mentions them only where they stand for a quantified variable. An
+operator is a name, so no binder captures it, and it is not a free variable, so an argument
+that mentions a quantified variable counts as closed where the partial evaluator asks for
+closed arguments (as for `inlineIfAllValues`), as a loose bound variable does.
 -/
 
 namespace Lambda
@@ -56,17 +67,34 @@ def checkRecursiveFunc [DecidableEq T.IDMeta]
              {dt.typeArgs.length}"
   return (recIdx, dt, dtArgs)
 
+/-- `e` with every occurrence of the operator named `x` replaced by the bound variable `k`,
+    counting the binders passed. -/
+private def closeOp {T : LExprParams} (k : Nat) (x : String) : LExprM T → LExprM T
+  | .op m y ty => if y.name == x then .bvar m k else .op m y ty
+  | .abs m n ty e => .abs m n ty (closeOp (k + 1) x e)
+  | .quant m qk n ty tr e => .quant m qk n ty (closeOp (k + 1) x tr) (closeOp (k + 1) x e)
+  | .app m e₁ e₂ => .app m (closeOp k x e₁) (closeOp k x e₂)
+  | .ite m c t e => .ite m (closeOp k x c) (closeOp k x t) (closeOp k x e)
+  | .eq m e₁ e₂ => .eq m (closeOp k x e₁) (closeOp k x e₂)
+  | e => e
+
 /-- Generate per-constructor axiom LExprs for a recursive function.
     Assumes the function is well-formed (use `checkRecursiveFunc` first).
     `dtArgs` are the type arguments at which the recParam instantiates `dt`:
     constructors and their fields are annotated at that instance.
-    The PE must have the function in its factory with `inlineIfConstr`. -/
+    The PE must have the function in its factory with `inlineIfConstr`, and `F` must be that
+    factory: the quantified variables are opened to operators named apart from `F`. -/
 def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [DecidableEq T.IDMeta]
     (func : LFunc T) (recIdx : Nat) (dt : LDatatype T.IDMeta) (dtArgs : List LMonoTy)
-    (pe : LExpr T.mono → LExpr T.mono) (m : T.Metadata)
-    : Except Format (List (LExpr T.mono)) :=
+    (F : Factory T) (pe : LExprM T → LExprM T) (m : T.Metadata)
+    : Except Format (List (LExprM T)) :=
   let formals := func.inputs.keys
   let inputTys := func.inputs.values
+  -- The names the evaluator can resolve or produce: the functions of `F` and of `func`, and
+  -- the variables and operators of their bodies.
+  let taken := Std.HashSet.ofList <| formals.map (·.name) ++ (func :: F.toArray.toList).flatMap
+    fun g => g.name.name :: ((g.body.map fun b => (LExpr.freeVars b).map (·.1.name) ++
+      (LExpr.getOps b).map (·.name)).getD [])
   dt.constrs.mapM fun c => do
     let fieldTys := c.instFieldTys dt dtArgs
     let numFields := fieldTys.length
@@ -84,30 +112,41 @@ def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidable
     let constrTy := c.instTy dt dtArgs
     let constrApp := fieldTys.foldlIdxVal (fun acc i _ =>
       .app m acc (.bvar m (numFields - 1 - i))
-    ) (.op m c.name (.some constrTy) : LExpr T.mono)
+    ) (.op m c.name (.some constrTy) : LExprM T)
     let otherIdx (idx : Nat) : Nat := if idx < recIdx then idx else idx - 1
-    let formalExpr (idx : Nat) : LExpr T.mono :=
+    let formalExpr (idx : Nat) : LExprM T :=
       if idx == recIdx then constrApp
       else .bvar m (totalBvs - 1 - otherIdx idx)
     -- LHS: f(bvars..., C(fields...), bvars...) — not PE'd (serves as trigger)
     let lhs := formals.foldlIdxVal (fun acc idx _ =>
       .app m acc (formalExpr idx)
-    ) (LFunc.opExpr func)
-    -- RHS: PE inlines the function since the recursive arg is a constructor
-    let rhs := pe lhs
+    ) (LFuncG.opExpr func)
+    -- Quantified variable `j` (bound variable `j` of the LHS) has type `allTys[j]`.
+    let allTys := fieldTys.reverse ++ (inputTys.eraseIdx recIdx).reverse
+    -- RHS: PE inlines the function since the recursive arg is a constructor. PE runs on the
+    -- LHS with quantified variable `j` opened to the fresh nullary operator `names[j]`.
+    let names := (Strata.Name.freshNames taken
+      ((List.range allTys.length).map (s!"{recAxiomVarPrefix}{·}"))).1
+    let lhsOpen := (names.zip allTys).foldlIdxVal (fun e j (n, ty) =>
+      LExpr.substK j (fun m => .op m { func.name with name := n } (.some ty)) e) lhs
+    let rhsOpen := pe lhsOpen
+    -- `lhsOpen` has no loose bound variable; closing is correct only if `rhsOpen` has none.
+    if !rhsOpen.WF then
+      .error f!"Recursive function {func.name}: internal error: the partial evaluator \
+               left a loose bound variable in the axiom for constructor {c.name}"
+    let rhs := names.foldlIdxVal (fun e j n => closeOp j n e) rhsOpen
     if lhs.beqIgnoringMetadata rhs then
       .error f!"Recursive function {func.name}: PE did not reduce axiom for \
                constructor {c.name}. Ensure the function is in the factory \
                and that the function body can be partially evaluated when \
                the recursive parameter is a constructor."
-    let eq : LExpr T.mono := .eq m lhs rhs
+    let eq : LExprM T := .eq m lhs rhs
     /-
     Quantifiers are wrapped innermost-first: field types (reversed so the
     last field becomes bvar 0), then other param types (also reversed).
     The innermost quantifier carries the LHS as a trigger pattern for SMT;
     the rest use noTrigger.
     -/
-    let allTys := fieldTys.reverse ++ (inputTys.eraseIdx recIdx).reverse
     match allTys with
     | [] => .ok eq
     | ty :: rest =>
@@ -120,10 +159,10 @@ def mkRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [Decidable
     including well-formedness checking. -/
 def genRecursiveAxioms [Inhabited T.Metadata] [DecidableEq T.Metadata] [DecidableEq T.IDMeta]
     (func : LFunc T) (tf : @TypeFactory T.IDMeta)
-    (pe : LExpr T.mono → LExpr T.mono) (m : T.Metadata)
-    : Except Format (List (LExpr T.mono)) := do
+    (F : Factory T) (pe : LExprM T → LExprM T) (m : T.Metadata)
+    : Except Format (List (LExprM T)) := do
   let (recIdx, dt, dtArgs) ← checkRecursiveFunc func tf
-  mkRecursiveAxioms func recIdx dt dtArgs pe m
+  mkRecursiveAxioms func recIdx dt dtArgs F pe m
 
 end
 

@@ -22,7 +22,7 @@ program Laurel;
 procedure foo()
   entry
   opaque
-{ assert true };
+{ check true };
 #end
 
 /-! ## Negative smoke test: variable used as type. The inline annotation pins

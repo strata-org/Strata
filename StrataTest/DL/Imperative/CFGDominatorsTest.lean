@@ -30,7 +30,7 @@ namespace Strata.Test.CFGDominators
 
 open Imperative
 
-abbrev Cfg := CFG String (DetBlock String Core.Command Core.Expression)
+abbrev Cfg := CFG String (BasicBlock String Core.Command Core.Expression)
 
 /-- A deterministic pseudo-random sequence (a linear congruential generator). -/
 private def next (seed : Nat) : Nat := (seed * 1103515245 + 12345) % 2147483648
@@ -39,7 +39,7 @@ private def next (seed : Nat) : Nat := (seed * 1103515245 + 12345) % 2147483648
     successors chosen at random. -/
 private def randomCfg (seed n : Nat) : Cfg × Nat := Id.run do
   let mut s := seed
-  let mut blocks : List (String × DetBlock String Core.Command Core.Expression) := []
+  let mut blocks : List (String × BasicBlock String Core.Command Core.Expression) := []
   for i in [0:n] do
     s := next s
     let kind := (s / 65536) % 4
@@ -47,10 +47,10 @@ private def randomCfg (seed n : Nat) : Cfg × Nat := Id.run do
     let t1 := s_label ((s / 65536) % n)
     s := next s
     let t2 := s_label ((s / 65536) % n)
-    let transfer : DetTransferCmd String Core.Expression :=
+    let transfer : TransferCmd String Core.Expression :=
       match kind with
       | 0 => .finish .empty
-      | 1 => .goto t1
+      | 1 => .jump t1
       | _ => .condGoto (Lambda.LExpr.boolConst default true) t1 t2 .empty
     blocks := blocks ++ [(s!"b{i}", { cmds := [], transfer := transfer })]
   return ({ entry := "b0", blocks := blocks }, s)
@@ -145,7 +145,7 @@ private def irreducible (g : Cfg) : Bool :=
 /-- A random acyclic CFG of `n` blocks: every edge goes to a later block. -/
 private def randomDag (seed n : Nat) : Cfg × Nat := Id.run do
   let mut s := seed
-  let mut blocks : List (String × DetBlock String Core.Command Core.Expression) := []
+  let mut blocks : List (String × BasicBlock String Core.Command Core.Expression) := []
   for i in [0:n] do
     s := next s
     let kind := (s / 65536) % 3
@@ -154,10 +154,10 @@ private def randomDag (seed n : Nat) : Cfg × Nat := Id.run do
     s := next s
     let t2 := i + 1 + (s / 65536) % (n - i)
     let ok := fun (t : Nat) => t < n
-    let transfer : DetTransferCmd String Core.Expression :=
+    let transfer : TransferCmd String Core.Expression :=
       match kind with
       | 0 => .finish .empty
-      | 1 => if ok t1 then .goto s!"b{t1}" else .finish .empty
+      | 1 => if ok t1 then .jump s!"b{t1}" else .finish .empty
       | _ => if ok t1 && ok t2 then .condGoto (Lambda.LExpr.boolConst default true) s!"b{t1}" s!"b{t2}" .empty
              else .finish .empty
     blocks := blocks ++ [(s!"b{i}", { cmds := [], transfer := transfer })]
@@ -215,11 +215,25 @@ private def wideJoin (k len : Nat) : List String × Std.HashMap String (List Str
 
 /-! ## The cycle and same-local reachability searches
 
-The CFG checker's output typing assumes that `cycleLabelsWith` finds every label on a cycle
-(`CycleLabelsComplete`) and that `initsNotReachableB` accepts only when no reachable declarer of a
-local reaches another declarer of it (`InitsNotReachableSound`). These tests compare both, on many
-random graphs, with per-label searches by `reachableSetFromSuccsWith` (the labels reached in one
-or more steps). -/
+Of the three facts the CFG checker's output typing relies on, all proved, these tests check two:
+`cycleLabelsWith` finds every label on a cycle (`cycleLabelsComplete`), and
+`initsNotReachableB` accepts only when no reachable declarer of a local reaches another declarer
+of it (`initsNotReachableSound_holds`). The third, `ComputeIdomsCorrect` (the first conjunct of
+`AnalysesCorrectFor`), is proved by `computeIdomsCorrect_holds`; the dominator tests above
+compare `dominates` with the textbook fixpoint, which is related evidence, not that statement.
+The tests below compare both analyses, on many random graphs, with per-label searches by
+`reachableSetFromSuccsWith` (the labels reached in one or more steps). -/
+
+-- A small example. From all four labels, the nodes on a cycle: `a` and `b` (a two-node cycle)
+-- and `c` (a self-loop), not `d`. From `c` alone, only `c`: the search from `c` doesn't reach
+-- `a` or `b`.
+#guard
+  let succs : Std.HashMap String (List String) :=
+    Std.HashMap.ofList [("a", ["b"]), ("b", ["a", "c"]), ("c", ["c", "d"]), ("d", [])]
+  let all := CFG.cycleLabelsWith succs ["a", "b", "c", "d"]
+  let fromC := CFG.cycleLabelsWith succs ["c"]
+  all.contains "a" && all.contains "b" && all.contains "c" && !all.contains "d" &&
+    !fromC.contains "a" && !fromC.contains "b" && fromC.contains "c" && !fromC.contains "d"
 
 /-- The labels on which `cycleLabelsWith` disagrees with "reaches itself in one or more steps",
     summed over `count` random CFGs of `n` blocks. -/
@@ -241,6 +255,58 @@ private def cycleMismatches (count n : Nat) : Nat := Id.run do
 
 /-- info: 0 -/
 #guard_msgs in #eval cycleMismatches 200 11
+
+-- A ring of 30 blocks, larger than any random sample below, so that a fuel much below the one
+-- `cycleLabelsWith` uses would show:
+-- from `n0` every block is on the cycle. With a tail `t0 → … → t9 → n0` and the search from
+-- `t0`, the ring is listed and the tail is not.
+#guard
+  let n := 30
+  let ring : List (String × List String) :=
+    (List.range n).map fun i => (s!"n{i}", [s!"n{(i + 1) % n}"])
+  let tail : List (String × List String) :=
+    (List.range 10).map fun i => (s!"t{i}", [if i + 1 < 10 then s!"t{i + 1}" else "n0"])
+  let succs : Std.HashMap String (List String) := Std.HashMap.ofList (ring ++ tail)
+  let fromRing := CFG.cycleLabelsWith succs ["n0"]
+  let fromTail := CFG.cycleLabelsWith succs ["t0"]
+  (List.range n).all (fun i => fromRing.contains s!"n{i}" && fromTail.contains s!"n{i}") &&
+    (List.range 10).all (fun i => !fromTail.contains s!"t{i}")
+
+/-- The labels on which `cycleLabelsWith` from the entry alone, the form most callers use,
+    disagrees with "reached from the entry, and reaches itself in one or more steps", summed over
+    `count` random CFGs of `n` blocks. -/
+private def cycleMismatchesFromEntry (count n : Nat) : Nat := Id.run do
+  let mut bad := 0
+  for g in sample count n do
+    let succs := g.succMap
+    let onCyc := CFG.cycleLabelsWith succs [g.entry]
+    let reached := CFG.reachableSetFromSuccsWith succs n g.entry
+    for l in g.labels do
+      let expected := (l == g.entry || reached.contains l) &&
+        (CFG.reachableSetFromSuccsWith succs n l).contains l
+      if onCyc.contains l != expected then
+        bad := bad + 1
+  return bad
+
+/-- info: 0 -/
+#guard_msgs in #eval cycleMismatchesFromEntry 400 4
+
+/-- info: 0 -/
+#guard_msgs in #eval cycleMismatchesFromEntry 400 7
+
+/-- info: 0 -/
+#guard_msgs in #eval cycleMismatchesFromEntry 200 11
+
+-- The comparison from the entry meets both kinds of label on a cycle: one the entry reaches,
+-- which must be listed, and one it doesn't reach, which must not be.
+/-- info: (true, true) -/
+#guard_msgs in #eval
+  let gs := sample 400 7
+  let onCycle (g : Cfg) (l : String) := (CFG.reachableSetFromSuccsWith g.succMap 7 l).contains l
+  let reached (g : Cfg) (l : String) :=
+    l == g.entry || (CFG.reachableSetFromSuccsWith g.succMap 7 g.entry).contains l
+  (gs.any fun g => g.labels.any fun l => onCycle g l && reached g l,
+   gs.any fun g => g.labels.any fun l => onCycle g l && !reached g l)
 
 /-- `k` random declarations of the locals `x0`, `x1`, `x2` by the blocks `b0` to `b{n-1}`. -/
 private def randomDecls (seed n k : Nat) : List (Core.Expression.Ident × String) × Nat := Id.run do

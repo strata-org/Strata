@@ -770,7 +770,7 @@ info: FunctionalRewritePass diagnostic[error]: assert should have been stripped 
 procedure hasAssert(b: bool)
   returns (r: int)
 {
-  assert b;
+  check b;
   {
     r := 1;
     exit $return
@@ -782,7 +782,7 @@ procedure hasAssert(b: bool)
 #strata
 program Laurel;
 procedure hasAssert(b: bool) returns (r: int) {
-  assert b;
+  check b;
   return 1
 };
 #end

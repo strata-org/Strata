@@ -34,7 +34,8 @@ on the transform-specification framework, mirroring
   assignment analysis rather than `Block.defUseWellFormed`'s list order.
 - **`EventLang.core`** / **`EventLang.coreBlock`** / **`EventLang.coreCFG`** —
   event-trace bundles for statements, statement lists, and CFGs, gated by
-  `InitEnvWF`, `BlockInitEnvWF`, and `CFGInitEnvWF`, respectively.
+  `InitEnvWF`, `BlockInitEnvWF`, and `CFGInitEnvWF`, respectively; `coreCFGStep`
+  is one step of the CFG semantics.
 -/
 
 public section
@@ -165,6 +166,10 @@ structure CFGInitEnvWF (params : InitEnvWFParams)
     Strata.Logic.EventLang Expression (Event Expression) :=
   Imperative.Logic.EventLang.cfgE
     Expression Command (EvalCommandE π) CFGInitEnvWF
+
+/-- One step of the Core CFG semantics (`EventLang.coreCFG`). -/
+abbrev coreCFGStep (π : String → Option Procedure) :=
+  StepCFGE (l := String) Expression (EvalCommandE π)
 
 end Core.Logic
 

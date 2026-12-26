@@ -29,11 +29,11 @@ const c : int;
 inline const k : int := 3;
 
 procedure p (x : int) {
-  assert [c_pos]: int.gt(int.add(c, int.mul(x, 0)), 0);
+  check [c_pos]: int.gt(int.add(c, int.mul(x, 0)), 0);
 };
 
 procedure q () {
-  assert [c_pos_alone]: int.gt(c, k);
+  check [c_pos_alone]: int.gt(c, k);
 };
 #end
 
@@ -80,7 +80,7 @@ program Core;
 function anyval<a>() : a;
 
 procedure p () {
-  assert [poly_pos]: int.gt(anyval(), 0);
+  check [poly_pos]: int.gt(anyval(), 0);
 };
 #end
 
@@ -110,7 +110,7 @@ axiom [c_big]: int.gt(c, 100);
 
 procedure p (out c : int) {
   c := 5;
-  assert [shadowed]: int.gt(c, 10);
+  check [shadowed]: int.gt(c, 10);
 };
 #end
 
@@ -156,7 +156,7 @@ program Core;
 function m () : Map int int;
 
 procedure p (x : int) {
-  assert [map_c]: m()[x] == 1;
+  check [map_c]: m()[x] == 1;
 };
 #end
 
@@ -195,7 +195,7 @@ function r () : regex;
 
 procedure p (x : int, s : string) {
   assume x == 1;
-  assert [rx]: str.in.re(s, r) && x == 2;
+  check [rx]: str.in.re(s, r) && x == 2;
 };
 #end
 
@@ -234,7 +234,7 @@ const c : int;
 
 procedure p (x : int, s : string) {
   assume x == 1;
-  assert [rxc]: str.in.re(s, r) && str.in.re(s, rs()[x]) && x == 2 && int.gt(c, 0);
+  check [rxc]: str.in.re(s, r) && str.in.re(s, rs()[x]) && x == 2 && int.gt(c, 0);
 };
 #end
 

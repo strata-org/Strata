@@ -1,4 +1,4 @@
 program Core;
 procedure main() {
-  assert [bad]: (str.len("\\u{61}") == 6);
+  check [bad]: (str.len("\\u{61}") == 6);
 };

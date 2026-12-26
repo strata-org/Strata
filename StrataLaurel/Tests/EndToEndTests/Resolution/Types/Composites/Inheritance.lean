@@ -73,7 +73,7 @@ procedure useD2()
   modifies *
 {
   var d: D2<int> := new D2<int>;
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -97,7 +97,7 @@ procedure useD3()
   modifies *
 {
   var d: D3<int> := new D3<int>;
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -116,7 +116,7 @@ procedure quantifiedDiamondRead(d: D4)
 {
   assume forall(i: int) => d#f >= 0;
 //                           ^ error: fields that are inherited multiple times can not be accessed.
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -135,7 +135,7 @@ procedure quantifiedUniqueRead(d: D5)
   opaque
 {
   assume forall(i: int) => d#f >= 0;
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -194,7 +194,7 @@ composite E8 extends L8, R8 {
 procedure callerE8(e: E8)
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -215,7 +215,7 @@ procedure uniquelyInheritedOnDiamondShape()
 {
   var d: D9<int> := new D9<int>;
   d#lf := 5;
-  assert d#lf == 5
+  check d#lf == 5
 };
 #end
 
@@ -269,7 +269,7 @@ procedure upcastWrongInstantiation()
   var b: BoxU2<int> := new BoxU2<int>;
   var p: BaseU<bool> := b;
 //                      ^ error: expected 'BaseU<bool>', got 'BoxU2<int>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -287,7 +287,7 @@ procedure upcastWrongRemapTarget()
   var x: P2U<int, bool> := new P2U<int, bool>;
   var p: PairU<int, bool> := x;
 //                           ^ error: expected 'PairU<int, bool>', got 'P2U<int, bool>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -304,7 +304,7 @@ procedure upcastWrongConcretizationTarget()
   var x: BoxV<bool> := new BoxV<bool>;
   var p: BaseV<bool> := x;
 //                      ^ error: expected 'BaseV<bool>', got 'BoxV<bool>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -325,7 +325,7 @@ procedure upcastToUnrelatedType()
   var b: BoxW2<int> := new BoxW2<int>;
   var p: Other<int> := b;
 //                     ^ error: expected 'Other<int>', got 'BoxW2<int>'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -353,7 +353,7 @@ procedure concreteChildUpcastWrongInstantiation()
   var ib: IntBox := new IntBox;
   var b: BoxI<bool> := ib;
 //                     ^^ error: expected 'BoxI<bool>', got 'IntBox'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -371,7 +371,7 @@ procedure concreteChildUpcastSwappedArguments()
   var x: W := new W;
   var p: PairS<bool, int> := x;
 //                           ^ error: expected 'PairS<bool, int>', got 'W'
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -394,7 +394,7 @@ procedure diamondFieldOnGenericReceiver()
   var d: DG<int> := new DG<int>;
   var x: int := d#f;
 //                ^ error: fields that are inherited multiple times can not be accessed.
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -496,7 +496,7 @@ procedure upcastOnly<T>(b: GBaseG<bool>, x: T) returns (r: T)
 
 procedure noTypeArgumentAtStake(d: DG<int>) opaque {
   var r: int := upcastOnly(d, 1);
-  assert r == 1
+  check r == 1
 };
 #end
 

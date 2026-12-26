@@ -203,6 +203,149 @@ def evalPtrCache1 {α β : Type} {f : α → β} (x : α) (k : PtrCache1M f x) :
   Squash.lift s fun slot =>
     evalImpreciseBucket x k (fun e => modify fun _ => Squash.mk (some e)) slot.toList
 
+
+/-! ## Caches inside a larger state
+
+`evalPtrCache` threads a `PtrCache f` as the whole state. A computation that keeps
+several caches (for example the memoized `LExpr.eval`, which shares one cache for
+`eval` and one for `isValue`) keeps them in one structure `σ` and reaches each with a
+projection `getC` and an update `modC`. `σ` must be a subsingleton, which it is
+when every field is a squashed cache. -/
+
+/-- `evalPtrCache` on a cache that is one field of the state `σ`: `getC` reads it and
+    `modC s g` replaces it by `g` of it. Write `modC` as
+    `fun s g => { s with c := g s.c }`, so that the update is in place. -/
+@[inline] def evalPtrCacheWith {α β σ : Type} {f : α → β} [Subsingleton σ]
+    (getC : σ → PtrCache f) (modC : σ → (PtrCache f → PtrCache f) → σ)
+    (x : α) (k : StateM σ (Result f x)) : StateM σ (Result f x) := do
+  let s ← get
+  withPtrAddr x
+    (fun u => Squash.lift (getC s) fun m =>
+      let update : Entry f → StateM σ Unit := fun e =>
+        modify fun s' => modC s' fun c => Squash.lift c fun m' =>
+          Squash.mk (m'.insert u (e :: m'.getD u []))
+      evalImpreciseBucket x k update (m.getD u []))
+    (fun _ _ => Subsingleton.elim _ _)
+
+/-! ## Indexed caches
+
+`PtrCacheI f` memoizes a family `f : ι → α → β`, keyed by a hash of the index and the
+pointer address of the argument. An entry answers a query `(i₀, x₀)` only when its index
+is (decidably) `i₀` and its input is pointer-equal to `x₀`. -/
+
+/-- The entries of an indexed family stored under one key: each an index, an input and its
+    result. -/
+inductive IChain {ι α β : Type} (f : ι → α → β) where
+  | nil
+  | cons (idx : ι) (input : α) (result : Result (f idx) input) (rest : IChain f)
+
+/-- A pointer-address cache for the family `f`, keyed by a hash of (index, address). -/
+def PtrCacheI {ι α β : Type} (f : ι → α → β) : Type :=
+  Squash (Std.HashMap UInt64 (IChain f))
+
+/-- The empty indexed cache. -/
+def PtrCacheI.empty {ι α β : Type} {f : ι → α → β} : PtrCacheI f :=
+  Squash.mk {}
+
+instance {ι α β : Type} {f : ι → α → β} : Subsingleton (PtrCacheI f) :=
+  inferInstanceAs (Subsingleton (Squash _))
+
+/-- The key of index `i` and address `u` in a `PtrCacheI`. -/
+@[inline] def PtrCacheI.key {ι : Type} [Hashable ι] (i : ι) (u : USize) : UInt64 :=
+  mixHash (hash i) u.toUInt64
+
+/-- The result stored in `c` for index `i₀` and an input pointer-equal to `x₀`, else
+    `onMiss`. -/
+def IChain.find {ι α β σ : Type} [DecidableEq ι] {f : ι → α → β} [Subsingleton σ]
+    (i₀ : ι) (x₀ : α) (onMiss : StateM σ (Result (f i₀) x₀)) :
+    IChain f → StateM σ (Result (f i₀) x₀)
+  | .nil => onMiss
+  | .cons i x r rest =>
+    if hi : i = i₀ then
+      withPtrEqResult x x₀ fun
+        | .yesEqual h => pure (by subst hi; subst h; exact r)
+        | .unknown => IChain.find i₀ x₀ onMiss rest
+    else IChain.find i₀ x₀ onMiss rest
+
+/-- Query the indexed cache, a field of the state `σ` (see `evalPtrCacheWith`), for
+    `f i x`. On a miss, `k` computes it and the result is added under the key of
+    `(i, x)`. -/
+@[inline] def evalPtrCacheIWith {ι α β σ : Type} [Hashable ι] [DecidableEq ι]
+    {f : ι → α → β} [Subsingleton σ]
+    (getC : σ → PtrCacheI f) (modC : σ → (PtrCacheI f → PtrCacheI f) → σ)
+    (i : ι) (x : α) (k : StateM σ (Result (f i) x)) : StateM σ (Result (f i) x) := do
+  let s ← get
+  withPtrAddr x
+    (fun u => Squash.lift (getC s) fun m =>
+      let key := PtrCacheI.key i u
+      let onMiss : StateM σ (Result (f i) x) := do
+        let r ← k
+        modify fun s' => modC s' fun c' => Squash.lift c' fun m' =>
+          Squash.mk (m'.alter key fun o => some (.cons i x r (o.getD .nil)))
+        pure r
+      IChain.find i x onMiss (m.getD key .nil))
+    (fun _ _ => Subsingleton.elim _ _)
+
+/-- A value known to equal `x` is unique, so it can be returned from a
+    `withPtrEqResult` continuation. -/
+instance subsingletonEqSubtype {α : Type} {x : α} : Subsingleton {r : α // r = x} :=
+  ⟨fun ⟨_, ha⟩ ⟨_, hb⟩ => by subst ha; subst hb; rfl⟩
+
+/-! ## Rebuilding a node only when a child changed -/
+
+/-- `mk a'`, or `e` itself when `a'` is pointer-equal to `a`, where `e = mk a`. -/
+@[inline] def reuse1 {α β : Type} (e : α) (mk : β → α) (a a' : β) (he : e = mk a) :
+    {r // r = mk a'} :=
+  withPtrEqResult a a' fun
+    | .yesEqual ha => ⟨e, by rw [he, ha]⟩
+    | .unknown => ⟨mk a', rfl⟩
+
+/-- `mk a' b'`, or `e` itself when each new child is pointer-equal to the old one, where
+    `e = mk a b`. -/
+@[inline] def reuse2 {α β γ : Type} (e : α) (mk : β → γ → α) (a a' : β) (b b' : γ)
+    (he : e = mk a b) : {r // r = mk a' b'} :=
+  withPtrEqResult a a' fun
+    | .yesEqual ha => withPtrEqResult b b' fun
+      | .yesEqual hb => ⟨e, by rw [he, ha, hb]⟩
+      | .unknown => ⟨mk a' b', rfl⟩
+    | .unknown => ⟨mk a' b', rfl⟩
+
+/-- `mk a' b' c'`, or `e` itself when each new child is pointer-equal to the old one, where
+    `e = mk a b c`. -/
+@[inline] def reuse3 {α β γ δ : Type} (e : α) (mk : β → γ → δ → α) (a a' : β) (b b' : γ)
+    (c c' : δ) (he : e = mk a b c) : {r // r = mk a' b' c'} :=
+  withPtrEqResult a a' fun
+    | .yesEqual ha => withPtrEqResult b b' fun
+      | .yesEqual hb => withPtrEqResult c c' fun
+        | .yesEqual hc => ⟨e, by rw [he, ha, hb, hc]⟩
+        | .unknown => ⟨mk a' b' c', rfl⟩
+      | .unknown => ⟨mk a' b' c', rfl⟩
+    | .unknown => ⟨mk a' b' c', rfl⟩
+
+/-! ## Lists of results -/
+
+/-- Run `g` on each element of `l`, returning the outputs with a proof that they are
+    `l.map f`. -/
+def mapResults {α β σ : Type} {f : α → β} (g : (x : α) → StateM σ (Result f x)) :
+    (l : List α) → StateM σ {l' : List β // l' = l.map f}
+  | [] => pure ⟨[], rfl⟩
+  | a :: as => do
+    let r ← g a
+    let rs ← mapResults g as
+    pure ⟨r.output :: rs.1, by rw [r.h, rs.2]; rfl⟩
+
+/-- `l.all p`, computed with `g`, which stops at the first `false`. -/
+def allResults {α σ : Type} {p : α → Bool} (g : (x : α) → StateM σ (Result p x)) :
+    (l : List α) → StateM σ {b : Bool // b = l.all p}
+  | [] => pure ⟨true, rfl⟩
+  | a :: as => do
+    let r ← g a
+    if h : r.output then
+      let rs ← allResults g as
+      pure ⟨rs.1, by rw [List.all_cons, ← r.h, h, rs.2]; rfl⟩
+    else
+      pure ⟨false, by rw [List.all_cons, ← r.h]; simp [h]⟩
+
 end
 
 end Strata.PtrCache

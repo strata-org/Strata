@@ -13,12 +13,16 @@ import all Strata.Transform.CoreTransformProps
 import all Strata.Languages.Core.NameSets
 import Strata.Util.NameProofs
 import Strata.Languages.Core.ProgramProps
+public import Strata.DL.Lambda.Denote.LExprDenote
+import all Strata.DL.Lambda.Denote.LExprDenoteSubst
+import all Strata.DL.Lambda.LExpr
 
 /-! # Properties of precondition elimination
 
 Key results:
 
-* `precondElim_procNamesUnique` — precondition elimination keeps procedure names unique. -/
+* `precondElim_procNamesUnique` — precondition elimination keeps procedure names unique.
+* `lazyGuard_denote` — a lazy guard denotes its precondition. -/
 
 public section
 
@@ -38,6 +42,45 @@ private theorem procNames_append (a b : List Decl) :
 private theorem procNames_cons (d : Decl) (l : List Decl) :
     procNames (d :: l) = (Decl.procName? d).toList ++ procNames l := by
   cases h : Decl.procName? d <;> simp [procNames, h]
+
+/-- Without a block tag, `insertBeforeRun` appends. -/
+theorem insertBeforeRun_none (acc : Array Decl) (ds : List Decl) :
+    insertBeforeRun acc none ds = acc ++ ds.toArray := by simp [insertBeforeRun]
+
+/-- `insertBeforeRun acc tag ds` holds the declarations of `acc` and `ds`, in another order. -/
+theorem insertBeforeRun_perm (acc : Array Decl) (tag : Option String) (ds : List Decl) :
+    (insertBeforeRun acc tag ds).toList.Perm (acc.toList ++ ds) := by
+  have key : ∀ (L : List Decl) (n : Nat), ((L.take n ++ ds) ++ L.drop n).Perm (L ++ ds) :=
+    fun L n => by
+      rw [List.append_assoc]
+      refine (List.Perm.append_left _ List.perm_append_comm).trans ?_
+      rw [← List.append_assoc, List.take_append_drop]
+  cases tag with
+  | none => simp [insertBeforeRun]
+  | some _ =>
+    simp only [insertBeforeRun, Array.toList_append, Array.toList_extract,
+      List.extract_eq_take_drop, List.drop_zero]
+    rw [List.take_of_length_le (l := List.drop _ _) (by simp)]
+    exact key _ _
+
+/-- A declaration of `insertBeforeRun acc tag ds` is one of `acc` or of `ds`. -/
+theorem mem_insertBeforeRun {acc : Array Decl} {tag : Option String} {ds : List Decl}
+    {d : Decl} (h : d ∈ (insertBeforeRun acc tag ds).toList) : d ∈ acc.toList ∨ d ∈ ds :=
+  List.mem_append.1 ((insertBeforeRun_perm acc tag ds).mem_iff.1 h)
+
+/-- `insertBeforeRun acc tag ds` has the procedure names of `acc`, in order, when `ds` holds no
+    procedure. -/
+private theorem procNames_insertBeforeRun (acc : Array Decl) (tag : Option String)
+    {ds : List Decl} (h : procNames ds = []) :
+    procNames (insertBeforeRun acc tag ds).toList = procNames acc.toList := by
+  cases tag with
+  | none => simp [insertBeforeRun, procNames_append, h]
+  | some _ =>
+    simp only [insertBeforeRun, Array.toList_append, Array.toList_extract,
+      List.extract_eq_take_drop, List.drop_zero, Nat.sub_zero, procNames_append, h,
+      List.append_nil]
+    rw [List.take_of_length_le (l := List.drop _ _) (by simp), ← procNames_append,
+      List.take_append_drop]
 
 /-- The well-formedness lemmas `mkWFLemmas` builds contain no procedure. -/
 private theorem procNames_mkWFLemmas (taken : Std.HashSet String) (fns : List Function)
@@ -71,14 +114,14 @@ private def Inv (taken : Std.HashSet String) (ds : List Decl) : Prop :=
 theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
     (tyTaken : Std.HashSet String) (hu : p.ProcNamesUnique) :
     Post (PrecondElim.precondElim p mode tyTaken) (fun r => r.2.ProcNamesUnique) := by
-  have hI : Inv (Std.HashSet.ofList p.takenNames) p.decls := by
+  have hI : Inv (Std.HashSet.ofList p.takenNamesAndFuncs) p.decls := by
     refine ⟨(Program.procNamesUnique_iff p).1 hu, fun x hx => ?_⟩
     obtain ⟨d, hd, hx⟩ := List.mem_filterMap.1 hx
     cases d <;> simp only [Decl.procName?, reduceCtorEq, Option.some.injEq] at hx
     subst hx
     exact Std.HashSet.mem_ofList.2 (List.contains_iff_mem.2 (List.mem_append_left _
-      (List.mem_append_left _ (List.mem_map_of_mem
-        (List.mem_flatMap.2 ⟨_, hd, List.mem_singleton_self _⟩)))))
+      (List.mem_append_left _ (List.mem_append_left _ (List.mem_map_of_mem
+        (List.mem_flatMap.2 ⟨_, hd, List.mem_singleton_self _⟩))))))
   have htry : ∀ {α : Type} (x : CoreTransformM α) (H : Err → CoreTransformM α) (Q : α → Prop),
       Post x Q → (∀ e, Post (H e) Q) → Post (tryCatch x H) Q := by
     intro α x H Q hx hH σ a σ' hr
@@ -134,7 +177,8 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
       all_goals refine Post.pure ⟨?_, Nat.lt_succ_self _⟩
       all_goals first
         | exact hof hI (by simp [procNames_append, procNames_cons, Decl.procName?,
-            procNames_mkWFLemmas, procNames_mkFuncWFLemmas, mkContractWFLemmas]) fun _ hx => by
+            procNames_mkWFLemmas, procNames_mkFuncWFLemmas, mkContractWFLemmas,
+            insertBeforeRun_none, procNames_insertBeforeRun]) fun _ hx => by
             first | exact hx | exact Std.HashSet.mem_insertMany_of_mem hx
         | generalize hf : List.foldl _ (([] : List (List Decl)), taken) _ = r
           have hr : procNames r.1.reverse.flatten = [] ∧ ∀ y ∈ taken, y ∈ r.2 := hf ▸
@@ -156,6 +200,7 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
             fun y hy => hgt y (hr.2 y hy)
         | have hn := hfresh ‹mkContractWFProc _ _ _ _ = _›
           simp only [Inv, procNames_append, procNames_cons, Decl.procName?, Array.toList_push,
+            insertBeforeRun,
             Array.toList_append, Option.toList_some, List.append_assoc,
             List.singleton_append] at hI ⊢
           refine ⟨(List.nodup_cons.2 ⟨fun h => hn (hI.2 _ h), hI.1⟩).perm List.perm_middle.symm,
@@ -166,6 +211,26 @@ theorem precondElim_procNamesUnique (p : Program) (mode : ContractWFMode)
   refine Post.bind (Post.true _) fun _ _ => Post.pure ((Program.procNamesUnique_iff _).2 ?_)
   rw [freshenCheckLabels, List.filterMap_map]
   rwa [show Decl.procName? ∘ _ = Decl.procName? from funext fun d => by cases d <;> rfl]
+
+open Lambda in
+/-- A lazy guard denotes its precondition: in every interpretation and valuation,
+    `forall _ : bool :: pre` (`lazyGuard pre`) has the value of `pre`, since the bound
+    variable does not occur in the lifted `pre` and `bool` is nonempty. -/
+theorem lazyGuard_denote {tc : TyConstrInterp} {op : OpInterp tc}
+    {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
+    (bv : BVarVal tc vt Δ) {pre : Expression.Expr} (h : LExpr.HasTypeA Δ pre .bool)
+    (h' : LExpr.HasTypeA Δ (lazyGuard pre) .bool) :
+    LExpr.denote tc op fv vt bv (lazyGuard pre) .bool h' =
+      LExpr.denote tc op fv vt bv pre .bool h := by
+  have hq : LExpr.HasTypeA (T := CoreLParams) Δ
+      (.quant default .all LExpr.lazyGuardBinder (some .bool)
+      (.bvar default 0) (LExpr.liftBVars 1 pre)) .bool := h'
+  have hb := (HasTypeA.quant_inv hq).2.2.2
+  have key x := liftBVars_denote tc op fv vt (Δ₁ := []) (Δ_insert := [.bool]) h hb .nil
+    (.cons x .nil) bv
+  cases hp : LExpr.denote tc op fv vt bv pre .bool h
+  · exact denote_quant_all_false bv hb hq true ((key true).trans hp)
+  · exact denote_quant_all_true bv hb hq fun x => (key x).trans hp
 
 end PrecondElim
 end Core

@@ -24,7 +24,7 @@ under `lake test` rather than `lake build`, where host load could fail the build
 namespace Strata.DefUseWellFormedHashedTest
 open Core Lambda Imperative
 
-private def var (i : Nat) : Expression.Expr := .fvar default ⟨s!"x{i}", ()⟩ (some .int)
+private def var (i : Nat) : Expression.Expr := .read default ⟨s!"x{i}", ()⟩ (some .int)
 
 /-- `var x1 := x0 + 1; var x2 := x1 + 1; …; var xn := x(n-1) + 1`. -/
 private def chain (n : Nat) : List Statement :=

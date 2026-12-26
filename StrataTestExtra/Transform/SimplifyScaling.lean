@@ -83,7 +83,7 @@ private def declChain (n : Nat) : List Statement :=
   (List.range n).map fun i =>
     Statement.init ⟨s!"x{i+1}", ()⟩ (.forAll [] .int)
       (.det (.app default (.app default (.op default ⟨"Int.Add", ()⟩ none)
-        (.fvar default ⟨s!"x{i}", ()⟩ (some .int))) (.fvar default ⟨"m", ()⟩ (some .int))))
+        (.read default ⟨s!"x{i}", ()⟩ (some .int))) (.read default ⟨"m", ()⟩ (some .int))))
       .empty
 
 /-- The check on a body against itself, as Simplify runs it when nothing changes. -/

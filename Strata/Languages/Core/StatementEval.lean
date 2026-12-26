@@ -104,7 +104,7 @@ def mkReturnSubst (proc : Procedure) (lhs : List Expression.Ident) (E : Env) :
   -- leaving the fresh var untyped (`none`), which would fail to encode.
   let output_tys := proc.header.outputs.values
   let lhs_tys := lhs.mapIdx fun i l =>
-    (E.exprEnv.state.findD l (none, .fvar evalLoc l none)).fst.orElse fun _ => output_tys[i]?
+    (E.exprEnv.state.findD l (none, .read evalLoc l none)).fst.orElse fun _ => output_tys[i]?
   let lhs_typed := lhs.zip lhs_tys
   let (lhs_fvars, E') := E.genFVars lhs_typed
   let return_tys := proc.header.outputs.keys.map
@@ -116,11 +116,11 @@ def mkReturnSubst (proc : Procedure) (lhs : List Expression.Ident) (E : Env) :
 
 /--
 Extract the type from an expression that has already been typechecked (so e.g.
-`.fvar` and `.op` nodes have their types stored in the `Option Lambda.LMonoTy` field).
+`.read` and `.op` nodes have their types stored in the `Option Lambda.LMonoTy` field).
 -/
 private def getExprType (e : Expression.Expr) : Option Lambda.LMonoTy :=
   match e with
-  | .fvar _ _ ty => ty
+  | .read _ _ ty => ty
   | .op _ _ ty => ty
   | .const _ c => some c.ty
   | .app _ fn _ =>
@@ -146,7 +146,7 @@ private def getExprType (e : Expression.Expr) : Option Lambda.LMonoTy :=
 private def computeTypeSubst (proc : Procedure) (args : List Expression.Expr)
     (lhs : List Expression.Ident) (tyArgs : Option (List Expression.Ty)) (E : Env) :
     Except String Lambda.Subst :=
-  let lhs_tys := lhs.map fun l => (E.exprEnv.state.findD l (none, .fvar evalLoc l none)).fst
+  let lhs_tys := lhs.map fun l => (E.exprEnv.state.findD l (none, .read evalLoc l none)).fst
   -- TODO: prove that the transformations preserve typing; then this branch is provably
   -- unreachable on pipeline input.
   (proc.callTypeArgs tyArgs (args.map getExprType) lhs_tys).map fun S? =>
@@ -250,7 +250,7 @@ def Statement.containsCmd (predicate : Imperative.Cmd Expression → Bool) (s : 
   | .ite _ then_ss else_ss _ => Statements.containsCmds predicate then_ss ||
                                 Statements.containsCmds predicate else_ss
   | .loop _ _ _ body_ss _ => Statements.containsCmds predicate body_ss
-  | .exit _ _ | .typeDecl _ _ => false  -- Type declarations and exits don't contain commands
+  | .exit _ _ => false
   termination_by Imperative.Stmt.sizeOf s
 
 /--
@@ -269,14 +269,18 @@ Detect if statements contain any `cover` commands.
 -/
 def Statements.containsCovers (ss : Statements) : Bool :=
   Statements.containsCmds
-    (fun c => match c with | .cover _ _ _ => true | _ => false) ss
+    (fun c => match c with
+      | .cover _ _ _ => true
+      | .assert .. | .check .. | .assume .. | .init .. | .set .. => false) ss
 
 /--
-Detect if statements contain any `assert` commands.
+Detect if statements contain any `assert` or `check` commands.
 -/
 def Statements.containsAsserts (ss : Statements) : Bool :=
   Statements.containsCmds
-    (fun c => match c with | .assert _ _ _ => true | _ => false) ss
+    (fun c => match c with
+      | .assert _ _ _ | .check _ _ _ => true
+      | .assume .. | .cover .. | .init .. | .set .. => false) ss
 
 mutual
 /--
@@ -285,11 +289,12 @@ Collect all `cover` commands from a statement `s` with their labels and metadata
 def Statement.collectCovers (s : Statement) : List (String × Imperative.MetaData Expression) :=
   match s with
   | .cmd (.cmd (.cover label _expr md)) => [(label, md)]
-  | .cmd _ => []
+  | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.check ..)) | .cmd (.cmd (.assume ..))
+  | .cmd (.cmd (.init ..)) | .cmd (.cmd (.set ..)) | .cmd (.call ..) => []
   | .block _ inner_ss _ => Statements.collectCovers inner_ss
   | .ite _ then_ss else_ss _ => Statements.collectCovers then_ss ++ Statements.collectCovers else_ss
   | .loop _ _ _ body_ss _ => Statements.collectCovers body_ss
-  | .exit _ _ | .typeDecl _ _ => []  -- Type declarations and exits don't contain cover commands
+  | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 /--
 Collect all `cover` commands from statements `ss` with their labels and metadata.
@@ -304,19 +309,20 @@ end
 
 mutual
 /--
-Collect all `assert` commands from a statement `s` with their labels and metadata.
+Collect all `assert` and `check` commands from a statement `s` with their labels and metadata.
 -/
 def Statement.collectAsserts (s : Statement) : List (String × Imperative.MetaData Expression) :=
   match s with
-  | .cmd (.cmd (.assert label _expr md)) => [(label, md)]
-  | .cmd _ => []
+  | .cmd (.cmd (.assert label _expr md)) | .cmd (.cmd (.check label _expr md)) => [(label, md)]
+  | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.cover ..)) | .cmd (.cmd (.init ..))
+  | .cmd (.cmd (.set ..)) | .cmd (.call ..) => []
   | .block _ inner_ss _ => Statements.collectAsserts inner_ss
   | .ite _ then_ss else_ss _ => Statements.collectAsserts then_ss ++ Statements.collectAsserts else_ss
   | .loop _ _ _ body_ss _ => Statements.collectAsserts body_ss
-  | .exit _ _ | .typeDecl _ _ => []  -- Type declarations and exits don't contain assert commands
+  | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 /--
-Collect all `assert` commands from statements `ss` with their labels and metadata.
+Collect all `assert` and `check` commands from statements `ss` with their labels and metadata.
 -/
 def Statements.collectAsserts (ss : Statements) : List (String × Imperative.MetaData Expression) :=
   match ss with
@@ -330,19 +336,28 @@ mutual
 /-- The labels the `exit`s of `s` can leave to when `s` never ends normally (every path through
     it takes an `exit` out of it), and `none` when some path can end normally or this is not
     known. A loop whose guard is the literal `true` ends only by an `exit` of its body, to one
-    of the labels the body names (`Stmt.labels`); any other loop is not known to. -/
+    of the labels the body names (`Stmt.labels`); any other loop is not known to. An `if` whose
+    guard is the literal `true` (`false`) runs only its then (else) branch; any other `if` never
+    ends normally when neither branch does. -/
 def Statement.alwaysExitsTo (s : Statement) : Option (List String) :=
   match s with
   | .exit l _ => some [l]
   | .block l ss _ => match Statements.alwaysExitsTo ss with
     | some ls => if ls.contains l then none else some ls
     | none => none
-  | .ite _ t e _ => match Statements.alwaysExitsTo t, Statements.alwaysExitsTo e with
-    | some lt, some le => some (lt ++ le)
-    | _, _ => none
+  | .ite c t e _ =>
+    let literal : Option Bool := match c with
+      | .det g => if g.isTrue then some true else if g.isFalse then some false else none
+      | .nondet => none
+    match literal with
+    | some true => Statements.alwaysExitsTo t
+    | some false => Statements.alwaysExitsTo e
+    | none => match Statements.alwaysExitsTo t, Statements.alwaysExitsTo e with
+      | some lt, some le => some (lt ++ le)
+      | _, _ => none
   | .loop (.det g) _ _ body _ =>
     if g.isTrue then some (body.flatMap Imperative.Stmt.labels) else none
-  | .loop .nondet _ _ _ _ | .cmd _ | .typeDecl _ _ => none
+  | .loop .nondet _ _ _ _ | .cmd _ => none
   termination_by Imperative.Stmt.sizeOf s
 /-- The labels the `exit`s of `ss` can leave to when `ss` never ends normally: those of the first
     statement that never ends normally, together with every `exit` target of the statements
@@ -367,7 +382,7 @@ def Statement.afterExitIds (s : Statement) :
   | .block _ ss _ => Statements.afterExitIds ss
   | .loop _ _ _ ss _ => Statements.afterExitIds ss
   | .ite _ t e _ => Statements.afterExitIds t ++ Statements.afterExitIds e
-  | .cmd _ | .exit _ _ | .typeDecl _ _ => []
+  | .cmd _ | .exit _ _ => []
   termination_by Imperative.Stmt.sizeOf s
 /-- The checks of `ss`, at any depth, that follow in their list a statement that never ends
     normally: no execution reaches them, syntactically. -/
@@ -453,8 +468,28 @@ private def collectDeadBranchDeferred
     #[]
 
 /-- The label of the assumption under which a check after an `exit` is checked
-    (`collectDeadAfterExit`): no path reaches it. -/
+    (`collectDeadAfterExit`): no path reaches it. It is for display only; the assumption is
+    recognized by `deadAfterExitMark`. -/
 @[expose] def deadAfterExitLabel : String := "<dead_after_exit>"
+
+/-- The metadata of the assumption under which a check after an `exit` is checked
+    (`collectDeadAfterExit`): a `MetaDataElem.Value.generatedBy` mark, a value no program text
+    writes, so an assumption a program writes is never taken for it. -/
+@[expose] def deadAfterExitMark : Imperative.MetaData Expression :=
+  Imperative.MetaData.markGenerated #[] deadAfterExitLabel
+
+/-- Whether `e` is an assumption of literal `false` whose metadata carries the mark `tag`
+    (`MetaData.markGenerated`). A path assuming it is taken by no execution, whatever the mark,
+    so a result on such a path is not a result of any reachable check. -/
+@[expose] def isMarkedFalseAssumption (tag : String) :
+    Imperative.PathConditionEntry Expression → Bool
+  | .assumption _ (.boolConst _ false) md => md.isGeneratedBy tag
+  | _ => false
+
+/-- Whether `e` is the assumption `collectDeadAfterExit` adds: `false`, carrying
+    `deadAfterExitMark`. -/
+@[expose] def isDeadAfterExitAssumption : Imperative.PathConditionEntry Expression → Bool :=
+  isMarkedFalseAssumption deadAfterExitLabel
 
 /-- The obligations of statements every path skips after an `exit`: dead code, whose checks get
     the results of a dead branch (`collectDeadBranchDeferred`): an assert passes and a cover
@@ -465,7 +500,7 @@ private def collectDeadAfterExit (ss : Statements)
     Imperative.ProofObligations Expression :=
   if Statements.containsCovers ss || Statements.containsAsserts ss then
     let deadPathConds := pathConditions.push
-      [.assumption deadAfterExitLabel (Lambda.LExpr.false evalLoc) #[]]
+      [.assumption deadAfterExitLabel (Lambda.LExpr.false evalLoc) deadAfterExitMark]
     createUnreachableCoverObligations deadPathConds (Statements.collectCovers ss) ++
     createUnreachableAssertObligations deadPathConds (Statements.collectAsserts ss)
   else
@@ -723,7 +758,6 @@ private def evalOneStmt
     ([{ Ewn with env := { Ewn.env with error := some (.Misc
         f!"cannot evaluate a `loop` statement: eliminate loops before symbolic \
            evaluation") } }], noStats, shared)
-  | .typeDecl _ _ => ([Ewn], noStats, shared)
   | .exit l _ => ([{ Ewn with exitLabel := .some l}], noStats, shared)
 
 mutual
@@ -915,7 +949,7 @@ def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
               (proc.header.outputs.keys.zip proc.header.outputs.values).zipIdx.map
                 fun ((name, ty), i) =>
                   let val := (lhs[i]? >>= E.exprEnv.state.find?).map (·.snd)
-                  (name, (some ty, val.getD (Lambda.LExpr.fvar evalLoc name none)))
+                  (name, (some ty, val.getD (Lambda.LExpr.read evalLoc name none)))
             let callEnv : Env := { E with
               exprEnv := { E.exprEnv with
                 state := [formalBindings ++ outputBindings] } }
@@ -965,10 +999,9 @@ def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
                 let config : Imperative.RunConfig Expression Command Env :=
                   .stmts ss callEnv
                 Imperative.runStmt ops fuel' config
-              | .cfg _ _ =>
+              | .cfg g _ =>
                 if mode.runsContract proc.body then runContract () else
-                .terminal (CmdEval.updateError callEnv
-                  (.Misc "CFG bodies not supported yet"))
+                Imperative.runCFG ops g.blocks fuel' g.entry callEnv
               | .abstract => runContract ()
             match configAfter with
             | .terminal callEnv' =>
@@ -986,13 +1019,13 @@ def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
                 else
                   let outputVals := proc.header.outputs.keys.map fun name =>
                     (callEnv'.exprEnv.state.findD name (none,
-                        Lambda.LExpr.fvar evalLoc name none)).snd
+                        Lambda.LExpr.read evalLoc name none)).snd
                   -- The fresh value the output of a callee run as its contract gets is remembered
                   -- with the call, for a later diagnostic that reads it.
                   let fresh : List (CoreIdent × String × String × String) :=
                     (proc.header.outputs.keys.zip outputVals).filterMap fun (o, v) =>
                       match v with
-                      | .fvar _ x _ => some (x, kind, procName, o.name)
+                      | .read _ x _ => some (x, kind, procName, o.name)
                       | _ => none
                   let E := if mode.runsContract proc.body then
                       { E with havocOrigins := fresh ++ E.havocOrigins }

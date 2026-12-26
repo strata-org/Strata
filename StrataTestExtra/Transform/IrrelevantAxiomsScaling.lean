@@ -44,7 +44,7 @@ def sharedPathProg (k n : Nat) : String := Id.run do
     let arg := (List.range 8).foldl (fun t c => s!"int.add({t}, {c + 1})") s!"v{i}"
     lines := lines.push s!"  var v{i} : int; assume [h{i}]: int.gt(f{i}({arg}), {i});"
   for j in [0:n] do
-    lines := lines.push s!"  assert [g{j}]: int.gt(f{j}({j}), 0);"
+    lines := lines.push s!"  check [g{j}]: int.gt(f{j}({j}), 0);"
   lines := lines.push "};"
   return "\n".intercalate lines.toList
 

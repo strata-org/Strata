@@ -32,7 +32,7 @@ spec {
   requires [ypos]: int.gt(y, 0);
 }
 {
-  assert [two]: int.gt(x, 2);
+  check [two]: int.gt(x, 2);
 };
 #end
 

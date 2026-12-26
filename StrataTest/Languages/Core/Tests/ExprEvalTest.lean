@@ -36,7 +36,7 @@ section Tests
 open Lambda
 open Std
 
-def encode (e:LExpr CoreLParams.mono)
+def encode (e:Core.CoreExpr)
            (tenv:TEnv Unit)
            (init_state:LState CoreLParams):
     Except Format (Option (Strata.SMT.Term × SMT.Context))
@@ -59,7 +59,7 @@ def encode (e:LExpr CoreLParams.mono)
 Check whether concrete evaluation of e matches the SMT encoding of e.
 Returns false if e did not reduce to a constant.
 -/
-def checkValid (e:LExpr CoreLParams.mono): IO Bool := do
+def checkValid (e:Core.CoreExpr): IO Bool := do
   let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet) (profilePipeline := false)
   let tenv := TEnv.default
   let init_state := LState.init
@@ -108,7 +108,7 @@ private def pickRandInt (abs_bound:Nat): IO Int := do
   let rand_size <- IO.rand 0 abs_bound
   return (if rand_sign = 0 then rand_size else - (Int.ofNat rand_size))
 
-private def mkRandConst (ty:LMonoTy): IO (Option (LExpr CoreLParams.mono))
+private def mkRandConst (ty:LMonoTy): IO (Option (Core.CoreExpr))
   := do
   match ty with
   | .tcons "int" [] =>
@@ -161,7 +161,7 @@ def checkFactoryOps (verbose:Bool): IO Unit := do
       let mut unsupported := false
       let mut cnt_skipped := 0
       for _ in [0:cnt] do
-        let args:List (Option (LExpr CoreLParams.mono))
+        let args:List (Option (Core.CoreExpr))
           <- e.inputs.mapM (fun t => do
             let res <- mkRandConst t.snd
             match res with

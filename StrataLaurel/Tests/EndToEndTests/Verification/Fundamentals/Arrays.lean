@@ -21,7 +21,7 @@ procedure p(a: Array<int>)
 {
   a[0] := 5;
 //^^^^^^^^^ not-yet-implemented: arrays are not yet supported by the translation to Core
-  assert false
+  check false
 };
 #end
 
@@ -34,6 +34,6 @@ procedure q(a: Array<int>)
 //             ^^^^^^^^^^ not-yet-implemented: arrays are not yet supported by the translation to Core
   opaque
 {
-  assert true
+  check true
 };
 #end

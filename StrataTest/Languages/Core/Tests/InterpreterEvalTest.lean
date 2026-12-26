@@ -20,12 +20,12 @@ open Core Lambda Imperative
 private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def int (n : Int) : Expression.Expr := .intConst default n
 private def md : MetaData Expression := #[]
-private def xVar : Expression.Expr := .fvar default (id "x") (some .int)
+private def xVar : Expression.Expr := .read default (id "x") (some .int)
 
 private def setX (v : Int) : Statement :=
   .cmd (.cmd (.set (id "x") (.det (int v)) md))
 private def assertX (label : String) (rhs : Int) : Statement :=
-  .cmd (.cmd (.assert label (.eq default xVar (int rhs)) md))
+  .cmd (.cmd (.check label (.eq default xVar (int rhs)) md))
 
 /-- Caller env with `x` predefined to `1`. -/
 private def env0 : Imperative.IEnv Expression :=

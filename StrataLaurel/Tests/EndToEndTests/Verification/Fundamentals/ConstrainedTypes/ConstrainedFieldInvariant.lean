@@ -42,7 +42,7 @@ procedure invariantReadGap(c: CtrInv)
   {
     i := i + 1
   };
-  assert i >= 0
+  check i >= 0
 };
 
 // Must-fail twin: `natInv` bounds `n` below, not above.
@@ -52,10 +52,10 @@ procedure invariantReadNoUpperBound(c: CtrInv)
   var i: int := 0;
   while (i < 1)
     invariant c#n <= 100
-//            ^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^ error: loop invariant 0 on entry could not be proved
   {
     i := i + 1
   };
-  assert i >= 0
+  check i >= 0
 };
 #end

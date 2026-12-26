@@ -28,7 +28,7 @@ procedure plainReassign(x: int)
   opaque
 {
   x := 1;
-  assert x == 1
+  check x == 1
 };
 
 // The loop guard and the invariant read the current value of the input.
@@ -41,7 +41,7 @@ procedure loopCountdown(n: int)
   {
     n := n - 1
   };
-  assert n == 0
+  check n == 0
 };
 
 // A specification reference to a mutated input means its ENTRY value: the body
@@ -62,7 +62,7 @@ procedure bodyOldSeesEntryValue(x: int)
   opaque
 {
   x := x + 1;
-  assert old(x) + 1 == x
+  check old(x) + 1 == x
 };
 
 // The same holds when the write is an increment or a compound assignment.
@@ -70,14 +70,14 @@ procedure bodyOldAfterIncrement(x: int)
   opaque
 {
   x++;
-  assert old(x) + 1 == x
+  check old(x) + 1 == x
 };
 
 procedure bodyOldAfterCompoundAssign(x: int)
   opaque
 {
   x += 2;
-  assert old(x) + 2 == x
+  check old(x) + 2 == x
 };
 
 // In a specification a bare `x` already denotes the entry value, so `old(x)`
@@ -95,8 +95,8 @@ procedure specOldIsNoOp(x: int) returns (r: int)
 procedure bodyOldOverUnassignedInputIsNoOp(x: int)
   opaque
 {
-  assert old(x) == x
-//       ^^^^^^ warning: `old(...)` has no effect
+  check old(x) == x
+//      ^^^^^^ warning: `old(...)` has no effect
 };
 
 // A binder that shadows the reassigned input is a different variable: the
@@ -106,7 +106,7 @@ procedure shadowingBinderIsUntouched(x: int)
   opaque
 {
   x := 5;
-  assert exists(x: int) => x == 6
+  check exists(x: int) => x == 6
 };
 #end
 
@@ -142,11 +142,11 @@ procedure main()
   entry
   opaque
 {
-  assert bump(1) == 2;
+  check bump(1) == 2;
   var c: int := clamp(-3);
-  assert c >= 0;
+  check c >= 0;
   var z: int := countdown(3);
-  assert z == 0
+  check z == 0
 };
 #end
 
@@ -164,7 +164,7 @@ procedure blockValueReassign(x: int): int
 procedure callerSeesUpdate()
   opaque
 {
-  assert blockValueReassign(1) == 2
+  check blockValueReassign(1) == 2
 };
 #end
 
@@ -194,7 +194,7 @@ procedure inc(n: nat): int { n := n + 1; return n };
 procedure callerSeesIncrement()
   opaque
 {
-  assert inc(1) == 2
+  check inc(1) == 2
 };
 #end
 
@@ -219,7 +219,7 @@ coroutine reassignAcrossYield(n: int)
 {
   n := 5;
   yield;
-  assert n == 5
+  check n == 5
 };
 
 coroutine entryValueNotReadAfterYield(n: int)
@@ -228,8 +228,8 @@ coroutine entryValueNotReadAfterYield(n: int)
 {
   n := 5;
   yield;
-  assert n == 0
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check n == 0
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -270,8 +270,8 @@ coroutine oldGuaranteeOverReassignedInput(n: int)
 {
   n := 5;
   yield;
-  assert oldGuarantee(n) == 0
-//                    ^ error: `oldGuarantee(...)`/`oldRelies(...)` cannot YET refer to input parameter 'n', which the body reassigns; copy the input into a local and reassign that instead
+  check oldGuarantee(n) == 0
+//                   ^ error: `oldGuarantee(...)`/`oldRelies(...)` cannot YET refer to input parameter 'n', which the body reassigns; copy the input into a local and reassign that instead
 };
 
 coroutine oldReliesOverReassignedInput(n: int)
@@ -280,7 +280,7 @@ coroutine oldReliesOverReassignedInput(n: int)
 {
   n := 5;
   yield;
-  assert oldRelies(n) == 0
-//                 ^ error: `oldGuarantee(...)`/`oldRelies(...)` cannot YET refer to input parameter 'n', which the body reassigns; copy the input into a local and reassign that instead
+  check oldRelies(n) == 0
+//                ^ error: `oldGuarantee(...)`/`oldRelies(...)` cannot YET refer to input parameter 'n', which the body reassigns; copy the input into a local and reassign that instead
 };
 #end

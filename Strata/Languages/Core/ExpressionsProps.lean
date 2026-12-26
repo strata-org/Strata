@@ -34,10 +34,9 @@ products is `true` exactly when the metadata-erased operands are equal — it ig
 not values (`eqModuloMeta_beq_iff`, `eqModuloMeta_beq_option_iff`, `eqModuloMeta_beq_prod_iff`).
 A variable reference that evaluates gives the stored value of the variable
 (`Expression.eval_mkFvar_some`).  Substituting for free variables expressions that evaluate to
-their values keeps the value of an expression (`Expression.eval_substFvars_of_lookup`).
-Extending the typing `Expression.liftTy TyOf` by definitions it agrees with leaves it unchanged
-(`Expression.liftTy_extend`). A type substitution substitutes the types of the annotated
-free-variable occurrences (`Expression.typedFvars_applyTypeSubst`). -/
+their values keeps the value of an expression (`Expression.eval_substFvars_of_lookup`).  A type
+substitution substitutes the types of the annotated free-variable occurrences
+(`Expression.typedFvars_applyTypeSubst`). -/
 
 namespace Core
 
@@ -52,9 +51,9 @@ theorem not_getFvars (g : Expression.Expr) :
   simp only [HasBoolOps.not] at hx
   split at hx
   -- The located `not` folds both bool-literal arms into one, so `split` yields two cases.
-  · simp [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars] at hx
+  · simp [HasFvars.getFvars, Lambda.LExpr.boolConst] at hx
   · simpa [HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.WFLFunc.opExpr,
-      Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr] using hx
+      Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr] using hx
 
 /-- The negation of an expression has only the annotated free-variable occurrences of the
     expression. -/
@@ -63,9 +62,9 @@ theorem not_getTypedFvars (g : Expression.Expr) :
   intro p hp
   simp only [HasBoolOps.not] at hp
   split at hp
-  · simp [HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.freeVars] at hp
-  · simpa [HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.freeVars,
-      Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr] using hp
+  · simp [HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.boolConst] at hp
+  · simpa [HasFvars.getTypedFvars, Expression.typedFvars,
+      Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr] using hp
 
 /-- The negation of an expression refers only to the operators of the expression and to the
     built-in `Bool.Not`. -/
@@ -74,11 +73,11 @@ theorem not_getOps (g : Expression.Expr) :
   intro o ho
   simp only [HasBoolOps.not] at ho
   split at ho
-  · simp [HasOps.getOps, Lambda.LExpr.getOps] at ho
+  · simp [HasOps.getOps, Lambda.LExpr.boolConst] at ho
   · simp only [HasOps.getOps, Lambda.LExpr.getOps, List.mem_append] at ho
     rcases ho with ho | ho
     · right
-      simpa [Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr,
+      simpa [Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr,
         Lambda.LExpr.getOps, Lambda.boolNotFunc, Lambda.unaryOp] using ho
     · exact .inl ho
 
@@ -88,7 +87,7 @@ theorem lt_getFvars (a b : Expression.Expr) :
       x ∈ HasFvars.getFvars a ∨ x ∈ HasFvars.getFvars b := by
   intro x hx
   simpa [HasIntOps.lt, HasFvars.getFvars, Lambda.LExpr.LExpr.getVars, Lambda.WFLFunc.opExpr,
-    Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr] using hx
+    Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr] using hx
 
 /-- The comparison `a < b` of expressions has only their annotated free-variable
     occurrences. -/
@@ -97,7 +96,7 @@ theorem lt_getTypedFvars (a b : Expression.Expr) :
       p ∈ HasFvars.getTypedFvars a ∨ p ∈ HasFvars.getTypedFvars b := by
   intro p hp
   simpa [HasIntOps.lt, HasFvars.getTypedFvars, Expression.typedFvars, Lambda.LExpr.freeVars,
-    Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr] using hp
+    Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr] using hp
 
 /-- The comparison `a < b` of expressions refers only to their operators and to the built-in
     `Int.Lt`. -/
@@ -108,7 +107,7 @@ theorem lt_getOps (a b : Expression.Expr) :
   simp only [HasIntOps.lt, HasOps.getOps, Lambda.LExpr.getOps, List.mem_append] at ho
   rcases ho with (ho | ho) | ho
   · right; right
-    simpa [Lambda.WFLFunc.opExpr, Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr,
+    simpa [Lambda.WFLFunc.opExpr, Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr,
       Lambda.LExpr.getOps, Lambda.intLtFunc, Lambda.binaryOp] using ho
   · exact .inl ho
   · exact .inr (.inl ho)
@@ -119,9 +118,9 @@ theorem not_annotTyVars (g : Expression.Expr) :
   intro v hv
   simp only [HasBoolOps.not] at hv
   split at hv
-  · simp [Lambda.annotTyVars, Lambda.exprAnnotTys] at hv
+  · simp [Lambda.annotTyVars, Lambda.LExpr.boolConst] at hv
   · simpa [Lambda.annotTyVars, Lambda.exprAnnotTys, Lambda.WFLFunc.opExpr,
-      Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr, Lambda.boolNotFunc, Lambda.unaryOp,
+      Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr, Lambda.boolNotFunc, Lambda.unaryOp,
       ListMap.values, Lambda.LMonoTy.destructArrow, Lambda.LMonoTy.mkArrow, Lambda.LMonoTy.bool,
       Lambda.LMonoTy.arrow, Lambda.LMonoTy.freeVars, Lambda.LMonoTys.freeVars] using hv
 
@@ -131,19 +130,19 @@ theorem lt_annotTyVars (a b : Expression.Expr) :
       v ∈ Lambda.annotTyVars a ∨ v ∈ Lambda.annotTyVars b := by
   intro v hv
   simpa [HasIntOps.lt, Lambda.annotTyVars, Lambda.exprAnnotTys, Lambda.WFLFunc.opExpr,
-    Lambda.LFunc.opExpr, Lambda.LFuncDefined.opExpr, Lambda.intLtFunc, Lambda.binaryOp,
+    Lambda.LFuncG.opExpr, Lambda.LFuncDefined.opExpr, Lambda.intLtFunc, Lambda.binaryOp,
     ListMap.values, Lambda.LMonoTy.destructArrow, Lambda.LMonoTy.mkArrow, Lambda.LMonoTy.bool,
     Lambda.LMonoTy.int, Lambda.LMonoTy.arrow, Lambda.LMonoTy.freeVars,
     Lambda.LMonoTys.freeVars] using hv
 
 /-- `EqModuloMeta.beq` on Core expressions is `true` exactly when the metadata-erased
 expressions are equal: it ignores metadata, not values. -/
-theorem eqModuloMeta_beq_iff (a b : Lambda.LExpr CoreLParams.mono) :
+theorem eqModuloMeta_beq_iff (a b : Core.CoreExpr) :
     Lambda.LExpr.EqModuloMeta.beq a b = true ↔ a.eraseMetadata = b.eraseMetadata :=
   Lambda.LExpr.beq_eq a.eraseMetadata b.eraseMetadata
 
 /-- `EqModuloMeta.beq` on `Option` of Core expressions ignores metadata, not values. -/
-theorem eqModuloMeta_beq_option_iff (a b : Option (Lambda.LExpr CoreLParams.mono)) :
+theorem eqModuloMeta_beq_option_iff (a b : Option (Core.CoreExpr)) :
     Lambda.LExpr.EqModuloMeta.beq a b = true ↔
       a.map Lambda.LExpr.eraseMetadata = b.map Lambda.LExpr.eraseMetadata := by
   cases a with
@@ -171,7 +170,7 @@ theorem Expression.eval_mkFvar_some {f : Expression.Factory}
     σ x = some v ∧ HasVal.value f v := by
   have hmemFree : (x, none) ∈
       Lambda.LExpr.freeVars (HasFvar.mkFvar x : Expression.Expr) := by
-    simp only [Lambda.LExpr.freeVars, HasFvar.mkFvar, List.mem_singleton]
+    simp [HasFvar.mkFvar]
   obtain ⟨w, hw, hwtc⟩ := Lambda.LExpr.denoteEval_defines h x
     (Lambda.LExpr.mem_getVars_of_mem_freeVars (ty := none) hmemFree)
   have hev : Expression.eval f σ (HasFvar.mkFvar x) = some w :=
@@ -232,26 +231,37 @@ theorem Expression.mem_typedFvars {e : Expression.Expr} {x : Expression.Ident} {
     obtain ⟨rfl, rfl⟩ := hxt
     exact ⟨T, hm, rfl⟩
 
+/-- The annotated free variables of a Core expression are exactly its free-variable occurrences
+    annotated with a monotype, as monomorphic type schemes. -/
+theorem Expression.mem_typedFvars_iff {e : Expression.Expr} {x : Expression.Ident}
+    {t : Expression.Ty} :
+    (x, t) ∈ HasFvars.getTypedFvars (P := Expression) e ↔
+      ∃ τ, (x, some τ) ∈ Lambda.LExpr.freeVars e ∧ t = .forAll [] τ :=
+  ⟨Expression.mem_typedFvars, fun ⟨τ, h, ht⟩ => ht ▸ List.mem_filterMap.2 ⟨(x, some τ), h, rfl⟩⟩
+
 /-- A free variable of an expression is the name of some pair of its free variables. -/
 theorem Expression.exists_mem_freeVars {e : Expression.Expr} {x : Expression.Ident}
     (hx : x ∈ HasFvars.getFvars (P := Expression) e) : ∃ ty, (x, ty) ∈ Lambda.LExpr.freeVars e := by
-  have h : x ∈ (Lambda.LExpr.freeVars e).map Prod.fst := by
-    rw [← Lambda.getVars_eq_freeVars_idents]; exact hx
+  have h : x ∈ (Lambda.LExpr.freeVars e).map Prod.fst :=
+    Eq.mp (congrArg (x ∈ ·) (Lambda.getVars_eq_freeVars_idents (T := CoreLParams) e)) hx
   obtain ⟨⟨x', ty⟩, hm, rfl⟩ := List.mem_map.1 h
   exact ⟨ty, hm⟩
 
-/-- Extending `TyOf`'s typing by definitions it agrees with leaves it unchanged. -/
-theorem Expression.liftTy_extend {TyOf : Expression.Ident → Option Lambda.LMonoTy}
-    {d : List (Expression.Ident × Expression.Ty)}
-    (hd : ∀ p ∈ d, Expression.liftTy TyOf p.1 = some p.2) :
-    (Expression.liftTy TyOf).extend d = Expression.liftTy TyOf := by
-  funext y
-  simp only [VarTyping.extend]
-  split
-  · rename_i p hp
-    have hpy : p.1 = y := by simpa using List.find?_some hp
-    rw [← hpy, hd p (List.mem_of_find?_eq_some hp)]
-  · rfl
+/-- The Boolean literal `true` has no annotated free variables. -/
+theorem true_getTypedFvars :
+    HasFvars.getTypedFvars (P := Expression) (HasBool.tt : Expression.Expr) = [] := by
+  simp [HasBool.tt, Core.true, HasFvars.getTypedFvars, Expression.typedFvars,
+    Lambda.LExpr.boolConst]
+
+/-- The Boolean literal `true` has no annotation type variables. -/
+theorem true_annotTyVars : Lambda.annotTyVars (HasBool.tt : Expression.Expr) = [] := by
+  simp [HasBool.tt, Core.true, Lambda.annotTyVars, Lambda.LExpr.boolConst]
+
+/-- Substituting types leaves the Boolean literal `true` unchanged. -/
+theorem mapExprTys_subst_true (S : Lambda.Subst) :
+    Lambda.mapExprTys (T := CoreLParams) (Lambda.LMonoTy.subst S) (HasBool.tt (P := Expression)) =
+      HasBool.tt (P := Expression) := by
+  simp [HasBool.tt, Core.true, Lambda.mapExprTys, Lambda.LExpr.boolConst]
 
 section SubstTypes
 
@@ -271,7 +281,7 @@ theorem mapExprTys_subst_not (S : Lambda.Subst) (e : Expression.Expr) :
   cases e with
   | const m c =>
     cases c
-    case boolConst => rfl
+    case boolConst => simp [HasBoolOps.not, mapExprTys, LExpr.boolConst]
     all_goals
       simp only [HasBoolOps.not, mapExprTys, LExpr.replaceUserProvidedType] at hop ⊢
       rw [hop]
@@ -303,8 +313,10 @@ end SubstTypes
 theorem Expression.typedFvars_applyTypeSubst (S : Lambda.Subst) (e : Expression.Expr) :
     Expression.typedFvars (e.applyTypeSubst S) =
       (Expression.typedFvars e).map (fun p => (p.1, Lambda.LTy.subst S p.2)) := by
-  simp only [Expression.typedFvars, Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
-    Lambda.LExpr.freeVars_replaceUserProvidedType, List.map_filterMap, List.filterMap_map]
+  simp only [Expression.typedFvars]
+  rw [Lambda.LExpr.applyTypeSubst_eq_replaceUserProvidedType,
+    Lambda.LExpr.freeVars_replaceUserProvidedType]
+  simp only [List.map_filterMap, List.filterMap_map]
   congr 1
   funext p
   rcases p with ⟨x, _ | t⟩ <;> simp [Lambda.LTy.subst_forAll_nil S]

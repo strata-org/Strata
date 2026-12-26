@@ -180,7 +180,7 @@ theorem brunS_breach : ∀ {s : PStmt P} {σ : SemanticStore P}
   | _, _, _, _, .ite_nondet_true h, he => .ite_nondet_true (brun_breach h he)
   | _, _, _, _, .ite_nondet_false h, he => .ite_nondet_false (brun_breach h he)
   | _, _, _, _, .block h, he => .block (brun_breach h he)
-  | _, _, _, _, .exit, he | _, _, _, _, .typeDecl, he | _, _, _, _, .loop_exit _, he =>
+  | _, _, _, _, .exit, he | _, _, _, _, .loop_exit _, he =>
     absurd rfl he
   | _, _, _, _, .loop_iter (evs2 := evs2) hg h1 h2, he => by
     by_cases h2e : evs2 = []
@@ -266,15 +266,16 @@ theorem evalInterp_holds_iff {w : (evalInterp (P := P)).World} {a : EventArg P} 
     evalInterp.holds w a ↔ EvalsTo a.factory a.store a.expr (HasBool.ttVal a.factory) := .rfl
 
 omit [HasFvar P] in
-/-- An assertion (a cover) in the store `σS` with the label and metadata of a failing
-    occurrence of the target `t` with the condition `e` in the store `σL`, and a condition `e'`
-    evaluating to the values of `e`, is a failing occurrence of `t` with the condition `e'`. -/
+/-- An assertion (a check-only assertion, a cover) in the store `σS` with the label and
+    metadata of a failing occurrence of the target `t` with the condition `e` in the store `σL`,
+    and a condition `e'` evaluating to the values of `e`, is a failing occurrence of `t` with the
+    condition `e'`. -/
 theorem failsAt_transfer {σS σL : SemanticStore P} {l : String} {md : MetaData P}
-    {E : EventArg P → Event P} (hE : E = .assert ∨ E = .cover)
+    {E : EventArg P → Event P} (hE : E = .assert ∨ E = .check ∨ E = .cover)
     {t : AssertId P} {e e' : P.Expr} (h : ∀ v, EvalsTo F σS e' v ↔ EvalsTo F σL e v)
     (hf : FailsAt t e (E { factory := F, store := σL, label := l, expr := e, metadata := md })) :
     FailsAt t e' (E { factory := F, store := σS, label := l, expr := e', metadata := md }) := by
-  rcases hE with rfl | rfl <;> exact ⟨hf.1, hf.2.1, rfl, (h _).2 hf.2.2.2⟩
+  rcases hE with rfl | rfl | rfl <;> exact ⟨hf.1, hf.2.1, rfl, (h _).2 hf.2.2.2⟩
 
 end Claims
 
@@ -311,7 +312,7 @@ private theorem brunS_fv : ∀ {s : PStmt P} {σ : SemanticStore P}
     simp [Stmt.idents, brun_fv h ev hev y hy, ExprOrNondet.getVars_det,
       ExprOrNondet.getVars_nondet, getFvars_mem_exprFV]
   | _, _, _, _, .block h => brun_fv h
-  | _, _, _, _, .exit | _, _, _, _, .typeDecl | _, _, _, _, .loop_exit _ => nofun
+  | _, _, _, _, .exit | _, _, _, _, .loop_exit _ => nofun
   | _, _, _, _, .loop_iter _ h1 h2 => fun ev hev y hy =>
     (List.mem_append.1 hev).elim
       (fun hev => by simp [Stmt.idents, brun_fv h1 ev hev y hy])
@@ -544,7 +545,7 @@ private theorem evalE_runStore {c : CmdExt P} {σ σ' : SemanticStore P} {evs : 
   | cmd c =>
     change EvalCmdE P F σ c σ' evs at h
     cases h with
-    | eval_assert | eval_assume | eval_cover => exact .refl _ _ _
+    | eval_assert | eval_check | eval_assume | eval_cover => exact .refl _ _ _
     | eval_init _ hinit hty _ | eval_init_unconstrained hinit hty _ =>
       obtain ⟨h0, h1, hfr⟩ := hinit
       exact (init_runStore h0 h1 hfr hty).mono (by simp)
@@ -599,7 +600,7 @@ private theorem brunS_runStore : ∀ {s : PStmt P} {σ : SemanticStore P}
   | _, _, _, _, .block h => by
     rw [Outcome.block_store]
     exact (brun_runStore h).proj.mono (fun _ hx => by simp [Stmt.modifiedVars, hx]) (by simp)
-  | _, _, _, _, .exit | _, _, _, _, .typeDecl | _, _, _, _, .loop_exit _ => .refl _ _ _
+  | _, _, _, _, .exit | _, _, _, _, .loop_exit _ => .refl _ _ _
   | _, _, _, _, .loop_iter _ h1 h2 =>
     ((brun_runStore h1).proj.mono (fun _ hx => by simp [Stmt.modifiedVars, hx])
       (by simp)).trans (brunS_runStore h2)
@@ -756,7 +757,7 @@ theorem brunS_exit_label : ∀ {s : PStmt P} {σ : SemanticStore P} {evs : List 
   | _, _, _, _, .exit, l, σ', h => by
     simp only [Outcome.exit.injEq] at h
     simp [Stmt.labels, h.1]
-  | _, _, _, _, .typeDecl, _, _, h | _, _, _, _, .loop_exit _, _, _, h => by cases h
+  | _, _, _, _, .loop_exit _, _, _, h => by cases h
   | _, _, _, _, .loop_iter _ _ h2, l, σ', h => brunS_exit_label h2 l σ' h
   | _, _, _, _, .loop_break _ h, l, σ', ho => by
     have ih := brun_exit_label h
@@ -814,7 +815,7 @@ theorem brunS_exit_covered : ∀ {s : PStmt P} {σ : SemanticStore P} {evs : Lis
   | _, _, _, _, .exit, _, hc, l, σ', h => by
     simp only [Outcome.exit.injEq] at h
     exact h.1 ▸ hc
-  | _, _, _, _, .typeDecl, _, _, _, _, h | _, _, _, _, .loop_exit _, _, _, _, _, h => by cases h
+  | _, _, _, _, .loop_exit _, _, _, _, _, h => by cases h
   | _, _, _, _, .loop_iter _ _ h2, _, hc, l, σ', h => brunS_exit_covered h2 hc l σ' h
   | _, _, _, _, .loop_break _ h, _, hc, l, σ', ho => by
     have ih := brun_exit_covered h hc
@@ -847,14 +848,16 @@ theorem assume {a a' : P.Expr}
       (.assume { factory := F, store := σS, label := l, expr := a', metadata := md }) :=
   ⟨rfl, rfl, fun _ => h⟩
 
-/-- An assertion (a cover) in the store `σS` whose condition evaluates to the values of the
-    one's in the store `σL` is its counterpart under evaluation to `true`. -/
-theorem check {E : EventArg P → Event P} (hE : E = .assert ∨ E = .cover) {e e' : P.Expr}
+/-- An assertion (a check-only assertion, a cover) in the store `σS` whose condition evaluates
+    to the values of the one's in the store `σL` is its counterpart under evaluation to
+    `true`. -/
+theorem check {E : EventArg P → Event P} (hE : E = .assert ∨ E = .check ∨ E = .cover)
+    {e e' : P.Expr}
     (h : ∀ v, EvalsTo F σS e' v ↔ EvalsTo F σL e v) :
     Event.WeakensAssume BigStep.evalInterp
       (E { factory := F, store := σL, label := l, expr := e, metadata := md })
       (E { factory := F, store := σS, label := l, expr := e', metadata := md }) := by
-  rcases hE with rfl | rfl <;> exact ⟨rfl, rfl, fun _ => (h _).symm⟩
+  rcases hE with rfl | rfl | rfl <;> exact ⟨rfl, rfl, fun _ => (h _).symm⟩
 
 end Event.WeakensAssume
 

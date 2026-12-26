@@ -90,8 +90,8 @@ procedure checks() returns (r: int)
 b0:
   var t: int := 0  @20
   call t := arith(3, 4)  @22
-  assert holds: t == 11  @24
-  assert fails: t == 12  @25
+  check holds: t == 11  @24
+  check fails: t == 12  @25
   r := t  @26
   finish  @27
 procedure catching() returns (r: int)

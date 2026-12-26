@@ -12,6 +12,7 @@ meta import Strata.Languages.Core.Counterexample.ModelAnonymous
 meta import StrataTest.Languages.SMT.ModelTestHarness
 meta import StrataTest.Util.TimeBound
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 /-! # Solver models read back as Core values
 
@@ -35,6 +36,8 @@ meta section
 open StrataDDM (Program)
 
 namespace Strata.CounterexampleSolverModelTest
+
+local instance : Core.LiftWorkBudget := Core.testLiftWorkBudget
 
 open _root_.Lambda _root_.Imperative _root_.Core Strata.SMT.ModelTestHarness
 
@@ -68,7 +71,7 @@ private def readBack (p : StrataDDM.Program) (stdout : String) : IO String := do
   let verdict := (runModelVCCheck F 20000 lm o true).describe
   let unit : PassiveUnit := { inputs := vars, statements := [] }
   let link : ObligationExtraction.ExtractBackLink :=
-    { entryStatements := [], targetLabel := o.label, events := [] }
+    { procName := "", entryStatements := [], targetLabel := o.label, events := [] }
   let fmt (e : Expression.Expr) : String := toString (Std.format e)
   let store := match valuationToEnv F unit o link (modelValuation (valuationDefaults F o) lm) with
     | .ok (env, oracle) =>
@@ -91,7 +94,7 @@ def nested : StrataDDM.Program :=
 #strata
 program Core;
 procedure nested(a : Map int (Map int int)) {
-  assert [nestedBad]: a[1][2] != 7;
+  check [nestedBad]: a[1][2] != 7;
 };
 #end
 
@@ -100,7 +103,7 @@ def nestedZero : StrataDDM.Program :=
 #strata
 program Core;
 procedure nestedZero(a : Map int (Map int int)) {
-  assert [nestedZeroBad]: a[1][2] != 0;
+  check [nestedZeroBad]: a[1][2] != 0;
 };
 #end
 
@@ -127,7 +130,7 @@ def flat : StrataDDM.Program :=
 #strata
 program Core;
 procedure flat(a : Map int int) {
-  assert [flatBad]: a[0] != 10;
+  check [flatBad]: a[0] != 10;
 };
 #end
 
@@ -158,7 +161,7 @@ def second : StrataDDM.Program :=
 program Core;
 datatype List (a : Type) { Nil(), Cons(head: a, tail: List a) };
 procedure second(xs : List int) {
-  assert [secondBad]: xs != Cons(1, Cons(7, Nil()));
+  check [secondBad]: xs != Cons(1, Cons(7, Nil()));
 };
 #end
 
@@ -217,7 +220,7 @@ def twoSorts : StrataDDM.Program :=
 program Core;
 type S (a : Type);
 procedure p(u1 : S int, u2 : S int, v1 : S bool, v2 : S bool) {
-  assert [bad]: u1 != u2 || v1 != v2;
+  check [bad]: u1 != u2 || v1 != v2;
 };
 #end
 
@@ -227,7 +230,7 @@ def oneSort : StrataDDM.Program :=
 program Core;
 type S (a : Type);
 procedure p(u1 : S int, u2 : S int) {
-  assert [bad]: u1 != u2;
+  check [bad]: u1 != u2;
 };
 #end
 
@@ -281,7 +284,7 @@ def mapAt : StrataDDM.Program :=
 #strata
 program Core;
 procedure mapAt(a : Map int int, b : Map int bool) {
-  assert [mapBad]: a[1] != 5 || b[2] || !(b[3]);
+  check [mapBad]: a[1] != 5 || b[2] || !(b[3]);
 };
 #end
 
@@ -312,7 +315,7 @@ datatype Field { F1(), F2() };
 datatype Box { BoxInt(v: int) };
 datatype Heap { MkHeap(data: Map int (Map Field Box), next: int) };
 procedure heapAt(h : Heap) {
-  assert [heapBad]: Box..v(Heap..data(h)[1][F2()]) != 5;
+  check [heapBad]: Box..v(Heap..data(h)[1][F2()]) != 5;
 };
 #end
 
@@ -358,7 +361,7 @@ Model:
 /-! ## Completing a valuation over many reads -/
 
 /-- The `int` variable `y{k}`. -/
-private def yv (k : Nat) : Expression.Expr := .fvar default ⟨s!"y{k}", ()⟩ (some .int)
+private def yv (k : Nat) : Expression.Expr := .read default ⟨s!"y{k}", ()⟩ (some .int)
 
 /-- The obligation with the `n` assumptions `y_k == y_k` and the goal `y0 == 1`. -/
 private def manyReads (n : Nat) : ProofObligation Expression :=

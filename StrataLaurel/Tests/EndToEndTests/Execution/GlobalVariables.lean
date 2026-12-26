@@ -19,9 +19,9 @@ procedure readInitial()
   entry
   opaque
 {
-  assert answer == 42;
-  assert derived == 7;
-  assert flag
+  check answer == 42;
+  check derived == 7;
+  check flag
 };
 #end
 
@@ -34,9 +34,9 @@ procedure writeThenRead()
   opaque
 {
   counter := counter + 5;
-  assert counter == 15;
+  check counter == 15;
   counter += 1;
-  assert counter == 16
+  check counter == 16
 };
 #end
 
@@ -49,11 +49,11 @@ procedure framing()
   entry
   opaque
 {
-  assert a == 1;
-  assert b == 2;
+  check a == 1;
+  check b == 2;
   a := a + b;
-  assert a == 3;
-  assert b == 2
+  check a == 3;
+  check b == 2
 };
 #end
 
@@ -75,11 +75,11 @@ procedure driver()
   opaque
 {
   var initial: int := readG();
-  assert initial == 0;
+  check initial == 0;
   setG(7);
-  assert g == 7;
+  check g == 7;
   var final: int := readG();
-  assert final == 7
+  check final == 7
 };
 #end
 
@@ -91,9 +91,9 @@ procedure shadows()
   entry
   opaque
 {
-  assert g == 3;
+  check g == 3;
   var g: int := 100;
-  assert g == 100
+  check g == 100
 };
 #end
 
@@ -105,14 +105,14 @@ procedure firstEntry()
   entry
   opaque
 {
-  assert shared == 1;
+  check shared == 1;
   shared := 99
 };
 procedure secondEntry()
   entry
   opaque
 {
-  assert shared == 1
+  check shared == 1
 };
 #end
 
@@ -125,7 +125,7 @@ procedure wrongClaim()
   opaque
 {
   g := g + 1;
-  assert g == 7
-//^^^^^^^^^^^^^ error: assertion does not hold
+  check g == 7
+//^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

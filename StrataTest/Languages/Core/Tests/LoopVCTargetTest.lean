@@ -203,7 +203,7 @@ procedure P(n : int)
 {
   var i : int;
   i := 0;
-  assert [insertLoopInvAssert_entry_invariant_7_x]: i == 0;
+  check [insertLoopInvAssert_entry_invariant_7_x]: i == 0;
   while (int.lt(i, n))
     invariant int.le(i, 1)
   {
@@ -232,7 +232,7 @@ procedure P(n : int)
 {
   var i : int;
   i := n;
-  assert [insertLoopInvAssert_entry_invariant_7_x]: i == n;
+  check [insertLoopInvAssert_entry_invariant_7_x]: i == n;
   while (int.lt(i, n))
     invariant int.gt(i, 0)
   {

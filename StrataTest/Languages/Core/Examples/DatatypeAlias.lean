@@ -40,7 +40,7 @@ spec {
   havoc b;
   assume b == MkBox(100);
   v := Box..value(b);
-  assert [valueIs100]: v == 100;
+  check [valueIs100]: v == 100;
 };
 #end
 

@@ -37,10 +37,10 @@ procedure P()
 
 {
   anon0: {
-    assert [a0]: ((a ==> ((b ==> c) ==> d)) <==> (a ==> ((b ==> c) ==> d)));
-    assert [a1]: ((a ==> (b ==> c)) <==> ((a ==> b) ==> c));
-    assert [a2]: f(23);
-    assert [a3]: f(int.neg(5));
+    check [a0]: ((a ==> ((b ==> c) ==> d)) <==> (a ==> ((b ==> c) ==> d)));
+    check [a1]: ((a ==> (b ==> c)) <==> ((a ==> b) ==> c));
+    check [a2]: f(23);
+    check [a3]: f(int.neg(5));
   }
   _exit : {}
 };
@@ -49,8 +49,8 @@ procedure Q0(x : int)
 
 {
   anon0: {
-    assert [a4]: (x == 2);
-    assert [a5]: (x == 2);
+    check [a4]: (x == 2);
+    check [a5]: (x == 2);
   }
   _exit : {}
 };
@@ -59,8 +59,8 @@ procedure Q1(x : int)
 
 {
   anon0: {
-    assert [a6]: (x == 2);
-    assert [a7]: (x == 2);
+    check [a6]: (x == 2);
+    check [a7]: (x == 2);
   }
   _exit : {}
 };
@@ -69,8 +69,8 @@ procedure Q2(x : int)
 
 {
   anon0: {
-    assert [a8]: (x == 2);
-    assert [a9]: (x == 2);
+    check [a8]: (x == 2);
+    check [a9]: (x == 2);
   }
   _exit : {}
 };
@@ -79,8 +79,8 @@ procedure Q3(x : int)
 
 {
   anon0: {
-    assert [a10]: (x == 2);
-    assert [a1]: (x == 2);
+    check [a10]: (x == 2);
+    check [a1]: (x == 2);
   }
   _exit : {}
 };

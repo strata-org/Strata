@@ -57,11 +57,11 @@ procedure ptrCaller()
   var oldY: int := Ptr..target!(p)#y;
   setThroughPtr(p, 42);
   // The unframed field of the framed object is preserved.
-  assert Ptr..target!(p)#y == oldY;
+  check Ptr..target!(p)#y == oldY;
   // Negative control: the framed field may change, so this is NOT provable.
   // Without it the frame could be vacuously preserving everything.
-  assert Ptr..target!(p)#x == oldX
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check Ptr..target!(p)#x == oldX
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -127,9 +127,9 @@ procedure localCaller()
   var oldA: int := i#a;
   var oldB: int := i#b;
   viaLocal(i, 1);
-  assert i#b == oldB;
-  assert i#a == oldA
-//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check i#b == oldB;
+  check i#a == oldA
+//^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -160,9 +160,9 @@ procedure chainCaller()
   var oldA: int := o#inner#a;
   var oldB: int := o#inner#b;
   viaChain(o, 2);
-  assert o#inner#b == oldB;
-  assert o#inner#a == oldA
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check o#inner#b == oldB;
+  check o#inner#a == oldA
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -191,7 +191,7 @@ procedure castCaller()
   var d: Derived := new Derived;
   var oldB: int := d#b;
   viaCast(d, 3);
-  assert d#b == oldB
+  check d#b == oldB
 };
 #end
 

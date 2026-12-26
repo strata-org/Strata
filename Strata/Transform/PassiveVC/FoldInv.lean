@@ -398,7 +398,7 @@ private theorem processCmd_declAt (nm : Naming) (tys : TyMap Expression)
     obtain ⟨-, h2⟩ := processWrite_shape nm tys inline c m x rhs md
     simp only [processCmd, h2]
     exact ⟨fun _ => rfl, fun h => incSet_contains h x c⟩
-  | assert | assume | cover => exact ⟨fun _ => rfl, id⟩
+  | assert | check | assume | cover => exact ⟨fun _ => rfl, id⟩
 
 /-- A declaration of `x` records the incarnation it allocates. -/
 private theorem processCmd_init_declAt (nm : Naming) (tys : TyMap Expression)
@@ -976,7 +976,8 @@ private theorem processCmd_fit {cmd : Cmd Expression} {tr : List (Imperative.Eve
         simp only [processCmd, processWrite, hin, ↓reduceIte, Prod.mk.injEq] at hp
         exact hfin x e _ hin he hx hrd hp.2.2.2.symm
     · cases hr with
-      | eval_set he hu _ _ =>
+      | eval_set he hu hty hvar =>
+        rename_i x
         obtain ⟨-, hx, -⟩ := hu
         simp only [processCmd, processWrite, hin, ↓reduceIte, Prod.mk.injEq] at hp
         exact hfin x e _ hin he hx hrd hp.2.2.2.symm

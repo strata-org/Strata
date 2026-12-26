@@ -56,7 +56,7 @@ private abbrev seqInt : LMonoTy := .tcons "Sequence" [intMono]
 private abbrev sId : Core.Expression.Ident := ⟨"s", ()⟩
 private abbrev iId : Core.Expression.Ident := ⟨"i", ()⟩
 private abbrev rId : Core.Expression.Ident := ⟨"r", ()⟩
-private abbrev sV : Core.Expression.Expr := .fvar Core.valueLoc sId (some seqInt)
+private abbrev sV : Core.Expression.Expr := .read Core.valueLoc sId (some seqInt)
 
 /-- `Sequence.length(s)`. -/
 private abbrev lenE : Core.Expression.Expr :=
@@ -177,40 +177,39 @@ theorem readAt_meets_contract :
         have hbang := Core.eval_seqSelectBang (m := Core.valueLoc) (m' := Core.valueLoc)
           (m'' := Core.valueLoc) (a := intMono) rfl hsE hiE
         have hv := Option.some.inj (heval.symm.trans hbang)
-        cases hupdate with
-        | update _ hnew hoth =>
-          rw [hv] at hnew
-          refine ⟨True.intro, fun _ label check hmem' _ _ => .inl ⟨hfac, ?_⟩⟩
-          change Core.Expression.eval F σ' check.expr = some (Imperative.HasBool.ttVal F)
-          -- In `σ'`, `s` and `i` are unchanged and `r` holds `select!(s, k)`.
-          have hs' : σ' sId = some ⟨F.model.tcInterp, _, sv⟩ := (hoth sId (by decide)).trans hs
-          have hk' : σ' iId = some (SemValue.ofInt F.model.tcInterp k) :=
-            (hoth iId (by decide)).trans hk
-          have hsE' := Core.eval_fvar (m := Core.valueLoc) (ty := some seqInt) F hs' rfl
-          have hpost : check.expr ∈ [postE, nonEmptyE] := by
-            rw [← read_post_shape]
-            exact List.mem_map_of_mem (f := fun lc => lc.2.expr) hmem'
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hpost
-          rcases hpost with hpost | hpost <;> rw [hpost]
-          · -- `r == select(s, i)`: `select!(s, k)` is `select(s, k)`.
-            have hsel := Core.eval_seqSelect (m := Core.valueLoc) (m' := Core.valueLoc)
-              (m'' := Core.valueLoc) (a := intMono) rfl hsE'
-              (Core.eval_fvar_int (m := Core.valueLoc) (ty := some intMono) F hk')
-            have hagree := Core.seqSelectBang_eq_select F.model
-              (builtin hfac Core.coreFactory_seqSelect) (intMono.substTyVars F.tyVarVal) sv k
-            refine Core.eval_eq_true F (Core.eval_fvar F hnew rfl) ?_
-            rw [hagree]
-            exact hsel
-          · -- `length(s) > 0`: the precondition gives `0 ≤ k < length(s)`.
-            have hlen' := Core.eval_seqLength (m := Core.valueLoc) (m' := Core.valueLoc)
-              (a := intMono) rfl hsE'
-            have hgt := Core.eval_intGt (m := Core.valueLoc) (m' := Core.valueLoc)
-              (builtin hfac Core.coreFactory_intGt) hlen'
-              (Core.eval_intConst F (m := Core.valueLoc) σ' 0)
-            have hpos : Core.seqLengthOf F.model (intMono.substTyVars F.tyVarVal) sv > 0 :=
-              Int.lt_of_le_of_lt hrange.1 hrange.2
-            rw [decide_eq_true hpos] at hgt
-            exact hgt
+        obtain ⟨_, hnew, hoth⟩ := Imperative.UpdateState.inv _ hupdate
+        rw [hv] at hnew
+        refine ⟨True.intro, fun _ label check hmem' _ _ => .inl ⟨hfac, ?_⟩⟩
+        change Core.Expression.eval F σ' check.expr = some (Imperative.HasBool.ttVal F)
+        -- In `σ'`, `s` and `i` are unchanged and `r` holds `select!(s, k)`.
+        have hs' : σ' sId = some ⟨F.model.tcInterp, _, sv⟩ := (hoth sId (by decide)).trans hs
+        have hk' : σ' iId = some (SemValue.ofInt F.model.tcInterp k) :=
+          (hoth iId (by decide)).trans hk
+        have hsE' := Core.eval_fvar (m := Core.valueLoc) (ty := some seqInt) F hs' rfl
+        have hpost : check.expr ∈ [postE, nonEmptyE] := by
+          rw [← read_post_shape]
+          exact List.mem_map_of_mem (f := fun lc => lc.2.expr) hmem'
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hpost
+        rcases hpost with hpost | hpost <;> rw [hpost]
+        · -- `r == select(s, i)`: `select!(s, k)` is `select(s, k)`.
+          have hsel := Core.eval_seqSelect (m := Core.valueLoc) (m' := Core.valueLoc)
+            (m'' := Core.valueLoc) (a := intMono) rfl hsE'
+            (Core.eval_fvar_int (m := Core.valueLoc) (ty := some intMono) F hk')
+          have hagree := Core.seqSelectBang_eq_select F.model
+            (builtin hfac Core.coreFactory_seqSelect) (intMono.substTyVars F.tyVarVal) sv k
+          refine Core.eval_eq_true F (Core.eval_fvar F hnew rfl) ?_
+          rw [hagree]
+          exact hsel
+        · -- `length(s) > 0`: the precondition gives `0 ≤ k < length(s)`.
+          have hlen' := Core.eval_seqLength (m := Core.valueLoc) (m' := Core.valueLoc)
+            (a := intMono) rfl hsE'
+          have hgt := Core.eval_intGt (m := Core.valueLoc) (m' := Core.valueLoc)
+            (builtin hfac Core.coreFactory_intGt) hlen'
+            (Core.eval_intConst F (m := Core.valueLoc) σ' 0)
+          have hpos : Core.seqLengthOf F.model (intMono.substTyVars F.tyVarVal) sv > 0 :=
+            Int.lt_of_le_of_lt hrange.1 hrange.2
+          rw [decide_eq_true hpos] at hgt
+          exact hgt
   · exact Imperative.Logic.Hoare.postWF_of_definedVars_nil _ (by
       simp [command, Imperative.Block.definedVars, Imperative.Stmt.definedVars,
         Imperative.HasVarsImp.definedVars, Imperative.CmdExt.definedVars,

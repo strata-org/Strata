@@ -1,0 +1,4 @@
+Successfully parsed.
+LeanVCGenMixed.core.st(9, 2) [holds]: ✅ pass
+LeanVCGenMixed.core.st(10, 2) [fails]: ❓ unknown
+Finished with 1 goals passed, 1 failed.

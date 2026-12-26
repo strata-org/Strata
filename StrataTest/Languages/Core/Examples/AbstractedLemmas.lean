@@ -227,7 +227,7 @@ rec function f (@[cases] t : Tree, k : int) : bool
 
 procedure P()
 {
-  assert [bogus]: f(Leaf(1), 0) && !(f(Leaf(1), 0));
+  check [bogus]: f(Leaf(1), 0) && !(f(Leaf(1), 0));
 };
 #end
 
@@ -368,7 +368,7 @@ rec function g (@[cases] t : Tree, k : int) : bool
 
 procedure P()
 {
-  assert [bogus]: g(Leaf(1), 0) && !(g(Leaf(1), 0));
+  check [bogus]: g(Leaf(1), 0) && !(g(Leaf(1), 0));
 };
 #end
 
@@ -481,7 +481,7 @@ function square (x : int) : int { int.mul(x, x) }
 
 procedure P(x : int)
 {
-  assert [uses_square]: int.ge(square(x), 0);
+  check [uses_square]: int.ge(square(x), 0);
 };
 #end
 
@@ -520,7 +520,7 @@ rec function pid<a>(@[cases] xs : MyList a) : MyList a
 
 procedure P(xs : MyList int)
 {
-  assert [same]: pid(xs) == pid(xs);
+  check [same]: pid(xs) == pid(xs);
 };
 #end
 
@@ -624,12 +624,12 @@ rec function bad2 (@[cases] n : MyNat) : int
 
 procedure P(m : MyNat)
 {
-  assert [vac2]: int.lt(bad2(m), bad2(m));
+  check [vac2]: int.lt(bad2(m), bad2(m));
 };
 
 procedure Unrelated(z : int)
 {
-  assert [unrelated]: int.lt(z, z);
+  check [unrelated]: int.lt(z, z);
 };
 #end
 
@@ -666,6 +666,165 @@ Result: ❌ fail
 -/
 #guard_msgs in
 #eval Core.verify cseSharedCallPgm (options := { Core.VerifyOptions.quiet with incremental := true })
+
+/-! Verifying only some procedures keeps the termination checks of the recursive functions they
+reach. `P` mentions `bad2`, so `bad2_terminates_0` stays in the run, and its `unknown` keeps the
+run from passing on `bad2`'s contradictory axiom, per obligation and under `--incremental`, also
+for `--procedures P` alone, where `vac2` passes from that axiom. `Unrelated` reaches no recursive
+function, so verifying it alone checks only `unrelated`. Each line gives the verdicts in order and
+whether the run passes. -/
+
+/--
+info: [P, Unrelated] incremental=false: [bad2_terminates_0 unknown, vac2 pass, unrelated fail], passes=false
+[P, Unrelated] incremental=true: [bad2_terminates_0 unknown, vac2 pass, unrelated fail], passes=false
+[P] incremental=false: [bad2_terminates_0 unknown, vac2 pass], passes=false
+[P] incremental=true: [bad2_terminates_0 unknown, vac2 pass], passes=false
+[Unrelated] incremental=false: [unrelated fail], passes=false
+[Unrelated] incremental=true: [unrelated fail], passes=false
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for procs in [["P", "Unrelated"], ["P"], ["Unrelated"]] do
+    for incremental in [false, true] do
+      let options := { Core.VerifyOptions.quiet with
+        incremental, proceduresToVerify := some procs }
+      let rs ← Core.verify cseSharedCallPgm (options := options)
+      let verdicts := rs.toList.map fun r =>
+        s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"
+      IO.println s!"{procs} incremental={incremental}: {verdicts}, passes={rs.all (·.isSuccess)}"
+
+/-! A run of `P` alone keeps the termination check of a recursive function `g` that a kept goal's
+query can see, and only those. In `measure`, `P` calls the recursive `f`, whose measure calls `g`:
+`f`'s termination checks are kept and mention `g`, so `g_terminates_0` is kept too. In
+`precondition`, `g` appears only in the precondition of `f`, which `h` calls. Precondition
+elimination turns that precondition into a lemma of `h`, which a run of `P` does
+not check, and no kept goal's query mentions `g`, so no check of `g` is kept. Per obligation and
+under `--incremental` alike. -/
+
+def reachedThroughPreconditionPgm :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function g (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(g(MyNat..pred(n)), 1)
+};
+function f(x : int) : int
+  requires g(Zero()) == 0;
+{ x }
+function h(x : int) : int
+{ f(x) }
+procedure P(x : int)
+{
+  check [p]: h(x) == x;
+};
+#end
+
+def reachedThroughMeasurePgm :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function g (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then 0 else int.add(g(MyNat..pred(n)), 1)
+};
+rec function f (n : MyNat) : int
+  decreases g(n)
+{
+  if MyNat..isZero(n) then 0 else f(MyNat..pred(n))
+};
+procedure P()
+{
+  check [p]: f(Zero()) == 0;
+};
+#end
+
+/--
+info: precondition incremental=false: [p pass]
+precondition incremental=true: [p pass]
+measure incremental=false: [g_terminates_0 pass, f_terminates_0 unknown, f_terminates_1 pass, p pass]
+measure incremental=true: [g_terminates_0 pass, f_terminates_0 unknown, f_terminates_1 pass, p pass]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (name, pgm) in [("precondition", reachedThroughPreconditionPgm),
+      ("measure", reachedThroughMeasurePgm)] do
+    for incremental in [false, true] do
+      let options := { Core.VerifyOptions.quiet with
+        incremental, proceduresToVerify := some ["P"] }
+      let rs ← Core.verify pgm (options := options)
+      IO.println s!"{name} incremental={incremental}: {rs.toList.map fun r =>
+        s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"}"
+
+/-! A recursive function that only an axiom mentions. `h` does not terminate: its definition
+`h(Nil()) == h(Nil()) + 1` is contradictory, and `ax_h` names `h(Nil())`, so every goal of the
+program holds, `q_false` included. `Q` mentions no function, yet a run of `Q` alone is verified
+against `ax_h`, so it keeps `h_terminates_0`, which fails to prove and keeps the run from
+passing. Without it, the run would pass on `q_false`. -/
+
+def reachedThroughAxiomPgm :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then int.add(h(xs), 1) else 0
+};
+axiom [ax_h]: int.ge(h(Nil()), 0);
+procedure Q(z : int)
+{
+  check [q_true]: int.le(z, z);
+  check [q_false]: int.lt(z, z);
+};
+#end
+
+/--
+info: [Q] incremental=false: [h_terminates_0 unknown, q_true pass, q_false pass], passes=false
+[Q] incremental=true: [h_terminates_0 unknown, q_true pass, q_false pass], passes=false
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for incremental in [false, true] do
+    let options := { Core.VerifyOptions.quiet with
+      incremental, proceduresToVerify := some ["Q"] }
+    let rs ← Core.verify reachedThroughAxiomPgm (options := options)
+    let verdicts := rs.toList.map fun r =>
+      s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"
+    IO.println s!"[Q] incremental={incremental}: {verdicts}, passes={rs.all (·.isSuccess)}"
+
+/-! A recursive function that only a procedure's precondition mentions. `bad` does not terminate,
+and `P`'s precondition `bad(Zero()) == 0` is assumed on entry, so with `bad`'s contradictory
+definition `pf` holds. A run of `P` alone keeps `bad_terminates_0`, so it fails; on mainline it
+passed. -/
+
+def reachedThroughRequiresPgm :=
+#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+rec function bad (@[cases] n : MyNat) : int
+{
+  if MyNat..isZero(n) then int.add(bad(n), 1) else 0
+};
+procedure P(z : int)
+spec { requires [rq]: bad(Zero()) == 0; }
+{
+  check [pf]: int.lt(z, z);
+};
+#end
+
+/--
+info: [P] incremental=false: [bad_terminates_0 unknown, pf pass], passes=false
+[P] incremental=true: [bad_terminates_0 unknown, pf pass], passes=false
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for incremental in [false, true] do
+    let options := { Core.VerifyOptions.quiet with
+      incremental, proceduresToVerify := some ["P"] }
+    let rs ← Core.verify reachedThroughRequiresPgm (options := options)
+    let verdicts := rs.toList.map fun r =>
+      s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"
+    IO.println s!"[P] incremental={incremental}: {verdicts}, passes={rs.all (·.isSuccess)}"
 
 /-! A monomorphic function `f` calls the polymorphic `g` of its block at type
 `int`, and uses the result as a list of integers. In `f`'s lemmas, `g` becomes

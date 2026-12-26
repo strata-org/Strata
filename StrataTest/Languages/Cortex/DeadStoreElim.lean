@@ -184,7 +184,7 @@ b0:
   o.Box.val := x  @6
   t := o.Box.val  @7
   c := o instanceof Box  @8
-  assert positive: int.gt(x, 0)  @9
+  check positive: int.gt(x, 0)  @9
   assume positive: int.gt(x, 0)  @10
   finish  @11
 procedure id(a: int) returns (r: int)

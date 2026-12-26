@@ -129,7 +129,7 @@ example (Γ : TContext Unit) (h : FuncHasTypeExact C Γ
     have a measure. -/
 example (Γ : TContext Unit) (h : FuncHasTypeExact C Γ
     { name := ⟨"f", ()⟩, inputs := [(⟨"x", ()⟩, .int)], output := .int,
-      measure := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some .int)) }) : False := by
+      measure := some (.read Core.coreLoc ⟨"x", ()⟩ (some .int)) }) : False := by
   have hnone := h.measureOnlyRecursive rfl
   simp at hnone
 
@@ -143,14 +143,14 @@ example (h : FuncWellTyped C default
         (.op Core.coreLoc ⟨"Sequence.empty", ()⟩ (some (.tcons "Sequence" [.ftvar "$__ty0"])))) }) :
     False := by
   have hscoped := h.annotsScoped
-  simp [Strata.DL.Util.Func.exprs, annotTyVars, exprAnnotTys, LMonoTy.freeVars,
+  simp [Strata.DL.Util.Func.exprs, annotTyVars, LMonoTy.freeVars,
     LMonoTys.freeVars] at hscoped
 
 /-- The recursive `f(b : bool) : int decreases b` is not well-typed: a measure has type `int` or
     a datatype, and `bool` is neither. -/
 example (h : FuncWellTyped C default
     { name := ⟨"f", ()⟩, isRecursive := true, inputs := [(⟨"b", ()⟩, .bool)], output := .int,
-      measure := some (.fvar Core.coreLoc ⟨"b", ()⟩ (some .bool)) }) : False := by
+      measure := some (.read Core.coreLoc ⟨"b", ()⟩ (some .bool)) }) : False := by
   obtain ⟨ty, hmem, hint | ⟨n, args, hcompat, hdt, -⟩⟩ := h.measureTyped _ rfl
   · obtain ⟨hA, -⟩ := hint
     generalize hint : LMonoTy.int = t at hA
@@ -348,33 +348,24 @@ example (P : Program) (md : Imperative.MetaData Expression) (C' : LContext CoreL
     simp only [C, knownAAbsent] at hlookup
     exact absurd hlookup (by decide)
 
-/-- `type $__tyA := int`. -/
-private abbrev reservedSyn : TypeSynonym := { name := "$__tyA", typeArgs := [], type := .int }
-
-/-- The name conditions on declarations accept `type $__tyA := int`: a type synonym may be
-    named with a reserved prefix. -/
-example (P : Program) (md : Imperative.MetaData Expression) :
-    DeclNamesWF P (.type (.syn reservedSyn) md) :=
-  trivial
-
 /-! ### Binder annotations -/
 
 /-- `forall x : Foo :: e` has no type: `Foo` is not a registered type. -/
-example (m : CoreLParams.Metadata) (tr e : LExpr CoreLParams.mono) (ty : LTy) :
+example (m : CoreLParams.Metadata) (tr e : Core.CoreExpr) (ty : LTy) :
     ¬ LExpr.HasType C {} (.quant m .all "x" (some (.tcons "Foo" [])) tr e) ty := by
   intro h
   obtain ⟨r, hr⟩ := (LExpr.HasType.annot_valid_eq_left h).2.1 _ _ _ _ _ _ rfl
   exact foo_not_valid r hr
 
 /-- `forall x : Map int :: e` has no type: `Map` takes two arguments. -/
-example (m : CoreLParams.Metadata) (tr e : LExpr CoreLParams.mono) (ty : LTy) :
+example (m : CoreLParams.Metadata) (tr e : Core.CoreExpr) (ty : LTy) :
     ¬ LExpr.HasType C {} (.quant m .all "x" (some (.tcons "Map" [.int])) tr e) ty := by
   intro h
   obtain ⟨r, hsrc⟩ := (LExpr.HasType.annot_valid_eq_left h).2.1 _ _ _ _ _ _ rfl
   exact mapInt_not_valid r hsrc
 
 /-- `(λx:Foo. e1) == (λy:Foo. e2)` has no type: `Foo` is not a registered type. -/
-example (m m1 m2 : CoreLParams.Metadata) (e1 e2 : LExpr CoreLParams.mono) (ty : LTy) :
+example (m m1 m2 : CoreLParams.Metadata) (e1 e2 : Core.CoreExpr) (ty : LTy) :
     ¬ LExpr.HasType C {}
       (.eq m (.abs m1 "x" (some (.tcons "Foo" [])) e1) (.abs m2 "y" (some (.tcons "Foo" [])) e2))
       ty := by
@@ -399,7 +390,7 @@ example (ts : TypeScopes) (m : CoreLParams.Metadata) :
         (.const m (.boolConst true)))
       .bool := by
   intro h
-  have hk := h.2.1.binder (.tcons "Foo" []) (by simp [LExpr.binderAnnotations])
+  have hk := h.2.1.binder (.tcons "Foo" []) (by simp)
   simp [LMonoTy.knownInstance, LMonoTys.knownInstances, KnownTypes.contains,
     Identifiers.contains, C, knownFooAbsent] at hk
 
@@ -408,7 +399,7 @@ example (ts : TypeScopes) (m : CoreLParams.Metadata) :
 example (ts : TypeScopes) (m : CoreLParams.Metadata) (mty : LMonoTy) :
     ¬ ExprWellTyped C ts (.op m ⟨"Int.Neg", ()⟩ (some (.tcons "Foo" []))) mty := by
   intro h
-  have hk := h.2.1.op ⟨"Int.Neg", ()⟩ (.tcons "Foo" []) (by simp [LExpr.opAnnots])
+  have hk := h.2.1.op ⟨"Int.Neg", ()⟩ (.tcons "Foo" []) (by simp)
   simp [LMonoTy.knownInstance, LMonoTys.knownInstances, KnownTypes.contains,
     Identifiers.contains, C, knownFooAbsent] at hk
 
@@ -418,34 +409,36 @@ example (ts : TypeScopes) (m : CoreLParams.Metadata) :
       (.quant m .all "x" (some .int) (.const m (.boolConst true))
         (.const m (.boolConst true)))
       .bool := by
-  refine ⟨.quant (.const rfl) (.const rfl), ⟨?_, by simp [LExpr.opAnnots]⟩, ⟨?_, ?_, ?_, ?_⟩⟩
+  refine ⟨.quant (.const rfl) (.const rfl), ⟨?_, by simp⟩, ⟨?_, ?_, ?_, ?_⟩⟩
   · intro t ht
-    simp only [LExpr.binderAnnotations, Option.toList, List.cons_append, List.nil_append,
+    simp only [LExpr.binderAnnotations_const, LExpr.binderAnnotations_quant, Option.toList, List.cons_append, List.nil_append,
       List.mem_cons, List.not_mem_nil, or_false] at ht
     subst ht
     simp [LMonoTy.knownInstance, LMonoTys.knownInstances, KnownTypes.contains,
       Identifiers.contains, KnownType.arity, C, knownIntArity]
   · intro x ann hx
-    simp [LExpr.freeVars] at hx
+    simp [] at hx
   · intro o ty ho
-    simp [LExpr.opAnnots] at ho
+    simp [] at ho
   · intro o ho
-    simp [LExpr.getOps] at ho
+    simp at ho
   · intro c hc
-    simp only [LExpr.getConsts, List.mem_append, List.mem_singleton, or_self] at hc
+    simp only [LExpr.getConsts.eq_6, LExpr.getConsts.eq_1, List.cons_append, List.nil_append,
+      List.mem_cons, List.not_mem_nil, or_false, or_self] at hc
     subst hc
     rfl
 
 /-- A datatype value is not well-typed in a context with no functions, in any scope, at any type:
     its operator `Foo.mk` names no constructor of the context. -/
 example (ts : TypeScopes) (m : CoreLParams.Metadata) (mty : LMonoTy) :
-    ¬ ExprWellTyped { C with functions := Lambda.Factory.default } ts
+    ¬ ExprWellTyped { C with functions := Lambda.FactoryG.default } ts
       (.const m (.dataConst "Foo.mk" [] (.tcons "Foo" []) ⟨[]⟩)) mty := by
   intro h
   have hc := h.2.2.ctorsKnown (.dataConst "Foo.mk" [] (.tcons "Foo" []) ⟨[]⟩)
-    (by simp [LExpr.getConsts])
-  simp [LConst.ctorsIn, Factory.isGroundConstr, Lambda.Factory.getElem?_eq_find?,
-    Lambda.Factory.default] at hc
+    (by simp)
+  simp only [LConst.ctorsIn, FactoryG.isGroundConstr] at hc
+  rw [Lambda.FactoryG.getElem?_eq_find?] at hc
+  simp [Lambda.FactoryG.default] at hc
 
 /-- A datatype value is not well-typed when its operator names a function of the context that is
     no constructor: `ctorsKnown` asks for a constructor, not just a function of that name (as
@@ -455,8 +448,8 @@ example (C : LContext CoreLParams) (ts : TypeScopes) (m : CoreLParams.Metadata) 
     (hf : C.functions[n]? = some f) (hnc : f.isConstr = false) :
     ¬ ExprWellTyped C ts (.const m (.dataConst n as s ⟨es⟩)) mty := by
   intro h
-  have hc := h.2.2.ctorsKnown (.dataConst n as s ⟨es⟩) (by simp [LExpr.getConsts])
-  simp [LConst.ctorsIn, Factory.isGroundConstr, hf, hnc] at hc
+  have hc := h.2.2.ctorsKnown (.dataConst n as s ⟨es⟩) (by simp)
+  simp [LConst.ctorsIn, FactoryG.isGroundConstr, hf, hnc] at hc
 
 /-- A datatype value is not well-typed when its operator names a constructor of the context at
     another output sort: `ctorsKnown` checks the signature. -/
@@ -465,8 +458,8 @@ example (C : LContext CoreLParams) (ts : TypeScopes) (m : CoreLParams.Metadata) 
     (hf : C.functions[n]? = some f) (hout : f.output ≠ s.toMonoTy) :
     ¬ ExprWellTyped C ts (.const m (.dataConst n as s ⟨es⟩)) mty := by
   intro h
-  have hc := h.2.2.ctorsKnown (.dataConst n as s ⟨es⟩) (by simp [LExpr.getConsts])
-  simp [LConst.ctorsIn, Factory.isGroundConstr, hf, hout] at hc
+  have hc := h.2.2.ctorsKnown (.dataConst n as s ⟨es⟩) (by simp)
+  simp [LConst.ctorsIn, FactoryG.isGroundConstr, hf, hout] at hc
 
 /-! ### Variable declarations -/
 
@@ -563,7 +556,7 @@ private theorem yFind : Γy.types.find? yId = some (.forAll [] .int) := by
 
 /-- `(y : ann) == 0`. -/
 private def yEqZero (m : CoreLParams.Metadata) (ann : LMonoTy) : Expression.Expr :=
-  .eq m (.fvar m yId (some ann)) (.intConst m 0)
+  .eq m (.read m yId (some ann)) (.intConst m 0)
 
 /-- No expression with a `$__ty0` binder annotation meets an admissibility requirement that
     rejects `$__ty0`. -/
@@ -585,7 +578,7 @@ private theorem assert_reserved_fvarAnnot_rejected (v : TyIdentifier)
   intro h
   cases h with
   | assert _ _ _ _ _ hann _ _ =>
-    obtain ⟨r, hr⟩ := hann.1 (.ftvar v) (by simp [yEqZero, LExpr.fvarAnnotations])
+    obtain ⟨r, hr⟩ := hann.1 (.ftvar v) (by simp [yEqZero])
     obtain ⟨hres, htype⟩ := hr
     cases hres
     cases htype with
@@ -615,19 +608,19 @@ example (Γ Γ' : TContext Unit) (Δ' : WrittenEnv) (m : CoreLParams.Metadata) (
   intro h
   cases h with
   | assert _ _ _ _ _ hann _ _ =>
-    exact ty0_binder_rejected hann.2 (by simp [LExpr.binderAnnotations]) (by decide)
+    exact ty0_binder_rejected hann.2 (by simp []) (by decide)
 
 /-- `if ((λ (x : $__ty0). x) true) {} else {}` is rejected by the typechecker spec: its
     condition's binder annotation names the generator name `$__ty0`. -/
-example (P : Program) (Γ Δ : TContext Unit) (L : List String) (C' : LContext CoreLParams)
+example (P : Program) (Γ Δ : TContext Unit) (L : List String)
     (m : CoreLParams.Metadata) (md : Imperative.MetaData Expression) :
     ¬ StatementHasType P C Γ (fun _ => none) L
       (.ite (.det (.app m (.abs m "x" (some (.ftvar "$__ty0")) (.bvar m 0)) (.boolConst m true)))
-        [] [] md) C' Δ (fun _ => none) := by
+        [] [] md) Δ (fun _ => none) := by
   intro h
   cases h with
-  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hann _ _ _ _ =>
-    exact ty0_binder_rejected hann.2 (by simp [LExpr.binderAnnotations]) (by decide)
+  | ite_det _ _ _ _ _ _ _ _ _ _ _ _ _ hann _ _ _ _ =>
+    exact ty0_binder_rejected hann.2 (by simp []) (by decide)
 
 /-- `int` is a registered type name. -/
 private theorem int_containsName : C.knownTypes.containsName "int" := by
@@ -671,13 +664,13 @@ private theorem assert_yEqZero_derivable (Δ : WrittenEnv) (m : CoreLParams.Meta
       (.tvar_annotated Γy m yId (.forAll [] .int) .int [] ann' yFind rfl
         (openFull_forAll_nil .int []) hcompat)
       (.tint_const Γy m 0 int_containsName)
-  · refine ⟨fun t ht => ?_, fun t ht => by simp [yEqZero, LExpr.binderAnnotations] at ht⟩
-    simp only [yEqZero, LExpr.fvarAnnotations, Option.toList, List.append_nil,
+  · refine ⟨fun t ht => ?_, fun t ht => by simp [yEqZero, LExpr.intConst] at ht⟩
+    simp only [LocShape.children_identifier, List.flatMap_nil, yEqZero, LExpr.intConst, LExpr.fvarAnnotations_const, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, Option.toList, List.append_nil,
       List.mem_singleton] at ht
     subst ht
     exact hvalid
   · intro t ht v hv
-    simp only [yEqZero, LExpr.fvarAnnotations, LExpr.binderAnnotations, Option.toList,
+    simp only [LocShape.children_identifier, List.flatMap_nil, yEqZero, LExpr.intConst, LExpr.fvarAnnotations_const, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, LExpr.binderAnnotations_const, LExpr.binderAnnotations_read, LExpr.binderAnnotations_eq, Option.toList,
       List.append_nil, List.mem_singleton] at ht
     subst ht
     exact hscope v hv
@@ -730,7 +723,7 @@ example (P : Program) (Γ : TContext Unit) : ¬ ProcHasType P C Γ (yProc (.ftva
   obtain ⟨p', hv, h⟩ := h
   obtain rfl := ProcAlphaVariant.eq_self_of_allowed (fun _ h => absurd h List.not_mem_nil) hv
   obtain ⟨r, hr⟩ := (h.preconditionsAnnots _ (yPre_mem _)).1 (.ftvar "$__ty0")
-    (by simp [yPre, yEqZero, LExpr.fvarAnnotations])
+    (by simp [yPre, yEqZero])
   obtain ⟨hres, htype⟩ := hr
   cases hres
   cases htype with
@@ -744,11 +737,11 @@ example (Γ : TContext Unit) (hal : Γ.aliases = []) :
   intro c hc
   simp only [yProc, ListMap.values, List.mem_singleton] at hc
   subst hc
-  refine ⟨?_, fun t ht => by simp [yPre, yEqZero, LExpr.binderAnnotations] at ht⟩
+  refine ⟨?_, fun t ht => by simp [yPre, yEqZero, LExpr.intConst] at ht⟩
   change FVarAnnotsWF C TyVarAdmissibility.notGeneratedOrRigid Γ.aliases _
   rw [hal]
   intro t ht
-  simp only [yPre, yEqZero, LExpr.fvarAnnotations, Option.toList, List.append_nil,
+  simp only [LocShape.children_identifier, List.flatMap_nil, yPre, yEqZero, LExpr.intConst, LExpr.fvarAnnotations_const, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, Option.toList, List.append_nil,
     List.mem_singleton] at ht
   subst ht
   exact ⟨_, int_valid_notGeneratedOrRigid⟩
@@ -756,8 +749,8 @@ example (Γ : TContext Unit) (hal : Γ.aliases = []) :
 /-- A top-level function `f(u : int) : bool` with body `(u : ann) == u`. -/
 private def fFunc (ann : LMonoTy) : Function :=
   { name := ⟨"f", ()⟩, typeArgs := [], inputs := [(⟨"u", ()⟩, .int)], output := .bool,
-    body := some (.eq Core.coreLoc (.fvar Core.coreLoc ⟨"u", ()⟩ (some ann))
-                  (.fvar Core.coreLoc ⟨"u", ()⟩ none)) }
+    body := some (.eq Core.coreLoc (.read Core.coreLoc ⟨"u", ()⟩ (some ann))
+                  (.read Core.coreLoc ⟨"u", ()⟩ none)) }
 
 /-- Declaring `fFunc ($__ty0)` at the top level is rejected by the typechecker spec: its
     body writes the generator name `$__ty0` on a free variable. -/
@@ -773,7 +766,7 @@ example (P : Program) (C' : LContext CoreLParams) (Γ Γ' : TContext Unit)
       intro b hb
       simp [Strata.DL.Util.Func.exprs, hb]
     obtain ⟨r, hr⟩ := (hf.writtenAnnotsOk _ (hbody _ rfl)).1 (.ftvar "$__ty0")
-      (by simp [LExpr.fvarAnnotations])
+      (by simp [])
     obtain ⟨hres, htype⟩ := hr
     cases hres
     cases htype with
@@ -818,15 +811,15 @@ example (Γ : TContext Unit) :
   simp only [Strata.DL.Util.Func.exprs, fFunc, Option.toList, List.append_nil, List.map_nil,
     List.mem_singleton] at hb
   subst hb
-  refine ⟨fun t ht => ?_, fun t ht => by simp [LExpr.binderAnnotations] at ht⟩
-  simp only [LExpr.fvarAnnotations, Option.toList, List.append_nil, List.mem_singleton] at ht
+  refine ⟨fun t ht => ?_, fun t ht => by simp [] at ht⟩
+  simp only [LocShape.children_identifier, List.flatMap_nil, LExpr.fvarAnnotations_read, LExpr.fvarAnnotations_eq, Option.toList, List.append_nil, List.mem_singleton] at ht
   subst ht
   exact ⟨_, SourceTyResolves.ftvar, ResolvedTyWF.ftvar (by decide)⟩
 
 /-- A recursive `f(x : int) : int` whose bare measure `x` is annotated at `ann`. -/
 private def gFunc (ann : LMonoTy) : Function :=
   { name := ⟨"f", ()⟩, isRecursive := true, inputs := [(⟨"x", ()⟩, .int)], output := .int,
-    measure := some (.fvar Core.coreLoc ⟨"x", ()⟩ (some ann)) }
+    measure := some (.read Core.coreLoc ⟨"x", ()⟩ (some ann)) }
 
 /-- A recursive block declaring `gFunc ($__ty0)` is rejected by the typechecker spec: its
     bare measure is annotated with the generator name `$__ty0`. -/
@@ -843,7 +836,7 @@ example (P : Program) (C' : LContext CoreLParams) (Γ Γ' : TContext Unit)
       intro m hm
       simp [Strata.DL.Util.Func.exprs, hm]
     obtain ⟨r, hr⟩ := ((hfs _ hf').writtenAnnotsOk _ (hmeasure _ rfl)).1
-      (.ftvar "$__ty0") (by simp [LExpr.fvarAnnotations])
+      (.ftvar "$__ty0") (by simp [])
     obtain ⟨hres, htype⟩ := hr
     cases hres
     cases htype with
@@ -860,7 +853,7 @@ example (P : Program) (C' : LContext CoreLParams) (Γ Γ' : TContext Unit)
   intro h
   cases h with
   | ax _ _ _ _ hann =>
-    exact ty0_binder_rejected hann.2 (by simp [LExpr.binderAnnotations]) (by decide)
+    exact ty0_binder_rejected hann.2 (by simp []) (by decide)
 
 /-! ### Names, type parameters, stored annotations and recursion marks of top-level declarations -/
 
@@ -875,7 +868,7 @@ example (P : Program) (C' : LContext CoreLParams) (ts : TypeScopes)
   intro h
   cases h with
   | ax _ _ _ _ hscoped =>
-    simp [annotTyVars, exprAnnotTys, LMonoTy.freeVars] at hscoped
+    simp [annotTyVars, LMonoTy.freeVars] at hscoped
 
 /-- The lemma `L<a, a>: true` is rejected: its type parameters repeat. -/
 example (P : Program) (C' : LContext CoreLParams)

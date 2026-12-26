@@ -80,7 +80,7 @@ end WPRewriteLoop
     procedure bodies, so function bodies and axioms keep their redexes, and `--vcgen wp` runs
     `betaReducePipelinePhase` after it.  Each component keeps the facts listed in `preserves`. -/
 def wpRewriteLoopPipelinePhase
-    (moreFns : @Lambda.Factory CoreLParams := Lambda.Factory.default) : PipelinePhase :=
+    (moreFns : @Lambda.Factory CoreLParams := Lambda.FactoryG.default) : PipelinePhase :=
   modelPreservingPipelinePhase "wpLoop" (maintainsIdentPrefixes := true)
     (fun program => do
       let fac ← Transform.liftDiag (wpFactory moreFns program)

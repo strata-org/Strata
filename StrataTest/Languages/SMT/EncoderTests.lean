@@ -424,3 +424,122 @@ private def runAbstractEncoder (initNames : Std.HashSet String)
     | (.error e, _) => toString e
 
 end Strata.SMT.Encoder.AbstractEncoderTests
+
+/-! ## Bound variables spelled like names the encoder made up
+
+A quantifier binder or a `define-fun` formal spelled like a name the encoder made up (a
+defined function's `f.N`, or a disambiguated `x@1`), a declared constructor or selector, or a
+solver symbol (`true`, `select`) would capture that name in its scope, so the encoder renames
+the bound variable (`EncoderState.bindName`). Names the encoder makes up inside a scope avoid
+the bound variables in it (`EncoderState.uniquify`). -/
+
+meta section
+
+namespace Strata.SMT.Encoder.BoundNameTests
+
+open Strata.SMT
+open Strata.SMT.TestUtils
+
+private def cFn : IF := { id := "c", args := [], out := .int, body := .prim (.int 1) }
+private def callC : Term := .app (.uf cFn.toUF) [] .int
+private def eqT (a b : Term) : Term := .app .eq [a, b] .bool
+private def iv (x : String) : Term := .var ⟨x, .int⟩
+
+/-- The SMT-LIB text `act` emits after `c` is defined (as `f.0`). -/
+private def emitAfterC (act : EncoderM Unit) : IO String := do
+  let ((), text, _) ← recordSolverEncoding ((do
+    let _ ← encodeFunctionDef cFn
+    act).run EncoderState.init <&> (·.1))
+  return text
+
+-- A formal spelled `f.0` is renamed: the body's call to `c` still reads `f.0`.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n; h\n(define-fun f.1 ((f.b0 Int)) Int f.0)\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let h : IF := { id := "h", args := [⟨"f.0", .int⟩], out := .int, body := callC }
+  let _ ← encodeFunctionDef h
+
+-- A quantifier binder spelled `f.0` is renamed, in the body and in the trigger.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n(assert (forall ((f.b0 Int)) (! (= f.0 f.b0) :pattern (f.b0))))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let t ← encodeTerm (.quant .all [⟨"f.0", .int⟩] [[iv "f.0"]] (eqT callC (iv "f.0")))
+  Solver.assert t
+
+-- Nested binders both spelled `f.0`: each is renamed apart, and the inner one shadows the outer.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n(assert (forall ((f.b0 Int)) (and (= f.b0 f.b0) (forall ((f.b1 Int)) (= f.0 f.b1)))))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let inner : Term := .quant .all [⟨"f.0", .int⟩] [] (eqT callC (iv "f.0"))
+  let t ← encodeTerm
+    (.quant .all [⟨"f.0", .int⟩] [] (.app .and [eqT (iv "f.0") (iv "f.0"), inner] .bool))
+  Solver.assert t
+
+-- Under an outer renamed `f.0`, an inner binder `x` keeps its name and the outer binder stays
+-- renamed in the inner scope.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n(assert (forall ((f.b0 Int)) (exists ((x Int)) (= x f.b0))))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let inner : Term := .quant .exist [⟨"x", .int⟩] [] (eqT (iv "x") (iv "f.0"))
+  let t ← encodeTerm (.quant .all [⟨"f.0", .int⟩] [] inner)
+  Solver.assert t
+
+-- A recursive function's formal spelled `f.0` is renamed in its `define-fun-rec`.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n; r\n(define-fun-rec f.1 ((f.b0 Int)) Int (ite (= f.b0 0) f.0 (f.1 (- f.b0 1))))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let rUF : UF := { id := "r", args := [.int], out := .int }
+  let r : IF := { id := "r", args := [⟨"f.0", .int⟩], out := .int, isRec := true,
+                  body := .app .ite [eqT (iv "f.0") (.prim (.int 0)), callC,
+                    .app (.uf rUF) [.app .sub [iv "f.0", .prim (.int 1)] .int] .int] .int }
+  let _ ← encodeFunctionDef r
+
+-- A UF first declared inside the scope of a binder spelled like it is named apart from it.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n; g\n(declare-const g@1 Int)\n(assert (forall ((g Int)) (= g g@1)))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let g : UF := { id := "g", args := [], out := .int }
+  let t ← encodeTerm (.quant .all [⟨"g", .int⟩] [] (eqT (iv "g") (.app (.uf g) [] .int)))
+  Solver.assert t
+
+-- A binder spelled like a disambiguated name (`set.member` is a solver symbol, so the UF
+-- becomes `set.member@1`) is renamed.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n; set.member\n(declare-const set.member@1 Int)\n(assert (forall ((f.b0 Int)) (= f.b0 set.member@1)))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let sm : UF := { id := "set.member", args := [], out := .int }
+  let _ ← encodeUF sm
+  let t ← encodeTerm (.quant .all [⟨"set.member@1", .int⟩]
+    [] (eqT (iv "set.member@1") (.app (.uf sm) [] .int)))
+  Solver.assert t
+
+-- A binder spelled like a reserved keyword (`true`, `select`) is renamed.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n(assert (forall ((f.b0 Bool)) (= f.b0 true)))\n(assert (forall ((f.b1 Int)) (= f.0 f.b1)))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let t ← encodeTerm (.quant .all [⟨"true", .bool⟩] []
+    (.app .eq [.var ⟨"true", .bool⟩, .prim (.bool true)] .bool))
+  Solver.assert t
+  let t ← encodeTerm (.quant .all [⟨"select", .int⟩] [] (eqT callC (iv "select")))
+  Solver.assert t
+
+-- A binder spelled like a constructor declared to the solver (`initWithNames`) is renamed.
+/-- info: "(assert (forall ((f.b0 Int)) (= f.b0 0)))\n" -/
+#guard_msgs in
+#eval do
+  let ((), text, _) ← recordSolverEncoding ((do
+    let t ← encodeTerm (.quant .all [⟨"MkBox", .int⟩] [] (eqT (iv "MkBox") (.prim (.int 0))))
+    Solver.assert t).run (EncoderState.initWithNames (Std.HashSet.ofList ["Box", "MkBox"]))
+      <&> (·.1))
+  return text
+
+-- An ordinary binder keeps its name.
+/-- info: "; c\n(define-fun f.0 () Int 1)\n(assert (forall ((x Int)) (= f.0 x)))\n" -/
+#guard_msgs in
+#eval emitAfterC do
+  let t ← encodeTerm (.quant .all [⟨"x", .int⟩] [] (eqT callC (iv "x")))
+  Solver.assert t
+
+end Strata.SMT.Encoder.BoundNameTests
+
+end

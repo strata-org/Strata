@@ -231,16 +231,17 @@ function |$__mono#Sequence.select!#int|(t : Sequence int, i : int) : int { 7 }
 procedure P()
 {
   assume [len]: Sequence.length(s) == 2;
-  assert [selectLike]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==>
+  check [selectLike]: forall i : int :: (int.le(0, i) && int.lt(i, Sequence.length(s))) ==>
     |$__mono#Sequence.select!#int|(s, i) == Sequence.select!(s, i);
 };
 #end
 
-/-- The default order without monomorphization, then unrolling, as the unrolling tests run it. -/
+/-- The default order without monomorphization, then unrolling, as the unrolling tests run it:
+    `stringsToSmt`, which runs last, is left out, as no phase may follow it. -/
 private def unrollingWithoutMono : Option (Core.ValidatedPipeline Core.ProgramFactSet.empty) :=
   (Core.ValidatedPipeline.ofList
     (replaceMono ((Core.corePipelinePhases Core.VerifyOptions.quiet).filter
-        fun p => p.phase.name != "commonSubexprElim") assertNoPoly
+        fun p => p.phase.name != "commonSubexprElim" && p.phase.name != "stringsToSmt") assertNoPoly
       ++ [Core.passFunctionInlining, Core.passBetaReduce, Core.passUnrollBoundedQuantifiers,
           Core.passLambdaLift])
     ).toOption

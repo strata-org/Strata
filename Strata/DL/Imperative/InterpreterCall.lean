@@ -21,7 +21,7 @@ reference rule `Calls.EvalCmdExtE.call_sem`: `callEntryStore` is its `InitCallFr
 argument evaluation and `out` read its other `CallEntry` premises, the trailing
 `readVarList`/`bindPositional` pair its `CallExit`, and the callee's pre- and postconditions
 are **emitted** around the body run (never adjudicated), clause by clause: a non-`free` one as
-an assertion event, then every one as an assumption event (`rPreconditionEvents`,
+a check event, then every one as an assumption event (`rPreconditionEvents`,
 `rPostconditionEvents`).
 A call whose callee runs as its contract in the stepper's `CallMode` (an opaque callee under
 `CallMode.contract`, an abstract one under either mode) follows
@@ -56,6 +56,27 @@ variable {P : PureExpr}
     match InterpLang.boundedEval (P := P) fuel factory store expr with
     | some value => (evalBoundedList fuel factory store rest).map (value :: ·)
     | none => none
+
+/-- `evalBoundedList` through `InterpMeter.evalE`: evaluate the expressions in turn, each with
+    `evalE`, stopping at the first that does not reduce, then continue `k` with the values, or
+    with `none` if one does not reduce. -/
+@[expose] def evalListE [InterpLang P] {m : Type → Type} [InterpMeter P m] {α : Type}
+    (fuel : Nat) (factory : InterpLang.RFactory P) (store : RStore P) :
+    List P.Expr → (Option (List P.Expr) → m α) → m α
+  | [], k => k (some [])
+  | expr :: rest, k => InterpMeter.evalE (P := P) fuel factory store expr fun r => match r with
+    | some value => evalListE fuel factory store rest fun vs => k (vs.map (value :: ·))
+    | none => k none
+
+/-- Under the unmetered meter, `evalListE` continues with `evalBoundedList`'s result. -/
+@[simp] theorem evalListE_unmetered [InterpLang P] {m : Type → Type} {α : Type} (fuel : Nat)
+    (factory : InterpLang.RFactory P) (store : RStore P) (es : List P.Expr)
+    (k : Option (List P.Expr) → m α) :
+    evalListE (m := m) fuel factory store es k = k (evalBoundedList fuel factory store es) := by
+  induction es generalizing k with
+  | nil => rfl
+  | cons e es ih => cases h : InterpLang.boundedEval (P := P) fuel factory store e <;>
+      simp [evalListE, evalBoundedList, h, ih]
 
 /-- A point update of a store of any value type (runtime or semantic). -/
 @[expose] def storeUpdate [DecidableEq P.Ident] {V : Type _} (σ : P.Ident → Option V) (x : P.Ident)
@@ -122,7 +143,7 @@ omit [ProcedureTypeInstantiation P Hdr] in
 
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The runtime counterpart of `assertThenAssumeEvents`: each clause of `checks` at the runtime
-    snapshot `(rf, σ)`, a non-free one as a runtime assert event with metadata
+    snapshot `(rf, σ)`, a non-free one as a runtime check event with metadata
     `assertMd check.md`, then every one as a runtime assume event with metadata
     `assumeMd check.md`. -/
 @[expose] def rAssertThenAssumeEvents {RF : Type} (rf : RF) (σ : RStore P)
@@ -130,8 +151,8 @@ omit [ProcedureTypeInstantiation P Hdr] in
     List (REvent P RF) :=
   checks.toList.flatMap fun (label, check) =>
     (if check.attr = .Default then
-      [.assert { factory := rf, store := σ, label := label, expr := check.expr,
-                 metadata := assertMd check.md }]
+      [.check { factory := rf, store := σ, label := label, expr := check.expr,
+                metadata := assertMd check.md }]
     else []) ++
     [.assume { factory := rf, store := σ, label := label, expr := check.expr,
                metadata := assumeMd check.md }]
@@ -174,7 +195,8 @@ variable [HasBool P] [DecidableEq P.Expr] [InterpLang P] [HasFvar P]
     (`runAbstractCallee`), as it does for every callee its call mode runs as its contract
     (`CallMode.runsContract`). -/
 @[expose] def runCallee {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    {CmdT : Type} [CmdDefs P CmdT] (step : StepCmdM P CmdT m) (procName : String) (body : Body P CmdT)
+    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (step : StepCmdM P CmdT m) (procName : String)
+    (body : Body P CmdT)
     (fac : InterpLang.RFactory P) (fuel : Nat) (entryStore : RStore P) : m (RStore P) :=
   match body with
   | .structured ss _ => do
@@ -196,11 +218,11 @@ variable [HasBool P] [DecidableEq P.Expr] [InterpLang P] [HasFvar P]
     through `stepBaseCmdStore` at fuel `fuel` and factory `fac`: the executable counterpart of
     `Calls.HavocVars`. -/
 @[expose] def havocVarList {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (fuel : Nat) (fac : InterpLang.RFactory P) :
+    [MonadExcept StopReason m] [InterpMeter P m] (fuel : Nat) (fac : InterpLang.RFactory P) :
     List P.Ident → IStore P → m (IStore P)
   | [], st => pure st
   | name :: names, st => do
-    let st ← stepBaseCmdStore fuel fac st (.set name .nondet MetaData.empty)
+    let st ← stepBaseCmdStore fuel fac st (.set (P.ofIdent name) .nondet MetaData.empty)
     havocVarList fuel fac names st
 
 /-- The contract run of a call to a callee run as its contract, from its entry frame `entryStore` at the
@@ -209,7 +231,7 @@ variable [HasBool P] [DecidableEq P.Expr] [InterpLang P] [HasFvar P]
     that frame.  The executable counterpart of the `HavocVars` and `assumeEvents` premises of
     `EvalCmdExtE.call_abstract_sem`. -/
 @[expose] def runAbstractCallee {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (fuel : Nat) (fac : InterpLang.RFactory P)
+    [MonadExcept StopReason m] [InterpMeter P m] (fuel : Nat) (fac : InterpLang.RFactory P)
     (outputNames : List P.Ident) (post : ListMap String (Check P)) (entryStore : RStore P) :
     m (RStore P) := do
   let havocked ← havocVarList fuel fac outputNames (.ofStore entryStore)
@@ -242,7 +264,8 @@ inductive CmdView (P : PureExpr) [InterpLang P] (CmdT : Type) (Hdr : Type) [Deci
 
 omit [ProcedureTypeInstantiation P Hdr] in
 /-- The call protocol of a call of `procName` to `p` from `env` in mode `mode`, once its fuel and
-    call-depth budget are spent: evaluate the input arguments at fuel `fuel`, read the `out`
+    call-depth budget are spent: evaluate the input arguments at fuel `fuel` (`evalListE`), read
+    the `out`
     arguments, build the callee frame (`callEntryStore`), emit the precondition events
     (`rPreconditionEvents`: clause by clause, a non-free precondition with the call's site
     metadata, then every precondition as an assumption), run the body (`runCallee`) over `step`
@@ -254,7 +277,8 @@ omit [ProcedureTypeInstantiation P Hdr] in
     output formals of the entry frame and emits every postcondition as an assumption at the
     post-havoc frame. -/
 @[expose] def callBody {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    {CmdT : Type} [CmdDefs P CmdT] (mode : CallMode) (step : StepCmdM P CmdT m) (fuel fuel' : Nat)
+    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (mode : CallMode) (step : StepCmdM P CmdT m)
+    (fuel fuel' : Nat)
     (p : Procedure P CmdT Hdr) (env : IEnv P) (procName : String) (args : List (CallArg P))
     (md : MetaData P) : m (IConfig P CmdT) := do
   let inArgs := getInputExprs args
@@ -263,7 +287,8 @@ omit [ProcedureTypeInstantiation P Hdr] in
   let inputNames := ProcedureHeader.inputParams (P := P) p.header
   let outOnlyNames := outputOnlyParams (P := P) p.header
   let outputNames := ProcedureHeader.outputParams (P := P) p.header
-  let some inputVals := evalBoundedList fuel env.factory env.store.get inArgs
+  evalListE fuel env.factory env.store.get inArgs fun inputVals? => do
+  let some inputVals := inputVals?
     | throw .expressionDidNotEvaluate
   if inputVals.length ≠ inputNames.length then
     throw (.programCallInputArityMismatch procName)
@@ -300,7 +325,7 @@ omit [ProcedureTypeInstantiation P Hdr] in
     over the stepper `step` at the decremented budget and fuel. `step` takes a proof that the fuel
     decreased, so that `stepCmdWith` can pass itself. -/
 @[expose] def dispatchCall {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] {CmdT : Type} [CmdDefs P CmdT]
+    [MonadExcept StopReason m] [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT]
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (fuel depth : Nat)
     (step : (d k : Nat) → k < fuel → StepCmdM P CmdT m) (env : IEnv P) (procName : String)
     (args : List (CallArg P)) (md : MetaData P)
@@ -332,7 +357,7 @@ omit [ProcedureTypeInstantiation P Hdr] in
     in `Calls.typeInstantiatedCallee`.  An extension command that ends in a store becomes
     `.terminal` at that store. -/
 def stepCmdWith {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    {CmdT : Type} [CmdDefs P CmdT] (view : CmdT → CmdView P CmdT Hdr m)
+    [InterpMeter P m] {CmdT : Type} [CmdDefs P CmdT] (view : CmdT → CmdView P CmdT Hdr m)
     (around : CmdT → m (IConfig P CmdT) → m (IConfig P CmdT))
     (π : String → Option (Procedure P CmdT Hdr)) (mode : CallMode) (depth : Nat)
     (fuel : Nat) (env : IEnv P) (cmd : CmdT) : m (IConfig P CmdT) :=
@@ -355,14 +380,15 @@ termination_by fuel
 decreasing_by all_goals omega
 
 abbrev stepCmd {m : Type → Type} [Monad m] [InterpEffects P m] [MonadExcept StopReason m]
-    (π : String → Option (Procedure P (CmdExt P) Hdr)) (mode : CallMode) (depth : Nat)
+    [InterpMeter P m] (π : String → Option (Procedure P (CmdExt P) Hdr)) (mode : CallMode)
+    (depth : Nat)
     (fuel : Nat) (env : IEnv P) (cmd : CmdExt P) : m (IConfig P (CmdExt P)) :=
   stepCmdWith CmdExt.view (fun _ x => x) π mode depth fuel env cmd
 
 /-- The call-aware driver: `runInterp` over `stepCmd π mode maxCallDepth`, nesting at most
     `maxCallDepth` calls. -/
 @[expose] def runCallInterp {m : Type → Type} [Monad m] [InterpEffects P m]
-    [MonadExcept StopReason m] (π : String → Option (Procedure P (CmdExt P) Hdr))
+    [MonadExcept StopReason m] [InterpMeter P m] (π : String → Option (Procedure P (CmdExt P) Hdr))
     (mode : CallMode) (fuel : Nat) (cfg : IConfig P (CmdExt P))
     (maxCallDepth : Nat := defaultMaxCallDepth) : m (IConfig P (CmdExt P)) :=
   runInterp (stepCmd π mode maxCallDepth) fuel cfg
@@ -376,10 +402,10 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
 /-- The halting predicate: fire on the event matching the target obligation id
     (`label` and `md`) whose recorded condition evaluates, under the bounded
     evaluator, to the literal that witnesses the obligation, up to metadata
-    (`InterpLang.eqModuloMeta`): `ff` (a failing assertion) for an `.assert`, `tt` (a reached
-    cover) for a `.cover`. -/
+    (`InterpLang.eqModuloMeta`): `ff` (a failing assertion) for an `.assert` or a `.check`, `tt`
+    (a reached cover) for a `.cover`. -/
 @[expose] def assertFailureHalt (target : AssertId P) (fuel : Nat) : IEvent P → Bool
-  | .assert arg =>
+  | .assert arg | .check arg =>
       target.label == arg.label && decide (target.md = arg.metadata) &&
       (match InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr with
        | some v => InterpLang.eqModuloMeta v (HasBool.ff (P := P))
@@ -389,7 +415,7 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
       (match InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr with
        | some v => InterpLang.eqModuloMeta v (HasBool.tt (P := P))
        | none => false)
-  | _ => false
+  | .assume _ => false
 
 /-- Does `e` evaluate under the bounded evaluator at fuel `fuel`, with factory `factory` and
     store `store`, to the false literal, up to metadata (`InterpLang.eqModuloMeta`)? It is the
@@ -400,19 +426,19 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
   | some v => InterpLang.eqModuloMeta v (HasBool.ff (P := P))
   | none => false
 
-/-- Target-id match of an event (an `.assert`/`.cover` with the target's label and
+/-- Target-id match of an event (an `.assert`/`.check`/`.cover` with the target's label and
     metadata), with no evaluation of the condition. -/
 @[expose] def targetReached (target : AssertId P) : IEvent P → Bool
-  | .assert arg | .cover arg =>
+  | .assert arg | .check arg | .cover arg =>
       target.label == arg.label && decide (target.md = arg.metadata)
-  | _ => false
+  | .assume _ => false
 
 /-- Target-id match of a semantic event, with no evaluation of the condition: the semantic
     counterpart of `targetReached`. -/
 @[expose] def targetReachedE (target : AssertId P) : Event P → Bool
-  | .assert arg | .cover arg =>
+  | .assert arg | .check arg | .cover arg =>
       target.label == arg.label && decide (target.md = arg.metadata)
-  | _ => false
+  | .assume _ => false
 
 /-! ## Replay verdicts over the call-aware stepper -/
 
@@ -435,7 +461,8 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
         | some false => some (.assumptionFalseUnderReplay arg.label)
         | none => some .expressionWasNotBoolean
       | none => some .expressionDidNotEvaluate
-    | _ => if assertFailureHalt target fuel ev then some (.interrupted "target failure reached")
+    | .assert _ | .check _ | .cover _ =>
+      if assertFailureHalt target fuel ev then some (.interrupted "target failure reached")
       else none
 
 /-- Path-feasibility of a replay trace: every `.assume` event evaluates under the bounded
@@ -445,15 +472,21 @@ variable [HasBool P] [DecidableEq P.Expr] [DecidableEq P.Ident] [InterpLang P]
     (InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr).bind
       InterpLang.boolLit? = some true
 
+/-- Whether the condition of an assumption holds, from its value `r` (`none` when it does not
+    evaluate): `some b` when the value is the Boolean literal `b` (`InterpLang.boolLit?`), `none`
+    when it is not a Boolean literal or does not evaluate. -/
+@[expose] def assumeHolds? (r : Option P.Expr) : Option Bool :=
+  r.bind InterpLang.boolLit?
+
 /-- The decision procedure of `PathFeasible`: every `.assume` event of `evs` evaluates under
-    the bounded evaluator at fuel `fuel` to `tt` up to metadata (`InterpLang.boolLit?`). -/
+    the bounded evaluator at fuel `fuel` to `tt` up to metadata (`assumeHolds?`). -/
 @[expose] def PathFeasibleB (fuel : Nat) (evs : List (IEvent P)) : Bool :=
   evs.all fun ev =>
     match ev with
     | .assume arg =>
-      (InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr).bind
-        InterpLang.boolLit? == some true
-    | _ => true
+      assumeHolds? (InterpLang.boundedEval (P := P) fuel arg.factory arg.store arg.expr) ==
+        some true
+    | .assert _ | .check _ | .cover _ => true
 
 variable [HasOldIdent P] [HasFvar P]
   {Hdr : Type} [DecidableEq Hdr] [Inhabited Hdr] [ProcedureHeader P Hdr]

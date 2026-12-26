@@ -140,6 +140,14 @@ theorem Identifiers.addWithError_of_not_mem {IDMeta}
   simp only [Identifiers.addWithError, Std.HashMap.containsThenInsertIfNew_fst,
     Std.HashMap.containsThenInsertIfNew_snd, hc, Bool.false_eq_true, ite_false]
 
+/-- A successful registration adds a name the map did not hold. -/
+theorem Identifiers.addWithError_ok_not_mem {IDMeta}
+    {m m' : Identifiers IDMeta} {x : Identifier IDMeta} {f : Message}
+    (h : m.addWithError x f = .ok m') : x.name ∉ m := by
+  intro hmem
+  simp only [Identifiers.addWithError, Std.HashMap.containsThenInsertIfNew_fst,
+    Std.HashMap.contains_iff_mem.mpr hmem, reduceIte, reduceCtorEq] at h
+
 /-- A successful registration keeps every name the map held. -/
 theorem Identifiers.addWithError_mem_mono {IDMeta}
     {m m' : Identifiers IDMeta} {x : Identifier IDMeta} {f : Message}

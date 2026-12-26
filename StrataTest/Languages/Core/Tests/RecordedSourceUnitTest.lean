@@ -32,7 +32,7 @@ private def id (name : String) : CoreIdent := ⟨name, ()⟩
 private def setY : Statement :=
   .cmd (.cmd (.set (id "y") (.det (int 1)) md))
 private def assertTgt : Statement :=
-  .cmd (.cmd (.assert "tgt" (.eq default (v "y") (int 1)) md))
+  .cmd (.cmd (.check "tgt" (.eq default (v "y") (int 1)) md))
 
 /-- `P() { y := 1; assert tgt (y == 1); }`. -/
 private def procP : Procedure := {
@@ -68,7 +68,7 @@ private def renamingPhase (su : Target → Option String → List Statement) : P
 private def recordedUnitLengths (phases : List PipelinePhase) : IO (List Nat) := do
   let (_, _, links) ← (runTransformsWithBackLinks prog phases).toIO
     fun _ => IO.userError "pipeline failed"
-  pure <| links.map fun
+  pure <| (links ⟨Core.defaultLiftWorkBudget⟩).map fun
     | .linked _ su _ => (su (.assert { label := "tgt", md := md }) (some "P")).length
     | .linkedRenaming _ su _ _ => (su (.assert { label := "tgt", md := md }) (some "P")).length
     | .unavailable _ => 0

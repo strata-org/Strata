@@ -10,12 +10,13 @@ meta import Strata.Languages.Core.DDMTransform.Translate
 meta import Strata.Languages.Core.CFGSourceReplay
 meta import Strata.Transform.CFGLoopElim
 import StrataDDM.Integration.Lean.HashCommands
+meta import StrataTest.Languages.Core.Tests.LiftWorkBudgetTestUtils
 
 meta section
 
 /-! # Deciding CFG counterexamples by rerunning them
 
-`CFGSourceReplay.decideAt` reruns a source CFG procedure, bracketed with its contract
+`CFGSourceReplay.decideAtW` reruns a source CFG procedure, bracketed with its contract
 (`CFGSourceReplay.prepare`), from a seed (entry values and choices), and gives a claim only
 when that run fails the target. Each test writes the check (`SourceCheck`) itself. Loop
 invariants and precondition-elimination checks are decided by walks over the run. Each section
@@ -29,6 +30,8 @@ checks of its own kind. -/
 namespace Strata.Test.CFGSourceReplay
 
 open Strata _root_.Strata.Core
+
+local instance : _root_.Core.LiftWorkBudget := _root_.Core.testLiftWorkBudget
 
 private abbrev E := _root_.Core.Expression
 
@@ -47,6 +50,7 @@ private def mdOf (p : _root_.Core.Program) (n label : String) : Imperative.MetaD
     | .cfg cfg _ =>
       let g := _root_.Core.CFGLoopElim.bracketed q cfg
       ((_root_.Core.CFGSourceReplay.cmdsOf g).findSome? fun c => match c with
+        | .cmd (.check l _ md)
         | .cmd (.assert l _ md) => if l == label then some md else none
         | _ => none).getD .empty
     | _ => .empty
@@ -57,13 +61,14 @@ private def mdOf (p : _root_.Core.Program) (n label : String) : Imperative.MetaD
 private def decision (p : _root_.Core.Program) (n : String)
     (c : _root_.Core.CFGSourceReplay.SourceCheck) (entry : List (String × E.Expr))
     (oracle : List E.Expr := []) :
-    Option (Option (_root_.Core.CFGLift.CFGCex × Nat) × Option String) := do
+    Option (Option (_root_.Core.CFGLift.CFGCex × Nat) × Imperative.CexLift.UnconfirmedReason ×
+      Option String) := do
   let q ← procOf p n
   let (g, target) ← _root_.Core.CFGSourceReplay.prepare q c
   let F := _root_.Core.CFGSourceReplay.factoryFor p n
   let o ← _root_.Core.CFGSourceReplay.oracleOf F q { entry, oracle }
   let π := _root_.Core.CFGSourceReplay.tableOf (_root_.Core.CFGSourceReplay.procsOf p)
-  return _root_.Core.CFGSourceReplay.decideAt π F g target o
+  return _root_.Core.CFGSourceReplay.decideAtW π F g target o
 
 /-- Whether the seed gives a claim for the check `c` of procedure `n`: `none` when the
     check's target cannot be built. -/
@@ -90,7 +95,7 @@ spec { ensures [post]: (y != 3); }
 cfg entry {
   entry: { branch (int.gt(x, 0)) goto pos else goto neg; }
   pos: { y := x; goto done; }
-  neg: { y := 0; assert [pos]: int.gt(y, 0); goto done; }
+  neg: { y := 0; check [pos]: int.gt(y, 0); goto done; }
   done: { return; }
 };
 #end
@@ -114,7 +119,7 @@ def outRead :=
 program Core;
 procedure O(out y : int)
 cfg entry {
-  entry: { assert [y5]: y != 5; return; }
+  entry: { check [y5]: y != 5; return; }
 };
 #end
 
@@ -135,7 +140,7 @@ def choice :=
 program Core;
 procedure Q(out y : int)
 cfg entry {
-  entry: { var z : int; havoc z; y := z; assert [nn]: int.ge(y, 0); return; }
+  entry: { var z : int; havoc z; y := z; check [nn]: int.ge(y, 0); return; }
 };
 #end
 
@@ -266,7 +271,7 @@ cfg entry {
 };
 procedure S(x : int, out y : int)
 cfg entry {
-  entry: { assert [s]: int.ge(x, 1); return; }
+  entry: { check [s]: int.ge(x, 1); return; }
 };
 #end
 
@@ -279,6 +284,7 @@ private def pointCheck (p : _root_.Core.Program) :
   let .cfg rc _ := r.body | none
   let .cfg sc _ := s.body | none
   let e ← (_root_.Core.CFGSourceReplay.cmdsOf sc).findSome? fun c => match c with
+    | .cmd (.check _ e _)
     | .cmd (.assert _ e _) => some e
     | _ => none
   let c ← (_root_.Core.CFGSourceReplay.cmdsOf rc).head?
@@ -306,7 +312,7 @@ spec { ensures [gpost]: (r == v); }
 { r := int.add(v, 1); };
 procedure H(u : int, out w : int)
 cfg entry {
-  entry: { call G(u, out w); assert [eq]: (w == u); return; }
+  entry: { call G(u, out w); check [eq]: (w == u); return; }
 };
 #end
 
@@ -330,7 +336,7 @@ spec { free ensures [gfree]: (r == v); }
 { r := int.add(v, 1); };
 procedure H2(u : int, out w : int)
 cfg entry {
-  entry: { call G2(u, out w); assert [eq2]: (w == u); return; }
+  entry: { call G2(u, out w); check [eq2]: (w == u); return; }
 };
 #end
 
@@ -355,7 +361,7 @@ def pastFailures :=
 program Core;
 procedure A(x : int, out y : int)
 cfg entry {
-  entry: { assert [early]: int.gt(x, 5); assert [late]: int.gt(x, 0); return; }
+  entry: { check [early]: int.gt(x, 5); check [late]: int.gt(x, 0); return; }
 };
 procedure U(a : int, out b : int)
 spec { requires [upre]: int.gt(a, 0); ensures [upost]: int.gt(b, 0); }
@@ -410,7 +416,7 @@ procedure R(n : int, d : int, out y : int)
 cfg entry {
   entry: { branch (int.gt(n, 0)) goto again else goto base; }
   again: { call R(int.sub(n, 1), int.add(d, 1), out y); return; }
-  base: { assert [b]: int.lt(d, 1); y := 0; return; }
+  base: { check [b]: int.lt(d, 1); y := 0; return; }
 };
 #end
 
@@ -496,15 +502,15 @@ def sharedIds :=
 program Core;
 procedure K(out y : int)
 cfg entry {
-  entry: { y := 0; cover [k]: (y == 0); assert [k]: (y == 0); return; }
+  entry: { y := 0; cover [k]: (y == 0); check [k]: (y == 0); return; }
 };
 procedure J(out y : int)
 cfg entry {
-  entry: { y := 0; assert [k]: (y == 1); cover [k]: (y == 1); return; }
+  entry: { y := 0; check [k]: (y == 1); cover [k]: (y == 1); return; }
 };
 procedure I(out y : int)
 cfg entry {
-  entry: { y := 0; cover [k]: (y == 0); assert [k]: (y == 1); return; }
+  entry: { y := 0; cover [k]: (y == 0); check [k]: (y == 1); return; }
 };
 #end
 
@@ -512,6 +518,7 @@ cfg entry {
 private def sameIds (p : _root_.Core.Program) : _root_.Core.Program :=
   let clear : _root_.Core.Command → _root_.Core.Command
     | .cmd (.assert l e _) => .cmd (.assert l e #[])
+    | .cmd (.check l e _) => .cmd (.check l e #[])
     | .cmd (.cover l e _) => .cmd (.cover l e #[])
     | c => c
   { p with decls := p.decls.map fun
@@ -531,29 +538,31 @@ private def sameIds (p : _root_.Core.Program) : _root_.Core.Program :=
 
 /-! ## Why a seed is not confirmed
 
-`CFGSourceReplay.decideAt` says what the run did instead of confirming: `H`'s run stops at the
-assumption of `G`'s postcondition `gpost`, which `G`'s body breaks; `T`'s run, for its second
-call's check with `x = 0`, stops at the assumption of the first call's precondition `upre`;
-`A`'s run for `late` with `x = 5` ends without failing it. -/
+`CFGSourceReplay.decideAtW` says what the run did instead of confirming, as a reason with the text
+of what the reason does not say: `H`'s run stops at the assumption of `G`'s postcondition
+`gpost`, which `G`'s body breaks (`stopsAt`); `T`'s run, for its second call's check with
+`x = 0`, stops at the assumption of the first call's precondition `upre` (`stopsAt`); `A`'s run
+for `late` with `x = 5` ends without failing it (`notGenuine`, with the text). -/
 
-/-- Why the seed is not confirmed for the check `c` of procedure `n`. -/
+/-- Why the seed is not confirmed for the check `c` of procedure `n`: the reason, with the text
+    of what it does not say. -/
 private def why (p : _root_.Core.Program) (n : String)
     (c : _root_.Core.CFGSourceReplay.SourceCheck) (entry : List (String × E.Expr))
-    (oracle : List E.Expr := []) : Option String :=
-  (decision p n c entry oracle).bind (·.2)
+    (oracle : List E.Expr := []) : Option (Imperative.CexLift.UnconfirmedReason × Option String) :=
+  (decision p n c entry oracle).map (·.2)
 
 /--
-info: (some (its replay stops at the assumption 'gpost', which the counterexample breaks))
-(some (its replay stops at the assumption 'upre', which the counterexample breaks))
-(some (its replay does not fail the check))
+info: some (Imperative.CexLift.UnconfirmedReason.stopsAt "gpost", none)
+some (Imperative.CexLift.UnconfirmedReason.stopsAt "upre", none)
+some (Imperative.CexLift.UnconfirmedReason.notGenuine, some "its replay does not fail the check")
 -/
 #guard_msgs in
 #eval do
   let lv := translate leaves.program
-  IO.println (why lv "H" (chk lv "H" "eq") [("u", int 0)])
+  IO.println (repr (why lv "H" (chk lv "H" "eq") [("u", int 0)]))
   let pf := translate pastFailures.program
-  IO.println ((callChecks pf).getLast?.bind fun c => why pf "T" c [("x", int 0)] [int 0])
-  IO.println (why pf "A" (chk pf "A" "late") [("x", int 5)])
+  IO.println (repr ((callChecks pf).getLast?.bind fun c => why pf "T" c [("x", int 0)] [int 0]))
+  IO.println (repr (why pf "A" (chk pf "A" "late") [("x", int 5)]))
 
 end Strata.Test.CFGSourceReplay
 

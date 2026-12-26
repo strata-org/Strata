@@ -46,11 +46,29 @@ theorem boolAnd_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
       (fun ce => ce coreLoc (some ((Lambda.boolAndFunc (T := CoreLParams)).func.instTy Lambda.Subst.empty))
         [.boolConst coreLoc p, .boolConst coreLoc q]) = some (.boolConst coreLoc (p && q)) := by
     cases p <;> rfl
-  exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
-      @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
+  let fv : Lambda.FreeVarVal CoreLParams model.tcInterp := fun _ s =>
+    @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s)
+  let vt : Lambda.TyVarVal := fun _ => .int
+  have h := opInterp_of_concreteEval model hlookup rfl heval vt fv
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)
+  have e1 : Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc (p && q))
+      (Lambda.LMonoTy.subst Lambda.Subst.empty (Lambda.boolAndFunc (T := CoreLParams)).func.output)
+      (.const rfl) = (p && q) :=
+    Lambda.denote_boolConst _ _ _ _ _ _
+  have e2 : ∀ c : Bool, Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc c) Lambda.LMonoTy.bool
+      (.const rfl) = c := fun c => Lambda.denote_boolConst _ _ _ _ _ _
+  rw [e1] at h
+  change (p && q) = model.opInterp "Bool.And" (Lambda.LSort.mkArrow .bool [.bool, .bool])
+    (Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc p) Lambda.LMonoTy.bool (.const rfl))
+    (Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc q) Lambda.LMonoTy.bool (.const rfl)) at h
+  rw [e2 p, e2 q] at h
+  exact h.symm
 
 /-- In every consistent interpretation of a factory that resolves `Bool.Or` to Core's built-in
     disjunction, `Bool.Or` is interpreted as `||`. -/
@@ -64,11 +82,29 @@ theorem boolOr_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
       (fun ce => ce coreLoc (some ((Lambda.boolOrFunc (T := CoreLParams)).func.instTy Lambda.Subst.empty))
         [.boolConst coreLoc p, .boolConst coreLoc q]) = some (.boolConst coreLoc (p || q)) := by
     cases p <;> rfl
-  exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
-      @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
+  let fv : Lambda.FreeVarVal CoreLParams model.tcInterp := fun _ s =>
+    @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s)
+  let vt : Lambda.TyVarVal := fun _ => .int
+  have h := opInterp_of_concreteEval model hlookup rfl heval vt fv
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)
+  have e1 : Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc (p || q))
+      (Lambda.LMonoTy.subst Lambda.Subst.empty (Lambda.boolOrFunc (T := CoreLParams)).func.output)
+      (.const rfl) = (p || q) :=
+    Lambda.denote_boolConst _ _ _ _ _ _
+  have e2 : ∀ c : Bool, Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc c) Lambda.LMonoTy.bool
+      (.const rfl) = c := fun c => Lambda.denote_boolConst _ _ _ _ _ _
+  rw [e1] at h
+  change (p || q) = model.opInterp "Bool.Or" (Lambda.LSort.mkArrow .bool [.bool, .bool])
+    (Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc p) Lambda.LMonoTy.bool (.const rfl))
+    (Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc q) Lambda.LMonoTy.bool (.const rfl)) at h
+  rw [e2 p, e2 q] at h
+  exact h.symm
 
 /-- In every consistent interpretation of a factory that resolves `Bool.Implies` to Core's
     built-in implication, `Bool.Implies` is interpreted as `!p || q`. -/
@@ -82,11 +118,29 @@ theorem boolImplies_opInterp_of_lookup {factory : Lambda.Factory CoreLParams}
       (fun ce => ce coreLoc (some ((Lambda.boolImpliesFunc (T := CoreLParams)).func.instTy Lambda.Subst.empty))
         [.boolConst coreLoc p, .boolConst coreLoc q]) = some (.boolConst coreLoc (!p || q)) := by
     cases p <;> rfl
-  exact (opInterp_of_concreteEval model hlookup rfl heval (fun _ => .int) (fun _ s =>
-      @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
+  let fv : Lambda.FreeVarVal CoreLParams model.tcInterp := fun _ s =>
+    @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s)
+  let vt : Lambda.TyVarVal := fun _ => .int
+  have h := opInterp_of_concreteEval model hlookup rfl heval vt fv
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [LExpr.CtorsIn, LExpr.getConsts, LConst.ctorsIn])
-    (LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [LExpr.CtorsIn, LExpr.boolConst, LConst.ctorsIn])
+    (LExpr.ctorsIn_const.2 rfl)
+  have e1 : Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc (!p || q))
+      (Lambda.LMonoTy.subst Lambda.Subst.empty (Lambda.boolImpliesFunc (T := CoreLParams)).func.output)
+      (.const rfl) = (!p || q) :=
+    Lambda.denote_boolConst _ _ _ _ _ _
+  have e2 : ∀ c : Bool, Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc c) Lambda.LMonoTy.bool
+      (.const rfl) = c := fun c => Lambda.denote_boolConst _ _ _ _ _ _
+  rw [e1] at h
+  change (!p || q) = model.opInterp "Bool.Implies" (Lambda.LSort.mkArrow .bool [.bool, .bool])
+    (Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc p) Lambda.LMonoTy.bool (.const rfl))
+    (Lambda.LExpr.denote model.tcInterp model.opInterp fv vt HList.nil
+      (Lambda.LExpr.boolConst (T := CoreLParams.mono) coreLoc q) Lambda.LMonoTy.bool (.const rfl)) at h
+  rw [e2 p, e2 q] at h
+  exact h.symm
 
 /-- `a && b` evaluates to the conjunction of the Booleans its operands evaluate to. -/
 theorem eval_boolAnd {f : Expression.Factory} {m m' : ExpressionMetadata}

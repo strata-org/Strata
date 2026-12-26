@@ -49,19 +49,19 @@ spec {
   xs := Nil();
 
   // Test that xs is Nil
-  assert [isNil]: List..isNil(xs);
+  check [isNil]: List..isNil(xs);
 
   // Test that xs is not Cons
-  assert [notCons]: !List..isCons(xs);
+  check [notCons]: !List..isCons(xs);
 
   // Create a Cons (non-empty list with one element)
   ys := Cons(42, Nil());
 
   // Test that ys is Cons
-  assert [isCons]: List..isCons(ys);
+  check [isCons]: List..isCons(ys);
 
   // Test that ys is not Nil
-  assert [notNil]: !List..isNil(ys);
+  check [notNil]: !List..isNil(ys);
 };
 #end
 
@@ -121,7 +121,7 @@ spec {
   assume List..isCons(xs);
 
   // Assert xs is not Nil (should follow from assumption)
-  assert [notNil]: !List..isNil(xs);
+  check [notNil]: !List..isNil(xs);
 };
 #end
 
@@ -166,7 +166,7 @@ spec {
   havoc xs;
 
   // At least one tester must be true (exhaustiveness)
-  assert [exhaustive]: List..isNil(xs) || List..isCons(xs);
+  check [exhaustive]: List..isNil(xs) || List..isCons(xs);
 };
 #end
 
@@ -214,7 +214,7 @@ spec {
   assume List..isNil(xs);
 
   // Assert xs is not Cons (mutual exclusion)
-  assert [mutualExclusion]: !List..isCons(xs);
+  check [mutualExclusion]: !List..isCons(xs);
 };
 #end
 
@@ -260,14 +260,14 @@ spec {
   ys := Nil();
 
   // Assert they are equal
-  assert [nilEquality]: xs == ys;
+  check [nilEquality]: xs == ys;
 
   // Create two Cons values with same arguments
   xs := Cons(42, Nil());
   ys := Cons(42, Nil());
 
   // Assert they are equal
-  assert [consEquality]: xs == ys;
+  check [consEquality]: xs == ys;
 };
 #end
 
@@ -317,7 +317,7 @@ spec {
   ys := Cons(42, Nil());
 
   // Assert they are not equal
-  assert [nilVsCons]: xs != ys;
+  check [nilVsCons]: xs != ys;
 };
 #end
 
@@ -366,21 +366,21 @@ spec {
   h := List..head!(xs);
 
   // Assert the extracted head is correct
-  assert [headIs42]: h == 42;
+  check [headIs42]: h == 42;
 
   // Extract the tail using the destructor function
   t := List..tail!(xs);
 
   // Assert the tail is Nil
-  assert [tailIsNil]: List..isNil(t);
+  check [tailIsNil]: List..isNil(t);
 
   // Test with a longer list
   xs := Cons(10, Cons(20, Nil()));
   h := List..head!(xs);
-  assert [headIs10]: h == 10;
+  check [headIs10]: h == 10;
 
   t := List..tail!(xs);
-  assert [tailIsCons]: List..isCons(t);
+  check [tailIsCons]: List..isCons(t);
 };
 #end
 
@@ -440,7 +440,7 @@ spec {
   second := List..head(List..tail(xs));
 
   // Assert the second element is 2
-  assert [secondIs2]: second == 2;
+  check [secondIs2]: second == 2;
 };
 #end
 
@@ -500,7 +500,7 @@ spec {
   h := List..head(xs);
 
   // Assert head is 100
-  assert [headIs100]: h == 100;
+  check [headIs100]: h == 100;
 };
 #end
 
@@ -550,7 +550,7 @@ spec {
   ys := Cons(2, Nil());
 
   // Assert they are not equal
-  assert [different_values]: xs != ys;
+  check [different_values]: xs != ys;
 };
 #end
 

@@ -70,29 +70,6 @@ private def rewriteReferenceEquality (model : SemanticModel) (e : StmtExprMd) : 
     else e
   | _ => e
 
-def quantifyOverReference (isReferenceType : HighType → Bool) (param : Parameter)
-    (trigger : Option StmtExprMd) (body : StmtExprMd) :
-    Option (Parameter × Option StmtExprMd × StmtExprMd) :=
-  if !isReferenceType param.type.val then none else
-  let x := param.name.text
-  let isX (e : StmtExprMd) : Bool := match e.val with
-    | .Var (.Local n) => n.text == x
-    | _ => false
-  let isRefOfX (e : StmtExprMd) : Bool := match e.val with
-    | .Call none callee [arg] _ => callee.text == compositeRefAccessor && isX arg
-    | _ => false
-  let rebinds (e : StmtExprMd) : Bool := match e.val with
-    | .Quantifier _ p _ _ => p.name.text == x
-    | _ => false
-  let parts := body :: trigger.toList
-  let count (p : StmtExprMd → Bool) : Nat :=
-    parts.foldl (fun n e => foldStmtExpr (fun node k => if p node then k + 1 else k) n e) 0
-  let uses := count isX
-  if uses == 0 || uses != count isRefOfX || parts.any (anyStmtExpr rebinds) then none else
-  let fresh : Identifier := { text := x, source := param.name.source }
-  let unwrap := mapStmtExpr fun e => if isRefOfX e then ⟨.Var (.Local fresh), e.source⟩ else e
-  some ({ name := fresh, type := ⟨.TInt, param.type.source⟩ }, trigger.map unwrap, unwrap body)
-
 private def lowerCompositeNode (model : SemanticModel) (e : StmtExprMd) : LCM StmtExprMd := do
   let source := e.source
   match e.val with
@@ -115,13 +92,6 @@ private def lowerCompositeNode (model : SemanticModel) (e : StmtExprMd) : LCM St
   -- Type args are already stripped by MonomorphizeComposites (`new C<τ>` → `new C$…`),
   -- so lowering keys off the concrete name and the residual `_` is safely ignored.
   | .New name _ => return lowerNew name source
-  | .Quantifier mode param trigger body =>
-    let isComposite' : HighType → Bool := fun ty => match ty with
-      | .UserDefined name => isComposite model name
-      | _ => false
-    match quantifyOverReference isComposite' param trigger body with
-    | some (param', trigger', body') => return ⟨.Quantifier mode param' trigger' body', source⟩
-    | none => return e
   | _ => return e
 
 /--
@@ -226,10 +196,20 @@ def lowerComposite (model : SemanticModel) (program : LaurelProgram) :
     else [{ name := mkId allocateProcName, typeArgs := [], inputs := [],
             outputs := [{ name := "r", type := ⟨.TInt, syntheticSource⟩ }],
             preconditions := [], decreases := none, body := .External }]
+  -- `$tagOf(r)`, the tag of the object allocated at reference `r`: an uninterpreted function,
+  -- and not a procedure, so that the record `new` makes in a procedure body and the tests that read
+  -- it (in quantifiers, contracts and function bodies) all apply the same function.
+  let refTagFun : List Procedure :=
+    if compositeNames.isEmpty then []
+    else [{ name := mkId refTagProcName, typeArgs := [],
+            inputs := [{ name := "r", type := ⟨.TInt, syntheticSource⟩ }],
+            outputs := [{ name := "t", type := typeTagTy }],
+            preconditions := [], decreases := none, body := .Opaque [] none [] }]
   -- Program-wide, because the composite-flattening sweep at the end of this pass is too: a
   -- position this missed would keep its `.IsType` node while losing the annotation that node
   -- needs, which the re-resolution after the pass reports as a `strata-bug`.
-  let withHelpers := { program with staticProcedures := program.staticProcedures ++ allocateProc }
+  let withHelpers := { program with staticProcedures := program.staticProcedures ++ allocateProc,
+                                    staticFunctions := program.staticFunctions ++ refTagFun }
   let withRefEq := mapLaurelProgramStmtExpr (rewriteReferenceEquality model) withHelpers
   let lowered ← mapLaurelProgramStmtExprM (lowerCompositeNode model) withRefEq
   let heapFields := lowered.types.flatMap fun td =>
@@ -283,6 +263,42 @@ def lowerComposite (model : SemanticModel) (program : LaurelProgram) :
       | td => mapTypeDefinitionHighTypesM (m := Id) flat td
     constants := transformed.constants.map (mapConstantHighTypesM (m := Id) flat) }
 
+/-- A quantifier over an array type ranges over the allocated arrays, and the translation to Core
+    has no type test of arrays to guard it with, so the quantifier is refused, at its binder. A
+    quantifier over a class keeps its binder typed by the class: `ConstrainedTypeElim` guards its
+    body with the type test of the class and `HeapParameterization` with the allocation of the
+    bound object, so it ranges over the allocated objects of the class. -/
+def arrayQuantifierRefusals (program : LaurelProgram) : List Message :=
+  (mapLaurelProgramProceduresM (m := StateM (List Message)) (fun proc => do
+    foldProcedureExprsM (fun e => match e.val with
+      | .Quantifier _ { name, type := ⟨.TArray _, tySrc⟩ } _ _ =>
+        modify (· ++ [diagnosticFromSource tySrc
+          s!"the quantifier over '{name.text}' ranges over the allocated arrays, which the \
+            translation to Core cannot express: it has no type test of arrays"
+          MessageKind.notYetImplemented])
+      | _ => pure ()) proc
+    pure proc) program |>.run []).2
+
+/-- A quantifier over an instantiation at a witness of an uncalled generic procedure
+    (`exists(o: Box<A>) => P` in `p<A>`) is refused, at its binder. The witness stands for every
+    type `A`, so the objects of `Box<A>` may be those of any instantiation, and the tag `new`
+    records says nothing of them: the guard by the recorded tag would drop objects a `forall`
+    must cover, and the guard by the range alone would let `exists` pick an object of another
+    class. -/
+def witnessQuantifierRefusals (program : LaurelProgram) : List Message :=
+  (mapLaurelProgramProceduresM (m := StateM (List Message)) (fun proc => do
+    foldProcedureExprsM (fun e => match e.val with
+      | .Quantifier _ { name, type := ⟨.UserDefined n, tySrc⟩ } _ _ =>
+        if isWitnessName n.text && !n.text.startsWith "$Witness$" then
+          modify (· ++ [diagnosticFromSource tySrc
+            s!"the quantifier over '{name.text}' ranges over the objects of a generic type at \
+              the type parameters of an uncalled generic procedure, which may be those of any \
+              instantiation"
+            MessageKind.notYetImplemented])
+        else pure ()
+      | _ => pure ()) proc
+    pure proc) program |>.run []).2
+
 public def lowerCompositePass : LaurelPass := .onUnordered {
   name := "LowerComposite"
   needsResolves := true
@@ -306,7 +322,7 @@ public def lowerCompositePass : LaurelPass := .onUnordered {
   documentation := "Lowers composite types to the flat `Composite` datatype: every composite field becomes a heap field with a qualified name, accessed on the `int` reference of a `Composite`; allocation becomes `MkComposite($allocate(), C_TypeTag())`; each composite type becomes a free constrained type over `Composite` whose constraint is its tag being one of its descendants'; and reference equality compares the references."
   }
   fun _ p m =>
-    match reservedCompositeNameCollisions p with
+    match reservedCompositeNameCollisions p ++ arrayQuantifierRefusals p ++ witnessQuantifierRefusals p with
     | [] =>
       match lowerComposite m p with
       | .ok p' => (p', [], {})

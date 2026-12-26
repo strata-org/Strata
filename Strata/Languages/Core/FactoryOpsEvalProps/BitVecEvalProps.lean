@@ -56,7 +56,7 @@ private theorem coreFactory_bv16ULe :
     Core.Factory["Bv16.ULe"]? = some bv16ULeFunc.func := by
   have hname : bv16ULeFunc.func.name.name = "Bv16.ULe" := rfl
   have hCoreFactory : Core.Factory
-      = Lambda.Factory.ofArray (WFFactoryArray.map (·.func)) := rfl
+      = Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func)) := rfl
   have hmem : bv16ULeFunc.func ∈ WFFactoryArray.map (·.func) := by
     refine Array.mem_map.mpr ⟨bv16ULeFunc, ?_, rfl⟩
     rw [Array.mem_def]
@@ -66,13 +66,13 @@ private theorem coreFactory_bv16ULe :
   have hnodup : List.Nodup ((WFFactoryArray.map (·.func)).toList.map (·.name.name)) :=
     WFFactoryArray_func_name_nodup
   rw [hCoreFactory, ← hname]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem hnodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem hnodup
 
 /-- `Bv16.And` resolves to its generated function in `Core.Factory`. -/
 private theorem coreFactory_bv16And :
     Core.Factory["Bv16.And"]? = some bv16AndFunc.func := by
   have hCoreFactory : Core.Factory
-      = Lambda.Factory.ofArray (WFFactoryArray.map (·.func)) := rfl
+      = Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func)) := rfl
   have hmem : bv16AndFunc.func ∈ WFFactoryArray.map (·.func) := by
     refine Array.mem_map.mpr ⟨bv16AndFunc, ?_, rfl⟩
     rw [Array.mem_def]
@@ -82,13 +82,13 @@ private theorem coreFactory_bv16And :
   have hnodup : List.Nodup ((WFFactoryArray.map (·.func)).toList.map (·.name.name)) :=
     WFFactoryArray_func_name_nodup
   rw [hCoreFactory]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem hnodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem hnodup
 
 /-- `Bv16.Xor` resolves to its generated function in `Core.Factory`. -/
 private theorem coreFactory_bv16Xor :
     Core.Factory["Bv16.Xor"]? = some bv16XorFunc.func := by
   have hCoreFactory : Core.Factory
-      = Lambda.Factory.ofArray (WFFactoryArray.map (·.func)) := rfl
+      = Lambda.FactoryG.ofArray (WFFactoryArray.map (·.func)) := rfl
   have hmem : bv16XorFunc.func ∈ WFFactoryArray.map (·.func) := by
     refine Array.mem_map.mpr ⟨bv16XorFunc, ?_, rfl⟩
     rw [Array.mem_def]
@@ -98,7 +98,7 @@ private theorem coreFactory_bv16Xor :
   have hnodup : List.Nodup ((WFFactoryArray.map (·.func)).toList.map (·.name.name)) :=
     WFFactoryArray_func_name_nodup
   rw [hCoreFactory]
-  exact Lambda.Factory.get?_ofArray_of_mem hmem hnodup
+  exact Lambda.FactoryG.get?_ofArray_of_mem hmem hnodup
 
 /-! ## Width-parametric interpretation -/
 
@@ -132,12 +132,16 @@ private theorem bvPredicate_opInterp
     model.opInterp name.name
         (Lambda.LSort.mkArrow .bool [.bitvec width, .bitvec width]) = op := by
   funext a b
-  exact (opInterp_of_concreteEval model hF rfl (concreteEval_bvOp width name op rfl a b _)
+  have key := opInterp_of_concreteEval model hF rfl (concreteEval_bvOp width name op rfl a b _)
     (fun _ => .bool) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [Lambda.LExpr.CtorsIn, Lambda.LExpr.getConsts, Lambda.LConst.ctorsIn])
-    (Lambda.LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [Lambda.LExpr.CtorsIn, Lambda.LExpr.bitvecConst, Lambda.LConst.ctorsIn])
+    (Lambda.LExpr.ctorsIn_const.2 rfl)
+  simp only [Lambda.LExpr.bitvecConst, Lambda.LambdaLeanType.mkConst, Lambda.LExpr.boolConst, Lambda.denote_const] at key
+  repeat erw [Lambda.denoteArgs] at key
+  simp only [Lambda.denote_const] at key
+  exact key.symm
 
 /-- Any registered concrete binary bitvector operation has its Lean semantics in every
 consistent interpretation of `Core.Factory`, at any bitwidth. -/
@@ -148,12 +152,16 @@ private theorem bvBinary_opInterp
     model.opInterp name.name
         (Lambda.LSort.mkArrow (.bitvec width) [.bitvec width, .bitvec width]) = op := by
   funext a b
-  exact (opInterp_of_concreteEval model hF rfl (concreteEval_bvOp width name op rfl a b _)
+  have key := opInterp_of_concreteEval model hF rfl (concreteEval_bvOp width name op rfl a b _)
     (fun _ => .bool) (fun _ s =>
       @default _ (@Lambda.SortDenote.instInhabited model.tcInterp model.allInhabited s))
     (.cons (.const rfl) (.cons (.const rfl) .nil)) (.const rfl)
-    (by simp [Lambda.LExpr.CtorsIn, Lambda.LExpr.getConsts, Lambda.LConst.ctorsIn])
-    (Lambda.LExpr.ctorsIn_const.2 rfl)).symm
+    (by simp [Lambda.LExpr.CtorsIn, Lambda.LExpr.bitvecConst, Lambda.LConst.ctorsIn])
+    (Lambda.LExpr.ctorsIn_const.2 rfl)
+  simp only [Lambda.LExpr.bitvecConst, Lambda.LambdaLeanType.mkConst, Lambda.denote_const] at key
+  repeat erw [Lambda.denoteArgs] at key
+  simp only [Lambda.denote_const] at key
+  exact key.symm
 
 /-- `Bv{width}.ULe` is unsigned comparison in every consistent interpretation
 whenever that width is registered in `Core.Factory`. -/

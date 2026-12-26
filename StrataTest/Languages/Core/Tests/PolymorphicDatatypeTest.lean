@@ -66,7 +66,7 @@ spec {
   x := None();
   y := Some(42);
   v := Option..value(y);
-  assert [valIs42]: v == 42;
+  check [valIs42]: v == 42;
 };
 #end
 
@@ -87,7 +87,7 @@ spec {
   x := None;
   y := Some(42);
   v := Option..value(y);
-  assert [valIs42]: v == 42;
+  check [valIs42]: v == 42;
 };
 -/
 #guard_msgs in
@@ -113,7 +113,7 @@ spec {
 
   xs := Cons(1, Cons(2, Nil()));
   h := List..head(xs);
-  assert [headIs1]: h == 1;
+  check [headIs1]: h == 1;
 };
 #end
 
@@ -132,7 +132,7 @@ spec {
   var h : int;
   xs := Cons(1, Cons(2, Nil));
   h := List..head(xs);
-  assert [headIs1]: h == 1;
+  check [headIs1]: h == 1;
 };
 -/
 #guard_msgs in
@@ -159,9 +159,9 @@ spec {
   x := Left(42);
   y := Right(true);
 
-  assert [xIsLeft]: Either..isLeft(x);
-  assert [yIsRight]: Either..isRight(y);
-  assert [lValue]: Either..l(x) == 42;
+  check [xIsLeft]: Either..isLeft(x);
+  check [yIsRight]: Either..isRight(y);
+  check [lValue]: Either..l(x) == 42;
 };
 #end
 
@@ -180,9 +180,9 @@ spec {
   var y : (Either int bool);
   x := Left(42);
   y := Right(true);
-  assert [xIsLeft]: Either..isLeft(x);
-  assert [yIsRight]: Either..isRight(y);
-  assert [lValue]: Either..l(x) == 42;
+  check [xIsLeft]: Either..isLeft(x);
+  check [yIsRight]: Either..isRight(y);
+  check [lValue]: Either..l(x) == 42;
 };
 -/
 #guard_msgs in
@@ -207,7 +207,7 @@ spec {
   var x : Option (List int);
 
   x := Some(Cons(1, Nil()));
-  assert [isSome]: Option..isSome(x);
+  check [isSome]: Option..isSome(x);
 };
 #end
 
@@ -228,7 +228,7 @@ spec {
   } {
   var x : (Option (List int));
   x := Some(Cons(1, Nil));
-  assert [isSome]: Option..isSome(x);
+  check [isSome]: Option..isSome(x);
 };
 -/
 #guard_msgs in
@@ -259,7 +259,7 @@ spec {
 
   h := List..head(xs);
 
-  assert [headIs100]: h == 100;
+  check [headIs100]: h == 100;
 };
 #end
 
@@ -313,7 +313,7 @@ spec {
   assume List..isCons(xs);
   assume List..isCons(ys);
 
-  assert [bothCons]: List..isCons(xs) == List..isCons(ys);
+  check [bothCons]: List..isCons(xs) == List..isCons(ys);
 };
 #end
 
@@ -359,9 +359,9 @@ spec {
 
   assume (x == Left(42));
 
-  assert [isLeft]: Either..isLeft(x);
-  assert [notRight]: !Either..isRight(x);
-  assert [leftVal]: Either..l(x) == 42;
+  check [isLeft]: Either..isLeft(x);
+  check [notRight]: !Either..isRight(x);
+  check [leftVal]: Either..l(x) == 42;
 };
 #end
 
@@ -467,7 +467,7 @@ spec { ensures true; }
   var x : Outer;
   havoc x;
   assume Option..isSome(Outer..inner(x));
-  assert [innerIsSome]: Option..isSome(Outer..inner(x));
+  check [innerIsSome]: Option..isSome(Outer..inner(x));
 };
 #end
 
@@ -522,7 +522,7 @@ procedure Test()
 spec { ensures true; }
 {
   var v : Outer;
-  assert [test]: Option..isSome(Outer..flag(v));
+  check [test]: Option..isSome(Outer..flag(v));
 };
 #end
 
@@ -592,7 +592,7 @@ axiom Sequence.select(grouped, 0) == s;
 
 procedure Check()
 {
-  assert [check]:
+  check [check]:
     forall i: int :: (int.le(0, i) && int.lt(i, Sequence.length(grouped))) ==>
       stage_ok(Sequence.select(grouped, i));
 };
@@ -642,7 +642,7 @@ function method_ok(ms: MethodSetting): bool {
 
 procedure Check()
 {
-  assert [check]: method_ok(MethodSetting_Cons(Some("x")));
+  check [check]: method_ok(MethodSetting_Cons(Some("x")));
 };
 #end
 

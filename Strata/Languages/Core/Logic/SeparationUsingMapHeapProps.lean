@@ -13,6 +13,10 @@ import all Strata.DL.Lambda.FactoryProps
 import all Strata.Languages.Core.Logic.SeparationUsingMapHeap
 import all Strata.DL.Lambda.IntBoolFactory
 
+set_option allowUnsafeReducibility true
+
+attribute [local semireducible] Lambda.LExpr.typeCheck
+
 /-! # The separation-logic functions of `Core.Factory` in any model
 
 `Map.split`, `Map.sepConj` and `Map.sepImp` (`Core.Logic.SeparationUsingMapHeap`) have no body,
@@ -96,9 +100,9 @@ theorem mapSplit_iff_cells {factory : Lambda.Factory CoreLParams}
     mapSplitInterp model K S m m₁ m₂ d = Bool.true ↔
       ∀ k, mapSplitCell (selectInterp model K S m k) (selectInterp model K S m₁ k)
         (selectInterp model K S m₂ k) d = Bool.true := by
-  have hmem : "Map.split" ∈ factory := Lambda.Factory.getElem?_some_implies_mem hlookup
+  have hmem : "Map.split" ∈ factory := Lambda.FactoryG.getElem?_some_implies_mem hlookup
   have hget : factory["Map.split"]'hmem = mapSplitFunc.func :=
-    Lambda.Factory.getElem?_some_getElem hlookup
+    Lambda.FactoryG.getElem?_some_getElem hlookup
   have hax := model.axiomsSatisfied "Map.split" hmem
   rw [hget] at hax
   simp only [mapSplitFunc, Lambda.polyUneval, List.forall_mem_cons] at hax
@@ -179,9 +183,9 @@ theorem mapSepConj_iff_split {factory : Lambda.Factory CoreLParams}
     mapSepConjInterp model K S m P₁ P₂ d = Bool.true ↔
       ∃ m₁ m₂, mapSplitInterp model K S m m₁ m₂ d = Bool.true ∧
         P₁ m₁ = Bool.true ∧ P₂ m₂ = Bool.true := by
-  have hmem : "Map.sepConj" ∈ factory := Lambda.Factory.getElem?_some_implies_mem hsep
+  have hmem : "Map.sepConj" ∈ factory := Lambda.FactoryG.getElem?_some_implies_mem hsep
   have hget : factory["Map.sepConj"]'hmem = mapSepConjFunc.func :=
-    Lambda.Factory.getElem?_some_getElem hsep
+    Lambda.FactoryG.getElem?_some_getElem hsep
   have hax := model.axiomsSatisfied "Map.sepConj" hmem
   rw [hget] at hax
   simp only [mapSepConjFunc, Lambda.polyUneval, List.forall_mem_cons] at hax
@@ -250,9 +254,9 @@ theorem mapSepImp_iff_split {factory : Lambda.Factory CoreLParams}
     mapSepImpInterp model K S m P₁ P₂ d = Bool.true ↔
       ∀ m₁ m₂, mapSplitInterp model K S m₂ m m₁ d = Bool.true →
         P₁ m₁ = Bool.true → P₂ m₂ = Bool.true := by
-  have hmem : "Map.sepImp" ∈ factory := Lambda.Factory.getElem?_some_implies_mem hwand
+  have hmem : "Map.sepImp" ∈ factory := Lambda.FactoryG.getElem?_some_implies_mem hwand
   have hget : factory["Map.sepImp"]'hmem = mapSepImpFunc.func :=
-    Lambda.Factory.getElem?_some_getElem hwand
+    Lambda.FactoryG.getElem?_some_getElem hwand
   have hax := model.axiomsSatisfied "Map.sepImp" hmem
   rw [hget] at hax
   simp only [mapSepImpFunc, Lambda.polyUneval, List.forall_mem_cons] at hax

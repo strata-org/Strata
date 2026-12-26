@@ -36,20 +36,20 @@ datatype Lst<T> { Nil(), Cons(head: T, tail: Lst<T>) }
 // program: each value must carry its own payload back out through the selector.
 procedure testSelectorReadAtTwoInstantiations() entry opaque {
   var bi: Bx<int> := MkBx(5);
-  assert Bx..v(bi) == 5;
+  check Bx..v(bi) == 5;
   var bb: Bx<bool> := MkBx(true);
-  assert Bx..v(bb) == true
+  check Bx..v(bb) == true
 };
 
 // A recursive generic datatype, built two levels deep and walked back with
 // selectors and constructor testers.
 procedure testRecursive() entry opaque {
   var xs: Lst<int> := Cons(1, Cons(2, Nil()));
-  assert Lst..isCons(xs);
-  assert Lst..head(xs) == 1;
+  check Lst..isCons(xs);
+  check Lst..head(xs) == 1;
   var t: Lst<int> := Lst..tail(xs);
-  assert Lst..head(t) == 2;
-  assert Lst..isNil(Lst..tail(t))
+  check Lst..head(t) == 2;
+  check Lst..isNil(Lst..tail(t))
 };
 #end
 
@@ -64,8 +64,8 @@ program Laurel;
 datatype Bx<T> { MkBx(v: T) }
 procedure caller() entry opaque {
   var bi: Bx<int> := MkBx(5);
-  assert Bx..v(bi) == 6
-//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check Bx..v(bi) == 6
+//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -83,11 +83,11 @@ datatype Pr<A, B> { MkPr(a: A, b: B) }
 
 procedure twoTypeParams() entry opaque {
   var p: Pr<int, bool> := MkPr(7, true);
-  assert Pr..a(p) == 7;
-  assert Pr..b(p) == true;
+  check Pr..a(p) == 7;
+  check Pr..b(p) == true;
   var q: Pr<bool, int> := MkPr(false, 9);
-  assert Pr..a(q) == false;
-  assert Pr..b(q) == 9
+  check Pr..a(q) == false;
+  check Pr..b(q) == 9
 };
 #end
 
@@ -104,8 +104,8 @@ datatype Pr<A, B> { MkPr(a: A, b: B) }
 
 procedure twoTypeParamsWrong() entry opaque {
   var p: Pr<int, bool> := MkPr(7, true);
-  assert Pr..a(p) == 8
-//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check Pr..a(p) == 8
+//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -122,7 +122,7 @@ datatype Bx<T> { MkBx(v: T) }
 
 procedure testNested() entry opaque {
   var nested: Bx<Bx<int>> := MkBx(MkBx(42));
-  assert Bx..v(Bx..v(nested)) == 42
+  check Bx..v(Bx..v(nested)) == 42
 };
 #end
 
@@ -133,8 +133,8 @@ datatype Bx<T> { MkBx(v: T) }
 
 procedure testNestedWrong() entry opaque {
   var nested: Bx<Bx<int>> := MkBx(MkBx(42));
-  assert Bx..v(Bx..v(nested)) == 43
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check Bx..v(Bx..v(nested)) == 43
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 

@@ -55,10 +55,10 @@ coroutine relyOldIsPerYield(s: Cell)
   modifies *
 {
   yield;
-  assert s#x == 0;
+  check s#x == 0;
   s#x := 7;
   yield;
-  assert s#x == 7
+  check s#x == 7
 };
 #end
 

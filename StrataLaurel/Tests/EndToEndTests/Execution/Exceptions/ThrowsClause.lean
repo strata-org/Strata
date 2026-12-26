@@ -67,7 +67,7 @@ procedure runAll() entry
   try {
     var v: int := safeInc(3)
   } catch c {
-    assert true
+    check true
   }
 };
 #end
@@ -94,7 +94,7 @@ procedure consume()
 {
   try {
     out := produce();
-    assert out > 10
+    check out > 10
   } catch c {
     out := 0
   }
@@ -199,7 +199,7 @@ procedure usesResultAfterCall(x: int) returns (out: int)
   ensures out >= 0
 {
   var v: int := nonNegativeOrThrow(x);
-  assert v >= 0;
+  check v >= 0;
   out := v
 };
 
@@ -210,12 +210,12 @@ procedure runAll() entry
   try {
     var a: int := usesResultAfterCall(-1)
   } catch c {
-    assert true
+    check true
   };
   try {
     var b: int := usesResultAfterCall(2)
   } catch c {
-    assert true
+    check true
   }
 };
 #end
@@ -304,7 +304,7 @@ procedure needsNonNeg(x: int)
   opaque
   ensures r == x
 {
-  assert x >= 0;
+  check x >= 0;
   r := x
 };
 procedure callsWithGoodInput()
@@ -322,7 +322,7 @@ procedure runAll() entry
   try {
     var a: int := callsWithGoodInput()
   } catch c {
-    assert true
+    check true
   }
 };
 #end
@@ -385,12 +385,12 @@ procedure runAll() entry
   try {
     var a: int := returnsValueOrThrows(-1)
   } catch c {
-    assert true
+    check true
   };
   try {
     var b: int := returnsValueOrThrows(2)
   } catch c {
-    assert true
+    check true
   }
 };
 #end
@@ -452,12 +452,12 @@ procedure runAll() entry
   try {
     var a: int := shortFormOrThrows(-1)
   } catch c {
-    assert true
+    check true
   };
   try {
     var b: int := shortFormOrThrows(2)
   } catch c {
-    assert true
+    check true
   }
 };
 #end
@@ -488,12 +488,12 @@ procedure runAll() entry
   try {
     var a: int := explicitDollarResult(-1)
   } catch c {
-    assert true
+    check true
   };
   try {
     var b: int := explicitDollarResult(2)
   } catch c {
-    assert true
+    check true
   }
 };
 #end
@@ -606,8 +606,8 @@ constrained CErr = x: Err where x#code >= 0 witness new Err
 procedure f() throws (e: CErr) opaque modifies * { var x: Err := new Err; x#code := 5; throw x };
 procedure main() entry opaque modifies * {
   var handled: bool := false;
-  try { f() } catch e { assert e#code == 5; handled := true };
-  assert handled
+  try { f() } catch e { check e#code == 5; handled := true };
+  check handled
 };
 #end
 
@@ -619,6 +619,6 @@ procedure f() throws (e: E) opaque { throw Bad(3) };
 procedure main() entry opaque modifies * {
   var handled: bool := false;
   try { f() } catch e { handled := true };
-  assert handled
+  check handled
 };
 #end

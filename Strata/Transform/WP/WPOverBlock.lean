@@ -217,7 +217,7 @@ private theorem resolve_out3 {a b c : Rope (WItem P)} {items : List (Item P)}
 omit iLB iHI iL iOp iLF iLV iLVal in
 /-- A one-`set` item list resolves to the `set` of the resolved expression. -/
 private theorem resolve_set1 {v : P.Ident} (h : resolveItems T Y [.set v (some X)] = .ok its) :
-    ∃ e', resolveE T Y X = .ok e' ∧ its = [.plain (.cmd (.cmd (.set v (.det e') .empty)))] := by
+    ∃ e', resolveE T Y X = .ok e' ∧ its = [.plain (.cmd (.cmd (.set (P.ofIdent v) (.det e') .empty)))] := by
   grind [resolveItems, resolveItem, resolveOE, Except.bind_is_ok, Except.pure_is_ok]
 
 omit iBE iLB iHB iHF iHS iHI iL iHa iHV iW iOp iLF iLV iLVal in
@@ -445,7 +445,7 @@ private theorem merges_run (hF : WellFormedSemanticEvalBase F)
         by_cases hyx : e.1 = y <;> grind [SemanticStore.update, WellFormedStore]
     obtain ⟨hrun, hI''⟩ := merges_run hF hC0 Ms hiR htg.2 hc.2 hxB.2 hcp.2 _ hI'
     rw [List.foldl_cons, hstep]
-    exact ⟨.plain (c := .cmd (.set e.1 (.det _) .empty)) (evs1 := []) (evs2 := [])
+    exact ⟨.plain (c := .cmd (.set (P.ofIdent e.1) (.det _) .empty)) (evs1 := []) (evs2 := [])
       (.eval_set hw (.update hp hu.1 hu.2) ⟨p, tyf e.1, hp, hpty, hwty⟩ (hF.var)) hrun, hI''⟩
 
 /-! ## The relations after a block -/

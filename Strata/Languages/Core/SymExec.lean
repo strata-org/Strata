@@ -9,6 +9,8 @@ public import Strata.Languages.Core.AbstractionMarkers
 public import Strata.Languages.Core.Interpreter
 public import Strata.Languages.Core.Procedure
 public import Strata.Languages.Core.ProgramFact
+public import Strata.DL.Lambda.LExprEvalShared
+import all Strata.DL.Lambda.LExprProps
 
 /-! # Symbolic execution on the monadic interpreter
 
@@ -20,8 +22,8 @@ Runs `Imperative.stepInterp` symbolically. In reading order:
   the entry points for a procedure and a program (`exploreProc`, `symExecProgram`);
 * `SymExecTree`: the path tree as an obligation program (`Result.treeStmts`);
 * `SymExecReplay`: the path a counterexample describes and the start of its replay
-  (`PcTrie.pick?`, `CompletedModel.seed`), which the explorer's counterexample back-link reads
-  (`Core.symExecCexLink`), and a replay of one obligation (`replayObl`).
+  (`PcTrie.pickW`, `CompletedModel.seedW`), which the explorer's counterexample back-link reads
+  (`Core.symExecCexLink`).
 
 The proofs are in `SymExecProps` (this file: symbols, the evaluator, the forking monad and the
 stepper) and `PathExplorerProps` (the explorer's merge).
@@ -53,7 +55,7 @@ def defaultNameAbove : Nat := 16
 structure ExploreCfg where
   /-- Fuel for `LExpr.eval` (the simplification fuel, independent of the run fuel); by default
       the default of `Lambda.EvalConfig.fuel`. -/
-  simpFuel : Nat := ({ factory := Lambda.Factory.default } : Lambda.EvalConfig CoreLParams).fuel
+  simpFuel : Nat := ({ factory := Lambda.FactoryG.default } : Lambda.EvalConfig CoreLParams).fuel
   /-- The symbol prefix: a name that starts with it is a symbol the run created, for an input,
       a havoc, or a value it named (`PathState.defs`); no program name starts with it
       (`exploreProc`, `choosePrefix_fresh`). -/
@@ -80,7 +82,7 @@ def isSymName (pre : String) (x : CoreIdent) : Bool := x.name.startsWith pre
     `_` when there is a name, and is all of it otherwise), and the explorer never creates the same
     `k` twice. -/
 def mkSym (pre : String) (k : Nat) (ty : LMonoTy) (name : String := "") : Expression.Expr :=
-  .fvar symExecLoc
+  .read symExecLoc
     ⟨if name.isEmpty then pre ++ toString k else pre ++ name ++ "_" ++ toString k, ()⟩ (some ty)
 
 /-- The shortest extension of `base` (by default `defaultSymPrefix`) by underscores that no name
@@ -109,6 +111,17 @@ def symEval (cfg : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore Exp
   if (LExpr.freeVars e).all (fun p => isSymName cfg.pre p.1 || (σ p.1).isSome) then
     some (LExpr.eval cfg.simpFuel F σ e).1
   else none
+
+/-- `symEval`, evaluating through `LExpr.evalShared`. -/
+def symEvalShared (cfg : ExploreCfg) (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
+    (e : Expression.Expr) : Option Expression.Expr :=
+  if (LExpr.freeVars e).all (fun p => isSymName cfg.pre p.1 || (σ p.1).isSome) then
+    some (LExpr.evalShared cfg.simpFuel F σ e).1
+  else none
+
+/-- The compiled code of `symEval` is `symEvalShared`. -/
+@[csimp] theorem symEval_eq_symEvalShared : @symEval = @symEvalShared := by
+  funext cfg F σ e; simp only [symEval, symEvalShared, LExpr.evalShared_eq]
 
 /-- The message for a `symEval` failure: the program variables of `e` that are neither symbols
     nor bound in the store. -/
@@ -160,6 +173,12 @@ structure Def where
       made after another has a larger one. -/
   idx : Nat
 
+/-- The name a definition's symbol binds, when the symbol is an annotated free variable. -/
+def Def.symName? (d : Def) : Option CoreIdent :=
+  match d.sym with
+  | .read _ x (some _) => some x
+  | _ => none
+
 /-- The path's named values, for reuse (`nameValue`): by `LExpr.hashExpr` of the value (which
     ignores metadata), the type, value and symbol of each definition with that hash. -/
 abbrev Memo : Type :=
@@ -176,11 +195,29 @@ def Memo.insert (m : Memo) (ty : LMonoTy) (v t : Expression.Expr) : Memo :=
   let h := LExpr.hashExpr v
   Std.TreeMap.insert m h ((ty, v, t) :: m.getD h [])
 
+/-- `Memo.find?`, hashing with the pointer-memoized `LExpr.hashExprCached`. -/
+def Memo.findShared (m : Memo) (ty : LMonoTy) (v : Expression.Expr) : Option Expression.Expr :=
+  ((m.getD (LExpr.hashExprCached v) []).find? fun (ty', v', _) =>
+    ty' == ty && v'.beqIgnoringMetadataFast v).map (·.2.2)
+
+/-- `Memo.insert`, hashing with the pointer-memoized `LExpr.hashExprCached`. -/
+def Memo.insertShared (m : Memo) (ty : LMonoTy) (v t : Expression.Expr) : Memo :=
+  let h := LExpr.hashExprCached v
+  Std.TreeMap.insert m h ((ty, v, t) :: m.getD h [])
+
+/-- The compiled code of `Memo.find?` is `Memo.findShared`. -/
+@[csimp] theorem Memo.find?_eq_findShared : @Memo.find? = @Memo.findShared := by
+  funext m ty v; simp only [Memo.find?, Memo.findShared, LExpr.hashExprCached_eq]
+
+/-- The compiled code of `Memo.insert` is `Memo.insertShared`. -/
+@[csimp] theorem Memo.insert_eq_insertShared : @Memo.insert = @Memo.insertShared := by
+  funext m ty v t; simp only [Memo.insert, Memo.insertShared, LExpr.hashExprCached_eq]
+
 /-- `m` recording the definition `d`, if its symbol carries a type annotation (as every symbol
     `mkSym` builds does). -/
 def Memo.insertDef (m : Memo) (d : Def) : Memo :=
   match d.sym with
-  | .fvar _ _ (some ty) => m.insert ty d.value d.sym
+  | .read _ _ (some ty) => m.insert ty d.value d.sym
   | _ => m
 
 /-- The symbol `m` records for a value equal to `v` up to metadata among the entries with hash
@@ -357,7 +394,7 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
   fun cfg st =>
     let varsAt := if !cfg.recordVarsAt then [] else
       st.types.keys.filterMap fun x => match arg.store x with
-        | some (.fvar _ s _) => if isSymName cfg.pre s then some (x, s) else none
+        | some (.read _ s _) => if isSymName cfg.pre s then some (x, s) else none
         | _ => none
     [(.ok (), { st with segment := { kind, label := arg.label, pc := st.pc, cond := c,
                                      md := arg.metadata, choices := st.choices,
@@ -380,6 +417,8 @@ def record (kind : OblKind) (arg : REventArg Expression (Lambda.Factory CoreLPar
     emit ev := match ev with
       | .assume arg => do assumeCond arg.label (← evalCond arg) arg.metadata
       | .assert arg => do record .assert arg (← evalCond arg)
+      -- A check-only assertion is an obligation like an assertion.
+      | .check arg => do record .assert arg (← evalCond arg)
       | .cover arg => do record .cover arg (← evalCond arg)
     branch _ _ g := fun _ st =>
       -- Over the path's named values (`Memo.rewrite`), bound once: a merge checks the two

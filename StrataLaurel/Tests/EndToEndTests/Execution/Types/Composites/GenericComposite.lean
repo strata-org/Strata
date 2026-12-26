@@ -51,7 +51,7 @@ procedure oneInstantiation()
 {
   var b: Box<int> := new Box<int>;
   b#val := 42;
-  assert b#val == 42
+  check b#val == 42
 };
 #end
 
@@ -69,8 +69,8 @@ procedure oneInstantiationFalse()
 {
   var b: Box<int> := new Box<int>;
   b#val := 42;
-  assert b#val == 43
-//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b#val == 43
+//^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -90,8 +90,8 @@ procedure twoInstantiations()
   var bb: Box<bool> := new Box<bool>;
   bi#val := 7;
   bb#val := true;
-  assert bi#val == 7;
-  assert bb#val == true
+  check bi#val == 7;
+  check bb#val == true
 };
 #end
 
@@ -111,9 +111,9 @@ procedure twoInstantiationsFalse()
   var bb: Box<bool> := new Box<bool>;
   bi#val := 7;
   bb#val := true;
-  assert bi#val == 7;
-  assert bb#val == false
-//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check bi#val == 7;
+  check bb#val == false
+//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -133,8 +133,8 @@ procedure twoTypeParams()
   var p: Pair<int, bool> := new Pair<int, bool>;
   p#first := 3;
   p#second := false;
-  assert p#first == 3;
-  assert p#second == false
+  check p#first == 3;
+  check p#second == false
 };
 #end
 
@@ -155,7 +155,7 @@ procedure genericAndPlainCoexist()
   var q: Plain := new Plain;
   b#val := 1;
   q#n := 2;
-  assert b#val + q#n == 3
+  check b#val + q#n == 3
 };
 #end
 
@@ -178,9 +178,9 @@ procedure nestedHeapWriterPolyValues()
   var c: Container := new Container;
   var i: int := sink(setget(c, 5));
   var b: bool := sink(setget(c, true));
-  assert i == 5;
-  assert b;
-  assert c#value == 0
+  check i == 5;
+  check b;
+  check c#value == 0
 };
 #end
 
@@ -199,8 +199,8 @@ procedure nestedHeapWriterPolyValuesFalseTwin()
   var c: Container := new Container;
   var i: int := sink(setget(c, 5));
   var b: bool := sink(setget(c, true));
-  assert i == 6
-//^^^^^^^^^^^^^ error: assertion could not be proved
+  check i == 6
+//^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -221,7 +221,7 @@ procedure discardPolyResultTwice()
   var c: Container := new Container;
   setget(c, 5);
   setget(c, true);
-  assert c#value == 0
+  check c#value == 0
 };
 #end
 
@@ -239,8 +239,8 @@ procedure discardPolyResultTwiceFalseTwin()
   var c: Container := new Container;
   setget(c, 5);
   setget(c, true);
-  assert c#value == 1
-//^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check c#value == 1
+//^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end
 
@@ -262,9 +262,9 @@ procedure nestedGenericCallInArgument()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := otr(inr(bx));
-  assert got == 7;
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 7;
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -286,9 +286,9 @@ procedure nestedGenericDepth3()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := otr(mid(inr(bx)));
-  assert got == 7;
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 7;
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -310,9 +310,9 @@ procedure nestedGenericInCloneBody()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := wrapper(bx);
-  assert got == 7;
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 7;
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -333,9 +333,9 @@ procedure nestedValueGenericCallInArgument()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := otr(idp(bx));
-  assert got == 7;
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 7;
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -358,9 +358,9 @@ procedure nestedValueGenericInCloneBody()
   var bx: Box<int> := new Box<int>;
   bx#val := 7;
   var got: int := wrapper(bx);
-  assert got == 7;
-  assert got == 8
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 7;
+  check got == 8
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -378,9 +378,9 @@ procedure newInArgument()
   modifies *
 {
   var got: int := one(new Box<int>);
-  assert got == 1;
-  assert got == 2
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got == 1;
+  check got == 2
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -417,7 +417,7 @@ procedure boxedMapArgument() entry
 {
   var b: Box<TotalMap int int> := new Box<TotalMap int int>;
   b#val := update(b#val, 1, 2);
-  assert select(b#val, 1) == 2
+  check select(b#val, 1) == 2
 };
 #end
 
@@ -434,8 +434,8 @@ procedure boxedMapArgumentFalse() entry
 {
   var b: Box<TotalMap int int> := new Box<TotalMap int int>;
   b#val := update(b#val, 1, 2);
-  assert select(b#val, 1) == 3
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check select(b#val, 1) == 3
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -456,8 +456,8 @@ procedure distinctMapFieldsStayDistinct()
   var h: H := new H;
   h#mib := update(h#mib, 1, true);
   h#mii := update(h#mii, 1, 9);
-  assert select(h#mib, 1) == true;
-  assert select(h#mii, 1) == 9
+  check select(h#mib, 1) == true;
+  check select(h#mii, 1) == 9
 };
 #end
 
@@ -476,8 +476,8 @@ procedure distinctMapFieldsFalse()
   var h: H := new H;
   h#mib := update(h#mib, 1, true);
   h#mii := update(h#mii, 1, 9);
-  assert select(h#mii, 1) == 8
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check select(h#mii, 1) == 8
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -500,7 +500,7 @@ procedure nestedMapField()
   var h: H := new H;
   var inner: TotalMap int int := update(select(h#m, 1), 2, 3);
   h#m := update(h#m, 1, inner);
-  assert select(select(h#m, 1), 2) == 3
+  check select(select(h#m, 1), 2) == 3
 };
 #end
 
@@ -517,8 +517,8 @@ procedure nestedMapFieldFalse()
   var h: H := new H;
   var inner: TotalMap int int := update(select(h#m, 1), 2, 3);
   h#m := update(h#m, 1, inner);
-  assert select(select(h#m, 1), 2) == 4
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check select(select(h#m, 1), 2) == 4
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -540,7 +540,7 @@ procedure concreteMapIntoGenericParam()
 {
   var mm: TotalMap int bool;
   var rr: TotalMap int bool := idm(mm);
-  assert rr == mm
+  check rr == mm
 };
 #end
 
@@ -560,8 +560,8 @@ procedure concreteMapIntoGenericParamFalse()
   var mm: TotalMap int bool;
   var nn: TotalMap int bool;
   var rr: TotalMap int bool := idm(mm);
-  assert rr == nn
-//^^^^^^^^^^^^^^^ error: assertion does not hold
+  check rr == nn
+//^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -586,7 +586,7 @@ procedure instantiationInDatatype()
   entry
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 
 // Instantiation as a quantifier binder's type, in a body. Deliberately NOT an `entry`:
@@ -597,7 +597,7 @@ procedure instantiationInQuantifierBinder()
   opaque
 {
   var p: bool := forall(b: Box<int>) => true;
-  assert p
+  check p
 };
 
 // Instantiation in a declaration with NO initializer.
@@ -606,7 +606,7 @@ procedure instantiationInBareDeclaration()
   opaque
 {
   var b: Box<int>;
-  assert 1 == 1
+  check 1 == 1
 };
 
 // Instantiation in a CONTRACT position rather than the body. Cannot be an `entry`: an
@@ -616,7 +616,7 @@ procedure instantiationInPrecondition()
   requires forall(b: Box<int>) => true
   opaque
 {
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -632,8 +632,8 @@ procedure instantiationInQuantifierBinderFalse()
   opaque
 {
   var p: bool := forall(b: Box<int>) => false;
-  assert p
-//^^^^^^^^ error: assertion does not hold
+  check p
+//^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -650,7 +650,7 @@ procedure fieldReadInQuantifierBody()
   opaque
 {
   var p: bool := forall(c: C) => c#v == c#v;
-  assert p
+  check p
 };
 #end
 
@@ -664,8 +664,8 @@ procedure fieldReadInQuantifierBodyFalse()
   opaque
 {
   var p: bool := forall(c: C) => c#v == 5;
-  assert p
-//^^^^^^^^ error: assertion does not hold
+  check p
+//^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -685,7 +685,7 @@ procedure boxedMapInDatatype()
 {
   var b: Box<TotalMap int int> := new Box<TotalMap int int>;
   var w: Wrap := MkWrap(b);
-  assert w == MkWrap(b)
+  check w == MkWrap(b)
 };
 #end
 
@@ -714,7 +714,7 @@ procedure nestedGeneric()
   var p: Nest<int> := new Nest;
   p#b := inner;
   var got: Box<int> := p#b;
-  assert got#val == 5
+  check got#val == 5
 };
 
 // The inner instantiation is reachable ONLY through the outer's substituted field.
@@ -726,7 +726,7 @@ procedure nestedGenericViaFieldOnly()
   var p: Nest<int> := new Nest;
   var q: Nest<int> := new Nest;
   q#b := p#b;
-  assert 1 == 1
+  check 1 == 1
 };
 #end
 
@@ -746,8 +746,8 @@ procedure nestedGenericFalse()
   var p: Nest<int> := new Nest;
   p#b := inner;
   var got: Box<int> := p#b;
-  assert got#val == 6
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got#val == 6
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -764,7 +764,7 @@ itself. The bare `new Box` form still works where a declared type supplies the a
 program Laurel;
 composite Box<T> { var val: T }
 composite Holder { var b: Box<int> }
-procedure take(x: Box<int>) opaque { assert 1 == 1 };
+procedure take(x: Box<int>) opaque { check 1 == 1 };
 procedure sink<T>(x: T): int { return 0 };
 
 // `new Box<int>` as the value of a field write.
@@ -778,7 +778,7 @@ procedure newWithTypeArgsIntoField()
   inner#val := 7;
   h#b := inner;
   var got: Box<int> := h#b;
-  assert got#val == 7
+  check got#val == 7
 };
 
 // `new Box<int>` as a call argument.
@@ -788,7 +788,7 @@ procedure newWithTypeArgsAsArgument()
   modifies *
 {
   take(new Box<int>);
-  assert 1 == 1
+  check 1 == 1
 };
 
 // Two explicit instantiations pick distinct monomorphs.
@@ -801,7 +801,7 @@ procedure newWithTypeArgsTwoInstantiations()
   a#val := 5;
   var b: Box<bool> := new Box<bool>;
   b#val := true;
-  assert a#val == 5
+  check a#val == 5
 };
 
 // The bare legacy form: arguments come from the declared type.
@@ -812,7 +812,7 @@ procedure newBareTakesArgsFromDeclaredType()
 {
   var b: Box<int> := new Box;
   b#val := 1;
-  assert b#val == 1
+  check b#val == 1
 };
 
 // SELF-SEEDING: `new Box<bool>` is the only mention of that instantiation anywhere.
@@ -822,7 +822,7 @@ procedure newWithTypeArgsSelfSeeds()
   modifies *
 {
   var r: int := sink(new Box<bool>);
-  assert r == 0
+  check r == 0
 };
 #end
 
@@ -842,8 +842,8 @@ procedure newWithTypeArgsIntoFieldFalse()
   inner#val := 7;
   h#b := inner;
   var got: Box<int> := h#b;
-  assert got#val == 8
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got#val == 8
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -870,7 +870,7 @@ procedure isMonomorphicTarget()
   modifies *
 {
   var p: Plain := new Plain;
-  assert p is Plain
+  check p is Plain
 };
 
 // The target is a specific instantiation.
@@ -880,7 +880,7 @@ procedure isGenericInstantiation()
   modifies *
 {
   var b: Box<int> := new Box<int>;
-  assert b is Box<int>
+  check b is Box<int>
 };
 
 // `as` to the matching instantiation.
@@ -891,7 +891,7 @@ procedure asGenericInstantiation()
 {
   var b: Box<int> := new Box<int>;
   var c: Box<int> := b as Box<int>;
-  assert c == b
+  check c == b
 };
 
 // A NESTED instantiation as the target: the tag nests too (`Box$a1$Pair$a2$int$bool`).
@@ -901,7 +901,7 @@ procedure isNestedGenericTarget()
   modifies *
 {
   var b: Box<Pair<int, bool>> := new Box<Pair<int, bool>>;
-  assert b is Box<Pair<int, bool>>
+  check b is Box<Pair<int, bool>>
 };
 #end
 
@@ -927,7 +927,7 @@ procedure userDatatypeNamedBox()
   opaque
 {
   var b: Box := MkB(7);
-  assert Box..v(b) == 7
+  check Box..v(b) == 7
 };
 #end
 
@@ -941,8 +941,8 @@ procedure userDatatypeNamedBoxFalse()
   opaque
 {
   var b: Box := MkB(7);
-  assert Box..v(b) == 8
-//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check Box..v(b) == 8
+//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -958,7 +958,7 @@ procedure userGenericDatatypeNamedBox()
   opaque
 {
   var b: Box<int> := MkB(7);
-  assert Box..v(b) == 7
+  check Box..v(b) == 7
 };
 #end
 
@@ -972,8 +972,8 @@ procedure userGenericDatatypeNamedBoxFalse()
   opaque
 {
   var b: Box<int> := MkB(7);
-  assert Box..v(b) == 8
-//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check Box..v(b) == 8
+//^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -989,7 +989,7 @@ procedure userCompositeNamedBox()
 {
   var b: Box := new Box;
   b#val := 7;
-  assert b#val == 7
+  check b#val == 7
 };
 #end
 
@@ -1005,8 +1005,8 @@ procedure userCompositeNamedBoxFalse()
 {
   var b: Box := new Box;
   b#val := 7;
-  assert b#val == 8
-//^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check b#val == 8
+//^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1030,8 +1030,8 @@ procedure nestedGenericViaFieldOnlyFalse()
   inner#val := 7;
   p#b := inner;
   var got: Box<int> := p#b;
-  assert got#val == 8
-//^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check got#val == 8
+//^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -1045,9 +1045,9 @@ composite Box<T> {
   procedure both<U>(self: Box<T>, u: U) opaque {
     var a := f(self#val);
     var b := f(u);
-    assert a == self#val && b == u;
-    assert b != u
-//  ^^^^^^^^^^^^^ error: assertion does not hold
+    check a == self#val && b == u;
+    check b != u
+//  ^^^^^^^^^^^^ error: assertion does not hold
   };
 }
 
@@ -1085,10 +1085,10 @@ procedure rawReceiver()
   var raw: Box := new Box<int>;
   raw#set(7);
   var e: int := raw#element;
-  assert e == 7;
+  check e == 7;
   raw#set(true);
-  assert raw#size() == 1;
-  assert raw#size() == 2
-//^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+  check raw#size() == 1;
+  check raw#size() == 2
+//^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end

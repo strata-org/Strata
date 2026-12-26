@@ -34,11 +34,12 @@ public section
 
 variable {P : PureExpr} [HasBool P]
 
-/-- The condition of an `assume`, `assert` or `cover` has the Boolean type (under the typing
-    predicate `Typ`); other commands impose nothing. -/
+/-- The condition of an `assume`, `assert`, `check` or `cover` has the Boolean type (under the
+    typing predicate `Typ`); other commands impose nothing. -/
 @[expose] def CmdExt.condsTyped (Typ : P.Expr → P.Ty → Prop) : CmdExt P → Prop
   | .cmd (.assume _ e _) => Typ e HasBool.boolTy
   | .cmd (.assert _ e _) => Typ e HasBool.boolTy
+  | .cmd (.check _ e _) => Typ e HasBool.boolTy
   | .cmd (.cover _ e _) => Typ e HasBool.boolTy
   | _ => True
 
@@ -53,7 +54,6 @@ mutual
   | .loop g _ invs body _ => (match g with | .det g => Typ g HasBool.boolTy | .nondet => True) ∧
     (∀ lp ∈ invs, Typ lp.2 HasBool.boolTy) ∧ Block.condsTyped Typ body
   | .exit _ _ => True
-  | .typeDecl _ _ => True
 
 /-- `Stmt.condsTyped` of every statement of the list. -/
 @[expose] def Block.condsTyped (Typ : P.Expr → P.Ty → Prop) : List (Stmt P (CmdExt P)) → Prop

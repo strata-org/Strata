@@ -270,7 +270,7 @@ private def containsYield (expr : StmtExprMd) : Bool :=
     the first component is true if some `goto label` (`.blockStart`) does,
     the second if some `exit label` (`.blockEnd`) does. Does not descend
     into a nested block that shadows the label (a jump under it targets the
-    nested block instead). Mirrors `RestructureGotos.redirectGotos`. -/
+    nested block instead). -/
 private def unshadowedJumpsTo (label : String) (stmts : List StmtExprMd) :
     Bool × Bool :=
   let pre (e : StmtExprMd) : StateM (Bool × Bool) (Option StmtExprMd) :=
@@ -504,7 +504,7 @@ private def linearize (naming : FieldNaming) (resumeParam : Option Identifier)
     -- `self#…` fields. `decreases` is dropped — termination is a separate
     -- obligation against `$pc`, not expressible as an inline assert.
     let asserts : List StmtExprMd := invs.map fun i =>
-      { val := .Assert i none, source := i.source }
+      { val := .Assert i none true, source := i.source }
     let head ← freshState
     let bodyEnd ← freshState
     -- Body's continuation is `bodyEnd` (assert, then back to `head`), so

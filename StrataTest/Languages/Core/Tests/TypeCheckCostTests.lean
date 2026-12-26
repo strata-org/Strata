@@ -25,7 +25,7 @@ def boolTy : Expression.Ty := .forAll [] (.tcons "bool" [])
 /-- The integer literal `i`. -/
 def ic (i : Nat) : Expression.Expr := .intConst Core.coreLoc (Int.ofNat i)
 /-- The variable `n`, unannotated. -/
-def fv (n : String) : Expression.Expr := .fvar Core.coreLoc (n : Expression.Ident) none
+def fv (n : String) : Expression.Expr := .read Core.coreLoc (n : Expression.Ident) none
 
 /-- A context binding `x : int`, `c : bool` and `vars` further `bool` variables. -/
 def envWith (vars : Nat) : TEnv Unit :=

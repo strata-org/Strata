@@ -100,39 +100,39 @@ theorem LMonoTy.substOpaque_bool (hσ : σ.AvoidsBuiltins) :
     `τ.substOpaque σ` in the substituted context, when its constants keep their datatype values at
     datatype sorts. -/
 theorem LExpr.HasTypeA.substOpaque {T : LExprParams} (hσ : σ.AvoidsBuiltins)
-    {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
+    {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
     (hk : ∀ c ∈ e.getConsts, c.dataSortsKept σ = true) :
     LExpr.HasTypeA (Δ.map (LMonoTy.substOpaque σ)) (e.substOpaque σ) (τ.substOpaque σ) := by
   induction h with
   | @const _ _ c hw =>
-    have hk' := hk c (by simp [LExpr.getConsts])
+    have hk' := hk c (by simp)
     have hw' := LConst.wt_substOpaque hσ c hw hk'
     simp only [LExpr.substOpaque]
     rw [← LConst.ty_substOpaque hσ hw hw']
     exact .const hw'
   | op => exact .op
-  | fvar => exact .fvar
+  | read => simp only [LExpr.substOpaque]; exact .read (fun c hc => by simp at hc)
   | bvar hb => exact .bvar (by simp [hb])
   | abs _ ih =>
-    exact .abs (ih fun c hc => hk c (by simpa [LExpr.getConsts] using hc))
+    exact .abs (ih fun c hc => hk c (by simpa using hc))
   | quant _ _ ih1 ih2 =>
     rw [LMonoTy.substOpaque_bool hσ]
     refine .quant (ih1 fun c hc => hk c ?_) ?_
-    · simp [LExpr.getConsts, hc]
-    · have := ih2 fun c hc => hk c (by simp [LExpr.getConsts, hc])
+    · simp [hc]
+    · have := ih2 fun c hc => hk c (by simp [hc])
       rwa [LMonoTy.substOpaque_bool hσ] at this
   | app _ _ ih1 ih2 =>
-    exact .app (ih1 fun c hc => hk c (by simp [LExpr.getConsts, hc]))
-      (ih2 fun c hc => hk c (by simp [LExpr.getConsts, hc]))
+    exact .app (ih1 fun c hc => hk c (by simp [hc]))
+      (ih2 fun c hc => hk c (by simp [hc]))
   | ite _ _ _ ih1 ih2 ih3 =>
-    have h1 := ih1 fun c hc => hk c (by simp [LExpr.getConsts, hc])
+    have h1 := ih1 fun c hc => hk c (by simp [hc])
     rw [LMonoTy.substOpaque_bool hσ] at h1
-    exact .ite h1 (ih2 fun c hc => hk c (by simp [LExpr.getConsts, hc]))
-      (ih3 fun c hc => hk c (by simp [LExpr.getConsts, hc]))
+    exact .ite h1 (ih2 fun c hc => hk c (by simp [hc]))
+      (ih3 fun c hc => hk c (by simp [hc]))
   | eq _ _ ih1 ih2 =>
     rw [LMonoTy.substOpaque_bool hσ]
-    exact .eq (ih1 fun c hc => hk c (by simp [LExpr.getConsts, hc]))
-      (ih2 fun c hc => hk c (by simp [LExpr.getConsts, hc]))
+    exact .eq (ih1 fun c hc => hk c (by simp [hc]))
+      (ih2 fun c hc => hk c (by simp [hc]))
 
 /-! ### Constants -/
 
@@ -377,7 +377,7 @@ variable {T : LExprParams}
     under the original ones**, at every context of related bound-variable values, when its
     constants keep their datatype values at datatype sorts. -/
 theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
-    ∀ (e : LExpr T.mono) {Δ : List LMonoTy} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
+    ∀ (e : LExprM T) {Δ : List LMonoTy} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
       (h' : LExpr.HasTypeA (Δ.map (LMonoTy.substOpaque σ)) (e.substOpaque σ) (τ.substOpaque σ))
       (bv' : BVarVal (tc.substOpaque σ) vt Δ)
       (bv : BVarVal tc (vt.substOpaque σ) (Δ.map (LMonoTy.substOpaque σ))),
@@ -392,11 +392,11 @@ theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
     rw [denote_const, denote_const]
     refine (eqRec_heq _ _).trans (HEq.trans ?_ (eqRec_heq _ _).symm)
     exact denoteConst_substOpaque hσ tc op vt c (HasTypeA.const_wt h)
-      (hk c (by simp [LExpr.getConsts]))
+      (hk c (by simp))
   | op m o uty =>
     intro Δ τ h h' bv' bv _ _
     cases uty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some ty =>
       simp only [LExpr.substOpaque, Option.map_some] at h' ⊢
       have hτ := HasTypeA.op_inv h
@@ -404,10 +404,10 @@ theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
       rw [denote_op, denote_op]
       refine (cast_heq _ _).trans ?_
       rw [LMonoTy.substTyVars_substOpaque]
-  | fvar m x uty =>
+  | read m x uty =>
     intro Δ τ h h' bv' bv _ _
     cases uty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some ty =>
       simp only [LExpr.substOpaque, Option.map_some] at h' ⊢
       have hτ := HasTypeA.fvar_inv h
@@ -423,12 +423,12 @@ theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
   | abs m name uty body ih =>
     intro Δ τ h h' bv' bv hk hbv
     cases uty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some aty =>
       obtain ⟨rty, hτ, hb⟩ := HasTypeA.abs_inv h
       subst hτ
       have hkb : ∀ c ∈ body.getConsts, c.dataSortsKept σ = true :=
-        fun c hc => hk c (by simpa [LExpr.getConsts] using hc)
+        fun c hc => hk c (by simpa using hc)
       have hb' := LExpr.HasTypeA.substOpaque hσ hb hkb
       have h'' : LExpr.HasTypeA (Δ.map (LMonoTy.substOpaque σ))
           (.abs m name (some (aty.substOpaque σ)) (body.substOpaque σ))
@@ -444,9 +444,9 @@ theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
     intro Δ τ h h' bv' bv hk hbv
     obtain ⟨aty, hf, ha⟩ := HasTypeA.app_inv h
     have hkf : ∀ c ∈ fn.getConsts, c.dataSortsKept σ = true :=
-      fun c hc => hk c (by simp [LExpr.getConsts, hc])
+      fun c hc => hk c (by simp [hc])
     have hka : ∀ c ∈ arg.getConsts, c.dataSortsKept σ = true :=
-      fun c hc => hk c (by simp [LExpr.getConsts, hc])
+      fun c hc => hk c (by simp [hc])
     have hf' := LExpr.HasTypeA.substOpaque hσ hf hkf
     have ha' := LExpr.HasTypeA.substOpaque hσ ha hka
     have hf'' : LExpr.HasTypeA (Δ.map (LMonoTy.substOpaque σ)) (fn.substOpaque σ)
@@ -460,11 +460,11 @@ theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
     intro Δ τ h h' bv' bv hk hbv
     obtain ⟨hc, ht, he⟩ := HasTypeA.ite_inv h
     have hkc : ∀ x ∈ c.getConsts, x.dataSortsKept σ = true :=
-      fun x hx => hk x (by simp [LExpr.getConsts, hx])
+      fun x hx => hk x (by simp [hx])
     have hkt : ∀ x ∈ t.getConsts, x.dataSortsKept σ = true :=
-      fun x hx => hk x (by simp [LExpr.getConsts, hx])
+      fun x hx => hk x (by simp [hx])
     have hke : ∀ x ∈ e.getConsts, x.dataSortsKept σ = true :=
-      fun x hx => hk x (by simp [LExpr.getConsts, hx])
+      fun x hx => hk x (by simp [hx])
     have hc' := LExpr.HasTypeA.substOpaque hσ hc hkc
     have ht' := LExpr.HasTypeA.substOpaque hσ ht hkt
     have he' := LExpr.HasTypeA.substOpaque hσ he hke
@@ -487,9 +487,9 @@ theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
     obtain ⟨ty, hτ, h1, h2⟩ := HasTypeA.eq_inv h
     subst hτ
     have hk1 : ∀ x ∈ e1.getConsts, x.dataSortsKept σ = true :=
-      fun x hx => hk x (by simp [LExpr.getConsts, hx])
+      fun x hx => hk x (by simp [hx])
     have hk2 : ∀ x ∈ e2.getConsts, x.dataSortsKept σ = true :=
-      fun x hx => hk x (by simp [LExpr.getConsts, hx])
+      fun x hx => hk x (by simp [hx])
     have h1' := LExpr.HasTypeA.substOpaque hσ h1 hk1
     have h2' := LExpr.HasTypeA.substOpaque hσ h2 hk2
     have hb := LMonoTy.substOpaque_bool (σ := σ) hσ
@@ -511,14 +511,14 @@ theorem denote_substOpaque (fv : FreeVarVal T tc) (vt : TyVarVal) :
   | quant m k name uty tr body _ ihb =>
     intro Δ τ h h' bv' bv hk hbv
     cases uty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some qty =>
       obtain ⟨τtr, hτ, htr, hbd⟩ := HasTypeA.quant_inv h
       subst hτ
       have hktr : ∀ x ∈ tr.getConsts, x.dataSortsKept σ = true :=
-        fun x hx => hk x (by simp [LExpr.getConsts, hx])
+        fun x hx => hk x (by simp [hx])
       have hkb : ∀ x ∈ body.getConsts, x.dataSortsKept σ = true :=
-        fun x hx => hk x (by simp [LExpr.getConsts, hx])
+        fun x hx => hk x (by simp [hx])
       have hb := LMonoTy.substOpaque_bool (σ := σ) hσ
       have htr' := LExpr.HasTypeA.substOpaque hσ htr hktr
       have hbd' := LExpr.HasTypeA.substOpaque hσ hbd hkb
@@ -577,12 +577,12 @@ section Rename
 variable {T : LExprParams} (ρ : Identifier T.IDMeta → Option LMonoTy → Identifier T.IDMeta)
 
 /-- Renaming free variables keeps typing: annotations are unchanged. -/
-theorem LExpr.HasTypeA.relabelFvars {Δ : List LMonoTy} {e : LExpr T.mono} {τ : LMonoTy}
+theorem LExpr.HasTypeA.relabelFvars {Δ : List LMonoTy} {e : LExprM T} {τ : LMonoTy}
     (h : LExpr.HasTypeA Δ e τ) : LExpr.HasTypeA Δ (e.relabelFvars ρ) τ := by
   induction h with
   | const hw => exact .const hw
   | op => exact .op
-  | fvar => exact .fvar
+  | read => simp only [LExpr.relabelFvars]; exact .read (fun c hc => by simp at hc)
   | bvar hb => exact .bvar hb
   | abs _ ih => exact .abs ih
   | quant _ _ ih1 ih2 => exact .quant ih1 ih2
@@ -591,41 +591,50 @@ theorem LExpr.HasTypeA.relabelFvars {Δ : List LMonoTy} {e : LExpr T.mono} {τ :
   | eq _ _ ih1 ih2 => exact .eq ih1 ih2
 
 /-- Renaming free variables keeps the constants. -/
-theorem LExpr.getConsts_relabelFvars (e : LExpr T.mono) :
+theorem LExpr.getConsts_relabelFvars (e : LExprM T) :
     (e.relabelFvars ρ).getConsts = e.getConsts := by
-  induction e <;> simp_all [LExpr.relabelFvars, LExpr.getConsts]
+  induction e <;> simp_all [LExpr.relabelFvars]
 
 /-- **A renamed expression denotes under `fv` what the expression denotes under `fv₀`**, when `fv`
     gives each renamed occurrence the value `fv₀` gives the original one. -/
 theorem denote_relabelFvars {tc : TyConstrInterp} {op : OpInterp tc} {fv fv₀ : FreeVarVal T tc}
     {vt : TyVarVal} :
-    ∀ (e : LExpr T.mono) {Δ : List LMonoTy} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
+    ∀ (e : LExprM T) {Δ : List LMonoTy} {τ : LMonoTy} (h : LExpr.HasTypeA Δ e τ)
       (h' : LExpr.HasTypeA Δ (e.relabelFvars ρ) τ) (bv : BVarVal tc vt Δ),
       (∀ x ty, (x, some ty) ∈ e.freeVars →
         fv (ρ x (some ty)) (ty.substTyVars vt) = fv₀ x (ty.substTyVars vt)) →
       LExpr.denote tc op fv vt bv (e.relabelFvars ρ) τ h' = LExpr.denote tc op fv₀ vt bv e τ h := by
   intro e
   induction e with
-  | const m c => intro Δ τ h h' bv _; rfl
+  | const m c =>
+    intro Δ τ h h' bv _
+    simp only [LExpr.relabelFvars]
+    rw [denote_const, denote_const]
   | op m o ty =>
     intro Δ τ h h' bv _
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
-    | some ty => rfl
-  | bvar m i => intro Δ τ h h' bv _; rfl
-  | fvar m x ty =>
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
+    | some ty =>
+      simp only [LExpr.relabelFvars]
+      rw [denote_op, denote_op]
+  | bvar m i =>
+    intro Δ τ h h' bv _
+    simp only [LExpr.relabelFvars]
+    rw [denote_bvar, denote_bvar]
+  | read m x ty =>
     intro Δ τ h h' bv hfv
     cases ty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some ty =>
       have hτ := HasTypeA.fvar_inv h
       subst τ
-      show fv (ρ x (some ty)) (ty.substTyVars vt) = fv₀ x (ty.substTyVars vt)
-      exact hfv x ty (by simp [LExpr.freeVars])
+      simp only [LExpr.relabelFvars] at h' ⊢
+      rw [denote_fvar, denote_fvar]
+      exact hfv x ty (by simp)
   | abs m name uty body ih =>
     intro Δ τ h h' bv hfv
     cases uty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some aty =>
       obtain ⟨rty, hτ, hb⟩ := HasTypeA.abs_inv h
       subst hτ
@@ -639,8 +648,8 @@ theorem denote_relabelFvars {tc : TyConstrInterp} {op : OpInterp tc} {fv fv₀ :
     obtain ⟨aty, hf, ha⟩ := HasTypeA.app_inv h
     show LExpr.denote tc op fv vt bv (.app m (fn.relabelFvars ρ) (arg.relabelFvars ρ)) τ h' = _
     rw [denote_app bv (hf.relabelFvars ρ) (ha.relabelFvars ρ) h', denote_app bv hf ha h]
-    rw [ihf hf _ bv fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy]),
-      iha ha _ bv fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])]
+    rw [ihf hf _ bv fun y ty hy => hfv y ty (by simp [hy]),
+      iha ha _ bv fun y ty hy => hfv y ty (by simp [hy])]
   | ite m c t e ihc iht ihe =>
     intro Δ τ h h' bv hfv
     obtain ⟨hc, ht, he⟩ := HasTypeA.ite_inv h
@@ -648,15 +657,15 @@ theorem denote_relabelFvars {tc : TyConstrInterp} {op : OpInterp tc} {fv fv₀ :
       (.ite m (c.relabelFvars ρ) (t.relabelFvars ρ) (e.relabelFvars ρ)) τ h' = _
     rw [denote_ite bv (hc.relabelFvars ρ) (ht.relabelFvars ρ) (he.relabelFvars ρ) h',
       denote_ite bv hc ht he h]
-    rw [ihc hc _ bv fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy]),
-      iht ht _ bv fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy]),
-      ihe he _ bv fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])]
+    rw [ihc hc _ bv fun y ty hy => hfv y ty (by simp [hy]),
+      iht ht _ bv fun y ty hy => hfv y ty (by simp [hy]),
+      ihe he _ bv fun y ty hy => hfv y ty (by simp [hy])]
   | eq m e1 e2 ih1 ih2 =>
     intro Δ τ h h' bv hfv
     obtain ⟨ty, hτ, h1, h2⟩ := HasTypeA.eq_inv h
     subst hτ
-    have i1 := ih1 h1 (h1.relabelFvars ρ) bv fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])
-    have i2 := ih2 h2 (h2.relabelFvars ρ) bv fun y ty hy => hfv y ty (by simp [LExpr.freeVars, hy])
+    have i1 := ih1 h1 (h1.relabelFvars ρ) bv fun y ty hy => hfv y ty (by simp [hy])
+    have i2 := ih2 h2 (h2.relabelFvars ρ) bv fun y ty hy => hfv y ty (by simp [hy])
     show LExpr.denote tc op fv vt bv (.eq m (e1.relabelFvars ρ) (e2.relabelFvars ρ)) _ h' = _
     by_cases hv : LExpr.denote tc op fv₀ vt bv e1 ty h1 = LExpr.denote tc op fv₀ vt bv e2 ty h2
     · rw [denote_eq_true bv h1 h2 h hv,
@@ -667,13 +676,13 @@ theorem denote_relabelFvars {tc : TyConstrInterp} {op : OpInterp tc} {fv fv₀ :
   | quant m k name uty tr body _ ihb =>
     intro Δ τ h h' bv hfv
     cases uty with
-    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])
+    | none => exact absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)
     | some qty =>
       obtain ⟨_, hτ, _, hbd⟩ := HasTypeA.quant_inv h
       subst hτ
       exact denote_quant_congr (hbd.relabelFvars ρ) hbd h' h fun x =>
         ihb hbd (hbd.relabelFvars ρ) (.cons x bv) fun y ty hy =>
-          hfv y ty (by simp [LExpr.freeVars, hy])
+          hfv y ty (by simp [hy])
 
 end Rename
 

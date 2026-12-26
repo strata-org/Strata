@@ -74,12 +74,12 @@ program Core;
 procedure P(x : int)
 cfg entry {
   entry: {
-    assert [live]: (x == x);
+    check [live]: (x == x);
     return;
   }
   dead: {
     cover [dead_cover]: (x == x);
-    assert [dead_assert]: (x == 0);
+    check [dead_assert]: (x == 0);
     return;
   }
 };
@@ -144,7 +144,7 @@ procedure T(x : int, c : bool, d : bool, out r : int) {
   if (c) { z := 1; } else { z := 2; }
   if (c) { z := 1; } else { z := 2; }
   if (d) { r := 1; } else { call F(x, out r); }
-  assert [tgt]: (int.gt(r, 0));
+  check [tgt]: (int.gt(r, 0));
 };
 #end
 
@@ -173,12 +173,12 @@ procedure Test(y : int)
 {
   if (int.gt(y, 0)) {
     var t : int := 1;
-    assert [a]: (t == 1);
+    check [a]: (t == 1);
   } else {
     var t : bool := true;
-    assert [b]: (t == true);
+    check [b]: (t == true);
   }
-  assert [c]: (y == y);
+  check [c]: (y == y);
 };
 #end
 
@@ -291,7 +291,7 @@ procedure S(n : int)
   while (int.lt(i, n)) invariant (int.ge(i, 0)) {
     i := int.add(i, 1);
   }
-  assert [s_ok]: (int.ge(i, 0));
+  check [s_ok]: (int.ge(i, 0));
 };
 procedure Q(x : int, out y : int)
 spec { ensures [q_ok]: (y == x); }
@@ -352,6 +352,46 @@ private def gotoEdges : List (String × List String) :=
 #guard_msgs in
 #eval gotoEdges
 
+/-! ## The passification input has no guard
+
+The passive VC phase's lowering of a CFG body (`bracketCfgSpec`, then
+`StructuredToPassiveCFG.convert`), with its critical edges split,
+has only guard-free blocks (`PCFG.AllGuardFree`): a branch's guard moves into the `assume`s of its
+bridge blocks, and a nondeterministic jump keeps its two successors. -/
+
+def guardsPgm :=
+#strata
+program Core;
+procedure P(x : int, out y : int)
+spec { ensures [post]: int.ge(y, 0); }
+cfg entry {
+  entry: { branch (int.gt(x, 0)) goto pos else goto other; }
+  pos: { y := x; goto join; }
+  other: { goto zero, join; }
+  zero: { y := 0; goto join; }
+  join: { return; }
+};
+#end
+
+/-- info: (true, 8) -/
+#guard_msgs in
+#eval
+  let p := (TransM.run Inhabited.default (translateProgram guardsPgm.program)).fst
+  match p.decls.findSome? fun d => match d with
+      | .proc proc _ => match proc.body with
+        | .cfg g _ => some (proc, g)
+        | _ => none
+      | _ => none with
+  | some (proc, g) =>
+    let bracketed := _root_.Core.PassiveVC.bracketCfgSpec g
+      (_root_.Core.PassiveVC.requiresAssumes proc.spec) (_root_.Core.PassiveVC.ensuresCmds proc.spec)
+    match Imperative.StructuredToPassiveCFG.convert (P := Core.Expression) bracketed with
+    | .ok pcfg =>
+      let split := Imperative.PassiveVCGen.splitCriticalEdges pcfg
+      (split.blocks.all (·.2.isGuardFree), split.blocks.length)
+    | .error _ => (false, 0)
+  | none => (false, 0)
+
 /-! ## An explicit pipeline is run as given
 
 Under `--vcgen symbolic`, the default order refuses a CFG body. An explicit pipeline
@@ -381,8 +421,8 @@ def lambdaGoal :=
 program Core;
 procedure P(p : bool, q : bool)
 {
-  assert [lam]: (fun y : int => p) == (fun y : int => q);
-  assert [ok]: (p == p);
+  check [lam]: (fun y : int => p) == (fun y : int => q);
+  check [ok]: (p == p);
 };
 #end
 
@@ -462,7 +502,7 @@ program Core;
 procedure P(n : int)
 cfg entry {
   entry: { goto loop; }
-  loop: { var t : int := 1; assert [t1]: (t == 1); goto loop, done; }
+  loop: { var t : int := 1; check [t1]: (t == 1); goto loop, done; }
   done: { return; }
 };
 #end
@@ -578,7 +618,7 @@ cfg entry {
     call Q(out y);
     call Q(out y);
     call Q(out y);
-    assert [last]: (int.ge(y, 0));
+    check [last]: (int.ge(y, 0));
     return;
   }
 };
@@ -599,6 +639,7 @@ cfg entry {
         | .structured ss _ => ss.filterMap fun s => match s with
           | .ite _ arm _ _ =>
             let label := arm.findSome? fun s => match s with
+              | .cmd (.cmd (.check l _ _))
               | .cmd (.cmd (.assert l _ _)) => some l
               | _ => none
             some (label.getD "", (arm.filter fun s => match s with
@@ -673,14 +714,14 @@ procedure P(a : int, c : bool) {
   var b : int := 1;
   function addb(v : int) : int { int.add(v, b) }
   b := 5;
-  assert [cap]: (addb(0) == 1);
-  assert [plain]: (a == a);
+  check [cap]: (addb(0) == 1);
+  check [plain]: (a == a);
   if (c) {
     function sq(v : int) : int { int.mul(v, v) }
-    assert [s1]: (int.ge(sq(a), 0));
+    check [s1]: (int.ge(sq(a), 0));
   } else {
     function sq(v : bool) : bool { v }
-    assert [s2]: (sq(true));
+    check [s2]: (sq(true));
   }
 };
 #end
@@ -779,7 +820,7 @@ procedure P(c : bool, d : bool) {
   if (c) { f := fun y : int => 7; }
   assume (f(0) == 0);
   if (d) { f := fun y : int => 1; }
-  assert [bad]: (f(0) == 0);
+  check [bad]: (f(0) == 0);
 };
 #end
 
@@ -794,7 +835,7 @@ cfg entry {
   a2: { goto a3; }
   a3: { assume (true); goto j; }
   b: { goto j; }
-  j: { assert [bad]: (f(0) == 0); return; }
+  j: { check [bad]: (f(0) == 0); return; }
 };
 #end
 
@@ -825,7 +866,7 @@ procedure P(c : bool) {
   var f : int -> int := fun y : int => 0;
   if (c) { f := fun y : int => 0; }
   cover [cvBad]: (f(0) == 5);
-  assert [aOk]: (f(0) == 0);
+  check [aOk]: (f(0) == 0);
 };
 #end
 
@@ -836,7 +877,7 @@ procedure P(c : bool) {
   var f : int -> int := fun y : int => 0;
   if (c) { f := fun y : int => 1; }
   cover [cvDiv]: (f(0) == 5);
-  assert [aDiv]: (f(0) == 0);
+  check [aDiv]: (f(0) == 0);
 };
 #end
 
@@ -892,7 +933,7 @@ procedure S(n : int)
   while (int.lt(i, n)) invariant (int.ge(i, 0)) {
     i := int.add(i, 1);
   }
-  assert [s_ok]: (int.ge(i, 0));
+  check [s_ok]: (int.ge(i, 0));
 };
 procedure Q(a : int, out r : int)
 spec { ensures [q_ok]: (int.ge(r, 0)); }
@@ -1109,10 +1150,10 @@ procedure P(c : bool, x : int) {
   var f : int -> int := fun y : int => y;
   var h : int -> int := fun y : int => 0;
   var g : int -> int := f;
-  assert [copy_ok]: (g(1) == 1);
-  assert [copy_bad]: (g(1) == 2);
+  check [copy_ok]: (g(1) == 1);
+  check [copy_bad]: (g(1) == 2);
   var k : int -> int := if c then f else h;
-  assert [plain]: (x == x);
+  check [plain]: (x == x);
 };
 #end
 
@@ -1137,9 +1178,9 @@ def branchLocalFn :=
 program Core;
 procedure R(c : bool) {
   var f : int -> int := fun y : int => int.add(y, 1);
-  if (c) { var g : int -> int := fun y : int => y; assert [r0]: (g(1) == 1); }
-  assert [r1]: (f(1) == 2);
-  assert [r2]: (f(1) == 3);
+  if (c) { var g : int -> int := fun y : int => y; check [r0]: (g(1) == 1); }
+  check [r1]: (f(1) == 2);
+  check [r2]: (f(1) == 3);
 };
 #end
 
@@ -1206,9 +1247,9 @@ def twoAsserts :=
 #strata
 program Core;
 procedure P(x : int, c : bool) {
-  assert [a1]: (int.ge(x, x));
+  check [a1]: (int.ge(x, x));
   if (c) { assume (int.gt(x, 0)); }
-  assert [a2]: (int.ge(x, 0));
+  check [a2]: (int.ge(x, 0));
 };
 #end
 
@@ -1251,9 +1292,9 @@ program Core;
 procedure P(c : bool, x : int)
 cfg entry {
   entry: { branch (c) goto a else goto b; }
-  a: { var f : int -> int := fun y : int => int.add(y, 1); assert [fa]: (f(0) == 1); goto j; }
-  b: { var f : int -> int := fun y : int => int.add(y, 2); assert [fb]: (f(0) == 2); goto j; }
-  j: { assert [after]: (int.gt(x, x)); return; }
+  a: { var f : int -> int := fun y : int => int.add(y, 1); check [fa]: (f(0) == 1); goto j; }
+  b: { var f : int -> int := fun y : int => int.add(y, 2); check [fb]: (f(0) == 2); goto j; }
+  j: { check [after]: (int.gt(x, x)); return; }
 };
 #end
 
@@ -1291,6 +1332,7 @@ private def postChecks : Nat :=
     | .proc r _ => match r.body with
       | .structured ss _ => n + (ss.filter fun s => match s with
         | .ite _ arm _ _ => arm.any fun t => match t with
+          | .cmd (.cmd (.check l _ _))
           | .cmd (.cmd (.assert l _ _)) => l == "post"
           | _ => false
         | _ => false).length
@@ -1353,7 +1395,7 @@ procedure P(c : bool)
 cfg entry {
   entry: { branch (c) goto a else goto j; }
   a: { var t : int := 1; goto j; }
-  j: { assert [t_pos]: (int.gt(t, 0)); return; }
+  j: { check [t_pos]: (int.gt(t, 0)); return; }
 };
 #end
 
@@ -1381,7 +1423,7 @@ one it validates, and the phases that declare prefixes are the ones listed. -/
       obligation := Lambda.LExpr.boolConst default true, metadata := {} }
   let validates (ph : _root_.Core.PipelinePhase) (l : String) : Bool :=
     match ph.phase.getValidation (obligationWith l) with
-    | .modelToValidate _ | .markersOnPath _ => true
+    | .modelToValidate _ | .markersOnPath _ | .unknownFinal | .demoteOnly => true
     | .modelPreserving => false
   IO.println ((Strata.Core.nameablePhases).filterMap fun ph =>
     if ph.phase.validationPrefixes.isEmpty then none
@@ -1403,7 +1445,7 @@ function |c@1|() : int;
 axiom [ax]: |c@1|() == 5;
 procedure P(c : int)
 cfg entry {
-  entry: { assert [a]: (c == 5); return; }
+  entry: { check [a]: (c == 5); return; }
 };
 #end
 
@@ -1429,7 +1471,7 @@ program Core;
 function |$__vcA_0|() : bool;
 axiom [ax]: !(|$__vcA_0|());
 procedure P(x : int) {
-  assert [a]: (x == 5);
+  check [a]: (x == 5);
 };
 #end
 
@@ -1743,7 +1785,7 @@ cfg entry {
   loop: { branch (int.lt(i, n)) goto body else goto done; }
   body: { call f(out s); i := int.add(i, 1); goto loop; }
   done: { branch (s == 0) goto bad else goto ok; }
-  bad: { assert [unreach]: (false); assert [reached]: (s == 0); return; }
+  bad: { check [unreach]: (false); check [reached]: (s == 0); return; }
   ok: { return; }
 };
 #end
@@ -1863,9 +1905,9 @@ info: [(s_pos3, fail), (s_v, fail), (x_int, fail)]
 
 /-! ## A call's temporaries do not take a name the procedure declares
 
-Call elimination names a call's temporaries `$__callElimTmp_arg_N`,
-`$__callElimTmp_<out>_N`, … with `N` past every number the program's names end in, so none
-is a name the program uses.
+Call elimination names a call's temporaries `<pfx>Tmp_arg_N`, `<pfx>Tmp_<out>_N`, … under the
+prefix `<pfx>` = `CallElim.chosenPrefix`, which no internal name of the program starts with: here
+`$__callElim_`, so none is a name the program uses.
 `C` declares `$__callElimTmp_arg_0` itself, and `D` has a parameter of that name, so the
 program's variable keeps its value across the call. `c_bad` and `d_bad` do not pass,
 under symbolic execution or under `usp`; they are `unknown` rather than `fail`, as is
@@ -1879,17 +1921,17 @@ procedure g(x : int, out y : int) spec { ensures (y == int.add(x, 1)); } { y := 
 procedure C(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 5; call g(7, out r);
-    assert [c_bad]: ($__callElimTmp_arg_0 == 7); return; }
+    check [c_bad]: ($__callElimTmp_arg_0 == 7); return; }
 };
 procedure D($__callElimTmp_arg_0 : int, out r : int)
 spec { requires ($__callElimTmp_arg_0 == 5); }
 cfg entry {
-  entry: { call g(7, out r); assert [d_bad]: ($__callElimTmp_arg_0 == 7); return; }
+  entry: { call g(7, out r); check [d_bad]: ($__callElimTmp_arg_0 == 7); return; }
 };
 procedure E(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 5; call g(7, out r);
-    assert [e_ok]: ($__callElimTmp_arg_0 == 5); return; }
+    check [e_ok]: ($__callElimTmp_arg_0 == 5); return; }
 };
 #end
 
@@ -1911,8 +1953,8 @@ info: [(c_bad, other), (d_bad, other), (e_ok, pass)]
 /-! ## A structured body's locals named like temporaries keep their values
 
 The structured twins of `C`: `SI` declares `$__callElimTmp_s_1` and `$__callElimOld_s_2` next
-to a call with an `inout` argument, whose temporaries are named `$__callElimTmp_s_<n>` and
-`$__callElimOld_s_<n>` (here they would be `$__callElimTmp_s_1` and `$__callElimOld_s_2`), and
+to a call with an `inout` argument, whose temporaries are named `<pfx>Tmp_s_<n>` and
+`<pfx>Old_s_<n>` under `<pfx>` = `CallElim.chosenPrefix` (here `$__callElim_`), and
 `SC` declares `$__callElimTmp_arg_0`. None of these is a temporary's name, so `sc_bad` and
 `si_bad` do not pass, under symbolic execution or `usp`/`uwp`. -/
 
@@ -1923,7 +1965,7 @@ procedure h(inout s : int) spec { ensures (s == int.add(old s, 1)); } { s := int
 procedure SI(n : int, out r : int)
 { var s : int := 0; var $__callElimTmp_s_1 : int := 5; var $__callElimOld_s_2 : int := 5;
   call h(inout s);
-  assert [si_bad]: (int.add($__callElimTmp_s_1, $__callElimOld_s_2) == 0); };
+  check [si_bad]: (int.add($__callElimTmp_s_1, $__callElimOld_s_2) == 0); };
 #end
 
 def structuredTempClashArg :=
@@ -1932,7 +1974,7 @@ program Core;
 procedure g(x : int, out y : int) spec { ensures (y == int.add(x, 1)); } { y := int.add(x, 1); };
 procedure SC(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 5; call g(7, out r);
-  assert [sc_bad]: ($__callElimTmp_arg_0 == 7); };
+  check [sc_bad]: ($__callElimTmp_arg_0 == 7); };
 #end
 
 /--
@@ -1972,35 +2014,38 @@ procedure g2(x : int, out y : int) spec { requires [g2_pre]: (x == 5); ensures (
 procedure H(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 5; call g2($__callElimTmp_arg_0, out r);
-    assert [h_ok]: (r == 6); return; }
+    check [h_ok]: (r == 6); return; }
 };
 procedure SH(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 5; call g2($__callElimTmp_arg_0, out r);
-  assert [sh_ok]: (r == 6); };
+  check [sh_ok]: (r == 6); };
 procedure F(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-    assert [f_bad]: ($__callElimTmp_arg_0 == 100); return; }
+    check [f_bad]: ($__callElimTmp_arg_0 == 100); return; }
 };
 procedure G(n : int, out r : int)
 cfg entry {
   entry: { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-    assert [g_bad]: false; return; }
+    check [g_bad]: false; return; }
 };
 procedure SF(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-  assert [sf_bad]: ($__callElimTmp_arg_0 == 100); };
+  check [sf_bad]: ($__callElimTmp_arg_0 == 100); };
 procedure SG(n : int, out r : int)
 { var $__callElimTmp_arg_0 : int := 0; call g(7, out $__callElimTmp_arg_0);
-  assert [sg_bad]: false; };
+  check [sg_bad]: false; };
 #end
 
 /--
-info: [($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_pre_7, pass), (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
-[($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_pre_7, pass), (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
-[($__callElimAssert_g2_pre_3, pass), (h_ok, pass), ($__callElimAssert_g2_pre_7, pass), (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
+info: [($__callElimAssert_g2_pre_2, pass), (h_ok, pass), ($__callElimAssert_g2_pre_6, pass),
+  (sh_ok, pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
+[($__callElimAssert_g2_pre_2, pass), (h_ok, pass), ($__callElimAssert_g2_pre_6, pass), (sh_ok,
+  pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
+[($__callElimAssert_g2_pre_2, pass), (h_ok, pass), ($__callElimAssert_g2_pre_6, pass), (sh_ok,
+  pass), (f_bad, other), (g_bad, other), (sf_bad, other), (sg_bad, other)]
 -/
-#guard_msgs in
+#guard_msgs (whitespace := lax) in
 #eval show IO Unit from do
   let modes : List Core.VerifyOptions :=
     [{ Core.VerifyOptions.quiet with vcgen := .symexec .default },
@@ -2051,7 +2096,7 @@ cfg entry {
   loop: { branch (int.lt(i, n)) goto body else goto done; }
   body: { call Q(out r); i := int.add(i, 1); goto loop; }
   done: { branch (r == 0) goto bad else goto ok; }
-  bad: { assert [unreach]: (false); return; }
+  bad: { check [unreach]: (false); return; }
   ok: { return; }
 };
 #end
@@ -2070,8 +2115,9 @@ info: [(p_post, other), (p2_post, other), (unreach, other)]
 
 /-! ## A call's temporaries do not take a function's name
 
-The function `$__callElimTmp_arg_0` is named like a call's temporary, and the temporaries avoid
-it too: none of the variables call elimination declares in `K` is named `$__callElimTmp_arg_0`. -/
+The function `$__callElimTmp_arg_0` is named like a call's temporary under `$__callElim`; the
+temporaries are named under `CallElim.chosenPrefix`, here `$__callElim_`, so none of the variables
+call elimination declares in `K` is named `$__callElimTmp_arg_0`. -/
 
 def funClash :=
 #strata
@@ -2080,12 +2126,12 @@ function $__callElimTmp_arg_0(x : int) : int { 100 }
 procedure g(x : int, out y : int) spec { ensures (y == int.add(x, 1)); } { y := int.add(x, 1); };
 procedure K(n : int, out r : int)
 cfg entry {
-  entry: { call g(7, out r); assert [k_ok]: ($__callElimTmp_arg_0(r) == 100); return; }
+  entry: { call g(7, out r); check [k_ok]: ($__callElimTmp_arg_0(r) == 100); return; }
 };
 #end
 
 /--
-info: [$__callElimTmp_arg_1, $__callElimTmp_r_2]
+info: [$__callElim_Tmp_arg_0, $__callElim_Tmp_r_1]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -2217,9 +2263,7 @@ cfgLoopElim: parses back -/
   let p := (TransM.run Inhabited.default (translateProgram entryNotFirst.program)).fst
   let passes : List (String × _root_.Core.Transform.CoreTransformM (Bool × _root_.Core.Program)) :=
     [("callElim", _root_.Core.CallElim.callElim' p),
-     ("cfgLoopElim", do
-        let (_, p) ← _root_.Core.CFGLoopElim.hoistNondetChoicesInLoops p
-        _root_.Core.CFGLoopElim.cfgLoopElim p)]
+     ("cfgLoopElim", _root_.Core.CFGLoopElim.cfgLoopElim p)]
   for (name, pass) in passes do
     match _root_.Core.Transform.run p (fun _ => pass) with
     | .ok (_, p') =>
@@ -2245,7 +2289,7 @@ function |y@1|() : int;
 function |y@2|() : int;
 axiom [ax1]: (|y@1|() == 5);
 axiom [ax2]: (|y@2|() == 5);
-procedure P(out y : int) { y := 3; assert [bad]: (y == 4); };
+procedure P(out y : int) { y := 3; check [bad]: (y == 4); };
 #end
 
 /-- info: [(bad, fail)]
@@ -2259,7 +2303,7 @@ procedure P(out y : int) { y := 3; assert [bad]: (y == 4); };
   let p : _root_.Core.Program := { decls := p.decls.filter fun d => match d with
     | .func .. => false
     | _ => true }
-  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.Factory.default
+  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.FactoryG.default
   for m in [Core.VCGenMode.usp, .uwp] do
     match ← (Strata.Core.verifyProgram p { Core.VerifyOptions.quiet with vcgen := m }
         (moreFns := moreFns)).toBaseIO with
@@ -2286,7 +2330,7 @@ cfg entry {
   body: { j := int.add(j, 1); k := int.add(k, 1); goto loop; }
   done: { branch (n == 1) goto recb else goto chk; }
   recb: { call P(0, out r); goto chk; }
-  chk: { assert [a]: (int.ge(k, 1)); return; }
+  chk: { check [a]: (int.ge(k, 1)); return; }
 };
 #end
 
@@ -2311,7 +2355,7 @@ def forgedCutMarker :=
 program Core;
 procedure P(out r : int)
 cfg entry {
-  entry: { r := 0; assume [$__cfgLoopElimAssume_x]: (true); assert [bad]: (r == 1); return; }
+  entry: { r := 0; assume [$__cfgLoopElimAssume_x]: (true); check [bad]: (r == 1); return; }
 };
 #end
 
@@ -2342,7 +2386,7 @@ built by hand, without them, still gives `moreFnsClash`'s `bad` a failure. -/
   let p : _root_.Core.Program := { decls := p.decls.filter fun d => match d with
     | .func .. => false
     | _ => true }
-  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.Factory.default
+  let moreFns : Lambda.Factory _root_.Core.CoreLParams := fns.foldl (·.pushIfNew ·) Lambda.FactoryG.default
   for m in [Core.VCGenMode.usp, .uwp] do
     let options := { Core.VerifyOptions.quiet with vcgen := m }
     -- `passiveVCGenPhases` with its passive VC phase rebuilt by hand, which takes no
@@ -2387,7 +2431,7 @@ cfg entry {
   body: { j := int.add(j, 1); k := int.add(k, 1); goto loop; }
   done: { branch (n == 1) goto recb else goto chk; }
   recb: { call P(0, out r); goto chk; }
-  chk: { assert [a]: (int.ge(k, 1)); return; }
+  chk: { check [a]: (int.ge(k, 1)); return; }
 };
 #end
 
@@ -2402,7 +2446,7 @@ cfg entry {
   body: { j := int.add(j, 1); k := int.add(k, 1); goto loop; }
   done: { branch (n == 1) goto recb else goto chk; }
   recb: { call P(0, out r); goto chk; }
-  chk: { assert [a]: (int.ge(k, 1)); return; }
+  chk: { check [a]: (int.ge(k, 1)); return; }
 };
 #end
 
@@ -2546,7 +2590,7 @@ take another name. The names have spaces, which the parser rejects, so the proce
 built as an AST. Each block sets `y$u` to an arbitrary value, so `post` fails; were the
 renamed local read as the snapshot, `post` would hold. -/
 
-private def snapInt (x : String) : Core.Expression.Expr := .fvar Core.coreLoc ⟨x, ()⟩ (some .int)
+private def snapInt (x : String) : Core.Expression.Expr := .read Core.coreLoc ⟨x, ()⟩ (some .int)
 
 /-- `{ var old y : int; y$u := old y; }` under the label `l`. -/
 private def snapshotBlock (l : String) : Core.Statement :=
@@ -2587,7 +2631,7 @@ program Core;
 procedure P($__s2u_nondet_ite$_2 : bool)
 {
   if * { } else { }
-  assert [a]: ($__s2u_nondet_ite$_2 == $__s2u_nondet_ite$_2);
+  check [a]: ($__s2u_nondet_ite$_2 == $__s2u_nondet_ite$_2);
 };
 #end
 

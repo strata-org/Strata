@@ -68,11 +68,6 @@ private theorem Statement.eraseAnnots_exit (l : String) (md : MetaData Expressio
     Statement.eraseAnnots (.exit l md) = .exit l md := by
   simp only [Statement.eraseAnnots, Stmt.mapExpr]
 
-/-- Erasing a type declaration leaves it unchanged. -/
-private theorem Statement.eraseAnnots_typeDecl (t : TypeConstructor) (md : MetaData Expression) :
-    Statement.eraseAnnots (.typeDecl t md) = .typeDecl t md := by
-  simp only [Statement.eraseAnnots, Stmt.mapExpr]
-
 /-- Erasing the empty statement list gives the empty list. -/
 theorem Statements.eraseAnnots_nil : Statements.eraseAnnots [] = [] := by
   simp only [Statements.eraseAnnots, Block.mapExpr]
@@ -158,6 +153,9 @@ theorem Command.eraseAnnots_subst (S : Subst) (c : Command) :
     | assert l b md =>
       simp only [Statement.Command.subst, Statement.Cmd.subst, Command.eraseAnnots,
         Command.mapExpr, hg]
+    | check l b md =>
+      simp only [Statement.Command.subst, Statement.Cmd.subst, Command.eraseAnnots,
+        Command.mapExpr, hg]
     | assume l b md =>
       simp only [Statement.Command.subst, Statement.Cmd.subst, Command.eraseAnnots,
         Command.mapExpr, hg]
@@ -186,6 +184,7 @@ private theorem Command.eraseAnnots_mapCmdWith (fe : Expression.Expr → Express
       cases e <;> simp only [mapCmdWith, ExprOrNondet.map, Command.eraseAnnots,
         Command.mapExpr, hg]
     | assert l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
+    | check l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
     | assume l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
     | cover l b md => simp only [mapCmdWith, Command.eraseAnnots, Command.mapExpr, hg]
   | call pname tyArgs args md =>
@@ -226,6 +225,8 @@ theorem Command.eraseAnnots_renameCmd (rigid : List TyIdentifier)
         ExprOrNondet.map, Command.eraseAnnots, Command.mapExpr, hg]
     | assert l b md =>
       simp only [WrittenTyVarScope.renameCmd, Command.eraseAnnots, Command.mapExpr, hg]
+    | check l b md =>
+      simp only [WrittenTyVarScope.renameCmd, Command.eraseAnnots, Command.mapExpr, hg]
     | assume l b md =>
       simp only [WrittenTyVarScope.renameCmd, Command.eraseAnnots, Command.mapExpr, hg]
     | cover l b md =>
@@ -253,7 +254,7 @@ private theorem Statements.eraseAnnots_mapExpr (g : Expression.Expr → Expressi
     (motive1 := fun s => Statement.eraseAnnots (Stmt.mapExpr g mc s) = Statement.eraseAnnots s) <;>
     simp_all only [Stmt.mapExpr, Block.mapExpr, Statement.eraseAnnots_cmd,
       Statement.eraseAnnots_block, Statement.eraseAnnots_ite, Statement.eraseAnnots_loop,
-      Statement.eraseAnnots_exit, Statement.eraseAnnots_typeDecl, Statements.eraseAnnots_nil,
+      Statement.eraseAnnots_exit, Statements.eraseAnnots_nil,
       Statements.eraseAnnots_cons, ExprOrNondet.map, Option.map_map, List.map_map]
   all_goals simp only [hcomp, hpair]
 

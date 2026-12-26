@@ -14,6 +14,7 @@ import all Strata.DL.Lambda.Denote.LExprDenote
 import Strata.DL.Lambda.Denote.LExprDenoteTySubst
 import all Strata.DL.Lambda.FactoryProps
 import Strata.Util.HEqProps
+import Strata.DL.Lambda.LExprCtorsInProps
 
 /-! # Denotations of datatype values and constructor applications
 
@@ -36,7 +37,7 @@ public section
 variable {T : LExprParams}
 
 /-- A function without a concrete evaluator keeps datatype values naming constructors. -/
-theorem LFunc.EvalKeepsCtorsIn.of_none {f : LFunc T} (h : f.concreteEval = none) :
+theorem LFuncG.EvalKeepsCtorsIn.of_none {f : LFunc T} (h : f.concreteEval = none) :
     f.EvalKeepsCtorsIn := by
   intro _ _ h'; rw [h] at h'; cases h'
 
@@ -95,10 +96,17 @@ private theorem heq_denoteConst {tc : TyConstrInterp} {op : OpInterp tc} (vt : T
 
 /-- Denotations of one expression at equal types are heterogeneously equal. -/
 private theorem denote_heq_of_ty {tc : TyConstrInterp} {op : OpInterp tc} {fv : FreeVarVal T tc}
-    {vt : TyVarVal} {e : LExpr T.mono} {τ τ' : LMonoTy} (hτ : τ = τ') (h : LExpr.HasTypeA [] e τ)
+    {vt : TyVarVal} {e : LExprM T} {τ τ' : LMonoTy} (hτ : τ = τ') (h : LExpr.HasTypeA [] e τ)
     (h' : LExpr.HasTypeA [] e τ') :
     HEq (LExpr.denote tc op fv vt .nil e τ h) (LExpr.denote tc op fv vt .nil e τ' h') := by
   subst hτ; rfl
+
+/-- The denotation of the expression of a constant is the denotation of the constant. -/
+private theorem denote_const_core {T : LExprParams} [Inhabited T.IDMeta] (tc : TyConstrInterp)
+    (op : OpInterp tc) (fv : FreeVarVal T tc) (vt : TyVarVal) (md : T.Metadata) (c : LConst)
+    (h : LExpr.HasTypeA [] (.const md c : LExprM T) c.ty) :
+    LExpr.denote tc op fv vt .nil (.const md c : LExprM T) c.ty h = denoteConst tc op vt c := by
+  rw [denote_const]
 
 /-! ### The expression of a constant -/
 
@@ -108,7 +116,7 @@ mutual
     every interpretation. -/
 theorem LConst.denote_toLExpr [Inhabited T.IDMeta] (tc : TyConstrInterp) (op : OpInterp tc)
     (fv : FreeVarVal T tc) (vt : TyVarVal) (md : T.Metadata) :
-    ∀ (c : LConst), c.wt = true → ∃ h : LExpr.HasTypeA [] (c.toLExpr md : LExpr T.mono) c.ty,
+    ∀ (c : LConst), c.wt = true → ∃ h : LExpr.HasTypeA [] (c.toLExpr md : LExprM T) c.ty,
       LExpr.denote tc op fv vt .nil (c.toLExpr md) c.ty h = denoteConst tc op vt c
   | .dataConst n as s ⟨es⟩, hw => by
     have hw' := hw
@@ -121,7 +129,7 @@ theorem LConst.denote_toLExpr [Inhabited T.IDMeta] (tc : TyConstrInterp) (op : O
       rw [LConst.ty_of_wt hw]; rfl
     have hop : HEq (LExpr.denote tc op fv vt .nil
         (.op md ⟨n, default⟩ (some (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy)))) :
-          LExpr T.mono) _ .op) (op n (LSort.mkArrow s as)) := by
+          LExprM T) _ .op) (op n (LSort.mkArrow s as)) := by
       rw [← Denotes_denote (.op .nil)]
       have hsort : ∀ {s₁ s₂ : LSort}, s₁ = s₂ → HEq (op n s₁) (op n s₂) := by
         intro _ _ h; subst h; rfl
@@ -133,13 +141,14 @@ theorem LConst.denote_toLExpr [Inhabited T.IDMeta] (tc : TyConstrInterp) (op : O
     refine ⟨hty ▸ h, eq_of_heq ((denote_heq_of_ty hty _ h).trans
       (hd.trans (heq_denoteConst vt hw hcv).symm))⟩
   | .intConst _, hw | .strConst _ _, hw | .rationalConst _, hw | .bitvecConst _ _, hw
-  | .boolConst _, hw | .mapConst .., hw | .sequenceConst .., hw => ⟨.const hw, rfl⟩
+  | .boolConst _, hw | .mapConst .., hw | .sequenceConst .., hw =>
+    ⟨.const hw, denote_const_core tc op fv vt md _ _⟩
 /-- The expression of `f` applied to the constants `es`, whose values at the argument sorts `as`
     are `vs`, denotes the denotation of `f` applied to `vs`. -/
 private theorem LConst.denote_toLExprApp [Inhabited T.IDMeta] (tc : TyConstrInterp) (op : OpInterp tc)
     (fv : FreeVarVal T tc) (vt : TyVarVal) (md : T.Metadata) :
     ∀ (as : List LSort) (es : List LConst) (vs : HList (SortDenote tc) as) (s : LSort)
-      (f : LExpr T.mono)
+      (f : LExprM T)
       (hf : LExpr.HasTypeA [] f (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy))))
       (F₀ : SortDenote tc (LSort.mkArrow s as)),
       HEq (LExpr.denote tc op fv vt .nil f _ hf) F₀ →
@@ -158,7 +167,7 @@ private theorem LConst.denote_toLExprApp [Inhabited T.IDMeta] (tc : TyConstrInte
       obtain ⟨⟨hwe, hse⟩, hwr⟩ := hwt
       have hte : e.ty = a.toMonoTy := by rw [LConst.ty_of_wt hwe, hse]
       obtain ⟨he, hde⟩ := LConst.denote_toLExpr tc op fv vt md e hwe
-      have he' : LExpr.HasTypeA [] (e.toLExpr md : LExpr T.mono) a.toMonoTy := hte ▸ he
+      have he' : LExpr.HasTypeA [] (e.toLExpr md : LExprM T) a.toMonoTy := hte ▸ he
       have hf' : LExpr.HasTypeA [] f
           (.arrow a.toMonoTy (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy)))) := hf
       have happ := LExpr.HasTypeA.app (m := md) hf' he'
@@ -178,7 +187,7 @@ end
 /-- Applying an expression to the expressions of constants and then to one more constant is
     applying it to the expressions of all of them. -/
 private theorem LConst.toLExprApp_append [Inhabited T.IDMeta] (md : T.Metadata) (c : LConst) :
-    ∀ (cs : List LConst) (f : LExpr T.mono),
+    ∀ (cs : List LConst) (f : LExprM T),
       LConst.toLExprApp md f (cs ++ [c]) = .app md (LConst.toLExprApp md f cs) (c.toLExpr md)
   | [], _ => rfl
   | _ :: cs, _ => LConst.toLExprApp_append md c cs _
@@ -187,31 +196,31 @@ private theorem LConst.toLExprApp_append [Inhabited T.IDMeta] (md : T.Metadata) 
 
 /-- Two expressions are *denotationally equivalent* when they have the same types and, at each,
     the same denotation in every interpretation. -/
-private def DenEquiv (e e' : LExpr T.mono) : Prop :=
+private def DenEquiv (e e' : LExprM T) : Prop :=
   ∀ τ, (LExpr.HasTypeA [] e τ ↔ LExpr.HasTypeA [] e' τ) ∧
     ∀ (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal T tc) (vt : TyVarVal)
       (h : LExpr.HasTypeA [] e τ) (h' : LExpr.HasTypeA [] e' τ),
       LExpr.denote tc op fv vt .nil e τ h = LExpr.denote tc op fv vt .nil e' τ h'
 
 /-- Denotational equivalence is symmetric. -/
-private theorem DenEquiv.symm {e e' : LExpr T.mono} (h : DenEquiv e e') : DenEquiv e' e :=
+private theorem DenEquiv.symm {e e' : LExprM T} (h : DenEquiv e e') : DenEquiv e' e :=
   fun τ => ⟨(h τ).1.symm, fun tc op fv vt h₁ h₂ => ((h τ).2 tc op fv vt h₂ h₁).symm⟩
 
 /-- Denotational equivalence is transitive. -/
-private theorem DenEquiv.trans {e₁ e₂ e₃ : LExpr T.mono} (h₁₂ : DenEquiv e₁ e₂)
+private theorem DenEquiv.trans {e₁ e₂ e₃ : LExprM T} (h₁₂ : DenEquiv e₁ e₂)
     (h₂₃ : DenEquiv e₂ e₃) : DenEquiv e₁ e₃ :=
   fun τ => ⟨(h₁₂ τ).1.trans (h₂₃ τ).1, fun tc op fv vt h₁ h₃ =>
     ((h₁₂ τ).2 tc op fv vt h₁ ((h₁₂ τ).1.mp h₁)).trans ((h₂₃ τ).2 tc op fv vt _ h₃)⟩
 
 /-- Operators of one name and annotation are denotationally equivalent. -/
 private theorem DenEquiv.op {m m' : T.Metadata} {o o' : Identifier T.IDMeta} {ty : Option LMonoTy}
-    (hn : o.name = o'.name) : DenEquiv (.op m o ty : LExpr T.mono) (.op m' o' ty) := by
+    (hn : o.name = o'.name) : DenEquiv (.op m o ty : LExprM T) (.op m' o' ty) := by
   intro τ
   cases ty with
   | none =>
-    refine ⟨⟨fun h => absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck]),
-      fun h => absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])⟩,
-      fun _ _ _ _ h => absurd (LExpr.HasTypeA_to_typeCheck h) (by simp [LExpr.typeCheck])⟩
+    refine ⟨⟨fun h => absurd (LExpr.HasTypeA_to_typeCheck h) (by simp),
+      fun h => absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)⟩,
+      fun _ _ _ _ h => absurd (LExpr.HasTypeA_to_typeCheck h) (by simp)⟩
   | some ty =>
     refine ⟨⟨fun h => HasTypeA.op_inv h ▸ .op, fun h => HasTypeA.op_inv h ▸ .op⟩,
       fun tc op fv vt h h' => ?_⟩
@@ -220,7 +229,7 @@ private theorem DenEquiv.op {m m' : T.Metadata} {o o' : Identifier T.IDMeta} {ty
 
 /-- Applications of denotationally equivalent expressions to denotationally equivalent
     arguments are denotationally equivalent. -/
-private theorem DenEquiv.app {m m' : T.Metadata} {f f' a a' : LExpr T.mono}
+private theorem DenEquiv.app {m m' : T.Metadata} {f f' a a' : LExprM T}
     (hf : DenEquiv f f') (ha : DenEquiv a a') : DenEquiv (.app m f a) (.app m' f' a') := by
   intro τ
   refine ⟨⟨fun h => ?_, fun h => ?_⟩, fun tc op fv vt h h' => ?_⟩
@@ -236,7 +245,7 @@ private theorem DenEquiv.app {m m' : T.Metadata} {f f' a a' : LExpr T.mono}
 
 /-- A well-typed constant is denotationally equivalent to its expression (`LConst.toLExpr`). -/
 private theorem DenEquiv.const_toLExpr [Inhabited T.IDMeta] (md md' : T.Metadata) {c : LConst}
-    (hw : c.wt = true) : DenEquiv (.const md c : LExpr T.mono) (c.toLExpr md') := by
+    (hw : c.wt = true) : DenEquiv (.const md c : LExprM T) (c.toLExpr md') := by
   have hinh := SortDenote.inhabited (fun _ _ => Unit) (fun _ _ => ⟨()⟩)
   have ⟨ht, _⟩ := LConst.denote_toLExpr (T := T) (fun _ _ => Unit) (fun _ s => (hinh s).default)
     (fun _ s => (hinh s).default) (fun _ => .bool) md' c hw
@@ -245,8 +254,7 @@ private theorem DenEquiv.const_toLExpr [Inhabited T.IDMeta] (md md' : T.Metadata
     fun tc op fv vt h h' => ?_⟩
   obtain rfl := HasTypeA.const_inv h
   obtain ⟨h'', hd⟩ := LConst.denote_toLExpr tc op fv vt md' c hw
-  rw [hd]
-  rfl
+  rw [denote_const_core, hd]
 
 /-- The datatype value `LConst.dataOf?` builds is well typed, and its expression is the operator
     with the given name and annotation applied to the expressions of the given constants. -/
@@ -277,7 +285,7 @@ private theorem LConst.dataOf?_some [Inhabited T.IDMeta] {F : Factory T} {n : St
     constant arguments is denotationally equivalent to that operator applied to their
     expressions. -/
 private theorem LExpr.toConstAux_sound [Inhabited T.IDMeta] (F : Factory T) (md : T.Metadata) :
-    ∀ e : LExpr T.mono,
+    ∀ e : LExprM T,
       (∀ c, (LExpr.toConstAux F e).1 = some c → DenEquiv e (.const md c)) ∧
       (∀ n ty cs, (LExpr.toConstAux F e).2 = some (n, ty, cs) → (∀ c ∈ cs, c.wt = true) →
         DenEquiv e (LConst.toLExprApp md (.op md ⟨n, default⟩ (some ty)) cs))
@@ -288,11 +296,11 @@ private theorem LExpr.toConstAux_sound [Inhabited T.IDMeta] (F : Factory T) (md 
     refine ⟨⟨fun h => HasTypeA.const_inv h ▸ .const (HasTypeA.const_wt h),
       fun h => HasTypeA.const_inv h ▸ .const (HasTypeA.const_wt h)⟩, fun tc op fv vt h h' => ?_⟩
     obtain rfl := HasTypeA.const_inv h
-    rfl
+    exact (denote_const_core tc op fv vt m c h).trans (denote_const_core tc op fv vt md c h').symm
   | .op m o (some ty) => by
-    have hspine : ∀ n ty' cs, (LExpr.toConstAux F (.op m o (some ty))).2 = some (n, ty', cs) →
+    have hspine : ∀ n ty' cs, (LExpr.toConstAux F (.op m o (some ty) : LExprM T)).2 = some (n, ty', cs) →
         (∀ c ∈ cs, c.wt = true) →
-        DenEquiv (.op m o (some ty)) (LConst.toLExprApp md (.op md ⟨n, default⟩ (some ty')) cs) := by
+        DenEquiv (.op m o (some ty) : LExprM T) (LConst.toLExprApp md (.op md ⟨n, default⟩ (some ty')) cs) := by
       intro n ty' cs h _
       simp only [LExpr.toConstAux, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h
@@ -325,16 +333,16 @@ private theorem LExpr.toConstAux_sound [Inhabited T.IDMeta] (F : Factory T) (md 
     obtain ⟨hw, hwcs, hc⟩ := LConst.dataOf?_some md hd
     exact (hspine n ty cs (by simp only [LExpr.toConstAux]; exact hsp) hwcs).trans
       (hc ▸ (DenEquiv.const_toLExpr md md hw).symm)
-  | .op _ _ none | .bvar .. | .fvar .. | .abs .. | .quant .. | .ite .. | .eq .. => by
+  | .op _ _ none | .bvar .. | .read .. | .abs .. | .quant .. | .ite .. | .eq .. => by
     exact ⟨fun _ h => by simp [LExpr.toConstAux] at h, fun _ _ _ h => by simp [LExpr.toConstAux] at h⟩
 
 /-- **The constant of an expression has its type and denotation.** If an expression of type `τ`
     stands for the constant `c` (`LExpr.toConst?`), then `c` is well typed, has type `τ`, and as
     an expression denotes what the expression denotes in every interpretation. -/
-theorem LExpr.toConst?_sound [Inhabited T.IDMeta] {F : Factory T} {e : LExpr T.mono} {c : LConst}
+theorem LExpr.toConst?_sound [Inhabited T.IDMeta] {F : Factory T} {e : LExprM T} {c : LConst}
     (hc : e.toConst? F = some c) {τ : LMonoTy} (he : LExpr.HasTypeA [] e τ) :
     c.wt = true ∧ c.ty = τ ∧ ∀ (tc : TyConstrInterp) (op : OpInterp tc) (fv : FreeVarVal T tc)
-      (vt : TyVarVal) (md : T.Metadata) (h : LExpr.HasTypeA [] (.const md c : LExpr T.mono) τ),
+      (vt : TyVarVal) (md : T.Metadata) (h : LExpr.HasTypeA [] (.const md c : LExprM T) τ),
       LExpr.denote tc op fv vt .nil (.const md c) τ h = LExpr.denote tc op fv vt .nil e τ he := by
   have hq := fun md => (LExpr.toConstAux_sound F md e).1 c hc
   have hcτ := ((hq e.metadata) τ).1.mp he
@@ -343,19 +351,15 @@ theorem LExpr.toConst?_sound [Inhabited T.IDMeta] {F : Factory T} {e : LExpr T.m
 
 /-! ### Equality of constants knowing the constructors -/
 
-/-- A ground constructor (`Factory.isGroundConstr`) is a constructor function of the factory
+/-- A ground constructor (`FactoryG.isGroundConstr`) is a constructor function of the factory
     with that name and signature. -/
-private theorem Factory.isGroundConstr_some {F : Factory T} {n : String} {as : List LSort}
+private theorem FactoryG.isGroundConstr_some {F : Factory T} {n : String} {as : List LSort}
     {s : LSort} (h : F.isGroundConstr n as s = true) :
     ∃ f ∈ F.toArray, f.name.name = n ∧ f.isConstr = true ∧ f.output = s.toMonoTy ∧
       f.inputs.values = as.map (·.toMonoTy) := by
-  unfold Factory.isGroundConstr at h
-  split at h
-  · rename_i f hf
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨hm, hn⟩ := Factory.getElem?_eq_some_iff'.mp hf
-    exact ⟨f, hm, hn, h.1.1, h.1.2, h.2⟩
-  · cases h
+  obtain ⟨f, hf, hc, ho, hi⟩ := FactoryG.exists_of_isGroundConstr h
+  obtain ⟨hm, hn⟩ := FactoryG.getElem?_eq_some_iff'.mp hf
+  exact ⟨f, hm, hn, hc, ho, hi⟩
 
 /-- The sorts of a function with a ground signature, under any type-variable valuation. -/
 private theorem ground_sorts (vt : TyVarVal) {f : LFunc T} {as : List LSort} {s : LSort}
@@ -370,8 +374,8 @@ private theorem constr_disjoint_ground {tc : TyConstrInterp} {op : OpInterp tc} 
     (hn : n₁ ≠ n₂) (v₁ : HList (SortDenote tc) as₁) (v₂ : HList (SortDenote tc) as₂) :
     SortDenote.applyArgs tc (op n₁ (LSort.mkArrow s as₁)) v₁ ≠
       SortDenote.applyArgs tc (op n₂ (LSort.mkArrow s as₂)) v₂ := by
-  obtain ⟨f₁, hm₁, rfl, hc₁, ho₁, hi₁⟩ := Factory.isGroundConstr_some h₁
-  obtain ⟨f₂, hm₂, rfl, hc₂, ho₂, hi₂⟩ := Factory.isGroundConstr_some h₂
+  obtain ⟨f₁, hm₁, rfl, hc₁, ho₁, hi₁⟩ := FactoryG.isGroundConstr_some h₁
+  obtain ⟨f₂, hm₂, rfl, hc₂, ho₂, hi₂⟩ := FactoryG.isGroundConstr_some h₂
   have hd := hF.constr_disjoint f₁ f₂ hm₁ hm₂ hc₁ hc₂ hn (fun _ => .bool)
   obtain ⟨hs₁, ha₁⟩ := ground_sorts (fun _ => .bool) ho₁ hi₁
   obtain ⟨hs₂, ha₂⟩ := ground_sorts (fun _ => .bool) ho₂ hi₂
@@ -386,7 +390,7 @@ private theorem constr_injective_ground {tc : TyConstrInterp} {op : OpInterp tc}
     (h : F.isGroundConstr n as s = true) (v₁ v₂ : HList (SortDenote tc) as) :
     SortDenote.applyArgs tc (op n (LSort.mkArrow s as)) v₁ =
       SortDenote.applyArgs tc (op n (LSort.mkArrow s as)) v₂ → v₁ = v₂ := by
-  obtain ⟨f, hm, rfl, hc, ho, hi⟩ := Factory.isGroundConstr_some h
+  obtain ⟨f, hm, rfl, hc, ho, hi⟩ := FactoryG.isGroundConstr_some h
   have hd := hF.constr_injective f hm hc (fun _ => .bool)
   obtain ⟨hs, ha⟩ := ground_sorts (fun _ => .bool) ho hi
   simp only at hd
@@ -425,13 +429,13 @@ private theorem map_toMonoTy_injective : ∀ {as₁ as₂ : List LSort},
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
 /-- The ground constructors of one name have one signature. -/
-private theorem Factory.isGroundConstr_unique {F : Factory T} {n : String}
+private theorem FactoryG.isGroundConstr_unique {F : Factory T} {n : String}
     {as₁ as₂ : List LSort} {s₁ s₂ : LSort} (h₁ : F.isGroundConstr n as₁ s₁ = true)
     (h₂ : F.isGroundConstr n as₂ s₂ = true) : as₁ = as₂ := by
-  obtain ⟨f₁, hm₁, hn₁, -, -, hi₁⟩ := Factory.isGroundConstr_some h₁
-  obtain ⟨f₂, hm₂, hn₂, -, -, hi₂⟩ := Factory.isGroundConstr_some h₂
-  obtain rfl : f₁ = f₂ := Option.some.inj ((Factory.getElem?_eq_some_iff'.mpr ⟨hm₁, hn₁⟩).symm.trans
-    (Factory.getElem?_eq_some_iff'.mpr ⟨hm₂, hn₂⟩))
+  obtain ⟨f₁, hm₁, hn₁, -, -, hi₁⟩ := FactoryG.isGroundConstr_some h₁
+  obtain ⟨f₂, hm₂, hn₂, -, -, hi₂⟩ := FactoryG.isGroundConstr_some h₂
+  obtain rfl : f₁ = f₂ := Option.some.inj ((FactoryG.getElem?_eq_some_iff'.mpr ⟨hm₁, hn₁⟩).symm.trans
+    (FactoryG.getElem?_eq_some_iff'.mpr ⟨hm₂, hn₂⟩))
   exact map_toMonoTy_injective (hi₁.symm.trans hi₂)
 
 mutual
@@ -461,7 +465,7 @@ theorem LConst.eqlIn_sound {tc : TyConstrInterp} {op : OpInterp tc} {F : Factory
         split at h
         · rename_i hn
           subst hn
-          obtain rfl := Factory.isGroundConstr_unique hg.1 hg.2
+          obtain rfl := FactoryG.isGroundConstr_unique hg.1 hg.2
           rw [← LConst.eqlInArgs_sound hF xs ys hvs hws h]
           exact ⟨constr_injective_ground hF hg.1 vs ws, fun h => h ▸ rfl⟩
         · rename_i hn

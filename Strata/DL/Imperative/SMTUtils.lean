@@ -161,12 +161,7 @@ def retryVerdict {Ident : Type} (first retried : Result Ident) : Result Ident :=
     query did not ask, or when the run was stopped before the reply. -/
 def lastReasonUnknown (stdout : String) : Option String :=
   let lines := (stdout.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
-  match lines.getLast? with
-  | some l =>
-    if l.startsWith "(:reason-unknown " && l.endsWith ")" then
-      some ((l.drop "(:reason-unknown ".length).dropEnd 1).trimAscii.toString
-    else none
-  | none => none
+  lines.getLast?.bind Strata.SMT.reasonOfReply
 
 /-- Whether the reason cvc5 gave for the last check's `unknown` is `incomplete`
     (`lastReasonUnknown`). -/

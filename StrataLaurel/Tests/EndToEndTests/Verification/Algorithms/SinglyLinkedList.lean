@@ -37,12 +37,14 @@ procedure reverse(nx: Sequence<int>, head: int, len: int) returns (res: Sequence
   while (cur != -1)
     invariant 0 <= done
     invariant done <= len
+//            ^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
+// desired: verifies
     invariant seqLength(m) == seqLength(nx)
     invariant path(m, prev, done)
-//            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: verifies
     invariant path(m, cur, len - done)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: verifies
   {
     var nxt: int := seqSelect(m, cur);
@@ -89,12 +91,14 @@ procedure reverse(nx: Sequence<int>, head: int, len: int) returns (res: Sequence
   while (cur != -1)
     invariant 0 <= done
     invariant done <= len
+//            ^^^^^^^^^^^ error: loop invariant 1 maintained could not be proved
+// desired: verifies
     invariant seqLength(m) == seqLength(nx)
     invariant path(m, prev, done)
-//            ^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^ error: loop invariant 3 maintained could not be proved
 // desired: error: assertion could not be proved
     invariant path(m, cur, len - done)
-//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
   {
     var nxt: int := seqSelect(m, cur);
 //                  ^^^^^^^^^^^^^^^^^ error: precondition could not be proved

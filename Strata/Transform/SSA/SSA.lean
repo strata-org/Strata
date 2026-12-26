@@ -300,12 +300,14 @@ abbrev SM (P : PureExpr) [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
       bind x v
       modify fun st => { st with defs := st.defs.insert x v }
       pure (mkInit x' ty .nondet :: (← ssaList oe rest))
-    | .cmd (.cmd (.set x (.det e) _)) => do
+    | .cmd (.cmd (.set loc (.det e) _)) => do
+      let some x := P.toIdent? loc | throw "SSA: assignment to a non-variable location"
       let ty ← curTy x
       let (out, v) ← assignVal oe x ty e
       bind x v
       pure (out ++ (← ssaList oe rest))
-    | .cmd (.cmd (.set x .nondet _)) => do
+    | .cmd (.cmd (.set loc .nondet _)) => do
+      let some x := P.toIdent? loc | throw "SSA: assignment to a non-variable location"
       let ty ← curTy x
       let x' ← sFresh x
       bind x (.name x' (some ty))
@@ -315,12 +317,16 @@ abbrev SM (P : PureExpr) [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
       let rest' ← ssaList oe rest
       if WPOps.boolLit? a' == some true && !WPOps.keepsTrueAssume (P := P) l then pure rest'
       else pure (.cmd (.cmd (.assume l a' md)) :: rest')
-    | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.cover l e md)) => do
+    | .cmd (.cmd (.assert l e md)) | .cmd (.cmd (.check l e md))
+    | .cmd (.cmd (.cover l e md)) => do
       let ρ := (← get).ρ
       pushObl (some (.obl l (oblSubS ρ e)))
       let c : PStmt P := match s with
         | .cmd (.cmd (.cover _ _ _)) => .cmd (.cmd (.cover l (oblCond oe false ρ e) md))
-        | _ => .cmd (.cmd (.assert l (oblCond oe true ρ e) md))
+        | .cmd (.cmd (.check _ _ _)) => .cmd (.cmd (.check l (oblCond oe true ρ e) md))
+        | .cmd (.cmd (.assert ..)) | .cmd (.cmd (.assume ..)) | .cmd (.cmd (.init ..))
+        | .cmd (.cmd (.set ..)) | .cmd (.call ..) | .block .. | .ite .. | .loop .. | .exit .. =>
+          .cmd (.cmd (.assert l (oblCond oe true ρ e) md))
       pure (c :: (← ssaList oe rest))
     | .ite .nondet tss ess md => do
       if !rest.isEmpty then throw "SSA: `ite *` followed by a statement \
@@ -333,7 +339,6 @@ abbrev SM (P : PureExpr) [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
       | [], e => pure e
       | t, [] => pure t
       | t, e => pure [.ite .nondet t e md]
-    | .typeDecl _ _ => ssaList oe rest
     | .ite (.det _) _ _ _ => throw "SSA: deterministic `ite` (the input is not in tree form)"
     | .block _ _ _ => throw "SSA: `block` (the input is not in tree form)"
     | .exit _ _ => throw "SSA: `exit` (the input is not in tree form)"

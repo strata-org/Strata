@@ -132,13 +132,13 @@ procedure coincidences(a: Sequence<int>, b: Sequence<int>) returns (r: int)
     invariant 0 <= j
     invariant j <= seqLength(b)
     invariant c == common(a, b, i)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 4 maintained could not be proved
 // desired: error: assertion does not hold
     invariant bBelowAi(a, b, i, j)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
 // desired: error: assertion does not hold
     invariant aBelowBj(a, b, i, j)
-//            ^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 6 maintained could not be proved
 // desired: error: assertion does not hold
   {
     if seqSelect(a, i) == seqSelect(b, j) then {

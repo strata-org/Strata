@@ -23,7 +23,7 @@ open Std (ToFormat Format format)
 
 public section
 
-variable {T : LExprParams} [Inhabited T.Metadata] [BEq T.Metadata] [DecidableEq T.IDMeta] [BEq T.IDMeta] [ToFormat T.IDMeta] [ToFormat (LFunc T)] [ToFormat (Scopes T)] [Inhabited (LExpr T.mono)]
+variable {T : LExprParams} [Inhabited T.Metadata] [BEq T.Metadata] [DecidableEq T.IDMeta] [BEq T.IDMeta] [ToFormat T.IDMeta] [ToFormat (LFunc T)] [ToFormat (Scopes T)] [Inhabited (LExprM T)]
 ---------------------------------------------------------------------
 
 /-- The names in use (reserved or generated), and for each base name the suffix after that
@@ -60,7 +60,7 @@ instance : ToFormat (EvalConfig T) where
     Std.Format.joinSep c.factory.toArray.toList f!"{Format.line}"
 
 def EvalConfig.init : EvalConfig T :=
-  { factory := @Factory.default T,
+  { factory := @FactoryG.default T _,
     fuel := 200 }
 
 /-- A name not used so far, with the base name of `x` (`NameSupply.fresh`). -/
@@ -177,33 +177,109 @@ instance : ToFormat (T.Identifier × LState T) where
 A free variable -> expression mapping.
 Compatible with `Imperative.SemanticStore` from `Strata.DL.Imperative.CmdSemantics`.
 -/
-abbrev Env (T : LExprParams) := T.Identifier → Option (LExpr T.mono)
+abbrev Env (T : LExprParams) := T.Identifier → Option (LExprM T)
 
 /-- `env₁` holds a subset of the bindings of `env₂`. -/
 def Env.Sub {T : LExprParams} (env₁ env₂ : Env T) : Prop :=
   ∀ x v, env₁ x = some v → env₂ x = some v
 
-instance : CoeFun (Env T) (fun _ => T.Identifier → Option (LExpr T.mono)) where
+instance : CoeFun (Env T) (fun _ => T.Identifier → Option (LExprM T)) where
   coe f := f
 
-def Env.mk (f : T.Identifier → Option (LExpr T.mono)) : Env T := f
+def Env.mk (f : T.Identifier → Option (LExprM T)) : Env T := f
 
 def Scopes.toEnv (s : Scopes T) : Env T :=
   Env.mk (fun t => (s.find? t).map (·.snd))
 
+/-- A state `S` that gives a location of `L` its value as an expression, from the values of the
+children it contains. Core's variable environments instantiate it with locations that are
+variables and no children. -/
+class LocEnv (T : LExprParams) (L : Type) (S : Type) [LocShape T.mono L T.IDMeta] where
+  /-- The value a state gives a location with the given children, if it defines one. -/
+  read : S → L → List (LExpr T.mono L) → Option (LExpr T.mono L)
+
+/-- An environment gives a variable its value and ignores children. -/
+instance Env.instLocEnv {T : LExprParams} :
+    LocEnv T (no_index (Identifier T.IDMeta)) (no_index (Env T)) where
+  read env l _ := env l
+
 /--
-Substitute `.fvar`s in `e` by looking up their values in `env`.
+Substitute `.read`s in `e` by looking up their values in `env`.
 The replacement expressions must be closed (no dangling bvars).
 -/
-def LExpr.substFvarsFromEnv (env : Env T) (e : LExpr T.mono) : LExpr T.mono :=
+def LExpr.substFvarsFromEnv {T : LExprParams} {L S : Type} [LocShape T.mono L T.IDMeta]
+    [LawfulLocShape T.mono L T.IDMeta] [LocEnv T L S] (env : S) (e : LExpr T.mono L) :
+    LExpr T.mono L :=
   match e with
   | .const _ _ => e | .bvar _ _ => e | .op _ _ _ => e
-  | .fvar m name _ => match env name with | some to => replaceMetadata1 m to | none => e
+  | .read m l ty =>
+    let l' := LocShape.mapChildren (T := T.mono) (I := T.IDMeta) l
+      (fun c hc => have := LExpr.rank_lt_read m l ty ⟨c, hc⟩; substFvarsFromEnv env c)
+    match LocEnv.read env l' (LocShape.children (T := T.mono) (I := T.IDMeta) l') with
+    | some to => replaceMetadata1 m to
+    | none => .read m l' ty
   | .abs m nm ty e' => .abs m nm ty (substFvarsFromEnv env e')
   | .quant m qk nm ty tr' e' => .quant m qk nm ty (substFvarsFromEnv env tr') (substFvarsFromEnv env e')
   | .app m fn e' => .app m (substFvarsFromEnv env fn) (substFvarsFromEnv env e')
   | .ite m c t e' => .ite m (substFvarsFromEnv env c) (substFvarsFromEnv env t) (substFvarsFromEnv env e')
   | .eq m e1 e2 => .eq m (substFvarsFromEnv env e1) (substFvarsFromEnv env e2)
+termination_by LExpr.rank (I := T.IDMeta) e
+decreasing_by all_goals first | assumption | (simp only [LExpr.rank]; omega)
+
+
+section SubstFvarsFromEnvEqns
+variable {T : LExprParams} {L S : Type} [LocShape T.mono L T.IDMeta] [LawfulLocShape T.mono L T.IDMeta]
+  [LocEnv T L S]
+
+@[simp] theorem LExpr.substFvarsFromEnv_const (env : S) (m : T.Metadata) (c : LConst) :
+    LExpr.substFvarsFromEnv env (.const m c : LExpr T.mono L) = .const m c := by
+  rw [LExpr.substFvarsFromEnv]
+
+@[simp] theorem LExpr.substFvarsFromEnv_op (env : S) (m : T.Metadata) (o : Identifier T.IDMeta)
+    (ty : Option LMonoTy) : LExpr.substFvarsFromEnv env (.op m o ty : LExpr T.mono L) = .op m o ty := by
+  rw [LExpr.substFvarsFromEnv]
+
+@[simp] theorem LExpr.substFvarsFromEnv_bvar (env : S) (m : T.Metadata) (i : Nat) :
+    LExpr.substFvarsFromEnv env (.bvar m i : LExpr T.mono L) = .bvar m i := by
+  rw [LExpr.substFvarsFromEnv]
+
+@[simp] theorem LExpr.substFvarsFromEnv_abs (env : S) (m : T.Metadata) (nm : String)
+    (ty : Option LMonoTy) (e : LExpr T.mono L) :
+    LExpr.substFvarsFromEnv env (.abs m nm ty e) = .abs m nm ty (LExpr.substFvarsFromEnv env e) := by
+  rw [LExpr.substFvarsFromEnv]
+
+@[simp] theorem LExpr.substFvarsFromEnv_quant (env : S) (m : T.Metadata) (qk : QuantifierKind)
+    (nm : String) (ty : Option LMonoTy) (tr e : LExpr T.mono L) :
+    LExpr.substFvarsFromEnv env (.quant m qk nm ty tr e) =
+      .quant m qk nm ty (LExpr.substFvarsFromEnv env tr) (LExpr.substFvarsFromEnv env e) := by
+  rw [LExpr.substFvarsFromEnv]
+
+@[simp] theorem LExpr.substFvarsFromEnv_app (env : S) (m : T.Metadata) (f e : LExpr T.mono L) :
+    LExpr.substFvarsFromEnv env (.app m f e) =
+      .app m (LExpr.substFvarsFromEnv env f) (LExpr.substFvarsFromEnv env e) := by
+  rw [LExpr.substFvarsFromEnv]
+
+@[simp] theorem LExpr.substFvarsFromEnv_ite (env : S) (m : T.Metadata) (c t e : LExpr T.mono L) :
+    LExpr.substFvarsFromEnv env (.ite m c t e) =
+      .ite m (LExpr.substFvarsFromEnv env c) (LExpr.substFvarsFromEnv env t)
+        (LExpr.substFvarsFromEnv env e) := by
+  rw [LExpr.substFvarsFromEnv]
+
+@[simp] theorem LExpr.substFvarsFromEnv_eq (env : S) (m : T.Metadata) (a b : LExpr T.mono L) :
+    LExpr.substFvarsFromEnv env (.eq m a b) =
+      .eq m (LExpr.substFvarsFromEnv env a) (LExpr.substFvarsFromEnv env b) := by
+  rw [LExpr.substFvarsFromEnv]
+
+end SubstFvarsFromEnvEqns
+
+/-- On a variable, the substitution looks the variable up in the environment. -/
+@[simp] theorem LExpr.substFvarsFromEnv_read_identifier {T : LExprParams} (env : Env T)
+    (m : T.Metadata) (x : Identifier T.IDMeta) (ty : Option LMonoTy) :
+    LExpr.substFvarsFromEnv env (.read m x ty : LExprM T) =
+      match env x with | some to => replaceMetadata1 m to | none => .read m x ty := by
+  rw [LExpr.substFvarsFromEnv]
+  simp only [LocShape.mapChildren_identifier, LocShape.children_identifier, LocEnv.read]
+  cases env x <;> simp
 
 end -- public section
 end Lambda

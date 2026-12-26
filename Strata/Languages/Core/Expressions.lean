@@ -39,7 +39,7 @@ abbrev valueLoc : ExprSourceLoc := ExprSourceLoc.synthesized "value"
 real source locations a parsed program carries, so shape assertions are stable;
 typing and evaluation ignore locations, so the normalized program behaves as the
 parsed one does. -/
-@[expose] def eraseLocs (e : Lambda.LExpr CoreLParams.mono) : Lambda.LExpr CoreLParams.mono :=
+@[expose] def eraseLocs (e : Core.CoreExpr) : Core.CoreExpr :=
   e.replaceMetadata (fun _ => valueLoc)
 
 abbrev ExpressionMetadata := CoreExprMetadata
@@ -89,7 +89,11 @@ must not call `Expression.eval`; it evaluates with the fuel-based `Lambda.LExpr.
 abbrev Expression : PureExpr :=
    { Ident := CoreIdent,
      EqIdent := inferInstanceAs (DecidableEq (Lambda.Identifier Unit))
-     Expr := Lambda.LExpr ⟨⟨ExpressionMetadata, Unit⟩, Lambda.LMonoTy⟩,
+     Location := CoreIdent,
+     ofIdent := fun x => x,
+     toIdent? := some,
+     renameLoc := fun f x => f x,
+     Expr := Core.CoreExpr,
      Ty := Lambda.LTy,
      ExprMetadata := ExpressionMetadata,
      TyEnv := @Lambda.TEnv Unit inferInstance inferInstance,
@@ -97,6 +101,16 @@ abbrev Expression : PureExpr :=
      Factory := Lambda.ModeledFactory CoreLParams,
      Val := Lambda.SemValue,
      eval := fun F σ e => Lambda.LExpr.denoteEval F σ e }
+
+@[simp] theorem Expression.ofIdent_eq (x : CoreIdent) : Expression.ofIdent x = x := rfl
+@[simp] theorem Expression.toIdent?_eq (x : Expression.Location) : Expression.toIdent? x = some x := rfl
+@[simp] theorem Expression.renameLoc_eq (f : CoreIdent → CoreIdent) (x : Expression.Location) :
+    Expression.renameLoc f x = f x := rfl
+@[simp] theorem Expression.locFvars_eq (x : Expression.Location) : Expression.locFvars x = [] := rfl
+@[simp] theorem Expression.locUses_eq (x : Expression.Location) : Expression.locUses x = [x] := rfl
+@[simp] theorem Expression.locVars_eq (x : Expression.Location) : Expression.locVars x = [x] := rfl
+@[simp] theorem Expression.mapLocIdent_eq (f : CoreIdent → CoreIdent) (x : Expression.Location) :
+    Expression.mapLocIdent f x = f x := rfl
 
 -- Kept here, not in ExpressionsProps: its loop-elim consumer sees Expressions but not the privately-imported Props file.
 /-- Core evaluation ignores source locations: erasing them does not change the value. This is
@@ -151,28 +165,28 @@ instance : LawfulHasVal Core.Expression where
     exact ⟨hb, ha₁.trans (ha₂.symm.trans hb₂)⟩
 
 instance : HasFvar Core.Expression where
-  mkFvar := (.fvar coreLoc · none)
+  mkFvar := (.read coreLoc · none)
   -- A Core variable's annotation is a monomorphic type, so a polymorphic one
   -- annotates nothing: `toMonoType?` yields `none` and the variable stays bare.
-  mkTypedFvar := fun v ty => .fvar coreLoc v ty.toMonoType?
+  mkTypedFvar := fun v ty => .read coreLoc v ty.toMonoType?
   getFvar
-  | .fvar _ v _ => some v
+  | .read _ v _ => some v
   | _ => none
 
 /-- Structural free-variable name rewrite for `Core.Expression`: rewrites each
-`.fvar m name ty` to `.fvar m (g name) ty`, reconstructing every other node
+`.read m name ty` to `.read m (g name) ty`, reconstructing every other node
 unchanged.  Metadata `m`, binder names and type annotations `ty` are carried
 through on every constructor, so this maps only free-variable *names*.  It is the
 annotation-preserving counterpart of `Lambda.LExpr.substFvars`, which would
 instead replace a whole node with a freshly built bare free variable and so drop
 `ty`. -/
 @[expose] def Expression.mapFvarNames (g : CoreIdent → CoreIdent) :
-    Lambda.LExpr ⟨⟨ExpressionMetadata, Unit⟩, Lambda.LMonoTy⟩ →
-    Lambda.LExpr ⟨⟨ExpressionMetadata, Unit⟩, Lambda.LMonoTy⟩
+    Core.CoreExpr →
+    Core.CoreExpr
   | .const m c => .const m c
   | .bvar m i => .bvar m i
   | .op m o ty => .op m o ty
-  | .fvar m name ty => .fvar m (g name) ty
+  | .read m name ty => .read m (g name) ty
   | .abs m name ty e' => .abs m name ty (Expression.mapFvarNames g e')
   | .quant m qk name ty tr' e' =>
       .quant m qk name ty (Expression.mapFvarNames g tr') (Expression.mapFvarNames g e')
@@ -186,11 +200,11 @@ instead replace a whole node with a freshly built bare free variable and so drop
 `mapFvarNames` through the first-match rename of each name (unchanged off the
 sources).  Expressed in terms of `mapFvarNames`, so it preserves each node's
 metadata, binder names and type annotations by construction — in particular it
-never drops a `.fvar`'s type annotation `ty`. -/
+never drops a `.read`'s type annotation `ty`. -/
 @[expose] def Expression.renameFvars
-    (e : Lambda.LExpr ⟨⟨ExpressionMetadata, Unit⟩, Lambda.LMonoTy⟩)
+    (e : Core.CoreExpr)
     (subst : List (CoreIdent × CoreIdent)) :
-    Lambda.LExpr ⟨⟨ExpressionMetadata, Unit⟩, Lambda.LMonoTy⟩ :=
+    Core.CoreExpr :=
   Expression.mapFvarNames (Imperative.renameLookup (P := Core.Expression) subst) e
 
 instance : HasSubstFvar Core.Expression where
@@ -207,13 +221,17 @@ agree with the abstract `Lawful*` contracts. -/
 instance : LawfulHasFvar Core.Expression where
   getFvar_mkFvar := fun _ => rfl
   getFvar_mkTypedFvar := fun _ _ => rfl
-  getOps_mkTypedFvar := fun _ _ => rfl
+  getOps_mkTypedFvar := fun _ _ => by
+    simp [HasOps.getOps, HasFvar.mkTypedFvar]
 
 instance : LawfulHasFvars Core.Expression where
   mkFvar_getFvars := fun _ => by
-    simp [HasFvars.getFvars, HasFvar.mkFvar, Lambda.LExpr.LExpr.getVars]
+    simp [HasFvars.getFvars, HasFvar.mkFvar]
   mkTypedFvar_getFvars := fun _ _ => by
-    simp [HasFvars.getFvars, HasFvar.mkTypedFvar, Lambda.LExpr.LExpr.getVars]
+    simp [HasFvars.getFvars, HasFvar.mkTypedFvar,
+      Lambda.LocShape.vars]
+  mkFvar_getTypedFvars := fun x => by
+    simp [HasFvars.getTypedFvars, Expression.typedFvars, HasFvar.mkFvar]
   mem_getFvars_of_typed := fun e x ty h => by
     simp only [HasFvars.getTypedFvars, Expression.typedFvars, List.mem_filterMap,
       Option.map_eq_some_iff, Prod.mk.injEq] at h
@@ -224,7 +242,7 @@ instance : LawfulHasFvars Core.Expression where
   mkTypedFvar_getTypedFvars := fun x ty => by
     intro p hp
     simp only [HasFvars.getTypedFvars, Expression.typedFvars, HasFvar.mkTypedFvar,
-      Lambda.LExpr.freeVars, List.filterMap_cons, List.filterMap_nil] at hp
+      Lambda.LExpr.freeVars] at hp
     cases ty with
     | forAll vs τ =>
       cases vs <;> simp_all [Lambda.LTy.toMonoType?]
@@ -270,12 +288,16 @@ instance : HasInt Core.Expression where
     rfl
   numeralHasNoFvars n hn := by
     cases n with
-    | const _ c => cases c <;> first | rfl | simp [Core.isNumeral] at hn
+    | const _ c => cases c <;> first | simp [HasFvars.getFvars] | simp [Core.isNumeral] at hn
     | _ => simp [Core.isNumeral] at hn
 
 instance : LawfulHasBool Core.Expression where
-  tt_getFvars := rfl
-  ff_getFvars := rfl
+  tt_getFvars := by
+    simp [HasFvars.getFvars, HasBool.tt, Core.true, Lambda.LExpr.boolConst,
+      ]
+  ff_getFvars := by
+    simp [HasFvars.getFvars, HasBool.ff, Core.false, Lambda.LExpr.boolConst,
+      ]
 
 instance : HasIntOps Core.Expression where
   eq    e1 e2 := .eq coreLoc e1 e2
@@ -296,5 +318,10 @@ instance : HasBoolOps Core.Expression where
 ---------------------------------------------------------------------
 
 end
+
+/-- `getVars_eq_freeVars_idents` at the literal Core expression type, usable by `simp`. -/
+public theorem getVars_core_eq (e : CoreExpr) :
+    Lambda.LExpr.LExpr.getVars e = (Lambda.LExpr.freeVars e).map Prod.fst :=
+  Lambda.getVars_eq_freeVars_idents e
 
 end Core

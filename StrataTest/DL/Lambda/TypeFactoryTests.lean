@@ -32,7 +32,7 @@ private abbrev TestParams : LExprParams := ⟨Unit, Unit⟩
 private instance : Coe String TestParams.Identifier where
   coe s := Identifier.mk s ()
 
-private def absMulti' (n: Nat) (body: LExpr TestParams.mono) : LExpr TestParams.mono :=
+private def absMulti' (n: Nat) (body: LExprM TestParams) : LExprM TestParams :=
   List.foldr (fun _ e => .abs () "" .none e) body (List.range n)
 
 /-- The body of the tester of `c`, a constructor of the datatype `d` of `block`, as generated. -/
@@ -82,7 +82,7 @@ info: #3
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[weekTy]]  (Factory.default : @Factory TestParams) ((LExpr.op () ("Day$Elim" : TestParams.Identifier) .none).mkApp () (.op () ("W" : TestParams.Identifier) (.some (.tcons "Day" [])) :: (List.range 7).map (intConst () ∘ Int.ofNat)))
+  typeCheckAndPartialEval #[[weekTy]]  (FactoryG.default : @Factory TestParams) ((LExpr.op () ("Day$Elim" : TestParams.Identifier) .none).mkApp () (.op () ("W" : TestParams.Identifier) (.some (.tcons "Day" [])) :: (List.range 7).map (intConst () ∘ Int.ofNat)))
 
 
 /--
@@ -94,7 +94,7 @@ info: #true
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[weekTy]] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[weekTy]] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("Day$isW" : TestParams.Identifier) .none).mkApp () [.op () ("W" : TestParams.Identifier) (.some (.tcons "Day" []))])
 
 /--
@@ -106,7 +106,7 @@ info: #false
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[weekTy]] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[weekTy]] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("Day$isW" : TestParams.Identifier) .none).mkApp () [.op () ("M" : TestParams.Identifier) (.some (.tcons "Day" []))])
 
 
@@ -126,11 +126,11 @@ fst (snd ("a", (1, "b"))) ==> 1
 
 def tupTy : LDatatype Unit := {name := "Tup", typeArgs := ["a", "b"], constrs := [{name := "Prod", args := [("x", .ftvar "a"), ("y", .ftvar "b")], testerName := "Tup$isProd"}], constrs_ne := rfl}
 
-def fst (e: LExpr TestParams.mono) := (LExpr.op () ("Tup$Elim" : TestParams.Identifier) .none).mkApp () [e, .abs () "" .none (.abs () "" .none (.bvar () 1))]
+def fst (e: LExprM TestParams) := (LExpr.op () ("Tup$Elim" : TestParams.Identifier) .none).mkApp () [e, .abs () "" .none (.abs () "" .none (.bvar () 1))]
 
-def snd (e: LExpr TestParams.mono) := (LExpr.op () ("Tup$Elim" : TestParams.Identifier) .none).mkApp () [e, .abs () "" .none (.abs () "" .none (.bvar () 0))]
+def snd (e: LExprM TestParams) := (LExpr.op () ("Tup$Elim" : TestParams.Identifier) .none).mkApp () [e, .abs () "" .none (.abs () "" .none (.bvar () 0))]
 
-def prod (e1 e2: LExpr TestParams.mono) : LExpr TestParams.mono := (LExpr.op () ("Prod" : TestParams.Identifier) .none).mkApp () [e1, e2]
+def prod (e1 e2: LExprM TestParams) : LExprM TestParams := (LExpr.op () ("Prod" : TestParams.Identifier) .none).mkApp () [e1, e2]
 
 /--
 info: Annotated expression:
@@ -143,7 +143,7 @@ info: #3
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[tupTy]]  Factory.default (fst (prod (intConst () 3) (strConst! () "a")))
+  typeCheckAndPartialEval #[[tupTy]]  FactoryG.default (fst (prod (intConst () 3) (strConst! () "a")))
 
 /--
 info: Annotated expression:
@@ -156,7 +156,7 @@ info: #a
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[tupTy]]  Factory.default (snd (prod (intConst () 3) (strConst! () "a")))
+  typeCheckAndPartialEval #[[tupTy]]  FactoryG.default (snd (prod (intConst () 3) (strConst! () "a")))
 
 
 /--
@@ -174,7 +174,7 @@ info: #1
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[tupTy]]  Factory.default (fst (snd (prod (strConst! () "a") (prod (intConst () 1) (strConst! () "b")))))
+  typeCheckAndPartialEval #[[tupTy]]  FactoryG.default (fst (snd (prod (strConst! () "a") (prod (intConst () 1) (strConst! () "b")))))
 
 
 -- Test 3: Polymorphic Lists
@@ -192,10 +192,10 @@ def consConstr : LConstr Unit := {name := "Cons", args := [("hd", .ftvar "a"), (
 def listTy : LDatatype Unit := {name := "List", typeArgs := ["a"], constrs := [nilConstr, consConstr], constrs_ne := rfl}
 
 -- Syntactic sugar
-def cons (e1 e2: LExpr TestParams.mono) : LExpr TestParams.mono := .app () (.app () (.op () ("Cons" : TestParams.Identifier) .none) e1) e2
-def nil : LExpr TestParams.mono := .op () ("Nil" : TestParams.Identifier) .none
+def cons (e1 e2: LExprM TestParams) : LExprM TestParams := .app () (.app () (.op () ("Cons" : TestParams.Identifier) .none) e1) e2
+def nil : LExprM TestParams := .op () ("Nil" : TestParams.Identifier) .none
 
-def listExpr (l: List (LExpr TestParams.mono)) : LExpr TestParams.mono :=
+def listExpr (l: List (LExprM TestParams)) : LExprM TestParams :=
   List.foldr cons nil l
 
 /--
@@ -210,7 +210,7 @@ info: #1
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams) ((LExpr.op () ("List$Elim" : TestParams.Identifier) .none).mkApp () [nil, (intConst () 1), .abs () "" .none (.abs () "" .none (.abs () "" .none (intConst () 1)))])
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams) ((LExpr.op () ("List$Elim" : TestParams.Identifier) .none).mkApp () [nil, (intConst () 1), .abs () "" .none (.abs () "" .none (.abs () "" .none (intConst () 1)))])
 
 -- Test: elim(cons 1 nil, 0, fun x y => x) -> (fun x y => x) 1 nil
 
@@ -228,7 +228,7 @@ info: #2
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams) ((LExpr.op () ("List$Elim" : TestParams.Identifier) .none).mkApp () [listExpr [intConst () 2], intConst () 0, .abs () "" .none (.abs () "" .none (.abs () "" .none (bvar () 2)))])
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams) ((LExpr.op () ("List$Elim" : TestParams.Identifier) .none).mkApp () [listExpr [intConst () 2], intConst () 0, .abs () "" .none (.abs () "" .none (.abs () "" .none (bvar () 2)))])
 
 -- Test testers (isNil and isCons)
 
@@ -241,7 +241,7 @@ info: #true
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams)
   ((LExpr.op () ("isNil" : TestParams.Identifier) .none).mkApp () [nil])
 
 /--
@@ -253,7 +253,7 @@ info: #false
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams)
   ((LExpr.op () ("isNil" : TestParams.Identifier) .none).mkApp () [cons (intConst () 1) nil])
 
 /--
@@ -265,7 +265,7 @@ info: #false
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams)
   ((LExpr.op () ("isCons" : TestParams.Identifier) .none).mkApp () [nil])
 
 /--
@@ -277,7 +277,7 @@ info: #true
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams)
   ((LExpr.op () ("isCons" : TestParams.Identifier) .none).mkApp () [cons (intConst () 1) nil])
 
 -- The generated body of `isCons`: the eliminator, at the instance of its type whose result type
@@ -296,7 +296,8 @@ info: ((~List$Elim : (arrow (List a) (arrow bool (arrow (arrow a (arrow (List a)
 def ex_list : LFunc TestParams :=
   {name := "l", inputs := [], output := (.tcons "List" [.int])}
 
-/-- info: Annotated expression:
+/--
+info: Annotated expression:
 ((~isCons : (arrow (List int) bool)) (~l : (List int)))
 
 ---
@@ -304,7 +305,7 @@ info: ((~isCons : (arrow (List int) bool)) (~l : (List int)))
 -/
 #guard_msgs in
 #eval format $ do
-  let f ← ((Factory.default : Factory TestParams).tryPush ex_list)
+  let f ← ((FactoryG.default : Factory TestParams).tryPush ex_list)
   (typeCheckAndPartialEval (T:=TestParams) #[[listTy]] f
   ((LExpr.op () ("isCons" : TestParams.Identifier) (some (LMonoTy.arrow (.tcons "List" [.int]) .bool))).mkApp () [.op () "l" .none]))
 
@@ -319,7 +320,7 @@ info: #1
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams)
   ((LExpr.op () ("List..hd" : TestParams.Identifier) .none).mkApp () [cons (intConst () 1) nil])
 
 /--
@@ -334,19 +335,21 @@ info: ((~Cons : (arrow int (arrow (List int) (List int)))) #2 (~Nil : (List int)
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams)
   ((LExpr.op () ("List..tl" : TestParams.Identifier) .none).mkApp () [cons (intConst () 1) (cons (intConst () 2) nil)])
 
 -- Destructor does not evaluate on a different constructor
 
 /--
-info: Annotated expression: ((~List..tl : (arrow (List $__ty1) (List $__ty1))) (~Nil : (List $__ty1)))
+info: Annotated expression:
+((~List..tl : (arrow (List $__ty1) (List $__ty1))) (~Nil : (List $__ty1)))
 
 ---
-info: ((~List..tl : (arrow (List $__ty1) (List $__ty1))) (~Nil : (List $__ty1)))-/
+info: ((~List..tl : (arrow (List $__ty1) (List $__ty1))) (~Nil : (List $__ty1)))
+-/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[listTy]]  (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[[listTy]]  (FactoryG.default : @Factory TestParams)
   ((LExpr.op () ("List..tl" : TestParams.Identifier) .none).mkApp () [nil])
 
 -- A safe destructor carries its tester as a precondition only when the tester can fail.
@@ -378,7 +381,7 @@ match [(3, "a"), (4, "b")] with
 end ==> 7
 -/
 
-def addOp (e1 e2: LExpr TestParams.mono) : LExpr TestParams.mono := .app () (.app () (.op () ("Int.Add" : TestParams.Identifier) .none) e1) e2
+def addOp (e1 e2: LExprM TestParams) : LExprM TestParams := .app () (.app () (.op () ("Int.Add" : TestParams.Identifier) .none) e1) e2
 
 /--
 info: Annotated expression:
@@ -418,7 +421,7 @@ info: #7
 
 -- 1. List length and append
 
-def length (x: LExpr TestParams.mono) :=
+def length (x: LExprM TestParams) :=
   (LExpr.op () ("List$Elim" : TestParams.Identifier) .none).mkApp () [x, intConst () 0, absMulti' 3 (addOp (intConst () 1) (.bvar () 0))]
 
 /--
@@ -488,11 +491,11 @@ a function. We can write it as (using nicer syntax):
 l₁ ++ l₂ := (@List$Elim (List α → List α) l₁ (fun x => x) (fun x xs rec => fun l₂ => x :: rec l₂)) l₂
 -/
 
-def append (l1 l2: LExpr TestParams.mono) : LExpr TestParams.mono :=
+def append (l1 l2: LExprM TestParams) : LExprM TestParams :=
   .app () ((LExpr.op () ("List$Elim" : TestParams.Identifier) .none).mkApp () [l1, .abs () "" .none (.bvar () 0), absMulti' 3 (.abs () "" .none (cons (.bvar () 3) (.app () (.bvar () 1) (.bvar () 0))))]) l2
 
-def list1 :LExpr TestParams.mono := listExpr [intConst () 2, intConst () 4, intConst () 6]
-def list2 :LExpr TestParams.mono := listExpr [intConst () 1, intConst () 3, intConst () 5]
+def list1 :LExprM TestParams := listExpr [intConst () 2, intConst () 4, intConst () 6]
+def list2 :LExprM TestParams := listExpr [intConst () 1, intConst () 3, intConst () 5]
 
 -- The output is difficult to read, but gives [2, 4, 6, 1, 3, 5], as expected
 
@@ -548,10 +551,10 @@ def nodeConstr : LConstr Unit := {name := "Node", args := [("x", .ftvar "a"), ("
 def binTreeTy : LDatatype Unit := {name := "binTree", typeArgs := ["a"], constrs := [leafConstr, nodeConstr], constrs_ne := rfl}
 
 -- syntactic sugar
-def node (x l r: LExpr TestParams.mono) : LExpr TestParams.mono := (LExpr.op () ("Node" : TestParams.Identifier) .none).mkApp () [x, l, r]
-def leaf : LExpr TestParams.mono := LExpr.op () ("Leaf" : TestParams.Identifier) .none
+def node (x l r: LExprM TestParams) : LExprM TestParams := (LExpr.op () ("Node" : TestParams.Identifier) .none).mkApp () [x, l, r]
+def leaf : LExprM TestParams := LExpr.op () ("Leaf" : TestParams.Identifier) .none
 
-def toList (t: LExpr TestParams.mono) : LExpr TestParams.mono :=
+def toList (t: LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("binTree$Elim" : TestParams.Identifier) .none).mkApp () [t, nil, absMulti' 5 (cons (.bvar () 4) (append (.bvar () 1) (.bvar () 0)))]
 
 /-
@@ -563,7 +566,7 @@ tree:
 
 toList gives [1; 2; 3; 4; 5; 6; 7]
 -/
-def tree1 : LExpr TestParams.mono :=
+def tree1 : LExprM TestParams :=
   node (intConst () 1)
     (node (intConst () 2)
       (node (intConst () 3) leaf leaf)
@@ -650,16 +653,16 @@ def nodeConstr : LConstr Unit := {name := "Node", args := [("f", .arrow .int (.t
 def treeTy : LDatatype Unit := {name := "tree", typeArgs := ["a"], constrs := [leafConstr, nodeConstr], constrs_ne := rfl}
 
 -- syntactic sugar
-def node (f: LExpr TestParams.mono) : LExpr TestParams.mono := (LExpr.op () ("Node" : TestParams.Identifier) .none).mkApp () [f]
-def leaf (x: LExpr TestParams.mono) : LExpr TestParams.mono := (LExpr.op () ("Leaf" : TestParams.Identifier) .none).mkApp () [x]
+def node (f: LExprM TestParams) : LExprM TestParams := (LExpr.op () ("Node" : TestParams.Identifier) .none).mkApp () [f]
+def leaf (x: LExprM TestParams) : LExprM TestParams := (LExpr.op () ("Leaf" : TestParams.Identifier) .none).mkApp () [x]
 
-def tree1 : LExpr TestParams.mono := node (.abs () "" .none (node (.abs () "" .none
+def tree1 : LExprM TestParams := node (.abs () "" .none (node (.abs () "" .none
   (.ite () (.eq () (addOp (.bvar () 1) (.bvar () 0)) (intConst () 0))
     (node (.abs () "" .none (leaf (intConst () 3))))
     (leaf (intConst () 4))
   ))))
 
-def height (n: Nat) (t: LExpr TestParams.mono) : LExpr TestParams.mono :=
+def height (n: Nat) (t: LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("tree$Elim" : TestParams.Identifier) .none).mkApp () [t, .abs () "" .none (intConst () 0), absMulti' 2 (addOp (intConst () 1) (.app () (.bvar () 0) (intConst () n)))]
 
 /--
@@ -713,7 +716,8 @@ def badConstr1: LConstr Unit := {name := "C", args := [⟨"x", .arrow (.tcons "B
 def badConstr1Base: LConstr Unit := {name := "Base", args := [], testerName := "isBase"}
 def badTy1 : LDatatype Unit := {name := "Bad", typeArgs := [], constrs := [badConstr1Base, badConstr1], constrs_ne := rfl}
 
-/-- info: Error in constructor C: Non-strictly positive occurrence of Bad in type (arrow Bad Bad)
+/--
+info: Error in constructor C: Non-strictly positive occurrence of Bad in type (arrow Bad Bad)
 -/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[badTy1]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
@@ -727,7 +731,9 @@ def badConstr2: LConstr Unit := {name := "C", args := [⟨"x", .arrow (.arrow (.
 def badConstr2Base: LConstr Unit := {name := "Base", args := [], testerName := "isBase"}
 def badTy2 : LDatatype Unit := {name := "Bad", typeArgs := ["a"], constrs := [badConstr2Base, badConstr2], constrs_ne := rfl}
 
-/-- info: Error in constructor C: Non-strictly positive occurrence of Bad in type (arrow (arrow (Bad a) int) int)-/
+/--
+info: Error in constructor C: Non-strictly positive occurrence of Bad in type (arrow (arrow (Bad a) int) int)
+-/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[badTy2]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
 
@@ -740,7 +746,9 @@ def badConstr3: LConstr Unit := {name := "C", args := [⟨"x", .arrow .int (.arr
 def badConstr3Base: LConstr Unit := {name := "Base", args := [], testerName := "isBase"}
 def badTy3 : LDatatype Unit := {name := "Bad", typeArgs := ["a"], constrs := [badConstr3Base, badConstr3], constrs_ne := rfl}
 
-/--info: Error in constructor C: Non-strictly positive occurrence of Bad in type (arrow (Bad a) int)-/
+/--
+info: Error in constructor C: Non-strictly positive occurrence of Bad in type (arrow (Bad a) int)
+-/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[badTy3]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
 
@@ -753,7 +761,8 @@ def goodConstr1: LConstr Unit := {name := "C", args := [⟨"x", .arrow .int (.ar
 def goodConstr1Base: LConstr Unit := {name := "Base", args := [], testerName := "isBase"}
 def goodTy1 : LDatatype Unit := {name := "Good", typeArgs := ["a"], constrs := [goodConstr1Base, goodConstr1], constrs_ne := rfl}
 
-/-- info: Annotated expression:
+/--
+info: Annotated expression:
 #0
 
 ---
@@ -770,7 +779,9 @@ def nonUnifConstr1: LConstr Unit := {name := "C", args := [⟨"x", .arrow .int (
 def nonUnifConstr1Base: LConstr Unit := {name := "Base", args := [], testerName := "isBase"}
 def nonUnifTy1 : LDatatype Unit := {name := "Nonunif", typeArgs := ["a"], constrs := [nonUnifConstr1Base, nonUnifConstr1], constrs_ne := rfl}
 
-/-- info: Error in constructor C: Non-uniform occurrence of Nonunif, which is applied to [(List a)] when it should be applied to [a]-/
+/--
+info: Error in constructor C: Non-uniform occurrence of Nonunif, which is applied to [(List a)] when it should be applied to [a]
+-/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[listTy], [nonUnifTy1]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
 
@@ -785,7 +796,8 @@ def nestConstr1Base: LConstr Unit :=
 def nestTy1 : LDatatype Unit := {name := "Nest", typeArgs := ["a"],constrs :=
   [nestConstr1Base, nestConstr1], constrs_ne := rfl}
 
-/-- info: Error in constructor C: Datatype Nest appears nested inside (List (Nest a)). Nested datatypes are not supported in Strata Core.
+/--
+info: Error in constructor C: Datatype Nest appears nested inside (List (Nest a)). Nested datatypes are not supported in Strata Core.
 -/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[listTy], [nestTy1]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
@@ -800,7 +812,8 @@ def nestConstr2: LConstr Unit := {name := "C", args :=
 def nestTy2 : LDatatype Unit := {name := "Nest2", typeArgs := ["a"], constrs :=
   [nestConstr1Base, nestConstr2], constrs_ne := rfl}
 
-/-- info: Error in constructor C: Datatype Nest2 appears nested inside (Map int (Nest2 a)). Nested datatypes are not supported in Strata Core.
+/--
+info: Error in constructor C: Datatype Nest2 appears nested inside (Map int (Nest2 a)). Nested datatypes are not supported in Strata Core.
 -/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[nestTy2]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
@@ -825,7 +838,8 @@ def mutNestBTy : LDatatype Unit :=
   {name := "MutNestB", typeArgs := ["a"], constrs :=
   [mutNestBBase, mutNestBConstr], constrs_ne := rfl}
 
-/-- info: Error in constructor MkA: Datatype MutNestB appears nested inside (List (MutNestB a)). Nested datatypes are not supported in Strata Core.
+/--
+info: Error in constructor MkA: Datatype MutNestB appears nested inside (List (MutNestB a)). Nested datatypes are not supported in Strata Core.
 -/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[listTy], [mutNestATy, mutNestBTy]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
@@ -854,9 +868,11 @@ type Bad = | Int.add (int)
 def badConstr6: LConstr Unit := {name := "Int.Add", args := [⟨"x", .int⟩], testerName := "isAdd"}
 def badTy5 : LDatatype Unit := {name := "Bad", typeArgs := [], constrs := [badConstr6], constrs_ne := rfl}
 
-/-- info: A function of name Int.Add already exists! Redefinitions are not allowed.
+/--
+info: A function of name Int.Add already exists! Redefinitions are not allowed.
 Existing Function: func Int.Add :  ((x : int) (y : int)) → int;
-New Function:func Int.Add :  ((x : int)) → Bad;-/
+New Function:func Int.Add :  ((x : int)) → Bad;
+-/
 #guard_msgs in
 #eval format $ typeCheckAndPartialEval #[[badTy5]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
 
@@ -881,10 +897,10 @@ def forestTy' : LDatatype Unit := {name := "Forest", typeArgs := ["a"], constrs 
 def roseForestBlock : MutualDatatype Unit := [roseTreeTy', forestTy']
 
 -- Syntactic sugar
-def node' (v children : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def node' (v children : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("Node" : TestParams.Identifier) .none).mkApp () [v, children]
-def fnil' : LExpr TestParams.mono := .op () ("FNil" : TestParams.Identifier) .none
-def fcons' (hd tl : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def fnil' : LExprM TestParams := .op () ("FNil" : TestParams.Identifier) .none
+def fcons' (hd tl : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("FCons" : TestParams.Identifier) .none).mkApp () [hd, tl]
 
 -- Test testers
@@ -898,7 +914,7 @@ info: #true
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[roseForestBlock] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[roseForestBlock] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("isNode" : TestParams.Identifier) .none).mkApp () [node' (intConst () 1) fnil'])
 
 /--
@@ -910,7 +926,7 @@ info: #true
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[roseForestBlock] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[roseForestBlock] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("isFNil" : TestParams.Identifier) .none).mkApp () [fnil'])
 
 /--
@@ -925,7 +941,7 @@ info: #true
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[roseForestBlock] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[roseForestBlock] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("isFCons" : TestParams.Identifier) .none).mkApp () [fcons' (node' (intConst () 1) fnil') fnil'])
 
 -- The generated body of `isFCons`: the eliminator of `Forest`, at the instance of its type whose
@@ -952,7 +968,7 @@ info: #42
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[roseForestBlock] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[roseForestBlock] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("RoseTree..val" : TestParams.Identifier) .none).mkApp () [node' (intConst () 42) fnil'])
 
 /--
@@ -967,7 +983,7 @@ info: ((~Node : (arrow int (arrow (Forest int) (RoseTree int)))) #7 (~FNil : (Fo
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[roseForestBlock] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[roseForestBlock] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("Forest..head" : TestParams.Identifier) .none).mkApp () [fcons' (node' (intConst () 7) fnil') fnil'])
 
 ---------------------------------------------------------------------
@@ -984,18 +1000,18 @@ A non-trivial rose tree:
 treeSize = 5
 -/
 
-def nodeCaseFn' : LExpr TestParams.mono :=
+def nodeCaseFn' : LExprM TestParams :=
   .abs () "" .none (.abs () "" .none (.abs () "" .none (addOp (intConst () 1) (.bvar () 0))))
 
-def fnilCaseFn' : LExpr TestParams.mono := intConst () 0
+def fnilCaseFn' : LExprM TestParams := intConst () 0
 
-def fconsCaseFn' : LExpr TestParams.mono :=
+def fconsCaseFn' : LExprM TestParams :=
   .abs () "" .none (.abs () "" .none (.abs () "" .none (.abs () "" .none (addOp (.bvar () 1) (.bvar () 0)))))
 
-def treeSize' (t : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def treeSize' (t : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("RoseTree$Elim" : TestParams.Identifier) .none).mkApp () [t, nodeCaseFn', fnilCaseFn', fconsCaseFn']
 
-def roseTree5 : LExpr TestParams.mono :=
+def roseTree5 : LExprM TestParams :=
   node' (intConst () 1)
     (fcons' (node' (intConst () 2) fnil')
       (fcons' (node' (intConst () 3) (fcons' (node' (intConst () 5) fnil') fnil'))
@@ -1057,7 +1073,9 @@ info: #5
 
 def emptyBlock : MutualDatatype Unit := []
 
-/-- info: Error: Empty mutual block is not allowed -/
+/--
+info: Error: Empty mutual block is not allowed
+-/
 #guard_msgs in
 #eval format $
   typeCheckAndPartialEval #[emptyBlock] (IntBoolFactory : @Factory TestParams) (intConst () 0)
@@ -1070,7 +1088,9 @@ def emptyBlock : MutualDatatype Unit := []
 def wrapperConstr' : LConstr Unit := {name := "MkWrapper", args := [("xs", .tcons "List" [.int])], testerName := "isMkWrapper"}
 def wrapperTy' : LDatatype Unit := {name := "Wrapper", typeArgs := [], constrs := [wrapperConstr'], constrs_ne := rfl}
 
-/-- info: Error in datatype Wrapper, constructor MkWrapper: Undefined type 'List' -/
+/--
+info: Error in datatype Wrapper, constructor MkWrapper: Undefined type 'List'
+-/
 #guard_msgs in
 #eval format $
   typeCheckAndPartialEval #[[wrapperTy'], [listTy]] (IntBoolFactory : @Factory TestParams) (intConst () 0)
@@ -1179,13 +1199,13 @@ def tyCTy : LDatatype Unit := {name := "TyC", typeArgs := [], constrs := [leafCC
 def threeWayBlock : MutualDatatype Unit := [tyATy, tyBTy, tyCTy]
 
 -- Syntactic sugar
-def mkA (b : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def mkA (b : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("MkA" : TestParams.Identifier) .none).mkApp () [b]
-def mkB (c : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def mkB (c : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("MkB" : TestParams.Identifier) .none).mkApp () [c]
-def leafC (v : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def leafC (v : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("LeafC" : TestParams.Identifier) .none).mkApp () [v]
-def nodeC (l r : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def nodeC (l r : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("NodeC" : TestParams.Identifier) .none).mkApp () [l, r]
 
 -- Test tester
@@ -1201,7 +1221,7 @@ info: #true
 -/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[threeWayBlock] (Factory.default : @Factory TestParams)
+  typeCheckAndPartialEval #[threeWayBlock] (FactoryG.default : @Factory TestParams)
     ((LExpr.op () ("isNodeC" : TestParams.Identifier) .none).mkApp ()
       [nodeC (mkA (mkB (leafC (intConst () 1)))) (mkA (mkB (leafC (intConst () 2))))])
 
@@ -1218,14 +1238,14 @@ Tree structure:
 Size = 5 MkA + 5 MkB + 2 NodeC + 3 LeafC = 15
 -/
 
-def threeWayTree : LExpr TestParams.mono :=
+def threeWayTree : LExprM TestParams :=
   mkA (mkB (nodeC
     (mkA (mkB (leafC (intConst () 1))))
     (mkA (mkB (nodeC
       (mkA (mkB (leafC (intConst () 2))))
       (mkA (mkB (leafC (intConst () 3)))))))))
 
-def treeSizeA (t : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def treeSizeA (t : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("TyA$Elim" : TestParams.Identifier) .none).mkApp ()
     [t,
      .abs () "" .none (.abs () "" .none (addOp (intConst () 1) (.bvar () 0))),  -- MkA: 1 + rec(b)
@@ -1269,15 +1289,17 @@ end ThreeWayMutualRecursion
 def dupTy1 : LDatatype Unit := {name := "Dup", typeArgs := ["a"], constrs := [{name := "A", args := [], testerName := "isA"}], constrs_ne := rfl}
 def dupTy2 : LDatatype Unit := {name := "Dup", typeArgs := ["a"], constrs := [{name := "B", args := [], testerName := "isB"}], constrs_ne := rfl}
 
-/-- info: Duplicate datatype name in mutual block: type:
+/--
+info: Duplicate datatype name in mutual block: type:
 Dup
 Type Arguments:
 [a]
 Constructors:
-[Name: B Args: [] Tester: isB ] -/
+[Name: B Args: [] Tester: isB ]
+-/
 #guard_msgs in
 #eval format $
-  typeCheckAndPartialEval #[[dupTy1, dupTy2]] (Factory.default : @Factory TestParams) (intConst () 0)
+  typeCheckAndPartialEval #[[dupTy1, dupTy2]] (FactoryG.default : @Factory TestParams) (intConst () 0)
 
 end MutualRecursion
 
@@ -1326,8 +1348,10 @@ def unboundTyVars (block : MutualDatatype Unit) : List (String × List TyIdentif
     let free := ty.freeVars.filter (fun v => !fn.typeArgs.contains v)
     if free.isEmpty then none else some (fn.name.name, free)
 
-/-- info: Datatypes in a mutual block must declare the same type parameters, but Aa declares [x] and Bb declares [y,
- z]. If these datatypes are not mutually recursive, declare them in separate blocks. -/
+/--
+info: Datatypes in a mutual block must declare the same type parameters, but Aa declares [x] and Bb declares [y,
+ z]. If these datatypes are not mutually recursive, declare them in separate blocks.
+-/
 #guard_msgs in
 #eval format $
   typeCheckAndPartialEval #[mismatchedBlock] (IntBoolFactory : @Factory TestParams) (intConst () 0)
@@ -1340,7 +1364,9 @@ def strayVarAaTy : LDatatype Unit :=
 
 -- The block `Aa x`, `Bb x` agrees on its type parameters but is rejected because `MkA`'s field
 -- uses the undeclared type variable `w`.
-/-- info: Datatype 'Aa': constructor 'MkA' uses type variable 'w' not in its type arguments -/
+/--
+info: Datatype 'Aa': constructor 'MkA' uses type variable 'w' not in its type arguments
+-/
 #guard_msgs in
 #eval format $
   typeCheckAndPartialEval #[[strayVarAaTy, uniformBbTy]] (IntBoolFactory : @Factory TestParams)
@@ -1354,10 +1380,10 @@ def strayVarAaTy : LDatatype Unit :=
 `Aa$Elim` on an `Aa int` scrutinee needs a `MkB` case that takes an `int`, so one that takes a
 `bool` is a type error.
 -/
-def uniformMkA (v : LExpr TestParams.mono) : LExpr TestParams.mono :=
+def uniformMkA (v : LExprM TestParams) : LExprM TestParams :=
   (LExpr.op () ("MkA" : TestParams.Identifier) .none).mkApp () [v]
 
-def elimAaWrongCase : LExpr TestParams.mono :=
+def elimAaWrongCase : LExprM TestParams :=
   (LExpr.op () ("Aa$Elim" : TestParams.Identifier) .none).mkApp ()
     [uniformMkA (intConst () 1),
      .abs () "" .none (.bvar () 0),
@@ -1365,8 +1391,10 @@ def elimAaWrongCase : LExpr TestParams.mono :=
        ((LExpr.op () ("Bool.Not" : TestParams.Identifier) .none).mkApp () [.bvar () 0]),
      LExpr.boolConst () true]
 
-/-- info: Impossible to unify (arrow (arrow int $__ty1) (arrow $__ty1 int)) with (arrow (arrow bool bool) $__ty12).
-First mismatch: int with bool. -/
+/--
+info: Impossible to unify (arrow (arrow int $__ty1) (arrow $__ty1 int)) with (arrow (arrow bool bool) $__ty12).
+First mismatch: int with bool.
+-/
 #guard_msgs in
 #eval format $
   typeCheckAndPartialEval #[uniformBlock] (IntBoolFactory : @Factory TestParams) elimAaWrongCase
@@ -1511,15 +1539,15 @@ section ElimEvalArity
 
 /-- The eliminator's concrete evaluator for the single-datatype block `[weekTy]`,
     applied to `args`. -/
-def dayElimEval (args : List (LExpr TestParams.mono)) : Option (LExpr TestParams.mono) :=
+def dayElimEval (args : List (LExprM TestParams)) : Option (LExprM TestParams) :=
   elimConcreteEval (T := TestParams) [weekTy] 0 () () none args
 
 /-- The `Day` value built by constructor `c`. -/
-def dayVal (c : String) : LExpr TestParams.mono :=
+def dayVal (c : String) : LExprM TestParams :=
   .op () (c : TestParams.Identifier) (.some (.tcons "Day" []))
 
 /-- The seven cases of a `Day` eliminator, each its constructor's index as an integer. -/
-def dayCases : List (LExpr TestParams.mono) :=
+def dayCases : List (LExprM TestParams) :=
   (List.range 7).map (intConst () ∘ Int.ofNat)
 
 /-- info: some #3 -/
@@ -1542,7 +1570,7 @@ section ElimEvalOwnDatatype
 
 /-- The concrete evaluator of the `i`-th eliminator of `roseForestBlock`, applied to `x` and
     the cases `0`, `1` and `2`, one per constructor of the block. -/
-def roseForestElimEval (i : Nat) (x : LExpr TestParams.mono) : Option (LExpr TestParams.mono) :=
+def roseForestElimEval (i : Nat) (x : LExprM TestParams) : Option (LExprM TestParams) :=
   (elimFuncs (T := TestParams) roseForestBlock ())[i]? >>= (·.concreteEval) >>=
     fun ev => ev () none (x :: (List.range 3).map (intConst () ∘ Int.ofNat))
 

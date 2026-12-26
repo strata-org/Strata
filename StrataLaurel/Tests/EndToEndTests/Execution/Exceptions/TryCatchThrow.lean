@@ -60,9 +60,9 @@ procedure tryCatchFinally() entry
   try {
     throw 7
   } catch e {
-    assert e == 7
+    check e == 7
   } finally {
-    assert true
+    check true
   }
 };
 #end
@@ -78,7 +78,7 @@ procedure tryWithGuard() entry
   try {
     throw 7
   } catch e when true {
-    assert e == 7
+    check e == 7
   }
 };
 #end
@@ -104,7 +104,7 @@ procedure caughtResumes()
   } catch c when c is MyError {
     r := 2
   };
-  assert r == 2
+  check r == 2
 };
 
 procedure runAll() entry
@@ -137,7 +137,7 @@ procedure dispatchSkipsNonMatching()
   } catch c when c is ErrorB {
     r := 2
   };
-  assert r == 2
+  check r == 2
 };
 
 procedure runAll() entry
@@ -169,7 +169,7 @@ procedure firstMatchWinsOnOverlap()
   } catch c when c is ChildError {
     r := 2
   };
-  assert r == 1
+  check r == 1
 };
 
 procedure runAll() entry
@@ -190,11 +190,11 @@ composite ArithError {}
 procedure multipleCatches() opaque {
   try {
 //^ warning: the `catch` clause(s) of this `try` can never fire
-    assert true
+    check true
   } catch e when e is ParseError {
-    assert true
+    check true
   } catch e when e is ArithError {
-    assert true
+    check true
   }
 };
 
@@ -215,9 +215,9 @@ composite ArithError {}
 procedure unionCatch() opaque {
   try {
 //^ warning: the `catch` clause(s) of this `try` can never fire
-    assert true
+    check true
   } catch e when e is ParseError || e is ArithError {
-    assert true
+    check true
   }
 };
 
@@ -243,9 +243,9 @@ composite ArithError {}
 procedure unionCatchNonShortCircuit() opaque {
   try {
 //^ warning: the `catch` clause(s) of this `try` can never fire
-    assert true
+    check true
   } catch e when e is ParseError | e is ArithError {
-    assert true
+    check true
   }
 };
 
@@ -264,9 +264,9 @@ program Laurel;
 procedure catchAll() opaque {
   try {
 //^ warning: the `catch` clause(s) of this `try` can never fire
-    assert true
+    check true
   } catch e {
-    assert true
+    check true
   }
 };
 
@@ -288,12 +288,12 @@ procedure nestedTry() opaque {
 //^ warning: the `catch` clause(s) of this `try` can never fire
     try {
 //  ^ warning: the `catch` clause(s) of this `try` can never fire
-      assert true
+      check true
     } catch inner {
-      assert true
+      check true
     }
   } catch outer when outer is ParseError {
-    assert true
+    check true
   }
 };
 
@@ -329,7 +329,7 @@ procedure catchReadsField(alen: int, i: int)
     };
     r := i
   } catch c when c is IndexError {
-    assert ((c as IndexError)#badIndex < 0) || ((c as IndexError)#badIndex >= alen);
+    check ((c as IndexError)#badIndex < 0) || ((c as IndexError)#badIndex >= alen);
     r := 0
   }
 };
@@ -374,7 +374,7 @@ procedure nestedCatchKeepsBinding()
     } catch b when b is Inner {
       r := 0
     };
-    assert (a as Outer)#tag == 1;
+    check (a as Outer)#tag == 1;
     r := (a as Outer)#tag
   }
 };
@@ -420,7 +420,7 @@ procedure noCommonAncestor(pick: bool)
       throw b
     }
   } catch e {
-    assert true
+    check true
   }
 };
 #end
@@ -445,7 +445,7 @@ procedure catchAtLca(pick: bool) opaque {
       throw a
     }
   } catch e when e is Exception {
-    assert true
+    check true
   }
 };
 
@@ -483,11 +483,11 @@ procedure nestedFullyCaught(c: bool) opaque {
         throw b
       }
     } catch e when e is InnerRoot {
-      assert true
+      check true
     };
     throw g
   } catch outer when outer is Gamma {
-    assert true
+    check true
   }
 };
 
@@ -541,7 +541,7 @@ procedure loopBodyThrowIsCaught(n: int)
     };
     r := 1
   } catch c {
-    assert c is Err;
+    check c is Err;
     r := 2
   }
 };
@@ -580,7 +580,7 @@ procedure invariantHoldsInsideTry(n: int)
     {
       i := i + 1
     };
-    assert i == n;
+    check i == n;
     r := i
   } catch c {
     r := 0
@@ -608,9 +608,9 @@ procedure bindingShadowsLocal() entry
   try {
     throw 3
   } catch e {
-    assert e == 3
+    check e == 3
   };
-  assert e == 10
+  check e == 10
 };
 
 procedure rejectedBindingShadowsLocal() entry
@@ -620,11 +620,11 @@ procedure rejectedBindingShadowsLocal() entry
   try {
     throw 3
   } catch e when e == 4 {
-    assert false
+    check false
   } catch f {
-    assert e == 10
+    check e == 10
   };
-  assert e == 10
+  check e == 10
 };
 #end
 

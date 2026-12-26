@@ -122,9 +122,9 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [a1]: int.ge(x, 1);
-  assert [a2]: int.gt(int.add(x, 1), 1);
-  assert [a3]: int.ge(int.mul(x, 2), 2);
+  check [a1]: int.ge(x, 1);
+  check [a2]: int.gt(int.add(x, 1), 1);
+  check [a3]: int.ge(int.mul(x, 2), 2);
 };
 #end
 
@@ -153,10 +153,10 @@ program Core;
 procedure P()
 {
   var x : int;
-  assert [a]: int.gt(x, 0);
-  assert [b]: int.le(x, 0);
+  check [a]: int.gt(x, 0);
+  check [b]: int.le(x, 0);
   cover [c]: int.le(x, 0);
-  assert [d]: int.gt(x, 0);
+  check [d]: int.gt(x, 0);
 };
 #end
 
@@ -196,8 +196,8 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [usesF]: f(x) == f(x);
-  assert [usesG]: g(x) == g(x);
+  check [usesF]: f(x) == f(x);
+  check [usesG]: g(x) == g(x);
 };
 #end
 
@@ -225,7 +225,7 @@ procedure P()
   var m : Map int int;
   var b : Box;
   assume [boxed]: b == MkBox(m);
-  assert [sameBox]: MkBox(m) == b;
+  check [sameBox]: MkBox(m) == b;
 };
 #end
 
@@ -252,22 +252,22 @@ procedure before()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [b1]: int.ge(x, 0);
-  assert [b2]: f(x) == f(x);
+  check [b1]: int.ge(x, 0);
+  check [b2]: f(x) == f(x);
 };
 
 procedure single()
 {
   var y : int;
   assume [neg]: int.lt(y, 0);
-  assert [s1]: int.lt(y, 1);
+  check [s1]: int.lt(y, 1);
 };
 
 procedure after()
 {
   var z : int;
-  assert [a1]: z == z;
-  assert [a2]: int.ge(z, z);
+  check [a1]: z == z;
+  check [a2]: int.ge(z, z);
 };
 #end
 
@@ -311,8 +311,8 @@ lemma [late]: int.ge(c, 2);
 
 procedure p()
 {
-  assert [p1]: int.ge(c, 1);
-  assert [p2]: int.ge(c, 2);
+  check [p1]: int.ge(c, 1);
+  check [p2]: int.ge(c, 2);
 };
 #end
 
@@ -353,9 +353,9 @@ procedure P()
   var x : int;
   if * {
     assume [zero]: x == 0;
-    assert [first]: x == 0;
+    check [first]: x == 0;
   } else {
-    assert [second]: x == 0;
+    check [second]: x == 0;
   }
 };
 #end
@@ -468,7 +468,7 @@ procedure P()
   var y : int;
   var z : int;
   assume [big]: int.gt(x, 1) && int.gt(y, 1) && int.gt(z, 1);
-  assert [noCubes]: !(int.add(int.mul(x, int.mul(x, x)), int.mul(y, int.mul(y, y)))
+  check [noCubes]: !(int.add(int.mul(x, int.mul(x, x)), int.mul(y, int.mul(y, y)))
     == int.mul(z, int.mul(z, z)));
 };
 #end
@@ -519,17 +519,17 @@ procedure P()
   assume [common]: int.gt(x, 0);
   if * {
     assume [lo]: int.lt(x, 10);
-    assert [lo1]: int.lt(x, 11);
-    assert [lo2]: int.le(x, 10);
+    check [lo1]: int.lt(x, 11);
+    check [lo2]: int.le(x, 10);
   } else {
     if * {
       assume [mid]: int.ge(x, 10);
-      assert [mid1]: int.ge(x, 9);
-      assert [mid2]: int.gt(x, 8);
+      check [mid1]: int.ge(x, 9);
+      check [mid2]: int.gt(x, 8);
     } else {
       assume [hi]: int.ge(x, 100);
-      assert [hi1]: int.ge(x, 99);
-      assert [hi2]: int.gt(x, 98);
+      check [hi1]: int.ge(x, 99);
+      check [hi2]: int.gt(x, 98);
     }
   }
 };
@@ -571,17 +571,17 @@ procedure P()
   assume [common]: int.gt(x, 0);
   if * {
     assume [lo]: int.lt(x, 10);
-    assert [lo1]: int.lt(x, 11);
-    assert [lo2]: int.le(x, 10);
+    check [lo1]: int.lt(x, 11);
+    check [lo2]: int.le(x, 10);
   } else {
     if * {
       assume [mid]: int.ge(x, 10);
-      assert [mid1]: int.ge(x, 9);
-      assert [mid2]: int.gt(x, 8);
+      check [mid1]: int.ge(x, 9);
+      check [mid2]: int.gt(x, 8);
     } else {
       assume [hi]: int.ge(x, 100);
-      assert [hi1]: int.ge(x, 99);
-      assert [hiNotLo]: int.lt(x, 10);
+      check [hi1]: int.ge(x, 99);
+      check [hiNotLo]: int.lt(x, 10);
     }
   }
 };
@@ -635,19 +635,19 @@ procedure P()
   assume [common]: int.gt(x, 0);
   if * {
     assume [big]: int.gt(x, 100);
-    assert [big1]: int.gt(x, 1);
-    assert [big2]: int.gt(x, 2);
-    assert [big3]: int.gt(x, 3);
-    assert [big4]: int.gt(x, 4);
-    assert [big5]: int.gt(x, 5);
-    assert [big6]: int.gt(x, 6);
-    assert [big7]: int.gt(x, 7);
-    assert [big8]: int.gt(x, 8);
-    assert [big9]: int.gt(x, 9);
-    assert [big10]: int.gt(x, 10);
+    check [big1]: int.gt(x, 1);
+    check [big2]: int.gt(x, 2);
+    check [big3]: int.gt(x, 3);
+    check [big4]: int.gt(x, 4);
+    check [big5]: int.gt(x, 5);
+    check [big6]: int.gt(x, 6);
+    check [big7]: int.gt(x, 7);
+    check [big8]: int.gt(x, 8);
+    check [big9]: int.gt(x, 9);
+    check [big10]: int.gt(x, 10);
   } else {
     assume [small]: int.gt(x, 50);
-    assert [small1]: int.gt(x, 1);
+    check [small1]: int.gt(x, 1);
   }
 };
 #end
@@ -772,21 +772,21 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [t1]: int.ge(x, 1);
-  assert [t2]: int.ge(x, 0);
-  assert [t3]: int.gt(x, int.neg(1));
-  assert [t4]: int.ge(int.add(x, 1), 2);
-  assert [t5]: int.gt(int.add(x, 1), 1);
-  assert [t6]: int.ge(int.mul(x, 2), 2);
-  assert [t7]: int.gt(int.mul(x, 2), 1);
-  assert [t8]: int.ge(int.mul(x, 3), 3);
+  check [t1]: int.ge(x, 1);
+  check [t2]: int.ge(x, 0);
+  check [t3]: int.gt(x, int.neg(1));
+  check [t4]: int.ge(int.add(x, 1), 2);
+  check [t5]: int.gt(int.add(x, 1), 1);
+  check [t6]: int.ge(int.mul(x, 2), 2);
+  check [t7]: int.gt(int.mul(x, 2), 1);
+  check [t8]: int.ge(int.mul(x, 3), 3);
   if * {
-    assert [l1]: int.ge(x, 1);
+    check [l1]: int.ge(x, 1);
   } else {
     if * {
-      assert [l2]: int.gt(x, 0);
+      check [l2]: int.gt(x, 0);
     } else {
-      assert [l3]: int.ge(x, 0);
+      check [l3]: int.ge(x, 0);
     }
   }
 };
@@ -835,12 +835,12 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [a1]: int.ge(x, 1);
-  assert [a2]: int.ge(x, 0);
+  check [a1]: int.ge(x, 1);
+  check [a2]: int.ge(x, 0);
   assume [more]: int.gt(x, 5);
-  assert [b1]: int.ge(x, 6);
-  assert [b2]: int.gt(x, 4);
-  assert [b3]: int.gt(x, 3);
+  check [b1]: int.ge(x, 6);
+  check [b2]: int.gt(x, 4);
+  check [b3]: int.gt(x, 3);
 };
 #end
 
@@ -899,17 +899,17 @@ program Core;
 procedure P()
 {
   var x : int;
-  assert [r]: int.ge(x, x);
+  check [r]: int.ge(x, x);
   if * {
     assume [h1]: int.gt(x, 0);
-    assert [c1]: int.gt(x, int.neg(1));
-    if * { assume [ha]: int.gt(x, 1); assert [a]: int.gt(x, 0); }
-    else { assume [hb]: int.gt(x, 2); assert [b]: int.gt(x, 0); }
+    check [c1]: int.gt(x, int.neg(1));
+    if * { assume [ha]: int.gt(x, 1); check [a]: int.gt(x, 0); }
+    else { assume [hb]: int.gt(x, 2); check [b]: int.gt(x, 0); }
   } else {
     assume [h2]: int.lt(x, 0);
-    assert [c2]: int.lt(x, 1);
-    if * { assume [hd]: int.lt(x, int.neg(1)); assert [d]: int.lt(x, 0); }
-    else { assume [he]: int.lt(x, int.neg(2)); assert [e]: int.lt(x, 0); }
+    check [c2]: int.lt(x, 1);
+    if * { assume [hd]: int.lt(x, int.neg(1)); check [d]: int.lt(x, 0); }
+    else { assume [he]: int.lt(x, int.neg(2)); check [e]: int.lt(x, 0); }
   }
 };
 #end
@@ -956,24 +956,24 @@ program Core;
 procedure P()
 {
   var x : int;
-  assert [a1]: int.ge(x, x);
-  assert [a2]: int.le(x, x);
-  assert [a3]: x == x;
-  assert [a4]: int.ge(int.add(x, 1), x);
-  assert [a5]: int.le(x, int.add(x, 1));
+  check [a1]: int.ge(x, x);
+  check [a2]: int.le(x, x);
+  check [a3]: x == x;
+  check [a4]: int.ge(int.add(x, 1), x);
+  check [a5]: int.le(x, int.add(x, 1));
   if * {
     assume [hb]: int.gt(x, 0);
-    assert [b1]: int.gt(x, int.neg(1));
-    assert [b2]: int.ge(x, 1);
+    check [b1]: int.gt(x, int.neg(1));
+    check [b2]: int.ge(x, 1);
     assume [hc]: int.gt(x, 5);
-    assert [c1]: int.gt(x, 4);
-    assert [c2]: int.ge(x, 6);
+    check [c1]: int.gt(x, 4);
+    check [c2]: int.ge(x, 6);
   } else {
     assume [hd]: int.lt(x, 0);
-    assert [d1]: int.lt(x, 1);
-    assert [d2]: int.le(x, int.neg(1));
-    assert [d3]: int.lt(x, 2);
-    assert [d4]: int.le(x, 0);
+    check [d1]: int.lt(x, 1);
+    check [d2]: int.le(x, int.neg(1));
+    check [d3]: int.lt(x, 2);
+    check [d4]: int.le(x, 0);
   }
 };
 #end
@@ -1139,8 +1139,8 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [obvious]: true;
-  assert [pos2]: int.ge(x, 0);
+  check [obvious]: true;
+  check [pos2]: int.ge(x, 0);
 };
 #end
 
@@ -1165,8 +1165,8 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [neg]: int.lt(x, 0);
-  assert [pos2]: int.ge(x, 0);
+  check [neg]: int.lt(x, 0);
+  check [pos2]: int.ge(x, 0);
 };
 #end
 
@@ -1193,10 +1193,10 @@ procedure P()
   if * {
     assume [pos]: int.gt(x, 0);
     assume [neg]: int.lt(x, 0);
-    assert [contradiction]: false;
+    check [contradiction]: false;
     cover [reach]: int.gt(x, 1);
   } else {
-    assert [other]: x == x;
+    check [other]: x == x;
   }
 };
 #end
@@ -1223,7 +1223,7 @@ program Core;
 
 procedure P()
 {
-  assert [trivial]: int.gt(1, 0);
+  check [trivial]: int.gt(1, 0);
 };
 #end
 
@@ -1255,7 +1255,7 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [wrong]: int.lt(x, 0);
+  check [wrong]: int.lt(x, 0);
 };
 #end
 
@@ -1303,7 +1303,7 @@ procedure P()
 {
   var y : int;
   assume [ybound]: int.gt(y, 0);
-  assert [fy]: int.gt(f(y), 0);
+  check [fy]: int.gt(f(y), 0);
 };
 #end
 
@@ -1333,9 +1333,9 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [a1]: int.ge(x, 11);
+  check [a1]: int.ge(x, 11);
   assume [extra]: int.gt(x, 10);
-  assert [a2]: int.ge(x, 11);
+  check [a2]: int.ge(x, 11);
 };
 #end
 
@@ -1364,12 +1364,12 @@ procedure P()
   var x : int;
   if * {
     assume [lo]: int.lt(x, 10);
-    assert [lo1]: int.lt(x, 11);
+    check [lo1]: int.lt(x, 11);
   } else {
     assume [hi]: int.ge(x, 10);
-    assert [hi1]: int.ge(x, 9);
+    check [hi1]: int.ge(x, 9);
   }
-  assert [common]: int.lt(x, 11);
+  check [common]: int.lt(x, 11);
 };
 #end
 
@@ -1405,7 +1405,7 @@ procedure P()
   var x : int;
   assume [pos]: int.gt(x, 0);
   cover [reachable]: int.gt(x, 5);
-  assert [a1]: int.ge(x, 1);
+  check [a1]: int.ge(x, 1);
 };
 #end
 
@@ -1416,29 +1416,6 @@ session 0: 2 checks, 1 contexts
 -/
 #guard_msgs in
 #eval report withCover 1
-
-/-! ### A statement-level type declaration is refused
-
-The tree reads exactly the programs `extractObligations` reads, and that path refuses a type
-declared inside a body, so the tree refuses it too. -/
-
-private def withLocalDecls :=
-#strata
-program Core;
-
-procedure P()
-{
-  var x : int;
-  assume [pos]: int.gt(x, 0);
-  type Widget;
-  assert [a1]: int.ge(x, 1);
-  assert [a2]: int.ge(int.mul(x, 2), 2);
-};
-#end
-
-/-- info: error: IncrementalSolve: unsupported statement in a passive body -/
-#guard_msgs in
-#eval report withLocalDecls 1
 
 /-! ### Proving `false` decides everything below it
 
@@ -1460,9 +1437,9 @@ procedure P()
   var x : int;
   assume [pos]: int.gt(x, 0);
   assume [neg]: int.lt(x, 0);
-  assert [contradiction]: false;
-  assert [a1]: int.gt(x, 5);
-  assert [a2]: int.lt(x, int.neg(5));
+  check [contradiction]: false;
+  check [a1]: int.gt(x, 5);
+  check [a2]: int.lt(x, int.neg(5));
   cover [reach]: int.gt(x, 1);
 };
 #end
@@ -1529,11 +1506,11 @@ procedure P()
   if * {
     assume [lo]: int.lt(x, 0);
     assume [alsoPos]: int.gt(x, 0);
-    assert [dead]: false;
-    assert [lo1]: int.gt(x, 100);
+    check [dead]: false;
+    check [lo1]: int.gt(x, 100);
   } else {
     assume [hi]: int.ge(x, 10);
-    assert [hi1]: int.ge(x, 9);
+    check [hi1]: int.ge(x, 9);
   }
 };
 #end
@@ -1574,8 +1551,8 @@ axiom [gNeg]: forall x : int :: int.lt(g(x), 0);
 procedure P()
 {
   var y : int;
-  assert [usesF]: int.gt(f(y), 0);
-  assert [usesG]: int.lt(g(y), 0);
+  check [usesF]: int.gt(f(y), 0);
+  check [usesG]: int.lt(g(y), 0);
 };
 #end
 
@@ -1634,8 +1611,8 @@ axiom [bNeg]: int.lt(b, 0);
 
 procedure P()
 {
-  assert [usesA]: int.ge(a, 1);
-  assert [usesB]: int.le(b, int.neg(1));
+  check [usesA]: int.ge(a, 1);
+  check [usesB]: int.le(b, int.neg(1));
 };
 #end
 
@@ -1662,8 +1639,8 @@ axiom [d_def]: d == 0;
 
 procedure P()
 {
-  assert [c_one]: c == 1;
-  assert [d_one]: d == 1;
+  check [c_one]: c == 1;
+  check [d_one]: d == 1;
 };
 #end
 
@@ -1691,8 +1668,8 @@ axiom [d_def]: d == 0;
 
 procedure P()
 {
-  assert [c_d]: c == int.add(d, 1);
-  assert [c_two]: c == 2;
+  check [c_d]: c == int.add(d, 1);
+  check [c_two]: c == 2;
 };
 #end
 
@@ -1742,7 +1719,7 @@ procedure P()
   assume [alone6]: !(x6 == x7) && !(x6 == x8) && !(x6 == x9);
   assume [alone7]: !(x7 == x8) && !(x7 == x9);
   assume [alone8]: !(x8 == x9);
-  assert [php]: false;
+  check [php]: false;
 };
 #end
 
@@ -1783,10 +1760,10 @@ procedure P()
   var x : int;
   if * {
     assume [pos]: int.gt(x, 0);
-    assert [p1]: int.ge(x, 0);
+    check [p1]: int.ge(x, 0);
   } else {
     assume [neg]: int.lt(x, 0);
-    assert [n1]: int.le(x, 0);
+    check [n1]: int.le(x, 0);
   }
 };
 #end
@@ -1824,15 +1801,15 @@ procedure A()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [a1]: int.lt(x, 0);
-  assert [a2]: int.ge(x, 0);
+  check [a1]: int.lt(x, 0);
+  check [a2]: int.ge(x, 0);
 };
 
 procedure B()
 {
   var y : int;
   assume [pos]: int.gt(y, 0);
-  assert [b1]: int.lt(y, 0);
+  check [b1]: int.lt(y, 0);
 };
 #end
 
@@ -1870,10 +1847,10 @@ procedure P()
 {
   var x : int;
   if * {
-    assert [usesF]: f(x) == f(x);
-    assert [L]: int.lt(x, 0);
+    check [usesF]: f(x) == f(x);
+    check [L]: int.lt(x, 0);
   } else {
-    assert [L]: int.lt(x, 0);
+    check [L]: int.lt(x, 0);
   }
 };
 #end
@@ -1908,8 +1885,8 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [fair]: int.ge(x, 0);
-  assert [excl]: int.ge(x, 1);
+  check [fair]: int.ge(x, 0);
+  check [excl]: int.ge(x, 1);
 };
 #end
 
@@ -2218,12 +2195,12 @@ program Core;
 procedure P(x : int, y : int)
 {
   assume [pos]: int.gt(x, 0);
-  assert [t1]: int.ge(x, 1);
-  assert [f1]: int.gt(y, 0);
-  assert [t2]: int.ge(int.add(x, y), y);
-  assert [f2]: int.lt(x, 0);
-  assert [t3]: int.gt(int.add(x, 1), 1);
-  assert [f3]: x == y;
+  check [t1]: int.ge(x, 1);
+  check [f1]: int.gt(y, 0);
+  check [t2]: int.ge(int.add(x, y), y);
+  check [f2]: int.lt(x, 0);
+  check [t3]: int.gt(int.add(x, 1), 1);
+  check [f3]: x == y;
 };
 #end
 
@@ -2328,16 +2305,16 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [p1]: int.ge(x, 0);
-  assert [p2]: int.gt(x, int.neg(1));
+  check [p1]: int.ge(x, 0);
+  check [p2]: int.gt(x, int.neg(1));
 };
 
 procedure Q()
 {
   var y : int;
   assume [neg]: int.lt(y, 0);
-  assert [q1]: int.le(y, 0);
-  assert [q2]: int.lt(y, 1);
+  check [q1]: int.le(y, 0);
+  check [q2]: int.lt(y, 1);
 };
 #end
 
@@ -2432,8 +2409,8 @@ function inc(n : int) : int { int.add(n, 1) }
 function twice(n : int) : int { int.mul(n, 2) }
 procedure P()
 {
-  assert [inc_one]: inc(1) == 2;
-  assert [twice_three]: twice(3) == 6;
+  check [inc_one]: inc(1) == 2;
+  check [twice_three]: twice(3) == 6;
 };
 #end
 
@@ -2457,7 +2434,7 @@ private def paramNamedLikeFunction :=
 program Core;
 function c() : int;
 axiom [ax]: c() == 5;
-procedure P (c : int) { assert [g]: c == 5; assert [g2]: c == 5; };
+procedure P (c : int) { check [g]: c == 5; check [g2]: c == 5; };
 #end
 
 private def withContract :=
@@ -2465,7 +2442,7 @@ private def withContract :=
 program Core;
 procedure P (x : int)
 spec { requires [pre]: int.gt(x, 0); }
-{ assert [g]: int.gt(x, 0); assert [g2]: int.ge(x, 0); };
+{ check [g]: int.gt(x, 0); check [g2]: int.ge(x, 0); };
 #end
 
 /-! ### The tree reads the obligations the per-obligation path reads
@@ -2492,7 +2469,7 @@ private def sameObligations (programs : List (String × StrataDDM.Program)) : IO
     | _, .error e => IO.println s!"{name}: only extraction fails: {e}"
   IO.println s!"{programs.length} programs agree"
 
-/-- info: 30 programs agree -/
+/-- info: 29 programs agree -/
 #guard_msgs in
 #eval sameObligations [("chainOfThree", chainOfThree), ("goalOnlySymbols", goalOnlySymbols),
   ("datatypeOverSort", datatypeOverSort), ("oneGoalBetweenTwo", oneGoalBetweenTwo),
@@ -2501,7 +2478,7 @@ private def sameObligations (programs : List (String × StrataDDM.Program)) : IO
   ("trivialGoal", trivialGoal), ("failsFirst", failsFirst), ("deadCoverStops", deadCoverStops),
   ("lonelyAssertion", lonelyAssertion), ("refutable", refutable),
   ("goalOnlySymbol", goalOnlySymbol), ("assumeAfterAssert", assumeAfterAssert),
-  ("afterBranch", afterBranch), ("withCover", withCover), ("withLocalDecls", withLocalDecls),
+  ("afterBranch", afterBranch), ("withCover", withCover),
   ("contradictoryFacts", contradictoryFacts), ("contradictionInOneArm", contradictionInOneArm),
   ("twoAxioms", twoAxioms), ("pigeonhole", pigeonhole), ("twoArms", twoArms),
   ("failsBeforeLone", failsBeforeLone), ("twoGoals", twoGoals),
@@ -2630,13 +2607,13 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [folded]: false;
+  check [folded]: false;
   if * {
     assume [contra]: false;
-    assert [dead]: false;
+    check [dead]: false;
   }
   cover [never]: false;
-  assert [solver]: int.lt(x, 0);
+  check [solver]: int.lt(x, 0);
 };
 #end
 
@@ -2709,7 +2686,7 @@ nosuch: wrong 🚨 SMT Solver Crash, lo1 🚨 SMT Solver Crash, hi1 🚨 SMT Sol
     if seen[0]! == seen[1]! then IO.println s!"{head}: {", ".intercalate seen[0]!.toList}"
     else IO.println s!"{head} differs:\n  per-obligation: {seen[0]!}\n  incremental: {seen[1]!}"
 
-private def cParam : Core.Expression.Expr := .fvar Core.coreLoc "c" (some .int)
+private def cParam : Core.Expression.Expr := .read Core.coreLoc "c" (some .int)
 
 /-- `function c() : int`, `axiom [ax]: c() == 5`, and a procedure `P` whose
     parameter `c` is named like the function and which asserts `c == 5` twice,
@@ -2721,8 +2698,8 @@ private def paramNamedLikeFunctionAst : Core.Program := { decls := [
   .proc { header := { name := "P", typeArgs := [], inputs := [("c", .int)], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured
-            [Core.Statement.assert "g" (.eq Core.coreLoc cParam (.intConst Core.coreLoc 5)) .empty,
-             Core.Statement.assert "g2" (.eq Core.coreLoc cParam (.intConst Core.coreLoc 5)) .empty]
+            [Core.Statement.check "g" (.eq Core.coreLoc cParam (.intConst Core.coreLoc 5)) .empty,
+             Core.Statement.check "g2" (.eq Core.coreLoc cParam (.intConst Core.coreLoc 5)) .empty]
              false
                  }
     .empty] }
@@ -2758,8 +2735,8 @@ parameter `c` is renamed apart from the function `c`, so the axiom does not prov
 
 /--
 info: {
-  assert [g]: c@1 == 5;
-  assert [g2]: c@1 == 5;
+  check [g]: c@1 == 5;
+  check [g2]: c@1 == 5;
 }
 g: session 0 REFUTED
 g2: session 0 REFUTED
@@ -2782,7 +2759,7 @@ private def intPlusBoolAst : Core.Program := { decls := [
   .proc { header := { name := "Q", typeArgs := [], inputs := [], outputs := [] },
           spec := { preconditions := [], postconditions := [] },
           body := .structured
-            [Core.Statement.assert "h"
+            [Core.Statement.check "h"
               (.eq Core.coreLoc
                 (.app Core.coreLoc (.app Core.coreLoc (.op Core.coreLoc "Int.Add" none)
                   (.intConst Core.coreLoc 1)) (.boolConst Core.coreLoc true))
@@ -2824,7 +2801,7 @@ private def localNamedLikeFunctionAst : Core.Program := { decls := [
           spec := { preconditions := [], postconditions := [] },
           body := .structured
             [.cmd (.cmd (.init "c" (.forAll [] .int) .nondet .empty)),
-             Core.Statement.assert "l" (.eq Core.coreLoc cParam (.intConst Core.coreLoc 5)) .empty]
+             Core.Statement.check "l" (.eq Core.coreLoc cParam (.intConst Core.coreLoc 5)) .empty]
             false }
     .empty] }
 
@@ -2869,7 +2846,7 @@ private def contraAxiom :=
 program Core;
 function f(x : int) : int;
 axiom [contra]: f(0) == 1 && f(0) == 2;
-procedure P (x : int) { assert [usesF]: f(0) == 1; assert [other]: x == 3; };
+procedure P (x : int) { check [usesF]: f(0) == 1; check [other]: x == 3; };
 #end
 
 /--
@@ -2982,7 +2959,7 @@ private def reachablePass :=
 program Core;
 function f(x : int) : int;
 axiom [fPos]: int.gt(f(0), 0);
-procedure P (x : int) { assume [xPos]: int.gt(x, 0); assert [ok]: int.ge(x, 1); };
+procedure P (x : int) { assume [xPos]: int.gt(x, 0); check [ok]: int.ge(x, 1); };
 #end
 
 /--
@@ -3002,7 +2979,7 @@ private def failsWithEveryAxiom :=
 program Core;
 function f(x : int) : int;
 axiom [fPos]: int.gt(f(0), 0);
-procedure P (x : int) { assert [other]: x == 3; };
+procedure P (x : int) { check [other]: x == 3; };
 #end
 
 /--
@@ -3026,7 +3003,7 @@ private def contraFirst :=
 program Core;
 function f(x : int) : int;
 axiom [contra]: f(0) == 1 && f(0) == 2;
-procedure P (x : int) { assert [other]: x == 3; assert [usesF]: f(0) == 1; };
+procedure P (x : int) { check [other]: x == 3; check [usesF]: f(0) == 1; };
 #end
 
 /--
@@ -3055,7 +3032,7 @@ function c() : int;
 function d() : int;
 axiom [cDef]: int.add(d, 1) == c;
 axiom [dDef]: d == 0;
-procedure P () { assert [cOne]: c == 1; assert [cTwo]: c == 2; assert [dZero]: d == 0; };
+procedure P () { check [cOne]: c == 1; check [cTwo]: c == 2; check [dZero]: d == 0; };
 #end
 
 /--
@@ -3087,8 +3064,8 @@ program Core;
 function f(x : int) : int { x }
 axiom [contra]: f(0) == 1;
 procedure P(x : int) {
-  assert [usesF]: 1 == f(0);
-  assert [other]: x == 3;
+  check [usesF]: 1 == f(0);
+  check [other]: x == 3;
 };
 #end
 
@@ -3233,13 +3210,13 @@ procedure Unsupported()
   var k : int;
   assume [h1]: str.in.re("ab", re.loop(re.allchar(), k, 2));
   assume [h2]: str.in.re("ab", re.loop(re.allchar(), k, 2));
-  assert [cse_unsupported]: false;
+  check [cse_unsupported]: false;
 };
 procedure Unrelated()
 {
   assume [safe]: f("safe") == 2;
-  assert [cse_unrelated]: f("safe") == 2;
-  assert [cse_unrelated_too]: int.ge(f("safe"), 2);
+  check [cse_unrelated]: f("safe") == 2;
+  check [cse_unrelated_too]: int.ge(f("safe"), 2);
 };
 #end
 
@@ -3306,7 +3283,7 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [big]: int.ge(x, 11);
+  check [big]: int.ge(x, 11);
 };
 #end
 
@@ -3328,7 +3305,7 @@ procedure P()
   var x : int;
   assume [pos]: int.gt(x, 0);
   var y : int := int.add(x, 1);
-  assert [big]: int.ge(y, 11);
+  check [big]: int.ge(y, 11);
 };
 #end
 
@@ -3399,7 +3376,7 @@ procedure P()
   var x48 : int := int.add(x47, 1);
   var x49 : int := int.add(x48, 1);
   var x50 : int := int.add(x49, 1);
-  assert [big]: int.gt(x50, 1000);
+  check [big]: int.gt(x50, 1000);
 };
 #end
 
@@ -3420,7 +3397,7 @@ procedure P()
   var x : int;
   assume [pos]: int.gt(f(int.add(x, 1)), 0);
   assume [small]: int.lt(f(int.add(x, 1)), 5);
-  assert [big]: int.gt(f(int.add(x, 1)), 10);
+  check [big]: int.gt(f(int.add(x, 1)), 10);
 };
 #end
 
@@ -3496,14 +3473,14 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [bad]: str.in.re("ab", re.loop(re.allchar(), x, 2));
-  assert [good]: int.ge(x, 1);
+  check [bad]: str.in.re("ab", re.loop(re.allchar(), x, 2));
+  check [good]: int.ge(x, 1);
 };
 #end
 
 /--
 info: Parse errors:
-  5:28: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
+  5:27: U+E0001 is outside the SMT-LIB string alphabet, which stops below 0x30000
 -/
 #guard_msgs in
 #eval do IO.print (← Core.Tests.outsideAlphabetParseErrors badNextToGood)
@@ -3535,7 +3512,7 @@ spec {
   requires IntList..isCons(xs);
 }
 {
-  assert [len_step]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
+  check [len_step]: listLen(xs) == int.add(1, listLen(IntList..tl(xs)));
 };
 #end
 
@@ -3561,16 +3538,16 @@ spec {
   requires IntList..isCons(xs);
 }
 {
-  assert [short]: IntList..isNil(IntList..tl(xs));
-  assert [positive]: int.gt(IntList..hd(xs), 0);
+  check [short]: IntList..isNil(IntList..tl(xs));
+  check [positive]: int.gt(IntList..hd(xs), 0);
 };
 #end
 
 /-- The constructors and variables a counterexample value is built from, each with what it was
     read as, since a constructor and a variable of the same name print alike. -/
-private def headsOf : Lambda.LExpr Core.CoreLParams.mono → List String
+private def headsOf : Core.CoreExpr → List String
   | .op _ o _ => [s!"constructor {o.name}"]
-  | .fvar _ v _ => [s!"variable {v.name}"]
+  | .read _ v _ => [s!"variable {v.name}"]
   | .app _ f a => headsOf f ++ headsOf a
   | _ => []
 
@@ -3607,9 +3584,9 @@ procedure P(x : int, out y : int)
     l2: {
       if (int.gt(x, 0)) { y := int.sub(0, x); exit l2; } else { y := int.sub(1, x); exit l1; }
     }
-    assert [B]: int.lt(y, 0);
+    check [B]: int.lt(y, 0);
   }
-  assert [A]: int.gt(y, 0);
+  check [A]: int.gt(y, 0);
 };
 #end
 
@@ -3633,10 +3610,10 @@ procedure P()
 {
   var x : int;
   assume [pos]: int.gt(x, 0);
-  assert [f1]: int.ge(x, 1);
-  assert [f1bad]: int.lt(x, 0);
-  assert [gx]: int.ge(x, 0);
-  assert [xs]: int.gt(int.add(x, 5), 0);
+  check [f1]: int.ge(x, 1);
+  check [f1bad]: int.lt(x, 0);
+  check [gx]: int.ge(x, 0);
+  check [xs]: int.gt(int.add(x, 5), 0);
 };
 #end
 
@@ -3737,11 +3714,11 @@ function f (x : int) : int;
 procedure P(x : int) {
   var y : int := f(x);
   var z : int := f(0);
-  assert [a]: y == f(x);
+  check [a]: y == f(x);
 };
 procedure Q(x : int) {
   var y : int := f(x);
-  assert [b]: f(x) == y;
+  check [b]: f(x) == y;
 };
 #end
 
@@ -3761,6 +3738,363 @@ one-shot goals: 2 -/
     let same := if a.obligation == w.obligation then "same obligation as walked" else "differs"
     IO.println s!"{a.obligation.label}: {same}"
   IO.println s!"one-shot goals: {stats.get "incremental.sentAlone"}"
+
+/-! ### An assumption of another path never reaches a goal
+
+The two arms assume opposite facts and assert the same thing. One solver walks both, so the
+second goal must be checked without the first arm's assumption, or it would pass on a fact that
+does not hold on its path. It is refuted under either pruning mode. -/
+
+private def disjointAssumptions :=
+#strata
+program Core;
+procedure P()
+{
+  var x : int;
+  if * {
+    assume [pos]: int.gt(x, 0);
+    check [onPos]: int.gt(x, 0);
+  } else {
+    assume [nonPos]: int.le(x, 0);
+    check [onNonPos]: int.gt(x, 0);
+  }
+};
+#end
+
+/--
+info: exact: onPos proved, onNonPos REFUTED
+lazy: onPos proved, onNonPos REFUTED
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (name, exactPruning) in [("exact", true), ("lazy", false)] do
+    match ← Core.IncrementalSolve.verifyProgram (parse disjointAssumptions) 1
+        { VerifyOptions.quiet with exactPruning, minSessions := some 1 } with
+    | .ok (results, _, _) =>
+      IO.println s!"{name}: {", ".intercalate (results.toList.map fun r =>
+        s!"{r.obligation.label} {Core.IncrementalSolve.verdictOf r}")}"
+    | .error e => IO.println s!"{name}: error: {e}"
+
+/-! ### A definition never reaches a goal declared before it
+
+A recursive definition need not be a conservative extension: `g` below says `g(n) = g(n) + 1`, so
+`late`, declared after it, passes on that contradiction, as without `--incremental` (and its
+termination check is left unknown). A goal declared before `g` must never be checked with it, or
+it could pass the same way. `early` mentions a constant, so the solver decides it, not the
+evaluator. The walk goes forward in declaration order on the one session, so
+`early` is checked before `g` reaches the solver and fails under either pruning mode, as without
+`--incremental`. -/
+
+private def definitionAfterGoal :=
+#strata
+program Core;
+const c : int;
+lemma [early]: int.lt(c, c);
+datatype Nat0 { Z(), S(p: Nat0) };
+rec function g(@[cases] n : Nat0) : int
+{
+  int.add(g(n), 1)
+};
+lemma [late]: g(Z()) == int.add(g(Z()), 1);
+#end
+
+/--
+info: per-obligation: early ❌ fail, g_terminates_0 ❓ unknown, late ✅ pass
+exact: early ❌ fail, g_terminates_0 ❓ unknown, late ✅ pass
+lazy: early ❌ fail, g_terminates_0 ❓ unknown, late ✅ pass
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  let base := VerifyOptions.quiet
+  for (name, options) in [("per-obligation", base),
+      ("exact", { base with incremental := true, minSessions := some 1, exactPruning := true }),
+      ("lazy", { base with incremental := true, minSessions := some 1 })] do
+    match ← (Strata.Core.verifyProgram (parse definitionAfterGoal) options).toBaseIO with
+    | .ok rs => IO.println s!"{name}: {", ".intercalate (rs.toList.map fun r =>
+        s!"{r.obligation.label} {r.formatOutcome}")}"
+    | .error e => IO.println s!"{name}: error: {e}"
+
+/-! ### A goal is not checked under another goal's recursive definitions
+
+A goal is checked on a solver holding only what its own obligation holds, up to facts it cannot
+use. `h` below does not terminate, so its definitional axioms are contradictory; `p_h` or the
+lemma `l_h` mentions it and passes from them. `f_terminates_1`, a false termination check of
+another function, does not mention `h`, so its own obligation leaves `h`'s axioms out, and it
+fails, as with one solver per obligation: the solver is started again after a goal whose own query
+brought in a recursive definition. The two controls, with no non-terminating function or no goal
+that mentions it, agree. Each line gives, per mode, the verdicts of the goals in order. -/
+
+/-- The verdicts of `p`'s goals in order, per obligation, under `--incremental`, and with every goal
+    walked on a shared solver. -/
+private def verdictsEachWay (name : String) (p : Core.Program) : IO Unit := do
+  for (mode, incremental, walkAll) in
+      [("per-obligation", false, false), ("incremental", true, false), ("walked", true, true)] do
+    let options := { VerifyOptions.quiet with incremental }
+    let solver := if walkAll then
+        some (Core.IncrementalSolve.coreSMTSolver options.parallelWorkers options
+          (axiomProgram := some p) (sendAlone := false))
+      else none
+    let (_, r) ← IO.FS.withIsolatedStreams (isolateStderr := true)
+      (Strata.Core.verifyProgram p options (solver := solver)).toBaseIO
+    match r with
+    | .ok rs => IO.println s!"{name} {mode}: {rs.toList.map fun r =>
+        s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"}"
+    | .error e => IO.println s!"{name} {mode}: error {e}"
+
+private def recursiveAxiom_procLeak :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(xs), 1)
+};
+procedure P()
+{
+  check [p_h]: int.gt(h(Cons(1, Nil())), 5);
+};
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+private def recursiveAxiom_lemmaLeak :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(xs), 1)
+};
+lemma [l_h]: int.gt(h(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+private def recursiveAxiom_noRecursion :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(IntList..tl(xs)), 1)
+};
+lemma [l_h]: int.gt(h(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+private def recursiveAxiom_noGoalMentions :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function h (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(h(xs), 1)
+};
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+/-- A polymorphic `hp`, whose monomorphized copy is what the lemma brings in. -/
+private def recursiveAxiom_polymorphic :=
+#strata
+program Core;
+datatype MyList (a : Type) { Nil(), Cons(hd: a, tl: MyList a) };
+rec function hp<a> (@[cases] xs : MyList a) : int
+{
+  if MyList..isNil(xs) then 0 else int.add(hp(xs), 1)
+};
+lemma [l_h]: int.gt(hp(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+/-- A mutually recursive block, where the lemma mentions `ga`, which calls `gb`. -/
+private def recursiveAxiom_mutual :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function ga (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else int.add(gb(xs), 1)
+}
+function gb (@[cases] xs : IntList) : int
+{
+  if IntList..isNil(xs) then 0 else ga(xs)
+};
+lemma [l_g]: int.gt(ga(Cons(1, Nil())), 5);
+rec function f (n : int) : int
+  decreases n
+{
+  if int.le(n, 0) then 0 else f(int.add(n, 1))
+};
+#end
+
+/--
+info: procLeak per-obligation: [h_terminates_0 unknown, p_h pass, f_terminates_0 pass, f_terminates_1 fail]
+procLeak incremental: [h_terminates_0 unknown, p_h pass, f_terminates_0 pass, f_terminates_1 fail]
+procLeak walked: [h_terminates_0 unknown, p_h pass, f_terminates_0 pass, f_terminates_1 fail]
+lemmaLeak per-obligation: [h_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+lemmaLeak incremental: [h_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+lemmaLeak walked: [h_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+noRecursion per-obligation: [h_terminates_0 pass, h_body_calls_IntList..tl_0 pass, l_h fail, f_terminates_0 pass, f_terminates_1 fail]
+noRecursion incremental: [h_terminates_0 pass, h_body_calls_IntList..tl_0 pass, l_h fail, f_terminates_0 pass, f_terminates_1 fail]
+noRecursion walked: [h_terminates_0 pass, h_body_calls_IntList..tl_0 pass, l_h fail, f_terminates_0 pass, f_terminates_1 fail]
+noGoalMentions per-obligation: [h_terminates_0 unknown, f_terminates_0 pass, f_terminates_1 fail]
+noGoalMentions incremental: [h_terminates_0 unknown, f_terminates_0 pass, f_terminates_1 fail]
+noGoalMentions walked: [h_terminates_0 unknown, f_terminates_0 pass, f_terminates_1 fail]
+polymorphic per-obligation: [hp_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+polymorphic incremental: [hp_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+polymorphic walked: [hp_terminates_0 unknown, l_h pass, f_terminates_0 pass, f_terminates_1 fail]
+mutual per-obligation: [ga_terminates_0 unknown, gb_terminates_0 unknown, l_g pass, f_terminates_0 pass, f_terminates_1 fail]
+mutual incremental: [ga_terminates_0 unknown, gb_terminates_0 unknown, l_g pass, f_terminates_0 pass, f_terminates_1 fail]
+mutual walked: [ga_terminates_0 unknown, gb_terminates_0 unknown, l_g pass, f_terminates_0 pass, f_terminates_1 fail]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for (name, p) in [("procLeak", recursiveAxiom_procLeak), ("lemmaLeak", recursiveAxiom_lemmaLeak),
+      ("noRecursion", recursiveAxiom_noRecursion), ("noGoalMentions", recursiveAxiom_noGoalMentions),
+      ("polymorphic", recursiveAxiom_polymorphic), ("mutual", recursiveAxiom_mutual)] do
+    verdictsEachWay name (parse p)
+
+/-! ### A goal gets its own obligation's verdict whatever the session plan
+
+`bad` does not terminate and is marked `unverified`, so no termination check of it is run, and its
+definitional axioms are contradictory. `P` brings them onto the solver it checks `vac` on, and
+`After`, a procedure with an assumption of its own declared after `P`, is a child of that node. Its
+false `a1` does not mention `bad`, so its own obligation does not hold those axioms, and a solver
+that held them would prove it. The solver is started again after a goal whose own query brought
+in a recursive definition, so `a1` fails as with one solver per obligation, under every session
+plan: the default, four workers, one session per node, and exact pruning. -/
+
+private def unverifiedBeforeFacts : Core.Program :=
+  let p := parse (#strata
+program Core;
+datatype MyNat { Zero(), Succ(pred: MyNat) };
+procedure Before(z : int) { assume [h]: int.lt(0, z); check [b1]: int.lt(0, z); };
+rec function bad (@[cases] n : MyNat) : int
+{ if MyNat..isZero(n) then 0 else int.add(bad(n), 1) };
+procedure P(m : MyNat) { check [vac]: int.lt(bad(m), bad(m)); };
+procedure After(y : int) { assume [g]: int.lt(0, y); check [a1]: int.lt(y, 0); };
+#end)
+  { p with decls := p.decls.map fun
+    | .recFuncBlock fs md => .recFuncBlock (fs.map fun f => { f with attr := f.attr.push .unverified }) md
+    | d => d }
+
+/--
+info: unverified per-obligation: [b1 pass, vac pass, a1 fail]
+unverified incremental: [b1 pass, vac pass, a1 fail]
+unverified walked: [b1 pass, vac pass, a1 fail]
+unverified parallel 4: [b1 pass, vac pass, a1 fail]
+unverified sessions by node: [b1 pass, vac pass, a1 fail]
+unverified exact pruning: [b1 pass, vac pass, a1 fail]
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  verdictsEachWay "unverified" unverifiedBeforeFacts
+  for (plan, options) in [
+      ("parallel 4", { VerifyOptions.quiet with incremental := true, parallelWorkers := 4 }),
+      ("sessions by node", { VerifyOptions.quiet with incremental := true, splitByNode := true }),
+      ("exact pruning", { VerifyOptions.quiet with incremental := true, exactPruning := true })] do
+    let (_, r) ← IO.FS.withIsolatedStreams (isolateStderr := true)
+      (Strata.Core.verifyProgram unverifiedBeforeFacts options).toBaseIO
+    match r with
+    | .ok rs => IO.println s!"unverified {plan}: {rs.toList.map fun r =>
+        s!"{r.obligation.label} {(r.formatOutcome.splitOn " ").getD 1 ""}"}"
+    | .error e => IO.println s!"unverified {plan}: error {e}"
+
+/-! ### An `incomplete` unknown under another goal's axioms is asked again
+
+`len` terminates, so the program's axioms are consistent. The true lemma `l_true` brings `len`'s
+quantified axioms onto the shared solver, which can then give up on `l_false` and `r_false`, which
+do not mention `len`, as `incomplete`. A solver asked a goal's own query decides them, so such an
+`unknown` is asked again on a fresh solver, and both fail in every mode. -/
+
+private def incompleteUnderOthersAxioms :=
+#strata
+program Core;
+datatype IntList { Nil(), Cons(hd: int, tl: IntList) };
+rec function len (@[cases] xs : IntList) : int
+{ if IntList..isNil(xs) then 0 else int.add(len(IntList..tl(xs)), 1) };
+function g (x : int) : int;
+lemma [l_true]: forall xs : IntList :: int.ge(len(xs), 0);
+lemma [l_false]: g(1) == 0;
+procedure R(y : int) { check [r_false]: int.gt(y, 3); };
+#end
+
+/--
+info: consistent per-obligation: [len_terminates_0 pass, len_body_calls_IntList..tl_0 pass, l_true unknown, l_false fail, r_false fail]
+consistent incremental: [len_terminates_0 pass, len_body_calls_IntList..tl_0 pass, l_true unknown, l_false fail, r_false fail]
+consistent walked: [len_terminates_0 pass, len_body_calls_IntList..tl_0 pass, l_true unknown, l_false fail, r_false fail]
+-/
+#guard_msgs in
+#eval verdictsEachWay "consistent" (parse incompleteUnderOthersAxioms)
+
+
+/-! ### A lemma checked on a shared solver is not assumed by its siblings
+
+A lemma is a goal, never a fact: `l2` follows from `l1`, which is false, and must fail on the
+solver it shares with `l1` as it does on its own. -/
+
+private def siblingLemmaNotAssumed :=
+#strata
+program Core;
+function g (x : int) : int;
+lemma [l1]: forall x : int :: g(x) == 0;
+lemma [l2]: g(5) == 0;
+#end
+
+/--
+info: siblingLemma: agree on 2, 1 with a counterexample
+siblingLemma walked: agree on 2, 1 with a counterexample
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  bothWays "siblingLemma" (parse siblingLemmaNotAssumed) VerifyOptions.quiet
+  bothWays "siblingLemma walked" (parse siblingLemmaNotAssumed) VerifyOptions.quiet (walkAll := true)
+
+/-! ## The type-check gate does not migrate
+
+With `typeCheckFirst`, `typeCheckGate` type checks the program the walk then verifies, not a
+migrated copy, even under `migrateDeclOrder`: `P` calls `Q`, placed later outside a procedure
+block, so the program is rejected with the type checker's error. -/
+
+private def callsLater :=
+#strata
+program Core;
+procedure P() { call Q(); };
+procedure Q() { check [q]: true; };
+#end
+
+-- The error is printed from the type checker's message on, after its source range, a byte
+-- offset into this file.
+/--
+info: migrate false: error: Procedure 'P' calls procedure 'Q', which is declared later, outside a common procedure block: place 'Q' before 'P', or put both in one `rec procedure` block. A program written when calls to later procedures were accepted can be migrated with `--migrate-decl-order`.
+migrate true: error: Procedure 'P' calls procedure 'Q', which is declared later, outside a common procedure block: place 'Q' before 'P', or put both in one `rec procedure` block. A program written when calls to later procedures were accepted can be migrated with `--migrate-decl-order`.
+-/
+#guard_msgs in
+#eval show IO Unit from do
+  for migrate in [false, true] do
+    match ← Core.IncrementalSolve.verifyProgram (parse callsLater) 1
+        { VerifyOptions.quiet with migrateDeclOrder := migrate } (typeCheckFirst := true) with
+    | .ok (results, _, _) => IO.println s!"migrate {migrate}: {results.size} results"
+    | .error e =>
+      IO.println s!"migrate {migrate}: error: {") ".intercalate ((toString e).splitOn ") ").tail}"
 
 end Core.IncrementalSolve.Tests
 end

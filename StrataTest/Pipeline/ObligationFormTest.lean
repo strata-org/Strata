@@ -29,10 +29,10 @@ spec {
 {
   if (int.ge(x, 0)) {
     y := x;
-    assert (int.ge(y, 0));
+    check (int.ge(y, 0));
   } else {
     y := int.neg(x);
-    assert (int.gt(y, 0));
+    check (int.gt(y, 0));
   }
 };
 #end
@@ -125,7 +125,7 @@ spec {
 }
 {
   b: {
-    assert (int.ge(x, 0));
+    check (int.ge(x, 0));
   }
 };
 #end
@@ -136,7 +136,7 @@ info: program Core;
 procedure P ()
 {
   assume [P_requires_0]: int.ge(x@0, 0);
-  assert [assert_0]: int.ge(x@0, 0);
+  check [assert_0]: int.ge(x@0, 0);
 };
 
 hasObligationForm: true

@@ -29,7 +29,7 @@ procedure go(c: C)
   opaque
 {
   var x: int := c#m();
-  assert x == 4
+  check x == 4
 };
 procedure runAll() entry
   opaque
@@ -59,7 +59,7 @@ procedure go(c: C2)
   opaque
 {
   var x: int := c#m();
-  assert x == 4
+  check x == 4
 };
 procedure runAll() entry
   opaque
@@ -98,7 +98,7 @@ procedure go(c: C3)
   opaque
 {
   var x: int := c#m();
-  assert x == 5
+  check x == 5
 };
 procedure runAll() entry
   opaque
@@ -138,7 +138,7 @@ procedure go()
 {
   var b: B4 := new C4;
   var x: int := b#m();
-  assert x == 5
+  check x == 5
 };
 procedure runAll() entry
   opaque
@@ -162,7 +162,7 @@ procedure go(c: C5)
 {
   var x: int := c#missing();
 //              ^^^^^^^^^^^ error: Resolution failed: 'C5$missing' is not defined
-  assert x == 4
+  check x == 4
 };
 #end
 
@@ -200,7 +200,7 @@ procedure go()
 {
   var b: B6 := new B6;
   var x: int := b#m();
-  assert x <= 100
+  check x <= 100
 };
 procedure runAll() entry
   opaque
@@ -241,8 +241,8 @@ procedure go()
 {
   var b: B6b := new B6b;
   var x: int := b#m();
-  assert x == 50
-//^^^^^^^^^^^^^^ error: assertion does not hold
+  check x == 50
+//^^^^^^^^^^^^^ error: assertion does not hold
 };
 #end
 
@@ -283,7 +283,7 @@ procedure go()
 {
   var g: GP7 := new C7;
   var x: int := g#m();
-  assert x == 6
+  check x == 6
 };
 procedure runAll() entry
   opaque
@@ -329,7 +329,7 @@ procedure go()
 {
   var b: B8 := new C8b;
   var x: int := b#m();
-  assert x == 7
+  check x == 7
 };
 procedure runAll() entry
   opaque
@@ -369,7 +369,7 @@ composite C9 extends B9 {
     return -5
   };
 }
-procedure go() opaque { assert 1 == 1 };
+procedure go() opaque { check 1 == 1 };
 #end
 
 /-! ## 10. An override that does not fit what it overrides is a type error: `C10` is a `P10<int>`,
@@ -401,5 +401,5 @@ composite C10 extends P10<int> {
     ensures true
   { r := a };
 }
-procedure go() opaque { assert 1 == 1 };
+procedure go() opaque { check 1 == 1 };
 #end

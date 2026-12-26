@@ -168,7 +168,7 @@ private theorem inc_post_reads_old :
     (∀ lc ∈ incProc.spec.postconditions.toList, nOldId ∈ lc.2.expr.freeVars.map (·.1)) ∧
     Core.SeparationSpec.readAtEntry Core.valueLoc incOlds
         (Core.SeparationSpec.joinClauses "Inc_requires_0" Core.valueLoc incReqs).2.expr =
-      .eq Core.valueLoc (.fvar Core.valueLoc nOldId (some .int)) (.intConst Core.valueLoc 0) := by
+      .eq Core.valueLoc (.read Core.valueLoc nOldId (some .int)) (.intConst Core.valueLoc 0) := by
   native_decide
 
 /-- `Inc` with its fragment contract. -/

@@ -65,7 +65,7 @@ lemma [f_big] (x : int): int.gt(f(x), 1);
 
 procedure P()
 {
-  assert [uses_f_big]: int.gt(f(0), 1);
+  check [uses_f_big]: int.gt(f(0), 1);
 };
 
 #end
@@ -270,7 +270,7 @@ function assert_a(x : int) : int
   requires x != 0;
 { int.safeDiv(10, x) }
 procedure P(y : int) {
-  assert [a_body]: int.safeDiv(10, y) == 2;
+  check [a_body]: int.safeDiv(10, y) == 2;
 };
 
 #end
@@ -297,7 +297,7 @@ def checkLemmaClashPgm :=
 program Core;
 
 procedure P(y : int) {
-  assert [a_body]: int.safeDiv(10, y) == 2;
+  check [a_body]: int.safeDiv(10, y) == 2;
 };
 function assert_a(x : int) : int
   requires x != 0;
@@ -331,8 +331,8 @@ def checkLabelClashPgm :=
 program Core;
 
 procedure P(y : int) {
-  assert [a]: int.safeDiv(10, y) == 2;
-  assert [assert_a_calls_Int.SafeDiv_0]: y == y;
+  check [a]: int.safeDiv(10, y) == 2;
+  check [assert_a_calls_Int.SafeDiv_0]: y == y;
 };
 
 #end

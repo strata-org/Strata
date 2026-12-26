@@ -121,6 +121,10 @@ private theorem wpCmd_supported {S : List Expression.Ident} {K : Pred} (c : Comm
       simp only [wpCmd] at h ⊢
       have hc := eval_tt_congr e hf (fun y hy => hs y (by simp [Stmt.idents, hy]))
       exact ⟨hc.mp h.1, hK _ _ hf hS h.2⟩
+    | check l e md =>
+      simp only [wpCmd] at h ⊢
+      have hc := eval_tt_congr e hf (fun y hy => hs y (by simp [Stmt.idents, hy]))
+      exact ⟨hc.mp h.1, hK _ _ hf hS h.2⟩
     | cover => exact absurd h (by simp [wpCmd])
 
 mutual
@@ -153,7 +157,6 @@ private theorem wpStmt_supported {S : List Expression.Ident} {K Q : Pred} (s : S
         (hsub e (fun y hy => by simp [Stmt.idents, ExprOrNondet.getVars, hy])) (h.2 (hcf.mpr h1))⟩
   | .ite .nondet _ _ _ => exact fun _ _ _ _ h => absurd h (by simp [wpStmt])
   | .loop _ _ _ _ _ => exact fun _ _ _ _ h => absurd h (by simp [wpStmt])
-  | .typeDecl _ _ => exact fun _ _ _ _ h => absurd h (by simp [wpStmt])
 
 /-- **The weakest precondition of a statement list reads the store only at the variables the
     list mentions and at those its postcondition reads.** By induction on the list, one case
@@ -196,9 +199,9 @@ section Sound
 
 variable (π : String → Option Procedure) {F : Lambda.Factory CoreLParams}
 
-/-- An assignment, declaration, `havoc`, `assume` or `assert` meets the Hoare triple from its
-    weakest precondition to the condition owed after it, at the environments whose runtime
-    factory is over `F`. -/
+/-- An assignment, declaration, `havoc`, `assume`, `assert` or `check` meets the Hoare triple
+    from its weakest precondition to the condition owed after it, at the environments whose
+    runtime factory is over `F`. -/
 private theorem wpCmd_sound (params : InitEnvWFParams) (c : Command) (K : Pred)
     (hok : cmdOk c = Bool.true) :
     Triple π params (At F (wpCmd c K)) [.cmd c] (At F K) (factory := F) := by
@@ -228,6 +231,11 @@ private theorem wpCmd_sound (params : InitEnvWFParams) (c : Command) (K : Pred)
     | assert l e md =>
       exact Hoare.consequence π params
         (Hoare.assert_eval π params l e md (At F (wpCmd (.cmd (.assert l e md)) K))
+          (fun ρ₀ hpre => hpre.1) (fun ρ₀ hpre => hpre.2.1))
+        (fun _ h => h) (fun ρ h => ⟨h.1, h.2.2⟩)
+    | check l e md =>
+      exact Hoare.consequence π params
+        (Hoare.check_eval π params l e md (At F (wpCmd (.cmd (.check l e md)) K))
           (fun ρ₀ hpre => hpre.1) (fun ρ₀ hpre => hpre.2.1))
         (fun _ h => h) (fun ρ h => ⟨h.1, h.2.2⟩)
     | cover => simp [cmdOk] at hok
@@ -267,7 +275,6 @@ private theorem wpStmt_sound (params : InitEnvWFParams) {S : List Expression.Ide
       (postWF_of_supported e (At.supported hK) hde)
   | .ite .nondet _ _ _ => simp [stmtOk] at hok
   | .loop _ _ _ _ _ => simp [stmtOk] at hok
-  | .typeDecl _ _ => simp [stmtOk] at hok
 
 /-- **A statement list of the fragment meets the Hoare triple from its weakest precondition to
     its postcondition**, at the environments whose runtime factory is over `F`, when the
@@ -324,7 +331,6 @@ theorem stmtWhy_eq_none_iff (S : List Expression.Ident) (s : Statement) :
       simp [stmtWhy, stmtOk, hdt, hde, ht, ← iht, ihe]
   | .ite .nondet _ _ _ => simp [stmtWhy, stmtOk]
   | .loop _ _ _ _ _ => simp [stmtWhy, stmtOk]
-  | .typeDecl _ _ => simp [stmtWhy, stmtOk]
 
 /-- **`blockWhy` names a reason exactly when `blockOk` refuses the statement list.** The message
     and the fragment check are two definitions over the same cases; this ties them, so that a
@@ -431,7 +437,7 @@ theorem contractTriple_of_wp (p : Core.Program) (params : InitEnvWFParams) (n : 
   refine Hoare.of_storeWF_pre _ params ?_
   refine Hoare.consequence _ params
     (Hoare.block _ params hb (postWF_of_supported bss (At.supported hQ) hdisj)) ?_ ?_
-  · rintro ρ ⟨⟨⟨hreq, hfac, hold, hin, hout⟩, hax⟩, hwf⟩
+  · rintro ρ ⟨⟨⟨hreq, hfac, hold, hin, hout, -⟩, hax⟩, hwf⟩
     refine ⟨hfac, impAll_checkFacts.mp
       (impAll_typedFacts.mp (impAll_typedFacts.mp (hvc ρ hfac hwf) hin) hout hold hax)
       fun e he => ?_⟩

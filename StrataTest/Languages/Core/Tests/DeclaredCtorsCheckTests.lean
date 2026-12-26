@@ -37,7 +37,7 @@ private def boxD : LDatatype Unit :=
 /-- `Core.Factory` extended by the functions generated for `$Box`. -/
 private def fac : Lambda.Factory CoreLParams :=
   (do
-    let f ← Core.Factory.addFactory Lambda.Factory.default
+    let f ← Core.Factory.addFactory Lambda.FactoryG.default
     f.addFactory (← Lambda.genBlockFactory (T := CoreLParams) [boxD])).toOption.getD default
 
 private def boxS : LSort := .tcons "$Box" []

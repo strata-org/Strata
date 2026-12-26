@@ -20,7 +20,7 @@ Property lemmas about `StepCFGE`/`StepCFGStarE`, kept separate from any single
 transform's correctness proof so they can be reused by any CFG client.
 
 Key theorems:
-  * `StepCFGStateE.imp` — `StepCFGStateE` is monotone in its command relation.
+  * `StepCFGGeneric.imp` — `StepCFGGeneric` is monotone in its command relation.
   * `StepCFGE.deterministic` — one-step determinism of `StepCFGE`.
   * `StepCFGE.imp` — `StepCFGE` is monotone in its command relation.
   * `StepCFGE.preserves_factory` / `StepCFGStarE.preserves_factory` — one-step
@@ -38,26 +38,29 @@ Key theorems:
     the CFG modifies (`CFGKeeps`).
   * `cfg_run_preserves_typedAt` — a CFG run keeps a typed slot at its type.
   * `CmdsRun.append_rest` / `CmdsRun.trans` / `CmdsRun.append` — runs of command lists
-    extend and compose. -/
+    extend and compose.
+  * `StepCFGStarE.inBlock_append` — a run from inside a block runs a prefix of its first
+    commands, or all of them and then goes on. -/
 
-/-- Monotonicity of `StepCFGStateE` in the command relation: a step for `EvalCmd` is a step for
-any `EvalCmd'` that holds whenever `EvalCmd` holds. Only the command rule reads the relation. -/
-theorem StepCFGStateE.imp {l CmdT : Type} [BEq l] {P : PureExpr} [HasBool P]
-    {F : Type _} {S : Type _} {R : Type _} {C : Type _} {E : Type _}
-    {cfgOf : F → CFG l (DetBlock l CmdT P)} {blockCmds : F → DetBlock l CmdT P → List CmdT}
-    {facOf : S → P.Factory} {evalCond : S → P.Expr → Option P.Val}
-    {EvalCmd EvalCmd' : S → CmdT → R → List E → Prop} {upd : S → R → S}
-    {atB : F → l → S → C} {inB : F → l → List CmdT → DetTransferCmd l P → S → C}
-    {finEvs : F → S → List E} {finTo : F → S → C}
-    (hE : ∀ s c r evs, EvalCmd s c r evs → EvalCmd' s c r evs) {c : C} {evs : List E} {c' : C}
-    (h : StepCFGStateE P cfgOf blockCmds facOf evalCond EvalCmd upd atB inB finEvs finTo
-      c evs c') :
-    StepCFGStateE P cfgOf blockCmds facOf evalCond EvalCmd' upd atB inB finEvs finTo c evs c' := by
+/-- Monotonicity of `StepCFGGeneric` in the command relation: a step for `EvalCommand` is a step
+for any `EvalCommand'` that holds whenever `EvalCommand` holds. Only the command rule reads the
+relation. -/
+theorem StepCFGGeneric.imp {Label Command : Type} [BEq Label] {P : PureExpr} {Block : Type}
+    {Mutable : Type _} {Config : Type _} {EventT : Type _} [BlockLike Label Command P Block]
+    {smallStep : CFGConfigGeneric Label Command P Block Mutable Config}
+    {EvalBranchCond : P.Factory → Mutable → P.Expr → Bool → Prop}
+    {EvalCommand EvalCommand' : P.Factory → Mutable → Command → Mutable → List EventT → Prop}
+    (hE : ∀ f m c m' evs, EvalCommand f m c m' evs → EvalCommand' f m c m' evs)
+    {c : Config} {evs : List EventT} {c' : Config}
+    (h : StepCFGGeneric smallStep EvalBranchCond EvalCommand c evs c') :
+    StepCFGGeneric smallStep EvalBranchCond EvalCommand' c evs c' := by
   cases h with
-  | step_cmd h => exact .step_cmd (hE _ _ _ _ h)
+  | step_cmd h => exact .step_cmd (hE _ _ _ _ _ h)
   | fetch h => exact .fetch h
   | goto_true h => exact .goto_true h
   | goto_false h => exact .goto_false h
+  | nondet_true => exact .nondet_true
+  | nondet_false => exact .nondet_false
   | finish => exact .finish
 
 /-- `StepCFGE` is deterministic: from a single source config, at most one target
@@ -67,7 +70,9 @@ theorem StepCFGStateE.imp {l CmdT : Type} [BEq l] {P : PureExpr} [HasBool P]
     `fetch`/`finish` are structurally functional and `step_cmd` inherits
     determinism from the command relation (`hcmd`).  This machine-checks the
     determinism the `StepCFGE` docstring relies on, guarding against a later
-    constructor addition silently reintroducing nondeterminism. -/
+    constructor addition silently reintroducing nondeterminism. A nondeterministic jump
+    (`nondetGoto`) is the one step with two targets, so the source must not be one
+    (`hnd`). -/
 theorem StepCFGE.deterministic
     {l CmdT : Type} {EventT : Type _} [BEq l] {P : PureExpr} {EvalCmd : EvalCmdParamE P CmdT EventT}
     [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P]
@@ -75,10 +80,11 @@ theorem StepCFGE.deterministic
     (hcmd : ∀ σ c σ₁ e₁ σ₂ e₂,
       EvalCmd s.getEnv.factory σ c σ₁ e₁ →
       EvalCmd s.getEnv.factory σ c σ₂ e₂ → σ₁ = σ₂ ∧ e₁ = e₂)
+    (hnd : ∀ g t lt lf md ρ, s ≠ .inBlock g t [] (.nondetGoto lt lf md) ρ)
     (h₁ : StepCFGE P EvalCmd s tr₁ t₁)
     (h₂ : StepCFGE P EvalCmd s tr₂ t₂) :
     t₁ = t₂ ∧ tr₁ = tr₂ := by
-  cases h₁ <;> cases h₂ <;> first | exact ⟨rfl, rfl⟩ | skip
+  cases h₁ <;> cases h₂ <;> first | exact ⟨rfl, rfl⟩ | exact absurd rfl (hnd _ _ _ _ _ _) | skip
   case fetch.fetch =>
     -- `List.lookup` is functional: the two fetched blocks agree.
     simp_all
@@ -121,7 +127,7 @@ section StepCFGE
 variable {l CmdT : Type} {EventT : Type _} [BEq l] {P : PureExpr}
   {EvalCmd : EvalCmdParamE P CmdT EventT}
   [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P]
-  {cfg : CFG l (DetBlock l CmdT P)}
+  {cfg : CFG l (BasicBlock l CmdT P)}
 
 /-- Monotonicity of `StepCFGE` in the command relation: if `EvalCmd` implies
 `EvalCmd'` pointwise, every `StepCFGE` step for `EvalCmd` is a `StepCFGE` step
@@ -133,7 +139,7 @@ theorem StepCFGE.imp
     {c : CFGConfig l CmdT P} {tr : List EventT} {c' : CFGConfig l CmdT P}
     (h : StepCFGE P EvalCmd c tr c') :
     StepCFGE P EvalCmd' c tr c' :=
-  StepCFGStateE.imp (fun _ _ _ _ => h_imp _ _ _ _ _) h
+  StepCFGGeneric.imp h_imp h
 
 /-- A CFG event step preserves the expression factory in its environment. -/
 theorem StepCFGE.preserves_factory
@@ -192,9 +198,11 @@ theorem StepCFGE.mapFactory {EventT' : Type _} {φ : P.Factory → P.Factory}
   | fetch h => exact .fetch h
   | step_cmd h => exact .step_cmd (hE _ _ _ _ _ h)
   | goto_true h =>
-    exact .goto_true (by simp only [Env.mapFactory, hφ.eval, hφ.ttVal]; exact h)
+    exact .goto_true (by simp only [CFGBranchCond, Bool.cond_true, hφ.eval, hφ.ttVal] at h ⊢; exact h)
   | goto_false h =>
-    exact .goto_false (by simp only [Env.mapFactory, hφ.eval, hφ.ffVal]; exact h)
+    exact .goto_false (by simp only [CFGBranchCond, Bool.cond_false, hφ.eval, hφ.ffVal] at h ⊢; exact h)
+  | nondet_true => exact .nondet_true
+  | nondet_false => exact .nondet_false
   | finish => exact .finish
 
 /-- **A CFG run is a run with the factory replaced by its image under `φ`**, as
@@ -260,7 +268,7 @@ section CFGKeeps
     not modify the variable keeps its value. -/
 theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] [LawfulBEq l]
     {P : PureExpr} [HasBool P] [HasBoolOps P] [HasVal P] [HasFvars P] [HasVarsImp P CmdT]
-    {EvalCmd : EvalCmdParamE P CmdT EventT} {cfg : CFG l (DetBlock l CmdT P)} {y : P.Ident}
+    {EvalCmd : EvalCmdParamE P CmdT EventT} {cfg : CFG l (BasicBlock l CmdT P)} {y : P.Ident}
     {v : P.Val}
     (hkeep : ∀ {f σ c σ' evs}, EvalCmd f σ c σ' evs → σ y = some v →
       y ∉ HasVarsImp.modifiedVars (P := P) c → σ' y = some v)
@@ -273,7 +281,7 @@ theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] 
   | step _ _ _ _ _ hstep _ ih =>
     refine ih ?_
     cases hstep with
-    | @fetch g t ρ b hlk =>
+    | @fetch g t _ _ b hlk =>
       obtain ⟨rfl, hy⟩ := hc
       exact ⟨rfl, hmod t b (List.mem_of_lookup_eq_some hlk), hy⟩
     | step_cmd hc' =>
@@ -282,6 +290,8 @@ theorem cfg_run_keeps_of_not_modified {l CmdT : Type} {EventT : Type _} [BEq l] 
         hkeep hc' hy (hcs _ List.mem_cons_self)⟩
     | goto_true => exact ⟨hc.1, hc.2.2⟩
     | goto_false => exact ⟨hc.1, hc.2.2⟩
+    | nondet_true => exact ⟨hc.1, hc.2.2⟩
+    | nondet_false => exact ⟨hc.1, hc.2.2⟩
     | finish => exact hc.2.2
 
 /-- **A run of a CFG keeps a slot holding a value of type `ty` at that type**, when every
@@ -338,5 +348,34 @@ theorem CmdsRun.append {σ σ₁ σ₂ : SemanticStore P} {cs cs' rest : List Cm
   (h.append_rest cs').trans (by simpa only [List.nil_append] using h')
 
 end CmdsRun
+
+section CmdsPrefix
+
+variable {l CmdT : Type} {EventT : Type _} [BEq l] {P : PureExpr} [HasBool P] [HasBoolOps P]
+  [HasVal P] [HasFvars P] {EvalCmd : EvalCmdParamE P CmdT EventT}
+
+/-- **A run from inside a block runs a prefix of its first commands, or all of them and then
+    goes on**: a run from a block whose residual commands are `cs ++ rest` is a run of a prefix
+    of `cs`, or a run of all of `cs` followed by a run from the block with the residual
+    commands `rest`. -/
+theorem StepCFGStarE.inBlock_append {G : CFG l (BasicBlock l CmdT P)} {t : l}
+    {tr : TransferCmd l P} {rest : List CmdT} :
+    ∀ (cs : List CmdT) {ρ : Env P} {trace : List EventT} {c : CFGConfig l CmdT P},
+      StepCFGStarE P EvalCmd (.inBlock G t (cs ++ rest) tr ρ) trace c →
+      (∃ σ' rest', CmdsRun EvalCmd ρ.factory ρ.store cs trace σ' rest') ∨
+      ∃ σ₁ t₁ t₂, trace = t₁ ++ t₂ ∧ CmdsRun EvalCmd ρ.factory ρ.store cs t₁ σ₁ [] ∧
+        StepCFGStarE P EvalCmd (.inBlock G t rest tr { store := σ₁, factory := ρ.factory }) t₂ c
+  | [], ρ, trace, c, h => .inr ⟨ρ.store, [], trace, rfl, .stop _ _, by cases ρ; exact h⟩
+  | x :: cs, ρ, trace, c, h => by
+    cases h with
+    | refl => exact .inl ⟨ρ.store, x :: cs, .stop _ _⟩
+    | step _ evs c₁ rest₁ _ hs hr =>
+      cases hs with
+      | step_cmd hx =>
+        rcases StepCFGStarE.inBlock_append cs hr with ⟨σ', r', hrun⟩ | ⟨σ₁, t₁, t₂, rfl, h1, h2⟩
+        · exact .inl ⟨σ', r', .step hx hrun⟩
+        · exact .inr ⟨σ₁, evs ++ t₁, t₂, by simp, .step hx h1, h2⟩
+
+end CmdsPrefix
 
 end Imperative

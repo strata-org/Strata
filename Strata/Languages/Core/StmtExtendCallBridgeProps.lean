@@ -81,7 +81,6 @@ theorem projectStmt_some_of_allSubstmts {s : Statement}
       obtain ⟨bbs, hbbs⟩ := projectStmts_some_of_allSubstmts h
       exact ⟨.loop guard measure invariant bbs md, by simp [projectStmt, hbbs]⟩
   | exit label md => exact ⟨.exit label md, by simp [projectStmt]⟩
-  | typeDecl tc md => exact ⟨.typeDecl tc md, by simp [projectStmt]⟩
 
 /-- A Core statement list all of whose substatements are non-calls projects
 successfully to base statements. -/
@@ -124,7 +123,6 @@ theorem embedStmt_allSubstmts_isNotCall (s : Imperative.Stmt Expression (Cmd Exp
       simp only [embedStmt, Imperative.Stmt.allSubstmts, Statement.isNotCall, Bool.true_and]
       exact embedStmts_allSubstmts_isNotCall body
   | exit lbl md => simp [embedStmt, Imperative.Stmt.allSubstmts, Statement.isNotCall]
-  | typeDecl t md => simp [embedStmt, Imperative.Stmt.allSubstmts, Statement.isNotCall]
 
 /-- Every substatement of an embedded base statement list is a non-call. -/
 theorem embedStmts_allSubstmts_isNotCall (ss : List (Imperative.Stmt Expression (Cmd Expression))) :

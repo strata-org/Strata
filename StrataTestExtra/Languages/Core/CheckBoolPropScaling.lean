@@ -30,7 +30,7 @@ private def app2 (f : String) (a b : Expression.Expr) : Expression.Expr :=
 
 /-- A balanced conjunction of `n` copies of `int.lt(x, y)`. -/
 private def conj (n : Nat) : Expression.Expr :=
-  if n ≤ 1 then app2 "Int.Lt" (.fvar L ⟨"x", ()⟩ none) (.fvar L ⟨"y", ()⟩ none)
+  if n ≤ 1 then app2 "Int.Lt" (.read L ⟨"x", ()⟩ none) (.read L ⟨"y", ()⟩ none)
   else app2 "Bool.And" (conj (n / 2)) (conj (n - n / 2))
 
 /-- `procedure P(x : int, out y : int)` ensuring `conj n`, with an empty body. -/

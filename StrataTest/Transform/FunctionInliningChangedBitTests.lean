@@ -31,9 +31,9 @@ private def hGood : _root_.Core.Function :=
   { name := ⟨"h", ()⟩
     inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)]
     output := Lambda.LMonoTy.int
-    body := some (.fvar m ⟨"x", ()⟩ (some Lambda.LMonoTy.int)) }
+    body := some (.read m ⟨"x", ()⟩ (some Lambda.LMonoTy.int)) }
 
-private def hCall : Lambda.LExpr _root_.Core.CoreLParams.mono :=
+private def hCall : _root_.Core.CoreExpr :=
   .app m (.op m ⟨"h", ()⟩ (some (Lambda.LMonoTy.arrow .int .int))) (.const m (.intConst 1))
 
 /-- A program inlining changes: `h(1) == 1` becomes `1 == 1`. -/
@@ -42,7 +42,7 @@ private def changedProgram : _root_.Core.Program :=
       .lemma { name := "h_one", e := .eq m hCall (.const m (.intConst 1)) } default] }
 
 /-- A program inlining does not change: no call of a function with a body. -/
-private def oneEqOne : Lambda.LExpr _root_.Core.CoreLParams.mono :=
+private def oneEqOne : _root_.Core.CoreExpr :=
   .eq m (.const m (.intConst 1)) (.const m (.intConst 1))
 
 private def unchangedProgram : _root_.Core.Program :=
@@ -59,12 +59,12 @@ private def inlined (p : _root_.Core.Program) : _root_.Core.Program × Bool :=
 /-! The changed bit is carried through every node kind: a call inlined under an `ite`, an
 abstraction, a quantifier's trigger and its body is replaced, and reported. -/
 
-private def one : Lambda.LExpr _root_.Core.CoreLParams.mono := .const m (.intConst 1)
-private def tt : Lambda.LExpr _root_.Core.CoreLParams.mono := .const m (.boolConst true)
+private def one : _root_.Core.CoreExpr := .const m (.intConst 1)
+private def tt : _root_.Core.CoreExpr := .const m (.boolConst true)
 
 /-- `e` inlined with the factory of `changedProgram`, and its changed bit. -/
-private def inlinedExpr (e : Lambda.LExpr _root_.Core.CoreLParams.mono) :
-    Lambda.LExpr _root_.Core.CoreLParams.mono × Bool :=
+private def inlinedExpr (e : _root_.Core.CoreExpr) :
+    _root_.Core.CoreExpr × Bool :=
   Strata.inlineFuncDefsC (FunctionInlining.withProgramFuncs _root_.Core.Factory changedProgram)
     1000000 e
 
@@ -80,11 +80,11 @@ private def inlinedExpr (e : Lambda.LExpr _root_.Core.CoreLParams.mono) :
 expressions and on a nested call that re-inlining unfolds: the two traversals inline alike. -/
 
 /-- `e` inlined by the plain inliner with the same factory. -/
-private def plainInlined (e : Lambda.LExpr _root_.Core.CoreLParams.mono) :
-    Lambda.LExpr _root_.Core.CoreLParams.mono :=
+private def plainInlined (e : _root_.Core.CoreExpr) :
+    _root_.Core.CoreExpr :=
   Strata.inlineFuncDefs (FunctionInlining.withProgramFuncs _root_.Core.Factory changedProgram) id e
 
-private def hNested : Lambda.LExpr _root_.Core.CoreLParams.mono :=
+private def hNested : _root_.Core.CoreExpr :=
   .app m (.op m ⟨"h", ()⟩ (some (Lambda.LMonoTy.arrow .int .int))) hCall
 
 #guard [Lambda.LExpr.ite m tt hCall (.const m (.intConst 0)), .abs m "y" (some .int) hCall,
@@ -112,7 +112,7 @@ private def fSelf : _root_.Core.Function :=
   { name := ⟨"f", ()⟩
     inputs := [(⟨"x", ()⟩, Lambda.LMonoTy.int)]
     output := Lambda.LMonoTy.int
-    body := some (.app m (.op m ⟨"f", ()⟩ none) (.fvar m ⟨"x", ()⟩ none)) }
+    body := some (.app m (.op m ⟨"f", ()⟩ none) (.read m ⟨"x", ()⟩ none)) }
 
 #guard !fSelf.toLFunc.isRecursive
 #guard match _root_.Core.typeCheck _root_.Core.VerifyOptions.quiet

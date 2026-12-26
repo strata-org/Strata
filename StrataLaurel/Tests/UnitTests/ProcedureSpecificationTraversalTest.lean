@@ -221,7 +221,7 @@ private def effectProcedure (body : Body) : Procedure :=
     body }
 
 private def hasExpectedEffects (expectedCallees : List String) (proc : Procedure) : Bool :=
-  let result := analyzeProc proc
+  let result := analyzeProc {} proc
   result.readsHeapDirectly &&
     result.callees.length == expectedCallees.length &&
     expectedCallees.all fun name => result.callees.any (·.text == name)
@@ -246,7 +246,7 @@ private def hasExpectedEffects (expectedCallees : List String) (proc : Procedure
   (effectProcedure .External)
 
 private def opaqueModifiesResult : AnalysisResult :=
-  analyzeProc {
+  analyzeProc {} {
     name := mkId "opaqueModifies"
     inputs := []
     outputs := []
@@ -322,17 +322,17 @@ private def checkHeapSpecifications : IO Unit := do
   let resolved := resolve heapSpecificationsProgram
   let readerBefore := (findProcedure resolved.program "reader").get!
   let writerBefore := (findProcedure resolved.program "writer").get!
-  let readerAnalysis := analyzeProc readerBefore
-  let writerAnalysis := analyzeProc writerBefore
+  let readerAnalysis := analyzeProc {} readerBefore
+  let writerAnalysis := analyzeProc {} writerBefore
   let specificationsBase := { readerBefore with
     body := .External, preconditions := [], decreases := none, invokeOn := none, axioms := [] }
   let fieldExpr := readerBefore.decreases.get!
-  let preconditionAnalysis := analyzeProc {
+  let preconditionAnalysis := analyzeProc {} {
     specificationsBase with preconditions := [{ condition := fieldExpr }] }
-  let decreasesAnalysis := analyzeProc { specificationsBase with decreases := some fieldExpr }
-  let invokeOnAnalysis := analyzeProc {
+  let decreasesAnalysis := analyzeProc {} { specificationsBase with decreases := some fieldExpr }
+  let invokeOnAnalysis := analyzeProc {} {
     specificationsBase with invokeOn := readerBefore.invokeOn }
-  let axiomAnalysis := analyzeProc { specificationsBase with axioms := readerBefore.axioms }
+  let axiomAnalysis := analyzeProc {} { specificationsBase with axioms := readerBefore.axioms }
   let everySpecificationsFieldRead :=
     [preconditionAnalysis, decreasesAnalysis, invokeOnAnalysis, axiomAnalysis].all fun result =>
       result.readsHeapDirectly && !result.writesHeapDirectly
@@ -567,15 +567,31 @@ private def hasEmptySpecifications (proc : Procedure) : Bool :=
     proc.invokeOn.isNone && proc.axioms.isEmpty
 
 private def isHeapWfPrecond (c : Condition) : Bool :=
+  let isRef (e : StmtExprMd) : Bool := match e.val with
+    | .Call none ref _ _ => ref.text == "Composite..ref!"
+    | _ => false
+  let inRange (e : StmtExprMd) : Bool := match e.val with
+    | .Call none and [lower, upper] _ =>
+      and.text == "$and" &&
+        (match lower.val with
+         | .Call none le [zero, ref] _ =>
+           le.text == "$intLe" && (match zero.val with | .LiteralInt 0 => true | _ => false) && isRef ref
+         | _ => false) &&
+        (match upper.val with
+         | .Call none lt [ref, next] _ =>
+           lt.text == "$intLt" && isRef ref &&
+             (match next.val with
+              | .Call none next _ _ => next.text == "Heap..nextReference!"
+              | _ => false)
+         | _ => false)
+    | _ => false
+  let tagRecorded (e : StmtExprMd) : Bool := match e.val with
+    | .Call none eq [⟨.Call none tagOf [ref] _, _⟩, ⟨.Call none tag [obj] _, _⟩] _ =>
+      eq.text == "$eq" && tagOf.text == "$tagOf" && isRef ref && tag.text == "Composite..typeTag!" &&
+        (match obj.val with | .Var (.Local _) => true | _ => false)
+    | _ => false
   match c.condition.val with
-  | .Call none lt [lhs, rhs] _ =>
-    lt.text == "$intLt" &&
-      (match lhs.val with
-       | .Call none ref _ _ => ref.text == "Composite..ref!"
-       | _ => false) &&
-      (match rhs.val with
-       | .Call none next _ _ => next.text == "Heap..nextReference!"
-       | _ => false)
+  | .Call none and [range, tag] _ => and.text == "$and" && inRange range && tagRecorded tag
   | _ => false
 
 private def isTypeConstraintPrecond (c : Condition) : Bool :=
@@ -607,8 +623,8 @@ private def checkEmptySpecifications : IO Unit := do
     (findAnyProcedure resolved.program "staticEmptySpecifications").get!
   let instanceBeforeHeap :=
     (findAnyProcedure resolved.program "instanceEmptySpecifications").get!
-  let staticAnalysis := analyzeProc staticBeforeHeap
-  let instanceAnalysis := analyzeProc instanceBeforeHeap
+  let staticAnalysis := analyzeProc {} staticBeforeHeap
+  let instanceAnalysis := analyzeProc {} instanceBeforeHeap
 
   -- Heap parameterization expects instance procedures to have been lifted. The
   -- writer and reader bodies force its write and read branches, respectively.

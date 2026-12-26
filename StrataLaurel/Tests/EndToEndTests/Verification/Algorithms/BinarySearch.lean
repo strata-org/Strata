@@ -78,13 +78,13 @@ procedure binarySearch(a: Sequence<int>, key: int) returns (r: int)
   while (lo < hi && found == -1)
     invariant 0 <= lo
     invariant lo <= hi
-//            ^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^ error: loop invariant 1 maintained could not be proved
 // desired: error: assertion does not hold
     invariant hi <= seqLength(a)
     invariant found == -1 || (0 <= found && found < seqLength(a) && seqSelect(a, found) == key)
     invariant found == -1 ==> absentIn(a, key, 0, lo)
     invariant found == -1 ==> absentIn(a, key, hi, seqLength(a))
-//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+//            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: loop invariant 5 maintained could not be proved
 // desired: error: assertion does not hold
   {
     var mid: int := lo + (hi - lo) / 2;

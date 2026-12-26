@@ -120,7 +120,9 @@ private theorem Function.eraseAnnots_renameTypeArgs (f : Function) (ren : List (
     exact (List.map_map (l := (f.inputs : List (CoreIdent × LMonoTy)))).trans rfl
   unfold Function.eraseAnnots LFuncDefined.eraseTypes LFuncDefined.mapExprs LFuncDefined.renameTypeArgs
     LFuncDefined.applyTypeSubst renameTyArgList
-  simp only [Option.map_map, List.map_map, Function.comp_def, LExpr.eraseTypes_applyTypeSubst]
+  have hf : ∀ x : Expression.Expr, LExpr.eraseTypes (LExpr.applyTypeSubst x (Subst.ofRenaming ren))
+      = LExpr.eraseTypes x := fun x => LExpr.eraseTypes_applyTypeSubst _ _
+  simp only [Option.map_map, List.map_map, Function.comp_def, hf]
   rw [hin]
 
 /-- A position run on a skolemized expression stores an expression with the erasure of the
@@ -128,7 +130,7 @@ private theorem Function.eraseAnnots_renameTypeArgs (f : Function) (ren : List (
 private theorem PositionRun.stored_eraseTypes
     {C : Expression.TyContext} {Env Env' : Expression.TyEnv} {σ : RigidNames}
     {sig : @LMonoTySignature Unit} {s : Option String} {e : Expression.Expr} {mty : LMonoTy}
-    {et : LExprT CoreLParams.mono}
+    {et : Core.CoreExprT}
     (h : PositionRun C Env σ sig (skolemizeBody s σ e) mty et Env') (S : Subst) :
     (finishDeskolemized σ S et).eraseTypes = e.eraseTypes := by
   obtain ⟨EnvR, hres, -⟩ := h
@@ -142,7 +144,7 @@ private theorem checkPreconditions_erase
     {sig : @LMonoTySignature Unit} (S : Subst) :
     ∀ (ps : List (Strata.DL.Util.FuncPrecondition Expression.Expr Expression.ExprMetadata))
       (Env Env' : Expression.TyEnv)
-      (pts : List (Expression.ExprMetadata × LExprT CoreLParams.mono)),
+      (pts : List (Expression.ExprMetadata × Core.CoreExprT)),
       Function.checkPreconditions C Env name σ sig ps = .ok (pts, Env') →
       pts.map (fun q => (q.1, (finishDeskolemized σ S q.2).eraseTypes))
         = ps.map (fun p => (p.md, p.expr.eraseTypes))
@@ -160,7 +162,7 @@ private theorem checkAxioms_erase
     {C : Expression.TyContext} {name : String} {σ : RigidNames}
     {sig : @LMonoTySignature Unit} (S : Subst) :
     ∀ (axs : List Expression.Expr) (Env Env' : Expression.TyEnv)
-      (ats : List (LExprT CoreLParams.mono)),
+      (ats : List (Core.CoreExprT)),
       Function.checkAxioms C Env name σ sig axs = .ok (ats, Env') →
       ats.map (fun et => (finishDeskolemized σ S et).eraseTypes) = axs.map LExpr.eraseTypes
   | [], E, E', ats, h => by

@@ -126,7 +126,7 @@ private theorem engineChecksAgreeAt_of_storeFree (R : ChoiceRecord P) {c : Confi
     (h : c.storeFree = true) : EngineChecksAgreeAt (P := P) R c := fun _ _ _ _ hfoc hev => by
   have hsf := hfoc.storeFree_cmd h
   cases hev <;> intro _ <;> first
-    | exact .eval_assert | exact .eval_assume | exact .eval_cover
+    | exact .eval_assert | exact .eval_check | exact .eval_assume | exact .eval_cover
     | (exact absurd hsf (by simp [CmdStoreFree]))
 
 omit [DecidableEq P.Expr] [HasBoolOps P] in
@@ -159,7 +159,7 @@ variable {P}
 theorem EvalCmdEngE.toEvalCmdE {R : ChoiceRecord P}
     {f : P.Factory} {σ σ' : SemanticStore P} {cmd : Cmd P} {evs : Trace P}
     (h : EvalCmdEngE P R f σ cmd σ' evs) : EvalCmdE (P := P) f σ cmd σ' evs := by
-  cases h <;> constructor <;> apply_rules [InitState.of_update, UpdateState.of_update]
+  cases h <;> constructor! <;> apply_rules [InitState.of_update, UpdateState.of_update]
 
 /-- The engine-realizable command relation is monotone in its choice record. -/
 theorem EvalCmdEngE.mono {R R' : ChoiceRecord P} (hR : ∀ f σ ty v, R f σ ty v → R' f σ ty v)
@@ -685,7 +685,7 @@ theorem GlobObs.keeps_stepBaseCmdStore [DecidableEq P.Ident] (fuel : Nat)
     (fac : InterpLang.RFactory P) (store : IStore P) (cmd : Cmd P) :
     gobs.Keeps F (stepBaseCmdStore (m := m) fuel fac store cmd) := by
   unfold stepBaseCmdStore
-  dsimp only
+  dsimp only [InterpMeter.evalE_unmetered]
   repeat' (first
     | exact GlobObs.Keeps.pure _
     | exact GlobObs.Keeps.throw _
@@ -697,7 +697,7 @@ theorem GlobObs.keeps_stepBaseCmdStore [DecidableEq P.Ident] (fuel : Nat)
 /-- Resolving a guard keeps the global value. -/
 theorem GlobObs.keeps_resolveGuard [DecidableEq P.Ident] (fuel : Nat) (env : IEnv P)
     (g : ExprOrNondet P) : gobs.Keeps F (resolveGuard (m := m) fuel env g) := by
-  cases g <;> simp only [resolveGuard]
+  cases g <;> simp only [resolveGuard, InterpMeter.evalE_unmetered, InterpMeter.evalE_unmetered]
   all_goals repeat' (first
     | exact GlobObs.Keeps.pure _
     | exact GlobObs.Keeps.throw _

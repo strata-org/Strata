@@ -39,7 +39,7 @@ program Laurel;
 procedure lengthIsNonNegative(s: Sequence<int>)
   opaque
 {
-  assert seqLength(s) >= 0
+  check seqLength(s) >= 0
 };
 
 // The empty sequence has length zero. Its element type comes from the declared type of
@@ -48,19 +48,19 @@ procedure emptyHasLengthZero()
   opaque
 {
   var e: Sequence<int> := seqEmpty();
-  assert seqLength(e) == 0
+  check seqLength(e) == 0
 };
 
 procedure buildIncrementsLength(s: Sequence<int>, v: int)
   opaque
 {
-  assert seqLength(seqBuild(s, v)) == seqLength(s) + 1
+  check seqLength(seqBuild(s, v)) == seqLength(s) + 1
 };
 
 procedure appendAddsLengths(s: Sequence<int>, t: Sequence<int>)
   opaque
 {
-  assert seqLength(seqAppend(s, t)) == seqLength(s) + seqLength(t)
+  check seqLength(seqAppend(s, t)) == seqLength(s) + seqLength(t)
 };
 
 procedure updatePreservesLength(s: Sequence<int>, i: int, v: int)
@@ -68,7 +68,7 @@ procedure updatePreservesLength(s: Sequence<int>, i: int, v: int)
   requires i < seqLength(s)
   opaque
 {
-  assert seqLength(seqUpdate(s, i, v)) == seqLength(s)
+  check seqLength(seqUpdate(s, i, v)) == seqLength(s)
 };
 
 // A chain needs the length fact once per layer.
@@ -79,8 +79,8 @@ procedure nestedUpdatePreservesLength(s: Sequence<int>, i: int, j: int, v: int, 
   requires j < seqLength(s)
   opaque
 {
-  assert seqLength(seqUpdate(seqUpdate(s, i, v), j, w)) == seqLength(s);
-  assert seqLength(seqUpdate(seqUpdate(seqUpdate(s, i, v), j, w), i, w)) == seqLength(s)
+  check seqLength(seqUpdate(seqUpdate(s, i, v), j, w)) == seqLength(s);
+  check seqLength(seqUpdate(seqUpdate(seqUpdate(s, i, v), j, w), i, w)) == seqLength(s)
 };
 
 // The length is reached through a binding, not written on the update term.
@@ -91,7 +91,7 @@ procedure updateLengthThroughBinding(s: Sequence<int>, i: int, v: int)
 {
   var t: Sequence<int> := seqUpdate(s, i, v);
   var n: int := seqLength(t);
-  assert n == seqLength(s)
+  check n == seqLength(s)
 };
 #end
 
@@ -106,7 +106,7 @@ procedure updateAtIndex(s: Sequence<int>, i: int, v: int)
   requires i < seqLength(s)
   opaque
 {
-  assert seqSelect(seqUpdate(s, i, v), i) == v
+  check seqSelect(seqUpdate(s, i, v), i) == v
 };
 
 procedure updateLeavesOthers(s: Sequence<int>, i: int, n: int, v: int)
@@ -117,14 +117,14 @@ procedure updateLeavesOthers(s: Sequence<int>, i: int, n: int, v: int)
   requires n != i
   opaque
 {
-  assert seqSelect(seqUpdate(s, i, v), n) == seqSelect(s, n)
+  check seqSelect(seqUpdate(s, i, v), n) == seqSelect(s, n)
 };
 
 // The element just appended sits at the old end.
 procedure buildThenSelect(s: Sequence<int>, v: int)
   opaque
 {
-  assert seqSelect(seqBuild(s, v), seqLength(s)) == v
+  check seqSelect(seqBuild(s, v), seqLength(s)) == v
 };
 
 // Building does not disturb the existing elements.
@@ -133,7 +133,7 @@ procedure buildPreservesEarlier(s: Sequence<int>, v: int, i: int)
   requires i < seqLength(s)
   opaque
 {
-  assert seqSelect(seqBuild(s, v), i) == seqSelect(s, i)
+  check seqSelect(seqBuild(s, v), i) == seqSelect(s, i)
 };
 
 // Concatenation indexes into the left operand below its length and the right one above.
@@ -142,7 +142,7 @@ procedure appendSelectsLeft(s: Sequence<int>, t: Sequence<int>, i: int)
   requires i < seqLength(s)
   opaque
 {
-  assert seqSelect(seqAppend(s, t), i) == seqSelect(s, i)
+  check seqSelect(seqAppend(s, t), i) == seqSelect(s, i)
 };
 
 procedure appendSelectsRight(s: Sequence<int>, t: Sequence<int>, i: int)
@@ -150,7 +150,7 @@ procedure appendSelectsRight(s: Sequence<int>, t: Sequence<int>, i: int)
   requires i < seqLength(t)
   opaque
 {
-  assert seqSelect(seqAppend(s, t), seqLength(s) + i) == seqSelect(t, i)
+  check seqSelect(seqAppend(s, t), seqLength(s) + i) == seqSelect(t, i)
 };
 #end
 
@@ -168,8 +168,8 @@ procedure operandUnchanged(s: Sequence<int>, i: int, v: int)
   var before: int := seqSelect(s, i);
   var lenBefore: int := seqLength(s);
   var t: Sequence<int> := seqBuild(s, v);
-  assert seqSelect(s, i) == before;
-  assert seqLength(s) == lenBefore
+  check seqSelect(s, i) == before;
+  check seqLength(s) == lenBefore
 };
 #end
 
@@ -186,7 +186,7 @@ procedure takeLength(s: Sequence<int>, n: int)
   requires n <= seqLength(s)
   opaque
 {
-  assert seqLength(seqTake(s, n)) == n
+  check seqLength(seqTake(s, n)) == n
 };
 
 procedure dropLength(s: Sequence<int>, n: int)
@@ -194,7 +194,7 @@ procedure dropLength(s: Sequence<int>, n: int)
   requires n <= seqLength(s)
   opaque
 {
-  assert seqLength(seqDrop(s, n)) == seqLength(s) - n
+  check seqLength(seqDrop(s, n)) == seqLength(s) - n
 };
 
 procedure takeSelects(s: Sequence<int>, n: int, j: int)
@@ -204,7 +204,7 @@ procedure takeSelects(s: Sequence<int>, n: int, j: int)
   requires j < n
   opaque
 {
-  assert seqSelect(seqTake(s, n), j) == seqSelect(s, j)
+  check seqSelect(seqTake(s, n), j) == seqSelect(s, j)
 };
 
 procedure dropSelects(s: Sequence<int>, n: int, j: int)
@@ -214,7 +214,7 @@ procedure dropSelects(s: Sequence<int>, n: int, j: int)
   requires j < seqLength(s) - n
   opaque
 {
-  assert seqSelect(seqDrop(s, n), j) == seqSelect(s, j + n)
+  check seqSelect(seqDrop(s, n), j) == seqSelect(s, j + n)
 };
 #end
 
@@ -228,14 +228,14 @@ program Laurel;
 procedure buildThenContains(s: Sequence<int>, v: int)
   opaque
 {
-  assert seqContains(seqBuild(s, v), v)
+  check seqContains(seqBuild(s, v), v)
 };
 
 procedure emptyContainsNothing(v: int)
   opaque
 {
   var e: Sequence<int> := seqEmpty();
-  assert !seqContains(e, v)
+  check !seqContains(e, v)
 };
 
 #end
@@ -250,7 +250,7 @@ program Laurel;
 procedure buildChangesSequence(s: Sequence<int>, v: int)
   opaque
 {
-  assert seqBuild(s, v) != s
+  check seqBuild(s, v) != s
 };
 #end
 
@@ -265,16 +265,16 @@ program Laurel;
 procedure genericElementTypes(sb: Sequence<bool>, si: Sequence<int>, b: bool, i: int)
   opaque
 {
-  assert seqContains(seqBuild(sb, b), b);
-  assert seqContains(seqBuild(si, i), i)
+  check seqContains(seqBuild(sb, b), b);
+  check seqContains(seqBuild(si, i), i)
 };
 
 procedure nestedSequence(ss: Sequence<Sequence<int>>, inner: Sequence<int>, a: int)
   opaque
 {
   var withA: Sequence<int> := seqBuild(inner, a);
-  assert seqContains(seqBuild(ss, withA), withA);
-  assert seqLength(seqBuild(ss, withA)) == seqLength(ss) + 1
+  check seqContains(seqBuild(ss, withA), withA);
+  check seqLength(seqBuild(ss, withA)) == seqLength(ss) + 1
 };
 #end
 
@@ -292,8 +292,8 @@ program Laurel;
 procedure emptyElemTypeUndetermined()
   opaque
 {
-  assert seqLength(seqEmpty()) == 0
-//       ^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'T' of 'seqLength': the expected type does not determine it either; annotate with a concrete instantiation
+  check seqLength(seqEmpty()) == 0
+//      ^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'T' of 'seqLength': the expected type does not determine it either; annotate with a concrete instantiation
 };
 #end
 
@@ -304,7 +304,7 @@ program Laurel;
 procedure emptyElemTypeFromValueArgument()
   opaque
 {
-  assert seqLength(seqBuild(seqEmpty(), 1)) == 1
+  check seqLength(seqBuild(seqEmpty(), 1)) == 1
 };
 #end
 
@@ -406,8 +406,8 @@ procedure buildDoesNotAddOthers(s: Sequence<int>, v: int, w: int)
   requires v != w
   opaque
 {
-  assert seqContains(seqBuild(s, v), w)
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check seqContains(seqBuild(s, v), w)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 // Membership in a concatenation does not locate the element in the left operand.
@@ -415,8 +415,8 @@ procedure containsDoesNotLocalize(s: Sequence<int>, t: Sequence<int>, v: int)
   requires seqContains(seqAppend(s, t), v)
   opaque
 {
-  assert seqContains(s, v)
-//^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check seqContains(s, v)
+//^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 
 // Writing index `i` says nothing about a different index `n`.
@@ -428,7 +428,7 @@ procedure updateDoesNotSetOthers(s: Sequence<int>, i: int, n: int, v: int)
   requires n != i
   opaque
 {
-  assert seqSelect(seqUpdate(s, i, v), n) == v
-//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
+  check seqSelect(seqUpdate(s, i, v), n) == v
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
 #end

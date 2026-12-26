@@ -102,23 +102,23 @@ theorem den_app2 {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMo
 theorem den_bool {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
     (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {b : Bool}
     (h : LExpr.HasTypeA Δ (.const m (.boolConst b) : Expression.Expr) .bool) :
-    (LExpr.denote tc op fv vt bv (.const m (.boolConst b)) .bool h : Bool) = b :=
-  denote_boolConst _ _ _ _ _ _
+    (LExpr.denote tc op fv vt bv (.const m (.boolConst b) : Expression.Expr) .bool h : Bool) = b :=
+  denote_boolConst (T := CoreLParams) _ _ _ _ _ _
 
 /-- An integer literal denotes its value. -/
 theorem den_int {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
     (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {i : Int}
     (h : LExpr.HasTypeA Δ (.const m (.intConst i) : Expression.Expr) .int) :
-    (LExpr.denote tc op fv vt bv (.const m (.intConst i)) .int h : Int) = i :=
-  denote_intConst _ _ _ _ _ _
+    (LExpr.denote tc op fv vt bv (.const m (.intConst i) : Expression.Expr) .int h : Int) = i :=
+  denote_intConst (T := CoreLParams) _ _ _ _ _ _
 
 /-- A string literal of carrier `c` denotes its string. -/
 theorem den_str {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
     (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {c : Strata.Str.Carrier} {x : Strata.Str.StrOf c}
     (h : LExpr.HasTypeA Δ (.const m (.strConst c x) : Expression.Expr) (.strOf c)) :
-    LExpr.denote tc op fv vt bv (.const m (.strConst c x)) (.strOf c) h =
+    LExpr.denote tc op fv vt bv (.const m (.strConst c x) : Expression.Expr) (.strOf c) h =
       SortDenote.ofStrOf tc c x :=
-  denote_strConstOf _ _ _ _ _ _
+  denote_strConstOf (T := CoreLParams) _ _ _ _ _ _
 
 /-- Two strings of carrier `c` with the same value are the same string. -/
 theorem ofStrOf_injective {c : Strata.Str.Carrier} {x y : Strata.Str.StrOf c}
@@ -129,9 +129,9 @@ theorem ofStrOf_injective {c : Strata.Str.Carrier} {x y : Strata.Str.StrOf c}
 theorem den_real {fv : FreeVarVal CoreLParams tc} {vt : TyVarVal} {Δ : List LMonoTy}
     (bv : BVarVal tc vt Δ) {m : ExprSourceLoc} {r : Rat}
     (h : LExpr.HasTypeA Δ (.const m (.rationalConst r) : Expression.Expr) .real) :
-    (LExpr.denote tc op fv vt bv (.const m (.rationalConst r)) .real h : Strata.Util.Real) =
+    (LExpr.denote tc op fv vt bv (.const m (.rationalConst r) : Expression.Expr) .real h : Strata.Util.Real) =
       Strata.Util.Real.ofRat r := by
-  rw [denote_const]; rfl
+  rw [denote_const (T := CoreLParams)]; rfl
 
 /-- A Boolean literal has type `bool`. -/
 theorem ty_bool {Δ : List LMonoTy} {m : ExprSourceLoc} {b : Bool} :
@@ -153,7 +153,7 @@ theorem ty_boolLit {Δ : List LMonoTy} {b : Bool} : LExpr.HasTypeA Δ (boolLit b
 
 /-- `boolLit b` has no free variable. -/
 theorem fv_boolLit {b : Bool} : LExpr.freeVars (boolLit b) = [] := by
-  rfl
+  simp [boolLit, LExpr.boolConst]
 
 /-- `boolLit b` is consistent with every table. -/
 theorem ops_boolLit {b : Bool} : OpsConsistentR F (boolLit b) := .const rfl
@@ -186,7 +186,7 @@ theorem opsR_op {m : ExprSourceLoc} {o : CoreIdent} {ty : Option LMonoTy}
 
 /-- Equal terms have the same value. -/
 private theorem den_expr_congr {vt : TyVarVal} {Δ : List LMonoTy} (bv : BVarVal tc vt Δ)
-    {τ : LMonoTy} {T' : LExprParams} {fv' : FreeVarVal T' tc} {e e' : LExpr T'.mono}
+    {τ : LMonoTy} {T' : LExprParams} {fv' : FreeVarVal T' tc} {e e' : LExprM T'}
     (heq : e = e') (h : LExpr.HasTypeA Δ e τ) (h' : LExpr.HasTypeA Δ e' τ) :
     LExpr.denote tc op fv' vt bv e τ h = LExpr.denote tc op fv' vt bv e' τ h' := by
   subst heq; rfl
@@ -259,7 +259,7 @@ theorem conn_bin_parts {cs : Std.HashMap String BoolOpKind} {e x y : Expression.
   refine ⟨fun he => ?_, fun p => ?_⟩
   · obtain ⟨hf, hy⟩ := he.app_inv
     exact ⟨hf.app_inv.2, hy⟩
-  · simp [LExpr.freeVars]
+  · simp
 
 /-- A typed binary connective, consistent with the table, is Boolean, has Boolean operands, and
     has the value its meaning gives. -/
@@ -289,7 +289,7 @@ theorem conn_not_parts {cs : Std.HashMap String BoolOpKind} {e x : Expression.Ex
     (OpsConsistentR F e → OpsConsistentR F x) ∧
     ∀ p, p ∈ LExpr.freeVars e ↔ p ∈ LExpr.freeVars x := by
   obtain ⟨m1, m2, o, oty, rfl, -⟩ := conn_not_shape h
-  exact ⟨fun he => he.app_inv.2, fun p => by simp [LExpr.freeVars]⟩
+  exact ⟨fun he => he.app_inv.2, fun p => by simp⟩
 
 /-- A typed negation, consistent with the table, is Boolean, has a Boolean operand, and is the
     operand's negation. -/
@@ -405,22 +405,22 @@ theorem mkImplies_ty {Δ : List LMonoTy} {a b : Expression.Expr}
 
 /-- `mkNot a` has the free variables of `a`. -/
 theorem mkNot_fv (a : Expression.Expr) : LExpr.freeVars (mkNot a) = LExpr.freeVars a := by
-  simp [mkNot, boolNotOp_eq, LExpr.freeVars]
+  simp [mkNot, boolNotOp_eq]
 
 /-- `mkAnd a b` has the free variables of `a` and `b`. -/
 theorem mkAnd_fv (a b : Expression.Expr) :
     LExpr.freeVars (mkAnd a b) = LExpr.freeVars a ++ LExpr.freeVars b := by
-  simp [mkAnd, boolAndOp_eq, LExpr.freeVars]
+  simp [mkAnd, boolAndOp_eq]
 
 /-- `mkOr a b` has the free variables of `a` and `b`. -/
 theorem mkOr_fv (a b : Expression.Expr) :
     LExpr.freeVars (mkOr a b) = LExpr.freeVars a ++ LExpr.freeVars b := by
-  simp [mkOr, boolOrOp_eq, LExpr.freeVars]
+  simp [mkOr, boolOrOp_eq]
 
 /-- `mkImplies a b` has the free variables of `a` and `b`. -/
 theorem mkImplies_fv (a b : Expression.Expr) :
     LExpr.freeVars (mkImplies a b) = LExpr.freeVars a ++ LExpr.freeVars b := by
-  simp [mkImplies, boolImpliesOp_eq, LExpr.freeVars]
+  simp [mkImplies, boolImpliesOp_eq]
 
 /-- `mkNot a` is consistent with the table when `a` is. -/
 theorem mkNot_ops (hB : Builders F tc op) {a : Expression.Expr} (ha : OpsConsistentR F a) :
@@ -522,7 +522,7 @@ theorem opsR_sig {m : ExprSourceLoc} {o : String} {ty : Option LMonoTy} {f g : L
     then `f`'s name, at `g`'s signature, applied to the values of `args` is the value of
     `res`. -/
 theorem opInterp_of_coreEval [TyConstrInterp.AllInhabited tc]
-    (hI : Factory.InterpConsistent tc op F) {o : String} {f g : LFunc CoreLParams}
+    (hI : FactoryG.InterpConsistent tc op F) {o : String} {f g : LFunc CoreLParams}
     (hf : F[o]? = some f) (hin : f.inputs = g.inputs) (hout : f.output = g.output)
     (hce : f.concreteEval = g.concreteEval) {ceval : ConcreteEval CoreLParams}
     (hg : g.concreteEval = some ceval) {md : ExprSourceLoc}
@@ -532,7 +532,7 @@ theorem opInterp_of_coreEval [TyConstrInterp.AllInhabited tc]
       ((g.inputs.map Prod.snd).map (LMonoTy.subst Subst.empty)))
     (h_res : LExpr.HasTypeA [] res (g.output.subst Subst.empty))
     (h_argsG : ∀ a ∈ args, a.CtorsIn F) (h_resG : res.CtorsIn F) :
-    LExpr.denote tc op (fun _ _ => default) vt .nil res _ h_res =
+    LExpr.denote tc op (fun _ _ => default : FreeVarVal CoreLParams tc) vt .nil res _ h_res =
       SortDenote.applyArgs tc
         (op o (LSort.mkArrow ((g.output.subst Subst.empty).substTyVars vt)
           (((g.inputs.map Prod.snd).map (LMonoTy.subst Subst.empty)).map
@@ -541,11 +541,11 @@ theorem opInterp_of_coreEval [TyConstrInterp.AllInhabited tc]
   obtain ⟨⟨_, _, _, _, inputs, output, _, _, _, _, _, _⟩, concreteEval⟩ := f
   simp only at hin hout hce
   subst hin hout hce
-  have hmem : o ∈ F := Factory.getElem?_some_implies_mem hf
-  have hget := Factory.getElem?_some_getElem hf
+  have hmem : o ∈ F := FactoryG.getElem?_some_implies_mem hf
+  have hget := FactoryG.getElem?_some_getElem hf
   have h_ic := hI.2 o hmem ceval (by rw [hget]; exact hg)
   rw [hget] at h_ic
-  rw [← Factory.getElem?_name hf]
+  rw [← FactoryG.getElem?_name hf]
   exact h_ic vt (fun _ _ => default) md Subst.empty args res heval h_argsG h_resG h_args h_res
 
 end -- public section
