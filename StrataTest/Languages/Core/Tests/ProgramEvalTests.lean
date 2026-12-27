@@ -1431,7 +1431,6 @@ private def detFuel (pick : Bool) : String :=
 
 -- A deterministic entry whose assertion fails on a value it computed, then runs out of run fuel
 -- (`P`): the failure of `uf` and the stop "replay fuel was
-
 -- exhausted" are reported, and the entry is marked (`markedOf`): the rerun that tracks picked
 -- values runs out of run fuel before it can tell whether the failure rests on one.
 private def failThenLoopPgm : StrataDDM.Program :=
@@ -1460,7 +1459,6 @@ private def failThenLoop (fuel : Nat) : String :=
 /-- info: ["P@4: failures=1 stops=#[replay fuel was exhausted] picked=#[P]",
   "P@10: failures=1 stops=#[replay fuel was exhausted] picked=#[P]",
   "P@100: failures=1 stops=#[replay fuel was exhausted] picked=#[P]"] -/
-
 #guard_msgs in #eval [4, 10, 100].map failThenLoop
 
 end ConcreteInterpretation

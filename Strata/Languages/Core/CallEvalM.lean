@@ -431,8 +431,8 @@ def probeEnv (E : Env) (names : List String) : Env :=
   let ws := names.filterMap fun n => (procTable E.program n).bind (pickProbe · recs)
   { E with program := { E.program with decls := E.program.decls ++ ws.map fun w => .proc w #[] } }
 
-/-- `probeEnv E names` and its `EvalPrep` at `opts` under `ChoicePolicy.halt`: what
-    `mayRestOnPickedIn` runs a probe from. -/
+/-- `probeEnv E names` and its `EvalPrep` at `opts` under `ChoicePolicy.halt`: the
+    environment and the `EvalPrep` that the probes of the procedures `names` run from. -/
 def probePrep (opts : EvalOpts) (E : Env) (names : List String) : Env × EvalPrep :=
   let E' := probeEnv E names
   (E', EvalPrep.of { opts with choicePolicy := .halt } E')
@@ -507,13 +507,12 @@ def unspecFns (prog : Program) (unspec : UnspecFn)
     | k + 1, S => let S' := step S; if S'.size == S.size then S else close k S'
   close (ops.length + 1) {}
 
-/-- The `EvalPrep` that `mayRestOnPickedIn` reruns a call from when the stop-mode run observes
-    something else than the run that picked: `E`'s, at `opts` under `ChoicePolicy.pickDefault`,
-    with the program's choices resolved (`resolveChoices`) and, unlike stop mode, an application
-    whose value Core leaves unspecified tracked as a picked value (`unspecCond`, for the
-    operators the axioms of `E.program` do not constrain), as is an application of a function
-    standing for one outside its preconditions (`guardFallbacks`) and an application of a
-    function with a body that is not inlined (a recursive one) and may apply one of these
+/-- The `EvalPrep` of `E` at `opts` under `ChoicePolicy.pickDefault` for a rerun that tracks
+    picked values: with the program's choices resolved (`resolveChoices`) and, unlike stop mode,
+    an application whose value Core leaves unspecified tracked as a picked value (`unspecCond`,
+    for the operators the axioms of `E.program` do not constrain), as is an application of a
+    function standing for one outside its preconditions (`guardFallbacks`) and an application of
+    a function with a body that is not inlined (a recursive one) and may apply one of these
     (`unspecFns`). A run from it gives these applications their values and stops before a
     verdict, a guard, a precondition or the end of a body that reads one. -/
 def markerPrep (opts : EvalOpts) (E : Env) : EvalPrep :=
@@ -579,18 +578,15 @@ def markedOf (r : EvalCallResult) : Option Bool → Bool
   | some b => b
   | none => !outOfSteps r || !r.failures.isEmpty
 
-/-- `pickedFromOf`, with a run whose replays ran out of run fuel before they could tell counted
-    as one that may rest on a picked value unless its only outcome is that it ran out of run
-    fuel itself (`markedOf`). -/
-
+/-- `pickedFromOf`, with `markedOf` applied. -/
 def pickedFrom (Ps : EvalPrep) (E strictE : Env) (procName : String)
     (lhs : List Expression.Ident) (inputs : List Expression.Expr) (fuel : Nat)
     (r : EvalCallResult) (Pp : Thunk (Env × EvalPrep)) : Bool :=
   markedOf r (pickedFromOf Ps E strictE procName lhs inputs fuel r Pp)
 
-/-- The `EvalPrep`s of the rerun of `mayRestOnPickedIn` (`markerPrep`): from `strictE`, and from
-    the environment of the probes of the procedures `names` (`probeEnv E names`), with that
-    environment. -/
+/-- The `EvalPrep`s that track the applications whose value Core leaves unspecified
+    (`markerPrep`): from `strictE`, and from the environment of the probes of the procedures
+    `names` (`probeEnv E names`), with that environment. -/
 def markerPreps (opts : EvalOpts) (E strictE : Env) (names : List String) :
     EvalPrep × Env × EvalPrep :=
   let E' := probeEnv E names
@@ -627,10 +623,7 @@ def mayRestOnPickedOf (Ps : EvalPrep) (opts : EvalOpts) (E strictE : Env) (procN
     | some true => first
     | none => none
 
-/-- `mayRestOnPickedOf`, with a run whose replays ran out of run fuel before they could tell
-    (`none`) counted as one that may rest on a picked value unless its only outcome is that it
-    ran out of run fuel itself (`markedOf`). -/
-
+/-- `mayRestOnPickedOf`, with `markedOf` applied. -/
 def mayRestOnPickedIn (Ps : EvalPrep) (opts : EvalOpts) (E strictE : Env) (procName : String)
     (lhs : List Expression.Ident) (inputs : List Expression.Expr) (fuel : Nat)
     (r : EvalCallResult)

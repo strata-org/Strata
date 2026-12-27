@@ -328,7 +328,6 @@ def evalEntriesEnv (prog : Program) (precondChecks : Bool := true) :
     run fuel before they could tell is recorded as one that may rest on such a value, unless the
     entry ran out of run fuel itself with no assertion failure, which its stop already reports
     (`markedOf`). -/
-
 def interpretEntriesEval (mode : CallMode) (assumePolicy : AssumePolicy) (prog : Program)
     (entries : List Procedure) (fuel : Nat) (precondChecks : Bool := true)
     (choicePolicy : ChoicePolicy := .halt) :
