@@ -52,7 +52,8 @@ overwritten (`DeadChoices`, and in a loop `DeadInLoop`); the call to `HoleP` sti
 precondition (`DeadHolePre`). The tracking through the copy of a callee with a body, per map
 key and through copies (`sameOf`) is exercised by `CallCopy`, `MapKeyKnown`, `MapSelfUpd`,
 `MapSelfInout`, `MapSelfPicked`, `MapRecSelf`, `MapRecSwap`, `MapSelfIdx`, `MapSelfIdxPicked`,
-`MapKeyPicked`,
+`MapShadow`, `MapShadowRev`, `MapShadowFresh`, `MapShadowInt`, `MapShadowPicked`, `MapShadowSeq`,
+`MapShadowLoop`, `MapShadowCall`, `MapKeyPicked`,
 `CopySame` and `CopyOver`. `SetOps` builds sets with the `Set`
 operations and tests their members, which compute (`Core.extendSets`) at a factory with the
 constructor of set values
@@ -557,6 +558,127 @@ procedure MapSelfIdxPicked(out r : int)
   m := m[m[0] := 5];
   r := 0;
   assert [mi2]: m[0] == 6;
+};
+procedure MapShadow(out r : int)
+{
+  var m : Map int int;
+  m := m[0 := 0];
+  var k : int := 0;
+  if (k == 0) {
+    var x : Map int int := m;
+    assert [sh1]: x[0] == 1;
+  } else {
+    var x : R2 := MkR2(m, m);
+    assert [sh2]: R2..ra(x)[0] == 1;
+  }
+  r := 0;
+};
+procedure MapShadowRev(out r : int)
+{
+  var m : Map int int;
+  m := m[0 := 0];
+  var k : int := 0;
+  if (k == 0) {
+    var x : R2 := MkR2(m, m);
+    assert [sh3]: R2..ra(x)[0] == 1;
+  } else {
+    var x : Map int int := m;
+    assert [sh4]: x[0] == 1;
+  }
+  r := 0;
+};
+procedure MapShadowFresh(out r : int)
+{
+  var x$d0 : int := 7;
+  var m : Map int int;
+  m := m[0 := 0];
+  var k : int := 0;
+  if (k == 0) {
+    var x : Map int int := m;
+    var x$d1 : int := 5;
+    assert [sf1]: x$d0 == 7;
+    assert [sf2]: x[0] == 1;
+  } else {
+    var x : R2 := MkR2(m, m);
+    assert [sf3]: R2..ra(x)[0] == 1;
+  }
+  r := 0;
+};
+procedure MapShadowInt(out r : int)
+{
+  r := 0;
+  var m : Map int int;
+  m := m[0 := 3];
+  var k : int := 1;
+  if (k == 0) {
+    var x : int := 3;
+    assert [si1]: x == 4;
+  } else {
+    var x : Map int int := m;
+    assert [si2]: x[0] == 4;
+    r := x[0];
+  }
+};
+procedure MapShadowPicked(out r : int)
+{
+  r := 0;
+  var m : Map int int;
+  m := m[0 := 0];
+  var k : int := 0;
+  if (k == 0) {
+    var x : Map int int;
+    assert [sp0]: m[0] == 1;
+    assert [sp1]: x[0] == 1;
+  } else {
+    var x : R2 := MkR2(m, m);
+    assert [sp2]: R2..ra(x)[0] == 1;
+  }
+};
+procedure MapShadowSeq(out r : int)
+{
+  var m : Map int int;
+  m := m[0 := 0];
+  b1: {
+    var x : Map int int := m;
+    assert [sq1]: x[0] == 1;
+  }
+  b2: {
+    var x : R2 := MkR2(m, m[0 := 2]);
+    assert [sq2]: R2..rb(x)[0] == 1;
+    r := R2..rb(x)[0];
+  }
+};
+procedure MapShadowLoop(out r : int)
+{
+  var m : Map int int;
+  m := m[0 := 0];
+  var i : int := 0;
+  r := 0;
+  while (int.lt(i, 2)) {
+    var x : Map int int := m[0 := i];
+    r := int.add(r, x[0]);
+    i := int.add(i, 1);
+  }
+  b: {
+    var x : R2 := MkR2(m, m);
+    assert [lp1]: R2..ra(x)[0] == 1;
+  }
+};
+procedure MapShadowCall(out r : int)
+{
+  r := 0;
+  var m : Map int int;
+  m := m[0 := 0];
+  var k : int := 0;
+  if (k == 0) {
+    var x : int := 0;
+    call Inc(x, out x);
+    assert [sc1]: x == 2;
+    r := x;
+  } else {
+    var x : Map int int := m;
+    assert [sc2]: x[0] == 1;
+  }
 };
 procedure MapSelfPicked(out r : int)
 {
@@ -1671,6 +1793,63 @@ private def checked (n : String) (p : Program := prog) (fuel : Nat := 100) : Str
 
 /-- info: "#[] 0 #[nondeterministic choice unsupported in concrete evaluation]" -/
 #guard_msgs in #eval checked "MapSelfIdxPicked"
+
+-- A name that sibling branches declare at two types, a map and a datatype value with two maps,
+-- in either order, is declared under a fresh name in each (`Program.renameMultiTyped`): each
+-- gets the ghosts of its own type, and the run fails the assertion of the branch it takes.
+/-- info: "#[] 1 #[]" -/
+#guard_msgs in #eval checked "MapShadow"
+
+/-- info: "#[] 1 #[]" -/
+#guard_msgs in #eval checked "MapShadowRev"
+
+-- The fresh names avoid the names the procedure uses: here `x$d0`, which the run still reads,
+-- and `x$d1`, which the branch of `x` declares and nothing reads.
+/-- info: "#[] 1 #[]" -/
+#guard_msgs in #eval checked "MapShadowFresh"
+
+/-- The labels of the failures of a run of the procedure `n` of `prog` under `ChoicePolicy.halt`,
+    from the environment `Program.interpretEntriesEval` runs from (`Program.evalEntriesEnv`), the
+    halt it stopped with, and the final values of its outputs. -/
+private def verdicts (n : String) : String :=
+  match Program.Procedure.find? prog ⟨n, ()⟩, Program.evalEntriesEnv prog with
+  | some q, .ok (_, _, E) =>
+    let opts : EvalOpts := { fuel := 100, assertPolicy := .collect, callMode := .execute,
+                             choicePolicy := .halt }
+    let r := Program.runEntryEval opts E q 100
+    s!"{r.failures.map (·.1)} {r.halt.map (·.describe)} {r.outputs.map (·.2.map (Std.format ·))}"
+  | _, _ => "no run"
+
+-- Of each run above, the assertion that fails.
+/-- info: "[sh1] none [(some 0)]" -/
+#guard_msgs in #eval verdicts "MapShadow"
+
+/-- info: "[sh3] none [(some 0)]" -/
+#guard_msgs in #eval verdicts "MapShadowRev"
+
+/-- info: "[sf2] none [(some 0)]" -/
+#guard_msgs in #eval verdicts "MapShadowFresh"
+
+-- An `int` and a map at one name; the run takes the map branch and reads the map.
+/-- info: "[si2] none [(some 3)]" -/
+#guard_msgs in #eval verdicts "MapShadowInt"
+
+-- A value picked for the renamed `x`: the run stops where an assertion reads it, after the
+-- failure before it.
+/-- info: "[sp0] (some (nondeterministic choice unsupported in concrete evaluation)) [none]" -/
+#guard_msgs in #eval verdicts "MapShadowPicked"
+
+-- Two sequential blocks, each declaring `x` at its own type.
+/-- info: "[sq1, sq2] none [(some 2)]" -/
+#guard_msgs in #eval verdicts "MapShadowSeq"
+
+-- `x` declared in a loop body, at each iteration, and as a datatype value after the loop.
+/-- info: "[lp1] none [(some 1)]" -/
+#guard_msgs in #eval verdicts "MapShadowLoop"
+
+-- The renamed `x` as the `out` target of a call.
+/-- info: "[sc1] none [(some 1)]" -/
+#guard_msgs in #eval verdicts "MapShadowCall"
 
 /-- info: "#[] 0 #[]" -/
 #guard_msgs in #eval checked "CopySame"

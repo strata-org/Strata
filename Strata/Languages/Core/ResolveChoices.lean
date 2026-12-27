@@ -7,6 +7,8 @@ module
 
 public import Strata.Languages.Core.Program
 public import Strata.Languages.Core.InterpreterEval
+import Strata.Languages.Core.ShadowingBinders
+import Strata.Util.Name
 
 /-! # Resolving nondeterministic choices, stopping where a run reads a chosen value
 
@@ -1270,6 +1272,74 @@ def exportsOf (dflt : Expression.Ty → Option Expression.Expr) (callee : String
     | k + 1, ex => let ex' := pass ex; if size ex' == size ex then ex else go k ex'
   go 16 {}
 
+/-- The names that the `init`s of `cs` declare at more than one type. -/
+private def multiTypedNames (cs : List Command) : Std.HashSet Expression.Ident :=
+  let tys := cs.foldl (init := (∅ : Std.HashMap Expression.Ident (List Expression.Ty))) fun m c =>
+    match c with
+    | .cmd (.init x ty _ _) => m.alter x fun
+      | none => some [ty]
+      | some l => some (if l.contains ty then l else ty :: l)
+    | _ => m
+  tys.fold (init := ∅) fun s x l => if l.length > 1 then s.insert x else s
+
+mutual
+/-- `ss` with each `init` of a name of `amb` declaring a fresh name, the first `x$d<j>` not in
+    `used` (`Strata.Name.firstUntaken`; at most `used.size` names are in `used`, so `used.size + 1`
+    tries find one), which the statements in its scope read and write instead (`σ`,
+    `ShadowingBinders.renameCommand`); `used` with the fresh names added. -/
+private def renameMultiTypedStmts (amb : Std.HashSet Expression.Ident) (used : Std.HashSet String)
+    (σ : List (String × String)) : List Statement → Std.HashSet String × List Statement
+  | [] => (used, [])
+  | .cmd (.cmd (.init x ty e md)) :: ss =>
+    let e' := e.map (ShadowingBinders.renameExpr σ)
+    if amb.contains x then
+      let x' := Strata.Name.firstUntaken used.contains (fun j => x.name ++ "$d" ++ toString j)
+        (used.size + 1) 0
+      let (u, ss') := renameMultiTypedStmts amb (used.insert x') ((x.name, x') :: σ) ss
+      (u, .cmd (.cmd (.init ⟨x', x.metadata⟩ ty e' md)) :: ss')
+    else
+      let (u, ss') := renameMultiTypedStmts amb used σ ss
+      (u, .cmd (.cmd (.init x ty e' md)) :: ss')
+  | s :: ss =>
+    let (u₁, s') := renameMultiTypedStmt amb used σ s
+    let (u₂, ss') := renameMultiTypedStmts amb u₁ σ ss
+    (u₂, s' :: ss')
+
+/-- `renameMultiTypedStmts` of one statement other than an `init`. -/
+private def renameMultiTypedStmt (amb : Std.HashSet Expression.Ident) (used : Std.HashSet String)
+    (σ : List (String × String)) : Statement → Std.HashSet String × Statement
+  | .cmd c => (used, .cmd (ShadowingBinders.renameCommand σ c))
+  | .block l b md => let (u, b') := renameMultiTypedStmts amb used σ b; (u, .block l b' md)
+  | .ite g t e md =>
+    let (u₁, t') := renameMultiTypedStmts amb used σ t
+    let (u₂, e') := renameMultiTypedStmts amb u₁ σ e
+    (u₂, .ite (g.map (ShadowingBinders.renameExpr σ)) t' e' md)
+  | .loop g m inv b md =>
+    let (u, b') := renameMultiTypedStmts amb used σ b
+    let r := ShadowingBinders.renameExpr σ
+    (u, .loop (g.map r) (m.map r) (inv.map fun (l, i) => (l, r i)) b' md)
+  | .exit l md => (used, .exit l md)
+end
+
+/-- `p` with each declaration of a name that its structured body declares at more than one type
+    (`multiTypedNames`) renamed to a fresh name (`renameMultiTypedStmts`). The fresh names avoid
+    every name the procedure uses. Names declared at one type keep their names, so a run of a
+    procedure without such a name is unchanged.
+
+    Why: `ChoiceCtx.withMaps` records one type per variable name. After the renaming each
+    declaration has its own name, so it gets the ghosts of its own type.
+
+    A CFG body is left as it is because it cannot have such a name: the CFG type check
+    (`checkInitTypesAgree`) rejects a procedure whose blocks declare a local at two types. -/
+def renameMultiTyped (p : Procedure) : Procedure :=
+  match p.body with
+  | .structured ss o =>
+    let amb := multiTypedNames (bodyCmds p.body)
+    if amb.isEmpty then p else
+      let used : Std.HashSet String := Std.HashSet.ofList (ShadowingBinders.procNames p)
+      { p with body := .structured (renameMultiTypedStmts amb used [] ss).2 o }
+  | _ => p
+
 /-- `prog` with `pruneBlocked ign` applied to each procedure. -/
 def pruneProgram (ign : Bool) (prog : Program) : Program :=
   { prog with decls := prog.decls.map fun
@@ -1287,7 +1357,9 @@ def resolveChoices (dflt : Expression.Ty → Option Expression.Expr) (mode : Cal
     (evalsAssumes : Bool) (prog : Program)
     (unspec : Option UnspecFn := none) (decide : Expression.Expr → Option Bool := fun _ => none)
     (body : String → Option Expression.Expr := fun _ => none) : Program :=
-  let prog := pruneProgram (!evalsAssumes) prog
+  let prog := { prog with decls := prog.decls.map fun
+    | .proc p md => .proc (renameMultiTyped (pruneBlocked (!evalsAssumes) p)) md
+    | d => d }
   let callee := fun n => Program.Procedure.find? prog ⟨n, ()⟩
   let fnTable : Std.HashMap String (List Expression.Ident × Expression.Expr × Lambda.LMonoTy) :=
     prog.decls.foldl (fun m d => match d with
