@@ -46,7 +46,7 @@ example : routeLoweringPasses .heapApi =
       boxNamesPass :: constrainedTypesPass :: quantRangesPass :: groundAnnotsPass ::
       checkerInputsPass :: typeCheckPass :: EntryReads.pass :: sharedFrontPasses false ++
       [LowerCompositesRef.heapApiPass, HeapExplicit.pass, HeapExplicit.heapInitFirst, LowerOld.pass,
-        LowerOld.snapshotsPass, constraintReadsPass, heapApiArrayTagsPass,
+        LowerOld.snapshotsPass, constraintReadsPass,
         LowerCompositesRef.nullablePass,
         ExposeRef.pass, dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses,
         progTypedCheck, InoutArgs.pass, LowerDynamic.pass, Ordering.pass, progTypedCheck,

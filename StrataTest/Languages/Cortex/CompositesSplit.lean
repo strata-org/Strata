@@ -147,7 +147,7 @@ info: new fails: the program uses '$Composite', a name of the internal reference
 /-! The intermediate program states the class constraints over the internal `$Composite`. -/
 
 /--
-info: A : Lambda.LTy.forAll [] (Lambda.LMonoTy.tcons "$Composite" []) | $composite | $Composite.tag($composite) == $Tag.A || $Composite.tag($composite) == $Tag.B || $Composite.tag($composite) == $Tag.C || $Composite.tag($composite) == $Tag.Array$B || $Composite.tag($composite) == $Tag.Array$$Composite || $Composite.tag($composite) == $Tag.Array$int | true | -
+info: A : Lambda.LTy.forAll [] (Lambda.LMonoTy.tcons "$Composite" []) | $composite | $Composite.tag($composite) == $Tag.A || $Composite.tag($composite) == $Tag.B || $Composite.tag($composite) == $Tag.C || $Composite.tag($composite) == $Tag.Array$B || $Composite.tag($composite) == |$Tag.Array$$c\\A\\r\\r\\a\\y.c\\$\\C\\o\\m\\p\\o\\s\\i\\t\\e.))| || $Composite.tag($composite) == $Tag.Array$int | true | -
 -/
 #guard_msgs (whitespace := lax) in
 #eval match LowerCompositesRef.run handBuilt with

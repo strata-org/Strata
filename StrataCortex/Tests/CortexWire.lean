@@ -2453,7 +2453,7 @@ meta def nullableArrayProgram : Wire.Program :=
 #eval interpret nullableArrayProgram
 
 -- On the route over the heap API, a new array of `NullableRef` takes the tag of the arrays of
--- `Ref`, the one the vocabulary declares (`heapApiArrayTagsPass`).
+-- `NullableRef`, the one the vocabulary declares (`LowerCompositesRef.heapApiVocab`).
 /-- info: Core type checking succeeded. -/
 #guard_msgs in
 #eval typeCheckHeapApi nullableArrayProgram

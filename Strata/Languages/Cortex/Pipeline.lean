@@ -632,22 +632,13 @@ def constraintReadsPass : Pass := Pass.onUnordered "ConstraintReads" fun Γ =>
   let Γ'' := Γ'.mapExprs contract
   .ok { Γ'' with functions := Γ''.functions.map (mapFunctionExprs (viaLoc contract)) }
 
-/-- On the route over the heap API, the tag of each new array named as the heap API's vocabulary
-names it (`LowerCompositesRef.heapApiVocab`). `HeapExplicit` gives a new array of `e` the tag
-`Sem.arrayTagName e`, and the vocabulary declares the tag of the final element type
-(`LowerCompositesRef.heapApiElemTy`): the arrays of `NullableRef` take the tag of the arrays of
-`Ref`, as `ExposeRef`'s type tests, which run after `LowerNullable`, name it. -/
-def heapApiArrayTagsPass : Pass := Pass.onUnordered "HeapApiArrayTags" fun p =>
-  let ren : Std.HashMap String String := (LowerComposites.arrayTypes p).foldl (fun m a =>
-    match arrayElem? a with
-    | some e =>
-      let n' := Sem.arrayTagName (LowerCompositesRef.heapApiElemTy p e)
-      if n' == Sem.arrayTagName e then m else m.insert (Sem.arrayTagName e) n'
-    | none => m) {}
-  if ren.isEmpty then .ok p else
-  .ok (ConcretizeRef.mapProgramExprs (mapExpr fun
-    | .op md n ty => ren[n.name]?.map fun n' => .op md ⟨n', n.metadata⟩ ty
-    | _ => none) p)
+/-- The identity pass. On the route over the heap API every array type keeps the element type it
+has in the source (`LowerCompositesRef.keepArrays`), so the tag `HeapExplicit` gives a new array of
+`e`, `Sem.arrayTagName e`, is the one the vocabulary declares (`LowerCompositesRef.heapApiVocab`)
+and `ExposeRef`'s type tests name, and the route renames no tag. -/
+@[deprecated "the route over the heap API renames no array tag; drop the pass"
+  (since := "2026-12-28")]
+def heapApiArrayTagsPass : Pass := Pass.onUnordered "HeapApiArrayTags" .ok
 
 /-- `HeapExplicit.dropArrayTypes` after `ExposeRef`, which gives objects the sort `Ref`: every
 array type becomes `Ref`. `ExposeRef` lowers the type tests over the array types of the program
@@ -705,7 +696,7 @@ private def heapRoutePasses : HeapRoute → List Pass
       LowerGlobals.pass, lowerCTEConcrete .monolithic, progTypedCheck, InoutArgs.pass]
   | .perField => [constraintReadsPass, HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass,
       LowerGlobals.pass, lowerCTEConcrete .perField, progTypedCheck, InoutArgs.pass]
-  | .heapApi => [constraintReadsPass, heapApiArrayTagsPass, LowerCompositesRef.nullablePass,
+  | .heapApi => [constraintReadsPass, LowerCompositesRef.nullablePass,
       ExposeRef.pass, dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses,
       progTypedCheck, InoutArgs.pass]
 

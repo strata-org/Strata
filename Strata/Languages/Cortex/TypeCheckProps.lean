@@ -87,8 +87,11 @@ private theorem cvt_nullary (h : ∀ c ∈ Γ.constrained, c.name ≠ n) :
 
 /-- The name of the constrained type of an array type has the prefix `Array$`. -/
 private theorem array_pfx (e : LMonoTy) : "Array$".isPrefixOf (mangledName (.tcons "Array" [e])) := by
-  have h : mangledName (.tcons "Array" [e]) = "Array$" ++ mangledName e := by
-    simp [mangledName, mangledNames]
+  obtain ⟨r, h⟩ : ∃ r, mangledName (.tcons "Array" [e]) = "Array$" ++ r := by
+    by_cases hc : codedArray "Array" [e]
+    · exact ⟨"$" ++ String.ofList (tyCode (.tcons "Array" [e])),
+        String.toList_inj.1 (by simp [mangledName, hc])⟩
+    · exact ⟨mangledName e, by simp [mangledName, mangledNames, hc]⟩
   rw [h]
   unfold String.isPrefixOf
   rw [String.startsWith_string_iff]

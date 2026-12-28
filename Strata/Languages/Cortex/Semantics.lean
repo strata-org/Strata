@@ -415,25 +415,6 @@ erase to one, such as two arrays of classes: the locations of elements are at th
 @[expose] def elemTys (Γ : UnorderedProgram) : List LMonoTy :=
   ((arrayTys Γ).filterMap fun a => (arrayElem? a).map (eraseMono Γ)).eraseDups
 
-/-- The code of the name `s`: each of its characters after a `\`, then `.`. No code is a proper
-prefix of another. -/
-@[expose] def escName (s : String) : List Char := s.toList.flatMap (fun c => ['\\', c]) ++ ['.']
-
-mutual
-/-- A code of the type `t` from which `t` is read back (`tyCode_inj`): a letter for the
-constructor, then the code of a type variable's name (`escName`), the size of a bit vector in
-unary, or the code of a type constructor's name followed by the codes of its arguments and `)`. -/
-@[expose] def tyCode : LMonoTy → List Char
-  | .ftvar a => 'v' :: escName a
-  | .bitvec n => 'b' :: List.replicate n '|' ++ ['.']
-  | .tcons n args => 'c' :: escName n ++ tyCodes args ++ [')']
-
-/-- The codes of the types `ts`, one after the other. -/
-@[expose] def tyCodes : List LMonoTy → List Char
-  | [] => []
-  | t :: ts => tyCode t ++ tyCodes ts
-end
-
 /-- The name of the tag of arrays of the element type `t`: `Array$Tag$` followed by the code of
 `t` (`tyCode`). Distinct element types give distinct names (`arrayTagName_inj`), and no name of
 an array tag is that of a class tag `C$Tag`, which ends with `g` where an array tag's ends with `.`

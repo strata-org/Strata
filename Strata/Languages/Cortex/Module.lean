@@ -51,12 +51,60 @@ def intLit (i : Int) : Expr := .const Core.valueLoc (.intConst i)
 def mono (t : LMonoTy) : LTy := .forAll [] t
 def tcon (n : String) : LMonoTy := .tcons n []
 
+namespace Sem
+
+/-- The code of the name `s`: each of its characters after a `\`, then `.`. No code is a proper
+prefix of another. -/
+@[expose] def escName (s : String) : List Char := s.toList.flatMap (fun c => ['\\', c]) ++ ['.']
+
+mutual
+/-- A code of the type `t` from which `t` is read back (`tyCode_inj`): a letter for the
+constructor, then the code of a type variable's name (`escName`), the size of a bit vector in
+unary, or the code of a type constructor's name followed by the codes of its arguments and `)`. -/
+@[expose] def tyCode : LMonoTy → List Char
+  | .ftvar a => 'v' :: escName a
+  | .bitvec n => 'b' :: List.replicate n '|' ++ ['.']
+  | .tcons n args => 'c' :: escName n ++ tyCodes args ++ [')']
+
+/-- The codes of the types `ts`, one after the other. -/
+@[expose] def tyCodes : List LMonoTy → List Char
+  | [] => []
+  | t :: ts => tyCode t ++ tyCodes ts
+end
+
+end Sem
+
+/-- A name that `mangle` keeps apart from every other in a plain type (`plainTy`): not empty,
+without `$`, and not starting with `bv`, the start of the name of a bit-vector type. -/
+@[expose] def mangleAtom (n : String) : Bool :=
+  !n.isEmpty && !n.toList.contains '$' && !"bv".toList.isPrefixOf n.toList
+
+/-- A type whose name `mangle` reads back: a bit-vector type, or a chain of type constructors of
+one argument with plain names (`mangleAtom`) ending at one without arguments, such as `int`,
+`java.lang.String?`, `Array<C>` or `NullableRef<C>` of a class `C` without `$`. -/
+@[expose] def plainTy : LMonoTy → Bool
+  | .tcons n [] => mangleAtom n
+  | .tcons n [a] => mangleAtom n && plainTy a
+  | .bitvec _ => true
+  | _ => false
+
+/-- The type constructor `n` at the arguments `args` is an array type whose element type is not
+plain (`plainTy`): `mangle` names it by its code (`Sem.tyCode`), as `$`-separated names could
+name two array types alike, such as `Array<A$B>` of a class `A$B` and `Array<A<B>>`. -/
+@[expose] def codedArray (n : String) (args : List LMonoTy) : Bool :=
+  n == "Array" && match args with
+    | [a] => !plainTy a
+    | _ => false
+
 mutual
 /-- The name of the type `t` in generated names: a type constructor's name, followed by the
-names of its arguments, each after a `$`. -/
+names of its arguments, each after a `$`; an array type whose element type is not plain
+(`codedArray`) is `Array$$` followed by its code, so that distinct array types have distinct
+names (`mangledName_array_inj`). -/
 @[expose] def mangle : LMonoTy → String
   | .tcons n [] => n
-  | .tcons n args => n ++ "$" ++ String.intercalate "$" (mangleList args)
+  | .tcons n args => if codedArray n args then "Array$$" ++ String.ofList (Sem.tyCode (.tcons n args))
+      else n ++ "$" ++ String.intercalate "$" (mangleList args)
   | .bitvec n => s!"bv{n}"
   | .ftvar n => n
 
@@ -77,12 +125,15 @@ def freshLabel (base : String) (used : List String) : String :=
 mutual
 /-- The name that `mangle` gives the type `t`, by structural recursion, so that a proof evaluates
 it: a type constructor without arguments is its name, one with arguments its name and the names
-of its arguments separated by `$`. -/
+of its arguments separated by `$`, and an array type whose element type is not plain
+(`codedArray`) `Array$$` followed by its code. -/
 @[expose] def mangledName : LMonoTy → String
   | .ftvar n => n
   | .bitvec n => s!"bv{n}"
   | .tcons n [] => n
-  | .tcons n (a :: as) => n ++ "$" ++ mangledName a ++ mangledNames as
+  | .tcons n (a :: as) => if codedArray n (a :: as)
+      then "Array$$" ++ String.ofList (Sem.tyCode (.tcons n (a :: as)))
+      else n ++ "$" ++ mangledName a ++ mangledNames as
 
 /-- The names (`mangledName`) of the types `ts`, each after a `$`. -/
 @[expose] def mangledNames : List LMonoTy → String

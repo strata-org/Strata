@@ -81,10 +81,12 @@ where
     else none
   | _ => none
 
-/-- The rewriting: expressions collapsed first, while the operators still carry their types,
-then the types, and the monomorphic declaration dropped. -/
-def run (Γ : UnorderedProgram) (refT : LMonoTy) (null : Expr) (wrap : Expr → Expr := id)
-    (unwrap : Expr → Expr := id) (unwrapSafe : Expr → Expr := unwrap) : UnorderedProgram :=
+/-- The rewriting with the type map `ty`, and `elem` on the element types of the array commands:
+expressions collapsed first, while the operators still carry their types, then the types, and the
+monomorphic declaration dropped. -/
+def runWith (Γ : UnorderedProgram) (ty elem : LMonoTy → LMonoTy) (null : Expr)
+    (wrap : Expr → Expr := id) (unwrap : Expr → Expr := id) (unwrapSafe : Expr → Expr := unwrap) :
+    UnorderedProgram :=
   let g := collapseExpr Γ null wrap unwrap unwrapSafe
   let p := { Γ with
     globalInit := Γ.globalInit.map (mapBaseCmd g id)
@@ -96,9 +98,14 @@ def run (Γ : UnorderedProgram) (refT : LMonoTy) (null : Expr) (wrap : Expr → 
         requires := pr.requires.map fun (pre : Precondition) => { pre with cond := g pre.cond }
         ensures := pr.ensures.map fun (post : Postcondition) => { post with cond := g post.cond }
         body := pr.body.map (mapBody (fun c => [mapCmdExprs g id c]) g) } }
-  let p := p.mapMonoTys (collapseTy Γ refT)
+  let p := p.mapMonoTys ty elem
   { p with
     datatypes := p.datatypes.filter fun d => !(d.name == nullableName && d.typeArgs.isEmpty) }
+
+/-- The rewriting (`runWith`) with the type map `collapseTy`, on every type. -/
+def run (Γ : UnorderedProgram) (refT : LMonoTy) (null : Expr) (wrap : Expr → Expr := id)
+    (unwrap : Expr → Expr := id) (unwrapSafe : Expr → Expr := unwrap) : UnorderedProgram :=
+  runWith Γ (collapseTy Γ refT) (collapseTy Γ refT) null wrap unwrap unwrapSafe
 
 end -- public section
 
