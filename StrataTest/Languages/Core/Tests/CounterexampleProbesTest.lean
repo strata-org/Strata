@@ -183,7 +183,7 @@ private def cvc5Verdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := do
 
 /--
 info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'pos')]
-Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)]
 -/
 #guard_msgs in
 #eval cvc5Verdicts axiomConstrained
@@ -206,7 +206,7 @@ procedure P(y: int, out a: int)
 
 /--
 info: Core.VCGenMode.symbolic: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'pos')] probed: false
-Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed)] probed: false
+Core.VCGenMode.wp: [aPos ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] probed: false
 -/
 #guard_msgs in
 #eval verdicts axiomUnmatched
@@ -353,8 +353,8 @@ Core.VCGenMode.wp: [aOne ✅ pass] probes: [0]
 #eval prunedVerdicts prunedLinkedAxioms
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)] probes: [0]
-Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed)] probes: [0]
+info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] probes: [0]
+Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] probes: [0]
 -/
 #guard_msgs in
 #eval prunedVerdicts prunedSharedBuiltin
@@ -367,8 +367,8 @@ Core.VCGenMode.wp: probed queries quantified: [false]
 #eval probedQueryQuantified prunedSharedBuiltin
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)] probes: [0]
-Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed)] probes: [0]
+info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] probes: [0]
+Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] probes: [0]
 -/
 #guard_msgs in
 #eval prunedVerdicts prunedPartialLink
@@ -449,7 +449,8 @@ Core.VCGenMode.wp: probed queries quantified: [false]
 /-- A failure that needs the probed `g(0)`, in a program with a `distinct` declaration, which
     the replay does not read: the second check is made, and its replay does not confirm a
     counterexample that may violate a program-level fact (`VCResult.liftConfirmsOf`), so the
-    failure stays `❓ unknown`. With the axiom `ax` on `g(0)` instead, which the probe lets the VC
+    failure stays `❓ unknown`, with the reason of the first lift, whose replay cannot evaluate
+    the unprobed `g(0)`. With the axiom `ax` on `g(0)` instead, which the probe lets the VC
     check evaluate, the model is genuine and the failure is `❌ fail`. -/
 private def probedDistinct :=
 #strata
@@ -478,8 +479,8 @@ procedure P(out a: int)
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed)] probed: false
-Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed)] probed: false
+info: Core.VCGenMode.symbolic: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] probed: false
+Core.VCGenMode.wp: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] probed: false
 -/
 #guard_msgs in
 #eval verdicts probedDistinct .gating
@@ -596,6 +597,152 @@ info: [l_gpoly ❓ unknown (counterexample not confirmed: with the probed model,
   IO.println s!"{rs.toList.map fun (r : Core.VCResult) =>
     s!"{r.obligation.label} {r.formatOutcome} {r.probeTable.length}"}"
 
+/-- A failure past a call whose `free ensures` `h_lt` the body breaks: the first lift's replay
+    cannot evaluate the uninterpreted `g(x)`; the probed lift evaluates it and stops at `h_lt`.
+    The result reports the probed lift's reason, which names `h_lt`, in place of the
+    `cannotEvaluateExpr` (`VCResult.yieldGenericStop`, on the stop `VCResult.probedReasons`
+    returns), under each VC generator and merge mode. -/
+private def stopNoAssume :=
+#strata
+program Core;
+function g (k : int) : int;
+procedure H(a : int, out r : int)
+spec { free ensures [h_lt]: int.lt(r, 10); }
+{ r := 20; };
+procedure F(x : int)
+{
+  var y : int := g(x);
+  var r : int := 0;
+  call H(x, out r);
+  check [t]: int.gt(int.add(x, y), 0);
+};
+#end
+
+/--
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed: with the probed model, its replay stops at the assumption 'h_lt', which the counterexample breaks) some (Imperative.CexLift.UnconfirmedReason.notGenuine)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed: with the probed model, its replay stops at the assumption 'h_lt', which the counterexample breaks) some (Imperative.CexLift.UnconfirmedReason.notGenuine)]
+Core.VCGenMode.symexec (Core.MergeMode.always): [t ❓ unknown (counterexample not confirmed: with the probed model, its replay stops at the assumption 'h_lt', which the counterexample breaks) some (Imperative.CexLift.UnconfirmedReason.notGenuine)]
+Core.VCGenMode.symexec (Core.MergeMode.never): [t ❓ unknown (counterexample not confirmed: with the probed model, its replay stops at the assumption 'h_lt', which the counterexample breaks) some (Imperative.CexLift.UnconfirmedReason.notGenuine)]
+Core.VCGenMode.symexec (Core.MergeMode.pathsAbove 2): [t ❓ unknown (counterexample not confirmed: with the probed model, its replay stops at the assumption 'h_lt', which the counterexample breaks) some (Imperative.CexLift.UnconfirmedReason.notGenuine)]
+-/
+#guard_msgs in
+#eval do
+  for v in [Core.VCGenMode.symbolic, .wp, .symexec .always, .symexec .never,
+      .symexec (.pathsAbove 2)] do
+    let rs ← Core.verify stopNoAssume (options := { Core.VerifyOptions.quiet with
+      vcgen := v, celMode := .gating, solverTimeout := 60 })
+    IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
+      s!"{r.obligation.label} {r.formatOutcome} {repr r.liftUnconfirmed}"}"
+
+/-- A result for the obligation `false` whose lift reports the reason `u` with the text `d`,
+    with a work share of 100 steps. -/
+private def unconfirmed (u : Imperative.CexLift.UnconfirmedReason) (d : Option String) :
+    Core.VCResult :=
+  { obligation := { label := "t", property := .assert, assumptions := [],
+                    obligation := .boolConst default false, metadata := .empty },
+    outcome := .error (.encoding "unused"), liftStageShare := some 100,
+    liftUnconfirmed := some u, liftDemotion := d }
+
+/-- The reason fields of `r` after `VCResult.yieldGenericStop` with the probed reason and stop
+    `o`. -/
+private def yielded (r : Core.VCResult)
+    (o : Option String × Option Imperative.CexLift.UnconfirmedReason) :
+    Option String × Option Imperative.CexLift.UnconfirmedReason :=
+  let r := r.yieldGenericStop o.1 o.2
+  (r.liftDemotion, r.liftUnconfirmed)
+
+/-- A probed lift's reason and stop, which name the assumption `h_lt`. -/
+private def probedStop : Option String × Option Imperative.CexLift.UnconfirmedReason :=
+  (some ("with the probed model, its replay stops at the assumption " ++
+    "'h_lt', which the counterexample breaks"), some (.stopsAt "h_lt"))
+
+/-- The text of `cannotEvaluateExpr`. -/
+private def generic : String := "its replay cannot evaluate an expression it reaches"
+
+#guard (unconfirmed .notGenuine none).unconfirmedText .cannotEvaluateExpr == some generic
+
+/-! `VCResult.yieldGenericStop`: a lemma demotion text stays, with its `cannotEvaluateExpr`; a
+`cannotEvaluateExpr` alone gives way, to not genuine, or, when it ran out, to the work budget
+followed by the probed reason; a probed reason that is itself `cannotEvaluateExpr` leaves the
+result unchanged, and so does a CFG lift. -/
+
+#guard yielded
+    (unconfirmed .cannotEvaluateExpr (some "the lemma l as declared is not shown false"))
+    probedStop ==
+  (some "the lemma l as declared is not shown false", some .cannotEvaluateExpr)
+#guard yielded (unconfirmed .cannotEvaluateExpr (some generic)) probedStop ==
+  (none, some .notGenuine)
+#guard yielded (unconfirmed (.outOfWorkAnd .cannotEvaluateExpr)
+    (some s!"the replay ran out of its work budget (100 steps), and {generic}")) probedStop ==
+  (some ("the replay ran out of its work budget (100 steps), and with the probed model, " ++
+    "its replay stops at the assumption 'h_lt', which the counterexample breaks"),
+    some .outOfWork)
+#guard yielded (unconfirmed .cannotEvaluateExpr (some generic))
+    (some s!"with the probed model, {generic}", some .cannotEvaluateExpr) ==
+  (some generic, some .cannotEvaluateExpr)
+#guard yielded ({ unconfirmed .cannotEvaluateExpr (some generic) with
+    reconstruction := .reconstructedCFG .empty }) probedStop ==
+  (some generic, some .cannotEvaluateExpr)
+#guard yielded ({ unconfirmed (.outOfWorkAnd .cannotEvaluateExpr)
+    (some s!"the replay ran out of its work budget (100 steps), and {generic}") with
+    reconstruction := .reconstructedCFG .empty }) probedStop ==
+  (some s!"the replay ran out of its work budget (100 steps), and {generic}",
+    some (.outOfWorkAnd .cannotEvaluateExpr))
+
+/-- A probed lift that runs out of its work budget and stops at an expression it cannot
+    evaluate, with its own work share and its reason's text (`VCResult.unconfirmedText`): the
+    work budget, then the text of `cannotEvaluateExpr`. -/
+private def probedGenericBudget : Core.VCResult :=
+  let r := unconfirmed (.outOfWorkAnd .cannotEvaluateExpr) none
+  { r with liftDemotion := r.unconfirmedText (.outOfWorkAnd .cannotEvaluateExpr) }
+
+/-! `VCResult.probedReasons` gives the work budget, the text of `cannotEvaluateExpr` as the
+probed model's, and the stop `cannotEvaluateExpr` for that lift, so that a result whose stop is
+`cannotEvaluateExpr` keeps it. -/
+
+#guard probedGenericBudget.liftDemotion ==
+  some s!"the replay ran out of its work budget (100 steps), and {generic}"
+#guard probedGenericBudget.probedReasons ==
+  (some "the replay ran out of its work budget (100 steps)",
+    some s!"with the probed model, {generic}", some .cannotEvaluateExpr)
+#guard yielded (unconfirmed .cannotEvaluateExpr (some generic))
+    probedGenericBudget.probedReasons.2 ==
+  (some generic, some .cannotEvaluateExpr)
+
+/-- A probed lift that runs out of its work budget and stops at an expression it cannot
+    evaluate, whose demotion is the work budget alone (as a CFG lift gives it when its model run
+    leaves no step). -/
+private def probedBudget : Core.VCResult :=
+  unconfirmed (.outOfWorkAnd .cannotEvaluateExpr)
+    (some "the replay ran out of its work budget (100 steps)")
+
+/-! `VCResult.probedReasons` gives that lift the work budget and no other reason, so that a
+result whose stop is `cannotEvaluateExpr` keeps it. A probed demotion that is the work budget
+with another step count is kept as the probed model's. -/
+
+#guard probedBudget.probedReasons ==
+  (some "the replay ran out of its work budget (100 steps)", none, none)
+#guard yielded (unconfirmed .cannotEvaluateExpr (some generic))
+    probedBudget.probedReasons.2 ==
+  (some generic, some .cannotEvaluateExpr)
+#guard (unconfirmed .outOfWork
+    (some "the replay ran out of its work budget (37 steps)")).probedReasons ==
+  (some "the replay ran out of its work budget (100 steps)",
+    some "with the probed model, the replay ran out of its work budget (37 steps)", none)
+
+/-- A probed lift that stops at an expression it cannot evaluate, whose demotion is a lemma's
+    text. -/
+private def probedLemma : Core.VCResult :=
+  unconfirmed .cannotEvaluateExpr (some "the lemma l as declared is not shown false")
+
+/-! `VCResult.probedReasons` gives that lift the lemma's text as the probed model's, with no
+stop, so that a result whose only reason is the text of `cannotEvaluateExpr` gives way to it. -/
+
+#guard probedLemma.probedReasons ==
+  (none, some "with the probed model, the lemma l as declared is not shown false", none)
+#guard yielded (unconfirmed .cannotEvaluateExpr (some generic)) probedLemma.probedReasons.2 ==
+  (none, some .notGenuine)
+
 /-- A parameter named like a probe constant: it is reported in the model, and no probe constant
     takes its name. -/
 private def probeNamedParam :=
@@ -694,8 +841,8 @@ private def failedRequeryVerdicts (pgm : StrataDDM.SourcedProgram) : IO Unit := 
       s!"{r.obligation.label} {r.formatOutcome}"} warnings: {warnings.size}"
 
 /--
-info: 1: [aOne ❓ unknown (counterexample not confirmed), bOne ❓ unknown (counterexample not confirmed)] warnings: 2
-2: [aOne ❓ unknown (counterexample not confirmed), bOne ❓ unknown (counterexample not confirmed)] warnings: 2
+info: 1: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), bOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] warnings: 2
+2: [aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), bOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)] warnings: 2
 -/
 #guard_msgs in
 #eval failedRequeryVerdicts twoProbed
@@ -958,7 +1105,7 @@ aOne probed: true timeout over 2: true
     evaluates that the extracted obligation no longer holds is a follow-up. -/
 
 /--
-info: [aOne ❌ fail, bOne ❓ unknown (counterexample not confirmed)]
+info: [aOne ❌ fail, bOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)]
 -/
 #guard_msgs in
 #eval do
@@ -1050,7 +1197,7 @@ private def withStub (stub : Core.VCResult → Core.ProbeRequery) : IO Unit := d
 private def noProbe (_ : Core.VCResult) : Core.ProbeRequery := fun _ _ _ => pure none
 
 /--
-info: aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+info: aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) noProbes: true model: [x@1]
 -/
 #guard_msgs in
 #eval withStub noProbe
@@ -1058,7 +1205,7 @@ info: aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1
 -- A forced `unsat`.
 /--
 info: with the probed check: ❓ unknown passes: false table: false
-aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) noProbes: true model: [x@1]
 -/
 #guard_msgs in
 #eval withStub (forcedStub .unsat)
@@ -1066,7 +1213,7 @@ aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
 -- A forced `unknown` without a model.
 /--
 info: with the probed check: ❓ unknown passes: false table: false
-aOne ❓ unknown (counterexample not confirmed) noProbes: true model: [x@1]
+aOne ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) noProbes: true model: [x@1]
 -/
 #guard_msgs in
 #eval withStub (forcedStub (.unknown none))

@@ -55,7 +55,7 @@ building blocks `forkBranch_tracks`, `resolveGuard_tracks`, `baseCmd_tracks`, `c
 and the definitions their statements mention (`mixStore`, `absStoreV`,
 `IEnv.absV`, `StoreDenotesV`, `StoreTypedV`, `StoreAnnGround`, `StoreOK`, `ExprOK`, `CmdOK`,
 `CommandOK`, `TypesOK`, `VBelow`, `DefsWF`, `SortedIn`, `PathWF`,
-`ObMatches`, `EvsMatch`, `OblSorted`, `SortedTerm`, `OblDataBelow`, `extendV`,
+`ObMatches`, `EvsMatch`, `OblSorted`, `SortedTerm`, `OblDataBelow`, `OblVars`, `extendV`,
 `ExplorerFactoryOK`, `Factory.KeepsAnnGround`). The start of a run is in
 `PathExplorer/RefSimStart`. `StoreTypedV` is public but
 not exposed, since its body reads the non-public `Lambda.Env.StepWF`; for the same reason
@@ -102,8 +102,8 @@ other lemmas are private; `import all` of this module reaches them.
   condition is not true (the escape case).
 * `absStoreV_project`, `storeOK_project`: leaving a block projects a tracked store through its
   parent; the semantic store is projected alike and the store stays tracked.
-* `OblDataBelow`, `EvsMatch.append`, `EvsMatch.agree`, `evsMatch_last`, `VBelow.mono`: facts
-  for running a step lemma along a path.
+* `OblDataBelow`, `OblVars`, `EvsMatch.append`, `EvsMatch.congr`, `EvsMatch.agree`,
+  `evsMatch_last`, `VBelow.mono`: facts for running a step lemma along a path.
 * `forkBranch_tracks`: at a branch whose recorded guard has a Boolean value under the path's
   model, some outcome takes that branch and keeps the path condition true under the model.
 -/
@@ -605,19 +605,6 @@ private theorem storeDenotesV_agree {M : ModeledFactory CoreLParams} {V V' : Val
 
 /-! ## Branches -/
 
-/-- A guard whose value under `M` and `V` is `false` has a true negation (`negate`). -/
-private theorem denTrue_negate_of_false {M : ModeledFactory CoreLParams} {V : ValStore CoreLParams}
-    {g : Expression.Expr} (hg : g.denoteEval M V = some (SemValue.ofBool M.model.tcInterp false)) :
-    DenTrue M V (negate g) := by
-  unfold DenTrue negate
-  refine (LExpr.denoteEval_ite_iff (T := CoreLParams)).mpr ⟨false,
-    SemValue.ofBool M.model.tcInterp false, SemValue.ofBool M.model.tcInterp true, hg, ?_, ?_,
-    rfl, rfl⟩
-  · show (LExpr.const valueLoc (.boolConst false) : Expression.Expr).denoteEval M V = _
-    exact LExpr.denoteEval_boolConst (T := CoreLParams)
-  · show (LExpr.const valueLoc (.boolConst true) : Expression.Expr).denoteEval M V = _
-    exact LExpr.denoteEval_boolConst (T := CoreLParams)
-
 /-- A condition the path condition refutes (`pcRefutes`) is false where the path condition holds
     under `M` and `V`. -/
 private theorem not_denTrue_of_refutes {M : ModeledFactory CoreLParams} {V : ValStore CoreLParams}
@@ -788,7 +775,7 @@ theorem forkBranch_tracks {M : ModeledFactory CoreLParams} {V : ValStore CoreLPa
         refine ⟨_, hm, rfl, ?_, hshape _ hm⟩
         intro p hp
         rcases List.mem_cons.mp hp with rfl | hp
-        · exact denTrue_negate_of_false hg
+        · exact denTrue_negate_iff.2 hg
         · exact hpc p hp
       · have hm : ((.ok true, { st with pc := (lt, r, #[]) :: st.pc }) :
             Out Bool × PathState) ∈ forkBranch c F σ g cfg st := by rw [he]; simp
@@ -2392,59 +2379,84 @@ private theorem EvsMatch.append {M : ModeledFactory CoreLParams} {V : ValStore C
 @[expose] def OblDataBelow (pre : String) (n : Nat) (o : Obl) : Prop :=
   SymsBelow pre n o.cond ∧ (∀ p ∈ o.pc, SymsBelow pre n p.2.1) ∧ DefsBelow pre n o.defs
 
-/-- Two models that agree on the symbols below `n` match obligations whose data is below `n`
-    (`OblDataBelow`) with events alike. -/
-private theorem EvsMatch.agree {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams}
-    {pre : String} {n : Nat} (h : ∀ x, SymBelow pre n x → V' x = V x) :
-    ∀ {os : List Obl} {evs : Trace Expression}, (∀ o ∈ os, OblDataBelow pre n o) →
+/-- The annotated names the data of the obligation `o` mentions: the free variables of its
+    condition, of its path condition's entries, and of its definitions' symbols and values
+    (`OblOccurs` plus the definitions' symbols). -/
+@[expose] def OblVars (o : Obl) (p : CoreIdent × Option LMonoTy) : Prop :=
+  p ∈ o.cond.freeVars ∨ (∃ q ∈ o.pc, p ∈ q.2.1.freeVars) ∨
+    ∃ d ∈ o.defs, p ∈ d.sym.freeVars ∨ p ∈ d.value.freeVars
+
+/-- Two models that agree on the names an obligation mentions (`OblVars`) match it with an
+    event alike. -/
+private theorem ObMatches.congr {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams}
+    {o : Obl} {ev : Event Expression} (h : ∀ p, OblVars o p → V' p.1 = V p.1)
+    (hm : ObMatches M V o ev) : ObMatches M V' o ev := by
+  have hden : ∀ e : Expression.Expr, (∀ p ∈ e.freeVars, OblVars o p) →
+      e.denoteEval M V' = e.denoteEval M V :=
+    fun e he => LExpr.denoteEval_congr e fun x ty hx => h _ (he _ hx)
+  have hsort : ∀ e : Expression.Expr, (∀ p ∈ e.freeVars, OblVars o p) →
+      SortedTerm M V e → SortedTerm M V' e := fun e he hs x ty hx => by
+    obtain ⟨s, w, h1, h2, h3, h4⟩ := hs x ty hx
+    exact ⟨s, w, h1, (h _ (he _ hx)).trans h2, h3, h4⟩
+  have hc : ∀ p ∈ o.cond.freeVars, OblVars o p := fun _ hp => .inl hp
+  have hp : ∀ q ∈ o.pc, ∀ p ∈ q.2.1.freeVars, OblVars o p :=
+    fun q hq _ hp => .inr (.inl ⟨q, hq, hp⟩)
+  have hds : ∀ d ∈ o.defs, ∀ p ∈ d.sym.freeVars, OblVars o p :=
+    fun d hd _ hp => .inr (.inr ⟨d, hd, .inl hp⟩)
+  have hdv : ∀ d ∈ o.defs, ∀ p ∈ d.value.freeVars, OblVars o p :=
+    fun d hd _ hp => .inr (.inr ⟨d, hd, .inr hp⟩)
+  cases ev with
+  | assert a | check a | cover a =>
+    simp only [ObMatches] at hm ⊢
+    obtain ⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩ := hm
+    refine ⟨hf, hk, hl, hmd, fun q hq => (hden _ (hp q hq)).trans (hpc q hq), fun d hd => ?_,
+      ⟨hsort _ hc hsc, fun q hq => hsort _ (hp q hq) (hsp q hq),
+        fun d hd => ⟨hsort _ (hds d hd) (hsd d hd).1, hsort _ (hdv d hd) (hsd d hd).2⟩⟩,
+      (hden _ hc).trans hcd⟩
+    obtain ⟨w, h1, h2⟩ := hdf d hd
+    exact ⟨w, (hden _ (hdv d hd)).trans h1, (hden _ (hds d hd)).trans h2⟩
+  | assume a => exact hm.elim
+
+/-- Two models that agree on the names each obligation of `os` mentions (`OblVars`) match
+    `os` with events alike. -/
+private theorem EvsMatch.congr {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams} :
+    ∀ {os : List Obl} {evs : Trace Expression},
+      (∀ o ∈ os, ∀ p, OblVars o p → V' p.1 = V p.1) →
       EvsMatch M V os evs → EvsMatch M V' os evs
   | [], [], _, _ => trivial
-  | os, .assume a :: evs, hb, hm => by
+  | os, .assume a :: evs, h, hm => by
     simp only [EvsMatch] at hm ⊢
-    exact ⟨hm.1, EvsMatch.agree h hb hm.2⟩
-  | o :: os, .assert a :: evs, hb, hm => by
-    simp only [EvsMatch, ObMatches] at hm ⊢
-    obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
-    obtain ⟨⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩, hrest⟩ := hm
-    refine ⟨⟨hf, hk, hl, hmd, ?_, ?_, ⟨hsc.agree hc h, fun p hp' => (hsp p hp').agree (hp p hp') h,
-        fun d hd' => ⟨(hsd d hd').1.agree (hd d hd').1 h, (hsd d hd').2.agree (hd d hd').2 h⟩⟩, ?_⟩,
-      EvsMatch.agree h (fun o' ho' => hb o' (List.mem_cons_of_mem _ ho')) hrest⟩
-    · intro p hp'; rw [denoteEval_agree_below (hp p hp') h]; exact hpc p hp'
-    · intro d hd'
-      obtain ⟨w, h1, h2⟩ := hdf d hd'
-      exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
-        (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
-    · rw [denoteEval_agree_below hc h]; exact hcd
-  | o :: os, .check a :: evs, hb, hm => by
-    simp only [EvsMatch, ObMatches] at hm ⊢
-    obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
-    obtain ⟨⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩, hrest⟩ := hm
-    refine ⟨⟨hf, hk, hl, hmd, ?_, ?_, ⟨hsc.agree hc h, fun p hp' => (hsp p hp').agree (hp p hp') h,
-        fun d hd' => ⟨(hsd d hd').1.agree (hd d hd').1 h, (hsd d hd').2.agree (hd d hd').2 h⟩⟩, ?_⟩,
-      EvsMatch.agree h (fun o' ho' => hb o' (List.mem_cons_of_mem _ ho')) hrest⟩
-    · intro p hp'; rw [denoteEval_agree_below (hp p hp') h]; exact hpc p hp'
-    · intro d hd'
-      obtain ⟨w, h1, h2⟩ := hdf d hd'
-      exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
-        (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
-    · rw [denoteEval_agree_below hc h]; exact hcd
-  | o :: os, .cover a :: evs, hb, hm => by
-    simp only [EvsMatch, ObMatches] at hm ⊢
-    obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
-    obtain ⟨⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩, hrest⟩ := hm
-    refine ⟨⟨hf, hk, hl, hmd, ?_, ?_, ⟨hsc.agree hc h, fun p hp' => (hsp p hp').agree (hp p hp') h,
-        fun d hd' => ⟨(hsd d hd').1.agree (hd d hd').1 h, (hsd d hd').2.agree (hd d hd').2 h⟩⟩, ?_⟩,
-      EvsMatch.agree h (fun o' ho' => hb o' (List.mem_cons_of_mem _ ho')) hrest⟩
-    · intro p hp'; rw [denoteEval_agree_below (hp p hp') h]; exact hpc p hp'
-    · intro d hd'
-      obtain ⟨w, h1, h2⟩ := hdf d hd'
-      exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
-        (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
-    · rw [denoteEval_agree_below hc h]; exact hcd
+    exact ⟨hm.1, EvsMatch.congr h hm.2⟩
+  | o :: os, .assert a :: evs, h, hm => by
+    simp only [EvsMatch] at hm ⊢
+    exact ⟨hm.1.congr (h o List.mem_cons_self),
+      EvsMatch.congr (fun o' ho' => h o' (List.mem_cons_of_mem _ ho')) hm.2⟩
+  | o :: os, .check a :: evs, h, hm => by
+    simp only [EvsMatch] at hm ⊢
+    exact ⟨hm.1.congr (h o List.mem_cons_self),
+      EvsMatch.congr (fun o' ho' => h o' (List.mem_cons_of_mem _ ho')) hm.2⟩
+  | o :: os, .cover a :: evs, h, hm => by
+    simp only [EvsMatch] at hm ⊢
+    exact ⟨hm.1.congr (h o List.mem_cons_self),
+      EvsMatch.congr (fun o' ho' => h o' (List.mem_cons_of_mem _ ho')) hm.2⟩
   | [], .assert _ :: _, _, hm => by simp [EvsMatch] at hm
   | [], .check _ :: _, _, hm => by simp [EvsMatch] at hm
   | [], .cover _ :: _, _, hm => by simp [EvsMatch] at hm
   | _ :: _, [], _, hm => by simp [EvsMatch] at hm
+
+/-- Two models that agree on the symbols below `n` match obligations whose data is below `n`
+    (`OblDataBelow`) with events alike. -/
+private theorem EvsMatch.agree {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams}
+    {pre : String} {n : Nat} (h : ∀ x, SymBelow pre n x → V' x = V x) {os : List Obl}
+    {evs : Trace Expression} (hb : ∀ o ∈ os, OblDataBelow pre n o)
+    (hm : EvsMatch M V os evs) : EvsMatch M V' os evs :=
+  EvsMatch.congr (fun o ho p hp => h p.1 (by
+    obtain ⟨hc, hpc, hd⟩ := hb o ho
+    rcases hp with hp | ⟨q, hq, hp⟩ | ⟨d, hd', hp | hp⟩
+    · exact hc p hp
+    · exact hpc q hq p hp
+    · exact (hd d hd').1 p hp
+    · exact (hd d hd').2 p hp)) hm
 
 /-- The model binds only symbols below a larger counter too. -/
 private theorem VBelow.mono {M : ModeledFactory CoreLParams} {pre : String} {n m : Nat}

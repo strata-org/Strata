@@ -1017,7 +1017,7 @@ bad ❓ unknown
 the same, with celMode := .gating:
 keeper_terminates_0 ❌ fail
 keeper_terminates_1 ❌ fail
-bad ❓ unknown (counterexample not confirmed)
+bad ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -1205,7 +1205,7 @@ bad ❓ unknown
 the same, with celMode := .gating:
 $__mono#f#int_terminates_0 ❌ fail
 $__mono#f#int_terminates_1 ❌ fail
-bad ❓ unknown (counterexample not confirmed)
+bad ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches)
 -/
 #guard_msgs in
 #eval show IO Unit from do

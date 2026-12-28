@@ -33,15 +33,12 @@ it (`PassiveVC.verifyStmts`): the declarations of the parameters and of the in-o
 `old` snapshots, then the body wrapped in its contract. This module relates its runs to the
 explorer's runs of `q` and to runs of `q`'s obligation procedure.
 
-Key result: `verifyStmts_claim`: a run of `verifyStmts` from the empty store that claims a
-failure (`WP.ClaimK`) has a reach (`BigStep.BReach`) of the obligation procedure's body from the
-empty store claiming the same failure, up to metadata. On the way (privately): a run of
-`verifyStmts` runs the declarations, emitting nothing, then the wrapped body
+A run of `verifyStmts` runs the declarations, emitting nothing, then the wrapped body
 (`contractWrapped_eq`) from an environment that binds the parameters and the snapshots, which
-from the empty store is the explorer's entry configuration (`structuredEntryConfig`); and a run
-of the wrapped body that claims a failure has such a reach.
+from the empty store is the explorer's entry configuration (`structuredEntryConfig`; private
+`verifyStmts_run`).
 
-Also key, and shared by every body shape: `decls_entry`, the declarations of `verifyStmts` from
+Key results, shared by every body shape: `decls_entry`, the declarations of `verifyStmts` from
 the empty store end in an entry store; `FailureMatched`, a failure of a trace is matched in the
 explorer's tree; and `claim_of_matched`, a matched failure has a reach of the obligation
 procedure's body claiming it.
@@ -257,8 +254,8 @@ private theorem checkMd_ext (o : Obl) : ∃ ext, checkMd o = o.md ++ ext := by
     exact ⟨_, rfl⟩
 
 /-- A failure of `trace`, a trace over `F`, is matched in the tree `N` under `Mx`: whenever
-    `trace` is events whose assumptions hold, read under `Mx`, then a check, some obligation on the
-    way to some node of `N` matches the check, read under `Mx`, under some values of its symbols
+    `trace` is events whose assumptions hold, read under `Mx`, then a check, some obligation of
+    some node of `N` matches the check, read under `Mx`, under some values of its symbols
     (`ObMatches`). -/
 @[expose] def FailureMatched (F Mx : Expression.Factory) (N : Array Node)
     (trace : Trace Expression) : Prop :=
@@ -266,11 +263,12 @@ private theorem checkMd_ext (o : Obl) : ∃ ext, checkMd o = o.md ++ ext := by
     Trace.AssumptionsHold Expression (BigStep.evalInterp (P := Expression)) ()
       (evs0.map (Event.mapFactory (swapFactory F Mx))) →
     (∀ a, Event.mapFactory (swapFactory F Mx) ev ≠ .assume a) →
-    ∃ i, ∃ o ∈ chainObls N i, ∃ V, ObMatches Mx V o (Event.mapFactory (swapFactory F Mx) ev)
+    ∃ (j : Nat) (n : Node), N[j]? = some n ∧ ∃ o ∈ n.obls.toList, ∃ V,
+      ObMatches Mx V o (Event.mapFactory (swapFactory F Mx) ev)
 
 /-- **A matched failure has a reach of the obligation procedure claiming it, up to metadata.**
     For a factory `Mx` that evaluates as `F`, the tree `N` with its obligations' metadata extended
-    by `mark` into `r'`, shaped without merged continuations and scoped for the names `D`, and a
+    by `mark` into `r'`, shaped and scoped for the names `D`, and a
     trace over `F` that claims a failure of `t` at a check of kind `k` (`WP.ClaimK`) and whose
     failure is matched in `N` under `Mx` (`FailureMatched`): the obligation procedure's body has a
     reach from the empty store over `Mx` claiming a failure of `t` with its metadata followed by
@@ -283,7 +281,6 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
     (hmark : ∀ l md, ∃ ext, mark l md = md ++ ext)
     {D : CoreIdent → Prop} [DecidablePred D]
     (hshape : TreeShaped r'.nodes)
-    (hnocont : NoCont r'.nodes)
     (hscoped : ∀ Y, IsTreePoint r'.nodes Y → PtScoped D Y)
     (hcond : ∀ (i : Nat) (n : Node), r'.nodes[i]? = some n →
       ∀ o ∈ n.obls.toList, ∀ x ty, (x, ty) ∈ o.cond.freeVars → D x →
@@ -317,8 +314,7 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
       (evs0.map (Event.mapFactory (swapFactory F Mx))) :=
     (Trace.AssumptionsHold.mapFactory_iff fun e _ =>
       (evalInterp_holds_mapFactory hφ e.condition).symm).1 hA
-  obtain ⟨i, o, ho, V, hmo⟩ := hm evs0 ev rfl hA' hevM
-  obtain ⟨j, n, hj, hon⟩ := mem_chainObls i o ho
+  obtain ⟨j, n, hj, o, hon, V, hmo⟩ := hm evs0 ev rfl hA' hevM
   have hj' : r'.nodes[j]? = some { n with obls := n.obls.map fun o =>
       { o with md := mark o.label o.md } } := by
     rw [hr', Array.getElem?_map, hj]; rfl
@@ -336,7 +332,7 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
     obtain ⟨-, hk, hl, hmd, hpc, hdf, hso, hce⟩ := hmo
     obtain ⟨hfl, hfm, -, hfe⟩ := hf
     have hk' : o'.kind = .assert := hk
-    obtain ⟨tr, hreach, hclaim⟩ := oblProc_check_run hshape hnocont hscoped hcond hwfv hdecls
+    obtain ⟨tr, hreach, hclaim⟩ := oblProc_check_run hshape hscoped hcond hwfv hdecls
       hdeclsOK hax j _ hj' o' ho' V hso hpc hdf (by
         rw [hk']
         show o.cond.denoteEval Mx V = some (HasBool.ffVal Mx)
@@ -359,7 +355,7 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
     obtain ⟨-, hk, hl, hmd, hpc, hdf, hso, hce⟩ := hmo
     obtain ⟨hfl, hfm, -, hfe⟩ := hf
     have hk' : o'.kind = .cover := hk
-    obtain ⟨tr, hreach, hclaim⟩ := oblProc_check_run hshape hnocont hscoped hcond hwfv hdecls
+    obtain ⟨tr, hreach, hclaim⟩ := oblProc_check_run hshape hscoped hcond hwfv hdecls
       hdeclsOK hax j _ hj' o' ho' V hso hpc hdf (by
         rw [hk']
         show o.cond.denoteEval Mx V = some (HasBool.ttVal Mx)
@@ -377,147 +373,6 @@ theorem claim_of_matched {F Mx : Expression.Factory} (hMx : SameEval F Mx)
       simp_all [EventArg.mapFactory]
     rw [hid]
     rwa [hk', show (OblKind.cover == OblKind.cover) = true from rfl] at hclaim
-
-/-- **A failing check of a run of a procedure's wrapped body has a matching obligation.** For a
-    procedure `p` with a structured body, typed as `PassiveVC.StructuredPre` asks, entry values
-    `ent` of `F` of the formals' types and a factory `Mx` that evaluates as `F`: the events of a run
-    of the procedure's entry configuration (`structuredEntryConfig`) are over `F`, and its failure
-    is matched under `Mx` (`FailureMatched`) in the tree of the explorer's run over `Mx`. -/
-private theorem structured_proc_matched {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel : Nat)
-    (p : Procedure) (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String)
-    (tag : String) {body : List Statement} {opq : Bool}
-    (hb : p.body = .structured body opq) {π : String → Option Procedure}
-    (hwt : Statements.WellTyped (fun _ => none)
-      (PassiveVC.typeOldSnapshots (PassiveVC.verifyStmts p body)))
-    (hsnap : PassiveVC.typeOldSnapshots body = body)
-    (hag : Block.allSubstmts stmtAnnGround (p.contractWrapped body) = true)
-    (hwf : ProcFormalsOK p)
-    {F : Expression.Factory} {ent : CoreIdent → SemValue}
-    (hent : EntryValuesOK F p ent)
-    {Mx : Expression.Factory} (hMx : SameEval F Mx)
-    (hF : ExplorerFactoryOK Mx.factory) {free : Bool} (hfree : ProcNamesFree free p)
-    (hops : Block.allSubstmts (stmtOpsOK Mx.factory) (p.contractWrapped body) = true)
-    (hc : (exploreProcWith cfg maxSteps runFuel Mx.factory p cl start? extraNames tag
-      (pol := .never) (procNamesFree := free)).result.completeness = .complete)
-    {trace : Trace Expression} {c : Config Expression Command}
-    (hrun : StepStmtStarE Expression (EvalCommandE π)
-      (structuredEntryConfig F p body ent) trace c) :
-    (∀ e ∈ trace, e.condition.factory = F) ∧ FailureMatched F Mx
-      (exploreProcWith cfg maxSteps runFuel Mx.factory p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes trace := by
-  refine ⟨starE_events_factory (fac := fun ev => ev.condition.factory)
-    (fun h => EvalCmdExtE.events_factory h) hrun, fun evs0 ev htr hA' hevM => ?_⟩
-  subst htr
-  have hφ := hMx.preserves
-  have hrun2 := StepStmtStarE.mapFactory hφ (fun _ _ _ _ _ h => EvalCmdExtE.mapFactory hφ h) hrun
-  rw [show (structuredEntryConfig F p body ent).mapFactory (swapFactory F Mx) =
-      structuredEntryConfig Mx p body ent by
-    simp [structuredEntryConfig, Config.mapFactory, Env.mapFactory],
-    List.map_append, List.map_singleton] at hrun2
-  exact structured_proc_failure_matched cfg maxSteps runFuel Mx p cl
-    start? extraNames tag hb hwt hsnap hwf hF hfree
-    (fun x hx => ⟨(hent x hx).1.trans hMx.tc, (hent x hx).2⟩)
-    (wrapped_textOK hfree hb hag hops)
-    hrun2 hc rfl hA' hevM
-
-/-- **A failing check of a run of `verifyStmts` has a matching obligation.** As
-    `structured_proc_matched`, for a run of the statements checking `p`'s body against its contract
-    (`PassiveVC.verifyStmts`) from the empty store under the factory `F`, given distinct snapshot
-    names, none a parameter's name: past the declarations, the store is the entry store of the
-    values they bind the formals to. -/
-private theorem verifyStmts_matched {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel : Nat)
-    (p : Procedure) (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String)
-    (tag : String) {body : List Statement} {opq : Bool}
-    (hb : p.body = .structured body opq) {π : String → Option Procedure}
-    (hwt : Statements.WellTyped (fun _ => none)
-      (PassiveVC.typeOldSnapshots (PassiveVC.verifyStmts p body)))
-    (hsnap : PassiveVC.typeOldSnapshots body = body)
-    (hag : Block.allSubstmts stmtAnnGround (p.contractWrapped body) = true)
-    (hwf : ProcFormalsOK p)
-    {F : Expression.Factory}
-    (hnd : (p.header.getInoutParams.toList.map fun q => CoreIdent.mkOld q.1.name).Nodup)
-    (hdis : ∀ q ∈ p.header.getInoutParams.toList, ∀ q' ∈ p.header.getInoutParams.toList,
-      CoreIdent.mkOld q.1.name ≠ q'.1)
-    {Mx : Expression.Factory} (hMx : SameEval F Mx)
-    (hF : ExplorerFactoryOK Mx.factory) {free : Bool} (hfree : ProcNamesFree free p)
-    (hops : Block.allSubstmts (stmtOpsOK Mx.factory) (p.contractWrapped body) = true)
-    (hc : (exploreProcWith cfg maxSteps runFuel Mx.factory p cl start? extraNames tag
-      (pol := .never) (procNamesFree := free)).result.completeness = .complete)
-    {trace : Trace Expression} {c : Config Expression Command}
-    (hrun : StepStmtStarE Expression (EvalCommandE π)
-      (.stmts (PassiveVC.verifyStmts p body) { store := fun _ => none, factory := F }) trace c) :
-    (∀ e ∈ trace, e.condition.factory = F) ∧ FailureMatched F Mx
-      (exploreProcWith cfg maxSteps runFuel Mx.factory p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes trace := by
-  rcases verifyStmts_run hrun with hnil | ⟨ρ₁, h1, cw, hw⟩
-  · subst hnil
-    exact ⟨fun _ h => by simp at h, fun evs0 ev h => absurd h.symm (by simp)⟩
-  obtain ⟨ent, hent, hρ₁⟩ := decls_entry hwf hnd hdis h1
-  have hw2 : StepStmtStarE Expression (EvalCommandE π) (structuredEntryConfig F p body ent)
-      trace cw := by
-    unfold structuredEntryConfig
-    rw [← hρ₁]; exact hw
-  exact structured_proc_matched cfg maxSteps runFuel p cl start? extraNames tag hb hwt hsnap hag
-    hwf hent hMx hF hfree hops hc hw2
-
-/-- **A failing check of a run of `verifyStmts` has a reach of the obligation procedure claiming
-    the same failure, up to metadata.** For a run of the statements checking `p`'s body against its
-    contract (`PassiveVC.verifyStmts`) from the empty store under the factory `F`, with `p` as
-    `verifyStmts_matched` asks, and the explorer's run over `Mx` with its obligations' metadata
-    extended by `mark` into `r'`, whose tree is shaped without merged continuations and scoped for
-    the names `D`: a run that claims a failure of `t` at a check of kind `k` (`WP.ClaimK`) has a
-    reach of the obligation procedure's body from the empty store over `Mx` claiming a failure of
-    `t` with its metadata followed by some entries, at the check of one of `r'`'s obligations. -/
-theorem verifyStmts_claim {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel : Nat)
-    (p : Procedure) (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String)
-    (tag : String) {body : List Statement} {opq : Bool}
-    (hb : p.body = .structured body opq) {π : String → Option Procedure}
-    (hwt : Statements.WellTyped (fun _ => none)
-      (PassiveVC.typeOldSnapshots (PassiveVC.verifyStmts p body)))
-    (hsnap : PassiveVC.typeOldSnapshots body = body)
-    (hag : Block.allSubstmts stmtAnnGround (p.contractWrapped body) = true)
-    (hwf : ProcFormalsOK p)
-    {F : Expression.Factory}
-    (hnd : (p.header.getInoutParams.toList.map fun q => CoreIdent.mkOld q.1.name).Nodup)
-    (hdis : ∀ q ∈ p.header.getInoutParams.toList, ∀ q' ∈ p.header.getInoutParams.toList,
-      CoreIdent.mkOld q.1.name ≠ q'.1)
-    {Mx : Expression.Factory} (hMx : SameEval F Mx)
-    (hF : ExplorerFactoryOK Mx.factory) {free : Bool} (hfree : ProcNamesFree free p)
-    (hops : Block.allSubstmts (stmtOpsOK Mx.factory) (p.contractWrapped body) = true)
-    (hc : (exploreProcWith cfg maxSteps runFuel Mx.factory p cl start? extraNames tag
-      (pol := .never) (procNamesFree := free)).result.completeness = .complete)
-    {r' : Result} {pn : String} {mark : String → MetaData Expression → MetaData Expression}
-    (hr' : r'.nodes = (exploreProcWith cfg maxSteps runFuel Mx.factory p cl start?
-      extraNames tag (pol := .never) (procNamesFree := free)).result.nodes.map fun n =>
-        { n with obls := n.obls.map fun o => { o with md := mark o.label o.md } })
-    (hmark : ∀ l md, ∃ ext, mark l md = md ++ ext)
-    {D : CoreIdent → Prop} [DecidablePred D]
-    (hshape : TreeShaped r'.nodes)
-    (hnocont : NoCont r'.nodes)
-    (hscoped : ∀ Y, IsTreePoint r'.nodes Y → PtScoped D Y)
-    (hcond : ∀ (i : Nat) (n : Node), r'.nodes[i]? = some n →
-      ∀ o ∈ n.obls.toList, ∀ x ty, (x, ty) ∈ o.cond.freeVars → D x →
-        x ∈ o.defs.filterMap Def.symName?)
-    (hwfv : WellFormedSemanticEvalVar (P := Expression) Mx)
-    {axioms : List PCEntry} {rest : List (List Statement)}
-    {vars : List (CoreIdent × LMonoTy)}
-    (hdecls : blockVarDecls pn ((axioms.map (fun (l, e, md) => Statement.assume l e md) ++
-      r'.treeStmts) :: rest).flatten = vars.map PassiveVC.obVarDecl)
-    (hdeclsOK : OblDeclsOK D Mx r' vars)
-    (hax : ∀ a ∈ axioms, ∀ σ, Expression.eval Mx σ a.2.1 = some (HasBool.ttVal Mx))
-    {trace : Trace Expression} {c : Config Expression Command}
-    (hrun : StepStmtStarE Expression (EvalCommandE π)
-      (.stmts (PassiveVC.verifyStmts p body) { store := fun _ => none, factory := F }) trace c)
-    {k : Bool} {t : AssertId Expression} {e : Expression.Expr}
-    (hclm : WP.ClaimK k t e trace) :
-    ∃ (o' : Obl) (ext : MetaData Expression) (e' : Expression.Expr) (tr : Trace Expression),
-      o' ∈ r'.obligations ∧
-      BigStep.BReach Mx (oblProcBody pn r' axioms rest) (fun _ => none) tr ∧
-      WP.ClaimK k { t with md := t.md ++ ext } e' tr := by
-  obtain ⟨hfev, hm⟩ := verifyStmts_matched cfg maxSteps runFuel p cl start? extraNames tag hb hwt
-    hsnap hag hwf hnd hdis hMx hF hfree hops hc hrun
-  exact claim_of_matched hMx hr' hmark hshape hnocont hscoped hcond hwfv hdecls hdeclsOK hax hfev
-    hm hclm
 
 end -- public section
 

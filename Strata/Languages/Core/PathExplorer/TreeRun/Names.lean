@@ -54,9 +54,18 @@ public abbrev NameSet := CoreIdent × Option LMonoTy → Prop
 /-- Every member of `n` is in `m`. -/
 @[expose] public def NameSubset (n m : NameSet) : Prop := ∀ x, n x → m x
 
-/-- The annotated names the symbols drawn in `chs` mention. -/
+/-- The choice `c` records the symbol `e`, itself or inside a merge of choices. -/
+public inductive ChoiceHas : Expression.Expr → Choice → Prop
+  | sym {e : Expression.Expr} : ChoiceHas e (.sym e)
+  | thenC {g : Expression.Expr} {ta tb : List Choice} {c : Choice} {e : Expression.Expr} :
+      c ∈ ta → ChoiceHas e c → ChoiceHas e (.merge g ta tb)
+  | elseC {g : Expression.Expr} {ta tb : List Choice} {c : Choice} {e : Expression.Expr} :
+      c ∈ tb → ChoiceHas e c → ChoiceHas e (.merge g ta tb)
+
+/-- The annotated names the symbols recorded in `chs` mention, those inside merges of choices
+    included (`ChoiceHas`). -/
 @[expose] public def ChVars (chs : List Choice) : NameSet :=
-  fun x => ∃ e, Choice.sym e ∈ chs ∧ x ∈ LExpr.freeVars e
+  fun x => ∃ e, (∃ c ∈ chs, ChoiceHas e c) ∧ x ∈ LExpr.freeVars e
 
 /-- The annotated names the symbols of `defs` mention. -/
 @[expose] public def DefVars (defs : List Def) : NameSet :=
@@ -149,6 +158,41 @@ public structure PathIn (pre : String) (B : NameSet) (st : PathState) : Prop whe
 /-- The names `st` knows. -/
 public abbrev PathKnown (B : NameSet) (st : PathState) : NameSet := KnownNames B st.choices st.defs
 
+/-- A path with no choices and no definitions knows only the names it starts from. -/
+public theorem KnownNames.nil {B : NameSet} {p : CoreIdent × Option LMonoTy}
+    (h : KnownNames B [] [] p) : B p := by
+  rcases h with h | ⟨e, ⟨_, he, -⟩, -⟩ | ⟨d, hd, -⟩
+  · exact h
+  · cases he
+  · cases hd
+
+/-- A path state with no choices and no definitions knows only the names it starts from. -/
+private theorem PathKnown.start {B : NameSet} {st : PathState} (hch : st.choices = [])
+    (hdefs : st.defs = []) {p : CoreIdent × Option LMonoTy} (h : PathKnown B st p) : B p := by
+  unfold PathKnown at h
+  rw [hch, hdefs] at h
+  exact KnownNames.nil h
+
+/-- A path state with no path condition, obligations, choices or definitions, whose memo is
+    sound and whose declared types are ground, is `PathIn` the names `B` it starts from, when
+    they are `KnownFunctional` and below its counter. -/
+public theorem PathIn.start {pre : String} {B : NameSet} {st : PathState} (hpc : st.pc = [])
+    (hseg : st.segment = []) (hch : st.choices = []) (hdefs : st.defs = [])
+    (hms : MemoSound st.memo st.defs) (hB : KnownFunctional B)
+    (hBb : ∀ p, B p → ∃ k < st.next, ∃ nm, p.1 = symIdent pre k nm)
+    (htypes : ∀ (y : CoreIdent) (τ : LMonoTy), st.types[y]? = some τ → τ.IsGround) :
+    PathIn pre B st where
+  pc p hp := by rw [hpc] at hp; cases hp
+  segment o ho := by rw [hseg] at ho; cases ho
+  defs newer d older he := by rw [hdefs] at he; cases newer <;> simp at he
+  memo := hms
+  kfun := ⟨fun x t t' h1 h2 => hB.1 x t t' (PathKnown.start hch hdefs h1)
+      (PathKnown.start hch hdefs h2),
+    fun p hp => hB.2 p (PathKnown.start hch hdefs hp)⟩
+  below p hp := hBb p (PathKnown.start hch hdefs hp)
+  types := htypes
+  defFv d hd := by rw [hdefs] at hd; cases hd
+
 /-- More choices keep `DefsIn`. -/
 private theorem DefsIn.choices {pre : String} {B : NameSet} {chs chs' : List Choice}
     {defs : List Def} (h : DefsIn pre B chs defs) (hc : ∀ x ∈ chs, x ∈ chs') :
@@ -156,7 +200,8 @@ private theorem DefsIn.choices {pre : String} {B : NameSet} {chs chs' : List Cho
   ⟨(h newer d older he).1.mono fun x hx => by
     rcases hx with hx | ⟨e, he, hv⟩ | hx
     · exact Or.inl hx
-    · exact Or.inr (Or.inl ⟨e, hc _ he, hv⟩)
+    · obtain ⟨c, hc', hce⟩ := he
+      exact Or.inr (Or.inl ⟨e, ⟨c, hc _ hc', hce⟩, hv⟩)
     · exact Or.inr (Or.inr hx), (h newer d older he).2⟩
 
 /-- Replacing subterms by symbols of definitions (`Replaced`) keeps `VarsIn` the known names
@@ -350,9 +395,9 @@ private theorem symEval_varsIn {cfg : ExploreCfg} {F : Lambda.Factory CoreLParam
 private theorem kn_mono {B : NameSet} {chs chs' : List Choice} {defs defs' : List Def}
     (hc : ∀ x ∈ chs, x ∈ chs') (hd : ∀ d ∈ defs, d ∈ defs') :
     NameSubset (KnownNames B chs defs) (KnownNames B chs' defs') := fun x hx => by
-  rcases hx with hx | ⟨e, he, hv⟩ | ⟨d, hdm, hv⟩
+  rcases hx with hx | ⟨e, ⟨c, hcm, hce⟩, hv⟩ | ⟨d, hdm, hv⟩
   · exact Or.inl hx
-  · exact Or.inr (Or.inl ⟨e, hc _ he, hv⟩)
+  · exact Or.inr (Or.inl ⟨e, ⟨c, hc _ hcm, hce⟩, hv⟩)
   · exact Or.inr (Or.inr ⟨d, hd _ hdm, hv⟩)
 
 section Known
@@ -401,18 +446,19 @@ private theorem fk_choose {Pre : NameSet → Prop} (hPre : MonoK Pre) (name : St
     st.defs) (name := name) (ty := mty) hs (hty _ hp mty hmty) fun p hp => by
       rcases hp with hp | ⟨e, he, hv⟩ | hp
       · exact Or.inl (Or.inl hp)
-      · rcases List.mem_cons.1 he with he | he
-        · cases he
+      · obtain ⟨c1, hc1, hce⟩ := he
+        rcases List.mem_cons.1 hc1 with rfl | hc1
+        · cases hce
           simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hv
           exact Or.inr hv
-        · exact Or.inl (Or.inr (Or.inl ⟨e, he, hv⟩))
+        · exact Or.inl (Or.inr (Or.inl ⟨e, ⟨c1, hc1, hce⟩, hv⟩))
       · exact Or.inl (Or.inr (Or.inr hp))
   refine ⟨⟨fun p hp => (hs.pc p hp).mono hsub, hs.segment,
     hs.defs.choices fun _ h => List.mem_cons_of_mem _ h, hs.memo, hkf, hbel, hs.types,
     hs.defFv⟩, hsub, ⟨fun p hp' => ?_, st.next, mty, name, rfl⟩, hPre _ _ hsub hkf hp⟩
   simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hp'
   subst hp'
-  exact ⟨Or.inr (Or.inl ⟨_, List.mem_cons_self .., by simp [mkSym_eq]⟩),
+  exact ⟨Or.inr (Or.inl ⟨_, ⟨_, List.mem_cons_self .., .sym⟩, by simp [mkSym_eq]⟩),
     isSymName_symIdent _ _ _⟩
 
 /-- The condition of an event mentions no name with the symbol prefix, and is evaluated on a

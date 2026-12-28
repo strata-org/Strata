@@ -19,7 +19,7 @@ import Strata.Util.DecidableEqProps
 import Strata.Util.NameProofs
 import Strata.Util.ListUtilsProps
 import Strata.DL.Imperative.CFGProps
-import Strata.Languages.Core.PathExplorer.Triple
+public import Strata.Languages.Core.PathExplorer.Triple
 import all Strata.DL.Imperative.InterpreterConfig
 import all Strata.DL.Imperative.Interpreter
 import all Strata.DL.Imperative.InterpreterCFG
@@ -43,6 +43,9 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
 * `mergeEnvs_get`, `mergeEnvs_diffs`: at a merge of two stores with one base, every variable the
   merged store binds is bound by both, and holds their value when they agree and the `if` of the
   guard over their two values when they don't; every merged value the merge reports is that `if`.
+* `mergeEnvs_pcTrue_then`, `mergeEnvs_pcTrue_else`: under a valuation that makes one branch's path
+  condition true and under which the other branch's entries denote Booleans, the merged path
+  condition is true.
 * `mergeBranches_next`: a merge's counter is at least the one it starts from.
 * `Result.mem_obligations_of_node`: an obligation of a node of a result's tree is one of the
   result's obligations.
@@ -51,6 +54,8 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
 * `nameJoinValues_spec`: naming the merged values adds their definitions `s := v`, with fresh
   symbols `s` from the run's prefix and counter, to the path's definitions, binds each named
   variable to its symbol, and leaves the path condition as it is.
+* `mergeEnvs_store_base`, `nameJoinValues_base`: a merge keeps the then-branch's base store, and
+  a join's naming keeps the store's base.
 * `mergeEnvs_memoSound`, `nameJoinValues_memoSound`: a merge and a join's naming keep the memo
   invariant (`MemoSound`): every symbol the memo records is defined on the path.
 * `nameJoinValues_meaning`: every valuation under which the path condition and the definitions
@@ -62,8 +67,9 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
 * `Polarity`: a model for the denotational semantics that the per-body coverage theorems accept
   (`polarity_locInsensitive`, `polarity_negSound`, `polarity_not_false`) and that agrees with
   the denotation on terms that denote Booleans (`polarity_iff_denTrue`, `pcHolds_polarity_iff`).
-* `DenTrue`: a condition denotes `true`; a condition and its negation never both do
-  (`denTrue_negate`), conditions equal up to source locations do alike
+* `DenTrue`: a condition denotes `true`; its negation does exactly where it denotes `false`
+  (`denTrue_negate_iff`), so a condition and its negation never both do (`denTrue_negate`),
+  conditions equal up to source locations do alike
   (`denTrue_locInsensitive`), and a literal `false` never does (`denTrue_not_false`).
 * `pcHolds_append`: a path condition with entries in front holds iff the old one and the
   entries do.
@@ -101,7 +107,13 @@ block (`mem_wrapCFG`, `wrapCFG_lookup`, `wrapCFG_lookup_entry`, `wrapCFG_lookup_
 What placing paths keeps, by one induction over `placeF` and `joinBranchesF` for every fuel
 (`placeF_keeps`, `joinBranchesF_keeps`), from what each of their cases keeps (`LoopKeeps`).
 
-A CFG step keeps the CFG it runs (`cfgShape_step_graph`).
+Every path of a run reads the base store it started from. One base command keeps every
+property of the store that binding the variable it declares and rebinding a bound one keep
+(`stepBase_keeps`). A structured step keeps `StmtBase` (`structuredShape_step_base`; every
+frame on the spine records its block's names, `IConfig.Opened`), a CFG step keeps the base
+store (`cfgShape_step_base`) and the CFG it runs (`cfgShape_step_graph`), and a merge keeps
+the then-branch's base (`mergeBranches_base`, `structuredShape_mergeBranches_base`,
+`cfgShape_mergeBranches_base`, for a body that gives a merge's store, `JoinStore`).
 -/
 
 namespace Core.SymExec
@@ -286,6 +298,16 @@ theorem cfgShape_env_joinEnv {scfg : ExploreCfg} (g : Core.DetCFG) {c : BlockCon
   | inBlock => cases h
   | terminal => cases h; rfl
 
+/-- The CFG configuration a merge continues at has the merged environment. -/
+theorem cfgShape_env_setJoinEnv {scfg : ExploreCfg} (g : Core.DetCFG) {c : BlockConfig scfg}
+    {e0 : @IEnv Expression (symLang scfg)} (h : (cfgShape scfg g).merging.joinEnv c = some e0)
+    (e : @IEnv Expression (symLang scfg)) :
+    (cfgShape scfg g).env ((cfgShape scfg g).merging.setJoinEnv c e) = e := by
+  cases c with
+  | atBlock => rfl
+  | inBlock => cases h
+  | terminal => rfl
+
 /-- The locals a merge at block `j` leaves out, given the dominators `dom` and each block's
     declared locals `decls`: those declared in a block that does not dominate `j` and in no block
     that does. -/
@@ -406,15 +428,53 @@ section BaseStore
 
 variable {scfg : ExploreCfg}
 
-/-! ## What a step keeps
+/-! ## One base store for every path
 
-A command step keeps the store's base (`IStore.base`): it only binds variables on top of it. A
-CFG step keeps the base too, and runs the CFG of the configuration it steps from
-(`cfgShape_step_graph`). -/
+Every path of a run reads the store it started from under its own writes (`IStore.base`): a
+base command keeps every store property its writes keep (`stepBase_keeps`), a step writes only
+over the base (`IStore.update`), and leaves a block through a frame that records the block's
+names (`ScopeFrame.exit_base`), as every frame the explorer opens does (`IConfig.Opened`). So a
+path invariant can carry the base store (`structuredShape_step_base`, `cfgShape_step_base`). A
+CFG step also runs the CFG of the configuration it steps from (`cfgShape_step_graph`). A merge
+keeps the then-branch's base: section *A merge keeps the base store* below. -/
 
 section Base
 
 variable {c : ExploreCfg}
+
+/-- One base command gives a store that meets `Q` when the store it starts from meets `Q`,
+    when binding the variable an initialization declares, to any value, gives a store that
+    meets `Q`, and when rebinding a variable a store binds keeps `Q`. -/
+theorem stepBase_keeps (fuel : Nat) (env : @IEnv Expression (symLang c))
+    (base : Imperative.Cmd Expression) (Q : @IStore Expression (symLang c) → Prop) :
+    letI := symLang c
+    Q env.store →
+    (∀ name ty e md v, base = .init name ty e md → Q (env.store.update name v)) →
+    (∀ σ x v w, Q σ → σ.get x = some v → Q (σ.update x w)) →
+    ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True) (stepBase c fuel env base)
+      (fun σ' _ => Q σ') := by
+  letI := symLang c
+  letI := forkEffects c (havocName base)
+  intro hrefl hinit hname
+  have hstore : ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True)
+      (stepBaseCmdStore (m := ForkM) fuel env.factory env.store base) (fun σ' _ => Q σ') :=
+    ForkM.Triple.stepBaseCmdStore fuel env.factory env.store base
+      (fun _ _ _ _ _ h _ _ _ _ => hinit _ _ _ _ _ h)
+      (fun _ _ _ h _ => (ForkM.Triple.triv _).post fun _ _ _ => hinit _ _ _ _ _ h)
+      (fun _ _ _ _ _ _ hold _ _ _ => hname _ _ _ _ hrefl hold)
+      (fun _ _ _ _ _ hold _ => (ForkM.Triple.triv _).post fun _ _ _ => hname _ _ _ _ hrefl hold)
+      fun _ _ _ _ _ => ⟨fun _ _ => ForkM.Triple.triv _, fun _ _ => hrefl⟩
+  unfold stepBase
+  refine hstore.bind fun σ' => ?_
+  dsimp only
+  split
+  · split
+    · rename_i hv
+      exact (ForkM.Triple.nameValue (Q := fun _ _ => Q σ') _ _
+        (fun _ h _ => h) (fun _ _ _ h _ _ _ => h) fun _ _ h _ _ _ => ⟨trivial, trivial, h⟩).bind
+        fun _ => ForkM.Triple.pure _ fun _ h => hname _ _ _ _ h hv
+    · exact ForkM.Triple.pure _ fun _ h => h
+  · exact ForkM.Triple.pure _ fun _ h => h
 
 /-- One base command keeps the store's base. -/
 private theorem base_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
@@ -423,86 +483,11 @@ private theorem base_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
     ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True) (stepBase c fuel env base)
       (fun σ' _ => σ'.base = env.store.base) := by
   letI := symLang c
-  letI := forkEffects c (havocName base)
-  have hch : ∀ (F : Lambda.Factory CoreLParams) (σ : RStore Expression) (ty : Expression.Ty),
-      ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True)
-        (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c (havocName base)) F σ ty)
-        (fun _ _ => True) :=
-    fun F σ ty => ForkM.Triple.choose _ F σ ty fun _ _ _ _ _ => ⟨trivial, trivial, trivial⟩
-  have hem : ∀ ev : @IEvent Expression (symLang c),
-      ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True)
-        (@InterpEffects.emit Expression (symLang c) ForkM (forkEffects c (havocName base)) ev)
-        (fun _ _ => True) := by
-    intro ev
-    cases ev with
-    | assume arg =>
-      exact (ForkM.Triple.evalCond arg fun _ _ _ _ _ => trivial).bind fun v =>
-        ForkM.Triple.assumeCond _ v _ (fun _ _ _ => trivial) fun _ _ _ =>
-          ⟨trivial, trivial, trivial⟩
-    | assert arg | check arg =>
-      exact (ForkM.Triple.evalCond arg fun _ _ _ _ _ => trivial).bind fun v =>
-        ForkM.Triple.record _ arg v fun _ _ _ _ _ _ _ _ => ⟨trivial, trivial, trivial⟩
-    | cover arg =>
-      exact (ForkM.Triple.evalCond arg fun _ _ _ _ _ => trivial).bind fun v =>
-        ForkM.Triple.record _ arg v fun _ _ _ _ _ _ _ _ => ⟨trivial, trivial, trivial⟩
-  have hstore : ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True)
-      (stepBaseCmdStore (m := ForkM) fuel env.factory env.store base)
-      (fun σ' _ => σ'.base = env.store.base) := by
-    unfold stepBaseCmdStore
-    cases base with
-    | init name ty e md =>
-      cases e with
-      | det e =>
-        dsimp only [InterpMeter.evalE_unmetered]
-        split
-        · exact ForkM.Triple.throw _
-        · split
-          · exact ForkM.Triple.throw _
-          · split
-            · exact ForkM.Triple.pure _ fun _ _ => rfl
-            · exact ForkM.Triple.throw _
-      | nondet =>
-        dsimp only
-        split
-        · exact ForkM.Triple.throw _
-        · exact (hch _ _ _).bind fun _ => ForkM.Triple.pure _ fun _ _ => rfl
-    | set name e md =>
-      cases e with
-      | det e =>
-        dsimp only [InterpMeter.evalE_unmetered]
-        split
-        · exact ForkM.Triple.throw _
-        · split
-          · exact ForkM.Triple.throw _
-          · split
-            · exact ForkM.Triple.pure _ fun _ _ => rfl
-            · exact ForkM.Triple.throw _
-      | nondet =>
-        dsimp only
-        split
-        · exact ForkM.Triple.throw _
-        · split
-          · exact ForkM.Triple.throw _
-          · refine (hch _ _ _).bind fun _ => ?_
-            split
-            · exact ForkM.Triple.pure _ fun _ _ => rfl
-            · exact ForkM.Triple.throw _
-    | assert l e md | check l e md | assume l e md | cover l e md =>
-      dsimp only
-      exact (ForkM.Triple.forM _ _ fun ev _ => hem ev).bind fun _ =>
-        ForkM.Triple.pure _ fun _ _ => rfl
-  unfold stepBase
-  refine hstore.bind fun σ' => ?_
-  dsimp only
-  split
-  · split
-    · exact (ForkM.Triple.nameValue (Q := fun _ _ => σ'.base = env.store.base) _ _
-        (fun _ h _ => h) (fun _ _ _ h _ _ _ => h) fun _ _ h _ _ _ => ⟨trivial, trivial, h⟩).bind
-        fun _ => ForkM.Triple.pure _ fun _ h => h
-    · exact ForkM.Triple.pure _ fun _ h => h
-  · exact ForkM.Triple.pure _ fun _ h => h
+  exact stepBase_keeps fuel env base (fun σ' => σ'.base = env.store.base) rfl
+    (fun _ _ _ _ _ _ => rfl) fun _ _ _ _ h _ => h
 
-/-- A command step ends at a terminal configuration with the store's base. -/
+/-- A command step gives configurations whose frames record their names (`IConfig.Opened`), with
+    the store's base. -/
 private theorem base_symStepCmd (fuel : Nat) (env : @IEnv Expression (symLang c))
     (cmd : Command) :
     ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True) (symStepCmd c fuel env cmd)
@@ -513,6 +498,65 @@ private theorem base_symStepCmd (fuel : Nat) (env : @IEnv Expression (symLang c)
   | cmd base =>
     show ForkM.Triple c _ _ _ (stepBase c fuel env base >>= fun store => pure _) _
     exact (base_stepBase fuel env base).bind fun _ => ForkM.Triple.pure _ fun _ h => ⟨trivial, h⟩
+
+/-- One `stepInterp` step from a configuration whose frames record their names gives
+    configurations whose frames do, with the same base store. -/
+private theorem base_stepInterp (fuel : Nat) (k : StmtConfig c) :
+    ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => (letI := symLang c; k.Opened))
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
+        (symStepCmd c) fuel k)
+      (fun k' _ => (letI := symLang c;
+        k'.Opened ∧ k'.getEnv.store.base = k.getEnv.store.base)) := by
+  letI := symLang c
+  induction k with
+  | stmt stmt env =>
+    cases stmt with
+    | cmd cmd =>
+      exact (base_symStepCmd fuel env cmd).conseq (fun _ _ => trivial) fun _ _ h => h
+    | block l body md => exact ForkM.Triple.pure _ fun _ _ => ⟨⟨rfl, trivial⟩, rfl⟩
+    | ite g t e md =>
+      exact (ForkM.Triple.triv _).conseq (fun _ _ => trivial) (fun _ _ h => h) |>.bind
+        fun _ => ForkM.Triple.pure _ fun _ _ => ⟨⟨rfl, trivial⟩, rfl⟩
+    | loop g m i body md =>
+      refine ((ForkM.Triple.triv _).conseq (fun _ _ => trivial) fun _ _ h => h).bind
+        fun _ => ForkM.Triple.pure _ fun _ _ => ?_
+      split
+      · exact ⟨⟨rfl, trivial⟩, rfl⟩
+      · exact ⟨trivial, rfl⟩
+    | exit l md => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+  | stmts ss env =>
+    match ss with
+    | [] => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | [s] => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | s :: s' :: rest => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+  | terminal => exact ForkM.Triple.pure _ fun _ h => ⟨h, rfl⟩
+  | exiting => exact ForkM.Triple.pure _ fun _ h => ⟨h, rfl⟩
+  | seq inner rest ih =>
+    cases inner with
+    | terminal env => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | exiting l env => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | _ => exact ih.bind fun _ => ForkM.Triple.pure _ fun _ h => h
+  | seqs inner k ih =>
+    cases inner with
+    | terminal env => cases k <;> exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | exiting l env => cases k <;> exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | _ =>
+      refine ih.bind fun i => ?_
+      cases i <;> exact ForkM.Triple.pure _ fun _ h => h
+  | block label frame inner ih =>
+    cases inner with
+    | terminal env =>
+      exact ForkM.Triple.pure _ fun _ h => ⟨trivial, ScopeFrame.exit_base frame _ h.1⟩
+    | exiting l env =>
+      show ForkM.Triple c _ _ _ (if label = some l then pure _ else pure _) _
+      split
+      · exact ForkM.Triple.pure _ fun _ h => ⟨trivial, ScopeFrame.exit_base frame _ h.1⟩
+      · exact ForkM.Triple.pure _ fun _ h => ⟨trivial, ScopeFrame.exit_base frame _ h.1⟩
+    | _ =>
+      refine ForkM.Triple.of_pre (fun _ h => h.1) fun hf => ?_
+      refine (ih.conseq (fun _ h => h.2) fun _ _ h => h).bind fun _ =>
+        ForkM.Triple.pure _ fun _ h => ⟨⟨?_, h.1⟩, h.2⟩
+      rw [ScopeFrame.record_defined_isSome]; exact hf
 
 /-- One `stepInterpCFG` step keeps the store's base and the CFG: an outcome reads the base store
     the configuration it steps from reads, and, if it is not terminal, runs its CFG. -/
@@ -564,6 +608,32 @@ private theorem baseGraph_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
 
 end Base
 
+/-- A structured configuration reads the base store `b`, and every frame on its spine records
+    its block's names (`IConfig.Opened`), as every frame the explorer opens does. -/
+@[expose] def StmtBase (b : RStore Expression) (c : StmtConfig scfg) : Prop :=
+  letI := symLang scfg
+  c.Opened ∧ c.getEnv.store.base = b
+
+/-- **A structured step keeps the base store**: from a configuration with `StmtBase b`, every
+    outcome that continues has `StmtBase b`. -/
+theorem structuredShape_step_base {b : RStore Expression} (fuel : Nat) (c : StmtConfig scfg)
+    (st : PathState) (hc : StmtBase b c) :
+    ∀ x ∈ (structuredShape scfg).step fuel c scfg st, ∀ c', x.1 = .ok c' → StmtBase b c' := by
+  intro x hx c' hc'
+  obtain ⟨-, -, h⟩ := base_stepInterp fuel c st hc.1 trivial x hx
+  obtain ⟨h1, h2⟩ := h c' hc'
+  exact ⟨h1, h2.trans hc.2⟩
+
+/-- **A CFG step keeps the base store**: every outcome that continues reads the base store the
+    configuration it steps from reads. -/
+theorem cfgShape_step_base (g : Core.DetCFG) (fuel : Nat) (c : BlockConfig scfg)
+    (st : PathState) :
+    letI := symLang scfg
+    ∀ x ∈ (cfgShape scfg g).step fuel c scfg st, ∀ c', x.1 = .ok c' →
+      ((cfgShape scfg g).env c').store.base = ((cfgShape scfg g).env c).store.base := by
+  intro x hx c' hc'
+  exact ((baseGraph_stepInterpCFG fuel c st trivial trivial x hx).2.2 c' hc').1
+
 /-- **A CFG step keeps the CFG**: every outcome that continues and is not terminal runs the
     CFG the configuration it steps from runs. -/
 theorem cfgShape_step_graph (g : Core.DetCFG) (fuel : Nat) (c : BlockConfig scfg)
@@ -572,6 +642,17 @@ theorem cfgShape_step_graph (g : Core.DetCFG) (fuel : Nat) (c : BlockConfig scfg
       ∀ g', BlockConfig.graph? c' = some g' → BlockConfig.graph? c = some g' := by
   intro x hx c' hc'
   exact ((baseGraph_stepInterpCFG fuel c st trivial trivial x hx).2.2 c' hc').2
+
+/-- Replacing the innermost configuration by a terminal one keeps the frames on the spine. -/
+private theorem opened_replaceDeepest (k : StmtConfig scfg) (e : @IEnv Expression (symLang scfg))
+    (h : (letI := symLang scfg; k.Opened)) :
+    (letI := symLang scfg; (replaceDeepest k (.terminal e)).Opened) := by
+  letI := symLang scfg
+  induction k with
+  | seq i r ih => exact ih h
+  | seqs i k ih => exact ih h
+  | block l f i ih => exact ⟨h.1, ih h.2⟩
+  | _ => trivial
 
 end BaseStore
 
@@ -930,6 +1011,22 @@ theorem mergeEnvs_diffs {scfg : ExploreCfg} {j : Join}
   obtain ⟨diffs, hd, -, -, hds⟩ := mergeEnvs_some h
   rw [hds]
   exact foldlM_diffs_mem j.guard ea.store eb.store _ [] diffs (by simp) hd
+
+/-- A merge keeps the then-branch's base store. -/
+theorem mergeEnvs_store_base {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)}
+    (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) :
+    letI := symLang scfg
+    em.store.base = ea.store.base := by
+  letI := symLang scfg
+  obtain ⟨diffs, -, rfl, -, -⟩ := mergeEnvs_some h
+  suffices H : ∀ (l : List (CoreIdent × Expression.Expr)) (s : @IStore Expression (symLang scfg)),
+      (l.foldl (fun σ x => σ.update x.fst x.snd) s).base = s.base from H diffs _
+  intro l
+  induction l with
+  | nil => intro _; rfl
+  | cons p l ih => intro s; exact ih (s.update p.1 p.2)
 
 /-- The entries `guardEntries` returns are those of `own`, each under `wrap`. -/
 private theorem guardEntries_mem (wrap : Expression.Expr → Expression.Expr)
@@ -1339,6 +1436,32 @@ theorem nameJoinValues_spec {scfg : ExploreCfg} (next : Nat)
   · simp only [nameJoinValues]
     rw [h1]
   · simpa only [nameJoinValues] using h4
+
+/-- Naming a join's merged values (`nameJoinValues`) keeps the store's base: it only binds
+    variables over it. -/
+theorem nameJoinValues_base {scfg : ExploreCfg} (next : Nat)
+    (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
+    (ds : List (CoreIdent × Expression.Expr)) (env : @IEnv Expression (symLang scfg))
+    (st : PathState) :
+    letI := symLang scfg
+    (nameJoinValues next ta tb ds env st).1.store.base = env.store.base := by
+  letI := symLang scfg
+  have hfold : ∀ (l : List (CoreIdent × Expression.Expr)) (acc : NameAcc scfg),
+      (l.foldl (nameJoinStep (scfg := scfg) ta tb) acc).1.base = acc.1.base := by
+    intro l
+    induction l with
+    | nil => intro _; rfl
+    | cons p l ih =>
+      intro acc
+      rw [List.foldl_cons, ih]
+      obtain ⟨σ0, d0, k0, u0, n0⟩ := acc
+      obtain ⟨x, v⟩ := p
+      rcases nameJoinStep_cases (scfg := scfg) ta tb σ0 d0 k0 u0 n0 x v with
+        ⟨h1, -⟩ | ⟨-, s, -, -, hr⟩ | ⟨ty, hr⟩
+      · exact (congrArg IStore.base h1).trans rfl
+      · exact (congrArg (fun r : NameAcc scfg => r.1.base) hr).trans rfl
+      · exact (congrArg (fun r : NameAcc scfg => r.1.base) hr).trans rfl
+  exact hfold ds _
 
 /-- The name `mkSym pre k _ name` gives the `k`-th symbol for the variable `name`. -/
 @[expose] def symIdent (pre : String) (k : Nat) (name : String) : CoreIdent :=
@@ -1791,20 +1914,33 @@ def DenTrue (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) (e : Ex
     Prop :=
   e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true)
 
+/-- The negation of a condition (`negate`) denotes `true` exactly where the condition denotes
+    `false`. -/
+theorem denTrue_negate_iff {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {g : Expression.Expr} :
+    DenTrue M σ (negate g) ↔ g.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp false) := by
+  refine ⟨fun h => ?_, fun hg => ?_⟩
+  · obtain ⟨b, vt, ve, hg, ht, he, -, hv⟩ := (LExpr.denoteEval_ite_iff (T := CoreLParams)).1 h
+    simp only [Core.false, Core.true, LExpr.boolConst] at ht he
+    rw [LExpr.denoteEval_boolConst (T := CoreLParams), Option.some.injEq] at ht he
+    subst ht he
+    cases b
+    · exact hg
+    · exact absurd (SemValue.ofBool_injective hv) (by decide)
+  · unfold DenTrue negate
+    refine (LExpr.denoteEval_ite_iff (T := CoreLParams)).mpr ⟨false,
+      SemValue.ofBool M.model.tcInterp false, SemValue.ofBool M.model.tcInterp true, hg, ?_, ?_,
+      rfl, rfl⟩
+    · show (LExpr.const valueLoc (.boolConst false) : Expression.Expr).denoteEval M σ = _
+      exact LExpr.denoteEval_boolConst (T := CoreLParams)
+    · show (LExpr.const valueLoc (.boolConst true) : Expression.Expr).denoteEval M σ = _
+      exact LExpr.denoteEval_boolConst (T := CoreLParams)
+
 /-- A condition and its negation (`negate`) do not both denote `true`. -/
 theorem denTrue_negate {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
-    {g : Expression.Expr} (h : DenTrue M σ (negate g)) : ¬ DenTrue M σ g := by
-  intro hg
-  obtain ⟨b, vt, ve, hc, ht, he, _, hv⟩ := (LExpr.denoteEval_ite_iff (T := CoreLParams)).mp h
-  rw [hg] at hc
-  obtain rfl := (SemValue.ofBool_injective (Option.some.inj hc)).symm
-  have : vt = SemValue.ofBool M.model.tcInterp false := by
-    rw [show Core.false = (LExpr.const valueLoc (.boolConst false) : Expression.Expr) from rfl,
-      LExpr.denoteEval_boolConst (T := CoreLParams)] at ht
-    exact (Option.some.inj ht).symm
-  subst this
-  simp only [↓reduceIte] at hv
-  exact Bool.false_ne_true (SemValue.ofBool_injective hv.symm)
+    {g : Expression.Expr} (h : DenTrue M σ (negate g)) : ¬ DenTrue M σ g := fun hg =>
+  Bool.false_ne_true (SemValue.ofBool_injective
+    (Option.some.inj ((denTrue_negate_iff.1 h).symm.trans hg)))
 
 /-- `DenTrue` gives the same truth to conditions equal up to source locations. -/
 theorem denTrue_locInsensitive (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) :
@@ -2002,12 +2138,151 @@ theorem Entry.with_node_zero {C σ : Type} {start : Entry C σ} (h : start.node 
 theorem MergePolicy.never_merges : ¬ MergePolicy.Merges MergePolicy.never :=
   fun ⟨_, h⟩ => Bool.false_ne_true h
 
+/-! ## The merged path condition -/
+
+/-- An `if` whose guard denotes `true` and whose branches denote Booleans denotes its
+    then-branch. -/
+private theorem denoteEval_ite_true {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {m : ExpressionMetadata} {g t e : Expression.Expr} {bt be : Bool}
+    (hg : g.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true))
+    (ht : t.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp bt))
+    (he : e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp be)) :
+    (LExpr.ite m g t e).denoteEval M σ = some (SemValue.ofBool M.model.tcInterp bt) :=
+  (LExpr.denoteEval_ite_iff (T := CoreLParams)).2 ⟨true, _, _, hg, ht, he, rfl, rfl⟩
+
+/-- An `if` whose guard denotes `false` and whose branches denote Booleans denotes its
+    else-branch. -/
+private theorem denoteEval_ite_false {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {m : ExpressionMetadata} {g t e : Expression.Expr} {bt be : Bool}
+    (hg : g.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp false))
+    (ht : t.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp bt))
+    (he : e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp be)) :
+    (LExpr.ite m g t e).denoteEval M σ = some (SemValue.ofBool M.model.tcInterp be) :=
+  (LExpr.denoteEval_ite_iff (T := CoreLParams)).2 ⟨false, _, _, hg, ht, he, rfl, rfl⟩
+
+/-- **The merged path condition holds where the then-branch's does.** Under a valuation that
+    makes the then-branch's path condition true (`PCTrue`) and under which the else-branch's
+    entries denote Booleans (`DenBool`), the merged path condition is true. -/
+theorem mergeEnvs_pcTrue_then {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)} (h : mergeEnvs j ea eb sa sb = some (em, st, ds))
+    {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams} (ha : PCTrue M σ sa.pc)
+    (hb : ∀ q ∈ sb.pc, DenBool M σ q.2.1) : PCTrue M σ st.pc := by
+  obtain ⟨ownA, ownB, base, la, lb, ma, mb, hpa, hpb, hlen⟩ := mergeEnvs_shape h
+  have hg := ha _ (by rw [hpa]; exact List.mem_append_right _ List.mem_cons_self)
+  intro p hp
+  rw [mergeEnvs_pc_eq h hpa hpb hlen] at hp
+  rcases List.mem_append.1 hp with hp | hp
+  · rcases List.mem_append.1 hp with hq | hq
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownB p).1 hq
+      obtain ⟨b, hbq⟩ := hb q (by rw [hpb]; exact List.mem_append_left _ hq')
+      exact denoteEval_ite_true hg LExpr.denoteEval_boolConst hbq
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownA p).1 hq
+      exact denoteEval_ite_true hg (ha q (by rw [hpa]; exact List.mem_append_left _ hq'))
+        LExpr.denoteEval_boolConst
+  · exact ha p (by rw [hpa]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hp))
+
+/-- **The merged path condition holds where the else-branch's does.** Under a valuation that
+    makes the else-branch's path condition true and under which the then-branch's entries denote
+    Booleans, the merged path condition is true. -/
+theorem mergeEnvs_pcTrue_else {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)} (h : mergeEnvs j ea eb sa sb = some (em, st, ds))
+    {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams} (hb : PCTrue M σ sb.pc)
+    (ha : ∀ q ∈ sa.pc, DenBool M σ q.2.1) : PCTrue M σ st.pc := by
+  obtain ⟨ownA, ownB, base, la, lb, ma, mb, hpa, hpb, hlen⟩ := mergeEnvs_shape h
+  have hg := denTrue_negate_iff.1
+    (hb (lb, negate j.guard, mb) (by rw [hpb]; exact List.mem_append_right _ List.mem_cons_self))
+  intro p hp
+  rw [mergeEnvs_pc_eq h hpa hpb hlen] at hp
+  rcases List.mem_append.1 hp with hp | hp
+  · rcases List.mem_append.1 hp with hq | hq
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownB p).1 hq
+      exact denoteEval_ite_false hg LExpr.denoteEval_boolConst
+        (hb q (by rw [hpb]; exact List.mem_append_left _ hq'))
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownA p).1 hq
+      obtain ⟨b, haq⟩ := ha q (by rw [hpa]; exact List.mem_append_left _ hq')
+      exact denoteEval_ite_false hg haq LExpr.denoteEval_boolConst
+  · exact hb p (by rw [hpb]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hp))
+
 /-- The two branches of a merge agree on what they had at the fork (`ForkBase`). -/
 theorem mergeBranches_forkBase {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape scfg C}
     {j : Join} {next : Nat} {a b m : Entry C σ} {d u k : Nat}
     (h : mergeBranches sh j next a b = some (m, d, u, k)) : ForkBase j a.st b.st := by
   obtain ⟨_, _, _, _, _, -, -, hm, -⟩ := mergeBranches_eq h
   exact mergeEnvs_base hm
+
+/-! ## A merge keeps the base store -/
+
+section MergeBase
+
+variable {scfg : ExploreCfg} {C σ : Type}
+
+/-- What a kind of body gives a merge's store: a configuration waiting at a join has the join's
+    environment, the configuration a merge continues at has the merged environment, and what a
+    branch brings to a merge (`dropAtJoin`) keeps its base store and binds only variables the
+    branch binds, to the branch's values. -/
+def JoinStore (sh : ProcBodyShape scfg C) : Prop :=
+  letI := symLang scfg
+  (∀ c e, sh.merging.joinEnv c = some e → sh.env c = e) ∧
+  (∀ c e0 e, sh.merging.joinEnv c = some e0 → sh.env (sh.merging.setJoinEnv c e) = e) ∧
+  ∀ site e, (sh.merging.dropAtJoin site e).store.base = e.store.base ∧
+    ∀ x v, (sh.merging.dropAtJoin site e).store.get x = some v → e.store.get x = some v
+
+/-- **A merge keeps the then-branch's base store**, for a kind of body that gives a merge's store
+    (`JoinStore`). -/
+theorem mergeBranches_base {sh : ProcBodyShape scfg C} (hS : JoinStore sh) {j : Join} {n : Nat}
+    {a b m : Entry C σ} {d u n' : Nat} (h : mergeBranches sh j n a b = some (m, d, u, n')) :
+    letI := symLang scfg
+    (sh.env m.cfg).store.base = (sh.env a.cfg).store.base := by
+  letI := symLang scfg
+  obtain ⟨ea, eb, em, st, ds, hea, -, hm, -, hcfg, -⟩ := mergeBranches_eq h
+  have hea' := hS.1 _ _ hea
+  subst hea'
+  have hmenv : sh.env m.cfg = (nameJoinValues n a.st.types b.st.types ds em st).1 := by
+    rw [hcfg]; exact hS.2.1 _ _ _ hea
+  have hemb := mergeEnvs_store_base hm
+  rw [hmenv, nameJoinValues_base, hemb, (hS.2.2 _ _).1]
+
+/-- A structured body gives a merge's store (`JoinStore`): a configuration waiting at a join has
+    its innermost environment, the merged configuration has the merged environment, and a
+    structured body drops no variable at a join. -/
+theorem structuredShape_joinStore (scfg : ExploreCfg) : JoinStore (structuredShape scfg) :=
+  ⟨fun _ _ h => structuredShape_env_joinEnv h, fun c _ e _ => structuredShape_env_setJoinEnv c e,
+    fun _ _ => ⟨rfl, fun _ _ h => h⟩⟩
+
+/-- A CFG body gives a merge's store (`JoinStore`): a configuration waiting at a join has its
+    environment, the merged configuration has the merged environment, and dropping the locals out
+    of scope at a join keeps the base store and the other variables' values
+    (`cfgShape_dropAtJoin_sub`). -/
+theorem cfgShape_joinStore (scfg : ExploreCfg) (g : Core.DetCFG) :
+    JoinStore (cfgShape scfg g) :=
+  ⟨fun _ _ h => cfgShape_env_joinEnv g h, fun _ _ e h => cfgShape_env_setJoinEnv g h e,
+    fun site e => cfgShape_dropAtJoin_sub g site e⟩
+
+/-- **A structured merge keeps the base store**: merging a then-branch with `StmtBase b` gives a
+    configuration with `StmtBase b`. -/
+theorem structuredShape_mergeBranches_base {b : RStore Expression} {j : Join} {n : Nat}
+    {a a' m : Entry (StmtConfig scfg) σ} {d u n' : Nat}
+    (h : mergeBranches (structuredShape scfg) j n a a' = some (m, d, u, n'))
+    (ha : StmtBase b a.cfg) : StmtBase b m.cfg := by
+  letI := symLang scfg
+  have hbase := mergeBranches_base (structuredShape_joinStore scfg) h
+  obtain ⟨ea, eb, em, st, ds, -, -, -, -, hcfg, -⟩ := mergeBranches_eq h
+  refine ⟨?_, hbase.trans ha.2⟩
+  rw [hcfg]
+  exact opened_replaceDeepest _ _ ha.1
+
+/-- **A CFG merge keeps the base store**: the configuration a merge gives reads the then-branch's
+    base store. -/
+theorem cfgShape_mergeBranches_base (g : Core.DetCFG) {j : Join} {n : Nat}
+    {a a' m : Entry (BlockConfig scfg) σ} {d u n' : Nat}
+    (h : mergeBranches (cfgShape scfg g) j n a a' = some (m, d, u, n')) :
+    letI := symLang scfg
+    ((cfgShape scfg g).env m.cfg).store.base = ((cfgShape scfg g).env a.cfg).store.base :=
+  mergeBranches_base (cfgShape_joinStore scfg g) h
+
+end MergeBase
 
 /-! ## A merge's counter -/
 

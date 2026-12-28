@@ -8442,14 +8442,16 @@ def reachedProcs (byName : Std.HashMap String (List Decl)) (root : String) :
 
 /-- The text of the reason `r` a lift's outcome carries for confirming nothing: the work budget
     with the share of a lift stage (`VCResult.liftStageShare`) when a back-link runs out of it,
-    the phase without a back-link, the label a replay stops at, both the work budget and the
-    stop when both happened; `none` when the claim is not genuine. -/
+    the phase without a back-link, the label a replay stops at, an expression a replay stops at
+    and cannot evaluate, both the work budget and the stop when both happened; `none` when the
+    claim is not genuine. -/
 def VCResult.unconfirmedText (result : VCResult) :
     CexLift.UnconfirmedReason → Option String
   | .outOfWork => result.liftStageShare.map fun n => @replayOutOfWork ⟨n⟩
   | .notGenuine => none
   | .stopsAt l => some s!"its replay stops at the assumption '{l}', which the counterexample breaks"
   | .cannotEvaluate l => some s!"its replay cannot evaluate the assumption '{l}'"
+  | .cannotEvaluateExpr => some "its replay cannot evaluate an expression it reaches"
   | .noBackLink p => some s!"the phase {p} has no counterexample link"
   | .outOfWorkAnd s =>
     match result.liftStageShare.map (fun n => @replayOutOfWork ⟨n⟩), result.unconfirmedText s with
@@ -8473,20 +8475,26 @@ def composeRuntimeBackLinksRanOut (target : Target) (π : String → Option Proc
 
 /-- What the lift of a probed check (`VCResult.probeRequery`) that confirms nothing tells the
     result reported instead: the work budget (`VCResult.unconfirmedText`) when the probed lift ran
-    out of it, and its other reason (`liftDemotion`, without the work budget), labelled as the
-    probed model's, since the reported result shows another model. -/
-def VCResult.probedReasons (r : VCResult) : Option String × Option String :=
+    out of it; its other reason (`liftDemotion`, without the work budget, and none when
+    `liftDemotion` is that work budget alone), labelled as the probed model's, since the reported
+    result shows another model; and the stop the lift's reason names (`UnconfirmedReason.stop?`)
+    when `liftDemotion` is that reason's own text, else `none`. -/
+def VCResult.probedReasons (r : VCResult) :
+    Option String × Option String × Option CexLift.UnconfirmedReason :=
   let budget := if r.liftUnconfirmed.any (·.ranOut) then r.unconfirmedText .outOfWork else none
-  let other := match r.liftUnconfirmed with
+  let (other, stop) := match r.liftUnconfirmed with
     | some u =>
-      if r.liftDemotion == r.unconfirmedText u then u.stop?.bind r.unconfirmedText
-      else r.liftDemotion.map fun (d : String) => match budget with
-        | some b =>
-          let p := s!"{b}, and "
-          if d.startsWith p then String.ofList (d.toList.drop p.length) else d
-        | none => d
-    | none => r.liftDemotion
-  (budget, other.map (s!"with the probed model, {·}"))
+      if r.liftDemotion == r.unconfirmedText u then (u.stop?.bind r.unconfirmedText, u.stop?)
+      else
+        let other := r.liftDemotion.bind fun (d : String) => match budget with
+          | some b =>
+            if d == b then none else
+            let p := s!"{b}, and "
+            some (if d.startsWith p then String.ofList (d.toList.drop p.length) else d)
+          | none => some d
+        (other, none)
+    | none => (r.liftDemotion, none)
+  (budget, other.map (s!"with the probed model, {·}"), stop)
 
 /-- The reason a lift reports for its outcome `o` when some level ran out of its work (`ranOut`):
     where `o` claims nothing, `o`'s reason combined with that level's `outOfWork`
@@ -8502,6 +8510,31 @@ def budgetAnd (text : CexLift.UnconfirmedReason → Option String) (ranOut : Boo
   match ranOut, text .outOfWork with
   | true, some b => s!"{b}, and {t}"
   | _, _ => t
+
+/-- The result `r`, given the other reason `other` of a probed lift and the stop `otherStop` it
+    is the text of (`VCResult.probedReasons`). Where `r` is not a CFG lift's
+    (`Reconstruction.reconstructedCFG`), `other` is some text, `r`'s stop is `cannotEvaluateExpr`,
+    which names no assumption, `r`'s `liftDemotion` is its reason's text
+    (`VCResult.unconfirmedText`, after the work budget when it ran out), and `otherStop` is not
+    `cannotEvaluateExpr` too, `other`, which is more specific, takes the place of that stop.
+    Then `r` is not genuine with no text, which `other` fills, or, when it ran out, out of work
+    with the work budget's text and then `other` (`budgetAnd`). A lemma, contract or other
+    demotion text is kept, and so is the reason of a CFG lift (`VCResult.liftAcross?`), whose
+    text is its rerun's own reason at the CFG (`cfgRerunText`). -/
+def VCResult.yieldGenericStop (r : VCResult) (other : Option String)
+    (otherStop : Option CexLift.UnconfirmedReason) : VCResult :=
+  match r.reconstruction, r.liftUnconfirmed, other with
+  | .reconstructedCFG _, _, _ => r
+  | _, some u, some o =>
+    if u.stop? == some CexLift.UnconfirmedReason.cannotEvaluateExpr &&
+        r.liftDemotion == r.unconfirmedText u &&
+        otherStop != some CexLift.UnconfirmedReason.cannotEvaluateExpr then
+      if u.ranOut then
+        { r with liftUnconfirmed := some .outOfWork,
+                 liftDemotion := some (budgetAnd r.unconfirmedText true o) }
+      else { r with liftUnconfirmed := some .notGenuine, liftDemotion := none }
+    else r
+  | _, _, _ => r
 
 /-- The text of a CFG lift whose rerun confirms nothing, from the crossed outcome `crossed` and
     the rerun's own reason `why`, when some level ran out of its work (`ranOut`): the stop
@@ -9846,7 +9879,8 @@ def reportedLabelFilter (phases : List AbstractedPhase)
     when its lift confirms a failure. -/
 def VCResult.afterProbedCheck (report : VCResult → VCResult) (raw r : VCResult)
     (c : ProbedCheck) :
-    VCResult × VCResult × Option (Option String × Option String) :=
+    VCResult × VCResult ×
+      Option (Option String × Option String × Option CexLift.UnconfirmedReason) :=
   if !raw.takesProbedCheck c then (raw, r, none) else
   let raw' := raw.withProbedCheck c
   let r' := report raw'
@@ -10684,11 +10718,15 @@ def verifyPipeline (program : Program)
   -- model, so every failure the first lift confirms stays. A probed lift that confirms nothing
   -- gives its reasons (`VCResult.probedReasons`) to the reported result (`probedReason`), unless
   -- that result confirms: the work budget always, the other reason only where the reported
-  -- result gives none. Only the reported results are read after it.
+  -- result gives none, or where a lift other than a CFG lift's gives only `cannotEvaluateExpr`
+  -- and the probed one says more (`VCResult.yieldGenericStop`); a probed lift whose reason is the
+  -- work budget alone gives no other reason (`VCResult.probedReasons`). Only the reported results
+  -- are read after it.
   let (_, reported, probedReason) ←
     if options.celMode != .gating ||
         !results.any (fun r => r.hasGatedModel && r.probeRequery.isSome) then
-      pure (results, reported, (#[] : Array (Option (Option String × Option String))))
+      pure (results, reported, (#[] : Array (Option (Option String × Option String ×
+        Option CexLift.UnconfirmedReason))))
     else pctx.withPhase "probeRequery" do
       let pending := (results.zip reported).toList.zipIdx.filterMap fun ((raw, r), i) =>
         match raw.probeRequery with
@@ -10709,8 +10747,9 @@ def verifyPipeline (program : Program)
       pure (out.map (·.1), out.map (·.2.1), out.map (·.2.2))
   let reported := reported.zipIdx.map fun (r, i) =>
     match probedReason[i]?.join with
-    | some (budget, other) =>
+    | some (budget, other, otherStop) =>
       if r.liftConfirmsFail then r else
+      let r := r.yieldGenericStop other otherStop
       -- The result's reason records the probed lift's work budget too, first (`VCResult.merge`).
       let ranOut := some ((r.liftUnconfirmed.getD .notGenuine).above .outOfWork)
       match r.liftDemotion, budget with

@@ -126,20 +126,6 @@ private theorem Kept.trans {s₁ s₂ s₃ : DState C σ} (h₁ : Kept s₁ s₂
 
 /-! ## List facts -/
 
-/-- An element of the flattening of `l` with its `i`-th list extended by `e` is in the
-    flattening of `l` or is `e`, and conversely when `i` is in bounds. -/
-private theorem mem_flatten_modify_append {α : Type} {l : List (List α)} {i : Nat} {e x : α}
-    (hi : i < l.length) :
-    x ∈ (l.modify i (· ++ [e])).flatten ↔ x ∈ l.flatten ∨ x = e := by
-  induction l generalizing i with
-  | nil => simp at hi
-  | cons a l ih =>
-    cases i with
-    | zero => simp [List.modify, List.modifyHead, or_comm, or_left_comm]
-    | succ i =>
-      simp only [List.length_cons, Nat.add_lt_add_iff_right] at hi
-      simp only [List.modify_succ_cons, List.flatten_cons, List.mem_append, ih hi, or_assoc]
-
 /-- An element of the flattening of `l` is in the flattening of `l` with its `i`-th list
     replaced by `[]`, or in that `i`-th list. -/
 private theorem mem_flatten_of_set_nil {α : Type} {l : List (List α)} {i : Nat} {x : α}
@@ -298,7 +284,7 @@ private theorem wait_facts (s : DState C σ) (e : Entry C σ) (i k : Nat) (hs : 
   have hmem : ∀ x, x ∈ s1.live ↔ x ∈ s.live ∨ x = e := by
     intro x
     simp only [s1, DState.live, List.mem_append, Array.toList_modify]
-    rw [mem_flatten_modify_append (by simpa using hi)]
+    rw [List.mem_flatten_modify_append (by simpa using hi)]
     exact or_assoc.symm
   have hsz : s1.waiting.size = s.waiting.size := by simp [s1]
   refine ⟨⟨fun x hx => ⟨x, (hmem x).2 (Or.inl hx), .refl x⟩, fun _ h => h⟩,

@@ -462,8 +462,8 @@ structure JoinShape (scfg : ExploreCfg) (C : Type) where
   setJoinEnv : C → @IEnv Expression (symLang scfg) → C
   /-- The environment a branch brings to a merge at the site: the branch's environment without
       the variables it drops there. Only `cfgShape` drops any: a CFG's locals out of scope at
-      the join, which no later step reads; that rests on unproved facts (`cfgShape` says
-      which). `structuredShape` drops none. -/
+      the join, which no later step reads (`cfgShape` says why).
+      `structuredShape` drops none. -/
   dropAtJoin : JoinSite → @IEnv Expression (symLang scfg) → @IEnv Expression (symLang scfg)
 
 /-- No joins: no fork opens a join, so paths never merge, whatever the merge policy
@@ -950,10 +950,9 @@ def cutAssumeFalse (g : Core.DetCFG) : Core.DetCFG :=
     At a merge at block `J`, each branch leaves out the locals that no block dominating `J`
     declares (`computeDominators`): the CFG type checker (`CFG.typeCheck`) scopes each local to
     the blocks its declaring block dominates and refuses a declaration on a cycle, so no step
-    from `J` on reads or assigns them before a block declares them again. That `computeDominators`
-    reports exactly the true dominators of `J` is proved (`computeDominators_correct`, for a
-    reachable `J` in a CFG whose labels are unique and include the entry); the soundness argument
-    for leaving these locals out at a join (`JoinShape.dropAtJoin`) is not. -/
+    from `J` on reads or assigns them before a block declares them again
+    (`cfg_outOfScope_dead`, from `computeDominators_correct`), and a reference step ignores
+    them (`cfgRefSim_extFrame`). -/
 def cfgShape (scfg : ExploreCfg) (g : Core.DetCFG) : ProcBodyShape scfg (BlockConfig scfg) :=
   letI := symLang scfg
   let ipdoms := g.computePostIdoms

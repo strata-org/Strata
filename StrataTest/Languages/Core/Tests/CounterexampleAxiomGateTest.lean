@@ -180,24 +180,24 @@ cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❓ unknown (cou
 #eval reportAll axFalse
 
 /--
-info: z3 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
+info: z3 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), cf ❌ fail] sarif [one unknown, cf none]
 z3 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
-z3 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
+z3 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), cf ❌ fail] sarif [one unknown, cf none]
 z3 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
-z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
+z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), cf ❌ fail] sarif [one unknown, cf none]
 z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
+cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), cf ❌ fail] sarif [one unknown, cf none]
 cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
-cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
+cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), cf ❌ fail] sarif [one unknown, cf none]
 cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
+cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [one ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), cf ❌ fail] sarif [one unknown, cf none]
 cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [one ❓ unknown (counterexample not confirmed), cf ❌ fail] sarif [one unknown, cf none]
 -/
 #guard_msgs in
 #eval reportAll fAxiom
 
 /--
-info: cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [seven ❓ unknown (counterexample not confirmed), other ❌ fail] sarif [seven unknown, other none]
+info: cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [seven ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches), other ❌ fail] sarif [seven unknown, other none]
 cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [seven ❓ unknown (counterexample not confirmed), other ❌ fail] sarif [seven unknown, other none]
 -/
 #guard_msgs in

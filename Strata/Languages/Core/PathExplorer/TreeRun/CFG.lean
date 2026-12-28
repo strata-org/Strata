@@ -10,6 +10,7 @@ public import Strata.Languages.Core.PathExplorerFresh
 import all Strata.Languages.Core.PathExplorer.TreeRun.Step
 import all Strata.Languages.Core.PathExplorer.TreeRun.Names
 import all Strata.Languages.Core.PathExplorer.TreeRun.Tree
+import all Strata.Languages.Core.PathExplorer.TreeRun.TreeAny
 import all Strata.Languages.Core.PathExplorer.TreeRun.Scope
 import all Strata.DL.Imperative.InterpreterConfig
 import all Strata.DL.Imperative.Interpreter
@@ -24,11 +25,11 @@ import Strata.Languages.Core.SymExecProps
 /-! # CFG bodies: tree shape, scoping and text
 
 The steps of a CFG body (`cfgShape`) meet `StepGrows`, `StepRels` and `StepKnown` for
-`BlockCfgIn`, and skip no check (all private), so the tree of a CFG procedure's run is shaped
-(`exploreProcWith_cfg_treeShaped`), scoped and typed (`exploreProcWith_cfg_typed`,
-`exploreProcWith_cfg_scoped`), and starts at the empty point (`exploreProcWith_cfg_rootEmpty`).
+`BlockCfgIn`, and skip no check (all private), so under any merge policy the tree of a CFG
+procedure's run is shaped (`exploreProcWith_cfg_treeShaped`) and starts at the empty point
+(`exploreProcWith_cfg_rootEmpty`); `TreeRun.ScopeAny` shows it scoped and typed.
 A nondeterministic jump draws a symbol and then branches on it: its outcomes record the same
-new choice, so they still agree on their choices and definitions. The text the scoping needs of
+new choice, so they agree on their choices and definitions. The text the scoping needs of
 the CFG is that its commands are `cmdOKA` and its conditional jumps `exprOKA`
 (`CfgTextOKA`).
 -/
@@ -364,74 +365,35 @@ private theorem blockCheckObls_closed (g : Core.DetCFG) : ∀ o ∈ blockCheckOb
 
 /-! ## Procedures -/
 
-/-- **The tree of a CFG procedure's run is shaped**: under the policy that never merges,
-    `exploreProcWith` on a CFG body gives a `TreeShaped` tree with no merged continuations. -/
+/-- **The tree of a CFG procedure's run is shaped**: under any merge policy, `exploreProcWith` on
+    a CFG body gives a `TreeShaped` tree. -/
 public theorem exploreProcWith_cfg_treeShaped {σ : Type} (cfg : ExploreCfg)
     (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
     (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {g : Core.DetCFG} {opq : Bool} (hb : p.body = .cfg g opq) :
+    (free : Bool) (pol : MergePolicy) {g : Core.DetCFG} {opq : Bool}
+    (hb : p.body = .cfg g opq) :
     TreeShaped (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes ∧
-      NoCont (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes := by
+        (pol := pol) (procNamesFree := free)).result.nodes := by
   unfold exploreProcWith
   simp only [hb]
   rw [addUnreached_nodes]
-  exact exploreWith_treeShaped (cfg_stepGrows _) rfl
+  refine (exploreWith_treeShaped (cfg_stepGrows _) (cfg_stepRels _) rfl ?_).1
+  exact fun _ h => by cases h
 
-/-- **The run of a CFG procedure is typed** (`RunTyped`, for the run's symbol prefix): under the
-    policy that never merges, for a factory meeting the conditions of evaluator soundness, a
-    procedure none of whose names the run's symbols could take (`ProcNamesFree`), with formals
-    of ground types, and a wrapped CFG (`wrapCFG`) that is `CfgTextOKA` for the run's prefix. -/
-public theorem exploreProcWith_cfg_typed {σ : Type} (cfg : ExploreCfg)
-    (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
-    (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {g : Core.DetCFG} {opq : Bool} (hb : p.body = .cfg g opq)
-    (hF : ExplorerFactoryOK F) (hfree : ProcNamesFree free p)
-    (hsig : ∀ xt ∈ procFormals p, xt.2.IsGround)
-    (htext : CfgTextOKA (procCfg cfg p extraNames tag free).pre F
-      (wrapCFG g ((procPres p).map CmdExt.cmd) ((procPosts p).map CmdExt.cmd))) :
-    RunTyped (procCfg cfg p extraNames tag free).pre
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.unreached := by
-  obtain ⟨B, hB, hBb, hE⟩ := procStart_known cfg p extraNames tag hfree hsig hF
-  unfold exploreProcWith
-  simp only [hb]
-  refine addUnreached_typed ?_ (blockCheckObls_closed _)
-  exact exploreWith_scoped (cfg_stepRels _) (cfg_stepKnown _) (fun _ _ _ h => absurd h
-    List.not_mem_nil) (B := B) rfl rfl rfl rfl rfl (MemoSound.empty _) hB hBb ⟨htext, hE⟩
-    (procTypes_ground p hsig)
-
-/-- **The tree of a CFG procedure's run is scoped** (`TreeScoped`, for the run's symbol prefix),
-    under the conditions of `exploreProcWith_cfg_typed`. -/
-public theorem exploreProcWith_cfg_scoped {σ : Type} (cfg : ExploreCfg)
-    (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
-    (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {g : Core.DetCFG} {opq : Bool} (hb : p.body = .cfg g opq)
-    (hF : ExplorerFactoryOK F) (hfree : ProcNamesFree free p)
-    (hsig : ∀ xt ∈ procFormals p, xt.2.IsGround)
-    (htext : CfgTextOKA (procCfg cfg p extraNames tag free).pre F
-      (wrapCFG g ((procPres p).map CmdExt.cmd) ((procPosts p).map CmdExt.cmd))) :
-    TreeScoped (procCfg cfg p extraNames tag free).pre
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes :=
-  (exploreProcWith_cfg_typed cfg maxSteps runFuel F p cl start? extraNames tag free hb hF hfree
-    hsig htext).treeScoped
-
-/-- **The root of a CFG procedure's run starts at the empty point**, under the policy that never
-    merges. -/
+/-- **The root of a CFG procedure's run starts at the empty point**, under any merge policy. -/
 public theorem exploreProcWith_cfg_rootEmpty {σ : Type} (cfg : ExploreCfg)
     (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
     (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {g : Core.DetCFG} {opq : Bool} (hb : p.body = .cfg g opq) :
+    (free : Bool) (pol : MergePolicy) {g : Core.DetCFG} {opq : Bool}
+    (hb : p.body = .cfg g opq) :
     ∀ n, (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes[0]? = some n →
+        (pol := pol) (procNamesFree := free)).result.nodes[0]? = some n →
       n.startSnap = ([], []) := by
   unfold exploreProcWith
   simp only [hb]
   rw [addUnreached_nodes]
-  exact exploreWith_rootEmpty rfl
+  refine RootEmpty.root
+    (exploreWith_treeShaped (cfg_stepGrows _) (cfg_stepRels _) rfl ?_).2
+  exact fun _ h => by cases h
 
 end Core.SymExec

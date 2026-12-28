@@ -6,12 +6,14 @@
 module
 
 public import Strata.DL.Imperative.BasicBlock
+import Strata.Util.ListUtilsProps
 
 /-! # Properties of transfer commands
 
-The targets of a jump (`mem_targets_goto`, `mem_targets_condGoto`, `mem_targets_nondetGoto`),
-of a jump with replaced targets (`mem_targets_withTargets`, `targets_withTargets_sublist`) and
-of a jump with a mapped guard (`targets_mapGuard`).
+The targets of a jump (`mem_targets_goto`, `mem_targets_condGoto`, `mem_targets_nondetGoto`,
+`mem_targets_jump`), of a jump with replaced targets (`mem_targets_withTargets`,
+`targets_withTargets_sublist`) and of a jump with a mapped guard (`targets_mapGuard`); the
+labels of a CFG (`CFG.mem_labels_of_lookup`).
 -/
 
 public section
@@ -44,6 +46,12 @@ theorem TransferCmd.mem_targets_goto [BEq Label] [LawfulBEq Label] {c : ExprOrNo
 @[simp] theorem TransferCmd.targets_condGoto_self [BEq Label] [LawfulBEq Label] (p : P.Expr)
     (l : Label) (md : MetaData P) : (TransferCmd.condGoto p l l md).targets = [l] := by
   simp [targets]
+
+/-- The only target of an unconditional jump to `l` is `l`. -/
+@[simp] theorem TransferCmd.mem_targets_jump [HasBool P] [BEq Label] [LawfulBEq Label]
+    {l t : Label} {md : MetaData P} :
+    t ∈ (TransferCmd.jump l md : TransferCmd Label P).targets ↔ t = l := by
+  simp
 
 /-- The targets of a nondeterministic jump are its two labels. -/
 @[simp] theorem TransferCmd.mem_targets_nondetGoto [BEq Label] [LawfulBEq Label] (s lt lf : Label)
@@ -89,6 +97,11 @@ theorem TransferCmd.targets_withTargets_sublist [BEq Label] [LawfulBEq Label] (t
 @[simp] theorem TransferCmd.isGuardFree_withTargets (tr : TransferCmd Label P) (ts : List Label) :
     (tr.withTargets ts).isGuardFree = tr.isGuardFree := by
   cases tr <;> rcases ts with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> rfl
+
+/-- A label the CFG has a block for is one of its labels. -/
+theorem CFG.mem_labels_of_lookup [BEq Label] [LawfulBEq Label] {cfg : CFG Label Block} {t : Label}
+    {b : Block} (h : cfg.blocks.lookup t = some b) : t ∈ cfg.labels :=
+  List.mem_map.2 ⟨(t, b), List.mem_of_lookup_eq_some h, rfl⟩
 
 end Imperative
 

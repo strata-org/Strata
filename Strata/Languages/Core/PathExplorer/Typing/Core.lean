@@ -15,18 +15,25 @@ import all Strata.DL.Imperative.Interpreter
 import all Strata.Languages.Core.PathExplorer.RefSimCmd
 import all Strata.Languages.Core.PathExplorer.RefSimStructured
 import all Strata.Languages.Core.PathExplorer
+import all Strata.Languages.Core.PathExplorerFresh
 import all Strata.Languages.Core.SymExec
 import all Strata.Languages.Core.SymExecProps
 import Strata.Languages.Core.PathExplorerProps
 import Strata.Languages.Core.PathExplorer.Triple
+import Strata.DL.Lambda.Denote.LExprDenoteCongr
 
 /-! # The path explorer keeps its symbolic stores and definitions typed: one step
 
 A path of the path explorer binds each program variable to a symbolic term and records
 definitions of symbols. Under a factory meeting the conditions of evaluator soundness, a command
 step from a store typed at the variables' declared types (`StoreT`) keeps it typed and records
-only definitions whose value has the annotated type of its symbol (`DefTy`). The logic of typed
-path states (`Ft`), the triple over `ForkM`, is private.
+only definitions whose value has the annotated type of its symbol (`DefTy`). It also keeps the
+memo sound for the path's definitions and, when each `assume`'s condition is Boolean with typed
+annotations (`CmdCondTyped`), every entry of the path condition Boolean (`PathT`).
+The store a run of a procedure starts from is typed by the procedure's declared types
+(`procStartStore_typed`), and, when none of the procedure's names could be a symbol's
+(`ProcNamesFree`), neither a formal nor its `old` name is (`tKeys_procTypes`). These and the
+logic of typed path states (`Ft`), the triple over `ForkM`, are private.
 -/
 
 namespace Core.SymExec
@@ -62,12 +69,24 @@ private theorem symEval_wf {c : ExploreCfg} {F : Lambda.Factory CoreLParams} {σ
 private def MemoTy (m : Memo) : Prop :=
   ∀ h ty v t, (ty, v, t) ∈ m.getD h [] → LExpr.HasTypeA [] t ty
 
-/-- The definitions of a path state, and those of the obligations it recorded, are `DefTy`, and
-    its memo is `MemoTy`. -/
+/-- The definitions of a path state, and those of the obligations it recorded, are `DefTy`; its
+    memo is `MemoTy` and records only its definitions (`MemoSound`); and every entry of its path
+    condition is Boolean. -/
 private structure PathT (st : PathState) : Prop where
   defs : ∀ d ∈ st.defs, DefTy d
   segment : ∀ o ∈ st.segment, ∀ d ∈ o.defs, DefTy d
   memo : MemoTy st.memo
+  memoSound : MemoSound st.memo st.defs
+  pc : ∀ p ∈ st.pc, LExpr.HasTypeA [] p.2.1 .bool
+
+/-- A path state with no definitions, obligations, memo or path condition is `PathT`. -/
+private theorem PathT.start {st : PathState} (hdefs : st.defs = []) (hseg : st.segment = [])
+    (hmemo : st.memo = {}) (hpc : st.pc = []) : PathT st where
+  defs d hd := by rw [hdefs] at hd; cases hd
+  segment o ho := by rw [hseg] at ho; cases ho
+  memo _ _ _ _ h := by rw [hmemo] at h; simp [Std.TreeMap.getD_emptyc] at h
+  memoSound := by rw [hmemo]; exact MemoSound.empty _
+  pc p hp := by rw [hpc] at hp; cases hp
 
 /-- A symbol the memo records for a value at a type has that type. -/
 private theorem MemoTy.find? {m : Memo} (h : MemoTy m) {ty : LMonoTy} {v t : Expression.Expr}
@@ -91,6 +110,43 @@ private theorem MemoTy.insert {m : Memo} (h : MemoTy m) {ty : LMonoTy} {v t : Ex
     · exact h _ _ _ _ hm
   · exact h _ _ _ _ hm
 
+/-- Replacing subterms by symbols of `DefTy` definitions (`Replaced`) keeps the type a term
+    checks at. -/
+private theorem Replaced.typeCheck_eq {defs : List Def} (hd : ∀ d ∈ defs, DefTy d) :
+    ∀ {e e' : Expression.Expr}, Replaced defs e e' →
+      LExpr.typeCheck [] e' = LExpr.typeCheck [] e
+  | _, _, .refl _ => rfl
+  | _, _, .sym hr ⟨v, i, hmem, hb⟩ => by
+    obtain ⟨m, x, τ, hs, hv⟩ := hd _ hmem
+    simp only at hs hv
+    rw [← Replaced.typeCheck_eq hd hr, ← LExpr.beq_typeCheck hb,
+      (LExpr.HasTypeA_iff_typeCheck _ _ _).1 hv, hs]
+    exact (LExpr.HasTypeA_iff_typeCheck _ _ _).1
+      (.read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc))
+  | _, _, .app hf ha => by
+    simp only [LExpr.typeCheck_app_eqn, Replaced.typeCheck_eq hd hf, Replaced.typeCheck_eq hd ha]
+  | _, _, .ite hc ht hf => by
+    simp only [LExpr.typeCheck_ite_eqn, Replaced.typeCheck_eq hd hc, Replaced.typeCheck_eq hd ht,
+      Replaced.typeCheck_eq hd hf]
+  | _, _, .eq hx hy => by
+    simp only [LExpr.typeCheck_eq_eqn, Replaced.typeCheck_eq hd hx, Replaced.typeCheck_eq hd hy]
+
+/-- Rewriting a term over a path's named values (`Memo.rewrite`) keeps its type, when the memo is
+    sound for the path's definitions and they are `DefTy`. -/
+private theorem rewrite_hasTypeA {m : Memo} {defs : List Def} (hm : MemoSound m defs)
+    (hd : ∀ d ∈ defs, DefTy d) {e : Expression.Expr} {τ : LMonoTy}
+    (he : LExpr.HasTypeA [] e τ) : LExpr.HasTypeA [] (m.rewrite e) τ := by
+  rw [LExpr.HasTypeA_iff_typeCheck] at he ⊢
+  rw [Replaced.typeCheck_eq hd (Memo.rewrite_replaced hm e)]
+  exact he
+
+/-- The negation of a Boolean term is Boolean. -/
+private theorem negate_hasTypeA {e : Expression.Expr} (h : LExpr.HasTypeA [] e .bool) :
+    LExpr.HasTypeA [] (negate e) .bool := by
+  rw [LExpr.HasTypeA_iff_typeCheck] at h ⊢
+  simp [negate, LExpr.typeCheck_ite_eqn, h, Core.false, Core.true, LExpr.boolConst]
+  rfl
+
 /-! ## A logic of typed path states
 
 Within a step, the declared types of a path (`PathState.types`) do not change; `Ft` states that
@@ -113,10 +169,15 @@ private theorem ft_choose (name : String) (F : Lambda.Factory CoreLParams) (σ :
     Ft c T (@InterpEffects.choose Expression (symLang c) ForkM (forkEffects c name) F σ ty)
       (fun a => ∃ mty, ty.toMonoType? = some mty ∧ LExpr.HasTypeA [] a mty) :=
   Triple.choose _ _ _ _ fun _ _ ⟨ht, hs⟩ mty hmty =>
-    ⟨⟨ht, hs.defs, hs.segment, hs.memo⟩, trivial, mty, hmty, by rw [mkSym_eq]; exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc)⟩
+    ⟨⟨ht, hs.defs, hs.segment, hs.memo, hs.memoSound, hs.pc⟩, trivial, mty, hmty, by
+      rw [mkSym_eq]
+      exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc)⟩
 
-/-- Emitting an event keeps the types and `PathT`. -/
-private theorem ft_emit (name : String) (ev : @IEvent Expression (symLang c)) :
+/-- Emitting an event whose `assume` condition evaluates to a Boolean term keeps the types and
+    `PathT`. -/
+private theorem ft_emit (name : String) (ev : @IEvent Expression (symLang c))
+    (hev : ∀ arg, ev = .assume arg → ∀ v, symEval c arg.factory arg.store arg.expr = some v →
+      LExpr.HasTypeA [] v .bool) :
     Ft c T (@InterpEffects.emit Expression (symLang c) ForkM (forkEffects c name) ev)
       (fun _ => True) := by
   have hc : ∀ arg, Ft c T (evalCond arg) (fun _ => True) := fun _ =>
@@ -126,21 +187,32 @@ private theorem ft_emit (name : String) (ev : @IEvent Expression (symLang c)) :
       ⟨⟨ht, hs.defs, fun ob hob => by
         rcases List.mem_cons.1 hob with rfl | hob
         · exact hd ▸ hs.defs
-        · exact hs.segment ob hob, hs.memo⟩, trivial, trivial⟩
+        · exact hs.segment ob hob, hs.memo, hs.memoSound, hs.pc⟩, trivial, trivial⟩
   cases ev with
   | assume arg =>
-    exact (hc arg).bindV fun v _ => Triple.assumeCond _ v _ (fun _ _ _ => trivial)
-      fun _ _ ⟨ht, hs⟩ => ⟨⟨ht, hs.defs, hs.segment, hs.memo⟩, trivial, trivial⟩
+    have hcv : Ft c T (evalCond arg) (fun v => LExpr.HasTypeA [] v .bool) :=
+      Triple.evalCond _ fun _ _ _ v hv => hev arg rfl v hv
+    exact hcv.bindV fun v hvt => Triple.assumeCond _ v _ (fun _ _ _ => trivial)
+      fun _ _ ⟨ht, hs⟩ => ⟨⟨ht, hs.defs, hs.segment, hs.memo, hs.memoSound, fun p hp => by
+        rcases List.mem_cons.1 hp with rfl | hp
+        · exact rewrite_hasTypeA hs.memoSound hs.defs hvt
+        · exact hs.pc p hp⟩, trivial, trivial⟩
   | assert arg | check arg => exact (hc arg).bindV fun v _ => hr _ arg v
   | cover arg => exact (hc arg).bindV fun v _ => hr _ arg v
 
-/-- Branching on a guard keeps the types and `PathT`. -/
+/-- Branching on a Boolean guard keeps the types and `PathT`. -/
 private theorem ft_branch (F : Lambda.Factory CoreLParams) (σ : RStore Expression)
-    (g : Expression.Expr) :
+    (g : Expression.Expr) (hg : LExpr.HasTypeA [] g .bool) :
     Ft c T (@InterpEffects.branch Expression (symLang c) ForkM (forkEffects c) _ F σ g)
       (fun _ => True) :=
-  Triple.branch _ _ _ (fun _ _ _ _ => trivial) fun _ _ ⟨ht, hs⟩ _ _ _ _ =>
-    ⟨⟨ht, hs.defs, hs.segment, hs.memo⟩, trivial, trivial⟩
+  Triple.branch _ _ _ (fun _ _ _ _ => trivial) fun _ _ ⟨ht, hs⟩ _ e _ he =>
+    ⟨⟨ht, hs.defs, hs.segment, hs.memo, hs.memoSound, fun p hp => by
+      rcases List.mem_cons.1 hp with rfl | hp
+      · have hr := rewrite_hasTypeA hs.memoSound hs.defs hg
+        rcases he with rfl | rfl
+        · exact hr
+        · exact negate_hasTypeA hr
+      · exact hs.pc p hp⟩, trivial, trivial⟩
 
 /-- Naming a value of the declared type of `x` gives a term of that type. -/
 private theorem ft_nameValue (x : CoreIdent) (v : Expression.Expr)
@@ -154,7 +226,11 @@ private theorem ft_nameValue (x : CoreIdent) (v : Expression.Expr)
     exact hs.memo.find? hf
   · subst ht
     have hvt := hv ty hty
-    refine ⟨⟨rfl, fun d hd => ?_, hs.segment, hs.memo.insert (by rw [mkSym_eq]; exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc))⟩,
+    refine ⟨⟨rfl, fun d hd => ?_, hs.segment, hs.memo.insert (by
+        rw [mkSym_eq]
+        exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc)),
+      (hs.memoSound.mono fun d hd => List.mem_cons_of_mem _ hd).insert ⟨_, List.mem_cons_self⟩,
+      hs.pc⟩,
       trivial, fun τ hτ => ?_⟩
     · rcases List.mem_cons.1 hd with rfl | hd
       · exact ⟨_, _, _, mkSym_eq _ _ _ _, hvt⟩
@@ -289,6 +365,13 @@ private theorem typeOf_typed {F : Lambda.Factory CoreLParams} {u : Expression.Ex
   | .set x (.det e) _ => ∃ τ, T[x]? = some τ ∧ LExpr.HasTypeA [] e τ ∧ ExprAnnTyped T e
   | _ => True
 
+/-- What an `assume` needs of its condition to keep the path condition typed: it is Boolean, with
+    `ExprAnnTyped` annotations. Other commands impose nothing. -/
+@[expose] def CmdCondTyped (T : Std.TreeMap CoreIdent LMonoTy identCmp) :
+    Imperative.Cmd Expression → Prop
+  | .assume _ e _ => LExpr.HasTypeA [] e .bool ∧ ExprAnnTyped T e
+  | _ => True
+
 /-- An `init` declares its variable at a monotype that is its declared type in `T`. -/
 private def InitT (T : Std.TreeMap CoreIdent LMonoTy identCmp) :
     Imperative.Cmd Expression → Prop
@@ -305,6 +388,23 @@ section Typed
 variable {c : ExploreCfg} {T : Std.TreeMap CoreIdent LMonoTy identCmp}
   {F : Lambda.Factory CoreLParams}
 
+/-- Evaluating a typed term with `ExprAnnTyped` annotations over a store typed by `T`, in an
+    environment that meets `EnvIn`, gives a term of the same type. -/
+private theorem symEval_typed {n : NameSet} {env : @IEnv Expression (symLang c)}
+    (hE : EnvIn c F n env) (hTK : ∀ x τ, T[x]? = some τ → isSymName c.pre x = false)
+    (hσT : StoreT T (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)))
+    {e v : Expression.Expr} {τ : LMonoTy} (he : exprOKA c.pre F e = true)
+    (h1 : LExpr.HasTypeA [] e τ) (hA : ExprAnnTyped T e)
+    (hv : symEval c (@IEnv.factory _ (symLang c) env)
+      (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)) e = some v) :
+    LExpr.HasTypeA [] v τ := by
+  letI := symLang c
+  obtain ⟨hin, hF, hk, hfac, hvals⟩ := hE
+  rw [hfac] at hv
+  exact (symEval_wf hF.sound (stepWFOf hσT (fun x u hu => (hvals x u hu).2)
+    (fun x u hu => annT_of_syms hTK hk (hin x u hu).2)) h1 (exprOKA_vals he).2
+    (annotated_of_annT hA) hv).1
+
 /-- One base command keeps the store typed: from a store typed at every variable but the one
     an `init` declares, in an environment that meets `EnvIn`. -/
 private theorem ft_stepBaseCmdStore {n : NameSet} (fuel : Nat) (env : @IEnv Expression (symLang c))
@@ -312,7 +412,7 @@ private theorem ft_stepBaseCmdStore {n : NameSet} (fuel : Nat) (env : @IEnv Expr
     (hσ : ∀ y t, (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)) y =
       some t → initVar? base ≠ some y → ∃ τ, T[y]? = some τ ∧ LExpr.HasTypeA [] t τ)
     (hTK : ∀ x τ, T[x]? = some τ → isSymName c.pre x = false) (hcmd : CmdStoreTyped T base)
-    (hb : cmdOKA c.pre F (.cmd base) = true) :
+    (hcond : CmdCondTyped T base) (hb : cmdOKA c.pre F (.cmd base) = true) :
     letI := symLang c
     letI := forkEffects c (havocName base)
     Ft c T (stepBaseCmdStore (m := ForkM) fuel env.factory env.store base)
@@ -403,12 +503,24 @@ private theorem ft_stepBaseCmdStore {n : NameSet} (fuel : Nat) (env : @IEnv Expr
             exact storeT_update hσT (fun τ' h => by
               rw [hTx] at h; cases h; exact hvt) ⟨τx, hTx⟩
           · exact Triple.throw _
-  | assert l e md | check l e md | assume l e md | cover l e md =>
+  | assert l e md | check l e md | cover l e md =>
     have hσT : StoreT T env.store.get := fun y t hy => hσ y t hy (by simp [initVar?])
     dsimp only
     exact Triple.bindV
-        (Triple.forM _ _ fun ev _ => ft_emit _ ev) fun _ _ => Triple.pure _ fun _ _ => ⟨hσT,
-        trivial⟩
+        (Triple.forM _ _ fun ev hev => ft_emit _ ev fun arg harg => by
+          simp only [Cmd.rEmittedEvents, List.mem_singleton] at hev
+          subst hev; cases harg) fun _ _ => Triple.pure _ fun _ _ => ⟨hσT, trivial⟩
+  | assume l e md =>
+    have hσT : StoreT T env.store.get := fun y t hy => hσ y t hy (by simp [initVar?])
+    simp only [cmdOKA] at hb
+    dsimp only
+    exact Triple.bindV
+        (Triple.forM _ _ fun ev hev => ft_emit _ ev fun arg harg v hv => by
+          simp only [Cmd.rEmittedEvents, List.mem_singleton] at hev
+          subst hev
+          cases harg
+          exact heval hσT hb hcond.1 hcond.2 hv) fun _ _ => Triple.pure _ fun _ _ =>
+        ⟨hσT, trivial⟩
 
 /-- One base command, then the naming of a deterministically assigned value, keeps the store
     typed. -/
@@ -417,12 +529,13 @@ private theorem ft_stepBase {n : NameSet} (fuel : Nat) (env : @IEnv Expression (
     (hσ : ∀ y t, (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)) y =
       some t → initVar? base ≠ some y → ∃ τ, T[y]? = some τ ∧ LExpr.HasTypeA [] t τ)
     (hTK : ∀ x τ, T[x]? = some τ → isSymName c.pre x = false) (hcmd : CmdStoreTyped T base)
-    (hb : cmdOKA c.pre F (.cmd base) = true) :
+    (hcond : CmdCondTyped T base) (hb : cmdOKA c.pre F (.cmd base) = true) :
     Ft c T (stepBase c fuel env base)
       (fun σ' => StoreT T (@IStore.get Expression (symLang c) _ σ') ∧ InitT T base) := by
   letI := symLang c
   unfold stepBase
-  refine Triple.bindV (ft_stepBaseCmdStore fuel env base hE hσ hTK hcmd hb) fun σ' ⟨hσ', hI⟩ => ?_
+  refine Triple.bindV (ft_stepBaseCmdStore fuel env base hE hσ hTK hcmd hcond hb)
+    fun σ' ⟨hσ', hI⟩ => ?_
   dsimp only
   split
   · rename_i x _
@@ -443,7 +556,8 @@ private theorem ft_symStepCmd {n : NameSet} (fuel : Nat) (env : @IEnv Expression
       some t → (∀ base, cmd = .cmd base → initVar? base ≠ some y) →
       ∃ τ, T[y]? = some τ ∧ LExpr.HasTypeA [] t τ)
     (hTK : ∀ x τ, T[x]? = some τ → isSymName c.pre x = false)
-    (hcmd : ∀ base, cmd = .cmd base → CmdStoreTyped T base) (hb : cmdOKA c.pre F cmd = true) :
+    (hcmd : ∀ base, cmd = .cmd base → CmdStoreTyped T base)
+    (hcond : ∀ base, cmd = .cmd base → CmdCondTyped T base) (hb : cmdOKA c.pre F cmd = true) :
     Ft c T (symStepCmd c fuel env cmd)
       (fun k => ∃ σ', k = @IConfig.terminal Expression (symLang c) Command
           (@IEnv.mk _ (symLang c) σ' (@IEnv.factory _ (symLang c) env)) ∧
@@ -455,7 +569,7 @@ private theorem ft_symStepCmd {n : NameSet} (fuel : Nat) (env : @IEnv Expression
   | cmd base =>
     show Ft c T (stepBase c fuel env base >>= fun store => pure _) _
     exact Triple.bindV (ft_stepBase fuel env base hE (fun y t hy h => hσ y t hy fun _ he => by
-        cases he; exact h) hTK (hcmd base rfl) hb)
+        cases he; exact h) hTK (hcmd base rfl) (hcond base rfl) hb)
       fun σ' ⟨hσ', hI⟩ => Triple.pure _ fun _ _ => ⟨σ', rfl, hσ', fun _ he => by cases he; exact hI⟩
 
 end Typed
@@ -473,11 +587,12 @@ end Typed
 
 /-- The statements `ss` are typed under `Γ`: their right-hand sides have the types of their
     variables, their annotations agree with `Γ` and their declarations, they redeclare none of
-    the names `D` in scope, and `D` holds every name `Γ` types. -/
+    the names `D` in scope, `D` holds every name `Γ` types, and their conditions are Boolean. -/
 @[expose] def StmtsTyped (Γ : VarTyping Expression) (D : List Expression.Ident)
     (ss : List Statement) : Prop :=
   Block.rhsTyped Expression.Typed Γ ss ∧ Block.fvarTypesWellAnnotated Γ ss ∧
-    PassiveVC.Block.NoShadow D ss ∧ ∀ x ty, Γ x = some ty → x ∈ D
+    PassiveVC.Block.NoShadow D ss ∧ (∀ x ty, Γ x = some ty → x ∈ D) ∧
+    Block.condsTyped Expression.Typed ss
 
 /-- A typing extended by no declarations is itself. -/
 private theorem extend_nil (Γ : VarTyping Expression) : Γ.extend [] = Γ := by
@@ -596,7 +711,7 @@ private theorem ft_cmdLeaf {n : NameSet} {T0 : Std.TreeMap CoreIdent LMonoTy ide
         TypingCompat (cmdTypes T0 cmd)
           (Γ.extend (Stmt.typedDefinedVars (.cmd cmd)))) := by
   letI := symLang c
-  obtain ⟨hrhs, hfv, hns, hD⟩ := hl
+  obtain ⟨hrhs, hfv, hns, hD, hcd⟩ := hl
   simp only [Block.rhsTyped, Stmt.rhsTyped, Block.fvarTypesWellAnnotated,
     Stmt.fvarTypesWellAnnotated, PassiveVC.Block.NoShadow, PassiveVC.Stmt.NoShadow,
     and_true] at hrhs hfv hns
@@ -676,7 +791,22 @@ private theorem ft_cmdLeaf {n : NameSet} {T0 : Std.TreeMap CoreIdent LMonoTy ide
           obtain ⟨τy, h, -⟩ := hann y τ? hy; exact ⟨τy, h⟩⟩
       | nondet => trivial
     | _ => trivial
-  refine (ft_symStepCmd fuel env cmd hE hσ' hTK' hcmd hb).post fun k _ ⟨σ', hk, hst, hI⟩ =>
+  -- An `assume`'s condition is Boolean at `T`.
+  have hcond : ∀ base, cmd = .cmd base → CmdCondTyped T base := by
+    intro base hbase
+    subst hbase
+    cases base with
+    | assume l e md =>
+      simp only [Block.condsTyped, Stmt.condsTyped, CmdExt.condsTyped, and_true] at hcd
+      obtain ⟨τ, hτ, -, hann, h1⟩ := hcd
+      have hτb : τ = .bool := by
+        have h0 : (HasBool.boolTy : Expression.Ty).toMonoType? = some .bool := rfl
+        exact (Option.some.inj (h0.symm.trans hτ)).symm
+      subst hτb
+      exact ⟨h1, annT_of_annotates hcT hfv fun y τ? hy => by
+        obtain ⟨τy, h, -⟩ := hann y τ? hy; exact ⟨τy, h⟩⟩
+    | _ => trivial
+  refine (ft_symStepCmd fuel env cmd hE hσ' hTK' hcmd hcond hb).post fun k _ ⟨σ', hk, hst, hI⟩ =>
     ⟨σ', hk, hst, hcT, ?_⟩
   cases cmd with
   | cmd base =>
@@ -696,9 +826,13 @@ private theorem ft_cmdLeaf {n : NameSet} {T0 : Std.TreeMap CoreIdent LMonoTy ide
     | _ => exact (extend_nil Γ).symm ▸ hcT
   | call => exact (extend_nil Γ).symm ▸ hcT
 
-/-- Resolving a guard keeps the declared types and `PathT`. -/
+/-- Resolving a guard whose deterministic condition evaluates to a Boolean term keeps the
+    declared types and `PathT`. -/
 private theorem ft_resolveGuard {T : Std.TreeMap CoreIdent LMonoTy identCmp} (fuel : Nat)
-    (env : @IEnv Expression (symLang c)) (g : ExprOrNondet Expression) :
+    (env : @IEnv Expression (symLang c)) (g : ExprOrNondet Expression)
+    (hg : ∀ e, g = .det e → ∀ v, symEval c (@IEnv.factory _ (symLang c) env)
+      (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)) e = some v →
+      LExpr.HasTypeA [] v .bool) :
     Ft c T (@resolveGuard Expression ForkM _ _ (symLang c) _ (forkEffects c) _ _ fuel env g)
       (fun _ => True) := by
   cases g with
@@ -706,10 +840,11 @@ private theorem ft_resolveGuard {T : Std.TreeMap CoreIdent LMonoTy identCmp} (fu
     unfold resolveGuard
     dsimp only [InterpMeter.evalE_unmetered]
     split
-    · split
+    · rename_i v hv
+      split
       · exact Triple.pure _ fun _ _ => trivial
       · exact Triple.pure _ fun _ _ => trivial
-      · exact ft_branch _ _ _
+      · exact ft_branch _ _ _ (hg e rfl v hv)
     · exact Triple.throw _
   | nondet =>
     unfold resolveGuard
@@ -721,6 +856,140 @@ private theorem ft_resolveGuard {T : Std.TreeMap CoreIdent LMonoTy identCmp} (fu
     · exact Triple.throw _
 
 end Typed
+
+/-! ## The declared types a procedure's run starts with -/
+
+/-- Inserting a formal and its `old` name at its type. -/
+private abbrev insFormal (t : Std.TreeMap CoreIdent LMonoTy identCmp)
+    (xt : CoreIdent × LMonoTy) : Std.TreeMap CoreIdent LMonoTy identCmp :=
+  (t.insert xt.1 xt.2).insert (CoreIdent.mkOld xt.1.name) xt.2
+
+/-- Inserting formals and their `old` names other than `y` keeps the type at `y`. -/
+private theorem foldl_insFormal_keep (y : CoreIdent) :
+    ∀ (l : List (CoreIdent × LMonoTy)) (tm : Std.TreeMap CoreIdent LMonoTy identCmp),
+      (∀ xt ∈ l, xt.1 ≠ y ∧ CoreIdent.mkOld xt.1.name ≠ y) →
+      (l.foldl insFormal tm)[y]? = tm[y]?
+  | [], _, _ => rfl
+  | xt :: l, tm, h => by
+    simp only [List.foldl_cons]
+    rw [foldl_insFormal_keep y l _ fun x hx => h x (List.mem_cons_of_mem _ hx)]
+    obtain ⟨h1, h2⟩ := h xt List.mem_cons_self
+    simp only [insFormal]
+    rw [Std.TreeMap.getElem?_insert, ite_eq_right (mt Std.LawfulEqCmp.eq_of_compare h2),
+      Std.TreeMap.getElem?_insert, ite_eq_right (mt Std.LawfulEqCmp.eq_of_compare h1)]
+
+/-- With distinct formal names, none of them an `old` name of a formal, the declared types give
+    each formal and its `old` name the formal's type. -/
+private theorem foldl_insFormal_lookup :
+    ∀ (l : List (CoreIdent × LMonoTy)) (tm : Std.TreeMap CoreIdent LMonoTy identCmp),
+      (l.map (·.1)).Nodup → (∀ x ∈ l, ∀ y ∈ l, CoreIdent.mkOld x.1.name ≠ y.1) →
+      ∀ xt ∈ l, (l.foldl insFormal tm)[xt.1]? = some xt.2 ∧
+        (l.foldl insFormal tm)[CoreIdent.mkOld xt.1.name]? = some xt.2
+  | [], _, _, _, _, h => by cases h
+  | x0 :: l, tm, hnd, hold, xt, hxt => by
+    rw [List.map_cons, List.nodup_cons] at hnd
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.1 hxt with rfl | hxt
+    · have hne : ∀ y ∈ l, y.1 ≠ xt.1 := fun y hy h => hnd.1 (h ▸ List.mem_map_of_mem hy)
+      refine ⟨?_, ?_⟩
+      · rw [foldl_insFormal_keep _ l _ fun y hy =>
+          ⟨hne y hy, hold y (List.mem_cons_of_mem _ hy) xt List.mem_cons_self⟩]
+        simp only [insFormal]
+        rw [Std.TreeMap.getElem?_insert, ite_eq_right (mt Std.LawfulEqCmp.eq_of_compare
+          (CoreIdent.ne_mkOld xt.1).symm), Std.TreeMap.getElem?_insert_self]
+      · rw [foldl_insFormal_keep _ l _ fun y hy =>
+          ⟨(hold xt List.mem_cons_self y (List.mem_cons_of_mem _ hy)).symm, fun h =>
+            hne y hy (coreIdent_eq_of_name (CoreIdent.mkOld_injective h))⟩]
+        simp only [insFormal, Std.TreeMap.getElem?_insert_self]
+    · exact foldl_insFormal_lookup l _ hnd.2
+        (fun a ha b hb => hold a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)) xt hxt
+
+/-- The declared types of a well-formed procedure give each formal and its `old` name the
+    formal's type. -/
+private theorem procTypes_getElem?_of_formal {q : Procedure} (hwf : ProcFormalsOK q) :
+    ∀ xt ∈ procFormals q, (procTypes q)[xt.1]? = some xt.2 ∧
+      (procTypes q)[CoreIdent.mkOld xt.1.name]? = some xt.2 := by
+  have hnd := hwf.formalsNodup
+  have hold := hwf.formalsNotOld
+  have := foldl_insFormal_lookup (procFormals q) {} hnd
+    (fun x _ y hy h => hold y hy x.1.name h.symm)
+  exact this
+
+/-- The store a run of a well-formed procedure starts from is typed by its declared types. -/
+private theorem procStartStore_typed {q : Procedure}
+    (hwf : ProcFormalsOK q) (c : ExploreCfg) :
+    StoreT (procTypes q) (@IStore.get _ (symLang c) _ (procStartStore c q).1) := by
+  letI := symLang c
+  have hlk := procTypes_getElem?_of_formal hwf
+  intro y v hy
+  obtain ⟨xt, hxt, hyx, hty⟩ := procStartStore_inv c q (fun y v =>
+      ∃ xt ∈ procFormals q, (y = xt.1 ∨ y = CoreIdent.mkOld xt.1.name) ∧ LExpr.HasTypeA [] v xt.2)
+    (fun _ xt hk => ⟨xt, List.mem_of_getElem? hk, .inl rfl, by
+      rw [mkSym_eq]
+      exact .read (by intro c hc; simp [Lambda.LocShape.children_identifier] at hc)⟩)
+    (fun g hg _ v ⟨xt, hxt, hx, hty⟩ => by
+      rcases hx with rfl | hx
+      · exact ⟨xt, hxt, .inr rfl, hty⟩
+      · exfalso
+        obtain ⟨xi, hxi, rfl⟩ : ∃ xi ∈ procFormals q, xi.1 = g := by
+          rw [ListMap.keys_eq_map_fst] at hg
+          obtain ⟨xi, hxi, rfl⟩ := List.mem_map.1 hg
+          exact ⟨xi, List.mem_append_left _ hxi, rfl⟩
+        exact hwf.formalsNotOld xi hxi _ hx) hy
+  rcases hyx with rfl | rfl
+  · exact ⟨xt.2, (hlk xt hxt).1, hty⟩
+  · exact ⟨xt.2, (hlk xt hxt).2, hty⟩
+
+/-- **No formal of a procedure, nor a formal's `old` name, is a symbol's name** in a run of the
+    procedure (`TKeys` of `procTypes`, for the run's symbol prefix), when none of the
+    procedure's names could be the run's symbols' (`ProcNamesFree`). -/
+private theorem tKeys_procTypes (cfg : ExploreCfg) (p : Procedure) (extraNames : List String)
+    (tag : String) {free : Bool} (hfree : ProcNamesFree free p) :
+    TKeys (procCfg cfg p extraNames tag free).pre (procTypes p) := by
+  have hkeys : ∀ (m : ListMap CoreIdent LMonoTy) (x : CoreIdent × LMonoTy), x ∈ m.toList →
+      x.1 ∈ m.keys := fun m x hx => by
+    rw [ListMap.keys_eq_map_fst]; exact List.mem_map_of_mem hx
+  have hform : ∀ xt ∈ procFormals p, xt.1 ∈ p.header.inputs.keys ++ p.header.outputs.keys := by
+    intro xt hx
+    rcases List.mem_append.1 hx with hx | hx
+    · exact List.mem_append_left _ (hkeys _ _ hx)
+    · exact List.mem_append_right _ (hkeys _ _ (List.mem_filter.1 hx).1)
+  have hx : ∀ xt ∈ procFormals p,
+      isSymName (procCfg cfg p extraNames tag free).pre xt.1 = false := fun xt h =>
+    procNames_not_sym hfree (by
+      unfold procNames
+      simp only [List.mem_append, List.mem_map]
+      exact Or.inl (Or.inl ⟨xt.1, List.mem_append.1 (hform xt h), rfl⟩))
+  have hold : ∀ xt ∈ procFormals p,
+      isSymName (procCfg cfg p extraNames tag free).pre (CoreIdent.mkOld xt.1.name) = false :=
+    fun xt h => procNames_not_sym hfree (by
+      unfold procNames
+      simp only [List.mem_append, List.mem_map]
+      exact Or.inl (Or.inr ⟨xt.1.name, ⟨xt.1, List.mem_append.1 (hform xt h), rfl⟩, rfl⟩))
+  unfold procTypes
+  have key : ∀ (fs : List (CoreIdent × LMonoTy)), (∀ xt ∈ fs, xt ∈ procFormals p) →
+      ∀ tm : Std.TreeMap CoreIdent LMonoTy identCmp,
+      TKeys (procCfg cfg p extraNames tag free).pre tm →
+      TKeys (procCfg cfg p extraNames tag free).pre
+        (fs.foldl (fun t (x, ty) => (t.insert x ty).insert (CoreIdent.mkOld x.name) ty) tm) := by
+    intro fs
+    induction fs with
+    | nil => intro _ tm h; exact h
+    | cons xt fs ih =>
+      intro hfs tm htm
+      simp only [List.foldl_cons]
+      refine ih (fun y hy => hfs y (List.mem_cons_of_mem _ hy)) _ fun y τ hy => ?_
+      have hxt := hfs xt List.mem_cons_self
+      rw [Std.TreeMap.getElem?_insert] at hy
+      split at hy
+      · rename_i h
+        rw [← Std.LawfulEqCmp.eq_of_compare h]; exact hold xt hxt
+      · rw [Std.TreeMap.getElem?_insert] at hy
+        split at hy
+        · rename_i h
+          rw [← Std.LawfulEqCmp.eq_of_compare h]; exact hx xt hxt
+        · exact htm y τ hy
+  exact key _ (fun _ h => h) _ fun _ _ h => by simp at h
 
 end -- public section
 

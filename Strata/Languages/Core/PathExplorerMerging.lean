@@ -395,7 +395,7 @@ private theorem loopKeeps_inv {R : Run scfg C σ} (X : RunProps R.sh σ R.pol Γ
         x ∈ s.live ∨ x = e := by
       intro x
       simp only [DState.live, List.mem_append, Array.toList_modify]
-      rw [mem_flatten_modify_append (by simpa using hjf)]
+      rw [List.mem_flatten_modify_append (by simpa using hjf)]
       exact or_assoc.symm
     have h1 : InvStep X s
         { s with waiting := s.waiting.modify j.fork (· ++ [e]),

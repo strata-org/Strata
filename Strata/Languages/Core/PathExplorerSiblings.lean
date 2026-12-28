@@ -323,11 +323,6 @@ private abbrev stepS (fuel : Nat) (c : StmtConfig scfg) : ForkM (StmtConfig scfg
   @stepInterp Expression Command ForkM _ _ _ (symLang scfg) _ _ (forkEffects scfg) _ _
     (symStepCmd scfg) fuel c
 
-/-- Every computation keeps the trivial properties. -/
-private theorem triv_triple {α : Type} (x : ForkM α) :
-    ForkM.Triple scfg (fun _ => True) (fun _ _ => True) (fun _ => True) x (fun _ _ => True) :=
-  fun _ _ _ _ _ => ⟨trivial, trivial, fun _ _ => trivial⟩
-
 /-- A configuration block-like under `n` of its contexts, with more than `n`, runs no command at
     its own level. -/
 private theorem levelCmd_none_of_blockishAt {n : Nat} {c : StmtConfig scfg}
@@ -374,11 +369,12 @@ private theorem noNestedSeqs_stepS (fuel : Nat) (k : StmtConfig scfg) (hk : NoNe
       | call => exact ForkM.Triple.throw _
       | cmd base =>
         show ForkM.Triple scfg _ _ _ (stepBase scfg fuel env base >>= fun store => pure _) _
-        exact (triv_triple _).bind fun _ => ForkM.Triple.pure _ fun _ _ => trivial
+        exact (ForkM.Triple.triv _).bind fun _ => ForkM.Triple.pure _ fun _ _ => trivial
     | block l body md => exact ForkM.Triple.pure _ fun _ _ => trivial
-    | ite g t e md => exact (triv_triple _).bind fun _ => ForkM.Triple.pure _ fun _ _ => trivial
+    | ite g t e md =>
+      exact (ForkM.Triple.triv _).bind fun _ => ForkM.Triple.pure _ fun _ _ => trivial
     | loop g m i body md =>
-      refine (triv_triple _).bind fun _ => ForkM.Triple.pure _ fun _ _ => ?_
+      refine (ForkM.Triple.triv _).bind fun _ => ForkM.Triple.pure _ fun _ _ => ?_
       split <;> trivial
     | exit l md => exact ForkM.Triple.pure _ fun _ _ => trivial
   | stmts ss env =>
@@ -428,7 +424,7 @@ private theorem ctx_stepS (fuel : Nat) (h : Nat) (c : StmtConfig scfg) (hn : NoN
         show ForkM.Triple scfg _ _ _ (if l = some x then pure _ else pure _) _
         split <;> exact ForkM.Triple.pure _ fun _ _ => ⟨fun _ => rfl, trivial, rfl⟩
       | _ =>
-        exact (triv_triple _).bind fun _ =>
+        exact (ForkM.Triple.triv _).bind fun _ =>
           ForkM.Triple.pure _ fun _ _ => ⟨fun _ => rfl, trivial, rfl⟩
     | _ => first | exact hb.elim | simp [wrapperDepth] at hw
   | succ h ih =>
@@ -478,7 +474,7 @@ private theorem ite_stepS (fuel : Nat) (c : StmtConfig scfg) {g : ExprOrNondet E
       have hd' : (IConfig.stmt (.ite g' t' e' md') env' : StmtConfig scfg) =
           .stmt (.ite g t e md) env := hd
       cases hd'
-      exact (triv_triple _).bind fun _ => ForkM.Triple.pure _ fun _ _ => ⟨_, rfl⟩
+      exact (ForkM.Triple.triv _).bind fun _ => ForkM.Triple.pure _ fun _ _ => ⟨_, rfl⟩
     | _ => simp [deepest] at hd
   | seq i r ih =>
     cases i <;> first
@@ -717,12 +713,8 @@ private theorem SibAt.push {L : SiblingLaw sh} {O : Nat → C} {s : DState C σ}
 /-- A path in the waiting table after adding `e` to one fork's paths was waiting, or is `e`. -/
 private theorem mem_flatten_modify {s : DState C σ} {f : Nat} {e x : Entry C σ}
     (h : x ∈ (s.waiting.modify f (· ++ [e])).toList.flatten) :
-    x ∈ s.waiting.toList.flatten ∨ x = e := by
-  rw [Array.toList_modify] at h
-  by_cases hi : f < s.waiting.toList.length
-  · exact (mem_flatten_modify_append hi).1 h
-  · rw [List.modify_eq_self (by omega)] at h
-    exact .inl h
+    x ∈ s.waiting.toList.flatten ∨ x = e :=
+  List.mem_flatten_modify_append_of (by rwa [Array.toList_modify] at h)
 
 /-- A path in the waiting table after taking one fork's paths out was waiting. -/
 private theorem mem_flatten_set {s : DState C σ} {f : Nat} {x : Entry C σ}

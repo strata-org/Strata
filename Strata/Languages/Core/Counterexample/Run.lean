@@ -223,9 +223,10 @@ structure WalkFire where
     such as a callee's clause or a path condition, fits under the cap; a costlier one, such as
     one that unfolds a recursive function, is cut off and names no assumption. So a costly
     clause can lose its label in a walk or slicing replay, which does not enforce assumptions,
-    and in a replay that enforces them when its stop hook reports `expressionWasNotBoolean` or
-    `expressionDidNotEvaluate`, which carry no label (`replayAssumptionStop`): there a costly
-    clause that does not evaluate to a Boolean literal loses its `cannotEvaluate` label. -/
+    and in a replay that enforces them when its stop hook reports a stop that carries no label
+    (`replayAssumptionStop`): there a costly clause loses its `cannotEvaluate` label, and after a
+    stop that says an expression cannot be evaluated (`StopReason.isNonValue`) the replay names
+    `cannotEvaluateExpr` instead. -/
 @[expose] def lastAssumeStopCap : Nat := 1000
 
 /-- The assumption a replay step that ends with an error stops at, its trace reversed in
@@ -248,12 +249,15 @@ structure WalkFire where
     reversed in `trace`, at eval fuel `fuel`, stopped at an assumption. When `e` says that the
     assumption labelled `l` is false, as a stop hook that enforces assumptions
     (`Calls.enforceInterruptW`) reports, it names `l` without evaluating anything. Otherwise it
-    is `lastAssumeStop` within `lastAssumeStopCap` steps. -/
+    is `lastAssumeStop` within `lastAssumeStopCap` steps, and when that names no assumption and
+    `e` says that an expression cannot be evaluated (`StopReason.isNonValue`),
+    `cannotEvaluateExpr`. -/
 @[expose] def replayAssumptionStop (fuel : Nat) :
     StopReason → List (IEvent Expression) → Option CexLift.UnconfirmedReason
   | .outOfWork, _ => none
   | .assumptionFalseUnderReplay l, _ => some (.stopsAt l)
-  | _, trace => lastAssumeStop fuel trace lastAssumeStopCap
+  | e, trace => lastAssumeStop fuel trace lastAssumeStopCap <|>
+    (if e.isNonValue then some .cannotEvaluateExpr else none)
 
 /-- **The target walk.**  Replay `cex` step by step (strict oracle, callees resolved by
     `π`, eval fuel `f`, at most `f` interpreter steps) from its configuration,

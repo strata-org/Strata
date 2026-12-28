@@ -56,8 +56,9 @@ under a factory meeting `ExplorerFactoryOK`. A call stops the explorer's path, s
 run reaches none. Public: the instance and its soundness, with the definitions they mention
 (`structuredRefSim`, `structuredRefSim_sound`, `IConfig.absV`, `CfgOK`, `NextOK`,
 `AssumeFails`) and `structuredEntryConfig`; the other lemmas are private (`import all` reaches
-them). `PathExplorer/RefSemWellTyped` states the link publicly
-(`structured_proc_failure_matched`).
+them). `PathExplorer/RefSemWellTyped` states the link publicly for the merge policy `never`
+(`structured_proc_failure_matched`), and `PathExplorer/RefSimMergeCover` under any merge policy
+(`structured_proc_failure_matched_anyPolicy`).
 
 * `IConfig.absV`: the configuration of the reference semantics an explorer configuration stands
   for under a model `V` of the symbols: each environment under `IEnv.absV`, each frame's parent
@@ -105,14 +106,15 @@ public section
 
 /-- What the model `V` keeps along a structured configuration, at the counter `n`: each
     environment's store is tracked (`StoreOK`) with `M`'s factory, and each frame's parent store
-    has values under `V`. -/
+    has values under `V`, each `SortedIn` it. -/
 @[expose] def CfgOK {c : ExploreCfg} (M : ModeledFactory CoreLParams) (V : ValStore CoreLParams)
     (n : Nat) : StmtConfig c → Prop :=
   letI := symLang c
   fun
   | .stmt _ e | .stmts _ e | .terminal e | .exiting _ e =>
     StoreOK M c.pre n V e.store.get ∧ e.factory = M.factory
-  | .block _ fr inner => StoreDenotesV M V fr.parent.get ∧ CfgOK M V n inner
+  | .block _ fr inner => StoreDenotesV M V fr.parent.get ∧
+    (∀ x u, fr.parent.get x = some u → SortedIn V u) ∧ CfgOK M V n inner
   | .seq inner _ | .seqs inner _ => CfgOK M V n inner
 
 /-- What the explorer needs of the next statement a reference configuration runs: a command's
@@ -284,9 +286,10 @@ private theorem absStoreV_isSome {M : ModeledFactory CoreLParams} {V : ValStore 
 
 /-- A step inside a block context: if the step of the block runs `inner`'s step and wraps it with
     the frame recorded for `inner`'s level command, then, for an exact frame whose parent store is
-    below the counter and has values under `V`, an `inner` tracked under `V` (`CfgOK`) and a
-    reference step of the configuration `inner` stands for, the conclusion for `inner` against
-    that step to `c''` gives the conclusion for the block against the block's step. -/
+    below the counter and has values under `V`, each `SortedIn` it, an `inner` tracked under `V`
+    (`CfgOK`) and a reference step of the configuration `inner` stands for, the conclusion for
+    `inner` against that step to `c''` gives the conclusion for the block against the block's
+    step. -/
 private theorem block_lift {c : ExploreCfg} {M : ModeledFactory CoreLParams} {fuel : Nat}
     {π : String → Option Procedure} {l : Option String}
     {fr : @ScopeFrame Expression (symLang c)} {inner : StmtConfig c} {st : PathState}
@@ -298,6 +301,7 @@ private theorem block_lift {c : ExploreCfg} {M : ModeledFactory CoreLParams} {fu
     (hex : letI := symLang c; fr.Exact inner.lvl)
     (hpb : letI := symLang c; StoreBelow c.pre st.next fr.parent.get)
     (hpd : letI := symLang c; StoreDenotesV M V fr.parent.get)
+    (hps : letI := symLang c; ∀ x u, fr.parent.get x = some u → SortedIn V u)
     (hcfgi : CfgOK M V st.next inner)
     (hi : StepStmtE Expression (EvalCommandE π) (IConfig.absV M V inner) evs c'')
     (h : StmtStepConcl c M fuel inner st V evs c'') :
@@ -317,7 +321,10 @@ private theorem block_lift {c : ExploreCfg} {M : ModeledFactory CoreLParams} {fu
     refine ⟨(.ok (.block l (fr.record inner.levelCmd?) ic'), o2),
       (by rw [hstep]; exact mem_bind_ok ho (List.mem_singleton_self _)),
       Or.inl ⟨.block l (fr.record inner.levelCmd?) ic', V', os, rfl,
-        ⟨by rw [ScopeFrame.record_parent, storeDenotesV_agree hpb hag]; exact hpd, hok⟩,
+        ⟨by rw [ScopeFrame.record_parent, storeDenotesV_agree hpb hag]; exact hpd,
+          fun x u hx => by
+            rw [ScopeFrame.record_parent] at hx
+            exact (hps x u hx).agree (hpb x u hx).2 hag, hok⟩,
         ⟨ScopeFrame.record_exact hex hgrow, htr⟩, ?_, hag, hVb, hrest⟩⟩
     simp only [IConfig.absV, ScopeFrame.record_parent, absStoreV_agree hpb hag, habs]
   · simp only at hr
@@ -435,7 +442,8 @@ private theorem structured_step_tracks {c : ExploreCfg} {M : ModeledFactory Core
       cases h with
       | step_block =>
         refine Or.inr (out_tracks (ic' := .block (some l) (.opened e.store) (.stmts ss e))
-          (st' := st) (List.mem_singleton_self _) rfl hpc ⟨hcfg.1.2.1, hcfg⟩
+          (st' := st) (List.mem_singleton_self _) rfl hpc
+          ⟨hcfg.1.2.1, fun _ _ hx => storeOK_sortedIn hcfg.1 hx, hcfg⟩
           ⟨ScopeFrame.opened_exact _, trivial⟩ rfl rfl htok hV hdefs hwf hwf.2.2)
     | exit l md =>
       cases h with
@@ -463,7 +471,8 @@ private theorem structured_step_tracks {c : ExploreCfg} {M : ModeledFactory Core
             subst hob
             exact Or.inr (out_tracks (ic' := .block none (.opened e.store)
               (.stmts (if b then t else f) e)) (st' := o2)
-              (mem_bind_ok ho (List.mem_singleton_self _)) hsh hpco ⟨hcfg.1.2.1, hcfg⟩
+              (mem_bind_ok ho (List.mem_singleton_self _)) hsh hpco
+              ⟨hcfg.1.2.1, fun _ _ hx => storeOK_sortedIn hcfg.1 hx, hcfg⟩
               ⟨ScopeFrame.opened_exact _, trivial⟩ hc'.symm hevs (by rw [hc']; exact htok) hV
               hdefs hwf hpcs)
           · obtain ⟨o1, o2⟩ := o
@@ -504,7 +513,8 @@ private theorem structured_step_tracks {c : ExploreCfg} {M : ModeledFactory Core
             | true =>
               exact Or.inr (out_tracks (ic' := .seq (.block none (.opened e.store)
                 (.stmts body e)) [.loop (.det g) m inv body md]) (st' := o2)
-                (mem_bind_ok ho (List.mem_singleton_self _)) hsh hpco ⟨hcfg.1.2.1, hcfg⟩
+                (mem_bind_ok ho (List.mem_singleton_self _)) hsh hpco
+                ⟨hcfg.1.2.1, fun _ _ hx => storeOK_sortedIn hcfg.1 hx, hcfg⟩
                 ⟨ScopeFrame.opened_exact _, trivial⟩ hc'.symm hevs htok' hV hdefs hwf hpcs)
             | false =>
               exact Or.inr (out_tracks (ic' := .terminal e) (st' := o2)
@@ -630,7 +640,7 @@ private theorem structured_step_tracks {c : ExploreCfg} {M : ModeledFactory Core
       | seqs i j => simp [IConfig.absV, Config.wrapSeqs] at hρ
   | block l fr inner ih =>
     intro st V evs c' hcfg htr hbel hV hpc hdefs hwf hb htok hdecl hnext h
-    obtain ⟨hpd, hcfgi⟩ := hcfg
+    obtain ⟨hpd, hps, hcfgi⟩ := hcfg
     obtain ⟨hex, htri⟩ := htr
     obtain ⟨hpb, hbeli⟩ := hbel
     -- Leaving the block: the exit store stands for the reference's projection, and is tracked.
@@ -687,27 +697,27 @@ private theorem structured_step_tracks {c : ExploreCfg} {M : ModeledFactory Core
       cases h with
       | step_block_body hi =>
         exact (ih st V _ _ hcfgi htri hbeli hV hpc hdefs hwf hb htok hdecl hnext hi).imp id
-          (block_lift rfl hex hpb hpd hcfgi hi)
+          (block_lift rfl hex hpb hpd hps hcfgi hi)
     | stmts ss e =>
       cases h with
       | step_block_body hi =>
         exact (ih st V _ _ hcfgi htri hbeli hV hpc hdefs hwf hb htok hdecl hnext hi).imp id
-          (block_lift rfl hex hpb hpd hcfgi hi)
+          (block_lift rfl hex hpb hpd hps hcfgi hi)
     | block l2 fr2 i =>
       cases h with
       | step_block_body hi =>
         exact (ih st V _ _ hcfgi htri hbeli hV hpc hdefs hwf hb htok hdecl hnext hi).imp id
-          (block_lift rfl hex hpb hpd hcfgi hi)
+          (block_lift rfl hex hpb hpd hps hcfgi hi)
     | seq i r =>
       cases h with
       | step_block_body hi =>
         exact (ih st V _ _ hcfgi htri hbeli hV hpc hdefs hwf hb htok hdecl hnext hi).imp id
-          (block_lift rfl hex hpb hpd hcfgi hi)
+          (block_lift rfl hex hpb hpd hps hcfgi hi)
     | seqs i k =>
       cases h with
       | step_block_body hi =>
         exact (ih st V _ _ hcfgi htri hbeli hV hpc hdefs hwf hb htok hdecl hnext hi).imp id
-          (block_lift rfl hex hpb hpd hcfgi hi)
+          (block_lift rfl hex hpb hpd hps hcfgi hi)
 
 /-! ## Monotonicity in the counter -/
 
@@ -720,7 +730,7 @@ private theorem cfgOK_mono {c : ExploreCfg} {M : ModeledFactory CoreLParams}
   induction i with
   | stmt | stmts | terminal | exiting =>
     exact fun h => ⟨⟨h.1.1.mono hnm, h.1.2.1, h.1.2.2⟩, h.2⟩
-  | block _ _ _ ih => exact fun h => ⟨h.1, ih h.2⟩
+  | block _ _ _ ih => exact fun h => ⟨h.1, h.2.1, ih h.2.2⟩
   | seq _ _ ih => exact ih
   | seqs _ _ ih => exact ih
 
@@ -1011,11 +1021,11 @@ private theorem structured_start_tracks {cfg : ExploreCfg} {M : ModeledFactory C
           (procPosts p).map (fun c => Stmt.cmd (CmdExt.cmd c)))
         { store := procEntryStore p ent, factory := M } := by
     simp only [structuredProcStart, IConfig.absV, IEnv.absV, habs]
-  refine ⟨procStartV (procCfg cfg p extraNames tag free).pre p ent, [], evsT,
+  refine ⟨procStartV (procCfg cfg p extraNames tag free).pre p ent, [], evsT, _,
     ⟨⟨hσ, rfl⟩, trivial⟩, hV,
     by simp [PCTrue, procStartState], by simp [DefsTrue, procStartState],
     ⟨by simp [DefsWF, procStartState], by simp [procStartState], by simp [procStartState]⟩,
-    ?_, ?_, ?_, rfl, by simp [EvsMatch],
+    ?_, rfl, ?_, ?_, rfl, by simp [EvsMatch],
     fun _ h => by simp at h⟩
   · rw [structuredRefSim_absV, hc]; exact procStart_typesOK hwf hent
   · rw [structuredRefSim_absV, hc]; exact .refl _

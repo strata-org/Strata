@@ -519,8 +519,11 @@ check names the most recent failing assumption and pays for no older one. The st
 that ends with an error after an assumption (`lastAssumeStop`) evaluates it within at most
 `lastAssumeStopCap` (1,000) steps and the work left, and consumes none of that work: `big` does
 not finish within the cap, so it names no assumption even from 100,000 steps of work, although its
-condition is false, while `fe` is named within one step. A replay whose stop hook reported `big` false (`replayAssumptionStop`)
-names `big` without evaluating it; after any other error it evaluates `big` under the cap. -/
+condition is false, while `fe` is named within one step. A replay whose stop hook reported `big`
+false (`replayAssumptionStop`) names `big` without evaluating it; after any other error it
+evaluates `big` under the cap, and when that names no assumption and the error says that an
+expression does not evaluate to a value, it gives `cannotEvaluateExpr`, which ranks below every
+other stop when the reasons of two levels combine (`UnconfirmedReason.above`). -/
 
 open _root_.Core _root_.Imperative _root_.Lambda in
 /-- The assumption labelled `l` with the condition `e`, at the empty store. -/
@@ -564,7 +567,44 @@ private def feEv : _root_.Imperative.IEvent _root_.Core.Expression := assumeEv "
 #guard_msgs in
 #eval Core.replayAssumptionStop 100000 (.assumptionFalseUnderReplay "big") [bigEv]
 
-#guard (Core.replayAssumptionStop 100000 .expressionWasNotBoolean [bigEv]).isNone
+#guard Core.replayAssumptionStop 100000 .expressionWasNotBoolean [bigEv] =
+  some .cannotEvaluateExpr
+
+/-! A structured replay (`replayAssumptionStop`) and a CFG rerun (`CFGSourceReplay.whyNot`)
+classify the stops that say an expression cannot be evaluated alike. -/
+#guard [Imperative.StopReason.expressionDidNotEvaluate, .expressionWasNotBoolean,
+    .illTypedValue].all fun s =>
+  Core.replayAssumptionStop 100000 s [] == some .cannotEvaluateExpr &&
+  Core.CFGSourceReplay.whyNot (.assert Core.CFGSourceReplay.noTarget false) (some s) none
+    false false == (.cannotEvaluateExpr, none)
+
+#guard Core.replayAssumptionStop 100000 .outOfWork [feEv] = none
+
+#guard Core.replayAssumptionStop 100000 (.assumptionFalseUnderReplay "l") [] =
+  some (.stopsAt "l")
+
+#guard Core.replayAssumptionStop 100000 .expressionDidNotEvaluate [] =
+  some .cannotEvaluateExpr
+
+#guard Core.replayAssumptionStop 100000 .expressionDidNotEvaluate [feEv] = some (.stopsAt "fe")
+
+#guard Core.replayAssumptionStop 100000 .illTypedValue [] = some .cannotEvaluateExpr
+
+#guard [_root_.Imperative.StopReason.replayFuelExhausted, .oracleExhausted, .callDepthExceeded].all
+  (Core.replayAssumptionStop 100000 · [] == none)
+
+open _root_.Imperative.CexLift in
+#guard UnconfirmedReason.cannotEvaluateExpr.above (.stopsAt "l") = .stopsAt "l"
+
+open _root_.Imperative.CexLift in
+#guard (UnconfirmedReason.stopsAt "l").above .cannotEvaluateExpr = .stopsAt "l"
+
+open _root_.Imperative.CexLift in
+#guard (UnconfirmedReason.outOfWorkAnd .cannotEvaluateExpr).above (.stopsAt "l") =
+  .outOfWorkAnd (.stopsAt "l")
+
+open _root_.Imperative.CexLift in
+#guard UnconfirmedReason.ofStop (some .cannotEvaluateExpr) 0 = .outOfWorkAnd .cannotEvaluateExpr
 
 /-- info: some (some ("big", some false), 90996) -/
 #guard_msgs in

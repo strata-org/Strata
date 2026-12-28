@@ -276,7 +276,6 @@ theorem chunks_run {D : CoreIdent → Prop} [DecidablePred D] {Q : Snap → Prop
     with its label and the metadata the tree writes (`checkMd`). -/
 theorem oblCheck_run {D : CoreIdent → Prop} [DecidablePred D] {r : Result}
     {F : Expression.Factory} (hs : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes)
     (hscoped : ∀ Y, IsTreePoint r.nodes Y → PtScoped D Y)
     (hcond : ∀ (i : Nat) (n : Node), r.nodes[i]? = some n → ∀ o ∈ n.obls.toList,
       ∀ x ty, (x, ty) ∈ o.cond.freeVars → D x → x ∈ o.defs.filterMap Def.symName?)
@@ -292,7 +291,7 @@ theorem oblCheck_run {D : CoreIdent → Prop} [DecidablePred D] {r : Result}
   intro i n hn o ho V hsorted hpc hdefs hagree hfail
   have hmodel : OblModel D F V σ0 o := ⟨hsorted, hpc, hdefs, hagree⟩
   have hσ0 : DefsAgree D V σ0 [] σ0 := fun x => by by_cases hx : D x <;> simp [hx, hnone x]
-  obtain ⟨pre, hreach, hch⟩ := treeStmts_reaches hs hnc hn ho
+  obtain ⟨pre, hreach, hch⟩ := treeStmts_reaches hs hn ho
   obtain ⟨σ', evs, hrun, hσ', hA⟩ := chunks_run hscoped hmodel hwf hch σ0 hσ0
   have heq : Expression.eval F σ' o.cond = o.cond.denoteEval F V :=
     denoteEval_agree hσ' (hcond i n hn o ho)

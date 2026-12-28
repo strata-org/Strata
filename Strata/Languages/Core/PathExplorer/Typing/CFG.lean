@@ -29,10 +29,12 @@ import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 /-! # The path explorer keeps the definitions of a CFG procedure's run typed
 
 The commands of a CFG typed by the type checker's scopes (`CmdExtWellTyped`, one set of scopes
-per block, `CFGScoped`), or checks that need no typing, keep a CFG configuration typed
-(`BlockCfgTyped`) along the explorer's steps when the path's declared types give every variable
-in scope its scope's type (`ScopeT`). So every definition at a point of the tree of a CFG
-procedure's run is `DefTy` (`NodesT`, `exploreProcWith_cfg_nodesT`).
+per block, `CFGScoped`, which also asks each conditional jump's guard to be `CondTypedAt`), or
+checks whose `assume` conditions are Boolean and annotated as the scopes declare
+(`CondTypedAt`), keep a CFG configuration typed (`BlockCfgTyped`) along the explorer's steps
+when the path's declared types give every variable in scope its scope's type (`ScopeT`). So
+every definition at a point of the tree of a CFG procedure's run is `DefTy` (`NodesT`, by
+`cfg_stepTyped` and `Typing.LoopAny`).
 -/
 
 namespace Core.SymExec
@@ -50,6 +52,12 @@ public section
     Prop :=
   ∀ x τ, ts.find? x = some (.forAll [] τ) → T[x]? = some τ
 
+/-- A Boolean term whose every free variable is annotated with the type the scopes `ts` declare
+    it at. -/
+@[expose] def CondTypedAt (ts : TypeSpec.TypeScopes) (e : Expression.Expr) : Prop :=
+  LExpr.HasTypeA [] e .bool ∧ ∀ y τ?, (y, τ?) ∈ LExpr.freeVars e →
+    ∃ τy, τ? = some τy ∧ ts.find? y = some (.forAll [] τy)
+
 /-- A command that keeps the scopes and the store: an `assert`, a `check`, an `assume` or a
     `cover`. -/
 @[expose] def CmdKeepsScopes : Command → Prop
@@ -65,8 +73,10 @@ inductive CmdsScoped (C : LContext CoreLParams) (P : Program) :
   /-- A typed command, then the rest from the scopes it ends in. -/
   | typed : ∀ {ts ts1 ts' c cs}, TypeSpec.CmdExtWellTyped C P ts c ts1 →
       CmdsScoped C P ts1 cs ts' → CmdsScoped C P ts (c :: cs) ts'
-  /-- A check, then the rest from the same scopes. -/
-  | check : ∀ {ts ts' c cs}, CmdKeepsScopes c → CmdsScoped C P ts cs ts' →
+  /-- A check whose `assume` condition is `CondTypedAt` the scopes, then the rest from the same
+      scopes. -/
+  | check : ∀ {ts ts' c cs}, CmdKeepsScopes c →
+      (∀ l e md, c = .cmd (.assume l e md) → CondTypedAt ts e) → CmdsScoped C P ts cs ts' →
       CmdsScoped C P ts (c :: cs) ts'
 
 /-- Commands the type checker types are `CmdsScoped`. -/
@@ -77,13 +87,16 @@ theorem CmdsScoped.of_wellTyped {C : LContext CoreLParams} {P : Program}
   | nil _ _ he => exact .nil fun x ty hx => by rw [← HMaps.Equiv.find? he]; exact hx
   | cons _ _ _ _ _ hc _ ih => exact .typed hc ih
 
-/-- Checks are `CmdsScoped`, keeping the scopes. -/
+/-- Checks whose `assume` conditions are `CondTypedAt` the scopes are `CmdsScoped`, keeping the
+    scopes. -/
 theorem CmdsScoped.of_checks {C : LContext CoreLParams} {P : Program}
     {ts : TypeSpec.TypeScopes} : ∀ {cs : List Command}, (∀ c ∈ cs, CmdKeepsScopes c) →
+      (∀ c ∈ cs, ∀ l e md, c = .cmd (.assume l e md) → CondTypedAt ts e) →
       CmdsScoped C P ts cs ts
-  | [], _ => .nil fun _ _ h => h
-  | c :: _, h => .check (h c List.mem_cons_self)
-      (of_checks fun c' hc' => h c' (List.mem_cons_of_mem _ hc'))
+  | [], _, _ => .nil fun _ _ h => h
+  | c :: _, h, ht => .check (h c List.mem_cons_self) (ht c List.mem_cons_self)
+      (of_checks (fun c' hc' => h c' (List.mem_cons_of_mem _ hc'))
+        fun c' hc' => ht c' (List.mem_cons_of_mem _ hc'))
 
 /-- The commands `cs` and the transfer `tr` a block has still to run are typed: from scopes `ts`
     with `ScopeT ts T`, `cs` are `CmdsScoped` to scopes that have every declaration of the scopes
@@ -92,14 +105,16 @@ theorem CmdsScoped.of_checks {C : LContext CoreLParams} {P : Program}
     (Sc : String → TypeSpec.TypeScopes) (T : Std.TreeMap CoreIdent LMonoTy identCmp)
     (cs : List Command) (tr : TransferCmd String Expression) : Prop :=
   ∃ ts ts', ScopeT ts T ∧ CmdsScoped C P ts cs ts' ∧
-    ∀ t ∈ tr.targets, Ok t ∧ TypeSpec.ScopeExtends (Sc t) ts'
+    (∀ t ∈ tr.targets, Ok t ∧ TypeSpec.ScopeExtends (Sc t) ts') ∧
+    ∀ p lt lf md, tr = .condGoto p lt lf md → CondTypedAt ts' p
 
 /-- Every block of `W` at an `Ok` label `l` runs from the scopes `Sc l`: its commands and
     transfer are `RemTyped` from them. -/
 @[expose] def CFGScoped (C : LContext CoreLParams) (P : Program) (W : Core.DetCFG)
     (Ok : String → Prop) (Sc : String → TypeSpec.TypeScopes) : Prop :=
   ∀ l b, Ok l → W.blocks.lookup l = some b → ∃ ts', CmdsScoped C P (Sc l) b.cmds ts' ∧
-    ∀ t ∈ b.transfer.targets, Ok t ∧ TypeSpec.ScopeExtends (Sc t) ts'
+    (∀ t ∈ b.transfer.targets, Ok t ∧ TypeSpec.ScopeExtends (Sc t) ts') ∧
+    ∀ p lt lf md, b.transfer = .condGoto p lt lf md → CondTypedAt ts' p
 
 /-- **A typed CFG configuration** of the CFG `W`, with the declared types `T`: at an `Ok` label
     `l` with `ScopeT (Sc l) T`, in a block whose rest is `RemTyped`, or finished; and its store
@@ -125,9 +140,35 @@ private theorem RemTyped.target {C : LContext CoreLParams} {P : Program} {Ok : S
     {Sc : String → TypeSpec.TypeScopes} {T : Std.TreeMap CoreIdent LMonoTy identCmp}
     {tr : TransferCmd String Expression} (h : RemTyped C P Ok Sc T [] tr) {t : String}
     (ht : t ∈ tr.targets) : Ok t ∧ ScopeT (Sc t) T := by
-  obtain ⟨ts, ts', hsc, hcs, htg⟩ := h
+  obtain ⟨ts, ts', hsc, hcs, htg, -⟩ := h
   cases hcs with
   | nil hext => exact ⟨(htg t ht).1, fun x τ hx => hsc x τ (hext x _ ((htg t ht).2 x _ hx))⟩
+
+/-- A `CondTypedAt` term over scopes that `ScopeT` relates to `T` has `ExprAnnTyped T`
+    annotations. -/
+private theorem CondTypedAt.annT {ts : TypeSpec.TypeScopes}
+    {T : Std.TreeMap CoreIdent LMonoTy identCmp} {e : Expression.Expr} (hsc : ScopeT ts T)
+    (h : CondTypedAt ts e) : ExprAnnTyped T e := by
+  intro y τ? hy
+  obtain ⟨τy, rfl, hfind⟩ := h.2 y τ? hy
+  refine ⟨τy, rfl, fun τ' hτ' => ?_⟩
+  rw [hsc y τy hfind] at hτ'
+  exact Option.some.inj hτ'
+
+/-- A Boolean term the type checker types in the scopes `ts` is `CondTypedAt` them. -/
+theorem CondTypedAt.of_wellTyped {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
+    {e : Expression.Expr} (he : TypeSpec.ExprWellTyped C ts e .bool) : CondTypedAt ts e := by
+  refine ⟨he.1, fun y τ? hy => ?_⟩
+  obtain ⟨τy, rfl⟩ := Option.isSome_iff_exists.1 (he.1.freeVars_annotated y τ? hy)
+  exact ⟨τy, rfl, he.2.2.fvarsDeclared y τy hy⟩
+
+/-- A term `CondTypedAt` the scopes `ts'` is `CondTypedAt` scopes `ts` that hold every
+    declaration of `ts'` (`ScopeExtends`). -/
+private theorem CondTypedAt.extend {ts ts' : TypeSpec.TypeScopes} {e : Expression.Expr}
+    (hext : TypeSpec.ScopeExtends ts' ts) (h : CondTypedAt ts' e) : CondTypedAt ts e :=
+  ⟨h.1, fun y τ? hy => by
+    obtain ⟨τy, h1, h2⟩ := h.2 y τ? hy
+    exact ⟨τy, h1, hext y _ h2⟩⟩
 
 /-- The types after a command's declaration keep every other variable's type. -/
 private theorem cmdTypes_keep {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {cmd : Command}
@@ -195,26 +236,34 @@ private theorem scopeT_insert {ts ts1 : TypeSpec.TypeScopes}
     exact hsc y τ hy
 
 /-- The head command of `CmdsScoped` commands from scopes `ts` with `ScopeT ts T0` keeps the
-    store typed at the types after its declaration (`CmdStoreTyped`), and `ScopeT` holds of the
-    scopes `ts1` the rest runs from and those types. -/
+    store typed at the types after its declaration (`CmdStoreTyped`), has an `assume` condition
+    that is Boolean with typed annotations at those types (`CmdCondTyped`), and `ScopeT` holds of
+    the scopes `ts1` the rest runs from and those types. -/
 private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
     {ts ts' : TypeSpec.TypeScopes} {cmd : Command} {cs : List Command}
     {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} (h : CmdsScoped C P ts (cmd :: cs) ts')
     (hsc : ScopeT ts T0) :
     ∃ ts1, (∀ base, cmd = .cmd base → CmdStoreTyped (cmdTypes T0 cmd) base) ∧
+      (∀ base, cmd = .cmd base → CmdCondTyped (cmdTypes T0 cmd) base) ∧
       ScopeT ts1 (cmdTypes T0 cmd) ∧ CmdsScoped C P ts1 cs ts' := by
   cases h with
-  | check hchk hr =>
-    refine ⟨ts, fun base hbase => ?_, ?_, hr⟩
+  | check hchk hty hr =>
+    refine ⟨ts, fun base hbase => ?_, fun base hbase => ?_, ?_, hr⟩
     · subst hbase
       cases base <;> first | trivial | exact hchk.elim
+    · subst hbase
+      cases base with
+      | assume l e md =>
+        have ht := hty l e md rfl
+        exact ⟨ht.1, ht.annT hsc⟩
+      | _ => trivial
     · cases cmd with
       | cmd base => cases base <;> first | exact hsc | exact hchk.elim
       | call => exact hchk.elim
   | typed hc hr =>
     cases hc with
     | call =>
-      refine ⟨_, ?_, hsc.equiv (by assumption), hr⟩
+      refine ⟨_, ?_, (by intro _ h; cases h), hsc.equiv (by assumption), hr⟩
       intro _ h
       cases h
     | cmd _ _ hcw =>
@@ -223,7 +272,7 @@ private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
         subst hxty
         have hT : cmdTypes T0 (.cmd (.init x (.forAll [] mty) (.det e) md)) = T0.insert x mty :=
           rfl
-        refine ⟨_, fun base hbase => ?_, ?_, hr⟩
+        refine ⟨_, fun base hbase => ?_, fun _ h => by cases h; trivial, ?_, hr⟩
         · cases hbase
           rw [hT]
           refine ⟨mty, rfl, Std.TreeMap.getElem?_insert_self, hewt.1,
@@ -236,7 +285,7 @@ private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
         subst hxty
         have hT : cmdTypes T0 (.cmd (.init x (.forAll [] mty) .nondet md)) = T0.insert x mty :=
           rfl
-        refine ⟨_, fun base hbase => ?_, ?_, hr⟩
+        refine ⟨_, fun base hbase => ?_, fun _ h => by cases h; trivial, ?_, hr⟩
         · cases hbase
           intro τ hτ
           cases hτ
@@ -244,14 +293,20 @@ private theorem cmdsScoped_head {C : LContext CoreLParams} {P : Program}
         · rw [hT]
           exact scopeT_insert hsc heq
       | set_det x mty e md _ hfind hewt heq =>
-        refine ⟨_, fun base hbase => ?_, hsc.equiv heq, hr⟩
+        refine ⟨_, fun base hbase => ?_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
         cases hbase
         exact ⟨mty, hsc x mty hfind, hewt.1, annT_of_scoped hsc hewt fun _ _ => rfl⟩
-      | set_nondet _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
-      | assert _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
-      | check _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
-      | assume _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
-      | cover _ _ _ _ _ heq => exact ⟨_, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
+      | set_nondet _ _ _ _ _ heq =>
+        exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
+      | assert _ _ _ _ _ heq =>
+        exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
+      | check _ _ _ _ _ heq =>
+        exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
+      | assume _ _ _ _ hewt heq =>
+        exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by
+          cases h; exact ⟨hewt.1, annT_of_scoped hsc hewt fun _ _ => rfl⟩, hsc.equiv heq, hr⟩
+      | cover _ _ _ _ _ heq =>
+        exact ⟨_, fun _ h => by cases h; trivial, fun _ h => by cases h; trivial, hsc.equiv heq, hr⟩
 
 /-- The declared types after the step input of a CFG configuration: `cmdTypes` of the head
     command of a block in progress, the declared types otherwise. -/
@@ -320,26 +375,26 @@ private theorem ft_stepInterpCFG (hW : CFGScoped C P W Ok Sc)
     simp only [stepInterpCFG]
     split
     · rename_i b hb
-      obtain ⟨ts', hcs, htg⟩ := hW l b hok hb
-      exact Triple.pure _ fun _ _ => ⟨rfl, ⟨Sc l, ts', hsc, hcs, htg⟩, hσ⟩
+      obtain ⟨ts', hcs, htg, hgd⟩ := hW l b hok hb
+      exact Triple.pure _ fun _ _ => ⟨rfl, ⟨Sc l, ts', hsc, hcs, htg, hgd⟩, hσ⟩
     · exact Triple.throw _
   | inBlock W' l cs tr ρ =>
     obtain ⟨rfl, hrem, hσ⟩ := hk
     cases cs with
     | cons cmd cs =>
-      obtain ⟨ts, ts', hsc, hcs, htg⟩ := hrem
-      obtain ⟨ts1, hcmd, hsc1, hcs1⟩ := cmdsScoped_head hcs hsc
+      obtain ⟨ts, ts', hsc, hcs, htg, hgd⟩ := hrem
+      obtain ⟨ts1, hcmd, hcond, hsc1, hcs1⟩ := cmdsScoped_head hcs hsc
       have hin1 := hin.2.1
       simp only [List.all_cons, Bool.and_eq_true] at hin1
       dsimp only [cfgTypesAfter]
       refine Triple.bindV (Triple.bindV (ft_symStepCmd fuel
           (@IEnv.mk _ (symLang c) (@IEnv.store _ (symLang c) ρ) (@IEnv.factory _ (symLang c) ρ))
           cmd hin.2.2.2 (fun y t hy hne => by rw [cmdTypes_keep hne]; exact hσ y t hy)
-          (tKeys_cmdTypes hTK hin1.1) hcmd hin1.1) fun r ⟨σ', hr, hst, _⟩ =>
+          (tKeys_cmdTypes hTK hin1.1) hcmd hcond hin1.1) fun r ⟨σ', hr, hst, _⟩ =>
           Triple.pure (Q := fun σ (_ : PathState) =>
             StoreT (cmdTypes T0 cmd) (@IStore.get _ (symLang c) _ σ)) _ fun _ _ => by
             subst hr; exact hst)
-        fun σ' hst => Triple.pure _ fun _ _ => ⟨rfl, ⟨ts1, ts', hsc1, hcs1, htg⟩, hst⟩
+        fun σ' hst => Triple.pure _ fun _ _ => ⟨rfl, ⟨ts1, ts', hsc1, hcs1, htg, hgd⟩, hst⟩
     | nil =>
       dsimp only [cfgTypesAfter]
       cases tr with
@@ -348,10 +403,18 @@ private theorem ft_stepInterpCFG (hW : CFGScoped C P W Ok Sc)
         have hlf := hrem.target (TransferCmd.mem_targets_goto (c := .det p)).2
         simp only [stepInterpCFG, InterpMeter.evalE_unmetered]
         split
-        · split
+        · rename_i v hv
+          split
           · exact Triple.pure _ fun _ _ => ⟨rfl, hlt.1, hlt.2, hσ⟩
           · exact Triple.pure _ fun _ _ => ⟨rfl, hlf.1, hlf.2, hσ⟩
-          · refine Triple.bindV (ft_branch _ _ _) fun b _ => Triple.pure _ fun _ _ => ?_
+          · refine Triple.bindV (ft_branch _ _ _ ?_) fun b _ => Triple.pure _ fun _ _ => ?_
+            · obtain ⟨ts, ts', hsc, hcs, -, hgd⟩ := hrem
+              have hp := hgd p lt lf md rfl
+              cases hcs with
+              | nil hext =>
+                have hok : exprOKA c.pre F p = true := hin.2.2.1
+                exact symEval_typed hin.2.2.2 hTK hσ hok hp.1
+                  ((hp.extend hext).annT hsc) hv
             cases b
             · exact ⟨rfl, hlf.1, hlf.2, hσ⟩
             · exact ⟨rfl, hlt.1, hlt.2, hσ⟩
@@ -361,11 +424,15 @@ private theorem ft_stepInterpCFG (hW : CFGScoped C P W Ok Sc)
         have hlt := hrem.target (TransferCmd.mem_targets_goto (c := .nondet)).1
         have hlf := hrem.target (TransferCmd.mem_targets_goto (c := .nondet)).2
         simp only [stepInterpCFG]
-        refine Triple.bindV (ft_choose _ _ _ _) fun v _ => ?_
+        refine Triple.bindV (ft_choose _ _ _ _) fun v ⟨mty, hmty, hvt⟩ => ?_
+        have hvb : LExpr.HasTypeA [] v .bool := by
+          have h0 : (HasBool.boolTy : Expression.Ty).toMonoType? = some .bool := rfl
+          rw [show mty = .bool from (Option.some.inj (hmty.symm.trans h0))] at hvt
+          exact hvt
         split
         · exact Triple.pure _ fun _ _ => ⟨rfl, hlt.1, hlt.2, hσ⟩
         · exact Triple.pure _ fun _ _ => ⟨rfl, hlf.1, hlf.2, hσ⟩
-        · refine Triple.bindV (ft_branch _ _ _) fun b _ => Triple.pure _ fun _ _ => ?_
+        · refine Triple.bindV (ft_branch _ _ _ hvb) fun b _ => Triple.pure _ fun _ _ => ?_
           cases b
           · exact ⟨rfl, hlf.1, hlf.2, hσ⟩
           · exact ⟨rfl, hlt.1, hlt.2, hσ⟩
@@ -373,7 +440,7 @@ private theorem ft_stepInterpCFG (hW : CFGScoped C P W Ok Sc)
 
 end Typed
 
-/-! ## The explorer's runs over a CFG body keep the tree's definitions typed -/
+/-! ## A CFG body's steps keep a path typed -/
 
 section Loop
 
@@ -389,48 +456,15 @@ private theorem cfg_stepTyped (hW : CFGScoped C P W Ok Sc) :
   obtain ⟨hc, hp, hT⟩ := hk
   intro o ho
   have hst : PathT (stepInput (cfgShape scfg W) k st seed) :=
-    ⟨hp.defs, (fun _ h => by cases h), hp.memo⟩
+    ⟨hp.defs, (fun _ h => by cases h), hp.memo, hp.memoSound, hp.pc⟩
   obtain ⟨⟨h1, h2⟩, -, h3⟩ :=
     ft_stepInterpCFG hW hT fuel k hc hin _ trivial ⟨cfg_stepInput_types_eq W k st seed, hst⟩ o ho
-  refine ⟨h2, fun k' hk' => ⟨?_, ⟨h2.defs, (fun _ h => by cases h), h2.memo⟩, ?_⟩⟩
+  refine ⟨h2, fun k' hk' =>
+    ⟨?_, ⟨h2.defs, (fun _ h => by cases h), h2.memo, h2.memoSound, h2.pc⟩, ?_⟩⟩
   · show BlockCfgTyped scfg C P W Ok Sc o.2.types k'
     rw [h1]; exact h3 k' hk'
   · show TKeys scfg.pre o.2.types
     rw [h1]; exact cfg_tKeys_typesAfter hin hT
-
-/-- **The tree of a CFG procedure's run has typed definitions** (`NodesT`): under the policy
-    that never merges, under the conditions of `exploreProcWith_cfg_typed`, for a wrapped CFG
-    (`wrapCFG`) that is `CFGScoped` with an `Ok` entry `e` with `ScopeT (Sc e) (procTypes p)`
-    (the procedure's declared types), from a start store typed by them, and with no declared
-    type a symbol's. -/
-theorem exploreProcWith_cfg_nodesT {σ : Type} (cfg : ExploreCfg)
-    (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
-    (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {g : Core.DetCFG} {opq : Bool} (hb : p.body = .cfg g opq)
-    (hF : ExplorerFactoryOK F) (hfree : ProcNamesFree free p)
-    (hsig : ∀ xt ∈ procFormals p, xt.2.IsGround)
-    (htext : CfgTextOKA (procCfg cfg p extraNames tag free).pre F
-      (wrapCFG g ((procPres p).map CmdExt.cmd) ((procPosts p).map CmdExt.cmd)))
-    (hW : CFGScoped C P
-      (wrapCFG g ((procPres p).map CmdExt.cmd) ((procPosts p).map CmdExt.cmd)) Ok Sc)
-    (hok : Ok (wrapCFG g ((procPres p).map CmdExt.cmd) ((procPosts p).map CmdExt.cmd)).entry)
-    (hsc : ScopeT
-      (Sc (wrapCFG g ((procPres p).map CmdExt.cmd) ((procPosts p).map CmdExt.cmd)).entry)
-      (procTypes p))
-    (hst : StoreT (procTypes p) (@IStore.get _ (symLang (procCfg cfg p extraNames tag free)) _
-      (procStartStore (procCfg cfg p extraNames tag free) p).1))
-    (hTK : TKeys (procCfg cfg p extraNames tag free).pre (procTypes p)) :
-    NodesT (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes := by
-  obtain ⟨B, hB, hBb, hE⟩ := procStart_known cfg p extraNames tag hfree hsig hF
-  unfold exploreProcWith
-  simp only [hb]
-  rw [addUnreached_nodes]
-  exact exploreWith_nodesT (cfg_stepRels _) (cfg_stepKnown _)
-    (fun _ _ _ h => absurd h List.not_mem_nil) (cfg_stepTyped hW) (B := B) rfl rfl rfl rfl rfl
-    (MemoSound.empty _) hB hBb ⟨htext, hE⟩ (procTypes_ground p hsig)
-    ⟨⟨rfl, hok, hsc, hst⟩, ⟨(fun _ h => by cases h), (fun _ h => by cases h),
-      (fun _ _ _ _ h => by simp [Std.TreeMap.getD_emptyc] at h)⟩, hTK⟩
 
 end Loop
 

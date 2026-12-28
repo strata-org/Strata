@@ -296,12 +296,14 @@ def noTarget : AssertId Expression := { label := targetLabel, md := .empty }
     the text of what the reason does not say. A cover target (`CFGTarget.isCover`) is met when
     it is reached with its condition true. The cases:
     * the run stopped at an assumption the counterexample breaks: `stopsAt` its label;
-    * the run stopped at an expression it cannot evaluate, or after its step budget;
+    * the run stopped after its step budget;
+    * the run stopped at an expression it cannot evaluate (`StopReason.isNonValue`, as
+      `replayAssumptionStop` classifies a structured replay's stop): `cannotEvaluateExpr`;
     * the run ended without failing an assertion target (or reaching a cover target with its
       condition true);
     * the run's own choices, replayed strictly, do not do so either, or the run's walk does not
       reach the check failing.
-    The reason is `notGenuine` in every case but the first. -/
+    The reason is `notGenuine` in every other case. -/
 def whyNot (target : CFGTarget) (stop : Option StopReason)
     (last : Option (IEvent Expression)) (failed ok : Bool) :
     CexLift.UnconfirmedReason × Option String :=
@@ -311,11 +313,10 @@ def whyNot (target : CFGTarget) (stop : Option StopReason)
   match stop, last with
   | some (.assumptionFalseUnderReplay _), some (.assume arg) =>
     if isAssert && failed then (.notGenuine, none) else (.stopsAt arg.label, none)
-  | some .expressionDidNotEvaluate, _ | some .expressionWasNotBoolean, _ =>
-    (.notGenuine, some "its replay cannot evaluate an expression it reaches")
   | some .replayFuelExhausted, _ =>
     (.notGenuine, some "its replay does not reach the check within its step budget")
   | _, _ =>
+    if stop.any (·.isNonValue) then (.cannotEvaluateExpr, none) else
     (.notGenuine,
       if isAssert && !failed then some s!"its replay does not {notMet}"
       else if !ok then

@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Core.SymExecProps
 import all Strata.Languages.Core.SymExec
+import all Strata.DL.Imperative.Interpreter
 
 /-! # A Hoare logic over the path explorer's monad
 
@@ -18,9 +19,11 @@ value `a`, satisfies the postcondition `Q a`. The relation is a preorder (`ForkM
 
 * The structural rules: `Triple.pure`, `Triple.throw`, `Triple.bind` (and `Triple.bindV`, for a
   postcondition that does not depend on the path state), `Triple.conseq`, `Triple.post`,
-  `Triple.frame`, `Triple.and`, `Triple.of_pre`, `Triple.forM`.
+  `Triple.frame`, `Triple.and`, `Triple.of_pre`, `Triple.forM`; `Triple.triv`: every computation
+  meets the triple that is `True` throughout.
 * The effects of the path explorer, each by what it does to the path state: `Triple.choose`,
   `Triple.evalCond`, `Triple.assumeCond`, `Triple.record`, `Triple.branch`, `Triple.nameValue`.
+* One base command, case by case: `Triple.stepBaseCmdStore`.
 -/
 
 namespace Core.SymExec
@@ -114,6 +117,12 @@ theorem and {α : Type} {Inv' : PathState → Prop} {Rel' : PathState → PathSt
   obtain ⟨a1, a2, a3⟩ := h₁ st hp.1 hi.1 o ho
   obtain ⟨b1, b2, b3⟩ := h₂ st hp.2 hi.2 o ho
   exact ⟨⟨a1, b1⟩, ⟨a2, b2⟩, fun a ha => ⟨a3 a ha, b3 a ha⟩⟩
+
+/-- Every computation meets the triple whose invariant, relation, precondition and
+    postcondition are all `True`. -/
+theorem triv {α : Type} (x : ForkM α) :
+    Triple c (fun _ => True) (fun _ _ => True) (fun _ => True) x (fun _ _ => True) :=
+  fun _ _ _ _ _ => ⟨trivial, trivial, fun _ _ => trivial⟩
 
 variable [PathPreorder Rel]
 
@@ -303,6 +312,88 @@ theorem nameValue {P : PathState → Prop} {Q : Expression.Expr → PathState �
   · exact ⟨hi, PathPreorder.refl _, fun a ha => by cases ha; exact h₁ st ty t hp hi hty hf⟩
   · obtain ⟨h1, h2, h3⟩ := h₂ st ty hp hi hty hf
     exact ⟨h1, h2, fun a ha => by cases ha; exact h3⟩
+
+/-! ## Base commands -/
+
+/-- A base command meets a triple when each of its cases does: a deterministic `init` of an
+    unbound variable or `set` of a bound one, with the value its right-hand side evaluates to;
+    a nondeterministic one, with the value `choose` draws; and an `assert`, `check`, `assume`
+    or `cover`, whose emitted events keep `P` and whose store is unchanged. -/
+theorem stepBaseCmdStore {P : PathState → Prop}
+    {Q : @IStore Expression (symLang c) → PathState → Prop} (fuel : Nat)
+    (F : Lambda.Factory CoreLParams) (σ : @IStore Expression (symLang c))
+    (base : Imperative.Cmd Expression) :
+    letI := symLang c
+    letI := forkEffects c (havocName base)
+    (∀ name ty e md v, base = .init name ty (.det e) md → σ.get name = none →
+      symEval c F σ.get e = some v → ∀ st, P st → Q (σ.update name v) st) →
+    (∀ name ty md, base = .init name ty .nondet md → σ.get name = none →
+      Triple c Inv Rel P (InterpEffects.choose (P := Expression) F σ.get ty)
+        fun v => Q (σ.update name v)) →
+    (∀ name e md old v, base = .set name (.det e) md → σ.get name = some old →
+      symEval c F σ.get e = some v → ∀ st, P st → Q (σ.update name v) st) →
+    (∀ name md old ty, base = .set name .nondet md → σ.get name = some old →
+      InterpLang.typeOf (P := Expression) F old = some ty →
+      Triple c Inv Rel P (InterpEffects.choose (P := Expression) F σ.get ty)
+        fun v => Q (σ.update name v)) →
+    (∀ k l e md, base = .event k l e md →
+      (∀ ev ∈ Cmd.rEmittedEvents base F σ.get,
+        Triple c Inv Rel P (InterpEffects.emit (P := Expression) ev) fun _ => P) ∧
+      ∀ st, P st → Q σ st) →
+    Triple c Inv Rel P (Imperative.stepBaseCmdStore (m := ForkM) fuel F σ base) Q := by
+  letI := symLang c
+  letI := forkEffects c (havocName base)
+  intro hinit hinitN hset hsetN hev
+  unfold Imperative.stepBaseCmdStore
+  cases base with
+  | init name ty e md =>
+    cases e with
+    | det e =>
+      dsimp only [InterpMeter.evalE_unmetered]
+      split
+      · exact Triple.throw _
+      · rename_i hnone
+        split
+        · exact Triple.throw _
+        · rename_i v hv
+          split
+          · exact Triple.pure _ (hinit _ _ _ _ _ rfl (by simpa using hnone) hv)
+          · exact Triple.throw _
+    | nondet =>
+      dsimp only
+      split
+      · exact Triple.throw _
+      · rename_i hnone
+        exact (hinitN _ _ _ rfl (by simpa using hnone)).bind fun _ =>
+          Triple.pure _ fun _ h => h
+  | set name e md =>
+    cases e with
+    | det e =>
+      dsimp only [InterpMeter.evalE_unmetered]
+      split
+      · exact Triple.throw _
+      · rename_i old hold
+        split
+        · exact Triple.throw _
+        · rename_i v hv
+          split
+          · exact Triple.pure _ (hset _ _ _ _ _ rfl hold hv)
+          · exact Triple.throw _
+    | nondet =>
+      dsimp only
+      split
+      · exact Triple.throw _
+      · rename_i old hold
+        split
+        · exact Triple.throw _
+        · rename_i ty hty
+          refine (hsetN _ _ _ _ rfl hold hty).bind fun _ => ?_
+          split
+          · exact Triple.pure _ fun _ h => h
+          · exact Triple.throw _
+  | assert l e md | check l e md | assume l e md | cover l e md =>
+    obtain ⟨hemit, hkeep⟩ := hev _ _ _ _ rfl
+    exact (Triple.forM _ _ hemit).bind fun _ => Triple.pure _ hkeep
 
 end Triple
 

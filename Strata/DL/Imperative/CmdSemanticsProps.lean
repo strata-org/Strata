@@ -27,7 +27,11 @@ Key results:
 - `eval_rename_seam` — a successful source evaluation transports to the target of
   the simultaneously-renamed expression.
 - `EvalCmdE.mapFactory` — a command step at `f` is a step at `φ f`, for a factory map `φ`
-  that preserves the semantics. -/
+  that preserves the semantics.
+- `EvalExpressions.congr_store`, `ReadValues.congr_store`, `valuesOfStoredTy_congr_store` —
+  evaluating arguments, reading values and checking stored types give the same results in a store
+  that agrees on the variables they read, and, for evaluating arguments, where the evaluator
+  agrees at both stores. -/
 
 ---------------------------------------------------------------------
 
@@ -619,6 +623,49 @@ theorem EvalCmdE.mapFactory [HasFvar P] (hφ : FactoryMapPreservesSemantics φ)
   | eval_cover => exact .eval_cover
 
 end MapFactory
+
+/-! ### Stores that agree on what a step reads -/
+
+section CongrStore
+
+variable {P : PureExpr} {f : P.Factory} {σ σ' : SemanticStore P}
+
+/-- Expressions evaluate alike in a store `σ'` that agrees with `σ` on their free variables, when
+    the evaluator gives them the same values at both stores. -/
+theorem EvalExpressions.congr_store [HasFvars P] {es : List P.Expr} {vs : List P.Val}
+    (h : EvalExpressions f σ es vs)
+    (hag : ∀ e ∈ es, ∀ y ∈ HasFvars.getFvars e, σ' y = σ y)
+    (heval : ∀ e ∈ es, P.eval f σ' e = P.eval f σ e) : EvalExpressions f σ' es vs := by
+  induction h with
+  | eval_none => exact .eval_none
+  | eval_some hd hv _ ih =>
+    refine .eval_some (fun y hy => ?_) ?_ (ih (fun e he => hag e (List.mem_cons_of_mem _ he))
+      fun e he => heval e (List.mem_cons_of_mem _ he))
+    · rw [hag _ List.mem_cons_self y hy]; exact hd y hy
+    · rw [heval _ List.mem_cons_self]; exact hv
+
+/-- Variables read alike in a store that agrees on them. -/
+theorem ReadValues.congr_store [HasVal P] {xs : List P.Ident} {vs : List P.Val}
+    (h : ReadValues f σ xs vs) (hag : ∀ y ∈ xs, σ' y = σ y) : ReadValues f σ' xs vs := by
+  induction h with
+  | read_none => exact .read_none
+  | read_some hx hv _ ih =>
+    exact .read_some ((hag _ List.mem_cons_self).trans hx) hv
+      (ih fun y hy => hag y (List.mem_cons_of_mem _ hy))
+
+/-- Values of the stored types of `xs` in `σ` are of their stored types in a store that agrees
+    with `σ` on `xs`. -/
+theorem valuesOfStoredTy_congr_store [HasVal P] {xs : List P.Ident} {vs : List P.Val}
+    (h : List.Rel₂ (HasVal.valueOfStoredTy (P := P) f σ) xs vs) (hag : ∀ y ∈ xs, σ' y = σ y) :
+    List.Rel₂ (HasVal.valueOfStoredTy (P := P) f σ') xs vs := by
+  induction h with
+  | nil => exact .nil
+  | cons hh _ ih =>
+    obtain ⟨p, ty, hp, h2, h3⟩ := hh
+    exact .cons ⟨p, ty, (hag _ List.mem_cons_self).trans hp, h2, h3⟩
+      (ih fun y hy => hag y (List.mem_cons_of_mem _ hy))
+
+end CongrStore
 
 /-- **Declarations take effect.**  A command that declares
 `y` leaves it defined.  Only `init` declares variables. -/

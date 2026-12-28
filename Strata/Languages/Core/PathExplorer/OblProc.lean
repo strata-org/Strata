@@ -214,18 +214,16 @@ private theorem mentions_sorted {F : Expression.Factory} {V : SemanticStore Expr
     · exact (hs.2.2 d hd).2 x ty hx
   exact ⟨s, w, hocc, hw, htc, hsort⟩
 
-/-- **The obligation procedure's body reaches a failure of each obligation's check** (in the
-    shape of `PassiveVC.reach_obligation`). When the tree is shaped (`TreeShaped`) without
-    continuations, its points are scoped by `D` (`PtScoped`), each obligation's free names in `D`
-    are defined on its way, the leading declarations declare the names in `vars` the obligations
-    need (`OblDeclsOK`), and the axioms hold under `F`: every obligation of the tree and every
-    valuation that gives its data values at their sorts, makes its path condition and
-    definitions true and makes its condition fail has a reach of the obligation procedure's body
-    from the empty store claiming a failure of the obligation's check, with its label and the
-    metadata the tree writes (`checkMd`). -/
+/-- **The obligation procedure's body reaches a failure of each obligation's check** (in the shape
+    of `PassiveVC.reach_obligation`). When the tree is shaped (`TreeShaped`), its points are scoped
+    by `D` (`PtScoped`), each obligation's free names in `D` are defined on its way, the leading
+    declarations declare the names in `vars` the obligations need (`OblDeclsOK`), and the axioms
+    hold under `F`: every obligation of the tree and every valuation that gives its data values at
+    their sorts, makes its path condition and definitions true and makes its condition fail has a
+    reach of the obligation procedure's body from the empty store claiming a failure of the
+    obligation's check, with its label and the metadata the tree writes (`checkMd`). -/
 theorem oblProc_check_run {D : CoreIdent → Prop} [DecidablePred D] {r : Result} {pn : String}
     {F : Expression.Factory} (hs : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes)
     (hscoped : ∀ Y, IsTreePoint r.nodes Y → PtScoped D Y)
     (hcond : ∀ (i : Nat) (n : Node), r.nodes[i]? = some n → ∀ o ∈ n.obls.toList,
       ∀ x ty, (x, ty) ∈ o.cond.freeVars → D x → x ∈ o.defs.filterMap Def.symName?)
@@ -245,7 +243,7 @@ theorem oblProc_check_run {D : CoreIdent → Prop} [DecidablePred D] {r : Result
         WP.ClaimK (o.kind == .cover) ⟨o.label, checkMd o⟩ o.cond tr := by
   intro i n hn o ho V hsorted hpc hdefs hfail
   obtain ⟨σ1, hD, hnone, -, hset, hra⟩ := declsAxioms_run hwf V hok.nodup hok.inhabited axioms
-  obtain ⟨tr, hreach, hclaim⟩ := oblCheck_run hs hnc hscoped hcond hwf (σ0 := σ1)
+  obtain ⟨tr, hreach, hclaim⟩ := oblCheck_run hs hscoped hcond hwf (σ0 := σ1)
     (fun x hx => hnone x fun h => by
       obtain ⟨p, hp, rfl⟩ := List.mem_map.1 h
       exact hok.notD p hp hx)

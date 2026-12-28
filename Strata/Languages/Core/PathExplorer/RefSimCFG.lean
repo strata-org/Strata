@@ -45,7 +45,10 @@ other lemmas are private (`import all` reaches them).
 * `cfgRefSim`, `cfgRefSim_sound`: the instance and its soundness.
 * `cfg_start_tracks`, `cfg_proc_linkW`: the tracking property of the explorer's start of a CFG
   procedure, and a failing check of a reference run from the wrapped CFG's entry configuration
-  has a matching obligation, by `RefSim.failure_matched`.
+  has a matching obligation, by `RefSim.failure_matched`. `PathExplorer/RefSemWellTypedCFG`
+  states the link publicly for the merge policy `never` (`cfg_proc_failure_matched`), and
+  `PathExplorer/RefSimMergeCoverCFG` under any merge policy
+  (`cfg_proc_failure_matched_anyPolicy`).
 
 The proofs reuse private lemmas of the structured instance through `import all` of
 `RefSimStructured` and `RefSimStart` (`procStartState_below`, `procStart_typesOK`):
@@ -557,11 +560,11 @@ private theorem cfg_start_tracks {cfg : ExploreCfg} {M : ModeledFactory CoreLPar
         (wrapCFG g ((procPres p).map CmdExt.cmd) ((procPosts p).map CmdExt.cmd)).entry
         { store := procEntryStore p ent, factory := M } := by
     simp only [cfgProcStart, ICFGConfig.absV, IEnv.absV, habs]
-  refine ⟨procStartV (procCfg cfg p extraNames tag free).pre p ent, [], evsT,
+  refine ⟨procStartV (procCfg cfg p extraNames tag free).pre p ent, [], evsT, _,
     ⟨hσ, rfl⟩, hV,
     by simp [PCTrue, procStartState], by simp [DefsTrue, procStartState],
     ⟨by simp [DefsWF, procStartState], by simp [procStartState], by simp [procStartState]⟩,
-    ?_, ?_, ?_, rfl, by simp [EvsMatch],
+    ?_, rfl, ?_, ?_, rfl, by simp [EvsMatch],
     fun _ h => by simp at h⟩
   · rw [cfgRefSim_absV, hc]; exact procStart_typesOK hwf hent
   · rw [cfgRefSim_absV, hc]; exact .refl _

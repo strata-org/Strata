@@ -58,10 +58,14 @@ inductive UnconfirmedReason where
   /-- A replay stopped at the assumption labelled `label`, whose condition it cannot evaluate to
       a Boolean literal. -/
   | cannotEvaluate (label : String)
+  /-- A replay stopped at an expression it cannot evaluate (`StopReason.isNonValue`): one with
+      no value, a guard or assumption that does not reduce to a Boolean literal, or an ill-typed
+      value. -/
+  | cannotEvaluateExpr
   /-- The phase `phase` has no back-link: lifting stopped there. -/
   | noBackLink (phase : String)
   /-- A replay ran out of its work budget, and a replay stopped for the reason `stop` (a
-      `stopsAt`, a `cannotEvaluate` or a `noBackLink`). -/
+      `stopsAt`, a `cannotEvaluate`, a `cannotEvaluateExpr` or a `noBackLink`). -/
   | outOfWorkAnd (stop : UnconfirmedReason)
   deriving DecidableEq, Repr, Inhabited
 
@@ -70,10 +74,12 @@ inductive UnconfirmedReason where
   | .outOfWork | .outOfWorkAnd _ => true
   | _ => false
 
-/-- The stop the reason names (a `stopsAt`, a `cannotEvaluate` or a `noBackLink`), if any. -/
+/-- The stop the reason names (a `stopsAt`, a `cannotEvaluate`, a `cannotEvaluateExpr` or a
+    `noBackLink`), if any. -/
 @[expose] def UnconfirmedReason.stop? : UnconfirmedReason → Option UnconfirmedReason
   | .stopsAt l => some (.stopsAt l)
   | .cannotEvaluate l => some (.cannotEvaluate l)
+  | .cannotEvaluateExpr => some .cannotEvaluateExpr
   | .noBackLink p => some (.noBackLink p)
   | .outOfWorkAnd s => some s
   | _ => none
@@ -88,11 +94,16 @@ inductive UnconfirmedReason where
 
 /-- How the reasons of two levels of a lift combine. The reason of a level whose own reason is
     `upper` above a level whose reason is `lower` keeps both causes: the work budget when either
-    ran out, and the stop of `lower`, else of `upper`. So neither a stop nor the work budget
-    hides the other, and `notGenuine`, which says nothing of the cause, remains only when neither
-    has one. -/
+    ran out, and the stop of `lower`, else of `upper`, except that a `cannotEvaluateExpr` of
+    `lower`, which names no assumption, gives way to another stop of `upper`. So neither a stop
+    nor the work budget hides the other, and `notGenuine`, which says nothing of the cause,
+    remains only when neither has one. -/
 @[expose] def UnconfirmedReason.above (lower upper : UnconfirmedReason) : UnconfirmedReason :=
-  match lower.ranOut || upper.ranOut, lower.stop? <|> upper.stop? with
+  let stop := match lower.stop?, upper.stop? with
+    | some .cannotEvaluateExpr, some s => some s
+    | some s, _ => some s
+    | none, s => s
+  match lower.ranOut || upper.ranOut, stop with
   | true, some s => .outOfWorkAnd s
   | true, none => .outOfWork
   | false, some s => s

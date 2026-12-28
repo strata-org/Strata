@@ -300,7 +300,8 @@ theorem Block.NoShadow.cmds_append {L X : Statements} (hL : ∀ s ∈ L, ∃ c, 
     The third is what the graph facts about the phase's passive CFG rest on: that splitting
     critical edges keeps the CFG acyclic, and that every block a run reaches is processed, are
     proved for a CFG whose every target labels a block. Core's CFG type checker establishes it
-    (`checkTargetLabels`) and no lemma derives it.
+    (`checkTargetLabels`), and its typing states it of a CFG it accepts
+    (`CFGWellTypedWith.targetsExist`, by `CFG.typeCheck_sound_output`).
 
     The fourth is what passification's tracking of declarations rests on. The phase's own
     checks establish part of it: the contract reads only parameters and `old` snapshots, which

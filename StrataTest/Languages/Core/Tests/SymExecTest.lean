@@ -1142,8 +1142,9 @@ procedure P ()
 #guard_msgs in
 #eval IO.println (phaseRun deadAndLivePgm .never)
 
--- Merged, a branch before the check leaves a join: the tree program defines its symbol after the
--- `if *` of the branch, and the obligation procedure declares only the symbols no block defines.
+-- Merged, a branch before the check leaves a join: the tree program defines its symbol in the
+-- merged continuation, the fork's `else` alternative (`forkAlts`), and the obligation procedure
+-- declares only the symbols no block defines.
 private def joinDeadAndLivePgm : StrataDDM.Program :=
 #strata
 program Core;
@@ -1164,12 +1165,15 @@ procedure P ()
   var $__sym0_x_0 : int;
   if * {
     if * {
-      assume [|<label_ite_cond_true: int.gt($__sym0_x_0, 0)>|]: int.gt($__sym0_x_0, 0);
+      if * {
+        assume [|<label_ite_cond_true: int.gt($__sym0_x_0, 0)>|]: int.gt($__sym0_x_0, 0);
+      } else {
+        assume [|<label_ite_cond_false: !(int.gt($__sym0_x_0, 0))>|]: if int.gt($__sym0_x_0, 0) then false else true;
+      }
     } else {
-      assume [|<label_ite_cond_false: !(int.gt($__sym0_x_0, 0))>|]: if int.gt($__sym0_x_0, 0) then false else true;
+      var $__sym0_y_2 : int := if int.gt($__sym0_x_0, 0) then 1 else 2;
+      check [a]: int.gt($__sym0_y_2, $__sym0_x_0);
     }
-    var $__sym0_y_2 : int := if int.gt($__sym0_x_0, 0) then 1 else 2;
-    check [a]: int.gt($__sym0_y_2, $__sym0_x_0);
   } else {
     assume [|<dead_branch: false>|]: false;
     check [d]: true;

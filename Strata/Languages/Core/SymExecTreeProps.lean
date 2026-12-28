@@ -22,15 +22,17 @@ suffix) those of what came before (`TreeShaped`). The edges are: from a node's s
 first obligation and between consecutive obligations of a node; from a node's last point to the
 start of each child (an `if *` branch); and from a node's last point to the start of its merged
 continuation. `TreeShaped` is stated here as a predicate on a run's result; the explorer's runs
-of structured procedures under the policy that never merges meet it
-(`exploreProcWith_structured_treeShaped`), and their nodes have no merged continuation
-(`NoCont`).
+of structured and CFG procedures meet it under any merge policy
+(`exploreProcWith_structured_treeShaped`, `exploreProcWith_cfg_treeShaped`). A fork whose
+branches merged is written as its branches, with the merged continuation as one more alternative
+(`forkAlts`), so a node's statements are written within those of every node it is reached from along
+parents and merged continuations (`NodeDesc`).
 
-In a tree with that shape and without merged continuations, every obligation's check is reached
-through commands that write, in chunks, the path conditions and definitions of a chain of points
-of the tree from the root's empty point to the obligation's (`EntryChunks`), with checks of other
-obligations between them: the tree program reaches (`BigStep.BReach`) wherever those commands
-followed by the check do (`treeStmts_reaches`).
+In a tree with that shape, every obligation's check is reached through commands that write, in
+chunks, the path conditions and definitions of a chain of points of the tree from the root's empty
+point to the obligation's (`EntryChunks`), with checks of other obligations between them: the tree
+program reaches (`BigStep.BReach`) wherever those commands followed by the check do
+(`treeStmts_reaches`).
 
 The tree program is made of commands and `if *`s (`FlatStmts`), each command one the tree writes
 (`nodeStmts_sound`, with `CmdDeepIn` for a command among statements and the branches of their
@@ -80,9 +82,6 @@ structure TreeShaped (nodes : Array Node) : Prop where
   roots : ∀ (i : Nat) (n : Node), nodes[i]? = some n → n.parent = none →
     i = 0 ∨ ∃ (j : Nat) (nj : Node), nodes[j]? = some nj ∧ nj.cont = some i
 
-/-- No node of the tree has a merged continuation. -/
-def NoCont (nodes : Array Node) : Prop :=
-  ∀ (i : Nat) (n : Node), nodes[i]? = some n → n.cont = none
 /-! ## What the tree program writes on the way to an obligation -/
 
 /-- The `init` command that defines the symbol of the definition `d`, at its annotated type. -/
@@ -306,10 +305,30 @@ private theorem fork_reaches {F : Expression.Factory} (branch : Nat → List Sta
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; exact hb) j
       (by simpa using hj') h
 
-/-- The node `t` is the node `i` or below it, following parents. -/
+/-- A run that reaches a point in a fork's branches reaches it in the fork's statements. -/
+private theorem forkAlts_reaches {F : Expression.Factory} {b : List Statement}
+    {k : Option (List Statement)} {σ : SemanticStore Expression} {tr : List (Event Expression)}
+    (h : BigStep.BReach F b σ tr) : BigStep.BReach F (forkAlts b k) σ tr := by
+  cases k with
+  | none => exact h
+  | some k => exact .here (.ite_nondet_true h)
+
+/-- A fork whose node has the merged continuation `j` is written as its branches, with the
+    continuation's statements as the other alternative. -/
+private theorem forkAlts_of_cont_some {n : Node} {j : Nat} (h : n.cont = some j) {α : Type}
+    {f : Nat → Option α} {x : α} (hf : f j = some x) (g : Nat → α → List Statement)
+    (b : List Statement) :
+    forkAlts b (n.cont.bind fun j => (f j).map (g j)) = [.ite .nondet b (g j x) #[]] := by
+  rw [h]
+  show forkAlts b ((f j).map (g j)) = _
+  rw [hf]; rfl
+
+/-- The node `t` is the node `i` or below it, following parents and merged continuations. -/
 inductive NodeDesc (nodes : Array Node) : Nat → Nat → Prop
   | refl (i : Nat) : NodeDesc nodes i i
   | child {i j t : Nat} {n : Node} : nodes[j]? = some n → n.parent = some i → NodeDesc nodes j t →
+      NodeDesc nodes i t
+  | cont {i j t : Nat} {n : Node} : nodes[i]? = some n → n.cont = some j → NodeDesc nodes j t →
       NodeDesc nodes i t
 
 /-- A node below `i` whose parent is `t` is below `i`. -/
@@ -319,6 +338,17 @@ theorem NodeDesc.snoc {nodes : Array Node} {i t j : Nat} {n : Node} (h : NodeDes
   induction h with
   | refl => exact fun hj hp => .child hj hp (.refl _)
   | child hk hk' _ ih => exact fun hj hp => .child hk hk' (ih hj hp)
+  | cont hk hk' _ ih => exact fun hj hp => .cont hk hk' (ih hj hp)
+
+/-- The merged continuation of a node below `i` is below `i`. -/
+private theorem NodeDesc.snocCont {nodes : Array Node} {i t j : Nat} {n : Node}
+    (h : NodeDesc nodes i t) (ht : nodes[t]? = some n) (hc : n.cont = some j)
+    : NodeDesc nodes i j := by
+  revert ht hc
+  induction h with
+  | refl => exact fun ht hc => .cont ht hc (.refl _)
+  | child hk hk' _ ih => exact fun ht hc => .child hk hk' (ih ht hc)
+  | cont hk hk' _ ih => exact fun ht hc => .cont hk hk' (ih ht hc)
 
 /-- In a shaped tree, a node below `i` comes after it, or is it. -/
 theorem NodeDesc.le {nodes : Array Node} (hs : TreeShaped nodes) {i t : Nat}
@@ -327,6 +357,7 @@ theorem NodeDesc.le {nodes : Array Node} (hs : TreeShaped nodes) {i t : Nat}
   induction h with
   | refl => exact Nat.le_refl _
   | child hj hp _ ih => exact Nat.le_of_lt (Nat.lt_of_lt_of_le (hs.parent _ _ _ hj hp).1 ih)
+  | cont hn hc _ ih => exact Nat.le_of_lt (Nat.lt_of_lt_of_le (hs.cont _ _ _ hn hc).1 ih)
 
 /-- The points of the tree `nodes`: the start of a node, and the point of an obligation. -/
 def IsTreePoint (nodes : Array Node) (Y : Snap) : Prop :=
@@ -341,6 +372,18 @@ theorem lastPt_eq (W : Snap) (l : List Obl) : lastPt W l = (l.getLast?.map Obl.s
   | cons o l ih =>
     rw [lastPt, ih, List.getLast?_cons]
     cases l.getLast? <;> rfl
+
+/-- The last point a node's statements write from `W` extends to `Y` when `W` extends to the
+    node's start and the node's last point extends to `Y`. -/
+private theorem lastPt_ext {W Y : Snap} {n : Node} (hW : SnapExt W n.startSnap)
+    (hext : SnapExt n.lastSnap Y) : SnapExt (lastPt W n.obls.toList) Y := by
+  rw [lastPt_eq]
+  have hl : n.lastSnap = (n.obls.toList.getLast?.map Obl.snap).getD n.startSnap := by
+    rw [Array.getLast?_toList]; rfl
+  rw [hl] at hext
+  cases hg : n.obls.toList.getLast? with
+  | none => rw [hg] at hext; exact hW.trans hext
+  | some o' => rw [hg] at hext; exact hext
 
 /-- `nodeStmts`'s fold over a node's obligations, for any step that is `oblStep`. -/
 theorem foldl_oblStep_eq_oblCmds
@@ -398,7 +441,7 @@ private theorem node_reaches {r : Result} (hs : TreeShaped r.nodes) :
       refine ⟨pre, fun F σ tr h => ?_, hch⟩
       have hr := BigStep.breach_append_left (b := post.map Stmt.cmd) h
       rw [heq]
-      refine BigStep.breach_append_left (BigStep.breach_append_left ?_)
+      refine BigStep.breach_append_left ?_
       simpa only [List.map_append, List.map_cons, List.map_nil, List.append_assoc,
         List.cons_append, List.nil_append] using hr
     | @child _ j _ c hj hpj hdj =>
@@ -427,23 +470,40 @@ private theorem node_reaches {r : Result} (hs : TreeShaped r.nodes) :
           (entryCmds c.startPc (lastPt W n.obls.toList).1.length c.startDefs
             (lastPt W n.obls.toList).2.length ++ preJ), fun F σ tr h => ?_,
         EntryChunks.append hall (EntryChunks.entries hlast ⟨j, c, hj, Or.inl rfl⟩ hchJ)⟩
-      refine BigStep.breach_append_left ?_
       simp only [List.append_assoc, List.map_append] at h
       rcases WP.breach_append_inv h with hA | ⟨t1, σ1, t2, hrA, hrest, rfl⟩
       · exact BigStep.breach_append_left hA
-      refine BigStep.breach_append_run hrA (fork_reaches _ hmem ?_)
+      refine BigStep.breach_append_run hrA (forkAlts_reaches (fork_reaches _ hmem ?_))
       simp only [hj, newEntries_eq]
       rcases WP.breach_append_inv hrest with hB | ⟨t3, σ2, t4, hrB, hC, rfl⟩
       · exact BigStep.breach_append_left hB
       · exact BigStep.breach_append_run hrB (hrJ F σ2 t4 (by simpa using hC))
+    | @cont _ k _ n' hn' hk hdk =>
+      obtain rfl : n = n' := Option.some.inj (hn.symm.trans hn')
+      obtain ⟨hik, c, hc, -, hext⟩ := hs.cont i n k hn hk
+      have hlast := lastPt_ext hW hext
+      obtain ⟨preJ, hrJ, hchJ⟩ := node_reaches hs fuel k c c.startSnap t hc (SnapExt.refl _) hdk
+        (by omega) nt o hnt ho
+      refine ⟨oblCmds W n.obls.toList ++
+          (entryCmds c.startPc (lastPt W n.obls.toList).1.length c.startDefs
+            (lastPt W n.obls.toList).2.length ++ preJ), fun F σ tr h => ?_,
+        EntryChunks.append hall (EntryChunks.entries hlast ⟨k, c, hc, Or.inl rfl⟩ hchJ)⟩
+      simp only [List.append_assoc, List.map_append] at h
+      rcases WP.breach_append_inv h with hA | ⟨t1, σ1, t2, hrA, hrest, rfl⟩
+      · exact BigStep.breach_append_left hA
+      refine BigStep.breach_append_run hrA ?_
+      rw [forkAlts_of_cont_some (f := fun x => r.nodes[x]?) hk hc]
+      refine .here (.ite_nondet_false ?_)
+      simp only [newEntries_eq]
+      rcases WP.breach_append_inv hrest with hB | ⟨t3, σ2, t4, hrB, hC, rfl⟩
+      · exact BigStep.breach_append_left hB
+      · exact BigStep.breach_append_run hrB (hrJ F σ2 t4 (by simpa using hC))
 
-/-- **What the tree program writes on the way to an obligation.** In a shaped tree whose nodes
-    have no merged continuation, the check of every obligation of every node is reached in
-    `Result.treeStmts` through chunks of the tree's points from the empty point to the
-    obligation's, with checks between: the tree program reaches wherever the chunks followed by
-    the check do. -/
-theorem treeStmts_reaches {r : Result} (hs : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) {t : Nat} {nt : Node}
+/-- **What the tree program writes on the way to an obligation.** In a shaped tree, the check of
+    every obligation of every node is reached in `Result.treeStmts` through chunks of the tree's
+    points from the empty point to the obligation's, with checks between: the tree program
+    reaches wherever the chunks followed by the check do. -/
+theorem treeStmts_reaches {r : Result} (hs : TreeShaped r.nodes) {t : Nat} {nt : Node}
     {o : Obl}
     (ht : r.nodes[t]? = some nt) (ho : o ∈ nt.obls.toList) :
     ∃ pre, (∀ (F : Expression.Factory) σ tr,
@@ -460,7 +520,9 @@ theorem treeStmts_reaches {r : Result} (hs : TreeShaped r.nodes)
       | none =>
         rcases hs.roots t nt ht hp with rfl | ⟨j, nj, hj, hc⟩
         · exact ⟨.refl _, nt, ht⟩
-        · rw [hnc j nj hj] at hc; cases hc
+        · obtain ⟨hjt, -⟩ := hs.cont j nj t hj hc
+          obtain ⟨hd, h0⟩ := ih j hjt nj hj
+          exact ⟨hd.snocCont hj hc, h0⟩
       | some p =>
         obtain ⟨hpt, np, hnp, -⟩ := hs.parent t nt p ht hp
         obtain ⟨hd, h0⟩ := ih p hpt np hnp
@@ -485,6 +547,13 @@ public inductive CmdDeepIn (c : Command) : List Statement → Prop
       CmdDeepIn c t → CmdDeepIn c (.ite .nondet t e md :: rest)
   | elseB {t e rest : List Statement} {md : MetaData Expression} :
       CmdDeepIn c e → CmdDeepIn c (.ite .nondet t e md :: rest)
+
+/-- A command written in a fork's branches is written in the fork's statements. -/
+private theorem forkAlts_deepIn {c : Command} {b : List Statement} {k : Option (List Statement)}
+    (h : CmdDeepIn c b) : CmdDeepIn c (forkAlts b k) := by
+  cases k with
+  | none => exact h
+  | some k => exact .thenB h
 
 /-- Statements that are commands and `if *`s of such statements. -/
 public inductive FlatStmts : List Statement → Prop
@@ -685,9 +754,11 @@ public theorem parent_of_mem_childrenArr {r : Result} {j p : Nat}
 @[expose] public def OblPt (nodes : Array Node) (Y : Snap) : Prop :=
   ∃ (j : Nat) (n : Node) (o : Obl), nodes[j]? = some n ∧ o ∈ n.obls.toList ∧ Y = o.snap
 
-/-- The start of a node of the tree that has a parent. -/
+/-- The start of a node of the tree that has a parent or is a node's merged continuation. -/
 @[expose] public def ChildPt (nodes : Array Node) (Y : Snap) : Prop :=
-  ∃ (j : Nat) (n : Node) (p : Nat), nodes[j]? = some n ∧ n.parent = some p ∧ Y = n.startSnap
+  ∃ (j : Nat) (n : Node), nodes[j]? = some n ∧
+    ((∃ p, n.parent = some p) ∨ ∃ (i : Nat) (ni : Node), nodes[i]? = some ni ∧ ni.cont = some j) ∧
+    Y = n.startSnap
 
 /-- What a command of the tree program is: an entry of the point of an obligation or of a
     child's start (`entryCmds`), the check of an obligation of the tree, or the check
@@ -731,10 +802,32 @@ private theorem fork_flat (branch : Nat → List Statement) (P : Command → Pro
     | elseB hc => exact h.2 c hc
     | tail hc => cases hc
 
-/-- **What the tree program is made of**: for a tree without merged continuations,
-    `nodeStmts` with the tree's children writes flat statements, each of whose commands is a
-    `TreeCmd`. -/
-public theorem nodeStmts_sound (r : Result) (hnc : NoCont r.nodes) :
+/-- Commands followed by a fork's statements are flat, and a command of them has `P`, when the
+    commands, the fork's branches and its merged continuation are flat and their commands have
+    `P`. -/
+private theorem append_forkAlts_flat {P : Command → Prop} {a b : List Statement}
+    {k : Option (List Statement)} (ha : FlatStmts a ∧ ∀ c, CmdDeepIn c a → P c)
+    (hb : FlatStmts b ∧ ∀ c, CmdDeepIn c b → P c)
+    (hk : ∀ cs, k = some cs → FlatStmts cs ∧ ∀ c, CmdDeepIn c cs → P c) :
+    FlatStmts (a ++ forkAlts b k) ∧ ∀ c, CmdDeepIn c (a ++ forkAlts b k) → P c := by
+  have hf : FlatStmts (forkAlts b k) ∧ ∀ c, CmdDeepIn c (forkAlts b k) → P c := by
+    cases k with
+    | none => exact hb
+    | some cs =>
+      obtain ⟨h1, h2⟩ := hk cs rfl
+      refine ⟨.ite hb.1 h1 .nil, fun c hc => ?_⟩
+      cases hc with
+      | thenB hc => exact hb.2 c hc
+      | elseB hc => exact h2 c hc
+      | tail hc => cases hc
+  refine ⟨ha.1.append hf.1, fun c h => ?_⟩
+  rcases CmdDeepIn.append_iff.1 h with h | h
+  · exact ha.2 c h
+  · exact hf.2 c h
+
+/-- **What the tree program is made of**: `nodeStmts` with the tree's children writes flat
+    statements, each of whose commands is a `TreeCmd`. -/
+public theorem nodeStmts_sound (r : Result) :
     ∀ (fuel i : Nat) (W : Snap),
       FlatStmts (nodeStmts r (childrenArr r) fuel i W.1.length W.2.length) ∧
       ∀ c, CmdDeepIn c (nodeStmts r (childrenArr r) fuel i W.1.length W.2.length) →
@@ -761,7 +854,6 @@ public theorem nodeStmts_sound (r : Result) (hnc : NoCont r.nodes) :
       exact ⟨.nil, fun c h => by cases h⟩
     | some n =>
       have hn := hni
-      have hcont : n.cont = none := hnc i n hn
       rw [nodeStmts.eq_def, hni]
       dsimp only
       rw [foldl_oblStep_eq_oblCmds (fun _ _ _ _ => rfl)]
@@ -788,7 +880,7 @@ public theorem nodeStmts_sound (r : Result) (hnc : NoCont r.nodes) :
           rcases CmdDeepIn.append_iff.1 h with h | h
           · have hp := parent_of_mem_childrenArr hj
             rw [hc] at hp
-            exact Or.inl ⟨c.startSnap, Or.inr ⟨j, c, i, hc, hp, rfl⟩, _, _,
+            exact Or.inl ⟨c.startSnap, Or.inr ⟨j, c, hc, .inl ⟨i, hp⟩, rfl⟩, _, _,
               CmdDeepIn.cmds_iff.1 h⟩
           · exact f2 c' h
       have hfork := fun (js : List Nat) (acc : List Statement) =>
@@ -798,34 +890,25 @@ public theorem nodeStmts_sound (r : Result) (hnc : NoCont r.nodes) :
         have h1 : ∀ k ∈ L.reverse, k ∈ L := fun k hk => List.mem_reverse.1 hk
         rw [h] at h1
         exact ⟨h1 j (List.mem_cons_self ..), fun k hk => h1 k (List.mem_cons_of_mem _ hk)⟩
-      refine ⟨?_, fun c h => ?_⟩
-      · refine ((FlatStmts.cmds _).append ?_).append ?_
-        · split
-          · exact .nil
-          · rename_i j js hjs
-            obtain ⟨h1, h2⟩ := hrev j js hjs
-            exact (hfork js _ h2 (hbranch j h1)).1
-        · split
-          · rename_i c hc
-            obtain ⟨m, hm, -⟩ := Option.bind_eq_some_iff.1 hc
-            rw [hcont] at hm; cases hm
-          · exact .nil
-      · rcases CmdDeepIn.append_iff.1 h with h | h
-        · rcases CmdDeepIn.append_iff.1 h with h | h
-          · have h' : CmdDeepIn c ((oblCmds W n.obls.toList).map Stmt.cmd) := by simpa using h
-            exact mem_oblCmds hn _ (fun _ h => h) W c (CmdDeepIn.cmds_iff.1 h')
-          · revert h
-            split
-            · intro h; cases h
-            · rename_i j js hjs
-              obtain ⟨h1, h2⟩ := hrev j js hjs
-              exact (hfork js _ h2 (hbranch j h1)).2 c
-        · revert h
-          split
-          · rename_i c' hc'
-            obtain ⟨m, hm, -⟩ := Option.bind_eq_some_iff.1 hc'
-            rw [hcont] at hm; cases hm
-          · intro h; cases h
+      refine append_forkAlts_flat ⟨FlatStmts.cmds _, fun c h => ?_⟩ ?_ ?_
+      · have h' : CmdDeepIn c ((oblCmds W n.obls.toList).map Stmt.cmd) := by simpa using h
+        exact mem_oblCmds hn _ (fun _ h => h) W c (CmdDeepIn.cmds_iff.1 h')
+      · split
+        · exact ⟨.nil, fun c h => by cases h⟩
+        · rename_i j js hjs
+          obtain ⟨h1, h2⟩ := hrev j js hjs
+          exact hfork js _ h2 (hbranch j h1)
+      · -- The merged continuation: its start's entries, then its statements.
+        intro cs hcs
+        obtain ⟨k, hk, hc'⟩ := Option.bind_eq_some_iff.1 hcs
+        obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.1 hc'
+        obtain ⟨f1, f2⟩ := ih k c.startSnap
+        rw [newEntries_eq]
+        refine ⟨(FlatStmts.cmds _).append f1, fun c' h => ?_⟩
+        rcases CmdDeepIn.append_iff.1 h with h | h
+        · exact Or.inl ⟨c.startSnap, Or.inr ⟨k, c, hc, .inr ⟨i, n, hn, hk⟩, rfl⟩, _, _,
+            CmdDeepIn.cmds_iff.1 h⟩
+        · exact f2 c' h
 
 /-! ## Every point the tree program relies on is written -/
 
@@ -913,7 +996,7 @@ private theorem node_writes {r : Result} (hs : TreeShaped r.nodes) :
       rw [nodeStmts.eq_def, hn]
       dsimp only
       rw [foldl_oblStep_eq_oblCmds (fun _ _ _ _ => rfl)]
-      refine CmdDeepIn.append_iff.2 (Or.inl (CmdDeepIn.append_iff.2 (Or.inl ?_)))
+      refine CmdDeepIn.append_iff.2 (Or.inl ?_)
       have : CmdDeepIn c ((oblCmds W n.obls.toList).map Stmt.cmd) := CmdDeepIn.cmds_iff.2 hc
       simpa using this
     cases hd with
@@ -952,7 +1035,7 @@ private theorem node_writes {r : Result} (hs : TreeShaped r.nodes) :
         rw [nodeStmts.eq_def, hn]
         dsimp only
         rw [foldl_oblStep_eq_oblCmds (fun _ _ _ _ => rfl)]
-        refine CmdDeepIn.append_iff.2 (Or.inl (CmdDeepIn.append_iff.2 (Or.inr ?_)))
+        refine CmdDeepIn.append_iff.2 (Or.inr (forkAlts_deepIn ?_))
         refine fork_deepIn _ hmem ?_
         simp only [hj]
         exact hc'
@@ -989,6 +1072,54 @@ private theorem node_writes {r : Result} (hs : TreeShaped r.nodes) :
         rcases List.mem_append.1 hc' with h | h
         · exact hstartW c' h
         · exact hbr c' (CmdDeepIn.append_iff.2 (Or.inr (hwJ c' h)))
+    | @cont _ k _ n' hn' hk hdk =>
+      obtain rfl : n = n' := Option.some.inj (hn.symm.trans hn')
+      obtain ⟨hik, c, hc, -, hext⟩ := hs.cont i n k hn hk
+      have hlast := lastPt_ext hW hext
+      -- The commands of the merged continuation are written.
+      have hbr : ∀ c', CmdDeepIn c' (newEntries c.startPc (lastPt W n.obls.toList).1.length
+          c.startDefs (lastPt W n.obls.toList).2.length ++
+          nodeStmts r (childrenArr r) fuel k c.startPc.length c.startDefs.length) →
+          CmdDeepIn c' (nodeStmts r (childrenArr r) (fuel + 1) i W.1.length W.2.length) := by
+        intro c' hc'
+        rw [nodeStmts.eq_def, hn]
+        dsimp only
+        rw [foldl_oblStep_eq_oblCmds (fun _ _ _ _ => rfl),
+          forkAlts_of_cont_some (f := fun x => r.nodes[x]?) hk hc]
+        exact CmdDeepIn.append_iff.2 (Or.inr (.elseB hc'))
+      have hstart : EntryChunks (IsTreePoint r.nodes) W (oblCmds W n.obls.toList ++
+          entryCmds c.startPc (lastPt W n.obls.toList).1.length c.startDefs
+            (lastPt W n.obls.toList).2.length) c.startSnap := by
+        have := EntryChunks.append hall (EntryChunks.entries (rest := []) hlast ⟨k, c, hc,
+            Or.inl rfl⟩
+          .nil)
+        simpa [Node.startSnap] using this
+      have hstartW : ∀ c' ∈ oblCmds W n.obls.toList ++
+          entryCmds c.startPc (lastPt W n.obls.toList).1.length c.startDefs
+            (lastPt W n.obls.toList).2.length,
+          CmdDeepIn c' (nodeStmts r (childrenArr r) (fuel + 1) i W.1.length W.2.length) := by
+        intro c' hc'
+        rcases List.mem_append.1 hc' with h | h
+        · exact hobl c' h
+        · refine hbr c' (CmdDeepIn.append_iff.2 (Or.inl ?_))
+          rw [newEntries_eq]
+          exact CmdDeepIn.cmds_iff.2 h
+      by_cases htk : t = k ∧ Y = c.startSnap
+      · obtain ⟨rfl, rfl⟩ := htk
+        exact ⟨_, hstartW, hstart⟩
+      · have hY' : (∃ o ∈ nt.obls.toList, Y = o.snap) ∨ (t ≠ k ∧ Y = nt.startSnap) := by
+          rcases hY with h | ⟨-, h⟩
+          · exact Or.inl h
+          · refine Or.inr ⟨fun htk' => htk ⟨htk', ?_⟩, h⟩
+            subst htk'
+            rw [Option.some.inj (hnt.symm.trans hc)] at h
+            exact h
+        obtain ⟨preJ, hwJ, hchJ⟩ := node_writes hs fuel k c c.startSnap t hc (SnapExt.refl _)
+          hdk (by omega) nt Y hnt hY'
+        refine ⟨_ ++ preJ, fun c' hc' => ?_, EntryChunks.append hstart hchJ⟩
+        rcases List.mem_append.1 hc' with h | h
+        · exact hstartW c' h
+        · exact hbr c' (CmdDeepIn.append_iff.2 (Or.inr (hwJ c' h)))
 
 /-- In a shaped tree, the check of each obligation of a node below `i` is written in `i`'s
     statements, from a written point `W` that `i`'s start extends, given fuel past the node. -/
@@ -1010,7 +1141,7 @@ private theorem node_checks {r : Result} (hs : TreeShaped r.nodes) :
     | refl =>
       obtain rfl : nt = n := Option.some.inj (hnt.symm.trans hn)
       obtain ⟨pre, post, heq, -⟩ := heach o ho
-      refine CmdDeepIn.append_iff.2 (Or.inl (CmdDeepIn.append_iff.2 (Or.inl ?_)))
+      refine CmdDeepIn.append_iff.2 (Or.inl ?_)
       have : CmdDeepIn (checkCmd o) ((oblCmds W nt.obls.toList).map Stmt.cmd) :=
         CmdDeepIn.cmds_iff.2 (by rw [heq]; simp)
       simpa using this
@@ -1025,16 +1156,23 @@ private theorem node_checks {r : Result} (hs : TreeShaped r.nodes) :
         · exact h
         · simp [Array.getElem?_eq_none h] at hn
       have hmem := mem_childrenArr (r := r) hjsize (by simp [hj, hpj]) hisize
-      refine CmdDeepIn.append_iff.2 (Or.inl (CmdDeepIn.append_iff.2 (Or.inr ?_)))
+      refine CmdDeepIn.append_iff.2 (Or.inr (forkAlts_deepIn ?_))
       refine fork_deepIn _ hmem ?_
       simp only [hj]
       exact CmdDeepIn.append_iff.2 (Or.inr (node_checks hs fuel j c c.startSnap t hj
         (SnapExt.refl _) hdj (by omega) nt o hnt ho))
+    | @cont _ k _ n' hn' hk hdk =>
+      obtain rfl : n = n' := Option.some.inj (hn.symm.trans hn')
+      obtain ⟨hik, c, hc, -, -⟩ := hs.cont i n k hn hk
+      rw [forkAlts_of_cont_some (f := fun x => r.nodes[x]?) hk hc]
+      refine CmdDeepIn.append_iff.2 (Or.inr (.elseB ?_))
+      exact CmdDeepIn.append_iff.2 (Or.inr (node_checks hs fuel k c c.startSnap t hc
+        (SnapExt.refl _) hdk (by omega) nt o hnt ho))
 
-/-- **The tree program writes every point it relies on**: in a shaped tree without merged
-    continuations, each definition and path-condition entry of each obligation's point and of
-    each child's start is written in `Result.treeStmts`, and so is each obligation's check. -/
-public theorem treeStmts_writes {r : Result} (hs : TreeShaped r.nodes) (hnc : NoCont r.nodes) :
+/-- **The tree program writes every point it relies on**: in a shaped tree, each
+    definition and path-condition entry of each obligation's point and of each child's or merged
+    continuation's start is written in `Result.treeStmts`, and so is each obligation's check. -/
+public theorem treeStmts_writes {r : Result} (hs : TreeShaped r.nodes) :
     (∀ Y, (OblPt r.nodes Y ∨ ChildPt r.nodes Y) →
       (∀ d ∈ Y.2, ∀ c ∈ defCmds d, CmdDeepIn c r.treeStmts) ∧
       ∀ q ∈ Y.1, CmdDeepIn (CmdExt.cmd (Cmd.assume q.1 q.2.1 q.2.2)) r.treeStmts) ∧
@@ -1050,7 +1188,9 @@ public theorem treeStmts_writes {r : Result} (hs : TreeShaped r.nodes) (hnc : No
       | none =>
         rcases hs.roots t nt ht hp with rfl | ⟨j, nj, hj, hc⟩
         · exact ⟨.refl _, nt, ht⟩
-        · rw [hnc j nj hj] at hc; cases hc
+        · obtain ⟨hjt, -⟩ := hs.cont j nj t hj hc
+          obtain ⟨hd, h0⟩ := ih j hjt nj hj
+          exact ⟨hd.snocCont hj hc, h0⟩
       | some p =>
         obtain ⟨hpt, np, hnp, -⟩ := hs.parent t nt p ht hp
         obtain ⟨hd, h0⟩ := ih p hpt np hnp
@@ -1058,9 +1198,11 @@ public theorem treeStmts_writes {r : Result} (hs : TreeShaped r.nodes) (hnc : No
   refine ⟨fun Y hY => ?_, fun j n hn o ho => ?_⟩
   · obtain ⟨t, nt, ht, hY'⟩ : ∃ t nt, r.nodes[t]? = some nt ∧
         ((∃ o ∈ nt.obls.toList, Y = o.snap) ∨ (t ≠ 0 ∧ Y = nt.startSnap)) := by
-      rcases hY with ⟨t, nt, o, ht, ho, rfl⟩ | ⟨t, nt, p, ht, hp, rfl⟩
+      rcases hY with ⟨t, nt, o, ht, ho, rfl⟩ | ⟨t, nt, ht, ⟨p, hp⟩ | ⟨i, ni, hi, hc⟩, rfl⟩
       · exact ⟨t, nt, ht, Or.inl ⟨o, ho, rfl⟩⟩
       · obtain ⟨hpt, -⟩ := hs.parent t nt p ht hp
+        exact ⟨t, nt, ht, Or.inr ⟨by omega, rfl⟩⟩
+      · obtain ⟨hit, -⟩ := hs.cont i ni t hi hc
         exact ⟨t, nt, ht, Or.inr ⟨by omega, rfl⟩⟩
     obtain ⟨hd, n0, h0⟩ := hdesc t nt ht
     have htsize : t < r.nodes.size := by

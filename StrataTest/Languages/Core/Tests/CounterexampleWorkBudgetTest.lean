@@ -87,8 +87,8 @@ before a replay runs:
 * `otherBranch`: `fib(12)` computed and checked (`u`) only when `x > 0`, and `t` failing only
   when `x <= 0`. The replay of `t`'s counterexample runs the source's `else` branch, which does
   not compute `fib(12)`: `❌ fail` under every VC generator, per path and merged;
-* `perPath`: eight paths to one assertion, each failing it, under symbolic execution per path
-  (one result for each path, each lifted) and merged: `❌ fail`;
+* `perPath`: eight paths to one assertion, each failing it, under the path explorer
+  (`--vcgen symexec`) per path (one result for each path, each lifted) and merged: `❌ fail`;
 * `ufBranch`: `fib(8)`, then a branch on the uninterpreted `g(x)` before a failing assertion,
   under `--vcgen wp`. The replay cannot evaluate `g(x)`, so its lift confirms nothing and the
   obligation is checked once more with `g(x)` probed (`VCResult.probeRequery`). At a total
@@ -102,7 +102,11 @@ before a replay runs:
   ran out of its work without saying so: there is none. Where a replay ran out of its work
   budget and a replay stopped (`stopsAt`, `noBackLink`), at any levels, the reason names both
   (`UnconfirmedReason.above`, `liftReason`), so neither hides the other; the same holds across
-  the paths of a line (`brStop`, `VCResult.merge`) and for a probed lift's work budget.
+  the paths of a line (`brStop`, `VCResult.merge`) and for a probed lift's work budget. Merged,
+  `ufFib`'s and `callEns`'s obligation programs define `y` after the branch as the merged value
+  `if g(x) > r then 1 else 2`, which the replay cannot evaluate to a value: a replay that does
+  not run out of its work stops there, before the check, `❓ unknown` with that stop as the
+  reason (`UnconfirmedReason.cannotEvaluateExpr`, `replayAssumptionStop`; `callEnsMergedRun`).
 
 A lift across to a CFG body under `--vcgen symexec` reruns the CFG body within the share of the
 phase that builds it (`CFGSourceReplay.decideAtW`), at the same 35,000-step total budget:
@@ -113,7 +117,14 @@ phase that builds it (`CFGSourceReplay.decideAtW`), at the same 35,000-step tota
   `❌ fail` under `--cel-mode off`;
 * `cfgBranchFib`: a CFG body that branches on `fib(12) > 0`, joins, then fails `t` for
   `x <= 0`, merged: the rerun for `t` runs out of its share: `❓ unknown` with the budget as the
-  reason, and `❌ fail` under `--cel-mode off`. -/
+  reason, and `❌ fail` under `--cel-mode off`;
+* `cfgUfCall`: a CFG body that defines `y := g(x)` with `g` uninterpreted, calls `H`, whose body
+  breaks its free postcondition `h_lt`, then fails `t`, per path and merged, at the total budgets
+  50, 200, 1,000 and 35,000 steps: the reason is the work budget at 50 steps, the work budget and
+  `cannotEvaluateExpr` at 200 and 1,000 steps, and `cannotEvaluateExpr` at 35,000 steps. At
+  every budget the reason is the CFG rerun's own: a probed lift's reason does not take the place
+  of a CFG lift's (`VCResult.yieldGenericStop`), and a probed lift whose reason is the work budget
+  alone adds only that budget (`VCResult.probedReasons`). -/
 
 namespace Strata.CounterexampleWorkBudgetTest
 
@@ -685,7 +696,7 @@ procedure P(out s : int) {
 #end
 
 /-- The verdict of `big` in `perPath` under `--cel-mode gating`, with the reason the lift gives
-    for not confirming it, under symbolic execution per path and merged. -/
+    for not confirming it, under the path explorer (`--vcgen symexec`) per path and merged. -/
 private def runPerPath : IO Unit := do
   for v in [Core.VCGenMode.symexec .never, .symexec .always] do
     let opts := { VerifyOptions.quiet with
@@ -896,6 +907,47 @@ Core.CELMode.gating: t: ❓ unknown (counterexample not confirmed: the replay ra
 -/
 #guard_msgs in
 #eval runCFGBranchFib
+
+/-- A CFG body: `y := g(x)` with `g` uninterpreted, then a call to `H`, whose body breaks its free
+    postcondition `h_lt`, then `t`, which fails. -/
+private def cfgUfCall :=
+#strata
+program Core;
+function g (k : int) : int;
+procedure H(a : int, out r : int)
+spec { free ensures [h_lt]: int.lt(r, 10); }
+{ r := 20; };
+procedure F(x : int, out y : int, out r : int)
+cfg entry {
+  entry: { y := g(x); call H(x, out r); goto done; }
+  done: { check [t]: int.gt(int.add(x, y), 0); return; }
+};
+#end
+
+/-- The verdict of `t` in `cfgUfCall` under `--cel-mode gating --vcgen symexec`, per path and
+    merged, at the total budgets 50, 200, 1,000 and 35,000 steps, with the reason the lift gives
+    for not confirming it. -/
+private def runCFGUfCall : IO Unit := do
+  for v in [Core.VCGenMode.symexec .never, .symexec .always] do
+    for b in [50, 200, 1000, 35000] do
+      let opts := { VerifyOptions.quiet with vcgen := v, celMode := .gating, liftWorkBudget := b }
+      for r in ← Core.verify cfgUfCall (options := opts) do
+        if r.obligation.label == "t" then
+          IO.println s!"{repr v} {b}: {r.formatOutcome} {repr r.liftUnconfirmed}"
+
+/--
+info: Core.VCGenMode.symexec (Core.MergeMode.never) 50: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+Core.VCGenMode.symexec (Core.MergeMode.never) 200: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (14 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.never) 1000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (71 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.never) 35000: ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr)
+Core.VCGenMode.symexec (Core.MergeMode.always) 50: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (3 steps)) some (Imperative.CexLift.UnconfirmedReason.outOfWork)
+Core.VCGenMode.symexec (Core.MergeMode.always) 200: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (14 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.always) 1000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (71 steps), and its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.outOfWorkAnd (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr))
+Core.VCGenMode.symexec (Core.MergeMode.always) 35000: ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr)
+-/
+#guard_msgs in
+#eval runCFGUfCall
+
 /--
 info: Core.VCGenMode.symbolic: ❌ fail none
 Core.VCGenMode.wp: ❌ fail none
@@ -930,7 +982,7 @@ private def runUfBranch : IO Unit := do
         IO.println s!"{b}: {r.formatOutcome}"
 
 /--
-info: 19000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (1583 steps))
+info: 19000: ❓ unknown (counterexample not confirmed: the replay ran out of its work budget (1583 steps), and its replay cannot evaluate an expression it reaches)
 19250: ❌ fail
 -/
 #guard_msgs in
@@ -1245,8 +1297,25 @@ info: 35000: ❓ unknown (counterexample not confirmed: the replay ran out of it
 #guard_msgs in
 #eval gaBigRun [35000, 300000, 1000000]
 
+/-- The outcome of `t` in `callEns` under `--vcgen symexec` merged at each total budget of
+    `budgets`, with the reason the lift records (`VCResult.liftUnconfirmed`). -/
+private def callEnsMergedRun (budgets : List Nat) : IO Unit := do
+  for b in budgets do
+    let opts := { VerifyOptions.quiet with
+      vcgen := .symexec .always, celMode := .gating, liftWorkBudget := b }
+    for r in ← Core.verify callEns (options := opts) do
+      if r.obligation.label == "t" then
+        IO.println s!"{b}: {r.formatOutcome} {repr r.liftUnconfirmed}"
+
 /--
-info: ufFib, wp: 0 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 3 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+info: 35000: ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr)
+7000000: ❓ unknown (counterexample not confirmed: its replay cannot evaluate an expression it reaches) some (Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr)
+-/
+#guard_msgs in
+#eval callEnsMergedRun [35000, 7000000]
+
+/--
+info: ufFib, wp: 0 ❌, 7 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 ufFib, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 ufFib, symexec merged: 0 ❌, 7 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 ufFib, symexec per path: 2 ❌, 5 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
@@ -1258,7 +1327,7 @@ ufBranch, wp: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 
 ufBranch, symbolic: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 ufBranch, symexec merged: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 ufBranch, symexec per path: 3 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
-callEns, wp: 0 ❌, 0 ❓ with a reason (0 a stop, 0 the budget and a stop), 4 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
+callEns, wp: 0 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 callEns, symbolic: 2 ❌, 2 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 callEns, symexec merged: 0 ❌, 4 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name
 callEns, symexec per path: 3 ❌, 1 ❓ with a reason (0 a stop, 0 the budget and a stop), 0 ❓ without one, 0 ❓ below a ❌ without the budget, 0 budget above a stop, 0 stops below a ❌, 0 stops the shown model's lift does not name

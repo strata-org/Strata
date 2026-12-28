@@ -167,6 +167,15 @@ def StopReason.describe : StopReason → String
 instance : ToString StopReason where
   toString := StopReason.describe
 
+/-- Whether the stop says that a run cannot evaluate an expression: an expression that does not
+    evaluate to a value (`expressionDidNotEvaluate`), a guard or assumption that does not reduce
+    to a Boolean literal (`expressionWasNotBoolean`), or a value of the wrong type
+    (`illTypedValue`), which also covers an oracle value that fails validation. For `EvalHalt`,
+    `haltOnNonValue` groups the first two the same way. -/
+def StopReason.isNonValue : StopReason → Bool
+  | .expressionDidNotEvaluate | .expressionWasNotBoolean | .illTypedValue => true
+  | _ => false
+
 /-- The counterexample-validation verdict: the result of deciding whether one
     given counterexample is genuine.  It is payload-free (the counterexample
     being validated is the validator's argument, so the verdict need not echo it

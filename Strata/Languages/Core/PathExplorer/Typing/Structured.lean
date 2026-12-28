@@ -29,9 +29,9 @@ import Strata.Languages.Core.PathExplorer.Triple
 
 For program statements typed at the variables' declared types (`StmtsTyped`), a structured
 configuration stays typed (`CfgTyped`) along the explorer's steps, so every definition at a
-point of the tree of a structured procedure's run is `DefTy` (`NodesT`,
-`exploreProcWith_structured_nodesT`). This is what makes every definition of the obligation
-procedure evaluate, so that the procedure's body runs to its end.
+point of the tree of a structured procedure's run is `DefTy` (`NodesT`, by
+`structured_stepTyped` and `Typing.LoopAny`). This is what makes every definition of the
+obligation procedure evaluate, so that the procedure's body runs to its end.
 -/
 
 namespace Core.SymExec
@@ -185,20 +185,44 @@ variable {c : ExploreCfg} {F : Lambda.Factory CoreLParams}
 private theorem listTy_single {Γ : VarTyping Expression} {D : List Expression.Ident}
     {s : Statement} (h : StmtsTyped Γ D [s]) :
     Stmt.rhsTyped Expression.Typed Γ s ∧ Stmt.fvarTypesWellAnnotated Γ s ∧
-      PassiveVC.Stmt.NoShadow D s ∧ ∀ x ty, Γ x = some ty → x ∈ D := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
+      PassiveVC.Stmt.NoShadow D s ∧ (∀ x ty, Γ x = some ty → x ∈ D) ∧
+      Stmt.condsTyped Expression.Typed s := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
   simp only [Block.rhsTyped, Block.fvarTypesWellAnnotated, PassiveVC.Block.NoShadow,
-    and_true] at h1 h2 h3
-  exact ⟨h1, h2, h3, h4⟩
+    Block.condsTyped, and_true] at h1 h2 h3 h5
+  exact ⟨h1, h2, h3, h4, h5⟩
 
 /-- A one-statement list is `StmtsTyped` when its statement's parts are. -/
 private theorem listTy_of_single {Γ : VarTyping Expression} {D : List Expression.Ident}
     {s : Statement} (h1 : Stmt.rhsTyped Expression.Typed Γ s)
     (h2 : Stmt.fvarTypesWellAnnotated Γ s) (h3 : PassiveVC.Stmt.NoShadow D s)
-    (h4 : ∀ x ty, Γ x = some ty → x ∈ D) : StmtsTyped Γ D [s] := by
-  refine ⟨?_, ?_, ?_, h4⟩ <;>
+    (h4 : ∀ x ty, Γ x = some ty → x ∈ D) (h5 : Stmt.condsTyped Expression.Typed s) :
+    StmtsTyped Γ D [s] := by
+  refine ⟨?_, ?_, ?_, h4, ?_⟩ <;>
     simp only [Block.rhsTyped, Block.fvarTypesWellAnnotated, PassiveVC.Block.NoShadow,
-      and_true] <;> assumption
+      Block.condsTyped, and_true] <;> assumption
+
+/-- An evaluated guard of a typed `if` or loop is Boolean: a condition `Expression.Typed` at
+    `bool`, with free variables `Γ` annotates, evaluated on a store typed by `T0` that `Γ` is
+    compatible with, in an environment that meets `EnvIn`, gives a Boolean term. -/
+private theorem guard_typed {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n : NameSet}
+    (hTK : TKeys c.pre T0) {Γ : VarTyping Expression} (hc : TypingCompat T0 Γ)
+    {env : @IEnv Expression (symLang c)} (hE : EnvIn c F n env)
+    (hσ : StoreT T0 (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)))
+    {e0 : Expression.Expr} (hok : exprOKA c.pre F e0 = true)
+    (ht : Expression.Typed e0 HasBool.boolTy)
+    (ha : Γ.annotates (HasFvars.getTypedFvars (P := Expression) e0)) :
+    ∀ v, symEval c (@IEnv.factory _ (symLang c) env)
+      (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)) e0 = some v →
+      LExpr.HasTypeA [] v .bool := by
+  intro v hv
+  obtain ⟨τ, hτ, -, hann, h1⟩ := ht
+  have hτb : τ = .bool := by
+    have h0 : (HasBool.boolTy : Expression.Ty).toMonoType? = some .bool := rfl
+    exact (Option.some.inj (h0.symm.trans hτ)).symm
+  subst hτb
+  exact symEval_typed hE hTK hσ hok h1 (annT_of_annotates hc ha fun y τ? hy => by
+    obtain ⟨τy, h, -⟩ := hann y τ? hy; exact ⟨τy, h⟩) hv
 
 /-- **A typed step**: one `stepInterp` step from a configuration typed by `T0` that meets `CfgIn`
     keeps the declared types after its declaration and `PathT`, and gives configurations typed by
@@ -215,7 +239,7 @@ private theorem ft_stepInterp {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n :
   | stmt stmt env =>
     intro Γo hk hin
     obtain ⟨Γ, D, hsub, hc, hl, hσ⟩ := hk
-    obtain ⟨h1, h2, h3, h4⟩ := listTy_single hl
+    obtain ⟨h1, h2, h3, h4, h5⟩ := listTy_single hl
     cases stmt with
     | cmd cmd =>
       have hin' : Stmt.allSubstmts (stmtOKA c.pre F) (.cmd cmd) = true ∧ EnvIn c F n env := hin
@@ -225,22 +249,48 @@ private theorem ft_stepInterp {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n :
           subst hk
           exact ⟨compat_mono hsub hcT, hst, D, fun x ty hx => h4 x ty (hsub x ty hx)⟩
     | block l body md =>
-      exact Triple.pure _ fun _ _ => ⟨Γ, D, hsub, hc, ⟨h1, h2, h3, h4⟩, hσ⟩
+      exact Triple.pure _ fun _ _ => ⟨Γ, D, hsub, hc, ⟨h1, h2, h3, h4, h5⟩, hσ⟩
     | ite g t e md =>
-      refine Triple.bindV (ft_resolveGuard fuel env g) fun b _ => Triple.pure _ fun _ _ => ?_
+      have hg : ∀ e0, g = .det e0 → ∀ v, symEval c (@IEnv.factory _ (symLang c) env)
+          (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)) e0 = some v →
+          LExpr.HasTypeA [] v .bool := by
+        intro e0 he0
+        subst he0
+        have hin' : Stmt.allSubstmts (stmtOKA c.pre F) (.ite (.det e0) t e md) = true ∧
+            EnvIn c F n env := hin
+        rw [Stmt.allSubstmts_ite] at hin'
+        simp only [stmtOKA, guardOKA, Bool.and_eq_true] at hin'
+        exact guard_typed hTK hc hin'.2 hσ hin'.1.1 h1.1 h2.1
+      refine Triple.bindV (ft_resolveGuard fuel env g hg) fun b _ => Triple.pure _ fun _ _ => ?_
       obtain ⟨-, ht1, he1⟩ := h1
       obtain ⟨-, ht2, he2⟩ := h2
       obtain ⟨ht3, he3⟩ := h3
+      have h5' : Block.condsTyped Expression.Typed t ∧ Block.condsTyped Expression.Typed e := by
+        simpa [Stmt.condsTyped] using h5
       split
-      · exact ⟨Γ, D, hsub, hc, ⟨ht1, ht2, ht3, h4⟩, hσ⟩
-      · exact ⟨Γ, D, hsub, hc, ⟨he1, he2, he3, h4⟩, hσ⟩
+      · exact ⟨Γ, D, hsub, hc, ⟨ht1, ht2, ht3, h4, h5'.1⟩, hσ⟩
+      · exact ⟨Γ, D, hsub, hc, ⟨he1, he2, he3, h4, h5'.2⟩, hσ⟩
     | loop g m i body md =>
-      refine Triple.bindV (ft_resolveGuard fuel env g) fun b _ => Triple.pure _ fun _ _ => ?_
+      have hg : ∀ e0, g = .det e0 → ∀ v, symEval c (@IEnv.factory _ (symLang c) env)
+          (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)) e0 = some v →
+          LExpr.HasTypeA [] v .bool := by
+        intro e0 he0
+        subst he0
+        have hin' : Stmt.allSubstmts (stmtOKA c.pre F) (.loop (.det e0) m i body md) = true ∧
+            EnvIn c F n env := hin
+        rw [Stmt.allSubstmts_loop] at hin'
+        simp only [stmtOKA, guardOKA, Bool.and_eq_true] at hin'
+        simp only [Stmt.condsTyped] at h5
+        exact guard_typed hTK hc hin'.2 hσ hin'.1.1 h5.1 h2.1
+      refine Triple.bindV (ft_resolveGuard fuel env g hg) fun b _ => Triple.pure _ fun _ _ => ?_
+      have h5' : Block.condsTyped Expression.Typed body := by
+        simp only [Stmt.condsTyped] at h5
+        exact h5.2.2
       split
       · refine ⟨Γ, D, [], hsub, (fun p hp => by cases hp), ?_, ⟨Γ, D, fun _ _ h => h, hc,
-          ⟨h1, h2.2.2.2, h3, h4⟩, hσ⟩, rfl⟩
+          ⟨h1, h2.2.2.2, h3, h4, h5'⟩, hσ⟩, rfl⟩
         rw [extend_nil]
-        exact listTy_of_single h1 h2 h3 h4
+        exact listTy_of_single h1 h2 h3 h4 h5
       · exact ⟨compat_mono hsub hc, hσ, D, fun x ty hx => h4 x ty (hsub x ty hx)⟩
     | exit l md =>
       exact Triple.pure _ fun _ _ => ⟨compat_mono hsub hc, hσ, D, fun x ty hx => h4 x ty
@@ -250,14 +300,14 @@ private theorem ft_stepInterp {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n :
     obtain ⟨Γ, D, hsub, hc, hl, hσ⟩ := hk
     match ss with
     | [] =>
-      exact Triple.pure _ fun _ _ => ⟨compat_mono hsub hc, hσ, D, fun x ty hx => hl.2.2.2 x ty
+      exact Triple.pure _ fun _ _ => ⟨compat_mono hsub hc, hσ, D, fun x ty hx => hl.2.2.2.1 x ty
           (hsub x ty hx)⟩
     | [s] => exact Triple.pure _ fun _ _ => ⟨Γ, D, hsub, hc, hl, hσ⟩
     | s :: s' :: rest =>
       refine Triple.pure _ fun _ _ => ⟨Γ, PassiveVC.Stmt.scopeDefs s ++ D, Stmt.typedDefinedVars s,
           hsub,
         ?_, ?_, ⟨Γ, D, fun _ _ h => h, hc, ?_, hσ⟩, Or.inr rfl⟩
-      · obtain ⟨-, -, h3, h4⟩ := hl
+      · obtain ⟨-, -, h3, h4, -⟩ := hl
         intro p hp
         cases hΓ : Γ p.1 with
         | none => rfl
@@ -267,17 +317,17 @@ private theorem ft_stepInterp {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n :
           cases s with
           | cmd cmd => exact h3.1 _ (typedDefinedVars_scope _ p hp)
           | _ => cases hp
-      · obtain ⟨h1, h2, h3, h4⟩ := hl
-        simp only [Block.rhsTyped, Block.fvarTypesWellAnnotated, PassiveVC.Block.NoShadow]
-          at h1 h2 h3
-        refine ⟨h1.2, h2.2, h3.2, fun x ty hx => ?_⟩
+      · obtain ⟨h1, h2, h3, h4, h5⟩ := hl
+        simp only [Block.rhsTyped, Block.fvarTypesWellAnnotated, PassiveVC.Block.NoShadow,
+          Block.condsTyped] at h1 h2 h3 h5
+        refine ⟨h1.2, h2.2, h3.2, fun x ty hx => ?_, h5.2⟩
         rcases extend_cases hx with ⟨p, hp, rfl⟩ | hx
         · exact List.mem_append_left _ (typedDefinedVars_scope s p hp)
         · exact List.mem_append_right _ (h4 x ty hx)
-      · obtain ⟨h1, h2, h3, h4⟩ := hl
-        simp only [Block.rhsTyped, Block.fvarTypesWellAnnotated, PassiveVC.Block.NoShadow]
-          at h1 h2 h3
-        exact listTy_of_single h1.1 h2.1 h3.1 h4
+      · obtain ⟨h1, h2, h3, h4, h5⟩ := hl
+        simp only [Block.rhsTyped, Block.fvarTypesWellAnnotated, PassiveVC.Block.NoShadow,
+          Block.condsTyped] at h1 h2 h3 h5
+        exact listTy_of_single h1.1 h2.1 h3.1 h4 h5.1
   | terminal => intro Γo hk _; exact Triple.pure _ fun _ _ => hk
   | exiting => intro Γo hk _; exact Triple.pure _ fun _ _ => hk
   | seq inner rest ih =>
@@ -308,7 +358,7 @@ private theorem ft_stepInterp {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n :
             fun k' ⟨σ', hk', hst, hcT, hcx⟩ => Triple.pure _ fun _ _ => ?_
           subst hk'
           refine ⟨Γ, D, _, hsub, hfr, hl, ⟨compat_mono hsub' hcT, hst, D', fun x ty hx =>
-            (listTy_single hl').2.2.2 x ty (hsub' x ty hx)⟩, ?_⟩
+            (listTy_single hl').2.2.2.1 x ty (hsub' x ty hx)⟩, ?_⟩
           exact compat_mono (extend_mono hsub') hcx
         | _ =>
           exact Triple.bindV (ih hik hin.1) fun k' hk' => Triple.pure _ fun _ _ =>
@@ -324,9 +374,9 @@ private theorem ft_stepInterp {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n :
       obtain ⟨hc, hσ, D', hD'⟩ := hk
       cases k with
       | zero => exact Triple.pure _ fun _ _ => ⟨Γo, D', fun _ _ h => h, hc, ⟨trivial, trivial,
-          trivial, hD'⟩, hσ⟩
+          trivial, hD', trivial⟩, hσ⟩
       | succ k => exact Triple.pure _ fun _ _ => ⟨Γo, D', fun _ _ h => h, hc, ⟨trivial, trivial,
-          trivial, hD'⟩, hσ⟩
+          trivial, hD', trivial⟩, hσ⟩
     | exiting l env =>
       cases k <;> exact Triple.pure _ fun _ _ => hk
     | _ =>
@@ -349,7 +399,7 @@ private theorem ft_stepInterp {T0 : Std.TreeMap CoreIdent LMonoTy identCmp} {n :
 
 end Typed
 
-/-! ## The explorer's runs over a structured body keep the tree's definitions typed -/
+/-! ## A structured body's steps keep a path typed -/
 
 section Loop
 
@@ -392,46 +442,15 @@ private theorem structured_stepTyped {Γ0 : VarTyping Expression} :
   obtain ⟨hc, hp, hT⟩ := hk
   intro o ho
   have hst : PathT (stepInput (structuredShape scfg) k st seed) :=
-    ⟨hp.defs, (fun _ h => by cases h), hp.memo⟩
+    ⟨hp.defs, (fun _ h => by cases h), hp.memo, hp.memoSound, hp.pc⟩
   obtain ⟨⟨h1, h2⟩, -, h3⟩ :=
     ft_stepInterp hT fuel k hc hin _ trivial ⟨stepInput_types_eq k st seed, hst⟩ o ho
-  refine ⟨h2, fun k' hk' => ⟨?_, ⟨h2.defs, (fun _ h => by cases h), h2.memo⟩, ?_⟩⟩
+  refine ⟨h2, fun k' hk' =>
+    ⟨?_, ⟨h2.defs, (fun _ h => by cases h), h2.memo, h2.memoSound, h2.pc⟩, ?_⟩⟩
   · show CfgTyped scfg o.2.types Γ0 k'
     rw [h1]; exact h3 k' hk'
   · show TKeys scfg.pre o.2.types
     rw [h1]; exact tKeys_typesAfter hin hT
-
-/-- **The tree of a structured procedure's run has typed definitions** (`NodesT`): under the
-    policy that never merges, for a factory meeting the conditions of evaluator soundness, a
-    procedure none of whose names the run's symbols could take (`ProcNamesFree`), statements
-    that are `BlockOKA` for the run's prefix and typed under a typing `Γ0`
-    of the procedure's entry (`StmtsTyped`) that its declared types (`procTypes`) are compatible
-    with, from a start store typed by them, and with no declared type a symbol's. -/
-theorem exploreProcWith_structured_nodesT {σ : Type} (cfg : ExploreCfg)
-    (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
-    (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {body : List Statement} {opq : Bool} (hb : p.body = .structured body opq)
-    (hF : ExplorerFactoryOK F) (hfree : ProcNamesFree free p)
-    (hsig : ∀ xt ∈ procFormals p, xt.2.IsGround)
-    (htext : BlockOKA (procCfg cfg p extraNames tag free).pre F (p.contractWrapped body))
-    {Γ0 : VarTyping Expression} {D : List Expression.Ident}
-    (hl : StmtsTyped Γ0 D (p.contractWrapped body))
-    (hc : TypingCompat (procTypes p) Γ0)
-    (hst : StoreT (procTypes p) (@IStore.get _ (symLang (procCfg cfg p extraNames tag free)) _
-      (procStartStore (procCfg cfg p extraNames tag free) p).1))
-    (hTK : TKeys (procCfg cfg p extraNames tag free).pre (procTypes p)) :
-    NodesT (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes := by
-  rw [contractWrapped_eq] at htext hl
-  obtain ⟨B, hB, hBb, hE⟩ := procStart_known cfg p extraNames tag hfree hsig hF
-  unfold exploreProcWith
-  simp only [hb]
-  rw [addUnreached_nodes]
-  exact exploreWith_nodesT structured_stepRels structured_stepKnown deadBranchObls_form
-    (structured_stepTyped (Γ0 := Γ0)) (B := B) rfl rfl rfl rfl rfl (MemoSound.empty _) hB hBb
-    ⟨htext, hE⟩ (procTypes_ground p hsig)
-    ⟨⟨Γ0, D, fun _ _ h => h, hc, hl, hst⟩, ⟨(fun _ h => by cases h), (fun _ h => by cases h),
-      (fun _ _ _ _ h => by simp [Std.TreeMap.getD_emptyc] at h)⟩, hTK⟩
 
 end Loop
 

@@ -285,7 +285,7 @@ private theorem storeOK_empty (M : ModeledFactory CoreLParams) (pre : String) :
 
 /-- Each declared type a run of `p` starts with (`procTypes`) is a formal's type, for the formal
     or its `old` name. -/
-private theorem procTypes_lookup {p : Procedure} {y : CoreIdent} {ty : LMonoTy}
+private theorem mem_formals_of_procTypes_getElem? {p : Procedure} {y : CoreIdent} {ty : LMonoTy}
     (h : (procTypes p)[y]? = some ty) :
     ∃ x ∈ procFormals p, (y = x.1 ∨ y = CoreIdent.mkOld x.1.name) ∧ ty = x.2 := by
   have key : ∀ (l : List (CoreIdent × LMonoTy)) (tm : Std.TreeMap CoreIdent LMonoTy identCmp),
@@ -488,7 +488,7 @@ private theorem procStart_typesOK {p : Procedure} {ent : CoreIdent → SemValue}
     {M : ModeledFactory CoreLParams} (hwf : ProcFormalsOK p) (hent : EntryValuesOK M p ent) :
     TypesOK { next := n, types := procTypes p } (procEntryStore p ent) := by
   intro y ty w h1 h2
-  obtain ⟨a, ha, hya, rfl⟩ := procTypes_lookup h1
+  obtain ⟨a, ha, hya, rfl⟩ := mem_formals_of_procTypes_getElem? h1
   obtain ⟨b, hb, hyb, rfl⟩ : ∃ x ∈ procFormals p, (y = x.1 ∨ y = CoreIdent.mkOld x.1.name) ∧
       w = ent x.1 := by
     rcases procEntryStore_lookup' hwf h2 with ⟨hx, rfl⟩ | ⟨g, hg, -, rfl, rfl⟩

@@ -1239,6 +1239,12 @@ theorem PcBelow.mono {pre : String} {n m : Nat} {pc : List PCEntry}
 def StateBelow (pre : String) (n : Nat) (st : PathState) : Prop :=
   PcBelow pre n st.pc ∧ DefsBelow pre n st.defs ∧ MemoSound st.memo st.defs
 
+/-- A path state with no path condition and no definitions, whose memo is sound for them, is
+    `StateBelow` at every counter. -/
+theorem StateBelow.start {pre : String} {n : Nat} {st : PathState} (hpc : st.pc = [])
+    (hdefs : st.defs = []) (hms : MemoSound st.memo st.defs) : StateBelow pre n st :=
+  ⟨(fun p hp => by rw [hpc] at hp; cases hp), (fun d hd => by rw [hdefs] at hd; cases hd), hms⟩
+
 /-- `StateBelow` holds at every larger counter. -/
 theorem StateBelow.mono {pre : String} {n m : Nat} {st : PathState} (h : StateBelow pre n st)
     (hnm : n ≤ m) : StateBelow pre m st :=
@@ -2054,6 +2060,85 @@ theorem procStartStore_below (cfg : ExploreCfg) (p : Procedure) (extraNames : Li
       exact storeBelow_update h ((formals_not_sym hfree).2 x hx) (h _ v hv).2
     · exact h
   · exact h
+
+/-- The counter a run of `p` starts with (`procStartStore`) is the number of formals. -/
+theorem procStartStore_counter (cfg : ExploreCfg) (p : Procedure) :
+    (procStartStore cfg p).2 = (procFormals p).length := by
+  letI := symLang cfg
+  have h : ∀ (l : List (CoreIdent × LMonoTy)) (σ0 : IStore Expression) (n0 : Nat),
+      (l.foldl (fun x y => (x.1.update y.1 (mkSym cfg.pre x.2 y.2 y.1.name), x.2 + 1))
+        (σ0, n0)).2 = n0 + l.length := by
+    intro l
+    induction l with
+    | nil => intro _ _; rfl
+    | cons y ys ih =>
+      intro σ0 n0
+      simp only [List.foldl_cons, List.length_cons]
+      rw [ih]
+      omega
+  have := h (procFormals p) (IStore.ofStore (fun _ => none)) 0
+  unfold procStartStore
+  generalize (procFormals p).foldl _ _ = r at this
+  obtain ⟨σ1, n1⟩ := r
+  simpa using this
+
+/-- What the store a run of `p` starts from (`procStartStore`) binds. Each binding is either a
+    formal, at index `k` of `procFormals p`, bound to the symbol `mkSym cfg.pre k` at its type
+    and name, or an earlier binding of an in-out formal `g` copied to `g`'s `old` name. So a
+    property `I` of bindings holds of every binding when it holds of the formals' symbols and
+    passes from each in-out formal to its `old` name. -/
+theorem procStartStore_inv (cfg : ExploreCfg) (p : Procedure)
+    (I : CoreIdent → Expression.Expr → Prop)
+    (hf : ∀ k xt, (procFormals p)[k]? = some xt → I xt.1 (mkSym cfg.pre k xt.2 xt.1.name))
+    (hold : ∀ g ∈ p.header.inputs.keys, p.header.outputs.keys.contains g = true →
+      ∀ v, I g v → I (CoreIdent.mkOld g.name) v)
+    {x : CoreIdent} {v : Expression.Expr}
+    (h : @IStore.get _ (symLang cfg) _ (procStartStore cfg p).1 x = some v) : I x v := by
+  letI := symLang cfg
+  unfold procStartStore at h
+  have h0 : ∀ (l : List (CoreIdent × LMonoTy)) (σ0 : IStore Expression) (n0 : Nat),
+      (∀ k xt, l[k]? = some xt → I xt.1 (mkSym cfg.pre (n0 + k) xt.2 xt.1.name)) →
+      (∀ y w, σ0.get y = some w → I y w) →
+      ∀ y w, (l.foldl (fun x y => (x.1.update y.1 (mkSym cfg.pre x.2 y.2 y.1.name), x.2 + 1))
+        (σ0, n0)).1.get y = some w → I y w := by
+    intro l
+    induction l with
+    | nil => intro _ _ _ h; exact h
+    | cons xt xs ih =>
+      intro σ0 n0 hl hσ
+      simp only [List.foldl_cons]
+      refine ih _ _ (fun k yt hk => ?_) fun y w hy => ?_
+      · have := hl (k + 1) yt (by simpa using hk)
+        rwa [show n0 + (k + 1) = n0 + 1 + k by omega] at this
+      · rw [IStore.get_update] at hy
+        unfold RStore.update at hy
+        split at hy
+        · subst y
+          cases hy
+          simpa using hl 0 xt rfl
+        · exact hσ y w hy
+  have h1 := h0 (procFormals p) (IStore.ofStore (fun _ => none)) 0
+    (fun k xt hk => by simpa using hf k xt hk) (fun _ _ h => by simp at h)
+  generalize (procFormals p).foldl _ _ = r at h1 h
+  obtain ⟨σ1, n1⟩ := r
+  dsimp only at h1 h
+  refine foldl_inv (fun σ : IStore Expression => ∀ y w, σ.get y = some w → I y w) _ _ _ h1
+    (fun σ g hg hσ => ?_) x v h
+  dsimp only
+  split
+  · rename_i hgo
+    split
+    · rename_i w hw
+      intro y w' hy
+      rw [IStore.get_update] at hy
+      unfold RStore.update at hy
+      split at hy
+      · subst y
+        cases hy
+        exact hold g hg hgo w (hσ g w hw)
+      · exact hσ y w' hy
+    · exact hσ
+  · exact hσ
 
 /-- **The start of a run of a structured procedure is below its counter.** For a procedure `p`
     with a structured body `body`, the configuration a run starts from (the precondition

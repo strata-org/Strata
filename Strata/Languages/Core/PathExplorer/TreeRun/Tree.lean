@@ -32,14 +32,17 @@ import Strata.Util.StateMProps
 import Strata.DL.Lambda.LExprWFProps
 import Strata.Util.ListUtilsProps
 
-/-! # The path explorer's runs have the tree shape the obligation program relies on
+/-! # The path explorer's tree under one step
 
-Under the policy that never merges, the tree of an `exploreWith` run of a body whose steps grow
-the path (`StepGrows`) is `TreeShaped` and has no merged continuations (`exploreWith_treeShaped`),
-and its root starts at the empty point (`exploreWith_rootEmpty`); both are private. Every path
-still to run is at a leaf of the tree, no two at the same node, and its point extends its node's
-last point. A step of one outcome adds the outcome's obligations to the path's node; a step of
-several adds one child per outcome, starting at the outcome's point, with no obligations.
+The facts about the tree that the loop invariant of `TreeRun.TreeAny` is built from. Trees agree
+up to the nodes' statuses (`Strip`). A step of one outcome adds the outcome's obligations to the
+path's node; a step of several adds one child per outcome, starting at the outcome's point, with
+the outcome's obligations. For a step whose outcomes record nothing when there are several,
+`placeInTree` keeps the tree `TreeShaped` and puts each target at a leaf whose last point the
+target's extends (`placeInTree_shape`); its nodes are the tree's or start at an outcome's
+point (`placeInTree_content`), and it keeps the start of every node (`placeInTree_start_lt`). A
+tree whose obligations are each replaced by one at the same point stays `TreeShaped`
+(`TreeShaped.map_obls`).
 -/
 
 namespace Core.SymExec
@@ -92,12 +95,6 @@ private theorem strip_setStatus (nodes : Array Node) (i : Nat) (st : NodeStatus)
   split
   · rename_i h; subst h; cases nodes[i]? <;> rfl
   · rfl
-
-/-- `NoCont` depends only on the nodes' parts. -/
-private theorem NoCont.strip {a b : Array Node} (h : Strip a b) (hb : NoCont b) : NoCont a :=
-  fun i n hi => by
-    obtain ⟨m, hm, he⟩ := h.get hi
-    exact (strip_eq he).2.2.2.1 ▸ hb i m hm
 
 /-- `IsLeaf` depends only on the nodes' parts. -/
 private theorem IsLeaf.strip {a b : Array Node} (h : Strip a b) {i : Nat} (hb : IsLeaf b i) :
@@ -199,12 +196,13 @@ private theorem getElem?_addObls (nodes : Array Node) (i : Nat) (os : List Obl) 
   unfold addObls
   rw [Array.getElem?_modify]
 
-/-- Adding obligations to a leaf whose points then still form a chain keeps `TreeShaped` and
-    `NoCont`. -/
+/-- Adding obligations to a leaf with no merged continuation, when the leaf's points and theirs
+    form a chain, keeps `TreeShaped`. -/
 private theorem addObls_tree {nodes : Array Node} {i : Nat} {os : List Obl} {nd : Node}
-    (hts : TreeShaped nodes) (hnc : NoCont nodes) (hle : IsLeaf nodes i)
-    (hnd : nodes[i]? = some nd) (hch : Chained (nd.pts ++ os.reverse.map Obl.snap)) :
-    TreeShaped (addObls nodes i os) ∧ NoCont (addObls nodes i os) := by
+    (hts : TreeShaped nodes) (hle : IsLeaf nodes i)
+    (hnd : nodes[i]? = some nd) (hc : nd.cont = none)
+    (hch : Chained (nd.pts ++ os.reverse.map Obl.snap)) :
+    TreeShaped (addObls nodes i os) := by
   have hget : ∀ (k : Nat) n, (addObls nodes i os)[k]? = some n →
       (k = i ∧ n = { nd with obls := nd.obls ++ os.reverse.toArray }) ∨
         (k ≠ i ∧ nodes[k]? = some n) := by
@@ -219,11 +217,9 @@ private theorem addObls_tree {nodes : Array Node} {i : Nat} {os : List Obl} {nd 
     intro k n hk hne
     rw [getElem?_addObls]
     simp only [show ¬ i = k from fun h => hne h.symm, ↓reduceIte, hk]
-  have hnc' : NoCont (addObls nodes i os) := fun k n hk => by
-    rcases hget k n hk with ⟨rfl, rfl⟩ | ⟨-, h⟩
-    · exact hnc _ nd hnd
-    · exact hnc k n h
-  refine ⟨⟨?_, ?_, fun k n c hk hc => absurd (hnc' k n hk) (by simp [hc]), ?_⟩, hnc'⟩
+  have hat : (addObls nodes i os)[i]? = some { nd with obls := nd.obls ++ os.reverse.toArray } := by
+    rw [getElem?_addObls]; simp [hnd]
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro k n hk
     rcases hget k n hk with ⟨rfl, rfl⟩ | ⟨-, h⟩
     · have : ({ nd with obls := nd.obls ++ os.reverse.toArray } : Node).startSnap ::
@@ -240,22 +236,36 @@ private theorem addObls_tree {nodes : Array Node} {i : Nat} {os : List Obl} {nd 
     · obtain ⟨hlt, np, hnp, hx⟩ := hts.parent k n p h hp
       have hpi : p ≠ i := fun hpi => hle k n h (hpi ▸ hp)
       exact ⟨hlt, np, hback p np hnp hpi, hx⟩
+  · intro k n c hk hcn
+    rcases hget k n hk with ⟨rfl, rfl⟩ | ⟨hne, h⟩
+    · rw [hc] at hcn; cases hcn
+    · obtain ⟨hlt, nc, hnc, hp, hx⟩ := hts.cont k n c h hcn
+      by_cases hci : c = i
+      · subst hci
+        rw [hnd] at hnc; cases hnc
+        exact ⟨hlt, _, hat, hp, hx⟩
+      · exact ⟨hlt, nc, hback c nc hnc hci, hp, hx⟩
   · intro k n hk hp
-    have hp' : ∀ m : Node, nodes[k]? = some m → m.parent = n.parent → k = 0 := by
+    have hroot : ∀ m : Node, nodes[k]? = some m → m.parent = none →
+        k = 0 ∨ ∃ (j : Nat) (nj : Node), (addObls nodes i os)[j]? = some nj ∧ nj.cont = some k := by
       intro m hm hpm
-      rcases hts.roots k m hm (hpm ▸ hp) with h0 | ⟨j, nj, hj, hc⟩
-      · exact h0
-      · exact absurd (hnc j nj hj) (by simp [hc])
+      rcases hts.roots k m hm hpm with h0 | ⟨j, nj, hj, hcj⟩
+      · exact Or.inl h0
+      · by_cases hji : j = i
+        · subst hji
+          rw [hnd] at hj; cases hj
+          exact Or.inr ⟨_, _, hat, hcj⟩
+        · exact Or.inr ⟨j, nj, hback j nj hj hji, hcj⟩
     rcases hget k n hk with ⟨rfl, rfl⟩ | ⟨-, h⟩
-    · exact Or.inl (hp' nd hnd rfl)
-    · exact Or.inl (hp' n h rfl)
+    · exact hroot nd hnd hp
+    · exact hroot n h hp
 
 /-- Adding a node with no obligations or continuation whose start extends its parent's last
-    point keeps `TreeShaped` and `NoCont`. -/
+    point keeps `TreeShaped`. -/
 private theorem push_tree {nodes : Array Node} {nd np : Node} {p : Nat} (hts : TreeShaped nodes)
-    (hnc : NoCont nodes) (hpar : nd.parent = some p) (hp : nodes[p]? = some np)
+    (hpar : nd.parent = some p) (hp : nodes[p]? = some np)
     (hx : SnapExt np.lastSnap nd.startSnap) (hob : nd.obls = #[]) (hco : nd.cont = none) :
-    TreeShaped (nodes.push nd) ∧ NoCont (nodes.push nd) := by
+    TreeShaped (nodes.push nd) := by
   have hpl : p < nodes.size := by
     rcases Nat.lt_or_ge p nodes.size with h | h
     · exact h
@@ -279,11 +289,7 @@ private theorem push_tree {nodes : Array Node} {nd np : Node} {p : Nat} (hts : T
       · rw [Array.getElem?_eq_none h'] at hk; cases hk
     rw [Array.getElem?_push]
     simp only [show ¬ k = nodes.size by omega, ↓reduceIte, hk]
-  have hnc' : NoCont (nodes.push nd) := fun k n hk => by
-    rcases hget k n hk with ⟨-, rfl⟩ | ⟨-, h⟩
-    · exact hco
-    · exact hnc k n h
-  refine ⟨⟨?_, ?_, fun k n c hk hc => absurd (hnc' k n hk) (by simp [hc]), ?_⟩, hnc'⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro k n hk
     rcases hget k n hk with ⟨-, rfl⟩ | ⟨-, h⟩
     · simp [hob]
@@ -294,12 +300,17 @@ private theorem push_tree {nodes : Array Node} {nd np : Node} {p : Nat} (hts : T
       exact ⟨hpl, np, hback _ _ hp, hx⟩
     · obtain ⟨hlt, nq, hnq, hx'⟩ := hts.parent k n q h hq
       exact ⟨hlt, nq, hback _ _ hnq, hx'⟩
+  · intro k n c hk hc
+    rcases hget k n hk with ⟨-, rfl⟩ | ⟨-, h⟩
+    · rw [hco] at hc; cases hc
+    · obtain ⟨hlt, nc, hnc, hp', hx'⟩ := hts.cont k n c h hc
+      exact ⟨hlt, nc, hback _ _ hnc, hp', hx'⟩
   · intro k n hk hq
     rcases hget k n hk with ⟨-, rfl⟩ | ⟨-, h⟩
     · rw [hpar] at hq; cases hq
     · rcases hts.roots k n h hq with h0 | ⟨j, nj, hj, hc⟩
       · exact Or.inl h0
-      · exact absurd (hnc j nj hj) (by simp [hc])
+      · exact Or.inr ⟨j, nj, hback _ _ hj, hc⟩
 
 /-- Adding no obligations keeps every node's parts. -/
 private theorem strip_addObls_nil (nodes : Array Node) (i : Nat) :
@@ -332,7 +343,7 @@ private theorem placeFold_shape (nodes : Array Node) (e : Entry C σ) {nd : Node
     ∀ (l : List ((Out C × PathState) × Nat)) (ns : Array Node)
       (ts : List (Out C × PathState × Nat × Bool)),
       (∀ x ∈ l, x.1.2.segment = [] ∧ SnapExt nd.lastSnap x.1.2.snap) →
-      TreeShaped ns → NoCont ns → nodes.size ≤ ns.size →
+      TreeShaped ns → nodes.size ≤ ns.size →
       (∀ j < nodes.size, ns[j]?.map strip = nodes[j]?.map strip) →
       (∀ (k : Nat) n, ns[k]? = some n → nodes.size ≤ k → n.parent = some e.node) →
       (∀ t ∈ ts, nodes.size ≤ t.2.2.1 ∧ ∃ n, ns[t.2.2.1]? = some n ∧ n.lastSnap = t.2.1.snap) →
@@ -342,12 +353,12 @@ private theorem placeFold_shape (nodes : Array Node) (e : Entry C σ) {nd : Node
           let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                                  startPc := x.1.2.pc, startDefs := x.1.2.defs }
           (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
-      TreeShaped r.1 ∧ NoCont r.1 ∧
+      TreeShaped r.1 ∧
         (∀ j < nodes.size, r.1[j]?.map strip = nodes[j]?.map strip) ∧
         (∀ (k : Nat) n, r.1[k]? = some n → nodes.size ≤ k → n.parent = some e.node) ∧
         ∀ t ∈ r.2, nodes.size ≤ t.2.2.1 ∧ ∃ n, r.1[t.2.2.1]? = some n ∧ n.lastSnap = t.2.1.snap
-  | [], _, _, _, h1, h2, _, h4, h5, h6 => ⟨h1, h2, h4, h5, h6⟩
-  | x :: l, ns, ts, hl, h1, h2, h3, h4, h5, h6 => by
+  | [], _, _, _, h1, _, h4, h5, h6 => ⟨h1, h4, h5, h6⟩
+  | x :: l, ns, ts, hl, h1, h3, h4, h5, h6 => by
     simp only [List.foldl_cons]
     have hx := hl x (List.mem_cons_self ..)
     have hlt : e.node < nodes.size := by
@@ -362,8 +373,7 @@ private theorem placeFold_shape (nodes : Array Node) (e : Entry C σ) {nd : Node
       | some m => rw [hm] at this; exact ⟨m, rfl, Option.some.inj this⟩
     let child : Node := { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                           startPc := x.1.2.pc, startDefs := x.1.2.defs }
-    obtain ⟨t1, n1⟩ := push_tree (nd := child) h1 h2 rfl hnp
-      ((strip_eq hsp).2.2.2.2 ▸ hx.2) rfl rfl
+    have t1 := push_tree (nd := child) h1 rfl hnp ((strip_eq hsp).2.2.2.2 ▸ hx.2) rfl rfl
     have hseg : x.1.2.segment = [] := hx.1
     rw [hseg]
     have hS := strip_addObls_nil (ns.push child) ns.size
@@ -372,7 +382,7 @@ private theorem placeFold_shape (nodes : Array Node) (e : Entry C σ) {nd : Node
       rw [Array.getElem?_push]
       simp only [hk, ↓reduceIte]
     refine placeFold_shape nodes e hnd l _ _ (fun y hy => hl y (List.mem_cons_of_mem _ hy))
-      (t1.strip hS) (n1.strip hS)
+      (t1.strip hS)
       (by simp only [addObls, Array.size_modify, Array.size_push]; omega)
       (fun j hj => ?_) (fun k n hk hk' => ?_)
       (fun t ht => ?_)
@@ -399,20 +409,23 @@ private theorem placeFold_shape (nodes : Array Node) (e : Entry C σ) {nd : Node
 
 /-- What `placeInTree` does to the tree's shape, for a step from a leaf `e.node` whose last point
     the path's extends, whose outcomes grow from the path (`SegChain`) and record nothing when
-    there are several: the tree stays `TreeShaped` without merged continuations, keeps every
-    other node of the tree up to status, keeps every other leaf a leaf, and puts each target at
-    a leaf whose last point the target's extends. -/
+    there are several, and which has no merged continuation: the tree stays `TreeShaped`, keeps
+    every other node of the tree up to status, keeps every other leaf a leaf, puts each target at
+    a leaf whose last point the target's extends, and keeps the path's node up to status unless
+    the step has one outcome. -/
 private theorem placeInTree_shape (nodes : Array Node) (e : Entry C σ) (outs : Outcomes C)
-    (hts : TreeShaped nodes) (hnc : NoCont nodes) {nd : Node} (hnd : nodes[e.node]? = some nd)
+    (hts : TreeShaped nodes) {nd : Node} (hnd : nodes[e.node]? = some nd) (hc : nd.cont = none)
     (hext : SnapExt nd.lastSnap e.st.snap) (hle : IsLeaf nodes e.node)
     (hg : ∀ x ∈ outs, SegChain e.st.snap x.2.segment x.2.snap)
     (h1 : outs.length ≤ 1 ∨ ∀ x ∈ outs, x.2.segment = []) :
-    TreeShaped (placeInTree nodes e outs).1 ∧ NoCont (placeInTree nodes e outs).1 ∧
+    TreeShaped (placeInTree nodes e outs).1 ∧
       (∀ j < nodes.size, j ≠ e.node →
         (placeInTree nodes e outs).1[j]?.map strip = nodes[j]?.map strip) ∧
       (∀ j, j ≠ e.node → IsLeaf nodes j → IsLeaf (placeInTree nodes e outs).1 j) ∧
-      ∀ t ∈ (placeInTree nodes e outs).2, ∃ n, (placeInTree nodes e outs).1[t.2.2.1]? = some n ∧
-        SnapExt n.lastSnap t.2.1.snap ∧ IsLeaf (placeInTree nodes e outs).1 t.2.2.1 := by
+      (∀ t ∈ (placeInTree nodes e outs).2, ∃ n, (placeInTree nodes e outs).1[t.2.2.1]? = some n ∧
+        SnapExt n.lastSnap t.2.1.snap ∧ IsLeaf (placeInTree nodes e outs).1 t.2.2.1) ∧
+      (outs.length ≠ 1 →
+        (placeInTree nodes e outs).1[e.node]?.map strip = nodes[e.node]?.map strip) := by
   have hlt : e.node < nodes.size := by
     rcases Nat.lt_or_ge e.node nodes.size with h | h
     · exact h
@@ -423,12 +436,13 @@ private theorem placeInTree_shape (nodes : Array Node) (e : Entry C σ) (outs : 
     have hpts : Chained nd.pts := (chained_iff _).2 (hts.inNode _ nd hnd)
     obtain ⟨hch, z, hz, hzb⟩ := chained_seg st.segment nd.pts nd.lastSnap e.st.snap st.snap
       hpts (pts_getLast nd) hext (hg _ (List.mem_singleton_self _))
-    obtain ⟨t1, n1⟩ := addObls_tree hts hnc hle hnd hch
+    have t1 := addObls_tree hts hle hnd hc hch
     have hleaf : ∀ j, IsLeaf nodes j → IsLeaf (addObls nodes e.node st.segment) j :=
       fun j hj k n hk => by
         obtain ⟨m, hm, hp⟩ := parent_addObls hk
         exact hp ▸ hj k m hm
-    refine ⟨t1, n1, fun j _ hj => ?_, fun j _ hj => hleaf j hj, fun t ht => ?_⟩
+    refine ⟨t1, fun j _ hj => ?_, fun j _ hj => hleaf j hj, fun t ht => ?_,
+      fun h => absurd rfl h⟩
     · rw [getElem?_addObls]
       simp only [show ¬ e.node = j from fun h => hj h.symm, ↓reduceIte]
     · simp only [List.mem_singleton] at ht
@@ -450,7 +464,7 @@ private theorem placeInTree_shape (nodes : Array Node) (e : Entry C σ) (outs : 
       · exact h
     have hS0 := strip_setStatus nodes e.node .forked
     obtain ⟨np, hnp, hsp⟩ := hS0.symm.get hnd
-    obtain ⟨g1, g2, g3, g4, g5⟩ := placeFold_shape nodes e hnd outs.zipIdx _ []
+    obtain ⟨g1, g3, g4, g5⟩ := placeFold_shape nodes e hnd outs.zipIdx _ []
       (fun x hx => by
         have hm := List.fst_mem_of_mem_zipIdx hx
         have hs := hseg _ hm
@@ -458,7 +472,7 @@ private theorem placeInTree_shape (nodes : Array Node) (e : Entry C σ) (outs : 
         have := hg _ hm
         rw [hs] at this
         exact this)
-      (hts.strip hS0) (hnc.strip hS0) (by simp [setStatus]) (fun j _ => hS0 j)
+      (hts.strip hS0) (by simp [setStatus]) (fun j _ => hS0 j)
       (fun k n hk hk' => by
         rcases Nat.lt_or_ge k nodes.size with h | h
         · omega
@@ -482,7 +496,8 @@ private theorem placeInTree_shape (nodes : Array Node) (e : Entry C σ) (outs : 
           rw [hm] at this
           exact hl k m hm ((strip_eq (Option.some.inj this)).1 ▸ hp)
       · rw [g4 k n hk h] at hp; exact hj (Option.some.inj hp).symm
-    refine ⟨g1, g2, fun j hj _ => g3 j hj, fun j hj hl => ?_, fun t ht => ?_⟩
+    refine ⟨g1, fun j hj _ => g3 j hj, fun j hj hl => ?_, fun t ht => ?_,
+      fun _ => g3 _ hlt⟩
     · rcases Nat.lt_or_ge j nodes.size with h | h
       · exact hleaf j h hj hl
       · intro k n hk hp
@@ -522,211 +537,6 @@ section Loop
 
 variable {scfg : ExploreCfg} {C σ : Type}
 
-/-- The explorer's state keeps the tree shaped: the tree is `TreeShaped` with no merged
-    continuations, no two paths still to run are at the same node, and each is at a leaf whose
-    last point its own point extends. -/
-private def TreeInv (s : DState C σ) : Prop :=
-  TreeShaped s.nodes ∧ NoCont s.nodes ∧ (s.liveKeys.map (·.2.2)).Nodup ∧
-    ∀ k ∈ s.liveKeys, ∃ n, s.nodes[k.2.2]? = some n ∧ SnapExt n.lastSnap k.2.1.snap ∧
-      IsLeaf s.nodes k.2.2
-
-/-- `TreeInv` carries over to a state with the same tree up to status and the same paths still
-    to run up to order. -/
-private theorem TreeInv.transfer {s u : DState C σ} (hn : Strip u.nodes s.nodes)
-    (hk : u.liveKeys.Perm s.liveKeys) (h : TreeInv s) : TreeInv u := by
-  obtain ⟨h1, h2, h3, h4⟩ := h
-  refine ⟨h1.strip hn, h2.strip hn, (hk.map _).nodup_iff.2 h3, fun k hk' => ?_⟩
-  obtain ⟨n, hn', hx, hl⟩ := h4 k (hk.mem_iff.1 hk')
-  obtain ⟨m, hm, he⟩ := hn.symm.get hn'
-  exact ⟨m, hm, (strip_eq he).2.2.2.2 ▸ hx, hl.strip hn⟩
-
-/-- Under the policy that never merges, placing an outcome keeps the tree up to status. -/
-private theorem placeOutcome_strip {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) (s : DState C σ) (e : Entry C σ) (b : Nat) (joins : List Join)
-    (o : Out C) (st : PathState) (i : Nat) (client : σ) (regions : List OpenRegion) (hs : s.WF)
-    (hj : ∀ j ∈ joins, j.fork < s.waiting.size) :
-    Strip (placeOutcome R s e b joins o st i client regions).nodes s.nodes := by
-  have hend : ∀ (e' : Entry C σ) status, Strip (endPath R s e' status).nodes s.nodes :=
-    fun e' status => by
-      rw [(endPath_keys hpol hcol s e' status hs).1]; exact strip_setStatus _ _ _
-  unfold placeOutcome
-  cases o with
-  | ok c' =>
-    cases infeasibleStatus e.st.pc st with
-    | none =>
-      simp only [place]
-      rw [(placeF_live hpol (·.key) (fun _ _ => rfl) _ s
-        { cfg := c', st := { st with segment := [] }, node := i, budget := b, joins, client,
-          regions } hs hj).1]
-      exact Strip.refl _
-    | some status => exact hend _ _
-  | stop r => exact hend _ _
-
-/-- Under the policy that never merges, placing a target keeps the tree up to status. -/
-private theorem placeTarget_strip {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) (e : Entry C σ) (b : Nat) (outs : Outcomes C)
-    (mkJoin : Bool → List Join) (rid N : Nat) (hj : ∀ side, ∀ j ∈ mkJoin side, j.fork < N)
-    (t : Out C × PathState × Nat × Bool) (u : DState C σ) (hw : u.WF) (hz : u.waiting.size = N) :
-    Strip (placeTarget R e b outs mkJoin rid t u).nodes u.nodes := by
-  obtain ⟨o, st, i, side⟩ := t
-  have key := fun X client regions => placeOutcome_strip hpol hcol { u with obls := X } e b
-    (mkJoin side) o st i client regions hw (fun j h => hz ▸ hj side j h)
-  unfold placeTarget
-  dsimp only
-  simp only [hcol, ↓reduceIte]
-  split
-  · exact key _ _ _
-  · exact key _ _ _
-
-/-- Under the policy that never merges, placing the targets of a step keeps the tree up to
-    status. -/
-private theorem foldr_strip {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) (e : Entry C σ) (b : Nat) (outs : Outcomes C)
-    (mkJoin : Bool → List Join) (rid N : Nat) (hj : ∀ side, ∀ j ∈ mkJoin side, j.fork < N) :
-    ∀ (T : List (Out C × PathState × Nat × Bool)) (u : DState C σ), u.WF →
-    u.waiting.size = N → Strip (T.foldr (placeTarget R e b outs mkJoin rid) u).nodes u.nodes
-  | [], _, _, _ => Strip.refl _
-  | t :: T, u, hw, hz => by
-    have h1 := foldr_strip hpol hcol e b outs mkJoin rid N hj T u hw hz
-    obtain ⟨_, hw', hzw', _⟩ := foldr_kept (E := fun _ _ => True) (N := N)
-      (fun _ _ _ _ _ => trivial) T
-      (fun t' _ u' hu hzu =>
-        let h := placeTarget_ok hpol hcol e b outs mkJoin rid N hj t' u' hu hzu
-        ⟨h.1, h.2.1, h.2.2.1, trivial⟩) u hw hz
-    simp only [List.foldr_cons]
-    exact (placeTarget_strip hpol hcol e b outs mkJoin rid N hj t _ hw' hzw').trans h1
-
-/-- The nodes of the keys the targets are placed with are among the targets' nodes, in order;
-    each key is a target's, at its node and point. -/
-private theorem outKeys_facts (pc : List PCEntry) :
-    ∀ T : List (Out C × PathState × Nat × Bool),
-      ((T.flatMap fun t => outKeys pc t.1 t.2.1 t.2.2.1).map (·.2.2)).Sublist
-        (T.map (·.2.2.1)) ∧
-      ∀ k ∈ T.flatMap (fun t => outKeys pc t.1 t.2.1 t.2.2.1),
-        ∃ t ∈ T, k.2.2 = t.2.2.1 ∧ k.2.1.snap = t.2.1.snap
-  | [] => ⟨by simp, fun k hk => by simp at hk⟩
-  | t :: T => by
-    obtain ⟨ih1, ih2⟩ := outKeys_facts pc T
-    obtain ⟨o, st, i, side⟩ := t
-    have hk : ((outKeys pc o st i).map (·.2.2)).Sublist [i] ∧
-        ∀ k ∈ outKeys pc o st i, k.2.2 = i ∧ k.2.1.snap = st.snap := by
-      unfold outKeys
-      cases o with
-      | ok c' =>
-        cases infeasibleStatus pc st with
-        | none =>
-          exact ⟨by simp, fun k hk => by
-            simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; exact ⟨rfl, rfl⟩⟩
-        | some _ => exact ⟨by simp, fun k hk => by simp at hk⟩
-      | stop _ => exact ⟨by simp, fun k hk => by simp at hk⟩
-    refine ⟨?_, fun k hk' => ?_⟩
-    · simp only [List.flatMap_cons, List.map_append, List.map_cons]
-      exact hk.1.append ih1
-    · simp only [List.flatMap_cons, List.mem_append] at hk'
-      rcases hk' with h | h
-      · obtain ⟨a, b⟩ := hk.2 k h
-        exact ⟨_, List.mem_cons_self .., a, b⟩
-      · obtain ⟨t', ht', a, b⟩ := ih2 k h
-        exact ⟨t', List.mem_cons_of_mem _ ht', a, b⟩
-
-/-- Under the policy that never merges, advancing a path at a leaf whose last point it extends,
-    at a node no other path still to run is at, keeps `TreeInv`, when the body's steps grow the
-    path (`StepGrows`). -/
-private theorem stepPath_tree {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) (hgr : StepGrows R.sh) (s : DState C σ) (e : Entry C σ)
-    (hs : s.WF) (he : ∀ j ∈ e.joins, j.fork < s.waiting.size) (hI : TreeInv s)
-    (hE : ∃ n, s.nodes[e.node]? = some n ∧ SnapExt n.lastSnap e.st.snap ∧ IsLeaf s.nodes e.node)
-    (hfe : e.node ∉ s.liveKeys.map (·.2.2)) :
-    TreeInv (stepPath R s e) := by
-  have hend : ∀ status, TreeInv (endPath R s e status) := fun status => by
-    obtain ⟨hn, -, hl⟩ := endPath_keys hpol hcol s e status hs
-    exact hI.transfer (hn ▸ strip_setStatus _ _ _) hl
-  unfold stepPath
-  split
-  · exact hend _
-  · split
-    · exact hend _
-    · rename_i b _
-      dsimp only
-      generalize houts : R.sh.step (b + 1) e.cfg scfg (stepInput R.sh e.cfg e.st s.next)
-        = outs
-      split
-      · exact hend _
-      obtain ⟨hgrow, hone⟩ := hgr (b + 1) e.cfg e.st s.next
-      rw [houts] at hgrow hone
-      have hg : ∀ x ∈ outs, SegChain e.st.snap x.2.segment x.2.snap := fun x hx => by
-        obtain ⟨new, h1, h2⟩ := hgrow x hx
-        have : x.2.segment = new := by rw [h1]; exact List.append_nil _
-        rw [this]; exact h2
-      have hw2 : (recordStep R s e outs).WF := hs
-      obtain ⟨_, hw3, _, hj3⟩ := openJoin_ok R.sh (recordStep R s e outs) e outs hw2 he
-      obtain ⟨hn3, _, hk3⟩ := openJoin_tree R.sh (recordStep R s e outs) e outs
-      generalize hoj : openJoin R.sh (recordStep R s e outs) e outs = oj at hw3 hj3 hn3 hk3
-      obtain ⟨s3, mkJoin⟩ := oj
-      dsimp only at hw3 hj3 hn3 hk3 ⊢
-      have hn3' : s3.nodes = s.nodes := hn3
-      have hk3' : s3.liveKeys = s.liveKeys := by unfold DState.liveKeys; rw [hk3]; rfl
-      obtain ⟨nd, hnd, hext, hle⟩ := hE
-      obtain ⟨hts, hnc, hnd', hkeys⟩ := hI
-      have hlt : e.node < s.nodes.size := by
-        rcases Nat.lt_or_ge e.node s.nodes.size with h | h
-        · exact h
-        · rw [Array.getElem?_eq_none h] at hnd; cases hnd
-      obtain ⟨p1, p2, p3, p4, p5⟩ :=
-        placeInTree_shape s.nodes e outs hts hnc hnd hext hle hg hone
-      obtain ⟨-, -, q3, q4⟩ := placeInTree_tree s.nodes e outs hlt
-      rw [hn3']
-      generalize placeInTree s.nodes e outs = pt at p1 p2 p3 p4 p5 q3 q4
-      obtain ⟨nodes, targets⟩ := pt
-      dsimp only at p1 p2 p3 p4 p5 q3 q4 ⊢
-      have hw4 : ({ s3 with nodes } : DState C σ).WF := hw3
-      obtain ⟨-, -, -, f4⟩ := foldr_keys hpol hcol e b outs mkJoin s.nextRegion
-        s3.waiting.size hj3 targets { s3 with nodes } hw4 rfl
-      have f1 := foldr_strip hpol hcol e b outs mkJoin s.nextRegion s3.waiting.size hj3 targets
-        { s3 with nodes } hw4 rfl
-      generalize targets.foldr (placeTarget R e b outs mkJoin s.nextRegion) { s3 with nodes } = u
-        at f1 f4 ⊢
-      have hk4 : u.liveKeys.Perm
-          (targets.flatMap (fun t => outKeys e.st.pc t.1 t.2.1 t.2.2.1) ++ s.liveKeys) := by
-        have : ({ s3 with nodes } : DState C σ).liveKeys = s3.liveKeys := rfl
-        rw [this, hk3'] at f4
-        exact f4
-      obtain ⟨o1, o2⟩ := outKeys_facts e.st.pc targets
-      have hold : ∀ k ∈ s.liveKeys, k.2.2 < s.nodes.size ∧ k.2.2 ≠ e.node := fun k hk => by
-        obtain ⟨n, hn, -, -⟩ := hkeys k hk
-        refine ⟨?_, fun h => hfe (List.mem_map.2 ⟨k, hk, h⟩)⟩
-        rcases Nat.lt_or_ge k.2.2 s.nodes.size with h | h
-        · exact h
-        · rw [Array.getElem?_eq_none h] at hn; cases hn
-      refine ⟨p1.strip f1, p2.strip f1, (hk4.map _).nodup_iff.2 ?_, fun k hk => ?_⟩
-      · rw [List.map_append, List.nodup_append]
-        refine ⟨o1.nodup q3, hnd', fun a ha b hb hab => ?_⟩
-        subst hab
-        obtain ⟨t, ht, hte⟩ := List.mem_map.1 (o1.subset ha)
-        obtain ⟨k', hk', hke⟩ := List.mem_map.1 hb
-        obtain ⟨g1, g2⟩ := hold k' hk'
-        rcases (q4 t ht).2 with h | h
-        · exact g2 (hke.trans (hte.symm.trans h))
-        · omega
-      · have hpick : ∃ n, nodes[k.2.2]? = some n ∧ SnapExt n.lastSnap k.2.1.snap ∧
-            IsLeaf nodes k.2.2 := by
-          rcases List.mem_append.1 (hk4.mem_iff.1 hk) with h | h
-          · obtain ⟨t, ht, a, b⟩ := o2 k h
-            obtain ⟨n, hn, hx, hl⟩ := p5 t ht
-            exact ⟨n, a ▸ hn, b ▸ hx, a ▸ hl⟩
-          · obtain ⟨n, hn, hx, hl⟩ := hkeys k h
-            obtain ⟨g1, g2⟩ := hold k h
-            have := p3 _ g1 g2
-            rw [hn] at this
-            cases hm : nodes[k.2.2]? with
-            | none => rw [hm] at this; cases this
-            | some m =>
-              rw [hm] at this
-              exact ⟨m, rfl, (strip_eq (Option.some.inj this)).2.2.2.2 ▸ hx, p4 _ g2 hl⟩
-        obtain ⟨n, hn, hx, hl⟩ := hpick
-        obtain ⟨m, hm, hem⟩ := f1.symm.get hn
-        exact ⟨m, hm, (strip_eq hem).2.2.2.2 ▸ hx, hl.strip f1⟩
-
 /-- Recording the paths still to run when the run stops early keeps the tree up to status. -/
 private theorem markUnfinished_strip (sh : ProcBodyShape scfg C) (s : DState C σ)
     (status : NodeStatus) : Strip (markUnfinished sh s status true).nodes s.nodes := by
@@ -748,99 +558,6 @@ private theorem markUnfinished_strip (sh : ProcBodyShape scfg C) (s : DState C �
 /-- The run's result from the explorer's state, as `exploreWith` builds it. -/
 private def finT (s : DState C σ) : Explored σ :=
   { result := done s, ended := s.ended, obls := s.obls, next := s.next }
-
-/-- Under the policy that never merges, with steps that grow the path, the explorer's loop
-    keeps `TreeInv` to its end, where the tree is `TreeShaped` with no merged continuations. -/
-private theorem go_tree {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) (hgr : StepGrows R.sh) :
-    ∀ (fuel : Nat) (s : DState C σ), s.WF → TreeInv s →
-      TreeShaped (exploreWith.go R.sh R finT fuel s).result.nodes ∧
-        NoCont (exploreWith.go R.sh R finT fuel s).result.nodes := by
-  have hfin : ∀ (s : DState C σ) status, TreeInv s →
-      TreeShaped (markUnfinished R.sh s status true).nodes ∧
-        NoCont (markUnfinished R.sh s status true).nodes := fun s status hI =>
-    ⟨hI.1.strip (markUnfinished_strip _ _ _), hI.2.1.strip (markUnfinished_strip _ _ _)⟩
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro s _ hI
-    simp only [exploreWith.go, hcol]
-    exact hfin s _ hI
-  | succ fuel ih =>
-    intro s hs hI
-    simp only [exploreWith.go, hcol]
-    split
-    · exact hfin s _ hI
-    · split
-      · rename_i hwork
-        split
-        · exact ⟨hI.1, hI.2.1⟩
-        · obtain ⟨hn, -, hl⟩ := releaseWaiting_live (·.key) (fun _ _ => rfl) s hs
-          exact ih _ (releaseWaiting_ok s hs).2 (hI.transfer (hn ▸ Strip.refl _) hl)
-      · rename_i e rest hwork
-        let s0 : DState C σ := { s with work := rest }
-        have hls : s.liveKeys = e.key :: s0.liveKeys := by
-          simp [DState.liveKeys, DState.live, hwork, s0]
-        have hs0 : s0.WF := ⟨hs.1, fun x hx => hs.2 x (by
-          simp only [DState.live, hwork, List.mem_append, List.mem_cons, s0] at hx ⊢
-          rcases hx with h | h
-          · exact Or.inl (Or.inr h)
-          · exact Or.inr h)⟩
-        have he : ∀ j ∈ e.joins, j.fork < s0.waiting.size :=
-          hs.2 e (by simp [DState.live, hwork])
-        obtain ⟨h1, h2, h3, h4⟩ := hI
-        rw [hls, List.map_cons, List.nodup_cons] at h3
-        have hI0 : TreeInv s0 :=
-          ⟨h1, h2, h3.2, fun k hk => h4 k (hls ▸ List.mem_cons_of_mem _ hk)⟩
-        have hE := h4 e.key (hls ▸ List.mem_cons_self ..)
-        have hcl0 : StepClosed R.sh (fun _ _ => False) (fun _ _ => False) :=
-          fun _ _ h => h.elim
-        obtain ⟨_, hw1, _⟩ := stepPath_ok hpol hcol hcl0 s0 e hs0 he
-        exact ih _ hw1 (stepPath_tree hpol hcol hgr s0 e hs0 he hI0 hE h3.1)
-
-/-- **The explorer's tree is shaped** for a body whose steps grow the path (`StepGrows`):
-    under the policy that never merges, from a start with no open joins, the run's
-    tree is `TreeShaped` and has no merged continuations. -/
-private theorem exploreWith_treeShaped {sh : ProcBodyShape scfg C} {maxSteps : Nat}
-    {start : Entry C σ} {cl : ExplorerClient σ} {proc : String} (hgr : StepGrows sh)
-    (hj : start.joins = []) :
-    TreeShaped (exploreWith sh maxSteps start cl .never proc).result.nodes ∧
-      NoCont (exploreWith sh maxSteps start cl .never proc).result.nodes := by
-  have hroot : ∀ (k : Nat) (n : Node),
-      (#[{ parent := none, cond := none }] : Array Node)[k]? = some n →
-      k = 0 ∧ n = { parent := none, cond := none } := by
-    intro k n hk
-    cases k with
-    | zero =>
-      simp only [List.getElem?_toArray, List.getElem?_cons_zero, Option.some.injEq] at hk
-      exact ⟨rfl, hk.symm⟩
-    | succ k => simp at hk
-  have hm := go_tree (R := { sh, cl, pol := .never, proc }) rfl rfl hgr maxSteps
-    { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
-      next := start.st.next }
-    ⟨rfl, fun x hx j hjx => by
-      simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
-        or_false] at hx
-      subst hx; simp [hj] at hjx⟩
-    ⟨⟨fun k n hk => (by
-        obtain ⟨-, rfl⟩ := hroot k n hk
-        simp [Node.startSnap]),
-      fun k n p hk hp => (by obtain ⟨-, rfl⟩ := hroot k n hk; cases hp),
-      fun k n c hk hc => (by obtain ⟨-, rfl⟩ := hroot k n hk; cases hc),
-      fun k n hk _ => Or.inl (hroot k n hk).1⟩,
-     fun k n hk => (by obtain ⟨-, rfl⟩ := hroot k n hk; rfl),
-     by simp [DState.liveKeys, DState.live],
-     fun k hk => by
-       simp only [DState.liveKeys, DState.live, List.flatten_nil, List.append_nil,
-         List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hk
-       subst hk
-       refine ⟨{ parent := none, cond := none }, by simp [Entry.key], ?_, ?_⟩
-       · exact ⟨List.nil_suffix, List.nil_suffix⟩
-       · intro k' n hk' hp
-         obtain ⟨-, rfl⟩ := hroot k' n hk'
-         cases hp⟩
-  unfold exploreWith
-  exact hm
 
 /-- What `placeInTree` puts in the tree: each node is one of the tree's, with the same start
     and its obligations or the outcomes', or a new one starting at an outcome's point with that
@@ -969,118 +686,6 @@ private theorem placeInTree_start_lt (nodes : Array Node) (e : Entry C σ) (outs
 private def RootEmpty (nodes : Array Node) : Prop :=
   ∃ n, nodes[0]? = some n ∧ n.startSnap = ([], [])
 
-/-- `RootEmpty` depends only on the nodes' parts. -/
-private theorem RootEmpty.strip {a b : Array Node} (h : Strip a b) (hb : RootEmpty b) :
-    RootEmpty a := by
-  obtain ⟨m, hm, he⟩ := hb
-  obtain ⟨n, hn, hs⟩ := h.symm.get hm
-  exact ⟨n, hn, (strip_eq hs).2.1 ▸ he⟩
-
-/-- Under the policy that never merges, advancing a path keeps `RootEmpty`. -/
-private theorem stepPath_root {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) (s : DState C σ) (e : Entry C σ) (hs : s.WF)
-    (he : ∀ j ∈ e.joins, j.fork < s.waiting.size) (hr : RootEmpty s.nodes) :
-    RootEmpty (stepPath R s e).nodes := by
-  have hend : ∀ status, RootEmpty (endPath R s e status).nodes := fun status => by
-    rw [(endPath_keys hpol hcol s e status hs).1]
-    exact hr.strip (strip_setStatus _ _ _)
-  unfold stepPath
-  split
-  · exact hend _
-  · split
-    · exact hend _
-    · rename_i b _
-      dsimp only
-      generalize R.sh.step (b + 1) e.cfg scfg (stepInput R.sh e.cfg e.st s.next) = outs
-      split
-      · exact hend _
-      have hw2 : (recordStep R s e outs).WF := hs
-      obtain ⟨_, hw3, _, hj3⟩ := openJoin_ok R.sh (recordStep R s e outs) e outs hw2 he
-      obtain ⟨hn3, _, _⟩ := openJoin_tree R.sh (recordStep R s e outs) e outs
-      generalize hoj : openJoin R.sh (recordStep R s e outs) e outs = oj at hw3 hj3 hn3
-      obtain ⟨s3, mkJoin⟩ := oj
-      dsimp only at hw3 hj3 hn3 ⊢
-      have hn3' : s3.nodes = s.nodes := hn3
-      have hpt := placeInTree_start_lt s.nodes e outs
-      rw [hn3']
-      generalize placeInTree s.nodes e outs = pt at hpt
-      obtain ⟨nodes, targets⟩ := pt
-      dsimp only at hpt ⊢
-      have hw4 : ({ s3 with nodes } : DState C σ).WF := hw3
-      have f1 := foldr_strip hpol hcol e b outs mkJoin s.nextRegion s3.waiting.size hj3 targets
-        { s3 with nodes } hw4 rfl
-      refine RootEmpty.strip f1 ?_
-      obtain ⟨m, hm, hme⟩ := hr
-      have h0 : 0 < s.nodes.size := by
-        rcases Nat.lt_or_ge 0 s.nodes.size with h | h
-        · exact h
-        · rw [Array.getElem?_eq_none h] at hm; cases hm
-      have := hpt 0 h0
-      rw [hm] at this
-      cases hn : nodes[0]? with
-      | none => rw [hn] at this; cases this
-      | some n =>
-        rw [hn] at this
-        exact ⟨n, hn, (Option.some.inj this).trans hme⟩
-
-/-- Under the policy that never merges, the explorer's loop keeps `RootEmpty`. -/
-private theorem go_root {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (hcol : R.collect = true) :
-    ∀ (fuel : Nat) (s : DState C σ), s.WF → RootEmpty s.nodes →
-      RootEmpty (exploreWith.go R.sh R finT fuel s).result.nodes := by
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro s _ hr
-    simp only [exploreWith.go, hcol]
-    exact hr.strip (markUnfinished_strip _ _ _)
-  | succ fuel ih =>
-    intro s hs hr
-    simp only [exploreWith.go, hcol]
-    split
-    · exact hr.strip (markUnfinished_strip _ _ _)
-    · split
-      · split
-        · exact hr
-        · obtain ⟨hn, -, -⟩ := releaseWaiting_live (·.key) (fun _ _ => rfl) s hs
-          exact ih _ (releaseWaiting_ok s hs).2 (hn ▸ hr)
-      · rename_i e rest hwork
-        let s0 : DState C σ := { s with work := rest }
-        have hs0 : s0.WF := ⟨hs.1, fun x hx => hs.2 x (by
-          simp only [DState.live, hwork, List.mem_append, List.mem_cons, s0] at hx ⊢
-          rcases hx with h | h
-          · exact Or.inl (Or.inr h)
-          · exact Or.inr h)⟩
-        have he : ∀ j ∈ e.joins, j.fork < s0.waiting.size :=
-          hs.2 e (by simp [DState.live, hwork])
-        have hcl0 : StepClosed R.sh (fun _ _ => False) (fun _ _ => False) :=
-          fun _ _ h => h.elim
-        obtain ⟨_, hw1, _⟩ := stepPath_ok hpol hcol hcl0 s0 e hs0 he
-        exact ih _ hw1 (stepPath_root hpol hcol s0 e hs0 he hr)
-
-/-- **The root of the explorer's tree starts at the empty point**, under the policy that never
-    merges. -/
-private theorem exploreWith_rootEmpty {sh : ProcBodyShape scfg C} {maxSteps : Nat}
-    {start : Entry C σ} {cl : ExplorerClient σ} {proc : String} (hj : start.joins = []) :
-    ∀ n, (exploreWith sh maxSteps start cl .never proc).result.nodes[0]? = some n →
-      n.startSnap = ([], []) := by
-  have hm := go_root (R := { sh, cl, pol := .never, proc }) rfl rfl maxSteps
-    { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
-      next := start.st.next }
-    ⟨rfl, fun x hx j hjx => by
-      simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
-        or_false] at hx
-      subst hx; simp [hj] at hjx⟩
-    ⟨_, rfl, rfl⟩
-  obtain ⟨m, hm, hme⟩ := hm
-  intro n hn
-  have hn' : (exploreWith.go sh { sh, cl, pol := .never, proc } finT maxSteps
-      { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
-        next := start.st.next }).result.nodes[0]? = some n := hn
-  rw [hm] at hn'
-  cases hn'
-  exact hme
-
 end Loop
 
 /-! ## Procedures -/
@@ -1091,12 +696,10 @@ private theorem addUnreached_nodes (r : Result) (checks : List Obl) :
   unfold Result.addUnreached
   split <;> rfl
 
-/-- A tree whose obligations are each replaced by one at the same point stays `TreeShaped`
-    without merged continuations. -/
-public theorem treeShaped_map_obls {nodes : Array Node} (f : Obl → Obl)
-    (hf : ∀ o, (f o).snap = o.snap) (hts : TreeShaped nodes) (hnc : NoCont nodes) :
-    TreeShaped (nodes.map fun n => { n with obls := n.obls.map f }) ∧
-      NoCont (nodes.map fun n => { n with obls := n.obls.map f }) := by
+/-- A tree whose obligations are each replaced by one at the same point stays `TreeShaped`. -/
+public theorem TreeShaped.map_obls {nodes : Array Node} (f : Obl → Obl)
+    (hf : ∀ o, (f o).snap = o.snap) (hts : TreeShaped nodes) :
+    TreeShaped (nodes.map fun n => { n with obls := n.obls.map f }) := by
   have hmap : (Obl.snap ∘ f) = Obl.snap := funext hf
   have hget : ∀ (k : Nat) n, (nodes.map fun n => { n with obls := n.obls.map f })[k]? = some n →
       ∃ m, nodes[k]? = some m ∧ n = { m with obls := m.obls.map f } := by
@@ -1113,11 +716,7 @@ public theorem treeShaped_map_obls {nodes : Array Node} (f : Obl → Obl)
   have hlast : ∀ m : Node, ({ m with obls := m.obls.map f } : Node).lastSnap = m.lastSnap := by
     intro m
     simp only [Node.lastSnap, Node.startSnap, Array.back?_map, Option.map_map, hmap]
-  have hnc' : NoCont (nodes.map fun n => { n with obls := n.obls.map f }) := fun k n hk => by
-    obtain ⟨m, hm, rfl⟩ := hget k n hk
-    exact hnc k m hm
-  refine ⟨⟨fun k n hk => ?_, fun k n q hk hq => ?_,
-    fun k n c hk hc => absurd (hnc' k n hk) (by simp [hc]), fun k n hk hq => ?_⟩, hnc'⟩
+  refine ⟨fun k n hk => ?_, fun k n q hk hq => ?_, fun k n c hk hc => ?_, fun k n hk hq => ?_⟩
   · obtain ⟨m, hm, rfl⟩ := hget k n hk
     have := hts.inNode k m hm
     simp only [Array.toList_map, List.map_map, hmap]
@@ -1126,8 +725,11 @@ public theorem treeShaped_map_obls {nodes : Array Node} (f : Obl → Obl)
     obtain ⟨hlt, np, hnp, hx⟩ := hts.parent k m q hm hq
     exact ⟨hlt, _, hback _ _ hnp, (hlast np).symm ▸ hx⟩
   · obtain ⟨m, hm, rfl⟩ := hget k n hk
+    obtain ⟨hlt, nc, hnc, hpn, hx⟩ := hts.cont k m c hm hc
+    exact ⟨hlt, _, hback _ _ hnc, hpn, (hlast m).symm ▸ hx⟩
+  · obtain ⟨m, hm, rfl⟩ := hget k n hk
     rcases hts.roots k m hm hq with h0 | ⟨j, nj, hj, hc⟩
     · exact Or.inl h0
-    · exact absurd (hnc j nj hj) (by simp [hc])
+    · exact Or.inr ⟨j, _, hback _ _ hj, hc⟩
 
 end Core.SymExec
