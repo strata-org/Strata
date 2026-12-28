@@ -13,9 +13,11 @@ The rewriting of `LowerCompositesRef.lowerNullable`, on the route over the heap 
 `NullableRef` at a class payload becomes the reference sort, `null` being the null reference
 (`Ref.null` on this route).
 
-- the type `NullableRef<C>` of the generic declaration (Laurel's `NullableRef<T>`) at a class `C`
-  or at `Ref`, and the type `NullableRef` of the monomorphic one (the Java prelude's, whose payload
-  is a class), become `Ref`;
+- the type `NullableRef<C>` of the generic declaration (Laurel's `NullableRef<T>`, the Java
+  prelude's too) at a class `C`, at `$Composite` or at `Ref`, and the type `NullableRef` of a
+  monomorphic declaration, should a program have one, become `Ref`. `LowerCompositesRef.run` has
+  made each `NullableRef<T>` at a class or an array type the constrained type `NullableRef$…` over
+  `NullableRef<$Composite>`, so the types reaching here are the bases and the operators' types;
 - the constructor `Null()` becomes `null`, `NonNull(r)` becomes `wrap r`, the tester `isNonNull(n)`
   becomes `!(n == null)`, `isNull(n)` becomes `n == null` (the testers of the generic declaration
   are `NullableRef..isNonNull` and `NullableRef..isNull`, those of the Java prelude's `isNonNull`

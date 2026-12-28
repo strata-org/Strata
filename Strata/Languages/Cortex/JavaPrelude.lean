@@ -17,12 +17,19 @@ narrowing conversions whose value must fit. `int` values are `bv32` and `long`
 values `bv64`, so the operations themselves are Core's bit-vector ones, which
 wrap as the JVM's do. The checks are preconditions, reported at the call.
 
-The prelude also declares `datatype NullableRef { Null(), NonNull(value: java.lang.Object) }`,
-the type of a reference that may be null, as Laurel's prelude does for the
-Laurel translation of Java. A frontend tests it with `isNull` and `isNonNull`
-and unwraps it with `NullableRef..value!`. It is added to a program that
-declares a parameter, field or local of that type, which must then also
-declare the `java.lang.Object` composite.
+The prelude also declares `datatype NullableRef<T> { Null(), NonNull(value: T) }`, the type of
+a reference that may be null, the declaration of Laurel's prelude. A frontend writes it at the
+statically known class of the reference, `NullableRef<C>` (`Wire.Ty.app "NullableRef" [.named "C"]`),
+or at its array type, `NullableRef<Array<E>>` (`Wire.Ty.app "NullableRef" [.array E]`), tests it
+with `isNull` and `isNonNull` and unwraps it with `NullableRef..value!`. The lowering to Core
+takes the payload of a `NullableRef<C>` for an object of the class `C`, and that of a
+`NullableRef<Array<E>>` for an array of the type, when it is not `Null`
+(`LowerCompositesRef.nullableConstraint`), as it takes a value of the class type `C` for one:
+the frontend states the type, nothing checks it. The bare `NullableRef` of a program
+written before the type took an argument reads as `NullableRef<java.lang.Object>`
+(`Wire.Program.toCortexWithPreludes`). The datatype is added to a program that declares a
+parameter, field or local of the type, which must then also declare the `java.lang.Object`
+composite when it writes the bare form.
 
 A frontend that lists `"java"` among a program's preludes calls these as
 `java$iadd` and so on; `Wire.Program.withPreludes` adds the ones it calls. A
@@ -93,10 +100,15 @@ def nullableRef : String := "NullableRef"
 `NullableRef..value!`. -/
 def nullCheckSummary : String := "the reference is not null"
 
+/-- The class every Java object belongs to, the payload of the bare `NullableRef`. -/
+def javaObject : String := "java.lang.Object"
+
+/-- `datatype NullableRef<T> { Null(), NonNull(value: T) }`, Laurel's declaration, whose testers
+are `isNull` and `isNonNull` and whose unsafe destructor is `NullableRef..value!`. -/
 def nullableRefDatatype : Lambda.LDatatype Unit :=
-  { name := nullableRef, typeArgs := [],
+  { name := nullableRef, typeArgs := ["T"],
     constrs := [{ name := ⟨"Null", ()⟩, args := [] },
-                { name := ⟨"NonNull", ()⟩, args := [(⟨"value", ()⟩, .tcons "java.lang.Object" [])] }],
+                { name := ⟨"NonNull", ()⟩, args := [(⟨"value", ()⟩, .ftvar "T")] }],
     constrs_ne := by simp }
 
 def procedures : List Wire.Procedure :=
@@ -145,34 +157,76 @@ def Program.withPreludes (p : Program) : Except String Program := do
   let added := available.filter fun q => called.contains q.name && !defined.contains q.name
   return { p with procedures := p.procedures ++ added }
 
+mutual
+/-- The type names `t` mentions: the names of the constructors without arguments, and of the
+applied constructors with those of their arguments. -/
 def Ty.names : Ty → List String
   | .named n => [n]
   | .array elem => elem.names
+  | .app n args => n :: Ty.namesList args
   | _ => []
 
-def Cmd.tyNames : Cmd → List String
+/-- `Ty.names` on each type of a list. -/
+def Ty.namesList : List Ty → List String
+  | [] => []
+  | t :: ts => t.names ++ Ty.namesList ts
+end
+
+mutual
+/-- The type applications `t` mentions, each with its number of arguments. -/
+def Ty.apps : Ty → List (String × Nat)
+  | .array elem => elem.apps
+  | .app n args => (n, args.length) :: Ty.appsList args
+  | _ => []
+
+/-- `Ty.apps` on each type of a list. -/
+def Ty.appsList : List Ty → List (String × Nat)
+  | [] => []
+  | t :: ts => t.apps ++ Ty.appsList ts
+end
+
+def Cmd.tys : Cmd → List Ty
   | .init _ ty _ _ | .instanceOf _ _ ty _ | .newArray _ ty _ _
-  | .readElem _ _ _ ty _ | .writeElem _ _ _ ty _ => ty.names
+  | .readElem _ _ _ ty _ | .writeElem _ _ _ ty _ => [ty]
   | _ => []
 
-def Program.tyNames (p : Program) : List String :=
-  p.globals.flatMap (·.ty.names) ++
-  p.composites.flatMap (·.fields.flatMap (·.ty.names)) ++
-  p.constrained.flatMap (·.base.names) ++
-  p.functions.flatMap (fun f => f.output.names ++ f.inputs.flatMap (·.ty.names)) ++
+/-- Every type the program writes: those of its globals, fields, constrained types (base and
+component), functions, parameters and commands. -/
+def Program.tys (p : Program) : List Ty :=
+  p.globals.map (·.ty) ++
+  p.composites.flatMap (·.fields.map (·.ty)) ++
+  p.constrained.flatMap (fun c => c.base :: c.component.toList) ++
+  p.functions.flatMap (fun f => f.output :: f.inputs.map (·.ty)) ++
   p.procedures.flatMap fun q =>
-    (q.inputs ++ q.outputs).flatMap (·.ty.names) ++
+    (q.inputs ++ q.outputs).map (·.ty) ++
     match q.body with
-    | some b => b.blocks.flatMap fun blk => blk.cmds.flatMap Cmd.tyNames
+    | some b => b.blocks.flatMap fun blk => blk.cmds.flatMap Cmd.tys
     | none => []
 
-/-- The Cortex program of `p` with its preludes' procedures, and those of their
-datatypes that `p` declares something of. -/
+def Program.tyNames (p : Program) : List String := Ty.namesList p.tys
+
+/-- The Cortex program of `p` with its preludes' procedures, and those of their datatypes that
+`p` declares something of. A type application `D<T, …>` must apply a generic datatype `D` of a
+prelude to as many types as it takes; the program's own types take none. The bare `NullableRef`
+of the Java prelude, written before the type took an argument, reads as
+`NullableRef<java.lang.Object>`. -/
 def Program.toCortexWithPreludes (p : Program) : Except String Cortex.UnorderedProgram := do
+  let available := p.preludes.flatMap preludeDatatypes
+  for (n, k) in Ty.appsList p.tys do
+    match available.find? (·.name == n) with
+    | none => throw s!"the type '{n}' takes no type arguments: only a generic datatype of a prelude does"
+    | some d =>
+      unless d.typeArgs.length == k do
+        throw s!"the type '{n}' takes {d.typeArgs.length} type arguments, not {k}"
   let m ← (← p.withPreludes).toCortex
   let used := p.tyNames
-  let datatypes := (p.preludes.flatMap preludeDatatypes).filter fun d => used.contains d.name
-  return { m with datatypes := m.datatypes ++ datatypes }
+  let datatypes := available.filter fun d => used.contains d.name
+  let m := { m with datatypes := m.datatypes ++ datatypes }
+  if p.preludes.contains "java" then
+    let obj := Lambda.LMonoTy.tcons JavaPrelude.javaObject []
+    return m.mapMonoTys (mapMonoTy fun n =>
+      if n == JavaPrelude.nullableRef then some (.tcons n [obj]) else none)
+  return m
 
 end
 

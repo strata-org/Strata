@@ -1101,9 +1101,12 @@ meta def nullableSubtyping : Wire.Procedure :=
 /-! With covariant arrays, an `Array B?` is an `Array A?` and an `Array java.lang.Object?`,
 since `B` extends `A`, and an `Array A?` is no `Array B?`. The component of `int[]?` is an
 array type, which is a `java.lang.Object` and no `A`. An element type with a component and
-one without are unrelated: an `Array B?` is no `Array A`, an `Array B` no `Array A?`, and
-neither `Array B?` nor `Array NullableRef` is the other. The offsets listed are the tests
-that are false. -/
+one without are unrelated: an `Array B?` is no `Array A`, and an `Array B` no `Array A?`. A
+bare `NullableRef` is `NullableRef<java.lang.Object>`, a datatype instance with no component on
+the interpreter, which runs the program as the relation reads it: an `Array NullableRef` and an
+`Array java.lang.Object?` are unrelated, and so are `Array B?` and `Array NullableRef`. (The
+routes to Core give `NullableRef<java.lang.Object>` the component `java.lang.Object`,
+`LowerCompositesRef.nullableConstraint`.) The offsets listed are the tests that are false. -/
 
 /--
 info: 5: assertion does not hold
@@ -1286,12 +1289,13 @@ info: 14: assertion does not hold
 #guard_msgs in
 #eval interpret (nullableProgram [storeNullable "storeB" "B" 10, storeNullable "storeA" "A" 20])
 
-/-! An element type without a component is no reference type: a run ends on an interpreter
-error at an `instanceOfComponent` on an `Array NullableRef`. -/
+/-! An element type without a component is no reference type to the interpreter: a run ends on an
+interpreter error at an `instanceOfComponent` on an `Array NullableRef`, that is an
+`Array<NullableRef<java.lang.Object>>`. -/
 
 /--
-info: 4: the interpreter fails here: the elements of array type (Array NullableRef) are not references
-error: 'noComponent': the elements of array type (Array NullableRef) are not references
+info: 4: the interpreter fails here: the elements of array type (Array (NullableRef java.lang.Object)) are not references
+error: 'noComponent': the elements of array type (Array (NullableRef java.lang.Object)) are not references
 -/
 #guard_msgs in
 #eval interpret (nullableProgram [

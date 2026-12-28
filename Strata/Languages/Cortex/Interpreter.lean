@@ -459,6 +459,14 @@ constrained types that have one (`witnessOf`), so that such a field holds a valu
     | some w => return some (r, ← evalExpr fuel f σ (TypeCheck.eraseExpr .lowered prog w))
     | none => return none
 
+/-- A new object or array `o` (`newObject`, `newArrayObject`) with the types in its initial values
+erased (`TypeCheck.eraseExpr`), as the witnesses are (`witnessValues`) and the program's
+expressions before a run: the default `Null()` of a `NullableRef<C>` field or element, written at
+`NullableRef<C>`, is annotated at `NullableRef<$Composite>`, the type the run gives it. -/
+@[expose] def erasedNew (prog : UnorderedProgram) (o : Obj) : Obj :=
+  let erase := TypeCheck.eraseExpr .lowered prog
+  { o with fields := fun r => (o.fields r).map erase, elems := o.elems.map (·.map erase) }
+
 /-- The step of a Cortex command that is not a base command or a call: a cast, and the heap
 commands, which read and write the run's heap (`HeapEffects`) with the functions of
 `Cortex.HState`.
@@ -477,7 +485,7 @@ an object at its address, and only a reference to no object (a negative address)
     if (prog.findComposite? c).isNone then throwThe StopReason (.typeError s!"unknown class {c}")
     let vals ← inits.mapM fun (r, e) => return (r, ← evalExpr fuel f σ e)
     let wits ← witnessValues prog fuel f σ (tcon c)
-    let o := newObject prog c
+    let o := erasedNew prog (newObject prog c)
     allocTo σ x c { o with fields := fun r =>
       ((vals.lookup r).orElse fun _ => wits.lookup r).orElse fun _ => o.fields r }
   | .cmd (.set (.var x) (.det (.read _ (.field o r) _)) _) => do
@@ -516,6 +524,7 @@ an object at its address, and only a reference to no object (a negative address)
     match newArrayObject prog t k.toNat with
     | .error msg => throwThe StopReason (.noDefault msg)
     | .ok o =>
+      let o := erasedNew prog o
       let wits ← witnessValues prog fuel f σ (arrayTy t)
       allocTo σ x (LowerComposites.arrayTag (arrayTy t))
         { o with fields := fun r => (wits.lookup r).orElse fun _ => o.fields r }

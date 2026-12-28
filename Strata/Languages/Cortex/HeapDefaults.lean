@@ -32,6 +32,21 @@ def isRefElem (prog : UnorderedProgram) : LMonoTy → Bool
   | .tcons n [] => n.startsWith "$Any" || n == LowerComposites.compositeTy || (prog.findComposite? n).isSome
   | t => (arrayElem? t).isSome
 
+/-- The default of the datatype instance `t = n<args>`: its first nullary constructor at `t`, when
+`prog` declares the datatype `n` and `t` is a ground instance of it (`Null()` of
+`NullableRef<C>`). `t` must match the datatype's own type `dataDefault`, as `typeCheckWith`
+requires of the constructor's annotation. -/
+def ctorDefault (prog : UnorderedProgram) (t : Core.Expression.Ty) (n : String)
+    (args : List LMonoTy) : Except String Expr :=
+  match prog.datatypes.find? (·.name == n) with
+  | some d =>
+    if ((dataDefault d).matchSubst (.tcons n args)).isSome && (LMonoTy.tcons n args).freeVars.isEmpty then
+      match d.constrs.find? (·.args.isEmpty) with
+      | some c => .ok (LowerCompositesRef.typedOp c.name.name (.tcons n args))
+      | none => .error s!"no default value of type {Std.format (t : LTy)}"
+    else .error s!"no default value of type {Std.format (t : LTy)}"
+  | none => .error s!"no default value of type {Std.format (t : LTy)}"
+
 /-- `defaultOf` with a fuel bounding the constrained types it follows to their base types. -/
 def defaultOfFuel (prog : UnorderedProgram) : Nat → Core.Expression.Ty → Except String Expr
   | 0, t => .error s!"no default value of type {Std.format (t : LTy)}"
@@ -47,24 +62,17 @@ def defaultOfFuel (prog : UnorderedProgram) : Nat → Core.Expression.Ty → Exc
   | .forAll [] (.tcons "u32String" []) => .ok (.const Core.valueLoc (.strConst .units32 (Strata.Str.StrOf.empty _)))
   | .forAll [] (.tcons "real" []) => .ok (.const Core.valueLoc (.rationalConst 0))
   | .forAll [] (.bitvec n) => .ok (.const Core.valueLoc (.bitvecConst n 0))
-  | .forAll [] (.tcons n []) =>
-    match prog.constrained.find? (·.name == n) with
-      | some c => defaultOfFuel prog fuel c.base
-      | none =>
-        match prog.datatypes.find? (·.name == n) with
-        | some d =>
-          if d.typeArgs.isEmpty then
-            match d.constrs.find? (·.args.isEmpty) with
-            | some c => .ok (LowerCompositesRef.typedOp c.name.name (tcon n))
-            | none => .error s!"no default value of type {n}"
-          else .error s!"no default value of type {n}"
-        | none => .error s!"no default value of type {n}"
+  | .forAll [] (.tcons n args) =>
+    match args, prog.constrained.find? (·.name == n) with
+    | [], some c => defaultOfFuel prog fuel c.base
+    | _, _ => ctorDefault prog t n args
   | _ => .error s!"no default value of type {Std.format (t : LTy)}"
 
 /-- The value a field or element of type `t` holds until something is written to it, as Java
 initializes them: `0`, `false`, `""`, `0.0`, the zero bitvector, `noObject` for a reference
 type, the default of the base type of a constrained type, and the first nullary
-constructor of a datatype without type arguments. Any other type has none. Each step through a
+constructor of a datatype, at the type arguments the type applies it to (`Null()` of
+`NullableRef<C>`). Any other type has none. Each step through a
 constrained type to its base takes one unit of fuel; `prog.constrained.length + 1` suffices
 unless the constrained types form a cycle, which has no default. -/
 def defaultOf (prog : UnorderedProgram) (t : Core.Expression.Ty) : Except String Expr :=
