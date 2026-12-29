@@ -146,13 +146,15 @@ open Lean Elab in
 /-- `goalsTargetedBy t` are the `MVarId`s before the `TacticInfo` `t` that "disappear" after it.
 They should correspond to the goals in which the tactic `t` performs some action. -/
 def goalsTargetedBy (t : TacticInfo) : List MVarId :=
-  t.goalsBefore.filter (·.name ∉ t.goalsAfter.map (·.name))
+  let after := t.goalsAfter.map (·.name)
+  t.goalsBefore.filter (·.name ∉ after)
 
 open Lean Elab in
 /-- `goalsCreatedBy t` are the `MVarId`s after the `TacticInfo` `t` that were not present before.
 They should correspond to the goals created or changed by the tactic `t`. -/
 def goalsCreatedBy (t : TacticInfo) : List MVarId :=
-  t.goalsAfter.filter (·.name ∉ t.goalsBefore.map (·.name))
+  let before := t.goalsBefore.map (·.name)
+  t.goalsAfter.filter (·.name ∉ before)
 
 end Strata.Linter
 
