@@ -228,9 +228,10 @@ def verifyOptionsFlags : List Flag := [
       ++ "result's and each reached cover's counterexample, which adds that replay's time to "
       ++ "the run: each lift redoes per-procedure work, so the lift time grows with the number "
       ++ "of failures and reached covers times the procedure's size (600 failing assertions in "
-      ++ "one procedure: 237 s under --vcgen wp with 'gating', 19 s with 'off'), and may add "
-      ++ "one bounded solver call per failure or reached cover the replay reaches but cannot "
-      ++ "confirm against the axioms and distinct facts declared before its check.",
+      ++ "one procedure: 237 s under --vcgen wp with 'gating', 19 s with 'off'). Under 'gating', "
+      ++ "a counterexample is confirmed only by that replay, never by a solver's sat alone: "
+      ++ "a failure or reached cover whose replay cannot show that the model satisfies the "
+      ++ "axioms and distinct facts declared before its check is reported unknown.",
     takesArg := .arg "off|advisory|gating" },
   { name := "lean-jobs",
     help := "With --vcgen lean-comp|lean-step, how many certificates run at once (default: 1).",

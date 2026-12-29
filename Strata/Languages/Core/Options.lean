@@ -238,12 +238,10 @@ def ModelSearchMode.ofString? : String → Option ModelSearchMode
     * `gating` — the VC verdict (`applyVCVerdict`) and the reconstruction outcome
       (`reconstructionGate`) decide the outcome: only a reconstructed counterexample
       keeps `sat`; Core's own phases' model validation applies only to the check the gate
-      does not decide (`VCResult.applyGatingPhases`). A failure the replay reaches but whose
-      gate cannot rule out the facts its query contains (the axioms and `distinct` facts
-      declared before its check) gets one bounded solver call (`VCResult.factRecheck`); the
-      end-to-end theorems cover the replay, and that those facts hold for the replayed values
-      is checked by the solver, not proved, and
-      relies on the facts being encoded exactly. -/
+      does not decide (`VCResult.applyGatingPhases`). A counterexample is confirmed only by
+      Strata's replay, never by a solver's `sat` alone: a failure whose replay cannot rule out
+      the facts its query contains (the axioms and `distinct` facts declared before its check)
+      stays `unknown`. -/
 inductive CELMode where
   | off
   | advisory
@@ -374,8 +372,8 @@ structure VerifyOptions where
   solverTimeout : Nat
   /-- A wall-clock limit, in milliseconds, on each solver run of the back end that writes the
       query to a file, whatever the solver's name and flags (`Imperative.SMT.runSolver`). With 0,
-      a cvc5 run that asks both checks still gets a backstop (`SMT.fileRunWallClockMs`). The fact
-      recheck sets it (`factRecheckOptions`); no command-line option does. It holds for a file
+      a cvc5 run that asks both checks still gets a backstop (`SMT.fileRunWallClockMs`). The second
+      query with recursive definitions sets it (`recDefsOptions`); no command-line option does. It holds for a file
       with two checks too: the satisfiability answer comes first, so a run stopped after it has
       no validity answer, reads as no answers (`Imperative.SMT.readValidityAnswer`), and is
       reported as a timeout by the stop line `runSolver` adds; a stopped run never reads as a

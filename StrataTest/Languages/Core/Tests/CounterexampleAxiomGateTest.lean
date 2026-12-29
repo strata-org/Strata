@@ -31,21 +31,17 @@ obligations (`❌ fail` under `off` and under `gating`, with each vcgen), and th
 failing check is `❌ fail` under `off` and `❓ unknown` under `gating`, since the run does not
 prove the definition's termination (`VCResults.demoteUnprovedTermination`).
 
-A counterexample the rule leaves unconfirmed is checked once more by the solver
-(`VCResult.factRecheck`): the whole extracted obligation, every axiom declared before the check
-included, with the values the replay read fixed. Only `sat` confirms it, so the programs above
-keep their verdicts, the solver answering `unsat` (or `unknown`) once the axioms are back. Each
-program below has quantified axioms that its model satisfies, so under gating its failure is
-`❌ fail` wherever the solver gives a model (z3 gives none without pruning, cvc5 a candidate
-one):
+A counterexample is confirmed only by the replay, never by a solver's `sat` alone, so a failure
+the rule leaves unconfirmed stays `❓ unknown`. Each program below has quantified axioms that its
+model satisfies, so its failure is genuine, but the replay cannot show that the model satisfies
+them, and it stays `❓ unknown` under gating. These are the failures a replay that decides more
+of the facts would confirm:
 - `quantInt` (an uninterpreted function bounded by a quantified axiom),
 - `quantBox` (the same over a datatype, the shape of the Python prelude's axioms),
-- `quantAnon` (over an uninterpreted sort, whose model values are the solver's elements),
-- `anonClash` (`quantAnon` with constants named like the recheck's fresh variables).
-`undecidedCap` pins the cap on undecided rechecks and its warning, also with a solver given by
-its path, whose recheck only its wall-clock limit stops. `recFn` (a recursive function
-the query leaves without its definition) and `pinned` (a failure only values the axioms rule out
-reach) stay `❓ unknown`. -/
+- `quantAnon` (over an uninterpreted sort, whose model values are the solver's elements).
+`recFn` (a recursive function the query leaves without its definition) and `pinned` (a failure
+only values the axioms rule out reach) stay `❓ unknown` too, and must: their models violate the
+facts. -/
 
 meta section
 
@@ -219,8 +215,8 @@ Core.VCGenMode.wp Core.CELMode.gating: [f_terminates_0 ❌ fail, f_terminates_1 
 /-- An uninterpreted function whose quantified axiom the model satisfies: `ybig` fails at
     `y = 0` and `yzero` is reached there. z3 answers `unknown` without a model on `yzero`'s
     satisfiability check, unpruned and with precise pruning, as under `--cel-mode off`: there is
-    no counterexample to lift, so the fact recheck does not run and `yzero` stays `❓ unknown`
-    under z3. cvc5 finds the model and reports it `✅ pass`. -/
+    no counterexample to lift. cvc5 finds the model, but the replay cannot show it satisfies
+    `fbit`, so both stay `❓ unknown`. -/
 private def quantInt :=
 #strata
 program Core;
@@ -262,153 +258,47 @@ procedure r(x : T, y : T)
 #end
 
 /--
-info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [ybig ❌ fail, yzero ❓ unknown] sarif [ybig unknown, yzero none]
-z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ybig ❌ fail, yzero ❓ unknown] sarif [ybig unknown, yzero none]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [ybig ❌ fail, yzero ✅ pass] sarif [ybig unknown, yzero unknown]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [ybig ❌ fail, yzero ✅ pass] sarif [ybig unknown, yzero unknown]
-cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [ybig ❌ fail, yzero ✅ pass] sarif [ybig unknown, yzero unknown]
-cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [ybig ❌ fail, yzero ✅ pass] sarif [ybig unknown, yzero unknown]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [ybig ❌ fail, yzero ✅ pass] sarif [ybig unknown, yzero unknown]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ybig ❌ fail, yzero ✅ pass] sarif [ybig unknown, yzero unknown]
+info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown] sarif [ybig unknown, yzero none]
+z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown] sarif [ybig unknown, yzero none]
+cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown (counterexample not confirmed)] sarif [ybig unknown, yzero unknown]
+cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown (counterexample not confirmed)] sarif [ybig unknown, yzero unknown]
+cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown (counterexample not confirmed)] sarif [ybig unknown, yzero unknown]
+cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown (counterexample not confirmed)] sarif [ybig unknown, yzero unknown]
+cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown (counterexample not confirmed)] sarif [ybig unknown, yzero unknown]
+cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ybig ❓ unknown (counterexample not confirmed), yzero ❓ unknown (counterexample not confirmed)] sarif [ybig unknown, yzero unknown]
 -/
 #guard_msgs in
 #eval reportAll quantInt
 
 /--
-info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [isEmpty ❌ fail] sarif [isEmpty unknown]
-z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [isEmpty ❌ fail] sarif [isEmpty unknown]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [isEmpty ❌ fail] sarif [isEmpty unknown]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [isEmpty ❌ fail] sarif [isEmpty unknown]
-cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [isEmpty ❌ fail] sarif [isEmpty unknown]
-cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [isEmpty ❌ fail] sarif [isEmpty unknown]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [isEmpty ❌ fail] sarif [isEmpty unknown]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [isEmpty ❌ fail] sarif [isEmpty unknown]
+info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
+z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
+cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
+cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
+cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
+cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
+cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
+cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [isEmpty ❓ unknown (counterexample not confirmed)] sarif [isEmpty unknown]
 -/
 #guard_msgs in
 #eval reportAll quantBox
 
 /--
-info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [same ❌ fail] sarif [same unknown]
-z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❌ fail] sarif [same unknown]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [same ❌ fail] sarif [same unknown]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [same ❌ fail] sarif [same unknown]
-cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [same ❌ fail] sarif [same unknown]
-cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [same ❌ fail] sarif [same unknown]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [same ❌ fail] sarif [same unknown]
-cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❌ fail] sarif [same unknown]
+info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
+z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
+cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
+cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
+cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.symbolic: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
+cvc5 Core.IrrelevantAxiomsMode.Directed Core.VCGenMode.wp: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
+cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
+cvc5 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❓ unknown (counterexample not confirmed)] sarif [same unknown]
 -/
 #guard_msgs in
 #eval reportAll quantAnon
 
-/-- `quantAnon` with two program constants named like the recheck's fresh variables, which an
-    axiom makes equal. The recheck's fresh variables avoid every name the obligation uses, so the
-    constants do not alias them, and `same` stays `❌ fail` wherever the solver gives a model. -/
-private def anonClash :=
-#strata
-program Core;
-type T;
-const cel_anon_0 : T;
-const cel_anon_1 : T;
-axiom [eqk]: cel_anon_0 == cel_anon_1;
-function g(a : T) : int;
-axiom [gnonneg]: forall a : T :: int.ge(g(a), 0);
-procedure r(x : T, y : T)
-{
-  check [same]: x == y;
-};
-#end
-
-/--
-info: z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.symbolic: [same ❌ fail]
-z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [same ❌ fail]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.symbolic: [same ❌ fail]
-cvc5 Core.IrrelevantAxiomsMode.Off Core.VCGenMode.wp: [same ❌ fail]
--/
-#guard_msgs in
-#eval show IO Unit from do
-  for (s, pr) in [("z3", Core.IrrelevantAxiomsMode.Precise), ("cvc5", .Off)] do
-    for v in [Core.VCGenMode.symbolic, .wp] do
-      let rs ← Core.verify anonClash (options := { Core.VerifyOptions.quiet with
-        solver := s, vcgen := v, celMode := .gating, removeIrrelevantAxioms := pr })
-      IO.println s!"{s} {repr pr} {repr v}: {rs.toList.map fun (r : Core.VCResult) =>
-        s!"{r.obligation.label} {r.formatOutcome}"}"
-
-/-- Three failing assertions under axioms that have only infinite models: `g` is injective
-    with no fixed point, and `h` grows along `g`, so every orbit of `g` is infinite. The query
-    with the axioms pruned has a model, but no solver decides the recheck, which keeps them,
-    within its limit. The first two rechecks are undecided, so the run rechecks no further result
-    (`factRecheckMaxUndecided`) and reports the one it skips once (`factRecheckSkippedMessage`);
-    all three stay `❓ unknown`. -/
-private def undecidedCap :=
-#strata
-program Core;
-type T;
-function g(a : T) : T;
-function h(a : T) : int;
-axiom [ginj]: forall x : T, y : T :: g(x) == g(y) ==> x == y;
-axiom [gnot]: forall x : T :: g(x) != x;
-axiom [hmono]: forall x : T :: int.lt(h(x), h(g(x)));
-procedure p(a : T, b : T, c : T)
-{
-  check [a1]: a == b;
-  check [a2]: b == c;
-  check [a3]: a == c;
-};
-#end
-
-/--
-info: z3 Core.IrrelevantAxiomsMode.Precise: [a1 ❓ unknown (counterexample not confirmed), a2 ❓ unknown (counterexample not confirmed), a3 ❓ unknown (counterexample not confirmed)] warnings [the fact recheck stopped after 2 undecided answers; 1 unconfirmed failing result(s) were not fully rechecked and stay unknown]
-cvc5 Core.IrrelevantAxiomsMode.Off: [a1 ❓ unknown (counterexample not confirmed), a2 ❓ unknown (counterexample not confirmed), a3 ❓ unknown (counterexample not confirmed)] warnings [the fact recheck stopped after 2 undecided answers; 1 unconfirmed failing result(s) were not fully rechecked and stay unknown]
--/
-#guard_msgs in
-#eval show IO Unit from do
-  for (s, pr) in [("z3", Core.IrrelevantAxiomsMode.Precise), ("cvc5", .Off)] do
-    let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet)
-    let rs ← Core.verify undecidedCap (options := { Core.VerifyOptions.quiet with
-      solver := s, celMode := .gating, removeIrrelevantAxioms := pr })
-      (pipelineCtx := some pctx)
-    let warnings := (← pctx.getMessages).filter (·.kind.category == "counterexampleLift")
-    IO.println s!"{s} {repr pr}: {rs.toList.map fun (r : Core.VCResult) =>
-      s!"{r.obligation.label} {r.formatOutcome}"} warnings {warnings.toList.map (·.message)}"
-
-/-- The path of the executable `name` found on `PATH`, as `command -v` gives it. -/
-private def pathOf (name : String) : IO String := do
-  let out ← IO.Process.run { cmd := "sh", args := #["-c", s!"command -v {name}"] }
-  return out.trimAscii.toString
-
--- `undecidedCap` with z3 given by its path, whose time limit no flag sets (`getSolverFlags`):
--- each recheck runs under its wall-clock limit (`factRecheckWallClockMs`), and the verdicts and
--- the warning are those of the bare name.
-/--
-info: [a1 ❓ unknown (counterexample not confirmed), a2 ❓ unknown (counterexample not confirmed), a3 ❓ unknown (counterexample not confirmed)] warnings [the fact recheck stopped after 2 undecided answers; 1 unconfirmed failing result(s) were not fully rechecked and stay unknown]
--/
-#guard_msgs in
-#eval show IO Unit from do
-  let pctx ← Strata.Pipeline.PipelineContext.create (outputMode := .quiet)
-  let rs ← Core.verify undecidedCap (options := { Core.VerifyOptions.quiet with
-    solver := (← pathOf "z3"), celMode := .gating, removeIrrelevantAxioms := .Precise })
-    (pipelineCtx := some pctx)
-  let warnings := (← pctx.getMessages).filter (·.kind.category == "counterexampleLift")
-  IO.println s!"{rs.toList.map fun (r : Core.VCResult) =>
-    s!"{r.obligation.label} {r.formatOutcome}"} warnings {warnings.toList.map (·.message)}"
-
--- `quantBox` with cvc5 given by its path: the recheck gets the options of the bare name
--- (`factRecheckSolverOptions`, `finite-model-find`), so `isEmpty` is `❌ fail` as with `cvc5`.
-/--
-info: Core.VCGenMode.symbolic: [isEmpty ❌ fail]
-Core.VCGenMode.wp: [isEmpty ❌ fail]
--/
-#guard_msgs in
-#eval show IO Unit from do
-  let cvc5 ← pathOf "cvc5"
-  for v in [Core.VCGenMode.symbolic, .wp] do
-    let rs ← Core.verify quantBox (options := { Core.VerifyOptions.quiet with
-      solver := cvc5, vcgen := v, celMode := .gating, removeIrrelevantAxioms := .Off })
-    IO.println s!"{repr v}: {rs.toList.map fun (r : Core.VCResult) =>
-      s!"{r.obligation.label} {r.formatOutcome}"}"
-
-#guard Core.factRecheckSolverOptions "/usr/bin/cvc5" == Core.factRecheckSolverOptions "cvc5" &&
-  Core.factRecheckSolverOptions "/opt/z3/bin/z3" == Core.factRecheckSolverOptions "z3"
+-- The second query with recursive definitions names the solver by its file name.
+#guard Core.recDefsSolverOptions "/usr/bin/cvc5" == Core.recDefsSolverOptions "cvc5" &&
+  Core.recDefsSolverOptions "/opt/z3/bin/z3" == Core.recDefsSolverOptions "z3"
 
 /-- Whether the process `pid` is still running: it exists and is not a zombie. -/
 private def running (pid : String) : IO Bool := do
@@ -459,35 +349,10 @@ exits: stopped: false, output: [unsat], exit: 0, child ended: true
   IO.println s!"exits: stopped: {stopped out 60000}, output: {lines.drop 1}, \
     exit: {out.exitCode}, child ended: {← endsSoon (lines.headD "")}"
 
-/-- A phase that accepts every model. -/
-private def acceptingPhase : Core.AbstractedPhase :=
-  { name := "accepting", getValidation := fun _ => .modelToValidate (fun _ m => some m) }
-
-/-- A phase that rejects every model. -/
-private def rejectingPhase : Core.AbstractedPhase :=
-  { name := "rejecting", getValidation := fun _ => .modelToValidate (fun _ _ => none) }
-
--- `quantInt`'s `ybig`, which the fact recheck confirms (z3, precise pruning), under an external
--- phase: it stays `❌ fail` under the accepting phase, and the rejecting phase demotes it to
--- `❓ unknown` after the recheck (`VCResult.applyGatingPhases`), with SARIF status `unknown`.
-/--
-info: accepting: ybig ❌ fail, SARIF genuine
-rejecting: ybig ❓ unknown (counterexample not confirmed), SARIF unknown
--/
-#guard_msgs in
-#eval show IO Unit from do
-  for (nm, ph) in [("accepting", acceptingPhase), ("rejecting", rejectingPhase)] do
-    let rs ← Core.verify quantInt (externalPhases := [ph])
-      (options := { Core.VerifyOptions.quiet with
-        solver := "z3", celMode := .gating, removeIrrelevantAxioms := .Precise })
-    for r in rs.toList.filter (·.obligation.label == "ybig") do
-      IO.println s!"{nm}: ybig {r.formatOutcome}, SARIF \
-        {(r.sourceCounterexampleProperties.map (·.1)).getD "none"}"
-
 /-- An axiom over a recursive function with a `decreases` measure, which the query encodes
     without its definition: `sumTo(3)` is `6`, so `T` has one element and `same` holds. A
-    recheck could answer `sat` by picking `sumTo(3) != 6`, so it is not sent
-    (`factRecheckEncodesExactly` fails) and `same` stays `❓ unknown`. -/
+    model can pick `sumTo(3) != 6`; the replay does not confirm it, and `same` stays
+    `❓ unknown`. -/
 private def recFn :=
 #strata
 program Core;
@@ -507,8 +372,8 @@ procedure Q(x : T, y : T)
 
 /-- An axiom over a recursive function with a `@[cases]` parameter, which the query encodes only
     through its per-constructor axioms while Core gives it a body: `len(Cons(1, Nil()))` is
-    `1`, so `T` has one element and `same` holds. The query fails `factRecheckEncodesExactly`,
-    and `same` stays `❓ unknown`. -/
+    `1`, so `T` has one element and `same` holds. The replay does not confirm a model that
+    breaks this, and `same` stays `❓ unknown`. -/
 private def casesFn :=
 #strata
 program Core;
@@ -544,10 +409,8 @@ procedure P(x : int)
 
 /-- A failure the model reaches only through values the axiom rules out: `T` has one element, so
     `x == y`, the loop runs to 10 and `ten` holds. With precise pruning the model gives `x` and
-    `y` distinct elements and the replay fails in the `else` branch. The recheck fixes `x` and
-    `y` to two distinct fresh constants, which `onlyk` rules out (`unsat`), so `ten` stays
-    `❓ unknown`; without those fixes the loop's weak invariant would let the solver answer
-    `sat`. -/
+    `y` distinct elements and the replay fails in the `else` branch, which `onlyk` rules out,
+    so `ten` stays `❓ unknown`. -/
 private def pinned :=
 #strata
 program Core;
@@ -601,9 +464,8 @@ pinned z3 Core.IrrelevantAxiomsMode.Precise Core.VCGenMode.wp: [ten ❓ unknown 
     element, so `k1 == k2`, `dz` makes `int.div(10, 0)` nonzero, the loop runs to 10 and `ten`
     holds. With `onlyk` pruned the model sets `int.div(10, 0) = 0` and `k1 != k2`; the replay,
     which reads the model's value of the probed `int.div(10, 0)` (`Core.extendModelDivZero`),
-    takes the `then` branch and fails. The fact recheck pins that value with the probe table's
-    others, so `onlyk` makes its query `unsat` and `ten` stays `❓ unknown`; without the pin the
-    solver would answer `sat` through the loop's weak invariant with `int.div(10, 0) != 0`. -/
+    takes the `then` branch and fails, which the axioms rule out, so `ten` stays
+    `❓ unknown`. -/
 private def probePinned :=
 #strata
 program Core;
@@ -637,11 +499,10 @@ Core.VCGenMode.wp: [ten ❓ unknown (counterexample not confirmed)]
     IO.println s!"{repr v}: {rs.toList.filter (·.obligation.label == "ten") |>.map fun r =>
       s!"{r.obligation.label} {r.formatOutcome}"}"
 
-/-- Two false lemmas next to a quantified axiom whose model the recheck finds: `l_false`, and
-    `l_poly`, whose type parameter the pipeline replaces by an opaque type. The lift demotes
-    `l_poly`'s counterexample (`VCResult.liftDemotion?`: the pipeline rewrote the lemma), and the
-    fact recheck does not confirm a demoted result, so `l_poly` stays `❓ unknown` while
-    `l_false` is `❌ fail` wherever the solver gives a model. -/
+/-- Two false lemmas next to a quantified axiom the model satisfies: `l_false`, and `l_poly`,
+    whose type parameter the pipeline replaces by an opaque type. The lift demotes `l_poly`'s
+    counterexample (`VCResult.liftDemotion?`: the pipeline rewrote the lemma). The replay cannot
+    show that `l_false`'s model satisfies `fbit`, so both stay `❓ unknown`. -/
 private def lemmaAx :=
 #strata
 program Core;
@@ -653,9 +514,9 @@ lemma [l_poly] <a>: forall x : a, y : a :: x == y;
 
 /--
 info: z3 Core.IrrelevantAxiomsMode.Off: [l_false ❓ unknown, l_poly ❓ unknown]
-z3 Core.IrrelevantAxiomsMode.Precise: [l_false ❌ fail, l_poly ❓ unknown (counterexample not confirmed: the lemma l_poly as declared is not shown false)]
-cvc5 Core.IrrelevantAxiomsMode.Off: [l_false ❌ fail, l_poly ❓ unknown (counterexample not confirmed: the lemma l_poly as declared is not shown false)]
-cvc5 Core.IrrelevantAxiomsMode.Precise: [l_false ❌ fail, l_poly ❓ unknown (counterexample not confirmed: the lemma l_poly as declared is not shown false)]
+z3 Core.IrrelevantAxiomsMode.Precise: [l_false ❓ unknown (counterexample not confirmed), l_poly ❓ unknown (counterexample not confirmed: the lemma l_poly as declared is not shown false)]
+cvc5 Core.IrrelevantAxiomsMode.Off: [l_false ❓ unknown (counterexample not confirmed), l_poly ❓ unknown (counterexample not confirmed: the lemma l_poly as declared is not shown false)]
+cvc5 Core.IrrelevantAxiomsMode.Precise: [l_false ❓ unknown (counterexample not confirmed), l_poly ❓ unknown (counterexample not confirmed: the lemma l_poly as declared is not shown false)]
 -/
 #guard_msgs in
 #eval show IO Unit from do
@@ -666,17 +527,14 @@ cvc5 Core.IrrelevantAxiomsMode.Precise: [l_false ❌ fail, l_poly ❓ unknown (c
       IO.println s!"{s} {repr pr}: {rs.toList.map fun (r : Core.VCResult) =>
         s!"{r.obligation.label} {r.formatOutcome}"}"
 
--- The fact recheck's time limit: a fifth of the solver's, at least 2 s, at most the solver's;
--- with no solver limit, that of the default limit.
-#guard [0, 1, 10, 30].map Core.factRecheckTimeout == [2, 1, 2, 6]
-
--- The recheck's options: no cvc5 retry with `--full-saturate-quant`, so no retry flags and no
--- longer limit than `factRecheckTimeout`, even when the run asks for the retry.
+-- The options of the second query with recursive definitions: no cvc5 retry with
+-- `--full-saturate-quant`, so no retry flags and a time limit of at most `recDefsTimeout`, even
+-- when the run asks for the retry.
 #guard
-  let o := Core.factRecheckOptions { Core.VerifyOptions.default with
+  let o := Core.recDefsOptions { Core.VerifyOptions.default with
     solver := "cvc5", cvc5RetryFullSaturateQuant := true, cvc5RetryTimeout := 60 }
-  Core.SMT.cvc5RetryFlags o == #[] && o.solverTimeout == 2 && !o.incremental &&
-    o.solverWallClockLimit == 3000
+  Core.SMT.cvc5RetryFlags o == #[] && o.solverTimeout == 1 && !o.incremental &&
+    o.solverWallClockLimit == 2000
 
 
 /-- A false ground lemma beside an axiom `false`: every pruning mode keeps the axiom, the
@@ -817,13 +675,10 @@ Core.IrrelevantAxiomsMode.Aggressive Core.VCGenMode.wp: [lc ✅ pass]
 #guard_msgs in
 #eval gatedAll ufAxiomLemma
 
-/-- A false ground lemma beside a consistent quantified axiom the model satisfies. Neither vcgen
-    sends it to the fact recheck: under each the lift demotes it first (`VCResult.liftDemotion?`:
-    the lemma as declared is not shown false, since its assumptions hold the quantified axiom,
-    which does not evaluate). So `lc` stays `❓ unknown`, and the
-    recheck has no ground-lemma path to confirm. The positive controls the recheck itself
-    confirms are `quantInt`'s `ybig`, `quantBox`, `quantAnon` and `anonClash` above, and
-    `CounterexampleProbesTest`'s `probedDistinct`. -/
+/-- A false ground lemma beside a consistent quantified axiom the model satisfies. Under each
+    vcgen the lift demotes it (`VCResult.liftDemotion?`: the lemma as declared is not shown
+    false, since its assumptions hold the quantified axiom, which does not evaluate), so `lc`
+    stays `❓ unknown`. -/
 private def groundLemmaAx :=
 #strata
 program Core;
@@ -832,11 +687,11 @@ axiom [fbit]: forall x : int :: f(x) == 0 || f(x) == 1;
 lemma [lc]: int.gt(1, 2);
 #end
 
--- The ground-lemma path through the fact recheck, under `--cel-mode gating` and precise pruning,
--- each vcgen, z3 and cvc5: the false-axiom programs of `recAxiomLemma`, `ufAxiomLemma` and
--- `prunedAxiomLemma` hold vacuously and never turn `❌ fail`, and neither they nor the consistent
--- `groundLemmaAx` reach the recheck: the lift demotes each lemma first, except `ufAxiomLemma`'s,
--- which the second query, with every axiom, proves.
+-- Ground lemmas next to axioms, under `--cel-mode gating` and precise pruning, each vcgen, z3
+-- and cvc5: the false-axiom programs of `recAxiomLemma`, `ufAxiomLemma` and `prunedAxiomLemma`
+-- hold vacuously and never turn `❌ fail`, and the lift demotes each lemma, the consistent
+-- `groundLemmaAx`'s too, except `ufAxiomLemma`'s, which the second query, with every axiom,
+-- proves.
 /--
 info: recAxiomLemma z3 Core.VCGenMode.symbolic: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]
 recAxiomLemma z3 Core.VCGenMode.wp: [lc ❓ unknown (counterexample not confirmed: the lemma lc as declared is not shown false)]

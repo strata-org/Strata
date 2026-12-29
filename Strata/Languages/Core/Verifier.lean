@@ -19,7 +19,8 @@ public import Strata.Languages.Core.ModelSearch.ObligationEncoding
 public import Strata.Transform.SeparateVarNames
 public import Strata.Languages.Core.Counterexample.DivZero
 public import Strata.Languages.Core.Counterexample.ProbeEncode
-public import Strata.Languages.Core.Counterexample.FactRecheck
+public import Strata.Languages.Core.Counterexample.ValuationToRun
+public import Strata.Languages.Core.Counterexample.Probes
 public import Strata.Transform.StringsToSmt
 public import Strata.Transform.WP.WPCoreProgram
 public import Strata.Transform.SSA.SSACoreProgram
@@ -7738,10 +7739,11 @@ structure CELInputs where
       a division by zero evaluated as the lift evaluates it where the probe table gives no value
       (`extendDivZero`). -/
   factory : Thunk (@Lambda.Factory CoreLParams)
-  /-- The factory the lift the fact recheck confirms replays with: `factory` without Lean's value
-      at an integer zero divisor (`extendDivZero (ints := false)`), so that every value the
-      replay reads at one is the model's, which the recheck's query pins. -/
-  recheckFactory : Thunk (@Lambda.Factory CoreLParams)
+  /-- `factory` without Lean's value at an integer zero divisor
+      (`extendDivZero (ints := false)`), so that every value a replay under it reads at one is
+      the model's: the lift replays with it to tell whether a stop at an assumption comes only
+      from Lean's value. -/
+  modelOnlyDivZeroFactory : Thunk (@Lambda.Factory CoreLParams)
   /-- The program's obligations, each with its extraction back-link when it has one. -/
   linked : Thunk (Array (ProofObligation Expression × Option ObligationExtraction.ExtractBackLink))
 
@@ -7764,7 +7766,7 @@ def CELInputs.of (options : VerifyOptions) (oblProgram : Program)
           ).getConstructorNames
       | .error _ => {}
     factory := Thunk.mk fun _ => extendDivZero (unfolded.get)
-    recheckFactory := Thunk.mk fun _ => extendDivZero (unfolded.get) (ints := false)
+    modelOnlyDivZeroFactory := Thunk.mk fun _ => extendDivZero (unfolded.get) (ints := false)
     linked := Thunk.mk fun _ => (extractVerifiedObligations oblProgram).toOption.getD #[] }
 
 /-- The obligations `extractObligations` reads from a program, each without the generated
@@ -9242,9 +9244,8 @@ def cfgFactsDemotion : String :=
 
     The lift confirms only when no fact counts (`liftFactsCount`); otherwise a `Fail` outcome
     gets the reason `cfgFactsDemotion`, and else the contract guard's reason, if any
-    (`cfgContractDemotion?`). The other case of `liftConfirmsOf` and the fact recheck check the
-    values the extracted obligation's replay reads, not those the rerun reads, so they do not
-    apply.
+    (`cfgContractDemotion?`). The other case of `liftConfirmsOf` checks the values the
+    extracted obligation's replay reads, not those the rerun reads, so it does not apply.
 
     An outcome that is not `Fail` gets a reason when the lift can tell it: the phase without a
     counterexample link that emptied the outcome (the outcome's reason, `noBackLink`), why the
@@ -9375,92 +9376,6 @@ def VCResult.applyGatingPhases (externalPhases corePhases : List AbstractedPhase
         { o with satisfiabilityProperty := all o.satisfiabilityProperty
                  validityProperty := ext o.validityProperty } }
 
-/-! ### Confirming a replay against its facts with the solver
-
-The fact recheck's query is built by `Strata.Languages.Core.Counterexample.FactRecheck`; here
-are its solver options, the results it applies to (`VCResult.needsFactRecheck`), the solver
-call (`VCResult.factRecheck`) and the verdict it gives (`VCResult.confirmByRecheck`). -/
-
-/-- The solver options the fact recheck adds after the caller's (`VerifyOptions.solverOptions`),
-    with which a solver can answer `sat` on a query whose axioms are quantified: z3's model-based
-    quantifier instantiation (`smt.mbqi`), which the verification prelude
-    (`solverPreludeOptions`) turns off, and cvc5's finite model finding (`finite-model-find`).
-    Not cvc5's `mbqi`, which does not stop at the time limit. Other solvers: none. The solver is
-    named by its file name (`solverFileName`: `/usr/bin/cvc5` is cvc5). -/
-def factRecheckSolverOptions (solver : String) : Array (String × String) :=
-  match solverFileName solver with
-  | "z3" => #[("smt.mbqi", "true")]
-  | "cvc5" => #[("finite-model-find", "true")]
-  | _ => #[]
-
-/-- Whether the fact recheck applies to the lifted result `lifted`: its lift's outcome is a
-    statement outcome that is `Fail`, its gate did not confirm it (`VCResult.liftConfirms`), and
-    the lift's checks did not demote it (`VCResult.liftDemotion`: a premise of the end-to-end
-    theorem or of a claim without replay fails), since the recheck decides only the facts the
-    obligation assumes, not those premises. A CFG outcome is not rechecked: the recheck pins
-    the values the extracted obligation's replay reads, not those the rerun at the CFG reads
-    (`cfgFactsDemotion`). -/
-def VCResult.needsFactRecheck (lifted : VCResult) : Bool :=
-  !lifted.liftConfirms && lifted.liftDemotion.isNone && match lifted.reconstruction with
-    | .reconstructed o => o.isFail
-    | .reconstructedCFG _ => false
-    | .pending _ => false
-
-/-- The options the fact recheck (`VCResult.factRecheck`) discharges with, from the run's
-    `options`: the batch back end (`incremental := false`), the time limit `factRecheckTimeout`,
-    the wall-clock limit `factRecheckWallClockMs`, `factRecheckSolverOptions` after the caller's
-    solver options, and no cvc5 retry with `--full-saturate-quant` (`cvc5RetryFlags`), whose own
-    time limit would outlast the recheck's. So each recheck ends within `factRecheckWallClockMs`,
-    whatever the solver's name. -/
-def factRecheckOptions (options : VerifyOptions) : VerifyOptions :=
-  { options with incremental := false,
-                 solverTimeout := factRecheckTimeout options.solverTimeout,
-                 solverWallClockLimit := factRecheckWallClockMs options.solverTimeout,
-                 solverOptions := options.solverOptions ++ factRecheckSolverOptions options.solver,
-                 cvc5RetryFullSaturateQuant := false }
-
-/-- The fact recheck of the result `pre`, before its lift: the solver's answer on the extracted
-    obligation its lift replays with every fact it assumes (the axioms and `distinct` facts
-    declared before its check, `ProofObligation.factsIn`), the negated goal (the goal, for a
-    cover) and the values the replay read (`factRecheckObligation`, `factRecheckFixes` in the
-    lift's factory `F`), the probed applications' values among them (`pre.probeTable`), encoded
-    from scratch with the encoding factory `encF` in the context `smtCtx` and discharged with
-    `factRecheckOptions`. `confirmed` only on `sat`, `refuted` on
-    `unsat`. The query is encoded unpruned, on purpose: `encodeObligationToSMT` gets no
-    pruned labels, and the discharge does not go through `getObligationResult`, where
-    irrelevant-axiom removal (`removeIrrelevantAxioms`) prunes facts. So a `sat` answer gives a
-    model of every fact the obligation assumes, those irrelevant-axiom removal dropped from the
-    check's query included, which is what the confirmation needs. A fact declared after the
-    check is in no obligation of the check, so it never refutes the recheck. The recheck
-    confirms only under the predicate
-    `factRecheckEncodesExactly`: the query encodes every symbol the obligation and its facts use
-    exactly as Core interprets it in `coreF`, the lift's factory without the probe table, whose
-    values the query pins. A query that fails it is not sent, and the answer is
-    `notRun`. A solver run stopped at its wall-clock limit (`factRecheckOptions`) answers
-    `undecided`, like any run that ends without a verdict, so it counts toward the run's cap
-    `factRecheckMaxUndecided`, which bounds the total time of a run's rechecks; the result
-    stays unconfirmed. -/
-def VCResult.factRecheck (pre : VCResult) (F coreF encF : @Lambda.Factory CoreLParams)
-    (smtCtx : SMT.Context) (options : VerifyOptions) (counter : IO.Ref Nat)
-    (tempDir : System.FilePath) (mkDischarge : MkDischargeFn) (pctx : PipelineContext) :
-    BaseIO FactRecheckAnswer := do
-  let .pending (some (valuation, _, link, lob)) := pre.reconstruction | return .notRun
-  let some fixes := factRecheckFixes F lob link valuation | return .notRun
-  let ob := factRecheckObligation lob fixes pre.probeTable
-  let .ok (r, _) := encodeObligationToSMT encF (.init { ctx := smtCtx }) ob | return .notRun
-  let isCover := pre.obligation.property == .cover
-  let discharge := mkDischarge (factRecheckOptions options) counter tempDir [] lob.metadata
-    s!"{lob.label}_factRecheck" none none pctx
-  let ctx := r.declaredCtx options.removeIrrelevantDatatypes
-  if !factRecheckEncodesExactly coreF encF ctx ob then return .notRun
-  match ← (discharge r.assumptions r.goal ctx isCover (!isCover) r.varDefs r.varDecls).toBaseIO with
-  | .ok (.ok (sat, val, _)) =>
-    match if isCover then sat else val with
-    | .sat _ => return .confirmed
-    | .unsat => return .refuted
-    | _ => return .undecided
-  | _ => return .undecided
-
 /-- Whether the model of the check of `r` its reconstruction gates (`gatedProperty`) is a
     counterexample Core confirms: evaluated under `F`, which evaluates each function by its body,
     with the constructor names `cn`, the VC check (`runVCCheckForResult`) finds it `genuine`. A
@@ -9483,7 +9398,7 @@ def VCResult.modelGenuine (options : VerifyOptions) (F : @Lambda.Factory CoreLPa
 
 /-- What a second query (`VCResult.reaskWithRecDefs`) gave: `failed` when the solver run gave no
     result, and `answered` with the result of the second query otherwise. Only `failed` counts
-    toward `factRecheckMaxUndecided`. -/
+    toward `recDefsMaxUndecided`. -/
 inductive RecDefsAnswer where
   | failed
   | answered (r : VCResult)
@@ -9512,12 +9427,31 @@ def VCResult.recDefsEncoding (pre : VCResult) (encF : @Lambda.Factory CoreLParam
     smallest limit the solver flags take (`--tlimit-per` is set from whole seconds). -/
 def recDefsTimeout : Nat := 1
 
-/-- The options of a second query (`VCResult.reaskWithRecDefs`): the fact recheck's
-    (`factRecheckOptions`), with the time limit `recDefsTimeout` and a wall-clock limit one second
-    more. -/
+/-- The solver options a second query (`VCResult.reaskWithRecDefs`) adds after the caller's
+    (`VerifyOptions.solverOptions`), with which a solver can answer `sat` on a query whose
+    axioms are quantified: z3's model-based quantifier instantiation (`smt.mbqi`), which the
+    verification prelude (`solverPreludeOptions`) turns off, and cvc5's finite model finding
+    (`finite-model-find`). Not cvc5's `mbqi`, which does not stop at the time limit. Other
+    solvers: none. The solver is named by its file name (`solverFileName`: `/usr/bin/cvc5` is
+    cvc5). A `sat` answer only supplies a model (`VCResult.afterRecDefs`); under `gating` a
+    counterexample from it is confirmed only by its replay, as any other. -/
+def recDefsSolverOptions (solver : String) : Array (String × String) :=
+  match solverFileName solver with
+  | "z3" => #[("smt.mbqi", "true")]
+  | "cvc5" => #[("finite-model-find", "true")]
+  | _ => #[]
+
+/-- The options of a second query (`VCResult.reaskWithRecDefs`), from the run's `options`: the
+    batch back end (`incremental := false`), the time limit `recDefsTimeout` and a wall-clock
+    limit one second more, `recDefsSolverOptions` after the caller's solver options, and no
+    cvc5 retry with `--full-saturate-quant` (`cvc5RetryFlags`), whose own time limit would
+    outlast the second query's. -/
 def recDefsOptions (options : VerifyOptions) : VerifyOptions :=
-  { factRecheckOptions options with solverTimeout := recDefsTimeout,
-                                    solverWallClockLimit := (recDefsTimeout + 1) * 1000 }
+  { options with incremental := false,
+                 solverTimeout := recDefsTimeout,
+                 solverWallClockLimit := (recDefsTimeout + 1) * 1000,
+                 solverOptions := options.solverOptions ++ recDefsSolverOptions options.solver,
+                 cvc5RetryFullSaturateQuant := false }
 
 /-- The answer to the second query `e` of the result `pre` (`VCResult.recDefsEncoding`): the
     checks of `pre` that came back with a model, discharged on `e` with `recDefsOptions`, so the
@@ -9591,7 +9525,7 @@ def VCResult.afterRecDefs (exact : Bool) (pre again : VCResult) : Option VCResul
 /-- Whether the second query (`VCResult.reaskWithRecDefs`) answered `again` decides every check
     the result `pre` had with a model (`SMT.Result.isDecided`), whether or not its answer is
     taken (`VCResult.afterRecDefs`): only a second query that decides nothing within its time
-    limit counts toward `factRecheckMaxUndecided`, so a `sat` the result cannot take does not
+    limit counts toward `recDefsMaxUndecided`, so a `sat` the result cannot take does not
     keep later results from being asked. -/
 def VCResult.recDefsDecided (pre again : VCResult) : Bool :=
   match pre.outcome, again.outcome with
@@ -9670,24 +9604,15 @@ def Program.mutualDefineFunRec (p : Program) : Std.HashSet String := Id.run do
   return out
 
 /-- The most second queries (`VCResult.reaskWithRecDefs`) one run asks, whatever they answer.
-    Each takes at most `recDefsTimeout`; with `factRecheckMaxUndecided`, which stops after
+    Each takes at most `recDefsTimeout`; with `recDefsMaxUndecided`, which stops after
     the second queries that decide nothing, it bounds the time they add to a run. A marked
     result beyond it stays unknown. -/
 def recDefsReaskMax : Nat := 16
 
-/-- The lifted result `lifted` of `pre` once the fact recheck answered `sat`: its counterexample
-    confirmed (`liftConfirms`), and `pre`'s outcome gated as a confirmed one
-    (`applyReconstructionVerdict` with `confirms = true`). Its reconstruction is `lifted`'s. A
-    CFG outcome is left as it is: the recheck does not apply to it
-    (`VCResult.needsFactRecheck`). -/
-def VCResult.confirmByRecheck (pre lifted : VCResult) : VCResult :=
-  match lifted.reconstruction with
-  | .reconstructed o =>
-    { lifted with liftConfirms := true
-                  outcome := pre.outcome.map
-                    (applyReconstructionVerdict pre.obligation.property o true) }
-  | .reconstructedCFG _ => lifted
-  | .pending _ => lifted
+/-- The number of second queries (`VCResult.reaskWithRecDefs`) that decide nothing after which a
+    run asks no further one: the facts of one program are what makes a query hard, and every
+    second query of the run holds all of them. -/
+private def recDefsMaxUndecided : Nat := 2
 
 /-- Do two obligations agree field by field (label, property, assumptions, goal, metadata)? -/
 def sameObligation (a b : ProofObligation Expression) : Bool :=
@@ -9892,19 +9817,17 @@ def reportedLabelFilter (phases : List AbstractedPhase)
     if asked.contains line && !labels.contains l then some l else none)
 
 /-- Under `CELMode.gating`, the raw and reported results of an obligation (`raw`, and `r`, `raw`
-    as reported by `report`) once its probed check `c` has run, the probed pair to recheck, and
-    the reasons a probed lift that confirms nothing gives (`VCResult.probedReasons`). The probed
-    pair replaces them only when its lift confirms a failure; otherwise it is kept only for the
-    fact recheck. -/
+    as reported by `report`) once its probed check `c` has run, and the reasons a probed lift
+    that confirms nothing gives (`VCResult.probedReasons`). The probed pair replaces them only
+    when its lift confirms a failure. -/
 def VCResult.afterProbedCheck (report : VCResult → VCResult) (raw r : VCResult)
     (c : ProbedCheck) :
-    VCResult × VCResult × Option (VCResult × VCResult) × Option (Option String × Option String) :=
-  if !raw.takesProbedCheck c then (raw, r, none, none) else
+    VCResult × VCResult × Option (Option String × Option String) :=
+  if !raw.takesProbedCheck c then (raw, r, none) else
   let raw' := raw.withProbedCheck c
   let r' := report raw'
-  if r'.liftConfirmsFail then (raw', r', none, none)
-  else if r'.needsFactRecheck then (raw, r, some (raw', r'), none)
-  else (raw, r, none, some r'.probedReasons)
+  if r'.liftConfirmsFail then (raw', r', none)
+  else (raw, r, some r'.probedReasons)
 
 /-- Report the warnings of a migration (`Program.blockForwardCalls`): each is a diagnostic of
     `pctx` when given, and is written to stderr with its source position, read in `fileMap`
@@ -9925,7 +9848,7 @@ def reportMigrationWarnings (pctx : Option PipelineContext) (fileMap : Option Le
     (`VCResult.modelGenuine`); otherwise, when every undefined recursive function its query reaches
     is defined by its body (`Program.definedRecFns`, a copy by the function it copies, `copyBase`),
     it is asked again with recursive definitions (`VCResult.reaskWithRecDefs`,
-    `VCResult.afterRecDefs`), within the bounds `recDefsReaskMax` and `factRecheckMaxUndecided`.
+    `VCResult.afterRecDefs`), within the bounds `recDefsReaskMax` and `recDefsMaxUndecided`.
     - Under `stopOnFirstError` the run's termination proofs are not passed to
       `Program.definedRecFns`: which termination checks a stopped run asks depends on the back
       end's schedule. The result the run stops at, the first in the obligations' order that does
@@ -9946,7 +9869,7 @@ def reportMigrationWarnings (pctx : Option PipelineContext) (fileMap : Option Le
       another reason costs one encoding of one obligation.
     - The VC checks run as parallel tasks and the second queries on `parallelWorkers` workers, a
       batch at a time; once a second query decided nothing, a batch holds at most the queries
-      `factRecheckMaxUndecided` still lets count. The answers are read in the results' order with
+      `recDefsMaxUndecided` still lets count. The answers are read in the results' order with
       the same stops, so the verdicts do not depend on the number of workers. -/
 def VCResults.decideUndefinedRecursive (options : VerifyOptions) (program oblProgram : Program)
     (factory : @Lambda.Factory CoreLParams) (unmarked results : VCResults)
@@ -9990,9 +9913,9 @@ def VCResults.decideUndefinedRecursive (options : VerifyOptions) (program oblPro
   let mut asked := 0
   let mut refusedSets : Array (Std.HashSet String) := #[]
   let mut rest := eligible.toList
-  while !rest.isEmpty && undecided < factRecheckMaxUndecided && asked < recDefsReaskMax do
+  while !rest.isEmpty && undecided < recDefsMaxUndecided && asked < recDefsReaskMax do
     let mut batch : Array (Nat × VCResult × Bool × Core.EncodeResult) := #[]
-    let room := if undecided == 0 then workers else factRecheckMaxUndecided - undecided
+    let room := if undecided == 0 then workers else recDefsMaxUndecided - undecided
     while batch.size < min room (recDefsReaskMax - asked) do
       let some ((i, pre, exact, reached), tl) := rest.head?.map (·, rest.tail) | break
       rest := tl
@@ -10018,7 +9941,7 @@ def VCResults.decideUndefinedRecursive (options : VerifyOptions) (program oblPro
         pctx.joinForks ctxs ((← IO.monoNanosNow) - startNs)
         pure answers
     for ((i, pre, exact, _), answer) in picked.zip answers do
-      if undecided ≥ factRecheckMaxUndecided then break
+      if undecided ≥ recDefsMaxUndecided then break
       match answer with
       | .failed => undecided := undecided + 1
       | .answered second =>
@@ -10360,7 +10283,7 @@ def verifyPipeline (program : Program)
       -- A query that leaves out own axioms of a function of the program that could change its
       -- answer, or that reaches a recursive function encoded without its definition, refutes
       -- only itself, as a query with pruned axioms does; it is marked before the models are
-      -- validated and lifted, so that the lift and the fact recheck read the mark, and then
+      -- validated and lifted, so that the lift reads the mark, and then
       -- decided where it can be (`VCResults.decideUndefinedRecursive`).
       let unmarked := results
       let (results, again) := VCResult.markUnencodedFunctionAxioms program oblProgram
@@ -10548,24 +10471,21 @@ def verifyPipeline (program : Program)
         (lemmaRecord.bind LemmaRecord.versions?).map fun (first, declInput, declaring) =>
           (first, declInput,
             declaring.map fun p => Thunk.mk fun _ => declaredLemmasOf options moreFns initFactory p) }
-  -- The factory a result is lifted with, and its fact recheck reads the replay's values in.
+  -- The factory a result is lifted with.
   let liftFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
     if r.hasGatedModel then
       extendDataLits (r.anonFactory
         (extendModelDivZero r.probeTable (extendProbes r.probeTable cel.factory.get)))
     else factory
-  -- The factory the lift the fact recheck confirms replays with: `liftFactoryOf`'s without
-  -- Lean's value at an integer zero divisor, so that every value its replay reads at one is the
-  -- model's, a probed application's, which the recheck's query pins.
-  let recheckFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
+  -- `liftFactoryOf`'s factory without Lean's value at an integer zero divisor, so that every
+  -- value its replay reads at one is the model's, a probed application's: the lift below replays
+  -- with it to tell whether a stop at an assumption comes only from Lean's value.
+  let modelOnlyDivZeroFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
     if r.hasGatedModel then
       extendDataLits (r.anonFactory
-        (extendModelDivZero r.probeTable (extendProbes r.probeTable cel.recheckFactory.get)))
+        (extendModelDivZero r.probeTable
+          (extendProbes r.probeTable cel.modelOnlyDivZeroFactory.get)))
     else factory
-  -- The same factory without the probe table's values: how Core interprets the program's
-  -- functions, the fact recheck pinning the probed values in its query instead.
-  let unprobedFactoryOf (r : VCResult) : @Lambda.Factory CoreLParams :=
-    if r.hasGatedModel then extendDataLits (r.anonFactory cel.recheckFactory.get) else factory
   -- The steps the VC check of a model of `r`'s obligation starts from.
   let vcShare (r : VCResult) := (options.vcCheckWork r.obligation.label).steps
   -- A lift that replays at `k` linked phases (`VCResult.liftStageCount`) runs each stage with
@@ -10620,14 +10540,7 @@ def verifyPipeline (program : Program)
         | none => true
     | _ => true
   let lift (r : VCResult) : VCResult :=
-    let factsCount := match r.reconstruction with
-      | .pending (some (_, _, _, lob)) => liftFactsCount oblProgram lob sourceFacts
-      | _ => false
     if !r.hasGatedModel then liftAt liftFactoryOf r else
-    -- A result whose obligation assumes a fact (`liftFactsCount`) is lifted without Lean's value
-    -- at an integer zero divisor (`recheckFactoryOf`), so that a fact recheck it needs confirms a
-    -- lift that reads only the model's values.
-    if factsCount then liftAt recheckFactoryOf r else
     -- A replay with the fallback that stops at an assumption may stop only because a value it
     -- read is Lean's at a zero divisor, which the model need not share. Where the replay may
     -- divide an integer by zero (`replayMayDivideByZero`), the result is lifted again without
@@ -10638,7 +10551,7 @@ def verifyPipeline (program : Program)
     match lifted.liftUnconfirmed.bind (·.stop?) with
     | some (.stopsAt l) =>
       if !replayMayDivideByZero r then lifted else
-      let withoutFallback := liftAt recheckFactoryOf r
+      let withoutFallback := liftAt modelOnlyDivZeroFactoryOf r
       if withoutFallback.liftUnconfirmed.bind (·.stop?) == some (.stopsAt l) then lifted
       else if lifted.liftUnconfirmed.any (·.ranOut) then
         { lifted with
@@ -10659,8 +10572,7 @@ def verifyPipeline (program : Program)
     else results
   -- A lift of a result whose query omits own axioms of a function (`omitsOwnAxioms`) confirms
   -- nothing: the replay reads none of them, so its `sat` stays `unknown`. The marking gave such a
-  -- result the reason `unencodedAxiomsDemotion`, which also keeps the fact recheck from
-  -- confirming it.
+  -- result the reason `unencodedAxiomsDemotion`.
   let report (r : VCResult) : VCResult :=
     let r' := match options.celMode with
       | .off => r
@@ -10679,16 +10591,14 @@ def verifyPipeline (program : Program)
   -- Under `gating`, a result with a gated model whose lift confirms no failure is checked once
   -- more on its probed query (`VCResult.probeRequery`); the probed result is reported instead
   -- only when the solver answers that query `sat` and the lift confirms a failure from that
-  -- model, so every failure the first lift confirms stays. A probed result whose lift fails but
-  -- does not confirm is kept beside the first one for the fact recheck below. A probed lift that
-  -- confirms nothing and is not reported gives its reasons (`VCResult.probedReasons`) to the
-  -- reported result (`probedReason`), after the fact recheck, unless that result confirms: the
-  -- work budget always, the other reason only where the reported result gives none.
-  let (results, reported, probedPending, probedReason) ←
+  -- model, so every failure the first lift confirms stays. A probed lift that confirms nothing
+  -- gives its reasons (`VCResult.probedReasons`) to the reported result (`probedReason`), unless
+  -- that result confirms: the work budget always, the other reason only where the reported
+  -- result gives none. Only the reported results are read after it.
+  let (_, reported, probedReason) ←
     if options.celMode != .gating ||
         !results.any (fun r => r.hasGatedModel && r.probeRequery.isSome) then
-      pure (results, reported, (#[] : Array (Option (VCResult × VCResult))),
-        (#[] : Array (Option (Option String × Option String))))
+      pure (results, reported, (#[] : Array (Option (Option String × Option String))))
     else pctx.withPhase "probeRequery" do
       let pending := (results.zip reported).toList.zipIdx.filterMap fun ((raw, r), i) =>
         match raw.probeRequery with
@@ -10705,61 +10615,8 @@ def verifyPipeline (program : Program)
         match probed[i]? with
         -- A probed check is reported only when `raw` takes it (`VCResult.takesProbedCheck`).
         | some (some c) => VCResult.afterProbedCheck report raw r c
-        | _ => (raw, r, none, none)
-      pure (out.map (·.1), out.map (·.2.1), out.map (·.2.2.1), out.map (·.2.2.2))
-  -- The fact recheck (under `gating`) encodes its query with the factory and datatypes the back
-  -- end encodes the obligations with, built once, on first use.
-  let encoding : Thunk (Option (@Lambda.Factory CoreLParams × SMT.Context)) := Thunk.mk fun _ =>
-    match Core.buildEnv options oblProgram factory (registerCustomFunctions := true) with
-    | .ok (E, _) => some (E.factory, { SMT.Context.default with
-        datatypes := SMT.Datatypes.ofFactory E.datatypes,
-        useArrayTheory := options.useArrayTheory,
-        recFnsAsDefineFunRec := options.recursiveFnsAsDefineFunRec })
-    | .error _ => none
-  -- A result is rechecked as reported, or, when its probed lift fails without confirming, first
-  -- as probed, with the probe table's values pinned, then, unless that recheck confirms, as
-  -- reported. Each recheck is of a result that needs one (`VCResult.needsFactRecheck`); the
-  -- first that confirms gives the reported result, and none confirming leaves it as reported.
-  let candidates : Array (List (VCResult × VCResult) × VCResult) :=
-      (results.zip reported).zipIdx.map fun ((raw, rep), i) =>
-    let attempts : List (VCResult × VCResult) := match probedPending[i]? with
-      | some (some (raw', r')) => [(raw', r'), (raw, rep)]
-      | _ => [(raw, rep)]
-    (attempts.filter fun (p : VCResult × VCResult) => p.2.needsFactRecheck, rep)
-  let reported ←
-    if options.celMode != .gating || candidates.all (·.1.isEmpty) then
-      pure reported
-    else pctx.withPhase "factRecheck" do
-      -- After `factRecheckMaxUndecided` undecided rechecks, the run checks no further result;
-      -- the results it skips are reported once, as a diagnostic of the run.
-      let (out, _, skipped) ← candidates.foldlM (init := (#[], 0, 0))
-          fun (out, undecided, skipped) (attempts, shown) => do
-        let some (encF, smtCtx) := encoding.get | return (out.push shown, undecided, skipped)
-        if attempts.isEmpty then return (out.push shown, undecided, skipped)
-        if undecided ≥ factRecheckMaxUndecided then
-          return (out.push shown, undecided, skipped + 1)
-        -- `ran` counts the attempts rechecked; one the cap stops, with none confirming, makes
-        -- the result a skipped one.
-        let none' : Option VCResult := none
-        let (confirmed, undecided, ran) ← attempts.foldlM (init := (none', undecided, 0))
-            fun ((confirmed : Option VCResult), (undecided : Nat), (ran : Nat))
-                ((r : VCResult), lifted) => do
-          if confirmed.isSome || undecided ≥ factRecheckMaxUndecided then
-            return (confirmed, undecided, ran)
-          match ← r.factRecheck (recheckFactoryOf r) (unprobedFactoryOf r) encF smtCtx options
-              counter tempDir mkDischarge pctx with
-          | .confirmed => return (some ((r.confirmByRecheck lifted).applyGatingPhases
-              gatingExternalPhases phases), undecided, ran + 1)
-          | .undecided => return (none, undecided + 1, ran + 1)
-          | .refuted | .notRun => return (none, undecided, ran + 1)
-        let skipped := if confirmed.isNone && ran < attempts.length then skipped + 1 else skipped
-        return (out.push (confirmed.getD shown), undecided, skipped)
-      if skipped > 0 then
-        let kind : Strata.Pipeline.MessageKind :=
-          { category := "counterexampleLift", impact := .internalWarning }
-        let _ ← ((Strata.Pipeline.emitMessage kind (factRecheckSkippedMessage skipped)).run
-          pctx).toBaseIO
-      pure out
+        | _ => (raw, r, none)
+      pure (out.map (·.1), out.map (·.2.1), out.map (·.2.2))
   let reported := reported.zipIdx.map fun (r, i) =>
     match probedReason[i]?.join with
     | some (budget, other) =>

@@ -33,8 +33,9 @@ definitions and its assumptions. Applications of functions with a body are unfol
 `probeUnfoldDepth`, so that an application reached only through a body is probed too.
 
 The table holds the model's value of a probed integer division or remainder by zero too
-(`probeTableOf`): the replay reads it there before Lean's (`extendModelDivZero`), and the fact
-recheck pins it in its query.
+(`probeTableOf`): the replay reads it there before Lean's (`extendModelDivZero`).
+`mayDivideIntByZero` says whether evaluating some expressions may divide an integer by zero, so
+that the lift replays without Lean's value only where that can happen.
 
 Key definitions: `ProbeArg`, `Probe`, `ProbeCandidatesCache`, `probeCandidates`,
 `probeAssertions`, `probeTableOf`.
@@ -357,6 +358,38 @@ def probeTableOf (F : @Lambda.Factory CoreLParams) (probes : List Probe)
       | .lit e => some e
       | .probe n ty _ => value n ty
     some { fn := p.fn, ty := p.opTy, args, value := v }
+
+/-- Whether evaluating the expressions `es` may divide an integer by zero: one applies an integer
+    division or remainder operator (`intDivNames`) to a divisor other than a non-zero integer
+    literal, or applies a function of `F` whose body may, transitively. Each function's body is
+    walked once. -/
+partial def mayDivideIntByZero (F : @Lambda.Factory CoreLParams) (es : List Expression.Expr) :
+    Bool :=
+  (es.anyM go |>.run' {}).run
+where
+  go (e : Expression.Expr) : StateM (Std.HashSet String) Bool := do
+    match e with
+    | .app .. =>
+      let (hd, args) := appSpine e
+      let here := match hd, args with
+        | .op _ o _, [_, d] => intDivNames.contains o.name &&
+            !(d matches .const _ (.intConst (.ofNat (_ + 1)))) &&
+            !(d matches .const _ (.intConst (.negSucc _)))
+        | _, _ => false
+      if here then return true
+      if ← go hd then return true
+      args.anyM go
+    | .op _ o _ =>
+      if (← get).contains o.name then return false
+      modify (·.insert o.name)
+      match (F[o.name]?).bind (·.body) with
+      | some b => go b
+      | none => return false
+    | .ite _ c t f => [c, t, f].anyM go
+    | .eq _ a b => [a, b].anyM go
+    | .abs _ _ _ b => go b
+    | .quant _ _ _ _ tr b => [tr, b].anyM go
+    | _ => return false
 
 end -- public section
 end Core

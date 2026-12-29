@@ -120,9 +120,9 @@ theorem divZeroFunc_name (ints : Bool) (f : LFunc CoreLParams) :
   unfold divZeroFunc; split <;> (try split) <;> rfl
 
 /-- The factory a counterexample is replayed with: `F` with every function's evaluator
-    extended at a zero divisor (`divZeroFunc`), the integer operators too when `ints`. The fact
-    recheck confirms a lift without them (`ints := false`), so that every value its replay reads
-    at an integer zero divisor is the model's. -/
+    extended at a zero divisor (`divZeroFunc`), the integer operators too when `ints`. Without
+    them (`ints := false`), every value a replay reads at an integer zero divisor is the
+    model's. -/
 @[expose] def extendDivZero (F : @Lambda.Factory CoreLParams) (ints : Bool := true) :
     @Lambda.Factory CoreLParams :=
   F.map (divZeroFunc ints) (divZeroFunc_name ints)

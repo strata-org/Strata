@@ -59,7 +59,7 @@ emitted as `define-fun-rec` (`VCResult.reaskWithRecDefs`), which decides it.
   then is not reported confirmed, since `f`'s termination is not proved in the run).
 * In `budgetPgm` the second queries of `ix0` and `ix1` answer `sat` but leave the
   non-terminating `keeper` uninterpreted, so their answers are not taken; being decided, they do
-  not count toward `factRecheckMaxUndecided`, and the second queries of `e0` to `e2` are still
+  not count toward `recDefsMaxUndecided`, and the second queries of `e0` to `e2` are still
   asked and refute them.
 * In `mutualPgm` the queries of `m0` to `m15` reach both members of the block of `isEven` and
   `isOdd`, which would need `define-funs-rec`: the encoder refuses them, so they are not asked

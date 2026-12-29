@@ -22,9 +22,8 @@ declared later does not count, even one that makes the whole program inconsisten
   check of a function counts the recursive functions declared before that function's block.
 - **Axioms and `distinct` facts** (`liftConfirmsOf`): the replay reads none of them, so a failure
   whose query contains one confirms only when the model satisfies the whole extracted
-  obligation, or when the fact recheck (`VCResult.factRecheck`) finds a model of the facts the
-  query contains with the replayed values fixed. A front end's prelude's facts count like any
-  other: no caller is trusted.
+  obligation; a solver's `sat` alone never confirms it. A front end's prelude's facts count like
+  any other: no caller is trusted.
 
 Every run below is under `--cel-mode gating`, z3, with `--vcgen symbolic` and `--vcgen wp`. -/
 
@@ -387,8 +386,7 @@ Core.VCGenMode.wp: [lh ✅ pass]
 
 /-- A user axiom the replay cannot check (it quantifies), declared before an unrelated failing
     check: the query of `t` contains it and the full-obligation check is not genuine, so the lift
-    does not confirm `t`. The fact recheck (`VCResult.factRecheck`), with `y` fixed and the axiom
-    kept, answers `sat`, so `t` is `❌ fail`. -/
+    does not confirm `t`, which stays `❓ unknown`, although its model satisfies the axiom. -/
 private def userAxiom :=
 #strata
 program Core;
@@ -398,8 +396,8 @@ procedure P(y : int) { check [t]: int.gt(y, 0); };
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval gated userAxiom
@@ -421,8 +419,7 @@ Core.VCGenMode.wp: [t ❌ fail]
 #eval gated laterAxiom
 
 /-- `userAxiom` with an axiom declared after the failing check that contradicts `gz`: the program
-    has no model, but the fact recheck (`VCResult.factRecheck`) holds only the facts declared
-    before `P`, so it answers `sat` and `t` is `❌ fail`. -/
+    has no model. The replay cannot check `gz`, so `t` stays `❓ unknown`. -/
 private def laterContradiction :=
 #strata
 program Core;
@@ -433,15 +430,15 @@ axiom [gone]: forall x : int :: g(x) == 1;
 #end
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval gated laterContradiction
 
 /-- An axiom declared before the failing check that gives `T` one value, under precise pruning:
-    the solver's model of `t` has `x ≠ y`, which the axiom rules out. The fact recheck holds the
-    axiom, answers `unsat`, and `t` stays `❓ unknown`. -/
+    the solver's model of `t` has `x ≠ y`, which the axiom rules out, and `t` stays
+    `❓ unknown`. -/
 private def violatedBefore :=
 #strata
 program Core;

@@ -108,8 +108,6 @@ Key theorems:
   reported failing;
 * `VCResult.demoteSat_gated`, `VCResults.demoteUnprovedTermination_only_demotes` — the
   recursive-definition rule only turns a `sat` gated check into `unknown` with its model;
-* `confirmByRecheck_reconstruction`, `confirmByRecheck_outcome` — confirming a counterexample
-  after its fact recheck keeps the lift's reconstruction and gates the outcome as confirmed;
 * `VCResult.isSuccess_failedParts`, `VCResult.isSuccess_failedPartResults`,
   `VCResult.isSuccess_callSites`, `VCResult.isSuccess_memberIds` and their `assertId_*`
   counterparts — the fields a result lists only for its message leave whether it passes and the
@@ -2233,8 +2231,9 @@ theorem verify_counterexample_sound_pipeline_lift
     well-formed with no Boolean constructor (`extendDivZero_wf`, `extendProbes_wf`,
     `extendModelDivZero_wf`, `VCResult.anonFactory_wf` and their `constrsNotBool` counterparts),
     and the other premises of `LiftPremises` are taken as they are, at that factory. `ints` is
-    `true` for the lift, and `false` for the lift the fact recheck confirms, which gives an
-    integer division by zero no value where the table gives none.
+    `true` for the lift, and `false` for a lift that reads only the model's values
+    (`CELInputs.modelOnlyDivZeroFactory`), which gives an integer division by zero no value where the
+    table gives none.
 
     The validity concluded is relative to the interpretations of that factory: those of `F` that
     give the probed applications the table's values (`Interp.ofExtendProbes`,
@@ -2445,25 +2444,6 @@ theorem composeCFGLinksNoLink_fst (target : CFGSourceReplay.CFGTarget)
   induction links.reverse generalizing A B with
   | nil => rfl
   | cons _ _ ih => obtain ⟨_, _, _⟩ := B; exact ih _ _
-
-/-- **A fact recheck keeps the lift's reconstruction.**  Confirming a lifted result after its
-    fact recheck (`VCResult.confirmByRecheck`) changes its gate's verdict only, so the
-    reconstruction reported is the one the lift computed, which the end-to-end theorems are
-    about. The end-to-end theorems cover the replay; that the facts the obligation assumes hold
-    for the replayed values is checked by the solver, not proved, and relies on the facts being
-    encoded exactly (`factRecheckEncodesExactly`). -/
-theorem confirmByRecheck_reconstruction (pre lifted : VCResult) :
-    (pre.confirmByRecheck lifted).reconstruction = lifted.reconstruction := by
-  unfold VCResult.confirmByRecheck; split <;> rfl
-
-/-- **A fact recheck gates the outcome as a confirmed one.**  For a lifted result whose
-    reconstruction is `o`, the outcome after its fact recheck is the outcome before the lift
-    under the reconstruction gate with the counterexample confirmed. -/
-theorem confirmByRecheck_outcome (pre lifted : VCResult) (o : BackLinkOutcome Expression Command)
-    (h : lifted.reconstruction = .reconstructed o) :
-    (pre.confirmByRecheck lifted).outcome =
-      pre.outcome.map (applyReconstructionVerdict pre.obligation.property o true) := by
-  simp [VCResult.confirmByRecheck, h]
 
 /-- **The factory of a program's environment has no Boolean constructor.**  Building the
     evaluation environment of `program` (`buildEnv`, registering the program's datatypes
@@ -2905,7 +2885,7 @@ theorem VCResult.afterProbedCheck_fst (report : VCResult → VCResult) (raw r : 
   · simp only []
     split
     · exact .inr rfl
-    · split <;> exact .inl rfl
+    · exact .inl rfl
 
 end -- public section
 
