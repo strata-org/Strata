@@ -1,0 +1,50 @@
+# Copyright Strata Contributors
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+name: install-strata self-test
+
+# Only runs when the action itself changes: a cold build of Strata-CLI is
+# expensive, and nothing else in this repository consumes the action.
+on:
+  pull_request:
+    paths:
+      - '.github/actions/install-strata/**'
+      - '.github/workflows/install-strata-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Build strata via install-strata and run it
+    runs-on: ubuntu-24.04
+    steps:
+      # Checked out to a subdirectory so that `strata-cli` below is a true
+      # sibling, matching the layout the action documents for consumers.
+      - name: Check out this repository
+        uses: actions/checkout@v6
+        with:
+          path: strata
+
+      - name: Install z3 on PATH
+        uses: ./strata/.github/actions/install-z3
+
+      - name: Install strata on PATH
+        uses: ./strata/.github/actions/install-strata
+        with:
+          ref: main
+          checkout-path: strata-cli
+
+      - name: strata resolves on the PATH
+        run: strata --help
+
+      - name: the build tree did not land inside this repository
+        shell: bash
+        run: |
+          set -eu
+          cd strata
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::install-strata dirtied the consuming repository's working tree:" >&2
+            git status --porcelain >&2
+            exit 1
+          fi
