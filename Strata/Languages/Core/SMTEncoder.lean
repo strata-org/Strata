@@ -9,6 +9,7 @@ import all Strata.DL.Lambda.LTyProps
 public import Strata.DL.Imperative.PathConditionsFold
 public import Strata.DL.Imperative.SMTUtils
 public import Strata.Languages.SMT.Factory
+public import Strata.Languages.SMT.DenoteDatatypes
 public import Strata.Languages.Core.Env
 public import Strata.Languages.Core.TriggerWF
 public import Strata.Languages.Core.TriggerWFProps
@@ -358,6 +359,23 @@ def datatypeConstructorsToSMT (d : LDatatype CoreLParams.IDMeta) (useArrayTheory
     let fields := c.args.map fun (name, fieldTy) =>
       (Lambda.destructorFuncName d name, lMonoTyToTermType useArrayTheory fieldTy)
     { name := c.name.name, args := fields }
+
+/-- The datatypes a query uses, as `Strata.Languages.SMT.Denote` declares them: name and
+    constructors with selector symbols and field sorts, in factory order. The name is the
+    sort name the terms have (`smtSortName`), as in the field sorts. `none` if a
+    used datatype is parametric, which the denotation does not cover. The used datatypes
+    are those of `seenDatatypes`: a caller that wants only the ones its query mentions
+    takes the list from the context the query is declared from
+    (`EncodeResult.declaredCtx`), so that a parametric datatype the query does not
+    mention does not refuse it. -/
+def SMT.Context.denotedDatatypes (ctx : SMT.Context) : Option Strata.SMT.DT.Decls := do
+  let mut out : Array (String × List SMTConstructor) := #[]
+  for block in ctx.datatypes.factory.toList do
+    for d in block do
+      if ctx.seenDatatypes.contains d.name then
+        if !d.typeArgs.isEmpty then failure
+        out := out.push (smtSortName d.name, datatypeConstructorsToSMT d ctx.useArrayTheory)
+  return out.toList
 
 /-- Does a datatype of `names` occur in the argument or the result of a function
     type within `ty`? Such a datatype, e.g. `Tree { Node(kids: int -> Tree) }` or
