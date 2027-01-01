@@ -361,15 +361,20 @@ def datatypeConstructorsToSMT (d : LDatatype CoreLParams.IDMeta) (useArrayTheory
     { name := c.name.name, args := fields }
 
 /-- The datatypes a query uses, as `Strata.Languages.SMT.Denote` declares them: name and
-    constructors with selector symbols and field sorts, in factory order. `none` if a
-    used datatype is parametric, which the denotation does not cover. -/
+    constructors with selector symbols and field sorts, in factory order. The name is the
+    sort name the terms have (`smtSortName`), as in the field sorts. `none` if a
+    used datatype is parametric, which the denotation does not cover. The used datatypes
+    are those of `seenDatatypes`: a caller that wants only the ones its query mentions
+    takes the list from the context the query is declared from
+    (`EncodeResult.declaredCtx`), so that a parametric datatype the query does not
+    mention does not refuse it. -/
 def SMT.Context.denotedDatatypes (ctx : SMT.Context) : Option Strata.SMT.DT.Decls := do
   let mut out : Array (String × List SMTConstructor) := #[]
   for block in ctx.datatypes.factory.toList do
     for d in block do
       if ctx.seenDatatypes.contains d.name then
         if !d.typeArgs.isEmpty then failure
-        out := out.push (d.name, datatypeConstructorsToSMT d ctx.useArrayTheory)
+        out := out.push (smtSortName d.name, datatypeConstructorsToSMT d ctx.useArrayTheory)
   return out.toList
 
 /-- Does a datatype of `names` occur in the argument or the result of a function

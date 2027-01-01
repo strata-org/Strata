@@ -665,6 +665,29 @@ info: Except.ok (some [("IntBox", [("Box", [("IntBox..v", Strata.SMT.TermType.pr
 #guard_msgs in
 #eval denotedOf [intBoxDatatype, optionDatatype] [intBoxDatatype, optionDatatype]
 
+/-- List = Nil | Cons(hd : int, tl : List): a name the solvers already define. -/
+def builtinNameDatatype : LDatatype Unit :=
+  { name := "List"
+    typeArgs := []
+    constrs := [
+      { name := ⟨"Nil", ()⟩, args := [], testerName := "List..isNil" },
+      { name := ⟨"Cons", ()⟩, args := [(⟨"hd", ()⟩, .int), (⟨"tl", ()⟩, .tcons "List" [])],
+        testerName := "List..isCons" }
+    ]
+    constrs_ne := by decide }
+
+-- A datatype is listed under the sort name its terms have: the solvers define `List`, so the
+-- sort is `$__Strata_List`, in the field `tl` and as the name of the datatype.
+/--
+info: Except.ok (some [("$__Strata_List",
+   [("Nil", []),
+    ("Cons",
+     [("List..hd", Strata.SMT.TermType.prim (Strata.SMT.TermPrimType.int)),
+      ("List..tl", Strata.SMT.TermType.constr "$__Strata_List" [])])])])
+-/
+#guard_msgs in
+#eval denotedOf [builtinNameDatatype] [builtinNameDatatype]
+
 end DatatypeTests
 
 end Core
